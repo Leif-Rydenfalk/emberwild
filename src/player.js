@@ -1,0 +1,227 @@
+// Player: fixed 20 TPS movement physics (walk, sprint, sneak edge-guard, jump, swim, climb, fly),
+// survival stats and inventory.
+import * as THREE from '../vendor/three.module.js';
+import { BLOCKS, ITEMS } from './blocks.js';
+import { move, boxFree } from './physics.js';
+
+export class Player {
+  constructor(game) {
+    this.game = game;
+    this.pos = new THREE.Vector3(0, 80, 0);
+    this.prev = this.pos.clone();
+    this.vel = new THREE.Vector3();
+    this.yaw = 0; this.pitch = 0;
+    this.w = 0.6; this.h = 1.8;
+    this.onGround = false; this.sneak = false; this.sprint = false; this.flying = false;
+    this.inWater = false; this.inLava = false; this.headInWater = false;
+    this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.air = 300;
+    this.xp = 0; this.level = 0; this.fallStart = null; this.hurtTime = 0; this.invuln = 0;
+    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null);
+    this.sel = 0; this.mode = 'survival';
+    this.walkDist = 0; this.prevWalk = 0; this.bob = 0;
+    this.jumpCd = 0; this.lastSpace = -1; this.regenTimer = 0; this.starveTimer = 0;
+    this.spawn = null; this.portalTime = 0; this.portalCooldown = 0; this.dead = false;
+  }
+  get eye() { return this.sneak && !this.flying ? 1.27 : 1.62; }
+  held() { return this.inv[this.sel]; }
+  heldDef() { const s = this.held(); return s ? ITEMS[s.id] : null; }
+
+  give(id, n = 1, extra) {
+    const def = ITEMS[id];
+    if (!def) return n;
+    const max = def.maxStack || 64;
+    if (!extra && max > 1) for (let i = 0; i < 36 && n > 0; i++) {
+      const s = this.inv[i];
+      if (s && s.id === id && !s.ench && s.n < max) { const k = Math.min(n, max - s.n); s.n += k; n -= k; }
+    }
+    for (let i = 0; i < 36 && n > 0; i++) {
+      if (!this.inv[i]) { const k = Math.min(n, max); this.inv[i] = Object.assign({ id, n: k }, extra || {}); if (def.durability && !this.inv[i].dmg) this.inv[i].dmg = 0; n -= k; }
+    }
+    this.game.ui?.refresh();
+    return n;
+  }
+  count(id) { let c = 0; for (const s of this.inv) if (s && s.id === id) c += s.n; return c; }
+  take(id, n) {
+    for (let i = 35; i >= 0 && n > 0; i--) { const s = this.inv[i]; if (s && s.id === id) { const k = Math.min(n, s.n); s.n -= k; n -= k; if (!s.n) this.inv[i] = null; } }
+    this.game.ui?.refresh();
+  }
+  consumeHeld(n = 1) {
+    if (this.mode === 'creative') return;
+    const s = this.held(); if (!s) return;
+    s.n -= n; if (s.n <= 0) this.inv[this.sel] = null;
+    this.game.ui?.refresh();
+  }
+  damageHeld(n = 1) {
+    if (this.mode === 'creative') return;
+    const s = this.held(); const d = s && ITEMS[s.id];
+    if (!d || !d.durability) return;
+    const unb = s.ench?.endurance || 0;
+    if (unb && Math.random() < unb / (unb + 1)) return;
+    s.dmg = (s.dmg || 0) + n;
+    if (s.dmg >= d.durability) { this.inv[this.sel] = null; this.game.audio.play('hit'); this.game.ui.toast(`${d.display} broke`); }
+    this.game.ui?.refresh();
+  }
+  armorPoints() { let p = 0; for (const a of this.armor) if (a) p += ITEMS[a.id].armor.points; return p; }
+
+  hurt(amount, cause = 'damage', from) {
+    if (this.mode === 'creative' || this.dead || this.invuln > 0) return false;
+    let dmg = amount;
+    if (cause !== 'starve' && cause !== 'drown' && cause !== 'void') {
+      dmg *= 1 - Math.min(20, this.armorPoints()) / 25;
+      let ward = 0; for (const a of this.armor) if (a?.ench?.warding) ward += a.ench.warding;
+      dmg *= 1 - Math.min(0.6, ward * 0.04);
+      for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < 0.7) { a.dmg = (a.dmg || 0) + 1; if (a.dmg >= ITEMS[a.id].durability) this.armor[i] = null; } }
+    }
+    if (cause === 'fall') { const ff = this.armor[3]?.ench?.featherstep || 0; dmg *= 1 - Math.min(0.8, ff * 0.12); }
+    this.health -= dmg; this.hurtTime = 10; this.invuln = 10; this.exhaustion += 0.1;
+    if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.vel.x += dx / l * 0.4; this.vel.z += dz / l * 0.4; this.vel.y = 0.36; }
+    this.game.audio.play('hurt');
+    this.game.ui.hurtFlash();
+    if (this.health <= 0) { this.health = 0; this.game.onDeath(cause); }
+    return true;
+  }
+  addXp(n) {
+    this.xp += n;
+    let need = this.xpNeed();
+    while (this.xp >= need) { this.xp -= need; this.level++; need = this.xpNeed(); this.game.audio.play('level'); }
+    this.game.audio.play('xp');
+  }
+  xpNeed() { return this.level < 16 ? 2 * this.level + 7 : this.level < 31 ? 5 * this.level - 38 : 9 * this.level - 158; }
+
+  blockAt(dx, dy, dz) { return this.game.world.get(this.pos.x + dx, this.pos.y + dy, this.pos.z + dz); }
+
+  tick(input) {
+    const world = this.game.world;
+    this.prev.copy(this.pos); this.prevWalk = this.walkDist;
+    if (this.dead) return;
+    if (this.hurtTime > 0) this.hurtTime--;
+    if (this.invuln > 0) this.invuln--;
+    if (this.jumpCd > 0) this.jumpCd--;
+    const creative = this.mode === 'creative';
+    const feet = BLOCKS[Math.max(0, this.blockAt(0, 0.1, 0))], body = BLOCKS[Math.max(0, this.blockAt(0, 0.9, 0))];
+    const head = BLOCKS[Math.max(0, this.blockAt(0, this.eye, 0))];
+    this.inWater = feet.name === 'water' || body.name === 'water';
+    this.inLava = feet.name === 'lava' || body.name === 'lava';
+    this.headInWater = head.name === 'water';
+    const climbing = feet.climb || body.climb;
+
+    // input direction in world space
+    let f = input.forward, s = input.strafe;
+    this.sneak = input.sneak && !this.flying;
+    if (this.sneak) { f *= 0.3; s *= 0.3; }
+    const l = Math.hypot(f, s);
+    if (l > 1) { f /= l; s /= l; }
+    if (input.sprint && f > 0 && !this.sneak && (this.food > 6 || creative)) this.sprint = true;
+    if (f <= 0 || this.sneak || input.hitWall) this.sprint = false;
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const wx = -sin * f + cos * s, wz = -cos * f - sin * s;
+
+    if (this.flying) {
+      const acc = (this.sprint ? 0.1 : 0.05);
+      this.vel.x += wx * acc; this.vel.z += wz * acc;
+      if (input.jump) this.vel.y += 0.15; if (input.sneak) this.vel.y -= 0.15;
+      const r = move(world, this, this.vel.x, this.vel.y, this.vel.z, 0);
+      if (r.hitX) this.vel.x = 0; if (r.hitZ) this.vel.z = 0; if (r.hitY) this.vel.y = 0;
+      this.vel.x *= 0.91; this.vel.z *= 0.91; this.vel.y *= 0.6;
+      if (r.onGround && !creative) this.flying = false;
+      if (r.onGround && creative && input.sneak) this.flying = false;
+      this.onGround = r.onGround;
+      this.walkDist += Math.hypot(this.pos.x - this.prev.x, this.pos.z - this.prev.z) * 0.6;
+      return;
+    }
+
+    if (this.inWater || this.inLava) {
+      const acc = 0.02;
+      this.vel.x += wx * acc; this.vel.z += wz * acc;
+      if (input.jump) this.vel.y += 0.04;
+      const r = move(world, this, this.vel.x, this.vel.y, this.vel.z, 0.6);
+      const drag = this.inLava ? 0.5 : 0.8;
+      this.vel.x *= drag; this.vel.z *= drag; this.vel.y = this.vel.y * drag - 0.02;
+      if ((r.hitX || r.hitZ) && boxFree(world, this.pos.x - 0.3 + this.vel.x, this.pos.y + 0.6, this.pos.z - 0.3 + this.vel.z, this.pos.x + 0.3 + this.vel.x, this.pos.y + 2.4, this.pos.z + 0.3 + this.vel.z)) this.vel.y = 0.3;
+      this.onGround = r.onGround;
+      if (this.onGround) this.fallStart = null;
+      this.fallStart = null;
+      if (Math.random() < 0.02 && (wx || wz)) this.game.audio.play('swim');
+    } else {
+      const slip = this.onGround ? (BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.5, this.pos.z))].slip || 0.6) : 1;
+      const fr = slip * 0.91;
+      let acc = this.onGround ? 0.1 * (0.16277136 / (fr * fr * fr)) : 0.02;
+      if (this.sprint) acc *= 1.3;
+      const slow = this.onGround ? BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.2, this.pos.z))].slow : 0;
+      if (slow) acc *= slow;
+      this.vel.x += wx * acc; this.vel.z += wz * acc;
+      if (input.jump && this.onGround && this.jumpCd === 0) {
+        this.vel.y = 0.42; this.jumpCd = 10;
+        if (this.sprint) { this.vel.x += -sin * 0.2; this.vel.z += -cos * 0.2; this.exhaustion += 0.2; } else this.exhaustion += 0.05;
+      }
+      if (climbing) {
+        this.vel.x = Math.max(-0.15, Math.min(0.15, this.vel.x)); this.vel.z = Math.max(-0.15, Math.min(0.15, this.vel.z));
+        this.vel.y = Math.max(this.vel.y, this.sneak ? 0 : -0.15);
+        this.fallStart = null;
+      }
+      let dx = this.vel.x, dz = this.vel.z;
+      // sneaking keeps you on the edge
+      if (this.sneak && this.onGround) {
+        const free = (ox, oz) => boxFree(world, this.pos.x - 0.3 + ox, this.pos.y - 0.6, this.pos.z - 0.3 + oz, this.pos.x + 0.3 + ox, this.pos.y - 0.01, this.pos.z + 0.3 + oz);
+        while (dx && free(dx, 0)) { dx = Math.abs(dx) < 0.05 ? 0 : dx - Math.sign(dx) * 0.05; }
+        while (dz && free(0, dz)) { dz = Math.abs(dz) < 0.05 ? 0 : dz - Math.sign(dz) * 0.05; }
+        while (dx && dz && free(dx, dz)) { dx = Math.abs(dx) < 0.05 ? 0 : dx - Math.sign(dx) * 0.05; dz = Math.abs(dz) < 0.05 ? 0 : dz - Math.sign(dz) * 0.05; }
+      }
+      const y0 = this.pos.y;
+      const r = move(world, this, dx, this.vel.y, dz, 0.6);
+      if (r.hitX) this.vel.x = 0; else this.vel.x = dx;
+      if (r.hitZ) this.vel.z = 0; else this.vel.z = dz;
+      if (climbing && (r.hitX || r.hitZ)) this.vel.y = 0.2;
+      if (r.hitY) this.vel.y = 0;
+      input.hitWall = r.hitX || r.hitZ;
+      const wasGround = this.onGround;
+      this.onGround = r.onGround;
+      if (!this.onGround && this.vel.y < 0 && this.fallStart === null) this.fallStart = y0;
+      if (this.onGround) {
+        if (this.fallStart !== null) {
+          const dist = this.fallStart - this.pos.y;
+          if (dist > 3.4 && !creative) this.hurt(Math.ceil(dist - 3), 'fall');
+          if (dist > 1.2) this.game.stepSound(true);
+        }
+        this.fallStart = null;
+      }
+      if (this.fallStart !== null && this.pos.y > this.fallStart) this.fallStart = this.pos.y;
+      this.vel.y = (this.vel.y - 0.08) * 0.98;
+      this.vel.x *= fr; this.vel.z *= fr;
+    }
+    const moved = Math.hypot(this.pos.x - this.prev.x, this.pos.z - this.prev.z);
+    if (this.onGround || this.inWater) {
+      const before = Math.floor(this.walkDist / 1.6);
+      this.walkDist += moved;
+      if (Math.floor(this.walkDist / 1.6) !== before && !this.sneak) this.game.stepSound(false);
+    }
+    this.exhaustion += moved * (this.sprint ? 0.1 : 0.01);
+    this.survival();
+  }
+
+  survival() {
+    if (this.mode === 'creative') { this.health = 20; this.food = 20; this.air = 300; return; }
+    if (this.exhaustion >= 4) { this.exhaustion -= 4; if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1); else this.food = Math.max(0, this.food - 1); }
+    if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 3; } }
+    else this.regenTimer = 0;
+    if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
+    if (this.headInWater) { this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
+    else this.air = Math.min(300, this.air + 5);
+    if (this.inLava) { this.invuln = Math.min(this.invuln, 0); this.hurt(4, 'lava'); }
+    const below = BLOCKS[Math.max(0, this.game.world.get(this.pos.x, this.pos.y - 0.1, this.pos.z))];
+    if (below.damage && this.onGround && !this.sneak) this.hurt(below.damage, 'burn');
+    for (const [ox, oz] of [[0.31, 0], [-0.31, 0], [0, 0.31], [0, -0.31]]) {
+      const b = BLOCKS[Math.max(0, this.game.world.get(this.pos.x + ox, this.pos.y + 0.5, this.pos.z + oz))];
+      if (b.name === 'cactus') { this.hurt(1, 'cactus'); break; }
+    }
+    if (this.pos.y < -20) this.hurt(4, 'void');
+  }
+  serialize() {
+    return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+  }
+  load(o) {
+    this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
+    Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
+  }
+}
