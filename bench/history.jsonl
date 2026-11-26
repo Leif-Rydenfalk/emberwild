@@ -1,0 +1,2 @@
+{"t":1795727646634,"samples":62,"fps":53.9,"p95":33.4,"worstP99":250,"tris":1760507,"calls":237,"versions":["v3.1","v3.2","dev"],"features":{"have":203,"partial":40,"missing":53},"tests":{"pass":0,"fail":-1},"genMsPerColumn":20.76,"bundleGz":408164,"workerGz":148180,"load":82.08}
+{"t":1795731382546,"samples":130,"fps":38.7,"p95":50,"worstP99":250,"tris":1127121,"calls":276,"versions":["v3.1","v3.2","dev","v0.4"],"features":{"have":204,"partial":40,"missing":53},"tests":{"pass":159,"fail":0},"genMsPerColumn":11.48,"bundleGz":580075,"workerGz":285604,"load":25.03}
