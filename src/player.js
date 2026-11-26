@@ -1,8 +1,13 @@
 // Player: fixed 20 TPS movement physics (walk, sprint, sneak edge-guard, jump, swim, climb, fly),
 // survival stats and inventory.
 import * as THREE from '../vendor/three.module.js';
-import { BLOCKS, ITEMS } from './blocks.js';
+import { BLOCKS, ITEMS, BY_NAME } from './blocks.js';
 import { move, boxFree } from './physics.js';
+import { Effects } from './effects.js';
+import { waterSpeedMul } from './enchant.js';
+
+// which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
+const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 
 // saturation modifier per food: saturation gained = hunger * modifier * 2 (never above the hunger bar)
 export const SATURATION = { bread: 0.6, apple: 0.3, raw_meat: 0.3, cooked_meat: 0.8, raw_chicken: 0.3, cooked_chicken: 0.6, golden_apple: 1.2 };
@@ -19,11 +24,12 @@ export class Player {
     this.inWater = false; this.inLava = false; this.headInWater = false;
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.air = 300;
     this.xp = 0; this.level = 0; this.fallStart = null; this.hurtTime = 0; this.invuln = 0;
-    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null];
+    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null]; this.known = new Set(); this.tried = { eat: new Set(), hit: new Set(), wear: new Set(), dig: new Set() }; this.knownEnch = new Set();       // recipes learned by crafting them once
     this.sel = 0; this.mode = 'survival';
     this.walkDist = 0; this.prevWalk = 0; this.bob = 0;
     this.jumpCd = 0; this.lastSpace = -1; this.regenTimer = 0; this.starveTimer = 0;
     this.spawn = null; this.portalTime = 0; this.portalCooldown = 0; this.dead = false;
+    this.fx = new Effects(this);
   }
   get eye() { return this.sneak && !this.flying ? 1.27 : 1.62; }
   held() { return this.inv[this.sel]; }
@@ -68,19 +74,35 @@ export class Player {
 
   hurt(amount, cause = 'damage', from) {
     if (this.mode === 'creative' || this.dead || this.invuln > 0) return false;
-    let dmg = amount;
+    let dmg = amount * this.fx.hurtMul(cause);
     if (cause !== 'starve' && cause !== 'drown' && cause !== 'void') {
       dmg *= 1 - Math.min(20, this.armorPoints()) / 25;
       let ward = 0; for (const a of this.armor) if (a?.ench?.warding) ward += a.ench.warding;
       dmg *= 1 - Math.min(0.6, ward * 0.04);
+      for (const a of this.armor) if (a) this.tried.wear.add(a.id);
       for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < 0.7) { a.dmg = (a.dmg || 0) + 1; if (a.dmg >= ITEMS[a.id].durability) this.armor[i] = null; } }
     }
     if (cause === 'fall') { const ff = this.armor[3]?.ench?.featherstep || 0; dmg *= 1 - Math.min(0.8, ff * 0.12); }
+    dmg = this.fx.absorbDamage(dmg);
     this.health -= dmg; this.hurtTime = 10; this.invuln = 10; this.exhaustion += 0.1;
     if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.vel.x += dx / l * 0.4; this.vel.z += dz / l * 0.4; this.vel.y = 0.36; }
     this.game.audio.play('hurt');
     this.game.ui.hurtFlash();
+    if (this.health <= 0 && cause !== 'void' && this.useKnot()) return true;
     if (this.health <= 0) { this.health = 0; this.game.onDeath(cause); }
+    return true;
+  }
+  // an undying knot in either hand is used up instead of dying
+  useKnot() {
+    const knot = BY_NAME.undying_knot; if (!knot) return false;
+    if (this.offhand[0]?.id === knot) this.offhand[0] = null;
+    else if (this.held()?.id === knot) { const s = this.held(); if (--s.n <= 0) this.inv[this.sel] = null; }
+    else return false;
+    this.health = 1; this.fx.clear();
+    this.fx.add('mend', 2, 900); this.fx.add('absorption', 2, 100); this.fx.add('fire_ward', 1, 800);
+    this.game.particles?.burst(this.pos.x, this.pos.y + 1, this.pos.z, 0xf0d040, 40, 0.3);
+    this.game.audio.play('level'); this.game.events?.emit('flag', 'undying');
+    this.game.ui?.refresh(); this.game.ui.lastStats = null;
     return true;
   }
   addXp(n) {
@@ -103,9 +125,9 @@ export class Player {
     const creative = this.mode === 'creative';
     const feet = BLOCKS[Math.max(0, this.blockAt(0, 0.1, 0))], body = BLOCKS[Math.max(0, this.blockAt(0, 0.9, 0))];
     const head = BLOCKS[Math.max(0, this.blockAt(0, this.eye, 0))];
-    this.inWater = feet.name === 'water' || body.name === 'water';
-    this.inLava = feet.name === 'lava' || body.name === 'lava';
-    this.headInWater = head.name === 'water';
+    this.inWater = fluidOf(feet) === 'water' || fluidOf(body) === 'water';
+    this.inLava = fluidOf(feet) === 'lava' || fluidOf(body) === 'lava';
+    this.headInWater = fluidOf(head) === 'water';
     const climbing = feet.climb || body.climb;
 
     // input direction in world space
@@ -123,7 +145,7 @@ export class Player {
       const acc = (this.sprint ? 0.1 : 0.05);
       this.vel.x += wx * acc; this.vel.z += wz * acc;
       if (input.jump) this.vel.y += 0.15; if (input.sneak) this.vel.y -= 0.15;
-      const r = move(world, this, this.vel.x, this.vel.y, this.vel.z, 0);
+      const r = this.mode === 'spectator' ? (this.pos.add(this.vel), {}) : move(world, this, this.vel.x, this.vel.y, this.vel.z, 0);   // spectators pass through blocks
       if (r.hitX) this.vel.x = 0; if (r.hitZ) this.vel.z = 0; if (r.hitY) this.vel.y = 0;
       this.vel.x *= 0.91; this.vel.z *= 0.91; this.vel.y *= 0.6;
       if (r.onGround && !creative) this.flying = false;
@@ -134,7 +156,7 @@ export class Player {
     }
 
     if (this.inWater || this.inLava) {
-      const acc = 0.02;
+      const acc = 0.02 * (this.inWater ? waterSpeedMul(this.armor[3]) : 1);
       this.vel.x += wx * acc; this.vel.z += wz * acc;
       if (input.jump) this.vel.y += 0.04;
       const r = move(world, this, this.vel.x, this.vel.y, this.vel.z, 0.6);
@@ -150,11 +172,12 @@ export class Player {
       const fr = slip * 0.91;
       let acc = this.onGround ? 0.1 * (0.16277136 / (fr * fr * fr)) : 0.02;
       if (this.sprint) acc *= 1.3;
+      acc *= this.fx.speedMul();
       const slow = this.onGround ? BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.2, this.pos.z))].slow : 0;
       if (slow) acc *= slow;
       this.vel.x += wx * acc; this.vel.z += wz * acc;
       if (input.jump && this.onGround && this.jumpCd === 0) {
-        this.vel.y = 0.42; this.jumpCd = 10;
+        this.vel.y = 0.42 + this.fx.jumpAdd(); this.jumpCd = 10;
         if (this.sprint) { this.vel.x += -sin * 0.2; this.vel.z += -cos * 0.2; this.exhaustion += 0.2; } else this.exhaustion += 0.05;
       }
       if (climbing) {
@@ -203,6 +226,7 @@ export class Player {
   }
 
   survival() {
+    this.fx.tick();
     if (this.mode === 'creative') { this.health = 20; this.food = 20; this.air = 300; return; }
     if (this.exhaustion >= 4) { this.exhaustion -= 4; if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1); else this.food = Math.max(0, this.food - 1); }
     // full and saturated: heal fast (every half second), paid out of saturation; otherwise slow regen at 18+
@@ -220,14 +244,18 @@ export class Player {
       const b = BLOCKS[Math.max(0, this.game.world.get(this.pos.x + ox, this.pos.y + 0.5, this.pos.z + oz))];
       if (b.name === 'cactus') { this.hurt(1, 'cactus'); break; }
     }
-    if (this.pos.y < -20) this.hurt(4, 'void');
+    if (this.game.world.dim === 2 && this.pos.y < -20) this.hurt(4, 'void');   // only the void realm has an underside; other realms have no fixed floor
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
-      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
   }
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
     Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], offhand: o.offhand || [null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
+    this.fx.load(o.fx);
+    this.known = new Set(o.known || []);
+    for (const k in this.tried) this.tried[k] = new Set(o.tried?.[k] || []);
+    this.knownEnch = new Set(o.knownEnch || []);
   }
 }

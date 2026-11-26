@@ -5,24 +5,35 @@ import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from '../vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX } from './blocks.js';
-import { buildAtlas, TILE, COLS } from './textures.js';
+import { buildAtlas, TILE, COLS, registerTextureVariants } from './textures.js';
 import { WorldGen } from './worldgen.js';
 import { seedFromString, hash3 } from './noise.js';
 import { World } from './world.js';
 import { Player, SATURATION } from './player.js';
 import { raycast, rayAABB, boxFree, pickBoxes } from './physics.js';
 import { Entities, MOBS } from './entities.js';
+import './mobs/hostile.js';   // WP5 hostile roster (registers into MOBS and AI)
+import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
+import './mobs/raiders.js';   // WP5 raiders and patrols
+import './mobs/realm.js';     // WP5 Ember Realm, void and deep mobs
+import './raids.js';          // WP5 omen and raid waves
+import './mobs/animals.js';   // WP3 animals and fish
 import { Sky, Particles } from './sky.js';
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
 import { Post } from './post.js';
+import { Perf } from './perf.js';
+import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS } from './registry.js';
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
 import { ModHost } from './mods.js';
 import { SMELT, FUEL } from './recipes.js';
+import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare } from './enchant.js';
+import { PICKUP_HOOKS } from './xporbs.js';
+import { canWaterlog, setWaterlogged } from './fluids.js';
 import * as Save from './save.js';
 
 class Events {
@@ -31,7 +42,7 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
-const DEFAULT_SETTINGS = { rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.15, bloom: 0.5, gui: 2, bob: true, clouds: true };
+const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.15, bloom: 0.5, gui: 2, bob: true, clouds: true };
 
 class Game {
   constructor() {
@@ -45,7 +56,7 @@ class Game {
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('ew-settings') || '{}')); } catch {}
     const canvas = document.getElementById('c');
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1000);
@@ -55,6 +66,9 @@ class Game {
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.35, 0.97);
+    // bloom was ~75% of the GPU frame on an M1 (metrics, 2026-11-26): run it at a quarter of the resolution
+    // per axis-pair (glow is soft anyway) - 4x fewer pixels in every mip
+    { const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w, h) => bs(Math.max(1, w >> 1), Math.max(1, h >> 1)); }
     this.composer.addPass(this.bloom);
     this.post = new Post(this.composer);
     // hand / held item overlay
@@ -62,13 +76,16 @@ class Game {
     this.handScene.add(new THREE.AmbientLight(0xffffff, 1.4)); const hl = new THREE.DirectionalLight(0xffffff, 1); hl.position.set(-1, 2, 1); this.handScene.add(hl);
     this.hand = new THREE.Group(); this.handScene.add(this.hand);
     this.audio = new Audio();
+    registerTextureVariants();   // texture variants + tint tables (same call in the worker), before the atlas
     this.atlasCanvas = buildAtlas();
     this.atlas = new THREE.CanvasTexture(this.atlasCanvas);
     this.atlas.magFilter = this.atlas.minFilter = THREE.NearestFilter; this.atlas.generateMipmaps = false; this.atlas.flipY = true;
     this.world = new World(this); this.world.setAtlas(this.atlas);
+    this.particles_pending = true;
     this.sky = new Sky(this.scene);
     this.lod = new Lod(this); // LOD hook: far terrain; resets itself on world start / dimension change (world.gen)
     this.particles = new Particles(this.scene);
+    this.particles.setAtlas(this.atlas, COLS); this.particles.world = this.world;
     this.player = new Player(this);
     this.entities = new Entities(this);
     this.ui = new UI(this);
@@ -81,8 +98,14 @@ class Game {
     this.keys = {}; this.mouse = { left: false, right: false };
     this.mining = null; this.useCd = 0; this.swing = 0; this.eating = 0; this.bowPull = 0;
     this.fallQueue = [];
+    this.sched = [];                      // min-heap of [due, x, y, z, kind] for the current dimension
+    this.systems = SYSTEMS;
     this.world.blockListeners.push((x, y, z, old, b) => this.onBlockChanged(x, y, z, old, b));
     this.events.on('kill', (e) => { if (e.def.boss) this.onBossDead(e); });
+    this.events.on('eat', (id) => this.player.tried?.eat.add(id));
+    this.events.on('craft', (id) => { if (this.player.known && !this.player.known.has(id)) { this.player.known.add(id); } });
+    // Rekindle: picked-up experience mends a worn enchanted item in hand or armour before it reaches the bar
+    PICKUP_HOOKS.push((g, v) => { const p = g.player, worn = [p.held(), p.offhand?.[0], ...p.armor].filter(st => st?.ench?.rekindle && st.dmg); return worn.length ? mendWithXp(worn[(Math.random() * worn.length) | 0], v) : v; });
     this.buildSelection();
     this.applySettings();
     this.bindInput();
@@ -90,6 +113,7 @@ class Game {
     this.mods.start();
     if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
     this.last = performance.now(); this.acc = 0;
+    this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
     requestAnimationFrame(t => this.frame(t));
     const q = new URLSearchParams(location.search);
     const last = (() => { try { return sessionStorage.getItem('ew-last-world'); } catch { return null; } })();
@@ -109,7 +133,14 @@ class Game {
     setInterval(async () => {
       try {
         const v = (await (await fetch('version.txt', { cache: 'no-store' })).text()).trim();
-        if (v && v !== this.version && !this.ui.open) { await this.saveWorld(); location.reload(); }
+        // never interrupt play: a small glyph appears; the player chooses when to step into the new version
+        if (v && v !== this.version && !this.updateEl) {
+          const b = this.updateEl = document.createElement('div');
+          b.textContent = '⟳'; b.title = v;
+          b.style.cssText = 'position:fixed;right:8px;bottom:18px;z-index:99;font:20px ui-monospace,monospace;color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;pointer-events:auto';
+          b.onclick = async () => { await this.saveWorld(); location.reload(); };
+          document.body.appendChild(b);
+        }
       } catch {}
     }, 20000);
   }
@@ -118,12 +149,11 @@ class Game {
   boot(msg, frac, done) {
     const el = document.getElementById('boot'); if (!el) return;
     el.classList.toggle('done', !!done);
-    if (msg) el.querySelector('.b-msg').textContent = msg;
-    if (frac !== undefined) el.querySelector('.b-bar div').style.width = Math.round(frac * 100) + '%';
+    el.querySelector('.b-msg').textContent = 'loading engine...';
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / COLS, (c + 1) / COLS, 1 - r / COLS]; }
   itemMesh(id) {
@@ -144,6 +174,7 @@ class Game {
   applySettings() {
     const s = this.settings;
     this.world.rd = s.rd; this.camera.fov = s.fov;
+    if (this.renderer.getPixelRatio() !== s.scale) { this.renderer.setPixelRatio(s.scale); this.resize?.(); }
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
     this.bloom.strength = s.bloom; this.bloom.enabled = s.bloom > 0.01;
@@ -164,9 +195,11 @@ class Game {
     this.playing = false;
     document.exitPointerLock();
     const worlds = await Save.listWorlds().catch(() => []);
-    this.ui.title(worlds, w => this.startWorld(w), async w => { await Save.deleteWorld(w.name); this.showTitle(); });
+    // the title is a window: the last world wakes behind the name, a click steps into it
+    this.ui.title(worlds, w => { if (this.meta && this.meta.name === w.name) { this.ui.close(); this.ui.hud.style.display = ''; this.lock(); } else this.startWorld(w); });
+    if (worlds[0]) this.startWorld(worlds[0], true);
   }
-  async startWorld(w) {
+  async startWorld(w, behindTitle) {
     this.audio.start();
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
@@ -196,22 +229,24 @@ class Game {
     if (this.meta.player) {
       this.player.load(this.meta.player); dim = regen ? 0 : this.meta.dim || 0;
       if (this.meta.adv) this.adv.load(this.meta.adv); else { this.adv.fromStory(this.meta.story); this.adv.load(this.adv.s); }
+      for (const id of this.meta.story?.crafted || []) this.player.known.add(id);
       if (regen) { this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); }
     } else { this.adv.load(null); this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); this.player.yaw = Math.PI; }
     this.meta.genVersion = genVersion; this.meta.worldSpawn = this.worldSpawn;
+    this.sched = []; if (!regen) for (const [d, x, y, z, k] of this.meta.sched || []) this.schedule(x, y, z, d, k);
+    for (const s of this.systems) if (s.load) try { s.load(this.meta.systems?.[s.name]); } catch (e) { console.error(e); }
     try { sessionStorage.setItem('ew-last-world', this.meta.name); } catch {}
     this.world.setDim(dim);
     this.player.frozen = true;
-    this.ui.close();
-    this.ui.hud.style.display = '';
+    if (!behindTitle) { this.ui.close(); this.ui.hud.style.display = ''; }
     this.playing = true;
     this.ui.refresh();
-    this.lock();
+    if (!behindTitle) this.lock();
     this.saveTimer = 0;
   }
   async saveWorld() {
     if (!this.meta) return;
-    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s,
+    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s, systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => [s.name, s.save()])), sched: this.sched.map(e => [e[0] - this.ticks, e[1], e[2], e[3], e[4]]),
       dim: this.world.dim, be: Object.fromEntries(this.blockEntities), enchantSeed: this.enchantSeed, dawnRestored: this.dawnRestored, flags: this.flags, mode: this.player.mode });
     await Save.saveWorld(this.meta);
     await Save.saveChunks(this.meta.name, this.world.modified);
@@ -290,12 +325,17 @@ class Game {
     let dt = (t - this.last) / 1000; this.last = t;
     if (dt > 0.25) dt = 0.25;
     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+    this.perf?.begin();
     this.world.pump(this.player.frozen ? 14 : 4);
+    this.perf?.lap('pump');
     if (this.playing) {
       this.acc += dt;
       while (this.acc >= 0.05) { this.acc -= 0.05; this.tick(); }
     }
+    this.perf?.lap('tick');
     this.render(dt, this.acc / 0.05);
+    this.perf?.lap('render');
+    this.perf?.end(dt * 1000);
   }
   tick() {
     const p = this.player, w = this.world;
@@ -305,14 +345,16 @@ class Game {
       const cx = Math.floor(p.pos.x / 16), cz = Math.floor(p.pos.z / 16);
       let have = 0;
       for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (w.chunks.has(w.key(cx + dx, cz + dz))) have++;
-      if (!p.loadingShown) { p.loadingShown = true; this.boot('Generating world...', 0); }
-      this.boot(`Generating world... ${have} / 25 chunks`, have / 25);
-      if (have >= 25 || (have >= 9 && w.loadedAt(p.pos.x, p.pos.z) && this.ticks - (p.frozeAt ??= this.ticks) > 200)) {
-        p.frozen = false; p.loadingShown = false; p.frozeAt = undefined; this.boot('', 1, true); this.onArrive();
+      const behind = this.ui.screen?.titleScreen;
+      if (!behind) this.boot('', have / 25);
+      // the ground under you and the ring around it is enough; the rest streams in while you move
+      if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
+        p.frozen = false; this.boot('', 1, true); this.onArrive();
       }
       w.update(p.pos.x, p.pos.z);
       return;
     }
+    if (this.ui.screen?.titleScreen) { w.update(p.pos.x, p.pos.z); return; }   // the world waits behind the name
     this.time = (this.time + 1) % 24000;
     const inp = this.input();
     p.tick(inp); this._hitWall = inp.hitWall;
@@ -334,6 +376,9 @@ class Game {
     if (w.dim === 2 && this.ticks % 20 === 0) this.checkBoss();
     if (this.ticks % 20 === 0) this.adv.tick();
     if (this.ticks % 40 === 7) this.tickCages();
+    this.tickSchedule();
+    for (const s of this.systems) if (s.tick) try { s.tick(this); } catch (e) { console.error(e); }
+    if (this.ticks % 80 === 3) this.tickBeacons();
     this.tickTraps();
     if (++this.saveTimer > 600 && this.saveDirty !== false) { this.saveTimer = 0; this.saveWorld(); }
     if (this.ticks % 1200 === 0) this.snapshot('minute');
@@ -357,14 +402,16 @@ class Game {
     this.daylight = L.daylight;
     const u = this.world.uniforms;
     u.time.value = performance.now() / 1000;
-    u.daylight.value = L.daylight;
+    u.daylight.value = Math.max(L.daylight, p.fx.nightSight());
     u.skyLight.value.copy(L.skyLight).multiplyScalar(this.dawnRestored ? 1.1 : 1);
     u.ambient.value.copy(L.ambient);
-    const under = p.headInWater, lava = this.world.get(cam.position.x, cam.position.y, cam.position.z) === B.lava;
+    const under = p.headInWater, lava = BLOCKS[this.world.get(cam.position.x, cam.position.y, cam.position.z)]?.fluid === 'lava';
     if (under) { u.fogColor.value.setRGB(0.1, 0.25, 0.6); u.fogNear.value = 2; u.fogFar.value = 24; }
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
-    this.lod.update(!under && !lava); // LOD hook: moves fog/camera far out to the LOD range in the overworld
+    const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
+    this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
+    if (sight < 1) { u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value);
     this.hemi.intensity = 0.35 + L.daylight * 0.75; this.sunLight.intensity = L.daylight * 0.8;
     if (this.world.dim === 1) { this.hemi.color.setRGB(1, 0.6, 0.4); this.hemi.intensity = 0.9; } else this.hemi.color.setRGB(1, 1, 1);
@@ -481,12 +528,17 @@ class Game {
       if (click) {
         this.swing = 6;
         const s = p.held(), d = s && ITEMS[s.id];
+        if (d?.onHitEntity && d.onHitEntity({ game: this, ent, stack: s }) === false) return;
         let dmg = d?.damage || 1;
-        if (s?.ench?.keen) dmg += 1.25 * s.ench.keen;
+        dmg += damageBonus(s, ent.def);
+        dmg += p.fx.damageAdd(dmg);
         const crit = !p.onGround && p.vel.y < 0 && !p.inWater;
-        if (crit) { dmg *= 1.5; this.audio.play('crit'); this.particles.burst(ent.pos.x, ent.pos.y + ent.h, ent.pos.z, 0xffffff, 8); }
+        if (crit) { dmg *= 1.5; this.audio.play('crit'); this.particles.crit(ent.pos.x, ent.pos.y + ent.h * 0.8, ent.pos.z); }
         this.lootBonus = s?.ench?.spoils || 0;
         if (this.entities.damage(ent, dmg, p.pos, p.sprint ? 0.8 : 0.4 + (s?.ench?.thrust || 0) * 0.4, s?.ench?.flamebrand ? 80 * s.ench.flamebrand : 0)) {
+          // a grounded, walking sword swing sweeps the mobs beside the target (Wide Arc adds a share of the hit)
+          if (d?.tool === 'sword' && p.onGround && !p.sprint && !crit) for (const o of this.entities.list) if (o !== ent && !o.dead && !o.tamed && o.pos.distanceTo(ent.pos) < 1.5) this.entities.damage(o, 1 + dmg * sweepShare(s), p.pos, 0.4);
+          if (s) p.tried?.hit.add(s.id);
           p.damageHeld(d?.tool === 'sword' ? 1 : 2); p.exhaustion += 0.1; if (p.sprint) p.sprint = false;
         }
       }
@@ -503,7 +555,7 @@ class Game {
     const { ticks } = this.breakInfo(hit.def);
     if (!isFinite(ticks)) return;
     mm.progress += 1 / ticks; mm.t++;
-    if (mm.t % 4 === 1) { this.audio.dig(hit.def.sound); this.swing = 6; }
+    if (mm.t % 4 === 1) { this.audio.dig(hit.def.sound); this.swing = 6; this.particles.chips(hit.x, hit.y, hit.z, hit.def.tiles[hit.n[1] > 0 ? 'top' : hit.n[1] < 0 ? 'bottom' : 'side'], COLS, 3, hit.n); }
     if (mm.progress >= 1) { this.breakBlock(hit.x, hit.y, hit.z, true); this.mining = null; }
   }
   breakInfo(def) {
@@ -513,10 +565,11 @@ class Game {
     const correct = def.tool && t?.tool === def.tool;
     let speed = correct ? t.speed : 1;
     if (correct && s.ench?.swiftdig) speed += s.ench.swiftdig ** 2 + 1;
+    speed *= p.fx.digMul();
     if (t?.tool === 'sword' && (def.name.includes('leaves') || def.name === 'cactus')) speed = 1.5;
     if (def.name.includes('leaves') && t?.tool === 'hoe') speed = 6;
     const harvest = def.tool !== 'pick' || (correct && t.tier >= def.tier);
-    if (p.inWater && !p.onGround) speed /= 5; else if (!p.onGround && !p.flying) speed /= 5; else if (p.headInWater) speed /= 5;
+    if (p.inWater && !p.onGround) speed /= 5; else if (!p.onGround && !p.flying) speed /= 5; else if (p.headInWater) speed /= 5 / waterDigMul(p.armor[0]);
     const dmg = speed / def.hardness / (harvest ? 30 : 100);
     return { ticks: Math.ceil(1 / dmg), harvest };
   }
@@ -525,13 +578,11 @@ class Game {
     const def = BLOCKS[id];
     for (const f of this.mods.hooks.break) if (f(x, y, z, id) === false) return;
     if (def.onBreak?.({ x, y, z, game: this }) === false) return;
-    const tile = def.tiles.side, tx = (tile % COLS) * TILE, ty = Math.floor(tile / COLS) * TILE;
-    const img = this.atlasCanvas.getContext('2d').getImageData(tx, ty, 16, 16).data, cols = [];
-    for (let k = 0; k < 6; k++) { const i = ((k * 37) % 256) * 4; if (img[i + 3] > 0) cols.push(new THREE.Color(img[i] / 255, img[i + 1] / 255, img[i + 2] / 255)); }
-    if (cols.length) this.particles.blockBreak(x, y, z, cols);
+    this.particles.chips(x, y, z, def.tiles.side, COLS, 48);
     this.audio.brk(def.sound);
     const edits = [[x, y, z, 0]];
     if (def.door) edits.push([x, y + (def.door.up ? -1 : 1), z, 0]);
+    if (def.tall) { const oy = def.tall === 'bottom' ? y + 1 : y - 1, o = BLOCKS[this.world.get(x, oy, z)]; if (o?.tall && o.tall !== def.tall) edits.push([x, oy, z, 0]); }   // two-block plants go together
     // things that need support above
     for (let yy = y + 1; yy < y + 4; yy++) {
       const ab = BLOCKS[w.get(x, yy, z)] || BLOCKS[0];
@@ -543,12 +594,12 @@ class Game {
     }
     const was = def.liquid ? 0 : id;
     w.setMany(edits);
-    // water flows into the hole from a neighbour source
-    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) { const nb = w.get(x + dx, y + dy, z + dz); if (nb === B.water || nb === B.lava) { w.set(x, y, z, nb); break; } }
+    // liquids flow into the hole on their own (fluids.js, through neighbour updates)
     const key = this.beKey(x, y, z), be = this.blockEntities.get(key);
     if (be) { for (const s of be.items || be.slots || []) if (s) this.dropStack(s, x + 0.5, y + 0.5, z + 0.5); this.blockEntities.delete(key); }
     if (survival && this.player.mode !== 'creative') {
       const { harvest } = this.breakInfo(def);
+      if (this.player.held()) this.player.tried?.dig.add(this.player.held().id);
       this.player.damageHeld(1); this.player.exhaustion += 0.005;
       if (harvest) {
         let drop = def.drop, n = def.dropN ? def.dropN[0] + Math.floor(Math.random() * (def.dropN[1] - def.dropN[0] + 1)) : 1;
@@ -556,9 +607,16 @@ class Game {
         const bounty = this.player.held()?.ench?.bounty;
         if (bounty && def.xp) n *= 1 + Math.floor(Math.random() * (bounty + 1));
         if (def.name === 'gravel' && Math.random() < 0.12) drop = B.flint;
-        if (def.name.includes('leaves')) { if (Math.random() < 0.06) drop = B.oak_sapling; else if (def.name === 'oak_leaves' && Math.random() < 0.02) drop = B.apple; }
+        // multi-drop blocks (compound plant cells, flora leaves: sapling/sticks/apples rolled separately)
+        if (def.drops && !(this.player.held()?.ench?.gentlehand)) {
+          for (const [di0, lo, hi, ch] of def.drops) { const di = typeof di0 === 'function' ? di0() : di0; if (di && Math.random() < ch) { const k = lo + Math.floor(Math.random() * (hi - lo + 1)); if (k > 0) this.entities.dropItem(di, k, x + 0.5, y + 0.4, z + 0.5); } }
+          drop = 0;
+        } else if (def.name.includes('leaves')) { if (Math.random() < 0.06) drop = def.saplingDrop ?? B.oak_sapling; else if (def.name === 'oak_leaves' && Math.random() < 0.02) drop = B.apple; }
+        // Gentlehand: a block that drops something else (ore, glass, leaves, stone) drops itself, and gives no XP
+        const gentle = def.drop !== id && !def.door && def.crop === undefined && id !== B.kiln_lit ? gentleDrop(this.player.held(), def) : null;
+        if (gentle) { drop = gentle; n = 1; }
         if (drop) this.entities.dropItem(drop, n, x + 0.5, y + 0.4, z + 0.5);
-        if (def.xp) this.player.addXp(def.xp + Math.floor(Math.random() * 2));
+        if (def.xp && !gentle) this.player.addXp(def.xp + Math.floor(Math.random() * 2));
       }
       if (def.explosive) this.entities.explode(x + 0.5, y + 0.5, z + 0.5, def.explosive);
     }
@@ -567,13 +625,15 @@ class Game {
   dropStack(s, x, y, z) {
     const p = this.player;
     if (x === undefined) { const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion); x = p.pos.x + d.x; y = p.pos.y + 1.3; z = p.pos.z + d.z; }
-    this.entities.dropItem(s.id, s.n, x, y, z, s.ench || s.dmg ? { ench: s.ench, dmg: s.dmg } : null);
+    const { id, n, ...extra } = s;   // enchantments, damage, potion kind, trims, names all travel with the drop
+    this.entities.dropItem(id, n, x, y, z, Object.keys(extra).length ? extra : null);
   }
   dropHeld(all) {
     const p = this.player, s = p.held(); if (!s) return;
     const n = all ? s.n : 1;
     const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    this.entities.dropItem(s.id, n, p.pos.x + d.x * 0.5, p.pos.y + 1.3, p.pos.z + d.z * 0.5, s.ench || s.dmg ? { ench: s.ench, dmg: s.dmg } : null);
+    const { id, n: _n, ...extra } = s;
+    this.entities.dropItem(id, n, p.pos.x + d.x * 0.5, p.pos.y + 1.3, p.pos.z + d.z * 0.5, Object.keys(extra).length ? extra : null);
     const dr = this.entities.drops[this.entities.drops.length - 1]; if (dr) { dr.vel.set(d.x * 0.35, 0.15, d.z * 0.35); }
     s.n -= n; if (!s.n) p.inv[p.sel] = null;
     this.ui.refresh();
@@ -595,23 +655,28 @@ class Game {
     if (!click && this.useCd > 0) return;
     const s = p.held(), d = s && ITEMS[s.id];
     const { hit, ent } = this.target();
-    // eating / bow are hold actions
+    // items are asked first (planting, feeding, milking, bucketing a fish), then eating / bow are hold actions
+    if (ent && d?.onUseEntity) { if (!click && this.useCd > 0) return; this.useCd = 4; d.onUseEntity({ game: this, ent, stack: s }); this.swing = 6; return; }
+    if (hit && !p.sneak && hit.def.kitchenUse?.({ game: this, hit, stack: s, x: hit.x, y: hit.y, z: hit.z })) { this.useCd = 4; this.swing = 6; return; }
+    if (hit && d?.useOnBlock?.({ game: this, hit, stack: s })) { this.useCd = 4; this.swing = 6; return; }
     if (d?.food && (p.food < 20 || d.regen || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { if (!this.eating) this.eating = 1; return; }
-    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || p.mode === 'creative')) this.bowPull = 1; return; }
+    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || (B.tipped_arrow && p.count(B.tipped_arrow)) || p.mode === 'creative')) this.bowPull = 1; return; }
     if (!click && this.useCd > 0) return;
     this.useCd = 4;
+    if (ent && ent.def.onInteract) { ent.def.onInteract({ game: this, ent, stack: s }); this.swing = 6; return; }
     if (ent && d?.name === 'wheat' && ent.def.ai === 'passive') { this.particles.burst(ent.pos.x, ent.pos.y + 1, ent.pos.z, 0xff6080, 8); p.consumeHeld(); this.entities.spawn(ent.type, ent.pos.x, ent.pos.y, ent.pos.z); this.swing = 6; return; }
     if (d?.onUse) { d.onUse({ game: this, hit, stack: s }); this.swing = 6; return; }
     // liquids for buckets
     if (d && (d.name === 'bucket')) {
       const cam = this.camera, dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
       const lh = raycast(this.world, cam.position, dir, 5, (dd) => dd.liquid || dd.solid);
-      if (lh && lh.def.liquid) { this.world.set(lh.x, lh.y, lh.z, 0); p.consumeHeld(); p.give(lh.def.name === 'water' ? B.water_bucket : B.lava_bucket, 1); this.audio.play('splash'); this.swing = 6; }
+      if (lh && lh.def.liquid && (lh.def.flow ?? 0) === 0) { this.world.set(lh.x, lh.y, lh.z, 0); p.consumeHeld(); p.give((lh.def.fluid || lh.def.name) === 'water' ? B.water_bucket : B.lava_bucket, 1); this.audio.play('splash'); this.swing = 6; }
       return;
     }
     if (!hit) return;
     const hd = hit.def;
-    if (hd.onUse && !p.sneak) { hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s }); this.swing = 6; return; }
+    if (d?.name === 'water_bucket' && canWaterlog(hd) && !p.sneak && this.world.dim !== 1) { setWaterlogged(this, hit.x, hit.y, hit.z, true); this.audio.play('splash'); p.consumeHeld(); if (p.mode !== 'creative') p.give(B.bucket); this.swing = 6; return; }
+    if (hd.onUse && !p.sneak && hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s }) !== false) { this.swing = 6; return; }
     for (const f of this.mods.hooks.use) if (f(hit, s) === false) return;
     if (!p.sneak || !s) {
       if (hd.door) { this.toggleDoor(hit.x, hit.y, hit.z); this.swing = 6; return; }
@@ -639,7 +704,7 @@ class Game {
     if (hd.replaceable && !hd.liquid) { x = hit.x; y = hit.y; z = hit.z; }
     const cur = BLOCKS[Math.max(0, this.world.get(x, y, z))];
     if (!cur.replaceable) return;
-    if (y < 0 || y >= this.world.H) return;
+    if (this.world.get(x, y, z) < 0) return;   // section not loaded (no height limit otherwise)
     const pd = BLOCKS[place];
     if (place === B.wheat_0 && this.world.get(x, y - 1, z) !== B.farmland) return;
     if ((pd.shape === 'cross' && pd.name !== 'reeds') && ![B.grass, B.dirt, B.farmland, B.ashsoil].includes(this.world.get(x, y - 1, z))) return;
@@ -663,6 +728,8 @@ class Game {
     for (const f of this.mods.hooks.place) if (f(x, y, z, place) === false) return;
     this.world.set(x, y, z, place);
     if (place === B.kiln || place === B.chest) this.blockEntity(x, y, z, BLOCKS[place].ui);
+    if (place === B.beacon) this.blockEntity(x, y, z, 'beacon');
+    if (place === B.ash_skull) this.trySummon(x, y, z);
     if (BLOCKS[place].onPlace) BLOCKS[place].onPlace({ x, y, z, game: this });
     // lava + water make obsidian / cobble
     if (place === B.water || place === B.lava) this.liquidContact(x, y, z);
@@ -690,8 +757,8 @@ class Game {
     if (!this.mouse.right || !d?.food) { this.eating = 0; return; }
     this.eating++;
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
-    if (this.eating >= 32) {
-      p.food = Math.min(20, p.food + d.food); p.saturation = Math.min(p.food, p.saturation + d.food * (SATURATION[d.name] ?? 0.6) * 2);
+    if (this.eating >= (d.eatTicks ?? 32)) {
+      p.food = Math.min(20, p.food + d.food); p.saturation = Math.min(p.food, p.saturation + d.food * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2);
       if (d.regen) { p.health = Math.min(20, p.health + 8); }
       p.consumeHeld(); this.audio.play('burp'); this.eating = 0; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }
@@ -700,11 +767,16 @@ class Game {
     const p = this.player, s = p.held(), pull = Math.min(1, this.bowPull / 20);
     this.bowPull = 0;
     if (!s || ITEMS[s.id].name !== 'bow' || pull < 0.1) return;
-    if (p.mode !== 'creative') { if (!p.count(B.arrow)) return; p.take(B.arrow, 1); }
+    // a tipped arrow is shot first and carries its flask (kind in dmg); Boundless keeps the arrow
+    let tip;
+    const ti = B.tipped_arrow ? p.inv.findIndex(x => x?.id === B.tipped_arrow) : -1;
+    if (ti >= 0) { tip = p.inv[ti].dmg | 0; if (p.mode !== 'creative') { if (--p.inv[ti].n <= 0) p.inv[ti] = null; this.ui.refresh(); } }
+    else if (p.mode !== 'creative') { if (!p.count(B.arrow)) return; if (!keepsArrow(s)) p.take(B.arrow, 1); }
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const power = pull * (1 + (s.ench?.power || 0) * 0.25);
     this.entities.shoot('arrow', this.camera.position.clone().addScaledVector(dir, 0.5), dir, p, power);
-    const pr = this.entities.projectiles[this.entities.projectiles.length - 1]; if (pr && s.ench?.flame) pr.flame = true;
+    const pr = this.entities.projectiles[this.entities.projectiles.length - 1];
+    if (pr) { if (s.ench?.flame) pr.flame = true; pr.pot = tip; pr.knock = arrowKnock(s); }
     p.damageHeld(1);
   }
 
@@ -714,7 +786,7 @@ class Game {
     const k = this.beKey(x, y, z);
     let be = this.blockEntities.get(k);
     if (!be) {
-      be = type === 'kiln' ? { type, slots: [null, null, null], burn: 0, burnMax: 0, progress: 0 } : { type, items: new Array(27).fill(null) };
+      be = BE_TYPES[type] ? Object.assign({ type }, BE_TYPES[type]()) : type === 'kiln' ? { type, slots: [null, null, null], burn: 0, burnMax: 0, progress: 0 } : type === 'beacon' ? { type, primary: null, secondary: null } : { type, items: new Array(27).fill(null) };
       const loot = type === 'chest' ? this.gen.lootAt?.(x, y, z, this.world.dim) : null;
       if (loot?.length) for (const it of loot) be.items[(it.slot ?? Math.floor(Math.random() * 27)) % 27] = { id: it.id, n: it.n };
       else if (type === 'chest' && this.isShrineChest(x, y, z)) this.fillLoot(be, x, y, z);
@@ -744,14 +816,19 @@ class Game {
         this.ui.loreScreen(text, `${this.world.dim}:${x},${y},${z}`); break;
       }
       case 'bed': this.sleep(x, y, z); break;
+      default: if (UI_SCREENS[def.ui]) UI_SCREENS[def.ui](this, BE_TYPES[def.ui] ? this.blockEntity(x, y, z, def.ui) : null, x, y, z); break;
+      case 'beacon': this.ui.beaconScreen(this.blockEntity(x, y, z, 'beacon'), this.beaconLevels(x, y, z)); break;
+      case 'anvil': this.ui.anvilScreen(); break;
+      case 'grindstone': this.ui.grindstoneScreen(); break;
     }
   }
   tickBlockEntities() {
     const prefix = this.world.dim + ':';
     for (const [k, be] of this.blockEntities) {
+      if (BE_TICK[be.type] && k.startsWith(prefix)) { const [x, y, z] = k.slice(prefix.length).split(',').map(Number); if (this.world.loadedAt(x, z)) try { BE_TICK[be.type](this, be, x, y, z); } catch (e) { console.error(e); } continue; }
       if (be.type !== 'kiln' || !k.startsWith(prefix)) continue;
       const [x, y, z] = k.slice(prefix.length).split(',').map(Number);
-      if (!this.world.loadedAt(x, z)) continue;
+      if (!this.world.loadedAt(x, z, y)) continue;
       const [inp, fuel, out] = be.slots;
       const res = inp && SMELT[inp.id];
       const canOut = res && (!out || (out.id === res && out.n < 64));
@@ -779,6 +856,10 @@ class Game {
   // ---------- world updates ----------
   onBlockChanged(x, y, z, old, b) {
     const w = this.world;
+    this.events.emit('neighbor', x, y, z, old, b);
+    for (const s of this.systems) if (s.onNeighbor) {
+      try { s.onNeighbor(this, x, y, z, old, b); for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) s.onNeighbor(this, x + dx, y + dy, z + dz, old, b, true); } catch (e) { console.error(e); }
+    }
     if (!BLOCKS[b]?.solid || BLOCKS[b]?.liquid) { const ab = w.get(x, y + 1, z); if (ab > 0 && BLOCKS[ab].gravity) this.fallQueue.push([x, y + 1, z, this.ticks + 2]); }
     if (BLOCKS[b]?.gravity) this.fallQueue.push([x, y, z, this.ticks + 2]);
   }
@@ -790,7 +871,8 @@ class Game {
       const [x, y, z] = q, id = w.get(x, y, z);
       if (id <= 0 || !BLOCKS[id].gravity) continue;
       let yy = y - 1;
-      while (yy > 0) { const b = w.get(x, yy, z); if (b > 0 && (BLOCKS[b].solid && !BLOCKS[b].liquid)) break; if (b < 0) break; yy--; }
+      // no world floor: a falling block stops on ground or at an unloaded section
+      while (yy > y - 512) { const b = w.get(x, yy, z); if (b > 0 && (BLOCKS[b].solid && !BLOCKS[b].liquid)) break; if (b < 0) break; yy--; }
       if (yy + 1 < y) { w.setMany([[x, y, z, 0], [x, yy + 1, z, id]]); this.audio.place(BLOCKS[id].sound); }
     }
     this.fallQueue = keep;
@@ -798,8 +880,10 @@ class Game {
   randomTicks() {
     const w = this.world, p = this.player, pcx = Math.floor(p.pos.x / 16), pcz = Math.floor(p.pos.z / 16);
     const R = Math.random;
+    const rt = this.systems.filter(s => s.randomTick);
     const tick = (x, y, z, id) => {
       const d = BLOCKS[id];
+      for (const s of rt) if (s.randomTick(this, x, y, z, id) === true) return;   // a package handled it
       if (d.crop !== undefined && d.crop < 3 && R() < 0.12) w.set(x, y, z, id + 1);
       else if (id === B.oak_sapling && R() < 0.06) this.growTree(x, y, z);
       else if (id === B.dirt && w.get(x, y + 1, z) === 0 && R() < 0.3) {
@@ -834,7 +918,7 @@ class Game {
     if (this.daylight > 0.4) { if (house) this.events.emit('flag', 'house'); return; }
     if (this.entities.list.some(e => e.def.hostile && e.pos.distanceTo(p.pos) < 8 && !e.dead)) { this.ui.toast('Not now.'); return; }
     document.body.classList.add('sleeping');
-    setTimeout(() => { this.time = 0; document.body.classList.remove('sleeping'); if (house) this.events.emit('flag', 'house'); }, 1800);
+    setTimeout(() => { this.time = 0; document.body.classList.remove('sleeping'); this.events.emit('sleep'); if (house) this.events.emit('flag', 'house'); }, 1800);
   }
   isHouse(bx, by, bz) {
     const w = this.world, seen = new Set(), q = [[bx, by + 1, bz]];
@@ -856,6 +940,21 @@ class Game {
     return seen.size >= 6 && roof > 0;
   }
 
+  // ---------- package hooks ----------
+  schedule(x, y, z, delay, kind) {
+    const h = this.sched, item = [this.ticks + Math.max(1, delay | 0), x, y, z, kind];
+    h.push(item);
+    for (let i = h.length - 1; i > 0;) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; }
+  }
+  tickSchedule(max = 512) {
+    const h = this.sched;
+    for (let n = 0; n < max && h.length && h[0][0] <= this.ticks; n++) {
+      const top = h[0], last = h.pop();
+      if (h.length) { h[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } }
+      const [, x, y, z, kind] = top;
+      for (const s of this.systems) if (s.onScheduled) try { s.onScheduled(this, x, y, z, kind); } catch (e) { console.error(e); }
+    }
+  }
   // ---------- cages, traps, rift frames ----------
   tickCages() {
     const w = this.world, p = this.player, cage = B.spawner_cage;
@@ -883,6 +982,55 @@ class Game {
     const bx = Math.floor(p.pos.x), by = Math.floor(p.pos.y), bz = Math.floor(p.pos.z);
     for (let dy = -4; dy <= 0; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++)
       if (w.get(bx + dx, by + dy, bz + dz) === B.blastkeg) { w.set(bx + dx, by + dy, bz + dz, 0); this.audio.play('fuse'); setTimeout(() => this.entities.explode(bx + dx + 0.5, by + dy + 0.5, bz + dz + 0.5, 4), 1500 + Math.random() * 300); }
+  }
+  // three ash skulls on a T of ashsoil wake the Triad
+  trySummon(x, y, z) {
+    const w = this.world, S = B.ash_skull, A = B.ashsoil;
+    for (const [ax, az] of [[1, 0], [0, 1]]) for (let o = -2; o <= 0; o++) {
+      const cx = x + ax * (o + 1), cz = z + az * (o + 1);
+      const sk = [-1, 0, 1].map(k => [cx + ax * k, y, cz + az * k]);
+      if (!sk.every(([a, b, c]) => w.get(a, b, c) === S)) continue;
+      const body = [-1, 0, 1].map(k => [cx + ax * k, y - 1, cz + az * k]).concat([[cx, y - 2, cz]]);
+      if (!body.every(([a, b, c]) => w.get(a, b, c) === A)) continue;
+      w.setMany(sk.concat(body).map(([a, b, c]) => [a, b, c, 0]));
+      this.entities.spawn('ashen_triad', cx + 0.5, y - 2, cz + 0.5);
+      this.audio.play('boss'); return true;
+    }
+    return false;
+  }
+  beaconLevels(x, y, z) {
+    const w = this.world, ok = new Set([B.iron_block, B.gold_block, B.skycrystal_block, B.lumen_block, B.azurite_block]);
+    let lv = 0;
+    for (let L = 1; L <= 4; L++) {
+      for (let dz = -L; dz <= L; dz++) for (let dx = -L; dx <= L; dx++) if (!ok.has(w.get(x + dx, y - L, z + dz))) return lv;
+      lv = L;
+    }
+    return lv;
+  }
+  tickBeacons() {
+    const p = this.player, prefix = this.world.dim + ':';
+    this.beams ||= new Map();
+    const seen = new Set();
+    for (const [k, be] of this.blockEntities) {
+      if (be.type !== 'beacon' || !k.startsWith(prefix)) continue;
+      const [x, y, z] = k.slice(prefix.length).split(',').map(Number);
+      if (Math.hypot(x - p.pos.x, z - p.pos.z) > 160 || this.world.get(x, y, z) !== B.beacon) continue;
+      const lv = this.beaconLevels(x, y, z), lit = lv > 0 && this.world.skyExposed(x, y, z);
+      if (lit) {
+        seen.add(k);
+        if (!this.beams.has(k)) {
+          const m = new THREE.Mesh(new THREE.BoxGeometry(0.35, 600, 0.35), new THREE.MeshBasicMaterial({ color: 0xbff8ff, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+          m.position.set(x + 0.5, y + 300.5, z + 0.5); this.scene.add(m); this.beams.set(k, m);
+        }
+        const r = 10 + lv * 10;
+        if (Math.abs(p.pos.x - x) < r && Math.abs(p.pos.z - z) < r && Math.abs(p.pos.y - y) < r + 64) {
+          const t = (9 + lv * 2) * 20;
+          if (be.primary) p.fx.add(be.primary, be.secondary === be.primary ? 2 : 1, t);
+          if (be.secondary && be.secondary !== be.primary) p.fx.add(be.secondary, 1, t);
+        }
+      }
+    }
+    for (const [k, m] of this.beams) if (!seen.has(k)) { this.scene.remove(m); this.beams.delete(k); }
   }
   // an eye in each of the twelve frames wakes the gate
   setEye(x, y, z) {
@@ -970,7 +1118,7 @@ class Game {
     // find an existing portal nearby
     for (let r = 0; r <= 16; r++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
-      for (let y = 1; y < 127; y++) if (w.get(x + dx, y, z + dz) === a.portal && w.get(x + dx, y - 1, z + dz) !== a.portal) { p.pos.set(x + dx + 0.5, y, z + dz + 0.5); p.prev.copy(p.pos); return; }
+      for (let y = Math.floor(p.pos.y) - 64; y < Math.floor(p.pos.y) + 64; y++) if (w.get(x + dx, y, z + dz) === a.portal && w.get(x + dx, y - 1, z + dz) !== a.portal) { p.pos.set(x + dx + 0.5, y, z + dz + 0.5); p.prev.copy(p.pos); return; }
     }
     // build one
     let y;
@@ -987,6 +1135,7 @@ class Game {
   }
   safeY(x, z) {
     const w = this.world;
+    if (w.dim === 1 && this.gen.emberSafeY) return this.gen.emberSafeY(x, z);
     if (w.dim === 1) {
       for (let yy = 100; yy > 33; yy--) if (w.get(x, yy, z) === 0 && w.get(x, yy + 1, z) === 0 && BLOCKS[w.get(x, yy - 1, z)]?.solid) return yy;
       w.setMany([[x, 63, z, B.cinderstone], [x, 64, z, 0], [x, 65, z, 0]]); return 64;
@@ -1076,7 +1225,7 @@ class Game {
       case 'tp': p.pos.set(+a[0], +a[1], +a[2]); p.prev.copy(p.pos); p.vel.set(0, 0, 0); p.frozen = true; break;
       case 'time': { const v = a[1]; this.time = v === 'day' ? 1000 : v === 'night' ? 13000 : v === 'noon' ? 6000 : +v || 0; say('Time set to ' + this.time); break; }
       case 'gamemode': p.mode = a[0]?.startsWith('c') ? 'creative' : 'survival'; if (p.mode === 'survival') p.flying = false; say('Game mode: ' + p.mode); this.ui.lastStats = null; break;
-      case 'dim': { const d = { overworld: 0, ember: 1, nether: 1, void: 2 }[a[0]]; if (d === undefined) say('Realms: overworld, ember, void'); else this.travel(null, d); break; }
+      case 'dim': { const d = { overworld: 0, ember: 1, void: 2 }[a[0]]; if (d === undefined) say('Realms: overworld, ember, void'); else this.travel(null, d); break; }
       case 'spawn': { if (!MOBS[a[0]]) { say('Mobs: ' + Object.keys(MOBS).join(', ')); break; } const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion); this.entities.spawn(a[0], p.pos.x + d.x * 3, p.pos.y + 1, p.pos.z + d.z * 3); break; }
       case 'structure': { const f = this.mods.structures[a[0]]; if (!f) { say('Structures: ' + (Object.keys(this.mods.structures).join(', ') || 'none (mods can add them)')); break; } const list = []; f((x, y, z, b) => list.push([x, y, z, b]), Math.floor(p.pos.x) + 2, Math.floor(p.pos.y), Math.floor(p.pos.z) + 2, this); this.world.setMany(list); say(`Built ${a[0]} (${list.length} blocks)`); break; }
       case 'heal': Object.assign(p, { health: 20, food: 20, saturation: 10 }); this.ui.lastStats = null; break;

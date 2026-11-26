@@ -303,3 +303,21 @@ body.sleeping .hud::after { content: ''; position: absolute; inset: 0; backgroun
 @keyframes emerge { from { opacity: 0; letter-spacing: 0.5em; filter: blur(6px); } to { opacity: 1; } }
 .off-hud { position: absolute; left: calc(var(--slot) * -1.4); bottom: var(--px); background: rgba(28, 25, 36, 0.6); }
 .offhand { margin-top: calc(var(--gui) * 4px); }
+.beacon-rows { display: flex; flex-direction: column; gap: calc(var(--gui) * 3px); margin-bottom: calc(var(--gui) * 4px); }
+.beacon-row { display: flex; gap: calc(var(--gui) * 3px); } .beacon-row.off { opacity: 0.25; }
+.beacon-fx { font: inherit; font-size: 1.6em; width: calc(var(--slot) * 1.2); height: calc(var(--slot) * 1.2); background: #1c1924; border: var(--px) solid #000; cursor: pointer; text-shadow: 0 0 calc(var(--gui) * 3px) currentColor; }
+.beacon-fx.on { background: #3a3450; outline: calc(var(--px) * 2) solid #bff8ff; }
+.fx-row { position: absolute; right: calc(var(--gui) * 4px); bottom: calc(var(--gui) * 4px); display: flex; gap: calc(var(--gui) * 4px); font-size: 1.6em; text-shadow: 0 0 calc(var(--gui) * 3px) currentColor; }
+.title-screen.quiet { background: radial-gradient(ellipse at 50% 55%, rgba(7, 6, 11, 0.15), rgba(7, 6, 11, 0.85) 75%) !important; }
+.screen-wrap:has(.title-screen) { background: transparent; }
+/* classic front page: no animation, textured background, glowing name, plain pixel text */
+.title-screen.classic { background-size: 64px 64px; image-rendering: pixelated; cursor: pointer; justify-content: flex-start; padding-top: 14vh; gap: calc(var(--gui) * 10px); animation: none !important; }
+.title-screen.classic .logo { animation: none !important; letter-spacing: 0.08em; color: #ffb347;
+  text-shadow: calc(var(--px) * 3) calc(var(--px) * 3) 0 #3a1a00, 0 0 calc(var(--gui) * 10px) #ff8a20aa, 0 0 calc(var(--gui) * 24px) #ff6a0066; }
+.title-screen.classic .title-hint { color: #e8e0d8; font-size: 1.2em; text-shadow: var(--px) var(--px) 0 #000; margin-top: calc(var(--gui) * 20px); }
+.title-screen.classic .title-ver { position: absolute; left: calc(var(--gui) * 3px); bottom: calc(var(--gui) * 2px); color: #fff; text-shadow: var(--px) var(--px) 0 #000; font-size: 0.9em; }
+.screen-wrap:has(.title-screen.classic) { background: transparent; }
+.book-btn { cursor: pointer; align-self: flex-start; }
+.recipe-book { display: grid; grid-template-columns: repeat(9, var(--slot)); max-height: calc(var(--slot) * 3); overflow-y: auto; margin-bottom: calc(var(--gui) * 4px); background: #15121b; }
+.recipe-book.hidden { display: none; }
+.recipe-book .slot { cursor: pointer; } .recipe-book .slot.cant { opacity: 0.35; }

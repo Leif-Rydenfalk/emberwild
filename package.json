@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.js src/worker.js --bundle --format=esm --minify --sourcemap --target=es2022 --alias:three=./vendor/three.module.js --outdir=dist && gzip -9kf dist/main.js dist/worker.js style.css",
+    "build": "esbuild src/main.js src/worker.js src/lodworker.js --bundle --format=esm --minify --sourcemap --target=es2022 --alias:three=./vendor/three.module.js --outdir=dist && gzip -9kf dist/main.js dist/worker.js dist/lodworker.js style.css && mkdir -p dist/pkg && cp src/core/pkg/core_bg.wasm dist/pkg/core_bg.wasm",
+    "test": "node --test test/*.test.mjs",
     "iter": "npm run build && rm -rf _iter/$V && mkdir -p _iter/$V && cp -rp dist style.css style.css.gz _iter/$V/ && sed -e 's#<script type=\"importmap\">.*</script>##' -e 's#src=\"src/main.js\"#src=\"dist/main.js?v='$V'\"#' -e 's#content=\"dev\"#content=\"'$V'\"#' -e 's#href=\"style.css\"#href=\"style.css?v='$V'\"#' index.html > _iter/$V/index.html && ln -s ../../vendor _iter/$V/vendor && ln -s ../../mods _iter/$V/mods",
     "publish": "npm run iter && echo $V > _iter/$V/version.txt && ln -sfn _iter/$V emberwild"
   },

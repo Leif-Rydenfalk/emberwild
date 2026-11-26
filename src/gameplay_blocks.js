@@ -2,6 +2,7 @@
 // Imported by structures.js (so the worker knows them) and by main.js; registration order is fixed.
 import { registerBlock as R, registerItem as I, BY_NAME } from './blocks.js';
 import { addPainter } from './textures.js';
+import './content/index.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 255];
 const shade = (c, f) => [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f), c[3] ?? 255];
@@ -48,13 +49,71 @@ R(607, 'lectern', { tex: { top: 'lectern_top', side: 'lectern_side', bottom: 'oa
 R(608, 'barrel', { tex: { top: 'barrel_top', side: 'barrel_side' }, hardness: 2.5, tool: 'axe', sound: 'wood', ui: 'chest' });
 R(609, 'hearth_bell', { shape: 'boxes', boxes: [[4, 2, 4, 12, 15, 12]], tex: 'hearth_bell', hardness: 5, tool: 'pick', sound: 'glass', ui: 'bell', light: 3 });
 
+addPainter('ash_skull', paint((px, r) => { for (let y = 3; y < 15; y++) for (let x = 2; x < 14; x++) px(x, y, shade(hex('#3a3632'), 0.8 + r() * 0.3)); for (const [x, y] of [[4, 7], [5, 7], [10, 7], [11, 7], [4, 8], [11, 8]]) px(x, y, hex('#ff5020')); for (let x = 5; x < 11; x += 2) px(x, 12, hex('#d8d0c0')); }));
+addPainter('beacon', paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const edge = x === 0 || y === 0 || x === 15 || y === 15; const core = Math.abs(x - 7.5) < 3 && Math.abs(y - 7.5) < 3; px(x, y, edge ? [200, 240, 255, 255] : core ? [180, 255, 250, 255] : [90, 200, 220, 110]); } }));
+addPainter('lumen_block', paint((px, r) => { fill(px, r, hex('#2ad08a'), 0.1); frame(px, hex('#7affc0')); for (let k = 3; k < 13; k += 3) px(k, k, [255, 255, 255, 255]); }));
+addPainter('item_triad_star', paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5), d = Math.min(dx, dy) + Math.max(dx, dy) * 0.35; if (d < 3.4) px(x, y, shade(hex('#fff4c0'), 1.25 - d * 0.12 + r() * 0.1)); } px(7, 7, [255, 255, 255, 255]); px(8, 8, [255, 255, 255, 255]); }));
+R(610, 'ash_skull', { shape: 'boxes', boxes: [[4, 0, 4, 12, 8, 12]], tex: 'ash_skull', hardness: 1, sound: 'stone' });
+R(611, 'beacon', { tex: 'beacon', opaque: false, cutout: true, light: 15, hardness: 3, sound: 'glass', ui: 'beacon' });
+R(612, 'lumen_block', { tex: 'lumen_block', hardness: 5, tool: 'pick', tier: 2 });
+I(1410, 'triad_star', { maxStack: 64 });
+
 I(1400, 'lumen_shard', { display: 'Lumen Shard' });
 I(1401, 'enchanted_book', { maxStack: 1 });
 I(1402, 'name_tag');
+// a tied bundle of small loose things (flowers, plants, seeds): one slot, up to 64 items, no bundles inside
+addPainter('item_gathered_bundle', paint((px, r) => {
+  const stems = [hex('#4a8a3a'), hex('#3a7a2a'), hex('#5a9a3a')], heads = [hex('#ff5a6a'), hex('#ffe04a'), hex('#b07aff'), hex('#ffffff'), hex('#ff9a3a')];
+  for (let k = 0; k < 7; k++) { const x = 4 + k; for (let y = 6; y < 15; y++) px(x + ((y < 9 ? (k - 3) * (9 - y) * 0.25 : 0) | 0), y, stems[k % 3]); }
+  for (let k = 0; k < 7; k++) { const x = 3 + k * 1.5 | 0, y = 2 + (k % 3); px(x, y, heads[k % 5]); px(x + 1, y, heads[k % 5]); px(x, y + 1, shade(heads[k % 5], 0.8)); }
+  for (let x = 4; x < 12; x++) { px(x, 10, hex('#c8a860')); px(x, 11, hex('#a8884a')); }
+}));
+I(2000, 'gathered_bundle', { maxStack: 1, display: 'Bundle' });
 
 // villager professions: workstation block name -> profession id (used by entities/trading)
+// the classic thirteen (one block each, lit kilns count as the same station) plus the old anvil blacksmith
 export const WORKSTATIONS = {
-  anvil: 'smith', smithing_table: 'smith', grindstone: 'smith', fletching_table: 'fletcher', loom: 'weaver',
-  composter: 'farmer', cartography_table: 'cartographer', lectern: 'scribe', barrel: 'fisher',
+  blast_kiln: 'armorer', blast_kiln_lit: 'armorer', smoke_oven: 'butcher', smoke_oven_lit: 'butcher',
+  cartography_table: 'cartographer', brewing_stand: 'cleric', composter: 'farmer', barrel: 'fisherman',
+  fletching_table: 'fletcher', cauldron: 'leatherworker', lectern: 'librarian', stonecutter: 'mason',
+  loom: 'shepherd', smithing_table: 'toolsmith', grindstone: 'weaponsmith', anvil: 'smith',
 };
-export const GAMEPLAY_BLOCKS = Object.keys(WORKSTATIONS).concat(['hearth_bell']).map(n => BY_NAME[n]);
+export const GAMEPLAY_BLOCKS = Object.keys(WORKSTATIONS).concat(['hearth_bell']).map(n => BY_NAME[n]).filter(x => x !== undefined);
+
+// ---------- villager stations and gear (blocks 613-649, items 1411-1449; Villager builder) ----------
+// The cauldron is the leatherworker's station. Leather and chain armour, the saddle and the two explorer charts
+// are what the folk sell; each registers only when no other package already has that name.
+const CAUL = hex('#3a3a42');
+const art = (rows, pal) => paint((px, r) => rows.forEach((row, y) => [...row].forEach((ch, x) => { if (pal[ch]) px(x, y, shade(pal[ch], 0.92 + r() * 0.16)); })));
+const ARMOR_ART = [
+  ['', '', '', '....mmmmmmmm', '...mddddddddm', '...md......dm', '...md......dm', '...m........m'],
+  ['', '', '...mm......mm', '..mddm....mddm', '..mdddmmmmdddm', '...mddddddddm', '....mddddddm', '....mddddddm', '....mddddddm', '....mddddddm', '....mmmmmmmm'],
+  ['', '', '', '....mmmmmmmm', '....mddddddm', '....mddmmddm', '....mdm..mdm', '....mdm..mdm', '....mdm..mdm', '....mmm..mmm'],
+  ['', '', '', '', '', '', '', '...mdm....mdm', '...mdm....mdm', '..mddm....mddm', '..mmmm....mmmm'],
+];
+const SLOTS4 = ['helmet', 'chestplate', 'leggings', 'boots'];
+const VP = {
+  cauldron_side: paint((px, r) => { fill(px, r, CAUL, 0.1); for (let x = 0; x < 16; x++) { px(x, 0, shade(CAUL, 1.4)); px(x, 15, shade(CAUL, 0.7)); } for (let y = 12; y < 16; y++) for (let x = 4; x < 12; x++) px(x, y, [0, 0, 0, 0]); }),
+  cauldron_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, x < 2 || x > 13 || y < 2 || y > 13 ? shade(CAUL, 1.2 + r() * 0.1) : shade(hex('#1a1a20'), 0.9 + r() * 0.2)); }),
+  item_saddle: art(['', '', '', '....bbbbbb', '...bBBBBBBb', '..bBBBBBBBBb', '..bbbbbbbbbb', '....s....s', '....s....s', '...ii....ii'], { b: hex('#6a3a1a'), B: hex('#9a5a2a'), s: hex('#3a2a1a'), i: hex('#b0b0b8') }),
+  item_tide_chart: art(['', '..pppppppppp', '..pwwwwwwwwp', '..pwwbbwwwwp', '..pwbbbbwwwp', '..pwwbbbbwwp', '..pwwwbbrwwp', '..pwwwwbbwwp', '..pwwwwwwwwp', '..pppppppppp'], { p: hex('#8a6a3a'), w: hex('#e8dcb8'), b: hex('#3a6ab0'), r: hex('#c03020') }),
+  item_wild_chart: art(['', '..pppppppppp', '..pwwwwwwwwp', '..pwggwwwwwp', '..pwgGgwwggp', '..pwwggwgGgp', '..pwwwwrggwp', '..pwwwwwwwwp', '..pwwwwwwwwp', '..pppppppppp'], { p: hex('#8a6a3a'), w: hex('#e8dcb8'), g: hex('#3a7a2a'), G: hex('#1a4a1a'), r: hex('#c03020') }),
+};
+SLOTS4.forEach((s, i) => {
+  VP['item_leather_' + s] = art(ARMOR_ART[i], { m: hex('#5a3418'), d: hex('#a0623a') });
+  VP['item_chain_' + s] = art(ARMOR_ART[i].map(row => row.replace(/d/g, (c, k) => (k % 2 ? 'd' : 'c'))), { m: hex('#4a4a52'), d: hex('#8a8a96'), c: hex('#3a3a42') });
+});
+for (const [n, f] of Object.entries(VP)) addPainter(n, f);
+const freeName = n => BY_NAME[n] === undefined;
+if (freeName('cauldron')) R(613, 'cauldron', { tex: { top: 'cauldron_top', side: 'cauldron_side', bottom: 'cauldron_side' }, shape: 'boxes',
+  boxes: [[0, 3, 0, 16, 5, 16], [0, 0, 0, 4, 16, 2], [12, 0, 0, 16, 16, 2], [0, 0, 14, 4, 16, 16], [12, 0, 14, 16, 16, 16], [0, 5, 0, 16, 16, 2], [0, 5, 14, 16, 16, 16], [0, 5, 2, 2, 16, 14], [14, 5, 2, 16, 16, 14]],
+  hardness: 2, tool: 'pick', display: 'Cauldron' });
+const LEATHER = { points: [1, 3, 2, 1], dur: [55, 80, 75, 65] }, CHAIN = { points: [2, 5, 4, 1], dur: [165, 240, 225, 195] };
+SLOTS4.forEach((s, si) => {
+  const cap = s[0].toUpperCase() + s.slice(1);
+  if (freeName('leather_' + s)) I(1411 + si, 'leather_' + s, { armor: { slot: si, points: LEATHER.points[si], toughness: 0 }, durability: LEATHER.dur[si], display: 'Leather ' + ({ helmet: 'Cap', chestplate: 'Tunic', leggings: 'Pants', boots: 'Boots' })[s] });
+  if (freeName('chain_' + s)) I(1415 + si, 'chain_' + s, { armor: { slot: si, points: CHAIN.points[si], toughness: 0 }, durability: CHAIN.dur[si], display: 'Chain ' + cap });
+});
+if (freeName('saddle')) I(1419, 'saddle', { maxStack: 1, display: 'Saddle' });
+if (freeName('tide_chart')) I(1420, 'tide_chart', { maxStack: 1, display: 'Ocean Explorer Map', chart: 'tide' });
+if (freeName('wild_chart')) I(1421, 'wild_chart', { maxStack: 1, display: 'Woodland Explorer Map', chart: 'wild' });

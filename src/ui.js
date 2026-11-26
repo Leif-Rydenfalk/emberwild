@@ -1,12 +1,14 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS } from './blocks.js';
 import { TILE, COLS } from './textures.js';
-import { matchRecipe, SMELT, FUEL } from './recipes.js';
+import { matchRecipe, SMELT, FUEL, RECIPES } from './recipes.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
-import { ENCHANTS, rollEnchants, enchantName, anvilCombine, grind } from './enchant.js';
+import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman } from './enchant.js';
 import { price } from './trades.js';
+import { EFFECTS } from './effects.js';
 
+const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -43,8 +45,8 @@ export class UI {
   }
 
   // ---------- icons ----------
-  icon(id, ench) {
-    const k = id + (ench ? 'e' : '');
+  icon(id, ench, tint) {
+    const k = id + (ench ? 'e' : '') + (tint ? tint : '');
     if (this.iconCache[k]) return this.iconCache[k];
     const def = ITEMS[id], atlas = this.game.atlasCanvas;
     const c = document.createElement('canvas'); c.width = c.height = 32;
@@ -62,6 +64,9 @@ export class UI {
       const [ix, iy] = tileXY(def.icon);
       g.drawImage(atlas, ix, iy, 16, 16, 0, 0, 32, 32);
     }
+    if (tint) {   // potion and trim colours
+      g.save(); g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.55; g.fillStyle = tint; g.fillRect(0, 0, 32, 32); g.restore();
+    }
     if (ench) {
       g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(180,90,255,0.35)'; g.fillRect(0, 0, 32, 32);
     }
@@ -78,8 +83,9 @@ export class UI {
     el.innerHTML = '';
     el.classList.toggle('ench', !!stack?.ench);
     if (!stack) return;
-    const img = $('img'); img.src = this.icon(stack.id, !!stack.ench); img.draggable = false; el.appendChild(img);
+    const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
+    else if (stack.items) el.appendChild($('span', 'count', this.bundleCount(stack)));
     const d = ITEMS[stack.id];
     if (d?.durability && stack.dmg) {
       const f = 1 - stack.dmg / d.durability, bar = $('div', 'dur'), fill = $('div');
@@ -92,11 +98,15 @@ export class UI {
     if (!stack) return;
     const d = ITEMS[stack.id];
     let h = `<b>${esc(d.display)}</b>`;
-    if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${esc(enchantName(k, stack.ench[k]))}</div>`;
-    if (d.damage) h += `<div class="dim">+${d.damage} attack damage</div>`;
-    if (d.armor) h += `<div class="dim">+${d.armor.points} armor</div>`;
-    if (d.food) h += `<div class="dim">Restores ${d.food} hunger</div>`;
-    if (d.durability) h += `<div class="dim">Durability ${d.durability - (stack.dmg || 0)} / ${d.durability}</div>`;
+    // nothing is known before trying: each line appears only after the player has used the thing that way
+    const tried = this.game.player.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
+    const kn = this.game.player.knownEnch || new Set();
+    if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${kn.has(k) ? esc(enchantName(k, stack.ench[k])) : RUNES[(k.length * 7 + k.charCodeAt(0)) % RUNES.length].repeat(stack.ench[k])}</div>`;
+    if (d.damage && knows('hit')) h += `<div class="dim">+${d.damage} ᛏ</div>`;
+    if (d.armor && knows('wear')) h += `<div class="dim">+${d.armor.points} ᛉ</div>`;
+    if (d.food && knows('eat')) h += `<div class="dim">+${d.food} ◆</div>`;
+    if (d.durability && knows('wear') || d.durability && knows('hit') || d.durability && knows('dig')) h += `<div class="dim">${d.durability - (stack.dmg || 0)} / ${d.durability}</div>`;
+    const t = d.tipOf?.(stack); if (t) h += `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
     this.tooltip.innerHTML = h; this.tooltip.style.display = 'block';
     const r = el.getBoundingClientRect(); this.tooltip.style.left = r.right + 8 + 'px'; this.tooltip.style.top = r.top + 'px';
@@ -146,13 +156,16 @@ export class UI {
       const b = Math.ceil(p.air / 30);
       h.querySelector('.bubbles').innerHTML = p.headInWater || p.air < 300 ? Array.from({ length: Math.max(0, b) }, () => `<img src="${ICONS.bubble}">`).join('') : '';
     }
+    const fx = p.fx ? Object.entries(p.fx.on) : [];
+    const fk = fx.map(([n, e]) => n + e.level).join();
+    if (fk !== this.lastFx) { this.lastFx = fk; let el = h.querySelector('.fx-row'); if (!el) { el = $('div', 'fx-row'); h.appendChild(el); } el.innerHTML = fx.map(([n, e]) => `<span style="color:${EFFECTS[n]?.color}">${EFFECTS[n]?.glyph || '?'}${e.level > 1 ? '&#8203;' + 'ᛁ'.repeat(e.level - 1) : ''}</span>`).join(''); }
     h.querySelector('.xpfill').style.width = (p.xp / p.xpNeed()) * 100 + '%';
     h.querySelector('.lvl').textContent = p.level > 0 ? p.level : '';
     h.querySelector('.water-fx').style.opacity = p.headInWater ? 1 : 0;
     h.querySelector('.portal-fx').style.opacity = Math.min(1, p.portalTime / 60);
-    const boss = this.game.entities.list.find(e => e.def.boss && !e.dead);
+    const boss = this.game.entities.list.find(e => (e.def.boss || (e.def.mini && e.pos.distanceTo(p.pos) < 48)) && !e.dead);
     const bb = h.querySelector('.bossbar');
-    bb.style.display = boss && this.game.world.dim === 2 ? 'block' : 'none';
+    bb.style.display = boss ? 'block' : 'none';
     if (boss) { bb.querySelector('.bname').textContent = boss.def.display; bb.querySelector('.bbar div').style.width = (boss.health / boss.def.health) * 100 + '%'; }
     if (this.debugOn) {
       const g = this.game, pp = p.pos;
@@ -219,7 +232,7 @@ export class UI {
   get open() { return !!this.screen; }
   close() {
     if (!this.screen) return;
-    if (this.cursor) { const left = this.game.player.give(this.cursor.id, this.cursor.n, this.cursor.ench ? { ench: this.cursor.ench, dmg: this.cursor.dmg } : null); if (left) this.game.dropStack({ ...this.cursor, n: left }); this.cursor = null; }
+    if (this.cursor) { const { id, n, ...extra } = this.cursor; const left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null); if (left) this.game.dropStack({ ...this.cursor, n: left }); this.cursor = null; }
     this.screen.onClose?.();
     this.screen.el.remove(); this.screen = null; this.tooltip.style.display = 'none'; this.drawCursor();
     if (this.game.playing) this.game.lock();
@@ -238,8 +251,35 @@ export class UI {
     this.cursorEl.style.display = this.cursor ? 'block' : 'none';
   }
 
+  // small loose things can be tied together into one slot
+  bundleable(st) {
+    const d = st && ITEMS[st.id];
+    if (!d || st.ench || d.durability || d.name === 'gathered_bundle' || d.ui) return false;
+    return (d.isBlock && (d.shape === 'cross' || /flower|sapling|mushroom|fern|grass|reeds/.test(d.name))) || /seeds|petal|stick|feather|string|flint|bone|sugar|wheat|herb/.test(d.name);
+  }
+  bundleCount(b) { return (b.items || []).reduce((a, x) => a + x.n, 0); }
+  // returns true if the click was a bundle action
+  bundleClick(arr, i, e) {
+    const s = arr[i], c = this.cursor, BUN = BY_NAME.gathered_bundle;
+    if (BUN === undefined) return false;
+    const isB = (x) => x && x.id === BUN;
+    const put = (b, st) => { const room = 64 - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0; const same = b.items.find(x => x.id === st.id); if (same) same.n += k; else b.items.push({ id: st.id, n: k }); st.n -= k; return k; };
+    if (e.button === 0 && c && s && this.bundleable(c) && (isB(s) || (this.bundleable(s) && s.id !== c.id))) {
+      if (!isB(s)) arr[i] = { id: BUN, n: 1, items: [{ id: s.id, n: s.n }] };
+      put(arr[i], c); if (c.n <= 0) this.cursor = null;
+      return true;
+    }
+    if (e.button === 0 && isB(c) && s && this.bundleable(s)) { put(c, s); if (s.n <= 0) arr[i] = null; return true; }
+    if (e.button === 2 && isB(s) && !c) {          // take the last stack back out
+      const last = s.items.pop(); if (last) this.cursor = last;
+      if (!s.items.length) arr[i] = null;
+      return true;
+    }
+    return false;
+  }
   // Generic slot click on container arr[i]. filter(stack) restricts what goes in.
   clickSlot(arr, i, e, filter, onChange) {
+    if (this.bundleClick(arr, i, e)) { this.game.audio.play('click'); onChange?.(); this.refresh(); this.drawCursor(); return; }
     const s = arr[i], c = this.cursor;
     const same = (a, b) => a && b && a.id === b.id && !a.ench && !b.ench && !a.dmg && !b.dmg;
     const max = st => ITEMS[st.id].maxStack || 64;
@@ -330,7 +370,25 @@ export class UI {
     const head = $('div', 'craft-head');
     if (armorSec) { const pv = $('div', 'avatar'); pv.innerHTML = `<div class="av-head"></div><div class="av-body"></div><div class="av-legs"></div>`; head.append(armorSec, pv); }
     const craftBox = $('div', 'craft-box'); craftBox.append($('div', 'label', title), top); head.appendChild(craftBox);
-    panel.append(head, this.playerInvSection(redraws));
+    // recipe book: only what you have crafted yourself appears; a click lays it out from your inventory
+    const bookBtn = $('div', 'slot book-btn'); bookBtn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
+    const book = $('div', 'recipe-book hidden');
+    const fits = (r) => r.shapeless ? r.shapeless.length <= w * w : r.pattern.length <= w && Math.max(...r.pattern.map(x => x.length)) <= w;
+    const drawBook = () => {
+      book.innerHTML = '';
+      const known = p.known || new Set(), seen = new Set();
+      for (const r of RECIPES) {
+        if (!known.has(r.out) || seen.has(r.out + ':' + (r.pattern || r.shapeless).join()) || !fits(r)) continue;
+        seen.add(r.out + ':' + (r.pattern || r.shapeless).join());
+        const el = this.slotEl({ id: r.out, n: r.n });
+        el.classList.toggle('cant', !this.canLayOut(r, w));
+        el.onmousedown = (e) => { e.preventDefault(); this.layOut(r, grid, w); recompute(); g.redraw(); this.refresh(); this.game.audio.play('click'); };
+        book.appendChild(el);
+      }
+    };
+    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.game.audio.play('click'); };
+    head.appendChild(bookBtn);
+    panel.append(head, book, this.playerInvSection(redraws));
     if (size === 2 && p.mode === 'creative') {
       const b = $('button', 'btn small', 'Creative items'); b.onclick = () => this.creativeScreen(); panel.appendChild(b);
     }
@@ -348,6 +406,29 @@ export class UI {
     scr.onClose = () => { for (const s of grid) if (s) { const left = p.give(s.id, s.n, s.ench ? { ench: s.ench } : null); if (left) this.game.dropStack({ ...s, n: left }); } };
   }
   inventory() { this.craftingScreen(2, 'Crafting'); }
+  // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
+  recipePlan(r, w) {
+    const inv = this.game.player.inv, have = {};
+    for (const s of inv) if (s && !s.ench) have[s.id] = (have[s.id] || 0) + s.n;
+    const need = [];
+    if (r.shapeless) r.shapeless.forEach((k, i) => need.push([i % w, Math.floor(i / w), k]));
+    else r.pattern.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== ' ') need.push([x, y, r.key[ch]]); }));
+    const plan = [];
+    for (const [x, y, k] of need) {
+      const opts = Array.isArray(k) ? k : [k];
+      const id = opts.find(o => (have[o] || 0) > 0);
+      if (id === undefined) return null;
+      have[id]--; plan.push([x, y, id]);
+    }
+    return plan;
+  }
+  canLayOut(r, w) { return !!this.recipePlan(r, w); }
+  layOut(r, grid, w) {
+    const p = this.game.player;
+    for (let i = 0; i < grid.length; i++) if (grid[i]) { const st = grid[i]; grid[i] = null; const l = p.give(st.id, st.n); if (l) this.game.dropStack({ id: st.id, n: l }); }
+    const plan = this.recipePlan(r, w); if (!plan) return;
+    for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
+  }
 
   chestScreen(contents, title = 'Chest') {
     const panel = $('div', 'panel'), redraws = [];
@@ -388,42 +469,55 @@ export class UI {
 
   enchantScreen(bookshelves) {
     const panel = $('div', 'panel'), redraws = [], p = this.game.player, g = this.game;
+    // classic ring count (2 away, two high, open space between); main.js passes its own count as a fallback
+    const hit = g.target?.()?.hit;
+    if (hit && g.world && ITEMS[g.world.get(hit.x, hit.y, hit.z)]?.ui === 'enchant')
+      bookshelves = countBookshelves((x, y, z) => g.world.get(x, y, z), hit.x, hit.y, hit.z, id => id === B.bookshelf, id => id === 0 || !!BLOCKS[id]?.replaceable);
     const slots = [null, null];
     let offers = [];
     const opts = $('div', 'ench-opts');
+    const lapIcon = this.icon(B.azurite);
     const reroll = () => {
+      if (slots[0]) migrateStack(slots[0]);
       offers = slots[0] && !slots[0].ench ? rollEnchants(slots[0].id, bookshelves, g.enchantSeed) : [];
       opts.innerHTML = '';
-      offers.forEach((o, k) => {
-        const can = p.mode === 'creative' || (p.level >= o.level && (slots[1]?.n || 0) >= k + 1);
-        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="glyphs">${o.glyphs}</span><span class="en">${esc(enchantName(o.key, o.lvl))}?</span><span class="cost">${o.level}</span>`);
+      for (let k = 0; k < 3; k++) {
+        const o = offers.find(x => x.slot === k);
+        if (!o) { opts.appendChild($('div', 'ench-btn off', '<span class="glyphs">&nbsp;</span>')); continue; }
+        const can = p.mode === 'creative' || (p.level >= o.level && (slots[1]?.n || 0) >= o.cost);
+        const lap = `<img src="${lapIcon}" style="height:1em;image-rendering:pixelated;vertical-align:middle">`.repeat(o.cost);
+        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="glyphs">${o.glyphs}</span><span class="en"></span><span class="lap">${lap}</span><span class="cost">${o.level}</span>`);
+        // the classic clue: one of the enchantments that will come, named only if this player has met it
+        const h = o.hint, known = p.knownEnch?.has(h.key);
+        const clue = `${sigil(h.key)} ${known ? esc(enchantName(h.key, h.lvl)) : '???' + (ENCH_BY_KEY[h.key]?.max > 1 ? ' ' + roman(h.lvl) : '')} ?`;
+        const en = b.querySelector('.en');
+        b.onmouseenter = () => { en.innerHTML = clue; }; b.onmouseleave = () => { en.innerHTML = ''; };
         b.onclick = () => {
-          if (!can) return;
-          if (ITEMS[slots[0].id].name === 'book') slots[0] = { id: BY_NAME.enchanted_book, n: 1 };
-          slots[0].ench = { [o.key]: o.lvl };
-          if (o.bonus) slots[0].ench[o.bonus.key] = o.bonus.lvl;
-          if (p.mode !== 'creative') { p.level -= k + 1; slots[1].n -= k + 1; if (!slots[1].n) slots[1] = null; }
-          g.enchantSeed = (g.enchantSeed * 1103515245 + 12345) & 0x7fffffff;
+          if (!can || !slots[0]) return;
+          slots[0] = applyOffer(slots[0], o, BY_NAME.enchanted_book);
+          if (p.mode !== 'creative') { p.level -= o.cost; slots[1].n -= o.cost; if (!slots[1].n) slots[1] = null; }
+          g.enchantSeed = nextSeed(g.enchantSeed);
+          for (const ek in slots[0].ench) p.knownEnch?.add(ek);
           g.audio.play('enchant'); g.events.emit('flag', 'enchanted');
           reroll(); scr.redraw(); this.refresh();
         };
         opts.appendChild(b);
-      });
-      if (!offers.length) opts.innerHTML = `<div class="dim">Place a tool, weapon or armor and azurite.<br>Bookshelves nearby: ${bookshelves}</div>`;
+      }
     };
-    const itemG = this.grid(slots, 0, 1, 1, s => ITEMS[s.id].name === 'book' || ENCHANTS.some(e => e.applies(ITEMS[s.id])), reroll);
+    const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
+    const shelf = $('div', 'dim', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${bookshelves}`);
     const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); row.append(left, opts);
     redraws.push(itemG.redraw, lapG.redraw);
-    panel.append($('div', 'label', 'Arcane Table'), row, this.playerInvSection(redraws));
+    panel.append(shelf, row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i) => { const s = arr[i]; let l; if (arr === slots) l = this.moveInto(s, p.inv, 0, 36); else if (s.id === B.azurite) l = this.moveInto(s, slots, 1, 2); else l = this.moveInto(s, slots, 0, 1); if (!l) arr[i] = null; reroll(); };
-    scr.onClose = () => { for (const s of slots) if (s) { const l = p.give(s.id, s.n, s.ench ? { ench: s.ench, dmg: s.dmg } : null); if (l) g.dropStack({ ...s, n: l }); } };
+    scr.onClose = () => { for (const s of slots) if (s) { const l = p.give(s.id, s.n, s.ench || s.dmg || s.name ? { ench: s.ench, dmg: s.dmg, name: s.name, work: s.work, m: s.m } : null); if (l) g.dropStack({ ...s, n: l }); } };
     reroll();
   }
 
-  // two inputs and a name; the price is in levels and only shows as a number
+  // two inputs and a name; the price is in levels and only shows as a number (X: too expensive)
   anvilScreen() {
     const g = this.game, p = g.player, panel = $('div', 'panel'), redraws = [];
     const slots = [null, null], out = [null];
@@ -431,9 +525,10 @@ export class UI {
     const name = $('input', 'anvil-name'); name.maxLength = 30; name.addEventListener('keydown', e => e.stopPropagation());
     const cost = $('div', 'anvil-cost');
     const recompute = () => {
+      for (const s of slots) migrateStack(s);
       res = slots[0] ? anvilCombine(slots[0], slots[1], name.value === (slots[0].name || '') ? undefined : name.value, p.mode === 'creative') : null;
       out[0] = res && !res.tooExpensive && (p.level >= res.cost || p.mode === 'creative') ? res.result : null;
-      cost.textContent = res ? (res.tooExpensive ? 'X' : res.cost) : '';
+      cost.textContent = res ? (res.tooExpensive ? '✕' : res.cost) : '';
       cost.className = 'anvil-cost' + (res && (res.tooExpensive || (p.level < res.cost && p.mode !== 'creative')) ? ' bad' : '');
       outG.redraw();
     };
@@ -458,24 +553,31 @@ export class UI {
     scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
     scr.onClose = () => { for (const st of slots) if (st) { const l = p.give(st.id, st.n, st.ench || st.dmg || st.name ? { ench: st.ench, dmg: st.dmg, name: st.name, work: st.work, m: st.m } : null); if (l) g.dropStack({ ...st, n: l }); } };
   }
+  // two of the same (merge + repair) or one: every enchantment but curses comes off, some experience comes back
   grindstoneScreen() {
     const g = this.game, p = g.player, panel = $('div', 'panel'), redraws = [];
-    const slots = [null], out = [null];
+    const slots = [null, null], out = [null];
     let res = null;
-    const recompute = () => { res = grind(slots[0]); out[0] = res?.result || null; outG.redraw(); };
-    const inG = this.grid(slots, 0, 1, 1, s => !!s.ench, recompute);
+    const recompute = () => { for (const s of slots) migrateStack(s); res = slots[0] || slots[1] ? grind(slots[0], slots[1]) : null; out[0] = res?.result || null; outG.redraw(); };
+    const ok = s => !!s.ench || !!ITEMS[s.id]?.durability;
+    const inA = this.grid(slots, 0, 1, 1, ok, recompute), inB = this.grid(slots, 1, 1, 1, ok, recompute);
     const outG = this.grid(out, 0, 1, 1, () => false);
     [...outG.children][0].onmousedown = (e) => {
       e.preventDefault(); if (!out[0] || this.cursor) return;
-      this.cursor = out[0]; slots[0] = null; p.addXp(res.xp); g.audio.play('kiln');
-      inG.redraw(); recompute(); this.drawCursor(); this.refresh();
+      this.cursor = out[0];
+      for (let k = 0; k < 2; k++) if (slots[k]) { slots[k].n -= 1; if (slots[k].n <= 0) slots[k] = null; }
+      if (res.xp) p.addXp(res.xp);
+      g.audio.play('kiln'); g.events.emit('grind');
+      inA.redraw(); inB.redraw(); recompute(); this.drawCursor(); this.refresh();
     };
-    const row = $('div', 'craft-row'); row.append(inG, $('div', 'arrow', '&#10140;'), outG);
-    redraws.push(inG.redraw, outG.redraw);
+    const col = $('div', 'ench-left'); col.style.flexDirection = 'column'; col.append(inA, inB);
+    const row = $('div', 'craft-row'); row.append(col, $('div', 'arrow', '&#10140;'), outG);
+    redraws.push(inA.redraw, inB.redraw, outG.redraw);
     panel.append(row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.onClose = () => { if (slots[0]) { const st = slots[0]; const l = p.give(st.id, st.n, { ench: st.ench, dmg: st.dmg, name: st.name, work: st.work }); if (l) g.dropStack(st); } };
+    scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
+    scr.onClose = () => { for (const st of slots) if (st) { const l = p.give(st.id, st.n, { ench: st.ench, dmg: st.dmg, name: st.name, work: st.work, m: st.m }); if (l) g.dropStack({ ...st, n: l }); } };
   }
   // no words from the folk: just what they want and what they give
   tradeScreen(v) {
@@ -486,10 +588,10 @@ export class UI {
       v.offers.forEach((o) => {
         const cost = price(o, v.rep || 0), out = o.uses >= o.max;
         const row = $('div', 'trade-row' + (out ? ' out' : ''));
-        row.append(this.slotEl({ id: o.give.id, n: cost }), $('div', 'arrow', out ? '&#10006;' : '&#10140;'), this.slotEl(o.take));
+        row.append(this.slotEl({ id: o.give.id, n: cost }), ...(o.give2 ? [this.slotEl(o.give2)] : []), $('div', 'arrow', out ? '&#10006;' : '&#10140;'), this.slotEl(o.take));
         row.onclick = () => {
-          if (out || p.count(o.give.id) < cost) { g.audio.play('click'); return; }
-          p.take(o.give.id, cost);
+          if (out || p.count(o.give.id) < cost || (o.give2 && p.count(o.give2.id) < o.give2.n)) { g.audio.play('click'); return; }
+          p.take(o.give.id, cost); if (o.give2) p.take(o.give2.id, o.give2.n);
           const left = p.give(o.take.id, o.take.n, o.take.ench ? { ench: o.take.ench } : null);
           if (left) g.dropStack({ ...o.take, n: left });
           o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; p.addXp(Math.ceil(o.xp / 3));
@@ -506,6 +608,43 @@ export class UI {
     const scr = this.show(panel);
     scr.redraw = () => { redraws.forEach(f => f()); };
     g.audio.mob('villager', 'idle', 1);
+  }
+
+  // powers as glyphs; one ingot or gem pays for the choice
+  beaconScreen(be, lv) {
+    const g = this.game, p = g.player, panel = $('div', 'panel beacon-ui'), redraws = [];
+    const pay = [null];
+    const tiers = [['swift', 'haste'], ['ward', 'leap'], ['might'], ['mend']];
+    let pick = be.primary, pick2 = be.secondary;
+    const rows = $('div', 'beacon-rows');
+    const draw = () => {
+      rows.innerHTML = '';
+      tiers.forEach((list, i) => {
+        const row = $('div', 'beacon-row' + (i < lv ? '' : ' off'));
+        for (const n of list) {
+          const b = $('button', 'beacon-fx' + ((i < 3 ? pick : pick2) === n ? ' on' : ''), EFFECTS[n].glyph);
+          b.style.color = EFFECTS[n].color;
+          b.onclick = () => { if (i >= lv) return; if (i < 3) pick = n; else pick2 = n; g.audio.play('click'); draw(); };
+          row.appendChild(b);
+        }
+        if (i === 3 && pick && lv >= 4) { const b = $('button', 'beacon-fx' + (pick2 === pick ? ' on' : ''), EFFECTS[pick].glyph + EFFECTS[pick].glyph); b.style.color = EFFECTS[pick].color; b.onclick = () => { pick2 = pick; draw(); }; row.appendChild(b); }
+        rows.appendChild(row);
+      });
+    };
+    const payG = this.grid(pay, 0, 1, 1, s => [BY_NAME.iron_ingot, BY_NAME.gold_ingot, BY_NAME.skycrystal, BY_NAME.lumen_shard].includes(s.id));
+    const ok = $('button', 'btn small', '&#10003;');
+    ok.onclick = () => {
+      if (!pay[0] || !pick) { g.audio.play('click'); return; }
+      pay[0].n--; if (!pay[0].n) pay[0] = null;
+      be.primary = pick; be.secondary = lv >= 4 ? pick2 : null;
+      g.audio.play('enchant'); g.tickBeacons(); this.close();
+    };
+    draw(); redraws.push(payG.redraw);
+    const foot = $('div', 'craft-row'); foot.append(payG, ok);
+    panel.append(rows, foot, this.playerInvSection(redraws));
+    const scr = this.show(panel);
+    scr.redraw = () => redraws.forEach(f => f());
+    scr.onClose = () => { if (pay[0]) { const l = p.give(pay[0].id, pay[0].n); if (l) g.dropStack(pay[0]); } };
   }
 
   creativeScreen() {
@@ -551,10 +690,16 @@ export class UI {
 
   // ---------- menus ----------
   // the name, nothing else; a click continues the last world (or quietly begins one)
+  // classic front page: tiled block texture, the glowing name on top, plain pixel text, click to enter
   title(worlds, onPlay) {
     this.hud.style.display = 'none';
-    const el = $('div', 'title-screen quiet');
-    el.innerHTML = `<div class="logo">EMBERWILD</div>`;
+    const el = $('div', 'title-screen classic');
+    const atlas = this.game.atlasCanvas, t = document.createElement('canvas'); t.width = t.height = 64;
+    const g = t.getContext('2d'); g.imageSmoothingEnabled = false;
+    const tile = (BY_NAME.cobblestone ?? 4), tx = (tile % COLS) * TILE, ty = Math.floor(tile / COLS) * TILE;
+    g.drawImage(atlas, tx, ty, 16, 16, 0, 0, 64, 64); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 64, 64);
+    el.style.backgroundImage = `url(${t.toDataURL()})`;
+    el.innerHTML = `<div class="logo">EMBERWILD</div><div class="title-hint">${esc(worlds[0]?.name || 'New World')}</div><div class="title-ver">${esc(this.game.version)}</div>`;
     el.onclick = () => onPlay(worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true });
     this.show(el, { dark: true, titleScreen: true });
   }
@@ -593,6 +738,7 @@ export class UI {
       inp.oninput = () => { s[key] = +inp.value; upd(); g.applySettings(); };
       upd(); row.append(lab, inp); box.appendChild(row);
     };
+    slider('Resolution', 'scale', 0.5, 2, 0.25, v => Math.round(v * 100) + '%');
     slider('Render Distance', 'rd', 3, 16, 1, v => v + ' chunks');
     slider('FOV', 'fov', 50, 110, 1);
     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
@@ -603,6 +749,7 @@ export class UI {
     slider('GUI Scale', 'gui', 1, 4, 1);
     const tog = (label, key) => { const x = $('button', 'btn', ''); const u = () => (x.textContent = `${label}: ${s[key] ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !s[key]; u(); g.applySettings(); }; u(); box.appendChild(x); };
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
+    if (g.optionsScreen) { const k = $('button', 'btn', '⌨'); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
     const done = $('button', 'btn', 'Done'); done.onclick = () => { g.saveSettings(); back(); }; box.appendChild(done);
     this.show(box, { dark: true });
   }

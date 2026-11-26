@@ -19,15 +19,15 @@ void main(){
   vec3 c = texture2D(tDiffuse, vUv).rgb;
   // god rays: march toward the sun and gather the bright sky that leaks between leaves, peaks and clouds
   if (sunOn > 0.01) {
-    vec2 dir = (sunUV - vUv) / 28.0;
+    vec2 dir = (sunUV - vUv) / 12.0;
     vec2 p = vUv; float acc = 0.0, w = 1.0;
-    for (int i = 0; i < 28; i++) {
+    for (int i = 0; i < 12; i++) {
       p += dir;
       vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
-      acc += smoothstep(0.75, 1.1, luma(s)) * w; w *= 0.95;
+      acc += smoothstep(0.75, 1.1, luma(s)) * w; w *= 0.9;
     }
     float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
-    c += sunTint * acc / 28.0 * shafts * sunOn * fall * 2.0;
+    c += sunTint * acc / 12.0 * shafts * sunOn * fall * 2.0;
   }
   // split tone: warm light, cool shade
   float l = luma(c);
