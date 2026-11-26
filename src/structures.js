@@ -1,0 +1,1333 @@
+// Emberwild v3 structures: what is left of a story that already happened. Rare and biome-bound, placed on
+// jittered sites inside large cells (never a visible grid), built deterministically per world position so a
+// structure crossing chunk borders is cut identically in every chunk. The story is in the places; the few
+// inscriptions are short, worn and never explain.
+import { hash3, mulberry } from './noise.js';
+import { BY_NAME as B } from './blocks.js';
+import './gameplay_blocks.js';
+
+const WORLD_H = 384, SEA = 120;
+let ACTIVE = null;
+export function setActiveStructures(s) { ACTIVE = s; }
+
+// cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
+export const RARITY = {
+  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.6 }, watchtower: { cell: 4400, p: 0.8 },
+  vault: { cell: 5200, p: 0.7 }, ember_hall: { cell: 256 }, void_city: {},
+};
+const SETTLE_BIOMES = { plains: 'oak', meadow: 'birch', forest: 'oak', birch_forest: 'birch', pine_taiga: 'pine', snowy_tundra: 'pine', desert: 'mud', savanna: 'amber' };
+
+// ---------- the few words that remain ----------
+// pools of fragments; a tablet shows 1-2 of them. Many are only marks.
+const MARKS = ['· | ·', '| | | |', '◦ ◦ ·', '— · —', '☼ · ·', '· ☼', '◦ | ◦ |', '‖ · ‖'];
+const FRAG = {
+  settlement: ['ring at dusk.', 'Ivo. Maren. the small one.', 'for Aud, who walked east', 'keep the lamps lit', 'do not go below the stones',
+    'the ninth winter', '░░ did not come back from the high road', 'traded the last lens for grain', 'it was brighter, she said', 'one more for the bell'],
+  ruin: ['…tended…', 'KEEP░░S OF L░░EN', 'by the ninth lamp', 'not ours to ░░░', 'it was given. it was', 'we opened', 'the quiet one wore the sigil', '░░░ the heart ░░░'],
+  desert_ruin: ['the sun was kept here', 'water for the lamps', '░░ ░░ ░░', 'south, then down'],
+  jungle_ruin: ['grown over. let it.', 'the roots remember', 'we left before ░░'],
+  sunken: ['the water rose. we', 'below the tide line', '░░ ░░░ ░'],
+  watchtower: ['no fires east tonight', 'the last signal was not answered', 'watch the gate'],
+  vault: ['SEALED', 'not before dawn', 'what we kept here, we', 'who holds the key', '░░░ ░░░ ░░░'],
+  waystone: ['you are not the first', 'follow the old road', 'here we parted'],
+  ember_hall: ['they fell burning', 'the bridge was for leaving', 'ash. ash. ash.', 'count the cores'],
+  void_city: ['hollow', 'it came home here', 'the light was carried this way', 'quiet. quiet.'],
+};
+const TITLE = { settlement: 'Scratched board', ruin: 'Worn tablet', desert_ruin: 'Sand-worn tablet', jungle_ruin: 'Mossy tablet', sunken: 'Drowned tablet',
+  watchtower: 'Carved post', vault: 'Seal stone', waystone: 'Waystone', ember_hall: 'Charred plaque', void_city: 'Pale shard', wild: 'Worn stone' };
+
+// ---------- loot (modest) ----------
+const LOOT = {
+  settlement: [['bread', 3], ['wheat_seeds', 5], ['apple', 3], ['torch', 6], ['string', 3], ['coal', 4], ['old_coin', 2], ['faded_letter', 1], ['iron_ingot', 1]],
+  ruin: [['torch', 4], ['bone', 3], ['old_coin', 3], ['keeper_token', 1], ['lens_shard', 1], ['iron_ingot', 2], ['book', 1], ['azurite', 3]],
+  desert_ruin: [['bone', 4], ['gold_ingot', 2], ['old_coin', 4], ['keeper_token', 1], ['azurite', 3], ['sunshard_dust', 2]],
+  jungle_ruin: [['bone', 3], ['old_coin', 3], ['lens_shard', 1], ['gold_ingot', 1], ['apple', 2], ['keeper_token', 1]],
+  sunken: [['old_coin', 4], ['lens_shard', 1], ['iron_ingot', 2], ['keeper_token', 1], ['gold_ingot', 1]],
+  watchtower: [['arrow', 8], ['bow', 1], ['torch', 6], ['bread', 2], ['iron_ingot', 2], ['flint', 3]],
+  vault: [['skycrystal', 2], ['gold_ingot', 4], ['lens_shard', 2], ['keeper_token', 1], ['tarnished_key', 1], ['golden_apple', 1], ['book', 2]],
+  waystone: [['bread', 3], ['apple', 3], ['torch', 8], ['wheat_seeds', 4]],
+  ember_hall: [['ember_sigil', 1], ['gold_ingot', 3], ['ember_quartz', 6], ['obsidian', 2], ['iron_ingot', 3], ['sunshard_dust', 3]],
+  void_city: [['skycrystal', 1], ['void_eye', 1], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1]],
+};
+
+const STY = {
+  oak: { wall: 'oak_planks', frame: 'oak_log', base: 'cobblestone', roof: 'oak', floor: 'oak_planks' },
+  birch: { wall: 'birch_planks', frame: 'birch_log', base: 'cobblestone', roof: 'oak', floor: 'birch_planks' },
+  pine: { wall: 'pine_planks', frame: 'pine_log', base: 'cobblestone', roof: 'cobblestone', floor: 'pine_planks' },
+  mud: { wall: 'mud_bricks', frame: 'sandstone', base: 'sandstone', roof: 'flat', floor: 'sandstone' },
+  amber: { wall: 'amberwood_planks', frame: 'amberwood_log', base: 'cobblestone', roof: 'thatch', floor: 'amberwood_planks' },
+};
+const WORKSTATIONS = ['anvil', 'grindstone', 'smithing_table', 'fletching_table', 'loom', 'composter', 'cartography_table', 'lectern', 'barrel'];
+const STAIR = { oak: 100, cobblestone: 104, stone_brick: 108 };
+
+// ---------- chunk canvas ----------
+class Canvas {
+  constructor(d, ox, oz, hmax) { this.d = d; this.ox = ox; this.oz = oz; this.hmax = hmax; }
+  in(x, z) { const lx = x - this.ox, lz = z - this.oz; return lx >= 0 && lz >= 0 && lx < 16 && lz < 16; }
+  set(x, y, z, b) {
+    const lx = x - this.ox, lz = z - this.oz;
+    if (lx < 0 || lz < 0 || lx > 15 || lz > 15 || y < 1 || y >= this.hmax || b === undefined) return;
+    const i = lx + (lz << 4) + (y << 8);
+    if (this.d[i] !== B.bedrock) this.d[i] = b;
+  }
+  get(x, y, z) { const lx = x - this.ox, lz = z - this.oz; if (lx < 0 || lz < 0 || lx > 15 || lz > 15 || y < 0 || y >= this.hmax) return -1; return this.d[lx + (lz << 4) + (y << 8)]; }
+  box(x0, y0, z0, x1, y1, z1, b) {
+    const ax = Math.max(x0, this.ox), bx = Math.min(x1, this.ox + 15), az = Math.max(z0, this.oz), bz = Math.min(z1, this.oz + 15);
+    for (let x = ax; x <= bx; x++) for (let z = az; z <= bz; z++) for (let y = y0; y <= y1; y++) this.set(x, y, z, typeof b === 'function' ? b(x, y, z) : b);
+  }
+  touches(x0, z0, x1, z1) { return x1 >= this.ox && x0 <= this.ox + 15 && z1 >= this.oz && z0 <= this.oz + 15; }
+  // fill down from y-1 to the ground so nothing floats
+  footing(x, y, z, b, max = 12) {
+    if (!this.in(x, z)) return;
+    for (let k = 1; k <= max; k++) { const g = this.get(x, y - k, z); if (g < 0) return; if (g !== 0 && g !== B.water && g !== B.tall_grass && g !== B.fern && !isLeafy(g)) return; this.set(x, y - k, z, b); }
+  }
+}
+const LEAFY = new Set();
+function isLeafy(g) {
+  if (!LEAFY.size) for (const n of ['oak_leaves', 'birch_leaves', 'pine_leaves', 'amberwood_leaves', 'duskwood_leaves', 'canopy_leaves', 'hanging_vines', 'red_flower', 'yellow_flower', 'bluebell', 'meadow_daisy', 'dead_bush', 'reeds', 'oak_log', 'birch_log', 'pine_log']) if (B[n] !== undefined) LEAFY.add(B[n]);
+  return LEAFY.has(g);
+}
+
+export class Structures {
+  constructor(gen) { this.gen = gen; this.seed = gen.seed; this.sites = new Map(); this._wk = null; this._wv = null; }
+  h(a, b, c, k = 0) { return hash3(a, b, c, this.seed + 1000 + k); }
+
+  // ---------- site selection (cached per cell) ----------
+  _cell(type, gx, gz) {
+    const key = type + gx + ',' + gz;
+    if (this.sites.has(key)) return this.sites.get(key);
+    let s = null;
+    try { s = SPECS[type] ? this._site_spec(type, gx, gz) : this['_site_' + type](gx, gz); } catch (e) { s = null; }
+    if (this.sites.size > 20000) this.sites.clear();
+    this.sites.set(key, s);
+    return s;
+  }
+  _cands(type, gx, gz, n, margin) {
+    const R = RARITY[type], out = [];
+    if (this.h(gx, 1, gz, type.length * 7) > R.p) return out;
+    for (let k = 0; k < n; k++) out.push([gx * R.cell + margin + this.h(gx, 2 + k, gz, type.length) * (R.cell - 2 * margin), gz * R.cell + margin + this.h(gx, 20 + k, gz, type.length) * (R.cell - 2 * margin)]);
+    return out;
+  }
+  _site_settlement(gx, gz) {
+    const g = this.gen;
+    for (const [x0, z0] of this._cands('settlement', gx, gz, 8, 200)) {
+      const x = Math.round(x0), z = Math.round(z0);
+      const c = g._base(x, z);
+      if (c.land < 0.95 || c.mtn > 0.25 || c.rt < 14 || c.h < SEA + 3 || c.h > 210 || c.bw > 0.2 || c.sw > 0.3) continue;
+      const bio = this._biomeName(x, z, c);
+      if (!SETTLE_BIOMES[bio]) continue;
+      let ok = true, mn = 1e9, mx = -1e9;
+      const r = 34 + Math.floor(this.h(gx, 40, gz) * 14);
+      for (let k = 0; k < 12 && ok; k++) {
+        const a = k / 12 * 6.283, rr = k % 2 ? r : r * 0.5, b = g._base(x + Math.cos(a) * rr, z + Math.sin(a) * rr);
+        if (b.rt < 10 || b.land < 0.9 || b.h < SEA + 2) ok = false;
+        mn = Math.min(mn, b.h); mx = Math.max(mx, b.h);
+      }
+      if (!ok || mx - mn > 14) continue;
+      for (const size of [520, 160]) { const L = g._lake(Math.floor(x / size), Math.floor(z / size), size); if (L && Math.hypot(L.x - x, L.z - z) < L.r * 1.4 + r + 20) ok = false; }
+      if (!ok) continue;
+      return { type: 'settlement', x, z, y: Math.round(c.h), r, style: SETTLE_BIOMES[bio], biome: bio, id: (gx * 7349 + gz * 1931) | 0, gx, gz };
+    }
+    return null;
+  }
+  _biomeName(x, z, c) {
+    // climate-only biome guess used before full columns exist (matches WorldGen._compute order)
+    const T = c.T - Math.max(0, c.h - 170) / 230;
+    if (T < -0.62) return 'snowy_tundra';
+    if (T < -0.3) return 'pine_taiga';
+    if (c.dw > 0.4 || (T > 0.38 && c.Hm < -0.1)) return 'desert';
+    if (T > 0.38) return c.Hm < 0.28 ? 'savanna' : 'rainforest';
+    if (c.Hm < -0.32) return 'plains';
+    if (c.Hm < -0.05) return c.h > 150 ? 'meadow' : 'plains';
+    if (c.Hm < 0.3) return 'forest';
+    return 'dark_forest';
+  }
+  _site_ruin(gx, gz) {
+    const g = this.gen;
+    for (const [x0, z0] of this._cands('ruin', gx, gz, 6, 120)) {
+      const x = Math.round(x0), z = Math.round(z0), c = g.col(x, z);
+      if (this.settlementNear(x, z, 160)) continue;
+      const bn = g.biomes[c.biome].name;
+      let kind;
+      if (c.water > c.h) { if (bn !== 'ocean' && bn !== 'deep_ocean') continue; if (c.h < SEA - 34) continue; kind = 'sunken'; }
+      else if (c.river < 4 || c.lake || c.road) continue;
+      else if (bn === 'desert' || bn === 'badlands') kind = 'desert_ruin';
+      else if (bn === 'rainforest' || bn === 'swamp') kind = 'jungle_ruin';
+      else if (bn === 'snowy_peaks' || bn === 'stony_peaks') continue;
+      else kind = this.h(gx, 50, gz) < 0.5 ? 'tower' : 'hall';
+      if (kind !== 'sunken' && g._slope(x, z, c.h) > 3) continue;
+      return { type: kind === 'tower' || kind === 'hall' ? 'ruin' : kind, kind, x, z, y: c.h, r: kind === 'hall' ? 16 : 12, id: (gx * 9157 + gz * 3343 + 1) | 0, gx, gz };
+    }
+    return null;
+  }
+  _site_watchtower(gx, gz) {
+    const g = this.gen;
+    let best = null;
+    for (const [x0, z0] of this._cands('watchtower', gx, gz, 10, 60)) {
+      const x = Math.round(x0), z = Math.round(z0), c = g.col(x, z);
+      if (c.h < 190 || c.water >= 0 || g._slope(x, z, c.h) > 2) continue;
+      if (!best || c.h > best.y) best = { type: 'watchtower', x, z, y: c.h, r: 5, id: (gx * 4241 + gz * 7717 + 2) | 0, gx, gz };
+    }
+    return best;
+  }
+  _site_vault(gx, gz) {
+    const g = this.gen;
+    for (const [x0, z0] of this._cands('vault', gx, gz, 4, 80)) {
+      const x = Math.round(x0), z = Math.round(z0), c = g.col(x, z);
+      if (c.water >= 0 || c.h > 260 || g._slope(x, z, c.h) > 2 || this.settlementNear(x, z, 120)) continue;
+      return { type: 'vault', x, z, y: c.h, vy: 18 + Math.floor(this.h(gx, 60, gz) * 12), r: 14, id: (gx * 2903 + gz * 6007 + 3) | 0, gx, gz };
+    }
+    return null;
+  }
+  waystone() {
+    if (this._wv !== null) return this._wv;
+    const g = this.gen;
+    for (let r = 0; r < 3000; r += 12) for (let a = 0; a < 12; a++) {
+      const x = Math.round(Math.cos(a / 12 * 6.283) * r) + 18, z = Math.round(Math.sin(a / 12 * 6.283) * r) + 18, c = g.col(x, z);
+      if (c.water < 0 && c.h > SEA + 1 && c.h < 200 && c.river > 6 && !c.road && g._slope(x, z, c.h) <= 1) return (this._wv = { type: 'waystone', x, z, y: c.h, r: 5, id: 77 });
+    }
+    return (this._wv = { type: 'waystone', x: 18, z: 18, y: g.col(18, 18).h, r: 5, id: 77 });
+  }
+
+  // settlement whose levelled ground may cover (x,z); called by WorldGen._compute for every column
+  settlementNear(x, z, pad = 0) {
+    const S = RARITY.settlement.cell, gx = Math.floor(x / S), gz = Math.floor(z / S);
+    const k = gx * 100003 + gz;
+    let s;
+    if (this._wk === k) s = this._ws; else { s = this._cell('settlement', gx, gz); this._wk = k; this._ws = s; }
+    if (!s) return null;
+    return Math.abs(x - s.x) < s.r + 20 + pad && Math.abs(z - s.z) < s.r + 20 + pad ? s : null;
+  }
+
+  // all instances whose footprint touches the box
+  near(dim, x0, z0, x1, z1) {
+    const out = [];
+    if (dim === 0) {
+      for (const t of ['settlement', 'ruin', 'watchtower', 'vault']) {
+        const S = RARITY[t].cell;
+        for (let gx = Math.floor((x0 - 80) / S); gx <= Math.floor((x1 + 80) / S); gx++) for (let gz = Math.floor((z0 - 80) / S); gz <= Math.floor((z1 + 80) / S); gz++) {
+          const s = this._cell(t, gx, gz);
+          if (s && s.x + s.r + 8 >= x0 && s.x - s.r - 8 <= x1 && s.z + s.r + 8 >= z0 && s.z - s.r - 8 <= z1) out.push(s);
+        }
+      }
+      this._nearSpecs(out, x0, z0, x1, z1);
+      const w = this.waystone();
+      if (w.x + 8 >= x0 && w.x - 8 <= x1 && w.z + 8 >= z0 && w.z - 8 <= z1) out.push(w);
+    } else if (dim === 1) {
+      const S = 256;
+      for (let gx = Math.floor((x0 - 24) / S); gx <= Math.floor((x1 + 24) / S); gx++) for (let gz = Math.floor((z0 - 24) / S); gz <= Math.floor((z1 + 24) / S); gz++) {
+        if (this.h(gx, 70, gz) > 0.55 && !(gx === 0 && gz === 0)) continue;
+        const s = { type: 'ember_hall', x: gx * S + 4, z: gz * S + 4, y: 58, r: 12, id: (gx * 811 + gz * 1213 + 4) | 0 };
+        if (s.x + 14 >= x0 && s.x - 14 <= x1 && s.z + 14 >= z0 && s.z - 14 <= z1) out.push(s);
+      }
+      const BS = 640;   // bastion ruins
+      for (let gx = Math.floor((x0 - 20) / BS); gx <= Math.floor((x1 + 20) / BS); gx++) for (let gz = Math.floor((z0 - 20) / BS); gz <= Math.floor((z1 + 20) / BS); gz++) {
+        if ((gx === 0 && gz === 0) || this.h(gx, 71, gz) > 0.45) continue;
+        const s = { type: 'bastion', kind: 'bastion', x: gx * BS + 60 + Math.floor(this.h(gx, 72, gz) * (BS - 120)), z: gz * BS + 60 + Math.floor(this.h(gx, 73, gz) * (BS - 120)), y: 40, r: 16, id: (gx * 3571 + gz * 2741 + 6) | 0 };
+        if (s.x + 17 >= x0 && s.x - 17 <= x1 && s.z + 17 >= z0 && s.z - 17 <= z1) out.push(s);
+      }
+    } else if (dim === 2) {
+      const VS = 1100;  // drifting ships
+      for (let gx = Math.floor((x0 - 20) / VS); gx <= Math.floor((x1 + 20) / VS); gx++) for (let gz = Math.floor((z0 - 20) / VS); gz <= Math.floor((z1 + 20) / VS); gz++) {
+        if ((gx === 0 && gz === 0) || this.h(gx, 74, gz) > 0.5) continue;
+        const s = { type: 'void_ship', kind: 'void_ship', x: gx * VS + 80 + Math.floor(this.h(gx, 75, gz) * (VS - 160)), z: gz * VS + 80 + Math.floor(this.h(gx, 76, gz) * (VS - 160)), y: 110 + Math.floor(this.h(gx, 77, gz) * 50), r: 14, id: (gx * 6151 + gz * 4421 + 7) | 0 };
+        if (s.x + 15 >= x0 && s.x - 15 <= x1 && s.z + 15 >= z0 && s.z - 15 <= z1) out.push(s);
+      }
+      for (const is of this.gen.voidIslesNear(x0, z0, x1, z1, 40)) {
+        if (is.main || Math.hypot(is.gx, is.gz) <= 3 || this.h(Math.floor(is.gx / 8), 81, Math.floor(is.gz / 8)) > 0.3 || this.h(is.gx, 80, is.gz) > 0.7) continue;
+        const s = { type: 'void_city', x: Math.round(is.x), z: Math.round(is.z), y: Math.round(is.y), r: Math.round(is.r * 0.7), isle: is, id: (is.gx * 557 + is.gz * 991 + 5) | 0 };
+        if (s.x + s.r >= x0 && s.x - s.r <= x1 && s.z + s.r >= z0 && s.z - s.r <= z1) out.push(s);
+      }
+    }
+    return out;
+  }
+  find(dim, x, z) {
+    let best = null, bd = 1e9;
+    for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < s.r + 10) { bd = d; best = s; } }
+    return best;
+  }
+
+  place(d, dim, cx, cz) {
+    const ox = cx * 16, oz = cz * 16;
+    const cv = new Canvas(d, ox, oz, dim === 1 ? 256 : WORLD_H);
+    if (dim === 1) this._ember_bridges(cv);
+    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) {
+      const fn = this['_build_' + (s.kind || s.type)];
+      if (fn) fn.call(this, cv, s);
+    }
+  }
+
+  // ---------- shared pieces ----------
+  _decay(x, y, z, s, p) { return hash3(x, y, z, this.seed + s.id * 13) < p; }
+  _lumen(x, y, z, s, moss = 0.3) { const r = hash3(x, y, z, this.seed + s.id); return r < moss ? B.mossy_lumen_bricks : r < moss + 0.25 ? B.cracked_lumen_bricks : B.lumen_bricks; }
+  _tablet(cv, x, y, z, s, p = 1, block = B.lore_tablet) { if (this.h(s.id, 91, 0) < p) cv.set(x, y, z, block); }
+  _chest(cv, x, y, z, s, p = 1) { if (this.h(s.id, 92, x * 3 + z) < p) cv.set(x, y, z, B.chest); }
+  _rubble(cv, s, x, z, r, n, mats) {
+    const g = this.gen;
+    for (let k = 0; k < n; k++) {
+      const a = this.h(s.id, 200 + k, 1) * 6.283, rr = this.h(s.id, 300 + k, 2) * r;
+      const bx = Math.round(x + Math.cos(a) * rr), bz = Math.round(z + Math.sin(a) * rr);
+      if (!cv.in(bx, bz)) continue;
+      const y = g.col(bx, bz).h + 1;
+      cv.set(bx, y, bz, mats[k % mats.length]);
+    }
+  }
+  _vines(cv, x, y, z, n) { for (let k = 0; k < n; k++) { if (cv.get(x, y - k, z) !== 0) return; cv.set(x, y - k, z, B.hanging_vines); } }
+
+  // ---------- settlements ----------
+  _plan(s) {
+    if (s.plan) return s.plan;
+    const r = mulberry((s.id ^ this.seed) >>> 0), st = STY[s.style];
+    const n = 4 + Math.floor(r() * 6), houses = [], farms = [];
+    const blocked = [[s.x, s.z, 6]];
+    const free = (x, z, rad) => blocked.every(([bx, bz, br]) => Math.hypot(bx - x, bz - z) > br + rad + 2);
+    for (let i = 0; i < n * 3 && houses.length < n; i++) {
+      const a = r() * 6.283, d = 12 + r() * (s.r - 16);
+      const w = 5 + Math.floor(r() * 3) * 2, l = 5 + Math.floor(r() * 3) * 2, x = Math.round(s.x + Math.cos(a) * d), z = Math.round(s.z + Math.sin(a) * d);
+      const rad = Math.max(w, l) * 0.75;
+      if (!free(x, z, rad)) continue;
+      blocked.push([x, z, rad]);
+      const dx = s.x - x, dz = s.z - z, face = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3); // door faces the centre
+      houses.push({ x, z, w, l, floors: r() < 0.25 ? 2 : 1, face, work: WORKSTATIONS[Math.floor(r() * WORKSTATIONS.length)], chest: r() < 0.4, stand: r() < 0.12, bed: r() < 0.7, k: i });
+    }
+    for (let i = 0; i < 8 && farms.length < 1 + Math.floor(r() * 3); i++) {
+      const a = r() * 6.283, d = 14 + r() * (s.r - 12), x = Math.round(s.x + Math.cos(a) * d), z = Math.round(s.z + Math.sin(a) * d);
+      if (!free(x, z, 6)) continue;
+      blocked.push([x, z, 6]); farms.push({ x, z, w: 4, l: 5 });
+    }
+    let tower = null;
+    for (let i = 0; i < 10 && !tower; i++) { const a = r() * 6.283, x = Math.round(s.x + Math.cos(a) * 9), z = Math.round(s.z + Math.sin(a) * 9); if (free(x, z, 3)) { tower = { x, z }; blocked.push([x, z, 3]); } }
+    return (s.plan = { st, houses, farms, tower, well: { x: s.x + 4, z: s.z } });
+  }
+  _build_settlement(cv, s) {
+    const P = this._plan(s), y = s.y, st = P.st;
+    const M = n => B[n];
+    // paths from every door to the plaza
+    for (const hs of P.houses) {
+      const [dx, dz] = this._door(hs);
+      this._path(cv, dx, dz, s.x, s.z, y);
+    }
+    // plaza with the hearth bell at the centre (villagers gather here)
+    if (cv.touches(s.x - 4, s.z - 4, s.x + 4, s.z + 4)) {
+      cv.box(s.x - 3, y, s.z - 3, s.x + 3, y, s.z + 3, (x, yy, z) => (x + z) & 1 ? B.cobblestone : B.trodden_path);
+      cv.box(s.x - 3, y + 1, s.z - 3, s.x + 3, y + 4, s.z + 3, 0);
+      cv.set(s.x, y, s.z, B.stone_bricks);
+      cv.set(s.x, y + 1, s.z, B.hearth_bell ?? B.dusk_bell);
+      cv.set(s.x - 3, y + 1, s.z - 3, B.oak_fence); cv.set(s.x - 3, y + 2, s.z - 3, B.old_lantern);
+      cv.set(s.x + 3, y + 1, s.z + 3, B.oak_fence); cv.set(s.x + 3, y + 2, s.z + 3, B.old_lantern);
+    }
+    // well
+    const w = P.well;
+    if (cv.touches(w.x - 2, w.z - 2, w.x + 2, w.z + 2)) {
+      cv.box(w.x - 1, y - 6, w.z - 1, w.x + 1, y, w.z + 1, B.cobblestone);
+      cv.box(w.x, y - 5, w.z, w.x, y - 1, w.z, B.water);
+      cv.set(w.x, y, w.z, B.water);
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { cv.set(w.x + a, y + 1, w.z + b, B.oak_fence); cv.set(w.x + a, y + 2, w.z + b, B.oak_fence); }
+      cv.box(w.x - 1, y + 3, w.z - 1, w.x + 1, y + 3, w.z + 1, B.oak_slab);
+    }
+    // the dusk bell tower: landmark seen from afar
+    const t = P.tower;
+    if (t && cv.touches(t.x - 2, t.z - 2, t.x + 2, t.z + 2)) {
+      const H = 13;
+      for (let k = 1; k <= H; k++) for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cv.set(t.x + a, y + k, t.z + b, k > H - 4 ? M(st.frame) : B.stone_bricks);
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cv.footing(t.x + a, y + 1, t.z + b, B.cobblestone);
+      cv.box(t.x - 1, y + H + 1, t.z - 1, t.x + 1, y + H + 1, t.z + 1, B.stone_slab);
+      cv.set(t.x, y + H - 1, t.z, B.dusk_bell); cv.set(t.x, y + H, t.z, B.oak_fence);
+      cv.box(t.x - 1, y + 5, t.z - 1, t.x + 1, y + 5, t.z + 1, M(st.floor));
+      cv.set(t.x, y + 6, t.z, B.old_lantern);
+      this._tablet(cv, t.x, y + 1, t.z, s, 0.35);
+    }
+    for (const f of P.farms) this._farm(cv, f, y, s);
+    for (const hs of P.houses) this._house(cv, hs, y, s, st);
+  }
+  _door(hs) {
+    const hw = hs.w >> 1, hl = hs.l >> 1;
+    return hs.face === 0 ? [hs.x + hw + 1, hs.z] : hs.face === 1 ? [hs.x - hw - 1, hs.z] : hs.face === 2 ? [hs.x, hs.z + hl + 1] : [hs.x, hs.z - hl - 1];
+  }
+  _path(cv, x0, z0, x1, z1, y) {
+    if (!cv.touches(Math.min(x0, x1) - 1, Math.min(z0, z1) - 1, Math.max(x0, x1) + 1, Math.max(z0, z1) + 1)) return;
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0));
+    for (let k = 0; k <= n; k++) {
+      const x = Math.round(x0 + (x1 - x0) * k / n), z = Math.round(z0 + (z1 - z0) * k / n);
+      for (const [a, b] of [[0, 0], [1, 0], [0, 1]]) {
+        if (!cv.in(x + a, z + b)) continue;
+        const g = this.gen.col(x + a, z + b).h;
+        const top = cv.get(x + a, g, z + b);
+        if (top === B.grass || top === B.dirt || top === B.sand || top === B.snowy_grass || top === B.leaf_litter || top === B.red_sand) {
+          cv.set(x + a, g, z + b, hash3(x + a, 9, z + b, this.seed) < 0.15 ? B.gravel : B.trodden_path);
+          const ab = cv.get(x + a, g + 1, z + b); if (ab !== 0 && ab !== -1 && (ab === B.tall_grass || isLeafy(ab))) cv.set(x + a, g + 1, z + b, 0);
+        }
+      }
+    }
+  }
+  _farm(cv, f, y, s) {
+    if (!cv.touches(f.x - f.w - 1, f.z - f.l - 1, f.x + f.w + 1, f.z + f.l + 1)) return;
+    for (let x = f.x - f.w - 1; x <= f.x + f.w + 1; x++) for (let z = f.z - f.l - 1; z <= f.z + f.l + 1; z++) {
+      const edge = x === f.x - f.w - 1 || x === f.x + f.w + 1 || z === f.z - f.l - 1 || z === f.z + f.l + 1;
+      cv.box(x, y + 1, z, x, y + 3, z, 0);
+      if (edge) { cv.set(x, y, z, B.oak_log); continue; }
+      if (x === f.x) { cv.set(x, y, z, B.water); continue; }
+      cv.set(x, y, z, B.farmland);
+      cv.set(x, y + 1, z, B['wheat_' + Math.floor(hash3(x, 1, z, this.seed + s.id) * 4)]);
+    }
+    cv.set(f.x - f.w - 1, y + 1, f.z - f.l - 1, B.straw_bale);
+  }
+  _house(cv, hs, y, s, st) {
+    const hw = hs.w >> 1, hl = hs.l >> 1, x0 = hs.x - hw, x1 = hs.x + hw, z0 = hs.z - hl, z1 = hs.z + hl;
+    const FH = 4, top = y + hs.floors * FH;
+    if (!cv.touches(x0 - 2, z0 - 2, x1 + 2, z1 + 2)) return;
+    const W = B[st.wall], F = B[st.frame], BA = B[st.base], FL = B[st.floor];
+    // clear space and footing
+    cv.box(x0 - 1, y + 1, z0 - 1, x1 + 1, top + Math.max(hw, hl) + 3, z1 + 1, 0);
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { cv.set(x, y, z, BA); cv.footing(x, y, z, BA); }
+    for (let f = 0; f < hs.floors; f++) {
+      const fy = y + f * FH;
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+        const ex = x === x0 || x === x1, ez = z === z0 || z === z1;
+        if (f > 0 || true) cv.set(x, fy, z, f === 0 ? FL : FL);
+        if (!ex && !ez) continue;
+        for (let k = 1; k < FH; k++) {
+          const corner = ex && ez;
+          let b = corner ? F : (f === 0 && k === 1 && st.base !== 'sandstone' ? BA : W);
+          const win = !corner && k === 2 && ((ex ? z - hs.z : x - hs.x) % 2 === 0) && Math.abs(ex ? z - hs.z : x - hs.x) > 0;
+          if (win) b = st.roof === 'flat' ? 0 : B.glass_pane;
+          cv.set(x, fy + k, z, b);
+        }
+      }
+      cv.box(x0, fy + FH, z0, x1, fy + FH, z1, FL);
+    }
+    // door
+    const [dx, dz] = this._door(hs);
+    const ix = hs.face === 0 ? x1 : hs.face === 1 ? x0 : hs.x, iz = hs.face === 2 ? z1 : hs.face === 3 ? z0 : hs.z;
+    const axis = hs.face < 2 ? 1 : 0;
+    cv.set(ix, y + 1, iz, 90 + axis * 4); cv.set(ix, y + 2, iz, 90 + axis * 4 + 1); cv.set(ix, y + 3, iz, W);
+    cv.set(dx, y + 1, dz, 0); cv.set(dx, y + 2, dz, 0);
+    // roof
+    const rm = st.roof;
+    if (rm === 'flat') {
+      for (let x = x0 - 1; x <= x1 + 1; x++) for (let z = z0 - 1; z <= z1 + 1; z++) { const e = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1 + 1; cv.set(x, top, z, e ? B.carved_sandstone : B.sandstone); if (e && (x + z) % 2 === 0) cv.set(x, top + 1, z, B.sandstone); }
+    } else {
+      const alongX = hs.w >= hs.l, half = alongX ? hl + 1 : hw + 1;
+      for (let k = 0; k <= half; k++) {
+        const ry = top + k;
+        for (let a = (alongX ? x0 - 1 : z0 - 1); a <= (alongX ? x1 + 1 : z1 + 1); a++) {
+          const lo = (alongX ? hs.z : hs.x) - half + k, hi = (alongX ? hs.z : hs.x) + half - k;
+          for (const [p, side] of [[lo, 0], [hi, 1]]) {
+            const x = alongX ? a : p, z = alongX ? p : a;
+            let b;
+            if (rm === 'thatch') b = B.thatch;
+            else { const mat = rm === 'cobblestone' ? STAIR.cobblestone : STAIR.oak; b = mat + (alongX ? (side === 0 ? 2 : 3) : (side === 0 ? 0 : 1)); }
+            if (lo === hi) b = rm === 'thatch' ? B.thatch : rm === 'cobblestone' ? B.cobblestone : B.oak_slab;
+            cv.set(x, ry, z, b);
+          }
+          // gable wall
+          if (a === (alongX ? x0 : z0) || a === (alongX ? x1 : z1)) for (let p = lo + 1; p < hi; p++) cv.set(alongX ? a : p, ry, alongX ? p : a, W);
+        }
+      }
+    }
+    // inside: one workstation (sets the dweller's trade), bed, light, maybe a chest or a reading stand
+    const inX = hs.face === 0 ? x0 + 1 : x1 - 1, inZ = hs.face === 2 ? z0 + 1 : z1 - 1;
+    cv.set(inX, y + 1, inZ, B[hs.work] ?? B.crafting_table);
+    if (hs.bed) cv.set(hs.face < 2 ? inX : (inX === x0 + 1 ? x1 - 1 : x0 + 1), y + 1, hs.face < 2 ? (inZ === z0 + 1 ? z1 - 1 : z0 + 1) : inZ, B.bed);
+    cv.set(hs.x, y + FH - 1, hs.z, B.old_lantern);
+    if (hs.chest) cv.set(inX === x0 + 1 ? x1 - 1 : x0 + 1, y + 1, inZ, B.chest);
+    if (hs.stand) cv.set(hs.x, y + 1, hs.z, B.reading_stand);
+    if (hs.floors > 1) for (let k = 1; k <= FH; k++) cv.set(x0 + 1, y + k, z0 + 1 + (hs.face === 3 ? 1 : 0), B.ladder);
+  }
+
+  // ---------- old ruins of the Keepers ----------
+  _build_tower(cv, s) {
+    const R = 3 + (s.id & 1), H = 18 + Math.floor(this.h(s.id, 1, 1) * 16), y0 = s.y - 3;
+    if (!cv.touches(s.x - R - 8, s.z - R - 8, s.x + R + 8, s.z + R + 8)) return;
+    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+      const d = Math.hypot(dx, dz), x = s.x + dx, z = s.z + dz;
+      if (d > R + 0.5) continue;
+      const wall = d > R - 0.6, ang = Math.atan2(dz, dx);
+      const top = y0 + H - Math.floor((Math.sin(ang * 2 + s.id) * 0.5 + 0.5) * H * 0.55) - (this._decay(x, 0, z, s, 0.3) ? 3 : 0);
+      cv.set(x, y0, z, this._lumen(x, y0, z, s));
+      cv.footing(x, y0, z, B.lumen_bricks, 8);
+      for (let y = y0 + 1; y <= y0 + H; y++) {
+        if (!wall) { if (y % 7 === (y0 + 6) % 7 && !this._decay(x, y, z, s, 0.4) && y < top) cv.set(x, y, z, B.oak_planks); else cv.set(x, y, z, 0); continue; }
+        if (y > top) { cv.set(x, y, z, 0); continue; }
+        const door = y <= y0 + 5 && y > y0 + 3 && dz === 0 && dx === R;
+        const slit = y % 6 === 0 && (dx === 0 || dz === 0);
+        cv.set(x, y, z, door || slit ? 0 : y === y0 + 3 && door ? 0 : this._lumen(x, y, z, s, 0.25 + (y < s.y + 4 ? 0.4 : 0)));
+        if (y === top && this._decay(x, y, z, s, 0.4)) this._vines(cv, x + Math.sign(dx), y, z + Math.sign(dz), 2 + (this.h(x, y, z) * 6 | 0));
+      }
+      cv.set(s.x + R, y0 + 3, s.z, 0);
+    }
+    for (let y = y0 + 1; y <= s.y + 1; y++) cv.set(s.x + R, y, s.z, y <= s.y ? 0 : 0);
+    this._chest(cv, s.x - 1, y0 + 1, s.z, s, 0.6);
+    this._tablet(cv, s.x + 1, y0 + 1, s.z + 1, s, 0.4);
+    this._rubble(cv, s, s.x, s.z, R + 7, 22, [B.cracked_lumen_bricks, B.mossy_lumen_bricks, B.mossy_cobblestone]);
+  }
+  _build_hall(cv, s) {
+    const hw = 6, hl = 10, y = s.y - 1;
+    if (!cv.touches(s.x - hw - 6, s.z - hl - 6, s.x + hw + 6, s.z + hl + 6)) return;
+    for (let x = s.x - hw; x <= s.x + hw; x++) for (let z = s.z - hl; z <= s.z + hl; z++) {
+      const ex = Math.abs(x - s.x) === hw, ez = Math.abs(z - s.z) === hl;
+      if (!this._decay(x, 0, z, s, 0.12)) cv.set(x, y, z, this._lumen(x, y, z, s, 0.5));
+      cv.footing(x, y, z, B.cobblestone, 6);
+      const wallH = (ex || ez) ? Math.floor(7 * (0.35 + 0.65 * (Math.sin((x + z) * 0.4 + s.id) * 0.5 + 0.5))) : 0;
+      for (let k = 1; k <= 9; k++) {
+        let b = 0;
+        if (k <= wallH && !(ez && Math.abs(x - s.x) <= 1 && k <= 4)) b = this._lumen(x, y + k, z, s, 0.4);
+        if (!ex && !ez && (x - s.x) % 4 === 0 && Math.abs(x - s.x) === 4 && (z - s.z) % 4 === 0) b = k <= 3 + Math.floor(this.h(x, 2, z) * 5) ? B.lumen_pillar : 0;
+        cv.set(x, y + k, z, b);
+      }
+      if (!ex && !ez && this._decay(x, 1, z, s, 0.1)) cv.set(x, y + 1, z, B.cracked_lumen_bricks);
+      if (!ex && !ez && this._decay(x, 2, z, s, 0.05)) cv.set(x, y + 1, z, B.moss_block);
+    }
+    cv.box(s.x - 1, y + 1, s.z + hl - 3, s.x + 1, y + 1, s.z + hl - 2, B.lumen_pillar);
+    this._tablet(cv, s.x, y + 2, s.z + hl - 2, s, 0.5);
+    this._chest(cv, s.x + 3, y + 1, s.z - hl + 2, s, 0.5);
+    this._rubble(cv, s, s.x, s.z, hl + 6, 30, [B.cracked_lumen_bricks, B.lumen_bricks, B.mossy_cobblestone]);
+  }
+  _build_desert_ruin(cv, s) {
+    const y = s.y - 5;
+    if (!cv.touches(s.x - 12, s.z - 12, s.x + 12, s.z + 12)) return;
+    const sandTo = s.y + Math.floor(this.h(s.id, 3, 3) * 3);
+    for (let lv = 0; lv < 5; lv++) {
+      const r = 9 - lv * 2, yy = y + lv * 3;
+      for (let x = s.x - r; x <= s.x + r; x++) for (let z = s.z - r; z <= s.z + r; z++) for (let k = 0; k < 3; k++) {
+        const edge = Math.abs(x - s.x) === r || Math.abs(z - s.z) === r;
+        if (lv === 4 && this._decay(x, yy + k, z, s, 0.4)) continue;
+        cv.set(x, yy + k, z, edge ? (k === 1 && (x + z) % 3 === 0 ? B.carved_sandstone : B.sandstone) : B.sandstone);
+      }
+    }
+    cv.box(s.x - 2, y + 1, s.z - 2, s.x + 2, y + 3, s.z + 2, 0);
+    cv.box(s.x, y + 1, s.z, s.x, y + 15, s.z, 0);
+    for (let k = 1; k <= 14; k++) cv.set(s.x, y + k, s.z - 1, B.ladder);
+    this._chest(cv, s.x + 2, y + 1, s.z + 2, s, 0.8); this._tablet(cv, s.x - 2, y + 1, s.z + 2, s, 0.5);
+    // drifting sand buries the lower steps
+    for (let x = s.x - 12; x <= s.x + 12; x++) for (let z = s.z - 12; z <= s.z + 12; z++) {
+      if (!cv.in(x, z)) continue;
+      const d = Math.max(Math.abs(x - s.x), Math.abs(z - s.z));
+      if (d < 3) continue;
+      const to = sandTo - Math.max(0, d - 9);
+      for (let yy = this.gen.col(x, z).h + 1; yy <= to; yy++) if (cv.get(x, yy, z) === 0) cv.set(x, yy, z, B.sand);
+    }
+  }
+  _build_jungle_ruin(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 10, s.z - 10, s.x + 10, s.z + 10)) return;
+    for (let lv = 0; lv < 3; lv++) {
+      const r = 7 - lv * 2, yy = y + lv * 2;
+      for (let x = s.x - r; x <= s.x + r; x++) for (let z = s.z - r; z <= s.z + r; z++) {
+        for (let k = 0; k < 2; k++) cv.set(x, yy + k, z, this._decay(x, yy + k, z, s, 0.5) ? B.mossy_cobblestone : this._lumen(x, yy + k, z, s, 0.6));
+        if (lv === 0) cv.footing(x, yy, z, B.mossy_cobblestone, 6);
+        if ((Math.abs(x - s.x) === r || Math.abs(z - s.z) === r) && this._decay(x, 5, z, s, 0.2)) this._vines(cv, x + Math.sign(x - s.x), yy + 1, z + Math.sign(z - s.z), 3);
+      }
+    }
+    const t = y + 6;
+    cv.box(s.x - 2, t, s.z - 2, s.x + 2, t + 3, s.z + 2, (x, yy, z) => (Math.abs(x - s.x) === 2 || Math.abs(z - s.z) === 2) && !(z === s.z + 2 && x === s.x && yy < t + 2) && !this._decay(x, yy, z, s, 0.25) ? B.mossy_lumen_bricks : 0);
+    cv.box(s.x - 2, t + 4, s.z - 2, s.x + 2, t + 4, s.z + 2, (x, yy, z) => this._decay(x, yy, z, s, 0.4) ? 0 : B.mossy_cobblestone);
+    this._tablet(cv, s.x, t, s.z - 1, s, 0.5); this._chest(cv, s.x + 1, t, s.z, s, 0.7);
+  }
+  _build_sunken(cv, s) {
+    const y = s.y, wet = (x, yy, z) => yy <= SEA ? B.water : 0;
+    if (!cv.touches(s.x - 12, s.z - 12, s.x + 12, s.z + 12)) return;
+    for (let x = s.x - 7; x <= s.x + 7; x++) for (let z = s.z - 9; z <= s.z + 9; z++) {
+      const ex = Math.abs(x - s.x) === 7, ez = Math.abs(z - s.z) === 9;
+      if (!cv.in(x, z)) continue;
+      const g = this.gen.col(x, z).h;
+      cv.set(x, g, z, this._decay(x, 0, z, s, 0.3) ? B.gravel : this._lumen(x, g, z, s, 0.5));
+      const wh = (ex || ez) ? Math.floor(5 * (Math.sin((x - z) * 0.5 + s.id) * 0.5 + 0.5)) : ((x - s.x) % 4 === 0 && (z - s.z) % 3 === 0 && !ex ? 2 + (this.h(x, 1, z) * 5 | 0) : 0);
+      for (let k = 1; k <= 7; k++) cv.set(x, g + k, z, k <= wh ? (ex || ez ? this._lumen(x, g + k, z, s, 0.6) : B.lumen_pillar) : wet(x, g + k, z));
+    }
+    const g = this.gen.col(s.x, s.z).h;
+    this._chest(cv, s.x, g + 1, s.z, s, 0.8); this._tablet(cv, s.x + 2, g + 1, s.z - 4, s, 0.3);
+  }
+
+  // ---------- mountain watchtower ----------
+  _build_watchtower(cv, s) {
+    const y = s.y, H = 12;
+    if (!cv.touches(s.x - 4, s.z - 4, s.x + 4, s.z + 4)) return;
+    for (let x = s.x - 2; x <= s.x + 2; x++) for (let z = s.z - 2; z <= s.z + 2; z++) {
+      const e = Math.abs(x - s.x) === 2 || Math.abs(z - s.z) === 2;
+      cv.set(x, y, z, B.cobblestone); cv.footing(x, y, z, B.cobblestone, 14);
+      for (let k = 1; k <= H + 2; k++) {
+        let b = 0;
+        if (e && k <= H) b = k % 5 === 0 && (x === s.x || z === s.z) ? 0 : hash3(x, y + k, z, this.seed + s.id) < 0.3 ? B.mossy_cobblestone : hash3(x, y + k, z, this.seed + 2) < 0.4 ? B.cracked_stone_bricks : B.stone_bricks;
+        if (k === H) b = B.pine_planks;
+        if (e && k > H && (x + z) % 2 === 0 && !this._decay(x, k, z, s, 0.4)) b = B.stone_bricks;
+        cv.set(x, y + k, z, b);
+      }
+    }
+    for (let k = 1; k < H; k++) cv.set(s.x - 1, y + k, s.z - 1, B.ladder);
+    cv.set(s.x - 1, y + H, s.z - 1, 0);
+    cv.set(s.x + 2, y + 1, s.z, 0); cv.set(s.x + 2, y + 2, s.z, 0);
+    this._chest(cv, s.x + 1, y + H + 1, s.z + 1, s, 0.7); cv.set(s.x, y + H + 1, s.z, B.old_lantern);
+    this._tablet(cv, s.x + 1, y + 1, s.z + 1, s, 0.3, B.reading_stand);
+  }
+
+  // ---------- buried vault: a pale disk on the surface, a shaft, a sealed door ----------
+  _build_vault(cv, s) {
+    const y = s.y, vy = s.vy;
+    if (!cv.touches(s.x - 14, s.z - 14, s.x + 14, s.z + 14)) return;
+    // surface marker: broken ring of pillars round a dark disk
+    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) {
+      const d = Math.hypot(dx, dz), x = s.x + dx, z = s.z + dz;
+      if (d > 4.5) continue;
+      cv.set(x, y, z, d < 2 ? B.dusk_tiles : this._decay(x, 1, z, s, 0.3) ? B.mossy_cobblestone : B.cobbled_duskstone);
+      cv.box(x, y + 1, z, x, y + 16, z, 0);
+    }
+    for (let p = 0; p < 6; p++) {
+      const a = p / 6 * 6.283, x = s.x + Math.round(Math.cos(a) * 6), z = s.z + Math.round(Math.sin(a) * 6), h = 1 + (this.h(s.id, p, 7) * 5 | 0);
+      cv.footing(x, y + 1, z, B.lumen_bricks, 6);
+      for (let k = 1; k <= h; k++) cv.set(x, y + k, z, k === h ? B.cracked_lumen_bricks : B.lumen_pillar);
+    }
+    // shaft
+    for (let yy = vy + 1; yy < y; yy++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+      const e = dx || dz;
+      cv.set(s.x + dx, yy, s.z + dz, !e ? 0 : dx === -1 && dz === 0 ? 0 : B.dusk_tiles);
+    }
+    for (let yy = vy + 1; yy < y; yy++) { cv.set(s.x - 1, yy, s.z, B.ladder); cv.set(s.x - 2, yy, s.z, B.dusk_tiles); }
+    cv.set(s.x, y, s.z, 0); cv.set(s.x - 1, y, s.z, 0);
+    // antechamber
+    cv.box(s.x - 4, vy - 1, s.z - 4, s.x + 4, vy + 5, s.z + 4, (x, yy, z) => (Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 4 || yy === vy - 1 || yy === vy + 5) ? B.dusk_tiles : 0);
+    cv.set(s.x + 3, vy, s.z + 3, B.old_lantern);
+    // corridor and the seal
+    cv.box(s.x - 1, vy - 1, s.z + 4, s.x + 1, vy + 3, s.z + 9, (x, yy, z) => Math.abs(x - s.x) === 1 || yy === vy - 1 || yy === vy + 3 ? B.dusk_tiles : 0);
+    cv.box(s.x - 1, vy, s.z + 9, s.x + 1, vy + 2, s.z + 9, B.vault_seal);
+    // inner chamber
+    cv.box(s.x - 4, vy - 1, s.z + 10, s.x + 4, vy + 5, s.z + 18, (x, yy, z) => (Math.abs(x - s.x) === 4 || z === s.z + 10 || z === s.z + 18 || yy === vy - 1 || yy === vy + 5) ? B.dusk_tiles : 0);
+    cv.box(s.x - 1, vy, s.z + 10, s.x + 1, vy + 2, s.z + 10, B.vault_seal);
+    cv.set(s.x, vy, s.z + 16, B.lumen_pillar); cv.set(s.x, vy + 1, s.z + 16, B.lore_tablet);
+    this._chest(cv, s.x - 3, vy, s.z + 17, s, 1); this._chest(cv, s.x + 3, vy, s.z + 17, s, 0.5);
+    cv.set(s.x - 3, vy + 4, s.z + 14, B.old_lantern); cv.set(s.x + 3, vy + 4, s.z + 14, B.old_lantern);
+  }
+
+  _build_waystone(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 6, s.z - 6, s.x + 6, s.z + 6)) return;
+    for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
+      const x = s.x + dx, z = s.z + dz;
+      cv.set(x, y, z, (Math.abs(dx) + Math.abs(dz)) % 3 === 0 ? B.mossy_cobblestone : this._decay(x, 0, z, s, 0.3) ? B.cracked_stone_bricks : B.stone_bricks);
+      cv.footing(x, y, z, B.cobblestone, 6);
+      cv.box(x, y + 1, z, x, y + 16, z, 0);
+      if (Math.abs(dx) === 3 && Math.abs(dz) === 3) { const h = 2 + ((dx + dz + 6) % 3); for (let k = 1; k <= h; k++) cv.set(x, y + k, z, k === h ? B.cracked_stone_bricks : B.mossy_stone_bricks); }
+    }
+    cv.set(s.x, y + 1, s.z, B.lore_tablet);
+    cv.set(s.x - 2, y + 1, s.z + 2, B.chest);
+    cv.set(s.x + 1, y + 1, s.z + 1, B.torch);
+  }
+
+  // ---------- ember realm: a broken fortress network ----------
+  _ember_bridges(cv) {
+    const S = 256, ox = cv.ox, oz = cv.oz;
+    for (let z = oz; z < oz + 16; z++) for (let x = ox; x < ox + 16; x++) {
+      const mz = ((z - 4) % S + S) % S, mx = ((x - 4) % S + S) % S;
+      const onX = mz <= 2 || mz >= S - 2, onZ = mx <= 2 || mx >= S - 2;
+      if (!onX && !onZ) continue;
+      const along = onX ? x : z, line = onX ? Math.round((z - 4) / S) : Math.round((x - 4) / S), off = onX ? (mz <= 2 ? mz : mz - S) : (mx <= 2 ? mx : mx - S);
+      const seg = Math.floor(along / 24), nearSpawn = Math.abs(x) < 40 && Math.abs(z) < 40;
+      const broken = !nearSpawn && hash3(seg, line, onX ? 1 : 2, this.seed + 61) < 0.2;
+      if (broken && hash3(x, 0, z, this.seed) < 0.85) continue;
+      cv.set(x, 56, z, B.ember_bricks); cv.set(x, 57, z, hash3(x, 57, z, this.seed) < 0.15 ? B.cracked_ember_bricks : B.ember_bricks);
+      cv.set(x, 58, z, hash3(x, 58, z, this.seed) < 0.2 ? B.cracked_ember_bricks : B.ember_bricks);
+      for (let y = 59; y <= 63; y++) cv.set(x, y, z, Math.abs(off) === 2 && y === 59 ? B.ember_bricks : 0);
+      if (Math.abs(off) === 2 && ((along % 16) + 16) % 16 === 0) cv.set(x, 60, z, B.ember_lantern);
+      if (off === 0 && ((along % 32) + 32) % 32 === 0) for (let y = 28; y < 56; y++) cv.set(x, y, z, B.ember_bricks);
+    }
+  }
+  _build_ember_hall(cv, s) {
+    const R = 10, y = 58;
+    if (!cv.touches(s.x - R, s.z - R, s.x + R, s.z + R)) return;
+    for (let x = s.x - R; x <= s.x + R; x++) for (let z = s.z - R; z <= s.z + R; z++) {
+      const e = Math.abs(x - s.x) === R || Math.abs(z - s.z) === R, gap = (Math.abs(x - s.x) <= 2 || Math.abs(z - s.z) <= 2);
+      cv.set(x, y, z, hash3(x, y, z, this.seed + 5) < 0.2 ? B.cracked_ember_bricks : B.ember_bricks);
+      const top = e ? 8 + Math.floor((Math.sin((x + z) * 0.3 + s.id) * 0.5 + 0.5) * 6) : 13;
+      for (let k = 1; k <= 13; k++) {
+        let b = 0;
+        if (e && k <= top && !(gap && k <= 4)) b = hash3(x, y + k, z, this.seed + 6) < 0.25 ? B.cracked_ember_bricks : B.ember_bricks;
+        if (k === 13 && !e && !this._decay(x, 13, z, s, 0.45)) b = B.ember_bricks;
+        cv.set(x, y + k, z, b);
+      }
+      if (!e && (x - s.x) % 5 === 0 && (z - s.z) % 5 === 0 && (x !== s.x || z !== s.z)) for (let k = 1; k < 13; k++) cv.set(x, y + k, z, B.ember_bricks);
+    }
+    for (let yy = 28; yy < y; yy++) for (const [a, b] of [[-R, -R], [R, -R], [-R, R], [R, R]]) cv.set(s.x + a, yy, s.z + b, B.ember_bricks);
+    cv.set(s.x, y + 1, s.z, B.ember_lantern);
+    if (!(s.x === 4 && s.z === 4)) { this._chest(cv, s.x + 3, y + 1, s.z - 3, s, 0.9); this._tablet(cv, s.x - 3, y + 1, s.z + 3, s, 0.4); }
+  }
+
+  // ---------- void isles: a city that broke apart ----------
+  _build_void_city(cv, s) {
+    const is = s.isle, n = 2 + (s.id & 3);
+    if (!cv.touches(s.x - s.r - 4, s.z - s.r - 4, s.x + s.r + 4, s.z + s.r + 4)) return;
+    for (let t = 0; t < n; t++) {
+      const a = this.h(s.id, t, 1) * 6.283, d = this.h(s.id, t, 2) * is.r * 0.5, tx = Math.round(s.x + Math.cos(a) * d), tz = Math.round(s.z + Math.sin(a) * d);
+      const R = 2 + (this.h(s.id, t, 3) * 2 | 0), H = 8 + (this.h(s.id, t, 4) * 26 | 0), base = this.gen._voidTop(tx, tz);
+      if (base < 0) continue;
+      for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+        const x = tx + dx, z = tz + dz, e = Math.abs(dx) === R || Math.abs(dz) === R;
+        if (!cv.in(x, z)) continue;
+        const top = base + H - Math.floor((this.h(x, t, z) * 0.6) * H * (e ? 1 : 0));
+        for (let k = 0; k <= H; k++) {
+          const y = base + k;
+          let b = 0;
+          if (k === 0 || (e && y <= top)) b = (Math.abs(dx) === R && Math.abs(dz) === R) ? B.pale_pillar : hash3(x, y, z, this.seed + 8) < 0.3 ? B.cracked_pale_bricks : B.pale_bricks;
+          if (e && k % 6 === 3 && (dx === 0 || dz === 0)) b = 0;
+          if (!e && k % 8 === 0 && k > 0 && !this._decay(x, y, z, s, 0.5)) b = B.pale_bricks;
+          cv.set(x, y, z, b);
+        }
+      }
+      if (t === 0) { this._chest(cv, tx, base + 1, tz, s, 0.8); this._tablet(cv, tx + 1, base + 1, tz, s, 0.35); }
+    }
+  }
+}
+
+// ---------- public queries (main thread) ----------
+// Text shown by a tablet / reading stand at (x,y,z): short, worn, ambiguous.
+export function loreAt(x, y, z, dim = 0) {
+  const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
+  const kind = s ? (s.kind || s.type) : 'wild';
+  const key = kind === 'tower' || kind === 'hall' ? 'ruin' : kind;
+  const pool = FRAG[key] && FRAG[key].length ? FRAG[key] : MARKS;
+  const hsh = (k) => hash3(x, y + k, z, (ACTIVE ? ACTIVE.seed : 0) + 4242);
+  const pages = [];
+  const r0 = hsh(0);
+  if (r0 < 0.3) pages.push(MARKS[Math.floor(hsh(1) * MARKS.length)]);
+  else {
+    pages.push(pool[Math.floor(hsh(2) * pool.length)]);
+    if (hsh(3) < 0.3) { const p2 = pool[Math.floor(hsh(4) * pool.length)]; if (p2 !== pages[0]) pages.push(p2); }
+    if (hsh(5) < 0.25) pages.push(MARKS[Math.floor(hsh(6) * MARKS.length)]);
+  }
+  // some old stones point, vaguely, toward the nearest keeper sanctum
+  if (ACTIVE && dim === 0 && ['ruin', 'waystone', 'vault', 'watchtower', 'trail_ruin', 'sanctum'].includes(key) && hsh(7) < 0.4) {
+    const t = ACTIVE.sanctumNear(x, z);
+    if (t) { const a = Math.atan2(t.z - z, t.x - x), w = ['toward sunrise', 'toward the warm wind', 'toward sunset', 'toward the cold'][((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4]; pages.push(key === 'sanctum' ? 'deeper' : 'below, ' + w); }
+  }
+  return { id: key + ':' + (Math.floor(r0 * 1e6)), kind: key, title: TITLE[key] || TITLE.wild, pages };
+}
+// Deterministic chest contents for a generated chest at (x,y,z): [{id, n, slot}]
+export function lootAt(x, y, z, dim = 0) {
+  const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
+  const kind = s ? (s.kind || s.type) : 'ruin';
+  const pool = LOOT[kind === 'tower' || kind === 'hall' ? 'ruin' : kind] || LOOT.ruin;
+  const r = mulberry(((x * 73856093) ^ (y * 19349663) ^ (z * 83492791) ^ (ACTIVE ? ACTIVE.seed : 0)) >>> 0);
+  const out = [], n = 3 + Math.floor(r() * 4), used = new Set();
+  for (let k = 0; k < n; k++) {
+    const [name, max] = pool[Math.floor(r() * pool.length)];
+    const id = B[name]; if (id === undefined || out.some(o => o.id === id)) continue;
+    let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; used.add(slot);
+    out.push({ id, n: 1 + Math.floor(r() * max), slot });
+  }
+  return out;
+}
+
+// =====================================================================================================
+// v3.1: the wider family of places (mines, dungeons, tombs, wrecks, a citadel, a manor, camps, the
+// sanctum, the deep city, trail ruins, broken gates; a bastion in the Ember Realm; a ship in the Void).
+// All rare, biome-bound, deterministic. Dangerous ones hold a spawner_cage (behaviour wired by the game).
+// =====================================================================================================
+// where: land (dry, gentle), under (below land), coast (beach/shallow sea), deep (deep ocean floor), swamp
+export const SPECS = {
+  mine: { cell: 2400, p: 0.7, where: 'under', r: 100 },
+  dungeon: { cell: 1500, p: 0.7, where: 'under', r: 6 },
+  tomb: { cell: 3400, p: 0.85, where: 'land', biomes: ['desert'], r: 14 },
+  jungle_shrine: { cell: 3400, p: 0.85, where: 'land', biomes: ['rainforest'], r: 9 },
+  hermit_hut: { cell: 2600, p: 0.8, where: 'swamp', biomes: ['swamp'], r: 6 },
+  snow_dome: { cell: 2600, p: 0.8, where: 'land', biomes: ['snowy_tundra'], r: 5 },
+  shipwreck: { cell: 2800, p: 0.7, where: 'coast', r: 12 },
+  citadel: { cell: 7000, p: 0.8, where: 'deep', r: 24 },
+  manor: { cell: 9000, p: 0.9, where: 'land', biomes: ['dark_forest'], r: 20, flat: 4 },
+  raider_camp: { cell: 4200, p: 0.75, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
+  sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
+  deep_city: { cell: 8000, p: 0.85, where: 'under', r: 58 },
+  trail_ruin: { cell: 3600, p: 0.75, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
+  ruined_gate: { cell: 2800, p: 0.6, where: 'land', r: 6 },
+};
+const SPEC_TYPES = Object.keys(SPECS);
+Object.assign(LOOT, {
+  mine: [['torch', 12], ['coal', 8], ['iron_ingot', 4], ['bread', 3], ['mine_track', 12], ['gold_ingot', 2], ['azurite', 4], ['iron_pickaxe', 1], ['blastkeg', 2]],
+  dungeon: [['bone', 6], ['string', 5], ['bread', 2], ['iron_ingot', 3], ['gold_ingot', 2], ['golden_apple', 1], ['bow', 1], ['arrow', 10], ['book', 1]],
+  tomb: [['bone', 6], ['gold_ingot', 5], ['azurite', 5], ['skycrystal', 1], ['golden_apple', 1], ['old_coin', 6], ['blastkeg', 3], ['potsherd', 2]],
+  jungle_shrine: [['bone', 4], ['gold_ingot', 4], ['skycrystal', 1], ['lens_shard', 1], ['arrow', 12], ['old_coin', 4]],
+  hermit_hut: [['red_mushroom', 4], ['brown_mushroom', 4], ['spore_sac', 3], ['book', 2], ['glowcap', 2], ['faded_letter', 1]],
+  snow_dome: [['bread', 3], ['coal', 6], ['leather', 4], ['golden_apple', 1], ['book', 1], ['faded_letter', 1]],
+  shipwreck: [['old_coin', 8], ['iron_ingot', 4], ['gold_ingot', 3], ['azurite', 4], ['bread', 3], ['tide_scale', 1], ['faded_letter', 1]],
+  citadel: [['tide_scale', 4], ['gold_ingot', 6], ['skycrystal', 2], ['lens_shard', 2], ['golden_apple', 1]],
+  manor: [['book', 3], ['gold_ingot', 4], ['skycrystal', 2], ['golden_apple', 1], ['iron_ingot', 5], ['old_coin', 6], ['tarnished_key', 1], ['bow', 1]],
+  raider_camp: [['arrow', 16], ['bow', 1], ['iron_ingot', 3], ['bread', 4], ['raw_meat', 4], ['old_coin', 4], ['iron_sword', 1]],
+  sanctum: [['void_eye', 2], ['book', 4], ['skycrystal', 2], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1], ['iron_ingot', 4]],
+  deep_city: [['hush_echo', 3], ['skycrystal', 3], ['golden_apple', 2], ['lens_shard', 2], ['book', 2], ['skycrystal_pickaxe', 1], ['tarnished_key', 1]],
+  trail_ruin: [['potsherd', 3], ['old_coin', 3], ['keeper_token', 1], ['faded_letter', 1], ['lens_shard', 1]],
+  ruined_gate: [['gold_ingot', 4], ['obsidian', 3], ['flint_striker', 1], ['ember_quartz', 4], ['golden_apple', 1]],
+  bastion: [['gold_ingot', 8], ['gold_block', 1], ['ember_core', 2], ['ember_sigil', 1], ['golden_apple', 1], ['ember_quartz', 8]],
+  void_ship: [['drift_wings', 1], ['skycrystal', 2], ['void_eye', 1], ['golden_apple', 1]],
+});
+Object.assign(FRAG, {
+  mine: ['shift 9. the seam ran deeper', 'do not wake the silk'], dungeon: [], tomb: ['step lightly'], jungle_shrine: ['three, then the fourth'],
+  hermit_hut: ['the frogs know', 'ask the water'], snow_dome: ['under the floor'], shipwreck: ['bound for ░░ with lamps', 'the light went down with her'],
+  citadel: ['the tide keeps it'], manor: ['the house remembers its guests'], raider_camp: ['take the lamps. leave the rest'],
+  sanctum: ['the door that waits', 'twelve eyes, and it opens', 'we sealed it from this side'], deep_city: ['quiet.', 'hush', '…they listened…'],
+  trail_ruin: ['☼ ◦ ☼'], ruined_gate: ['it burned through'], bastion: ['the gold stayed. we did not'], void_ship: ['it sailed off the edge'],
+});
+Object.assign(TITLE, { mine: 'Pit sign', dungeon: 'Scratched stone', tomb: 'Tomb stone', jungle_shrine: 'Mossy tablet', hermit_hut: 'Damp note', snow_dome: 'Frosted note',
+  shipwreck: 'Logbook page', citadel: 'Drowned tablet', manor: 'Dusty page', raider_camp: 'Torn order', sanctum: 'Keeper stone', deep_city: 'Silent stone',
+  trail_ruin: 'Painted shard', ruined_gate: 'Scorched stone', bastion: 'Charred plaque', void_ship: 'Pale shard' });
+
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+Object.assign(Structures.prototype, {
+  // ---------- generic site selection ----------
+  _site_spec(type, gx, gz) {
+    const S = SPECS[type], g = this.gen, ti = SPEC_TYPES.indexOf(type) + 11;
+    if (this.h(gx, 1, gz, ti * 31) > S.p) return null;
+    const m = Math.max(S.r + 30, 80);
+    for (let k = 0; k < 8; k++) {
+      const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
+      const c = g.col(x, z), bn = g.biomes[c.biome].name;
+      if (S.biomes && !S.biomes.includes(bn)) continue;
+      const dry = c.water < 0 && c.h > SEA + 1;
+      if (S.where === 'land') {
+        if (!dry || c.river < 5 || c.road || c.mtn > 0.4 || g._slope(x, z, c.h) > (S.flat ? 1 : 2) || this.settlementNear(x, z, S.r + 60)) continue;
+        if (S.flat) { let mn = 1e9, mx = -1e9; for (const [a, b] of [[-S.r, -S.r], [S.r, -S.r], [-S.r, S.r], [S.r, S.r]]) { const hh = g.col(x + a, z + b).h; mn = Math.min(mn, hh); mx = Math.max(mx, hh); } if (mx - mn > 10) continue; }
+      } else if (S.where === 'under') { if (!dry || c.h < SEA + 6) continue; }
+      else if (S.where === 'coast') { if (!(bn === 'beach' || ((bn === 'ocean') && c.h > SEA - 22))) continue; }
+      else if (S.where === 'deep') { if (bn !== 'deep_ocean' || c.h > SEA - 26) continue; }
+      else if (S.where === 'swamp') { if (c.h < SEA - 3) continue; }
+      const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
+      const u = this.h(gx, 61, gz, ti);
+      if (type === 'mine') s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40));
+      if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
+      if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
+      if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < s.y + 50) continue; }
+      if (s.y < 8) continue;
+      return s;
+    }
+    return null;
+  },
+  // nearest keeper sanctum (for clues / a pointing item): {x,y,z} or null
+  sanctumNear(x, z, cells = 2) {
+    const S = SPECS.sanctum.cell, gx0 = Math.floor(x / S), gz0 = Math.floor(z / S);
+    let best = null, bd = 1e18;
+    for (let gx = gx0 - cells; gx <= gx0 + cells; gx++) for (let gz = gz0 - cells; gz <= gz0 + cells; gz++) {
+      const s = this._cell('sanctum', gx, gz);
+      if (s) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; best = s; } }
+    }
+    return best && { x: best.x, y: best.y, z: best.z };
+  },
+  _nearSpecs(out, x0, z0, x1, z1) {
+    for (const t of SPEC_TYPES) {
+      const S = SPECS[t], pad = S.r + 16;
+      for (let gx = Math.floor((x0 - pad) / S.cell); gx <= Math.floor((x1 + pad) / S.cell); gx++) for (let gz = Math.floor((z0 - pad) / S.cell); gz <= Math.floor((z1 + pad) / S.cell); gz++) {
+        const s = this._cell(t, gx, gz);
+        if (s && s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
+      }
+    }
+  },
+  _carveAir(cv, x, y, z, s, wet) { cv.set(x, y, z, wet && y <= SEA ? B.water : 0); },
+  _mix(x, y, z, s, a, b, p) { return hash3(x, y, z, this.seed + s.id * 7) < p ? b : a; },
+
+  // ---------- abandoned mine ----------
+  _minePlan(s) {
+    if (s.plan) return s.plan;
+    const r = mulberry((s.id ^ this.seed ^ 0x51ed) >>> 0), segs = [], rooms = [[s.x, s.z]], R = s.r - 6;
+    const q = [0, 1, 2, 3].map(d => [s.x + DIRS[d][0] * 3, s.z + DIRS[d][1] * 3, d, 0]);
+    while (q.length && segs.length < 36) {
+      const [x, z, dir, depth] = q.shift(), L = 10 + Math.floor(r() * 24), [dx, dz] = DIRS[dir];
+      const ex = x + dx * L, ez = z + dz * L;
+      if (Math.abs(ex - s.x) > R || Math.abs(ez - s.z) > R) continue;
+      segs.push({ x0: x, z0: z, x1: ex, z1: ez, dir, spawner: r() < 0.12, chest: r() < 0.3 });
+      if (depth < 5) {
+        const nb = 1 + Math.floor(r() * 2.3);
+        for (let k = 0; k < nb; k++) { const nd = r() < 0.45 ? dir : dir < 2 ? 2 + Math.floor(r() * 2) : Math.floor(r() * 2); q.push([ex, ez, nd, depth + 1]); }
+        if (r() < 0.25) rooms.push([ex, ez]);
+      }
+    }
+    return (s.plan = { segs, rooms });
+  },
+  _build_mine(cv, s) {
+    const P = this._minePlan(s), y = s.y, g = this.gen;
+    const ok = (x, z) => cv.in(x, z) && g.col(x, z).h > y + 7;
+    for (const [rx, rz] of P.rooms) {
+      if (!cv.touches(rx - 4, rz - 4, rx + 4, rz + 4)) continue;
+      for (let x = rx - 3; x <= rx + 3; x++) for (let z = rz - 3; z <= rz + 3; z++) {
+        if (!ok(x, z)) continue;
+        for (let k = 0; k <= 3; k++) cv.set(x, y + k, z, 0);
+        const f = cv.get(x, y - 1, z); if (f === 0 || f === B.water || f === B.lava) cv.set(x, y - 1, z, B.oak_planks);
+      }
+    }
+    for (const sg of P.segs) {
+      const [dx, dz] = DIRS[sg.dir], px = dz !== 0 ? 1 : 0, pz = dx !== 0 ? 1 : 0;
+      if (!cv.touches(Math.min(sg.x0, sg.x1) - 3, Math.min(sg.z0, sg.z1) - 3, Math.max(sg.x0, sg.x1) + 3, Math.max(sg.z0, sg.z1) + 3)) continue;
+      const L = Math.abs(sg.x1 - sg.x0) + Math.abs(sg.z1 - sg.z0);
+      for (let t = 0; t <= L; t++) {
+        const cx = sg.x0 + dx * t, cz = sg.z0 + dz * t, sup = t % 5 === 0;
+        for (let o = -1; o <= 1; o++) {
+          const x = cx + px * o, z = cz + pz * o;
+          if (!ok(x, z)) continue;
+          for (let k = 0; k <= 2; k++) cv.set(x, y + k, z, 0);
+          const f = cv.get(x, y - 1, z); if (f === 0 || f === B.water || f === B.lava) cv.set(x, y - 1, z, B.oak_planks);
+          if (o === 0 && !this._decay(x, 1, z, s, 0.12)) cv.set(x, y, z, B.mine_track);
+          if (sup) { if (o !== 0) { cv.set(x, y, z, B.oak_fence); cv.set(x, y + 1, z, B.oak_fence); } cv.set(x, y + 2, z, B.oak_planks); if (o === 0 && t % 15 === 0) cv.set(x, y + 1, z, B.torch); }
+          else if (o !== 0 && this._decay(x, y + 2, z, s, sg.spawner ? 0.3 : 0.05)) cv.set(x, y + 2, z, B.silk_web);
+        }
+        if (sg.chest && t === (L >> 1)) { const x = cx + px * 2, z = cz + pz * 2; if (ok(x, z)) { cv.set(x, y + 1, z, 0); cv.set(x, y, z, B.chest); } }
+      }
+      if (sg.spawner && ok(sg.x1, sg.z1)) { cv.set(sg.x1, y, sg.z1, B.spawner_cage); cv.set(sg.x1, y + 1, sg.z1, B.silk_web); }
+    }
+  },
+
+  // ---------- dungeon room ----------
+  _build_dungeon(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 5, s.z - 4, s.x + 5, s.z + 4)) return;
+    cv.box(s.x - 4, y - 1, s.z - 3, s.x + 4, y + 4, s.z + 3, (x, yy, z) => {
+      const wall = Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 3 || yy === y - 1 || yy === y + 4;
+      return wall ? this._mix(x, yy, z, s, B.cobblestone, B.mossy_cobblestone, yy === y - 1 ? 0.7 : 0.4) : 0;
+    });
+    cv.set(s.x, y, s.z, B.spawner_cage);
+    cv.set(s.x - 3, y, s.z + 2, B.chest);
+    if (this.h(s.id, 5, 5) < 0.5) cv.set(s.x + 3, y, s.z - 2, B.chest);
+  },
+
+  // ---------- sand-buried tomb ----------
+  _build_tomb(cv, s) {
+    const y = s.y, R = 10;
+    if (!cv.touches(s.x - R - 4, s.z - R - 4, s.x + R + 4, s.z + R + 4)) return;
+    for (let lv = 0; lv < 6; lv++) {
+      const r = R - lv * 2, y0 = y + lv * 3;
+      if (r < 0) break;
+      cv.box(s.x - r, y0, s.z - r, s.x + r, y0 + 2, s.z + r, (x, yy, z) => (Math.abs(x - s.x) === r || Math.abs(z - s.z) === r) && yy === y0 + 1 && (x + z) % 3 === 0 ? B.carved_sandstone : B.sandstone);
+    }
+    for (let x = s.x - R; x <= s.x + R; x++) for (let z = s.z - R; z <= s.z + R; z++) cv.footing(x, y, z, B.sandstone, 8);
+    // hall and entrance
+    cv.box(s.x - 4, y + 1, s.z - 4, s.x + 4, y + 6, s.z + 4, 0);
+    cv.box(s.x + 4, y + 1, s.z - 1, s.x + R, y + 3, s.z + 1, 0);
+    cv.box(s.x - 4, y, s.z - 4, s.x + 4, y, s.z + 4, (x, yy, z) => (Math.abs(x - s.x) + Math.abs(z - s.z)) % 3 === 0 ? B.painted_tile : B.sandstone);
+    cv.set(s.x, y, s.z, B.painted_tile);
+    // the hidden chamber below: a pressure tile over buried kegs
+    const cy = y - 11;
+    cv.box(s.x, cy + 5, s.z, s.x, y - 1, s.z, 0);
+    cv.box(s.x - 4, cy - 1, s.z - 4, s.x + 4, cy + 4, s.z + 4, (x, yy, z) => Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 4 || yy === cy - 1 || yy === cy + 4 ? B.sandstone : 0);
+    cv.box(s.x - 1, cy - 2, s.z - 1, s.x + 1, cy - 2, s.z + 1, B.blastkeg);
+    cv.set(s.x, cy, s.z, B.pressure_tile);
+    for (const [a, b] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) cv.set(s.x + a, cy, s.z + b, B.chest);
+    // drifted sand
+    const to = y + 2 + Math.floor(this.h(s.id, 3, 3) * 3);
+    for (let x = s.x - R - 3; x <= s.x + R + 3; x++) for (let z = s.z - R - 3; z <= s.z + R + 3; z++) {
+      if (!cv.in(x, z)) continue;
+      const d = Math.max(Math.abs(x - s.x), Math.abs(z - s.z)); if (d < 5) continue;
+      for (let yy = this.gen.col(x, z).h + 1; yy <= to - Math.max(0, d - R); yy++) if (cv.get(x, yy, z) === 0 && !(Math.abs(z - s.z) <= 1 && x > s.x)) cv.set(x, yy, z, B.sand);
+    }
+  },
+
+  // ---------- overgrown jungle shrine ----------
+  _build_jungle_shrine(cv, s) {
+    const y = s.y, hx = 5, hz = 6;
+    if (!cv.touches(s.x - hx - 2, s.z - hz - 2, s.x + hx + 2, s.z + hz + 2)) return;
+    const M = (x, yy, z) => this._mix(x, yy, z, s, B.cobblestone, B.mossy_cobblestone, 0.55);
+    for (let x = s.x - hx; x <= s.x + hx; x++) for (let z = s.z - hz; z <= s.z + hz; z++) cv.footing(x, y, z, B.mossy_cobblestone, 8);
+    cv.box(s.x - hx, y, s.z - hz, s.x + hx, y + 9, s.z + hz, (x, yy, z) => {
+      const e = Math.abs(x - s.x) === hx || Math.abs(z - s.z) === hz, fl = yy === y || yy === y + 5 || yy === y + 9;
+      if (yy === y + 9 && (Math.abs(x - s.x) > hx - 1 || Math.abs(z - s.z) > hz - 1)) return 0;
+      return e || fl ? M(x, yy, z) : 0;
+    });
+    cv.box(s.x - 1, y + 1, s.z + hz, s.x + 1, y + 3, s.z + hz, 0);                 // door
+    cv.set(s.x - 2, y + 5, s.z - 2, 0); cv.set(s.x - 2, y + 4, s.z - 3, 0);
+    for (let k = 1; k <= 4; k++) cv.set(s.x - 2, y + k, s.z - 2 - (k < 4 ? 0 : 1), B.ladder);
+    // three levers on the back wall; the fourth thing is behind it
+    for (const o of [-2, 0, 2]) cv.set(s.x + o, y + 2, s.z - hz + 1, B.stone_lever);
+    cv.box(s.x - 1, y - 4, s.z - hz + 1, s.x + 1, y - 1, s.z - hz + 3, (x, yy, z) => yy === y - 4 ? B.mossy_cobblestone : 0);
+    cv.set(s.x, y - 3, s.z - hz + 2, B.chest);
+    cv.set(s.x + 3, y + 6, s.z + 3, B.chest);
+    this._tablet(cv, s.x - 3, y + 6, s.z - 4, s, 0.5);
+    for (let x = s.x - hx - 1; x <= s.x + hx + 1; x++) for (let z = s.z - hz - 1; z <= s.z + hz + 1; z++) if ((Math.abs(x - s.x) === hx + 1 || Math.abs(z - s.z) === hz + 1) && this._decay(x, 7, z, s, 0.35)) this._vines(cv, x, y + 8, z, 3 + (this.h(x, 1, z) * 5 | 0));
+  },
+
+  // ---------- swamp hermit hut on stilts ----------
+  _build_hermit_hut(cv, s) {
+    const fy = Math.max(SEA, s.y) + 3;
+    if (!cv.touches(s.x - 4, s.z - 4, s.x + 4, s.z + 4)) return;
+    for (const [a, b] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) for (let yy = s.y - 2; yy < fy; yy++) cv.set(s.x + a, yy, s.z + b, B.oak_log);
+    cv.box(s.x - 3, fy, s.z - 3, s.x + 3, fy + 4, s.z + 3, (x, yy, z) => {
+      const e = Math.abs(x - s.x) === 3 || Math.abs(z - s.z) === 3;
+      if (yy === fy) return B.pine_planks; if (yy === fy + 4) return B.oak_planks;
+      return e ? (yy === fy + 2 && (x === s.x || z === s.z) ? B.glass_pane : B.pine_planks) : 0;
+    });
+    cv.set(s.x, fy + 1, s.z + 3, 90); cv.set(s.x, fy + 2, s.z + 3, 91);
+    cv.box(s.x - 1, fy, s.z + 4, s.x + 1, fy, s.z + 5, B.pine_planks);
+    cv.set(s.x - 2, fy + 1, s.z - 2, B.chest); cv.set(s.x + 2, fy + 1, s.z - 2, B.crafting_table);
+    cv.set(s.x + 2, fy + 1, s.z + 1, B.brown_mushroom); cv.set(s.x, fy + 3, s.z, B.old_lantern);
+    this._tablet(cv, s.x - 2, fy + 1, s.z + 1, s, 0.4, B.reading_stand);
+  },
+
+  // ---------- snow dome hut with a hidden basement ----------
+  _build_snow_dome(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 5, s.z - 5, s.x + 5, s.z + 8)) return;
+    for (let dx = -4; dx <= 4; dx++) for (let dz = -4; dz <= 4; dz++) for (let dy = 0; dy <= 4; dy++) {
+      const d = Math.hypot(dx, dz, dy * 1.1);
+      if (d > 4.5) continue;
+      cv.set(s.x + dx, y + 1 + dy, s.z + dz, d > 3.5 ? B.snow_block : 0);
+    }
+    for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) { cv.set(s.x + dx, y, s.z + dz, B.snow_block); cv.footing(s.x + dx, y, s.z + dz, B.snow_block, 6); }
+    cv.box(s.x - 1, y + 1, s.z + 3, s.x + 1, y + 3, s.z + 6, (x, yy, z) => Math.abs(x - s.x) === 1 || yy === y + 3 ? B.snow_block : 0);
+    cv.box(s.x - 1, y, s.z + 3, s.x + 1, y, s.z + 6, B.snow_block);
+    cv.set(s.x - 2, y + 1, s.z - 1, B.bed); cv.set(s.x + 2, y + 1, s.z - 1, B.kiln); cv.set(s.x + 2, y + 1, s.z + 1, B.crafting_table); cv.set(s.x - 2, y + 1, s.z + 1, B.torch);
+    if (this.h(s.id, 9, 9) < 0.45) {
+      const by = y - 9;
+      cv.set(s.x, y, s.z, B.canvas);
+      for (let yy = by + 1; yy < y; yy++) { cv.set(s.x, yy, s.z, 0); cv.set(s.x, yy, s.z - 1, B.ladder); }
+      cv.box(s.x - 4, by - 1, s.z - 3, s.x + 4, by + 3, s.z + 3, (x, yy, z) => Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 3 || yy === by - 1 || yy === by + 3 ? B.stone_bricks : 0);
+      cv.box(s.x + 2, by, s.z - 2, s.x + 3, by + 2, s.z + 2, (x, yy, z) => x === s.x + 2 ? B.glass_pane : 0);
+      cv.set(s.x - 3, by, s.z - 2, B.chest); cv.set(s.x - 3, by, s.z + 2, B.bookshelf); cv.set(s.x - 2, by + 2, s.z, B.old_lantern);
+      this._tablet(cv, s.x - 3, by, s.z, s, 0.6, B.reading_stand);
+    }
+  },
+
+  // ---------- shipwreck ----------
+  _build_shipwreck(cv, s) {
+    const along = s.id & 1, half = 9, y = s.y;
+    if (!cv.touches(s.x - 12, s.z - 12, s.x + 12, s.z + 12)) return;
+    const broken = this.h(s.id, 3, 1) < 0.4, P = s.id & 2 ? B.oak_planks : B.pine_planks, L = s.id & 2 ? B.oak_log : B.pine_log;
+    const W = (x, yy, z, b) => cv.set(along ? z : x, yy, along ? x : z, b);
+    const cx = along ? s.z : s.x, cz = along ? s.x : s.z;
+    for (let t = -half; t <= half; t++) {
+      if (broken && t > 4) continue;
+      const w = 2 - (Math.abs(t) > 6 ? 1 : 0) - (Math.abs(t) > 8 ? 1 : 0), tilt = Math.round(t * 0.08);
+      for (let o = -w - 1; o <= w + 1; o++) for (let k = 0; k <= 6; k++) {
+        const x = cx + t, z = cz + o, yy = y + k + tilt;
+        let b = -1;
+        const side = Math.abs(o) === w + 1;
+        if (k === 0 && !side) b = P;
+        else if (side && k >= 1 && k <= 3) b = this._decay(x, yy, z, s, 0.2) ? -2 : P;
+        else if (k === 3 && !side && !this._decay(x, yy, z, s, 0.45)) b = P;
+        else if (t >= 6 && k >= 4 && k <= 6 && (side || Math.abs(t) === half || k === 6)) b = P;
+        else if (!side && k >= 1 && k <= 5) b = -2;
+        if (b === -2) { W(x, yy, z, yy <= SEA ? B.water : 0); continue; }
+        if (b >= 0) W(x, yy, z, b);
+      }
+    }
+    for (const [t, h] of [[-3, 8], [3, broken ? 3 : 10]]) for (let k = 1; k <= h; k++) W(cx + t, y + k, cz, L);
+    W(cx + 7, y + 4, cz, B.chest); W(cx - 6, y + 1, cz, B.chest);
+    this._tablet(cv, along ? cz + 1 : cx + 7, y + 4, along ? cx + 7 : cz + 1, s, 0.3, B.reading_stand);
+  },
+
+  // ---------- drowned citadel ----------
+  _build_citadel(cv, s) {
+    const y = s.y, R = 16;
+    if (!cv.touches(s.x - R - 2, s.z - R - 2, s.x + R + 2, s.z + R + 2)) return;
+    const T = (x, yy, z) => { const r = hash3(x, yy, z, this.seed + s.id); return r < 0.5 ? B.tidestone_bricks : r < 0.8 ? B.tidestone : B.dark_tidestone; };
+    const wet = (yy) => yy <= SEA ? B.water : 0;
+    // outer ring wall with gates
+    for (let x = s.x - R; x <= s.x + R; x++) for (let z = s.z - R; z <= s.z + R; z++) {
+      if (!cv.in(x, z)) continue;
+      const e = Math.max(Math.abs(x - s.x), Math.abs(z - s.z));
+      cv.set(x, y, z, T(x, y, z)); cv.footing(x, y, z, B.tidestone, 10);
+      if (e === R) for (let k = 1; k <= 7; k++) cv.set(x, y + k, z, (Math.abs(x - s.x) <= 1 || Math.abs(z - s.z) <= 1) && k <= 4 ? wet(y + k) : this._decay(x, k, z, s, 0.15) ? wet(y + k) : T(x, y + k, z));
+      if (e === R && Math.abs(x - s.x) === R && Math.abs(z - s.z) === R) for (let k = 8; k <= 10; k++) cv.set(x, y + k, z, k === 10 ? B.tide_lantern : B.tidestone_bricks);
+    }
+    // stepped keep, hollow
+    for (let tier = 0; tier < 3; tier++) {
+      const r = 8 - tier * 2, y0 = y + 1 + tier * 6;
+      for (let x = s.x - r; x <= s.x + r; x++) for (let z = s.z - r; z <= s.z + r; z++) for (let k = 0; k < 6; k++) {
+        const e = Math.abs(x - s.x) === r || Math.abs(z - s.z) === r, fl = k === 5;
+        const door = Math.abs(x - s.x) <= 1 && k >= 1 && k <= 3 && Math.abs(z - s.z) === r;
+        cv.set(x, y0 + k, z, (e || fl) && !door ? T(x, y0 + k, z) : wet(y0 + k));
+      }
+      for (const [a, b] of [[-r, -r], [r, -r], [-r, r], [r, r]]) cv.set(s.x + a, y0 + 6, s.z + b, B.tide_lantern);
+      cv.set(s.x + r - 2, y0, s.z - r + 2, B.spawner_cage);
+    }
+    cv.box(s.x - 1, y + 1, s.z - 1, s.x + 1, y + 2, s.z + 1, (x, yy, z) => (x + z + yy) % 2 ? B.gold_block : B.dark_tidestone);
+    cv.set(s.x - 5, y + 1, s.z + 5, B.chest); cv.set(s.x + 3, y + 7, s.z - 3, B.chest);
+    this._tablet(cv, s.x + 5, y + 1, s.z + 5, s, 0.3);
+  },
+
+  // ---------- dark-forest manor ----------
+  _build_manor(cv, s) {
+    const hx = 15, hz = 11, FH = 6, NF = 3, y = s.y;
+    if (!cv.touches(s.x - hx - 2, s.z - hz - 2, s.x + hx + 2, s.z + hz + 2)) return;
+    const x0 = s.x - hx, x1 = s.x + hx, z0 = s.z - hz, z1 = s.z + hz;
+    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      if (!cv.in(x, z)) continue;
+      cv.set(x, y, z, B.cobblestone); cv.footing(x, y, z, B.cobblestone, 12);
+      for (let k = 1; k <= NF * FH + 8; k++) cv.set(x, y + k, z, 0);
+    }
+    const roomType = (rx, rz, f) => { const r = hash3(rx, f, rz, this.seed + s.id); return r < 0.15 ? 'library' : r < 0.25 ? 'store' : r < 0.4 ? 'bed' : r < 0.46 ? 'cage' : r < 0.52 ? 'secret' : 'hall'; };
+    for (let f = 0; f < NF; f++) {
+      const fy = y + f * FH;
+      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+        if (!cv.in(x, z)) continue;
+        const ex = x === x0 || x === x1, ez = z === z0 || z === z1, corner = ex && ez;
+        const ix = (x - x0) % 6 === 0, iz = (z - z0) % 6 === 0 && z !== z0 + 24;
+        if (f > 0) cv.set(x, fy, z, B.duskwood_planks);
+        for (let k = 1; k < FH; k++) {
+          let b = 0;
+          if (ex || ez) {
+            b = corner || (ex && (z - z0) % 6 === 0) || (ez && (x - x0) % 6 === 0) ? B.duskwood_log : k === 1 ? B.cobblestone : B.duskwood_planks;
+            if (!corner && b === B.duskwood_planks && (k === 2 || k === 3) && ((ex ? z : x) % 3 === 0)) b = B.glass_pane;
+          } else if (ix || iz) {
+            const mid = ix ? (z - z0) % 6 === 3 : (x - x0) % 6 === 3;
+            b = mid && k <= 2 ? 0 : B.duskwood_planks;
+          }
+          cv.set(x, fy + k, z, b);
+        }
+        // room contents keyed by room cell
+        const rx = Math.floor((x - x0) / 6), rz = Math.floor((z - z0) / 6), lx = (x - x0) % 6, lz = (z - z0) % 6;
+        if (ex || ez || ix || iz) continue;
+        const rt = roomType(rx, rz, f);
+        if (rt === 'library' && (lx === 1 || lx === 5) && lz !== 3) for (let k = 1; k <= 3; k++) cv.set(x, fy + k, z, B.bookshelf);
+        if (rt === 'store' && lx === 1 && lz === 1) cv.set(x, fy + 1, z, B.chest);
+        if (rt === 'bed' && lx === 2 && lz === 2) cv.set(x, fy + 1, z, B.bed);
+        if (rt === 'cage' && lx === 3 && lz === 3) cv.set(x, fy + 1, z, B.spawner_cage);
+        if (rt === 'cage' && hash3(x, fy, z, this.seed + 3) < 0.15) cv.set(x, fy + FH - 1, z, B.silk_web);
+        if (rt === 'secret' && lx === 3 && lz === 3) { cv.set(x, fy + 1, z, B.chest); }
+        if (lx === 3 && lz === 3 && rt === 'hall') cv.set(x, fy + FH - 1, z, B.old_lantern);
+      }
+      // secret rooms are walled off completely
+    }
+    for (let f = 0; f < NF; f++) for (let rx = 0; rx < 5; rx++) for (let rz = 0; rz < 4; rz++) if (roomType(rx, rz, f) === 'secret') {
+      const ax = x0 + rx * 6, az = z0 + rz * 6, fy = y + f * FH;
+      for (const [a, b] of [[3, 0], [3, 6], [0, 3], [6, 3]]) for (let k = 1; k <= 2; k++) if (ax + a > x0 && ax + a < x1 && az + b > z0 && az + b < z1) cv.set(ax + a, fy + k, az + b, B.duskwood_planks);
+    }
+    for (let f = 0; f < NF - 1; f++) for (let k = 1; k <= FH; k++) cv.set(x0 + 1, y + f * FH + k, z0 + 3, B.ladder);
+    cv.box(s.x - 1, y + 1, z1, s.x + 1, y + 3, z1, 0); cv.set(s.x, y + 1, z1, 90); cv.set(s.x, y + 2, z1, 91);
+    // hipped roof
+    for (let k = 0; k <= 8; k++) {
+      const ry = y + NF * FH + k;
+      for (let x = x0 - 1 + k; x <= x1 + 1 - k; x++) for (let z = z0 - 1 + k; z <= z1 + 1 - k; z++) {
+        const e = x === x0 - 1 + k || x === x1 + 1 - k || z === z0 - 1 + k || z === z1 + 1 - k;
+        if (e || k === 8) cv.set(x, ry, z, k % 2 ? B.duskwood_planks : B.cobblestone);
+      }
+      if (z0 - 1 + k >= z1 + 1 - k) break;
+    }
+    this._tablet(cv, s.x + 2, y + 1, s.z, s, 0.3, B.reading_stand);
+  },
+
+  // ---------- raider camp ----------
+  _build_raider_camp(cv, s) {
+    const y = s.y, H = 18;
+    if (!cv.touches(s.x - 15, s.z - 15, s.x + 15, s.z + 15)) return;
+    for (let x = s.x - 3; x <= s.x + 3; x++) for (let z = s.z - 3; z <= s.z + 3; z++) {
+      const corner = Math.abs(x - s.x) === 3 && Math.abs(z - s.z) === 3, e = Math.abs(x - s.x) === 3 || Math.abs(z - s.z) === 3;
+      cv.footing(x, y + 1, z, B.cobblestone, 8);
+      for (let k = 1; k <= H; k++) {
+        let b = 0;
+        if (corner) b = B.duskwood_log;
+        else if (k % 6 === 0) b = B.duskwood_planks;
+        else if (e && k % 6 >= 4) b = B.duskwood_planks;
+        cv.set(x, y + k, z, b);
+      }
+    }
+    for (let x = s.x - 4; x <= s.x + 4; x++) for (let z = s.z - 4; z <= s.z + 4; z++) { cv.set(x, y + H, z, B.duskwood_planks); if (Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 4) cv.set(x, y + H + 1, z, B.oak_fence); }
+    for (let k = 1; k <= H; k++) { cv.set(s.x - 2, y + k, s.z - 2, B.ladder); }
+    cv.set(s.x + 2, y + H + 1, s.z + 2, B.chest); cv.set(s.x, y + H + 1, s.z, B.old_lantern);
+    // tents
+    const nt = 2 + (s.id & 1);
+    for (let t = 0; t < nt; t++) {
+      const a = t / nt * 6.283 + (s.id & 7), tx = Math.round(s.x + Math.cos(a) * 10), tz = Math.round(s.z + Math.sin(a) * 10), ty = this.gen.col(tx, tz).h;
+      if (!cv.touches(tx - 3, tz - 3, tx + 3, tz + 3)) continue;
+      for (let o = -2; o <= 2; o++) for (let l = -2; l <= 2; l++) {
+        const k = 2 - Math.abs(o);
+        cv.set(tx + o, ty + 1 + k, tz + l, (l + t) % 2 ? B.red_wool : B.canvas);
+        for (let kk = 1; kk <= k; kk++) if (Math.abs(l) < 2) cv.set(tx + o, ty + kk, tz + l, 0);
+      }
+    }
+    // a cage and a fire
+    const cx = s.x + 6, cz = s.z - 6, cy = this.gen.col(cx, cz).h;
+    if (cv.touches(cx - 2, cz - 2, cx + 2, cz + 2)) {
+      cv.box(cx - 1, cy + 1, cz - 1, cx + 1, cy + 3, cz + 1, (x, yy, z) => yy === cy + 3 ? B.oak_planks : (x === cx && z === cz) ? 0 : B.glass_pane);
+    }
+    const fx = s.x - 6, fz = s.z + 5, fyy = this.gen.col(fx, fz).h;
+    cv.set(fx, fyy, fz, B.cobblestone); cv.set(fx, fyy + 1, fz, B.torch);
+  },
+
+  // ---------- keeper sanctum (deep, few per world) ----------
+  _build_sanctum(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 44, s.z - 44, s.x + 44, s.z + 44)) return;
+    const W = (x, yy, z) => { const r = hash3(x, yy, z, this.seed + s.id); return r < 0.2 ? B.mossy_stone_bricks : r < 0.4 ? B.cracked_stone_bricks : yy < 40 && r < 0.6 ? B.duskstone_bricks : B.stone_bricks; };
+    const room = (cx, cz, hx, hz, h, fill) => {
+      if (!cv.touches(cx - hx, cz - hz, cx + hx, cz + hz)) return;
+      cv.box(cx - hx, y - 1, cz - hz, cx + hx, y + h, cz + hz, (x, yy, z) => (Math.abs(x - cx) === hx || Math.abs(z - cz) === hz || yy === y - 1 || yy === y + h) ? W(x, yy, z) : (fill ? fill(x, yy, z) : 0));
+    };
+    const corridor = (dir, len) => {
+      const [dx, dz] = DIRS[dir];
+      for (let t = 5; t <= len; t++) {
+        const cx = s.x + dx * t, cz = s.z + dz * t;
+        for (let o = -2; o <= 2; o++) {
+          const x = cx + (dz ? o : 0), z = cz + (dx ? o : 0);
+          if (!cv.in(x, z)) continue;
+          for (let k = -1; k <= 4; k++) cv.set(x, y + k, z, Math.abs(o) === 2 || k === -1 || k === 4 ? W(x, y + k, z) : 0);
+          if (o === 0 && t % 8 === 0) cv.set(x, y + 3, z, B.old_lantern);
+        }
+      }
+    };
+    const pd = s.id & 3, len = 26;
+    for (let d = 0; d < 4; d++) corridor(d, len);
+    // hub with a fountain
+    room(s.x, s.z, 5, 5, 6, (x, yy, z) => Math.abs(x - s.x) <= 1 && Math.abs(z - s.z) <= 1 && yy === y ? B.water : 0);
+    cv.set(s.x, y + 5, s.z, B.old_lantern);
+    for (let d = 0; d < 4; d++) {
+      const [dx, dz] = DIRS[d], cx = s.x + dx * (len + 8), cz = s.z + dz * (len + 8);
+      if (d === pd) {
+        // the portal room: a ring of twelve frames over fire, the way in sealed
+        room(cx, cz, 8, 8, 9, (x, yy, z) => yy === y && Math.abs(x - cx) <= 1 && Math.abs(z - cz) <= 1 ? B.lava : 0);
+        if (!cv.touches(cx - 9, cz - 9, cx + 9, cz + 9)) continue;
+        for (let a = -1; a <= 1; a++) for (const [px, pz] of [[a, -2], [a, 2], [-2, a], [2, a]]) cv.set(cx + px, y, cz + pz, hash3(px, s.id, pz, this.seed) < 0.12 ? B.rift_frame_eyed : B.rift_frame);
+        cv.set(cx - dx * 6, y, cz - dz * 6, B.spawner_cage);
+        const ex = cx - dx * 8, ez = cz - dz * 8;
+        for (let o = -1; o <= 1; o++) for (let k = 0; k <= 2; k++) cv.set(ex + (dz ? o : 0), y + k, ez + (dx ? o : 0), B.vault_seal);
+        this._tablet(cv, cx + dz * 5, y, cz + dx * 5, s, 1);
+      } else if (d === (pd + 1) % 4) {
+        // library: two storeys of shelves
+        room(cx, cz, 8, 8, 9, (x, yy, z) => ((Math.abs(x - cx) === 7 || Math.abs(z - cz) === 7) && yy <= y + 7 && (x + z) % 5 !== 0) || (yy === y + 4 && (Math.abs(x - cx) >= 5 || Math.abs(z - cz) >= 5)) ? B.bookshelf : 0);
+        if (cv.touches(cx - 2, cz - 2, cx + 2, cz + 2)) { cv.set(cx, y, cz, B.chest); cv.set(cx + 1, y, cz, B.reading_stand); cv.set(cx, y + 7, cz, B.old_lantern); }
+      } else if (d === (pd + 2) % 4) {
+        room(cx, cz, 5, 5, 5);
+        if (cv.touches(cx - 5, cz - 5, cx + 5, cz + 5)) { cv.set(cx - 3, y, cz - 3, B.chest); cv.set(cx + 3, y, cz - 3, B.chest); cv.set(cx, y + 4, cz, B.old_lantern); }
+      } else {
+        room(cx, cz, 5, 5, 5, (x, yy, z) => (x - cx) % 3 === 0 && yy <= y + 3 && Math.abs(z - cz) <= 3 ? B.glass_pane : 0);
+        if (cv.touches(cx - 5, cz - 5, cx + 5, cz + 5)) cv.set(cx, y, cz + 4, B.spawner_cage);
+      }
+    }
+  },
+
+  // ---------- the deep city ----------
+  _deepPlan(s) {
+    if (s.plan) return s.plan;
+    const r = mulberry((s.id ^ this.seed ^ 0xdee9) >>> 0), bl = [];
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+      if (Math.abs(i) <= 1 && Math.abs(j) <= 1) continue;
+      const bx = s.x + i * 14 + Math.round((r() - 0.5) * 4), bz = s.z + j * 14 + Math.round((r() - 0.5) * 4);
+      if (Math.hypot(bx - s.x, bz - s.z) > 44 || r() < 0.25) { r(); r(); r(); continue; }
+      bl.push({ x: bx, z: bz, hx: 3 + Math.floor(r() * 2), hz: 3 + Math.floor(r() * 2), h: 4 + Math.floor(r() * 9), chest: r() < 0.3, cage: r() < 0.18 });
+    }
+    return (s.plan = { bl });
+  },
+  _build_deep_city(cv, s) {
+    const y = s.y, R = 56, RY = 24, g = this.gen;
+    if (!cv.touches(s.x - R, s.z - R, s.x + R, s.z + R)) return;
+    const P = this._deepPlan(s);
+    for (let x = cv.ox; x < cv.ox + 16; x++) for (let z = cv.oz; z < cv.oz + 16; z++) {
+      const q = ((x - s.x) ** 2 + (z - s.z) ** 2) / (R * R);
+      if (q >= 1) continue;
+      const top = Math.min(y + Math.floor(RY * Math.sqrt(1 - q)), g.col(x, z).h - 10);
+      for (let yy = y; yy <= top; yy++) cv.set(x, yy, z, 0);
+      const vein = hash3(x >> 1, 3, z >> 1, this.seed + s.id) < 0.12 || hash3(x, 4, z, this.seed) < 0.04;
+      cv.set(x, y - 1, z, vein ? B.hush_vein : q < 0.8 ? (((x - s.x) % 14 + 14) % 14 < 3 || ((z - s.z) % 14 + 14) % 14 < 3 ? B.polished_duskstone : B.duskstone_bricks) : B.duskstone);
+      for (let yy = y - 6; yy < y - 1; yy++) { const b = cv.get(x, yy, z); if (b === 0 || b === B.water || b === B.lava) cv.set(x, yy, z, B.duskstone); }
+      if (hash3(x, 5, z, this.seed + s.id) < 0.006) cv.set(x, y, z, B.hush_bloom);
+    }
+    for (const b of P.bl) {
+      if (!cv.touches(b.x - b.hx, b.z - b.hz, b.x + b.hx, b.z + b.hz)) continue;
+      for (let x = b.x - b.hx; x <= b.x + b.hx; x++) for (let z = b.z - b.hz; z <= b.z + b.hz; z++) {
+        const e = Math.abs(x - b.x) === b.hx || Math.abs(z - b.z) === b.hz;
+        const wh = e ? b.h - Math.floor(hash3(x, 1, z, this.seed + s.id) * b.h * 0.6) : 0;
+        for (let k = 0; k < b.h; k++) {
+          let v = 0;
+          if (e && k < wh && !(Math.abs(x - b.x) <= 0 && k < 3)) v = hash3(x, y + k, z, this.seed + 2) < 0.1 ? B.hush_vein : B.duskstone_bricks;
+          if (k === b.h - 1 && !e && !this._decay(x, k, z, s, 0.5)) v = B.polished_duskstone;
+          cv.set(x, y + k, z, v);
+        }
+      }
+      if (b.chest) cv.set(b.x + 1, y, b.z + 1, B.chest);
+      if (b.cage) cv.set(b.x - 1, y, b.z - 1, B.spawner_cage);
+    }
+    // the hollow gate at the centre
+    if (cv.touches(s.x - 11, s.z - 3, s.x + 11, s.z + 3)) {
+      for (let x = s.x - 10; x <= s.x + 10; x++) for (let k = 0; k <= 16; k++) for (let z = s.z - 2; z <= s.z + 2; z++) {
+        const inner = Math.abs(x - s.x) <= 7 && k <= 13;
+        if (inner) continue;
+        cv.set(x, y + k, z, (Math.abs(x - s.x) === 8 || k === 14) && Math.abs(z - s.z) <= 1 ? B.hush_vein : B.polished_duskstone);
+      }
+      cv.set(s.x, y, s.z + 4, B.chest); cv.set(s.x, y, s.z - 4, B.chest);
+      this._tablet(cv, s.x + 4, y, s.z + 4, s, 0.5);
+    }
+  },
+
+  // ---------- buried trail ruins ----------
+  _build_trail_ruin(cv, s) {
+    const y0 = s.y - 7;
+    if (!cv.touches(s.x - 11, s.z - 11, s.x + 11, s.z + 11)) return;
+    const loose = s.id & 1 ? B.loose_gravel : B.loose_sand;
+    const rooms = [[0, 0, 4, 3], [7, 2, 3, 3], [-6, -4, 3, 3], [1, -7, 3, 2]];
+    for (const [ox, oz, hx, hz] of rooms) {
+      const cx = s.x + ox, cz = s.z + oz;
+      for (let x = cx - hx; x <= cx + hx; x++) for (let z = cz - hz; z <= cz + hz; z++) {
+        if (!cv.in(x, z)) continue;
+        const e = Math.abs(x - cx) === hx || Math.abs(z - cz) === hz, top = this.gen.col(x, z).h;
+        cv.set(x, y0, z, (x + z) % 3 === 0 ? B.painted_tile : B.fired_clay);
+        const wh = 4 + Math.floor(hash3(x, 2, z, this.seed + s.id) * 4);
+        for (let yy = y0 + 1; yy < top; yy++) cv.set(x, yy, z, e && yy <= y0 + wh ? (hash3(x, yy, z, this.seed) < 0.5 ? B.mud_bricks : B.fired_clay) : hash3(x, yy, z, this.seed + 6) < 0.6 ? loose : B.dirt);
+        if (!e && hash3(x, 8, z, this.seed + s.id) < 0.06) cv.set(x, y0 + 1, z, B.painted_urn);
+      }
+    }
+    // the only hint at the surface: a stub of old wall
+    for (let k = 0; k <= 1; k++) cv.set(s.x + 4, this.gen.col(s.x + 4, s.z).h + 1 + k, s.z, k ? B.fired_clay : B.mud_bricks);
+  },
+
+  // ---------- ruined gate fragment ----------
+  _build_ruined_gate(cv, s) {
+    const y = s.y, ax = s.id & 1;
+    if (!cv.touches(s.x - 6, s.z - 6, s.x + 6, s.z + 6)) return;
+    for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) {
+      const x = s.x + dx, z = s.z + dz;
+      if (!cv.in(x, z) || Math.hypot(dx, dz) > 4.5 + hash3(x, 1, z, this.seed) * 1.5) continue;
+      const t = this.gen.col(x, z).h, r = hash3(x, 2, z, this.seed + s.id);
+      cv.set(x, t, z, r < 0.45 ? B.cinderstone : r < 0.55 ? B.magma_rock : r < 0.7 ? B.gravel : cv.get(x, t, z));
+    }
+    for (let a = -1; a <= 2; a++) for (let k = 0; k <= 4; k++) {
+      const edge = a === -1 || a === 2 || k === 0 || k === 4;
+      if (!edge) continue;
+      if (this._decay(a, k, 0, s, 0.35)) continue;
+      cv.set(ax ? s.x : s.x + a, y + 1 + k, ax ? s.z + a : s.z, this._decay(a, k, 1, s, 0.15) ? B.magma_rock : B.obsidian);
+    }
+    for (let k = 0; k < 3; k++) if (!this._decay(k, 9, 9, s, 0.4)) cv.set(s.x + 3 + k, this.gen.col(s.x + 3 + k, s.z + 2).h + 1, s.z + 2, B.obsidian);
+    this._chest(cv, s.x - 2, y + 1, s.z - 2, s, 0.6);
+  },
+
+  // ---------- ember realm: bastion ruin ----------
+  _build_bastion(cv, s) {
+    const R = 15, y = s.y, H = 34;
+    if (!cv.touches(s.x - R, s.z - R, s.x + R, s.z + R)) return;
+    const A = (x, yy, z) => { const r = hash3(x, yy, z, this.seed + s.id); return r < 0.25 ? B.cracked_ashen_bricks : r < 0.3 ? B.gilded_ashen_bricks : B.ashen_bricks; };
+    for (let x = s.x - R; x <= s.x + R; x++) for (let z = s.z - R; z <= s.z + R; z++) {
+      if (!cv.in(x, z)) continue;
+      const e = Math.max(Math.abs(x - s.x), Math.abs(z - s.z));
+      const wallTop = e === R ? H - Math.floor(hash3(x, 0, z, this.seed + s.id) * 8) : 0;
+      for (let k = 0; k <= H + 1; k++) {
+        let b = 0;
+        if (k === 0) b = A(x, y, z);
+        else if (e === R && k <= wallTop) b = (k % 9 === 4 && (Math.abs(x - s.x) <= 1 || Math.abs(z - s.z) <= 1)) ? 0 : A(x, y + k, z);
+        else if (e === R && k === wallTop + 1 && (x + z) % 2 === 0) b = A(x, y + k, z);
+        else if (k === 16 && (Math.abs(x - s.x) <= 1 || Math.abs(z - s.z) <= 1) && !this._decay(x, k, z, s, 0.15)) b = A(x, y + k, z);
+        cv.set(x, y + k, z, b);
+      }
+      if ((e === R && (x - s.x) % 6 === 0 && (z - s.z) % 6 === 0) || e === R && Math.abs(x - s.x) === R && Math.abs(z - s.z) === R) for (let yy = 28; yy < y; yy++) cv.set(x, yy, z, B.ashen_bricks);
+    }
+    // treasure room
+    cv.box(s.x - 4, y, s.z - 4, s.x + 4, y + 6, s.z + 4, (x, yy, z) => Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 4 || yy === y + 6 ? (Math.abs(x - s.x) <= 1 && yy <= y + 3 && z === s.z + 4 ? 0 : A(x, yy, z)) : yy === y ? B.gilded_ashen_bricks : 0);
+    cv.box(s.x - 1, y + 1, s.z - 1, s.x + 1, y + 1, s.z - 1, B.gold_block);
+    cv.set(s.x - 3, y + 1, s.z + 3, B.chest); cv.set(s.x + 3, y + 1, s.z + 3, B.chest); cv.set(s.x, y + 5, s.z, B.ember_lantern);
+    cv.set(s.x + 8, y + 1, s.z - 8, B.spawner_cage); cv.set(s.x - 8, y + 17, s.z + 8, B.spawner_cage);
+    this._tablet(cv, s.x, y + 1, s.z + 2, s, 0.3);
+  },
+
+  // ---------- void isles: floating ship ----------
+  _build_void_ship(cv, s) {
+    const y = s.y, half = 12;
+    if (!cv.touches(s.x - 14, s.z - 6, s.x + 14, s.z + 6)) return;
+    for (let t = -half; t <= half; t++) {
+      const w = t > 8 ? 1 : t < -9 ? 2 : 3, keel = Math.abs(t) > 9 ? 1 : 0;
+      for (let o = -w; o <= w; o++) for (let k = 0; k <= 4; k++) {
+        const x = s.x + t, z = s.z + o, side = Math.abs(o) === w, bot = k === 0;
+        let b = -1;
+        if (bot && Math.abs(o) <= w - 1 + keel) b = B.pale_bricks;
+        else if (side && k <= 2) b = this._decay(x, k, z, s, 0.08) ? -1 : B.pale_bricks;
+        else if (k === 2 && !side) b = B.veil_log === undefined ? B.pale_bricks : B.cracked_pale_bricks;
+        else if (k <= 1 && !side) b = 0;
+        if (b >= 0) cv.set(x, y + k, z, b);
+      }
+      if (Math.abs(t) <= 3) for (let o = -1; o <= 1; o++) cv.set(s.x + t, y - 1, s.z + o, B.pale_bricks);
+    }
+    for (let k = 3; k <= 14; k++) cv.set(s.x, y + k, s.z, B.veil_log);
+    for (let k = 6; k <= 12; k++) for (let o = -3; o <= 3; o++) if (Math.abs(o) <= 3 - ((k - 6) >> 2)) cv.set(s.x + 1, y + k, s.z + o, B.purple_wool);
+    cv.set(s.x + half, y + 3, s.z, B.void_crystal);
+    cv.set(s.x - 10, y + 1, s.z, B.chest); cv.set(s.x - 9, y + 3, s.z, B.old_lantern);
+    this._tablet(cv, s.x - 10, y + 1, s.z + 1, s, 0.4);
+  },
+});

@@ -1,0 +1,229 @@
+// Wood families: log + leaves + planks per family, textures painted from parameters (bark pattern,
+// colours, leaf style / hue / blossoms). Registered once at module load in a fixed order.
+import { floraBlock } from './ids.js';
+import { paint, px, clear, shade, mix, hsl, hs } from './paint.js';
+
+// climate: temp/humid in roughly [-1,1]; magic in [0,1]
+// bark.pattern: furrow | plates | smooth | papery | ringed | twist | crystal | veins | runes
+// leaf.style:   broad | needle | frond | scale | blossom | glow | shard
+export const FAMILY_DEFS = [
+  { name: 'fir', temp: [-1, -0.1], humid: [-0.6, 1], bark: { c: [15, 0.35, 0.27], pattern: 'plates' }, heart: [28, 0.45, 0.55], leaf: { c: [165, 0.45, 0.24], style: 'needle' } },
+  { name: 'larch', temp: [-0.9, 0], humid: [-0.4, 0.8], bark: { c: [22, 0.28, 0.33], pattern: 'furrow' }, heart: [32, 0.5, 0.6], leaf: { c: [44, 0.8, 0.5], style: 'needle' } },
+  { name: 'frostbirch', temp: [-1, -0.2], humid: [-0.3, 1], bark: { c: [200, 0.14, 0.88], pattern: 'papery' }, heart: [45, 0.35, 0.78], leaf: { c: [158, 0.45, 0.62], style: 'broad' } },
+  { name: 'beech', temp: [-0.3, 0.45], humid: [-0.1, 1], bark: { c: [210, 0.08, 0.55], pattern: 'smooth' }, heart: [30, 0.45, 0.65], leaf: { c: [105, 0.62, 0.42], style: 'broad' } },
+  { name: 'maple', temp: [-0.35, 0.35], humid: [-0.2, 0.9], bark: { c: [22, 0.3, 0.3], pattern: 'furrow' }, heart: [24, 0.5, 0.62], leaf: { c: [10, 0.82, 0.48], style: 'broad', jitter: 22 } },
+  { name: 'linden', temp: [-0.2, 0.5], humid: [-0.3, 0.8], bark: { c: [32, 0.22, 0.36], pattern: 'furrow' }, heart: [40, 0.45, 0.7], leaf: { c: [82, 0.66, 0.45], style: 'broad' } },
+  { name: 'cherry', temp: [-0.1, 0.6], humid: [-0.3, 0.7], bark: { c: [350, 0.3, 0.24], pattern: 'smooth' }, heart: [8, 0.45, 0.55], leaf: { c: [110, 0.5, 0.42], style: 'blossom', blossom: [330, 0.78, 0.8] } },
+  { name: 'aspen', temp: [-0.6, 0.3], humid: [-0.4, 0.6], bark: { c: [75, 0.16, 0.8], pattern: 'papery' }, heart: [48, 0.4, 0.75], leaf: { c: [50, 0.88, 0.54], style: 'broad' } },
+  { name: 'mahogany', temp: [0.35, 1], humid: [0.3, 1], bark: { c: [8, 0.45, 0.27], pattern: 'furrow' }, heart: [6, 0.55, 0.38], leaf: { c: [132, 0.62, 0.27], style: 'broad' } },
+  { name: 'kapok', temp: [0.4, 1], humid: [0.4, 1], bark: { c: [90, 0.1, 0.6], pattern: 'smooth' }, heart: [50, 0.35, 0.7], leaf: { c: [112, 0.72, 0.37], style: 'broad' } },
+  { name: 'palm', temp: [0.45, 1], humid: [-0.6, 1], bark: { c: [35, 0.38, 0.5], pattern: 'ringed' }, heart: [40, 0.45, 0.68], leaf: { c: [100, 0.66, 0.42], style: 'frond' } },
+  { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.38, 0.34], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [86, 0.48, 0.34], style: 'broad' } },
+  { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [40, 0.15, 0.3], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.52, 0.55], style: 'frond' } },
+  { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [24, 0.42, 0.42], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [72, 0.52, 0.4], style: 'broad' } },
+  { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [100, 0.5, 0.4], style: 'broad' } },
+  { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [175, 0.3, 0.4], style: 'scale', blossom: [232, 0.55, 0.5] } },
+  { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.62, 0.6], style: 'blossom', blossom: [282, 0.72, 0.72], base: [120, 0.4, 0.38] } },
+  // ---- magical families: rare huge magical forests ----
+  { name: 'glimmerwood', magic: true, bark: { c: [232, 0.42, 0.22], pattern: 'runes', glow: [182, 1, 0.62] }, heart: [215, 0.45, 0.5], leaf: { c: [176, 0.92, 0.52], style: 'glow' }, light: 7 },
+  { name: 'crystalbark', magic: true, bark: { c: [278, 0.5, 0.68], pattern: 'crystal' }, heart: [290, 0.5, 0.78], leaf: { c: [318, 0.85, 0.68], style: 'shard' }, light: 6, logLight: 5 },
+  { name: 'prism', magic: true, bark: { c: [262, 0.15, 0.86], pattern: 'smooth', irid: true }, heart: [250, 0.25, 0.85], leaf: { c: [300, 0.8, 0.62], style: 'glow' }, light: 4, alts: [[205, 0.85, 0.6], [110, 0.8, 0.55], [45, 0.95, 0.6]] },
+  { name: 'emberheart', magic: true, bark: { c: [10, 0.15, 0.13], pattern: 'veins', glow: [22, 1, 0.55] }, heart: [12, 0.6, 0.35], leaf: { c: [356, 0.86, 0.45], style: 'glow', jitter: 14 }, light: 6, logLight: 4 },
+  { name: 'moonpetal', magic: true, bark: { c: [220, 0.1, 0.7], pattern: 'smooth' }, heart: [210, 0.2, 0.82], leaf: { c: [205, 0.45, 0.62], style: 'blossom', blossom: [208, 0.9, 0.88], glowBlossom: true }, light: 8 },
+];
+
+// ------------------------------------------------------------ bark
+function barkSide(f) {
+  const B = f.bark.c;
+  return (img, r) => {
+    const base = hsl(...B), dark = hs(B, 0, 0.05, -0.12), lite = hs(B, 0, -0.05, 0.1);
+    const p = f.bark.pattern;
+    if (p === 'furrow') {
+      const g = [], n = 3 + ((r() * 2) | 0);
+      for (let k = 0; k < n; k++) g.push([(k * 16 / n + r() * 2) | 0, r() * 6.28]);
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        let d = 9;
+        for (const [gx, ph] of g) { const cx = gx + Math.round(Math.sin(y / 16 * 6.283 * 2 + ph)); let dd = Math.abs(x - cx); dd = Math.min(dd, 16 - dd); if (dd < d) d = dd; }
+        const f2 = d === 0 ? 0.55 : d === 1 ? 0.8 : 0.95 + r() * 0.12;
+        px(img, x, y, shade(d === 2 ? lite : base, f2));
+      }
+    } else if (p === 'plates') {
+      const s = []; for (let k = 0; k < 9; k++) s.push([r() * 16, r() * 16]);
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        let a = 99, b = 99;
+        for (const [sx, sy] of s) {
+          let dx = Math.abs(x - sx); dx = Math.min(dx, 16 - dx); let dy = Math.abs(y - sy); dy = Math.min(dy, 16 - dy);
+          const d = Math.sqrt(dx * dx * 1.8 + dy * dy * 0.5);
+          if (d < a) { b = a; a = d; } else if (d < b) b = d;
+        }
+        const e = b - a;
+        px(img, x, y, e < 0.7 ? shade(dark, 0.7) : shade(e > 2.2 ? lite : base, 0.92 + r() * 0.12));
+      }
+    } else if (p === 'papery') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, shade(base, 0.94 + r() * 0.1));
+      const mark = hsl(B[0], 0.15, 0.18);
+      for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0, w = 2 + ((r() * 3) | 0); for (let i = 0; i < w; i++) px(img, x + i, y, shade(mark, 0.9 + r() * 0.3)); }
+      for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; px(img, x, y, mark); px(img, x + 1, y, mark); px(img, x, y + 1, shade(mark, 1.4)); }
+    } else if (p === 'ringed') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const ry = y % 4, off = ((y >> 2) & 1) * 2, dia = Math.abs(((x + off) % 4) - 1.5);
+        let c = ry === 0 ? shade(dark, 0.8) : ry === 1 ? shade(lite, 1.05) : shade(base, 1 - dia * 0.06 - ry * 0.03);
+        px(img, x, y, shade(c, 0.95 + r() * 0.1));
+      }
+    } else if (p === 'twist') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const t = (x + (y >> 1) + 32) % 5;
+        px(img, x, y, shade(t === 0 ? dark : t === 1 ? lite : base, 0.92 + r() * 0.14));
+      }
+    } else if (p === 'crystal') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const a = (x + y) % 8, b = (x - y + 16) % 8;
+        let c = shade(base, 0.8 + a * 0.05 + (b < 4 ? 0.08 : -0.04));
+        if (a === 0 || b === 0) c = hs(B, 0, 0.2, 0.22);
+        px(img, x, y, c);
+      }
+      for (let k = 0; k < 4; k++) px(img, (r() * 16) | 0, (r() * 16) | 0, [255, 245, 255, 255]);
+    } else if (p === 'veins' || p === 'runes') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, shade(base, 0.85 + r() * 0.3));
+      const G = f.bark.glow, glow = hsl(...G), halo = mix(base, glow, 0.35);
+      if (p === 'veins') {
+        for (let v = 0; v < 3; v++) {
+          let x = (r() * 16) | 0;
+          for (let y = 0; y < 16; y++) { px(img, x - 1, y, halo); px(img, x + 1, y, halo); px(img, x, y, y % 5 === 2 ? hs(G, 0, 0, 0.2) : glow); if (r() < 0.4) x += r() < 0.5 ? -1 : 1; }
+        }
+      } else {
+        for (let k = 0; k < 5; k++) {
+          const x = (r() * 14) | 0, y = (r() * 14) | 0, t = (r() * 3) | 0;
+          if (t === 0) { px(img, x, y, glow); px(img, x, y + 1, glow); px(img, x + 1, y + 1, glow); }
+          else if (t === 1) { px(img, x, y, glow); px(img, x + 1, y + 1, glow); px(img, x + 2, y, glow); }
+          else { px(img, x, y, glow); px(img, x, y + 1, halo); px(img, x, y + 2, glow); }
+        }
+      }
+    } else { // smooth
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        let c = shade(base, 0.93 + r() * 0.1 + ((x * 7) % 5 === 0 ? -0.05 : 0));
+        if (f.bark.irid) c = mix(c, hsl((x * 22 + y * 9) % 360, 0.6, 0.8), 0.22);
+        px(img, x, y, c);
+      }
+      for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; px(img, x, y, dark); px(img, x + 1, y, dark); px(img, x + 2, y, shade(dark, 1.15)); }
+    }
+  };
+}
+function logTop(f) {
+  const H = f.heart, B = f.bark.c;
+  return (img, r) => {
+    const glow = f.bark.glow ? hsl(...f.bark.glow) : null;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const dx = x - 7.5, dy = y - 7.5, d = Math.max(Math.abs(dx), Math.abs(dy)) * 0.55 + Math.sqrt(dx * dx + dy * dy) * 0.45;
+      let c;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) > 6.6) c = shade(hsl(...B), 0.85 + r() * 0.2);
+      else c = shade(hsl(...H), ((d + r() * 0.5) | 0) % 2 ? 0.86 : 1.02);
+      if (glow && d < 2.2) c = glow;
+      px(img, x, y, c);
+    }
+  };
+}
+function planks(f) {
+  const H = f.heart;
+  return (img, r) => {
+    const base = hsl(...H);
+    for (let y = 0; y < 16; y++) {
+      const row = y >> 2, off = (row * 7 + 3) % 16;
+      for (let x = 0; x < 16; x++) {
+        let c = shade(base, 0.9 + r() * 0.1 + (Math.sin((x + row * 5) * 0.9) > 0.85 ? -0.08 : 0));
+        if ((x + off) % 16 === 0) c = shade(base, 0.68);
+        if (y % 4 === 3) c = shade(base, 0.62);
+        else if (y % 4 === 0) c = shade(c, 1.08);
+        px(img, x, y, c);
+      }
+    }
+    if (f.bark.glow) for (let k = 0; k < 3; k++) px(img, (r() * 16) | 0, ((r() * 4) | 0) * 4 + 1, hsl(...f.bark.glow));
+  };
+}
+
+// ------------------------------------------------------------ leaves
+function leafBlob(img, r, x, y, L, jitter, w = 2, h = 2) {
+  const h0 = L[0] + (r() - 0.5) * jitter, l0 = L[2] + (r() - 0.5) * 0.08;
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const t = (i + j) / (w + h - 2 || 1);
+    px(img, x + i, y + j, hsl(h0, L[1], l0 + 0.12 - t * 0.2));
+  }
+}
+function leaves(f, L) {
+  const st = f.leaf.style, jit = f.leaf.jitter ?? 10;
+  return (img, r) => {
+    clear(img);
+    const base = f.leaf.base || L;
+    if (st === 'needle') {
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (r() < 0.55) px(img, x, y, hs(base, 0, -0.05, -0.1 + r() * 0.05));
+      for (let k = 0; k < 22; k++) {
+        const x = (r() * 16) | 0, y = (r() * 16) | 0, d = r() < 0.5 ? 1 : -1, n = 2 + ((r() * 3) | 0);
+        for (let i = 0; i < n; i++) px(img, x + i * d, y + i, hs(base, (r() - 0.5) * jit, 0, 0.08 - i * 0.05));
+      }
+      return;
+    }
+    if (st === 'frond') {
+      for (let k = 0; k < 6; k++) {
+        const x0 = (k * 3 + r() * 2) | 0, d = k % 2 ? 1 : -1;
+        for (let y = 0; y < 16; y++) {
+          const x = x0 + ((y * d) >> 2);
+          px(img, x, y, hs(base, 0, 0, -0.1));
+          if (y % 2 === 0) { px(img, x + 1, y, hs(base, (r() - 0.5) * jit, 0, 0.08)); px(img, x - 1, y + 1, hs(base, 0, 0, 0)); }
+        }
+      }
+      return;
+    }
+    // broad-type base: dark fill with clustered holes
+    const holes = new Uint8Array(256);
+    for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; holes[y * 16 + x] = 1; if (r() < 0.6) holes[y * 16 + ((x + 1) & 15)] = 1; if (r() < 0.4) holes[((y + 1) & 15) * 16 + x] = 1; }
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (!holes[y * 16 + x]) px(img, x, y, hs(base, (r() - 0.5) * jit * 0.5, 0, -0.14 + r() * 0.04));
+    const nb = st === 'scale' ? 40 : 30;
+    for (let k = 0; k < nb; k++) {
+      const x = (r() * 16) | 0, y = (r() * 16) | 0;
+      if (holes[y * 16 + x]) continue;
+      if (st === 'scale') leafBlob(img, r, x, y, base, jit, 1 + (r() < 0.5), 1);
+      else leafBlob(img, r, x, y, base, jit, 2 + (r() < 0.3), 2);
+    }
+    if (st === 'glow' || st === 'shard') {
+      for (let k = 0; k < (st === 'shard' ? 7 : 10); k++) {
+        const x = (r() * 16) | 0, y = (r() * 16) | 0;
+        if (st === 'shard') { const c = hs(L, (r() - 0.5) * 30, 0, 0.12); px(img, x, y, hs(L, 0, 0, 0.3)); px(img, x, y + 1, c); px(img, x - 1, y + 1, shade(c, 0.85)); px(img, x + 1, y + 1, c); px(img, x, y + 2, shade(c, 0.8)); }
+        else { px(img, x, y, hs(L, 0, 0.05, 0.3)); px(img, x + 1, y, hs(L, 0, 0, 0.15)); px(img, x, y + 1, hs(L, 0, 0, 0.15)); }
+      }
+    }
+    const Bl = f.leaf.blossom;
+    if (Bl) {
+      const n = st === 'scale' ? 6 : 16;
+      for (let k = 0; k < n; k++) {
+        const x = (r() * 16) | 0, y = (r() * 16) | 0, c = hs(Bl, (r() - 0.5) * 12, 0, (r() - 0.5) * 0.1);
+        if (st === 'scale') { px(img, x, y, c); px(img, x + 1, y, shade(c, 0.8)); continue; }
+        px(img, x, y, hs(Bl, 0, -0.1, 0.12)); px(img, x + 1, y, c); px(img, x - 1, y, c); px(img, x, y + 1, c); px(img, x, y - 1, shade(c, 1.05));
+        if (f.leaf.glowBlossom) px(img, x, y, [255, 255, 255, 255]);
+      }
+    }
+  };
+}
+
+// ------------------------------------------------------------ registration
+export const FAMILIES = [];   // { name, log, leaves, planks, leafAlts: [ids], magic, light, def }
+export const FAMILY = {};     // name -> family
+
+export function registerFamilies() {
+  for (const f of FAMILY_DEFS) {
+    const side = paint(f.name + '_log', barkSide(f));
+    const top = paint(f.name + '_log_top', logTop(f));
+    const lv = paint(f.name + '_leaves', leaves(f, f.leaf.c));
+    const pl = paint(f.name + '_planks', planks(f));
+    const log = floraBlock(f.name + '_log', { tex: { top, side }, hardness: 2, tool: 'axe', sound: 'wood', light: f.logLight || 0, family: f.name });
+    const leavesId = floraBlock(f.name + '_leaves', { tex: lv, opaque: false, cutout: true, filter: 1, hardness: 0.2, sound: 'grass', drop: 0, anim: 1, light: f.light || 0, family: f.name, leaves: true });
+    const plank = floraBlock(f.name + '_planks', { tex: pl, hardness: 2, tool: 'axe', sound: 'wood', family: f.name });
+    const leafAlts = [];
+    (f.alts || []).forEach((c, i) => {
+      const t = paint(`${f.name}_leaves_${i + 1}`, leaves(f, c));
+      leafAlts.push(floraBlock(`${f.name}_leaves_${i + 1}`, { tex: t, opaque: false, cutout: true, filter: 1, hardness: 0.2, sound: 'grass', drop: 0, anim: 1, light: f.light || 0, family: f.name, leaves: true, display: title(f.name) + ' Leaves' }));
+    });
+    const fam = { name: f.name, log, leaves: leavesId, planks: plank, leafAlts, magic: !!f.magic, light: f.light || 0, def: f };
+    FAMILIES.push(fam); FAMILY[f.name] = fam;
+  }
+}
+const title = n => n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());

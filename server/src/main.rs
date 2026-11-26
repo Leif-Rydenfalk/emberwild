@@ -46,6 +46,7 @@ struct Req {
     query: String,
     gzip: bool,
     keep_alive: bool,
+    body: Vec<u8>,
 }
 
 fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
@@ -57,7 +58,7 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
     let method = it.next()?.to_string();
     let target = it.next()?.to_string();
     let http10 = it.next().map(|v| v == "HTTP/1.0").unwrap_or(false);
-    let (mut gzip, mut keep_alive) = (false, !http10);
+    let (mut gzip, mut keep_alive, mut len) = (false, !http10, 0usize);
     loop {
         let mut h = String::new();
         if r.read_line(&mut h).ok()? == 0 {
@@ -71,15 +72,25 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
         if lower.starts_with("accept-encoding:") && lower.contains("gzip") {
             gzip = true;
         }
+        if let Some(v) = lower.strip_prefix("content-length:") {
+            len = v.trim().parse().unwrap_or(0);
+        }
         if lower.starts_with("connection:") {
             keep_alive = lower.contains("keep-alive") || (!http10 && !lower.contains("close"));
         }
+    }
+    if len > 2_000_000 {
+        return None;
+    }
+    let mut body = vec![0u8; len];
+    if len > 0 {
+        r.read_exact(&mut body).ok()?;
     }
     let (path, query) = match target.split_once('?') {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target, String::new()),
     };
-    Some(Req { method, path: percent_decode(&path), query, gzip, keep_alive })
+    Some(Req { method, path: percent_decode(&path), query, gzip, keep_alive, body })
 }
 
 fn percent_decode(s: &str) -> String {
@@ -108,6 +119,39 @@ fn cache_control(path: &str, query: &str) -> &'static str {
     }
 }
 
+/// Inventory snapshots: POST /api/snapshot stores the JSON body under <root>/saves/<world>/<unix-ms>.json
+/// (the last 500 per world are kept); GET /api/snapshots?world=W&before=MS returns the newest one before MS.
+fn snapshot_api(root: &Path, req: &Req) -> Option<(&'static str, Vec<u8>)> {
+    let world: String = query_param(&req.query, "world").unwrap_or_else(|| "world".into())
+        .chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == ' ').take(60).collect();
+    let dir = root.join("saves").join(if world.is_empty() { "world".into() } else { world });
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    if req.method == "POST" && req.path == "/api/snapshot" {
+        if req.body.is_empty() || req.body[0] != b'{' { return Some(("400 Bad Request", b"json object expected".to_vec())); }
+        fs::create_dir_all(&dir).ok()?;
+        fs::write(dir.join(format!("{now}.json")), &req.body).ok()?;
+        let mut all: Vec<_> = fs::read_dir(&dir).ok()?.flatten().map(|e| e.path()).collect();
+        all.sort();
+        while all.len() > 500 { let _ = fs::remove_file(all.remove(0)); }
+        return Some(("200 OK", format!("{{\"saved\":{now}}}").into_bytes()));
+    }
+    if req.path == "/api/snapshots" {
+        let before: u128 = query_param(&req.query, "before").and_then(|v| v.parse().ok()).unwrap_or(u128::MAX);
+        let mut all: Vec<(u128, PathBuf)> = fs::read_dir(&dir).ok().into_iter().flatten().flatten()
+            .filter_map(|e| { let p = e.path(); let t: u128 = p.file_stem()?.to_str()?.parse().ok()?; Some((t, p)) }).collect();
+        all.sort();
+        return Some(match all.into_iter().filter(|(t, _)| *t < before).last() {
+            Some((_, p)) => ("200 OK", fs::read(p).unwrap_or_default()),
+            None => ("404 Not Found", b"{}".to_vec()),
+        });
+    }
+    None
+}
+
+fn query_param(q: &str, key: &str) -> Option<String> {
+    q.split('&').find_map(|kv| { let (k, v) = kv.split_once('=')?; (k == key).then(|| percent_decode(v)) })
+}
+
 fn serve(stream: TcpStream, root: Arc<PathBuf>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_nodelay(true);
@@ -116,7 +160,8 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
     let mut r = BufReader::new(stream);
     while let Some(req) = read_req(&mut r) {
         let file = resolve(&root, &req.path);
-        let (status, body, enc, ctype) = match file {
+        let api = snapshot_api(&root, &req);
+        let (status, body, enc, ctype) = if let Some((st, b)) = api { (st, b, false, "application/json") } else { match file {
             Some(f) if f.is_file() => {
                 let gz = PathBuf::from(format!("{}.gz", f.display()));
                 let gz_fresh = req.gzip && gz.is_file() && {
@@ -131,7 +176,7 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
             }
             Some(_) => ("404 Not Found", b"not found".to_vec(), false, "text/plain"),
             None => ("403 Forbidden", b"forbidden".to_vec(), false, "text/plain"),
-        };
+        } };
         let mut head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: {}\r\nVary: Accept-Encoding\r\nConnection: {}\r\n",
             body.len(),

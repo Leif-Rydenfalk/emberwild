@@ -61,5 +61,5 @@ export default function (api) {
     api.chat('Builder kit delivered.');
   }, 'give building materials');
 
-  api.toast('Builder\'s Kit ready: /structure cottage, /structure lighthouse, /kit');
+
 }

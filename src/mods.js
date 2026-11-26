@@ -50,7 +50,6 @@ export class ModHost {
       info.version = mod.version || 1;
       this.loaded.set(f, info); this.errors.delete(f);
       if (info.blocks) { this.game.rebuildAtlas(); this.game.world.remeshAll(); }
-      this.game.ui.toast(`${wasLoaded ? 'Reloaded' : 'Loaded'} mod ${f}`, 'mod');
       this.game.ui.chat(`[mods] ${wasLoaded ? 'reloaded' : 'loaded'} ${f}`, 'sys');
     } catch (e) {
       console.error(e);

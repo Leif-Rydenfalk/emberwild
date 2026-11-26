@@ -4,6 +4,9 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS } from './blocks.js';
 import { move, boxFree } from './physics.js';
 
+// saturation modifier per food: saturation gained = hunger * modifier * 2 (never above the hunger bar)
+export const SATURATION = { bread: 0.6, apple: 0.3, raw_meat: 0.3, cooked_meat: 0.8, raw_chicken: 0.3, cooked_chicken: 0.6, golden_apple: 1.2 };
+
 export class Player {
   constructor(game) {
     this.game = game;
@@ -16,7 +19,7 @@ export class Player {
     this.inWater = false; this.inLava = false; this.headInWater = false;
     this.health = 20; this.food = 20; this.saturation = 5; this.exhaustion = 0; this.air = 300;
     this.xp = 0; this.level = 0; this.fallStart = null; this.hurtTime = 0; this.invuln = 0;
-    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null);
+    this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null];
     this.sel = 0; this.mode = 'survival';
     this.walkDist = 0; this.prevWalk = 0; this.bob = 0;
     this.jumpCd = 0; this.lastSpace = -1; this.regenTimer = 0; this.starveTimer = 0;
@@ -195,14 +198,17 @@ export class Player {
       this.walkDist += moved;
       if (Math.floor(this.walkDist / 1.6) !== before && !this.sneak) this.game.stepSound(false);
     }
-    this.exhaustion += moved * (this.sprint ? 0.1 : 0.01);
+    this.exhaustion += moved * (this.sprint ? 0.1 : this.inWater ? 0.01 : 0);
     this.survival();
   }
 
   survival() {
     if (this.mode === 'creative') { this.health = 20; this.food = 20; this.air = 300; return; }
     if (this.exhaustion >= 4) { this.exhaustion -= 4; if (this.saturation > 0) this.saturation = Math.max(0, this.saturation - 1); else this.food = Math.max(0, this.food - 1); }
-    if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 3; } }
+    // full and saturated: heal fast (every half second), paid out of saturation; otherwise slow regen at 18+
+    if (this.food >= 20 && this.saturation > 0 && this.health < 20) {
+      if (++this.regenTimer >= 10) { this.regenTimer = 0; const s = Math.min(this.saturation, 6); this.health = Math.min(20, this.health + s / 6); this.exhaustion += s; }
+    } else if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 6; } }
     else this.regenTimer = 0;
     if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
     if (this.headInWater) { this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
@@ -218,10 +224,10 @@ export class Player {
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
-      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
   }
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
-    Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
+    Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], offhand: o.offhand || [null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
   }
 }

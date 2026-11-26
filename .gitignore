@@ -2,3 +2,6 @@ _iter/
 node_modules/
 dist/
 *.gz
+server/target/
+emberwild
+saves/

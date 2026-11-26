@@ -4,19 +4,64 @@ import { Simplex } from './noise.js';
 
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
 const SKY_F = `
-uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, time;
+uniform vec3 top, horizon, sunDir, sunCol, camPos, cloudLit, cloudShade; uniform float stars, time, cloudOn, cloudSteps;
 varying vec3 vDir;
 float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
+float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x){
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 5; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
+const float C0 = 420.0, C1 = 560.0;
+float density(vec3 p){
+  vec3 q = p * 0.0022 + vec3(time * 0.004, 0.0, time * 0.0015);
+  float cover = 0.52 + 0.12 * sin(p.x * 0.00025 + 1.3) * cos(p.z * 0.0002);   // weather fronts: clear and overcast regions
+  float base = fbm(q);
+  float hgt = (p.y - C0) / (C1 - C0);
+  float profile = smoothstep(0.0, 0.18, hgt) * smoothstep(1.0, 0.45, hgt);   // flat bottoms, billowing tops
+  float d = (base - (1.0 - cover)) * 2.4 * profile;
+  d -= (1.0 - fbm(q * 3.1 + 4.0)) * 0.22;                                      // eroded wisps
+  return clamp(d, 0.0, 1.0);
+}
 void main(){
   vec3 d = normalize(vDir);
   float t = clamp(d.y * 1.4 + 0.15, 0.0, 1.0);
   vec3 c = mix(horizon, top, pow(t, 0.8));
   float s = max(dot(d, sunDir), 0.0);
-  c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6);
+  c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6 + pow(s, 900.0) * 3.0);
   if (stars > 0.0 && d.y > 0.0) {
     vec3 q = floor(d * 220.0);
     float r = h(q);
     if (r > 0.9965) c += vec3(0.9, 0.95, 1.0) * stars * (0.6 + 0.4 * sin(time * 2.0 + r * 80.0));
+  }
+  if (cloudOn > 0.5 && abs(d.y) > 0.001) {
+    float ta = (C0 - camPos.y) / d.y, tb = (C1 - camPos.y) / d.y;
+    float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
+    if (t1 > 0.0) {
+      t1 = min(t1, t0 + 1600.0);
+      float far = min(t0, 9000.0);
+      float steps = cloudSteps, dt = (t1 - t0) / steps;
+      float jitter = h(vec3(gl_FragCoord.xy, time));
+      vec3 acc = vec3(0.0); float trans = 1.0;
+      for (int i = 0; i < 48; i++) {
+        if (float(i) >= steps || trans < 0.03) break;
+        vec3 p = camPos + d * (t0 + (float(i) + jitter) * dt);
+        float den = density(p);
+        if (den > 0.002) {
+          float toward = density(p + sunDir * 40.0) + density(p + sunDir * 110.0) * 0.6;
+          float light = exp(-toward * 2.2);
+          float powder = 1.0 - exp(-den * 4.0);                                  // dark edges, bright cores toward the sun
+          float phase = 0.6 + 0.9 * pow(max(dot(d, sunDir), 0.0), 8.0);          // silver lining
+          vec3 col = mix(cloudShade, cloudLit * phase, light * mix(0.6, 1.0, powder));
+          float a = den * dt * 0.018;
+          acc += col * a * trans; trans *= exp(-a * 1.6);
+        }
+      }
+      float fade = exp(-far * 0.00018);
+      c = mix(c, acc / max(1.0 - trans, 0.001), (1.0 - trans) * fade);
+    }
   }
   gl_FragColor = vec4(c, 1.0);
 }`;
@@ -30,7 +75,9 @@ const MOODS = {
 export class Sky {
   constructor(scene) {
     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
-      sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, time: { value: 0 } };
+      sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, time: { value: 0 },
+      camPos: { value: new THREE.Vector3() }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.5, 0.55, 0.65) },
+      cloudOn: { value: 1 }, cloudSteps: { value: 28 } };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthWrite: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
     scene.add(this.dome);
@@ -54,7 +101,7 @@ export class Sky {
     this.cloudTex = tex;
     this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(1536, 1536), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.9 }));
     this.clouds.rotation.x = -Math.PI / 2; tex.repeat.set(1, 1);
-    scene.add(this.clouds);
+    this.clouds.visible = false; // the old flat layer; clouds are raymarched in the sky shader now
     this.out = { fog: new THREE.Color(), skyLight: new THREE.Color(), ambient: new THREE.Color(), daylight: 1 };
   }
 
@@ -65,7 +112,9 @@ export class Sky {
     const out = this.out;
     this.u.time.value = performance.now() / 1000;
     const show = dim === 0;
-    this.sun.visible = this.moon.visible = this.sunGlow.visible = show; this.clouds.visible = show;
+    this.sun.visible = this.moon.visible = this.sunGlow.visible = show;
+    this.u.camPos.value.copy(cam.position);
+    this.u.cloudOn.value = show && this.cloudsEnabled !== false ? 1 : 0;
     if (M.fixed) {
       this.u.top.value.setRGB(...M.top); this.u.horizon.value.setRGB(...M.hor);
       this.u.sunCol.value.setRGB(0, 0, 0); this.u.stars.value = M.stars || 0;
@@ -94,7 +143,9 @@ export class Sky {
     this.sunGlow.material.opacity = 0.18 + dusk * 0.3;
     this.clouds.position.set(cam.position.x, 132, cam.position.z);
     this.cloudTex.offset.set((cam.position.x / 1536) + time * 0.00002, -(cam.position.z / 1536));
-    this.clouds.material.color.setRGB(...lerp([0.18, 0.2, 0.3], [0.92, 0.93, 0.95], day));
+    // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
+    this.u.cloudLit.value.setRGB(...lerp([0.16, 0.18, 0.28], [1.05, 1.02, 0.98], day)).lerp(new THREE.Color(1.25, 0.62, 0.38), dusk * 0.8);
+    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.52, 0.58, 0.72], day)).lerp(new THREE.Color(0.45, 0.28, 0.4), dusk * 0.6);
     return out;
   }
 }

@@ -1,5 +1,6 @@
 // Shaped and shapeless crafting, smelting and fuel. Mods push into RECIPES / SMELT at runtime.
 import { BY_NAME as B, ITEMS } from './blocks.js';
+import './gameplay_blocks.js';
 
 export const RECIPES = [];
 export const SMELT = {};
@@ -72,6 +73,15 @@ shapeless([B.ember_core, B.azurite, B.ember_core], B.void_eye);
 shaped(['OOO', 'OEO', 'OOO'], { O: B.obsidian, E: B.void_eye }, B.riftstone, 4);
 shapeless([B.gravel, B.gravel, B.gravel], B.flint);
 shapeless([B.bone], B.white_wool);
+shaped(['BBB', ' I ', 'III'], { B: B.iron_block, I: B.iron_ingot }, B.anvil);
+shaped(['SPS', 'W W'], { S: B.stick, P: B.stone_slab, W: PLANKS }, B.grindstone);
+shaped(['II', 'PP', 'PP'], { I: B.iron_ingot, P: PLANKS }, B.smithing_table);
+shaped(['FF', 'PP', 'PP'], { F: B.flint, P: PLANKS }, B.fletching_table);
+shaped(['SS', 'PP'], { S: B.string, P: PLANKS }, B.loom);
+shaped(['S S', 'S S', 'SSS'], { S: B.oak_slab }, B.composter);
+shaped(['PP', 'WW', 'WW'], { P: B.paper, W: PLANKS }, B.cartography_table);
+shaped(['SSS', ' B ', ' S '], { S: B.oak_slab, B: B.bookshelf }, B.lectern);
+shaped(['PSP', 'P P', 'PSP'], { P: PLANKS, S: B.oak_slab }, B.barrel);
 
 Object.assign(SMELT, {
   [B.iron_ore]: B.iron_ingot, [B.gold_ore]: B.gold_ingot, [B.sand]: B.glass, [B.cobblestone]: B.stone, [B.clay]: B.bricks,
