@@ -1,0 +1,141 @@
+// Pot math: a list of ingredient stacks + water + heat history -> one portion's food profile and how many
+// portions the pot holds. Deterministic (no Math.random): the same pot always gives the same food.
+// Everything effect-like is an aspect (src/magic/aspects.js); eating turns aspects into tiny, chance-based
+// status effects. The profile is stored on the stack as `stack.food` and read through profileOf().
+import { ingredientOf, FOODLIKE } from './ingredients.js';
+import { cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
+import { seedFromString } from '../noise.js';
+
+export const DIM = 0.75;                                   // each extra unit of the same thing counts 75% of the one before
+export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
+export const MAX_PORTIONS = 12;
+const WATER_COL = [96, 120, 140];
+const CHAR_COL = [34, 26, 20];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const toHex = c => '#' + c.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
+
+// merge stacks of the same id (counts add, the magic deviation averages)
+export function groupInputs(stacks) {
+  const by = new Map();
+  for (const s of stacks) {
+    if (!s || !(s.n > 0)) continue;
+    const g = by.get(s.id) || { id: s.id, n: 0, m: 0 };
+    g.m = (g.m * g.n + (s.m || 0) * s.n) / (g.n + s.n); g.n += s.n;
+    by.set(s.id, g);
+  }
+  return [...by.values()].sort((a, b) => a.id - b.id);
+}
+
+// portions are set by the water and by how much real food went in (not by garnish), so a pinch of anything
+// never changes the serving count
+export function portionsFor(groups, water) {
+  let food = 0;
+  for (const g of groups) { const v = ingredientOf(g); if (v.nut >= 1) food += g.n * v.vol; }
+  if (water > 0) return clamp(Math.round(water * 2 + Math.floor(food / 3)), 1, MAX_PORTIONS);
+  return clamp(Math.floor(food / 2), 1, 4);
+}
+
+// opts: { water (buckets), stirs, kind ('wood' | 'metal'), burn 0..1, recipe ({ key, mult, effects }), portions (override) }
+export function computeProfile(stacks, opts = {}) {
+  const water = opts.water || 0, stirs = opts.stirs || 0, burn = clamp(opts.burn || 0, 0, 1), kind = opts.kind || 'wood';
+  const groups = groupInputs(stacks);
+  let nut = 0, satPts = 0, sweet = 0, mass = 0, foodMass = 0, junkMass = 0, power = 0, polW = 0, bulk = 0;
+  const asp = {}, cat = {}, col = [0, 0, 0];
+  let colW = 0, foodKinds = 0;
+  for (const g of groups) {
+    const v = ingredientOf(g), w = effN(g.n);
+    const cooked = v.nut * v.cook;
+    nut += cooked * w; satPts += cooked * v.sat * w; sweet += v.sweet * w; mass += w; bulk += g.n * v.vol;
+    for (const k in v.asp) asp[k] = (asp[k] || 0) + v.asp[k] * w;
+    if (v.raw) asp.poison = (asp.poison || 0) + v.raw * w * 0.1;        // heat kills most of what raw food carries
+    cat[v.cat] = (cat[v.cat] || 0) + w * Math.max(0.2, cooked);
+    if (FOODLIKE.has(v.cat) && v.nut >= 0.8) { foodMass += w; foodKinds++; } else junkMass += w;
+    const cw = w * v.vol; for (let i = 0; i < 3; i++) col[i] += v.col[i] * cw; colW += cw;
+    power += (v.power + Math.abs(g.m || 0)) * g.n; polW += (v.power * v.polarity + (g.m || 0)) * g.n;
+  }
+  const has = c => (cat[c] || 0) > 0.5;
+  const meat = has('meat') || has('fish'), veg = has('veg') || has('mushroom'), grain = has('grain');
+  // balance: real meals work together, garnish dilutes, a pot of weeds stays weeds
+  let mult = 1;
+  if (meat && veg) mult *= has('fish') && !has('meat') ? 1.25 : 1.3;
+  if (meat && veg && grain) mult *= 1.1;
+  if (grain && water > 0 && !meat) mult *= 1.15;
+  if (has('mushroom') && (has('meat') || grain)) mult *= 1.05;
+  if (has('egg') && grain) mult *= 1.05;
+  const purity = mass ? foodMass / mass : 0;
+  if (!foodMass) mult *= 0.6;
+  mult *= 0.85 + 0.15 * purity;
+  mult *= 1 + 0.03 * Math.min(4, Math.max(0, foodKinds - 2));
+  if (!water) mult *= 0.8;
+  if (kind === 'metal') mult *= 1.1;
+  mult *= 1 + 0.015 * Math.min(6, stirs) - 0.02 * Math.max(0, stirs - 12);
+  const balanced = meat && veg || grain && water > 0 && foodMass >= 1.5;
+  if (balanced) { asp.warmth = (asp.warmth || 0) + 0.04 * foodMass; asp.nourish = (asp.nourish || 0) + 0.03 * foodMass; }
+  // interactions: opposites cancel, cleansing and binding calm poison, light helps mending
+  cancelOpposed(asp);
+  if (asp.poison) asp.poison /= 1 + 2 * (asp.cleanse || 0) + 0.15 * (asp.binding || 0);
+  if (asp.mend && asp.light) asp.mend *= 1.2;
+  const bitter = Math.max(0, -sweet);
+  satPts /= 1 + 0.1 * bitter;
+  // burning: food turns to ash and a little worse than nothing
+  if (burn > 0) {
+    mult *= 1 - 0.85 * burn;
+    asp.poison = (asp.poison || 0) + 0.45 * burn; asp.dark = (asp.dark || 0) + 0.12 * burn; asp.decay = (asp.decay || 0) + 0.08 * burn;
+  }
+  if (opts.recipe) mult *= opts.recipe.mult || 1.15;
+  const portions = opts.portions || portionsFor(groups, water);
+  const conc = water ? 1 : 1.3;
+  const aspPer = {}; for (const k in asp) if (asp[k] > 0) aspPer[k] = asp[k] / portions * conc;
+  const nutF = nut * mult / portions;
+  const nutrition = clamp(Math.round(nutF), 0, 14);
+  const satMod = nut ? satPts / nut : 0;
+  const saturation = +clamp(nutF * satMod * 2 * (balanced ? 1.1 : 1), 0, nutF * 2.4).toFixed(2);
+  // colour: what went in, the water, and soot when burnt
+  let c = colW ? col.map(v => v / colW) : [...WATER_COL];
+  if (water) { const ww = water * 0.5 / (water * 0.5 + colW * 0.6 + 0.001); c = c.map((v, i) => v * (1 - ww) + WATER_COL[i] * ww); }
+  c = c.map((v, i) => v * (1 - burn) + CHAR_COL[i] * burn);
+  const thick = bulk / (water * 4 + bulk || 1);
+  const consistency = burn >= 0.999 ? 'char' : !water ? 'mash' : thick < 0.3 ? 'thin' : thick < 0.6 ? 'soupy' : 'thick';
+  // name by what dominates (real words, never a polished dish)
+  const top = Object.entries(cat).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const total = Object.values(cat).reduce((a, b) => a + b, 0) || 1;
+  let name;
+  if (burn >= 0.999) name = 'char';
+  else if (opts.recipe) name = opts.recipe.key;
+  else if (!water) name = 'mash';
+  else if (top === 'grain' && cat.grain / total >= 0.4) name = 'porridge';
+  else if (meat && veg) name = thick < 0.3 ? 'soup' : 'stew';
+  else if ((top === 'meat' || top === 'fish') && foodMass) name = thick < 0.45 ? 'broth' : 'stew';
+  else if (top === 'bone') name = 'broth';
+  else if ((top === 'veg' || top === 'mushroom') && foodMass) name = 'soup';
+  else name = 'slush';
+  // eating: aspects -> tiny effects; poison -> mild poisoning and hunger
+  const effects = aspectsToEffects(aspPer, { skip: ['binding', 'cleanse'] });
+  const toxicity = +(aspPer.poison || 0).toFixed(3);
+  if (toxicity > 0.08) effects.push({ key: 'hunger', level: 1, ticks: Math.round(200 + toxicity * 600), chance: +Math.min(0.9, toxicity * 1.2).toFixed(3) });
+  if (opts.recipe?.effects) for (const e of opts.recipe.effects) effects.push({ key: e.key, level: e.level || 1, ticks: Math.round(e.ticks * clamp(nutF / (e.base || 6), 0.6, 1.3)), chance: 1 });
+  const cures = (aspPer.cleanse || 0) > 0.08 ? +Math.min(0.9, aspPer.cleanse * 2).toFixed(3) : 0;
+  const am = magicOfAspects(aspPer);
+  const key = groups.map(g => g.id + 'x' + g.n).join('.') + `|w${water}|s${Math.min(stirs, 30)}|${kind}|b${burn.toFixed(2)}|${opts.recipe?.key || ''}`;
+  const profile = {
+    v: 1, name, nutrition, saturation, effects, toxicity, cures,
+    power: +(power / portions + am.power * 0.1).toFixed(4),
+    polarity: +(power ? clamp(polW / power * 0.8 + am.polarity * 0.2, -1, 1) : am.polarity).toFixed(4),
+    aspects: roundAspects(aspPer), color: toHex(c), consistency, burn: +burn.toFixed(3), seed: seedFromString(key) >>> 0,
+  };
+  return { profile, portions };
+}
+
+// the profile carried by a stack (pot food), or null for ordinary items
+export function profileOf(stack) { return stack && stack.food && typeof stack.food === 'object' ? stack.food : null; }
+
+// eat one portion: nutrition, saturation, effect rolls, poison. `p` is the player (food, saturation, fx).
+export function applyProfile(p, prof, rng = Math.random) {
+  if (!p || !prof) return [];
+  p.food = Math.min(20, (p.food || 0) + prof.nutrition);
+  p.saturation = Math.min(p.food, (p.saturation || 0) + prof.saturation);
+  const got = [];
+  for (const e of prof.effects || []) if (rng() < e.chance && p.fx?.add) { p.fx.add(e.key, e.level, e.ticks); got.push(e.key); }
+  if (prof.cures && rng() < prof.cures && p.fx?.on) { delete p.fx.on.poison; delete p.fx.on.hunger; }
+  return got;
+}

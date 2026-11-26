@@ -4,6 +4,12 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { move, rayAABB } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
+import { AI, VEHICLE_TYPES } from './registry.js';
+import { Effects, FX_CTX } from './effects.js';
+import { spawnTick } from './spawns.js';
+import { arrowHit } from './content/alchemy.js';
+
+const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 
 const texCache = {};
 const RED = new THREE.Color(1, 0.35, 0.35);
@@ -100,6 +106,22 @@ export const MOBS = {
   voidling: { display: 'Voidling', w: 0.6, h: 2.6, health: 40, speed: 0.12, ai: 'voidling', damage: 6, hostile: true, dims: [2, 0], teleports: true,
     drops: [[B.void_eye, 0, 1, 0.25], [B.obsidian, 0, 1, 0.5]], xp: 8,
     model: () => { const m = biped({ skin: '#1a1028', shirt: '#140a20', pants: '#140a20', face: '#d070ff|#ffffff|', s: 1 }); m.legs.forEach(l => l.scale.y = 1.7); m.arms.forEach(a => a.scale.y = 1.6); m.root.children.forEach(c => { if (c !== m.legs[0] && c !== m.legs[1]) c.position.y += 0.5; }); m.legs.forEach(l => l.position.y += 0.5); return m; } },
+  cinder_skeleton: { display: 'Charred Skeleton', w: 0.7, h: 2.4, health: 20, speed: 0.11, ai: 'melee', damage: 6, hostile: true, dims: [1], fireproof: true,
+    drops: [[B.coal, 0, 1, 1], [B.bone, 0, 2, 1], [B.ash_skull, 1, 1, 0.04]], xp: 6, onHit: { decay: [1, 200] },
+    model: () => { const m = biped({ skin: '#2a2622', shirt: '#1e1a18', pants: '#1e1a18', face: '#ff5020|#ffb040|#3a3632', arm: 2, s: 1.2 }); return m; } },
+  ashen_triad: { display: 'Ashen Triad', w: 1.4, h: 3.4, health: 300, speed: 0.2, ai: 'triad', damage: 8, hostile: true, dims: [0, 1, 2], fly: true, boss: true, fireproof: true,
+    drops: [[B.triad_star, 1, 1, 1]], xp: 50,
+    model: () => {
+      const g = new THREE.Group();
+      const spine = box(4, 20, 4, '#2a2622'); spine.position.y = 1.2; g.add(spine);
+      const ribs = box(16, 3, 6, '#3a3632'); ribs.position.y = 2.2; g.add(ribs);
+      const heads = [];
+      for (const [x, y, s] of [[0, 3.0, 9], [-0.8, 2.7, 6], [0.8, 2.7, 6]]) {
+        const h = new THREE.Group(); h.position.set(x, y, 0);
+        const hm = box(s, s, s, '#3a3632', '#ff5020|#ffd060|#1a1614', true); h.add(hm); g.add(h); heads.push(h);
+      }
+      return { root: g, head: heads[0], heads, legs: [], arms: [] };
+    } },
   hollow_warden: { display: 'The Hollow Warden', w: 3, h: 4, health: 240, speed: 0.25, ai: 'boss', damage: 10, hostile: true, dims: [2], fly: true, boss: true, fireproof: true,
     drops: [[B.heart_of_dawn, 1, 1, 1]], xp: 500,
     model: () => {
@@ -121,7 +143,7 @@ export const MOBS = {
 let nextId = 1;
 export class Entities {
   constructor(game) {
-    this.game = game; this.list = []; this.projectiles = []; this.drops = [];
+    this.game = game; this.list = []; this.projectiles = []; this.drops = []; this.vehicles = [];
     this.group = new THREE.Group(); game.scene.add(this.group);
     this.spawnTimer = 0;
   }
@@ -135,6 +157,7 @@ export class Entities {
     const e = { id: nextId++, type, def, pos: new THREE.Vector3(x, y, z), prev: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(),
       w: def.w, h: def.h, yaw: Math.random() * 6.28, health: def.health, model: m, mesh: m.root, walk: 0, hurt: 0, dead: 0,
       onGround: false, ai: { t: 0, wx: 0, wz: 0, cd: 0, fuse: 0 }, burn: 0 };
+    e.fx = new Effects(e);
     this.group.add(m.root);
     this.list.push(e);
     return e;
@@ -150,6 +173,7 @@ export class Entities {
   }
   shoot(kind, from, dir, owner, power = 1) {
     const g = kind === 'arrow' ? new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.6), new THREE.MeshLambertMaterial({ color: 0x9a6a3a }))
+      : kind === 'skull' ? new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 0.45), new THREE.MeshBasicMaterial({ color: 0x2a2622 }))
       : new THREE.Mesh(new THREE.SphereGeometry(kind === 'void' ? 0.4 : 0.3, 8, 6), new THREE.MeshBasicMaterial({ color: kind === 'void' ? 0xc070ff : 0xff8020 }));
     const speed = kind === 'arrow' ? 2.2 * power : kind === 'void' ? 0.9 : 0.7;
     const p = { kind, pos: from.clone(), vel: dir.clone().normalize().multiplyScalar(speed), owner, mesh: g, age: 0,
@@ -176,8 +200,10 @@ export class Entities {
     e.dead = 1;
     this.game.audio.mob(e.type, 'death', this.game.player.pos.distanceTo(e.pos));
     const loot = this.game.lootBonus || 0;
-    for (const [id, a, b, ch] of e.def.drops) if (Math.random() < ch) this.dropItem(id, a + Math.floor(Math.random() * (b - a + 1 + loot)), e.pos.x, e.pos.y + 0.5, e.pos.z);
-    this.game.player.addXp(e.def.xp);
+    if (!(e.age < 0)) {   // babies drop nothing
+      for (const [id, a, b, ch] of e.def.drops || []) if (Math.random() < ch) this.dropItem(id, a + Math.floor(Math.random() * (b - a + 1 + loot)), e.pos.x, e.pos.y + 0.5, e.pos.z);
+      this.game.player.addXp(e.def.xp || 0);
+    }
     this.game.events.emit('kill', e);
     this.game.particles.burst(e.pos.x, e.pos.y + e.h / 2, e.pos.z, 0xeeeeee, 14);
   }
@@ -185,20 +211,22 @@ export class Entities {
     const w = this.game.world;
     for (let k = 0; k < 10; k++) {
       const x = Math.floor(e.pos.x + (Math.random() - 0.5) * 16), z = Math.floor(e.pos.z + (Math.random() - 0.5) * 16);
-      const y = w.top(x, z);
-      if (y > 0 && w.get(x, y + 1, z) === 0 && w.get(x, y + 2, z) === 0 && w.get(x, y + 3, z) === 0) {
+      const y = w.top(x, z, e.pos.y + 8);
+      if (y > 0 && Math.abs(y - e.pos.y) < 16 && w.get(x, y + 1, z) === 0 && w.get(x, y + 2, z) === 0 && w.get(x, y + 3, z) === 0) {
         this.game.particles.burst(e.pos.x, e.pos.y + 1, e.pos.z, 0xb060ff, 20);
         e.pos.set(x + 0.5, y + 1, z + 0.5); e.prev.copy(e.pos);
         this.game.audio.play('teleport'); return;
       }
     }
   }
-  explode(x, y, z, r) {
-    const w = this.game.world, list = [];
+  // byMob: blasts from mobs leave blocks alone when the mobGriefing rule is off
+  explode(x, y, z, r, byMob) {
+    const w = this.game.world, list = [], grief = !(byMob && this.game.rules?.mobGriefing === false);
+    this.game.events.emit('explode', x, y, z, r);
     this.game.audio.play('explode');
     this.game.particles.burst(x, y, z, 0xffcc66, 50, 0.6);
     this.game.particles.burst(x, y, z, 0x555555, 40, 0.4);
-    for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+    if (grief) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
       if (dx * dx + dy * dy + dz * dz > r * r + Math.random() * 2) continue;
       const bx = Math.floor(x + dx), by = Math.floor(y + dy), bz = Math.floor(z + dz);
       const b = w.get(bx, by, bz); if (b <= 0) continue;
@@ -217,17 +245,20 @@ export class Entities {
   tick() {
     const g = this.game, p = g.player, w = g.world;
     const day = g.daylight > 0.5;
+    FX_CTX.game = g;
     for (const e of [...this.list]) {
       e.prev.copy(e.pos);
       if (e.dead) { if (++e.dead > 20) this.remove(e); continue; }
       if (e.hurt > 0) e.hurt--;
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.hypot(dx, dy, dz);
-      if (dist > 112 && !e.def.boss) { this.remove(e); continue; }
-      if (!w.loadedAt(e.pos.x, e.pos.z)) continue;
+      if (dist > 112 && !e.def.boss && !e.persist && !e.tamed && !e.leash) { this.remove(e); continue; }
+      if (!w.loadedAt(e.pos.x, e.pos.z, e.pos.y) || Math.abs(dy) > 64) continue;   // only simulated in loaded sections near the player
       const def = e.def, ai = e.ai;
       ai.t--; if (ai.cd > 0) ai.cd--;
+      if (e.fx) for (const k in e.fx.on) { e.fx.tick(g); break; }   // the one place mob effects tick
+      if (e.dead) continue;
       let mx = 0, mz = 0, jump = false;
-      const target = def.hostile && !p.dead && p.mode !== 'creative' && dist < (def.boss ? 120 : 20);
+      const target = def.hostile && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20);
       const face = (tx, tz) => { e.yaw = Math.atan2(-tx, -tz); };
       if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
       // burning in daylight
@@ -242,7 +273,7 @@ export class Entities {
       } else if (def.ai === 'melee' || def.ai === 'voidling') {
         if (target && (def.ai !== 'voidling' || e.health < def.health || dist < 5)) {
           mx = dx; mz = dz; face(dx, dz);
-          if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage, def.display, e.pos); ai.cd = 20; e.attackAnim = 8; }
+          if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage + e.fx.damageAdd(def.damage), def.display, e.pos, e); ai.cd = 20; e.attackAnim = 8; if (def.onHit) for (const [n, [l, t]] of Object.entries(def.onHit)) p.fx?.add(n, l, t); }
         } else if (ai.t <= 0) { ai.t = 80 + Math.random() * 100; const a = Math.random() * 6.28; ai.wx = Math.random() < 0.5 ? Math.sin(a) : 0; ai.wz = Math.cos(a) * (ai.wx ? 1 : 0); }
         else { mx = ai.wx; mz = ai.wz; if (mx || mz) face(mx, mz); }
       } else if (def.ai === 'archer') {
@@ -259,7 +290,7 @@ export class Entities {
       } else if (def.ai === 'bloomer') {
         if (target) {
           face(dx, dz);
-          if (dist < 3) { ai.fuse++; if (ai.fuse === 1) g.audio.play('fuse'); if (ai.fuse > 30) { this.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, 3); e.dead = 1; e.health = 0; this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); continue; } }
+          if (dist < 3) { ai.fuse++; if (ai.fuse === 1) g.audio.play('fuse'); if (ai.fuse > 30) { this.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, e.charged ? 6 : 3, true); e.dead = 1; e.health = 0; this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); continue; } }
           else { ai.fuse = Math.max(0, ai.fuse - 1); mx = dx; mz = dz; }
         }
         const s = 1 + Math.max(0, ai.fuse) / 60 + (ai.fuse > 0 ? Math.sin(ai.fuse) * 0.05 : 0);
@@ -267,7 +298,7 @@ export class Entities {
       } else if (def.ai === 'hopper') {
         if (target) face(dx, dz);
         if (e.onGround && ai.cd === 0) { ai.cd = 25 + Math.random() * 20; e.vel.y = 0.45; const l = target ? Math.hypot(dx, dz) || 1 : 1; const a = Math.random() * 6.28; e.vel.x = target ? dx / l * 0.25 : Math.sin(a) * 0.15; e.vel.z = target ? dz / l * 0.25 : Math.cos(a) * 0.15; }
-        if (target && dist < 1.4 && e.ai.hitcd !== true) { p.hurt(def.damage, def.display, e.pos); e.ai.hitcd = true; setTimeout(() => (e.ai.hitcd = false), 1000); }
+        if (target && dist < 1.4 && e.ai.hitcd !== true) { p.hurt(def.damage * (e.dmgMul || 1), def.display, e.pos, e); e.ai.hitcd = true; setTimeout(() => (e.ai.hitcd = false), 1000); }
       } else if (def.ai === 'flyer') {
         if (target) {
           face(dx, dz);
@@ -278,10 +309,12 @@ export class Entities {
         } else { e.vel.x += (Math.random() - 0.5) * 0.02; e.vel.y += (Math.random() - 0.5) * 0.02; e.vel.z += (Math.random() - 0.5) * 0.02; }
         e.vel.multiplyScalar(0.92);
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
+      else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
+      else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; } }
       if (!def.fly && def.ai !== 'hopper') {
         const l = Math.hypot(mx, mz);
         if (l > 0.01) {
-          const sp = def.speed * (ai.flee ? 1.6 : 1);
+          const sp = def.speed * (ai.flee ? 1.6 : 1) * e.fx.speedMul();
           e.vel.x += mx / l * sp * 0.3; e.vel.z += mz / l * sp * 0.3;
         }
       }
@@ -302,12 +335,12 @@ export class Entities {
       }
       e.onGround = r.onGround;
       e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);
-      if (w.get(e.pos.x, e.pos.y + 0.3, e.pos.z) === B.lava && !def.fireproof) { this.damage(e, 4, null, 0); e.burn = 100; }
-      if (e.pos.y < -30) this.remove(e);
+      if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
     }
+    for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }
     this.tickProjectiles(); this.tickDrops(); this.spawning();
   }
-  inWater(e) { return this.game.world.get(e.pos.x, e.pos.y + 0.4, e.pos.z) === B.water; }
+  inWater(e) { return fluidOf(BLOCKS[this.game.world.get(e.pos.x, e.pos.y + 0.4, e.pos.z)]) === 'water'; }
 
   bossAI(e, dx, dy, dz, dist) {
     const g = this.game, ai = e.ai;
@@ -319,7 +352,7 @@ export class Entities {
     if (crystals.length) ai.beam = crystals.reduce((a, c) => (!a || c.distanceTo(e.pos) < a.distanceTo(e.pos) ? c : a), null);
     const t = ai.phase / 120;
     let want;
-    if (ai.dive > 0) { ai.dive--; want = new THREE.Vector3(dx, dy + 1, dz); if (dist < 3 && ai.cd === 0) { g.player.hurt(e.def.damage, e.def.display, e.pos); ai.cd = 30; ai.dive = 0; } }
+    if (ai.dive > 0) { ai.dive--; want = new THREE.Vector3(dx, dy + 1, dz); if (dist < 3 && ai.cd === 0) { g.player.hurt(e.def.damage, e.def.display, e.pos, e); ai.cd = 30; ai.dive = 0; } }
     else {
       want = new THREE.Vector3(Math.cos(t) * 32 - e.pos.x, 88 + Math.sin(t * 3) * 6 - e.pos.y, Math.sin(t) * 32 - e.pos.z);
       if (ai.phase % 200 === 0) { ai.dive = 80; g.audio.mob('hollow_warden', 'idle', 0); }
@@ -327,6 +360,28 @@ export class Entities {
     want.normalize().multiplyScalar(0.06); e.vel.add(want); e.vel.multiplyScalar(0.9);
     e.yaw = Math.atan2(-dx, -dz);
     if (ai.phase % 70 === 0 && dist < 90) this.shoot('void', e.pos.clone().add(new THREE.Vector3(0, 3, 0)), new THREE.Vector3(dx, dy - 2, dz), e);
+  }
+
+  // the summoned three-headed boss: wakes slowly, hovers, rains skulls, splits stone around it when hurt
+  triadAI(e, dx, dy, dz, dist) {
+    const g = this.game, ai = e.ai;
+    ai.age = (ai.age || 0) + 1;
+    if (ai.age < 200) {                                     // waking: invulnerable, gathering health, then a blast
+      e.health = Math.min(e.def.health, 1 + ai.age * 1.5); e.hurt = 2; e.vel.set(0, 0.01, 0);
+      if (ai.age % 10 === 0) g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0x3a3030, 8, 0.3);
+      if (ai.age === 199) { this.explode(e.pos.x, e.pos.y + 1, e.pos.z, 7, true); g.audio.play('boss'); }
+      return;
+    }
+    const want = new THREE.Vector3(dx, dy + 6 + Math.sin(ai.age / 30) * 2, dz);
+    if (dist < 10) want.multiplyScalar(-0.3);
+    want.normalize().multiplyScalar(0.035); e.vel.add(want); e.vel.multiplyScalar(0.9);
+    e.yaw = Math.atan2(-dx, -dz);
+    if (ai.age % 22 === 0 && dist < 48) {
+      const h = (ai.age / 22) % 3, off = [[0, 3.3], [-0.8, 3.0], [0.8, 3.0]][h];
+      const from = e.pos.clone().add(new THREE.Vector3(off[0], off[1], 0));
+      this.shoot('skull', from, new THREE.Vector3(dx, dy + 1, dz), e);
+    }
+    if (e.health < e.def.health / 2 && ai.age % 60 === 0) this.explode(e.pos.x, e.pos.y + 1.5, e.pos.z, 2, true);
   }
 
   tickProjectiles() {
@@ -357,8 +412,11 @@ export class Entities {
         else if (b > 0 && BLOCKS[b].name === 'void_crystal') blockHit = { q, b };
       }
       if (hit && !blockHit) {
-        if (hit === p) p.hurt(pr.dmg, pr.kind === 'arrow' ? 'arrow' : 'magic', from);
-        else { this.damage(hit, pr.dmg, from, 0.5, pr.flame ? 80 : 0); g.audio.play('arrowhit'); }
+        if (hit === p) {
+          if (p.hurt(pr.dmg, pr.kind === 'arrow' ? 'arrow' : 'magic', from, pr.owner !== p ? pr.owner : null)) { if (pr.fx) for (const [n, l, t] of pr.fx) p.fx?.add(n, l, t); }
+          if (pr.kind === 'skull') p.fx?.add('decay', 2, 200);
+        } else { this.damage(hit, pr.dmg, from, 0.5 + (pr.knock || 0), pr.flame ? 80 : 0); g.audio.play('arrowhit'); }
+        if (pr.pot !== undefined && pr.pot !== null) try { arrowHit(g, hit, pr.pot); } catch (err) { console.error(err); }
         if (pr.kind === 'fire') hit.burn = 60;
         this.group.remove(pr.mesh); this.projectiles.splice(this.projectiles.indexOf(pr), 1); continue;
       }
@@ -369,7 +427,7 @@ export class Entities {
           this.explode(Math.floor(q.x) + 0.5, Math.floor(q.y) + 0.5, Math.floor(q.z) + 0.5, 2);
         }
         if (pr.kind === 'arrow') { pr.stuck = true; pr.pos.copy(blockHit.q); pr.mesh.position.copy(pr.pos); g.audio.play('arrowhit'); pr.age = Math.max(pr.age, 400); }
-        else { if (pr.kind === 'void') this.explode(blockHit.q.x, blockHit.q.y, blockHit.q.z, 1.5); this.group.remove(pr.mesh); this.projectiles.splice(this.projectiles.indexOf(pr), 1); }
+        else { if (pr.kind === 'void' || pr.kind === 'skull') this.explode(blockHit.q.x, blockHit.q.y, blockHit.q.z, pr.kind === 'skull' ? 1.2 : 1.5, true); this.group.remove(pr.mesh); this.projectiles.splice(this.projectiles.indexOf(pr), 1); }
         continue;
       }
       pr.pos.add(step);
@@ -398,7 +456,13 @@ export class Entities {
       }
     }
   }
+  // natural spawning: the per-realm, per-biome tables in spawns.js (cages, the Triad and the Warden spawn in main.js)
   spawning() {
+    if (this.game.rules?.doMobSpawning === false) return 0;
+    return spawnTick(this);
+  }
+  // the pre-table rule set, kept for reference and for mods that call it
+  spawningLegacy() {
     const g = this.game, w = g.world, p = g.player;
     if (++this.spawnTimer < 20) return;
     this.spawnTimer = 0;
@@ -408,11 +472,13 @@ export class Entities {
       const a = Math.random() * 6.28, r = 24 + Math.random() * 32;
       const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
       if (!w.loadedAt(x, z)) continue;
+      // cap per 3D region: no more than 6 mobs within 24 blocks of the spawn point
+      if (this.list.filter(e => Math.abs(e.pos.x - x) < 24 && Math.abs(e.pos.z - z) < 24 && Math.abs(e.pos.y - p.pos.y) < 32).length >= 6) continue;
       if (dim === 0) {
         const night = g.daylight < 0.35;
         // surface or cave floor
-        let y = w.top(x, z);
-        if (y < 0) continue;
+        let y = w.top(x, z, p.pos.y + 40);
+        if (y < 0 || Math.abs(y - p.pos.y) > 40 || !w.loadedAt(x, z, y + 1)) continue;   // only near the player's height
         const cave = Math.random() < 0.5;
         if (cave) { const yy = Math.floor(p.pos.y + (Math.random() - 0.5) * 24); if (w.get(x, yy - 1, z) > 0 && BLOCKS[w.get(x, yy - 1, z)].solid && w.get(x, yy, z) === 0 && w.get(x, yy + 1, z) === 0 && !w.skyExposed(x, yy, z)) y = yy - 1; else continue; }
         const ground = w.get(x, y, z);
@@ -430,12 +496,13 @@ export class Entities {
       } else if (dim === 1 && hostile < 14) {
         const yy = Math.floor(p.pos.y + (Math.random() - 0.5) * 30);
         if (w.get(x, yy, z) === 0 && w.get(x, yy + 1, z) === 0) {
-          if (Math.random() < 0.55) this.spawn('cinder_imp', x + 0.5, yy, z + 0.5);
+          if (Math.random() < 0.15 && w.get(x, yy - 1, z) > 0) this.spawn('cinder_skeleton', x + 0.5, yy, z + 0.5);
+          else if (Math.random() < 0.55) this.spawn('cinder_imp', x + 0.5, yy, z + 0.5);
           else if (w.get(x, yy - 1, z) > 0 && BLOCKS[w.get(x, yy - 1, z)].solid) this.spawn('magma_blob', x + 0.5, yy, z + 0.5);
         }
       } else if (dim === 2 && hostile < 6) {
-        const y = w.top(x, z);
-        if (y > 0 && w.get(x, y, z) === B.palestone) this.spawn('voidling', x + 0.5, y + 1, z + 0.5);
+        const y = w.top(x, z, p.pos.y + 40);
+        if (y > 0 && Math.abs(y - p.pos.y) < 40 && w.get(x, y, z) === B.palestone) this.spawn('voidling', x + 0.5, y + 1, z + 0.5);
       }
     }
   }

@@ -1,10 +1,11 @@
 // Sparse voxel storage shared by the worker and the main thread.
-// A column is WORLD_H/16 sections of 16x16x16. A section is either
+// The world is made of independent 16x16x16 sections keyed (dim, cx, cy, cz) with cy any integer:
+// there is no world height. A section is either
 //   uniform  - one id, no array (all-air sky, all-stone deep rock cost a few bytes), or
 //   palette  - a palette of ids plus a bit-packed index (1, 2, 4 or 8 bits per voxel), or
 //   raw      - a Uint16Array(4096) when a section holds more than 256 distinct ids.
-// Voxel index inside a column is the worldgen layout: x + (z << 4) + (y << 8), so section s is
-// exactly the slice [s*4096, s*4096+4096) of a flat column.
+// Voxel index inside a section is x + (z << 4) + (y << 8) (local 0..15). Column (a stack of
+// sections from a column-based generator) is kept only to slice such output into sections.
 
 export const SV = 4096;
 const SP = { 1: 3, 2: 2, 4: 1, 8: 0 };   // log2(voxels per byte)
@@ -89,7 +90,7 @@ export class Section {
 // stamp map for building palettes without clearing a 64k table each time
 const seen = new Int32Array(65536), slot = new Uint16Array(65536);
 let stamp = 0;
-function buildSection(flat, off) {
+export function buildSection(flat, off = 0) {
   const first = flat[off];
   let i = off + 1;
   const end = off + SV;
@@ -142,3 +143,13 @@ export class Column {
   toMsg(tr) { return { ns: this.ns, secs: this.secs.map(s => s.toMsg(tr)) }; }
   static fromMsg(m) { const c = new Column(0); c.ns = m.ns; c.secs = m.secs.map(Section.fromMsg); return c; }
 }
+
+// Section from a generator result: null / undefined = all air, { uniform: id }, a Section, or a
+// Uint16Array(4096) in local index order.
+export function sectionFrom(g) {
+  if (g == null) return new Section(0);
+  if (g instanceof Section) return g;
+  if (typeof g.uniform === 'number') return new Section(g.uniform);
+  return buildSection(g, 0);
+}
+export const secKey = (cx, cy, cz) => cx + ',' + cy + ',' + cz;

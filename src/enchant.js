@@ -1,96 +1,460 @@
-// Arcane enchantments: three offers per item, scaled by nearby bookshelves, paid in levels + azurite.
+// Arcane enchantments, run like the classic table: bookshelves at the classic ring raise the three offer levels,
+// a per-player seed (changes only after enchanting) fixes the offers, enchantability per material shifts the
+// modified level, weighted picks with exclusions and the halving chance give extra enchantments. The anvil and
+// grindstone use the classic cost math. Names and glyphs are ours; every enchantment maps to shared aspects.
 import { ITEMS } from './blocks.js';
 import { mulberry } from './noise.js';
+import { ASPECT_OF_ENCHANT } from './magic/aspects.js';
+
+// ---------- roster ----------
+// weight: classic rarity weight (10 common, 5 uncommon, 2 rare, 1 very rare): table pick odds and anvil price.
+// min(l)/maxc(l): the modified-level window in which level l can be picked at the table.
+// applies: may carry it (anvil, books, commands). table: offered at the table (defaults to applies).
+// group: same group conflicts. excl: extra one-way-listed conflicts (checked both ways).
+// treasure: never from the table (loot, trades, fishing). curse: bad, survives the grindstone.
+const isRod = d => d?.name === 'fishing_rod' || !!d?.rod;
+const isTrident = d => d?.name === 'trident' || !!d?.trident;
+const isCrossbow = d => d?.name === 'crossbow' || !!d?.crossbow;
+const isBow = d => d?.name === 'bow' || !!d?.bow;
+const DIG = ['pick', 'axe', 'shovel', 'hoe'];
+const dig = d => DIG.includes(d?.tool);
+const sword = d => d?.tool === 'sword';
+const melee = d => d?.tool === 'sword' || d?.tool === 'axe';
+const armor = d => !!d?.armor;
+const slot = s => d => d?.armor?.slot === s;
+const wings = d => d?.name === 'drift_wings' || !!d?.wings;
+const durable = d => !!d?.durability;
+const span = (a, b, w) => ({ min: l => a + (l - 1) * b, maxc: l => a + (l - 1) * b + w });
+const std = (a, b) => ({ min: l => a + (l - 1) * b, maxc: l => 1 + l * 10 + 50 });
+const fixed = (a, m) => ({ min: () => a, maxc: () => m });
+const E = (key, name, max, weight, cost, o) => ({ key, name, max, weight, ...cost, ...o });
 
 export const ENCHANTS = [
-  { key: 'swiftdig', name: 'Swiftdig', max: 5, applies: d => ['pick', 'axe', 'shovel', 'hoe'].includes(d?.tool) },
-  { key: 'bounty', name: 'Bounty', max: 3, applies: d => d?.tool === 'pick' || d?.tool === 'shovel' },
-  { key: 'endurance', name: 'Endurance', max: 3, applies: d => !!d?.durability },
-  { key: 'keen', name: 'Keen Edge', max: 5, applies: d => d?.tool === 'sword' || d?.tool === 'axe' },
-  { key: 'flamebrand', name: 'Flamebrand', max: 2, applies: d => d?.tool === 'sword' },
-  { key: 'thrust', name: 'Thrust', max: 2, applies: d => d?.tool === 'sword' },
-  { key: 'spoils', name: 'Spoils', max: 3, applies: d => d?.tool === 'sword' },
-  { key: 'power', name: 'Power', max: 5, applies: d => d?.name === 'bow' },
-  { key: 'flame', name: 'Flame', max: 1, applies: d => d?.name === 'bow' },
-  { key: 'warding', name: 'Warding', max: 4, applies: d => !!d?.armor },
-  { key: 'featherstep', name: 'Featherstep', max: 4, applies: d => d?.armor?.slot === 3 },
-  { key: 'gills', name: 'Gills', max: 3, applies: d => d?.armor?.slot === 0 },
+  // melee
+  E('keen', 'Keen Edge', 5, 10, span(1, 11, 20), { group: 'dmg', applies: melee, table: sword }),                     // sharpness
+  E('gravebane', 'Gravebane', 5, 5, span(5, 8, 20), { group: 'dmg', applies: melee, table: sword }),                   // smite
+  E('chitinbane', 'Chitinbane', 5, 5, span(5, 8, 20), { group: 'dmg', applies: melee, table: sword }),                 // bane of arthropods
+  E('thrust', 'Thrust', 2, 5, std(5, 20), { applies: sword }),                                                        // knockback
+  E('flamebrand', 'Flamebrand', 2, 2, std(10, 20), { applies: sword }),                                               // fire aspect
+  E('spoils', 'Spoils', 3, 2, std(15, 9), { applies: sword }),                                                        // looting
+  E('widearc', 'Wide Arc', 3, 2, span(5, 9, 15), { applies: sword }),                                                 // sweeping edge
+  // tools
+  E('swiftdig', 'Swiftdig', 5, 10, span(1, 10, 50), { applies: d => dig(d) || d?.tool === 'shears', table: dig }),   // efficiency
+  E('gentlehand', 'Gentlehand', 1, 1, fixed(15, 61), { group: 'drop', applies: dig }),                                // silk touch
+  E('bounty', 'Bounty', 3, 2, std(15, 9), { group: 'drop', applies: dig }),                                           // fortune
+  E('endurance', 'Endurance', 3, 5, std(5, 8), { applies: durable }),                                                 // unbreaking
+  // bow
+  E('power', 'Power', 5, 10, span(1, 10, 15), { applies: isBow }),                                                    // power
+  E('recoil', 'Recoil', 2, 2, span(12, 20, 25), { applies: isBow }),                                                  // punch
+  E('flame', 'Flame', 1, 2, fixed(20, 50), { applies: isBow }),                                                       // flame
+  E('boundless', 'Boundless', 1, 1, fixed(20, 50), { group: 'xpuse', applies: isBow }),                               // infinity
+  // armour
+  E('warding', 'Warding', 4, 10, span(1, 11, 11), { group: 'ward', applies: armor }),                                 // protection
+  E('emberward', 'Emberward', 4, 5, span(10, 8, 8), { group: 'ward', applies: armor }),                               // fire protection
+  E('blastward', 'Blastward', 4, 2, span(5, 8, 8), { group: 'ward', applies: armor }),                                // blast protection
+  E('shaftward', 'Shaftward', 4, 5, span(3, 6, 6), { group: 'ward', applies: armor }),                                // projectile protection
+  E('featherstep', 'Featherstep', 4, 5, span(5, 6, 6), { applies: slot(3) }),                                         // feather falling
+  E('gills', 'Gills', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 30 }, { applies: slot(0) }),                      // respiration
+  E('tidehand', 'Tidehand', 1, 2, fixed(1, 41), { applies: slot(0) }),                                                // aqua affinity
+  E('bramblehide', 'Bramblehide', 3, 1, std(10, 20), { applies: armor, table: slot(1) }),                             // thorns
+  E('tidestride', 'Tidestride', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', applies: slot(3) }),   // depth strider
+  E('rimewalk', 'Rimewalk', 2, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', treasure: true, applies: slot(3) }),   // frost walker
+  E('soulstride', 'Soulstride', 3, 1, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { treasure: true, noTrade: true, applies: slot(3) }), // soul speed
+  E('hushstep', 'Hushstep', 3, 1, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { treasure: true, noTrade: true, applies: slot(2) }),     // swift sneak
+  // fishing rod
+  E('deepluck', 'Deepluck', 3, 2, std(15, 9), { applies: isRod }),                                                    // luck of the sea
+  E('lurecall', 'Lurecall', 3, 2, std(15, 9), { applies: isRod }),                                                    // lure
+  // spear (trident)
+  E('homing', 'Homing', 3, 5, { min: l => 5 + l * 7, maxc: () => 50 }, { group: 'spear', applies: isTrident }),       // loyalty
+  E('undertow', 'Undertow', 3, 2, { min: l => 10 + l * 7, maxc: () => 50 }, { group: 'spear', excl: ['stormcall'], applies: isTrident }), // riptide
+  E('stormcall', 'Stormcall', 1, 1, fixed(25, 50), { applies: isTrident }),                                           // channeling
+  E('harpoon', 'Harpoon', 5, 2, span(1, 8, 20), { applies: isTrident }),                                              // impaling
+  // crossbow
+  E('triadshot', 'Triad Shot', 1, 2, fixed(20, 50), { excl: ['skewer'], applies: isCrossbow }),                       // multishot
+  E('skewer', 'Skewer', 4, 10, { min: l => 1 + (l - 1) * 10, maxc: () => 50 }, { applies: isCrossbow }),             // piercing
+  E('quickdraw', 'Quickdraw', 3, 5, { min: l => 12 + (l - 1) * 20, maxc: () => 50 }, { applies: isCrossbow }),       // quick charge
+  // treasure for everything that wears
+  E('rekindle', 'Rekindle', 1, 2, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { group: 'xpuse', treasure: true, applies: durable }),  // mending
+  E('clinging', 'Curse of Clinging', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: d => armor(d) || wings(d) }),       // binding
+  E('fading', 'Curse of Fading', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: durable }),                            // vanishing
 ];
-const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'];
-const GLYPH = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
-export function enchantName(key, lvl) {
-  const e = ENCHANTS.find(x => x.key === key);
-  return (e ? e.name : key) + (e && e.max > 1 ? ' ' + ROMAN[lvl] : '');
+for (const e of ENCHANTS) e.table ||= e.applies;
+export const ENCH_BY_KEY = Object.fromEntries(ENCHANTS.map(e => [e.key, e]));
+
+// classic role -> our key (also the migration table: classic ids and older Emberwild keys translate on load)
+export const CLASSIC = {
+  sharpness: 'keen', smite: 'gravebane', bane_of_arthropods: 'chitinbane', knockback: 'thrust', fire_aspect: 'flamebrand',
+  looting: 'spoils', sweeping_edge: 'widearc', efficiency: 'swiftdig', silk_touch: 'gentlehand', fortune: 'bounty',
+  unbreaking: 'endurance', power: 'power', punch: 'recoil', flame: 'flame', infinity: 'boundless', protection: 'warding',
+  fire_protection: 'emberward', blast_protection: 'blastward', projectile_protection: 'shaftward', feather_falling: 'featherstep',
+  respiration: 'gills', aqua_affinity: 'tidehand', thorns: 'bramblehide', depth_strider: 'tidestride', frost_walker: 'rimewalk',
+  soul_speed: 'soulstride', swift_sneak: 'hushstep', luck_of_the_sea: 'deepluck', lure: 'lurecall', loyalty: 'homing',
+  riptide: 'undertow', channeling: 'stormcall', impaling: 'harpoon', multishot: 'triadshot', piercing: 'skewer',
+  quick_charge: 'quickdraw', mending: 'rekindle', binding_curse: 'clinging', vanishing_curse: 'fading',
+};
+export const ENCH_RENAMES = {
+  ...CLASSIC, sweeping: 'widearc', wide_arc: 'widearc', keen_edge: 'keen', luck: 'deepluck', triad_shot: 'triadshot',
+  curse_of_clinging: 'clinging', curse_of_fading: 'fading', binding: 'clinging', vanishing: 'fading',
+};
+// translate old keys in place (Leif: always translate old items); unknown keys (mods) are kept
+export function migrateEnch(ench) {
+  if (!ench || typeof ench !== 'object') return ench;
+  let out = null;
+  for (const k in ench) {
+    const to = ENCH_RENAMES[k];
+    if (to && to !== k && !ENCH_BY_KEY[k]) { out ||= { ...ench }; delete out[k]; out[to] = Math.max(out[to] || 0, ench[k]); }
+  }
+  return out || ench;
 }
-export function rollEnchants(id, shelves, seed) {
-  const d = ITEMS[id], r = mulberry(seed + id * 31);
-  const pool = d?.name === 'book' ? ENCHANTS : ENCHANTS.filter(e => e.applies(d));
-  if (!pool.length) return [];
-  const b = Math.min(15, shelves);
-  const base = 1 + Math.floor(r() * 8) + Math.floor(b / 2) + Math.floor(r() * (b + 1));
-  const levels = [Math.max(1, Math.floor(base / 3)), Math.floor(base * 2 / 3) + 1, Math.max(base, b * 2)];
-  return levels.map((lv, k) => {
-    const e = pool[Math.floor(r() * pool.length)];
-    const lvl = Math.max(1, Math.min(e.max, Math.round((lv / 30) * e.max + r() * 0.8)));
-    let bonus = null;
-    if (k === 2 && pool.length > 1 && r() < 0.5) { const e2 = pool.filter(x => x !== e)[Math.floor(r() * (pool.length - 1))]; bonus = { key: e2.key, lvl: Math.max(1, Math.ceil(e2.max / 2)) }; }
-    let glyphs = ''; for (let i = 0; i < 6; i++) glyphs += GLYPH[Math.floor(r() * GLYPH.length)];
-    return { key: e.key, lvl, level: lv, glyphs, bonus };
-  });
+export function migrateStack(st) {
+  if (st && st.ench) st.ench = migrateEnch(st.ench);
+  return st;
+}
+export function migrateStacks(arr) { for (const s of arr || []) migrateStack(s); return arr; }
+
+// ---------- aspects (shared vocabulary in src/magic/aspects.js) ----------
+// first = main aspect. aspects.js's own ench lists win where they name the key; the rest is listed here
+// until the kitchen builder folds them into ASPECTS[*].ench (see ASPECT_TODO).
+const OWN_ASPECTS = {
+  keen: ['might'], gravebane: ['light', 'might'], chitinbane: ['dark', 'poison'], thrust: ['might'], flamebrand: ['warmth'],
+  spoils: ['luck'], widearc: ['might', 'swift'], swiftdig: ['haste'], gentlehand: ['cleanse'], bounty: ['luck'],
+  endurance: ['binding', 'nourish'], power: ['might'], recoil: ['might'], flame: ['warmth'], boundless: ['binding', 'mend'],
+  warding: ['ward'], emberward: ['ward', 'warmth'], blastward: ['ward'], shaftward: ['ward', 'swift'], featherstep: ['levity'],
+  gills: ['breath'], tidehand: ['breath', 'haste'], bramblehide: ['poison', 'ward'], tidestride: ['swift', 'breath'],
+  rimewalk: ['chill'], soulstride: ['dark', 'swift'], hushstep: ['swift', 'dark'], deepluck: ['luck', 'sight'],
+  lurecall: ['sight', 'luck'], homing: ['binding'], undertow: ['swift', 'breath'], stormcall: ['light', 'might'],
+  harpoon: ['might', 'breath'], triadshot: ['might'], skewer: ['might'], quickdraw: ['haste'], rekindle: ['mend'],
+  clinging: ['binding'], fading: ['decay', 'dark'],
+};
+export const ASPECT_OF = {};
+for (const e of ENCHANTS) {
+  const main = ASPECT_OF_ENCHANT[e.key], own = OWN_ASPECTS[e.key] || [];
+  ASPECT_OF[e.key] = main ? [main, ...own.filter(a => a !== main)] : own;
+  e.aspects = ASPECT_OF[e.key];
+}
+export const ASPECT_TODO = ENCHANTS.filter(e => !ASPECT_OF_ENCHANT[e.key]).map(e => e.key);   // not yet in aspects.js
+
+// ---------- conflicts ----------
+export function conflicts(a, b) {
+  if (a === b) return false;
+  const ea = ENCH_BY_KEY[a], eb = ENCH_BY_KEY[b];
+  if (!ea || !eb) return false;
+  if (ea.group && ea.group === eb.group) return true;
+  return !!(ea.excl?.includes(b) || eb.excl?.includes(a));
+}
+const isBookDef = d => d?.name === 'book' || d?.name === 'enchanted_book';
+// can `key` go on this stack given what it already carries?
+export function canAdd(stack, key) {
+  const e = ENCH_BY_KEY[key], d = ITEMS[stack?.id]; if (!e || !d) return false;
+  if (!(isBookDef(d) || e.applies(d))) return false;
+  for (const k in stack.ench || {}) if (conflicts(k, key)) return false;
+  return true;
 }
 
-// ---------- anvil / grindstone ----------
-const REPAIR_MAT = { wooden: 'oak_planks', stone: 'cobblestone', iron: 'iron_ingot', skycrystal: 'skycrystal' };
-const isBook = (st) => ITEMS[st?.id]?.name === 'enchanted_book';
-function repairMaterial(d) {
-  for (const t in REPAIR_MAT) if (d.name.startsWith(t + '_')) return REPAIR_MAT[t];
+// ---------- names and runes ----------
+const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+export const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
+export const roman = l => ROMAN[l] || String(l);
+export function enchantName(key, lvl) {
+  const e = ENCH_BY_KEY[key];
+  return (e ? e.name : key) + (e && e.max > 1 ? ' ' + roman(lvl) : '');
+}
+// the rune an unknown enchantment shows as (same formula as the item tooltip)
+export const sigil = key => RUNES[(key.length * 7 + key.charCodeAt(0)) % RUNES.length];
+
+// ---------- enchantability (classic per material) ----------
+const TOOL_ENCH = { wooden: 15, stone: 5, iron: 14, gold: 22, golden: 22, skycrystal: 10, embersteel: 15 };
+const ARMOR_ENCH = { leather: 15, chain: 12, iron: 9, gold: 25, golden: 25, skycrystal: 10, embersteel: 15, turtle: 9 };
+export function enchantability(d) {
+  if (!d) return 0;
+  if (d.enchantability !== undefined) return d.enchantability;
+  if (d.name === 'book') return 1;
+  const mat = d.name.split('_')[0];
+  if (d.armor) return ARMOR_ENCH[mat] ?? 9;
+  if (d.tool && d.tool !== 'shears') return TOOL_ENCH[mat] ?? 10;
+  if (isBow(d) || isCrossbow(d) || isTrident(d) || isRod(d)) return 1;
+  return 0;
+}
+
+// ---------- bookshelves ----------
+// classic ring: every spot 2 away (|dx|==2 or |dz|==2) at the table's height and one above, counted when the
+// spot halfway between table and shelf is air (or replaceable). get(x,y,z) -> block id; isShelf(id); isOpen(id).
+export const SHELF_OFFSETS = [];
+for (let dy = 0; dy <= 1; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++)
+  if (Math.abs(dx) === 2 || Math.abs(dz) === 2) SHELF_OFFSETS.push([dx, dy, dz]);
+export function countBookshelves(get, x, y, z, isShelf, isOpen = id => id === 0) {
+  let n = 0;
+  for (const [dx, dy, dz] of SHELF_OFFSETS)
+    if (isShelf(get(x + dx, y + dy, z + dz)) && isOpen(get(x + Math.trunc(dx / 2), y + dy, z + Math.trunc(dz / 2)))) n++;
+  return Math.min(15, n);
+}
+
+// ---------- the table ----------
+const rint = (r, n) => Math.floor(r() * n);
+// classic offer level for slot 0..2 with b bookshelves (fresh base each slot)
+export function offerLevel(r, slotK, b) {
+  b = Math.max(0, Math.min(15, b | 0));
+  const base = rint(r, 8) + 1 + (b >> 1) + rint(r, b + 1);
+  return slotK === 0 ? Math.max(Math.floor(base / 3), 1) : slotK === 1 ? Math.floor(base * 2 / 3) + 1 : Math.max(base, b * 2);
+}
+function weighted(r, list) {
+  let t = 0; for (const a of list) t += a.weight;
+  let x = rint(r, t);
+  for (const a of list) { x -= a.weight; if (x < 0) return a; }
+  return list[list.length - 1];
+}
+// enchantments (at their highest fitting level) available at this modified level
+export function available(d, level, treasure = false) {
+  const book = d?.name === 'book';
+  const out = [];
+  for (const e of ENCHANTS) {
+    if (e.treasure && !treasure) continue;
+    if (!book && !e.table(d)) continue;
+    for (let l = e.max; l >= 1; l--) if (e.min(l) <= level && level <= e.maxc(l)) { out.push({ key: e.key, lvl: l, weight: e.weight }); break; }
+  }
+  return out;
+}
+// classic selection: modified level from enchantability, a weighted pick, then extras while rand(50) <= level, halving
+export function selectEnchants(r, d, level, treasure = false) {
+  const ench = enchantability(d); if (!ench) return [];
+  level += 1 + rint(r, Math.floor(ench / 4) + 1) + rint(r, Math.floor(ench / 4) + 1);
+  const f = (r() + r() - 1) * 0.15;
+  level = Math.max(1, Math.round(level + level * f));
+  let avail = available(d, level, treasure);
+  const out = [];
+  if (!avail.length) return out;
+  out.push(weighted(r, avail));
+  while (rint(r, 50) <= level) {
+    const last = out[out.length - 1];
+    avail = avail.filter(a => a.key !== last.key && !conflicts(a.key, last.key));
+    if (!avail.length) break;
+    out.push(weighted(r, avail));
+    level = Math.floor(level / 2);
+  }
+  return out.map(({ key, lvl }) => ({ key, lvl }));
+}
+// three offers for this item: [{ slot, level, cost, list:[{key,lvl}], ench, hint:{key,lvl}, glyphs, key, lvl, bonus }]
+// (slots that classic leaves empty are left out; key/lvl/bonus = first two picks, for older callers)
+export function rollEnchants(id, shelves, seed) {
+  const d = ITEMS[id];
+  if (!enchantability(d)) return [];
+  const r = mulberry(seed | 0), out = [];
+  const levels = [0, 1, 2].map(k => offerLevel(r, k, shelves));
+  levels.forEach((level, k) => {
+    if (level < k + 1) return;
+    const rr = mulberry(((seed | 0) + k) >>> 0);
+    const list = selectEnchants(rr, d, level);
+    if (d.name === 'book' && list.length > 1) list.splice(rint(rr, list.length), 1);
+    if (!list.length) return;
+    const hint = list[rint(rr, list.length)];
+    const gr = mulberry(((seed | 0) * 31 + k * 977 + 7) >>> 0);
+    let glyphs = ''; const gn = 3 + rint(gr, 4); for (let i = 0; i < gn; i++) glyphs += RUNES[rint(gr, RUNES.length)];
+    out.push({ slot: k, level, cost: k + 1, list, ench: Object.fromEntries(list.map(e => [e.key, e.lvl])), hint, glyphs,
+      key: list[0].key, lvl: list[0].lvl, bonus: list[1] || null });
+  });
+  return out;
+}
+// enchant a stack with an offer: books become enchanted books
+export function applyOffer(stack, offer, enchBookId = byName('enchanted_book')) {
+  const out = JSON.parse(JSON.stringify(stack));
+  if (ITEMS[out.id]?.name === 'book') { out.id = enchBookId; out.n = 1; }
+  out.ench = { ...(out.ench || {}), ...offer.ench };
+  return out;
+}
+export const nextSeed = seed => ((Math.imul(seed | 0, 1103515245) + 12345) & 0x7fffffff);
+// random enchanting at a fixed level (loot chests, fishing treasure, enchanted trades; treasure allowed for loot)
+export function enchantAtLevel(id, level, r = Math.random, treasure = false) {
+  const d = ITEMS[id]; const list = selectEnchants(r, d?.name === 'enchanted_book' ? ITEMS[byName('book')] : d, level, treasure);
+  return list.length ? Object.fromEntries(list.map(e => [e.key, e.lvl])) : undefined;
+}
+// librarian book: any tradeable enchantment at a random level; price 2 + rand(5 + 10l) + 3l, doubled for treasure
+export function tradeBook(r = Math.random) {
+  const pool = ENCHANTS.filter(e => !e.noTrade);
+  const e = pool[rint(r, pool.length)], l = 1 + rint(r, e.max);
+  const price = Math.min(64, (2 + rint(r, 5 + l * 10) + 3 * l) * (e.treasure ? 2 : 1));
+  return { ench: { [e.key]: l }, price };
+}
+
+// ---------- anvil ----------
+// rarity multiplier: item 1/2/4/8 by weight, halved (min 1) when it comes from a book
+export function anvilMult(key, fromBook) {
+  const w = ENCH_BY_KEY[key]?.weight ?? 2;
+  const m = w >= 10 ? 1 : w >= 5 ? 2 : w >= 2 ? 4 : 8;
+  return fromBook ? Math.max(1, m / 2) : m;
+}
+// prior work: `work` counts anvil uses, the penalty is 2^work - 1 (classic 0,1,3,7,15,31 ...)
+export const workPenalty = w => 2 ** (w || 0) - 1;
+const isBook = st => ITEMS[st?.id]?.name === 'enchanted_book';
+function byName(n) { for (const id in ITEMS) if (ITEMS[id].name === n) return +id; return 0; }
+// which right-hand item repairs this left item
+export function repairMaterial(d) {
+  const n = d?.name || '';
+  if (d?.repairWith) return x => x === d.repairWith;
+  if (n.startsWith('wooden_')) return x => x.endsWith('_planks');
+  if (n.startsWith('stone_')) return x => x === 'cobblestone' || x.startsWith('cobbled_');
+  if (n.startsWith('iron_') || n.startsWith('chain_')) return x => x === 'iron_ingot';
+  if (n.startsWith('gold_') || n.startsWith('golden_')) return x => x === 'gold_ingot';
+  if (n.startsWith('skycrystal_')) return x => x === 'skycrystal';
+  if (n.startsWith('embersteel_')) return x => x === 'embersteel_ingot';
+  if (n.startsWith('leather_')) return x => x === 'leather';
+  if (n === 'drift_wings') return x => x === 'hush_echo';
   return null;
 }
-// -> { result, cost, use: number of right-hand items consumed, tooExpensive } or null when nothing happens
+// -> { result, cost, use: right-hand items consumed, tooExpensive } or null when nothing happens
 export function anvilCombine(left, right, rename, creative) {
   if (!left) return null;
-  const ld = ITEMS[left.id], out = JSON.parse(JSON.stringify(left));
+  const ld = ITEMS[left.id]; if (!ld) return null;
+  const out = migrateStack(JSON.parse(JSON.stringify(left)));
   let cost = 0, use = 0, changed = false;
   if (right) {
-    const rd = ITEMS[right.id];
+    const rd = ITEMS[right.id]; if (!rd) return null;
+    const re = migrateEnch(right.ench) || {};
     const mat = ld.durability && repairMaterial(ld);
-    if (mat && rd.name === mat && left.dmg > 0) {
-      // each unit of the tool's own material mends a quarter
-      let dmg = left.dmg;
-      while (dmg > 0 && use < right.n) { dmg = Math.max(0, dmg - Math.ceil(ld.durability / 4)); use++; cost++; }
+    if (mat && mat(rd.name)) {
+      // each unit of the material mends a quarter of the full durability, 1 level each
+      let dmg = left.dmg || 0, step = Math.min(dmg, Math.floor(ld.durability / 4));
+      if (step <= 0) return null;
+      while (step > 0 && use < right.n) { dmg -= step; use++; cost++; step = Math.min(dmg, Math.floor(ld.durability / 4)); }
       out.dmg = dmg; changed = true;
-    } else if (right.id === left.id || isBook(right)) {
-      if (right.id === left.id && ld.durability) {
-        const keep = (ld.durability - (left.dmg || 0)) + (ld.durability - (right.dmg || 0)) + Math.floor(ld.durability * 0.12);
+    } else {
+      const fromBook = isBook(right);
+      if (!(right.id === left.id || fromBook)) return null;
+      if (ld.durability && !fromBook && (left.dmg || 0) > 0) {
+        const keep = (ld.durability - (left.dmg || 0)) + (ld.durability - (right.dmg || 0)) + Math.floor(ld.durability * 12 / 100);
         const dmg = Math.max(0, ld.durability - keep);
         if (dmg < (left.dmg || 0)) { out.dmg = dmg; cost += 2; changed = true; }
       }
-      const re = right.ench || {};
+      let ok = false, rejected = false;
       for (const k in re) {
-        const e = ENCHANTS.find(x => x.key === k); if (!e) continue;
-        if (!(isBook(left) || e.applies(ld))) { cost += 1; continue; }
-        const cur = (out.ench || {})[k] || 0, add = re[k];
+        const e = ENCH_BY_KEY[k]; if (!e) continue;
+        const cur = out.ench?.[k] || 0, add = re[k];
+        let fits = creative || isBook(left) || e.applies(ld);
+        for (const o in out.ench || {}) if (o !== k && conflicts(o, k)) fits = false;
+        if (!fits) { rejected = true; cost += 1; continue; }
+        ok = true;
         const lvl = Math.min(e.max, cur === add ? cur + 1 : Math.max(cur, add));
-        if (lvl !== cur) { out.ench = out.ench || {}; out.ench[k] = lvl; changed = true; }
-        cost += lvl * (isBook(right) ? 1 : 2);
+        if (lvl !== cur) { out.ench = out.ench || {}; out.ench[k] = lvl; }
+        cost += anvilMult(k, fromBook) * lvl;
       }
+      if (rejected && !ok) return null;
+      // a merge that changes nothing on the item gives no result
+      if (JSON.stringify(out.ench || {}) !== JSON.stringify(migrateEnch(left.ench) || {})) changed = true;
       use = 1;
-    } else return null;
+    }
   }
+  const enchCost = cost;
   if (rename !== undefined && rename !== (left.name || '')) { out.name = rename || undefined; cost += 1; changed = true; }
-  if (!changed) return null;
-  const work = Math.max(left.work || 0, right?.work || 0);
-  cost += (2 ** (left.work || 0) - 1) + (right ? 2 ** (right.work || 0) - 1 : 0);
-  out.work = work + 1;
+  if (!changed || cost <= 0) return null;
+  const renameOnly = cost === 1 && enchCost === 0;
+  let total = cost + workPenalty(left.work) + (right ? workPenalty(right.work) : 0);
+  if (renameOnly && total >= 40) total = 39;
+  out.work = Math.max(left.work || 0, right?.work || 0) + (renameOnly ? 0 : 1);
   if (right && left.m !== undefined) out.m = +(((left.m || 0) + (right.m || 0)) / 2).toFixed(4);
-  return { result: out, cost: Math.max(1, cost), use: Math.max(use, right ? 1 : 0), tooExpensive: cost >= 40 && !creative };
+  return { result: out, cost: total, use: Math.max(use, right ? 1 : 0), tooExpensive: total >= 40 && !creative };
 }
-// grindstone: strip enchantments (books become plain books), return a little experience
-export function grind(stack) {
-  if (!stack?.ench) return null;
-  let xp = 0; for (const k in stack.ench) xp += stack.ench[k] * 3;
-  const out = JSON.parse(JSON.stringify(stack)); delete out.ench; out.work = 0;
-  if (isBook(stack)) { out.id = ITEMS_BY_NAME('book'); }
-  return { result: out, xp: Math.ceil(xp * (0.5 + Math.random() * 0.5)) };
+
+// ---------- grindstone ----------
+// strips every enchantment but curses; two of the same item merge (5% bonus durability). Refund: half to all of
+// the summed minimum table levels of what was removed. -> { result, xp } or null
+export function grind(a, b = null, rnd = Math.random) {
+  if (!a && !b) return null;
+  if (a && b && a.id !== b.id) return null;
+  const st = a || b, d = ITEMS[st.id]; if (!d) return null;
+  if (a && b && !d.durability) return null;
+  let t = 0, curses = null, removed = false;
+  for (const s of [a, b]) for (const [k, l] of Object.entries(migrateEnch(s?.ench) || {})) {
+    const e = ENCH_BY_KEY[k];
+    if (e?.curse) { curses ||= {}; curses[k] = Math.max(curses[k] || 0, l); } else { removed = true; if (e) t += e.min(Math.min(l, e.max)); }
+  }
+  const merge = !!(a && b);
+  if (!removed && !merge) return null;
+  const out = JSON.parse(JSON.stringify(st)); delete out.ench; out.n = 1;
+  if (curses) out.ench = curses;
+  if (merge) {
+    const keep = (d.durability - (a.dmg || 0)) + (d.durability - (b.dmg || 0)) + Math.floor(d.durability * 5 / 100);
+    out.dmg = Math.max(0, d.durability - keep);
+  }
+  out.work = curses ? Object.keys(curses).length : 0;
+  if (isBook(st) && !curses) { out.id = byName('book'); delete out.work; }
+  const h = Math.ceil(t / 2);
+  return { result: out, xp: h ? h + Math.floor(rnd() * h) : 0 };
 }
-function ITEMS_BY_NAME(n) { for (const id in ITEMS) if (ITEMS[id].name === n) return +id; return 0; }
+
+// ---------- experience (classic values; callers drop orbs through xporbs.spawnXp) ----------
+export const xpNeed = level => level < 16 ? 2 * level + 7 : level < 31 ? 5 * level - 38 : 9 * level - 158;
+export function totalXpFor(level) { let t = 0; for (let l = 0; l < level; l++) t += xpNeed(l); return t; }
+// ore -> [min, max] when mined without Gentlehand
+export const ORE_XP = { coal_ore: [0, 2], azurite_ore: [2, 5], skycrystal_ore: [3, 7], emerald_ore: [3, 7], redstone_ore: [1, 5], quartz_ore: [2, 5], heartstone_ore: [7, 12] };
+// smelted output -> xp per item (fractions add up and round by chance, as classic)
+export const SMELT_XP = { iron_ingot: 0.7, gold_ingot: 1, skycrystal: 1, azurite: 0.2, coal: 0.1, glass: 0.1, stone: 0.1, brick: 0.3, cooked_meat: 0.35, cooked_chicken: 0.35, cooked_fish: 0.35, charcoal: 0.15, dried_kelp: 0.1, embersteel_ingot: 2 };
+export function smeltXp(name, n = 1, rnd = Math.random) { const x = (SMELT_XP[name] ?? 0.1) * n, f = Math.floor(x); return f + (rnd() < x - f ? 1 : 0); }
+export const breedXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 7);   // 1-7
+export const fishXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 6);    // 1-6
+// kill: hostile 5 (+1-3 per worn piece), animal 1-3, boss/def.xp wins
+export function killXp(def, worn = 0, rnd = Math.random) {
+  if (def?.xp !== undefined) return def.xp;
+  if (def?.hostile) { let x = 5; for (let i = 0; i < worn; i++) x += 1 + Math.floor(rnd() * 3); return x; }
+  return 1 + Math.floor(rnd() * 3);
+}
+
+// ---------- enchantment effects (pure helpers; shared files call them through hooks) ----------
+const lv = (stack, k) => stack?.ench?.[k] || 0;
+// extra melee damage against this mob def: keen for all (classic 0.5 + 0.5 per level), bane kinds +2.5/level
+export function damageBonus(stack, mobDef) {
+  const k = lv(stack, 'keen');
+  let b = k ? 1.25 * k : 0;
+  const nm = mobDef ? (mobDef.name || mobDef.display || '') : '';
+  const undead = !!(mobDef && (mobDef.undead || mobDef.burns || /skeleton|bone|mire/.test(nm)));
+  const bug = !!(mobDef && (mobDef.arthropod || mobDef.climbs || /crawler|spider|pest/.test(nm)));
+  const aquatic = !!(mobDef && (mobDef.aquatic || mobDef.swims || /fish|squid|tide|drowned/.test(nm)));
+  if (undead) b += 2.5 * lv(stack, 'gravebane');
+  if (bug) b += 2.5 * lv(stack, 'chitinbane');
+  if (aquatic) b += 2.5 * lv(stack, 'harpoon');
+  return b;
+}
+// classic protection points (EPF): warding 1/level any, emberward 2 fire, blastward 2 explosion, shaftward 2
+// projectile, featherstep 3 fall; capped at 20 -> 4% each. cause: 'fire' | 'lava' | 'explode' | 'arrow' | 'fall' | ...
+export function protectionReduction(armorList, cause) {
+  let p = 0;
+  for (const a of armorList || []) {
+    if (!a?.ench) continue;
+    if (cause !== 'void' && cause !== 'starve') p += lv(a, 'warding');
+    if (cause === 'fire' || cause === 'lava' || cause === 'burn') p += 2 * lv(a, 'emberward');
+    if (cause === 'explode' || cause === 'explosion') p += 2 * lv(a, 'blastward');
+    if (cause === 'arrow' || cause === 'projectile') p += 2 * lv(a, 'shaftward');
+    if (cause === 'fall') p += 3 * lv(a, 'featherstep');
+  }
+  return Math.min(20, p) * 0.04;
+}
+// burn time multiplier from emberward (classic: -15% per level of the best piece)
+export const burnTimeMul = armorList => 1 - Math.min(0.6, 0.15 * Math.max(0, ...(armorList || []).map(a => lv(a, 'emberward'))));
+// endurance: chance a use costs durability (tools 1/(l+1), armour 0.6 + 0.4/(l+1))
+export const wearChance = (stack, isArmor) => { const l = lv(stack, 'endurance'); return isArmor ? 0.6 + 0.4 / (l + 1) : 1 / (l + 1); };
+// sweep: share of the hit dealt to mobs next to the target (classic l/(l+1))
+export const sweepShare = stack => { const l = lv(stack, 'widearc'); return l ? l / (l + 1) : 0; };
+// rekindle: experience mends 2 durability per point; returns the xp left over for the player
+export function mendWithXp(stack, xp) {
+  if (!lv(stack, 'rekindle') || !stack.dmg) return xp;
+  const use = Math.min(xp, Math.ceil(stack.dmg / 2));
+  stack.dmg = Math.max(0, stack.dmg - use * 2);
+  return xp - use;
+}
+// gentlehand: a block with a remapped drop (ore -> coal etc.) drops itself instead
+export const gentleDrop = (stack, blockDef) => lv(stack, 'gentlehand') && blockDef && blockDef.hardness >= 0 ? blockDef.id : null;
+// bramblehide: 15% per level per armour piece to return 1-4 damage
+export function brambleDamage(armorList, rnd = Math.random) {
+  let d = 0; for (const a of armorList || []) { const l = lv(a, 'bramblehide'); if (l && rnd() < 0.15 * l) d += 1 + Math.floor(rnd() * 4); }
+  return d;
+}
+export const keepsArrow = bow => lv(bow, 'boundless') > 0;
+export const arrowKnock = bow => 0.6 * lv(bow, 'recoil');
+export const waterDigMul = helmet => (lv(helmet, 'tidehand') ? 5 : 1);
+export const waterSpeedMul = boots => 1 + lv(boots, 'tidestride') / 3 * 1.5;
+export const airBonusTicks = helmet => 300 * lv(helmet, 'gills');                     // extra breath
+export const fishingLuck = rod => lv(rod, 'deepluck');
+export const lureTicks = rod => 100 * lv(rod, 'lurecall');   // subtract from the bite wait
+export const pierceCount = xbow => lv(xbow, 'skewer');       // mobs a bolt passes through
+export const chargeTicks = xbow => Math.max(0, 25 - 5 * lv(xbow, 'quickdraw'));
+export const soulSpeedMul = boots => { const l = lv(boots, 'soulstride'); return l ? 1.105 + 0.03 * l : 1; };
+export const sneakSpeedMul = legs => Math.min(1, 0.3 + 0.15 * lv(legs, 'hushstep'));
+export const isCursed = (stack, k) => lv(stack, k) > 0;

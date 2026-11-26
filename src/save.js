@@ -22,10 +22,11 @@ export async function deleteWorld(name) {
   await tx('worlds', 'readwrite', s => s.delete(name));
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|￿')));
 }
-// Chunks: only sparse player edits are stored, one record per column:
-//   { v: 3, gen: GEN_VERSION, i: Uint32Array(voxel index in column), b: Uint16Array(block id) }
-// `modified` is Map('dim|cx,cz' -> Map(voxelIndex -> id)). Records from an older generator
-// version, and old full-chunk saves (raw Uint16Array), are dropped on load.
+// Chunks: only sparse player edits are stored, one record per 16^3 section (cubic chunks, any y):
+//   key 'world|dim|cx,cy,cz' -> { v: 4, gen: GEN_VERSION, i: Uint16Array(local index), b: Uint16Array(block id) }
+// `modified` is Map('dim|cx,cy,cz' -> Map(localIndex -> id)). v3 per-column records of the same
+// generator version are split into sections on load (and rewritten as v4 on the next save);
+// records from another generator version and old full-chunk saves are dropped.
 const GEN = W.GEN_VERSION ?? 0;
 export async function saveChunks(name, modified) {
   const d = await db();
@@ -33,24 +34,28 @@ export async function saveChunks(name, modified) {
     const t = d.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
     for (const [k, m] of modified) {
       if (!(m instanceof Map)) continue;
-      s.put({ v: 3, gen: GEN, i: Uint32Array.from(m.keys()), b: Uint16Array.from(m.values()) }, name + '|' + k);
+      s.put({ v: 4, gen: GEN, i: Uint16Array.from(m.keys()), b: Uint16Array.from(m.values()) }, name + '|' + k);
     }
     t.oncomplete = res; t.onerror = () => rej(t.error);
   });
 }
 export async function loadChunks(name) {
   const d = await db(), out = new Map();
+  const put = (k, i, b) => { let m = out.get(k); if (!m) out.set(k, m = new Map()); m.set(i, b); };
   return new Promise(res => {
     const t = d.transaction('chunks', 'readwrite');
     const r = t.objectStore('chunks').openCursor(IDBKeyRange.bound(name + '|', name + '|\uffff'));
     r.onsuccess = () => {
       const c = r.result;
       if (!c) return;
-      const v = c.value;
-      if (v && v.v === 3 && v.gen === GEN && v.i && v.b) {
-        const m = new Map();
-        for (let j = 0; j < v.i.length; j++) m.set(v.i[j], v.b[j]);
-        out.set(c.key.slice(name.length + 1), m);
+      const v = c.value, k = c.key.slice(name.length + 1);
+      if (v && v.v === 4 && v.gen === GEN && v.i && v.b) {
+        for (let j = 0; j < v.i.length; j++) put(k, v.i[j], v.b[j]);
+      } else if (v && v.v === 3 && v.gen === GEN && v.i && v.b) {
+        // v3: 'dim|cx,cz' with column index x + z*16 + y*256 (y >= 0)
+        const [dim, ck] = k.split('|'), [cx, cz] = ck.split(',');
+        for (let j = 0; j < v.i.length; j++) { const i = v.i[j]; put(dim + '|' + cx + ',' + (i >> 12) + ',' + cz, i & 4095, v.b[j]); }
+        c.delete();
       } else c.delete();       // old full-chunk save or stale generator version
       c.continue();
     };

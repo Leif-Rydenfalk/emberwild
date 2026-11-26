@@ -5,9 +5,15 @@ import { BY_NAME } from '../blocks.js';
 import { mulberry, seedFromString } from '../noise.js';
 import { FAMILY } from './materials.js';
 import { PLANTS } from './plants.js';
+import { rootFor } from './ground.js';
 
 // ---- biome name -> profile kind (substring rules, so worldgen can add variants freely)
 const KIND_RULES = [
+  [/blight|plague|dead_?grove|withered|rot/, 'blight'],
+  [/ash_|ashen|burn|scorch|charred|war_?torn/, 'ash'],
+  [/riparian|riverside|alder|floodplain/, 'riparian'],
+  [/oasis/, 'oasis'],
+  [/mushroom|fungal|spore/, 'mushroom'],
   [/magic|fae|arcane|enchant|crystal|glimmer|mystic|wild_?wood/, 'magical'],
   [/deep_ocean|ocean|sea\b|river|lake|pond/, 'water'],
   [/peak|mountain|alpine|summit|glacier/, 'peaks'],
@@ -66,12 +72,22 @@ export const PROFILES = {
   magical: { density: 0.82, glade: 0.2, giant: 0.6, magic: true, trees: [[3, 'round', MAG], [2, 'weeping', ['moonpetal', 'glimmerwood', 'prism']], [2.5, 'spiral', MAG], [1.2, 'layered', ['prism', 'crystalbark']], [1, 'columnar', ['crystalbark', 'glimmerwood']], [1, 'mushroom', ['cap_glow']], [0.8, 'shrub', MAG]],
     giants: [[4, 'giant', MAG], [1.5, 'mushroom', ['cap_glow', 'cap_red']], [1, 'spiral_giant', MAG]],
     ground: { grass: 0.3, flowers: 0.05, patch: 0.3, patchDens: 0.45, mixed: 0.5, fern: 0.05, glow: 0.08, mush: 0.02, moss: 0.05 }, deco: { vines: 0.035, fruit: 0.05, moss: 0.04 } },
+  riparian: { density: 0.6, glade: 0.32, giant: 0.14, trees: [[4, 'weeping', ['willow']], [2, 'round', ['linden', 'beech', 'oak']], [2, 'columnar', ['aspen', 'birch']], [0.8, 'round', ['mangrove']], [0.8, 'shrub', ['willow', 'linden']]], giants: [[2, 'giant', ['willow', 'oak']]],
+    ground: { grass: 0.5, tall: 0.1, reeds: 0.2, lily: 0.1, fern: 0.07, flowers: 0.02, patch: 0.2, patchDens: 0.45, moss: 0.03, bush: 0.01 }, deco: { vines: 0.05, moss: 0.05 } },
+  oasis: { density: 0.22, glade: 0.5, giant: 0, sand: true, trees: [[5, 'palm', ['palm']], [1, 'shrub', ['acacia']], [0.6, 'bottle', ['bottlewood']]], giants: [],
+    ground: { grass: 0.5, tall: 0.1, reeds: 0.25, lily: 0.12, flowers: 0.03, patch: 0.2, patchDens: 0.4, desert: 0.01 } },
+  blight: { density: 0.32, glade: 0.4, giant: 0, blight: true, trees: [[5, 'dead', ['charred', 'oak', 'pine']], [1.2, 'round', ['maple', 'oak']], [0.8, 'shrub', ['acacia']]], giants: [],
+    ground: { grass: 0.22, mush: 0.05, flowers: 0.002 }, deco: { fungi: 0.08 } },
+  ash: { density: 0.03, glade: 0.6, giant: 0, blight: true, trees: [[4, 'dead', ['charred']], [1, 'dead', ['pine', 'oak']]], giants: [], ground: { grass: 0.12 } },
+  mushroom: { density: 0.2, glade: 0.5, giant: 0.7, trees: [[3, 'mushroom', ['cap_red', 'cap_tan']], [1, 'mushroom', ['cap_glow']], [1, 'shrub', ['beech']]], giants: [[3, 'mushroom', ['cap_red', 'cap_tan', 'cap_glow']]],
+    ground: { grass: 0.3, mush: 0.12, moss: 0.06, fern: 0.03 } },
   beach: { density: 0.02, glade: 0.6, giant: 0, trees: [[1, 'palm', ['palm']]], giants: [], sand: true, ground: { reeds: 0.03, grass: 0.04 } },
   water: { density: 0, glade: 1, giant: 0, trees: [], giants: [], ground: { reeds: 0.06, lily: 0.05 } },
 };
 PROFILES.default = PROFILES.plains;
 
 // ---- materials lookup (flora families + the vanilla oak/birch/pine)
+const VANILLA_BARK = { oak: [26, 0.3, 0.3], birch: [40, 0.1, 0.88], pine: [20, 0.3, 0.22], charred: [20, 0.1, 0.12] };
 function mat(name) {
   if (FAMILY[name]) { const f = FAMILY[name]; return { log: f.log, leaves: [f.leaves, ...f.leafAlts], magic: f.magic, name }; }
   return { log: BY_NAME[name + '_log'], leaves: [BY_NAME[name + '_leaves']], magic: false, name };
@@ -89,7 +105,7 @@ function params(shape, r, size, mt, prof) {
     crown: { rx: 2.5, ry: 2, density: 0.75, hang: 0, hangLen: 4, pow: 1, tiers: 0, droop: 0, spike: false, fork: 0.5, flat: false },
     deco: Object.assign({ vines: 0, vineLen: 4, fruit: 0, fungi: 0, moss: 0 }, prof.deco || {}),
     vineId: mt.magic ? PLANTS.glow_vine : PLANTS.hanging_vine, fruitId: PLANTS.glow_fruit, fungusId: PLANTS.shelf_fungus,
-    mossId: mt.magic ? PLANTS.glow_moss : PLANTS.moss_carpet, stemId: PLANTS.mushroom_stem, capId: 0 };
+    mossId: mt.magic ? PLANTS.glow_moss : PLANTS.moss_carpet, stemId: PLANTS.mushroom_stem, capId: 0, rootId: rootFor(FAMILY[mt.name]?.def?.bark?.c || VANILLA_BARK[mt.name]) };
   const T = S.trunk, B = S.branch, C = S.crown;
   const H = (a, b) => [Math.round(a * size), Math.round(b * size)];
   switch (shape) {

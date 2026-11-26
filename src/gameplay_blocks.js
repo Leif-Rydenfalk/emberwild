@@ -50,8 +50,33 @@ R(608, 'barrel', { tex: { top: 'barrel_top', side: 'barrel_side' }, hardness: 2.
 R(609, 'hearth_bell', { shape: 'boxes', boxes: [[4, 2, 4, 12, 15, 12]], tex: 'hearth_bell', hardness: 5, tool: 'pick', sound: 'glass', ui: 'bell', light: 3 });
 
 addPainter('ash_skull', paint((px, r) => { for (let y = 3; y < 15; y++) for (let x = 2; x < 14; x++) px(x, y, shade(hex('#3a3632'), 0.8 + r() * 0.3)); for (const [x, y] of [[4, 7], [5, 7], [10, 7], [11, 7], [4, 8], [11, 8]]) px(x, y, hex('#ff5020')); for (let x = 5; x < 11; x += 2) px(x, 12, hex('#d8d0c0')); }));
-addPainter('beacon', paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const edge = x === 0 || y === 0 || x === 15 || y === 15; const core = Math.abs(x - 7.5) < 3 && Math.abs(y - 7.5) < 3; px(x, y, edge ? [200, 240, 255, 255] : core ? [180, 255, 250, 255] : [90, 200, 220, 110]); } }));
-addPainter('lumen_block', paint((px, r) => { fill(px, r, hex('#2ad08a'), 0.1); frame(px, hex('#7affc0')); for (let k = 3; k < 13; k += 3) px(k, k, [255, 255, 255, 255]); }));
+// medieval magic: an iron-banded brazier cradling a warm sun crystal
+addPainter('beacon', paint((px, r) => {
+  const I = ['#1c1a1e', '#3a363a', '#5a5458', '#847a76'].map(hex), G = ['#a8621c', '#e09a3a', '#ffd27a', '#fff2cc'].map(hex), smoke = [120, 84, 44, 150];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const band = y < 2 || y > 13 || y === 7 || x < 2 || x > 13;
+    if (band) { px(x, y, I[x === 0 || y === 0 ? 3 : x === 15 || y === 15 ? 0 : (x + y) % 5 === 0 ? 1 : 2]); continue; }
+    const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5), d = dx + dy * 0.8;
+    px(x, y, d < 3.2 ? G[Math.min(3, Math.max(0, Math.round(3.2 - d + (x < 8 && y < 8 ? 0.6 : -0.4))))] : smoke);
+  }
+  for (const [x, y] of [[2, 2], [13, 2], [2, 13], [13, 13], [7, 7], [8, 7]]) px(x, y, I[3]);
+  px(6, 5, G[3]);
+}));
+// warm runic stone: pale sandstone ashlar with carved runes glowing amber
+addPainter('lumen_block', paint((px, r) => {
+  const S = ['#6a5638', '#8e7650', '#b49c6c', '#cdb886', '#e4d2a4'].map(hex), G = ['#8a4a10', '#e0902a', '#ffcc66', '#fff0c0'].map(hex);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const n = ((x * 7 + y * 13) ^ (x * y)) % 9;
+    px(x, y, S[x === 0 || y === 0 ? 4 : x === 15 || y === 15 ? 0 : n === 0 ? 1 : n < 3 ? 3 : 2]);
+  }
+  const runes = [['#.#', '##.', '#..', '##.', '#.#'], ['#..', '##.', '#.#', '#..', '#..'], ['.#.', '#.#', '.#.', '#.#', '#.#']];
+  runes.forEach((g, k) => g.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch !== '#') return;
+    const X = 2 + k * 4 + x, Y = 5 + y + (k === 1 ? -1 : 0);
+    px(X, Y, G[(X + Y) % 3 === 0 ? 3 : 2]); px(X + 1, Y + 1, G[0]);
+  })));
+  for (let x = 2; x < 14; x++) { px(x, 2, S[1]); px(x, 13, S[1]); }
+}));
 addPainter('item_triad_star', paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const dx = Math.abs(x - 7.5), dy = Math.abs(y - 7.5), d = Math.min(dx, dy) + Math.max(dx, dy) * 0.35; if (d < 3.4) px(x, y, shade(hex('#fff4c0'), 1.25 - d * 0.12 + r() * 0.1)); } px(7, 7, [255, 255, 255, 255]); px(8, 8, [255, 255, 255, 255]); }));
 R(610, 'ash_skull', { shape: 'boxes', boxes: [[4, 0, 4, 12, 8, 12]], tex: 'ash_skull', hardness: 1, sound: 'stone' });
 R(611, 'beacon', { tex: 'beacon', opaque: false, cutout: true, light: 15, hardness: 3, sound: 'glass', ui: 'beacon' });

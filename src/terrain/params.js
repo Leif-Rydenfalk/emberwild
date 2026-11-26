@@ -1,0 +1,17 @@
+// Terrain experiment switches (v6). Every experiment sits behind a flag so before/after renders are one toggle.
+export const TP = {
+  warpClimate: true,     // two-scale domain warp of the climate fields -> lobed, interlocking biome borders
+  ecotones: true,        // fine ragged jitter on climate -> interleaved patches along borders
+  riparian: true,        // river woods through dry biomes, oases around desert water
+  aspectSnow: true,      // snow reaches lower on cold-facing slopes
+  erosionHills: true,    // derivative-damped fbm: smooth valleys, sharp crests, drainage-like gullies
+  landmarkPeaks: true,   // rare lone peaks on the thirds of 6.4 km cells
+  canyons: true,         // stepped canyons through dry uplands and mesas
+  fjords: true,          // deep sea-filled river valleys on cold mountain coasts
+  seaStacks: true,       // rock stacks off the coast
+  withering: true,       // war (ash fields, craters) and plague (blighted woods) zones
+  features: true,
+  compose: true,
+  crystal: true,         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
+  vegetation: true,      // debug: false renders bare terrain + features        // 3D natural-feature registry (arches, spires, geodes, ...)
+};

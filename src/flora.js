@@ -1,4 +1,5 @@
-// Emberwild procedural flora: data-driven wood families, flowers and ground plants (blocks 400-599),
+// Emberwild procedural flora: data-driven wood families, flowers and ground plants (blocks 400-599,
+// compound multi-plant cells 680-759),
 // a species generator that gives every biome a family of 3-8 tree species per world seed, a tree
 // builder covering 12 crown shapes, and the column planter worldgen calls.
 //
@@ -12,15 +13,26 @@
 //
 // Load order matters: importing this module registers every flora block and painter. Import it in
 // the same place on the main thread and in the worker (worldgen.js imports it) so ids agree.
-import { registerFamilies, FAMILIES, FAMILY, FAMILY_DEFS } from './flora/materials.js';
+import { registerFamilies, FAMILIES, FAMILY, FAMILY_DEFS, floraVariantPlan } from './flora/materials.js';
 import { registerPlants, FLOWERS, PLANTS, BLOCKS_TALL } from './flora/plants.js';
-import { floraIdsUsed, FLORA_IDS } from './flora/ids.js';
+import { floraIdsUsed, compoundIdsUsed, FLORA_IDS } from './flora/ids.js';
+import { finalizeDrops, dropsOf } from './flora/drops.js';
+import { registerCompounds, COMPOUNDS, compoundOf } from './flora/compound.js';
+import { registerGround, GROUND } from './flora/ground.js';
 
-registerFamilies();
-registerPlants();
+registerFamilies();     // 400..
+registerPlants();       // ..587
+registerGround();       // 588..592 forest floors, needle mats, litter, twigs
+finalizeDrops();        // drop / dropChance / dropN / drops on every flora block
+registerCompounds();    // 680..759 multi-plant cells (`parts`, `drops` = every part's drops)
 
-export { FAMILIES, FAMILY, FAMILY_DEFS, FLOWERS, PLANTS, BLOCKS_TALL, FLORA_IDS, floraIdsUsed };
+export { FAMILIES, FAMILY, FAMILY_DEFS, FLOWERS, PLANTS, BLOCKS_TALL, FLORA_IDS, floraIdsUsed, compoundIdsUsed, COMPOUNDS, compoundOf, dropsOf, GROUND, floraVariantPlan };
+export { TRANSITIONS } from './flora/transitions.js';
+// plug into the composition layer (scene elements with renderer 'flora': bloom_glade, dead_grove)
+import { registerRenderer } from './terrain/compose/registry.js';
+import { FLORA_RENDERER } from './flora/place.js';
+registerRenderer('flora', FLORA_RENDERER);
 export { plantColumn, lodTint } from './flora/place.js';
 export { speciesFor, familySize, biomeKind, PROFILES } from './flora/species.js';
-export { growTree, buildModel, EXTENT } from './flora/grow.js';
+export { growTree, buildModel, ageSpecies, featureModel, EXTENT } from './flora/grow.js';
 export { FLORA_PAINTERS } from './flora/paint.js';

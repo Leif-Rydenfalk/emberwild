@@ -10,9 +10,15 @@ export function mulberry(seed) {
   };
 }
 
+// Position hash with full avalanche (each coordinate mixed separately, then a murmur3-style finaliser).
+// The old linear sum + one multiply left diagonal stripes in everything placed with it (flowers, ores, trees).
 export function hash3(x, y, z, s = 0) {
-  let h = (x * 374761393 + y * 668265263 + z * 2147483647 + s * 1274126177) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  let h = Math.imul((x | 0) ^ 0x9e3779b9, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15) ^ (y | 0), 0xc2b2ae35);
+  h = Math.imul(h ^ (h >>> 13) ^ (z | 0), 0x27d4eb2f);
+  h = Math.imul(h ^ (h >>> 16) ^ (s | 0), 0x165667b1);
+  h ^= h >>> 15; h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35);
   h ^= h >>> 16;
   return (h >>> 0) / 4294967296;
 }

@@ -39,8 +39,8 @@ function barkSide(f) {
     const base = hsl(...B), dark = hs(B, 0, 0.05, -0.12), lite = hs(B, 0, -0.05, 0.1);
     const p = f.bark.pattern;
     if (p === 'furrow') {
-      const g = [], n = 3 + ((r() * 2) | 0);
-      for (let k = 0; k < n; k++) g.push([(k * 16 / n + r() * 2) | 0, r() * 6.28]);
+      const g = [], n = 2 + ((r() * 2) | 0);   // fissures come in clusters of 2-3, close together
+      for (let k = 0; k < n; k++) { const c0 = (k * 16 / n + r() * 3) | 0, m = 2 + (r() < 0.4); for (let j = 0; j < m; j++) g.push([c0 + j * 2 + (r() < 0.3), r() * 6.28]); }
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         let d = 9;
         for (const [gx, ph] of g) { const cx = gx + Math.round(Math.sin(y / 16 * 6.283 * 2 + ph)); let dd = Math.abs(x - cx); dd = Math.min(dd, 16 - dd); if (dd < d) d = dd; }
@@ -109,6 +109,47 @@ function barkSide(f) {
     }
   };
 }
+// relief (light from the left), knots and moss: shared finish for every bark pattern
+function barkFinish(paintBase, f, mossy) {
+  return (img, r) => {
+    paintBase(img, r);
+    const p = f.bark.pattern;
+    if (p !== 'crystal' && p !== 'veins' && p !== 'runes') {
+      const L = new Float32Array(256);
+      for (let i = 0; i < 256; i++) L[i] = img[i * 4] * 0.3 + img[i * 4 + 1] * 0.59 + img[i * 4 + 2] * 0.11;
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const e = (L[y * 16 + ((x + 15) & 15)] - L[y * 16 + ((x + 1) & 15)]) / 255, i = (y * 16 + x) * 4;
+        const k = 1 + e * 0.55;
+        img[i] = Math.min(255, img[i] * k); img[i + 1] = Math.min(255, img[i + 1] * k); img[i + 2] = Math.min(255, img[i + 2] * k);
+      }
+      if (p !== 'ringed' && p !== 'papery') {
+        const n = r() < 0.6 ? 1 : 2;
+        for (let k = 0; k < n; k++) {   // knot: dark ring, heartwood eye
+          const kx = (r() * 16) | 0, ky = (r() * 16) | 0, H = f.heart;
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const d = (dx * dx) / 2.2 + (dy * dy) / 5;
+            if (d > 1) continue;
+            px(img, kx + dx, ky + dy, d > 0.45 ? hs(f.bark.c, 0, 0.05, -0.15) : hsl(H[0], H[1] * 0.8, H[2] * 0.75));
+          }
+          px(img, kx, ky, hs(f.bark.c, 0, 0, -0.2));
+        }
+      }
+    }
+    if (!mossy && !f.magic && (f.humid?.[1] ?? 0) >= 0.6) {   // a hint of moss in the deepest fissures
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        if (img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11 < 62 && r() < 0.16) px(img, x, y, hsl(96 + r() * 18, 0.42, 0.24 + r() * 0.08));
+      }
+    }
+    if (mossy) {   // moss creeping up from the bottom, thickest in the fissures
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4, lum = img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11;
+        const want = (y / 15) * 0.85 + (lum < 70 ? 0.25 : 0) + Math.sin(x * 1.7 + y * 0.3) * 0.15 - 0.35;
+        if (r() < want) px(img, x, y, hsl(92 + r() * 22, 0.5, 0.26 + r() * 0.16 + (r() < 0.15 ? 0.12 : 0)));
+      }
+    }
+  };
+}
 function logTop(f) {
   const H = f.heart, B = f.bark.c;
   return (img, r) => {
@@ -142,62 +183,87 @@ function planks(f) {
 }
 
 // ------------------------------------------------------------ leaves
-function leafBlob(img, r, x, y, L, jitter, w = 2, h = 2) {
-  const h0 = L[0] + (r() - 0.5) * jitter, l0 = L[2] + (r() - 0.5) * 0.08;
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
-    const t = (i + j) / (w + h - 2 || 1);
-    px(img, x + i, y + j, hsl(h0, L[1], l0 + 0.12 - t * 0.2));
+// Cutout canopy: 38-48% of the tile is see-through, in organic gaps between leaf clusters (not
+// salt-and-pepper). Thin twigs sit behind the leaves; leaves (2-4 px shapes) are laid in three depth
+// layers (dark back, mid, light front = 3 hue steps), each with a lit top-left edge and a darker
+// underside. Tiles wrap seamlessly; every variant (#k) gets its own seed, so 4 variants differ.
+const LEAF_SHAPES = [
+  [[0, 0], [1, 0], [0, 1], [1, 1]],                 // round 2x2
+  [[1, 0], [0, 1], [1, 1], [2, 1], [1, 2]],         // diamond
+  [[0, 0], [1, 0], [1, 1], [2, 1]],                 // slanted
+  [[0, 0], [0, 1], [1, 1], [1, 2]],                 // drooping
+  [[1, 0], [0, 1], [1, 1], [2, 1]],                 // cup
+  [[0, 0], [1, 0], [2, 0], [1, 1]],                 // spread
+];
+function leafCanopy(img, r, f, base, st, jit) {
+  clear(img);
+  const cov = new Uint8Array(256); let n = 0;
+  const put = (x, y, c) => { x &= 15; y &= 15; if (!cov[y * 16 + x]) { cov[y * 16 + x] = 1; n++; } px(img, x, y, c); };
+  const bark = f.bark.c, steps = [[base[0] - 6, base[1] + 0.06, base[2] - 0.17], [base[0], base[1] + 0.02, base[2] - 0.06], [base[0] + 6, base[1] - 0.05, base[2] + 0.06]];   // 3 hue steps (hsl)
+  // twigs behind the leaves (branches show through the gaps)
+  for (let k = 0; k < 2 + (r() < 0.5); k++) {
+    let x = r() * 16, y = r() * 16; const a = r() * 6.283, dx = Math.cos(a), dy = Math.sin(a) * 0.6 + 0.4;
+    for (let i = 0; i < 7; i++) { put(x | 0, y | 0, hs(bark, 0, 0, -0.06 + (i & 1) * 0.04)); x += dx; y += dy; }
+  }
+  const target = 0.52 + r() * 0.1;
+  for (let layer = 0; layer < 3; layer++) {
+    const tone = steps[layer], clusters = layer === 2 ? 4 : 3;
+    for (let c = 0; c < clusters || (layer === 2 && n < target * 256 && c < 14); c++) {
+      const cx = r() * 16, cy = r() * 16, leavesN = 3 + ((r() * 3) | 0);
+      for (let l = 0; l < leavesN; l++) {
+        const a = r() * 6.283, d = r() * 2.6, lx = Math.round(cx + Math.cos(a) * d), ly = Math.round(cy + Math.sin(a) * d);
+        if (st === 'needle') {   // needle spray: a short twig with paired needles, bright tips
+          const sd = r() < 0.5 ? 1 : -1;
+          for (let i = 0; i < 4; i++) { put(lx + i * sd, ly + (i >> 1), hs(tone, 0, 0, -0.05)); put(lx + i * sd, ly + (i >> 1) - 1, hs(tone, (r() - 0.5) * jit, 0.04, i === 3 ? 0.14 : 0.03)); if (i % 2) put(lx + i * sd - sd, ly + (i >> 1) + 1, hs(tone, 0, 0, -0.02)); }
+          continue;
+        }
+        const sh = st === 'scale' ? [[0, 0], [1, 0]] : LEAF_SHAPES[(r() * LEAF_SHAPES.length) | 0], dh = (r() - 0.5) * jit, dl = (r() - 0.5) * 0.05;
+        let mn = 9, mx = -9; for (const [u, v] of sh) { mn = Math.min(mn, u + v); mx = Math.max(mx, u + v); }
+        for (const [u, v] of sh) {
+          const e = u + v, lit = e === mn ? 0.13 : e === mx ? -0.1 : 0;
+          put(lx + u, ly + v, hs(tone, dh, 0, dl + lit));
+        }
+      }
+    }
+  }
+  // fill tiny 1-px gaps fully enclosed by leaves (keeps holes organic, not speckled)
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (cov[y * 16 + x]) continue;
+    const nb = cov[y * 16 + ((x + 1) & 15)] + cov[y * 16 + ((x + 15) & 15)] + cov[((y + 1) & 15) * 16 + x] + cov[((y + 15) & 15) * 16 + x];
+    if (nb === 4) px(img, x, y, hsl(...steps[0]));
   }
 }
 function leaves(f, L) {
   const st = f.leaf.style, jit = f.leaf.jitter ?? 10;
   return (img, r) => {
-    clear(img);
     const base = f.leaf.base || L;
-    if (st === 'needle') {
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (r() < 0.55) px(img, x, y, hs(base, 0, -0.05, -0.1 + r() * 0.05));
-      for (let k = 0; k < 22; k++) {
-        const x = (r() * 16) | 0, y = (r() * 16) | 0, d = r() < 0.5 ? 1 : -1, n = 2 + ((r() * 3) | 0);
-        for (let i = 0; i < n; i++) px(img, x + i * d, y + i, hs(base, (r() - 0.5) * jit, 0, 0.08 - i * 0.05));
-      }
-      return;
-    }
     if (st === 'frond') {
-      for (let k = 0; k < 6; k++) {
-        const x0 = (k * 3 + r() * 2) | 0, d = k % 2 ? 1 : -1;
+      clear(img);
+      for (let k = 0; k < 5; k++) {   // palm leaflets: midrib with tapering side blades
+        const x0 = (k * 3.2 + r() * 2) | 0, d = k % 2 ? 1 : -1;
         for (let y = 0; y < 16; y++) {
-          const x = x0 + ((y * d) >> 2);
-          px(img, x, y, hs(base, 0, 0, -0.1));
-          if (y % 2 === 0) { px(img, x + 1, y, hs(base, (r() - 0.5) * jit, 0, 0.08)); px(img, x - 1, y + 1, hs(base, 0, 0, 0)); }
+          const x = x0 + ((y * d) >> 2), w = y % 3 === 0 ? 2 : 1;
+          px(img, x, y, hs(base, 0, 0, -0.12));
+          if (y % 2 === 0) for (let i = 1; i <= w; i++) { px(img, x + i, y + (i >> 1), hs(base, (r() - 0.5) * jit, 0, 0.1 - i * 0.04)); px(img, x - i, y + 1, hs(base, 0, 0, -0.02)); }
         }
       }
       return;
     }
-    // broad-type base: dark fill with clustered holes
-    const holes = new Uint8Array(256);
-    for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; holes[y * 16 + x] = 1; if (r() < 0.6) holes[y * 16 + ((x + 1) & 15)] = 1; if (r() < 0.4) holes[((y + 1) & 15) * 16 + x] = 1; }
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (!holes[y * 16 + x]) px(img, x, y, hs(base, (r() - 0.5) * jit * 0.5, 0, -0.14 + r() * 0.04));
-    const nb = st === 'scale' ? 40 : 30;
-    for (let k = 0; k < nb; k++) {
-      const x = (r() * 16) | 0, y = (r() * 16) | 0;
-      if (holes[y * 16 + x]) continue;
-      if (st === 'scale') leafBlob(img, r, x, y, base, jit, 1 + (r() < 0.5), 1);
-      else leafBlob(img, r, x, y, base, jit, 2 + (r() < 0.3), 2);
-    }
+    leafCanopy(img, r, f, base, st === 'needle' ? 'needle' : st === 'scale' ? 'scale' : 'broad', jit);
     if (st === 'glow' || st === 'shard') {
-      for (let k = 0; k < (st === 'shard' ? 7 : 10); k++) {
+      for (let k = 0; k < (st === 'shard' ? 7 : 9); k++) {
         const x = (r() * 16) | 0, y = (r() * 16) | 0;
         if (st === 'shard') { const c = hs(L, (r() - 0.5) * 30, 0, 0.12); px(img, x, y, hs(L, 0, 0, 0.3)); px(img, x, y + 1, c); px(img, x - 1, y + 1, shade(c, 0.85)); px(img, x + 1, y + 1, c); px(img, x, y + 2, shade(c, 0.8)); }
-        else { px(img, x, y, hs(L, 0, 0.05, 0.3)); px(img, x + 1, y, hs(L, 0, 0, 0.15)); px(img, x, y + 1, hs(L, 0, 0, 0.15)); }
+        else if (img[((y * 16 + x) * 4) + 3]) { px(img, x, y, hs(L, 0, 0.05, 0.3)); px(img, x + 1, y, hs(L, 0, 0, 0.15)); }
       }
     }
     const Bl = f.leaf.blossom;
     if (Bl) {
-      const n = st === 'scale' ? 6 : 16;
+      const n = st === 'scale' ? 6 : 13;
       for (let k = 0; k < n; k++) {
         const x = (r() * 16) | 0, y = (r() * 16) | 0, c = hs(Bl, (r() - 0.5) * 12, 0, (r() - 0.5) * 0.1);
         if (st === 'scale') { px(img, x, y, c); px(img, x + 1, y, shade(c, 0.8)); continue; }
-        px(img, x, y, hs(Bl, 0, -0.1, 0.12)); px(img, x + 1, y, c); px(img, x - 1, y, c); px(img, x, y + 1, c); px(img, x, y - 1, shade(c, 1.05));
+        px(img, x, y, hs(Bl, 0, -0.1, 0.12)); px(img, x + 1, y, c); px(img, x - 1, y, c); px(img, x, y + 1, shade(c, 0.85)); px(img, x, y - 1, hs(Bl, 0, 0, 0.08));
         if (f.leaf.glowBlossom) px(img, x, y, [255, 255, 255, 255]);
       }
     }
@@ -210,11 +276,13 @@ export const FAMILY = {};     // name -> family
 
 export function registerFamilies() {
   for (const f of FAMILY_DEFS) {
-    const side = paint(f.name + '_log', barkSide(f));
+    const side = paint(f.name + '_log', barkFinish(barkSide(f), f, false));
+    const mossy = !f.magic && (f.humid?.[1] ?? 0) >= 0.6 && f.bark.pattern !== 'papery';
+    const front = mossy ? paint(f.name + '_log_mossy', barkFinish(barkSide(f), f, true)) : side;
     const top = paint(f.name + '_log_top', logTop(f));
     const lv = paint(f.name + '_leaves', leaves(f, f.leaf.c));
     const pl = paint(f.name + '_planks', planks(f));
-    const log = floraBlock(f.name + '_log', { tex: { top, side }, hardness: 2, tool: 'axe', sound: 'wood', light: f.logLight || 0, family: f.name });
+    const log = floraBlock(f.name + '_log', { tex: { top, side, front }, hardness: 2, tool: 'axe', sound: 'wood', light: f.logLight || 0, family: f.name });
     const leavesId = floraBlock(f.name + '_leaves', { tex: lv, opaque: false, cutout: true, filter: 1, hardness: 0.2, sound: 'grass', drop: 0, anim: 1, light: f.light || 0, family: f.name, leaves: true });
     const plank = floraBlock(f.name + '_planks', { tex: pl, hardness: 2, tool: 'axe', sound: 'wood', family: f.name });
     const leafAlts = [];
@@ -227,3 +295,16 @@ export function registerFamilies() {
   }
 }
 const title = n => n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+
+// Texture variants wanted for flora tiles, in the artist's VARIANT_PLAN format
+// [base name, total variants, feature variants, orient]; painters are variant-ready (the rng is seeded
+// by the full 'name#k', so every variant is a different seamless tile of the same species).
+export function floraVariantPlan() {
+  const plan = [];
+  for (const f of FAMILY_DEFS) {
+    plan.push([f.name + '_leaves', 4, 0, 1], [f.name + '_log', 4, 0, 0]);
+    for (let i = 1; i <= (f.alts || []).length; i++) plan.push([`${f.name}_leaves_${i}`, 4, 0, 1]);
+  }
+  plan.push(['forest_floor', 4, 0, 2], ['needle_floor', 4, 0, 2], ['frosted_needle_floor', 4, 0, 2]);
+  return plan;
+}

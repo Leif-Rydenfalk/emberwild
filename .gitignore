@@ -5,3 +5,4 @@ dist/
 server/target/
 emberwild
 saves/
+core/target/

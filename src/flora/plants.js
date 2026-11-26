@@ -4,6 +4,8 @@
 import { floraBlock } from './ids.js';
 import { paint, pxc, clear, shade, mix, hsl, hs, outline, alphaAt } from './paint.js';
 import { mulberry, seedFromString } from '../noise.js';
+import { BY_NAME } from '../blocks.js';
+const SEEDS = () => BY_NAME.wheat_seeds ?? 1017, STICK = () => BY_NAME.stick ?? 1000;
 
 const COLOURS = [
   ['crimson', [350, 0.8, 0.48]], ['scarlet', [4, 0.86, 0.52]], ['coral', [12, 0.86, 0.66]], ['tangerine', [25, 0.95, 0.55]],
@@ -67,11 +69,15 @@ function head(img, r, d, cx, cy, sz) {
   const R = Math.max(2, Math.round(3 * sz));
   switch (d.form) {
     case 'daisy': {
-      for (let i = 0; i < d.petals; i++) {
-        const a = i / d.petals * 6.283 + 0.3;
-        for (let s = 1; s <= R; s++) pxc(img, Math.round(cx + Math.cos(a) * s), Math.round(cy + Math.sin(a) * s * 0.85), pc(s / R));
+      for (let i = 0; i < d.petals; i++) {   // two-tone petals: dark base + edge, light midrib to the tip
+        const a = i / d.petals * 6.283 + 0.3, ca = Math.cos(a), sa = Math.sin(a) * 0.85, up = sa < 0 ? 0.08 : -0.06;
+        for (let s = 1; s <= R; s++) {
+          pxc(img, Math.round(cx + ca * s), Math.round(cy + sa * s), hs(P, (P2[0] - P[0]) * s / R, 0, (P2[2] - P[2]) * s / R + up + 0.04));
+          if (s > 1 && s < R) pxc(img, Math.round(cx + ca * s - sa * 0.9), Math.round(cy + sa * s + ca * 0.9), hs(P, 0, 0.05, up - 0.1));
+        }
       }
-      pxc(img, cx, cy, hsl(...C)); pxc(img, cx + 1, cy, hs(C, 0, 0, -0.1)); pxc(img, cx, cy - 1, hs(C, 0, 0, 0.1)); pxc(img, cx + 1, cy - 1, hsl(...C));
+      for (const [x, y] of [[-1, 0], [2, 0], [-1, -1], [2, -1], [0, 1], [1, 1], [0, -2], [1, -2]]) pxc(img, cx + x, cy + y, hs(C, 0, 0, -0.22));
+      pxc(img, cx, cy, hsl(...C)); pxc(img, cx + 1, cy, hs(C, 0, 0, -0.1)); pxc(img, cx, cy - 1, hs(C, 0, 0, 0.18)); pxc(img, cx + 1, cy - 1, hsl(...C));
       break;
     }
     case 'star': {
@@ -91,10 +97,13 @@ function head(img, r, d, cx, cy, sz) {
       const w = Math.max(2, R - 1);
       for (let y = 0; y <= R + 1; y++) for (let x = -w; x <= w; x++) {
         if (y === 0 && (x + w) % 2 === 1 && Math.abs(x) !== w) continue;     // petal tips
-        const edge = Math.abs(x) >= w - (y > R ? 1 : 0);
-        pxc(img, cx + x, cy - R + y, edge ? pc(0.2) : pc(0.6 + y * 0.05));
+        const edge = Math.abs(x) >= w - (y > R ? 1 : 0), seam = (x + w) % 2 === 1 && y > 1;
+        let c = edge ? pc(0.15) : pc(0.75 - y * 0.08);
+        if (seam) c = shade(c, 0.82);
+        if (y === 0 || (y === 1 && !seam)) c = hs(P2, 0, 0, 0.06);
+        pxc(img, cx + x, cy - R + y, c);
       }
-      pxc(img, cx, cy - R + 1, hs(P, 0, 0, -0.15));
+      pxc(img, cx, cy - R + 1, hs(P, 0, 0, -0.2)); pxc(img, cx + 1, cy - R + 2, hs(C, 0, 0, 0));
       break;
     }
     case 'bell': {
@@ -107,8 +116,12 @@ function head(img, r, d, cx, cy, sz) {
       }
       break;
     }
-    case 'puff': {
-      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) if (x * x + y * y <= R * R + 1) pxc(img, cx + x, cy + y, (x + y + 16) % 2 ? pc(0.2 + (y + R) / (4 * R)) : pc(0.9));
+    case 'puff': {   // allium-like: florets with lit upper-left, shaded lower-right
+      for (let y = -R; y <= R; y++) for (let x = -R; x <= R; x++) {
+        if (x * x + y * y > R * R + 1) continue;
+        const lit = -(x + y) / (2 * R), flo = (x * 3 + y * 5 + 40) % 4 === 0;
+        pxc(img, cx + x, cy + y, flo ? hs(P2, 0, 0, 0.12 + lit * 0.1) : hs(P, 0, 0, lit * 0.16 - 0.03 + (r() - 0.5) * 0.04));
+      }
       break;
     }
     case 'spike': {
@@ -211,23 +224,40 @@ function tallPainter(t, part) {
 }
 
 // grasses, ferns, bushes, reeds, mushrooms, decorations
+// grass blades: wide dark base tapering to a 1-px lit tip, gentle quadratic lean, back blades darker
+function blade(img, r, col, x0, hh, lean, back, yOff = 0, total = hh) {
+  for (let s = 0; s < hh; s++) {
+    const t = (s + yOff) / total, x = Math.round(x0 + lean * t * t * total * 0.35), y = 15 - s;
+    const l = -0.15 + t * 0.26 - (back ? 0.07 : 0), hh0 = col[0] + (t - 0.5) * 8;
+    const wide = t < 0.3 && total > 5;
+    pxc(img, x, y, hsl(hh0, col[1], col[2] + l + (s === hh - 1 && yOff + hh >= total ? 0.12 : 0)));
+    if (wide) pxc(img, x + 1, y, hsl(hh0, col[1], col[2] + l - 0.07));
+  }
+}
 function tuft(col, h, n = 7) {
   return (img, r) => {
     clear(img);
-    for (let b = 0; b < n; b++) {
-      const x = 1 + ((b * 14 / n) | 0) + ((r() * 2) | 0), hh = Math.max(3, Math.round(h * (0.6 + r() * 0.4))), lean = r() < 0.5 ? -1 : 1;
-      for (let s = 0; s < hh; s++) pxc(img, x + (s > hh * 0.6 ? lean : 0) + (s > hh * 0.9 ? lean : 0), 15 - s, hsl(col[0] + (r() - 0.5) * 10, col[1], col[2] - 0.12 + s / hh * 0.22));
+    const blades = n + ((r() * 3) | 0);
+    for (let b = 0; b < blades; b++) {
+      const x0 = 1 + ((r() * 13) | 0), hh = Math.max(3, Math.round(h * (0.45 + r() * 0.55))), lean = (r() - 0.5) * 1.1;
+      blade(img, r, [col[0] + (r() - 0.5) * 10, col[1], col[2]], x0, hh, lean, b < blades / 2);
     }
   };
 }
 function tallGrass(col, part) {
   return (img, r) => {
     clear(img);
-    for (let b = 0; b < 8; b++) {
-      const x = 1 + b * 2 - (b > 3 ? 1 : 0), lean = b < 4 ? -1 : 1, h = part === 'bottom' ? 16 : 6 + ((r() * 9) | 0);
-      for (let s = 0; s < h; s++) {
-        const yy = 15 - s, t = part === 'bottom' ? s / 32 : 0.5 + s / 32;
-        pxc(img, x + (part === 'top' && s > h * 0.6 ? lean : 0), yy, hsl(col[0] + (r() - 0.5) * 10, col[1], col[2] - 0.12 + t * 0.25));
+    const q = mulberry(seedFromString('tallgrass-blades' + col.join(',')));   // same blades for both halves
+    for (let b = 0; b < 9; b++) {
+      const x0 = 1 + ((q() * 13) | 0), total = 18 + ((q() * 12) | 0), lean = (q() - 0.5) * 1.2, dh = (q() - 0.5) * 10, back = b < 4;
+      const c = [col[0] + dh, col[1], col[2]];
+      if (part === 'bottom') blade(img, r, c, x0, 16, lean, back, 0, total);
+      else if (total > 16) {   // continue the same blade above the block edge
+        const xs = x0 + lean * (16 / total) ** 2 * total * 0.35;
+        for (let s = 0; s < total - 16; s++) {
+          const t = (s + 16) / total, x = Math.round(x0 + lean * t * t * total * 0.35), y = 15 - s;
+          pxc(img, x, y, hsl(c[0] + (t - 0.5) * 8, c[1], c[2] - 0.15 + t * 0.26 - (back ? 0.07 : 0) + (s === total - 17 ? 0.12 : 0)));
+        }
       }
     }
   };
@@ -304,24 +334,24 @@ export function registerPlants() {
   // grasses: 3 heights x 4 palettes
   const GP = { lush: [105, 0.62, 0.45], meadow: [82, 0.62, 0.5], dry: [45, 0.55, 0.6], frost: [168, 0.25, 0.66] };
   for (const [pn, c] of Object.entries(GP)) for (const [hn, h] of [['short', 6], ['mid', 10], ['tall', 15]]) {
-    PLANTS[`tuft_${pn}_${hn}`] = floraBlock(`tuft_${pn}_${hn}`, crossPlant({ tex: paint(`tuft_${pn}_${hn}`, tuft(c, h)), drop: 1017, dropChance: 0.12, display: title(pn) + ' Grass' }));
+    PLANTS[`tuft_${pn}_${hn}`] = floraBlock(`tuft_${pn}_${hn}`, crossPlant({ tex: paint(`tuft_${pn}_${hn}`, tuft(c, h)), drop: SEEDS(), dropChance: 0.125, display: title(pn) + ' Grass' }));
   }
   for (const [pn, c] of [['lush', GP.lush], ['golden', [42, 0.7, 0.58]]]) {
-    const b = floraBlock(`tallgrass_${pn}`, crossPlant({ tex: paint(`tallgrass_${pn}_bottom`, tallGrass(c, 'bottom')), tall: 'bottom', drop: 1017, dropChance: 0.12 }));
-    const t = floraBlock(`tallgrass_${pn}_top`, crossPlant({ tex: paint(`tallgrass_${pn}_top`, tallGrass(c, 'top')), tall: 'top', drop: 0 }));
+    const b = floraBlock(`tallgrass_${pn}`, crossPlant({ tex: paint(`tallgrass_${pn}_bottom`, tallGrass(c, 'bottom')), tall: 'bottom', drop: SEEDS(), dropChance: 0.125 }));
+    const t = floraBlock(`tallgrass_${pn}_top`, crossPlant({ tex: paint(`tallgrass_${pn}_top`, tallGrass(c, 'top')), tall: 'top', drop: SEEDS(), dropChance: 0.125 }));
     PLANTS[`tallgrass_${pn}`] = b; PLANTS[`tallgrass_${pn}_top`] = t; BLOCKS_TALL.push([b, t]);
   }
-  PLANTS.fern = floraBlock('fern', crossPlant({ tex: paint('fern', fern([120, 0.55, 0.38])) }));
-  PLANTS.bracken = floraBlock('bracken', crossPlant({ tex: paint('bracken', fern([22, 0.55, 0.42])) }));
+  PLANTS.fern = floraBlock('fern', crossPlant({ tex: paint('fern', fern([120, 0.55, 0.38])), drop: 0, shears: true }));
+  PLANTS.bracken = floraBlock('bracken', crossPlant({ tex: paint('bracken', fern([22, 0.55, 0.42])), drop: 0, shears: true }));
   PLANTS.glowfern = floraBlock('glowfern', crossPlant({ tex: paint('glowfern', fern([188, 0.85, 0.55], true)), light: 5 }));
   PLANTS.berry_bush = floraBlock('berry_bush', crossPlant({ tex: paint('berry_bush', bush([115, 0.5, 0.33], [350, 0.85, 0.5])), replaceable: false }));
-  PLANTS.dry_shrub = floraBlock('dry_shrub', crossPlant({ tex: paint('dry_shrub', bush([28, 0.4, 0.38], null, true)) }));
+  PLANTS.dry_shrub = floraBlock('dry_shrub', crossPlant({ tex: paint('dry_shrub', bush([28, 0.4, 0.38], null, true)), drop: STICK(), dropN: [0, 2], shears: true }));
   PLANTS.blossom_shrub = floraBlock('blossom_shrub', crossPlant({ tex: paint('blossom_shrub', bush([100, 0.5, 0.36], [50, 0.3, 0.96])), replaceable: false }));
   PLANTS.rush = floraBlock('rush', crossPlant({ tex: paint('rush', tuft([95, 0.5, 0.42], 16, 5)) }));
   PLANTS.cattail = floraBlock('cattail', crossPlant({ tex: paint('cattail_bottom', tuft([100, 0.5, 0.4], 16, 4)), tall: 'bottom' }));
   PLANTS.cattail_top = floraBlock('cattail_top', crossPlant({ tex: paint('cattail_top', (img, r) => {
     clear(img); for (const x of [4, 8, 11]) { for (let y = 15; y > 2; y--) pxc(img, x, y, hsl(100, 0.45, 0.4)); for (let y = 4; y < 10; y++) { pxc(img, x, y, hsl(25, 0.55, 0.28 + (r() - 0.5) * 0.04)); pxc(img, x + 1, y, hsl(25, 0.5, 0.22)); } }
-  }), tall: 'top', drop: 0 }));
+  }), tall: 'top', drop: PLANTS.cattail }));
   BLOCKS_TALL.push([PLANTS.cattail, PLANTS.cattail_top]);
   // small mushrooms (glowing ones use anim 6 = emissive pulse)
   PLANTS.spotted_toadstool = floraBlock('spotted_toadstool', crossPlant({ tex: paint('spotted_toadstool', mushroom([358, 0.82, 0.48], 'spotted')), anim: 0 }));
@@ -336,12 +366,12 @@ export function registerPlants() {
     const s = spots && ((x * 7 + y * 13) % 23 < 2 || (x * 11 + y * 5) % 29 < 2);
     return s ? hsl(50, 0.3, 0.95) : hsl(c[0] + (r() - 0.5) * 6, c[1], c[2] + (r() - 0.5) * 0.08);
   }));
-  PLANTS.cap_red = floraBlock('cap_red', { tex: { top: capTex('cap_red', [358, 0.78, 0.46], true), side: 'cap_red', bottom: gills }, hardness: 0.3, sound: 'wool', drop: PLANTS.spotted_toadstool });
-  PLANTS.cap_tan = floraBlock('cap_tan', { tex: { top: capTex('cap_tan', [30, 0.45, 0.5], false), side: 'cap_tan', bottom: gills }, hardness: 0.3, sound: 'wool', drop: PLANTS.tan_cap });
-  PLANTS.cap_glow = floraBlock('cap_glow', { tex: { top: capTex('cap_glow', [190, 0.95, 0.6], true), side: 'cap_glow', bottom: gills }, hardness: 0.3, sound: 'wool', light: 11, anim: 6, drop: PLANTS.glowshroom });
-  PLANTS.mushroom_stem = floraBlock('mushroom_stem', { tex: paint('mushroom_stem', solid(null, (x, y, r) => hsl(40, 0.22, 0.84 - (x % 3 === 0 ? 0.08 : 0) + (r() - 0.5) * 0.05))), hardness: 0.4, sound: 'wool' });
+  PLANTS.cap_red = floraBlock('cap_red', { tex: { top: capTex('cap_red', [358, 0.78, 0.46], true), side: 'cap_red', bottom: gills }, hardness: 0.3, sound: 'wool', drop: PLANTS.spotted_toadstool, dropN: [0, 2] });
+  PLANTS.cap_tan = floraBlock('cap_tan', { tex: { top: capTex('cap_tan', [30, 0.45, 0.5], false), side: 'cap_tan', bottom: gills }, hardness: 0.3, sound: 'wool', drop: PLANTS.tan_cap, dropN: [0, 2] });
+  PLANTS.cap_glow = floraBlock('cap_glow', { tex: { top: capTex('cap_glow', [190, 0.95, 0.6], true), side: 'cap_glow', bottom: gills }, hardness: 0.3, sound: 'wool', light: 11, anim: 6, drop: PLANTS.glowshroom, dropN: [0, 2] });
+  PLANTS.mushroom_stem = floraBlock('mushroom_stem', { tex: paint('mushroom_stem', solid(null, (x, y, r) => hsl(40, 0.22, 0.84 - (x % 3 === 0 ? 0.08 : 0) + (r() - 0.5) * 0.05))), hardness: 0.4, sound: 'wool', drop: 0 });
   // dry + cold + magic ground flora
-  PLANTS.dead_bush = floraBlock('dead_bush', crossPlant({ tex: paint('dead_bush', bush([30, 0.45, 0.32], null, true)) }));
+  PLANTS.dead_bush = floraBlock('dead_bush', crossPlant({ tex: paint('dead_bush', bush([30, 0.45, 0.32], null, true)), drop: STICK(), dropN: [0, 2], shears: true }));
   PLANTS.desert_sage = floraBlock('desert_sage', crossPlant({ tex: paint('desert_sage', bush([140, 0.15, 0.6], [270, 0.5, 0.7])) }));
   PLANTS.prickly_pear = floraBlock('prickly_pear', crossPlant({ tex: paint('prickly_pear', (img, r) => {
     clear(img);
@@ -350,7 +380,7 @@ export function registerPlants() {
     outline(img, 0.75);
   }), anim: 0, damage: 1, replaceable: false }));
   const carpet = (n, tex, o = {}) => floraBlock(n, Object.assign({ tex, shape: 'boxes', boxes: [[0, 0, 0, 16, 1, 16]], solid: false, hardness: 0.1, sound: 'grass', replaceable: true }, o));
-  PLANTS.frost_lichen = carpet('frost_lichen', paint('frost_lichen', (img, r) => { clear(img); for (let k = 0; k < 120; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxc(img, x, y, hsl(170 + r() * 30, 0.25, 0.75 + r() * 0.15)); } }));
+  PLANTS.frost_lichen = carpet('frost_lichen', paint('frost_lichen', (img, r) => { clear(img); for (let k = 0; k < 120; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxc(img, x, y, hsl(170 + r() * 30, 0.25, 0.75 + r() * 0.15)); } }), { drop: 0, shears: true });
   PLANTS.crystal_sprout = floraBlock('crystal_sprout', crossPlant({ tex: paint('crystal_sprout', (img, r) => {
     clear(img);
     for (const [cx, h, hue] of [[4, 7, 290], [8, 12, 200], [12, 8, 320]]) for (let y = 0; y < h; y++) { const w = y > h - 3 ? 0 : 1; for (let x = -w; x <= w; x++) pxc(img, cx + x, 15 - y, hsl(hue, 0.8, 0.6 + x * 0.12 + y * 0.02)); }
@@ -359,7 +389,7 @@ export function registerPlants() {
   PLANTS.glow_moss = carpet('glow_moss', paint('glow_moss', (img, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) pxc(img, x, y, r() < 0.08 ? hsl(170, 1, 0.8) : hsl(150 + r() * 20, 0.7, 0.32 + r() * 0.12)); }), { light: 5 });
   // tree decorations
   PLANTS.moss_carpet = carpet('moss_carpet', paint('moss_carpet', (img, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) pxc(img, x, y, hsl(95 + r() * 20, 0.55, 0.3 + r() * 0.14)); }));
-  PLANTS.hanging_vine = floraBlock('hanging_vine', crossPlant({ tex: paint('hanging_vine', vine([110, 0.55, 0.34], null)), climb: true }));
+  PLANTS.hanging_vine = floraBlock('hanging_vine', crossPlant({ tex: paint('hanging_vine', vine([110, 0.55, 0.34], null)), climb: true, drop: 0, shears: true }));
   PLANTS.glow_vine = floraBlock('glow_vine', crossPlant({ tex: paint('glow_vine', vine([160, 0.6, 0.32], [180, 1, 0.7])), climb: true, light: 6 }));
   PLANTS.glow_fruit = floraBlock('glow_fruit', { tex: paint('glow_fruit', (img, r) => {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5); pxc(img, x, y, hsl(42 - d * 3, 1, 0.82 - d * 0.04 + (r() - 0.5) * 0.04)); }

@@ -1,89 +1,206 @@
-// Hearthfolk trading: professions from workstations, five tiers unlocked by trading, prices that move with
-// demand and with how you have treated the settlement, restocks twice a day. Currency: lumen shards.
+// Hearthfolk trading, the classic system with our own folk: thirteen trades, each set by a workstation block,
+// five tiers (novice .. master) unlocked by trade experience, two new offers per tier drawn from the trade's
+// pool, uses before an offer locks, restock at the workstation (twice a day, see mobs/folk.js), prices that move
+// with demand, with what the folk say about you (gossip) and with the hero mark after a raid is beaten.
+// Currency: lumen shards. Pure module (no three.js, no document): node tests import it.
 import { BY_NAME as B } from './blocks.js';
 import { mulberry } from './noise.js';
+import { shaped } from './recipes.js';                  // pulls gameplay_blocks.js (workstations, villager items) first
 
-// [give id, give n, take id, take n, uses, xp]  (give = what the player pays)
-const S = () => B.lumen_shard;
-const T = {
-  farmer: [
-    [[B.wheat, 20, S(), 1, 16, 2], [B.pumpkin, 6, S(), 1, 12, 2], [S(), 1, B.bread, 6, 16, 1]],
-    [[S(), 1, B.apple, 4, 16, 5], [B.wheat_seeds, 32, S(), 1, 12, 10]],
-    [[S(), 3, B.golden_apple, 1, 6, 10], [B.cooked_meat, 8, S(), 1, 12, 20]],
-    [[S(), 2, B.jack_lantern, 1, 12, 15]],
-    [[S(), 4, B.glow_lamp, 2, 12, 30]],
+// ---------- pools ----------
+// Entries name items lazily (strings), so items another package registers later still resolve. An entry whose
+// item is missing in this build is skipped before the draw (a missing second payment item is waived). Experience per tier follows the classic numbers.
+const XP_BUY = [2, 10, 20, 30, 30], XP_SELL = [1, 5, 10, 15, 30];
+const E = 'lumen_shard';
+// the player gives n of `item`, gets `out` shards
+const buy = (item, n, max = 16, o = {}) => ({ give: item, gn: n, take: E, tn: o.out || 1, max, xp: o.xp, mult: o.mult ?? 0.05, buy: true });
+// the player pays `cost` shards (plus an optional second item), gets n of `item`
+const sell = (cost, item, n = 1, max = 12, o = {}) => ({ give: E, gn: cost, take: item, tn: n, max, xp: o.xp, mult: o.mult ?? 0.05, special: o.special, give2: o.give2, g2n: o.g2n });
+const gear = (cost, item, o = {}) => sell(cost, item, 1, o.max ?? 12, { mult: 0.2, ...o });
+const ench = (cost, item, o = {}) => sell(cost, item, 1, 3, { mult: 0.2, special: 'ench', ...o });
+const book = (o = {}) => sell(0, 'enchanted_book', 1, 12, { mult: 0.2, special: 'book', give2: 'book', g2n: 1, ...o });
+const BELL = sell(36, 'hearth_bell', 1, 12);
+
+export const TRADES = {
+  armorer: [
+    [buy('coal', 15), gear(7, 'iron_leggings'), gear(4, 'iron_boots'), gear(5, 'iron_helmet'), gear(9, 'iron_chestplate')],
+    [buy('iron_ingot', 4, 12), BELL, gear(1, 'chain_boots'), gear(3, 'chain_leggings')],
+    [buy('lava_bucket', 1, 12), buy('skycrystal', 1, 12), gear(1, 'chain_helmet'), gear(4, 'chain_chestplate'), gear(5, 'shield')],
+    [ench(19, 'skycrystal_leggings'), ench(13, 'skycrystal_boots')],
+    [ench(13, 'skycrystal_helmet'), ench(21, 'skycrystal_chestplate')],
   ],
-  smith: [
-    [[B.coal, 15, S(), 1, 16, 2], [S(), 5, B.iron_axe, 1, 12, 1], [S(), 7, B.iron_sword, 1, 12, 1]],
-    [[B.iron_ingot, 4, S(), 1, 12, 10], [S(), 9, B.iron_chestplate, 1, 12, 5]],
-    [[B.flint, 24, S(), 1, 12, 20], [S(), 6, B.iron_helmet, 1, 12, 10], [S(), 1, B.bucket, 1, 12, 10]],
-    [[B.skycrystal, 1, S(), 2, 12, 30], [S(), 14, B.iron_pickaxe, 1, 3, 15, 'ench']],
-    [[S(), 30, B.skycrystal_pickaxe, 1, 3, 30, 'ench'], [S(), 24, B.skycrystal_sword, 1, 3, 30, 'ench']],
-  ],
-  fletcher: [
-    [[B.stick, 32, S(), 1, 16, 2], [S(), 1, B.arrow, 16, 12, 1], [B.flint, 26, S(), 1, 12, 2]],
-    [[B.string, 14, S(), 1, 16, 10], [S(), 2, B.bow, 1, 12, 5]],
-    [[B.feather, 24, S(), 1, 16, 20]],
-    [[S(), 8, B.bow, 1, 3, 15, 'ench']],
-    [[S(), 3, B.arrow, 32, 12, 30]],
-  ],
-  weaver: [
-    [[B.string, 18, S(), 1, 16, 2], [S(), 1, B.white_wool, 3, 16, 1]],
-    [[S(), 1, B.red_wool, 2, 16, 5], [S(), 1, B.blue_wool, 2, 16, 5]],
-    [[S(), 3, B.bed, 1, 12, 10]],
-    [[S(), 2, B.purple_wool, 4, 12, 15]],
-    [[S(), 4, B.lime_wool, 8, 12, 30]],
+  butcher: [
+    [buy('raw_chicken', 14), buy('raw_pork', 7), buy('raw_rabbit', 4), sell(1, 'rabbit_stew', 1)],
+    [buy('coal', 15), sell(1, 'cooked_pork', 5, 16), sell(1, 'cooked_chicken', 8, 16)],
+    [buy('raw_meat', 7), buy('raw_beef', 10)],
+    [buy('dried_kelp_block', 10, 12), buy('dried_kelp', 32, 12)],
+    [buy('bramble_berries', 10, 12)],
   ],
   cartographer: [
-    [[B.paper, 24, S(), 1, 16, 2], [S(), 7, B.compass ?? B.book, 1, 12, 1]],
-    [[B.glass_pane, 11, S(), 1, 12, 10]],
-    [[S(), 12, B.void_eye, 1, 3, 20]],
-    [[S(), 7, B.obsidian, 4, 12, 15]],
-    [[S(), 8, B.riftstone, 1, 6, 30]],
+    [buy('paper', 24), sell(7, ['empty_map', 'book']), sell(7, 'compass')],
+    [buy('glass_pane', 11), sell(13, 'tide_chart', 1, 12, { mult: 0.2, give2: 'compass', g2n: 1 })],
+    [buy('compass', 1, 12), sell(14, 'wild_chart', 1, 12, { mult: 0.2, give2: 'compass', g2n: 1 })],
+    [sell(7, 'item_frame'), sell(3, 'banner'), sell(3, 'white_banner')],
+    [sell(8, 'globe_pattern'), sell(12, 'void_eye', 1, 3)],
   ],
-  scribe: [
-    [[B.paper, 24, S(), 1, 16, 2], [S(), 9, B.bookshelf, 1, 12, 1], [S(), 5, B.enchanted_book, 1, 12, 1, 'book']],
-    [[B.book, 4, S(), 1, 12, 10], [S(), 1, B.glow_lamp, 1, 12, 5], [S(), 12, B.enchanted_book, 1, 12, 5, 'book']],
-    [[B.azurite, 5, S(), 1, 12, 20], [S(), 18, B.enchanted_book, 1, 12, 10, 'book']],
-    [[S(), 5, B.arcane_table, 1, 6, 15], [S(), 24, B.enchanted_book, 1, 12, 15, 'book']],
-    [[S(), 20, B.name_tag, 1, 12, 30]],
+  cleric: [
+    [buy('rotten_flesh', 32), buy('pale_husk', 8), sell(1, 'ember_dust', 2), sell(1, 'redstone', 2)],
+    [buy('gold_ingot', 3, 12), sell(1, 'azurite', 1)],
+    [buy('rabbit_foot', 2, 12), sell(4, 'sunshard', 1)],
+    [buy('glass_flask', 9, 12), buy('turtle_scute', 4, 12), sell(5, 'dusk_membrane', 1)],
+    [buy('ember_wart', 22, 12), sell(3, 'xp_bottle', 1), sell(3, 'potion', 1)],
   ],
-  fisher: [
-    [[B.string, 20, S(), 1, 16, 2], [S(), 1, B.cooked_chicken, 6, 16, 1]],
-    [[B.raw_meat, 10, S(), 1, 16, 10]],
-    [[B.reed_stalk, 24, S(), 1, 12, 20]],
-    [[S(), 3, B.water_bucket, 1, 12, 15]],
-    [[S(), 1, B.golden_apple, 1, 6, 30]],
+  farmer: [
+    [buy('wheat', 20), buy('potato', 26), buy('carrot', 22), buy('beetroot', 15), sell(1, 'bread', 6, 16)],
+    [buy('pumpkin', 6, 12), sell(1, 'pumpkin_pie', 4), sell(1, 'apple', 4, 16)],
+    [buy('melon', 4, 12), sell(3, 'cookie', 18)],
+    [sell(1, 'cake', 1), sell(1, 'mushroom_stew', 1), sell(1, 'beetroot_soup', 1)],
+    [sell(3, 'golden_carrot', 3), sell(4, 'golden_apple', 1, 6)],
+  ],
+  fisherman: [
+    [buy('string', 20), buy('coal', 10), sell(1, 'cooked_silverfin', 6, 16, { give2: 'silverfin', g2n: 6 }), sell(3, 'silverfin_bucket', 1, 16)],
+    [buy('silverfin', 15), sell(1, 'cooked_rosefin', 6, 16, { give2: 'rosefin', g2n: 6 }), sell(2, 'campfire', 1)],
+    [buy('rosefin', 13), ench(8, 'fishing_rod')],
+    [buy('glassfish', 6, 12)],
+    [buy('spinepuff', 4, 12), sell(3, 'glassfish_bucket', 1, 12)],
+  ],
+  fletcher: [
+    [buy('stick', 32), sell(1, 'arrow', 16), sell(1, 'flint', 10, 12, { give2: 'gravel', g2n: 10 })],
+    [buy('flint', 26, 12), gear(2, 'bow')],
+    [buy('string', 14), gear(3, 'crossbow')],
+    [buy('feather', 24), ench(7, 'bow')],
+    [buy('tripwire_hook', 8, 12), ench(8, 'crossbow'), sell(2, 'tipped_arrow', 5, 12, { give2: 'arrow', g2n: 5 })],
+  ],
+  leatherworker: [
+    [buy('leather', 6), gear(3, 'leather_leggings'), gear(7, 'leather_chestplate')],
+    [buy('flint', 26, 12), gear(5, 'leather_helmet'), gear(4, 'leather_boots')],
+    [buy('rabbit_hide', 9, 12), gear(7, 'leather_chestplate')],
+    [buy('turtle_scute', 4, 12), gear(6, ['leather_horse_armor', 'saddle'])],
+    [sell(6, 'saddle', 1), gear(5, 'leather_helmet')],
+  ],
+  librarian: [
+    [buy('paper', 24), sell(9, 'bookshelf', 1), book()],
+    [buy('book', 4, 12), sell(1, 'glow_lamp', 1), book()],
+    [buy('ink_sac', 5, 12), buy('azurite', 5, 12), sell(1, 'glass', 4), book()],
+    [buy('writable_book', 2, 12), sell(5, 'compass'), sell(4, 'clock'), book()],
+    [sell(20, 'name_tag', 1)],
+  ],
+  mason: [
+    [buy('clay', 10), sell(1, 'bricks', 3, 16)],
+    [buy('stone', 20), sell(1, 'cracked_stone_bricks', 4, 16), sell(1, 'mossy_stone_bricks', 4, 16)],
+    [buy('cobbled_duskstone', 16), buy('palestone', 16), sell(1, 'polished_duskstone', 4, 16), sell(1, 'duskstone_bricks', 4, 16)],
+    [buy('ember_quartz', 12, 12), sell(1, 'rust_clay', 1), sell(1, 'cream_clay', 1), sell(1, 'painted_tile', 1)],
+    [sell(1, 'quartz_block', 1), sell(1, 'lumen_pillar', 1)],
+  ],
+  shepherd: [
+    [buy('white_wool', 18), buy('brown_wool', 18), buy('black_wool', 18), buy('gray_wool', 18), gear(2, 'shears')],
+    [buy('white_dye', 12), buy('gray_dye', 12), buy('black_dye', 12), buy('light_blue_dye', 12), buy('lime_dye', 12),
+      sell(1, 'white_wool', 1, 16), sell(1, 'red_wool', 1, 16), sell(1, 'blue_wool', 1, 16), sell(1, 'white_carpet', 4, 16), sell(1, 'red_carpet', 4, 16)],
+    [buy('yellow_dye', 12), buy('light_gray_dye', 12), buy('orange_dye', 12), buy('red_dye', 12), buy('pink_dye', 12), sell(3, 'bed', 1)],
+    [buy('brown_dye', 12), buy('purple_dye', 12), buy('blue_dye', 12), buy('green_dye', 12), buy('magenta_dye', 12), buy('cyan_dye', 12), sell(3, 'banner', 1)],
+    [sell(2, 'painting', 3)],
+  ],
+  toolsmith: [
+    [buy('coal', 15), gear(1, 'stone_axe'), gear(1, 'stone_shovel'), gear(1, 'stone_pickaxe'), gear(1, 'stone_hoe')],
+    [buy('iron_ingot', 4, 12), BELL],
+    [buy('flint', 30, 12), ench(1, 'iron_axe'), ench(1, 'iron_shovel'), ench(1, 'iron_pickaxe'), gear(4, 'skycrystal_hoe', { max: 3 })],
+    [buy('skycrystal', 1, 12), ench(12, 'skycrystal_axe'), ench(5, 'skycrystal_shovel')],
+    [ench(13, 'skycrystal_pickaxe')],
+  ],
+  weaponsmith: [
+    [buy('coal', 15), gear(3, 'iron_axe'), ench(2, 'iron_sword')],
+    [buy('iron_ingot', 4, 12), BELL],
+    [buy('flint', 24, 12)],
+    [buy('skycrystal', 1, 12), ench(12, 'skycrystal_axe')],
+    [ench(8, 'skycrystal_sword')],
+  ],
+  // the old hamlet blacksmith at an anvil (kept for worlds made before the thirteen trades)
+  smith: [
+    [buy('coal', 15), gear(5, 'iron_axe'), gear(7, 'iron_sword')],
+    [buy('iron_ingot', 4, 12), gear(9, 'iron_chestplate')],
+    [buy('flint', 24, 12), gear(6, 'iron_helmet'), sell(1, 'bucket', 1)],
+    [buy('skycrystal', 1, 12, { out: 2 }), ench(14, 'iron_pickaxe')],
+    [ench(30, 'skycrystal_pickaxe'), ench(24, 'skycrystal_sword')],
   ],
 };
-export const PROFESSIONS = Object.keys(T);
+// old save names -> the classic ones
+export const PROF_ALIAS = { weaver: 'shepherd', scribe: 'librarian', fisher: 'fisherman' };
+export const PROFESSIONS = ['armorer', 'butcher', 'cartographer', 'cleric', 'farmer', 'fisherman', 'fletcher', 'leatherworker', 'librarian', 'mason', 'shepherd', 'toolsmith', 'weaponsmith'];
 export const TIER_XP = [0, 10, 70, 150, 250];
 export const TIER_NAMES = ['', '', '', '', ''];          // the folk never say what rank they are
+export const OFFERS_PER_TIER = 2;
+export const profOf = p => PROF_ALIAS[p] || p;
 
-// Build a villager's offers for its current tier (deterministic per villager seed).
+// a name, an id, or a list of names (the first one this build has: the classic item, then a stand-in)
+const resolve = n => (n == null ? undefined : Array.isArray(n) ? n.map(resolve).find(x => x !== undefined) : typeof n === 'number' ? n : B[n]);
+// Build a villager's offers up to its current tier (deterministic per villager seed and tier).
 export function offersFor(v, enchantRoll) {
-  const r = mulberry(v.seed);
   const out = [];
-  const tiers = T[v.prof] || T.farmer;
+  const tiers = TRADES[profOf(v.prof)];
+  if (!tiers) return out;
   for (let t = 0; t <= v.tier && t < tiers.length; t++) {
-    const pool = tiers[t].slice();
-    for (let k = 0; k < Math.min(2, pool.length); k++) {
-      const [gi, gn, ti, tn, uses, xp, special] = pool.splice(Math.floor(r() * pool.length), 1)[0];
-      if (gi === undefined || ti === undefined) continue;
-      const o = { give: { id: gi, n: gn }, take: { id: ti, n: tn }, uses: 0, max: uses, xp, demand: 0, tier: t };
-      if (special && enchantRoll) o.take.ench = enchantRoll(ti, t, r, special);
+    const r = mulberry(((v.seed >>> 0) ^ Math.imul(t + 1, 0x9e3779b1)) >>> 0);
+    const pool = tiers[t].filter(e => resolve(e.give) !== undefined && resolve(e.take) !== undefined);
+    for (let k = 0; k < OFFERS_PER_TIER && pool.length; k++) {
+      const e = pool.splice(Math.floor(r() * pool.length), 1)[0];
+      const take = resolve(e.take);
+      const o = { give: { id: resolve(e.give), n: e.gn }, take: { id: take, n: e.tn }, uses: 0, max: e.max,
+        xp: e.xp ?? (e.buy ? XP_BUY : XP_SELL)[t], demand: 0, tier: t, mult: e.mult };
+      if (resolve(e.give2) !== undefined) o.give2 = { id: resolve(e.give2), n: e.g2n };   // a missing second item is waived
+      if (e.special && enchantRoll) {
+        // the roll gives the enchantment, or { ench, price } for a librarian book (enchant.js tradeBook)
+        const got = enchantRoll(take, t, r, e.special), priced = got && got.price !== undefined && typeof got.ench === 'object';
+        o.take.ench = priced ? got.ench : got;
+        if (e.special === 'book') o.give.n = priced ? got.price : bookPrice(o.take.ench, r);
+        if (e.special === 'ench') o.give.n = Math.min(64, e.gn + Math.floor(r() * 15));   // the classic 5-19 enchant cost
+      }
+      if (e.special === 'book' && !o.take.ench) o.give.n = 5 + Math.floor(r() * 10);
       out.push(o);
     }
   }
   return out;
 }
-// price after demand and reputation (only the first payment item moves; the shard price never drops below 1)
-export function price(o, rep) {
+// enchanted books: 2 + 3 per level + a random part, as in the classic librarian
+export function bookPrice(ench, r = Math.random) {
+  const lvl = Math.max(1, ...Object.values(ench || {}));
+  return Math.min(64, 2 + 3 * lvl + Math.floor(r() * (5 + lvl * 10)));
+}
+// The price of the first payment item. Classic offers (they carry `mult`):
+//   base + max(0, floor(base * demand * mult)) - floor(rep * mult) - hero cut, clamped to 1..64,
+//   hero cut = max(1, floor((0.3 + 0.0625 * (level - 1)) * base)) while the player carries the hero mark.
+// Offers from before the thirteen trades (no `mult`) keep the old gentle rule.
+export function price(o, rep = 0, hero = o.hero || 0) {
   const base = o.give.n;
-  const demand = Math.max(0, Math.floor(base * o.demand * 0.05));
-  const discount = Math.floor(Math.max(-10, Math.min(30, rep)) / 10);
-  return Math.max(1, Math.min(64, base + demand - discount));
+  if (o.mult === undefined) {
+    const demand = Math.max(0, Math.floor(base * o.demand * 0.05));
+    const discount = Math.floor(Math.max(-10, Math.min(30, rep)) / 10);
+    return Math.max(1, Math.min(64, base + demand - discount));
+  }
+  let p = base + Math.max(0, Math.floor(base * (o.demand || 0) * o.mult)) - Math.floor(rep * o.mult);
+  if (hero > 0) p -= Math.max(1, Math.floor((0.3 + 0.0625 * (hero - 1)) * base));
+  return Math.max(1, Math.min(64, p));
 }
+// restock: uses reset; demand rises for offers used more than half their uses and falls otherwise (classic
+// demand += uses - (max - uses)), never below zero so the folk forgive a glut within a few days
 export function restock(v) {
-  for (const o of v.offers) { o.demand = Math.max(0, o.demand + (o.uses > o.max / 2 ? 1 : -1)); o.uses = 0; }
+  for (const o of v.offers) {
+    if (o.mult === undefined) o.demand = Math.max(0, o.demand + (o.uses > o.max / 2 ? 1 : -1));
+    else o.demand = Math.max(0, (o.demand || 0) + o.uses - (o.max - o.uses));
+    o.uses = 0;
+  }
 }
+export const needsRestock = v => !!v.offers?.some(o => o.uses > 0);
+
+// ---------- recipes for the stations and gear this module brings ----------
+let recipesDone = false;
+export function addVillagerRecipes() {
+  if (recipesDone) return; recipesDone = true;
+  const src = 'villagers';
+  if (B.cauldron !== undefined) shaped(['I I', 'I I', 'III'], { I: B.iron_ingot }, B.cauldron, 1, src);
+  const L = B.leather;
+  if (L !== undefined) {
+    const pat = { helmet: ['LLL', 'L L'], chestplate: ['L L', 'LLL', 'LLL'], leggings: ['LLL', 'L L', 'L L'], boots: ['L L', 'L L'] };
+    for (const [s, p] of Object.entries(pat)) if (B['leather_' + s] !== undefined) shaped(p, { L }, B['leather_' + s], 1, src);
+  }
+}
+addVillagerRecipes();

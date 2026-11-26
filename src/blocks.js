@@ -243,6 +243,29 @@ R(205, 'rift_frame_eyed', { tex: { top: 'rift_frame_eyed_top', side: 'rift_frame
 R(206, 'pressure_tile', { tex: 'sandstone_top', shape: 'boxes', boxes: [[1, 0, 1, 15, 1, 15]], solid: false, opaque: false, filter: 0, hardness: 0.5, tool: 'pick', trap: true });
 R(207, 'stone_lever', { shape: 'boxes', boxes: [[6, 0, 6, 10, 10, 10]], solid: false, opaque: false, filter: 0, hardness: 0.5, sound: 'stone', lever: true });
 R(208, 'canvas', { hardness: 0.8, sound: 'wool' });
+// v4 deep strata and sky isles (209-229)
+R(209, 'gloomrock', { hardness: 3, tool: 'pick' });
+R(210, 'umbral_stone', { hardness: 3.5, tool: 'pick' });
+R(211, 'abyssal_basalt', { tex: { top: 'abyssal_basalt_top', side: 'abyssal_basalt' }, hardness: 4, tool: 'pick' });
+R(212, 'primeval_stone', { hardness: 4.5, tool: 'pick', tier: 1 });
+R(213, 'ancient_bone_block', { tex: { top: 'ancient_bone_top', side: 'ancient_bone_block' }, hardness: 2, tool: 'pick', drop: 1015, dropN: [3, 5] });
+R(214, 'cave_crystal', { opaque: false, translucent: true, filter: 1, hardness: 1.5, tool: 'pick', light: 9, sound: 'glass', drop: 1005, dropChance: 0.25 });
+R(215, 'crystal_cluster', { shape: 'cross', hardness: 0.5, light: 11, sound: 'glass', drop: 1005, dropChance: 0.5 });
+R(216, 'fungal_turf', { tex: { top: 'fungal_turf', bottom: 'gloomrock', side: 'fungal_turf_side' }, hardness: 1, tool: 'shovel', sound: 'grass', drop: 209 });
+R(217, 'giant_fungus_stem', { hardness: 1, tool: 'axe', sound: 'wood' });
+R(218, 'giant_fungus_cap', { hardness: 0.3, sound: 'wool', light: 7, drop: 0 });
+R(219, 'glow_fungus', { shape: 'cross', hardness: 0, light: 9, sound: 'grass', replaceable: true });
+R(220, 'deep_coal_ore', { hardness: 4, tool: 'pick', drop: 1001, dropN: [1, 2], xp: 1 });
+R(221, 'deep_iron_ore', { hardness: 4, tool: 'pick', tier: 1, drop: 15, dropN: [1, 2] });
+R(222, 'deep_gold_ore', { hardness: 4, tool: 'pick', tier: 2, drop: 16, dropN: [1, 2] });
+R(223, 'deep_azurite_ore', { hardness: 4, tool: 'pick', tier: 1, drop: 1004, dropN: [4, 8], xp: 4 });
+R(224, 'deep_skycrystal_ore', { hardness: 4, tool: 'pick', tier: 2, drop: 1005, dropN: [1, 2], xp: 6 });
+R(225, 'heartstone_ore', { hardness: 6, tool: 'pick', tier: 3, light: 5, drop: 1310, xp: 12 });
+R(226, 'cloudstone', { hardness: 1.5, tool: 'pick' });
+// v6 withered lands (253-255; 227-252 belong to content/medieval.js); painters in src/content/worldgen_extra.js
+R(253, 'withered_grass', { tex: { top: 'withered_grass_top', bottom: 'dirt', side: 'withered_grass_side' }, hardness: 0.6, tool: 'shovel', sound: 'grass', drop: 3 });
+R(254, 'scorched_earth', { hardness: 0.6, tool: 'shovel', sound: 'gravel', drop: 3 });
+R(255, 'blighted_soil', { tex: { top: 'blighted_soil', bottom: 'dirt', side: 'blighted_soil_side' }, hardness: 0.6, tool: 'shovel', sound: 'gravel', drop: 3 });
 
 // ---- items ----
 const I = registerItem;
@@ -262,6 +285,7 @@ I(1302, 'lens_shard', { display: 'Lumen Lens Shard' }); I(1303, 'ember_sigil', {
 I(1304, 'faded_letter', { display: 'Faded Letter' }); I(1305, 'tarnished_key', { display: 'Tarnished Key', maxStack: 1 });
 I(1306, 'potsherd', { display: 'Painted Potsherd' }); I(1307, 'tide_scale', { display: 'Tide Scale' }); I(1308, 'drift_wings', { display: 'Drift Wings', maxStack: 1, durability: 432 });
 I(1309, 'hush_echo', { display: 'Hush Echo' });
+I(1310, 'heartstone', { display: 'Heartstone' });
 
 export const TIERS = [
   { name: 'wooden', mat: 5, speed: 2, dur: 60, dmg: 0, tier: 0 },

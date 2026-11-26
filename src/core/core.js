@@ -1,0 +1,190 @@
+// Glue for core_bg.wasm (Rust kernels in repo:emberwild/core): light flood fill, section mesher,
+// simplex noise. Flat typed-array API: no JS objects cross the boundary. Works in a module
+// worker, on the main thread and in node (reads the file through fs).
+//
+//   await core.ready()            load + instantiate once (false if wasm is unavailable)
+//   core.useWasm()                true when calls go to wasm (?core=js|wasm, or core.setMode)
+//   core.setTables(BLOCKS, T, COLS)   upload per-id tables (after every registerBlock)
+//   core.regionInit(RX,RZ,RY,M)   allocate the padded region inside wasm memory
+//   core.views()                  { region, top, sky, LR, LG, LB } typed views into wasm memory;
+//                                 fill region/top in place (no copy). Re-fetch after any call.
+//   core.computeLight(skyOn, emit), core.lightHash(sy) -> u32, core.mesh(base, y0, greedy)
+//   core.skyLight / core.blockLight   drop-ins with light.js signatures (copy in/out)
+//   core.simplex(seed)            Simplex with n2/n3/fbm2/fbm3 (+ grid2/grid3 batch) - JS or wasm
+import { Simplex as JsSimplex } from '../noise.js';
+import { skyLight as skyLightJS, blockLight as blockLightJS } from '../light.js';
+import { blockTables, isLeaf } from './mesh-js.js';
+export { isLeaf };
+
+let X = null;          // wasm exports
+let mem = null, memBuf = null;
+let loading = null;
+let mode = 'wasm';
+
+try {
+  const q = globalThis.location?.search && new URLSearchParams(globalThis.location.search).get('core');
+  if (q === 'js' || q === 'wasm') mode = q;
+} catch (e) { /* no location */ }
+
+export function setMode(m) { mode = m === 'js' ? 'js' : 'wasm'; }
+export function getMode() { return mode; }
+export const useWasm = () => mode === 'wasm' && X !== null;
+export const loaded = () => X !== null;
+
+async function wasmBytes() {
+  const url = new URL('./pkg/core_bg.wasm', import.meta.url);
+  if (url.protocol === 'file:') {
+    const fsName = 'node:fs/promises';      // non-literal: bundlers leave it alone
+    const fs = await import(/* @vite-ignore */ fsName);
+    return fs.readFile(url);
+  }
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('core_bg.wasm ' + r.status);
+  return r.arrayBuffer();
+}
+
+export function ready() {
+  if (!loading) loading = (async () => {
+    try {
+      const { instance } = await WebAssembly.instantiate(await wasmBytes(), {});
+      X = instance.exports; mem = X.memory;
+      return true;
+    } catch (e) {
+      console.warn('[core] wasm unavailable, using JS:', e?.message || e);
+      X = null; return false;
+    }
+  })();
+  return loading;
+}
+
+// ---------- typed views (recreated when wasm memory grows) ----------
+let V = null, R = null;
+function fresh() {
+  if (memBuf !== mem.buffer) { memBuf = mem.buffer; V = null; }
+}
+const u8 = (p, n) => new Uint8Array(mem.buffer, p, n);
+
+// ---------- tables ----------
+// byte slots, mirrored in core/src/tables.rs
+const SLOTS = ['OPQ', 'SHAPE', 'CUT', 'TRANS', 'LIQ', 'DOP', 'FILT', 'FR', 'FG', 'FB', 'ER', 'EG', 'EB', 'EMIT', 'ANIM', 'ANIMC', 'LEAF'];
+const TILE_KEYS = ['top', 'bottom', 'side', 'front'];
+const BLOCKED = new Set(['FILT', 'FR', 'FG', 'FB']);   // unknown ids block light
+export function setTables(BLOCKS, T, COLS = 32) {
+  if (!X) return;
+  const N = X.tables_n();
+  const bt = blockTables(BLOCKS, N);
+  const DOP = new Uint8Array(N), ANIM = new Uint8Array(N), ANIMC = new Uint8Array(N), LEAF = new Uint8Array(N);
+  const tiles = new Uint16Array(N * 4), start = new Uint32Array(N + 1);
+  const boxes = [];
+  for (let id = 0; id < N; id++) {
+    start[id] = boxes.length / 6;
+    const d = BLOCKS[id];
+    if (!d) continue;
+    DOP[id] = d.opaque ? 1 : 0;
+    LEAF[id] = isLeaf(d) ? 1 : 0;
+    ANIM[id] = d.anim || 0;
+    ANIMC[id] = d.anim || ((T.EMIT[id] || 0) >= 12 ? 6 : 0);
+    for (let k = 0; k < 4; k++) tiles[id * 4 + k] = d.tiles?.[TILE_KEYS[k]] ?? 0;
+    if (d.shape === 'boxes' && d.boxes) for (const b of d.boxes) boxes.push(b[0], b[1], b[2], b[3], b[4], b[5]);
+  }
+  start[N] = boxes.length / 6;
+  const src = { ...bt, DOP, ANIM, ANIMC, LEAF, FILT: T.FILT, FR: T.FR, FG: T.FG, FB: T.FB, ER: T.ER, EG: T.EG, EB: T.EB, EMIT: T.EMIT };
+  const bp = X.tables_bytes();
+  SLOTS.forEach((k, s) => { const a = src[k], dst = u8(bp + s * N, N); dst.fill(BLOCKED.has(k) ? 15 : 0); dst.set(a.subarray(0, Math.min(N, a.length))); });
+  new Uint16Array(mem.buffer, X.tables_tiles(), N * 4).set(tiles);
+  new Uint32Array(mem.buffer, X.tables_box_start(), N + 1).set(start);
+  const p = X.tables_boxes(boxes.length / 6);
+  u8(p, boxes.length).set(boxes);
+  X.tables_cols(COLS);
+}
+
+// ---------- region ----------
+export function regionInit(RX, RZ, RY, M) {
+  X.region_init(RX, RZ, RY, M);
+  R = { RX, RZ, RY, M, RA: RX * RZ, RN: RX * RZ * RY };
+  V = null;
+}
+export function views() {
+  fresh();
+  if (!V) {
+    const n = R.RN, b = mem.buffer;
+    V = { region: new Uint16Array(b, X.region_ptr(), n), top: new Uint8Array(b, X.region_top(), R.RA),
+      sky: new Uint8Array(b, X.region_sky(), n), LR: new Uint8Array(b, X.region_lr(), n), LG: new Uint8Array(b, X.region_lg(), n), LB: new Uint8Array(b, X.region_lb(), n) };
+  }
+  return V;
+}
+export const computeLight = (skyOn, emit) => X.compute_light(skyOn ? 1 : 0, emit ? 1 : 0);
+export const lightHash = (sy = 16) => X.light_hash(sy) >>> 0;
+
+// light.js-compatible drop-ins (copy region in and levels out; T must match setTables)
+function ensure(RX, RZ, RY) { if (!R || R.RX !== RX || R.RZ !== RZ || R.RY !== RY) regionInit(RX, RZ, RY, R?.M ?? 1); }
+export function skyLight(sky, region, top, T, queue, RX, RZ, RY) {
+  if (!useWasm()) return skyLightJS(sky, region, top, T, queue, RX, RZ, RY);
+  ensure(RX, RZ, RY);
+  let v = views(); v.region.set(region.subarray(0, R.RN)); v.top.set(top.subarray(0, R.RA));
+  X.sky_light();
+  v = views(); sky.set(v.sky);
+}
+export function blockLight(LRo, LGo, LBo, region, T, queue, seeds, RX, RZ, RY) {
+  if (!useWasm()) return blockLightJS(LRo, LGo, LBo, region, T, queue, seeds, RX, RZ, RY);
+  ensure(RX, RZ, RY);
+  let v = views(); v.region.set(region.subarray(0, R.RN));
+  const any = X.block_light() !== 0;
+  v = views(); LRo.set(v.LR); LGo.set(v.LG); LBo.set(v.LB);
+  return any;
+}
+
+// ---------- mesh ----------
+const PARTS = ['opaque', 'cutout', 'trans'];
+export const meshStats = { quadsIn: 0, quadsOut: 0 };
+// mesh the section at region index base (y0 = y of its bottom) from the current region + light.
+// Returns { opaque, cutout, trans } (each null or { v, pos, uv, lt, fx [, tile] }) or null, like
+// worker.js meshRegion. greedy: opaque buffer uses tile-local uv + per-vertex u16 `tile`.
+export function mesh(base, y0 = 0, greedy = false) {
+  const total = X.mesh(base, y0, greedy === 3 ? 3 : greedy === 2 ? 2 : greedy ? 1 : 0);
+  if (!total) return null;
+  const b = mem.buffer, out = {};
+  for (let k = 0; k < 3; k++) {
+    const v = X.mesh_verts(k);
+    if (!v) { out[PARTS[k]] = null; continue; }
+    const p = { v, pos: new Float32Array(b, X.mesh_pos(k), v * 3).slice(), uv: new Float32Array(b, X.mesh_uv(k), v * 2).slice(),
+      lt: new Uint8Array(b, X.mesh_lt(k), v * 4).slice(), fx: new Uint8Array(b, X.mesh_fx(k), v * 2).slice() };
+    if (greedy && (k === 0 || (greedy === 2 && k === 1))) p.tile = new Uint16Array(b, X.mesh_tile(k), v).slice();
+    out[PARTS[k]] = p;
+  }
+  if (greedy) { meshStats.quadsIn = X.mesh_quads_in(); meshStats.quadsOut = out.opaque ? out.opaque.v / 4 : 0; }
+  return out;
+}
+
+// ---------- noise ----------
+class WasmSimplex {
+  constructor(seed) { this.h = X.simplex_new(seed); }
+  get perm() { const p = new Uint8Array(mem.buffer, X.simplex_perm(this.h), 512); return p.slice(); }
+  n2(x, y) { return X.n2(this.h, x, y); }
+  n3(x, y, z) { return X.n3(this.h, x, y, z); }
+  fbm2(x, y, oct = 4, lac = 2, gain = 0.5) { return X.fbm2(this.h, x, y, oct, lac, gain); }
+  fbm3(x, y, z, oct = 3) { return X.fbm3(this.h, x, y, z, oct); }
+  // out[iz*nx+ix] = (oct ? fbm2 : n2)((x0+ix*xs)/xd, (z0+iz*zs)/zd)
+  grid2(out, nx, nz, x0, xs, xd, z0, zs, zd, oct = 0, lac = 2, gain = 0.5) {
+    const p = X.grid2(this.h, nx, nz, x0, xs, xd, z0, zs, zd, oct, lac, gain);
+    out.set(new Float64Array(mem.buffer, p, nx * nz)); return out;
+  }
+  // out[(iz*nx+ix)*ny+iy] = (oct ? fbm3 : n3)((x0+ix*xs)/xd, (y0+iy*ys)/yd, (z0+iz*zs)/zd)
+  grid3(out, nx, ny, nz, x0, xs, xd, y0, ys, yd, z0, zs, zd, oct = 0) {
+    const p = X.grid3(this.h, nx, ny, nz, x0, xs, xd, y0, ys, yd, z0, zs, zd, oct);
+    out.set(new Float64Array(mem.buffer, p, nx * ny * nz)); return out;
+  }
+}
+// JS fallbacks for the grid calls, same loop order and arithmetic
+JsSimplex.prototype.grid2 ??= function (out, nx, nz, x0, xs, xd, z0, zs, zd, oct = 0, lac = 2, gain = 0.5) {
+  for (let iz = 0; iz < nz; iz++) { const z = (z0 + iz * zs) / zd; for (let ix = 0; ix < nx; ix++) { const x = (x0 + ix * xs) / xd; out[iz * nx + ix] = oct ? this.fbm2(x, z, oct, lac, gain) : this.n2(x, z); } }
+  return out;
+};
+JsSimplex.prototype.grid3 ??= function (out, nx, ny, nz, x0, xs, xd, y0, ys, yd, z0, zs, zd, oct = 0) {
+  let o = 0;
+  for (let iz = 0; iz < nz; iz++) { const z = (z0 + iz * zs) / zd; for (let ix = 0; ix < nx; ix++) { const x = (x0 + ix * xs) / xd;
+    for (let iy = 0; iy < ny; iy++) { const y = (y0 + iy * ys) / yd; out[o++] = oct ? this.fbm3(x, y, z, oct) : this.n3(x, y, z); } } }
+  return out;
+};
+export function simplex(seed) { return useWasm() ? new WasmSimplex(seed) : new JsSimplex(seed); }
+export { WasmSimplex, JsSimplex };

@@ -1,0 +1,195 @@
+// Abandoned mines: a timber headframe over a shaft at the surface, then a jigsaw network of timbered
+// galleries, crossings, turns, inclines, ladder shafts down to deeper levels and worked-out caverns.
+// No rails: medieval timber, ladders, barrels, windlasses. The story collapses galleries (cave-ins with
+// a trapped cart and bones), floods the lowest level or leaves a sealed ritual chamber.
+import { BY_NAME as B } from '../blocks.js';
+import { Plan, Rand, Occ, H, box } from './core.js';
+import { makePalette, Decay } from './palette.js';
+import { storyFor } from './story.js';
+import { jigsaw } from './jigsaw.js';
+import { levelSite, roof } from './arch.js';
+
+export function planMine(site, T, seed) {
+  const plan = new Plan(site, T), rng = new Rand(site.id, 7301, seed);
+  const biome = T.biome(site.x, site.z);
+  const story = plan.story = storyFor('mine', rng.sub(1), { biome, living: false });
+  const P = makePalette(rng.sub(2), biome, story, { roof: 'shingle' });
+  const D = new Decay(P, rng, story), sev = story.severity, F = story.flags;
+  const occ = new Occ(8), sx = site.x, sz = site.z, gy = T.ground(sx, sz), my = site.y;
+  const wood = P.W, post = wood.fence, beam = wood.planks, log = wood.log;
+  const tw = rng.int(3, 5);             // timber interval: wide or tight framing per mine
+  const ore = [B.iron_ore, B.coal_ore, B.copper_ore ?? B.iron_ore, B.gold_ore].filter(v => v !== undefined);
+  const seam = rng.pick(ore);
+  // frame helper: set at local coords through the piece frame
+  const opL = (F, lb, fn) => { const wb = F.wbox(lb); plan.op(wb.x0, wb.y0, wb.z0, wb.x1, wb.y1, wb.z1, c => fn(c)); };
+  const decayed = (x, y, z, p) => H(x, y, z, P.seed + 7) < p;
+  const pieces = {
+    gallery: {
+      weight: 6, params: r => ({ len: r.int(7, 15), w: r.chance(0.3) ? 2 : 1 }), box: p => [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1],
+      exits: p => [{ at: [0, 0, p.len], d: 'f' }, { at: [p.w + 1, 0, p.len >> 1], d: 'r', p: 0.22 }, { at: [-p.w - 1, 0, (p.len >> 1) - 1], d: 'l', p: 0.12 }],
+      build(plan, Fm, p) {
+        opL(Fm, [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1], c => {
+          for (let lz = 0; lz < p.len; lz++) for (let lx = -p.w; lx <= p.w; lx++) {
+            const [x, y, z] = Fm.w(lx, 0, lz);
+            for (let k = 0; k <= 2; k++) c.set(x, y + k, z, 0);
+            const fl = c.get(x, y - 1, z); if (fl === 0 || fl === B.water || fl === B.lava || fl === -1) c.set(x, y - 1, z, beam);
+            if (H(x, 1, z, P.seed) < 0.04) c.set(x, y - 1, z, B.gravel);
+            // timber set: two posts and a cap beam
+            if (lz % tw === 1) {
+              if (Math.abs(lx) === p.w && !decayed(x, 3, z, 0.15 * sev)) { c.set(x, y, z, post); c.set(x, y + 1, z, post); }
+              if (!decayed(x, 4, z, 0.2 * sev)) c.set(x, y + 2, z, log);
+            } else if (Math.abs(lx) === p.w && decayed(x, y + 2, z, 0.05 + (F.webs ? 0.12 : 0))) c.set(x, y + 2, z, B.silk_web);
+            // the seam shows in the walls
+            for (const s of [-1, 1]) { const [wx, wy, wz] = Fm.w(lx + s * (p.w + 1) * (Math.abs(lx) === p.w ? 1 : 0), 0, lz); if (Math.abs(lx) === p.w && H(wx, wy + 1, wz, P.seed + 3) < 0.07) c.set(wx, wy + 1, wz, seam); }
+          }
+          // a lantern on one post in every few sets
+          for (let lz = 1; lz < p.len; lz += tw * 2) { const [x, y, z] = Fm.w(-p.w, 2, lz); if (H(x, y, z, P.seed + 5) < 0.4) c.set(x, y - 1, z, B.old_lantern); }
+          // barrels / a chest in an alcove
+          if (H(Fm.x, Fm.y, Fm.z, P.seed + 6) < 0.25) { const [x, y, z] = Fm.w(p.w + 1, 0, p.len >> 1); c.set(x, y, z, B.chest); plan.mark(x, y, z, { t: 'chest', table: 'mine', kind: 'mine' }); c.set(x, y + 1, z, 0); }
+          else if (H(Fm.x, Fm.y, Fm.z, P.seed + 8) < 0.3) { const [x, y, z] = Fm.w(-p.w, 0, (p.len >> 1) + 1); c.set(x, y, z, B.barrel); }
+        });
+      },
+    },
+    crossing: {
+      weight: 2, box: [-3, -1, 0, 3, 4, 6], exits: [{ at: [0, 0, 7], d: 'f', p: 0.85 }, { at: [-4, 0, 3], d: 'l', p: 0.8 }, { at: [4, 0, 3], d: 'r', p: 0.8 }],
+      build(plan, Fm) {
+        opL(Fm, [-3, -1, 0, 3, 4, 6], c => {
+          for (let lz = 0; lz <= 6; lz++) for (let lx = -3; lx <= 3; lx++) {
+            const [x, y, z] = Fm.w(lx, 0, lz), edge = Math.abs(lx) === 3 || lz === 0 || lz === 6;
+            if (edge && !(lx === 0 || lz === 3)) continue;
+            for (let k = 0; k <= 3; k++) c.set(x, y + k, z, 0);
+            c.set(x, y - 1, z, beam);
+            if ((Math.abs(lx) === 2) && (lz === 1 || lz === 5)) { for (let k = 0; k <= 2; k++) c.set(x, y + k, z, log); }
+            if (Math.abs(lx) <= 2 && lz >= 1 && lz <= 5 && (lz === 1 || lz === 5 || Math.abs(lx) === 2)) c.set(x, y + 3, z, log);
+          }
+          const [x, y, z] = Fm.w(0, 0, 3); c.set(x, y + 3, z, P.chain); c.set(x, y + 2, z, B.old_lantern);
+        });
+      },
+    },
+    incline: {
+      weight: 2, params: r => ({ n: r.int(4, 8) }), box: p => [-2, -p.n - 1, 0, 2, 3, p.n + 1], exits: p => [{ at: [0, -p.n, p.n + 2], d: 'f' }],
+      build(plan, Fm, p) {
+        opL(Fm, [-2, -p.n - 1, 0, 2, 3, p.n + 1], c => {
+          for (let lz = 0; lz <= p.n + 1; lz++) for (let lx = -1; lx <= 1; lx++) {
+            const dy = -Math.min(lz, p.n), [x, y, z] = Fm.w(lx, dy, lz);
+            for (let k = 0; k <= 3; k++) c.set(x, y + k, z, 0);
+            c.set(x, y - 1, z, lz <= p.n && lz > 0 ? (lx === 0 ? P.S.rstair + Fm.dir('b') : P.rough(x, y - 1, z)) : beam);
+            if (lz % 3 === 0 && Math.abs(lx) === 1) { c.set(x, y, z, post); c.set(x, y + 1, z, post); c.set(x, y + 2, z, log); }
+          }
+        });
+      },
+    },
+    shaft: {
+      weight: 1.5, max: 3, params: r => ({ n: r.int(10, 18) }), box: p => [-2, -p.n - 1, 0, 2, 3, 4], exits: p => [{ at: [0, -p.n, 5], d: 'f' }],
+      build(plan, Fm, p) {
+        opL(Fm, [-2, -p.n - 1, 0, 2, 3, 4], c => {
+          for (let ly = -p.n; ly <= 2; ly++) for (let lz = 1; lz <= 3; lz++) for (let lx = -1; lx <= 1; lx++) {
+            const [x, y, z] = Fm.w(lx, ly, lz);
+            const wall = Math.abs(lx) === 1 && (lz === 1 || lz === 3);
+            c.set(x, y, z, wall && (ly % 4 === 0) ? log : 0);
+          }
+          for (let ly = -p.n; ly <= 0; ly++) { const [x, y, z] = Fm.w(0, ly, 3); c.set(x, y, z, B.ladder); const [bx, by, bz] = Fm.w(0, ly, 4); if (c.get(bx, by, bz) === 0) c.set(bx, by, bz, P.rough(bx, by, bz)); }
+          for (let lz = 0; lz <= 4; lz++) { const [x, y, z] = Fm.w(0, -p.n - 1, lz); c.set(x, y, z, beam); const [ax, ay, az] = Fm.w(0, -p.n, lz); c.set(ax, ay, az, lz === 3 ? B.ladder : 0); c.set(ax, ay + 1, az, lz === 3 ? B.ladder : 0); c.set(ax, ay + 2, az, 0); }
+          // windlass over the shaft
+          for (const lx of [-1, 1]) { const [x, y, z] = Fm.w(lx, 1, 2); c.set(x, y, z, post); }
+          const [wx, wy, wz] = Fm.w(0, 2, 2); c.set(wx, wy, wz, log);
+        });
+      },
+    },
+    cavern: {
+      weight: 1.2, max: 3, minDepth: 2, params: r => ({ hw: r.int(3, 6), L: r.int(7, 13), h: r.int(4, 6) }), box: p => [-p.hw - 1, -1, 0, p.hw + 1, p.h + 1, p.L],
+      exits: p => [{ at: [0, 0, p.L + 1], d: 'f', p: 0.6 }, { at: [-p.hw - 2, 0, p.L >> 1], d: 'l', p: 0.5 }, { at: [p.hw + 2, 0, p.L >> 1], d: 'r', p: 0.5 }],
+      build(plan, Fm, p) {
+        opL(Fm, [-p.hw - 1, -1, 0, p.hw + 1, p.h + 1, p.L], c => {
+          for (let lz = 0; lz <= p.L; lz++) for (let lx = -p.hw - 1; lx <= p.hw + 1; lx++) {
+            const [x, y, z] = Fm.w(lx, 0, lz);
+            const e = (Math.abs(lx) / (p.hw + 1)) ** 2 + ((lz - p.L / 2) / (p.L / 2 + 1)) ** 2;
+            if (e > 1 && !(lx === 0)) continue;
+            const hh = Math.round(p.h * (1 - e * 0.6) + H(x, 0, z, P.seed) * 1.5);
+            for (let k = 0; k <= hh; k++) c.set(x, y + k, z, 0);
+            if (H(x, 1, z, P.seed + 2) < 0.08) c.set(x, y, z, B.gravel);
+            if (e > 0.75 && H(x, hh, z, P.seed + 4) < 0.25) c.set(x, y + hh, z, seam);
+            if (lx % 4 === 0 && lz % 4 === 2 && e < 0.6) for (let k = 0; k < hh; k++) c.set(x, y + k, z, k === hh - 1 ? beam : log);
+          }
+          const [bx, by, bz] = Fm.w(2, 0, 2); c.set(bx, by, bz, B.barrel); c.set(bx, by + 1, bz, B.barrel);
+          const [kx, ky, kz] = Fm.w(-2, 0, p.L - 2);
+          if (H(kx, ky, kz, P.seed + 9) < 0.6) { c.set(kx, ky, kz, B.chest); plan.mark(kx, ky, kz, { t: 'chest', table: 'mine', kind: 'mine' }); }
+          if (story.flags.altar && !plan._altar) { plan._altar = true; const [ax, ay, az] = Fm.w(0, 0, p.L >> 1); c.set(ax, ay, az, B.altar_stone ?? B.obsidian); plan.mark(ax, ay, az, { t: 'lore', kind: 'mine', altar: true }); }
+        });
+      },
+    },
+    collapse: {
+      weight: F.cavein ? 1 : 0.3, max: 2, minDepth: 3, terminal: true, params: r => ({ len: r.int(5, 9) }), box: p => [-2, -1, 0, 2, 3, p.len], exits: [],
+      build(plan, Fm, p) {
+        opL(Fm, [-2, -1, 0, 2, 3, p.len], c => {
+          for (let lz = 0; lz <= p.len; lz++) for (let lx = -1; lx <= 1; lx++) {
+            const [x, y, z] = Fm.w(lx, 0, lz), fill = lz >= p.len - 3 + Math.floor(H(x, 0, z, P.seed) * 2);
+            for (let k = 0; k <= 2; k++) c.set(x, y + k, z, fill ? (H(x, y + k, z, P.seed + 1) < 0.5 ? B.gravel : P.rough(x, y + k, z)) : (k === 0 && lz > p.len - 6 && H(x, k, z, P.seed + 2) < 0.4 ? B.gravel : 0));
+            c.set(x, y - 1, z, beam);
+            if (lz === 1 && Math.abs(lx) === 1) { c.set(x, y, z, post); c.set(x, y + 1, z, decayed(x, 1, z, 0.5) ? 0 : post); }
+          }
+          // a trapped cart (a barrel on planks) and the miners who did not get out
+          const [cx2, cy2, cz2] = Fm.w(0, 0, p.len - 4); c.set(cx2, cy2, cz2, B.barrel);
+          const [bx, by, bz] = Fm.w(1, 0, p.len - 5); c.set(bx, by, bz, B.bone_pile ?? B.ancient_bone_block);
+          const [tx, ty, tz] = Fm.w(-1, 0, 2); if (H(tx, ty, tz, P.seed + 3) < 0.5) { c.set(tx, ty, tz, B.lore_tablet); plan.mark(tx, ty, tz, { t: 'lore', kind: 'mine' }); }
+        });
+      },
+    },
+    spawner: {
+      weight: 0.7, max: 2, minDepth: 2, terminal: true, box: [-3, -1, 0, 3, 4, 6], exits: [],
+      build(plan, Fm) {
+        opL(Fm, [-3, -1, 0, 3, 4, 6], c => {
+          for (let lz = 0; lz <= 6; lz++) for (let lx = -3; lx <= 3; lx++) {
+            const [x, y, z] = Fm.w(lx, 0, lz), edge = Math.abs(lx) === 3 || lz === 6;
+            for (let k = 0; k <= 3; k++) c.set(x, y + k, z, edge ? 0 : (H(x, y + k, z, P.seed + 11) < 0.25 ? B.silk_web : 0));
+          }
+          const [x, y, z] = Fm.w(0, 0, 3); c.set(x, y, z, B.spawner_cage); plan.mark(x, y, z, { t: 'cage', mob: 'silk' });
+        });
+      },
+    },
+  };
+  // surface: headframe over the shaft and a small spoil heap
+  const sh = rng.int(4, 6);
+  levelSite(plan, sx - 4, sz - 4, sx + 4, sz + 4, gy, { margin: 2, clear: 10, top: null, found: (x, y, z) => P.rough(x, y, z), surface: T.biome(sx, sz) === 'desert' ? B.sand : B.grass });
+  plan.op(sx - 4, my - 2, sz - 4, sx + 4, gy + sh + 6, sz + 4, c => {
+    for (let x = sx - 4; x <= sx + 4; x++) for (let z = sz - 4; z <= sz + 4; z++) c.set(x, gy, z, Math.abs(x - sx) <= 1 && Math.abs(z - sz) <= 1 ? 0 : (H(x, 1, z, P.seed) < 0.4 ? B.gravel : beam));
+    // shaft down to the first level with a ladder
+    for (let y = my; y < gy + 1; y++) for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) c.set(sx + dx, y, sz + dz, (dx || dz) && (y - my) % 5 === 0 ? log : 0);
+    for (let y = my; y <= gy; y++) c.set(sx, y, sz - 1, B.ladder);
+    // headframe: four legs, a cross-beam, a windlass and a little roof
+    const top = gy + sh;
+    for (const [a, b] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) for (let y = gy + 1; y <= top; y++) if (!D.on || D.keep(sx + a, y, sz + b, top, gy)) c.set(sx + a, y, sz + b, log);
+    for (let a = -2; a <= 2; a++) { if (!D.on || D.keep(sx + a, top, sz, top + 1, gy)) c.set(sx + a, top, sz, log); }
+    c.set(sx, top - 1, sz, P.chain); c.set(sx, top - 2, sz, P.chain);
+    c.set(sx - 3, gy + 1, sz + 2, B.barrel); c.set(sx + 3, gy + 1, sz - 2, B.barrel);
+    c.set(sx + 3, gy + 1, sz + 3, B.oak_fence); c.set(sx + 3, gy + 2, sz + 3, story.living ? B.old_lantern : 0);
+  });
+  roof(plan, 'gable', sx - 2, sz - 2, sx + 2, sz + 2, gy + sh + 1, true, P.R, () => beam, D, { over: 1, loss: (F.roofLoss || 0.3) * sev, seed: P.seed });
+  // spoil heap
+  plan.op(sx + 5, gy - 2, sz - 6, sx + 12, gy + 6, sz + 2, c => c.cols(sx + 5, sz - 6, sx + 12, sz + 2, (x, z) => {
+    const d = Math.hypot(x - sx - 8, z - sz + 2), h = Math.round(3.5 - d + H(x, 0, z, P.seed) * 1.2);
+    const g = c.ground(x, z); for (let k = 1; k <= h; k++) c.set(x, g + k, z, H(x, k, z, P.seed + 1) < 0.6 ? B.gravel : P.rough(x, g + k, z));
+  }), 2);
+  if (rng.chance(0.6)) { plan.put(sx + 3, gy + 1, sz, B.lore_tablet); plan.mark(sx + 3, gy + 1, sz, { t: 'lore', kind: 'mine' }); }
+  // galleries: from the shaft foot, out along a few headings
+  const R = site.r || 90;
+  const bounds = { x0: sx - R, x1: sx + R, z0: sz - R, z1: sz + R, y0: my - 50, y1: gy - 6 };
+  occ.add(box(sx - 2, my - 1, sz - 2, sx + 2, gy + 10, sz + 2), 'shaft');
+  const heads = rng.shuffle([0, 1, 2, 3]).slice(0, rng.int(2, 4));
+  let all = [];
+  for (const h of heads) {
+    const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][h];
+    all = all.concat(jigsaw(plan, { pieces, rng: rng.sub(500 + h), occ, bounds, maxDepth: rng.int(6, 10), maxPieces: rng.int(12, 26), pad: 0,
+      cap(plan2, Fm) { const [x, y, z] = Fm.w(0, 0, 0); plan2.op(x - 1, y, z - 1, x + 1, y + 2, z + 1, c => { for (let k = 0; k <= 2; k++) c.soft(x, y + k, z, H(x, k, z, P.seed) < 0.5 ? B.gravel : 0); }); } },
+    { x: sx + dx * 4, y: my, z: sz + dz * 4, h, piece: 'gallery' }));
+  }
+  plan.op(sx - 4, my - 1, sz - 4, sx + 4, my + 3, sz + 4, c => { for (const h of heads) { const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][h]; for (let t = 0; t <= 4; t++) for (let k = 0; k <= 2; k++) c.set(sx + dx * t, my + k, sz + dz * t, 0); } c.box(sx - 1, my, sz - 1, sx + 1, my + 2, sz + 1, (x, y, z) => x === sx && z === sz - 1 ? B.ladder : 0); });
+  plan.mineParts = all;
+  // the lowest level floods when the story says so
+  if (F.flood) {
+    let low = 1e9; for (const p of all) low = Math.min(low, p.box.y0 + 1);
+    const lv = low + 1;
+    for (const p of all) if (p.box.y0 + 1 <= lv) plan.op(p.box.x0, p.box.y0, p.box.z0, p.box.x1, lv, p.box.z1, c => c.box(p.box.x0, p.box.y0 + 1, p.box.z0, p.box.x1, lv, p.box.z1, (x, y, z) => c.get(x, y, z) === 0 ? B.water : -1), 2);
+  }
+  return plan;
+}

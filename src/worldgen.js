@@ -8,14 +8,29 @@
 import { Simplex, hash3, mulberry } from './noise.js';
 import { BY_NAME as B } from './blocks.js';
 import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt } from './structures.js';
+import { TP } from './terrain/params.js';
+import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
+import * as COMPOSE from './terrain/compose/index.js';
+import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 3;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 6;
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
 
+// derivative-damped fbm ("erosion" fbm): octaves are muted where the larger shape is already steep,
+// so slopes stay smooth and crests and gullies get the detail, like worn land
+function erosionFbm(n, x, z, oct) {
+  let s = 0, a = 1, f = 1, dx = 0, dz = 0, t = 0;
+  for (let o = 0; o < oct; o++) {
+    const e = 0.02, v = n.n2(x * f, z * f), vx = (n.n2(x * f + e, z * f) - v) / e, vz = (n.n2(x * f, z * f + e) - v) / e;
+    dx += vx * a * 0.35; dz += vz * a * 0.35;
+    s += a * v / (1 + dx * dx + dz * dz); t += a; a *= 0.5; f *= 2.03;
+  }
+  return s / t;
+}
 const sstep = (e0, e1, x) => { let t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
 function spline(p, x) {
@@ -48,6 +63,11 @@ export const BIOMES = [
   { name: 'gloamwood', col: [0.20, 0.45, 0.50], canopy: [0.25, 0.62, 0.70], dens: 0.10, tree: 'gloam', magic: true, air: { fog: [0.35, 0.55, 0.75], motes: [0.5, 1.0, 0.9] } },
   { name: 'elderwood', col: [0.22, 0.40, 0.18], canopy: [0.10, 0.34, 0.12], dens: 0.025, tree: 'elder', magic: true, air: { fog: [0.55, 0.65, 0.45], motes: [1.0, 0.9, 0.5] } },
   { name: 'veilwood', col: [0.50, 0.36, 0.58], canopy: [0.62, 0.42, 0.74], dens: 0.09, tree: 'veil', magic: true, air: { fog: [0.65, 0.50, 0.75], motes: [1.0, 0.7, 1.0] } },
+  // v6: river woods, desert oases and the withered lands left by the war and the plague
+  { name: 'riparian_forest', col: [0.34, 0.60, 0.22], canopy: [0.22, 0.52, 0.18], dens: 0.09, tree: 'oak' },
+  { name: 'oasis', col: [0.40, 0.66, 0.26], canopy: [0.30, 0.58, 0.20], dens: 0.03, tree: 'canopy' },
+  { name: 'ash_field', col: [0.36, 0.34, 0.33], dens: 0.004, tree: 'oak', withered: true, air: { fog: [0.45, 0.42, 0.40], motes: [0.6, 0.55, 0.5] } },
+  { name: 'blighted_woods', col: [0.46, 0.44, 0.32], canopy: [0.40, 0.38, 0.28], dens: 0.05, tree: 'oak', withered: true, air: { fog: [0.55, 0.55, 0.42], motes: [0.7, 0.8, 0.4] } },
 ];
 export const BI = {}; BIOMES.forEach((b, i) => { BI[b.name] = i; b.id = i; });
 
@@ -71,6 +91,7 @@ export class WorldGen {
     this.nPl = S(11); this.nT = S(12); this.nHm = S(13); this.nV = S(14); this.nMs = S(15); this.nRv = S(16);
     this.nRw = S(17); this.nRp = S(18); this.nLn = S(19); this.nRoad = S(20); this.nMi = S(21); this.nMg = S(22);
     this.nSub = S(23); this.nSw = S(24);
+    this.nCw1 = S(60); this.nCw2 = S(61); this.nCan = S(62); this.nBl = S(63); this.nBk = S(64); this.nEc = S(65); this.nLm = S(66);
     this.c1 = S(30); this.c2 = S(31); this.c3 = S(32); this.c4 = S(33); this.c5 = S(34); this.c6 = S(35);
     this.e0 = S(40); this.e1 = S(41); this.e2 = S(42);
     this.n = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => S(100 + k)); // legacy (void isles)
@@ -109,12 +130,22 @@ export class WorldGen {
     }
     // hills and detail
     const hAmp = (3 + 24 * sstep(0.6, -0.25, E)) * land * (1 - 0.5 * mtn);
-    h += this.nH.fbm2(wx / 300, wz / 300, 4) * hAmp * 1.7 + this.nD.n2(x / 37, z / 37) * 1.3 * land;
+    h += (TP.erosionHills ? erosionFbm(this.nH, wx / 300, wz / 300, 4) : this.nH.fbm2(wx / 300, wz / 300, 4)) * hAmp * 1.7 + this.nD.n2(x / 37, z / 37) * 1.3 * land;
+    // a few lone landmark peaks, placed on thirds of big cells so they frame the land
+    if (TP.landmarkPeaks && land > 0.5) h += this._landmark(x, z, mtn);
     h += (1 - land) * this.nD.fbm2(x / 140, z / 140, 2) * 7;
     // climate (huge biomes: several km), cooled by altitude
-    const T = this.nT.fbm2(x / 7600, z / 7600, 3) * 1.35 + this.nD.n2(x / 70, z / 70) * 0.04;
-    const Hm = this.nHm.fbm2(x / 6400 + 311, z / 6400 - 97, 3) * 1.5 + this.nD.n2(x / 70 + 50, z / 70) * 0.04;
-    const V = this.nV.fbm2(x / 2600, z / 2600, 2) * 1.7;
+    // climate is sampled through a strong two-scale domain warp so biome borders bend, lobe and interlock,
+    // plus a fine ragged jitter that interleaves patches along every border (ecotones)
+    let qx = x, qz = z;
+    if (TP.warpClimate) {
+      qx += this.nCw1.fbm2(x / 2200, z / 2200, 3) * 700 + this.nCw2.n2(x / 450, z / 450) * 140;
+      qz += this.nCw2.fbm2(x / 2200 + 91, z / 2200 - 37, 3) * 700 + this.nCw1.n2(x / 450 - 13, z / 450) * 140;
+    }
+    const jit = TP.ecotones ? this.nEc.n2(x / 31, z / 31) * 0.035 + this.nEc.n2(x / 17 + 7, z / 17) * 0.012 : 0;
+    const T = this.nT.fbm2(qx / 7600, qz / 7600, 3) * 1.35 + this.nD.n2(x / 70, z / 70) * 0.04 + jit;
+    const Hm = this.nHm.fbm2(qx / 6400 + 311, qz / 6400 - 97, 3) * 1.5 + this.nD.n2(x / 70 + 50, z / 70) * 0.04 - jit;
+    const V = this.nV.fbm2(qx / 2600, qz / 2600, 2) * 1.7 + jit * 2;
     // plateaus (terraced uplands)
     const pl = sstep(0.28, 0.48, this.nPl.fbm2(wx / 1600, wz / 1600, 2) * 1.6) * land * (1 - mtn) * sstep(0.08, 0.4, C);
     if (pl > 0) {
@@ -124,7 +155,7 @@ export class WorldGen {
     // badlands mesas
     const bw = sstep(0.32, 0.45, T) * sstep(-0.02, -0.16, Hm) * sstep(0.0, 0.15, V) * land;
     if (bw > 0) {
-      const m = sstep(0.0, 0.25, this.nMs.fbm2(x / 260, z / 260, 3)) * 42;
+      const m = sstep(0.0, 0.25, this.nMs.fbm2(wx / 260, wz / 260, 3)) * 42;
       const hp = h + m, st = 7, q = hp / st, f0 = Math.floor(q), fr = q - f0;
       h = lerp(h, (f0 + sstep(0.2, 0.5, fr)) * st, bw);
     }
@@ -140,23 +171,37 @@ export class WorldGen {
       isle = sstep(0.62, 0.8, this.nMi.fbm2(x / 900, z / 900, 3) * 1.6) * sstep(-0.45, -0.6, C);
       if (isle > 0) h = lerp(h, Math.max(h, SEA + 2 + this.nH.fbm2(x / 90, z / 90, 3) * 14), isle);
     }
+    // canyons with stepped (layered) walls through dry uplands, mesas and plateaus
+    let canyon = 99;
+    const cz0 = Math.max(bw, dw * 0.8, pl) * land;
+    if (TP.canyons && cz0 > 0.15) {
+      const cxw = x + this.nCan.n2(x / 300, z / 300) * 60, czw = z + this.nCan.n2(x / 300 + 40, z / 300) * 60;
+      canyon = Math.abs(this.nCan.fbm2(cxw / 1700, czw / 1700, 3)) / 0.011;
+      if (canyon < 3.2) {
+        const D = 26 + 30 * cz0, f = canyon < 1 ? 1 : 1 - sstep(1, 3.2, canyon);
+        const steps = 4, q = f * steps, fs = (Math.floor(q) + sstep(0.75, 1, q - Math.floor(q))) / steps;   // sharp risers, flat ledges
+        h = Math.max(SEA + 3, h - D * fs);
+      }
+    }
+    // fjords: cold mountain coasts get rivers cut deep below the sea between steep walls
+    const fj = TP.fjords ? sstep(-0.2, -0.5, T) * sstep(0.15, 0.45, mtn) * sstep(0.4, 0.12, C) : 0;
     // rivers: long zero-lines of a warped noise network, carved to sea level, wider toward the sea
     const rxw = x + this.nRw.fbm2(x / 700, z / 700, 2) * 110, rzw = z + this.nRw.fbm2(x / 700 + 77, z / 700 - 31, 2) * 110;
     const rv = Math.abs(this.nRv.fbm2(rxw / 2600, rzw / 2600, 4));
     const pres = sstep(-0.7, -0.3, this.nRp.fbm2(x / 3500, z / 3500, 2) * 1.6);
-    const width = 0.0085 * (1 + 2.6 * sstep(0.3, -0.1, C)) * pres * (1 - 0.65 * sstep(0.4, 0.9, mtn)) * (1 - 0.6 * bw);
+    const width = 0.0085 * (1 + 2.6 * sstep(0.3, -0.1, C) + 1.5 * fj) * Math.max(pres, fj) * (1 - 0.65 * sstep(0.4, 0.9, mtn) * (1 - fj)) * (1 - 0.6 * bw);
     let rt = 99;
     if (width > 0.0005) {
       rt = rv / width;
-      const k = lerp(8, 2.6, Math.min(1, mtn * 1.4 + pl * 0.6 + bw * 0.8));
+      const k = lerp(lerp(8, 2.6, Math.min(1, mtn * 1.4 + pl * 0.6 + bw * 0.8)), 1.7, fj);
       if (rt < k) {
         let target;
-        if (rt < 1) target = SEA - 1.2 - (2 + 5 * sstep(0.2, -0.1, C)) * (1 - rt * rt);
+        if (rt < 1) target = SEA - 1.2 - (2 + 5 * sstep(0.2, -0.1, C) + 16 * fj) * (1 - rt * rt);
         else target = lerp(SEA + 0.5, h, Math.pow(sstep(1, k, rt), 0.85));
         if (target < h) h = target;
       }
     }
-    return { h, C, E, T, Hm, V, mtn, land, rt, bw, dw, sw, isle, pl };
+    return { h, C, E, T, Hm, V, mtn, land, rt, bw, dw, sw, isle, pl, canyon, fj };
   }
 
   // lake / pond placement: one candidate per cell, cached. Big lakes in basins, mountain lakes, small ponds.
@@ -188,12 +233,25 @@ export class WorldGen {
     const b = this._base(x, z);
     let h = b.h, water = -1, lake = 0;
     // lakes and ponds (only the containing cell can reach a column)
+    let nearLake = false;
     for (const size of [520, 160]) {
       const L = this._lake(Math.floor(x / size), Math.floor(z / size), size);
       if (!L) continue;
       const d = Math.hypot(x - L.x, z - L.z) / L.r + this.nLn.n2(x / 33, z / 33) * 0.16;
+      if (d < 2.2) nearLake = true;
       if (d < 1) { h = Math.min(h, L.lvl - 1 - L.depth * (1 - d * d)); if (h < L.lvl) { water = L.lvl; lake = 1; } }
       else if (d < 1.4) h = Math.max(h, lerp(L.lvl + 1, h, sstep(1, 1.4, d)));
+    }
+    // sea stacks off the coast
+    if (TP.seaStacks && b.C > -0.32 && b.C < 0.04 && h < SEA + 2) { const st = this._stack(x, z); if (st !== null) h = Math.max(h, st); }
+    // the withered lands: war (ash and craters) and plague (blight), in large ragged regions
+    let blight = 0, war = false;
+    if (TP.withering) {
+      blight = sstep(0.6, 0.74, this.nBl.fbm2(x / 5200, z / 5200, 3) * 1.7 + this.nEc.n2(x / 40, z / 40) * 0.05);
+      if (blight > 0) {
+        war = this.nBk.fbm2(x / 7000 + this.nCw1.n2(x / 900, z / 900) * 0.25, z / 7000, 2) + this.nEc.n2(x / 45, z / 45) * 0.06 > 0;
+        if (war && b.land > 0.9 && water < 0) h += this._crater(x, z);
+      }
     }
     // settlement ground is levelled (structures.js chooses the site from _base)
     const site = this.st.settlementNear(x, z);
@@ -227,6 +285,13 @@ export class WorldGen {
     else if (b.Hm < -0.05) bio = hi > 150 || b.V > 0.35 ? BI.meadow : BI.plains;
     else if (b.Hm < 0.3) bio = b.V > 0.25 ? BI.birch_forest : BI.forest;
     else bio = BI.dark_forest;
+    // interlocking: river woods carry forest through dry land, oases ring desert water, the withered lands
+    if (TP.riparian && water < 0) {
+      const reach = 5 + this.nEc.n2(x / 60, z / 60) * 2.5;
+      if ((bio === BI.plains || bio === BI.meadow || bio === BI.savanna) && b.rt > 1.3 && b.rt < reach) bio = BI.riparian_forest;
+      else if (bio === BI.desert && ((b.rt > 1.3 && b.rt < reach + 1) || nearLake)) bio = BI.oasis;
+    }
+    if (blight > 0.5 && water < 0 && !(bio <= 2 || bio === BI.river || bio === BI.snowy_peaks || bio === BI.stony_peaks || bio === BI.mushroom_isles)) bio = war ? BI.ash_field : BI.blighted_woods;
     // sub-biome variation: clearings and groves
     const sub = this.nSub.fbm2(x / 260, z / 260, 2);
     // ancient roads: a sparse network of long lines on gentle land
@@ -235,7 +300,61 @@ export class WorldGen {
       const rw = this.nRoad.fbm2(x / 3000 + this.nw3.n2(x / 400, z / 400) * 0.08, z / 3000, 2);
       road = Math.abs(rw) < 0.0011 && sstep(0.0, 0.3, this.nRp.n2(x / 5000, z / 5000)) > 0.5 && !settle;
     }
-    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, slope: -1, top: 0, fv: null };
+    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, canyon: b.canyon, blight, war, slope: -1, top: 0, fv: null };
+  }
+
+  // ---- v6 2D landform helpers (cached per cell, deterministic) ----
+  _cellCache(name, gx, gz, fn) {
+    const m = this['_cc_' + name] || (this['_cc_' + name] = new Map());
+    const k = gx * 131071 + gz;
+    let v = m.get(k);
+    if (v === undefined) { v = fn(); if (m.size > 30000) m.clear(); m.set(k, v); }
+    return v;
+  }
+  // lone landmark peak: one per 6.4 km cell at most, on a third of the cell, ridged flanks
+  _landmark(x, z, mtn) {
+    const S = 6400, gx = Math.floor(x / S), gz = Math.floor(z / S), s = this.seed + 7001;
+    const L = this._cellCache('lm', gx, gz, () => {
+      if (hash3(gx, 1, gz, s) > 0.55) return null;
+      const tx = hash3(gx, 2, gz, s) < 0.5 ? 1 / 3 : 2 / 3, tz = hash3(gx, 3, gz, s) < 0.5 ? 1 / 3 : 2 / 3;
+      return { x: gx * S + tx * S + (hash3(gx, 4, gz, s) - 0.5) * 500, z: gz * S + tz * S + (hash3(gx, 5, gz, s) - 0.5) * 500, R: 520 + hash3(gx, 6, gz, s) * 420, A: 140 + hash3(gx, 7, gz, s) * 70 };
+    });
+    if (!L) return 0;
+    const dx = x - L.x, dz = z - L.z, dd = Math.hypot(dx, dz) / L.R;
+    if (dd >= 1) return 0;
+    const ridge = 1 - Math.abs(this.nLm.n2(Math.atan2(dz, dx) * 2.2, dd * 3));
+    return L.A * Math.pow(1 - dd, 2.1) * (0.7 + 0.3 * ridge * ridge) * (1 - 0.7 * mtn);
+  }
+  // sea stacks: 0-3 per 64-block cell on the shallow coastal shelf
+  _stack(x, z) {
+    const S = 64, gx = Math.floor(x / S), gz = Math.floor(z / S), s = this.seed + 7101;
+    const list = this._cellCache('st', gx, gz, () => {
+      const out = [];
+      for (let k = 0; k < 3; k++) {
+        if (hash3(gx, 10 + k, gz, s) > 0.45) continue;
+        const cx = gx * S + 10 + hash3(gx, 20 + k, gz, s) * 44, cz = gz * S + 10 + hash3(gx, 30 + k, gz, s) * 44, b = this._base(cx, cz);
+        if (b.C < -0.3 || b.C > 0.0 || b.h > SEA - 2 || b.h < SEA - 18) continue;
+        out.push({ x: cx, z: cz, r: 2 + hash3(gx, 40 + k, gz, s) * 3.5, top: SEA + 6 + hash3(gx, 50 + k, gz, s) * 26 });
+      }
+      return out;
+    });
+    let best = null;
+    for (const t of list) {
+      const d = Math.hypot(x - t.x, z - t.z) + this.nEc.n2(x / 5, z / 5) * 0.9;
+      if (d < t.r) { const v = t.top - Math.pow(d / t.r, 3) * 5 - Math.abs(this.nEc.n2(x / 3, z / 3)) * 2; best = Math.max(best ?? -1e9, v); }
+      else if (d < t.r + 2) best = Math.max(best ?? -1e9, SEA - 3 + (t.r + 2 - d));
+    }
+    return best;
+  }
+  // scorched craters in war-torn ground: bowl with a raised rim
+  _crater(x, z) {
+    const S = 90, gx = Math.floor(x / S), gz = Math.floor(z / S), s = this.seed + 7201;
+    const c = this._cellCache('cr', gx, gz, () => hash3(gx, 1, gz, s) < 0.55 ? { x: gx * S + 20 + hash3(gx, 2, gz, s) * 50, z: gz * S + 20 + hash3(gx, 3, gz, s) * 50, r: 5 + hash3(gx, 4, gz, s) * 12 } : null);
+    if (!c) return 0;
+    const d = (Math.hypot(x - c.x, z - c.z) + this.nEc.n2(x / 6, z / 6) * 1.2) / c.r;
+    if (d < 1) return -c.r * 0.45 * (1 - d * d) + 1.5;
+    if (d < 1.5) return 2 * (1 - sstep(1, 1.5, d));
+    return 0;
   }
 
   // cached column info. `biome` is the name (debug overlay), `bid` the index.
@@ -267,7 +386,9 @@ export class WorldGen {
     if (bio === BI.snowy_peaks) return slope > 4 ? B.stone : slope > 2 && hash3(c.x, 3, c.z, this.seed) < 0.4 ? B.packed_ice : B.snow_block;
     if (bio === BI.stony_peaks) return slope > 2 ? B.stone : hash3(c.x, 3, c.z, this.seed) < 0.3 ? B.gravel : B.stone;
     if (bio === BI.badlands) return slope > 1 ? this._clayBand(h) : B.red_sand;
-    if (bio === BI.desert) return B.sand;
+    if (bio === BI.ash_field) { const r = hash3(c.x, 8, c.z, this.seed); return slope > 3 ? B.stone : r < 0.5 ? (B.scorched_earth ?? B.gravel) : r < 0.75 ? B.ashsoil : r < 0.9 ? B.gravel : B.coarse_dirt ?? B.dirt; }
+    if (bio === BI.blighted_woods) { if (slope > 3) return B.stone; const r = hash3(c.x, 8, c.z, this.seed); return r < 0.62 ? (B.withered_grass ?? B.grass) : r < 0.85 ? (B.blighted_soil ?? B.dirt) : B.leaf_litter; }
+    if (bio === BI.desert) return c.canyon < 3.2 && slope > 1 ? B.sandstone : B.sand;
     if (bio === BI.beach) return c.T < 0 ? B.gravel : B.sand;
     if (slope > 3 + (c.mtn > 0.3 ? 0 : 2)) return B.stone;
     if (slope > 2 && c.mtn > 0.3 && hash3(c.x, 3, c.z, this.seed) < 0.5) return B.gravel;
@@ -338,13 +459,13 @@ export class WorldGen {
     const cave = this._caveGrid(ox, oz, Math.min(WORLD_H - 8, maxTop + 4));
     const DUSK = B.duskstone, STONE = B.stone, BED = B.bedrock;
     // solid layers below every column's soil are filled a whole layer at a time
-    let minH = 1e9, bad = false;
-    for (const c of cols) { minH = Math.min(minH, c.h); if (c.biome === BI.badlands) bad = true; }
+    let minH = 1e9, bad = false, peaks = false;
+    for (const c of cols) { minH = Math.min(minH, c.h); if (c.biome === BI.badlands) bad = true; if (c.biome === BI.stony_peaks || c.biome === BI.snowy_peaks) peaks = true; }
     let Lf = Math.min(minH - 14, bad ? SEA - 21 : 1e9);
-    for (let y = 0; y < 5; y++) for (let i = 0; i < 256; i++) d[i + (y << 8)] = (y === 0 || hash3(ox + (i & 15), y, oz + (i >> 4), seed) < 0.6 - y * 0.13) ? BED : (y <= Lf ? DUSK : 0);
-    for (let y = 5; y <= Lf; y++) {
+    void BED; // no bedrock floor any more: the world continues downward (see _deepSection)
+    for (let y = 0; y <= Lf; y++) {
       if (y < 35) d.fill(DUSK, y << 8, (y + 1) << 8);
-      else if (y > 41) d.fill(STONE, y << 8, (y + 1) << 8);
+      else if (y > 41) { d.fill(STONE, y << 8, (y + 1) << 8); if (peaks && B.hollow_stone !== undefined && y > 100) for (let i = 0; i < 256; i++) if (hash3(ox + (i & 15), y, oz + (i >> 4), seed + 31) < 0.015) d[i + (y << 8)] = B.hollow_stone; }
       else for (let i = 0; i < 256; i++) d[i + (y << 8)] = y < 35 + ((hash3(ox + (i & 15), y, oz + (i >> 4), seed + 9) * 6) | 0) ? DUSK : STONE;
     }
     const bands = this._bands || (this._bands = Uint16Array.from({ length: WORLD_H }, (_, y) => this._clayBand(y)));
@@ -352,9 +473,13 @@ export class WorldGen {
       const c = cols[x + z * 16], wx = ox + x, wz = oz + z, h = c.h;
       const slope = this._slope(wx, wz, h);
       c.slope = slope;
-      const top = this._surface(c, slope);
+      let top = this._surface(c, slope);
+      if (TP.aspectSnow && c.water < 0 && top !== B.stone && top !== B.snow_block && h > 212 + c.T * 45) {
+        const gz = this.col(wx, wz + 1).h - this.col(wx, wz - 1).h;   // rising toward +z = facing the cold
+        if (gz >= 2 || h > 232 + c.T * 45) top = B.snow_block;
+      }
       c.top = top;
-      const bio = c.biome, under = c.water > h;
+      const bio = c.biome, under = c.water > h, peak = bio === BI.stony_peaks || bio === BI.snowy_peaks;
       let filler = B.dirt, fd = 3 + ((hash3(wx, 0, wz, seed) * 2) | 0);
       if (top === B.sand || top === B.red_sand) { filler = top; fd = bio === BI.desert ? 5 : 3; }
       else if (top === B.gravel || top === B.clay) { filler = top; fd = 2; }
@@ -363,14 +488,14 @@ export class WorldGen {
       else if (top === B.mud) { filler = B.mud; fd = 3; }
       else if (bio === BI.badlands) { filler = B.red_sand; fd = 1; }
       const base = x + (z << 4);
-      for (let y = Math.max(5, Lf + 1); y <= h; y++) {
+      for (let y = Math.max(0, Lf + 1); y <= h; y++) {
         const dep = h - y;
         let b;
         if (dep === 0) b = top;
         else if (dep <= fd) b = filler;
-        else if (bio === BI.desert && dep <= fd + 6) b = B.sandstone;
+        else if (bio === BI.desert && dep <= fd + (c.canyon < 4 ? 40 : 6)) b = c.canyon < 4 && ((y >> 2) % 3 === 0) ? B.cream_clay : B.sandstone;
         else if (bio === BI.badlands && y > SEA - 20) b = bands[y];
-        else b = y < 35 ? DUSK : y > 41 ? STONE : y < 35 + ((hash3(wx, y, wz, seed + 9) * 6) | 0) ? DUSK : STONE;
+        else b = y < 35 ? DUSK : y > 41 ? (peak && hash3(wx, y, wz, seed + 31) < 0.015 ? B.hollow_stone ?? STONE : STONE) : y < 35 + ((hash3(wx, y, wz, seed + 9) * 6) | 0) ? DUSK : STONE;
         d[base + (y << 8)] = b;
       }
       // water
@@ -382,8 +507,14 @@ export class WorldGen {
       this._carve(d, x, z, c, cave);
     }
     this._ores(d, cx, cz);
+    // the Lumen Growth: rare crystal cave networks with marked entrances
+    if (TP.crystal) placeNetworks(this, d, cx, cz, WORLD_H);
+    // natural features (arches, spires, geodes, sinkholes, fallen giants, ...)
+    if (TP.features) placeFeatures(this, d, cx, cz, WORLD_H);
+    // composed scenes: their elements, then the transition belts that join them to the land
+    if (TP.compose) this._composePass(d, cx, cz, cols);
     // vegetation
-    if (this.flora && typeof this.flora.plantColumn === 'function') this._floraPass(d, cx, cz, cols);
+    if (!TP.vegetation) { /* debug renders */ } else if (this.flora && typeof this.flora.plantColumn === 'function') this._floraPass(d, cx, cz, cols);
     else { this._plants(d, cx, cz, cols); this._trees(d, cx, cz); }
     // structures
     this.st.place(d, 0, cx, cz);
@@ -394,9 +525,17 @@ export class WorldGen {
   _floraView(c) {
     if (c.fv) return c.fv;
     const bd = BIOMES[c.biome], magic = bd.magic ? Math.max(0.9, c.magic) : Math.min(c.magic, 0.5);
-    const blocked = c.road || c.settle > 0.05;   // no trees on roads or in settlements
+    let blocked = c.road || c.settle > 0.05;   // no trees on roads or in settlements
+    let blight = c.blight || 0, compose = c.compose || null;
+    if (TP.compose) {
+      for (const e of this._chunkEls(c.x >> 4, c.z >> 4)) {
+        const dd = COMPOSE.distTo(e, c.x, c.z);
+        if (e.name === 'dead_grove' && dd < e.r + e.belt) blight = Math.max(blight, 1 - Math.max(0, dd - e.r) / e.belt);
+        if ((e.renderer === 'structgen' || e.name === 'trail' || e.kind === 'story') && dd < e.r + 1) blocked = true;   // keep built and scarred ground clear
+      }
+    }
     if (!c.top) { c.slope = this._slope(c.x, c.z, c.h); c.top = this._surface(c, c.slope); }
-    return (c.fv = { surfaceY: c.h, biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic, sub: c.sub },
+    return (c.fv = { surfaceY: c.h, biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic, sub: c.sub, blight, war: c.war }, compose,
       surfaceBlock: blocked ? B.trodden_path : c.top, water: c.water, noTrees: blocked });
   }
   _floraPass(d, cx, cz, cols) {
@@ -411,7 +550,7 @@ export class WorldGen {
     for (let lz = 0; lz < CW; lz++) for (let lx = 0; lx < CW; lx++) {
       const c = cols[lx + lz * 16], wx = ox + lx, wz = oz + lz, v = this._floraView(c);
       flora.plantColumn({ seed, dim: 0, wx, wz, lx, lz, surfaceY: c.h, surfaceBlock: v.surfaceBlock, biome: v.biome, water: c.water, sea: SEA,
-        climate: v.climate, noTrees: v.noTrees, slope: c.slope, set, get, rand: k => hash3(wx, k, wz, seed), sample, gen: this });
+        climate: v.climate, compose: v.compose, noTrees: v.noTrees, slope: c.slope, set, get, rand: k => hash3(wx, k, wz, seed), sample, gen: this });
     }
   }
 
@@ -446,9 +585,9 @@ export class WorldGen {
     // aquifer: some 48-block cells hold a water table inside their caverns
     const aqh = hash3(wx >> 6, 77, wz >> 6, this.seed);
     const aq = aqh < 0.35 ? 30 + ((aqh / 0.35) * 70 | 0) : -1;
-    for (let y = 5; y <= ytop; y++) {
+    for (let y = 1; y <= ytop; y++) {
       const gy = y >> 2, fy = (y & 3) / 4, a = gy * NF, b2 = a + NF;
-      if ((y & 3) === 0 || y === 5) {
+      if ((y & 3) === 0 || y === 1) {
         // segment bounds: values are linear between grid levels, so test the ends
         const c0 = col[a], c1 = col[b2], p0 = col[a + 1], p1 = col[b2 + 1], q0 = col[a + 2], q1 = col[b2 + 2], n0 = col[a + 3], n1 = col[b2 + 3];
         const cheese = Math.max(c0, c1) > 0.42;
@@ -474,7 +613,7 @@ export class WorldGen {
 
   // ---------- ores (blobs, per chunk) ----------
   _ores(d, cx, cz) {
-    const r = mulberry(((cx * 73856093) ^ (cz * 19349663) ^ this.seed) >>> 0);
+    const r = mulberry((hash3(cx, 4401, cz, this.seed) * 4294967296) >>> 0);
     const S = B.stone, D = B.duskstone;
     const blob = (y, n, ore, dusk, repl) => {
       let x = 1 + (r() * 14) | 0, z = 1 + (r() * 14) | 0;
@@ -490,6 +629,7 @@ export class WorldGen {
     const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
     for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), B.coal_ore, B.dusk_coal_ore);
     for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
+    if (B.copper_ore !== undefined) for (let k = 0; k < 14; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), B.copper_ore, B.copper_ore);
     for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
     for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore);
     const c0 = this.col(cx * 16 + 8, cz * 16 + 8);
@@ -655,6 +795,47 @@ export class WorldGen {
   loreAt(x, y, z, dim = 0) { return _loreAt(x, y, z, dim); }
   lootAt(x, y, z, dim = 0) { return _lootAt(x, y, z, dim); }
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
+  // ---- composition hooks (see src/terrain/compose/index.js) ----
+  sceneAt(x, z) { return COMPOSE.sceneAt(this, x, z); }
+  sceneElementsIn(x0, z0, x1, z1, pad = 0) { return COMPOSE.elementsIn(this, x0, z0, x1, z1, pad); }
+  transitionAt(x, z) { return COMPOSE.transitionAt(this, x, z); }
+  crystalNetworksIn(x0, z0, x1, z1) { return networksNear(this, x0, z0, x1, z1); }
+  growthAt(x, y, z) { return growthAt(this, x, y, z); }
+  _chunkEls(cx, cz) {
+    const m = this._celCache || (this._celCache = new Map()), k = cx * 65536 + cz;
+    let v = m.get(k);
+    if (!v) { v = COMPOSE.elementsIn(this, cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15); if (m.size > 4000) m.clear(); m.set(k, v); }
+    return v;
+  }
+  _composePass(d, cx, cz, cols) {
+    const ox = cx * 16, oz = cz * 16, els = this._chunkEls(cx, cz);
+    if (!els.length) return;
+    const cv = new FCanvas(d, ox, oz, WORLD_H);
+    for (const e of els) {
+      const R = COMPOSE.RENDERERS[e.renderer];
+      if (!R) continue;
+      const sc = COMPOSE.sceneAt(this, e.x, e.z);
+      try { R.build(cv, e, sc, this); } catch (err) { /* never break a chunk */ }
+    }
+    const NAT = new Set([B.grass, B.dirt, B.sand, B.red_sand, B.snowy_grass, B.leaf_litter, B.withered_grass, B.blighted_soil, B.scorched_earth, B.ashsoil, B.gravel, B.moss_block, B.deep_moss, B.violet_turf, B.mud, B.coarse_dirt].filter(v => v !== undefined));
+    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+      const c = cols[lx + lz * 16];
+      if (c.water >= 0 || c.road) continue;
+      const t = COMPOSE.transitionAt(this, ox + lx, oz + lz, els);
+      if (!t) continue;
+      c.compose = { kind: t.kind, weight: t.weight };
+      const hsh = hash3(ox + lx, 71, oz + lz, this.seed);
+      if (hsh > t.weight) continue;
+      const pickName = t.mix[Math.floor(hash3(ox + lx, 72, oz + lz, this.seed) * t.mix.length)];
+      if (!pickName) continue;
+      const id = B[pickName === 'coarse' ? 'coarse_dirt' : pickName] ?? (pickName === 'coarse' ? B.dirt : undefined);
+      const i = lx + (lz << 4) + (c.h << 8);
+      if (id !== undefined && NAT.has(d[i])) { d[i] = id; c.fv = null; c.top = id; }
+    }
+  }
+  // natural features whose footprint covers (x,z) (+pad): [{type, x, y, z, r, id}] - for flora and structgen
+  naturalFeatureAt(x, z, pad = 0) { return featuresNear(this, x, z, x, z, pad).filter(f => Math.hypot(f.x - x, f.z - z) <= f.r + pad); }
+  naturalFeaturesIn(x0, z0, x1, z1) { return featuresNear(this, x0, z0, x1, z1); }
 
   // ======================= ember realm (y 0..255) =======================
   genEmber(cx, cz) {
@@ -670,7 +851,7 @@ export class WorldGen {
     for (let z = 0; z < CW; z++) for (let x = 0; x < CW; x++) {
       const wx = ox + x, wz = oz + z, ix = x >> 2, iz = z >> 2, fx = (x & 3) / 4, fz = (z & 3) / 4;
       const a0 = (iz * 5 + ix) * ny, a1 = (iz * 5 + ix + 1) * ny, b0 = ((iz + 1) * 5 + ix) * ny, b1 = ((iz + 1) * 5 + ix + 1) * ny;
-      const ash = this.e2.n2(wx / 50, wz / 50) > 0.3, base = x + (z << 4);
+      const ash = this.e2.n2(wx / 50, wz / 50) > 0.3, base = x + (z << 4), wartPatch = this.e2.n2(wx / 13 + 77, wz / 13) > 0.45;
       const cb = this._emb || (this._emb = new Float32Array(ny));
       const w00 = (1 - fx) * (1 - fz), w10 = fx * (1 - fz), w01 = (1 - fx) * fz, w11 = fx * fz;
       for (let gy = 0; gy < ny; gy++) cb[gy] = g[a0 + gy] * w00 + g[a1 + gy] * w10 + g[b0 + gy] * w01 + g[b1 + gy] * w11;
@@ -688,7 +869,23 @@ export class WorldGen {
         const i = base + (y << 8);
         if (d[i] === B.cinderstone && d[i + 256] === 0 && ash) d[i] = B.ashsoil;
         if (d[i] === 0 && d[i + 256] === B.cinderstone && y > 60 && hash3(wx, y, wz, seed + 3) < 0.02) for (let k = 0; k < 4 && d[base + ((y - k) << 8)] === 0; k++) d[base + ((y - k) << 8)] = B.sunshard;
-        if (d[i] === 0 && d[i - 256] === B.ashsoil && hash3(wx, y, wz, seed + 4) < 0.04) d[i] = B.brown_mushroom;
+        if (d[i] === 0 && d[i - 256] === B.ashsoil) {
+          const hw = hash3(wx, y, wz, seed + 4);
+          if (B.ember_wart_3 !== undefined && wartPatch && hw < 0.35) d[i] = B['ember_wart_' + (hw < 0.2 ? 3 : (hw * 20 | 0) % 3)];
+          else if (hw < 0.04) d[i] = B.brown_mushroom;
+        }
+      }
+    }
+    // buried slag: small hard veins in cinderstone below the lava sea (y 8..26)
+    if (B.buried_slag !== undefined) {
+      const r = mulberry((hash3(cx, 4402, cz, seed) * 4294967296) >>> 0);
+      for (let k = 0; k < 3; k++) {
+        if (r() > 0.6) continue;
+        let x = (r() * 16) | 0, y = 8 + ((r() * 19) | 0), z = (r() * 16) | 0;
+        for (let n = 2 + ((r() * 3) | 0); n > 0; n--) {
+          if (x >= 0 && x < 16 && z >= 0 && z < 16) { const i = x + (z << 4) + (y << 8); if (d[i] === B.cinderstone) d[i] = B.buried_slag; }
+          const m = (r() * 6) | 0; if (m === 0) x++; else if (m === 1) x--; else if (m === 2) z++; else if (m === 3) z--; else if (m === 4) y++; else y--;
+        }
       }
     }
     this.st.place(d, 1, cx, cz);
@@ -759,3 +956,336 @@ export class WorldGen {
     return [0.5, this.col(0, 0).h + 1, 0.5];
   }
 }
+
+// =====================================================================================================
+// Sections: 16^3 cubes keyed (dim, cx, cy, cz) with unbounded y.
+//   y < 0          endless strata below the duskstone (new stone families every ~320 blocks, rarer and
+//                  richer ores, ever larger hollow cave biomes: crystal caverns, magma seas, fungal depths,
+//                  flooded abyss, ancient bones), generated per section from 3D noise only.
+//   0 <= y < 384   the surface band: sliced from a cached generateColumn (2D data, trees, structures).
+//   384 <= y < 600 open sky.  600 <= y < 984: rare sky archipelagos with their own flora.  Above: nothing.
+// Ember (0..255) and Void (0..383) stay finite slabs and answer any cy.
+// Returns null (all air) | { uniform: id } | Uint16Array(4096) with index x + z*16 + y*256.
+// =====================================================================================================
+export const SKY_Y0 = 600, SKY_H = 384;
+const STRATA = ['duskstone', 'gloomrock', 'umbral_stone', 'abyssal_basalt', 'primeval_stone'];
+const CAVE_BIOMES = ['plain', 'crystal', 'magma', 'fungal', 'flooded', 'bones'];
+export const DEEP_BAND = 320;
+
+Object.assign(WorldGen.prototype, {
+  generateSection(dim, cx, cy, cz) {
+    if (dim === 1) return cy < 0 ? { uniform: B.bedrock } : cy >= EMBER_H >> 4 ? null : this._slice(1, cx, cy, cz);
+    if (dim === 2) {
+      if (cy < 0 || cy >= WORLD_H >> 4) return null;
+      return this._slice(2, cx, cy, cz);
+    }
+    if (cy < 0) return this._deepSection(cx, cy, cz);
+    if (cy < WORLD_H >> 4) {
+      if (cy * 16 > this._chunkTop(cx, cz) + 64) return null;
+      return this._slice(0, cx, cy, cz);
+    }
+    if (cy * 16 >= SKY_Y0 && cy * 16 < SKY_Y0 + SKY_H) return this._skySection(cx, cy, cz);
+    return null;
+  },
+  // highest y that can hold blocks in this chunk column (2D only, cheap); includes trees/structures margin and sky isles
+  sectionTop(dim, cx, cz) {
+    if (dim === 1) return EMBER_H - 1;
+    if (dim === 2) return WORLD_H - 1;
+    let t = Math.min(WORLD_H - 1, this._chunkTop(cx, cz) + 64);
+    if (this._skyNearChunk(cx, cz)) {
+      let st = SKY_Y0;
+      for (let z = -8; z <= 24; z += 4) for (let x = -8; x <= 24; x += 4) { const c = this._skyCol(cx * 16 + x, cz * 16 + z); if (c) st = Math.max(st, c.top); }
+      t = Math.max(t, Math.min(SKY_Y0 + SKY_H - 1, st + 48));
+    }
+    return t;
+  },
+  // lowest y with blocks: null = unbounded (the overworld goes down forever)
+  sectionBottom(dim) { return dim === 0 ? null : 0; },
+  // a good standing y in the Ember Realm at (x,z): floor with 2 air above, above the lava sea (y 31), else the bridge deck
+  emberSafeY(x, z) {
+    x = Math.floor(x); z = Math.floor(z);
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16), d = this._column(1, cx, cz), lx = x - cx * 16, lz = z - cz * 16;
+    const at = y => d[lx + (lz << 4) + (y << 8)];
+    const solid = id => id !== 0 && id !== B.lava && id !== B.brown_mushroom && !(id >= (B.ember_wart_0 ?? -9) && id <= (B.ember_wart_3 ?? -9));
+    let best = -1;
+    for (let y = 33; y < EMBER_H - 8; y++) if (solid(at(y - 1)) && at(y) === 0 && at(y + 1) === 0) { if (best < 0 || Math.abs(y - 64) < Math.abs(best - 64)) best = y; if (y > 64) break; }
+    return best > 0 ? best : 59;
+  },
+  // highest terrain or water in and around a chunk (2D only)
+  _chunkTop(cx, cz) {
+    const k = cx * 65536 + cz;
+    this._topCache ||= new Map();
+    let t = this._topCache.get(k);
+    if (t !== undefined) return t;
+    t = 0;
+    for (let z = -8; z < 24; z += 4) for (let x = -8; x < 24; x += 4) { const c = this.col(cx * 16 + x, cz * 16 + z); t = Math.max(t, c.h, c.water); }
+    for (let z = 0; z < 16; z += 15) for (let x = 0; x < 16; x += 15) t = Math.max(t, this.col(cx * 16 + x, cz * 16 + z).h);
+    if (this._topCache.size > 20000) this._topCache.clear();
+    this._topCache.set(k, t);
+    return t;
+  },
+  // LRU of full columns (surface band / ember / void); sections are contiguous 4096-slices of them
+  _column(dim, cx, cz) {
+    this._cols ||= new Map();
+    const k = dim + ':' + cx + ':' + cz;
+    let d = this._cols.get(k);
+    if (d) { this._cols.delete(k); this._cols.set(k, d); return d; }
+    d = this.generateColumn(dim, cx, cz);
+    this._cols.set(k, d);
+    if (this._cols.size > 64) this._cols.delete(this._cols.keys().next().value);
+    return d;
+  },
+  _finish(a) {
+    const v = a[0];
+    for (let i = 1; i < 4096; i++) if (a[i] !== v) return a;
+    return v === 0 ? null : { uniform: v };
+  },
+  _slice(dim, cx, cy, cz) {
+    const d = this._column(dim, cx, cz);
+    return this._finish(d.slice(cy << 12, (cy + 1) << 12));
+  },
+
+  // ---------------- the deep ----------------
+  _deepNoise() {
+    if (this._dn) return this._dn;
+    const S = k => new Simplex(this.seed + 50000 + k * 104729);
+    return (this._dn = { ch: S(1), ta: S(2), tb: S(3), b1: S(4), b2: S(5), st: S(6), lv: S(7) });
+  },
+  // cave biome from two very slow 3D fields (huge regions)
+  _caveBiome(b1, b2, depth) {
+    if (depth < 120) return 0;
+    const a = b1 * 1.6, b = b2 * 1.6;
+    if (Math.abs(a) < 0.18 && Math.abs(b) < 0.18) return 0;
+    if (a > 0.25) return b > 0 ? 1 : 3;          // crystal / fungal
+    if (a < -0.25) return b > 0 ? 2 : 4;          // magma / flooded
+    return b > 0.3 ? 5 : 0;                        // bones
+  },
+  _deepSection(cx, cy, cz) {
+    const N = this._deepNoise(), seed = this.seed, ox = cx * 16, oy = cy * 16, oz = cz * 16;
+    const depthTop = -oy - 15;                     // shallowest depth (blocks below y 0) in this section
+    // 5x5x5 coarse grid of fields
+    const G = this._dgrid || (this._dgrid = new Float32Array(150 * 5));   // y levels: oy-4 .. oy+16
+    let anyCave = false;
+    for (let gz = 0; gz < 5; gz++) for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 6; gy++) {
+      const x = ox + gx * 4, y = oy + (gy - 1) * 4, z = oz + gz * 4, o = ((gz * 5 + gx) * 6 + gy) * 5;
+      G[o] = N.ch.n3(x / 120, y / 70, z / 120) + N.ch.n3(x / 40, y / 28, z / 40) * 0.22;
+      G[o + 1] = N.ta.n3(x / 80, y / 50, z / 80);
+      G[o + 2] = N.tb.n3(x / 80, y / 50, z / 80);
+      G[o + 3] = N.b1.n3(x / 700, y / 300, z / 700);
+      G[o + 4] = N.b2.n3(x / 700, y / 300, z / 700);
+    }
+    const depthMid = -oy - 8;
+    const chT2 = (dm) => 0.5 - Math.min(0.17, dm / 6000), chT = chT2(depthMid);     // caverns grow with depth
+    // can any 4^3 cell hold a cave? (values are linear between grid points)
+    for (let cz2 = 0; cz2 < 4 && !anyCave; cz2++) for (let cx2 = 0; cx2 < 4 && !anyCave; cx2++) for (let cy2 = 0; cy2 < 4 && !anyCave; cy2++) {
+      let cmax = -9, amin = 9, amax = -9, bmin = 9, bmax = -9;
+      for (let k = 0; k < 8; k++) {
+        const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 6 + cy2 + 1 + (k & 1)) * 5;
+        cmax = Math.max(cmax, G[o]); amin = Math.min(amin, G[o + 1]); amax = Math.max(amax, G[o + 1]); bmin = Math.min(bmin, G[o + 2]); bmax = Math.max(bmax, G[o + 2]);
+      }
+      if (cmax > chT || (amin < 0.095 && amax > -0.095 && bmin < 0.095 && bmax > -0.095)) anyCave = true;
+    }
+    // strata: band index per column with a wavy boundary
+    const band = this._bandBuf || (this._bandBuf = new Int16Array(256 * 16));
+    let famMin = 99, famMax = -1;
+    const famOf = (d) => { const k = Math.floor(d / DEEP_BAND); return k <= 0 ? 0 : ((k - 1) % 4) + 1; };
+    const offs = this._offBuf || (this._offBuf = new Float32Array(256));
+    for (let i = 0; i < 256; i++) offs[i] = N.st.n2((ox + (i & 15)) / 260, (oz + (i >> 4)) / 260) * 28 + 40;  // +40: duskstone runs ~40 below y 0
+    for (let i = 0; i < 256; i++) {
+      const f0 = famOf(depthTop + offs[i] - 40 + 0), f1 = famOf(depthTop + 15 + offs[i] - 40);
+      famMin = Math.min(famMin, f0, f1); famMax = Math.max(famMax, f0, f1);
+    }
+    const rng = mulberry((hash3(cx, cy, cz, seed + 4403) * 4294967296) >>> 0);
+    const ores = this._deepOrePlan(rng, depthMid);
+    const fossils = this._fossilsNear(ox, oy, oz);
+    if (!anyCave && famMin === famMax && !ores.length && !fossils.length) return { uniform: B[STRATA[famMin]] };
+    const d = new Uint16Array(4096);
+    void band;
+    // fill stone, carve, fill fluids
+    const colBuf = this._dcol || (this._dcol = new Float32Array(6 * 5));
+    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+      const ix = lx >> 2, iz = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4;
+      const w00 = (1 - fx) * (1 - fz), w10 = fx * (1 - fz), w01 = (1 - fx) * fz, w11 = fx * fz;
+      for (let gy = 0; gy < 6; gy++) for (let f = 0; f < 5; f++) {
+        const o00 = ((iz * 5 + ix) * 6 + gy) * 5 + f, o10 = ((iz * 5 + ix + 1) * 6 + gy) * 5 + f, o01 = (((iz + 1) * 5 + ix) * 6 + gy) * 5 + f, o11 = (((iz + 1) * 5 + ix + 1) * 6 + gy) * 5 + f;
+        colBuf[gy * 5 + f] = G[o00] * w00 + G[o10] * w10 + G[o01] * w01 + G[o11] * w11;
+      }
+      const off = offs[lx + lz * 16] - 40, base = lx + (lz << 4);
+      for (let ly = 0; ly < 16; ly++) {
+        const y = oy + ly, depth = -y, gy = ly >> 2, fy = (ly & 3) / 4, a = (gy + 1) * 5, b = a + 5;
+        const fam = famOf(depth + off);
+        let id = B[STRATA[fam]];
+        if (fam === 0 && B.hollow_duskstone !== undefined && hash3(ox + lx, y, oz + lz, seed + 32) < 0.015) id = B.hollow_duskstone;
+        if (anyCave) {
+          const ch = colBuf[a] + (colBuf[b] - colBuf[a]) * fy;
+          const ta = colBuf[a + 1] + (colBuf[b + 1] - colBuf[a + 1]) * fy, tb = colBuf[a + 2] + (colBuf[b + 2] - colBuf[a + 2]) * fy;
+          if (ch > chT || ta * ta + tb * tb < 0.0075) {
+            const bio = this._caveBiome(colBuf[a + 3] + (colBuf[b + 3] - colBuf[a + 3]) * fy, colBuf[a + 4] + (colBuf[b + 4] - colBuf[a + 4]) * fy, depth);
+            // fluid seas fill 96-high cells up to a level; a thin rock plate at each cell floor keeps them from floating
+            const rel = ((y % 96) + 96) % 96;
+            if ((bio === 2 || bio === 4) && rel <= 1) { d[base + (ly << 8)] = id; continue; }
+            if (bio === 2 && rel < 30) id = B.lava;
+            else if (bio === 4 && rel < 72) id = B.water;
+            else id = 0;
+            d[base + (ly << 8)] = id;
+            if (id === 0) d[base + (ly << 8)] = 0x8000 | bio;   // mark air + biome for decoration pass
+            continue;
+          }
+        }
+        d[base + (ly << 8)] = id;
+      }
+    }
+    // ores (blobs inside the section, host = any stratum stone)
+    const hosts = new Set(STRATA.map(n => B[n]));
+    for (const o of ores) {
+      let x = o.x, y = o.y, z = o.z;
+      for (let k = 0; k < o.n; k++) {
+        if (x >= 0 && x < 16 && y >= 0 && y < 16 && z >= 0 && z < 16) { const i = x + (z << 4) + (y << 8); if (hosts.has(d[i])) d[i] = (d[i] === B.duskstone && o.dusk) ? o.dusk : o.id; }
+        const m = (rng() * 6) | 0;
+        if (m === 0) x++; else if (m === 1) x--; else if (m === 2) z++; else if (m === 3) z--; else if (m === 4) y++; else y--;
+      }
+    }
+    // ancient bones: fossil spines with ribs, embedded in rock or hanging in caverns
+    for (const f of fossils) for (const [x, y, z] of f.vox) { const lx = x - ox, ly = y - oy, lz = z - oz; if (lx >= 0 && lx < 16 && ly >= 0 && ly < 16 && lz >= 0 && lz < 16) d[lx + (lz << 4) + (ly << 8)] = B.ancient_bone_block; }
+    // decoration of cave floors / ceilings / walls by cave biome (stays inside the section)
+    if (anyCave) {
+      for (let ly = 0; ly < 16; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+        const i = lx + (lz << 4) + (ly << 8), v = d[i];
+        if (!(v & 0x8000)) continue;
+        const bio = v & 0x7fff;
+        d[i] = 0;
+        const below = ly > 0 ? d[i - 256] : -1, above = ly < 15 ? d[i + 256] : -1;
+        const r = hash3(ox + lx, oy + ly, oz + lz, seed + 5151);
+        const solidBelow = below > 0 && !(below & 0x8000) && hosts.has(below), solidAbove = above > 0 && !(above & 0x8000) && hosts.has(above);
+        if (bio === 1) {
+          if (solidBelow) { if (r < 0.3) d[i - 256] = B.cave_crystal; if (r < 0.07) d[i] = B.crystal_cluster; }
+          else if (solidAbove && r < 0.1) d[i + 256] = B.cave_crystal;
+        } else if (bio === 3) {
+          if (solidBelow) {
+            d[i - 256] = B.fungal_turf;
+            if (r < 0.08) d[i] = B.glow_fungus;
+            else if (r < 0.012 && ly <= 8 && lx > 1 && lx < 14 && lz > 1 && lz < 14) this._giantFungus(d, lx, ly, lz, r);
+          }
+        } else if (bio === 2 && solidBelow && r < 0.4) d[i - 256] = B.magma_rock;
+        else if (bio === 5 && solidBelow && r < 0.05) d[i] = B.ancient_bone_block;
+      }
+      for (let i = 0; i < 4096; i++) if (d[i] & 0x8000) d[i] = 0;
+    }
+    return this._finish(d);
+  },
+  _giantFungus(d, lx, ly, lz, r) {
+    const h = 3 + Math.floor(r * 300) % 4;
+    for (let k = 0; k < h && ly + k < 16; k++) { const i = lx + (lz << 4) + ((ly + k) << 8); if (d[i] === 0 || (d[i] & 0x8000)) d[i] = B.giant_fungus_stem; }
+    const ty = ly + h;
+    if (ty > 15) return;
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if (Math.abs(a) + Math.abs(b) <= 3) { const i = lx + a + ((lz + b) << 4) + (ty << 8); if (d[i] === 0 || (d[i] & 0x8000)) d[i] = B.giant_fungus_cap; }
+  },
+  // ore blobs per section; richness grows slowly with depth
+  _deepOrePlan(rng, depth) {
+    const m = 1 + depth / 1500, out = [];
+    const add = (p, id, dusk, n0, n1) => { let q = p; while (q > 0) { if (rng() < q) out.push({ id, dusk, x: (rng() * 16) | 0, y: (rng() * 16) | 0, z: (rng() * 16) | 0, n: n0 + ((rng() * (n1 - n0 + 1)) | 0) }); q -= 1; } };
+    add(0.5 / m, B.deep_coal_ore, B.dusk_coal_ore, 5, 12);
+    add(0.75, B.deep_iron_ore, B.dusk_iron_ore, 4, 9);
+    if (B.copper_ore !== undefined && depth < 700) add(0.45, B.copper_ore, B.copper_ore, 4, 9);
+    add(0.25 * m, B.deep_gold_ore, B.dusk_gold_ore, 3, 7);
+    add(0.2 * m, B.deep_azurite_ore, B.dusk_azurite_ore, 3, 7);
+    add(0.06 * m, B.deep_skycrystal_ore, B.dusk_skycrystal_ore, 2, 4);
+    if (depth > 600) add(0.025 * (1 + depth / 2500), B.heartstone_ore, 0, 1, 3);
+    return out;
+  },
+  // fossils live on a 48^3 grid in the 'bones' cave biome (and rarely anywhere deep)
+  _fossilsNear(ox, oy, oz) {
+    const out = [], S = 48, N = this._deepNoise();
+    if (oy > -150) return out;
+    this._fos ||= new Map();
+    for (let gx = Math.floor((ox - 20) / S); gx <= Math.floor((ox + 35) / S); gx++) for (let gy = Math.floor((oy - 10) / S); gy <= Math.floor((oy + 25) / S); gy++) for (let gz = Math.floor((oz - 20) / S); gz <= Math.floor((oz + 35) / S); gz++) {
+      const k = gx + ',' + gy + ',' + gz;
+      let f = this._fos.get(k);
+      if (f === undefined) {
+        f = null;
+        const cx = gx * S + 24, cy = gy * S + 24, cz = gz * S + 24;
+        const bio = this._caveBiome(N.b1.n3(cx / 700, cy / 300, cz / 700), N.b2.n3(cx / 700, cy / 300, cz / 700), -cy);
+        if (hash3(gx, gy, gz, this.seed + 808) < (bio === 5 ? 0.6 : 0.03)) {
+          const vox = [], along = hash3(gx, gy, gz, this.seed + 809) < 0.5, L = 14 + Math.floor(hash3(gx, gy, gz, this.seed + 810) * 16), R = 3 + Math.floor(hash3(gx, gy, gz, this.seed + 811) * 3);
+          for (let t = -L; t <= L; t++) {
+            const sx = along ? cx + t : cx, sz = along ? cz : cz + t, sy = cy + Math.round(Math.sin(t / 7) * 2);
+            vox.push([sx, sy, sz]);
+            if (t % 3 === 0 && Math.abs(t) < L - 2) {
+              const rr = Math.round(R * (1 - (t / L) ** 2) + 1);
+              for (let a = 0; a <= 12; a++) { const ang = a / 12 * Math.PI, o = Math.round(Math.cos(ang) * rr), dy = -Math.round(Math.sin(ang) * rr); vox.push([along ? sx : sx + o, sy + dy, along ? sz + o : sz]); }
+            }
+          }
+          const sk = along ? [cx + L + 2, cy, cz] : [cx, cy, cz + L + 2];
+          for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) vox.push([sk[0] + (along ? 0 : a), sk[1] + b, sk[2] + (along ? a : 0)]);
+          f = { vox };
+        }
+        if (this._fos.size > 5000) this._fos.clear();
+        this._fos.set(k, f);
+      }
+      if (f) out.push(f);
+    }
+    return out;
+  },
+
+  // ---------------- sky archipelagos ----------------
+  _skyMask(x, z) {
+    this._skyN ||= { m: new Simplex(this.seed + 90001), b: new Simplex(this.seed + 90002), d: new Simplex(this.seed + 90003) };
+    const N = this._skyN;
+    return N.m.fbm2(x / 1100, z / 1100, 3) * 1.8 + N.d.n2(x / 90, z / 90) * 0.08;
+  },
+  _skyCol(x, z) {
+    const m = this._skyMask(x, z) - 0.95;
+    if (m <= 0) return null;
+    const N = this._skyN, base = 700 + N.b.n2(x / 1800, z / 1800) * 70;
+    const top = Math.round(base + Math.min(m, 0.25) * 30 + N.d.fbm2(x / 70, z / 70, 2) * 6 * Math.min(1, m * 6));
+    const bot = Math.round(base - Math.sqrt(m) * 90 - N.d.n2(x / 25, z / 25) * 6);
+    return top > bot ? { top, bot } : null;
+  },
+  _skySection(cx, cy, cz) {
+    if (!this._skyNearChunk(cx, cz)) return null;   // quick reject: no island near this chunk
+    this._cols ||= new Map();
+    const key = 'sky:' + cx + ':' + cz;
+    let d = this._cols.get(key);
+    if (!d) { d = this._genSkyColumn(cx, cz); this._cols.set(key, d); if (this._cols.size > 64) this._cols.delete(this._cols.keys().next().value); }
+    const s = (cy * 16 - SKY_Y0) >> 4;
+    return this._finish(d.slice(s << 12, (s + 1) << 12));
+  },
+  _skyNearChunk(cx, cz) {
+    this._skyNear ||= new Map();
+    const k = cx * 65536 + cz;
+    let near = this._skyNear.get(k);
+    if (near === undefined) {
+      near = false;
+      for (let z = -8; z <= 24 && !near; z += 4) for (let x = -8; x <= 24 && !near; x += 4) if (this._skyMask(cx * 16 + x, cz * 16 + z) > 0.89) near = true;
+      if (this._skyNear.size > 20000) this._skyNear.clear();
+      this._skyNear.set(k, near);
+    }
+    return near;
+  },
+  _genSkyColumn(cx, cz) {
+    const d = new Uint16Array(16 * 16 * SKY_H), ox = cx * 16, oz = cz * 16, seed = this.seed, cols = [];
+    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+      const c = this._skyCol(ox + lx, oz + lz);
+      cols.push(c);
+      if (!c) continue;
+      for (let y = c.bot; y <= c.top; y++) {
+        const dep = c.top - y, b = dep === 0 ? B.grass : dep <= 2 ? B.dirt : hash3(ox + lx, y, oz + lz, seed) < 0.03 ? B.azurite_ore : B.cloudstone;
+        d[lx + (lz << 4) + ((y - SKY_Y0) << 8)] = b;
+      }
+    }
+    // flora with its own (magical meadow) character
+    if (flora && typeof flora.plantColumn === 'function') {
+      const set = (lx, y, lz, id, force) => { y -= SKY_Y0; if (lx < 0 || lz < 0 || lx > 15 || lz > 15 || y < 0 || y >= SKY_H || !id) return; const i = lx + (lz << 4) + (y << 8); if (force || d[i] === 0) d[i] = id; };
+      const get = (lx, y, lz) => { y -= SKY_Y0; return (lx < 0 || lz < 0 || lx > 15 || lz > 15 || y < 0 || y >= SKY_H) ? -1 : d[lx + (lz << 4) + (y << 8)]; };
+      const view = (c) => ({ surfaceY: c.top, biome: 'sky_meadow', climate: { temp: 0.2, humid: 0.3, magic: 0.85 }, surfaceBlock: B.grass, water: -1 });
+      const sample = (wx, wz) => { const c = this._skyCol(wx, wz); return c ? view(c) : { surfaceY: -999, biome: 'sky_meadow', climate: { temp: 0, humid: 0, magic: 0 }, surfaceBlock: 0, water: -1, noTrees: true }; };
+      for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+        const c = cols[lx + lz * 16];
+        if (!c) continue;
+        const wx = ox + lx, wz = oz + lz, v = view(c);
+        flora.plantColumn({ seed, dim: 0, wx, wz, lx, lz, surfaceY: c.top, surfaceBlock: B.grass, biome: v.biome, water: -1, sea: -1e9, climate: v.climate, set, get, rand: k => hash3(wx, k, wz, seed), sample, gen: this });
+      }
+    }
+    return d;
+  },
+});

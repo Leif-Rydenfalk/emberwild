@@ -4,7 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME } from './blocks.js';
 import { move, boxFree } from './physics.js';
 import { Effects } from './effects.js';
-import { waterSpeedMul } from './enchant.js';
+import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
@@ -64,25 +64,27 @@ export class Player {
     if (this.mode === 'creative') return;
     const s = this.held(); const d = s && ITEMS[s.id];
     if (!d || !d.durability) return;
-    const unb = s.ench?.endurance || 0;
-    if (unb && Math.random() < unb / (unb + 1)) return;
+    if (Math.random() >= wearChance(s, false)) return;   // Endurance
     s.dmg = (s.dmg || 0) + n;
     if (s.dmg >= d.durability) { this.inv[this.sel] = null; this.game.audio.play('hit'); this.game.ui.toast(`${d.display} broke`); }
     this.game.ui?.refresh();
   }
   armorPoints() { let p = 0; for (const a of this.armor) if (a) p += ITEMS[a.id].armor.points; return p; }
 
-  hurt(amount, cause = 'damage', from) {
+  // attacker: the mob (or projectile owner) that dealt the hit, for Bramblehide
+  hurt(amount, cause = 'damage', from, attacker) {
     if (this.mode === 'creative' || this.dead || this.invuln > 0) return false;
     let dmg = amount * this.fx.hurtMul(cause);
     if (cause !== 'starve' && cause !== 'drown' && cause !== 'void') {
       dmg *= 1 - Math.min(20, this.armorPoints()) / 25;
-      let ward = 0; for (const a of this.armor) if (a?.ench?.warding) ward += a.ench.warding;
-      dmg *= 1 - Math.min(0.6, ward * 0.04);
       for (const a of this.armor) if (a) this.tried.wear.add(a.id);
-      for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < 0.7) { a.dmg = (a.dmg || 0) + 1; if (a.dmg >= ITEMS[a.id].durability) this.armor[i] = null; } }
+      for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < wearChance(a, true)) { a.dmg = (a.dmg || 0) + 1; if (a.dmg >= ITEMS[a.id].durability) this.armor[i] = null; } }
     }
-    if (cause === 'fall') { const ff = this.armor[3]?.ench?.featherstep || 0; dmg *= 1 - Math.min(0.8, ff * 0.12); }
+    dmg *= 1 - protectionReduction(this.armor, cause);   // Warding, Emberward, Blastward, Shaftward, Featherstep
+    if (attacker && attacker !== this && attacker.def && !attacker.dead) {   // Bramblehide returns part of a hit
+      const back = brambleDamage(this.armor);
+      if (back) { this.game.entities.damage(attacker, back, this.pos, 0.2); for (const a of this.armor) if (a?.ench?.bramblehide) a.dmg = (a.dmg || 0) + 2; }
+    }
     dmg = this.fx.absorbDamage(dmg);
     this.health -= dmg; this.hurtTime = 10; this.invuln = 10; this.exhaustion += 0.1;
     if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.vel.x += dx / l * 0.4; this.vel.z += dz / l * 0.4; this.vel.y = 0.36; }
@@ -133,7 +135,7 @@ export class Player {
     // input direction in world space
     let f = input.forward, s = input.strafe;
     this.sneak = input.sneak && !this.flying;
-    if (this.sneak) { f *= 0.3; s *= 0.3; }
+    if (this.sneak) { const k = sneakSpeedMul(this.armor[2]); f *= k; s *= k; }   // Hushstep
     const l = Math.hypot(f, s);
     if (l > 1) { f /= l; s /= l; }
     if (input.sprint && f > 0 && !this.sneak && (this.food > 6 || creative)) this.sprint = true;
@@ -173,8 +175,9 @@ export class Player {
       let acc = this.onGround ? 0.1 * (0.16277136 / (fr * fr * fr)) : 0.02;
       if (this.sprint) acc *= 1.3;
       acc *= this.fx.speedMul();
-      const slow = this.onGround ? BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.2, this.pos.z))].slow : 0;
-      if (slow) acc *= slow;
+      const under = this.onGround ? BLOCKS[Math.max(0, world.get(this.pos.x, this.pos.y - 0.2, this.pos.z))] : null;
+      const soul = under && (under.name === 'ashsoil' || under.name === 'soul_silt') ? soulSpeedMul(this.armor[3]) : 1;   // Soulstride
+      if (soul > 1) acc *= soul; else if (under?.slow) acc *= under.slow;
       this.vel.x += wx * acc; this.vel.z += wz * acc;
       if (input.jump && this.onGround && this.jumpCd === 0) {
         this.vel.y = 0.42 + this.fx.jumpAdd(); this.jumpCd = 10;
@@ -235,9 +238,10 @@ export class Player {
     } else if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 6; } }
     else this.regenTimer = 0;
     if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
-    if (this.headInWater) { this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
+    // Gills stretch each breath
+    if (this.headInWater) { if (Math.random() < 300 / (300 + airBonusTicks(this.armor[0]))) this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
     else this.air = Math.min(300, this.air + 5);
-    if (this.inLava) { this.invuln = Math.min(this.invuln, 0); this.hurt(4, 'lava'); }
+    if (this.inLava) { this.invuln = Math.min(this.invuln, 0); this.hurt(4, 'lava'); this.burnT = Math.max(this.burnT || 0, Math.round(300 * burnTimeMul(this.armor))); }
     const below = BLOCKS[Math.max(0, this.game.world.get(this.pos.x, this.pos.y - 0.1, this.pos.z))];
     if (below.damage && this.onGround && !this.sneak) this.hurt(below.damage, 'burn');
     for (const [ox, oz] of [[0.31, 0], [-0.31, 0], [0, 0.31], [0, -0.31]]) {
@@ -253,6 +257,7 @@ export class Player {
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
     Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], offhand: o.offhand || [null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
+    migrateStacks(this.inv); migrateStacks(this.armor); migrateStacks(this.offhand);   // old enchantment keys are translated on load
     this.fx.load(o.fx);
     this.known = new Set(o.known || []);
     for (const k in this.tried) this.tried[k] = new Set(o.tried?.[k] || []);

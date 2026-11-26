@@ -3,7 +3,6 @@
 import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from '../vendor/jsm/postprocessing/UnrealBloomPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX } from './blocks.js';
 import { buildAtlas, TILE, COLS, registerTextureVariants } from './textures.js';
 import { WorldGen } from './worldgen.js';
@@ -23,7 +22,7 @@ import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
-import { Post } from './post.js';
+import { Post, Glow } from './post.js';
 import { Perf } from './perf.js';
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS } from './registry.js';
 import { applyNames } from './names.js';
@@ -31,8 +30,9 @@ import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
 import { ModHost } from './mods.js';
 import { SMELT, FUEL } from './recipes.js';
-import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare } from './enchant.js';
-import { PICKUP_HOOKS } from './xporbs.js';
+import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare, countBookshelves, migrateStack, migrateStacks, smeltXp } from './enchant.js';
+import { PICKUP_HOOKS, spawnXp } from './xporbs.js';
+import { profileOf, applyProfile } from './kitchen/profile.js';
 import { canWaterlog, setWaterlogged } from './fluids.js';
 import * as Save from './save.js';
 
@@ -64,13 +64,11 @@ class Game {
     this.hemi = new THREE.HemisphereLight(0xffffff, 0x445566, 1.0); this.scene.add(this.hemi);
     this.sunLight = new THREE.DirectionalLight(0xffffff, 0.8); this.sunLight.position.set(0.5, 1, 0.3); this.scene.add(this.sunLight);
     this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.5, 0.35, 0.97);
-    // bloom was ~75% of the GPU frame on an M1 (metrics, 2026-11-26): run it at a quarter of the resolution
-    // per axis-pair (glow is soft anyway) - 4x fewer pixels in every mip
-    { const bs = this.bloom.setSize.bind(this.bloom); this.bloom.setSize = (w, h) => bs(Math.max(1, w >> 1), Math.max(1, h >> 1)); }
-    this.composer.addPass(this.bloom);
-    this.post = new Post(this.composer);
+    { const rp = new RenderPass(this.scene, this.camera); rp.ewName = 'scene'; this.composer.addPass(rp); }
+    // bloom: Glow (src/post.js), 5 tiny passes; UnrealBloomPass took 77-90% of the GPU frame on an M1
+    this.bloom = new Glow(0.5, 0.97);
+    this.bloom.ewName = 'bloom'; this.composer.addPass(this.bloom);
+    this.post = new Post(this.composer, this.bloom); this.post.pass.ewName = 'grade';
     // hand / held item overlay
     this.handScene = new THREE.Scene(); this.handCam = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
     this.handScene.add(new THREE.AmbientLight(0xffffff, 1.4)); const hl = new THREE.DirectionalLight(0xffffff, 1); hl.position.set(-1, 2, 1); this.handScene.add(hl);
@@ -174,7 +172,7 @@ class Game {
   applySettings() {
     const s = this.settings;
     this.world.rd = s.rd; this.camera.fov = s.fov;
-    if (this.renderer.getPixelRatio() !== s.scale) { this.renderer.setPixelRatio(s.scale); this.resize?.(); }
+    this.applyQuality();
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
     this.bloom.strength = s.bloom; this.bloom.enabled = s.bloom > 0.01;
@@ -182,6 +180,14 @@ class Game {
     document.documentElement.style.setProperty('--gui', s.gui);
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();
+  }
+  // render scale and effect quality: the player's settings, lowered by the adaptive optimizer (src/perf.js)
+  // while frames run long. Scale never drops below 0.75 of the player's own scale.
+  applyQuality() {
+    const s = this.settings, q = this.perf?.quality() || { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, rays: 12 };
+    const scale = +(s.scale * Math.max(0.75, q.scaleMul)).toFixed(3);
+    if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
+    this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps; this.post.u.rays.value = q.rays;
   }
   saveSettings() { try { localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }
   resize() {
@@ -213,6 +219,7 @@ class Game {
     this.player.mode = this.meta.mode;
     this.adv = new Advancements(this);
     this.blockEntities = new Map(Object.entries(this.meta.be || {}));
+    for (const be of this.blockEntities.values()) this.migrateBE(be);   // old enchantment keys are translated on load
     this.time = this.meta.time ?? 1000; this.ticks = this.meta.ticks ?? 0;
     this.enchantSeed = this.meta.enchantSeed ?? (this.seed & 0xffff);
     this.dawnRestored = !!this.meta.dawnRestored;
@@ -330,7 +337,10 @@ class Game {
     this.perf?.lap('pump');
     if (this.playing) {
       this.acc += dt;
-      while (this.acc >= 0.05) { this.acc -= 0.05; this.tick(); }
+      // at most 3 ticks a frame: after a hitch, catching up all at once makes the next frame long too
+      let n = 0;
+      while (this.acc >= 0.05 && n++ < 3) { this.acc -= 0.05; this.tick(); }
+      if (this.acc >= 0.05) this.acc = 0.049;
     }
     this.perf?.lap('tick');
     this.render(dt, this.acc / 0.05);
@@ -388,13 +398,14 @@ class Game {
 
   render(dt, alpha) {
     const p = this.player, cam = this.camera;
-    const ip = new THREE.Vector3().lerpVectors(p.prev, p.pos, Math.min(1, alpha));
+    const ip = (this._ip ||= new THREE.Vector3()).lerpVectors(p.prev, p.pos, Math.min(1, alpha));
     const walk = p.prevWalk + (p.walkDist - p.prevWalk) * alpha;
     cam.position.set(ip.x, ip.y + p.eye, ip.z);
     let bobX = 0, bobY = 0;
-    if (this.settings.bob && p.onGround && !p.flying) { const sp = Math.min(1, Math.hypot(p.vel.x, p.vel.z) * 7); bobX = Math.sin(walk * Math.PI) * 0.05 * sp; bobY = -Math.abs(Math.cos(walk * Math.PI)) * 0.07 * sp; }
+    // subtle bob (Leif: the old bob was annoying)
+    if (this.settings.bob && p.onGround && !p.flying) { const sp = Math.min(1, Math.hypot(p.vel.x, p.vel.z) * 7); bobX = Math.sin(walk * Math.PI) * 0.018 * sp; bobY = -Math.abs(Math.cos(walk * Math.PI)) * 0.028 * sp; }
     cam.position.y += bobY;
-    cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.3;
+    cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.12;
     cam.translateX(bobX);
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1);
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
@@ -410,6 +421,7 @@ class Game {
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
+    this.perf?.lap('sky');
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
     if (sight < 1) { u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value);
@@ -418,14 +430,18 @@ class Game {
     this.scene.background = null;
     // a torch (or anything glowing) in either hand lights the space around you
     if (u.heldLight) {
-      const lv = Math.max(...[p.held(), p.offhand?.[0]].map(st => (st && BLOCKS[st.id]?.light) || 0));
+      const h0 = p.held(), h1 = p.offhand?.[0], lv = Math.max((h0 && BLOCKS[h0.id]?.light) || 0, (h1 && BLOCKS[h1.id]?.light) || 0);
       u.heldLight.value.set(ip.x, ip.y + 1.2, ip.z, lv ? lv * 0.75 : 0);
       u.heldLightColor?.value.setRGB(1.0, 0.72, 0.42);
     }
+    this.perf?.lap('lod');
     this.entities.render(alpha, u.time.value);
+    this.perf?.lap('ents');
     this.particles.update(dt);
     this.updateSelection();
     this.updateHand(dt);
+    this.perf?.lap('fx');
+    this.sky.renderClouds(this.renderer, cam);
     this.composer.render();
     if (!this.ui.open || !this.ui.screen?.titleScreen) {
       this.renderer.autoClear = false; this.renderer.clearDepth();
@@ -568,6 +584,7 @@ class Game {
     speed *= p.fx.digMul();
     if (t?.tool === 'sword' && (def.name.includes('leaves') || def.name === 'cactus')) speed = 1.5;
     if (def.name.includes('leaves') && t?.tool === 'hoe') speed = 6;
+    if (def.fastTools && t && (def.fastTools.includes(t.tool) || def.fastTools.includes(t.name))) speed = Math.max(speed, 8);
     const harvest = def.tool !== 'pick' || (correct && t.tier >= def.tier);
     if (p.inWater && !p.onGround) speed /= 5; else if (!p.onGround && !p.flying) speed /= 5; else if (p.headInWater) speed /= 5 / waterDigMul(p.armor[0]);
     const dmg = speed / def.hardness / (harvest ? 30 : 100);
@@ -596,7 +613,7 @@ class Game {
     w.setMany(edits);
     // liquids flow into the hole on their own (fluids.js, through neighbour updates)
     const key = this.beKey(x, y, z), be = this.blockEntities.get(key);
-    if (be) { for (const s of be.items || be.slots || []) if (s) this.dropStack(s, x + 0.5, y + 0.5, z + 0.5); this.blockEntities.delete(key); }
+    if (be) { for (const s of be.items || be.slots || []) if (s) this.dropStack(s, x + 0.5, y + 0.5, z + 0.5); if (be.xp >= 1) spawnXp(this, x + 0.5, y + 0.5, z + 0.5, Math.floor(be.xp)); this.blockEntities.delete(key); }
     if (survival && this.player.mode !== 'creative') {
       const { harvest } = this.breakInfo(def);
       if (this.player.held()) this.player.tried?.dig.add(this.player.held().id);
@@ -607,6 +624,12 @@ class Game {
         const bounty = this.player.held()?.ench?.bounty;
         if (bounty && def.xp) n *= 1 + Math.floor(Math.random() * (bounty + 1));
         if (def.name === 'gravel' && Math.random() < 0.12) drop = B.flint;
+        // shears take the plant itself; by hand plants give their usual chance drops
+        const shears = this.player.held()?.id === B.shears;
+        if (shears && (def.shearDrop !== undefined || def.shearDrops)) {
+          for (const [di, lo, hi, ch] of def.shearDrops || [[def.shearDrop, 1, 1, 1]]) if (di && Math.random() < (ch ?? 1)) this.entities.dropItem(di, lo + Math.floor(Math.random() * ((hi ?? lo) - lo + 1)), x + 0.5, y + 0.4, z + 0.5);
+          drop = 0;
+        } else
         // multi-drop blocks (compound plant cells, flora leaves: sapling/sticks/apples rolled separately)
         if (def.drops && !(this.player.held()?.ench?.gentlehand)) {
           for (const [di0, lo, hi, ch] of def.drops) { const di = typeof di0 === 'function' ? di0() : di0; if (di && Math.random() < ch) { const k = lo + Math.floor(Math.random() * (hi - lo + 1)); if (k > 0) this.entities.dropItem(di, k, x + 0.5, y + 0.4, z + 0.5); } }
@@ -758,7 +781,9 @@ class Game {
     this.eating++;
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
     if (this.eating >= (d.eatTicks ?? 32)) {
-      p.food = Math.min(20, p.food + d.food); p.saturation = Math.min(p.food, p.saturation + d.food * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2);
+      const prof = profileOf(s);   // pot food carries its own nutrition, saturation and effects
+      if (prof) applyProfile(p, prof);
+      else { p.food = Math.min(20, p.food + d.food); p.saturation = Math.min(p.food, p.saturation + d.food * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
       if (d.regen) { p.health = Math.min(20, p.health + 8); }
       p.consumeHeld(); this.audio.play('burp'); this.eating = 0; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }
@@ -794,6 +819,11 @@ class Game {
     }
     return be;
   }
+  // every stack a block entity holds (chests, kilns, stations, pots, shelves, bundles inside them)
+  migrateBE(be) {
+    const walk = (v, d) => { if (!v || typeof v !== 'object' || d > 4) return; if (Array.isArray(v)) { for (const s of v) if (s && typeof s === 'object') { if (s.id !== undefined) { migrateStack(s); if (s.items) walk(s.items, d + 1); } else walk(s, d + 1); } } else for (const k in v) if (typeof v[k] === 'object') walk(v[k], d + 1); };
+    walk(be, 0);
+  }
   isShrineChest(x, y, z) { return this.world.dim === 0 && [B.stone_bricks, B.mossy_cobblestone].includes(this.world.get(x, y - 1, z)) && this.world.get(x + 2, y, z - 2) === B.lore_tablet; }
   fillLoot(be, x, y, z) {
     const r = (k) => hash3(x, y + k, z, this.seed);
@@ -807,8 +837,8 @@ class Game {
       case 'chest': { const k = this.beKey(x, y, z), fresh = !this.blockEntities.has(k), be = this.blockEntity(x, y, z, 'chest'); this.events.emit('chest', k, fresh && be.items.some(Boolean)); this.ui.chestScreen(be.items); break; }
       case 'kiln': this.ui.kilnScreen(this.blockEntity(x, y, z, 'kiln')); break;
       case 'enchant': {
-        let shelves = 0;
-        for (let dy = 0; dy <= 1; dy++) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if ((Math.abs(dx) === 2 || Math.abs(dz) === 2) && this.world.get(x + dx, y + dy, z + dz) === B.bookshelf) shelves++;
+        // classic ring: shelves two away, two high, with open space between them and the table
+        const shelves = countBookshelves((a, b, c) => this.world.get(a, b, c), x, y, z, id => id === B.bookshelf, id => id === 0 || !!BLOCKS[id]?.replaceable);
         this.ui.enchantScreen(shelves); break;
       }
       case 'lore': {
@@ -843,7 +873,7 @@ class Game {
           inp.n--; if (!inp.n) be.slots[0] = null;
           if (out) out.n++; else be.slots[2] = { id: res, n: 1 };
           this.events.emit('smelt', res, 1);
-          this.player.addXp(1);
+          be.xp = (be.xp || 0) + smeltXp(ITEMS[res]?.name);   // classic per-item XP, paid when the output is taken (ui.js kilnScreen)
         }
       } else be.progress = Math.max(0, be.progress - 2);
       const lit = be.burn > 0, id = this.world.get(x, y, z);
@@ -1182,7 +1212,7 @@ class Game {
     if (!r.ok) return false;
     const snap = await r.json(), o = snap.player; if (!o) return false;
     const p = this.player;
-    p.inv = o.inv; p.armor = o.armor || p.armor; if (o.offhand) p.offhand = o.offhand; p.level = o.level; p.xp = o.xp;
+    p.inv = migrateStacks(o.inv); p.armor = migrateStacks(o.armor || p.armor); if (o.offhand) p.offhand = migrateStacks(o.offhand); p.level = o.level; p.xp = o.xp;
     this.ui.refresh(); this.ui.lastStats = null; this.saveWorld();
     return snap.at;
   }

@@ -5,10 +5,16 @@
 import { hash3, mulberry } from './noise.js';
 import { BY_NAME as B } from './blocks.js';
 import './gameplay_blocks.js';
+import { planFor, isStructgenKind, LOOT_ROOM, sceneRenderer } from './structgen/index.js';
+import { worldTerrain } from './structgen/terrain.js';
+import { registerRenderer } from './terrain/compose/registry.js';
+import { inscription } from './structgen/story.js';
 
 const WORLD_H = 384, SEA = 120;
 let ACTIVE = null;
 export function setActiveStructures(s) { ACTIVE = s; }
+// scene elements placed by the composition layer are built by structgen (terrain view cached per generator)
+registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = worldTerrain(gen))));
 
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
@@ -40,25 +46,20 @@ const TITLE = { settlement: 'Scratched board', ruin: 'Worn tablet', desert_ruin:
 const LOOT = {
   settlement: [['bread', 3], ['wheat_seeds', 5], ['apple', 3], ['torch', 6], ['string', 3], ['coal', 4], ['old_coin', 2], ['faded_letter', 1], ['iron_ingot', 1]],
   ruin: [['torch', 4], ['bone', 3], ['old_coin', 3], ['keeper_token', 1], ['lens_shard', 1], ['iron_ingot', 2], ['book', 1], ['azurite', 3]],
-  desert_ruin: [['bone', 4], ['gold_ingot', 2], ['old_coin', 4], ['keeper_token', 1], ['azurite', 3], ['sunshard_dust', 2]],
+  desert_ruin: [['bone', 4], ['gold_ingot', 2], ['old_coin', 4], ['keeper_token', 1], ['azurite', 3], ['sunshard_dust', 2], ['trim_keeper', 1]],
   jungle_ruin: [['bone', 3], ['old_coin', 3], ['lens_shard', 1], ['gold_ingot', 1], ['apple', 2], ['keeper_token', 1]],
   sunken: [['old_coin', 4], ['lens_shard', 1], ['iron_ingot', 2], ['keeper_token', 1], ['gold_ingot', 1]],
   watchtower: [['arrow', 8], ['bow', 1], ['torch', 6], ['bread', 2], ['iron_ingot', 2], ['flint', 3]],
-  vault: [['skycrystal', 2], ['gold_ingot', 4], ['lens_shard', 2], ['keeper_token', 1], ['tarnished_key', 1], ['golden_apple', 1], ['book', 2]],
+  vault: [['skycrystal', 2], ['gold_ingot', 4], ['lens_shard', 2], ['keeper_token', 1], ['tarnished_key', 1], ['golden_apple', 1], ['book', 2], ['trim_vault', 1], ['disc_ember', 1], ['disc_tide', 1]],
   waystone: [['bread', 3], ['apple', 3], ['torch', 8], ['wheat_seeds', 4]],
-  ember_hall: [['ember_sigil', 1], ['gold_ingot', 3], ['ember_quartz', 6], ['obsidian', 2], ['iron_ingot', 3], ['sunshard_dust', 3]],
+  ember_hall: [['ember_sigil', 1], ['gold_ingot', 3], ['ember_quartz', 6], ['obsidian', 2], ['iron_ingot', 3], ['sunshard_dust', 3], ['trim_ember', 1]],
   void_city: [['skycrystal', 1], ['void_eye', 1], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1]],
 };
 
-const STY = {
-  oak: { wall: 'oak_planks', frame: 'oak_log', base: 'cobblestone', roof: 'oak', floor: 'oak_planks' },
-  birch: { wall: 'birch_planks', frame: 'birch_log', base: 'cobblestone', roof: 'oak', floor: 'birch_planks' },
-  pine: { wall: 'pine_planks', frame: 'pine_log', base: 'cobblestone', roof: 'cobblestone', floor: 'pine_planks' },
-  mud: { wall: 'mud_bricks', frame: 'sandstone', base: 'sandstone', roof: 'flat', floor: 'sandstone' },
-  amber: { wall: 'amberwood_planks', frame: 'amberwood_log', base: 'cobblestone', roof: 'thatch', floor: 'amberwood_planks' },
-};
-const WORKSTATIONS = ['anvil', 'grindstone', 'smithing_table', 'fletching_table', 'loom', 'composter', 'cartography_table', 'lectern', 'barrel'];
-const STAIR = { oak: 100, cobblestone: 104, stone_brick: 108 };
+// every profession station (living hamlets draw one per house by trade: structgen/village.js stationFor)
+export const WORKSTATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
+// share of settlements and castles still lived in (the world is broken: most are ruins)
+export const LIVING = { settlement: 0.22, castle: 0.12, manor: 0.04, homestead: 0.12 };
 
 // ---------- chunk canvas ----------
 class Canvas {
@@ -89,7 +90,7 @@ function isLeafy(g) {
 }
 
 export class Structures {
-  constructor(gen) { this.gen = gen; this.seed = gen.seed; this.sites = new Map(); this._wk = null; this._wv = null; }
+  constructor(gen) { this.gen = gen; this.seed = gen.seed; this.sites = new Map(); this._wk = null; this._wv = null; this.T = worldTerrain(gen); }
   h(a, b, c, k = 0) { return hash3(a, b, c, this.seed + 1000 + k); }
 
   // ---------- site selection (cached per cell) ----------
@@ -97,7 +98,7 @@ export class Structures {
     const key = type + gx + ',' + gz;
     if (this.sites.has(key)) return this.sites.get(key);
     let s = null;
-    try { s = SPECS[type] ? this._site_spec(type, gx, gz) : this['_site_' + type](gx, gz); } catch (e) { s = null; }
+    try { s = ALL_SPECS[type] ? this._site_spec(type, gx, gz) : this['_site_' + type](gx, gz); } catch (e) { s = null; }
     if (this.sites.size > 20000) this.sites.clear();
     this.sites.set(key, s);
     return s;
@@ -126,7 +127,8 @@ export class Structures {
       if (!ok || mx - mn > 14) continue;
       for (const size of [520, 160]) { const L = g._lake(Math.floor(x / size), Math.floor(z / size), size); if (L && Math.hypot(L.x - x, L.z - z) < L.r * 1.4 + r + 20) ok = false; }
       if (!ok) continue;
-      return { type: 'settlement', x, z, y: Math.round(c.h), r, style: SETTLE_BIOMES[bio], biome: bio, id: (gx * 7349 + gz * 1931) | 0, gx, gz };
+      const living = this.h(gx, 41, gz) < LIVING.settlement, type = living ? 'settlement' : 'village_ruin';
+      return { type, kind: type, living, x, z, y: Math.round(c.h), r, style: SETTLE_BIOMES[bio], biome: bio, id: (gx * 7349 + gz * 1931) | 0, gx, gz };
     }
     return null;
   }
@@ -252,9 +254,18 @@ export class Structures {
     const cv = new Canvas(d, ox, oz, dim === 1 ? 256 : WORLD_H);
     if (dim === 1) this._ember_bridges(cv);
     for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) {
-      const fn = this['_build_' + (s.kind || s.type)];
+      const k = s.kind || s.type;
+      if (dim === 0 && isStructgenKind(k)) { this.planOf(s).emit(cv, ox, 1, oz, ox + 15, cv.hmax - 1, oz + 15); continue; }
+      const fn = this['_build_' + k];
       if (fn) fn.call(this, cv, s);
     }
+  }
+  // the structgen plan of an overworld instance (built once, cached on the site)
+  planOf(s) { return planFor(s, this.T, this.seed); }
+  // generate one 16^3 section's worth of a structure into a sink {set, get} (sections API)
+  emitSection(sink, dim, cx, cy, cz) {
+    const ox = cx * 16, oy = cy * 16, oz = cz * 16;
+    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) if (dim === 0 && isStructgenKind(s.kind || s.type)) this.planOf(s).emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15);
   }
 
   // ---------- shared pieces ----------
@@ -274,215 +285,7 @@ export class Structures {
   }
   _vines(cv, x, y, z, n) { for (let k = 0; k < n; k++) { if (cv.get(x, y - k, z) !== 0) return; cv.set(x, y - k, z, B.hanging_vines); } }
 
-  // ---------- settlements ----------
-  _plan(s) {
-    if (s.plan) return s.plan;
-    const r = mulberry((s.id ^ this.seed) >>> 0), st = STY[s.style];
-    const n = 4 + Math.floor(r() * 6), houses = [], farms = [];
-    const blocked = [[s.x, s.z, 6]];
-    const free = (x, z, rad) => blocked.every(([bx, bz, br]) => Math.hypot(bx - x, bz - z) > br + rad + 2);
-    for (let i = 0; i < n * 3 && houses.length < n; i++) {
-      const a = r() * 6.283, d = 12 + r() * (s.r - 16);
-      const w = 5 + Math.floor(r() * 3) * 2, l = 5 + Math.floor(r() * 3) * 2, x = Math.round(s.x + Math.cos(a) * d), z = Math.round(s.z + Math.sin(a) * d);
-      const rad = Math.max(w, l) * 0.75;
-      if (!free(x, z, rad)) continue;
-      blocked.push([x, z, rad]);
-      const dx = s.x - x, dz = s.z - z, face = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 0 : 1) : (dz > 0 ? 2 : 3); // door faces the centre
-      houses.push({ x, z, w, l, floors: r() < 0.25 ? 2 : 1, face, work: WORKSTATIONS[Math.floor(r() * WORKSTATIONS.length)], chest: r() < 0.4, stand: r() < 0.12, bed: r() < 0.7, k: i });
-    }
-    for (let i = 0; i < 8 && farms.length < 1 + Math.floor(r() * 3); i++) {
-      const a = r() * 6.283, d = 14 + r() * (s.r - 12), x = Math.round(s.x + Math.cos(a) * d), z = Math.round(s.z + Math.sin(a) * d);
-      if (!free(x, z, 6)) continue;
-      blocked.push([x, z, 6]); farms.push({ x, z, w: 4, l: 5 });
-    }
-    let tower = null;
-    for (let i = 0; i < 10 && !tower; i++) { const a = r() * 6.283, x = Math.round(s.x + Math.cos(a) * 9), z = Math.round(s.z + Math.sin(a) * 9); if (free(x, z, 3)) { tower = { x, z }; blocked.push([x, z, 3]); } }
-    return (s.plan = { st, houses, farms, tower, well: { x: s.x + 4, z: s.z } });
-  }
-  _build_settlement(cv, s) {
-    const P = this._plan(s), y = s.y, st = P.st;
-    const M = n => B[n];
-    // paths from every door to the plaza
-    for (const hs of P.houses) {
-      const [dx, dz] = this._door(hs);
-      this._path(cv, dx, dz, s.x, s.z, y);
-    }
-    // plaza with the hearth bell at the centre (villagers gather here)
-    if (cv.touches(s.x - 4, s.z - 4, s.x + 4, s.z + 4)) {
-      cv.box(s.x - 3, y, s.z - 3, s.x + 3, y, s.z + 3, (x, yy, z) => (x + z) & 1 ? B.cobblestone : B.trodden_path);
-      cv.box(s.x - 3, y + 1, s.z - 3, s.x + 3, y + 4, s.z + 3, 0);
-      cv.set(s.x, y, s.z, B.stone_bricks);
-      cv.set(s.x, y + 1, s.z, B.hearth_bell ?? B.dusk_bell);
-      cv.set(s.x - 3, y + 1, s.z - 3, B.oak_fence); cv.set(s.x - 3, y + 2, s.z - 3, B.old_lantern);
-      cv.set(s.x + 3, y + 1, s.z + 3, B.oak_fence); cv.set(s.x + 3, y + 2, s.z + 3, B.old_lantern);
-    }
-    // well
-    const w = P.well;
-    if (cv.touches(w.x - 2, w.z - 2, w.x + 2, w.z + 2)) {
-      cv.box(w.x - 1, y - 6, w.z - 1, w.x + 1, y, w.z + 1, B.cobblestone);
-      cv.box(w.x, y - 5, w.z, w.x, y - 1, w.z, B.water);
-      cv.set(w.x, y, w.z, B.water);
-      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { cv.set(w.x + a, y + 1, w.z + b, B.oak_fence); cv.set(w.x + a, y + 2, w.z + b, B.oak_fence); }
-      cv.box(w.x - 1, y + 3, w.z - 1, w.x + 1, y + 3, w.z + 1, B.oak_slab);
-    }
-    // the dusk bell tower: landmark seen from afar
-    const t = P.tower;
-    if (t && cv.touches(t.x - 2, t.z - 2, t.x + 2, t.z + 2)) {
-      const H = 13;
-      for (let k = 1; k <= H; k++) for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cv.set(t.x + a, y + k, t.z + b, k > H - 4 ? M(st.frame) : B.stone_bricks);
-      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) cv.footing(t.x + a, y + 1, t.z + b, B.cobblestone);
-      cv.box(t.x - 1, y + H + 1, t.z - 1, t.x + 1, y + H + 1, t.z + 1, B.stone_slab);
-      cv.set(t.x, y + H - 1, t.z, B.dusk_bell); cv.set(t.x, y + H, t.z, B.oak_fence);
-      cv.box(t.x - 1, y + 5, t.z - 1, t.x + 1, y + 5, t.z + 1, M(st.floor));
-      cv.set(t.x, y + 6, t.z, B.old_lantern);
-      this._tablet(cv, t.x, y + 1, t.z, s, 0.35);
-    }
-    for (const f of P.farms) this._farm(cv, f, y, s);
-    for (const hs of P.houses) this._house(cv, hs, y, s, st);
-  }
-  _door(hs) {
-    const hw = hs.w >> 1, hl = hs.l >> 1;
-    return hs.face === 0 ? [hs.x + hw + 1, hs.z] : hs.face === 1 ? [hs.x - hw - 1, hs.z] : hs.face === 2 ? [hs.x, hs.z + hl + 1] : [hs.x, hs.z - hl - 1];
-  }
-  _path(cv, x0, z0, x1, z1, y) {
-    if (!cv.touches(Math.min(x0, x1) - 1, Math.min(z0, z1) - 1, Math.max(x0, x1) + 1, Math.max(z0, z1) + 1)) return;
-    const n = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0));
-    for (let k = 0; k <= n; k++) {
-      const x = Math.round(x0 + (x1 - x0) * k / n), z = Math.round(z0 + (z1 - z0) * k / n);
-      for (const [a, b] of [[0, 0], [1, 0], [0, 1]]) {
-        if (!cv.in(x + a, z + b)) continue;
-        const g = this.gen.col(x + a, z + b).h;
-        const top = cv.get(x + a, g, z + b);
-        if (top === B.grass || top === B.dirt || top === B.sand || top === B.snowy_grass || top === B.leaf_litter || top === B.red_sand) {
-          cv.set(x + a, g, z + b, hash3(x + a, 9, z + b, this.seed) < 0.15 ? B.gravel : B.trodden_path);
-          const ab = cv.get(x + a, g + 1, z + b); if (ab !== 0 && ab !== -1 && (ab === B.tall_grass || isLeafy(ab))) cv.set(x + a, g + 1, z + b, 0);
-        }
-      }
-    }
-  }
-  _farm(cv, f, y, s) {
-    if (!cv.touches(f.x - f.w - 1, f.z - f.l - 1, f.x + f.w + 1, f.z + f.l + 1)) return;
-    for (let x = f.x - f.w - 1; x <= f.x + f.w + 1; x++) for (let z = f.z - f.l - 1; z <= f.z + f.l + 1; z++) {
-      const edge = x === f.x - f.w - 1 || x === f.x + f.w + 1 || z === f.z - f.l - 1 || z === f.z + f.l + 1;
-      cv.box(x, y + 1, z, x, y + 3, z, 0);
-      if (edge) { cv.set(x, y, z, B.oak_log); continue; }
-      if (x === f.x) { cv.set(x, y, z, B.water); continue; }
-      cv.set(x, y, z, B.farmland);
-      cv.set(x, y + 1, z, B['wheat_' + Math.floor(hash3(x, 1, z, this.seed + s.id) * 4)]);
-    }
-    cv.set(f.x - f.w - 1, y + 1, f.z - f.l - 1, B.straw_bale);
-  }
-  _house(cv, hs, y, s, st) {
-    const hw = hs.w >> 1, hl = hs.l >> 1, x0 = hs.x - hw, x1 = hs.x + hw, z0 = hs.z - hl, z1 = hs.z + hl;
-    const FH = 4, top = y + hs.floors * FH;
-    if (!cv.touches(x0 - 2, z0 - 2, x1 + 2, z1 + 2)) return;
-    const W = B[st.wall], F = B[st.frame], BA = B[st.base], FL = B[st.floor];
-    // clear space and footing
-    cv.box(x0 - 1, y + 1, z0 - 1, x1 + 1, top + Math.max(hw, hl) + 3, z1 + 1, 0);
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) { cv.set(x, y, z, BA); cv.footing(x, y, z, BA); }
-    for (let f = 0; f < hs.floors; f++) {
-      const fy = y + f * FH;
-      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-        const ex = x === x0 || x === x1, ez = z === z0 || z === z1;
-        if (f > 0 || true) cv.set(x, fy, z, f === 0 ? FL : FL);
-        if (!ex && !ez) continue;
-        for (let k = 1; k < FH; k++) {
-          const corner = ex && ez;
-          let b = corner ? F : (f === 0 && k === 1 && st.base !== 'sandstone' ? BA : W);
-          const win = !corner && k === 2 && ((ex ? z - hs.z : x - hs.x) % 2 === 0) && Math.abs(ex ? z - hs.z : x - hs.x) > 0;
-          if (win) b = st.roof === 'flat' ? 0 : B.glass_pane;
-          cv.set(x, fy + k, z, b);
-        }
-      }
-      cv.box(x0, fy + FH, z0, x1, fy + FH, z1, FL);
-    }
-    // door
-    const [dx, dz] = this._door(hs);
-    const ix = hs.face === 0 ? x1 : hs.face === 1 ? x0 : hs.x, iz = hs.face === 2 ? z1 : hs.face === 3 ? z0 : hs.z;
-    const axis = hs.face < 2 ? 1 : 0;
-    cv.set(ix, y + 1, iz, 90 + axis * 4); cv.set(ix, y + 2, iz, 90 + axis * 4 + 1); cv.set(ix, y + 3, iz, W);
-    cv.set(dx, y + 1, dz, 0); cv.set(dx, y + 2, dz, 0);
-    // roof
-    const rm = st.roof;
-    if (rm === 'flat') {
-      for (let x = x0 - 1; x <= x1 + 1; x++) for (let z = z0 - 1; z <= z1 + 1; z++) { const e = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1 + 1; cv.set(x, top, z, e ? B.carved_sandstone : B.sandstone); if (e && (x + z) % 2 === 0) cv.set(x, top + 1, z, B.sandstone); }
-    } else {
-      const alongX = hs.w >= hs.l, half = alongX ? hl + 1 : hw + 1;
-      for (let k = 0; k <= half; k++) {
-        const ry = top + k;
-        for (let a = (alongX ? x0 - 1 : z0 - 1); a <= (alongX ? x1 + 1 : z1 + 1); a++) {
-          const lo = (alongX ? hs.z : hs.x) - half + k, hi = (alongX ? hs.z : hs.x) + half - k;
-          for (const [p, side] of [[lo, 0], [hi, 1]]) {
-            const x = alongX ? a : p, z = alongX ? p : a;
-            let b;
-            if (rm === 'thatch') b = B.thatch;
-            else { const mat = rm === 'cobblestone' ? STAIR.cobblestone : STAIR.oak; b = mat + (alongX ? (side === 0 ? 2 : 3) : (side === 0 ? 0 : 1)); }
-            if (lo === hi) b = rm === 'thatch' ? B.thatch : rm === 'cobblestone' ? B.cobblestone : B.oak_slab;
-            cv.set(x, ry, z, b);
-          }
-          // gable wall
-          if (a === (alongX ? x0 : z0) || a === (alongX ? x1 : z1)) for (let p = lo + 1; p < hi; p++) cv.set(alongX ? a : p, ry, alongX ? p : a, W);
-        }
-      }
-    }
-    // inside: one workstation (sets the dweller's trade), bed, light, maybe a chest or a reading stand
-    const inX = hs.face === 0 ? x0 + 1 : x1 - 1, inZ = hs.face === 2 ? z0 + 1 : z1 - 1;
-    cv.set(inX, y + 1, inZ, B[hs.work] ?? B.crafting_table);
-    if (hs.bed) cv.set(hs.face < 2 ? inX : (inX === x0 + 1 ? x1 - 1 : x0 + 1), y + 1, hs.face < 2 ? (inZ === z0 + 1 ? z1 - 1 : z0 + 1) : inZ, B.bed);
-    cv.set(hs.x, y + FH - 1, hs.z, B.old_lantern);
-    if (hs.chest) cv.set(inX === x0 + 1 ? x1 - 1 : x0 + 1, y + 1, inZ, B.chest);
-    if (hs.stand) cv.set(hs.x, y + 1, hs.z, B.reading_stand);
-    if (hs.floors > 1) for (let k = 1; k <= FH; k++) cv.set(x0 + 1, y + k, z0 + 1 + (hs.face === 3 ? 1 : 0), B.ladder);
-  }
-
-  // ---------- old ruins of the Keepers ----------
-  _build_tower(cv, s) {
-    const R = 3 + (s.id & 1), H = 18 + Math.floor(this.h(s.id, 1, 1) * 16), y0 = s.y - 3;
-    if (!cv.touches(s.x - R - 8, s.z - R - 8, s.x + R + 8, s.z + R + 8)) return;
-    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
-      const d = Math.hypot(dx, dz), x = s.x + dx, z = s.z + dz;
-      if (d > R + 0.5) continue;
-      const wall = d > R - 0.6, ang = Math.atan2(dz, dx);
-      const top = y0 + H - Math.floor((Math.sin(ang * 2 + s.id) * 0.5 + 0.5) * H * 0.55) - (this._decay(x, 0, z, s, 0.3) ? 3 : 0);
-      cv.set(x, y0, z, this._lumen(x, y0, z, s));
-      cv.footing(x, y0, z, B.lumen_bricks, 8);
-      for (let y = y0 + 1; y <= y0 + H; y++) {
-        if (!wall) { if (y % 7 === (y0 + 6) % 7 && !this._decay(x, y, z, s, 0.4) && y < top) cv.set(x, y, z, B.oak_planks); else cv.set(x, y, z, 0); continue; }
-        if (y > top) { cv.set(x, y, z, 0); continue; }
-        const door = y <= y0 + 5 && y > y0 + 3 && dz === 0 && dx === R;
-        const slit = y % 6 === 0 && (dx === 0 || dz === 0);
-        cv.set(x, y, z, door || slit ? 0 : y === y0 + 3 && door ? 0 : this._lumen(x, y, z, s, 0.25 + (y < s.y + 4 ? 0.4 : 0)));
-        if (y === top && this._decay(x, y, z, s, 0.4)) this._vines(cv, x + Math.sign(dx), y, z + Math.sign(dz), 2 + (this.h(x, y, z) * 6 | 0));
-      }
-      cv.set(s.x + R, y0 + 3, s.z, 0);
-    }
-    for (let y = y0 + 1; y <= s.y + 1; y++) cv.set(s.x + R, y, s.z, y <= s.y ? 0 : 0);
-    this._chest(cv, s.x - 1, y0 + 1, s.z, s, 0.6);
-    this._tablet(cv, s.x + 1, y0 + 1, s.z + 1, s, 0.4);
-    this._rubble(cv, s, s.x, s.z, R + 7, 22, [B.cracked_lumen_bricks, B.mossy_lumen_bricks, B.mossy_cobblestone]);
-  }
-  _build_hall(cv, s) {
-    const hw = 6, hl = 10, y = s.y - 1;
-    if (!cv.touches(s.x - hw - 6, s.z - hl - 6, s.x + hw + 6, s.z + hl + 6)) return;
-    for (let x = s.x - hw; x <= s.x + hw; x++) for (let z = s.z - hl; z <= s.z + hl; z++) {
-      const ex = Math.abs(x - s.x) === hw, ez = Math.abs(z - s.z) === hl;
-      if (!this._decay(x, 0, z, s, 0.12)) cv.set(x, y, z, this._lumen(x, y, z, s, 0.5));
-      cv.footing(x, y, z, B.cobblestone, 6);
-      const wallH = (ex || ez) ? Math.floor(7 * (0.35 + 0.65 * (Math.sin((x + z) * 0.4 + s.id) * 0.5 + 0.5))) : 0;
-      for (let k = 1; k <= 9; k++) {
-        let b = 0;
-        if (k <= wallH && !(ez && Math.abs(x - s.x) <= 1 && k <= 4)) b = this._lumen(x, y + k, z, s, 0.4);
-        if (!ex && !ez && (x - s.x) % 4 === 0 && Math.abs(x - s.x) === 4 && (z - s.z) % 4 === 0) b = k <= 3 + Math.floor(this.h(x, 2, z) * 5) ? B.lumen_pillar : 0;
-        cv.set(x, y + k, z, b);
-      }
-      if (!ex && !ez && this._decay(x, 1, z, s, 0.1)) cv.set(x, y + 1, z, B.cracked_lumen_bricks);
-      if (!ex && !ez && this._decay(x, 2, z, s, 0.05)) cv.set(x, y + 1, z, B.moss_block);
-    }
-    cv.box(s.x - 1, y + 1, s.z + hl - 3, s.x + 1, y + 1, s.z + hl - 2, B.lumen_pillar);
-    this._tablet(cv, s.x, y + 2, s.z + hl - 2, s, 0.5);
-    this._chest(cv, s.x + 3, y + 1, s.z - hl + 2, s, 0.5);
-    this._rubble(cv, s, s.x, s.z, hl + 6, 30, [B.cracked_lumen_bricks, B.lumen_bricks, B.mossy_cobblestone]);
-  }
+  // settlements, Keeper towers and halls are built by structgen (village.js, ruins.js)
   _build_desert_ruin(cv, s) {
     const y = s.y - 5;
     if (!cv.touches(s.x - 12, s.z - 12, s.x + 12, s.z + 12)) return;
@@ -682,6 +485,16 @@ export class Structures {
 export function loreAt(x, y, z, dim = 0) {
   const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
   const kind = s ? (s.kind || s.type) : 'wild';
+  if (s && dim === 0 && isStructgenKind(kind)) {
+    // the place's own story: one worn line (two at most), sometimes only a mark; altars say less
+    const P = ACTIVE.planOf(s), st = P.story, m = P.markerAt(x, y, z), hsh = k => hash3(x, y + k, z, ACTIVE.seed + 4242);
+    const pages = [];
+    if (hsh(0) < 0.2) pages.push(MARKS[Math.floor(hsh(1) * MARKS.length)]);
+    else { pages.push(inscription(st, hsh(2))); if (hsh(3) < 0.25 && st.lines.length > 1) { const p2 = inscription(st, hsh(4)); if (p2 !== pages[0]) pages.push(p2); } }
+    if (m && m.altar && st.secret && hsh(5) < 0.5) pages.push(st.secret.text);
+    if (['tower', 'hall', 'castle'].includes(kind) && hsh(7) < 0.35) { const t = ACTIVE.sanctumNear(x, z); if (t) { const a = Math.atan2(t.z - z, t.x - x); pages.push('below, ' + ['toward sunrise', 'toward the warm wind', 'toward sunset', 'toward the cold'][((Math.round(a / (Math.PI / 2)) % 4) + 4) % 4]); } }
+    return { id: kind + ':' + s.id + ':' + Math.floor(hsh(0) * 1e6), kind, title: st.title || TITLE[kind] || TITLE.wild, pages, story: { who: st.who, event: st.event, state: st.state } };
+  }
   const key = kind === 'tower' || kind === 'hall' ? 'ruin' : kind;
   const pool = FRAG[key] && FRAG[key].length ? FRAG[key] : MARKS;
   const hsh = (k) => hash3(x, y + k, z, (ACTIVE ? ACTIVE.seed : 0) + 4242);
@@ -704,8 +517,15 @@ export function loreAt(x, y, z, dim = 0) {
 export function lootAt(x, y, z, dim = 0) {
   const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
   const kind = s ? (s.kind || s.type) : 'ruin';
-  const pool = LOOT[kind === 'tower' || kind === 'hall' ? 'ruin' : kind] || LOOT.ruin;
-  const r = mulberry(((x * 73856093) ^ (y * 19349663) ^ (z * 83492791) ^ (ACTIVE ? ACTIVE.seed : 0)) >>> 0);
+  let pool = LOOT[kind === 'tower' || kind === 'hall' ? 'ruin' : kind] || LOOT.ruin;
+  if (s && dim === 0 && isStructgenKind(kind)) {
+    // by piece type: the room the chest stands in, plus what the story says was left behind
+    const P = ACTIVE.planOf(s), m = P.markerAt(x, y, z);
+    if (m && m.table && LOOT_ROOM[m.table]) pool = LOOT_ROOM[m.table];
+    const hints = (P.story.lootHints || []).filter(n => B[n] !== undefined).map(n => [n, 2]);
+    if (hints.length) pool = pool.concat(hints);
+  }
+  const r = mulberry((hash3(x, y, z, (ACTIVE ? ACTIVE.seed : 0) + 4412) * 4294967296) >>> 0);
   const out = [], n = 3 + Math.floor(r() * 4), used = new Set();
   for (let k = 0; k < n; k++) {
     const [name, max] = pool[Math.floor(r() * pool.length)];
@@ -724,37 +544,56 @@ export function lootAt(x, y, z, dim = 0) {
 // where: land (dry, gentle), under (below land), coast (beach/shallow sea), deep (deep ocean floor), swamp
 export const SPECS = {
   mine: { cell: 2400, p: 0.7, where: 'under', r: 100 },
-  dungeon: { cell: 1500, p: 0.7, where: 'under', r: 6 },
+  dungeon: { cell: 1500, p: 0.7, where: 'under', r: 34 },
   tomb: { cell: 3400, p: 0.85, where: 'land', biomes: ['desert'], r: 14 },
   jungle_shrine: { cell: 3400, p: 0.85, where: 'land', biomes: ['rainforest'], r: 9 },
   hermit_hut: { cell: 2600, p: 0.8, where: 'swamp', biomes: ['swamp'], r: 6 },
   snow_dome: { cell: 2600, p: 0.8, where: 'land', biomes: ['snowy_tundra'], r: 5 },
   shipwreck: { cell: 2800, p: 0.7, where: 'coast', r: 12 },
   citadel: { cell: 7000, p: 0.8, where: 'deep', r: 24 },
-  manor: { cell: 9000, p: 0.9, where: 'land', biomes: ['dark_forest'], r: 20, flat: 4 },
+  manor: { cell: 9000, p: 0.9, where: 'land', biomes: ['dark_forest', 'forest', 'birch_forest', 'meadow', 'pine_taiga'], r: 50, flat: 4 },
   raider_camp: { cell: 4200, p: 0.75, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
   deep_city: { cell: 8000, p: 0.85, where: 'under', r: 58 },
   trail_ruin: { cell: 3600, p: 0.75, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
   ruined_gate: { cell: 2800, p: 0.6, where: 'land', r: 6 },
+  // structgen kinds (appended: earlier type indices, and so earlier sites, stay where they were)
+  castle: { cell: 9000, p: 0.9, where: 'castle', r: 75 },
 };
-const SPEC_TYPES = Object.keys(SPECS);
+// small story places (structgen sites.js). Kept out of SPECS until src/lore maps them (lone_house <- homestead,
+// burned_farmstead; new lore kinds battlefield, siege_camp, plague_pit); they use the built-in story fallback.
+export const STORY_SITES = {
+  homestead: { cell: 1700, p: 0.55, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna', 'snowy_tundra', 'dark_forest', 'swamp', 'desert'], r: 22 },
+  burned_farmstead: { cell: 2600, p: 0.5, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'savanna', 'pine_taiga'], r: 22 },
+  battlefield: { cell: 3800, p: 0.6, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
+  siege_camp: { cell: 4600, p: 0.5, where: 'land', r: 26 },
+  plague_pit: { cell: 3200, p: 0.5, where: 'land', r: 14 },
+};
+const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES);
+const SPEC_TYPES = Object.keys(ALL_SPECS);
 Object.assign(LOOT, {
+  castle: [['iron_ingot', 4], ['gold_ingot', 3], ['old_coin', 6], ['arrow', 12], ['bread', 3], ['book', 1], ['iron_sword', 1], ['golden_apple', 1]],
+  village_ruin: [['bread', 2], ['wheat_seeds', 5], ['torch', 4], ['string', 3], ['old_coin', 2], ['faded_letter', 1], ['bone', 3]],
+  homestead: [['bread', 3], ['apple', 3], ['wheat_seeds', 6], ['string', 2], ['old_coin', 1], ['faded_letter', 1]],
+  burned_farmstead: [['coal', 4], ['bone', 3], ['old_coin', 1], ['faded_letter', 1]],
+  battlefield: [['arrow', 12], ['bone', 6], ['iron_ingot', 2], ['old_coin', 4], ['iron_sword', 1]],
+  siege_camp: [['arrow', 16], ['bread', 3], ['iron_ingot', 3], ['old_coin', 5], ['bow', 1]],
+  plague_pit: [['bone', 8], ['old_coin', 2], ['faded_letter', 1]],
   mine: [['torch', 12], ['coal', 8], ['iron_ingot', 4], ['bread', 3], ['mine_track', 12], ['gold_ingot', 2], ['azurite', 4], ['iron_pickaxe', 1], ['blastkeg', 2]],
   dungeon: [['bone', 6], ['string', 5], ['bread', 2], ['iron_ingot', 3], ['gold_ingot', 2], ['golden_apple', 1], ['bow', 1], ['arrow', 10], ['book', 1]],
   tomb: [['bone', 6], ['gold_ingot', 5], ['azurite', 5], ['skycrystal', 1], ['golden_apple', 1], ['old_coin', 6], ['blastkeg', 3], ['potsherd', 2]],
   jungle_shrine: [['bone', 4], ['gold_ingot', 4], ['skycrystal', 1], ['lens_shard', 1], ['arrow', 12], ['old_coin', 4]],
   hermit_hut: [['red_mushroom', 4], ['brown_mushroom', 4], ['spore_sac', 3], ['book', 2], ['glowcap', 2], ['faded_letter', 1]],
   snow_dome: [['bread', 3], ['coal', 6], ['leather', 4], ['golden_apple', 1], ['book', 1], ['faded_letter', 1]],
-  shipwreck: [['old_coin', 8], ['iron_ingot', 4], ['gold_ingot', 3], ['azurite', 4], ['bread', 3], ['tide_scale', 1], ['faded_letter', 1]],
-  citadel: [['tide_scale', 4], ['gold_ingot', 6], ['skycrystal', 2], ['lens_shard', 2], ['golden_apple', 1]],
-  manor: [['book', 3], ['gold_ingot', 4], ['skycrystal', 2], ['golden_apple', 1], ['iron_ingot', 5], ['old_coin', 6], ['tarnished_key', 1], ['bow', 1]],
+  shipwreck: [['old_coin', 8], ['iron_ingot', 4], ['gold_ingot', 3], ['azurite', 4], ['bread', 3], ['tide_scale', 1], ['faded_letter', 1], ['trim_tide', 1]],
+  citadel: [['tide_scale', 4], ['gold_ingot', 6], ['skycrystal', 2], ['lens_shard', 2], ['golden_apple', 1], ['trim_tide', 1]],
+  manor: [['book', 3], ['gold_ingot', 4], ['skycrystal', 2], ['golden_apple', 1], ['iron_ingot', 5], ['old_coin', 6], ['tarnished_key', 1], ['bow', 1], ['trim_dusk', 1]],
   raider_camp: [['arrow', 16], ['bow', 1], ['iron_ingot', 3], ['bread', 4], ['raw_meat', 4], ['old_coin', 4], ['iron_sword', 1]],
-  sanctum: [['void_eye', 2], ['book', 4], ['skycrystal', 2], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1], ['iron_ingot', 4]],
-  deep_city: [['hush_echo', 3], ['skycrystal', 3], ['golden_apple', 2], ['lens_shard', 2], ['book', 2], ['skycrystal_pickaxe', 1], ['tarnished_key', 1]],
+  sanctum: [['void_eye', 2], ['book', 4], ['skycrystal', 2], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1], ['iron_ingot', 4], ['trim_dusk', 1]],
+  deep_city: [['hush_echo', 3], ['skycrystal', 3], ['golden_apple', 2], ['lens_shard', 2], ['book', 2], ['skycrystal_pickaxe', 1], ['tarnished_key', 1], ['trim_hush', 1], ['disc_hush', 1], ['disc_coin', 1]],
   trail_ruin: [['potsherd', 3], ['old_coin', 3], ['keeper_token', 1], ['faded_letter', 1], ['lens_shard', 1]],
   ruined_gate: [['gold_ingot', 4], ['obsidian', 3], ['flint_striker', 1], ['ember_quartz', 4], ['golden_apple', 1]],
-  bastion: [['gold_ingot', 8], ['gold_block', 1], ['ember_core', 2], ['ember_sigil', 1], ['golden_apple', 1], ['ember_quartz', 8]],
+  bastion: [['gold_ingot', 8], ['gold_block', 1], ['ember_core', 2], ['ember_sigil', 1], ['golden_apple', 1], ['ember_quartz', 8], ['upgrade_template', 1], ['ember_wart', 4], ['trim_ember', 1]],
   void_ship: [['drift_wings', 1], ['skycrystal', 2], ['void_eye', 1], ['golden_apple', 1]],
 });
 Object.assign(FRAG, {
@@ -772,9 +611,10 @@ const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 Object.assign(Structures.prototype, {
   // ---------- generic site selection ----------
   _site_spec(type, gx, gz) {
-    const S = SPECS[type], g = this.gen, ti = SPEC_TYPES.indexOf(type) + 11;
+    const S = ALL_SPECS[type], g = this.gen, ti = SPEC_TYPES.indexOf(type) + 11;
     if (this.h(gx, 1, gz, ti * 31) > S.p) return null;
     const m = Math.max(S.r + 30, 80);
+    let best = null;
     for (let k = 0; k < 8; k++) {
       const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
       const c = g.col(x, z), bn = g.biomes[c.biome].name;
@@ -787,6 +627,7 @@ Object.assign(Structures.prototype, {
       else if (S.where === 'coast') { if (!(bn === 'beach' || ((bn === 'ocean') && c.h > SEA - 22))) continue; }
       else if (S.where === 'deep') { if (bn !== 'deep_ocean' || c.h > SEA - 26) continue; }
       else if (S.where === 'swamp') { if (c.h < SEA - 3) continue; }
+      else if (S.where === 'castle') { const cs = this._castleSite(x, z, c, bn); if (!cs) continue; if (!best || cs.score > best.score) best = Object.assign(cs, { type, kind: type, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz, r: S.r, living: this.h(gx, 63, gz, ti) < LIVING.castle }); continue; }
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
       if (type === 'mine') s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40));
@@ -794,9 +635,23 @@ Object.assign(Structures.prototype, {
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < s.y + 50) continue; }
       if (s.y < 8) continue;
+      if (type === 'manor') s.living = this.h(gx, 64, gz, ti) < LIVING.manor;
+      if (type === 'homestead') s.living = this.h(gx, 64, gz, ti) < LIVING.homestead;
       return s;
     }
-    return null;
+    return best;
+  },
+  // a castle wants high ground that commands its surroundings, dry and not too broken on top
+  _castleSite(x, z, c, bn) {
+    if (c.water >= 0 || c.h < SEA + 4 || c.h > 250 || ['ocean', 'deep_ocean', 'river', 'beach', 'swamp', 'snowy_peaks', 'mushroom_isles'].includes(bn)) return null;
+    if (c.road || c.river < 8 || this.settlementNear(x, z, 140)) return null;
+    const g = this.gen;
+    let mn = 1e9, mx = -1e9, ring = 0;
+    for (const [a, b] of [[-26, -26], [26, -26], [-26, 26], [26, 26], [0, 0], [0, 26], [26, 0], [0, -26], [-26, 0], [-13, -13], [13, 13], [13, -13], [-13, 13]]) { const h = g.col(x + a, z + b).h; mn = Math.min(mn, h); mx = Math.max(mx, h); if (g.col(x + a, z + b).water >= 0) return null; }
+    if (mx - mn > 12) return null;
+    for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; ring += g.col(Math.round(x + Math.cos(a) * 60), Math.round(z + Math.sin(a) * 60)).h; }
+    const prom = c.h - ring / 8;
+    return { x, z, y: c.h, score: prom * 1.5 - (mx - mn) * 1.5 };
   },
   // nearest keeper sanctum (for clues / a pointing item): {x,y,z} or null
   sanctumNear(x, z, cells = 2) {
@@ -810,7 +665,7 @@ Object.assign(Structures.prototype, {
   },
   _nearSpecs(out, x0, z0, x1, z1) {
     for (const t of SPEC_TYPES) {
-      const S = SPECS[t], pad = S.r + 16;
+      const S = ALL_SPECS[t], pad = S.r + 16;
       for (let gx = Math.floor((x0 - pad) / S.cell); gx <= Math.floor((x1 + pad) / S.cell); gx++) for (let gz = Math.floor((z0 - pad) / S.cell); gz <= Math.floor((z1 + pad) / S.cell); gz++) {
         const s = this._cell(t, gx, gz);
         if (s && s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
@@ -820,69 +675,7 @@ Object.assign(Structures.prototype, {
   _carveAir(cv, x, y, z, s, wet) { cv.set(x, y, z, wet && y <= SEA ? B.water : 0); },
   _mix(x, y, z, s, a, b, p) { return hash3(x, y, z, this.seed + s.id * 7) < p ? b : a; },
 
-  // ---------- abandoned mine ----------
-  _minePlan(s) {
-    if (s.plan) return s.plan;
-    const r = mulberry((s.id ^ this.seed ^ 0x51ed) >>> 0), segs = [], rooms = [[s.x, s.z]], R = s.r - 6;
-    const q = [0, 1, 2, 3].map(d => [s.x + DIRS[d][0] * 3, s.z + DIRS[d][1] * 3, d, 0]);
-    while (q.length && segs.length < 36) {
-      const [x, z, dir, depth] = q.shift(), L = 10 + Math.floor(r() * 24), [dx, dz] = DIRS[dir];
-      const ex = x + dx * L, ez = z + dz * L;
-      if (Math.abs(ex - s.x) > R || Math.abs(ez - s.z) > R) continue;
-      segs.push({ x0: x, z0: z, x1: ex, z1: ez, dir, spawner: r() < 0.12, chest: r() < 0.3 });
-      if (depth < 5) {
-        const nb = 1 + Math.floor(r() * 2.3);
-        for (let k = 0; k < nb; k++) { const nd = r() < 0.45 ? dir : dir < 2 ? 2 + Math.floor(r() * 2) : Math.floor(r() * 2); q.push([ex, ez, nd, depth + 1]); }
-        if (r() < 0.25) rooms.push([ex, ez]);
-      }
-    }
-    return (s.plan = { segs, rooms });
-  },
-  _build_mine(cv, s) {
-    const P = this._minePlan(s), y = s.y, g = this.gen;
-    const ok = (x, z) => cv.in(x, z) && g.col(x, z).h > y + 7;
-    for (const [rx, rz] of P.rooms) {
-      if (!cv.touches(rx - 4, rz - 4, rx + 4, rz + 4)) continue;
-      for (let x = rx - 3; x <= rx + 3; x++) for (let z = rz - 3; z <= rz + 3; z++) {
-        if (!ok(x, z)) continue;
-        for (let k = 0; k <= 3; k++) cv.set(x, y + k, z, 0);
-        const f = cv.get(x, y - 1, z); if (f === 0 || f === B.water || f === B.lava) cv.set(x, y - 1, z, B.oak_planks);
-      }
-    }
-    for (const sg of P.segs) {
-      const [dx, dz] = DIRS[sg.dir], px = dz !== 0 ? 1 : 0, pz = dx !== 0 ? 1 : 0;
-      if (!cv.touches(Math.min(sg.x0, sg.x1) - 3, Math.min(sg.z0, sg.z1) - 3, Math.max(sg.x0, sg.x1) + 3, Math.max(sg.z0, sg.z1) + 3)) continue;
-      const L = Math.abs(sg.x1 - sg.x0) + Math.abs(sg.z1 - sg.z0);
-      for (let t = 0; t <= L; t++) {
-        const cx = sg.x0 + dx * t, cz = sg.z0 + dz * t, sup = t % 5 === 0;
-        for (let o = -1; o <= 1; o++) {
-          const x = cx + px * o, z = cz + pz * o;
-          if (!ok(x, z)) continue;
-          for (let k = 0; k <= 2; k++) cv.set(x, y + k, z, 0);
-          const f = cv.get(x, y - 1, z); if (f === 0 || f === B.water || f === B.lava) cv.set(x, y - 1, z, B.oak_planks);
-          if (o === 0 && !this._decay(x, 1, z, s, 0.12)) cv.set(x, y, z, B.mine_track);
-          if (sup) { if (o !== 0) { cv.set(x, y, z, B.oak_fence); cv.set(x, y + 1, z, B.oak_fence); } cv.set(x, y + 2, z, B.oak_planks); if (o === 0 && t % 15 === 0) cv.set(x, y + 1, z, B.torch); }
-          else if (o !== 0 && this._decay(x, y + 2, z, s, sg.spawner ? 0.3 : 0.05)) cv.set(x, y + 2, z, B.silk_web);
-        }
-        if (sg.chest && t === (L >> 1)) { const x = cx + px * 2, z = cz + pz * 2; if (ok(x, z)) { cv.set(x, y + 1, z, 0); cv.set(x, y, z, B.chest); } }
-      }
-      if (sg.spawner && ok(sg.x1, sg.z1)) { cv.set(sg.x1, y, sg.z1, B.spawner_cage); cv.set(sg.x1, y + 1, sg.z1, B.silk_web); }
-    }
-  },
-
-  // ---------- dungeon room ----------
-  _build_dungeon(cv, s) {
-    const y = s.y;
-    if (!cv.touches(s.x - 5, s.z - 4, s.x + 5, s.z + 4)) return;
-    cv.box(s.x - 4, y - 1, s.z - 3, s.x + 4, y + 4, s.z + 3, (x, yy, z) => {
-      const wall = Math.abs(x - s.x) === 4 || Math.abs(z - s.z) === 3 || yy === y - 1 || yy === y + 4;
-      return wall ? this._mix(x, yy, z, s, B.cobblestone, B.mossy_cobblestone, yy === y - 1 ? 0.7 : 0.4) : 0;
-    });
-    cv.set(s.x, y, s.z, B.spawner_cage);
-    cv.set(s.x - 3, y, s.z + 2, B.chest);
-    if (this.h(s.id, 5, 5) < 0.5) cv.set(s.x + 3, y, s.z - 2, B.chest);
-  },
-
+  // mines and dungeons are built by structgen (mine.js, dungeon.js)
   // ---------- sand-buried tomb ----------
   _build_tomb(cv, s) {
     const y = s.y, R = 10;
@@ -1036,67 +829,7 @@ Object.assign(Structures.prototype, {
     this._tablet(cv, s.x + 5, y + 1, s.z + 5, s, 0.3);
   },
 
-  // ---------- dark-forest manor ----------
-  _build_manor(cv, s) {
-    const hx = 15, hz = 11, FH = 6, NF = 3, y = s.y;
-    if (!cv.touches(s.x - hx - 2, s.z - hz - 2, s.x + hx + 2, s.z + hz + 2)) return;
-    const x0 = s.x - hx, x1 = s.x + hx, z0 = s.z - hz, z1 = s.z + hz;
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-      if (!cv.in(x, z)) continue;
-      cv.set(x, y, z, B.cobblestone); cv.footing(x, y, z, B.cobblestone, 12);
-      for (let k = 1; k <= NF * FH + 8; k++) cv.set(x, y + k, z, 0);
-    }
-    const roomType = (rx, rz, f) => { const r = hash3(rx, f, rz, this.seed + s.id); return r < 0.15 ? 'library' : r < 0.25 ? 'store' : r < 0.4 ? 'bed' : r < 0.46 ? 'cage' : r < 0.52 ? 'secret' : 'hall'; };
-    for (let f = 0; f < NF; f++) {
-      const fy = y + f * FH;
-      for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
-        if (!cv.in(x, z)) continue;
-        const ex = x === x0 || x === x1, ez = z === z0 || z === z1, corner = ex && ez;
-        const ix = (x - x0) % 6 === 0, iz = (z - z0) % 6 === 0 && z !== z0 + 24;
-        if (f > 0) cv.set(x, fy, z, B.duskwood_planks);
-        for (let k = 1; k < FH; k++) {
-          let b = 0;
-          if (ex || ez) {
-            b = corner || (ex && (z - z0) % 6 === 0) || (ez && (x - x0) % 6 === 0) ? B.duskwood_log : k === 1 ? B.cobblestone : B.duskwood_planks;
-            if (!corner && b === B.duskwood_planks && (k === 2 || k === 3) && ((ex ? z : x) % 3 === 0)) b = B.glass_pane;
-          } else if (ix || iz) {
-            const mid = ix ? (z - z0) % 6 === 3 : (x - x0) % 6 === 3;
-            b = mid && k <= 2 ? 0 : B.duskwood_planks;
-          }
-          cv.set(x, fy + k, z, b);
-        }
-        // room contents keyed by room cell
-        const rx = Math.floor((x - x0) / 6), rz = Math.floor((z - z0) / 6), lx = (x - x0) % 6, lz = (z - z0) % 6;
-        if (ex || ez || ix || iz) continue;
-        const rt = roomType(rx, rz, f);
-        if (rt === 'library' && (lx === 1 || lx === 5) && lz !== 3) for (let k = 1; k <= 3; k++) cv.set(x, fy + k, z, B.bookshelf);
-        if (rt === 'store' && lx === 1 && lz === 1) cv.set(x, fy + 1, z, B.chest);
-        if (rt === 'bed' && lx === 2 && lz === 2) cv.set(x, fy + 1, z, B.bed);
-        if (rt === 'cage' && lx === 3 && lz === 3) cv.set(x, fy + 1, z, B.spawner_cage);
-        if (rt === 'cage' && hash3(x, fy, z, this.seed + 3) < 0.15) cv.set(x, fy + FH - 1, z, B.silk_web);
-        if (rt === 'secret' && lx === 3 && lz === 3) { cv.set(x, fy + 1, z, B.chest); }
-        if (lx === 3 && lz === 3 && rt === 'hall') cv.set(x, fy + FH - 1, z, B.old_lantern);
-      }
-      // secret rooms are walled off completely
-    }
-    for (let f = 0; f < NF; f++) for (let rx = 0; rx < 5; rx++) for (let rz = 0; rz < 4; rz++) if (roomType(rx, rz, f) === 'secret') {
-      const ax = x0 + rx * 6, az = z0 + rz * 6, fy = y + f * FH;
-      for (const [a, b] of [[3, 0], [3, 6], [0, 3], [6, 3]]) for (let k = 1; k <= 2; k++) if (ax + a > x0 && ax + a < x1 && az + b > z0 && az + b < z1) cv.set(ax + a, fy + k, az + b, B.duskwood_planks);
-    }
-    for (let f = 0; f < NF - 1; f++) for (let k = 1; k <= FH; k++) cv.set(x0 + 1, y + f * FH + k, z0 + 3, B.ladder);
-    cv.box(s.x - 1, y + 1, z1, s.x + 1, y + 3, z1, 0); cv.set(s.x, y + 1, z1, 90); cv.set(s.x, y + 2, z1, 91);
-    // hipped roof
-    for (let k = 0; k <= 8; k++) {
-      const ry = y + NF * FH + k;
-      for (let x = x0 - 1 + k; x <= x1 + 1 - k; x++) for (let z = z0 - 1 + k; z <= z1 + 1 - k; z++) {
-        const e = x === x0 - 1 + k || x === x1 + 1 - k || z === z0 - 1 + k || z === z1 + 1 - k;
-        if (e || k === 8) cv.set(x, ry, z, k % 2 ? B.duskwood_planks : B.cobblestone);
-      }
-      if (z0 - 1 + k >= z1 + 1 - k) break;
-    }
-    this._tablet(cv, s.x + 2, y + 1, s.z, s, 0.3, B.reading_stand);
-  },
-
+  // manors are built by structgen (manor.js)
   // ---------- raider camp ----------
   _build_raider_camp(cv, s) {
     const y = s.y, H = 18;
@@ -1189,7 +922,7 @@ Object.assign(Structures.prototype, {
   // ---------- the deep city ----------
   _deepPlan(s) {
     if (s.plan) return s.plan;
-    const r = mulberry((s.id ^ this.seed ^ 0xdee9) >>> 0), bl = [];
+    const r = mulberry((hash3(s.id, 4414, 0, this.seed) * 4294967296) >>> 0), bl = [];
     for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
       if (Math.abs(i) <= 1 && Math.abs(j) <= 1) continue;
       const bx = s.x + i * 14 + Math.round((r() - 0.5) * 4), bz = s.z + j * 14 + Math.round((r() - 0.5) * 4);

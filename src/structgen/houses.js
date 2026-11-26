@@ -1,0 +1,175 @@
+// Houses and village buildings: one parametric builder (footprint, storeys, wall style, jetty, roof form,
+// pitch, chimney, porch, windows, rooms) and role generators that draw wide parameter ranges, so two
+// buildings of the same role rarely match.
+import { BY_NAME as B } from '../blocks.js';
+import { H, DIRS } from './core.js';
+import { roof, levelSite, DOOR, vines, tower } from './arch.js';
+import { furnish } from './interior.js';
+
+// spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground }
+export function house(plan, s) {
+  const { P, D, story } = s, y = s.y, fh = s.fh || 4, nf = s.floors || 1, seed = s.seed | 0;
+  const living = story?.living, sev = story?.severity ?? 0.5, flags = story?.flags || {};
+  const jet = s.jetty && nf > 1 ? 1 : 0, axisX = s.axisX;
+  const roofY = y + nf * fh;
+  // footprint per floor (upper floors jut out along the cross axis)
+  const fp = f => f === 0 || !jet ? [s.x0, s.z0, s.x1, s.z1] : axisX ? [s.x0, s.z0 - 1, s.x1, s.z1 + 1] : [s.x0 - 1, s.z0, s.x1 + 1, s.z1];
+  const [tx0, tz0, tx1, tz1] = fp(nf - 1);
+  const top = roofY - 1;
+  // ground: platform with a stone plinth, terrain blended around
+  levelSite(plan, s.x0, s.z0, s.x1, s.z1, y, { margin: s.margin ?? 2, clear: nf * fh + 10, surface: s.ground ?? B.grass, found: (x, yy, z) => P.rough(x, yy, z), retain: (x, yy, z) => P.rough(x, yy, z) });
+  const doorD = s.door, [ddx, ddz] = DIRS[doorD];
+  const doorX = ddx ? (ddx > 0 ? s.x1 : s.x0) : (s.doorOff ?? ((s.x0 + s.x1) >> 1)), doorZ = ddz ? (ddz > 0 ? s.z1 : s.z0) : (s.doorOff ?? ((s.z0 + s.z1) >> 1));
+  const boarded = flags.boarded && !living;
+  const roofLoss = living ? 0 : Math.min(1, (flags.roofLoss || 0.15) * sev * (flags.burn ? 1.3 : 1) + (story?.age === 'ruined' ? 0.35 : 0));
+  const winEvery = s.winEvery || 3;
+  // walls of every floor
+  plan.op(tx0, y, tz0, tx1, top, tz1, c => {
+    for (let f = 0; f < nf; f++) {
+      const [a0, b0, a1, b1] = fp(f), fy = y + f * fh;
+      const style = s.style === 'mixed' ? (f === 0 ? 'stone' : 'timber') : s.style;
+      c.cols(a0, b0, a1, b1, (x, z) => {
+        const ex = x === a0 || x === a1, ez = z === b0 || z === b1, corner = ex && ez;
+        // floor
+        c.set(x, fy, z, f === 0 ? (ex || ez ? P.rough(x, fy, z) : P.plank(x, fy, z)) : P.plank(x, fy, z));
+        for (let k = 1; k < fh; k++) {
+          const yy = fy + k;
+          if (!(ex || ez)) { c.set(x, yy, z, 0); continue; }
+          const along = ex ? z - b0 : x - a0, len = ex ? b1 - b0 : a1 - a0;
+          const post = corner || (style !== 'stone' && along % winEvery === 0) ;
+          let blk;
+          if (style === 'stone') blk = corner ? ((k & 1) ? P.trim(x, yy, z) : P.stone(x, yy, z)) : P.stone(x, yy, z);
+          else if (style === 'mud') blk = corner ? P.log(x, yy, z) : (k === fh - 1 ? P.log(x, yy, z) : P.stone(x, yy, z));
+          else if (style === 'plank') blk = post ? P.log(x, yy, z) : P.plank(x, yy, z);
+          else blk = post || k === fh - 1 ? P.log(x, yy, z) : (P.plaster || P.plank(x, yy, z));
+          if (f === 0 && k === 1 && style !== 'stone' && style !== 'mud') blk = P.rough(x, yy, z);
+          // windows
+          const isWin = !corner && along > 1 && along < len - 1 && (along % winEvery) === (winEvery >> 1) && (k === 2 || (k === 3 && fh >= 5));
+          if (isWin) blk = living || H(x, yy, z, seed + 3) > 0.45 + sev * 0.4 ? P.glass : 0;
+          // door
+          if (f === 0 && x === doorX && z === doorZ && (k === 1 || k === 2)) blk = boarded ? P.plank(x, yy, z) : living ? DOOR(ddx ? 1 : 0, k - 1) : 0;
+          if (f === 0 && x === doorX && z === doorZ && k === 3) blk = P.trim(x, yy, z);
+          if (D && D.on && !D.keep(x, yy, z, top, y)) blk = 0;
+          c.set(x, yy, z, blk);
+        }
+      });
+      // jetty brackets under the overhang
+      if (f > 0 && jet) c.cols(a0, b0, a1, b1, (x, z) => {
+        const outX = axisX ? false : (x === a0 || x === a1), outZ = axisX ? (z === b0 || z === b1) : false;
+        if ((outX || outZ) && ((axisX ? x - a0 : z - b0) % winEvery === 0)) c.set(x, fy - 1, z, P.S.stair + (axisX ? (z === b0 ? 2 : 3) : (x === a0 ? 0 : 1)));
+      });
+    }
+  });
+  // boarded door: a plank cross on the outside
+  if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
+  // roof
+  const gable = (x, yy, z) => (D && D.on && !D.keep(x, yy, z, 1e9)) ? 0 : (s.style === 'stone' ? P.stone(x, yy, z) : (P.plaster && H(x, yy, z, seed) < 0.8 ? P.plaster : P.plank(x, yy, z)));
+  roof(plan, s.roof, tx0, tz0, tx1, tz1, roofY, axisX, s.R || P.R, gable, null, { over: s.over ?? 1, loss: roofLoss, seed: seed + 9, trim: P.trim(0, 0, 0), rafter: flags.burn ? (B.charred_planks ?? P.W.log) : P.W.log });
+  // chimney on a gable end, outside
+  if (s.chimney) {
+    const end = s.chimney > 0 ? 1 : 0;
+    const cxp = axisX ? (end ? tx1 + 1 : tx0 - 1) : ((tx0 + tx1) >> 1) + 1, czp = axisX ? ((tz0 + tz1) >> 1) + 1 : (end ? tz1 + 1 : tz0 - 1);
+    const span = axisX ? (tz1 - tz0) : (tx1 - tx0), ch = roofY + (s.roof === 'steep' ? span : span >> 1) + 2;
+    plan.op(cxp, y - 8, czp, cxp, ch + 1, czp, c => {
+      const g = c.ground(cxp, czp);
+      for (let yy = Math.min(g, y); yy <= ch; yy++) if (!D || !D.on || D.keep(cxp, yy, czp, ch, y)) c.set(cxp, yy, czp, P.rough(cxp, yy, czp));
+      if (!D || !D.on) c.set(cxp, ch + 1, czp, P.S.wall);
+    });
+  }
+  // porch lantern / bench by the door
+  if (s.porch) plan.op(doorX + ddx * 2 - 1, y, doorZ + ddz * 2 - 1, doorX + ddx * 2 + 1, y + 3, doorZ + ddz * 2 + 1, c => {
+    const lx = doorX + ddx + (ddx ? 0 : 1), lz = doorZ + ddz + (ddz ? 0 : 1);
+    if (living || H(lx, 1, lz, seed) < 0.4) { c.set(lx, y + 1, lz, P.W.fence); c.set(lx, y + 2, lz, living ? P.lantern : 0); }
+    const bx = doorX + ddx - (ddx ? 0 : 1), bz = doorZ + ddz - (ddz ? 0 : 1);
+    c.soft(bx, y + 1, bz, s.porch === 2 ? B.barrel : 100 + (ddx ? (ddx > 0 ? 1 : 0) : (ddz > 0 ? 3 : 2)));
+    // a stone step down to the path
+    c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);
+  });
+  // rooms
+  for (let f = 0; f < nf; f++) {
+    const [a0, b0, a1, b1] = fp(f), fy = y + f * fh;
+    const ix0 = a0 + 1, iz0 = b0 + 1, ix1 = a1 - 1, iz1 = b1 - 1;
+    const types = (s.rooms && s.rooms[f]) || ['cottage'];
+    const doors = f === 0 ? [[doorX - ddx, doorZ - ddz]] : [];
+    const ladder = [ix0, iz1];
+    if (nf > 1) doors.push(ladder);
+    if (types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6) {
+      // split along the ridge axis with a plank partition and a doorway
+      const mid = axisX ? ((ix0 + ix1) >> 1) + (H(seed, f, 1, 3) < 0.5 ? 0 : 1) : ((iz0 + iz1) >> 1);
+      const cross = axisX ? ((iz0 + iz1) >> 1) : ((ix0 + ix1) >> 1);
+      plan.op(axisX ? mid : ix0, fy + 1, axisX ? iz0 : mid, axisX ? mid : ix1, fy + fh - 1, axisX ? iz1 : mid, c => c.box(axisX ? mid : ix0, fy + 1, axisX ? iz0 : mid, axisX ? mid : ix1, fy + fh - 1, axisX ? iz1 : mid, (x, yy, z) => {
+        const onDoor = (axisX ? z : x) === cross && yy <= fy + 2;
+        return onDoor ? 0 : (D && D.on && !D.keep(x, yy, z, top, y)) ? 0 : P.plank(x, yy, z);
+      }));
+      const dA = axisX ? [mid - 1, cross] : [cross, mid - 1], dB = axisX ? [mid + 1, cross] : [cross, mid + 1];
+      furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]) }, types[0], story, { work: s.work });
+      furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]) }, types[1], story, { work: f === 0 ? null : s.work });
+    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors }, types[0], story, { work: s.work });
+    // ladder to the floor above (and a hole in that floor)
+    if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); });
+  }
+  // overgrowth: vines on the walls of old houses
+  if (!living && (flags.overgrow || D?.a.vines > 0)) for (let k = 0; k < 4; k++) {
+    const side = Math.floor(H(seed, k, 1, 5) * 4), [vx, vz] = DIRS[side];
+    const x = vx ? (vx > 0 ? s.x1 + 1 : s.x0 - 1) : s.x0 + 1 + Math.floor(H(seed, k, 2, 5) * (s.x1 - s.x0 - 1)), z = vz ? (vz > 0 ? s.z1 + 1 : s.z0 - 1) : s.z0 + 1 + Math.floor(H(seed, k, 3, 5) * (s.z1 - s.z0 - 1));
+    if (H(seed, k, 4, 5) < 0.6) vines(plan, x, top, z, 2 + Math.floor(H(seed, k, 5, 5) * (top - y - 1)));
+  }
+  plan.piece({ x0: s.x0, y0: y, z0: s.z0, x1: s.x1, y1: roofY + 8, z1: s.z1 }, s.role || 'house');
+}
+
+// ---------- role generators: draw a house spec of a role with wide ranges ----------
+// rng: Rand; P: palette; returns spec without position (w, d along x/z, floors, ...)
+export function houseSpec(rng, role, P, story) {
+  const roofs = P.R.name === 'flat' ? ['flat'] : P.R.name === 'thatch' ? ['gable', 'hip', 'steep'] : ['gable', 'gable', 'steep', 'hip'];
+  const styles = P.stoneK === 'sand' || P.stoneK === 'mud' ? ['mud', 'stone'] : P.plaster ? ['timber', 'timber', 'mixed', 'stone', 'plank'] : ['plank', 'stone', 'mixed'];
+  const s = { role, style: rng.pick(styles), roof: rng.pick(roofs), floors: 1, fh: rng.pick([4, 4, 5]), chimney: rng.chance(0.55) ? (rng.chance(0.5) ? 1 : -1) : 0, porch: rng.chance(0.6) ? rng.int(1, 2) : 0, winEvery: rng.pick([2, 3, 3, 4]), over: rng.pick([0, 1, 1, 1]) };
+  switch (role) {
+    case 'hut': s.w = rng.odd(5, 7); s.d = rng.odd(5, 7); s.rooms = [['cottage']]; s.fh = 4; s.style = rng.pick(['plank', P.plaster ? 'timber' : 'plank', 'mud'].filter(x => x !== 'mud' || styles.includes('mud'))); break;
+    case 'cottage': s.w = rng.int(6, 9); s.d = rng.int(5, 8); s.rooms = [['cottage']]; break;
+    case 'longhouse': s.w = rng.int(11, 15); s.d = rng.int(6, 8); s.rooms = [['cottage', 'store']]; s.roof = s.roof === 'flat' ? 'flat' : rng.pick(['steep', 'gable', 'hip']); break;
+    case 'townhouse': s.w = rng.int(7, 10); s.d = rng.int(6, 9); s.floors = 2; s.jetty = s.style === 'timber' || s.style === 'mixed' ? rng.chance(0.7) : false; s.rooms = [['cottage', 'kitchen'], ['bedroom']]; break;
+    case 'farmhouse': s.w = rng.int(9, 12); s.d = rng.int(7, 9); s.floors = rng.chance(0.4) ? 2 : 1; s.rooms = [['kitchen', 'cottage'], ['bedroom', 'store']]; break;
+    case 'smithy': s.w = rng.int(7, 10); s.d = rng.int(6, 8); s.style = rng.pick(['stone', 'mixed', s.style]); s.rooms = [['smithy']]; s.chimney = 1; break;
+    case 'tavern': s.w = rng.int(11, 14); s.d = rng.int(8, 10); s.floors = 2; s.jetty = rng.chance(0.5); s.rooms = [['hall', 'kitchen'], ['bedroom', 'bedroom']]; s.chimney = 1; break;
+    case 'granary': s.w = rng.int(6, 8); s.d = rng.int(6, 8); s.rooms = [['store']]; s.porch = 0; break;
+    case 'barn': s.w = rng.int(10, 14); s.d = rng.int(8, 10); s.fh = 6; s.style = rng.pick(['plank', 'plank', s.style]); s.rooms = [['stable', 'store']]; s.roof = s.roof === 'flat' ? 'flat' : 'steep'; s.chimney = 0; break;
+    case 'shop': s.w = rng.int(6, 8); s.d = rng.int(6, 8); s.floors = rng.chance(0.5) ? 2 : 1; s.rooms = [['shop'], ['bedroom']]; break;
+    default: s.w = 7; s.d = 6; s.rooms = [['cottage']];
+  }
+  if (s.floors === 1 && s.roof !== 'flat' && rng.chance(0.2)) s.fh = 5;
+  s.axisX = s.w >= s.d ? !rng.chance(0.15) : rng.chance(0.15);
+  return s;
+}
+
+// place a spec at (x,z) facing door dir; returns the spec with coordinates
+export function placeHouse(plan, spec, x, z, y, door, ctx) {
+  const s = Object.assign({}, spec, ctx);
+  const w = door < 2 ? spec.d : spec.w, d = door < 2 ? spec.w : spec.d;   // keep the long side along the street
+  s.x0 = x - (w >> 1); s.x1 = s.x0 + w - 1; s.z0 = z - (d >> 1); s.z1 = s.z0 + d - 1;
+  s.axisX = door < 2 ? !spec.axisX : spec.axisX;
+  s.y = y; s.door = door;
+  house(plan, s);
+  return s;
+}
+
+// a chapel: nave + optional bell tower; stained glass, pews, altar
+export function chapel(plan, x, z, y, door, ctx) {
+  const { P, D, story, rng } = ctx;
+  const L = rng.int(11, 16), Wd = rng.odd(7, 9), alongX = door < 2;
+  const x0 = alongX ? x - (L >> 1) : x - (Wd >> 1), x1 = alongX ? x0 + L - 1 : x0 + Wd - 1, z0 = alongX ? z - (Wd >> 1) : z - (L >> 1), z1 = alongX ? z0 + Wd - 1 : z0 + L - 1;
+  const s = { x0, z0, x1, z1, y, floors: 1, fh: rng.int(6, 7), style: 'stone', roof: P.R.name === 'flat' ? 'flat' : 'steep', axisX: alongX, door, chimney: 0, porch: 0, winEvery: 2, rooms: [['chapel']], P, D, story, rng, seed: ctx.seed, role: 'chapel', ground: ctx.ground };
+  // stained glass palette for this chapel
+  const glass = ['red_stained_glass', 'blue_stained_glass', 'yellow_stained_glass', 'purple_stained_glass', 'green_stained_glass'].map(n => B[n]).filter(v => v !== undefined);
+  const P2 = Object.assign({}, P, { glass: glass.length ? glass[Math.floor(H(ctx.seed, 1, 2, 3) * glass.length)] : P.glass });
+  s.P = P2;
+  // the altar end is the far side from the door: rotate furnishing axis
+  house(plan, s);
+  if (rng.chance(0.75)) {
+    const [dx, dz] = DIRS[door];
+    const tx = alongX ? (dx > 0 ? x1 - 2 : x0 + 2) : (rng.chance(0.5) ? x0 - 3 : x1 + 3), tz = alongX ? (rng.chance(0.5) ? z0 - 3 : z1 + 3) : (dz > 0 ? z1 - 2 : z0 + 2);
+    levelSite(plan, tx - 2, tz - 2, tx + 2, tz + 2, y, { margin: 1, clear: 4, surface: ctx.ground, found: (a, b, c) => P.rough(a, b, c) });
+    tower(plan, { cx: tx, cz: tz, y, h: s.fh + rng.int(6, 10), r: 2, shape: 'square', roof: P.R.name === 'flat' ? 'flat' : 'pyramid', P, D, stairs: false, slits: true, R: P.R, roofLoss: story.living ? 0 : (story.flags.roofLoss || 0.2) * story.severity, seed: ctx.seed, door: [door] });
+    plan.put(tx, y + s.fh + 4, tz, B.dusk_bell);
+  }
+  return s;
+}

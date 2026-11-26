@@ -34,6 +34,7 @@ shaped(['PPP', 'P P', 'PPP'], { P: PLANKS }, B.chest);
 shaped(['WWW', 'PPP'], { W: [43, 44, 45, 46, 47, 48, 49, 50, 51], P: PLANKS }, B.bed);
 shaped(['PP', 'PP', 'PP'], { P: PLANKS }, B.oak_door, 3);
 shaped(['S S', 'SSS', 'S S'], { S: B.stick }, B.ladder, 3);
+if (B.snowball) shaped(['SS', 'SS'], { S: B.snowball }, B.snow_block);
 shaped(['SPS', 'SPS'], { S: B.stick, P: PLANKS }, B.oak_fence, 3);
 shaped(['MMM'], { M: B.stone_bricks }, B.stone_slab, 6);
 shaped(['MMM'], { M: PLANKS }, B.oak_slab, 6);
@@ -82,6 +83,8 @@ shaped(['S S', 'S S', 'SSS'], { S: B.oak_slab }, B.composter);
 shaped(['PP', 'WW', 'WW'], { P: B.paper, W: PLANKS }, B.cartography_table);
 shaped(['SSS', ' B ', ' S '], { S: B.oak_slab, B: B.bookshelf }, B.lectern);
 shaped(['PSP', 'P P', 'PSP'], { P: PLANKS, S: B.oak_slab }, B.barrel);
+shaped(['GGG', 'GSG', 'OOO'], { G: B.glass, S: B.triad_star, O: B.obsidian }, B.beacon);
+shaped(['EEE', 'EEE', 'EEE'], { E: B.lumen_shard }, B.lumen_block); shapeless([B.lumen_block], B.lumen_shard, 9);
 
 Object.assign(SMELT, {
   [B.iron_ore]: B.iron_ingot, [B.gold_ore]: B.gold_ingot, [B.sand]: B.glass, [B.cobblestone]: B.stone, [B.clay]: B.bricks,

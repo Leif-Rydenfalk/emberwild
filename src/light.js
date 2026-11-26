@@ -1,7 +1,8 @@
-// Illumination: sky light (0-15) from a per-column vertical beam plus flood fill, and coloured
-// block light propagated per RGB channel. Pure functions over typed arrays so the worker can run
-// them on a section-sized region (the section plus a margin wide enough for light to cross
-// section and column borders: 14 blocks sideways, one full section above and below).
+// Illumination: sky light (0-15) entering from above (the worker traces a per-column vertical beam
+// down from the column's sky top) plus flood fill, and coloured block light propagated per RGB
+// channel. Pure functions over typed arrays so the worker can run them on a section-sized region
+// (the section plus a margin wide enough for light to cross section borders: 14 blocks sideways,
+// one full section above and below).
 
 // Emitter colours by block name (normalised so the brightest channel is 1). A block def may
 // override with `lightColor: [r,g,b]` or `lightColor: 0xRRGGBB`.
@@ -22,6 +23,29 @@ export const LIGHT_COLORS = {
   brown_mushroom: [0.9, 0.75, 0.55],
 };
 export const DEFAULT_LIGHT = [1.0, 0.86, 0.66];
+// name patterns for families of emitters (checked in order after the exact table)
+export const LIGHT_RULES = [
+  [/^lava/, [1.0, 0.42, 0.12]],                         // flowing lava levels, lava_fall
+  [/^pale_flame/, [0.42, 0.72, 1.0]],                   // soul-ish blue fire
+  [/^fire_|^campfire/, [1.0, 0.56, 0.2]],               // fire ages, campfire
+  [/_lit$|^kiln|oven|furnace/, [1.0, 0.6, 0.28]],       // lit kilns and ovens
+  [/candle/, [1.0, 0.78, 0.45]],
+  [/^beacon/, [0.72, 1.0, 1.0]],                        // cyan-white
+  [/tide_lantern/, [0.5, 0.9, 1.0]],
+  [/lantern/, [1.0, 0.7, 0.35]],
+  [/glow_fungus|glowshroom|glowcap|cap_glow|fungus_cap/, [0.45, 0.95, 0.85]],
+  [/violet/, [0.75, 0.45, 1.0]],
+  [/^hush/, [0.55, 0.6, 1.0]],
+  [/crystal|prism/, [0.62, 0.85, 1.0]],
+  [/glowmoss|glow_moss|glowfern|glow_vine/, [0.55, 1.0, 0.6]],
+  [/glow_fruit|lumen|sunshard/, [1.0, 0.9, 0.55]],
+  [/^gloam|moonpetal|moonlit|starl|wisp/, [0.68, 0.78, 1.0]],
+  [/emberheart|ember_puffball|heartstone|spawner/, [1.0, 0.4, 0.25]],
+  [/glimmerwood|verdant|aurora/, [0.6, 1.0, 0.75]],
+  [/fae_orchid/, [1.0, 0.6, 0.9]],
+  [/rift|vault_seal/, [0.62, 0.42, 1.0]],
+  [/hearth_bell|brewing/, [1.0, 0.78, 0.45]],
+];
 
 // Per-channel extra attenuation for light filters (water soaks up red first, ice is bluish).
 export const FILTER_RGB = {
@@ -30,7 +54,8 @@ export const FILTER_RGB = {
 };
 
 export function lightColor(d) {
-  let c = d.lightColor ?? LIGHT_COLORS[d.name] ?? DEFAULT_LIGHT;
+  let c = d.lightColor ?? LIGHT_COLORS[d.name];
+  if (c === undefined) { const r = LIGHT_RULES.find(([re]) => re.test(d.name)); c = r ? r[1] : DEFAULT_LIGHT; }
   if (typeof c === 'number') c = [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255];
   const m = Math.max(c[0], c[1], c[2], 1e-6);
   return [c[0] / m, c[1] / m, c[2] / m];
@@ -60,49 +85,6 @@ export function lightTables(BLOCKS, n = 1024) {
     T.EMIT[d.id] = d.light || 0;
   }
   return T;
-}
-
-// Vertical sky beam per column: beam[s*256 + x + z*16] = sky light entering section s from above.
-export function columnBeam(col, FILT, hasSky, beam) {
-  const ns = col.ns;
-  beam = beam || new Uint8Array(ns * 256);
-  if (!hasSky) { beam.fill(0); return beam; }
-  const cur = new Uint8Array(256).fill(15);
-  for (let s = ns - 1; s >= 0; s--) {
-    beam.set(cur, s * 256);
-    const sec = col.secs[s];
-    if (sec.d === null) {
-      const f = FILT[sec.id];
-      if (f === 0) continue;
-      if (f >= 15) { cur.fill(0); continue; }
-      for (let k = 0; k < 256; k++) cur[k] = cur[k] > 16 * f ? cur[k] - 16 * f : 0;
-      continue;
-    }
-    for (let k = 0; k < 256; k++) {
-      let l = cur[k];
-      if (!l) continue;
-      for (let y = 15; y >= 0 && l; y--) {
-        const f = FILT[sec.get(k + (y << 8))];
-        l = f >= 15 ? 0 : l > f ? l - f : 0;
-      }
-      cur[k] = l;
-    }
-  }
-  return beam;
-}
-// Recompute the beam for one x,z after an edit.
-export function beamColumnXZ(col, FILT, hasSky, beam, lx, lz) {
-  const k = lx + (lz << 4);
-  let l = hasSky ? 15 : 0;
-  for (let s = col.ns - 1; s >= 0; s--) {
-    beam[s * 256 + k] = l;
-    if (!l) continue;
-    const sec = col.secs[s];
-    for (let y = 15; y >= 0 && l; y--) {
-      const f = FILT[sec.get(k + (y << 8))];
-      l = f >= 15 ? 0 : l > f ? l - f : 0;
-    }
-  }
 }
 
 // Breadth-first light spread over a region of RX*RZ*RY cells (index x + z*RX + y*RX*RZ).

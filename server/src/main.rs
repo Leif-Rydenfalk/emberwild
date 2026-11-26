@@ -5,7 +5,8 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
@@ -135,6 +136,14 @@ fn snapshot_api(root: &Path, req: &Req) -> Option<(&'static str, Vec<u8>)> {
         while all.len() > 500 { let _ = fs::remove_file(all.remove(0)); }
         return Some(("200 OK", format!("{{\"saved\":{now}}}").into_bytes()));
     }
+    // performance samples from players' browsers: one JSON line per sample, appended to saves/metrics.jsonl
+    if req.method == "POST" && req.path == "/api/metrics" {
+        if req.body.is_empty() || req.body[0] != b'{' || req.body.contains(&b'\n') { return Some(("400 Bad Request", b"one json object".to_vec())); }
+        fs::create_dir_all(root.join("saves")).ok()?;
+        let mut f = fs::OpenOptions::new().create(true).append(true).open(root.join("saves/metrics.jsonl")).ok()?;
+        std::io::Write::write_all(&mut f, &[&req.body[..], b"\n"].concat()).ok()?;
+        return Some(("200 OK", b"{}".to_vec()));
+    }
     if req.path == "/api/snapshots" {
         let before: u128 = query_param(&req.query, "before").and_then(|v| v.parse().ok()).unwrap_or(u128::MAX);
         let mut all: Vec<(u128, PathBuf)> = fs::read_dir(&dir).ok().into_iter().flatten().flatten()
@@ -148,6 +157,38 @@ fn snapshot_api(root: &Path, req: &Req) -> Option<(&'static str, Vec<u8>)> {
     None
 }
 
+/// Client error reports: POST /api/errors with one JSON object (no newlines, at most 64 KB) is appended to
+/// saves/errors.jsonl as {"st":<server ms>,"ip":"..","r":<body>}. At most 30 reports per minute per address;
+/// the file rolls over to errors.1.jsonl at 8 MB so a crash loop cannot fill the disk.
+fn errors_api(root: &Path, req: &Req, peer: &str) -> Option<(&'static str, Vec<u8>)> {
+    if req.path != "/api/errors" { return None; }
+    if req.method != "POST" { return Some(("405 Method Not Allowed", b"POST only".to_vec())); }
+    if req.body.is_empty() || req.body[0] != b'{' || req.body.contains(&b'\n') || req.body.len() > 65_536 {
+        return Some(("400 Bad Request", b"one json object".to_vec()));
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    {
+        static RATE: OnceLock<Mutex<HashMap<String, (u128, u32)>>> = OnceLock::new();
+        let mut m = RATE.get_or_init(Default::default).lock().ok()?;
+        if m.len() > 4096 { m.clear(); }
+        let e = m.entry(peer.to_string()).or_insert((now / 60_000, 0));
+        if e.0 != now / 60_000 { *e = (now / 60_000, 0); }
+        e.1 += 1;
+        if e.1 > 30 { return Some(("429 Too Many Requests", b"{}".to_vec())); }
+    }
+    let dir = root.join("saves");
+    fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("errors.jsonl");
+    if fs::metadata(&path).map(|m| m.len() > 8_000_000).unwrap_or(false) { let _ = fs::rename(&path, dir.join("errors.1.jsonl")); }
+    let ip: String = peer.chars().filter(|c| c.is_ascii_hexdigit() || *c == '.' || *c == ':').collect();
+    let mut line = format!("{{\"st\":{now},\"ip\":\"{ip}\",\"r\":").into_bytes();
+    line.extend_from_slice(&req.body);
+    line.extend_from_slice(b"}\n");
+    let mut f = fs::OpenOptions::new().create(true).append(true).open(&path).ok()?;
+    f.write_all(&line).ok()?;
+    Some(("200 OK", b"{}".to_vec()))
+}
+
 fn query_param(q: &str, key: &str) -> Option<String> {
     q.split('&').find_map(|kv| { let (k, v) = kv.split_once('=')?; (k == key).then(|| percent_decode(v)) })
 }
@@ -159,8 +200,16 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
     let mut w = match stream.try_clone() { Ok(s) => s, Err(_) => return };
     let mut r = BufReader::new(stream);
     while let Some(req) = read_req(&mut r) {
+        // a folder asked for without its trailing slash: send the browser to the slashed address, otherwise
+        // every relative URL in the page resolves one level too high
+        if !req.path.ends_with('/') && root.join(req.path.trim_start_matches('/')).is_dir() {
+            let loc = if req.query.is_empty() { format!("{}/", req.path) } else { format!("{}/?{}", req.path, req.query) };
+            let head = format!("HTTP/1.1 301 Moved Permanently\r\nLocation: {loc}\r\nContent-Length: 0\r\nConnection: {}\r\n\r\n", if req.keep_alive { "keep-alive" } else { "close" });
+            if w.write_all(head.as_bytes()).is_err() || !req.keep_alive { return; }
+            continue;
+        }
         let file = resolve(&root, &req.path);
-        let api = snapshot_api(&root, &req);
+        let api = errors_api(&root, &req, &peer).or_else(|| snapshot_api(&root, &req));
         let (status, body, enc, ctype) = if let Some((st, b)) = api { (st, b, false, "application/json") } else { match file {
             Some(f) if f.is_file() => {
                 let gz = PathBuf::from(format!("{}.gz", f.display()));

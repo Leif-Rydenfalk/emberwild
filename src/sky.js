@@ -3,9 +3,10 @@ import * as THREE from '../vendor/three.module.js';
 import { Simplex } from './noise.js';
 
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-const SKY_F = `
-uniform vec3 top, horizon, sunDir, sunCol, camPos, cloudLit, cloudShade; uniform float stars, time, cloudOn, cloudSteps, rain;
-varying vec3 vDir;
+// Clouds are raymarched (up to 48 steps, two density lookups each) - the costliest pixels of the frame on an
+// M1. They render into a small target (cloudScale of the screen, half by default) and the dome samples it.
+const CLOUD_FN = `
+uniform vec3 sunDir, camPos, cloudLit, cloudShade; uniform float time, cloudSteps, rain;
 float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
 float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float vnoise(vec3 x){
@@ -26,14 +27,8 @@ float density(vec3 p){
   d -= (1.0 - vnoise(q * 3.1 + 4.0)) * 0.22;                                    // eroded wisps (one octave)
   return clamp(d, 0.0, 1.0);
 }
-void main(){
-  vec3 d = normalize(vDir);
-  float t = clamp(d.y * 1.4 + 0.15, 0.0, 1.0);
-  vec3 c = mix(horizon, top, pow(t, 0.8));
-  float s = max(dot(d, sunDir), 0.0);
-  c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6 + pow(s, 900.0) * 3.0);
-
-  if (cloudOn > 0.5 && d.y > 0.015) {
+vec4 clouds(vec3 d){
+  if (d.y > 0.015) {
     float ta = (C0 - camPos.y) / d.y, tb = (C1 - camPos.y) / d.y;
     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
     if (t1 > 0.0) {
@@ -58,9 +53,25 @@ void main(){
         }
       }
       float fade = exp(-far * 0.00018);
-      c = mix(c, acc / max(1.0 - trans, 0.001), (1.0 - trans) * fade);
+      return vec4(acc / max(1.0 - trans, 0.001), 1.0) * ((1.0 - trans) * fade);
     }
   }
+  return vec4(0.0);
+}`;
+const CLOUD_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const CLOUD_F = CLOUD_FN + `
+uniform mat4 cloudMat; varying vec2 vNdc;
+void main(){ vec4 p = cloudMat * vec4(vNdc, 1.0, 1.0); gl_FragColor = clouds(normalize(p.xyz / p.w - camPos)); }`;
+const SKY_F = `
+uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, cloudOn; uniform sampler2D tClouds; uniform vec2 cloudRes;
+varying vec3 vDir;
+void main(){
+  vec3 d = normalize(vDir);
+  float t = clamp(d.y * 1.4 + 0.15, 0.0, 1.0);
+  vec3 c = mix(horizon, top, pow(t, 0.8));
+  float s = max(dot(d, sunDir), 0.0);
+  c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6 + pow(s, 900.0) * 3.0);
+  if (cloudOn > 0.5) { vec4 cl = texture2D(tClouds, gl_FragCoord.xy * cloudRes); c = c * (1.0 - cl.a) + cl.rgb; }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
@@ -75,7 +86,19 @@ export class Sky {
     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
       sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, time: { value: 0 },
       camPos: { value: new THREE.Vector3() }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.5, 0.55, 0.65) },
-      cloudOn: { value: 1 }, cloudSteps: { value: 28 }, rain: { value: 0 } };
+      cloudOn: { value: 1 }, cloudSteps: { value: 28 }, rain: { value: 0 },
+      tClouds: { value: null }, cloudRes: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() } };
+    // low-resolution cloud layer (see CLOUD_FN): one full-screen triangle into cloudRT, drawn before the frame
+    this.cloudScale = 0.5;
+    this.cloudRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.u.tClouds.value = this.cloudRT.texture;
+    const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.cloudQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: CLOUD_V, fragmentShader: CLOUD_F, depthTest: false, depthWrite: false }));
+    this.cloudQuad.frustumCulled = false;
+    this.cloudScene = new THREE.Scene(); this.cloudScene.name = 'clouds'; this.cloudScene.add(this.cloudQuad);
+    this.cloudCam = new THREE.Camera(); this._db = new THREE.Vector2();
+    this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
+    this._dusk = new THREE.Color(1.1, 0.7, 0.45); this._duskLit = new THREE.Color(1.25, 0.62, 0.38); this._duskShade = new THREE.Color(0.45, 0.28, 0.4);
     this.weather = { rain: 0, thunder: 0, flash: 0, moon: 0 };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthWrite: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
@@ -123,6 +146,21 @@ export class Sky {
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }
 
+  // Draw the cloud layer for this frame (after update, before the main scene). Skipped when clouds are off,
+  // outside the overworld, or when the camera looks so far down that no pixel can reach the cloud band.
+  renderClouds(renderer, cam) {
+    const u = this.u;
+    if (u.cloudOn.value < 0.5) return;
+    const db = renderer.getDrawingBufferSize(this._db);
+    const w = Math.max(1, Math.round(db.x * this.cloudScale)), h = Math.max(1, Math.round(db.y * this.cloudScale));
+    if (this.cloudRT.width !== w || this.cloudRT.height !== h) this.cloudRT.setSize(w, h);
+    u.cloudRes.value.set(1 / db.x, 1 / db.y);
+    cam.updateMatrixWorld();
+    u.cloudMat.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
+    const prev = renderer.getRenderTarget();
+    renderer.setRenderTarget(this.cloudRT); renderer.render(this.cloudScene, this.cloudCam); renderer.setRenderTarget(prev);
+  }
+
   // time: 0..24000 (0 = sunrise), returns lighting for the world shader
   update(time, dim, cam, dawnRestored) {
     const M = MOODS[dim];
@@ -143,7 +181,7 @@ export class Sky {
       return out;
     }
     const a = (time / 24000) * Math.PI * 2;
-    const sunDir = new THREE.Vector3(Math.cos(a), Math.sin(a), 0.25).normalize();
+    const sunDir = this._sunDir.set(Math.cos(a), Math.sin(a), 0.25).normalize();
     this.u.sunDir.value.copy(sunDir);
     const day = THREE.MathUtils.smoothstep(sunDir.y, -0.18, 0.25);
     const dusk = Math.max(0, 1 - Math.abs(sunDir.y) * 4) * (sunDir.y > -0.3 ? 1 : 0);
@@ -160,16 +198,16 @@ export class Sky {
     this.stars.rotation.set(0.35, 0, a);                                          // turns with the night, tilted pole
     out.fog.setRGB(...hor);
     out.daylight = 0.12 + day * 0.88;
-    out.skyLight.setRGB(...lerp([0.55, 0.62, 0.95], [0.97, 0.95, 0.88], day)).lerp(new THREE.Color(1.1, 0.7, 0.45), dusk * 0.5);
+    out.skyLight.setRGB(...lerp([0.55, 0.62, 0.95], [0.97, 0.95, 0.88], day)).lerp(this._dusk, dusk * 0.5);
     out.ambient.setRGB(0.035, 0.04, 0.07);
     const place = (m, dir, dist) => { m.position.copy(cam.position).addScaledVector(dir, dist); m.lookAt(cam.position); };
-    place(this.sun, sunDir, 300); place(this.sunGlow, sunDir, 310); place(this.moon, sunDir.clone().negate(), 300);
+    place(this.sun, sunDir, 300); place(this.sunGlow, sunDir, 310); place(this.moon, this._moonDir.copy(sunDir).negate(), 300);
     this.sunGlow.material.opacity = 0.18 + dusk * 0.3;
     this.clouds.position.set(cam.position.x, 132, cam.position.z);
     this.cloudTex.offset.set((cam.position.x / 1536) + time * 0.00002, -(cam.position.z / 1536));
     // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
-    this.u.cloudLit.value.setRGB(...lerp([0.16, 0.18, 0.28], [1.05, 1.02, 0.98], day)).lerp(new THREE.Color(1.25, 0.62, 0.38), dusk * 0.8);
-    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.52, 0.58, 0.72], day)).lerp(new THREE.Color(0.45, 0.28, 0.4), dusk * 0.6);
+    this.u.cloudLit.value.setRGB(...lerp([0.16, 0.18, 0.28], [1.05, 1.02, 0.98], day)).lerp(this._duskLit, dusk * 0.8);
+    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.52, 0.58, 0.72], day)).lerp(this._duskShade, dusk * 0.6);
     this.shadeWeather(out);
     return out;
   }
@@ -270,6 +308,7 @@ export class Particles {
     this.add(x, y, z, (Math.random() - 0.5) * 0.03, 0.04 + Math.random() * 0.03, (Math.random() - 0.5) * 0.03, new THREE.Color(color), 0.6, 0.05, null, 0.1);
   }
   update(dt) {
+    if (!this.n && !this._n) return;
     const w = this.world, step = dt * 20;
     for (let i = 0; i < this.n; i++) {
       this.life[i] -= dt;
@@ -290,7 +329,10 @@ export class Particles {
       const f = this.life[i] / this.life0[i];
       this.size[i] = this.size0[i] * (f < 0.3 ? f / 0.3 : 1);    // shrink away at the end, like the classic chips
     }
-    this.geo.setDrawRange(0, this.n);
-    for (const k of ['position', 'color', 'size', 'uvw']) this.geo.attributes[k].needsUpdate = true;
+    // upload only the live particles (the buffers hold 4000; re-sending all of them every frame cost ~160 KB/frame)
+    const n = this.n; if (!n && !this._n) return;
+    this.geo.setDrawRange(0, n); this._n = n;
+    if (!n) return;
+    for (const k of ['position', 'color', 'size', 'uvw']) { const a = this.geo.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
   }
 }

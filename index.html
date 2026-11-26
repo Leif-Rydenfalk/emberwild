@@ -17,6 +17,41 @@
 <noscript>Emberwild needs JavaScript and WebGL.</noscript>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
 <link rel="icon" href="data:,">
+<script>
+// load health: page errors, failed script/style/fetch loads, worker errors and failed module imports go to
+// POST /api/errors (saves/errors.jsonl). Deduped by message, batched every 4 s, at most 40 reports a session.
+(function () {
+  var q = [], seen = {}, sent = 0, t0 = performance.now(), ver = (document.querySelector('meta[name=ew-version]') || {}).content || 'dev';
+  function flush() { if (!q.length) return; var b = q.splice(0, 10); try { (window.__ewFetch || fetch)('/api/errors', { method: 'POST', body: JSON.stringify({ ver: ver, ua: navigator.userAgent.slice(0, 120), url: location.pathname, errs: b }), keepalive: true }).catch(function () {}); } catch (e) {} }
+  window.__ewErr = function (kind, msg, extra) {
+    msg = String(msg || '').slice(0, 600); var k = kind + '|' + msg.slice(0, 160);
+    if (seen[k]) { seen[k].n++; return; } if (sent >= 40) return; sent++;
+    var e = { kind: kind, msg: msg, at: Math.round(performance.now() - t0), n: 1 }; if (extra) for (var x in extra) e[x] = extra[x];
+    seen[k] = e; q.push(e); if (q.length === 1) setTimeout(flush, kind === 'boot' ? 200 : 4000);
+  };
+  addEventListener('error', function (e) {
+    var t = e.target;
+    if (t && t !== window && (t.src || t.href)) __ewErr('load', (t.tagName || '') + ' ' + (t.src || t.href));
+    else __ewErr('error', e.message, { src: (e.filename || '').split('/').slice(-2).join('/') + ':' + e.lineno + ':' + e.colno, stack: String(e.error && e.error.stack || '').slice(0, 800) });
+  }, true);
+  addEventListener('unhandledrejection', function (e) { var r = e.reason; __ewErr('rejection', r && r.message || r, { stack: String(r && r.stack || '').slice(0, 800) }); });
+  var f = window.__ewFetch = window.fetch.bind(window);
+  window.fetch = function (u, o) {
+    var s = String(u && u.url || u);
+    return f(u, o).then(function (r) { if (!r.ok && !(r.status === 404 && /\/api\/snapshots|version\.txt/.test(s))) __ewErr('fetch', r.status + ' ' + s); return r; },
+      function (err) { if (s.indexOf('/api/') < 0) __ewErr('fetch', 'failed ' + s + ' ' + (err && err.message)); throw err; });
+  };
+  var W = window.Worker;
+  if (W) window.Worker = function (u, o) {
+    var w = new W(u, o), s = String(u).split('/').slice(-2).join('/');
+    w.addEventListener('error', function (e) { __ewErr('worker', (e.message || 'worker failed to load') + ' ' + s, { src: (e.filename || '').split('/').pop() + ':' + e.lineno }); });
+    w.addEventListener('messageerror', function () { __ewErr('worker', 'messageerror ' + s); });
+    return w;
+  };
+  if (W) window.Worker.prototype = W.prototype;
+  addEventListener('pagehide', flush);
+})();
+</script>
 <script type="module" src="src/main.js"></script>
 </body>
 </html>

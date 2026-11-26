@@ -1,68 +1,212 @@
-// Chunk worker: generates columns into sparse section storage (chunkstore.js), lights and meshes
-// them one 16^3 section at a time and sends the main thread one merged mesh per column.
+// Chunk worker: cubic chunks. The unit is a 16^3 section keyed (dim, cx, cy, cz) with cy any
+// integer - there is no world height or depth. The worker generates sections (worldgen
+// generateSection, or slices of the legacy column generator), lights and meshes them one at a time
+// and sends the main thread one merged mesh per column made of exactly the sections it asked for.
 //   - all-air sections and sections buried in opaque/uniform neighbours are never meshed;
 //   - light (sky + RGB block light, light.js) is computed over the section plus a margin wide
-//     enough for light to cross section and column borders, so seams match exactly;
+//     enough for light to cross section borders; sky light enters from a per-column vertical beam
+//     computed top-down from the column's sky top (highest generated or placed blocks), so caves
+//     with no opening stay dark no matter how deep;
 //   - every section mesh is cached, so an edit re-meshes only the sections it can reach and a
 //     section whose light did not change keeps its mesh.
 // The main thread owns edits and sends them here.
 import * as W from './worldgen.js';
 import { BLOCKS, BY_NAME, registerBlock } from './blocks.js';
-import { COLS } from './textures.js';
-import { Column, SV } from './chunkstore.js';
-import { lightTables, columnBeam, beamColumnXZ, skyLight, blockLight } from './light.js';
+import { COLS, registerTextureVariants, variantTables } from './textures.js';
+import { Column, Section, SV, sectionFrom, secKey } from './chunkstore.js';
+import { lightTables, skyLight, blockLight } from './light.js';
+import * as core from './core/core.js';
 
-const CW = W.CW ?? 16;
-const WORLD_H = W.WORLD_H ?? W.CH;
-const NS = WORLD_H >> 4;
-const MAX_COLS = 700;                 // LRU cap of columns kept per worker (meshes + data)
+// Rust/WASM kernels (core/): light flood + section mesher, byte-identical to the JS below.
+// CORE = wasm in use. LV = light-volume rendering: opaque cube faces are greedy-merged by tile and
+// lit in the shader from a per-section 20^3 light/occupancy volume (stepped light, texel AO).
+let CORE = false, coreReady = null, coreSettled = true, LV = false;
+
+const LEGACY_NS = (W.WORLD_H ?? W.CH ?? 384) >> 4;   // only for slicing a column generator
+const MAX_SECS = 20000;                // LRU cap of sections kept per worker (data + cached meshes)
+const MAX_GENCOLS = 600;              // legacy column-generator outputs kept for slicing
+const BEAM_DEPTH = 64;                // sections below a column's sky top that the beam is traced
 
 let gen = null;
-const chunks = [new Map(), new Map(), new Map()];
-const edits = [new Map(), new Map(), new Map()];   // key -> Map(voxelIndex -> id), player edits only
-const key = (cx, cz) => cx + ',' + cz;
-let OPQ, SHAPE, CUT, TRANS, LIQ, T;
-let BEDROCK = 6;
+const secs = [new Map(), new Map(), new Map()];      // secKey -> entry
+const edits = [new Map(), new Map(), new Map()];     // secKey -> Map(localIndex -> id), player edits only
+const cols = [new Map(), new Map(), new Map()];      // 'cx,cz' -> sky info
+const genCols = [new Map(), new Map(), new Map()];   // legacy: 'cx,cz' -> Column
+let OPQ, SHAPE, CUT, TRANS, LIQ, LVL, GRP, T, SPECIAL, LEAF;
+let BEDROCK = 6, STONE = 1, WATER = 12;
+const wlog = [new Map(), new Map(), new Map()];      // secKey -> Set(localIndex): waterlogged cells (fluids.js)
 let useClock = 0;
 
 function tables() {
-  const n = 1024;
+  const n = Math.max(4096, BLOCKS.length);   // block id space (core/ tables are 4096 too)
   OPQ = new Uint8Array(n); SHAPE = new Uint8Array(n);
-  CUT = new Uint8Array(n); TRANS = new Uint8Array(n); LIQ = new Uint8Array(n);
+  CUT = new Uint8Array(n); TRANS = new Uint8Array(n); LIQ = new Uint8Array(n); LVL = new Uint8Array(n); GRP = new Uint8Array(n);
   for (const d of BLOCKS) {
     if (!d) continue;
+    // fluids: flow level (0 source, 1..7 flowing, 8 falling) and group (1 water, 2 lava): faces between
+    // cells of one group are culled whatever their level
+    const fl = d.fluid || (d.liquid ? (/lava/.test(d.name) ? 'lava' : 'water') : '');
+    GRP[d.id] = fl === 'water' ? 1 : fl === 'lava' ? 2 : 0; LVL[d.id] = d.flow || 0;
     OPQ[d.id] = d.opaque && d.shape === 'cube' ? 1 : 0;
     SHAPE[d.id] = { none: 0, cube: 1, cross: 2, boxes: 3, liquid: 4, portal: 5 }[d.shape];
     CUT[d.id] = d.cutout ? 1 : 0; TRANS[d.id] = d.translucent ? 1 : 0; LIQ[d.id] = d.liquid ? 1 : 0;
   }
   T = lightTables(BLOCKS, n);
-  BEDROCK = BY_NAME.bedrock ?? 6;
+  SPECIAL = new Uint8Array(n); LEAF = new Uint8Array(n);
+  for (const d of BLOCKS) if (d && core.isLeaf(d)) LEAF[d.id] = 1;
+  for (const d of BLOCKS) if (d && (GRP[d.id] || (d.parts && d.parts.length))) SPECIAL[d.id] = 1;
+  if (CORE) { core.setTables(BLOCKS, T, COLS); core.regionInit(RX, RZ, RY, M); bind(); }
+  regionAt = '';
+  BEDROCK = BY_NAME.bedrock ?? 6; STONE = BY_NAME.stone ?? 1; WATER = BY_NAME.water ?? 12;
 }
 
-function genColumn(dim, cx, cz) {
-  const f = gen.generateColumn || gen.generate;
-  return f.call(gen, dim, cx, cz);
-}
+// ---------- generation ----------
 const timing = { genMs: 0, gens: 0 };
-function getEntry(dim, cx, cz) {
-  const m = chunks[dim], k = key(cx, cz);
+function legacyColumn(dim, cx, cz) {
+  const m = genCols[dim], k = cx + ',' + cz;
+  let c = m.get(k);
+  if (!c) {
+    const f = gen.generateColumn || gen.generate;
+    c = Column.fromFlat(f.call(gen, dim, cx, cz), LEGACY_NS);
+    let top = -1; for (let s = c.ns - 1; s >= 0; s--) if (c.secs[s].d !== null || c.secs[s].id !== 0) { top = s; break; }
+    c.top = top;
+    m.set(k, c);
+    if (m.size > MAX_GENCOLS) { const it = m.keys(); for (let i = 0; i < MAX_GENCOLS / 4; i++) m.delete(it.next().value); }
+  } else { m.delete(k); m.set(k, c); }
+  return c;
+}
+function genSection(dim, cx, cy, cz) {
+  const t0 = performance.now();
+  let sec;
+  if (gen.generateSection) sec = sectionFrom(gen.generateSection(dim, cx, cy, cz));
+  else if (cy < 0) sec = new Section(dim === 2 ? 0 : STONE);
+  else if (cy >= LEGACY_NS) sec = new Section(0);
+  else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
+  timing.genMs += performance.now() - t0; timing.gens++;
+  return sec;
+}
+// highest section of a column that generation can fill (sky light enters above it)
+function genTop(dim, cx, cz) {
+  if (gen.sectionTop) return gen.sectionTop(dim, cx, cz);
+  if (!gen.generateSection) return legacyColumn(dim, cx, cz).top;
+  // the generator fills nothing above chunkTop + 64 in the surface band (sky islands far above cast no shade)
+  if (dim === 0 && gen._chunkTop) return (gen._chunkTop(cx, cz) + 64) >> 4;
+  if (dim === 1) return ((W.EMBER_H ?? 256) >> 4) - 1;
+  let h = -1e9;
+  for (const [ox, oz] of [[0, 0], [15, 0], [0, 15], [15, 15], [8, 8]]) {
+    const s = gen.lodSample(dim, cx * 16 + ox, cz * 16 + oz);
+    h = Math.max(h, s.h, s.water ?? -1e9);
+  }
+  return (Math.floor(h) + 48) >> 4;     // room for trees and structures on top
+}
+
+// generated sections are shared: every worker posts what it generated (before player edits) and
+// main relays it to the other workers, so a column next to a tile border is generated once, not 2-4x
+let SHARE = false;   // measured: relaying every section costs more than the duplicate generation it saves
+function addEntry(dim, k, cx, cy, cz, sec) {
+  const ed = edits[dim].get(k);
+  if (ed) for (const [i, id] of ed) sec.set(i, id);
+  const e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: ++useClock };
+  secs[dim].set(k, e);
+  if (secs[dim].size > MAX_SECS) evict(secs[dim]);
+  return e;
+}
+function getEntry(dim, cx, cy, cz) {
+  const m = secs[dim], k = secKey(cx, cy, cz);
   let e = m.get(k);
   if (!e) {
-    const t0 = performance.now();
-    const col = Column.fromFlat(genColumn(dim, cx, cz), NS);
+    const sec = genSection(dim, cx, cy, cz);
+    if (SHARE && dim === curDim) { const tr = []; postMessage({ t: 'gen', dim, k, cx, cy, cz, s: sec.toMsg(tr) }, tr); }
     const ed = edits[dim].get(k);
-    if (ed) for (const [i, id] of ed) col.setI(i, id);
-    e = { cx, cz, col, beam: columnBeam(col, T.FILT, dim !== 1), sm: new Array(NS), lh: new Uint32Array(NS), full: false, used: 0 };
+    if (ed) for (const [i, id] of ed) sec.set(i, id);
+    e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: 0 };
     m.set(k, e);
-    timing.genMs += performance.now() - t0; timing.gens++;
-    if (m.size > MAX_COLS) evict(m);
+    if (m.size > MAX_SECS) evict(m);
   }
   e.used = ++useClock;
   return e;
 }
 function evict(m) {
   const all = [...m.values()].sort((a, b) => a.used - b.used);
-  for (const e of all.slice(0, all.length - Math.floor(MAX_COLS * 0.85))) { m.delete(key(e.cx, e.cz)); dropDecoded(e.col); }
+  for (const e of all.slice(0, all.length - Math.floor(MAX_SECS * 0.85))) { m.delete(secKey(e.cx, e.cy, e.cz)); decoded.delete(e.sec); }
+}
+
+// ---------- biome tint: 16x16 RGBA per column for TINTED textures (grass, leaves, ...) ----------
+// worldgen may provide tintAt(dim, x, z) -> [r,g,b] 0..1; otherwise a continuous function of the
+// climate (temperature, humidity, magic, blight) so colours blend smoothly across chunk borders
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const cl01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
+const LUSH = [0.40, 0.68, 0.24], DRY = [0.74, 0.68, 0.34], COLD = [0.44, 0.60, 0.52], MAGIC = [0.32, 0.60, 0.70], BLIGHT = [0.55, 0.52, 0.38], ASH = [0.50, 0.48, 0.44];
+function tintOf(dim, x, z) {
+  if (gen.tintAt) return gen.tintAt(dim, x, z);
+  if (dim !== 0 || !gen.col) return LUSH;
+  const c = gen.col(x, z);
+  const t = cl01(((c.T ?? 0) + 0.6) / 1.2), h = cl01(((c.Hm ?? 0) + 0.5) / 1.0);
+  let col = mixc(COLD, LUSH, t);
+  col = mixc(col, DRY, (1 - h) * t * 0.85);
+  if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.55);
+  if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
+  return col;
+}
+function tintGrid(dim, cx, cz) {
+  const g = new Uint8Array(256 * 4);
+  for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    // stored as the ratio to the temperate reference colour (x127.5, so 0..2): a tile's own tint is
+    // what the artist painted for temperate grass; climate shifts it from there
+    const t = tintOf(dim, cx * 16 + x, cz * 16 + z), o = (x + z * 16) * 4;
+    for (let c = 0; c < 3; c++) g[o + c] = Math.min(255, (t[c] / LUSH[c]) * 127.5 + 0.5);
+    g[o + 3] = 255;
+  }
+  return g;
+}
+
+// ---------- sky: per-column vertical beam ----------
+const FULL15 = new Uint8Array(256).fill(15), ZERO = new Uint8Array(256);
+function colInfo(dim, cx, cz) {
+  const m = cols[dim], k = cx + ',' + cz;
+  let c = m.get(k);
+  if (!c) {
+    c = { top: genTop(dim, cx, cz), editTop: -1e9, valid: false, beams: null, zeroCy: -1e9, lowCy: 0, tail: null };
+    for (const [sk, ed] of edits[dim]) {
+      const [x, y, z] = sk.split(',').map(Number);
+      if (x === cx && z === cz) for (const id of ed.values()) if (id) { c.editTop = Math.max(c.editTop, y); break; }
+    }
+    m.set(k, c);
+    if (m.size > 6000) { const it = m.keys(); for (let i = 0; i < 1500; i++) m.delete(it.next().value); }
+  }
+  return c;
+}
+// sky light entering section cy of column cx,cz from above (256 values, x + z*16)
+function beamIn(dim, cx, cz, cy) {
+  if (dim === 1) return ZERO;
+  const c = colInfo(dim, cx, cz), top = Math.max(c.top, c.editTop);
+  if (cy > top) return FULL15;
+  if (!c.valid) {
+    const FILT = T.FILT, cur = new Uint8Array(256).fill(15);
+    c.beams = new Map(); c.zeroCy = -1e9; c.tail = null;
+    let s = top;
+    for (; s >= top - BEAM_DEPTH; s--) {
+      c.beams.set(s, cur.slice());
+      const sec = getEntry(dim, cx, s, cz).sec;
+      let any = 0;
+      if (sec.d === null) {
+        const f = FILT[sec.id];
+        if (f >= 15) cur.fill(0);
+        else if (f) for (let k = 0; k < 256; k++) cur[k] = cur[k] > 16 * f ? cur[k] - 16 * f : 0;
+        for (let k = 0; k < 256; k++) any |= cur[k];
+      } else {
+        for (let k = 0; k < 256; k++) {
+          let l = cur[k];
+          for (let y = 15; y >= 0 && l; y--) { const f = FILT[sec.get(k + (y << 8))]; l = f >= 15 ? 0 : l > f ? l - f : 0; }
+          cur[k] = l; any |= l;
+        }
+      }
+      if (!any) { c.zeroCy = s - 1; break; }
+    }
+    c.lowCy = s; c.tail = cur; c.valid = true;
+  }
+  if (cy <= c.zeroCy) return ZERO;
+  return c.beams.get(cy) || c.tail;
 }
 
 // ---------- decoded-section cache (sections are re-read by neighbouring regions) ----------
@@ -76,14 +220,22 @@ function decodedOf(sec) {
   }
   return a;
 }
-function dropDecoded(col) { for (const s of col.secs) decoded.delete(s); }
 
 // ---------- region: one section plus margins ----------
 const M = 14, RX = 16 + 2 * M, RZ = RX, RY = 48, RA = RX * RZ, RN = RA * RY;
-const region = new Uint16Array(RN);
-const sky = new Uint8Array(RN), LR = new Uint8Array(RN), LG = new Uint8Array(RN), LB = new Uint8Array(RN);
+// region + light arrays: plain JS arrays, or views into wasm memory when the core is in use (fill in
+// place, no copies). Views are re-fetched (bind) after every wasm call since memory may grow.
+let region = new Uint16Array(RN);
+let sky = new Uint8Array(RN), LR = new Uint8Array(RN), LG = new Uint8Array(RN), LB = new Uint8Array(RN);
+function bind() {
+  if (!CORE) return;
+  const v = core.views();
+  region = v.region; top = v.top; sky = v.sky; LR = v.LR; LG = v.LG; LB = v.LB;
+}
 const queue = new Int32Array(RN * 3), seeds = new Int32Array(RN);
-const top = new Uint8Array(RA);
+let top = new Uint8Array(RA);
+const WL = new Uint8Array(RN);              // waterlogged cells in the region
+let wlUsed = false;
 const BASE = M + M * RX + 16 * RA;          // region index of section voxel (0,0,0)
 
 function hasEmitter(sec) {
@@ -102,42 +254,40 @@ function putSection(uni, flat, x0, x1, z0, z1, rx0, rz0, ry0) {
   }
 }
 let regionAt = '', editSeq = 0;
-function fillRegion(dim, cx, cz, sy) {
+function fillRegion(dim, cx, cy, cz) {
   let emit = false;
-  const hasSky = dim !== 1;
-  // meshing a column bottom-up: the region for sy overlaps the one for sy-1 by two sections, so
+  // meshing a column bottom-up: the region for cy overlaps the one for cy-1 by two sections, so
   // shift it down one section and fill only the new top one
-  const shift = regionAt === dim + ',' + cx + ',' + cz + ',' + (sy - 1) + ',' + editSeq;
-  if (shift) region.copyWithin(0, 16 * RA);
-  regionAt = dim + ',' + cx + ',' + cz + ',' + sy + ',' + editSeq;
+  const shift = regionAt === dim + ',' + cx + ',' + cz + ',' + (cy - 1) + ',' + editSeq;
+  if (shift) { region.copyWithin(0, 16 * RA); if (wlUsed) { WL.copyWithin(0, 16 * RA); WL.fill(0, 32 * RA); } }
+  else if (wlUsed) { WL.fill(0); wlUsed = false; }
+  const wls = wlog[dim];
+  regionAt = dim + ',' + cx + ',' + cz + ',' + cy + ',' + editSeq;
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-    const e = getEntry(dim, cx + dx, cz + dz);
     const x0 = dx < 0 ? 16 - M : 0, x1 = dx > 0 ? M : 16, rx0 = dx < 0 ? 0 : dx === 0 ? M : M + 16;
     const z0 = dz < 0 ? 16 - M : 0, z1 = dz > 0 ? M : 16, rz0 = dz < 0 ? 0 : dz === 0 ? M : M + 16;
     for (let k = 0; k < 3; k++) {
-      const s = sy - 1 + k;
-      let uni = -1, flat = null;
-      if (s < 0) uni = BEDROCK;
-      else if (s >= NS) uni = 0;
-      else {
-        const sec = e.col.secs[s];
-        if (!emit && hasEmitter(sec)) emit = true;
-        if (shift && k < 2) continue;
-        if (sec.d === null) uni = sec.id; else flat = decodedOf(sec);
-      }
+      const sec = getEntry(dim, cx + dx, cy - 1 + k, cz + dz).sec;
+      if (!emit && hasEmitter(sec)) emit = true;
       if (shift && k < 2) continue;
-      putSection(uni, flat, x0, x1, z0, z1, rx0, rz0, k * 16);
+      if (sec.d === null) putSection(sec.id, null, x0, x1, z0, z1, rx0, rz0, k * 16);
+      else putSection(-1, decodedOf(sec), x0, x1, z0, z1, rx0, rz0, k * 16);
+      const ws = wls.size ? wls.get(secKey(cx + dx, cy - 1 + k, cz + dz)) : null;
+      if (ws) for (const i of ws) {
+        const x = i & 15, z = (i >> 4) & 15, y = i >> 8;
+        if (x < x0 || x >= x1 || z < z0 || z >= z1) continue;
+        WL[rx0 + x - x0 + (rz0 + z - z0) * RX + (k * 16 + y) * RA] = 1; wlUsed = true;
+      }
     }
-    // sky entering the region's top row
-    const ts = sy + 2;
-    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
-      top[rx0 + x - x0 + (rz0 + z - z0) * RX] = !hasSky ? 0 : ts >= NS ? 15 : e.beam[ts * 256 + x + (z << 4)];
-    }
+    // sky entering the region's top row = the beam entering section cy+1
+    const bm = beamIn(dim, cx + dx, cz + dz, cy + 1);
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) top[rx0 + x - x0 + (rz0 + z - z0) * RX] = bm[x + (z << 4)];
   }
   return emit;
 }
 
 function computeLight(dim, emit) {
+  if (CORE) { core.computeLight(dim !== 1, emit); bind(); return; }
   if (dim !== 1) skyLight(sky, region, top, T, queue, RX, RZ, RY);
   else sky.fill(0);
   if (emit) blockLight(LR, LG, LB, region, T, queue, seeds, RX, RZ, RY);
@@ -146,6 +296,7 @@ function computeLight(dim, emit) {
 
 // light over the section and its 1-block shell (what the mesh samples)
 function lightHash() {
+  if (CORE) return core.lightHash(16);
   let h = 2166136261;
   for (let y = 15; y < 33; y++) for (let z = M - 1; z < M + 17; z++) {
     let i = M - 1 + z * RX + y * RA;
@@ -157,24 +308,26 @@ function lightHash() {
 // ---------- mesher ----------
 class Buf {
   constructor() { this.alloc(1 << 14); }
-  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.v = 0; }
+  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.tile = new Uint16Array(n); this.ct = 65535; this.v = 0; }
   grow() {
     const o = this; const n = this.cap * 2;
     const g = (a, m) => { const b = new a.constructor(n * m); b.set(a); return b; };
-    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.cap = n;
+    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.tile = g(o.tile, 1); this.cap = n;
   }
   vert(x, y, z, u, v, s, r, g, b, sh, an) {
     if (this.v >= this.cap) this.grow();
     const k = this.v++;
     let p = k * 3; this.pos[p] = x; this.pos[p + 1] = y; this.pos[p + 2] = z;
     p = k * 2; this.uv[p] = u; this.uv[p + 1] = v;
-    this.fx[p] = sh * 255 + 0.5; this.fx[p + 1] = an;
+    this.fx[p] = sh * 255 + 0.5; this.fx[p + 1] = an; this.tile[k] = this.ct;
     p = k * 4; this.lt[p] = s * 17 + 0.5; this.lt[p + 1] = r * 17 + 0.5; this.lt[p + 2] = g * 17 + 0.5; this.lt[p + 3] = b * 17 + 0.5;
   }
   out() {
     if (!this.v) return null;
     const v = this.v;
-    return { v, pos: this.pos.slice(0, v * 3), uv: this.uv.slice(0, v * 2), lt: this.lt.slice(0, v * 4), fx: this.fx.slice(0, v * 2) };
+    const o = { v, pos: this.pos.slice(0, v * 3), uv: this.uv.slice(0, v * 2), lt: this.lt.slice(0, v * 4), fx: this.fx.slice(0, v * 2) };
+    if (LV && this !== bufs.trans) o.tile = this.tile.slice(0, v);   // 65535 = atlas uv, else tile-local uv
+    return o;
   }
 }
 const bufs = { opaque: new Buf(), cutout: new Buf(), trans: new Buf() };
@@ -218,12 +371,24 @@ function corner(ni, c) {
 const q4 = new Float32Array(4 * 5);
 
 // full cube fast path
+const D6 = [1, -1, RA, -RA, RX, -RX];
+function exposedLeaf(i) { for (let f = 0; f < 6; f++) { const n = region[i + D6[f]]; if (n === 0 || (!OPQ[n] && !LEAF[n])) return true; } return false; }
 function emitCube(buf, x, y, z, ri, d, id, anim) {
   const er = T.ER[id], eg = T.EG[id], eb = T.EB[id];
   for (let f = 0; f < 6; f++) {
     const F = FACES[f], ni = ri + F.dn, nb = region[ni];
-    if (OPQ[nb] || nb === id) continue;
+    if (OPQ[nb]) continue;
+    // fancy leaves: leaf-leaf faces are drawn when either cell touches open air (same rule as core/)
+    if (nb === id && (!LEAF[id] || (f & 1) || !(exposedLeaf(ri) || exposedLeaf(ni)))) continue;   // one double-sided quad per leaf pair
     const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+    if (LV && buf !== bufs.trans) {
+      // volume-lit face (same encoding as the wasm greedy mesher): tile-local uv, tile id, shade 0;
+      // light and AO come from the section light volume in the shader
+      buf.ct = tile;
+      for (let k = 0; k < 4; k++) { const C = F.c[k]; buf.vert(x + C.px, y + C.py, z + C.pz, C.fu, C.fv, 0, 0, 0, 0, 0, anim); }
+      buf.ct = 65535;
+      continue;
+    }
     for (let k = 0; k < 4; k++) {
       corner(ni, F.c[k]);
       const o = k * 5; q4[o] = cl[0]; q4[o + 1] = cl[1]; q4[o + 2] = cl[2]; q4[o + 3] = cl[3]; q4[o + 4] = cl[4];
@@ -282,17 +447,81 @@ function emitBox(buf, x, y, z, ri, box, d, id, anim, liquidTop) {
   }
 }
 
+// ---------- fluids ----------
+const grpAt = (j) => GRP[region[j]] || WL[j];          // a waterlogged cell counts as water (group 1)
+// surface height of a liquid cell of group g (-1 if not that liquid): full when the same liquid is
+// above, else 0.875 for a source scaled down by the flow level (falling columns stay full)
+function liqH(j, g) {
+  if (grpAt(j) !== g) return -1;
+  if (grpAt(j + RA) === g) return 1;
+  const L = GRP[region[j]] ? LVL[region[j]] : 0;
+  return L >= 8 ? 0.875 : 0.875 * (8 - L) / 8;
+}
+const hc = new Float32Array(4);   // top corner heights, index x + z*2
+function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
+  // sloped surface: each corner averages the heights of the liquid cells sharing it
+  for (let cz = 0; cz < 2; cz++) for (let cx = 0; cx < 2; cx++) {
+    let sum = 0, n = 0, full = false;
+    for (let dz = cz - 1; dz <= cz; dz++) for (let dx = cx - 1; dx <= cx; dx++) {
+      const h = liqH(ri + dx + dz * RX, g);
+      if (h < 0) continue;
+      if (h >= 1) { full = true; break; }
+      sum += h; n++;
+    }
+    hc[cx + cz * 2] = full ? 1 : n ? sum / n : 0.875;
+  }
+  const er = T.ER[id], eg = T.EG[id], eb = T.EB[id];
+  for (let f = 0; f < 6; f++) {
+    const F = FACES[f], ni = ri + F.dn, nb = region[ni];
+    if (grpAt(ni) === g) continue;
+    if (f !== 2 && OPQ[nb]) continue;
+    const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+    for (let k = 0; k < 4; k++) {
+      const C = F.c[k];
+      corner(ni, C);
+      const py = C.py > 0.5 ? hc[(C.px > 0.5 ? 1 : 0) + (C.pz > 0.5 ? 2 : 0)] : 0;
+      const fv = f === 2 || f === 3 ? C.fv : py;
+      buf.vert(x + C.px, y + py, z + C.pz, (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / COLS,
+        cl[0], Math.max(cl[1], er), Math.max(cl[2], eg), Math.max(cl[3], eb), F.sh * cl[4], anim);
+    }
+  }
+}
+
+// ---------- plants ----------
+// deterministic per-position hash -> [0,1)
+function hash4(x, y, z, k) {
+  let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(z, 2147483647) ^ Math.imul(k + 1, 1274126177);
+  h = Math.imul(h ^ (h >>> 13), 1103515245); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+let WX0 = 0, WY0 = 0, WZ0 = 0;   // world origin of the section being meshed (for plant hashes)
 function emitCross(buf, x, y, z, ri, d, id, anim) {
-  const tile = d.tiles.side, tc = tile % COLS, tr = Math.floor(tile / COLS);
   const s = sky[ri], r = Math.max(LR[ri], T.ER[id]), g = Math.max(LG[ri], T.EG[id]), b = Math.max(LB[ri], T.EB[id]);
-  const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / COLS, v1 = 1 - tr / COLS;
-  const q = (ax, az, bx, bz) => {
+  const quad = (tile, ax, az, bx, bz, h) => {
+    const tc = tile % COLS, tr = Math.floor(tile / COLS);
+    const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / COLS, v1 = 1 - tr / COLS;
     buf.vert(x + ax, y, z + az, u0, v0, s, r, g, b, 0.9, 0);
     buf.vert(x + bx, y, z + bz, u1, v0, s, r, g, b, 0.9, 0);
-    buf.vert(x + bx, y + 1, z + bz, u1, v1, s, r, g, b, 0.9, anim);
-    buf.vert(x + ax, y + 1, z + az, u0, v1, s, r, g, b, 0.9, anim);
+    buf.vert(x + bx, y + h, z + bz, u1, v1, s, r, g, b, 0.9, anim);
+    buf.vert(x + ax, y + h, z + az, u0, v1, s, r, g, b, 0.9, anim);
   };
-  q(0.15, 0.15, 0.85, 0.85); q(0.15, 0.85, 0.85, 0.15);
+  const parts = d.parts;
+  if (!parts || !parts.length) {
+    const tile = d.tiles.side;
+    quad(tile, 0.15, 0.15, 0.85, 0.85, 1); quad(tile, 0.15, 0.85, 0.85, 0.15, 1);
+    return;
+  }
+  // compound plant: one crossed pair per part, nudged and turned per part and per position
+  const wx = WX0 + x, wy = WY0 + y, wz = WZ0 + z, n = parts.length;
+  for (let k = 0; k < n; k++) {
+    const h1 = hash4(wx, wy, wz, k * 4), h2 = hash4(wx, wy, wz, k * 4 + 1), h3 = hash4(wx, wy, wz, k * 4 + 2), h4 = hash4(wx, wy, wz, k * 4 + 3);
+    const spread = n > 1 ? 0.22 : 0.08;
+    const ox = 0.5 + (h1 - 0.5) * 2 * spread, oz = 0.5 + (h2 - 0.5) * 2 * spread;
+    const a = h3 * Math.PI / 2, half = n > 1 ? 0.36 : 0.45, ht = 0.8 + 0.2 * h4;
+    const ca = Math.cos(a) * half, sa = Math.sin(a) * half;
+    quad(parts[k], ox - ca, oz - sa, ox + ca, oz + sa, ht);
+    quad(parts[k], ox + sa, oz - ca, ox - sa, oz + ca, ht);
+  }
 }
 
 // mesh the section already loaded into the region; y0 = world y of the section bottom
@@ -305,18 +534,52 @@ function meshRegion(y0) {
       const id = region[ri];
       if (!id) continue;
       const sh = SHAPE[id];
-      if (sh === 0) continue;
+      if (sh === 0 && !WL[ri]) continue;
       const d = BLOCKS[id] || BLOCKS[1];
       const wy = y0 + y;
       if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : 0));
       else if (sh === 2) emitCross(cu, x, wy, z, ri, d, id, d.anim);
       else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0); for (const b of d.boxes) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }
-      else if (sh === 4) emitBox(TRANS[id] ? tr : op, x, wy, z, ri, FULL, d, id, d.anim, LIQ[region[ri + RA]] ? 1 : 0.875);
+      else if (sh === 4) emitLiquid(TRANS[id] ? tr : op, x, wy, z, ri, d, id, d.anim, GRP[id] || 1);
       else if (sh === 5) emitBox(tr, x, wy, z, ri, FULL, d, id, d.anim);
+      if (WL[ri] && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }
     }
   }
   const o = op.out(), c = cu.out(), t = tr.out();
   return o || c || t ? { opaque: o, cutout: c, trans: t } : null;
+}
+
+// sections with fluids, waterlogged cells or compound plants are meshed by the JS mesher (the wasm
+// mesher predates those features); everything else goes to wasm when it is loaded
+function special(dim, e) {
+  if (wlog[dim].size && wlog[dim].has(secKey(e.cx, e.cy, e.cz))) return true;
+  const sec = e.sec;
+  if (sec.d === null) return SPECIAL[sec.id] === 1;
+  for (const id of sec.ids()) if (SPECIAL[id]) return true;
+  return false;
+}
+const meshStats = { wasm: 0, js: 0 };
+function meshAny(dim, e) {
+  if (CORE && !special(dim, e)) {
+    const m = core.mesh(BASE, 0, LV ? 2 : 0); bind(); meshStats.wasm++;
+    return m;
+  }
+  meshStats.js++;
+  return meshRegion(0);
+}
+// 20^3 RGBA8 light/occupancy volume of the section with a 2-cell shell, x fastest then y then z:
+// R = sky << 4 | red, G = green << 4 | blue, B = 255 if the cell is an opaque cube (for AO)
+const VS = 20;
+function lightVolume() {
+  const v = new Uint8Array(VS * VS * VS * 4);
+  let o = 0;
+  for (let z = -2; z < 18; z++) for (let y = -2; y < 18; y++) {
+    let ri = BASE - 2 + z * RX + y * RA;
+    for (let x = -2; x < 18; x++, ri++, o += 4) {
+      v[o] = (sky[ri] << 4) | LR[ri]; v[o + 1] = (LG[ri] << 4) | LB[ri]; v[o + 2] = OPQ[region[ri]] ? 255 : 0;
+    }
+  }
+  return v;
 }
 
 // ---------- section culling ----------
@@ -327,59 +590,126 @@ function secOpaque(sec) {
   return true;
 }
 // a section with nothing to draw: all air, or every face hidden by opaque / same-id uniform neighbours
-function buried(dim, e, cx, cz, s) {
-  const sec = e.col.secs[s];
+function buried(dim, e) {
+  const sec = e.sec;
+  if (wlog[dim].size && wlog[dim].has(secKey(e.cx, e.cy, e.cz))) return false;
   if (sec.d === null && sec.id === 0) return true;
   const op = secOpaque(sec);
   const uni = sec.d === null && (SHAPE[sec.id] === 1 || SHAPE[sec.id] === 4) ? sec.id : -1;
   if (!op && uni < 0) return false;
-  const ok = (n) => n && (secOpaque(n) || (uni >= 0 && n.d === null && n.id === uni));
-  if (s + 1 >= NS || !ok(e.col.secs[s + 1])) return false;
-  if (s > 0 && !ok(e.col.secs[s - 1])) return false;
-  for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!ok(getEntry(dim, cx + dx, cz + dz).col.secs[s])) return false;
+  const ok = (n) => secOpaque(n) || (uni >= 0 && n.d === null && n.id === uni);
+  for (const [dx, dy, dz] of NB6) if (!ok(getEntry(dim, e.cx + dx, e.cy + dy, e.cz + dz).sec)) return false;
   return true;
 }
+const NB6 = [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
 
 const secTiming = { ms: 0, n: 0 };
-// (re)mesh one section; returns true when its mesh changed
-function meshSection(dim, e, s, force) {
-  if (buried(dim, e, e.cx, e.cz, s)) {
-    const had = e.sm[s] !== null && e.sm[s] !== undefined;
-    e.sm[s] = null; e.lh[s] = 0;
+// per-section light grid kept for gameplay (world.lightAt): (sky << 4) | max(r, g, b) per cell, or
+// one number when the whole section has the same value
+function lightGrid() {
+  const g = new Uint8Array(4096);
+  let first = -1, same = true;
+  for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) {
+    let ri = BASE + z * RX + y * RA, o = (z << 4) + (y << 8);
+    for (let x = 0; x < 16; x++, ri++, o++) {
+      const r = LR[ri], gg = LG[ri], b = LB[ri];
+      const v = (sky[ri] << 4) | (r > gg ? (r > b ? r : b) : (gg > b ? gg : b));
+      g[o] = v;
+      if (first < 0) first = v; else if (v !== first) same = false;
+    }
+  }
+  return same ? first : g;
+}
+// all-air section whose 26 neighbours are all air and whose 9 columns of sky are fully open (or
+// fully closed): its light is one number, no flood needed
+function uniformAirLight(dim, e) {
+  let lit = -1;
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) { const n = getEntry(dim, e.cx + dx, e.cy + dy, e.cz + dz).sec; if (n.d !== null || n.id !== 0) return -1; }
+    const bm = beamIn(dim, e.cx + dx, e.cz + dz, e.cy + 1);
+    let v = bm[0];
+    if (v !== 15 && v !== 0) return -1;
+    if (bm !== FULL15 && bm !== ZERO) for (let k = 1; k < 256; k++) if (bm[k] !== v) return -1;
+    if (v < 0 || (lit >= 0 && v !== lit)) return -1;
+    lit = v;
+  }
+  return lit << 4;
+}
+// (re)mesh one section; returns true when its mesh or light changed
+function meshSection(dim, e, force) {
+  e.stale = false;
+  WX0 = e.cx * 16; WY0 = e.cy * 16; WZ0 = e.cz * 16;
+  const air = e.sec.d === null && e.sec.id === 0 && !(wlog[dim].size && wlog[dim].has(secKey(e.cx, e.cy, e.cz)));
+  if (air) {
+    // nothing to draw, but gameplay still wants its light
+    const u = uniformAirLight(dim, e);
+    const had = e.sm !== null && e.sm !== undefined;
+    e.sm = null;
+    if (u >= 0) { const ch = e.lg !== u; e.lg = u; e.lh = 0; return had || force || ch; }
+    const t0 = performance.now();
+    computeLight(dim, fillRegion(dim, e.cx, e.cy, e.cz));
+    const h = lightHash();
+    secTiming.ms += performance.now() - t0; secTiming.n++;
+    if (!force && !had && e.lg !== undefined && h === e.lh) return false;
+    e.lh = h; e.lg = lightGrid();
+    return true;
+  }
+  if (buried(dim, e)) {
+    const had = e.sm !== null && e.sm !== undefined;
+    e.sm = null; e.lh = 0; e.lg = 0;
     return had || force;
   }
   const t0 = performance.now();
-  const emit = fillRegion(dim, e.cx, e.cz, s);
+  const emit = fillRegion(dim, e.cx, e.cy, e.cz);
   computeLight(dim, emit);
   const h = lightHash();
-  if (!force && e.sm[s] !== undefined && h === e.lh[s]) return false;
-  e.lh[s] = h;
-  e.sm[s] = meshRegion(s * 16);
+  if (!force && e.sm !== undefined && h === e.lh) return false;
+  e.lh = h;
+  e.sm = meshAny(dim, e);
+  e.lg = lightGrid();
+  if (LV && e.sm && (e.sm.opaque || e.sm.cutout)) e.vol = lightVolume();
   secTiming.ms += performance.now() - t0; secTiming.n++;
   return true;
 }
 
-// concatenate the cached section meshes of a column into one mesh per material
-function merge(e) {
-  const out = {}, tr = [];
-  let y0 = 1e9, y1 = -1e9;
+// concatenate the cached meshes of the listed sections into one mesh per material; vertex y is
+// relative to baseY (the lowest listed section) so any height keeps full float precision
+function merge(dim, cx, cz, list) {
+  const out = {}, tr = [], ents = [];
+  let lo = Infinity;
+  for (const cy of list) { ents.push(secs[dim].get(secKey(cx, cy, cz))); lo = Math.min(lo, cy); }
+  const baseY = (lo === Infinity ? 0 : lo) * 16;
+  let y0 = Infinity, y1 = -Infinity;
   for (const part of ['opaque', 'cutout', 'trans']) {
     let v = 0;
-    for (let s = 0; s < NS; s++) { const m = e.sm[s]; if (m && m[part]) { v += m[part].v; y0 = Math.min(y0, s * 16); y1 = Math.max(y1, s * 16 + 16); } }
+    for (const e of ents) { const m = e?.sm?.[part]; if (m) { v += m.v; y0 = Math.min(y0, e.cy * 16); y1 = Math.max(y1, e.cy * 16 + 16); } }
     const p = { v, pos: new Float32Array(v * 3), uv: new Float32Array(v * 2), lt: new Uint8Array(v * 4), fx: new Uint8Array(v * 2) };
+    const lvp = LV && part !== 'trans';
+    if (lvp) { p.tile = new Uint16Array(v); p.ranges = []; }
     let o = 0;
-    for (let s = 0; s < NS; s++) {
-      const m = e.sm[s]?.[part]; if (!m) continue;
-      p.pos.set(m.pos, o * 3); p.uv.set(m.uv, o * 2); p.lt.set(m.lt, o * 4); p.fx.set(m.fx, o * 2); o += m.v;
+    for (const e of ents) {
+      const m = e?.sm?.[part]; if (!m) continue;
+      if (lvp) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); p.ranges.push([e.cy, o, m.v]); }
+      const dy = e.cy * 16 - baseY, pos = p.pos, b = o * 3;
+      pos.set(m.pos, b);
+      if (dy) for (let k = b + 1, end = b + m.v * 3; k < end; k += 3) pos[k] += dy;
+      p.uv.set(m.uv, o * 2); p.lt.set(m.lt, o * 4); p.fx.set(m.fx, o * 2); o += m.v;
     }
     out[part] = p;
     tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer);
+    if (p.tile) tr.push(p.tile.buffer);
   }
-  if (y1 < y0) { y0 = 0; y1 = 16; }
-  return { mesh: out, tr, y0, y1 };
+  if (y1 < y0) { y0 = baseY; y1 = baseY + 16; }
+  return { mesh: out, tr, baseY, y0, y1 };
 }
 
 // ---------- messages ----------
+// Jobs are resumable: a column job meshes sections until the slice budget is spent and then
+// yields, so an urgent edit job that arrives meanwhile is picked up within a few ms instead of
+// waiting behind a whole column of streaming work.
+// job: { dim, cx, cz, p, list: [cy] (sections to show), remesh: Set (light may have changed),
+//        geo: Set (blocks changed: rebuild), data: Set (send block data), force (reply even if unchanged) }
+const SLICE_MS = 8;
 const pending = [];
 let scheduled = false;
 function schedule() {
@@ -387,57 +717,97 @@ function schedule() {
   scheduled = true;
   setTimeout(run, 0);
 }
-// Jobs are resumable: a column job meshes sections until the slice budget is spent and then
-// yields, so an urgent edit job that arrives meanwhile is picked up within a few ms instead of
-// waiting behind a whole column of streaming work.
-const SLICE_MS = 8;
 function run() {
   scheduled = false;
+  if (!coreSettled) { coreReady.then(schedule); return; }
   const t0 = performance.now();
   while (pending.length && performance.now() - t0 < SLICE_MS) {
-    // nearest-first: main sends priority; pick the smallest
     let bi = 0;
     for (let i = 1; i < pending.length; i++) if (pending[i].p < pending[bi].p) bi = i;
     const job = pending[bi];
     const { dim, cx, cz } = job;
     if (!job.started) {
-      if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip' }); continue; }
-      job.started = true;
-      const g0 = performance.now(); timing.genMs = 0; timing.gens = 0;
-      job.e = getEntry(dim, cx, cz);
-      job.all = job.secs === null || !job.e.full;
-      job.list = job.all ? Array.from({ length: NS }, (_, s) => s) : [...job.secs].filter(s => s >= 0 && s < NS);
-      job.k = 0; job.changed = job.all; job.ms = performance.now() - g0; job.secMs = 0; job.nsec = 0; job.genMs = timing.genMs; job.gens = timing.gens;
+      if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
+      job.started = true; job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
     const t1 = performance.now();
     timing.genMs = 0; timing.gens = 0; secTiming.ms = 0; secTiming.n = 0;
-    const e = job.e;
-    while (job.k < job.list.length) {
-      const s = job.list[job.k++];
-      if (meshSection(dim, e, s, job.all || job.geo.has(s))) job.changed = true;
-      if (performance.now() - t0 >= SLICE_MS) break;
+    try {
+      while (job.k < job.list.length) {
+        const cy = job.list[job.k++];
+        const e = getEntry(dim, cx, cy, cz);
+        if (e.sm === undefined || e.stale || job.remesh.has(cy) || job.geo.has(cy)) {
+          if (meshSection(dim, e, e.sm === undefined || job.geo.has(cy))) { job.changed = true; job.lit.add(cy); }
+        }
+        if (performance.now() - t0 >= SLICE_MS) break;
+      }
+    } catch (err) {
+      // never let one bad section wedge the queue: report it, answer the job, move on
+      pending.splice(pending.indexOf(job), 1);
+      postMessage({ t: 'error', msg: String(err && err.stack || err), cx, cz, cy: job.list[job.k - 1] });
+      postMessage({ t: 'skip', dim, cx, cz });
+      continue;
     }
     job.ms += performance.now() - t1; job.secMs += secTiming.ms; job.nsec += secTiming.n; job.genMs += timing.genMs; job.gens += timing.gens;
     if (job.k < job.list.length) continue;
     pending.splice(pending.indexOf(job), 1);
-    if (job.all) e.full = true;
-    if (!job.changed && !job.withData) { postMessage({ t: 'skip' }); continue; }
+    const want = [...job.data].filter(cy => job.list.includes(cy));
+    if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
     const t2 = performance.now();
-    const { mesh: m, tr, y0, y1 } = merge(e);
-    let data = null;
-    if (job.withData) data = e.col.toMsg(tr);
-    postMessage({ t: 'mesh', dim, cx, cz, mesh: m, data, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(), ms: job.ms + performance.now() - t2, y0, y1,
-      secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens, bytes: e.col.bytes() }, tr);
+    const { mesh: m, tr, baseY, y0, y1 } = merge(dim, cx, cz, job.list);
+    let data = null, bytes = 0;
+    if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
+    // light volumes (LV): sections remeshed now, plus those main asked for (recomputed if needed)
+    let vols = null;
+    if (LV) {
+      vols = {};
+      for (const cy of new Set([...job.lit, ...job.vol])) {
+        if (!job.list.includes(cy)) continue;
+        const e = secs[dim].get(secKey(cx, cy, cz));
+        if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout)) continue;
+        if (!e.vol) { computeLight(dim, fillRegion(dim, cx, cy, cz)); e.vol = lightVolume(); }
+        vols[cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
+      }
+    }
+    let tint = null;
+    if (job.tint) { tint = tintGrid(dim, cx, cz); tr.push(tint.buffer); }
+    // light grids for gameplay: every section whose light was recomputed, plus newly sent sections
+    const light = {};
+    for (const cy of new Set([...job.lit, ...want])) {
+      const lg = secs[dim].get(secKey(cx, cy, cz))?.lg;
+      if (lg === undefined) continue;
+      if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
+    }
+    postMessage({ t: 'mesh', dim, cx, cz, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+      ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
+      bytes, nbytes: want.length }, tr);
   }
   if (pending.length) schedule();
 }
 let curDim = 0;
 
-function mergeJob(ex, m) {
-  ex.p = Math.min(ex.p, m.p); ex.withData = ex.withData || m.withData; ex.gen = m.gen;
-  if (ex.secs === null || m.secs == null) ex.secs = null;
-  else for (const s of m.secs) ex.secs.add(s);
-  for (const s of m.geo || []) ex.geo.add(s);
+function mergeJob(ex, job) {
+  ex.p = Math.min(ex.p, job.p); ex.gen = job.gen; ex.force = ex.force || job.force; ex.rt = job.rt;
+  ex.list = job.list;                                  // the newest request reflects what main shows now
+  for (const s of job.remesh) ex.remesh.add(s);
+  for (const s of job.geo) ex.geo.add(s);
+  for (const s of job.data) ex.data.add(s);
+  for (const s of job.vol) ex.vol.add(s);
+  ex.tint = ex.tint || job.tint;
+}
+
+// mark cached sections whose light an edit inside [x0..x1]x[y0..y1]x[z0..z1] may change; the
+// sky beam can change any depth below, so those columns are marked all the way down
+function invalidate(dim, x0, y0, z0, x1, y1, z1) {
+  const R = 14;
+  const cx0 = (x0 - R) >> 4, cx1 = (x1 + R) >> 4, cz0 = (z0 - R) >> 4, cz1 = (z1 + R) >> 4, cyTop = (y1 + R) >> 4, cyLow = (y0 - R) >> 4;
+  const gx0 = (x0 - 1) >> 4, gx1 = (x1 + 1) >> 4, gz0 = (z0 - 1) >> 4, gz1 = (z1 + 1) >> 4, gy0 = (y0 - 1) >> 4, gy1 = (y1 + 1) >> 4;
+  for (const e of secs[dim].values()) {
+    if (e.cx < cx0 || e.cx > cx1 || e.cz < cz0 || e.cz > cz1 || e.cy > cyTop) continue;
+    if (e.cx >= gx0 && e.cx <= gx1 && e.cz >= gz0 && e.cz <= gz1 && e.cy >= gy0 && e.cy <= gy1) e.sm = undefined;
+    else if (e.cy >= cyLow || dim !== 1) e.stale = true;
+  }
+  for (let cx = x0 >> 4; cx <= x1 >> 4; cx++) for (let cz = z0 >> 4; cz <= z1 >> 4; cz++) { const c = cols[dim].get(cx + ',' + cz); if (c) c.valid = false; }
 }
 
 onmessage = (e) => {
@@ -445,47 +815,68 @@ onmessage = (e) => {
   if (m.t === 'init') {
     gen = new W.WorldGen(m.seed);
     for (const def of m.extraBlocks || []) registerBlock(def.id, def.name, def.opts);
+    registerTextureVariants?.();   // same point as the main thread: after block registration
+    LV = !!m.lv; SHARE = m.share === true;
+    core.setMode(m.core === 'js' ? 'js' : 'wasm');
+    CORE = false; coreSettled = false;
+    coreReady = core.ready().then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); postMessage({ t: 'core', wasm: CORE, lv: LV }); });
     tables();
-    for (let d = 0; d < 3; d++) { chunks[d].clear(); edits[d].clear(); }
+    for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); }
     decoded.clear(); editSeq++;
   } else if (m.t === 'register') {
     registerBlock(m.def.id, m.def.name, m.def.opts);
+    variantTables?.();
     tables();
   } else if (m.t === 'saved') {
-    // sparse player edits for this realm: [key, Uint32Array voxelIndex, Uint16Array id]
+    // sparse player edits for this realm: [secKey, Uint16Array localIndex, Uint16Array id]
     const ed = edits[m.dim];
-    ed.clear(); editSeq++;
+    ed.clear(); editSeq++; cols[m.dim].clear();
     for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
   } else if (m.t === 'dim') {
     curDim = m.dim;
     pending.length = 0;
   } else if (m.t === 'load') {
-    const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, withData: m.withData, gen: m.gen, secs: m.secs ? new Set(m.secs) : null, geo: new Set(m.geo || []), urgent: m.p <= -3 };
-    // an urgent single-section job is never folded into a bigger one, so it comes back first
+    const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
+      remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, urgent: m.p <= -3 };
+    // an urgent edit job is never folded into a bigger one, so it comes back first
     const ex = pending.find(j => !j.started && j.dim === m.dim && j.cx === m.cx && j.cz === m.cz && j.urgent === job.urgent);
-    if (ex) { mergeJob(ex, job); postMessage({ t: 'skip' }); }
+    if (ex) { mergeJob(ex, job); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); }
     else pending.push(job);
     schedule();
   } else if (m.t === 'set') {
     editSeq++;
-    const hasSky = m.dim !== 1;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
     for (const [x, y, z, b] of m.list) {
-      const cx = Math.floor(x / 16), cz = Math.floor(z / 16), k = key(cx, cz), lx = x & 15, lz = z & 15;
-      const i = lx + (lz << 4) + (y << 8);
+      const cx = x >> 4, cy = y >> 4, cz = z >> 4, k = secKey(cx, cy, cz);
+      const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
       let ed = edits[m.dim].get(k);
       if (!ed) edits[m.dim].set(k, ed = new Map());
       ed.set(i, b);
-      const en = chunks[m.dim].get(k);
-      if (en) {
-        const sec = en.col.secs[y >> 4];
-        if (en.col.setI(i, b)) { decoded.delete(sec); beamColumnXZ(en.col, T.FILT, hasSky, en.beam, lx, lz); }
-      }
+      const en = secs[m.dim].get(k);
+      if (en && en.sec.set(i, b)) decoded.delete(en.sec);
+      if (b) { const c = cols[m.dim].get(cx + ',' + cz); if (c && cy > c.editTop) c.editTop = cy; }
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z); x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
     }
+    if (m.list.length) invalidate(m.dim, x0, y0, z0, x1, y1, z1);
+  } else if (m.t === 'genput') {
+    // a section another worker generated
+    if (m.dim === curDim && !secs[m.dim].has(m.k)) addEntry(m.dim, m.k, m.cx, m.cy, m.cz, Section.fromMsg(m.s));
+  } else if (m.t === 'wl') {
+    // waterlogged cells from fluids.js: { dim, reset, cells: [[x, y, z, on]] }
+    const W2 = wlog[m.dim];
+    if (m.reset) W2.clear();
+    for (const [x, y, z, on] of m.cells) {
+      const k = secKey(x >> 4, y >> 4, z >> 4), i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
+      let st = W2.get(k);
+      if (on) { if (!st) W2.set(k, st = new Set()); st.add(i); }
+      else if (st) { st.delete(i); if (!st.size) W2.delete(k); }
+      const en = secs[m.dim].get(k); if (en) en.sm = undefined;
+    }
+    editSeq++;
   } else if (m.t === 'unload') {
-    const mm = chunks[m.dim];
-    for (const k of m.keys) { const en = mm.get(k); if (en) { dropDecoded(en.col); mm.delete(k); } }
+    // sections age out of the LRU; nothing to do eagerly
   } else if (m.t === 'drop') {
-    for (let d = 0; d < 3; d++) chunks[d].clear();
+    for (let d = 0; d < 3; d++) { secs[d].clear(); cols[d].clear(); genCols[d].clear(); }
     decoded.clear();
   }
 };

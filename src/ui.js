@@ -30,6 +30,9 @@ const ICONS = {
   bubble: sprite(['.###.', '#aa.#', '#a..#', '#...#', '.###.'], { '#': '#2a60ff', a: '#fff' }),
 };
 
+// two stacks may merge only when every field besides the count matches (food profiles, potions, trims, names)
+const sameExtra = (a, b) => { const { n: _a, ...x } = a, { n: _b, ...y } = b; return JSON.stringify(x) === JSON.stringify(y); };
+
 export class UI {
   constructor(game) {
     this.game = game;
@@ -101,7 +104,7 @@ export class UI {
     // nothing is known before trying: each line appears only after the player has used the thing that way
     const tried = this.game.player.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
     const kn = this.game.player.knownEnch || new Set();
-    if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${kn.has(k) ? esc(enchantName(k, stack.ench[k])) : RUNES[(k.length * 7 + k.charCodeAt(0)) % RUNES.length].repeat(stack.ench[k])}</div>`;
+    if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${kn.has(k) ? esc(enchantName(k, stack.ench[k])) : sigil(k).repeat(stack.ench[k])}</div>`;
     if (d.damage && knows('hit')) h += `<div class="dim">+${d.damage} ᛏ</div>`;
     if (d.armor && knows('wear')) h += `<div class="dim">+${d.armor.points} ᛉ</div>`;
     if (d.food && knows('eat')) h += `<div class="dim">+${d.food} ◆</div>`;
@@ -230,6 +233,12 @@ export class UI {
 
   // ---------- screens ----------
   get open() { return !!this.screen; }
+  // hand a stack back to the player with every field it carries (enchantments, damage, names, food profiles, trims)
+  giveBack(st) {
+    if (!st) return;
+    const { id, n, ...extra } = st, left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null);
+    if (left) this.game.dropStack({ ...st, n: left });
+  }
   close() {
     if (!this.screen) return;
     if (this.cursor) { const { id, n, ...extra } = this.cursor; const left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null); if (left) this.game.dropStack({ ...this.cursor, n: left }); this.cursor = null; }
@@ -281,7 +290,7 @@ export class UI {
   clickSlot(arr, i, e, filter, onChange) {
     if (this.bundleClick(arr, i, e)) { this.game.audio.play('click'); onChange?.(); this.refresh(); this.drawCursor(); return; }
     const s = arr[i], c = this.cursor;
-    const same = (a, b) => a && b && a.id === b.id && !a.ench && !b.ench && !a.dmg && !b.dmg;
+    const same = (a, b) => a && b && a.id === b.id && !a.ench && !b.ench && !a.dmg && !b.dmg && sameExtra(a, b);
     const max = st => ITEMS[st.id].maxStack || 64;
     if (e.shiftKey && s && this.screen?.quickMove) { this.screen.quickMove(arr, i); onChange?.(); this.refresh(); return; }
     if (e.button === 2) {
@@ -322,7 +331,7 @@ export class UI {
   }
   moveInto(stack, arr, from, to) {
     const max = ITEMS[stack.id].maxStack || 64;
-    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s.id === stack.id && !s.ench && !stack.ench && s.n < max) { const k = Math.min(stack.n, max - s.n); s.n += k; stack.n -= k; } }
+    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s.id === stack.id && !s.ench && !stack.ench && sameExtra(s, stack) && s.n < max) { const k = Math.min(stack.n, max - s.n); s.n += k; stack.n -= k; } }
     for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
     return stack.n;
   }
@@ -345,12 +354,12 @@ export class UI {
       };
       if (e.shiftKey) {
         let guard = 64;
-        while (out[0] && guard--) { const r = { ...out[0] }; craftOnce(); const left = p.give(r.id, r.n); if (left) { this.game.dropStack({ id: r.id, n: left }); } recompute(); }
+        while (out[0] && guard--) { const r = { ...out[0] }; craftOnce(); this.giveBack(r); recompute(); }
       } else {
         const r = out[0];
-        if (this.cursor && (this.cursor.id !== r.id || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
+        if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, r) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
         craftOnce();
-        if (this.cursor) this.cursor.n += r.n; else this.cursor = { id: r.id, n: r.n, ...(ITEMS[r.id].durability ? { dmg: 0 } : {}) };
+        if (this.cursor) this.cursor.n += r.n; else this.cursor = { ...r, ...(ITEMS[r.id].durability && r.dmg === undefined ? { dmg: 0 } : {}) };
         recompute();
       }
       this.game.audio.play('click'); g.redraw(); this.refresh(); this.drawCursor();
@@ -403,7 +412,7 @@ export class UI {
         if (!left) arr[i] = null;
       } else { const left = this.moveInto(s, p.inv, 0, 36); if (!left) arr[i] = null; if (arr === grid) recompute(); }
     };
-    scr.onClose = () => { for (const s of grid) if (s) { const left = p.give(s.id, s.n, s.ench ? { ench: s.ench } : null); if (left) this.game.dropStack({ ...s, n: left }); } };
+    scr.onClose = () => { for (const s of grid) this.giveBack(s); };
   }
   inventory() { this.craftingScreen(2, 'Crafting'); }
   // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
@@ -425,7 +434,7 @@ export class UI {
   canLayOut(r, w) { return !!this.recipePlan(r, w); }
   layOut(r, grid, w) {
     const p = this.game.player;
-    for (let i = 0; i < grid.length; i++) if (grid[i]) { const st = grid[i]; grid[i] = null; const l = p.give(st.id, st.n); if (l) this.game.dropStack({ id: st.id, n: l }); }
+    for (let i = 0; i < grid.length; i++) if (grid[i]) { const st = grid[i]; grid[i] = null; this.giveBack(st); }
     const plan = this.recipePlan(r, w); if (!plan) return;
     for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
   }
@@ -444,12 +453,16 @@ export class UI {
   kilnScreen(k) {
     const panel = $('div', 'panel'), redraws = [], p = this.game.player;
     const slots = k.slots;
-    const inG = this.grid(slots, 0, 1, 1), fuelG = this.grid(slots, 1, 1, 1, s => FUEL[s.id] !== undefined), outG = this.grid(slots, 2, 1, 1, () => false);
+    const inG = this.grid(slots, 0, 1, 1), fuelG = this.grid(slots, 1, 1, 1, s => FUEL[s.id] !== undefined), outG = this.grid(slots, 2, 1, 1, () => false, () => payXp());
+    // stored smelting XP is paid out as the output is taken (share of the stack taken)
+    let had = slots[2]?.n || 0;
+    const payXp = () => { const now = slots[2]?.n || 0; if (now < had && k.xp) { const x = now ? Math.floor(k.xp * (had - now) / had) : k.xp; if (x > 0) { p.addXp(x); k.xp -= x; } } had = now; };
     const flame = $('div', 'flame'), prog = $('div', 'prog');
     const mid = $('div', 'kiln-mid');
     const col = $('div', 'kiln-col'); col.append(inG, flame, fuelG);
     mid.append(col, prog, outG);
     redraws.push(inG.redraw, fuelG.redraw, outG.redraw, () => {
+      if ((slots[2]?.n || 0) > had) had = slots[2].n;
       flame.style.setProperty('--f', k.burnMax ? k.burn / k.burnMax : 0);
       prog.style.setProperty('--p', k.progress / 200);
     });
@@ -459,7 +472,7 @@ export class UI {
     scr.tick = scr.redraw;
     scr.quickMove = (arr, i) => {
       const s = arr[i]; let left;
-      if (arr === slots) left = this.moveInto(s, p.inv, 0, 36);
+      if (arr === slots) { left = this.moveInto(s, p.inv, 0, 36); if (i === 2) { if (!left) arr[i] = null; payXp(); } }
       else if (SMELT[s.id] !== undefined) left = this.moveInto(s, slots, 0, 1);
       else if (FUEL[s.id] !== undefined) left = this.moveInto(s, slots, 1, 2);
       else left = s.n;
@@ -513,7 +526,7 @@ export class UI {
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i) => { const s = arr[i]; let l; if (arr === slots) l = this.moveInto(s, p.inv, 0, 36); else if (s.id === B.azurite) l = this.moveInto(s, slots, 1, 2); else l = this.moveInto(s, slots, 0, 1); if (!l) arr[i] = null; reroll(); };
-    scr.onClose = () => { for (const s of slots) if (s) { const l = p.give(s.id, s.n, s.ench || s.dmg || s.name ? { ench: s.ench, dmg: s.dmg, name: s.name, work: s.work, m: s.m } : null); if (l) g.dropStack({ ...s, n: l }); } };
+    scr.onClose = () => { for (const s of slots) this.giveBack(s); };
     reroll();
   }
 
@@ -551,7 +564,7 @@ export class UI {
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
-    scr.onClose = () => { for (const st of slots) if (st) { const l = p.give(st.id, st.n, st.ench || st.dmg || st.name ? { ench: st.ench, dmg: st.dmg, name: st.name, work: st.work, m: st.m } : null); if (l) g.dropStack({ ...st, n: l }); } };
+    scr.onClose = () => { for (const st of slots) this.giveBack(st); };
   }
   // two of the same (merge + repair) or one: every enchantment but curses comes off, some experience comes back
   grindstoneScreen() {
@@ -577,7 +590,7 @@ export class UI {
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
-    scr.onClose = () => { for (const st of slots) if (st) { const l = p.give(st.id, st.n, { ench: st.ench, dmg: st.dmg, name: st.name, work: st.work, m: st.m }); if (l) g.dropStack({ ...st, n: l }); } };
+    scr.onClose = () => { for (const st of slots) this.giveBack(st); };
   }
   // no words from the folk: just what they want and what they give
   tradeScreen(v) {
@@ -592,8 +605,8 @@ export class UI {
         row.onclick = () => {
           if (out || p.count(o.give.id) < cost || (o.give2 && p.count(o.give2.id) < o.give2.n)) { g.audio.play('click'); return; }
           p.take(o.give.id, cost); if (o.give2) p.take(o.give2.id, o.give2.n);
-          const left = p.give(o.take.id, o.take.n, o.take.ench ? { ench: o.take.ench } : null);
-          if (left) g.dropStack({ ...o.take, n: left });
+          const ench = o.take.ench ?? o.ench;   // offers keep the enchantment on the item (or on the offer, older saves)
+          this.giveBack(migrateStack({ ...o.take, ...(ench ? { ench: { ...ench } } : {}) }));
           o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; p.addXp(Math.ceil(o.xp / 3));
           g.events.emit('trade', v, o);
           g.entities.villagerLevel?.(v);
@@ -644,7 +657,7 @@ export class UI {
     panel.append(rows, foot, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.onClose = () => { if (pay[0]) { const l = p.give(pay[0].id, pay[0].n); if (l) g.dropStack(pay[0]); } };
+    scr.onClose = () => this.giveBack(pay[0]);
   }
 
   creativeScreen() {

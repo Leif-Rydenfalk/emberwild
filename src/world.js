@@ -1,29 +1,51 @@
-// Main-thread world: streams columns from the workers, keeps the same sparse section storage the
-// workers use (chunkstore.js) for physics and gameplay, applies edits and remeshes only the
-// sections an edit (and its light) can reach, and renders column meshes with the lighting shader
-// (sky light + RGB block light, light.js).
+// Main-thread world: cubic chunks with no height limit. Streams 16^3 sections in 3D - a vertical
+// window around the player plus the surface band of every column in view (so the landscape shows
+// while you are underground and caves stay unloaded while you are on the surface) - keeps the same
+// sparse section storage the workers use (chunkstore.js) for physics and gameplay, applies edits
+// and remeshes only the sections an edit (and its light) can reach, and renders one merged mesh
+// per column with the lighting shader (sky light + RGB block light, light.js).
 import * as THREE from '../vendor/three.module.js';
-import { BLOCKS, BY_NAME as B, blockOf } from './blocks.js';
+import { BLOCKS, BY_NAME as B, blockOf, TEX } from './blocks.js';
+import * as TX from './textures.js';
+import { isLeaf } from './core/mesh-js.js';
 import * as W from './worldgen.js';
-import { Column } from './chunkstore.js';
+import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
+import { waterlogged } from './fluids.js';
 
 const CW = W.CW ?? 16;
-export const WORLD_H = W.WORLD_H ?? W.CH;
-const NS = WORLD_H >> 4;
 const LIGHT_REACH = 14;
+const VW_NEAR = 4, VW_FAR = 2, NEAR_R2 = 16;   // vertical window (sections each way) near / far
+const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D surface height (blocks)
 
+// LV (light volume, opaque material only): cube faces arrive greedy-merged with tile-local uv, a
+// tile id and shade 0; the fragment shader repeats the atlas tile with fract(uv), takes light from
+// the cell in front of the face in a per-section 20^3 volume (nearest: stepped, pixel-art bands)
+// and computes AO per atlas texel from the volume's occupancy. Everything else keeps per-vertex
+// smooth light. ls = the section's slot in the volume atlas.
 const VERT = `
 attribute vec4 lt;   // sky, block r, g, b (0..1)
 attribute vec2 fx;   // shade*ao (0..255), anim id
 uniform float time;
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
+#ifdef LV
+attribute float tile; attribute float ls;
+uniform vec2 lvSlots;
+flat varying vec3 vBase; flat varying float vTile; varying vec3 vP0;
+#endif
 void main() {
   vec3 p = position;
   float an = fx.y;
   vec4 wp = modelMatrix * vec4(p, 1.0);
+#ifdef LV
+  vP0 = wp.xyz;   // before wind/wave: per-block hashes must not flicker
+#endif
   if (an > 0.5 && an < 1.5) {
-    float s = sin(time * 1.7 + wp.x * 0.6 + wp.z * 0.45) * 0.045 + sin(time * 2.9 + wp.z) * 0.02;
+    // gentle sway, stepped in time (8 steps/s) and space (1/32 block) to stay pixel-art; a smooth
+    // field over corner positions so merged quads and neighbours never crack
+    float ts = floor(time * 8.0) / 8.0;
+    float s = sin(ts * 1.7 + wp.x * 0.6 + wp.z * 0.45) * 0.045 + sin(ts * 2.9 + wp.z) * 0.02;
+    s = floor(s * 32.0 + 0.5) / 32.0;
     wp.x += s; wp.z += s * 0.6;
   }
   if (an > 1.5 && an < 2.5) wp.y += sin(time * 1.3 + wp.x * 0.8 + wp.z * 0.6) * 0.03 - 0.03;
@@ -31,20 +53,160 @@ void main() {
   vec4 mv = viewMatrix * wp;
   gl_Position = projectionMatrix * mv;
   vUv = uv; vLt = lt; vFog = length(mv.xyz); vSh = fx.x / 255.0; vAn = an;
+#ifdef LV
+  vTile = tile;
+  vBase = vec3(mod(ls, lvSlots.x), mod(floor(ls / lvSlots.x), lvSlots.y), floor(ls / (lvSlots.x * lvSlots.y))) * 20.0;
+#endif
 }`;
 const FRAG = `
 uniform sampler2D atlas;
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
+uniform vec3 sunDir;
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
+#ifdef LV
+precision highp sampler3D;
+uniform sampler3D lightVol;
+uniform sampler2D tileInfo, tintMap;
+uniform float cols;
+flat varying vec3 vBase; flat varying float vTile; varying vec3 vP0;
+const float AOT[4] = float[4](1.0, 0.78, 0.6, 0.45);
+ivec3 LB;
+float occ(ivec3 c) { return texelFetch(lightVol, LB + c, 0).b > 0.5 ? 1.0 : 0.0; }
+float aoc(ivec3 F, ivec3 a, ivec3 b) {
+  float s1 = occ(F + a), s2 = occ(F + b);
+  return AOT[(s1 > 0.5 && s2 > 0.5) ? 3 : int(s1 + s2 + occ(F + a + b))];
+}
+// textures.js hash32 (same bits), used for variant choice and orientation
+uint hash32(ivec3 p, uint s) {
+  uint h = uint(p.x) * 0x27d4eb2du ^ uint(p.y) * 0x165667b1u ^ uint(p.z) * 0x9e3779b1u ^ s * 0x85ebca77u;
+  h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15; return h;
+}
+float hf(ivec3 c, uint s) { return float(hash32(c, s) >> 8) / 16777216.0; }
+// value noise on the block grid (input is per block, so the result stays pixel-stepped)
+float vn(vec2 p, uint s) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  ivec2 k = ivec2(i);
+  return mix(mix(hf(ivec3(k, 0), s), hf(ivec3(k + ivec2(1, 0), 0), s), f.x), mix(hf(ivec3(k + ivec2(0, 1), 0), s), hf(ivec3(k + ivec2(1, 1), 0), s), f.x), f.y);
+}
+// tile info, 8 rows per tile: 0 (count, flags, tint kind), 1-4 variant tiles (two u16 per texel),
+// 5-6 variant weights, 7 default tint multiplier x100
+ivec2 TI; float WT[8]; uint WTOT; int CNT; uint SALT;
+int wpick(ivec3 p, uint s) {   // textures.js weightedPick (returns the variant index)
+  uint k = hash32(p, s) % WTOT;
+  for (int i = 0; i < 8; i++) { if (i >= CNT) break; uint w = uint(WT[i]); if (k < w) return i; k -= w; }
+  return 0;
+}
+// textures.js pickVariant/finalPick, depth 0: a cell whose provisional pick equals an in-plane
+// neighbour's that outranks it re-rolls, avoiding all neighbour provisional picks
+int pickVariant(ivec3 p, int axis) {
+  ivec3 nb[4];
+  if (axis == 0) { nb[0] = ivec3(0, -1, 0); nb[1] = ivec3(0, 1, 0); nb[2] = ivec3(0, 0, -1); nb[3] = ivec3(0, 0, 1); }
+  else if (axis == 1) { nb[0] = ivec3(-1, 0, 0); nb[1] = ivec3(1, 0, 0); nb[2] = ivec3(0, 0, -1); nb[3] = ivec3(0, 0, 1); }
+  else { nb[0] = ivec3(-1, 0, 0); nb[1] = ivec3(1, 0, 0); nb[2] = ivec3(0, -1, 0); nb[3] = ivec3(0, 1, 0); }
+  int mine = wpick(p, SALT); uint pr = hash32(p, SALT ^ 0x7f4au);
+  int pk[4]; bool move = false;
+  for (int k = 0; k < 4; k++) { pk[k] = wpick(p + nb[k], SALT); if (pk[k] == mine && hash32(p + nb[k], SALT ^ 0x7f4au) > pr) move = true; }
+  if (!move) return mine;
+  for (uint s = 1u; s < 10u; s++) { int v = wpick(p, SALT + s); if (v != mine && v != pk[0] && v != pk[1] && v != pk[2] && v != pk[3]) return v; }
+  return mine;
+}
+vec2 atlasUV(float tile, vec2 f) {
+  float tc = mod(tile, cols), tr = floor(tile / cols), e = 0.0005;
+  return vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / cols);
+}
+float variantTile(int v) {
+  vec4 t = floor(texelFetch(tileInfo, TI + ivec2(0, 1 + v / 2), 0) * 255.0 + 0.5);
+  return (v % 2 == 0) ? t.r + t.g * 256.0 : t.b + t.a * 256.0;
+}
+#endif
 void main() {
   vec2 uv = vUv;
   float an = vAn;
+  vec4 lt = vLt; float sh = vSh;
+#ifdef LV
+  // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
+  // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
+  bool tiled = vTile < 65534.5;
+  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0);
+  float ovTile = 0.0; vec2 fo = vec2(0.0);
+  if (tiled || vSh < 0.001) {
+    vec3 n = normalize(cross(dFdx(vP0), dFdy(vP0)));
+    if (dot(n, cameraPosition - vP0) < 0.0) n = -n;
+    vec3 a = abs(n);
+    N = a.x > a.y && a.x > a.z ? ivec3(int(sign(n.x)), 0, 0) : a.y > a.z ? ivec3(0, int(sign(n.y)), 0) : ivec3(0, 0, int(sign(n.z)));
+    cellB = floor(vP0 - vec3(N) * 0.5);
+  }
+  ivec3 T1 = N.x != 0 ? ivec3(0, 0, 1) : ivec3(1, 0, 0), T2 = N.y != 0 ? ivec3(0, 0, 1) : ivec3(0, 1, 0);
+  if (tiled) {
+    float tile = vTile;
+    TI = ivec2(int(mod(vTile, 1024.0)), int(floor(vTile / 1024.0)) * 8);
+    vec4 info = floor(texelFetch(tileInfo, TI, 0) * 255.0 + 0.5);
+    CNT = int(info.r); flags = int(info.g); kind = int(info.b);
+    vec4 r7 = texelFetch(tileInfo, TI + ivec2(0, 7), 0);
+    tintDef = r7.rgb * 2.55;
+    ovTile = info.a + floor(r7.a * 255.0 + 0.5) * 256.0;   // overlay tile (grass side over dirt), 0 = none
+    ivec3 ci = ivec3(cellB);
+    if (CNT > 1) {
+      vec4 w0 = floor(texelFetch(tileInfo, TI + ivec2(0, 5), 0) * 255.0 + 0.5), w1 = floor(texelFetch(tileInfo, TI + ivec2(0, 6), 0) * 255.0 + 0.5);
+      WT = float[8](w0.r, w0.g, w0.b, w0.a, w1.r, w1.g, w1.b, w1.a);
+      WTOT = 0u; for (int i = 0; i < 8; i++) if (i < CNT) WTOT += uint(WT[i]);
+      if (WTOT == 0u) WTOT = 1u;
+      SALT = uint(variantTile(0)) * 0x9e37u;
+      tile = variantTile(pickVariant(ci, N.x != 0 ? 0 : N.y != 0 ? 1 : 2));
+    }
+    fo = fract(vUv);
+    // top/bottom faces: quarter turns + mirror (orient 2: any of 8, orient 1: transpose only)
+    vec2 f = fract(vUv);
+    if ((flags & 6) != 0 && N.y != 0) {
+      uint h = hash32(ci, 0x5bd1u);
+      // textures.js pickOrient: rotate (u,v) -> (1-v, u) o&3 times, then mirror u if o&4
+      int k = (flags & 2) != 0 ? int(h & 7u) : ((h & 1u) != 0u ? 5 : 0);
+      for (int i = 0; i < 3; i++) if (i < (k & 3)) f = vec2(1.0 - f.y, f.x);
+      if ((k & 4) != 0) f.x = 1.0 - f.x;
+    }
+    uv = atlasUV(tile, f);
+  }
+  if (vSh < 0.001) {
+    vec3 org = floor(cellB / 16.0) * 16.0;
+    LB = ivec3(vBase) + 2;
+    ivec3 F = ivec3(cellB - org) + N;
+    vec4 tv = floor(texelFetch(lightVol, LB + F, 0) * 255.0 + 0.5);
+    vec4 tb = floor(texelFetch(lightVol, LB + F - N, 0) * 255.0 + 0.5);   // the block's own cell: its emission
+    lt = vec4(floor(tv.r / 16.0), mod(tv.r, 16.0), floor(tv.g / 16.0), mod(tv.g, 16.0));
+    lt.yzw = max(lt.yzw, vec3(mod(tb.r, 16.0), floor(tb.g / 16.0), mod(tb.g, 16.0)));
+    lt /= 15.0;
+    // texel AO: the four corner AO values of this cell face, bilinear at atlas-texel steps
+    float q = (floor(fract(dot(vP0, vec3(T1))) * 16.0) + 0.5) / 16.0, w = (floor(fract(dot(vP0, vec3(T2))) * 16.0) + 0.5) / 16.0;
+    float ao = mix(mix(aoc(F, -T1, -T2), aoc(F, T1, -T2), q), mix(aoc(F, -T1, T2), aoc(F, T1, T2), q), w);
+    float shade = N.y > 0 ? 1.0 : N.y < 0 ? 0.5 : N.x != 0 ? 0.62 : 0.8;
+    sh = shade * ao;
+  }
+#endif
   vec4 t = texture2D(atlas, uv);
   if (t.a < 0.08) discard;
-  float sky = pow(vLt.x, 1.5);
-  vec3 blk = pow(vLt.yzw, vec3(1.35));
+#ifdef LV
+  if (tiled) {
+    // tint: grass/foliage = the tile's tint x the climate ratio of this block; fixed species tint as is;
+    // pixels with alpha 254 are marked "do not tint" (flowers etc.)
+    bool keep = abs(t.a * 255.0 - 254.0) < 0.5;
+    if (keep) t.a = 1.0;
+    vec3 tm = kind == 1 || kind == 2 ? tintDef * texelFetch(tintMap, ivec2(mod(cellB.x, 1024.0), mod(cellB.z, 1024.0)), 0).rgb * 2.0 : kind == 3 ? tintDef : vec3(1.0);
+    if (ovTile > 0.5) {
+      // overlay over the (untinted) base: alpha > 200 = tinted grass, 44..96 = untinted shadow lip
+      vec4 o = texture2D(atlas, atlasUV(ovTile, fo));
+      float oa = o.a * 255.0;
+      if (oa > 200.0) t.rgb = o.rgb * tm;
+      else if (oa >= 44.0 && oa <= 96.0) t.rgb = mix(t.rgb, o.rgb, o.a);
+    } else if (!keep) t.rgb *= tm;
+    // macro variation: two octaves of block-stepped value noise at 11 and 37 blocks (no common period with 16)
+    float m = (vn(cellB.xz / 11.0 + cellB.y * 0.13, 11u) - 0.5) * 0.10 + (vn(cellB.xz / 37.0, 37u) - 0.5) * 0.16;
+    t.rgb *= vec3(1.0 + m * 1.3, 1.0 + m, 1.0 + m * 0.7);
+  }
+#endif
+  float sky = pow(lt.x, 1.5);
+  vec3 blk = pow(lt.yzw, vec3(1.35));
   if (heldLight.w > 0.0) {
     float h = clamp(1.0 - distance(vWorld, heldLight.xyz) / heldLight.w, 0.0, 1.0);
     blk = max(blk, heldLightColor * (h * h));
@@ -53,7 +215,14 @@ void main() {
   vec3 bl = torchLight * blk * (1.0 + 0.06 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3));
   // bounce: sky fills the shadowed sides, torches spill warm onto everything around
   vec3 light = max(sl, bl) + 0.3 * min(sl, bl) + ambient + skyLight * 0.04 * sky;
-  vec3 c = t.rgb * light * vSh;
+  vec3 c = t.rgb * light * sh;
+#ifdef LV
+  // leaves: light through the canopy when looking toward the sun
+  if ((flags & 8) != 0) {
+    float back = pow(max(dot(normalize(vP0 - cameraPosition), sunDir), 0.0), 6.0) * daylight * lt.x;
+    c += t.rgb * vec3(1.0, 0.95, 0.55) * back * 0.7;
+  }
+#endif
   if (an > 2.5) {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
     c = t.rgb * (an > 5.5 ? 1.6 : 1.9) * pulse;
@@ -70,30 +239,42 @@ const lightKey = (d) => {
   const f = filterRGB(d);
   return d.light ? f.join() + '|' + d.light + '|' + lightColor(d).join() : f.join();
 };
+// tiles drawn as a base texture with an overlay on top (textures.js may export OVERLAY_BASE to extend)
+const OVERLAY_BASE = { grass_side: 'dirt' };
+const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3();
 
 export class World {
   constructor(game) {
     this.game = game;
     this.scene = game.scene;
     this.dim = 0;
-    this.H = WORLD_H;                   // world height (y in [0, H))
-    this.chunks = new Map();            // key -> { cx, cz, col: Column, meshes: [] }
-    this.modified = new Map();          // 'dim|cx,cz' -> Map(voxelIndex -> id): player edits only (saved to disk)
-    this.requested = new Set();
+    this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
+    this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
+    this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
+    this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
     this.rd = 8;
     this.rdCur = 2;                     // streaming: the view distance grows ring by ring up to rd
     this.gen = 0;
     this.inbox = [];                    // finished meshes wait here and are uploaded within a per-frame budget
-    this.stats = { meshed: 0, meshMs: 0, secMs: 0, genMs: 0, colBytes: 0, uploads: 0, inflight: 0, editMs: 0 };
+    this.stats = { meshed: 0, meshMs: 0, secMs: 0, genMs: 0, colBytes: 0, uploads: 0, inflight: 0, editMs: 0, sections: 0 };
     this._lc = null; this._lk = '';     // last-column cache for get()
-    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+    // M1 (8 cores): 6 workers; leave two cores for the main thread and the GPU driver
+    const n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
     this.workers = [];
     for (let i = 0; i < n; i++) {
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-      w.onmessage = (e) => { e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
+      w.onerror = (e) => console.error('EW-worker error', e.message || e);
+      w.onmessage = (e) => {
+        if (e.data.t === 'gen') {   // relay a generated section to the other workers (no copy for the sender)
+          const m = e.data; m.t = 'genput';
+          for (const o of this.workers) if (o !== w) o.postMessage(m);
+          this.stats.shared = (this.stats.shared || 0) + 1;
+          return;
+        }
+        if (e.data.t === 'core') { this.stats.core = e.data; return; } if (e.data.t === 'error') { console.error('EW-worker job failed', e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
       this.workers.push(w);
     }
-    // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-chunk tile
+    // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-column tile
     this.worker = { postMessage: (m, t) => { for (const w of this.workers) w.postMessage(m); } };
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
@@ -102,68 +283,243 @@ export class World {
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.25 },
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },
+      lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 },
+      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
     };
+    // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
+    let q = null; try { q = new URLSearchParams(globalThis.location?.search || ''); } catch (e) { /* no location */ }
+    this.coreMode = q?.get('core') === 'js' ? 'js' : 'wasm';
+    this.lvOn = q?.get('lv') !== '0';
+    this.share = q?.get('share') === '1';
+    this.lv = null;
     const mk = (o) => new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o));
     this.mats = {
-      opaque: mk({}),
-      cutout: mk({ side: THREE.DoubleSide }),
+      opaque: mk(this.lvOn ? { defines: { LV: '' } } : {}),
+      cutout: mk(Object.assign({ side: THREE.DoubleSide }, this.lvOn ? { defines: { LV: '' } } : {})),
       trans: mk({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }) }),
     };
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.blockListeners = [];
     this.quadIndex = null;
+    this.hookWaterlogged();
   }
-  setAtlas(tex) { this.uniforms.atlas.value = tex; }
+  // fluids.js keeps waterlogged cells in a Set keyed 'dim:x,y,z'; mirror every change to the
+  // workers (they draw a water box in those cells) and remesh the touched section
+  hookWaterlogged() {
+    const S = waterlogged, add = S.add.bind(S), del = S.delete.bind(S), clr = S.clear.bind(S);
+    const note = (k, on) => {
+      const [d, rest] = String(k).split(':'); if (+d !== this.dim || !rest) return;
+      const [x, y, z] = rest.split(',').map(Number);
+      this.worker.postMessage({ t: 'wl', dim: this.dim, cells: [[x, y, z, on]] });
+      const c = this.chunks.get(this.key(x >> 4, z >> 4));
+      if (c && c.want.has(y >> 4)) this.job(c, -2, { remesh: [y >> 4], geo: [y >> 4] });
+    };
+    S.add = (k) => { const had = S.has(k); add(k); if (!had) note(k, true); return S; };
+    S.delete = (k) => { const r = del(k); if (r) note(k, false); return r; };
+    S.clear = () => { clr(); this.worker.postMessage({ t: 'wl', dim: this.dim, reset: true, cells: [] }); };
+  }
+  syncWaterlogged() {
+    const cells = [];
+    for (const k of waterlogged) { const [d, rest] = String(k).split(':'); if (+d === this.dim && rest) cells.push([...rest.split(',').map(Number), true]); }
+    this.worker.postMessage({ t: 'wl', dim: this.dim, reset: true, cells });
+  }
+  setAtlas(tex) { this.uniforms.atlas.value = tex; this.buildTileInfo(); }
+
+  // ---------- procedural texturing tables ----------
+  // per tile id: variants (from textures.js variantsOf / VARIANT_BASE+VARIANT_COUNT, optional weights
+  // VARIANT_WEIGHTS / variantWeights), TINTED (biome tint) and ROTATE (random top rotation/flip; by
+  // default every tile with variants). 8 texel rows per tile, 1024 tiles per row block.
+  // test: { variants: { tileOrName: [tiles...] }, weights: {...}, tinted: [...] } overrides textures.js
+  buildTileInfo(test = null) {
+    const n = Math.max(1, TEX.names.length), H = 8 * Math.ceil(n / 1024), d = new Uint8Array(1024 * H * 4);
+    const TX0 = TX;
+    const TXo = test ? { ...TX0, variantsOf: (t) => test.variants?.[t] ?? test.variants?.[TEX.names[t]] ?? null, VARIANT_WEIGHTS: test.weights || {}, TINTED: new Set(test.tinted || []), ROTATE: test.rotate ? new Set(test.rotate) : undefined } : TX0;
+    const idOf = (v) => typeof v === 'number' ? v : TEX.index[v];
+    const has = (set, t) => !!set && (set.has ? (set.has(t) || set.has(TEX.names[t])) : Array.isArray(set) ? (set.includes(t) || set.includes(TEX.names[t])) : !!(set[t] || set[TEX.names[t]]));
+    const leafTiles = new Set();
+    for (const b of BLOCKS) if (b && isLeaf(b) && b.tiles) for (const k of ['top', 'bottom', 'side', 'front']) leafTiles.add(b.tiles[k]);
+    // textures.js builds its variant/tint tables in variantTables(); make sure they exist
+    if (!test && TX.variantTables && (TX.TINT_KIND?.length || 0) < TEX.names.length) { try { TX.variantTables(); } catch (e) { /* tables optional */ } }
+    const VC = TXo.VARIANT_COUNT || [], VW = TXo.VARIANT_WEIGHT || [], VO = TXo.VARIANT_ORIENT || [], TK = TXo.TINT_KIND || [], TR = TXo.TINT_RGB || [];
+    for (let t = 0; t < n; t++) {
+      let vs = null;
+      try { vs = test ? TXo.variantsOf(t) : (VC[t] || 1) > 1 ? TXo.variantsOf(t) : null; } catch (e) { vs = null; }
+      // overlays: e.g. grass_side = a dirt variant with grass_side_overlay composited on top
+      const nm = TEX.names[t], ovBase = (TXo.OVERLAY_BASE || OVERLAY_BASE)[nm], ovName = nm + '_overlay';
+      const ov = ovBase && TEX.index[ovName] !== undefined && TEX.index[ovBase] !== undefined ? TEX.index[ovName] : 0;
+      if (ov) { const b = TEX.index[ovBase]; try { vs = (VC[b] || 1) > 1 ? TXo.variantsOf(b) : [b, b]; } catch (e) { vs = [b, b]; } }
+      vs = (vs || []).map(idOf).filter(v => v >= 0).slice(0, 8);
+      const cnt = vs.length > 1 ? vs.length : 0;
+      const orient = VO[t] || (test && cnt > 1 ? 2 : 0);
+      const kind = ov ? (TK[ov] || 1) : TK[t] || (has(TXo.TINTED, t) ? 1 : 0);
+      const base = idOf(String(TEX.names[t] || '').split('#')[0]);
+      const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0);
+      const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
+      let o = at(0); d[o] = cnt; d[o + 1] = flags; d[o + 2] = kind; d[o + 3] = ov & 255;
+      for (let v = 0; v < cnt; v++) { o = at(1 + (v >> 1)) + (v & 1) * 2; d[o] = vs[v] & 255; d[o + 1] = vs[v] >> 8; }
+      for (let v = 0; v < cnt; v++) { o = at(5 + (v >> 2)) + (v & 3); d[o] = Math.max(1, Math.min(255, VW[vs[v]] || (test?.weights?.[v] ?? 8))); }
+      o = at(7);
+      const tt = ov || t;
+      for (let c = 0; c < 3; c++) d[o + c] = Math.min(255, Math.round((TR.length > tt * 3 + c ? TR[tt * 3 + c] : 1) * 100));
+      d[o + 3] = ov >> 8;
+    }
+    const tex = new THREE.DataTexture(d, 1024, H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+    this.uniforms.tileInfo.value?.dispose?.();
+    this.uniforms.tileInfo.value = tex;
+    this.uniforms.cols.value = TX0.COLS || 32;
+    if (!this.uniforms.tintMap.value) {
+      const tm = new THREE.DataTexture(new Uint8Array(1024 * 1024 * 4).fill(255), 1024, 1024, THREE.RGBAFormat, THREE.UnsignedByteType);
+      tm.minFilter = tm.magFilter = THREE.NearestFilter; tm.generateMipmaps = false; tm.needsUpdate = true;
+      tm.onUpdate = () => { tm.image.data = null; };
+      this.uniforms.tintMap.value = tm;
+      this.tintStage = new THREE.DataTexture(new Uint8Array(256 * 4), 16, 16, THREE.RGBAFormat, THREE.UnsignedByteType);
+      this.tintPos = new THREE.Vector2();
+    }
+    // allocate and upload the big textures now (startup), not in the middle of streaming
+    if (this.lvOn && !this.lv) this.lvAtlas(1);
+    const r = this.game.renderer;
+    if (r?.initTexture) { r.initTexture(this.uniforms.tintMap.value); r.initTexture(tex); if (this.lv) r.initTexture(this.lv.tex); }
+  }
+  // biome tint of one column into the 1024x1024 toroidal tint map (world x,z mod 1024)
+  tintUpload(cx, cz, grid) {
+    const r = this.game.renderer, tm = this.uniforms.tintMap.value;
+    if (!r || !tm) return;
+    this.texSub(tm, false, ((cx * 16) % 1024 + 1024) % 1024, ((cz * 16) % 1024 + 1024) % 1024, 0, 16, 16, 1, grid);
+    this._bytes = (this._bytes || 0) + grid.byteLength;
+  }
 
   init(seed, extraBlocks) {
     this.seed = seed;
-    this.worker.postMessage({ t: 'init', seed, extraBlocks });
+    this.worker.postMessage({ t: 'init', seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share });
+  }
+
+  // ---------- light volume atlas (LV) ----------
+  // one RGBA8 Data3DTexture of 32 x 16 x D slots, 20^3 texels each; a section with opaque geometry
+  // owns a slot while it is shown. Grows (doubling D) when full; then every column re-sends volumes.
+  lvAtlas(depth) {
+    const SX = 32, SY = 16, W = SX * 20, H = SY * 20, D = depth * 20;
+    const tex = new THREE.Data3DTexture(new Uint8Array(W * H * D * 4), W, H, D);
+    tex.format = THREE.RGBAFormat; tex.type = THREE.UnsignedByteType;
+    tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.unpackAlignment = 1; tex.generateMipmaps = false;
+    tex.onUpdate = () => { tex.image.data = null; };   // the GPU holds it; drop the zero-filled CPU copy
+    tex.needsUpdate = true;
+    if (this.lv) this.lv.tex.dispose();
+    const staging = this.lv?.staging || new THREE.Data3DTexture(new Uint8Array(8000 * 4), 20, 20, 20);
+    staging.format = THREE.RGBAFormat; staging.type = THREE.UnsignedByteType; staging.unpackAlignment = 1;
+    this.lv = { tex, SX, SY, depth, cap: SX * SY * depth, next: 0, free: [], staging, pos: new THREE.Vector3() };
+    this.uniforms.lightVol.value = tex; this.uniforms.lvSlots.value.set(SX, SY);
+  }
+  lvAlloc() {
+    if (!this.lv) this.lvAtlas(1);
+    const L = this.lv;
+    if (L.free.length) return L.free.pop();
+    if (L.next < L.cap) return L.next++;
+    // full: double the depth, drop every slot and ask all columns for their volumes again
+    this.lvAtlas(L.depth * 2);
+    for (const c of this.cols.values()) { c.slots.clear(); c.needVol.clear(); c.lvRedo = true; }
+    for (const c of this.chunks.values()) if (c.sent.length) this.job(c, 0, { force: true, vol: c.sent });
+    return this.lv.next++;
+  }
+  lvFree(slot) { if (this.lv && slot < this.lv.cap) this.lv.free.push(slot); }
+  lvUpload(slot, vol) {
+    const L = this.lv, r = this.game.renderer;
+    if (!L || !r) return;
+    this._bytes = (this._bytes || 0) + vol.byteLength;
+    this.texSub(L.tex, true, (slot % L.SX) * 20, (Math.floor(slot / L.SX) % L.SY) * 20, Math.floor(slot / (L.SX * L.SY)) * 20, 20, 20, 20, vol);
+  }
+  // raw texSubImage into a three texture: no gl.getParameter calls (renderer.copyTextureToTexture
+  // queries unpack state, which forces a GPU round trip - seconds on a software GL, a stall on any)
+  texSub(tex, is3D, x, y, z, w, h, d, data) {
+    const r = this.game.renderer, gl = r.getContext();
+    let p = r.properties.get(tex);
+    if (!p.__webglTexture) { r.initTexture(tex); p = r.properties.get(tex); }
+    if (!p.__webglTexture) return;
+    r.state.bindTexture(is3D ? gl.TEXTURE_3D : gl.TEXTURE_2D, p.__webglTexture);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    if (is3D) gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, w, h, d, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    else gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
   }
 
   key(cx, cz) { return cx + ',' + cz; }
 
   setDim(dim) {
-    for (const c of this.chunks.values()) this.disposeChunk(c);
-    this.chunks.clear(); this.requested.clear(); this.inbox.length = 0; this._lc = null;
+    this.stats.dimT = performance.now(); this.stats.ttfr = null;
+    for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
+    this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
+    this.editTops.clear();
     for (const [k, m] of this.modified) {
-      const [d, ck] = k.split('|');
-      if (+d !== dim || !(m instanceof Map)) continue;
-      saved.push([ck, Uint32Array.from(m.keys()), Uint16Array.from(m.values())]);
+      const [d, sk] = k.split('|');
+      if (!(m instanceof Map)) continue;
+      const [cx, cy, cz] = sk.split(',').map(Number);
+      this._noteEditTop(+d, cx, cy, cz, m);
+      if (+d === dim) saved.push([sk, Uint16Array.from(m.keys()), Uint16Array.from(m.values())]);
     }
     this.worker.postMessage({ t: 'saved', dim, chunks: saved });
+    this.syncWaterlogged();
+  }
+  _noteEditTop(dim, cx, cy, cz, m) {
+    let any = false; for (const id of m.values()) if (id) { any = true; break; }
+    if (!any) return;
+    const k = dim + '|' + cx + ',' + cz;
+    if (!(this.editTops.get(k) >= cy)) this.editTops.set(k, cy);
   }
 
   disposeChunk(c) {
-    for (const m of c.meshes) { this.group.remove(m); m.geometry.dispose(); }
+    // detach the shared quad index first: disposing a geometry frees its index buffer on the GPU,
+    // which would force every other chunk's shared index to be uploaded again
+    for (const m of c.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
     c.meshes = [];
   }
+  freeSlots(c) { for (const s of c.slots.values()) this.lvFree(s); c.slots.clear(); c.needVol.clear(); }
 
   jobWorker(cx, cz) { const n = this.workers.length; return this.workers[((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n]; }
-  // secs: null = whole column, else the section indices to remesh; geo: sections whose blocks changed
-  load(cx, cz, p, withData, secs = null, geo = null) {
-    this.stats.inflight++;
-    this.jobWorker(cx, cz).postMessage({ t: 'load', dim: this.dim, cx, cz, p, withData, gen: this.gen, secs, geo });
+  // list: the sections this column should show; data: sections whose blocks main needs;
+  // remesh: sections whose light may have changed; geo: sections whose blocks changed
+  job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
+    this.stats.inflight++; c.jobs++;
+    const tint = this.lvOn && !c.tinted;
+    this.jobWorker(c.cx, c.cz).postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint });
   }
   // upload finished meshes until the frame budget is spent (keeps frames smooth while the world streams in)
+  // While loading (frozen) the caller passes a big budget; in play the budget is at most 2 ms, 1 ms
+  // after a long frame, and a frame uploads at most ~1.5 MB of new geometry/volumes (the GPU upload
+  // happens at render time, so bytes are paced too).
   pump(budgetMs = 4) {
-    const t0 = performance.now();
-    while (this.inbox.length && performance.now() - t0 < budgetMs) {
+    const t0 = performance.now(), s0 = this.stats;
+    const sd = this.game.sky?.u?.sunDir?.value; if (sd) this.uniforms.sunDir.value.copy(sd);
+    const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
+    const loading = budgetMs > 4;
+    const budget = loading ? budgetMs : Math.min(budgetMs, dt > 20 ? 1 : 2);
+    const cap = loading ? Infinity : dt > 20 ? 0.75e6 : 1.5e6;
+    this._bytes = 0;
+    while (this.inbox.length && performance.now() - t0 < budget && this._bytes < cap) {
       const m = this.inbox.shift();
-      if (m.t === 'skip') { this.stats.inflight = Math.max(0, this.stats.inflight - 1); continue; }
-      if (m.t === 'mesh') {
-        const s = this.stats;
-        s.inflight = Math.max(0, s.inflight - 1); s.meshed++;
-        s.meshMs = s.meshMs * 0.9 + (m.ms || 0) * 0.1;
-        if (m.nsec) s.secMs = s.secMs * 0.9 + m.secMs * 0.1;
-        if (m.gens) s.genMs = s.genMs * 0.9 + (m.genMs / m.gens) * 0.1;
-        if (m.bytes) s.colBytes = s.colBytes ? s.colBytes * 0.95 + m.bytes * 0.05 : m.bytes;
+      const s = this.stats;
+      if (m.t === 'skip' || m.t === 'mesh') {
+        s.inflight = Math.max(0, s.inflight - 1);
+        const c = m.dim === this.dim && this.cols.get(this.key(m.cx, m.cz));
+        if (c) c.jobs = Math.max(0, c.jobs - 1);
+        if (m.t === 'skip' && c && c.ready && !c.jobs && c.needVol.size) this.job(c, 1, {});
       }
+      if (m.t !== 'mesh') continue;
+      s.meshed++;
+      s.meshMs = s.meshMs * 0.9 + (m.ms || 0) * 0.1;
+      if (m.nsec) s.secMs = s.secMs * 0.9 + m.secMs * 0.1;
+      if (m.gens) s.genMs = s.genMs * 0.9 + (m.genMs / m.gens) * 0.1;
+      if (m.nbytes) { const b = m.bytes / m.nbytes; s.secBytes = s.secBytes ? s.secBytes * 0.95 + b * 0.05 : b; }
       this.onMsg(m);
+      // volumes still missing once the column has no job in flight: ask for them now
+      const c = this.cols.get(this.key(m.cx, m.cz));
+      if (c && m.dim === this.dim && !c.jobs && c.needVol.size) this.job(c, 1, {});
     }
+    const ms = performance.now() - t0;
+    s0.pumpMs = ms; s0.pumpBytes = this._bytes;
+    if (!loading) { (this.pumpLog ||= []).push(ms); if (this.pumpLog.length > 1200) this.pumpLog.splice(0, 600); }
   }
   indexFor(quads) {
     if (!this.quadIndex || this.quadIndex.count < quads * 6) {
@@ -178,10 +534,13 @@ export class World {
     if (m.t !== 'mesh' || m.dim !== this.dim) return;
     this.stats.uploads++;
     const k = this.key(m.cx, m.cz);
-    let c = this.chunks.get(k);
-    if (!c) {
-      if (!m.data) return;
-      c = { cx: m.cx, cz: m.cz, col: Column.fromMsg(m.data), meshes: [] };
+    const c = this.cols.get(k);
+    if (!c) return;
+    if (m.data) for (const cy in m.data) if (c.want.has(+cy)) { c.secs.set(+cy, Section.fromMsg(m.data[cy])); this.stats.sections++; }
+    if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
+    if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
+    if (!c.ready) {
+      c.ready = true;
       this.chunks.set(k, c);
       this._lc = null;
       this.game.onChunkLoaded?.(c);
@@ -193,52 +552,139 @@ export class World {
       c.editT = 0;
     }
     this.disposeChunk(c);
+    c.y0 = m.y0; c.y1 = m.y1;
+    const ls = {};
+    if (this.lvOn) {
+      // map each section's vertices to its volume slot; free slots of sections no longer drawn
+      const keep = new Set();
+      for (const part of ['opaque', 'cutout']) {
+        const P = m.mesh[part];
+        if (!P || !P.ranges) continue;
+        const a = ls[part] = new Uint16Array(P.v);
+        for (const [cy, start, count] of P.ranges) {
+          let slot = c.slots.get(cy);
+          if (slot === undefined) { slot = this.lvAlloc(); c.slots.set(cy, slot); if (!m.vols || !m.vols[cy]) c.needVol.add(cy); }
+          a.fill(slot, start, start + count); keep.add(cy);
+        }
+      }
+      for (const [cy, slot] of [...c.slots]) if (!keep.has(cy)) { this.lvFree(slot); c.slots.delete(cy); c.needVol.delete(cy); }
+    }
+    if (m.vols) for (const cy in m.vols) {
+      const slot = c.slots.get(+cy);
+      if (slot !== undefined) { this.lvUpload(slot, m.vols[cy]); c.needVol.delete(+cy); }
+    }
     const hy = (m.y1 - m.y0) / 2;
     for (const part of ['opaque', 'cutout', 'trans']) {
       const p = m.mesh[part];
       if (!p || !p.v) continue;
+      this._bytes += p.v * 28;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2));
       g.setAttribute('lt', new THREE.BufferAttribute(p.lt, 4, true));
       g.setAttribute('fx', new THREE.BufferAttribute(p.fx, 2, false));
+      if (part !== 'trans' && this.lvOn) {
+        g.setAttribute('tile', new THREE.BufferAttribute(p.tile || new Uint16Array(p.v).fill(65535), 1, false));
+        g.setAttribute('ls', new THREE.BufferAttribute(ls[part] || new Uint16Array(p.v), 1, false));
+      }
       g.setIndex(this.indexFor(p.v / 4));
       g.setDrawRange(0, (p.v / 4) * 6);
-      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, (m.y0 + m.y1) / 2, 8), Math.sqrt(128 + hy * hy) + 1);
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, (m.y0 + m.y1) / 2 - m.baseY, 8), Math.sqrt(128 + hy * hy) + 1);
       const mesh = new THREE.Mesh(g, this.mats[part]);
-      mesh.position.set(m.cx * CW, 0, m.cz * CW);
+      mesh.position.set(m.cx * CW, m.baseY, m.cz * CW);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       if (part === 'trans') mesh.renderOrder = 2;
       this.group.add(mesh); c.meshes.push(mesh);
     }
   }
 
-  update(px, pz) {
-    const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW);
+  // surface band of a column from the generator's cheap 2D sample, plus placed blocks above it
+  band(c) {
+    if (!c.band) {
+      const g = this.game.gen;
+      let lo = Infinity, hi = -Infinity;
+      if (g && g.lodSample) {
+        for (const [ox, oz] of [[0, 0], [15, 0], [0, 15], [15, 15], [8, 8]]) {
+          const s = g.lodSample(this.dim, c.cx * 16 + ox, c.cz * 16 + oz);
+          if (!(s.h >= -1e9) || s.h < -1e8 || (this.dim === 2 && s.h < 0)) continue;
+          lo = Math.min(lo, s.h); hi = Math.max(hi, s.h, s.water ?? -Infinity);
+        }
+      }
+      c.band = lo === Infinity ? null : [Math.floor((lo - BAND_BELOW) / 16), Math.floor((hi + BAND_ABOVE) / 16)];
+    }
+    const et = this.editTops.get(this.dim + '|' + c.cx + ',' + c.cz);
+    if (et === undefined) return c.band;
+    if (!c.band) return [et, et];
+    return [c.band[0], Math.max(c.band[1], et)];
+  }
+
+  update(px, pz, py = this.game.player?.pos.y ?? 64) {
+    const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW), pcy = Math.floor(py / 16);
     if (this.rdCur > this.rd) this.rdCur = this.rd;
     const rd = this.rdCur;
-    const want = [];
+    const cam = this.game.camera;
+    if (cam) { _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4); }
+    const cand = [];
+    // predictive streaming: rank columns by distance to where the player will be in ~1.5 s too,
+    // and put what the camera sees first
+    const v = this.game.player?.vel;
+    const ax = v ? (px + v.x * 30) / CW - pcx : 0, az = v ? (pz + v.z * 30) / CW - pcz : 0;
+    const fx = cam ? -Math.sin(this.game.player?.yaw || 0) : 0, fz = cam ? -Math.cos(this.game.player?.yaw || 0) : 0;
     for (let dz = -rd; dz <= rd; dz++) for (let dx = -rd; dx <= rd; dx++) {
-      if (dx * dx + dz * dz > rd * rd + 1) continue;
-      const k = this.key(pcx + dx, pcz + dz);
-      if (!this.chunks.has(k) && !this.requested.has(k)) want.push([dx * dx + dz * dz, pcx + dx, pcz + dz, k]);
+      const d2 = dx * dx + dz * dz;
+      if (d2 > rd * rd + 1) continue;
+      const cx = pcx + dx, cz = pcz + dz, k = this.key(cx, cz);
+      let c = this.cols.get(k);
+      if (!c) { c = { cx, cz, secs: new Map(), light: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      // wanted sections: vertical window around the player + the surface band
+      const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
+      const want = new Set();
+      const b = this.band(c);
+      // standing above this column's ground: only one section below the player, so the caves
+      // underneath stay unloaded (and undrawn) until you go down
+      const below = b && pcy > b[0] + 1 ? 1 : vw;
+      for (let cy = pcy - below; cy <= pcy + vw; cy++) want.add(cy);
+      if (b) for (let cy = b[0]; cy <= b[1]; cy++) want.add(cy);
+      const list = [...want].sort((a, b2) => a - b2), sig = list.join();
+      if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.job(c, d2 + 1, {}); continue; }   // volumes still owed
+      if (sig === c.sig || c.jobs) continue;
+      let vis = true;
+      if (cam) { _box.min.set(cx * 16, list[0] * 16, cz * 16); _box.max.set(cx * 16 + 16, list[list.length - 1] * 16 + 16, cz * 16 + 16); vis = _frustum.intersectsBox(_box); }
+      const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), facing = dx * fx + dz * fz;
+      cand.push({ c, list, sig, want, p: Math.min(d2, ahead) + (vis ? 0 : 24) - (c.ready ? 0 : 2) - Math.max(0, Math.min(3, facing)) });
     }
-    want.sort((a, b) => a[0] - b[0]);
-    const room = Math.max(0, this.workers.length * 6 - this.stats.inflight);
-    for (const [d, cx, cz, k] of want.slice(0, room)) { this.requested.add(k); this.load(cx, cz, d, true); }
+    cand.sort((a, b) => a.p - b.p);
+    let room = Math.max(0, this.workers.length * 6 - this.stats.inflight);
+    for (const q of cand) {
+      if (room <= 0) break;
+      const c = q.c;
+      // drop data of sections leaving the window; ask for blocks of the new ones
+      for (const cy of c.secs.keys()) if (!q.want.has(cy)) { c.secs.delete(cy); c.light.delete(cy); this.stats.sections--; }
+      const data = q.list.filter(cy => !c.secs.has(cy));
+      c.want = q.want; c.sent = q.list; c.sig = q.sig;
+      this._lc = null;
+      this.job(c, q.p, { data, force: true });
+      room--;
+    }
     // grow the ring once the current one is (nearly) in
-    if (!want.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
+    if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     const drop = [];
-    for (const [k, c] of this.chunks) {
+    for (const [k, c] of this.cols) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
       if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3)) {
-        this.disposeChunk(c); this.chunks.delete(k); this.requested.delete(k); drop.push(k);
+        this.disposeChunk(c); this.freeSlots(c); this.stats.sections -= c.secs.size;
+        this.cols.delete(k); this.chunks.delete(k); drop.push(k);
       }
     }
     if (drop.length) { this._lc = null; this.worker.postMessage({ t: 'unload', dim: this.dim, keys: drop }); }
   }
 
-  loadedAt(x, z) { return this.chunks.has(this.key(Math.floor(x / CW), Math.floor(z / CW))); }
+  // x,z (column ready) or x,y,z (that section's blocks are loaded)
+  loadedAt(x, z, y) {
+    const c = this.column(Math.floor(x) >> 4, Math.floor(z) >> 4);
+    if (!c) return false;
+    return y === undefined ? true : c.secs.has(Math.floor(y) >> 4);
+  }
   column(cx, cz) {
     const k = cx + ',' + cz;
     if (this._lc && this._lk === k) return this._lc;
@@ -246,16 +692,30 @@ export class World {
     if (c) { this._lc = c; this._lk = k; }
     return c;
   }
+  section(x, y, z) { const c = this.column(x >> 4, z >> 4); return c ? c.secs.get(y >> 4) : undefined; }
 
+  // block id at any integer position; -1 = not loaded (physics treats it as solid)
   get(x, y, z) {
-    if (y < 0) return B.bedrock;
-    if (y >= WORLD_H) return 0;
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     const c = this.column(x >> 4, z >> 4);
-    if (!c) return y < 1 ? B.bedrock : -1;
-    return c.col.get(x & 15, y, z & 15);
+    if (!c) return -1;
+    const s = c.secs.get(y >> 4);
+    return s ? s.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1;
   }
   def(x, y, z) { const b = this.get(x, y, z); return b < 0 ? BLOCKS[1] : blockOf(b); }
+
+  // light 0..15 at a cell from the last lighting pass (sky light ignores time of day): max of sky
+  // and block light; skyLightAt / blockLightAt give the parts. -1 when that section has no light yet.
+  _light(x, y, z) {
+    x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    const c = this.column(x >> 4, z >> 4);
+    const g = c && c.light.get(y >> 4);
+    if (g === undefined) return -1;
+    return typeof g === 'number' ? g : g[(x & 15) + ((z & 15) << 4) + ((y & 15) << 8)];
+  }
+  lightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : Math.max(v >> 4, v & 15); }
+  skyLightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : v >> 4; }
+  blockLightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : v & 15; }
 
   // Batched edits: set many blocks, then remesh only the sections whose blocks or light changed.
   set(x, y, z, b, opts = {}) { this.setMany([[x, y, z, b]], opts); }
@@ -266,88 +726,103 @@ export class World {
     let first = null;
     for (const [x0, y0, z0, b] of list) {
       const x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
-      if (y < 0 || y >= WORLD_H) continue;
-      const cx = x >> 4, cz = z >> 4, k = this.key(cx, cz);
-      const c = this.chunks.get(k);
-      if (!c) continue;
-      const lx = x & 15, lz = z & 15, i = lx + (lz << 4) + (y << 8);
-      const old = c.col.getI(i);
+      const cx = x >> 4, cy = y >> 4, cz = z >> 4;
+      const sec = this.section(x, y, z);
+      if (!sec) continue;
+      const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
+      const old = sec.get(i);
       if (old === b) continue;
       const lightChange = lightKey(BLOCKS[old]) !== lightKey(BLOCKS[b]);
-      // sky beam below this cell changes too: find where it stops (before reading the new state)
+      // the sky beam below this cell changes too: find where it stops (loaded blocks only)
       let yLow = y;
-      if (lightChange && hasSky && this.skyExposed(x, y, z)) { yLow = y - 1; while (yLow > 0) { const d = BLOCKS[this.get(x, yLow, z)]; if (d && d.opaque) break; yLow--; } }
-      c.col.setI(i, b);
-      const mk = this.dim + '|' + k;
+      if (lightChange && hasSky && this.skyExposed(x, y, z)) {
+        yLow = y - 1;
+        for (let n = 0; n < 512; n++, yLow--) { const id = this.get(x, yLow, z); if (id < 0 || (BLOCKS[id] && BLOCKS[id].opaque)) break; }
+      }
+      sec.set(i, b);
+      const mk = this.dim + '|' + secKey(cx, cy, cz);
       let mm = this.modified.get(mk);
       if (!(mm instanceof Map)) this.modified.set(mk, mm = new Map());
       mm.set(i, b);
+      if (b) { const ek = this.dim + '|' + cx + ',' + cz; if (!(this.editTops.get(ek) >= cy)) this.editTops.set(ek, cy); }
       sent.push([x, y, z, b]);
-      if (!first) first = [cx, cz, y >> 4];
+      if (!first) first = [cx, cz, cy];
       // geometry: the section holding the block and any section within one block of it
-      const sx = new Set([(x - 1) >> 4, x >> 4, (x + 1) >> 4]), sz = new Set([(z - 1) >> 4, z >> 4, (z + 1) >> 4]);
-      const sy = new Set([(y - 1) >> 4, y >> 4, (y + 1) >> 4]);
+      const sx = new Set([(x - 1) >> 4, cx, (x + 1) >> 4]), sz = new Set([(z - 1) >> 4, cz, (z + 1) >> 4]);
+      const sy = new Set([(y - 1) >> 4, cy, (y + 1) >> 4]);
       for (const a of sx) for (const cc of sz) { const j = job(a, cc); for (const s of sy) j.geo.add(s); }
       // light: every section the light change can reach
       if (lightChange) {
         const R = LIGHT_REACH;
-        const ys0 = Math.max(0, (yLow - R) >> 4), ys1 = Math.min(NS - 1, (y + R) >> 4);
+        const ys0 = (yLow - R) >> 4, ys1 = (y + R) >> 4;
         for (let a = (x - R) >> 4; a <= (x + R) >> 4; a++) for (let cc = (z - R) >> 4; cc <= (z + R) >> 4; cc++) {
           const j = job(a, cc); for (let s = ys0; s <= ys1; s++) j.lit.add(s);
         }
       }
       for (const f of this.blockListeners) f(x, y, z, old, b);
-      if (lx === 0 || lx === 15 || lz === 0 || lz === 15) this.game.dirty = true;
+      if ((x & 15) === 0 || (x & 15) === 15 || (z & 15) === 0 || (z & 15) === 15) this.game.dirty = true;
     }
     if (!sent.length) return;
     this.worker.postMessage({ t: 'set', dim: this.dim, list: sent });
     this.game.saveDirty = true;
     const [fcx, fcz, fsy] = first;
     // the edited section goes first, on its own, so the change shows within a frame or two
-    const urgent = sent.length <= 8 && this.chunks.has(this.key(fcx, fcz));
-    if (urgent) {
-      const c = this.chunks.get(this.key(fcx, fcz)); c.editT = performance.now(); c.editCx = fcx;
-      this.load(fcx, fcz, -3, false, [fsy], [fsy]);
-    }
+    const fc = this.chunks.get(this.key(fcx, fcz));
+    const urgent = sent.length <= 8 && fc && fc.want.has(fsy);
+    if (urgent) { fc.editT = performance.now(); this.job(fc, -3, { remesh: [fsy], geo: [fsy] }); }
     for (const j of jobs.values()) {
-      if (!this.chunks.has(this.key(j.cx, j.cz))) continue;
-      const secs = new Set([...j.geo, ...j.lit].filter(s => s >= 0 && s < NS));
-      if (!secs.size) continue;
+      const c = this.chunks.get(this.key(j.cx, j.cz));
+      if (!c) continue;
       const own = j.cx === fcx && j.cz === fcz;
-      // the urgent job already rebuilt the edited section; here it only re-checks its light
-      const geo = [...j.geo].filter(s => s >= 0 && s < NS && !(own && urgent && s === fsy));
-      this.load(j.cx, j.cz, own ? -2 : -1, false, [...secs], geo);
+      const geo = [...j.geo].filter(s => c.want.has(s) && !(own && urgent && s === fsy));
+      const remesh = [...new Set([...j.lit, ...j.geo])].filter(s => c.want.has(s));
+      if (!remesh.length) continue;
+      this.job(c, own ? -2 : -1, { remesh, geo });
     }
   }
 
   remeshAll() {
+    const p = this.game.player.pos;
     for (const c of this.chunks.values()) {
-      const dx = c.cx - Math.floor(this.game.player.pos.x / 16), dz = c.cz - Math.floor(this.game.player.pos.z / 16);
-      this.load(c.cx, c.cz, dx * dx + dz * dz, false);
+      const dx = c.cx - Math.floor(p.x / 16), dz = c.cz - Math.floor(p.z / 16);
+      this.job(c, dx * dx + dz * dz, { geo: c.sent, force: true });
     }
   }
 
-  // highest solid block at x,z at or below `from` (loaded data only; -1 if none or unloaded)
-  top(x, z, from = WORLD_H - 1) {
+  // highest solid block at x,z at or below `from` among loaded sections (-1 if none)
+  top(x, z, from = Infinity) {
     x = Math.floor(x); z = Math.floor(z);
     const c = this.column(x >> 4, z >> 4);
     if (!c) return -1;
-    const y = c.col.topWhere(x & 15, z & 15, Math.min(WORLD_H - 1, Math.floor(from)), (b) => b > 0 && blockOf(b).solid);
-    return y > 0 ? y : -1;
+    const lx = x & 15, lz = z & 15;
+    const cys = [...c.secs.keys()].sort((a, b) => b - a);
+    for (const cy of cys) {
+      if (cy * 16 > from) continue;
+      const s = c.secs.get(cy);
+      const yTop = Math.min(cy * 16 + 15, Math.floor(from));
+      if (s.d === null) { if (s.id > 0 && blockOf(s.id).solid) return yTop; continue; }
+      for (let y = yTop; y >= cy * 16; y--) { const b = s.get(lx + (lz << 4) + ((y & 15) << 8)); if (b > 0 && blockOf(b).solid) return y; }
+    }
+    return -1;
   }
+  // nothing opaque above x,y,z among loaded sections (unloaded sky above the surface band counts as open)
   skyExposed(x, y, z) {
     x = Math.floor(x); z = Math.floor(z);
     const c = this.column(x >> 4, z >> 4);
     if (!c) return true;
-    const col = c.col, lx = x & 15, lz = z & 15;
-    for (let yy = Math.max(0, Math.floor(y) + 1); yy < WORLD_H;) {
-      const s = col.secs[yy >> 4];
-      if (s.d === null) { if (s.id > 0 && blockOf(s.id).opaque) return false; yy = (yy | 15) + 1; continue; }
-      const b = s.get(lx + (lz << 4) + ((yy & 15) << 8));
-      if (b > 0 && blockOf(b).opaque) return false;
-      yy++;
+    const lx = x & 15, lz = z & 15;
+    const cys = [...c.secs.keys()].filter(cy => cy * 16 + 15 > y).sort((a, b) => a - b);
+    for (const cy of cys) {
+      const s = c.secs.get(cy);
+      if (s.d === null) { if (s.id > 0 && blockOf(s.id).opaque) return false; continue; }
+      for (let yy = Math.max(cy * 16, Math.floor(y) + 1); yy < cy * 16 + 16; yy++) {
+        const b = s.get(lx + (lz << 4) + ((yy & 15) << 8));
+        if (b > 0 && blockOf(b).opaque) return false;
+      }
     }
-    return true;
+    // above the loaded sections: open if we are above the generated surface band
+    const b = this.band(c);
+    return !b || cys.length === 0 || cys[cys.length - 1] >= b[1] || y > b[1] * 16;
   }
   lightNear(x, y, z, r = 7) {
     for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
@@ -356,23 +831,48 @@ export class World {
     }
     return false;
   }
-  // n random voxels per non-uniform section of column cx,cz; fn(x, y, z, id) for each non-air hit
+  // n random voxels per loaded non-uniform section of column cx,cz; fn(x, y, z, id) for each non-air hit
   randomBlocks(cx, cz, n, fn) {
     const c = this.chunks.get(this.key(cx, cz));
     if (!c) return;
-    const secs = c.col.secs, R = Math.random;
-    for (let s = 0; s < secs.length; s++) {
-      const sec = secs[s];
+    const R = Math.random;
+    for (const [cy, sec] of [...c.secs]) {
       if (sec.d === null) continue;
       for (let k = 0; k < n; k++) {
         const i = (R() * 4096) | 0, id = sec.get(i);
-        if (id) fn(cx * 16 + (i & 15), s * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15), id);
+        if (id) fn(cx * 16 + (i & 15), cy * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15), id);
       }
     }
   }
-  // memory actually held by loaded block data (bytes), and what flat 16-bit columns would take
+  // columns that should be drawn (inside the current ring, in view) but have no voxels yet
+  holes() {
+    const p = this.game.player, cam = this.game.camera;
+    if (!p || !cam) return 0;
+    _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4);
+    const pcx = Math.floor(p.pos.x / CW), pcz = Math.floor(p.pos.z / CW), r = Math.max(1, this.rdCur - 1);
+    let n = 0;
+    for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dz * dz > r * r) continue;
+      const cx = pcx + dx, cz = pcz + dz;
+      if (this.chunks.has(this.key(cx, cz))) continue;
+      _box.min.set(cx * 16, p.pos.y - 24, cz * 16); _box.max.set(cx * 16 + 16, p.pos.y + 24, cz * 16 + 16);
+      if (_frustum.intersectsBox(_box)) n++;
+    }
+    return n;
+  }
+  // triangles in the world meshes (all loaded columns, before frustum culling)
+  triangles() {
+    const t = { opaque: 0, cutout: 0, trans: 0, meshes: 0 };
+    for (const c of this.chunks.values()) for (const m of c.meshes) {
+      const k = m.material === this.mats.opaque ? 'opaque' : m.material === this.mats.cutout ? 'cutout' : 'trans';
+      t[k] += m.geometry.drawRange.count / 3; t.meshes++;
+    }
+    return t;
+  }
+  // memory actually held by loaded block data (bytes), and what flat 16-bit sections would take
   memory() {
-    let b = 0; for (const c of this.chunks.values()) b += c.col.bytes();
-    return { bytes: b, flat: this.chunks.size * 256 * WORLD_H * 2, columns: this.chunks.size };
+    let b = 0, n = 0; for (const c of this.chunks.values()) for (const s of c.secs.values()) { b += s.bytes(); n++; }
+    let meshes = 0; for (const c of this.chunks.values()) for (const m of c.meshes) { const a = m.geometry.attributes; meshes += a.position.array.byteLength + a.uv.array.byteLength + a.lt.array.byteLength + a.fx.array.byteLength; }
+    return { bytes: b, sections: n, flat: n * 8192, columns: this.chunks.size, meshBytes: meshes };
   }
 }
