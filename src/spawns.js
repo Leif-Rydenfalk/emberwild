@@ -1,0 +1,207 @@
+// Natural spawning: per-realm, per-biome tables with weights, group sizes, light, moon and structure rules.
+// Pure logic (no three.js): pickSpawn() chooses from a table for a spot context; spawnTick() runs the attempts
+// against a live Entities. Mobs stay rare and bound to their biome, as animals and monsters are in real life.
+// entities.js spawning() delegates here once its hook lands (`spawning() { return spawnTick(this); }`); until
+// then the 'spawns' system adds only the new roster, at a low rate, next to the old built-in spawner.
+import { BLOCKS, BY_NAME as B } from './blocks.js';
+import { hash3 } from './noise.js';
+import { system } from './registry.js';
+
+export const SEA = 120;
+export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
+const SNOWY = ['snowy_tundra', 'snowy_peaks'];
+const WATERS = ['ocean', 'deep_ocean', 'river'];
+
+// entry: { type, w, n:[min,max], base (old built-in roster), biomes, notBiomes, structure, cave (true only caves,
+//   false only surface), deep, slimeChunk, moon (weight x moon fullness), night (surface only at night), anyLight,
+//   ground: [block names], cap (max of this type within 48), swap: { biome: [type, chance] } }
+export const SPAWNS = {
+  overworld: {
+    monster: [
+      { type: 'mirewalker', w: 95, n: [1, 1], base: true, swap: { desert: ['dune_walker', 0.8] } },
+      { type: 'bone_archer', w: 80, n: [1, 1], base: true, swap: { snowy_tundra: ['frost_archer', 0.8], snowy_peaks: ['frost_archer', 0.8], swamp: ['bog_archer', 0.3] } },
+      { type: 'crawler', w: 100, n: [1, 1], base: true },
+      { type: 'bloomer', w: 60, n: [1, 1], base: true },
+      { type: 'voidling', w: 8, n: [1, 1], base: true },
+      { type: 'bog_crone', w: 3, n: [1, 1], biomes: ['swamp'], cave: false, cap: 1 },
+      { type: 'gel_cube_l', w: 40, n: [1, 1], biomes: ['swamp'], cave: false, moon: true, cap: 3 },
+      { type: 'gel_cube_l', w: 25, n: [1, 1], deep: true, slimeChunk: true, cap: 3 },
+      { type: 'vein_crawler', w: 120, n: [1, 2], structure: 'mine', cave: true, cap: 4 },
+      { type: 'reaver', w: 400, n: [1, 1], structure: 'raider_camp', anyLight: true, cave: false, cap: 4 },
+      { type: 'gale_wisp', w: 200, n: [1, 1], structure: 'vault', anyLight: true, cave: true, cap: 2 },
+    ],
+    water: [
+      { type: 'tidewalker', w: 10, n: [1, 1], biomes: WATERS, cap: 3 },
+      { type: 'tide_sentinel', w: 300, n: [1, 1], structure: 'citadel', anyLight: true, cap: 5 },
+    ],
+    creature: [
+      { type: 'woolback', w: 12, n: [1, 3], base: true, ground: ['grass'] },
+      { type: 'snoutling', w: 10, n: [1, 3], base: true, ground: ['grass'] },
+      { type: 'cluckling', w: 10, n: [1, 3], base: true, ground: ['grass'] },
+    ],
+  },
+  ember: {
+    monster: [
+      { type: 'cinder_skeleton', w: 15, n: [1, 1], base: true, solid: true },
+      { type: 'cinder_imp', w: 45, n: [1, 1], base: true },
+      { type: 'magma_blob', w: 40, n: [1, 1], base: true, solid: true },
+      { type: 'ember_haggler', w: 6, n: [2, 3], solid: true, cap: 4 },
+      { type: 'ember_haggler', w: 120, n: [2, 4], solid: true, structure: 'bastion', cap: 6 },
+      { type: 'cinder_boar', w: 5, n: [2, 3], solid: true, cap: 4 },
+    ],
+    lava: [{ type: 'ash_strider', w: 10, n: [1, 2], cap: 4 }],
+  },
+  void: { monster: [{ type: 'voidling', w: 10, n: [1, 1], base: true, ground: ['palestone'] }] },
+};
+const DIM_KEY = ['overworld', 'ember', 'void'];
+// other packages (WP3 animals, mods) add their own rows
+export function addSpawn(dim, cat, entry) { entry.added ??= true; ((SPAWNS[dim] ||= {})[cat] ||= []).push(entry); return entry; }
+
+export function moonPhase(g) {
+  const m = g?.weather?.moonPhase ?? g?.sky?.moonPhase;
+  if (typeof m === 'function') return m.call(g.weather || g.sky) | 0;
+  if (typeof m === 'number') return m | 0;
+  return Math.floor((g?.ticks || 0) / 24000) % 8;
+}
+export function difficulty(g) { return g?.rules?.difficulty ?? g?.difficulty ?? 'normal'; }
+export function slimeChunk(x, z, seed = 0) { return hash3(Math.floor(x / 16), 0, Math.floor(z / 16), (seed | 0) + 7717) < 0.1; }
+
+// does this entry apply to the spot? returns its effective weight (0 = no)
+export function weightOf(en, ctx) {
+  if (en.biomes && !en.biomes.includes(ctx.biome)) return 0;
+  if (en.notBiomes && en.notBiomes.includes(ctx.biome)) return 0;
+  if (en.structure && en.structure !== ctx.structure) return 0;
+  if (en.cave === true && !ctx.cave) return 0;
+  if (en.cave === false && ctx.cave) return 0;
+  if (en.deep && !ctx.deep) return 0;
+  if (en.slimeChunk && !ctx.slimeChunk) return 0;
+  if (en.solid && !ctx.solid) return 0;
+  if (en.ground && !en.ground.includes(ctx.ground)) return 0;
+  if (!en.anyLight && ctx.dark === false && ctx.cat !== 'creature') return 0;
+  let w = en.w;
+  if (en.moon) w *= ctx.night === false ? 0 : MOON_FULL[((ctx.moon | 0) % 8 + 8) % 8];
+  return w;
+}
+// ctx: { cat ('monster', 'water', 'lava', 'creature'), biome, structure, cave, deep, slimeChunk, solid, ground, dark, night, moon, difficulty }
+export function pickSpawn(list, ctx, rand = Math.random) {
+  if (!list) return null;
+  const monster = ctx.cat !== 'creature';
+  if (monster && (ctx.difficulty === 'peaceful' || ctx.biome === 'mushroom_isles')) return null;   // the mushroom isles are quiet
+  let tot = 0; const ws = list.map(e => { const w = weightOf(e, ctx); tot += w; return w; });
+  if (tot <= 0) return null;
+  let r = rand() * tot, i = 0;
+  for (; i < list.length - 1; i++) { r -= ws[i]; if (r < 0) break; }
+  while (ws[i] <= 0) i--;
+  const en = list[i];
+  let type = en.type;
+  const sw = en.swap?.[ctx.biome];
+  if (sw && rand() < sw[1]) type = sw[0];
+  const [a, b] = en.n || [1, 1];
+  return { type, n: a + Math.floor(rand() * (b - a + 1)), entry: en, base: !!en.base && type === en.type };
+}
+
+const solidAt = (w, x, y, z) => { const b = w.get(x, y, z); return b > 0 && BLOCKS[b]?.solid; };
+// find where a mob could stand near column x,z (relative to the player's height; never a fixed world height)
+export function findSpot(g, x, z, rand = Math.random) {
+  const w = g.world, p = g.player, dim = w.dim;
+  if (dim === 1) {
+    const yy = Math.floor(p.pos.y + (rand() - 0.5) * 30);
+    if (w.get(x, yy, z) !== 0 || w.get(x, yy + 1, z) !== 0) return null;
+    const below = w.get(x, yy - 1, z);
+    if (below === B.lava) return { y: yy - 1, lava: true, cave: false };
+    return { y: yy - 1, solid: below > 0 && !!BLOCKS[below]?.solid, cave: false, ground: BLOCKS[below]?.name };
+  }
+  let y = w.top(x, z, p.pos.y + 40);
+  if (!(y > -Infinity) || Math.abs(y - p.pos.y) > 40) return null;
+  if (dim === 2) return w.get(x, y + 1, z) === 0 ? { y, ground: BLOCKS[w.get(x, y, z)]?.name, solid: true, cave: false } : null;
+  let cave = false;
+  if (rand() < 0.5) {
+    const yy = Math.floor(p.pos.y + (rand() - 0.5) * 24);
+    if (!(solidAt(w, x, yy - 1, z) && w.get(x, yy, z) === 0 && w.get(x, yy + 1, z) === 0 && !w.skyExposed(x, yy, z))) return null;
+    y = yy - 1; cave = true;
+  }
+  const ground = w.get(x, y, z);
+  if (ground === B.water) {                                 // open water: spawn inside it, two deep at least
+    if (w.get(x, y - 1, z) !== B.water) return null;
+    return { y: y - 2, water: true, cave, ground: 'water' };
+  }
+  if (ground <= 0 || BLOCKS[ground]?.liquid) return null;
+  if (w.get(x, y + 1, z) !== 0 || w.get(x, y + 2, z) !== 0) return null;
+  return { y, cave, solid: true, ground: BLOCKS[ground]?.name };
+}
+
+export function spotContext(g, x, z, spot) {
+  const w = g.world, dim = w.dim;
+  const col = dim === 0 ? g.gen?.column?.(x, z) : null;
+  const st = g.gen?.structureAt?.(dim, x, z);
+  const night = (g.daylight ?? 1) < 0.35;
+  const ctx = {
+    dim, biome: col?.biome, structure: st ? (typeof st === 'string' ? st : st.kind || st.type) : null, cave: !!spot.cave,
+    deep: spot.y < SEA - 80, slimeChunk: slimeChunk(x, z, g.seed), solid: !!spot.solid, ground: spot.ground,
+    night, moon: moonPhase(g), difficulty: difficulty(g), dark: true,
+  };
+  if (dim === 0) ctx.dark = (spot.cave || night || spot.water) && !(w.lightNear?.(x, spot.y + 1, z, 6));
+  return ctx;
+}
+
+// Danger grows with distance from where you woke and with depth below the surface. Around spawn the world is
+// gentle: no hostiles within ~200 blocks (even at night), a trickle up to ~600, full strength from ~3 km out or
+// a few hundred blocks down, and beyond that mobs get tougher. 0 = safe, 1 = normal, up to 3 = brutal.
+export function dangerAt(g, x, y, z) {
+  const sp = g.worldSpawn || [0, 64, 0];
+  const d = Math.hypot(x - sp[0], z - sp[2]);
+  const surf = g.gen?.lodSample ? g.gen.lodSample(g.world.dim, x, z).h : sp[1];
+  const depth = Math.max(0, surf - y);
+  if (g.world.dim !== 0) return 1 + Math.min(2, d / 4000);                 // other realms are dangerous from the start
+  const reach = d < 200 ? 0 : Math.min(1, (d - 200) / 2800);              // 0 at the spawn ring, 1 at 3 km
+  const deep = Math.min(1, depth / 400);                                    // 0 at the surface, 1 at 400 down
+  const far = d > 3000 ? Math.min(1, (d - 3000) / 12000) : 0;               // beyond 3 km and far below: harder still
+  const below = depth > 400 ? Math.min(1, (depth - 400) / 2000) : 0;
+  return Math.min(3, Math.max(reach, deep) + far + below);
+}
+
+export function spawnTick(E, opts = {}) {
+  const g = E.game, w = g.world, p = g.player, rand = opts.rand || Math.random;
+  const onlyNew = !!opts.onlyNew;
+  if (!onlyNew) E._spawnsDelegated = true;
+  E._spT = (E._spT || 0) + 1;
+  if (E._spT < (onlyNew ? 40 : 20)) return 0;
+  E._spT = 0;
+  const dim = w.dim, key = DIM_KEY[dim] || 'overworld', T = SPAWNS[key] || {};
+  const hostile = E.list.filter(e => e.def.hostile).length, passive = E.list.length - hostile;
+  const hostCap = dim === 0 ? Math.round(4 + 14 * Math.min(1, dangerAt(g, p.pos.x, p.pos.y, p.pos.z))) : dim === 1 ? 14 : 6;
+  let made = 0;
+  for (let attempt = 0; attempt < (onlyNew ? 1 : 3); attempt++) {
+    const a = rand() * 6.283, r = 24 + rand() * 32;
+    const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
+    if (!w.loadedAt(x, z)) continue;
+    if (E.list.filter(e => Math.abs(e.pos.x - x) < 24 && Math.abs(e.pos.z - z) < 24 && Math.abs(e.pos.y - p.pos.y) < 32).length >= 6) continue;
+    const spot = findSpot(g, x, z, rand); if (!spot) continue;
+    if (dim === 0 && !w.loadedAt(x, z, spot.y + 1)) continue;
+    const ctx = spotContext(g, x, z, spot);
+    let cat = spot.water ? 'water' : spot.lava ? 'lava' : ctx.dark ? 'monster' : 'creature';
+    const danger = dangerAt(g, x, spot.y + 1, z);
+    // monsters thin out toward spawn: none at danger 0, all at danger >= 1 (cages and bosses spawn elsewhere)
+    if (cat === 'monster' && rand() > Math.min(1, danger)) cat = null;
+    if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = ctx.structure ? 'monster' : null;
+    if (!cat || !T[cat]) continue;
+    if (cat !== 'creature' && hostile + made >= hostCap) continue;
+    if (cat === 'creature' && passive >= 12) continue;
+    ctx.cat = cat;
+    const pick = pickSpawn(T[cat], ctx, rand);
+    if (!pick || (onlyNew && pick.base)) continue;
+    if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;
+    for (let k = 0; k < pick.n; k++) {
+      const sx = x + 0.5 + (k ? (rand() - 0.5) * 3 : 0), sz = z + 0.5 + (k ? (rand() - 0.5) * 3 : 0);
+      const e = E.spawn(pick.type, sx, spot.y + 1, sz);
+      if (e) {
+        made++; e.def.onSpawn?.(E, e, ctx);
+        // past normal danger, hostiles come tougher: more health, harder hits, a chance of armour-like ward
+        if (e.def.hostile && danger > 1) { const m = 1 + (danger - 1) * 0.6; e.health = Math.round(e.health * m); e.dmgMul = m; if (rand() < (danger - 1) * 0.3) e.fx?.add('ward', 1, 1e9); }
+      }
+    }
+  }
+  return made;
+}
+
+system({ name: 'spawns', tick(g) { if (g.entities && !g.entities._spawnsDelegated) spawnTick(g.entities, { onlyNew: true }); } });
