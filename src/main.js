@@ -31,6 +31,7 @@ const DEFAULT_SETTINGS = { rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibra
 class Game {
   constructor() {
     this.THREE = THREE;
+    this.boot('Painting textures...', 0.3);
     this.version = document.querySelector('meta[name=ew-version]')?.content || 'dev';
     this.events = new Events();
     this.settings = Object.assign({}, DEFAULT_SETTINGS);
@@ -78,13 +79,23 @@ class Game {
     this.bindInput();
     addEventListener('resize', () => this.resize()); this.resize();
     this.mods.start();
+    if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
     this.last = performance.now(); this.acc = 0;
     requestAnimationFrame(t => this.frame(t));
     const q = new URLSearchParams(location.search);
     if (q.has('autoplay')) this.startWorld({ name: q.get('world') || 'Autoplay', seed: q.get('seed') || '42', mode: q.get('mode') || 'survival', isNew: !q.has('world') });
     else this.showTitle();
+    if (!q.has('autoplay')) this.boot('', 1, true);
     addEventListener('error', e => console.log('EW-ERROR', e.message, e.filename, e.lineno));
     addEventListener('unhandledrejection', e => console.log('EW-ERROR', String(e.reason?.stack || e.reason)));
+  }
+
+  // boot / loading overlay: visible from the first byte of HTML until the spawn area has streamed in
+  boot(msg, frac, done) {
+    const el = document.getElementById('boot'); if (!el) return;
+    el.classList.toggle('done', !!done);
+    if (msg) el.querySelector('.b-msg').textContent = msg;
+    if (frac !== undefined) el.querySelector('.b-bar div').style.width = Math.round(frac * 100) + '%';
   }
 
   // ---------- atlas / items ----------
@@ -241,6 +252,7 @@ class Game {
     let dt = (t - this.last) / 1000; this.last = t;
     if (dt > 0.25) dt = 0.25;
     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
+    this.world.pump(this.player.frozen ? 14 : 4);
     if (this.playing) {
       this.acc += dt;
       while (this.acc >= 0.05) { this.acc -= 0.05; this.tick(); }
@@ -251,7 +263,15 @@ class Game {
     const p = this.player, w = this.world;
     this.ticks++;
     if (p.frozen) {
-      if (w.loadedAt(p.pos.x, p.pos.z)) { p.frozen = false; this.onArrive(); }
+      // wait for the 5x5 chunks around the player, then let go; the rest keeps streaming in while you play
+      const cx = Math.floor(p.pos.x / 16), cz = Math.floor(p.pos.z / 16);
+      let have = 0;
+      for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (w.chunks.has(w.key(cx + dx, cz + dz))) have++;
+      if (!p.loadingShown) { p.loadingShown = true; this.boot('Generating world...', 0); }
+      this.boot(`Generating world... ${have} / 25 chunks`, have / 25);
+      if (have >= 25 || (have >= 9 && w.loadedAt(p.pos.x, p.pos.z) && this.ticks - (p.frozeAt ??= this.ticks) > 200)) {
+        p.frozen = false; p.loadingShown = false; p.frozeAt = undefined; this.boot('', 1, true); this.onArrive();
+      }
       w.update(p.pos.x, p.pos.z);
       return;
     }

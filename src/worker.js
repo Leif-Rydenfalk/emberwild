@@ -247,12 +247,14 @@ function run() {
     for (let i = 1; i < pending.length; i++) if (pending[i].p < pending[bi].p) bi = i;
     const job = pending.splice(bi, 1)[0];
     const { dim, cx, cz, withData, gen: g } = job;
-    if (job.dim !== curDim) continue;
+    if (job.dim !== curDim) { postMessage({ t: 'skip' }); continue; }
+    const t1 = performance.now();
     const m = mesh(dim, cx, cz);
+    const ms = performance.now() - t1;
     const tr = transfer(m);
     let data = null;
     if (withData) { data = getChunk(dim, cx, cz).slice(); tr.push(data.buffer); }
-    postMessage({ t: 'mesh', dim, cx, cz, mesh: m, data, gen: g }, tr);
+    postMessage({ t: 'mesh', dim, cx, cz, mesh: m, data, gen: g, ms }, tr);
   }
   if (pending.length) schedule();
 }
@@ -275,7 +277,7 @@ onmessage = (e) => {
     pending.length = 0;
   } else if (m.t === 'load') {
     const ex = pending.find(j => j.dim === m.dim && j.cx === m.cx && j.cz === m.cz);
-    if (ex) { ex.p = Math.min(ex.p, m.p); ex.withData = ex.withData || m.withData; ex.gen = m.gen; }
+    if (ex) { ex.p = Math.min(ex.p, m.p); ex.withData = ex.withData || m.withData; ex.gen = m.gen; postMessage({ t: 'skip' }); }
     else pending.push({ dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, withData: m.withData, gen: m.gen });
     schedule();
   } else if (m.t === 'set') {

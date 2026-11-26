@@ -1,0 +1,11 @@
+[package]
+name = "emberwild-serve"
+version = "0.1.0"
+edition = "2021"
+description = "Static server for Emberwild: keep-alive, precompressed .gz, immutable caching for versioned assets"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true

@@ -58,9 +58,19 @@ export class World {
     this.modified = new Map();          // dim|key -> Uint16Array (dirty, saved to disk)
     this.requested = new Set();
     this.rd = 8;
+    this.rdCur = 2;                     // streaming: the view distance grows ring by ring up to rd
     this.gen = 0;
-    this.worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-    this.worker.onmessage = (e) => this.onMsg(e.data);
+    this.inbox = [];                    // finished meshes wait here and are uploaded within a per-frame budget
+    this.stats = { meshed: 0, meshMs: 0, uploads: 0, inflight: 0 };
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
+    this.workers = [];
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = (e) => this.inbox.push(e.data);
+      this.workers.push(w);
+    }
+    // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-chunk tile
+    this.worker = { postMessage: (m, t) => { for (const w of this.workers) w.postMessage(m); } };
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(1.25, 0.82, 0.45) },
@@ -88,8 +98,8 @@ export class World {
 
   setDim(dim) {
     for (const c of this.chunks.values()) this.disposeChunk(c);
-    this.chunks.clear(); this.requested.clear();
-    this.dim = dim; this.gen++;
+    this.chunks.clear(); this.requested.clear(); this.inbox.length = 0;
+    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
     for (const [k, data] of this.modified) {
@@ -104,8 +114,24 @@ export class World {
     c.meshes = [];
   }
 
+  jobWorker(cx, cz) { const n = this.workers.length; return this.workers[((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n]; }
+  load(cx, cz, p, withData) {
+    this.stats.inflight++;
+    this.jobWorker(cx, cz).postMessage({ t: 'load', dim: this.dim, cx, cz, p, withData, gen: this.gen });
+  }
+  // upload finished meshes until the frame budget is spent (keeps frames smooth while the world streams in)
+  pump(budgetMs = 4) {
+    const t0 = performance.now();
+    while (this.inbox.length && performance.now() - t0 < budgetMs) {
+      const m = this.inbox.shift();
+      if (m.t === 'skip') { this.stats.inflight = Math.max(0, this.stats.inflight - 1); continue; }
+      if (m.t === 'mesh') { this.stats.inflight = Math.max(0, this.stats.inflight - 1); this.stats.meshed++; this.stats.meshMs = this.stats.meshMs * 0.9 + (m.ms || 0) * 0.1; }
+      this.onMsg(m);
+    }
+  }
   onMsg(m) {
     if (m.t !== 'mesh' || m.dim !== this.dim) return;
+    this.stats.uploads++;
     const k = this.key(m.cx, m.cz);
     let c = this.chunks.get(k);
     if (!c) {
@@ -135,7 +161,9 @@ export class World {
   }
 
   update(px, pz) {
-    const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW), rd = this.rd;
+    const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW);
+    if (this.rdCur > this.rd) this.rdCur = this.rd;
+    const rd = this.rdCur;
     const want = [];
     for (let dz = -rd; dz <= rd; dz++) for (let dx = -rd; dx <= rd; dx++) {
       if (dx * dx + dz * dz > rd * rd + 1) continue;
@@ -143,14 +171,14 @@ export class World {
       if (!this.chunks.has(k) && !this.requested.has(k)) want.push([dx * dx + dz * dz, pcx + dx, pcz + dz, k]);
     }
     want.sort((a, b) => a[0] - b[0]);
-    for (const [d, cx, cz, k] of want.slice(0, 24)) {
-      this.requested.add(k);
-      this.worker.postMessage({ t: 'load', dim: this.dim, cx, cz, p: d, withData: true, gen: this.gen });
-    }
+    const room = Math.max(0, this.workers.length * 6 - this.stats.inflight);
+    for (const [d, cx, cz, k] of want.slice(0, room)) { this.requested.add(k); this.load(cx, cz, d, true); }
+    // grow the ring once the current one is (nearly) in
+    if (!want.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     const drop = [];
     for (const [k, c] of this.chunks) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
-      if (dx * dx + dz * dz > (rd + 3) * (rd + 3)) {
+      if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3)) {
         this.disposeChunk(c); this.chunks.delete(k); this.requested.delete(k);
         if (!this.modified.has(this.dim + '|' + k)) drop.push(k);
       }
@@ -200,14 +228,14 @@ export class World {
       if (!this.chunks.has(k)) continue;
       const [cx, cz] = k.split(',').map(Number);
       const own = cx === ex >> 4 && cz === ez >> 4;
-      this.worker.postMessage({ t: 'load', dim: this.dim, cx, cz, p: own ? -2 : -1, withData: false, gen: this.gen });
+      this.load(cx, cz, own ? -2 : -1, false);
     }
   }
 
   remeshAll() {
     for (const c of this.chunks.values()) {
       const dx = c.cx - Math.floor(this.game.player.pos.x / 16), dz = c.cz - Math.floor(this.game.player.pos.z / 16);
-      this.worker.postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p: dx * dx + dz * dz, withData: false, gen: this.gen });
+      this.load(c.cx, c.cz, dx * dx + dz * dz, false);
     }
   }
 

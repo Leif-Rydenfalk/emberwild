@@ -1,2 +1,4 @@
 _iter/
 node_modules/
+dist/
+*.gz

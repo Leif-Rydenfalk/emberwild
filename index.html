@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="ew-version" content="dev">
 <title>Emberwild</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&family=Silkscreen&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="c"></canvas>
 <div id="ui"></div>
+<div id="boot"><div class="b-logo">EMBERWILD</div><div class="b-msg">Loading engine...</div><div class="b-bar"><div></div></div></div>
+<style>#boot{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0a0810;color:#f2ecdf;font:16px ui-monospace,monospace;z-index:100;transition:opacity .5s}
+#boot .b-logo{font-size:44px;letter-spacing:6px;color:#ffb347;text-shadow:4px 4px 0 #6a2a00}#boot .b-bar{width:260px;height:10px;background:#221e2a;border:2px solid #000}
+#boot .b-bar div{height:100%;width:3%;background:#ffb347;transition:width .2s}#boot.done{opacity:0;pointer-events:none}</style>
 <noscript>Emberwild needs JavaScript and WebGL.</noscript>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
 <link rel="icon" href="data:,">
