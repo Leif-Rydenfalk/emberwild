@@ -4,6 +4,7 @@
 // charred timber, vines, rubble.
 import { BY_NAME as B } from '../blocks.js';
 import { H, SKIP } from './core.js';
+import { FAMILY } from '../terrain/biomes.js';
 
 // stair bases (id = base + dir; dir 0 +x high side, 1 -x, 2 +z, 3 -z)
 export const STAIRS = () => ({ oak: 100, cobble: 104, brick: 108, slate: B.slate_stairs_0 ?? 108, clay: B.clay_tile_stairs_0 ?? 100 });
@@ -46,8 +47,11 @@ const BIOME_SETS = {
   wet: { stone: { rubble: 3, dusk: 2 }, wood: { oak: 2, dusk: 2 }, roof: { thatch: 4, slate: 2 }, plaster: 0.3 },
 };
 const BIOME_GROUP = { plains: 'temperate', forest: 'temperate', meadow: 'birch', birch_forest: 'birch', pine_taiga: 'north', snowy_tundra: 'north', snowy_peaks: 'north', stony_peaks: 'north',
+  snowy_beach: 'north', frozen_river: 'north', frozen_ocean: 'north', deep_frozen_ocean: 'north',
   dark_forest: 'dark', desert: 'desert', badlands: 'desert', savanna: 'savanna', rainforest: 'jungle', swamp: 'wet', gloamwood: 'dark', elderwood: 'temperate', veilwood: 'dark', mushroom_isles: 'wet', beach: 'temperate', river: 'temperate' };
-export const biomeGroup = b => BIOME_GROUP[b] || 'temperate';
+// new biomes (src/terrain/biomes.js) name their parent in FAMILY: a cherry grove builds like a meadow
+export const parentBiome = b => { let p = b, k = 0; while (!BIOME_GROUP[p] && FAMILY[p] && k++ < 4) p = FAMILY[p]; return p; };
+export const biomeGroup = b => BIOME_GROUP[b] || BIOME_GROUP[parentBiome(b)] || 'temperate';
 
 export const AGES = {
   pristine: { crack: 0.03, moss: 0.02, miss: 0, top: 0, vines: 0, rubble: 0 },

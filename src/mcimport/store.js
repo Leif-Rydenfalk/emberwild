@@ -7,6 +7,7 @@
 //   Inside an imported column, sections lo..hi that are not listed are air; above hi is air;
 //   below lo our generator fills (the classic world has bedrock there).
 import { Section } from '../chunkstore.js';
+import { migrateSection } from '../orient.js';
 
 const DB = 'emberwild-imported', VER = 1, STORE = 'cols';
 let dbp = null;
@@ -25,7 +26,7 @@ export function columnRecord(dec) {
   for (const { cy, sec } of dec.secs) { if (sec.d === null && sec.id === 0) continue; secs.push([cy, sec.toMsg(null)]); }
   const wl = dec.wl.length ? Int32Array.from(dec.wl.flat()) : null;
   const lo = Number.isFinite(dec.lo) ? dec.lo : 0, hi = Number.isFinite(dec.hi) ? dec.hi : -1;   // an empty chunk: air from cy 0 up
-  return { v: 1, lo, hi, secs, wl };
+  return { v: 1, orient: 2, lo, hi, secs, wl };   // orient 2: facing ids from the compact 20000+ range
 }
 export async function putColumns(world, rows) {   // rows: [[dim, cx, cz, record]]
   const d = await openDB();
@@ -95,7 +96,7 @@ export class ImportedSource {
   unpack(r) {
     const secs = new Map(); let top;
     for (const [cy, m] of r.secs) { secs.set(cy, m); if (top === undefined || cy > top) top = cy; }
-    return { lo: r.lo, hi: r.hi, secs, top, wl: r.wl };
+    return { lo: r.lo, hi: r.hi, secs, top, wl: r.wl, oldIds: r.orient !== 2 };
   }
   section(dim, cx, cy, cz) {
     if (!this.imported(dim, cx, cz)) return undefined;
@@ -104,7 +105,9 @@ export class ImportedSource {
     if (cy < c.lo) return undefined;
     const m = c.secs.get(cy);
     if (m === undefined) return new Section(0);
-    return typeof m === 'number' ? new Section(m) : Section.fromMsg({ b: m.b, n: m.n, pal: m.pal, d: m.d.slice() });   // private copy: edits mutate it
+    const sec = typeof m === 'number' ? new Section(m) : Section.fromMsg({ b: m.b, n: m.n, pal: m.pal, d: m.d.slice() });   // private copy: edits mutate it
+    if (c.oldIds) migrateSection(sec);   // imported before facing ids moved to 20000+
+    return sec;
   }
   top(dim, cx, cz) {
     if (!this.imported(dim, cx, cz)) return undefined;

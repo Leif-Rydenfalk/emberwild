@@ -51,11 +51,15 @@ function N(g) {
 
 // ---------------- planned objects (cached per cell) ----------------
 const CH = 128, CHY = 96;           // chamber cells
+// numeric cache keys (exact, injective in range; string keys beyond it)
+const key3 = (a, b, c) => (a >= -1048576 && a < 1048576 && c >= -1048576 && c < 1048576 && b >= -1024 && b < 1024) ? ((a + 1048576) * 2097152 + (c + 1048576)) * 2048 + (b + 1024) : a + ',' + b + ',' + c;
+const key2 = (a, b) => (a >= -33554432 && a < 33554432 && b >= -33554432 && b < 33554432) ? (a + 33554432) * 67108864 + (b + 33554432) : a + ',' + b;
+const keyOb = (x, z, band) => (x >= -8388608 && x < 8388608 && z >= -8388608 && z < 8388608 && band >= -16 && band < 16) ? ((x + 8388608) * 16777216 + (z + 8388608)) * 32 + (band + 16) : x + ',' + z + ',' + band;
 function cache(g, name) { return g['_cv_' + name] || (g['_cv_' + name] = new Map()); }
 function surfaceH(g, x, z) { return g.col(Math.round(x), Math.round(z)).h; }
 
 export function chamberAt(g, gx, gy, gz) {
-  const m = cache(g, 'ch'), k = gx + ',' + gy + ',' + gz;
+  const m = cache(g, 'ch'), k = key3(gx, gy, gz);
   if (m.has(k)) return m.get(k);
   let c = null;
   const seed = g.seed + 71001, depthMid = SEA - gy * CHY;
@@ -79,7 +83,7 @@ export function chamberAt(g, gx, gy, gz) {
 }
 // worm tunnels: each chamber links to its +x, +z and (sometimes) lower neighbours
 function wormsOf(g, gx, gy, gz) {
-  const m = cache(g, 'wm'), k = gx + ',' + gy + ',' + gz;
+  const m = cache(g, 'wm'), k = key3(gx, gy, gz);
   if (m.has(k)) return m.get(k);
   const out = [], a = chamberAt(g, gx, gy, gz);
   if (a) {
@@ -155,7 +159,7 @@ function makeWorm(g, A, Bp, id, mouth) {
 // colossal caverns: rare, one per 1400 cell at most
 const COL = 1400;
 export function colossalAt(g, gx, gz) {
-  const m = cache(g, 'co'), k = gx + ',' + gz;
+  const m = cache(g, 'co'), k = key2(gx, gz);
   if (m.has(k)) return m.get(k);
   let c = null;
   const seed = g.seed + 71201;
@@ -179,7 +183,7 @@ export function colossalAt(g, gx, gz) {
 // ravines: winding 2D paths, deep, staggered walls
 const RAV = 640;
 function ravineAt(g, gx, gz) {
-  const m = cache(g, 'rv'), k = gx + ',' + gz;
+  const m = cache(g, 'rv'), k = key2(gx, gz);
   if (m.has(k)) return m.get(k);
   let v = null;
   const seed = g.seed + 71301;
@@ -204,7 +208,7 @@ function ravineAt(g, gx, gz) {
 // shafts and hillside mouths: 2D cells
 const SHA = 300, MOU = 220;
 function shaftAt(g, gx, gz) {
-  const m = cache(g, 'sh'), k = gx + ',' + gz;
+  const m = cache(g, 'sh'), k = key2(gx, gz);
   if (m.has(k)) return m.get(k);
   let v = null;
   const seed = g.seed + 71401;
@@ -222,7 +226,7 @@ function shaftAt(g, gx, gz) {
   return v;
 }
 function mouthAt(g, gx, gz) {
-  const m = cache(g, 'mo'), k = gx + ',' + gz;
+  const m = cache(g, 'mo'), k = key2(gx, gz);
   if (m.has(k)) return m.get(k);
   let v = null;
   const seed = g.seed + 71501;
@@ -273,8 +277,16 @@ function nearestChamber(g, x, y, z, R) {
   }
   return best;
 }
+// extra planned mouths from composed landscapes (huge valley cave entrances): fn() -> [{ ent, end, r0, id }]
+export function registerMouthProvider(g, fn) { g._cvMouthFn = fn; }
+function providedMouths(g) {
+  if (g._cvProvided) return g._cvProvided;
+  const list = [];
+  try { for (const m of (g._cvMouthFn ? g._cvMouthFn() : [])) { const w = makeWorm(g, m.ent, m.end, m.id, true); w.r0 = m.r0; const pad = m.r0 * 2.5 + 8; w.x0 = Math.min(m.ent[0], m.end[0]) - pad; w.x1 = Math.max(m.ent[0], m.end[0]) + pad + 40; w.z0 = Math.min(m.ent[2], m.end[2]) - pad - 40; w.z1 = Math.max(m.ent[2], m.end[2]) + pad + 40; w.x0 -= 40; w.y0 = Math.min(m.ent[1], m.end[1]) - pad - 10; w.y1 = Math.max(m.ent[1], m.end[1]) + pad + 10; list.push(w); } } catch (e) { /* never break caves */ }
+  return (g._cvProvided = list);
+}
 function objectsCached(g, ox, oy, oz) {
-  const m = cache(g, 'ob'), band = Math.floor(oy / 48), k = ox + ',' + oz + ',' + band;
+  const m = cache(g, 'ob'), band = Math.floor(oy / 48), k = keyOb(ox, oz, band);
   let o = m.get(k);
   if (!o) { o = objectsFor(g, ox, band * 48, oz, ox + 15, band * 48 + 47, oz + 15); if (m.size > 3000) m.clear(); m.set(k, o); }
   // a shallow copy: carveSection narrows worm and mouth lists to the section
@@ -306,6 +318,7 @@ function objectsFor(g, x0, y0, z0, x1, y1, z1) {
     const v = mouthAt(g, gx, gz);
     if (v && v.x1 >= x0 && v.x0 <= x1 && v.z1 >= z0 && v.z0 <= z1 && v.y1 >= y0 && v.y0 <= y1) out.mouths.push(v);
   }
+  for (const w of providedMouths(g)) if (w.x1 >= x0 && w.x0 <= x1 && w.z1 >= z0 && w.z0 <= z1 && w.y1 >= y0 && w.y0 <= y1) out.mouths.push(w);
   return out;
 }
 
@@ -345,23 +358,133 @@ function segsNear(w, x0, y0, z0, x1, y1, z1) {
 // d: Uint16Array, base: index of (ox, oy, oz) inside d; layout x + z*16 + y*256.
 // surf (surface band): { h: Int16Array(256), cap: Int16Array(256) max y noise caves may reach, wet: Uint8Array, cold: Uint8Array }
 // Returns true if anything changed.
-export function carveSection(g, d, base, ox, oy, oz, surf) {
-  const n = N(g), P = CAVE_PARAMS, I = ids(), WATER = I.water, LAVA = I.lava, BED = I.bedrock, GLOOM = I.gloomrock, NAT = I.natural;
-  const objs = objectsCached(g, ox, oy, oz);
-  const sx0 = ox - 2, sy0 = oy - 2, sz0 = oz - 2, sx1 = ox + 17, sy1 = oy + 17, sz1 = oz + 17;
-  objs.worms = objs.worms.map(w => ({ w, segs: segsNear(w, sx0, sy0, sz0, sx1, sy1, sz1) })).filter(o => o.segs.length);
-  objs.mouths = objs.mouths.map(w => ({ w, segs: segsNear(w, sx0, sy0, sz0, sx1, sy1, sz1) })).filter(o => o.segs.length);
-  // coarse grid (4 blocks): warp displacement, noise-cave density, biome selectors, stone and vein fields
-  const G = g._cvG || (g._cvG = new Float32Array(125 * 12));
-  const depthOf = y => (surf ? 0 : 0) + (SEA + 20 - y);
+// Direct-mapped cache of noise lattice values by world lattice point (per generator, per lattice). Sections
+// share the faces of their coarse grids with their six neighbours, so most points are computed once.
+// Exact: a slot holds the very values the noise gives at that point (Float32, as the grids store them).
+function latticeCache(g, name, nv) {
+  const all = g._lattice || (g._lattice = {});
+  let C = all[name];
+  if (C) return C;
+  const BITS = 17, M = (1 << BITS) - 1, kx = new Int32Array(M + 1), ky = new Int32Array(M + 1).fill(-2147483648), kz = new Int32Array(M + 1);
+  const slotOf = (ix, iy, iz) => (Math.imul(ix, 73856093) ^ Math.imul(iy, 19349663) ^ Math.imul(iz, 83492791)) & M;
+  C = all[name] = {
+    v: new Float32Array((M + 1) * nv),
+    find(ix, iy, iz) { const s = slotOf(ix, iy, iz); return ky[s] === iy && kx[s] === ix && kz[s] === iz ? s : -1; },
+    put(ix, iy, iz) { const s = slotOf(ix, iy, iz); kx[s] = ix; ky[s] = iy; kz[s] = iz; return s; },
+  };
+  return C;
+}
+// Hot-path layout (performance only, results are bit-identical to the single-function version): the pass is
+// split into small monomorphic functions (stable object shapes, indexed loops, no per-voxel allocation) so V8
+// optimises each once instead of deoptimising and re-entering one huge function through OSR every section.
+const genArr = () => { const a = [null]; a.pop(); return a; };   // PACKED_ELEMENTS from the start (one elements kind everywhere)
+// a worm or mouth narrowed to a section / cell: one shape for every kind of tunnel (worm, ramp, mouth, provided mouth)
+function tubeRec(w, segs) { return { w, segs, pts: w.pts, n1: w.pts.length - 1, r0: w.r0, vary: w.vary, i97: w.id % 97, i13: w.id % 13, mouth: !!w.mouth, river: !!w.river }; }
+function narrowTubes(list, sx0, sy0, sz0, sx1, sy1, sz1) {
+  const out = genArr();
+  for (let k = 0; k < list.length; k++) { const w = list[k], segs = segsNear(w, sx0, sy0, sz0, sx1, sy1, sz1); if (segs.length) out.push(tubeRec(w, segs)); }
+  return out;
+}
+function tubeSDF(o, x, y, z) {
+  const segs = o.segs, pts = o.pts;
+  let best = 1e9, bu = 0;
+  for (let k = 0; k < segs.length; k++) {
+    const i = segs[k], a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2], L2 = vx * vx + vy * vy + vz * vz || 1;
+    let t = ((x - a[0]) * vx + (y - a[1]) * vy + (z - a[2]) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = x - a[0] - vx * t, dy = y - a[1] - vy * t, dz = z - a[2] - vz * t, d = dx * dx + dy * dy * 1.4 + dz * dz;
+    if (d < best) { best = d; bu = i + t; WCY = a[1] + vy * t; WCX = a[0] + vx * t; WCZ = a[2] + vz * t; }
+  }
+  const u = bu / o.n1;
+  let r = o.r0 * (1 + o.vary * Math.sin(u * 23 + o.i97) * Math.cos(u * 9.7 + o.i13));   // width changes along the tunnel
+  if (o.mouth) r *= 1 + 1.4 * Math.max(0, 1 - u * 6);                   // flared, overhanging mouth
+  WR = Math.max(1.6, r);
+  return Math.sqrt(best) - WR;
+}
+// per-voxel outputs of the object terms (module scratch: generation is synchronous)
+let V_Do = 99, V_open = false, V_river = false, V_tun = 99, V_bridge = false;
+function chambersTerm(list, X, Y, Z, y, WY, det) {
+  let Do = V_Do;
+  for (let k = 0; k < list.length; k++) {
+    const c = list[k];
+    if (Math.abs(X - c.x) > c.rx + 10 || Math.abs(Z - c.z) > c.rz + 10 || Math.abs(Y - c.y) > c.ry + 10) continue;
+    const q = Math.sqrt(((X - c.x) / c.rx) ** 2 + ((Y - c.y) / c.ry) ** 2 + ((Z - c.z) / c.rz) ** 2);
+    let s = (q - 1) * Math.min(c.rx, c.ry, c.rz) * 0.9 - det * c.rough;
+    s = Math.max(s, (c.y - c.ry * c.floorK) - (y + WY * 0.15) + det * 0.15);   // a level floor you can walk
+    const pl = c.pillars;
+    for (let j = 0; j < pl.length; j++) { const p = pl[j]; s = Math.max(s, p.r * (1 + 0.6 * Math.abs((Y - c.y) / c.ry)) - Math.hypot(X - p.x, Z - p.z)); }
+    if (CAVE_PARAMS.ledges && c.spiral) s = Math.max(s, ledge(X, Y, Z, c.x, c.z, c.y - c.ry, c.ry * 2, s));
+    Do = smin(Do, s, 6);
+  }
+  V_Do = Do;
+}
+// tunnels keep a smooth floor that follows the centre line (walkable: the line never climbs > ~35 degrees)
+function tubesTerm(list, Xt, Yt, Zt, det, dk, isMouth) {
+  for (let k = 0; k < list.length; k++) {
+    const o = list[k];
+    let s = tubeSDF(o, Xt, Yt, Zt) - det * dk; const fl = WCY - WR * 0.55; const hd = Math.hypot(Xt - WCX, Zt - WCZ);
+    if (Yt < fl && Yt > fl - 2.2 && hd < WR * 0.9) V_bridge = true;
+    if (Yt > fl - 1.5) s = Math.max(s, fl - Yt);
+    if (Yt >= fl && Yt < fl + 2.6 && hd < 1.3) s = Math.min(s, -1);
+    if (isMouth && s < 2) V_open = true;
+    if (o.river && s < 0 && Yt < fl + 1) V_river = true;
+    if (s < V_tun) V_tun = s;
+    V_Do = smin(V_Do, s, 3);
+  }
+}
+function colossalTerm(list, X, Y, Z, det, Dn) {
+  for (let k = 0; k < list.length; k++) {
+    const c = list[k];
+    const q = Math.sqrt(((X - c.x) / c.rx) ** 2 + ((Y - c.y) / c.ry) ** 2 + ((Z - c.z) / c.rz) ** 2);
+    if (q > 1.25) continue;
+    let s = (q - 1) * c.ry * 0.9 - det * 3 + Dn * 0.25;
+    s = Math.max(s, c.floor + Math.sin(X / 23 + c.id % 7) * Math.cos(Z / 29) * 6 - Y);
+    for (const p of c.pillars) s = Math.max(s, p.r * (1 + 0.7 * Math.abs((Y - c.y) / c.ry)) - Math.hypot(X - p.x, Z - p.z) + det);
+    for (const isl of c.islands) { const iq = Math.hypot((X - isl.x) / isl.r, (Z - isl.z) / isl.r), up = Y - isl.y; if (iq < 1.3 && up > -isl.t * 3 && up < 2) s = Math.max(s, -((iq - 1) * isl.r + Math.max(0, -up) * (isl.r / (isl.t * 3)) - det)); }
+    if (CAVE_PARAMS.ledges) s = Math.max(s, ledge(X, Y, Z, c.x, c.z, c.floor, c.ry * 1.6, s));
+    V_Do = smin(V_Do, s, 10);
+  }
+}
+// ravines near the current column (2D in plan: distance to the path and the ground height once per column)
+const RV_V = [], RV_DD = new Float64Array(64), RV_UT = new Float64Array(64), RV_TOP = new Float64Array(64);
+let RV_N = 0;
+function ravinesTerm(X, Y, x, y, det) {
+  for (let k = 0; k < RV_N; k++) {
+    const v = RV_V[k], top = RV_TOP[k], ut = RV_UT[k], ramp = Math.min(1, ut / 0.45, (1 - ut) / 0.45), bot = top - v.depth * ramp;   // walk in at either end
+    if (Y < bot - 6 || y > top + 1) continue;
+    const f = (top - Y) / v.depth, ends = Math.min(1, ut * 6, (1 - ut) * 6);
+    const stepOff = Math.floor((Y + (v.id & 31)) / 5) % 2 ? v.ledge : 0;                     // staggered ledges
+    const hw = (v.w * (1 - Math.pow(Math.max(0, f), 1.6)) * (0.75 + 0.5 * (0.5 + 0.5 * Math.sin(ut * 17 + v.id % 50) * Math.cos(Y / 13))) + stepOff) * ends + 0.6;
+    const s = RV_DD[k] + (X - x) * 0.6 - hw - det * 0.9;
+    if (s < 2 && y >= top - 3) V_open = true;
+    V_Do = smin(V_Do, Math.max(s, bot - Y), 4);
+  }
+}
+function shaftsTerm(list, X, Y, Z, y, det, surfH) {
+  for (let k = 0; k < list.length; k++) {
+    const s0 = list[k];
+    if (y > s0.top || y < s0.bottom - 4) continue;
+    const bend = s0.tx !== undefined ? Math.max(0, Math.min(1, (s0.top - y) / Math.max(1, s0.top - s0.bottom))) : 0;
+    const ax = s0.x + (s0.tx !== undefined ? (s0.tx - s0.x) * bend * bend : 0) + Math.sin(y / 17 + s0.id % 71) * 3.5, az = s0.z + (s0.tz !== undefined ? (s0.tz - s0.z) * bend * bend : 0) + Math.cos(y / 21 + s0.id % 37) * 3.5;
+    let s = Math.hypot(X - ax, Z - az) - s0.r * (1 + 0.3 * Math.sin(y / 7 + s0.id % 31)) - det;
+    if (CAVE_PARAMS.ledges && s0.r > 3) s = Math.max(s, ledge(X, Y, Z, ax, az, s0.bottom, s0.top - s0.bottom, s));
+    if (s < 2 && y >= surfH - 3) V_open = true;
+    V_Do = smin(V_Do, Math.max(s, s0.bottom - Y), 3);
+  }
+}
+// coarse grid (4 blocks): warp displacement and noise-cave density (cols 0-3 of G)
+function coarseGrid(g, n, G, ox, oy, oz) {
+  const P = CAVE_PARAMS, LC = latticeCache(g, 'g4', 4), LV = LC.v;
   for (let gz = 0; gz < 5; gz++) for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 5; gy++) {
     const x = ox + gx * 4, y = oy + gy * 4, z = oz + gz * 4, o = ((gz * 5 + gx) * 5 + gy) * 12;
+    // lattice points are shared with the neighbouring sections: computed once per world position
+    const slot = LC.find(x >> 2, y >> 2, z >> 2);
+    if (slot >= 0) { const b = slot * 4; G[o] = LV[b]; G[o + 1] = LV[b + 1]; G[o + 2] = LV[b + 2]; G[o + 3] = LV[b + 3]; continue; }
     // two-octave warp
     const fine = n.w2.n3(x / 19, y / 15, z / 19);
     const wx = n.w1.n3(x / 70, y / 50, z / 70) * 14 + fine * 4;
     const wy = n.w2.n3(x / 70, y / 50, z / 70) * 9 + fine * 2;
     const wz = n.w3.n3(x / 70, y / 50, z / 70) * 14 - n.w3.n3(x / 19, y / 15, z / 19) * 4;
-    const X = x + wx, Y = y + wy, Z = z + wz, dep = depthOf(y);
+    const X = x + wx, Y = y + wy, Z = z + wz, dep = SEA + 20 - y;
     let D = 99;
     if (P.noise) {
       // cheese: big rooms with natural pillars; more common deeper (scaled classic distribution)
@@ -376,199 +499,270 @@ export function carveSection(g, d, base, ox, oy, oz, surf) {
       D = smin(D, (Math.max(Math.abs(na), Math.abs(nb)) - 0.045 * sstep(-10, 60, dep)) * 50, 2);
     }
     G[o] = D; G[o + 1] = wx; G[o + 2] = wy; G[o + 3] = wz;
+    { const b = LC.put(x >> 2, y >> 2, z >> 2) * 4; if (b >= 0) { LV[b] = D; LV[b + 1] = wx; LV[b + 2] = wy; LV[b + 3] = wz; } }
   }
-  // slow fields (biome selectors, stone blobs, ore veins) on an 8-block grid, interpolated into the 4-block grid
-  const SL = g._cvSL || (g._cvSL = new Float32Array(27 * 8));
+}
+// trilinear weights of the 8-block grid at the 4-block grid points (axis offsets 0, 0.5, 1 per point)
+const SLW = (() => {
+  const w = new Float64Array(125 * 8), base = new Int32Array(125);
+  for (let gz = 0; gz < 5; gz++) for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 5; gy++) {
+    const ix = Math.min(1, gx >> 1), iy = Math.min(1, gy >> 1), iz = Math.min(1, gz >> 1), fx = (gx - ix * 2) / 2, fy = (gy - iy * 2) / 2, fz = (gz - iz * 2) / 2, p = (gz * 5 + gx) * 5 + gy;
+    base[p] = ((iz * 3 + ix) * 3 + iy) * 8;
+    for (let k = 0; k < 8; k++) { const ax = k & 1, ay = (k >> 1) & 1, az = k >> 2; w[p * 8 + k] = (ax ? fx : 1 - fx) * (ay ? fy : 1 - fy) * (az ? fz : 1 - fz); }
+  }
+  return { w, base, off: [0, 3 * 8, 1 * 8, 4 * 8, 9 * 8, 12 * 8, 10 * 8, 13 * 8] };   // corner k -> SL offset ((az*3 + ax)*3 + ay)*8
+})();
+// slow fields (biome selectors, stone blobs, ore veins) on an 8-block grid, interpolated into the 4-block grid (cols 4-11 of G)
+function slowGrid(g, n, G, ox, oy, oz) {
+  const P = CAVE_PARAMS, SL = g._cvSL || (g._cvSL = new Float32Array(27 * 8)), LS = latticeCache(g, 'g8', 8), LV = LS.v;
   for (let gz = 0; gz < 3; gz++) for (let gx = 0; gx < 3; gx++) for (let gy = 0; gy < 3; gy++) {
     const x = ox + gx * 8, y = oy + gy * 8, z = oz + gz * 8, o = ((gz * 3 + gx) * 3 + gy) * 8;
+    const sl = LS.find(x >> 3, y >> 3, z >> 3);
+    if (sl >= 0) { for (let q = 0; q < 8; q++) SL[o + q] = LV[sl * 8 + q]; continue; }
     SL[o] = n.b1.n3(x / 200, y / 140, z / 200); SL[o + 1] = n.b2.n3(x / 200, y / 140, z / 200);
     SL[o + 2] = P.stones ? n.gr.n3(x / 40, y / 30, z / 40) : 0; SL[o + 3] = P.stones ? n.di.n3(x / 40, y / 30, z / 40) : 0;
     SL[o + 4] = P.stones ? n.an.n3(x / 40, y / 30, z / 40) : 0; SL[o + 5] = P.stones ? n.tu.n3(x / 44, y / 30, z / 44) : 0;
     SL[o + 6] = P.veins ? n.v1.n3(x / 70, y / 60, z / 70) : 0; SL[o + 7] = P.veins ? n.v2.n3(x / 30, y / 30, z / 30) : 0;
+    { const b = LS.put(x >> 3, y >> 3, z >> 3) * 8; if (b >= 0) for (let q = 0; q < 8; q++) LV[b + q] = SL[o + q]; }
   }
-  for (let gz = 0; gz < 5; gz++) for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 5; gy++) {
-    const ix = Math.min(1, gx >> 1), iy = Math.min(1, gy >> 1), iz = Math.min(1, gz >> 1), fx = (gx - ix * 2) / 2, fy = (gy - iy * 2) / 2, fz = (gz - iz * 2) / 2, o = ((gz * 5 + gx) * 5 + gy) * 12;
+  const W = SLW.w, WB0 = SLW.base, OFF = SLW.off;
+  for (let p = 0; p < 125; p++) {
+    const o = p * 12, sb = WB0[p], wp = p * 8;
     for (let q = 0; q < 8; q++) {
       let v = 0;
-      for (let k = 0; k < 8; k++) { const ax = k & 1, ay = (k >> 1) & 1, az = k >> 2, w = (ax ? fx : 1 - fx) * (ay ? fy : 1 - fy) * (az ? fz : 1 - fz); if (w) v += SL[(((iz + az) * 3 + ix + ax) * 3 + iy + ay) * 8 + q] * w; }
+      for (let k = 0; k < 8; k++) { const w = W[wp + k]; if (w) v += SL[sb + OFF[k] + q] * w; }
       G[o + 4 + q] = v;
     }
   }
-  // can a 4^3 cell hold cave? (noise part linear between corners; detail adds at most ~2.4; objects checked by bbox)
-  const changed = { v: false };
-  const ST = I.stone, DU = I.duskstone;
-  // fine detail grid (2 blocks): ledges, alcoves, bulges
-  const F = g._cvF || (g._cvF = new Float32Array(729));
-  // value noise on world-aligned lattices (2 and 6 blocks): far cheaper than gradient noise at this scale
-  const sd = g.seed + 74001;
+}
+// fine detail grid (2 blocks): ledges, alcoves, bulges. Value noise on world-aligned lattices (2 and 6 blocks).
+// vnoise(x / 6, y / 4.5, z / 6) with its lattice hashes computed once per section (the 729 samples share ~150 corners)
+const DH = new Float64Array(8 * 8 * 8);
+function detailGrid(F, ox, oy, oz, sd) {
+  const s1 = sd + 1;
+  const xb = Math.floor(ox / 6), yb = Math.floor(oy / 4.5), zb = Math.floor(oz / 6);
+  const nx = Math.floor((ox + 16) / 6) - xb + 2, ny = Math.floor((oy + 16) / 4.5) - yb + 2, nz = Math.floor((oz + 16) / 6) - zb + 2;
+  for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) for (let iy = 0; iy < ny; iy++) DH[(iz * 8 + ix) * 8 + iy] = hash3(xb + ix, yb + iy, zb + iz, s1);
   for (let gz = 0; gz < 9; gz++) for (let gx = 0; gx < 9; gx++) for (let gy = 0; gy < 9; gy++) {
     const x = ox + gx * 2, y = oy + gy * 2, z = oz + gz * 2;
-    F[(gz * 9 + gx) * 9 + gy] = (hash3(x >> 1, y >> 1, z >> 1, sd) - 0.5) * 1.4 + vnoise(x / 6, y / 4.5, z / 6, sd + 1) * 3.2;
+    const vx = x / 6, vy = y / 4.5, vz = z / 6;
+    const xi = Math.floor(vx), yi = Math.floor(vy), zi = Math.floor(vz), fx = vx - xi, fy = vy - yi, fz = vz - zi;
+    const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy), uz = fz * fz * (3 - 2 * fz), mx = 1 - ux, my = 1 - uy, mz = 1 - uz;
+    const h = ((zi - zb) * 8 + (xi - xb)) * 8 + (yi - yb);
+    let v = 0;
+    v += (DH[h] - 0.5) * mx * my * mz;
+    v += (DH[h + 8] - 0.5) * ux * my * mz;
+    v += (DH[h + 1] - 0.5) * mx * uy * mz;
+    v += (DH[h + 9] - 0.5) * ux * uy * mz;
+    v += (DH[h + 64] - 0.5) * mx * my * uz;
+    v += (DH[h + 72] - 0.5) * ux * my * uz;
+    v += (DH[h + 65] - 0.5) * mx * uy * uz;
+    v += (DH[h + 73] - 0.5) * ux * uy * uz;
+    F[(gz * 9 + gx) * 9 + gy] = (hash3(x >> 1, y >> 1, z >> 1, sd) - 0.5) * 1.4 + v * 2 * 3.2;
   }
-
-  // stone varieties and veins first (they only replace host rock): per column x/z-bilinear, then y lerp
-  if (P.stones || P.veins) {
-    const cS = g._cvS || (g._cvS = new Float32Array(5 * 6));
-    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
-      const cx2 = lx >> 2, cz2 = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4, colBase = base + lx + (lz << 4);
-      let any = false;
-      for (let ly = 0; ly < 16; ly++) { const o = d[colBase + (ly << 8)]; if (o === ST || o === DU || o === GLOOM) { any = true; break; } }
-      if (!any) continue;
-      for (let gy = 0; gy < 5; gy++) for (let q = 0; q < 6; q++) {
-        const f = 6 + q, o00 = ((cz2 * 5 + cx2) * 5 + gy) * 12 + f, o10 = ((cz2 * 5 + cx2 + 1) * 5 + gy) * 12 + f, o01 = (((cz2 + 1) * 5 + cx2) * 5 + gy) * 12 + f, o11 = (((cz2 + 1) * 5 + cx2 + 1) * 5 + gy) * 12 + f;
-        cS[gy * 6 + q] = G[o00] * (1 - fx) * (1 - fz) + G[o10] * fx * (1 - fz) + G[o01] * (1 - fx) * fz + G[o11] * fx * fz;
+}
+// stone varieties and veins (they only replace host rock): per column x/z-bilinear, then y lerp
+function stonesPass(g, d, base, ox, oy, oz, G, F, I) {
+  const P = CAVE_PARAMS, ST = I.stone, DU = I.duskstone, GLOOM = I.gloomrock;
+  let changed = false;
+  const cS = g._cvS || (g._cvS = new Float32Array(5 * 6));
+  // which 4^3 cells can change at all: interpolated fields stay within their 8 corner values and the
+  // ragged-edge jitter is at most 0.03 * 3.9, so a cell whose corners keep every field away from its
+  // threshold is skipped (exactly the same result, without the per-voxel work)
+  const may = g._cvMay || (g._cvMay = new Uint8Array(64));
+  let anyMay = false;
+  for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
+    let gr = -9, di = -9, an = -9, tu = -9, v1lo = 9, v1hi = -9, v2 = -9;
+    for (let k = 0; k < 8; k++) {
+      const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12;
+      if (G[o + 6] > gr) gr = G[o + 6]; if (G[o + 7] > di) di = G[o + 7]; if (G[o + 8] > an) an = G[o + 8]; if (G[o + 9] > tu) tu = G[o + 9];
+      if (G[o + 10] < v1lo) v1lo = G[o + 10]; if (G[o + 10] > v1hi) v1hi = G[o + 10]; if (G[o + 11] > v2) v2 = G[o + 11];
+    }
+    const J = 0.12, vein = P.veins && v1hi + J * 0.3 > -0.07 && v1lo - J * 0.3 < 0.07 && v2 > -0.1;
+    const stone = P.stones && (gr + J > 0.5 || di + J > 0.53 || an + J > 0.48 || tu + J > 0.5);
+    const m = vein || stone ? 1 : 0;
+    may[(cz2 * 4 + cx2) * 4 + cy2] = m; if (m) anyMay = true;
+  }
+  if (!anyMay) return false;
+  const seed5 = g.seed + 5;
+  for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+    const cx2 = lx >> 2, cz2 = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4, colBase = base + lx + (lz << 4);
+    const mc = (cz2 * 4 + cx2) * 4;
+    if (!may[mc] && !may[mc + 1] && !may[mc + 2] && !may[mc + 3]) continue;
+    let any = false;
+    for (let ly = 0; ly < 16; ly++) { const o = d[colBase + (ly << 8)]; if (o === ST || o === DU || o === GLOOM) { any = true; break; } }
+    if (!any) continue;
+    for (let gy = 0; gy < 5; gy++) if ((gy < 4 && may[mc + gy]) || (gy > 0 && may[mc + gy - 1])) for (let q = 0; q < 6; q++) {
+      const f = 6 + q, o00 = ((cz2 * 5 + cx2) * 5 + gy) * 12 + f, o10 = ((cz2 * 5 + cx2 + 1) * 5 + gy) * 12 + f, o01 = (((cz2 + 1) * 5 + cx2) * 5 + gy) * 12 + f, o11 = (((cz2 + 1) * 5 + cx2 + 1) * 5 + gy) * 12 + f;
+      cS[gy * 6 + q] = G[o00] * (1 - fx) * (1 - fz) + G[o10] * fx * (1 - fz) + G[o01] * (1 - fx) * fz + G[o11] * fx * fz;
+    }
+    const dgx = lx >> 1, dgz = lz >> 1;
+    for (let ly = 0; ly < 16; ly++) {
+      if (!may[mc + (ly >> 2)]) { ly |= 3; continue; }
+      const i = colBase + (ly << 8), o = d[i];
+      if (o !== ST && o !== DU && o !== GLOOM) continue;
+      const gy = ly >> 2, fy = (ly & 3) / 4, a0 = gy * 6, a1 = a0 + 6, y = oy + ly;
+      const jit = F[(dgz * 9 + dgx) * 9 + (ly >> 1)] * 0.03;     // ragged blob edges
+      if (P.veins) {
+        const v1 = (cS[a0 + 4] + (cS[a1 + 4] - cS[a0 + 4]) * fy) + jit * 0.3;
+        if (v1 > -0.07 && v1 < 0.07 && (cS[a0 + 5] + (cS[a1 + 5] - cS[a0 + 5]) * fy) > -0.1) {
+          const h = hash3(ox + lx, y, oz + lz, seed5), up = y > 0;
+          if (up && y < SEA + 40) { d[i] = h < 0.22 ? I.copper_ore : h < 0.235 && I.raw_copper_block !== undefined ? I.raw_copper_block : I.granite ?? o; changed = true; continue; }
+          if (!up && y > -400) { d[i] = h < 0.2 ? (I.deep_iron_ore ?? I.iron_ore) : h < 0.215 && I.raw_iron_block !== undefined ? I.raw_iron_block : I.tuff ?? o; changed = true; continue; }
+        }
       }
-      const dgx = lx >> 1, dgz = lz >> 1;
-      for (let ly = 0; ly < 16; ly++) {
-        const i = colBase + (ly << 8), o = d[i];
-        if (o !== ST && o !== DU && o !== GLOOM) continue;
-        const gy = ly >> 2, fy = (ly & 3) / 4, a0 = gy * 6, a1 = a0 + 6, y = oy + ly;
-        const jit = F[(dgz * 9 + dgx) * 9 + (ly >> 1)] * 0.03;     // ragged blob edges
-        if (P.veins) {
-          const v1 = (cS[a0 + 4] + (cS[a1 + 4] - cS[a0 + 4]) * fy) + jit * 0.3;
-          if (v1 > -0.07 && v1 < 0.07 && (cS[a0 + 5] + (cS[a1 + 5] - cS[a0 + 5]) * fy) > -0.1) {
-            const h = hash3(ox + lx, y, oz + lz, g.seed + 5), up = y > 0;
-            if (up && y < SEA + 40) { d[i] = h < 0.22 ? I.copper_ore : h < 0.235 && I.raw_copper_block !== undefined ? I.raw_copper_block : I.granite ?? o; changed.v = true; continue; }
-            if (!up && y > -400) { d[i] = h < 0.2 ? (I.deep_iron_ore ?? I.iron_ore) : h < 0.215 && I.raw_iron_block !== undefined ? I.raw_iron_block : I.tuff ?? o; changed.v = true; continue; }
-          }
-        }
-        if (P.stones) {
-          if (o === ST && y > 30) {
-            if ((cS[a0] + (cS[a1] - cS[a0]) * fy) + jit > 0.5 && I.granite !== undefined) { d[i] = I.granite; changed.v = true; }
-            else if ((cS[a0 + 1] + (cS[a1 + 1] - cS[a0 + 1]) * fy) + jit > 0.53 && I.diorite !== undefined) { d[i] = I.diorite; changed.v = true; }
-            else if ((cS[a0 + 2] + (cS[a1 + 2] - cS[a0 + 2]) * fy) + jit > 0.48 && I.andesite !== undefined) { d[i] = I.andesite; changed.v = true; }
-          } else if (o !== ST && (cS[a0 + 3] + (cS[a1 + 3] - cS[a0 + 3]) * fy) + jit > 0.5 && I.tuff !== undefined) { d[i] = I.tuff; changed.v = true; }
-        }
+      if (P.stones) {
+        if (o === ST && y > 30) {
+          if ((cS[a0] + (cS[a1] - cS[a0]) * fy) + jit > 0.5 && I.granite !== undefined) { d[i] = I.granite; changed = true; }
+          else if ((cS[a0 + 1] + (cS[a1 + 1] - cS[a0 + 1]) * fy) + jit > 0.53 && I.diorite !== undefined) { d[i] = I.diorite; changed = true; }
+          else if ((cS[a0 + 2] + (cS[a1 + 2] - cS[a0 + 2]) * fy) + jit > 0.48 && I.andesite !== undefined) { d[i] = I.andesite; changed = true; }
+        } else if (o !== ST && (cS[a0 + 3] + (cS[a1 + 3] - cS[a0 + 3]) * fy) + jit > 0.5 && I.tuff !== undefined) { d[i] = I.tuff; changed = true; }
       }
     }
   }
-  // cave density
-  const mark = g._cvM || (g._cvM = new Uint8Array(4096));   // 1 = carved air, 2 = fluid placed
-  const WB = g._cvWB || (g._cvWB = new Float32Array(4096 * 3));   // warp at carved voxels (organic fluid boundaries)
-  const DOB = g._cvDO || (g._cvDO = new Float32Array(4096)), DNB = g._cvDN || (g._cvDN = new Float32Array(4096));   // planned-object and noise distances at carved voxels
-  mark.fill(0);
-  let carved = 0;
-  // which 4^3 cells can hold cave
-  const act = g._cvA || (g._cvA = new Uint8Array(64)), cellL = new Array(64);
-  let anyAct = false;
-  for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
-    let mn = 99;
-    for (let k = 0; k < 8; k++) { const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12; if (G[o] < mn) mn = G[o]; }
-    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4);
-    cellL[ci] = L;
-    const a = mn <= 2.4 || L !== null;
-    act[ci] = a ? 1 : 0; if (a) anyAct = true;
-  }
-  if (!anyAct) return changed.v;
+  return changed;
+}
+const CELL_L = new Array(64).fill(null);
+// cave density: carve every voxel where the blended field is below zero. Returns the number of carved voxels.
+function densityPass(g, d, base, ox, oy, oz, surf, objs, G, F, act, mark, WB, DOB, I) {
+  const WATER = I.water, LAVA = I.lava, NAT = I.natural, cellL = CELL_L;
   const cD = g._cvcD || (g._cvcD = new Float32Array(5 * 4)), cF = g._cvcF || (g._cvcF = new Float32Array(9));
+  const rav = objs.ravines;
+  let carved = 0;
   for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
-    const cx2 = lx >> 2, cz2 = lz >> 2;
-    let colAct = false;
-    for (let cy2 = 0; cy2 < 4; cy2++) if (act[(cz2 * 4 + cx2) * 4 + cy2]) colAct = true;
-    if (!colAct) continue;
+    const cx2 = lx >> 2, cz2 = lz >> 2, cb = (cz2 * 4 + cx2) * 4;
+    if (!act[cb] && !act[cb + 1] && !act[cb + 2] && !act[cb + 3]) continue;
     // bilinear in x/z once per column, then only y is interpolated per voxel
     const fx = (lx & 3) / 4, fz = (lz & 3) / 4;
-    for (let gy = 0; gy < 5; gy++) for (let f = 0; f < 4; f++) {
-      const o00 = ((cz2 * 5 + cx2) * 5 + gy) * 12 + f, o10 = ((cz2 * 5 + cx2 + 1) * 5 + gy) * 12 + f, o01 = (((cz2 + 1) * 5 + cx2) * 5 + gy) * 12 + f, o11 = (((cz2 + 1) * 5 + cx2 + 1) * 5 + gy) * 12 + f;
-      cD[gy * 4 + f] = G[o00] * (1 - fx) * (1 - fz) + G[o10] * fx * (1 - fz) + G[o01] * (1 - fx) * fz + G[o11] * fx * fz;
-    }
+    // (only the rows the active cells read)
     const dgx = lx >> 1, dgz = lz >> 1, ex = (lx & 1) / 2, ez = (lz & 1) / 2;
-    for (let gy = 0; gy < 9; gy++) cF[gy] = F[(dgz * 9 + dgx) * 9 + gy] * (1 - ex) * (1 - ez) + F[(dgz * 9 + dgx + 1) * 9 + gy] * ex * (1 - ez) + F[((dgz + 1) * 9 + dgx) * 9 + gy] * (1 - ex) * ez + F[((dgz + 1) * 9 + dgx + 1) * 9 + gy] * ex * ez;
+    for (let cy2 = 0; cy2 < 4; cy2++) {
+      if (!act[cb + cy2]) continue;
+      for (let gy = cy2; gy <= cy2 + 1; gy++) for (let f = 0; f < 4; f++) {
+        const o00 = ((cz2 * 5 + cx2) * 5 + gy) * 12 + f, o10 = ((cz2 * 5 + cx2 + 1) * 5 + gy) * 12 + f, o01 = (((cz2 + 1) * 5 + cx2) * 5 + gy) * 12 + f, o11 = (((cz2 + 1) * 5 + cx2 + 1) * 5 + gy) * 12 + f;
+        cD[gy * 4 + f] = G[o00] * (1 - fx) * (1 - fz) + G[o10] * fx * (1 - fz) + G[o01] * (1 - fx) * fz + G[o11] * fx * fz;
+      }
+      for (let gy = cy2 * 2; gy <= cy2 * 2 + 2; gy++) cF[gy] = F[(dgz * 9 + dgx) * 9 + gy] * (1 - ex) * (1 - ez) + F[(dgz * 9 + dgx + 1) * 9 + gy] * ex * (1 - ez) + F[((dgz + 1) * 9 + dgx) * 9 + gy] * (1 - ex) * ez + F[((dgz + 1) * 9 + dgx + 1) * 9 + gy] * ex * ez;
+    }
     const col = lx + (lz << 4);
-    const capY = surf ? surf.cap[col] : 1e9, topY = surf ? surf.h[col] : 1e9;
-    // ravines are 2D in plan: distance to the path and the ground height once per column
-    const rv = [];
-    for (const v of objs.ravines) {
-      const x = ox + lx, z = oz + lz;
+    const seaM = !!(surf && surf.sea && surf.sea[col]), capY = surf ? (seaM ? 1e9 : surf.cap[col]) : 1e9, topY = surf ? surf.h[col] : 1e9;   // sea mouths: no roof cap
+    const wetC = !!(surf && surf.wet[col]), surfH = surf ? surf.h[col] : 0;
+    const x = ox + lx, z = oz + lz;
+    RV_N = 0;
+    for (let k = 0; k < rav.length; k++) {
+      const v = rav[k];
       if (x < v.x0 || x > v.x1 || z < v.z0 || z > v.z1) continue;
       let dd = 1e9, ut = 0;
       for (let i = 0; i < v.pts.length - 1; i++) { const a = v.pts[i], b2 = v.pts[i + 1], vx = b2[0] - a[0], vz = b2[1] - a[1], L2 = vx * vx + vz * vz; let t = ((x - a[0]) * vx + (z - a[1]) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t; const e = Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t); if (e < dd) { dd = e; ut = (i + t) / (v.pts.length - 1); } }
       if (dd > v.w * 2 + 8) continue;
-      rv.push({ v, dd, ut, top: surf ? surf.h[col] : surfaceH(g, x, z) });
+      RV_V[RV_N] = v; RV_DD[RV_N] = dd; RV_UT[RV_N] = ut; RV_TOP[RV_N] = surf ? surf.h[col] : surfaceH(g, x, z); RV_N++;
     }
     for (let ly = 0; ly < 16; ly++) {
-      if (!act[(cz2 * 4 + cx2) * 4 + (ly >> 2)]) { ly |= 3; continue; }
+      if (!act[cb + (ly >> 2)]) { ly |= 3; continue; }
       const y = oy + ly;
       if (y > topY + 2) break;
-      const gy = ly >> 2, fy = (ly & 3) / 4, a0 = gy * 4, a1 = a0 + 4, CL = cellL[(cz2 * 4 + cx2) * 4 + gy] || EMPTY, noObj = CL === EMPTY && !rv.length;
-      const D = cD[a0] + (cD[a1] - cD[a0]) * fy, WX = cD[a0 + 1] + (cD[a1 + 1] - cD[a0 + 1]) * fy, WY = cD[a0 + 2] + (cD[a1 + 2] - cD[a0 + 2]) * fy, WZ = cD[a0 + 3] + (cD[a1 + 3] - cD[a0 + 3]) * fy;
+      const gy = ly >> 2, fy = (ly & 3) / 4, a0 = gy * 4, a1 = a0 + 4, CL = cellL[cb + gy] || EMPTY, noObj = CL === EMPTY && RV_N === 0;
+      const D = cD[a0] + (cD[a1] - cD[a0]) * fy;
       const dgy = ly >> 1, ey = (ly & 1) / 2, det = cF[dgy] + (cF[dgy + 1] - cF[dgy]) * ey;
-        if (noObj && D + det >= 0) continue;
-        const x = ox + lx, z = oz + lz, X = x + WX, Y = y + WY, Z = z + WZ;
-        // noise caves stay under the cap (a roof under land and water), except at hillside breaches
-        let Dn = y <= capY ? D : 99;
-        let Do = 99, open = false;
-        for (const c of CL.chambers) {
-          if (Math.abs(X - c.x) > c.rx + 10 || Math.abs(Z - c.z) > c.rz + 10 || Math.abs(Y - c.y) > c.ry + 10) continue;
-          const q = Math.sqrt(((X - c.x) / c.rx) ** 2 + ((Y - c.y) / c.ry) ** 2 + ((Z - c.z) / c.rz) ** 2);
-          let s = (q - 1) * Math.min(c.rx, c.ry, c.rz) * 0.9 - det * c.rough;
-          s = Math.max(s, (c.y - c.ry * c.floorK) - (y + WY * 0.15) + det * 0.15);   // a level floor you can walk
-          for (const p of c.pillars) s = Math.max(s, p.r * (1 + 0.6 * Math.abs((Y - c.y) / c.ry)) - Math.hypot(X - p.x, Z - p.z));
-          if (P.ledges && c.spiral) s = Math.max(s, ledge(X, Y, Z, c.x, c.z, c.y - c.ry, c.ry * 2, s));
-          Do = smin(Do, s, 6);
-        }
-        let river = false, tun = 99, bridge = false;
-        // tunnels keep a smooth floor that follows the centre line (walkable: the line never climbs > ~35 degrees)
-        const Xt = x + WX * 0.6, Yt = y + WY * 0.15, Zt = z + WZ * 0.6;     // tunnels wind sideways, floors stay level
-        for (const o of CL.worms) { let s = wormSDF(o.w, Xt, Yt, Zt, o.segs) - det * 0.4; const fl = WCY - WR * 0.55; const hd = Math.hypot(Xt - WCX, Zt - WCZ); if (Yt < fl && Yt > fl - 2.2 && hd < WR * 0.9) bridge = true; if (Yt > fl - 1.5) s = Math.max(s, fl - Yt); if (Yt >= fl && Yt < fl + 2.6 && hd < 1.3) s = Math.min(s, -1); if (o.w.river && s < 0 && Yt < fl + 1) river = true; if (s < tun) tun = s; Do = smin(Do, s, 3); }
-        for (const o of CL.mouths) { let s = wormSDF(o.w, Xt, Yt, Zt, o.segs) - det * 0.6; const fl = WCY - WR * 0.55; const hd = Math.hypot(Xt - WCX, Zt - WCZ); if (Yt < fl && Yt > fl - 2.2 && hd < WR * 0.9) bridge = true; if (Yt > fl - 1.5) s = Math.max(s, fl - Yt); if (Yt >= fl && Yt < fl + 2.6 && hd < 1.3) s = Math.min(s, -1); if (s < 2) open = true; if (o.w.river && s < 0 && Yt < fl + 1) river = true; if (s < tun) tun = s; Do = smin(Do, s, 3); }
-        for (const c of CL.colossal) {
-          const q = Math.sqrt(((X - c.x) / c.rx) ** 2 + ((Y - c.y) / c.ry) ** 2 + ((Z - c.z) / c.rz) ** 2);
-          if (q > 1.25) continue;
-          let s = (q - 1) * c.ry * 0.9 - det * 3 + Dn * 0.25;
-          s = Math.max(s, c.floor + Math.sin(X / 23 + c.id % 7) * Math.cos(Z / 29) * 6 - Y);
-          for (const p of c.pillars) s = Math.max(s, p.r * (1 + 0.7 * Math.abs((Y - c.y) / c.ry)) - Math.hypot(X - p.x, Z - p.z) + det);
-          for (const isl of c.islands) { const iq = Math.hypot((X - isl.x) / isl.r, (Z - isl.z) / isl.r), up = Y - isl.y; if (iq < 1.3 && up > -isl.t * 3 && up < 2) s = Math.max(s, -((iq - 1) * isl.r + Math.max(0, -up) * (isl.r / (isl.t * 3)) - det)); }
-          if (P.ledges) s = Math.max(s, ledge(X, Y, Z, c.x, c.z, c.floor, c.ry * 1.6, s));
-          Do = smin(Do, s, 10);
-        }
-        for (const R of rv) {
-          const v = R.v, top = R.top, ramp = Math.min(1, R.ut / 0.45, (1 - R.ut) / 0.45), bot = top - v.depth * ramp;   // walk in at either end
-          if (Y < bot - 6 || y > top + 1) continue;
-          const f = (top - Y) / v.depth, ut = R.ut, ends = Math.min(1, ut * 6, (1 - ut) * 6);
-          const stepOff = Math.floor((Y + (v.id & 31)) / 5) % 2 ? v.ledge : 0;                     // staggered ledges
-          const hw = (v.w * (1 - Math.pow(Math.max(0, f), 1.6)) * (0.75 + 0.5 * (0.5 + 0.5 * Math.sin(ut * 17 + v.id % 50) * Math.cos(Y / 13))) + stepOff) * ends + 0.6;
-          const s = R.dd + (X - x) * 0.6 - hw - det * 0.9;
-          if (s < 2 && y >= top - 3) open = true;
-          Do = smin(Do, Math.max(s, bot - Y), 4);
-        }
-        for (const s0 of CL.shafts) {
-          if (y > s0.top || y < s0.bottom - 4) continue;
-          const bend = s0.tx !== undefined ? Math.max(0, Math.min(1, (s0.top - y) / Math.max(1, s0.top - s0.bottom))) : 0;
-          const ax = s0.x + (s0.tx !== undefined ? (s0.tx - s0.x) * bend * bend : 0) + Math.sin(y / 17 + s0.id % 71) * 3.5, az = s0.z + (s0.tz !== undefined ? (s0.tz - s0.z) * bend * bend : 0) + Math.cos(y / 21 + s0.id % 37) * 3.5;
-          let s = Math.hypot(X - ax, Z - az) - s0.r * (1 + 0.3 * Math.sin(y / 7 + s0.id % 31)) - det;
-          if (P.ledges && s0.r > 3) s = Math.max(s, ledge(X, Y, Z, ax, az, s0.bottom, s0.top - s0.bottom, s));
-          if (s < 2 && y >= (surf ? surf.h[col] : 0) - 3) open = true;
-          Do = smin(Do, Math.max(s, s0.bottom - Y), 3);
-        }
-        let Dt = smin(Dn + det, Do, 5);
-        if (Dt >= 0 || bridge) continue;   // tunnel floors bridge open caves (a walkway you can climb back along)
-        if (y > capY && ((surf && surf.wet[col]) || (!open && Do > 0))) continue;   // only openings break the roof, never under water
-        const i = base + lx + (lz << 4) + (ly << 8), o = d[i];
-        if (!NAT[o]) continue;   // air, fluids, bedrock, builds, plants and feature stone are left alone
-        { const up = ly < 15 ? d[i + 256] : (surf && surf.col ? surf.col[surf.colBase + 4096 + lx + (lz << 4)] ?? 0 : 0); if (up !== 0 && !NAT[up] && up !== WATER && up !== LAVA) continue; }   // keep the ground under plants and builds
-        const mi = lx + (lz << 4) + (ly << 8);
-        DOB[mi] = Do; DNB[mi] = Dn + det;
-        // a stream runs along the tunnel floor, only where no other cave opens beside it (no water walls)
-        if (river && Dn + det > 3) { d[i] = WATER; mark[mi] = 2; carved++; continue; }
-        d[i] = 0; mark[lx + (lz << 4) + (ly << 8)] = (tun < 1 || Do < -0.5) ? 4 : 1; carved++;   // 4 = planned tunnel/chamber: dry, unsealed (cavern seas still apply)
-        const wk = (lx + (lz << 4) + (ly << 8)) * 3; WB[wk] = WX * 2.2; WB[wk + 1] = WY * 1.5; WB[wk + 2] = WZ * 2.2;   // smooth warp: seal bands stay closed
+      if (noObj && D + det >= 0) continue;
+      const WX = cD[a0 + 1] + (cD[a1 + 1] - cD[a0 + 1]) * fy, WY = cD[a0 + 2] + (cD[a1 + 2] - cD[a0 + 2]) * fy, WZ = cD[a0 + 3] + (cD[a1 + 3] - cD[a0 + 3]) * fy;
+      const X = x + WX, Y = y + WY, Z = z + WZ;
+      // noise caves stay under the cap (a roof under land and water), except at hillside breaches
+      const Dn = y <= capY ? D : 99;
+      V_Do = 99; V_open = false; V_river = false; V_tun = 99; V_bridge = false;
+      if (CL.chambers.length) chambersTerm(CL.chambers, X, Y, Z, y, WY, det);
+      // tunnels wind sideways, floors stay level
+      if (CL.worms.length || CL.mouths.length) {
+        const Xt = x + WX * 0.6, Yt = y + WY * 0.15, Zt = z + WZ * 0.6;
+        tubesTerm(CL.worms, Xt, Yt, Zt, det, 0.4, false);
+        tubesTerm(CL.mouths, Xt, Yt, Zt, det, 0.6, true);
+      }
+      if (CL.colossal.length) colossalTerm(CL.colossal, X, Y, Z, det, Dn);
+      if (RV_N) ravinesTerm(X, Y, x, y, det);
+      if (CL.shafts.length) shaftsTerm(CL.shafts, X, Y, Z, y, det, surfH);
+      const Do = V_Do;
+      const Dt = smin(Dn + det, Do, 5);
+      if (Dt >= 0 || V_bridge) continue;   // tunnel floors bridge open caves (a walkway you can climb back along)
+      if (y > capY && (wetC || (!V_open && Do > 0))) continue;   // only openings break the roof, never under water
+      const i = base + lx + (lz << 4) + (ly << 8), o = d[i];
+      if (!NAT[o]) continue;   // air, fluids, bedrock, builds, plants and feature stone are left alone
+      { const up = ly < 15 ? d[i + 256] : (surf && surf.col ? surf.col[surf.colBase + 4096 + lx + (lz << 4)] ?? 0 : 0); if (up !== 0 && !NAT[up] && up !== WATER && up !== LAVA) continue; }   // keep the ground under plants and builds
+      const mi = lx + (lz << 4) + (ly << 8);
+      DOB[mi] = Do;
+      // a stream runs along the tunnel floor, only where no other cave opens beside it (no water walls)
+      if (V_river && Dn + det > 3) { d[i] = WATER; mark[mi] = 2; carved++; continue; }
+      if (seaM) {
+        // an underwater cave mouth: the carved rock fills with sea water. Only on rock or on water carved here
+        // (never over open air: no floating water) and never in the bottom two rows of the band (they hold it)
+        const y0 = oy + ly, below = ly > 0 ? d[i - 256] : (surf.col && surf.colBase >= 4096 ? surf.col[surf.colBase - 4096 + lx + (lz << 4) + 3840] : 1);
+        if (y0 < 2 || y0 > SEA || below === 0) continue;
+        d[i] = WATER; mark[mi] = 5; carved++; continue;   // 5 = sea-filled: the fluid passes leave it alone
+      }
+      d[i] = 0; mark[mi] = (V_tun < 1 || Do < -0.5) ? 4 : 1; carved++;   // 4 = planned tunnel/chamber: dry, unsealed (cavern seas still apply)
+      const wk = mi * 3; WB[wk] = WX * 2.2; WB[wk + 1] = WY * 1.5; WB[wk + 2] = WZ * 2.2;   // smooth warp: seal bands stay closed
     }
   }
-  if (!carved) return changed.v;
+  return carved;
+}
+export function carveSection(g, d, base, ox, oy, oz, surf) {
+  const n = N(g), P = CAVE_PARAMS, I = ids(), NAT = I.natural;
+  // carving, veins and stone blobs only ever touch natural rock/soil (and fluids follow carving): a section
+  // without any (open air, trees, buildings above the ground) is left as it is, without computing a thing
+  { let any = false; for (let i = base, e = base + 4096; i < e; i++) if (NAT[d[i]]) { any = true; break; } if (!any) return false; }
+  const objs = objectsCached(g, ox, oy, oz);
+  const sx0 = ox - 2, sy0 = oy - 2, sz0 = oz - 2, sx1 = ox + 17, sy1 = oy + 17, sz1 = oz + 17;
+  objs.worms = narrowTubes(objs.worms, sx0, sy0, sz0, sx1, sy1, sz1);
+  objs.mouths = narrowTubes(objs.mouths, sx0, sy0, sz0, sx1, sy1, sz1);
+  // coarse grid (4 blocks): warp displacement, noise-cave density, biome selectors, stone and vein fields
+  const G = g._cvG || (g._cvG = new Float32Array(125 * 12));
+  coarseGrid(g, n, G, ox, oy, oz);
+  slowGrid(g, n, G, ox, oy, oz);
+  const F = g._cvF || (g._cvF = new Float32Array(729));
+  detailGrid(F, ox, oy, oz, g.seed + 74001);
+  let changed = (P.stones || P.veins) ? stonesPass(g, d, base, ox, oy, oz, G, F, I) : false;
+  // cave density
+  const mark = g._cvM || (g._cvM = new Uint8Array(4096));   // 1 = carved air, 2 = fluid placed
+  const WB = g._cvWB || (g._cvWB = new Float32Array(4096 * 3));   // warp at carved voxels (organic fluid boundaries)
+  const DOB = g._cvDO || (g._cvDO = new Float32Array(4096));   // planned-object distances at carved voxels
+  mark.fill(0);
+  // which 4^3 cells can hold cave? (noise part linear between corners; detail adds at most ~2.4; objects checked by bbox)
+  const act = g._cvA || (g._cvA = new Uint8Array(64)), cellL = CELL_L;
+  let anyAct = false;
+  const hasObj = objs.chambers.length || objs.worms.length || objs.mouths.length || objs.colossal.length || objs.shafts.length || objs.ravines.length;
+  for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
+    let mn = 99;
+    for (let k = 0; k < 8; k++) { const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12; if (G[o] < mn) mn = G[o]; }
+    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = hasObj ? cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4) : null;
+    cellL[ci] = L;
+    const a = mn <= 2.4 || L !== null;
+    act[ci] = a ? 1 : 0; if (a) anyAct = true;
+  }
+  if (!anyAct) return changed;
+  const carved = densityPass(g, d, base, ox, oy, oz, surf, objs, G, F, act, mark, WB, DOB, I);
+  if (!carved) return changed;
   // ---- fluids: aquifers (sealed water tables), lava below, cavern seas and island waterfalls ----
   if (P.aquifers) fluids(g, d, base, ox, oy, oz, mark, objs, surf, WB, DOB);
-  // last word on fluids: every fluid placed here must rest on something and never stand beside open air
-  for (let i = 0; i < 4096; i++) {
-    if (mark[i] !== 2) continue;
-    const lx = i & 15, lz = (i >> 4) & 15, ly = i >> 8;
-    let open = ly > 0 && d[base + i - 256] === 0;
-    if (!open) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = lx + dx, nz = lz + dz; if (nx < 0 || nz < 0 || nx > 15 || nz > 15) continue; if (d[base + i + dx + (dz << 4)] === 0) { open = true; break; } }
-    if (open) { d[base + i] = oy + ly < -60 ? I.duskstone : I.stone; mark[i] = 3; }
-  }
+  sealFluids(d, base, oy, mark, I);
   // ---- cave biomes ----
   if (P.biomes) decorate(g, d, base, ox, oy, oz, mark, G, objs, surf);
   return true;
+}
+// last word on fluids: every fluid placed here must rest on something and never stand beside open air.
+// Sea-filled mouth cells (mark 5) are left to the sea, but where one meets a dry cave of this section
+// (open air beside it) it closes to rock: the flooded mouth never stands as a water wall in a dry tunnel
+function sealFluids(d, base, oy, mark, I) {
+  for (let i = 0; i < 4096; i++) {
+    if (mark[i] !== 2) continue;
+    const lx = i & 15, lz = (i >> 4) & 15, ly = i >> 8, b = base + i;
+    const open = (ly > 0 && d[b - 256] === 0) || (lx < 15 && d[b + 1] === 0) || (lx > 0 && d[b - 1] === 0) || (lz < 15 && d[b + 16] === 0) || (lz > 0 && d[b - 16] === 0);
+    if (open) { d[b] = oy + ly < -60 ? I.duskstone : I.stone; mark[i] = 3; }
+  }
+  for (let i = 0; i < 4096; i++) {
+    if (mark[i] !== 5) continue;
+    const lx = i & 15, lz = (i >> 4) & 15, b = base + i;
+    const open = (lx < 15 && d[b + 1] === 0) || (lx > 0 && d[b - 1] === 0) || (lz < 15 && d[b + 16] === 0) || (lz > 0 && d[b - 16] === 0);
+    if (open) { d[b] = I.stone; mark[i] = 3; }
+  }
 }
 // a spiral ledge around a vertical axis: solid ring band rising with angle, inside the wall zone of a cave
 function ledge(X, Y, Z, cx, cz, y0, H, s) {
@@ -577,19 +771,27 @@ function ledge(X, Y, Z, cx, cz, y0, H, s) {
   const m = ((ry % pitch) + pitch) % pitch;
   return m < 1.3 && Y > y0 + 2 && Y < y0 + H ? 1 : -99;
 }
-const EMPTY = { chambers: [], worms: [], mouths: [], colossal: [], shafts: [] };
+const EMPTY = { chambers: genArr(), worms: genArr(), mouths: genArr(), colossal: genArr(), shafts: genArr() };
+const newCellL = () => ({ chambers: genArr(), worms: genArr(), mouths: genArr(), colossal: genArr(), shafts: genArr() });
+function cellTubes(list, x0, y0, z0, x1, y1, z1) {
+  let out = null;
+  for (let k = 0; k < list.length; k++) {
+    const ob = list[k], pts = ob.pts, sg = ob.segs, pad = ob.r0 * 2.5 + 7;
+    let segs = null;
+    for (let j = 0; j < sg.length; j++) { const i = sg[j], a = pts[i], b = pts[i + 1]; if (Math.max(a[0], b[0]) + pad >= x0 && Math.min(a[0], b[0]) - pad <= x1 && Math.max(a[1], b[1]) + pad >= y0 && Math.min(a[1], b[1]) - pad <= y1 && Math.max(a[2], b[2]) + pad >= z0 && Math.min(a[2], b[2]) - pad <= z1) (segs || (segs = [])).push(i); }
+    if (segs) (out || (out = genArr())).push(tubeRec(ob.w, segs));
+  }
+  return out;
+}
 // the objects that can reach a 4^3 cell (null if none): keeps the per-voxel loops short
 function cellObjs(o, x0, y0, z0) {
   const x1 = x0 + 3, y1 = y0 + 3, z1 = z0 + 3, M = 12;
-  let L = null; const add = (k, v) => { if (!L) L = { chambers: [], worms: [], mouths: [], colossal: [], shafts: [] }; L[k].push(v); };
-  for (const c of o.chambers) if (c.x + c.rx + M >= x0 && c.x - c.rx - M <= x1 && c.z + c.rz + M >= z0 && c.z - c.rz - M <= z1 && c.y + c.ry + M >= y0 && c.y - c.ry - M <= y1) add('chambers', c);
-  for (const c of o.colossal) if (c.x + c.rx * 1.25 + M >= x0 && c.x - c.rx * 1.25 - M <= x1 && c.z + c.rz * 1.25 + M >= z0 && c.z - c.rz * 1.25 - M <= z1 && c.y + c.ry * 1.25 + M >= y0 && c.y - c.ry * 1.25 - M <= y1) add('colossal', c);
-  for (const k of ['worms', 'mouths']) for (const ob of o[k]) {
-    const segs = [];
-    for (const i of ob.segs) { const a = ob.w.pts[i], b = ob.w.pts[i + 1], pad = ob.w.r0 * 2.5 + 7; if (Math.max(a[0], b[0]) + pad >= x0 && Math.min(a[0], b[0]) - pad <= x1 && Math.max(a[1], b[1]) + pad >= y0 && Math.min(a[1], b[1]) - pad <= y1 && Math.max(a[2], b[2]) + pad >= z0 && Math.min(a[2], b[2]) - pad <= z1) segs.push(i); }
-    if (segs.length) add(k, { w: ob.w, segs });
-  }
-  for (const s of o.shafts) if (Math.max(s.x, s.tx ?? s.x) + s.r + 12 >= x0 && Math.min(s.x, s.tx ?? s.x) - s.r - 12 <= x1 && Math.max(s.z, s.tz ?? s.z) + s.r + 12 >= z0 && Math.min(s.z, s.tz ?? s.z) - s.r - 12 <= z1 && s.top + 2 >= y0 && s.bottom - 6 <= y1) add('shafts', s);
+  let L = null;
+  for (const c of o.chambers) if (c.x + c.rx + M >= x0 && c.x - c.rx - M <= x1 && c.z + c.rz + M >= z0 && c.z - c.rz - M <= z1 && c.y + c.ry + M >= y0 && c.y - c.ry - M <= y1) (L || (L = newCellL())).chambers.push(c);
+  for (const c of o.colossal) if (c.x + c.rx * 1.25 + M >= x0 && c.x - c.rx * 1.25 - M <= x1 && c.z + c.rz * 1.25 + M >= z0 && c.z - c.rz * 1.25 - M <= z1 && c.y + c.ry * 1.25 + M >= y0 && c.y - c.ry * 1.25 - M <= y1) (L || (L = newCellL())).colossal.push(c);
+  const tw = cellTubes(o.worms, x0, y0, z0, x1, y1, z1); if (tw) (L || (L = newCellL())).worms = tw;
+  const tm = cellTubes(o.mouths, x0, y0, z0, x1, y1, z1); if (tm) (L || (L = newCellL())).mouths = tm;
+  for (const s of o.shafts) if (Math.max(s.x, s.tx ?? s.x) + s.r + 12 >= x0 && Math.min(s.x, s.tx ?? s.x) - s.r - 12 <= x1 && Math.max(s.z, s.tz ?? s.z) + s.r + 12 >= z0 && Math.min(s.z, s.tz ?? s.z) - s.r - 12 <= z1 && s.top + 2 >= y0 && s.bottom - 6 <= y1) (L || (L = newCellL())).shafts.push(s);
   if (!L) for (const v of o.ravines) if (v.x1 >= x0 && v.x0 <= x1 && v.z1 >= z0 && v.z0 <= z1 && v.y1 >= y0 && v.y0 <= y1) { L = EMPTY; break; }
   return L;
 }
@@ -606,7 +808,7 @@ function cellHasObj(o, x0, y0, z0) {
 // ---------------- fluids ----------------
 const AQ = 56, AQY = 40;
 function aquifer(g, cx, cy, cz) {
-  const m = cache(g, 'aq'), k = cx + ',' + cy + ',' + cz;
+  const m = cache(g, 'aq'), k = key3(cx, cy, cz);
   let a = m.get(k);
   if (a) return a;
   const s = g.seed + 72001, h = hash3(cx, cy, cz, s);
@@ -619,50 +821,85 @@ function aquifer(g, cx, cy, cz) {
   m.set(k, a);
   return a;
 }
+// aquifer cells near the section, unpacked into typed arrays for the per-voxel nearest-two search
+const AQX = new Float64Array(128), AQYv = new Float64Array(128), AQZ = new Float64Array(128), AQL = new Float64Array(128), AQD = new Float64Array(128), AQLB = new Float64Array(128);
+const QB = new Uint8Array(64), QB0 = new Float64Array(64 * 6), QB1 = new Float64Array(64 * 6), QN = new Int32Array(64), QL = new Uint8Array(64 * 128);
 function fluids(g, d, base, ox, oy, oz, mark, objs, surf, WB, DOB) {
   const near = [];
   const ax0 = Math.floor((ox - AQ) / AQ), ax1 = Math.floor((ox + 15 + AQ) / AQ), ay0 = Math.floor((oy - AQY) / AQY), ay1 = Math.floor((oy + 15 + AQY) / AQY), az0 = Math.floor((oz - AQ) / AQ), az1 = Math.floor((oz + 15 + AQ) / AQ);
   for (let a = ax0; a <= ax1; a++) for (let b = ay0; b <= ay1; b++) for (let c = az0; c <= az1; c++) near.push(aquifer(g, a, b, c));
+  const nn = near.length;
+  for (let k = 0; k < nn; k++) { const a = near[k]; AQX[k] = a.x; AQYv[k] = a.y; AQZ[k] = a.z; AQL[k] = a.level; }
+  const col = objs.colossal, dbg = g._dbgPos, DUSK = B.duskstone, STONE = B.stone;
+  // per 4^3 cell, the aquifers that can matter to its voxels (exact pruning): over the box of the warped query
+  // points of the cell, lb/ub bound every voxel's distance (rounding is monotone, so computed distances stay
+  // inside the computed bounds). An aquifer whose lb exceeds the smallest ub is never the nearest, and one
+  // whose sqrt(lb) - sqrt(min ub) >= 3.2 can never seal. Kept in their original order (same ties, same breaks).
+  QB.fill(0); QB0.fill(1e30); QB1.fill(-1e30);
   for (let i = 0; i < 4096; i++) {
-    if (mark[i] !== 1 && mark[i] !== 4) continue;
+    if (mark[i] !== 1) continue;
+    const c = ((i >> 10) << 4) | (((i >> 6) & 3) << 2) | ((i >> 2) & 3), c6 = c * 6;   // (y>>2, z>>2, x>>2)
+    const qx = ox + (i & 15) + WB[i * 3], qy = oy + (i >> 8) + WB[i * 3 + 1], qz = oz + ((i >> 4) & 15) + WB[i * 3 + 2];
+    QB[c] = 1;
+    if (qx < QB0[c6]) QB0[c6] = qx; if (qx > QB1[c6]) QB1[c6] = qx;
+    if (qy < QB0[c6 + 1]) QB0[c6 + 1] = qy; if (qy > QB1[c6 + 1]) QB1[c6 + 1] = qy;
+    if (qz < QB0[c6 + 2]) QB0[c6 + 2] = qz; if (qz > QB1[c6 + 2]) QB1[c6 + 2] = qz;
+  }
+  for (let c = 0; c < 64; c++) {
+    QN[c] = 0;
+    if (!QB[c]) continue;
+    const c6 = c * 6, x0 = QB0[c6], x1 = QB1[c6], y0 = QB0[c6 + 1], y1 = QB1[c6 + 1], z0 = QB0[c6 + 2], z1 = QB1[c6 + 2];
+    let U = Infinity;
+    for (let k = 0; k < nn; k++) {
+      const ax = AQX[k], ay = AQYv[k], az = AQZ[k];
+      const gx = ax < x0 ? x0 - ax : ax > x1 ? ax - x1 : 0, gy = (ay < y0 ? y0 - ay : ay > y1 ? ay - y1 : 0) * 1.6, gz = az < z0 ? z0 - az : az > z1 ? az - z1 : 0;
+      const hx = Math.max(Math.abs(x0 - ax), Math.abs(x1 - ax)), hy = Math.max(Math.abs(y0 - ay), Math.abs(y1 - ay)) * 1.6, hz = Math.max(Math.abs(z0 - az), Math.abs(z1 - az));
+      AQLB[k] = gx * gx + gy * gy + gz * gz;
+      const ub = hx * hx + hy * hy + hz * hz; if (ub < U) U = ub;
+    }
+    const sU = Math.sqrt(U);
+    let m = 0;
+    for (let k = 0; k < nn; k++) if (Math.sqrt(AQLB[k]) - sU < 3.2) QL[c * 128 + m++] = k;
+    QN[c] = m;
+  }
+  for (let i = 0; i < 4096; i++) {
+    const mk = mark[i];
+    if (mk !== 1 && mk !== 4) continue;
     const lx = i & 15, lz = (i >> 4) & 15, ly = i >> 8, x = ox + lx, y = oy + ly, z = oz + lz;
     // colossal seas and waterfalls
     let done = false;
-    for (const c of objs.colossal) {
-      const cq = Math.sqrt(((x - c.x) / c.rx) ** 2 + ((y - c.y) / c.ry) ** 2 + ((z - c.z) / c.rz) ** 2);
-      if (cq > 1.08 && cq < 1.22 && y < c.sea) { d[base + i] = y < -60 ? B.duskstone : B.stone; mark[i] = 3; done = true; break; }   // rim seal: the sea never meets dry caves
+    for (let k = 0; k < col.length; k++) {
+      const c = col[k], ex = (x - c.x) / c.rx, ey = (y - c.y) / c.ry, ez = (z - c.z) / c.rz;
+      const cq = Math.sqrt(ex * ex + ey * ey + ez * ez);
+      if (cq > 1.08 && cq < 1.22 && y < c.sea) { d[base + i] = y < -60 ? DUSK : STONE; mark[i] = 3; done = true; break; }   // rim seal: the sea never meets dry caves
       if (cq > 1.08) continue;   // inside the cavern only
       if (y < c.sea) { d[base + i] = c.y < -250 ? B.lava : B.water; mark[i] = 2; done = true; break; }
-      if (done) break;
     }
-    if (g._dbgPos && x === g._dbgPos[0] && y === g._dbgPos[1] && z === g._dbgPos[2]) g._dbgOut = { mark: mark[i], done, DOB: DOB[i], WB: [WB[i * 3], WB[i * 3 + 1], WB[i * 3 + 2]] };
+    if (dbg && x === dbg[0] && y === dbg[1] && z === dbg[2]) g._dbgOut = { mark: mark[i], done, DOB: DOB[i], WB: [WB[i * 3], WB[i * 3 + 1], WB[i * 3 + 2]] };
     if (done || mark[i] === 4) continue;   // planned tunnels and chambers stay dry
     // nearest two aquifer centres (anisotropic distance); different levels meet behind a stone seal
-    let b1 = null, d1 = 1e9, b2 = null, d2 = 1e9;
+    let b1 = -1, d1 = 1e9;
     const qx = x + WB[i * 3], qy = y + WB[i * 3 + 1], qz = z + WB[i * 3 + 2];
-    for (const a of near) { const dd = (qx - a.x) ** 2 + ((qy - a.y) * 1.6) ** 2 + (qz - a.z) ** 2; if (dd < d1) { b2 = b1; d2 = d1; b1 = a; d1 = dd; } else if (dd < d2) { b2 = a; d2 = dd; } }
-    if (!b1) continue;
-    const wet1 = y < b1.level, wet2 = b2 && y < b2.level;
+    const cell = ((ly >> 2) << 4) | ((lz >> 2) << 2) | (lx >> 2), qn = QN[cell], q0 = cell * 128;
+    for (let j = 0; j < qn; j++) { const k = QL[q0 + j], ex = qx - AQX[k], ey = (qy - AQYv[k]) * 1.6, ez = qz - AQZ[k], dd = ex * ex + ey * ey + ez * ez; AQD[k] = dd; if (dd < d1) { b1 = k; d1 = dd; } }
+    if (b1 < 0) continue;
+    const lv1 = AQL[b1], wet1 = y < lv1;
     // seal: any other cell within the band whose water would meet this one at a different level
     let seal = false; const s1 = Math.sqrt(d1);
-    for (const a of near) {
-      if (a === b1 || Math.abs(a.level - b1.level) <= 0.5 || !(wet1 || y < a.level)) continue;
-      const da = Math.sqrt((qx - a.x) ** 2 + ((qy - a.y) * 1.6) ** 2 + (qz - a.z) ** 2);
-      if (da - s1 < 3.2) { seal = true; break; }
+    for (let j = 0; j < qn; j++) {
+      const k = QL[q0 + j];
+      if (k === b1 || Math.abs(AQL[k] - lv1) <= 0.5 || !(wet1 || y < AQL[k])) continue;
+      if (Math.sqrt(AQD[k]) - s1 < 3.2) { seal = true; break; }
     }
-    if (g._dbgPos && x === g._dbgPos[0] && y === g._dbgPos[1] && z === g._dbgPos[2]) Object.assign(g._dbgOut, { b1: [b1.x | 0, b1.y | 0, b1.z | 0, b1.level | 0], wet1, seal, near: near.map(a => [a.x | 0, a.y | 0, a.z | 0, Math.round(a.level), Math.round(Math.sqrt((qx - a.x) ** 2 + ((qy - a.y) * 1.6) ** 2 + (qz - a.z) ** 2))]).sort((p, q) => p[4] - q[4]).slice(0, 4) });
-    if (seal) { d[base + i] = y < -60 ? B.duskstone : B.stone; mark[i] = 3; continue; }
+    if (dbg && x === dbg[0] && y === dbg[1] && z === dbg[2]) { const a1 = near[b1]; Object.assign(g._dbgOut, { b1: [a1.x | 0, a1.y | 0, a1.z | 0, a1.level | 0], wet1, seal, near: near.map(a => [a.x | 0, a.y | 0, a.z | 0, Math.round(a.level), Math.round(Math.sqrt((qx - a.x) ** 2 + ((qy - a.y) * 1.6) ** 2 + (qz - a.z) ** 2))]).sort((p, q) => p[4] - q[4]).slice(0, 4) }); }
+    if (seal) { d[base + i] = y < -60 ? DUSK : STONE; mark[i] = 3; continue; }
     if (wet1) {
-      if (DOB[i] < 2.5) { d[base + i] = y < -60 ? B.duskstone : B.stone; mark[i] = 3; continue; }   // shell toward dry tunnels and chambers
+      if (DOB[i] < 2.5) { d[base + i] = y < -60 ? DUSK : STONE; mark[i] = 3; continue; }   // shell toward dry tunnels and chambers
       // shell toward air that other passes carved (crystal halls, lava tubes, geodes): water never meets open air beside or below
-      let openAir = false;
-      for (const dd of [-1, 1, -16, 16, -256]) {
-        const nx = lx + (dd === 1 ? 1 : dd === -1 ? -1 : 0), nz = lz + (dd === 16 ? 1 : dd === -16 ? -1 : 0), ny = ly + (dd === -256 ? -1 : 0);
-        if (nx < 0 || nz < 0 || nx > 15 || nz > 15 || ny < 0) continue;
-        const j = i + dd; if (d[base + j] === 0 && mark[j] === 0) { openAir = true; break; }
-      }
-      if (openAir) { d[base + i] = y < -60 ? B.duskstone : B.stone; mark[i] = 3; continue; }
-      d[base + i] = b1.lava ? B.lava : B.water; mark[i] = 2;
+      const b = base + i;
+      const openAir = (lx > 0 && d[b - 1] === 0 && mark[i - 1] === 0) || (lx < 15 && d[b + 1] === 0 && mark[i + 1] === 0) || (lz > 0 && d[b - 16] === 0 && mark[i - 16] === 0) || (lz < 15 && d[b + 16] === 0 && mark[i + 16] === 0) || (ly > 0 && d[b - 256] === 0 && mark[i - 256] === 0);
+      if (openAir) { d[b] = y < -60 ? DUSK : STONE; mark[i] = 3; continue; }
+      d[b] = near[b1].lava ? B.lava : B.water; mark[i] = 2;
     }
   }
 }

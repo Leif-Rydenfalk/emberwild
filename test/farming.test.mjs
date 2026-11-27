@@ -230,9 +230,12 @@ test('taming: greymaw takes bones at 1/3, then breeds on meat; dunrunner tames b
   assert.equal(A.feed(g, wolf, B.steak, R), null, 'wild wolves do not breed');
   wolf.tamed = true; assert.equal(A.feed(g, wolf, B.steak, R), 'love');
   wolf.health = 3; wolf.love = 0; wolf.breedCd = 10; assert.equal(A.feed(g, wolf, B.raw_beef, R), 'heal'); assert.equal(wolf.health, 6);
-  const horse = { type: 'dunrunner', def: { health: 22 }, health: 22, pos: vec(0, 1, 0) };
-  let k = 0; while (!horse.tamed && k++ < 100) A.feed(g, horse, B.apple, R);
-  assert.ok(horse.tamed && k < 40);
+  // classic: feeding only raises a horse's temper; riding tames it (1 in 50 ticks it decides: rand(100) < temper)
+  const horse = { type: 'dunrunner', def: { health: 22 }, health: 22, pos: vec(0, 1, 0), h: 1.6 };
+  for (let k = 0; k < 40; k++) A.feed(g, horse, B.apple, R);
+  assert.ok(!horse.tamed && horse.temper === 100, 'apples: +3 temper each, capped, never tamed by food');
+  let k = 0; while (!horse.tamed && k++ < 5000) A.rideTameStep(g, horse, R);
+  assert.ok(horse.tamed, 'tamed by riding');
   assert.ok(A.interact(g, Object.assign(wolf, { sit: false })) && wolf.sit === true, 'empty hand sits a tamed pet');
 });
 

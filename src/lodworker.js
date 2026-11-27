@@ -16,7 +16,19 @@ const BIO = { plains: [0.34, 0.68, 0.22], forest: [0.2, 0.46, 0.15], birch: [0.3
 const SAND = [0.92, 0.84, 0.52], GRAVEL = [0.52, 0.5, 0.48];
 
 export function sampler(gen, dim) {
-  if (typeof gen.lodSample === 'function') return (x, z) => gen.lodSample(dim, x, z);
+  if (typeof gen.lodSample === 'function') {
+    // forests get volume: canopy height x cover from flora.lodCanopy(biome) (cached per biome kind)
+    const canopy = dim === 0 && typeof gen.flora?.lodCanopy === 'function' ? gen.flora.lodCanopy : null, lift = new Map();
+    return (x, z) => {
+      const q = gen.lodSample(dim, x, z);
+      if (canopy && q.biome != null && !(q.water > q.h)) {
+        let v = lift.get(q.biome);
+        if (v === undefined) { const bd = WG.BIOMES?.[q.biome]; const c = bd ? canopy(bd.magic ? 'magical_forest' : bd.name) : null; v = c ? c.h * c.cover : 0; lift.set(q.biome, v); }
+        q.canopy = v;
+      }
+      return q;
+    };
+  }
   const out = { h: 0, r: 0, g: 0, b: 0, water: -1 };
   return (x, z) => {
     const c = gen.column(x, z), h = c.h;
@@ -44,13 +56,13 @@ export function sampleTile(sample, x0, z0, size, box) {
 export function* sampleSteps(sample, x0, z0, size, box) {
   const t0 = performance.now();
   const s = size / N, G = T, off = box ? 0.5 : 0;
-  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G);
+  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G);
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const q = sample(x0 + (i - 1 + off) * s, z0 + (j - 1 + off) * s), k = j * G + i;
     let h = q.h;
     const wet = q.water > q.h;
     if (wet && h > q.water - 1) h = q.water - 1;
-    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; lift[k] = wet ? 0 : q.canopy || 0;
     rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
     if ((k & 3) === 3) yield;
   }
@@ -93,7 +105,7 @@ export function* sampleSteps(sample, x0, z0, size, box) {
     }
   }
   // colour: slope -> rock and a little darker, high + flat -> snow
-  const data = new Float32Array(G * G * 4);
+  const data = new Float32Array(G * G * 4), liftK = s >= 8 ? 1 : s >= 4 ? 0.5 : 0;
   let minY = 1e9, maxY = -1e9;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const k = j * G + i, h = hh[k];
@@ -106,10 +118,12 @@ export function* sampleSteps(sample, x0, z0, size, box) {
     const snow = Math.min(1, Math.max(0, (h - SNOW - (hash(wx >> 3, wz >> 3) - 0.5) * 14) / 6)) * Math.max(0, 1 - Math.max(0, sl - 1.1) * 1.5);
     r += (SNOWC[0] - r) * snow; g += (SNOWC[1] - g) * snow; b += (SNOWC[2] - b) * snow;
     const dark = 1 - Math.min(0.25, sl * 0.1);
-    data[k * 4] = h; data[k * 4 + 1] = ww[k];
+    // canopy lift: full for cells of 8+ blocks, half at 4, none at 2 (next to the real voxel trees); not on rock
+    const lf = ww[k] >= 0 ? 0 : lift[k] * (1 - rock) * liftK;
+    data[k * 4] = h + lf; data[k * 4 + 1] = ww[k];
     data[k * 4 + 2] = c8(r * dark) * 65536 + c8(g * dark) * 256 + c8(b * dark);
     data[k * 4 + 3] = icy[k];
-    const top = Math.max(h, ww[k]);
+    const top = Math.max(h + lf, ww[k]);
     if (h < minY) minY = h; if (top > maxY) maxY = top;
     if (i === G - 1) yield;
   }

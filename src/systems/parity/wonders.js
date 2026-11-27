@@ -11,7 +11,7 @@ import { shaped, shapeless } from '../../recipes.js';
 import { flowerDye, tag } from '../../materials.js';
 import { EFFECTS } from '../../effects.js';
 import { rainingAt } from '../../weather.js';
-import { STEW_FX } from '../../content/parity.js';
+import { STEW_FX, COLOR_CANDLES } from '../../content/parity.js';
 import { FALLING } from './blocks.js';
 import { ST, markAround } from './glimmer.js';
 import { SETTLE } from './support.js';
@@ -248,20 +248,21 @@ if (B.conduit !== undefined) BLOCKS[B.conduit].onPlace = ({ x, y, z, game }) => 
 export { ST, markAround };
 
 // ---------------------------------------------------------------- candles: stack 1-4, light with a striker, put out by hand
-export const candleId = (n, lit) => (n === 1 && lit ? B.candle : B[`candle_${n}${lit ? '_lit' : ''}`]);
+export const candleId = (n, lit, color) => (color ? COLOR_CANDLES[color]?.[(n - 1) * 2 + (lit ? 1 : 0)] : n === 1 && lit ? B.candle : B[`candle_${n}${lit ? '_lit' : ''}`]);
 export function useCandle({ x, y, z, game: g, stack }) {
   const d = BLOCKS[g.world.get(x, y, z)]; if (!d?.candles) return false;
   const name = stack && ITEMS[stack.id]?.name;
-  if (name === 'flint_striker' && !d.lit) { g.world.set(x, y, z, candleId(d.candles, true)); g.player.damageHeld?.(1); g.audio?.play?.('ignite'); return true; }
-  if (stack?.id === B.candle) return false;   // adding one: the place hook
-  if (d.lit && !stack) { g.world.set(x, y, z, candleId(d.candles, false)); g.audio?.play?.('fizz'); return true; }
+  if (name === 'flint_striker' && !d.lit) { g.world.set(x, y, z, candleId(d.candles, true, d.candleColor)); g.player.damageHeld?.(1); g.audio?.play?.('ignite'); return true; }
+  if (stack?.id === B.candle || ITEMS[stack?.id]?.candleColor) return false;   // adding one: the place hook
+  if (d.lit && !stack) { g.world.set(x, y, z, candleId(d.candles, false, d.candleColor)); g.audio?.play?.('fizz'); return true; }
   return false;
 }
 for (const d of BLOCKS) if (d?.candles) d.onUse = useCandle;
 import { HOOKS as _H } from '../../registry.js';
 _H.place.push((g, o) => {
-  if (o.place !== B.candle) return undefined;
-  const w = g.world, here = BLOCKS[w.get(o.hit.x, o.hit.y, o.hit.z)];
-  if (here?.candles && here.candles < 4) { w.set(o.hit.x, o.hit.y, o.hit.z, candleId(here.candles + 1, here.lit)); g.player.consumeHeld(1); g.audio?.place?.('wool'); g.swing = 6; return true; }
-  return B.candle_1;   // placed unlit, as in the classic game
+  const pd = BLOCKS[o.place]; if (o.place !== B.candle && !pd?.candleColor) return undefined;
+  const w = g.world, here = BLOCKS[w.get(o.hit.x, o.hit.y, o.hit.z)], color = pd.candleColor;
+  if (here?.candles && here.candles < 4 && here.candleColor === color) { w.set(o.hit.x, o.hit.y, o.hit.z, candleId(here.candles + 1, here.lit, color)); g.player.consumeHeld(1); g.audio?.place?.('wool'); g.swing = 6; return true; }
+  return color ? undefined : B.candle_1;   // placed unlit, as in the classic game
 });
+for (const [c, ids] of Object.entries(COLOR_CANDLES)) { const dye = B[c + '_dye']; if (dye !== undefined && B.candle !== undefined) shapeless([B.candle, dye], ids[0], 1, 'parity'); }

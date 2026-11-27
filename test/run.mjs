@@ -2,8 +2,8 @@
 // measures wall time and peak memory per file, and kills anything that hangs (open timers or sockets).
 //   node test/run.mjs                 fast suite: test/*.test.mjs                  (npm test)
 //   node test/run.mjs --slow          statistical / multi-world / soak: test/*.slow.mjs (npm run test:slow)
-//   node test/run.mjs --changed       only test files that import (directly or not) a file changed since the
-//                                     last green --changed run, or since --since <minutes>  (npm run test:changed)
+//   node test/run.mjs --changed       only test files whose import closure changed since that file last passed
+//                                     (or --since <minutes>)                            (npm run test:changed)
 //   node test/run.mjs a.test.mjs ...  just these files
 //   options: --jobs N (default 4), --timeout S (per file, default 60; slow 900), --json, --quiet
 // Exit code 1 when any file fails or times out. A summary line is appended to bench/tests.jsonl.
@@ -51,24 +51,24 @@ function sourceFiles() {
   for (const d of ['src', 'test', 'server-mp', 'mods']) if (fs.existsSync(path.join(root, d))) walk(path.join(root, d));
   return out;
 }
-const mtimes = () => Object.fromEntries(sourceFiles().map(f => [path.relative(root, f), fs.statSync(f).mtimeMs]));
 
 // ---------- pick files ----------
 const named = argv.filter(a => /\.m?js$/.test(a)).map(a => path.resolve(a));
 let files = named.length ? named : fs.readdirSync(path.join(root, 'test')).filter(f => slow ? f.endsWith('.slow.mjs') : f.endsWith('.test.mjs')).sort().map(f => path.join(root, 'test', f));
-let now = null, why = '';
+// --changed: a test file reruns when any file it reaches through its imports changed since it last passed
+// (per-file signature of the closure's mtimes, kept in node_modules/.cache), or when it never passed yet.
+// Every run of this runner records passes, so `npm test` also refreshes the cache.
+let why = '', cache = {};
+try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch {}
+const memo = new Map();
+const sigOf = (t) => { let h = 2166136261; for (const f of [...closure(t, memo)].sort()) { let m = 0; try { m = fs.statSync(f).mtimeMs; } catch {} const s = path.relative(root, f) + m; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); } return (h >>> 0).toString(16); };
+const sigs = new Map(files.map(t => [t, sigOf(t)]));
 if (changed && !named.length) {
-  now = mtimes();
-  let prev = null; try { prev = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch {}
   const sinceMin = opt('since', null);
-  let dirty;
-  if (sinceMin) { const t = Date.now() - +sinceMin * 60e3; dirty = Object.keys(now).filter(f => now[f] > t); }
-  else if (prev) dirty = Object.keys(now).filter(f => prev[f] !== now[f]);
-  else dirty = Object.keys(now).filter(f => now[f] > Date.now() - 60 * 60e3);   // first run: the last hour
-  const dirtyAbs = new Set(dirty.map(f => path.join(root, f)));
-  const memo = new Map();
-  files = files.filter(t => { for (const f of closure(t, memo)) if (dirtyAbs.has(f)) return true; return false; });
-  why = `${dirty.length} changed file(s)${dirty.length ? ': ' + dirty.slice(0, 8).join(', ') + (dirty.length > 8 ? ' ...' : '') : ''}`;
+  const before = files.length;
+  if (sinceMin) { const t = Date.now() - +sinceMin * 60e3; files = files.filter(f => [...closure(f, memo)].some(d => { try { return fs.statSync(d).mtimeMs > t; } catch { return false; } })); }
+  else files = files.filter(t => cache[path.relative(root, t)] !== sigs.get(t));
+  why = `${before - files.length} of ${before} unchanged since they last passed`;
 }
 
 // ---------- run ----------
@@ -108,5 +108,8 @@ const sum = { t: Date.now(), mode: slow ? 'slow' : changed ? 'changed' : named.l
 console.log(`# ${sum.tests} tests in ${sum.files} files, ${failed.length} failed file(s), ${(wall / 1000).toFixed(1)} s wall, peak ${sum.peakMB} MB per file (load ${sum.load})`);
 if (flag('json')) console.log(JSON.stringify({ ...sum, results: results.map(({ out, ...r }) => r) }));
 try { fs.appendFileSync(path.join(root, 'bench/tests.jsonl'), JSON.stringify(sum) + '\n'); } catch {}
-if (changed && !failed.length && now) { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile, JSON.stringify(now)); }
+// remember what passed (a fresh read first: other builders may run the suite at the same time)
+try { cache = JSON.parse(fs.readFileSync(cacheFile, 'utf8')); } catch {}
+for (const r of results) { const k = r.file, abs = path.join(root, k); if (r.code === 0 && !r.timedOut && sigs.has(abs)) cache[k] = sigs.get(abs); else delete cache[k]; }
+try { fs.mkdirSync(path.dirname(cacheFile), { recursive: true }); fs.writeFileSync(cacheFile + '.tmp', JSON.stringify(cache)); fs.renameSync(cacheFile + '.tmp', cacheFile); } catch {}
 process.exit(failed.length ? 1 : 0);

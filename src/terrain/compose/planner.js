@@ -6,6 +6,7 @@ import { ELEMENTS, SCENES } from './registry.js';
 import { resolveTransition } from './transitions.js';
 import * as LORE from '../../lore/index.js';
 import { networkPlan, NET_CELL } from '../crystal.js';
+import { valleyScene, valleyPlan } from './valley.js';
 
 export const REGION = 2048;
 const SEA = 120;
@@ -24,6 +25,7 @@ function meets(p, needs = {}) {
   if (needs.river && !p.river) return false;
   if (needs.biomes && !needs.biomes.includes(p.bn)) return false;
   if (p.c.settle > 0) return false;
+  if (p.c.vzone && p.c.vzone !== 'out') return false;   // the guarded valley is composed on its own
   if (p.bn === 'ocean' || p.bn === 'deep_ocean') return needs.water === 'in';
   return true;
 }
@@ -64,6 +66,11 @@ export function planRegion(g, rx, rz) {
     const sc = networkScene(g, N);
     P.scenes.push(sc); used.push({ x: N.x, z: N.z });
   }
+  // the guarded valley: its scene lives in the region of its mouth
+  try {
+    const V = valleyPlan(g);
+    if (V && Math.floor(V.pts[0][0] / REGION) === rx && Math.floor(V.pts[0][1] / REGION) === rz) { const vs = valleyScene(g, ELEMENTS, LORE); if (vs) { P.scenes.push(vs); used.push({ x: vs.x, z: vs.z }); } }
+  } catch (e) { /* never break planning */ }
   const want = 1 + (r() < 0.6 ? 1 : 0) + (r() < 0.25 ? 1 : 0);
   for (let n = 0; n < want; n++) {
     // pick a template weighted by fit

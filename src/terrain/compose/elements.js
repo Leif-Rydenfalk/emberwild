@@ -28,6 +28,9 @@ E({ name: 'felled_giant', kind: 'feature', feature: 'giant_roots', r: 34, edge: 
 E({ name: 'aqueduct_span', kind: 'feature', feature: 'arch', r: 26, edge: 'talus', needs: { slope: [0, 4], water: 'dry' }, tags: ['stone', 'road'] });
 E({ name: 'stump', kind: 'feature', r: 3, belt: 4, edge: 'ash', needs: { water: 'dry', slope: [0, 2] }, tags: ['wood', 'war'] });
 E({ name: 'root_cellar', kind: 'story', r: 5, belt: 4, edge: 'litter', needs: { water: 'dry', slope: [0, 2] }, tags: ['hidden'], story: 'lone_house' });
+// empire slots (rendered by structgen's EMPIRE_SCENE; the empires builder adopts them as live sites)
+E({ name: 'pillager_outpost', kind: 'structure', r: 24, belt: 8, edge: 'ash', renderer: 'structgen', needs: { water: 'dry' }, story: 'raider_camp', tags: ['empire'] });
+E({ name: 'war_camp', kind: 'structure', r: 18, belt: 8, edge: 'ash', renderer: 'structgen', needs: { water: 'dry' }, story: 'raider_camp', tags: ['empire'] });
 E({ name: 'growth_heart', kind: 'structure', r: 6, belt: 0, edge: 'glow', renderer: 'none', tags: ['magic'], story: 'vault' });
 
 // composition-only landforms and story marks built by worldgen

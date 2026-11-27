@@ -8,7 +8,7 @@ import { move, boxFree, rayAABB } from '../../physics.js';
 import { shaped } from '../../recipes.js';
 import { tag } from '../../materials.js';
 import { orientedId, facingOf, baseOf, DIRS } from '../../orient.js';
-import { ST, inputAt, markAround, DISPENSE } from './glimmer.js';
+import { ST, inputAt, markAround, DISPENSE, containerAt, takeOne, insertOne } from './glimmer.js';
 import { lookDir } from './thrown.js';
 
 export const CART = BAL.PARITY.CART;   // classic numbers live in src/balance.js
@@ -94,6 +94,7 @@ export function tickCart(g, v) {
   if (rd.kind === 'trigger' && powered) { if (riding(v)) dismount(g); if (v.sub === 'keg' && !v.fuse) v.fuse = 80; v.locked = true; } else if (rd.kind === 'trigger') v.locked = false;
   const rider = riding(v);
   if (rider && RIDE.input?.forward) { const L = lookDir(g.player), dot = (R.to.d[0] * L.x + R.to.d[1] * L.z) * RIDE.input.forward; v.speed += CART.push * Math.sign(dot || 1) * (Math.abs(dot) > 0.2 ? 1 : 0); }
+  if (v.sub === 'kiln' && v.fuel > 0) { v.fuel--; if (v.push) { const dot = R.to.d[0] * v.push[0] + R.to.d[1] * v.push[1]; if (dot < 0 && v.speed < 0.01) { [R.from, R.to] = [R.to, R.from]; R.t = 1 - R.t; } } v.speed = Math.max(v.speed, CART.kilnSpeed); if (g.ticks % 4 === 0) g.particles?.spark?.(v.pos.x, v.pos.y + 1, v.pos.z, 0x555555); }
   v.speed *= rider ? CART.drag : CART.dragEmpty;
   v.speed = Math.max(-CART.max, Math.min(CART.max, v.speed));
   if (v.speed < 0) { [R.from, R.to] = [R.to, R.from]; R.t = 1 - R.t; v.speed = -v.speed; }
@@ -136,8 +137,11 @@ export function tickBoat(g, v) {
     const a = I.forward > 0 ? BOAT.accel : I.forward < 0 ? -BOAT.back : 0;
     v.vel.x += -Math.sin(v.yaw) * a; v.vel.z += -Math.cos(v.yaw) * a;
   }
-  if (inW) v.vel.y = Math.min(v.vel.y + 0.06, 0.1);
-  else if (onW) v.vel.y = Math.max(0, v.vel.y * 0.5);
+  const col = BLOCKS[Math.max(0, w.get(x, v.pos.y - 0.2, z))]?.bubble ?? BLOCKS[Math.max(0, w.get(x, v.pos.y + 0.1, z))]?.bubble;
+  if (col === -1) { v.vel.y = Math.max(-0.3, v.vel.y - 0.03); if (riding(v) && v.pos.y < (v.sinkFrom ?? (v.sinkFrom = v.pos.y)) - 1) dismount(g); }   // classic: a boat over a magma vent is pulled under
+  else if (col === 1) { v.vel.y = Math.min(0.7, v.vel.y + 0.1); v.sinkFrom = undefined; }   // over soul silt it is thrown up
+  else if (inW) { v.vel.y = Math.min(v.vel.y + 0.06, 0.1); v.sinkFrom = undefined; }
+  else if (onW) { v.vel.y = Math.max(0, v.vel.y * 0.5); v.sinkFrom = undefined; }
   else v.vel.y = (v.vel.y - 0.04) * 0.98;
   const box = { pos: v.pos, w: BOAT.w, h: BOAT.h };
   const r = move(w, box, v.vel.x, v.vel.y, v.vel.z, 0);
@@ -155,7 +159,7 @@ export function spawnVehicle(g, kind, sub, x, y, z, yaw = 0) {
   VEH.push(v); makeMesh(g, v);
   return v;
 }
-const ITEM_OF = v => (v.kind === 'boat' ? (v.sub === 'chest' ? B.chest_boat : B.boat) : { chest: B.chest_cart, funnel: B.funnel_cart, keg: B.blastkeg_cart }[v.sub] ?? B.mine_cart);
+const ITEM_OF = v => v.item ?? (v.kind === 'boat' ? (v.sub === 'chest' ? B.chest_boat : B.boat) : { chest: B.chest_cart, funnel: B.funnel_cart, keg: B.blastkeg_cart }[v.sub] ?? B.mine_cart);
 export function breakVehicle(g, v, drop = true) {
   if (riding(v)) dismount(g);
   if (drop) { g.entities?.dropItem?.(ITEM_OF(v), 1, v.pos.x, v.pos.y + 0.5, v.pos.z); for (const s of v.items || []) if (s) { const { id, n, ...extra } = s; g.entities?.dropItem?.(id, n, v.pos.x, v.pos.y + 0.5, v.pos.z, Object.keys(extra).length ? extra : null); } }
@@ -164,7 +168,7 @@ export function breakVehicle(g, v, drop = true) {
 }
 function placeCart({ game: g, hit, stack }) {
   if (!hit || !railDef(g.world.get(hit.x, hit.y, hit.z))) return false;
-  const d = ITEMS[stack.id], v = spawnVehicle(g, 'cart', d.cart, hit.x + 0.5, hit.y + 0.0625, hit.z + 0.5);
+  const d = ITEMS[stack.id], v = spawnVehicle(g, 'cart', d.cart, hit.x + 0.5, hit.y + 0.0625, hit.z + 0.5); v.item = stack.id;
   snapToTrack(g, v, [lookDir(g.player).x, lookDir(g.player).z]); v.speed = 0;
   g.player.consumeHeld(1); g.audio?.place?.('wood'); return true;
 }
@@ -173,7 +177,7 @@ function placeBoat({ game: g, hit, stack }) {
   let at = null;
   for (let t = 0.5; t < 5 && !at; t += 0.25) { const x = p.pos.x + L.x * t, y = p.pos.y + p.eye + L.y * t, z = p.pos.z + L.z * t, b = g.world.get(x, y, z); if (waterAt(g.world, x, y, z) && !waterAt(g.world, x, y + 1, z)) at = [x, Math.floor(y) + 0.9, z]; else if (b > 0 && BLOCKS[b].solid) at = hit ? [hit.x + 0.5 + hit.n[0], hit.y + hit.n[1], hit.z + 0.5 + hit.n[2]] : null; }
   if (!at) return false;
-  spawnVehicle(g, 'boat', ITEMS[stack.id].boat, at[0], at[1], at[2], p.yaw);
+  const bv = spawnVehicle(g, 'boat', ITEMS[stack.id].boat, at[0], at[1], at[2], p.yaw); bv.item = stack.id;
   p.consumeHeld(1); g.audio?.place?.('wood'); return true;
 }
 // the vehicle under the crosshair, nearer than the block there
@@ -195,6 +199,7 @@ export function clickVehicle(g, what, v = aimedVehicle(g)) {
   if (what === 'attack') { g.swing = 6; v.hits++; v.shake = 10; g.audio?.play?.('hit'); if (v.hits >= 2 || p.mode === 'creative') breakVehicle(g, v, p.mode !== 'creative'); return true; }
   if (v.items && (v.kind === 'cart' || p.sneak)) { g.ui?.chestScreen?.(v.items); return true; }
   if (v.sub === 'keg') { if (s && ITEMS[s.id]?.name === 'flint_striker') { v.fuse = 80; g.audio?.play?.('fuse'); p.damageHeld?.(1); } return true; }
+  if (v.sub === 'kiln') { if (s && (s.id === B.coal || s.id === B.charcoal)) { v.fuel = (v.fuel || 0) + CART.kilnFuel; v.push = [lookDir(p).x, lookDir(p).z]; p.consumeHeld(1); g.audio?.play?.('ignite'); } return true; }   // classic furnace cart: 3600 ticks a coal, pushed away from you
   mount(g, { kind: 'veh', ref: v });
   return true;
 }
@@ -232,18 +237,19 @@ HOOKS.playerMove.push(rideHook);
 const STICKS = () => [B.fungus_on_a_stick, B.carrot_on_a_stick].filter(v => v !== undefined);
 // a saddled mount under its rider: horses follow the keys, striders follow the stick
 export function steer(e, g) {
+  // e.hs: a horse's own classic stats (src/pets): speed scales the pace, jump strength the leap
   const m = e.def.mount, I = RIDE.input; if (!m || !e.rider || !e.saddled || !I) return false;
   const p = g.player, yaw = p.yaw;
   let f = 0, s = 0;
   if (m.lava || m.stick) { const held = p.held(); if (!held || !STICKS().includes(held.id)) return false; f = 1; }
   else { f = I.forward; s = I.strafe; }
   const boost = (e.boostT || 0) > 0 ? (e.boostT--, 2) : 1;
-  const sp = (m.speed || 0.2) * boost * 0.454, wx = -Math.sin(yaw) * f + Math.cos(yaw) * s, wz = -Math.cos(yaw) * f - Math.sin(yaw) * s, l = Math.hypot(wx, wz);
+  const sp = (m.speed || 0.2) * (e.hs ? e.hs.speed / BAL.HORSE.baseSpeed : 1) * boost * 0.454, wx = -Math.sin(yaw) * f + Math.cos(yaw) * s, wz = -Math.cos(yaw) * f - Math.sin(yaw) * s, l = Math.hypot(wx, wz);
   if (l > 0.01) { e.vel.x += wx / l * sp; e.vel.z += wz / l * sp; }
   e.yaw = yaw;
   if (m.jump) {   // hold to charge, let go to leap
     if (I.jump) RIDE.jumpT = Math.min(20, RIDE.jumpT + 1);
-    else if (RIDE.jumpT > 0) { if (e.onGround) e.vel.y = m.jump[0] + (m.jump[1] - m.jump[0]) * (RIDE.jumpT / 20); RIDE.jumpT = 0; }
+    else if (RIDE.jumpT > 0) { if (e.onGround) e.vel.y = e.hs ? e.hs.jump * BAL.jumpCharge(RIDE.jumpT) : m.jump[0] + (m.jump[1] - m.jump[0]) * (RIDE.jumpT / 20); RIDE.jumpT = 0; }
   }
   return true;
 }
@@ -310,7 +316,7 @@ function makeMesh(g, v) {
     grp.children.forEach(c => c.rotateY(Math.PI / 2));
   } else {
     box(0.98, 0.08, 0.98, iron, 0, 0.12, 0); for (const [x, z, w, d] of [[0.45, 0, 0.08, 0.98], [-0.45, 0, 0.08, 0.98], [0, 0.45, 0.98, 0.08], [0, -0.45, 0.98, 0.08]]) box(w, 0.5, d, iron, x, 0.4, z);
-    const fill = { chest: 0x6a4a2a, funnel: 0x8a8a94, keg: 0xb03020 }[v.sub]; if (fill) box(0.8, 0.6, 0.8, new T.MeshLambertMaterial({ color: fill }), 0, 0.45, 0);
+    const fill = { chest: 0x6a4a2a, funnel: 0x8a8a94, keg: 0xb03020, kiln: 0x5a5a60 }[v.sub]; if (fill) box(0.8, 0.6, 0.8, new T.MeshLambertMaterial({ color: fill }), 0, 0.45, 0);
   }
   g.scene.add(grp); v.mesh = grp;
 }
@@ -326,8 +332,8 @@ function renderVehicles(g, dt, alpha) {
 HOOKS.render.push(renderVehicles);
 
 // ---------------------------------------------------------------- install
-if (B.mine_cart !== undefined) for (const n of ['mine_cart', 'chest_cart', 'funnel_cart', 'blastkeg_cart']) ITEMS[B[n]].useOnBlock = placeCart;
-if (B.boat !== undefined) for (const n of ['boat', 'chest_boat']) { ITEMS[B[n]].onUse = placeBoat; ITEMS[B[n]].useOnBlock = placeBoat; }
+// every item with a vehicle mark places (the importer's per-wood boats, chest boats, rafts and the kiln cart too)
+for (const d of Object.values(ITEMS)) { if (d?.vehicle === 'cart') d.useOnBlock = placeCart; else if (d?.vehicle === 'boat') { d.onUse = placeBoat; d.useOnBlock = placeBoat; } }
 if (B.saddle !== undefined) ITEMS[B.saddle].onUseEntity = useSaddle;
 for (const n of ['leather_barding', 'iron_barding', 'golden_barding', 'skycrystal_barding']) if (B[n] !== undefined) ITEMS[B[n]].onUseEntity = useBarding;
 for (const id of STICKS()) ITEMS[id].onUse = useStick;
@@ -359,6 +365,8 @@ system({
     if (installed !== g) {
       installed = g;
       g.mount = e => (e.saddled || !e.def?.mount?.saddle ? mount(g, { kind: 'mob', ref: e }) : false);
+      g.dismount = () => dismount(g);   // pets/index.js: an untamed horse bucks its rider off
+      g.dismount = () => dismount(g);   // an untamed horse throws its rider (src/pets ride-taming)
       for (const name of ['grazer', 'strider']) wrapAI(name);
       const E = g.entities;
       if (E?.damage && !E.damage.parityBarding) { const d0 = E.damage.bind(E); E.damage = (e, amt, ...r) => d0(e, e?.barding ? amt * (1 - Math.min(20, ITEMS[e.barding.id]?.barding || 0) * 0.04) : amt, ...r); E.damage.parityBarding = true; }
@@ -373,6 +381,10 @@ system({
       if (v.dim !== g.world.dim || g.world.get(v.pos.x, v.pos.y, v.pos.z) < 0) continue;
       if (v.kind === 'cart') tickCart(g, v); else tickBoat(g, v);
       if (v.fuse > 0 && --v.fuse === 0) { breakVehicle(g, v, false); g.entities?.explode?.(v.pos.x, v.pos.y + 0.5, v.pos.z, 4); continue; }
+      if (v.sub === 'funnel' && !v.locked && g.ticks % 4 === 0) {   // classic hopper cart: pulls from a container above it, one item every 4 ticks
+        const above = containerAt(g, Math.floor(v.pos.x), Math.floor(v.pos.y) + 1, Math.floor(v.pos.z));
+        if (above) { const one = takeOne(above); if (one) { const k = v.items.findIndex(s => !s || (s.id === one.id && s.n < (ITEMS[one.id]?.maxStack || 64) && Object.keys(s).length === 2 && Object.keys(one).length === 2)); if (k >= 0) { if (v.items[k]) v.items[k].n++; else v.items[k] = one; } else insertOne(above, one); } }
+      }
       if (v.sub === 'funnel' && !v.locked && g.ticks % 4 === 0) for (const d of [...(g.entities?.drops || [])]) {
         if (Math.abs(d.pos.x - v.pos.x) > 0.8 || Math.abs(d.pos.z - v.pos.z) > 0.8 || d.pos.y < v.pos.y || d.pos.y > v.pos.y + 1.5) continue;
         const k = v.items.findIndex(s => !s || (s.id === d.id && s.n < (ITEMS[d.id]?.maxStack || 64) && !d.extra)); if (k < 0) break;
@@ -392,12 +404,12 @@ system({
     if (railDef(b) || railDef(old)) { shapeTrack(g, x, y, z); for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [1, -1, 0], [-1, -1, 0], [0, -1, 1], [0, -1, -1]]) { const n = g.world.get(x + dx, y + dy, z + dz); if (railDef(n) && connections(g, x + dx, y + dy, z + dz) < 2) shapeTrack(g, x + dx, y + dy, z + dz); } }
   },
   save() {
-    const mounts = (installed?.entities?.list || []).filter(e => e.saddled && !e.dead && !['dunrunner'].includes(e.type)).map(e => ({ type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, dim: installed.world.dim, health: e.health, barding: e.barding || null }));
-    return { veh: VEH.map(v => ({ kind: v.kind, sub: v.sub, pos: v.pos, yaw: v.yaw, dim: v.dim, items: v.items || null })), mounts: [...restoreMounts, ...mounts] };
+    const mounts = (installed?.entities?.list || []).filter(e => e.saddled && !e.dead && !['dunrunner', 'longear', 'muleling'].includes(e.type)).map(e => ({ type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, dim: installed.world.dim, health: e.health, barding: e.barding || null }));
+    return { veh: VEH.map(v => ({ kind: v.kind, sub: v.sub, pos: v.pos, yaw: v.yaw, dim: v.dim, items: v.items || null, item: v.item ?? null, fuel: v.fuel || 0 })), mounts: [...restoreMounts, ...mounts] };
   },
   load(o) {
     for (const v of VEH) v.mesh?.parent?.remove(v.mesh); VEH.length = 0; RIDE.on = null;
-    for (const s of o?.veh || []) { const v = { kind: s.kind, sub: s.sub, pos: { ...s.pos }, prev: { ...s.pos }, vel: { x: 0, y: 0, z: 0 }, yaw: s.yaw || 0, dim: s.dim, hits: 0, speed: 0, rail: null }; if (s.items) v.items = s.items; VEH.push(v); }
+    for (const s of o?.veh || []) { const v = { kind: s.kind, sub: s.sub, pos: { ...s.pos }, prev: { ...s.pos }, vel: { x: 0, y: 0, z: 0 }, yaw: s.yaw || 0, dim: s.dim, hits: 0, speed: 0, rail: null }; if (s.items) v.items = s.items; if (s.item !== null && s.item !== undefined) v.item = s.item; if (s.fuel) v.fuel = s.fuel; VEH.push(v); }
     restoreMounts = o?.mounts || [];
   },
 });

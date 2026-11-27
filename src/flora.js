@@ -19,20 +19,23 @@ import { floraIdsUsed, compoundIdsUsed, FLORA_IDS } from './flora/ids.js';
 import { finalizeDrops, dropsOf } from './flora/drops.js';
 import { registerCompounds, COMPOUNDS, compoundOf } from './flora/compound.js';
 import { registerGround, GROUND } from './flora/ground.js';
+import { registerLitter, registerTreeTiles, LITTER } from './flora/litter.js';
 
 registerFamilies();     // 400..
 registerPlants();       // ..587
 registerGround();       // 588..592 forest floors, needle mats, litter, twigs
+registerLitter();       // 30700..30704 strewn leaves / petals under broadleaf crowns
 finalizeDrops();        // drop / dropChance / dropN / drops on every flora block
+registerTreeTiles();    // 30705..30709 needle carpets, 30710.. leaf undersides (after finalizeDrops)
 registerCompounds();    // 680..759 multi-plant cells (`parts`, `drops` = every part's drops)
 
-export { FAMILIES, FAMILY, FAMILY_DEFS, FLOWERS, PLANTS, BLOCKS_TALL, FLORA_IDS, floraIdsUsed, compoundIdsUsed, COMPOUNDS, compoundOf, dropsOf, GROUND, floraVariantPlan };
+export { FAMILIES, FAMILY, FAMILY_DEFS, FLOWERS, PLANTS, BLOCKS_TALL, FLORA_IDS, floraIdsUsed, compoundIdsUsed, COMPOUNDS, compoundOf, dropsOf, GROUND, LITTER, floraVariantPlan };
 export { TRANSITIONS } from './flora/transitions.js';
 // plug into the composition layer (scene elements with renderer 'flora': bloom_glade, dead_grove)
 import { registerRenderer } from './terrain/compose/registry.js';
 import { FLORA_RENDERER } from './flora/place.js';
 registerRenderer('flora', FLORA_RENDERER);
-export { plantColumn, lodTint } from './flora/place.js';
+export { plantColumn, lodTint, lodCanopy, prewarmFlora } from './flora/place.js';
 export { speciesFor, familySize, biomeKind, PROFILES } from './flora/species.js';
-export { growTree, buildModel, ageSpecies, featureModel, EXTENT } from './flora/grow.js';
+export { growTree, buildModel, ageSpecies, featureModel, EXTENT, GEXTENT, UEXTENT, AGES } from './flora/grow.js';
 export { FLORA_PAINTERS } from './flora/paint.js';

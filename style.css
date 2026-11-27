@@ -411,3 +411,21 @@ body.touch #ui { z-index: 2; }
 .death .score { color: #ffe08a; font-size: 1.3em; text-shadow: var(--px) var(--px) 0 #000; }
 .death .btn.glyph-btn { display: flex; }
 .btn.glyph-label .glyph { margin-right: calc(var(--gui) * 3px); }
+/* colour-blind aids (Options: Colour Aids, Palette) */
+.title-hardcore { position: absolute; right: calc(var(--gui) * 6px); bottom: calc(var(--gui) * 6px); padding: calc(var(--gui) * 3px); cursor: pointer; opacity: 0.35; }
+.title-hardcore .glyph { width: calc(var(--gui) * 12px); height: calc(var(--gui) * 12px); }
+.title-hardcore.on { opacity: 1; filter: drop-shadow(0 0 calc(var(--gui) * 3px) #ff4a4a); }
+.power-cue { position: absolute; left: calc(50% + var(--gui) * 8px); top: calc(50% + var(--gui) * 4px); color: #fff; text-shadow: var(--px) var(--px) 0 #000; font-weight: 700; }
+.slot .bfill { position: absolute; left: calc(var(--gui) * 2px); right: calc(var(--gui) * 3px); top: calc(var(--gui) * 1px); height: calc(var(--gui) * 2px); background: #000; pointer-events: none; }
+.slot .bfill div { height: 100%; background: repeating-linear-gradient(90deg, #f2ecdf 0 var(--px), #8a8198 var(--px) calc(var(--px) * 2)); }
+body.cb-aids .slot .dur.low div { background-image: repeating-linear-gradient(90deg, transparent 0 var(--px), #000 var(--px) calc(var(--px) * 2)) !important; }
+body.cb-aids .bbar div { background-image: repeating-linear-gradient(45deg, rgba(0,0,0,0.35) 0 calc(var(--px) * 2), transparent calc(var(--px) * 2) calc(var(--px) * 4)); }
+body.cb-aids .anvil-cost.bad { text-decoration: line-through; }
+body.cb-aids .ench-btn.off .cost::before { content: '✕ '; }
+/* deutan / protan: meaning colours moved off the red-green axis (blue = good, orange = bad) */
+body.cb-deut .anvil-cost, body.cb-prot .anvil-cost, body.cb-deut .ench-btn .cost, body.cb-prot .ench-btn .cost { color: #6ab0ff; }
+body.cb-deut .anvil-cost.bad, body.cb-prot .anvil-cost.bad { color: #ffa040; }
+body.cb-deut .xpfill, body.cb-prot .xpfill { background: linear-gradient(#9ad0ff, #3a80e0); }
+body.cb-deut .lvl, body.cb-prot .lvl { color: #9ad0ff; }
+body.cb-deut .trade-xp div, body.cb-prot .trade-xp div { background: #6ab0ff; }
+body.cb-prot .hearts img, body.cb-prot .hurt { filter: saturate(1.4) brightness(1.15); }

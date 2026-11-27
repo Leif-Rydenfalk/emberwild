@@ -46,6 +46,8 @@ export const crossbowCharge = st => Math.max(1, BAL.CROSSBOW.chargeTicks - BAL.C
 function ammo(p) {
   const ti = B.tipped_arrow !== undefined ? p.inv.findIndex(x => x?.id === B.tipped_arrow) : -1;
   if (ti >= 0) return { i: ti, id: B.tipped_arrow, pot: p.inv[ti].dmg | 0 };
+  const gi = B.glimmer_arrow !== undefined ? p.inv.findIndex(x => x?.id === B.glimmer_arrow) : -1;   // spectral role (mobs/realm_folk.js)
+  if (gi >= 0) return { i: gi, id: B.glimmer_arrow };
   const ai = p.inv.findIndex(x => x?.id === B.arrow);
   if (ai >= 0) return { i: ai, id: B.arrow };
   const ri = B.sky_rocket !== undefined ? p.offhand?.[0]?.id === B.sky_rocket : false;
@@ -71,7 +73,7 @@ export function fireCrossbow(g, st) {
     const dv = T ? new T.Vector3(dir.x, dir.y, dir.z) : dir;
     g.entities.shoot('arrow', from, dv, p, BAL.CROSSBOW.power);
     const pr = g.entities.projectiles[g.entities.projectiles.length - 1];
-    if (pr) { pr.dmg = BAL.CROSSBOW.damage; pr.pierce = ench(st, 'skewer'); if (L.pot !== undefined) pr.pot = L.pot; pr.bolt = true; }
+    if (pr) { pr.dmg = BAL.CROSSBOW.damage; pr.pierce = ench(st, 'skewer'); if (L.pot !== undefined) pr.pot = L.pot; pr.bolt = true; if (L.id === B.glimmer_arrow) { pr.glowT = BAL.REALM?.glimmerArrow?.glowTicks ?? 200; pr.mesh?.material?.color?.setHex?.(0xffe080); } }
   }
   p.damageHeld(multi ? 3 : 1);
   return true;

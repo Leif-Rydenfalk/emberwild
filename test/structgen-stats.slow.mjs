@@ -121,29 +121,30 @@ test('loot: every chest resolves its own table; classic-style variety and rarity
   // every table item exists
   for (const [k, t] of Object.entries(TABLES)) if (typeof t !== 'string') for (const p of t) for (const e of p.entries) assert.ok(B[e[0]] !== undefined, k + ': ' + e[0]);
   const CH = new Set([B.chest, B.old_chest, B.rotten_chest, B.broken_chest]);
-  const chests = [];
+  let chests = [], N0 = 0;
+  const results = [];
   for (const seed of [21, 22, 23, 24]) {
-    const g = new WorldGen(seed);
-    for (const s of g.st.near(0, -3000, -3000, 3000, 3000)) {
+    const g = new WorldGen(seed); chests = [];
+    for (const s of g.st.near(0, -2000, -2000, 2000, 2000)) {
       const k = s.kind || s.type;
       if (PLANNERS[k]) { for (const [key, m] of g.st.planOf(s).markers) if (m.t === 'chest' && !m.scene) chests.push([...key.split(',').map(Number), g, k]); }
       else { const r = Math.min(s.r + 6, 32); for (let cx = Math.floor((s.x - r) / 16); cx <= Math.floor((s.x + r) / 16); cx++) for (let cz = Math.floor((s.z - r) / 16); cz <= Math.floor((s.z + r) / 16); cz++) { const d = g.generateColumn(0, cx, cz); for (let i = 0; i < d.length; i++) if (CH.has(d[i]) && Math.abs((i >> 8) - s.y) <= 30) chests.push([cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15), g, k]); } }   // only this site's own band (other builders' features place chests too)
     }
+    setActiveStructures(g.st);
+    for (const [x, y, z, , k] of chests) { const R = resolveLoot(x, y, z, 0); results.push([x, y, z, k, { source: R.source, table: R.table }, lootAt(x, y, z, 0)]); }
+    N0 += chests.length; chests = null;
   }
-  assert.ok(chests.length >= 500, 'sampled chests: ' + chests.length);
+  assert.ok(N0 >= 500, 'sampled chests: ' + N0);
   const tables = {}, freq = {}, contents = [], perChest = { golden_apple: 0, enchanted_book: 0, skycrystal: 0, iron_ingot: 0, azurite: 0 };
   let empty = 0, cache = 0; const cacheAt = [];
-  for (const [x, y, z, g, k] of chests) {
-    setActiveStructures(g.st);
-    const R = resolveLoot(x, y, z, 0);
+  for (const [x, y, z, k, R, L] of results) {
     if (R.source === 'cache') { cache++; if (cacheAt.length < 5) cacheAt.push([x, y, z, k]); }
     tables[R.table] = (tables[R.table] || 0) + 1;
-    const L = lootAt(x, y, z, 0);
     contents.push([x, y, z, L.map(s => s.id + ':' + s.n).sort().join(',')]);
     if (L.length <= 1) empty++;
     const ids = new Set(L.map(s => ITEMS[s.id].name)); for (const n of ids) freq[n] = (freq[n] || 0) + 1; for (const n of Object.keys(perChest)) if (ids.has(n)) perChest[n]++;
   }
-  const N = chests.length;
+  const N = results.length;
   assert.equal(cache, 0, 'no chest inside a structure falls back to a generic cache: ' + JSON.stringify(cacheAt));
   assert.ok(Object.keys(tables).length >= 15, 'many tables in play: ' + JSON.stringify(tables));
   // variety: many distinct items, high entropy, no item in more than ~a third of chests

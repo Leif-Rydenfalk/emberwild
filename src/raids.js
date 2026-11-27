@@ -3,7 +3,8 @@
 // wave falls (the folk remember: lower prices), defeat when every folk is gone. Pure logic (no three.js) plus a
 // small system; the settlement side is read through game.folk (src/mobs/folk.js).
 import { system } from './registry.js';
-import { difficulty } from './spawns.js';
+import { difficulty, dangerAt } from './spawns.js';
+import { PATROL, patrolSize } from './balance.js';
 
 // rows: wave 1..8 (index 0 unused). Our raider roles: reaver (bow), cleaver (axe), ironhorn (siege beast),
 // bog crone (brews), hexwright (caster with rift wisps).
@@ -82,7 +83,16 @@ export function patrolRoll(ticks, biome, rand = Math.random) {
 }
 
 // ---------- live glue ----------
-const R = { raids: [], patrolT: 0 };
+// the full classic check (PatrolSpawner) for one attempt: ctx { ticks, day (daylight > 0.5), biome, inVillage,
+// blockLight (at the spot), danger (spawns.js dangerAt at the spot), diff }. Returns the patrol size (0 = none).
+export function patrolCheck(ctx, rand = Math.random) {
+  if (ctx.diff === 'peaceful' || ctx.ticks < PATROL.minDays * 24000 || !ctx.day || ctx.inVillage) return 0;
+  if (ctx.biome === 'mushroom_isles' || rand() >= PATROL.chance) return 0;
+  if ((ctx.blockLight ?? 0) > PATROL.maxBlockLight || (ctx.danger ?? 1) <= 0) return 0;
+  return patrolSize(ctx.diff, ctx.danger);
+}
+export const nextPatrolIn = (rand = Math.random) => PATROL.every + Math.floor(rand() * PATROL.jitter);
+const R = { raids: [], patrolT: 0, patrolNext: PATROL.first };
 function surfaceNear(g, x0, y0, z0, rmin, rmax) {
   const w = g.world;
   for (let k = 0; k < 6; k++) {
@@ -145,21 +155,23 @@ system({
       else if (res === 'lost' || res === 'stopped') g.events.emit('raid', res, r);
     }
     R.raids = R.raids.filter(r => r.state !== 'over');
-    // patrols
-    if (++R.patrolT >= 12000) {
-      R.patrolT = 0;
-      if (g.daylight > 0.5 && difficulty(g) !== 'peaceful' && p.mode !== 'creative') {
-        const n = patrolRoll(g.ticks, g.gen?.column?.(Math.floor(p.pos.x), Math.floor(p.pos.z))?.biome);
-        const at = n && surfaceNear(g, p.pos.x, p.pos.y, p.pos.z, 24, 48);
-        if (at) {
+    // patrols: the classic spawner (10-11 minutes between checks, from day five, by day, one in five)
+    if (++R.patrolT >= R.patrolNext) {
+      R.patrolT = 0; R.patrolNext = nextPatrolIn();
+      if (p.mode !== 'creative' && p.mode !== 'spectator' && g.rules?.doMobSpawning !== false) {
+        const at = surfaceNear(g, p.pos.x, p.pos.y, p.pos.z, PATROL.dist[0], PATROL.dist[1]);
+        const n = at ? patrolCheck({ ticks: g.ticks, day: g.daylight > 0.5, diff: difficulty(g), biome: g.gen?.column?.(Math.floor(at[0]), Math.floor(at[2]))?.biome,
+          inVillage: !!g.folk?.settlementNear?.(p.pos.x, p.pos.z, PATROL.villageR), blockLight: g.world.blockLightAt?.(Math.floor(at[0]), Math.floor(at[1]), Math.floor(at[2])) ?? 0,
+          danger: dangerAt(g, at[0], at[1], at[2]) }) : 0;
+        if (n) {
           const cap = g.entities.spawn('reaver_captain', ...at);
-          for (let k = 0; k < n && cap; k++) { const m = g.entities.spawn(k === 3 && difficulty(g) === 'hard' ? 'cleaver' : 'reaver', at[0] + (Math.random() - 0.5) * 3, at[1], at[2] + (Math.random() - 0.5) * 3); if (m) m.ai.leader = cap.id; }
+          for (let k = 1; k < n && cap; k++) { const m = g.entities.spawn(k === 4 && difficulty(g) === 'hard' ? 'cleaver' : 'reaver', at[0] + (Math.random() - 0.5) * 3, at[1], at[2] + (Math.random() - 0.5) * 3); if (m) m.ai.leader = cap.id; }
           if (cap) cap.ai.goal = [at[0] + (Math.random() - 0.5) * 160, at[2] + (Math.random() - 0.5) * 160];
         }
       }
     }
   },
-  save() { return { raids: R.raids.map(r => r.save()), patrolT: R.patrolT }; },
-  load(o) { R.raids = (o?.raids || []).map(Raid.load); R.patrolT = o?.patrolT || 0; },
+  save() { return { raids: R.raids.map(r => r.save()), patrolT: R.patrolT, patrolNext: R.patrolNext }; },
+  load(o) { R.raids = (o?.raids || []).map(Raid.load); R.patrolT = o?.patrolT || 0; R.patrolNext = o?.patrolNext || PATROL.first; },
 });
 export const RAID_STATE = R;

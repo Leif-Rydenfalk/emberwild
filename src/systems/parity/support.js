@@ -73,6 +73,9 @@ const FLUID = id => id > 0 && !!BLOCKS[id]?.fluid;
 const pending = [];
 // generated blocks that need a one-time touch when their section first arrives (id -> fn(g, x, y, z, id, edited))
 export const SETTLE = new Map();
+// the biomes builder's bubble column marker (31226, a plant shape) becomes real water, and fluids.js turns that into
+// the rising or sinking column its floor calls for (bubble_rise / bubble_sink, push, drag and air)
+for (const d of BLOCKS) if (d?.bubbles && !d.liquid) SETTLE.set(d.id, (g, x, y, z) => { if (B.water !== undefined) g.world.set(x, y, z, B.water); });
 const edited = (g, x, y, z) => { const m = g.world.modified?.get?.(`${g.world.dim}|${x >> 4},${y >> 4},${z >> 4}`); return !!m && m.has?.((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)); };
 export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y, z)) {
   const x0 = cx * 16, y0 = cy * 16, z0 = cz * 16; let fixed = 0, fluids = 0;
@@ -82,7 +85,7 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
     const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(lx + (lz << 4) + (ly << 8)) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
-    const st = SETTLE.get(id); if (st) st(g, x, y, z, id, edited(g, x, y, z));
+    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z)); if (g.world.get(x, y, z) !== id) continue; }
     if (d.fluid) {
       const below = get(x, y - 1, z), open = n => n === 0 || (n > 0 && BLOCKS[n]?.replaceable && !BLOCKS[n]?.liquid);
       if (open(below) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => open(get(x + dx, y, z + dz))) || (d.flow && d.flow !== 8 && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))) && !FLUID(get(x, y + 1, z)))) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
@@ -95,6 +98,7 @@ let installed = null;
 export const Support = system({
   name: 'parity_support',
   onNeighbor(g, x, y, z, old, b, isNb) {
+    if (!isNb && b > 0 && BLOCKS[b]?.bubbles && !BLOCKS[b].liquid && B.water !== undefined) { g.world.set(x, y, z, B.water); return; }
     if (!isNb) return;   // a neighbour of the changed cell: does it still stand?
     const id = g.world.get(x, y, z); if (id > 0 && supportOf(BLOCKS[id])) check(g, x, y, z);
   },

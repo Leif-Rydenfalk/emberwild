@@ -1,10 +1,10 @@
-// Lore & realms content: the classic realm roles that had no block or item yet (ids 6500-6506, the range
+// Lore & realms content: the classic realm roles that had no block or item yet (ids 29200-29205, the range
 // lead gave this package). Worker-safe: no three.js, no document. The behaviour lives in src/mobs/realm_folk.js.
-//   6500 ember_fungus    crimson-fungus role: grows on ember turf in the Emberwood; cinder boars breed on it
-//   6501 glimmer_fungus  warped-fungus role: the cold Hush-light fungus of the Glimmerwood; boars shun it
-//   6502 iron_nugget     6503 gold_nugget (9 <-> 1 ingot, classic)
-//   6504 ember_charge    fire-charge role (blast powder + ember dust + coal -> 3)
-//   6505 glimmer_arrow   spectral-arrow role (4 sunshard dust + arrow -> 2)
+//   29200 ember_fungus    crimson-fungus role: grows on ember turf in the Emberwood; cinder boars breed on it
+//   29201 glimmer_fungus  warped-fungus role: the cold Hush-light fungus of the Glimmerwood; boars shun it
+//   29202 iron_nugget    29203 gold_nugget (9 <-> 1 ingot, classic)
+//   29204 ember_charge   fire-charge role (blast powder + ember dust + coal -> 3)
+//   29205 glimmer_arrow  spectral-arrow role (4 sunshard dust + arrow -> 2)
 import { registerBlock as R, registerItem as I, BY_NAME as B } from '../blocks.js';
 import { addPainter } from '../textures.js';
 
@@ -22,12 +22,12 @@ addPainter('item_gold_nugget', art(['', '', '', '', '', '......gg', '.....gGGg',
 addPainter('item_ember_charge', art(['', '', '', '.....oooo', '....oOyyOo', '...oOyYYyOo', '...oyYkkYyo', '...oyYkkYyo', '...oOyYYyOo', '....oOyyOo', '.....oooo'], { o: hex('#3a1a10'), O: hex('#a83a14'), y: hex('#e8781e'), Y: hex('#ffc040'), k: hex('#1a1210') }));
 addPainter('item_glimmer_arrow', art(['', '...........ggg', '..........gYYg', '.........gYYg', '........sYg', '.......s', '......s', '.....s', '....s', '..fs', '.ff', 'ff'], { g: hex('#c8a030'), Y: hex('#fff0a0'), s: hex('#8a6a3a'), f: hex('#e8e8e8') }));
 
-R(6500, 'ember_fungus', { shape: 'cross', hardness: 0, sound: 'grass', replaceable: false, display: 'Ember Fungus', icon2d: true, onlyOn: ['ember_turf', 'glimmer_turf', 'ashsoil', 'cinderstone'] });
-R(6501, 'glimmer_fungus', { shape: 'cross', hardness: 0, sound: 'grass', replaceable: false, display: 'Glimmer Fungus', icon2d: true, onlyOn: ['ember_turf', 'glimmer_turf', 'ashsoil', 'cinderstone'], repelsBoars: true });
-I(6502, 'iron_nugget', { display: 'Iron Nugget' });
-I(6503, 'gold_nugget', { display: 'Gold Nugget' });
-I(6504, 'ember_charge', { display: 'Ember Charge', ignites: true });
-I(6505, 'glimmer_arrow', { display: 'Glimmer Arrow', ammo: 'arrow', glowTicks: 200 });
+R(29200, 'ember_fungus', { orient: false, shape: 'cross', hardness: 0, sound: 'grass', replaceable: false, display: 'Ember Fungus', icon2d: true, onlyOn: ['ember_turf', 'glimmer_turf', 'ashsoil', 'cinderstone'] });
+R(29201, 'glimmer_fungus', { orient: false, shape: 'cross', hardness: 0, sound: 'grass', replaceable: false, display: 'Glimmer Fungus', icon2d: true, onlyOn: ['ember_turf', 'glimmer_turf', 'ashsoil', 'cinderstone'], repelsBoars: true });
+I(29202, 'iron_nugget', { display: 'Iron Nugget' });
+I(29203, 'gold_nugget', { display: 'Gold Nugget' });
+I(29204, 'ember_charge', { display: 'Ember Charge', ignites: true });
+I(29205, 'glimmer_arrow', { display: 'Glimmer Arrow', ammo: 'arrow', glowTicks: 200 });
 
 // recipes once recipes.js has evaluated (main thread only; the worker never needs them)
 let done = false;

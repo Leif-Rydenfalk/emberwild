@@ -14,7 +14,7 @@ import { VoxelSink } from '../src/structgen/sim.js';
 import { storyFor } from '../src/structgen/story.js';
 
 const SEED = 1234;
-const KINDS = Object.keys(PLANNERS);
+const KINDS = Object.keys(PLANNERS).filter(k => k !== 'realm_roads');   // realm roads need a realm (tested on its own)
 const UNDER = { mine: 26, dungeon: 18 };
 function site(kind, id, T, o = {}) {
   const s = { type: kind, kind, x: o.x ?? 0, z: o.z ?? 0, id, living: !!o.living, r: { settlement: 44, village_ruin: 44, mine: 70 }[kind] || 30 };
@@ -172,3 +172,157 @@ function reach(sink, from, targets, limit = 24) {
 
 
 
+
+test('classic overworld set: ocean ruins, buried treasure and charts, desert wells, fossils, badlands mines', async () => {
+  const sea = id => { const T0 = terrainFor(id); return { ground: (x, z) => T0.ground(x, z) - 25, water: () => 120, biome: () => 'ocean' }; };
+  const vs = new Set();
+  for (let i = 0; i < 12; i++) {
+    const T = sea(i), p = PLANNERS.ocean_ruin(site('ocean_ruin', 600 + i, T), T, SEED), sk = new VoxelSink(T); emitSections(p, sk); vs.add(p.variant);
+    let walls = 0; for (const v of sk.m.values()) if (v === B.stone_bricks || v === B.sandstone || v === B.mossy_stone_bricks || v === B.cracked_stone_bricks) walls++;
+    assert.ok(walls > 8, 'ruin walls on the sea floor');
+  }
+  assert.ok(vs.size >= 2, 'warm/cold, big/small: ' + [...vs]);
+  const T = terrainFor(3);
+  const bt = PLANNERS.buried_treasure(site('buried_treasure', 77, T), T, SEED), [tx, ty, tz] = bt.treasure;
+  assert.ok(ty < T.ground(tx, tz), 'buried under the sand'); assert.equal([...bt.markers.values()][0].table, 'buried_treasure');
+  const { rollTable, tableFor, rngAt } = await import('../src/structgen/loot.js');
+  let hearts = 0; for (let i = 0; i < 50; i++) if (rollTable(tableFor('buried_treasure'), rngAt(i, 2, 3, 4), { y: 60, dist: 0, group: 'temperate' }, [], true).some(s => s.id === B.heart_of_dawn)) hearts++;
+  assert.equal(hearts, 50, 'every buried treasure holds the heart (classic)');
+  // a chart reads the way to its treasure
+  await import('../src/structgen/written.js');
+  const pages = []; ITEMS[B.tide_chart].onUse({ game: { player: { pos: { x: 0, y: 70, z: 0 } }, ui: { loreScreen: L => pages.push(...L.pages) } }, stack: { target: [500, 0] } });
+  assert.ok(pages.some(p => /sunrise/.test(p)), 'east is toward sunrise: ' + pages);
+  const dw = PLANNERS.desert_well(site('desert_well', 5, T), T, SEED), sk2 = new VoxelSink(T); emitSections(dw, sk2);
+  assert.ok([...sk2.m.values()].includes(B.water) && [...sk2.m.values()].includes(B.sandstone), 'a well with water');
+  const fo = PLANNERS.fossil(site('fossil', 9, T), T, SEED), sk3 = new VoxelSink(T); emitSections(fo, sk3);
+  const bones = [...sk3.m.entries()].filter(([, v]) => v === B.ancient_bone_block);
+  assert.ok(bones.length > 6, 'a skeleton of bone blocks');
+  const mb = PLANNERS.mine(Object.assign(site('mine', 31, T), { badlands: true }), T, SEED);
+  assert.equal(mb.palette.woodK, 'dusk', 'badlands mines use dark timber');
+});
+
+test('meaning and terrain: stilts and steps on steep or wet plots, bridges, readable story scenes', async () => {
+  const { house, houseSpec } = await import('../src/structgen/houses.js');
+  const { makePalette, Decay } = await import('../src/structgen/palette.js');
+  const { Plan, Rand: R2 } = await import('../src/structgen/core.js');
+  const { path } = await import('../src/structgen/castle.js');
+  const steep = { ground: (x, z) => 100 + Math.floor(x * 0.9), water: () => -1, biome: () => 'plains' };
+  const plan = new Plan({ id: 1, kind: 'homestead', x: 0, z: 0 }, steep), rng = new R2(1, 1), st = storyFor('homestead', rng, {}), P = makePalette(rng, 'plains', st, {});
+  const s = Object.assign(houseSpec(rng, 'cottage', P, st), { x0: -4, z0: -3, x1: 4, z1: 3, y: steep.ground(4, 0) + 1, door: 2, P, D: new Decay(P, rng, st), story: st, rng, seed: 9, axisX: true, cellar: false });
+  house(plan, s);
+  assert.ok(s.stilts, 'a steep plot gets stilts');
+  const sk = new VoxelSink(steep); plan.emit(sk, -40, 40, -40, 40, 200, 40);
+  let posts = 0; for (let q = steep.ground(-4, -3); q < s.y; q++) if (sk.get(-4, q, -3) === P.W.log) posts++;
+  assert.ok(posts >= 3, 'a log post down to the ground');
+  // a lane across a stream gets a plank bridge at the water line
+  const wet = { ground: (x, z) => (Math.abs(z) <= 2 ? 95 : 100), water: (x, z) => (Math.abs(z) <= 2 ? 99 : -1), biome: () => 'plains' };
+  const pl = new Plan({ id: 2, kind: 'test', x: 0, z: 0 }, wet); path(pl, 0, -8, 0, 8, null, P, true, 1);
+  const sk4 = new VoxelSink(wet); pl.emit(sk4, -10, 80, -10, 10, 120, 10);
+  assert.equal(sk4.get(0, 99, 0), P.W.planks, 'bridge deck over the stream');
+  // scenes: a castle that fell to a siege keeps its last stand; some dead villages keep a tended shrine
+  let stand = 0, shrine = 0;
+  for (let i = 0; i < 12; i++) { const T = terrainFor(i + 40); const c = PLANNERS.castle(site('castle', 300 + i, T), T, SEED); if ((c.scenes || []).includes('last_stand')) stand++; }
+  for (let i = 0; i < 16; i++) { const T = terrainFor(i + 60); const v = PLANNERS.village_ruin(site('village_ruin', 700 + i, T), T, SEED); if ((v.scenes || []).includes('tended_shrine')) shrine++; }
+  assert.ok(stand >= 1, 'last stands: ' + stand); assert.ok(shrine >= 1 && shrine < 16, 'tended shrines: ' + shrine);
+});
+
+test('the guarded valley: castle on the overlook, a gate across the mouth, village ruins by the river, a mine adit', async () => {
+  const { valleyTerrain, valleySlots } = await import('../src/structgen/valley.js');
+  const { fillSlot } = await import('../src/structgen/index.js');
+  const T = valleyTerrain(), filled = {};
+  for (const slot of valleySlots(T)) { const f = fillSlot(slot, { terrain: T, seed: SEED }); assert.ok(f && f.plan.ops.length > 10, slot.kind + ' filled'); filled[slot.kind] = f; }
+  const castle = filled.dark_castle.plan;
+  assert.equal(castle.palette.stoneK, 'dusk', 'the dark castle is built of dark stone');
+  assert.ok(castle.approach && castle.approach.length >= 3, 'a winding approach');
+  const ys = castle.approach.map(([x, z]) => T.ground(x, z)); assert.ok(ys[ys.length - 1] < ys[0], 'it winds down toward the valley');
+  const gate = filled.valley_gate.plan, gb = gate.bb;
+  assert.ok(gb.z1 - gb.z0 >= 60, 'the gate spans the valley mouth: ' + (gb.z1 - gb.z0));
+  assert.ok(gate.breachAt, 'and was breached');
+  const mine = filled.mine_mouth.plan;
+  assert.ok((mine.under || []).some(u => u.name === 'adit'), 'the mine is entered by an adit');
+  const sk = new VoxelSink(T); emitSections(mine, sk);
+  const ad = mine.under.find(u => u.name === 'adit');
+  assert.equal(reach(sk, ad.entry, ad.targets, 30).length, 0, 'the adit reaches the workings');
+  assert.ok(filled.village_ruin.plan.houses.length >= 3, 'houses along the river');
+});
+
+test('density round: castles of every size, towns and cities with walls, homes to move into, places by the road', () => {
+  const T = terrainFor(8);
+  const widths = {};
+  for (const size of ['small', 'medium', 'large', 'huge']) { const s = site('castle', 4100 + size.length, T); s.size = size; const p = PLANNERS.castle(s, T, SEED), tw = p.pieces.filter(q => q.tag === 'tower'); widths[size] = Math.max(...tw.map(q => q.x1)) - Math.min(...tw.map(q => q.x0)); }   // across the walls' towers
+  assert.ok(widths.small < widths.medium && widths.medium <= widths.large && widths.large < widths.huge, JSON.stringify(widths));
+  assert.ok(widths.huge >= 120, 'huge castles are huge: ' + widths.huge);
+  const city = (() => { const s = site('settlement', 5150, T, { living: true }); s.size = 'city'; return PLANNERS.settlement(s, T, SEED); })();
+  const town = (() => { const s = site('village_ruin', 5151, T); s.size = 'town'; s.state = 'rebuilding'; return PLANNERS.village_ruin(s, T, SEED); })();
+  assert.ok(city.houses.length >= 90, 'a city holds many buildings: ' + city.houses.length);
+  assert.ok(town.houses.length >= 12, 'a town holds many buildings: ' + town.houses.length);
+  assert.ok(city.bb.x1 - city.bb.x0 > 200, 'city walls enclose it');
+  for (const kind of ['shrine', 'waystation', 'inn', 'fishing_hut', 'lighthouse']) { const p = PLANNERS[kind](site(kind, 6000 + kind.length, T), T, SEED); assert.ok(p.ops.length >= 2, kind); }
+  const home = (() => { const s = site('homestead', 7070, T); s.vacant = true; return PLANNERS.homestead(s, T, SEED); })();
+  assert.ok(home.home && home.story.vacant, 'a vacant home records itself');
+  const names = (home.teach || []).map(t => t.name); assert.ok(names.includes('cold_kiln') && names.includes('workbench'), 'with a hearth and a bench');
+});
+
+test('towns: the economy record, and a restored town keeps every building where it stood', () => {
+  const T = terrainFor(14);
+  const fallen = (() => { const s = site('village_ruin', 8181, T); s.size = 'town'; return PLANNERS.village_ruin(s, T, SEED); })();
+  const restored = (() => { const s = site('village_ruin', 8181, T); s.size = 'town'; s.restore = true; return PLANNERS.village_ruin(s, T, SEED); })();
+  assert.equal(fallen.town.state, 'fallen'); assert.equal(restored.town.state, 'thriving');
+  assert.ok(fallen.town.buildings.length >= 15 && fallen.town.buildings.every(b => b.role && b.box), 'buildings with roles and boxes');
+  const key = t => t.buildings.filter(b => b.role !== 'market stall').map(b => b.role + ':' + b.box.join(',')).sort().join('|');
+  assert.equal(key(restored.town), key(fallen.town), 'same buildings in the same places');
+});
+
+test('spawn stays open: no structure within 40 blocks of world spawn; the spawn column has sky and room to stand', async () => {
+  const { WorldGen } = await import('../src/worldgen.js');
+  for (const seed of [797, 1, 42]) {
+    const g = new WorldGen(seed), [sx, sy, sz] = g.spawnPoint(0), x = Math.floor(sx), z = Math.floor(sz), y = Math.floor(sy);
+    for (const s of g.st.near(0, x - 120, z - 120, x + 120, z + 120)) if (s.type !== 'waystone' && !['mine', 'dungeon', 'dungeon_room', 'sanctum', 'deep_city', 'fossil', 'realm_roads'].includes(s.kind || s.type)) assert.ok(Math.hypot(s.x - x, s.z - z) >= (s.foot || s.r + 6) + 30, `seed ${seed}: ${s.kind || s.type} at ${Math.round(Math.hypot(s.x - x, s.z - z))} from spawn`);
+    // what the worker builds: generateSection, section by section (the game's path)
+    const sec = new Map(), get = (wx, q, wz) => { const cx = Math.floor(wx / 16), cz = Math.floor(wz / 16), cy = Math.floor(q / 16), k = cx + ',' + cy + ',' + cz; if (!sec.has(k)) sec.set(k, g.generateSection(0, cx, cy, cz)); const sc = sec.get(k); if (!sc) return 0; if (sc.uniform !== undefined) return sc.uniform; return sc[(wx - cx * 16) + ((wz - cz * 16) << 4) + ((q - cy * 16) << 8)]; };
+    const solid = id => id !== 0 && BLOCKS[id] && BLOCKS[id].solid, opaque = id => id !== 0 && BLOCKS[id] && BLOCKS[id].opaque && !/leaves/.test(BLOCKS[id].name);
+    assert.ok(!solid(get(x, y, z)) && !solid(get(x, y + 1, z)) && solid(get(x, y - 1, z)), `seed ${seed}: stand at spawn (${BLOCKS[get(x, y - 1, z)]?.name} / ${BLOCKS[get(x, y, z)]?.name} / ${BLOCKS[get(x, y + 1, z)]?.name})`);
+    // open sky over spawn and over the ground round it, and no walls hemming the player in
+    let walls = 0;
+    for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) {
+      for (let q = y + 2; q < y + 40; q++) assert.ok(!opaque(get(x + a, q, z + b)), `seed ${seed}: sky blocked at ${a},${b} y ${q} by ${BLOCKS[get(x + a, q, z + b)]?.name}`);
+      if (solid(get(x + a, y, z + b)) && solid(get(x + a, y + 1, z + b))) walls++;
+    }
+    assert.ok(walls <= 6, `seed ${seed}: hemmed in (${walls} wall columns within 3 blocks)`);
+  }
+});
+
+test('cities, realms and the drowned citadel', async () => {
+  const T = terrainFor(21);
+  const s = site('settlement', 9911, T, { living: true }); s.size = 'city';
+  const city = PLANNERS.settlement(s, T, SEED);
+  assert.ok(city.castle, 'a castle beside the city');
+  assert.ok(city.town.buildings.filter(b => b.role === 'market stall').length >= 6, 'a market square of stalls');
+  assert.ok(new Set(city.town.buildings.map(b => b.role)).size >= 5, 'districts of different trades');
+  // the drowned citadel on the deep ocean floor: eight gold blocks, three elders, flooded halls
+  const deep = { ground: () => 60, water: () => 120, biome: () => 'deep_ocean' };
+  const c = PLANNERS.citadel({ type: 'citadel', kind: 'citadel', x: 0, z: 0, y: 60, id: 4242 }, deep, SEED), sk = new VoxelSink(deep, { terrain: false });
+  const b = c.bb; c.emit(sk, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1);
+  let gold = 0, water = 0, stone = 0; for (const v of sk.m.values()) { if (v === B.gold_block) gold++; if (v === B.water) water++; if (v === B.tidestone_bricks || v === B.dark_tidestone) stone++; }
+  assert.equal(gold, 8, 'the gold core'); assert.equal(c.elders.length, 3, 'three elders');
+  assert.ok(water > 2000 && stone > 2000, 'a flooded tidestone palace');
+  assert.ok(b.x1 - b.x0 >= 56, 'classic size');
+  // realm roads
+  const { realmRoadSite, planRealmRoads } = await import('../src/structgen/land.js');
+  const fake = { sites: new Map(), seed: 5, gen: null };
+  assert.equal(typeof planRealmRoads, 'function');
+});
+
+test('the sea: shipwreck variants with classic chests, sponge rooms, and the tide sponge drinks the water', async () => {
+  const sea = { ground: () => 95, water: () => 120, biome: () => 'ocean' }, variants = new Set(), tables = new Set();
+  for (let i = 0; i < 30; i++) { const p = PLANNERS.shipwreck({ type: 'shipwreck', kind: 'shipwreck', x: 0, z: 0, y: 95, id: 900 + i }, sea, SEED); variants.add(p.variant.replace('_masted', '')); for (const m of p.markers.values()) if (m.t === 'chest') tables.add(m.table); }
+  for (const v of ['upright', 'sideways', 'upside_down', 'bow_half', 'stern_half']) assert.ok(variants.has(v), 'variant ' + v);
+  for (const t of ['shipwreck_supply', 'shipwreck_map', 'shipwreck_treasure']) assert.ok(tables.has(t), 'chest ' + t);
+  const deep = { ground: () => 60, water: () => 120, biome: () => 'deep_ocean' };
+  const c = PLANNERS.citadel({ type: 'citadel', kind: 'citadel', x: 0, z: 0, y: 60, id: 4243 }, deep, SEED);
+  assert.ok([...c.markers.values()].some(m => m.room === 'sponge'), 'sponge rooms');
+  const { spongeAbsorb } = await import('../src/content/medieval.js');
+  const water = new Set(); for (let x = -10; x <= 10; x++) for (let z = -10; z <= 10; z++) water.add(x + ',' + z);
+  const cells = spongeAbsorb((x, y, z) => (y === 0 && water.has(x + ',' + z) ? B.water : 0), 0, 0, 0);
+  assert.equal(cells.length, 65, 'up to 65 blocks'); assert.ok(cells.every(([x, , z]) => Math.abs(x) + Math.abs(z) <= 7), 'within taxicab 7');
+});

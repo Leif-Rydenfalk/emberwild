@@ -9,6 +9,7 @@ import { CROP, applyBoneMeal, poisonName } from './farming.js';
 import { addSpawn } from './spawns.js';
 import { breedXp } from './enchant.js';
 import { spawnXp } from './xporbs.js';
+import { TAMING, HORSE } from './balance.js';
 
 export const LOVE_TICKS = 600, BREED_COOLDOWN = 6000, BABY_TICKS = 24000, EGG_MIN = 6000, EGG_MAX = 12000;
 const MEATS = ['raw_meat', 'cooked_meat', 'raw_chicken', 'cooked_chicken', 'raw_beef', 'steak', 'raw_rabbit', 'cooked_rabbit'];
@@ -21,13 +22,19 @@ export const SPECIES = {
   lowhorn: { breed: ['wheat'], milk: true },
   craghorn: { breed: ['wheat'], milk: true },
   burrowkit: { breed: ['carrot', 'golden_carrot', 'yellow_flower'] },
-  dunrunner: { breed: ['golden_carrot', 'golden_apple'], needsTame: true, temper: { wheat: 3, apple: 3, golden_carrot: 5, golden_apple: 10 } },
-  greymaw: { breed: MEATS, needsTame: true, tame: { items: ['bone'], chance: 1 / 3 }, heal: MEATS },
-  hearthcat: { breed: ['silverfin', 'rosefin'], needsTame: true, tame: { items: ['silverfin', 'rosefin'], chance: 1 / 3 } },
+  // horse, donkey, mule: classic feeding (heal, temper, foal growth from src/balance.js HORSE.food); tamed only by riding
+  dunrunner: { breed: ['golden_carrot', 'golden_apple'], needsTame: true, horse: true },
+  longear: { breed: ['golden_carrot', 'golden_apple'], needsTame: true, horse: true },
+  muleling: { breed: [], needsTame: true, horse: true, sterile: true },
+  greymaw: { breed: MEATS, needsTame: true, tame: TAMING.greymaw, heal: MEATS, collar: true },
+  hearthcat: { breed: ['silverfin', 'rosefin'], needsTame: true, tame: TAMING.hearthcat, collar: true },
   duskfox: { breed: ['bramble_berries'] },
   bloomwing: { breed: FLOWERS },
 };
 const ids = names => names.map(n => B[n]).filter(x => x !== undefined);
+export const HORSES = new Set(Object.keys(SPECIES).filter(k => SPECIES[k].horse));
+// other packages listen here (src/pets): tamed(game, e), bred(game, a, b, child, rng), fed(game, e, result), panel(game, e) -> true
+export const ANIMAL_HOOKS = { tamed: null, bred: null, fed: null, panel: null, owns: null };   // owns(game, e) -> false: someone else's pet
 export const breedFoods = type => ids(SPECIES[type]?.breed || []);
 export const isBreedFood = (type, id) => breedFoods(type).includes(id);
 const dist = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y, a.pos.z - b.pos.z);
@@ -37,18 +44,46 @@ const rand = () => Math.random();
 // ---------- feeding, love, babies ----------
 // Feed `e` one item `id`. Returns 'grow' | 'heal' | 'tame' | 'tame-fail' | 'temper' | 'love' | null (not eaten).
 export function feed(game, e, id, rng = rand) {
+  const r = feed0(game, e, id, rng);
+  if (r) ANIMAL_HOOKS.fed?.(game, e, r);
+  return r;
+}
+export const maxHealthOf = e => e.maxHealth || e.def?.health || 10;
+export function tame(game, e, owner = 'player') {
+  e.tamed = true; e.owner = owner; e.persist = true;
+  if (e.type === 'greymaw') { e.maxHealth = TAMING.greymaw.tameHealth; e.health = e.maxHealth; }   // classic: a tamed wolf has 20 health
+  ANIMAL_HOOKS.tamed?.(game, e);
+  return e;
+}
+// classic horse feeding: heal, raise the temper (never tames by itself), speed up a foal; golden food breeds a tamed adult
+function feedHorse(game, e, name, id) {
+  const f = HORSE.food[name]; if (!f) return null;
+  const [heal, temper, grow] = f, hurt = e.health < maxHealthOf(e), baby = isBaby(e);
+  let used = false;
+  if (hurt && heal) { e.health = Math.min(maxHealthOf(e), e.health + heal); used = true; }
+  if (baby && grow) { e.age = Math.min(0, e.age + grow); if (e.age === 0) growUp(e); used = true; }
+  if (!e.tamed && temper && (e.temper || 0) < HORSE.maxTemper) { e.temper = Math.min(HORSE.maxTemper, (e.temper || 0) + temper); used = true; }
+  if (e.tamed && !baby && isBreedFood(e.type, id) && !SPECIES[e.type].sterile && !((e.breedCd || 0) > 0 || (e.love || 0) > 0)) { e.love = LOVE_TICKS; return 'love'; }
+  return used ? (hurt && heal ? 'heal' : baby ? 'grow' : 'temper') : null;
+}
+// ridden untamed (once per tick): 1 in 50 it decides; rand(100) < temper tames, else +5 temper and it throws the rider
+export function rideTameStep(game, e, rng = rand, owner = 'player') {
+  if (e.tamed || !HORSES.has(e.type)) return null;
+  if (rng() * HORSE.rideCheck >= 1) return null;
+  if ((e.temper || 0) > 0 && Math.floor(rng() * HORSE.maxTemper) < (e.temper || 0)) { tame(game, e, owner); hearts(game, e); return 'tame'; }
+  e.temper = Math.min(HORSE.maxTemper, (e.temper || 0) + HORSE.temperOnBuck);
+  game.particles?.burst?.(e.pos.x, e.pos.y + e.h, e.pos.z, 0x6a6a6a, 4, 0.08);
+  return 'buck';
+}
+function feed0(game, e, id, rng) {
   const sp = SPECIES[e.type]; if (!sp || e.dead) return null;
   const name = ITEMS[id]?.name;
   if (sp.tame && !e.tamed && sp.tame.items.includes(name)) {
-    if (rng() < sp.tame.chance) { e.tamed = true; e.owner = 'player'; e.sit = true; return 'tame'; }
+    if (rng() < sp.tame.chance) { tame(game, e); e.sit = true; return 'tame'; }
     return 'tame-fail';
   }
-  if (sp.temper && !e.tamed && sp.temper[name] !== undefined) {
-    e.temper = Math.min(100, (e.temper || 0) + sp.temper[name]);
-    if (rng() * 100 < e.temper) { e.tamed = true; e.owner = 'player'; return 'tame'; }
-    if (!isBreedFood(e.type, id)) return 'temper';
-  }
-  if (sp.heal?.includes(name) && e.tamed && e.health < (e.maxHealth || e.def?.health || 10)) { e.health = Math.min(e.maxHealth || e.def.health, e.health + (ITEMS[id].food || 2)); return 'heal'; }
+  if (sp.horse) return feedHorse(game, e, name, id);
+  if (sp.heal?.includes(name) && e.tamed && e.health < maxHealthOf(e)) { e.health = Math.min(maxHealthOf(e), e.health + (ITEMS[id].food || 2)); return 'heal'; }
   if (!isBreedFood(e.type, id)) return null;
   if (isBaby(e)) { e.age = Math.min(0, e.age + Math.ceil(-e.age * 0.1)); if (e.age === 0) growUp(e); return 'grow'; }
   if (sp.needsTame && !e.tamed) return null;
@@ -56,8 +91,11 @@ export function feed(game, e, id, rng = rand) {
   e.love = LOVE_TICKS;
   return 'love';
 }
+// a horse and a donkey make a mule (classic); mules never breed
+const MULE_PAIR = new Set(['dunrunner', 'longear']);
+export const childType = (a, b) => (a.type === b.type ? a.type : MULE_PAIR.has(a.type) && MULE_PAIR.has(b.type) ? 'muleling' : null);
 export function canMate(a, b) {
-  return a !== b && a.type === b.type && !a.dead && !b.dead && a.love > 0 && b.love > 0 && !isBaby(a) && !isBaby(b);
+  return a !== b && !!childType(a, b) && !SPECIES[a.type]?.sterile && !a.dead && !b.dead && a.love > 0 && b.love > 0 && !isBaby(a) && !isBaby(b);
 }
 export function makeBaby(e) {
   if (isBaby(e)) return e;
@@ -73,9 +111,10 @@ export function breed(game, a, b, rng = rand) {
   if (!canMate(a, b)) return null;
   a.love = b.love = 0; a.breedCd = b.breedCd = BREED_COOLDOWN; a.mate = b.mate = null;
   const x = (a.pos.x + b.pos.x) / 2, y = Math.max(a.pos.y, b.pos.y), z = (a.pos.z + b.pos.z) / 2;
-  const c = game.entities.spawn(a.type, x, y, z); if (!c) return null;
-  makeBaby(c);
-  if (a.tamed || b.tamed) { c.tamed = true; c.owner = a.owner || b.owner; }
+  const c = game.entities.spawn(childType(a, b), x, y, z); if (!c) return null;
+  makeBaby(c); c.bred = true; c.persist = true;
+  if (a.tamed || b.tamed) { c.tamed = true; c.owner = a.tamed ? a.owner : b.owner; if (c.type === 'greymaw') c.maxHealth = c.health = TAMING.greymaw.tameHealth; }
+  ANIMAL_HOOKS.bred?.(game, a, b, c, rng);
   if (SPECIES[a.type]?.shear) { c.wool = rng() < 0.5 ? a.wool : b.wool; if (c.wool) tintWool(c); }
   if (game.scene) spawnXp(game, x, y + 0.5, z, breedXp(rng)); else game.player?.addXp?.(breedXp(rng));   // orbs at the pair
   game.particles?.burst?.(x, y + 0.6, z, 0xff6080, 10);
@@ -89,15 +128,21 @@ function tintBody(e, hexv) {
   for (const m of [].concat(body.material)) if (m.color) { m.color.setHex(hexv); m.userData && (m.userData.base = m.color.clone()); }
 }
 function tintWool(e) { tintBody(e, e.sheared ? 0xd8c0a8 : WOOL_HEX[e.wool || 'white'] ?? 0xf4f0f8); }
+function tintCollar(e) {
+  const m = e.model; if (!m?.head || !e.mesh) return;
+  const hexv = WOOL_HEX[e.collar || 'red'] ?? 0xc03030, c = m.collar;
+  if (c?.material?.color) c.material.color.setHex(hexv);
+}
 export function woolBlock(color) { return B[(color || 'white') + '_wool'] ?? B.white_wool; }
 export function shear(game, e, rng = rand) {
   if (!SPECIES[e.type]?.shear || e.sheared || isBaby(e) || e.dead) return 0;
-  const n = 1 + Math.floor(rng() * 3);
+  const n = 1 + Math.floor(rng() * 3) + (rng() < (e.pet?.yield || 0) ? 1 : 0);   // e.pet.yield: a well-bred sheep (src/pets, <= 0.1)
   e.sheared = true; tintWool(e);
   game.entities?.dropItem?.(woolBlock(e.wool), n, e.pos.x, e.pos.y + 1, e.pos.z);
   return n;
 }
 export function dye(e, color) {
+  if (SPECIES[e.type]?.collar) { if (!e.tamed || !color || e.collar === color) return false; e.collar = color; tintCollar(e); return true; }   // classic: dye a tamed pet's collar
   if (!SPECIES[e.type]?.shear || !color || e.wool === color) return false;
   e.wool = color; tintWool(e); return true;
 }
@@ -134,7 +179,7 @@ export function tickAnimal(game, e, list, rng = rand) {
   }
   if (sp.eggs && !isBaby(e)) {
     if (e.eggT === undefined) e.eggT = nextEggDelay(rng);
-    if (--e.eggT <= 0) { e.eggT = nextEggDelay(rng); game.entities?.dropItem?.(B.egg, 1, e.pos.x, e.pos.y + 0.3, e.pos.z); game.audio?.play?.('pop'); }
+    if (--e.eggT <= 0) { e.eggT = Math.round(nextEggDelay(rng) * (1 - (e.pet?.yield || 0))); game.entities?.dropItem?.(B.egg, 1, e.pos.x, e.pos.y + 0.3, e.pos.z); game.audio?.play?.('pop'); }
   }
   if (sp.shear && e.sheared && e.onGround) graze(game, e, rng);
   // tempt: built-in passive AI only follows wheat; follow the other breeding foods too
@@ -165,6 +210,7 @@ export function useOnAnimal(game, e, stack) {
     if (e.def?.hostile) return false;
     e.leash = { holder: 'player' }; consume(game); return true;
   }
+  if (d.name === 'chest') { if (chestOn(game, e)) { consume(game); return true; } return false; }
   if (d.name === 'name_tag') { if (!stack.name) return false; e.tag = stack.name; e.persist = true; consume(game); return true; }
   if (d.dye) { if (dye(e, d.dye)) { consume(game); return true; } return false; }
   if (d.name === 'bucket') {
@@ -179,10 +225,21 @@ export function useOnAnimal(game, e, stack) {
   return true;
 }
 // empty hand on a tamed pet toggles sitting; the mount framework (WP6) can take over dunrunner via def.mount
+// sneak with an empty hand: a chested donkey or mule opens its packs, a tamed pet shows what you know of it (src/pets)
 export function interact(game, e) {
+  const sneak = !!game.player?.sneak;
+  if (sneak && e.chest && e.tamed && HORSES.has(e.type)) { game.ui?.chestScreen?.(e.chest); return true; }
+  if (e.tamed && ANIMAL_HOOKS.owns && !ANIMAL_HOOKS.owns(game, e)) return false;   // another player's pet minds only its owner
+  if (sneak && e.tamed && ANIMAL_HOOKS.panel?.(game, e)) return true;
   if (e.tamed && (e.type === 'greymaw' || e.type === 'hearthcat')) { e.sit = !e.sit; if (e.vel) { e.vel.x = e.vel.z = 0; } return true; }
-  if (e.type === 'dunrunner' && e.tamed && game.mount) { game.mount(e); return true; }
+  if (HORSES.has(e.type) && !isBaby(e) && !e.rider && game.mount) { game.mount(e); return true; }   // untamed: ride to tame (rideTameStep)
   return false;
+}
+// a chest on a tamed adult donkey or mule: 15 slots (classic), saved with it, spilled when it dies
+export function chestOn(game, e) {
+  if (!e.tamed || e.chest || isBaby(e) || (e.type !== 'longear' && e.type !== 'muleling')) return false;
+  e.chest = new Array(HORSE.chestSlots).fill(null); e.persist = true; game.audio?.play?.('equip_leather');
+  return true;
 }
 
 // ---------- thrown eggs ----------
@@ -255,24 +312,40 @@ AI.pet = (ents, e, ctx) => {
   if (e.hurt > 8 && !e.tamed) { if (e.type === 'greymaw') ai.angry = 400; else ai.flee = 80; }
   const attack = (t, dmg) => {
     const d = dist(e, t); ctx.face?.(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
-    if (d < 1.5 + (t.w || 0.6) / 2 && ai.cd === 0) { ai.cd = 20; e.attackAnim = 8; if (t === p) p.hurt?.(dmg, e.def.display, e.pos); else ents.damage?.(t, dmg, e.pos, 0.4); }
+    if (d < 1.5 + (t.w || 0.6) / 2 && ai.cd === 0) { ai.cd = 20; e.attackAnim = 8; if (t === p) p.hurt?.(dmg, e.def.display, e.pos, e); else { t.lastHitBy = e; t.lastHitAt = g.ticks ?? 0; ents.damage?.(t, dmg, e.pos, 0.4); } }
     return towards(e, t.pos.x, t.pos.z);
   };
   if (ai.angry > 0 && p && !p.dead && p.mode !== 'creative') { ai.angry--; return attack(p, e.def.damage || 2); }
   if (ai.flee > 0) { ai.flee--; return { mx: -ctx.dx, mz: -ctx.dz }; }
   if (e.tamed) {
-    if (e.type === 'greymaw') {
-      if (!ai.foe || ai.foe.dead || dist(e, ai.foe) > 16) { ai.foe = null; for (const o of ents.list) if (o.def?.hostile && !o.dead && !o.def.boss && Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) < 8) { ai.foe = o; break; } }
-      if (ai.foe) return attack(ai.foe, 4);
+    const F = TAMING.follow, mods = e.petMods;
+    if (e.type === 'greymaw' && !(mods?.skittish && e.health < maxHealthOf(e) * 0.3)) {
+      if (!ai.foe || ai.foe.dead || dist(e, ai.foe) > 16 + (mods?.reach || 0)) ai.foe = petFoe(ents, e, p, g, mods);
+      if (ai.foe) return attack(ai.foe, (e.def.damage || TAMING.greymaw.bite) * (mods?.dmg || 1));
     }
-    if (ctx.dist > 14 && p.onGround && g.world.get(Math.floor(p.pos.x), Math.floor(p.pos.y - 1), Math.floor(p.pos.z)) > 0) { e.pos.x = p.pos.x + (R() - 0.5) * 2; e.pos.y = p.pos.y; e.pos.z = p.pos.z + (R() - 0.5) * 2; e.prev?.copy?.(e.pos); return { mx: 0, mz: 0 }; }
+    if (ctx.dist > F.teleport && !(mods?.waterShy && p.inWater) && p.onGround && g.world.get(Math.floor(p.pos.x), Math.floor(p.pos.y - 1), Math.floor(p.pos.z)) > 0) { e.pos.x = p.pos.x + (R() - 0.5) * 2; e.pos.y = p.pos.y; e.pos.z = p.pos.z + (R() - 0.5) * 2; e.prev?.copy?.(e.pos); ai.follow = false; return { mx: 0, mz: 0 }; }
     if (e.mate) return towards(e, e.mate.pos.x, e.mate.pos.z);
-    if (ctx.dist > 5) { ctx.face?.(ctx.dx, ctx.dz); return { mx: ctx.dx, mz: ctx.dz }; }
+    // classic follow: start past 10 blocks, stop within 2
+    if (ctx.dist > F.start) ai.follow = true; else if (ctx.dist < F.stop) ai.follow = false;
+    if (ai.follow) { ctx.face?.(ctx.dx, ctx.dz); return { mx: ctx.dx, mz: ctx.dz }; }
     return wander(e, ai, R, 0.7);
   }
+  if (e.type === 'greymaw' && R() < 0.002 && !ai.prey) { let best = null, bd = 12; for (const o of ents.list) if ((o.type === 'woolback' || o.type === 'burrowkit' || o.type === 'duskfox') && !o.dead) { const d = dist(e, o); if (d < bd) { bd = d; best = o; } } ai.prey = best; }   // wild wolves hunt sheep, rabbits and foxes
+  if (ai.prey) { if (ai.prey.dead || dist(e, ai.prey) > 20 || R() < 0.002) ai.prey = null; else return attack(ai.prey, e.def.damage || TAMING.greymaw.bite); }
   if (e.type === 'hearthcat' && ctx.dist < 5 && !tempted(e, ctx) && !SPECIES.hearthcat.tame.items.includes(ITEMS[p.held?.()?.id]?.name)) return { mx: -ctx.dx, mz: -ctx.dz };
   return wander(e, ai, R);
 };
+// classic wolf targets: whoever hurt the owner, whatever the owner hit last, and skeletons; never creepers, never the
+// owner's other tamed animals or followers. game._petFoes (src/pets) holds the owner's attacker and last target.
+const SKELETONS = new Set(['bone_archer', 'frost_archer', 'bog_archer', 'cinder_skeleton']);
+export function petFoe(ents, e, p, g, mods) {
+  const ok = o => o && !o.dead && o !== e && o.type !== 'bloomer' && !o.def?.boss && !(o.tamed && o.owner === e.owner) && !(o.sworn && o.sworn === e.owner) && dist(e, o) < 16 + (mods?.reach || 0);
+  const f = g?._petFoes?.[e.owner] || g?._petFoes?.player;
+  if (f) { if (ok(f.attacker) && (g.ticks ?? 0) - f.attackedAt < 200) return f.attacker; if (!mods?.skittish && ok(f.target) && (g.ticks ?? 0) - f.targetAt < 200) return f.target; }
+  if (mods?.skittish) return null;
+  for (const o of ents.list) if (SKELETONS.has(o.type) && ok(o) && dist(e, o) < 12) return o;
+  return null;
+}
 // duskfox: sleeps by day, hunts clucklings and burrowkits at night, raids bramble bushes, wary of the player
 AI.fox = (ents, e, ctx) => {
   const ai = e.ai, g = ctx.game, R = Math.random;
@@ -353,6 +426,7 @@ const W = ['ocean', 'deep_ocean', 'river'];
 export const SPAWN_ROWS = [
   ['creature', { type: 'lowhorn', w: 8, n: [2, 4], ground: ['grass'], notBiomes: ['desert', 'dark_forest'] }],
   ['creature', { type: 'dunrunner', w: 5, n: [2, 4], ground: ['grass'], biomes: ['plains', 'savanna', 'meadow'] }],
+  ['creature', { type: 'longear', w: 1, n: [1, 3], ground: ['grass'], biomes: ['plains', 'meadow'] }],
   ['creature', { type: 'burrowkit', w: 4, n: [2, 3], ground: ['grass', 'snowy_grass', 'sand'], biomes: ['plains', 'meadow', 'desert', 'snowy_tundra', 'forest', 'birch_forest', 'pine_taiga'] }],
   ['creature', { type: 'craghorn', w: 6, n: [1, 3], ground: ['grass', 'stone', 'snow_block', 'snowy_grass'], biomes: ['stony_peaks', 'snowy_peaks'] }],
   ['creature', { type: 'greymaw', w: 3, n: [2, 4], ground: ['grass', 'snowy_grass'], biomes: ['forest', 'pine_taiga', 'snowy_tundra', 'birch_forest'], cap: 4 }],
@@ -368,14 +442,17 @@ export const SPAWN_ROWS = [
 export const onAnimalSpawn = (E, e) => { if (Math.random() < 0.1) makeBaby(e); };
 
 // ---------- persistence: tamed, named, leashed, dyed or baby animals survive a reload ----------
-const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT', 'saddled', 'barding'];   // saddle and barding: parity riding
+// saddle and barding: parity riding; collar, chest, horse stats (hs), maxHealth, bred and pet (stats, bond, lineage): src/pets
+const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT', 'saddled', 'barding', 'collar', 'chest', 'hs', 'maxHealth', 'bred', 'pet'];
+export const keeps = e => SPECIES[e.type] && !e.dead && !!(e.tamed || e.tag || e.leash || e.wool || e.age < 0 || e.persist || e.bred);
+export function snapshotOne(e) {
+  const o = { type: e.type, x: +e.pos.x.toFixed(2), y: +e.pos.y.toFixed(2), z: +e.pos.z.toFixed(2), health: e.health, dim: e.dim };
+  for (const k of KEEP) if (e[k] !== undefined && e[k] !== null && e[k] !== false) o[k] = e[k];
+  if (e.leash) o.leash = e.leash.holder === 'player' ? { holder: 'player' } : { x: e.leash.x, y: e.leash.y, z: e.leash.z };
+  return o;
+}
 export function snapshot(list) {
-  return list.filter(e => SPECIES[e.type] && !e.dead && (e.tamed || e.tag || e.leash || e.wool || e.age < 0)).map(e => {
-    const o = { type: e.type, x: +e.pos.x.toFixed(2), y: +e.pos.y.toFixed(2), z: +e.pos.z.toFixed(2), health: e.health, dim: e.dim };
-    for (const k of KEEP) if (e[k] !== undefined && e[k] !== null && e[k] !== false) o[k] = e[k];
-    if (e.leash) o.leash = e.leash.holder === 'player' ? { holder: 'player' } : { x: e.leash.x, y: e.leash.y, z: e.leash.z };
-    return o;
-  });
+  return list.filter(keeps).map(snapshotOne);
 }
 export function restore(game, o) {
   const e = game.entities.spawn(o.type, o.x, o.y, o.z); if (!e) return null;
@@ -384,9 +461,13 @@ export function restore(game, o) {
   if (o.health) e.health = o.health;
   if (o.leash) e.leash = o.leash;
   if (o.wool || o.sheared) tintWool(e);
+  if (o.collar) tintCollar(e);
   return e;
 }
 let pending = null, lastGame = null;
+// animals that are not in the loaded world any more (left behind in another realm): restored when it is visited
+export function queueRestore(list) { if (list?.length) pending = (pending || []).concat(list); }
+export const pendingAnimals = () => pending || [];
 
 // ---------- install and system ----------
 let installed = false;
@@ -394,7 +475,7 @@ export function install() {
   if (installed) return; installed = true;
   for (const [cat, row] of SPAWN_ROWS) addSpawn('overworld', cat, row);
   const use = ({ game, ent, stack }) => { useOnAnimal(game, ent, stack); };
-  const names = new Set(['shears', 'lead', 'name_tag', 'bucket', ...Object.values(SPECIES).flatMap(s => [...s.breed, ...(s.tame?.items || []), ...Object.keys(s.temper || {}), ...(s.heal || [])])]);
+  const names = new Set(['shears', 'lead', 'name_tag', 'bucket', ...Object.values(SPECIES).flatMap(s => [...s.breed, ...(s.tame?.items || []), ...(s.heal || [])]), ...Object.keys(HORSE.food), 'chest']);
   for (const n of names) if (B[n] !== undefined && ITEMS[B[n]]) ITEMS[B[n]].onUseEntity = use;
   for (const d of Object.values(ITEMS)) if (d?.dye) d.onUseEntity = use;
   ITEMS[B.egg].onUse = ({ game }) => { throwEgg(game); };

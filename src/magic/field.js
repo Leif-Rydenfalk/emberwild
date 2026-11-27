@@ -12,6 +12,7 @@ import { BLOCKS } from '../blocks.js';
 import { ASPECTS } from './aspects.js';
 import { emanationOf, AK, AI } from './emanation.js';
 import { ESS_EMIT } from './essence.js';
+import { HOOKS } from '../registry.js';
 
 export const CELL = 4, R = 8, SPAN = Math.ceil(R / CELL);   // query reach in cells
 export const NEUTRAL = 0.05;                                 // below this the field changes nothing anywhere
@@ -92,12 +93,14 @@ export class AuraField {
     const cx = Math.floor(Math.floor(x) / CELL), cy = Math.floor(Math.floor(y) / CELL), cz = Math.floor(Math.floor(z) / CELL);
     const k = this.dimKey() + cx + ',' + cy + ',' + cz, ep = this.epochSum(cx, cy, cz);
     const hit = this.fcache.get(k);
-    if (hit && hit.ep === ep && this.now - hit.t < TTL) { this.stats.hits++; return hit.f; }
+    if (hit && hit.ep === ep && this.now - hit.t < TTL) { this.stats.hits++; return HOOKS.fieldAt.length ? this.living(x, y, z, hit.f) : hit.f; }
     const f = this.compute(cx, cy, cz);
     if (this.fcache.size > 6000) { let n = 0; for (const kk of this.fcache.keys()) { this.fcache.delete(kk); if (++n > 2000) break; } }
     this.fcache.set(k, { ep, t: this.now, f });
-    return f;
+    return HOOKS.fieldAt.length ? this.living(x, y, z, f) : f;
   }
+  // living things on top of the cached block field (HOOKS.fieldAt: pets at home); never cached, they move
+  living(x, y, z, f) { for (const h of HOOKS.fieldAt) { const r = h(this, x, y, z, f); if (r) f = r; } return f; }
   compute(cx, cy, cz) {
     const qx = cx * CELL + CELL / 2, qy = cy * CELL + CELL / 2, qz = cz * CELL + CELL / 2;
     const raw = new Float64Array(AK.length);

@@ -13,19 +13,36 @@ import { planFor } from '../structgen/index.js';
 import { EmpireSim, endRaid, campDestroyed, outpostDestroyed, seatBlow, killed, HOUR, threatOf } from './sim.js';
 import { Arc, villageNeeds, lacks } from '../world/arc.js';
 import { corruptPatch, cleanseAround, isCorrupt, CLEANSERS } from './corrupt.js';
-import { FACTIONS, SEAT_CELL } from './lore.js';
+import { FACTIONS, REALM_FACTIONS, SEAT_CELL } from './lore.js';
+import { MOBS } from '../entities.js';
+import { newSquad, intent, morale as squadMorale } from '../army/squad.js';
+import { keyOfPlayer } from '../pets/index.js';
 import { makeFolk, spawnFolk } from '../mobs/folk.js';
 import { newSettlement } from '../villagers/index.js';
 import '../mobs/empire.js';
+import { HERO } from '../balance.js';
+import { GIFTS } from '../villagers/trade.js';
+import { RAID_STATE } from '../raids.js';
 
 export const LIVE = { raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
-const S = { sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
+const S = { sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
 export const EMPIRES = S;
-export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.cache = new Map(); }
+export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.queue = []; S.cache = new Map(); }
 
 // ---------- world access (single player or the MP server) ----------
-const overworld = g => g.worlds?.[0] || (g.world?.dim === 0 ? g.world : null);
-const ents0 = g => g.ents?.[0] || (g.world?.dim === 0 ? g.entities : null);
+const worldOf = (g, dim = 0) => g.worlds?.[dim] || ((g.world?.dim | 0) === dim ? g.world : null);
+const entsOf = (g, dim = 0) => g.ents?.[dim] || ((g.world?.dim | 0) === dim ? g.entities : null);
+const overworld = g => worldOf(g, 0);
+const ents0 = g => entsOf(g, 0);
+const nearDim = (g, dim, x, z, r) => playersOf(g).filter(q => q.dim === dim && Math.hypot(q.p.pos.x - x, q.p.pos.z - z) < r);
+// the realms' troops (lore & realms builder's mobs, src/mobs/realm_folk.js; a missing one falls back to one that exists)
+const has = t => !!MOBS[t];
+export const REALM_TROOPS = {
+  gilded_hoard: { ruler: ['cinder_thane', 'ember_haggler'], mage: ['lampwraith', 'ember_haggler'], captain: ['cinder_thane', 'ember_haggler'], reaver: ['ember_haggler'], cleaver: ['cinder_thane', 'ember_haggler'], ironhorn: ['cinder_boar'], hexwright: ['lampwraith', 'ember_haggler'], gloom_magus: ['lampwraith', 'ember_haggler'], bog_crone: ['ember_haggler'], reaver_captain: ['cinder_thane', 'ember_haggler'], warlord: ['cinder_thane', 'ember_haggler'] },
+  silt_throne_vale: { ruler: ['cinder_skeleton'], mage: ['bog_crone', 'cinder_skeleton'], captain: ['greyed_haggler', 'cinder_skeleton'] },
+  shuttered_court_isles: { ruler: ['pale_shell'], mage: ['mirror_magus', 'gloom_magus', 'voidling'], captain: ['pale_shell'] },
+};
+export function troopIn(faction, role, fallback) { const L = REALM_TROOPS[faction]?.[role]; if (L) for (const t of L) if (has(t)) return t; return fallback; }
 export function playersOf(g) {
   if (g.sessions) return [...g.sessions].filter(s => s.player).map(s => ({ p: s.player, dim: s.dim ?? 0, id: String(s.id ?? s.name ?? 'p') }));
   return g.player ? [{ p: g.player, dim: g.world?.dim | 0, id: 'p' }] : [];
@@ -49,7 +66,7 @@ function surfaceNear(w, x0, y0, z0, rmin, rmax, rand = Math.random) {
 // ---------- discovery: the seats and outposts near players (deterministic sites of the world plan) ----------
 function seatInfo(g, s, kind) {
   const p = g.gen.st.planOf(s), E = p.empire;
-  return { id: s.id, kind, x: s.x, z: s.z, y: E.y ?? s.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: E.posts.slice(0, 24), r: s.r || 60, alive: [], next: 0, rulerSpawned: false, destroyed: false, built: true };
+  return { id: s.id, kind, x: s.x, z: s.z, y: E.y ?? s.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: E.posts.slice(0, 24), caged: E.caged || [], r: s.r || 60, alive: [], next: 0, rulerSpawned: false, destroyed: false, built: true };
 }
 function discover(g, px, pz) {
   const st = g.gen?.st; if (!st?._cell) return;
@@ -58,21 +75,58 @@ function discover(g, px, pz) {
   const R = LIVE.discoverR;
   for (let gx = Math.floor((px - R) / SEAT_CELL); gx <= Math.floor((px + R) / SEAT_CELL); gx++) for (let gz = Math.floor((pz - R) / SEAT_CELL); gz <= Math.floor((pz + R) / SEAT_CELL); gz++) {
     let s = null; try { s = st._cell('empire_seat', gx, gz); } catch (e) { s = null; }
-    if (!s || S.sites[s.id]) continue;
-    const info = seatInfo(g, s, 'seat'); S.sites[s.id] = info;
-    S.sim.ensure({ id: s.id, x: s.x, z: s.z, y: info.y, faction: info.faction, name: info.name });
+    if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.unshift({ s, kind: 'seat' });
   }
   const OC = 3600, R2 = 6000;
   for (let gx = Math.floor((px - R2) / OC); gx <= Math.floor((px + R2) / OC); gx++) for (let gz = Math.floor((pz - R2) / OC); gz <= Math.floor((pz + R2) / OC); gz++) {
     let s = null; try { s = st._cell('empire_outpost', gx, gz); } catch (e) { s = null; }
-    if (!s || S.sites[s.id]) continue;
-    const info = seatInfo(g, s, 'outpost');
+    if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'outpost' });
+  }
+}
+// in the Ember realm and the Void: the realm seats round the player (structures.js near, dims 1 and 2)
+function discoverRealm(g, dim, px, pz) {
+  const st = g.gen?.st; if (!st?.near) return;
+  const key = 'd' + dim + ':' + Math.floor(px / 1000) + ',' + Math.floor(pz / 1000);
+  if (S.seen[key]) return; S.seen[key] = 1;
+  let list = []; try { list = st.near(dim, px - 1500, pz - 1500, px + 1500, pz + 1500).filter(s => (s.kind || s.type) === 'realm_seat'); } catch (e) { list = []; }
+  for (const s of list) if (!S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'realm' });
+}
+// planning a seat costs a few ms: one queued site is planned per strategic step (every 20 ticks), never a burst
+export function planQueued(g, n = 1) {
+  for (let k = 0; k < n && S.queue.length; k++) {
+    const { s, kind, composed, near } = S.queue.shift();
+    if (S.sites[s.id]) continue;
+    const info = seatInfo(g, s, kind === 'realm' ? 'seat' : kind); if (composed) { info.composed = true; info.near = !!near; info.site = s; }
+    if (kind === 'realm') {
+      info.dim = s.dim; info.site = s;
+      const R = REALM_FACTIONS[s.faction];
+      // the Ash Vale ossuary is an outpost of the overworld Silt Throne when one is known
+      const of = R?.of && [...S.sim.E.values()].filter(e => e.faction === R.of && !e.realm).sort((a, b) => Math.hypot(a.x, a.z) - Math.hypot(b.x, b.z))[0];
+      if (of) { info.kind = 'outpost'; info.emp = of.id; S.sites[s.id] = info; of.outposts.push({ id: s.id, x: s.x * 8, z: s.z * 8, built: true }); continue; }
+      S.sites[s.id] = info;
+      const scale = s.dim === 1 ? 8 : 1;   // the Hoard's reach in overworld blocks (the Ember realm is the classic 1:8)
+      S.sim.ensure({ id: s.id, x: s.x * scale, z: s.z * scale, y: info.y, faction: s.faction, name: info.name, realm: s.dim, noRaids: s.dim === 2 || s.faction === 'silt_throne_vale' });
+      continue;
+    }
+    if (kind === 'seat') { S.sites[s.id] = info; S.sim.ensure({ id: s.id, x: s.x, z: s.z, y: info.y, faction: info.faction, name: info.name }); continue; }
     // the outpost serves the seat of its seat cell, or the nearest seat of its faction
     let emp = null, bd = 1e18;
-    for (const e of S.sim.E.values()) { const d = Math.hypot(e.x - s.x, e.z - s.z); if ((Math.floor(e.x / SEAT_CELL) === Math.floor(s.x / SEAT_CELL) && Math.floor(e.z / SEAT_CELL) === Math.floor(s.z / SEAT_CELL)) || (e.faction === info.faction && d < bd)) { if (d < bd) { bd = d; emp = e; } } }
+    for (const e of S.sim.E.values()) { const d = Math.hypot(e.x - s.x, e.z - s.z); const same = Math.floor(e.x / SEAT_CELL) === Math.floor(s.x / SEAT_CELL) && Math.floor(e.z / SEAT_CELL) === Math.floor(s.z / SEAT_CELL); if ((same || e.faction === info.faction) && d < bd) { bd = d; emp = e; } }
     info.emp = emp?.id ?? null; S.sites[s.id] = info;
     if (emp && !emp.outposts.some(o => o.id === s.id)) emp.outposts.push({ id: s.id, x: s.x, z: s.z, built: true });
   }
+}
+
+// a site placed by a composition slot (the worldgen builder's scenes): { kind: 'empire_outpost' | 'war_camp', x, z, id,
+// allowNearSpawn }. Its garrison is kept small near spawn (at most 2, no captain) and it is never a raid base there.
+export function adoptSite(g, slot) {
+  if (!slot || S.sites[slot.id] || S.queue.some(q => q.s.id === slot.id)) return false;
+  const kind = slot.kind === 'war_camp' ? 'war_camp' : 'empire_outpost';
+  const s = Object.assign({ type: kind, kind, r: 30 }, slot, { kind, type: kind });
+  if (kind === 'war_camp') { S.sites[s.id] = { id: s.id, kind: 'camp', emp: null, x: s.x, z: s.z, y: null, faction: s.faction, alive: [], next: 0, built: true, destroyed: false, posts: [], composed: true, near: !!slot.allowNearSpawn, site: s };
+    try { const p = planFor(s, g.gen.st.T, g.gen.st.seed); Object.assign(S.sites[s.id], { y: p.empire.y, heart: p.empire.heart, posts: p.empire.posts }); } catch (e) { /* planned on first visit */ } return true; }
+  S.queue.push({ s, kind: 'outpost', composed: true, near: !!slot.allowNearSpawn });
+  return true;
 }
 
 // ---------- targets: the players' homes and the hamlets, with their worth ----------
@@ -92,10 +146,15 @@ function targetsOf(g) {
   return out;
 }
 function safeDanger(g, x, y, z) { try { return dangerAt(g, x, y, z); } catch (e) { return 0; } }
-// the players' power: armour, level, the best weapon (0 .. ~2)
-export function powerOf(p) {
+// the players' power: armour, level, and the band at their side (sworn followers and tamed pets near them)
+export function powerOf(p, g = null) {
   let armor = 0; for (const a of p.armor || []) if (a) armor += ITEMS[a.id]?.armor?.points ?? ITEMS[a.id]?.defense ?? 2;
-  return Math.min(1, armor / 20) + Math.min(1, (p.level || 0) / 30);
+  let band = 0;
+  if (g) {
+    const key = keyOfPlayer(p), E = ents0(g);
+    for (const o of E?.list || []) if (!o.dead && (o.sworn === key || (o.tamed && (o.owner === key || o.owner === 'player' || o.owner === p))) && Math.hypot(o.pos.x - p.pos.x, o.pos.z - p.pos.z) < 48) band += o.sworn ? 0.12 : 0.06;
+  }
+  return Math.min(1, armor / 20) + Math.min(1, (p.level || 0) / 30) + Math.min(1, band);
 }
 
 // ---------- the world arc: milestones observed from the players ----------
@@ -114,9 +173,9 @@ function observe(g) {
 function strategic(g) {
   const hour = hourOf(g);
   if (hour <= S.sim.hour) return;
-  for (const q of playersOf(g)) if (q.dim === 0) discover(g, q.p.pos.x, q.p.pos.z);
+  for (const q of playersOf(g)) { if (q.dim === 0) discover(g, q.p.pos.x, q.p.pos.z); else discoverRealm(g, q.dim, q.p.pos.x, q.p.pos.z); }
   const sp = g.worldSpawn || [0, 64, 0];
-  const targets = targetsOf(g), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p)));
+  const targets = targetsOf(g), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
   const homes = targets.filter(t => t.kind === 'home');
   const diff = difficulty(g), rules = { spawning: g.rules?.doMobSpawning !== false, griefing: griefOn(g) };
   const steps = Math.min(72, hour - S.sim.hour);
@@ -225,18 +284,39 @@ function tickLive(g) {
       if (--L.timer <= 0) { L.pending = (R.waves[L.wave] || []).slice(); L.wave++; L.total = L.pending.length; L.state = 'wave'; }
       continue;
     }
+    // the Hoard comes up through a ruined gate near the target when there is one (classic: piglins out of portals)
+    if (e.realm === 1 && L.gate === undefined) { L.gate = null; try { const gs = g.gen?.st?.near?.(0, t.x - 300, t.z - 300, t.x + 300, t.z + 300).filter(q => (q.kind || q.type) === 'ruined_gate'); if (gs?.length) { const q = gs.reduce((a, b) => (Math.hypot(a.x - t.x, a.z - t.z) < Math.hypot(b.x - t.x, b.z - t.z) ? a : b)); L.gate = [q.x, q.y ?? t.y ?? 64, q.z]; } } catch (err) { L.gate = null; } }
     for (let k = 0; k < 3 && L.pending.length; k++) {
-      const at = surfaceNear(w, t.x, t.y ?? 64, t.z, 28, 44); if (!at) break;
-      const m = E.spawn(L.pending[0], ...at); if (!m) break;
+      const at = L.gate ? surfaceNear(w, L.gate[0], L.gate[1], L.gate[2], 3, 10) : surfaceNear(w, t.x, t.y ?? 64, t.z, 28, 44); if (!at) break;
+      const kind = REALM_TROOPS[e.faction] ? troopIn(e.faction, L.pending[0], L.pending[0]) : L.pending[0];
+      const m = E.spawn(kind, ...at); if (!m) break;
       L.pending.shift(); L.ids.push(m.id);
       m.raid = 'emp:' + rid; m.emp = e.id; m.faction = e.faction; m.ai.goal = [t.x, t.z];
       if (m.type === 'warlord') { m.health = m.def.health * 1.5; }
     }
+    if ((g.ticks | 0) % 10 === 0) bandStep(g, E, L, t);
     if (!L.pending.length && !alive()) {
       if (L.wave >= R.waves.length) finish(g, e, rid, 'won', 0);
       else { L.state = 'pause'; L.timer = LIVE.pause; }
     }
   }
+}
+// the raid band moves as one squad (src/army/squad.js, the same rules followers use from the other side):
+// order 'attack' anchored on the target, the captain or warlord leads, morale breaks under losses
+function bandStep(g, E, L, t) {
+  const sq = L.squad ||= newSquad({ id: 'raid', side: 'foe', order: 'attack', anchor: { x: t.x, y: t.y ?? 64, z: t.z } });
+  const members = L.ids.map(id => E.list.find(o => o.id === id && !o.dead)).filter(Boolean);
+  if (!members.length) return;
+  const lead = members.find(m => m.def.captain || m.type === 'warlord') || members[0];
+  const foes = [];
+  for (const q of near0(g, t.x, t.z, LIVE.raidR)) foes.push({ id: 'p:' + q.id, x: q.p.pos.x, z: q.p.pos.z, hp: q.p.health ?? 20, maxHp: 20 });
+  for (const o of E.list) if (!o.dead && (o.def?.folk || o.def?.golem || o.sworn || o.tamed) && Math.hypot(o.pos.x - t.x, o.pos.z - t.z) < LIVE.raidR) foes.push({ id: o.id, x: o.pos.x, z: o.pos.z, hp: o.health, maxHp: o.def?.health });
+  L.lost = (L.lostBase ?? 0) + Math.max(0, (L.total || 0) - members.length - L.pending.length);
+  const leader = { id: lead.id, x: lead.pos.x, z: lead.pos.z, yaw: lead.yaw };
+  members.forEach((m, i) => {
+    const mo = squadMorale({ leaderNear: Math.hypot(lead.pos.x - m.pos.x, lead.pos.z - m.pos.z) < 12, allies: members.length, foes: foes.length, lost: L.lost, health: m.health / (m.def.health || 20), bold: m.bold ? 0.1 : 0 });
+    m.sqIntent = m === lead ? null : intent(sq, { id: m.id, x: m.pos.x, z: m.pos.z }, i, { leader, foes, morale: mo });
+  });
 }
 function finish(g, e, rid, result, survivors) {
   const R = e.raid, t = R.target, w = overworld(g);
@@ -258,50 +338,59 @@ function finish(g, e, rid, result, survivors) {
 }
 
 // ---------- garrisons, patrols, hearts, camps ----------
-const TROOP = { ruler: 'warlord', mage: 'gloom_magus', captain: 'reaver_captain', soldier: null, guard: 'cleaver', jailer: 'cleaver', gate: 'reaver', servant: 'reaver' };
+const TROOP = { ruler: 'warlord', mage: null, captain: 'reaver_captain', soldier: null, guard: 'cleaver', jailer: 'cleaver', gate: 'reaver', servant: 'reaver' };
 function troopFor(info, post, r) {
+  if (post.tag === 'mage') { const u = r(); return info.faction === 'shuttered_court' && u < 0.3 ? 'mirror_magus' : u < 0.5 ? 'hexwright' : 'gloom_magus'; }   // the mansion's evokers, our dark mages, the court's illusioners
   const t = TROOP[post.tag];
   if (t) return t;
-  const T = FACTIONS[info.faction]?.troops || { reaver: 1, cleaver: 1 };
+  const T0 = (FACTIONS[info.faction] || REALM_FACTIONS[info.faction])?.troops || { reaver: 1, cleaver: 1 };
+  const T = Object.fromEntries(Object.entries(T0).filter(([k]) => has(k))); if (!Object.keys(T).length) T.reaver = 1;
   let sum = 0; for (const k in T) sum += T[k]; let u = r() * sum;
   for (const k in T) { u -= T[k]; if (u <= 0) return k; }
   return 'reaver';
 }
 const CAP = { seat: 14, outpost: 5, camp: 4 };
 function garrisons(g) {
-  const E = ents0(g), w = overworld(g); if (!E || !w) return;
   for (const info of Object.values(S.sites)) {
     if (info.destroyed) continue;
-    const e = S.sim.E.get(info.kind === 'seat' ? info.id : info.emp); if (!e || e.fallen) continue;
-    const here = near0(g, info.x, info.z, info.kind === 'seat' ? LIVE.garrisonR + 40 : LIVE.buildR);
+    const dim = info.dim | 0, E = entsOf(g, dim), w = worldOf(g, dim); if (!E || !w) continue;
+    // a composed site with no empire found yet keeps a small band of its own (pool), so the valley is never empty
+    const e = S.sim.E.get(info.kind === 'seat' ? info.id : info.emp) || (info.composed ? (info.pool ||= { id: info.id, army: 6, ruler: false, faction: info.faction || 'unbelled_host', pool: true }) : null);
+    if (!e || e.fallen) continue;
+    const here = nearDim(g, dim, info.x, info.z, info.kind === 'seat' ? LIVE.garrisonR + 40 : LIVE.buildR);
     if (!here.length) continue;
     // a camp is raised in the world the first time a player comes near (only on land no player has built on)
     if (info.kind === 'camp' && !info.built) { buildCamp(g, w, info); continue; }
     // the heart: the seat's summoning cage, the outpost's war standard, the camp's horn post
-    if (info.heart && near0(g, info.heart[0], info.heart[2], LIVE.heartR).length && w.loadedAt(info.heart[0], info.heart[2])) {
+    if (info.heart && nearDim(g, dim, info.heart[0], info.heart[2], LIVE.heartR).length && w.loadedAt(info.heart[0], info.heart[2])) {
       info.want ??= heartBlock(g, info);
       const b = w.get(...info.heart);
-      if (b >= 0 && info.want != null && b !== info.want) heartBroken(g, e, info);
+      if (b >= 0 && info.want != null && b !== info.want) { if (e.pool) { info.destroyed = true; S.arc.event('outpost'); } else heartBroken(g, e, info); }
     }
+    // the caged bellward of an outpost, once (free it and it fights for you, as the classic caged golem) and its gleaner (the caged allay)
+    if (info.caged?.length && !info.cagedDone && w.loadedAt(info.caged[0][0], info.caged[0][2])) { info.cagedDone = true; for (const [cx, cy, cz, mob] of info.caged) E.spawn(mob || 'bellward', cx + 0.5, cy + (mob === 'gleaner' ? 0.3 : 0), cz + 0.5); }
     if (!spawningOn(g) || e.army <= 0) continue;
     info.alive = info.alive.filter(id => E.list.some(o => o.id === id && !o.dead));
-    const cap = info.kind === 'seat' ? Math.min(CAP.seat, 4 + Math.floor(e.army / 8)) : CAP[info.kind];
+    const cap = info.near ? 2 : info.kind === 'seat' ? Math.min(CAP.seat, 4 + Math.floor(e.army / 8)) : CAP[info.kind];
     if (info.alive.length >= cap || (g.ticks || 0) < info.next) continue;
     if (!info.posts.length) continue;
     const r = rnd((g.ticks | 0) ^ info.id), k = (info.k = ((info.k || 0) + 1) % info.posts.length), post = info.posts[k];
     if (!w.loadedAt(post.x, post.z)) continue;
     let type = troopFor(info, post, r);
-    if (type === 'warlord') { if (info.rulerSpawned || !e.ruler) type = 'cleaver'; }
+    if (REALM_TROOPS[info.faction]) type = troopIn(info.faction, post.tag === 'ruler' ? 'ruler' : post.tag === 'mage' ? 'mage' : post.tag === 'captain' ? 'captain' : type, has(type) ? type : 'voidling');
+    if (info.near && type !== 'reaver' && type !== 'cleaver') type = 'reaver';   // a gentle composed camp near spawn
+    const ruling = post.tag === 'ruler' && (type === 'warlord' || REALM_TROOPS[info.faction]);
+    if (ruling && (info.rulerSpawned || !e.ruler)) type = REALM_TROOPS[info.faction] ? troopIn(info.faction, 'captain', type) : 'cleaver';
     const m = E.spawn(type, post.x + 0.5, post.y, post.z + 0.5); if (!m) continue;
     m.emp = e.id; m.faction = e.faction; m.ai.home = [post.x, post.y, post.z];
-    if (type === 'warlord') { info.rulerSpawned = true; m.empRuler = e.id; m.health = m.def.health * 2; }
+    if (ruling && !info.rulerSpawned && e.ruler) { info.rulerSpawned = true; m.empRuler = e.id; m.health = m.def.health * 2; }
     info.alive.push(m.id); info.next = (g.ticks || 0) + 200;
   }
 }
 function heartBlock(g, info) {
   try {
     const kind = info.kind === 'seat' ? 'empire_seat' : info.kind === 'outpost' ? 'empire_outpost' : 'war_camp';
-    const site = info.kind === 'camp' ? info.site : g.gen.st.find(0, info.x, info.z);
+    const site = info.site || g.gen.st.find(0, info.x, info.z);
     if (!site) return null;
     const p = planFor(site.kind ? site : Object.assign({ kind, type: kind }, site), g.gen.st.T, g.gen.st.seed);
     let v = null; const [x, y, z] = info.heart;
@@ -348,6 +437,7 @@ function patrols(g) {
 
 // ---------- dormant villages: they wake when a player brings what they lack ----------
 function revive(g) {
+  if (g.villagers?.ownsRevival) return;                   // one wake rule: src/villagers runs it (staged, with this arc's needs)
   const w = overworld(g), st = g.gen?.st; if (!w || !st) return;
   for (const q of playersOf(g)) {
     if (q.dim !== 0) continue;
@@ -361,6 +451,7 @@ function revive(g) {
   }
 }
 export function wake(g, s, bell) {
+  if (g.villagers?.wake) { const sett = g.villagers.wake(s, bell); S.arc.revived[s.id] ??= S.arc.hours; return sett; }   // src/villagers: survivors and the staged waking
   S.arc.revived[s.id] = S.arc.hours; S.arc.event('revived');
   const sett = g.folk?.settlementNear?.(bell[0], bell[2], 24) || newSettlement(g, 'rev:' + s.id, bell.slice(), 40);
   const w = overworld(g);
@@ -395,7 +486,7 @@ function hook(g) {
   if (S.hook === g.events || !g.events) return; S.hook = g.events;
   g.events.on('kill', (m) => {
     if (!m || m.emp == null) return;
-    const e = S.sim.E.get(m.emp); if (!e) return;
+    const e = S.sim.E.get(m.emp); if (!e) { const pool = S.sites[m.emp]?.pool; if (pool) pool.army = Math.max(0, pool.army - 1); return; }
     killed(e);
     if (m.empRuler != null && seatBlow(e, 'ruler')) fell(g, e);
   });
@@ -426,6 +517,51 @@ HOOKS.click.push((g, kind) => {
   return true;
 });
 
+// ---------- the hero: folk near a hero toss gifts (classic: within 5 blocks, every 600 + rand(6000) ticks) ----------
+export function heroGifts(g, rand = Math.random) {
+  const E = ents0(g); if (!E) return 0;
+  let n = 0;
+  for (const q of playersOf(g)) {
+    if (q.dim !== 0 || !(q.p.fx?.level?.('hero') > 0)) continue;
+    for (const f of E.list) {
+      if (f.dead || !f.def?.folk || f.def.golem || Math.hypot(f.pos.x - q.p.pos.x, f.pos.z - q.p.pos.z) > HERO.giftR) continue;
+      if ((f.heroGiftAt ?? 0) > (g.ticks | 0)) continue;
+      const first = f.heroGiftAt === undefined;
+      f.heroGiftAt = (g.ticks | 0) + HERO.giftCd[0] + Math.floor(rand() * (HERO.giftCd[1] - HERO.giftCd[0]));
+      if (first) continue;   // the first sight of the hero starts the folk's cooldown, as classic
+      const pool = GIFTS[f.folk?.prof] || GIFTS.none, [name, cnt] = pool[Math.floor(rand() * pool.length)];
+      if (B[name] === undefined) continue;
+      E.dropItem?.(B[name], cnt, (f.pos.x + q.p.pos.x) / 2, f.pos.y + 1, (f.pos.z + q.p.pos.z) / 2); n++;
+    }
+  }
+  return n;
+}
+// ---------- the raid bar: a thin glyph bar at the top of the screen while a raid is on near you ----------
+export function raidProgress(g) {
+  const p = !g.sessions && g.player; if (!p || g.world?.dim !== 0) return null;
+  for (const r of RAID_STATE.raids || []) if (r.state !== 'over' && Math.hypot(p.pos.x - r.x, p.pos.z - r.z) < 96) return { f: r.state === 'wave' ? r.progress() : 1, wave: r.wave, waves: r.waves };
+  for (const [rid, L] of Object.entries(S.live)) {
+    const e = S.sim.E.get(L.emp), t = e?.raid?.target; if (!t || Math.hypot(p.pos.x - t.x, p.pos.z - t.z) > LIVE.raidR) continue;
+    return { f: L.state === 'wave' && L.total ? (L.ids.length + L.pending.length) / L.total : 1, wave: L.wave, waves: e.raid.waves.length, rid };
+  }
+  return null;
+}
+function raidBar(g) {
+  if (typeof document === 'undefined' || g.headless) return;
+  let el = S.bar;
+  const st = raidProgress(g);
+  if (!st) { if (el) el.style.display = 'none'; return; }
+  if (!el) {
+    el = S.bar = document.createElement('div');
+    el.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:6px;pointer-events:none;z-index:20;font:14px monospace;color:#c04050;text-shadow:0 0 3px #000';
+    el.innerHTML = '<span>ᛝ</span><div style="width:180px;height:5px;background:#1a1014;border:1px solid #000"><div style="height:100%;background:#a02838;width:100%"></div></div><span></span>';
+    document.body.appendChild(el);
+  }
+  el.style.display = 'flex';
+  el.children[1].firstChild.style.width = Math.round(Math.max(0, Math.min(1, st.f)) * 100) + '%';
+  el.children[2].textContent = '·'.repeat(Math.max(0, st.waves - st.wave));   // waves still to come, as dots
+}
+
 // ---------- the system ----------
 export const empiresSystem = system({
   name: 'empires', perPlayer: false,
@@ -438,7 +574,8 @@ export const empiresSystem = system({
     tickLive(g);
     const t = g.ticks | 0;
     if (t % 200 === 0) observe(g);
-    if (t % 20 === 0) { strategic(g); omens(g); garrisons(g); patrols(g); }
+    if (t % 20 === 0) { planQueued(g); strategic(g); omens(g); garrisons(g); patrols(g); heroGifts(g); }
+    if (t % 10 === 5) raidBar(g);
     if (t % 100 === 50) applyPending(g);
     if (t % LIVE.reviveEvery === 100) revive(g);
   },

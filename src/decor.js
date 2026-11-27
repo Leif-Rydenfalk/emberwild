@@ -164,7 +164,7 @@ function decorItemUse({ game, hit, stack }) {
   const [x, y, z] = pos, k = dkey(game.world.dim, x, y, z);
   const rec = { kind, a, yaw: game.player.yaw, item: stack.id };
   if (kind === 'sign') rec.text = ['', '', '', ''];
-  if (kind === 'banner') rec.banner = stack.banner || { base: 'white', layers: [] };
+  if (kind === 'banner') rec.banner = stack.banner || { base: ITEMS[stack.id]?.bannerBase || 'white', layers: [] };   // dyed banners carry their base colour
   if (kind === 'painting') rec.seed = (hash(x, y, z, game.seed) * 1e6) | 0;
   if (kind === 'stand') rec.armor = [null, null, null, null];
   if (kind === 'frame') { rec.item = stack.id; rec.held = null; rec.rot = 0; }
@@ -350,15 +350,15 @@ UI_SCREENS.loom = (game) => {
   const ui = game.ui, p = game.player, slots = [null, null], redraws = [];
   const box = el('div', 'panel');
   const prev = canvas(10, 20); prev.style.cssText = 'width:calc(var(--gui,2)*20px);height:calc(var(--gui,2)*40px);image-rendering:pixelated;border:1px solid #0006';
-  const draw = () => { const b = slots[0]?.banner || { base: 'white', layers: [] }, x = prev.getContext('2d'); bannerPixels(b).forEach((c, i) => { x.fillStyle = HEX[c]; x.fillRect(i % 10, (i / 10) | 0, 1, 1); }); };
+  const draw = () => { const b = slots[0]?.banner || { base: (slots[0] && ITEMS[slots[0].id]?.bannerBase) || 'white', layers: [] }, x = prev.getContext('2d'); bannerPixels(b).forEach((c, i) => { x.fillStyle = HEX[c]; x.fillRect(i % 10, (i / 10) | 0, 1, 1); }); };
   const g = ui.grid(slots, 0, 2, 2, null, draw);
   const pats = el('div', ''); pats.style.cssText = 'display:grid;grid-template-columns:repeat(5,auto);gap:2px';
   for (const pat of PATTERNS) {
     const b = el('button', 'btn small', PATTERN_GLYPH[pat]);
     b.onclick = () => {
       const ban = slots[0], dye = slots[1], dd = dye && ITEMS[dye.id];
-      if (!ban || ITEMS[ban.id].name !== 'banner' || !dd?.dye) { game.audio?.play('click'); return; }
-      const nb = applyLayer(ban.banner, pat, dd.dye); if (!nb) { game.audio?.play('click'); return; }
+      if (!ban || (ITEMS[ban.id].name !== 'banner' && !ITEMS[ban.id].bannerBase) || !dd?.dye) { game.audio?.play('click'); return; }
+      const nb = applyLayer(ban.banner || { base: ITEMS[ban.id].bannerBase || 'white', layers: [] }, pat, dd.dye); if (!nb) { game.audio?.play('click'); return; }
       if (ban.n > 1) { ban.n--; p.give(ban.id, 1, { banner: nb }); } else ban.banner = nb;
       dye.n--; if (!dye.n) slots[1] = null;
       game.audio?.play('enchant'); g.redraw(); draw(); ui.refresh();

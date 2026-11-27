@@ -69,6 +69,7 @@ const MOODS = {
   2: { fixed: true, top: [0.022, 0.014, 0.05], hor: [0.1, 0.07, 0.17], skyLight: [0.6, 0.56, 0.84], ambient: [0.1, 0.09, 0.15], stars: 1 },
 };
 
+const lerpc = (A, B, t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
 export class Sky {
   constructor(scene) {
     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -166,11 +167,14 @@ export class Sky {
     this.u.camPos.value.copy(cam.position);
     this.u.cloudOn.value = show && this.cloudsEnabled !== false ? 1 : 0;
     this.clouds.visible = this.u.cloudOn.value > 0.5;
+    const air = this.biomeAir(cam, dim);
     if (M.fixed) {
       this.u.rain.value = 0;
-      this.u.top.value.setRGB(...M.top); this.u.horizon.value.setRGB(...M.hor);
+      // realm biomes (Emberwood, Ash Vale, Basalt Scar ...; Void Heart ...) tint the haze around you
+      const hor = air ? lerpc(M.hor, air.fog, 0.6) : M.hor, top = air ? lerpc(M.top, air.sky || air.fog.map(v => v * 0.35), 0.5) : M.top;
+      this.u.top.value.setRGB(...top); this.u.horizon.value.setRGB(...hor);
       this.u.sunCol.value.setRGB(0, 0, 0); this.u.stars.value = M.stars || 0;
-      out.fog.setRGB(...(M.fog || M.hor)); out.skyLight.setRGB(...M.skyLight); out.ambient.setRGB(...M.ambient);
+      out.fog.setRGB(...hor); out.skyLight.setRGB(...M.skyLight); out.ambient.setRGB(...M.ambient);
       out.daylight = dim === 2 ? 1 : 0;
       if (this.starU) { this.starU.fade.value = dim === 2 ? 0.9 : 0; this.stars.position.copy(cam.position); }
       return out;
@@ -181,7 +185,11 @@ export class Sky {
     const day = THREE.MathUtils.smoothstep(sunDir.y, -0.18, 0.25);
     const dusk = Math.max(0, 1 - Math.abs(sunDir.y) * 4) * (sunDir.y > -0.3 ? 1 : 0);
     const lerp = (A, Bc, t) => [A[0] + (Bc[0] - A[0]) * t, A[1] + (Bc[1] - A[1]) * t, A[2] + (Bc[2] - A[2]) * t];
-    let top = lerp(M.nightTop, M.dayTop, day), hor = lerp(M.nightHor, M.dayHor, day);
+    // the biome around you shifts the day sky the classic way (warmer biomes paler, colder ones bluer), muted
+    // to the calm palette; the horizon/fog follows the biome fog
+    const dayTop = air?.sky ? lerp(M.dayTop, [air.sky[0] * 0.82, air.sky[1] * 0.88, air.sky[2] * 0.93], 0.6) : M.dayTop;
+    const dayHor = air?.fog ? lerp(M.dayHor, [air.fog[0] * 0.95, air.fog[1] * 0.97, air.fog[2] * 0.95], 0.5) : M.dayHor;
+    let top = lerp(M.nightTop, dayTop, day), hor = lerp(M.nightHor, dayHor, day);
     hor = lerp(hor, M.sunset, dusk * 0.65);
     if (!dawnRestored) { top = lerp(top, [top[0] * 0.9 + 0.05, top[1] * 0.85, top[2] * 0.8], 0.25); }
     this.u.top.value.setRGB(...top); this.u.horizon.value.setRGB(...hor);
@@ -212,6 +220,40 @@ export class Sky {
   }
   // weather.js feeds this every tick: { rain 0..1, thunder 0..1, flash 0..1, moon phase 0..7 }
   setWeather(w) { if (w && typeof w === 'object') Object.assign(this.weather, w); }
+  // biome sky / fog / water around the camera (main.js sets this.airAt = (dim, x, z) => gen.biomeAirAt(...)):
+  // five samples (centre + 32 blocks each way) every 10 frames, eased over ~2 s so walking across a border
+  // fades the sky instead of switching it
+  biomeAir(cam, dim) {
+    if (!this.airAt) return null;
+    const b = this._air || (this._air = { sky: null, fog: null, water: null, dim: -1, n: 0, t: {} });
+    if (b.dim !== dim) { b.dim = dim; b.sky = b.fog = b.water = null; b.n = 0; }
+    if (b.n-- <= 0) {
+      b.n = 10; const acc = { sky: [0, 0, 0, 0], fog: [0, 0, 0, 0], water: [0, 0, 0, 0] };
+      for (const [dx, dz] of [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32]]) {
+        let a = null; try { a = this.airAt(dim, cam.position.x + dx, cam.position.z + dz); } catch (e) { /* worldgen not ready */ }
+        if (!a) continue;
+        for (const k of ['sky', 'fog', 'water']) if (a[k]) { const v = acc[k]; v[0] += a[k][0]; v[1] += a[k][1]; v[2] += a[k][2]; v[3]++; }
+      }
+      for (const k of ['sky', 'fog', 'water']) b.t[k] = acc[k][3] ? acc[k].slice(0, 3).map(v => v / acc[k][3]) : null;
+    }
+    for (const k of ['sky', 'fog', 'water']) {
+      const t = b.t[k]; if (!t) { b[k] = null; continue; }
+      if (!b[k]) b[k] = t.slice(); else for (let i = 0; i < 3; i++) b[k][i] += (t[i] - b[k][i]) * 0.03;
+    }
+    return b.fog || b.sky ? b : null;
+  }
+  // under water: fog of the biome's water colour; clear warm seas ~30 blocks, cold and swamp water murkier,
+  // deeper (less sky light at the eye) and night darker. skyLevel = sky light 0..15 at the eye (-1 unknown)
+  waterFog(daylight, skyLevel) {
+    const w = this._air?.water || [0.247, 0.463, 0.894];
+    let clarity = Math.min(1.3, Math.max(0.6, 0.62 + (w[1] - 0.3) * 1.25)) * (w[2] > 0.6 ? 1 : 0.7);
+    const depth = 0.45 + 0.55 * Math.min(1, Math.max(0, skyLevel < 0 ? 1 : skyLevel / 15));
+    const k = 0.62 * (0.22 + 0.78 * daylight) * (0.6 + 0.4 * depth), l = (w[0] * 0.299 + w[1] * 0.587 + w[2] * 0.114);
+    const out = this._wf || (this._wf = { col: new THREE.Color(), near: 0, far: 24 });
+    out.col.setRGB((l + (w[0] - l) * 0.85) * k, (l + (w[1] - l) * 0.85) * k, (l + (w[2] - l) * 0.85) * k);
+    out.near = 0; out.far = Math.min(36, 30 * clarity) * (0.55 + 0.45 * daylight) * (0.6 + 0.4 * depth);
+    return out;
+  }
   // rain greys and darkens the overworld sky, thunder more, a lightning flash lights it for a moment
   shadeWeather(out) {
     const { rain: r = 0, thunder: t = 0, flash: f = 0 } = this.weather, u = this.u;

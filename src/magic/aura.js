@@ -348,7 +348,7 @@ export const AuraSystem = system({
     if (t % 40 === 7) bold(game, a, ps);
     if (t % 200 === 113) chargeStep(game, a, ps);
     if (t % 200 === 157) mendStep(ps);
-    if (t % 3 === 0) for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z);   // know the base before anyone crafts
+    if (t % 10 === 0) for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z);   // know the base before anyone crafts
     if (t % 200 === 13) {
       restStep(game);
       for (const p of ps) { const h = p.held?.(); if (h && imbuable(h)) imbue(h, a.at(p.pos.x, p.pos.y + 1, p.pos.z), AURA.USE); }

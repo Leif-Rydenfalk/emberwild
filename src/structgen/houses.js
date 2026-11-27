@@ -18,7 +18,20 @@ export function house(plan, s) {
   const [tx0, tz0, tx1, tz1] = fp(nf - 1);
   const top = roofY - 1;
   // ground: platform with a stone plinth, terrain blended around
-  levelSite(plan, s.x0, s.z0, s.x1, s.z1, y, { margin: s.margin ?? 2, clear: nf * fh + 10, surface: s.ground ?? B.grass, found: (x, yy, z) => P.rough(x, yy, z), retain: (x, yy, z) => P.rough(x, yy, z) });
+  // terrain: on a steep plot or at the water's edge the house stands on stilts with steps down to the
+  // ground; otherwise one platform, cut into the hill and built up on the low side (terraced margins)
+  const corners = [[s.x0, s.z0], [s.x1, s.z0], [s.x0, s.z1], [s.x1, s.z1]].map(([a, b]) => [plan.T.ground(a, b), plan.T.water ? plan.T.water(a, b) : -1]);
+  const lo = Math.min(...corners.map(c => c[0])), wetPlot = corners.some(([g, w]) => w > g);
+  if (s.stilts ?? (wetPlot || y - lo > 3)) {
+    s.stilts = true;
+    plan.op(s.x0 - 1, y - 30, s.z0 - 1, s.x1 + 1, y + nf * fh + 10, s.z1 + 1, c => c.cols(s.x0, s.z0, s.x1, s.z1, (x, z) => {
+      const g = c.ground(x, z), post = ((x - s.x0) % 3 === 0 || x === s.x1) && ((z - s.z0) % 3 === 0 || z === s.z1);
+      c.box(x, y + 1, z, x, y + nf * fh + 8, z, 0);
+      if (post) for (let q = Math.min(g, y - 1); q < y; q++) c.set(x, q, z, P.W.log);
+    }), 0);
+    // steps from the door down to the ground (built after the walls, below)
+    s.steps = true;
+  } else levelSite(plan, s.x0, s.z0, s.x1, s.z1, y, { margin: s.margin ?? 2, clear: nf * fh + 10, surface: s.ground ?? B.grass, found: (x, yy, z) => P.rough(x, yy, z), retain: (x, yy, z) => P.rough(x, yy, z) });
   const doorD = s.door, [ddx, ddz] = DIRS[doorD];
   const doorX = ddx ? (ddx > 0 ? s.x1 : s.x0) : (s.doorOff ?? ((s.x0 + s.x1) >> 1)), doorZ = ddz ? (ddz > 0 ? s.z1 : s.z0) : (s.doorOff ?? ((s.z0 + s.z1) >> 1));
   const boarded = flags.boarded && !living;
@@ -61,6 +74,20 @@ export function house(plan, s) {
       });
     }
   });
+  // stilt houses: a stair from the door down to the ground (or to the water)
+  if (s.steps) {
+    const [sx, sz] = [doorX + ddx, doorZ + ddz];
+    plan.op(sx - 6 * Math.abs(ddx) - 1, y - 30, sz - 6 * Math.abs(ddz) - 1, sx + 6 * Math.abs(ddx) + 1, y + 2, sz + 6 * Math.abs(ddz) + 1, c => {
+      c.set(sx, y, sz, P.W.planks);
+      for (let k = 1; k <= 30; k++) {
+        const x = sx + ddx * k, z = sz + ddz * k, q = y - k, g = c.ground(x, z), w = c.T.water ? c.T.water(x, z) : -1;
+        if (q <= Math.max(g, w)) break;
+        c.set(x, q, z, 100 + (ddx ? (ddx > 0 ? 1 : 0) : (ddz > 0 ? 3 : 2)));   // oak steps descending away from the door
+        for (let p = Math.max(g, w) + 1; p < q; p++) if ((k & 1) === 0) c.set(x, p, z, P.W.fence);
+        c.set(x, q + 1, z, 0); c.set(x, q + 2, z, 0);
+      }
+    }, 1);
+  }
   // boarded door: a plank cross on the outside
   if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
   // roof

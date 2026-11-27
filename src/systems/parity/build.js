@@ -89,7 +89,8 @@ const TRAVEL = new Set(Object.values(COLOR_IDS.travel_chest || {}));
 const isTravel = id => TRAVEL.has(baseOf(id));
 export function breakTravel({ x, y, z, game: g }) {
   const id = g.world.get(x, y, z), k = g.beKey(x, y, z), be = g.blockEntities.get(k);
-  const items = be?.items?.some(Boolean) ? be.items.map(s => (s ? { ...s } : null)) : null;
+  // contents ride on the item as a compact list with slots (no empty entries: the UI counts stack.items like a bundle's)
+  const items = be?.items?.some(Boolean) ? be.items.map((s, slot) => (s ? { ...s, slot } : null)).filter(Boolean) : null;
   g.blockEntities.delete(k); g.world.set(x, y, z, 0);
   g.particles?.chips?.(x, y, z, BLOCKS[id].tiles.side, 32, 18); g.audio?.brk?.(BLOCKS[id].sound);
   if (g.player.mode !== 'creative' || items) g.entities.dropItem(baseOf(id), 1, x + 0.5, y + 0.4, z + 0.5, items ? { items } : null);
@@ -102,7 +103,8 @@ export function placeTravel({ game: g, hit, stack }) {
   const [x, y, z] = cellFor(g, hit); if (!free(g, x, y, z) || overlapsPlayer(g, x, y, z)) return true;
   const p = g.player, L = look(g), id = orientable(stack.id) ? orientedId(stack.id, facingToward(L.x, Math.sin(p.pitch || 0), L.z, sixWay(stack.id))) : stack.id;
   g.world.set(x, y, z, id);
-  const be = g.blockEntity(x, y, z, 'chest'); be.items = stack.items.map(s => (s ? { ...s } : null)); while (be.items.length < 27) be.items.push(null);
+  const be = g.blockEntity(x, y, z, 'chest'); be.items = new Array(27).fill(null);
+  for (const it of stack.items) if (it) { const { slot, ...st } = it; const i = slot >= 0 && slot < 27 && !be.items[slot] ? slot : be.items.indexOf(null); if (i >= 0) be.items[i] = st; }
   g.audio?.place?.(BLOCKS[id].sound); if (p.mode !== 'creative') p.inv[p.sel] = null; g.ui?.refresh?.(); g.swing = 6;
   return true;
 }
@@ -146,30 +148,46 @@ system({
 // ---------------------------------------------------------------- bundles (classic weights; an override on the UI
 // instance, ui.js untouched): any item goes in; each weighs 64 / its stack size, a bundle inside weighs 4 + its
 // contents; 64 in all; stacks keep every field (enchantments, wear, names)
-export const BUNDLE = BAL.PARITY.BUNDLE;   // classic numbers live in src/balance.js
+export const BUNDLE = BAL.PARITY.BUNDLE;
+// every bundle kind: the gathered bundle and the importer's dyed bundles (def.bundle)
+export const isBundleDef = d => !!d && (d.name === 'gathered_bundle' || !!d.bundle);   // classic numbers live in src/balance.js
 export function weightOf(st) {
   if (!st) return 0;
-  if (st.items && ITEMS[st.id]?.name === 'gathered_bundle') return BUNDLE.nested + bundleWeight(st);
+  if (st.items && isBundleDef(ITEMS[st.id])) return BUNDLE.nested + bundleWeight(st);
   return (BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64)) * (st.n || 1);
 }
 export function bundleWeight(b) { return (b.items || []).reduce((t, x) => t + weightOf(x), 0); }
 export function bundleable(st) {
   const d = st && ITEMS[st.id];
   if (!d || d.noNest) return false;   // travel chests stay out (classic shulker rule)
-  if (d.name === 'gathered_bundle') return true;
+  if (isBundleDef(d)) return true;
   return true;
 }
 export function bundlePut(b, st) {
   b.items ||= [];
   if (st === b) return 0;
-  const per = st.items && ITEMS[st.id]?.name === 'gathered_bundle' ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
+  const per = st.items && isBundleDef(ITEMS[st.id]) ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
   const room = BUNDLE.cap - bundleWeight(b), k = Math.min(st.n, Math.floor(room / per + 1e-9)); if (k <= 0) return 0;
   const { n, ...extra } = st, plain = !Object.keys(extra).some(key => key !== 'id');
   const same = plain && b.items.find(x => x.id === st.id && Object.keys(x).length === 2 && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
   if (same) same.n += k; else b.items.push({ ...extra, id: st.id, n: k });
   st.n -= k; return k;
 }
+// the watchdog counts what a bundle (or a travel chest) holds, all the way down, so nested bundles are covered too
+export const countThings = (s) => (!s ? 0 : s.items ? s.items.reduce((t, x) => t + countThings(x), 0) : s.n || 0);
 system({
   name: 'parity_bundles',
-  tick(g) { const ui = g.ui; if (ui && !ui.parityBundles && ui.bundlePut) { ui.parityBundles = true; ui.bundleable = bundleable; ui.bundlePut = bundlePut; } },
+  tick(g) {
+    const ui = g.ui;
+    if (ui && !ui.parityBundles && ui.bundlePut) {
+      ui.parityBundles = true; ui.bundleable = bundleable; ui.bundlePut = bundlePut;
+      ui.bundleCount = b => countThings(b);
+      ui.countItems = function (extra = []) {
+        let n = 0; const add = s => { n += countThings(s); }, p = this.game.player;
+        for (const s of p.inv) add(s); for (const s of p.armor || []) add(s); for (const s of p.offhand || []) add(s);
+        for (const arr of new Set([...(this.watchArrs || []), ...extra])) if (arr !== p.inv && arr !== p.armor && arr !== p.offhand) for (const s of arr) add(s);
+        add(this.cursor); return n;
+      };
+    }
+  },
 });

@@ -115,7 +115,7 @@ export function tickFluid(game, x, y, z) {
   // bubble columns sit in water sources: rise over ashsoil, sink over magma rock
   if (fluid === 'water' && level === 0 && !f.logged) {
     const below = w.get(x, y - 1, z), bb = BLOCKS[below]?.bubble;
-    const want = below === B.ashsoil || bb === 1 ? B.bubble_rise : below === B.magma_rock || bb === -1 ? B.bubble_sink : B.water;
+    const want = below === B.ashsoil || (B.soul_silt !== undefined && below === B.soul_silt) || bb === 1 ? B.bubble_rise : below === B.magma_rock || bb === -1 ? B.bubble_sink : B.water;   // soul silt lifts too (classic soul sand)
     if (want !== id) { w.set(x, y, z, want); return; }
   }
   if (level !== 0) {
@@ -200,7 +200,7 @@ export function applyCurrent(game, body, strength) {
     const top = game.world.get(x, y + 1, z) === 0;
     if (d.bubble > 0) body.vel.y = Math.min(top ? 1.0 : 0.7, body.vel.y + (top ? 0.1 : 0.06));
     else body.vel.y = Math.max(-0.3, body.vel.y - 0.03);
-    if (body.air !== undefined && d.bubble > 0) body.air = Math.min(300, body.air + 4);
+    if (body.air !== undefined) body.air = Math.min(300, body.air + 4);   // classic: both kinds of column give air
     return true;
   }
   if (!d.fluid) return false;

@@ -8,7 +8,7 @@
 // 4. starts src/worker.js in a worker thread (its own module realm, like the browser), generates the first
 //    ring around spawn and meshes it, and compares the worker's block/texture tables with the main thread's
 // Fails (exit 1) on any exception, collision or mismatch. Options: --seed S, --ring R (default 1 = 3x3 columns),
-// --inject collision|painter (self-test: the smoke must fail), --dist DIR (also load the built chunks).
+// --inject collision|painter (self-test: the smoke must fail), --dist DIR (also load the built chunks), --dist-only DIR (only that).
 import fs from 'fs';
 import path from 'path';
 import { Worker } from 'worker_threads';
@@ -78,6 +78,8 @@ export function mapThree() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   installStubs(); mapThree();
+  const distOnly = argv.includes('--dist-only');
+  if (!distOnly) {
   // ---------- 2. main.js's imports, in order ----------
   const mainSrc = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
   const specs = [...mainSrc.matchAll(/^import\s+(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/gm)].map(m => m[1]).filter(s => s.startsWith('.'));
@@ -181,8 +183,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       else notes.push(`note: worker ${wfp.tex} tiles, main ${mainFp.tex}`);
     }
   }
+  }
   // ---------- 5. --dist DIR: the built bundle (publish runs this on the new build before switching) ----------
-  const distDir = opt('dist', null);
+  const distDir = opt('dist', null) || opt('dist-only', null);
   if (distDir) {
     const dir = path.resolve(distDir), js = fs.readdirSync(dir).filter(f => f.endsWith('.js'));
     for (const f of js) for (const m of fs.readFileSync(path.join(dir, f), 'utf8').matchAll(/["'](\.\/chunk-[A-Z0-9]+\.js)["']/g)) if (!fs.existsSync(path.join(dir, m[1]))) fail(`${f} imports missing ${m[1]}`);

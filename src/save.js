@@ -1,6 +1,7 @@
 // IndexedDB saves: world metadata + every modified chunk (generated chunks are recomputed from the seed).
 import * as W from './worldgen.js';
 import { deleteImported } from './mcimport/store.js';
+import { migrateOldId } from './orient.js';
 const DB = 'emberwild', VER = 1;
 let dbp = null;
 function db() {
@@ -25,7 +26,8 @@ export async function deleteWorld(name) {
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|￿')));
 }
 // Chunks: only sparse player edits are stored, one record per 16^3 section (cubic chunks, any y):
-//   key 'world|dim|cx,cy,cz' -> { v: 4, gen: GEN_VERSION, i: Uint16Array(local index), b: Uint16Array(block id) }
+//   key 'world|dim|cx,cy,cz' -> { v: 5, gen: GEN_VERSION, i: Uint16Array(local index), b: Uint16Array(block id) }
+//   (v4 = same, but facing variants under the old 4000+ id formula: migrated on load)
 // `modified` is Map('dim|cx,cy,cz' -> Map(localIndex -> id)). v3 per-column records of the same
 // generator version are split into sections on load (and rewritten as v4 on the next save);
 // records from another generator version and old full-chunk saves are dropped.
@@ -36,7 +38,7 @@ export async function saveChunks(name, modified) {
     const t = d.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
     for (const [k, m] of modified) {
       if (!(m instanceof Map)) continue;
-      s.put({ v: 4, gen: GEN, i: Uint16Array.from(m.keys()), b: Uint16Array.from(m.values()) }, name + '|' + k);
+      s.put({ v: 5, gen: GEN, i: Uint16Array.from(m.keys()), b: Uint16Array.from(m.values()) }, name + '|' + k);
     }
     t.oncomplete = res; t.onerror = () => rej(t.error);
   });
@@ -55,12 +57,14 @@ export async function loadChunks(name, keep = null) {
       const v = c.value, k = c.key.slice(name.length + 1);
       const [kd, kc] = k.split('|'), kp = kc ? kc.split(',').map(Number) : [];
       const kept = v && v.gen !== GEN && keep && kp.length === 3 && keep(+kd, kp[0], kp[2]);
-      if (v && v.v === 4 && (v.gen === GEN || kept) && v.i && v.b) {
-        for (let j = 0; j < v.i.length; j++) put(k, v.i[j], v.b[j]);
+      if (v && (v.v === 5 || v.v === 4) && (v.gen === GEN || kept) && v.i && v.b) {
+        // v4 records hold facing variants under the old id formula (4000 + base*6 + dir - 1)
+        const mig = v.v === 4 ? migrateOldId : (b) => b;
+        for (let j = 0; j < v.i.length; j++) put(k, v.i[j], mig(v.b[j]));
       } else if (v && v.v === 3 && v.gen === GEN && v.i && v.b) {
         // v3: 'dim|cx,cz' with column index x + z*16 + y*256 (y >= 0)
         const [dim, ck] = k.split('|'), [cx, cz] = ck.split(',');
-        for (let j = 0; j < v.i.length; j++) { const i = v.i[j]; put(dim + '|' + cx + ',' + (i >> 12) + ',' + cz, i & 4095, v.b[j]); }
+        for (let j = 0; j < v.i.length; j++) { const i = v.i[j]; put(dim + '|' + cx + ',' + (i >> 12) + ',' + cz, i & 4095, migrateOldId(v.b[j])); }
         c.delete();
       } else c.delete();       // old full-chunk save or stale generator version
       c.continue();

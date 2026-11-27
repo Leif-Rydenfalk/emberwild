@@ -16,7 +16,7 @@ There is no quest list. Milestones appear on the advancement screen (L) once you
 
 URL options: `?autoplay` starts a fresh world straight away. Add `&seed=123`, `&mode=creative`, or `&world=<name>` to load a saved world, and `&debug` to open with the debug overlay.
 
-Build and publish: `npm run build` bundles into `dist/`. `V=v4 npm run publish` snapshots the build into `_iter/v4/` and points `emberwild/` at it. Open clients notice the new `version.txt`, save, and reload onto it.
+Build and publish: `npm run build` bundles into `dist/`. `V=v4 npm run publish` runs the smoke and the changed tests, builds straight into `_iter/v4/`, checks the built chunks, then points `emberwild/` at it; if any step fails the live link stays where it was. Open clients notice the new `version.txt`, save, and reload onto it. See [Development](#development) for the fast loop.
 
 ## Features (status)
 
@@ -24,7 +24,7 @@ Snapshot of 2026-11-26 22:40. The checklist is the full feature set of the genre
 
 Status values: **have** means it works in game. **partial** means data, a block or a UI exists but the mechanic is incomplete or not wired. **missing** means nothing exists yet.
 
-Counts: **have 303 / partial 7 / missing 0** (310 rows).
+Counts: **have 322 / partial 6 / missing 0** (328 rows).
 
 ### Movement and physics
 
@@ -125,6 +125,8 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Life attracts life | have | magic/life.js: where the field's life is high plants appear on natural soil nearby (healthy flowers, herbs, berry bushes in warm lit places; ashen, withered, thorny, poisonous kinds in dark ones; glowing hybrids where both meet; moss on shaded stone, vines under canopy); saturates (5x3x5 density, 24 per 16x16 area recovering 1 per 12000 ticks), never indoors, on floors or walked paths | |
 | Athanor and elixirs | have | content/athanor.js (block 880, set-down flasks 881-888, elixirs 2020-2027), magic/elixirs.js, magic/aura.js athanorStep: glass flasks slowly fill with the area's excess strength (above 0.35, about one per 5-7 min in a rich hall, a recovering drain slows the next), kind by composition (Life, Death, Splendour, Lore, Embers, Dawn, Iron, Rest); drink for a short effect, sneak-place as a radiating flask, or work into gear at the anvil (bounded whisper, 3 levels); recipe flask / gold-kiln-gold / copper x3 | Athanor |
 | Essence: every stack and block an individual | have | magic/essence.js: one record per stack (`stack.ess = { v, o, t, a, q }`; old `stack.aura` migrates in, `stack.m` copied to q and kept as a mirror) and per placed block (sparse EssenceMap by section, palette-compressed, saved by the 'aura' system; ~7 bytes per block); natural blocks get theirs at mine time from where they lie (realm, story site: sanctum holy, ruins lore, plague pits haunted, deep city; crystal networks, colossal caverns, depth, darkness; cached per 16^3 region, ~5 us per mined block; plain stone/cobble/dirt only from truly special places), placed blocks give back their item's, regions in strong fields charge over ~3 days and what is mined or kept there takes it; quantized by origin and tier so same-origin drops stack and distinct ones never (player.js give, entities.js drop merging, ui.js sameExtra); essence travels through the kiln and crafting (gear averages, stackables keep a shared one) and radiates from placed blocks into the field (HOOKS.blockDrop, HOOKS.place) | |
+| Your base sets the baseline: power through the whole process | have | magic/base.js: every block has a base value (emanation, wealth, installation weight: smelters 15, altars 25, cages 40, shelves 3 ...), summed per 16^3 region (scanned once, budgeted, then exact +new -old per block change) within ~56 blocks, plus a decaying activity rate (kills, sacrifices in dark places x2, harvests, burning furnaces); starter hut 0.015, mega base 0.80 (test/power.test.mjs). magic/power.js: process score = base (weight 0.5, dominant) + personal pot (player.pot, saved per player, log curve, weight 0.1) + field + what stands around the station (fire, lava, anvil, a smith folk, shelves, flasks) + inputs' power + station history; stored as ess.p (0.05 steps) through kiln, ore kiln, smoke oven and crafting (ore -> ingots -> tools); crafted gear rolls seeded bonus stats (<= +25%, never below classic), rare deeds (forged in flame, smith-blessed, hearth-made, shadow-tempered, lore-bound, raid-tested) and rare abilities (ember edge, nightbite, warding, mending touch, keen sight); the table reads the base too (enchantFieldAt); power 0 = classic | |
+| Every block does something | have | magic/emanation.js: 100% of blocks carry a profile; silent terrain keeps a 2e-4 trace of its material aspects (skipped by the field, a tenth in a base); strengths dirt 0.0002 < planks 0.01 < iron block 0.63 < gold 1.67 < skycrystal 2.16 < embersteel 2.55; black banners and soul anchors (deeper with each charge) radiate dark for empire seats | |
 
 ### Brewing and status effects
 
@@ -180,7 +182,13 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Follow the player holding food | have | entities.js:241 (wheat), animals.js tickAnimal/tempted (every breeding food) | |
 | Breeding (love mode, babies, cooldown) | have | animals.js feed/breed: per-species foods, love 30 s, cooldown 5 min, baby + 1-7 XP as orbs at the pair (enchant.js breedXp, xporbs spawnXp) |  |
 | Babies growing up | have | animals.js makeBaby/growUp: half size, 20 min, feeding takes 10% off | |
-| Taming and pets (sit, follow, defend) | have | animals.js feed (bone 1/3, fish 1/3, horse temper) through main.js use onUseEntity, AI.pet (follow, teleport, sit, defend); pets saved by the system and never despawned (entities.js tick) |  |
+| Taming and pets (sit, follow, defend) | have | animals.js feed/tame: bone 1/3 (wolf 8 -> 20 health), cod or salmon 1/3 (balance.js TAMING); AI.pet classic follow (start past 10, stop at 2, teleport past 12), sit, petFoe (the owner's attacker and last target, skeletons; never creepers or the owner's own); wild wolves hunt sheep, rabbits, foxes; collar dye; meat heals and breeds; persisted by animals.js KEEP (stats, bond, collar, packs) |  |
+| Cats keep creepers off, morning gifts | have | pets/index.js scareCreepers (6 blocks, fuse reset) and catGift (70% of nights, classic gift table; dusk membrane for the phantom's) |  |
+| Horse stats and breeding, donkeys and mules | have | balance.js HORSE + pets/genome.js: health 15-30, speed 0.1125-0.3375, jump 0.4-1.0 rolled per horse, foals (a + b + fresh) / 3; feeding heals/raises temper/grows foals by the classic table (hay bale, or the straw bale, heals 20); tamed only by riding (1 in 50 ticks, rand(100) < temper, else +5 and a buck); longear (donkey, fixed speed 0.175, jump 0.5) and muleling (mule, sterile, horse + donkey); a chest on a donkey or mule: 15 slots (sneak + use opens), spilled on death; vehicles.js steer reads e.hs | donkey, mule |
+| Individual animals: stats, quirks, lineage, lifespan (ours) | have | pets/genome.js: five genes (strength, speed, vitality, loyalty, temperament), heritable quirks ("bugs": limp, water-shy, skittish, frail, short-lived; gifts: stout, keen, bold, homebody, lucky, long-lived, starborn), inheritance (a + b + fresh)/3 plus a small drift, lineage (generation, parents); bred farm animals persist and carry a small yield bonus (<= 10% wool, eggs); a long natural life (game rule petAgeing), a quiet end that drops everything it carried | |
+| Bond, home field and modest fighting (ours) | have | pets/bond.js: bond 0..1 from time together (12 h) and deeds (capped per day) lifts bite and health at most +15%, pace +4%; a fresh animal's own build stays 0.9-1.1x classic (tamed wolf 18-22, averaging 20) and horses keep their exact classic stats (only the bond adds health); pets living at the owner's home add ward/comfort/life/pace/nourish to its field (HOOKS.fieldAt in magic/field.js, capped 0.2 per aspect), a good field cheers them (mood: mends, bonds faster, ages slower); sneak + empty hand opens a glyph panel that shows more as the bond grows (pets/panel.js) | |
+| Pets through portals | have | pets/index.js travelled/bringFollowers: pets that were following come along, the rest wait in their realm (animals.js queueRestore; before this, a portal dropped pets left behind) | |
+| Followers and armies (ours) | have | army/followers.js: the war horn (28700, bone + iron + leather) on a grown-up of a woken settlement in your realm recruits that very person (6 lumen shards; it leaves the settlement with its record, name and trade memory via mobs/folk.js leaveSettlement, and walks home as folk again when sent home, rejoinSettlement; band cap 2 + 2 per realm settlement, max 12); issued gear by prosperity (villagers/realm.js), better dropped gear taken up and always given back; horn orders follow/hold/guard, sneak: fall back, at a creature: attack, at one of yours: post or (sneak) send home; morale; teleport to you past 12 and through portals; saved per realm; per player (another player's horn or hand does nothing to your band or pets, test/companions.test.mjs multiplayer). army/squad.js is the shared squad (formation, targets, leash, morale, skirmish) for friendly and raid bands | raid bands still use their own AI (squad.js ready to adopt) |
 | Riding and saddles | have | systems/parity/vehicles.js: a saddle on a tamed horse or an ash strider (kept by animals.js KEEP / the parity save, dropped on death); use rides (game.mount), the seat follows the mount (HOOKS.playerMove), sneak gets off; mounts persist |  |
 | Leads and fence tying | have | animals.js useOnAnimal/tickLeash (pull past 4, break past 10), lead on a fence ties | |
 | Shearing with wool regrowth | have | animals.js shear (1-3 wool of its colour), graze (eats grass, regrows) | |
@@ -219,10 +227,11 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Folk build their own houses | have | villagers/build.js: structgen houseSpec/placeHouse in the biome's palette, rasterised a column at a time inside the tick budget, built step by step from gathered wood and stone (clearing, walls bottom up, roof, then doors, lamps, a bed), scaffold posts while it climbs, a path to the plaza when done; sites refuse player builds (claims.js: world.modified minus the folk's own voxels, a radius kept free unless you set down a hearth bell) and a player voxel is never replaced | |
 | Prosperity, prices, the home field | have | villagers/trade.js: classic trade numbers are the baseline; only a thriving settlement (prosperity > 0.6) adds up to 3 reputation to prices (FOLK_HOOKS.rep in mobs/folk.js) and one extra use at restock (> 0.8); folk who live in a warm home hum (a warm glyph), in a cold one they move out and the hamlet builds for them | |
 | Store chests, pot cooking, camps, roads | have | villagers/store.js: real stacks in the folk's store chests synced both ways with their ledger (never a player chest outside their houses); kitchen pot recipes filled, watered, stirred and served by cooks; survivor camps (campfire, store chest, bedrolls) before a hamlet; roads to your home and between settlements | |
-| Dormant villages woken by players | have | villagers/revive.js + index.js: every village ruin is a dormant settlement with 0-3 hidden survivors; it lacks what its fate took (fire: light, beds, food; plague: cleansed ground, food, light; siege: defence, a bell, light; withering: food, cleansed ground, beds; abandoned/haunted: light, a bell, beds). Supplied (torches, a bed, food thrown down by the well, a hearth bell, a warm unshadowed field, hostiles cleared), it wakes a stage at a time: still, stirring (out of hiding, wary, no trade), trading, rebuilding (the ruined houses restored block by block from the village's own structgen plan, `site.restore` in structgen/village.js), alive | |
-| Trade kicks life, the realm spreads | have | villagers/index.js FOLK_HOOKS.trade + realm.js: each trade adds to prosperity (bounded +0.25), joins the place to the trader's realm and is light for the world arc; prosperity tiers set gear (none, leather, chain, iron, skycrystal), guards (more, harder hitting), house size and stone, room for more trades and the tier newcomers start at (journeyman at most); thriving places found daughter hamlets 60-110 blocks out and join them by road; realm strength feeds the arc and resists raids. Classic prices and XP unchanged | realm |
+| Dormant villages woken by players | have | villagers/revive.js + index.js, one wake rule with the world arc (src/world/arc.js REVIVE, villageNeeds, lacks: a hearth bell, a bed, 3 lights, 4 crops or tilled plots (food thrown down by the well counts), no blight near the centre; a ruin that fell to siege or battle also wants its monsters cleared). Every village ruin (and every unliving settlement site) is a dormant settlement with 0-3 hidden survivors; the arc's scan runs a layer at a time. It wakes a stage at a time, past stirring only once the arc's wake gate is open: still, stirring (out of hiding, wary, no trade), trading, rebuilding (the ruined houses restored block by block from the village's own structgen plan, `site.restore` in structgen/village.js), alive | |
+| Trade kicks life, the realm spreads | have | villagers/index.js FOLK_HOOKS.trade + realm.js: each trade adds to prosperity (bounded +0.25), joins the place to the trader's realm and is light for the world arc; prosperity tiers set gear (none, leather, chain, iron, skycrystal; shown on the model by villagers/gear.js: a tool in every worker's hands, helmet, breastplate and blade on guards in the armour's colour, more health), guards (more, harder hitting), house size and stone, room for more trades and the tier newcomers start at (journeyman at most); thriving places found daughter hamlets 60-110 blocks out and join them by road; realm strength feeds the arc and resists raids. Classic prices and XP unchanged | realm |
 | Shadow and neglect | have | villagers/arc.js shadowAt + revive.js declineHour: under the arc's shadow an undefended place is raided when a player is near (raids.js g.raids.start) and otherwise declines (food, stores, folk leave) until it falls still again | |
 | Multiplayer: shared settlements, reputation per player | have | mobs/folk.js gossipV/gossipOf/tradeRep take a player key (pidOf: the session key; single player keeps the one record); villagers run once a game tick however many players tick it, and count every player for nearness | |
+| Town and city economies | have | villagers/economy.js + towns.js: a living or rebuilding town (structures builder's towns, read by duck typing: site.kind town/city or site.town, buildings from site.town.buildings / plan.pieces, state fallen/rebuilding/thriving) runs by the hour: jobs per building (farmers in fields, herders in barns, the baker at the mill or oven, smelter and smith in the smithy, woodcutters, carpenters at the sawmill, miners, weavers, tanners, scribes, merchants at stalls, clerics, guards), goods raw to processed to sold (grain to bread, logs to planks, ore and coal to iron to tools, wool to cloth, hides to leather), people eat and wear things out, the market sells above two days' need and buys what is short, prices 0.5-2x by need against stock; shortages raise only the classic `demand` field of offers (at most 6, never lowered); towns grow into their houses when fed and prosperous and shrink to fallen when not; rebuilding towns raise one fallen building at a time (in blocks too when a player is near and the town planner's restore keeps the layout); caravans carry the widest-gap good between towns within 700 blocks and lay a road; workers per building (up to 24) walk and trade in their classic trade near players; a caravan near a player is a wayfarer walking the road. A city hour costs well under 0.5 ms | towns |
 | Far settlements grow | have | villagers/sim.js: unwatched settlements run coarse hours (gather, eat, builders pay for steps that are placed on the next visit), also for the real time the game was closed (saved timestamp), at most 72 hours caught up; everything persists in the folk and villagers systems | |
 
 ### Raids and raider threats
@@ -233,10 +242,17 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Raider mobs (archer, axe, caster, summoned spirits, siege beast) | have | mobs/raiders.js reaver, reaver_captain, cleaver, hexwright, rift_wisp, ironhorn; bog_crone in mobs/hostile.js | Reaver, Cleaver, Hexwright, Rift Wisp, Ironhorn |
 | Omen and raid waves on settlements | have | raids.js waveComposition, waveCount (easy 3, normal 5, hard 7, +1 strong omen), Raid state machine; omen from a captain kill; hero after a win | the omen, hero |
 | Manor (mansion analog) with residents | have | structures.js SPECS manor, structgen/manor.js (L/U/T/H/block plans, portico, hedged forecourt and fountain, stable, cellar or ritual chamber); mobs/raiders.js places cleavers and a hexwright once per manor | manor |
-| Patrols | have | raids.js patrolRoll (after 5 days, every 10 min, 20%, open land), captain + 1-4 reavers | |
+| Patrols | have | raids.js patrolCheck + balance.js PATROL (classic PatrolSpawner: first check at 12000 ticks, then every 12000 + rand(1200); from day 5, by day, 1 in 5; not in a village; 24-48 blocks out; block light <= 8; size ceil(local difficulty) + 1, at most 5, led by the banner captain); ours: never in the safe ring round spawn (dangerAt 0) | |
 | Empire seats (woodland-mansion analog, huge, living) | have | structgen/empire.js planEmpireSeat + empire_rooms.js; structures.js STORY_SITES empire_seat (cell 9000, minDist 2500, FOOT 84); mansion / citadel / cathedral archetypes; throne room, war room, great hall, armoury, barracks, forbidden library, alchemy, ossuary, summoning circle (the heart), cells below, withered garden, skull-pillar wall and gatehouse or curtain walls; dark field at the heart 0.69-0.72, throne 0.61-0.63, rooms mean 0.57-0.59 (a manor 0.007) | empire seat |
 | Pillager outposts and forward camps | have | empire_outpost (static, cell 3600, minDist 1200: tower with war standard, palisade, cages) and war_camp (raised by the empire toward its target, built in the world when a player first comes near) | outpost, war camp |
 | Active empires (armies, outposts, patrols, raids on homes and hamlets) | have | src/empires/sim.js (hourly strategic tick: gather, recruit, notice targets by worth and nearness, camps, patrols, march, omen, raid or spoil, setbacks, fall), src/empires/index.js live glue; four powers in src/empires/lore.js | the Hexwright Conclave, the Silt Throne, the Unbelled Host, the Shuttered Court |
+| Realm seats: the Gilded Hoard (Ember), the Ash Vale ossuary, the Shuttered Court of the Isles (Void) | have | structgen/empire.js planRealmSeat + realmSeatsNear (structures.js near dims 1 and 2): Hoard seats on soot-stone plinths cut into the realm (cell 1800, clear of bastions, fortresses and halls), the Silt Throne's ossuary in an Ash Vale (an outpost of the overworld Silt Throne when known), the Court's seats on outer isles round the Pale City (one isle in an 8 x 8 block, within 4 km, never the city); realm troops from lore REALM_FACTIONS (cinder thanes rule the Hoard with lampwraith mages, ember hagglers and cinder boars; greyed hagglers and cinder skeletons the vale; pale shells, voidlings and gloom magi the isles); the Hoard reaches the overworld at 1:8 and raids only in a campaign, coming up through a ruined gate near the target; the isles never raid. Seed 1234: 25 Hoard seats and 25 isle seats within 6 km | Gilded Hoard, Shuttered Court of the Isles |
+| Raiders in houses; raid squads; followers count | have | mobs/empire.js raidSteer: prey out of sight -> budgeted A* (villagers/path.js) through rooms, doors and stairs; live raid bands are src/army/squad.js squads (order attack, anchored on the target, the captain leads, morale breaks under losses); powerOf counts sworn followers (+0.12 each) and tamed pets (+0.06) within 48 blocks | |
+| Illusioner analogue | have | mobs/empire.js mirror_magus (classic: 32 hp, a bow, blindness 400 ticks every 340, four mirror images lasting 60 ticks while it turns unseen); a mage of the Shuttered Court (overworld and isles), not in raids (as classic) | mirror magus |
+| Gleaner music and splitting | have | a note block within 16 blocks calls it for 600 ticks and it delivers there; dancing to a playing jukebox within 10, a cave crystal shard splits it in two (6000 ticks apart), as the classic allay | |
+| Composed valley slots | have | structgen/empire.js EMPIRE_SCENE (pillager_outpost, war_camp) renders through sceneRenderer; slotAllowed(kind, x, z, allowNearSpawn); empires/index.js adoptSite keeps a near-spawn composed site to at most 2 reavers or cleavers | |
+| Pillager crossbow, doors in raids, the gleaner (allay analogue) | have | raiders.js crossbowStep (classic: charge 25 ticks, hold 20-40, loose within 8 blocks at 1.6 b/t for 3.5-5; a bolt shows on the bow while loaded); mobs/empire.js doorTick (raiders in a raid open wooden doors; a cleaver breaks one on Hard in 240 ticks, mobGriefing on; iron doors hold); gleaner: freed from an outpost cage, given an item it gathers the like within 32 blocks and brings it to you, an empty hand takes it back | gleaner |
+| Classic illager numbers, hero gifts, raid bar | have | balance.js ILLAGERS (pillager/reaver 24 hp and its crossbow 8.5%, vindicator/cleaver, evoker/hexwright with fangs, vexes and the totem, vex/rift wisp, ravager/ironhorn, witch/bog crone), OMEN, RAID, HERO; hero discount in trades.js price; folk within 5 blocks toss the hero a gift every 600 + rand(6000) ticks (empires/index.js heroGifts); a thin glyph bar (ᛝ, remaining raiders, dots for waves to come) at the top while a raid is on near you; outposts hold a caged bellward (the caged golem); seat mage posts are hexwrights (evokers) or gloom magi | |
 | Empire raids (bad omen, waves, captains, evoker/witch/ravager mix) | have | sim.js raidPlan: classic raids.js waves (easy 3, normal 5, hard 7, +1 at omen > 1) plus a gloom magus from wave 3, a warlord on the last wave; omen signs: horns, a darkened sky, black banners; hero (omen level, 40 min) + Elixirs of Dawn and Life on a win | warlord, gloom magus |
 | World arc (stir, light, shadow; gates; revival) | have | src/world/arc.js; see "World arc and empires" | |
 
@@ -254,7 +270,10 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Hot-realm hopper | have | entities.js:97 | Magma Blob |
 | Hot-realm fireball flyer | have | entities.js:94, AI flyer | Cinder Imp |
 | Hot-realm armoured skeleton with decay hit | have | entities.js:103-104 | Charred Skeleton |
-| Hot-realm neutral traders and beasts (piglin, hoglin, strider analogs) | have | mobs/realm.js ember_haggler (gold barter, barterRoll; group anger), cinder_boar, ash_strider on lava (def.mount for WP6) | Ember Haggler, Cinder Boar, Ash Strider |
+| Hot-realm neutral traders and beasts (piglin, hoglin, strider analogs) | have | mobs/realm.js + mobs/realm_folk.js (classic numbers in balance.js REALM): hagglers hostile unless you wear gold, barter a gold ingot for 6 s on the classic 459-weight table, the band within 16 angers 30 s when gold is mined or a chest opened, grey after 15 s out of the realm; cinder boars 40 hp, 3-8 and a toss, breed on ember fungus, shun glimmer fungus / gates / soul anchors within 7, grey after 15 s; ash strider on lava | Ember Haggler, Cinder Boar, Ash Strider |
+| Haggler details: picks up thrown gold, young, crossbows, soul fire | have | mobs/realm_folk.js: a dropped gold ingot is walked to and bartered; other golden things are kept and dropped on death; 20% are young (never grow, never fight or trade); half carry crossbows (keep 4-8 off, a bolt every 40 ticks); the held weapon drops 8.5% (+1% per looting level); they flee soul lanterns, torches, campfires and fire within 8; cinder boars back off when hagglers outnumber them within 8 | |
+| Piglin brute, zombified piglin, zoglin analogs | have | mobs/realm_folk.js cinder_thane (50 hp, golden axe 13, always hostile, bastion residents), greyed_haggler (neutral, band anger within 20), greyed_boar (hunts everything) | Cinder Thane, Greyed Haggler, Greyed Boar |
+| Blaze analog (fortress spawners, 3-bolt volleys, rod drop) | have | mobs/realm_folk.js lampwraith: hovering flyer, volleys of 3 fire bolts (5), melee 6, drops 0-1 ember core (the rod role); fortress cages hold it (cageMob); fortress-bounds spawns at classic weights. Cinder imp is now the ghast role (10 hp, wail tear, blast powder). Its fire bolt bursts at power 1 on impact; a blow in reach sends it back where you look, and a returned bolt kills an imp outright. Pale shell husk: 50% + 6.25% per looting level | Lampwraith |
 | Biome variants (desert, frozen, drowned, swamp) | have | mobs/hostile.js dune_walker, frost_archer, tidewalker (fork 6%), bog_archer; spawns.js swaps by biome | Dune Walker, Frost Archer, Tide Walker, Bog Archer |
 | Witch-like potion thrower | have | mobs/hostile.js bog_crone (swamp, rare; raids wave 4+), throws slow/poison/weakness/harm, drinks to heal | Bog Crone |
 | Night flyer for sleepless players | have | mobs/hostile.js hushwing, flyerOdds after 3 days awake, swooping AI | Hushwing |
@@ -347,7 +366,8 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Boats and chest boats | have | systems/parity/vehicles.js tickBoat: placed on water, float at the surface, forward / back thrust and A/D turning, water drag 0.9, fast on ice, slow on land; the chest boat holds 27 (sneak + use); break into the item and contents; saved |  |
 | Rideable horse-like mounts with armour | have | systems/parity/vehicles.js steer: a saddled dunrunner follows the keys at its mount speed, hold jump to charge a leap (0.4-1.0); barding (leather 3, iron 5, golden 7, skycrystal 11 points) takes 4% of each hit per point (entities.damage wrapper) | dunrunner, barding |
 | Lava-walking mount | have | mobs/realm.js ash strider walks the lava sea (AI.strider); saddled, it carries you where you look while you hold a fungus on a stick (systems/parity/vehicles.js steer), use boosts it 2x for 2 s at 7 wear; recipe rod + ember wart | ash strider |
-| Gliding wings and rocket boost | have | systems/parity/vehicles.js glideHook: drift wings worn in the chest slot; jump in mid-air to glide with the classic lift and dive formula, a low box, wall hits hurt, 1 wear per second; a sky rocket used in flight boosts (classic 0.1 + pull toward 1.5 b/t for 22 ticks); rockets also load a crossbow; recipe paper + blast powder | drift wings, sky rocket |
+| Spectral arrow and fire charge | have | content/realm.js + mobs/realm_folk.js: glimmer arrow: shot first after tipped arrows (bow, crossbow, thrower); what it hits glows 10 s and shows through walls; ember charge: lights fire, gates and kegs by hand; a thrower fires it as a fire bolt; recipes are classic: 4 sunshard dust + arrow -> 2; blast powder + ember dust + coal -> 3 | Glimmer Arrow, Ember Charge |
+| Gliding wings and rocket boost | have | wings mend with dusk / night membrane (classic phantom membrane, enchant.js repair item); systems/parity/vehicles.js glideHook: drift wings worn in the chest slot; jump in mid-air to glide with the classic lift and dive formula, a low box, wall hits hurt, 1 wear per second; a sky rocket used in flight boosts (classic 0.1 + pull toward 1.5 b/t for 22 ticks); rockets also load a crossbow; recipe paper + blast powder | drift wings, sky rocket |
 | Hot-realm portal with 8:1 coordinates, link-or-build | have | main.js tryPortal (960), travel (1000), onArrive (1016) | Ember Gate |
 | End-realm gate from eyed frames | have | main.js setEye (947), blocks.js:241-242 | Void Gate, rift frames |
 | Thrown teleport item | have | systems/parity/combat.js throwPearl: rift pearl thrown (1.5 b/t, gravity 0.03), teleports you where it lands with 5 fall damage, 1 s cooldown | rift pearl |
@@ -394,7 +414,7 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 | Glazed and patterned tiles | have | 16 glazed tiles (content/imported.js) fired from the 16 dyed fired clays in the kiln (systems/parity/build.js SMELT); facing on placement (orient.js); painted tile (blocks.js) | glazed tiles |
 | Dyes (16 colours) for wool, glass, beds, clay, concrete, banners | have | 16 dyes (building.js DYE_SOURCES) dye wool, stained glass and banners; beds (any bed + dye, systems/parity/build.js), fired clay (8 + dye), plaster powder (4 sand + 4 gravel + dye), travel chests (+ dye) |  |
 | Coloured beds | have | content/parity.js 332-361: 15 colours beside the red bed (foot and head bases, orient.js facings with the bed's own top turns, tiles recoloured from the bed painters); systems/parity/place.js places foot + head along your look and marks every facing's part and way (sleep, respawn, breaking both halves work as for the red bed); 3 wool + 3 planks, or any bed + a dye |  |
-| Candles | partial | content/parity.js 374-380 + systems/parity/wonders.js: candles are placed unlit, stack 1-4 on a cell, a flint striker lights them (light 3 per candle, classic), a bare hand puts them out, they drop as many as stood there; the 16 dyed colours still need 128 block ids (none left below 4000: 680-759 flora, 880+ magic, 2100-3999 importer) | candle |
+| Candles | have | plain candle states 374-380 and 16 dyed candles x 1-4 x unlit/lit in 29700-29827 (content/parity.js); systems/parity/wonders.js: placed unlit, stack to four of one colour, a flint striker lights them (light 3 per candle), a bare hand puts them out, candle + dye recipe, drop as many as stood | candle |
 | Heads and skulls | have | content/parity.js 370-373 mirewalker head, bone archer skull, bloomer head, crawler head (+ ash skull): dropped when a charged bloomer's blast kills that mob (systems/parity/wonders.js), placed by clicking a block, worn in the helmet slot | Ash Skull, heads |
 | Lanterns and lamps | have | blocks.js:99,155,164,192 | glow lamp, old lantern, ember lantern, tide lantern |
 | Bells | have | gameplay_blocks.js:48 hearth_bell; mobs/folk.js UI_SCREENS.bell rings it: folk go home, raiders within 48 are marked | Hearth Bell |
@@ -448,15 +468,20 @@ Counts: **have 303 / partial 7 / missing 0** (310 rows).
 
 | feature | status | evidence | our name |
 |---|---|---|---|
-| 22 biomes, including 3 magical forests | have | worldgen.js BIOMES (31-51) | gloamwood, elderwood, veilwood |
+| Every classic overworld biome (50 classic roles + our 8: three magical forests, river woods, oases, ash fields, blighted woods, the shadow vale) | have | terrain/biomes.js (v9): NEW_BIOMES + classic climate tables (5 temperature x 5 humidity levels; middle / plateau / shattered tables and weirdness variants; oceans by temperature and depth), shaping (windswept hills, jagged peaks, eroded hoodoos, ocean trenches and ravines), surface/filler rules, decoration (reefs, kelp, seagrass, icebergs, frost spires, sunflowers, bamboo, petals, mossy boulders, snow cover, sugar cane), flora profiles, spawn rows; bench/biomemap.mjs renders the map and shares; test/biomes.test.mjs (fast) + biomes.slow.mjs (24 km sweep) | mushroom isles, frost spires (ice spikes), rainforest (jungle), bamboo thicket, fir grove (grove), gloamwood, elderwood, veilwood |
 | Rivers, lakes, oceans, mountains, caves | have | worldgen.js header (1-11), _base | |
 | Ores by height band | have | worldgen.js _ores (476-499) | |
 | Deep layers below the old floor, no bedrock | have | worldgen.js:344, blocks.js:209-225 | |
-| Procedural trees and flowers per biome and seed | have | flora.js, flora/*.js | |
+| Procedural trees and flowers per biome and seed | have | flora.js, flora/*.js. Trees (2026-11-27): flora/arbor.js turtle growth per crown archetype (broadleaf decurrent/excurrent, conifer whorls with needle pads, columnar, weeping curtains, umbrella plates, tiered, baobab, snag, twisted, palm, bush; family character: heavy oak limbs, emergent kapok/mahogany, mangrove prop roots), lying logs use pillar axis variants, leaf clusters with falloff and holes; giants 2x2/3x3 with buttresses 25-45 tall (crowns to 15 out); ages sapling/young/mature/old/ancient by stand age (old-growth biomes old, war/blight land regrowth); layers giants / trees / understory (saplings, young, bushes) by hash-priority Poisson disc, sunlit lanes; settle pass (no floating wood, leaves within the decay reach); deadwood, hollows, moss, vines, root mushrooms; fallen logs along their axis with root plates, wide stumps, big mossy boulders; strewn leaves/petals carpets (ids 30700-30704), needle carpets under conifers (30705-30709) and darker underside leaves on every crown's lowest layer (30710-30734, flora/litter.js); lodCanopy(biome) for far forests. Speed: models in a shared scratch grid, one model family per species (no climate bucket), 4 shape variants for canopy trees and 1-2 for the understory, per-chunk ground patterns, per-column anchor lists; worker.js idleWarm builds the spawn biomes' models in 6 ms slices after boot (prewarmFlora). Flora ~3 ms per chunk column steady, max ~12 ms. test/flora-trees.test.mjs + .slow.mjs | |
 | Structures: castles, villages, homesteads, manors, mines, dungeons, ruins, story sites (battlefield, siege camp, plague pit, burned farmstead), tomb, jungle shrine, hut, snow dome, shipwreck, citadel, raider camp, sanctum, deep city, trail ruin, ruined gate, vaults, watchtower | have | structures.js SPECS/STORY_SITES, LOOT; src/structgen/* (see [Structures](#structures-structgen)) | |
 | Hot-realm structures (hall, bastion) | have | structures.js:226, LOOT ember_hall, bastion | Ember Hall, bastion |
-| End-realm structures (void city, void ship) | have | structures.js:233, LOOT void_city, void_ship | |
-| Geodes, dripstone caves, lush caves | partial | cave_crystal and fungal_turf/giant fungus (blocks.js:214-219) | |
+| Bastion remnants, four classic kinds, and the nether fortress | have | structgen/realm_bastion.js (housing, stables, treasure, bridge; classic bastion_other / hoglin_stable / treasure / bridge tables; magma spawners in the hoard; residents), structgen/realm_fortress.js (hall, covered bridges, lampwraith balcony, wart garden, nether_bridge chests); 27-chunk complexes, fortress 2 : bastion 3 (structures.js near dim 1) | Bastion (Warrens, Boar Pens, Hoard, Gilded Span), Ember Fortress |
+| Nether fossils | have | structgen/realm_fortress.js planEmberFossil: ancient bone spine, ribs and skull buried in the Ash Vale | ember fossil |
+| Ember biomes (crimson / warped forests, soul sand valley, basalt deltas, nether wastes) | have | terrain/biomes.js emberBiome/decorateEmber: Emberwood (ember turf, roots, fungi, huge fungi of ember stalks with wart caps and emberlight (planned from the realm's density field, so caps cross chunk borders), hanging ember tendrils), Glimmerwood (glimmer turf, roots, sprouts, rising glimmer tendrils, glimmer huge fungi), Ash Vale (ashsoil + soul silt, pale flame, bone spines), Basalt Scar (basalt, soot, magma, basalt columns), Cinder Wastes, Soot Heights; per-biome spawns (spawns.js EMBER rows); gen.biomeAt(1, x, z) | Emberwood, Glimmerwood, Ash Vale, Basalt Scar, Cinder Wastes, Soot Heights |
+| Void Isles biomes (the end, highlands, midlands, small islands, barrens) | have | terrain/biomes.js voidBiome/decorateVoid: pale stalks and blooms (the chorus role) on the outer isles' highlands and midlands | Void Heart, Void Highlands / Midlands / Barrens / Shards |
+| Ocean and river detail | have | terrain/biomes.js: floors by temperature (sand / gravel / clay patches), trenches and ravines, kelp forests, seagrass meadows (short and tall), reefs of the five reef kinds with fans, sprigs, sea pickles and dead patches, magma vents with bubble columns (block 31226, `bubbles: 'down'`; the push is still to come), icebergs up to ~34 above the sea with blue-ice hearts and patchy sea ice, mangrove roots, sugar cane on banks; aquatic plants render waterlogged (worker.js AQ); classic water colours per biome in BIOMES[].waterCol (renderer still draws one water colour) | reef (coral) |
+| End-realm structures (void city, void ship) | have | structgen/realm_void.js: base house, a main tower of 3-6 segments with balcony rings and a crown room; one to three bridges to side towers with crown rooms; about 60% have a drift ship moored off the highest tower; pale shells set into the walls (placed once); legacy builder kept as fallback; chests use the classic end_city_treasure table (structgen/realm_index.js); every drift ship's chest holds its one pair of drift wings | Pale City, drift ship |
+| Geodes, dripstone caves, lush caves, deep dark | have | terrain/caves.js caveBiomeAt: lush, dripstone, hush (the deep dark: hush vein / hush bloom); cave_crystal and fungal_turf/giant fungus (blocks.js:214-219) | the Hush |
 | Far LOD terrain to 16 km | have | lod.js:13, lodworker.js | |
 | Three realms with own resources | have | worldgen.js DIMS, :683 (ember quartz, magma rock); void crystals, palestone | Overworld, Ember Realm, Void Isles |
 | Unbounded height (16^3 sections by dim,cx,cy,cz) | partial | chunkstore.js sections; WORLD_H = 384 still fixed (world.js:12) | |
@@ -485,33 +510,17 @@ The goal, in Leif's words: "all the features of minecraft must be in. all of the
 2. **New files, small hooks.** Each package owns new files. The edits it needs in main.js, entities.js, ui.js or world.js are the hooks listed in its row. The lead session lands those hooks once, in Phase 0. A package that needs another hook asks for it and never patches a shared file itself.
 3. **Ids:** blocks stay below 1000 and items at 1000 or above. Never renumber. Each package registers its own content in its own `src/content/<pkg>.js` (the gameplay_blocks.js pattern: `registerBlock`/`registerItem` plus `addPainter`). The worker must import it too. Ranges:
 
-| package | block ids | item ids |
+| package | block ids | item ids |; |---|---|---|
+| WP1 fluids/fire/weather | 650-679 | 1450-1469 |; | WP2 circuits/rails | 2000-2079 (680-759 went to flora compound cells; the engine's per-id tables must grow past 1024 first) | 1470-1499 |
+| WP3 farming/animals/fishing | 760-819 | 1500-1569 |; | WP4 alchemy/stations | 820-859 | 1570-1639 |
+| WP5 folk/raids/mobs | 860-879 | 1640-1679 |; | WP6 travel/storage | 880-919 | 1680-1729 |
+| WP7 building/decor/rules | 920-999 | 1730-1799 |; 4. **Block state** is encoded in ids, as doors and stairs already are (`id = base + state`). Liquids get one id per flow level. Waterlogging is a sparse side table in fluids.js, not an id per block.; 5. **Tests first, in node.** Logic modules must import without `document` or three.js, as recipes.js, enchant.js, trades.js and effects.js already do. Each package adds `test/<pkg>.test.mjs` (run with `npm test`, see [Development](#development)) against `test/fakeworld.mjs`, a Map-backed `get/set/setMany/top` with unbounded y that WP1 writes in Phase 0. The box is heavily loaded, so the browser is used for one proof screenshot per package only: harness `node steps.mjs <url> <steps.json> <outdir>`, steps `[{name, wait, js, after, shot}]`, URL `?autoplay&mode=creative`, global `game`.; ### Phase 0 hooks (lead session, before the packages start); | hook | where | shape |
 |---|---|---|
-| WP1 fluids/fire/weather | 650-679 | 1450-1469 |
-| WP2 circuits/rails | 2000-2079 (680-759 went to flora compound cells; the engine's per-id tables must grow past 1024 first) | 1470-1499 |
-| WP3 farming/animals/fishing | 760-819 | 1500-1569 |
-| WP4 alchemy/stations | 820-859 | 1570-1639 |
-| WP5 folk/raids/mobs | 860-879 | 1640-1679 |
-| WP6 travel/storage | 880-919 | 1680-1729 |
-| WP7 building/decor/rules | 920-999 | 1730-1799 |
-
-4. **Block state** is encoded in ids, as doors and stairs already are (`id = base + state`). Liquids get one id per flow level. Waterlogging is a sparse side table in fluids.js, not an id per block.
-5. **Tests first, in node.** Logic modules must import without `document` or three.js, as recipes.js, enchant.js, trades.js and effects.js already do. Each package adds `test/<pkg>.test.mjs` (run with `npm test`, which is `node --test test/*.test.mjs`) against `test/fakeworld.mjs`, a Map-backed `get/set/setMany/top` with unbounded y that WP1 writes in Phase 0. The box is heavily loaded, so the browser is used for one proof screenshot per package only: harness `node steps.mjs <url> <steps.json> <outdir>`, steps `[{name, wait, js, after, shot}]`, URL `?autoplay&mode=creative`, global `game`.
-
-### Phase 0 hooks (lead session, before the packages start)
-
-| hook | where | shape |
-|---|---|---|
-| Scheduled block ticks | main.js tick | `game.schedule(x, y, z, delayTicks, kind)` with a per-dim min-heap, drained each tick, max N per tick, persisted in `meta.sched` |
-| Neighbour updates | main.js onBlockChanged (790) | `game.events.emit('neighbor', x, y, z, old, b)` for the changed voxel and its 6 neighbours |
-| System registry | main.js constructor and tick | `game.systems = []`, where each item is `{ tick(game), randomTick?(x, y, z, id), save?(), load?(o) }`; packages push themselves |
-| Block entity factory | main.js blockEntity (720) | `BE_TYPES[type] = () => ({...})`, plus `tickBlockEntities` dispatch by type |
-| UI routing | main.js openBlockUI (738) | `default: UI_SCREENS[def.ui]?.(game, be, x, y, z)` |
-| Mob AI registry | entities.js tick (~298) | `AI[def.ai]?.(e, ctx)` when no built-in branch matches; `MOBS` stays the def table |
-| Entity kinds | entities.js | `entities.vehicles[]` (boats, carts, mounts) ticked after mobs; `rider` and `mount` fields on player and entity |
-| Item use and hit | main.js use (596), attackOrMine (478) | items already have `onUse`; add `onUseEntity(ent)` and `onHitEntity(ent)` |
-| Content import | new src/content/index.js | imported by gameplay_blocks.js (so worker and main both see it) |
-| Per-mob effects | entities.js | `e.fx = new Effects(e)` with the effects.js API reused |
+| Scheduled block ticks | main.js tick | `game.schedule(x, y, z, delayTicks, kind)` with a per-dim min-heap, drained each tick, max N per tick, persisted in `meta.sched` |; | Neighbour updates | main.js onBlockChanged (790) | `game.events.emit('neighbor', x, y, z, old, b)` for the changed voxel and its 6 neighbours |
+| System registry | main.js constructor and tick | `game.systems = []`, where each item is `{ tick(game), randomTick?(x, y, z, id), save?(), load?(o) }`; packages push themselves |; | Block entity factory | main.js blockEntity (720) | `BE_TYPES[type] = () => ({...})`, plus `tickBlockEntities` dispatch by type |
+| UI routing | main.js openBlockUI (738) | `default: UI_SCREENS[def.ui]?.(game, be, x, y, z)` |; | Mob AI registry | entities.js tick (~298) | `AI[def.ai]?.(e, ctx)` when no built-in branch matches; `MOBS` stays the def table |
+| Entity kinds | entities.js | `entities.vehicles[]` (boats, carts, mounts) ticked after mobs; `rider` and `mount` fields on player and entity |; | Item use and hit | main.js use (596), attackOrMine (478) | items already have `onUse`; add `onUseEntity(ent)` and `onHitEntity(ent)` |
+| Content import | new src/content/index.js | imported by gameplay_blocks.js (so worker and main both see it) |; | Per-mob effects | entities.js | `e.fx = new Effects(e)` with the effects.js API reused |
 
 ### Work packages (parallel)
 
@@ -573,7 +582,7 @@ The goal, in Leif's words: "all the features of minecraft must be in. all of the
 1. **Phase 0** (lead, about half a day): the hooks table above plus test/fakeworld.mjs. After this, no package touches main.js, entities.js or ui.js directly.
 2. **Phase 1** (in parallel): WP1, WP3, WP4, WP5, WP7. They do not depend on each other except through small contracts: WP7 block families before the WP4 stonecutter recipes, WP4 weakness splash before WP5 folk curing, WP1 moon phase before WP5 slime odds. Each side stubs the other.
 3. **Phase 2:** WP2 (needs the WP7 buttons, plates and doors as blocks and the WP1 scheduler patterns), then WP6 (carts need the WP2 rails, horses need the WP3 mob).
-4. **Release v0.3:** all package tests green under `npm test` (`node --test test/*.test.mjs`), one browser proof per package, the README status table updated in place, then `V=v0.3 npm run publish`.
+4. **Release v0.3:** all package tests green under `npm test`, one browser proof per package, the README status table updated in place, then `V=v0.3 npm run publish`.
 
 ## World (lore)
 
@@ -581,13 +590,32 @@ A broken world whose story already happened. Between the Hush (the Void) above a
 
 The game never explains any of this. It shows up only in places, objects and short worn inscriptions. All the data lives in `src/lore/` (pure data, no DOM; `test/lore.test.mjs`):
 
-| file | holds |
-|---|---|
-| `world.js` | cosmology, 9 eras with what remains of each, peoples and factions, relations, catastrophes, Greying signs, places by biome and realm, deep strata as history, survival reasons, `ARC` |
-| `magic.js` | light and dark polarity, souls and silt, what the hidden numbers of `src/magic.js` mean (`auraWord`), every UI rune glyph (`RUNES`, `readRunes`), enchantment and brewing origins, forbidden rites, how magic changes places |
-| `bosses.js` | Hollow Warden, Ashen Triad, Listener, Elder Sentinels (origin, guards, signs, props, last words), lesser threats, the arc to the Heart, a one-line bestiary |
-| `stories.js` | 251 templates over 30 structure kinds (`SIGNS` builder vocabulary, `KINDS` with aliases for structures.js names), `storyFor(kind, rng, ctx)` |
-| `fragments.js` | about 540 inscriptions by place, era, people and topic, secret chains (`SECRETS`), name, place and title generators for 11 cultures, `fragmentFor`, `secretFor`, `wear` |
+| file | holds |; |---|---|
+| `world.js` | cosmology, 9 eras with what remains of each, peoples and factions, relations, catastrophes, Greying signs, places by biome and realm, deep strata as history, survival reasons, `ARC` |; | `magic.js` | light and dark polarity, souls and silt, what the hidden numbers of `src/magic.js` mean (`auraWord`), every UI rune glyph (`RUNES`, `readRunes`), enchantment and brewing origins, forbidden rites, how magic changes places |
+| `bosses.js` | Hollow Warden, Ashen Triad, Listener, Elder Sentinels (origin, guards, signs, props, last words), lesser threats, the arc to the Heart, a one-line bestiary |; | `stories.js` | 251 templates over 30 structure kinds (`SIGNS` builder vocabulary, `KINDS` with aliases for structures.js names), `storyFor(kind, rng, ctx)` |
+| `fragments.js` | about 540 inscriptions by place, era, people and topic, secret chains (`SECRETS`), name, place and title generators for 11 cultures, `fragmentFor`, `secretFor`, `wear` |; | `saga.js` | Lore v2 (below): the two powers, the nine ages as song, the war, the plague, the fallen kingdoms, the realms as wounds, what the bosses truly are, the Gilded Deep, the Descent, the Pale City, the empires now, the player's role, every system's tie (`SYSTEMS`), per-place lines, letters and murals (`PLACE_LORE`, `MURALS`), the web between places (`CONNECTIONS`), the Gilded Deep secret chain |
+
+### Lore v2: the Saga of the Rekindling (`src/lore/saga.js`)
+
+Shown only as places, murals, worn lines and the way creatures behave. It never contradicts the first layer above; it deepens it.
+
+- **The two powers.** One fire faces two ways. The *Kindle* (good magic, the light of hearth and growth) gathers wherever something is tended and given away. The *Hunger* (evil magic) gathers wherever something is held back from its end: cages, skulls, kept gold, the walking dead. The strongest works bind both (*the Twin Binding*): gold that holds light, embersteel, the Athanor's elixirs, the Triad Star, a true kingdom. The home aura, essence, elixirs and enchanting all measure these two.
+- **The ages.** Before Light, when the Unlit beasts lived (their fossils lie in the Ash Vale), then the First Dawn, then the Lamp Age. In the Lamp Age the Aurwrights of *Orlhame, the Gilded Deep*, nearest the sealed Ember, set every Keeper lens in gold. Then came the Long Noon of seven kingdoms, the Reddening, the Sundering (Orlhame forged the obsidian war-gates: the ruined gates), the Taking, the Greying, the Long Dusk, and the Rekindling, which is now.
+- **The Ember Realm is a wound.** It is where the floor of the world broke at the Taking. Orlhame fell into it with the burning embers. The regions are lore: the Emberwood (fallen embers grown into warm red fungus), the Glimmerwood (cold teal where the Hush seeps down), the Ash Vale (the sunk dead of the whole world as soul silt), the soot heights of fallen Orlhame stone, and the Basalt Scar.
+- **The fallen people (piglin, hoglin and bastion roles).** Gold holds the hagglers' wicks the way it once held the light. Everything else burns their hands, so they give it away for gold (the barter). Gold on you means kin; mining their gold or opening their hoards wakes the memory of the fall as rage. The cinder thanes are the Gold-Thanes' line and only keep. The cinder boars are Orlhame's forge-boars: they love the warm ember fungus and flee the Hush in glimmer fungus, gates and soul anchors. Out of the Ember the silt reaches them and they grey. Bastions are the ruined halls: the Warrens, the Boar Pens (old bellows-yards), the Hoard (a Gold-Thane's throne round a cold forge-heart) and the Gilded Span (built to climb back to the light; its lodestone points home).
+- **The Descent (fortress roles).** The last Keeper host built the ember fortresses to gather the fallen cores and make a new sun. Lampwraiths are its lamp-bearers, eaten by their own lamps; the ember core they leave is the heart of every void eye and brewing stand. Charred skeletons are the host itself. Ember wart is the host's silt gardens. Cinder imps are the Wailing: Orlhame's children who fell without gold.
+- **The Void Isles are the other wound.** Nothing draws there and nothing dims. Pale shells are Eclipse sentinels kept as shells; a husk is a room folded round nothing, which is why it makes a travel chest. Their bolt lifts you because it lends you a wick that wants to rise. Drift ships carried one pair of the Aerie's drift wings each. The wings are mended with hushwing membrane, the same night they were made to cross. Riftbloom grows toward where the Heart was. Rift gateways are the Eclipse's wayposts.
+- **The bosses.** The Hollow Warden is the Hunger in its most innocent form: love that will not let go. The Ashen Triad is the Kindle forced out of the Hunger's matter, still failing; the Triad Star proves giving can be won back. The Rekindler (you) neither sinks nor keeps. Whatever you tend grows; whatever you hoard grows hungry. The hearthfolk come to that light, and the empires (four of the Hunger, plus the Gilded Hoard in the Ember and the Shuttered Court of the Isles: `src/empires/lore.js` `REALM_FACTIONS`) rise against it.
+- **For the biomes builder (Emberwood / Glimmerwood layout).** Blocks to use:
+  - ground: `ember_turf` (2233, crimson-nylium role), `glimmer_turf` (2234, warped-nylium role);
+  - fungi: `ember_fungus` (29200, which boars breed on), `glimmer_fungus` (29201, which boars flee);
+  - huge-fungus parts: `giant_fungus_stem` / `giant_fungus_cap`;
+  - wart blocks: `ember_wart_block` (2235), `glimmer_wart_block` (2236);
+  - hanging growth: `hanging_vines`, `glowberry_vine`;
+  - light: `glow_fungus`, `sunshard`.
+
+  The Emberwood is warm red: boars, hagglers, greyed hagglers. The Glimmerwood is cold teal: voidlings only, no boars. The Ash Vale is `ashsoil` with fossils (structures.js). Bastions are not placed in the Basalt Scar in the classic game; the structures do not check biome yet.
+- **In the structures.** Every realm plan leads its story lines with the saga's lines for that place, sets a 5 x 5 gilded mural on a wall and places tablets (altar tablets can carry secrets such as the *Gilded Deep* chain, which runs through village, castle, tower, ruined gate and bastion). `CONNECTIONS` links places by clue: castle gold went down to Orlhame, the gates lead to the bridge bastion, fortress cores open the sanctum, the ships came from the Pale City.
 
 ## Structures (structgen)
 
@@ -623,7 +651,36 @@ Leif: "create a structure generator and dungeon generator system and use it for 
 | mineshaft | mine | rails, mining | 2400 (not classic) | 9 |
 | dungeon | dungeon | spawners | 1500 (not classic) | 33 |
 
+  The complete classic overworld list (nether and end structures are the lore and realms builder's `realm_*.js`):
+
+| classic | ours | status | classic frequency | ours, per 100 km² |
+|---|---|---|---|---|
+| village (plains, desert, savanna, taiga, snowy) | settlement / village ruin, biome palettes | have (rarer, see below) | 34-chunk spacing | 1.6 |
+| pillager outpost | raider camp (empires builder adds outposts) | have | 32 chunks, 20% | 30 |
+| woodland mansion | manor (empires builder extends) | have | 80 chunks, dark forest | 4 |
+| desert pyramid / jungle temple | tomb / jungle shrine | have | 32 chunks | 21 / 7 |
+| swamp hut / igloo | hermit hut / snow dome | have | 32 chunks | 26 / 20 |
+| ocean monument | drowned citadel | have | 32 chunks, deep ocean | 90 |
+| ocean ruins (cold, warm; big, small) | ocean ruin (`classic.js`) | have (new) | 20 chunks | 289 |
+| shipwreck | shipwreck | have | 24 chunks | 187 |
+| buried treasure (with maps) | buried treasure; tide charts in wrecks and ruins point to it | have (new) | ~1% of beach chunks | 29 |
+| ruined portal | ruined gate (+ Ember Realm bridges) | have (new) | 40 chunks | 185 |
+| stronghold | Keeper sanctum on the classic rings, thrown void eyes | have | 128 on 8 rings | 128 per world |
+| mineshaft (+ badlands) | mine (headframe or adit; badlands: shallow, dark timber) | have (rarer) | ~0.4% of chunks | 9 |
+| dungeon | dungeon | have (rarer) | several per chunk area | 33 |
+| ancient city | deep city (under mountains) | have | 24 chunks, deep dark | 125 |
+| trial chambers | vault | partial (surface-marked buried vault, no trial spawners) | 34 chunks | 240 |
+| trail ruins | trail ruin | have | 34 chunks | 99 |
+| desert well | desert well | have (new) | ~1 in 1000 desert chunks | 8 |
+| fossils | fossil (bone skeleton, coal) | have (new) | 1 in 64 chunks, desert/swamp | 127 |
+| amethyst geodes | crystal caves (worldgen) | worldgen's | | |
+
   Villages, mines and dungeons keep the rarer spacing of the broken-world premise (classic would be villages every ~544 blocks and dungeons several per square chunk area); this is a decision for the lead.
+- **Density layers** (`land.js`, Leif: "castles. huge castles", towns, homes, places to eat on the road): a landmark cell every 640 blocks (90%) and a wayside cell every 112 (95%); spacing between sites is overlap prevention only (`SPACING` 6). Landmarks: castles small / medium / large / huge (huge: concentric, 150-250 across, a keep 8-12 storeys) in fallen, besieged, rebuilding (scaffolds) and held states; settlements hamlet / village / town / city (towns and cities walled, with gatehouses where roads leave, side streets); manors. Wayside: homesteads (30% vacant homes, whole and furnished: bed, hearth, chest, bench, garden; `plan.home`), inns by roads (common room, kitchen, rooms upstairs, stable, sign), waystations (fire ring with a cooking pot, bedroll, lean-to or tent, food chest), wayside shrines (post, niche, cairn or arch; some still tended, a little food), fishing huts on stilts with a jetty, lighthouses on the coast, ruined towers and halls, small keeps, burned farms, plague pits, battlefields, siege camps, desert wells. Measured (seed 5, 4 x 4 km): 788 sites, 49 per km² (the older layers alone about 11 per km²); top-down map in the structures proof renders.
+- **Town record** (for the villagers' economy): `site.town` = `{ size: hamlet | village | town | city, state: fallen | rebuilding | thriving, buildings: [{ role, box: [x0, y0, z0, x1, y1, z1], door }], centre }`; roles: house, smithy, temple, inn, mill, barn, market stall, weaver, tannery, scriptorium, bakery, field. Planner flag `site.restore` rebuilds the same town (same buildings in the same places) lived in.
+- **The sea** (`sea.js`): the drowned citadel (classic monument layout: legs, flooded ring halls, two elder wings, the penthouse, the core with eight gold blocks, 1-3 sponge rooms of wet tide sponges; elders spawn at `plan.elders`, mobs/realm.js); shipwrecks in every classic variant (upright, on its side, upside down, bow half, stern half, masted or not) with the classic supply, map (a tide chart to buried treasure) and treasure chests. Tide sponge blocks 31700 (dry) / 31701 (wet), `content/medieval.js`: a dry sponge drinks water within taxicab 7 (up to 65 blocks) and turns wet; a wet one dries in a kiln or at once in the Ember Realm.
+- **Cities**: a market square with a fountain and 10-16 stalls, districts (market, craftsmen, temple, homes, the poor quarter at the edge), a grid of straight streets whose blocks are cut into street-facing plots (100-110 buildings in test cities), docks by water, a castle beside the city in its banner. **Realms**: 4 x 4 landmark cells under one power (70%), one banner and fate, a capital city, roads from the capital to every member.
+- **Composition slots** (`index.js` `fillSlot`, `valley.js`): region compositions from worldgen hand structgen slots `{ kind, x, z, y?, id?, facing, span?, approach?, river?, dark? }`; the compose renderer passes `el.slot` through. First composition, the guarded valley: `dark_castle` on the overlook (dark stone, sable banners, taller towers and keep, a switchback approach down the shoulder), `valley_gate` across the mouth (curtain wall slope to slope, gatehouse towers, a breach with its rubble fan, broken portcullis, the last watch, a water gate where the river passes), `village_ruin` with its main lane along the river bank (plank bridges where lanes cross water), `mine_mouth` (a timbered adit in the slope, terrace, spoil down the hill, a level drift to workings that stay under rock). Houses on steep or wet plots stand on stilts with steps down; castles that fell to a siege keep a last stand barricade at the hall door and a collapsed wing on the breached side; some dead villages keep a shrine someone still tends.
 - **Old chests** (ids 112-114): `old_chest`, `rotten_chest`, `broken_chest` open like chests; rotten and broken ones fall apart into planks and spill their loot. Ruins place them far more often than whole chests (`chestFor`); they roll their place's table and then weather it (`weather`): stacks lost, food spoiled, tools nearly broken via `stack.dmg`, counts reduced, at most 5 stacks.
 - **Discovery curve** (`teach.js`): places teach by showing, no text. Every station a structure places goes through `station()`, which uses the distance from spawn plus a depth bonus (below y 48) to pick it or a humbler substitute. Teaching scenes are small still lifes of a mechanic in use, each with a story reason: a cold kiln with 1-3 ore and coal (state via `stateAt`), a workbench with sticks and planks by a broken pick, a tilled plot with seeds and an old hoe, a kitchen pot, a smoke room, a fletcher's bench, a mason's corner, a loom, a brewing corner, a forge, an arcane table ringed by shelves, a beacon on an old plinth. Four starter farmsteads 150-650 blocks from spawn always show the basics. Scene chests stay small (`SCENE_LOOT`); stations drop themselves when broken.
 
@@ -641,6 +698,7 @@ Leif: "create a structure generator and dungeon generator system and use it for 
 | beacon | 5000 | 10000 | 0.15 | |
 
   Sampled over 6 worlds (test): first crafting table and kiln 182-248 blocks from spawn, first enchanting table 1874-3178, first anvil 1912-4748 (none within 6 km in one world).
+- **Realms** (`realm_index.js`, `realm_bastion.js`, `realm_fortress.js`): Ember Realm plans registered into `PLANNERS`. The four bastion kinds, the ember fortress and fossils are built by the same section-exact plan system; structures.js emits structgen plans in dim 1 for these kinds and reads their chest, lore and cage markers. Chests roll the classic tables exactly (marker tables win over the legacy kind table). Residents (bands, boars, thanes, the fortress watch) are set down once when you first come near (mobs/realm_folk.js). Tested in `test/saga.test.mjs`.
 - **Blocks** (`content/medieval.js`, ids 227-252, tentative): iron bars, chain, chandelier, four banners (x/z), slate and clay roof tiles with stairs, wattle and daub, weapon rack, charred planks, bone pile, altar stone.
 
 ## Villagers (src/villagers)
@@ -662,7 +720,7 @@ The classic folk (trades from stations, five tiers, restock, gossip, beds and br
 
 - **Dormant villages and waking** (`revive.js`): see the feature table. Each look (every 200 ticks while a player is near) moves the stage at most one step, so waking is seen to happen; losing a need lets it slip back one. A ruin with nobody hiding stirs at most until a survivor arrives; a stirring ruin draws survivors, a still one does not.
 - **Realm** (`realm.js`): a player's realm is their home and every settlement they woke, founded or trade with (`vx.realm[playerKey]`). `tickRealms` sums each realm's strength every minute; it goes to the arc as light once a day and adds to each member's resistance to the shadow.
-- **World arc** (`arc.js`): light is reported for trades, waking stages, daughter hamlets and the realm's daily strength, through whichever of `arc.light / arc.add / arc.report` the director offers (queued until it exists); shadow is read through `arc.shadowAt / arc.at().shadow / arc.shadow`. The director had not landed when this was written: the adapter is duck-typed.
+- **World arc** (`arc.js` adapter over `game.arc`, src/world/arc.js): a village woken to trading, a hamlet founded and a daughter hamlet are `arc.event('revived')` (once each; `arc.revived[siteId]` is set so the empires' own revive loop stands down: `g.villagers.ownsRevival`, and src/empires `wake()` delegates to `g.villagers.wake`); settling and trading the arc counts from the `'folk','settled'` and `'trade'` events, which the villagers emit; the realm's daily strength nudges `arc.light` (at most +0.01 a day). `arc.shadowAt(x, z)` drives decline and raids, `arc.gates().wake` gates waking, and `arc.light` raises the survivor odds (up to +0.25). Other systems bring people in through `spawnSurvivorAt(g, at, { sid, seed, hidden })` (also `g.villagers.spawnSurvivor`) and `wakeVillage(g, site, bell, n)` (`g.villagers.wake`).
 
 Left to do: a first house plan still costs one 2-15 ms tick (houseSpec and palette; the rasterising is spread); far-away hours do not move items in chests until the next visit (the ledger catches them up then); bedrolls are carpets until a bedroll block exists.
 
@@ -674,101 +732,54 @@ Leif: "we're fighting actively building empires who are gathering armies and pre
 - **Dormant villages wake** when a player brings what they lack: a hearth bell, a bed, 3 lights, 4 crops or farmland, and no blight within 10 of the centre (`villageNeeds`, `lacks`); three folk arrive and the place becomes a settlement (villagers' `newSettlement`).
 - **Seats** (`structgen/empire.js`, `empire_rooms.js`): one levelled ground (r 40-58), a main block (great hall + throne room; war room + forbidden library above), two wings and a rear wing round an inner court with the summoning circle (the heart: an altar, a cage, soul fires, skulls, flasks of the Elixir of Death), corner towers with cones and black banners, a spire and rose window for a cathedral, curtain walls and square towers for a citadel; cells below the great hall (ladder, flood-tested); a withered garden (dead duskwood, withered beds, bone urns, banner posts down the drive). Stones per power: gloomrock, bone, basalt, duskstone. Plan median 5 ms, sections 0.22 ms on average; 60-117k blocks. Unique: names, rulers and relics drawn per seat, the four powers on a Latin square of cells (no two neighbouring cells hold the same power). 16 x 16 km worlds hold about six seats, nearest 3.6-7.2 km from spawn; outposts nearest about 3 km.
 - **Empires** (`src/empires/sim.js`, once per in-game hour, abstract): income (+ per outpost, x (1 + shadow), x morale), recruits (cap 8 + 4/day, x2 in campaigns), notice (home worth from its place field good and power, hamlets by folk; 5 km reach), camps every 36 h a 420-640 step toward the target (never within 600 of spawn or 140 of a home), patrols every 8 h from each camp, then a raid: march (500 blocks/h), omen 10 h, wait 24 h, then spoil if nobody came (corrupted patch and banners), rest 72 h. Threat = target danger (spawns.js dangerAt) + days awake/30 + players' power/2 + shadow/2; no raid while it is under 0.4 (a weak new player at spawn), omen levels 1-5 from it. Measured: a home at spawn with iron sees the first raid on day 8.8; 8 empires cost 2.5 ms per simulated day.
-- **Live, near players only** (`src/empires/index.js`): seats and outposts found from the world plan around players; garrisons spawn at the rooms' posts while a player is within ~100 (seat up to 14 incl. the ruler warlord and gloom magi; outpost 5 with a reaver captain whose death gives the omen as classic); the heart broken (the court cage, an outpost's standard) sets the empire back; heart and ruler both gone and it falls. Raids spawn their waves 28-44 blocks from the target when a player is there; killing them wins: hero, Elixirs of Dawn and Life, banners down, empire morale and resources cut. Gloom magi curse (weakness, slowness, darkness, blindness), summon wisps or the risen dead, and cast a withering field that corrupts the ground. Peaceful or doMobSpawning off: nothing spawns and no raid starts; mobGriefing off: no banners, no corruption.
+- **Live, near players only** (`src/empires/index.js`): seats and outposts found from the world plan around players (queued, one plan per 20 ticks, 3-5 ms each, never a burst); garrisons spawn at the rooms' posts while a player is within ~100 (seat up to 14 incl. the ruler warlord and gloom magi; outpost 5 with a reaver captain whose death gives the omen as classic); the heart broken (the court cage, an outpost's standard) sets the empire back; heart and ruler both gone and it falls. Raids spawn their waves 28-44 blocks from the target when a player is there; killing them wins: hero, Elixirs of Dawn and Life, banners down, empire morale and resources cut. Gloom magi curse (weakness, slowness, darkness, blindness), summon wisps or the risen dead, and cast a withering field that corrupts the ground. Peaceful or doMobSpawning off: nothing spawns and no raid starts; mobGriefing off: no banners, no corruption.
 - **Cleansing** (`src/empires/corrupt.js`): withered grass, blighted soil, withered shrubs and bone piles are the corruption (the field reads them as decay and dark); bone meal (r 1), an Elixir of Life (r 3) or of Dawn (r 4) used on them turns them back; corruption never touches a voxel a player edited.
 - Tests: `test/empires.test.mjs` (17: seat size, rooms, decoration, dark field, uniqueness, perf, cells reachable, outposts, strategy over days, gates, classic raid numbers, setbacks and fall, sim perf and save/load determinism, the arc playthrough, revival, corruption and cleansing, a live raid won with rewards, rules toggles, MP aggregation, garrison and fall); helper `test/empires-world.mjs`.
 
-Left to do: the black banner and the soul anchor could carry their own dark emanation (aura builder); villagers could read `game.arc.light` for more survivors and repopulating ruins on their own; seats have no Ember/Void counterparts yet; an empire's own structures do not grow (only camps are raised); the live raid fights a home or hamlet but does not yet path through doors; Leif's next words on how much war he wants.
+Left to do: the Hoard does not yet strip gold (it would touch player builds); the black banner and the soul anchor could carry their own dark emanation (aura builder); villagers could read `game.arc.light` for more survivors and repopulating ruins on their own; an empire's own structures do not grow (only camps are raised); Leif's next words on how much war he wants.
+
+## World plan (src/plan2d): one 2D plan, rendered in 3D
+
+Design (2026-11-27; Leif: "not just for regions but also for cities and details and roads and how everything
+connects, and then we map that to the 3D auto generation system later"). Inspired by fantasy-atlas generators
+(states, provinces, cultures, religions, burgs by habitability, route networks, markers with legends); ideas
+only, no code taken.
+
+- **One plan, deterministic per seed, lazy per tile.** `gen.plan` (a `WorldPlan`) holds layers; each layer
+  builds one tile on first use and caches it. Nothing is planned that no one asked for.
+- **Elements** are the unit: `{ id, layer, type, geom, bbox, params, story, links }`. geom is a point, circle,
+  polyline or polygon in world x/z; params are typed per type; story holds lore refs (culture, era, events);
+  links are ids of the elements it belongs to or tells about (a battlefield links the burg that fell).
+- **Layers** (bottom up; a layer may read the ones below):
+  terrain (the 2D noise of worldgen: height, rivers, lakes), atlas (states = realms, cultures, religions,
+  ruling powers, history, legends; tile 2560), burgs (settlements with population, wealth, culture, rank;
+  inside each footprint the settlement layout sub-layer of structgen), pois (ruins, shrines, battlefields,
+  waystations, mines, camps, scenes, natural landmarks, the guarded valley), routes (roads, trails, bridges,
+  fords, sea routes; tile 512), and links between them.
+- **3D is a consumer.** Worldgen sections, compose scenes, structgen emitters and the detail layer ask the
+  plan what is at (x, z) (`gen.plan.query(layer, box)`, `gen.plan.at(x, z)`, `gen.atlas(x, z)`) and build it.
+  The detail layer's roads already come from the plan's routes layer.
+- **Sub-layers** plug in per element: `plan.sublayer('layout', fn)` gives every burg its lanes, wards and
+  plots (owned by structgen), drawn in the same 2D coordinates.
+- **Review:** `node bench/planmap.mjs --x X --z Z --size S` renders any area to a PNG (terrain shading,
+  rivers, state borders, routes by type, burgs, POIs, labels).
 
 ## Architecture
 
 ### Files
 
-| file | role | owner now |
-|---|---|---|
-| `src/blocks.js` | block and item registry; ids shared with the worker; append only, never renumber | worldgen builder |
-| `src/textures.js` | procedural painters, atlas | worldgen builder |
-| `src/worldgen.js`, `src/flora.js`, `src/flora/*` | realms, biomes, ores, procedural plants | worldgen builder |
-| `src/structures.js`, `src/structgen/*`, `src/content/medieval.js`, `test/structgen.test.mjs` | structure sites, loot and lore; the structure and dungeon generator | structures builder |
-| `src/empires/*`, `src/world/arc.js`, `src/structgen/empire*.js`, `src/mobs/empire.js`, `test/empires*.mjs` | empire seats, outposts and camps; the strategic sim, live raids, garrisons, corruption and cleansing; the world arc (stir, light, shadow, gates, revival) | empires builder |
-| `src/world.js`, `src/worker.js`, `src/chunkstore.js`, `src/light.js`, `src/physics.js` | chunk streaming, sparse sections, light flood fill, meshing, collision | engine builder |
-| `src/save.js` | IndexedDB worlds and edited chunks | engine builder |
-| `src/lod.js`, `src/lodworker.js` | far terrain quadtree (one `// LOD hook` in main.js) | lod |
-| `src/main.js` | game loop, input, interaction, block entities, portals, beacons, commands, saving | lead session |
-| `src/entities.js` | mobs, AI, projectiles, drops, bosses | lead session |
-| `src/player.js`, `src/effects.js` | movement, survival stats, inventory, status effects | lead session |
-| `src/ui.js`, `style.css` | pixel UI and screens | lead session |
-| `src/advancements.js`, `src/story.js` | advancement tree; lore text | lead session |
-| `src/recipes.js`, `src/enchant.js`, `src/trades.js`, `src/gameplay_blocks.js`, `src/magic.js`, `src/names.js` | recipes, enchanting, trading, workstations, hidden magic, display names | lead session (enchant.js and effects.js pass to WP4 in v0.3) |
-| `src/magic/*`, `src/content/athanor.js`, `test/aura.test.mjs`, `test/essence.test.mjs`, `test/aura-scenes.mjs` | home aura: emanations, area field, whispers, per-instance essence, life growth, Athanor and elixirs, aspects vocabulary | home aura builder |
-| `src/villagers/*`, `test/villagers-autonomy.test.mjs` | autonomous villagers: needs and scheduler, chores, survivors settling, hamlets and house building, store chests, dormant villages and waking, realm, shadow, claims, far and offline simulation (classic folk stay in src/mobs/folk.js) | villagers builder |
-| `src/audio.js`, `src/sky.js`, `src/post.js`, `src/mods.js` | synthesized audio, sky and particles, post grade, mod host | lead session |
-| `src/audio/*.js`, `assets/sfx/` | sound: material map, sample bank (samples.js), room acoustics (acoustics.js), mob voices, ambience, UI/item sounds, dormant music, an offline renderer and the reel script (offline.js, reel.mjs); the CC0 samples with LICENSES.md and manifest.json (the engine and node budget stay in `src/audio.js`) | sound builder |
-| `src/mcimport/*`, `src/mcimport.js`, `src/mcimportworker.js`, `src/content/imported.js`, `test/mcimport.test.mjs`, `test/mcfixture.mjs` | world import: classic saves (1.12-1.21, folder or .zip) into an Emberwild world; NBT/Anvil/zip readers, block-state and item mapping, imported blocks 2100+ and items from 3999 down, full imported sections in IndexedDB `emberwild-imported` | world import builder |
-| `server/` | Rust static server (`emberwild-serve`, port 8765) with player snapshots | lead session |
-
-v0.3 packages add their own files (see [Roadmap](#roadmap-v03)). Do not edit a file you do not own. Ask its owner in your report instead.
-
-### Frozen interface: worldgen (src/worldgen.js)
-
-```js
-export const CW = 16;            // chunk width
-export const SEA = 120;          // sea level (overworld)
-export const GEN_VERSION = 3;    // bump whenever generation changes; older saves keep the player, drop terrain
-export const DIMS = ['overworld', 'ember', 'void'];
-export class WorldGen {
-  constructor(seed)
-  generateColumn(dim, cx, cz)    // being replaced by per-section generation (dim, cx, cy, cz) for unbounded height
-  lodSample(dim, x, z) -> { h, r, g, b, water }   // cheap, 2D noise only
-  column(x, z) -> { h, biome, ... }               // debug overlay
-  spawnPoint(dim) -> [x, y, z]
-  loreAt(x, y, z, dim), lootAt(x, y, z, dim), structureAt(dim, x, z)
-}
-```
-`WORLD_H = 384` and `idx(x, y, z) = x + (z << 4) + (y << 8)` are the current column layout and are on their way out. New code must not depend on them.
-
-### Frozen interface: World (src/world.js), used by main.js, entities.js, physics.js, mods.js
-
-`get(x,y,z)` (-1 = unloaded), `def(x,y,z)`, `set(x,y,z,b)`, `setMany(list)`, `top(x,z,from?)`, `skyExposed(x,y,z)`, `lightNear(x,y,z,r)`, `loadedAt(x,z)`, `key(cx,cz)`, `chunks`, `modified` (sparse player edits only, so a worldgen change can drop them cleanly), `remeshAll()`, `setDim(dim)`, `update(px,pz)`, `pump(ms)`, `rd`, `stats`, `blockListeners`, `uniforms`, `setAtlas(tex)`, `randomBlocks(cx,cz,n,fn(x,y,z,id))`. Game code never reads chunk arrays directly. With sections, `randomBlocks` visits the loaded sections of a column, and `top` searches down from a given y instead of a fixed ceiling.
-
-### Saves
-
-The world meta (player, advancements, block entities `be` keyed `dim:x,y,z`, flags, time) goes into the IndexedDB `worlds` store. Edited chunks go into `chunks`. A `GEN_VERSION` change drops terrain and block entities and keeps the player. v0.3 systems persist through the Phase 0 `save()/load()` on `game.systems`, inside the meta.
-
-### Colour pipeline and look (look pass 2026-11-26)
-
-One rule for every pass: colours are display values (sRGB-encoded, as painted) used raw. Textures are sampled raw,
-light is a plain multiplier in that space (classic block-game lighting), the renderer writes raw
-(`outputColorSpace` Linear), `THREE.ColorManagement` is off (src/post.js) so hex colours on materials, lights and
-particles are raw too, and the grade (src/post.js GRADE) is the only curve.
-- Exposure: noon sky light is calibrated so a top face in full sun gets exactly 1.0, so a block in the world
-  matches its inventory icon (measured: CIEDE2000 0.15-0.65 for grass, stone, planks, dirt, crafting table; 1.4 on
-  snow from the shoulder). Face shades top 1.0, z sides 0.8, x sides 0.62, bottom 0.5 everywhere (chunks, LOD,
-  icons; mobs, hand and decor through the hemisphere + key light set in main.js), AO 1.0/0.82/0.68/0.56.
-- Light by hour (src/sky.js MOODS): warm gold morning and evening, neutral noon, cool blue moonlight at a 0.25
-  floor (readable), a near-black cave ambient; block light warm, a quarter desaturated (no orange neon).
-- Things three.js lights (mobs, hand, particles) use `litAt` / `openLight` (src/sky.js) on the terrain's scale.
-- Atmosphere: fog = sky horizon colour (the sky is exactly the horizon colour at and below 0), plus the sun's warm
-  haze toward the sun and one aerial haze shared by chunks and LOD (`1 - exp(-d / 1400)`, 0.45 max, thinner high
-  up). Underwater fog murky blue-green and darker at night; Ember Realm warm dark haze; Void cold purple.
-- Grade: neutral split tone with a tiny warmth (Options: Look Classic / Warm / Cold), a hue-keeping shoulder from
-  0.93 to 1.0 (no clipped snow or sand), a light vignette. Glow adds only light above 1.0 (soft knee), so lit
-  snow, sand and clouds never lay a grey veil; emissive blocks, lava and the sun glow. No new full-screen pass.
-- Vibrance defaults to 100% (the old 115% boost is migrated once to 100%, settings.lookV).
-- Clouds (src/sky.js CLOUD_V/F): the classic flat layer of boxes at y 330, cells 12 x 4 x 12 from a 256 x 256
-  tileable mask (40 % cover, rain closes it), drifting east. One instanced draw of a 64 x 64 grid around the camera;
-  empty cells and inner side faces are dropped in the vertex shader (no CPU rebuild), opaque and depth-tested
-  against the terrain, lit by the hour with face shading, faded into the sky colour of their direction toward the
-  grid edge. Hidden underwater, in lava and when blind. The raymarched layer and its render target are gone, so
-  perf.js `cloudScale` / `cloudSteps` no longer do anything.
-
-## Performance
-
-Measured on Leif's M1 MacBook (Chrome, 1440x749 at pixel ratio 1, rd 8) from the samples his browser posts every 10 s
-(`saves/metrics.jsonl`). Run `node bench/optimize.mjs` for the ranked bottlenecks per build, `node bench/optimize.mjs --base v0.6 --cand v0.7`
-to compare two builds, `node bench/health.mjs` for the last hour of load errors and perf (exit 1 when anything was reported).
-
-| build | fps (median of samples) | frame p50 / p95 / p99 ms | main thread ms | GPU share (timer queries) | tris / calls |
+| file | role | owner now |; |---|---|---|
+| `src/blocks.js` | block and item registry; ids shared with the worker; append only, never renumber | worldgen builder |; | `src/textures.js` | procedural painters, atlas | worldgen builder |
+| `src/worldgen.js`, `src/flora.js`, `src/flora/*` | realms, biomes, ores, procedural plants | worldgen builder |; | `src/structures.js`, `src/structgen/*`, `src/content/medieval.js`, `test/structgen.test.mjs` | structure sites, loot and lore; the structure and dungeon generator | structures builder |
+| `src/empires/*`, `src/world/arc.js`, `src/structgen/empire*.js`, `src/mobs/empire.js`, `test/empires*.mjs` | empire seats, outposts and camps; the strategic sim, live raids, garrisons, corruption and cleansing; the world arc (stir, light, shadow, gates, revival) | empires builder |; | `src/world.js`, `src/worker.js`, `src/chunkstore.js`, `src/light.js`, `src/physics.js` | chunk streaming, sparse sections, light flood fill, meshing, collision | engine builder |
+| `src/save.js` | IndexedDB worlds and edited chunks | engine builder |; | `src/lod.js`, `src/lodworker.js` | far terrain quadtree (one `// LOD hook` in main.js) | lod |
+| `src/main.js` | game loop, input, interaction, block entities, portals, beacons, commands, saving | lead session |; | `src/entities.js` | mobs, AI, projectiles, drops, bosses | lead session |
+| `src/player.js`, `src/effects.js` | movement, survival stats, inventory, status effects | lead session |; | `src/ui.js`, `style.css` | pixel UI and screens | lead session |
+| `src/advancements.js`, `src/story.js` | advancement tree; lore text | lead session |; | `src/recipes.js`, `src/enchant.js`, `src/trades.js`, `src/gameplay_blocks.js`, `src/magic.js`, `src/names.js` | recipes, enchanting, trading, workstations, hidden magic, display names | lead session (enchant.js and effects.js pass to WP4 in v0.3) |
+| `src/magic/*`, `src/content/athanor.js`, `test/aura.test.mjs`, `test/aura.slow.mjs`, `test/essence.test.mjs`, `test/power.test.mjs`, `test/aura-scenes.mjs` | home aura: emanations, area field, whispers, per-instance essence, base power and the process, life growth, Athanor and elixirs, aspects vocabulary | home aura builder |; | `src/villagers/*`, `test/villagers-autonomy.test.mjs` | autonomous villagers: needs and scheduler, chores, survivors settling, hamlets and house building, store chests, dormant villages and waking, realm, shadow, town economies and caravans, claims, far and offline simulation (classic folk stay in src/mobs/folk.js) | villagers builder |
+| `src/pets/*`, `src/army/*`, `src/mobs/companions.js`, `src/content/companions.js`, `test/companions.test.mjs` | pets and bred animals (genomes, bond, home field, horse stats, cats, portals), followers and the shared squad module; items 28700-29199 | animals & followers builder |; | `src/audio.js`, `src/sky.js`, `src/post.js`, `src/mods.js` | synthesized audio, sky and particles, post grade, mod host | lead session |
+| `src/audio/*.js`, `assets/sfx/` | sound: material map, sample bank (samples.js), room acoustics (acoustics.js), mob voices, ambience, UI/item sounds, dormant music, an offline renderer and the reel script (offline.js, reel.mjs); the CC0 samples with LICENSES.md and manifest.json (the engine and node budget stay in `src/audio.js`) | sound builder |; | `src/mcimport/*`, `src/mcimport.js`, `src/mcimportworker.js`, `src/content/imported.js`, `test/mcimport.test.mjs`, `test/mcfixture.mjs` | world import: classic saves (1.12-1.21, folder or .zip) into an Emberwild world; NBT/Anvil/zip readers, block-state and item mapping, imported blocks 2100+ and items from 3999 down, full imported sections in IndexedDB `emberwild-imported` | world import builder |
+| `server/` | Rust static server (`emberwild-serve`, port 8765) with player snapshots | lead session |; v0.3 packages add their own files (see [Roadmap](#roadmap-v03)). Do not edit a file you do not own. Ask its owner in your report instead.; ### Frozen interface: worldgen (src/worldgen.js); ```js; export const CW = 16;            // chunk width; export const SEA = 120;          // sea level (overworld); export const GEN_VERSION = 3;    // bump whenever generation changes; older saves keep the player, drop terrain; export const DIMS = ['overworld', 'ember', 'void']; export class WorldGen {; constructor(seed); generateColumn(dim, cx, cz)    // being replaced by per-section generation (dim, cx, cy, cz) for unbounded height; lodSample(dim, x, z) -> { h, r, g, b, water }   // cheap, 2D noise only; column(x, z) -> { h, biome, ... }               // debug overlay; spawnPoint(dim) -> [x, y, z]; loreAt(x, y, z, dim), lootAt(x, y, z, dim), structureAt(dim, x, z); }; ```; `WORLD_H = 384` and `idx(x, y, z) = x + (z << 4) + (y << 8)` are the current column layout and are on their way out. New code must not depend on them.; ### Frozen interface: World (src/world.js), used by main.js, entities.js, physics.js, mods.js; `get(x,y,z)` (-1 = unloaded), `def(x,y,z)`, `set(x,y,z,b)`, `setMany(list)`, `top(x,z,from?)`, `skyExposed(x,y,z)`, `lightNear(x,y,z,r)`, `loadedAt(x,z)`, `key(cx,cz)`, `chunks`, `modified` (sparse player edits only, so a worldgen change can drop them cleanly), `remeshAll()`, `setDim(dim)`, `update(px,pz)`, `pump(ms)`, `rd`, `stats`, `blockListeners`, `uniforms`, `setAtlas(tex)`, `randomBlocks(cx,cz,n,fn(x,y,z,id))`. Game code never reads chunk arrays directly. With sections, `randomBlocks` visits the loaded sections of a column, and `top` searches down from a given y instead of a fixed ceiling.; ### Saves; The world meta (player, advancements, block entities `be` keyed `dim:x,y,z`, flags, time) goes into the IndexedDB `worlds` store. Edited chunks go into `chunks`. A `GEN_VERSION` change drops terrain and block entities and keeps the player. v0.3 systems persist through the Phase 0 `save()/load()` on `game.systems`, inside the meta.; ### Colour pipeline and look (look pass 2026-11-26); One rule for every pass: colours are display values (sRGB-encoded, as painted) used raw. Textures are sampled raw,; light is a plain multiplier in that space (classic block-game lighting), the renderer writes raw; (`outputColorSpace` Linear), `THREE.ColorManagement` is off (src/post.js) so hex colours on materials, lights and; particles are raw too, and the grade (src/post.js GRADE) is the only curve.; Exposure: noon sky light is calibrated so a top face in full sun gets exactly 1.0, so a block in the world; matches its inventory icon (measured: CIEDE2000 0.15-0.65 for grass, stone, planks, dirt, crafting table; 1.4 on; snow from the shoulder). Face shades top 1.0, z sides 0.8, x sides 0.62, bottom 0.5 everywhere (chunks, LOD,; icons; mobs, hand and decor through the hemisphere + key light set in main.js), AO 1.0/0.82/0.68/0.56.; Light by hour (src/sky.js MOODS): warm gold morning and evening, neutral noon, cool blue moonlight at a 0.25; floor (readable), a near-black cave ambient; block light warm, a quarter desaturated (no orange neon).; Things three.js lights (mobs, hand, particles) use `litAt` / `openLight` (src/sky.js) on the terrain's scale.; Atmosphere: fog = sky horizon colour (the sky is exactly the horizon colour at and below 0), plus the sun's warm; haze toward the sun and one aerial haze shared by chunks and LOD (`1 - exp(-d / 1400)`, 0.45 max, thinner high; up). Underwater fog murky blue-green and darker at night; Ember Realm warm dark haze; Void cold purple.; Grade: neutral split tone with a tiny warmth (Options: Look Classic / Warm / Cold), a hue-keeping shoulder from; 0.93 to 1.0 (no clipped snow or sand), a light vignette. Glow adds only light above 1.0 (soft knee), so lit; snow, sand and clouds never lay a grey veil; emissive blocks, lava and the sun glow. No new full-screen pass.; Vibrance defaults to 100% (the old 115% boost is migrated once to 100%, settings.lookV).; Clouds (src/sky.js CLOUD_V/F): the classic flat layer of boxes at y 330, cells 12 x 4 x 12 from a 256 x 256; tileable mask (40 % cover, rain closes it), drifting east. One instanced draw of a 64 x 64 grid around the camera; empty cells and inner side faces are dropped in the vertex shader (no CPU rebuild), opaque and depth-tested; against the terrain, lit by the hour with face shading, faded into the sky colour of their direction toward the; grid edge. Hidden underwater, in lava and when blind. The raymarched layer and its render target are gone, so; perf.js `cloudScale` / `cloudSteps` no longer do anything.; Biome colours (worldgen `biomeAirAt`): water takes its biome's classic colour in the chunk shader (worker.js tintGrid writes a water ratio into the lower half of the 1024 x 2048 tint map, blended over ~32 blocks like the grass tint); the day sky and horizon/fog ease toward the biome around the player (sky.js biomeAir, 5 samples, ~2 s fade); realm biomes tint the Ember / Void haze. Grass/foliage: classic biome colours smoothed on a 16-block lattice (worker.js pointTint / cornerTint).; Under water: fog of the biome water colour, 20-35 blocks in clear warm water by day, shorter in cold, swamp, deep or night water (sky.js waterFog); the sky through the surface is the water; a daylight floor (`uw`) keeps reef, hand and seagrass readable; pixel-stepped caustics drift on block tops below sea level.; Sun, moon and stars draw in the opaque pass before far terrain (no depth write), so mountains cover them.; ## Performance; Measured on Leif's M1 MacBook (Chrome, 1440x749 at pixel ratio 1, rd 8) from the samples his browser posts every 10 s; (`saves/metrics.jsonl`). Run `node bench/optimize.mjs` for the ranked bottlenecks per build, `node bench/optimize.mjs --base v0.6 --cand v0.7`; to compare two builds, `node bench/health.mjs` for the last hour of load errors and perf (exit 1 when anything was reported).; | build | fps (median of samples) | frame p50 / p95 / p99 ms | main thread ms | GPU share (timer queries) | tris / calls |
 |---|---|---|---|---|---|
 | v3.2 | 56.2 | 16.7 / 33 / 34 | 7.9 | bloom 76%, scene 15%, grade 7% | 1.83 M / 451 |
 | v0.4 | 35.5 | 17.7 / 51 / 149 | 9.8 | bloom 77%, scene 15%, grade 6% | 1.09 M / 276 |
@@ -833,6 +844,49 @@ Open, for the owners (from the same data):
   evening). Poll every 30 s outside `?dev`, or drop `no-store` so that the new 304s apply.
 - entities: `world.brightnessAt` gives a grey scalar while the terrain multiplies by the `skyLight` colour (orange at dusk,
   blue at night) and `torchLight`; tint entities by the same colours to match.
+
+### Texture tiles for builders (src/textures.js)
+
+Any block can name these tiles; they resolve for every wood family without extra registration:
+- `<wood>_leaves_under`: the darker, cooler underside of `<wood>_leaves` (shaded crown undersides); tinted like its leaves.
+- `<wood>_needle_carpet`: fallen needles over litter with that wood's own fresh needles mixed in (larch golden, fir blue-green); `needle_carpet` is the plain rusty version (4 variants).
+- Other texture hooks: `registerTextureVariants()` + `pickVariant`/`pickOrient` (variants), `TINTED`/`TINT_RGB` (biome tint),
+  `OVERLAYS` (grass side, snow, moss, cracks), `TILE_SOURCE` (pack tile vs procedural, see assets/textures/LICENSES.md).
+
+## Development
+
+The build box is shared by about ten builders, so the default loop is small (measured 2026-11-27 at load 60-90):
+
+| step | command | time | memory |
+|---|---|---|---|
+| live reload while editing | `npm run dev` (port 8766, `PORT=` to change), open `http://<box>:8766/` | page reloads ~0.1 s after a save | one node process |
+| boot check without a browser | `npm run smoke` | 4-15 s | ~0.5 GB |
+| tests affected by your edits | `npm run test:changed` | 0-25 s | < 0.5 GB per file, 4 at a time |
+| fast suite (every `test/*.test.mjs`) | `npm test` | ~24 s wall, 360+ tests | peak 0.47 GB per file |
+| slow suite (`test/*.slow.mjs`) | `npm run test:slow` | ~15 min, 2.5 GB (structgen sweeps) | run it on a quiet box, rarely |
+| build | `npm run build` | ~2-3 s | |
+| release | `V=v0.x npm run publish` | ~40 s (smoke + changed tests + build + dist check) | |
+
+Before (same day): `node --test test/*.test.mjs` took over 15 minutes, because structgen alone ran 15 min at 2.5 GB before
+the runner killed it. Many builders ran it at once, and a slow file sometimes never ended.
+
+- `npm run dev` (`server/dev.mjs`) serves the source tree with no caching and no build step, and tells every open page to reload when a
+  file under `src/`, `mods/` or `vendor/`, `style.css` or `index.html` changes. The last world reopens after the reload. It
+  accepts and drops `/api/*`, and never touches the live server on 8765.
+- `npm run smoke` (`test/smoke.mjs`) runs the browser boot in node:
+  - it stubs the DOM and imports every module `src/main.js` imports, in the same order
+  - it runs applyNames, registerLogSmelting, finalizeRecipes, registerTextureVariants and registerOrientations, then paints every atlas tile into a fake canvas
+  - it checks for id collisions, blocks out of place, tiles outside the atlas and recipes with unknown ids
+  - it starts `src/worker.js` in its own worker thread, as a browser does, then generates and meshes the 3x3 columns around spawn
+  - it exits 1 on any exception. `--inject collision|painter` proves it fails. `--dist-only DIR` checks a built bundle (publish uses it)
+  - use it instead of a headless-Chromium boot check. Keep Chromium for the one screenshot that proves a visual change
+- `npm test` (`test/run.mjs`) runs the files as separate child processes, 4 at a time at low priority, with a 60 s timeout per file.
+  A file that hangs or leaves a timer or socket open is killed and reported, so the run always ends. Each run prints time and peak
+  memory per file and appends a summary line to `bench/tests.jsonl`.
+- `npm run test:changed` reruns a test file only when a file it reaches through its imports changed since that test file last
+  passed, or when it failed last time. Every run updates the record, including `npm test`. `--since 30` takes edits from the last 30 minutes instead.
+- Slow tests live in `test/<name>.slow.mjs`. That means sweeps over many seeds or worlds, soaks, and timing budgets, because
+  timing asserts are flaky on a loaded box. A new test goes in `.test.mjs` only if the file stays under ~5 s.
 
 ## Modding
 

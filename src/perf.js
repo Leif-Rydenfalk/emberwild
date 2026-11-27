@@ -4,20 +4,47 @@
 // - load health: shader compile errors, WebGL context loss and console errors go to /api/errors through
 //   window.__ewErr (installed by the inline script in index.html, which also catches page errors, failed
 //   loads, worker errors); boot timings (engine, title, playable, first full ring) ride on every sample
-// - Adaptive: holds 60 fps by trading cloud resolution/steps and render scale (colours stay identical) (never below 0.75 of the
-//   player's scale, never above it), with hysteresis so it does not flicker between levels
+// - Adaptive: holds the frame cap (60 Hz uncapped) by trading cloud resolution/steps and render scale (never below 0.75
+//   of the player's scale, never above it), then effects (god-ray taps, bloom); colours stay identical; with
+//   hysteresis so it does not flicker between levels
+// - FramePacer: the steady frame cap (default 45 on desktop) that keeps a laptop GPU cool
 const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra); } catch {} };
 
 // Quality ladder, cheapest change first. Each level is applied on top of the player's settings.
 // scaleMul multiplies settings.scale (floored at 0.75 of it); cloudScale is the cloud target size per axis.
+// fx is the effects tier, only reached once the render scale is at its floor and frames are still slow
+// (a hot M1 slows every pass at once): 0 full, 1 god rays 12 -> 6 taps, 2 also bloom off. The grade does not
+// change with any level (src/post.js), so colours stay put; only glow and shafts get cheaper.
 export const LEVELS = [
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28 },
-  { scaleMul: 1, cloudScale: 0.4, cloudSteps: 26 },
-  { scaleMul: 1, cloudScale: 0.33, cloudSteps: 24 },
-  { scaleMul: 0.9, cloudScale: 0.33, cloudSteps: 22 },
-  { scaleMul: 0.83, cloudScale: 0.25, cloudSteps: 20 },
-  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 1, cloudScale: 0.4, cloudSteps: 26, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 1, cloudScale: 0.33, cloudSteps: 24, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 0.9, cloudScale: 0.33, cloudSteps: 22, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 0.83, cloudScale: 0.25, cloudSteps: 20, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 1, rays: 6, bloom: true },
+  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 2, rays: 6, bloom: false },
 ];
+// ms to wait after a change before judging again; an effects step is visible, so it waits longer
+const holdFor = (a, b) => (LEVELS[a].fx !== LEVELS[b].fx ? 4000 : 1200);
+const VSYNC60 = 1000 / 60;
+
+// Steady frame cap. Called once per requestAnimationFrame with its timestamp; true = render this one.
+// Time accumulates, each rendered frame spends one budget, so the long-run rate is exactly the cap (no drift)
+// whatever the display rate (45 on a 60 Hz panel is the even 3-of-4 cadence). cap 0 = every vsync.
+// The carry is bounded (a hitch never buys a burst of back-to-back frames); slack absorbs rAF jitter.
+export class FramePacer {
+  constructor(cap = 45) { this.acc = 0; this.last = null; this.setCap(cap); }
+  setCap(cap) { cap = +cap || 0; if (cap === this.cap) return; this.cap = cap; this.budget = cap > 0 ? 1000 / cap : 0; this.acc = 0; }
+  tick(t) {
+    const d = this.last == null ? this.budget : t - this.last; this.last = t;
+    if (!this.budget) return true;
+    this.acc += d > 250 || d < 0 ? this.budget : d;     // tab switch / clock jump: start fresh
+    if (this.acc < this.budget - Math.min(2, this.budget * 0.1)) return false;
+    this.acc = Math.min(this.acc - this.budget, this.budget);
+    return true;
+  }
+}
 
 // Decides quality from measured frame times. Pure (no DOM) so node tests can drive it.
 export class Adaptive {
@@ -26,7 +53,11 @@ export class Adaptive {
     this.win = []; this.winMs = 0; this.hold = 0;          // hold: ms to wait after a change before judging again
     this.good = 0; this.retry = 8000;                       // ms of smooth frames needed before trying a level up
     this.failedUp = 0; this.changes = 0; this.sinceUp = Infinity;   // ms since the last climb
+    this.budget = VSYNC60;                                  // target frame interval (the frame cap's, else 60 Hz)
   }
+  get fx() { return LEVELS[this.level].fx; }
+  // a new frame cap: frames are judged against its budget from the next window on
+  setBudget(ms) { ms = ms > 0 ? Math.max(ms, VSYNC60) : VSYNC60; if (Math.abs(ms - this.budget) < 0.01) return; this.budget = ms; this.win = []; this.winMs = 0; this.good = 0; }
   // frameMs: rAF interval; workMs: main-thread time of this frame; returns true when the level changed
   push(frameMs, workMs) {
     if (frameMs > 250) return false;                        // tab switch / breakpoint
@@ -36,22 +67,35 @@ export class Adaptive {
     // a frame is GPU-slow when it missed 60 Hz while the main thread finished inside half of it; CPU-bound
     // frames (streaming, worldgen bursts, GC) are not helped by fewer pixels, so they never lower quality
     let n = 0, slow = 0, smooth = 0;
-    for (let i = 0; i < this.win.length; i += 2) {
-      const fm = this.win[i], wm = this.win[i + 1]; n++;
-      if (fm > 18.5 && wm < fm * 0.5) slow++;
-      if (fm < 17.8) smooth++;
+    if (this.budget < 17.5) {
+      for (let i = 0; i < this.win.length; i += 2) {
+        const fm = this.win[i], wm = this.win[i + 1]; n++;
+        if (fm > 18.5 && wm < fm * 0.5) slow++;
+        if (fm < 17.8) smooth++;
+      }
+    } else {
+      // under a cap below the display rate single intervals are uneven by design (45 on 60 Hz: 33, 17, 17 ms),
+      // so judge the window's mean interval over GPU-candidate frames (CPU hitches left out, as above)
+      let sum = 0, m = 0; const B = this.budget;
+      for (let i = 0; i < this.win.length; i += 2) {
+        const fm = this.win[i], wm = this.win[i + 1]; n++;
+        if (wm < fm * 0.5 && fm < B * 3) { sum += fm; m++; }
+      }
+      const mean = m ? sum / m : B;
+      if (m >= n * 0.5 && mean > B * 1.06) slow = n;
+      else if (mean < B * 1.03) smooth = n;
     }
     this.win = []; const span = this.winMs; this.winMs = 0;
     this.lastSlow = slow / n;
     if (slow / n > 0.2 && this.level < this.max) {
       // dropping again within 6 s of a climb: that level does not hold, wait twice as long before the next try
       if (this.sinceUp < 6000) { this.failedUp++; this.retry = Math.min(64000, this.retry * 2); }
-      this.sinceUp = Infinity; this.level++; this.good = 0; this.hold = 1200; this.changes++; return true;
+      this.sinceUp = Infinity; this.level++; this.good = 0; this.hold = holdFor(this.level - 1, this.level); this.changes++; return true;
     }
     this.sinceUp += span;
     if (smooth / n >= 0.95) this.good += span; else this.good = 0;
     if (this.good >= this.retry && this.level > 0) {
-      this.level--; this.good = 0; this.hold = 1200; this.sinceUp = 0; this.changes++; return true;
+      this.level--; this.good = 0; this.hold = holdFor(this.level + 1, this.level); this.sinceUp = 0; this.changes++; return true;
     }
     return false;
   }
@@ -183,7 +227,7 @@ export class Perf {
       p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), miss: +(miss / n).toFixed(3), long, cpu, gpuP50: gs.length ? +gs[gs.length >> 1].toFixed(2) : null,
       calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
-      aq: this.adaptOn ? this.adaptive.level : -1, aqChanges: this.adaptive.changes, boot: this.boot };
+      aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, boot: this.boot };
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns
     // in view without voxels (per minute of play), main-thread upload ms per frame p95

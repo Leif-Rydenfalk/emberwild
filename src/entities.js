@@ -5,9 +5,10 @@ import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { move, rayAABB } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
 import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
+import { explode as parityExplode } from './systems/parity/mobworld.js';
 import { Effects, FX_CTX } from './effects.js';
 import { spawnTick } from './spawns.js';
-import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp, explosionRays, blastResistance, explosionExposure, explosionDamage, explosionKnock, explosionDropChance } from './balance.js';
+import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp } from './balance.js';
 import { spawnXp } from './xporbs.js';
 import { arrowHit } from './content/alchemy.js';
 import { litAt } from './sky.js';
@@ -144,6 +145,7 @@ export const MOBS = {
 };
 
 let nextId = 1;
+const def0 = e => e.def || {};
 export class Entities {
   constructor(game) {
     this.game = game; this.list = []; this.projectiles = []; this.drops = []; this.vehicles = []; this.primed = [];
@@ -254,36 +256,8 @@ export class Entities {
     }
   }
   // byMob: blasts from mobs leave blocks alone when the mobGriefing rule is off
-  explode(x, y, z, r, byMob) {
-    const w = this.game.world, list = [], got = new Map(), grief = !(byMob && this.game.rules?.mobGriefing === false);
-    this.game.events.emit('explode', x, y, z, r);
-    this.game.audio.play('explode');
-    this.game.particles.burst(x, y, z, 0xffcc66, 50, 0.6);
-    this.game.particles.burst(x, y, z, 0x555555, 40, 0.4);
-    // classic ray explosion: blast resistance (balance.js), not hardness, decides what breaks
-    const cells = grief ? explosionRays(x, y, z, r, (bx, by, bz) => { const b = w.get(bx, by, bz); return b > 0 ? blastResistance(BLOCKS[b]) : -1; }) : [];
-    for (const [bx, by, bz] of cells) {
-      const b = w.get(bx, by, bz); if (b <= 0) continue;
-      const d = BLOCKS[b];
-      if (d.hardness < 0 || d.liquid) continue;
-      if (d.explosive && !(bx === Math.floor(x) && by === Math.floor(y) && bz === Math.floor(z))) { this.prime(bx, by, bz, d.explosive, 10 + Math.floor(Math.random() * 21)); list.push([bx, by, bz, 0]); continue; }
-      list.push([bx, by, bz, 0]);
-      // classic explosion decay: each destroyed block drops with chance 1/radius (a blastkeg: 1 in 4)
-      if (d.drop && Math.random() < explosionDropChance(r)) got.set(d.drop, (got.get(d.drop) || 0) + 1);
-    }
-    w.setMany(list);
-    // the drops come out as a few grouped stacks, not one item per block
-    for (const [id, n] of got) {
-      const max = ITEMS[id]?.maxStack || 64;
-      for (let left = n; left > 0; left -= max) this.dropItem(id, Math.min(max, left), x + (Math.random() - 0.5) * r * 0.8, y + 0.3, z + (Math.random() - 0.5) * r * 0.8);
-    }
-    const p = this.game.player, pd = p.pos.distanceTo(new THREE.Vector3(x, y, z));
-    // classic damage: (impact^2 + impact) / 2 * 7 * 2r + 1, impact = closeness x exposure (blocks shield you)
-    const solid = (bx, by, bz) => { const b = w.get(bx, by, bz); return b > 0 && !!BLOCKS[b]?.solid && !BLOCKS[b].liquid; };
-    const expo = o => explosionExposure(x, y, z, [o.pos.x - (o.w || 0.6) / 2, o.pos.y, o.pos.z - (o.w || 0.6) / 2, o.pos.x + (o.w || 0.6) / 2, o.pos.y + (o.h || 1.8), o.pos.z + (o.w || 0.6) / 2], solid);
-    if (pd < r * 2) { const ex = expo(p), dmg = explosionDamage(pd, r, ex); if (dmg > 0) p.hurt(dmg, 'explosion', { x, z }); }
-    for (const e of this.list) { const d = e.pos.distanceTo(new THREE.Vector3(x, y, z)); if (d < r * 2) { const ex = expo(e), dmg = explosionDamage(d, r, ex); if (dmg > 0) this.damage(e, dmg, { x, z }, explosionKnock(d, r, ex) * 1.5); } }
-  }
+  // classic explosion: one implementation, src/systems/parity/mobworld.js (numbers in balance.js)
+  explode(x, y, z, r, byMob) { return parityExplode(this, x, y, z, r, byMob); }
 
   tick() {
     if (this.primed.length) this.tickPrimed();
@@ -295,7 +269,9 @@ export class Entities {
       if (e.dead) { if (++e.dead > 20) this.remove(e); continue; }
       if (e.hurt > 0) e.hurt--;
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.hypot(dx, dy, dz);
-      if (dist > 112 && !e.def.boss && !e.persist && !e.tamed && !e.leash) { this.remove(e); continue; }
+      // classic despawn: at once beyond 128; past 32 a 1 in 800 chance a tick once idle 30 s (monsters; not named, tamed, leashed, ridden)
+      if (!e.def.boss && !e.persist && !e.tamed && !e.leash && !e.tag && !e.rider && (dist > 128 || (def0(e).hostile && dist > 32 && (e.idle = (e.idle || 0) + 1) > 600 && Math.random() < 1 / 800))) { this.remove(e); continue; }
+      if (dist <= 32) e.idle = 0;
       if (!w.loadedAt(e.pos.x, e.pos.z, e.pos.y) || Math.abs(dy) > 64) continue;   // only simulated in loaded sections near the player
       const def = e.def, ai = e.ai;
       ai.t--; if (ai.cd > 0) ai.cd--;

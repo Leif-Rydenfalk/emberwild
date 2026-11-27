@@ -73,14 +73,15 @@ const u8 = (p, n) => new Uint8Array(mem.buffer, p, n);
 
 // ---------- tables ----------
 // byte slots, mirrored in core/src/tables.rs
-const SLOTS = ['OPQ', 'SHAPE', 'CUT', 'TRANS', 'LIQ', 'DOP', 'FILT', 'FR', 'FG', 'FB', 'ER', 'EG', 'EB', 'EMIT', 'ANIM', 'ANIMC', 'LEAF', 'ROT'];
+const SLOTS = ['OPQ', 'SHAPE', 'CUT', 'TRANS', 'LIQ', 'DOP', 'FILT', 'FR', 'FG', 'FB', 'ER', 'EG', 'EB', 'EMIT', 'ANIM', 'ANIMC', 'LEAF', 'ROT', 'ROTS'];
 const TILE_KEYS = ['top', 'bottom', 'side', 'front'];
 const BLOCKED = new Set(['FILT', 'FR', 'FG', 'FB']);   // unknown ids block light
-export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS) {
+// shapes: src/shapes.js shapeTables() (neighbour-dependent box shapes), optional
+export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS, shapes = null) {
   if (!X) return;
   const N = X.tables_n();
   const bt = blockTables(BLOCKS, N);
-  const DOP = new Uint8Array(N), ANIM = new Uint8Array(N), ANIMC = new Uint8Array(N), LEAF = new Uint8Array(N), ROT = new Uint8Array(N);
+  const DOP = new Uint8Array(N), ANIM = new Uint8Array(N), ANIMC = new Uint8Array(N), LEAF = new Uint8Array(N), ROT = new Uint8Array(N), ROTS = new Uint8Array(N);
   const tiles = new Uint16Array(N * 6), start = new Uint32Array(N + 1);
   const boxes = [];
   for (let id = 0; id < N; id++) {
@@ -93,10 +94,11 @@ export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS) {
     ANIMC[id] = d.anim || ((T.EMIT[id] || 0) >= 12 ? 6 : 0);
     for (let f = 0; f < 6; f++) tiles[id * 6 + f] = faceTile(d, f);
     ROT[id] = d.frot || 0;
+    if (d.frotSide) { const s = d.frotSide; ROTS[id] = (s[0] & 3) | ((s[1] & 3) << 2) | ((s[4] & 3) << 4) | ((s[5] & 3) << 6); }
     if (d.shape === 'boxes' && d.boxes) for (const b of d.boxes) boxes.push(b[0], b[1], b[2], b[3], b[4], b[5]);
   }
   start[N] = boxes.length / 6;
-  const src = { ...bt, DOP, ANIM, ANIMC, LEAF, ROT, FILT: T.FILT, FR: T.FR, FG: T.FG, FB: T.FB, ER: T.ER, EG: T.EG, EB: T.EB, EMIT: T.EMIT };
+  const src = { ...bt, DOP, ANIM, ANIMC, LEAF, ROT, ROTS, FILT: T.FILT, FR: T.FR, FG: T.FG, FB: T.FB, ER: T.ER, EG: T.EG, EB: T.EB, EMIT: T.EMIT };
   const bp = X.tables_bytes();
   SLOTS.forEach((k, s) => { const a = src[k], dst = u8(bp + s * N, N); dst.fill(BLOCKED.has(k) ? 15 : 0); dst.set(a.subarray(0, Math.min(N, a.length))); });
   new Uint16Array(mem.buffer, X.tables_tiles(), N * 6).set(tiles);
@@ -104,6 +106,11 @@ export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS) {
   const p = X.tables_boxes(boxes.length / 6);
   u8(p, boxes.length).set(boxes);
   X.tables_cols(COLS);
+  if (shapes && X.tables_shapes) {
+    const p = X.tables_shapes(shapes.start.length - 1, shapes.boxes.length / 6);
+    u8(p, shapes.boxes.length).set(shapes.boxes);
+    new Uint32Array(mem.buffer, X.tables_sbox_start(), shapes.start.length).set(shapes.start);
+  }
   if (X.tables_rows) X.tables_rows(ROWS);
 }
 
@@ -117,7 +124,7 @@ export function views() {
   fresh();
   if (!V) {
     const n = R.RN, b = mem.buffer;
-    V = { region: new Uint16Array(b, X.region_ptr(), n), top: new Uint8Array(b, X.region_top(), R.RA),
+    V = { region: new Uint16Array(b, X.region_ptr(), n), top: new Uint8Array(b, X.region_top(), R.RA), shape: X.region_shape ? new Uint16Array(b, X.region_shape(), n) : null,
       sky: new Uint8Array(b, X.region_sky(), n), LR: new Uint8Array(b, X.region_lr(), n), LG: new Uint8Array(b, X.region_lg(), n), LB: new Uint8Array(b, X.region_lb(), n) };
   }
   return V;

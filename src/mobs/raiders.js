@@ -4,6 +4,7 @@
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { MOBS } from '../entities.js';
 import { AI, system } from '../registry.js';
+import { ILLAGERS } from '../balance.js';
 import { biped, quad, cube, hunt, wander, tickFx, shootAt, nearestMob, strike, V3 } from './hostile.js';
 
 export const isRaidPrey = e => !e.dead && (e.def.folk || e.def.golem);
@@ -29,32 +30,54 @@ function roam(E, e, c) {
 const preyRange = e => (e.raid ? 48 : 16);
 
 // ---------- reaver ----------
+// the classic crossbow (CrossbowAttackGoal): charge 25 ticks, hold it loaded (a bolt shows on the bow) for
+// 20-40 ticks, loose it at a target within 8 blocks; the bolt flies at 1.6 b/t for 3.5-5 damage (Normal)
+export function crossbowStep(ai, inRange, rand = Math.random) {
+  const C = ILLAGERS.reaver;
+  if (!ai.loaded) { ai.cbT = (ai.cbT || 0) + 1; if (ai.cbT >= C.charge) { ai.loaded = true; ai.cbT = 0; ai.cbWait = C.hold[0] + Math.floor(rand() * (C.hold[1] - C.hold[0])); } return null; }
+  if (ai.cbWait > 0) { ai.cbWait--; return null; }
+  if (!inRange) return null;
+  ai.loaded = false; ai.cbT = 0;
+  return C.crossbow[0] + Math.round(rand() * (C.crossbow[1] - C.crossbow[0]) * 2) / 2;
+}
+const showLoaded = e => { const b = e.model?.bolt; if (b) b.visible = !!e.ai.loaded; const a = e.model?.arms?.[1]; if (a && e.ai.loaded) a.rotation.x = -Math.PI / 2; };
 function reaverAI(E, e, c) {
   tickFx(e);
-  const g = c.game, ai = e.ai;
+  const g = c.game, ai = e.ai, R = ILLAGERS.reaver.range;
   if (c.target && c.dist < 18) {
     c.face(c.dx, c.dz);
-    if (ai.cd === 0 && c.dist < 16) { ai.cd = 40; shootAt(E, e, c); }
-    return c.dist > 10 ? { mx: c.dx, mz: c.dz } : c.dist < 6 ? { mx: -c.dx, mz: -c.dz } : { mx: 0, mz: 0 };
+    const dmg = crossbowStep(ai, c.dist <= R);
+    if (dmg != null) { const pr = shootAt(E, e, c, ILLAGERS.reaver.power); if (pr) { pr.dmg = dmg; pr.bolt = true; } e.attackAnim = 8; }
+    showLoaded(e);
+    return c.dist > R ? { mx: c.dx, mz: c.dz } : c.dist < 5 ? { mx: -c.dx, mz: -c.dz } : { mx: 0, mz: 0 };
   }
   const m = nearestMob(E, e, preyRange(e), isRaidPrey);
   if (m) {
     const dx = m.e.pos.x - e.pos.x, dz = m.e.pos.z - e.pos.z; c.face(dx, dz);
-    if (ai.cd === 0 && m.d < 14) {                                 // a loosed arrow, resolved at once (arrows only hit the player in entities.js)
-      ai.cd = 40; e.attackAnim = 8; g.audio.play('bow');
-      if (Math.random() < 0.7) strike(E, e, m.e, 4, 0.3);
-    }
-    return m.d > 10 ? { mx: dx, mz: dz } : m.d < 5 ? { mx: -dx, mz: -dz } : { mx: 0, mz: 0 };
+    const dmg = crossbowStep(ai, m.d <= R);
+    if (dmg != null) { e.attackAnim = 8; g.audio?.play?.('bow'); strike(E, e, m.e, dmg, 0.3); }   // bolts only hit the player in entities.js; at folk it is resolved at once
+    showLoaded(e);
+    return m.d > R ? { mx: dx, mz: dz } : m.d < 4 ? { mx: -dx, mz: -dz } : { mx: 0, mz: 0 };
   }
+  showLoaded(e);
   return roam(E, e, c);
 }
+// a reaver holds a crossbow: stock, limbs, and the bolt that shows while it is loaded
+function withCrossbow(m) {
+  const a = m.arms?.[1]; if (!a) return m;
+  const stock = cube(1.5, 1.5, 9, '#5a3a22'); stock.position.set(0, -10 / 16, -4 / 16); a.add(stock);
+  const limbs = cube(9, 1, 1.5, '#3a2a1a'); limbs.position.set(0, -10 / 16, -8 / 16); a.add(limbs);
+  const bolt = cube(0.8, 0.8, 8, '#b8b0a0'); bolt.position.set(0, -9 / 16, -6 / 16); bolt.visible = false; a.add(bolt);
+  m.bolt = bolt;
+  return m;
+}
 AI.reaver = reaverAI;
-def('reaver', { display: 'Reaver', ai: 'reaver', damage: 4, drops: [[B.arrow, 0, 2, 1], [B.lumen_shard, 0, 1, 0.1]],
-  model: () => biped({ skin: GREY, shirt: '#5a4a3a', pants: CLOTH, eye: '#202020', nose: true, held: '#6a4a2a', armc: '#5a4a3a' }) });
+def('reaver', { display: 'Reaver', ai: 'reaver', damage: 4, drops: [[B.arrow, 0, 2, 1], [B.lumen_shard, 0, 1, 0.1], [B.crossbow, 1, 1, 0.085]],   // pillager: its crossbow 8.5%
+  model: () => withCrossbow(biped({ skin: GREY, shirt: '#5a4a3a', pants: CLOTH, eye: '#202020', nose: true, armc: '#5a4a3a' })) });
 def('reaver_captain', { display: 'Reaver Captain', ai: 'reaver', damage: 4, captain: true, health: 24, xp: 10,
-  drops: [[B.raider_pennant, 1, 1, 1], [B.arrow, 0, 2, 1], [B.lumen_shard, 0, 1, 0.2]],
+  drops: [[B.raider_pennant, 1, 1, 1], [B.arrow, 0, 2, 1], [B.lumen_shard, 0, 1, 0.2], [B.crossbow, 1, 1, 0.085]],
   model: () => {
-    const m = biped({ skin: GREY, shirt: '#5a4a3a', pants: CLOTH, eye: '#202020', nose: true, held: '#6a4a2a', armc: '#5a4a3a' });
+    const m = withCrossbow(biped({ skin: GREY, shirt: '#5a4a3a', pants: CLOTH, eye: '#202020', nose: true, armc: '#5a4a3a' }));
     const pole = cube(1, 26, 1, '#5a4030'); pole.position.set(0, 26 / 16, 3 / 16); m.root.add(pole);
     const flag = cube(10, 14, 0.6, '#d8d0c0'); flag.position.set(0, 32 / 16, 3.5 / 16); m.root.add(flag);
     const mark = cube(4, 4, 0.8, '#8a1a1a'); mark.position.set(0, 33 / 16, 3.5 / 16); m.root.add(mark);

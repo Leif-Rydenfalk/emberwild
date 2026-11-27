@@ -150,7 +150,7 @@ impl Mesher {
                 if leaf[id] == 0 || f & 1 == 1 || !(self.exposed(r, opq, leaf, ri) || self.exposed(r, opq, leaf, ni)) { continue; }
             }
             let tile = t.tiles[id * 6 + f];
-            let rot = if f == 2 || f == 3 { t.t(ROT)[id] } else { 0 };
+            let rot = face_rot(t, id, f);
             let mut q = [[0f32; 5]; 4];
             for k in 0..4 { q[k] = Self::corner(r, opq, ni, &self.c[f][k]); }
             if self.flat {
@@ -216,7 +216,7 @@ impl Mesher {
                 if liq[id] != 0 && f == 2 && liquid_top.is_some() && liq[ix(nb)] != 0 { continue; }
             }
             let tile = t.tiles[id * 6 + f];
-            let rot = if f == 2 || f == 3 { t.t(ROT)[id] } else { 0 };
+            let rot = face_rot(t, id, f);
             let ra = if fc.r[0] != 0 { 0 } else if fc.r[1] != 0 { 1 } else { 2 };
             let ua = if fc.u[0] != 0 { 0 } else if fc.u[1] != 0 { 1 } else { 2 };
             let (rs, us) = (fc.r[ra], fc.u[ua]);
@@ -295,9 +295,12 @@ impl Mesher {
                             2 => self.emit_cross(r, t, x, wy, z, ri, id, anim_t[id]),
                             3 => {
                                 let bi = if cut[id] != 0 || dop[id] == 0 { 1 } else { 0 };
-                                let (s0, s1) = (t.box_start[id] as usize, t.box_start[id + 1] as usize);
+                                // a neighbour-dependent shape (fences, walls, stair corners...) replaces the block's own boxes
+                                let si = r.shape[ri] as usize;
+                                let (src, s0, s1) = if si != 0 && si + 1 < t.sbox_start.len() { (&t.sboxes, t.sbox_start[si] as usize, t.sbox_start[si + 1] as usize) }
+                                    else { (&t.boxes, t.box_start[id] as usize, t.box_start[id + 1] as usize) };
                                 for bk in s0..s1 {
-                                    let bx: [u8; 6] = t.boxes[bk * 6..bk * 6 + 6].try_into().unwrap();
+                                    let bx: [u8; 6] = src[bk * 6..bk * 6 + 6].try_into().unwrap();
                                     self.emit_box(r, t, bi, x, wy, z, ri, &bx, id, animc[id], None);
                                 }
                             }
@@ -368,6 +371,11 @@ impl Mesher {
     }
 }
 
+/// texture quarter turns of face f of block id: top/bottom from ROT, sides from ROTS (2 bits each)
+#[inline(always)]
+fn face_rot(t: &Tables, id: usize, f: usize) -> u8 {
+    if f == 2 || f == 3 { t.t(ROT)[id] } else { (t.t(ROTS)[id] >> ([0u8, 2, 0, 0, 4, 6][f])) & 3 }
+}
 /// quarter turns of a tile-local uv: (u, v) -> (1 - v, u), `rot` times (orientable tops/bottoms)
 #[inline(always)]
 fn rotuv(u: f64, v: f64, rot: u8) -> (f64, f64) {

@@ -1,0 +1,34 @@
+// Build (npm run build): esbuild bundle with shared content-hashed chunks, the wasm core, gzip copies.
+//   node server/build.mjs                  -> dist/ (what the dev page and tools use)
+//   node server/build.mjs --out DIR        -> DIR (npm run iter builds straight into _iter/$V/dist, so two builders
+//                                             building at once never mix each other's chunks in dist/)
+// Same output as the old one-line build; gzip runs in-process, in parallel, at level 9.
+import * as esbuild from 'esbuild';
+import fs from 'fs';
+import path from 'path';
+import zlib from 'zlib';
+import { promisify } from 'util';
+
+const root = path.resolve(new URL('..', import.meta.url).pathname);
+const i = process.argv.indexOf('--out'), out = path.resolve(root, i > 0 ? process.argv[i + 1] : 'dist');
+const t0 = performance.now();
+fs.mkdirSync(path.join(out, 'pkg'), { recursive: true });
+for (const f of fs.readdirSync(out)) if (f.startsWith('chunk-')) fs.rmSync(path.join(out, f));   // stale hashed chunks
+const r = await esbuild.build({
+  absWorkingDir: root,
+  entryPoints: ['src/main.js', 'src/worker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'vendor/three.module.js'].filter(f => fs.existsSync(path.join(root, f))),
+  bundle: true, splitting: true, format: 'esm', minify: true, sourcemap: true, target: 'es2022',
+  alias: { three: './vendor/three.module.js' }, outdir: out, entryNames: '[name]', chunkNames: 'chunk-[hash]', logLevel: 'warning', metafile: true,
+});
+const t1 = performance.now();
+fs.copyFileSync(path.join(root, 'src/core/pkg/core_bg.wasm'), path.join(out, 'pkg/core_bg.wasm'));
+const gz = promisify(zlib.gzip);
+const targets = [...Object.keys(r.metafile.outputs).filter(f => f.endsWith('.js')).map(f => path.join(root, f)), path.join(out, 'pkg/core_bg.wasm'), path.join(root, 'style.css')];
+let bytes = 0;
+await Promise.all(targets.map(async (f) => { const z = await gz(fs.readFileSync(f), { level: 9 }); bytes += z.length; fs.writeFileSync(f + '.gz', z); }));
+// building elsewhere (a release): bring along the extra files people drop into dist/ (e.g. the audio reel),
+// as the old copy of the whole dist/ did, but never stale chunks or other builds' outputs
+const own = /^(chunk-|main\.|worker\.|lodworker\.|mcimportworker\.|three\.module\.|pkg$)/;
+const distDir = path.join(root, 'dist');
+if (out !== distDir && fs.existsSync(distDir)) for (const f of fs.readdirSync(distDir)) if (!own.test(f)) fs.cpSync(path.join(distDir, f), path.join(out, f), { recursive: true, preserveTimestamps: true });
+console.log(`build: ${Object.keys(r.metafile.outputs).length} files in ${path.relative(root, out) || '.'}, esbuild ${Math.round(t1 - t0)} ms, gzip ${Math.round(performance.now() - t1)} ms, ${Math.round(bytes / 1024)} KB gzipped`);

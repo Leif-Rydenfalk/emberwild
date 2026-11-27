@@ -346,12 +346,13 @@ async function ruinWorld(id, fate = 'fire') {
 }
 const { hiddenCount } = await import('../src/villagers/revive.js');
 const RUIN_ID = [...Array(400).keys()].map(i => i + 1).find(i => hiddenCount(i) >= 2);
+const RUIN_ID2 = [...Array(400).keys()].map(i => i + 2000).find(i => hiddenCount(i) >= 2);
 
 test('dormant: a burned ruin hides its survivors; light, a bed and food wake it step by step', async () => {
   const { V, w, g, s, Y, step } = await ruinWorld(RUIN_ID, 'fire');
   const { FOLK_HOOKS } = await import('../src/mobs/folk.js');
   assert.ok(s.dormant && s.vx.dorm.stage === 0);
-  assert.deepEqual(s.vx.dorm.lacks, ['light', 'bed', 'food'], 'a burned place lacks light, beds and food');
+  assert.deepEqual(s.vx.dorm.lacks, ['bell', 'bed', 'light', 'food', 'cleansed'], 'the world arc\'s wake rule (src/world/arc.js)');
   assert.ok(s.folk.length >= 2 && s.folk.every(v => v.hidden), 'the survivors hide');
   assert.equal(FOLK_HOOKS.canTrade(s, s.folk[0]), false, 'nobody trades in a still village');
   step(400); assert.equal(s.vx.dorm.stage, 0, 'nothing supplied, nothing stirs');
@@ -362,11 +363,15 @@ test('dormant: a burned ruin hides its survivors; light, a bed and food wake it 
   assert.ok(s.folk.every(v => !v.hidden && v.fearful), 'out of hiding, wary');
   assert.equal(FOLK_HOOKS.canTrade(s, s.folk[0]), false, 'wary folk do not trade');
   // a bed and bread thrown down by the well
-  w.set(5, Y + 1, 5, B.bed); recordEdit(w, 5, Y + 1, 5, B.bed);
+  const { BED } = await import('../src/blocks.js');
+  w.set(5, Y + 1, 5, BED[0][0]); recordEdit(w, 5, Y + 1, 5, BED[0][0]); w.set(5, Y + 1, 6, BED[1][0]); recordEdit(w, 5, Y + 1, 6, BED[1][0]);
+  w.set(-2, Y + 1, -2, B.hearth_bell); recordEdit(w, -2, Y + 1, -2, B.hearth_bell);
   g.entities.drops = [{ id: B.bread, n: 3, pos: { x: 1, y: Y + 1, z: 1 } }];
+  const events = []; g.events.on('folk', (k) => events.push(k));
   step(1200);
   assert.equal(g.entities.drops[0].n, 0, 'the bread was taken in');
   assert.equal(s.vx.dorm.stage, 3, 'everything it lacked: trading, then rebuilding');
+  assert.ok(events.includes('revived'), 'the arc hears it woke');
   assert.ok(s.folk.every(v => !v.fearful)); assert.equal(FOLK_HOOKS.canTrade(s, s.folk[0]), true, 'now they trade');
   // rebuilding: a ruined house restored from the village's own plan
   step(600);
@@ -380,7 +385,7 @@ test('dormant: a burned ruin hides its survivors; light, a bed and food wake it 
   advance(job, w, V.VS.claims, s.vx.stock, 100000);
   assert.ok(job.done && job.placed > 20, 'the house stands again: ' + job.placed);
   for (const [x, z] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) assert.equal(w.get(x, Y + 1, z), B.torch, 'the player\'s torches stay');
-  assert.ok(V.VS.claims.player(w, 5, Y + 1, 5) && w.get(5, Y + 1, 5) === B.bed, 'and the player\'s bed');
+  assert.ok(V.VS.claims.player(w, 5, Y + 1, 5) && w.get(5, Y + 1, 5) === BED[0][0], 'and the player\'s bed');
 });
 
 test('restoration keeps the ruin\'s layout: the same houses in the same places', async () => {
@@ -479,4 +484,136 @@ test('realm: trade raises the realm, gear tiers climb, prosperous places found d
   assert.ok(s.vx.roads.some(r => r.to.join() === d.bell.join()), 'a road joins them');
   assert.ok(s.folk.some(v => v.guard), 'the mother keeps guards');
   assert.equal(s.vx.gear.armor, R.gearOf(s.vx.prosperity).armor, 'the folk are equipped for their prosperity');
+});
+
+test('the world arc: one wake rule, a survivor spawner it can call, light raising the odds, events it counts', async () => {
+  const { V, g, s, step, w, Y } = await ruinWorld(RUIN_ID2, 'siege');
+  const { Arc } = await import('../src/world/arc.js');
+  const arc = g.arc = new Arc(); const counted = [];
+  g.events.on('folk', (k) => counted.push(k)); g.events.on('trade', () => counted.push('trade'));
+  assert.ok(s.vx.dorm.lacks.includes('defence'), 'a ruin that fell to siege also wants its monsters cleared');
+  // the arc's gate is shut early in the world: everything brought, still only stirring
+  const { BED } = await import('../src/blocks.js');
+  w.set(0, Y + 1, 0, B.hearth_bell); w.set(4, Y + 1, 4, BED[0][0]); w.set(4, Y + 1, 5, BED[1][0]);
+  for (let k = 0; k < 4; k++) { w.set(-3 + k, Y + 1, -4, B.torch); w.set(6 + k, Y, 0, B.farmland); }
+  s.vx.dorm.kills = 2;
+  step(1200);
+  assert.equal(s.vx.dorm.stage, 1, 'the world has not begun to stir');
+  arc.m.home = 0; arc.m.iron = 0;                              // a home and iron: stir 0.16, the wake gate opens
+  assert.ok(arc.gates().wake);
+  step(1200);
+  assert.ok(s.vx.dorm.stage >= 3 && arc.counts.revived === 1 && arc.revived[RUIN_ID2] !== undefined, 'woken once, counted once: ' + JSON.stringify({ st: s.vx.dorm.stage, met: s.vx.dorm.met, c: arc.counts.revived, n: s.vx.dorm.needs, g: arc.gates() }));
+  // the spawner other systems call
+  const v = V.spawnSurvivorAt(g, [3, Y, 3], { sid: s.id });
+  assert.ok(s.folk.includes(v) && counted.includes('settled'), 'a survivor joins and the arc hears of it');
+  const lone = V.spawnSurvivorAt(g, [30, Y, 30]); assert.ok(lone.survivor && V.VS.survivors.some(r => r.v === lone));
+  // a trade is an event the arc counts
+  const { FOLK_HOOKS } = await import('../src/mobs/folk.js'); FOLK_HOOKS.trade(s, v, g);
+  assert.ok(counted.includes('trade'));
+  // light in the world brings more survivors out of the grey
+  const { arcLight } = await import('../src/villagers/arc.js');
+  arc.light = 0.8; assert.equal(arcLight(g), 0.8);
+});
+
+// ---------------------------------------------------------------- town economies
+const E_ = await import('../src/villagers/economy.js');
+const T_ = await import('../src/villagers/towns.js');
+const bld = (spec) => Object.entries(spec).flatMap(([role, n]) => Array.from({ length: n }, () => ({ role })));
+const TOWN = { field: 4, barn: 1, bakery: 1, smithy: 1, lumber_yard: 1, sawmill: 1, mine: 1, market_stall: 2, house: 8, chapel: 1, weaver: 1, tannery: 1 };
+const days = (E, n) => { for (let h = 0; h < n * 24; h++) E_.economyHour(E, h % 24 >= 6 && h % 24 < 18), (E.hours % 24 === 0) && E_.economyDay(E); return E; };
+
+test('economy: jobs per building, goods flow raw to processed to sold, a fed town grows', () => {
+  const E = E_.newEconomy(bld(TOWN), 'thriving', 7);
+  assert.equal(E.b.find(b => b.role === 'smithy').job, 'smelter'); assert.equal(E.b.find(b => b.role === 'bakery').job, 'baker');
+  assert.equal(E.b.find(b => b.role === 'market_stall').job, 'merchant'); assert.equal(E.b.find(b => b.role === 'field').job, 'farmer');
+  const pop0 = E.pop; days(E, 12);
+  assert.ok(E.made.wheat > 0 && E.made.bread > 0, 'grain into bread');
+  assert.ok(E.made.log > 0 && E.made.planks > 0, 'logs into planks');
+  assert.ok(E.made.ore > 0 && E.made.ingot > 0, 'ore into iron');
+  assert.ok(E.sold > 0 && E.coin > 0, 'the market sells the surplus');
+  assert.ok(E.hunger < 0.1, 'nobody goes hungry');
+  assert.ok(E.pop > pop0 && E.pop <= E_.room(E.b), `it grew into its houses: ${pop0} -> ${E.pop}`);
+  assert.ok(E.prosperity > 0.55, 'prosperous: ' + E.prosperity.toFixed(2));
+});
+
+test('economy: prices follow supply and demand, but offers only ever meet classic prices', async () => {
+  const { price } = await import('../src/trades.js');
+  const hungry = E_.newEconomy(bld({ house: 8, market_stall: 1, smithy: 1 }), 'thriving', 3);
+  hungry.stock.bread = 0; hungry.stock.wheat = 0; hungry.price = E_.prices(hungry);
+  assert.ok(hungry.price.bread > 1.2, 'bread is dear where none is baked: ' + hungry.price.bread.toFixed(2));
+  const glut = E_.newEconomy(bld({ field: 6, house: 2 }), 'thriving', 3); glut.stock.wheat = 500; glut.price = E_.prices(glut);
+  assert.ok(glut.price.wheat < 0.8, 'grain is cheap where it piles up');
+  const sellBread = { give: { id: B.lumen_shard, n: 1 }, take: { id: B.bread, n: 6 }, demand: 0, mult: 0.05, uses: 0, max: 16 };
+  const buyWheat = { give: { id: B.wheat, n: 20 }, take: { id: B.lumen_shard, n: 1 }, demand: 0, mult: 0.05, uses: 0, max: 16 };
+  T_.applyEconDemand(hungry, { offers: [sellBread] }); T_.applyEconDemand(glut, { offers: [buyWheat] });
+  assert.ok(sellBread.demand > 0 && sellBread.demand <= E_.ECON_DEMAND_MAX, 'scarce bread: the classic demand rises (bounded)');
+  assert.ok(buyWheat.demand > 0 && buyWheat.demand <= E_.ECON_DEMAND_MAX, 'glutted grain: they want more of it per shard');
+  const classic = (o) => Math.max(1, Math.min(64, o.give.n + Math.max(0, Math.floor(o.give.n * o.demand * o.mult))));
+  assert.equal(price(buyWheat, 0, 0), classic(buyWheat), 'the classic formula, nothing else');
+  const o = { give: { id: B.lumen_shard, n: 1 }, take: { id: B.bread, n: 6 }, demand: 9, mult: 0.05 };
+  T_.applyEconDemand(hungry, { offers: [o] }); assert.equal(o.demand, 9, 'never lowered below what classic restock left');
+});
+
+test('economy: a town without food shrinks and falls; a rebuilding town raises its buildings and thrives', () => {
+  const starving = E_.newEconomy(bld({ house: 8, chapel: 1 }), 'thriving', 5); starving.stock.bread = 0; starving.stock.wheat = 0; starving.coin = 0;
+  const p0 = starving.pop; days(starving, 40);
+  assert.ok(starving.shrank > 0 && starving.pop < p0, 'people leave');
+  assert.equal(starving.state, 'fallen', 'and in the end it falls');
+  const R = E_.newEconomy(bld(TOWN), 'rebuilding', 11);
+  const ruined0 = R.b.filter(b => b.ruined).length; assert.ok(ruined0 > 3);
+  R.stock.planks = 400; R.stock.stone = 400;
+  days(R, 30);
+  assert.ok(R.b.filter(b => b.ruined).length < ruined0, 'buildings rise again');
+  for (let k = 0; k < 6 && R.state === 'rebuilding'; k++) { R.stock.planks += 300; R.stock.stone += 300; days(R, 20); }
+  assert.equal(R.state, 'thriving', 'rebuilt: it thrives');
+});
+
+test('towns live: workers per building near players, caravans on the road between towns, coarse when far', async () => {
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const w = FakeWorld.flat(B.grass, 60), g = fakeGame(w, null); g.ticks = 1000;
+  let n = 0; const mk = (x, spec) => ({ type: 'town', kind: 'town', id: 700 + (n++), x, z: 0, y: 60, r: 40, buildings: bld(spec).map((b, i) => ({ ...b, box: { x0: x - 30 + (i % 8) * 8, z0: -10 + Math.floor(i / 8) * 8, x1: x - 25 + (i % 8) * 8, z1: -5 + Math.floor(i / 8) * 8, y0: 60 } })) });
+  const farmTown = V.townSettlement(g, mk(0, { field: 8, barn: 1, house: 6, market_stall: 1 }));
+  const smithTown = V.townSettlement(g, mk(300, { smithy: 2, mine: 1, house: 6, market_stall: 1 }));
+  assert.ok(farmTown.vx.econ && smithTown.vx.econ && farmTown.abstract);
+  // a player at the farm town: its workers come out, each to its building, in its classic trade
+  g.player.pos = { x: 0, y: 61, z: 0 }; farmTown.vx.dueTown = 0;
+  for (let i = 0; i < 3; i++) { g.ticks++; V.villagersSystem.tick(g); }
+  const workers = farmTown.folk.filter(v => v.alive && v.econJob);
+  assert.ok(workers.length >= 4 && workers.length <= 24, 'workers: ' + workers.length);
+  assert.ok(workers.some(v => v.econJob === 'farmer' && v.prof === 'farmer') && workers.every(v => v.work), 'each at its building, in its trade');
+  // far away now: hours pass coarsely; grain goes by caravan to the smiths' town
+  g.player.pos = { x: 5000, y: 61, z: 5000 };
+  const wheat0 = smithTown.vx.econ.stock.wheat;
+  const t0 = performance.now();
+  let departed = 0; for (let h = 0; h < 24 * 6; h++) { g.ticks += 1000; g.time = (g.time + 1000) % 24000; V.villagersSystem.tick(g); departed = Math.max(departed, V.VS.caravans.length); }
+  const ms = performance.now() - t0;
+  assert.ok(departed > 0, 'a caravan set out');
+  assert.ok(smithTown.vx.econ.stock.wheat > wheat0 || smithTown.vx.econ.bought > 0, 'grain reached the smiths');
+  assert.ok(farmTown.vx.econ.caravans > 0, 'the farm town was paid');
+  assert.ok(farmTown.vx.roads.some(r => r.to.join() === smithTown.bell.join()), 'a road between them');
+  assert.ok(ms < 400, 'six days of two towns, coarse: ' + ms.toFixed(1) + ' ms');
+  // a big city costs little an hour
+  const city = E_.newEconomy(bld({ field: 40, house: 120, market_stall: 12, smithy: 6, bakery: 6, mine: 4, lumber_yard: 4, sawmill: 4, chapel: 3, barracks: 4 }), 'thriving', 9);
+  const t1 = performance.now(); days(city, 10); const per = (performance.now() - t1) / 240;
+  assert.ok(per < 0.5, 'a city hour: ' + per.toFixed(3) + ' ms'); assert.ok(city.pop > 100);
+});
+
+test('gear shows: tools in workers\' hands and armour on guards, by the settlement\'s prosperity', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { biped } = await import('../src/mobs/hostile.js');
+  const { equip, ARMOR_COLOR } = await import('../src/villagers/gear.js');
+  const mk = () => { const model = biped({ skin: '#c8987a', shirt: '#7a5a3a', pants: '#5a4030', robe: true, folded: true }); return { model, health: 20, def: { health: 20 } }; };
+  const colours = (e) => e.gearParts.map(p => '#' + p.material.color.getHexString());
+  const poor = mk(); equip(poor, 0.1, false);
+  assert.equal(poor.gear.tool, 'wooden'); assert.ok(poor.gearParts.length >= 1 && !poor.gear.armor, 'a poor worker: a wooden tool');
+  const rich = mk(); equip(rich, 0.7, false); assert.equal(rich.gear.tool, 'iron');
+  const g1 = mk(), g2 = mk(); equip(g1, 0.3, true); equip(g2, 0.9, true);
+  assert.equal(g1.gear.armor, 'leather'); assert.equal(g2.gear.armor, 'skycrystal');
+  assert.ok(colours(g1).includes(ARMOR_COLOR.leather) && colours(g2).includes(ARMOR_COLOR.skycrystal), 'the armour shows in its colour');
+  assert.ok(g2.gearParts.some(p => p.parent === g2.model.head), 'a helmet on the head');
+  assert.ok(g2.health > g1.health && g1.health > 20, 'better armour, more to break through');
+  const n = g2.gearParts.length; assert.equal(equip(g2, 0.9, true), false, 'not rebuilt while nothing changed'); assert.equal(g2.gearParts.length, n);
+  equip(g2, 0.3, true); assert.equal(g2.gear.armor, 'leather', 'a poorer place: poorer armour');
+  assert.ok(!g2.model.root.children.some(c => c.material?.color && '#' + c.material.color.getHexString() === ARMOR_COLOR.skycrystal), 'the old pieces are taken off');
 });

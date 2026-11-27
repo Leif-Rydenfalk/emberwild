@@ -4,7 +4,7 @@
 // (so nothing is lost: the original name stays in the import report and, for items, on the stack).
 // Pure: needs only the block registry (BY_NAME), so it runs in the import worker and in node tests.
 import { BY_NAME, BLOCKS, ITEMS, BED } from '../blocks.js';
-import { FAMILY, WOODS, WOOD_IDS, COLOR_IDS, COLORS16, NAMED, NEW_ITEMS, LANTERNS, BLUE_ICE, SHELF, SIGNS } from '../content/imported.js';
+import { FAMILY, WOODS, WOOD_IDS, COLOR_IDS, COLORS16, NAMED, NEW_ITEMS, LANTERNS, BLUE_ICE, SHELF, SIGNS, CLASSIC_MORE as CM } from '../content/imported.js';
 import { CLASSIC } from '../enchant.js';
 import { registerOrientations, orientable, orientedId, pillar } from '../orient.js';
 // classic 'facing' (the side the front looks at) -> orient.js dir
@@ -156,6 +156,23 @@ function init() {
     D[c + '_coral_block'] = NM.reef[c]; D['dead_' + c + '_coral_block'] = NM.reef.dead;
     for (const s of ['_coral', '_coral_fan', '_coral_wall_fan']) { D[c + s] = NM.reefFan[c]; D['dead_' + c + s] = NM.reefFan.dead; }
   });
+  // the rest of the classic list (content/imported.js section 12 and parity's blocks): later entries win
+  const STG = ['', 'exposed_', 'weathered_', 'oxidized_'], STB = ['copper_block', 'exposed_copper', 'weathered_copper', 'oxidized_copper'];
+  STG.forEach((a, i) => {
+    D['waxed_' + STB[i]] = CM.waxed[i]; D['waxed_' + a + 'cut_copper'] = CM.waxedCut[i];
+    D[a + 'chiseled_copper'] = CM.chiseled[i]; D['waxed_' + a + 'chiseled_copper'] = CM.waxed_chiseled[i];
+    D[a + 'copper_grate'] = CM.grate[i]; D['waxed_' + a + 'copper_grate'] = CM.waxed_grate[i];
+    D[a + 'copper_bulb'] = CM.bulb[i]; D['waxed_' + a + 'copper_bulb'] = CM.waxed_bulb[i];
+  });
+  Object.assign(D, {
+    resin_block: CM.resinBlock, resin_bricks: CM.resinBricks, chiseled_resin_bricks: CM.chiseledResin,
+    soul_torch: CM.soulTorch, soul_wall_torch: CM.soulTorch, soul_campfire: p => p.lit === 'false' ? r('campfire_out') : CM.soulCampfire, trapped_chest: CM.trappedChest,
+    ender_chest: n('rift_chest') ?? r('chest'), heavy_core: CM.heavyCore, sea_pickle: CM.seaPickle, conduit: n('conduit') ?? r('tide_lantern'), wildflowers: CM.wildflowers, cactus_flower: CM.cactusFlower,
+    crafter: n('auto_crafter') ?? r('crafting_table'), dropper: n('dropper') ?? NM.thrower, dispenser: NM.thrower,
+    powered_rail: n('gilded_track') ?? r('mine_track'), detector_rail: n('detector_track') ?? r('mine_track'), activator_rail: n('trigger_track') ?? r('mine_track'),
+    polished_blackstone_button: CM.sootButton, polished_blackstone_pressure_plate: CM.sootPlate,
+  });
+  for (const c of COLORS16) if (n(c + '_candle') !== undefined) D[c + '_candle'] = n(c + '_candle');   // parity's dyed candles
   WOOD_KEYS = Object.keys(WOODS).sort((a, b) => b.length - a.length);
   // a double wood slab is the planks block (flora planks are resolved now, after every registration)
   for (const [w, f] of Object.entries(WOODS)) if (FAMILY[f]) FAMILY[f].full ??= WOOD_IDS[w].planks ?? N(f + '_planks');
@@ -184,7 +201,9 @@ function familyOf(mat) {
   if (FAMILY[mat]) return FAMILY[mat];
   const w = WOODS[mat]; if (w) return FAMILY[w];
   if (mat === 'stone_brick' || mat === 'stone_bricks') return FAMILY.stone_brick;
-  if (mat === 'iron' || /^(exposed_|weathered_|oxidized_)?copper$/.test(mat)) return FAMILY[mat === 'iron' ? 'iron' : 'copper'];
+  if (mat === 'iron') return FAMILY.iron;
+  const cu = /^(waxed_)?(exposed_|weathered_|oxidized_)?copper$/.exec(mat);
+  if (cu) return FAMILY[(cu[1] || '') + ({ exposed_: 'tarnished_', weathered_: 'weathered_', oxidized_: 'verdigris_' }[cu[2]] || '') + 'copper'];
   if (mat === 'nether_brick') return FAMILY.nether_brick;
   return null;
 }
@@ -216,7 +235,10 @@ export function mapState(name, props = {}) {
 }
 const res = (id, extra) => Object.assign({ id, wl: false, decor: null, foreign: false }, extra);
 function resolve(n, p) {
-  if (n.startsWith('waxed_')) n = n.slice(6);
+  if (n.startsWith('waxed_')) { const w = resolve0(n, p); if (!w.foreign) return w; n = n.slice(6); }
+  return resolve0(n, p);
+}
+function resolve0(n, p) {
   if (n.startsWith('infested_')) n = n.slice(9);
   let d = D[n];
   if (d !== undefined) { const id = typeof d === 'function' ? d(p) : d; if (id !== undefined && id >= 0) return res(id); }
@@ -262,8 +284,8 @@ function resolve(n, p) {
     if (n === 'stripped_' + w + '_wood' || n === 'stripped_' + w + '_hyphae') return res(W.hewnBark);
     if (n === w + '_leaves') return res(N(f + '_leaves') ?? N('oak_leaves'));
     if (n === w + '_sapling') return res(N(f + '_sapling') ?? N('oak_sapling'));
-    if (n === w + '_pressure_plate') return res(N('wooden_pressure_plate'));
-    if (n === w + '_button') return res(N('wooden_button'));
+    if (n === w + '_pressure_plate') return res(CM.plates[w] ?? N('wooden_pressure_plate'));
+    if (n === w + '_button') return res(CM.buttons[w] ?? N('wooden_button'));
   }
   // copper-age variants of everyday things (1.21.9+): chest, lantern, torch, bars, chain, rod; and shelves
   const cu = /^(exposed_|weathered_|oxidized_)?(copper_chest|copper_lantern|copper_torch|copper_wall_torch|copper_bars|copper_chain|copper_golem_statue|lightning_rod)$/.exec(n);
@@ -311,28 +333,51 @@ const IT = () => ({
   minecart: 'mine_track', chest_minecart: 'chest', oak_boat: 'oak_planks', redstone_torch: NEW_ITEMS.redstone, repeater: 'glimmer_relay', comparator: 'glimmer_gauge',
   wooden_pickaxe: 'wooden_pickaxe', wooden_axe: 'wooden_axe', wooden_shovel: 'wooden_shovel', wooden_sword: 'wooden_sword', wooden_hoe: 'wooden_hoe',
 });
-const TOOL_TIER = { wooden: 'wooden', stone: 'stone', iron: 'iron', golden: 'iron', diamond: 'skycrystal', netherite: 'embersteel' };
-const ARMOR_TIER = { leather: 'leather', chainmail: 'chain', iron: 'iron', golden: 'iron', diamond: 'skycrystal', netherite: 'embersteel', turtle: 'leather' };
+const TOOL_TIER = { wooden: 'wooden', stone: 'stone', iron: 'iron', golden: 'golden', copper: 'copper', diamond: 'skycrystal', netherite: 'embersteel' };
+const ARMOR_TIER = { leather: 'leather', chainmail: 'chain', iron: 'iron', golden: 'golden', copper: 'copper', diamond: 'skycrystal', netherite: 'embersteel', turtle: 'leather' };
 let ITEM_T = null;
+// classic items that now have one of ours each (section 12, parity's vehicles and mobs)
+function itemOverride(n) {
+  const T = {
+    minecart: 'mine_cart', chest_minecart: 'chest_cart', hopper_minecart: 'funnel_cart', tnt_minecart: 'blastkeg_cart', furnace_minecart: CM.kilnCart,
+    oak_boat: 'boat', oak_chest_boat: 'chest_boat', redstone_torch: 'glimmer_torch', spectral_arrow: 'glimmer_arrow', turtle_helmet: 'turtle_shell', turtle_scute: 'scute',
+    armadillo_scute: CM.armadilloScute, wolf_armor: CM.houndArmor, warped_fungus_on_a_stick: 'fungus_on_a_stick', breeze_rod: 'gust_core', fire_charge: 'ember_charge',
+    end_crystal: CM.riftCrystal, chorus_fruit: CM.riftFruit, popped_chorus_fruit: CM.poppedRiftFruit, spider_eye: CM.spiderEye, mutton: CM.mutton, cooked_mutton: CM.cookedMutton,
+    iron_horse_armor: 'iron_barding', golden_horse_armor: 'golden_barding', diamond_horse_armor: 'skycrystal_barding', copper_nugget: CM.copperNugget, bundle: 'gathered_bundle',
+    glow_item_frame: CM.glowFrame, resin_clump: CM.resinClump, resin_brick: CM.resinBrick, white_banner: 'banner',
+  };
+  let v = T[n];
+  if (v === undefined) {
+    let m;
+    if ((m = /^(.*)_banner$/.exec(n)) && CM.banners[m[1]] !== undefined) v = CM.banners[m[1]];
+    else if ((m = /^(.*)_bundle$/.exec(n)) && CM.bundles[m[1]] !== undefined) v = CM.bundles[m[1]];
+    else if ((m = /^(.*)_hanging_sign$/.exec(n)) && CM.hangingSigns[m[1]] !== undefined) v = CM.hangingSigns[m[1]];
+    else if ((m = /^(.*)_chest_(boat|raft)$/.exec(n)) && CM.chestBoats[m[1]] !== undefined) v = CM.chestBoats[m[1]];
+    else if ((m = /^(.*)_(boat|raft)$/.exec(n)) && CM.boats[m[1]] !== undefined) v = CM.boats[m[1]];
+    else if ((m = /^(.*)_armor_trim_smithing_template$/.exec(n)) && CM.trims[m[1]] !== undefined) v = CM.trims[m[1]];
+  }
+  return typeof v === 'string' ? BY_NAME[v] : v;
+}
 export const itemStats = { unmapped: new Map() };
 // classic item name -> { id, curio } (curio: kept as a Foreign Curio with the original name on it)
 export function mapItem(name) {
   init();
   if (!ITEM_T) ITEM_T = IT();
   const n = name.startsWith('minecraft:') ? name.slice(10) : name;
+  const o = itemOverride(n); if (o !== undefined) return { id: o };
   let v = ITEM_T[n];
   if (typeof v === 'string') v = BY_NAME[v];
   if (v !== undefined) return { id: v };
-  let m = /^(wooden|stone|iron|golden|diamond|netherite)_(pickaxe|axe|shovel|sword|hoe)$/.exec(n);
+  let m = /^(wooden|stone|iron|golden|copper|diamond|netherite)_(pickaxe|axe|shovel|sword|hoe)$/.exec(n);
   if (m) { const id = BY_NAME[TOOL_TIER[m[1]] + '_' + m[2]]; if (id !== undefined) return { id }; }
-  m = /^(leather|chainmail|iron|golden|diamond|netherite|turtle)_(helmet|chestplate|leggings|boots)$/.exec(n);
+  m = /^(leather|chainmail|iron|golden|copper|diamond|netherite|turtle)_(helmet|chestplate|leggings|boots)$/.exec(n);
   if (m) { const id = BY_NAME[ARMOR_TIER[m[1]] + '_' + m[2]]; if (id !== undefined) return { id }; }
   if (n === 'turtle_helmet') return { id: BY_NAME.leather_helmet };
   m = /^(.*)_dye$/.exec(n); if (m && BY_NAME[n] !== undefined) return { id: BY_NAME[n] };
   const sw = /^(.*?)_(hanging_sign|sign)$/.exec(n);
   if (sw) return { id: SIGNS[sw[1]] ?? BY_NAME.sign };
   if (/_banner$/.test(n)) { const c = n.slice(0, -7); return { id: BY_NAME.banner, banner: { base: COLORS16.includes(c) ? c : 'white', layers: [] } }; }
-  if (/_door$/.test(n)) { const F = familyOf(n.slice(0, -5).replace(/^waxed_/, '')); if (F?.doorItem !== undefined) return { id: F.doorItem }; }
+  if (/_door$/.test(n)) { const F = familyOf(n.slice(0, -5)); if (F?.doorItem !== undefined) return { id: F.doorItem }; }
   if (/_boat$|_raft$|_chest_boat$|_chest_raft$/.test(n)) return { id: BY_NAME.oak_planks };
   if (/^music_disc_/.test(n)) return { id: BY_NAME.disc_hush };
   if (/_spawn_egg$|_pottery_sherd$|_armor_trim_smithing_template$|_banner_pattern$|_horse_armor$/.test(n)) {

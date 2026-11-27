@@ -13,6 +13,8 @@ export const TP = {
   features: true,
   compose: true,
   crystal: true,
-  caves: true,           // caves v7 (terrain/caves.js)         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
+  caves: true,
+  valley: true,          // the guarded valley near spawn (compose/valley.js)
+  details: true,         // detail layer: roads, waterfalls, decals, story details (compose/detail.js)           // caves v7 (terrain/caves.js)         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
   vegetation: true,      // debug: false renders bare terrain + features        // 3D natural-feature registry (arches, spires, geodes, ...)
 };

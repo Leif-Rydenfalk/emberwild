@@ -103,7 +103,9 @@ export const PEOPLES = {
   cinder: { name: 'The Cinder Thanes and the Hagglers', culture: 'cinder', builds: ['bastion', 'ember_fortress'],
     style: 'blackstone and gold, hoard halls, broken bridges over lava',
     story: 'Ember-born, kindled from the fallen embers after the Taking. They love gold because it holds the Heart\'s colour. The Keeper host built the ember fortresses; the thanes walled the bastions to hoard. The hagglers trade; the boars and imps guard the cores.',
-    fate: 'masters of the Ember Realm' },
+    fate: 'masters of the Ember Realm',
+    // lore v2 (saga.js GILDED_DEEP): who they were before the Sundering
+    before: 'Orlhame, the Gilded Deep: the Aurwrights who set every Keeper lens in gold, nearest the sealed Ember. The floor broke beneath them at the Taking and they fell with the embers; gold still holds their wicks, which is why they hoard it and give all else away.' },
   drowned_dead: { name: 'The Risen Dead', culture: 'hearth', builds: [],
     story: 'Mirewalkers stood up from the bogs the night of the Taking; hollowed folk came later, out of sealed houses in the Greying; tide walkers from drowned streets; dune walkers from tombs; frost archers from the northern march; charred skeletons from the Ember host. All are bodies whose wicks could not rise.',
     fate: 'everywhere at night' },

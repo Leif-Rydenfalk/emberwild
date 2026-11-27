@@ -37,8 +37,15 @@ const ICONS = {
   again: sprite(['#......', '###....', '#####..', '#######', '#####..', '###....', '#......'], { '#': '#f2ecdf' }),   // go on
   home: sprite(['...#...', '..###..', '.#####.', '#######', '.#...#.', '.#.#.#.', '.#.#.#.'], { '#': '#f2ecdf' }),
   keep: sprite(['.#####.', '#.....#', '#######', '#..#..#', '#.###.#', '#.....#', '#######'], { '#': '#ffb347' }),   // a kept chest
+  skull: sprite(['.#####.', '#######', '#..#..#', '#..#..#', '#######', '.##.##.', '.#.#.#.'], { '#': '#f2ecdf' }),
   bin: sprite(['..###..', '#######', '.#####.', '.#.#.#.', '.#.#.#.', '.#.#.#.', '.#####.'], { '#': '#ff5a5a' }),
 };
+// colour-blind aids: a shape for every dye colour, so wool, dye, glass and carpet read without hue
+const COLOR_SHAPES = [['light_gray', '░'], ['light_blue', '◇'], ['white', '○'], ['orange', '◐'], ['magenta', '✿'], ['yellow', '☀'], ['lime', '♣'], ['pink', '♥'],
+  ['gray', '▒'], ['cyan', '≈'], ['purple', '♦'], ['blue', '▼'], ['brown', '■'], ['green', '♠'], ['red', '▲'], ['black', '●']];
+export const colorShape = (name) => { for (const [c, g] of COLOR_SHAPES) if (name === c || name.startsWith(c + '_')) return g; return null; };
+// durability colour: classic green -> red, or (deutan/protan palette) blue -> orange, which both read apart
+export const durColor = (f, pal) => (pal && pal !== 'off' ? `hsl(${30 + f * 180},90%,55%)` : `hsl(${f * 120},90%,50%)`);
 const glyph = (k) => `<img class="glyph" src="${ICONS[k]}" alt="">`;
 // a fake empty-handed output marker: slots whose array is a preview (anvil, grindstone) are never watched or keyed
 const PREVIEW = Object.assign(() => false, { preview: true });
@@ -126,7 +133,11 @@ export class UI {
     const d = statDef(stack);   // per-stack material stats (durability within +-10% of the tier)
     if (d?.durability && stack.dmg) {
       const f = 1 - stack.dmg / d.durability, bar = $('div', 'dur'), fill = $('div');
-      fill.style.width = f * 100 + '%'; fill.style.background = `hsl(${f * 120},90%,50%)`; bar.appendChild(fill); el.appendChild(bar);
+      fill.style.width = f * 100 + '%'; fill.style.background = durColor(f, this.game.settings?.cbPalette); bar.appendChild(fill); el.appendChild(bar);
+      if (f < 0.25) bar.classList.add('low');   // striped when nearly worn out (colour-blind aids)
+    }
+    if (stack.items && this.game.settings?.cbAids) {   // how full a bundle is, as a hatched bar
+      const bar = $('div', 'bfill'), fill = $('div'); fill.style.width = Math.min(1, this.bundleCount(stack) / 64) * 100 + '%'; bar.appendChild(fill); el.appendChild(bar);
     }
   }
   hideTip() { this.tooltip.style.display = 'none'; }
@@ -143,6 +154,7 @@ export class UI {
     if (!stack || this.cursor) { this.hideTip(); return; }   // nothing to read while a stack is carried (classic)
     const d = statDef(stack); if (!d) return;
     let h = `<b>${esc(d.display)}</b>`;
+    if (this.game.settings?.cbAids) { const sh = colorShape(d.name); if (sh) h = `<b>${sh} ${esc(d.display)}</b>`; }
     // nothing is known before trying: each line appears only after the player has used the thing that way
     const tried = this.game.player.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
     const kn = this.game.player.knownEnch || new Set();
@@ -241,7 +253,9 @@ export class UI {
     const boss = this.game.entities.list.find(e => (e.def.boss || (e.def.mini && e.pos.distanceTo(p.pos) < 48)) && !e.dead);
     const bb = h.querySelector('.bossbar');
     bb.style.display = boss ? 'block' : 'none';
-    if (boss) { bb.querySelector('.bname').textContent = boss.def.display; bb.querySelector('.bbar div').style.width = (boss.health / boss.def.health) * 100 + '%'; }
+    if (boss) { const f = boss.health / boss.def.health; bb.querySelector('.bname').textContent = boss.def.display + (this.game.settings?.cbAids ? ' ' + Math.ceil(f * 100) : ''); bb.querySelector('.bbar div').style.width = f * 100 + '%'; }
+    this.applyAccess();
+    this.powerCue();
     if (this.debugOn) {
       const g = this.game, pp = p.pos;
       const col = g.world.dim === 0 ? g.gen.column(Math.floor(pp.x), Math.floor(pp.z)) : null;
@@ -252,6 +266,26 @@ export class UI {
         Streaming: ring ${g.world.rdCur} / ${g.world.rd} &nbsp; workers ${g.world.workers.length} &nbsp; in flight ${g.world.stats.inflight} &nbsp; upload queue ${g.world.inbox.length}<br>
         Meshed ${g.world.stats.meshed} chunks &nbsp; ${g.world.stats.meshMs.toFixed(1)} ms/chunk &nbsp; draw calls ${g.renderer.info.render.calls} &nbsp; tris ${(g.renderer.info.render.triangles / 1000) | 0}k`;
     }
+  }
+  // colour-blind aids: the glimmer level of the trace under the crosshair as a number (the trace only changes hue)
+  powerCue() {
+    const g = this.game, on = !!g.settings?.cbAids;
+    let el = this.cueEl; if (!el && !on) return;
+    if (!el) { el = this.cueEl = $('div', 'power-cue'); this.hud.appendChild(el); }
+    let txt = '';
+    if (on && this.glim) {
+      const hit = g.target?.()?.hit;
+      if (hit && this.glim.kindOf(hit.id) === 'trace') txt = '▮' + (this.glim.ST(g).wire.get(hit.x + ',' + hit.y + ',' + hit.z) || 0);
+    } else if (on && !this.glimLoading) { this.glimLoading = true; import('./systems/parity/glimmer.js').then(m => (this.glim = m)).catch(() => {}); }
+    if (el.textContent !== txt) el.textContent = txt;
+  }
+  // colour-blind options as body classes (style.css: hatching, deutan/protan-safe hues)
+  applyAccess() {
+    const s = this.game.settings || {}, k = (s.cbAids ? 'a' : '') + (s.cbPalette || 'off');
+    if (k === this.accessKey || !globalThis.document?.body?.classList) return;
+    this.accessKey = k; const c = document.body.classList;
+    c.toggle('cb-aids', !!s.cbAids); c.toggle('cb-deut', s.cbPalette === 'deut'); c.toggle('cb-prot', s.cbPalette === 'prot');
+    this.lastStats = null; this.refresh?.();
   }
   setDebug(on) { this.debugOn = on; this.hud.querySelector('.debug').style.display = on ? 'block' : 'none'; }
   hurtFlash() { const e = this.hud.querySelector('.hurt'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
@@ -392,11 +426,11 @@ export class UI {
   // small loose things can be tied together into one slot
   bundleable(st) {
     const d = st && ITEMS[st.id];
-    if (!d || st.ench || d.durability || d.name === 'gathered_bundle' || d.ui) return false;
+    if (!d || st.ench || d.durability || d.name === 'gathered_bundle' || d.bundle || d.ui) return false;
     return (d.isBlock && (d.shape === 'cross' || /flower|sapling|mushroom|fern|grass|reeds/.test(d.name))) || /seeds|petal|stick|feather|string|flint|bone|sugar|wheat|herb/.test(d.name);
   }
   bundleCount(b) { return (b.items || []).reduce((a, x) => a + x.n, 0); }
-  isBundle(x) { return !!x && BY_NAME.gathered_bundle !== undefined && x.id === BY_NAME.gathered_bundle; }
+  isBundle(x) { return !!x && ((BY_NAME.gathered_bundle !== undefined && x.id === BY_NAME.gathered_bundle) || !!ITEMS[x.id]?.bundle); }   // dyed bundles (def.bundle) too
   // put up to the bundle's room (64 things in all) of a loose stack into it; returns how many went in
   bundlePut(b, st) {
     b.items ||= [];
@@ -1090,7 +1124,18 @@ export class UI {
     g.drawImage(atlas, tx, ty, 16, 16, 0, 0, 64, 64); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 64, 64);
     el.style.backgroundImage = `url(${t.toDataURL()})`;
     el.innerHTML = `<div class="logo">EMBERWILD</div><div class="title-hint">${esc(worlds[0]?.name || 'New World')}</div><div class="title-ver">${esc(this.game.version)}</div>`;
-    el.onclick = () => onPlay(worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true });
+    // a new world may be begun hardcore: one life, hard, the end is spectating (a skull, lit when on)
+    let hard = false;
+    if (!worlds[0]) {
+      const hc = $('div', 'title-hardcore', glyph('skull'));
+      hc.onclick = (e) => { e.stopPropagation?.(); hard = !hard; hc.classList.toggle('on', hard); this.clickSfx(); };
+      el.appendChild(hc);
+    }
+    el.onclick = () => {
+      const w = worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true };
+      if (w.isNew && hard) { w.hardcore = true; RULES.newHardcore = true; }   // rules.js load() picks it up for the fresh world
+      onPlay(w);
+    };
     this.show(el, { dark: true, titleScreen: true });
   }
   pause() {
@@ -1135,16 +1180,30 @@ export class UI {
     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
+    // classic brightness steps by name (World.BRIGHTNESS); the engine reads settings.brightness every frame
+    if (typeof s.brightness !== 'number') s.brightness = 0.3;
+    const BR = g.world?.constructor?.BRIGHTNESS || [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
+    slider('Brightness', 'brightness', 0, 1, 0.05, v => BR.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0]);
     slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
     { const looks = ['classic', 'warm', 'cold'], x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${(s.look || 'classic')[0].toUpperCase() + (s.look || 'classic').slice(1)}`);
       x.onclick = () => { s.look = looks[(looks.indexOf(s.look || 'classic') + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
     slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
     // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
-    const tog = (label, key, def = false) => { const x = $('button', 'btn', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x); };
+    const tog = (label, key, def = false) => { const x = $('button', 'btn', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.applyAccess(); this.clickSfx(); }; u(); box.appendChild(x); };
+    if (!g.mobile) {   // desktop frame cap (main.js frameCap / perf.js FramePacer); mobile has its own slider
+      const C = [30, 45, 60, 0], x = $('button', 'btn', ''), cur = () => s.fpsCap ?? 45;
+      const u = () => (x.textContent = `Frame Cap: ${cur() ? cur() + ' fps' : 'OFF'}`);
+      x.onclick = () => { s.fpsCap = C[(C.indexOf(cur()) + 1) % C.length]; u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x);
+    }
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
     tog('Hotbar Refill', 'refill', false);      // classic has none: off unless chosen
     tog('Bundle Pickup', 'bundleAuto', true);   // shift-click small things into a bundle with room
+    tog('Colour Aids', 'cbAids', false);   // shapes and patterns wherever colour alone carries meaning
+    { const P = [['off', 'Classic'], ['deut', 'Deutan'], ['prot', 'Protan']], x = $('button', 'btn', '');
+      const u = () => (x.textContent = `Palette: ${(P.find(q => q[0] === (s.cbPalette || 'off')) || P[0])[1]}`);
+      x.onclick = () => { const i = P.findIndex(q => q[0] === (s.cbPalette || 'off')); s.cbPalette = P[(i + 1) % P.length][0]; u(); this.applyAccess(); this.clickSfx(); };
+      u(); box.appendChild(x); }
     // world rule (saved with the world, same as /gamerule keepInventory): Leif 2026-11-26 wants it on for now
     if (g.playing) {
       const x = $('button', 'btn glyph-label', ''), u = () => (x.innerHTML = `${glyph('keep')} Keep Inventory: ${RULES.get('keepInventory') ? 'ON' : 'OFF'}`);

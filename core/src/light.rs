@@ -11,6 +11,8 @@ pub struct Region {
     pub rn: usize,
     pub m: usize,
     pub region: Vec<u16>,
+    /// per cell shape index (src/shapes.js) for neighbour-dependent box shapes; 0 = the block's own boxes
+    pub shape: Vec<u16>,
     pub top: Vec<u8>,
     pub sky: Vec<u8>,
     pub lr: Vec<u8>,
@@ -40,7 +42,7 @@ impl Region {
         }}}
         Region {
             rx, rz, ry, ra, rn, m,
-            region: vec![0; rn], top: vec![0; ra], sky: vec![0; rn], lr: vec![0; rn], lg: vec![0; rn], lb: vec![0; rn],
+            region: vec![0; rn], shape: vec![0; rn], top: vec![0; ra], sky: vec![0; rn], lr: vec![0; rn], lg: vec![0; rn], lb: vec![0; rn],
             border, buckets: Default::default(), seeds: Vec::with_capacity(4096), cur: vec![0; ra],
         }
     }

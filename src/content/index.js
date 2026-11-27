@@ -11,4 +11,5 @@ import './kitchen.js';      // Kitchen: pots, slush, cutting board, crops, feast
 import './imported.js';   // World import: blocks for imported saves (blocks 2100-3999, items counted down from 3999)
 import './parity.js';     // Parity: classic mechanics content (blocks 300-399, items 1680-1729 and 1470-1499)
 import './athanor.js';    // Home aura: the Athanor and its elixirs (blocks 880-888, items 2020-2027), src/magic/aura.js
-import './realm.js';      // Lore & realms: fungi, nuggets, ember charge, glimmer arrow (blocks/items 6500-6506)
+import './realm.js';      // Lore & realms: fungi, nuggets, ember charge, glimmer arrow (blocks/items 29200-29205, orient: false)
+import './companions.js'; // Pets and followers: the war horn (items 28700-29199), src/pets, src/army

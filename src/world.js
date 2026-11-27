@@ -69,11 +69,13 @@ uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts 
 uniform float softLight;   // 1 = soft faint-light pools + cave floor (default), 0 = the previous hard curve (A/B)
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
 uniform vec3 sunDir, fogSun;   // fogSun: the sky's sun colour, for the warm haze toward the sun in the fog
+uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills shallow water (main.js)
+uniform sampler2D tintMap;   // rows 0..1023 grass/foliage tint, 1024.. biome water tint (worker.js tintGrid)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
 #ifdef LV
 precision highp sampler3D;
 uniform sampler3D lightVol;
-uniform sampler2D tileInfo, tintMap;
+uniform sampler2D tileInfo;
 uniform float cols, rows;
 flat varying vec3 vBase; flat varying float vTile; varying vec3 vP0;
 const float AOT[4] = float[4](1.0, 0.82, 0.68, 0.56);   // subtle: corners read, faces never go muddy
@@ -195,6 +197,9 @@ void main() {
 #endif
   vec4 t = texture2D(atlas, uv);
   if (t.a < 0.08) discard;
+  // water takes its biome's classic colour (warm seas turquoise, cold ones deep blue, swamps grey-green),
+  // blended over ~32 blocks like the grass tint
+  if (an > 1.5 && an < 2.5) t.rgb *= texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), 1024 + int(mod(floor(vWorld.z), 1024.0))), 0).rgb * 2.0;
 #ifdef LV
   if (tiled) {
     // tint: grass/foliage = the tile's tint x the climate ratio of this block; fixed species tint as is;
@@ -240,6 +245,7 @@ void main() {
   // cave floor: never pitch black - a faint cool light so rock shapes still read (no effect where sky
   // or block light is brighter)
   light = max(light, vec3(0.78, 0.84, 1.0) * mix(0.018, 0.075, bright) * softLight);
+  light = max(light, skyLight * daylight * 0.4 * uw);   // under water by day the reef reads 20-30 blocks out
   vec3 c = t.rgb * light * sh;
 #ifdef LV
   // leaves: light through the canopy when looking toward the sun
@@ -247,6 +253,13 @@ void main() {
   if ((flags & 8) != 0) {
     float back = pow(max(dot(normalize(vP0 - cameraPosition), sunDir), 0.0), 6.0) * daylight * lt.x;
     c += t.rgb * vec3(1.0, 0.95, 0.7) * back * 0.45;
+  }
+  // caustics: drifting light lines on the tops of blocks under the sea (sky light dimmed by water above,
+  // below sea level), stepped to 1/8 block so they stay pixel-art
+  if (N.y > 0 && vP0.y < SEA - 0.5 && lt.x > 0.15 && lt.x < 0.97) {
+    vec2 q = floor(vP0.xz * 8.0) / 8.0;
+    float w = sin(q.x * 1.9 + time * 1.1) + sin(q.y * 2.3 - time * 0.9) + sin((q.x + q.y) * 1.4 + time * 0.7);
+    c += t.rgb * skyLight * smoothstep(1.7, 2.6, w) * daylight * lt.x * 0.35;
   }
 #endif
 #endif
@@ -326,7 +339,7 @@ export class World {
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
-      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, bright: { value: 0.3 }, softLight: { value: 1 },
+      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 }, bright: { value: 0.3 }, softLight: { value: 1 },
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
     let q = null; try { q = new URLSearchParams(globalThis.location?.search || ''); } catch (e) { /* no location */ }
@@ -418,7 +431,7 @@ export class World {
     this.uniforms.tileInfo.value = tex;
     this.uniforms.cols.value = TX0.COLS || 32; this.uniforms.rows.value = TX0.ATLAS_ROWS || this.uniforms.cols.value;
     if (!this.uniforms.tintMap.value) {
-      const tm = new THREE.DataTexture(new Uint8Array(1024 * 1024 * 4).fill(255), 1024, 1024, THREE.RGBAFormat, THREE.UnsignedByteType);
+      const tm = new THREE.DataTexture(new Uint8Array(1024 * 2048 * 4).fill(128), 1024, 2048, THREE.RGBAFormat, THREE.UnsignedByteType);   // rows 0..1023 grass tint, 1024..2047 water tint (ratio x127.5, 128 = as painted)
       tm.minFilter = tm.magFilter = THREE.NearestFilter; tm.generateMipmaps = false; tm.needsUpdate = true;
       tm.onUpdate = () => { tm.image.data = null; };
       this.uniforms.tintMap.value = tm;
@@ -434,7 +447,9 @@ export class World {
   tintUpload(cx, cz, grid) {
     const r = this.game.renderer, tm = this.uniforms.tintMap.value;
     if (!r || !tm) return;
-    this.texSub(tm, false, ((cx * 16) % 1024 + 1024) % 1024, ((cz * 16) % 1024 + 1024) % 1024, 0, 16, 16, 1, grid);
+    const x = ((cx * 16) % 1024 + 1024) % 1024, z = ((cz * 16) % 1024 + 1024) % 1024;
+    this.texSub(tm, false, x, z, 0, 16, 16, 1, grid.length > 1024 ? grid.subarray(0, 1024) : grid);
+    if (grid.length > 1024) this.texSub(tm, false, x, z + 1024, 0, 16, 16, 1, grid.subarray(1024, 2048));   // water tint
     this._bytes = (this._bytes || 0) + grid.byteLength;
   }
 
@@ -749,7 +764,7 @@ export class World {
   // gives the stored id (the mesher and collision boxes use that).
   get(x, y, z) {
     const v = this.getRaw(x, y, z);
-    return v >= OR.ORIENT_FIRST && v < OR.BASE.length ? OR.BASE[v] : v;
+    return v >= OR.ORIENT_FIRST && v <= OR.ORIENT_LAST ? (OR.BASE[v] ?? v) : v;
   }
   getRaw(x, y, z) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);

@@ -81,6 +81,14 @@ export class Plan {
   // shorthand: fill a box with a block or a function (x,y,z)->block
   fill(x0, y0, z0, x1, y1, z1, b) { return this.op(x0, y0, z0, x1, y1, z1, c => c.box(x0, y0, z0, x1, y1, z1, b)); }
   put(x, y, z, b) { return this.op(x, y, z, x, y, z, c => c.set(x, y, z, b)); }
+  // fold another plan's ops, markers, pieces and ways down into this one (a castle beside a city)
+  merge(src) {
+    for (const o of src.ops) this.op(o.x0, o.y0, o.z0, o.x1, o.y1, o.z1, o.fn, Math.floor(o.k / 1e7));
+    for (const [k, m] of src.markers) if (!this.markers.has(k)) this.markers.set(k, m);
+    for (const p of src.pieces) this.pieces.push(p);
+    if (src.under) (this.under || (this.under = [])).push(...src.under);
+    return this;
+  }
   // markers: chests (loot table), tablets (lore), cages (spawner kind); also placed as blocks
   mark(x, y, z, m) { this.markers.set(x + ',' + y + ',' + z, m); }
   markerAt(x, y, z) { return this.markers.get(x + ',' + y + ',' + z) || null; }

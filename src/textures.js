@@ -7,7 +7,7 @@
 import { TEX, tex } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
 import { calm } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
-import { PACK_TILES, PACK_SOURCES } from './texture_pack_data.js';   // licensed pack tiles (assets/textures/LICENSES.md)
+// licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
 export const TILE = 16, COLS = 32;
 // atlas rows (the atlas is COLS x ATLAS_ROWS tiles; v coordinates divide by this, u by COLS)
@@ -1573,6 +1573,7 @@ const VARIANT_PLAN = [
   ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
   ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 6, 0, 1],
   ['copper_ore', 4, 0, 1], ['dusk_copper_ore', 3, 0, 1], ['deep_copper_ore', 3, 0, 1], ['raw_copper_block', 3, 0, 1], ['raw_iron_block', 3, 0, 1], ['raw_gold_block', 3, 0, 1],
+  ['needle_carpet', 4, 0, 2],
   ['granite', 6, 0, 1], ['diorite', 6, 0, 1], ['andesite', 6, 0, 1], ['tuff', 6, 0, 1], ['soot_stone', 6, 0, 1], ['calcite', 4, 0, 2], ['dripstone_block', 4, 0, 0],
   ...['grass_side', 'snowy_grass_side', 'coal_ore', 'iron_ore', 'gold_ore', 'azurite_ore', 'skycrystal_ore', 'clay', 'oak_log', 'birch_log', 'pine_log',
     'birch_leaves', 'pine_leaves', 'umbral_stone', 'cinderstone', 'ashsoil', 'palestone', 'mud', 'leaf_litter', 'trodden_path', 'spore_turf',
@@ -1677,7 +1678,7 @@ export function variantTables() {
     for (let k = 0; k < n; k++) { const v = k ? TEX.index[`${name}#${k}`] : t; VARIANT_ORIENT[v] = orient[name] || 0; VARIANT_COUNT[v] = n; VARIANT_FIRST[v] = VARIANT_FIRST[t]; if (k >= n - feat) VARIANT_WEIGHT[v] = VARIANT_WEIGHTS.feature; }
   }
   TEX.names.forEach((nm, t) => {
-    const base = nm.split('#')[0], tp = TINT_PLAN[base];
+    const base = nm.split('#')[0], tp = TINT_PLAN[base] || TINT_PLAN[base.replace(/_under$/, '')];   // undersides tint like their leaves
     if (!tp) return;
     TINT_KIND[t] = tp[0]; TINT_RGB.set(tp[1], t * 3); TINTED.add(t);
   });
@@ -1991,8 +1992,25 @@ const atlasRows = () => { try { return typeof ATLAS_ROWS === 'number' ? ATLAS_RO
 // Default: pack where a tile was baked (only families where ours was weak or missing); flip any entry to
 // 'proc' to go back. Pack tiles are harmonised at atlas build: calm() palette compression + our lighting
 // curve (cool shadows, warm highlights, a little less saturation) so mixed sources read as one pack.
-export { PACK_SOURCES };
-export const TILE_SOURCE = Object.fromEntries(Object.keys(PACK_TILES).map(n => [n, 'pack']));
+// The pack data (src/texture_pack_data.js, ~14 KB gz) is not in the boot download: the main thread calls
+// loadTexturePack() after its first atlas and repaintPack(canvas) when it lands. The first atlas records which
+// tile names each tile's painter asked painterFor about, so repaintPack redraws exactly the tiles a pack tile
+// feeds (the pack tiles and anything derived from them); the result is the atlas a build with the pack gives.
+let PACK_TILES = {};
+export const PACK_SOURCES = {};
+export const TILE_SOURCE = {};
+let packLoad = null, ASKED = null;
+export const texturePackLoaded = () => packLoad?.done === true;
+export function loadTexturePack() {
+  if (packLoad) return packLoad.p;
+  const L = packLoad = { done: false };
+  L.p = import('./texture_pack_data.js').then((m) => {
+    PACK_TILES = m.PACK_TILES; Object.assign(PACK_SOURCES, m.PACK_SOURCES);
+    for (const n in PACK_TILES) if (!(n in TILE_SOURCE)) TILE_SOURCE[n] = 'pack';   // an entry flipped to 'proc' before the load stays
+    L.done = true; return true;
+  }, (e) => { packLoad = null; throw e; });
+  return L.p;
+}
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 function b64bytes(s) {
   const out = []; let buf = 0, bits = 0;
@@ -2023,8 +2041,51 @@ const packPainter = name => calm((img, r) => {
 // the painter actually used for a tile name (variants share their base's source)
 export function painterFor(n) {
   const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
+  if (ASKED) ASKED.add(base);
   if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base]) return packPainter(base);
-  return painters[n] || (hashAt > 0 ? painters[base] : null);
+  const p = painters[n] || (hashAt > 0 ? painters[base] : null);
+  if (p) return p;
+  // derived tree tiles for any wood family: <wood>_leaves_under, <wood>_needle_carpet
+  let m;
+  if ((m = /^(.+_leaves)_under$/.exec(base))) return leafUnder(m[1]);
+  if (base === 'needle_carpet') return needleCarpet(null);
+  if ((m = /^(.+)_needle_carpet$/.exec(base))) return needleCarpet(m[1]);
+  return null;
+}
+// shaded underside of a leaf tile: the same leaves, darker and cooler, highlights pulled down
+function leafUnder(leafName) {
+  return (img, r, k) => {
+    const p = painterFor(leafName) || painters.oak_leaves;
+    p(img, r, k);
+    for (let q = 0; q < 256; q++) {
+      const i = q * 4; if (img[i + 3] < 8) continue;
+      const c = mix(shade([img[i], img[i + 1], img[i + 2]], 0.72), COOL, 0.1);
+      img[i] = clamp(c[0]); img[i + 1] = clamp(c[1]); img[i + 2] = clamp(c[2]);
+    }
+  };
+}
+// fallen needles: rusty dead needles over dark litter with some of the wood's own fresh needles mixed in
+const NEEDLE_BROWN = R('#43301f', '#523a26', '#61452c', '#705034', '#7f5b3c');
+function needleCarpet(wood) {
+  return (img, r) => {
+    let fresh = R('#3e5a3a', '#4a6a44', '#577a4e');
+    const lp = wood && (painterFor(wood + '_leaves'));
+    if (lp) {   // derive the fresh-needle colour from the wood's leaves (larch reads golden, fir blue-green)
+      const tmp = new Uint8ClampedArray(1024); lp(tmp, mulberry(seedFromString(wood + '_leaves')));
+      let n = 0; const m = [0, 0, 0]; for (let q = 0; q < 256; q++) if (tmp[q * 4 + 3] > 8) { n++; for (let c = 0; c < 3; c++) m[c] += tmp[q * 4 + c]; }
+      if (n) fresh = ramp(m.map(v => v / n), 3, 0.86, 1.08);
+    }
+    const N = vnoise(r, 4);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, NEEDLE_BROWN[N[at(x, y)] > 0.55 ? 1 : 0]);
+    const DIRS = [[1, 0], [1, 1], [0, 1], [-1, 1], [1, -1]], needles = [];
+    for (let k = 0; k < 46; k++) needles.push([(r() * 16) | 0, (r() * 16) | 0, DIRS[(r() * DIRS.length) | 0], 2 + ((r() * 2) | 0), r() < 0.26]);
+    needles.sort((a, b) => a[1] - b[1]);
+    for (const [x0, y0, [dx, dy], len, isFresh] of needles) for (let s = 0; s < len; s++) {
+      const P = isFresh ? fresh : NEEDLE_BROWN, t = s === len - 1 ? P.length - 1 : Math.min(P.length - 2, 2 + (s & 1));
+      pxw(img, x0 + dx * s, y0 + dy * s, P[Math.min(P.length - 1, t)]);
+    }
+    for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; for (let s = 0; s < 4; s++) pxw(img, x + s, y + (s >> 1), hex('#2e2014')); }
+  };
 }
 
 export function addPainter(name, fn) { painters[name] = fn; }
@@ -2037,20 +2098,40 @@ export function buildAtlas(canvas) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const id = ctx.createImageData(16, 16);
+  const asked = packLoad?.done ? null : [];   // before the pack lands: which names each tile's painter consulted
   TEX.names.forEach((n, k) => {
-    const img = id.data;
-    img.fill(255);
-    const r = mulberry(seedFromString(n));
-    const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n, vk = hashAt > 0 ? +n.slice(hashAt + 1) : 0;
-    const p = painterFor(n);
-    const info = VINFO[base], feats = FEATURES[base];
-    if (p) {
-      p(img, r, vk);
-      if (info && feats && vk >= info.n - info.feat) feats[(vk - (info.n - info.feat)) % feats.length](img, r);
-    } else noisy(img, r, [(seedFromString(n) & 255), (seedFromString(n) >> 8) & 255, (seedFromString(n) >> 16) & 255, 255], 0.2);
-    ctx.putImageData(id, (k % COLS) * TILE, Math.floor(k / COLS) * TILE);
+    if (asked) ASKED = asked[k] = new Set();
+    try { paintTile(ctx, id, n, k); } finally { ASKED = null; }
   });
+  canvas.ewPackAsked = asked;
   return canvas;
+}
+// after loadTexturePack(): redraw the tiles of an atlas built before the pack landed that the pack changes.
+// Returns how many tiles were redrawn (0: nothing to do).
+export function repaintPack(canvas) {
+  const asked = canvas?.ewPackAsked; if (!asked || !packLoad?.done) return 0;
+  canvas.ewPackAsked = null;
+  const ctx = canvas.getContext('2d'), id = ctx.createImageData(16, 16);
+  let n = 0;
+  TEX.names.forEach((nm, k) => {
+    const a = asked[k];
+    if (!a) return;   // a tile registered after that atlas: the next full build paints it
+    for (const b of a) if (TILE_SOURCE[b] === 'pack' && PACK_TILES[b]) { paintTile(ctx, id, nm, k); n++; return; }
+  });
+  return n;
+}
+function paintTile(ctx, id, n, k) {
+  const img = id.data;
+  img.fill(255);
+  const r = mulberry(seedFromString(n));
+  const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n, vk = hashAt > 0 ? +n.slice(hashAt + 1) : 0;
+  const p = painterFor(n);
+  const info = VINFO[base], feats = FEATURES[base];
+  if (p) {
+    p(img, r, vk);
+    if (info && feats && vk >= info.n - info.feat) feats[(vk - (info.n - info.feat)) % feats.length](img, r);
+  } else noisy(img, r, [(seedFromString(n) & 255), (seedFromString(n) >> 8) & 255, (seedFromString(n) >> 16) & 255, 255], 0.2);
+  ctx.putImageData(id, (k % COLS) * TILE, Math.floor(k / COLS) * TILE);
 }
 function noisy(img, r, base, v = 0.12) {
   for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, shade(base, 1 - v + r() * v * 2));

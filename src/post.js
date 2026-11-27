@@ -1,6 +1,7 @@
 // Final look: sun shafts (screen-space light scattering), a near-neutral grade (subtle dusk warmth and night
 // coolness only, so the pixel palette reads as painted), a soft shoulder above white and a light vignette.
-// Nothing here depends on the adaptive quality level, so colours never jump when it changes. One full-screen pass after bloom. The bloom's own full-screen additive blend is
+// Nothing in the grade depends on the adaptive quality level, so colours never jump when it changes (its effects
+// tier only lowers the god-ray taps and switches bloom off). One full-screen pass after bloom. The bloom's own full-screen additive blend is
 // folded into this pass (it re-read and re-wrote the whole scene target, costly on tiled GPUs like the M1).
 import * as THREE from '../vendor/three.module.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
@@ -95,16 +96,19 @@ void main(){
   if (bloomOn > 0.5) c += texture2D(tBloom, vUv).rgb;
   // god rays: march toward the sun and gather the bright sky that leaks between leaves, peaks and clouds
   if (sunOn > 0.01) {
+    // rays = taps (12, or 6 on the effects tier / mobile): the same 12-step reach and falloff either way, and the
+    // sum is weight-normalised (0.598 = sum of 0.9^i over 12 taps / 12), so fewer taps only coarsen the shafts
     vec2 dir = (sunUV - vUv) / rays;
-    vec2 p = vUv; float acc = 0.0, w = 1.0;
+    vec2 p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
     for (int i = 0; i < 12; i++) {
+      if (float(i) >= rays) break;
       p += dir;
       vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
       acc += smoothstep(1.05, 1.4, luma(s)) * w;   // only the sun and its glow, not lit snow, sand or clouds (<= 1.0)
-      w *= 0.9;
+      ws += w; w *= k;
     }
     float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
-    c += sunTint * acc / rays * shafts * sunOn * fall * 2.0;
+    c += sunTint * acc * (0.598 / ws) * shafts * sunOn * fall * 2.0;
   }
   // look: split tone, lights x warm, shade x cool (Post.update: look preset, dusk warmth, night coolness)
   c *= mix(cool, warm, smoothstep(0.1, 0.6, luma(c)));

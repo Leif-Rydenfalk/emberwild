@@ -29,6 +29,8 @@ const STONES = {
   gloom: () => ({ main: [b('gloomrock_bricks'), b('cracked_gloomrock_bricks'), b('polished_gloomrock')], rough: [b('gloomrock'), b('cobbled_duskstone'), b('gloomrock')], trim: b('polished_gloomrock'), slab: b('gloomrock_brick_slab'), wall: b('gloomrock_brick_wall'), stair: b('gloomrock_brick_stairs_0', 108), rstair: b('polished_gloomrock_stairs_0', 104) }),
   bone: () => ({ main: [b('gloomrock_bricks'), b('ancient_bone_block'), b('gloomrock_bricks')], rough: [b('gloomrock'), b('gloomrock'), b('cobbled_duskstone')], trim: b('ancient_bone_block'), slab: b('gloomrock_brick_slab'), wall: b('gloomrock_brick_wall'), stair: b('gloomrock_brick_stairs_0', 108), rstair: b('polished_gloomrock_stairs_0', 104) }),
   basalt: () => ({ main: [b('polished_basalt'), b('abyssal_basalt'), b('gloomrock_bricks')], rough: [b('abyssal_basalt'), b('gloomrock'), b('abyssal_basalt')], trim: b('obsidian'), slab: b('gloomrock_brick_slab'), wall: b('gloomrock_brick_wall'), stair: b('polished_gloomrock_stairs_0', 108), rstair: b('gloomrock_brick_stairs_0', 104) }),
+  soot: () => ({ main: [b('soot_bricks'), b('cracked_soot_bricks'), b('polished_soot_stone')], rough: [b('soot_stone'), b('cinderstone'), b('soot_stone')], trim: b('gilded_soot_stone', 'polished_soot_stone'), slab: b('soot_brick_slab'), wall: b('soot_brick_wall'), stair: b('soot_brick_stairs_0', 108), rstair: b('polished_soot_stone_stairs_0', 104) }),
+  pale: () => ({ main: [b('pale_bricks'), b('cracked_pale_bricks'), b('polished_palestone')], rough: [b('palestone'), b('palestone'), b('violet_pale_tiles', 'palestone')], trim: b('pale_pillar'), slab: b('pale_brick_slab'), wall: b('pale_brick_wall'), stair: b('pale_brick_stairs_0', 108), rstair: b('pale_brick_stairs_0', 104) }),
   dusk: () => ({ main: [b('duskstone_bricks'), b('cracked_duskstone_bricks'), b('polished_duskstone')], rough: [b('cobbled_duskstone'), b('gloomrock'), b('cobbled_duskstone')], trim: b('polished_gloomrock'), slab: b('duskstone_brick_slab', 'gloomrock_brick_slab'), wall: b('gloomrock_brick_wall'), stair: b('gloomrock_brick_stairs_0', 108), rstair: b('polished_gloomrock_stairs_0', 104) }),
 };
 export function empirePalette(rng, faction, story, stoneK) {
@@ -44,6 +46,10 @@ export function empirePalette(rng, faction, story, stoneK) {
   P.banner = (axisX) => DARK().banner(axisX, faction.banner);
   P.carpet = b(faction.accent + '_carpet', 'black_carpet'); P.wool = b(faction.accent + '_wool', 'black_wool');
   P.lantern = b('soul_anchor_4', 'old_lantern');
+  // the realms' own timber: emberheart for the Hoard, veil wood for the isles
+  if (faction.wood === 'emberheart') P.W = Object.assign({}, P.W, { planks: b('hewn_emberheart_bark', 'duskwood_planks'), log: b('hewn_emberheart_log', 'duskwood_log'), slab: b('emberheart_slab', 'oak_slab'), fence: b('emberheart_fence', 'oak_fence') });
+  if (faction.wood === 'veil') P.W = Object.assign({}, P.W, { planks: b('veil_log', 'duskwood_planks'), log: b('veil_log', 'duskwood_log') });
+  if (faction.dim === 1 && faction.banner === 'gold') { P.lantern = b('ember_lantern', 'old_lantern'); P.R = Object.assign({}, P.R, { full: b('gilded_soot_stone', 'gold_block') }); }
   return P;
 }
 
@@ -151,8 +157,8 @@ export function planEmpireSeat(site, T, seed) {
   const [gx0, gz0, gx1, gz1] = R(-GW, -GF - wf, GW, GB);
   const hs = []; for (let x = gx0; x <= gx1; x += 6) for (let z = gz0; z <= gz1; z += 6) hs.push(T.ground(x, z)); hs.sort((p, q) => p - q);
   const y = hs[Math.floor(hs.length * 0.5)];
-  const surf = D.wgrass;
-  levelSite(plan, gx0, gz0, gx1, gz1, y, { margin: 6, clear: 14, top: surf, surface: surf, found: (x, q, z) => P.rough(x, q, z), retain: (x, q, z) => P.rough(x, q, z) });
+  const surf = F.dim === 1 ? b('ashsoil', 'withered_grass') : F.dim === 2 ? b('palestone', 'withered_grass') : D.wgrass;
+  levelSite(plan, gx0, gz0, gx1, gz1, y, { margin: 6, clear: F.dim === 1 ? 40 : 14, top: surf, surface: surf, found: (x, q, z) => P.rough(x, q, z), retain: (x, q, z) => P.rough(x, q, z) });
   const occ = new Occ(8);
   // ---- the main block, the wings, the rear wing ----
   const blocks = [];
@@ -378,12 +384,16 @@ export function planEmpireOutpost(site, T, seed) {
     items.push([x, y + 1, z, b('duskwood_log')]); items.push([x, y + 2, z, hh < 0.5 ? b('duskwood_log') : D.bars]);
     if (((a + Rr) % 6) === 0) { items.push([x, y + 3, z, D.skull]); }
   }
-  const cages = rng.int(2, 3);
+  const cages = 3;   // one still breeds raiders, one holds a captive bellward (the caged golem), one a gleaner (the caged allay)
   for (let k = 0; k < cages; k++) {
     const a = k / cages * 6.28 + rng.f(), x = Math.round(cx + Math.cos(a) * (Rr - 4)), z = Math.round(cz + Math.sin(a) * (Rr - 4));
-    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let q = 1; q <= 3; q++) if (Math.abs(dx) === 1 || Math.abs(dz) === 1 || q === 3) items.push([x + dx, y + q, z + dz, q === 3 ? P.W.planks : D.bars]);
-    items.push([x, y + 1, z, k === 0 ? D.cage : D.bones]);
+    const top = k === 1 ? 4 : 3;
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (let q = 1; q <= top; q++) if (Math.abs(dx) === 1 || Math.abs(dz) === 1 || q === top) items.push([x + dx, y + q, z + dz, q === top ? P.W.planks : D.bars]);
+    // the first cage still breeds raiders; the second holds a captive bellward (the classic caged iron golem)
+    items.push([x, y + 1, z, k === 0 ? D.cage : k === 1 ? 0 : D.bones]);
     if (k === 0) plan.mark(x, y + 1, z, { t: 'cage', mob: 'reaver' });
+    if (k === 1) { items.push([x, y + 2, z, 0]); items.push([x, y + 3, z, 0]); plan.mark(x, y + 1, z, { t: 'caged', mob: 'bellward' }); (plan.empire.caged ||= []).push([x, y + 1, z, 'bellward']); }
+    if (k === 2) { items[items.length - 1] = [x, y + 1, z, 0]; items.push([x, y + 2, z, 0]); plan.mark(x, y + 1, z, { t: 'caged', mob: 'gleaner' }); (plan.empire.caged ||= []).push([x, y + 1, z, 'gleaner']); }
   }
   for (let k = 0; k < 4; k++) { const a = rng.f() * 6.28, x = Math.round(cx + Math.cos(a) * (tr + 3)), z = Math.round(cz + Math.sin(a) * (tr + 3)); items.push([x, y + 1, z, H(x, 2, z, P.seed) < 0.5 ? D.rack : D.barrel]); }
   const chx = cx + tr + 2, chz = cz - 1; items.push([chx, y + 1, chz, B.chest]); plan.mark(chx, y + 1, chz, { t: 'chest', table: 'empire_outpost', kind: 'empire_outpost', rotten: false });
@@ -433,8 +443,8 @@ export function planWarCamp(site, T, seed) {
 }
 
 // factions are read through a late-bound reference (src/empires/lore.js imports nothing from structgen)
-import { FACTIONS } from '../empires/lore.js';
-const FACTIONS_REF = { F: FACTIONS };
+import { FACTIONS, REALM_FACTIONS } from '../empires/lore.js';
+const FACTIONS_REF = { F: Object.assign({}, FACTIONS, REALM_FACTIONS) };
 
 // ---------- loot: the seat's rooms (classic woodland-mansion and outpost tables under our names) ----------
 const P = (rolls, entries, empty = 0) => ({ rolls, entries, empty });
@@ -456,8 +466,64 @@ Object.assign(TABLES, {
 // ---------- scene elements and true footprints ----------
 export const EMPIRE_ELEMENTS = {
   empire_seat: { footprint: [56, 84], needs: { dry: true, flat: 16, far: 2500 }, relations: ['rules', 'overlooks', 'secluded'], joins: { road: 'drive', garden: 'withered', banners: true }, living: 1 },
+  realm_seat: { footprint: [56, 84], needs: { realm: 'ember or void' }, relations: ['rules', 'guards'], joins: { plinth: true, banners: true }, living: 1 },
   empire_outpost: { footprint: [14, 24], needs: { dry: true, flat: 6, far: 1200 }, relations: ['watches', 'faces'], joins: { trampled: true, banners: true }, living: 1 },
   war_camp: { footprint: [10, 18], needs: { dry: true }, relations: ['faces', 'near-road'], joins: { trampled: true }, living: 1 },
 };
-export const EMPIRE_FOOT = { empire_seat: 84, empire_outpost: 24, war_camp: 18 };
-export const EMPIRE_PLANNERS = { empire_seat: planEmpireSeat, empire_outpost: planEmpireOutpost, war_camp: planWarCamp };
+// the realm seats near a box (called by structures.js near() for dims 1 and 2). st: the Structures instance.
+export const REALM_SEAT_CELL = { gilded_hoard: 1800, silt_throne_vale: 3000 };
+export function realmSeatsNear(st, dim, x0, z0, x1, z1) {
+  const out = []; if (st._noRealmSeats) return out;
+  const pad = EMPIRE_FOOT.realm_seat + 8;
+  // keep clear of the realm's great places (bastions, fortresses, halls); small fossils and gates give way
+  const clear = (x, z) => { st._noRealmSeats = true; try { return !st.near(dim, x - 140, z - 140, x + 140, z + 140).some(o => { const k = o.kind || o.type, f = o.foot ?? (o.r || 0) + 6; return k !== 'realm_seat' && f > 12 && Math.hypot(o.x - x, o.z - z) < EMPIRE_FOOT.realm_seat + f + 8; }); } finally { st._noRealmSeats = false; } };
+  const inBox = s => s.x + pad >= x0 && s.x - pad <= x1 && s.z + pad >= z0 && s.z - pad <= z1;
+  if (dim === 1) {
+    for (const [faction, C] of Object.entries(REALM_SEAT_CELL)) {
+      const salt = faction === 'gilded_hoard' ? 90 : 91;
+      for (let gx = Math.floor((x0 - pad) / C); gx <= Math.floor((x1 + pad) / C); gx++) for (let gz = Math.floor((z0 - pad) / C); gz <= Math.floor((z1 + pad) / C); gz++) {
+        if ((gx === 0 && gz === 0) || st.h(gx, salt, gz) > (faction === 'gilded_hoard' ? 0.45 : 0.5)) continue;
+        for (let k = 0; k < 12; k++) {
+          const x = gx * C + 200 + Math.floor(st.h(gx, salt + 10 + k, gz) * (C - 400)), z = gz * C + 200 + Math.floor(st.h(gx, salt + 20 + k, gz) * (C - 400));
+          if (faction === 'silt_throne_vale' && st.gen.e2?.n2 && !(st.gen.e2.n2(x / 50, z / 50) > 0.3)) continue;   // the Ash Vale only
+          const s = { type: 'realm_seat', kind: 'realm_seat', dim: 1, faction, x, z, y: faction === 'gilded_hoard' ? 60 : 50, r: 60, foot: EMPIRE_FOOT.realm_seat, id: (gx * 7487 + gz * 9173 + salt * 131) | 0 };
+          if (!clear(x, z)) continue;
+          if (inBox(s)) out.push(s);
+          break;
+        }
+      }
+    }
+  } else if (dim === 2 && st.gen.voidIslesNear) {
+    for (const is of st.gen.voidIslesNear(x0 - pad, z0 - pad, x1 + pad, z1 + pad, 40)) {
+      if (is.main || Math.hypot(is.gx, is.gz) <= 4) continue;                                    // the Pale City and its ring are the Warden's
+      const city = !(st.h(Math.floor(is.gx / 8), 81, Math.floor(is.gz / 8)) > 0.3 || st.h(is.gx, 80, is.gz) > 0.7);
+      if (city || Math.hypot(is.x, is.z) > 4000) continue;                                         // they ring the Pale City
+      // one isle in an 8 x 8 block of the isle grid, in six blocks of ten
+      const bx = Math.floor(is.gx / 8), bz = Math.floor(is.gz / 8), pick = Math.floor(st.h(bx, 87, bz) * 64);
+      if (st.h(bx, 86, bz) > 0.6 || ((is.gx % 8 + 8) % 8) + 8 * ((is.gz % 8 + 8) % 8) !== pick) continue;
+      const s = { type: 'realm_seat', kind: 'realm_seat', dim: 2, faction: 'shuttered_court_isles', x: Math.round(is.x), z: Math.round(is.z), y: Math.round(is.y), r: 60, foot: EMPIRE_FOOT.realm_seat, isle: is, id: (is.gx * 4973 + is.gz * 6311 + 17) | 0 };
+      if (inBox(s)) out.push(s);
+    }
+  }
+  return out;
+}
+
+// composition slots (src/terrain/compose): an element named here renders as that kind through sceneRenderer.
+// A slot inside the spawn-distance rule (outposts 1200, seats 2500) must carry allowNearSpawn (a composed scene
+// such as the guarded valley); the live system adopts it with src/empires/index.js adoptSite (gentler garrison).
+export const EMPIRE_SCENE = { pillager_outpost: 'empire_outpost', empire_outpost: 'empire_outpost', war_camp: 'war_camp', forward_camp: 'war_camp' };
+export const EMPIRE_MIN_DIST = { empire_seat: 2500, empire_outpost: 1200, war_camp: 600 };
+export const slotAllowed = (kind, x, z, allowNearSpawn = false) => allowNearSpawn || Math.hypot(x, z) >= (EMPIRE_MIN_DIST[kind] ?? 0);
+export const EMPIRE_FOOT = { realm_seat: 84, empire_seat: 84, empire_outpost: 24, war_camp: 18 };
+// realm seats (the Ember realm's Gilded Hoard and the Ash Vale ossuary, the Void's Shuttered Court of the Isles):
+// the same seat grammar in the realm's stones, standing on a plinth (Ember: cut into the rock as a hoard hall; Void:
+// a slab over the outer isle). site.faction is one of REALM_FACTIONS (src/empires/lore.js REALM_SEAT by dim).
+export function planRealmSeat(site, T, seed) {
+  if (!site.faction || !REALM_FACTIONS[site.faction]) site.faction = site.dim === 2 ? 'shuttered_court_isles' : 'gilded_hoard';
+  // the realm's own ground: a flat plinth base (the overworld heightmap means nothing there)
+  if (site.dim) { const base = site.y - (site.dim === 1 ? 40 : 6); T = { ground: () => base, water: () => -1, biome: () => 'dark_forest' }; }
+  const p = planEmpireSeat(site, T, seed);
+  p.empire.realm = REALM_FACTIONS[site.faction].dim;
+  return p;
+}
+export const EMPIRE_PLANNERS = { realm_seat: planRealmSeat, empire_seat: planEmpireSeat, empire_outpost: planEmpireOutpost, war_camp: planWarCamp };

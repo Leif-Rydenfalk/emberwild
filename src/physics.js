@@ -1,5 +1,6 @@
 // Swept AABB collision against block boxes, and voxel raycasting.
 import { BLOCKS } from './blocks.js';
+import { connectKind, collideFor, shapeBoxes } from './connect.js';   // fences and walls 1.5 high where they connect, stair corners, door hinges
 
 const FULL = [[0, 0, 0, 16, 16, 16]];
 const CROSS = [[2, 0, 2, 14, 13, 14]];
@@ -24,7 +25,7 @@ function gather(world, bb, out) {
     const b = world.getRaw ? world.getRaw(x, y, z) : world.get(x, y, z);   // raw: facing variants carry rotated boxes
     if (b === 0) continue;
     const d = b < 0 ? BLOCKS[1] : BLOCKS[b];
-    const boxes = collideBoxes(d);
+    const boxes = d.solid && connectKind(d) ? (collideFor(d, (dx, dy, dz) => world.get(x + dx, y + dy, z + dz)) || collideBoxes(d)) : collideBoxes(d);
     if (!boxes) continue;
     for (const q of boxes) out.push([x + q[0] / 16, y + q[1] / 16, z + q[2] / 16, x + q[3] / 16, y + q[4] / 16, z + q[5] / 16]);
   }
@@ -89,7 +90,9 @@ export function raycast(world, o, d, maxDist, filter) {
       // def of the stored id (rotated boxes of facing variants); id = the base id gameplay compares
       const def = BLOCKS[raw], b = def?.orientBase ?? raw;
       if (filter(def, b)) {
-        const hit = rayBoxes(o, d, x, y, z, pickBoxes(def));
+        // the shape the player sees: connected fences/walls/panes, stair corners, door hinges
+        const pb = connectKind(def) && def.shape === 'boxes' ? (shapeBoxes(def, (dx, dy, dz) => world.get(x + dx, y + dy, z + dz)) || pickBoxes(def)) : pickBoxes(def);
+        const hit = rayBoxes(o, d, x, y, z, pb);
         if (hit && hit.t <= maxDist) return { x, y, z, id: b, rawId: raw, def, n: hit.n, t: hit.t, p: hit.p };
       }
     }

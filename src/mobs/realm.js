@@ -10,6 +10,8 @@ import { EFFECTS } from '../effects.js';
 import { MOBS } from '../entities.js';
 import { AI, system } from '../registry.js';
 import { mulberry } from '../noise.js';
+import { REALM } from '../balance.js';
+import { code as potionCode } from '../brewing.js';
 import { biped, quad, cube, hunt, wander, tickFx, strike, nearestMob, V3 } from './hostile.js';
 
 if (B.cinder_pork !== undefined) SMELT[B.cinder_pork] = B.seared_cinder_pork;
@@ -43,16 +45,26 @@ function tickBolts(g) {
 }
 
 // ---------- ember realm ----------
-export const BARTER = [
+// the classic barter table (balance.js REALM.barter: 18 entries, weight 459). The older rows stay readable as
+// BARTER_V1 for saves and mods that looked at them.
+export const BARTER_V1 = [
   ['obsidian', 40, 1, 1], ['string', 20, 3, 9], ['flint', 40, 2, 5], ['leather', 40, 2, 4], ['spore_sac', 40, 2, 8],
   ['ember_quartz', 20, 5, 12], ['sunshard_dust', 20, 2, 6], ['arrow', 30, 4, 12], ['magma_rock', 40, 2, 6],
   ['ember_core', 8, 1, 1], ['void_eye', 3, 1, 1], ['enchanted_book', 5, 1, 1], ['iron_ingot', 10, 1, 3],
 ];
+export const BARTER = REALM.barter;
 export function barterRoll(rand = Math.random) {
   const pool = BARTER.filter(b => B[b[0]] !== undefined);
   let tot = 0; for (const b of pool) tot += b[1];
   let r = rand() * tot;
-  for (const [name, w, a, n] of pool) { r -= w; if (r < 0) return { id: B[name], n: a + Math.floor(rand() * (n - a + 1)), ench: name === 'enchanted_book' ? { swiftdig: 3 } : undefined }; }
+  for (const [name, w, a, n, o] of pool) {
+    r -= w;
+    if (r >= 0) continue;
+    const out = { id: B[name], n: a + Math.floor(rand() * (n - a + 1)) };
+    if (o?.ench) out.ench = { [o.ench]: 1 + Math.floor(rand() * 3) };          // soul speed I-III
+    if (o?.potion) out.dmg = potionCode(o.potion);
+    return out;
+  }
   return null;
 }
 AI.haggler = (E, e, c) => {
@@ -239,7 +251,8 @@ system({
       const c = (S.citadels[s.id] ||= { left: 3 });
       const alive = g.entities.list.filter(e => e.type === 'elder_sentinel' && e.cid === s.id && !e.dead).length;
       for (let k = alive; k < c.left; k++) {
-        const a = k * 2.1, x = s.x + Math.cos(a) * 10, z = s.z + Math.sin(a) * 10, y = (s.y ?? p.pos.y) + 6;
+        // the structure plan knows where the elders keep watch (structgen/sea.js: two wing chambers and the penthouse)
+        const el = (s.plan || g.gen?.st?.planOf?.(s))?.elders?.[k], a = k * 2.1, x = el ? el[0] + 0.5 : s.x + Math.cos(a) * 10, z = el ? el[2] + 0.5 : s.z + Math.sin(a) * 10, y = el ? el[1] : (s.y ?? p.pos.y) + 6;
         const e = g.entities.spawn('elder_sentinel', x, y, z); if (e) { e.cid = s.id; e.ai.home = [x, y, z]; }
       }
     } else if (kind === 'void_city' && g.world.dim === 2 && !S.cities[s.id]) {

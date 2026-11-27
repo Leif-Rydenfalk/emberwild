@@ -91,13 +91,15 @@ test('spawnTick: spawns on a fake world, near the player height, unbounded y', (
   const list = [];
   const E = { list, spawn(type, x, y, z) { const e = { type, def: MOBS[type], pos: { x, y, z } }; list.push(e); return e; } };
   E.game = { world: w, player: { pos: { x: 0, y: 901, z: 0 } }, daylight: 0, ticks: 0, seed: 3, worldSpawn: [5000, 901, 0], gen: { column: () => ({ biome: 'desert' }), structureAt: () => null } };   // far from spawn: full danger
-  const r = mulberry(11);
-  for (let t = 0; t < 2000; t++) spawnTick(E, { rand: r });
-  assert.ok(list.length > 0, 'something spawned');
-  assert.ok(list.every(e => Math.abs(e.pos.y - 901) < 41 && e.pos.y > 800));
-  assert.ok(list.every(e => MOBS[e.type]?.hostile));
+  const r = mulberry(11), seen = [];
+  // monsters come in classic packs of four now and the cap fills fast: let them die off now and then, keep what came
+  for (let t = 0; t < 2000; t++) { spawnTick(E, { rand: r }); if (t % 200 === 199) { seen.push(...list); list.length = 0; } }
+  seen.push(...list);
+  assert.ok(seen.length > 0, 'something spawned');
+  assert.ok(seen.every(e => Math.abs(e.pos.y - 901) < 41 && e.pos.y > 800));
+  assert.ok(seen.every(e => MOBS[e.type]?.hostile));
   assert.ok(E._spawnsDelegated);
-  assert.ok(list.some(e => e.type === 'dune_walker'));
+  assert.ok(seen.some(e => e.type === 'dune_walker'));
 });
 
 test('dangerAt: nothing hostile around spawn, harder far out and deep down', () => {

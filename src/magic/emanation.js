@@ -19,7 +19,10 @@ export const AI = Object.fromEntries(AK.map((k, i) => [k, i]));
 export const SPECIAL = [
   [/^spawner_cage$/, { dark: 1.0, decay: 0.35 }],
   [/^embersteel_block$/, { warmth: 0.3, might: 0.15, ward: 0.05 }],               // the deep forge's metal                                         // a monster cage: the strongest dark
-  [/^soul_anchor|soul_/, { dark: 0.45, binding: 0.15 }],
+  [/^soul_anchor_(\d)$/, { dark: 0.45, binding: 0.15 }],                           // charged anchors: see SOUL below
+  [/^soul_anchor$|^soul_(lantern|torch|campfire)|hanging_soul_lantern|^soul_/, { dark: 0.35, binding: 0.12 }],
+  [/^banner_sable_|^black_banner$/, { dark: 0.3, might: 0.08, binding: 0.05 }],      // the empires' black banners: seats grow dark
+  [/^banner_(crimson|red)|^red_banner$/, { might: 0.12, warmth: 0.04 }], [/^banner_azure|^blue_banner$/, { ward: 0.1, sight: 0.04 }],
   [/skull/, { dark: 0.5, decay: 0.15 }],
   [/^ancient_bone_block$|bone_block|^bone_pile$/, { dark: 0.3, decay: 0.12 }],
   [/^rift_frame|void_crystal|^obsidian$|gloom_?lantern/, { dark: 0.3, sight: 0.08 }],
@@ -95,7 +98,8 @@ function compute(id) {
   // own light: every light source brightens a place (its warmth comes from the special table)
   if (d.light > 0 && !/^spawner_cage$/.test(n)) add('light', (d.light / 15) * 0.1);
   for (const [re, asp] of SPECIAL) if (re.test(n)) { for (const k in asp) add(k, asp[k]); break; }
-  if (d.emits) for (const k in d.emits) add(k, d.emits[k]);   // data on the def (elixir flasks, mods)
+  if (d.emits) for (const k in d.emits) add(k, d.emits[k]);
+  const sa = /^soul_anchor_(\d)$/.exec(n); if (sa) { add('dark', 0.12 * +sa[1]); add('binding', 0.04 * +sa[1]); }   // each charge deepens it   // data on the def (elixir flasks, mods)
   // wealth: precious and rare built materials lend power; terrain lends none
   let pow = 0;
   const wr = WEALTH.find(([re]) => re.test(n));

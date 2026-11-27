@@ -120,6 +120,11 @@ export const BESTIARY = {
   ember_haggler: 'ember-born who trade for gold, because gold is warm like the Heart',
   cinder_boar: 'beasts of the thanes\' bastions',
   ash_strider: 'walkers on fire, gentle, kindled from the softer embers',
+  // lore v2 (saga.js GILDED_DEEP, DESCENT)
+  cinder_thane: 'a Gold-Thane of Orlhame\'s line; it never trades, it only keeps the hoard',
+  greyed_haggler: 'a haggler taken out of the Ember; the silt reached its wick and it forgot even gold',
+  greyed_boar: 'a forge-boar greyed under the dead sun; it hates everything that moves',
+  lampwraith: 'a Keeper lamp-bearer of the Descent; the lamp drank its bearer and still looks for its sun',
   hearthfolk: 'the survivors', wayfarer: 'a walker of the roads; the only news', bellward: 'iron cast in the bell\'s pour',
   woolback: 'the hamlets\' sheep', snoutling: 'the hamlets\' pigs', cluckling: 'the hamlets\' hens',
 };

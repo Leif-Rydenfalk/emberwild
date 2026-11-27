@@ -253,7 +253,7 @@ export class Player {
     if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
     // Gills stretch each breath
     if (this.headInWater) { if (Math.random() < 300 / (300 + airBonusTicks(this.armor[0]))) this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
-    else this.air = Math.min(300, this.air + 5);
+    else this.air = Math.min(300, this.air + 4);   // classic: +4 a tick out of water
     if (this.inLava) { this.hurt(BAL.HAZARD.lava, 'lava');   // classic: 4 per hit, the usual 10-tick grace between hits
       this.burnT = Math.max(this.burnT || 0, Math.round(300 * burnTimeMul(this.armor))); }
     const below = BLOCKS[Math.max(0, this.game.world.get(this.pos.x, this.pos.y - 0.1, this.pos.z))];

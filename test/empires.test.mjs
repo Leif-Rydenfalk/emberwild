@@ -329,3 +329,265 @@ test('live: a seat near a player keeps a garrison with its ruler; breaking the h
   const ruler = E.list.find(o => o.empRuler === 4245); ruler.dead = 1; g.events.emit('kill', ruler);
   assert.ok(e.fallen && EMP.EMPIRES.arc.counts.fallen === 1, 'the empire falls');
 });
+
+// ---------- the classic illager layer the empires are built on ----------
+test('classic illagers: patrol spawn rules (day 5, by day, 1 in 5, not in villages, block light <= 8, never in the safe ring), sizes 1-5, 10-11 min checks', async () => {
+  const { patrolCheck, nextPatrolIn } = await import('../src/raids.js');
+  const { PATROL, ILLAGERS, OMEN, RAID, HERO, patrolSize } = await import('../src/balance.js');
+  const ok = { ticks: 6 * 24000, day: true, diff: 'normal', biome: 'plains', inVillage: false, blockLight: 0, danger: 1 };
+  const yes = () => 0.1;
+  assert.ok(patrolCheck(ok, yes) > 0);
+  for (const [why, o] of [['day 4', { ticks: 4 * 24000 }], ['night', { day: false }], ['in a village', { inVillage: true }], ['lit spot', { blockLight: 9 }], ['safe ring', { danger: 0 }], ['peaceful', { diff: 'peaceful' }], ['mushroom isles', { biome: 'mushroom_isles' }]])
+    assert.equal(patrolCheck(Object.assign({}, ok, o), yes), 0, why);
+  let s = 7, n = 0; const r = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 20000; i++) if (patrolCheck(ok, r)) n++;
+  assert.ok(Math.abs(n / 20000 - PATROL.chance) < 0.02, 'one in five: ' + n / 20000);
+  for (const d of ['easy', 'normal', 'hard']) for (const dg of [0.1, 1, 3]) { const k = patrolSize(d, dg); assert.ok(k >= 1 && k <= 5); }
+  assert.ok(patrolSize('hard', 3) === 5 && patrolSize('easy', 0.1) <= 2, 'harder and further: bigger patrols');
+  for (let i = 0; i < 200; i++) { const t = nextPatrolIn(); assert.ok(t >= 12000 && t < 13200); }
+  // the roster: classic health and drops under our names
+  const { MOBS } = await import('../src/entities.js');
+  for (const [ours, c] of Object.entries(ILLAGERS)) assert.equal(MOBS[ours].health, c.health, ours + ' = ' + c.classic);
+  assert.ok(MOBS.reaver.drops.some(d => d[0] === B.crossbow && d[3] === 0.085), 'a pillager drops its crossbow 8.5%');
+  assert.ok(MOBS.hexwright.drops.some(d => d[0] === B.undying_knot && d[3] === 1) && MOBS.gloom_magus.drops.some(d => d[0] === B.undying_knot && d[3] === 1), 'evokers always drop the totem');
+  assert.ok(MOBS.reaver_captain.captain && MOBS.reaver_captain.drops.some(d => d[0] === B.raider_pennant), 'the captain carries the banner');
+  assert.deepEqual([OMEN.ticks, RAID.waves, RAID.pause, RAID.timeout, HERO.ticks], [120000, { easy: 3, normal: 5, hard: 7 }, 300, 48000, 48000]);
+  const { price } = await import('../src/trades.js');
+  const o = { give: { n: 20 }, demand: 0, mult: 0.05 };
+  assert.equal(price(o, 0, 0) - price(o, 0, 1), HERO.cut(1, 20), 'hero discount: 30% at level one');
+});
+
+test('classic illagers: the captain gives the omen; the hero gets gifts from folk within 5 blocks; the raid bar tracks a live raid', async () => {
+  const { EMPIRES, heroGifts, raidProgress } = EMP;
+  // omen: the raids system's kill hook on a captain away from any raid
+  const raids = SYSTEMS.find(s => s.name === 'raids');
+  const p = fakePlayer(0, 0); p.fx.level = function (n) { return this.on[n]?.l || 0; };
+  p.pos.distanceTo = (o) => Math.hypot(o.x - p.pos.x, o.z - p.pos.z);
+  const { g, E } = fakeGame({ players: [p] }); g.daylight = 1;
+  raids.tick(g);
+  const cap = E.spawn('reaver_captain', 2, GROUND + 1, 2); g.events.emit('kill', cap);
+  assert.equal(p.fx.level('omen'), 1, 'the omen, level one');
+  g.events.emit('kill', E.spawn('reaver_captain', 2, GROUND + 1, 2)); assert.equal(p.fx.level('omen'), 2, 'stacks');
+  // hero gifts: a folk entity beside the hero tosses a gift once its cooldown has run
+  p.fx.add('hero', 1, 48000);
+  const f = E.spawn('hearthfolk', 2, GROUND + 1, 1); f.folk = { prof: 'farmer' };
+  assert.equal(heroGifts(g, () => 0.5), 0, 'the first sight starts the cooldown');
+  g.ticks += 7000; assert.equal(heroGifts(g, () => 0.5), 1, 'a gift');
+  assert.ok(E.dropped.length === 1 && ['bread', 'carrot', 'apple'].includes(BLOCKS[E.dropped[0][0]]?.name ?? (Object.entries(B).find(([, v]) => v === E.dropped[0][0]) || [])[0]));
+  g.ticks += 100; assert.equal(heroGifts(g, () => 0.5), 0, 'not again so soon');
+  const far = E.spawn('hearthfolk', 20, GROUND + 1, 20); far.folk = { prof: 'farmer' }; g.ticks += 7000; heroGifts(g, () => 0.5); assert.equal(far.heroGiftAt, undefined, 'only within 5 blocks');
+  // the raid bar
+  assert.equal(raidProgress(g), null);
+  EMPIRES.sim.E.set(1, Object.assign(EMPIRES.sim.ensure({ id: 1, x: 3000, z: 0 }), { raid: { id: 9, state: 'live', target: { x: 0, z: 0 }, waves: [[1], [1], [1]] } }));
+  EMPIRES.live['9'] = { emp: 1, wave: 2, state: 'wave', ids: [1], pending: [], total: 4 };
+  const pr = raidProgress(g); assert.ok(pr && pr.f === 0.25 && pr.waves === 3);
+  delete EMPIRES.live['9']; EMPIRES.sim.E.delete(1);
+});
+
+test('classic crossbow: reavers charge 25 ticks, hold the bolt loaded 20-40, loose it within 8 blocks for 3.5-5; the bolt shows while loaded', async () => {
+  const { crossbowStep } = await import('../src/mobs/raiders.js');
+  const { ILLAGERS } = await import('../src/balance.js');
+  const { MOBS } = await import('../src/entities.js');
+  const ai = {}; let t = 0, dmg = null;
+  while (!ai.loaded) { assert.equal(crossbowStep(ai, true, () => 0.5), null); t++; }
+  assert.equal(t, ILLAGERS.reaver.charge, 'charge time');
+  let held = 0; while ((dmg = crossbowStep(ai, false, () => 0.5)) === null && held < 200) held++;
+  assert.ok(held >= 199 && ai.loaded, 'out of range: it waits, loaded');
+  dmg = crossbowStep(ai, true, () => 0.5);
+  assert.ok(dmg >= 3.5 && dmg <= 5 && !ai.loaded, 'loosed: ' + dmg);
+  const m = MOBS.reaver.model(); assert.ok(m.bolt && m.bolt.visible === false, 'a crossbow with a hidden bolt');
+  assert.ok(MOBS.reaver_captain.model().bolt, 'the captain carries one too');
+});
+
+test('doors: raiders open wooden doors in a raid; a cleaver breaks one on Hard in 240 ticks; iron doors and peace hold', async () => {
+  const { doorTick, DOORS } = await import('../src/mobs/empire.js');
+  const { MOBS } = await import('../src/entities.js');
+  const mk = (diff, type, raid = 'r') => { const w = FakeWorld.flat(B.stone, 100); w.set(1, 101, 0, 90); w.set(1, 102, 0, 91); return { w, g: { world: w, rules: { difficulty: diff }, ticks: 0 }, e: { type, def: MOBS[type], pos: { x: 0.5, y: 101, z: 0.5 }, yaw: -Math.PI / 2, ai: {}, raid, dead: 0 } }; };
+  let { w, g, e } = mk('normal', 'reaver');
+  assert.equal(doorTick(g, e), 'opened'); assert.ok(BLOCKS[w.get(1, 101, 0)].door.open && BLOCKS[w.get(1, 102, 0)].door.open && BLOCKS[w.get(1, 102, 0)].door.up);
+  ({ w, g, e } = mk('hard', 'cleaver'));
+  let n = 0, r; while ((r = doorTick(g, e)) === 'breaking') n += DOORS.every;
+  assert.equal(r, 'broke'); assert.equal(n + DOORS.every, DOORS.breakTicks); assert.equal(w.get(1, 101, 0), 0);
+  ({ w, g, e } = mk('hard', 'cleaver')); g.rules.mobGriefing = false; assert.equal(doorTick(g, e), 'opened', 'no griefing: it only opens');
+  ({ w, g, e } = mk('normal', 'reaver', null)); assert.equal(doorTick(g, e), null, 'no raid: doors stay shut');
+});
+
+test('gleaner (allay analogue): freed from an outpost cage, given an item it gathers the like within 32 blocks and brings it back', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { AI } = await import('../src/registry.js');
+  const { MOBS } = await import('../src/entities.js');
+  const { p: plan } = seat(2, 'empire_outpost');
+  assert.deepEqual(plan.empire.caged.map(c => c[3]).sort(), ['bellward', 'gleaner'], 'the caged golem and the caged allay');
+  const owner = { pos: new THREE.Vector3(0, 101, 0), inv: [{ id: B.wheat, n: 5 }], held() { return this.inv[0]; }, consumeHeld() { this.inv[0].n--; }, give(id, n) { this.got = [id, n]; } };
+  const dropped = [], E = { drops: [], dropItem(id, n, x, y, z) { dropped.push([id, n, x, y, z]); } };
+  const e = { def: MOBS.gleaner, pos: new THREE.Vector3(1, 102, 0), vel: new THREE.Vector3(), ai: {}, dead: 0 };
+  const g = { player: owner };
+  MOBS.gleaner.onInteract({ game: g, ent: e, stack: owner.held() });
+  assert.equal(e.like, B.wheat); assert.equal(owner.inv[0].n, 4);
+  E.drops.push({ id: B.wheat, n: 3, pos: new THREE.Vector3(14, 101, 6) }, { id: B.wheat, n: 2, pos: new THREE.Vector3(-10, 101, 9) }, { id: B.stone, n: 9, pos: new THREE.Vector3(3, 101, 3) }, { id: B.wheat, n: 4, pos: new THREE.Vector3(60, 101, 0) });
+  const c = { game: g, face() {} };
+  for (let k = 0; k < 3000 && !dropped.length; k++) { AI.gleaner(E, e, c); e.pos.add(e.vel); }
+  assert.ok(dropped.length && dropped[0][0] === B.wheat && dropped[0][1] === 5, 'brought both near piles: ' + JSON.stringify(dropped));
+  assert.equal(E.drops[2].n, 9, 'never other items'); assert.equal(E.drops[3].n, 4, 'not beyond its reach');
+  MOBS.gleaner.onInteract({ game: g, ent: e, stack: null }); assert.deepEqual(owner.got, [B.wheat, 1], 'empty hand: it gives its item back');
+});
+
+test('seat planning is spread over ticks: discovery queues, one plan per step', () => {
+  const p = fakePlayer(3000, 100, { bed: [20, GROUND + 1, 20] });
+  const { g } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4301 }, { kind: 'empire_outpost', x: 2000, z: 300, id: 4302 }], players: [p] });
+  sys().load(undefined);
+  g.ticks = 1000; sys().tick(g);
+  assert.equal(EMP.EMPIRES.queue.length >= 1 || Object.keys(EMP.EMPIRES.sites).length <= 1, true);
+  const t0 = performance.now(); EMP.planQueued(g, 1); const ms = performance.now() - t0;
+  for (let k = 0; k < 4; k++) EMP.planQueued(g, 1);
+  assert.ok(EMP.EMPIRES.sites[4301] && EMP.EMPIRES.sites[4302]?.emp === 4301, 'the outpost serves its seat');
+  console.log('empire planning step ms:', +ms.toFixed(2));
+});
+
+test('gleaner: a note block calls it for 30 s and it delivers there; dancing to a jukebox, a cave crystal shard splits it (5 min apart)', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { AI } = await import('../src/registry.js');
+  const { MOBS } = await import('../src/entities.js');
+  const { hearNote, GLEANER } = await import('../src/mobs/empire.js');
+  const { DECOR } = await import('../src/decor.js');
+  const owner = { pos: new THREE.Vector3(0, 101, 0), inv: [{ id: B.wheat, n: 5 }], held() { return this.inv[0]; }, consumeHeld() { this.inv[0].n--; }, give() {} };
+  const dropped = [], spawned = [];
+  const E = { drops: [], list: [], dropItem(id, n, x, y, z) { dropped.push([id, n, x, y, z]); }, spawn(type, x, y, z) { const t = { type, def: MOBS[type], pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(), ai: {} }; spawned.push(t); return t; } };
+  const e = { id: 1, type: 'gleaner', def: MOBS.gleaner, pos: new THREE.Vector3(1, 102, 0), vel: new THREE.Vector3(), ai: {}, dead: 0 };
+  E.list.push(e);
+  const g = { player: owner, ticks: 0, world: { dim: 0 }, entities: E };
+  MOBS.gleaner.onInteract({ game: g, ent: e, stack: owner.held() });
+  assert.equal(hearNote(E, 0, 10, 101, 8), 1, 'it hears the note block');
+  E.drops.push({ id: B.wheat, n: 3, pos: new THREE.Vector3(6, 101, 6) });
+  const c = { game: g, face() {} };
+  for (let k = 0; k < 600 && !dropped.length; k++) { g.ticks++; AI.gleaner(E, e, c); e.pos.add(e.vel); }
+  assert.ok(dropped.length && Math.hypot(dropped[0][2] - 10.5, dropped[0][4] - 8.5) < 0.1, 'delivered at the note block');
+  // dancing
+  DECOR.set('0:3,101,0', { kind: 'jukebox', disc: B.disc_hush }); g.ticks = 1000 - (e.id | 0); g.ticks += 20 - (g.ticks % 20); g.ticks -= 1; g.ticks++;
+  for (let k = 0; k < 40; k++) { g.ticks++; AI.gleaner(E, e, c); }
+  assert.ok(e.dancing, 'dancing to the jukebox');
+  owner.inv[0] = { id: B.cave_crystal_shard, n: 2 };
+  MOBS.gleaner.onInteract({ game: g, ent: e, stack: owner.inv[0] });
+  assert.equal(spawned.length, 1, 'it splits in two'); assert.equal(owner.inv[0].n, 1);
+  MOBS.gleaner.onInteract({ game: g, ent: e, stack: owner.inv[0] }); assert.equal(spawned.length, 1, 'not again within 5 minutes');
+  assert.equal(GLEANER.dupCd, 6000);
+  DECOR.delete('0:3,101,0');
+});
+
+test('raiders path through rooms, doors and stairs to prey out of sight', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { raidSteer, lineOfSight } = await import('../src/mobs/empire.js');
+  // a closed room (walls 6x6, a door on the west side); the prey is inside, the raider outside on the east
+  const w = FakeWorld.flat(B.stone, 100);
+  for (let x = 0; x <= 6; x++) for (let z = 0; z <= 6; z++) for (let y = 101; y <= 104; y++) if (x === 0 || x === 6 || z === 0 || z === 6 || y === 104) w.set(x, y, z, B.cobblestone);
+  w.set(0, 101, 3, 90); w.set(0, 102, 3, 91);
+  const prey = { pos: new THREE.Vector3(3.5, 101, 3.5), def: { folk: true }, dead: 0 };
+  const e = { pos: new THREE.Vector3(10.5, 101, 3.5), def: { raider: true }, ai: {}, raid: 'r', vai: null };
+  const E = { list: [prey, e] };
+  const g = { world: w, ticks: 1, player: { pos: new THREE.Vector3(100, 101, 100) } };
+  assert.equal(lineOfSight(w, e.pos, prey.pos), false);
+  const out = raidSteer(E, e, { game: g, target: false }, { mx: -1, mz: 0 });
+  assert.ok(out && Number.isFinite(out.mx), 'steered');
+  assert.ok(e.vai.path && e.vai.path.some(p => p[0] === 0 && p[2] === 3), 'its path goes through the doorway');
+  const free = raidSteer(E, Object.assign(e, { pos: new THREE.Vector3(3.5, 101, 1.5), ai: {} }), { game: g, target: false }, { mx: 0, mz: 1 });
+  assert.deepEqual(free, { mx: 0, mz: 1 }, 'in sight: its own way');
+});
+
+test('composition slots: a pillager outpost and a war camp in a composed valley render via the scene renderer and keep a gentle garrison', async () => {
+  const { placeFromScene, SCENE_KIND } = await import('../src/structgen/index.js');
+  const { slotAllowed } = await import('../src/structgen/empire.js');
+  assert.equal(SCENE_KIND.pillager_outpost, 'empire_outpost'); assert.equal(SCENE_KIND.war_camp, 'war_camp');
+  assert.ok(!slotAllowed('empire_outpost', 800, 0) && slotAllowed('empire_outpost', 800, 0, true) && slotAllowed('empire_outpost', 1300, 0));
+  const T = fakeTerrain({ base: 100, amp: 2, seed: 3 });
+  const r = placeFromScene({ kind: 'empire_outpost', x: 800, z: 40 }, { terrain: T, seed: SEED });
+  assert.ok(r && r.plan.empire.heart, 'rendered from a slot');
+  const p = fakePlayer(800, 40, {});
+  const { g, E, world } = fakeGame({ players: [p] });
+  sys().load(undefined);
+  const slot = { kind: 'empire_outpost', x: 800, z: 40, id: 777, allowNearSpawn: true };
+  const plan = placeFromScene(slot, { terrain: g.gen.st.T, seed: 1234 }).plan, b = plan.bb, list = [];
+  plan.emit({ get: (x, y, z) => world.get(x, y, z), set: (x, y, z, v) => list.push([x, y, z, v]) }, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1); world.setMany(list);
+  assert.ok(EMP.adoptSite(g, Object.assign({ id: plan.site.id }, slot)));
+  for (let k = 0; k < 120; k++) { g.ticks += 20; sys().tick(g); }
+  const band = E.list.filter(o => o.emp === plan.site.id);
+  assert.ok(band.length >= 1 && band.length <= 2 && band.every(o => o.type === 'reaver' || o.type === 'cleaver'), 'a small band near spawn: ' + band.map(o => o.type));
+  assert.ok(E.list.some(o => o.type === 'gleaner') && E.list.some(o => o.type === 'bellward'), 'the cages hold a gleaner and a bellward');
+});
+
+test('realm seats: Ember (the Gilded Hoard, the Ash Vale ossuary) and Void (the Shuttered Court of the Isles) seats plan, hold realm troops, and act by their nature', async () => {
+  const { MOBS } = await import('../src/entities.js'); await import('../src/mobs/realm.js'); await import('../src/mobs/realm_folk.js');
+  for (const t of ['cinder_thane', 'lampwraith', 'greyed_haggler', 'cinder_boar']) assert.ok(MOBS[t], t + ' exists');
+  for (const [faction, dim, stone] of [['gilded_hoard', 1, B.soot_bricks], ['silt_throne_vale', 1, B.ancient_bone_block], ['shuttered_court_isles', 2, B.pale_bricks]]) {
+    const s = { kind: 'realm_seat', type: 'realm_seat', x: 400, z: -300, y: dim === 1 ? 60 : 130, id: 3100 + dim, dim, faction };
+    const p = PLANNERS.realm_seat(s, null, SEED), sink = new VoxelSink({ ground: () => 0, water: () => -1 }, { terrain: false }), b = p.bb; p.emit(sink, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1);
+    assert.equal(p.empire.faction, faction); assert.equal(p.empire.realm, dim);
+    assert.ok(count(sink, stone) > 300, faction + ' built in its stone');
+    assert.ok(count(sink, B.spawner_cage) >= 2 && p.empire.heart, faction + ' heart');
+    if (dim === 1) assert.ok(b.y0 <= s.y - 30, 'the Ember seat stands on a plinth cut into the realm');
+  }
+  // live: a player in the Ember realm finds the Hoard; its garrison is realm troops; it raids only in a campaign
+  const { fakeGame: fg, fakePlayer: fp } = await import('./empires-world.mjs');
+  const p = fp(400, -300, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 2 }] });
+  const { g, world, E } = fg({ players: [p] });
+  g.sessions = new Set([{ id: 0, player: p, dim: 1 }]);
+  g.worlds = [world, world]; g.ents = [E, E];
+  const hoard = { kind: 'realm_seat', type: 'realm_seat', x: 400, z: -300, y: GROUND, id: 3201, dim: 1, faction: 'gilded_hoard', r: 60 };
+  g.gen.st.near = (dim) => (dim === 1 ? [hoard] : []);
+  sys().load(undefined);
+  const plan = g.gen.st.planOf(hoard), bb = plan.bb, list = [];
+  plan.emit({ get: (x, y, z) => world.get(x, y, z), set: (x, y, z, v) => list.push([x, y, z, v]) }, bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1); world.setMany(list);
+  for (let t = 0; t < 24000 * 3; t += 20) { g.ticks = t; sys().tick(g); }
+  const e = EMP.EMPIRES.sim.E.get(3201);
+  assert.ok(e && e.realm === 1 && Math.abs(e.x - 3200) < 1, 'the Hoard reaches the overworld at 1:8');
+  const band = E.list.filter(o => o.emp === 3201);
+  assert.ok(band.length >= 2 && band.every(o => ['ember_haggler', 'cinder_boar', 'cinder_thane', 'lampwraith'].includes(o.type)), 'realm troops: ' + [...new Set(band.map(o => o.type))]);
+  const ruler = band.find(o => o.empRuler === 3201); assert.ok(ruler && ruler.type === 'cinder_thane', 'a cinder thane holds the Hoard');
+  assert.equal(e.camps.length, 0, 'no overworld camps from a realm');
+  const { hourTick, EmpireSim } = await import('../src/empires/sim.js');
+  const sim = new EmpireSim(), isle = sim.ensure({ id: 9, x: 0, z: 0, faction: 'shuttered_court_isles', realm: 2, noRaids: true }), h2 = sim.ensure({ id: 10, x: 800, z: 0, faction: 'gilded_hoard', realm: 1 });
+  isle.army = h2.army = 300;
+  const tg = [{ id: 'home:1', kind: 'home', x: 100, z: 0, y: 70, worth: 2, danger: 1 }];
+  let raids = { 9: 0, 10: 0 };
+  for (let h = 1; h < 24 * 10; h++) for (const v of sim.advance(h, () => ({ diff: 'normal', gates: { wake: true, raids: true }, targets: tg, power: 1 }), 1)) if (v.t === 'raid_prepare') raids[v.id]++;
+  assert.deepEqual(raids, { 9: 0, 10: 0 }, 'no realm raids before the Ember realm campaign');
+  for (let h = 24 * 10; h < 24 * 20; h++) for (const v of sim.advance(h, () => ({ diff: 'normal', gates: { wake: true, raids: true, campaign: true }, targets: tg, power: 1 }), 1)) if (v.t === 'raid_prepare') raids[v.id]++;
+  assert.ok(raids[10] >= 1 && raids[9] === 0, 'the Hoard raids in a campaign; the isles only keep: ' + JSON.stringify(raids));
+  void MOBS;
+});
+
+test('squads: raid bands move as one squad (shared src/army/squad.js); a player with followers and pets counts as stronger', async () => {
+  const { powerOf } = EMP;
+  const p = fakePlayer(20, 20, {}); p.pid = 'p';
+  const { g, E } = fakeGame({ players: [p] });
+  const alone = powerOf(p, g);
+  for (let k = 0; k < 4; k++) { const f = E.spawn('hearthfolk', 22 + k, GROUND + 1, 20); f.sworn = 'p'; }
+  const wolf = E.spawn('hearthfolk', 25, GROUND + 1, 25); wolf.tamed = true; wolf.owner = 'p';
+  assert.ok(powerOf(p, g) > alone + 0.5, `followers and pets add power: ${alone} -> ${powerOf(p, g)}`);
+  // a live raid: its members carry squad intents (the leader leads, the rest take slots or go for foes)
+  const q = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
+  const W = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4401 }], players: [q] });
+  sys().load(undefined);
+  for (let t = 0; t < 24000 * 30 && !Object.keys(EMP.EMPIRES.live).length; t += 20) { W.g.ticks = t; sys().tick(W.g); }
+  let seen = 0;
+  for (let k = 0; k < 1200 && !seen; k++) { W.g.ticks++; sys().tick(W.g); seen = W.E.list.filter(o => o.sqIntent && o.emp === 4401).length; }
+  assert.ok(seen > 0, 'raiders follow squad intents');
+  const L = Object.values(EMP.EMPIRES.live)[0]; assert.ok(L.squad && L.squad.side === 'foe' && L.squad.order === 'attack');
+});
+
+test('mirror magus (illusioner analogue): 32 hp, blindness on the player, four short-lived mirror images', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { AI } = await import('../src/registry.js'); const { MOBS } = await import('../src/entities.js'); const { MIRROR } = await import('../src/mobs/empire.js');
+  assert.equal(MOBS.mirror_magus.health, 32);
+  const fx = { on: {}, add(n, l, t) { this.on[n] = t; } };
+  const player = { pos: new THREE.Vector3(8, 101, 0), fx };
+  const spawned = [];
+  const E = { list: [], spawn(type, x, y, z) { const m = { type, def: MOBS[type], pos: new THREE.Vector3(x, y, z), ai: {}, health: 1 }; spawned.push(m); return m; }, shoot() {}, projectiles: [] };
+  const e = { def: MOBS.mirror_magus, pos: new THREE.Vector3(0, 101, 0), ai: { cd: 1 }, fx: { add() {} } };
+  const c = { game: { player, particles: null }, target: true, dist: 8, dx: 8, dy: 0, dz: 0, face() {} };
+  for (let k = 0; k < 400; k++) AI.mirror_magus(E, e, c);
+  assert.equal(fx.on.blindness, MIRROR.blindTicks, 'blindness');
+  assert.ok(spawned.filter(m => m.type === 'mirror_image').length >= MIRROR.images, 'mirror images');
+  const img = spawned[0]; let gone = false; const E2 = { damage: () => { gone = true; } };
+  for (let k = 0; k < MIRROR.imageLife + 2; k++) AI.mirror_image(E2, img, { face() {} });
+  assert.ok(gone, 'images fade');
+});

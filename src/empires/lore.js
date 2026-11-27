@@ -70,8 +70,8 @@ export function factionOfCell(gx, gz, seed) {
 // the whole story of one seat (deterministic by id and world seed): who holds it, what they want, what they did
 export function seatLore(id, seed, faction = null) {
   const r = rngOf((id * 2654435761) ^ (seed * 40503) ^ 0x5eed);
-  const fk = faction && FACTIONS[faction] ? faction : FACTION_KEYS[Math.floor(r() * FACTION_KEYS.length)];
-  const F = FACTIONS[fk];
+  const fk = faction && (FACTIONS[faction] || REALM_FACTIONS[faction]) ? faction : FACTION_KEYS[Math.floor(r() * FACTION_KEYS.length)];
+  const F = FACTIONS[fk] || REALM_FACTIONS[fk];
   const arch = wpick(r, F.archetype);
   const place = placeOf(F.culture, r), ruler = nameOf(F.culture, r), deed = F.deeds[Math.floor(r() * F.deeds.length)];
   const nouns = SEAT_NOUN[arch].concat(F.seat.filter(w => !Object.values(SEAT_NOUN).flat().includes(w)));
@@ -97,3 +97,47 @@ export function seatStory(kind, lore, o = {}) {
   };
 }
 export { hpick };
+
+// ---------------------------------------------------------------- the realms' seats (lore & realms package, src/lore/saga.js)
+// Kept apart from FACTIONS on purpose: FACTION_KEYS drives the overworld Latin square (factionOfCell), so a new
+// key there would reshuffle every overworld seat. A realm seat looks its holder up here by dimension.
+//   dim 1 Ember Realm: the Gilded Hoard holds it (a new power, the Hunger of the fallen Gold-Thanes); the Silt Throne
+//         keeps one outpost-cathedral in the Ash Vale, where the world's sunk dead settle.
+//   dim 2 Void Isles: the Shuttered Court holds the outer isles round the Pale City (Eclipse remnants who did follow
+//         the Quiet One, unlike the overworld court); the Pale City itself belongs to the Warden and is never a seat.
+export const REALM_FACTIONS = {
+  gilded_hoard: {
+    name: 'The Gilded Hoard', people: 'cinder', culture: 'cinder', dim: 1, archetype: { citadel: 4, cathedral: 1 },
+    stone: 'soot', wood: 'emberheart', glass: 'orange_stained_glass', banner: 'gold', accent: 'yellow',
+    troops: { cinder_thane: 2, ember_haggler: 3, cinder_boar: 1.5, lampwraith: 0.5 },
+    magic: ['keeping', 'fire', 'gold'],
+    wants: 'every ingot of gold in every world, above and below, laid in one hoard round a forge-heart that will never be lit again',
+    sundering: 'the last Gold-Thane of Orlhame, who fell clutching the crown of setting-gold and has kept it ever since; the bastions are his outposts',
+    origin: 'saga.js GILDED_DEEP: the Aurwrights fell with the embers at the Taking; the thanes never trade, they only keep. Where the hagglers barter, the Hoard takes.',
+    ties: ['bastions are its outposts (treasure bastions are its war-chests)', 'its raids into the overworld come through ruined gates and strip gold blocks and golden gear', 'wearing gold calms its hagglers but never its thanes'],
+    deeds: ['the night the floor broke', 'the crown that was never set down', 'the gold taken back from the gates'],
+    seat: ['Hoard', 'Crown-Hall', 'Forge-Keep', 'Vault'], rank: 'Gold-Thane',
+  },
+  silt_throne_vale: {
+    name: 'The Silt Throne (Ash Vale)', of: 'silt_throne', people: 'silt-lords', culture: 'hearth', dim: 1, archetype: { cathedral: 1 },
+    stone: 'bone', wood: 'dusk', glass: 'black_stained_glass', banner: 'sable', accent: 'black',
+    troops: { cinder_skeleton: 3, greyed_haggler: 2, bog_crone: 0.5 },
+    magic: ['wither', 'risen'], dim_note: 'one outpost only, in an Ash Vale (soul-silt valley)',
+    wants: 'the soul silt of the whole world, which settles here: the false Round\'s wellspring',
+    sundering: 'wick-readers who followed the Keeper host down and stayed when it burned, to gather the silt instead of the cores',
+    ties: ['charred skeletons serve it', 'it trades soul skulls to nobody: whoever wakes the Ashen Triad has robbed it'],
+    deeds: ['the ossuary under the vale', 'the skulls kept from the thanes'], seat: ['Ossuary', 'Vigil'], rank: 'Silt-Lord',
+  },
+  shuttered_court_isles: {
+    name: 'The Shuttered Court of the Isles', of: 'shuttered_court', people: 'shutterers', culture: 'pale', dim: 2, archetype: { cathedral: 3, citadel: 1 },
+    stone: 'pale', wood: 'veil', glass: 'purple_stained_glass', banner: 'sable', accent: 'purple',
+    troops: { pale_shell: 3, voidling: 2, gloom_magus: 1 },
+    magic: ['darkness', 'levitation', 'keeping'],
+    wants: 'to keep the Heart where it is, forever, and to shutter every rift gateway behind anyone who comes for it',
+    sundering: 'the Eclipse shutterers who followed the Quiet One into the Hush and gave him their wicks; what is left of them holds the outer isles',
+    ties: ['the Pale City is the Warden\'s, not theirs; their seats ring it on the outer isles', 'they post pale shells at the rift gateways', 'a drift ship that reached their isles never sailed home'],
+    deeds: ['the vow of no lamps', 'the gateways shuttered behind the Lampward', 'the wicks given at the edge'],
+    seat: ['Cloister', 'Shutter', 'Spire'], rank: 'Shutterer',
+  },
+};
+export const REALM_SEAT = { 1: ['gilded_hoard', 'silt_throne_vale'], 2: ['shuttered_court_isles'] };

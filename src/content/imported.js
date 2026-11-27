@@ -15,6 +15,7 @@
 //   gate family     base + axis*2 + open   (same as the oak fence gate)
 // FAMILY[material] lists the ids of every shape of one material (existing ids are reused), and the
 // mapper (src/mcimport/blockmap.js) reads it.
+import { orientedId } from '../orient.js';
 import { registerBlock, registerItem, BY_NAME, BLOCKS, ITEMS, TEX } from '../blocks.js';
 import * as TX from '../textures.js';
 import { BE_TYPES, HOOKS } from '../registry.js';
@@ -489,7 +490,7 @@ export const BLUE_ICE = add('blue_ice', { tex: 'blue_ice', hardness: 2.8, tool: 
 // chiseled bookshelf: one id per number of books (0-6), books shown on the front tile; the books live in a
 // block entity (items, so breaking it drops them like a chest)
 const BOOKISH = /^(book|enchanted_book|quill_book|written_book)$/;
-const shelfPaint = (n) => paint((px, r) => {
+const shelfPaint = (n) => ((px, r) => {
   const OAKC = hex('#a87a44'), DARKC = hex('#3a2a1a'), COLS3 = [hex('#7a2a24'), hex('#2a4a7a'), hex('#4a6a2a'), hex('#6a3a7a'), hex('#8a6a24'), hex('#2a6a6a')];
   fill(px, r, OAKC, 0.08); bevel(px, OAKC);
   for (let k = 0; k < 16; k++) { px(k, 7, DARKC); px(k, 8, sh(OAKC, 0.8)); px(5, k, DARKC); px(10, k, DARKC); }
@@ -501,14 +502,12 @@ const shelfPaint = (n) => paint((px, r) => {
 const shelfTop = tile('chiseled_bookshelf_top', P.planks(hex('#a87a44')), 'oak_planks');
 export const SHELF = [];
 for (let n = 0; n <= 6; n++) {
-  const front = tile('chiseled_bookshelf_' + n, null, 'bookshelf');
-  if (front === 'chiseled_bookshelf_' + n) TX.addPainter(front, shelfPaint(n));
+  const front = tile('chiseled_bookshelf_' + n, shelfPaint(n), 'bookshelf');
   SHELF.push(add(n ? 'chiseled_bookshelf_' + n : 'chiseled_bookshelf', { tex: { top: shelfTop, side: shelfTop, front }, hardness: 1.5, tool: 'axe', sound: 'wood', books: n, orient: true,
     drop: n ? SHELF[0] : undefined, hidden: n > 0, display: 'Chiseled Bookshelf' }));
 }
 BE_TYPES.bookshelf = () => ({ items: [] });
-const ORIENT0 = 4000;   // orient.js ORIENT_FIRST: facing variants are ORIENT0 + base*6 + dir - 1
-const withFacing = (base, dir) => dir ? ORIENT0 + base * 6 + dir - 1 : base;
+const withFacing = (base, dir) => dir ? orientedId(base, dir) : base;   // orient.js owns the facing ids
 function shelfUse({ x, y, z, game, stack }) {
   const cur = BLOCKS[game.world.get(x, y, z)]; if (!cur) return false;
   const be = game.blockEntity(x, y, z, 'bookshelf'), books = be.items || (be.items = []);
@@ -559,6 +558,105 @@ HOOKS.click.push((game, what) => {
   game.world.set(hit.x, hit.y, hit.z, to); game.player.damageHeld?.(1); game.audio?.play?.('dig'); game.swing = 6;
   return true;
 });
+
+// ================= 12. the rest of the classic recipe list (appended 2026-11-27) =================
+// Real names for real things (mutton, spider eye, copper nugget...), ours for invented ones (riftbloom fruit,
+// hound armour, kiln cart...). Waxed copper looks like its copper and never ages (waxedCopper instead of copper).
+export const CLASSIC_MORE = {};
+const CM = CLASSIC_MORE;
+// --- copper: waxed forms, chiseled copper, grates, bulbs, and doors / trapdoors per age ---
+const STAGES = ['copper_block', 'tarnished_copper', 'weathered_copper', 'verdigris_copper'];
+const CLASSIC_STAGE = ['', 'exposed_', 'weathered_', 'oxidized_'];
+CM.waxed = STAGES.map((n, i) => add('waxed_' + n, like(B(n), { tex: sideTex(B(n)), waxedCopper: i })));
+CM.waxedCut = cutCopper.map((id, i) => add('waxed_' + BLOCKS[id].name, like(id, { tex: sideTex(id), waxedCopper: i })));
+CM.waxedCut.forEach((id, i) => { const k = 'waxed_' + CLASSIC_STAGE[i] + 'cut_copper', base = 'waxed_' + BLOCKS[cutCopper[i]].name; slabs(k, id, base); stairs(k, id, base); });
+const COPPER_TINT = ['#c06c48', '#a8826a', '#6e9a7a', '#4fa890'].map(hex);
+const copperForm = (name, i, kind, waxed) => add((waxed ? 'waxed_' : '') + name, like(cutCopper[i], {
+  tex: tile(name, kind === 'grate' ? (px, r) => { fill(px, r, COPPER_TINT[i], 0.08); for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if ((x % 4 > 0 && x % 4 < 3) && (y % 4 > 0 && y % 4 < 3)) px(x, y, [0, 0, 0, 0]); bevel(px, COPPER_TINT[i]); }
+    : kind === 'bulb' ? (px, r) => { fill(px, r, COPPER_TINT[i], 0.08); bevel(px, COPPER_TINT[i]); for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) px(x, y, sh(hex('#f0c070'), 0.7 + r() * 0.1)); }
+    : (px, r) => { fill(px, r, COPPER_TINT[i], 0.08); bevel(px, COPPER_TINT[i]); for (let k = 3; k < 13; k++) { px(k, 3, sh(COPPER_TINT[i], 0.7)); px(k, 12, sh(COPPER_TINT[i], 0.7)); px(3, k, sh(COPPER_TINT[i], 0.7)); px(12, k, sh(COPPER_TINT[i], 0.7)); } },
+    sideTex(cutCopper[i])),
+  [waxed ? 'waxedCopper' : 'copper']: i, ...(kind === 'grate' ? { opaque: false, cutout: true, filter: 0 } : {}), ...(kind === 'bulb' ? { circuit: 'bulb' } : {}),
+}));
+for (const kind of ['chiseled', 'grate', 'bulb']) for (const waxed of [false, true]) {
+  CM[(waxed ? 'waxed_' : '') + kind] = STAGES.map((n, i) => {
+    const stage = ['', 'tarnished_', 'weathered_', 'verdigris_'][i];
+    const name = kind === 'chiseled' ? 'chiseled_' + stage + 'copper' : stage + 'copper_' + kind;
+    return copperForm(name, i, kind, waxed);
+  });
+}
+const COPPER_DOOR_O = { tool: 'pick', sound: 'stone', hardness: 3 };
+for (const waxed of [false, true]) STAGES.forEach((n, i) => {
+  if (!waxed && i === 0) return;   // the plain copper door and trapdoor are section 5's
+  const base = (waxed ? 'waxed_' : '') + (i ? ['', 'tarnished_', 'weathered_', 'verdigris_'][i] : '') + 'copper';
+  door(base, n, base, COPPER_DOOR_O); trapdoor(base, n, base, COPPER_DOOR_O);
+});
+// --- resin ---
+const RESIN = hex('#d0601e');
+CM.resinBlock = add('resin_block', { tex: tile('resin_block', P.rock(RESIN, sh(RESIN, 1.25), sh(RESIN, 0.7), 0.1), 'umber_clay'), hardness: 0, sound: 'wool' });
+CM.resinBricks = add('resin_bricks', { tex: tile('resin_bricks', P.bricks(RESIN, sh(RESIN, 0.55)), 'mud_bricks'), hardness: 1.5, tool: 'pick' });
+CM.chiseledResin = add('chiseled_resin_bricks', { tex: tile('chiseled_resin_bricks', P.rune(RESIN, sh(RESIN, 1.4)), 'mud_bricks'), hardness: 1.5, tool: 'pick' });
+slabs('resin_brick', CM.resinBricks, 'resin_brick'); stairs('resin_brick', CM.resinBricks, 'resin_brick'); wall('resin_brick', CM.resinBricks, 'resin_brick');
+CM.resinClump = addItem('resin_clump', { icon: 'item_honeycomb' });
+CM.resinBrick = addItem('resin_brick', { icon: 'item_potsherd' });
+// --- per-wood buttons and pressure plates, polished soot stone ones ---
+CM.buttons = {}; CM.plates = {};
+for (const [mc, f] of Object.entries(WOODS)) {
+  if (f === 'oak') continue;
+  const pl = f === 'cane' ? sideTex(canePlanks) : f + '_planks';
+  CM.buttons[mc] = add(f + '_button', { tex: pl, shape: 'boxes', boxes: [[5, 0, 6, 11, 2, 10]], solid: false, hardness: 0.5, tool: 'axe', sound: 'wood', button: { ticks: 30 } });
+  CM.plates[mc] = add(f + '_pressure_plate', { tex: pl, shape: 'boxes', boxes: [[1, 0, 1, 15, 1, 15]], solid: false, hardness: 0.5, tool: 'axe', sound: 'wood', plate: { kind: 'all' } });
+}
+CM.sootButton = add('soot_stone_button', { tex: sideTex(polSoot), shape: 'boxes', boxes: [[5, 0, 6, 11, 2, 10]], solid: false, hardness: 0.5, tool: 'pick', button: { ticks: 20 } });
+CM.sootPlate = add('soot_stone_pressure_plate', { tex: sideTex(polSoot), shape: 'boxes', boxes: [[1, 0, 1, 15, 1, 15]], solid: false, hardness: 0.5, tool: 'pick', plate: { kind: 'mobs' } });
+// --- colours: candles (blocks), banners and bundles (items) ---
+CM.candles = {}; CM.banners = {}; CM.bundles = {};
+nextBlock += 16;   // (slots kept) dyed candles are parity's (content/parity.js, ids 29700+, with 1-4 candles lit and unlit); the mapper names them
+for (const c of COLORS16) if (c !== 'white') CM.banners[c] = addItem(c + '_banner', { icon: 'item_banner', maxStack: 16, decor: 'banner', bannerBase: c, color: c, display: title(c) + ' Banner' });
+for (const c of COLORS16) CM.bundles[c] = addItem(c + '_bundle', { icon: 'item_gathered_bundle', maxStack: 1, bundle: true, color: c, display: title(c) + ' Bundle' });
+// --- hanging signs (every wood) ---
+CM.hangingSigns = {};
+for (const [mc, f] of Object.entries(WOODS)) CM.hangingSigns[mc] = addItem(f + '_hanging_sign', { icon: 'item_sign', maxStack: 16, decor: 'sign', hanging: true, wood: f, family: f, display: title(f) + ' Hanging Sign' });
+// --- boats and rafts for every wood (oak: parity's boat / chest_boat); vehicles in systems/parity/vehicles.js ---
+CM.boats = {}; CM.chestBoats = {};
+for (const [mc, f] of Object.entries(WOODS)) {
+  if (f === 'oak' || mc === 'crimson' || mc === 'warped') continue;   // nether woods float no boats (classic)
+  const raft = f === 'cane';
+  CM.boats[mc] = addItem(raft ? 'cane_raft' : f + '_boat', { icon: 'item_boat', maxStack: 1, vehicle: 'boat', wood: f, family: f, display: title(f) + (raft ? ' Raft' : ' Boat') });
+  CM.chestBoats[mc] = addItem(raft ? 'cane_chest_raft' : f + '_chest_boat', { icon: 'item_chest_boat', maxStack: 1, vehicle: 'boat', boat: 'chest', wood: f, family: f, display: title(f) + (raft ? ' Raft with Chest' : ' Boat with Chest') });
+}
+CM.kilnCart = addItem('kiln_cart', { icon: 'item_mine_cart', maxStack: 1, vehicle: 'cart', cart: 'kiln', display: 'Mine Cart with Kiln' });
+// --- golden and copper tools and armour (stats from balance.js by name) ---
+CM.tools = {};
+// golden tools and armour are parity's (1680-1688); their slots stay taken here so later ids never move
+for (const t of ['golden', 'copper']) for (const k of ['pickaxe', 'axe', 'shovel', 'sword', 'hoe']) { if (t === 'golden') { nextItem--; continue; } CM.tools[t + '_' + k] = addItem(t + '_' + k, { icon: `tool_${k}_2`, maxStack: 1 }); }
+for (const t of ['golden', 'copper']) ['helmet', 'chestplate', 'leggings', 'boots'].forEach((sl, si) => { if (t === 'golden') { nextItem--; return; } CM.tools[t + '_' + sl] = addItem(t + '_' + sl, { icon: `armor_${si}_0`, maxStack: 1, armor: { slot: si, points: 1 }, durability: 100 }); });
+CM.copperNugget = addItem('copper_nugget', { icon: 'item_copper_ingot' });
+// --- armour trim templates (the six Emberwild ones stay; these are the classic set) ---
+export const TRIM_NAMES = { sentry: 'trim_sentry', vex: 'trim_specter', wild: 'trim_wild', coast: 'trim_coast', dune: 'trim_dune', wayfinder: 'trim_wayfinder', raiser: 'trim_raiser',
+  shaper: 'trim_shaper', host: 'trim_host', ward: 'trim_ward', silence: 'trim_silence', tide: 'trim_tide', snout: 'trim_tusk', rib: 'trim_ribcage', eye: 'trim_eye', spire: 'trim_spire', flow: 'trim_flow', bolt: 'trim_bolt' };
+CM.trims = {};
+for (const [k, n] of Object.entries(TRIM_NAMES)) CM.trims[k] = BY_NAME[n] ?? addItem(n, { icon: 'item_upgrade_template', display: title(n.slice(5)) + ' Trim Template', trim: k });
+// --- blocks and items from the rest of the list ---
+CM.soulTorch = add('soul_torch', { shape: 'boxes', boxes: [[7, 0, 7, 9, 10, 9]], solid: false, light: 10, hardness: 0, sound: 'wood', tex: 'torch', icon: 'torch' });
+CM.soulCampfire = add('soul_campfire', { tex: { top: 'campfire_top', side: 'campfire_side', bottom: 'campfire_out_top' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 7, 16]], hardness: 2, tool: 'axe', sound: 'wood', light: 10, damage: 2, ui: 'campfire', drop: 1001, dropN: [1, 1] });
+CM.trappedChest = add('trapped_chest', { tex: { top: 'chest_top', side: 'chest_side', front: 'chest_front' }, hardness: 2.5, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: [[1, 0, 1, 15, 14, 15]], opaque: false, filter: 0, circuit: 'trapped' });
+CM.heavyCore = add('heavy_core', { tex: 'iron_block', shape: 'boxes', boxes: [[4, 0, 4, 12, 8, 12]], hardness: 10, tool: 'pick', opaque: false, filter: 0 });
+CM.seaPickle = add('sea_pickle', { tex: 'lime_wool', shape: 'boxes', boxes: [[6, 0, 6, 10, 6, 10]], solid: false, light: 6, hardness: 0, sound: 'wool', opaque: false, filter: 0 });
+nextBlock++;   // (slot kept) the conduit is parity's (content/parity.js 366)
+CM.wildflowers = add('wildflowers', { shape: 'boxes', boxes: [[0, 0, 0, 16, 1, 16]], tex: 'meadow_daisy', solid: false, hardness: 0, sound: 'grass', replaceable: true, opaque: false, filter: 0 });
+CM.cactusFlower = add('cactus_flower', { shape: 'cross', tex: 'red_flower', hardness: 0, sound: 'grass', anim: 1 });
+CM.glowFrame = addItem('glow_item_frame', { icon: 'item_item_frame', decor: 'frame', glow: true, display: 'Glow Item Frame' });
+CM.riftCrystal = addItem('rift_crystal', { icon: 'item_void_eye', display: 'Rift Crystal' });
+CM.spiderEye = addItem('spider_eye', { icon: 'item_soured_cap', food: 2, poison: true });
+CM.mutton = addItem('mutton', { icon: 'item_raw_meat', food: 2 });
+CM.cookedMutton = addItem('cooked_mutton', { icon: 'item_cooked_meat', food: 6 });
+CM.riftFruit = addItem('riftbloom_fruit', { icon: 'item_apple', food: 4, display: 'Riftbloom Fruit' });
+CM.poppedRiftFruit = addItem('popped_riftbloom_fruit', { icon: 'item_apple', display: 'Popped Riftbloom Fruit' });
+nextItem--;   // (slot kept) ember_charge is registered by another package (29204)
+CM.houndArmor = addItem('hound_armor', { icon: 'armor_1_0', maxStack: 1, durability: 64, display: 'Hound Armour' });
+CM.armadilloScute = addItem('armadillo_scute', { icon: 'item_scute' });
+nextItem -= 2;   // (slots kept) iron and golden barding are parity's (1699, 1700)
 
 // totals for the import report / tests
 IMPORTED.blockRange = [IMPORT_BLOCK_BASE, nextBlock - 1];

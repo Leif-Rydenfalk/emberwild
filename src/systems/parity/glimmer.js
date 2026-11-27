@@ -268,7 +268,13 @@ function onScheduled(g, x, y, z, kind) {
     if (b.flips.length > GLIM.torchBurn) { b.rest = now + GLIM.torchRest; b.flips = []; g.particles?.burst?.(x + 0.5, y + 0.7, z + 0.5, 0x555555, 6); g.audio?.play?.('fizz'); w.set(x, y, z, torchId(id, false)); g.schedule(x, y, z, GLIM.torchRest + 1, 'glim_mark'); return; }
     w.set(x, y, z, torchId(id, want)); return;
   }
-  if (kind === 'glim_on' || kind === 'glim_off') { if (kindOf(id) !== 'relay' || S.lock.has(k)) return; setOut(g, S, x, y, z, kind === 'glim_on' ? 15 : 0); S.dirty.add(k); return; }
+  if (kind === 'glim_on' || kind === 'glim_off') {
+    if (kindOf(id) !== 'relay' || S.lock.has(k)) return;
+    const D = 2 * (S.mode.get(k) || 1);
+    if (kind === 'glim_on') { S.onAt ||= new Map(); S.onAt.set(k, now); }
+    else { const t0 = S.onAt?.get(k); if (t0 !== undefined && now - t0 < D) { g.schedule(x, y, z, D - (now - t0), 'glim_off'); return; } }   // classic: a short pulse comes out at least as long as the delay
+    setOut(g, S, x, y, z, kind === 'glim_on' ? 15 : 0); S.dirty.add(k); return;
+  }
   if (kind === 'glim_gauge') { if (kindOf(id) !== 'gauge') return; setOut(g, S, x, y, z, S.level.get(k) || 0); return; }
   if (kind === 'glim_pulse') { if (kindOf(id) !== 'watcher') return; if (!S.out.get(k)) { setOut(g, S, x, y, z, 15); g.schedule(x, y, z, 2, 'glim_pulse_off'); } return; }
   if (kind === 'glim_pulse_off') { setOut(g, S, x, y, z, 0); return; }
@@ -280,16 +286,20 @@ function onScheduled(g, x, y, z, kind) {
 // ---------------------------------------------------------------- rams (pistons)
 const immovable = (g, x, y, z, id) => { const d = BLOCKS[id]; return !d || d.hardness < 0 || d.hardness >= 50 || d.ramHead || !!g.blockEntities?.get?.(g.beKey?.(x, y, z)) || (kindOf(id) === 'ram' && ST(g).ext.has(K(x, y, z))); };
 const pushable = id => id === 0 || (id > 0 && (BLOCKS[id].liquid || BLOCKS[id].replaceable));
+// classic push reaction "destroy": torches, plants, carpets, buttons, trace and other non-solid parts break into their item
+const breaksOnPush = id => { const d = id > 0 && BLOCKS[id]; return !!d && !d.liquid && !d.replaceable && (!d.solid || d.shape === 'cross') && !d.ramHead && !kindOf(id)?.match?.(/^(ram)$/); };
+const noStick = id => /_glazed_tiles?$/.test(NAME(id));   // glazed tiles slide off gel and honey
 const sticky = id => /^(gel_block|honey_block)$/.test(NAME(id));
 // the blocks a ram facing f at (x,y,z) would push (null: blocked or more than 12)
 export function pushSet(g, x, y, z, f, pullFrom) {
-  const w = g.world, set = new Map(), q = [];
+  const w = g.world, set = new Map(), q = [], broken = new Map();
   const add = (cx, cy, cz, line) => {
     const id = w.get(cx, cy, cz);
     if (cx === x && cy === y && cz === z) return true;
     if (id < 0) return false;
     if (pushable(id)) return true;
-    const k = K(cx, cy, cz); if (set.has(k)) return true;
+    const k = K(cx, cy, cz); if (set.has(k) || broken.has(k)) return true;
+    if (breaksOnPush(id)) { if (line) broken.set(k, [cx, cy, cz, id]); return true; }
     if (immovable(g, cx, cy, cz, id)) return line ? false : true;
     set.set(k, [cx, cy, cz, id]); q.push([cx, cy, cz, id]);
     return set.size <= GLIM.ramLimit;
@@ -298,11 +308,13 @@ export function pushSet(g, x, y, z, f, pullFrom) {
   for (let i = 0; i < q.length; i++) {
     const [cx, cy, cz, id] = q[i];
     if (!add(cx + f[0], cy + f[1], cz + f[2], true)) return null;   // what is in front moves too
-    if (sticky(id)) for (const [dx, dy, dz] of N6) if (!add(cx + dx, cy + dy, cz + dz, false)) return null;   // gel and honey drag what touches them (not what cannot move)
+    if (sticky(id)) for (const [dx, dy, dz] of N6) { const nid = w.get(cx + dx, cy + dy, cz + dz); if (noStick(nid) || (sticky(nid) && NAME(nid) !== NAME(id)) || breaksOnPush(nid)) continue; if (!add(cx + dx, cy + dy, cz + dz, false)) return null; }   // gel and honey drag what touches them (classic: not each other, not glazed tiles)
   }
-  return set.size > GLIM.ramLimit ? null : [...set.values()];
+  if (set.size > GLIM.ramLimit) return null;
+  const out = [...set.values()]; out.broken = [...broken.values()]; return out;
 }
 function moveBlocks(g, list, f) {
+  for (const [bx, by, bz, bid] of list.broken || []) { g.world.set(bx, by, bz, 0); const dr = BLOCKS[bid]?.drop; if (dr) g.entities?.dropItem?.(baseOf(dr), 1, bx + 0.5, by + 0.5, bz + 0.5); }
   const w = g.world, edits = [], dest = new Set(list.map(([x, y, z]) => K(x + f[0], y + f[1], z + f[2])));
   for (const [x, y, z, id] of list) {
     const tx = x + f[0], ty = y + f[1], tz = z + f[2], cur = w.get(tx, ty, tz);
@@ -342,7 +354,16 @@ export function containerAt(g, x, y, z) {
   if (d.ui === 'chest' || d.ui === 'kiln' || d.ui === 'crafter' || BE_TYPES[d.ui]) { const be = g.blockEntity?.(x, y, z, d.ui === 'chest' ? 'chest' : d.ui); return be && (be.items || be.slots) ? be : null; }
   return null;
 }
+// what a gauge reads from a block that is not a container (classic: cake bites, a hive's honey, a frame with its eye, a jukebox's disc)
+export const READS = {
+  hive: (g, x, y, z) => { const be = g.blockEntities?.get?.(g.beKey?.(x, y, z)); return be ? Math.min(15, (be.honey || 0)) : 0; },
+  rift_frame_eye: () => 15,
+};
 export function containerSignal(g, x, y, z) {
+  const id0 = g.world.get(x, y, z), d0 = id0 > 0 && BLOCKS[id0];
+  if (d0?.hive) return READS.hive(g, x, y, z);
+  if (d0 && READS[NAME(id0)]) return READS[NAME(id0)](g, x, y, z);
+  if (d0?.bites !== undefined) return Math.max(0, 14 - 2 * d0.bites);
   const be = containerAt(g, x, y, z); if (!be) return null;
   const arr = be.items || be.slots; let fill = 0, any = false;
   for (const s of arr) if (s) { any = true; fill += s.n / (ITEMS[s.id]?.maxStack || 64); }

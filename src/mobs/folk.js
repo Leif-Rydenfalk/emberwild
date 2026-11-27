@@ -269,6 +269,20 @@ function openSpot(g, at) {
 }
 function inList(g, e) { return g.entities.list.includes(e); }
 
+// a grown-up leaves its settlement to follow a player (src/army/followers.js) and comes back when sent home; the
+// record (name, trade, gossip) goes with it. leave -> its live entity (the caller removes it); rejoin -> the new entity
+export function leaveSettlement(v) {
+  const s = S.settlements[v.sid]; if (s) s.folk = s.folk.filter(o => o !== v);
+  const e = ents.get(v.fid) || null; ents.delete(v.fid);
+  v.bed = null; v.work = null; v.want = null; v.eid = null; v.trading = 0;
+  return e;
+}
+export function rejoinSettlement(g, v, at) {
+  const s = S.settlements[v.sid]; if (!s || s.dormant || !v.alive) return null;
+  if (!s.folk.includes(v)) s.folk.push(v);
+  delete v.sworn;
+  return spawnFolk(g, v, at);
+}
 export function countFolk(sid) { const s = S.settlements[sid]; return s ? s.folk.filter(v => v.alive).length : 0; }
 export function gossipAdd(sid, kind, n, pid = null) { const s = S.settlements[sid]; if (s) gossipOf(s, pid).add(kind, n); }
 
@@ -429,7 +443,7 @@ function hook(g) {
     const e = ents.get(v.fid);
     if (villagerLevel(v) && e) { g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0x4af0a0, 16); g.audio.play('level'); }
   };
-  g.folk = { settlementNear, count: countFolk, gossip: gossipAdd, state: S };
+  g.folk = { settlementNear, count: countFolk, gossip: gossipAdd, state: S, leave: leaveSettlement, rejoin: rejoinSettlement };
   g.events.on('kill', (e) => {
     if (e.def.golem && e.sid && S.settlements[e.sid]) S.settlements[e.sid].golem = null;
     const v = e.folk; if (!v || v.wayfarer) { if (v?.wayfarer) S.wayfarer = null; return; }
@@ -482,7 +496,8 @@ function tickSettlement(g, s) {
   if (g.ticks - s.lastBreed > 1200) {
     s.lastBreed = g.ticks;
     const alive = s.folk.filter(v => v.alive), adults = alive.filter(v => !v.baby);
-    if (!s.dormant && canBreed({ adults: adults.length, alive: alive.length, beds: s.beds.length, food: s.food, phase: folkPhase(g.time), raid: g.raids?.active?.(s.id) })) {
+    // a town's people are counted by its economy (src/villagers/economy.js), so it does not breed here
+    if (!s.dormant && !s.abstract && canBreed({ adults: adults.length, alive: alive.length, beds: s.beds.length, food: s.food, phase: folkPhase(g.time), raid: g.raids?.active?.(s.id) })) {
       s.food -= BREED_FOOD;
       const seed = Math.imul(g.ticks, 2654435761) >>> 0;
       const v = makeFolk(seed, null, s.id, simpletonRoll(seed)); v.baby = true; v.grow = g.ticks + 24000;

@@ -38,7 +38,7 @@ export function jigsaw(plan, gen, start) {
       const lb = typeof p.box === 'function' ? p.box(params) : p.box;
       for (const m of rng.chance(0.5) ? [0, 1] : [1, 0]) {
         const F = frame(q.x, q.y, q.z, q.h, m), wb = F.wbox(lb);
-        if (!inBounds(wb) || !occ.test(wb, gen.pad ?? 0)) continue;
+        if (!inBounds(wb) || !occ.test(wb, gen.pad ?? 0) || (gen.fits && !gen.fits(wb))) continue;
         ok = { n, p, F, wb, params };
         break;
       }

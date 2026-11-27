@@ -6,7 +6,7 @@
 //
 // info (built per column by place.js):
 //   kind, sc ('fertile'|'snowy'|...), magic, wet, shade (leaves overhead), canopies (count),
-//   near: { d, reach, conifer, age, log, leaves, sapling, dry } nearest tree (or null), t = 1 - d/reach
+//   near: { d, reach, conifer, age, log, leaves, sapling, dry, litter } nearest tree (or null), t = 1 - d/reach
 //   (1 at the trunk, 0 at the crown rim), rim = d - reach (sunny band outside the crown), edge (forest edge)
 //   h: [h0..h5] independent hashes in [0,1) for this column
 import { BY_NAME } from '../blocks.js';
@@ -50,6 +50,9 @@ export const TRANSITIONS = [
   { id: 'dry-litter', stage: 'ground',
     test: i => i.near && i.t > 0 && DRY.has(i.kind),
     apply: (i, api) => i.h[2] < 0.15 + 0.5 * i.t ? api.put(GROUND.dry_litter) : false },
+  { id: 'leaf-carpet', stage: 'ground',          // fallen leaves / petals strewn under broadleaf crowns
+    test: i => i.near && i.t > 0 && i.near.litter && i.sc === 'fertile' && !DRY.has(i.kind),
+    apply: (i, api) => i.h[2] < 0.05 + 0.3 * i.t * (i.near.age >= 1 ? 1 : 0.5) ? api.put(i.near.litter) : false },
   { id: 'twigs', stage: 'ground',
     test: i => i.near && i.t > 0 && i.near.age >= 0.9,
     apply: (i, api) => i.h[2] < 0.012 + 0.05 * i.t ? api.put(GROUND.twigs) : false },

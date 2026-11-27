@@ -8,12 +8,12 @@
 //  activity  what goes on: kills (sacrifices at dark places count double), harvests, burning furnaces, working
 //            folk. A per-region rate that decays (half-life ~4 min), so a farm killing every few seconds keeps it high.
 //  at(x,y,z) sums regions within ~56 blocks around a crafting or smelting spot (falloff), adds the story-site bonus
-//            when a base is built into ruins, and gives power = 1 - exp(-(value/V + activity/A)) in 0..1.
+//            when a base is built into ruins, and gives power = 1 - exp(-(value/V + ACT (1 - exp(-activity/A)))) in 0..1.
 // A starter hut is about 0 (classic); a mega base approaches 0.6-0.8. Pure logic.
 import { BLOCKS } from '../blocks.js';
 import { emanationOf } from './emanation.js';
 
-export const BASE = { V: 4000, A: 120, HALF: 4800, REACH: 3, UP: 1, SCAN_BUDGET: 6, RUIN: 150 };
+export const BASE = { V: 4000, A: 120, ACT: 0.5, HALF: 4800, REACH: 3, UP: 1, SCAN_BUDGET: 6, RUIN: 150 };
 // installation weights (first match): what makes a base capable
 export const INSTALL = [
   [/^spawner_cage$/, 40], [/^altar_stone$|^arcane_table$/, 25], [/^athanor$/, 30], [/^beacon$/, 40],
@@ -70,7 +70,8 @@ export class BaseMap {
       value += r.v * fall; activity += this.decayed(this.act.get(k), now) * fall;
     }
     if (site && value > 200) value += BASE.RUIN;   // a base built into a ruin or sanctum draws on it
-    const power = 1 - Math.exp(-(value / BASE.V + activity / BASE.A));
+    // what goes on adds at most ACT to the exponent: a busy farm lifts a base, it does not replace one
+    const power = 1 - Math.exp(-(value / BASE.V + BASE.ACT * (1 - Math.exp(-activity / BASE.A))));
     return { value: +value.toFixed(1), activity: +activity.toFixed(2), power: +power.toFixed(4), missing };
   }
   // scan one missing region near (x, y, z) (spread over ticks so a base is known before anyone crafts)

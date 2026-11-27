@@ -11,6 +11,7 @@
 //     section whose light did not change keeps its mesh.
 // The main thread owns edits and sends them here.
 import * as W from './worldgen.js';
+import { registerShapes, resolveShape, shapeTables, SHAPES, IS_CONNECT } from './shapes.js';   // fences, walls, panes, stair corners, door hinges (boxes from src/connect.js)
 import { BLOCKS, BY_NAME, registerBlock } from './blocks.js';
 import { COLS, ATLAS_ROWS, registerTextureVariants, variantTables } from './textures.js';
 const ROWS = ATLAS_ROWS || COLS;   // atlas rows: v divides by ROWS, u by COLS
@@ -48,7 +49,7 @@ const secs = [new Map(), new Map(), new Map()];      // secKey -> entry
 const edits = [new Map(), new Map(), new Map()];     // secKey -> Map(localIndex -> id), player edits only
 const cols = [new Map(), new Map(), new Map()];      // 'cx,cz' -> sky info
 const genCols = [new Map(), new Map(), new Map()];   // legacy: 'cx,cz' -> Column
-let OPQ, SHAPE, CUT, TRANS, LIQ, LVL, GRP, T, SPECIAL, LEAF;
+let OPQ, SHAPE, CUT, TRANS, LIQ, LVL, GRP, T, SPECIAL, LEAF, AQ;
 let BEDROCK = 6, STONE = 1, WATER = 12;
 const wlog = [new Map(), new Map(), new Map()];      // secKey -> Set(localIndex): waterlogged cells (fluids.js)
 let useClock = 0;
@@ -56,7 +57,7 @@ let useClock = 0;
 function tables() {
   const n = Math.max(4096, BLOCKS.length);   // block id space (core/ tables are 4096 too)
   OPQ = new Uint8Array(n); SHAPE = new Uint8Array(n);
-  CUT = new Uint8Array(n); TRANS = new Uint8Array(n); LIQ = new Uint8Array(n); LVL = new Uint8Array(n); GRP = new Uint8Array(n);
+  CUT = new Uint8Array(n); TRANS = new Uint8Array(n); LIQ = new Uint8Array(n); LVL = new Uint8Array(n); GRP = new Uint8Array(n); AQ = new Uint8Array(n);
   for (const d of BLOCKS) {
     if (!d) continue;
     // fluids: flow level (0 source, 1..7 flowing, 8 falling) and group (1 water, 2 lava): faces between
@@ -65,13 +66,15 @@ function tables() {
     GRP[d.id] = fl === 'water' ? 1 : fl === 'lava' ? 2 : 0; LVL[d.id] = d.flow || 0;
     OPQ[d.id] = d.opaque && d.shape === 'cube' ? 1 : 0;
     SHAPE[d.id] = { none: 0, cube: 1, cross: 2, boxes: 3, liquid: 4, portal: 5 }[d.shape];
+    // aquatic plants (kelp, seagrass, reef fans/sprigs, sea pickles) are born waterlogged: water is drawn around them
+    AQ[d.id] = d.aquatic || /^(kelp|seagrass|tall_seagrass(_top)?|sea_pickle|\w+_reef_(fan|sprig))$/.test(d.name) ? 1 : 0;
     CUT[d.id] = d.cutout ? 1 : 0; TRANS[d.id] = d.translucent ? 1 : 0; LIQ[d.id] = d.liquid ? 1 : 0;
   }
   T = lightTables(BLOCKS, n);
   SPECIAL = new Uint8Array(n); LEAF = new Uint8Array(n);
   for (const d of BLOCKS) if (d && core.isLeaf(d)) LEAF[d.id] = 1;
-  for (const d of BLOCKS) if (d && (GRP[d.id] || (d.parts && d.parts.length))) SPECIAL[d.id] = 1;
-  if (CORE) { core.setTables(BLOCKS, T, COLS, ROWS); core.regionInit(RX, RZ, RY, M); bind(); }
+  for (const d of BLOCKS) if (d && (GRP[d.id] || AQ[d.id] || (d.parts && d.parts.length))) SPECIAL[d.id] = 1;
+  if (CORE) { core.setTables(BLOCKS, T, COLS, ROWS, shapeTables()); core.regionInit(RX, RZ, RY, M); bind(); }
   regionAt = '';
   BEDROCK = BY_NAME.bedrock ?? 6; STONE = BY_NAME.stone ?? 1; WATER = BY_NAME.water ?? 12;
 }
@@ -181,7 +184,7 @@ function climateTint(c) {
 }
 function pointTint(x, z) {
   const c = gen.col(x, z), b = gen.biomes?.[c.biome]?.name;
-  let col = BIOME_TINT[b] || climateTint(c);
+  let col = BIOME_TINT[b] || gen.biomes?.[c.biome]?.grass || climateTint(c);   // v9 biomes carry their classic grass colour
   if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);       // a hint of teal where magic runs, not mint fields
   if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
   return col;
@@ -204,14 +207,39 @@ function tintOf(dim, x, z) {
   const gx = Math.floor(x / 16), gz = Math.floor(z / 16), fx = (x - gx * 16) / 16, fz = (z - gz * 16) / 16;
   return mixc(mixc(cornerTint(gx, gz), cornerTint(gx + 1, gz), fx), mixc(cornerTint(gx, gz + 1), cornerTint(gx + 1, gz + 1), fx), fz);
 }
+// biome water colour (worldgen biomeAirAt: classic per-biome water), blended on the same lattice as the grass
+// tint, stored as a ratio to the default ocean water the water texture is painted in, softened 30 %
+const WATER0 = [0.247, 0.463, 0.894];
+const waterCorners = new Map();
+function cornerWater(gx, gz) {
+  const k = gx + ',' + gz; let v = waterCorners.get(k);
+  if (v) return v;
+  v = [0, 0, 0];
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    const t = gen.biomeAirAt?.(0, (gx + dx) * 16, (gz + dz) * 16)?.water || WATER0, w = (dx || dz) ? 1 / 12 : 1 / 3;
+    for (let c = 0; c < 3; c++) v[c] += (1 + (t[c] / WATER0[c] - 1) * 0.7) * w;
+  }
+  if (waterCorners.size > 20000) waterCorners.clear();
+  waterCorners.set(k, v); return v;
+}
+function waterOf(dim, x, z) {
+  if (dim !== 0 || !gen.biomeAirAt) return [1, 1, 1];
+  const gx = Math.floor(x / 16), gz = Math.floor(z / 16), fx = (x - gx * 16) / 16, fz = (z - gz * 16) / 16;
+  return mixc(mixc(cornerWater(gx, gz), cornerWater(gx + 1, gz), fx), mixc(cornerWater(gx, gz + 1), cornerWater(gx + 1, gz + 1), fx), fz);
+}
+// two 16x16 RGBA blocks: grass/foliage tint, then the water tint (world.js tintUpload puts the second one in
+// the lower half of the tint map)
 function tintGrid(dim, cx, cz) {
-  const g = new Uint8Array(256 * 4);
+  const g = new Uint8Array(512 * 4);
   for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
     // stored as the ratio to the temperate reference colour (x127.5, so 0..2): a tile's own tint is
     // what the artist painted for temperate grass; climate shifts it from there
     const t = tintOf(dim, cx * 16 + x, cz * 16 + z), o = (x + z * 16) * 4;
     for (let c = 0; c < 3; c++) g[o + c] = Math.min(255, (t[c] / LUSH[c]) * 127.5 + 0.5);
     g[o + 3] = 255;
+    const wt = waterOf(dim, cx * 16 + x, cz * 16 + z), q = o + 1024;
+    for (let c = 0; c < 3; c++) g[q + c] = Math.min(255, Math.max(0, wt[c]) * 127.5 + 0.5);
+    g[q + 3] = 255;
   }
   return g;
 }
@@ -283,10 +311,11 @@ const M = 14, RX = 16 + 2 * M, RZ = RX, RY = 48, RA = RX * RZ, RN = RA * RY;
 // place, no copies). Views are re-fetched (bind) after every wasm call since memory may grow.
 let region = new Uint16Array(RN);
 let sky = new Uint8Array(RN), LR = new Uint8Array(RN), LG = new Uint8Array(RN), LB = new Uint8Array(RN);
+let shp = new Uint16Array(RN);   // per cell shape index (src/shapes.js), set for the section being meshed
 function bind() {
   if (!CORE) return;
   const v = core.views();
-  region = v.region; top = v.top; sky = v.sky; LR = v.LR; LG = v.LG; LB = v.LB;
+  region = v.region; top = v.top; sky = v.sky; LR = v.LR; LG = v.LG; LB = v.LB; if (v.shape) shp = v.shape;
 }
 const queue = new Int32Array(RN * 3), seeds = new Int32Array(RN);
 let top = new Uint8Array(RA);
@@ -436,7 +465,7 @@ function emitCube(buf, x, y, z, ri, d, id, anim) {
     if (OPQ[nb]) continue;
     // fancy leaves: leaf-leaf faces are drawn when either cell touches open air (same rule as core/)
     if (nb === id && (!LEAF[id] || (f & 1) || !(exposedLeaf(ri) || exposedLeaf(ni)))) continue;   // one double-sided quad per leaf pair
-    const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
+    const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : d.frotSide?.[f] || 0;
     if (LV && buf !== bufs.trans) {
       // volume-lit face (same encoding as the wasm greedy mesher): tile-local uv, tile id, shade 0;
       // light and AO come from the section light volume in the shader
@@ -479,7 +508,7 @@ function emitBox(buf, x, y, z, ri, box, d, id, anim, liquidTop) {
       if (nb === id && (isCube || LIQ[id])) continue;
       if (LIQ[id] && f === 2 && liquidTop !== undefined && LIQ[nb]) continue;
     }
-    const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
+    const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : d.frotSide?.[f] || 0;
     const tc = tile % COLS, tr = Math.floor(tile / COLS);
     const ra = F.r[0] ? 0 : F.r[1] ? 1 : 2, ua = F.u[0] ? 0 : F.u[1] ? 1 : 2;
     const rs = F.r[ra], us = F.u[ua];
@@ -506,7 +535,7 @@ function emitBox(buf, x, y, z, ri, box, d, id, anim, liquidTop) {
 }
 
 // ---------- fluids ----------
-const grpAt = (j) => GRP[region[j]] || WL[j];          // a waterlogged cell counts as water (group 1)
+const grpAt = (j) => GRP[region[j]] || WL[j] || AQ[region[j]];          // a waterlogged cell counts as water (group 1)
 // surface height of a liquid cell of group g (-1 if not that liquid): full when the same liquid is
 // above, else 0.875 for a source scaled down by the flow level (falling columns stay full)
 function liqH(j, g) {
@@ -593,14 +622,15 @@ function meshRegion(y0) {
       if (!id) continue;
       const sh = SHAPE[id];
       if (sh === 0 && !WL[ri]) continue;
+      const wl = WL[ri] || AQ[id];
       const d = BLOCKS[id] || BLOCKS[1];
       const wy = y0 + y;
       if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : 0));
       else if (sh === 2) emitCross(cu, x, wy, z, ri, d, id, d.anim);
-      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0); for (const b of d.boxes) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }
+      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0), si = shp[ri], bx = si ? SHAPES[si] : d.boxes; for (const b of bx) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // shp: src/shapes.js index per cell
       else if (sh === 4) emitLiquid(TRANS[id] ? tr : op, x, wy, z, ri, d, id, d.anim, GRP[id] || 1);
       else if (sh === 5) emitBox(tr, x, wy, z, ri, FULL, d, id, d.anim);
-      if (WL[ri] && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }
+      if (wl && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }
     }
   }
   const o = op.out(), c = cu.out(), t = tr.out();
@@ -617,7 +647,18 @@ function special(dim, e) {
   return false;
 }
 const meshStats = { wasm: 0, js: 0 };
+// neighbour-dependent shapes of the section being meshed (fences, walls, stair corners, door hinges)
+function fillShapes() {
+  for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) {
+    let ri = BASE + z * RX + y * RA;
+    for (let x = 0; x < 16; x++, ri++) {
+      const id = region[ri];
+      shp[ri] = IS_CONNECT[id] ? resolveShape(id, (dx, dy, dz) => region[ri + dx + dz * RX + dy * RA]) : 0;
+    }
+  }
+}
 function meshAny(dim, e) {
+  fillShapes();
   if (CORE && !special(dim, e)) {
     const m = core.mesh(BASE, 0, LV ? 2 : 0); bind(); meshStats.wasm++;
     return m;
@@ -843,6 +884,20 @@ function run() {
       bytes, nbytes: want.length }, tr);
   }
   if (pending.length) schedule();
+  else idleWarm();
+}
+// flora: build the common tree models of the biomes around spawn in 6 ms slices while no job waits
+// (src/flora/place.js prewarmFlora), so the first chunks do not pay for them
+let warmTimer = 0;
+function idleWarm() {
+  if (warmTimer || !gen || !gen.flora || !gen.flora.prewarmFlora) return;
+  warmTimer = setTimeout(() => {
+    warmTimer = 0;
+    if (pending.length) return;   // run() calls back when the queue drains
+    let more = false;
+    try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
+    if (more) idleWarm();
+  }, 2);
 }
 let curDim = 0;
 
@@ -902,11 +957,12 @@ onmessage = (e) => {
   const m = e.data;
   if (m.t === 'init') {
     bootMark('init');
-    gen = new W.WorldGen(m.seed); tintCorners.clear();
+    gen = new W.WorldGen(m.seed); tintCorners.clear(); waterCorners.clear();
     bootMark('worldgen');
     for (const def of m.extraBlocks || []) registerBlock(def.id, def.name, def.opts);
     registerTextureVariants?.();   // same point as the main thread: after block registration
-    registerOrientations();        // facing variants of orientable blocks (ids 4000+), same point as main
+    registerOrientations();        // facing variants of orientable blocks, same point as main
+    registerShapes();              // neighbour-dependent box shapes (src/shapes.js), same point as main
     LV = !!m.lv; SHARE = m.share === true;
     if (m.maxSecs > 0) MAX_SECS = m.maxSecs;   // mobile memory cap (src/mobile.js)
     IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
@@ -916,9 +972,10 @@ onmessage = (e) => {
     tables();
     for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); }
     decoded.clear(); editSeq++;
+    idleWarm();
   } else if (m.t === 'register') {
     registerBlock(m.def.id, m.def.name, m.def.opts);
-    registerOrientations();
+    registerOrientations(); registerShapes();
     variantTables?.();
     tables();
   } else if (m.t === 'saved') {

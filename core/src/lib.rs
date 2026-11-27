@@ -46,6 +46,14 @@ pub fn st() -> &'static mut State {
     t.boxes.resize(n as usize * 6, 0);
     t.boxes.as_mut_ptr()
 }
+/// neighbour-dependent shapes: reserve n shapes / nb boxes; JS fills tables_sbox_start (n+1) and the boxes
+#[no_mangle] pub extern "C" fn tables_shapes(n: u32, nb: u32) -> *mut u8 {
+    let t = &mut st().t;
+    t.sbox_start = vec![0; n as usize + 1];
+    t.sboxes.clear(); t.sboxes.resize(nb as usize * 6, 0);
+    t.sboxes.as_mut_ptr()
+}
+#[no_mangle] pub extern "C" fn tables_sbox_start() -> *mut u32 { st().t.sbox_start.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn tables_cols(c: f64) { st().t.cols = c; st().t.rows = c; }
 /// atlas rows (call after tables_cols when the atlas is taller than wide)
 #[no_mangle] pub extern "C" fn tables_rows(r: f64) { st().t.rows = r; }
@@ -64,6 +72,7 @@ pub fn st() -> &'static mut State {
 fn reg() -> &'static mut Region { st().r.as_mut().expect("region_init first") }
 #[no_mangle] pub extern "C" fn region_ptr() -> *mut u16 { reg().region.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn region_top() -> *mut u8 { reg().top.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn region_shape() -> *mut u16 { reg().shape.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn region_sky() -> *mut u8 { reg().sky.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn region_lr() -> *mut u8 { reg().lr.as_mut_ptr() }
 #[no_mangle] pub extern "C" fn region_lg() -> *mut u8 { reg().lg.as_mut_ptr() }

@@ -92,7 +92,8 @@ test('block states: shapes, fluids, crops, snow, realms, colours, unknown -> for
   assert.equal(m('netherrack'), B.cinderstone); assert.equal(m('end_stone'), B.palestone); assert.equal(m('deepslate_diamond_ore'), B.dusk_skycrystal_ore);
   assert.equal(m('glowstone'), B.sunshard); assert.equal(m('nether_portal', { axis: 'x' }), B.ember_portal); assert.equal(m('end_portal_frame', { eye: 'true', facing: 'north' }), B.rift_frame_eyed);
   for (const c of ['white', 'light_gray', 'black', 'pink']) { assert.equal(m(c + '_carpet'), B[c + '_carpet']); assert.equal(m(c + '_wool'), B[c + '_wool']); assert.equal(m(c + '_glazed_terracotta', { facing: 'north' }), COLOR_IDS.glazed_tiles[c]); }
-  assert.equal(m('waxed_exposed_cut_copper_stairs', { facing: 'west', half: 'bottom' }), FAMILY.exposed_cut_copper.stairs[1]);
+  assert.equal(m('waxed_exposed_cut_copper_stairs', { facing: 'west', half: 'bottom' }), FAMILY.waxed_exposed_cut_copper.stairs[1]);
+  assert.equal(m('exposed_cut_copper_stairs', { facing: 'west', half: 'bottom' }), FAMILY.exposed_cut_copper.stairs[1]);
   assert.equal(m('polished_blackstone_brick_wall', {}), FAMILY.polished_blackstone_brick.wall);
   assert.equal(m('redstone_wire', { power: '15' }), NAMED.glimmerTrace);
   // chiselled / finished stone forms are blocks of their own with classic hardness

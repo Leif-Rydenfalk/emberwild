@@ -64,7 +64,11 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
     }
     let mut it = line.split_whitespace();
     let method = it.next()?.to_string();
-    let target = it.next()?.to_string();
+    let mut target = it.next()?.to_string();
+    // absolute-form targets ("GET http://host:port/path", sent through some proxies/VPNs) become origin-form
+    if let Some(rest) = target.strip_prefix("http://").or_else(|| target.strip_prefix("https://")) {
+        target = rest.find('/').map(|i| rest[i..].to_string()).unwrap_or_else(|| "/".to_string());
+    }
     let http10 = it.next().map(|v| v == "HTTP/1.0").unwrap_or(false);
     let (mut gzip, mut keep_alive, mut len, mut inm) = (false, !http10, 0usize, None);
     loop {

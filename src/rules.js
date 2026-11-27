@@ -343,6 +343,8 @@ system({
   load(o) {
     RULES.load(o);
     try { if (!o && typeof location !== 'undefined' && new URLSearchParams(location.search).has('hardcore')) { RULES.hardcore = true; RULES.difficulty = 'hard'; } } catch {}
+    if (!o && RULES.newHardcore) { RULES.hardcore = true; RULES.difficulty = 'hard'; }   // the skull on the title screen (ui.js title)
+    RULES.newHardcore = false;
   },
 });
 void STATS;

@@ -4,7 +4,7 @@ import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
-import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants } from './textures.js';
+import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
 import { WorldGen } from './worldgen.js';
 import { seedFromString, hash3 } from './noise.js';
 import { World } from './world.js';
@@ -16,16 +16,19 @@ import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
 import './villagers/index.js'; // autonomous villagers: needs, chores, survivors settling, building (src/villagers)
 import './mobs/raiders.js';   // WP5 raiders and patrols
 import './mobs/realm.js';     // WP5 Ember Realm, void and deep mobs
+import { cageMob, markGlimmer } from './mobs/realm_folk.js';   // Lore & realms: classic piglin/hoglin/blaze roles, cage mobs
 import './raids.js';          // WP5 omen and raid waves
 import './empires/index.js';  // active empires and the world arc: seats, raids, the shadow, revival (src/empires, src/world/arc.js)
 import './mobs/animals.js';   // WP3 animals and fish
+import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
+import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, Particles, litAt, openLight } from './sky.js';
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
 import { Post, Glow } from './post.js';
-import { Perf } from './perf.js';
+import { Perf, FramePacer } from './perf.js';
 import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobile.js';   // mobile hook
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
@@ -57,12 +60,13 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
-const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'classic', bloom: 0.5, gui: 2, bob: true, clouds: true };
+const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'classic', bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45 };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
 
 class Game {
   constructor() {
     this.THREE = THREE;
     this.boot('Painting textures...', 0.3);
+    const pack = loadTexturePack();   // the licensed pack tiles are fetched while the first atlas paints (not in the boot download)
     try { document.getElementById('ver').textContent = this.version; } catch {}
     applyNames();
     registerLogSmelting();   // after every package/flora block exists
@@ -102,11 +106,14 @@ class Game {
     this.atlasCanvas = buildAtlas();
     this.atlas = new THREE.CanvasTexture(this.atlasCanvas);
     this.atlas.magFilter = this.atlas.minFilter = THREE.NearestFilter; this.atlas.generateMipmaps = false; this.atlas.flipY = true;
+    pack.then(() => { if (repaintPack(this.atlasCanvas)) { this.atlas.needsUpdate = true; this.ui?.clearIcons?.(); this.itemMeshCache = {}; try { if (this.player) this.ui?.refresh?.(); } catch {} } })
+      .catch(e => console.log('EW-pack', e));   // pack tiles redrawn in place: the atlas a build with the pack gives
     bootMark('atlas');
     this.world = new World(this); this.world.setAtlas(this.atlas);
     bootMark('world');
     this.particles_pending = true;
     this.sky = new Sky(this.scene);
+    this.sky.airAt = (dim, x, z) => this.gen?.biomeAirAt?.(dim, x, z);   // biome sky / fog / water colours
     this.lod = new Lod(this); // LOD hook: far terrain; resets itself on world start / dimension change (world.gen)
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
@@ -148,6 +155,7 @@ class Game {
     bootMark('mods');
     if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
     this.last = performance.now(); this.acc = 0;
+    if (!this.mobile) this.pacer = new FramePacer(this.frameCap());
     this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
     this.perf.phases([[this.sky.dome, 'sky'], [this.lod.box, 'lod'], [this.lod.facet, 'lod'], [this.lod.clearer, 'world'], [this.world.mats?.trans, 'trans']]); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
@@ -223,7 +231,7 @@ class Game {
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
     this.post.look = s.look || 'classic';
-    this.bloom.strength = s.bloom; this.bloom.enabled = s.bloom > 0.01;
+    this.bloom.strength = s.bloom;   // on/off: applyQuality (the effects tier can switch it off)
     this.audio.setVolume(s.vol); this.audio.setMusic(this.musicEnabled ? s.music : 0);
     document.documentElement.style.setProperty('--gui', this.touch ? s.gui : this.ui.guiScale(s.gui));   // 0 = auto; never larger than fits
     this.sky.cloudsEnabled = !!s.clouds;
@@ -236,6 +244,14 @@ class Game {
     const scale = +(s.scale * Math.max(0.75, q.scaleMul)).toFixed(3);
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
+    // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
+    this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
+    if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
+  }
+  // desktop frame cap (mobile.js has its own governor): the setting, and at most 30 behind the title or pause menu
+  frameCap() {
+    const s = this.settings, cap = s.fpsCap ?? 45;
+    return !this.playing || this.ui?.screen?.pause || this.ui?.screen?.titleScreen ? (cap ? Math.min(cap, 30) : 30) : cap;
   }
   saveSettings() { try { localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }
   resize() {
@@ -404,6 +420,12 @@ class Game {
   // ---------- frame / tick ----------
   frame(t) {
     requestAnimationFrame(t2 => this.frame(t2));
+    // frame cap: skip this vsync's render. The sim runs on its own 50 ms accumulator (below), so the next
+    // rendered frame catches its ticks up; only the mesh upload pump keeps its per-vsync pace
+    if (this.pacer) {
+      this.pacer.setCap(this.frameCap()); this.perf?.adaptive.setBudget(this.pacer.budget);
+      if (!this.pacer.tick(t)) { this.world.pump(this.player.frozen ? 14 : 4); return; }
+    }
     let dt = (t - this.last) / 1000; this.last = t;
     if (dt > 0.25) dt = 0.25;
     this.fps = this.fps * 0.95 + (1 / Math.max(dt, 1e-3)) * 0.05;
@@ -499,7 +521,8 @@ class Game {
     u.skyLight.value.copy(L.skyLight).multiplyScalar(this.dawnRestored ? 1.04 : 1);
     u.ambient.value.copy(L.ambient);
     const under = p.headInWater, lava = BLOCKS[this.world.get(cam.position.x, cam.position.y, cam.position.z)]?.fluid === 'lava';
-    if (under) { u.fogColor.value.setRGB(0.07, 0.2, 0.33).multiplyScalar(0.35 + 0.65 * L.daylight); u.fogNear.value = 2; u.fogFar.value = 24; }   // murky blue-green, darker at night
+    if (under) { const wf = this.sky.waterFog(L.daylight, this.world.skyLightAt(cam.position.x, cam.position.y, cam.position.z)); u.fogColor.value.copy(wf.col); u.fogNear.value = wf.near; u.fogFar.value = wf.far; const su = this.sky.u; su.top.value.copy(wf.col); su.horizon.value.copy(wf.col); su.sunCol.value.setRGB(0, 0, 0); this.sky.starU.fade.value = 0; this.sky.sun.visible = this.sky.moon.visible = this.sky.sunGlow.visible = false; }   // the sky through water is the water itself   // biome water colour, 20-30 blocks clear by day (sky.js waterFog)
+    if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
@@ -560,7 +583,7 @@ class Game {
     for (const e of this.entities.list) {
       if (e.dead) continue;
       const hw = e.w / 2, r = rayAABB(cam.position, dir, [e.pos.x - hw, e.pos.y, e.pos.z - hw], [e.pos.x + hw, e.pos.y + e.h, e.pos.z + hw]);
-      if (r && r.t < et && r.t < 3.5) { et = r.t; ent = e; }
+      if (r && r.t < et && r.t < (this.player.mode === 'creative' ? 5 : 3)) { et = r.t; ent = e; }   // classic entity reach: 3 survival, 5 creative
     }
     return { hit: ent ? null : hit, ent, dir };
   }
@@ -621,7 +644,7 @@ class Game {
     const c = this.world.uniforms.daylight.value;
     // the hand, particles and held item take the light where you stand (dark at night, warm near torches)
     // (Lambert divides by pi: ambient 0.72 + key 0.34 x cos gives top 1.0, front 0.86, side 0.72 at full light)
-    const bright = this.world.brightnessAt ? litAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z) : (0.5 + c * 0.5);
+    const bright = Math.max(this.world.brightnessAt ? litAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z) : (0.5 + c * 0.5), 0.4 * c * (this.world.uniforms.uw?.value || 0));   // in water: the same daylight floor as the reef (world.js uw)
     this.handScene.children[0].intensity = Math.PI * 0.72 * bright;
     if (this.handScene.children[1]) this.handScene.children[1].intensity = Math.PI * 0.34 * bright;
     this.particles.u.light.value = bright * 0.92;
@@ -826,7 +849,7 @@ class Game {
       this.audio.play('equip_' + (d.name.split('_')[0] || 'iron')); this.audio.play('click'); this.ui.lastStats = null; this.ui.refresh(); this.swing = 6; return;
     }
     if (d?.food && (p.food < 20 || d.regen || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { if (!this.eating) this.eating = 1; this.useHeld = true; return; }
-    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || (B.tipped_arrow && p.count(B.tipped_arrow)) || p.mode === 'creative')) { this.bowPull = 1; this.useHeld = true; } return; }
+    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || (B.tipped_arrow && p.count(B.tipped_arrow)) || (B.glimmer_arrow && p.count(B.glimmer_arrow)) || p.mode === 'creative')) { this.bowPull = 1; this.useHeld = true; } return; }
     if (!click && this.useCd > 0) return;
     this.useCd = 4;
     if (ent && ent.def.onInteract) { ent.def.onInteract({ game: this, ent, stack: s }); this.swing = 6; return; }
@@ -953,13 +976,15 @@ class Game {
     // a tipped arrow is shot first and carries its flask (kind in dmg); Boundless keeps the arrow
     let tip;
     const ti = B.tipped_arrow ? p.inv.findIndex(x => x?.id === B.tipped_arrow) : -1;
+    let glim = false;   // a glimmer arrow (spectral role) is shot before plain arrows and marks what it hits (mobs/realm_folk.js)
     if (ti >= 0) { tip = p.inv[ti].dmg | 0; if (p.mode !== 'creative') { if (--p.inv[ti].n <= 0) p.inv[ti] = null; this.ui.refresh(); } }
+    else if (B.glimmer_arrow && p.count(B.glimmer_arrow)) { glim = true; if (p.mode !== 'creative' && !keepsArrow(s)) { p.take(B.glimmer_arrow, 1); this.ui.refresh(); } }
     else if (p.mode !== 'creative') { if (!p.count(B.arrow)) return; if (!keepsArrow(s)) p.take(B.arrow, 1); }
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
     const power = pull * (1 + (s.ench?.power || 0) * 0.25);
     this.entities.shoot('arrow', this.camera.position.clone().addScaledVector(dir, 0.5), dir, p, power);
     const pr = this.entities.projectiles[this.entities.projectiles.length - 1];
-    if (pr) { if (s.ench?.flame) pr.flame = true; pr.pot = tip; pr.knock = arrowKnock(s); }
+    if (pr) { if (s.ench?.flame) pr.flame = true; pr.pot = tip; pr.knock = arrowKnock(s); if (glim) markGlimmer(pr); }
     p.damageHeld(1);
   }
 
@@ -973,7 +998,7 @@ class Game {
       be = BE_TYPES[type] ? Object.assign({ type }, BE_TYPES[type]()) : type === 'kiln' ? { type, slots: [null, null, null], burn: 0, burnMax: 0, progress: 0 } : type === 'beacon' ? { type, primary: null, secondary: null } : { type, items: new Array(27).fill(null) };
       if (!placed && be.slots) { const st = this.gen.stateAt?.(x, y, z, this.world.dim)?.slots; if (st) st.forEach((it, i) => { if (it && i < be.slots.length) be.slots[i] = { ...it }; }); }
       const loot = type === 'chest' && !placed ? this.gen.lootAt?.(x, y, z, this.world.dim) : null;
-      if (loot?.length) for (const it of loot) be.items[(it.slot ?? Math.floor(Math.random() * 27)) % 27] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}) };   // worn loot keeps its wear
+      if (loot?.length) for (const it of loot) be.items[(it.slot ?? Math.floor(Math.random() * 27)) % 27] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}), ...(it.text ? { text: it.text } : {}), ...(it.title ? { title: it.title } : {}), ...(it.target ? { target: it.target } : {}) };   // worn loot keeps its wear; letters and charts keep their words
       else if (type === 'chest' && !placed && this.isShrineChest(x, y, z)) this.fillLoot(be, x, y, z);
       this.blockEntities.set(k, be);
     }
@@ -1112,6 +1137,7 @@ class Game {
     const def = BLOCKS[this.world.get(x, y, z)];
     if (def?.bed && def.bed.part === 1) { const o = this.bedOther(x, y, z, def); if (o) [x, y, z] = o; }   // the foot is the bed's position
     if (p.pos.distanceTo(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5)) > 3.5) return;
+    this.claimHome(x, y, z);
     // classic: using a bed sets the respawn point at any time of day
     if (!(p.spawn?.bed && p.spawn.bed[0] === x && p.spawn.bed[1] === y && p.spawn.bed[2] === z)) { p.spawn = { bed: [x, y, z] }; this.audio.play('click'); }
     const house = this.isHouse(x, y, z);
@@ -1119,6 +1145,18 @@ class Game {
     if (this.entities.list.some(e => e.def.hostile && e.pos.distanceTo(p.pos) < 8 && !e.dead)) { this.ui.toast('Not now.'); return; }
     document.body.classList.add('sleeping');
     setTimeout(() => { this.time = 0; document.body.classList.remove('sleeping'); this.events.emit('sleep'); if (house) this.events.emit('flag', 'house'); }, 1800);
+  }
+  // sleeping in the bed of a vacant generated home makes it yours (villagers, empires and the aura read meta.homes)
+  claimHome(x, y, z) {
+    try {
+      const s = this.gen.structureAt?.(this.world.dim, x, z), plan = s && this.gen.st?.planOf?.(s), h = plan?.home;
+      if (!h || x < h.x0 || x > h.x1 || z < h.z0 || z > h.z1) return;
+      const homes = this.meta.homes || (this.meta.homes = []);
+      if (homes.some(o => o.x0 === h.x0 && o.z0 === h.z0)) return;
+      homes.push({ dim: this.world.dim, x0: h.x0, z0: h.z0, x1: h.x1, z1: h.z1, y: h.y, bed: [x, y, z], at: this.ticks });
+      this.events.emit('flag', 'home'); this.events.emit('homeClaimed', h);
+      this.audio.play('click');
+    } catch (e) { console.error(e); }
   }
   // the other half of a two-block bed, or null (old one-block beds have none)
   bedOther(x, y, z, def) {
@@ -1191,7 +1229,7 @@ class Game {
       const near = this.entities.list.filter(e => !e.dead && Math.abs(e.pos.x - x) < 9 && Math.abs(e.pos.z - z) < 9 && Math.abs(e.pos.y - y) < 5).length;
       if (near >= 6) continue;
       const st = this.gen.structureAt?.(w.dim, x, z), kind = typeof st === 'string' ? st : st?.kind || '';
-      const type = w.dim === 1 ? (Math.random() < 0.5 ? 'magma_blob' : 'cinder_imp') : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0];
+      const type = cageMob(w.dim, kind) || (w.dim === 1 ? (Math.random() < 0.5 ? 'magma_blob' : 'cinder_imp') : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0]);
       for (let n = 0; n < 1 + ((Math.random() * 3) | 0); n++) {
         const sx = x + 0.5 + (Math.random() - 0.5) * 6, sz = z + 0.5 + (Math.random() - 0.5) * 6;
         if (w.get(sx, y, sz) === 0 && w.get(sx, y + 1, sz) === 0) { this.entities.spawn(type, sx, y, sz); this.particles.burst(sx, y + 1, sz, 0x6a2a8a, 10); }

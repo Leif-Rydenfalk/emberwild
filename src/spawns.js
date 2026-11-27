@@ -6,7 +6,8 @@
 import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { hash3 } from './noise.js';
 import { system, HOOKS } from './registry.js';
-import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns } from './balance.js';
+import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD } from './balance.js';
+import { FAMILY, SPAWN_ROWS as BIOME_ROWS, EMBER_SPAWN_ROWS, EMBER_QUIET } from './terrain/biomes.js';
 
 export const SEA = 120;
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
@@ -58,6 +59,10 @@ const DIM_KEY = ['overworld', 'ember', 'void'];
 // other packages (WP3 animals, mods) add their own rows
 balanceSpawns(SPAWNS);   // classic overworld weights (balance.js CLASSIC.spawnWeights)
 export function addSpawn(dim, cat, entry) { entry.added ??= true; ((SPAWNS[dim] ||= {})[cat] ||= []).push(entry); return entry; }
+// v9 biomes: classic per-biome rows for the new biomes and the Ember Realm's five biomes (terrain/biomes.js)
+for (const [cat, row] of BIOME_ROWS) addSpawn('overworld', cat, { ...row });
+for (const e of SPAWNS.ember.monster) if (e.type !== 'voidling') e.notBiomes = [...(e.notBiomes || []), ...EMBER_QUIET];
+for (const [cat, row] of EMBER_SPAWN_ROWS) addSpawn('ember', cat, { ...row });
 
 export function moonPhase(g) {
   const m = g?.weather?.moonPhase ?? g?.sky?.moonPhase;
@@ -70,7 +75,7 @@ export function slimeChunk(x, z, seed = 0) { return hash3(Math.floor(x / 16), 0,
 
 // does this entry apply to the spot? returns its effective weight (0 = no)
 export function weightOf(en, ctx) {
-  if (en.biomes && !en.biomes.includes(ctx.biome)) return 0;
+  if (en.biomes && !en.biomes.includes(ctx.biome) && !(FAMILY[ctx.biome] && en.biomes.includes(FAMILY[ctx.biome]))) return 0;   // a variant inherits its parent's rows
   if (en.notBiomes && en.notBiomes.includes(ctx.biome)) return 0;
   if (en.structure && en.structure !== ctx.structure) return 0;
   if (en.cave === true && !ctx.cave) return 0;
@@ -138,7 +143,7 @@ export function spotContext(g, x, z, spot) {
   const st = g.gen?.structureAt?.(dim, x, z);
   const night = (g.daylight ?? 1) < 0.35;
   const ctx = {
-    dim, biome: col?.biome, structure: st ? (typeof st === 'string' ? st : st.kind || st.type) : null, cave: !!spot.cave,
+    dim, biome: col?.biome ?? g.gen?.biomeAt?.(dim, x, z), structure: st ? (typeof st === 'string' ? st : st.kind || st.type) : null, cave: !!spot.cave,
     deep: spot.y < SEA - 80, slimeChunk: slimeChunk(x, z, g.seed), solid: !!spot.solid, ground: spot.ground,
     night, moon: moonPhase(g), difficulty: difficulty(g), dark: true,
   };
@@ -202,8 +207,14 @@ export function spawnTick(E, opts = {}) {
     const pick = pickSpawn(T[cat], ctx, rand);
     if (!pick || (onlyNew && pick.base)) continue;
     if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;
+    let px = x, pz = z;
     for (let k = 0; k < pick.n; k++) {
-      const sx = x + 0.5 + (k ? (rand() - 0.5) * 3 : 0), sz = z + 0.5 + (k ? (rand() - 0.5) * 3 : 0);
+      // classic pack: each member walks up to 6 from the last and must find its own floor and room (balance.js PACK_SPREAD)
+      if (k) { px += Math.floor(rand() * PACK_SPREAD) - Math.floor(rand() * PACK_SPREAD); pz += Math.floor(rand() * PACK_SPREAD) - Math.floor(rand() * PACK_SPREAD); }
+      const fy = spot.y, under = w.get(px, fy, pz), a0 = w.get(px, fy + 1, pz), a1 = w.get(px, fy + 2, pz);
+      if (k && !(under > 0 && BLOCKS[under]?.solid && !BLOCKS[under].liquid && (a0 === 0 || (a0 > 0 && !BLOCKS[a0].solid && !BLOCKS[a0].liquid)) && (a1 === 0 || (a1 > 0 && !BLOCKS[a1].solid)))) continue;
+      if (k && pick.entry && !pick.entry.anyLight && cat === 'monster' && w.blockLightAt?.(px, fy + 1, pz) > SPAWN_MAX_BLOCK_LIGHT) continue;
+      const sx = px + 0.5, sz = pz + 0.5;
       const e = E.spawn(pick.type, sx, spot.y + 1, sz);
       if (e) {
         made++; e.def.onSpawn?.(E, e, ctx);

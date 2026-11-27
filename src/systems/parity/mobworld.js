@@ -5,55 +5,35 @@ import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, HOOKS } from '../../registry.js';
 import * as BAL from '../../balance.js';
 
-// ---------------------------------------------------------------- blast resistance
-export function resistance(d) {
-  if (!d) return 0;
-  if (d.blast !== undefined) return d.blast;
-  const n = d.name || '';
-  if (d.liquid) return 100;
-  if (d.hardness < 0) return 3600000;
-  if (BAL.BLAST[n] !== undefined) return BAL.BLAST[n];
-  if (d.hardness >= 50) return 1200;
-  if (d.tool === 'pick' && d.hardness >= 1.5) return Math.max(6, d.hardness);
-  return d.hardness;
-}
-// which blocks a blast of power r at (x,y,z) breaks: 16x16x16 surface rays, classic intensity and steps
-export function blastCells(get, x, y, z, r, rnd = Math.random) {
-  const out = new Map();
-  for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) for (let k = 0; k < 16; k++) {
-    if (i && i < 15 && j && j < 15 && k && k < 15) continue;
-    let dx = i / 15 * 2 - 1, dy = j / 15 * 2 - 1, dz = k / 15 * 2 - 1; const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
-    let f = r * (0.7 + rnd() * 0.6), px = x, py = y, pz = z;
-    while (f > 0) {
-      const bx = Math.floor(px), by = Math.floor(py), bz = Math.floor(pz), id = get(bx, by, bz);
-      if (id < 0) break;
-      if (id > 0) { f -= (resistance(BLOCKS[id]) + 0.3) * 0.3; if (f > 0) { const key = bx + ',' + by + ',' + bz; if (!out.has(key)) out.set(key, [bx, by, bz, id]); } }
-      px += dx * 0.3; py += dy * 0.3; pz += dz * 0.3; f -= 0.22500001;
-    }
-  }
-  return [...out.values()];
-}
-// classic entity damage: impact = (1 - d / 2r) (exposure 1); damage = (impact^2 + impact) / 2 * 7 * 2r + 1
-export const blastDamage = (d, r) => { const im = 1 - d / (2 * r); return im > 0 ? Math.floor((im * im + im) / 2 * 7 * 2 * r + 1) : 0; };
+// ---------------------------------------------------------------- explosions (the one implementation; entities.explode delegates here)
+// numbers and formulas live in src/balance.js: blastResistance / BLAST_RESISTANCE, explosionRays (1352 surface rays,
+// classic intensity), explosionExposure, explosionDamage, explosionKnock, explosionDropChance (1 / power)
+export const resistance = d => BAL.blastResistance(d);
+export const blastCells = (get, x, y, z, r, rnd = Math.random) => BAL.explosionRays(x, y, z, r, (bx, by, bz) => { const b = get(bx, by, bz); return b > 0 ? BAL.blastResistance(BLOCKS[b]) : b < 0 ? 3600000 : -1; }, rnd).map(c => [c[0], c[1], c[2], get(c[0], c[1], c[2])]);
+export const blastDamage = (d, r, exposure = 1) => BAL.explosionDamage(d, r, exposure);
 export function explode(E, x, y, z, r, byMob) {
-  const g = E.game, w = g.world, grief = !(byMob && g.rules?.mobGriefing === false);
+  const g = E.game, w = g.world, grief = !(byMob && g.rules?.mobGriefing === false), got = new Map(), list = [];
   g.events?.emit?.('explode', x, y, z, r);
   g.audio?.play?.('explode'); g.particles?.burst?.(x, y, z, 0xffcc66, 50, 0.6); g.particles?.burst?.(x, y, z, 0x555555, 40, 0.4);
-  if (grief) {
-    const cells = blastCells((a, b, c) => w.get(a, b, c), x, y, z, r), list = [];
-    for (const [bx, by, bz, id] of cells) {
-      const d = BLOCKS[id];
-      if (d.explosive && !(bx === Math.floor(x) && by === Math.floor(y) && bz === Math.floor(z))) { g.schedule?.(bx, by, bz, 10 + ((Math.random() * 20) | 0), 'glim_keg:' + d.explosive); }
-      list.push([bx, by, bz, 0]);
-      if (d.drop && (byMob === 'keg' || Math.random() < 1 / r)) E.dropItem(d.drop, 1, bx + 0.5, by + 0.5, bz + 0.5);
-      const be = g.blockEntities?.get?.(g.beKey?.(bx, by, bz));   // containers spill what they held
-      if (be) { for (const s of be.items || be.slots || []) if (s) g.dropStack?.(s, bx + 0.5, by + 0.5, bz + 0.5); g.blockEntities.delete(g.beKey(bx, by, bz)); }
+  if (grief) for (const [bx, by, bz, id] of blastCells((a, b, c) => w.get(a, b, c), x, y, z, r)) {
+    const d = BLOCKS[id]; if (!d || d.hardness < 0 || d.liquid) continue;
+    if (d.explosive && !(bx === Math.floor(x) && by === Math.floor(y) && bz === Math.floor(z))) {   // chained blastkegs fuse 10-30 ticks
+      const fuse = 10 + Math.floor(Math.random() * 21);
+      if (E.prime) E.prime(bx, by, bz, d.explosive, fuse); else g.schedule?.(bx, by, bz, fuse, 'glim_keg:' + d.explosive);
+      list.push([bx, by, bz, 0]); continue;
     }
-    w.setMany(list);
+    list.push([bx, by, bz, 0]);
+    if (d.drop && Math.random() < BAL.explosionDropChance(r)) got.set(d.drop, (got.get(d.drop) || 0) + 1);
+    const be = g.blockEntities?.get?.(g.beKey?.(bx, by, bz));   // containers spill what they held (never lost)
+    if (be) { for (const s of be.items || be.slots || []) if (s) g.dropStack?.(s, bx + 0.5, by + 0.5, bz + 0.5); g.blockEntities.delete(g.beKey(bx, by, bz)); }
   }
-  const p = g.player, pd = Math.hypot(p.pos.x - x, p.pos.y + 0.9 - y, p.pos.z - z), pdmg = blastDamage(pd, r);
-  if (pdmg > 0) p.hurt(pdmg, 'explosion', { x, z });
-  for (const e of E.list) { const d = Math.hypot(e.pos.x - x, e.pos.y + e.h / 2 - y, e.pos.z - z), dmg = blastDamage(d, r); if (dmg > 0) E.damage(e, dmg, { x, z }, 1); }
+  w.setMany(list);
+  for (const [id, n] of got) { const max = ITEMS[id]?.maxStack || 64; for (let left = n; left > 0; left -= max) E.dropItem(id, Math.min(max, left), x + (Math.random() - 0.5) * r * 0.8, y + 0.3, z + (Math.random() - 0.5) * r * 0.8); }   // grouped stacks
+  const solid = (bx, by, bz) => { const b = w.get(bx, by, bz); return b > 0 && !!BLOCKS[b]?.solid && !BLOCKS[b].liquid; };
+  const expo = o => BAL.explosionExposure(x, y, z, [o.pos.x - (o.w || 0.6) / 2, o.pos.y, o.pos.z - (o.w || 0.6) / 2, o.pos.x + (o.w || 0.6) / 2, o.pos.y + (o.h || 1.8), o.pos.z + (o.w || 0.6) / 2], solid);
+  const p = g.player, pd = Math.hypot(p.pos.x - x, p.pos.y - y, p.pos.z - z);
+  if (pd < r * 2) { const ex = expo(p), dmg = BAL.explosionDamage(pd, r, ex); if (dmg > 0) p.hurt(dmg, 'explosion', { x, z }); }
+  for (const e of E.list) { const d = Math.hypot(e.pos.x - x, e.pos.y - y, e.pos.z - z); if (d < r * 2) { const ex = expo(e), dmg = BAL.explosionDamage(d, r, ex); if (dmg > 0) E.damage(e, dmg, { x, z }, BAL.explosionKnock(d, r, ex) * 1.5); } }
 }
 
 // ---------------------------------------------------------------- mob gear
@@ -165,7 +145,6 @@ system({
     const E = g.entities;
     if (installed !== g && E) {
       installed = g; globalThis.__parityTHREE = g.THREE;
-      E.explode = (x, y, z, r, byMob) => explode(E, x, y, z, r, byMob);
       if (!E.spawn.parityGear) { const s0 = E.spawn.bind(E); E.spawn = (...a) => { const e = s0(...a); if (e && GEARED.test(e.type)) { rollGear(e); e.canPick = Math.random() < GEAR.pickChance; } return e; }; E.spawn.parityGear = true; }
       if (!E.damage.parityGear) { const d0 = E.damage.bind(E); E.damage = (e, amt, ...r) => { if (e?.gear) { const [pts, t] = gearArmor(e); if (pts) amt = BAL.armorReduce(amt, pts, t); } return d0(e, amt, ...r); }; E.damage.parityGear = true; }
       g.events?.on?.('kill', e => dropGear(g, e, g.lootBonus || 0));

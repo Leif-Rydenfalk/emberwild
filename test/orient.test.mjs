@@ -25,7 +25,7 @@ test('mapping: deterministic ids at 4000+, base faces +z, round trips', () => {
     assert.equal(O.orientedId(b, 0), b, name + ' base = +z');
     for (let dir = 1; dir < 4; dir++) {
       const id = O.orientedId(b, dir);
-      assert.ok(id >= O.ORIENT_FIRST && id < 4000 + 6 * 4096, `${name} dir ${dir} id ${id}`);
+      assert.ok(id >= O.ORIENT_FIRST && id <= O.ORIENT_LAST, `${name} dir ${dir} id ${id}`);
       assert.equal(O.baseOf(id), b); assert.equal(O.facingOf(id), dir); assert.equal(O.BASE[id], b);
       assert.equal(BLOCKS[id].name, BLOCKS[b].name, 'same name (ui, workstations by name)');
       assert.equal(BLOCKS[id].drop, BLOCKS[b].drop, 'drops the base item');
@@ -114,4 +114,18 @@ test('world import keeps the facing of furnaces, chests and pumpkins', () => {
     assert.ok(O.orientable(m.id), name + ' maps to an orientable block');
     assert.equal(O.facingOf(m.id), dir, `${name} facing ${facing}`);
   }
+});
+
+test('facing ids live in 20000-27999; old saved ids (4000 + base*6 + dir - 1) migrate', async () => {
+  const { Section } = await import('../src/chunkstore.js');
+  for (const name of ['kiln', 'chest', 'anvil']) for (let dir = 1; dir < 4; dir++) {
+    const old = O.OLD_FIRST + B[name] * 6 + dir - 1;
+    assert.equal(O.migrateOldId(old), O.orientedId(B[name], dir), `${name} dir ${dir}`);
+  }
+  assert.equal(O.migrateOldId(B.stone), B.stone);
+  assert.equal(O.migrateOldId(O.OLD_FIRST + B.stone * 6), O.OLD_FIRST + B.stone * 6, 'not a facing base: left alone');
+  const s = new Section(0); s.set(5, O.OLD_FIRST + B.kiln * 6 + 1); s.set(6, B.stone);
+  assert.ok(O.migrateSection(s));
+  assert.equal(s.get(5), O.orientedId(B.kiln, 2)); assert.equal(s.get(6), B.stone);
+  const u = new Section(O.OLD_FIRST + B.chest * 6); O.migrateSection(u); assert.equal(u.id, O.orientedId(B.chest, 1));
 });

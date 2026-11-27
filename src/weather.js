@@ -4,6 +4,7 @@
 import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { system } from './registry.js';
 import { ignite } from './fire.js';
+import { FAMILY } from './terrain/biomes.js';   // v9: biome variants inherit their parent's weather
 
 const DAY = 24000;
 // mulberry32 with explicit, saveable state
@@ -73,7 +74,7 @@ export function climateAt(game, x, z) {
 export function precipAt(game, x, y, z) {
   if (weatherState(game) === 'clear') return 'none';
   const c = climateAt(game, x, z);
-  if (DRY.has(c.biome)) return 'none';
+  if (DRY.has(c.biome) || DRY.has(FAMILY[c.biome])) return 'none';
   const t = c.temp - Math.max(0, y - Math.max(c.h ?? y, 170)) / 230;
   return t < -0.45 || c.biome.startsWith('snowy') ? 'snow' : 'rain';
 }

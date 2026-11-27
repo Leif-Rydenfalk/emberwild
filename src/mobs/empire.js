@@ -5,8 +5,12 @@
 import * as THREE from '../../vendor/three.module.js';
 import { BY_NAME as B } from '../blocks.js';
 import { MOBS } from '../entities.js';
-import { AI } from '../registry.js';
-import { biped, cube, hunt, wander, nearestMob, strike } from './hostile.js';
+import { AI, system } from '../registry.js';
+import { BLOCKS, ITEMS } from '../blocks.js';
+import { ILLAGERS } from '../balance.js';
+import { DECOR } from '../decor.js';
+import { steerTo, PathBudget } from '../villagers/path.js';
+import { biped, cube, hunt, wander, nearestMob, strike, shootAt } from './hostile.js';
 import { isRaidPrey } from './raiders.js';
 import { corruptPatch } from '../empires/corrupt.js';
 
@@ -87,3 +91,155 @@ def('gloom_magus', { display: 'Gloom Magus', ai: 'gloom_magus', health: 24, dama
     return m;
   } });
 void THREE;
+
+// ---------- the mirror magus: the illusioner analogue (classic: 32 hp, a bow, blindness, four mirror images) ----------
+export const MIRROR = { health: 32, blindEvery: 340, blindTicks: 400, imagesEvery: 340, images: 4, imageLife: 60, range: 16 };
+AI.mirror_magus = (E, e, c) => {
+  const g = c.game, ai = e.ai, p = g.player;
+  ai.blind = (ai.blind ?? 120) - 1; ai.imgs = (ai.imgs ?? 200) - 1;
+  if (!(c.target && c.dist < 22)) return roam(E, e, c);
+  c.face(c.dx, c.dz);
+  if (ai.imgs <= 0) {
+    // it turns unseen for a moment and four images of it scatter round it
+    ai.imgs = MIRROR.imagesEvery; e.fx?.add?.('invis', 1, MIRROR.imageLife);
+    for (let k = 0; k < MIRROR.images; k++) { const a = k / MIRROR.images * 6.283, m = E.spawn('mirror_image', e.pos.x + Math.cos(a) * 3, e.pos.y, e.pos.z + Math.sin(a) * 3); if (m) { m.ai.life = MIRROR.imageLife; m.ai.of = e.id; } }
+    g.particles?.burst?.(e.pos.x, e.pos.y + 1.2, e.pos.z, 0x6080ff, 20, 0.3);
+  } else if (ai.blind <= 0 && c.dist < MIRROR.range) {
+    ai.blind = MIRROR.blindEvery; e.attackAnim = 10; p.fx?.add?.('blindness', 1, MIRROR.blindTicks);
+  } else if (ai.cd === 0 && c.dist < MIRROR.range) { ai.cd = 40; shootAt(E, e, c, 0.6); }
+  return c.dist > 12 ? { mx: c.dx, mz: c.dz } : c.dist < 6 ? { mx: -c.dx, mz: -c.dz } : { mx: 0, mz: 0 };
+};
+AI.mirror_image = (E, e, c) => { e.ai.life = (e.ai.life ?? 60) - 1; if (e.ai.life <= 0) { e.health = 0; E.damage?.(e, 99, null, 0); return { mx: 0, mz: 0 }; } return wander(e, c); };
+def('mirror_magus', { display: 'Mirror Magus', ai: 'mirror_magus', dims: [0, 2], health: MIRROR.health, damage: 4, speed: 0.09, xp: 12, raider: true,
+  drops: [[B.bow, 1, 1, 0.085], [B.lumen_shard, 0, 1, 0.5]],
+  model: () => biped({ skin: '#5a6070', shirt: '#1a2a5a', pants: '#1a2a5a', eye: '#a0c0ff', nose: true, robe: true, armc: '#2a3a7a', held: '#6a4a2a' }) });
+def('mirror_image', { display: 'Mirror Magus', ai: 'mirror_image', health: 1, damage: 0, speed: 0.09, xp: 0, hostile: false, raider: true, drops: [],
+  model: () => biped({ skin: '#5a6070', shirt: '#1a2a5a', pants: '#1a2a5a', eye: '#a0c0ff', nose: true, robe: true, armc: '#2a3a7a', held: '#6a4a2a', glow: true }) });
+
+// ---------- doors: raiders open wooden doors in a raid; a cleaver (vindicator) breaks them on Hard (classic 240 ticks) ----------
+export const DOORS = { breakTicks: 240, every: 5 };
+export function doorAhead(get, e) {
+  const fx = -Math.sin(e.yaw), fz = -Math.cos(e.yaw);
+  for (const d of [0.7, 1.1]) for (const dy of [0, 1]) {
+    const x = Math.floor(e.pos.x + fx * d), y = Math.floor(e.pos.y) + dy, z = Math.floor(e.pos.z + fz * d), id = get(x, y, z), dd = BLOCKS[id]?.door;
+    if (dd && !dd.open && !BLOCKS[id].powerOnly) return { x, y: dd.up ? y - 1 : y, z, id: dd.up ? id - 1 : id, d: Object.assign({}, dd, { up: 0 }) };
+  }
+  return null;
+}
+// the two ids of the door at its lower half, opened (or the same door, closed)
+export function doorOpened(id, d) { const fam = id - (d.axis * 4 + d.open * 2 + d.up); const base = fam + d.axis * 4 + 2; return [base, base + 1]; }
+export function doorTick(g, e, rand = Math.random) {
+  if (!e.def.raider || e.dead || !(e.raid || e.emp != null)) return null;
+  const w = g.world, D = doorAhead((x, y, z) => w.get(x, y, z), e);
+  if (!D) { e.ai.doorT = 0; return null; }
+  const hard = (g.rules?.difficulty ?? g.difficulty) === 'hard', breaker = e.type === 'cleaver' && hard && g.rules?.mobGriefing !== false;
+  if (breaker) {
+    const k = D.x + ',' + D.y + ',' + D.z;
+    if (e.ai.doorK !== k) { e.ai.doorK = k; e.ai.doorT = 0; }
+    e.ai.doorT = (e.ai.doorT || 0) + DOORS.every; e.attackAnim = 6;
+    if (e.ai.doorT >= DOORS.breakTicks) { w.setMany([[D.x, D.y, D.z, 0], [D.x, D.y + 1, D.z, 0]]); e.ai.doorT = 0; g.audio?.play?.('break'); return 'broke'; }
+    return 'breaking';
+  }
+  if (!e.raid) return null;                 // only a raid opens doors (classic: raiders in a raid open them)
+  const [a, b2] = doorOpened(D.id, D.d); w.setMany([[D.x, D.y, D.z, a], [D.x, D.y + 1, D.z, b2]]); g.audio?.play?.('door');
+  return 'opened';
+}
+system({ name: 'raider_doors', perPlayer: false, tick(g) {
+  if ((g.ticks | 0) % DOORS.every) return;
+  const lists = g.ents ? [g.ents[0]] : [g.entities];
+  for (const E of lists) if (E) for (const e of E.list) if (e.def?.raider && (e.raid || e.emp != null)) doorTick(g, e);
+} });
+
+// ---------- the gleaner: the allay analogue, a small light spirit kept in outpost cages ----------
+// Classic allay: hand it an item and it seeks matching items lying within 32 blocks, carries them (up to a
+// stack) and brings them to you; empty-handed use takes its item back. It never strays far from you.
+export const GLEANER = { seek: 32, follow: 64, deliver: 2, health: 20, noteR: 16, noteTicks: 600, danceR: 10, dupCd: 6000, shard: 'cave_crystal_shard' };
+// a jukebox playing within reach of a point (decor.js DECOR records: 'dim:x,y,z' -> { disc })
+export function jukeboxNear(dim, x, y, z, r = GLEANER.danceR) {
+  for (const [k, rec] of DECOR) { if (!rec?.disc || !k.startsWith(dim + ':')) continue; const [a, b2, c] = k.slice(k.indexOf(':') + 1).split(',').map(Number); if (Math.hypot(a - x, b2 - y, c - z) <= r) return [a, b2, c]; }
+  return null;
+}
+function gleanerUse({ game, ent, stack }) {
+  const p = game.player;
+  // dancing to a jukebox and given a cave crystal shard, it splits in two (classic: an amethyst shard, 5 minutes apart)
+  if (stack && ITEMS[stack.id]?.name === GLEANER.shard && ent.dancing && (ent.dupAt ?? 0) <= (game.ticks | 0)) {
+    p.consumeHeld?.(1); ent.dupAt = (game.ticks | 0) + GLEANER.dupCd;
+    const E = game.entities, twin = E?.spawn?.('gleaner', ent.pos.x + 0.3, ent.pos.y, ent.pos.z + 0.3);
+    if (twin) twin.dupAt = ent.dupAt;
+    game.particles?.burst?.(ent.pos.x, ent.pos.y + 0.5, ent.pos.z, 0xd8a0ff, 14);
+    return;
+  }
+  if (stack && !ent.like) { ent.like = stack.id; ent.owner = p; ent.carry = 0; p.consumeHeld?.(1); game.particles?.burst?.(ent.pos.x, ent.pos.y + 0.5, ent.pos.z, 0x9ad8ff, 8); return; }
+  if (!stack && ent.like) { p.give?.(ent.like, 1 + (ent.carry || 0)); ent.like = null; ent.carry = 0; }
+}
+AI.gleaner = (E, e, c) => {
+  const g = c.game, ai = e.ai, owner = e.owner && !e.owner.dead ? e.owner : null;
+  let goal = null;
+  const now = g.ticks | 0, note = e.noteAt && (e.noteUntil ?? 0) > now ? e.noteAt : null;
+  if ((now + (e.id | 0)) % 20 === 0) e.dancing = !!jukeboxNear(g.world?.dim | 0, e.pos.x, e.pos.y, e.pos.z);
+  if (e.dancing) { e.yaw = (e.yaw || 0) + 0.3; }
+  if (e.like && owner) {
+    const max = ITEMS[e.like]?.maxStack ?? 64;
+    if ((e.carry || 0) < max - 1) {
+      let best = null, bd = GLEANER.seek;
+      for (const d of E.drops || []) { if (d.id !== e.like || d.n <= 0) continue; const dd = Math.hypot(d.pos.x - e.pos.x, d.pos.y - e.pos.y, d.pos.z - e.pos.z); const hx = note ? note[0] : owner.pos.x, hz = note ? note[2] : owner.pos.z; if (dd < bd && Math.hypot(d.pos.x - hx, d.pos.z - hz) < (note ? GLEANER.noteR : GLEANER.follow)) { bd = dd; best = d; } }
+      if (best) { goal = best.pos; if (bd < 1.2) { const k = Math.min(best.n, max - 1 - (e.carry || 0)); e.carry = (e.carry || 0) + k; best.n -= k; } }
+    }
+    const home = note ? { x: note[0] + 0.5, y: note[1], z: note[2] + 0.5 } : owner.pos;   // a note block it heard calls it for 30 s
+    if (!goal && e.carry > 0) {
+      goal = home;
+      if (Math.hypot(home.x - e.pos.x, home.z - e.pos.z) < GLEANER.deliver) { E.dropItem?.(e.like, e.carry, home.x, home.y + 1, home.z); e.carry = 0; }
+    }
+    if (!goal && Math.hypot(home.x - e.pos.x, home.z - e.pos.z) > 6) goal = home;
+  }
+  if (!goal) { e.vel.multiplyScalar?.(0.9); ai.t = (ai.t || 0) - 1; return; }
+  const dx = goal.x - e.pos.x, dy = goal.y + 1 - e.pos.y, dz = goal.z - e.pos.z, l = Math.hypot(dx, dy, dz) || 1;
+  e.vel.x += dx / l * 0.02; e.vel.y += dy / l * 0.02; e.vel.z += dz / l * 0.02; e.vel.multiplyScalar?.(0.9); c.face(dx, dz);
+};
+MOBS.gleaner = { display: 'Gleaner', ai: 'gleaner', w: 0.35, h: 0.6, health: GLEANER.health, speed: 0.1, xp: 0, dims: [0, 1, 2], fly: true, hostile: false, drops: [], onInteract: gleanerUse,
+  model: () => { const m = biped({ skin: '#a8e0ff', shirt: '#7ac0f0', pants: '#7ac0f0', eye: '#203050', glow: true, s: 0.35 }); const wing = cube(14, 6, 0.5, '#d8f0ff', true, 0.6); wing.position.set(0, 20 / 16, 3 / 16); m.root.add(wing); return m; } };
+void ILLAGERS;
+// a note block heard within 16 blocks calls every gleaner near it (glimmer.js emits 'note')
+let noteHooked = null;
+export function hearNote(E, now, x, y, z) {
+  let n = 0;
+  for (const e of E?.list || []) if (e.type === 'gleaner' && !e.dead && Math.hypot(e.pos.x - x, e.pos.y - y, e.pos.z - z) <= GLEANER.noteR) { e.noteAt = [x, y, z]; e.noteUntil = now + GLEANER.noteTicks; n++; }
+  return n;
+}
+system({ name: 'gleaner_music', perPlayer: false, tick(g) {
+  if (noteHooked === g.events || !g.events?.on) return; noteHooked = g.events;
+  g.events.on('note', (x, y, z) => hearNote(g.ents?.[g.world?.dim | 0] || g.entities, g.ticks | 0, x, y, z));
+} });
+
+// ---------- raiders find their prey through rooms, doors and stairs ----------
+// When a raider's target (the player, or folk in a raid) is out of its line of sight (inside a house, upstairs),
+// it walks a budgeted A* path (villagers/path.js) instead of straight at the wall; doors on the way open (above).
+export const RAID_PATH = { budget: new PathBudget(3, 700), losEvery: 10, range: 48 };
+const solidAt = (w, x, y, z) => { const b = w.get(Math.floor(x), Math.floor(y), Math.floor(z)); const d = BLOCKS[b]; return b < 0 || (!!d?.solid && !d.door && d.shape !== 'cross'); };
+export function lineOfSight(w, a, b) {
+  const dx = b.x - a.x, dy = (b.y + 1.5) - (a.y + 1.5), dz = b.z - a.z, n = Math.ceil(Math.hypot(dx, dy, dz) * 2);
+  for (let k = 1; k < n; k++) { const t = k / n; if (solidAt(w, a.x + dx * t, a.y + 1.5 + dy * t, a.z + dz * t)) return false; }
+  return true;
+}
+function preyOf(E, e, c, range) {
+  let best = c.target ? c.game.player : null, bd = best ? c.dist : range;
+  for (const o of E.list) { if (o === e || o.dead || !isRaidPrey(o)) continue; const d = Math.hypot(o.pos.x - e.pos.x, o.pos.y - e.pos.y, o.pos.z - e.pos.z); if (d < bd) { bd = d; best = o; } }
+  return best;
+}
+export function raidSteer(E, e, c, out) {
+  if (!(e.raid || e.emp != null) || e.def.fly || !out) return out;
+  // a squad member out of the fight takes its slot, marches on the target or falls back (src/army/squad.js)
+  const I = e.sqIntent;
+  if (I && I.kind !== 'attack' && I.kind !== 'hold' && !(c.target && c.dist < 8)) { c.face?.(I.x - e.pos.x, I.z - e.pos.z); return Object.assign({}, out, { mx: I.x - e.pos.x, mz: I.z - e.pos.z }); }
+  const g = c.game, w = g.world, ai = e.ai, t = preyOf(E, e, c, RAID_PATH.range);
+  if (!t) return out;
+  if (!ai.losT || (g.ticks | 0) >= ai.losT) { ai.losT = (g.ticks | 0) + RAID_PATH.losEvery; ai.los = lineOfSight(w, e.pos, t.pos); }
+  if (ai.los) return out;
+  const st = steerTo(g, e, [Math.floor(t.pos.x), Math.floor(t.pos.y + 0.01), Math.floor(t.pos.z)], RAID_PATH.budget);
+  return Object.assign({}, out, { mx: st.mx, mz: st.mz });
+}
+for (const name of ['reaver', 'cleaver', 'hexwright', 'ironhorn', 'warlord', 'gloom_magus']) {
+  const f = AI[name]; if (!f || f.raidSteered) continue;
+  const wrapped = (E, e, c) => raidSteer(E, e, c, f(E, e, c));
+  wrapped.raidSteered = true; AI[name] = wrapped;
+}

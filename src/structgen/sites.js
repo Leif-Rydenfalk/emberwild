@@ -16,11 +16,14 @@ export function planHomestead(site, T, seed) {
   const biome = T.biome(site.x, site.z), group = biomeGroup(biome);
   const burned = site.kind === 'burned_farmstead';
   const story = plan.story = storyFor(burned ? 'burned_farmstead' : 'homestead', rng.sub(1), { biome, living: !!site.living, ruined: !site.living, fate: burned ? 'fire' : undefined });
+  // a vacant home: whole, quiet, ready for someone (a bed, a hearth, a chest, a bench, a garden, a fence)
+  if (site.vacant) { story.living = false; story.state = 'abandoned'; story.fate = 'abandoned'; story.severity = 0.05; story.age = 'pristine'; story.flags = { overgrow: 0 }; story.vacant = true; }
   if (burned) { story.fate = 'fire'; story.flags.burn = 1; story.flags.roofLoss = 1; story.flags.ashField = true; story.severity = Math.max(story.severity, 0.8); story.age = 'ruined'; story.living = false; }
   const P = makePalette(rng.sub(2), biome, story, {});
   const D = new Decay(P, rng, story), F = story.flags, living = story.living, surf = surfaceFor(group);
   const occ = new Occ(8), cx = site.x, cz = site.z;
-  const role = site.starter ? 'farmhouse' : rng.wpick({ hut: 3, cottage: 3, farmhouse: 2, longhouse: 1.5 });
+  const role = site.starter ? 'farmhouse' : site.vacant ? rng.wpick({ cottage: 3, farmhouse: 2, townhouse: 1 }) : rng.wpick({ hut: 3, cottage: 3, farmhouse: 2, longhouse: 1.5 });
+  if (site.vacant) plan.forceTeach = ['cold_kiln', 'workbench'];
   // a starter farmstead (near spawn) always shows the basics: a cold kiln with ore, a workbench, the plot
   if (site.starter) plan.forceTeach = ['cold_kiln', 'workbench'];
   const spec = houseSpec(rng.sub(3), role, P, story);
@@ -92,6 +95,7 @@ export function planHomestead(site, T, seed) {
     if (H(x, 2, z, P.seed) < 0.012) for (let q = 1; q <= 3 + (H(x, 3, z, P.seed) * 3 | 0); q++) c.set(x, g + q, z, B.charred_planks ?? P.W.log);
   }), 2);
   if (!living && rng.chance(0.3)) { plan.put(s.x0 - 2, T.ground(s.x0 - 2, s.z0 - 2) + 1, s.z0 - 2, B.lore_tablet); plan.mark(s.x0 - 2, T.ground(s.x0 - 2, s.z0 - 2) + 1, s.z0 - 2, { t: 'lore', kind: plan.kind }); }
+  if (site.vacant) { plan.home = { door: [s.x0, s.y, s.z0], x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y: s.y }; plan.mark(s.x0 + 1, s.y + 1, s.z0 + 1, { t: 'home' }); }
   plan.palette = P;
   return plan;
 }

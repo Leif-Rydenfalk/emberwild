@@ -317,3 +317,37 @@ test('materials: crafted gear carries stack.mat; the material shows dimly only a
   assert.match(ui.tooltip.innerHTML, /class="dim mat">Iron Ingot/);
   ui.giveBack(sword);
 });
+
+test('options: Brightness slider (named steps) and colour-blind aids', async () => {
+  const { colorShape, durColor } = await import('../src/ui.js');
+  const { ui, game } = makeGame(); Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {} });
+  ui.settings(() => {});
+  const labels = []; ui.screen.el.walk(e => { if (e._text) labels.push(e._text); if (e.tagName === 'BUTTON') labels.push(e.textContent || e.innerHTML); });
+  assert.ok(labels.some(t => /^Brightness: Dim$/.test(t)), 'default 0.3 reads Dim'); assert.equal(game.settings.brightness, 0.3);
+  assert.ok(labels.some(t => /Colour Aids: OFF/.test(t))); assert.ok(labels.some(t => /Palette: Classic/.test(t)));
+  game.playing = false; ui.close();
+  // every dye colour has its own shape; light_ colours are not mistaken for their darker kin
+  const names = ['white', 'orange', 'magenta', 'light_blue', 'yellow', 'lime', 'pink', 'gray', 'light_gray', 'cyan', 'purple', 'blue', 'brown', 'green', 'red', 'black'];
+  const shapes = names.map(n => colorShape(n + '_wool'));
+  assert.equal(new Set(shapes).size, 16); assert.ok(shapes.every(Boolean)); assert.equal(colorShape('dirt'), null);
+  assert.notEqual(colorShape('light_blue_dye'), colorShape('blue_dye'));
+  assert.match(durColor(1, 'deut'), /^hsl\(210/); assert.match(durColor(0, 'off'), /^hsl\(0,/);
+  game.settings.cbAids = true; ui.showTip({ id: B.white_wool, n: 1 }, new El('div'));
+  assert.match(ui.tooltip.innerHTML, /<b>○ /);
+});
+
+test('title: a new world can be begun hardcore with the skull; existing worlds show no skull', async () => {
+  const { RULES } = await import('../src/rules.js'); const { SYSTEMS } = await import('../src/registry.js');
+  const { ui } = makeGame(); let started = null;
+  ui.title([], (w) => { started = w; });
+  const skull = []; ui.screen.el.walk(e => { if (e._cls.has('title-hardcore')) skull.push(e); });
+  assert.equal(skull.length, 1);
+  skull[0].onclick({ stopPropagation() {} });
+  ui.screen.el.children[0].onclick();
+  assert.equal(started.hardcore, true); assert.equal(RULES.newHardcore, true);
+  SYSTEMS.find(s => s.name === 'wp7.rules').load(undefined);
+  assert.equal(RULES.hardcore, true); assert.equal(RULES.difficulty, 'hard'); assert.equal(RULES.newHardcore, false);
+  RULES.load(undefined); ui.close();
+  const t = makeGame(); t.ui.title([{ name: 'Old' }], () => {});
+  const none = []; t.ui.screen.el.walk(e => { if (e._cls.has('title-hardcore')) none.push(e); }); assert.equal(none.length, 0);
+});

@@ -506,7 +506,7 @@ test('plaster powder sets in water; travel chests keep their things; the rift ch
   const { w, g } = await circuitGame(), p = g.player, tc = B.plain_travel_chest;
   w.set(0, Y1, 0, tc); const be = g.blockEntity(0, Y1, 0, 'chest'); be.items[5] = { id: B.torch, n: 9 };
   assert.equal(Bd.breakTravel({ x: 0, y: Y1, z: 0, game: g }), false); assert.equal(w.get(0, Y1, 0), 0);
-  const d = g.entities.dropped.pop(); assert.equal(d.id, tc); assert.equal(d.extra.items[5].n, 9); assert.equal(g.blockEntities.size, 0, 'nothing spilled');
+  const d = g.entities.dropped.pop(); assert.equal(d.id, tc); assert.deepEqual(d.extra.items, [{ id: B.torch, n: 9, slot: 5 }], 'compact, with slots'); assert.equal(g.blockEntities.size, 0, 'nothing spilled');
   p.pos.set(-5, Y1, -5); p.inv[p.sel] = { id: tc, n: 1, items: d.extra.items };
   assert.equal(Bd.placeTravel({ game: g, hit: { x: 3, y: Y, z: 3, n: [0, 1, 0] }, stack: p.inv[p.sel] }), true);
   assert.equal(g.blockEntity(3, Y1, 3, 'chest').items[5].n, 9); assert.ok(!Bd.nestable({ id: tc }));
@@ -523,6 +523,7 @@ test('bundles: any item by classic weight (64 / stack size), nested bundles weig
   const b2 = { id: B.gathered_bundle, n: 1, items: [] }, sw = { id: B.iron_sword, n: 1, dmg: 3, ench: { keen: 2 } };
   assert.equal(Bd.bundlePut(b2, sw), 1); assert.deepEqual(b2.items[0].ench, { keen: 2 });
   assert.equal(Bd.weightOf(b2), 68); assert.ok(!Bd.bundleable({ id: B.plain_travel_chest, n: 1 }));
+  const outer = { id: B.gathered_bundle, n: 1, items: [b2, { id: B.arrow, n: 3 }] }; assert.equal(Bd.countThings(outer), 4, 'counted all the way down');
 });
 
 test('placement: wall torches and levers on the clicked wall (and they power it), ladders, trapdoor halves, snow stacks, scaffolding reach', async () => {
@@ -691,4 +692,104 @@ test('throwers set carts on tracks; stuck arrows hold wooden buttons', async () 
   g.entities.projectiles.push({ kind: 'arrow', stuck: true, pos: { x: 5.5, y: Y1 + 0.1, z: 5.5 } });
   g.run(3); assert.equal(w.get(6, Y1, 5), B.glimmer_lamp_lit);
   g.entities.projectiles.length = 0; g.run(40); assert.equal(w.get(6, Y1, 5), B.glimmer_lamp);
+});
+
+test('dyed candles: 16 colours in 29700-29827, stack only with their own colour, light 3 each', async () => {
+  const W = await import('../src/systems/parity/wonders.js'), { COLOR_CANDLES } = await import('../src/content/parity.js');
+  const { w, g } = await circuitGame(), p = g.player; p.pos.set(-10, Y1, -10);
+  const red = COLOR_CANDLES.red; assert.ok(red[0] >= 29700 && COLOR_CANDLES.pink[7] <= 29827); assert.equal(BLOCKS[red[0]].orient, false);
+  w.set(0, Y1, 0, red[0]); p.inv[p.sel] = { id: red[0], n: 3 };
+  for (let i = 0; i < 3; i++) HOOKS.place.forEach(h => h(g, { hit: { x: 0, y: Y1, z: 0, n: [0, 1, 0] }, place: red[0], x: 0, y: Y1 + 1, z: 0, stack: p.inv[p.sel] }));
+  assert.equal(w.get(0, Y1, 0), red[6]);
+  W.useCandle({ x: 0, y: Y1, z: 0, game: g, stack: { id: B.flint_striker, n: 1 } }); assert.equal(w.get(0, Y1, 0), red[7]); assert.equal(BLOCKS[red[7]].light, 12);
+  const { RECIPES } = await import('../src/recipes.js'); assert.ok(RECIPES.some(r => r.out === COLOR_CANDLES.blue[0]));
+});
+
+// ---------------------------------------------------------------- neighbour shapes (src/connect.js)
+test('connect shapes: fences and panes join neighbours, walls drop the post on a straight run, stair corners, door hinges', async () => {
+  const C = await import('../src/connect.js');
+  const w = FakeWorld.flat(B.stone, Y), nbAt = (x, y, z) => (dx, dy, dz) => w.get(x + dx, y + dy, z + dz);
+  w.set(0, Y1, 0, B.oak_fence); w.set(1, Y1, 0, B.oak_fence); w.set(0, Y1, 1, B.stone);
+  const f = BLOCKS[B.oak_fence];
+  assert.equal(C.connectMask('fence', nbAt(0, Y1, 0)), 1 | 4, 'to the fence at +x and the stone at +z');
+  const fb = C.shapeBoxes(f, nbAt(0, Y1, 0)); assert.equal(fb.length, 5, 'post + 2 rails each way');
+  assert.ok(C.collideFor(f, nbAt(0, Y1, 0)).every(b => b[4] === 24), 'fences stand 1.5 high');
+  w.set(5, Y1, 0, B.glass_pane); assert.equal(C.shapeBoxes(BLOCKS[B.glass_pane], nbAt(5, Y1, 0)).length, 1, 'a lone pane is a post');
+  for (const x of [9, 10, 11]) w.set(x, Y1, 0, B.cobblestone_wall);
+  assert.deepEqual(C.shapeBoxes(BLOCKS[B.cobblestone_wall], nbAt(10, Y1, 0)), [[0, 0, 5, 16, 14, 11]], 'straight run: no post');
+  w.set(10, Y1 + 1, 0, B.stone); assert.ok(C.shapeBoxes(BLOCKS[B.cobblestone_wall], nbAt(10, Y1, 0)).length > 1, 'a block on top: the post');
+  // stairs: a +x stair with a +z stair behind it (at +x) makes an outer corner
+  w.set(20, Y1, 0, B.oak_stairs_0); w.set(21, Y1, 0, B.oak_stairs_2);
+  const sb = C.shapeBoxes(BLOCKS[B.oak_stairs_0], nbAt(20, Y1, 0)); assert.deepEqual(sb[1], [8, 8, 8, 16, 16, 16], 'outer corner quarter');
+  // doors: an open door with another door on its hinge side mirrors
+  const open = BLOCKS.find(d => d?.door && d.door.axis === 0 && d.door.open && !d.door.up && d.name.startsWith('oak'));
+  w.set(30, Y1, 0, open.id); assert.deepEqual(C.shapeBoxes(open, nbAt(30, Y1, 0)), [[0, 0, 0, 3, 16, 16]]);
+  w.set(29, Y1, 0, open.id); assert.deepEqual(C.shapeBoxes(open, nbAt(30, Y1, 0)), [[13, 0, 0, 16, 16, 16]], 'double door: hinge on the far side');
+  // trace: a single link runs as a line
+  w.set(40, Y1, 0, B.glimmer_trace); w.set(41, Y1, 0, B.glimmer_trace);
+  assert.equal(C.connectMask('trace', nbAt(40, Y1, 0)), 1); assert.equal(C.shapeBoxes(BLOCKS[B.glimmer_trace], nbAt(40, Y1, 0)).length, 3, 'dot + both arms');
+});
+
+test('importer kinds: dyed bundles weigh as bundles, every vehicle-marked item places and breaks back into itself, kiln carts run on coal', async () => {
+  const Bd = await import('../src/systems/parity/build.js'), V = await import('../src/systems/parity/vehicles.js');
+  const dyed = Object.values(ITEMS).find(d => d.bundle); if (dyed) { assert.ok(Bd.isBundleDef(dyed)); assert.equal(Bd.weightOf({ id: dyed.id, n: 1, items: [{ id: B.arrow, n: 4 }] }), 4 + 4); }
+  const boats = Object.values(ITEMS).filter(d => d.vehicle === 'boat'), carts = Object.values(ITEMS).filter(d => d.vehicle === 'cart');
+  assert.ok(boats.every(d => d.useOnBlock && d.onUse) && carts.every(d => d.useOnBlock), 'all placeable');
+  const { w, g } = await circuitGame(); V.VEH.length = 0; g.player.pos.set(-10, Y1, -10);
+  for (let x = 0; x < 20; x++) w.set(x, Y1, 0, B.mine_track); for (let x = 0; x < 20; x++) V.shapeTrack(g, x, Y1, 0);
+  const kc = ITEMS[B.kiln_cart] ? B.kiln_cart : carts[0].id; g.player.inv[g.player.sel] = { id: kc, n: 1 };
+  ITEMS[kc].useOnBlock({ game: g, hit: { x: 2, y: Y1, z: 0, n: [0, 1, 0] }, stack: g.player.inv[g.player.sel] });
+  const v = V.VEH[0]; assert.equal(v.item, kc);
+  if (v.sub === 'kiln') { g.player.yaw = -Math.PI / 2; g.player.inv[g.player.sel] = { id: B.coal, n: 1 }; V.clickVehicle(g, 'use', v); assert.equal(v.fuel, 3600); for (let i = 0; i < 20; i++) V.tickCart(g, v); assert.ok(v.pos.x > 4, 'pushed along: ' + v.pos.x); }
+  V.clickVehicle(g, 'attack', v); V.clickVehicle(g, 'attack', v); assert.ok(g.entities.dropped.some(d => d.id === kc), 'breaks back into the same item');
+});
+
+test('rams: torches and flowers in the way break into items; gel and honey do not stick to each other', async () => {
+  const { O, w, g, use } = await circuitGame();
+  const ram = O.orientedId(B.ram_block, 2);
+  w.set(0, Y1, 0, ram); w.set(1, Y1, 0, B.dirt); w.set(2, Y1, 0, B.torch); w.set(-1, Y1, 0, B.stone_lever);
+  use(-1, Y1, 0); g.run(2);
+  assert.equal(w.get(2, Y1, 0), B.dirt); assert.ok(g.entities.dropped.some(d => d.id === B.torch), 'the torch broke');
+  const st = O.orientedId(B.sticky_ram_block, 2), H = Y1 + 8;
+  w.set(0, H, 5, st); w.set(1, H, 5, B.gel_block); w.set(1, H + 1, 5, B.honey_block); w.set(-1, H, 5, B.stone_lever);
+  use(-1, H, 5); g.run(2); assert.equal(w.get(2, H, 5), B.gel_block); assert.equal(w.get(1, H + 1, 5), B.honey_block, 'honey stayed');
+});
+
+test('polish: a short pulse leaves a relay as long as its delay; gauges read hive honey; hopper carts pull from above; entities.explode is the parity one', async () => {
+  const G = await import('../src/systems/parity/glimmer.js'), V = await import('../src/systems/parity/vehicles.js');
+  const { O, w, g } = await circuitGame(), S = G.ST(g);
+  const relay = O.orientedId(B.glimmer_relay, 2); w.set(0, Y1, 0, relay); w.set(-1, Y1, 0, B.glimmer_lamp);
+  S.mode.set(`0,${Y1},0`, 4);   // 8 ticks
+  w.set(1, Y1, 0, B.glimmer_block); g.run(1); w.set(1, Y1, 0, 0);   // a one-tick pulse
+  let on = 0; for (let i = 0; i < 40; i++) { g.run(1); if (S.out.get(`0,${Y1},0`)) on++; }
+  assert.ok(on >= 8, 'stretched to the delay: ' + on);
+  const hive = BLOCKS.find(d => d?.hive); w.set(5, Y1, 5, hive.id); const hb = g.blockEntity(5, Y1, 5, 'hive'); hb.honey = 4;
+  assert.equal(G.containerSignal(g, 5, Y1, 5), 4);
+  V.VEH.length = 0; w.set(10, Y1, 10, B.mine_track); w.set(10, Y1 + 1, 10, B.chest); g.blockEntity(10, Y1 + 1, 10, 'chest').items[0] = { id: B.torch, n: 3 };
+  const v = V.spawnVehicle(g, 'cart', 'funnel', 10.5, Y1, 10.5);
+  const sys = SYSTEMS.find(s => s.name === 'parity_vehicles'); for (let i = 0; i < 16; i++) { g.ticks++; sys.tick(g); }
+  assert.equal(v.items[0]?.n, 3, 'pulled all three'); V.VEH.length = 0;
+  const { Entities } = await import('../src/entities.js'); assert.ok(/parityExplode/.test(Entities.prototype.explode.toString()));
+});
+
+test('polish: monster packs of four, each member on its own floor; despawn rules', async () => {
+  const SP = await import('../src/spawns.js');
+  assert.deepEqual(SP.SPAWNS.overworld.monster.find(e => e.type === 'mirewalker').n, [4, 4]);
+  const ents = await import('../src/entities.js'); assert.ok(/dist > 128/.test(ents.Entities.prototype.tick.toString()) && /1 \/ 800/.test(ents.Entities.prototype.tick.toString()));
+});
+
+test('bubble columns: the marker becomes water, magma pulls down and drowns boats, soul silt lifts, both give air, the column follows its floor', async () => {
+  const S = await import('../src/systems/parity/support.js'), F = await import('../src/fluids.js');
+  const w = FakeWorld.flat(B.stone, Y), g = parityGame(w, { systems: [F.Fluids, S.Support] });
+  const col = BLOCKS.find(d => d?.bubbles && !d.liquid); if (!col) return;
+  w.set(0, Y, 0, B.magma_rock); for (let y = Y + 1; y < Y + 5; y++) w.set(0, y, 0, B.water);
+  w.set(0, Y + 1, 0, col.id); assert.equal(w.get(0, Y + 1, 0), B.water, 'the marker turned to water');
+  for (let y = Y + 1; y < Y + 5; y++) F.tickFluid(g, 0, y, 0);
+  assert.equal(w.get(0, Y + 1, 0), B.bubble_sink);
+  w.set(0, Y, 0, B.soul_silt ?? B.ashsoil); g.settle(400); for (let y = Y + 1; y < Y + 5; y++) F.tickFluid(g, 0, y, 0);
+  assert.equal(w.get(0, Y + 1, 0), B.bubble_rise, 'soul silt lifts');
+  const body = { pos: { x: 0.5, y: Y + 1.2, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, air: 100 }; F.applyCurrent(g, body); assert.ok(body.vel.y > 0 && body.air > 100);
+  w.set(0, Y, 0, B.magma_rock); for (let y = Y + 1; y < Y + 5; y++) F.tickFluid(g, 0, y, 0);
+  const V = await import('../src/systems/parity/vehicles.js'); const b = V.spawnVehicle(g, 'boat', null, 0.5, Y + 4.9, 0.5);
+  for (let i = 0; i < 20; i++) V.tickBoat(g, b); assert.ok(b.pos.y < Y + 4.5, 'pulled under: ' + b.pos.y); V.VEH.length = 0;
 });

@@ -8,13 +8,13 @@ import { makePalette, Decay } from './palette.js';
 import { storyFor } from './story.js';
 import { jigsaw } from './jigsaw.js';
 import { levelSite, roof } from './arch.js';
-import { chestFor } from './below.js';
+import { chestFor, tunnel, under } from './below.js';
 
 export function planMine(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7301, seed);
   const biome = T.biome(site.x, site.z);
   const story = plan.story = storyFor('mine', rng.sub(1), { biome, living: false });
-  const P = makePalette(rng.sub(2), biome, story, { roof: 'shingle' });
+  const P = makePalette(rng.sub(2), biome, story, { roof: 'shingle', wood: site.badlands ? 'dusk' : undefined });   // badlands mines: dark timber (classic)
   const D = new Decay(P, rng, story), sev = story.severity, F = story.flags;
   const occ = new Occ(8), sx = site.x, sz = site.z, gy = T.ground(sx, sz), my = site.y;
   const wood = P.W, post = wood.fence, beam = wood.planks, log = wood.log;
@@ -154,6 +154,10 @@ export function planMine(site, T, seed) {
       },
     },
   };
+  // a mine reached by an adit (a slot from a valley composition, or a hillside site): a timbered mouth in
+  // the slope, a level drift into the hill to the workings; otherwise a headframe over a shaft
+  if (site.adit) mineMouth(plan, site.adit, sx, sz, my, P, D, story, rng);
+  else {
   // surface: headframe over the shaft and a small spoil heap
   const sh = rng.int(4, 6);
   levelSite(plan, sx - 4, sz - 4, sx + 4, sz + 4, gy, { margin: 2, clear: 10, top: null, found: (x, y, z) => P.rough(x, y, z), surface: T.biome(sx, sz) === 'desert' ? B.sand : B.grass });
@@ -177,20 +181,23 @@ export function planMine(site, T, seed) {
     const g = c.ground(x, z); for (let k = 1; k <= h; k++) c.set(x, g + k, z, H(x, k, z, P.seed + 1) < 0.6 ? B.gravel : P.rough(x, g + k, z));
   }), 2);
   if (rng.chance(0.6)) { plan.put(sx + 3, gy + 1, sz, B.lore_tablet); plan.mark(sx + 3, gy + 1, sz, { t: 'lore', kind: 'mine' }); }
+  }
   // galleries: from the shaft foot, out along a few headings
   const R = site.r || 90;
   const bounds = { x0: sx - R, x1: sx + R, z0: sz - R, z1: sz + R, y0: my - 50, y1: gy - 6 };
   occ.add(box(sx - 2, my - 1, sz - 2, sx + 2, gy + 10, sz + 2), 'shaft');
-  const heads = rng.shuffle([0, 1, 2, 3]).slice(0, rng.int(2, 4));
+  const heads = rng.shuffle([0, 1, 2, 3].filter(d => !site.adit || d !== site.adit.facing)).slice(0, rng.int(2, 3));
   let all = [];
   for (const h of heads) {
     const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][h];
-    all = all.concat(jigsaw(plan, { pieces, rng: rng.sub(500 + h), occ, bounds, maxDepth: rng.int(6, 10), maxPieces: rng.int(12, 26), pad: 0,
+    // every piece stays under rock: its roof below the ground at its corners (a mine never opens into the air)
+    const fits = wb => [[wb.x0, wb.z0], [wb.x1, wb.z0], [wb.x0, wb.z1], [wb.x1, wb.z1], [(wb.x0 + wb.x1) >> 1, (wb.z0 + wb.z1) >> 1]].every(([a, b]) => T.ground(a, b) >= wb.y1 + 3);
+    all = all.concat(jigsaw(plan, { pieces, rng: rng.sub(500 + h), occ, bounds, fits, maxDepth: rng.int(6, 10), maxPieces: rng.int(12, 26), pad: 0,
       cap(plan2, Fm) { const [x, y, z] = Fm.w(0, 0, 0); plan2.op(x - 1, y, z - 1, x + 1, y + 2, z + 1, c => { for (let k = 0; k <= 2; k++) c.soft(x, y + k, z, H(x, k, z, P.seed) < 0.5 ? B.gravel : 0); }); } },
     { x: sx + dx * 4, y: my, z: sz + dz * 4, h, piece: 'gallery' }));
   }
   plan.op(sx - 4, my - 1, sz - 4, sx + 4, my + 3, sz + 4, c => { for (const h of heads) { const [dx, dz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][h]; for (let t = 0; t <= 4; t++) for (let k = 0; k <= 2; k++) c.set(sx + dx * t, my + k, sz + dz * t, 0); } c.box(sx - 1, my, sz - 1, sx + 1, my + 2, sz + 1, (x, y, z) => x === sx && z === sz - 1 ? B.ladder : 0); });
-  plan.mineParts = all;
+  plan.mineParts = all; plan.palette = P;
   // the lowest level floods when the story says so
   if (F.flood) {
     let low = 1e9; for (const p of all) low = Math.min(low, p.box.y0 + 1);
@@ -198,4 +205,30 @@ export function planMine(site, T, seed) {
     for (const p of all) if (p.box.y0 + 1 <= lv) plan.op(p.box.x0, p.box.y0, p.box.z0, p.box.x1, lv, p.box.z1, c => c.box(p.box.x0, p.box.y0 + 1, p.box.z0, p.box.x1, lv, p.box.z1, (x, y, z) => c.get(x, y, z) === 0 ? B.water : -1), 2);
   }
   return plan;
+}
+
+// the mouth of an adit: a timber frame set into the hill face, a cut terrace in front, the spoil heap
+// tipped down the slope, a cart (barrel on planks) left at the mouth; the drift runs level to the workings
+function mineMouth(plan, ad, sx, sz, my, P, D, story, rng) {
+  const [fx, fz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][ad.facing], px = fz ? 1 : 0, pz = fx ? 1 : 0, ax = ad.x, az = ad.z, ay = my;
+  const log = P.W.log, beam = P.W.planks, T = plan.T;
+  // the terrace in front of the mouth
+  levelSite(plan, Math.min(ax, ax + fx * 5) - 2 * px, Math.min(az, az + fz * 5) - 2 * pz, Math.max(ax, ax + fx * 5) + 2 * px, Math.max(az, az + fz * 5) + 2 * pz, ay - 1, { margin: 2, clear: 5, top: B.gravel, found: (x, y, z) => P.rough(x, y, z) });
+  // the drift from the mouth into the hill
+  tunnel(plan, ax, az, sx, sz, ay, P, { xFirst: !!fx, collapse: story.flags.cavein ? 0.08 : 0 });
+  plan.op(ax - 3, ay - 1, az - 3, ax + 3, ay + 5, az + 3, c => {
+    for (const o of [-2, 2]) for (let q = ay; q <= ay + 3; q++) c.set(ax + px * o, q, az + pz * o, log);
+    for (let o = -2; o <= 2; o++) { c.set(ax + px * o, ay + 3, az + pz * o, log); c.set(ax + px * o - fx, ay + 4, az + pz * o - fz, beam); }
+    for (let o = -1; o <= 1; o++) for (let q = ay; q <= ay + 2; q++) c.set(ax + px * o, q, az + pz * o, 0);
+    // retaining walls into the slope
+    for (const o of [-3, 3]) for (let q = ay; q <= ay + 2; q++) for (let k = 0; k <= 2; k++) if (c.ground(ax + px * o - fx * k, az + pz * o - fz * k) >= q) c.set(ax + px * o - fx * k, q, az + pz * o - fz * k, P.rough(ax, q, az));
+    c.set(ax + px * 2 + fx, ay, az + pz * 2 + fz, P.W.fence); c.set(ax + px * 2 + fx, ay + 1, az + pz * 2 + fz, story.living ? B.old_lantern : (D.on ? 0 : B.old_lantern));
+    c.set(ax + fx * 2 - px, ay, az + fz * 2 - pz, B.barrel); c.set(ax + fx * 2, ay, az + fz * 2, P.W.slab);   // the cart
+  });
+  // spoil tipped down the slope beyond the terrace
+  plan.op(ax + fx * 6 - 4, ay - 20, az + fz * 6 - 4, ax + fx * 12 + 4, ay + 4, az + fz * 12 + 4, c => {
+    for (let k = 6; k <= 12; k++) for (let o = -3; o <= 3; o++) { const x = ax + fx * k + px * o, z = az + fz * k + pz * o, g = c.ground(x, z), h = Math.round(2.5 - Math.abs(o) * 0.7 - (k - 6) * 0.25 + H(x, 0, z, P.seed) * 0.8); for (let q = 1; q <= h; q++) c.soft(x, g + q, z, H(x, q, z, P.seed) < 0.6 ? B.gravel : P.rough(x, g + q, z)); }
+  }, 2);
+  plan.mark(ax + fx * 2 + px * 2, ay, az + fz * 2 + pz * 2, { t: 'mouth' });
+  under(plan).push({ name: 'adit', entry: [ax + fx * 3, ay + 1, az + fz * 3], targets: [[sx, my, sz]] });
 }

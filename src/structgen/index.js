@@ -21,13 +21,18 @@ import { planDungeon } from './dungeon.js';
 import { planRuin } from './ruins.js';
 import { planHomestead, planBattlefield, planSiegeCamp, planPlaguePit } from './sites.js';
 import { hash3 } from '../noise.js';
-import { planRuinedGate } from './classic.js';
-import { EMPIRE_PLANNERS, EMPIRE_ELEMENTS } from './empire.js';   // empire seats, outposts, war camps (empires builder)
+import { planShrine, planWaystation, planInn, planFishingHut, planLighthouse } from './wayside.js';
+import { planCitadel, planShipwreck } from './sea.js';
+import { planRealmRoads } from './land.js';
+import { planRuinedGate, planOceanRuin, planBuriedTreasure, planDesertWell, planFossil, planValleyGate, planDungeonRoom } from './classic.js';
+import { EMPIRE_PLANNERS, EMPIRE_ELEMENTS, EMPIRE_SCENE } from './empire.js';   // empire seats, outposts, war camps (empires builder)
 
 export const PLANNERS = {
   castle: planCastle, settlement: planVillage, village_ruin: planVillage, manor: planManor, mine: planMine, dungeon: planDungeon,
   tower: planRuin, hall: planRuin, homestead: planHomestead, burned_farmstead: planHomestead,
   battlefield: planBattlefield, siege_camp: planSiegeCamp, plague_pit: planPlaguePit, ruined_gate: planRuinedGate,
+  ocean_ruin: planOceanRuin, buried_treasure: planBuriedTreasure, desert_well: planDesertWell, fossil: planFossil, valley_gate: planValleyGate, dungeon_room: planDungeonRoom, citadel: planCitadel, shipwreck: planShipwreck, realm_roads: planRealmRoads,
+  shrine: planShrine, waystation: planWaystation, inn: planInn, fishing_hut: planFishingHut, lighthouse: planLighthouse,
   ...EMPIRE_PLANNERS,
 };
 export const isStructgenKind = k => k in PLANNERS;
@@ -43,7 +48,7 @@ export function planFor(site, terrain, seed) {
     p = PLANNERS[kind](site, terrain, seed);
     p._seed = seed;
     CACHE.set(key, p);
-    if (CACHE.size > 48) CACHE.delete(CACHE.keys().next().value);
+    if (CACHE.size > 192) CACHE.delete(CACHE.keys().next().value);   // dense layers: a chunk's neighbourhood holds many plans
   } else { CACHE.delete(key); CACHE.set(key, p); if (p.site !== site && p.site.r) site.r = p.site.r; }
   site.plan = p;
   return p;
@@ -65,6 +70,20 @@ export const ELEMENTS = {
   hall: { footprint: [12, 26], needs: { dry: true, flat: 3 }, relations: ['secluded', 'marks'], joins: { rubbleFan: true, overgrowth: 'forest' }, living: 0 },
   battlefield: { footprint: [18, 36], needs: { dry: true, open: true }, relations: ['below', 'near-road'], joins: { churned: true }, living: 0 },
   siege_camp: { footprint: [16, 26], needs: { dry: true }, relations: ['faces'], joins: { trampled: true }, living: 0 },
+  ocean_ruin: { footprint: [8, 30], needs: { water: 'ocean floor' }, relations: ['below', 'near-shore'], joins: { kelp: true }, living: 0 },
+  buried_treasure: { footprint: [1, 4], needs: { beach: true }, relations: ['hidden', 'charted'], joins: {}, living: 0 },
+  desert_well: { footprint: [3, 4], needs: { desert: true }, relations: ['near-road'], joins: {}, living: 0 },
+  fossil: { footprint: [4, 14], needs: { depth: 9 }, relations: ['below'], joins: {}, living: 0 },
+  realm_roads: { footprint: [0, 2560], needs: {}, relations: ['leads-to'], joins: { road: true }, living: 0 },
+  shipwreck: { footprint: [10, 32], needs: { coast: true }, relations: ['near-shore', 'charted'], joins: { kelp: true }, living: 0 },
+  citadel: { footprint: [30, 36], needs: { water: 'deep ocean' }, relations: ['below', 'guards'], joins: { kelp: true }, living: 0 },
+  dungeon_room: { footprint: [4, 6], needs: { depth: 10 }, relations: ['below'], joins: {}, living: 0 },
+  shrine: { footprint: [3, 6], needs: {}, relations: ['near-road'], joins: {}, living: 0 },
+  waystation: { footprint: [5, 8], needs: {}, relations: ['near-road'], joins: {}, living: 0.25 },
+  inn: { footprint: [14, 30], needs: { road: 'near' }, relations: ['near-road'], joins: { road: 'yard' }, living: 0.25 },
+  fishing_hut: { footprint: [6, 16], needs: { water: 'shore' }, relations: ['near-water'], joins: { jetty: true }, living: 0.25 },
+  lighthouse: { footprint: [5, 12], needs: { coast: true }, relations: ['overlooks'], joins: {}, living: 0.25 },
+  valley_gate: { footprint: [20, 40], needs: { slot: 'valley mouth' }, relations: ['guards', 'frames'], joins: { rubbleFan: true }, living: 0 },
   ruined_gate: { footprint: [8, 16], needs: { any: 'land or shallow sea' }, relations: ['marks', 'near-road'], joins: { scorch: true }, living: 0 },
   ...EMPIRE_ELEMENTS,
   plague_pit: { footprint: [8, 24], needs: { dry: true }, relations: ['outside', 'near-road'], joins: { fence: true }, living: 0 },
@@ -103,14 +122,38 @@ export const LOOT_ROOM = {
 
 // ---- adapter for the composition layer (src/terrain/compose): registerRenderer('structgen', sceneRenderer())
 // maps its structure elements to structgen kinds; elements it does not know are left to others.
-export const SCENE_KIND = { castle_ruin: 'castle', siege_camp: 'siege_camp', burned_village: 'village_ruin', ruined_watchtower: 'tower', hermitage: 'homestead' };
+export const SCENE_KIND = { castle_ruin: 'castle', siege_camp: 'siege_camp', burned_village: 'village_ruin', ruined_watchtower: 'tower', hermitage: 'homestead', ...EMPIRE_SCENE };
 export function sceneRenderer(terrainOf) {
   return {
     build(cv, el, scene, gen) {
+      if (el.slot) { const f = fillSlot(el.slot, { terrain: terrainOf(gen), seed: gen.seed }); if (f) f.plan.emit(cv, cv.ox, 1, cv.oz, cv.ox + 15, 383, cv.oz + 15); return; }
       const kind = SCENE_KIND[el.name] || (PLANNERS[el.kind] ? el.kind : null);
       if (!kind) return;
       const r = placeFromScene({ kind, x: el.x, z: el.z, y: kind === 'castle' || kind === 'village_ruin' ? undefined : el.y, id: el.id, living: false }, { terrain: terrainOf(gen), seed: gen.seed });
       if (r) r.plan.emit(cv, cv.ox, 1, cv.oz, cv.ox + 15, 383, cv.oz + 15);
     },
   };
+}
+
+// ---- slots from region compositions (src/terrain/compose; e.g. the guarded valley) ----
+// The worldgen builder plans the landscape and hands structgen slots; structgen fills each with a unique,
+// story-driven build. A slot: { kind, x, z, y?, id?, facing (dir 0..3 the approach comes from / the valley
+// opens toward), span? (half-width of a valley mouth), approach? ([[x, z], ...] path to follow), river?
+// ([[x, z], ...] to lay a village along), story? (lore kind or event hint), dark? (a dark power holds it) }.
+// Kinds: dark_castle | castle (on the overlook), valley_gate | gatehouse_ruin (across the mouth),
+// village_ruin (along the river), mine_mouth (an adit in a slope facing `facing`), and any PLANNERS kind.
+export const SLOT_KIND = { dark_castle: 'castle', castle: 'castle', valley_gate: 'valley_gate', gatehouse_ruin: 'valley_gate', village_ruin: 'village_ruin', village: 'village_ruin', mine_mouth: 'mine', mine: 'mine', monastery: 'hall', watchtower: 'tower' };
+export function fillSlot(slot, ctx) {
+  const kind = SLOT_KIND[slot.kind] || (PLANNERS[slot.kind] ? slot.kind : null);
+  if (!kind) return null;
+  const T = ctx.terrain, seed = ctx.seed | 0, id = slot.id ?? ((hash3(slot.x | 0, 37, slot.z | 0, seed) * 2147483647) | 0);
+  const site = { type: kind, kind, x: slot.x | 0, z: slot.z | 0, y: slot.y ?? T.ground(slot.x | 0, slot.z | 0), id, r: (ELEMENTS[kind]?.footprint?.[1]) || 30, living: false, slot,
+    dark: slot.dark || slot.kind === 'dark_castle', facing: slot.facing, approach: slot.approach, span: slot.span, river: slot.river };
+  if (kind === 'mine') {
+    // the adit faces out of the slope; the workings lie 14 blocks into the hill at the mouth's level
+    const [fx, fz] = [[1, 0], [-1, 0], [0, 1], [0, -1]][slot.facing ?? 0], my = slot.y ?? T.ground(slot.x | 0, slot.z | 0) + 1;
+    site.adit = { x: slot.x | 0, z: slot.z | 0, facing: slot.facing ?? 0 }; site.x = (slot.x | 0) - fx * 14; site.z = (slot.z | 0) - fz * 14; site.y = my; site.r = 70;
+  }
+  if (kind === 'hall' || kind === 'tower') site.kind = site.type = kind;
+  return { site, plan: planFor(site, T, seed) };
 }

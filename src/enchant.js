@@ -362,7 +362,7 @@ export function repairMaterial(d) {
   if (n.startsWith('skycrystal_')) return x => x === 'skycrystal';
   if (n.startsWith('embersteel_')) return x => x === 'embersteel_ingot';
   if (n.startsWith('leather_')) return x => x === 'leather';
-  if (n === 'drift_wings') return x => x === 'hush_echo';
+  if (n === 'drift_wings') return x => x === 'dusk_membrane' || x === 'night_membrane';   // classic: phantom membrane mends elytra (balance.js REALM.wings)
   return null;
 }
 // -> { result, cost, use: right-hand items consumed, tooExpensive } or null when nothing happens

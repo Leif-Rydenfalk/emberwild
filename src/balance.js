@@ -18,16 +18,17 @@ export const TOOL_TIERS = {
   stone: { speed: 4, durability: 131, harvest: 1 },
   iron: { speed: 6, durability: 250, harvest: 2 },
   golden: { speed: 12, durability: 32, harvest: 0 },
+  copper: { speed: 5, durability: 190, harvest: 1 },          // classic copper tools (1.21.9): between stone and iron
   skycrystal: { speed: 8, durability: 1561, harvest: 3 },
   embersteel: { speed: 9, durability: 2031, harvest: 4 },
 };
-const tierRow = (w, s, i, g, d, n) => ({ wooden: w, stone: s, iron: i, golden: g, skycrystal: d, embersteel: n });
+const tierRow = (w, s, i, g, d, n, c) => ({ wooden: w, stone: s, iron: i, golden: g, skycrystal: d, embersteel: n, copper: c ?? s });
 // attack damage (half-hearts, the full-charge hit) and attack speed (swings per second) per kind and tier
 export const TOOL_DAMAGE = {
-  sword: tierRow(4, 5, 6, 4, 7, 8),
-  axe: tierRow(7, 9, 9, 7, 9, 10),
-  pickaxe: tierRow(2, 3, 4, 2, 5, 6),
-  shovel: tierRow(2.5, 3.5, 4.5, 2.5, 5.5, 6.5),
+  sword: tierRow(4, 5, 6, 4, 7, 8, 5),
+  axe: tierRow(7, 9, 9, 7, 9, 10, 9),
+  pickaxe: tierRow(2, 3, 4, 2, 5, 6, 3),
+  shovel: tierRow(2.5, 3.5, 4.5, 2.5, 5.5, 6.5, 3.5),
   hoe: tierRow(1, 1, 1, 1, 1, 1),
 };
 export const ATTACK_SPEED = {
@@ -55,10 +56,6 @@ export const CROSSBOW = { chargeTicks: 25, quickPer: 5, power: 3.15 / 3.0, damag
 export const SPEAR = { minPull: 10, speed: 2.5, damage: 8, returnSpeed: 0.05, harpoonPer: 2.5, undertowPer: 1.2 };
 export const PEARL = { fallDamage: 5, cooldown: 20, speed: 1.5, grav: 0.03 };
 // mace smash: extra damage per block fallen beyond 1.5: +4 for the first 3, +2 for the next 5, +1 after that
-// blast resistance (classic values; systems/parity/mobworld.js resistance(): pick blocks from hardness 1.5 resist 6, hardness 50+ 1200, liquids 100)
-export const BLAST = { stone: 6, cobblestone: 6, stone_bricks: 6, bricks: 6, sandstone: 0.8, obsidian: 1200, crying_obsidian: 1200, weeping_obsidian: 1200, soul_anchor: 1200,
-  anvil: 1200, chipped_anvil: 1200, damaged_anvil: 1200, oak_planks: 3, birch_planks: 3, pine_planks: 3, oak_log: 2, glass: 0.3, oak_leaves: 0.2, dirt: 0.5, grass: 0.6, sand: 0.5, gravel: 0.6,
-  water: 100, lava: 100, iron_block: 6, gold_block: 6, chest: 2.5, crafting_table: 2.5, blastkeg: 0, ice: 0.5, snow_block: 0.2, white_wool: 0.8, glimmer_trace: 0, glimmer_torch: 0, torch: 0 };
 export const MACE = { minFall: 1.5 };
 export function maceBonus(fall) {
   if (!(fall > MACE.minFall)) return 0;
@@ -76,6 +73,7 @@ export const ARMOR = {
   chain: { points: [2, 5, 4, 1], toughness: 0, knockResist: 0, durMul: 15 },
   iron: { points: [2, 6, 5, 2], toughness: 0, knockResist: 0, durMul: 15 },
   golden: { points: [2, 5, 3, 1], toughness: 0, knockResist: 0, durMul: 7 },
+  copper: { points: [2, 4, 3, 1], toughness: 0, knockResist: 0, durMul: 11 },   // classic copper armour (1.21.9)
   skycrystal: { points: [3, 8, 6, 3], toughness: 2, knockResist: 0, durMul: 33 },
   embersteel: { points: [3, 8, 6, 3], toughness: 3, knockResist: 0.1, durMul: 37 },
 };
@@ -264,6 +262,32 @@ export const MOB_STATS = {
   greymaw: { health: 8, damage: 4 },                        // wolf
 };
 // our danger layer on top of classic Normal: danger 1 = Normal, each level above adds 60% health and damage
+// ---- illagers, patrols, raids, the omen and the hero (classic Java numbers; our names in brackets) ----
+// pillager [reaver]: 24 hp, crossbow 3.5-5 (Normal), drops its crossbow 8.5%; vindicator [cleaver] 24 hp, axe 13;
+// evoker [hexwright] 24 hp, fangs 6, three vexes per cast, always drops the totem [undying knot]; vex [rift wisp]
+// 14 hp, 9 damage, lives 30-119 s; ravager [ironhorn] 100 hp, 12; witch [bog crone] 26 hp; captain carries the banner.
+export const ILLAGERS = {
+  reaver: { classic: 'pillager', health: 24, crossbow: [3.5, 5], dropCrossbow: 0.085, charge: 25, hold: [20, 40], range: 8, power: 1.6 / 3.0 },
+  cleaver: { classic: 'vindicator', health: 24, damage: 13 },
+  hexwright: { classic: 'evoker', health: 24, fangs: 6, vexPerCast: 3, totem: 1, summonCd: 340, fangCd: 100 },
+  rift_wisp: { classic: 'vex', health: 14, damage: 9, lifeTicks: [600, 2380] },
+  ironhorn: { classic: 'ravager', health: 100, damage: 12 },
+  bog_crone: { classic: 'witch', health: 26 },
+};
+// patrols (PatrolSpawner): first check after 12000 ticks, then every 12000 + rand(1200) (10-11 min); only from
+// day 5, by day, one chance in five; not while the player is in a village; 24-48 blocks from the player; block
+// light at the spot <= 8; size ceil(local difficulty) + 1, the first is the banner captain. Ours: never in the
+// safe ring round spawn (spawns.js dangerAt 0), and at most 5.
+export const PATROL = { first: 12000, every: 12000, jitter: 1200, minDays: 5, chance: 0.2, maxBlockLight: 8, dist: [24, 48], villageR: 64, maxSize: 5 };
+export const localDifficulty = (diff, danger = 1) => ({ peaceful: 0, easy: 1, normal: 2, hard: 3 }[diff] ?? 2) * Math.min(2.25, 0.75 + 0.5 * Math.max(0, danger));
+export const patrolSize = (diff, danger = 1) => Math.max(1, Math.min(PATROL.maxSize, Math.ceil(localDifficulty(diff, danger)) + 1));
+// the omen (Bad Omen): 120000 ticks, levels 1-5 stack per captain; raids: waves easy 3, normal 5, hard 7, one more
+// with omen > 1, 300 ticks between waves, given up after 48000; the hero (Hero of the Village) lasts 48000 ticks at
+// the omen level: trades cost max(1, floor((0.3 + 0.0625 (level - 1)) x base)) less, and folk within 5 blocks toss
+// a gift every 600 + rand(6000) ticks.
+export const OMEN = { ticks: 120000, maxLevel: 5 };
+export const RAID = { waves: { easy: 3, normal: 5, hard: 7 }, bonusWave: 1, pause: 300, timeout: 48000 };
+export const HERO = { ticks: 48000, giftCd: [600, 6600], giftR: 5, cut: (level, base) => Math.max(1, Math.floor((0.3 + 0.0625 * (level - 1)) * base)) };
 export const DANGER = { perLevel: 0.6, wardChance: 0.3 };
 export const dangerMul = danger => (danger > 1 ? 1 + (danger - 1) * DANGER.perLevel : 1);
 // monsters spawn only at block light 0 (classic since 1.18)
@@ -295,13 +319,13 @@ export function balanceBlock(d) {
 }
 // called by registerItem before maxStack is settled
 export function balanceItem(d) {
-  const m = /^(wooden|stone|iron|golden|gold|skycrystal|embersteel)_(pickaxe|axe|shovel|sword|hoe)$/.exec(d.name);
+  const m = /^(wooden|stone|iron|golden|gold|copper|skycrystal|embersteel)_(pickaxe|axe|shovel|sword|hoe)$/.exec(d.name);
   if (m) {
     const t = m[1] === 'gold' ? 'golden' : m[1], k = m[2], T = TOOL_TIERS[t];
     Object.assign(d, { tool: TOOL_KIND_OF[k], speed: T.speed, tier: T.harvest, durability: T.durability, damage: TOOL_DAMAGE[k][t], attackSpeed: ATTACK_SPEED[k][t] });
     return d;
   }
-  const a = /^(leather|chain|iron|golden|gold|skycrystal|embersteel)_(helmet|chestplate|leggings|boots)$/.exec(d.name);
+  const a = /^(leather|chain|iron|golden|gold|copper|skycrystal|embersteel)_(helmet|chestplate|leggings|boots)$/.exec(d.name);
   if (a && d.armor) {
     const mat = a[1] === 'gold' ? 'golden' : a[1], slot = ARMOR_SLOT_NAMES.indexOf(a[2]), A = ARMOR[mat];
     d.armor = Object.assign({}, d.armor, { slot, points: A.points[slot], toughness: A.toughness, knockResist: A.knockResist });
@@ -503,9 +527,13 @@ export const CLASSIC = {
     ],
   },
 };
+// classic pack sizes (Java spawn table min/max; each member is placed and checked on its own, up to 6 blocks from the first)
+export const SPAWN_PACKS = { overworld: { monster: { mirewalker: [4, 4], dune_walker: [4, 4], bone_archer: [4, 4], frost_archer: [4, 4], crawler: [4, 4], bloomer: [4, 4], voidling: [1, 4], bog_crone: [1, 1] } } };
+export const PACK_SPREAD = 6;
 export function balanceSpawns(SPAWNS) {
   for (const [dim, cats] of Object.entries(CLASSIC.spawnWeights)) for (const [cat, ws] of Object.entries(cats))
     for (const en of SPAWNS[dim]?.[cat] || []) if (!en.added && !en.structure && !en.slimeChunk && ws[en.type] !== undefined) en.w = ws[en.type];
+  for (const [dim, cats] of Object.entries(SPAWN_PACKS)) for (const [cat, ns] of Object.entries(cats)) for (const en of SPAWNS[dim]?.[cat] || []) if (!en.structure && ns[en.type]) en.n = ns[en.type].slice();
   return SPAWNS;
 }
 
@@ -520,7 +548,7 @@ export const PARITY = {
   HIVE: { max: 3, out: 600, honeyMax: 5 },
   GATEWAY: { ring: 96, count: 20, far: 1000, y: 75 },
   SCAFFOLD: { reach: 6 },
-  CART: { max: 0.4, drag: 0.997, dragEmpty: 0.96, slope: 0.0078125, boost: 0.06, brake: 0.5, push: 0.006 },
+  CART: { max: 0.4, drag: 0.997, dragEmpty: 0.96, slope: 0.0078125, boost: 0.06, brake: 0.5, push: 0.006, kilnFuel: 3600, kilnSpeed: 0.2 },
   BOAT: { accel: 0.04, back: 0.005, turn: 0.05, water: 0.9, land: 0.45, w: 1.375, h: 0.5625 },
   GLIDE: { wearEvery: 20, rocket: 1.5, rocketTicks: 22 },
   GLIM: { maxWire: 4096, perTick: 4000, ramLimit: 12, funnelTicks: 8, torchBurn: 8, torchWindow: 60, torchRest: 160, plateDelay: 20, sensorRange: 8, sensorTicks: 30, sensorCooldown: 10, lampOff: 4 },
@@ -540,7 +568,7 @@ export const TAMING = {
 export const HORSE = {
   maxTemper: 100, temperOnBuck: 5, rideCheck: 50,   // ridden untamed: each tick 1 in 50 it decides: rand(100) < temper tames, else +5 temper and a buck
   // feeding: [heal, temper, foal growth ticks]
-  food: { wheat: [2, 3, 20], sugar: [1, 3, 30], apple: [3, 3, 60], golden_carrot: [4, 5, 60], golden_apple: [10, 10, 240], hay_bale: [20, 0, 180] },
+  food: { wheat: [2, 3, 20], sugar: [1, 3, 30], apple: [3, 3, 60], golden_carrot: [4, 5, 60], golden_apple: [10, 10, 240], hay_bale: [20, 0, 180], straw_bale: [20, 0, 180] },   // straw bale: our hay block (blocks.js 171)
   donkey: { speed: 0.175, jump: 0.5 }, mule: { speed: 0.175, jump: 0.5 },   // donkeys and mules: fixed speed and jump, random health
   chestSlots: 15,
   baseSpeed: 0.225,   // the average horse; the riding code scales the mount's feel by speed / baseSpeed
@@ -562,20 +590,23 @@ export const jumpCharge = t => (t >= 18 ? 1 : 0.4 + 0.4 * Math.max(0, t) / 18);
 // blaze = lampwraith, ghast = cinder imp, wither skeleton = charred skeleton, shulker = pale shell.
 export const REALM = {
   // piglin: 16 hp, golden sword hit 8 (normal); admires gold 6 s; anger 30 s at 16 blocks; zombifies after 15 s outside its realm
-  haggler: { health: 16, damage: 8, admireTicks: 120, angerTicks: 600, angerRange: 16, zombifyTicks: 300, goldArmorCalms: true },
+  haggler: { health: 16, damage: 8, admireTicks: 120, angerTicks: 600, angerRange: 16, zombifyTicks: 300, goldArmorCalms: true,
+    babyChance: 0.2, crossbowChance: 0.5, crossbowTicks: 40, boltPower: 1.4, weaponDrop: 0.085,           // 20% young (never grow), half carry crossbows; held weapon 8.5% (+1%/looting)
+    soulRange: 8, soulRepel: ['soul_lantern', 'hanging_soul_lantern', 'soul_torch', 'soul_campfire', 'soul_fire', 'soul_wall_torch'] },
   thane: { health: 50, damage: 13, xp: 20 },                                  // brute: golden axe, always hostile, no barter
   greyed_haggler: { health: 20, damage: 8, angerTicks: 600, groupRange: 20, drops: { raw_meat: [0, 1, 1], gold_nugget: [0, 1, 1], gold_ingot: [1, 1, 0.025] } },
   // hoglin: 40 hp, 3-8 (normal), strong upward knock; breeds on crimson fungus; avoids warped fungus, portals, anchors within 7 blocks
-  boar: { health: 40, damageMin: 3, damageMax: 8, knockUp: 0.5, repelRange: 7, zombifyTicks: 300, breed: 'ember_fungus', repel: ['glimmer_fungus', 'ember_portal', 'soul_anchor'], drops: { cinder_pork: [2, 4, 1], leather: [0, 1, 1] }, xp: 5 },
+  boar: { health: 40, damageMin: 3, damageMax: 8, knockUp: 0.5, repelRange: 7, outnumberRange: 8, zombifyTicks: 300, breed: 'ember_fungus', repel: ['glimmer_fungus', 'ember_portal', 'soul_anchor'], drops: { cinder_pork: [2, 4, 1], leather: [0, 1, 1] }, xp: 5 },
   greyed_boar: { health: 40, damageMin: 3, damageMax: 8, drops: { raw_meat: [1, 3, 1] }, xp: 5 },
   // blaze: 20 hp, melee 6, a volley of 3 small fireballs (5 each), 0-1 rod (our ember core), 10 xp
   lampwraith: { health: 20, damage: 6, fireball: 5, volley: 3, volleyGap: 6, volleyCooldown: 100, drops: { ember_core: [0, 1, 1] }, xp: 10 },
   // ghast: 10 hp, fireball power 1, 0-2 gunpowder, 0-1 tear, 5 xp
-  imp: { health: 10, drops: { wail_tear: [0, 1, 1], blast_powder: [0, 2, 1] }, xp: 5 },
+  imp: { health: 10, blast: 1, impact: 6, returnDamage: 1000, drops: { wail_tear: [0, 1, 1], blast_powder: [0, 2, 1] }, xp: 5 },
   // wither skeleton: 20 hp, stone sword 8, wither 10 s, coal 0-1 (1/3), bones 0-2, skull 2.5%
   charred: { health: 20, damage: 8, witherTicks: 200, skull: 0.025, coal: 1 / 3, xp: 5 },
   // shulker: 30 hp, bullet 4, levitation 10 s, shell 50% (+6.25% per looting)
   shell: { health: 30, bullet: 4, levitationTicks: 200, shellChance: 0.5, perLooting: 0.0625 },
+  glimmerArrow: { glowTicks: 200 },                                           // spectral arrow: glowing 10 s
   wings: { durability: 432, repair: 'dusk_membrane', mendPerMembrane: 108 },  // elytra: phantom membrane repairs 25% (108)
   // the piglin barter table (Java 1.16.2+): 18 entries, total weight 459
   barter: [

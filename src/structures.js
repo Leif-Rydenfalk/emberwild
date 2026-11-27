@@ -5,12 +5,15 @@
 import { hash3, mulberry } from './noise.js';
 import { BY_NAME as B, ITEMS, BED } from './blocks.js';
 import './gameplay_blocks.js';
+import { landmarkSite, waysideSite, realmRoadSite, REALM } from './structgen/land.js';
 import { planFor, isStructgenKind, sceneRenderer, placeFromScene, SCENE_KIND } from './structgen/index.js';
+import { realmSeatsNear } from './structgen/empire.js';
 import { tableFor, rollTable, weather, rngAt, CLASSIC_KINDS } from './structgen/loot.js';
 import { composeChest } from './structgen/contents.js';
 import { storyFor } from './structgen/story.js';
 import { Rand } from './structgen/core.js';
-import { biomeGroup } from './structgen/palette.js';
+import { biomeGroup, parentBiome } from './structgen/palette.js';
+import { STRUCTURES as BIOME_STRUCTURES } from './terrain/biomes.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { worldTerrain } from './structgen/terrain.js';
 import { registerRenderer } from './terrain/compose/registry.js';
@@ -18,6 +21,9 @@ import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
 import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
 import { SCENE_LOOT } from './structgen/teach.js';
+import { REALM_KINDS, REALM_FOOT } from './structgen/realm_index.js';   // lore & realms: bastions (4 kinds), ember fortress, fossils
+import { BASTION_KINDS } from './structgen/realm_bastion.js';
+const isRealmPlan = k => REALM_KINDS.has(k) || k === 'realm_seat';   // + the empires' realm seats (structgen/empire.js)
 
 const WORLD_H = 384, SEA = 120;
 let ACTIVE = null;
@@ -28,7 +34,10 @@ registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = world
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
   settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.6 }, watchtower: { cell: 4400, p: 0.8 },
-  vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},   // vault: trial-chamber analogue, classic 34-chunk spacing
+  vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},
+  // the density layers (structgen/land): a landmark every ~640 blocks (castles of every size, towns and
+  // cities, manors), and a wayside place every ~128 (homes, inns, waystations, shrines, towers, huts)
+  landmark: { cell: 640, p: 0.9 }, wayside: { cell: 112, p: 0.95 },   // vault: trial-chamber analogue, classic 34-chunk spacing
 };
 const SETTLE_BIOMES = { plains: 'oak', meadow: 'birch', forest: 'oak', birch_forest: 'birch', pine_taiga: 'pine', snowy_tundra: 'pine', desert: 'mud', savanna: 'amber' };
 
@@ -110,6 +119,8 @@ export class Structures {
     if (this.sites.has(key)) return this.sites.get(key);
     let s = this._raw(type, gx, gz);
     if (s && PRIO[type] !== undefined && this._crowded(s, type, gx, gz)) s = null;
+    // the ground round the world's spawn (beside the waystone) stays open: no footprint within 40 blocks
+    if (s && !this._wsBusy) { const w = this.waystone(); if (Math.hypot(s.x - w.x, s.z - w.z) < (s.foot || s.r + 6) + SPAWN_CLEAR) s = null; }
     if (this.sites.size > 40000) this.sites.clear();
     this.sites.set(key, s);
     return s;
@@ -177,9 +188,9 @@ export class Structures {
       if (this.settlementNear(x, z, 160)) continue;
       const bn = g.biomes[c.biome].name;
       let kind;
-      if (c.water > c.h) { if (bn !== 'ocean' && bn !== 'deep_ocean') continue; if (c.h < SEA - 34) continue; kind = 'sunken'; }
+      if (c.water > c.h) { if (!isOcean(bn)) continue; if (c.h < SEA - 34) continue; kind = 'sunken'; }
       else if (c.river < 4 || c.lake || c.road) continue;
-      else if (bn === 'desert' || bn === 'badlands') kind = 'desert_ruin';
+      else if (biomeGroup(bn) === 'desert') kind = 'desert_ruin';
       else if (bn === 'rainforest' || bn === 'swamp') kind = 'jungle_ruin';
       else if (bn === 'snowy_peaks' || bn === 'stony_peaks') continue;
       else kind = this.h(gx, 50, gz) < 0.5 ? 'tower' : 'hall';
@@ -210,13 +221,31 @@ export class Structures {
   waystone() {
     if (this._wv !== null) return this._wv;
     const g = this.gen;
+    this._wsBusy = true;   // site checks below must not ask for the waystone while it is being found
     for (let r = 0; r < 3000; r += 12) for (let a = 0; a < 12; a++) {
       const x = Math.round(Math.cos(a / 12 * 6.283) * r) + 18, z = Math.round(Math.sin(a / 12 * 6.283) * r) + 18, c = g.col(x, z);
-      if (c.water < 0 && c.h > SEA + 1 && c.h < 200 && c.river > 6 && !c.road && g._slope(x, z, c.h) <= 1) return (this._wv = { type: 'waystone', x, z, y: c.h, r: 5, id: 77 });
+      if (!(c.water < 0 && c.h > SEA + 1 && c.h < 200 && c.river > 6 && !c.road && g._slope(x, z, c.h) <= 1)) continue;
+      // open, level ground all round (the world's spawn stands here): within 2 blocks over a 12-block ring,
+      // no trees or rock walls hemming it in
+      let ok = true; for (let k = 0; k < 16 && ok; k++) { const t = k / 16 * 6.283; for (const rr of [5, 9, 12]) { const q = g.col(Math.round(x + Math.cos(t) * rr), Math.round(z + Math.sin(t) * rr)); if (Math.abs(q.h - c.h) > 2 || q.water >= 0) { ok = false; break; } } }
+      if (ok) return (this._wsBusy = false, this._wv = { type: 'waystone', x, z, y: c.h, r: 5, id: 77 });
     }
-    return (this._wv = { type: 'waystone', x: 18, z: 18, y: g.col(18, 18).h, r: 5, id: 77 });
+    return (this._wsBusy = false, this._wv = { type: 'waystone', x: 18, z: 18, y: g.col(18, 18).h, r: 5, id: 77 });
   }
 
+  // nearest buried treasure within ~2 km (for charts)
+  treasureNear(x, z) {
+    const C = CLASSIC_SITES.buried_treasure.cell, gx0 = Math.floor(x / C), gz0 = Math.floor(z / C);
+    let best = null, bd = 1e18;
+    for (let r = 0; r <= 6 && !best; r++) for (let gx = gx0 - r; gx <= gx0 + r; gx++) for (let gz = gz0 - r; gz <= gz0 + r; gz++) {
+      if (Math.max(Math.abs(gx - gx0), Math.abs(gz - gz0)) !== r) continue;
+      const s = this._cell('buried_treasure', gx, gz); if (s) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; best = s; } }
+    }
+    return best;
+  }
+  // ---- density layers ----
+  _site_landmark(gx, gz) { return landmarkSite(this, gx, gz); }
+  _site_wayside(gx, gz) { return waysideSite(this, gx, gz); }
   // the first places a new player meets: a few small abandoned farmsteads 150-650 blocks from the centre,
   // each a still life of the basics (a cold kiln with ore, a workbench, a tilled plot with seeds and a hoe)
   starters() {
@@ -231,7 +260,7 @@ export class Structures {
         const s = { type: 'homestead', kind: 'homestead', starter: true, living: false, x, z, y: c.h, r: 22, id: (90001 + k * 7919) | 0 };
         s.foot = footOf(s);
         if (out.some(o => Math.hypot(o.x - x, o.z - z) < o.foot + s.foot + SPACING) || this._crowded(s, 'homestead', 1e9, 1e9)) continue;
-        const w = this.waystone(); if (Math.hypot(w.x - x, w.z - z) < s.foot + 10 + SPACING) continue;
+        const w = this.waystone(); if (Math.hypot(w.x - x, w.z - z) < s.foot + SPAWN_CLEAR) continue;
         out.push(s); break;
       }
     }
@@ -252,7 +281,7 @@ export class Structures {
   near(dim, x0, z0, x1, z1) {
     const out = [];
     if (dim === 0) {
-      for (const t of ['settlement', 'ruin', 'watchtower', 'vault']) {
+      for (const t of ['settlement', 'ruin', 'watchtower', 'vault', 'landmark', 'wayside']) {
         const S = RARITY[t].cell;
         const pad = FOOT_MAX[t] + 8;
         for (let gx = Math.floor((x0 - pad) / S); gx <= Math.floor((x1 + pad) / S); gx++) for (let gz = Math.floor((z0 - pad) / S); gz <= Math.floor((z1 + pad) / S); gz++) {
@@ -261,9 +290,12 @@ export class Structures {
         }
       }
       this._nearSpecs(out, x0, z0, x1, z1);
+      // realm roads (one plan per realm, bucketed by chunk)
+      const RS = REALM * 640;
+      for (let rx = Math.floor(x0 / RS); rx <= Math.floor(x1 / RS); rx++) for (let rz = Math.floor(z0 / RS); rz <= Math.floor(z1 / RS); rz++) { const r = realmRoadSite(this, rx, rz); if (r) out.push(r); }
       for (const t of this.starters()) if (t.x + t.foot >= x0 && t.x - t.foot <= x1 && t.z + t.foot >= z0 && t.z - t.foot <= z1) out.push(t);
       const w = this.waystone();
-      if (w.x + 8 >= x0 && w.x - 8 <= x1 && w.z + 8 >= z0 && w.z - 8 <= z1) out.push(w);
+      if (w.x + 10 >= x0 && w.x - 10 <= x1 && w.z + 10 >= z0 && w.z - 10 <= z1) out.push(w);   // its clearing reaches 9.5 out
     } else if (dim === 1) {
       const S = 256;
       for (let gx = Math.floor((x0 - 24) / S); gx <= Math.floor((x1 + 24) / S); gx++) for (let gz = Math.floor((z0 - 24) / S); gz <= Math.floor((z1 + 24) / S); gz++) {
@@ -281,10 +313,24 @@ export class Structures {
       }
       const BS = 432;   // bastion ruins: the classic 27-chunk regions, 60% bastion (the rest is the hall-and-bridge fortress)
       for (let gx = Math.floor((x0 - 20) / BS); gx <= Math.floor((x1 + 20) / BS); gx++) for (let gz = Math.floor((z0 - 20) / BS); gz <= Math.floor((z1 + 20) / BS); gz++) {
-        if ((gx === 0 && gz === 0) || this.h(gx, 71, gz) > 0.6) continue;
-        const s = { type: 'bastion', kind: 'bastion', x: gx * BS + 60 + Math.floor(this.h(gx, 72, gz) * (BS - 120)), z: gz * BS + 60 + Math.floor(this.h(gx, 73, gz) * (BS - 120)), y: 40, r: 16, id: (gx * 3571 + gz * 2741 + 6) | 0 };
-        if (s.x + 17 >= x0 && s.x - 17 <= x1 && s.z + 17 >= z0 && s.z - 17 <= z1) out.push(s);
+        if (gx === 0 && gz === 0) continue;
+        // classic nether complex: bastion 3 : fortress 2 per region (balance.js REALM.complex); a bastion is one of four kinds
+        const bx = gx * BS + 60 + Math.floor(this.h(gx, 72, gz) * (BS - 120)), bz = gz * BS + 60 + Math.floor(this.h(gx, 73, gz) * (BS - 120));
+        const s = this.h(gx, 71, gz) > 0.6
+          ? { type: 'ember_fortress', kind: 'ember_fortress', x: bx, z: bz, y: 58, r: REALM_FOOT.ember_fortress, foot: REALM_FOOT.ember_fortress, id: (gx * 3571 + gz * 2741 + 9) | 0 }
+          : { type: 'bastion', kind: 'bastion', variant: BASTION_KINDS[Math.floor(this.h(gx, 74, gz) * 4) & 3], x: bx, z: bz, y: 40, r: REALM_FOOT.bastion, foot: REALM_FOOT.bastion, id: (gx * 3571 + gz * 2741 + 6) | 0 };
+        const F = s.foot + 1;
+        if (s.x + F >= x0 && s.x - F <= x1 && s.z + F >= z0 && s.z - F <= z1) out.push(s);
       }
+      const FS = 96;    // fossils of the Unlit in the Ash Vale (soul-silt valleys)
+      for (let gx = Math.floor((x0 - 10) / FS); gx <= Math.floor((x1 + 10) / FS); gx++) for (let gz = Math.floor((z0 - 10) / FS); gz <= Math.floor((z1 + 10) / FS); gz++) {
+        if (this.h(gx, 82, gz) > 0.35) continue;
+        const fx = gx * FS + 12 + Math.floor(this.h(gx, 83, gz) * (FS - 24)), fz = gz * FS + 12 + Math.floor(this.h(gx, 84, gz) * (FS - 24));
+        if (this.gen.e2?.n2 && !(this.gen.e2.n2(fx / 50, fz / 50) > 0.3)) continue;
+        const s = { type: 'ember_fossil', kind: 'ember_fossil', x: fx, z: fz, y: 34 + Math.floor(this.h(gx, 85, gz) * 24), r: 8, foot: REALM_FOOT.ember_fossil, id: (gx * 2903 + gz * 6007 + 11) | 0 };
+        if (s.x + 9 >= x0 && s.x - 9 <= x1 && s.z + 9 >= z0 && s.z - 9 <= z1) out.push(s);
+      }
+      for (const r of realmSeatsNear(this, 1, x0, z0, x1, z1)) out.push(r);   // the Gilded Hoard and the Ash Vale ossuary
     } else if (dim === 2) {
       const VS = 1100;  // drifting ships
       for (let gx = Math.floor((x0 - 20) / VS); gx <= Math.floor((x1 + 20) / VS); gx++) for (let gz = Math.floor((z0 - 20) / VS); gz <= Math.floor((z1 + 20) / VS); gz++) {
@@ -294,9 +340,10 @@ export class Structures {
       }
       for (const is of this.gen.voidIslesNear(x0, z0, x1, z1, 40)) {
         if (is.main || Math.hypot(is.gx, is.gz) <= 3 || this.h(Math.floor(is.gx / 8), 81, Math.floor(is.gz / 8)) > 0.3 || this.h(is.gx, 80, is.gz) > 0.7) continue;
-        const s = { type: 'void_city', x: Math.round(is.x), z: Math.round(is.z), y: Math.round(is.y), r: Math.round(is.r * 0.7), isle: is, id: (is.gx * 557 + is.gz * 991 + 5) | 0 };
+        const s = { type: 'void_city', x: Math.round(is.x), z: Math.round(is.z), y: Math.round(is.y), r: REALM_FOOT.void_city, foot: REALM_FOOT.void_city, isle: is, id: (is.gx * 557 + is.gz * 991 + 5) | 0 };   // structgen/realm_void.js (legacy _build_void_city is the fallback)
         if (s.x + s.r >= x0 && s.x - s.r <= x1 && s.z + s.r >= z0 && s.z - s.r <= z1) out.push(s);
       }
+      for (const r of realmSeatsNear(this, 2, x0, z0, x1, z1)) out.push(r);   // the Shuttered Court of the Isles
     }
     return out;
   }
@@ -312,17 +359,17 @@ export class Structures {
     if (dim === 1) this._ember_bridges(cv);
     for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) {
       const k = s.kind || s.type;
-      if (dim === 0 && isStructgenKind(k)) { this.planOf(s).emit(cv, ox, 1, oz, ox + 15, cv.hmax - 1, oz + 15); continue; }
+      if ((dim === 0 || isRealmPlan(k)) && isStructgenKind(k)) { try { this.planOf(s).emit(cv, ox, 1, oz, ox + 15, cv.hmax - 1, oz + 15); continue; } catch (e) { if (dim === 0) throw e; } }
       const fn = this['_build_' + k];
       if (fn) fn.call(this, cv, s);
     }
   }
   // the structgen plan of an overworld instance (built once, cached on the site)
-  planOf(s) { return planFor(s, this.T, this.seed); }
+  planOf(s) { if ((s.kind || s.type) === 'void_city' && s.top === undefined) s.top = this.gen._voidTop?.(s.x, s.z) ?? -1; return planFor(s, this.T, this.seed); }
   // generate one 16^3 section's worth of a structure into a sink {set, get} (sections API)
   emitSection(sink, dim, cx, cy, cz) {
     const ox = cx * 16, oy = cy * 16, oz = cz * 16;
-    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) if (dim === 0 && isStructgenKind(s.kind || s.type)) this.planOf(s).emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15);
+    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) if ((dim === 0 || isRealmPlan(s.kind || s.type)) && isStructgenKind(s.kind || s.type)) this.planOf(s).emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15);
   }
 
   // ---------- shared pieces ----------
@@ -460,7 +507,14 @@ export class Structures {
 
   _build_waystone(cv, s) {
     const y = s.y;
-    if (!cv.touches(s.x - 6, s.z - 6, s.x + 6, s.z + 6)) return;
+    if (!cv.touches(s.x - 10, s.z - 10, s.x + 10, s.z + 10)) return;
+    // the clearing round the stone (the world's spawn stands 4 blocks south of it): open sky, firm footing
+    for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) {
+      const x = s.x + dx, z = s.z + dz;
+      if (!cv.in(x, z) || Math.hypot(dx, dz) > 9.5) continue;
+      cv.box(x, y + 1, z, x, y + 40, z, 0);
+      if (Math.max(Math.abs(dx), Math.abs(dz)) > 3) { cv.set(x, y, z, B.grass); cv.footing(x, y, z, B.dirt, 6); }
+    }
     for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) {
       const x = s.x + dx, z = s.z + dz;
       cv.set(x, y, z, (Math.abs(dx) + Math.abs(dz)) % 3 === 0 ? B.mossy_cobblestone : this._decay(x, 0, z, s, 0.3) ? B.cracked_stone_bricks : B.stone_bricks);
@@ -542,7 +596,7 @@ export class Structures {
 export function loreAt(x, y, z, dim = 0) {
   const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
   const kind = s ? (s.kind || s.type) : 'wild';
-  if (s && dim === 0 && isStructgenKind(kind)) {
+  if (s && (dim === 0 || isRealmPlan(kind)) && isStructgenKind(kind)) {
     // the place's own story: one worn line (two at most), sometimes only a mark; altars say less
     const P = ACTIVE.planOf(s), st = P.story, m = P.markerAt(x, y, z), hsh = k => hash3(x, y + k, z, ACTIVE.seed + 4242);
     const pages = [];
@@ -595,8 +649,8 @@ export function resolveLoot(x, y, z, dim = 0) {
     }
   }
   const kind = s ? (s.kind || s.type) : null;
-  if (s && dim === 0 && isStructgenKind(kind)) { plan = plan || ACTIVE.planOf(s); m = plan.markerAt(x, y, z); if (m) source = source === 'scene' ? 'scene' : 'marker'; }
-  let tname = CLASSIC_KINDS.has(kind) ? kind : m && m.table ? m.table : kind === 'tower' || kind === 'hall' ? 'ruin' : kind;
+  if (s && (dim === 0 || isRealmPlan(kind)) && isStructgenKind(kind)) { plan = plan || ACTIVE.planOf(s); m = plan.markerAt(x, y, z); if (m) source = source === 'scene' ? 'scene' : 'marker'; }
+  let tname = m && m.table && CLASSIC_KINDS.has(m.table) ? m.table : CLASSIC_KINDS.has(kind) ? (m && m.table && tableFor(m.table) ? m.table : kind) : m && m.table ? m.table : kind === 'tower' || kind === 'hall' ? 'ruin' : kind;
   if (!tname || !tableFor(tname)) { tname = kind && tableFor(kind) ? kind : 'cache'; if (!s) source = 'cache'; }
   const story = plan ? plan.story : null;
   const ctx = { group: ACTIVE ? biomeGroup(ACTIVE.T.biome(x, z)) : 'temperate', y, dist: Math.hypot(x, z), flags: story ? story.flags : {}, kind, living: !!(story && story.living) };
@@ -613,7 +667,12 @@ export function lootAt(x, y, z, dim = 0) {
   LOOT_STATS[R.source]++;
   if (R.scene) return sceneLoot(x, y, z, R.scene, R.rotten, seed);
   const r = rngAt(x, y, z, seed + 4412);
-  if (CLASSIC_KINDS.has(R.table)) return rollTable(tableFor(R.table), r, R.ctx, [], true);   // classic analogue: the classic table, exactly
+  if (CLASSIC_KINDS.has(R.kind) || CLASSIC_KINDS.has(R.table)) {   // classic analogue: the classic table, exactly
+    const out = rollTable(tableFor(R.table), r, R.ctx, [], true);
+    // charts lead to the nearest buried treasure (classic treasure maps)
+    for (const st of out) if (st.id === B.tide_chart && ACTIVE) { const t = ACTIVE.treasureNear(x, z); if (t) { st.target = [t.x, t.z]; st.title = 'Tide chart'; } }
+    return out;
+  }
   // story first (room role x site identity x story state), a 20-30% share of classic luck
   const out = composeChest(x, y, z, R.table, R.plan || R.pseudo, R.ctx, r).stacks;
   if (R.hints.length && r() < 0.35) { const [n] = R.hints[Math.floor(r() * R.hints.length)]; out.push({ id: B[n], n: 1, slot: (out.length * 7 + 3) % 27 }); }
@@ -655,14 +714,14 @@ export function rottenLoot(x, y, z, table, hints = [], seed = 0) {
 // =====================================================================================================
 // where: land (dry, gentle), under (below land), coast (beach/shallow sea), deep (deep ocean floor), swamp
 export const SPECS = {
-  mine: { cell: 2400, p: 0.7, where: 'under', r: 100 },
+  mine: { cell: 256, p: 0.65, where: 'under', r: 100 },          // classic mineshaft odds (~0.4% of chunks)
   dungeon: { cell: 1500, p: 0.7, where: 'under', r: 34 },
   tomb: { cell: 512, p: 1, where: 'land', biomes: ['desert'], r: 14 },
   jungle_shrine: { cell: 512, p: 1, where: 'land', biomes: ['rainforest'], r: 9 },
   hermit_hut: { cell: 512, p: 1, where: 'swamp', biomes: ['swamp'], r: 6 },
   snow_dome: { cell: 512, p: 1, where: 'land', biomes: ['snowy_tundra'], r: 5 },
   shipwreck: { cell: 384, p: 1, where: 'coast', r: 12 },
-  citadel: { cell: 512, p: 1, where: 'deep', r: 24 },
+  citadel: { cell: 512, p: 1, where: 'deep', r: 31 },
   manor: { cell: 1280, p: 1, where: 'land', biomes: ['dark_forest'], r: 50, flat: 4 },   // classic woodland mansion: 80-chunk spacing, dark forest only
   raider_camp: { cell: 512, p: 0.2, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
@@ -684,17 +743,34 @@ export const STORY_SITES = {
   empire_seat: { cell: 9000, p: 0.95, where: 'land', biomes: ['dark_forest', 'forest', 'plains', 'meadow', 'pine_taiga', 'savanna', 'snowy_tundra', 'birch_forest', 'swamp', 'badlands'], r: 52, minDist: 2500 },
   empire_outpost: { cell: 3600, p: 0.6, where: 'land', r: 18, minDist: 1200 },
 };
-const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES);
+// remaining classic overworld structures (structgen/classic.js), classic spacing; not spaced against the
+// others (classic places them independently), out of SPECS until src/lore maps them
+export const CLASSIC_SITES = {
+  ocean_ruin: { cell: 320, p: 1, where: 'sea', r: 24 },                                       // 20 chunks
+  buried_treasure: { cell: 320, p: 0.35, where: 'beachonly', r: 4 },                            // ~1% of beach chunks
+  desert_well: { cell: 1024, p: 0.6, where: 'land', biomes: ['desert'], r: 4 },              // 1 in ~1000 desert chunks
+  village: { cell: 544, p: 1, where: 'land', biomes: ['plains', 'meadow', 'desert', 'savanna', 'pine_taiga', 'snowy_tundra'], r: 60 },   // classic village spacing (34 chunks)
+  dungeon_room: { cell: 48, p: 0.9, where: 'under', r: 6 },                                    // the classic small spawner dungeon
+  fossil: { cell: 128, p: 0.25, where: 'fossil', biomes: ['desert', 'swamp', 'badlands'], r: 14 },   // 1 in 64 chunks in desert and swamp
+};
+const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES);
+// which biomes each classic kind may stand in comes from the biome table (src/terrain/biomes.js STRUCTURES);
+// other kinds keep their own lists, matched through the biome's parent family
+const KIND_STRUCT = { village: 'village', raider_camp: 'outpost', tomb: 'desert_temple', jungle_shrine: 'jungle_temple', hermit_hut: 'witch_hut', snow_dome: 'igloo', manor: 'mansion',
+  citadel: 'monument', ocean_ruin: 'ocean_ruin', shipwreck: 'shipwreck', buried_treasure: 'buried_treasure', trail_ruin: 'trail_ruins', fossil: 'fossil' };
+const biomeOk = (type, list, bn) => { const T = KIND_STRUCT[type] && BIOME_STRUCTURES[KIND_STRUCT[type]]; if (T) return T.includes(bn) || T.includes(parentBiome(bn)); return !list || list.includes(bn) || list.includes(parentBiome(bn)); };
+const isOcean = bn => /ocean/.test(bn) || /ocean/.test(parentBiome(bn)), isDeep = bn => /deep/.test(bn) && isOcean(bn), isBeach = bn => /beach|shore/.test(bn) || parentBiome(bn) === 'beach';
 // true footprints (radius in blocks of everything a build writes, measured over 120 instances per kind,
 // test/structgen.test.mjs keeps them honest); legacy builders fit in r + 6
 export const FOOT = { castle: 100, settlement: 70, village_ruin: 70, manor: 45, tower: 26, hall: 26, homestead: 32, burned_farmstead: 32, battlefield: 36, siege_camp: 26, plague_pit: 24, empire_seat: 84, empire_outpost: 24, war_camp: 18, vault: 20, watchtower: 8, waystone: 8 };
-const footOf = s => FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6);
+const footOf = s => s.foot ?? FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6);
 // largest footprint a cell of each type can hold (search pads)
-const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20 };
+const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20, landmark: 160, wayside: 32 };
 for (const t of Object.keys(ALL_SPECS)) FOOT_MAX[t] = Math.max(FOOT[t] ?? 0, ALL_SPECS[t].r + 6);
 // spacing between surface sites (earlier wins); underground kinds (mine, dungeon, sanctum, deep city) are free
-export const SPACING = 40;
-const SURFACE = ['settlement', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', 'homestead'];
+export const SPAWN_CLEAR = 40;
+export const SPACING = 6;   // overlap prevention only (Leif: many structures, seen several at once)
+const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', 'homestead', 'wayside'];
 const PRIO = Object.fromEntries(SURFACE.map((t, i) => [t, i]));
 const cellOf = t => (RARITY[t] && RARITY[t].cell) || ALL_SPECS[t].cell;
 const SPEC_TYPES = Object.keys(ALL_SPECS);
@@ -720,22 +796,27 @@ Object.assign(Structures.prototype, {
     for (let k = 0; k < 8; k++) {
       const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
       const c = g.col(x, z), bn = g.biomes[c.biome].name;
-      if (S.biomes && !S.biomes.includes(bn)) continue;
+      if (!biomeOk(type, S.biomes, bn)) continue;
       if (S.minDist && Math.hypot(x, z) < S.minDist) continue;   // empire seats and outposts keep away from spawn
       const dry = c.water < 0 && c.h > SEA + 1;
       if (S.where === 'land') {
         if (!dry || c.river < 5 || c.road || c.mtn > 0.4 || g._slope(x, z, c.h) > (S.flat ? 1 : 2) || this.settlementNear(x, z, S.r + 60)) continue;
         if (S.flat) { let mn = 1e9, mx = -1e9; for (const [a, b] of [[-S.r, -S.r], [S.r, -S.r], [-S.r, S.r], [S.r, S.r]]) { const hh = g.col(x + a, z + b).h; mn = Math.min(mn, hh); mx = Math.max(mx, hh); } if (mx - mn > 10) continue; }
       } else if (S.where === 'under') { if (!dry || c.h < SEA + 6) continue; }
-      else if (S.where === 'coast') { if (!(bn === 'beach' || ((bn === 'ocean') && c.h > SEA - 22))) continue; }
-      else if (S.where === 'deep') { if (bn !== 'deep_ocean' || c.h > SEA - 26) continue; }
+      else if (S.where === 'coast') { if (!(isBeach(bn) || (isOcean(bn) && !isDeep(bn) && c.h > SEA - 22))) continue; }
+      else if (S.where === 'deep') { if (!isDeep(bn) || c.h > SEA - 26) continue; }
       else if (S.where === 'swamp') { if (c.h < SEA - 3) continue; }
-      else if (S.where === 'landsea') { if (!dry && !((bn === 'ocean' || bn === 'beach') && c.h > SEA - 20)) continue; if (dry && (c.river < 4 || c.road || g._slope(x, z, c.h) > 3)) continue; }
+      else if (S.where === 'sea') { if (!isOcean(bn) || c.water <= c.h || c.h < SEA - 40) continue; }
+      else if (S.where === 'beachonly') { if (bn !== 'beach' || c.water >= 0) continue; }
+      else if (S.where === 'fossil') { if (c.h < SEA + 12) continue; }
+      else if (S.where === 'landsea') { if (!dry && !((isOcean(bn) || isBeach(bn)) && c.h > SEA - 20)) continue; if (dry && (c.river < 4 || c.road || g._slope(x, z, c.h) > 3)) continue; }
       else if (S.where === 'castle') { const cs = this._castleSite(x, z, c, bn); if (!cs) continue; if (!best || cs.score > best.score) best = Object.assign(cs, { type, kind: type, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz, r: S.r, living: this.h(gx, 63, gz, ti) < LIVING.castle }); continue; }
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
-      if (type === 'mine') s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40));
+      if (type === 'mine') { s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40)); if ((BIOME_STRUCTURES.mesa_mineshaft || ['badlands']).includes(bn)) { s.y = c.h - 9; s.badlands = true; } }   // badlands mines run shallow, out into the canyon walls
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
+      if (type === 'dungeon_room') s.y = Math.min(c.h - 10, 10 + Math.floor(u * 70));
+      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.3; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;

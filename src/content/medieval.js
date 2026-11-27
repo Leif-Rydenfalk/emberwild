@@ -155,3 +155,31 @@ const rb = ROTTEN_BASE;
 R(rb + 0, 'old_chest', { tex: { top: 'old_chest_top', side: 'old_chest_side', front: 'old_chest_front' }, hardness: 2, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: CH, opaque: false, filter: 0, onBreak, display: 'Old Chest', rotten: 1 });
 R(rb + 1, 'rotten_chest', { tex: { top: 'rotten_chest_top', side: 'rotten_chest_side', front: 'rotten_chest_front' }, hardness: 1, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: CH, opaque: false, filter: 0, onBreak, drop: 5, dropN: [1, 3], display: 'Rotten Chest', rotten: 2 });
 R(rb + 2, 'broken_chest', { tex: { top: 'broken_chest_top', side: 'broken_chest_side', front: 'rotten_chest_front' }, hardness: 0.8, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: [[1, 0, 1, 15, 11, 15]], opaque: false, filter: 0, onBreak, drop: 5, dropN: [0, 2], display: 'Broken Chest', rotten: 3 });
+
+// ---- tide sponge (classic sponge): ids 31700-31701, orient: false. A dry sponge drinks the water round it
+// (taxicab range 7, up to 65 blocks) and turns wet; a wet one dries in a kiln, or at once in the Ember Realm.
+const SPONGE = hex('#c8b45a'), SPONGE_WET = hex('#8a8a3a');
+const spongeP = (base) => (px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const hole = ((x * 7 + y * 13) % 11 === 0) || ((x * 3 + y * 5) % 17 === 0); px(x, y, hole ? shade(base, 0.55) : shade(base, 0.85 + r() * 0.25)); } };
+P('tide_sponge', spongeP(SPONGE)); P('wet_tide_sponge', spongeP(SPONGE_WET));
+const isWater = d => d && d.liquid && (d.fluid === 'water' || /water|bubble/.test(d.name));
+export function spongeAbsorb(get, x, y, z, limit = 65, range = 7) {
+  const out = [], seen = new Set([x + ',' + y + ',' + z]), q = [[x, y, z, 0]];
+  while (q.length && out.length < limit) {
+    const [a, b, c, d] = q.shift();
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const nx = a + dx, ny = b + dy, nz = c + dz, k = nx + ',' + ny + ',' + nz;
+      if (seen.has(k) || d + 1 > range) continue; seen.add(k);
+      if (!isWater(BLOCKS_REF[get(nx, ny, nz)])) continue;
+      out.push([nx, ny, nz]); if (out.length >= limit) break;
+      q.push([nx, ny, nz, d + 1]);
+    }
+  }
+  return out;
+}
+import { BLOCKS as BLOCKS_REF } from '../blocks.js';
+R(31700, 'tide_sponge', { orient: false, tex: 'tide_sponge', hardness: 0.6, sound: 'grass', display: 'Tide Sponge',
+  onPlace: ({ x, y, z, game }) => { const w = game.world, cells = spongeAbsorb((a, b, c) => w.get(a, b, c), x, y, z); if (!cells.length) return; w.setMany(cells.map(([a, b, c]) => [a, b, c, 0]).concat([[x, y, z, 31701]])); game.audio?.play?.('splash'); } });
+R(31701, 'wet_tide_sponge', { orient: false, tex: 'wet_tide_sponge', hardness: 0.6, sound: 'grass', display: 'Wet Tide Sponge',
+  onPlace: ({ x, y, z, game }) => { if (game.world.dim === 1) { game.world.setMany([[x, y, z, 31700]]); game.particles?.burst?.(x + 0.5, y + 1, z + 0.5, 0xdddddd, 10); game.audio?.play?.('fuse'); } } });
+// a wet sponge dries in a kiln (the recipe tables load after all content)
+import('../recipes.js').then(m => { if (m.SMELT) m.SMELT[31701] = 31700; }).catch(() => {});

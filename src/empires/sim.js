@@ -32,7 +32,7 @@ export function mulberry(a) { a >>>= 0; return () => { a = (a + 0x6D2B79F5) >>> 
 
 // a fresh empire record for a seat (s: { id, x, z, y, faction, name })
 export function newEmpire(s, hour = 0) {
-  return { id: s.id, x: s.x, z: s.z, y: s.y ?? 64, faction: s.faction, name: s.name || '', woke: -1, res: 0, army: 0, morale: 1, camps: [], outposts: [], patrols: [],
+  return { realm: s.realm || 0, noRaids: !!s.noRaids, id: s.id, x: s.x, z: s.z, y: s.y ?? 64, faction: s.faction, name: s.name || '', woke: -1, res: 0, army: 0, morale: 1, camps: [], outposts: [], patrols: [],
     target: null, raid: null, lastCamp: hour, lastRaid: -1e9, fallen: false, heart: true, ruler: true, raids: { won: 0, lost: 0 }, rng: (s.id * 2654435761) >>> 0 };
 }
 const rngOf = e => { const r = mulberry(e.rng); return () => { const v = r(); e.rng = (e.rng + 0x9E3779B9) >>> 0; return v; }; };
@@ -88,7 +88,7 @@ export function hourTick(e, ctx) {
   if (best && (!e.target || e.target.id !== best.id) && !e.raid) { e.target = { id: best.id, kind: best.kind, x: best.x, y: best.y, z: best.z, sid: best.sid }; ev.push({ t: 'notice', id: e.id, target: e.target }); }
   if (!best && e.target && !e.raid) e.target = null;
   // expand: a war camp a step toward the target
-  if (e.target && G.raids && ctx.hour - e.lastCamp >= EMPIRE.outpostEvery && e.camps.length < EMPIRE.maxCamps + (G.war ? 2 : 0)) {
+  if (!e.realm && e.target && G.raids && ctx.hour - e.lastCamp >= EMPIRE.outpostEvery && e.camps.length < EMPIRE.maxCamps + (G.war ? 2 : 0)) {
     const from = [{ x: e.x, z: e.z }, ...e.camps].reduce((m, f) => (dist(f, e.target) < dist(m, e.target) ? f : m));
     const d = dist(from, e.target), step = EMPIRE.campStep[0] + r() * (EMPIRE.campStep[1] - EMPIRE.campStep[0]);
     if (d > step + EMPIRE.campToTarget) {
@@ -102,7 +102,7 @@ export function hourTick(e, ctx) {
     }
   }
   // patrols from the outposts and camps toward the target
-  if (ctx.rules?.spawning !== false && ctx.diff !== 'peaceful') for (const c of e.camps.concat(e.outposts)) {
+  if (!e.realm && ctx.rules?.spawning !== false && ctx.diff !== 'peaceful') for (const c of e.camps.concat(e.outposts)) {
     if ((ctx.hour + (c.id & 7)) % EMPIRE.patrolEvery || e.army < 8 || e.patrols.length >= 4) continue;
     const n = EMPIRE.patrolSize[0] + Math.floor(r() * (EMPIRE.patrolSize[1] - EMPIRE.patrolSize[0] + 1));
     const goal = e.target || { x: c.x + (r() - 0.5) * 800, z: c.z + (r() - 0.5) * 800 };
@@ -127,6 +127,7 @@ function raidStep(e, ctx, r, ev) {
   const R = e.raid;
   if (!R) {
     if (!G.raids || !e.target || ctx.diff === 'peaceful' || ctx.rules?.spawning === false) return;
+    if (e.noRaids || (e.realm && !G.campaign)) return;   // the isles only keep; the Hoard comes up through the gates once the Ember realm is known
     if (ctx.hour - e.lastRaid < EMPIRE.restHours / (G.war ? 2 : 1)) return;
     const t = (ctx.targets || []).find(q => q.id === e.target.id) || e.target;
     const threat = threatOf(ctx, t, e);

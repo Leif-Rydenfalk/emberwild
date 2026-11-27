@@ -19,16 +19,29 @@ const sideOf = (d) => d;   // 0 east(+x) 1 west 2 south(+z) 3 north
 export function planCastle(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7101, seed);
   const biome = T.biome(site.x, site.z), group = biomeGroup(biome);
-  const story = plan.story = storyFor('castle', rng.sub(1), { biome, x: site.x, z: site.z, living: !!site.living, ruined: !site.living });
-  const roofK = group === 'desert' ? 'flat' : rng.wpick({ slate: 5, clay: 3 });
-  const P = makePalette(rng.sub(2), biome, story, { roof: roofK, stone: group === 'desert' ? 'sand' : group === 'dark' ? rng.wpick({ dusk: 3, grey: 2 }) : rng.wpick({ grey: 6, rubble: 1, brick: group === 'birch' ? 2 : 0.3 }) });
+  const held = site.living || site.state === 'held';
+  const story = plan.story = storyFor('castle', rng.sub(1), { biome, x: site.x, z: site.z, living: !!held, ruined: !held });
+  // states of the realm: fallen (the story's own end), besieged (a camp outside, a breach), rebuilding
+  // (scaffolds, lighter damage, someone has come back), held (lived in)
+  if (site.state === 'besieged') Object.assign(story.flags, { siegeCamp: true, breach: true });
+  if (site.heraldry !== undefined) story.heraldry = site.heraldry;   // the banners of its town or its realm
+  if (site.state === 'rebuilding') { story.rebuilding = true; story.severity *= 0.55; story.age = 'weathered'; }
+  const dark = !!site.dark;   // the dark castle of a valley composition: black stone, sable banners, looming
+  if (dark) { story.heraldry = 3; if (story.living) { story.living = false; } }
+  const roofK = group === 'desert' && !dark ? 'flat' : dark ? 'slate' : rng.wpick({ slate: 5, clay: 3 });
+  const P = makePalette(rng.sub(2), biome, story, { roof: roofK, stone: dark ? 'dusk' : group === 'desert' ? 'sand' : group === 'dark' ? rng.wpick({ dusk: 3, grey: 2 }) : rng.wpick({ grey: 6, rubble: 1, brick: group === 'birch' ? 2 : 0.3 }) });
   const D = new Decay(P, rng, story), living = story.living, sev = story.severity, F = story.flags;
   const occ = new Occ(8);
   const surf = surfaceFor(group);
   // ---- proportions ----
-  const concentric = rng.chance(0.5);
-  const ix = rng.int(16, 24), iz = rng.int(14, 21);
-  const hW = rng.pick([8, 8, 10, 10]), fl = hW / 2;
+  // size: small (one tight ward, a tall keep), medium (one curtain), large, huge (concentric, 150-300 across,
+  // a keep 40-80 high). The slot or site may fix it; else drawn.
+  const size = site.size || rng.wpick({ small: 3, medium: 4, large: 2, huge: 1.2 });
+  const SZ = { small: [9, 12, 8, 11, 0], medium: [14, 20, 12, 18, 0.25], large: [20, 30, 18, 26, 0.7], huge: [44, 66, 40, 60, 1] }[size];
+  const concentric = rng.chance(SZ[4]);
+  const ix = rng.int(SZ[0], SZ[1]), iz = rng.int(SZ[2], SZ[3]);
+  plan.size = size;
+  const hW = dark ? rng.pick([10, 12]) : rng.pick([8, 8, 10, 10]), fl = hW / 2;
   const cx = site.x, cz = site.z;
   // ward floor: high percentile of the ground in the inner ward (cut the hilltop, build up the edges)
   const hs = [];
@@ -39,7 +52,9 @@ export function planCastle(site, T, seed) {
   let gateDir = 0, lowest = 1e9;
   for (let d = 0; d < 4; d++) { const [dx, dz] = DIRS[d], g = T.ground(cx + dx * (ix + 14), cz + dz * (iz + 14)); if (g < lowest) { lowest = g; gateDir = d; } }
   if (rng.chance(0.2)) gateDir = rng.int(0, 3);
-  const outer = concentric ? [rng.int(7, 11), rng.int(7, 11), rng.int(7, 11), rng.int(7, 11)] : null;   // +x, -x, +z, -z margins
+  if (site.facing !== undefined) gateDir = site.facing;   // a slot says where the approach comes from
+  const ob = size === 'huge' ? [12, 22] : size === 'large' ? [9, 14] : [7, 11];
+  const outer = concentric ? [rng.int(...ob), rng.int(...ob), rng.int(...ob), rng.int(...ob)] : null;   // +x, -x, +z, -z margins
   if (outer) outer[gateDir] += rng.int(3, 9);                                                       // a deeper outer bailey before the gate
   // the outer ward sits on its own terrace: lower than the inner ward when the land falls away
   let y2 = y;
@@ -245,16 +260,19 @@ export function planCastle(site, T, seed) {
   };
   if (W2) gatehouse(W2, (gateDir < 2 ? cz : cx) + rng.int(-2, 2), true);
   gatehouse(W1, g1.gate, !W2);
+  // ---- a winding approach up the mountain (slot path, or switchbacks down the steepest side) ----
+  if (site.approach || dark) approach(plan, site, OUT, gateDir, P, living, rng.sub(66));
   // ---- keep ----
   const kRound = rng.chance(0.2);
   const backDir = gateDir ^ 1;
-  const kx = kRound ? 0 : rng.int(5, 8), kz = kRound ? 0 : rng.int(4, 7), kr = kRound ? rng.int(6, 8) : 0;
+  const kGrow = { small: 0, medium: 1, large: 3, huge: 5 }[size];
+  const kx = kRound ? 0 : rng.int(5, 8) + kGrow, kz = kRound ? 0 : rng.int(4, 7) + kGrow, kr = kRound ? rng.int(6, 8) + kGrow : 0;
   const kHalfX = kRound ? kr : kx, kHalfZ = kRound ? kr : kz;
   const [bdx, bdz] = DIRS[backDir];
   const centre = rng.chance(0.3);
   let kcx = centre ? cx : cx + bdx * (ix - kHalfX - 5), kcz = centre ? cz : cz + bdz * (iz - kHalfZ - 5);
   kcx += bdx ? 0 : rng.int(-3, 3); kcz += bdz ? 0 : rng.int(-3, 3);
-  const kf = rng.int(3, 4), kfh = rng.pick([5, 6]), kTop = y + kf * kfh;
+  const kf = { small: rng.int(3, 4), medium: rng.int(3, 5), large: rng.int(5, 7), huge: rng.int(8, 12) }[size] + (dark ? 1 : 0), kfh = rng.pick([5, 6]), kTop = y + kf * kfh;
   const kb = box(kcx - kHalfX - 1, y, kcz - kHalfZ - 1, kcx + kHalfX + 1, kTop + 10, kcz + kHalfZ + 1);
   occ.add(box(kb.x0 - 2, y, kb.z0 - 2, kb.x1 + 2, kb.y1, kb.z1 + 2), 'keep');
   plan.piece(kb, 'keep');
@@ -295,6 +313,8 @@ export function planCastle(site, T, seed) {
     const s = Object.assign(spec, { x0: sl.bb.x0, z0: sl.bb.z0, x1: sl.bb.x1, z1: sl.bb.z1, y: sl.y, door: sl.d ^ 1, P, D, story, rng: rng.sub(300 + ri), seed: P.seed + ri * 97, rooms: roomT, role, style: rng.pick(['stone', 'stone', 'mixed', spec.style]), roof: group === 'desert' ? 'flat' : rng.pick(['gable', 'steep', 'hip', 'gable']), margin: 0, ground: surf, porch: 0, chimney: role === 'kitchen' || role === 'smithy' || role === 'hall' ? 1 : 0 });
     if (role === 'chapel') { s.winEvery = 2; s.fh = 6; s.P = Object.assign({}, P, { glass: B.red_stained_glass ?? P.glass }); }
     s.axisX = sl.d >= 2;
+    // the wing on the breached side came down in the siege: a collapse hole and no roof
+    if (breach && sl.d === breach.side) { D.hole((sl.bb.x0 + sl.bb.x1) >> 1, sl.y + 4, (sl.bb.z0 + sl.bb.z1) >> 1, 4 + sev * 2); s.story = Object.assign({}, story, { flags: Object.assign({}, F, { roofLoss: 1 }), severity: 1, age: 'ruined' }); }
     s.floors = role === 'barracks' ? 2 : 1;
     s.jetty = false;
     if (s.floors === 1) s.rooms = [s.rooms[0]];
@@ -333,6 +353,16 @@ export function planCastle(site, T, seed) {
     const x = lx ? (lx > 0 ? Wd.x1 + 2 : Wd.x0 - 2) : Math.round(Wd.x0 + (Wd.x1 - Wd.x0) * a), z = lz ? (lz > 0 ? Wd.z1 + 2 : Wd.z0 - 2) : Math.round(Wd.z0 + (Wd.z1 - Wd.z0) * a);
     const top = Wd.y + Wd.h - rng.int(0, 3);
     plan.op(x, Wd.y - 20, z, x, top, z, c => { for (let q = c.ground(x, z) + 1; q <= top; q++) c.soft(x, q, z, B.ladder); }, 2);
+  }
+  // rebuilding: scaffolds of poles and planks against stretches of the curtain, new timber on old stone
+  if (story.rebuilding) for (let k = 0; k < (size === 'huge' ? 6 : 3); k++) {
+    const sd = rng.int(0, 3), Wd = rng.chance(0.5) && W2 ? W2 : W1, [dx, dz] = DIRS[sd], a = rng.range(0.2, 0.8);
+    const x = dx ? (dx > 0 ? Wd.x1 + 3 : Wd.x0 - 3) : Math.round(Wd.x0 + (Wd.x1 - Wd.x0) * a), z = dz ? (dz > 0 ? Wd.z1 + 3 : Wd.z0 - 3) : Math.round(Wd.z0 + (Wd.z1 - Wd.z0) * a);
+    const L = rng.int(4, 8), alongX = !!dz;
+    plan.op(x - L, Wd.y - 20, z - L, x + L, Wd.y + Wd.h + 3, z + L, c => {
+      for (let t = -L; t <= L; t++) { const px = alongX ? x + t : x, pz = alongX ? z : z + t, g = c.ground(px, pz);
+        for (let q = g + 1; q <= Wd.y + Wd.h; q++) { if (t % 3 === 0) c.soft(px, q, pz, P.W.fence); else if ((q - Wd.y) % 4 === 0) c.soft(px, q, pz, P.W.slab); } }
+    }, 2);
   }
   // dungeon cells under the keep
   const cl = cells(plan, kcx, kcz, y - 7, kHalfX, kHalfZ, P, D, story, rng.sub(80), gateDir);
@@ -494,6 +524,15 @@ export function keep(plan, k) {
     }
   });
   plan.mark(cx, y + fh + 1, cz, { t: 'room', room: 'great_hall' });
+  // the last stand: barrels and planks heaped against the hall door from inside, and those who held it
+  if (!living && (story.flags.breach || story.flags.siegeCamp || story.flags.boarded)) {
+    const ix = door1.x - ddx, iz = door1.z - ddz, hy = y + fh + 1, px = ddx ? 0 : 1, pz = ddz ? 0 : 1;
+    plan.op(ix - 2, hy, iz - 2, ix + 2, hy + 2, iz + 2, c => {
+      for (const o of [-1, 0, 1]) { c.set(ix + px * o, hy, iz + pz * o, o ? B.barrel : P.W.planks); if (!o || H(ix, o, iz, P.seed) < 0.5) c.set(ix + px * o, hy + 1, iz + pz * o, o ? P.W.planks : B.barrel); }
+      c.soft(ix - ddx, hy, iz - ddz, B.bone_pile ?? 0); c.soft(ix - ddx + px, hy, iz - ddz + pz, B.weapon_rack ?? 0);
+    }, 2);
+    plan.scenes = (plan.scenes || []).concat('last_stand');
+  }
 }
 
 // cells under the keep: a vaulted passage, barred cells both sides, a stair up into the keep store
@@ -555,6 +594,9 @@ export function path(plan, x0, z0, x1, z1, y, P, living, L = 0) {
       const px = x + a, pz = z + b;
       if (px < c.x0 || px > c.x1 || pz < c.z0 || pz > c.z1) continue;
       const g = y ?? c.ground(px, pz), top = c.get(px, g, pz);
+      // a stream or a pond across the way: a plank bridge at the water line, rails on the sides
+      const wl = c.T.water ? c.T.water(px, pz) : -1;
+      if (y === null && wl > g) { c.set(px, wl, pz, P.W.planks); c.set(px, wl + 1, pz, (a || b) && H(px, 3, pz, P.seed) < (living ? 1 : 0.6) ? P.W.fence : 0); c.set(px, wl + 2, pz, 0); continue; }
       if (top === 0 || top === -1) continue;
       if (top === B.grass || top === B.dirt || top === B.sand || top === B.snowy_grass || top === B.leaf_litter || top === B.gravel || top === B.trodden_path || top === B.cobblestone || top === B.mossy_cobblestone) {
         const h = H(px, 9, pz, P.seed);
@@ -575,4 +617,31 @@ function graves(plan, rng, Wd, y, occ, P) {
       c.set(x, y + 1, z, H(x, 1, z, P.seed) < 0.6 ? P.S.wall : B.oak_fence);
     }
   });
+}
+
+// switchbacks from the outer gate down toward the valley floor: legs of 10-18 blocks turning across the
+// slope, a ground-following lane with a few broken lantern posts and a waymark stone where it begins
+function approach(plan, site, OUT, gateDir, P, living, rng) {
+  const T = plan.T, [gx, gz] = DIRS[gateDir];
+  let x = gateDir === 0 ? OUT.x1 + 8 : gateDir === 1 ? OUT.x0 - 8 : (OUT.x0 + OUT.x1) >> 1, z = gateDir === 2 ? OUT.z1 + 8 : gateDir === 3 ? OUT.z0 - 8 : (OUT.z0 + OUT.z1) >> 1;
+  const pts = site.approach ? site.approach.slice() : [[x, z]];
+  if (!site.approach) {
+    // each leg heads away from the gate and swings to whichever side falls away faster (the lane takes
+    // the easy line down the shoulder, turning back on itself like a mule track)
+    let side = rng.chance(0.5) ? 1 : -1;
+    for (let leg = 0; leg < 9; leg++) {
+      const L = rng.int(10, 16);
+      const cand = [side, -side].map(sd => { const dx = gx + (gz ? sd : 0) * 0.6, dz = gz + (gx ? sd : 0) * 0.6, nx = Math.round(x + dx * L * 0.75), nz = Math.round(z + dz * L * 0.75); return [T.ground(nx, nz), nx, nz, sd]; });
+      cand.sort((a, b) => a[0] - b[0]);
+      const pick = leg % 2 === 0 ? cand[0] : cand[1].slice(0, 1)[0] - cand[0][0] < 4 ? cand[1] : cand[0];
+      x = pick[1]; z = pick[2]; pts.push([x, z]); side = -pick[3];
+      if (leg >= 2 && T.ground(x, z) < site.y - 30) break;
+    }
+  }
+  for (let k = 0; k + 1 < pts.length; k++) path(plan, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], null, P, living, 1);
+  plan.op(Math.min(...pts.map(p => p[0])) - 2, -64, Math.min(...pts.map(p => p[1])) - 2, Math.max(...pts.map(p => p[0])) + 2, 400, Math.max(...pts.map(p => p[1])) + 2, c => {
+    pts.forEach(([px, pz], k) => { if (k % 2) return; const lx = px + 2, g = c.ground(lx, pz); c.soft(lx, g + 1, pz, P.W.fence); if (living || H(lx, 1, pz, P.seed) < 0.5) c.soft(lx, g + 2, pz, living ? P.lantern : P.W.fence); });
+    const [ex, ez] = pts[pts.length - 1], g = c.ground(ex + 2, ez + 2); c.soft(ex + 2, g + 1, ez + 2, P.S.main[1]); c.soft(ex + 2, g + 2, ez + 2, P.S.wall);
+  }, 2);
+  plan.approach = pts;
 }

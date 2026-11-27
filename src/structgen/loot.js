@@ -60,6 +60,7 @@ export const TABLES = {
   // mine and dungeon: the classic tables exactly (src/balance.js CLASSIC.loot), our names
   mine: 'classic:mine',
   dungeon: 'classic:dungeon',
+  dungeon_room: 'classic:dungeon',
   tomb: [ // desert temple
     P([2, 4], [['skycrystal', 5, 1, 3], ['iron_ingot', 15, 1, 5], ['gold_ingot', 15, 2, 7], ['old_coin', 15, 2, 8], ['bone', 25, 4, 6], ['kitchen_slush', 16, 3, 7], ['saddle', 20, 1, 1], ['golden_apple', 20, 1, 1], ['enchanted_book', 20, 1, 1], ['potsherd', 6, 1, 2], ['trim_keeper', 2, 1, 1]]),
     P([4, 4], [['bone', 10, 1, 8], ['string', 10, 1, 8], ['sand', 10, 1, 8], ['blastkeg', 10, 1, 2]]),
@@ -76,6 +77,20 @@ export const TABLES = {
     P([4, 8], [['obsidian', 40, 1, 2], ['flint', 40, 1, 4], ['flint_striker', 40, 1, 1], ['ember_quartz', 40, 2, 6], ['golden_apple', 15, 1, 1], ['gold_ingot', 15, 2, 8], ['golden_sword', 15, 1, 1], ['golden_axe', 15, 1, 1], ['golden_helmet', 15, 1, 1], ['golden_boots', 15, 1, 1], ['golden_carrot', 15, 4, 12], ['gold_block', 1, 1, 2], ['gilded_slice', 5, 4, 12], ['ember_dust', 40, 1, 2], ['golden_pickaxe', 15, 1, 1], ['golden_shovel', 15, 1, 1], ['golden_hoe', 15, 1, 1], ['golden_leggings', 15, 1, 1], ['golden_chestplate', 15, 1, 1], ['light_weighted_pressure_plate', 5, 1, 1]]),   // classic ruined-portal weights
   ],
   ember_gate: 'ruined_gate',
+  // classic shipwreck chests
+  shipwreck_supply: [P([3, 10], [['paper', 8, 1, 12], ['potato', 7, 2, 6], ['poisonous_potato', 7, 2, 6], ['carrot', 7, 4, 8], ['wheat', 7, 8, 21], ['coal', 6, 2, 8], ['kitchen_slush', 5, 5, 24], ['pumpkin', 2, 1, 3], ['bamboo', 2, 1, 3], ['blast_powder', 3, 1, 5], ['blastkeg', 1, 1, 2], ['leather_helmet', 3, 1, 1], ['leather_chestplate', 3, 1, 1], ['leather_leggings', 3, 1, 1], ['leather_boots', 3, 1, 1], ['dried_kelp', 4, 2, 10]])],
+  shipwreck_map: [P([1, 1], [['tide_chart', 1, 1, 1]]), P([3, 3], [['paper', 20, 1, 10], ['feather', 10, 1, 5], ['book', 5, 1, 5], ['drawn_chart', 10, 1, 1], ['faded_letter', 5, 1, 1]])],
+  shipwreck_treasure: [P([3, 6], [['iron_ingot', 90, 1, 5], ['gold_ingot', 10, 1, 5], ['verdant_gem', 40, 1, 5], ['skycrystal', 5, 1, 1], ['old_coin', 30, 2, 10]]), P([2, 5], [['old_coin', 50, 1, 10], ['azurite', 20, 1, 10], ['tide_scale', 5, 1, 1]])],
+  // classic ocean ruins (big / small) and buried treasure
+  ocean_ruin_big: [P([2, 8], [['coal', 10, 1, 4], ['wheat', 10, 2, 3], ['gold_ingot', 10, 1, 3], ['verdant_gem', 10, 1, 1], ['golden_apple', 5, 1, 1], ['leather_chestplate', 1, 1, 1], ['golden_helmet', 1, 1, 1], ['fishing_rod', 5, 1, 1], ['enchanted_book', 5, 1, 1], ['tide_chart', 10, 1, 1]])],
+  ocean_ruin_small: [P([2, 8], [['coal', 10, 1, 4], ['stone_axe', 2, 1, 1], ['kitchen_slush', 5, 1, 1], ['verdant_gem', 1, 1, 1], ['wheat', 10, 2, 3], ['gold_ingot', 5, 1, 3], ['tide_chart', 5, 1, 1]])],
+  buried_treasure: [
+    P([1, 1], [['heart_of_dawn', 1, 1, 1]]),
+    P([5, 8], [['iron_ingot', 20, 1, 4], ['gold_ingot', 10, 1, 4], ['blastkeg', 5, 1, 2]]),
+    P([1, 3], [['verdant_gem', 5, 4, 8], ['skycrystal', 5, 1, 2], ['tide_scale', 5, 1, 5]]),
+    P([0, 1], [['leather_chestplate', 1, 1, 1], ['iron_sword', 1, 1, 1]]),
+    P([2, 2], [['cooked_silverfin', 1, 2, 4], ['potion', 1, 1, 1]]),
+  ],
   bastion: [
     P([1, 1], [['embersteel_ingot', 5, 1, 1], ['upgrade_template', 6, 1, 1], ['embersteel_scrap', 10, 1, 2], ['gold_block', 10, 1, 1], ['ember_sigil', 5, 1, 1], ['trim_ember', 4, 1, 1]]),
     P([2, 4], [['gold_ingot', 10, 3, 9], ['ember_quartz', 10, 4, 10], ['ember_core', 6, 1, 3], ['golden_carrot', 8, 3, 8], ['ember_wart', 8, 2, 6], ['obsidian', 6, 2, 5], ['golden_apple', 2, 1, 1], ['cinder_pork', 6, 2, 5], ['arrow', 6, 5, 16], ['golden_sword', 4, 1, 1]]),
@@ -110,7 +125,7 @@ export const TABLES = {
 export const ROOM_ALIAS = { cottage: 'house', shop: 'house', stable: 'store', ritual: 'crypt', guard: 'barracks', spawner: 'dungeon', 'scene:forge': 'smithy' };
 const fromClassic = (name) => (CLASSIC.loot?.[name] || []).map(p => P(p.rolls, p.e.map(([n, w, lo = 1, hi = 1]) => [n, w, lo, hi]), p.empty || 0));
 // classic-analogue places roll their classic table exactly (no story core, no weathering): exact balancing
-export const CLASSIC_KINDS = new Set(['mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'void_city', 'void_ship', 'citadel', 'ember_gate']);
+export const CLASSIC_KINDS = new Set(['mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'void_city', 'void_ship', 'citadel', 'ember_gate', 'ocean_ruin', 'buried_treasure', 'dungeon_room']);
 export function tableFor(name) { let t = TABLES[name] ?? TABLES[ROOM_ALIAS[name]]; while (typeof t === 'string') t = t.startsWith('classic:') ? fromClassic(t.slice(8)) : TABLES[t]; return t; }
 
 // roll a table: returns [{id, n, slot, dmg?}]. rng: function. extra: story hints [[name, w]] (own pool)

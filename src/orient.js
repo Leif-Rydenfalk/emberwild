@@ -10,12 +10,15 @@
 //   frot:   quarter turns of the top/bottom textures
 //   boxes / collide rotated around the block centre (box-shaped blocks)
 //   orientBase, facing
-// Ids: ORIENT_FIRST + base*6 + dir - 1, a function of the base id alone, so every thread, the world
-// importer and old saves agree whatever else is registered (3000-3999 is taken by items; block ids
-// 4000..ORIENT_FIRST + 6*4096 are reserved for facings).
+// Ids: a compact dedicated range ORIENT_FIRST..ORIENT_LAST (20000-27999), allocated in sorted base-id
+// order (registration is deterministic, so every thread and the importer agree); bases registered
+// later (mods) are appended. 4000-19999 is free again for new blocks.
+// Older saves used OLD_FIRST + base*6 + dir - 1 (4000+): migrateOldId / migrateSection map those.
 import { BLOCKS, ITEMS } from './blocks.js';
 
-export const ORIENT_FIRST = 4000;
+export const ORIENT_FIRST = 20000, ORIENT_LAST = 27999;
+export const OLD_FIRST = 4000, OLD_LAST = 4000 + 6 * 4096 - 1;
+let nextId = ORIENT_FIRST;
 export const DIRS = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]];
 // face index (mesher FACES order +x, -x, +y, -y, +z, -z) that carries the front for each dir
 const FRONT_FACE = [4, 5, 0, 1, 2, 3];
@@ -52,7 +55,8 @@ function variantDef(base, id, dir) {
   const t = base.tiles, side = t.side, front = t.front;
   if (isPillar(base)) {   // dir 1: along z (ends on +z/-z), dir 2: along x (ends on +x/-x); faces +x, -x, +y, -y, +z, -z
     const ftiles = dir === 2 ? [t.top, t.bottom, side, side, side, side] : [side, side, side, side, t.top, t.bottom];
-    return Object.assign({}, base, { id, ftiles, frot: dir === 2 ? 1 : 0, orientBase: base.id, facing: dir, axis: dir === 2 ? 0 : 2, creative: false, hidden: true });
+    // frotSide: quarter turns of the side faces (+x, -x, +y, -y, +z, -z) so the bark grain runs along the log (JS mesher; core/ to follow)
+    return Object.assign({}, base, { id, ftiles, frot: dir === 2 ? 1 : 0, frotSide: dir === 2 ? [0, 0, 0, 0, 1, 1] : [1, 1, 0, 0, 0, 0], orientBase: base.id, facing: dir, axis: dir === 2 ? 0 : 2, creative: false, hidden: true });
   }
   const ftiles = [side, side, t.top, t.bottom, side, side];
   if (dir >= 4) { ftiles[2] = dir === 4 ? front : t.bottom; ftiles[3] = dir === 4 ? t.bottom : front; }
@@ -71,7 +75,8 @@ export function registerOrientations() {
     const base = BLOCKS[bid], ids = [bid], n = isPillar(base) ? 3 : isSixWay(base) ? 6 : 4;
     for (let dir = 1; dir < 6; dir++) {
       if (dir >= n) { ids.push(bid); continue; }
-      const id = ORIENT_FIRST + bid * 6 + (dir - 1);
+      const id = nextId++;
+      if (id > ORIENT_LAST) throw new Error('orient: facing id range exhausted');
       if (BLOCKS[id] && BLOCKS[id].orientBase === undefined) throw new Error(`orient: id ${id} is taken by ${BLOCKS[id].name}`);
       const d = variantDef(base, id, dir);
       BLOCKS[id] = d; if (!ITEMS[id]) ITEMS[id] = d;
@@ -91,6 +96,21 @@ function rebuildBase() {
   for (const [id, b] of baseOfId) BASE[id] = b;
 }
 export const baseOf = (id) => baseOfId.get(id) ?? id;
+// an id from a save written with the old formula (OLD_FIRST + base*6 + dir - 1) -> today's id
+export function migrateOldId(id) {
+  if (id < OLD_FIRST || id > OLD_LAST) return id;
+  const k = id - OLD_FIRST, base = Math.floor(k / 6), dir = (k % 6) + 1;
+  return variants.has(base) ? orientedId(base, dir) : id;
+}
+// the same for a chunkstore Section (palette, raw ids or uniform id), in place; true if changed
+export function migrateSection(sec) {
+  let ch = false;
+  const m = (v) => { const w = migrateOldId(v); if (w !== v) ch = true; return w; };
+  if (sec.d === null) sec.id = m(sec.id);
+  else if (sec.bits === 16) for (let i = 0; i < sec.d.length; i++) sec.d[i] = m(sec.d[i]);
+  else for (let k = 0; k < sec.n; k++) sec.pal[k] = m(sec.pal[k]);
+  return ch;
+}
 export const facingOf = (id) => facingOfId.get(id) ?? 0;
 // the id of base (or of any of its variants) facing dir; non-orientable ids come back unchanged
 export function orientedId(id, dir) {

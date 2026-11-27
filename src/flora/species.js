@@ -32,6 +32,8 @@ const KIND_RULES = [
   [/plain|grass|field|prairie|hill/, 'plains'],
 ];
 const kindCache = new Map();
+// more specific rules in front (biomes.js adds the classic variants: old-growth taiga, cherry grove, ...)
+export function addKindRule(re, kind) { KIND_RULES.unshift([re, kind]); kindCache.clear(); }
 export function biomeKind(biome) {
   let k = kindCache.get(biome);
   if (k) return k;
@@ -105,17 +107,17 @@ function params(shape, r, size, mt, prof) {
     crown: { rx: 2.5, ry: 2, density: 0.75, hang: 0, hangLen: 4, pow: 1, tiers: 0, droop: 0, spike: false, fork: 0.5, flat: false },
     deco: Object.assign({ vines: 0, vineLen: 4, fruit: 0, fungi: 0, moss: 0 }, prof.deco || {}),
     vineId: mt.magic ? PLANTS.glow_vine : PLANTS.hanging_vine, fruitId: PLANTS.glow_fruit, fungusId: PLANTS.shelf_fungus,
-    mossId: mt.magic ? PLANTS.glow_moss : PLANTS.moss_carpet, stemId: PLANTS.mushroom_stem, capId: 0, rootId: rootFor(FAMILY[mt.name]?.def?.bark?.c || VANILLA_BARK[mt.name]) };
+    mossId: mt.magic ? PLANTS.glow_moss : PLANTS.moss_carpet, mushIds: mt.magic ? [PLANTS.glowshroom, PLANTS.violet_glowcap] : [PLANTS.tan_cap, PLANTS.spotted_toadstool, PLANTS.ink_cap, PLANTS.chanterelle], stemId: PLANTS.mushroom_stem, capId: 0, rootId: rootFor(FAMILY[mt.name]?.def?.bark?.c || VANILLA_BARK[mt.name]) };
   const T = S.trunk, B = S.branch, C = S.crown;
   const H = (a, b) => [Math.round(a * size), Math.round(b * size)];
   switch (shape) {
     case 'round':
-      T.h = H(rint(r, 4, 6), rint(r, 7, 10)); T.thick = size > 1.35 ? 2 : 1; T.lean = rnd(r, 0, 0.12); T.roots = r() < 0.4 ? 'flare' : 'none';
+      T.h = H(rint(r, 8, 10), rint(r, 11, 15)); T.thick = size > 1.35 ? 2 : 1; T.lean = rnd(r, 0, 0.12); T.roots = r() < 0.4 ? 'flare' : 'none';
       Object.assign(B, { count: rint(r, 3, 6), angle: rnd(r, 0.55, 1.05), droop: rnd(r, -0.05, 0.15), depth: rint(r, 1, 2), len: rnd(r, 2.2, 3.8) * Math.sqrt(size), lenScale: rnd(r, 0.55, 0.8), spread: rnd(r, 0.4, 0.8), start: rnd(r, 0.4, 0.65), tipLeaves: r() < 0.4 });
       Object.assign(C, { rx: rnd(r, 2.2, 3.2), ry: rnd(r, 1.7, 2.6), density: rnd(r, 0.68, 0.92) });
       break;
     case 'giant': case 'spiral_giant':
-      T.h = H(rint(r, 13, 17), rint(r, 18, 24)); T.thick = r() < 0.55 ? 2 : 3; T.roots = 'buttress'; T.lean = rnd(r, 0, 0.06);
+      T.h = H(rint(r, 22, 26), rint(r, 28, 36)); T.thick = r() < 0.55 ? 2 : 3; T.roots = 'buttress'; T.lean = rnd(r, 0, 0.06);
       if (shape === 'spiral_giant') { T.twist = rnd(r, 0.25, 0.45); S.shape = 'spiral'; }
       else S.shape = 'giant';
       Object.assign(B, { count: rint(r, 5, 8), angle: rnd(r, 0.95, 1.3), droop: rnd(r, 0.02, 0.2), depth: 2, len: rnd(r, 3.5, 5), lenScale: rnd(r, 0.5, 0.68), spread: rnd(r, 0.5, 0.8), start: rnd(r, 0.5, 0.68), thickLimbs: true, tipLeaves: r() < 0.5 });
@@ -123,50 +125,50 @@ function params(shape, r, size, mt, prof) {
       S.deco.vines = Math.max(S.deco.vines, rnd(r, 0.005, 0.03)); S.deco.vineLen = rint(r, 3, 8); S.deco.fungi = Math.max(S.deco.fungi, 0.03);
       break;
     case 'weeping':
-      T.h = H(rint(r, 5, 7), rint(r, 8, 11)); T.thick = size > 1.3 ? 2 : 1; T.lean = rnd(r, 0, 0.15);
+      T.h = H(rint(r, 7, 9), rint(r, 10, 13)); T.thick = size > 1.3 ? 2 : 1; T.lean = rnd(r, 0, 0.15);
       Object.assign(B, { count: rint(r, 4, 7), angle: rnd(r, 0.9, 1.25), droop: rnd(r, 0.1, 0.3), depth: 1, len: rnd(r, 2.5, 4), lenScale: 0.6, start: rnd(r, 0.5, 0.7) });
       Object.assign(C, { rx: rnd(r, 2.2, 3.1), ry: rnd(r, 1.5, 2.2), density: rnd(r, 0.6, 0.85), hang: rnd(r, 0.4, 0.75), hangLen: rint(r, 3, 7) });
       break;
     case 'spiral':
-      T.h = H(rint(r, 8, 11), rint(r, 12, 16)); T.thick = r() < 0.3 ? 2 : 1; T.twist = rnd(r, 0.3, 0.65);
+      T.h = H(rint(r, 10, 12), rint(r, 13, 17)); T.thick = r() < 0.3 ? 2 : 1; T.twist = rnd(r, 0.3, 0.65);
       Object.assign(B, { count: rint(r, 5, 9), angle: rnd(r, 1, 1.35), droop: rnd(r, -0.1, 0.15), depth: 1, len: rnd(r, 2.2, 3.6), lenScale: 0.6, start: rnd(r, 0.35, 0.55), tipLeaves: true });
       Object.assign(C, { rx: rnd(r, 1.6, 2.6), ry: rnd(r, 1.2, 2), density: rnd(r, 0.6, 0.85) });
       S.deco.fruit = Math.max(S.deco.fruit, rnd(r, 0.03, 0.1));
       break;
     case 'dead':
-      T.h = H(rint(r, 4, 6), rint(r, 7, 11)); T.lean = rnd(r, 0, 0.2);
+      T.h = H(rint(r, 5, 7), rint(r, 8, 13)); T.lean = rnd(r, 0, 0.2); T.thick = size > 1.3 && r() < 0.5 ? 2 : 1;
       Object.assign(B, { count: rint(r, 2, 4), angle: rnd(r, 0.6, 1.1), depth: rint(r, 0, 1), len: rnd(r, 1.5, 3), lenScale: 0.6, start: rnd(r, 0.4, 0.7) });
       S.deco.moss = 0.2; S.deco.fungi = 0.08;
       break;
     case 'conical': case 'conical_giant': {
       const giant = shape === 'conical_giant'; S.shape = 'conical';
-      T.h = giant ? H(rint(r, 17, 20), rint(r, 21, 28)) : H(rint(r, 7, 10), rint(r, 11, 15)); T.thick = giant ? 2 : 1; T.roots = giant ? 'flare' : 'none';
+      T.h = giant ? H(rint(r, 27, 31), rint(r, 33, 40)) : H(rint(r, 11, 14), rint(r, 15, 20)); T.thick = giant ? 2 : 1; T.roots = giant ? 'flare' : 'none';
       B.start = rnd(r, 0.12, 0.38);
       Object.assign(C, { rx: (giant ? rnd(r, 4.2, 5.8) : rnd(r, 2.2, 3.8)), pow: rnd(r, 0.8, 1.35), tiers: r() < 0.55 ? 1 : 0, droop: rnd(r, 0, 0.5), density: rnd(r, 0.7, 0.95), spike: r() < 0.5 });
       break;
     }
     case 'columnar':
-      T.h = H(rint(r, 7, 10), rint(r, 11, 15)); B.start = rnd(r, 0.12, 0.32);
+      T.h = H(rint(r, 11, 13), rint(r, 14, 19)); B.start = rnd(r, 0.12, 0.32);
       Object.assign(C, { rx: rnd(r, 1.8, 2.8), density: rnd(r, 0.75, 0.95) });
       break;
     case 'layered':
-      T.h = H(rint(r, 8, 10), rint(r, 11, 15)); T.thick = size > 1.3 ? 2 : 1; B.start = rnd(r, 0.3, 0.5);
+      T.h = H(rint(r, 10, 12), rint(r, 13, 17)); T.thick = size > 1.3 ? 2 : 1; B.start = rnd(r, 0.3, 0.5);
       Object.assign(C, { tiers: rint(r, 3, 5), rx: rnd(r, 2.8, 4.4), ry: rnd(r, 0.8, 1.2), density: rnd(r, 0.75, 0.95) });
       break;
     case 'umbrella':
-      T.h = H(rint(r, 5, 7), rint(r, 8, 11)); T.lean = rnd(r, 0, 0.18); T.curve = 1.2;
+      T.h = H(rint(r, 7, 9), rint(r, 10, 13)); T.lean = rnd(r, 0, 0.18); T.curve = 1.2;
       Object.assign(B, { count: rint(r, 2, 4), angle: rnd(r, 0.45, 0.85), depth: r() < 0.5 ? 1 : 0 });
       Object.assign(C, { fork: rnd(r, 0.35, 0.6), rx: rnd(r, 2.4, 3.8), ry: rnd(r, 0.8, 1.2), density: rnd(r, 0.75, 0.95) });
       break;
     case 'bottle': case 'bottle_giant': {
       const giant = shape === 'bottle_giant'; S.shape = 'bottle';
-      T.h = giant ? H(10, 14) : H(rint(r, 5, 7), rint(r, 8, 10)); T.thick = giant ? 3 : 2; T.roots = 'flare';
+      T.h = giant ? H(13, 17) : H(rint(r, 6, 8), rint(r, 9, 11)); T.thick = giant ? 3 : 2; T.roots = 'flare';
       Object.assign(B, { count: rint(r, 4, 7), angle: rnd(r, 0.55, 0.95), len: rnd(r, 2.5, 3.8) + (giant ? 1.5 : 0), depth: 0 });
       Object.assign(C, { fork: 1, rx: rnd(r, 2, 3) + (giant ? 0.6 : 0), ry: rnd(r, 1, 1.5), density: 0.85 });
       break;
     }
     case 'palm':
-      T.h = H(rint(r, 6, 8), rint(r, 9, 13)); T.lean = rnd(r, 0.12, 0.4); T.curve = rnd(r, 1.6, 2.6);
+      T.h = H(rint(r, 8, 10), rint(r, 11, 15)); T.lean = rnd(r, 0.12, 0.4); T.curve = rnd(r, 1.6, 2.6);
       Object.assign(B, { count: rint(r, 7, 10), droop: rnd(r, 0.6, 1.1) });
       Object.assign(C, { rx: rnd(r, 4.6, 6.6) });
       break;

@@ -12,11 +12,15 @@ import { TP } from './terrain/params.js';
 import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
-import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper } from './terrain/caves.js';
+import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper, registerMouthProvider } from './terrain/caves.js';
+import { valleyPlan, valleyShape, valleyPass, valleyCaveMouths } from './terrain/compose/valley.js';
+import { detailPass, roadsNear, waterfallsNear } from './terrain/compose/detail.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
+// v9 biomes: the classic biome set, climate tables, shaping, surface rules and decoration (terrain/biomes.js)
+import * as BG from './terrain/biomes.js';
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 8;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 9;
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
@@ -69,7 +73,10 @@ export const BIOMES = [
   { name: 'oasis', col: [0.40, 0.66, 0.26], canopy: [0.30, 0.58, 0.20], dens: 0.03, tree: 'canopy' },
   { name: 'ash_field', col: [0.36, 0.34, 0.33], dens: 0.004, tree: 'oak', withered: true, air: { fog: [0.45, 0.42, 0.40], motes: [0.6, 0.55, 0.5] } },
   { name: 'blighted_woods', col: [0.46, 0.44, 0.32], canopy: [0.40, 0.38, 0.28], dens: 0.05, tree: 'oak', withered: true, air: { fog: [0.55, 0.55, 0.42], motes: [0.7, 0.8, 0.4] } },
+  // v8: the dark magical forest of the guarded valley (mist, faint glow)
+  { name: 'shadow_vale', col: [0.20, 0.22, 0.24], canopy: [0.16, 0.14, 0.24], dens: 0.12, tree: 'duskwood', magic: true, air: { fog: [0.22, 0.2, 0.32], motes: [0.55, 0.5, 1.0], mist: true } },
 ];
+BG.install(BIOMES);   // v9: appends the classic biome set
 export const BI = {}; BIOMES.forEach((b, i) => { BI[b.name] = i; b.id = i; });
 
 const BLOCK_COL = {};
@@ -103,11 +110,12 @@ export class WorldGen {
     setActiveStructures(this.st);
     this.flora = flora;
     this._cave = null;
+    registerMouthProvider(this, () => valleyCaveMouths(this));
   }
 
   // ======================= overworld 2D terrain =======================
   // _base: everything up to rivers and biome shaping (used by structure site selection), no lakes/settlements.
-  _base(x, z) {
+  _baseRaw(x, z) {
     const wx = x + this.nw1.fbm2(x / 1400, z / 1400, 3) * 170 + this.nw3.n2(x / 210, z / 210) * 22;
     const wz = z + this.nw2.fbm2(x / 1400, z / 1400, 3) * 170 + this.nw4.n2(x / 210, z / 210) * 22;
     const C = this.nC.fbm2(wx / 5600, wz / 5600, 5) * 1.9 + 0.22;
@@ -154,17 +162,17 @@ export class WorldGen {
       h = lerp(h, (f0 + sstep(0.3, 0.7, fr)) * st, pl);
     }
     // badlands mesas
-    const bw = sstep(0.32, 0.45, T) * sstep(-0.02, -0.16, Hm) * sstep(0.0, 0.15, V) * land;
+    const bw = BG.hotMask(T) * sstep(0.15, 0.3, V) * land;   // v9: the classic hot band (biomes.js)
     if (bw > 0) {
       const m = sstep(0.0, 0.25, this.nMs.fbm2(wx / 260, wz / 260, 3)) * 42;
       const hp = h + m, st = 7, q = hp / st, f0 = Math.floor(q), fr = q - f0;
       h = lerp(h, (f0 + sstep(0.2, 0.5, fr)) * st, bw);
     }
     // desert dunes
-    const dw = sstep(0.32, 0.45, T) * sstep(-0.05, -0.2, Hm) * (1 - sstep(0.0, 0.15, V)) * land;
+    const dw = BG.hotMask(T) * (1 - sstep(0.15, 0.3, V)) * land;
     if (dw > 0) h += dw * Math.pow(Math.abs(this.nMs.n2(wx / 90, wz / 140)), 0.7) * 9;
     // swamps flatten to the water line
-    const sw = sstep(0.02, 0.18, T) * sstep(0.32, 0.48, Hm) * (1 - mtn) * land;
+    const sw = BG.swampMask(T, Hm, E, C) * (1 - mtn) * land;   // v9: flat humid lowland (classic erosion 6)
     if (sw > 0) h = lerp(h, SEA + 0.6 + this.nSw.fbm2(x / 34, z / 34, 2) * 2.4, sw * sstep(SEA + 40, SEA + 6, h));
     // mushroom isles: rare islands far out in deep ocean
     let isle = 0;
@@ -184,6 +192,9 @@ export class WorldGen {
         h = Math.max(SEA + 3, h - D * fs);
       }
     }
+    // v9 biome shaping: windswept hills, jagged peaks, eroded hoodoos, ocean trenches and ravines (biomes.js)
+    h = BG.shape(this, x, z, wx, wz, h, C, E, T, Hm, V, mtn, rid, land, bw, pl);
+    const ws = this._bgWs;
     // fjords: cold mountain coasts get rivers cut deep below the sea between steep walls
     const fj = TP.fjords ? sstep(-0.2, -0.5, T) * sstep(0.15, 0.45, mtn) * sstep(0.4, 0.12, C) : 0;
     // rivers: long zero-lines of a warped noise network, carved to sea level, wider toward the sea
@@ -202,9 +213,18 @@ export class WorldGen {
         if (target < h) h = target;
       }
     }
-    return { h, C, E, T, Hm, V, mtn, land, rt, bw, dw, sw, isle, pl, canyon, fj };
+    return { h, C, E, T, Hm, V, mtn, land, rt, bw, dw, sw, isle, pl, canyon, fj, ws };
   }
 
+  // the base terrain plus composed landscapes (the guarded valley) shaping it
+  _base(x, z) {
+    const b = this._baseRaw(x, z);
+    if (TP.valley) {
+      const v = valleyShape(this, x, z, b.h);
+      if (v) { b.h = v.h; b.vzone = v.zone; b.vu = v.u; b.vwater = v.water; if (v.zone === 'river') b.rt = 0.5; else if (v.w > 0.5 && b.rt < 12) b.rt = 99; if (v.w > 0.5) { b.mtn = Math.min(b.mtn, 0.2); b.bw = 0; b.dw = 0; b.sw = 0; b.pl = 0; } }
+    }
+    return b;
+  }
   // lake / pond placement: one candidate per cell, cached. Big lakes in basins, mountain lakes, small ponds.
   _lake(gx, gz, size) {
     const slot = ((gx & 63) | ((gz & 63) << 6)) + (size === 520 ? 0 : 4096);
@@ -261,38 +281,28 @@ export class WorldGen {
       const d = Math.hypot(x - site.x, z - site.z);
       if (d < site.r + 18) { settle = sstep(site.r + 18, site.r, d); h = lerp(h, site.y, settle); }
     }
+    if (b.vwater >= 0 && b.vwater !== undefined) { water = b.vwater; lake = 1; }
     const hi = Math.floor(h);
     if (water < 0 && hi < SEA) water = SEA;
     // magic (rare regions)
     const magic = sstep(0.5, 0.72, this.nMg.fbm2(x / 9000 - 1234, z / 9000 + 777, 3) * 1.8);
     // biome
     const Te = b.T - Math.max(0, hi - 170) / 230;
-    let bio;
-    if (b.isle > 0.4 && hi >= SEA) bio = BI.mushroom_isles;
-    else if (water === SEA && hi < SEA && b.C < -0.1) bio = hi < SEA - 28 ? BI.deep_ocean : BI.ocean;
-    else if (water === SEA && hi < SEA && b.rt < 2.5) bio = BI.river;
-    else if (water === SEA && hi < SEA - 1) bio = BI.ocean;
-    else if (hi > 245 + b.T * 45) bio = BI.snowy_peaks;
-    else if (hi > 205 && b.mtn > 0.45) bio = Te < -0.35 ? BI.snowy_peaks : BI.stony_peaks;
-    else if (hi <= SEA + 2 && b.C < 0.02 && b.sw < 0.4 && !lake) bio = Te < -0.62 ? BI.snowy_tundra : BI.beach;
-    else if (Te < -0.62) bio = BI.snowy_tundra;
-    else if (Te < -0.3) bio = BI.pine_taiga;
-    else if (b.bw > 0.5) bio = BI.badlands;
-    else if (b.dw > 0.4 || (Te > 0.38 && b.Hm < -0.1)) bio = BI.desert;
-    else if (b.sw > 0.45) bio = BI.swamp;
-    else if (magic > 0.5 && b.Hm > -0.25) bio = Te > 0.2 ? BI.veilwood : b.Hm > 0.15 ? BI.gloamwood : BI.elderwood;
-    else if (Te > 0.38) bio = b.Hm < 0.28 ? BI.savanna : BI.rainforest;
-    else if (b.Hm < -0.32) bio = BI.plains;
-    else if (b.Hm < -0.05) bio = hi > 150 || b.V > 0.35 ? BI.meadow : BI.plains;
-    else if (b.Hm < 0.3) bio = b.V > 0.25 ? BI.birch_forest : BI.forest;
-    else bio = BI.dark_forest;
+    let bio = BG.classify(this, b, hi, water, lake, Te, magic);   // v9: classic climate tables (terrain/biomes.js)
     // interlocking: river woods carry forest through dry land, oases ring desert water, the withered lands
     if (TP.riparian && water < 0) {
       const reach = 5 + this.nEc.n2(x / 60, z / 60) * 2.5;
       if ((bio === BI.plains || bio === BI.meadow || bio === BI.savanna) && b.rt > 1.3 && b.rt < reach) bio = BI.riparian_forest;
       else if (bio === BI.desert && ((b.rt > 1.3 && b.rt < reach + 1) || nearLake)) bio = BI.oasis;
     }
-    if (blight > 0.5 && water < 0 && !(bio <= 2 || bio === BI.river || bio === BI.snowy_peaks || bio === BI.stony_peaks || bio === BI.mushroom_isles)) bio = war ? BI.ash_field : BI.blighted_woods;
+    if (b.vzone === 'castle') bio = BI.shadow_vale;   // the dark castle stands in the dark land (structgen picks its dark palette)
+    if (b.vzone && b.vzone !== 'out' && b.vzone !== 'castle' && b.vzone !== 'peak') {
+      const V = valleyPlan(this);
+      if (V && b.vu > V.forestFrom && b.vu < 1.02 && (b.vzone === 'floor' || b.vzone === 'terrace' || b.vzone === 'wall' || b.vzone === 'river')) bio = BI.shadow_vale;
+      else if (V && b.vu <= V.forestFrom && (b.vzone === 'floor' || b.vzone === 'terrace' || b.vzone === 'river')) bio = BI.meadow;   // the cleared, once-farmed valley floor
+      else if (bio === BI.ash_field || bio === BI.blighted_woods || [BI.desert, BI.badlands, BI.beach, BI.ocean, BI.deep_ocean, BI.river].includes(BG.PARENT[bio])) bio = BI.plains;
+    }
+    if (blight > 0.5 && water < 0 && !b.vzone && !(BG.PARENT[bio] <= 2 || BG.PARENT[bio] === BI.river || BG.PARENT[bio] === BI.snowy_peaks || bio === BI.stony_peaks || bio === BI.mushroom_isles)) bio = war ? BI.ash_field : BI.blighted_woods;
     // sub-biome variation: clearings and groves
     const sub = this.nSub.fbm2(x / 260, z / 260, 2);
     // ancient roads: a sparse network of long lines on gentle land
@@ -301,7 +311,7 @@ export class WorldGen {
       const rw = this.nRoad.fbm2(x / 3000 + this.nw3.n2(x / 400, z / 400) * 0.08, z / 3000, 2);
       road = Math.abs(rw) < 0.0011 && sstep(0.0, 0.3, this.nRp.n2(x / 5000, z / 5000)) > 0.5 && !settle;
     }
-    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, canyon: b.canyon, blight, war, slope: -1, top: 0, fv: null };
+    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, canyon: b.canyon, blight, war, vzone: b.vzone || null, slope: -1, top: 0, fv: null };
   }
 
   // ---- v6 2D landform helpers (cached per cell, deterministic) ----
@@ -370,13 +380,15 @@ export class WorldGen {
   }
   column(x, z) {
     const c = this.col(x, z);
-    return { h: c.h, biome: BIOMES[c.biome].name, bid: c.biome, water: c.water, ocean: c.water === SEA && c.h < SEA && c.biome <= 1,
+    return { h: c.h, biome: BIOMES[c.biome].name, bid: c.biome, water: c.water, ocean: c.water === SEA && c.h < SEA && BG.PARENT[c.biome] <= 1, family: BIOMES[c.biome].family,
       climate: { temp: c.T, humid: c.Hm, magic: c.magic }, river: c.river < 1.2, lake: !!c.lake, road: c.road, settlement: c.settle > 0 };
   }
 
   // surface (top) block for a column given its slope
   _surface(c, slope) {
-    const bio = c.biome, h = c.h, under = c.water > h;
+    const bs = BG.surface(this, c, slope);   // v9: the new biomes' surface rules and the ocean floors
+    if (bs !== undefined) return bs;
+    const bio = BG.PARENT[c.biome], h = c.h, under = c.water > h;
     if (under) {
       if (bio === BI.river || c.lake) return c.river < 1.6 && c.T > 0.25 ? B.sand : (c.lake && c.T < -0.2 ? B.gravel : hash3(c.x, 1, c.z, this.seed) < 0.3 ? B.clay : c.T > 0.1 ? B.sand : B.gravel);
       if (bio === BI.deep_ocean) return h < SEA - 40 ? B.gravel : hash3(c.x >> 2, 2, c.z >> 2, this.seed) < 0.2 ? B.clay : B.gravel;
@@ -435,7 +447,7 @@ export class WorldGen {
       col = [lerp(col[0], tint[0], cover), lerp(col[1], tint[1], cover), lerp(col[2], tint[2], cover)];
     }
     const out = { h: c.hf, r: col[0], g: col[1], b: col[2], water: c.water, biome: c.biome };
-    if (c.water > c.h && c.T < -0.62 && (c.biome <= 1 || c.lake || c.biome === BI.river)) out.ice = true;
+    if (c.water > c.h && BG.frozenWater(this, c)) out.ice = true;
     return out;
   }
 
@@ -463,8 +475,8 @@ export class WorldGen {
   }
   generate(dim, cx, cz) { return this.generateColumn(dim, cx, cz); }
 
-  genOverworld(cx, cz) {
-    const d = new Uint16Array(CW * CW * WORLD_H);
+  genOverworld(cx, cz, into) {
+    const d = into ? into.fill(0) : new Uint16Array(CW * CW * WORLD_H);
     const ox = cx * CW, oz = cz * CW, seed = this.seed;
     const cols = new Array(256);
     let maxTop = 0;
@@ -476,7 +488,7 @@ export class WorldGen {
     const DUSK = B.duskstone, STONE = B.stone, BED = B.bedrock;
     // solid layers below every column's soil are filled a whole layer at a time
     let minH = 1e9, bad = false, peaks = false;
-    for (const c of cols) { minH = Math.min(minH, c.h); if (c.biome === BI.badlands) bad = true; if (c.biome === BI.stony_peaks || c.biome === BI.snowy_peaks) peaks = true; }
+    for (const c of cols) { minH = Math.min(minH, c.h); const pb = BG.PARENT[c.biome]; if (pb === BI.badlands) bad = true; if (pb === BI.stony_peaks || pb === BI.snowy_peaks) peaks = true; }
     let Lf = Math.min(minH - 14, bad ? SEA - 21 : 1e9);
     void BED; // no bedrock floor any more: the world continues downward (see _deepSection)
     for (let y = 0; y <= Lf; y++) {
@@ -495,7 +507,7 @@ export class WorldGen {
         if (gz >= 2 || h > 232 + c.T * 45) top = B.snow_block;
       }
       c.top = top;
-      const bio = c.biome, under = c.water > h, peak = bio === BI.stony_peaks || bio === BI.snowy_peaks;
+      const bio = BG.PARENT[c.biome], under = c.water > h, peak = bio === BI.stony_peaks || bio === BI.snowy_peaks;
       let filler = B.dirt, fd = 3 + ((hash3(wx, 0, wz, seed) * 2) | 0);
       if (top === B.sand || top === B.red_sand) { filler = top; fd = bio === BI.desert ? 5 : 3; }
       else if (top === B.gravel || top === B.clay) { filler = top; fd = 2; }
@@ -503,6 +515,7 @@ export class WorldGen {
       else if (top === B.snow_block) { filler = slope > 1 ? STONE : B.snow_block; fd = 2; }
       else if (top === B.mud) { filler = B.mud; fd = 3; }
       else if (bio === BI.badlands) { filler = B.red_sand; fd = 1; }
+      { const ff = BG.filler(c, top, slope); if (ff) { filler = ff[0]; fd = ff[1]; } }
       const base = x + (z << 4);
       for (let y = Math.max(0, Lf + 1); y <= h; y++) {
         const dep = h - y;
@@ -518,7 +531,7 @@ export class WorldGen {
       }
       // water
       if (under) {
-        const frozen = c.T < -0.62;
+        const frozen = BG.frozenWater(this, c);
         for (let y = h + 1; y <= c.water; y++) d[base + (y << 8)] = y === c.water && frozen ? B.ice : B.water;
       }
     }
@@ -526,13 +539,22 @@ export class WorldGen {
     // caves v7 (terrain/caves.js): one blended density field, section by section, same code as the deep
     // (caves are carved per section afterwards, only for the sections asked for: see _caveSection)
     if (TP.caves) {
-      const surf = { h: new Int16Array(256), cap: new Int16Array(256), wet: new Uint8Array(256), cold: new Uint8Array(256), maxTop };
+      const surf = { h: new Int16Array(256), cap: new Int16Array(256), wet: new Uint8Array(256), cold: new Uint8Array(256), sea: new Uint8Array(256), maxTop };
       for (let i = 0; i < 256; i++) {
         const c = cols[i], wet = c.water > c.h;
         surf.h[i] = c.h; surf.wet[i] = wet ? 1 : 0; surf.cold[i] = c.T < -0.45 ? 1 : 0;
         const nearWet = wet || [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => { const n = this.col(c.x + a, c.z + b); return n.water > n.h; });
         surf.wet[i] = nearWet ? 1 : 0;
+        // underwater cave mouths (biomes.js): caves may break through the sea floor there, flooded to the sea
+        if (wet && typeof BG.seaCaveMouth === 'function' && BG.seaCaveMouth(this, c.x, c.z)) surf.sea[i] = 1;
         surf.cap[i] = nearWet ? c.h - 7 : (c.settle > 0 || c.road) ? c.h - 6 : (c.slope >= 3 ? c.h : c.h - 5);   // hillside breaches only, never at a shore
+      }
+      // a mouth column on the chunk edge floods only if the column across the border is a mouth too (both
+      // chunks apply the same rule, so sea-filled cells never face a neighbour chunk's dry cave)
+      if (typeof BG.seaCaveMouth === 'function') for (let i = 0; i < 256; i++) {
+        if (!surf.sea[i]) continue;
+        const lx = i & 15, lz = i >> 4, x = ox + lx, z = oz + lz;
+        for (const [a, b, e] of [[-1, 0, lx === 0], [1, 0, lx === 15], [0, -1, lz === 0], [0, 1, lz === 15]]) if (e) { const n = this.col(x + a, z + b); if (!(n.water > n.h && BG.seaCaveMouth(this, x + a, z + b))) { surf.sea[i] = 0; break; } }
       }
       const m = this._surfCache || (this._surfCache = new Map());
       m.set(cx * 65536 + cz, surf); if (m.size > 512) m.delete(m.keys().next().value);
@@ -543,9 +565,12 @@ export class WorldGen {
     if (TP.features) placeFeatures(this, d, cx, cz, WORLD_H);
     // composed scenes: their elements, then the transition belts that join them to the land
     if (TP.compose) this._composePass(d, cx, cz, cols);
+    if (TP.valley) valleyPass(this, d, cx, cz, cols);
+    if (TP.details) detailPass(this, d, cx, cz, cols);
     // vegetation
     if (!TP.vegetation) { /* debug renders */ } else if (this.flora && typeof this.flora.plantColumn === 'function') this._floraPass(d, cx, cz, cols);
     else { this._plants(d, cx, cz, cols); this._trees(d, cx, cz); }
+    if (TP.vegetation) BG.decorate(this, d, cx, cz, cols);   // v9: ocean life, reefs, icebergs, spires, sunflowers, bamboo, snow cover
     // structures
     this.st.place(d, 0, cx, cz);
     return d;
@@ -556,6 +581,7 @@ export class WorldGen {
     if (c.fv) return c.fv;
     const bd = BIOMES[c.biome], magic = bd.magic ? Math.max(0.9, c.magic) : Math.min(c.magic, 0.5);
     let blocked = c.road || c.settle > 0.05;   // no trees on roads or in settlements
+    if ((c.vzone === 'floor' || c.vzone === 'terrace' || c.vzone === 'river') && c.biome !== BI.shadow_vale) blocked = true;   // the valley's open fields
     let blight = c.blight || 0, compose = c.compose || null;
     if (TP.compose) {
       for (const e of this._chunkEls(c.x >> 4, c.z >> 4)) {
@@ -663,7 +689,7 @@ export class WorldGen {
     for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
     for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore);
     const c0 = this.col(cx * 16 + 8, cz * 16 + 8);
-    if (c0.biome === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore, this._clayBand(SEA));
+    if (BG.PARENT[c0.biome] === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore, this._clayBand(SEA));
     for (let k = 0; k < 4; k++) blob(tri(0, 60, 22), 3 + (r() * 5 | 0), B.azurite_ore, B.dusk_azurite_ore);
     for (let k = 0; k < 2; k++) blob(4 + (r() * 22 | 0), 2 + (r() * 3 | 0), B.skycrystal_ore, B.dusk_skycrystal_ore);
     for (let k = 0; k < 5; k++) { const g = r() < 0.5 ? B.gravel : B.dirt; blob(10 + (r() * 220 | 0), 14 + (r() * 14 | 0), g, r() < 0.5 ? B.cobbled_duskstone : g); }
@@ -826,6 +852,8 @@ export class WorldGen {
   lootAt(x, y, z, dim = 0) { return _lootAt(x, y, z, dim); }
   stateAt(x, y, z, dim = 0) { return _stateAt(x, y, z, dim); }   // pre-set block-entity state (teaching scenes: a cold kiln with ore)
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
+  biomeAt(dim, x, z) { return BG.biomeAt(this, dim, x, z); }          // biome name in any realm
+  biomeAirAt(dim, x, z) { return BG.airAt(this, dim, x, z); }        // { biome, sky, fog, water } classic colours
   // ---- composition hooks (see src/terrain/compose/index.js) ----
   sceneAt(x, z) { return COMPOSE.sceneAt(this, x, z); }
   sceneElementsIn(x0, z0, x1, z1, pad = 0) { return COMPOSE.elementsIn(this, x0, z0, x1, z1, pad); }
@@ -834,6 +862,9 @@ export class WorldGen {
   growthAt(x, y, z) { return growthAt(this, x, y, z); }
   // caves v7 queries: planned chambers / colossal caverns near a point, and surface entrances near a point
   chamberNear(x, y, z, r = 160) { return chambersNear(this, x, y, z, r); }
+  valley() { return valleyPlan(this); }
+  roadsNear(x0, z0, x1, z1) { return roadsNear(this, x0, z0, x1, z1); }
+  waterfallsNear(x0, z0, x1, z1) { return waterfallsNear(this, x0, z0, x1, z1); }
   caveEntrancesNear(x, z, r = 400) { return entrancesNear(this, x, z, r); }
   _chunkEls(cx, cz) {
     const m = this._celCache || (this._celCache = new Map()), k = cx * 65536 + cz;
@@ -930,6 +961,7 @@ export class WorldGen {
         }
       }
     }
+    BG.decorateEmber(this, d, cx, cz, H);   // v9: Emberwood, Glimmerwood, Ash Vale, Basalt Scar
     this.st.place(d, 1, cx, cz);
     return d;
   }
@@ -982,6 +1014,7 @@ export class WorldGen {
         }
       }
     }
+    BG.decorateVoid(this, d, cx, cz);   // v9: pale stalks on the outer isles' highlands
     this.st.place(d, 2, cx, cz);
     return d;
   }
@@ -1072,9 +1105,11 @@ Object.assign(WorldGen.prototype, {
     const k = dim + ':' + cx + ':' + cz;
     let d = this._cols.get(k);
     if (d) { this._cols.delete(k); this._cols.set(k, d); return d; }
-    d = dim === 0 ? this.genOverworld(cx, cz) : this.generateColumn(dim, cx, cz);   // overworld: base column, caves come per section
+    // overworld: base column, caves come per section. The array evicted last is reused (sections are copies)
+    const spare = dim === 0 ? this._spareCol : null; this._spareCol = null;
+    d = dim === 0 ? this.genOverworld(cx, cz, spare) : this.generateColumn(dim, cx, cz);
     this._cols.set(k, d);
-    if (this._cols.size > 64) this._cols.delete(this._cols.keys().next().value);
+    if (this._cols.size > 64) { const ok = this._cols.keys().next().value, od = this._cols.get(ok); this._cols.delete(ok); if (ok[0] === '0' && od.length === CW * CW * WORLD_H) this._spareCol = od; }
     return d;
   },
   _finish(a) {

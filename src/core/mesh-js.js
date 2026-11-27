@@ -102,7 +102,7 @@ export function createMesher(R, tb) {
       if (OPQ[nb]) continue;
       // fancy leaves: leaf-leaf faces are drawn when either cell touches open air
       if (nb === id && (!LEAF[id] || (f & 1) || !(exposed(ri) || exposed(ni)))) continue;   // one double-sided quad per leaf pair
-      const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
+      const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : d.frotSide?.[f] || 0;
       for (let k = 0; k < 4; k++) {
         corner(ni, F.c[k]);
         const o = k * 5; q4[o] = cl[0]; q4[o + 1] = cl[1]; q4[o + 2] = cl[2]; q4[o + 3] = cl[3]; q4[o + 4] = cl[4];
@@ -135,7 +135,7 @@ export function createMesher(R, tb) {
         if (nb === id && (isCube || LIQ[id])) continue;
         if (LIQ[id] && f === 2 && liquidTop !== undefined && LIQ[nb]) continue;
       }
-      const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
+      const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : d.frotSide?.[f] || 0;
       const tc = tile % COLS, tr = Math.floor(tile / COLS);
       const ra = F.r[0] ? 0 : F.r[1] ? 1 : 2, ua = F.u[0] ? 0 : F.u[1] ? 1 : 2;
       const rs = F.r[ra], us = F.u[ua];
@@ -187,7 +187,7 @@ export function createMesher(R, tb) {
         const wy = y0 + y;
         if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : 0));
         else if (sh === 2) emitCross(cu, x, wy, z, ri, d, id, d.anim);
-        else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0); for (const b of d.boxes) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }
+        else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0), si = R.shape ? R.shape[ri] : 0, bx = si && tb.SHAPES ? tb.SHAPES[si] : d.boxes; for (const b of bx) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // R.shape: src/shapes.js index per cell
         else if (sh === 4) emitBox(TRANS[id] ? tr : op, x, wy, z, ri, FULL, d, id, d.anim, LIQ[region[ri + RA]] ? 1 : 0.875);
         else if (sh === 5) emitBox(tr, x, wy, z, ri, FULL, d, id, d.anim);
       }
