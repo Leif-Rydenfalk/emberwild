@@ -99,8 +99,8 @@ export const MOOD_SOUNDS = {
   rev_choir:     { name: 'A choir sung backwards', parts: [voice('celestialChoir', 47, 4, { rate: 0.8, rev: true })], lp: 1800, env: 'swell' },
   war_drums:     { name: 'Drums, far off', parts: many(drum(6), 6, 0.45), lp: 600, fx: 'echo' },
   // magic places: shimmer
-  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 1.1, 2.5, 0.95, 0.03, 0.6)], lp: 4500, fx: 'shimmer' },
-  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 67, 3.5)], lp: 4500, env: 'swell', fx: 'shimmer' },
+  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 0.8, 2.5, 0.95, 0.03, 0.4)], lp: 2400, fx: 'shimmer' },
+  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 60, 3.5)], lp: 2400, env: 'swell', fx: 'shimmer' },
   // cave life (big caves)
   bat_colony:    { name: 'Bats chittering, wings rushing', parts: [...many(sfx(11, 2.2, 0.08, 0.3, 0.4, 0.9), 8, 0.09), wx(0, 1.4, 0.4, 0.6, { rate: 1.8, at: 0.4, g: 0.6 })], lp: 7000 },
   crawler_click: { name: 'Clicking in the dark', parts: many(mat(0, 0, { rate: 2.2 }), 6, 0.07), lp: 5000 },
@@ -143,15 +143,15 @@ export const PLACE_SETS = {
   jungle: ['canopy_call', 'canopy_drip', 'forest_bird', 'undergrowth'], river: ['current', 'stones_knock', 'forest_bird'],
   town: ['dog_far', 'door_close', 'cart_far', 'bell_distant'], castle: ['steps_far', 'banner', 'voice_far', 'door_close'],
   ruins: ['broken_wind', 'stone_settle', 'timber_creak', 'whisper'], evil: ['whisper', 'rev_choir', 'war_drums', 'breath_deep', 'stone_groan'],
-  magic: ['glass_harmonics', 'shimmer_swell', 'strange_glow', 'whisper'],
-  temple: ['voice_far', 'glass_harmonics', 'bell_distant', 'steps_far', 'shimmer_swell'],
+  magic: ['shimmer_swell', 'choir_moan', 'strange_glow', 'whisper'],   // no glass harmonics: a high ring
+  temple: ['voice_far', 'choir_moan', 'bell_distant', 'steps_far', 'shimmer_swell'],
   ember: ['ember_breath', 'rumble', 'scrape', 'knock_stone', 'drone_under'], void: ['void_air', 'void_smear', 'choir_moan', 'strange_glow'],
 };
 // each place's evolving synth bed (Aetherplant weather kinds: 0 wind, 1 forest breeze, 4 river, 5 waves, 7 lava, 8 cave air, 9 crickets)
 export const PLACE_BED = {
   forest: { kind: 1, i: 0.5, b: 0.4, level: 0.016, f: 5000 }, plains: { kind: 1, i: 0.4, b: 0.55, level: 0.013, f: 5000 }, peaks: { kind: 0, i: 0.8, b: 0.5, level: 0.02, f: 4500 },
   desert: { kind: 0, i: 0.5, b: 0.6, level: 0.014, f: 5000 }, shore: { kind: 5, i: 0.5, b: 0.4, level: 0.012, f: 4000 }, swamp: { kind: 9, i: 0.5, b: 0.5, level: 0.012, f: 5000 },
-  snow: { kind: 0, i: 0.45, b: 0.9, level: 0.014, f: 5000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 5000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
+  snow: { kind: 0, i: 0.45, b: 0.6, level: 0.014, f: 5000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 5000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
   town: { kind: 1, i: 0.3, b: 0.4, level: 0.008, f: 4000 }, castle: { kind: 0, i: 0.5, b: 0.3, level: 0.014, f: 2500 }, ruins: { kind: 0, i: 0.5, b: 0.45, level: 0.016, f: 3000 },
   evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.6, level: 0.01, f: 5000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
   ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.6, level: 0.016, f: 5000 },

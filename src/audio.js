@@ -431,7 +431,8 @@ export class Audio {
     const list = Array.isArray(ids) ? ids : [ids], id = list[(Math.random() * list.length) | 0];
     const buf = catalogBuffer(this.ctx, id); if (!buf) return false;
     const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air }); if (!v) return true;
-    this.sample(v, v.t, buf, { rate: (o.rate || 1) * (0.97 + Math.random() * 0.06), g: 1, lp: o.lp }); this.done(v);
+    const lp = o.lp || (/^heav_|chime|celesta|beacon/.test(id) ? 3200 : 0);    // bells and chimes: no high partials (they read as a laser whine)
+    this.sample(v, v.t, buf, { rate: (o.rate || 1) * (0.97 + Math.random() * 0.06), g: 1, lp }); this.done(v);
     return true;
   }
   catalogSfx(name, o) { const ids = CATALOG_FOR_PLAY[name]; return !!ids && this.playCatalog(ids, { pos: o.pos, vol: /^(bow|bowdraw|arrowhit|shield|crit)$/.test(name) ? 0.26 : 0.3 }); }

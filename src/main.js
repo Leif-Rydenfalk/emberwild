@@ -333,7 +333,7 @@ class Game {
     if (this._vibQ === '1') return !this.vibAutoOff; if (this._vibQ === '0') return false;
     if (this.vibAutoOff || this.perfMode()) return false;   // switched off: Performance mode, or frames ran long this session (vibrantWatch)
     // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
-    return false && this.settings.vibrantPath === true &&   // performance mode (Leif): Vibrant only via ?vibrant=1 until he asks for looks again
+    return this.settings.vibrantPath === true &&   // Performance mode (baseline v5) keeps it off; the Looks switch turns it on
       (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
   }
   // Vibrant safety (lead.emberwild + Leif's M1 at 19 fps): if frames run over 20 ms for 2 s while the path is
@@ -381,7 +381,7 @@ class Game {
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
     this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
-    if (this.grass) this.grass.enabled = this.settings.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
+    if (this.grass) this.grass.enabled = this.settings.grass !== false && !this._perfMode && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
     this.vibTier = q.vib ?? 3;   // Vibrant effects the adaptive optimizer allows: 3 all, 2 no AO / bounce, 1 shadows only, 0 off
     if (this.vibShadow) this.vibShadow.giOn = this.vibTier >= 3;
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;

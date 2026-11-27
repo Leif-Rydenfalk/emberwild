@@ -250,7 +250,7 @@ export class Grass {
   }
   update(dt) {
     const g = this.game, cam = g.camera, w = g.world;
-    const on = this.enabled && g.playing, onT = g.playing && g.settings?.grass !== false;   // tufts stay on every tier
+    const on = this.enabled && g.playing && !g._perfMode, onT = g.playing && g.settings?.grass !== false && !g._perfMode;   // tufts stay on every tier
     for (const st of this.sets) st.mesh.visible = on;
     if (this.tufts) this.tufts.mesh.visible = onT;
     if (!on && !onT) return;
