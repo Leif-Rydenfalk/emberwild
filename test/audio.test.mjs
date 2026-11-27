@@ -623,3 +623,33 @@ test('cave mood: rises in the dark, falls in light, never fires in a lit home; s
   assert.equal(cm.n, 1, 'one mood sound when it filled'); assert.ok(cm.mood < 0.1, 'then it resets');
 });
 class OfflineCtxForTest { constructor() { this.sampleRate = 22050; } createBuffer(ch, n, sr) { const d = Array.from({ length: ch }, () => new Float32Array(n)); return { length: n, sampleRate: sr, numberOfChannels: ch, duration: n / sr, getChannelData: (c) => d[c] }; } }
+
+// ---------------------------------------------------------------- robust init (Leif's Chrome: a requestIdleCallback TypeError)
+test('audio init survives a throwing step; the base bed, water and footsteps still play (strict stub)', async () => {
+  const rIC0 = globalThis.requestIdleCallback;
+  // Chrome's rule: the second argument must be an IdleRequestOptions object
+  globalThis.requestIdleCallback = (f, opts) => { if (opts !== undefined && (typeof opts !== 'object' || opts === null)) throw new TypeError("Failed to execute 'requestIdleCallback': The provided value is not of type 'IdleRequestOptions'"); return setTimeout(f, 0); };
+  const TYPES = new Set(['lowpass', 'highpass', 'bandpass', 'lowshelf', 'highshelf', 'peaking', 'notch', 'allpass']);
+  class Strict extends Ctx {
+    createConvolver() { throw new Error('no convolver here'); }       // a failing step
+    createBiquadFilter() { const n = super.createBiquadFilter(); let t = 'lowpass'; Object.defineProperty(n, 'type', { get: () => t, set: (v) => { if (!TYPES.has(v)) throw new TypeError('filter type ' + v); t = v; } }); return n; }
+    createDelay(max = 1) { if (!(max > 0 && max < 180)) throw new RangeError('delay max'); const n = new Node(this); n.delayTime = new Param(0); return n; }
+  }
+  const AC0 = globalThis.AudioContext; globalThis.AudioContext = Strict;
+  try {
+    const a = new Audio(); a.start();
+    assert.ok(a.ctx && a.master && a.sfxBus, 'the core graph is up');
+    assert.ok(a.initErrors.some(e => /^reverb/.test(e)), 'the failing step was logged: ' + a.initErrors);
+    assert.ok(!a.verbSend, 'no reverb, and nothing else lost');
+    for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => a.ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+    const world = { dim: 0, get: (x, y, z) => { y = Math.floor(y); return y < 60 ? B.stone : y === 60 ? (Math.floor(x) === 4 ? B.water_flow_2 : B.grass) : 0; }, skyExposed: () => true, blockLightAt: () => 0, skyLightAt: () => 15 };
+    const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+    const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60, river: true }) }, daylight: 1, time: 6000, weather: { rain: 0, thunder: 0 } };
+    for (let k = 0; k < 120; k++) { a.ctx.currentTime += 0.05; a.tickSystem(game); }
+    const live = Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.003).map(([k]) => k);
+    assert.ok(live.includes('base'), 'the base bed (wind) plays: ' + live);
+    assert.ok(live.includes('water'), 'the river plays beside flowing water: ' + live);
+    const before = a.made; a.step('grass'); assert.ok(a.made > before, 'a footstep');
+    await new Promise(r => setTimeout(r, 30));      // let any idle callbacks run under the strict rule
+  } finally { globalThis.AudioContext = AC0; globalThis.requestIdleCallback = rIC0; }
+});
