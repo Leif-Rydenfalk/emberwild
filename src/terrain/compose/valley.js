@@ -61,15 +61,52 @@ export function valleyPlan(g) {
 
 // nearest point on the axis: { d (unsigned), s (side), u (0 mouth .. 1 head), tx, tz }
 export function valleyFrame(V, x, z) {
+  // exact: the segment that wins is the first one at the least distance, as in the plain loop over all of them.
+  // An inner segment (clamped to its ends) is never nearer than its bounding box, so one whose box lies beyond a
+  // known reachable distance B cannot be that winner and is skipped (B: the end segments and the nearest box)
+  const P = V.pts, n = P.length - 1, BB = segBoxes(V);
+  const LB = FRAME_LB.length >= n ? FRAME_LB : (FRAME_LB = new Float64Array(n));
+  let B = Math.min(segDist(V, 0, x, z), segDist(V, n - 1, x, z)), bk = -1, bl = 1e18;
+  for (let k = 1; k < n - 1; k++) {
+    const ex = Math.max(0, BB[k * 4] - x, x - BB[k * 4 + 2]), ez = Math.max(0, BB[k * 4 + 1] - z, z - BB[k * 4 + 3]), l = Math.sqrt(ex * ex + ez * ez) - 1e-6;
+    LB[k] = l; if (l < bl) { bl = l; bk = k; }
+  }
+  if (bk > 0) B = Math.min(B, segDist(V, bk, x, z));
   let bd = 1e9, bu = 0, side = 1, tx = 1, tz = 0;
-  for (let k = 0; k < V.pts.length - 1; k++) {
-    const a = V.pts[k], b = V.pts[k + 1], vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz;
+  for (let k = 0; k < n; k++) {
+    if (k > 0 && k < n - 1 && LB[k] > B) continue;
+    const a = P[k], b = P[k + 1], vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz;
     let t = ((x - a[0]) * vx + (z - a[1]) * vz) / L2;
-    const tc = t < 0 ? (k === 0 ? t : 0) : t > 1 ? (k === V.pts.length - 2 ? t : 1) : t;   // extend beyond both ends
+    const tc = t < 0 ? (k === 0 ? t : 0) : t > 1 ? (k === n - 1 ? t : 1) : t;   // extend beyond both ends
     const px = a[0] + vx * tc, pz = a[1] + vz * tc, d = Math.hypot(x - px, z - pz);
     if (d < bd) { bd = d; const L = Math.sqrt(L2); bu = (V.cum[k] + tc * L) / V.len; tx = vx / L; tz = vz / L; side = Math.sign((x - px) * tz - (z - pz) * tx) || 1; }
   }
   return { d: bd, s: side, u: bu, tx, tz };
+}
+let FRAME_LB = new Float64Array(32);
+// bounding box of every axis segment (x0, z0, x1, z1), once per valley
+function segBoxes(V) {
+  if (V._segBB) return V._segBB;
+  const P = V.pts, n = P.length - 1, BB = new Float64Array(n * 4);
+  for (let k = 0; k < n; k++) { const a = P[k], b = P[k + 1]; BB[k * 4] = Math.min(a[0], b[0]); BB[k * 4 + 1] = Math.min(a[1], b[1]); BB[k * 4 + 2] = Math.max(a[0], b[0]); BB[k * 4 + 3] = Math.max(a[1], b[1]); }
+  return (V._segBB = BB);
+}
+// the distance valleyFrame computes for one segment (same arithmetic)
+function segDist(V, k, x, z) {
+  const P = V.pts, n = P.length - 1, a = P[k], b = P[k + 1], vx = b[0] - a[0], vz = b[1] - a[1], L2 = vx * vx + vz * vz;
+  const t = ((x - a[0]) * vx + (z - a[1]) * vz) / L2, tc = t < 0 ? (k === 0 ? t : 0) : t > 1 ? (k === n - 1 ? t : 1) : t;
+  return Math.hypot(x - (a[0] + vx * tc), z - (a[1] + vz * tc));
+}
+// true when valleyFrame(V, x, z).d is certainly > D: every inner segment's box lies beyond D (an inner segment is
+// never nearer than its box) and so do the two end segments (exact, as valleyFrame computes them: they run on
+// past the ends)
+function valleyFar(V, x, z, D) {
+  const n = V.pts.length - 1, BB = segBoxes(V), D2 = (D + 1e-6) * (D + 1e-6);
+  for (let k = 1; k < n - 1; k++) {
+    const ex = Math.max(0, BB[k * 4] - x, x - BB[k * 4 + 2]), ez = Math.max(0, BB[k * 4 + 1] - z, z - BB[k * 4 + 3]);
+    if (ex * ex + ez * ez <= D2) return false;
+  }
+  return segDist(V, 0, x, z) > D && segDist(V, n - 1, x, z) > D;
 }
 export const halfWidth = (V, u) => V.w0 * (1.25 - 0.45 * u + 0.18 * Math.sin(u * 7.3 + V.id % 13));
 // terraced floor height (reaches of ~step blocks, short risers)
@@ -85,6 +122,10 @@ export function riverOffset(V, u) { return V.riverSide * halfWidth(V, u) + Math.
 export function valleyShape(g, x, z, natural) {
   const V = valleyPlan(g);
   if (!V || x < V.x0 || x > V.x1 || z < V.z0 || z > V.z1) return null;
+  // beyond every edge the noise can push and clear of the head mountain the blend weight below is 0: the same null,
+  // without the frame or the noise. NB bounds |n2|: 3 corners x 70 x max (0.5 - r^2)^4 * sqrt(2) r = 2.73
+  if (V._dOut === undefined) { const NB = 2.8; V._dOut = V.w0 * 1.43 + 0.45 * 26 * NB + V.terr + V.wallRun * (1 + 0.35 * NB) + V.ridgeW * (1 + 0.28 * NB) + V.blend * (1 + 0.35 * NB) + 2; V._pOut = (V.peak.r + 60) * (1.05 + 0.12 * NB) + 2; }
+  if (Math.hypot(x - V.peak.x, z - V.peak.z) > V._pOut && valleyFar(V, x, z, V._dOut)) return null;
   const F = valleyFrame(V, x, z), u = F.u;
   // organic edges: every boundary is pushed around by noise (no straight parallel walls)
   const nE = g.nEc.n2(x / 75, z / 75) * 20 + g.nEc.n2(x / 26 + 9, z / 26) * 6, nW = g.nEc.n2(x / 140 - 5, z / 140) * 0.35;

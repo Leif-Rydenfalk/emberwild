@@ -49,6 +49,8 @@ function spline(p, x) {
   for (let i = 2; i < p.length; i += 2) if (x <= p[i]) return p[i - 1] + (p[i + 1] - p[i - 1]) * (x - p[i - 2]) / (p[i] - p[i - 2]);
   return p[p.length - 1];
 }
+const LAKE_SIZES = [520, 160];   // lake cells (_compute), and the 8 shore probes of genOverworld (no array per column)
+const NEAR8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]];
 // continentalness -> base height
 const CSPL = [-1.3, 36, -0.8, 48, -0.55, 70, -0.36, 95, -0.24, 108, -0.15, 115, -0.08, 120.5, -0.03, 123, 0.04, 126, 0.2, 133, 0.45, 146, 0.75, 160, 1.2, 178];
 
@@ -274,7 +276,8 @@ export class WorldGen {
     let h = b.h, water = -1, lake = 0;
     // lakes and ponds (only the containing cell can reach a column)
     let nearLake = false;
-    for (const size of [520, 160]) {
+    for (let si = 0; si < 2; si++) {
+      const size = LAKE_SIZES[si];
       const L = this._lake(Math.floor(x / size), Math.floor(z / size), size);
       if (!L) continue;
       // natural lake shores: the outline is warped (coves and points) and ragged at three scales, never a circle
@@ -604,7 +607,8 @@ export class WorldGen {
       for (let i = 0; i < 256; i++) {
         const c = cols[i], wet = c.water > c.h;
         surf.h[i] = c.h; surf.wet[i] = wet ? 1 : 0; surf.cold[i] = c.T < -0.45 ? 1 : 0;
-        const nearWet = wet || [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => { const n = this.col(c.x + a, c.z + b); return n.water > n.h; });
+        let nearWet = wet;
+        for (let q = 0; q < 8 && !nearWet; q++) { const n = this.col(c.x + NEAR8[q][0], c.z + NEAR8[q][1]); if (n.water > n.h) nearWet = true; }
         surf.wet[i] = nearWet ? 1 : 0;
         // underwater cave mouths (biomes.js): caves may break through the sea floor there, flooded to the sea
         if (wet && typeof BG.seaCaveMouth === 'function' && BG.seaCaveMouth(this, c.x, c.z)) surf.sea[i] = 1;

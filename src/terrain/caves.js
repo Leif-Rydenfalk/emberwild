@@ -379,20 +379,30 @@ function latticeCache(g, name, nv) {
 // optimises each once instead of deoptimising and re-entering one huge function through OSR every section.
 const genArr = () => { const a = [null]; a.pop(); return a; };   // PACKED_ELEMENTS from the start (one elements kind everywhere)
 // a worm or mouth narrowed to a section / cell: one shape for every kind of tunnel (worm, ramp, mouth, provided mouth)
-function tubeRec(w, segs) { return { w, segs, pts: w.pts, n1: w.pts.length - 1, r0: w.r0, vary: w.vary, i97: w.id % 97, i13: w.id % 13, mouth: !!w.mouth, river: !!w.river }; }
+// per segment of a tunnel's centre line, once per tunnel: start point, direction and squared length (|| 1), the very
+// values tubeSDF used to recompute from pts for every voxel
+function segData(w) {
+  let S = w._sd;
+  if (S && S.length === (w.pts.length - 1) * 7) return S;
+  const pts = w.pts; S = new Float64Array((pts.length - 1) * 7);
+  for (let i = 0; i < pts.length - 1; i++) { const a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2], o = i * 7; S[o] = a[0]; S[o + 1] = a[1]; S[o + 2] = a[2]; S[o + 3] = vx; S[o + 4] = vy; S[o + 5] = vz; S[o + 6] = vx * vx + vy * vy + vz * vz || 1; }
+  w._sd = S;
+  return S;
+}
+function tubeRec(w, segs) { return { w, segs, pts: w.pts, sd: segData(w), n1: w.pts.length - 1, r0: w.r0, vary: w.vary, i97: w.id % 97, i13: w.id % 13, mouth: !!w.mouth, river: !!w.river }; }
 function narrowTubes(list, sx0, sy0, sz0, sx1, sy1, sz1) {
   const out = genArr();
   for (let k = 0; k < list.length; k++) { const w = list[k], segs = segsNear(w, sx0, sy0, sz0, sx1, sy1, sz1); if (segs.length) out.push(tubeRec(w, segs)); }
   return out;
 }
 function tubeSDF(o, x, y, z) {
-  const segs = o.segs, pts = o.pts;
+  const segs = o.segs, S = o.sd;
   let best = 1e9, bu = 0;
   for (let k = 0; k < segs.length; k++) {
-    const i = segs[k], a = pts[i], b = pts[i + 1], vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2], L2 = vx * vx + vy * vy + vz * vz || 1;
-    let t = ((x - a[0]) * vx + (y - a[1]) * vy + (z - a[2]) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
-    const dx = x - a[0] - vx * t, dy = y - a[1] - vy * t, dz = z - a[2] - vz * t, d = dx * dx + dy * dy * 1.4 + dz * dz;
-    if (d < best) { best = d; bu = i + t; WCY = a[1] + vy * t; WCX = a[0] + vx * t; WCZ = a[2] + vz * t; }
+    const i = segs[k], q = i * 7, a0 = S[q], a1 = S[q + 1], a2 = S[q + 2], vx = S[q + 3], vy = S[q + 4], vz = S[q + 5], L2 = S[q + 6];
+    let t = ((x - a0) * vx + (y - a1) * vy + (z - a2) * vz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const dx = x - a0 - vx * t, dy = y - a1 - vy * t, dz = z - a2 - vz * t, d = dx * dx + dy * dy * 1.4 + dz * dz;
+    if (d < best) { best = d; bu = i + t; WCY = a1 + vy * t; WCX = a0 + vx * t; WCZ = a2 + vz * t; }
   }
   const u = bu / o.n1;
   let r = o.r0 * (1 + o.vary * Math.sin(u * 23 + o.i97) * Math.cos(u * 9.7 + o.i13));   // width changes along the tunnel

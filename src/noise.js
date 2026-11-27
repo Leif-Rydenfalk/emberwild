@@ -41,12 +41,18 @@ export class Simplex {
     this.perm = new Uint8Array(512);
     this.m12 = new Uint8Array(512);
     for (let i = 0; i < 512; i++) { this.perm[i] = p[i & 255]; this.m12[i] = this.perm[i] % 12; }
+    // the gradient of every permutation slot, unpacked (gx[i] = G3[m12[i] * 3] ...): one lookup less per corner,
+    // the very same values multiplied in the same order (bit-identical noise)
+    this.gx = new Float64Array(512); this.gy = new Float64Array(512); this.gz = new Float64Array(512);
+    for (let i = 0; i < 512; i++) { const g = this.m12[i] * 3; this.gx[i] = G3[g]; this.gy[i] = G3[g + 1]; this.gz[i] = G3[g + 2]; }
   }
   n2(xin, yin) {
     const F2 = 0.3660254037844386, G2 = 0.21132486540518713;
-    const perm = this.perm, m12 = this.m12;
+    const perm = this.perm, GX = this.gx, GY = this.gy;
     const s = (xin + yin) * F2;
-    const i = Math.floor(xin + s), j = Math.floor(yin + s);
+    // floor without the call (exact for |v| < 2^31; world coordinates over noise scales stay far below)
+    const xs = xin + s, ys = yin + s;
+    let i = xs | 0, j = ys | 0; if (xs < i) i--; if (ys < j) j--;
     const t = (i + j) * G2;
     const x0 = xin - (i - t), y0 = yin - (j - t);
     const i1 = x0 > y0 ? 1 : 0, j1 = 1 - i1;
@@ -55,18 +61,19 @@ export class Simplex {
     const ii = i & 255, jj = j & 255;
     let n = 0, tt, g;
     tt = 0.5 - x0 * x0 - y0 * y0;
-    if (tt > 0) { g = m12[ii + perm[jj]] * 3; tt *= tt; n += tt * tt * (G3[g] * x0 + G3[g + 1] * y0); }
+    if (tt > 0) { g = ii + perm[jj]; tt *= tt; n += tt * tt * (GX[g] * x0 + GY[g] * y0); }
     tt = 0.5 - x1 * x1 - y1 * y1;
-    if (tt > 0) { g = m12[ii + i1 + perm[jj + j1]] * 3; tt *= tt; n += tt * tt * (G3[g] * x1 + G3[g + 1] * y1); }
+    if (tt > 0) { g = ii + i1 + perm[jj + j1]; tt *= tt; n += tt * tt * (GX[g] * x1 + GY[g] * y1); }
     tt = 0.5 - x2 * x2 - y2 * y2;
-    if (tt > 0) { g = m12[ii + 1 + perm[jj + 1]] * 3; tt *= tt; n += tt * tt * (G3[g] * x2 + G3[g + 1] * y2); }
+    if (tt > 0) { g = ii + 1 + perm[jj + 1]; tt *= tt; n += tt * tt * (GX[g] * x2 + GY[g] * y2); }
     return 70 * n;
   }
   n3(xin, yin, zin) {
     const F3 = 1 / 3, G = 1 / 6;
-    const perm = this.perm, m12 = this.m12;
+    const perm = this.perm, GX = this.gx, GY = this.gy, GZ = this.gz;
     const s = (xin + yin + zin) * F3;
-    const i = Math.floor(xin + s), j = Math.floor(yin + s), k = Math.floor(zin + s);
+    const xs = xin + s, ys = yin + s, zs = zin + s;
+    let i = xs | 0, j = ys | 0, k = zs | 0; if (xs < i) i--; if (ys < j) j--; if (zs < k) k--;
     const t = (i + j + k) * G;
     const x0 = xin - (i - t), y0 = yin - (j - t), z0 = zin - (k - t);
     let i1, j1, k1, i2, j2, k2;
@@ -85,13 +92,13 @@ export class Simplex {
     const ii = i & 255, jj = j & 255, kk = k & 255;
     let n = 0, tt, g;
     tt = 0.6 - x0 * x0 - y0 * y0 - z0 * z0;
-    if (tt > 0) { g = m12[ii + perm[jj + perm[kk]]] * 3; tt *= tt; n += tt * tt * (G3[g] * x0 + G3[g + 1] * y0 + G3[g + 2] * z0); }
+    if (tt > 0) { g = ii + perm[jj + perm[kk]]; tt *= tt; n += tt * tt * (GX[g] * x0 + GY[g] * y0 + GZ[g] * z0); }
     tt = 0.6 - x1 * x1 - y1 * y1 - z1 * z1;
-    if (tt > 0) { g = m12[ii + i1 + perm[jj + j1 + perm[kk + k1]]] * 3; tt *= tt; n += tt * tt * (G3[g] * x1 + G3[g + 1] * y1 + G3[g + 2] * z1); }
+    if (tt > 0) { g = ii + i1 + perm[jj + j1 + perm[kk + k1]]; tt *= tt; n += tt * tt * (GX[g] * x1 + GY[g] * y1 + GZ[g] * z1); }
     tt = 0.6 - x2 * x2 - y2 * y2 - z2 * z2;
-    if (tt > 0) { g = m12[ii + i2 + perm[jj + j2 + perm[kk + k2]]] * 3; tt *= tt; n += tt * tt * (G3[g] * x2 + G3[g + 1] * y2 + G3[g + 2] * z2); }
+    if (tt > 0) { g = ii + i2 + perm[jj + j2 + perm[kk + k2]]; tt *= tt; n += tt * tt * (GX[g] * x2 + GY[g] * y2 + GZ[g] * z2); }
     tt = 0.6 - x3 * x3 - y3 * y3 - z3 * z3;
-    if (tt > 0) { g = m12[ii + 1 + perm[jj + 1 + perm[kk + 1]]] * 3; tt *= tt; n += tt * tt * (G3[g] * x3 + G3[g + 1] * y3 + G3[g + 2] * z3); }
+    if (tt > 0) { g = ii + 1 + perm[jj + 1 + perm[kk + 1]]; tt *= tt; n += tt * tt * (GX[g] * x3 + GY[g] * y3 + GZ[g] * z3); }
     return 32 * n;
   }
   fbm2(x, y, oct = 4, lac = 2, gain = 0.5) {

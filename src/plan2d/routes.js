@@ -175,6 +175,27 @@ export function roadNet(g, rx, rz) {
 // A* between a chain's ends inside a corridor (28 blocks) round its coarse line. A step's cost grows fast with its
 // grade, so a climb turns along the contours and zigzags (switchbacks) rather than going straight up; buildings,
 // imported land and water cost as on the coarse grid. Deterministic: only the tile's own terrain is read.
+// binary min-heap of (f, k) on typed arrays: the same sift steps (and so the same pop order, ties included) as the
+// array-of-pairs heap it replaces, without an allocation per push. One per search (planning may nest).
+class Heap {
+  constructor() { this.f = new Float64Array(256); this.k = new Int32Array(256); this.n = 0; }
+  push(k, f) {
+    if (this.n === this.f.length) { const f2 = new Float64Array(this.n * 2), k2 = new Int32Array(this.n * 2); f2.set(this.f); k2.set(this.k); this.f = f2; this.k = k2; }
+    const F = this.f, K = this.k;
+    let i = this.n++; F[i] = f; K[i] = k;
+    while (i > 0) { const p = (i - 1) >> 1; if (F[p] <= F[i]) break; const tf = F[p], tk = K[p]; F[p] = F[i]; K[p] = K[i]; F[i] = tf; K[i] = tk; i = p; }
+  }
+  pop() {
+    const F = this.f, K = this.k, top = K[0], n = --this.n;
+    if (n) {
+      F[0] = F[n]; K[0] = K[n];
+      let i = 0;
+      for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < n && F[l] < F[m]) m = l; if (r < n && F[r] < F[m]) m = r; if (m === i) break; const tf = F[m], tk = K[m]; F[m] = F[i]; K[m] = K[i]; F[i] = tf; K[i] = tk; i = m; }
+    }
+    return top;
+  }
+}
+const N8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]], N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const FC = 4, CORR = 40;
 function fineRoute(g, line, x0, z0, Wt, OB, fineH) {
   const A = line[0], Bp = line[line.length - 1];
@@ -189,18 +210,17 @@ function fineRoute(g, line, x0, z0, Wt, OB, fineH) {
   const coarse = k => { const i = k % W, j = (k - i) / W, ci = Math.floor((cx(i) - x0) / CELL), cj = Math.floor((cz(j) - z0) / CELL); return ci < 0 || cj < 0 || ci >= NC || cj >= NC ? -1 : ci + cj * NC; };
   const kOf = p => Math.max(0, Math.min(W - 1, Math.floor(p[0] / FC) - gx0)) + Math.max(0, Math.min(D - 1, Math.floor(p[1] / FC) - gz0)) * W;
   const s0 = kOf(A), t0 = kOf(Bp), ti = t0 % W, tj = (t0 - ti) / W;
-  const gS = new Float32Array(N2).fill(1e9), came = new Int32Array(N2).fill(-1), closed = new Uint8Array(N2), open = [];
-  const push = (k, f) => { open.push([f, k]); let i = open.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p; } };
-  const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === i) break; [open[m], open[i]] = [open[i], open[m]]; i = m; } } return top; };
+  const gS = new Float32Array(N2).fill(1e9), came = new Int32Array(N2).fill(-1), closed = new Uint8Array(N2);
+  const H = new Heap(), push = (k, f) => H.push(k, f);
   gS[s0] = 0; push(s0, 0);
   let steps = 0;
-  while (open.length && steps++ < 90000) {
-    const [, k] = pop();
+  while (H.n && steps++ < 90000) {
+    const k = H.pop();
     if (closed[k]) continue; closed[k] = 1;
     if (k === t0) break;
     const i = k % W, j = (k - i) / W, h0 = hAt(k);
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
-      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
+    for (let q = 0; q < 8; q++) {
+      const di = N8[q][0], dj = N8[q][1], ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= D) continue;
       const nk = ni + nj * W; if (closed[nk] || (!ok(nk) && nk !== t0)) continue;
       const h1 = hAt(nk), len = FC * Math.hypot(di, dj), ck = coarse(nk);
       const wet = h1 < -999 || h0 < -999, gr = wet ? 0 : Math.abs(h1 - h0) / len;
@@ -267,19 +287,18 @@ const decayOf = n => !n || n.state === null ? 0.5 : ({ fallen: 0.85, besieged: 0
 function routeCells(A, Bn, x0, z0, hAt, Wt, OB) {
   const ci = p => Math.max(0, Math.min(NC - 1, Math.floor((p.x - x0) / CELL))), cj = p => Math.max(0, Math.min(NC - 1, Math.floor((p.z - z0) / CELL)));
   const si = ci(A), sj = cj(A), ti = ci(Bn), tj = cj(Bn), N2 = NC * NC;
-  const gS = new Float32Array(N2).fill(1e9), came = new Int32Array(N2).fill(-1), closed = new Uint8Array(N2), open = [];
-  const push = (k, f) => { open.push([f, k]); let i = open.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p; } };
-  const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === i) break; [open[m], open[i]] = [open[i], open[m]]; i = m; } } return top; };
+  const gS = new Float32Array(N2).fill(1e9), came = new Int32Array(N2).fill(-1), closed = new Uint8Array(N2);
+  const H = new Heap(), push = (k, f) => H.push(k, f);
   const s0 = si + sj * NC, t0 = ti + tj * NC;
   gS[s0] = 0; push(s0, 0);
   let steps = 0;
-  while (open.length && steps++ < 6000) {
-    const [, k] = pop();
+  while (H.n && steps++ < 6000) {
+    const k = H.pop();
     if (closed[k]) continue; closed[k] = 1;
     if (k === t0) break;
     const i = k % NC, j = (k - i) / NC, h0 = hAt(i, j);
-    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= NC || nj >= NC) continue;
+    for (let q = 0; q < 4; q++) {
+      const di = N4[q][0], dj = N4[q][1], ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= NC || nj >= NC) continue;
       const nk = ni + nj * NC; if (closed[nk]) continue;
       const h1 = hAt(ni, nj), grade = Math.abs(h1 - h0) / CELL;
       if (Wt[nk] === 2 && nk !== t0) continue;   // imported chunks are fixed: roads go round them
