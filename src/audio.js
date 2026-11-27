@@ -91,6 +91,13 @@ export class Audio {
     });
     if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
     step('noise', () => { this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') }; this.noiseBuffer = this.bufs.white; });
+    // Chrome starts a context suspended when it is made without a gesture (the last world loads behind the title):
+    // resume it on the very first key, click or touch anywhere
+    step('resume', () => {
+      const d = globalThis.document; if (!d?.addEventListener || c.state === 'running') return;
+      const go = () => { try { c.resume?.(); } catch {} if (c.state === 'running') for (const e of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) d.removeEventListener(e, go, true); };
+      for (const e of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) d.addEventListener(e, go, true);
+    });
     step('watchdog', () => { const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.(); });
     step('samples', () => this.bank.init());
     step('synth', () => initAetherWasm().then((ok) => {
