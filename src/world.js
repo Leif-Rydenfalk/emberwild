@@ -15,7 +15,7 @@ import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
 import { waterlogged } from './fluids.js';
-import { TONE_GLSL, makeWaterNormals } from './sky.js';
+import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD } from './sky.js';
 import { isBladePlant } from './grass.js';   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
 import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan roads (src/villagers/routes.js)
 
@@ -81,9 +81,10 @@ uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills 
 uniform vec3 keyDir, keyRad, skyTop, skyHor;
 uniform float tier;
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
+${CLOUD_FIELD}
 uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable pixel wave normals
 uniform float hfog, hfogH;
-uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter   // height fog density at sea level (per block) and scale height (sky.js feed: hour, morning mist, biome)
+uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter
 float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   // exponential height fog, integrated analytically along the view ray: thick in valleys and over water,
   // thinning with altitude (mountain tops rise out of it)
@@ -94,6 +95,7 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
 }   // cloud shadows: the sky.js cloud mask projected along the key light
 uniform float grassR;   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
 ${TONE_GLSL}
+float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, skyTop, pow(t, 0.7)) + fogSun * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35; }
 uniform sampler2D tintMap;   // rows 0..1023 grass/foliage tint, 1024.. biome water tint (worker.js tintGrid)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
@@ -161,7 +163,7 @@ void main() {
   vec2 uv = vUv;
   float an = vAn;
   vec4 lt = vLt; float sh = vSh;
-  float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0;
+  float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0; vec2 hg = vec2(0.0);   // hg: texture height gradient (derived normal map)
 #ifdef LV
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
@@ -204,6 +206,16 @@ void main() {
       if ((k & 4) != 0) f.x = 1.0 - f.x;
     }
     uv = atlasUV(tile, f);
+#ifndef MOBILE
+    // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
+    // tile), so faces catch the light at grazing angles; near terrain on the high tiers only
+    if (tier > 0.5 && vFog < 48.0) {
+      float h0 = dot(texture2D(atlas, uv).rgb, vec3(0.3, 0.59, 0.11));
+      float hu = dot(texture2D(atlas, atlasUV(tile, vec2(min(f.x + 1.0 / 16.0, 0.999), f.y))).rgb, vec3(0.3, 0.59, 0.11));
+      float hv = dot(texture2D(atlas, atlasUV(tile, vec2(f.x, min(f.y + 1.0 / 16.0, 0.999)))).rgb, vec3(0.3, 0.59, 0.11));
+      hg = vec2(hu - h0, hv - h0);
+    }
+#endif
   }
   if (vSh < 0.001) {
     vec3 org = floor(cellB / 16.0) * 16.0;
@@ -263,6 +275,8 @@ void main() {
   // water takes its biome's classic colour (warm seas turquoise, cold ones deep blue, swamps grey-green),
   // blended over ~32 blocks like the grass tint
   if (an > 1.5 && an < 2.5) t.rgb *= pow(texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), 1024 + int(mod(floor(vWorld.z), 1024.0))), 0).rgb * 2.0, vec3(2.2));   // display ratio -> linear
+  // depth colour (engine vWater.y: 0..15+ blocks): turquoise shallows over sand, navy deep water, more opaque
+  if (an > 1.5 && an < 2.5) { float dep = smoothstep(0.02, 0.6, vWater.y); t.rgb *= mix(vec3(1.25, 1.45, 1.15), vec3(0.3, 0.42, 0.75), dep); t.a = mix(t.a * 0.42, min(1.0, t.a * 1.4), dep); }   // see-through shallows (the floor and its caustics show), colour builds with depth
 #ifdef LV
   if (tiled) {
     // tint: grass/foliage = the tile's tint x the climate ratio of this block; fixed species tint as is;
@@ -306,12 +320,18 @@ void main() {
 #endif
   // face normal: from the light volume path, else the geometry
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
-  float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nf, keyDir), 0.0);   // swaying plants: soft wrap light
+#ifdef LV
+  vec3 Nl = Nf; if (hg != vec2(0.0)) Nl = normalize(Nf - (vec3(T1) * hg.x + vec3(T2) * hg.y) * 1.6);   // bumped normal for the key light
+#else
+  vec3 Nl = Nf;
+#endif
+  float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nl, keyDir), 0.0);   // swaying plants: soft wrap light
   float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
-  if (cshadow > 0.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // not on water (cost at sea)
+  if (cshadow > 0.0 && tier > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
-    if (texelFetch(cmask, ivec2(mod(floor(vec2(cp.x + cdrift, cp.y) / 12.0), 256.0)), 0).r > ccover) sunVis *= 1.0 - cshadow;
+    vec2 cc = floor(vec2(cp.x + cdrift, cp.y) / 12.0);
+    if (cellDensity(cmask, cc) > ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42) sunVis *= 1.0 - cshadow;   // the live field (sky.js CLOUD_FIELD)
   }
 #ifdef LV
   if ((flags & 8) != 0) sunVis = smoothstep(0.35, 1.0, skyL);           // leaves: sun filters through the canopy, no solid shadow
@@ -330,6 +350,8 @@ void main() {
   }
   // valuables (gold, azurite, skycrystal ... blocks; tileInfo flag 32): a specular sheen toward the key light and
   // pixel glints that twinkle (HDR, so they bloom instead of clipping)
+  // polished / smooth / glazed / metal blocks (tileInfo flag 64): a soft specular sheen toward the key light
+  if ((flags & 64) != 0) { vec3 Rp = reflect(normalize(vP0 - cameraPosition), Nl); c += keyRad * pow(max(dot(Rp, keyDir), 0.0), 32.0) * 0.35 * sunVis + skyLight * pow(1.0 - max(dot(-normalize(vP0 - cameraPosition), Nf), 0.0), 4.0) * 0.12; }
   if ((flags & 32) != 0) {
     vec3 Rv = reflect(normalize(vP0 - cameraPosition), Nf);
     float sp = pow(max(dot(Rv, keyDir), 0.0), 24.0);
@@ -339,10 +361,13 @@ void main() {
   }
   // caustics: drifting light lines on the tops of blocks under the sea (sky light dimmed by water above,
   // below sea level), stepped to 1/8 block so they stay pixel-art
-  if (N.y > 0 && vP0.y < SEA - 0.5 && lt.x > 0.15 && lt.x < 0.97) {
-    vec2 q = floor(vP0.xz * 8.0) / 8.0;
-    float w = sin(q.x * 1.9 + time * 1.1) + sin(q.y * 2.3 - time * 0.9) + sin((q.x + q.y) * 1.4 + time * 0.7);
-    c += t.rgb * keyRad * smoothstep(1.7, 2.6, w) * lt.x * 0.6;
+  if (N.y >= 0 && vP0.y < SEA - 0.5 && lt.x > 0.15 && lt.x < 0.97) {
+    // caustics from the same wave normals as the surface above (bright where the refracted light converges),
+    // projected straight down onto floors and, weaker, onto walls; pixel-stepped
+    vec2 q = floor((vP0.xz + vec2(0.0, vP0.y * 0.3)) * 16.0) / 16.0; float ct = floor(time * 8.0) / 8.0;
+    vec2 c1 = texture2D(waterN, (q + ct * vec2(0.55, 0.2)) / 9.0).rg, c2 = texture2D(waterN, (q * vec2(0.8, 1.1) - ct * vec2(0.25, 0.45)) / 6.5).rg;
+    float conv = smoothstep(0.62, 0.9, 1.0 - length(c1 + c2 - 1.0) * 2.2);
+    c += t.rgb * keyRad * conv * lt.x * (N.y > 0 ? 0.9 : 0.45);
   }
 #endif
 #endif
@@ -351,6 +376,13 @@ void main() {
     c = t.rgb * (an > 5.5 ? 4.0 : 5.0) * pulse;   // emissive: HDR, blooms after exposure
   }
   float alpha = t.a * alphaMul;
+  // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach
+  if (an > 1.5 && an < 2.5 && Nf.y > 0.5 && vWater.x < 0.3) {
+    vec2 fq = floor(vWorld.xz * 16.0); float ft = floor(time * 6.0) / 6.0;
+    float band = step(0.55, sin(vWater.x * 40.0 - ft * 2.2 + hash1(floor(vWorld.xz * 2.0)) * 2.0));
+    float foam = (1.0 - smoothstep(0.0, 0.3, vWater.x)) * max(band, step(0.94 - (0.3 - vWater.x), hash1(fq + floor(ft * 2.0))));
+    c = mix(c, (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis + ambient) * 0.85, foam * 0.85); alpha = mix(alpha, 1.0, foam);
+  }
   // water: Fresnel reflection of the sky and a sun glint on a pixel-stepped wave normal (from above only)
   if (reflOn > 0.5 && an > 1.5 && an < 2.5 && Nf.y > 0.5 && cameraPosition.y > vWorld.y) {
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0; float wt = floor(time * 8.0) / 8.0;
@@ -445,7 +477,7 @@ export class World {
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 },
-      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
@@ -523,7 +555,7 @@ export class World {
       const orient = VO[t] || (test && cnt > 1 ? 2 : 0);
       const kind = ov ? (TK[ov] || 1) : TK[t] || (has(TXo.TINTED, t) ? 1 : 0);
       const base = idOf(String(TEX.names[t] || '').split('#')[0]);
-      const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0) | (bladeTiles.has(t) || bladeTiles.has(base) ? 16 : 0) | (/gold|azurite|skycrystal|diamond|emerald|ruby|amethyst|sunshard|iron_block|silver|quartz|crystal/.test(nm || '') && !/ore|raw_/.test(nm || '') ? 32 : 0);
+      const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0) | (bladeTiles.has(t) || bladeTiles.has(base) ? 16 : 0) | (/gold|azurite|skycrystal|diamond|emerald|ruby|amethyst|sunshard|iron_block|silver|quartz|crystal/.test(nm || '') && !/ore|raw_/.test(nm || '') ? 32 : 0) | (/polished|smooth|glazed|_block$|tiles|bricks_glazed|quartz|marble|copper|iron_door|anvil/.test(nm || '') && !/ore|raw_|wool|dirt|sand|grass|snow|hay|clay$/.test(nm || '') ? 64 : 0);
       const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
       let o = at(0); d[o] = cnt; d[o + 1] = flags; d[o + 2] = kind; d[o + 3] = ov & 255;
       for (let v = 0; v < cnt; v++) { o = at(1 + (v >> 1)) + (v & 1) * 2; d[o] = vs[v] & 255; d[o + 1] = vs[v] >> 8; }
@@ -577,21 +609,47 @@ export class World {
     tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.unpackAlignment = 1; tex.generateMipmaps = false;
     tex.onUpdate = () => { tex.image.data = null; };   // the GPU holds it; drop the zero-filled CPU copy
     tex.needsUpdate = true;
-    if (this.lv) this.lv.tex.dispose();
-    const staging = this.lv?.staging || new THREE.Data3DTexture(new Uint8Array(8000 * 4), 20, 20, 20);
+    const old = this.lv;
+    const staging = old?.staging || new THREE.Data3DTexture(new Uint8Array(8000 * 4), 20, 20, 20);
     staging.format = THREE.RGBAFormat; staging.type = THREE.UnsignedByteType; staging.unpackAlignment = 1;
-    this.lv = { tex, SX, SY, depth, cap: SX * SY * depth, next: 0, free: [], staging, pos: new THREE.Vector3() };
+    this.lv = { tex, SX, SY, depth, cap: SX * SY * depth, next: old ? old.next : 0, free: old ? old.free : [], staging, pos: new THREE.Vector3() };
     this.uniforms.lightVol.value = tex; this.uniforms.lvSlots.value.set(SX, SY);
+    if (old) {
+      // grow in place: copy every slot to the new (deeper) texture on the GPU, so slots stay valid and
+      // nothing flashes black while volumes would otherwise be re-sent
+      if (!this.lvCopy(old.tex, tex, W, H, old.depth * 20)) {
+        for (const c of this.cols.values()) { c.slots.clear(); c.needVol.clear(); }
+        this.lv.next = 0; this.lv.free = [];
+        for (const c of this.chunks.values()) if (c.sent.length) this.job(c, 0, { force: true, vol: c.sent });
+      }
+      old.tex.dispose();
+    }
+  }
+  // GPU copy of the old atlas into the new one, layer by layer (framebuffer layer -> copyTexSubImage3D)
+  lvCopy(src, dst, W, H, layers) {
+    const r = this.game.renderer; if (!r) return false;
+    try {
+      r.initTexture(dst);
+      const gl = r.getContext(), ps = r.properties.get(src), pd = r.properties.get(dst);
+      if (!ps.__webglTexture || !pd.__webglTexture) return false;
+      const fb = gl.createFramebuffer();
+      r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, fb);
+      r.state.bindTexture(gl.TEXTURE_3D, pd.__webglTexture);
+      for (let z = 0; z < layers; z++) {
+        gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, ps.__webglTexture, 0, z);
+        gl.copyTexSubImage3D(gl.TEXTURE_3D, 0, 0, 0, z, 0, 0, W, H);
+      }
+      r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      return true;
+    } catch (e) { console.warn('lv atlas copy failed', e); return false; }
   }
   lvAlloc() {
     if (!this.lv) this.lvAtlas(1);
     const L = this.lv;
     if (L.free.length) return L.free.pop();
     if (L.next < L.cap) return L.next++;
-    // full: double the depth, drop every slot and ask all columns for their volumes again
-    this.lvAtlas(L.depth * 2);
-    for (const c of this.cols.values()) { c.slots.clear(); c.needVol.clear(); c.lvRedo = true; }
-    for (const c of this.chunks.values()) if (c.sent.length) this.job(c, 0, { force: true, vol: c.sent });
+    this.lvAtlas(L.depth * 2);   // full: grow in place (slots keep their volumes)
     return this.lv.next++;
   }
   lvFree(slot) { if (this.lv && slot < this.lv.cap) this.lv.free.push(slot); }
@@ -749,15 +807,16 @@ export class World {
           const mc = rx === m.cx && rz === m.cz ? c : this.cols.get(this.key(rx, rz));
           if (!mc) continue;
           let slot = mc.slots.get(cy);
-          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (mc !== c || !m.vols || !m.vols[cy]) mc.needVol.add(cy); }
+          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!m.vols || !m.vols[rx + ',' + rz + ',' + cy]) mc.needVol.add(cy); }
           a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
       for (const [mc, cys] of keep) for (const [cy, slot] of [...mc.slots]) if (!cys.has(cy)) { this.lvFree(slot); mc.slots.delete(cy); mc.needVol.delete(cy); }
     }
-    if (m.vols) for (const cy in m.vols) {
-      const slot = c.slots.get(+cy);
-      if (slot !== undefined) { this.lvUpload(slot, m.vols[cy]); c.needVol.delete(+cy); }
+    if (m.vols) for (const k in m.vols) {   // 'cx,cz,cy' (any column of the group)
+      const [vx, vz, cy] = k.split(',').map(Number), mc = this.cols.get(this.key(vx, vz));
+      const slot = mc?.slots.get(cy);
+      if (slot !== undefined) { this.lvUpload(slot, m.vols[k]); mc.needVol.delete(cy); }
     }
     // group members still owed volumes ask for them themselves
     for (const [mx, mz] of grp.members) { const mc = this.cols.get(this.key(mx, mz)); if (mc && mc !== c && mc.ready && !mc.jobs && mc.needVol.size) this.job(mc, 1, {}); }
@@ -852,7 +911,8 @@ export class World {
       const data = q.list.filter(cy => !c.secs.has(cy));
       c.want = q.want; c.sent = q.list; c.sig = q.sig;
       this._lc = null;
-      this.job(c, q.p, { data, force: true });
+      // volumes for sections coming back into view (their mesh may be cached in the worker)
+      this.job(c, q.p, { data, force: true, vol: this.lvOn ? [...new Set([...c.needVol, ...q.list.filter(cy => !c.slots.has(cy))])] : [] });
       room--;
     }
     // grow the ring once the current one is (nearly) in

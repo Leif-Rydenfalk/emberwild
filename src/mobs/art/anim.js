@@ -13,7 +13,7 @@
 // Rigid parts only (no stretching) so the pixels stay honest. Per-mob state lives in e.anim.
 import * as THREE from '../../../vendor/three.module.js';
 import { WOOL_HEX } from '../../animals.js';
-import { applyLook } from './individual.js';
+import { applyLook, applyElite } from './individual.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -24,12 +24,13 @@ const CHARGERS = new Set(['cinder_boar', 'greyed_boar', 'wild_boar', 'ironhorn',
 function sitAngle(m) {
   if (m.sitTh !== undefined) return m.sitTh;
   const zs = m.legs.map(l => l.userData.p0.z), span = (Math.max(...zs) - Math.min(...zs)) * (m.inner?.scale.y || 1);
-  return (m.sitTh = clamp(Math.asin(clamp(0.85 * (m.legLen || 0.4) / Math.max(0.05, span), 0, 1)), 0.3, 0.95));
+  return (m.sitTh = clamp(Math.asin(clamp(0.85 * (m.legLen || 0.4) / Math.max(0.05, span), 0, 1)), 0.3, 0.72));
 }
 export function animate(e, m, t, g, alpha = 1) {
   const sp = m.sp, root = m.root, inner = m.inner, id = e.id || 0;
   const U = e.anim || (e.anim = { spd: 0, dist: 0, hy: 0, hp: 0, graze: 0, atk: 0, cd: 0, aa: 0, sit: 0, swim: 0, climb: 0, baby: null, sheared: null, collar: null });
   const dt = U.t === undefined ? 1 / 60 : clamp(t - U.t, 0, 0.1); U.t = t;
+  if (e.elite && !U.elite) { U.elite = true; applyElite(e, m); }   // named champions: crown, warm glow, pennant
   if (e.ind && U.ind !== e.ind) { U.ind = e.ind; applyLook(e, m); U.baby = null; }   // the individual: build, age, scars (individual.js)
   const k = rate => 1 - Math.exp(-dt * rate);   // frame-rate independent easing
   // ---- how far the body really moved on screen this frame

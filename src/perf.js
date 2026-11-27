@@ -107,6 +107,45 @@ export class Adaptive {
   }
 }
 
+// Frame-time spikes: for every frame whose main-thread work passes 25 ms, or whose interval passes 50 ms, the
+// top 3 causes: frame segments (pump, sky, lod, ents, fx, render), tick time split by system (from the game's
+// tickBy), 'gc' when the heap dropped sharply, and 'outside' (time between frames: worker messages, timers,
+// GC, other tabs). Allocation-free on normal frames; a spike costs one small object.
+export class SpikeTracker {
+  constructor() { this.seg = {}; this.tb = {}; this.reset(); this.heap = 0; }
+  reset() { this.n = 0; this.worst = []; this.causes = {}; this.lt = { n: 0, ms: 0, outside: 0 }; }
+  begin(tickBy) {
+    for (const k in this.seg) this.seg[k] = 0;
+    if (tickBy) for (const k in tickBy) this.tb[k] = tickBy[k];
+  }
+  lap(name, ms) { this.seg[name] = (this.seg[name] || 0) + ms; }
+  // frameMs: interval since the last rendered frame; work: main-thread ms of this frame; heapMB: now
+  end(frameMs, work, tickBy, heapMB, budgetMs = 16.7) {
+    const gc = this.heap && heapMB && this.heap - heapMB > 16; if (heapMB) this.heap = heapMB;
+    if (work < 25 && frameMs < 50) return null;
+    const causes = [];
+    for (const k in this.seg) { const v = this.seg[k]; if (k !== 'tick' && v > 0.5) causes.push([k, v]); }
+    let ticked = 0;
+    if (tickBy) for (const k in tickBy) { if (k === 'n' || k === 'queued') continue; const d = tickBy[k] - (this.tb[k] || 0); if (d > 0.5) { causes.push(['tick:' + k, d]); ticked += d; } }
+    const rest = (this.seg.tick || 0) - ticked; if (rest > 0.5) causes.push(['tick:other', rest]);
+    const outside = frameMs - work - budgetMs; if (outside > 4) causes.push(['outside', outside]);
+    if (gc) causes.push(['gc', 0]);
+    causes.sort((a, b) => b[1] - a[1]);
+    const top = causes.slice(0, 3).map(([k, v]) => [k, +v.toFixed(1)]);
+    this.n++;
+    for (const [k, v] of causes) this.causes[k] = (this.causes[k] || 0) + v;
+    const spike = { ms: +frameMs.toFixed(1), work: +work.toFixed(1), top };
+    this.worst.push(spike); this.worst.sort((a, b) => Math.max(b.ms, b.work) - Math.max(a.ms, a.work)); if (this.worst.length > 5) this.worst.length = 5;
+    return spike;
+  }
+  longTask(ms, inFrame) { this.lt.n++; this.lt.ms += ms; if (!inFrame) this.lt.outside++; }
+  sample() {
+    const causes = Object.fromEntries(Object.entries(this.causes).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => [k, +v.toFixed(0)]));
+    const out = { n: this.n, causes, worst: this.worst, lt: { n: this.lt.n, ms: Math.round(this.lt.ms), outside: this.lt.outside } };
+    this.reset(); return out;
+  }
+}
+
 export class Perf {
   constructor(game) {
     this.game = game; this.frames = []; this.seg = {}; this.mark = 0; this.t0 = performance.now();
@@ -120,6 +159,17 @@ export class Perf {
     this.adaptive = new Adaptive({ level: Math.max(0, Math.min(LEVELS.length - 1, last - 1)) });
     this.adaptOn = game.settings.adaptive !== false && !new URLSearchParams(location.search).has('noadapt');
     this.health(game.renderer);
+    this.spikes = new SpikeTracker(); this.off = 0;
+    this.fw = new Float64Array(256); this.fwN = 0;   // recent frame work windows [start, end] for long-task attribution
+    try {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) {
+          let inFrame = false; const a = e.startTime, z = a + e.duration;
+          for (let i = 0; i < Math.min(this.fwN, 128); i++) { const j = ((this.fwN - 1 - i) & 127) * 2; if (this.fw[j] < z && this.fw[j + 1] > a) { inFrame = true; break; } }
+          this.spikes.longTask(e.duration, inFrame);
+        }
+      }).observe({ type: 'longtask', buffered: false });
+    } catch {}
     setInterval(() => this.flush(), 10000);
     // streaming quality: once a second count columns in view inside the ring that have no voxels yet
     this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
@@ -175,8 +225,10 @@ export class Perf {
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.open);
     const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, label];
   }
-  begin() { this.mark = this.start = performance.now(); this.fc = this.calls; this.ft = this.tris; this.nFrame++; this.timing = !!this.ext && this.nFrame % 6 === 0; }
-  lap(name) { const t = performance.now(); this.seg[name] = (this.seg[name] || 0) + (t - this.mark); this.mark = t; }
+  begin() { this.mark = this.start = performance.now(); this.fc = this.calls; this.ft = this.tris; this.nFrame++; this.timing = !!this.ext && this.nFrame % 6 === 0; this.spikes.begin(this.game.tickBy); }
+  lap(name) { const t = performance.now(), d = t - this.mark; this.seg[name] = (this.seg[name] || 0) + d; this.spikes.lap(name, d); this.mark = t; }
+  // work done on a vsync the frame cap skipped (pump + at most one tick): shows up as 'offframe' in spikes
+  offFrame(ms) { this.off += ms; if (ms > 25) { this.spikes.n++; this.spikes.causes.offframe = (this.spikes.causes.offframe || 0) + ms; } }
   end(frameMs) {
     this.frames.push(frameMs);
     const g = this.game, w = g.world, st = w?.stats, b = this.boot;
@@ -192,6 +244,8 @@ export class Perf {
     }
     this.frameCalls = this.calls - this.fc; this.frameTris = this.tris - this.ft;
     const work = performance.now() - this.start;
+    { const j = (this.fwN++ & 127) * 2; this.fw[j] = this.start; this.fw[j + 1] = this.start + work; }
+    if (g.playing && !g.player?.frozen) this.spikes.end(frameMs, work, g.tickBy, performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0, g.pacer?.budget || 16.7);
     if (this.adaptOn && g.playing && !g.player?.frozen && !document.hidden && this.adaptive.push(frameMs, work)) { g.applyQuality?.(); try { localStorage.setItem('ew-aq', this.adaptive.level); } catch {} }
     if (!this.ext || !this.pending.length) return;
     const disjoint = this.gl.getParameter(this.ext.GPU_DISJOINT_EXT);
@@ -234,7 +288,8 @@ export class Perf {
       calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
-      aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, boot: this.boot };
+      aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, boot: this.boot,
+      spikes: this.spikes.sample(), offMs: +(this.off / n).toFixed(2) };   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns
     // in view without voxels (per minute of play), main-thread upload ms per frame p95
@@ -244,6 +299,6 @@ export class Perf {
       secMs: +(w.stats.secMs || 0).toFixed(2), genMs: +(w.stats.genMs || 0).toFixed(2), workers: w.workers.length, boot: w.stats.boot || null });
     w.pumpLog = []; this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
     fetch('/api/metrics', { method: 'POST', body: JSON.stringify(s), keepalive: true }).catch(() => {});
-    this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 };
+    this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 }; this.off = 0;
   }
 }

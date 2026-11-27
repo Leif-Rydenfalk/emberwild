@@ -24,10 +24,10 @@ import { HERO } from '../balance.js';
 import { GIFTS } from '../villagers/trade.js';
 import { RAID_STATE } from '../raids.js';
 
-export const LIVE = { raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
-const S = { sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
+export const LIVE = { hoursPerCall: 2, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
+const S = { slow: new Map(), perf: { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }, sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
 export const EMPIRES = S;
-export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.queue = []; S.cache = new Map(); }
+export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.queue = []; S.cache = new Map(); S.slow = new Map(); S.perf = { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }; }
 
 // ---------- world access (single player or the MP server) ----------
 const worldOf = (g, dim = 0) => g.worlds?.[dim] || ((g.world?.dim | 0) === dim ? g.world : null);
@@ -62,6 +62,16 @@ function surfaceNear(w, x0, y0, z0, rmin, rmax, rand = Math.random) {
   }
   return null;
 }
+
+// ---------- the tick budget: every periodic job on its own tick offset (they never coincide), heavy work in idle
+// time (game.idle, main.js) or, where there is none (the MP server, tests), one slow job every 20 ticks ----------
+export const SCHEDULE = [['observe', 200, 3], ['strategic', 20, 7], ['omens', 20, 11], ['garrisons', 20, 15], ['patrols', 20, 17], ['heroGifts', 40, 23], ['applyPending', 100, 50], ['revive', 200, 130], ['raidBar', 10, 9], ['slow', 20, 1]];
+export function jobsAt(t) { return SCHEDULE.filter(([, every, off]) => ((t % every) + every) % every === off).map(([n]) => n); }
+function later(g, key, fn) {
+  if (typeof g.idle === 'function' && !g.headless && typeof requestIdleCallback === 'function') { g.idle(fn, key); return; }
+  S.slow.set(key, fn);
+}
+function runSlow(g) { const it = S.slow.entries().next(); if (it.done) return; const [k, fn] = it.value; S.slow.delete(k); try { fn(g); } catch (e) { console.error(e); } }
 
 // ---------- discovery: the seats and outposts near players (deterministic sites of the world plan) ----------
 function seatInfo(g, s, kind) {
@@ -204,22 +214,25 @@ function observe(g) {
 function strategic(g) {
   const hour = hourOf(g);
   if (hour <= S.sim.hour) return;
-  for (const q of playersOf(g)) { if (q.dim === 0) discover(g, q.p.pos.x, q.p.pos.z); else discoverRealm(g, q.dim, q.p.pos.x, q.p.pos.z); }
+  // discovery reads the world plan (site selection, castles round the player): off the tick, in idle time
+  for (const q of playersOf(g)) { const x = q.p.pos.x, z = q.p.pos.z, d = q.dim; later(g, 'empires.discover.' + q.id, () => { if (d === 0) discover(g, x, z); else discoverRealm(g, d, x, z); }); }
   const sp = g.worldSpawn || [0, 64, 0];
   const targets = targetsOf(g), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
   const homes = targets.filter(t => t.kind === 'home');
   const diff = difficulty(g), rules = { spawning: g.rules?.doMobSpawning !== false, griefing: griefOn(g) };
-  const steps = Math.min(72, hour - S.sim.hour);
-  if (S.sim.hour === 0 && S.arc.hours === 0 && hour > 72) S.arc.hours = hour - steps;   // an old world: its time counts
+  // a long absence: at most 72 hours are simulated (the rest skipped, like a long sleep), two hours per call, so a
+  // catch-up is spread over a few seconds instead of one long tick
+  if (hour - S.sim.hour > 72) { if (S.sim.hour === 0 && S.arc.hours === 0) S.arc.hours = hour - 72; S.sim.hour = hour - 72; }
+  const steps = Math.min(LIVE.hoursPerCall, hour - S.sim.hour);
   for (let k = 0; k < steps; k++) {
-    const h = hour - steps + 1 + k;
+    const h = S.sim.hour + 1;
     S.arc.hour([...S.sim.E.values()].map(e => ({ id: e.id, x: e.x, z: e.z, awake: e.woke >= 0, fallen: e.fallen })));
     const gates = S.arc.gates();
     const evs = S.sim.advance(h, () => ({ diff, gates, targets, power, shadow: S.arc.shadow, spawn: { x: sp[0], z: sp[2] }, homes, rules }), 1);
     for (const ev of evs) onEvent(g, ev);
+    S.sim.hour = h;
   }
-  S.sim.hour = hour;
-  creep(g);
+  if (S.sim.hour === hour) creep(g);
 }
 function onEvent(g, ev) {
   const e = S.sim.E.get(ev.id);
@@ -596,6 +609,7 @@ function raidBar(g) {
 }
 
 // ---------- the system ----------
+const RUN = { observe, strategic, omens, garrisons, patrols, heroGifts, applyPending, revive, raidBar, slow: runSlow };
 export const empiresSystem = system({
   name: 'empires', perPlayer: false,
   tick(g) {
@@ -604,13 +618,14 @@ export const empiresSystem = system({
     g.arc = S.arc;
     S.sky += (S.skyWant - S.sky) * 0.01;
     if (!g.gen) return;
+    const t0 = performance.now();
     tickLive(g);
-    const t = g.ticks | 0;
-    if (t % 200 === 0) observe(g);
-    if (t % 20 === 0) { planQueued(g); strategic(g); omens(g); garrisons(g); patrols(g); heroGifts(g); }
-    if (t % 10 === 5) raidBar(g);
-    if (t % 100 === 50) applyPending(g);
-    if (t % LIVE.reviveEvery === 100) revive(g);
+    const t = g.ticks | 0, jobs = jobsAt(t);
+    // seat planning: one queued site per slice, in idle time (or as the slow job)
+    if (S.queue.length && !S.slow.has('empires.plan')) later(g, 'empires.plan', () => planQueued(g, 1));
+    for (const j of jobs) RUN[j](g);
+    const ms = performance.now() - t0, P = S.perf;
+    P.ticks++; P.sum += ms; if (ms > P.worst) P.worst = ms; if (jobs.length > P.jobsMax) P.jobsMax = jobs.length;
   },
   save() { return { sim: S.sim.save(), arc: S.arc.save(), sites: Object.fromEntries(Object.entries(S.sites).map(([k, v]) => [k, Object.assign({}, v, { alive: [], want: undefined, site: v.kind === 'camp' ? v.site : undefined })])), pending: S.pending, live: Object.keys(S.live) }; },
   load(o) {

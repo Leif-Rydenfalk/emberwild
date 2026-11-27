@@ -7,7 +7,7 @@ test('old settings are rebuilt from the baseline once; key bindings, volume, GUI
   const old = { look: 'classic', rd: 4, fov: 95, music: 0.8, bloom: 0, clouds: false, vol: 0.3, gui: 3, sens: 1.4, cbAids: true, cbPalette: 'deut', wp7: { keymap: { jump: 'KeyK' }, reducedMotion: true }, lookV: 2 };
   const { settings: s, refreshed } = migrateSettings(old);
   assert.ok(refreshed); assert.equal(s.settingsV, SETTINGS_V);
-  assert.equal(s.look, 'cinematic'); assert.equal(s.rd, 12); assert.equal(s.fov, 75); assert.equal(s.music, 0); assert.equal(s.brightness, 0.3);
+  assert.equal(s.look, 'cinematic'); assert.equal(s.rd, 12); assert.equal(s.fov, 75); assert.equal(s.music, 0); assert.equal(s.musicOn, false); assert.equal(s.brightness, 0.3);
   assert.equal(s.clouds, true); assert.equal(s.bloom, 0.5); assert.equal(s.autoBundle, true); assert.equal(s.adaptive, true); assert.equal(s.bobAmt, 0.5);
   assert.equal(s.vol, 0.3); assert.equal(s.gui, 3); assert.equal(s.sens, 1.4); assert.equal(s.cbAids, true); assert.equal(s.cbPalette, 'deut');
   assert.deepEqual(s.wp7, { keymap: { jump: 'KeyK' }, reducedMotion: true }, 'key bindings and accessibility options untouched');

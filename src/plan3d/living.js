@@ -3,9 +3,10 @@
 //                              the planner's table, the site's story, a share of deep finds rising with depth
 //   underLoreAt(gen, x, y, z)  a tablet's words in a site below (the saga's underworld: Orlhame, the Hunger, the Hush)
 //   system 'underworld'        main thread: residents set down once per site when the player first comes near
-//                              (folk with their trades: food from below for goods from above; the dark's garrisons;
-//                              the brood), and raids: a dark fortress within reach sends a band up into the
-//                              mines and tunnels above it at night
+//                              (only sites without a town record: the dark's garrisons, nests, tombs; towns are
+//                              peopled by the villagers' town life, which can use belowOffers for their trades),
+//                              and raids: a dark fortress within reach sends a band up into the mines and
+//                              tunnels above it at night
 // The places themselves are plan3d/index.js + sites.js; this file only reads them.
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { hash3 } from '../noise.js';
@@ -90,6 +91,7 @@ function floorSpot(w, n, rand) {
 }
 export function placeUnderResidents(g, n, rand = Math.random) {
   const rec = siteRecord(g.gen, n), want = rec.residents; if (!want) return 0;
+  if (rec.town) return 0;   // a town's people come from the villagers' town life (src/villagers); here only garrisons, nests, tombs
   let placed = 0;
   for (const [spec, count] of Object.entries(want)) for (let k = 0; k < count; k++) {
     const elite = spec.startsWith('elite:'), type = elite ? spec.slice(6) : spec;
@@ -97,14 +99,6 @@ export function placeUnderResidents(g, n, rand = Math.random) {
     const e = g.entities.spawn(type, at[0] + 0.5, at[1], at[2] + 0.5); if (!e) continue;
     if (elite && !e.elite) import('../systems/parity/bestiary.js').then(m => m.makeElite?.(e)).catch(() => {});
     e.persist = true; e.ai = e.ai || {}; e.ai.home = at; e.under = n.kind; placed++;
-    if (type === 'hearthfolk' && rec.town) {
-      e.underFolk = { site: n.id, people: rec.town.people, food: rec.food };
-      import('../mobs/folk.js').then(m => {
-        const v = m.makeFolk((hash3(n.id, k, 3, 7) * 2 ** 32) >>> 0); v.home = at; v.below = n.id;
-        if (k === 0) v.offers = belowOffers(n.id + k, rec.food); else m.setProfession(v, ['farmer', 'fisherman', 'toolsmith', 'mason', 'armorer'][k % 5]);
-        e.folk = v; v.eid = e.id;
-      }).catch(() => {});
-    }
   }
   return placed;
 }

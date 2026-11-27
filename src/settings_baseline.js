@@ -22,6 +22,7 @@ export function baseline(mobile = false) {
     fov: 75,                  // *
     bob: true, bobAmt: 0.5,   // * subtle
     music: 0,                 // * off
+    musicOn: false,           // * the generative symphonies (audio.js), switched on in Options
     vol: 0.7, ambience: true, // * sound on
     particles: 'all',
     autoBundle: true,         // * pickup grouping (ui.js)

@@ -102,10 +102,28 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
   shot('rumble', 'rumble', 0.004 + deepBand * 0.01, 0.14, { lp: 500, far: true });
   return { beds, shots };
 }
+// the base layer: something is always there, in every place (Leif: "always there, changing"). Outdoors the
+// wind (by exposure, height and weather), indoors the room tone (by room size from the acoustics probe), cave
+// air underground, the water's hum under water, each realm's own air. `synth` is the noise colour the
+// engine falls back to when the recording has not loaded yet, so this layer never goes missing.
+export const BASE_MIN = 0.006;
+export function baseBed(env, room = {}) {
+  const alt = clamp(((env.y ?? 64) - 130) / 120), w = env.wind ?? 1;
+  if (env.under) return { key: 'base', sample: 'loop_stream', level: 0.03, f: 380, rate: 0.7, synth: 'brown' };
+  if (env.dim === 1) return { key: 'base', sample: 'bed_cave', level: 0.016, f: 900, rate: 0.8, synth: 'brown' };
+  if (env.dim === 2) return { key: 'base', sample: 'bed_void', level: 0.02, f: 3000, rate: 0.9, synth: 'brown' };
+  if (env.cave > 0.3 || env.site) return { key: 'base', sample: 'bed_cave', level: env.deep > 0.15 ? BASE_MIN : 0.01 + env.cave * 0.01, f: 1600, rate: 1, synth: 'brown' };
+  if (!env.exposed) {                       // a room: its size sets the tone (bigger rooms lower and fuller)
+    const size = clamp((room.free ?? 4) / 16);
+    return { key: 'base', sample: 'loop_wind', level: 0.007 + size * 0.005 + (env.rain || 0) * 0.004, f: 280 + size * 500, rate: 0.75, synth: 'brown' };
+  }
+  const lv = (0.01 + alt * 0.05 + (/peak|mountain/.test(env.biome || '') ? 0.02 : 0) + (env.rain || 0) * 0.012 + (env.thunder || 0) * 0.02) * (0.4 + (env.open ?? 1) * 0.6) * w;
+  return { key: 'base', sample: 'loop_wind', level: Math.max(BASE_MIN, lv), f: 1400 + alt * 3000, rate: 1, synth: 'pink' };
+}
 // the strongest few beds, always keeping flight's rush (it is the listener's own)
 export function pickBeds(list, max = BEDS_MAX) {
-  const rush = list.filter(b => b.key === 'rush'), rest = list.filter(b => b.key !== 'rush').sort((a, c) => c.level - a.level);
-  return rush.concat(rest).slice(0, max);
+  const keep = list.filter(b => b.key === 'rush' || b.key === 'base'), rest = list.filter(b => b.key !== 'rush' && b.key !== 'base').sort((a, c) => c.level - a.level);
+  return keep.concat(rest).slice(0, Math.max(max, keep.length));
 }
 // the grass shader's gust (src/grass.js): the same rolling wave so the wind is heard when the grass bends
 export function gustAt(x, z, time, dir = [0.8, 0.6]) {

@@ -264,8 +264,10 @@ def('craghorn', {   // goat
     return [
       ...legs4({ lw: 3, lh: 10, bw: 8, bl: 13, ix: 0, iz: 1, paint: P({ c: L.legs || L.c, kind: 'fur' }, feet('#3a3430', 1)) }),
       part('body', null, [0, 14, 0], [8, 9, 13], [0, 0, 0], coat({}), { role: 'body' }),
-      part('head', null, [0, 17, -6], [5, 6, 7], [0, 1, -3], coat({ kind: 'fur', back: null }, net => { sideEyes(net, { v: 2, inset: 2, w: 2, h: 1, c: '#c8a040' }); net.crect('nz', 0, net.H - 2, 3, 1, shade(hex(L.c), 0.6)); }), { role: 'head', rot: [-0.25, 0, 0] }),
-      part('beard', 'head', [0, -2, -5.5], [2, 3, 1], [0, -1.5, 0], coat({ kind: 'shag', back: null })),
+      part('neck', null, [0, 17, -5.5], [4, 6, 4], [0, 2, -0.5], coat({ kind: 'shag' }), { role: 'neck', rot: [-0.35, 0, 0] }),
+      part('head', 'neck', [0, 5, -1], [5, 5, 6], [0, 0.5, -2.5], coat({ kind: 'fur', back: null }, net => { sideEyes(net, { v: 1, inset: 2, w: 2, h: 1, c: '#d8a830', glint: '#1a1410' }); net.crect('py', 0, 0, 1, net.D, shade(hex(L.c), 0.7)); edge(net, 'nz', shade(hex(L.c), 0.55), 'lr'); }), { role: 'head', rot: [0.15, 0, 0] }),
+      part('muzzle', 'head', [0, -1, -5.5], [4, 3, 2], [0, 0, -1], P({ c: mix(hex(L.c), [240, 232, 220, 255], 0.45).map(Math.round), kind: 'smooth' }, net => { nostrils(net, 'nz', '#3a2a24', 0, 1); net.crect('nz', 0, 2, 2, 1, hex('#5a4a40')); })),
+      part('beard', 'muzzle', [0, -1.5, -1], [2, 3, 1], [0, -1.5, 0], coat({ kind: 'shag', back: null })),
       part('hornR', 'head', [-1.5, 4, -1], [1.5, 3, 2], [0, 1.5, 0], P({ c: L.horn, kind: 'bone', stripes: { c: shade(hex(L.horn), 0.7), every: 2, dir: 'h' } }), { rot: [0.45, 0, -0.15] }),
       part('hornR2', 'hornR', [0, 3, 0], [1, 3, 1.5], [0, 1.5, 0.2], P({ c: L.horn, kind: 'bone', tip: { c: shade(hex(L.horn), 0.6), frac: 0.4 } }), { rot: [0.8, 0, 0] }),
       part('hornL', 'head', [1.5, 4, -1], [1.5, 3, 2], [0, 1.5, 0], P({ c: L.horn, kind: 'bone', stripes: { c: shade(hex(L.horn), 0.7), every: 2, dir: 'h' } }), { rot: [0.45, 0, 0.15] }),

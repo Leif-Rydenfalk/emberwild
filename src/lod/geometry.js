@@ -4,16 +4,24 @@
 import * as THREE from '../../vendor/three.module.js';
 import { N } from '../lodworker.js';
 
+function instAttr(n, size) { const a = new THREE.InstancedBufferAttribute(new Float32Array(n * size), size); a.setUsage(THREE.DynamicDrawUsage); return a; }
 function make(pos, idx, maxInstances) {
   const g = new THREE.InstancedBufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   g.setIndex(new THREE.BufferAttribute(pos.length / 3 > 65535 ? new Uint32Array(idx) : new Uint16Array(idx), 1));
-  const tile = new THREE.InstancedBufferAttribute(new Float32Array(maxInstances * 4), 4);
-  tile.setUsage(THREE.DynamicDrawUsage);
-  g.setAttribute('tile', tile);
+  g.setAttribute('tile', instAttr(maxInstances, 4));
+  g.setAttribute('tfade', instAttr(maxInstances, 1));   // 0 steady, +t fading in since t, -t fading out since t (s)
   g.instanceCount = 0;
-  g.userData.tris = idx.length / 3;
+  g.userData.tris = idx.length / 3; g.userData.max = maxInstances;
   return g;
+}
+// a second instanced geometry over the same vertex buffers (the fading instances draw with their own material)
+export function twinGeometry(g, maxInstances) {
+  const t = new THREE.InstancedBufferGeometry();
+  t.setAttribute('position', g.attributes.position); t.setIndex(g.index);
+  t.setAttribute('tile', instAttr(maxInstances, 4)); t.setAttribute('tfade', instAttr(maxInstances, 1));
+  t.instanceCount = 0; t.userData = Object.assign({}, g.userData, { max: maxInstances });
+  return t;
 }
 
 // stepped columns: per cell a top quad, plus one quad per +x and +z edge (between the cell and its

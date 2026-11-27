@@ -58,3 +58,28 @@ export function applyLook(e, m) {
   }
   m.limp = defects.includes('limp');
 }
+
+// elites (src/systems/parity/bestiary.js: rare named champions): a bronze-gold crown of five points on the head, every
+// glowing pixel (eyes, embers, cores) burning warm and brighter, and a pennant on the back of the ones with arms.
+// Drawn with their own materials (not instanced) so the glow stays theirs.
+const GOLD = new THREE.Color('#e8b84a'), CROWN = new THREE.Color('#d8a838');
+export function applyElite(e, m) {
+  m.noBatch = true;
+  for (const k in m.mats) { const mm = m.mats[k]; mm.emissive.copy(new THREE.Color('#ffd890')); mm.emissiveIntensity = 1.8; }
+  const head = m.meshes.head || m.meshes.body; if (!head) return;
+  head.geometry.computeBoundingBox(); const bb = head.geometry.boundingBox;
+  const host = head.parent || head, gold = new THREE.MeshLambertMaterial({ color: CROWN, emissive: GOLD, emissiveIntensity: 0.25 });
+  const w = bb.max.x - bb.min.x, d = bb.max.z - bb.min.z, top = bb.max.y + head.position.y, cx = head.position.x, cz = head.position.z + (bb.max.z + bb.min.z) / 2;
+  const crown = new THREE.Group(); crown.userData.elite = true;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, 1.5 / 16, d + 0.06), gold); crown.add(band);
+  for (let i = 0; i < 5; i++) { const a = i / 5 * Math.PI * 2, sp = new THREE.Mesh(new THREE.BoxGeometry(1 / 16, 2.5 / 16, 1 / 16), gold); sp.position.set(Math.cos(a) * w / 2.2, 1.8 / 16, Math.sin(a) * d / 2.2); crown.add(sp); }
+  const gem = new THREE.Mesh(new THREE.BoxGeometry(1.2 / 16, 1.2 / 16, 0.4 / 16), new THREE.MeshLambertMaterial({ color: '#c83030', emissive: '#ff4030', emissiveIntensity: 0.8 })); gem.position.set(0, 0, -(d / 2 + 0.035)); crown.add(gem);
+  crown.position.set(cx, top + 0.04, cz); host.add(crown); m.crown = crown;
+  if (m.arms.length === 2 && m.parts.body) {   // a champion's pennant on the back
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(1 / 16, 22 / 16, 1 / 16), new THREE.MeshLambertMaterial({ color: '#5a4030' }));
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(7 / 16, 9 / 16, 0.5 / 16), new THREE.MeshLambertMaterial({ color: '#8a1a1a', emissive: GOLD, emissiveIntensity: 0.05 }));
+    const trim = new THREE.Mesh(new THREE.BoxGeometry(7.2 / 16, 1 / 16, 0.6 / 16), gold);
+    pole.position.set(0, 14 / 16, 3 / 16); flag.position.set(-3.5 / 16, 20 / 16, 3 / 16); trim.position.set(-3.5 / 16, 15.5 / 16, 3 / 16);
+    for (const o of [pole, flag, trim]) m.parts.body.add(o);
+  }
+}

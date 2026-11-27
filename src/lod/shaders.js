@@ -10,6 +10,10 @@ import { TONE_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk 
 
 const COMMON = `
 attribute vec4 tile;                      // x0, z0, cell size, texture layer (per instance)
+attribute float tfade;                    // 0 steady, +t fading in since t, -t fading out since t (lodTime, s)
+uniform float lodTime;
+flat varying float vDF;                   // dither: >= 0 show where hash < vDF; < 0 show where hash >= -vDF
+float fadeOf(float t) { if (t == 0.0) return 1.0; float f = clamp((lodTime - abs(t)) / 0.5, 0.0, 1.0); return t > 0.0 ? f : -f; }
 uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;                    // chunk origin x, z, size
@@ -42,7 +46,7 @@ float maskAt(vec2 xz) {
   if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return 0.0;
   return texelFetch(mask, c, 0).r;
 }
-bool loadedAt(vec2 xz) { return maskAt(xz) > 0.5; }
+bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chunk until its fade-in is done
 const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
@@ -60,7 +64,8 @@ void finish(vec3 w, bool hide, float wet) {
   float f2 = (1.0 - exp(-d / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
   float hf = hfogAmt(cameraPosition, w, hfog * fogK, hfogH);   // = world.js height fog
   vFog = 1.0 - (1.0 - f1) * (1.0 - f2 * fogK) * (1.0 - hf);
-  vSky = skyAt(vd) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet;
+  vSky = skyAt(vd) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
+  if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.7;          // loading veil: a stand-in for finer tiles still on their way
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -90,7 +95,7 @@ void main() {
   int i = int(position.x + 0.5) - 1, j = int(position.y + 0.5) - 1, code = int(position.z + 0.5);
   int kind = code / 4, corner = code - kind * 4;
   int c0 = corner & 1, c1 = corner >> 1;
-  float s = tile.z, cs = s * float(STRIDE);
+  float s = abs(tile.z), cs = s * float(STRIDE);
   int gi, gj; float ya, yb = 0.0, skirt = 0.0; bool hide; vec4 A = cellM(i, j), B = A, C;
   int bi = i, bj = j;
   if (kind == 0) {                                   // top face of column (i, j)
@@ -128,7 +133,7 @@ varying vec3 vCol;
 ${COMMON}
 void main() {
   int i = int(position.x + 0.5) - 1, j = int(position.y + 0.5) - 1;
-  float s = tile.z;
+  float s = abs(tile.z);
   vec4 t = cellAt(i, j);
   float y = max(t.r, t.g);
   vec2 xz = tile.xy + (vec2(i, j) + (tile.w < 0.0 ? 0.5 : 0.0)) * s;
@@ -154,7 +159,8 @@ export const STRUCT_VERT = `
 flat varying vec3 vCol;
 flat varying float vFade;
 attribute float part;
-attribute vec4 sa, sb, sc;                // (cx, cz, hx, hz), (y0, y1, wallRGB, roofRGB), (roofH, angle, -, -)
+attribute vec4 sa, sb, sc;                // (cx, cz, hx, hz), (y0, y1, wallRGB, roofRGB), (roofH, angle, fade, glow)
+flat varying float vGlow;
 ${COMMON}
 void main() {
   float c = cos(sc.y), sn = sin(sc.y);
@@ -165,17 +171,25 @@ void main() {
   vCol = unpackCol(part > 0.5 ? sb.w : sb.z);
   vFade = maskAt(sa.xy);                                          // dithers out while its chunk fades in
   finish(vec3(sa.x + r.x, y, sa.y + r.y), vFade > 0.995, 0.0);
+  vDF = fadeOf(sc.z);                                             // its tile cross-fades with the tile it replaces
+  vGlow = part < 0.5 ? sc.w : sc.w * 0.4;                         // lights show mostly in the walls (windows, doorways)
 }`;
 
 const FRAG_BODY = `
 uniform float daylight, vibrance, time;
 uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
+flat varying float vDF;
 ${TONE_GLSL}
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 void main() {
 #ifdef STRUCT
   if (vFade > 0.0 && float(hsh(ivec3(ivec2(gl_FragCoord.xy), 7)) & 255u) / 255.0 < vFade) discard;
+#endif
+#ifdef FADE
+  // tile cross-fade: the same screen-space hash for the new and the old tile, so each pixel shows exactly one
+  float hd = float(hsh(ivec3(ivec2(gl_FragCoord.xy), 3)) & 1023u) / 1023.0;
+  if (vDF >= 0.0 ? hd >= vDF : hd < -vDF) discard;
 #endif
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (dot(n, cameraPosition - vWorld) < 0.0) n = -n;
@@ -219,8 +233,57 @@ void main() {
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
-  gl_FragColor = vec4(ewOut(mix(c, vSky, vFog)), 1.0);
+  c = mix(c, vSky, vFog);
+#ifdef STRUCT
+  if (vGlow > 0.0) {
+    float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
+    vec3 bp2 = floor((vWorld - n * 0.02) * 0.5);
+    float lit = float(hsh(ivec3(bp2) + ivec3(9, 0, 3)) & 255u) / 255.0 < vGlow * 0.55 ? 1.0 : 0.0;
+    // far away a whole village is a few pixels: let the cell glow softly as well as by specks
+    float far = smoothstep(800.0, 4000.0, vDist);
+    c += vec3(1.0, 0.62, 0.28) * night * (lit * 2.2 * (1.0 - far) + vGlow * far * 1.6) * (1.0 - vFog * 0.6);
+  }
+#endif
+  gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
 export const BOX_FRAG = `#define BOX\nflat varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
-export const STRUCT_FRAG = `#define BOX\n#define STRUCT\nflat varying vec3 vCol;\nflat varying float vFade;\n` + FRAG_BODY;
+export const BOX_FADE_FRAG = `#define BOX\n#define FADE\nflat varying vec3 vCol;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
+export const STRUCT_FRAG = `#define BOX\n#define STRUCT\n#define FADE\nflat varying vec3 vCol;\nflat varying float vFade;\nflat varying float vGlow;\n` + FRAG_BODY;
+
+// distant lights: every light source of the structure plans (windows, torches, lanterns, hearths, forges, beacons)
+// as an HDR point sprite, size-attenuated but never under 1.5 px so a town at night is a cluster of warm specks on
+// the horizon; flickers; only at night; hidden where the real chunk is shown (its own torches light it)
+export const LIGHT_VERT = `
+attribute float lv;                       // light level 1..15
+uniform mat4 lodProj;
+uniform float lodTime, daylight, pxScale, fogNear, fogFar;
+uniform highp sampler2D mask;
+uniform vec3 maskInfo;
+varying float vI; varying vec3 vC;
+float maskAt(vec2 xz) {
+  ivec2 c = ivec2(floor(xz / 16.0)) - ivec2(maskInfo.xy);
+  int n = int(maskInfo.z);
+  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return 0.0;
+  return texelFetch(mask, c, 0).r;
+}
+void main() {
+  vec4 mv = viewMatrix * vec4(position, 1.0);
+  float d = length(mv.xyz), h = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
+  float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
+  float flick = 0.8 + 0.2 * sin(lodTime * (6.0 + h * 5.0) + h * 40.0) * sin(lodTime * 2.3 + h * 17.0);
+  vI = night * (1.0 - step(0.999, maskAt(position.xz))) * flick * (lv / 15.0);
+  vI *= 1.0 - smoothstep(fogNear, fogFar, d) * 0.75;          // they pierce the haze, fading only at the horizon
+  gl_PointSize = vI > 0.01 ? clamp(0.9 * pxScale / max(d, 1.0), 1.5, 12.0) : 0.0;
+  gl_Position = lodProj * mv;
+  vC = mix(vec3(1.0, 0.52, 0.2), vec3(1.0, 0.76, 0.42), h);
+}`;
+export const LIGHT_FRAG = `
+varying float vI; varying vec3 vC;
+${TONE_GLSL}
+void main() {
+  vec2 q = gl_PointCoord - 0.5;
+  float a = exp(-dot(q, q) * 12.0);
+  if (vI * a < 0.004) discard;
+  gl_FragColor = vec4(ewOut(vC * vI * a * 4.0), 1.0);
+}`;

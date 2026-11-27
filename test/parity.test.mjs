@@ -794,3 +794,12 @@ test('bubble columns: the marker becomes water, magma pulls down and drowns boat
   const V = await import('../src/systems/parity/vehicles.js'); const b = V.spawnVehicle(g, 'boat', null, 0.5, Y + 4.9, 0.5);
   for (let i = 0; i < 20; i++) V.tickBoat(g, b); assert.ok(b.pos.y < Y + 4.5, 'pulled under: ' + b.pos.y); V.VEH.length = 0;
 });
+
+test('funnel and spout transfers emit a funnel event (for sounds)', async () => {
+  const { O, w, g, use } = await circuitGame(); const got = []; g.events.on('funnel', (x, y, z, id) => got.push([x, y, z, id]));
+  w.set(0, Y1 + 2, 0, B.chest); w.set(0, Y1 + 1, 0, B.funnel); w.set(0, Y1, 0, B.chest); g.blockEntity(0, Y1 + 2, 0, 'chest').items[0] = { id: B.torch, n: 1 };
+  for (let i = 0; i < 20; i++) g.run(1);
+  assert.ok(got.some(e => e[3] === B.torch && e[1] === Y1 + 1), 'funnel moves emit');
+  const sp = O.orientedId(B.dropper, 2); w.set(5, Y1, 5, sp); w.set(4, Y1, 5, B.stone_lever); g.blockEntity(5, Y1, 5, 'chest').items[0] = { id: B.arrow, n: 1 };
+  use(4, Y1, 5); g.run(6); assert.ok(got.some(e => e[0] === 5 && e[3] === B.arrow), 'spout emits');
+});

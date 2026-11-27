@@ -158,16 +158,27 @@ if (IS_WORKER) {
     if (ti >= 0) {
       const job = queue.splice(ti, 1)[0];
       try {
-        const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, job.dim === 0 ? gen : null);
+        const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
         post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
       } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
       return kick();
     }
-    if (!cur) { const job = queue.shift(); if (!job) return; cur = { job, it: structureSteps(gen, job.x, job.z, job.size, job.size / N), t0 }; }
+    if (!cur) {
+      const job = queue.shift(); if (!job) return;
+      // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
+      const s = job.size / N, it = (function* () {
+        const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
+        if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k]);
+        yield;
+        const st = yield* structureSteps(gen, job.x, job.z, job.size, s);
+        return { boxes: st?.boxes || null, lights: st?.lights || null, roads: roads.length ? new Float32Array(roads) : null };
+      })();
+      cur = { job, it, t0 };
+    }
     try {
       let r;
       while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
-      if (r.done) { const b = r.value || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, ms: performance.now() - cur.t0 }, b ? [b.buffer] : []); cur = null; }
+      if (r.done) { const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null; }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     kick();
   };

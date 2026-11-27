@@ -975,6 +975,24 @@ export class WorldGen {
   // the atlas at a point: province, state, culture (naming, building style, colours), faith, ruling power, history, legends
   atlas(x, z) { return this.plan.atlas(x, z); }
   planAt(x, z) { return this.plan.at(x, z); }
+  // Plan ahead on idle time (worker): road tiles (512, start 256) and scene regions (2048, start 1024) around (x, z),
+  // nearest first, until budgetMs is spent; returns true while there is more to plan within radius tiles. Planning is
+  // the slow part of a first visit (a road tile ~0.3-0.5 s, a scene region ~0.3 s); done ahead, chunk requests only
+  // read finished plans. Deterministic: the same plans whenever they are made.
+  prewarm(x, z, budgetMs = 20, radius = 2) {
+    const t0 = performance.now(), todo = [];
+    const tx = Math.floor((x - 256) / 512), tz = Math.floor((z - 256) / 512);
+    for (let i = -radius; i <= radius; i++) for (let j = -radius; j <= radius; j++) todo.push([i * i + j * j, 'routes', tx + i, tz + j]);
+    const rx = Math.floor((x - 1024) / 2048), rz = Math.floor((z - 1024) / 2048);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) todo.push([(i * i + j * j) * 16 + 1, 'scene', rx + i, rz + j]);
+    todo.sort((a, b) => a[0] - b[0]);
+    for (const [, kind, a, b] of todo) {
+      if (performance.now() - t0 > budgetMs) return true;
+      if (kind === 'routes') { const m = this.plan.tiles.get('routes'); if (m && m.has(a * 65537 + b)) continue; this.plan.tile('routes', a, b); }
+      else { const m = this._scenePlans; if (m && m.has(a * 65537 + b)) continue; COMPOSE.planRegion(this, a, b); }
+    }
+    return false;
+  }
   // the way along the planned, graded roads between two points (caravans, travellers): { pts: [[x, y, z]...], len, roads }
   roadRoute(ax, az, bx, bz) { return roadRoute(this, ax, az, bx, bz, profileOf); }
   // an imported world (src/plan2d/imported.js has the contract): its 2D summary, set before generating

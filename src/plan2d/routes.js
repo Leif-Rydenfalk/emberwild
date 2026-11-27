@@ -62,7 +62,14 @@ export function roadNet(g, rx, rz) {
   // so the one road system routes, grades and draws the realm's roads with the rest
   const forced = [];
   try {
-    for (const e of g.plan.query('trunk', x0, z0, x1 - 1, z1 - 1, 'realm_road')) {
+    // realm roads run from a realm's capital to its own burgs: only the realms this tile overlaps (their burgs are
+    // all that is needed; not the whole trunk layer with its 3 x 3 realms of states and capitals)
+    const realmLines = [];
+    for (let rx = Math.floor(x0 / RS); rx <= Math.floor((x1 - 1) / RS); rx++) for (let rz = Math.floor(z0 / RS); rz <= Math.floor((z1 - 1) / RS); rz++) {
+      const burgs = g.plan.tile('burgs', rx, rz), cap = burgs.find(b => b.params.capital);
+      if (cap) for (const b of burgs) if (b !== cap) realmLines.push({ geom: { pts: [[cap.geom.x, cap.geom.z], [b.geom.x, b.geom.z]] } });
+    }
+    for (const e of realmLines) {
       const P = e.geom.pts; for (let k = 0; k < P.length - 1; k++) {
         const cl = clipSeg(P[k], P[k + 1], x0, z0, x1, z1); if (!cl) continue;
         const ends = cl.map(([x, z]) => { const near = nodes.findIndex(nd => Math.hypot(nd.x - x, nd.z - z) < 40); if (near >= 0) return near; const c = g.col(Math.round(x), Math.round(z)); if (c.water >= 0 && Math.hypot(x - cl[0][0], z - cl[0][1]) > 1) return -1; nodes.push({ x: Math.round(x), z: Math.round(z), kind: 'trunk', trunk: true }); return nodes.length - 1; });

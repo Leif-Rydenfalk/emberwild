@@ -133,7 +133,11 @@ export function roadAt(g, x, z) {
   if (v !== undefined) return v;
   v = null;
   let best = 1e9; const hits = [];
-  for (const r of roadsOf(g, x - 14, z - 14, x + 14, z + 14)) {
+  // the roads that can reach this chunk, found once per chunk (flora asks for every column it samples)
+  const cc = g._roadCand || (g._roadCand = new Map()), ck = (x >> 4) * 65536 + (z >> 4);
+  let cand = cc.get(ck);
+  if (!cand) { const bx = x & ~15, bz = z & ~15; cand = roadsOf(g, bx - 14, bz - 14, bx + 29, bz + 29).filter(r => !(bx + 15 < r.x0 - 10 || bx > r.x1 + 10 || bz + 15 < r.z0 - 10 || bz > r.z1 + 10)); cc.set(ck, cand); if (cc.size > 20000) cc.clear(); }
+  for (const r of cand) {
     if (x < r.x0 - 10 || x > r.x1 + 10 || z < r.z0 - 10 || z > r.z1 + 10) continue;
     const q = roadDist(r, x, z); if (q.d > r.w + 12) continue;
     // the road ends at the edge of the place it serves (the structure's own ground and paths take over there)

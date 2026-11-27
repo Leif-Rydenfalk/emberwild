@@ -681,3 +681,13 @@ test('icons the atlas already outlined (textures.js ICON_STYLED) get colour only
   vividPixels(px, W, W, 1, false);
   assert.ok(px[i] - px[i + 1] > 120, 'colour lifted'); assert.equal(px[(4 * W + 5) * 4 + 3], 0, 'no outline added');
 });
+
+test('options: a Music toggle beside the slider switches the generative symphonies (settings.musicOn)', () => {
+  const { ui, game } = makeGame(); Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {} });
+  game.settings.musicOn = false; game.settings.music = 0;
+  ui.settings(() => {});
+  const b = []; ui.screen.el.walk(e => { if (e._cls.has('music-on')) b.push(e); });
+  assert.equal(b.length, 1); assert.match(b[0].textContent, /OFF/);
+  b[0].onclick(); assert.equal(game.settings.musicOn, true); assert.ok(game.settings.music > 0, 'audible when switched on'); assert.match(b[0].textContent, /ON/);
+  game.playing = false; ui.close();
+});

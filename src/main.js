@@ -27,6 +27,7 @@ import './mobs/individual.js'; // every mob an individual: stats around classic,
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, Particles, litAt, openLight } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
+import { AmbientFX } from './ambientfx.js';   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -70,7 +71,7 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
-const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45 };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
+const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45, musicOn: false };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
 
 class Game {
   constructor() {
@@ -114,10 +115,12 @@ class Game {
     this.bloom = new Glow(0.5, 1.0);
     this.bloom.ewName = 'bloom'; this.composer.addPass(this.bloom);
     this.post = new Post(this.composer, this.bloom); this.post.pass.ewName = 'grade';
+    this._handPassWanted = true;   // inserted once the hand scene exists (below)
     // hand / held item overlay
     this.handScene = new THREE.Scene(); this.handCam = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
     this.handScene.add(new THREE.AmbientLight(0xffffff, 1.4)); const hl = new THREE.DirectionalLight(0xffffff, 1); hl.position.set(-1, 2, 1); this.handScene.add(hl);
     this.hand = new THREE.Group(); this.handScene.add(this.hand);
+    { const hp = new RenderPass(this.handScene, this.handCam); hp.clear = false; hp.clearDepth = true; hp.ewName = 'hand'; this.composer.insertPass(hp, 1); this.handPass = hp; }
     this.audio = new Audio();
     registerTextureVariants();   // texture variants + tint tables (same call in the worker), before the atlas
     registerOrientations();      // facing variants of orientable blocks, ids 4000+ (same call in the worker)
@@ -133,6 +136,7 @@ class Game {
     this.particles_pending = true;
     this.sky = new Sky(this.scene);
     this.sky.airAt = (dim, x, z) => this.gen?.biomeAirAt?.(dim, x, z);   // biome sky / fog / water colours
+    this.sky.game = this;   // the live cloud field publishes game.wind (sky.js liveWeather)
     { const wu = this.world.uniforms;   // one exposure / inline-tone switch for every HDR shader
       this.sky.u.exposure = this.sky.starU.exposure = this.sky.u2.exposure = wu.exposure; this.sky.u.toneInline = this.sky.starU.toneInline = this.sky.u2.toneInline = wu.toneInline;
       this.post.u.exposure = this.bloom.extract.uniforms.exposure = this.bloom.combine.uniforms.exposure = wu.exposure; }
@@ -140,7 +144,7 @@ class Game {
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
     this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
-    this.grass = new Grass(this);
+    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this);
     this.player = new Player(this);
     this.entities = new Entities(this);
     bootMark('lod');
@@ -231,7 +235,7 @@ class Game {
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { this.grass?.refreshIds(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / ATLAS_ROWS, (c + 1) / COLS, 1 - r / ATLAS_ROWS]; }
   itemMesh(id, stack) {
@@ -279,7 +283,7 @@ class Game {
     if (this.lod) { this.lod._urlOff ??= !this.lod.enabled; this.lod.enabled = s.farView !== false && !this.lod._urlOff; this.lod.setRange?.({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1); }
     if (this.sky) this.sky.cloudStyle = s.cloudStyle || 'fancy';
     u.fogK.value = s.fog === false ? 0 : 1; u.scatterK.value = s.fog === false || s.volumetric === false ? 0 : 1;
-    if (this.grass) this.grass.enabled = s.grass !== false;
+    if (this.grass) this.grass.enabled = s.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);   // blades off on the lowest effects tier
     u.leafFast.value = s.leaves === 'fast' ? 1 : 0;
     this.shadowTier = { high: 2, low: 1, off: 0 }[s.shadows] ?? 2;
     u.aoK.value = { high: 1, low: 0.5, off: 0 }[s.ao] ?? 1;
@@ -297,6 +301,7 @@ class Game {
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
     this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
+    if (this.grass) this.grass.enabled = this.settings.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
   }
   // desktop frame cap (mobile.js has its own governor): the setting, and at most 30 behind the title or pause menu
@@ -473,11 +478,21 @@ class Game {
   // ---------- frame / tick ----------
   frame(t) {
     requestAnimationFrame(t2 => this.frame(t2));
-    // frame cap: skip this vsync's render. The sim runs on its own 50 ms accumulator (below), so the next
-    // rendered frame catches its ticks up; only the mesh upload pump keeps its per-vsync pace
+    // the sim clock advances on every vsync, rendered or not (ticks are 50 ms of game time each)
+    const simDt = Math.min(0.25, Math.max(0, (t - (this.lastSim ?? t)) / 1000)); this.lastSim = t;
+    if (this.playing) this.acc += simDt;
+    // frame cap: skip this vsync's render, and use the idle vsync for at most one pending tick, so the sim's
+    // work is spread across vsyncs instead of piling up in the rendered frame
     if (this.pacer) {
       this.pacer.setCap(this.frameCap()); this.perf?.adaptive.setBudget(this.pacer.budget);
-      if (!this.pacer.tick(t)) { this.world.pump(this.player.frozen ? 14 : 4); return; }
+      if (!this.pacer.tick(t)) {
+        const a = performance.now();
+        this.world.pump(this.player.frozen ? 14 : 4);
+        if (this.playing) this.runTicks(1, 10);
+        this.drainIdle(6 - (performance.now() - a));
+        this.perf?.offFrame(performance.now() - a);
+        return;
+      }
     }
     let dt = (t - this.last) / 1000; this.last = t;
     if (dt > 0.25) dt = 0.25;
@@ -485,17 +500,43 @@ class Game {
     this.perf?.begin();
     this.world.pump(this.player.frozen ? 14 : 4);
     this.perf?.lap('pump');
-    if (this.playing) {
-      this.acc += dt;
-      // at most 3 ticks a frame: after a hitch, catching up all at once makes the next frame long too
-      let n = 0;
-      while (this.acc >= 0.05 && n++ < 3) { this.acc -= 0.05; this.tick(); }
-      if (this.acc >= 0.05) this.acc = 0.049;
-    }
+    if (this.playing) this.runTicks(3, 8);
     this.perf?.lap('tick');
-    this.render(dt, this.acc / 0.05);
+    this.render(dt, Math.min(1, this.acc / 0.05));
     this.perf?.lap('render');
+    // spare time in this frame (under ~10 ms of work so far) goes to queued idle work
+    if (this.idleQ?.size && this.perf) { const used = performance.now() - this.perf.start; if (used < 10) this.drainIdle(Math.min(3, 10 - used)); this.perf.lap('idle'); }
     this.perf?.end(dt * 1000);
+  }
+  // Idle work queue for anything that need not happen in this frame (rebuilding a field, planning a structure,
+  // refreshing records, painting a tooltip): game.idle(fn, key) queues fn once per key; queued work runs in
+  // the spare time of rendered frames (at most ~3 ms), on vsyncs the frame cap skips (~6 ms) and when the
+  // browser is idle. Each task should be small; split big jobs into steps that re-queue themselves.
+  idle(fn, key) {
+    const q = (this.idleQ ||= new Map());
+    q.set(key ?? Symbol(), fn);
+    if (!this._idleCb && typeof requestIdleCallback === 'function') this._idleCb = requestIdleCallback((d) => { this._idleCb = null; this.drainIdle(Math.max(1, d.timeRemaining() - 1)); });
+  }
+  drainIdle(ms) {
+    const q = this.idleQ; if (!q?.size || !(ms > 0)) return 0;
+    const t0 = performance.now(); let n = 0;
+    for (const [k, fn] of q) {
+      q.delete(k); n++;
+      try { fn(this); } catch (e) { console.error(e); }
+      if (performance.now() - t0 >= ms) break;
+    }
+    if (q.size && !this._idleCb && typeof requestIdleCallback === 'function') this._idleCb = requestIdleCallback((d) => { this._idleCb = null; this.drainIdle(Math.max(1, d.timeRemaining() - 1)); });
+    return n;
+  }
+  // Run pending 50 ms ticks: always one when due, more only while this frame has spent under budgetMs on
+  // ticks (a slow tick no longer makes a 2-3 tick frame). A backlog past 3 ticks is dropped: under heavy load
+  // the world runs a little slow instead of stuttering to catch up.
+  runTicks(max, budgetMs) {
+    const t0 = performance.now();
+    let n = 0;
+    while (this.acc >= 0.05 && n < max && (n === 0 || performance.now() - t0 < budgetMs)) { this.acc -= 0.05; this.tick(); n++; }
+    if (this.acc > 0.15) this.acc = 0.15;
+    return n;
   }
   tick() {
     const p = this.player, w = this.world;
@@ -587,6 +628,7 @@ class Game {
     if (sight < 1) { u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
+    try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
     if (this.grass) { this.grass.update(dt); u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
     this.renderer.toneMappingExposure = u.exposure.value;
@@ -613,12 +655,11 @@ class Game {
     this.updateHand(dt);
     this.perf?.lap('fx');
     this.sky.renderClouds(this.renderer, cam);
+    // the hand is a pass inside the composer (after the scene, before glow and grade): rendering it straight to
+    // the screen after the grade cost a full framebuffer reload on tiled GPUs (5.5 ms on Leif's M1), and it now
+    // gets the same HDR grade as the world
+    if (this.handPass) this.handPass.enabled = !this.ui.open || !this.ui.screen?.titleScreen;
     this.composer.render();
-    if (!this.ui.open || !this.ui.screen?.titleScreen) {
-      this.renderer.autoClear = false; this.renderer.clearDepth();
-      this.renderer.render(this.handScene, this.handCam);
-      this.renderer.autoClear = true;
-    }
   }
 
   // ---------- selection / cracks / hand ----------

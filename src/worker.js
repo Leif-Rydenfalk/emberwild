@@ -946,16 +946,18 @@ function run() {
     const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
     let data = null, bytes = 0;
     if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
-    // light volumes (LV): sections remeshed now, plus those main asked for (recomputed if needed)
+    // light volumes (LV), keyed 'cx,cz,cy': every section of the merged 2x2 group whose volume main has
+    // not had since it was last meshed (e.vol pending), plus those main asked for. They travel with the
+    // mesh that uses them, so nothing is ever drawn with an empty (black) volume.
     let vols = null;
     if (LV) {
       vols = {};
-      for (const cy of new Set([...job.lit, ...job.vol])) {
-        if (!job.list.includes(cy)) continue;
-        const e = secs[dim].get(secKey(cx, cy, cz));
-        if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout)) continue;
-        if (!e.vol) { computeLight(dim, fillRegion(dim, cx, cy, cz)); e.vol = lightVolume(); }
-        vols[cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
+      for (const [mx, mz] of members) for (const cy of colLists[dim].get(mx + ',' + mz) || []) {
+        const asked = mx === cx && mz === cz && job.vol.has(cy);
+        const e = secs[dim].get(secKey(mx, cy, mz));
+        if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !asked)) continue;
+        if (!e.vol) { computeLight(dim, fillRegion(dim, mx, cy, mz)); e.vol = lightVolume(); }
+        vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
       }
     }
     let tint = null;

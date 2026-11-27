@@ -1753,6 +1753,11 @@ export class UI {
     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
+    { // the generative symphonies play only when switched on (settings.musicOn, off by default; audio.js reads it)
+      const x = $('button', 'btn small music-on', ''), u = () => (x.textContent = `♪ ${s.musicOn ? 'ON' : 'OFF'}`);
+      x.onclick = () => { s.musicOn = !s.musicOn; if (s.musicOn && !(s.music > 0)) s.music = 0.35; u(); g.applySettings(); g.saveSettings?.(); this.clickSfx(); };
+      u(); box.appendChild(x);
+    }
     // classic brightness steps by name (World.BRIGHTNESS); the engine reads settings.brightness every frame
     if (typeof s.brightness !== 'number') s.brightness = 0.3;
     const BR = g.world?.constructor?.BRIGHTNESS || [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
@@ -1774,6 +1779,15 @@ export class UI {
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
     // renderer options (settings baseline v3; main.js applyGraphics applies them live)
     const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
+    { // quality presets: one click sets the whole renderer bundle below (each can still be changed after)
+      const Q = { low: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
+        medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
+        high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fancy', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
+        vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fancy', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true } };
+      const names = ['low', 'medium', 'high', 'vibrant'], cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
+      const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
+      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
+    }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
     cyc('Cloud Style', 'cloudStyle', ['fancy', 'fast'], 'fancy');
     tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);

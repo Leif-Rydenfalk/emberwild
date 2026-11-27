@@ -4,7 +4,7 @@
 // heartbeat, the Ember Realm's roar, the Void's whistle). Sources in the world are positional.
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
-import { ambientLayers, pickBeds, gustAt } from './layers.js';
+import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { renderBirdBuffer } from './aetherplant.js';
 
 const SEA = 120, R = Math.random;
@@ -137,16 +137,20 @@ export class Ambience {
     if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * (0.2 + e.open * 0.8) * (1 - e.cave);
     else if (e.dim === 2) wind = 0.02;
     wind += (A.town?.eerie || 0) * 0.025;            // a fallen town: the wind through empty streets
-    const L = ambientLayers({ ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null });
+    const envL = { ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null, wind: this.gust * quiet + (A.town?.eerie || 0) };
+    const L = ambientLayers(envL);
+    // the base layer is always there, and drifts slowly so it never sounds like a loop
+    this.drift = clamp((this.drift ?? 1) + (R() - 0.5) * 0.12, 0.7, 1.3);
+    const base = baseBed(envL, A.acoustic || {});
     const has = (k) => L.beds.some(x => x.key === k);
     const cand = L.beds.map(x => ({ ...x, kind: x.key }));
-    cand.push({ kind: 'wind', sample: 'loop_wind', level: wind * this.gust * quiet, f: 1800 + alt * 3000 });
+    cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
     cand.push({ kind: 'water', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
     cand.push({ kind: 'ocean', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: surface && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 ? 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w) * quiet : 0, f: 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
-    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002), 5).map(c => c.key));
+    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 5).map(c => c.key));
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
     for (const k in this.beds) if (!cand.some(c => c.kind === k)) this.bed(k, 0, {});
     this.layerShots = L.shots;
@@ -160,7 +164,8 @@ export class Ambience {
     const pos = o.pos && (o.pos.pts ? (o.pos.w > 0.01 ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : null) : o.pos);
     let g = level;
     if (pos) g *= A.att(pos, 40);
-    if (b && !!b.pan !== !!pos && g > 0.003) { this.dropBed(kind); b = null; }
+    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth)) && g > 0.003) { this.dropBed(kind); b = null; }
+    if (b && b.synth && o.sample && A.bank?.has(o.sample)) { this.dropBed(kind); b = null; }   // the recording arrived: swap the noise stand-in for it
     if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
@@ -171,7 +176,8 @@ export class Ambience {
   }
   makeBed(kind, o) {
     const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
-    const buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
+    let buf = name && A.bank?.has(name) ? A.bank.pick(name) : null, synth = false;
+    if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
     if (!buf) return null;                        // not loaded yet: silence
     const positional = !!o.pos, n = positional ? 4 : 3;
     if (!A.bedAlloc(n)) return null;
@@ -183,7 +189,7 @@ export class Ambience {
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);
     const t = c.currentTime;
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
-    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t };
+    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth };
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;

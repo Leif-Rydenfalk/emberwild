@@ -149,3 +149,12 @@ test('footfalls: each leg lands once per stride, near the player only', () => {
   for (let f = 240; f < 300; f++) { m.root.position.x = f * 0.05; e.pos.x = m.root.position.x; m.anim(e, f / 60, game, 1); }
   assert.equal(steps.length, n, 'silent beyond 24 blocks');
 });
+
+test('elites: crown, warm glow, pennant; drawn on their own', () => {
+  const m = MOBS.mirewalker.model(2), e = { id: 11, type: 'mirewalker', def: MOBS.mirewalker, model: m, mesh: m.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, elite: true };
+  m.anim(e, 1, null, 1);
+  assert.ok(m.crown && m.noBatch && m.mats.base.emissiveIntensity > 1);
+  const w = MOBS.greymaw.model(2), we = { id: 12, type: 'greymaw', def: MOBS.greymaw, model: w, mesh: w.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, elite: true, sit: true };
+  for (let f = 0; f < 60; f++) w.anim(we, f / 60, null, 1);
+  assert.ok(w.crown, 'a crowned wolf'); assert.ok(w.inner.rotation.x > 0.3, 'sitting tips the body up');
+});

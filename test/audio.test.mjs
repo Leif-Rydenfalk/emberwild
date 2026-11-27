@@ -485,3 +485,40 @@ test('underground sites sound as what they are (g.underAmbience)', () => {
   for (const t of SITE_TAGS) for (const x of [...site(t).beds, ...site(t).shots]) assert.ok(MAN[x.sample], t + ': ' + x.sample);
   assert.ok(site('hall', { size: 60 }).beds.find(b => b.key === 'cave').level > site('hall', { size: 10 }).beds.find(b => b.key === 'cave').level, 'big halls ring more');
 });
+
+// ---------------------------------------------------------------- never silent
+import { baseBed, BASE_MIN } from '../src/audio/layers.js';
+test('the soundscape is never silent: a base bed plays in every environment, with or without the recordings', () => {
+  const places = {
+    'open field day': ENV({ biome: 'plains', leaves: 0 }), 'night': ENV({ biome: 'plains', time: 18000, day: 0.1 }), 'storm': ENV({ rain: 1, thunder: 1 }),
+    'indoors': ENV({ exposed: false, open: 0 }), 'cave': ENV({ cave: 0.9, exposed: false, y: 30 }), 'the Hush': ENV({ cave: 0.9, deep: 0.8, exposed: false }),
+    'under water': ENV({ under: true }), 'ember realm': ENV({ dim: 1, cave: 0.35, exposed: false }), 'void': ENV({ dim: 2 }), 'flying high': ENV({ y: 230, h: 64, speed: 1.6 }),
+    'desert': ENV({ biome: 'desert', leaves: 0 }), 'shore': ENV({ biome: 'beach', coast: 1 }), 'underground hall': ENV({ cave: 0.8, exposed: false, site: { tag: 'hall', size: 40, depth: 2 } }),
+  };
+  for (const [name, env] of Object.entries(places)) {
+    const b = baseBed(env, { free: 6 });
+    assert.ok(b.level >= BASE_MIN && b.synth && MAN[b.sample], name + ': base bed');
+    const chosen = pickBeds([...ambientLayers(env).beds, b], 5);
+    assert.ok(chosen.some(x => x.key === 'base'), name + ': base always kept');
+  }
+  // the room tone follows the room: a big hall lower and fuller than a closet
+  assert.ok(baseBed(places.indoors, { free: 14 }).f > baseBed(places.indoors, { free: 2 }).f);
+  // the engine: run the ambience through every place, first before the recordings load (noise stand-ins), then with them
+  for (const loaded of [false, true]) {
+    const { a, ctx, check } = started();
+    if (loaded) for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+    let mode = 'open';
+    const world = { dim: 0, get: (x, y, z) => mode === 'cave' ? (Math.floor(y) > 44 || Math.floor(y) < 36 || Math.abs(x) > 8 || Math.abs(z) > 8 ? B.stone : 0) : mode === 'room' ? (Math.floor(y) > 64 || Math.floor(y) < 61 || Math.abs(x) > 3 || Math.abs(z) > 3 ? B.oak_planks : 0) : (Math.floor(y) < 61 ? B.stone : 0),
+      skyExposed: () => mode === 'open' };
+    const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+    const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60 }) }, daylight: 1, time: 6000, weather: { rain: 0, thunder: 0 } };
+    a.attach(game);
+    for (const [m, y, dim, under] of [['open', 61, 0, false], ['room', 61, 0, false], ['cave', 38, 0, false], ['open', 61, 0, true], ['cave', 38, 1, false], ['open', 61, 2, false]]) {
+      mode = m; player.pos.y = y; world.dim = dim; player.headInWater = under;
+      for (let k = 0; k < 60; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+      const live = Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.003);
+      assert.ok(live.length >= 1, `${loaded ? 'loaded' : 'loading'} ${m} dim ${dim}${under ? ' under water' : ''}: something plays (${Object.keys(a.ambience.beds)})`);
+      check('never silent ' + m);
+    }
+  }
+});

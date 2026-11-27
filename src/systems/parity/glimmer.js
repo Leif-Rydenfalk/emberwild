@@ -403,7 +403,7 @@ function act(g, S, x, y, z, id) {
   const full = be.items.map((s, i) => (s ? i : -1)).filter(i => i >= 0); if (!full.length) { g.audio?.play?.('click'); return; }
   const i = full[Math.floor(Math.random() * full.length)], s = be.items[i], d = ITEMS[s.id];
   const use = () => { if (--s.n <= 0) be.items[i] = null; };
-  if (k === 'dropper') { const into = containerAt(g, tx, ty, tz); if (into) { if (insertOne(into, s)) use(); return; } dropOut(g, tailCopy(s, 1), x, y, z, f); use(); g.audio?.play?.('click'); return; }
+  if (k === 'dropper') { const into = containerAt(g, tx, ty, tz), sid = s.id; if (into) { if (insertOne(into, s)) { use(); g.events?.emit?.('funnel', x, y, z, sid); } return; } dropOut(g, tailCopy(s, 1), x, y, z, f); use(); g.events?.emit?.('funnel', x, y, z, sid); g.audio?.play?.('click'); return; }
   // thrower: the classic dispenser behaviours
   const cur = w.get(tx, ty, tz), T = g.THREE;
   if (DISPENSE[d.name]?.(g, { x, y, z, tx, ty, tz, f, stack: s, use, be, i })) return;
@@ -503,13 +503,13 @@ export function tickFunnels(g, S) {
     const me = g.blockEntity?.(x, y, z, 'chest'); if (!me?.items) continue;
     // push first (classic order), then pull; the spout feeds the container under it, else the one beside it
     const below = containerAt(g, x, y - 1, z) || [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => kindOf(g.world.get(x + dx, y, z + dz)) === 'funnel' ? null : containerAt(g, x + dx, y, z + dz)).find(Boolean);
-    if (below) for (const s of me.items) if (s) { if (insertOne(below, s, 'top')) { s.n--; if (s.n <= 0) me.items[me.items.indexOf(s)] = null; } break; }
+    if (below) for (const s of me.items) if (s) { if (insertOne(below, s, 'top')) { const sid = s.id; s.n--; if (s.n <= 0) me.items[me.items.indexOf(s)] = null; g.events?.emit?.('funnel', x, y, z, sid); } break; }   // 'funnel': a transfer (sound)
     const above = containerAt(g, x, y + 1, z);
-    if (above) { const one = takeOne(above); if (one && !insertOne(me, one)) insertOne(above, one); }
+    if (above) { const one = takeOne(above); if (one) { if (insertOne(me, one)) g.events?.emit?.('funnel', x, y, z, one.id); else insertOne(above, one); } }
     else for (const d of [...(g.entities?.drops || [])]) {
       if (Math.floor(d.pos.x) !== x || Math.floor(d.pos.z) !== z || d.pos.y < y + 0.5 || d.pos.y > y + 2) continue;
       const st = { id: d.id, n: 1, ...(d.extra || {}) };
-      if (insertOne(me, st)) { d.n--; if (d.n <= 0) { g.entities.group?.remove?.(d.mesh); g.entities.drops.splice(g.entities.drops.indexOf(d), 1); } }
+      if (insertOne(me, st)) { g.events?.emit?.('funnel', x, y, z, st.id); d.n--; if (d.n <= 0) { g.entities.group?.remove?.(d.mesh); g.entities.drops.splice(g.entities.drops.indexOf(d), 1); } }
       break;
     }
   }

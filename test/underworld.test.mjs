@@ -165,3 +165,23 @@ test('the network: deterministic, reaches the surface, runs down through every b
   // each surface link ends on dry ground at the surface
   for (const e of net.links.filter(e => e.kind === 'surface')) { const c = g.col(e.shaft[0], e.shaft[1]); assert.ok(c.water < 0 && e.top === c.h, 'well-head on dry ground'); }
 });
+
+test('deep cells mostly hold sites; cages and residents use the underworld kinds (burrower, glow crawler, deep stalker, elites)', async () => {
+  const { underCageMob } = await import('../src/plan3d/living.js');
+  const g = new WorldGen(SEED), net = U.networkIn(g, -2, 1, -3, -2, -2, 1), sites = net.nodes.filter(n => n.kind !== 'junction');
+  assert.ok(sites.length / net.nodes.length >= 0.65, `sites in deep cells: ${sites.length}/${net.nodes.length}`);
+  const seen = new Set();
+  for (const kind of ['brood_nest', 'monster_nest', 'hush_deep', 'labyrinth', 'lich_tomb']) {
+    const sink = rockSink(), { p } = buildSite(kind, 41, sink, { depth: 1200 });
+    for (const t of Object.keys(p.residents || {})) if ((p.residents[t] | 0) > 0) seen.add(t);
+    for (const [, m] of p.markers) if (m.t === 'cage') { seen.add(m.mob); for (const a of m.alt || []) seen.add(a); }
+  }
+  for (const k of ['burrower', 'glow_crawler', 'deep_stalker']) assert.ok(seen.has(k), 'uses ' + k);
+  assert.ok([...seen].some(k => k.startsWith('elite:')), 'elites');
+  // a real cage in a real site answers with its own mob
+  const n = sites.find(s => { const P = U.sitePlan(g, s); return [...P.markers.values()].some(m => m.t === 'cage'); });
+  assert.ok(n, 'a site with a cage');
+  const [k, m] = [...U.sitePlan(g, n).markers].find(([, m]) => m.t === 'cage'), [x, y, z] = k.split(',').map(Number);
+  assert.ok([m.mob, ...(m.alt || [])].includes(underCageMob(g, x, y, z)), 'cage mob from the site');
+  assert.equal(underCageMob(g, n.x + 9999, n.y, n.z), null);
+});

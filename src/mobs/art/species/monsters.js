@@ -22,7 +22,7 @@ function risen(id, o) {
       const ps = biped({ armsForward: true, leg: P({ c: L.pants, kind: 'cloth' }, feet(L.boots || shade(hex(L.pants), 0.6), 2)), body: cloth({}), head, arm: skin({ cap: null, tip: { c: L.shirt, frac: 0.3 } }) });
       if (o.wrap) ps.find(p => p.n === 'head').paint = all(head, net => { band(net, 1, 1, L.wrap); band(net, 7, 1, L.wrap); });
       if (o.knight) {   // rusted plate over the rot, an open helm, a notched blade
-        ps.find(p => p.n === 'body').paint = P({ c: L.plate, kind: 'metal', patches: { c: L.rust, n: 3, size: 1.6 } }, net => { band(net, 9, 1, '#3a2a1a'); net.crect('nz', 0, 2, 2, 5, shade(hex(L.plate), 1.2)); });
+        ps.find(p => p.n === 'body').paint = P({ c: L.plate, kind: 'metal', patches: { c: L.rust, n: 3, size: 1.6 } }, net => { band(net, 9, 1, '#3a2a1a'); band(net, 0, 1, '#a8783a'); net.crect('nz', 0, 2, 4, 1, hex('#b8883e')); net.crect('nz', 0, 3, 2, 3, hex('#b8883e')); net.crect('nz', 0, 6, 4, 1, hex('#8a5a2a')); });   // a bell-thane's soldier: the bronze bell of the Bell-Thrones (src/lore/world.js)
         ps.push(part('helm', 'head', [0, 4, 0], [9, 5, 9], [0, 2, 0], P({ c: L.plate, kind: 'metal', patches: { c: L.rust, n: 2, size: 1.2 } }, net => { net.rect('nz', 1, 4, 7, 1, T); net.crect('py', 0, 0, 1, 9, hex(L.crest)); })),
           part('blade', 'armL', [0, -8, -1], [1, 1.5, 13], [0, 0, -5], P({ c: '#a8a8b0', kind: 'metal' }, net => net.rect('py', 0, 3, 1, 1, T))), part('guard', 'blade', [0, 0, 1], [4, 1, 1], [0, 0, 0], P({ c: '#5a4a3a', kind: 'metal' })));
       }
@@ -38,7 +38,7 @@ risen('mirewalker', { looks: [
 ] });
 risen('dune_walker', { wrap: true, looks: [{ skin: '#c8aa70', shirt: '#a88a58', pants: '#7a6440', eye: '#ffb040', wrap: '#e8d8a8' }, { skin: '#b89a62', shirt: '#8a6a40', pants: '#6a5434', eye: '#ffc860', wrap: '#d8c898' }] });
 risen('tidewalker', { looks: [{ skin: '#4a8a8a', shirt: '#2a5a6a', pants: '#24404a', eye: '#60f0ff', weed: '#2a6a3a', moss: '#3a7a5a' }, { skin: '#5a8a7a', shirt: '#4a4a3a', pants: '#2a3a3a', eye: '#80ffe0', weed: '#3a7a2a' }] });
-risen('bog_body', { looks: [{ skin: '#6a5a3a', shirt: '#3a3a20', pants: '#2a2a18', eye: '#e0d060', moss: '#4a5a2a', hair: '#2a2010', weed: '#3a4a1a' }, { skin: '#5a4a30', shirt: '#2e3020', pants: '#24241a', eye: '#d0c850', moss: '#5a6a2a' }] });
+risen('bog_body', { looks: [{ skin: '#6a5a3a', shirt: '#3a3a20', pants: '#2a2a18', eye: '#e0d060', moss: '#8a8a84', hair: '#2a2010', weed: '#3a4a1a' }, { skin: '#5a4a30', shirt: '#2e3020', pants: '#24241a', eye: '#d0c850', moss: '#7a7a76' }] });   // peat-tanned, greyed by the silt (the Greying)
 risen('grave_knight', { knight: true, looks: [{ skin: '#8a8a90', shirt: '#6a6a74', pants: '#4a4a54', eye: '#ff5020', plate: '#7a7a84', rust: '#8a5a3a', crest: '#6a1a1a' }, { skin: '#7a8a7a', shirt: '#5a5a64', pants: '#3a3a44', eye: '#ff7030', plate: '#6a6a72', rust: '#7a4a2a', crest: '#2a2a3a' }] });
 risen('hollowed_folk', { looks: [{ skin: '#5a8a5a', shirt: '#5a4a3a', pants: '#3a3020', eye: '#ff3030', hair: '#2a2418' }, { skin: '#6a8a6a', shirt: '#3a4a5a', pants: '#2a2a2a', eye: '#ff5030' }] });
 
@@ -394,13 +394,13 @@ def('bone_rider', {
     const bone = (x, $a) => Pa($a, Object.assign({ c: L.bone, kind: 'bone' }, x));
     const ribs = net => { for (const f of ['px', 'nx']) for (let u = 1; u < net.f[f].w - 1; u += 2) net.rect(f, u, 1, 1, net.f[f].h - 3, T); net.rect('ny', 0, 0, net.W, net.D, T); };
     const horse = [
-      ...legs4({ lw: 2, lh: 13, bw: 8, bl: 20, ix: 0, iz: 1.5, paint: bone({}, feet('#8a8478', 1)) }),
-      part('hbody', null, [0, 17, 0], [8, 8, 20], [0, 0, 0], bone({}, ribs), {}),
-      part('spine', null, [0, 21.5, 0], [2, 1, 20], [0, 0, 0], bone({})),
-      part('neck', null, [0, 20, -9], [3, 10, 4], [0, 5, 0], bone({}, ribs), { rot: [-0.7, 0, 0] }),
-      part('hhead', 'neck', [0, 10, -0.5], [5, 5, 10], [0, 0, -3.5], bone({}, net => { net.rect('px', 6, 1, 2, 2, hex(L.dark)); net.rect('nx', 2, 1, 2, 2, hex(L.dark)); net.crect('nz', 0, 3, 3, 1, hex(L.dark)); }), { rot: [0.3, 0, 0] }),
-      part('htail', null, [0, 20, 10], [1, 8, 1], [0, -4, 0.5], bone({}), { role: 'tail', rot: [-0.4, 0, 0] }),
-      pivot('seat', null, [0, 21, 1]),
+      ...legs4({ lw: 3, lh: 15, bw: 10, bl: 22, ix: 0, iz: 1.5, paint: bone({}, feet('#8a8478', 1)) }),
+      part('hbody', null, [0, 19.5, 0], [10, 10, 22], [0, 0, 0], bone({}, ribs), {}),
+      part('spine', null, [0, 25, 0], [2, 1, 22], [0, 0, 0], bone({})),
+      part('neck', null, [0, 23, -10], [4, 12, 5], [0, 6, 0], bone({}, ribs), { rot: [-0.7, 0, 0] }),
+      part('hhead', 'neck', [0, 12, -0.5], [5, 5, 11], [0, 0, -4], bone({}, net => { net.rect('px', 7, 1, 2, 2, hex(L.dark)); net.rect('nx', 2, 1, 2, 2, hex(L.dark)); net.crect('nz', 0, 3, 3, 1, hex(L.dark)); }), { rot: [0.3, 0, 0] }),
+      part('htail', null, [0, 23, 11], [1, 9, 1], [0, -4.5, 0.5], bone({}), { role: 'tail', rot: [-0.4, 0, 0] }),
+      pivot('seat', null, [0, 24.5, 1]),
     ];
     const rider = biped({ aw: 2, lw: 2, leg: bone({}), arm: bone({}), body: bone({}, net => { for (const f of ['nz', 'pz']) for (let v = 2; v < 9; v += 2) net.rect(f, 0, v, net.f[f].w, 1, T); }),
       head: bone({}, net => { eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 2, style: 'socket', white: '#14110e', iris: '#ff5020', glow: true }); for (let u = 1; u < 7; u++) net.fp('nz', u, 7, u % 2 ? hex('#14110e') : hex(L.bone)); }) });

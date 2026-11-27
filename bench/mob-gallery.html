@@ -55,6 +55,8 @@ for (let i = 0; i < cells.length; i++) {
   const e = { id: i + 1, type: c.id, def, model: m, mesh: m.root, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(pose === 'walk' ? 0.08 : 0, 0, 0),
     yaw: 0, walk: pose === 'walk' ? T * 3 : 0, hurt: pose === 'hurt' ? 6 : 0, dead: pose === 'dead' ? 12 : 0, sit: pose === 'sit', walkPose: pose === 'walk' || pose === 'run' ? T * 6.283 : undefined, inW: pose === 'swim', climb: pose === 'climb' ? 4 : 0, onGround: !(MOBS[c.id].fly || /fish|swim|squid|dolphin/.test(MOBS[c.id].ai || '')), ai: {}, skin: c.seed, age: pose === 'baby' ? -1000 : 0, sheared: pose === 'sheared', tamed: pose === 'tamed',
     h: def.h || 1, w: def.w || 0.6, lit: 1, litT: 99, idleT: pose === 'idle' ? 0 : 0 };
+  if (pose === 'elite') e.elite = true;
+  if (pose === 'sizes') e.ind = { seed: c.seed, size: [0.6, 1, 1.4, 1.8][i % 4], traits: [], defects: [], scars: [] };
   if (pose === 'baby') m.root.scale.multiplyScalar(0.5);
   if (m.collar) m.collar.visible = pose === 'tamed';
   try { if (m.anim) { for (let f = 0; f < 90; f++) m.anim(e, T * 2 + f / 60, fakeGame, 1); if (m.reskin && pose === 'outfits') {} } } catch (err) { bad.push(c.id + ' anim: ' + err.message); }

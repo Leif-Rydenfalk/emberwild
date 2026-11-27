@@ -234,7 +234,7 @@ test('live: raid waves spawn near the home, killing them wins (hero, elixirs, ba
   const { g, E } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4242 }], players: [p] });
   sys().load(undefined);
   let started = false;
-  for (let t = 0; t < 24000 * 30 && !started; t += 20) { g.ticks = t; sys().tick(g); started = Object.keys(EMP.EMPIRES.live).length > 0; }
+  for (let t = 0; t < 24000 * 30 && !started; t += 1) { g.ticks = t; sys().tick(g); started = Object.keys(EMP.EMPIRES.live).length > 0; }
   assert.ok(started, 'a raid reached the home within 30 days');
   const e = [...EMP.EMPIRES.sim.E.values()][0], R = e.raid, waves = R.waves.length, moraleBefore = e.morale;
   assert.ok(g.events.log.some(x => x[0] === 'raid' && x[1] === 'start'));
@@ -261,7 +261,7 @@ test('live: peaceful and doMobSpawning off spawn nothing; mobGriefing off places
     const p = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
     const { g, E, world } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4243 }], players: [p], diff, rules });
     sys().load(undefined);
-    for (let t = 0; t < 24000 * 18; t += 20) { g.ticks = t; sys().tick(g); }
+    for (let t = 0; t < 24000 * 18; t += 1) { g.ticks = t; sys().tick(g); }
     if (rules.mobGriefing === false) { assert.equal(world.count(B.banner_sable_x), 0, 'no banners'); assert.equal(world.count(B.withered_grass), 0, 'no corruption'); }
     else assert.equal(E.list.length, 0, diff + ' ' + JSON.stringify(rules) + ': nothing spawned');
   }
@@ -273,7 +273,7 @@ test('live: cleansing by the click hook, revival of a dormant village, MP player
   const { g, world, planned } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4244 }, { kind: 'village_ruin', x: 600, z: -300, id: 99, r: 40 }], players: [p1, p2] });
   sys().load(undefined);
   // MP: both players count (iron from one, homes from both)
-  drive(g, 1200, 20);
+  drive(g, 1200, 1);
   assert.ok(EMP.EMPIRES.arc.has('iron') && EMP.EMPIRES.arc.by['0'].iron !== undefined && EMP.EMPIRES.arc.by['1'].home !== undefined);
   assert.equal(EMP.playersOf(g).length, 2);
   // cleansing: corrupted ground under the crosshair, bone meal in hand
@@ -289,7 +289,7 @@ test('live: cleansing by the click hook, revival of a dormant village, MP player
   for (let k = 0; k < 4; k++) world.set(bx - 3 + k, GROUND + 1, bz - 4, B.torch);
   for (let k = 0; k < 5; k++) world.set(bx + 5 + k, GROUND, bz, B.farmland);
   g.folk = { settlementNear: () => null, state: { settlements: {} }, count: () => 3 };
-  drive(g, 400, 20);
+  drive(g, 400, 1);
   assert.ok(EMP.EMPIRES.arc.revived[99] !== undefined && EMP.EMPIRES.arc.counts.revived === 1, 'the village woke');
   // persistence
   const saved = JSON.parse(JSON.stringify(sys().save()));
@@ -304,16 +304,16 @@ test('live: a seat near a player keeps a garrison with its ruler; breaking the h
   // the fake world is flat grass: paint the seat in so the heart stands where the plan put it
   const plan = g.gen.st.planOf(g.gen.st._cell('empire_seat', 0, 0)), b = plan.bb, list = [];
   plan.emit({ get: (x, y, z) => world.get(x, y, z), set: (x, y, z, v) => list.push([x, y, z, v]) }, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1); world.setMany(list);
-  for (let t = 0; t < 24000 * 4; t += 20) { g.ticks = t; sys().tick(g); }
+  for (let t = 0; t < 24000 * 4; t += 1) { g.ticks = t; sys().tick(g); }
   const e = EMP.EMPIRES.sim.E.get(4245), info = EMP.EMPIRES.sites[4245];
   assert.ok(e && e.woke >= 0 && e.army > 0 && e.heart, 'awake with an army, its heart whole');
   const garrison = E.list.filter(o => o.emp === 4245 && !o.dead);
   assert.ok(garrison.length >= 4, 'a garrison: ' + garrison.length);
   assert.ok(garrison.some(o => o.type === 'warlord' && o.empRuler === 4245), 'the ruler holds the seat');
-  assert.ok(garrison.some(o => o.type === 'gloom_magus'), 'dark mages');
+  assert.ok(garrison.some(o => o.type === 'gloom_magus' || o.type === 'hexwright'), 'dark mages (evokers or gloom magi)');
   p.pos.x = info.heart[0]; p.pos.z = info.heart[2];
   world.set(...info.heart, 0);
-  for (let k = 0; k < 40; k++) { g.ticks += 20; sys().tick(g); }
+  for (let k = 0; k < 800; k++) { g.ticks += 1; sys().tick(g); }
   assert.ok(!e.heart && !e.fallen, 'the heart is broken');
   const ruler = E.list.find(o => o.empRuler === 4245); ruler.dead = 1; g.events.emit('kill', ruler);
   assert.ok(e.fallen && EMP.EMPIRES.arc.counts.fallen === 1, 'the empire falls');
@@ -425,8 +425,8 @@ test('seat planning is spread over ticks: discovery queues, one plan per step', 
   const p = fakePlayer(3000, 100, { bed: [20, GROUND + 1, 20] });
   const { g } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4301 }, { kind: 'empire_outpost', x: 2000, z: 300, id: 4302 }], players: [p] });
   sys().load(undefined);
-  g.ticks = 1000; sys().tick(g);
-  assert.equal(EMP.EMPIRES.queue.length >= 1 || Object.keys(EMP.EMPIRES.sites).length <= 1, true);
+  for (let k = 0; k < 1100 && !EMP.EMPIRES.queue.length; k++) { g.ticks++; sys().tick(g); }
+  assert.ok(EMP.EMPIRES.queue.length >= 1, 'discovery queued the sites (no plan yet)');
   const t0 = performance.now(); EMP.planQueued(g, 1); const ms = performance.now() - t0;
   for (let k = 0; k < 4; k++) EMP.planQueued(g, 1);
   assert.ok(EMP.EMPIRES.sites[4301] && EMP.EMPIRES.sites[4302]?.emp === 4301, 'the outpost serves its seat');
@@ -500,7 +500,7 @@ test('composition slots: a pillager outpost and a war camp in a composed valley 
   const plan = placeFromScene(slot, { terrain: g.gen.st.T, seed: 1234 }).plan, b = plan.bb, list = [];
   plan.emit({ get: (x, y, z) => world.get(x, y, z), set: (x, y, z, v) => list.push([x, y, z, v]) }, b.x0, b.y0, b.z0, b.x1, b.y1, b.z1); world.setMany(list);
   assert.ok(EMP.adoptSite(g, Object.assign({ id: plan.site.id }, slot)));
-  for (let k = 0; k < 120; k++) { g.ticks += 20; sys().tick(g); }
+  for (let k = 0; k < 2400; k++) { g.ticks += 1; sys().tick(g); }
   const band = E.list.filter(o => o.emp === plan.site.id);
   assert.ok(band.length >= 1 && band.length <= 2 && band.every(o => o.type === 'reaver' || o.type === 'cleaver'), 'a small band near spawn: ' + band.map(o => o.type));
   assert.ok(E.list.some(o => o.type === 'gleaner') && E.list.some(o => o.type === 'bellward'), 'the cages hold a gleaner and a bellward');
@@ -528,7 +528,7 @@ test('realm seats: Ember (the Gilded Hoard, the Ash Vale ossuary) and Void (the 
   sys().load(undefined);
   const plan = g.gen.st.planOf(hoard), bb = plan.bb, list = [];
   plan.emit({ get: (x, y, z) => world.get(x, y, z), set: (x, y, z, v) => list.push([x, y, z, v]) }, bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1); world.setMany(list);
-  for (let t = 0; t < 24000 * 3; t += 20) { g.ticks = t; sys().tick(g); }
+  for (let t = 0; t < 24000 * 3; t += 1) { g.ticks = t; sys().tick(g); }
   const e = EMP.EMPIRES.sim.E.get(3201);
   assert.ok(e && e.realm === 1 && Math.abs(e.x - 3200) < 1, 'the Hoard reaches the overworld at 1:8');
   const band = E.list.filter(o => o.emp === 3201);
@@ -559,7 +559,7 @@ test('squads: raid bands move as one squad (shared src/army/squad.js); a player 
   const q = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
   const W = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4401 }], players: [q] });
   sys().load(undefined);
-  for (let t = 0; t < 24000 * 30 && !Object.keys(EMP.EMPIRES.live).length; t += 20) { W.g.ticks = t; sys().tick(W.g); }
+  for (let t = 0; t < 24000 * 30 && !Object.keys(EMP.EMPIRES.live).length; t += 1) { W.g.ticks = t; sys().tick(W.g); }
   let seen = 0;
   for (let k = 0; k < 1200 && !seen; k++) { W.g.ticks++; sys().tick(W.g); seen = W.E.list.filter(o => o.sqIntent && o.emp === 4401).length; }
   assert.ok(seen > 0, 'raiders follow squad intents');
@@ -621,7 +621,7 @@ test('occupied castles: a holding of the nearest power, garrisoned from its post
   const plan = g.gen.st.planOf(castle);
   assert.ok(plan.occupied && plan.occupied.posts.length, 'the castle plan carries its garrison posts');
   sys().load(undefined);
-  for (let t = 0; t < 24000 * 3; t += 20) { g.ticks = t; sys().tick(g); }
+  for (let t = 0; t < 24000 * 3; t += 1) { g.ticks = t; sys().tick(g); }
   const info = EMP.EMPIRES.sites[77701], e = EMP.EMPIRES.sim.E.get(4501);
   assert.ok(info && info.kind === 'holding' && info.emp === 4501, 'held by the nearest power');
   assert.ok(e.outposts.some(o => o.id === 77701 && o.holding), 'it counts in the empire as an outpost-like holding');
@@ -632,7 +632,7 @@ test('occupied castles: a holding of the nearest power, garrisoned from its post
   assert.ok(info.freed && !e.outposts.some(o => o.id === 77701), 'freed');
   assert.ok(g.events.log.some(x => x[0] === 'empire' && x[1] === 'freed' && x[2].id === 77701), 'the realm is told');
   assert.ok(e.army <= army && EMP.EMPIRES.arc.freed[77701]);
-  const before = E.list.length; for (let k = 0; k < 40; k++) { g.ticks += 20; sys().tick(g); }
+  const before = E.list.length; for (let k = 0; k < 800; k++) { g.ticks += 1; sys().tick(g); }
   assert.ok(E.list.length <= before, 'no new garrison after it is freed');
 });
 

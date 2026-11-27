@@ -17,7 +17,9 @@ import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from '
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
 import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
-import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer } from './audio/aetherplant.js';
+import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
+// Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
+export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
 export const BUDGET = 63;              // live nodes, all buses and beds included
 const CAPS = [55, 60, 63];             // by priority: background (mob idles, steps; ambience 4 lower), normal, important (UI, player)
@@ -380,7 +382,16 @@ export class Audio {
   }
   // a note-block style instrument: inst in NOTE_INSTRUMENTS, pitch 0..24, pos {x,y,z} (optional)
   note(inst, pitch, pos) { if (this.ctx) playNote(this, inst, pitch, pos); }
-  sfx(name, o = {}) { if (this.ctx && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  sfx(name, o = {}) { if (this.ctx && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  // a few rendered variants per Aetherplant effect, cached; false when the WASM synth is not there
+  aetherSfx(name, o) {
+    const key = AETHER_SFX[name]; if (!key) return false;
+    let set = (this.aetherBufs ||= {})[key];
+    if (!set) { set = []; try { if (hasWasmSynth()) for (let k = 0; k < 3; k++) { const b = renderSfxBuffer(this.ctx, key, 101 + k * 7919); if (b) set.push(b); } } catch {} if (!set.length) return false; this.aetherBufs[key] = set; }
+    const v = this.voice(2, o.pos, 48, 0.32, 'sfx'); if (!v) return true;
+    this.sample(v, v.t, set[(Math.random() * set.length) | 0], { rate: 0.97 + Math.random() * 0.06, g: 1 }); this.done(v);
+    return true;
+  }
   // a recorded sample for this sound when one fits and has loaded; true when it handled the sound
   sampled(name, o = {}) {
     const f = SAMPLED[name]; if (!f) return false;
@@ -454,6 +465,13 @@ export class Audio {
     if (++this.probeT % 10 === 0) this.updateReverb(game);
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
     this.town.tick(0.05);
+    // the generative symphonies play only when enabled in Options (settings.musicOn); main.js may also drive it
+    const st = game.settings;
+    if (st && st.musicOn && !game.musicEnabled) {
+      if (this.musicBus && Math.abs(this.musicBus.gain.value - (st.music ?? 0.35)) > 0.01) this.musicBus.gain.value = st.music ?? 0.35;
+      const e = this.ambience.env;
+      this.tickMusic(0.05, e.dim === 1 ? 'ember' : e.dim === 2 ? 'void' : e.cave > 0.3 ? 'cave' : (game.daylight ?? 1) > 0.5 ? 'day' : 'night');
+    } else if (st && !st.musicOn && !game.musicEnabled && this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0;
     watchCoverage(this, game);
     this.watchPlayer(game);
     this.watchMobs(game);
@@ -464,10 +482,16 @@ export class Audio {
     const p = game.player, w = game.world; if (!p?.pos || !w?.get) return;
     const pr = probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
     this.acoustic = { ...pr, ...rp };
-    const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), key = irKey(b.decay, b.damp);
+    const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), preset = this.irPreset(game, pr, rp), key = irKey(b.decay, b.damp) + ':' + preset;
     if (key !== this.irKey) {
       let ir = this.irs.get(key);
-      if (!ir) { ir = makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value); }
+      if (!ir) {
+        // the Aetherplant synth's impulse responses (Heavenly Shimmer for great halls), else the procedural one
+        let wasm = null;
+        try { if (hasWasmSynth()) wasm = renderReverbIRBuffer(this.ctx, preset, Math.min(6, b.decay * 1.1), Math.min(0.95, Math.max(0.05, 1 - (b.damp - 700) / 9000)), preset === 0 ? 0.6 : 0); } catch { wasm = null; }
+        if (wasm) wasm.t60 = b.decay;
+        ir = wasm || makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value);
+      }
       const [conv, on, off] = this.irSlot ? [this.convA, this.gA, this.gB] : [this.convB, this.gB, this.gA];
       conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
       on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
@@ -481,6 +505,17 @@ export class Audio {
     if (!this.ctx || this.paused) return;
     const t = this.ctx.currentTime; this.duckUntil = t + 3;
     this.ambBus.gain.setTargetAtTime(0.3, t, 0.15); this.ambBus.gain.setTargetAtTime(0.6, t + 3, 1.2);
+  }
+  // which Aetherplant impulse suits the place (REVERB_IR_NAMES order)
+  irPreset(game, pr, rp) {
+    const dim = game.world?.dim | 0, site = game.underAmbience, e = this.ambience.env;
+    if (dim === 1) return 4;                                                     // Ember Vault
+    if (dim === 2) return 5;                                                     // Void Spire
+    if (site && /hall|echo|chant|silence|tomb/.test(site.tag) || (e.deep > 0.15)) return 0;   // Heavenly Shimmer Cathedral
+    if (pr.enclosure > 0.8 && pr.free > 7 && pr.absorb < 0.2) return 2;          // Deep Stone Cavern
+    if (pr.enclosure < 0.6 && /forest|wood|taiga|jungle|rainforest/.test(e.biome || '')) return 3;   // Deep Forest Canopy
+    if (pr.enclosure > 0.8 && pr.free > 5) return 1;                             // Concert Symphony Hall
+    return 6;                                                                    // Dark Plate (small rooms)
   }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;

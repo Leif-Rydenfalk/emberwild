@@ -24,3 +24,17 @@ test('recovers when frames are smooth again, and backs off after a failed climb'
 test('long tab-switch frames are ignored', () => {
   const a = new Adaptive(); for (let i = 0; i < 50; i++) a.push(1000, 1); assert.equal(a.level, 0);
 });
+
+// spike tracker (src/perf.js): names the top causes of a long frame, nothing on normal frames
+import { SpikeTracker } from '../src/perf.js';
+test('spike tracker: tick time split by system, outside-frame time and gc', () => {
+  const s = new SpikeTracker(), tb = { n: 0, empires: 0, entities: 0 };
+  s.begin(tb); s.lap('pump', 1); s.lap('tick', 2); s.lap('render', 5); assert.equal(s.end(16.7, 8, tb, 300), null);
+  s.begin(tb); s.lap('pump', 1); tb.empires += 30; tb.entities += 4; s.lap('tick', 36); s.lap('render', 6);
+  const sp = s.end(60, 43, tb, 250);
+  assert.deepEqual(sp.top.map(c => c[0]), ['tick:empires', 'render', 'tick:entities']);
+  assert.ok(s.causes.gc !== undefined, 'a 50 MB heap drop marks gc');
+  s.begin(tb); s.lap('render', 3); const idle = s.end(90, 4, tb, 250);
+  assert.equal(idle.top[0][0], 'outside');
+  const out = s.sample(); assert.equal(out.n, 2); assert.equal(out.worst.length, 2); assert.equal(s.n, 0);
+});

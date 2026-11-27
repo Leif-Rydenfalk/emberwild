@@ -35,6 +35,9 @@ export function summarise(R) {
     holesPerMin: med(play.map(r => r.holesPerMin)), pumpP95: med(play.map(r => r.pumpP95)), pumpMax: q(play.map(r => r.pumpMax), 0.9),
     ttfr: med(R.map(r => r.ttfr)), heapMed: med(heaps), heapSpan: heaps.length ? Math.max(...heaps) - Math.min(...heaps) : null,
     aq: med(play.map(r => r.aq)), boot,
+    // frame spikes (v0.30+): total ms per cause over all samples, spikes per 10 s, long tasks outside frames
+    spikeN: med(play.map(r => r.spikes?.n)), spikeCauses: (() => { const c = {}; for (const r of play) for (const [k, v] of Object.entries(r.spikes?.causes || {})) c[k] = (c[k] || 0) + v; return Object.fromEntries(Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 6)); })(),
+    ltOutside: med(play.map(r => r.spikes?.lt?.outside)),
   };
 }
 
@@ -60,6 +63,8 @@ export function rank(s) {
   }
   if (s.p99 > 50) add((s.p99 - 33) / 4, `hitches: p99 ${s.p99} ms (90th pct of samples), ${s.long ?? '?'} frames > 50 ms per 10 s`, [
     s.pumpMax > 16 ? `upload stalls: pumpMax ${s.pumpMax} ms - cap per-frame uploads` : 'look at GC (heap span ' + s.heapSpan + ' MB) and tick catch-up (now capped at 3 ticks a frame)']);
+  if (s.spikeN > 3) { const top = Object.entries(s.spikeCauses || {}); add(s.spikeN, `hitches: ${s.spikeN} frames per 10 s over 25 ms of work or 50 ms apart; causes (ms, all samples): ${top.map(([k, v]) => k + ' ' + v).join(', ')}`, [
+    top[0]?.[0]?.startsWith('tick:') ? `the ${top[0][0].slice(5)} system: move periodic work to game.idle() in small steps, stagger its every-N-ticks jobs` : top[0]?.[0] === 'outside' ? 'time between frames: worker message handling (onMsg), timers, GC - split mesh uploads per section' : top[0]?.[0] === 'gc' ? 'GC: pool typed arrays for meshes, no per-frame objects' : `the ${top[0]?.[0]} segment`]); }
   if (s.holesPerMin > 1) add(s.holesPerMin, `streaming holes: ${s.holesPerMin} seconds per minute with unloaded columns in view`, ['prioritise chunks in the view frustum, more workers, smaller ring jumps']);
   if (s.pumpP95 > 6) add(s.pumpP95 / 2, `upload p95 ${s.pumpP95} ms per frame`, ['lower pump budget while playing, upload big meshes over several frames']);
   if (s.tris > 800000) add(s.tris / 400000, `triangles: ${(s.tris / 1e6).toFixed(2)} M per frame at rd ${s.rd}, ${s.calls} draw calls`, ['greedy meshing of opaque faces, merge leaf quads, cull sections behind the camera, lower rd when GPU-bound']);
