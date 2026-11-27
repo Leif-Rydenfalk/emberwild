@@ -846,7 +846,7 @@ export const SPECS = {
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
   deep_city: { cell: 384, p: 1, where: 'under', r: 58 },
   trail_ruin: { cell: 544, p: 0.3, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
-  ruined_gate: { cell: 1500, p: 1, where: 'landsea', r: 10 },   // rarer than classic (Leif: fewer ruins)          // classic ruined portal spacing (40 chunks)
+  ruined_gate: { cell: 600, p: 1, where: 'landsea', r: 10 },   // classic spacing again: essential progression (obsidian, flint striker) must be easy to find (Leif)          // classic ruined portal spacing (40 chunks)
   // structgen kinds (appended: earlier type indices, and so earlier sites, stay where they were)
   castle: { cell: 9000, p: 0.9, where: 'castle', r: 75 },
 };
