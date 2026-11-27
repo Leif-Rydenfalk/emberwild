@@ -119,7 +119,9 @@ export const Support = system({
       w.onMsg = (m) => { const r = m0(m); try { if (m?.t === 'mesh' && m.data && m.dim === w.dim) for (const cy in m.data) { const k = w.dim + ':' + m.cx + ',' + cy + ',' + m.cz; if (!settled.has(k)) { if (settled.size > 200000) settled.clear(); settled.add(k); pending.push([m.cx, +cy, m.cz, w.dim]); } } } catch { /* keep the mesher going */ } return r; };   // each section once (remeshes come again and again)
     }
     if (!pending.length || g.player?.frozen) return;
-    for (let k = 0; k < SETTLE_PER_TICK && pending.length; k++) { const [cx, cy, cz, dim] = pending.shift(); if (dim === w.dim) settleSection(g, cx, cy, cz); }
+    // up to SETTLE_PER_TICK sections, but stop once ~1.5 ms is spent (exploring delivers sections in bursts)
+    const t0 = performance.now();
+    for (let k = 0; k < SETTLE_PER_TICK && pending.length && (k === 0 || performance.now() - t0 < 1.5); k++) { const [cx, cy, cz, dim] = pending.shift(); if (dim === w.dim) settleSection(g, cx, cy, cz); }
   },
 });
 export { ITEMS, B };

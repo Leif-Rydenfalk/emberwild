@@ -559,16 +559,22 @@ export class Audio {
     const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), preset = this.irPreset(game, pr, rp), key = irKey(b.decay, b.damp) + ':' + preset;
     if (key !== this.irKey) {
       let ir = this.irs.get(key);
-      if (!ir) {
+      // a new impulse response is seconds of samples (tens of ms to render): build it in idle time, keep the
+      // current reverb meanwhile; the next probe (10 ticks on) swaps to it from the cache
+      if (!ir && typeof game.idle === 'function' && !this._irSync) {
+        game.idle(() => { if (this.irs.has(key)) return; this._irSync = true; try { this.updateReverb(game); } finally { this._irSync = false; } }, 'audio-ir:' + key);
+      } else if (!ir) {
         // the Aetherplant synth's impulse responses (Heavenly Shimmer for great halls), else the procedural one
         let wasm = null;
         try { if (hasWasmSynth()) wasm = renderReverbIRBuffer(this.ctx, preset, Math.min(6, b.decay * 1.1), Math.min(0.95, Math.max(0.05, 1 - (b.damp - 700) / 9000)), preset <= 1 ? 0.6 : 0); } catch { wasm = null; }
         if (wasm) wasm.t60 = b.decay;
         ir = wasm || makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value);
       }
-      const [conv, on, off] = this.irSlot ? [this.convA, this.gA, this.gB] : [this.convB, this.gB, this.gA];
-      conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
-      on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
+      if (ir) {
+        const [conv, on, off] = this.irSlot ? [this.convA, this.gA, this.gB] : [this.convB, this.gB, this.gA];
+        conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
+        on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
+      }
     }
     this.verbSend.gain.setTargetAtTime(Math.max(0.05, rp.wet), t, 0.35);     // never bone dry: even open land has a little air
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);

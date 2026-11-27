@@ -753,9 +753,9 @@ export class WorldGen {
     };
     const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
     for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), B.coal_ore, B.dusk_coal_ore);
-    for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
+    for (let k = 0; k < 14; k++) blob(tri(0, 250, 70), 6 + (r() * 7 | 0), B.iron_ore, B.dusk_iron_ore);   // bigger, classic-like veins (Leif): 14 x 6-12
     if (B.copper_ore !== undefined) for (let k = 0; k < 8; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), B.copper_ore, B.copper_ore);   // 14 -> 8 (too common)
-    for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
+    for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 7 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
     for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore);
     const c0 = this.col(cx * 16 + 8, cz * 16 + 8);
     if (BG.PARENT[c0.biome] === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore, this._clayBand(SEA));
@@ -782,9 +782,9 @@ export class WorldGen {
       const blob = (y, n, k) => { r(); r(); for (let q = 0; q < n; q++) r(); if (k === kind && y <= y1 && y >= y0) { blocks += n; byY.set(y >> 3, (byY.get(y >> 3) || 0) + n); } };
       const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
       for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), 'coal');
-      for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), 'iron');
+      for (let k = 0; k < 14; k++) blob(tri(0, 250, 70), 6 + (r() * 7 | 0), 'iron');
       if (B.copper_ore !== undefined) for (let k = 0; k < 8; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), 'copper');
-      for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), 'iron');
+      for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 7 + (r() * 6 | 0), 'iron');
       for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), 'gold');
       if (BG.PARENT[c.biome] === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), 'gold');
       for (let k = 0; k < 4; k++) blob(tri(0, 60, 22), 3 + (r() * 5 | 0), 'azurite');

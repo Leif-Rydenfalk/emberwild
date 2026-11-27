@@ -409,7 +409,10 @@ export const AuraSystem = system({
     if (t % 200 === 113) chargeStep(game, a, ps);
     if (t % 200 === 157) mendStep(ps);
     if (t % 200 === 61) for (const p of ps) for (const st of [...(p.inv || []), ...(p.offhand || [])]) if (st && perishable(st.id)) { stamp(st, t); rotAway(st, t); }   // food in hand ages at the normal rate
-    if (t % 10 === 0) for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z);   // know the base before anyone crafts
+    if (t % 10 === 0) {   // know the base before anyone crafts; a first scan of a new area is heavy, so it runs in idle time
+      const warm = () => { for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z); };
+      if (typeof game.idle === 'function') game.idle(warm, 'aura-prewarm'); else warm();
+    }
     if (t % 200 === 13) {
       restStep(game);
       for (const p of ps) { const h = p.held?.(); if (h && imbuable(h)) imbue(h, a.at(p.pos.x, p.pos.y + 1, p.pos.z), AURA.USE); }

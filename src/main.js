@@ -611,6 +611,8 @@ class Game {
     if (this.idleQ?.size && this.perf) { const used = performance.now() - this.perf.start; if (used < 10) this.drainIdle(Math.min(3, 10 - used)); this.perf.lap('idle'); }
     this.perf?.end(dt * 1000);
   }
+  // tick timing for the perf samples and spike tracker (tickBy): adds the ms since t0 under name, returns now
+  tb(name, t0) { const t = performance.now(), TB = this.tickBy ||= { n: 0 }; TB['main.' + name] = (TB['main.' + name] || 0) + t - t0; return t; }
   // Idle work queue for anything that need not happen in this frame (rebuilding a field, planning a structure,
   // refreshing records, painting a tooltip): game.idle(fn, key) queues fn once per key; queued work runs in
   // the spare time of rendered frames (at most ~3 ms), on vsyncs the frame cap skips (~6 ms) and when the
@@ -660,10 +662,14 @@ class Game {
     }
     if (this.ui.screen?.titleScreen) { w.update(p.pos.x, p.pos.z); return; }   // the world waits behind the name
     this.time = (this.time + 1) % 24000;
+    let tq = performance.now();
     const inp = this.input();
     p.tick(inp); this._hitWall = inp.hitWall;
+    tq = this.tb('player', tq);
     w.update(p.pos.x, p.pos.z);
+    tq = this.tb('world.update', tq);
     { const t0 = performance.now(); this.entities.tick(); const TB = this.tickBy ||= { n: 0 }; TB.entities = (TB.entities || 0) + performance.now() - t0; TB.n++; }
+    tq = performance.now();
     if (this.mouse.left && this.locked) this.attackOrMine(false);
     if (this.mouse.right && this.locked) this.use(false);
     if (this.useCd > 0) this.useCd--;
@@ -676,22 +682,31 @@ class Game {
     this.cooldownGlyph();
     this.tickEating();
     if (this.bowPull > 0) this.bowPull++;
+    tq = this.tb('input', tq);
     this.tickBlockEntities();
+    tq = this.tb('blockEntities', tq);
     this.randomTicks();
+    tq = this.tb('randomTicks', tq);
     this.tickFalling();
     this.tickPortal();
     for (const f of this.mods.hooks.tick) try { f(this); } catch (e) { console.error(e); }
+    tq = this.tb('mods+falling', tq);
     if (this.ui.screen?.tick) this.ui.screen.tick();
     if (this.ticks % 4 === 0) this.ui.hudTick();
+    tq = this.tb('ui', tq);
     if (w.dim === 2 && this.ticks % 20 === 0) this.checkBoss();
     if (this.ticks % 20 === 0) this.adv.tick();
     if (this.ticks % 40 === 7) this.tickCages();
+    tq = this.tb('adv+cages', tq);
     { const t0 = performance.now(); this.tickSchedule(); const TB = this.tickBy ||= { n: 0 }; TB.schedule = (TB.schedule || 0) + performance.now() - t0; TB.queued = this.sched.length; }
     { const TB = this.tickBy ||= { n: 0 }; for (const s of this.systems) if (s.tick) { const t0 = performance.now(); try { s.tick(this); } catch (e) { console.error(e); } TB[s.name] = (TB[s.name] || 0) + performance.now() - t0; } }   // tickBy: ms per system (perf samples)
+    tq = performance.now();
     if (this.ticks % 80 === 3) this.tickBeacons();
     this.tickTraps();
+    tq = this.tb('beacons+traps', tq);
     if (++this.saveTimer > 600 && this.saveDirty !== false) { this.saveTimer = 0; this.saveWorld(); }
     if (this.ticks % 1200 === 0) this.snapshot('minute');
+    tq = this.tb('save', tq);
     const mood = w.dim === 1 ? 'ember' : w.dim === 2 ? 'void' : p.pos.y < 90 && !w.skyExposed(p.pos.x, p.pos.y + 1.6, p.pos.z) ? 'cave' : this.daylight > 0.5 ? 'day' : 'night';
     // music is off until it is good enough (Leif 2026-11-26: "the music just ruins the experience")
     if (this.musicEnabled) this.audio.tickMusic(0.05, mood);

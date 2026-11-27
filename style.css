@@ -555,7 +555,7 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .hearts img, .foods img, .armor img { filter: drop-shadow(0 0 var(--px) rgba(0, 0, 0, 0.8)) saturate(1.25); }
 .hearts img.h { filter: drop-shadow(0 0 calc(var(--px) * 1.5) rgba(255, 40, 70, 0.55)) saturate(1.3); }
 .xpfill { background: linear-gradient(#d8ff7a, #6ad020 60%, #3a9a10); position: relative; overflow: hidden; }
-.xpfill::after { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; left: -40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent); animation: shine 3.2s ease-in-out infinite; }
+.xpfill::after { content: none; }   /* no sweeping shine on the XP bar (Leif) */
 @keyframes shine { 60%, 100% { left: 110%; } }
 .lvl { color: #b6ff5a; }
 .held-name { color: #fff8e8; }
