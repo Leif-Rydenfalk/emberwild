@@ -670,7 +670,7 @@ export class World {
           if (e.data.dim === this.dim) for (const [x, y, z] of e.data.cells) (this._wlAddRaw || ((k) => waterlogged.add(k)))(e.data.dim + ':' + x + ',' + y + ',' + z);
           return;
         }
-        if (e.data.t === 'boot') { (this.stats.boot ||= [])[this.workers.indexOf(w)] = { ...e.data.boot, created: this._wT[this.workers.indexOf(w)] }; return; } if (e.data.t === 'error') { console.error('EW-worker job failed', e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
+        if (e.data.t === 'boot') { (this.stats.boot ||= [])[this.workers.indexOf(w)] = { ...e.data.boot, created: this._wT[this.workers.indexOf(w)] }; return; } if (e.data.t === 'error') { console.error('EW-worker job failed' + (e.data.tries ? ' (try ' + e.data.tries + ')' : ''), e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
       this.workers.push(w);
     }
     // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-column tile
@@ -1083,7 +1083,7 @@ export class World {
   // list: the sections this column should show; data: sections whose blocks main needs;
   // remesh: sections whose light may have changed; geo: sections whose blocks changed
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
-    this.stats.inflight++; c.jobs++;
+    this.stats.inflight++; c.jobs++; c.jobAt = performance.now();
     const tint = this.lvOn && !c.tinted;
     this.jobWorker(c.cx, c.cz).postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
   }
@@ -1316,6 +1316,12 @@ export class World {
       for (let cy = pcy - below; cy <= pcy + vw; cy++) want.add(cy);
       if (b) for (let cy = b[0]; cy <= b[1]; cy++) want.add(cy);
       const list = [...want].sort((a, b2) => a - b2), sig = list.join();
+      // watchdog: a column whose jobs got no answer for 20 s (lost reply, wedged job) frees its in-flight
+      // slots and is asked again, so the ring never stalls on it
+      if (c.jobs && performance.now() - c.jobAt > 20000) {
+        this.stats.inflight = Math.max(0, this.stats.inflight - c.jobs); c.jobs = 0; c.sig = ''; this.stats.stuck = (this.stats.stuck || 0) + 1;
+        console.warn('EW-world job unanswered 20 s, asking again', cx, cz);
+      }
       if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.job(c, d2 + 1, {}); continue; }   // volumes still owed
       if (sig === c.sig || c.jobs) continue;
       let vis = true;

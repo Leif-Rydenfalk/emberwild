@@ -226,3 +226,4 @@ pub extern "C" fn synth_render_weather(sr: f32, kind: u32, dur: f32, intensity: 
 pub extern "C" fn synth_render_reverb_ir(sr: f32, preset: u32, dur: f32, damp: f32, shimmer: f32) -> u32 {
     st().synth.render_reverb_ir(sr, preset, dur, damp, shimmer) as u32
 }
+

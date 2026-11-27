@@ -905,5 +905,8 @@ test('far calls: holy and dread sites call from kilometres away, nearest two of 
   const game = { player, world: { dim: 0, get: () => 0 }, gen: { st: { near: () => list } }, events: { on() {}, emit() {} }, entities: { list: [] } };
   a.game = game; const f = new FarCalls(a); f.next = 0;
   const m = a.made; f.tick(game);
-  assert.ok(f.last && a.made >= m, 'a call'); check('far calls');
+  assert.ok(f.last && a.made >= m, 'a call');
+  // in the engine (v0.48.0: this.far was another field): tickSystem runs the far calls without an error
+  assert.equal(typeof a.farCalls.tick, 'function'); a.attach(game); for (let k = 0; k < 3; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+  assert.ok(!a.farErr, 'far calls tick in the engine'); check('far calls');
 });

@@ -113,7 +113,14 @@ function genSection(dim, cx, cy, cz) {
   if (imp) return imp;
   const t0 = performance.now();
   let sec;
-  if (gen.generateSection) sec = sectionFrom(gen.generateSection(dim, cx, cy, cz));
+  if (gen.generateSection) {
+    // worldgen keeps full columns in an LRU (_cols, refreshed on use) but their surface records in a FIFO
+    // (_surfCache, 512): a column in constant use outlives its record and _slice then reads undefined.maxTop.
+    // Drop such a column so it is generated again together with its record.
+    if (dim === 0 && gen._surfCache && gen._cols?.has('0:' + cx + ':' + cz) && !gen._surfCache.has(cx * 65536 + cz)) gen._cols.delete('0:' + cx + ':' + cz);
+    try { sec = sectionFrom(gen.generateSection(dim, cx, cy, cz)); }
+    catch (err) { gen._cols?.delete?.(dim + ':' + cx + ':' + cz); gen._surfCache?.delete?.(cx * 65536 + cz); sec = sectionFrom(gen.generateSection(dim, cx, cy, cz)); }   // once more from a clean column
+  }
   else if (cy < 0) sec = new Section(dim === 2 ? 0 : STONE);
   else if (cy >= LEGACY_NS) sec = new Section(0);
   else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
@@ -910,7 +917,21 @@ function schedule() {
   scheduled = true;
   setTimeout(run, 0);
 }
+// a job that threw: report it, then retry it twice (lower priority, generator caches of that column dropped);
+// after that main gets a skip so its in-flight count never sticks
+function failJob(job, err) {
+  const i = pending.indexOf(job); if (i >= 0) pending.splice(i, 1);
+  job.tries = (job.tries || 0) + 1;
+  postMessage({ t: 'error', msg: String(err && err.stack || err), cx: job.cx, cz: job.cz, cy: job.list[job.k - 1], tries: job.tries });
+  try { gen?._cols?.delete?.(job.dim + ':' + job.cx + ':' + job.cz); gen?._surfCache?.delete?.(job.cx * 65536 + job.cz); } catch (e) { /* best effort */ }
+  if (job.tries < 3) { job.started = false; job.p += 50; pending.push(job); }
+  else postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz });
+}
 function run() {
+  try { runJobs(); } catch (err) { postMessage({ t: 'error', msg: 'worker run: ' + String(err && err.stack || err) }); }
+  finally { if (pending.length) schedule(); }
+}
+function runJobs() {
   scheduled = false;
   if (!coreSettled) { coreReady.then(schedule); return; }
   const t0 = performance.now();
@@ -924,9 +945,10 @@ function run() {
       if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
       job.started = true; job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
-    const t1 = performance.now();
-    timing.genMs = 0; timing.gens = 0; secTiming.ms = 0; secTiming.n = 0;
+    // any failure (generator, mesher, merge) retries the job instead of leaving a hole; it never stops the queue
     try {
+      const t1 = performance.now();
+      timing.genMs = 0; timing.gens = 0; secTiming.ms = 0; secTiming.n = 0;
       while (job.k < job.list.length) {
         const cy = job.list[job.k++];
         const e = getEntry(dim, cx, cy, cz);
@@ -935,51 +957,45 @@ function run() {
         }
         if (performance.now() - t0 >= SLICE_MS) break;
       }
-    } catch (err) {
-      // never let one bad section wedge the queue: report it, answer the job, move on
+      job.ms += performance.now() - t1; job.secMs += secTiming.ms; job.nsec += secTiming.n; job.genMs += timing.genMs; job.gens += timing.gens;
+      if (job.k < job.list.length) continue;
       pending.splice(pending.indexOf(job), 1);
-      postMessage({ t: 'error', msg: String(err && err.stack || err), cx, cz, cy: job.list[job.k - 1] });
-      postMessage({ t: 'skip', dim, cx, cz });
-      continue;
-    }
-    job.ms += performance.now() - t1; job.secMs += secTiming.ms; job.nsec += secTiming.n; job.genMs += timing.genMs; job.gens += timing.gens;
-    if (job.k < job.list.length) continue;
-    pending.splice(pending.indexOf(job), 1);
-    const want = [...job.data].filter(cy => job.list.includes(cy));
-    if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
-    const t2 = performance.now();
-    colLists[dim].set(cx + ',' + cz, job.list);
-    const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
-    const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
-    let data = null, bytes = 0;
-    if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
-    // light volumes (LV), keyed 'cx,cz,cy': every section of the merged 2x2 group whose volume main has
-    // not had since it was last meshed (e.vol pending), plus those main asked for. They travel with the
-    // mesh that uses them, so nothing is ever drawn with an empty (black) volume.
-    let vols = null;
-    if (LV) {
-      vols = {};
-      for (const [mx, mz] of members) for (const cy of colLists[dim].get(mx + ',' + mz) || []) {
-        const asked = mx === cx && mz === cz && job.vol.has(cy);
-        const e = secs[dim].get(secKey(mx, cy, mz));
-        if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !asked)) continue;
-        if (!e.vol) { computeLight(dim, fillRegion(dim, mx, cy, mz)); e.vol = lightVolume(); }
-        vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
+      const want = [...job.data].filter(cy => job.list.includes(cy));
+      if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
+      const t2 = performance.now();
+      colLists[dim].set(cx + ',' + cz, job.list);
+      const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
+      const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
+      let data = null, bytes = 0;
+      if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
+      // light volumes (LV), keyed 'cx,cz,cy': every section of the merged 2x2 group whose volume main has
+      // not had since it was last meshed (e.vol pending), plus those main asked for. They travel with the
+      // mesh that uses them, so nothing is ever drawn with an empty (black) volume.
+      let vols = null;
+      if (LV) {
+        vols = {};
+        for (const [mx, mz] of members) for (const cy of colLists[dim].get(mx + ',' + mz) || []) {
+          const asked = mx === cx && mz === cz && job.vol.has(cy);
+          const e = secs[dim].get(secKey(mx, cy, mz));
+          if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !asked)) continue;
+          if (!e.vol) { computeLight(dim, fillRegion(dim, mx, cy, mz)); e.vol = lightVolume(); }
+          vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
+        }
       }
-    }
-    let tint = null;
-    if (job.tint) { tint = tintGrid(dim, cx, cz); tr.push(tint.buffer); }
-    // light grids for gameplay: every section whose light was recomputed, plus newly sent sections
-    const light = {};
-    for (const cy of new Set([...job.lit, ...want])) {
-      const lg = secs[dim].get(secKey(cx, cy, cz))?.lg;
-      if (lg === undefined) continue;
-      if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
-    }
-    if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-    postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
-      ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
-      bytes, nbytes: want.length }, tr);
+      let tint = null;
+      if (job.tint) { tint = tintGrid(dim, cx, cz); tr.push(tint.buffer); }
+      // light grids for gameplay: every section whose light was recomputed, plus newly sent sections
+      const light = {};
+      for (const cy of new Set([...job.lit, ...want])) {
+        const lg = secs[dim].get(secKey(cx, cy, cz))?.lg;
+        if (lg === undefined) continue;
+        if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
+      }
+      if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
+      postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+        ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
+        bytes, nbytes: want.length }, tr);
+    } catch (err) { failJob(job, err); }
   }
   if (pending.length) schedule();
   else idleWarm();

@@ -433,7 +433,9 @@ class Game {
       const stash = [...(this.meta.stash || [])];
       for (const be of Object.values(this.meta.be || {})) for (const it of [...(be.items || []), ...(be.slots || [])]) if (it && it.id) stash.push(it);
       Object.assign(this.meta, { seed: String((Math.random() * 2 ** 31) | 0), genVersion: -1, worldSpawn: null, stash, be: {} });
-      await Save.saveChunks(this.meta.name, new Map()).catch(() => {});
+      // a fresh world: drop every stored record of the old one (edits and pinned full sections), so nothing of the
+      // old terrain is pasted into the new seed; the old world stays recoverable from the server backups
+      await Save.clearChunks(this.meta.name).catch(() => {});
     }
     this.seed = seedFromString(String(this.meta.seed));
     this.gen = new WorldGen(this.seed);
