@@ -28,6 +28,8 @@ export const BUDGET = 63;
 // actions and the world are punchy, mobs a little under them, ambience and weather beds well up (Leif: the
 // ambience was far too quiet), UI dry and light. solo() in the reel measures each bus alone.
 export const BUS = { player: 1.7, sfx: 1.25, mob: 1.0, amb: 3.2, weather: 3.2, music: 1, ui: 0.85 };
+// looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-24..-20 dBFS)
+export const BED_LIFT = 3.5;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 18, MUSIC_CAP = 20, BED_CAP = 56;
@@ -73,7 +75,7 @@ export class Audio {
     });
     if (!core) return;
     // reverb on world sounds: two convolvers crossfaded when the room changes, damping, pre-delay (optional)
-    step('reverb', () => {
+    const verbOk = step('reverb', () => {
       this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend);
       this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
       this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
@@ -84,6 +86,7 @@ export class Audio {
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
       this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     });
+    if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
     step('noise', () => { this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') }; this.noiseBuffer = this.bufs.white; });
     step('watchdog', () => { const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.(); });
     step('samples', () => this.bank.init());

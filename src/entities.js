@@ -12,7 +12,7 @@ import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp
 import { spawnXp } from './xporbs.js';
 import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
 import { arrowHit } from './content/alchemy.js';
-import { litAt, openLight } from './sky.js';
+import { litAt, openLight, lightRGBAt } from './sky.js';
 
 // render plug-ins: mobBatch(group) -> { update(list) } draws the art mobs instanced (src/mobs/art/batch.js)
 export const RENDER_HOOKS = { mobBatch: null };
@@ -603,7 +603,11 @@ export class Entities {
           d.mesh.material = new THREE.MeshBasicMaterial({ map: m0.map, alphaTest: m0.alphaTest ?? 0.1, side: m0.side, transparent: false });
           d.mesh.material.userData.own = true;
         }
-        { const w2 = this.game.world, o = openLight(w2), r = Math.max(litAt(w2, d.pos.x, d.pos.y + 0.3, d.pos.z), litAt(w2, d.pos.x, d.pos.y + 1.3, d.pos.z)); d.mesh.material.color.setScalar(Math.max(r, o * 0.25 * (b > 0.2 ? 1 : 0.3), 0.04)); }   // HDR: radiance of the spot (unlit material)
+        { // HDR: the light field at the item (rgb: warm by a torch), the brighter of its cell and the one above, never
+          // below a readable floor (exposure-relative, classic items stay crisp); glowing items light themselves
+          const w2 = this.game.world, A = lightRGBAt(w2, d.pos.x, d.pos.y + 0.3, d.pos.z, [0, 0, 0]), B2 = lightRGBAt(w2, d.pos.x, d.pos.y + 1.3, d.pos.z, [0, 0, 0]);
+          const fl = 0.4 / Math.max(0.05, w2.uniforms.exposure?.value || 0.4), glow = BLOCKS[d.id ?? d.stack?.id]?.light ? 3 : 1;
+          d.mesh.material.color.setRGB(Math.max(A[0], B2[0], fl) * glow, Math.max(A[1], B2[1], fl) * glow, Math.max(A[2], B2[2], fl) * glow); }
         for (const c of d.mesh.children) c.material = d.mesh.material;
       }
       // classic stacks on the ground show 1-5 models (balance.js stackModels)

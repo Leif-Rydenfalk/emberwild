@@ -642,7 +642,7 @@ test('audio init survives a throwing step; the base bed, water and footsteps sti
     assert.ok(a.initErrors.some(e => /^reverb/.test(e)), 'the failing step was logged: ' + a.initErrors);
     assert.ok(!a.verbSend, 'no reverb, and nothing else lost');
     for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => a.ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
-    const world = { dim: 0, get: (x, y, z) => { y = Math.floor(y); return y < 60 ? B.stone : y === 60 ? (Math.floor(x) === 4 ? B.water_flow_2 : B.grass) : 0; }, skyExposed: () => true, blockLightAt: () => 0, skyLightAt: () => 15 };
+    const world = { dim: 0, get: (x, y, z) => { y = Math.floor(y); return y < 59 ? B.stone : (y === 59 || y === 60) && Math.floor(x) >= 3 && Math.floor(x) <= 8 ? B.water_flow_2 : y === 60 ? B.grass : 0; }, skyExposed: () => true, blockLightAt: () => 0, skyLightAt: () => 15 };
     const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
     const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60, river: true }) }, daylight: 1, time: 6000, weather: { rain: 0, thunder: 0 } };
     for (let k = 0; k < 120; k++) { a.ctx.currentTime += 0.05; a.tickSystem(game); }

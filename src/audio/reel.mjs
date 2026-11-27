@@ -10,13 +10,15 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OfflineAudioContext, wav } from './offline.js';
 
+const SOLO = (process.argv.find(a => a.startsWith('--solo=')) || '').slice(7) || null;
 const SR = 32000, HERE = dirname(fileURLToPath(import.meta.url)), SFX = resolve(HERE, '../../assets/sfx');
 globalThis.AudioContext = class extends OfflineAudioContext { constructor() { super({ sampleRate: SR }); } };
 const { BY_NAME: B } = await import('../blocks.js');
 await import('../gameplay_blocks.js');
 const { MOBS } = await import('../entities.js');
 for (const m of ['hostile', 'folk', 'raiders', 'realm', 'animals']) await import(`../mobs/${m}.js`);
-const { Audio } = await import('../audio.js');
+const { Audio, BUS } = await import('../audio.js');
+if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // measure one bus alone
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
@@ -124,7 +126,9 @@ mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, wav(L, R, SR));
 const db = x => (20 * Math.log10(Math.max(1e-9, x))).toFixed(1);
 sections.push(['end', END]);
-console.log(`wrote ${out} (${END} s, ${SR} Hz stereo)`);
+console.log(`wrote ${out} (${END} s, ${SR} Hz stereo)${SOLO ? ' solo ' + SOLO : ''}`);
+{ let pk = 0, sum = 0; for (let k = 0; k < L.length; k++) { const v = Math.max(Math.abs(L[k]), Math.abs(R[k])); if (v > pk) pk = v; sum += (L[k] * L[k] + R[k] * R[k]) / 2; }
+  console.log(`  OVERALL peak ${db(pk)} dBFS  rms ${db(Math.sqrt(sum / L.length))} dBFS`); }
 for (let i = 0; i < sections.length - 1; i++) {
   const [name, s0] = sections[i], s1 = sections[i + 1][1], i0 = Math.floor(s0 * SR), i1 = Math.min(L.length, Math.floor(s1 * SR));
   let pk = 0, sum = 0;

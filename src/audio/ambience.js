@@ -4,7 +4,7 @@
 // heartbeat, the Ember Realm's roar, the Void's whistle). Sources in the world are positional.
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
-import { BUS } from '../audio.js';
+import { BUS, BED_LIFT } from '../audio.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -187,7 +187,7 @@ export class Ambience {
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
     const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
-    b.gain.gain.setTargetAtTime(g * busGain, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
+    b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
     if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, kind === 'rush' ? 0.15 : 1);
     if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);

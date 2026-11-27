@@ -25,7 +25,7 @@ import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
 import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
-import { Sky, Particles, litAt, openLight } from './sky.js';
+import { Sky, Particles, litAt, openLight, lightRGBAt } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
 import { AmbientFX } from './ambientfx.js';
 import { Creatures } from './creatures.js';   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
@@ -249,7 +249,9 @@ class Game {
       if (!mat) { const t = new THREE.CanvasTexture(this.ui.bundleCanvas(stack)); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; mat = new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.1, side: THREE.DoubleSide }); tc.set(sig, mat); }
       return new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
     }
-    const mat = this._itemMat ||= new THREE.MeshLambertMaterial({ map: this.atlas, alphaTest: 0.1, side: THREE.DoubleSide });
+    // glowing items (torches, lanterns, glowstone ...) light themselves: emissive with their own texture (HDR)
+    const mat = d?.light ? (this._itemGlowMat ||= new THREE.MeshLambertMaterial({ map: this.atlas, emissiveMap: this.atlas, emissive: new THREE.Color(2.2, 2.2, 2.2), alphaTest: 0.1, side: THREE.DoubleSide }))
+      : (this._itemMat ||= new THREE.MeshLambertMaterial({ map: this.atlas, alphaTest: 0.1, side: THREE.DoubleSide }));
     if (d?.isBlock && (d.shape === 'cube' || d.shape === 'liquid' || (d.shape === 'boxes' && !d.door && d.name !== 'torch' && d.name !== 'ladder'))) {
       const g = new THREE.BoxGeometry(1, 1, 1), uv = g.attributes.uv;
       const faces = [d.tiles.side, d.tiles.side, d.tiles.top, d.tiles.bottom, d.tiles.front, d.tiles.side];
@@ -747,9 +749,16 @@ class Game {
     const c = this.world.uniforms.daylight.value;
     // the hand, particles and held item take the light where you stand (dark at night, warm near torches)
     // (Lambert divides by pi: ambient 0.72 + key 0.34 x cos gives top 1.0, front 0.86, side 0.72 at full light)
-    const bright = Math.max(this.world.brightnessAt ? litAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z) : (0.5 + c * 0.5), 0.4 * c * (this.world.uniforms.uw?.value || 0));   // in water: the same daylight floor as the reef (world.js uw)
-    this.handScene.children[0].intensity = Math.PI * 0.72 * bright;
-    if (this.handScene.children[1]) this.handScene.children[1].intensity = Math.PI * 0.34 * bright;
+    // the hand and held item take the light the terrain gets at your eye: the light field (sky, block light warm)
+    // plus the torch you hold (the terrain's dynamic held light), never below a readable floor (exposure-relative,
+    // classic: items stay readable); a glowing held item lights itself (emissive, itemMesh)
+    const wu = this.world.uniforms, L = this.world.brightnessAt ? lightRGBAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z, this._handL ||= [0, 0, 0]) : [1, 1, 1];
+    if (wu.heldLight && wu.heldLight.value.w > 0) { const hc = wu.heldLightColor.value; L[0] += 2.6 * hc.r; L[1] += 2.6 * hc.g; L[2] += 2.6 * hc.b; }
+    const uwF = 0.5 * (wu.uw?.value || 0), floor = 0.35 / Math.max(0.05, wu.exposure.value);
+    const hl = (this._handC ||= new THREE.Color()).setRGB(Math.max(L[0] + uwF, floor), Math.max(L[1] + uwF, floor), Math.max(L[2] + uwF, floor));
+    const bright = (hl.r + hl.g + hl.b) / 3;
+    this.handScene.children[0].color.copy(hl); this.handScene.children[0].intensity = Math.PI * 0.72;
+    if (this.handScene.children[1]) { this.handScene.children[1].color.copy(hl); this.handScene.children[1].intensity = Math.PI * 0.34; }
     this.particles.u.light.value = bright * 0.92;
   }
 

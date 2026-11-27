@@ -9,17 +9,18 @@
 // None spawns within MIN_D blocks of the eye; each has a source (flowers, sky, caves, water, grass).
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
-import { TONE_GLSL } from './sky.js';
+import { TONE_GLSL, lightRGBAt } from './sky.js';
 
 export const KIND = { butterfly: 0, bird: 1, bat: 2, fish: 3, firefly: 4 };
 const MAX = 160, MIN_D = 4;
 const V = `
 attribute vec4 cpos;   // x, y, z, size
 attribute vec4 cinf;   // kind, phase, colour index, heading (radians)
+attribute vec4 clit;   // the light field at the creature (rgb radiance)
 uniform float time;
-varying vec2 vQ; varying float vKind, vPhase, vCol, vFade;
+varying vec2 vQ; varying float vKind, vPhase, vCol, vFade; varying vec3 vLit;
 void main(){
-  vec3 c = cpos.xyz; float sz = cpos.w;
+  vec3 c = cpos.xyz; vLit = clit.rgb; float sz = cpos.w;
   vec2 toCam = cameraPosition.xz - c.xz; float dist = length(cameraPosition - c);
   vec3 right = normalize(vec3(-toCam.y, 0.0, toCam.x) + 1e-5);
   vec3 w = c + right * position.x * sz + vec3(0.0, position.y * sz, 0.0);
@@ -29,7 +30,7 @@ void main(){
 }`;
 const F = `
 uniform float time; uniform vec3 skyLight, keyRad, keyDir, ambient;
-varying vec2 vQ; varying float vKind, vPhase, vCol, vFade;
+varying vec2 vQ; varying float vKind, vPhase, vCol, vFade; varying vec3 vLit;
 ${TONE_GLSL}
 vec3 pal(float k, float i){
   if (k < 0.5) return i < 0.5 ? vec3(0.95, 0.55, 0.12) : i < 1.5 ? vec3(0.98, 0.88, 0.3) : i < 2.5 ? vec3(0.95, 0.95, 0.9) : i < 3.5 ? vec3(0.3, 0.5, 0.95) : vec3(0.9, 0.35, 0.55);
@@ -60,7 +61,7 @@ void main(){
   if (on < 0.5) discard;
   if (fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > vFade) discard;
   vec3 c = pal(vKind, vCol);
-  vec3 light = vKind > 3.5 ? vec3(1.0) : skyLight + keyRad * max(keyDir.y, 0.2) * 0.7 + ambient + vec3(0.02);
+  vec3 light = vKind > 3.5 ? vec3(1.0) : vLit;   // fireflies glow; the rest take the light where they are
   gl_FragColor = vec4(ewOut(c * light), 1.0);
 }`;
 
@@ -69,9 +70,9 @@ export class Creatures {
     this.game = game; this.list = []; this.t = 0; this.spawnT = 0;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
-    this.data = new Float32Array(MAX * 8);
-    this.ib = new THREE.InstancedInterleavedBuffer(this.data, 8); this.ib.setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('cpos', new THREE.InterleavedBufferAttribute(this.ib, 4, 0)); g.setAttribute('cinf', new THREE.InterleavedBufferAttribute(this.ib, 4, 4));
+    this.data = new Float32Array(MAX * 12); this._lc = [0, 0, 0];
+    this.ib = new THREE.InstancedInterleavedBuffer(this.data, 12); this.ib.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('cpos', new THREE.InterleavedBufferAttribute(this.ib, 4, 0)); g.setAttribute('cinf', new THREE.InterleavedBufferAttribute(this.ib, 4, 4)); g.setAttribute('clit', new THREE.InterleavedBufferAttribute(this.ib, 4, 8));
     g.instanceCount = 0; this.geo = g;
     const wu = game.world.uniforms;
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { time: wu.time, skyLight: wu.skyLight, keyRad: wu.keyRad, keyDir: wu.keyDir, ambient: wu.ambient, exposure: wu.exposure, toneInline: wu.toneInline }, vertexShader: V, fragmentShader: F, side: THREE.DoubleSide }));
@@ -125,10 +126,10 @@ export class Creatures {
       else { c.p[0] = c.home[0] + Math.sin(ph * 0.4) * 1.5; c.p[1] = c.home[1] + Math.sin(ph * 0.9) * 0.5; c.p[2] = c.home[2] + Math.cos(ph * 0.5) * 1.5; }
       const dx = c.p[0] - cam.x, dy = c.p[1] - cam.y, dz = c.p[2] - cam.z;
       if (dx * dx + dy * dy + dz * dz > 120 * 120) return false;
-      if (n < MAX) { out.set([c.p[0], c.p[1], c.p[2], c.size, c.kind, c.phase, c.col, 0], n * 8); n++; }
+      if (n < MAX) { const L = lightRGBAt(w, c.p[0], c.p[1], c.p[2], this._lc); out.set([c.p[0], c.p[1], c.p[2], c.size, c.kind, c.phase, c.col, 0, L[0], L[1], L[2], 0], n * 12); n++; }
       return true;
     });
-    this.geo.instanceCount = n; this.ib.clearUpdateRanges(); this.ib.addUpdateRange(0, n * 8); this.ib.needsUpdate = true;
+    this.geo.instanceCount = n; this.ib.clearUpdateRanges(); this.ib.addUpdateRange(0, n * 12); this.ib.needsUpdate = true;
   }
   count(kind) { let n = 0; for (const c of this.list) if (c.kind === kind) n++; return n; }
   push(kind, x, y, z, size, col, o) {

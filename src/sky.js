@@ -710,6 +710,19 @@ export class Sky {
 const lum = (c) => c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
 // HDR: in radiance (the world shader's units): sky ambient x sky^2 + the key light where the sky is open +
 // torch light x block^2 + the floor.
+// the light field at a point as an RGB radiance (terrain units): sky ambient x sky^3, the key light where the sky
+// is open, torch / block light warm x block^2, the floor. Particles, creatures and items use it (Leif: "particles
+// must be lit by the torch").
+export function lightRGBAt(world, x, y, z, out) {
+  const u = world.uniforms, v = world._light ? world._light(x, y, z) : -1;
+  const s = v < 0 ? 1 : (v >> 4) / 15, b = v < 0 ? 0 : (v & 15) / 15, s3 = s * s * s;
+  const kr = u.keyRad?.value, kd = u.keyDir?.value, sl = u.skyLight.value, am = u.ambient.value, key = kr && s > 0.9 ? Math.max(kd.y, 0.2) * 0.7 : 0;
+  const tb = b * b;
+  out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.8 * tb + am.r;
+  out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.85 * tb + am.g;
+  out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 1.15 * tb + am.b;
+  return out;
+}
 export function litAt(world, x, y, z) {
   const u = world.uniforms, v = world._light ? world._light(x, y, z) : -1;
   if (v < 0) return openLight(world);
@@ -731,16 +744,17 @@ export class Particles {
     this.pos = new Float32Array(this.max * 3); this.col = new Float32Array(this.max * 3); this.uv = new Float32Array(this.max * 3);
     this.vel = new Float32Array(this.max * 3); this.life = new Float32Array(this.max); this.life0 = new Float32Array(this.max);
     this.size = new Float32Array(this.max); this.size0 = new Float32Array(this.max); this.grav = new Float32Array(this.max);
+    this.lit = new Float32Array(this.max * 3).fill(1); this._lc = [0, 0, 0]; this._turn = 0;   // per-particle light (lightRGBAt), refreshed in turns
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    g.setAttribute('size', new THREE.BufferAttribute(this.size, 1)); g.setAttribute('uvw', new THREE.BufferAttribute(this.uv, 3));
+    g.setAttribute('size', new THREE.BufferAttribute(this.size, 1)); g.setAttribute('uvw', new THREE.BufferAttribute(this.uv, 3)); g.setAttribute('plit', new THREE.BufferAttribute(this.lit, 3));
     this.geo = g;
     this.u = { atlas: { value: null }, light: { value: 1 }, cols: { value: 32 }, rows: { value: 32 }, exposure: { value: 0.42 }, toneInline: { value: 0 } };   // main.js shares exposure / toneInline
     const mat = new THREE.ShaderMaterial({
       uniforms: this.u, vertexColors: true, transparent: false, depthWrite: true,
-      vertexShader: `attribute float size; attribute vec3 uvw; varying vec3 vC; varying vec3 vUv;
-        void main(){ vC = color; vUv = uvw; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * 520.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform sampler2D atlas; uniform float light, cols, rows; varying vec3 vC; varying vec3 vUv; ${TONE_GLSL}
+      vertexShader: `attribute float size; attribute vec3 uvw; attribute vec3 plit; varying vec3 vC; varying vec3 vUv; varying vec3 vLit;
+        void main(){ vC = color; vUv = uvw; vLit = plit; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * 520.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
+      fragmentShader: `uniform sampler2D atlas; uniform float light, cols, rows; varying vec3 vC; varying vec3 vUv; varying vec3 vLit; ${TONE_GLSL}
         void main(){
           vec3 c = vC;
           if (vUv.z > 1.5) { gl_FragColor = vec4(ewOut(vC), 1.0); return; }   // emissive (fireflies, embers, sparks)
@@ -750,7 +764,7 @@ export class Particles {
             if (tx.a < 0.3) discard;
             c = tx.rgb * vC;
           }
-          gl_FragColor = vec4(ewOut(c * light), 1.0);
+          gl_FragColor = vec4(ewOut(c * vLit), 1.0);   // the light field where the particle is (warm by a torch, dark in the dark)
         }`,
     });
     this.points = new THREE.Points(g, mat); this.points.frustumCulled = false;
@@ -768,6 +782,7 @@ export class Particles {
     this.vel[j] = vx; this.vel[j + 1] = vy; this.vel[j + 2] = vz;
     this.col[j] = c.r; this.col[j + 1] = c.g; this.col[j + 2] = c.b;
     if (chip) { this.uv[j] = chip[0]; this.uv[j + 1] = chip[1]; this.uv[j + 2] = 1; } else this.uv[j + 2] = flags & 1 ? 2 : 0;
+    if (this.world?.uniforms) { lightRGBAt(this.world, x, y, z, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }
     this.life[i] = this.life0[i] = life; this.size[i] = this.size0[i] = size; this.grav[i] = grav;
   }
   // tile = atlas tile index of the block's face; chips fly from the whole block (break) or from the hit face (dig)
@@ -809,7 +824,7 @@ export class Particles {
       this.life[i] -= dt;
       if (this.life[i] <= 0) {
         const last = --this.n;
-        for (const arr of [this.pos, this.vel, this.col, this.uv]) { arr[i * 3] = arr[last * 3]; arr[i * 3 + 1] = arr[last * 3 + 1]; arr[i * 3 + 2] = arr[last * 3 + 2]; }
+        for (const arr of [this.pos, this.vel, this.col, this.uv, this.lit]) { arr[i * 3] = arr[last * 3]; arr[i * 3 + 1] = arr[last * 3 + 1]; arr[i * 3 + 2] = arr[last * 3 + 2]; }
         if (this.flag) this.flag[i] = this.flag[last];
         this.life[i] = this.life[last]; this.life0[i] = this.life0[last]; this.size[i] = this.size[last]; this.size0[i] = this.size0[last]; this.grav[i] = this.grav[last]; i--; continue;
       }
@@ -832,6 +847,7 @@ export class Particles {
         if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
       }
       this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
+      if (w?.uniforms && ((i + this._turn) & 7) === 0) { lightRGBAt(w, nx, ny, nz, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }   // 1/8 per frame
       const f = this.life[i] / this.life0[i];
       this.size[i] = this.size0[i] * (f < 0.3 ? f / 0.3 : 1);    // shrink away at the end, like the classic chips
     }
@@ -839,6 +855,7 @@ export class Particles {
     const n = this.n; if (!n && !this._n) return;
     this.geo.setDrawRange(0, n); this._n = n;
     if (!n) return;
-    for (const k of ['position', 'color', 'size', 'uvw']) { const a = this.geo.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
+    this._turn = (this._turn + 1) & 7;
+    for (const k of ['position', 'color', 'size', 'uvw', 'plit']) { const a = this.geo.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
   }
 }
