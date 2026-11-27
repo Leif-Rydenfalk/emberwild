@@ -66,7 +66,7 @@ export function potScreen(game, be, x, y, z) {
     burn.set(be.burn || 0);
     left.textContent = be.cooked && be.portions > 0 ? '◆'.repeat(Math.min(be.portions, 12)) : '';
   });
-  const scr = shell(ui, kind === 'metal' ? 'ᛈ ᛟ ᛏ' : 'ᛈ ᛟ', body, redraws, (arr, i) => {
+  const scr = shell(ui, kind === 'metal' ? 'Cooking Pot' : 'Wooden Pot', body, redraws, (arr, i) => {
     const st = arr[i]; let l = st.n;
     if (arr === s) l = ui.moveInto(st, p.inv, 0, 36);
     else if (st.id === B.bowl) l = ui.moveInto(st, s, POT.BOWL_SLOT, POT.BOWL_SLOT + 1);

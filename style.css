@@ -608,3 +608,10 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 /* the wheel's selection inside a container */
 .bundle-tip .bt.sel { outline: calc(var(--px) * 1.5) solid #ffe08a; box-shadow: 0 0 calc(var(--gui) * 3px) #ffd88aaa; z-index: 1; }
 .held-name.sel-pop { color: #ffe8b0; }
+/* effect tiles carry their English name now (the glyph only beside it) */
+.fxi { width: auto; min-width: calc(var(--gui) * 40px); height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: calc(var(--gui) * 2px); padding: var(--px) calc(var(--gui) * 2px); }
+.fxi .g { font-size: 1.2em; } .fxi .nm { font-size: 0.75em; color: #fff4e0; text-shadow: var(--outline); white-space: nowrap; }
+.fxi b { width: 100%; margin-top: 0; } .fxi em { margin-left: auto; margin-bottom: 0; }
+/* the Area panel (B): numbers for the player's spot */
+.area-panel { position: absolute; left: calc(var(--gui) * 4px); top: calc(var(--gui) * 40px); display: none; min-width: calc(var(--gui) * 110px); background: rgba(16, 12, 24, 0.82); box-shadow: 0 0 0 var(--px) #000, inset 0 0 0 var(--px) #e8b85066; padding: calc(var(--gui) * 3px) calc(var(--gui) * 4px); font-size: 0.8em; text-shadow: var(--outline); pointer-events: none; }
+.area-panel b { color: var(--gold); } .area-panel .ar { display: flex; gap: calc(var(--gui) * 3px); flex-wrap: wrap; } .area-panel .ar span { flex: 1; } .area-panel .ar em { font-style: normal; color: #fff4e0; } .area-panel .ar i { width: 100%; font-size: 0.8em; color: var(--dim); font-style: normal; }

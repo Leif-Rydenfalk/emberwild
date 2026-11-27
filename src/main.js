@@ -561,6 +561,7 @@ class Game {
       if (k === 'F3') this.ui.setDebug(!this.ui.debugOn);
       if (k === 'F11') { e.preventDefault(); this.toggleFullscreen(); }
       if (k === 'KeyL') this.ui.advancementsScreen();
+      if (k === 'KeyB') this.ui.toggleArea?.();   // the Area panel: numbers for this spot
       if (k === 'F1') document.body.classList.toggle('nohud');
     });
     addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'KeyW') this.keys.sprint2 = false; });

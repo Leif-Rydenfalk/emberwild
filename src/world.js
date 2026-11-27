@@ -617,6 +617,7 @@ export class World {
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
+    this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
     this.editSeq = 0;
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
@@ -677,7 +678,7 @@ export class World {
     this.lvOn = q?.get('lv') !== '0';
     this.share = q?.get('share') === '1';
     // kill switch for instant edits (main-thread section re-mesh): ?instant=0, settings.instantEdits = false or world.instantEdits = false
-    this.instantEdits = q?.get('instant') !== '0';
+    this.instantEdits = q?.get('instant') === '1';   // off by default: the main-thread re-mesh stuttered mining on the M1 (Leif); ?instant=1 to try
     this.lv = null;
     const mob = this.game.mobile ? { MOBILE: '' } : null;   // mobile: cheaper fragment path (see #ifndef MOBILE in FRAG)
     const mk = (o) => { const m = new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o)); if (mob) m.defines = Object.assign({}, m.defines, mob); return m; };
@@ -859,6 +860,19 @@ export class World {
     this.lvAtlas(L.depth * 2);   // full: grow in place (slots keep their volumes)
     return this.lv.next++;
   }
+  // stand-in volume for a slot whose real one is still on its way: the section's last light grid (a freed
+  // slot still holds another section's light - a sunlit one showed as a white flash), dark where unknown
+  lvFallback(c, cy) {
+    const v = new Uint8Array(20 * 20 * 20 * 4), g = c.light.get(cy);
+    if (g === undefined) return v;
+    let o = 0;
+    for (let z = -2; z < 18; z++) for (let y = -2; y < 18; y++) for (let x = -2; x < 18; x++, o += 4) {
+      const lx = x < 0 ? 0 : x > 15 ? 15 : x, ly = y < 0 ? 0 : y > 15 ? 15 : y, lz = z < 0 ? 0 : z > 15 ? 15 : z;
+      const l = typeof g === 'number' ? g : g[lx + (lz << 4) + (ly << 8)], s = l >> 4, b = l & 15;
+      v[o] = (s << 4) | b; v[o + 1] = (b << 4) | b;
+    }
+    return v;
+  }
   lvFree(slot) { if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
   lvUpload(slot, vol) {
     const L = this.lv, r = this.game.renderer;
@@ -1013,6 +1027,12 @@ export class World {
     const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
+    for (const f of this.fluidJobs.values()) {   // fluid flow batched per column per frame
+      const c = this.chunks.get(this.key(f.cx, f.cz)); if (!c) continue;
+      const remesh = [...new Set([...f.lit, ...f.geo])].filter(s => c.want.has(s));
+      if (remesh.length) this.job(c, -2, { remesh, geo: [...f.geo].filter(s => c.want.has(s)) });
+    }
+    this.fluidJobs.clear();
     const budget = loading ? budgetMs : Math.min(budgetMs, dt > 20 ? 1 : 2);
     const cap = loading ? Infinity : dt > 20 ? 0.75e6 : 1.5e6;
     this._bytes = 0;
@@ -1109,7 +1129,7 @@ export class World {
           const mc = rx === m.cx && rz === m.cz ? c : this.cols.get(this.key(rx, rz));
           if (!mc) continue;
           let slot = mc.slots.get(cy);
-          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!vols[rx + ',' + rz + ',' + cy]) mc.needVol.add(cy); }
+          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!vols[rx + ',' + rz + ',' + cy]) { mc.needVol.add(cy); this.lvUpload(slot, this.lvFallback(mc, cy)); } }
           a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
@@ -1317,7 +1337,7 @@ export class World {
     const sent = [], jobs = new Map();   // column key -> { cx, cz, geo:Set, lit:Set }
     const job = (cx, cz) => { const k = this.key(cx, cz); let j = jobs.get(k); if (!j) jobs.set(k, j = { cx, cz, geo: new Set(), lit: new Set() }); return j; };
     const hasSky = this.dim !== 1;
-    let first = null;
+    let first = null, fluidOnly = true;   // flowing water/lava: batched, worker-meshed (sloped surfaces), no instant mesh
     for (let [x0, y0, z0, b] of list) {
       const x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
       const cx = x >> 4, cy = y >> 4, cz = z >> 4;
@@ -1325,6 +1345,7 @@ export class World {
       if (!sec) continue;
       const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
       const old = sec.get(i);
+      if (!(BLOCKS[old]?.liquid || BLOCKS[b]?.liquid)) fluidOnly = false;
       // an orientable base id written over a facing variant keeps the facing (kiln <-> kiln_lit, ...)
       if (b >= 0 && old >= OR.ORIENT_FIRST && OR.facingOf(old) && OR.orientable(b) && OR.facingOf(b) === 0) b = OR.orientedId(b, OR.facingOf(old));
       if (old === b) continue;
@@ -1361,6 +1382,16 @@ export class World {
     if (!sent.length) return;
     this.worker.postMessage({ t: 'set', dim: this.dim, list: sent });
     this.game.saveDirty = true;
+    // fluid flow: one re-mesh per column per frame (flushed in pump); the old mesh stays until it lands, so the
+    // surface never flickers and levels never show the instant mesher's flat (unsloped) water
+    if (fluidOnly) {
+      for (const j of jobs.values()) {
+        const k = this.key(j.cx, j.cz); let f = this.fluidJobs.get(k);
+        if (!f) this.fluidJobs.set(k, f = { cx: j.cx, cz: j.cz, geo: new Set(), lit: new Set() });
+        for (const s of j.geo) f.geo.add(s); for (const s of j.lit) f.lit.add(s);
+      }
+      return;
+    }
     // player-sized edits show this frame: re-mesh the touched sections here (the worker's re-mesh follows)
     this.editSeq++;
     if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false) {

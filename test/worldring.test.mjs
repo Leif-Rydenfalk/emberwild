@@ -27,6 +27,7 @@ const game = { scene: new THREE.Scene(), renderer: null, camera: new THREE.Persp
   player: { pos: new THREE.Vector3(sp[0], sp[1], sp[2]), vel: new THREE.Vector3(), yaw: 0 } };
 game.camera.position.copy(game.player.pos);
 const world = new World(game);
+world.instantEdits = true;   // the instant-edit path is opt-in (?instant=1); these cases test it
 after(() => Promise.all(world.workers.map(w => w.terminate())));
 world.setAtlas(null);
 world.init(seed, []);
@@ -133,4 +134,31 @@ test('digging a block moves no other geometry; the instant mesh sits where the f
     const a = after.get(k); if (!a) continue;
     for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1, `edited group ${k} jumped: ${b.slice(0, 3)} -> ${a.slice(0, 3)}`);
   }
+});
+
+test('flowing water: batched per column, worker-meshed (no flat instant mesh), shown without a gap', async () => {
+  await settle(60000, () => !world.stats.inflight && !world.swapQ.size);
+  const x = pcx * 16 + 6, z = pcz * 16 + 6, y = world.top(x, z) + 1;
+  const ov0 = world.overrides.size, posted = [];
+  const orig = world.job.bind(world); world.job = (c, p, o) => { posted.push([c.cx, c.cz, p]); return orig(c, p, o); };
+  const flow = [B.water, B.water_flow_1, B.water_flow_2, B.water_flow_3].filter(v => v !== undefined);
+  for (let k = 0; k < flow.length; k++) world.setMany([[x, y, z, flow[k]], [x + 1, y, z, flow[(k + 1) % flow.length]]]);
+  assert.equal(world.overrides.size, ov0, 'no instant meshes for fluid flow');
+  assert.equal(posted.length, 0, 'nothing sent before the frame');
+  world.pump(4);
+  world.job = orig;
+  const cols = new Set(posted.map(([cx, cz]) => cx + ',' + cz));
+  assert.equal(posted.length, cols.size, 'one job per column per frame: ' + JSON.stringify(posted));
+  assert.ok(await settle(60000, () => !world.stats.inflight && !world.swapQ.size), 'flow re-mesh lands');
+  assert.equal(world.get(x, y, z), flow[flow.length - 1]);
+});
+
+test('a volume slot waiting for its real volume shows the section\'s own last light, never a reused bright one', () => {
+  const c = world.chunks.get(world.key(pcx, pcz)), cy = [...c.light.keys()][0];
+  const g = c.light.get(cy), v = world.lvFallback(c, cy);
+  let gmax = 0; if (typeof g === 'number') gmax = g; else for (const l of g) gmax = Math.max(gmax, l >> 4);
+  let vmax = 0; for (let i = 0; i < v.length; i += 4) vmax = Math.max(vmax, v[i] >> 4);
+  assert.ok(vmax <= (typeof g === 'number' ? g >> 4 : gmax), `fallback sky ${vmax} <= section ${gmax}`);
+  const empty = world.lvFallback({ light: new Map() }, 0);
+  assert.ok(empty.every(b => b === 0), 'unknown light: dark');
 });

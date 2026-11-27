@@ -69,9 +69,9 @@ This README is the single source for features, plan and architecture. Update it 
 Development paused at v0.45.x to save usage. Picked up from here next time; Leif keeps adding ideas while playing.
 
 - **Look:** classic Performance mode is the reference look (Leif: "more balanced and good"). Vibrant path, voxel shadows/AO, traced lights and voxel GI milestone 1 are in the code behind the Looks switch, paused. Open: per-section texture-variant precompute (speed), distant rain curtains.
-- **Engine:** water flow glitches when levels change; remaining white flash on some chunk reloads; world "shifting" on block removal (A/B with `?instant=0`); GPU terrain generation for far terrain not started.
-- **Sound:** arrow chain (draw, release, Doppler flight, per-material impacts, skeletons); per-foot jump/land/strafe/sneak sounds per block; real rain recordings with roof/leaf/puddle layers; evolving beds polish.
-- **Items and UI:** shift-click into matching bundles; mouse wheel selects inside a held/hovered bundle (scroll books in a book stack); recipe book with craftable-now filter and unlock-by-acquiring for every station incl. the cooking pot (if not finished); Area stats panel (comfort, magic, aspects, luck as numbers) (if not finished); bone-handle look on items; tooltip lines for make/remains words.
+- **Engine:** instant block edits are opt-in (`?instant=1`): the main-thread re-mesh stuttered mining; a cheaper instant path is open. Verify in play: water flow (now batched through the worker) and the white-flash fix (stand-in light). GPU terrain generation for far terrain not started.
+- **Sound:** arrow chain (draw, release, Doppler flight, per-material impacts, skeletons); real rain recordings (download again); doorway-distance filter opening; cave reverb on the continuous-bed path; check the +2.1 dBFS peak in the offline reel.
+- **Items and UI:** recipe book with a craftable-now filter and unlock-by-acquiring for every station incl. the cooking pot (not started); Area panel (B) beside the crafting/anvil/pot screens; remaining rune labels in pet/follower/mob-trait panels, import and stats screens; bone-handle look on items; tooltip lines for make/remains words.
 - **World:** evil-held places only beyond ~2,500 blocks; async road planning and worldgen speed (lead.emberwild lane); GPU terrain; LOD hooks (cheaper lodSample, canopy cover).
 - **Multiplayer:** 1,000+ player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
 

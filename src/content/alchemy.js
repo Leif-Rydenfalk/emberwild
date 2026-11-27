@@ -420,7 +420,7 @@ UI_SCREENS.brewing = (game, be) => {
   const mid = el('div', 'alc-col'); const top = el('div', 'alc-row'); top.append(ing, brewBar); mid.append(top, bottles);
   const body = el('div', 'alc-row'); body.append(left, mid);
   redraws.push(ing.redraw, fuel.redraw, () => { brewBar.set(be.brew ? 1 - be.brew / BR.BREW_TICKS : 0); fuelBar.set(be.fuel / BR.FUEL_CHARGES); });
-  const scr = screenShell(ui, 'ᛒ ᚱ ᛖ', body, redraws, (arr, i) => {
+  const scr = screenShell(ui, 'Brewing Stand', body, redraws, (arr, i) => {
     const st = arr[i]; let l;
     if (arr === s) l = ui.moveInto(st, p.inv, 0, 36);
     else if (isBottle(st)) { l = st.n; for (let k = 0; k < 3 && l; k++) if (!s[k]) { s[k] = tailCopy({ ...st, n: l }, 1); l--; } }
@@ -451,8 +451,8 @@ function kilnScreen(station, glyph) {
     scr.redraw();
   };
 }
-UI_SCREENS.blast_kiln = kilnScreen('blast', 'ᛁᚱ');
-UI_SCREENS.smoke_oven = kilnScreen('oven', 'ᚠᛟ');
+UI_SCREENS.blast_kiln = kilnScreen('blast', 'Blast Kiln');
+UI_SCREENS.smoke_oven = kilnScreen('oven', 'Smoke Oven');
 
 UI_SCREENS.smithing = (game) => {
   const ui = game.ui, p = game.player, slots = [null, null, null], out = [null], redraws = [];
@@ -463,7 +463,7 @@ UI_SCREENS.smithing = (game) => {
   const outG = outputSlot(ui, out, 0, () => { SM.consume(slots); game.audio?.play('enchant'); game.events?.emit('flag', 'smithed'); tG.redraw(); bG.redraw(); aG.redraw(); recompute(); });
   const body = el('div', 'craft-row'); body.append(tG, bG, aG, el('div', 'arrow', '&#10140;'), outG);
   redraws.push(tG.redraw, bG.redraw, aG.redraw, outG.redraw);
-  const scr = screenShell(ui, 'ᛋ ᛗ', body, redraws, (arr, i) => {
+  const scr = screenShell(ui, 'Smithing Table', body, redraws, (arr, i) => {
     const st = arr[i]; let l;
     if (arr === slots) l = ui.moveInto(st, p.inv, 0, 36);
     else { const n = ITEMS[st.id]?.name, k = n === SM.UPGRADE_TEMPLATE || SM.TRIM_PATTERNS[n] ? 0 : SM.TRIM_MATERIALS[n] || n === SM.UPGRADE_MATERIAL ? 2 : 1; l = ui.moveInto(st, slots, k, k + 1); }
@@ -497,7 +497,7 @@ UI_SCREENS.stonecutter = (game) => {
   });
   const body = el('div', 'alc-row'); body.append(inG, list, outG);
   redraws.push(inG.redraw, outG.redraw);
-  const scr = screenShell(ui, 'ᛊᚲ', body, redraws, (arr, i) => {
+  const scr = screenShell(ui, 'Stonecutter', body, redraws, (arr, i) => {
     const st = arr[i]; let l;
     if (arr === slots) l = ui.moveInto(st, p.inv, 0, 36); else if (cuts(st.id).length) l = ui.moveInto(st, slots, 0, 1); else l = st.n;
     if (!l) arr[i] = null; rebuild();

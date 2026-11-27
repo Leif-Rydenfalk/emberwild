@@ -72,7 +72,11 @@ export class Ambience {
     this.ticks++;
     this.scan(game, 12);
     if (this.ticks % 20 === 0) this.settle(game);
-    if (this.ticks % 10 === 1) { this.sense(game); this.beds_(game); }
+    // the beds follow the place every 10 ticks, and at once when you step under or out from a roof (Leif: rain must
+    // kick in as you walk outside, not 2 s later)
+    let now = this.ticks % 10 === 1;
+    if (!now && this.env.dim === 0) { try { const q = p.pos, ex = w.skyExposed ? !!w.skyExposed(q.x, q.y + 1.6, q.z) : true; now = ex !== this.env.exposed; } catch {} }
+    if (now) { this.sense(game); this.beds_(game); }
     this.oneShots(game, dt);
   }
 
@@ -166,9 +170,15 @@ export class Ambience {
     this.drift = clamp((this.drift ?? 1) + (R() - 0.5) * 0.12, 0.7, 1.3);
     const base = baseBed(envL, A.acoustic || {});
     const has = (k) => L.beds.some(x => x.key === k);
-    const cand = L.beds.map(x => ({ ...x, kind: x.key }));
+    const cand = L.beds.filter(x => !/^(rain|roofrain|leafrain)$/.test(x.key)).map(x => ({ ...x, kind: x.key }));
+    // rain: the wide bed, the roof drumming and the leaf patter all run while it rains anywhere near (indoors too,
+    // muffled), so a step outside only opens a filter and moves gains (never a new bed, never a slow fade)
+    const wet = e.rain > 0.02 && !e.snow && e.dim === 0, leafy = (s[CAT.LEAVES].w > 0.1) || /forest|taiga|jungle|wood|grove/.test(e.biome || '');
+    const inside = !e.exposed, cav = e.cave;
+    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (inside ? (cav > 0.3 ? 0.004 : 0.02) : 0.07) : 0, f: inside ? (cav > 0.3 ? 500 : 900) : 9000 });
+    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && inside && cav < 0.3 ? 0.06 * e.rain : 0, f: 5000 });
+    cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy ? 0.07 * e.rain * (inside ? 0.2 : 1) : 0, f: inside ? 1000 : 9000 });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
-    if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
     // water (Leif: real, soothing water): recordings at the water itself. Up to three emitters along the river or
     // brook (the nearest water points, spread out), falls where water falls, lakes lap at their still water, the
     // shore by how near the coast is (gentle waves, then surf), all with distance low-pass (bed()).
@@ -190,13 +200,14 @@ export class Ambience {
     for (const sl of ['A', 'B']) cand.push({ kind: 'placebed' + sl, cat: pb && pb.slot === sl ? pb.cat : null, sample: null, level: pb && pb.slot === sl ? pb.level * quiet : 0, f: pb?.f || 5000, pick: 0 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
-    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 6).map(c => c.key));
+    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => (c.level > 0.002 || c.kind === 'base') && !c.keep), 6).map(c => c.key));
+    for (const c of cand) if (c.keep) keep.add(c.kind);
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
     for (const k in this.beds) if (!cand.some(c => c.kind === k)) this.bed(k, 0, {});
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
-    for (const k in this.beds) { const b = this.beds[k]; if (b.target <= 0.002 && A.now() - b.zeroAt > 5) this.dropBed(k); }
+    for (const k in this.beds) { const b = this.beds[k]; if (!b.keep && b.target <= 0.002 && A.now() - b.zeroAt > 5) this.dropBed(k); }
   }
   bed(kind, level, o) {
     const A = this.A, now = A.now();
@@ -206,14 +217,16 @@ export class Ambience {
     if (pos) g *= A.att(pos, 40);
     if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null)) && g > 0.003) { this.dropBed(kind); b = null; }
     if (b && b.synth && o.sample && A.bank?.has(o.sample)) { this.dropBed(kind); b = null; }   // the recording arrived: swap the noise stand-in for it
-    if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
+    if (!b) { if (g <= 0.003 && !o.keep) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
+    b.keep = !!o.keep;
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
     if (!kind.startsWith('cave:')) g *= 1 - 0.92 * (A.silence || 0);         // human silence: the world falls away
     const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
-    b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT * (b.norm || 1), now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
+    const tc = /^(rain|roofrain|leafrain|snow|rush)$/.test(kind) ? 0.05 : kind === 'ocean' ? 0.6 : 0.25;   // place changes are fast parameter moves (~0.15 s for weather)
+    b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT * (b.norm || 1), now, tc);
     const fEff = o.f && o.dist && pos ? o.f / (1 + A.dist(pos) / 14) : o.f;            // further water is darker
-    if (b.filt && fEff) b.filt.frequency.setTargetAtTime(Math.max(500, fEff), now, kind === 'rush' ? 0.15 : 1);
+    if (b.filt && fEff) b.filt.frequency.setTargetAtTime(Math.max(400, fEff), now, tc);
     if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);
   }

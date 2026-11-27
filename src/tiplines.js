@@ -67,7 +67,7 @@ function essenceLines(ess, prefix = '') {
   if (ess.p > 0) L.push({ text: `${prefix}${strengthGlyph(ess.p / 3)} humming with power${ess.pol ? (ess.pol > 0 ? ', bright' : ', dark') : ''}`, color: NOTE, dim: true, cls: 'mystic' });
   return L;
 }
-const ORIGIN = { haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'made at home', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
+const ORIGIN = { haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'shaped by where it was made', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
 // freshness of one item (fr) of kind id: only ever good news (Leif: food never goes off): still steaming, warm, fresh
 function freshText(id, fr, now) {
   const span = shelfLife(id); if (!fr || !(span > 0) || span === Infinity) return null;

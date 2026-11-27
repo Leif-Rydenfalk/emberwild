@@ -195,9 +195,9 @@ test('tooltip follows the pointer and stays on screen', () => {
 
 test('nothing known before trying: the tooltip shows no stats for an untried sword', () => {
   const { ui, p } = makeGame(); ui.showTip({ id: B.iron_sword, n: 1, dmg: 0 }, new El('div'));
-  assert.ok(!/ᛏ\d/.test(ui.tooltip.innerHTML)); assert.match(ui.tooltip.innerHTML, /ᛏ\?/, 'known to exist, not its value');
+  assert.ok(!/Damage \d/.test(ui.tooltip.innerHTML)); assert.match(ui.tooltip.innerHTML, /Damage \?/, 'known to exist, not its value');
   p.tried.hit = new Set([B.iron_sword]); ui.showTip({ id: B.iron_sword, n: 1, dmg: 0 }, new El('div'));
-  assert.match(ui.tooltip.innerHTML, /ᛏ\d/);
+  assert.match(ui.tooltip.innerHTML, /Damage \d/);
 });
 
 test('the watchdog still restores a click that destroys items', () => {
@@ -633,7 +633,7 @@ test('rich tooltips: rarity-coloured name, quality badge, stat arrows vs the cla
   p.inv[0] = { id: B.iron_sword, n: 1, dmg: 0 }; p.sel = 0;
   ui.showTip(fine, new El('div')); const h = ui.tooltip.innerHTML;
   assert.match(h, /class="rar r2"/); assert.match(h, /class="qbadge q3"/);
-  assert.match(h, /ᛏ[\d.]+<span class="up">▲<\/span><span class="up vs">▲<\/span>/, 'better than the classic sword and than the one in hand');
+  assert.match(h, /Damage [\d.]+<span class="up">▲<\/span><span class="up vs">▲<\/span>/, 'better than the classic sword and than the one in hand');
   const worn = { id: B.iron_sword, n: 1, dmg: 0, mat: { v: 1, of: 'iron_ingot', q: 0, f: { dur: 0.92, spd: 0.95, dmg: 0.92, ench: 1, tough: 0 } } };
   ui.showTip(worn, new El('div')); assert.match(ui.tooltip.innerHTML, /class="down"/); assert.match(ui.tooltip.innerHTML, /qbadge q0/);
   ui.showTip({ id: B.dirt, n: 3 }, new El('div')); assert.ok(!/qbadge/.test(ui.tooltip.innerHTML), 'no quality where nothing says one');
@@ -885,7 +885,7 @@ test('effects in the UI: top-right tiles with level, timer and blink; the screen
   const h = ui.hud;
   ui.effectsHud(p, h);
   const tiles = h.querySelector('.fx-hud').innerHTML;
-  assert.equal((tiles.match(/class="fxi /g) || []).length, 3); assert.match(tiles, /fxi bad/); assert.match(tiles, /<i>II<\/i>/); assert.match(tiles, /fxi bad blink/, 'gloom is in its last 10 s');
+  assert.equal((tiles.match(/class="fxi /g) || []).length, 3); assert.match(tiles, /fxi bad/); assert.match(tiles, /Poison II/, 'the name in English with its level'); assert.match(tiles, /fxi bad blink/, 'gloom is in its last 10 s');
   assert.match(tiles, /<em>45s<\/em>/);
   ui.inventory(); const panel = []; ui.screen.el.walk(e => { if (e._cls.has('fxp')) panel.push(e); });
   assert.equal(panel.length, 3); assert.match(panel.map(e => e.innerHTML).join(), /Poison II/);
@@ -955,4 +955,13 @@ test('the wheel over a container picks the thing inside (nothing moves, no slot 
   // the pick is not part of what a thing is: multiplayer accounting ignores it
   const { tally } = await import('../src/net/protocol.js');
   assert.deepEqual([...tally([{ id: B.basket, n: 1, sel: 2, items: [] }])], [...tally([{ id: B.basket, n: 1, items: [] }])]);
+});
+
+test('the Area panel (B) shows numbers for the spot: comfort, magic, haunt, luck, crafting odds', async () => {
+  const { areaStats } = await import('../src/areastats.js');
+  const { ui, game } = makeGame(); game.player.pos = { x: 0.5, y: 64, z: 0.5 }; game.world = { get: () => 0, dim: 0 }; game.ticks = 0; game.entities = { list: [] };
+  const rows = areaStats(game); const labels = rows.map(r => r.label);
+  for (const l of ['Comfort', 'Magic level', 'Polarity', 'Haunted', 'Souls', 'Loot luck', 'Craft: bonus chance', 'Craft: curse risk']) assert.ok(labels.includes(l), l);
+  assert.ok(rows.every(r => /^-?[\d.]+%?$/.test(String(r.value))), 'every value a number');
+  ui.toggleArea(true); ui.areaTick(); assert.match(ui.areaEl.innerHTML, /Craft: bonus chance/);
 });

@@ -18,6 +18,7 @@ import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 }
 import { itemLines } from './tiplines.js';
 import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
+import { areaStats } from './areastats.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
 import { isBasket, isCrate, roomIn, sortBasket, foodWarmth, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
@@ -584,11 +585,11 @@ export class UI {
     })();
     const arrow = (v, b, cls = '') => { if (!(b > 0) || !(v > 0)) return ''; const r = v / b; return r > 1.01 ? `<span class="up${cls}">▲</span>` : r < 0.99 ? `<span class="down${cls}">▼</span>` : ''; };
     const row = (g, known, v, b, sv, fmt = (x) => +(+x).toFixed(2)) => rows.push(known ? `${g}${fmt(v)}${arrow(v, b)}${sv !== undefined ? arrow(v, sv, ' vs') : ''}` : `${g}?`);
-    if (d.damage) row('ᛏ', knows('hit'), d.damage, base.damage, same?.damage);
-    if (d.speed && d.tool) row('⛏', knows('dig'), d.speed, base.speed, same?.speed);
-    if (d.armor) row('ᛉ', knows('wear'), d.armor.points, base.armor?.points, same?.armor?.points);
-    if (d.armor?.toughness) row('⛨', knows('wear'), d.armor.toughness, base.armor?.toughness, same?.armor?.toughness);
-    if (d.durability && (d.durability !== base.durability || same)) rows.push(`⚒${arrow(d.durability, base.durability)}${same ? arrow(d.durability, same.durability, ' vs') : ''}`);   // the count itself is in the state lines
+    if (d.damage) row('Damage ', knows('hit'), d.damage, base.damage, same?.damage);
+    if (d.speed && d.tool) row('Speed ', knows('dig'), d.speed, base.speed, same?.speed);
+    if (d.armor) row('Armour ', knows('wear'), d.armor.points, base.armor?.points, same?.armor?.points);
+    if (d.armor?.toughness) row('Toughness ', knows('wear'), d.armor.toughness, base.armor?.toughness, same?.armor?.toughness);
+    if (d.durability && (d.durability !== base.durability || same)) rows.push(`Durability${arrow(d.durability, base.durability)}${same ? arrow(d.durability, same.durability, ' vs') : ''}`);   // the count itself is in the state lines
     return rows.length ? `<div class="stat-rows">${rows.join(' ')}</div>` : '';
   }
   // a container's overall quality: average and best, and how its things spread over worn..masterwork
@@ -604,7 +605,7 @@ export class UI {
     const pages = b?.pages || [];
     if (pages.length) {
       const K = p.knowledge || {}, known = (x) => b.cat === 'enchant' ? p.knownEnch?.has?.(x) : b.cat === 'recipes' ? p.known?.has?.(x) : [K.lore, K.charts, K.mobs, K.herbs, K.potions, K.aspects].some(a => a?.includes?.(x));
-      const glyphOf = (x) => b.cat === 'enchant' ? sigil(x) : (b.cat === 'recipes' || b.cat === 'herbalism') && ITEMS[x] ? `<img class="pg" src="${this.icon(x)}">` : '▫';
+      const glyphOf = (x) => b.cat === 'enchant' ? esc(ENCH_BY_KEY[x]?.name || x) + ' ' : (b.cat === 'recipes' || b.cat === 'herbalism') && ITEMS[x] ? `<img class="pg" src="${this.icon(x)}">` : '▫';
       const learnt = pages.filter(known).length;
       h += `<div class="dim teaches">▭${pages.length} ${pages.slice(0, 8).map(x => `<span class="${known(x) ? 'kn' : 'unk'}">${glyphOf(x)}</span>`).join('')}${pages.length > 8 ? '…' : ''} ${learnt === pages.length ? '✓' : `${learnt}/${pages.length}`}</div>`;
     }
@@ -696,7 +697,7 @@ export class UI {
     bb.style.display = boss ? 'block' : 'none';
     if (boss) { const f = boss.health / boss.def.health; bb.querySelector('.bname').textContent = boss.def.display + (this.game.settings?.cbAids ? ' ' + Math.ceil(f * 100) : ''); bb.querySelector('.bbar div').style.width = f * 100 + '%'; }
     this.applyAccess();
-    this.powerCue(); this.deathArrow(); this.wireDeeds();
+    this.powerCue(); this.deathArrow(); this.wireDeeds(); this.areaTick();
     if (this.game.settingsRefreshed) { this.game.settingsRefreshed = false; this.toast('⚙ ✦'); }   // the settings baseline was applied (once)
     // after a load: tidy the inventory once the ground by the feet is there (a pile may be needed)
     if (this.needMigrate && this.game.world?.get?.(Math.floor(p.pos.x), Math.floor(p.pos.y), Math.floor(p.pos.z)) >= 0) { this.needMigrate = false; this.migrateInventory(); }
@@ -740,7 +741,7 @@ export class UI {
     if (sig !== this.lastFx) {
       this.lastFx = sig;
       let el = h.querySelector('.fx-hud'); if (!el) { el = $('div', 'fx-hud'); h.appendChild(el); }
-      el.innerHTML = rows.map(r => `<div class="fxi ${r.bad ? 'bad' : 'good'}${r.blink ? ' blink' : ''}"><span class="g" style="color:${r.color}">${r.glyph}</span>${r.roman ? `<i>${r.roman}</i>` : ''}<b><u style="width:${Math.round(r.frac * 100)}%"></u></b><em>${r.time}</em></div>`).join('');
+      el.innerHTML = rows.map(r => `<div class="fxi ${r.bad ? 'bad' : 'good'}${r.blink ? ' blink' : ''}"><span class="g" style="color:${r.color}">${r.glyph}</span><span class="nm">${esc(r.name)}${r.roman ? ' ' + r.roman : ''}</span><em>${r.time}</em><b><u style="width:${Math.round(r.frac * 100)}%"></u></b></div>`).join('');   // the name in English, the glyph only beside it
     }
     const on = p.fx?.on || {}, c = h.classList;
     c?.toggle('fx-gloom', !!(on.gloom || on.blindness)); c?.toggle('fx-poison', !!(on.poison || on.decay));
@@ -761,6 +762,12 @@ export class UI {
       }
     };
     return { el, draw };
+  }
+  // the Area panel (B): numbers for the player's spot (comfort, magic, haunt, luck, crafting odds), live while open
+  toggleArea(on = !this.areaOn) { this.areaOn = on; let el = this.areaEl; if (!el) { el = this.areaEl = $('div', 'area-panel'); this.hud.appendChild?.(el); } el.style.display = on ? 'block' : 'none'; this.areaT = 0; }
+  areaTick() {
+    if (!this.areaOn || !this.areaEl) return; if ((this.areaT = (this.areaT || 0) - 1) > 0) return; this.areaT = 20;
+    this.areaEl.innerHTML = '<b>Area</b>' + areaStats(this.game).map(r => `<div class="ar"><span>${esc(r.label)}</span><em>${esc(String(r.value))}</em>${r.hint ? `<i>${esc(r.hint)}</i>` : ''}</div>`).join('');
   }
   setDebug(on) { this.debugOn = on; this.hud.querySelector('.debug').style.display = on ? 'block' : 'none'; }
   hurtFlash() { const e = this.hud.querySelector('.hurt'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
@@ -1619,12 +1626,12 @@ export class UI {
         if (!o) { opts.appendChild($('div', 'ench-btn off', '<span class="glyphs">&nbsp;</span>')); continue; }
         const can = p.mode === 'creative' || (p.level >= o.level && (slots[1]?.n || 0) >= o.cost);
         const lap = `<img src="${lapIcon}" style="height:1em;image-rendering:pixelated;vertical-align:middle">`.repeat(o.cost);
-        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="glyphs">${o.glyphs}</span><span class="en"></span><span class="lap">${lap}</span><span class="cost">${o.level}</span>`);
+        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="en">${esc(enchantName(o.hint.key, o.hint.lvl))} …</span><span class="lap">${lap}</span><span class="cost">${o.level}</span>`);
         // the classic clue: one of the enchantments that will come, named only if this player has met it
         const h = o.hint, known = p.knownEnch?.has(h.key);
-        const clue = `${sigil(h.key)} ${known ? esc(enchantName(h.key, h.lvl)) : '???' + (ENCH_BY_KEY[h.key]?.max > 1 ? ' ' + roman(h.lvl) : '')} ?`;
+        const clue = `${esc(enchantName(h.key, h.lvl))} and more`;   // Leif: English names, not runes
         const en = b.querySelector('.en');
-        b.onmouseenter = () => { en.innerHTML = clue; }; b.onmouseleave = () => { en.innerHTML = ''; };
+        if (en) { const plain = en.innerHTML; b.onmouseenter = () => { en.innerHTML = clue; }; b.onmouseleave = () => { en.innerHTML = plain; }; }
         b.onclick = () => {
           if (!can || !slots[0]) return;
           slots[0] = applyOffer(slots[0], o, BY_NAME.enchanted_book);
@@ -1645,7 +1652,7 @@ export class UI {
         const can = p.mode === 'creative' || (p.level >= o.levels && (slots[1]?.n || 0) >= o.lapis);
         const bk = o.result?.book || {}, col = BOOK_KINDS[o.cat]?.color || '#c8c0b0';
         const lap = `<img src="${lapIcon}" style="height:1em;image-rendering:pixelated;vertical-align:middle">`.repeat(o.lapis);
-        const b = $('button', 'ench-btn book-offer' + (can ? '' : ' off'), `<span class="glyphs" style="color:${col}">${esc(o.glyphs || '')}</span><span class="en">${RARITY_GLYPH[bk.r | 0] || ''} ${QUALITY_GLYPH[bk.q | 0] || ''}</span><span class="lap">${lap}</span><span class="cost">${o.levels}</span>`);
+        const b = $('button', 'ench-btn book-offer' + (can ? '' : ' off'), `<span class="en" style="color:${col}">${esc(BOOK_KINDS[o.cat]?.display || o.cat)} · ${['common', 'uncommon', 'rare', 'legendary'][bk.r | 0]} · ${['worn', 'fair', 'fine', 'masterwork'][bk.q | 0]}</span><span class="lap">${lap}</span><span class="cost">${o.levels}</span>`);
         b.onclick = () => {
           if (!can || !slots[0]) return;
           if (p.mode !== 'creative') { p.level -= o.levels; slots[1].n -= o.lapis; if (!slots[1].n) slots[1] = null; }

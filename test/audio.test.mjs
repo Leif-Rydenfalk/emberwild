@@ -869,3 +869,23 @@ test('a loud one-shot changes no bed or bus gain: no ducking, no glue compressor
   assert.deepEqual(params.map(p => p.value), vals); assert.deepEqual(Object.values(a.ambience.beds).map(b => b.target), targets);
   check('static mix');
 });
+
+// ---------------------------------------------------------------- continuous beds: a step outside opens the rain at once
+test('stepping outdoors moves the rain bed filter and gain within 0.25 s and creates no bed node', () => {
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  let out = false;
+  const world = { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : 0), skyExposed: () => out };
+  const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60 }) }, daylight: 1, time: 6000, weather: { rain: 0.8, thunder: 0 } };
+  a.attach(game);
+  for (let k = 0; k < 60; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+  const rain = a.ambience.beds.rain; assert.ok(rain && a.ambience.beds.roofrain, 'rain runs indoors, muffled, with the roof drumming');
+  const calls = []; for (const [nm, p] of [['gain', rain.gain.gain], ['filt', rain.filt.frequency]]) { const f = p.setTargetAtTime; p.setTargetAtTime = function (v, t, c) { calls.push([nm, v, t, c]); return f.call(this, v, t, c); }; }
+  const bedsBefore = Object.values(a.ambience.beds); out = true; const t0 = ctx.currentTime;
+  for (let k = 0; k < 2; k++) { ctx.currentTime += 0.016; a.tickSystem(game); }
+  assert.equal(a.ambience.beds.rain, rain, 'the same rain bed'); assert.ok(Object.values(a.ambience.beds).every(b => bedsBefore.includes(b)), 'no bed created at the transition');
+  const f = calls.find(c => c[0] === 'filt' && c[1] > 5000), g = calls.find(c => c[0] === 'gain');
+  assert.ok(f && f[2] - t0 <= 0.05 && f[3] * 3 <= 0.25, 'the filter opens within 0.25 s'); assert.ok(g && g[3] * 3 <= 0.25, 'the gain moves within 0.25 s');
+  check('rain transition');
+});

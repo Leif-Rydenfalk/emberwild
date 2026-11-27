@@ -790,6 +790,12 @@ export function lightRGBAt(world, x, y, z, out) {
   out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.3 * tb + am.r;
   out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.55 * tb + am.g;
   out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 0.95 * tb + am.b;
+  // the torch in hand (world.js heldLight): particles, chips and items near you light up like the terrain does
+  const hl = u.heldLight?.value;
+  if (hl && hl.w > 0) {
+    const h = Math.max(0, 1 - Math.hypot(x - hl.x, y - hl.y, z - hl.z) / hl.w), hc = u.heldLightColor.value, k = Math.pow(h, 3.4) * 2.3 / 1.0;
+    out[0] = Math.max(out[0], sl.r * s3 + am.r + hc.r * k); out[1] = Math.max(out[1], sl.g * s3 + am.g + hc.g * k); out[2] = Math.max(out[2], sl.b * s3 + am.b + hc.b * k);
+  }
   // Vibrant: the traced light list (every light block within ~24 blocks) lights mobs, items and particles too,
   // with the same small-pool curve as the surfaces (no occlusion here)
   if (u.vibOn?.value > 0.5 && u.pLightN?.value > 0) {
@@ -804,7 +810,8 @@ export function litAt(world, x, y, z) {
   if (v < 0) return openLight(world);
   const s = (v >> 4) / 15, b = (v & 15) / 15;
   const key = u.keyRad ? lum(u.keyRad.value) * Math.max(0, u.keyDir.value.y) * (s > 0.9 ? 1 : 0) : 0;
-  return lum(u.skyLight.value) * s * s + key + 1.8 * Math.pow(b, 3.4) + lum(u.ambient.value);
+  const hl = u.heldLight?.value, hb = hl && hl.w > 0 ? Math.max(0, 1 - Math.hypot(x - hl.x, y - hl.y, z - hl.z) / hl.w) : 0;   // + the torch in hand
+  return lum(u.skyLight.value) * s * s + key + 1.8 * Math.pow(Math.max(b, hb), 3.4) + lum(u.ambient.value);
 }
 export function openLight(world) {
   const u = world.uniforms, key = u.keyRad ? lum(u.keyRad.value) * Math.max(0, u.keyDir.value.y) : 0;
