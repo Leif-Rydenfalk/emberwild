@@ -624,3 +624,13 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .rb-list { display: grid; grid-template-columns: repeat(6, var(--slot)); overflow-y: auto; max-height: 56vh; }
 .rb-list .rb-entry { cursor: pointer; } .rb-list .rb-entry.cant { opacity: 0.45; } .rb-list .rb-entry.cant::before { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 var(--px) #d03a3a88; }
 .rb-empty { grid-column: 1 / -1; padding: calc(var(--gui) * 4px); }
+/* title: who you are + shared worlds (src/ui.js titleProfiles) */
+.title-screen.classic .title-who { position: absolute; top: calc(var(--gui) * 4px); left: calc(var(--gui) * 4px); color: #e8e0d8; text-shadow: var(--px) var(--px) 0 #000; cursor: pointer; padding: calc(var(--gui) * 2px) calc(var(--gui) * 4px); background: rgba(0, 0, 0, 0.35); border: var(--px) solid rgba(255, 255, 255, 0.2); }
+.title-screen.classic .title-who:hover { color: #ffb347; }
+.title-screen.classic .title-worlds { left: auto; right: calc(var(--gui) * 4px); }
+.title-screen .title-pop { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); min-width: min(90vw, calc(var(--gui) * 160px)); max-height: 80vh; overflow-y: auto; cursor: default; display: flex; flex-direction: column; gap: calc(var(--gui) * 3px); z-index: 5; }
+.title-screen .title-pop-list { display: flex; flex-direction: column; gap: calc(var(--gui) * 2px); }
+.title-screen .title-pop-list .btn.on { outline: var(--px) solid #ffb347; }
+.title-screen .title-pop-row { display: flex; gap: calc(var(--gui) * 2px); }
+.title-screen .title-pop-input { flex: 1; font: inherit; padding: calc(var(--gui) * 2px); background: #000; color: #fff; border: var(--px) solid #888; }
+.title-screen .title-pop-note { opacity: 0.6; font-size: 0.85em; }

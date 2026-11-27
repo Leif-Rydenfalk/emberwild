@@ -22,9 +22,15 @@ import { Avatars } from './avatars.js';
 const LS = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const BE_UI = (ui) => ui === 'chest' || ui === 'kiln' || ui === 'beacon' || !!BE_TYPES[ui];
 const noop = () => {};
+// The multiplayer server lives behind the page's own origin at /mp (the Rust static server proxies it, and so
+// can a tailscale serve/funnel path), so it works over https and from the public internet with no second port.
 export function defaultAddress() {
-  const h = typeof location !== 'undefined' ? location.hostname : '';
-  return LS.get('ew-mp-addr', h && h !== 'localhost' && h !== '127.0.0.1' ? `ws://${h}:${P.DEFAULT_PORT}/mp` : `ws://127.0.0.1:${P.DEFAULT_PORT}/mp`);
+  if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return `ws://127.0.0.1:${P.DEFAULT_PORT}/mp`;
+  return LS.get('ew-mp-addr2', `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/mp`);
+}
+// ?join=CODE (&world=NAME): an invite link
+export function inviteFromURL() {
+  try { const q = new URLSearchParams(location.search); if (!q.has('join')) return null; return { code: q.get('join') || '', world: q.get('world') || '' }; } catch { return null; }
 }
 function token() {
   let t = LS.get('ew-mp-token', '');
@@ -38,38 +44,53 @@ export function install(game) {
   window.ewNet = { connect: (o) => connect(game, o), get client() { return game.net || null; } };
 }
 
-// ---------- title glyph + connect panel ----------
+// ---------- 'Play together' on the title ----------
 function glyph(game) {
-  const g = document.createElement('div');
-  g.textContent = '⇄'; g.title = 'Multiplayer';
-  g.style.cssText = 'position:fixed;left:10px;bottom:14px;z-index:60;font:22px ui-monospace,monospace;color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;display:none;user-select:none;pointer-events:auto';
+  const invite = inviteFromURL();
+  const g = document.createElement('button');
+  g.textContent = '⇄ Play together'; g.title = 'Join the shared world';
+  g.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));z-index:60;font:16px ui-monospace,monospace;color:#ffd9a0;background:rgba(40,24,12,0.85);border:2px solid #8a5a2a;padding:10px 18px;cursor:pointer;text-shadow:0 0 8px #ff7a20;display:none;user-select:none;-webkit-user-select:none;pointer-events:auto;touch-action:manipulation';
   document.body.appendChild(g);
-  setInterval(() => { g.style.display = game.ui.screen?.titleScreen && !game.net && !panel.isConnected ? 'block' : 'none'; }, 400);
   const panel = document.createElement('div');
-  panel.style.cssText = 'position:fixed;left:10px;bottom:44px;z-index:61;background:rgba(20,14,10,0.92);border:2px solid #6a4a2a;padding:10px;font:13px ui-monospace,monospace;color:#f0d8b0;display:flex;flex-direction:column;gap:6px;width:min(300px,calc(100vw - 52px));pointer-events:auto';
-  const field = (ph, v, type = 'text') => { const i = document.createElement('input'); i.type = type; i.placeholder = ph; i.value = v; i.spellcheck = false; i.style.cssText = 'font:inherit;background:#1a120c;color:#f0d8b0;border:1px solid #6a4a2a;padding:4px 6px'; i.addEventListener('keydown', e => e.stopPropagation()); return i; };
-  const addr = field('ws://host:8766/mp', defaultAddress()), name = field('name', LS.get('ew-mp-name', '')), pass = field('server password (if any)', '', 'password');
-  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:6px';
-  const btn = (t) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'flex:1;font:inherit;background:#3a2414;color:#ffd9a0;border:1px solid #8a5a2a;padding:4px;cursor:pointer'; return b; };
-  const go = btn('Connect'), back = btn('Back');
-  const msg = document.createElement('div'); msg.style.cssText = 'min-height:1.2em;color:#ffb347;word-break:break-word';
-  row.append(go, back); panel.append(addr, name, pass, row, msg);
+  panel.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(72px,calc(env(safe-area-inset-bottom) + 72px));z-index:61;background:rgba(20,14,10,0.95);border:2px solid #6a4a2a;padding:12px;font:16px ui-monospace,monospace;color:#f0d8b0;display:flex;flex-direction:column;gap:8px;width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto';
+  setInterval(() => { g.style.display = game.ui.screen?.titleScreen && !game.net && !panel.isConnected ? 'block' : 'none'; }, 400);
+  // 16px text: iPhone Safari zooms into smaller inputs
+  const field = (ph, v, type = 'text') => { const i = document.createElement('input'); i.type = type; i.placeholder = ph; i.value = v; i.spellcheck = false; i.autocapitalize = 'off'; i.autocomplete = 'off'; i.style.cssText = 'font:16px ui-monospace,monospace;background:#1a120c;color:#f0d8b0;border:1px solid #6a4a2a;padding:8px;box-sizing:border-box;width:100%'; i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go.click(); }); return i; };
+  const name = field('your name', LS.get('ew-mp-name', '')), code = field('invite code', invite?.code || LS.get('ew-mp-code', ''));
+  const addr = field('server', defaultAddress()); addr.style.display = 'none';
+  const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
+  const btn = (t) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'flex:1;font:16px ui-monospace,monospace;background:#3a2414;color:#ffd9a0;border:1px solid #8a5a2a;padding:10px;cursor:pointer;touch-action:manipulation'; return b; };
+  const go = btn('Join'), back = btn('Back');
+  const msg = document.createElement('div'); msg.style.cssText = 'min-height:1.2em;color:#ffb347;word-break:break-word;font-size:14px';
+  const more = document.createElement('div'); more.textContent = 'server…'; more.style.cssText = 'font-size:12px;color:#8a6a4a;cursor:pointer;align-self:flex-end';
+  more.onclick = () => { addr.style.display = addr.style.display === 'none' ? 'block' : 'none'; };
+  row.append(go, back); panel.append(name, code, addr, row, msg, more);
   const stop = (e) => e.stopPropagation();
-  for (const ev of ['click', 'mousedown', 'mouseup']) { g.addEventListener(ev, stop); panel.addEventListener(ev, stop); }
-  g.onclick = () => { document.body.appendChild(panel); (name.value ? go : name).focus(); };
+  for (const ev of ['click', 'mousedown', 'mouseup', 'pointerdown', 'pointerup', 'touchstart', 'touchend']) { g.addEventListener(ev, stop); panel.addEventListener(ev, stop); }
+  const open = () => { document.body.appendChild(panel); (name.value ? (code.value ? go : code) : name).focus(); };
+  g.onclick = open;
   back.onclick = () => panel.remove();
   go.onclick = async () => {
     const n = name.value.trim();
     if (!/^[A-Za-z0-9_\- ]{1,16}$/.test(n)) { msg.textContent = 'Name: 1-16 letters or digits.'; return; }
-    LS.set('ew-mp-name', n); LS.set('ew-mp-addr', addr.value.trim());
-    msg.textContent = 'Connecting...'; go.disabled = true;
-    try { await connect(game, { addr: addr.value.trim(), name: n, pass: pass.value }); panel.remove(); }
+    LS.set('ew-mp-name', n); LS.set('ew-mp-code', code.value.trim());
+    if (addr.value.trim() !== defaultAddress()) LS.set('ew-mp-addr2', addr.value.trim());
+    msg.textContent = 'Joining...'; go.disabled = true;
+    try { await connect(game, { addr: addr.value.trim(), name: n, pass: code.value.trim(), world: invite?.world || '' }); panel.remove(); }
     catch (e) { msg.textContent = String(e.message || e); }
     finally { go.disabled = false; }
   };
+  // an invite link opens the panel straight away (and joins at once when the name is already known)
+  if (invite) {
+    const wait = setInterval(() => {
+      if (!game.ui.screen?.titleScreen) return;
+      clearInterval(wait); open();
+      if (name.value && code.value) go.click();
+    }, 300);
+  }
 }
 
-export function connect(game, { addr = defaultAddress(), name, pass = '' } = {}) {
+export function connect(game, { addr = defaultAddress(), name, pass = '', world = '' } = {}) {
   return new Promise((ok, bad) => {
     if (game.net) return bad(new Error('already connected'));
     let ws;
@@ -78,7 +99,9 @@ export function connect(game, { addr = defaultAddress(), name, pass = '' } = {})
     const net = new NetClient(game, ws);
     let done = false;
     const t = setTimeout(() => { if (!done) { done = true; ws.close(); bad(new Error('no answer from ' + addr)); } }, 15000);
-    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, name, token: token(), pass, rd: game.settings.rd }));
+    // what the player carries in their own world comes along the first time they join (the server checks it)
+    const p = game.meta && game.player, carry = p ? { inv: p.inv, armor: p.armor, offhand: p.offhand } : null;
+    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, name, token: token(), pass, world: world || undefined, rd: game.settings.rd, carry }));
     ws.onerror = () => { if (!done) { done = true; clearTimeout(t); bad(new Error('cannot reach ' + addr)); } };
     ws.onclose = () => { if (!done) { done = true; clearTimeout(t); bad(new Error(net.lastErr || 'connection closed')); } else net.closed(); };
     // one queue keeps the server's order even when a compressed message takes a moment to unpack

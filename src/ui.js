@@ -19,6 +19,7 @@ import { itemLines } from './tiplines.js';
 import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
+import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
 import { enchantPower } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
@@ -847,6 +848,7 @@ export class UI {
     // a container was open: save and back the world up to the server now (chests are as precious as the inventory)
     const g = this.game, isBox = this._boxOpen; this._boxOpen = false;
     if (isBox && g.meta && g.world?.serverBackup && Date.now() - (g._boxBk || 0) > 15000) { g._boxBk = Date.now(); Promise.resolve(g.saveWorld?.()).then(() => g.world.serverBackup(g.meta, true)).catch(() => {}); }
+    if (isBox) g.saveProfile?.(true);   // what you took out of a chest is yours everywhere (src/profile.js)
     if (!this.screen.dark && !this.screen.titleScreen) { this.lastSfx = 0; this.clickSfx('ui_close'); }
     this.screen.el.remove(); this.screen = null; this.watchArrs = null; this.hideTip(); this.drawCursor();
     if (this.game.playing) this.game.lock();
@@ -1986,12 +1988,50 @@ export class UI {
       ch.onclick = (e) => { e.stopPropagation?.(); cheats = !cheats; ch.classList.toggle('on', cheats); this.clickSfx(); };
       el.appendChild(ch);
     }
+    this.titleProfiles(el, worlds, onPlay);
     el.onclick = () => {
+      if (el.querySelector('.title-pop')) return;   // a chooser is open
       const w = worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true, cheats };
       if (w.isNew && hard) { w.hardcore = true; RULES.newHardcore = true; }   // rules.js load() picks it up for the fresh world
       onPlay(w);
     };
     this.show(el, { dark: true, titleScreen: true });
+  }
+  // the title's two corners: who you are (your name is your id: inventory, armour, XP follow you into any
+  // world) and every world on the server (shared saves; the newer of server and browser copy is played)
+  titleProfiles(el, worlds, onPlay) {
+    const g = this.game, stop = (f) => (e) => { e.stopPropagation?.(); f(e); };
+    const who = $('div', 'title-who'), wl = $('div', 'title-who title-worlds', 'Worlds');
+    const label = () => { who.textContent = Profile.currentName() || 'Who are you?'; };
+    label(); el.append(who, wl);
+    const pop = (title) => { el.querySelector('.title-pop')?.remove(); const p = $('div', 'title-pop panel'); p.onclick = (e) => e.stopPropagation?.(); p.appendChild($('div', 'label center', title)); el.appendChild(p); return p; };
+    const choose = async () => {
+      const p = pop('Who are you?'), list = $('div', 'title-pop-list'); p.appendChild(list);
+      const pick = async (n) => { n = Profile.cleanName(n); if (!n) return; this.clickSfx(); p.remove(); await g.selectPlayer?.(n); label(); };
+      const row = $('div', 'title-pop-row'), inp = document.createElement('input'); inp.className = 'title-pop-input'; inp.placeholder = 'your name'; inp.maxLength = 32;
+      const ok = $('button', 'btn', 'OK'); ok.onclick = () => pick(inp.value); inp.onkeydown = (e) => { e.stopPropagation?.(); if (e.key === 'Enter') pick(inp.value); };
+      row.append(inp, ok); p.appendChild(row);
+      list.textContent = '…';
+      const names = await Profile.listProfiles(); list.textContent = '';
+      for (const n of names) { const b = $('button', 'btn' + (n.name.toLowerCase() === Profile.currentName().toLowerCase() ? ' on' : ''), esc(n.name)); b.onclick = () => pick(n.name); list.appendChild(b); }
+      if (!names.length) list.appendChild($('div', 'title-pop-note', 'no players yet'));
+      setTimeout(() => inp.focus?.(), 0);
+    };
+    const open = async () => {
+      const p = pop('Worlds'), list = $('div', 'title-pop-list'); p.appendChild(list); list.textContent = '…';
+      const srv = await Profile.listServerWorlds(), all = new Map();
+      for (const w of worlds) all.set(w.name, { name: w.name, t: w.played || 0, local: w });
+      for (const w of srv) { const e = all.get(w.name); if (!e) all.set(w.name, { name: w.name, t: w.t, server: true }); else if (w.t > e.t) Object.assign(e, { t: w.t, server: true }); }
+      list.textContent = '';
+      for (const w of [...all.values()].sort((a, b) => b.t - a.t)) {
+        const b = $('button', 'btn', `${esc(w.name)} <span class="title-pop-note">${w.t ? new Date(w.t).toLocaleDateString() : ''}${w.server ? ' · server' : ''}</span>`);
+        b.onclick = async () => { this.clickSfx(); b.disabled = true; const m = w.server ? await g.openServerWorld?.(w.name) : w.local; p.remove(); if (m) onPlay(m); };
+        list.appendChild(b);
+      }
+      if (!all.size) list.appendChild($('div', 'title-pop-note', 'no worlds yet'));
+    };
+    who.onclick = stop(choose); wl.onclick = stop(open);
+    if (!Profile.currentName()) choose();
   }
   pause() {
     const box = $('div', 'panel menu');

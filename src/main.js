@@ -64,6 +64,7 @@ import { chestKind, linkChest, unlinkChest, chestStores } from './chests.js';
 import { migrateSettings } from './settings_baseline.js';
 import { stashAt, pileEmpty, tidyPile } from './pile.js';
 import { addSmelted, joinsOutput, tailCopy } from './magic/essence.js';
+import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
 // boot phases (ms since navigation start) for the perf samples: module evaluation done, then constructor steps
@@ -456,6 +457,7 @@ class Game {
     this.world.pinned = w.isNew ? new Map() : await Save.loadFull(this.meta.name).catch(() => new Map()); this.world.pinWant.clear(); this.world.pinNew.clear();
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
+    const prof = await this.myProfile();
     this.player = new Player(this);
     this.player.mode = this.meta.mode;
     this.adv = new Advancements(this);
@@ -492,6 +494,7 @@ class Game {
       for (const id of this.meta.story?.crafted || []) this.player.known.add(id);
       if (regen) { this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); }
     } else { this.adv.load(null); this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); this.player.yaw = Math.PI; }
+    this.applyProfile(prof);
     this.meta.genVersion = genVersion; this.meta.worldSpawn = this.worldSpawn;
     this.sched = []; if (!regen) for (const [d, x, y, z, k] of this.meta.sched || []) this.schedule(x, y, z, d, k);
     for (const s of this.systems) if (s.load) try { s.load(this.meta.systems?.[s.name]); } catch (e) { console.error(e); }
@@ -518,6 +521,7 @@ class Game {
     // terrain register: full sections around the player's places (world.js pinAround), and the server copy
     if (this.world.pinNew?.size) { const only = new Set(this.world.pinNew); this.world.pinNew.clear(); await Save.saveFull(this.meta.name, this.world.pinned, only).catch(e => { console.error('saveFull', e); for (const k of only) this.world.pinNew.add(k); }); }
     this.world.serverBackup?.(this.meta);
+    this.saveProfile();
     this.saveDirty = false;
   }
   async quitToTitle() { try { sessionStorage.removeItem('ew-last-world'); } catch {} await this.saveWorld(); this.ui.close(); this.entities.clear(); this.world.setDim(0); this.meta = null; this.showTitle(); }
@@ -1768,16 +1772,78 @@ class Game {
   snapshot(reason) {
     if (!this.meta) return;
     const body = JSON.stringify({ reason, at: Date.now(), world: this.meta.name, version: this.version, player: this.player.serialize() });
-    fetch('/api/snapshot?world=' + encodeURIComponent(this.meta.name), { method: 'POST', body, keepalive: true }).catch(() => {});
+    Profile.api('/api/snapshot?world=' + encodeURIComponent(this.meta.name), { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
+    this.saveProfile(true);
   }
   async restore(before) {
-    const r = await fetch(`/api/snapshots?world=${encodeURIComponent(this.meta.name)}&before=${before || Date.now()}`, { cache: 'no-store' });
+    const r = await Profile.api(`/api/snapshots?world=${encodeURIComponent(this.meta.name)}&before=${before || Date.now()}`, { cache: 'no-store' });
     if (!r.ok) return false;
     const snap = await r.json(), o = snap.player; if (!o) return false;
     const p = this.player;
     p.inv = migrateStacks(o.inv); p.armor = migrateStacks(o.armor || p.armor); if (o.offhand) p.offhand = migrateStacks(o.offhand); p.level = o.level; p.xp = o.xp; for (const st of [...p.inv, ...p.armor, ...p.offhand]) migrateMaterial(st);
     this.ui.refresh(); this.ui.lastStats = null; this.saveWorld();
     return snap.at;
+  }
+  // ---------- player profile (src/profile.js): your name is your id; what you carry follows you everywhere ----------
+  async myProfile() {
+    const name = Profile.currentName(); if (!name) return null;
+    const p = await Promise.race([Profile.loadProfile(name), new Promise(r => setTimeout(() => r(undefined), 6000))]);
+    if (p === undefined) { console.warn('EW-profile: server not reachable, playing without profile', name); return { name, unknown: true }; }
+    return p || { v: 1, name, at: 0, isNew: true };
+  }
+  // lay the profile over the world's own player record; what the world held before goes to the server first
+  applyProfile(prof) {
+    if (!prof || prof.unknown) { this.profileName = null; return; }   // unknown: no profile writes this session (they could overwrite a real one)
+    this.profileName = prof.name;
+    if (prof.isNew || !prof.player) { this.saveProfile(true); return; }   // first time: what you carry now becomes yours
+    const before = this.player.serialize();
+    if (JSON.stringify(before.inv) !== JSON.stringify(prof.player.inv) && (before.inv || []).some(Boolean))
+      Profile.api('/api/snapshot?world=' + encodeURIComponent(this.meta.name), { method: 'POST', body: JSON.stringify({ reason: 'profile-join', at: Date.now(), world: this.meta.name, version: this.version, player: before }) }).catch(() => {});
+    this.player.load(Profile.overlay(before, prof));
+    if (prof.settings && !localStorage.getItem?.('ew-settings')) { Object.assign(this.settings, prof.settings); this.applySettings?.(); this.saveSettings(); }
+    this.ui?.refresh?.();
+  }
+  // every snapshot, death, container close and save (at most every 10 s unless `now`)
+  saveProfile(now = false) {
+    const name = this.profileName; if (!name || !this.player || !this.meta) return;
+    if (!now && Date.now() - (this._profT || 0) < 10000) return;
+    this._profT = Date.now();
+    Profile.saveProfile(Profile.profileFrom(name, this.player.serialize(), { settings: this.settings, world: this.meta.name })).catch(() => {});
+  }
+  // the title's "Who are you?": switch to another name (a known one brings its inventory; a new one starts empty)
+  async selectPlayer(name) {
+    name = Profile.cleanName(name); if (!name) return;
+    const prev = this.profileName;
+    if (prev && prev.toLowerCase() === name.toLowerCase()) { Profile.setName(name); return; }
+    if (prev) this.saveProfile(true);
+    Profile.setName(name);
+    if (!this.player || !this.meta) return;
+    let prof = await this.myProfile();
+    if (prof?.isNew && prev) { const fresh = new Player(this).serialize(); prof = { ...Profile.profileFrom(name, fresh), at: 0 }; }   // someone new: empty hands
+    this.applyProfile(prof);
+    if (prof && !prof.isNew) this.saveProfile(true);
+  }
+  // restore the profile as it was before `before` (ms): /restore me [minutes]
+  async restoreProfile(before) {
+    if (!this.profileName) return false;
+    const p = await Profile.loadProfile(this.profileName, { before: before || Date.now() });
+    if (!p?.player) return false;
+    this.player.load(Profile.overlay(this.player.serialize(), p)); this.ui.refresh(); this.ui.lastStats = null; this.saveProfile(true); this.saveWorld();
+    return p.at || true;
+  }
+  // a world stored on the server (shared saves): the newer of the server copy and this browser's copy is played
+  async openServerWorld(name) {
+    const local = (await Save.listWorlds().catch(() => [])).find(x => x.name === name);
+    const b = await this.world.fetchBackup(name).catch(() => null);
+    if (b?.meta && (!local || (b.t || 0) > (local.played || 0) + 5000)) {
+      const meta = { ...b.meta, name, played: b.t };
+      await Save.saveWorld(meta);
+      await Save.clearChunks(name).catch(() => {});
+      await Save.saveChunks(name, b.modified);
+      if (b.pinned?.size) await Save.saveFull(name, b.pinned, new Set(b.pinned.keys())).catch(() => {});
+      return meta;
+    }
+    return local || null;
   }
   // the whole world from the server register (world.js serverBackup): chests and their items, homes, spawn,
   // flags, every player edit and the stored full sections around the player's places. /restore world [minutes]
@@ -1863,6 +1929,7 @@ class Game {
       }
       case 'restore':
         if (a[0] === 'world') { this.restoreWorld(a[1] ? Date.now() - (+a[1]) * 60000 : 0).then(t => say(t ? 'World restored from ' + new Date(t).toLocaleString() + '.' : 'No world backup.')); break; }
+        if (a[0] === 'me' || a[0] === 'profile') { this.restoreProfile(a[1] ? Date.now() - (+a[1]) * 60000 : 0).then(t => say(t ? 'Profile restored from ' + new Date(t).toLocaleString() + '.' : 'No profile backup.')); break; }
         this.restore(a[0] ? Date.now() - (+a[0]) * 60000 : 0).then(t => say(t ? 'Restored.' : 'Nothing to restore.')); break;
       case 'kill': p.health = 0; p.hurt(0.01, 'void'); this.onDeath('void'); break;
       case 'rd': this.settings.rd = Math.max(2, Math.min(16, +a[0] || 8)); this.applySettings(); this.saveSettings(); break;

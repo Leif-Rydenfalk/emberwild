@@ -20,6 +20,7 @@ import { waterlogged } from './fluids.js';
 import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD } from './sky.js';
 import { isBladePlant } from './grass.js';
 import { PROBE_GLSL } from './render/vibrant/probeglsl.js';   // Vibrant voxel GI probe lookup   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
+import { api } from './profile.js';   // /api on this origin or the shared ops-1 server
 import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan roads (src/villagers/routes.js)
 
 const CW = W.CW ?? 16;
@@ -979,18 +980,18 @@ export class World {
     this._bkT = t; this._bkLater = null;
     try {
       const body = JSON.stringify(encodeBackup(meta, this.modified, this.pinned));
-      fetch('/api/worldsave?world=' + encodeURIComponent(meta.name), { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
+      api('/api/worldsave?world=' + encodeURIComponent(meta.name), { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
     } catch (e) { console.error('world backup', e); }
   }
   async backups(name) {
-    const r = await fetch('/api/worldsaves?world=' + encodeURIComponent(name), { cache: 'no-store' }).catch(() => null);
+    const r = await api('/api/worldsaves?world=' + encodeURIComponent(name), { cache: 'no-store' }).catch(() => null);
     return r && r.ok ? r.json() : [];
   }
   // newest backup at or before `before` (ms), decoded: { meta, modified: Map, pinned: Map } or null
   async fetchBackup(name, before = Infinity) {
     const list = await this.backups(name), pick = list.find(b => b.t <= before);
     if (!pick) return null;
-    const r = await fetch(`/api/worldsave?world=${encodeURIComponent(name)}&t=${pick.t}`, { cache: 'no-store' }).catch(() => null);
+    const r = await api(`/api/worldsave?world=${encodeURIComponent(name)}&t=${pick.t}`, { cache: 'no-store' }).catch(() => null);
     return r && r.ok ? Object.assign(decodeBackup(await r.json()), { t: pick.t }) : null;
   }
 
