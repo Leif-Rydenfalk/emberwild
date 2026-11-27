@@ -30,5 +30,12 @@ await Promise.all(targets.map(async (f) => { const z = await gz(fs.readFileSync(
 // as the old copy of the whole dist/ did, but never stale chunks or other builds' outputs
 const own = /^(chunk-|main\.|worker\.|lodworker\.|mcimportworker\.|three\.module\.|pkg$)/;
 const distDir = path.join(root, 'dist');
-if (out !== distDir && fs.existsSync(distDir)) for (const f of fs.readdirSync(distDir)) if (!own.test(f)) fs.cpSync(path.join(distDir, f), path.join(out, f), { recursive: true, preserveTimestamps: true });
+if (out !== distDir && fs.existsSync(distDir)) for (const f of fs.readdirSync(distDir)) if (!own.test(f) && !/\.(wav|map)$/.test(f)) fs.cpSync(path.join(distDir, f), path.join(out, f), { recursive: true, preserveTimestamps: true });
+// modulepreload for every chunk main.js imports statically: the browser fetches them in parallel with main.js
+// instead of one round trip later (slow mobile links, plain http/1.1); npm run iter puts this into index.html
+{
+  const mainOut = Object.keys(r.metafile.outputs).find(k => /(^|\/)main\.js$/.test(k));
+  const imps = (r.metafile.outputs[mainOut]?.imports || []).filter(m => m.kind === 'import-statement').map(m => path.basename(m.path));
+  fs.writeFileSync(path.join(out, 'preload.html'), imps.map(f => `<link rel="modulepreload" href="dist/${f}">`).join('\n') + '\n');
+}
 console.log(`build: ${Object.keys(r.metafile.outputs).length} files in ${path.relative(root, out) || '.'}, esbuild ${Math.round(t1 - t0)} ms, gzip ${Math.round(performance.now() - t1)} ms, ${Math.round(bytes / 1024)} KB gzipped`);
