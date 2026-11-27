@@ -89,6 +89,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Spatial sound everywhere (Leif, 2026-11-27, for when usage resets): every sound has a location and moves; ambience is built from many positioned sources spawned around the player in 3D (wind gusts that shift strength, direction and character like real wind, water drops at real drip points, birds, leaves), changing as the player moves; reverb and convolution update instantly (same frame) when entering or leaving a structure, traced through the voxels like light (per-source and per-listener acoustic rays: occlusion, early reflections, room size), never a slow fade.
 
 **Look and performance**
+- Generation cache (Leif, later): cache generated sections and region plans in IndexedDB (seed + GEN key, LRU cap) so revisits and reloads never regenerate.
 - Classic Performance mode is the reference look. Vibrant, voxel shadows, traced lights and voxel GI are behind the Looks switch, paused.
 - Per-section texture-variant precompute; distant rain curtains; GPU terrain generation for far terrain.
 - README screenshots: render on debian with `tools/readme-shots.mjs` (ops-1 headless crashes).
