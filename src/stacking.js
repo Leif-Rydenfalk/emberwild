@@ -8,7 +8,9 @@
 //     (16), buckets of the same content (16). Tools, weapons, armour, books, charts, vehicles stay 1.
 import { ITEMS, BY_NAME as BY_NAME_REF } from './blocks.js';
 import { CATEGORIES as BOOK_CATEGORIES } from './magic/books.js';
-import { statDef } from './matstats.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
+import { statDef } from './matstats.js';
+import { stageOf, CLOCK } from './magic/freshness.js';   // how far food has gone (baskets keep the soonest to spoil on top)
+import { unitsOf } from './magic/essence.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
 
 // ---------------------------------------------------------------- 1. families
 export const FAMILIES = ['food', 'papers', 'books', 'flowers', 'seeds', 'ores', 'ingots', 'gems', 'dyes', 'fibres', 'mushrooms', 'berries'];
@@ -42,7 +44,7 @@ export const isCrate = (x) => !!ITEMS[x?.id ?? x]?.crate;
 export const CRATE_SLOTS = 8;   // baskets per provision crate
 // room left in a container, counted the way it fills: books and food one by one, a crate by its baskets
 export function roomIn(b) {
-  if (isCrate(b)) return CRATE_SLOTS - (b.items || []).length;
+  if (isCrate(b)) return CRATE_SLOTS - (b.items || []).reduce((t, x) => t + (x?.n || 0), 0);
   return CAPACITY - leafCount(b);
 }
 // Containers nest (Leif: "papers and scripts forming books forming book piles forming bookshelves"): a folio holds
@@ -217,3 +219,10 @@ export function qualitySummary(st) {
 export function sortFood(items, ageOf) {
   return items.map((s, i) => [ageOf(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
+// how far along to spoiling a food stack is (its oldest item's age fraction; 0 for food that keeps forever)
+export function foodAge(st, now = CLOCK.now) {
+  if (!st) return 0;
+  const runs = Array.isArray(st.units) ? unitsOf(st) : [{ fr: st.fr }];
+  return runs.reduce((m, u) => Math.max(m, u.fr ? stageOf(st.id, u.fr, now).x : 0), 0);
+}
+export const sortBasket = (b, now) => { if (b?.items) b.items = sortFood(b.items, (s) => foodAge(s, now)); return b; };

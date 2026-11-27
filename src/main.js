@@ -950,7 +950,9 @@ class Game {
       const sl = d.armor.slot; [p.armor[sl], p.inv[p.sel]] = [p.inv[p.sel], p.armor[sl]];
       this.audio.play('equip_' + (d.name.split('_')[0] || 'iron')); this.audio.play('click'); this.ui.lastStats = null; this.ui.refresh(); this.swing = 6; return;
     }
-    if (d?.food && (p.food < 20 || d.regen || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { if (!this.eating) this.eating = 1; this.useHeld = true; return; }
+    // a basket in hand: eat from it, the food that spoils soonest first (ui.js keeps that on top)
+    if (s && ITEMS[s.id]?.basket && s.items?.length && (p.food < 20 || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { this.eatFrom = s; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
+    if (d?.food && (p.food < 20 || d.regen || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { this.eatFrom = null; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
     if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || (B.tipped_arrow && p.count(B.tipped_arrow)) || (B.glimmer_arrow && p.count(B.glimmer_arrow)) || p.mode === 'creative')) { this.bowPull = 1; this.useHeld = true; } return; }
     if (!click && this.useCd > 0) return;
     this.useCd = 4;
@@ -1059,8 +1061,9 @@ class Game {
   }
   tickEating() {
     if (!this.eating) return;
-    const p = this.player, s = p.held(), d = s && ITEMS[s.id];
-    if (!this.mouse.right || !d?.food) { this.eating = 0; return; }
+    const p = this.player, held = p.held(), fromBasket = !!this.eatFrom && held === this.eatFrom;
+    const s = fromBasket ? held.items?.[held.items.length - 1] : held, d = s && ITEMS[s.id];   // from a basket: its top food
+    if (!this.mouse.right || !(d?.food || d?.kitchenFood) || (!fromBasket && this.eatFrom)) { this.eating = 0; this.eatFrom = null; return; }
     this.eating++;
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
     if (this.eating >= (d.eatTicks ?? 32)) {
@@ -1071,7 +1074,8 @@ class Game {
       else { const fd = Math.max(fm < 1 ? 0 : 1, Math.round(d.food * fm)); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
       for (const [k, l, t, ch] of d.eatFx || []) if (Math.random() < ch) p.fx?.add(k, l, t);   // golden apple: Regeneration II 5 s (balance.js)
       for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // spoiled: a chance of hunger or worse
-      p.consumeHeld(); this.audio.play('burp'); this.eating = 0; this.ui.lastStats = null; this.events.emit('eat', d.id);
+      if (fromBasket) { if (p.mode !== 'creative' && --s.n <= 0) held.items.pop(); this.ui.refresh(); } else p.consumeHeld();
+      this.audio.play('burp'); this.eating = 0; this.eatFrom = null; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }
   }
   releaseBow() {

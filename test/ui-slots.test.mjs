@@ -292,6 +292,7 @@ test('fuzz: 10k random slot actions conserve every item (drops and crafting acco
   p.inv[20] = bundle([B.stick, 5], [B.feather, 3]); p.inv[21] = bundle([B.wheat_seeds, 60]);
   const chest = new Array(27).fill(null); chest[0] = { id: B.dirt, n: 64 }; chest[4] = { id: B.gold_ingot, n: 8 };
   p.inv[27] = { id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 2, text: 'ash' }, { id: B.letter, n: 1 }] }] }; p.inv[28] = { id: B.folio, n: 1, items: [{ id: B.scroll, n: 3 }] };   // nested containers
+  p.inv[29] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 3 }, { id: B.cooked_meat, n: 2 }] }; p.inv[30] = { id: B.provision_crate, n: 1, items: [{ id: B.basket, n: 1, items: [{ id: B.bread, n: 4 }] }] };   // food containers
   p.inv[24] = { id: B.enchanted_book, n: 1, ench: { keen: 3 } }; p.inv[25] = { id: B.written_book, n: 1, book: { cat: 'lore', rarity: 3, quality: 2 }, name: 'Ash Saga' }; p.inv[26] = { id: B.book, n: 5 };   // books
   p.inv[22] = { id: B.kitchen_slush, n: 2, food: { nutrition: 3 } }; p.inv[23] = { id: B.kitchen_slush, n: 1, food: { nutrition: 7 } };   // dishes of two recipes
   chest[8] = { id: BUN, n: 1, items: [{ id: B.raw_iron, n: 6 }, { id: B.bed, n: 1 }, { id: B.iron_ingot, n: 2 }] };   // an old mixed bundle: comes apart on open
@@ -689,4 +690,32 @@ test('options: a Music toggle beside the slider switches the generative symphoni
   assert.equal(b.length, 1); assert.match(b[0].textContent, /OFF/);
   b[0].onclick(); assert.equal(game.settings.musicOn, true); assert.ok(game.settings.music > 0, 'audible when switched on'); assert.match(b[0].textContent, /ON/);
   game.playing = false; ui.close();
+});
+
+test('food: baskets hold food (soonest to spoil on top), crates hold baskets; pickup joins a basket but never makes one', async () => {
+  const S = await import('../src/stacking.js'), { DAY } = await import('../src/magic/freshness.js');
+  assert.equal(S.familyOf(B.bread), 'food'); assert.equal(S.familyOf(B.cooked_meat), 'food'); assert.equal(S.familyOf(B.wheat_seeds), 'seeds');
+  const basket = { id: B.basket, n: 1, items: [] }, crate = { id: B.provision_crate, n: 1, items: [] };
+  assert.ok(S.bundleAccepts(basket, { id: B.bread, n: 1 })); assert.ok(!S.bundleAccepts(basket, { id: B.raw_iron, n: 1 })); assert.ok(!S.bundleAccepts(bundle([B.feather, 1]), { id: B.bread, n: 1 }), 'food never into a bundle');
+  assert.ok(S.bundleAccepts(crate, basket)); assert.ok(!S.bundleAccepts(crate, { id: B.bread, n: 1 }));
+  const { ui, p, game } = makeGame(); game.ticks = 40 * DAY;
+  const fr = (age) => ({ t: game.ticks - age * DAY });
+  ui.bundlePut(basket, { id: B.bread, n: 4, fr: fr(1) }); ui.bundlePut(basket, { id: B.cooked_meat, n: 2, fr: fr(18) }); ui.bundlePut(basket, { id: B.bread, n: 2 });
+  assert.equal(basket.items[basket.items.length - 1].id, B.cooked_meat, 'the oldest food (soonest to spoil) is on top: eaten first');
+  for (let i = 0; i < 8; i++) assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 1);
+  assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 0, 'a crate takes 8 baskets');
+  p.inv[3] = basket; const before = S.leafCount(basket);
+  assert.equal(ui.pickup(B.bread, 2, { fr: fr(0) }), 0); assert.equal(S.leafCount(basket), before + 2, 'picked-up food joins the basket');
+  const q = makeGame(); q.p.inv[12] = { id: B.bread, n: 3 }; q.ui.pickup(B.cooked_meat, 1);
+  assert.ok(!q.p.inv.some(x => x?.id === B.basket), 'no basket springs up on its own');
+});
+
+test('pantry view: soonest to spoil first with "eat next" lit, a freshness bar and effect badges; the basket icon shows its food', async () => {
+  const { DAY } = await import('../src/magic/freshness.js');
+  const { ui, p, game } = makeGame(); ui.inventory(); game.ticks = 40 * DAY;
+  p.inv[9] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 4, fr: { t: game.ticks - DAY } }, { id: B.cooked_meat, n: 2, fr: { t: game.ticks - 30 * DAY } }] };
+  elFor(ui, p.inv, 9).onmouseenter(ev());
+  const h = ui.tooltip.innerHTML;
+  assert.match(h, /bundle-tip pantry/); assert.match(h, /class="bt food next" data-k="1"/, 'the old meat is next'); assert.match(h, /class="fb"><u style="width:\d+%/);
+  assert.match(ui.bundleSig(p.inv[9]), /^b32408:/); assert.ok(ui.bundleCanvas(p.inv[9]));
 });

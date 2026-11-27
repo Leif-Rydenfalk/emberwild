@@ -18,6 +18,7 @@ import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 }
 import { itemLines } from './tiplines.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
+import { isBasket, isCrate, roomIn, sortBasket, foodAge } from './stacking.js';
 import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
 import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
@@ -221,6 +222,16 @@ export class UI {
     const peek = (id, x, y, s) => { const t = this.iconCanvas(id); if (t) g.drawImage(t, x, y, s, s); };
     if (top[1]) peek(top[1][0], 5, 1, 11); if (top[2]) peek(top[2][0], 16, 1, 11);
     peek(top[0][0], 9, -1, 14);
+    if (isBasket(st) || isCrate(st)) {   // a woven basket (or a slatted crate) with the food heaped above its rim
+      const wood = isCrate(st) ? [150, 104, 58] : [196, 150, 84], dark = wood.map(v => v * 0.6), col = (c) => `rgb(${c.map(v => Math.round(v)).join(',')})`;
+      g.fillStyle = col(wood); g.beginPath(); g.moveTo(5, 17); g.lineTo(27, 17); g.lineTo(24, 30); g.lineTo(8, 30); g.closePath(); g.fill();
+      g.fillStyle = col(dark);
+      if (isCrate(st)) { g.fillRect(5, 17, 22, 2); g.fillRect(6, 23, 20, 1); g.fillRect(8, 29, 16, 1); g.fillRect(9, 17, 1, 13); g.fillRect(22, 17, 1, 13); }
+      else for (let y = 18; y < 30; y += 2) for (let x = 7 + (y & 2); x < 25; x += 4) g.fillRect(x, y, 2, 1);   // the weave
+      g.fillStyle = col(dark.map(v => v * 0.8)); g.fillRect(4, 16, 24, 2);   // the rim
+      g.strokeStyle = 'rgba(20,12,6,0.9)'; g.lineWidth = 1; g.strokeRect(4.5, 16.5, 23, 13.5);
+      cc.set(sig, c); return c;
+    }
     // body: wider and rounder the fuller it is
     const w = 9 + fill * 4, cx = 16, cy = 22, h = 8 + fill * 1.5;
     g.fillStyle = rgb(1); g.beginPath(); g.ellipse(cx, cy, w, h, 0, 0, Math.PI * 2); g.fill();
@@ -327,6 +338,16 @@ export class UI {
   // rarity, pips = quality), icons with counts for the rest; containers inside are marked and open on a click
   containerView(root) {
     const node = this.tipNode(root), back = (this.tipPath || []).length ? '<span class="crumb">◂</span>' : '';
+    if (isBasket(node)) {   // the pantry: soonest to spoil first (it is eaten first), a freshness bar and effect badges each
+      const now = this.game.ticks | 0;
+      const cells = node.items.map((x, k) => [x, k]).reverse().map(([x, k], j) => {
+        const age = foodAge(x, now), fresh = Math.max(0, 1 - age / 3), hue = Math.round(30 + 90 * Math.max(0, 1 - age));
+        const fx = [...(ITEMS[x.id]?.eatFx || []).map(e => e[0]), ...((x.food?.effects || []).map(e => e.key))].slice(0, 3);
+        const badges = fx.map(f => `<b style="color:${EFFECTS[f]?.color || '#fff'}">${EFFECTS[f]?.glyph || '•'}</b>`).join('');
+        return `<span class="bt food${j === 0 ? ' next' : ''}" data-k="${k}"><img src="${ITEMS[x.id]?.iconOf?.(x) || this.icon(x.id)}">${x.n > 1 ? `<i>${x.n}</i>` : ''}<em class="fb"><u style="width:${Math.round(fresh * 100)}%;background:hsl(${hue},70%,45%)"></u></em>${badges ? `<s class="fx">${badges}</s>` : ''}</span>`;
+      }).join('');
+      return `<div class="bundle-tip pantry">${back}${cells}</div>`;
+    }
     if (isBookStack(node)) {
       return `<div class="bundle-tip books">${back}${node.items.map((x, k) => {
         if (isFolio(x)) return `<span class="bt spine sub folio" data-k="${k}" style="--c:#a8845a;--g:#e8dcc0"><i class="q">${leafCount(x)}</i></span>`;
@@ -727,10 +748,12 @@ export class UI {
   bundlePut(b, st) {
     b.items ||= [];
     if (!bundleAccepts(b, st)) return 0;   // another family, or no family: refused (the click swaps instead)
-    const room = CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
+    const room = isBasket(b) || isCrate(b) ? roomIn(b) : CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
     if (isBookStack(b)) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); b.items = sortBooks(b.items); st.n -= k; return k; }   // each book keeps all its data
-    const same = b.items.find(x => x.id === st.id && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
-    st.n -= k; return k;
+    const same = !st.items && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
+    st.n -= k;
+    if (isBasket(b)) sortBasket(b, this.game.ticks | 0);   // the food that spoils soonest on top: eaten first
+    return k;
   }
   // pour bundle `from` into bundle `to` (all of it, or only its last stack); emptied stacks leave `from`
   bundleMerge(to, from, one = false) {
@@ -996,7 +1019,7 @@ export class UI {
   // (main inventory) starts a family bundle there. Returns what did not fit (the caller leaves it on the ground).
   pickup(id, n, extra) {
     const p = this.game.player, d = ITEMS[id], fam0 = famOf(id), BUN = containerFor(fam0);
-    const plain = !extra || !Object.keys(extra).length || fam0 === 'books';   // a book keeps all its data in a book stack
+    const plain = !extra || !Object.keys(extra).length || fam0 === 'books' || fam0 === 'food';   // a book keeps all its data in a book stack
     if (!d || !plain || BUN === undefined || this.game.settings?.autoBundle === false || !this.bundleable({ ...(extra || {}), id, n }) || this.isBundle({ id })) return p.give(id, n, extra);
     const max = d.maxStack || 64, fam = this.familyOf(id), st = { ...(extra || {}), id, n };
     for (let i = 0; i < 36 && st.n; i++) { const s = p.inv[i]; if (s && s.id === id && !s.ench && !s.items && s.n < max && sameExtra({ ...s, n: 0 }, { id, n: 0 })) { const k = Math.min(st.n, max - s.n); s.n += k; st.n -= k; } }
@@ -1004,7 +1027,7 @@ export class UI {
     into(b => (b.items || []).some(x => x.id === id));
     if (fam) into(b => b.items?.length && this.bundleFamily(b) === fam);
     if (st.n && fam && !p.inv.some(s => !s)) { /* full: nothing to save, give() leaves the rest */ }
-    else if (st.n && fam) {
+    else if (st.n && fam && fam !== 'food') {   // food only joins a basket you already have (no basket springs up on its own)
       const j = p.inv.findIndex((s, k) => k >= 9 && k < 36 && s && !s.items && (fam === 'books' || (!s.ench && s.id !== id && Object.keys(s).length <= 3)) && this.familyOf(s.id) === fam);
       if (j >= 0) {
         const loose = p.inv[j], b = { id: BUN, n: 1, items: [] };
