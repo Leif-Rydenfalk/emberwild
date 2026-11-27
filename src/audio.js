@@ -7,7 +7,7 @@
 import { system, UI_SCREENS } from './registry.js';
 import { BLOCKS, ITEMS } from './blocks.js';
 import { familyOf, familyOfSound, materialSound } from './audio/materials.js';
-import { voiceOf, speak, mobStep, MOB_SAMPLES } from './audio/voices.js';
+import { voiceOf, speak, mobStep, MOB_SAMPLES, mobSample } from './audio/voices.js';
 import { Ambience } from './audio/ambience.js';
 import { Music } from './audio/music.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
@@ -343,6 +343,10 @@ export class Audio {
   // ---------------------------------------------------------------- game API (kept compatible)
   tone(t, freq, dur, vol, type = 'sine', slide = 0, dest) {
     if (!this.ctx) return;
+    if (dest !== this.musicBus && type === 'sine') {          // a bare sine for an effect (the magic aura): a designed sound in its place
+      const now = this.ctx.currentTime; if (now < (this.toneAt || 0)) return; this.toneAt = now + 4;
+      if (this.playCatalog(freq < 120 ? 'heav_void_halo' : 'heav_432', { vol: Math.min(0.12, vol * 12), prio: 0, bus: 'amb' })) return;
+    }
     const music = dest === this.musicBus, now = this.ctx.currentTime;
     if (music) this.jukeboxUntil = Math.max(this.jukeboxUntil, t + dur + 4);     // a jukebox is playing: the score waits
     if (t - now > 0.25) { this.later(t, (tt) => this.tone(tt, freq, dur, vol, type, slide, dest), music ? 'jukebox' : null); return; }   // notes far ahead wait in the scheduler
@@ -411,7 +415,7 @@ export class Audio {
       case 'level': o.size = this.game?.player?.level; break;
       case 'door': { const s = this.lastSet, d = s && BLOCKS[s.b]; if (d && (d.door || d.trapdoor || d.gate)) { o.def = d; o.pos = { x: s.x + 0.5, y: s.y + 0.5, z: s.z + 0.5 }; } break; }
       case 'chest': if (this.chestAt) { Object.assign(o, this.chestAt); this.chestOpen = this.chestAt; this.chestAt = null; } break;
-      case 'eat': case 'swim': o.drink = this.drinking(); break;
+      case 'eat': case 'swim': case 'gulp': o.drink = this.drinking(); o.food = this.foodKind(); break;
       case 'kiln': o.pos = null; break;
       default: if (name.startsWith('equip_') && !SAMPLED[name]) { o.material = name.slice(6) === 'leather' ? 'cloth' : name.slice(6); return this.sfx('equip', o); }
     }
@@ -448,6 +452,12 @@ export class Audio {
     if (v) { this.bank.layers(v, e.l); this.done(v); }
     return true;
   }
+  // what is being eaten, by its name: crunchy, soft, meat, soup or drink
+  foodKind() {
+    const h = this.game?.player?.held?.(), n = (h && ITEMS[h.id]?.name) || '';
+    return DRINKS.test(n) ? 'drink' : /stew|soup|broth|porridge/.test(n) ? 'soup' : /beef|pork|meat|chicken|mutton|rabbit|steak|fish|fin$|cod|salmon|venison|cinder_pork/.test(n) ? 'meat'
+      : /bread|cake|pie|potato|bun|loaf|dumpling|honey/.test(n) ? 'soft' : 'crunchy';
+  }
   drinking() { const h = this.game?.player?.held?.(), d = h && ITEMS[h.id]; return !!(d && DRINKS.test(d.name)); }
   mute(name) { this.muted[name] = true; if (!this.muteQ) { this.muteQ = true; microtask(() => { this.muted = {}; this.muteQ = false; }); } }
   defer(name, o) { this.deferred.push([name, o]); if (!this.flushQ) { this.flushQ = true; microtask(() => this.flush()); } }
@@ -472,13 +482,20 @@ export class Audio {
     let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
     const baby = e?.age < 0 ? 1.35 : 1;
-    const rec = MOB_SAMPLES[type] || (voice.name === 'bleat' ? 'sheep' : null);
-    if (rec && (kind !== 'attack') && this.bank.has(rec)) {          // a recorded animal
-      const v = this.voice(kind === 'idle' ? 0 : 1, pos, 40, vol * 1.25); if (!v) return;
-      const big = Math.pow(Math.max(0.3, e ? weightOf(e) : 1), -0.08);
-      this.bank.layers(v, [[rec, (kind === 'hurt' ? 1.2 : kind === 'death' ? 0.82 : 1) * baby * big * (voice.pitch || 1) ** 0.3, 1]], { lp: kind === 'death' ? 2500 : 0 }); this.done(v); return;
-    }
+    if (this.mobRecorded(type, kind, e, pos, vol, baby)) return;
     speak(this, voice, kind, { pos, vol, pitch: baby });
+  }
+  // a mob's recorded voice: its recording family, pitched and darkened by size; hurt higher, death lower and
+  // slower, an attack its growl or hiss; false until the recordings have loaded (the formant synthesis plays then)
+  mobRecorded(type, kind, e, pos, vol, baby = 1) {
+    const r = mobSample(type) || (type === 'woolback' ? { s: 'sheep' } : null); if (!r) return false;
+    const name = kind === 'attack' && r.attack ? r.attack : kind === 'idle' && r.idle2 && Math.random() < 0.3 ? r.idle2 : r.s;
+    if (!this.bank.has(name)) return false;
+    const wt = e ? weightOf(e) : 1, size = Math.pow(Math.max(0.2, wt), -0.12), rate = (r.rate || 1) * size * baby * (kind === 'hurt' ? 1.18 : kind === 'death' ? 0.8 : kind === 'attack' ? 1.05 : 1);
+    const v = this.voice(kind === 'idle' ? 0 : 1, pos, 40, vol * 1.25, 'mob'); if (!v) return true;
+    const n = r.burst || 1, lp = Math.min(r.lp || 16000, kind === 'death' ? 2500 : 16000, wt > 2 ? 5000 : 16000);
+    this.bank.layers(v, Array.from({ length: n }, (_, k) => [name, rate * (0.97 + Math.random() * 0.06), k ? 0.75 : 1, k * (r.gap || 0.06)]), { lp: lp < 16000 ? lp : 0 });
+    this.done(v); return true;
   }
   findMob(type, kind, dist) {
     const list = this.game?.entities?.list, L = this.game?.player?.pos; if (!list || !L) return null;
@@ -672,7 +689,7 @@ export class Audio {
       let s = this.mobSeen.get(e);
       if (!s) { s = { a: e.attackAnim || 0, w: e.walk || 0 }; this.mobSeen.set(e, s); continue; }
       const a = e.attackAnim || 0;
-      if (a > s.a) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
+      if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
       s.a = a;
       // footfalls per leg from the walk cycle (unless the mob's animation sends them as 'footfall' events)
       const w = e.walk || 0, dw = w - s.w; s.w = w;

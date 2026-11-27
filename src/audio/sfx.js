@@ -292,6 +292,16 @@ export const SAMPLED = {
   boss_down: () => L([['bell', 0.6, 1]], 0.32),
   death: () => L([['hit_heavy', 0.7, 1]], 0.32),
   gate: () => L([['bell', 0.5, 1]], 0.3),
+  // eating and drinking by what it is (real recordings), the end of a meal a soft swallow
+  eat: (o) => o.drink ? L([['drink_gulp', 1, 1]], 0.2) : L([[{ crunchy: 'eat_crunch', soft: 'eat_soft', meat: 'eat_meat', soup: 'eat_slurp' }[o.food] || 'eat_crunch', 1, 1]], 0.2),
+  gulp: () => L([['drink_gulp', 1, 1]], 0.2),
+  burp: () => L([['eat_swallow', 1, 1]], 0.16),
+  fuse: () => L([['fx_fuse', 1, 1]], 0.18),
+  shoot: () => L([['whoosh', 0.8, 1], ['fx_fuse', 1.3, 0.5]], 0.24),
+  boss: () => L([['fx_horn', 0.7, 1]], 0.3, { maxD: 200 }),
+  raidhorn: () => L([['fx_horn', 1, 1]], 0.32),
+  teleport: () => L([['fx_teleport', 1, 1]], 0.22),
+  beacon_off: () => L([['fx_teleport', 0.6, 1]], 0.2),
   // names other packages play
   equip_leather: () => L([['cloth', 1, 1]], 0.22), equip_iron: () => L([['metal_gear', 1.1, 0.8], ['cloth', 1, 0.6]], 0.2),
   equip_gold: () => L([['metal_gear', 1.25, 0.8], ['cloth', 1, 0.5]], 0.18), equip_diamond: () => L([['cloth', 1, 0.8], ['ui_glass', 1, 0.3]], 0.2),

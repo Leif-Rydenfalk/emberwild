@@ -725,6 +725,13 @@ export function lightRGBAt(world, x, y, z, out) {
   out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.3 * tb + am.r;
   out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.55 * tb + am.g;
   out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 0.95 * tb + am.b;
+  // Vibrant: the traced light list (every light block within ~24 blocks) lights mobs, items and particles too,
+  // with the same small-pool curve as the surfaces (no occlusion here)
+  if (u.vibOn?.value > 0.5 && u.pLightN?.value > 0) {
+    const P = u.pLights.value, Cc = u.pLightCol.value; let r = 0, g = 0, b2 = 0;
+    for (let i = 0; i < u.pLightN.value; i++) { const l = P[i], d = Math.hypot(x - l.x, y - l.y, z - l.z), f = Math.max(0, 1 - d / (l.w * 0.75)), k = f * f * f * 2.3; r += Cc[i].x * k; g += Cc[i].y * k; b2 += Cc[i].z * k; }
+    out[0] = Math.max(out[0], out[0] - 2.3 * tb + r); out[1] = Math.max(out[1], out[1] - 1.55 * tb + g); out[2] = Math.max(out[2], out[2] - 0.95 * tb + b2);
+  }
   return out;
 }
 export function litAt(world, x, y, z) {

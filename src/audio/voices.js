@@ -334,7 +334,32 @@ export const MOB_VOICES = {
   barn_owl: ['critter', 0.8], firefly: ['mite', 1.8],
 };
 // recorded CC0 calls where one fits the animal (idle; hurt and death pitch it): mob type -> sample
-export const MOB_SAMPLES = { woolback: 'sheep', lowhorn: 'town_cow', cluckling: 'town_chicken', snoutling: 'town_pig', dunrunner: 'town_horse', longear: 'town_horse', muleling: 'town_horse', greymaw: 'wolf', barn_owl: 'owl', songbird: 'bird', wild_boar: 'town_pig' };
+// every mob a recording (CC0, assets/sfx/mobs and town): a name, or { s, attack, burst, gap, rate, lp } per type;
+// pitch and darkness follow the mob's size in the engine; the formant synthesis only plays until they load
+const R_ = (s, o = {}) => ({ s, ...o });
+export const MOB_SAMPLES = {
+  woolback: 'sheep', lowhorn: 'town_cow', cluckling: 'town_chicken', snoutling: 'town_pig', dunrunner: 'town_horse', longear: R_('town_horse', { rate: 0.8 }), muleling: R_('town_horse', { rate: 0.88 }),
+  greymaw: R_('wolf', { attack: 'mob_growl' }), barn_owl: 'owl', songbird: 'bird', wild_boar: 'town_pig', cinder_boar: R_('town_pig', { rate: 0.8, attack: 'mob_growl' }), ember_haggler: R_('mob_grunt', { rate: 0.9 }),
+  craghorn: 'mob_goat', packhorn: R_('mob_goat', { rate: 0.8 }), fallow_deer: R_('mob_goat', { rate: 1.15 }), burrowkit: 'mob_squeak', mireling: R_('mob_squeak', { rate: 0.8 }),
+  hearthcat: R_('mob_cat', { idle2: 'mob_purr', attack: 'mob_hiss' }), duskfox: 'mob_fox', bloomwing: 'mob_bee', gleaner: R_('mob_bee', { rate: 1.2 }), firefly: R_('mob_bee', { rate: 1.6, lp: 3000 }),
+  silverfin: R_('water_step', { rate: 1.2 }), rosefin: R_('water_step', { rate: 1.1 }), glassfish: R_('water_step', { rate: 1.35 }), spinepuff: R_('water_splash', { rate: 1.3 }), inkling: R_('water_stroke', { rate: 0.8 }),
+  tidesong: 'mob_dolphin', shellback: R_('box_open', { rate: 0.8 }), croaker: 'mob_frog', ash_strider: R_('mob_frog', { rate: 0.7 }),
+  mirewalker: 'mob_zombie', hollowed_folk: R_('mob_zombie', { rate: 1.1 }), dune_walker: R_('mob_zombie', { rate: 0.9, lp: 3000 }), tidewalker: R_('mob_zombie', { rate: 0.85, lp: 1800 }),
+  bog_body: R_('mob_zombie', { rate: 0.8, lp: 2000 }), grave_knight: R_('mob_zombie', { rate: 0.75 }),
+  bone_archer: R_('dig_wood', { rate: 1.9, burst: 5, gap: 0.05 }), frost_archer: R_('dig_wood', { rate: 2.1, burst: 5, gap: 0.05 }), bog_archer: R_('dig_wood', { rate: 1.6, burst: 5, gap: 0.06, lp: 2500 }),
+  cinder_skeleton: R_('dig_wood', { rate: 1.5, burst: 6, gap: 0.05 }), bone_rider: R_('dig_wood', { rate: 1.4, burst: 7, gap: 0.05 }),
+  crawler: R_('mob_hiss', { attack: 'mob_chitter' }), vein_crawler: R_('mob_hiss', { rate: 0.85, attack: 'mob_chitter' }), glow_crawler: R_('mob_chitter', { rate: 1.1 }), stone_mite: R_('mob_chitter', { rate: 1.4 }), burrower: R_('mob_chitter', { rate: 0.9 }),
+  bloomer: R_('mob_hiss', { rate: 1.3, lp: 4000 }), cinder_imp: R_('mob_screech', { rate: 1.2 }), rift_wisp: R_('mob_screech', { rate: 1.4, lp: 5000 }), hushwing: R_('mob_screech', { rate: 0.8 }), duskbat: R_('mob_squeak', { rate: 1.7 }),
+  magma_blob: R_('slime', { rate: 0.7 }), gel_cube_s: R_('slime', { rate: 1.3 }), gel_cube_m: 'slime', gel_cube_l: R_('slime', { rate: 0.65 }),
+  voidling: 'mob_ghost', hollow_warden: R_('mob_roar', { rate: 0.7 }), ashen_triad: R_('mob_roar', { rate: 0.85, burst: 3, gap: 0.12 }), listener: R_('mob_growl', { rate: 0.6, attack: 'mob_roar' }),
+  ironhorn: R_('mob_roar', { rate: 0.8, attack: 'mob_roar' }), frostbear: R_('mob_growl', { rate: 0.75, attack: 'mob_roar' }), deep_stalker: R_('mob_growl', { rate: 0.65, attack: 'mob_roar' }),
+  bog_crone: 'mob_cackle', hearthfolk: 'mob_hum', villager: 'mob_hum', wayfarer: R_('mob_hum', { rate: 0.9 }), sworn: R_('mob_grunt', { rate: 0.95 }),
+  reaver: 'mob_grunt', reaver_captain: R_('mob_grunt', { rate: 0.85 }), cleaver: R_('mob_grunt', { rate: 1.05 }), warlord: R_('mob_grunt', { rate: 0.8 }),
+  hexwright: R_('mob_ghost', { rate: 1.1 }), gloom_magus: R_('mob_ghost', { rate: 0.95 }), mirror_magus: R_('mob_ghost', { rate: 1.2 }), mirror_image: R_('mob_ghost', { rate: 1.3, lp: 4000 }),
+  bellward: R_('metal_gear', { rate: 0.6, attack: 'anvil' }), pale_shell: R_('box_open', { rate: 1.1 }), gale_wisp: R_('whoosh', { rate: 0.8 }),
+  tide_sentinel: R_('mob_dolphin', { rate: 0.7, lp: 1800 }), elder_sentinel: R_('mob_dolphin', { rate: 0.5, lp: 1400 }),
+};
+export const mobSample = (type) => { const r = MOB_SAMPLES[type]; return !r ? null : typeof r === 'string' ? { s: r } : r; };
 
 // type + def -> { arche, pitch, name, explicit }; never null
 export function voiceOf(type, def = {}) {

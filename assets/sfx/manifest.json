@@ -2468,5 +2468,582 @@
     "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
    }
   ]
+ },
+ "eat_crunch": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/eat_crunch_0.ogg",
+    "dur": 0.834,
+    "src": "../fs/e_crunch/822335.ogg"
+   },
+   {
+    "f": "items/eat_crunch_1.ogg",
+    "dur": 0.899,
+    "src": "../fs/e_crunch/518049.ogg"
+   },
+   {
+    "f": "items/eat_crunch_2.ogg",
+    "dur": 0.752,
+    "src": "../fs/e_crunch2/507453.ogg"
+   },
+   {
+    "f": "items/eat_crunch_3.ogg",
+    "dur": 0.888,
+    "src": "../fs/e_crunch/494568.ogg"
+   },
+   {
+    "f": "items/eat_crunch_4.ogg",
+    "dur": 0.9,
+    "src": "../fs/e_crunch/494568.ogg"
+   },
+   {
+    "f": "items/eat_crunch_5.ogg",
+    "dur": 0.9,
+    "src": "../fs/e_crunch2/362024.ogg"
+   },
+   {
+    "f": "items/eat_crunch_6.ogg",
+    "dur": 0.9,
+    "src": "../fs/e_crunch2/362024.ogg"
+   }
+  ]
+ },
+ "eat_soft": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/eat_soft_0.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_bread/320675.ogg"
+   },
+   {
+    "f": "items/eat_soft_1.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_bread/320675.ogg"
+   },
+   {
+    "f": "items/eat_soft_2.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_bread/320675.ogg"
+   },
+   {
+    "f": "items/eat_soft_3.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_bread/235905.ogg"
+   },
+   {
+    "f": "items/eat_soft_4.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_bread/235905.ogg"
+   }
+  ]
+ },
+ "eat_meat": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/eat_meat_0.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_meat/819496.ogg"
+   },
+   {
+    "f": "items/eat_meat_1.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_meat/819496.ogg"
+   },
+   {
+    "f": "items/eat_meat_2.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_meat/819496.ogg"
+   },
+   {
+    "f": "items/eat_meat_3.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_meat/819496.ogg"
+   },
+   {
+    "f": "items/eat_meat_4.ogg",
+    "dur": 0.8,
+    "src": "../fs/e_meat/819496.ogg"
+   }
+  ]
+ },
+ "eat_slurp": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/eat_slurp_0.ogg",
+    "dur": 1.244,
+    "src": "../fs/e_slurp/872130.ogg"
+   },
+   {
+    "f": "items/eat_slurp_1.ogg",
+    "dur": 1.3,
+    "src": "../fs/e_slurp/447388.ogg"
+   },
+   {
+    "f": "items/eat_slurp_2.ogg",
+    "dur": 1.299,
+    "src": "../fs/e_slurp/447388.ogg"
+   }
+  ]
+ },
+ "drink_gulp": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/drink_gulp_0.ogg",
+    "dur": 0.893,
+    "src": "../fs/e_gulp/187951.ogg"
+   },
+   {
+    "f": "items/drink_gulp_1.ogg",
+    "dur": 0.662,
+    "src": "../fs/e_gulp/534336.ogg"
+   },
+   {
+    "f": "items/drink_gulp_2.ogg",
+    "dur": 0.898,
+    "src": "../fs/e_gulp/723602.ogg"
+   },
+   {
+    "f": "items/drink_gulp_3.ogg",
+    "dur": 0.9,
+    "src": "../fs/e_gulp/772532.ogg"
+   },
+   {
+    "f": "items/drink_gulp_4.ogg",
+    "dur": 0.9,
+    "src": "../fs/e_gulp/772532.ogg"
+   }
+  ]
+ },
+ "eat_swallow": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/eat_swallow_0.ogg",
+    "dur": 0.775,
+    "src": "../fs/e_swallow/614488.ogg"
+   },
+   {
+    "f": "items/eat_swallow_1.ogg",
+    "dur": 0.382,
+    "src": "../fs/e_swallow/725310.ogg"
+   }
+  ]
+ },
+ "mob_cat": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_cat_0.ogg",
+    "dur": 1.545,
+    "src": "../fs/m_cat/110011.ogg"
+   },
+   {
+    "f": "mobs/mob_cat_1.ogg",
+    "dur": 1.382,
+    "src": "../fs/m_cat/732521.ogg"
+   },
+   {
+    "f": "mobs/mob_cat_2.ogg",
+    "dur": 1.054,
+    "src": "../fs/m_cat/508686.ogg"
+   },
+   {
+    "f": "mobs/mob_cat_3.ogg",
+    "dur": 0.961,
+    "src": "../fs/m_cat/795848.ogg"
+   }
+  ]
+ },
+ "mob_purr": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_purr_0.ogg",
+    "dur": 2.5,
+    "src": "../fs/m_purr/807969.ogg"
+   },
+   {
+    "f": "mobs/mob_purr_1.ogg",
+    "dur": 2.5,
+    "src": "../fs/m_purr/807969.ogg"
+   },
+   {
+    "f": "mobs/mob_purr_2.ogg",
+    "dur": 0.758,
+    "src": "../fs/m_purr/418160.ogg"
+   }
+  ]
+ },
+ "mob_fox": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_fox_0.ogg",
+    "dur": 1.5,
+    "src": "../fs/m_fox/173208.ogg"
+   },
+   {
+    "f": "mobs/mob_fox_1.ogg",
+    "dur": 0.63,
+    "src": "../fs/m_fox/420449.ogg"
+   },
+   {
+    "f": "mobs/mob_fox_2.ogg",
+    "dur": 0.621,
+    "src": "../fs/m_fox/420452.ogg"
+   }
+  ]
+ },
+ "mob_goat": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_goat_0.ogg",
+    "dur": 1.196,
+    "src": "../fs/m_goat/677217.ogg"
+   },
+   {
+    "f": "mobs/mob_goat_1.ogg",
+    "dur": 1.375,
+    "src": "../fs/m_goat/677220.ogg"
+   },
+   {
+    "f": "mobs/mob_goat_2.ogg",
+    "dur": 1.6,
+    "src": "../fs/m_goat/495688.ogg"
+   }
+  ]
+ },
+ "mob_squeak": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_squeak_0.ogg",
+    "dur": 0.198,
+    "src": "../fs/m_squeak/684866.ogg"
+   },
+   {
+    "f": "mobs/mob_squeak_1.ogg",
+    "dur": 0.8,
+    "src": "../fs/m_squeak/154381.ogg"
+   }
+  ]
+ },
+ "mob_bee": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_bee_0.ogg",
+    "dur": 2.2,
+    "src": "../fs/m_bee/528935.ogg"
+   },
+   {
+    "f": "mobs/mob_bee_1.ogg",
+    "dur": 2.2,
+    "src": "../fs/m_bee/528935.ogg"
+   },
+   {
+    "f": "mobs/mob_bee_2.ogg",
+    "dur": 2.2,
+    "src": "../fs/m_bee/582684.ogg"
+   }
+  ]
+ },
+ "mob_zombie": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_zombie_0.ogg",
+    "dur": 2.4,
+    "src": "../fs/m_zombie/196723.ogg"
+   },
+   {
+    "f": "mobs/mob_zombie_1.ogg",
+    "dur": 2.119,
+    "src": "../fs/m_zombie/353063.ogg"
+   },
+   {
+    "f": "mobs/mob_zombie_2.ogg",
+    "dur": 2.4,
+    "src": "../fs/m_zombie/555417.ogg"
+   },
+   {
+    "f": "mobs/mob_zombie_3.ogg",
+    "dur": 2.4,
+    "src": "../fs/m_zombie/213509.ogg"
+   }
+  ]
+ },
+ "mob_chitter": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_chitter_0.ogg",
+    "dur": 1.372,
+    "src": "../fs/m_chitter/800277.ogg"
+   }
+  ]
+ },
+ "mob_hiss": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_hiss_0.ogg",
+    "dur": 1.8,
+    "src": "../fs/m_hiss/553374.ogg"
+   },
+   {
+    "f": "mobs/mob_hiss_1.ogg",
+    "dur": 1.799,
+    "src": "../fs/m_hiss/578484.ogg"
+   },
+   {
+    "f": "mobs/mob_hiss_2.ogg",
+    "dur": 0.859,
+    "src": "../fs/m_hiss/343928.ogg"
+   }
+  ]
+ },
+ "mob_growl": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_growl_0.ogg",
+    "dur": 0.896,
+    "src": "../fs/m_growl/829986.ogg"
+   },
+   {
+    "f": "mobs/mob_growl_1.ogg",
+    "dur": 1.237,
+    "src": "../fs/m_growl/372537.ogg"
+   },
+   {
+    "f": "mobs/mob_growl_2.ogg",
+    "dur": 2.4,
+    "src": "../fs/m_growl2/571386.ogg"
+   },
+   {
+    "f": "mobs/mob_growl_3.ogg",
+    "dur": 0.836,
+    "src": "../fs/m_growl2/389653.ogg"
+   }
+  ]
+ },
+ "mob_roar": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_roar_0.ogg",
+    "dur": 3.5,
+    "src": "../fs/m_roar/615886.ogg"
+   },
+   {
+    "f": "mobs/mob_roar_1.ogg",
+    "dur": 1.556,
+    "src": "../fs/m_roar/491443.ogg"
+   },
+   {
+    "f": "mobs/mob_roar_2.ogg",
+    "dur": 1.323,
+    "src": "../fs/m_roar/429124.ogg"
+   }
+  ]
+ },
+ "mob_screech": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_screech_0.ogg",
+    "dur": 0.5,
+    "src": "../fs/m_screech/394638.ogg"
+   },
+   {
+    "f": "mobs/mob_screech_1.ogg",
+    "dur": 1.6,
+    "src": "../fs/m_screech/436572.ogg"
+   }
+  ]
+ },
+ "mob_hum": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_hum_0.ogg",
+    "dur": 0.506,
+    "src": "../fs/m_hum/699008.ogg"
+   },
+   {
+    "f": "mobs/mob_hum_1.ogg",
+    "dur": 0.684,
+    "src": "../fs/m_hum/697497.ogg"
+   }
+  ]
+ },
+ "mob_grunt": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_grunt_0.ogg",
+    "dur": 0.635,
+    "src": "../fs/m_grunt/786287.ogg"
+   },
+   {
+    "f": "mobs/mob_grunt_1.ogg",
+    "dur": 1.0,
+    "src": "../fs/m_grunt/536751.ogg"
+   },
+   {
+    "f": "mobs/mob_grunt_2.ogg",
+    "dur": 0.465,
+    "src": "../fs/m_grunt/795468.ogg"
+   },
+   {
+    "f": "mobs/mob_grunt_3.ogg",
+    "dur": 0.899,
+    "src": "../fs/m_grunt/682137.ogg"
+   }
+  ]
+ },
+ "mob_cackle": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_cackle_0.ogg",
+    "dur": 2.492,
+    "src": "../fs/m_cackle/348142.ogg"
+   },
+   {
+    "f": "mobs/mob_cackle_1.ogg",
+    "dur": 2.5,
+    "src": "../fs/m_cackle/857070.ogg"
+   }
+  ]
+ },
+ "mob_dolphin": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_dolphin_0.ogg",
+    "dur": 2.0,
+    "src": "../fs/m_dolphin/456151.ogg"
+   }
+  ]
+ },
+ "mob_ghost": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_ghost_0.ogg",
+    "dur": 3.0,
+    "src": "../fs/m_ghost/338344.ogg"
+   },
+   {
+    "f": "mobs/mob_ghost_1.ogg",
+    "dur": 1.131,
+    "src": "../fs/m_ghost/507451.ogg"
+   }
+  ]
+ },
+ "mob_frog": {
+  "cat": "mobs",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "mobs/mob_frog_0.ogg",
+    "dur": 0.9,
+    "src": "../fs/frogs/502204.ogg"
+   },
+   {
+    "f": "mobs/mob_frog_1.ogg",
+    "dur": 0.9,
+    "src": "../fs/frogs/502204.ogg"
+   },
+   {
+    "f": "mobs/mob_frog_2.ogg",
+    "dur": 0.9,
+    "src": "../fs/frogs/502204.ogg"
+   },
+   {
+    "f": "mobs/mob_frog_3.ogg",
+    "dur": 0.9,
+    "src": "../fs/frogs/502204.ogg"
+   }
+  ]
+ },
+ "fx_fuse": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/fx_fuse_0.ogg",
+    "dur": 1.522,
+    "src": "../fs/x_fuse/237407.ogg"
+   },
+   {
+    "f": "items/fx_fuse_1.ogg",
+    "dur": 1.8,
+    "src": "../fs/x_fuse/237402.ogg"
+   }
+  ]
+ },
+ "fx_teleport": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/fx_teleport_0.ogg",
+    "dur": 1.798,
+    "src": "../fs/x_teleport/714261.ogg"
+   },
+   {
+    "f": "items/fx_teleport_1.ogg",
+    "dur": 1.786,
+    "src": "../fs/x_teleport/563542.ogg"
+   }
+  ]
+ },
+ "fx_horn": {
+  "cat": "items",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "items/fx_horn_0.ogg",
+    "dur": 4.313,
+    "src": "../fs/x_horn/539956.ogg"
+   },
+   {
+    "f": "items/fx_horn_1.ogg",
+    "dur": 4.5,
+    "src": "../fs/x_horn/720204.ogg"
+   }
+  ]
  }
 }

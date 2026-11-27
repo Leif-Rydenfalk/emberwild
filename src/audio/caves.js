@@ -212,7 +212,9 @@ export class CaveScape {
     if (dark && t > this.heartAt) {
       this.heartAt = t + (1.05 - fear * 0.45 - this.exert * 0.25);
       const v = A.voice(2, null, 0, (0.05 + fear * 0.08) * q, 'player'); if (v) {
-        A.osc(v, v.t, { f: 52, to: 36, dur: 0.16, w: 'sine', g: 1, env: 'perc' }); A.osc(v, v.t + 0.26, { f: 48, to: 34, dur: 0.18, w: 'sine', g: 0.7, env: 'perc' });
+        const kick = A.catalogBuffer?.('drum_0');              // the synth's sub kick, muffled: a heartbeat, not a beep
+        if (kick) { A.sample(v, v.t, kick, { rate: 0.5, g: 1, lp: 180 }); A.sample(v, v.t + 0.26, kick, { rate: 0.48, g: 0.7, lp: 160 }); }
+        else { A.noise(v, v.t, { type: 'lowpass', f: 90, q: 0, dur: 0.16, buf: 'brown', g: 1 }); A.noise(v, v.t + 0.26, { type: 'lowpass', f: 80, q: 0, dur: 0.18, buf: 'brown', g: 0.7 }); }
         A.done(v);
       }
     }

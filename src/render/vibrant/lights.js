@@ -6,7 +6,7 @@ import * as THREE from '../../../vendor/three.module.js';
 import { BLOCKS } from '../../blocks.js';
 import { lightColor } from '../../light.js';
 
-export const MAX_LIGHTS = 8;
+export const MAX_LIGHTS = 32;   // every light block within ~24 blocks in practice (GI milestone 1)
 
 export class PointLights {
   constructor(game) {
@@ -22,7 +22,7 @@ export class PointLights {
     this.t = 20;
     const g = this.game, w = g.world, p = g.camera.position, E = this.emit, found = [];
     const pcx = Math.floor(p.x / 16), pcy = Math.floor(p.y / 16), pcz = Math.floor(p.z / 16);
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
       const col = w.chunks?.get?.(w.key(pcx + dx, pcz + dz)); if (!col) continue;
       for (let dy = -1; dy <= 1; dy++) {
         const cy = pcy + dy, s = col.secs?.get(cy); if (!s) continue;

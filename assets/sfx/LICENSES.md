@@ -38,7 +38,7 @@ other licence listed). I confirmed Kenney's licence on the asset page and in the
 
 From Freesound, every one checked on its own page: the licence field reads "Creative Commons 0" and no other licence. We use the site's HQ previews of these CC0 sounds. The manifest lists the sound id as the file name (`../fs/<group>/<id>.ogg`).
 
-Medieval check (2026-11-27): every recording's tags were searched for modern sounds (traffic, street, city, engines, sirens, music, phones, vehicles), and the beds were measured for steady low rumble (distant roads). Removed: a Vienna street market, an Irish pub with music, a stadium crowd, a school campus, a cartoon cowbell, church bells tagged as a music sample, skateboard wheels, a city dawn chorus, an indoor rainforest exhibit, a desert night with people, an urban park in rain, a human owl imitation. Crowd, market, tavern, children and panic beds are processed so no word can be made out: several offset, slightly detuned copies mixed and low-passed (the `babble` note below). Nature beds are high-passed against far rumble. Water (2026-11-27, replacing the synth and the older river loops): brook, river, falls, lake, shore, surf and underwater recordings were chosen by spectrum (no tonal hum, no rumble, no hiss-only takes) and softened (high-pass 80 Hz, low-pass 5-7.5 kHz, highs -4 dB); swim strokes and water steps are cut from swimming and water-movement recordings.
+Medieval check (2026-11-27): every recording's tags were searched for modern sounds (traffic, street, city, engines, sirens, music, phones, vehicles), and the beds were measured for steady low rumble (distant roads). Removed: a Vienna street market, an Irish pub with music, a stadium crowd, a school campus, a cartoon cowbell, church bells tagged as a music sample, skateboard wheels, a city dawn chorus, an indoor rainforest exhibit, a desert night with people, an urban park in rain, a human owl imitation. Crowd, market, tavern, children and panic beds are processed so no word can be made out: several offset, slightly detuned copies mixed and low-passed (the `babble` note below). Nature beds are high-passed against far rumble. Water (2026-11-27, replacing the synth and the older river loops): brook, river, falls, lake, shore, surf and underwater recordings were chosen by spectrum (no tonal hum, no rumble, no hiss-only takes) and softened (high-pass 80 Hz, low-pass 5-7.5 kHz, highs -4 dB); swim strokes and water steps are cut from swimming and water-movement recordings. Eating and creatures (2026-11-27, replacing synth tones): chewing, crunching, slurping and gulping recordings by food kind; cat, fox, goat, squeaks, bees, zombies, hisses, chitters, growls, roars, screeches, hums, grunts, a cackle, a dolphin, a ghost, frogs (cut from the swamp recording); a fuse, a teleport, war horns. Tags were checked for modern or cartoon sounds (a phone glitch, a sci-fi teleport and cartoon squeaks and bees were left out).
 
 | sound | author | used for (processing) | CC0 proof |
 |---|---|---|---|
@@ -61,9 +61,25 @@ Medieval check (2026-11-27): every recording's tags were searched for modern sou
 | Animal Dog Bark And Growl 01.wav | abhisheky948 | town_dog | <https://freesound.org/people/abhisheky948/sounds/625501/> (License: Creative Commons 0) |
 | Drone Synth Dark Dramatic Atmo Background Cinematic | szegvari | bed_void | <https://freesound.org/people/szegvari/sounds/585150/> (License: Creative Commons 0) |
 | High-Frequency Scratches over a Deep Drone in a Vast Reverberant Space | bassimat | bed_void | <https://freesound.org/people/bassimat/sounds/867250/> (License: Creative Commons 0) |
+| Eating a Toastie.wav | squashy555 | eat_soft | <https://freesound.org/people/squashy555/sounds/235905/> (License: Creative Commons 0) |
+| eating a croissant 01.wav | inbeeld | eat_soft | <https://freesound.org/people/inbeeld/sounds/320675/> (License: Creative Commons 0) |
+| Biting into an apple.wav | 775noise | eat_crunch | <https://freesound.org/people/775noise/sounds/494568/> (License: Creative Commons 0) |
+| Apple Munch.wav | GentlemanWalrus | eat_crunch | <https://freesound.org/people/GentlemanWalrus/sounds/518049/> (License: Creative Commons 0) |
+| apple crunch eat sound | kirikkola | eat_crunch | <https://freesound.org/people/kirikkola/sounds/822335/> (License: Creative Commons 0) |
+| Crunchy cookie eating.wav | Morgan169 | eat_crunch | <https://freesound.org/people/Morgan169/sounds/362024/> (License: Creative Commons 0) |
+| Eat_Crunchy.mp3 | schoman3 | eat_crunch | <https://freesound.org/people/schoman3/sounds/507453/> (License: Creative Commons 0) |
+| Drink gulp.wav | ZacMakesLOUDNoises | drink_gulp | <https://freesound.org/people/ZacMakesLOUDNoises/sounds/187951/> (License: Creative Commons 0) |
+| Drink_Gulp.mp3 | Defaultv | drink_gulp | <https://freesound.org/people/Defaultv/sounds/534336/> (License: Creative Commons 0) |
+| Drinking Tea From a Cup Slowly | R1nkata | drink_gulp | <https://freesound.org/people/R1nkata/sounds/723602/> (License: Creative Commons 0) |
+| Gulp - Gulp | yuliana_yurukova | drink_gulp | <https://freesound.org/people/yuliana_yurukova/sounds/772532/> (License: Creative Commons 0) |
+| Gross horror eating sounds | LUMEdev | eat_meat | <https://freesound.org/people/LUMEdev/sounds/819496/> (License: Creative Commons 0) |
+| sipping a coffee | florianreichelt | eat_slurp | <https://freesound.org/people/florianreichelt/sounds/447388/> (License: Creative Commons 0) |
+| Slurping soup  making noise -  tomando sopa fazendo barulho | levi_cunha | eat_slurp | <https://freesound.org/people/levi_cunha/sounds/872130/> (License: Creative Commons 0) |
+| swallowing water | miacx | eat_swallow | <https://freesound.org/people/miacx/sounds/614488/> (License: Creative Commons 0) |
+| Swallowing | oldhiccup | eat_swallow | <https://freesound.org/people/oldhiccup/sounds/725310/> (License: Creative Commons 0) |
 | amb_forest.wav | Dokuta_Gerovv | bed_forest (high-pass 180 Hz) | <https://freesound.org/people/Dokuta_Gerovv/sounds/662084/> (License: Creative Commons 0) |
 | AMBForst_Birds_Day_Yport_260128_edn | kevinklang | bed_dawn, bed_forest (high-pass 180 Hz; high-pass 200 Hz) | <https://freesound.org/people/kevinklang/sounds/843607/> (License: Creative Commons 0) |
-| Cicadas and frogs - Antioquia Suroccidental - Bolombolo Colombia | fenixevendir | bed_frogs (high-pass 220 Hz) | <https://freesound.org/people/fenixevendir/sounds/502204/> (License: Creative Commons 0) |
+| Cicadas and frogs - Antioquia Suroccidental - Bolombolo Colombia | fenixevendir | bed_frogs, mob_frog (high-pass 220 Hz) | <https://freesound.org/people/fenixevendir/sounds/502204/> (License: Creative Commons 0) |
 | crowing_cock.wav | alice_d25 | town_rooster | <https://freesound.org/people/alice_d25/sounds/245830/> (License: Creative Commons 0) |
 | Gallina.wav | sbaneat | town_chicken | <https://freesound.org/people/sbaneat/sounds/393053/> (License: Creative Commons 0) |
 | HEN - 1 | SamuelGremaud | town_chicken | <https://freesound.org/people/SamuelGremaud/sounds/517778/> (License: Creative Commons 0) |
@@ -73,6 +89,50 @@ Medieval check (2026-11-27): every recording's tags were searched for modern sou
 | pot boiling.WAV | jonsept | bed_lava | <https://freesound.org/people/jonsept/sounds/579112/> (License: Creative Commons 0) |
 | dripping rain hitting leaves 2 | newtad1 | bed_rain_leaves (high-pass 200 Hz) | <https://freesound.org/people/newtad1/sounds/836411/> (License: Creative Commons 0) |
 | navette de métier à tisser.wav | Naïma | town_loom | <https://freesound.org/people/Na%C3%AFma/sounds/510266/> (License: Creative Commons 0) |
+| Bees buzzing 1 | fthgurdy | mob_bee | <https://freesound.org/people/fthgurdy/sounds/528935/> (License: Creative Commons 0) |
+| Bee Buzz 2 | AKkingStudio | mob_bee | <https://freesound.org/people/AKkingStudio/sounds/582684/> (License: Creative Commons 0) |
+| Witch's Laugh.wav | NikoMyth | mob_cackle | <https://freesound.org/people/NikoMyth/sounds/348142/> (License: Creative Commons 0) |
+| Mad Magician Laugh Low Quality | qubodup | mob_cackle | <https://freesound.org/people/qubodup/sounds/857070/> (License: Creative Commons 0) |
+| cat meow | tuberatanka | mob_cat | <https://freesound.org/people/tuberatanka/sounds/110011/> (License: Creative Commons 0) |
+| SND_CatHighMeows.wav | megrez7274 | mob_cat | <https://freesound.org/people/megrez7274/sounds/508686/> (License: Creative Commons 0) |
+| Begging Meow | Lukey1028 | mob_cat | <https://freesound.org/people/Lukey1028/sounds/732521/> (License: Creative Commons 0) |
+| Small Cat Meow | PolterKaist | mob_cat | <https://freesound.org/people/PolterKaist/sounds/795848/> (License: Creative Commons 0) |
+| Insect Animal Growl Chitter | SecureSubset | mob_chitter | <https://freesound.org/people/SecureSubset/sounds/800277/> (License: Creative Commons 0) |
+| Dolphin Noise-.wav | jfournier18 | mob_dolphin | <https://freesound.org/people/jfournier18/sounds/456151/> (License: Creative Commons 0) |
+| foxBark2.wav | Setzilla | mob_fox | <https://freesound.org/people/Setzilla/sounds/173208/> (License: Creative Commons 0) |
+| Barking 2.wav | Mrthenoronha | mob_fox | <https://freesound.org/people/Mrthenoronha/sounds/420449/> (License: Creative Commons 0) |
+| Barking 5.wav | Mrthenoronha | mob_fox | <https://freesound.org/people/Mrthenoronha/sounds/420452/> (License: Creative Commons 0) |
+| Ghost Breath.wav | Argon098 | mob_ghost | <https://freesound.org/people/Argon098/sounds/338344/> (License: Creative Commons 0) |
+| Ghost Kid sigh, less verb | HorrorAudio | mob_ghost | <https://freesound.org/people/HorrorAudio/sounds/507451/> (License: Creative Commons 0) |
+| Happy Goat | poodaddy69 | mob_goat | <https://freesound.org/people/poodaddy69/sounds/495688/> (License: Creative Commons 0) |
+| Goat Baa.mp3 | satoristudios3 | mob_goat | <https://freesound.org/people/satoristudios3/sounds/677217/> (License: Creative Commons 0) |
+| Nigerian Dwarf Buck Goat | satoristudios3 | mob_goat | <https://freesound.org/people/satoristudios3/sounds/677220/> (License: Creative Commons 0) |
+| Dog Shih Tzu Growling 03.wav | Glitchedtones | mob_growl | <https://freesound.org/people/Glitchedtones/sounds/372537/> (License: Creative Commons 0) |
+| Low dog growl | randbsoundbites | mob_growl | <https://freesound.org/people/randbsoundbites/sounds/829986/> (License: Creative Commons 0) |
+| growl 9.wav | _stubb | mob_growl | <https://freesound.org/people/_stubb/sounds/389653/> (License: Creative Commons 0) |
+| large_animal_groan_growl.wav | Vaporpup | mob_growl | <https://freesound.org/people/Vaporpup/sounds/571386/> (License: Creative Commons 0) |
+| GruntM.ogg | egomassive | mob_grunt | <https://freesound.org/people/egomassive/sounds/536751/> (License: Creative Commons 0) |
+| Man Struggle.wav | HenKonen | mob_grunt | <https://freesound.org/people/HenKonen/sounds/682137/> (License: Creative Commons 0) |
+| ManGrunting | dvdiso | mob_grunt | <https://freesound.org/people/dvdiso/sounds/786287/> (License: Creative Commons 0) |
+| Grunt 3 | aulix24 | mob_grunt | <https://freesound.org/people/aulix24/sounds/795468/> (License: Creative Commons 0) |
+| hiss3.wav | Reitanna | mob_hiss | <https://freesound.org/people/Reitanna/sounds/343928/> (License: Creative Commons 0) |
+| Snake Hiss | xoiziox | mob_hiss | <https://freesound.org/people/xoiziox/sounds/553374/> (License: Creative Commons 0) |
+| Hisss 2.m4a | Zeval34 | mob_hiss | <https://freesound.org/people/Zeval34/sounds/578484/> (License: Creative Commons 0) |
+| hmm.wav | kanyonwyvern | mob_hum | <https://freesound.org/people/kanyonwyvern/sounds/697497/> (License: Creative Commons 0) |
+| hmm2.wav | kanyonwyvern | mob_hum | <https://freesound.org/people/kanyonwyvern/sounds/699008/> (License: Creative Commons 0) |
+| Cat meowing and purr.wav | 14FPanskaZummer_Jakub | mob_purr | <https://freesound.org/people/14FPanskaZummer_Jakub/sounds/418160/> (License: Creative Commons 0) |
+| House Cats - Tom Cat, Purr | TheKingOfGeeks360 | mob_purr | <https://freesound.org/people/TheKingOfGeeks360/sounds/807969/> (License: Creative Commons 0) |
+| 26-Roar.wav | cazadordoblekatana | mob_roar | <https://freesound.org/people/cazadordoblekatana/sounds/429124/> (License: Creative Commons 0) |
+| Roar.wav | Music15tree | mob_roar | <https://freesound.org/people/Music15tree/sounds/491443/> (License: Creative Commons 0) |
+| High Pitched Roar | FaraiGame1 | mob_roar | <https://freesound.org/people/FaraiGame1/sounds/615886/> (License: Creative Commons 0) |
+| [SFX] weird high-pitched screech noise | waveplaySFX | mob_screech | <https://freesound.org/people/waveplaySFX/sounds/394638/> (License: Creative Commons 0) |
+| Corella screech x2 | magicthighs | mob_screech | <https://freesound.org/people/magicthighs/sounds/436572/> (License: Creative Commons 0) |
+| squeak.wav | semccab | mob_squeak | <https://freesound.org/people/semccab/sounds/154381/> (License: Creative Commons 0) |
+| mouse squek.mp3 | FairCashew | mob_squeak | <https://freesound.org/people/FairCashew/sounds/684866/> (License: Creative Commons 0) |
+| SZ_Zombies_05.wav | PaulMorek | mob_zombie | <https://freesound.org/people/PaulMorek/sounds/196723/> (License: Creative Commons 0) |
+| Zombie Attack | soykevin | mob_zombie | <https://freesound.org/people/soykevin/sounds/213509/> (License: Creative Commons 0) |
+| Zombie1.wav | CrocyTC | mob_zombie | <https://freesound.org/people/CrocyTC/sounds/353063/> (License: Creative Commons 0) |
+| Zombie Growl 5.wav | tonsil5 | mob_zombie | <https://freesound.org/people/tonsil5/sounds/555417/> (License: Creative Commons 0) |
 | Machinery Inside Top Of Windmill (Veendermolen in Roelofarendsveen).aif | RutgerMuller | town_mill | <https://freesound.org/people/RutgerMuller/sounds/148292/> (License: Creative Commons 0) |
 | Windmill and Crows 01.wav | LiftPizzas | town_mill | <https://freesound.org/people/LiftPizzas/sounds/611152/> (License: Creative Commons 0) |
 | Wind_howl_minor.mp3 | Defaultv | bed_highwind | <https://freesound.org/people/Defaultv/sounds/534353/> (License: Creative Commons 0) |
@@ -119,6 +179,12 @@ Medieval check (2026-11-27): every recording's tags were searched for modern sou
 | Whoosh Short | FartCTO | whoosh | <https://freesound.org/people/FartCTO/sounds/789840/> (License: Creative Commons 0) |
 | wolf 2.wav | genel | wolf | <https://freesound.org/people/genel/sounds/399186/> (License: Creative Commons 0) |
 | 13-Aullido Lobo.wav | efsdcnveoi | wolf | <https://freesound.org/people/efsdcnveoi/sounds/427694/> (License: Creative Commons 0) |
+| Match Sizzle 01 | squareal | fx_fuse | <https://freesound.org/people/squareal/sounds/237402/> (License: Creative Commons 0) |
+| Match Sizzle 02 | squareal | fx_fuse | <https://freesound.org/people/squareal/sounds/237407/> (License: Creative Commons 0) |
+| war horn.wav | adharca | fx_horn | <https://freesound.org/people/adharca/sounds/539956/> (License: Creative Commons 0) |
+| Booga Booga War Horn Variant 4 | Palaniru | fx_horn | <https://freesound.org/people/Palaniru/sounds/720204/> (License: Creative Commons 0) |
+| Teleport - Rpg | colorsCrimsonTears | fx_teleport | <https://freesound.org/people/colorsCrimsonTears/sounds/563542/> (License: Creative Commons 0) |
+| magic-sound | SkySpeira | fx_teleport | <https://freesound.org/people/SkySpeira/sounds/714261/> (License: Creative Commons 0) |
 
 From OpenGameArt (licence field "CC0"; `dog-barking-mono` was skipped because it is OGA-BY 3.0):
 

@@ -18,7 +18,8 @@ import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
 import { waterlogged } from './fluids.js';
 import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD } from './sky.js';
-import { isBladePlant } from './grass.js';   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
+import { isBladePlant } from './grass.js';
+import { PROBE_GLSL } from './render/vibrant/probeglsl.js';   // Vibrant voxel GI probe lookup   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
 import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan roads (src/villagers/routes.js)
 
 const CW = W.CW ?? 16;
@@ -109,7 +110,24 @@ uniform float grassR;
 uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
-uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN;
+uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN;
+uniform float probeOn;
+${PROBE_GLSL}
+// voxel GI: irradiance from the 8 probes around the texel-snapped point, weighted trilinearly, by facing (probes
+// behind the surface count little) and by occupancy (probes inside blocks or behind a wall count ~nothing)
+vec3 probeIrr(vec3 p, vec3 n){
+  vec3 g = p / 2.0 - 0.5, b = floor(g), f = g - b; vec3 acc = vec3(0.0); float ws = 0.0;
+  for (int k = 0; k < 8; k++) {
+    vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float(k >> 2)), wv = mix(1.0 - f, f, o);
+    vec3 pp = (b + o + 0.5) * 2.0, dir = normalize(pp - p);
+    float w = wv.x * wv.y * wv.z * (0.05 + pow(dot(dir, n) * 0.5 + 0.5, 2.0));
+    vec3 mid = p + n * 0.45 + (pp - p) * 0.5;
+    if (texelFetch(vox, ivec3(mod(floor(pp), vec3(128.0, 64.0, 128.0))), 0).r > 0.5) w *= 0.02;
+    if (texelFetch(vox, ivec3(mod(floor(mid), vec3(128.0, 64.0, 128.0))), 0).r > 0.5) w *= 0.08;
+    acc += probeFetch(ivec3(b + o)) * w; ws += w;
+  }
+  return ws > 1e-5 ? acc / ws : vec3(0.0);
+}
 uniform sampler2D lightTex, reflTex; uniform float lightOn, reflOnV;
 // traced water reflections at low resolution: rgb, a = +dist where the ray hit a block, -dist where it saw sky
 vec4 vibRefl(float myDist){
@@ -423,7 +441,7 @@ void main() {
     else blk = max(blk, heldLightColor * h);
   }
   if (vibL && lightOn > 0.5) {
-    for (int i = 0; i < 8; i++) { if (float(i) >= pLightN) break; if (distance(pT, pLights[i].xyz) < pLights[i].w) { anyL = true; break; } }
+    for (int i = 0; i < 32; i++) { if (float(i) >= pLightN) break; if (distance(pT, pLights[i].xyz) < pLights[i].w) { anyL = true; break; } }
     if (anyL) traced = vibLights(vFog);
   }
   blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
@@ -462,7 +480,14 @@ void main() {
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
   // the traced lights give the direct, shadowed, pixel-resolved light
   if (anyL) bl = max(bl * 0.3, traced * (1.0 + 0.05 * sin(time * 9.0 + pT.x * 3.1 + pT.z * 2.3)));
-  vec3 light = skyLight * skyV * sh * giM + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
+  // Vibrant GI: inside the probe window the classic light grid is gone from the picture: ambient = the probes'
+  // irradiance (sky, sun bounce, emitters' bounce, multi-bounce), direct = the sun (voxel shadows) and the traced
+  // lights (every light block within ~24 blocks, shadowed); the grid stays for gameplay only
+  vec3 ambL = skyLight * skyV * sh * giM;
+  vec3 pw = abs(pT - (probeMin + vec3(16.0, 8.0, 16.0)) * 2.0);
+  float gIn = probeOn > 0.5 && vib ? (1.0 - smoothstep(24.0, 30.0, max(pw.x, pw.z))) * (1.0 - smoothstep(10.0, 14.0, pw.y)) : 0.0;
+  if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
+  vec3 light = ambL + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
   light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
@@ -610,7 +635,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };

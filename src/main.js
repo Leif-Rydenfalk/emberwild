@@ -31,7 +31,8 @@ import { AmbientFX } from './ambientfx.js';
 import { Creatures } from './creatures.js';
 import { VoxelVolume } from './render/vibrant/voxels.js';   // Vibrant path (milestone a): voxel volume + ray-marched sun shadows
 import { VoxelShadowPass } from './render/vibrant/shadows.js';
-import { PointLights } from './render/vibrant/lights.js';   // the nearest light blocks as traced point lights   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
+import { PointLights } from './render/vibrant/lights.js';   // the nearest light blocks as traced point lights
+import { ProbeGrid } from './render/vibrant/probes.js';   // voxel GI probe grid   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -160,6 +161,7 @@ class Game {
       this.world.uniforms.shadowTex.value = this.vibShadow.shadowRT.texture;
       this.pointLights = new PointLights(this);
       const wu = this.world.uniforms; wu.pLights.value = this.pointLights.pos; wu.pLightCol.value = this.pointLights.col; wu.vox.value = this.voxels.tex;
+      this.vibShadow.probes = this.probes = new ProbeGrid(this, this.voxels);
     }
     this.player = new Player(this);
     this.entities = new Entities(this);
@@ -703,7 +705,7 @@ class Game {
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
       this.vibrantWatch(dt);
-      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 8 : this.vibTier >= 2 ? 4 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; } else u.pLightN.value = 0;
+      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame

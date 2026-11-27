@@ -206,7 +206,7 @@ test('every material family and sampled sound maps to CC0 files that exist, unde
   for (const [name, f] of Object.entries(SAMPLED)) for (const [n] of f({ size: 3, dist: 5, def: {} }).l) assert.ok(MAN[n], `${name}: ${n}`);
   let bytes = 0, files = 0;
   for (const e of Object.values(MAN)) for (const f of e.files) { bytes += statSync(new URL(f.f, SFXDIR)).size; files++; assert.ok(f.dur > 0.01, f.f); }
-  assert.ok(bytes < 3 * 1024 * 1024, `${bytes} bytes`);
+  assert.ok(bytes < 4 * 1024 * 1024, `${bytes} bytes`);   // 4 MiB: eating and creature recordings (2026-11-27)
   const lic = readFileSync(new URL('LICENSES.md', SFXDIR), 'utf8');
   const packs = { 'impact-sounds': 'Impact Sounds', 'rpg-audio': 'RPG Audio', 'interface-sounds': 'Interface Sounds', cc0sfx: '100 CC0 SFX', steps: 'Different steps' };
   for (const e of Object.values(MAN)) for (const f of e.files) {
@@ -774,4 +774,19 @@ test('surface structures give their places; each place has an evolving bed; a su
   // a suspended context (Chrome before the first gesture): no voices pile up
   ctx.state = 'suspended'; const made = a.made; a.sfx('hit', { pos: { x: 1, y: 64, z: 1 } }); a.step('stone');
   assert.equal(a.made, made, 'nothing made while suspended'); ctx.state = 'running';
+});
+
+// ---------------------------------------------------------------- no bare tones
+import { mobSample } from '../src/audio/voices.js';
+import { AETHER_SFX } from '../src/audio.js';
+test('no played sound and no mob is a bare oscillator: each has a recording or a designed synth sound', () => {
+  const plays = new Set(Object.keys(SFXR));
+  for (const s of sources) for (const m of s.matchAll(/audio\??\.(?:play|sfx)\??\.?\(\s*'([a-zA-Z_]+)'/g)) plays.add(m[1]);
+  const bare = [...plays].filter(n => !SAMPLED[n] && !CATALOG_FOR_PLAY[n] && !AETHER_SFX[n] && !/^equip_/.test(n));
+  assert.deepEqual(bare, [], 'sounds that would fall to a plain synth tone');
+  const mobs = Object.keys(MOBS).filter(t => { const r = mobSample(t); return !r || !MAN[r.s] || (r.attack && !MAN[r.attack]); });
+  assert.deepEqual(mobs, [], 'mobs without a recording');
+  // eating by kind
+  for (const food of ['crunchy', 'soft', 'meat', 'soup']) assert.ok(MAN[SAMPLED.eat({ food }).l[0][0]], food);
+  assert.equal(SAMPLED.eat({ drink: true }).l[0][0], 'drink_gulp'); assert.equal(SAMPLED.burp({}).l[0][0], 'eat_swallow');
 });

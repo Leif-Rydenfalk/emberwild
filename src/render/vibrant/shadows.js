@@ -109,7 +109,7 @@ void main(){
 export const LIGHT_F = `
 precision highp sampler3D;
 uniform sampler2D depthTex; uniform highp sampler3D vox; uniform mat4 invVP; uniform vec3 camPos, volMin;
-uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN; uniform vec4 heldLight; uniform vec3 heldLightColor;
+uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN; uniform vec4 heldLight; uniform vec3 heldLightColor;
 varying vec2 vUv;
 const ivec3 VS = ivec3(${VX}, ${VY}, ${VZ});
 float visTo(vec3 from, vec3 to){
@@ -135,7 +135,7 @@ void main(){
   float dist = length(P - camPos);
   vec3 L = vec3(0.0);
   if (heldLight.w > 0.0) { float d = distance(P, heldLight.xyz), f = clamp(1.0 - d / (heldLight.w * 0.75), 0.0, 1.0); if (f > 0.0) L += heldLightColor * pow(f, 3.0) * 2.3 * (0.35 + 0.65 * max(dot(n, normalize(heldLight.xyz - P)), 0.0)) * visTo(P + n * 0.02, heldLight.xyz); }
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < 32; i++) {
     if (float(i) >= pLightN) break;
     vec4 l = pLights[i]; float d = distance(P, l.xyz);
     if (d > l.w) continue;
@@ -232,6 +232,8 @@ export class VoxelShadowPass extends Pass {
       this.u.shist.value = src.texture; this.u.frame.value = (this.u.frame.value + 1) % 997;
       renderer.setRenderTarget(dst); this.quad.render(renderer);
       this.sIdx = 1 - this.sIdx; this.shadowRT = dst; if (wu.shadowTex) wu.shadowTex.value = dst.texture; }
+    // 2b. the GI probe grid (probes.js) converges a little every frame
+    this.probes?.render(renderer);
     // 3. AO / one bounce, accumulated over frames
     if (this.giOn) {
       const src = this.gi[this.gIdx], dst = this.gi[1 - this.gIdx];
