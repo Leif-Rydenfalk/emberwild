@@ -134,13 +134,13 @@ void main(){
   vec3 an3 = abs(n), ax = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3); P = mix(floor(P * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, P, ax);
   float dist = length(P - camPos);
   vec3 L = vec3(0.0);
-  if (heldLight.w > 0.0) { float d = distance(P, heldLight.xyz), f = clamp(1.0 - d / heldLight.w, 0.0, 1.0); if (f > 0.0) L += heldLightColor * f * f * 2.8 * (0.35 + 0.65 * max(dot(n, normalize(heldLight.xyz - P)), 0.0)) * visTo(P + n * 0.02, heldLight.xyz); }
+  if (heldLight.w > 0.0) { float d = distance(P, heldLight.xyz), f = clamp(1.0 - d / (heldLight.w * 0.75), 0.0, 1.0); if (f > 0.0) L += heldLightColor * pow(f, 3.0) * 2.3 * (0.35 + 0.65 * max(dot(n, normalize(heldLight.xyz - P)), 0.0)) * visTo(P + n * 0.02, heldLight.xyz); }
   for (int i = 0; i < 8; i++) {
     if (float(i) >= pLightN) break;
     vec4 l = pLights[i]; float d = distance(P, l.xyz);
     if (d > l.w) continue;
-    float f = 1.0 - d / l.w; f *= f;
-    L += pLightCol[i].rgb * f * 2.8 * (0.35 + 0.65 * max(dot(n, normalize(l.xyz - P)), 0.0)) * visTo(P + n * 0.02, l.xyz);
+    float f = clamp(1.0 - d / (l.w * 0.75), 0.0, 1.0); f = f * f * f;   // small warm pools, fast falloff
+    L += pLightCol[i].rgb * f * 2.3 * (0.35 + 0.65 * max(dot(n, normalize(l.xyz - P)), 0.0)) * visTo(P + n * 0.02, l.xyz);
   }
   gl_FragColor = vec4(L, dist);
 }`;

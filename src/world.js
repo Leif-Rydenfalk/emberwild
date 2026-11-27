@@ -429,7 +429,9 @@ void main() {
   blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
   float bmax = max(blk.r, max(blk.g, blk.b));
   // inverse-square-like falloff; faint levels (glowing plants, a torch's far tail) keep a soft tinted pool
-  blk = mix(blk * blk, blk * 0.45, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight);
+  // ominous caves (Leif): small warm pools that fall off fast - bright within ~5-7 blocks of a torch, near-black by
+  // ~10 (light levels for spawning are untouched; this is only the shading curve); faint glowing plants keep a pool
+  blk = mix(pow(blk, vec3(3.4)), blk * 0.3, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight * 0.5);
 #ifdef MOBILE
   vec3 bl = torchLight * blk;
 #else
@@ -499,7 +501,7 @@ void main() {
 #endif
   if (an > 2.5) {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
-    c = t.rgb * (an > 5.5 ? 4.0 : 5.0) * pulse;   // emissive: HDR, blooms after exposure
+    c = t.rgb * (an > 5.5 ? 2.4 : 3.2) * pulse;   // emissive: HDR, a small glow on the flame itself (lava, large and bright, still blooms most)
   }
   float alpha = t.a * alphaMul;
   // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach
@@ -601,7 +603,7 @@ export class World {
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
-      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.8, 2.7, 2.5) },   // HDR: torch radiance at the source (warm from the light colours)
+      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.3, 2.05, 1.7) },   // HDR: torch radiance at the source (warm from the light colours)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },

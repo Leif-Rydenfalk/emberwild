@@ -158,7 +158,7 @@ void main(){
   float warmHue = smoothstep(0.02, 0.12, c.r - c.g) * smoothstep(0.0, 0.08, c.g - c.b);
   // foliage greens get less of the boost than flowers and sky (Leif: vibrant but natural, no neon grass)
   float greenHue = smoothstep(0.03, 0.18, c.g - max(c.r, c.b));
-  float amt = (sat - 1.0) * (1.2 - s0) * (1.0 - 0.6 * warmHue) * (1.0 - 0.65 * greenHue);
+  float amt = (sat - 1.0) * (1.2 - s0) * (1.0 - 0.6 * warmHue) * (1.0 - 0.65 * greenHue) - 0.22 * greenHue;   // greens slightly below neutral: never neon grass
   c = mix(vec3(l), c, 1.0 + amt);
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
   c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
@@ -179,7 +179,7 @@ export function gradeJS(c, u) {
   const sm = (a, b, x) => { const q = Math.min(1, Math.max(0, (x - a) / (b - a))); return q * q * (3 - 2 * q); };
   const warmHue = sm(0.02, 0.12, c[0] - c[1]) * sm(0, 0.08, c[1] - c[2]);
   const greenHue = sm(0.03, 0.18, c[1] - Math.max(c[0], c[2]));
-  const amt = (v('sat') - 1) * (1.2 - s0) * (1 - 0.6 * warmHue) * (1 - 0.65 * greenHue);
+  const amt = (v('sat') - 1) * (1.2 - s0) * (1 - 0.6 * warmHue) * (1 - 0.65 * greenHue) - 0.22 * greenHue;
   return c.map(x => Math.min(1, Math.max(0, l + (x - l) * (1 + amt))));
 }
 

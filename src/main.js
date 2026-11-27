@@ -719,7 +719,9 @@ class Game {
     // a torch (or anything glowing) in either hand lights the space around you
     if (u.heldLight) {
       const h0 = p.held(), h1 = p.offhand?.[0], lv = Math.max((h0 && BLOCKS[h0.id]?.light) || 0, (h1 && BLOCKS[h1.id]?.light) || 0);
-      u.heldLight.value.set(ip.x, ip.y + 1.2, ip.z, lv ? lv * 0.75 : 0);
+      // the held flame flickers: its light point jitters a little (10 Hz), so traced shadows move
+      const fj = Math.floor(performance.now() / 100), jx = Math.sin(fj * 12.9898) * 0.05, jz = Math.cos(fj * 78.233) * 0.05;
+      u.heldLight.value.set(ip.x + jx, ip.y + 1.2 + jx * 0.5, ip.z + jz, lv ? lv * 0.75 : 0);
       u.heldLightColor?.value.setRGB(1.0, 0.72, 0.42);
     }
     this.perf?.lap('lod');

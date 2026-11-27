@@ -568,7 +568,9 @@ export class Sky {
     if (d.y > 0) R = R * (1 - d.y * 0.5) + L(this.out.fog) * 0.6 * d.y * 0.5;    // looking at the sky
     // pitch nights: the eye adapts only a little (no night vision), so the dark stays dark and torches glow
     const nd = this.nightDark(), nightK = this.u.night ? this.u.night.value : 0;
-    const eMax = nd === 'pitch' ? 4 - 2.9 * nightK : nd === 'dark' ? 4 - 1.8 * nightK : 4;
+    let eMax = nd === 'pitch' ? 4 - 2.9 * nightK : nd === 'dark' ? 4 - 1.8 * nightK : 4;
+    // caves (no sky at the eye): the eye barely adapts, so a torch stays a small pool and the dark stays dark
+    { const v = world._light ? world._light(cam.position.x, cam.position.y, cam.position.z) : -1; if (v >= 0 && (v >> 4) < 3) eMax = Math.min(eMax, 0.9); }
     const target = Math.min(eMax, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
     if (!this._eInit) { e.value = target; this._eInit = true; }
     e.value += (target - e.value) * (1 - Math.exp(-Math.min(0.25, dt) / 0.9));
@@ -719,10 +721,10 @@ export function lightRGBAt(world, x, y, z, out) {
   const u = world.uniforms, v = world._light ? world._light(x, y, z) : -1;
   const s = v < 0 ? 1 : (v >> 4) / 15, b = v < 0 ? 0 : (v & 15) / 15, s3 = s * s * s;
   const kr = u.keyRad?.value, kd = u.keyDir?.value, sl = u.skyLight.value, am = u.ambient.value, key = kr && s > 0.9 ? Math.max(kd.y, 0.2) * 0.7 : 0;
-  const tb = b * b;
-  out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.8 * tb + am.r;
-  out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.85 * tb + am.g;
-  out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 1.15 * tb + am.b;
+  const tb = Math.pow(b, 3.4);   // = world.js block-light curve (small pools)
+  out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.3 * tb + am.r;
+  out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.55 * tb + am.g;
+  out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 0.95 * tb + am.b;
   return out;
 }
 export function litAt(world, x, y, z) {
@@ -730,7 +732,7 @@ export function litAt(world, x, y, z) {
   if (v < 0) return openLight(world);
   const s = (v >> 4) / 15, b = (v & 15) / 15;
   const key = u.keyRad ? lum(u.keyRad.value) * Math.max(0, u.keyDir.value.y) * (s > 0.9 ? 1 : 0) : 0;
-  return lum(u.skyLight.value) * s * s + key + 2.8 * b * b + lum(u.ambient.value);
+  return lum(u.skyLight.value) * s * s + key + 1.8 * Math.pow(b, 3.4) + lum(u.ambient.value);
 }
 export function openLight(world) {
   const u = world.uniforms, key = u.keyRad ? lum(u.keyRad.value) * Math.max(0, u.keyDir.value.y) : 0;
