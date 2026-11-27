@@ -159,6 +159,8 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     case 'ritual': { const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1; put(cx, y + 1, cz, b('altar_stone', 'obsidian')); plan.mark(cx, y + 1, cz, { t: 'lore', kind: plan.kind, altar: true }); for (const [a, c] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) if (free(cx + a, cz + c)) { put(cx + a, y + 1, cz + c, b('candle', 'torch')); } take(2, (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block'))); break; }
     default: light();
   }
+  // a pantry shelf in kitchens, cellars and stores: the provisions in baskets and crates (structures.js pantryLoot)
+  if (B.pantry_shelf !== undefined && /kitchen|cellar|store/.test(type) && !looted(77)) take(1, (x, z) => { put(x, y + 1, z, B.pantry_shelf); plan.mark(x, y + 1, z, { t: 'chest', table: 'pantry', kind: plan.kind }); });
   // a lived-in room is cozy (Leif: "carpets and cozy fireplaces and ovens cooking with food"): a patterned rug, a
   // lit oven with food cooking (its slots: structures.js stateAt), a pot on the table, hangings on the walls, a pet
   const extra = [];

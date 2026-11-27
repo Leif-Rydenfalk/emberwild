@@ -581,3 +581,46 @@ test('every step is heard (even with the budget full), the figure stops breathin
   await core.ready().catch(() => {});
   assert.ok(catalogBuffer(ctx, 'amb_4', 0) || !canRender(CAT_IDS.amb_4), 'the river renders where the synth can');
 });
+
+// ---------------------------------------------------------------- cave mood
+import { MOOD_SOUNDS, MOOD_IDS, MOOD_SETS, moodSet, moodPick, moodStep, renderMood, CaveMood } from '../src/audio/mood.js';
+test('cave mood: rises in the dark, falls in light, never fires in a lit home; sets by place; renders deterministic by seed', async () => {
+  assert.ok(MOOD_IDS.length >= 24, MOOD_IDS.length + ' mood sounds');
+  for (const l of Object.values(MOOD_SETS)) for (const id of l) assert.ok(MOOD_SOUNDS[id], id);
+  // the meter
+  let m = 0, fired = 0, ticks = 0;
+  for (; ticks < 20 * 60 * 5 && !fired; ticks++) { const r = moodStep(m, { air: true, light: 0, enclosure: 1 }); m = r.mood; if (r.fire) fired++; }
+  assert.ok(fired === 1 && ticks > 20 * 30 && ticks < 20 * 180, `fills in darkness in ${(ticks / 20).toFixed(0)} s`);
+  m = 0.5; for (let k = 0; k < 400; k++) m = moodStep(m, { air: true, light: 14, enclosure: 1 }).mood; assert.equal(m, 0, 'light drains it');
+  m = 0; for (let k = 0; k < 20 * 600; k++) { const r = moodStep(m, { air: true, light: 0, enclosure: 1, home: true }); m = r.mood; assert.ok(!r.fire, 'never in a lit home'); }
+  const half = (s) => { let x = 0; for (let k = 0; k < 500; k++) x = moodStep(x, s).mood; return x; };
+  assert.ok(half({ air: true, light: 0, enclosure: 1 }) > half({ air: true, light: 0, enclosure: 0 }), 'enclosed dark fills faster than open dark');
+  assert.ok(half({ air: true, light: 0, enclosure: 1, depthK: 1 }) > half({ air: true, light: 0, enclosure: 1 }), 'deeper fills faster');
+  // the sets
+  assert.equal(moodSet({ dim: 1 }), 'ember'); assert.equal(moodSet({ dim: 2 }), 'void'); assert.equal(moodSet({ depth: 10 }), 'surface');
+  assert.equal(moodSet({ depth: 50 }), 'deep'); assert.equal(moodSet({ depth: 90 }), 'abyss'); assert.equal(moodSet({ site: { tag: 'tomb' } }), 'tomb');
+  assert.ok(MOOD_SETS.abyss.every(id => !MOOD_SETS.surface.includes(id) || id === 'stone_groan'), 'deep layers are stranger');
+  let r = 0.123; const rnd = () => (r = (r * 9301 + 49297) % 233280 / 233280); assert.ok(MOOD_SETS.ember.includes(moodPick('ember', rnd)));
+  // deterministic renders
+  await core.ready().catch(() => {});
+  if (core.hasSynth()) {
+    const c1 = new OfflineCtxForTest(), c2 = new OfflineCtxForTest(); let n = 0;
+    for (const id of MOOD_IDS) {
+      const a = renderMood(c1, id, 4242), b = renderMood(c2, id, 4242), c = renderMood(c2, id, 777);
+      if (!a) continue; n++;
+      assert.equal(a.length, b.length, id); const da = a.getChannelData(0), db = b.getChannelData(0);
+      for (let i = 0; i < da.length; i += 97) assert.equal(da[i], db[i], id + ' same seed, same sound');
+      if (c && c.length === a.length) { let diff = 0; for (let i = 0; i < da.length; i += 97) diff += Math.abs(da[i] - c.getChannelData(0)[i]); assert.ok(diff > 0, id + ' another seed, another take'); }
+    }
+    assert.ok(n >= 20, n + ' mood sounds rendered');
+    console.log(`  cave mood: ${MOOD_IDS.length} sounds, ${n} rendered deterministically here`);
+  }
+  // in the engine: a dark cave fills the meter and plays one, positioned in the dark
+  const { a: A, ctx } = started();
+  const world = { dim: 0, get: (x, y) => (Math.floor(y) > 44 || Math.floor(y) < 36 ? B.stone : 0), skyExposed: () => false, blockLightAt: () => 0, skyLightAt: () => 0 };
+  const game = { player: { pos: { x: 0, y: 38, z: 0 } }, world, daylight: 1, underAmbience: null };
+  const cm = new CaveMood(A); cm.mood = 0.999;
+  for (let k = 0; k < 400 && !cm.n; k++) cm.tick(game);
+  assert.equal(cm.n, 1, 'one mood sound when it filled'); assert.ok(cm.mood < 0.1, 'then it resets');
+});
+class OfflineCtxForTest { constructor() { this.sampleRate = 22050; } createBuffer(ch, n, sr) { const d = Array.from({ length: ch }, () => new Float32Array(n)); return { length: n, sampleRate: sr, numberOfChannels: ch, duration: n / sr, getChannelData: (c) => d[c] }; } }

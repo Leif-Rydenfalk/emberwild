@@ -13,14 +13,20 @@ import { stageOf, CLOCK } from './magic/freshness.js';   // how far food has gon
 import { unitsOf } from './magic/essence.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
 
 // ---------------------------------------------------------------- 1. families
-export const FAMILIES = ['food', 'papers', 'books', 'flowers', 'seeds', 'ores', 'ingots', 'gems', 'dyes', 'fibres', 'mushrooms', 'berries'];
-export const FAMILY_GLYPH = { food: '◆', papers: '▭', books: '▤', flowers: '✿', seeds: '∴', ores: '◆', ingots: '▬', gems: '◇', dyes: '◉', fibres: '≈', mushrooms: '♠', berries: '●' };
+export const FAMILIES = ['arrows', 'flasks', 'coins', 'keys', 'maps', 'scraps', 'food', 'papers', 'books', 'flowers', 'seeds', 'ores', 'ingots', 'gems', 'dyes', 'fibres', 'mushrooms', 'berries'];
+export const FAMILY_GLYPH = { arrows: '➶', flasks: '⚗', coins: '◎', keys: '⚷', maps: '▧', scraps: '☠', food: '◆', papers: '▭', books: '▤', flowers: '✿', seeds: '∴', ores: '◆', ingots: '▬', gems: '◇', dyes: '◉', fibres: '≈', mushrooms: '♠', berries: '●' };
 const cache = new Map();
 export function familyOf(id) {
   if (cache.has(id)) return cache.get(id);
   const d = ITEMS[id], n = d?.name || '';
   let f = null;
   if (!d || d.durability || d.armor || d.vehicle || d.bundle || n === 'gathered_bundle' || d.bed || /bed$|_bed_/.test(n) || d.ui || d.decor) f = null;
+  else if (!d.isBlock && (d.ammo === 'arrow' || /(^|_)arrow$/.test(n))) f = 'arrows';                   // a quiver
+  else if (!d.isBlock && (d.potion !== undefined || d.elixir || /^glass_flask$|_bottle$/.test(n))) f = 'flasks';   // a flask rack
+  else if (!d.isBlock && /coin$/.test(n) && !/^disc_/.test(n)) f = 'coins';                              // a purse
+  else if (!d.isBlock && /(^|_)key$/.test(n)) f = 'keys';                                                 // a key ring
+  else if (!d.isBlock && /chart$|^map$|_map$/.test(n) && !/^tome_/.test(n)) f = 'maps';                   // a map case
+  else if (!d.isBlock && /^bone$|_scrap$|^scrap|rotten_flesh|^shard_of|^fragment/.test(n)) f = 'scraps';  // a scrap sack
   else if (!d.isBlock && (d.food || d.kitchenFood) && !d.elixir && d.potion === undefined) f = 'food';   // baskets (Leif: "food grouped together like books")
   else if (!d.isBlock && (d.paper || /^(paper|scroll|note|letter|sketch|map_fragment|faded_letter|parchment|page)$/.test(n))) f = 'papers';   // gather into folios
   else if (!d.isBlock && (d.bookKind || d.book || /^tome_/.test(n) || /(^|_)(book|tome|codex|grimoire|manual|almanac)$/.test(n))) f = 'books';   // every kind of book: book stacks only
@@ -45,7 +51,7 @@ export const CRATE_SLOTS = 8;   // baskets per provision crate
 // room left in a container, counted the way it fills: books and food one by one, a crate by its baskets
 export function roomIn(b) {
   if (isCrate(b)) return CRATE_SLOTS - (b.items || []).reduce((t, x) => t + (x?.n || 0), 0);
-  return CAPACITY - leafCount(b);
+  return (ITEMS[b?.id]?.cap ?? CAPACITY) - leafCount(b);
 }
 // Containers nest (Leif: "papers and scripts forming books forming book piles forming bookshelves"): a folio holds
 // papers; a book stack holds books and folios; a bundle holds one other family; a placed bookshelf holds book
@@ -58,14 +64,19 @@ const holds = (a, b) => a === b || (Array.isArray(a?.items) && a.items.some(x =>
 function kindAccepts(b, st) {
   const f = familyOf(st.id);
   if (isFolio(b)) return f === 'papers';
-  if (isBasket(b)) return f === 'food';
+  if (isBasket(b)) return f === 'food' || ITEMS[st.id]?.holds === 'food';   // a basket also takes a food bunch (the upgrade)
+  const holds = ITEMS[b.id]?.holds; if (holds) return f === holds;            // the family containers (quiver, pouch, rack, ...)
   if (isCrate(b)) return isBasket(st);
   if (isBookStack(b)) return f === 'books' || isFolio(st);
   if (isBundleItem(ITEMS[st.id])) return false;   // bundles never nest in bundles
-  return !!f && f !== 'books' && f !== 'papers' && f !== 'food';
+  return !!f && !['books', 'papers', 'food', 'arrows', 'flasks', 'coins', 'keys', 'maps', 'scraps'].includes(f);   // those have containers of their own
 }
 // the container a family gathers in: books in a book stack, everything else in a bundle
-export const containerFor = (fam) => (fam === 'books' ? BY_NAME_REF.book_stack : fam === 'papers' ? BY_NAME_REF.folio : fam === 'food' ? BY_NAME_REF.basket : BY_NAME_REF.gathered_bundle);
+// the container things of a family are pressed into (a free one: no crafting); families without their own use a bundle
+export const FAMILY_CONTAINER = { books: 'book_stack', papers: 'folio', food: 'food_bunch', arrows: 'quiver', seeds: 'seed_pouch', flowers: 'bouquet', ores: 'ore_sack', gems: 'gem_pouch', flasks: 'flask_rack', coins: 'purse', keys: 'key_ring', scraps: 'scrap_sack', maps: 'map_case' };
+export const containerFor = (fam) => BY_NAME_REF[FAMILY_CONTAINER[fam]] ?? BY_NAME_REF.gathered_bundle;
+// containers that count their things one by one (each keeps all its data) rather than by classic bundle weight
+export const counted = (b) => { const d = ITEMS[b?.id]; return !!d && (d.bookStack || d.basket || d.crate || !!d.holds); };
 export const CAPACITY = 64;   // things per bundle, books per book stack
 // the family a bundle holds: its first thing's (null when empty)
 export function bundleFamily(b) { const first = (b?.items || []).find(x => x && x.n > 0); return first ? familyOf(first.id) : null; }
@@ -76,14 +87,14 @@ export function bundleAccepts(b, st) {
   if (depthOf(st) + 1 > DEPTH - 1) return false;   // the tree stays shallow enough to read (a shelf is the last level)
   const f = familyOf(st.id);
   if (st.ench && f !== 'books') return false;     // enchanted books are books; other enchanted things stay out
-  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b)) return true;  // their kinds are the family rule
+  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b) || ITEMS[b.id]?.holds) return true;  // their kinds are the family rule
   const bf = bundleFamily(b); return !bf || bf === f;
 }
 // a bundle from an older save that holds several families: keep the family most of its things belong to, hand the
 // rest back (caller gives them to the inventory or drops them). Returns the stacks taken out.
 export function splitMixed(b) {
   const items = (b?.items || []).filter(x => x && x.n > 0); if (!items.length) return [];
-  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b)) { b.items = items.filter(x => kindAccepts(b, x)); return items.filter(x => !kindAccepts(b, x)); }
+  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b) || ITEMS[b.id]?.holds) { b.items = items.filter(x => kindAccepts(b, x)); return items.filter(x => !kindAccepts(b, x)); }
   // a plain bundle: things that belong in a container of their own (food, books, papers) and no-family things leave
   const by = new Map(); for (const x of items) { const f = kindAccepts(b, x) ? familyOf(x.id) : '-'; by.set(f, (by.get(f) || 0) + x.n); }
   if (by.size === 1 && !by.has('-')) { b.items = items; return []; }

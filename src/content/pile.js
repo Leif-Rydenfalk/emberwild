@@ -90,3 +90,33 @@ HOOKS.recipes.push(({ shaped, shapeless }) => {
   for (const l of ['leather', 'white_wool'].map(n => BN[n]).filter(v => v !== undefined)) if (BN.string !== undefined) shaped(['L L', 'LSL'], { L: l, S: BN.string }, BN.basket, 1);
   if (BN.oak_planks !== undefined && BN.stick !== undefined) shaped(['SPS', 'P P', 'SPS'], { S: BN.stick, P: BN.oak_planks }, BN.provision_crate, 1);
 });
+
+// family containers (Leif: "food auto groups when you press food together ... we need this for more things that can
+// group together naturally"): pressing one thing onto a different thing of the same family puts both in a free
+// container of that family (ui.js bundleClick). 32410-32420. `holds` is the family, `cap` how many things fit,
+// `look` the shape ui.js draws around the contents (sack, tube, cone, rack, ring, cloth).
+const FAMILY_BOXES = [
+  [32410, 'food_bunch', 'food', 16, 'cloth', [120, 150, 70], 'Food Bunch'],
+  [32411, 'quiver', 'arrows', 64, 'tube', [130, 84, 46], 'Quiver'],
+  [32412, 'seed_pouch', 'seeds', 64, 'sack', [150, 130, 80], 'Seed Pouch'],
+  [32413, 'bouquet', 'flowers', 64, 'cone', [230, 220, 190], 'Bouquet'],
+  [32414, 'ore_sack', 'ores', 64, 'sack', [110, 96, 82], 'Ore Sack'],
+  [32415, 'gem_pouch', 'gems', 64, 'sack', [70, 60, 120], 'Gem Pouch'],
+  [32416, 'flask_rack', 'flasks', 16, 'rack', [150, 104, 58], 'Flask Rack'],
+  [32417, 'purse', 'coins', 64, 'sack', [150, 40, 40], 'Purse'],
+  [32418, 'key_ring', 'keys', 16, 'ring', [190, 170, 90], 'Key Ring'],
+  [32419, 'scrap_sack', 'scraps', 64, 'sack', [96, 90, 80], 'Scrap Sack'],
+  [32420, 'map_case', 'maps', 16, 'tube', [96, 70, 50], 'Map Case'],
+];
+const shapePaint = (look, c) => (img, r) => {
+  const put = (x, y, k = 1) => { if (x < 0 || y < 0 || x > 15 || y > 15) return; const i = (y * 16 + x) * 4, f = (0.88 + r() * 0.15) * k; img[i] = Math.min(255, c[0] * f); img[i + 1] = Math.min(255, c[1] * f); img[i + 2] = Math.min(255, c[2] * f); img[i + 3] = 255; };
+  if (look === 'tube') { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) put(x, y, x === 5 || x === 10 ? 0.7 : 1); for (let x = 4; x < 12; x++) put(x, 2, 0.6); }
+  else if (look === 'cone') { for (let y = 6; y < 15; y++) { const w = Math.max(1, Math.round((15 - y) * 0.6)); for (let x = 8 - w; x <= 7 + w; x++) put(x, y, x === 8 - w ? 0.75 : 1); } }
+  else if (look === 'rack') { for (let x = 2; x < 14; x++) { put(x, 8, 0.7); put(x, 14, 0.7); } for (const x of [2, 13]) for (let y = 8; y < 15; y++) put(x, y, 0.6); }
+  else if (look === 'ring') { for (let a = 0; a < 40; a++) { const t = a / 40 * Math.PI * 2; put(Math.round(8 + Math.cos(t) * 4), Math.round(8 + Math.sin(t) * 4)); } }
+  else { for (let y = 6; y < 15; y++) for (let x = 3; x < 13; x++) if (Math.hypot(x - 7.5, (y - 10.5) * 1.2) < 5.6) put(x, y, y > 11 ? 0.8 : 1); for (let x = 6; x < 10; x++) put(x, 5, 0.6); }
+};
+for (const [id, name, holds, cap, look, tint, display] of FAMILY_BOXES) {
+  addPainter('item_' + name, shapePaint(look, tint));
+  I(id, name, { icon: 'item_' + name, maxStack: 1, bundle: true, holds, cap, look, lookTint: tint, display });
+}

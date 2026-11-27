@@ -219,7 +219,7 @@ const SOUL_IDS = () => (SOUL_IDS.s ||= new Set(H.soulRepel.map(n => B[n]).filter
 function repelledAt(w, x, y, z, r = BO.repelRange, only = null) {
   const ids = only || (repelledAt.ids ||= new Set(BO.repel.flatMap(n => [B[n], ...[1, 2, 3, 4].map(k => B[n + '_' + k])]).filter(v => v !== undefined)));
   const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
-  for (let dy = -2; dy <= 3; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (ids.has(w.get(X + dx, Y + dy, Z + dz))) return [X + dx, Z + dz];
+  for (let dy = -2; dy <= 3; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (ids.has(w.get(X + dx, Y + dy, Z + dz))) return [X + dx + 0.5, Z + dz + 0.5];   // the cell centre: flee from where the flame is, not its corner
   return null;
 }
 export { repelledAt };

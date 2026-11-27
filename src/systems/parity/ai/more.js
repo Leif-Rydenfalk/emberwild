@@ -31,7 +31,7 @@ export function findPath3D(get, from, goal, h = 1, max = FLY.perSearch) {
 }
 export function fly3D(g, e, tx, ty, tz) {
   const get = cachedGet(g.world), now = g.ticks || 0, N = e.fnav ||= { path: null, i: 0, at: -1e9 };
-  resetBudget(now);
+  resetBudget(now, g);
   const clear = lineOfSight(g, { x: e.pos.x, y: e.pos.y + 0.5, z: e.pos.z }, { x: tx, y: ty, z: tz });
   if (clear) { N.path = null; return { x: tx - e.pos.x, y: ty - e.pos.y, z: tz - e.pos.z }; }
   if (!N.path || now - N.at > FLY.repath) { N.path = findPath3D(get, [Math.floor(e.pos.x), Math.floor(e.pos.y), Math.floor(e.pos.z)], [Math.floor(tx), Math.floor(ty), Math.floor(tz)], Math.ceil(e.h || 1)); N.i = 0; N.at = now + ((e.id || 0) % 9); }

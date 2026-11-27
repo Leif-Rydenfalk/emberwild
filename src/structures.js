@@ -25,6 +25,7 @@ import { makeEss } from './magic/essence.js';
 import { underLootAt, underLoreAt } from './plan3d/living.js';   // chests and tablets of the underworld (plan3d)
 import { stamp, perishable, CLOCK, DAY } from './magic/freshness.js';
 import { libraryBooks } from './magic/books.js';
+import { familyOf } from './stacking.js';
 import { REALM_KINDS, REALM_FOOT } from './structgen/realm_index.js';   // lore & realms: bastions (4 kinds), ember fortress, fossils
 import { BASTION_KINDS } from './structgen/realm_bastion.js';
 const isRealmPlan = k => REALM_KINDS.has(k) || k === 'realm_seat';   // + the empires' realm seats (structgen/empire.js)
@@ -691,8 +692,11 @@ export function lootAt(x, y, z, dim = 0) {
     for (const st of out) if (st.id === B.tide_chart && ACTIVE) { const t = ACTIVE.treasureNear(x, z); if (t) { const tp = ACTIVE.planOf(t)?.treasure; st.target = tp ? [tp[0], tp[2]] : [t.x, t.z]; st.title = 'Tide chart'; } }
     return out;
   }
+  // a pantry shelf: the house's provisions in baskets (and a crate in a big house)
+  if (R.table === 'pantry') return aged(pantryLoot(R, r), (R.plan || R.pseudo)?.story, r);
   // story first (room role x site identity x story state), a 20-30% share of classic luck
   const out = composeChest(x, y, z, R.table, R.plan || R.pseudo, R.ctx, r).stacks;
+  provision(out, R, r);
   if (R.hints.length && r() < 0.35) { const [n] = R.hints[Math.floor(r() * R.hints.length)]; out.push({ id: B[n], n: 1, slot: (out.length * 7 + 3) % 27 }); }
   // a looted ruin (story fate 'looted'): the plunderers left little, and that little worn
   const fate = (R.plan || R.pseudo)?.story?.ruin, story0 = (R.plan || R.pseudo)?.story;
@@ -700,6 +704,29 @@ export function lootAt(x, y, z, dim = 0) {
   if (story0?.living) { for (let i = out.length - 1; i >= 0; i--) if (JUNK.has(ITEMS[out[i].id]?.name)) out.splice(i, 1); grand(out, R, r); }   // a lived-in room holds no junk; a great one holds the best
   const kept = fate === 'looted' ? out.filter(() => r() < 0.3).map(st => { const d = ITEMS[st.id]; if (d && d.durability) st.dmg = Math.floor(d.durability * (0.6 + r() * 0.35)); return st; }) : out;
   return (R.rotten || fate === 'looted' ? weather(kept, r) : kept).map(({ src, ...s }) => s);
+}
+// food as people keep it (src/stacking.js food family, content/pile.js 32408-32409): loose food in a kitchen, a market
+// stall or a farm goes into baskets; cellars, stores, granaries and castle stores keep provision crates of baskets
+const PRODUCE = ['bread', 'apple', 'potato', 'carrot', 'beetroot', 'cabbage', 'onion', 'egg', 'cooked_meat', 'smoked_ham', 'raw_meat', 'melon_slice', 'honey_bottle', 'pumpkin_pie', 'cookie'];
+function basketOf(items) { const id = B.basket; if (id === undefined || !items.length) return null; return { id, n: 1, items }; }
+function produce(r, n) { const ids = PRODUCE.map(k => B[k]).filter(v => v !== undefined), out = []; for (let k = 0; k < n && ids.length; k++) { const id = ids[Math.floor(r() * ids.length)], prev = out.find(s => s.id === id); const m = 2 + Math.floor(r() * 7); if (prev) prev.n = Math.min(64, prev.n + m); else out.push({ id, n: m }); } return out; }
+function crateOf(r, nb) { const id = B.provision_crate; if (id === undefined) return null; const items = []; for (let k = 0; k < nb; k++) { const bk = basketOf(produce(r, 2 + Math.floor(r() * 3))); if (bk) items.push(bk); } return items.length ? { id, n: 1, items } : null; }
+const freeSlot = (out, r) => { const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); for (let k = 0; k < 27 && used.has(slot); k++) slot = (slot + 1) % 27; return used.has(slot) ? -1 : slot; };
+export function provision(out, R, r) {
+  const t = String(R.table).replace(/^scene:/, '');
+  if (/kitchen|house|cottage|shop|stall|market|farm|tavern|inn|hall/.test(t)) {   // loose food into one basket
+    const food = out.filter(s => !s.items && familyOf(s.id) === 'food' && !ITEMS[s.id]?.isBlock);
+    if (food.length >= 2) { const bk = basketOf(food.map(({ slot, ...st }) => st)); if (bk) { const slot = food[0].slot; for (const f of food) out.splice(out.indexOf(f), 1); out.push(Object.assign(bk, { slot })); } }
+  }
+  if (/cellar|store|granary|larder|storeroom|barracks/.test(t) && r() < 0.7) { const c = crateOf(r, 1 + Math.floor(r() * 3)), slot = freeSlot(out, r); if (c && slot >= 0) out.push(Object.assign(c, { slot })); }
+  return out;
+}
+export function pantryLoot(R, r) {
+  const out = [], rich = (R.plan?.site?.size === 'huge' || R.plan?.site?.size === 'large' || R.kind === 'castle');
+  const nb = 1 + Math.floor(r() * 3) + (rich ? 2 : 0);
+  for (let k = 0; k < nb; k++) { const bk = basketOf(produce(r, 2 + Math.floor(r() * 3))), slot = freeSlot(out, r); if (bk && slot >= 0) out.push(Object.assign(bk, { slot })); }
+  if (rich || r() < 0.4) { const c = crateOf(r, 2 + Math.floor(r() * 3)), slot = freeSlot(out, r); if (c && slot >= 0) out.push(Object.assign(c, { slot })); }
+  return out;
 }
 // what only ruins hold
 export const JUNK = new Set(['silk_web', 'cobweb', 'kitchen_slush', 'bone', 'potsherd', 'string', 'rotten_flesh', 'faded_letter', 'bowl', 'stick', 'flint', 'straw']);
@@ -726,7 +753,8 @@ export function grand(out, R, r) {
 export function aged(out, story, r) {
   if (!story || story.living) return out;
   const days = story.age === 'ruined' ? 300 + r() * 600 : story.age === 'pristine' ? 20 + r() * 40 : 80 + r() * 200;
-  for (const st of out) {
+  const all = []; const walk = L => { for (const st of L) { all.push(st); if (Array.isArray(st.items)) walk(st.items); } }; walk(out);   // baskets and crates too
+  for (const st of all) {
     if (perishable(st.id)) stamp(st, CLOCK.now - Math.round(days * DAY));
     const d = ITEMS[st.id]; if (d && d.durability && !st.dmg) st.dmg = Math.floor(d.durability * (0.35 + r() * 0.45));
   }

@@ -183,3 +183,15 @@ R(31701, 'wet_tide_sponge', { orient: false, tex: 'wet_tide_sponge', hardness: 0
   onPlace: ({ x, y, z, game }) => { if (game.world.dim === 1) { game.world.setMany([[x, y, z, 31700]]); game.particles?.burst?.(x + 0.5, y + 1, z + 0.5, 0xdddddd, 10); game.audio?.play?.('fuse'); } } });
 // a wet sponge dries in a kiln (the recipe tables load after all content)
 import('../recipes.js').then(m => { if (m.SMELT) m.SMELT[31701] = 31700; }).catch(() => {});
+
+// ---- pantry shelf: id 31702 (orient: true). Open shelves of baskets and crates in kitchens and cellars; it opens
+// like a chest for the food family (baskets, provision crates, food; ui 'chest' with accepts: 'food' for the
+// container UI). Structures fill it with the house's provisions (structgen interior.js, table 'pantry').
+const PANTRY = hex('#7a5a36');
+P('pantry_shelf_side', (px, r) => { boards(px, r, PANTRY, 0, 0); for (const y of [4, 10]) for (let x = 0; x < 16; x++) px(x, y, shade(PANTRY, 0.6)); });
+P('pantry_shelf_front', (px, r) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade(PANTRY, y === 0 || y === 5 || y === 10 || y === 15 || x === 0 || x === 15 ? 0.7 : 0.35));
+  // baskets (wicker) and a crate on the shelves
+  for (const [x0, y0, c] of [[2, 1, '#b08a4a'], [8, 1, '#c89a52'], [2, 6, '#9a7a42'], [9, 6, '#6e5434'], [3, 11, '#b08a4a'], [9, 11, '#c86a3a']]) for (let y = y0; y < y0 + 4; y++) for (let x = x0; x < x0 + 5; x++) px(x, y, shade(hex(c), 0.8 + 0.3 * ((x + y) & 1)));
+});
+R(31702, 'pantry_shelf', { tex: { top: 'pantry_shelf_side', side: 'pantry_shelf_side', front: 'pantry_shelf_front' }, hardness: 2, tool: 'axe', sound: 'wood', ui: 'chest', accepts: 'food', display: 'Pantry Shelf' });

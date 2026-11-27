@@ -80,7 +80,7 @@ const secKey = (sx, sy, sz) => ((sx & 0xfff) * 4096 + (sz & 0xfff)) * 4096 + (sy
 const ORTHO = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]];
 const key = (x, y, z) => ((x & 0x3ff) | ((z & 0x3ff) << 10)) * 4096 + ((y + 2048) & 0xfff);
 export const BUDGET = { left: NAV.budget, tick: -1 };
-export function resetBudget(tick) { if (BUDGET.tick !== tick) { BUDGET.tick = tick; BUDGET.left = NAV.budget; } }
+export function resetBudget(tick, g) { if (BUDGET.tick !== tick || BUDGET.g !== g) { BUDGET.tick = tick; BUDGET.g = g; BUDGET.left = NAV.budget; } }   // per game and tick: nothing carries over between games or runs
 // returns { path: [[x, y, z]...], done } (done: reached the goal; else the best partial path toward it) or null
 export function findPath(get, from, goal, prof, max = NAV.perSearch) {
   const lim = Math.min(max, Math.max(50, BUDGET.left));
@@ -152,17 +152,18 @@ function clearLine(get, x0, y, z0, x1, z1, prof) {
 // e.nav = { goal: [x, y, z], path, i, at: tick, prog: {x, z, t}, stuck }
 export function navigate(g, e, tx, ty, tz, opts = {}) {
   const get = cachedGet(g.world), prof = e.prof ||= profileOf(e), now = g.ticks || 0;
-  resetBudget(now);
-  const N = e.nav ||= { path: null, i: 0, at: -1e9, stuck: 0, prog: { x: e.pos.x, z: e.pos.z, t: now } };
+  resetBudget(now, g);
+  const N = e.nav ||= { path: null, i: 0, at: -1e9, next: -1e9, stuck: 0, prog: { x: e.pos.x, z: e.pos.z, t: now } };
   const goal = [Math.floor(tx), Math.floor(ty), Math.floor(tz)];
   const dist = Math.hypot(tx - e.pos.x, tz - e.pos.z);
   if (prof.fly || (dist < 1.2 && Math.abs(ty - e.pos.y) < 1)) { N.path = null; return { mx: tx - e.pos.x, mz: tz - e.pos.z, arrived: dist < 1.2 }; }
-  const moved = N.goal && Math.hypot(N.goal[0] - goal[0], N.goal[2] - goal[2]) > Math.max(1.5, dist * 0.15);
-  if (!N.path || (moved && now - N.at > 5) || (!N.done && now - N.at > (opts.repath ?? NAV.repath)) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
+  // a new goal (more than 1.5 blocks from the one the path was made for) is planned at once: a mob that changes its mind (flee, a new target) turns now
+  const moved = !N.goal || Math.hypot(N.goal[0] - goal[0], N.goal[2] - goal[2]) > 1.5 || Math.abs(N.goal[1] - goal[1]) > 2;
+  if (!N.path || moved || (!N.done && now >= N.next) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
     if (BUDGET.left > 40) {
       const from = [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)];
       const r = findPath(get, from, goal, prof, opts.max ?? NAV.perSearch);
-      N.path = r ? smooth(r.get, from, r.path, prof) : []; N.i = 0; N.at = now + ((e.id || 0) % 7); N.goal = goal; N.done = !!r?.done;   // no path: wait out the repath time (staggered)
+      N.path = r ? smooth(r.get, from, r.path, prof) : []; N.i = 0; N.at = now; N.next = now + (opts.repath ?? NAV.repath) + ((e.id || 0) % 7); N.goal = goal; N.done = !!r?.done;   // periodic repath staggered per mob
     }
   }
   // stuck: no progress for a while -> repath, then sidestep and hop

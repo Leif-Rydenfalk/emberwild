@@ -13,6 +13,7 @@ import { Music } from './audio/music.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
+import { CaveMood } from './audio/mood.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
@@ -38,7 +39,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this);
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -491,6 +492,12 @@ export class Audio {
     } else if (st && !st.musicOn && !game.musicEnabled && this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0;
     watchCoverage(this, game);
     this.watchBreath(game);
+    this.caveMood.tick(game);
+    // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
+    if (game.ui?.debugOn && typeof document !== 'undefined') {
+      const el = game.ui.hud?.querySelector?.('.debug');
+      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: ${Math.round(this.caveMood.mood * 100)}% &nbsp; cave sounds ${this.caveMood.n} &nbsp; reverb ${this.acoustic ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
+    }
     this.watchPlayer(game);
     this.watchMobs(game);
   }

@@ -139,3 +139,15 @@ test('individuals: door breakers on any difficulty, webbers throw silk, cowards 
   const sk = mob(g, 'bone_archer', 80.5, 6.5); sk.ind = { traits: ['frenzied'], defects: [], abilities: [], sight: 1 }; g.player.pos = { x: 80.5, y: Y1, z: 0.5 };
   const rs = AI[sk.def.ai](g.entities, sk, ctx(g, sk)); assert.ok(!(rs.mz > 0.4), 'no backing off');
 });
+
+test('nav: a new goal is planned at once (east, then west, same tick), and nothing carries over between games', () => {
+  const w = world(), g = game(w), z = mob(g, 'mirewalker', 0.5, 0.5);
+  g.ticks = 100;
+  const east = navigate(g, z, 8.5, Y1, 0.5); assert.ok(east.mx > 0, 'east first');
+  const west = navigate(g, z, -7.5, Y1, 0.5); assert.ok(west.mx < 0, 'west at once, same tick');
+  // a second game at the same tick number starts with a full search budget
+  const g2 = game(world()); g2.ticks = 100; resetBudget(100, g); BUDGET.left = 0;
+  const z2 = mob(g2, 'mirewalker', 0.5, 0.5); for (let k = 0; k < 9; k++) g2.world.set(3, Y1 + (k % 2), -4 + (k >> 1), B.stone);
+  const r = navigate(g2, z2, 8.5, Y1, 0.5); assert.ok(z2.nav.path && z2.nav.path.length, 'planned in the new game');
+  void r;
+});

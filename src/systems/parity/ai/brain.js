@@ -247,7 +247,7 @@ let installed = null, lastWalk = 0;
 system({
   name: 'parity_brains',
   tick(g) {
-    resetBudget(g.ticks || 0);
+    resetBudget(g.ticks || 0, g);
     if (installed !== g) {
       installed = g;
       installBrains(MOBS);

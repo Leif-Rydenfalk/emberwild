@@ -576,3 +576,17 @@ test('loot by importance: a held huge castle\'s treasury and library hold the be
   assert.equal(grand([], R('bedroom', 'small'), r).length, 0, 'a small castle\'s bedroom is no treasury');
   for (const n of ['silk_web', 'kitchen_slush', 'bone']) assert.ok(JUNK.has(n), 'junk list ' + n);
 });
+test('food as people keep it: baskets in kitchens and pantries, provision crates in stores; fresh where lived in, spoiled in ruins', async () => {
+  await import('../src/content/index.js');
+  const { pantryLoot, provision, aged } = await import('../src/structures.js');
+  const { stageOf } = await import('../src/magic/freshness.js');
+  if (B.basket === undefined || B.provision_crate === undefined) return;   // the food family is not loaded here
+  let rr = 0.21; const r = () => (rr = (rr * 9301 + 0.49297) % 1);
+  const P = pantryLoot({ kind: 'castle', plan: { site: { size: 'huge' } } }, r);
+  assert.ok(P.some(s => s.id === B.basket && s.items.length) && P.some(s => s.id === B.provision_crate && s.items.every(b => b.id === B.basket)), 'baskets and a crate on the pantry shelf');
+  const K = provision([{ id: B.bread, n: 3, slot: 1 }, { id: B.apple, n: 5, slot: 2 }, { id: B.barrel ?? 1, n: 1, slot: 3 }], { table: 'kitchen' }, r);
+  assert.ok(K.some(s => s.id === B.basket && s.items.length === 2), 'a kitchen\'s loose food goes into a basket');
+  const old = aged(pantryLoot({ kind: 'village_ruin', plan: { site: {} } }, r), { living: false, age: 'ruined' }, r);
+  const inner = old.flatMap(s => s.items || []).filter(s => s.fr || s.units);
+  assert.ok(inner.length && inner.every(s => stageOf(s.id, s.fr || s.units[0].fr).stage >= 2), 'a ruin\'s baskets hold spoiled food');
+});
