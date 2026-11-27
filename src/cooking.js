@@ -3,7 +3,7 @@
 // or package that adds a smelt recipe gets the fast stations for free. recipes.js is not imported here (it sits
 // in an import cycle with content/); the alchemy content hands its SMELT / FUEL over through useTables().
 import { ITEMS } from './blocks.js';
-import { smeltedStack, joinsOutput } from './magic/essence.js';   // essence and the station's power travel through it
+import { addSmelted, joinsOutput } from './magic/essence.js';   // essence and the station's power travel through it
 
 // info: input id -> { xp, s } from the classic list (s: f furnace, b blast furnace, k smoker, c campfire; src/classic)
 // xp: output name -> classic experience (the furnace's table in src/enchant.js)
@@ -46,7 +46,7 @@ export function kilnTick(be, station, opt = {}) {
   const [inp, f, out] = be.slots;
   const res = inp ? recipeFor(station, inp.id, opt.smelt) : null;
   // essence travels through the station (src/magic/essence.js); different essences never share the output slot
-  const canOut = res !== null && (!out || (out.n < (ITEMS[res]?.maxStack || 64) && joinsOutput(out, res, inp, be)));
+  const canOut = res !== null && (!out || (out.n < (ITEMS[res]?.maxStack || 64) && joinsOutput(out, res)));
   let done = 0;
   if (be.burn > 0) be.burn--;
   if (be.burn === 0 && canOut && f && fuel[f.id]) {
@@ -58,8 +58,8 @@ export function kilnTick(be, station, opt = {}) {
   if (be.burn > 0 && canOut) {
     if (++be.progress >= total) {
       be.progress = 0;
+      addSmelted(be, 2, res, inp);   // the top input item's own essence goes into its product
       if (--inp.n <= 0) be.slots[0] = null;
-      if (out) out.n++; else be.slots[2] = smeltedStack(res, inp, be);
       be.made = (be.made || 0) + 1;
       be.xp = (be.xp || 0) + xpFor(res);
       done = res;

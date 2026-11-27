@@ -2,6 +2,7 @@
 // reading from the block below, cooking progress, stirring, overheating and burning. Pure logic; the
 // content module wires it to blocks, screens and the world.
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
+import { freshFactor } from '../magic/freshness.js';
 import { computeProfile, groupInputs } from './profile.js';
 import { matchRecipe, RECIPE_BY_KEY } from './recipes.js';
 
@@ -62,7 +63,7 @@ export function potTick(be, heat, kind = 'wood') {
     const items = [];
     for (let i = 0; i < ING_SLOTS; i++) {
       const s = be.slots[i]; if (!s) continue;
-      items.push({ id: s.id, n: s.n, ...(s.m ? { m: s.m } : {}) });
+      const fz = freshFactor(s); items.push({ id: s.id, n: s.n, ...(s.m ? { m: s.m } : {}), ...(fz < 1 ? { fz } : {}) });   // stale ingredients make a poorer pot
       if (isBucketish(s.id) && B.bucket !== undefined) res.remainders.push({ id: B.bucket, n: s.n });
       be.slots[i] = null;
     }

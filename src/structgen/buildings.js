@@ -10,6 +10,7 @@ import { house } from './houses.js';
 import { tower, levelSite } from './arch.js';
 import { makePalette, Decay } from './palette.js';
 import { cellar } from './below.js';
+import { TUNE } from './params.js';
 
 const b = (n, f) => B[n] ?? (f !== undefined ? (typeof f === 'string' ? B[f] : f) : B.oak_planks);
 const WOOL = c => B[c + '_wool'] ?? B.white_wool;
@@ -21,10 +22,13 @@ export function buildType(plan, plot, p, ctx) {
   const [x0, z0, x1, z1] = plot.b, door = plot.door, y = ctx.y, rng = ctx.rng, story = ctx.story, living = !!story.living;
   const HP = makePalette(rng.sub(1), ctx.biome, story, { stone: ctx.P.stoneK, wood: ctx.P.woodK, roof: p.roofMat === 'flat' && ctx.P.R.name !== 'flat' ? 'flat' : p.roofMat });
   const D = new Decay(HP, rng.sub(2), story);
-  const work = (p.work || []).map(n => B[n]).find(v => v !== undefined) ?? null;
+  // copper details on the well-off: copper lamps (bulbs) by age, a storm rod on the ridge
+  if (p.roofMat === 'copper' || p.wealth > 0.88) { const st = HP.R.name === 'copper' ? HP.R.stage : story.living ? 0 : 2, nm = ['copper_bulb', 'tarnished_copper_bulb', 'weathered_copper_bulb', 'verdigris_copper_bulb'][st]; if (B[nm] !== undefined) HP.lantern = B[(story.living ? 'waxed_' : '') + nm] ?? B[nm]; }
+  const work = ctx.work !== undefined ? ctx.work : (p.work || []).map(n => B[n]).find(v => v !== undefined) ?? null;
   const rec = { x0, z0, x1, z1, y, floors: p.floors, fh: p.fh, door, role: p.role, type: p.type, params: p };
   const base = { P: HP, D, story, rng: rng.sub(3), seed: (ctx.seed + x0 * 31 + z0 * 17) | 0, ground: ctx.surf, role: p.type };
-  const g = { plan, p, HP, D, ctx, rng, y, living, x0, z0, x1, z1, door, work, base };
+  const wear = Math.max(0, Math.min(1, TUNE.wearBase + (1 - (p.wealth ?? 0.5)) * TUNE.wearPoor + (living ? 0 : TUNE.wearRuin)));
+  const g = { plan, p, HP, D, ctx, rng, y, living, x0, z0, x1, z1, door, work, base, wear };
   switch (p.mass) {
     case 'open': openGround(g); rec.floors = 0; rec.fh = 3; break;
     case 'tower': towerType(g); rec.floors = 1; rec.fh = p.fh; break;
@@ -33,7 +37,7 @@ export function buildType(plan, plot, p, ctx) {
     case 'court': court(g); break;
     default: block(g, rec);
   }
-  if (p.mass !== 'open') yard(g, plot);
+  if (p.mass !== 'open') { yard(g, plot); weather(g, plot); }
   return rec;
 }
 
@@ -44,7 +48,7 @@ function spec(g, o) {
   return Object.assign({}, base, {
     floors: p.floors, fh: p.fh, style: p.style, roof: p.roof, chimney: p.chimneys ? (H(g.x0, 1, g.z0, 3) < 0.5 ? 1 : -1) : 0, chimneys: p.chimneys,
     jetty: p.jetty, porch: p.porch, winEvery: p.winEvery, over: p.over, rooms, work, items: p.items, rich: p.rich, cellar: p.cellar,
-    shutters: !p.glass, barred: p.barred, arcade: p.mass === 'hall', stilts: p.stilts ? true : undefined,
+    shutters: !p.glass, barred: p.barred, arcade: p.mass === 'hall', stilts: p.stilts ? true : undefined, roofWear: g.wear > 0.45 ? (g.wear - 0.45) * 0.12 : 0,
   }, o);
 }
 function block(g, rec) {
@@ -66,6 +70,10 @@ function block(g, rec) {
   }
   details(g, axisX, roofY);
   if (p.tower) cornerTower(g, roofY);
+  if (p.roofMat === 'copper' && B.storm_rod !== undefined && p.roof !== 'flat') {   // a storm rod at the ridge's end
+    const span = axisX ? (z1 - z0) : (x1 - x0), ry = roofY + (p.roof === 'steep' ? span : span >> 1) + 1, rx = axisX ? x0 + 1 : (x0 + x1) >> 1, rz = axisX ? (z0 + z1) >> 1 : z0 + 1;
+    plan.op(rx, ry - 2, rz, rx, ry + 2, rz, c => c.soft(rx, ry, rz, B.storm_rod), 2);
+  }
 }
 // dormers, balcony, sign, awning, hoist, door canopy/lantern: small parts on the massing
 function details(g, axisX, roofY) {
@@ -231,6 +239,7 @@ function openGround(g) {
     case 'graveyard': graves(g, { x0, z0, x1, z1 }, true); break;
     case 'garden': garden(g, { x0, z0, x1, z1 }, p.wealth > 0.6 ? 'flowers' : 'kitchen'); break;
     case 'orchard': orchard(g, { x0, z0, x1, z1 }); break;
+    case 'apiary': apiary(g, { x0, z0, x1, z1 }); break;
   }
 }
 // a well: round or square, one or two wide, a roof on posts or a winch frame, depth by the land
@@ -282,7 +291,7 @@ function garden(g, r, kind) {
   plan.op(r.x0, gy - 2, r.z0, r.x1, gy + 3, r.z1, c => c.cols(r.x0, r.z0, r.x1, r.z1, (x, z) => {
     const y = c.ground(x, z), edge = x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1;
     for (let q = y + 1; q <= y + 2; q++) c.set(x, q, z, 0);
-    if (edge) { if (kind !== 'cloister' && (living || H(x, 1, z, 79) < 0.5)) c.set(x, y + 1, z, HP.W.fence); return; }
+    if (edge) { if (kind !== 'cloister' && H(x, 1, z, 79) < (living ? 0.95 - g.wear * 0.25 : 0.5)) c.set(x, y + 1, z, HP.W.fence); return; }
     if ((along ? z : x) === mid) { c.set(x, y, z, B.trodden_path ?? B.gravel); return; }
     const n = crops[Math.floor(H(x >> 1, 2, z >> 1, 83) * crops.length)];
     if (n.endsWith('_')) { c.set(x, y, z, B.farmland); if (living || H(x, 3, z, 89) < 0.3) c.set(x, y + 1, z, B[n + (1 + Math.floor(H(x, 4, z, 97) * 3))] ?? B.wheat_1); }
@@ -326,7 +335,7 @@ function yard(g, plot) {
 function feature(g, f, r) {
   const { plan, p, HP, living, y } = g, cx = (r.x0 + r.x1) >> 1, cz = (r.z0 + r.z1) >> 1, sd = g.base.seed;
   const ops = (fn, L = 2) => plan.op(r.x0, y - 3, r.z0, r.x1, y + 5, r.z1, fn, L);
-  const keep = (x, q, z) => living || H(x, q, z, sd + 7) < 0.6;
+  const keep = (x, q, z) => H(x, q, z, sd + 7) < (living ? 0.97 - g.wear * 0.2 : 0.6);
   switch (f) {
     case 'forge': ops(c => {   // an open forge under a lean-to: fire, anvil, posts and a slab roof
       const x0 = cx - 1, x1 = cx + 1, z0 = cz - 1, z1 = cz + 1;
@@ -402,5 +411,93 @@ function wheel(g) {
       if (!living && H(a, v, wx, 131) < 0.3) continue;
       c.set(dx ? wx + a : wx, hub + v, dx ? wz : wz + a, rim ? HP.W.planks : HP.W.log);
     }
+  }, 2);
+}
+
+// ---------- wear: the imperfections of a lived-in (or abandoned) place, by wear (age, decay, poverty) ----------
+// weeds at the foundations, a path worn to the door, clutter in the yard (barrels, firewood, a chopping
+// block, crates, a laundry line), all placed from the plot's own hash and the building's rng (never in ops)
+function weather(g, plot) {
+  const { plan, HP, living, x0, z0, x1, z1, door, y, rng, wear } = g, [dx, dz] = DIRS[door];
+  const sd = g.base.seed + 404;
+  const weeds = [B.tall_grass, B.fern, B.red_flower, B.yellow_flower, B.dead_bush, B.bluebell].filter(v => v !== undefined);
+  // weeds round the foundations
+  plan.op(x0 - 1, y - 1, z0 - 1, x1 + 1, y + 2, z1 + 1, c => {
+    for (let x = x0 - 1; x <= x1 + 1; x++) for (let z = z0 - 1; z <= z1 + 1; z++) {
+      if (x >= x0 && x <= x1 && z >= z0 && z <= z1) continue;
+      if (H(x, 3, z, sd) < 0.12 + wear * 0.45) c.soft(x, y + 1, z, weeds[Math.floor(H(x, 4, z, sd) * weeds.length)]);
+    }
+  }, 2);
+  // a worn path from the door out to the lane (2-5 blocks, a little crooked)
+  const doorX = dx ? (dx > 0 ? x1 : x0) : (x0 + x1) >> 1, doorZ = dz ? (dz > 0 ? z1 : z0) : (z0 + z1) >> 1, plen = 2 + Math.floor(H(x0, 5, z0, sd) * 4);
+  // walkable: each step at most one block up or down from the last (from the door sill at the floor), filled
+  // below and cleared two blocks above
+  const lane = plan.laneSurface || null;
+  plan.op(doorX - 2, y - 8, doorZ - 2, doorX + 2 + dx * plen, y + 8, doorZ + 2 + dz * plen, c => {
+    let prev = y;
+    for (let k = 1; k <= plen; k++) {
+      const wob = k > 1 ? Math.round((H(k, 6, x0, sd) - 0.5) * 1.2) : 0, x = doorX + dx * k + (dx ? 0 : wob), z = doorZ + dz * k + (dz ? 0 : wob), gg = c.ground(x, z);
+      const want = lane && lane(x, z) !== null ? lane(x, z) : gg, t = Math.max(prev - 1, Math.min(prev + 1, want));
+      for (let q = gg + 1; q < t; q++) c.set(x, q, z, B.dirt);
+      c.set(x, t, z, H(x, 7, z, sd) < 0.6 ? (B.trodden_path ?? B.gravel) : (B.coarse_dirt ?? B.gravel));
+      c.set(x, t + 1, z, 0); c.set(x, t + 2, z, 0);
+      prev = t;
+      if (lane && lane(x, z) !== null) break;   // reached the street
+    }
+  }, 2);
+  // clutter in the yard and by the walls
+  const n = Math.round(rng.range(0.5, 2) + wear * 4), items = [];
+  for (let k = 0; k < n; k++) {
+    const side = rng.int(0, 3), [sx, sz] = DIRS[side];
+    if (side === door) { rng.f(); rng.f(); continue; }   // keep the front clear
+    const t = rng.f(), kind = rng.wpick({ barrel: 3, firewood: 3, block: 1.5, crate: 1.5, laundry: living ? 1.2 : 0.01, tool: 1 });
+    const x = sx ? (sx > 0 ? x1 + 1 : x0 - 1) : Math.round(x0 + 1 + t * (x1 - x0 - 2)), z = sz ? (sz > 0 ? z1 + 1 : z0 - 1) : Math.round(z0 + 1 + t * (z1 - z0 - 2));
+    items.push([x, z, kind, sx, sz]);
+  }
+  for (const [x, z, kind, sx, sz] of items) {
+    const ax = sx ? 0 : 1, az = sz ? 0 : 1;   // along the wall
+    plan.op(x - 4, y, z - 4, x + 4, y + 4, z + 4, c => {
+      const put = (a, q, b2, v) => c.soft(a, q, b2, v);
+      switch (kind) {
+        case 'barrel': put(x, y + 1, z, B.barrel); if (H(x, 1, z, sd) < 0.4) put(x + ax, y + 1, z + az, B.barrel); if (H(x, 2, z, sd) < 0.2) put(x, y + 2, z, B.barrel); break;
+        case 'firewood': for (let k = 0; k < 2 + Math.floor(H(x, 3, z, sd) * 3); k++) { put(x + ax * k, y + 1, z + az * k, HP.W.log); if (H(x + k, 4, z, sd) < 0.5) put(x + ax * k, y + 2, z + az * k, HP.W.log); } break;
+        case 'block': put(x, y + 1, z, HP.W.log); if (H(x, 5, z, sd) < 0.6) put(x + ax, y + 1, z + az, HP.W.slab); break;
+        case 'crate': put(x, y + 1, z, HP.W.planks); if (H(x, 6, z, sd) < 0.5) put(x, y + 2, z, HP.W.slab); break;
+        case 'tool': put(x, y + 1, z, H(x, 7, z, sd) < 0.5 ? (B.grindstone ?? B.barrel) : (B.composter ?? HP.W.slab)); break;
+        case 'laundry': {   // two posts out from the wall and a line of cloth between them
+          const ox = x + sx * 2, oz = z + sz * 2, L = 3 + Math.floor(H(x, 8, z, sd) * 3);
+          for (let k = 0; k <= L; k++) { const px = ox + ax * k, pz = oz + az * k; if (k === 0 || k === L) { put(px, y + 1, pz, HP.W.fence); put(px, y + 2, pz, HP.W.fence); } put(px, y + 3, pz, HP.W.fence); if (k > 0 && k < L && H(px, 9, pz, sd) < 0.7) put(px, y + 2, pz, B[['white_wool', 'light_gray_wool', 'brown_wool', 'blue_wool'][Math.floor(H(px, 10, pz, sd) * 4)]] ?? B.white_wool); }
+          break;
+        }
+      }
+    }, 2);
+  }
+}
+
+// an apiary: hives on stands in rows among flowers, a fence round it
+function apiary(g, r) {
+  const { plan, HP, living } = g, gy = g.y, fl = [B.red_flower, B.yellow_flower, B.bluebell].filter(v => v !== undefined);
+  plan.op(r.x0, gy - 2, r.z0, r.x1, gy + 3, r.z1, c => c.cols(r.x0, r.z0, r.x1, r.z1, (x, z) => {
+    const y = c.ground(x, z), edge = x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1;
+    for (let q = y + 1; q <= y + 2; q++) c.set(x, q, z, 0);
+    if (edge) { if (H(x, 1, z, 211) < (living ? 0.9 : 0.5)) c.set(x, y + 1, z, HP.W.fence); return; }
+    if ((x - r.x0) % 2 === 0 && (z - r.z0) % 3 === 1) { c.set(x, y + 1, z, HP.W.slab); if (living || H(x, 2, z, 213) < 0.4) c.set(x, y + 2, z, B.hive ?? B.barrel); }
+    else if (fl.length && H(x, 3, z, 215) < (living ? 0.5 : 0.2)) c.set(x, y + 1, z, fl[Math.floor(H(x, 4, z, 217) * fl.length)]);
+  }), 2);
+  if (living) plan.mark((r.x0 + r.x1) >> 1, gy + 1, (r.z0 + r.z1) >> 1, { t: 'spawn', mob: 'bee', n: 3, passive: true });
+}
+// a market stall: posts, an awning in dyed wool, a counter, and the goods of its trade on show
+export const STALL_GOODS = {
+  produce: ['pumpkin', 'melon', 'straw_bale'], bread: ['straw_bale', 'barrel', 'wooden_pot'], meat: ['smoke_oven', 'barrel', 'barrel'], fish: ['barrel', 'barrel', 'cauldron'],
+  cloth: ['white_wool', 'red_wool', 'blue_wool', 'yellow_wool'], tools: ['anvil', 'grindstone', 'barrel'], pottery: ['flower_pot', 'wooden_pot', 'fired_clay'], spices: ['flower_pot', 'barrel', 'red_flower'],
+  potions: ['brewing_stand', 'cauldron', 'barrel'], honey: ['hive', 'honey_block', 'barrel'] };
+export function marketStall(plan, sx, sz, g, alongX, kind, P, living, awn, seed) {
+  const hx = alongX ? 1 : 0, hz = alongX ? 0 : 1, goods = (STALL_GOODS[kind] || STALL_GOODS.produce).map(n => B[n]).filter(v => v !== undefined), ph = 3 + (H(sx, 1, sz, seed) < 0.3 ? 1 : 0);
+  plan.op(sx - 1 - hx, g, sz - 1 - hz, sx + 1 + hx, g + ph + 1, sz + 1 + hz, c => {
+    for (const [a2, b2] of [[-1 - hx, -1 - hz], [1 + hx, -1 - hz], [-1 - hx, 1 + hz], [1 + hx, 1 + hz]]) for (let q = 1; q <= ph; q++) c.set(sx + a2, g + q, sz + b2, P.W.fence);
+    for (let a2 = -1 - hx; a2 <= 1 + hx; a2++) for (let b2 = -1 - hz; b2 <= 1 + hz; b2++) if (living || H(sx + a2, 4, sz + b2, seed) > 0.45) c.set(sx + a2, g + ph + 1, sz + b2, ((a2 + b2 + 10) & 1) ? awn : B.white_wool ?? awn);
+    for (let t = -1; t <= 1; t++) { const x = sx + t * hx, z = sz + t * hz; c.set(x, g + 1, z, P.W.slab); if (living && goods.length) c.set(x, g + 2, z, goods[(t + 1 + Math.floor(H(x, 5, z, seed) * goods.length)) % goods.length]); }
+    // crates and baskets round it
+    if (living) for (const [a2, b2] of [[2 + hx, 0], [-2 - hx, 0]]) if (H(sx + a2, 6, sz + b2, seed) < 0.5) c.soft(sx + (alongX ? a2 : 0), g + 1, sz + (alongX ? 0 : a2), H(sx, 7, sz, seed) < 0.5 ? B.barrel : P.W.planks);
   }, 2);
 }

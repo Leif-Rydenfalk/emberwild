@@ -14,15 +14,33 @@ import { BLOCKS, ITEMS, BY_NAME as B } from '../../src/blocks.js';
 import { WorldGen, GEN_VERSION } from '../../src/worldgen.js';
 import { seedFromString } from '../../src/noise.js';
 import { Player } from '../../src/player.js';
-import { Entities } from '../../src/entities.js';
+import { Entities, MOBS } from '../../src/entities.js';
 import { SYSTEMS, BE_TYPES, BE_TICK } from '../../src/registry.js';
 import { PICKUP_HOOKS } from '../../src/xporbs.js';
 import { mendWithXp } from '../../src/enchant.js';
 import { boxFree } from '../../src/physics.js';
 import { HeadlessWorld } from './world.js';
 import { nullSink } from './stubs.js';
+import { ModHost, dataImporter } from '../../src/mods.js';
+import { readFileSync } from 'node:fs';
+import { ROOT } from './hooks.js';
 
 const { Game } = await import('../../src/main.js');
+
+// Mobs on the server never render: their models are bare transforms (painting skins and building rigs
+// was ~a third of the entity time in the load test). Any part a behaviour asks for is an empty Object3D.
+// (also iterable and empty, for code that loops over wings, tails or fins)
+const part = () => Object.assign(new THREE.Object3D(), { length: 0, forEach() {}, map: () => [], filter: () => [], some: () => false, every: () => true, [Symbol.iterator]: function* () {} });
+const liteModel = () => { const root = new THREE.Object3D(); return new Proxy({ root, legs: [], arms: [], parts: [] }, { get: (t, k) => (k in t ? t[k] : typeof k === 'string' && k !== 'then' ? (t[k] = part()) : undefined) }); };
+if (!Entities.prototype._ewLite) {
+  const spawn = Entities.prototype.spawn;
+  Entities.prototype.spawn = function (type, ...a) {
+    const def = MOBS[type]; if (!def || !this.game?.headless) return spawn.call(this, type, ...a);
+    const m = def.model; def.model = liteModel;
+    try { return spawn.call(this, type, ...a); } finally { def.model = m; }
+  };
+  Entities.prototype._ewLite = true;
+}
 
 class Events {
   constructor() { this.h = {}; }
@@ -35,11 +53,16 @@ const CTX = ['player', 'camera', 'mouse', 'mining', 'useCd', 'swing', 'eating', 
 // systems that tick once per tick for the whole server (not once per player)
 export const GLOBAL_SYSTEMS = new Set(['weather', 'wp7.rules', 'wp7.decor', 'kitchen', 'alchemy']);
 // a system ticks per player when it says so (s.perPlayer) or its tick reads game.player
-export const perPlayer = (s) => s.perPlayer ?? (!GLOBAL_SYSTEMS.has(s.name) && /\.player\b/.test(String(s.tick)));
+// (a system that walks the players itself - game.sessions, playersOf - is multiplayer-aware: once per tick;
+// running it per player made it O(players^2): the aura system was 13% of the server at 40 players)
+export const perPlayer = (s) => s.perPlayer ?? (!GLOBAL_SYSTEMS.has(s.name) && !/\.sessions\b|playersOf|forEachPlayer|allPlayers/.test(String(s.tick)) && /\.player\b/.test(String(s.tick)));
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 const DEATH = { fall: 'hit the ground too hard', lava: 'tried to swim in lava', drown: 'drowned', starve: 'starved', explosion: 'was blown up', void: 'fell out of the world', cactus: 'was pricked to death', arrow: 'was shot', magic: 'was struck by void magic', burn: 'burned' };
 // Anti-cheat bounds for reported movement (blocks per tick); generous, latency is absorbed by `slack`
 export const MOVE_LIMITS = { walk: 0.75, fly: 1.25, up: 0.62, slack: 1.2, knockTicks: 20 };
+// systems that only spawn: run in the crowd-aware spawn pass (tickEntitiesSplit)
+export const SPAWN_SYSTEMS = new Set(['spawns']);
+const noSpawn = () => 0;
 export const BE_UI = (ui) => ui === 'chest' || ui === 'kiln' || ui === 'beacon' || !!BE_TYPES[ui];
 
 function serverUI(game) {
@@ -60,7 +83,11 @@ export class HeadlessGame {
     this.scene = new THREE.Scene();
     for (const k of ['audio', 'particles', 'sky', 'lod', 'post', 'renderer', 'composer', 'adv', 'perf', 'hand', 'sel', 'crack']) this[k] = nullSink();
     this.ui = serverUI(this);
-    this.mods = { hooks: new Proxy({}, { get: (t, k) => (t[k] ||= []) }), commands: {}, structures: {}, start() {} };
+    // the same mods as the clients (mods/index.json on disk; EW_MP_MODS_ON switches on listed-but-off ones): blocks get the
+    // same ids, recipes, mobs, systems, commands and worldgen run here; start() awaits mods.poll() (server.js)
+    const modDir = ROOT + '/mods/';
+    this.mods = new ModHost(this, { headless: true, importer: dataImporter, log: (m) => log(m), enable: (process.env.EW_MP_MODS_ON || '').split(',').filter(Boolean),
+      source: { index: async () => JSON.parse(readFileSync(modDir + 'index.json', 'utf8')), read: async (f) => readFileSync(modDir + f, 'utf8'), asset: async (b, p) => new Uint8Array(readFileSync(modDir + b + p)) } });
     this.modBlocks = new Map();
     this.meta = meta || { name: 'world', seed: '42', mode: 'survival', created: Date.now() };
     this.seed = seedFromString(String(this.meta.seed));
@@ -97,6 +124,7 @@ export class HeadlessGame {
     for (const s of this.systems) if (s.load) try { s.load(this.meta.systems?.[s.name]); } catch (e) { console.error(e); }
     this.perPlayerSystems = this.systems.filter(s => s.tick && perPlayer(s));
     this.globalSystems = this.systems.filter(s => s.tick && !perPlayer(s));
+    this.genSinceTrim = 0;
     this.timing = { tick: 0, gen: 0, entities: 0, world: 0, players: 0, n: 0 };
   }
   get locked() { return true; }
@@ -106,6 +134,40 @@ export class HeadlessGame {
   showTitle() {} snapshot() {} saveSettings() {} stepSound() {} rebuildAtlas() {} rebuildAtlasSoon() {}
   itemMesh() { return new THREE.Object3D(); }
   input() { return { forward: 0, strafe: 0, jump: false, sneak: !!this.player.sneak, sprint: false }; }
+
+  // Dropped items of one kind lying within a block of each other become one stack (the load test's
+  // miners left thousands of single-item drops, each one running item physics every tick).
+  mergeDrops() {
+    const E = this.entities; if (E.drops.length < 32) return 0;
+    const cells = new Map(), gone = new Set();
+    for (const d of E.drops) {
+      if (d.extra || d.age < 20) continue;
+      const k = d.id + ':' + Math.floor(d.pos.x) + ',' + Math.floor(d.pos.y) + ',' + Math.floor(d.pos.z), o = cells.get(k);
+      if (!o) { cells.set(k, d); continue; }
+      const max = ITEMS[d.id]?.maxStack || 64;
+      if (o.n + d.n > max) { cells.set(k, d); continue; }
+      o.n += d.n; o.age = Math.min(o.age, d.age); gone.add(d); E.group.remove(d.mesh);
+    }
+    if (gone.size) E.drops = E.drops.filter(d => !gone.has(d));
+    this.merged = (this.merged || 0) + gone.size;
+    // load shedding: past the cap the oldest drops despawn early
+    const cap = this.shed?.maxDrops ?? 1500;
+    if (E.drops.length > cap) { E.drops.sort((a, b) => a.age - b.age); for (const d of E.drops.splice(cap)) E.group.remove(d.mesh); this.shedDrops = (this.shedDrops || 0) + 1; }
+    return gone.size;
+  }
+
+  // WorldGen caches derived data per column and per cell (about 1 MB per far-apart column measured in
+  // the load test) and never forgets it; a server walking over a vast world drops the big ones now and
+  // then. Everything in them is deterministic and is rebuilt on demand.
+  trimGen() {
+    this.genSinceTrim = 0;
+    const g = this.gen, before = process.memoryUsage().heapUsed;
+    if (before < (this.shed?.trimHeapMB ?? 512) * 1e6) return;   // main-thread caches feed structure/settlement lookups: clearing them early costs multi-second ticks
+    let n = 0;
+    for (const k of Object.keys(g)) { const v = g[k]; if (v instanceof Map && v.size > 512 && k !== '_cvProvided') { n += v.size; v.clear(); } }
+    if (Array.isArray(g.cache)) g.cache.fill(undefined);
+    this.trims = (this.trims || 0) + 1; this.trimmed = (this.trimmed || 0) + n;
+  }
 
   // ---------- context ----------
   sessionOf(p) { return p?._session || null; }
@@ -196,6 +258,11 @@ export class HeadlessGame {
     }
     if (why) { s.violations++; s.lastViolation = why; if (s.violations <= 3 || s.violations % 500 === 0) this.log(`[mp] move refused for ${s.name}: ${why} at ${m.x.toFixed(2)},${m.y.toFixed(2)},${m.z.toFixed(2)} (server ${p.pos.x.toFixed(2)},${p.pos.y.toFixed(2)},${p.pos.z.toFixed(2)})`); this.correct(s); return false; }
     const y0 = p.pos.y;
+    // load shedding for travellers: someone moving fast (> 4 blocks/s for a few seconds) gets terrain for
+    // collision only (one column ring), not the full simulation radius - fresh terrain is the costliest thing a
+    // server does (0.1-0.3 s of a core per new column far from anyone), and nothing spawns at that speed anyway
+    s.speed = (s.speed ?? 0) * 0.9 + (h / dt) * 0.1;
+    s.simR = s.speed > 0.2 ? Math.min(1, s.server?.simR ?? 1) : (s.server?.simR ?? s.simR);
     p.prev.copy(p.pos); p.pos.set(m.x, m.y, m.z);
     p.onGround = !!(m.flags & 1); p.sneak = !!(m.flags & 2) && !flying; p.sprint = !!(m.flags & 4); p.flying = flying;
     if (p.sprint) p.exhaustion += h * 0.1;
@@ -337,12 +404,16 @@ export class HeadlessGame {
       const w = this.world;
       // terrain around every player in this realm (time-boxed; nearest sections first)
       let a = performance.now();
-      if (this.ticks % 10 === 0 || ss.some(s => s.player.frozen)) w.want(ss.map(s => ({ x: s.player.pos.x, y: s.player.pos.y, z: s.player.pos.z, r: s.simR ?? 4, vr: 2 })));
-      w.load(ss.some(s => s.player.frozen) ? 30 : 12);
+      const frozen = ss.reduce((n, s) => n + (s.player.frozen ? 1 : 0), 0);
+      if (this.ticks % 10 === 0 || (frozen && (frozen !== w._frozenN || this.ticks % 3 === 0))) w.want(ss.map(s => ({ x: s.player.pos.x, y: s.player.pos.y, z: s.player.pos.z, r: s.simR ?? 4, vr: s.vr ?? 2, urgent: s.player.frozen })));   // frozen (joining, teleported) players first
+      w._frozenN = frozen;
+      w.load(frozen ? (this.shed?.genFrozenMs ?? 30) : (this.shed?.genMs ?? 12));
       tw += performance.now() - a; a = performance.now();
       // A: each player's moves, clicks and held buttons (full entity lists: anyone in reach can be hit)
       for (const s of ss) this.withSession(s, () => this.tickPlayer(s));
       tp += performance.now() - a; a = performance.now();
+      if (this.ticks % 10 === d) this.mergeDrops();
+      if (this.ticks % 200 === 17) this.trimGen();
       // B: entities split by nearest player, ticked with that player as game.player
       if (ss.length) this.tickEntitiesSplit(ss);
       te += performance.now() - a; a = performance.now();
@@ -356,10 +427,14 @@ export class HeadlessGame {
           for (const sys of this.globalSystems) if (sys.name !== 'weather') try { sys.tick(this); } catch (e) { console.error(e); }
           if (d === 2 && this.ticks % 20 === 0) this.checkBoss();
         });
-        // random ticks around every player, each column once
+        // random ticks around every player, each column once (load shedding: a region running over its
+        // tick budget random-ticks every 2nd, then every 4th tick - crops and grass just grow slower)
+        const every = this.shedLevel >= 2 ? 4 : this.shedLevel >= 1 ? 2 : 1;
+        if (this.ticks % every === 0) {
         const done = new Set(), rb = w.randomBlocks;
         w.randomBlocks = (cx, cz, n, fn) => { const k = cx + ',' + cz; if (done.has(k)) return; done.add(k); rb.call(w, cx, cz, n, fn); };
         try { for (const s of ss) this.withSession(s, () => this.randomTicks()); } finally { w.randomBlocks = rb; }
+        }
       }
       if (d === 0) {   // the weather clock runs once per tick, in the overworld
         const lead = ss[this.ticks % Math.max(1, ss.length)];
@@ -369,7 +444,9 @@ export class HeadlessGame {
       tw += performance.now() - a;
     }
     this.enterDim(0);
-    const T = this.timing; T.n++; T.tick += performance.now() - t0; T.world += tw; T.entities += te; T.players += tp;
+    const T = this.timing, ms = performance.now() - t0; T.n++; T.tick += ms;
+    this.tickEma = (this.tickEma ?? ms) * 0.95 + ms * 0.05;   // shed above 35 ms average, recover below 20
+    this.shedLevel = this.tickEma > 45 ? 2 : this.tickEma > 35 ? Math.max(1, this.shedLevel | 0) : this.tickEma < 20 ? 0 : (this.shedLevel | 0); T.world += tw; T.entities += te; T.players += tp;
   }
   tickPlayer(s) {
     const p = this.player;
@@ -381,8 +458,9 @@ export class HeadlessGame {
       const w = this.world, cx = Math.floor(p.pos.x) >> 4, cz = Math.floor(p.pos.z) >> 4;
       let have = 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (w.chunks.has((cx + dx) + ',' + (cz + dz))) have++;
       if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
-        p.frozen = false; this.onArrive();
-        s.teleportOnArrive = false; this.correct(s, true);   // join, respawn, portal, /tp: the client goes where the server put it
+        p.frozen = false;
+        if (s.handoff) { s.handoff = false; s.awaitTeleport = false; s.lastMoveTick = this.ticks - 20; this.server?.arrived?.(s); }   // crossed into this region: no teleport, the client keeps walking
+        else { this.onArrive(); s.teleportOnArrive = false; this.correct(s, true); }   // join, respawn, portal, /tp: the client goes where the server put it
       }
       for (const ev of q) if (ev.ack) s.awaitTeleport = false;
       return;
@@ -400,9 +478,21 @@ export class HeadlessGame {
   }
   tickEntitiesSplit(ss) {
     const E = this.entities, groups = new Map(ss.map(s => [s, { list: [], drops: [], projectiles: [], vehicles: [] }]));
-    const nearest = (pos) => { let best = ss[0], bd = Infinity; for (const s of ss) { const q = s.player.pos, dd = (q.x - pos.x) ** 2 + (q.y - pos.y) ** 2 + (q.z - pos.z) ** 2; if (dd < bd) { bd = dd; best = s; } } return best; };
-    for (const e of E.list) groups.get(nearest(e.pos)).list.push(e);
-    for (const d of E.drops) groups.get(nearest(d.pos)).drops.push(d);
+    // nearest player through a 32-block grid (linear scan only for things far from everyone)
+    const G = new Map(), C = 32, ck = (x, z) => (Math.floor(x / C) * 73856093) ^ (Math.floor(z / C) * 19349663);
+    for (const s of ss) { const k = ck(s.player.pos.x, s.player.pos.z); let a = G.get(k); if (!a) G.set(k, a = []); a.push(s); }
+    const near2 = new WeakMap();
+    const nearest = (pos, o) => {
+      let best = null, bd = Infinity;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) for (const s of G.get(ck(pos.x + dx * C, pos.z + dz * C)) || []) { const q = s.player.pos, dd = (q.x - pos.x) ** 2 + (q.y - pos.y) ** 2 + (q.z - pos.z) ** 2; if (dd < bd) { bd = dd; best = s; } }
+      if (!best) for (const s of ss) { const q = s.player.pos, dd = (q.x - pos.x) ** 2 + (q.y - pos.y) ** 2 + (q.z - pos.z) ** 2; if (dd < bd) { bd = dd; best = s; } }
+      if (o) near2.set(o, bd);
+      return best;
+    };
+    // load shedding: what is far from every player (> 48 blocks) ticks every 4th tick only
+    const idle = { list: [], drops: [] }, coarse = this.shed?.coarseR2 ?? 48 * 48;
+    for (const e of E.list) { const s = nearest(e.pos, e); if (near2.get(e) > coarse && (this.ticks + e.id) % 4 !== 0 && !e.def?.boss) idle.list.push(e); else groups.get(s).list.push(e); }
+    for (const d of E.drops) { const s = nearest(d.pos, d); if (near2.get(d) > coarse && this.ticks % 4 !== 0) idle.drops.push(d); else groups.get(s).drops.push(d); }
     for (const v of E.vehicles || []) groups.get(v.pos ? nearest(v.pos) : ss[0]).vehicles.push(v);
     for (const pr of E.projectiles) { const o = pr.owner?._session; groups.get(o && groups.has(o) ? o : nearest(pr.pos)).projectiles.push(pr); }
     const out = { list: [], drops: [], projectiles: [], vehicles: [] };
@@ -412,13 +502,36 @@ export class HeadlessGame {
       if (s.uiOpen || s.player.dead || s.player.frozen) { kept = g.drops; g.drops = []; }   // no pickups while a screen is open
       E.list = g.list; E.drops = g.drops; E.projectiles = g.projectiles; E.vehicles = g.vehicles;
       if (!s.player.frozen) this.withSession(s, () => {
-        E.tick();
-        for (const sys of this.perPlayerSystems) try { sys.tick(this); } catch (e) { console.error(e); }
+        E.spawning = noSpawn;   // spawning runs below, against everything near the player (caps see crowds)
+        try { E.tick(); } catch (e) { this.tickErrors = (this.tickErrors || 0) + 1; if (this.tickErrors < 5 || this.tickErrors % 1000 === 0) this.log?.('[mp] entity tick error', e.stack || e); }
+        for (const sys of this.perPlayerSystems) if (!SPAWN_SYSTEMS.has(sys.name)) try { sys.tick(this); } catch (e) { console.error(e); }
         if (this.ticks % 40 === 7) this.tickCages();
       });
       out.list.push(...E.list); out.drops.push(...E.drops, ...kept); out.projectiles.push(...E.projectiles); out.vehicles.push(...E.vehicles);
     }
-    Object.assign(E, out);
+    out.list.push(...idle.list); out.drops.push(...idle.drops);
+    delete E.spawning;
+    // spawning per player, seeing every mob within 64 blocks (not only the ones nearest to them), so
+    // ten players in a town do not each fill their own mob cap there
+    {
+      const C = 64, grid = new Map(), key = (x, z) => Math.floor(x / C) + ',' + Math.floor(z / C);
+      for (const e of out.list) { const k = key(e.pos.x, e.pos.z); let a = grid.get(k); if (!a) grid.set(k, a = []); a.push(e); }
+      const spawners = this.perPlayerSystems.filter(x => SPAWN_SYSTEMS.has(x.name));
+      for (const s of ss) {
+        if (s.player.frozen || s.player.dead) continue;
+        const p = s.player.pos, near = [], cx = Math.floor(p.x / C), cz = Math.floor(p.z / C);
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) for (const e of grid.get((cx + dx) + ',' + (cz + dz)) || []) near.push(e);
+        const n0 = near.length;
+        E.list = near;
+        this.withSession(s, () => {
+          E._spT = s.spT || 0; E.spawnTimer = s.spawnTimer || 0;   // each player keeps their own spawn rhythm
+          try { E.spawning(); for (const sys of spawners) sys.tick(this); } catch (e) { this.log?.('[mp] spawn error', e.message); }
+          s.spT = E._spT; s.spawnTimer = E.spawnTimer;
+        });
+        for (let i = n0; i < E.list.length; i++) out.list.push(E.list[i]);
+      }
+      E.list = out.list;
+    }
   }
 
   // ---------- save ----------

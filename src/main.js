@@ -6,6 +6,7 @@ import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
 import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
 import { WorldGen } from './worldgen.js';
+import { importSource } from './mcimport/blend.js';
 import { seedFromString, hash3 } from './noise.js';
 import { World } from './world.js';
 import { Player, SATURATION } from './player.js';
@@ -16,13 +17,16 @@ import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
 import './villagers/index.js'; // autonomous villagers: needs, chores, survivors settling, building (src/villagers)
 import './mobs/raiders.js';   // WP5 raiders and patrols
 import './mobs/realm.js';     // WP5 Ember Realm, void and deep mobs
-import { cageMob, markGlimmer } from './mobs/realm_folk.js';   // Lore & realms: classic piglin/hoglin/blaze roles, cage mobs
+import { cageMob, markGlimmer } from './mobs/realm_folk.js';
+import { underCageMob } from './plan3d/living.js';   // cages in underworld sites spawn what their site keeps   // Lore & realms: classic piglin/hoglin/blaze roles, cage mobs
 import './raids.js';          // WP5 omen and raid waves
 import './empires/index.js';  // active empires and the world arc: seats, raids, the shadow, revival (src/empires, src/world/arc.js)
 import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
+import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, Particles, litAt, openLight } from './sky.js';
+import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -33,10 +37,13 @@ import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobi
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
+import './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages)
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
 import { ModHost } from './mods.js';
+import { migrateCheats } from './cheats.js';
+import { installDevkit } from './devkit.js';   // in-game editor (B), devtools (F4), the Mods screen (src/editor, src/devtools)
 import { SMELT, FUEL, registerLogSmelting, finalizeRecipes } from './recipes.js';
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (tools, weapons, armour)
 import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare, countBookshelves, migrateStack, migrateStacks, smeltXp } from './enchant.js';
@@ -47,7 +54,10 @@ import { canWaterlog, setWaterlogged } from './fluids.js';
 import * as Save from './save.js';
 import { registerOrientations, orientedId, orientable, sixWay, facingToward, pillar, pillarDir } from './orient.js';
 import { chestKind, linkChest, unlinkChest, chestStores } from './chests.js';
-import { smeltedStack, joinsOutput } from './magic/essence.js';   // what a station turns out carries its input's essence and the forge's power
+import { migrateSettings } from './settings_baseline.js';
+import { stashAt, pileEmpty, tidyPile } from './pile.js';
+import { addSmelted, joinsOutput, tailCopy } from './magic/essence.js';
+import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
 // boot phases (ms since navigation start) for the perf samples: module evaluation done, then constructor steps
 const BOOT = (globalThis.__ewBoot ||= {});
@@ -60,7 +70,7 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
-const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'classic', bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45 };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
+const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45 };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
 
 class Game {
   constructor() {
@@ -76,11 +86,20 @@ class Game {
     this.settings = Object.assign({}, DEFAULT_SETTINGS);
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('ew-settings') || '{}')); } catch {}
     if (!this.settings.lookV) { if (this.settings.vibrance === 1.15 || this.settings.vibrance === 1.25) this.settings.vibrance = 1; this.settings.lookV = 1; }   // look pass: old default saturation boost -> neutral (textures as painted)
+    if (this.settings.lookV < 2) { if (!this.settings.look || this.settings.look === 'classic' || this.settings.look === 'warm' || this.settings.look === 'cold') this.settings.look = 'cinematic'; this.settings.lookV = 2; }   // HDR grade: Cinematic is the new default
     this.mobile = MOBILE; applyMobileProfile(this.settings, MOBILE);   // mobile hook: phone/tablet quality profile (null on desktop)
+    { // the settings baseline, once per SETTINGS_V (src/settings_baseline.js): keeps key bindings, volume, GUI scale, accessibility
+      const m = migrateSettings(this.settings, { mobile: !!MOBILE });
+      if (m.refreshed) { this.settings = m.settings; this.settingsRefreshed = true; try { localStorage.removeItem('ew-aq'); localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }   // adaptive quality starts again from its best level
+    }
     const canvas = document.getElementById('c');
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
-    this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+    // HDR (post.js): scene shaders write linear radiance into the composer's half-float target; the grade
+    // tonemaps and encodes. three's own tone mapping + sRGB output only act on what renders straight to the
+    // screen with built-in materials: the hand overlay, and on phones without the grade pass, mobs and items.
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     bootMark('gl');
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.05, 1000);
@@ -104,7 +123,7 @@ class Game {
     registerOrientations();      // facing variants of orientable blocks, ids 4000+ (same call in the worker)
     finalizeRecipes(true);       // after every block exists (orientations too): material tags, building and stone sets, the classic recipe list (src/classic)
     this.atlasCanvas = buildAtlas();
-    this.atlas = new THREE.CanvasTexture(this.atlasCanvas);
+    this.atlas = new THREE.CanvasTexture(this.atlasCanvas); this.atlas.colorSpace = THREE.SRGBColorSpace;   // decoded to linear in hardware (HDR lighting)
     this.atlas.magFilter = this.atlas.minFilter = THREE.NearestFilter; this.atlas.generateMipmaps = false; this.atlas.flipY = true;
     pack.then(() => { if (repaintPack(this.atlasCanvas)) { this.atlas.needsUpdate = true; this.ui?.clearIcons?.(); this.itemMeshCache = {}; try { if (this.player) this.ui?.refresh?.(); } catch {} } })
       .catch(e => console.log('EW-pack', e));   // pack tiles redrawn in place: the atlas a build with the pack gives
@@ -114,9 +133,14 @@ class Game {
     this.particles_pending = true;
     this.sky = new Sky(this.scene);
     this.sky.airAt = (dim, x, z) => this.gen?.biomeAirAt?.(dim, x, z);   // biome sky / fog / water colours
+    { const wu = this.world.uniforms;   // one exposure / inline-tone switch for every HDR shader
+      this.sky.u.exposure = this.sky.starU.exposure = this.sky.u2.exposure = wu.exposure; this.sky.u.toneInline = this.sky.starU.toneInline = this.sky.u2.toneInline = wu.toneInline;
+      this.post.u.exposure = this.bloom.extract.uniforms.exposure = this.bloom.combine.uniforms.exposure = wu.exposure; }
     this.lod = new Lod(this); // LOD hook: far terrain; resets itself on world start / dimension change (world.gen)
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
+    this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
+    this.grass = new Grass(this);
     this.player = new Player(this);
     this.entities = new Entities(this);
     bootMark('lod');
@@ -152,6 +176,7 @@ class Game {
     this.bindInput();
     addEventListener('resize', () => this.resize()); this.resize();
     this.mods.start();
+    installDevkit(this);
     bootMark('mods');
     if (new URLSearchParams(location.search).has('debug')) this.ui.setDebug(true);
     this.last = performance.now(); this.acc = 0;
@@ -165,7 +190,7 @@ class Game {
     if (q.has('reseed')) { this.reseedNext = true; history.replaceState(null, '', location.pathname); }
     if (last && !q.has('autoplay')) { Save.listWorlds().then(ws => { const w = ws.find(x => x.name === last) || (this.reseedNext && ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]); if (w) this.startWorld(w); else this.showTitle(); }); this.boot('', 1, true); }
     else if (this.reseedNext) { Save.listWorlds().then(ws => { const w = ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]; if (w) this.startWorld(w); else this.showTitle(); }); }
-    else if (q.has('autoplay')) this.startWorld({ name: q.get('world') || 'Autoplay', seed: q.get('seed') || '42', mode: q.get('mode') || 'survival', isNew: !q.has('world') });
+    else if (q.has('autoplay')) this.startWorld({ name: q.get('world') || 'Autoplay', seed: q.get('seed') || '42', mode: q.get('mode') || 'survival', isNew: !q.has('world'), cheats: q.get('cheats') !== '0' });   // autoplay (benches, screenshots): cheats on unless cheats=0
     else this.showTitle();
     if (!q.has('autoplay')) this.boot('', 1, true);
     this.watchVersion();
@@ -206,11 +231,19 @@ class Game {
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this.grass?.refreshIds(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / ATLAS_ROWS, (c + 1) / COLS, 1 - r / ATLAS_ROWS]; }
-  itemMesh(id) {
+  itemMesh(id, stack) {
     const d = ITEMS[id];
+    // a bundle shows its contents (ui.js bundleCanvas): one textured plane per contents signature
+    const sig = stack && this.ui?.bundleSig?.(stack);
+    if (sig) {
+      const tc = (this._bundleTex ||= new Map());
+      let mat = tc.get(sig);
+      if (!mat) { const t = new THREE.CanvasTexture(this.ui.bundleCanvas(stack)); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace; mat = new THREE.MeshLambertMaterial({ map: t, alphaTest: 0.1, side: THREE.DoubleSide }); tc.set(sig, mat); }
+      return new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
+    }
     const mat = this._itemMat ||= new THREE.MeshLambertMaterial({ map: this.atlas, alphaTest: 0.1, side: THREE.DoubleSide });
     if (d?.isBlock && (d.shape === 'cube' || d.shape === 'liquid' || (d.shape === 'boxes' && !d.door && d.name !== 'torch' && d.name !== 'ladder'))) {
       const g = new THREE.BoxGeometry(1, 1, 1), uv = g.attributes.uv;
@@ -226,26 +259,44 @@ class Game {
   // ---------- settings ----------
   applySettings() {
     const s = this.settings;
+    this.applyGraphics?.();
     this.world.rd = s.rd; this.camera.fov = s.fov;
     this.applyQuality();
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
-    this.post.look = s.look || 'classic';
+    this.post.look = s.look || 'cinematic'; this.post.userContrast = s.contrast ?? 1; this.post.userSaturation = s.saturation ?? 1;
     this.bloom.strength = s.bloom;   // on/off: applyQuality (the effects tier can switch it off)
     this.audio.setVolume(s.vol); this.audio.setMusic(this.musicEnabled ? s.music : 0);
     document.documentElement.style.setProperty('--gui', this.touch ? s.gui : this.ui.guiScale(s.gui));   // 0 = auto; never larger than fits
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();
   }
+  // renderer options from the settings baseline (src/settings_baseline.js v3), live on every change:
+  // far view (+ range), cloud style, fog, volumetric, grass blades, fancy leaves, shadows / AO tier,
+  // reflections, vignette, particles (ambience belongs to the sound side)
+  applyGraphics() {
+    const s = this.settings, u = this.world?.uniforms; if (!u) return;
+    if (this.lod) { this.lod._urlOff ??= !this.lod.enabled; this.lod.enabled = s.farView !== false && !this.lod._urlOff; this.lod.setRange?.({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1); }
+    if (this.sky) this.sky.cloudStyle = s.cloudStyle || 'fancy';
+    u.fogK.value = s.fog === false ? 0 : 1; u.scatterK.value = s.fog === false || s.volumetric === false ? 0 : 1;
+    if (this.grass) this.grass.enabled = s.grass !== false;
+    u.leafFast.value = s.leaves === 'fast' ? 1 : 0;
+    this.shadowTier = { high: 2, low: 1, off: 0 }[s.shadows] ?? 2;
+    u.aoK.value = { high: 1, low: 0.5, off: 0 }[s.ao] ?? 1;
+    u.reflOn.value = s.reflections === false ? 0 : 1;
+    if (this.post) this.post.vignetteOn = s.vignette !== false;
+    if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, { all: 4000, some: 1500, minimal: 400 }[s.particles] ?? 4000);
+  }
   // render scale and effect quality: the player's settings, lowered by the adaptive optimizer (src/perf.js)
   // while frames run long. Scale never drops below 0.75 of the player's own scale.
   applyQuality() {
     const s = this.settings, q = this.perf?.quality() || { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28 };
-    const scale = +(s.scale * Math.max(0.75, q.scaleMul)).toFixed(3);
+    const scale = +(s.scale * Math.max(0.5, q.scaleMul)).toFixed(3);   // HDR round: down to half the player's scale when the GPU is behind
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
+    this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
   }
   // desktop frame cap (mobile.js has its own governor): the setting, and at most 30 behind the title or pause menu
@@ -273,7 +324,8 @@ class Game {
     this.audio.start();
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
-    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now() } : existing;
+    this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats } : existing;
+    migrateCheats(this.meta, w.isNew);   // Allow Cheats (src/cheats.js): older worlds get it on
     if (this.reseedNext && !w.isNew && this.meta) {
       // every item stored in chests, kilns and other containers rides along and waits in chests beside the new spawn
       this.reseedNext = false;
@@ -289,7 +341,8 @@ class Game {
     const imp = this.meta.imported, impCols = [0, 1, 2].map(d => { const s = new Set(), a = imp?.cols?.[d] || []; for (let i = 0; i + 1 < a.length; i += 2) s.add(a[i] + ',' + a[i + 1]); return s; });
     const inImported = (d, cx, cz) => !!imp && impCols[d]?.has(cx + ',' + cz);
     this.world.modified = w.isNew ? new Map() : await Save.loadChunks(this.meta.name, imp ? inImported : null);
-    this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols } : null);
+    if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
+    this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
     this.player = new Player(this);
     this.player.mode = this.meta.mode;
     this.adv = new Advancements(this);
@@ -334,7 +387,7 @@ class Game {
     this.player.frozen = true;
     if (!behindTitle) { this.ui.close(); this.ui.hud.style.display = ''; }
     this.playing = true;
-    this.ui.refresh();
+    this.ui.refresh(); this.ui.needMigrate = true;   // one-family bundles, stack sizes: tidied once the ground is loaded (ui.js migrateInventory)
     if (!behindTitle) this.lock();
     this.saveTimer = 0;
   }
@@ -386,7 +439,7 @@ class Game {
       if (k === 'Escape') { if (this.ui.open) this.ui.escape(); return; }   // one step back (options -> pause), else close
       if (k === 'KeyE' && !this.player.dead) {
         if (this.ui.open && !this.ui.screen.pause && !this.ui.screen.dark) this.ui.close();
-        else if (!this.ui.open) this.ui.inventory();
+        else if (!this.ui.open && !HOOKS.inventory.some(h => h(this) === true)) this.ui.inventory();   // riding a horse: its own screen (src/pets)
         return;
       }
       if (this.ui.open) return;
@@ -466,7 +519,7 @@ class Game {
     const inp = this.input();
     p.tick(inp); this._hitWall = inp.hitWall;
     w.update(p.pos.x, p.pos.z);
-    this.entities.tick();
+    { const t0 = performance.now(); this.entities.tick(); const TB = this.tickBy ||= { n: 0 }; TB.entities = (TB.entities || 0) + performance.now() - t0; TB.n++; }
     if (this.mouse.left && this.locked) this.attackOrMine(false);
     if (this.mouse.right && this.locked) this.use(false);
     if (this.useCd > 0) this.useCd--;
@@ -489,8 +542,8 @@ class Game {
     if (w.dim === 2 && this.ticks % 20 === 0) this.checkBoss();
     if (this.ticks % 20 === 0) this.adv.tick();
     if (this.ticks % 40 === 7) this.tickCages();
-    this.tickSchedule();
-    for (const s of this.systems) if (s.tick) try { s.tick(this); } catch (e) { console.error(e); }
+    { const t0 = performance.now(); this.tickSchedule(); const TB = this.tickBy ||= { n: 0 }; TB.schedule = (TB.schedule || 0) + performance.now() - t0; TB.queued = this.sched.length; }
+    { const TB = this.tickBy ||= { n: 0 }; for (const s of this.systems) if (s.tick) { const t0 = performance.now(); try { s.tick(this); } catch (e) { console.error(e); } TB[s.name] = (TB[s.name] || 0) + performance.now() - t0; } }   // tickBy: ms per system (perf samples)
     if (this.ticks % 80 === 3) this.tickBeacons();
     this.tickTraps();
     if (++this.saveTimer > 600 && this.saveDirty !== false) { this.saveTimer = 0; this.saveWorld(); }
@@ -507,13 +560,14 @@ class Game {
     cam.position.set(ip.x, ip.y + p.eye, ip.z);
     let bobX = 0, bobY = 0;
     // subtle bob (Leif: the old bob was annoying)
-    if (this.settings.bob && p.onGround && !p.flying) { const sp = Math.min(1, Math.hypot(p.vel.x, p.vel.z) * 7); bobX = Math.sin(walk * Math.PI) * 0.018 * sp; bobY = -Math.abs(Math.cos(walk * Math.PI)) * 0.028 * sp; }
+    if (this.settings.bob && p.onGround && !p.flying) { const sp = Math.min(1, Math.hypot(p.vel.x, p.vel.z) * 7); bobX = Math.sin(walk * Math.PI) * 0.018 * sp * (this.settings.bobAmt ?? 1); bobY = -Math.abs(Math.cos(walk * Math.PI)) * 0.028 * sp * (this.settings.bobAmt ?? 1); }
     cam.position.y += bobY;
     cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.12;
     cam.translateX(bobX);
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
     const L = this.sky.update(this.time, this.world.dim, cam, this.dawnRestored);
+    this.sky.feed(this.world.uniforms);   // key light, dome colours (HDR)
     this.daylight = L.daylight;
     const u = this.world.uniforms;
     u.time.value = performance.now() / 1000;
@@ -522,19 +576,26 @@ class Game {
     u.ambient.value.copy(L.ambient);
     const under = p.headInWater, lava = BLOCKS[this.world.get(cam.position.x, cam.position.y, cam.position.z)]?.fluid === 'lava';
     if (under) { const wf = this.sky.waterFog(L.daylight, this.world.skyLightAt(cam.position.x, cam.position.y, cam.position.z)); u.fogColor.value.copy(wf.col); u.fogNear.value = wf.near; u.fogFar.value = wf.far; const su = this.sky.u; su.top.value.copy(wf.col); su.horizon.value.copy(wf.col); su.sunCol.value.setRGB(0, 0, 0); this.sky.starU.fade.value = 0; this.sky.sun.visible = this.sky.moon.visible = this.sky.sunGlow.visible = false; }   // the sky through water is the water itself   // biome water colour, 20-30 blocks clear by day (sky.js waterFog)
-    if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
+    if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
-    if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1;   // no sky layer through water, lava or blindness
+    if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1;
+    if (this.sky.clouds2) this.sky.clouds2.visible = this.sky.clouds.visible && this.settings.cloudStyle !== 'fast';   // Options: fast clouds = the low layer only   // no sky layer through water, lava or blindness
     this.perf?.lap('sky');
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
     if (sight < 1) { u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
-    this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value);
+    this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
+    this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
+    if (this.grass) { this.grass.update(dt); u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
+    u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
+    this.renderer.toneMappingExposure = u.exposure.value;
     { // open-sky light level and colour (the terrain's top-face light), see post.js
-      const G = this.lightG = openLight(this.world), src = this.world.dim === 1 ? u.ambient.value : u.skyLight.value, m = Math.max(src.r, src.g, src.b, 1e-3);
-      this.hemi.color.setRGB(src.r / m, src.g / m, src.b / m); this.hemi.groundColor.copy(this.hemi.color).multiplyScalar(0.5);
-      this.hemi.intensity = Math.PI * 0.88 * G; this.sunLight.intensity = Math.PI * 0.12 * G;
+      // HDR: the hemisphere carries the sky ambient (radiance), the directional light the sun / moon from its
+      // real direction; entities then scale by their own spot (litAt / openLight, entities.js)
+      this.lightG = openLight(this.world);
+      this.hemi.color.copy(u.skyLight.value).add(u.ambient.value); this.hemi.groundColor.copy(this.hemi.color).multiplyScalar(0.45); this.hemi.intensity = Math.PI;
+      this.sunLight.color.copy(u.keyRad.value); this.sunLight.intensity = Math.PI; this.sunLight.position.copy(u.keyDir.value);
     }
     this.scene.background = null;
     // a torch (or anything glowing) in either hand lights the space around you
@@ -607,14 +668,14 @@ class Game {
   }
   updateHand(dt) {
     const p = this.player, s = p.held();
-    const key = s ? s.id + (s.ench ? 'e' : '') : 'hand';
+    const key = s ? s.id + (s.ench ? 'e' : '') + (s.items ? this.ui.bundleSig?.(s) || '' : '') : 'hand';
     if (key !== this.handKey) {
       this.handKey = key;
       this.hand.clear();
       let m;
       if (!s) { m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.6), new THREE.MeshLambertMaterial({ color: 0xd8a27a })); m.position.set(0.5, -0.5, -0.6); m.rotation.set(0.25, -0.25, 0.1); }
       else {
-        m = this.itemMesh(s.id); const d = ITEMS[s.id];
+        m = this.itemMesh(s.id, s); const d = ITEMS[s.id];
         if (d.isBlock && m.geometry.type === 'BoxGeometry') { m.scale.setScalar(0.32); m.position.set(0.45, -0.38, -0.7); m.rotation.set(0, Math.PI / 4, 0); }
         else { m.scale.setScalar(0.6); m.position.set(0.5, -0.35, -0.7); m.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }
       }
@@ -819,7 +880,7 @@ class Game {
     const p = this.player, s = p.held(); if (!s) return;
     const n = all ? s.n : 1;
     const d = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
-    const { id, n: _n, ...extra } = s;
+    const { id, n: _n, ...extra } = tailCopy(s, n);   // the top n items, each with its own essence
     this.entities.dropItem(id, n, p.pos.x + d.x * 0.5, p.pos.y + 1.3, p.pos.z + d.z * 0.5, Object.keys(extra).length ? extra : null);
     this.throwLast(d);
     s.n -= n; if (!s.n) p.inv[p.sel] = null;
@@ -963,9 +1024,12 @@ class Game {
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
     if (this.eating >= (d.eatTicks ?? 32)) {
       const prof = profileOf(s);   // pot food carries its own nutrition, saturation and effects
-      if (prof) applyProfile(p, prof);
-      else { p.food = Math.min(20, p.food + d.food); p.saturation = Math.min(p.food, p.saturation + d.food * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
+      // freshness (src/magic/freshness.js): the oldest item is eaten first (setting eatOldest), stale food feeds less
+      const fz = eatPrep(s, this.ticks, this.settings?.eatOldest !== false), fm = fz.mul;
+      if (prof) applyProfile(p, fm < 1 ? { ...prof, nutrition: Math.round(prof.nutrition * fm), saturation: +(prof.saturation * fm).toFixed(2) } : prof);
+      else { const fd = Math.max(fm < 1 ? 0 : 1, Math.round(d.food * fm)); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
       for (const [k, l, t, ch] of d.eatFx || []) if (Math.random() < ch) p.fx?.add(k, l, t);   // golden apple: Regeneration II 5 s (balance.js)
+      for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // spoiled: a chance of hunger or worse
       p.consumeHeld(); this.audio.play('burp'); this.eating = 0; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }
   }
@@ -990,6 +1054,22 @@ class Game {
 
   // ---------- block entities ----------
   beKey(x, y, z) { return `${this.world.dim}:${x},${y},${z}`; }
+  // ---------- piles (src/pile.js): things nobody had room for are kept, never thrown on the ground ----------
+  pileWorld() { return { get: (x, y, z) => this.world.get(x, y, z), set: (x, y, z, id) => this.world.set(x, y, z, id), peek: (x, y, z) => this.blockEntities.get(this.beKey(x, y, z)), be: (x, y, z) => this.blockEntity(x, y, z, 'pile') }; }
+  stash(stacks, at) {
+    const pos = at || this.player.pos, r = stashAt(this.pileWorld(), stacks, pos.x ?? pos[0], (pos.y ?? pos[1]) + 0.2, pos.z ?? pos[2]);
+    if (r) { this.ui?.pileNotice?.(r); this.events.emit('pile', r); }
+    return r;
+  }
+  giveOrStash(st, at) { const { id, n, ...ex } = st; const left = this.player.give(id, n, Object.keys(ex).length ? ex : null); if (left > 0 && !this.stash([{ ...st, n: left }], at)) this.dropStack({ ...st, n: left }); }
+  // breaking a pile: it empties into the inventory first; what does not fit keeps the pile standing (and opens it)
+  breakPile(x, y, z) {
+    const k = this.beKey(x, y, z), be = this.blockEntities.get(k); if (!be || pileEmpty(be)) { this.blockEntities.delete(k); return true; }
+    for (let i = 0; i < be.items.length; i++) { const s = be.items[i]; if (!s) continue; const { id, n, ...ex } = s; const left = this.player.give(id, n, Object.keys(ex).length ? ex : null); if (left > 0) s.n = left; else be.items[i] = null; }
+    if (pileEmpty(be)) { this.blockEntities.delete(k); return true; }
+    tidyPile(be); this.ui.pileScreen?.(be, x, y, z); return false;
+  }
+  removePile(x, y, z) { if (this.world.get(x, y, z) === B.pile) this.world.set(x, y, z, 0); this.blockEntities.delete(this.beKey(x, y, z)); }
   chestWorld() { return { get: (x, y, z) => this.world.get(x, y, z), peek: (x, y, z) => this.blockEntities.get(this.beKey(x, y, z)), be: (x, y, z) => this.blockEntity(x, y, z, 'chest') }; }
   blockEntity(x, y, z, type, placed = false) {
     const k = this.beKey(x, y, z);
@@ -1000,6 +1080,7 @@ class Game {
       const loot = type === 'chest' && !placed ? this.gen.lootAt?.(x, y, z, this.world.dim) : null;
       if (loot?.length) for (const it of loot) be.items[(it.slot ?? Math.floor(Math.random() * 27)) % 27] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}), ...(it.text ? { text: it.text } : {}), ...(it.title ? { title: it.title } : {}), ...(it.target ? { target: it.target } : {}) };   // worn loot keeps its wear; letters and charts keep their words
       else if (type === 'chest' && !placed && this.isShrineChest(x, y, z)) this.fillLoot(be, x, y, z);
+      if (type === 'chest' && !placed) for (const f of HOOKS.loot) f(this, be, x, y, z);   // books by place (src/magic/aura.js)
       this.blockEntities.set(k, be);
     }
     return be;
@@ -1051,7 +1132,7 @@ class Game {
       if (!this.world.loadedAt(x, z, y)) continue;
       const [inp, fuel, out] = be.slots;
       const res = inp && SMELT[inp.id];
-      const canOut = res && (!out || (out.n < 64 && joinsOutput(out, res, inp, be)));   // essence and the forge's power travel through the kiln (src/magic/essence.js); different ones never merge
+      const canOut = res && (!out || (out.n < 64 && joinsOutput(out, res)));   // essence and the forge's power travel through the kiln (src/magic/essence.js); different ones never merge
       if (be.burn > 0) be.burn--;
       if (be.burn === 0 && canOut && fuel && FUEL[fuel.id]) {
         be.burn = be.burnMax = Math.round(FUEL[fuel.id] * 200);
@@ -1060,8 +1141,8 @@ class Game {
       if (be.burn > 0 && canOut) {
         if (++be.progress >= 200) {
           be.progress = 0;
+          addSmelted(be, 2, res, inp);   // the top input item's own essence goes into its product
           inp.n--; if (!inp.n) be.slots[0] = null;
-          if (out) out.n++; else be.slots[2] = smeltedStack(res, inp, be);
           be.made = (be.made || 0) + 1;
           this.events.emit('smelt', res, 1);
           be.xp = (be.xp || 0) + smeltXp(ITEMS[res]?.name);   // classic per-item XP, paid when the output is taken (ui.js kilnScreen)
@@ -1208,7 +1289,8 @@ class Game {
   }
   tickSchedule(max = 512) {
     const h = this.sched;
-    for (let n = 0; n < max && h.length && h[0][0] <= this.ticks; n++) {
+    const tEnd = performance.now() + 3;   // a time budget too: what is left waits for the next tick (coalesced by the heap)
+    for (let n = 0; n < max && h.length && h[0][0] <= this.ticks && ((n & 31) !== 31 || performance.now() < tEnd); n++) {
       const top = h[0], last = h.pop();
       if (h.length) { h[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } }
       const [, x, y, z, kind] = top;
@@ -1229,7 +1311,7 @@ class Game {
       const near = this.entities.list.filter(e => !e.dead && Math.abs(e.pos.x - x) < 9 && Math.abs(e.pos.z - z) < 9 && Math.abs(e.pos.y - y) < 5).length;
       if (near >= 6) continue;
       const st = this.gen.structureAt?.(w.dim, x, z), kind = typeof st === 'string' ? st : st?.kind || '';
-      const type = cageMob(w.dim, kind) || (w.dim === 1 ? (Math.random() < 0.5 ? 'magma_blob' : 'cinder_imp') : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0]);
+      const type = (w.dim === 0 && underCageMob(this.gen, x, y, z)) || cageMob(w.dim, kind) || (w.dim === 1 ? (Math.random() < 0.5 ? 'magma_blob' : 'cinder_imp') : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0]);
       for (let n = 0; n < 1 + ((Math.random() * 3) | 0); n++) {
         const sx = x + 0.5 + (Math.random() - 0.5) * 6, sz = z + 0.5 + (Math.random() - 0.5) * 6;
         if (w.get(sx, y, sz) === 0 && w.get(sx, y + 1, sz) === 0) { this.entities.spawn(type, sx, y, sz); this.particles.burst(sx, y + 1, sz, 0x6a2a8a, 10); }

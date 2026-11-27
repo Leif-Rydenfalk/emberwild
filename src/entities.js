@@ -10,9 +10,12 @@ import { Effects, FX_CTX } from './effects.js';
 import { spawnTick } from './spawns.js';
 import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp } from './balance.js';
 import { spawnXp } from './xporbs.js';
+import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
 import { arrowHit } from './content/alchemy.js';
-import { litAt } from './sky.js';
+import { litAt, openLight } from './sky.js';
 
+// render plug-ins: mobBatch(group) -> { update(list) } draws the art mobs instanced (src/mobs/art/batch.js)
+export const RENDER_HOOKS = { mobBatch: null };
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 
 const texCache = {};
@@ -33,7 +36,7 @@ function partTex(col, face, seed) {
     g.fillStyle = pc; g.fillRect(2, 3, 1, 1); g.fillRect(5, 3, 1, 1);
     if (mouth) { g.fillStyle = mouth; g.fillRect(2, 5, 4, 1); }
   }
-  const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter;
+  const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.colorSpace = THREE.SRGBColorSpace;   // HDR: painted colours decode to linear
   return (texCache[k] = t);
 }
 function box(w, h, d, col, face, glow) {
@@ -49,7 +52,7 @@ function limb(w, h, d, col, x, y, z) {
   return piv;
 }
 
-function quadruped(o) {
+export function quadruped(o) {
   const g = new THREE.Group(), s = o.s || 1;
   const body = box(o.bw, o.bh, o.bl, o.body); body.position.set(0, (o.leg + o.bh / 2) / 16, 0); g.add(body);
   const head = new THREE.Group(); head.position.set(0, (o.leg + o.bh) / 16, -o.bl / 32 - 1 / 16);
@@ -160,9 +163,10 @@ export class Entities {
   }
   spawn(type, x, y, z) {
     const def = MOBS[type]; if (!def) return null;
-    const m = def.model();
+    const skin = (Math.random() * 2 ** 31) | 0;   // the look (coat, markings, breed) of art models (src/mobs/art); kept as e.skin
+    const m = def.model(skin);
     const e = { id: nextId++, type, def, pos: new THREE.Vector3(x, y, z), prev: new THREE.Vector3(x, y, z), vel: new THREE.Vector3(),
-      w: def.w, h: def.h, yaw: Math.random() * 6.28, health: def.health, model: m, mesh: m.root, walk: 0, hurt: 0, dead: 0,
+      w: def.w, h: def.h, yaw: Math.random() * 6.28, health: def.health, model: m, mesh: m.root, walk: 0, hurt: 0, dead: 0, skin,
       onGround: false, ai: { t: 0, wx: 0, wz: 0, cd: 0, fuse: 0 }, burn: 0 };
     e.fx = new Effects(e);
     this.group.add(m.root);
@@ -172,7 +176,7 @@ export class Entities {
   dropItem(id, n, x, y, z, extra) {
     if (!id || n <= 0) return;
     const def = ITEMS[id]; if (!def) return;
-    const mesh = this.game.itemMesh(id);
+    const mesh = this.game.itemMesh(id, extra?.items ? { id, n, ...extra } : null);   // a dropped bundle shows what it holds
     mesh.scale.setScalar(0.25);
     const d = { id, n, extra, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.2, (Math.random() - 0.5) * 0.15),
       w: 0.25, h: 0.25, mesh, age: 0, onGround: false, spin: Math.random() * 6.283 };
@@ -270,7 +274,7 @@ export class Entities {
       if (e.hurt > 0) e.hurt--;
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.hypot(dx, dy, dz);
       // classic despawn: at once beyond 128; past 32 a 1 in 800 chance a tick once idle 30 s (monsters; not named, tamed, leashed, ridden)
-      if (!e.def.boss && !e.persist && !e.tamed && !e.leash && !e.tag && !e.rider && (dist > 128 || (def0(e).hostile && dist > 32 && (e.idle = (e.idle || 0) + 1) > 600 && Math.random() < 1 / 800))) { this.remove(e); continue; }
+      if (!e.def.boss && !e.persist && !e.tamed && !e.leash && !e.tag && !e.rider && (dist > 128 || (def0(e).hostile && dist > 32 && (e.idle = (e.idle || 0) + 1) > 600 && Math.random() < 1 / 800))) { e.onDespawn?.(e); this.remove(e); continue; }   // onDespawn: chunk animals are kept with their chunk (parity populate.js)
       if (dist <= 32) e.idle = 0;
       if (!w.loadedAt(e.pos.x, e.pos.z, e.pos.y) || Math.abs(dy) > 64) continue;   // only simulated in loaded sections near the player
       const def = e.def, ai = e.ai;
@@ -278,19 +282,19 @@ export class Entities {
       if (e.fx) for (const k in e.fx.on) { e.fx.tick(g); break; }   // the one place mob effects tick
       if (e.dead) continue;
       let mx = 0, mz = 0, jump = false;
-      const target = def.hostile && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20);
+      const target = def.hostile && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20 * (e.ind?.sight || 1));   // e.ind: the mob's own perception (src/mobs/individual.js)
       const face = (tx, tz) => { e.yaw = Math.atan2(-tx, -tz); };
       if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
       // burning in daylight
       if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e)) e.burn = Math.max(e.burn, 40);
       if (e.burn > 0) { e.burn--; if (e.burn % 20 === 0 && !def.fireproof) this.damage(e, 1, null, 0); if (Math.random() < 0.3) g.particles.spark(e.pos.x, e.pos.y + Math.random() * e.h, e.pos.z, 0xff8020); }
-      if (def.ai === 'passive') {
+      if (def.ai === 'passive' && !AI.passive) {   // AI.passive (src/systems/parity/ai/brain.js) takes over when present
         if (ai.flee > 0) { ai.flee--; mx = -dx; mz = -dz; face(mx, mz); }
         else if (ai.t <= 0) { ai.t = 60 + Math.random() * 120; const a = Math.random() * 6.28; const go = Math.random() < 0.6; ai.wx = go ? Math.sin(a) : 0; ai.wz = go ? Math.cos(a) : 0; }
         if (!ai.flee) { mx = ai.wx; mz = ai.wz; if (mx || mz) face(mx, mz); }
         // follow player holding wheat
         if (p.held()?.id === B.wheat && dist < 8 && dist > 2) { mx = dx; mz = dz; face(dx, dz); }
-      } else if (def.ai === 'melee' || def.ai === 'voidling') {
+      } else if ((def.ai === 'melee' || def.ai === 'voidling') && !AI[def.ai]) {
         if (target && (def.ai !== 'voidling' || e.health < def.health || dist < 5)) {
           mx = dx; mz = dz;
           for (const h of HOOKS.mobSteer) { const r = h(g, e, p.pos.x, p.pos.y, p.pos.z); if (r) { mx = r.mx; mz = r.mz; break; } }   // paths round walls (parity)
@@ -298,7 +302,7 @@ export class Entities {
           if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage + e.fx.damageAdd(def.damage), def.display, e.pos, e); ai.cd = 20; e.attackAnim = 8; if (def.onHit) for (const [n, [l, t]] of Object.entries(def.onHit)) p.fx?.add(n, l, t); }
         } else if (ai.t <= 0) { ai.t = 80 + Math.random() * 100; const a = Math.random() * 6.28; ai.wx = Math.random() < 0.5 ? Math.sin(a) : 0; ai.wz = Math.cos(a) * (ai.wx ? 1 : 0); }
         else { mx = ai.wx; mz = ai.wz; if (mx || mz) face(mx, mz); }
-      } else if (def.ai === 'archer') {
+      } else if (def.ai === 'archer' && !AI.archer) {
         if (target) {
           face(dx, dz);
           if (dist > 10) { mx = dx; mz = dz; } else if (dist < 6) { mx = -dx; mz = -dz; }
@@ -309,7 +313,7 @@ export class Entities {
             this.shoot('arrow', from, aim, e, 0.7);
           }
         }
-      } else if (def.ai === 'bloomer') {
+      } else if (def.ai === 'bloomer' && !AI.bloomer) {
         if (target) {
           face(dx, dz);
           if (dist < 3) { ai.fuse++; if (ai.fuse === 1) g.audio.play('fuse'); if (ai.fuse > 30) { this.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, e.charged ? 6 : 3, true); e.dead = 1; e.health = 0; this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); continue; } }
@@ -321,7 +325,7 @@ export class Entities {
         if (target) face(dx, dz);
         if (e.onGround && ai.cd === 0) { ai.cd = 25 + Math.random() * 20; e.vel.y = 0.45; const l = target ? Math.hypot(dx, dz) || 1 : 1; const a = Math.random() * 6.28; e.vel.x = target ? dx / l * 0.25 : Math.sin(a) * 0.15; e.vel.z = target ? dz / l * 0.25 : Math.cos(a) * 0.15; }
         if (target && dist < 1.4 && e.ai.hitcd !== true) { p.hurt(def.damage, def.display, e.pos, e); e.ai.hitcd = true; setTimeout(() => (e.ai.hitcd = false), 1000); }
-      } else if (def.ai === 'flyer') {
+      } else if (def.ai === 'flyer' && !AI.flyer) {
         if (target) {
           face(dx, dz);
           const want = new THREE.Vector3(dx, dy + 4, dz);
@@ -336,7 +340,7 @@ export class Entities {
       if (!def.fly && def.ai !== 'hopper') {
         const l = Math.hypot(mx, mz);
         if (l > 0.01) {
-          const sp = def.speed * (ai.flee ? 1.6 : 1) * e.fx.speedMul() * (e.bold || 1);   // e.bold: a dark place emboldens (src/magic/aura.js)
+          const sp = def.speed * (ai.spd || (ai.flee ? 1.6 : 1)) * e.fx.speedMul() * (e.bold || 1) * (e.ind?.speed || 1);   // ai.spd: the brain's pace (walk 1, chase 1.2, panic 1.25..)   // e.bold: a dark place emboldens (src/magic/aura.js)
           e.vel.x += mx / l * sp * 0.3; e.vel.z += mz / l * sp * 0.3;
         }
       }
@@ -356,7 +360,8 @@ export class Entities {
         if (r.onGround && e.vel.y < 0) e.vel.y = 0;
       }
       e.onGround = r.onGround;
-      e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);
+      e.walk0 = e.walk; e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);   // walk0: the animator interpolates the stride between ticks
+      e.inW = inW; e.climb = def.climbs && (r.hitX || r.hitZ) && !r.onGround ? 4 : Math.max(0, (e.climb || 0) - 1);
       if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
     }
     for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }
@@ -469,23 +474,23 @@ export class Entities {
       if (d.age % 10 === 0 && !d.extra?.ench) {   // drops with the same extras (essence) merge too, others never
         const max = ITEMS[d.id]?.maxStack || 64;
         for (const o of this.drops) {
-          if (o === d || o.n <= 0 || o.id !== d.id || d.n >= max || (o.extra || d.extra) && JSON.stringify(o.extra || null) !== JSON.stringify(d.extra || null)) continue;
+          if (o === d || o.n <= 0 || o.id !== d.id || d.n >= max || (o.extra || d.extra) && !canMerge({ id: d.id, ...(d.extra || {}) }, { id: o.id, ...(o.extra || {}) })) continue;
           if (Math.abs(o.pos.x - d.pos.x) > 1.25 || Math.abs(o.pos.z - d.pos.z) > 1.25 || Math.abs(o.pos.y - d.pos.y) > 0.75) continue;
-          const k = Math.min(o.n, max - d.n); d.n += k; o.n -= k; if (o.age > d.age) d.age = o.age;
+          const k = Math.min(o.n, max - d.n);
+          if (o.extra?.ess || d.extra?.ess || o.extra?.units || d.extra?.units) { const x = { ...(d.extra || {}), n: d.n }; mixInto(x, { ...(o.extra || {}), n: o.n }, k); delete x.n; d.extra = Object.keys(x).length ? x : undefined; }   // each item keeps its essence (units)
+          d.n += k; o.n -= k; if (o.age > d.age) d.age = o.age;
         }
       }
       const r = move(w, d, d.vel.x, d.vel.y, d.vel.z, 0);
       d.vel.y = (d.vel.y - 0.04) * 0.98; if (r.onGround) { d.vel.x *= 0.6; d.vel.z *= 0.6; d.vel.y = 0; }
       if (w.get(d.pos.x, d.pos.y, d.pos.z) > 0 && BLOCKS[w.get(d.pos.x, d.pos.y, d.pos.z)].solid) d.pos.y += 0.1;
       const dist = d.pos.distanceTo(new THREE.Vector3(p.pos.x, p.pos.y + 0.6, p.pos.z));
-      if (d.age > (d.delay ?? 10) && dist < 1.6 && !p.dead) {
-        const left = p.give(d.id, d.n, d.extra);
+      if (d.age > (d.delay ?? 10) && dist < 1.25 && !p.dead) {
+        const left = g.ui?.pickup ? g.ui.pickup(d.id, d.n, d.extra) : p.give(d.id, d.n, d.extra);   // small things group into bundles (ui.js pickup)
         if (left < d.n) { g.audio.play('pop'); g.events.emit('pickup', d.id, d.n - left); }
         d.n = left;
         if (!d.n) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
-      } else if (d.age > (d.delay ?? 10) && dist < 2.5) {
-        d.vel.x += (p.pos.x - d.pos.x) * 0.03; d.vel.z += (p.pos.z - d.pos.z) * 0.03;
-      }
+      }   // classic: items don't drift toward you; only XP orbs are pulled in
     }
   }
   // natural spawning: the per-realm, per-biome tables in spawns.js (cages, the Triad and the Warden spawn in main.js)
@@ -547,14 +552,22 @@ export class Entities {
       let dyaw = e.yaw - (e.ryaw ?? e.yaw); dyaw = Math.atan2(Math.sin(dyaw), Math.cos(dyaw));
       e.ryaw = (e.ryaw ?? e.yaw) + dyaw * 0.25;
       e.mesh.rotation.y = e.ryaw;
-      const sw = Math.sin(e.walk * 2.2) * Math.min(1, Math.hypot(e.vel.x, e.vel.z) * 12);
-      m.legs.forEach((l, i) => (l.rotation.x = (i % 2 ? sw : -sw) * 0.9 * (m.legs.length === 4 && i >= 2 ? -1 : 1)));
-      m.arms.forEach((a, i) => (a.rotation.x = e.type === 'mirewalker' ? -Math.PI / 2 + Math.sin(time * 3 + i) * 0.08 : (i ? -sw : sw) * 0.6));
-      if (e.attackAnim > 0) { e.attackAnim--; m.arms.forEach(a => (a.rotation.x -= 0.4)); }
-      if (m.wings) m.wings.forEach((wg, i) => (wg.rotation.z = (i ? 1 : -1) * Math.sin(time * 4) * 0.5));
-      if (e.def.fly && !m.wings) e.mesh.position.y += Math.sin(time * 4 + e.id) * 0.1;
-      if (m.body && e.type === 'magma_blob') m.body.scale.y = e.onGround ? 0.85 : 1.15;
-      if (e.dead) { e.mesh.rotation.z = Math.min(Math.PI / 2, e.dead * 0.15); }
+      if (m.anim) {   // art models (src/mobs/art): walk cycles, head look, grazing, tails, wings, swimming, death
+        if (m.reskin && e.skin !== undefined && e.skin !== m.skin) m.reskin(e.skin);
+        m.anim(e, time, this.game, alpha);
+        if (e.attackAnim > 0) e.attackAnim--;
+        if (e.def.fly && !e.def.boss) e.mesh.position.y += Math.sin(time * 3 + e.id) * 0.06;
+        if (m.body && (e.type === 'magma_blob' || m.sp?.blob)) m.body.scale.y = e.onGround ? 0.85 : 1.15;
+      } else {
+        const sw = Math.sin(e.walk * 2.2) * Math.min(1, Math.hypot(e.vel.x, e.vel.z) * 12);
+        m.legs.forEach((l, i) => (l.rotation.x = (i % 2 ? sw : -sw) * 0.9 * (m.legs.length === 4 && i >= 2 ? -1 : 1)));
+        m.arms.forEach((a, i) => (a.rotation.x = e.type === 'mirewalker' ? -Math.PI / 2 + Math.sin(time * 3 + i) * 0.08 : (i ? -sw : sw) * 0.6));
+        if (e.attackAnim > 0) { e.attackAnim--; m.arms.forEach(a => (a.rotation.x -= 0.4)); }
+        if (m.wings) m.wings.forEach((wg, i) => (wg.rotation.z = (i ? 1 : -1) * Math.sin(time * 4) * 0.5));
+        if (e.def.fly && !m.wings) e.mesh.position.y += Math.sin(time * 4 + e.id) * 0.1;
+        if (m.body && e.type === 'magma_blob') m.body.scale.y = e.onGround ? 0.85 : 1.15;
+        if (e.dead) { e.mesh.rotation.z = Math.min(Math.PI / 2, e.dead * 0.15); }
+      }
       const red = e.hurt > 0 || !!e.dead;
       // light: the scene lights give the face shading at the open-sky level (main.js lightG); the colour scales by
       // this spot's light over that, on the terrain's scale (post.js litAt), so a mob reads like the blocks
@@ -570,6 +583,7 @@ export class Entities {
         e.mesh.traverse(o => { if (o.material) for (const mm of [].concat(o.material)) { if (!mm.userData.base) mm.userData.base = mm.color.clone(); mm.color.copy(red ? RED : mm.userData.base).multiplyScalar(red ? 1 : shade); } });
       }
     }
+    if (RENDER_HOOKS.mobBatch) try { (this.batch ||= RENDER_HOOKS.mobBatch(this.group)).update(this.list); } catch (err) { console.error(err); RENDER_HOOKS.mobBatch = null; this.batch?.clear?.(this.list); }
     for (const k of this.primed) {
       if (!k.mesh) continue;
       const a = Math.min(1, ((this.game.alpha ?? 1))), y = k.pos.y + 0.49;
@@ -589,7 +603,7 @@ export class Entities {
           d.mesh.material = new THREE.MeshBasicMaterial({ map: m0.map, alphaTest: m0.alphaTest ?? 0.1, side: m0.side, transparent: false });
           d.mesh.material.userData.own = true;
         }
-        d.mesh.material.color.setScalar(Math.min(1, 0.3 + b * 0.8));
+        { const w2 = this.game.world, o = openLight(w2), r = Math.max(litAt(w2, d.pos.x, d.pos.y + 0.3, d.pos.z), litAt(w2, d.pos.x, d.pos.y + 1.3, d.pos.z)); d.mesh.material.color.setScalar(Math.max(r, o * 0.25 * (b > 0.2 ? 1 : 0.3), 0.04)); }   // HDR: radiance of the spot (unlit material)
         for (const c of d.mesh.children) c.material = d.mesh.material;
       }
       // classic stacks on the ground show 1-5 models (balance.js stackModels)

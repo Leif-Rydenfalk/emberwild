@@ -16,17 +16,19 @@ const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra);
 // (a hot M1 slows every pass at once): 0 full, 1 god rays 12 -> 6 taps, 2 also bloom off. The grade does not
 // change with any level (src/post.js), so colours stay put; only glow and shafts get cheaper.
 export const LEVELS = [
+  // HDR round (2026-11-27): render scale and the effects tier step down together, earlier and further (to 0.5 of
+  // the player's scale); fx 1 = contact shadows 4 steps + 6 shaft taps, fx 2 = no contact shadows / smooth light
   { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 1, cloudScale: 0.4, cloudSteps: 26, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 1, cloudScale: 0.33, cloudSteps: 24, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.9, cloudScale: 0.33, cloudSteps: 22, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.83, cloudScale: 0.25, cloudSteps: 20, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 1, rays: 6, bloom: true },
-  { scaleMul: 0.75, cloudScale: 0.25, cloudSteps: 20, fx: 2, rays: 6, bloom: false },
+  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true },
+  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
+  { scaleMul: 0.8, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
+  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
+  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true },
+  { scaleMul: 0.6, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true },
+  { scaleMul: 0.5, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false },
 ];
 // ms to wait after a change before judging again; an effects step is visible, so it waits longer
-const holdFor = (a, b) => (LEVELS[a].fx !== LEVELS[b].fx ? 4000 : 1200);
+const holdFor = (a, b) => (LEVELS[a].fx !== LEVELS[b].fx ? 2500 : 900);
 const VSYNC60 = 1000 / 60;
 
 // Steady frame cap. Called once per requestAnimationFrame with its timestamp; true = render this one.
@@ -63,7 +65,8 @@ export class Adaptive {
     if (frameMs > 250) return false;                        // tab switch / breakpoint
     if (this.hold > 0) { this.hold -= frameMs; return false; }
     this.win.push(frameMs, workMs); this.winMs += frameMs;
-    if (this.winMs < 1500) return false;
+    // judge every 1.5 s, or after 0.6 s when frames run far over budget (drop fast, climb slowly)
+    if (this.winMs < 1500) { let over = 0, k = 0; for (let i = 0; i < this.win.length; i += 2) { k++; if (this.win[i] > this.budget * 1.6 && this.win[i + 1] < this.win[i] * 0.5) over++; } if (!(this.winMs >= 600 && over >= k * 0.7)) return false; }
     // a frame is GPU-slow when it missed 60 Hz while the main thread finished inside half of it; CPU-bound
     // frames (streaming, worldgen bursts, GC) are not helped by fewer pixels, so they never lower quality
     let n = 0, slow = 0, smooth = 0;
@@ -85,12 +88,15 @@ export class Adaptive {
       if (m >= n * 0.5 && mean > B * 1.06) slow = n;
       else if (mean < B * 1.03) smooth = n;
     }
+    { let sm = 0, k = 0; for (let i = 0; i < this.win.length; i += 2) { sm += this.win[i]; k++; } this.lastMean = k ? sm / k : 0; }
     this.win = []; const span = this.winMs; this.winMs = 0;
     this.lastSlow = slow / n;
     if (slow / n > 0.2 && this.level < this.max) {
       // dropping again within 6 s of a climb: that level does not hold, wait twice as long before the next try
       if (this.sinceUp < 6000) { this.failedUp++; this.retry = Math.min(64000, this.retry * 2); }
-      this.sinceUp = Infinity; this.level++; this.good = 0; this.hold = holdFor(this.level - 1, this.level); this.changes++; return true;
+      // far over budget (most frames missed by a lot): skip a level
+      const step = slow / n > 0.7 && this.lastMean > this.budget * 1.6 && this.level + 2 <= this.max ? 2 : 1;
+      this.sinceUp = Infinity; this.level += step; this.good = 0; this.hold = holdFor(this.level - step, this.level); this.changes++; return true;
     }
     this.sinceUp += span;
     if (smooth / n >= 0.95) this.good += span; else this.good = 0;
@@ -227,6 +233,7 @@ export class Perf {
       p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), miss: +(miss / n).toFixed(3), long, cpu, gpuP50: gs.length ? +gs[gs.length >> 1].toFixed(2) : null,
       calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+      tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
       aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, boot: this.boot };
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns
@@ -237,6 +244,6 @@ export class Perf {
       secMs: +(w.stats.secMs || 0).toFixed(2), genMs: +(w.stats.genMs || 0).toFixed(2), workers: w.workers.length, boot: w.stats.boot || null });
     w.pumpLog = []; this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
     fetch('/api/metrics', { method: 'POST', body: JSON.stringify(s), keepalive: true }).catch(() => {});
-    this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now();
+    this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 };
   }
 }

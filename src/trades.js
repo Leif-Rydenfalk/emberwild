@@ -2,7 +2,8 @@
 // five tiers (novice .. master) unlocked by trade experience, two new offers per tier drawn from the trade's
 // pool, uses before an offer locks, restock at the workstation (twice a day, see mobs/folk.js), prices that move
 // with demand, with what the folk say about you (gossip) and with the hero mark after a raid is beaten.
-// Currency: lumen shards. Pure module (no three.js, no document): node tests import it.
+// Currency: lumen shards. Copper (common in our worlds) is bought by the smiths and the mason, and copper coins by
+// the food trades (the coin is named lazily: its offers appear once the item is registered). Pure module (no three.js, no document): node tests import it.
 import { BY_NAME as B } from './blocks.js';
 import { mulberry } from './noise.js';
 import { shaped } from './recipes.js';                  // pulls gameplay_blocks.js (workstations, villager items) first
@@ -20,17 +21,20 @@ const gear = (cost, item, o = {}) => sell(cost, item, 1, o.max ?? 12, { mult: 0.
 const ench = (cost, item, o = {}) => sell(cost, item, 1, 3, { mult: 0.2, special: 'ench', ...o });
 const book = (o = {}) => sell(0, 'enchanted_book', 1, 12, { mult: 0.2, special: 'book', give2: 'book', g2n: 1, ...o });
 const BELL = sell(36, 'hearth_bell', 1, 12);
+// small change: the player pays copper coins for an everyday thing, or is paid in coins for one
+const coinSell = (coins, item, n = 1, max = 16) => ({ give: 'copper_coin', gn: coins, take: item, tn: n, max, mult: 0.05 });
+const coinBuy = (item, n, coins, max = 16) => ({ give: item, gn: n, take: 'copper_coin', tn: coins, max, mult: 0.05, buy: true });
 
 export const TRADES = {
   armorer: [
-    [buy('coal', 15), gear(7, 'iron_leggings'), gear(4, 'iron_boots'), gear(5, 'iron_helmet'), gear(9, 'iron_chestplate')],
+    [buy('coal', 15), gear(7, 'iron_leggings'), gear(4, 'iron_boots'), gear(5, 'iron_helmet'), gear(9, 'iron_chestplate'), buy('copper_ingot', 10), gear(2, 'copper_helmet'), gear(4, 'copper_chestplate'), gear(3, 'copper_leggings'), gear(2, 'copper_boots')],
     [buy('iron_ingot', 4, 12), BELL, gear(1, 'chain_boots'), gear(3, 'chain_leggings')],
     [buy('lava_bucket', 1, 12), buy('skycrystal', 1, 12), gear(1, 'chain_helmet'), gear(4, 'chain_chestplate'), gear(5, 'shield')],
     [ench(19, 'skycrystal_leggings'), ench(13, 'skycrystal_boots')],
     [ench(13, 'skycrystal_helmet'), ench(21, 'skycrystal_chestplate')],
   ],
   butcher: [
-    [buy('raw_chicken', 14), buy('raw_pork', 7), buy('raw_rabbit', 4), sell(1, 'rabbit_stew', 1)],
+    [buy('raw_chicken', 14), buy('raw_pork', 7), buy('raw_rabbit', 4), sell(1, 'rabbit_stew', 1), buy('copper_coin', 8), coinSell(4, 'cooked_chicken', 1), coinBuy('raw_chicken', 4, 3)],
     [buy('coal', 15), sell(1, 'cooked_pork', 5, 16), sell(1, 'cooked_chicken', 8, 16)],
     [buy('raw_meat', 7), buy('raw_beef', 10)],
     [buy('dried_kelp_block', 10, 12), buy('dried_kelp', 32, 12)],
@@ -51,14 +55,14 @@ export const TRADES = {
     [buy('ember_wart', 22, 12), sell(3, 'xp_bottle', 1), sell(3, 'potion', 1)],
   ],
   farmer: [
-    [buy('wheat', 20), buy('potato', 26), buy('carrot', 22), buy('beetroot', 15), sell(1, 'bread', 6, 16)],
+    [buy('wheat', 20), buy('potato', 26), buy('carrot', 22), buy('beetroot', 15), sell(1, 'bread', 6, 16), buy('copper_coin', 8), coinSell(3, 'bread', 1), coinBuy('apple', 4, 3)],
     [buy('pumpkin', 6, 12), sell(1, 'pumpkin_pie', 4), sell(1, 'apple', 4, 16)],
     [buy('melon', 4, 12), sell(3, 'cookie', 18)],
     [sell(1, 'cake', 1), sell(1, 'mushroom_stew', 1), sell(1, 'beetroot_soup', 1)],
     [sell(3, 'golden_carrot', 3), sell(4, 'golden_apple', 1, 6)],
   ],
   fisherman: [
-    [buy('string', 20), buy('coal', 10), sell(1, 'cooked_silverfin', 6, 16, { give2: 'silverfin', g2n: 6 }), sell(3, 'silverfin_bucket', 1, 16)],
+    [buy('string', 20), buy('coal', 10), sell(1, 'cooked_silverfin', 6, 16, { give2: 'silverfin', g2n: 6 }), sell(3, 'silverfin_bucket', 1, 16), buy('copper_coin', 8), coinSell(4, 'cooked_silverfin', 1), coinBuy('silverfin', 3, 4)],
     [buy('silverfin', 15), sell(1, 'cooked_rosefin', 6, 16, { give2: 'rosefin', g2n: 6 }), sell(2, 'campfire', 1)],
     [buy('rosefin', 13), ench(8, 'fishing_rod')],
     [buy('glassfish', 6, 12)],
@@ -86,8 +90,8 @@ export const TRADES = {
     [sell(20, 'name_tag', 1)],
   ],
   mason: [
-    [buy('clay', 10), sell(1, 'bricks', 3, 16)],
-    [buy('stone', 20), sell(1, 'cracked_stone_bricks', 4, 16), sell(1, 'mossy_stone_bricks', 4, 16)],
+    [buy('clay', 10), sell(1, 'bricks', 3, 16), buy('copper_ingot', 10), sell(1, 'cut_copper', 4, 16)],
+    [buy('stone', 20), sell(1, 'cracked_stone_bricks', 4, 16), sell(1, 'mossy_stone_bricks', 4, 16), sell(1, 'copper_grate', 4, 16), sell(1, 'chiseled_copper', 2, 16)],
     [buy('cobbled_duskstone', 16), buy('palestone', 16), sell(1, 'polished_duskstone', 4, 16), sell(1, 'duskstone_bricks', 4, 16)],
     [buy('ember_quartz', 12, 12), sell(1, 'rust_clay', 1), sell(1, 'cream_clay', 1), sell(1, 'painted_tile', 1)],
     [sell(1, 'quartz_block', 1), sell(1, 'lumen_pillar', 1)],
@@ -101,14 +105,14 @@ export const TRADES = {
     [sell(2, 'painting', 3)],
   ],
   toolsmith: [
-    [buy('coal', 15), gear(1, 'stone_axe'), gear(1, 'stone_shovel'), gear(1, 'stone_pickaxe'), gear(1, 'stone_hoe')],
+    [buy('coal', 15), gear(1, 'stone_axe'), gear(1, 'stone_shovel'), gear(1, 'stone_pickaxe'), gear(1, 'stone_hoe'), buy('copper_ingot', 10), gear(2, 'copper_pickaxe'), gear(2, 'copper_axe'), gear(1, 'copper_shovel')],
     [buy('iron_ingot', 4, 12), BELL],
     [buy('flint', 30, 12), ench(1, 'iron_axe'), ench(1, 'iron_shovel'), ench(1, 'iron_pickaxe'), gear(4, 'skycrystal_hoe', { max: 3 })],
     [buy('skycrystal', 1, 12), ench(12, 'skycrystal_axe'), ench(5, 'skycrystal_shovel')],
     [ench(13, 'skycrystal_pickaxe')],
   ],
   weaponsmith: [
-    [buy('coal', 15), gear(3, 'iron_axe'), ench(2, 'iron_sword')],
+    [buy('coal', 15), gear(3, 'iron_axe'), ench(2, 'iron_sword'), buy('copper_ingot', 10), gear(2, 'copper_sword'), gear(2, 'copper_axe')],
     [buy('iron_ingot', 4, 12), BELL],
     [buy('flint', 24, 12)],
     [buy('skycrystal', 1, 12), ench(12, 'skycrystal_axe')],
@@ -151,6 +155,7 @@ export function offersFor(v, enchantRoll) {
         // the roll gives the enchantment, or { ench, price } for a librarian book (enchant.js tradeBook)
         const got = enchantRoll(take, t, r, e.special), priced = got && got.price !== undefined && typeof got.ench === 'object';
         o.take.ench = priced ? got.ench : got;
+        if (priced && got.id !== undefined) { o.take.id = got.id; if (got.book) o.take.book = got.book; if (!Object.keys(got.ench || {}).length) delete o.take.ench; }   // a librarian's knowledge book (src/magic/books.js)
         if (e.special === 'book') o.give.n = priced ? got.price : bookPrice(o.take.ench, r);
         if (e.special === 'ench') o.give.n = Math.min(64, e.gn + Math.floor(r() * 15));   // the classic 5-19 enchant cost
       }

@@ -21,6 +21,15 @@ import * as core from './core/core.js';
 import { faceTile, rotuv } from './core/mesh-js.js';
 import { registerOrientations } from './orient.js';
 import { ImportedSource, colKey } from './mcimport/store.js';
+import { importSource } from './mcimport/blend.js';
+import { applyModgen, hasModgen, loadModgen, unloadModgen, MODGEN_OFF } from './modgen.js';   // mod worldgen features and structures (src/mods.js sends their source)
+import { TP } from './terrain/params.js';
+import { onTownPlan } from './structgen/town.js';
+import { townPieceCells } from './villagers/townpiece.js';   // the folk rebuilding a fallen town ask here (src/villagers/routes.js)
+// towns this worker planned while generating: the compact record goes to the main thread once (world.js 'town' ->
+// structures.js acceptTownRecord), so the main thread never plans a town itself (villagers, economy, maps)
+const TOWN_SENT = new Set();
+onTownPlan((site, town, seed) => { const k = seed + ':' + site.id; if (TOWN_SENT.has(k)) return; TOWN_SENT.add(k); postMessage({ t: 'town', id: site.id, seed, town }); });
 
 // terrain imported from a classic world (src/mcimport): full sections per column from IndexedDB,
 // prefetched for the 3x3 columns around a job before it runs; null for generated worlds
@@ -103,6 +112,7 @@ function genSection(dim, cx, cy, cz) {
   else if (cy < 0) sec = new Section(dim === 2 ? 0 : STONE);
   else if (cy >= LEGACY_NS) sec = new Section(0);
   else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
+  if (hasModgen()) applyModgen(sec, dim, cx, cy, cz, gen);
   timing.genMs += performance.now() - t0; timing.gens++; PROG.gens++; PROG.genMs += performance.now() - t0; PROG.at = cx + ',' + cy + ',' + cz;
   return sec;
 }
@@ -187,7 +197,8 @@ function pointTint(x, z) {
   let col = BIOME_TINT[b] || gen.biomes?.[c.biome]?.grass || climateTint(c);   // v9 biomes carry their classic grass colour
   if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);       // a hint of teal where magic runs, not mint fields
   if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
-  return col;
+  // stronger biome contrast (HDR look): push every biome 35 % further from the temperate green
+  return [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (col[i] - LUSH[i]) * 1.35));
 }
 // smooth blending: biome colours averaged over a 3x3 (+-16 block) neighbourhood at every 16-block lattice
 // corner (cached, shared by the four columns around it), bilinear between corners: ~32-block transitions,
@@ -393,25 +404,26 @@ function lightHash() {
 // ---------- mesher ----------
 class Buf {
   constructor() { this.alloc(1 << 14); }
-  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.tile = new Uint16Array(n); this.ct = 65535; this.v = 0; }
+  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.tile = new Uint16Array(n); this.wf = new Uint8Array(n * 2); this.ct = 65535; this.cs = 0; this.cd = 0; this.v = 0; }
   grow() {
     const o = this; const n = this.cap * 2;
     const g = (a, m) => { const b = new a.constructor(n * m); b.set(a); return b; };
-    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.tile = g(o.tile, 1); this.cap = n;
+    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.tile = g(o.tile, 1); this.wf = g(o.wf, 2); this.cap = n;
   }
   vert(x, y, z, u, v, s, r, g, b, sh, an) {
     if (this.v >= this.cap) this.grow();
     const k = this.v++;
     let p = k * 3; this.pos[p] = x; this.pos[p + 1] = y; this.pos[p + 2] = z;
     p = k * 2; this.uv[p] = u; this.uv[p + 1] = v;
-    this.fx[p] = sh * 255 + 0.5; this.fx[p + 1] = an; this.tile[k] = this.ct;
+    this.fx[p] = sh * 255 + 0.5; this.fx[p + 1] = an; this.tile[k] = this.ct; this.wf[p] = this.cs; this.wf[p + 1] = this.cd;
     p = k * 4; this.lt[p] = s * 17 + 0.5; this.lt[p + 1] = r * 17 + 0.5; this.lt[p + 2] = g * 17 + 0.5; this.lt[p + 3] = b * 17 + 0.5;
   }
   out() {
     if (!this.v) return null;
     const v = this.v;
     const o = { v, pos: this.pos.slice(0, v * 3), uv: this.uv.slice(0, v * 2), lt: this.lt.slice(0, v * 4), fx: this.fx.slice(0, v * 2) };
-    if (LV && this !== bufs.trans) o.tile = this.tile.slice(0, v);   // 65535 = atlas uv, else tile-local uv
+    if (LV) o.tile = this.tile.slice(0, v);   // 65535 = atlas uv, else tile-local uv
+    if (this === bufs.trans) o.wf = this.wf.slice(0, v * 2);   // water: shore distance, depth
     return o;
   }
 }
@@ -558,11 +570,21 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
     hc[cx + cz * 2] = full ? 1 : n ? sum / n : 0.875;
   }
   const er = T.ER[id], eg = T.EG[id], eb = T.EB[id];
+  // water: shore distance (to the nearest non-water cell in this layer, up to 4) and depth (water
+  // cells below, up to 15), per vertex for the water shader (foam, depth colour)
+  if (g === 1 && buf === bufs.trans) { buf.cs = shoreOf(ri, g); buf.cd = depthOf(ri, g); } else { buf.cs = 0; buf.cd = 0; }
   for (let f = 0; f < 6; f++) {
     const F = FACES[f], ni = ri + F.dn, nb = region[ni];
     if (grpAt(ni) === g) continue;
     if (f !== 2 && OPQ[nb]) continue;
     const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+    if (f === 2 && LV && hc[0] === hc[1] && hc[0] === hc[2] && hc[0] === hc[3]) {
+      // a flat surface cell: if its four corners carry the same light, merge it with its neighbours
+      corner(ni, F.c[0]); const l0 = cl[0], l1 = Math.max(cl[1], er), l2 = Math.max(cl[2], eg), l3 = Math.max(cl[3], eb), a0 = cl[4];
+      let same = true;
+      for (let k = 1; k < 4 && same; k++) { corner(ni, F.c[k]); same = cl[0] === l0 && Math.max(cl[1], er) === l1 && Math.max(cl[2], eg) === l2 && Math.max(cl[3], eb) === l3 && cl[4] === a0; }
+      if (same) { flatTop(buf, x, y, z, hc[0], tile, [l0, l1, l2, l3], F.sh * a0, anim); continue; }
+    }
     for (let k = 0; k < 4; k++) {
       const C = F.c[k];
       corner(ni, C);
@@ -572,6 +594,50 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
         cl[0], Math.max(cl[1], er), Math.max(cl[2], eg), Math.max(cl[3], eb), F.sh * cl[4], anim);
     }
   }
+}
+
+function shoreOf(ri, g) {
+  let best = 16;
+  for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= best || d2 === 0) continue;
+    if (grpAt(ri + dx + dz * RX) !== g) best = d2;
+  }
+  return Math.min(255, Math.round(Math.sqrt(best) / 4 * 255));   // 255 = 4+ blocks from any shore
+}
+function depthOf(ri, g) {
+  let k = 0;
+  while (k < 15 && grpAt(ri - (k + 1) * RA) === g) k++;
+  return k * 17;   // 255 = 15+ deep
+}
+// flat liquid tops collected per layer and merged into rectangles (open sea: one quad per section layer)
+const flat = { keys: new Array(16 * 256), vals: new Array(16 * 256), any: false };
+function flatTop(buf, x, y, z, h, tile, l, sh, anim) {
+  const i = (y & 15) * 256 + z * 16 + x;
+  flat.keys[i] = tile + '|' + h + '|' + l.join(',') + '|' + sh + '|' + anim + '|' + buf.cs + '|' + buf.cd;
+  flat.vals[i] = { buf, y, h, tile, l, sh, anim, cs: buf.cs, cd: buf.cd };
+  flat.any = true;
+}
+function flushFlat() {
+  if (!flat.any) return;
+  const F = FACES[2];
+  for (let ly = 0; ly < 16; ly++) for (let z = 0; z < 16; z++) for (let x = 0; x < 16;) {
+    const i = ly * 256 + z * 16 + x, key = flat.keys[i];
+    if (key === undefined) { x++; continue; }
+    let w = 1; while (x + w < 16 && flat.keys[i + w] === key) w++;
+    let hh = 1;
+    grow: while (z + hh < 16) { for (let k = 0; k < w; k++) if (flat.keys[i + hh * 16 + k] !== key) break grow; hh++; }
+    const v = flat.vals[i], b = v.buf;
+    for (let dz = 0; dz < hh; dz++) for (let k = 0; k < w; k++) flat.keys[i + dz * 16 + k] = undefined;
+    b.ct = v.tile; b.cs = v.cs; b.cd = v.cd;
+    for (let k = 0; k < 4; k++) {
+      const C = F.c[k];
+      b.vert(x + (C.px > 0.5 ? w : 0), v.y + v.h, z + (C.pz > 0.5 ? hh : 0), C.fu * w, C.fv * hh, v.l[0], v.l[1], v.l[2], v.l[3], v.sh, v.anim);
+    }
+    b.ct = 65535;
+    x += w;
+  }
+  flat.keys.fill(undefined); flat.any = false;
 }
 
 // ---------- plants ----------
@@ -633,6 +699,7 @@ function meshRegion(y0) {
       if (wl && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }
     }
   }
+  flushFlat();
   const o = op.out(), c = cu.out(), t = tr.out();
   return o || c || t ? { opaque: o, cutout: c, trans: t } : null;
 }
@@ -773,33 +840,53 @@ function meshSection(dim, e, force) {
 
 // concatenate the cached meshes of the listed sections into one mesh per material; vertex y is
 // relative to baseY (the lowest listed section) so any height keeps full float precision
-function merge(dim, cx, cz, list) {
-  const out = {}, tr = [], ents = [];
+// Column meshes are merged in 2x2 column groups (draw calls / 4). A group's columns are owned by the same
+// worker (job tiles are 4x4), which keeps each column's last shown section list.
+const G = 2;
+const colLists = [new Map(), new Map(), new Map()];   // 'cx,cz' -> section list last shown
+// concatenate the cached meshes of the listed sections of every column of group gx,gz into one mesh per
+// material; positions relative to the group origin (x, z) and baseY (the lowest listed section)
+function merge(dim, gx, gz) {
+  const out = {}, tr = [], ents = [], members = [];
   let lo = Infinity;
-  for (const cy of list) { ents.push(secs[dim].get(secKey(cx, cy, cz))); lo = Math.min(lo, cy); }
+  for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) {
+    const cx = gx * G + a, cz = gz * G + b, list = colLists[dim].get(cx + ',' + cz);
+    if (!list || !list.length) continue;
+    members.push([cx, cz]);
+    for (const cy of list) {
+      let e = secs[dim].get(secKey(cx, cy, cz));
+      if (!e || e.sm === undefined) { e = getEntry(dim, cx, cy, cz); meshSection(dim, e, true); }   // evicted: mesh again
+      ents.push([e, a * 16, b * 16]); lo = Math.min(lo, cy);
+    }
+  }
   const baseY = (lo === Infinity ? 0 : lo) * 16;
   let y0 = Infinity, y1 = -Infinity;
   for (const part of ['opaque', 'cutout', 'trans']) {
     let v = 0;
-    for (const e of ents) { const m = e?.sm?.[part]; if (m) { v += m.v; y0 = Math.min(y0, e.cy * 16); y1 = Math.max(y1, e.cy * 16 + 16); } }
+    for (const [e] of ents) { const m = e?.sm?.[part]; if (m) { v += m.v; y0 = Math.min(y0, e.cy * 16); y1 = Math.max(y1, e.cy * 16 + 16); } }
     const p = { v, pos: new Float32Array(v * 3), uv: new Float32Array(v * 2), lt: new Uint8Array(v * 4), fx: new Uint8Array(v * 2) };
     const lvp = LV && part !== 'trans';
-    if (lvp) { p.tile = new Uint16Array(v); p.ranges = []; }
+    if (LV) p.tile = new Uint16Array(v);
+    if (lvp) p.ranges = [];
+    if (part === 'trans') p.wf = new Uint8Array(v * 2);
     let o = 0;
-    for (const e of ents) {
+    for (const [e, ox, oz] of ents) {
       const m = e?.sm?.[part]; if (!m) continue;
-      if (lvp) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); p.ranges.push([e.cy, o, m.v]); }
+      if (p.tile) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); }
+      if (lvp) p.ranges.push([e.cx, e.cz, e.cy, o, m.v]);
+      if (p.wf && m.wf) p.wf.set(m.wf, o * 2);
       const dy = e.cy * 16 - baseY, pos = p.pos, b = o * 3;
       pos.set(m.pos, b);
-      if (dy) for (let k = b + 1, end = b + m.v * 3; k < end; k += 3) pos[k] += dy;
+      if (dy || ox || oz) for (let k = b, end = b + m.v * 3; k < end; k += 3) { pos[k] += ox; pos[k + 1] += dy; pos[k + 2] += oz; }
       p.uv.set(m.uv, o * 2); p.lt.set(m.lt, o * 4); p.fx.set(m.fx, o * 2); o += m.v;
     }
     out[part] = p;
     tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer);
     if (p.tile) tr.push(p.tile.buffer);
+    if (p.wf) tr.push(p.wf.buffer);
   }
   if (y1 < y0) { y0 = baseY; y1 = baseY + 16; }
-  return { mesh: out, tr, baseY, y0, y1 };
+  return { mesh: out, tr, baseY, y0, y1, members };
 }
 
 // ---------- messages ----------
@@ -854,7 +941,9 @@ function run() {
     const want = [...job.data].filter(cy => job.list.includes(cy));
     if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
     const t2 = performance.now();
-    const { mesh: m, tr, baseY, y0, y1 } = merge(dim, cx, cz, job.list);
+    colLists[dim].set(cx + ',' + cz, job.list);
+    const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
+    const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
     let data = null, bytes = 0;
     if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
     // light volumes (LV): sections remeshed now, plus those main asked for (recomputed if needed)
@@ -879,7 +968,7 @@ function run() {
       if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
     }
     if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-    postMessage({ t: 'mesh', dim, cx, cz, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+    postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
       ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
       bytes, nbytes: want.length }, tr);
   }
@@ -958,6 +1047,7 @@ onmessage = (e) => {
   if (m.t === 'init') {
     bootMark('init');
     gen = new W.WorldGen(m.seed); tintCorners.clear(); waterCorners.clear();
+    if (m.imported) gen.setImported?.(importSource(m.imported));   // the importer's edge summary: worldgen blends into it
     bootMark('worldgen');
     for (const def of m.extraBlocks || []) registerBlock(def.id, def.name, def.opts);
     registerTextureVariants?.();   // same point as the main thread: after block registration
@@ -970,9 +1060,31 @@ onmessage = (e) => {
     CORE = false; coreSettled = false;
     coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });
     tables();
-    for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); }
+    for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
     decoded.clear(); editSeq++;
     idleWarm();
+  } else if (m.t === 'route') {   // a caravan's way along the roads (src/villagers/routes.js): planned here, off the game frame
+    let r = null; try { r = gen?.roadRoute?.(m.ax, m.az, m.bx, m.bz) || null; } catch (err) { r = null; }
+    postMessage({ t: 'route', id: m.id, r: r && r.pts ? { pts: r.pts, len: r.len } : null });
+  } else if (m.t === 'townpiece') {   // one fallen house of a town this worker planned, as it stood (src/villagers/townpiece.js)
+    let r = null; try { r = townPieceCells(gen, m.sx, m.sz, m.sid, m.box); } catch (err) { r = null; }
+    postMessage({ t: 'route', id: m.id, r });
+  } else if (m.t === 'modgen') {
+    // a mod's worldgen (src/modgen.js): src null unloads it; new sections get its features from now on
+    if (m.src) loadModgen(m.key, m.src, () => gen, (src) => import(URL.createObjectURL(new Blob([src], { type: 'text/javascript' }))));
+    else unloadModgen(m.key);
+  } else if (m.t === 'gendebug') {
+    // devtools: generator layer switches (terrain/params.js TP), mod features off, then a fresh generator
+    if (m.tp) Object.assign(TP, m.tp);
+    if (m.off) { MODGEN_OFF.clear(); for (const n of m.off) MODGEN_OFF.add(n); }
+    if (gen && m.tp) gen = new W.WorldGen(gen.seed);
+  } else if (m.t === 'regen') {
+    // devtools: drop the generated sections of these columns so the next job generates them again (edits stay)
+    for (const [cx, cz] of m.cols) {
+      for (const [k, e] of secs[m.dim]) if (e.cx === cx && e.cz === cz) secs[m.dim].delete(k);
+      genCols[m.dim].delete(cx + ',' + cz);
+      invalidate(m.dim, cx * 16, -4096, cz * 16, cx * 16 + 15, 4096, cz * 16 + 15);
+    }
   } else if (m.t === 'register') {
     registerBlock(m.def.id, m.def.name, m.def.opts);
     registerOrientations(); registerShapes();
@@ -985,6 +1097,7 @@ onmessage = (e) => {
     for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
   } else if (m.t === 'dim') {
     curDim = m.dim;
+    for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change
     pending.length = 0;
   } else if (m.t === 'load') {
     const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
@@ -1026,9 +1139,10 @@ onmessage = (e) => {
     }
     editSeq++;
   } else if (m.t === 'unload') {
-    // sections age out of the LRU; nothing to do eagerly
+    // sections age out of the LRU; dropped columns leave their 2x2 group (main asks for a re-merge)
+    for (const k of m.keys) colLists[m.dim].delete(k);
   } else if (m.t === 'drop') {
-    for (let d = 0; d < 3; d++) { secs[d].clear(); cols[d].clear(); genCols[d].clear(); }
+    for (let d = 0; d < 3; d++) { secs[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
     decoded.clear();
   }
 };

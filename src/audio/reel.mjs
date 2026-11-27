@@ -2,7 +2,8 @@
 // assets/sfx are decoded with ffmpeg): footsteps and block sounds per material, mob voices, UI and items,
 // explosions near and far, then the same steps in an open field, a stone cave, a wooden room and a wool room
 // so the acoustic reverb can be heard. Music is off (Leif). Prints peak and loudness per section.
-// Run: node src/audio/reel.mjs [out.wav]   (default dist/audio-reel.wav)
+// Run: node src/audio/reel.mjs [--town] [out.wav]   (default dist/audio-reel.wav, or dist/audio-reel-town.wav with --town:
+// walking up to a town from outside, its market at noon, the tavern at night, a raid, then a fallen town)
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
@@ -19,7 +20,9 @@ const { Audio } = await import('../audio.js');
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
-const out = resolve(process.argv[2] || resolve(HERE, '../../dist/audio-reel.wav'));
+const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const out = resolve(args[0] || resolve(HERE, TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : '../../dist/audio-reel.wav'));
+const { FOLK_STATE } = await import('../mobs/folk.js');
 const a = new Audio(); a.start();
 const ctx = a.ctx;
 // the recorded samples, decoded by ffmpeg into the offline context
@@ -52,8 +55,9 @@ const at = (dx, dz = -3) => ({ x: player.pos.x + dx, y: 62.5, z: player.pos.z + 
 // ---------------------------------------------------------------- the timeline
 const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
-const sections = [];
+const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
+if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -78,8 +82,35 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.5, () => materialSound(a, 'stone', 'break', { pos: at(0.5, -2) }));
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
+}
 const END = 60;
 
+function worldReel() {
+  let biome = 'forest';
+  game.gen.column = () => ({ biome, climate: { temp: biome === 'desert' ? 0.95 : 0.6 }, h: 60, ocean: false, river: false });
+  const set = (b, time, o = {}) => () => { biome = b; game.time = time; room = o.room || 'open'; player.pos.y = o.y ?? 61; player.vel = o.vel || { x: 0, y: 0, z: 0 }; player.flying = !!o.fly; game.underAmbience = o.site || null; game.weather = o.weather || { rain: 0, thunder: 0 }; world.dim = o.dim || 0; };
+  const walk = (n, fam) => { for (let k = 0; k < n; k++) add(0.5, () => materialSound(a, fam, 'step', {})); };
+  section('forest dawn'); add(0, set('forest', 23200)); walk(14, 'grass');
+  section('forest day, rain'); add(0, set('forest', 4000, { weather: { rain: 1, thunder: 0 } })); walk(12, 'leaves');
+  section('swamp night'); add(0, set('swamp', 17000)); walk(12, 'mud');
+  section('desert'); add(0, set('desert', 5000)); walk(10, 'sand');
+  section('flying fast'); add(0, set('plains', 5000, { y: 110, vel: { x: 1.8, y: 0, z: 0 }, fly: true })); for (let k = 0; k < 16; k++) add(0.5, () => { room = k % 6 < 2 ? 'wood' : 'open'; });
+  section('cave, the Hush'); add(0, set('plains', 5000, { room: 'cave', y: 40 })); walk(8, 'stone'); add(0, set('plains', 5000, { room: 'cave', y: 20, site: { kind: 'hush', tag: 'silence', size: 30, depth: 3, lit: false } })); walk(8, 'duskstone');
+  section('ember realm'); add(0, set('ember', 5000, { room: 'cave', dim: 1 })); walk(10, 'cinder');
+}
+function townReel() {
+  const bld = (role, x, z) => ({ role, box: { x0: x, y0: 60, z0: z, x1: x + 6, y1: 66, z1: z + 6 }, ruined: false });
+  const roles = [bld('smithy', 8, -4), bld('market', -6, -6), bld('tavern', 4, 14), bld('windmill', 24, 18), bld('chapel', -22, 2), bld('barn', 30, -12), bld('weaver', 6, -20), bld('guard_tower', -38, 0), bld('well', 2, 2)];
+  const town = { id: 'town:reel', bell: [0, 61, 0], r: 48, folk: [], vx: { prosperity: 0.8, econ: { state: 'thriving', pop: 60, prosperity: 0.8, b: roles } } };
+  FOLK_STATE.settlements[town.id] = town;
+  game.raids = { active: (id) => id === town.id && raiding };
+  const walk = (x0, z0, x1, z1, dur) => { const n = Math.round(dur / 0.5); for (let k = 0; k < n; k++) add(0.5, () => { const f = k / n; player.pos.x = x0 + (x1 - x0) * f; player.pos.z = z0 + (z1 - z0) * f; if (k % 1 === 0) materialSound(a, 'grass', 'step', {}); }); };
+  section('outside the walls'); add(0, () => { game.time = 5000; player.pos.x = 190; }); walk(190, 0, 70, 0, 11);
+  section('in the market, noon'); add(0, () => { game.time = 5800; }); walk(40, 0, -10, -2, 15);
+  section('evening, tavern'); add(0, () => { game.time = 14000; player.pos.x = 3; player.pos.z = 10; }); walk(3, 10, 5, 12, 10);
+  section('raid'); add(0, () => { raiding = true; game.time = 7000; }); walk(0, 0, -8, 4, 10);
+  section('fallen town'); add(0, () => { raiding = false; town.vx.econ.state = 'fallen'; town.vx.econ.pop = 0; for (const b of roles) b.ruined = true; }); walk(0, 0, 10, 6, 13);
+}
 // ---------------------------------------------------------------- render
 T.sort((x, y) => x[0] - y[0]);
 let ti = 0;
@@ -87,6 +118,7 @@ const [L, R] = ctx.render(END, (now) => {
   while (ti < T.length && T[ti][0] <= now) T[ti++][1]();
   sys.tick(game);
   a.flush();
+  if (process.env.REEL_DEBUG && Math.abs(now % 3) < 0.05) console.log(now.toFixed(1), Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.002).map(([k, b]) => k + ':' + b.target.toFixed(3)).join(' '), '| town', [...a.town.beds.keys()].join(' '));
 });
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, wav(L, R, SR));

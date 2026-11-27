@@ -26,6 +26,7 @@ export const SPECIES = {
   dunrunner: { breed: ['golden_carrot', 'golden_apple'], needsTame: true, horse: true },
   longear: { breed: ['golden_carrot', 'golden_apple'], needsTame: true, horse: true },
   muleling: { breed: [], needsTame: true, horse: true, sterile: true },
+  packhorn: { breed: ['hay_bale', 'straw_bale'], needsTame: true, horse: true, llama: true },   // llama: tamed by riding, packs, caravans, not steered
   greymaw: { breed: MEATS, needsTame: true, tame: TAMING.greymaw, heal: MEATS, collar: true },
   hearthcat: { breed: ['silverfin', 'rosefin'], needsTame: true, tame: TAMING.hearthcat, collar: true },
   duskfox: { breed: ['bramble_berries'] },
@@ -34,7 +35,7 @@ export const SPECIES = {
 const ids = names => names.map(n => B[n]).filter(x => x !== undefined);
 export const HORSES = new Set(Object.keys(SPECIES).filter(k => SPECIES[k].horse));
 // other packages listen here (src/pets): tamed(game, e), bred(game, a, b, child, rng), fed(game, e, result), panel(game, e) -> true
-export const ANIMAL_HOOKS = { tamed: null, bred: null, fed: null, panel: null, owns: null };   // owns(game, e) -> false: someone else's pet
+export const ANIMAL_HOOKS = { tamed: null, bred: null, fed: null, panel: null, owns: null, inventory: null };   // inventory(game, e) -> true: the horse screen opened (src/pets/panel.js)   // owns(game, e) -> false: someone else's pet
 export const breedFoods = type => ids(SPECIES[type]?.breed || []);
 export const isBreedFood = (type, id) => breedFoods(type).includes(id);
 const dist = (a, b) => Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y, a.pos.z - b.pos.z);
@@ -56,13 +57,15 @@ export function tame(game, e, owner = 'player') {
   return e;
 }
 // classic horse feeding: heal, raise the temper (never tames by itself), speed up a foal; golden food breeds a tamed adult
+const horseFood = t => (SPECIES[t]?.llama ? HORSE.llama.food : HORSE.food);
+export const maxTemperOf = e => (SPECIES[e.type]?.llama ? HORSE.llama.maxTemper : HORSE.maxTemper);
 function feedHorse(game, e, name, id) {
-  const f = HORSE.food[name]; if (!f) return null;
+  const f = horseFood(e.type)[name]; if (!f) return null;
   const [heal, temper, grow] = f, hurt = e.health < maxHealthOf(e), baby = isBaby(e);
   let used = false;
   if (hurt && heal) { e.health = Math.min(maxHealthOf(e), e.health + heal); used = true; }
   if (baby && grow) { e.age = Math.min(0, e.age + grow); if (e.age === 0) growUp(e); used = true; }
-  if (!e.tamed && temper && (e.temper || 0) < HORSE.maxTemper) { e.temper = Math.min(HORSE.maxTemper, (e.temper || 0) + temper); used = true; }
+  if (!e.tamed && temper && (e.temper || 0) < maxTemperOf(e)) { e.temper = Math.min(maxTemperOf(e), (e.temper || 0) + temper); used = true; }
   if (e.tamed && !baby && isBreedFood(e.type, id) && !SPECIES[e.type].sterile && !((e.breedCd || 0) > 0 || (e.love || 0) > 0)) { e.love = LOVE_TICKS; return 'love'; }
   return used ? (hurt && heal ? 'heal' : baby ? 'grow' : 'temper') : null;
 }
@@ -70,8 +73,9 @@ function feedHorse(game, e, name, id) {
 export function rideTameStep(game, e, rng = rand, owner = 'player') {
   if (e.tamed || !HORSES.has(e.type)) return null;
   if (rng() * HORSE.rideCheck >= 1) return null;
-  if ((e.temper || 0) > 0 && Math.floor(rng() * HORSE.maxTemper) < (e.temper || 0)) { tame(game, e, owner); hearts(game, e); return 'tame'; }
-  e.temper = Math.min(HORSE.maxTemper, (e.temper || 0) + HORSE.temperOnBuck);
+  const max = maxTemperOf(e);
+  if ((e.temper || 0) > 0 && Math.floor(rng() * max) < (e.temper || 0)) { tame(game, e, owner); hearts(game, e); game.audio?.play?.('level'); return 'tame'; }
+  e.temper = Math.min(max, (e.temper || 0) + HORSE.temperOnBuck);
   game.particles?.burst?.(e.pos.x, e.pos.y + e.h, e.pos.z, 0x6a6a6a, 4, 0.08);
   return 'buck';
 }
@@ -228,17 +232,17 @@ export function useOnAnimal(game, e, stack) {
 // sneak with an empty hand: a chested donkey or mule opens its packs, a tamed pet shows what you know of it (src/pets)
 export function interact(game, e) {
   const sneak = !!game.player?.sneak;
-  if (sneak && e.chest && e.tamed && HORSES.has(e.type)) { game.ui?.chestScreen?.(e.chest); return true; }
+  if (sneak && e.tamed && HORSES.has(e.type)) { if (ANIMAL_HOOKS.inventory?.(game, e)) return true; if (e.chest) { game.ui?.chestScreen?.(e.chest); return true; } }   // classic: sneak + use opens the horse's inventory
   if (e.tamed && ANIMAL_HOOKS.owns && !ANIMAL_HOOKS.owns(game, e)) return false;   // another player's pet minds only its owner
   if (sneak && e.tamed && ANIMAL_HOOKS.panel?.(game, e)) return true;
   if (e.tamed && (e.type === 'greymaw' || e.type === 'hearthcat')) { e.sit = !e.sit; if (e.vel) { e.vel.x = e.vel.z = 0; } return true; }
   if (HORSES.has(e.type) && !isBaby(e) && !e.rider && game.mount) { game.mount(e); return true; }   // untamed: ride to tame (rideTameStep)
   return false;
 }
-// a chest on a tamed adult donkey or mule: 15 slots (classic), saved with it, spilled when it dies
+// a chest on a tamed adult donkey or mule (15 slots) or llama (3 x its strength), saved with it, spilled when it dies
 export function chestOn(game, e) {
-  if (!e.tamed || e.chest || isBaby(e) || (e.type !== 'longear' && e.type !== 'muleling')) return false;
-  e.chest = new Array(HORSE.chestSlots).fill(null); e.persist = true; game.audio?.play?.('equip_leather');
+  if (!e.tamed || e.chest || isBaby(e) || !(e.type === 'longear' || e.type === 'muleling' || e.type === 'packhorn')) return false;
+  e.chest = new Array(e.type === 'packhorn' ? 3 * (e.hs?.strength || 1) : HORSE.chestSlots).fill(null); e.persist = true; game.audio?.play?.('equip_leather');
   return true;
 }
 
@@ -443,7 +447,7 @@ export const onAnimalSpawn = (E, e) => { if (Math.random() < 0.1) makeBaby(e); }
 
 // ---------- persistence: tamed, named, leashed, dyed or baby animals survive a reload ----------
 // saddle and barding: parity riding; collar, chest, horse stats (hs), maxHealth, bred and pet (stats, bond, lineage): src/pets
-const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT', 'saddled', 'barding', 'collar', 'chest', 'hs', 'maxHealth', 'bred', 'pet'];
+const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT', 'saddled', 'barding', 'collar', 'chest', 'hs', 'maxHealth', 'bred', 'pet', 'skin', 'ind'];   // ind: the individual record (src/mobs/individual.js)   // skin: the coat / markings / breed of its model (src/mobs/art)
 export const keeps = e => SPECIES[e.type] && !e.dead && !!(e.tamed || e.tag || e.leash || e.wool || e.age < 0 || e.persist || e.bred);
 export function snapshotOne(e) {
   const o = { type: e.type, x: +e.pos.x.toFixed(2), y: +e.pos.y.toFixed(2), z: +e.pos.z.toFixed(2), health: e.health, dim: e.dim };
@@ -475,7 +479,7 @@ export function install() {
   if (installed) return; installed = true;
   for (const [cat, row] of SPAWN_ROWS) addSpawn('overworld', cat, row);
   const use = ({ game, ent, stack }) => { useOnAnimal(game, ent, stack); };
-  const names = new Set(['shears', 'lead', 'name_tag', 'bucket', ...Object.values(SPECIES).flatMap(s => [...s.breed, ...(s.tame?.items || []), ...(s.heal || [])]), ...Object.keys(HORSE.food), 'chest']);
+  const names = new Set(['shears', 'lead', 'name_tag', 'bucket', ...Object.values(SPECIES).flatMap(s => [...s.breed, ...(s.tame?.items || []), ...(s.heal || [])]), ...Object.keys(HORSE.food), ...Object.keys(HORSE.llama.food), 'chest']);
   for (const n of names) if (B[n] !== undefined && ITEMS[B[n]]) ITEMS[B[n]].onUseEntity = use;
   for (const d of Object.values(ITEMS)) if (d?.dye) d.onUseEntity = use;
   ITEMS[B.egg].onUse = ({ game }) => { throwEgg(game); };

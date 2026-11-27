@@ -20,6 +20,9 @@ export class WSConn extends EventEmitter {
     socket.on('error', () => this.closed(1006));
   }
   get bufferedAmount() { return this.socket.writableLength; }
+  // many small frames in one tick: cork, send them all, uncork -> one writev instead of one syscall each
+  cork() { if (!this.socket.destroyed) this.socket.cork(); }
+  uncork() { if (!this.socket.destroyed) this.socket.uncork(); }
   parse() {
     while (this.buf.length >= 2) {
       const b0 = this.buf[0], b1 = this.buf[1], fin = !!(b0 & 0x80), op = b0 & 0x0f, masked = !!(b1 & 0x80);

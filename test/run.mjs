@@ -11,13 +11,16 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import os from 'os';
+import { acquire } from './lock.mjs';
 
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 const argv = process.argv.slice(2);
 const flag = (k) => argv.includes('--' + k);
 const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
 const slow = flag('slow'), changed = flag('changed');
-const jobs = +opt('jobs', 4), timeoutS = +opt('timeout', slow ? 900 : 60);
+const load1 = +fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0];
+// a busy box (load > 40) gets at most 2 test processes at a time, whatever --jobs asks for
+let jobs = Math.max(1, Math.min(+opt('jobs', 4), load1 > 40 ? 2 : Infinity)); const timeoutS = +opt('timeout', slow ? 900 : 60);
 const cacheFile = path.join(root, 'node_modules/.cache/emberwild-test-changed.json');
 
 // ---------- import graph ----------
@@ -91,8 +94,11 @@ function runOne(file) {
     });
   });
 }
+// one heavy test job at a time on the whole machine (test/lock.mjs); the wait does not count toward the run
+if (files.length) await acquire(`npm ${slow ? 'run test:slow' : changed ? 'run test:changed' : 'test'} in ${root}`, { maxMin: slow ? 120 : 20 });
+{ const l = +fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0]; if (l > 40) jobs = Math.min(jobs, 2); }   // the load may have changed while queued
 const t0 = performance.now(), results = [];
-if (!flag('quiet')) console.log(`# ${files.length} test file(s), ${jobs} at a time, ${timeoutS} s each${why ? ' - ' + why : ''}`);
+if (!flag('quiet')) console.log(`# ${files.length} test file(s), ${jobs} at a time${load1 > 40 ? ` (load ${load1})` : ''}, ${timeoutS} s each${why ? ' - ' + why : ''}`);
 let next = 0;
 await Promise.all(Array.from({ length: Math.min(jobs, files.length) }, async () => {
   while (next < files.length) {

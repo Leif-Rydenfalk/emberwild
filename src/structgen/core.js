@@ -7,7 +7,7 @@
 // function of world position (plus the terrain heightmap), cutting a structure into sections gives exactly
 // the blocks of a full build, and the per-section cost is bounded by the ops that touch it.
 import { hash3, mulberry } from '../noise.js';
-import { BY_NAME as BN } from '../blocks.js';
+import { BY_NAME as BN, BLOCKS as BLOCKS_REF } from '../blocks.js';
 
 export const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];   // 0 +x, 1 -x, 2 +z, 3 -z (same order as stairs)
 export const OPP = [1, 0, 3, 2];
@@ -121,18 +121,21 @@ export class Plan {
 }
 
 // ---------- the clipped painter handed to ops ----------
+// only registered blocks ever reach the world (an item id placed as a block crashes physics): a guard on every write
+export const BAD_IDS = new Map();   // id -> times a planner tried to place it (tests keep this empty)
+export const isBlockId = b => { if (BLOCKS_REF[b]?.isBlock) return true; BAD_IDS.set(b, (BAD_IDS.get(b) || 0) + 1); return false; };
 export class Ctx {
   constructor(sink, x0, y0, z0, x1, y1, z1, T) { this.s = sink; this.x0 = x0; this.y0 = y0; this.z0 = z0; this.x1 = x1; this.y1 = y1; this.z1 = z1; this.T = T; }
   inside(x, y, z) { return x >= this.x0 && x <= this.x1 && y >= this.y0 && y <= this.y1 && z >= this.z0 && z <= this.z1; }
-  set(x, y, z, b) { if (b === undefined || b === SKIP || b === null || x < this.x0 || x > this.x1 || y < this.y0 || y > this.y1 || z < this.z0 || z > this.z1) return; this.s.set(x, y, z, b); }
+  set(x, y, z, b) { if (b === undefined || b === SKIP || b === null || (b > 0 && !isBlockId(b)) || x < this.x0 || x > this.x1 || y < this.y0 || y > this.y1 || z < this.z0 || z > this.z1) return; this.s.set(x, y, z, b); }
   get(x, y, z) { if (!this.inside(x, y, z)) return SKIP; return this.s.get(x, y, z); }
   // write only where the voxel is air / replaceable (plants, snow layers, water if wet)
-  soft(x, y, z, b, wet = false) { if (!this.inside(x, y, z)) return; const g = this.s.get(x, y, z); if (g === 0 || softSet().has(g) || (wet && g === WATER_ID)) this.s.set(x, y, z, b); }
+  soft(x, y, z, b, wet = false) { if (!this.inside(x, y, z) || b === undefined || b === null || (b > 0 && !isBlockId(b))) return; const g = this.s.get(x, y, z); if (g === 0 || softSet().has(g) || (wet && g === WATER_ID)) this.s.set(x, y, z, b); }
   box(x0, y0, z0, x1, y1, z1, b) {
     const ax = Math.max(x0, this.x0), bx = Math.min(x1, this.x1), ay = Math.max(y0, this.y0), by = Math.min(y1, this.y1), az = Math.max(z0, this.z0), bz = Math.min(z1, this.z1);
     if (ax > bx || ay > by || az > bz) return;
-    if (typeof b === 'function') { for (let y = ay; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) { const v = b(x, y, z); if (v !== SKIP && v !== undefined && v !== null) this.s.set(x, y, z, v); } }
-    else if (b !== SKIP && b !== undefined) for (let y = ay; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) this.s.set(x, y, z, b);
+    if (typeof b === 'function') { for (let y = ay; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) { const v = b(x, y, z); if (v !== SKIP && v !== undefined && v !== null && (v <= 0 || isBlockId(v))) this.s.set(x, y, z, v); } }
+    else if (b !== SKIP && b !== undefined && b !== null && (b <= 0 || isBlockId(b))) for (let y = ay; y <= by; y++) for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) this.s.set(x, y, z, b);
   }
   // xz loop over the clipped rectangle (for column-wise work such as foundations)
   cols(x0, z0, x1, z1, f) {

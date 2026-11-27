@@ -77,12 +77,42 @@ function discover(g, px, pz) {
     let s = null; try { s = st._cell('empire_seat', gx, gz); } catch (e) { s = null; }
     if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.unshift({ s, kind: 'seat' });
   }
+  // castles the host holds (structures builder: land.js state 'occupied', evil.js plan.occupied): holdings
+  let cs = []; try { cs = st.near?.(0, px - 2500, pz - 2500, px + 2500, pz + 2500) || []; } catch (e) { cs = []; }
+  for (const s of cs) if ((s.kind || s.type) === 'castle' && s.state === 'occupied' && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'holding' });
   const OC = 3600, R2 = 6000;
   for (let gx = Math.floor((px - R2) / OC); gx <= Math.floor((px + R2) / OC); gx++) for (let gz = Math.floor((pz - R2) / OC); gz <= Math.floor((pz + R2) / OC); gz++) {
     let s = null; try { s = st._cell('empire_outpost', gx, gz); } catch (e) { s = null; }
     if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'outpost' });
   }
 }
+// an occupied castle: an outpost-like holding of the nearest power (its garrison from the plan's post markers,
+// its lieutenant on the keep's throne post); killing the lieutenant frees it (holdingFreed)
+export const HOLD = { cap: 8, capFar: 12, near: 9000 };
+function holding(g, s) {
+  let p = null; try { p = g.gen.st.planOf(s); } catch (e) { p = null; }
+  const O = p?.occupied; if (!O) return null;
+  let emp = null, bd = HOLD.near;
+  for (const e of S.sim.E.values()) { if (e.realm || e.fallen) continue; const d = Math.hypot(e.x - s.x, e.z - s.z); if (d < bd) { bd = d; emp = e; } }
+  const info = { id: s.id, kind: 'holding', x: s.x, z: s.z, y: O.throne?.[1] ?? s.y, faction: emp?.faction || O.faction || 'unbelled_host', emp: emp?.id ?? null, name: O.name,
+    posts: (O.posts || []).slice(0, 24).map(q => Object.assign({ room: q.tag }, q)), heart: null, throne: O.throne, danger: O.danger ?? 0.5, alive: [], next: 0, built: true, destroyed: false, composed: !emp, site: s };
+  S.sites[s.id] = info;
+  if (emp && !emp.outposts.some(o => o.id === s.id)) emp.outposts.push({ id: s.id, x: s.x, z: s.z, built: true, holding: true });
+  return info;
+}
+export function holdingFreed(g, info, by = null) {
+  if (!info || info.freed) return false;
+  info.freed = true; info.destroyed = true; info.alive = [];
+  const e = info.emp != null ? S.sim.E.get(info.emp) : null;
+  if (e) { outpostDestroyed(e, info.id); S.arc.beatBack(e.id); }
+  S.arc.event('outpost');
+  const rec = { id: info.id, x: info.x, z: info.z, kind: 'castle', by: by ?? 'p', hour: S.arc.hours, from: info.faction };
+  (S.arc.freed ||= {})[info.id] = rec;
+  // the villagers' realm may take it as held (their builder listens: 'empire', 'freed', rec)
+  g.events?.emit?.('empire', 'freed', rec);
+  return true;
+}
+
 // in the Ember realm and the Void: the realm seats round the player (structures.js near, dims 1 and 2)
 function discoverRealm(g, dim, px, pz) {
   const st = g.gen?.st; if (!st?.near) return;
@@ -96,6 +126,7 @@ export function planQueued(g, n = 1) {
   for (let k = 0; k < n && S.queue.length; k++) {
     const { s, kind, composed, near } = S.queue.shift();
     if (S.sites[s.id]) continue;
+    if (kind === 'holding') { holding(g, s); continue; }
     const info = seatInfo(g, s, kind === 'realm' ? 'seat' : kind); if (composed) { info.composed = true; info.near = !!near; info.site = s; }
     if (kind === 'realm') {
       info.dim = s.dim; info.site = s;
@@ -349,7 +380,7 @@ function troopFor(info, post, r) {
   for (const k in T) { u -= T[k]; if (u <= 0) return k; }
   return 'reaver';
 }
-const CAP = { seat: 14, outpost: 5, camp: 4 };
+const CAP = { seat: 14, outpost: 5, camp: 4, holding: 8 };
 function garrisons(g) {
   for (const info of Object.values(S.sites)) {
     if (info.destroyed) continue;
@@ -371,7 +402,7 @@ function garrisons(g) {
     if (info.caged?.length && !info.cagedDone && w.loadedAt(info.caged[0][0], info.caged[0][2])) { info.cagedDone = true; for (const [cx, cy, cz, mob] of info.caged) E.spawn(mob || 'bellward', cx + 0.5, cy + (mob === 'gleaner' ? 0.3 : 0), cz + 0.5); }
     if (!spawningOn(g) || e.army <= 0) continue;
     info.alive = info.alive.filter(id => E.list.some(o => o.id === id && !o.dead));
-    const cap = info.near ? 2 : info.kind === 'seat' ? Math.min(CAP.seat, 4 + Math.floor(e.army / 8)) : CAP[info.kind];
+    const cap = info.near ? 2 : info.kind === 'holding' ? Math.round(HOLD.cap + (HOLD.capFar - HOLD.cap) * (info.danger ?? 0.5)) : info.kind === 'seat' ? Math.min(CAP.seat, 4 + Math.floor(e.army / 8)) : CAP[info.kind];
     if (info.alive.length >= cap || (g.ticks || 0) < info.next) continue;
     if (!info.posts.length) continue;
     const r = rnd((g.ticks | 0) ^ info.id), k = (info.k = ((info.k || 0) + 1) % info.posts.length), post = info.posts[k];
@@ -380,10 +411,11 @@ function garrisons(g) {
     if (REALM_TROOPS[info.faction]) type = troopIn(info.faction, post.tag === 'ruler' ? 'ruler' : post.tag === 'mage' ? 'mage' : post.tag === 'captain' ? 'captain' : type, has(type) ? type : 'voidling');
     if (info.near && type !== 'reaver' && type !== 'cleaver') type = 'reaver';   // a gentle composed camp near spawn
     const ruling = post.tag === 'ruler' && (type === 'warlord' || REALM_TROOPS[info.faction]);
-    if (ruling && (info.rulerSpawned || !e.ruler)) type = REALM_TROOPS[info.faction] ? troopIn(info.faction, 'captain', type) : 'cleaver';
+    if (ruling && (info.rulerSpawned || (info.kind !== 'holding' && !e.ruler))) type = REALM_TROOPS[info.faction] ? troopIn(info.faction, 'captain', type) : 'cleaver';
     const m = E.spawn(type, post.x + 0.5, post.y, post.z + 0.5); if (!m) continue;
     m.emp = e.id; m.faction = e.faction; m.ai.home = [post.x, post.y, post.z];
-    if (ruling && !info.rulerSpawned && e.ruler) { info.rulerSpawned = true; m.empRuler = e.id; m.health = m.def.health * 2; }
+    if (ruling && !info.rulerSpawned && info.kind === 'holding') { info.rulerSpawned = true; m.lieutenant = info.id; m.health = m.def.health * 1.5; }
+    else if (ruling && !info.rulerSpawned && e.ruler) { info.rulerSpawned = true; m.empRuler = e.id; m.health = m.def.health * 2; }
     info.alive.push(m.id); info.next = (g.ticks || 0) + 200;
   }
 }
@@ -485,6 +517,7 @@ function wrapSky(g) {
 function hook(g) {
   if (S.hook === g.events || !g.events) return; S.hook = g.events;
   g.events.on('kill', (m) => {
+    if (m?.lieutenant != null && S.sites[m.lieutenant]) { const q = playersOf(g).filter(o => o.dim === 0).sort((a, b) => Math.hypot(a.p.pos.x - m.pos.x, a.p.pos.z - m.pos.z) - Math.hypot(b.p.pos.x - m.pos.x, b.p.pos.z - m.pos.z))[0]; holdingFreed(g, S.sites[m.lieutenant], q ? keyOfPlayer(q.p) : null); }
     if (!m || m.emp == null) return;
     const e = S.sim.E.get(m.emp); if (!e) { const pool = S.sites[m.emp]?.pool; if (pool) pool.army = Math.max(0, pool.army - 1); return; }
     killed(e);
@@ -567,7 +600,7 @@ export const empiresSystem = system({
   name: 'empires', perPlayer: false,
   tick(g) {
     hook(g); wrapSky(g);
-    g.empires = { sim: S.sim, arc: S.arc, sites: S.sites, live: S.live, cleanse: (x, y, z, r = 2) => cleanseAt(g, x, y, z, r), threatOf };
+    g.empires = { sim: S.sim, arc: S.arc, sites: S.sites, live: S.live, freed: S.arc.freed || {}, cleanse: (x, y, z, r = 2) => cleanseAt(g, x, y, z, r), threatOf };
     g.arc = S.arc;
     S.sky += (S.skyWant - S.sky) * 0.01;
     if (!g.gen) return;

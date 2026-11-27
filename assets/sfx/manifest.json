@@ -1607,5 +1607,675 @@
     "src": "interface-sounds/Audio/pluck_002.ogg"
    }
   ]
+ },
+ "town_crowd": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_crowd_0.ogg",
+    "dur": 18.0,
+    "src": "../fs/town_crowd/545756.ogg"
+   },
+   {
+    "f": "town/town_crowd_1.ogg",
+    "dur": 18.0,
+    "src": "../fs/town_crowd/853387.ogg"
+   }
+  ]
+ },
+ "town_tavern": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_tavern_0.ogg",
+    "dur": 18.0,
+    "src": "../fs/tavern/690595.ogg"
+   }
+  ]
+ },
+ "town_market": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_market_0.ogg",
+    "dur": 18.0,
+    "src": "../fs/barter/870337.ogg"
+   },
+   {
+    "f": "town/town_market_1.ogg",
+    "dur": 18.0,
+    "src": "../fs/barter/870336.ogg"
+   }
+  ]
+ },
+ "town_children": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_children_0.ogg",
+    "dur": 16.0,
+    "src": "../fs/children/260126.ogg"
+   },
+   {
+    "f": "town/town_children_1.ogg",
+    "dur": 16.0,
+    "src": "../fs/children/506622.ogg"
+   },
+   {
+    "f": "town/town_children_2.ogg",
+    "dur": 1.623,
+    "src": "oga-children-voices/children.wav"
+   }
+  ]
+ },
+ "town_panic": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_panic_0.ogg",
+    "dur": 12.0,
+    "src": "../fs/panic/491405.ogg"
+   },
+   {
+    "f": "town/town_panic_1.ogg",
+    "dur": 12.0,
+    "src": "../fs/panic/459101.ogg"
+   }
+  ]
+ },
+ "town_mill": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_mill_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/mill/148292.ogg"
+   },
+   {
+    "f": "town/town_mill_1.ogg",
+    "dur": 12.78,
+    "src": "../fs/mill/611152.ogg"
+   }
+  ]
+ },
+ "town_waterwheel": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_waterwheel_0.ogg",
+    "dur": 16.0,
+    "src": "../fs/waterwheel/724850.ogg"
+   }
+  ]
+ },
+ "town_loom": {
+  "cat": "town",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "town/town_loom_0.ogg",
+    "dur": 12.0,
+    "src": "../fs/loom/510266.ogg"
+   }
+  ]
+ },
+ "town_smithy": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_smithy_0.ogg",
+    "dur": 1.982,
+    "src": "../fs/smithy/475416.ogg"
+   },
+   {
+    "f": "town/town_smithy_1.ogg",
+    "dur": 2.485,
+    "src": "../fs/smithy/780503.ogg"
+   },
+   {
+    "f": "town/town_smithy_2.ogg",
+    "dur": 0.987,
+    "src": "../fs/smithy/386129.ogg"
+   },
+   {
+    "f": "town/town_smithy_3.ogg",
+    "dur": 0.5,
+    "src": "oga-blacksmiths-hammer/blacksmithhammer.wav"
+   },
+   {
+    "f": "town/town_smithy_4.ogg",
+    "dur": 2.375,
+    "src": "oga-hammer-on-anvil/forger_0.ogg"
+   }
+  ]
+ },
+ "town_saw": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_saw_0.ogg",
+    "dur": 3.0,
+    "src": "../fs/saw/532880.ogg"
+   },
+   {
+    "f": "town/town_saw_1.ogg",
+    "dur": 3.0,
+    "src": "../fs/saw/519661.ogg"
+   },
+   {
+    "f": "town/town_saw_2.ogg",
+    "dur": 3.0,
+    "src": "../fs/saw/566037.ogg"
+   }
+  ]
+ },
+ "town_dog": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_dog_0.ogg",
+    "dur": 2.362,
+    "src": "../fs/dog/625501.ogg"
+   },
+   {
+    "f": "town/town_dog_1.ogg",
+    "dur": 2.5,
+    "src": "../fs/dog/612858.ogg"
+   },
+   {
+    "f": "town/town_dog_2.ogg",
+    "dur": 1.057,
+    "src": "../fs/dog/485962.ogg"
+   },
+   {
+    "f": "town/town_dog_3.ogg",
+    "dur": 2.449,
+    "src": "../fs/dog/495658.ogg"
+   }
+  ]
+ },
+ "town_chicken": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_chicken_0.ogg",
+    "dur": 2.48,
+    "src": "../fs/chicken/424076.ogg"
+   },
+   {
+    "f": "town/town_chicken_1.ogg",
+    "dur": 1.591,
+    "src": "../fs/hen/517778.ogg"
+   },
+   {
+    "f": "town/town_chicken_2.ogg",
+    "dur": 2.176,
+    "src": "../fs/hen/393053.ogg"
+   }
+  ]
+ },
+ "town_rooster": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_rooster_0.ogg",
+    "dur": 3.996,
+    "src": "../fs/hen/245830.ogg"
+   }
+  ]
+ },
+ "town_cow": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_cow_0.ogg",
+    "dur": 2.85,
+    "src": "../fs/cow/719976.ogg"
+   },
+   {
+    "f": "town/town_cow_1.ogg",
+    "dur": 1.591,
+    "src": "../fs/cow/481433.ogg"
+   },
+   {
+    "f": "town/town_cow_2.ogg",
+    "dur": 2.617,
+    "src": "../fs/cow2/546479.ogg"
+   },
+   {
+    "f": "town/town_cow_3.ogg",
+    "dur": 3.0,
+    "src": "../fs/cow2/401636.ogg"
+   },
+   {
+    "f": "town/town_cow_4.ogg",
+    "dur": 2.467,
+    "src": "../fs/cow2/243343.ogg"
+   }
+  ]
+ },
+ "town_pig": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_pig_0.ogg",
+    "dur": 1.665,
+    "src": "../fs/pig/842313.ogg"
+   },
+   {
+    "f": "town/town_pig_1.ogg",
+    "dur": 1.138,
+    "src": "../fs/pig/536746.ogg"
+   }
+  ]
+ },
+ "town_horse": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_horse_0.ogg",
+    "dur": 1.254,
+    "src": "../fs/horse/269571.ogg"
+   }
+  ]
+ },
+ "town_trot": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_trot_0.ogg",
+    "dur": 3.0,
+    "src": "oga-horse-trotting/Trot.ogg"
+   }
+  ]
+ },
+ "town_cart": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_cart_0.ogg",
+    "dur": 4.0,
+    "src": "../fs/cart3/849492.ogg"
+   }
+  ]
+ },
+ "town_crow": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_crow_0.ogg",
+    "dur": 0.632,
+    "src": "../fs/crow/813115.ogg"
+   },
+   {
+    "f": "town/town_crow_1.ogg",
+    "dur": 3.0,
+    "src": "../fs/crow/741366.ogg"
+   },
+   {
+    "f": "town/town_crow_2.ogg",
+    "dur": 1.789,
+    "src": "../fs/crow/536732.ogg"
+   },
+   {
+    "f": "town/town_crow_3.ogg",
+    "dur": 0.596,
+    "src": "oga-crow/crow_0.ogg"
+   },
+   {
+    "f": "town/town_crow_4.ogg",
+    "dur": 0.546,
+    "src": "oga-crow-caw/crow_caw.wav"
+   },
+   {
+    "f": "town/town_crow_5.ogg",
+    "dur": 3.0,
+    "src": "oga-crows-singing/Crows.ogg"
+   }
+  ]
+ },
+ "town_churchbell": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_churchbell_0.ogg",
+    "dur": 8.0,
+    "src": "../fs/churchbell/759983.ogg"
+   }
+  ]
+ },
+ "town_well": {
+  "cat": "town",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "town/town_well_0.ogg",
+    "dur": 3.0,
+    "src": "../fs/well/401622.ogg"
+   },
+   {
+    "f": "town/town_well_1.ogg",
+    "dur": 1.266,
+    "src": "../fs/well/871035.ogg"
+   },
+   {
+    "f": "town/town_well_2.ogg",
+    "dur": 0.9,
+    "src": "oga-chain-winch-sounds/ex/winch - Marker #2.wav"
+   },
+   {
+    "f": "town/town_well_3.ogg",
+    "dur": 0.9,
+    "src": "oga-chain-winch-sounds/ex/winch - Marker #3.wav"
+   },
+   {
+    "f": "town/town_well_4.ogg",
+    "dur": 1.296,
+    "src": "oga-chain-winch-sounds/ex/winch - Marker #5.wav"
+   }
+  ]
+ },
+ "bed_forest": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_forest_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/forest/843607.ogg"
+   },
+   {
+    "f": "biome/bed_forest_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/forest/662084.ogg"
+   }
+  ]
+ },
+ "bed_dawn": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_dawn_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/dawn/625463.ogg"
+   }
+  ]
+ },
+ "bed_jungle": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_jungle_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/jungle/474703.ogg"
+   },
+   {
+    "f": "biome/bed_jungle_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/jungle/634887.ogg"
+   }
+  ]
+ },
+ "bed_cicadas": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_cicadas_0.ogg",
+    "dur": 12.0,
+    "src": "../fs/cicada/320113.ogg"
+   },
+   {
+    "f": "biome/bed_cicadas_1.ogg",
+    "dur": 12.0,
+    "src": "../fs/cicada/268964.ogg"
+   }
+  ]
+ },
+ "bed_frogs": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_frogs_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/frogs/502204.ogg"
+   }
+  ]
+ },
+ "bed_bubbles": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_bubbles_0.ogg",
+    "dur": 5.5,
+    "src": "oga-40-cc0-water-splash-slime-sfx/ex/loop_bubbles_02.ogg"
+   }
+  ]
+ },
+ "bed_desert": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_desert_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/desert/156414.ogg"
+   },
+   {
+    "f": "biome/bed_desert_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/desert/165526.ogg"
+   }
+  ]
+ },
+ "bed_highwind": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_highwind_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/mtnwind/646874.ogg"
+   },
+   {
+    "f": "biome/bed_highwind_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/mtnwind/534353.ogg"
+   }
+  ]
+ },
+ "bed_cave": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_cave_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/cave/636125.ogg"
+   }
+  ]
+ },
+ "bed_void": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_void_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/drone/867250.ogg"
+   },
+   {
+    "f": "biome/bed_void_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/drone/585150.ogg"
+   }
+  ]
+ },
+ "bed_lava": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_lava_0.ogg",
+    "dur": 12.0,
+    "src": "../fs/lava/334671.ogg"
+   },
+   {
+    "f": "biome/bed_lava_1.ogg",
+    "dur": 12.0,
+    "src": "../fs/lava/579112.ogg"
+   }
+  ]
+ },
+ "bed_waterfall": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_waterfall_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/waterfall/787426.ogg"
+   }
+  ]
+ },
+ "bed_snow": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_snow_0.ogg",
+    "dur": 12.0,
+    "src": "../fs/waterfall/455929.ogg"
+   }
+  ]
+ },
+ "bed_rain_leaves": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_rain_leaves_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/leavesrain/836411.ogg"
+   },
+   {
+    "f": "biome/bed_rain_leaves_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/leavesrain/719747.ogg"
+   }
+  ]
+ },
+ "bed_rain_roof": {
+  "cat": "biome",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "biome/bed_rain_roof_0.ogg",
+    "dur": 14.0,
+    "src": "../fs/roofrain/527499.ogg"
+   },
+   {
+    "f": "biome/bed_rain_roof_1.ogg",
+    "dur": 14.0,
+    "src": "../fs/roofrain/669487.ogg"
+   }
+  ]
+ },
+ "owl": {
+  "cat": "biome",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "biome/owl_0.ogg",
+    "dur": 2.988,
+    "src": "../fs/owl/53262.ogg"
+   },
+   {
+    "f": "biome/owl_1.ogg",
+    "dur": 3.0,
+    "src": "../fs/owl/763652.ogg"
+   },
+   {
+    "f": "biome/owl_2.ogg",
+    "dur": 1.364,
+    "src": "../fs/owl/571536.ogg"
+   }
+  ]
+ },
+ "wolf": {
+  "cat": "biome",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "biome/wolf_0.ogg",
+    "dur": 1.677,
+    "src": "../fs/wolf/427694.ogg"
+   },
+   {
+    "f": "biome/wolf_1.ogg",
+    "dur": 4.0,
+    "src": "../fs/wolf/399186.ogg"
+   }
+  ]
+ },
+ "rumble": {
+  "cat": "biome",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "biome/rumble_0.ogg",
+    "dur": 6.0,
+    "src": "../fs/rumble/199803.ogg"
+   }
+  ]
+ },
+ "whoosh": {
+  "cat": "biome",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "biome/whoosh_0.ogg",
+    "dur": 0.413,
+    "src": "../fs/whoosh/60013.ogg"
+   },
+   {
+    "f": "biome/whoosh_1.ogg",
+    "dur": 0.51,
+    "src": "../fs/whoosh/789840.ogg"
+   },
+   {
+    "f": "biome/whoosh_2.ogg",
+    "dur": 0.235,
+    "src": "../fs/whoosh/683101.ogg"
+   },
+   {
+    "f": "biome/whoosh_3.ogg",
+    "dur": 1.5,
+    "src": "../fs/whoosh/334130.ogg"
+   }
+  ]
  }
 }

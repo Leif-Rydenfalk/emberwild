@@ -32,7 +32,7 @@ test('classic parity: every classic recipe we have the items for works exactly; 
   assert.deepEqual(A.missing.map(x => line(x.r)), [], 'missing');
   assert.deepEqual(A.wrong.map(x => line(x.r) + ' got ' + (x.got ? ITEMS[x.got.out]?.name + ' x' + x.got.n : JSON.stringify(x.bad))), [], 'wrong');
   assert.deepEqual(A.fuel.wrong, [], 'fuel');
-  assert.ok(A.ok >= 964, 'coverage never drops: ' + A.ok);
+  assert.ok(A.ok >= 1320, 'coverage never drops: ' + A.ok);
   assert.ok(A.total >= 1300, 'the reference list is complete: ' + A.total);
 });
 
@@ -40,7 +40,7 @@ test('classic parity: the items we still lack are listed (for the importer), and
   const items = [...A.items].sort((a, b) => b[1] - a[1]);
   console.log('missing classic items (recipes blocked): ' + items.map(([n, c]) => `${n}:${c}`).join(' '));
   for (const x of A.unmapped) assert.ok(x.miss.length > 0);
-  assert.ok(A.unmapped.length <= 356, 'unmapped recipes never grow: ' + A.unmapped.length);
+  assert.ok(A.unmapped.length === 0, 'every classic item exists: ' + A.unmapped.length);
 });
 
 test('storage blocks go both ways 9:9 (raw iron block, copper block), the bug Leif hit', () => {

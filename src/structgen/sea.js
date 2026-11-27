@@ -5,16 +5,19 @@
 // watch. Tide lanterns light it; kelp has taken the courts. Classic: no chests, the gold is the prize, the
 // elders' weariness keeps miners slow (mobs/realm.js), tide sentinels spawn throughout.
 import { BY_NAME as B } from '../blocks.js';
-import { Plan, Rand, H } from './core.js';
+import { Plan, Rand, H, SKIP } from './core.js';
 import { storyFor } from './story.js';
 
 export function planCitadel(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9301, seed);
   plan.story = storyFor('citadel', rng.sub(1), { ruined: true });
-  const cx = site.x, cz = site.z, floor = T.ground(cx, cz), y = floor + 3, sea = Math.max(T.water(cx, cz), y + 26);
-  const front = rng.int(0, 3), HW = 29, decay = rng.range(0.03, 0.12);
+  const cx = site.x + Math.floor(H(site.id, 1, 2, 21) * 7) - 3, cz = site.z + Math.floor(H(site.id, 3, 4, 21) * 7) - 3, floor = T.ground(cx, cz), y = floor + 2 + Math.floor(H(site.id, 5, 6, 21) * 3), sea = Math.max(T.water(cx, cz), y + 26);
+  const front = rng.int(0, 3), HW = 28 + Math.floor(H(site.id, 7, 8, 21) * 3), decay = rng.range(0.03, 0.12);
   const BR = B.tidestone_bricks, ST = B.tidestone, DK = B.dark_tidestone, LT = B.tide_lantern, W = B.water;
-  const wall = (x, q, z) => H(x, q, z, plan.id) < decay ? W : (H(x, q, z, plan.id + 1) < 0.25 ? ST : BR);
+  // the sea's own damage: 1-3 great breaches (collapsed corners, a staved-in roof), each citadel its own
+  const nb = 2 + Math.floor(H(site.id, 9, 1, 21) * 3), breaches = Array.from({ length: nb }, (_, k) => [cx + (H(site.id, k, 11, 21) - 0.5) * 2 * HW, y + H(site.id, k, 12, 21) * 22, cz + (H(site.id, k, 13, 21) - 0.5) * 2 * HW, 8 + H(site.id, k, 14, 21) * 9]);
+  const breached = (x, q, z) => breaches.some(([bx, by, bz, r]) => (x - bx) ** 2 + (q - by) ** 2 * 1.4 + (z - bz) ** 2 < r * r);
+  const wall = (x, q, z) => breached(x, q, z) ? SKIP : H(x, q, z, plan.id) < decay ? W : (H(x, q, z, plan.id + 1) < 0.25 ? ST : BR);
   // rotate a local (a: across, b: depth from the front) into world
   const toW = (a, b) => front === 0 ? [cx + HW - b, cz + a] : front === 1 ? [cx - HW + b, cz - a] : front === 2 ? [cx + a, cz + HW - b] : [cx - a, cz - HW + b];
   const rect = (a0, b0, a1, b1) => { const [x0, z0] = toW(a0, b0), [x1, z1] = toW(a1, b1); return [Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)]; };
@@ -23,7 +26,7 @@ export function planCitadel(site, T, seed) {
     const [x0, z0, x1, z1] = rect(a0, b0, a1, b1);
     plan.op(x0, q0, z0, x1, q1, z1, c => c.box(x0, q0, z0, x1, q1, z1, (x, q, z) => {
       const e = x === x0 || x === x1 || z === z0 || z === z1 || q === q0 || q === q1;
-      if (!e) return W;
+      if (!e) return breached(x, q, z) ? SKIP : W;
       if (q === q1 && (x - x0) % 4 === 2 && (z - z0) % 4 === 2) return LT;
       if (q === q0 + 1 && !(q === q1)) return DK;   // trim course
       return wall(x, q, z);
@@ -34,7 +37,7 @@ export function planCitadel(site, T, seed) {
   const [bx0, bz0, bx1, bz1] = rect(-HW, 0, HW, 2 * HW);
   plan.op(bx0, floor - 4, bz0, bx1, y, bz1, c => c.cols(bx0, bz0, bx1, bz1, (x, z) => {
     const g = c.ground(x, z), leg = ((x - bx0) % 7 === 0) && ((z - bz0) % 7 === 0);
-    for (let q = g + 1; q < y; q++) c.set(x, q, z, leg ? (q === y - 1 ? DK : BR) : W);
+    for (let q = g + 1; q < y; q++) c.set(x, q, z, leg ? (q === y - 1 ? DK : BR) : breached(x, q, z) ? SKIP : W);
   }), 0);
   // the base: floor plate and the ring of halls round the court
   plan.op(bx0, y, bz0, bx1, y, bz1, c => c.box(bx0, y, bz0, bx1, y, bz1, (x, q, z) => (((x - bx0) % 8 === 4) && ((z - bz0) % 8 === 4)) ? LT : (H(x, q, z, plan.id + 2) < 0.2 ? DK : BR)), 0);

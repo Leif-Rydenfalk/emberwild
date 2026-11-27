@@ -45,16 +45,23 @@ export function weightedQuirk(rng, except = []) {
   for (const k of pool) { u -= QUIRKS[k].w; if (u <= 0) return k; }
   return pool[pool.length - 1] || null;
 }
-export const isHorse = t => t === 'dunrunner' || t === 'longear' || t === 'muleling';
+export const isHorse = t => t === 'dunrunner' || t === 'longear' || t === 'muleling' || t === 'packhorn';
+// classic llama strength: 1 + rand(3), or 1 + rand(5) one time in 25
+export const llamaStrength = (rng = Math.random) => 1 + Math.floor(rng() * (rng() < 0.04 ? 5 : 3));
 // classic stat rolls per kind: horses roll all three, donkeys and mules roll health only
 export function rollHorseStats(type, rng = Math.random) {
   const hp = horseHealth(rng);
   if (type === 'longear') return { health: hp, speed: HORSE.donkey.speed, jump: HORSE.donkey.jump };
   if (type === 'muleling') return { health: hp, speed: HORSE.mule.speed, jump: HORSE.mule.jump };
+  if (type === 'packhorn') return { health: hp, speed: 0.175, jump: 0.5, strength: llamaStrength(rng) };
   return { health: hp, speed: r3(horseSpeed(rng) * 1000) / 1000, jump: r3(horseJump(rng)) };
 }
 // a foal's classic stats from its parents (each stat on its own: (a + b + fresh) / 3)
 export function inheritHorseStats(a, b, type, rng = Math.random) {
+  if (type === 'packhorn') {   // classic: strength 1 + rand(max of the parents), 3% one more, at most 5; health as horses
+    const s = Math.min(5, 1 + Math.floor(rng() * Math.max(a.strength || 1, b.strength || 1)) + (rng() < 0.03 ? 1 : 0));
+    return { health: inheritHorseStat(a.health, b.health, horseHealth(rng)), speed: 0.175, jump: 0.5, strength: s };
+  }
   const f = rollHorseStats(type === 'muleling' ? 'dunrunner' : type, rng);
   const fresh = type === 'longear' ? { ...f, speed: HORSE.donkey.speed, jump: HORSE.donkey.jump } : f;
   return { health: inheritHorseStat(a.health, b.health, fresh.health), speed: inheritHorseStat(a.speed, b.speed, fresh.speed), jump: inheritHorseStat(a.jump, b.jump, fresh.jump) };

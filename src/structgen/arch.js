@@ -161,7 +161,7 @@ export function tower(plan, t) {
           if (t.windows && slitRow && facing && (yy - y) % fl === 3) b = P.glass;
           void ang;
           if (doorAt(dx, dz, yy) || extraDoor(dx, dz, yy)) b = 0;
-          c.set(x, yy, z, D && !D.keep(x, yy, z, top, y) ? 0 : b);
+          c.set(x, yy, z, D && !D.keep(x, yy, z, t.roof === 'cone' || t.roof === 'pyramid' ? 1e9 : top, y) ? 0 : b);   // a roofed tower keeps the walls its roof stands on
         } else {
           const isFloor = (yy - y) % fl === 0 && yy < top;
           c.set(x, yy, z, isFloor ? (D && !D.keep(x, yy, z, 1e9) ? 0 : P.plank(x, yy, z)) : 0);
@@ -192,7 +192,7 @@ export function tower(plan, t) {
   plan.op(cx - pr - 1, top - 2, cz - pr - 1, cx + pr + 1, py + 2, cz + pr + 1, c => c.cols(cx - pr, cz - pr, cx + pr, cz + pr, (x, z) => {
     const dx = x - cx, dz = z - cz;
     if (!pIns(dx, dz)) return;
-    const edge = !pInn(dx, dz), keep = (yy) => !D || D.keep(x, yy, z, top + 2, y);
+    const edge = !pInn(dx, dz), keep = (yy) => !D || D.keep(x, yy, z, t.roof === 'cone' || t.roof === 'pyramid' ? 1e9 : top + 2, y);   // a roof's parapet stays (it carries the roof)
     if (machi && !ins(dx, dz)) {
       // corbel under the projecting parapet; every other one left open as a murder hole
       const corb = ((x + z) & 1) === 0;
@@ -252,7 +252,7 @@ export function curtain(plan, w) {
       const x = X(a, q), z = Z(a, q);
       if (!(x >= c.x0 && x <= c.x1 && z >= c.z0 && z <= c.z1)) continue;
       const g = c.ground(x, z), qo = q * so;   // qo > 0 is outside
-      const keepWall = yy => !D || D.keep(x, yy, z, top + 2, y);
+      const keepWall = yy => !D || D.keep(x, yy, z, t.roof === 'cone' || t.roof === 'pyramid' ? 1e9 : top + 2, y);
       if (Math.abs(q) <= ht) {
         // foundation down to the ground (walls step down a slope), then the body
         for (let yy = Math.max(g - 1, y - 48); yy <= y; yy++) c.set(x, yy, z, P.rough(x, yy, z));

@@ -12,7 +12,9 @@
 //                plague zones get burned house remains and warning posts; pilgrim scenes get shrines
 // All deterministic and section-local: planning is 2D and cached per region; drawing touches one chunk column.
 import { hash3 } from '../../noise.js';
+import { TP } from '../params.js';
 import { BY_NAME as B } from '../../blocks.js';
+import { drawRoads, roadAt } from './roads.js';
 
 const SEA = 120;
 const sstep = (e0, e1, x) => { let t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
@@ -27,8 +29,8 @@ export function roadsNear(g, x0, z0, x1, z1) {
   return g.plan.query('routes', x0, z0, x1, z1).filter(e => e.type !== 'junction').map(e => e.params.legacy);
 }
 export function roadNodesNear(g, x0, z0, x1, z1) {
-  const out = [], T = 512;   // the tiles under the box (a portal sits in both tiles of its edge: count it once)
-  for (let tx = Math.floor(x0 / T); tx <= Math.floor(x1 / T); tx++) for (let tz = Math.floor(z0 / T); tz <= Math.floor(z1 / T); tz++)
+  const out = [], T = 512, O = 256;   // the tiles under the box (routes tiles start at 256; a portal sits in both tiles of its edge: count it once)
+  for (let tx = Math.floor((x0 - O) / T); tx <= Math.floor((x1 - O) / T); tx++) for (let tz = Math.floor((z0 - O) / T); tz <= Math.floor((z1 - O) / T); tz++)
     for (const e of g.plan.tile('routes', tx, tz)) { const nd = e.params.node; if (e.type === 'junction' && nd.x >= x0 - 8 && nd.x <= x1 + 8 && nd.z >= z0 - 8 && nd.z <= z1 + 8) out.push(nd); }
   return out;
 }
@@ -78,7 +80,9 @@ export function waterfallsNear(g, x0, z0, x1, z1) {
 // ---------------- drawing into one base column ----------------
 export function detailPass(g, d, cx, cz, cols) {
   const ox = cx * 16, oz = cz * 16, seed = g.seed;
-  const roads = roadsNear(g, ox, oz, ox + 15, oz + 15);
+  // roads first (terrain/compose/roads.js: graded, walkable, with their furniture); decals keep off them
+  const R = drawRoads(g, d, cx, cz, cols);
+  R.side = new Uint8Array(256); for (let k = 0; k < 256; k++) { const ra = roadAt(g, ox + (k & 15), oz + (k >> 4)); if (ra) R.side[k] = 1; }
   const I = (lx, y, lz) => lx + (lz << 4) + (y << 8);
   const inC = (x, z) => x >= ox && x < ox + 16 && z >= oz && z < oz + 16;
   const SOFT = new Set([B.grass, B.dirt, B.sand, B.red_sand, B.snowy_grass, B.leaf_litter, B.withered_grass, B.blighted_soil, B.scorched_earth, B.ashsoil, B.gravel, B.moss_block, B.deep_moss, B.violet_turf, B.mud, B.coarse_dirt, B.trodden_path, B.spore_turf].filter(v => v !== undefined));
@@ -87,39 +91,7 @@ export function detailPass(g, d, cx, cz, cols) {
     const c = cols[lx + lz * 16], x = ox + lx, z = oz + lz, h = c.h;
     if (c.settle > 0) continue;
     const top = d[I(lx, h, lz)], wet = c.water > h;
-    // ---- roads ----
-    let rd = null, rr = null;
-    for (const r of roads) { if (x < r.x0 || x > r.x1 || z < r.z0 || z > r.z1) continue; const q = roadDist(r, x, z); if (q.d < r.w + 3.5 && (!rd || q.d < rd.d)) { rd = q; rr = r; } }
-    if (rd && rd.d < rr.w) {
-      if (wet) {   // bridge over the water
-        const deck = c.water + 2, wood = rr.wood, gap = wood && hash3(Math.floor(rd.u / 3), rr.id, 3, seed) < 0.12;
-        if (!gap && deck < 380) {
-          d[I(lx, deck, lz)] = wood ? B.oak_planks : (hash3(x, deck, z, seed) < 0.25 ? B.cracked_stone_bricks : B.stone_bricks);
-          for (let k = 1; k <= 3; k++) d[I(lx, deck + k, lz)] = 0;
-          if (rd.d > rr.w - 0.7) d[I(lx, deck + 1, lz)] = wood ? B.oak_fence : (B.cobblestone_slab ?? B.stone_slab);
-          if (!wood && (Math.floor(rd.u) % 10 === 0) && rd.d < 1) for (let y = h; y < deck; y++) d[I(lx, y, lz)] = B.stone_bricks;   // piers
-        }
-        c.road = true;
-      } else if (h >= SEA && SOFT.has(top)) {
-        const collapsed = hash3(Math.floor(rd.u / 14), rr.id, 7, seed) < 0.1, over = vnoise2(rd.u / 45, rr.id % 97, seed + 2) > 0.62;
-        if (!collapsed) {
-          const r2 = hash3(x, 11, z, seed);
-          let b = rd.d < rr.w * 0.55 ? (r2 < 0.55 ? B.cobblestone : r2 < 0.8 ? B.gravel : B.mossy_cobblestone) : (r2 < 0.5 ? B.trodden_path : r2 < 0.75 ? B.gravel : (B.coarse_dirt ?? B.dirt));
-          if (over && r2 < 0.55) b = r2 < 0.3 ? B.mossy_cobblestone : B.moss_block;
-          d[I(lx, h, lz)] = b; c.top = b; c.fv = null; c.road = true;
-          const a = I(lx, h + 1, lz); if (d[a] !== 0 && !SOFT.has(d[a])) d[a] = 0;
-        }
-      }
-    } else if (rd && !wet && h >= SEA && rd.d < rr.w + 1.8) {
-      // roadside: milestones, carts, warning posts (story), shrines handled at nodes
-      const u = rd.u, sideOk = rd.side > 0;
-      if (sideOk && u % 128 < 1 && u > 20) { d[I(lx, h + 1, lz)] = B.cobblestone; d[I(lx, h + 2, lz)] = B.stone_slab; }
-      if (!sideOk && Math.floor(u / 310) !== Math.floor((u - 1) / 310) && hash3(Math.floor(u / 310), rr.id, 5, seed) < 0.45) {   // an abandoned cart
-        d[I(lx, h + 1, lz)] = B.oak_planks; if (h + 2 < 384) d[I(lx, h + 2, lz)] = hash3(x, 3, z, seed) < 0.5 ? (B.barrel ?? B.oak_planks) : (B.straw_bale ?? B.oak_planks);
-      }
-      if (c.blight > 0.4 && !c.war && sideOk && u % 200 < 1) { d[I(lx, h + 1, lz)] = B.oak_fence; d[I(lx, h + 2, lz)] = B.oak_fence; d[I(lx, h + 3, lz)] = B.ancient_bone_block; }   // a warning post
-    }
-    if (c.road || wet || h < SEA) continue;
+    if (R.mask[lx + lz * 16] || (R.side && R.side[lx + lz * 16]) || wet || h < SEA) continue;
     // ---- decals (story first) ----
     const bn = g.biomes[c.biome].name, r = hash3(x, 901, z, seed), slope = c.slope ?? 0;
     if (c.blight > 0.4 && c.war) {   // old battlefield
@@ -137,6 +109,15 @@ export function detailPass(g, d, cx, cz, cols) {
           if ((Math.abs(ex) === 3 || Math.abs(ez) === 3) && hash3(x, 6, z, seed) < 0.7) { const n = 1 + Math.floor(hash3(x, 7, z, seed) * 2); for (let k = 1; k <= n; k++) d[I(lx, h + k, lz)] = B.charred_planks ?? B.duskwood_planks; }
           continue;
         }
+      }
+    }
+    // water's edge: reed beds in clumps on banks right by the water, scattered stones and mossy rocks
+    if (TP.naturalWater && (c.river < 2.6 || c.lake) && h <= SEA + 4) {
+      let byWater = false; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [0, 2], [-2, 0], [0, -2]]) { const n = g.col(x + dx, z + dz); if (n.water > n.h) { byWater = true; break; } }
+      if (byWater) {
+        const rb = vnoise2(x / 6, z / 6, seed + 84011), rr = hash3(x, 913, z, seed);
+        if (rb > 0.55 && B.reeds !== undefined && SOFT.has(top)) { d[I(lx, h + 1, lz)] = B.reeds; if (rr < 0.35 && h + 2 < 384) d[I(lx, h + 2, lz)] = B.reeds; continue; }
+        if (rr < 0.025) { d[I(lx, h + 1, lz)] = rr < 0.012 ? B.mossy_cobblestone : (B.andesite ?? B.cobblestone); continue; }
       }
     }
     // rock outcrops and scree
@@ -162,10 +143,10 @@ export function detailPass(g, d, cx, cz, cols) {
   }
   // crossroad shrines at road junctions and pilgrim roads
   for (const nd of roadNodesNear(g, ox, oz, ox + 15, oz + 15)) {
-    if (!((nd.kind === 'portal' && nd.deg >= 2) || nd.deg >= 3)) continue;
+    if (!((nd.kind === 'portal' && nd.deg >= 2) || (nd.deg >= 3 && hash3(nd.x, 77, nd.z, seed) < 0.35))) continue;   // a shrine at some crossroads
     const sx = nd.x + 4, sz = nd.z + 3;
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-      const x = sx + dx, z = sz + dz; if (!inC(x, z)) continue;
+      const x = sx + dx, z = sz + dz; if (!inC(x, z) || roadAt(g, x, z)) continue;
       const lx = x - ox, lz = z - oz, h = cols[lx + lz * 16].h;
       d[I(lx, h, lz)] = B.cobblestone;
       if (!dx && !dz) { d[I(lx, h + 1, lz)] = B.stone_bricks; d[I(lx, h + 2, lz)] = B.mossy_stone_bricks; d[I(lx, h + 3, lz)] = B.old_lantern; }
@@ -184,4 +165,5 @@ export function detailPass(g, d, cx, cz, cols) {
       d[I(lx, h, lz)] = B.water; d[I(lx, h - 1, lz)] = B.gravel;
     }
   }
+  return R;
 }

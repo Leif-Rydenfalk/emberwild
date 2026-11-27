@@ -2,6 +2,7 @@
 // sworn follower, and the small pieces other animals wear: a collar on wolves and cats (dyed, shown when tamed),
 // packs on a chested donkey or mule. Behaviour: src/animals.js, src/pets/index.js, src/army/followers.js.
 import { MOBS } from '../entities.js';
+import { HORSE } from '../balance.js';
 import { BY_NAME as B } from '../blocks.js';
 import { interact, onAnimalSpawn } from '../animals.js';
 import { FOLLOWER_DEF } from '../army/followers.js';
@@ -29,6 +30,14 @@ Object.assign(MOBS, {
     return m;
   } }),
 });
+// pigs take a saddle and follow a carrot on a stick (classic); llamas ride and carry packs like donkeys
+if (MOBS.snoutling && MOBS.snoutling.ai === 'passive') Object.assign(MOBS.snoutling, { ai: 'grazer', mount: { saddle: true, stick: true, speed: HORSE.pig.speed } });
+if (MOBS.packhorn) MOBS.packhorn.onInteract = ({ game, ent }) => interact(game, ent);
+for (const t of ['packhorn', 'snoutling']) {
+  const d = MOBS[t]; if (!d || d.decked) continue;
+  const base = d.model; d.decked = true;
+  d.model = () => { const m = base(); const G = m.root.constructor, packs = new G(); packs.visible = false; for (const sx of [-1, 1]) { const c = cube(3, 6, 6, '#7a5228'); c.position.set(sx * 0.36, 0.95, 0.05); packs.add(c); } m.root.add(packs); m.packs = packs; const seat = cube(8.2, 1.5, 7, '#5a3a1a'); seat.position.set(0, t === 'snoutling' ? 0.62 : 1.38, 0); seat.visible = false; m.root.add(seat); m.saddle = seat; return m; };
+}
 // collars: a thin band round the neck, hidden until tamed (src/pets shows it), tinted by dye (src/animals.js)
 for (const t of ['greymaw', 'hearthcat']) {
   const d = MOBS[t]; if (!d || d.collared) continue;

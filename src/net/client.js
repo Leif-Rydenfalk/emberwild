@@ -81,12 +81,23 @@ export function connect(game, { addr = defaultAddress(), name, pass = '' } = {})
     ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, name, token: token(), pass, rd: game.settings.rd }));
     ws.onerror = () => { if (!done) { done = true; clearTimeout(t); bad(new Error('cannot reach ' + addr)); } };
     ws.onclose = () => { if (!done) { done = true; clearTimeout(t); bad(new Error(net.lastErr || 'connection closed')); } else net.closed(); };
-    ws.onmessage = async (e) => {
-      if (typeof e.data !== 'string') { net.onSnap(new Uint8Array(e.data)); return; }
-      const m = P.dec(e.data); if (!m) return;
+    // one queue keeps the server's order even when a compressed message takes a moment to unpack
+    let chain = Promise.resolve();
+    const handle = async (m) => {
+      if (!m) return;
       if (m.t === 'err') { net.lastErr = m.why; game.ui.toast?.(m.why); return; }
       if (m.t === 'welcome' && !done) { done = true; clearTimeout(t); try { await net.enter(m, addr); ok(net); } catch (err) { console.log('EW-net enter', err); ws.close(); bad(err); } return; }
       try { net.onMessage(m); } catch (err) { console.log('EW-net', m.t, err); }
+    };
+    ws.onmessage = (e) => {
+      chain = chain.then(async () => {
+        if (typeof e.data === 'string') return handle(P.dec(e.data));
+        const u8 = new Uint8Array(e.data);
+        net.stats.in += u8.byteLength;
+        if (u8[0] === P.MSG.SNAP) return net.onSnap(u8);
+        if (u8[0] === P.MSG.EDITS) { const r = P.decodeEdits(u8); if (r) net.applyEdits(r.dim, r.list); return; }
+        if (u8[0] === P.MSG.ZJSON) return handle(await P.unpackZJSON(u8));
+      }).catch(err => console.log('EW-net', err));
     };
   });
 }
@@ -123,6 +134,9 @@ export class NetClient {
     this.applyWeather(w.weather);
     g.ui.refresh(); g.ui.lastStats = null;
     g.ui.chat(`Joined ${w.world} at ${addr.replace(/^wss?:\/\//, '')}${w.players?.length ? ' - here: ' + w.players.join(', ') : ''}`, 'sys');
+    { const diff = g.mods?.compare?.(w.mods || []) || []; if (diff.length) g.ui.chat('⚙ mods differ from the server: ' + diff.join('; '), 'sys'); }   // src/mods.js manifest
+    if (w.packs?.length) import('../packs/index.js').then(m => { g.packs ||= new m.PackHost(g); const u = new URL(addr); return g.packs.ensureServer(w.packs, (u.protocol === 'wss:' ? 'https://' : 'http://') + u.host); })   // the server's content packs (data only)
+      .then(got => { if (got?.length) g.ui.chat('▧ ' + got.join(', '), 'sys'); }).catch(e => console.log('EW-packs', e));
   }
 
   // ---------- instance patches ----------
@@ -162,7 +176,7 @@ export class NetClient {
     wrap(E, 'shoot', function (kind) { g.audio.play?.(kind === 'arrow' ? 'bow' : 'shoot'); });
     wrap(E, 'explode', noop);
     wrap(E, 'damage', function (e) { if (e.hurt > 0 || e.dead) return false; e.hurt = 10; g.audio.play?.('hit'); return true; });
-    wrap(E, 'render', function (alpha, time) { proto(E, 'render').call(this, alpha, time); const now = performance.now(); net.avatars.render(Math.min(0.1, (now - (net.lastFrame || now)) / 1000)); net.lastFrame = now; });
+    wrap(E, 'render', function (alpha, time) { proto(E, 'render').call(this, alpha, time); const now = performance.now(); net.avatars.render(Math.min(0.1, (now - (net.lastFrame || now)) / 1000), g.camera?.position); net.lastFrame = now; });
     if (!g._netCraftHook) { g._netCraftHook = true; g.events.on('craft', (id, n) => { if (g.net) g.net.crafts.push([id, n]); }); }
   }
   restore() {

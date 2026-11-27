@@ -22,6 +22,16 @@ const SAPLINGS = [['oak_sapling', 3, 1, 2], ['birch_sapling', 2, 1, 2], ['pine_s
 const W = (name, w) => [name, w, 1, 1, { worn: true }];
 
 export const TABLES = {
+  // the hoard of an evil host that took a castle or a ruin (evil.js): dark arms and armour (darkened by structures.js
+  // evilLoot with a shadow-tempered essence), elixirs of death, the overlord's gold; stronger far out (c.dist)
+  evil_hoard: [
+    P([2, 4], [['iron_sword', 6, 1, 1], ['iron_axe', 4, 1, 1], ['iron_chestplate', 4, 1, 1], ['iron_helmet', 4, 1, 1], ['chain_chestplate', 4, 1, 1], ['crossbow', 3, 1, 1],
+      ['embersteel_sword', 3, 1, 1, { when: c => c.dist > 1500 }], ['embersteel_chestplate', 2, 1, 1, { when: c => c.dist > 1500 }], ['embersteel_helmet', 2, 1, 1, { when: c => c.dist > 1500 }],
+      ['skycrystal_sword', 1.5, 1, 1, { when: c => c.dist > 3500 }], ['skycrystal_chestplate', 1, 1, 1, { when: c => c.dist > 3500 }], ['elixir_death', 4, 1, 2], ['potion', 2, 1, 2]]),
+    P([1, 3], [['gold_ingot', 6, 2, 7], ['old_coin', 6, 4, 14], ['bone', 4, 2, 6], ['enchanted_book', 1.5, 1, 1, { when: c => c.dist > 1200 }], ['golden_apple', 0.8, 1, 1, { when: c => c.dist > 2000 }]]),
+  ],
+  // what plunderers leave in a looted ruin: junk, broken things
+  plundered: [P([0, 2], [['bone', 4, 1, 3], ['string', 3, 1, 2], ['kitchen_slush', 2, 1, 1], ['bowl', 3, 1, 1], ['stick', 4, 1, 3], ['flint', 2, 1, 1], ['leather_boots', 1, 1, 1, { worn: true }], ['stone_sword', 1, 1, 1, { worn: true }], ['old_coin', 1, 1, 2]], 3)],
   // ---- villages: one house table with biome conditions (plains, desert, taiga, savanna, snowy) ----
   house: [
     P([2, 6], [['bread', 6, 1, 4], ['apple', 5, 1, 4], ['wheat', 4, 2, 6], ...SEEDS, ['potato', 3, 1, 5], ['carrot', 3, 1, 5], ['beetroot', 2, 1, 4], ['cooked_meat', 2, 1, 3], ['raw_chicken', 2, 1, 2],
@@ -125,7 +135,20 @@ export const TABLES = {
 export const ROOM_ALIAS = { cottage: 'house', shop: 'house', stable: 'store', ritual: 'crypt', guard: 'barracks', spawner: 'dungeon', 'scene:forge': 'smithy' };
 const fromClassic = (name) => (CLASSIC.loot?.[name] || []).map(p => P(p.rolls, p.e.map(([n, w, lo = 1, hi = 1]) => [n, w, lo, hi]), p.empty || 0));
 // classic-analogue places roll their classic table exactly (no story core, no weathering): exact balancing
-export const CLASSIC_KINDS = new Set(['mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'void_city', 'void_ship', 'citadel', 'ember_gate', 'ocean_ruin', 'buried_treasure', 'dungeon_room']);
+export const CLASSIC_KINDS = new Set(['evil_hoard', 'plundered', 'mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'void_city', 'void_ship', 'citadel', 'ember_gate', 'ocean_ruin', 'buried_treasure', 'dungeon_room']);
+// coins (src/content/coins.js; Leif: copper is common): small change in every lived-in or story chest that holds old
+// coins, gold, food or tools; gold coins where gold is. Classic-analogue places keep their exact classic tables.
+// Missing items are skipped by rollTable, so this is safe before the coins are registered.
+const COIN_FOOD = /^(bread|torch|coal|book|candle|string|arrow)$/;
+for (const [name, t] of Object.entries(TABLES)) {
+  if (!Array.isArray(t) || CLASSIC_KINDS.has(name)) continue;
+  for (const pool of t) {
+    const names = pool.entries.map(e => e[0]);
+    if (names.includes('copper_coin')) continue;
+    if (names.includes('old_coin') || names.some(n => COIN_FOOD.test(n))) pool.entries.push(['copper_coin', 4, 1, 4]);
+    if (names.includes('gold_ingot')) pool.entries.push(['gold_coin', 1, 1, 2]);
+  }
+}
 export function tableFor(name) { let t = TABLES[name] ?? TABLES[ROOM_ALIAS[name]]; while (typeof t === 'string') t = t.startsWith('classic:') ? fromClassic(t.slice(8)) : TABLES[t]; return t; }
 
 // roll a table: returns [{id, n, slot, dmg?}]. rng: function. extra: story hints [[name, w]] (own pool)

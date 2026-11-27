@@ -1,6 +1,7 @@
 // Abandoned mines: a timber headframe over a shaft at the surface, then a jigsaw network of timbered
 // galleries, crossings, turns, inclines, ladder shafts down to deeper levels and worked-out caverns.
-// No rails: medieval timber, ladders, barrels, windlasses. The story collapses galleries (cave-ins with
+// Rails along the main galleries (mine_track) with carts left on them (markers { t: 'cart', cart }), timber,
+// ladders, barrels, windlasses. Working mines (site.living) are lit and kept; abandoned ones age (palette decay). The story collapses galleries (cave-ins with
 // a trapped cart and bones), floods the lowest level or leaves a sealed ritual chamber.
 import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, Occ, H, box } from './core.js';
@@ -13,7 +14,7 @@ import { chestFor, tunnel, under } from './below.js';
 export function planMine(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7301, seed);
   const biome = T.biome(site.x, site.z);
-  const story = plan.story = storyFor('mine', rng.sub(1), { biome, living: false });
+  const story = plan.story = storyFor('mine', rng.sub(1), { biome, living: !!site.living });
   const P = makePalette(rng.sub(2), biome, story, { roof: 'shingle', wood: site.badlands ? 'dusk' : undefined });   // badlands mines: dark timber (classic)
   const D = new Decay(P, rng, story), sev = story.severity, F = story.flags;
   const occ = new Occ(8), sx = site.x, sz = site.z, gy = T.ground(sx, sz), my = site.y;
@@ -29,6 +30,7 @@ export function planMine(site, T, seed) {
       weight: 6, params: r => ({ len: r.int(7, 15), w: r.chance(0.3) ? 2 : 1 }), box: p => [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1],
       exits: p => [{ at: [0, 0, p.len], d: 'f' }, { at: [p.w + 1, 0, p.len >> 1], d: 'r', p: 0.22 }, { at: [-p.w - 1, 0, (p.len >> 1) - 1], d: 'l', p: 0.12 }],
       build(plan, Fm, p) {
+        if (H(Fm.x, Fm.y, Fm.z, P.seed + 9) < 0.3) { const [x, y, z] = Fm.w(0, 0, (p.len >> 1) + 1), h = H(x, y, z, P.seed + 10); plan.mark(x, y, z, { t: 'cart', cart: h < 0.25 ? 'chest_cart' : 'mine_cart', ore: h > 0.25 && h < 0.7 ? 'seam' : null, table: h < 0.25 ? 'mine' : null }); }   // a cart on the rails (the vehicles system spawns it)
         if (H(Fm.x, Fm.y, Fm.z, P.seed + 6) < 0.25) { const [x, y, z] = Fm.w(p.w + 1, 0, p.len >> 1); plan.mark(x, y, z, { t: 'chest', table: 'mine', kind: 'mine', rotten: chestFor(story, H(x, y, z, P.seed)) !== B.chest }); }
         opL(Fm, [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1], c => {
           for (let lz = 0; lz < p.len; lz++) for (let lx = -p.w; lx <= p.w; lx++) {
@@ -36,6 +38,7 @@ export function planMine(site, T, seed) {
             for (let k = 0; k <= 2; k++) c.set(x, y + k, z, 0);
             const fl = c.get(x, y - 1, z); if (fl === 0 || fl === B.water || fl === B.lava || fl === -1) c.set(x, y - 1, z, beam);
             if (H(x, 1, z, P.seed) < 0.04) c.set(x, y - 1, z, B.gravel);
+            if (p.w === 1 ? lx === 0 : lx === 0) { if (B.mine_track !== undefined && (story.living || H(x, 2, z, P.seed) > 0.25)) c.set(x, y, z, B.mine_track); }   // rails (gaps where they were torn up)
             // timber set: two posts and a cap beam
             if (lz % tw === 1) {
               if (Math.abs(lx) === p.w && !decayed(x, 3, z, 0.15 * sev)) { c.set(x, y, z, post); c.set(x, y + 1, z, post); }
@@ -182,6 +185,9 @@ export function planMine(site, T, seed) {
   }), 2);
   if (rng.chance(0.6)) { plan.put(sx + 3, gy + 1, sz, B.lore_tablet); plan.mark(sx + 3, gy + 1, sz, { t: 'lore', kind: 'mine' }); }
   }
+  // the surface works round the shaft: an open pit (copper and iron near the top), spoil heaps, a tool shed, and
+  // for a working mine the smelter where the carts tip, lanterns on posts; each mine its own mix
+  surfaceWorks(plan, site, T, P, story, rng.sub(900), sx, sz, gy, seam);
   // galleries: from the shaft foot, out along a few headings
   const R = site.r || 90;
   const bounds = { x0: sx - R, x1: sx + R, z0: sz - R, z1: sz + R, y0: my - 50, y1: gy - 6 };
@@ -231,4 +237,42 @@ function mineMouth(plan, ad, sx, sz, my, P, D, story, rng) {
   }, 2);
   plan.mark(ax + fx * 2 + px * 2, ay, az + fz * 2 + pz * 2, { t: 'mouth' });
   under(plan).push({ name: 'adit', entry: [ax + fx * 3, ay + 1, az + fz * 3], targets: [[sx, my, sz]] });
+}
+
+function surfaceWorks(plan, site, T, P, story, rng, sx, sz, gy, seam) {
+  const living = !!story.living, pit = rng.chance(0.45), a0 = rng.f() * 6.283, sheds = rng.int(1, 2), heaps = rng.int(1, 3);
+  const at = (d, a) => [Math.round(sx + Math.cos(a) * d), Math.round(sz + Math.sin(a) * d)];
+  if (pit) {   // a terraced open pit, ore showing in its benches
+    const [px, pz] = at(rng.int(18, 26), a0), rx = rng.int(7, 11), rz = rng.int(6, 9), depth = rng.int(5, 9), steps = rng.int(2, 3);
+    plan.op(px - rx - 2, gy - depth - 6, pz - rz - 2, px + rx + 2, gy + 16, pz + rz + 2, c => c.cols(px - rx - 2, pz - rz - 2, px + rx + 2, pz + rz + 2, (x, z) => {
+      const g = c.ground(x, z), m = Math.max(Math.abs(x - px) / rx, Math.abs(z - pz) / rz); if (m > 1) return;
+      const bench = Math.min(steps, Math.floor((1 - m) * (steps + 1))), floor = g - Math.round(depth * bench / steps);
+      for (let q = floor + 1; q <= g + 14; q++) c.set(x, q, z, 0);
+      c.set(x, floor, z, H(x, 1, z, P.seed + 31) < 0.12 ? seam : H(x, 2, z, P.seed + 31) < 0.3 ? B.gravel : (B.stone ?? P.S.rough[0]));
+      if (H(x, 3, z, P.seed + 31) < 0.08) c.set(x, floor - 1, z, seam);
+    }), 1);
+    plan.mark(px, gy, pz, { t: 'pit', ore: 'seam' });
+  }
+  for (let k = 0; k < heaps; k++) {   // spoil heaps
+    const [hx, hz] = at(rng.int(10, 16), a0 + 2 + k * 1.3), r = rng.int(3, 5);
+    plan.op(hx - r, gy - 3, hz - r, hx + r, gy + 8, hz + r, c => c.cols(hx - r, hz - r, hx + r, hz + r, (x, z) => { const d = Math.hypot(x - hx, z - hz), g = c.ground(x, z), h = Math.round(r - d + H(x, 4, z, P.seed) * 1.2); for (let q = 1; q <= h; q++) c.set(x, g + q, z, H(x, q, z, P.seed + 2) < 0.6 ? B.gravel : P.rough(x, g + q, z)); }), 2);
+  }
+  for (let k = 0; k < sheds + (living ? 1 : 0); k++) {   // tool sheds; the smelter of a working mine
+    const [hx, hz] = at(rng.int(9, 13), a0 - 1.6 - k * 1.1), w = rng.int(4, 6), d = rng.int(4, 5), smelter = living && k === sheds;
+    plan.op(hx - w, gy - 4, hz - d, hx + w, gy + 6, hz + d, c => {
+      const g = c.ground(hx, hz);
+      for (let x = hx - (w >> 1); x <= hx + (w >> 1); x++) for (let z = hz - (d >> 1); z <= hz + (d >> 1); z++) {
+        const e = x === hx - (w >> 1) || x === hx + (w >> 1) || z === hz - (d >> 1) || z === hz + (d >> 1), corner = (x === hx - (w >> 1) || x === hx + (w >> 1)) && (z === hz - (d >> 1) || z === hz + (d >> 1));
+        for (let q = c.ground(x, z) + 1; q < g + 1; q++) c.set(x, q, z, P.rough(x, q, z));
+        c.set(x, g, z, P.W.planks);
+        for (let q = g + 1; q <= g + 3; q++) c.set(x, q, z, corner ? P.W.log : e && q < g + 3 && !(z === hz + (d >> 1) && x === hx) ? (smelter ? P.stone(x, q, z) : P.W.planks) : 0);
+        c.set(x, g + 4, z, P.W.slab);
+      }
+      if (smelter) { c.set(hx, g + 1, hz, living ? (B.blast_kiln_lit ?? B.blast_kiln) : B.blast_kiln); c.set(hx + 1, g + 1, hz, B.anvil ?? B.barrel); }
+      else { c.set(hx - 1, g + 1, hz, B.barrel); c.set(hx + 1, g + 1, hz - 1, B.grindstone ?? B.barrel); }
+    }, 2);
+    if (!smelter && rng.chance(0.5)) plan.mark(hx, gy + 1, hz + 1, { t: 'chest', table: 'mine', kind: 'mine', rotten: !living });
+  }
+  if (living) for (let k = 0; k < 4; k++) { const [lx, lz] = at(6 + k * 3, a0 + k * 1.57); plan.op(lx, gy - 3, lz, lx, gy + 4, lz, c => { const g = c.ground(lx, lz); c.set(lx, g + 1, lz, P.W.fence); c.set(lx, g + 2, lz, P.W.fence); c.set(lx, g + 3, lz, P.lantern); }, 2); }
+  plan.works = { pit, heaps, sheds, smelter: living };
 }

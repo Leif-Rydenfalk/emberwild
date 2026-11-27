@@ -1,29 +1,38 @@
-// The world arc: the world progresses with its players (Leif: "In the beginning it's mostly still and dead
-// everywhere. Then forces start rising. You as the player revive colonies and trade and kick them into life.
-// And also evil starts to spread. Works in multiplayer too.").
+// The world arc: the world progresses with its players. Leif (first): "In the beginning it's mostly still and dead
+// everywhere. Then forces start rising. You as the player revive colonies and trade and kick them into life. And
+// also evil starts to spread. Works in multiplayer too." Leif (later, and leading): "most things should be high
+// quality; I don't want this many ruins; I want complete, cozy, lived-in structures and sprawling civilizations
+// with life." So the world starts ALIVE: thriving towns, held castles, living villages near and far (light starts
+// high, LIGHT_BASE); the dormant and fallen part is a minority (DORMANT_SHARE, mostly in shadowed and war regions
+// and far out), so waking a place is something done in particular places; the empires are threats from their
+// own regions (raids, a few occupied places), never what makes the world dead.
 //
 // Three slow global curves, one shared arc per world (authoritative on the MP server, saved with the world):
-//   stir    how awake the world is: the players' collective milestones (a home, iron, enchanting, the Ember
-//           realm, the Void, a great boss) plus time played. Gates the dark powers (GATES).
-//   light   revival: survivors who settle, hamlets founded or woken, trades, cleansed land, raids beaten.
-//   shadow  evil spread: rises on its own as stir rises and while seats stand, from raids nobody stopped and
-//           from neglect; pushed back by cleansing and by destroying outposts and seats. Each awake seat casts
-//           a front (a radius of shadow) that creeps outward over the days and shrinks when it is beaten back.
+//   stir    how awake the dark is to the players: their collective milestones (a home, iron, enchanting, the
+//           Ember realm, the Void, a great boss) plus time played. Gates the dark powers (GATES).
+//   light   how alive the world is: starts at LIGHT_BASE and drifts back to it; settled survivors, woken places,
+//           trades, cleansed land and raids beaten raise it above.
+//   shadow  evil spread, regional: rises while seats stand awake, from raids nobody stopped and corruption;
+//           cleansing and destroying outposts and seats push it back. Each awake seat casts a bounded front
+//           (FRONT) round its own region; outside the fronts the world is untouched.
 // Expression is never text: the empires (src/empires) act on the gates, the sky dims under a front, corrupted
-// patches creep in, dormant villages wake when a player brings them what they lack (src/empires/index.js).
+// patches creep in near seats, dormant places wake when a player brings what they lack (src/empires/index.js).
 // Pure logic; the live glue calls note()/hour() and reads gates(), shadowAt().
 
+// the living world: where light starts and rests; the share of places that are dormant or fallen (structures
+// builder's states; this is what the arc and the villagers' wake logic assume)
+export const LIGHT_BASE = 0.7, SHADOW_BASE = 0.05, DORMANT_SHARE = 0.12;
 export const MILESTONES = { home: 0.06, iron: 0.1, enchant: 0.08, ember: 0.18, void: 0.12, boss: 0.25, hamlet: 0.04 };
 export const TIME_STIR = { perDay: 0.01, max: 0.2 };
 // the gates: empires sleep until 'wake'; raids need 'raids' and a player with a home and iron; campaigns
 // (more camps, raids that do not wait for a high threat) after the Ember realm; full war after the great boss
 export const GATES = { wake: 0.15, raids: 0.2, campaign: 0.45, war: 0.75 };
-export const FRONT = { grow: 6, max: 1400, start: 160, beaten: 180, fall: 0 };   // blocks per hour, cap, first radius, an outpost beaten
+export const FRONT = { grow: 3, max: 700, start: 120, beaten: 180, fall: 0 };   // a seat's own region, never the whole world   // blocks per hour, cap, first radius, an outpost beaten
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
 export class Arc {
   constructor() { this.reset(); }
-  reset() { this.m = {}; this.by = {}; this.light = 0; this.shadow = 0; this.hours = 0; this.fronts = {}; this.counts = { settled: 0, trades: 0, revived: 0, cleansed: 0, raidsWon: 0, raidsLost: 0, spoiled: 0, outposts: 0, fallen: 0 }; this.revived = {}; }
+  reset() { this.freed = {}; this.m = {}; this.by = {}; this.light = LIGHT_BASE; this.shadow = SHADOW_BASE; this.hours = 0; this.fronts = {}; this.counts = { settled: 0, trades: 0, revived: 0, cleansed: 0, raidsWon: 0, raidsLost: 0, spoiled: 0, outposts: 0, fallen: 0 }; this.revived = {}; }
   // a player reached a milestone (first time for the world counts; each player's own is recorded too)
   note(name, who = 'p') {
     if (!(name in MILESTONES)) return false;
@@ -59,8 +68,8 @@ export class Arc {
   hour(seats = []) {
     this.hours++;
     const s = this.stir(), alive = seats.filter(e => e.awake && !e.fallen).length;
-    this.shadow = clamp(this.shadow + (alive ? 0.0012 * s * Math.min(3, alive) : -0.002) - this.light * 0.0004, 0, 1);
-    this.light = clamp(this.light - 0.0004, 0, 1);
+    this.shadow = clamp(this.shadow + (alive ? 0.0006 * s * Math.min(3, alive) : -0.002) - Math.max(0, this.light - 0.5) * 0.0008, SHADOW_BASE * 0.5, 0.8);
+    this.light = clamp(this.light + (LIGHT_BASE - this.light) * 0.002 - this.shadow * 0.0002, 0.35, 1);   // the living world drifts back to itself
     for (const e of seats) {
       const f = this.fronts[e.id] ||= { x: e.x, z: e.z, r: 0 };
       if (e.fallen) { f.r = Math.max(0, f.r - FRONT.grow * 4); continue; }
@@ -76,8 +85,8 @@ export class Arc {
     return v;
   }
   inFront(x, z) { for (const k in this.fronts) { const f = this.fronts[k]; if (f.r && Math.hypot(x - f.x, z - f.z) < f.r) return k; } return null; }
-  save() { return { m: this.m, by: this.by, light: +this.light.toFixed(5), shadow: +this.shadow.toFixed(5), hours: this.hours, fronts: this.fronts, counts: this.counts, revived: this.revived }; }
-  load(o) { this.reset(); if (!o) return; Object.assign(this, { m: o.m || {}, by: o.by || {}, light: o.light || 0, shadow: o.shadow || 0, hours: o.hours || 0, fronts: o.fronts || {}, revived: o.revived || {} }); Object.assign(this.counts, o.counts || {}); }
+  save() { return { freed: this.freed || {}, m: this.m, by: this.by, light: +this.light.toFixed(5), shadow: +this.shadow.toFixed(5), hours: this.hours, fronts: this.fronts, counts: this.counts, revived: this.revived }; }
+  load(o) { this.reset(); if (!o) return; Object.assign(this, { freed: o.freed || {}, m: o.m || {}, by: o.by || {}, light: o.light ?? LIGHT_BASE, shadow: o.shadow ?? SHADOW_BASE, hours: o.hours || 0, fronts: o.fronts || {}, revived: o.revived || {} }); Object.assign(this.counts, o.counts || {}); }
 }
 
 // a dormant village wakes when a player brings it what it lacks. needs: { bell, beds, light, food, blight }

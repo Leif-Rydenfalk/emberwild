@@ -311,3 +311,21 @@ test('recipes for the new classic blocks; wood doors and trapdoors through the f
   assert.equal(familyOutput(B.oak_door, [B.pine_planks, B.pine_planks]), B.pine_door);
   assert.equal(familyOutput(B.oak_trapdoor, [B.acacia_planks]), B.acacia_trapdoor);
 });
+
+test('import area and resume: only chunks around the player; an interrupted import picks up its finished regions', async () => {
+  const full = await importWorld(world(), { sink: async () => {} });
+  const near = await importWorld(world(), { sink: async () => {}, radius: 20 });
+  assert.ok(near.stats.chunks < full.stats.chunks && near.stats.chunks >= 4, `${near.stats.chunks} of ${full.stats.chunks}`);
+  assert.ok(near.be['0:2,4,3'], 'the chest by the player came along');
+  // interrupted after the first region (the overworld), then resumed with that part
+  const parts = [];
+  await assert.rejects(importWorld(world(), { sink: async () => {}, onRegion: async (k, p) => { parts.push([k, structuredClone(p)]); throw new Error('power cut'); } }), /power cut/);
+  assert.equal(parts.length, 1);
+  let readAgain = 0;
+  const rows = [];
+  const res = await importWorld(world(), { sink: async (b) => { rows.push(...b); readAgain += b.length; }, resume: parts });
+  assert.equal(res.stats.chunks, full.stats.chunks); assert.deepEqual(Object.keys(res.be).sort(), Object.keys(full.be).sort());
+  assert.deepEqual([...res.cols[0]].sort(), [...full.cols[0]].sort());
+  assert.equal(readAgain, full.stats.chunks - parts[0][1].st.chunks, 'finished regions are not written again');
+  assert.ok(res.edges.length > 0 && res.edges.every(e => e.h.length === 256));
+});

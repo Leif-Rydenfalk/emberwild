@@ -2,6 +2,7 @@
 // boats (and boats with a chest), riding (saddles, horse barding, a charged horse jump, the ash strider steered
 // with a fungus on a stick across the lava), drift wings (classic gliding) with sky rocket boosts.
 import * as BAL from '../../balance.js';
+import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, HOOKS, AI } from '../../registry.js';
 import { move, boxFree, rayAABB } from '../../physics.js';
@@ -10,6 +11,7 @@ import { tag } from '../../materials.js';
 import { orientedId, facingOf, baseOf, DIRS } from '../../orient.js';
 import { ST, inputAt, markAround, DISPENSE, containerAt, takeOne, insertOne } from './glimmer.js';
 import { lookDir } from './thrown.js';
+import { SPECIES } from '../../animals.js';   // animals.js saves its own saddled animals (horses, pigs, llamas)
 
 export const CART = BAL.PARITY.CART;   // classic numbers live in src/balance.js
 export const BOAT = BAL.PARITY.BOAT;   // classic numbers live in src/balance.js
@@ -162,7 +164,7 @@ export function spawnVehicle(g, kind, sub, x, y, z, yaw = 0) {
 const ITEM_OF = v => v.item ?? (v.kind === 'boat' ? (v.sub === 'chest' ? B.chest_boat : B.boat) : { chest: B.chest_cart, funnel: B.funnel_cart, keg: B.blastkeg_cart }[v.sub] ?? B.mine_cart);
 export function breakVehicle(g, v, drop = true) {
   if (riding(v)) dismount(g);
-  if (drop) { g.entities?.dropItem?.(ITEM_OF(v), 1, v.pos.x, v.pos.y + 0.5, v.pos.z); for (const s of v.items || []) if (s) { const { id, n, ...extra } = s; g.entities?.dropItem?.(id, n, v.pos.x, v.pos.y + 0.5, v.pos.z, Object.keys(extra).length ? extra : null); } }
+  if (drop) { g.entities?.dropItem?.(ITEM_OF(v), 1, v.pos.x, v.pos.y + 0.5, v.pos.z); const inside = (v.items || []).filter(Boolean); if (inside.length && g.stash?.(inside, v.pos)) v.items = []; for (const s of v.items || []) if (s) { const { id, n, ...extra } = s; g.entities?.dropItem?.(id, n, v.pos.x, v.pos.y + 0.5, v.pos.z, Object.keys(extra).length ? extra : null); } }   // contents into a pile (src/pile.js)
   const i = VEH.indexOf(v); if (i >= 0) VEH.splice(i, 1);
   if (v.mesh) v.mesh.parent?.remove(v.mesh);
 }
@@ -267,7 +269,7 @@ function useBarding({ game: g, ent, stack }) {
   const old = ent.barding; ent.barding = { ...stack, n: 1 }; g.player.consumeHeld(1);
   if (old) g.player.give(old.id, 1); g.audio?.play?.('equip_iron'); return true;
 }
-function useStick({ game: g }) { const on = RIDE.on; if (on?.kind === 'mob' && on.ref.saddled && on.ref.def.mount?.lava && !(on.ref.boostT > 0)) { on.ref.boostT = 40; g.player.damageHeld(ITEMS[g.player.held()?.id]?.name === 'carrot_on_a_stick' ? 7 : 1); /* classic: fungus stick 1 per boost, carrot stick 7 */ } return true; }
+function useStick({ game: g }) { const on = RIDE.on; if (on?.kind === 'mob' && on.ref.saddled && (on.ref.def.mount?.lava || on.ref.def.mount?.stick) && !(on.ref.boostT > 0)) { on.ref.boostT = 40; g.player.damageHeld(ITEMS[g.player.held()?.id]?.name === 'carrot_on_a_stick' ? 7 : 1); /* classic: fungus stick 1 per boost, carrot stick 7 */ } return true; }
 
 // ---------------------------------------------------------------- drift wings
 export function wingsOn(p) { const a = p.armor[1]; return a && ITEMS[a.id]?.name === 'drift_wings' && (a.dmg || 0) < (ITEMS[a.id].durability || 432) - 1; }
@@ -367,6 +369,7 @@ system({
       g.mount = e => (e.saddled || !e.def?.mount?.saddle ? mount(g, { kind: 'mob', ref: e }) : false);
       g.dismount = () => dismount(g);   // pets/index.js: an untamed horse bucks its rider off
       g.dismount = () => dismount(g);   // an untamed horse throws its rider (src/pets ride-taming)
+      g._ride = RIDE;                    // the riding HUD reads the charged jump (src/pets/panel.js)
       for (const name of ['grazer', 'strider']) wrapAI(name);
       const E = g.entities;
       if (E?.damage && !E.damage.parityBarding) { const d0 = E.damage.bind(E); E.damage = (e, amt, ...r) => d0(e, e?.barding ? amt * (1 - Math.min(20, ITEMS[e.barding.id]?.barding || 0) * 0.04) : amt, ...r); E.damage.parityBarding = true; }
@@ -383,12 +386,12 @@ system({
       if (v.fuse > 0 && --v.fuse === 0) { breakVehicle(g, v, false); g.entities?.explode?.(v.pos.x, v.pos.y + 0.5, v.pos.z, 4); continue; }
       if (v.sub === 'funnel' && !v.locked && g.ticks % 4 === 0) {   // classic hopper cart: pulls from a container above it, one item every 4 ticks
         const above = containerAt(g, Math.floor(v.pos.x), Math.floor(v.pos.y) + 1, Math.floor(v.pos.z));
-        if (above) { const one = takeOne(above); if (one) { const k = v.items.findIndex(s => !s || (s.id === one.id && s.n < (ITEMS[one.id]?.maxStack || 64) && Object.keys(s).length === 2 && Object.keys(one).length === 2)); if (k >= 0) { if (v.items[k]) v.items[k].n++; else v.items[k] = one; } else insertOne(above, one); } }
+        if (above) { const one = takeOne(above); if (one) { const k = v.items.findIndex(s => !s || (s.id === one.id && s.n < (ITEMS[one.id]?.maxStack || 64) && canMerge(s, one))); if (k >= 0) { if (v.items[k]) { mixInto(v.items[k], one, 1); v.items[k].n++; } else v.items[k] = one; } else insertOne(above, one); } }
       }
       if (v.sub === 'funnel' && !v.locked && g.ticks % 4 === 0) for (const d of [...(g.entities?.drops || [])]) {
         if (Math.abs(d.pos.x - v.pos.x) > 0.8 || Math.abs(d.pos.z - v.pos.z) > 0.8 || d.pos.y < v.pos.y || d.pos.y > v.pos.y + 1.5) continue;
-        const k = v.items.findIndex(s => !s || (s.id === d.id && s.n < (ITEMS[d.id]?.maxStack || 64) && !d.extra)); if (k < 0) break;
-        if (v.items[k]) v.items[k].n++; else v.items[k] = { id: d.id, n: 1, ...(d.extra || {}) };
+        const k = v.items.findIndex(s => !s || (s.id === d.id && s.n < (ITEMS[d.id]?.maxStack || 64) && canMerge(s, { id: d.id, ...(d.extra || {}) }))); if (k < 0) break;
+        if (v.items[k]) { mixInto(v.items[k], { ...(d.extra || {}), n: d.n }, 1); v.items[k].n++; } else v.items[k] = tailCopy({ ...(d.extra || {}), id: d.id, n: d.n }, 1);
         if (--d.n <= 0) { g.entities.group?.remove?.(d.mesh); g.entities.drops.splice(g.entities.drops.indexOf(d), 1); } break;
       }
       if (v.sub === 'keg' && v.kind === 'cart' && v.lastSpeed > 0.3 && v.speed < 0.05) v.fuse = 1;   // a hard stop sets it off
@@ -404,7 +407,7 @@ system({
     if (railDef(b) || railDef(old)) { shapeTrack(g, x, y, z); for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [1, -1, 0], [-1, -1, 0], [0, -1, 1], [0, -1, -1]]) { const n = g.world.get(x + dx, y + dy, z + dz); if (railDef(n) && connections(g, x + dx, y + dy, z + dz) < 2) shapeTrack(g, x + dx, y + dy, z + dz); } }
   },
   save() {
-    const mounts = (installed?.entities?.list || []).filter(e => e.saddled && !e.dead && !['dunrunner', 'longear', 'muleling'].includes(e.type)).map(e => ({ type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, dim: installed.world.dim, health: e.health, barding: e.barding || null }));
+    const mounts = (installed?.entities?.list || []).filter(e => e.saddled && !e.dead && !SPECIES[e.type]).map(e => ({ type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, dim: installed.world.dim, health: e.health, barding: e.barding || null }));
     return { veh: VEH.map(v => ({ kind: v.kind, sub: v.sub, pos: v.pos, yaw: v.yaw, dim: v.dim, items: v.items || null, item: v.item ?? null, fuel: v.fuel || 0 })), mounts: [...restoreMounts, ...mounts] };
   },
   load(o) {

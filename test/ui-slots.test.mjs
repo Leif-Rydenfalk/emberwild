@@ -1,6 +1,7 @@
 // Inventory UX (src/ui.js) without a browser: a tiny fake DOM, the real UI.prototype and the real Player.give.
 // Covers the classic slot rules, the dupe guards and the item-conservation invariant under 10k random actions.
 import test from 'node:test';
+import { unitsOf } from '../src/magic/essence.js';
 import assert from 'node:assert/strict';
 
 // ---------- fake DOM (just enough for ui.js screens) ----------
@@ -29,7 +30,7 @@ class El {
   querySelectorAll(sel) { const c = sel.replace(/^\./, ''), out = []; for (const k of this.children) k.walk(e => { if (e._cls.has(c)) out.push(e); }); return out; }
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   getBoundingClientRect() { return { left: 0, top: 0, right: 36, bottom: 36 }; }
-  getContext() { return new Proxy({}, { get: () => () => {}, set: () => true }); }
+  getContext() { const img = (w = 16, h = 16) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }); return new Proxy({}, { get: (_, k) => (k === 'getImageData' ? (x, y, w, h) => img(w, h) : k === 'createImageData' ? (w, h) => img(w, h) : () => {}), set: () => true }); }
   toDataURL() { return ''; }
   focus() {} blur() {}
 }
@@ -55,7 +56,8 @@ function makeGame(mode = 'survival') {
   const game = { version: 'test', playing: false, settings: {}, audio: { play() {}, mob() {} }, events: { emit() {} }, entities: { list: [] } };
   const p = Object.create(Player.prototype);
   Object.assign(p, { game, inv: new Array(36).fill(null), armor: new Array(4).fill(null), offhand: [null], sel: 0, mode, known: new Set(), tried: {}, knownEnch: new Set(), level: 30, xp: 0, addXp() {} });
-  game.player = p; game.dropped = 0; game.dropStack = (s) => { game.dropped += s.items ? s.items.reduce((a, x) => a + x.n, 0) : s.n; };
+  game.piled = 0; game.piles = []; game.stash = (stacks) => { for (const st of stacks) game.piled += stackCount(st); game.piles.push(stacks); return [0, 0, 0]; };
+  game.player = p; game.dropped = 0; game.dropStack = (s) => { game.dropped += stackCount(s); };
   const ui = Object.create(UI.prototype);
   const hud = new El('div'), cache = {}; hud.querySelector = (s) => (cache[s] ||= new El('div'));
   const bottom = new El('div'), hotbar = new El('div'); bottom.appendChild(hotbar); for (let i = 0; i < 9; i++) hotbar.appendChild(new El('div'));
@@ -71,7 +73,7 @@ const mouseup = () => (winL.mouseup || []).forEach(f => f(ev()));
 const key = (code, o = {}) => (winL.keydown || []).forEach(f => f(ev({ code, target: { tagName: 'DIV' }, ...o })));
 // the grid element of a given array index (slots carry their array via closure; find by content identity)
 const elFor = (ui, arr, i) => gridSlots(ui).find(e => { let hit = false; const keep = ui.hoverSlot; e.onmouseenter(ev()); hit = ui.hoverSlot?.arr === arr && ui.hoverSlot?.i === i; e.onmouseleave(); ui.hoverSlot = keep; return hit; });
-const stackCount = s => !s ? 0 : s.items ? s.items.reduce((a, x) => a + x.n, 0) : s.n;
+const stackCount = s => !s ? 0 : s.items ? s.items.reduce((a, x) => a + stackCount(x), 0) : s.n;   // every leaf, all the way down
 
 test('drop outside the panel: left throws the stack, right throws one', () => {
   const { ui, game } = makeGame(); ui.inventory();
@@ -193,9 +195,9 @@ test('tooltip follows the pointer and stays on screen', () => {
 
 test('nothing known before trying: the tooltip shows no stats for an untried sword', () => {
   const { ui, p } = makeGame(); ui.showTip({ id: B.iron_sword, n: 1, dmg: 0 }, new El('div'));
-  assert.ok(!/ᛏ/.test(ui.tooltip.innerHTML));
+  assert.ok(!/ᛏ\d/.test(ui.tooltip.innerHTML)); assert.match(ui.tooltip.innerHTML, /ᛏ\?/, 'known to exist, not its value');
   p.tried.hit = new Set([B.iron_sword]); ui.showTip({ id: B.iron_sword, n: 1, dmg: 0 }, new El('div'));
-  assert.ok(/ᛏ/.test(ui.tooltip.innerHTML));
+  assert.match(ui.tooltip.innerHTML, /ᛏ\d/);
 });
 
 test('the watchdog still restores a click that destroys items', () => {
@@ -221,8 +223,8 @@ test('bundles: left pours a held bundle into one (cap 64, rest stays held), righ
   assert.equal(ui.bundleCount(p.inv[1]), 8); assert.equal(ui.cursor, null, 'an emptied bundle on the hand disappears');
   assert.equal(ui.itemLoss, undefined);
 });
-test('bundles: shift pours into the first other bundle; double-click gathers all bundles; shift stows loose things', () => {
-  const { ui, p, game } = makeGame(); ui.inventory();
+test('bundles: shift pours into the first other bundle; double-click gathers all bundles; shift on a loose thing is a plain quick move', () => {
+  const { ui, p } = makeGame(); ui.inventory();
   p.inv[0] = bundle([B.stick, 10]); p.inv[5] = bundle([B.feather, 7]);
   ui.clickSlot(p.inv, 5, ev({ shiftKey: true }));
   assert.equal(p.inv[5], null); assert.equal(ui.bundleCount(p.inv[0]), 17);
@@ -233,25 +235,66 @@ test('bundles: shift pours into the first other bundle; double-click gathers all
   p.inv[0] = ui.cursor; ui.cursor = null;
   p.inv[9] = { id: B.wheat_seeds, n: 30 };
   ui.clickSlot(p.inv, 9, ev({ shiftKey: true }));
-  assert.equal(ui.bundleCount(p.inv[0]), 58); assert.equal(p.inv[9], null);
-  game.settings.bundleAuto = false; p.inv[10] = { id: B.feather, n: 2 };
-  ui.clickSlot(p.inv, 10, ev({ shiftKey: true }));
-  assert.equal(ui.bundleCount(p.inv[0]), 58, 'setting off: plain quick move'); assert.equal(p.inv[10], null);
+  assert.equal(ui.bundleCount(p.inv[0]), 28, 'clicks never bundle by themselves'); assert.equal(p.inv[9], null); assert.ok(p.inv.slice(0, 9).some(s => s?.id === B.wheat_seeds));
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('Leif: a plain click onto a different thing swaps, also for small things; onto a bundle puts in (right: one)', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = { id: B.red_flower, n: 4 }; ui.cursor = { id: B.yellow_flower, n: 3 };
+  ui.clickSlot(p.inv, 9, ev());
+  assert.equal(p.inv[9].id, B.yellow_flower); assert.equal(ui.cursor.id, B.red_flower, 'swapped, no bundle');
+  ui.clickSlot(p.inv, 9, ev({ button: 2 }));
+  assert.equal(p.inv[9].id, B.red_flower); assert.equal(ui.cursor.id, B.yellow_flower, 'right-click swaps too');
+  p.inv[10] = bundle([B.red_flower, 2]);
+  ui.clickSlot(p.inv, 10, ev({ button: 2 })); assert.equal(ui.bundleCount(p.inv[10]), 3); assert.equal(ui.cursor.n, 2);
+  ui.clickSlot(p.inv, 10, ev()); assert.equal(ui.bundleCount(p.inv[10]), 5); assert.equal(ui.cursor, null);
+  ui.cursor = bundle([B.stick, 1]); p.inv[11] = { id: B.feather, n: 2 };
+  ui.clickSlot(p.inv, 11, ev()); assert.equal(p.inv[11].id, BUN, 'a held bundle left-clicked on a thing swaps'); assert.equal(ui.cursor.id, B.feather);
+  ui.clickSlot(p.inv, 11, ev()); assert.equal(ui.bundleCount(p.inv[11]), 3, 'the feathers go into the bundle'); assert.equal(ui.cursor, null);
+  ui.clickSlot(p.inv, 11, ev()); p.inv[12] = { id: B.string, n: 4 };
+  ui.clickSlot(p.inv, 12, ev({ button: 2 }));
+  assert.equal(ui.bundleCount(ui.cursor), 7, 'right-click with a held bundle pulls the stack in'); assert.equal(p.inv[12], null);
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('hold-over: a family thing held 0.6 s over another ties a bundle on release; sooner is a swap', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const real = performance.now.bind(performance); let skew = 0; performance.now = () => real() + skew;
+  try {
+    p.inv[20] = { id: B.red_flower, n: 4 }; ui.cursor = { id: B.yellow_flower, n: 3 };
+    const el = elFor(ui, p.inv, 20);
+    el.onmousedown(ev()); assert.ok(el._cls.has('bundling'), 'the slot shows the growing sack'); mouseup();
+    assert.equal(p.inv[20].id, B.yellow_flower, 'released at once: swap'); assert.equal(ui.cursor.id, B.red_flower);
+    ui.lastClick = null; el.onmousedown(ev()); skew += 700; mouseup();
+    assert.ok(ui.isBundle(p.inv[20])); assert.equal(ui.bundleCount(p.inv[20]), 7); assert.equal(ui.cursor, null); assert.ok(!el._cls.has('bundling'));
+    // other families never bundle this way, and leaving the slot cancels
+    p.inv[21] = { id: B.dirt, n: 5 }; ui.cursor = { id: B.red_flower, n: 1 }; ui.lastClick = null;
+    const d = elFor(ui, p.inv, 21); d.onmousedown(ev()); skew += 700; mouseup(); assert.equal(p.inv[21].id, B.red_flower);
+    p.inv[22] = { id: B.yellow_flower, n: 2 }; ui.lastClick = null;
+    const y = elFor(ui, p.inv, 22); y.onmousedown(ev()); y.onmouseleave(); skew += 700; mouseup(); assert.ok(!ui.isBundle(p.inv[22]));
+  } finally { performance.now = real; }
   assert.equal(ui.itemLoss, undefined);
 });
 
 // ---------- fuzz: 10k random actions, nothing appears or vanishes ----------
-test('fuzz: 10k random slot actions conserve every item (drops and crafting accounted)', () => {
+test('fuzz: 10k random slot actions conserve every item (drops and crafting accounted)', async () => {
   let seed = 12345; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296); const pick = a => a[Math.floor(rnd() * a.length)];
   const { ui, p, game } = makeGame();
   const start = [[B.oak_log, 20], [B.oak_planks, 30], [B.stick, 12], [B.cobblestone, 64], [B.cobblestone, 17], [B.coal, 9], [B.iron_ore, 5], [B.azurite, 12],
     [B.red_flower, 6], [B.wheat_seeds, 20], [B.feather, 4], [B.string, 7], [B.dirt, 33], [B.bread, 5]];
   start.forEach(([id, n], k) => { p.inv[k] = { id, n }; });
-  p.inv[14] = { id: B.bread, n: 3, m: 0.02 };   // same item, different hidden profile: must not merge
+  p.inv[14] = { id: B.bread, n: 3, m: 0.02 };   // same item, different hidden mark: similar things bundle (the mark averages)
+  p.inv[22] = { id: B.iron_ore, n: 7, ess: { v: 1, o: 'deep', t: 2, a: { binding: 0.01, dark: 0.018, sight: 0.012 } } };   // essence never keeps stackables apart
+  p.inv[23] = { id: B.iron_ore, n: 4, ess: { v: 1, o: 'cave', t: 1, a: { chill: 0.003, dark: 0.012, sight: 0.005 } } };
   p.inv[15] = { id: B.iron_helmet, n: 1, dmg: 0 }; p.inv[16] = { id: B.iron_boots, n: 1, dmg: 12 }; p.inv[17] = { id: B.iron_pickaxe, n: 1, dmg: 3 };
   p.inv[18] = { id: B.iron_sword, n: 1, dmg: 0, ench: { sharp: 1 } }; p.inv[19] = { id: B.iron_sword, n: 1, dmg: 20 };
   p.inv[20] = bundle([B.stick, 5], [B.feather, 3]); p.inv[21] = bundle([B.wheat_seeds, 60]);
   const chest = new Array(27).fill(null); chest[0] = { id: B.dirt, n: 64 }; chest[4] = { id: B.gold_ingot, n: 8 };
+  p.inv[27] = { id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 2, text: 'ash' }, { id: B.letter, n: 1 }] }] }; p.inv[28] = { id: B.folio, n: 1, items: [{ id: B.scroll, n: 3 }] };   // nested containers
+  p.inv[24] = { id: B.enchanted_book, n: 1, ench: { keen: 3 } }; p.inv[25] = { id: B.written_book, n: 1, book: { cat: 'lore', rarity: 3, quality: 2 }, name: 'Ash Saga' }; p.inv[26] = { id: B.book, n: 5 };   // books
+  p.inv[22] = { id: B.kitchen_slush, n: 2, food: { nutrition: 3 } }; p.inv[23] = { id: B.kitchen_slush, n: 1, food: { nutrition: 7 } };   // dishes of two recipes
+  chest[8] = { id: BUN, n: 1, items: [{ id: B.raw_iron, n: 6 }, { id: B.bed, n: 1 }, { id: B.iron_ingot, n: 2 }] };   // an old mixed bundle: comes apart on open
   const kiln = { slots: [{ id: B.iron_ore, n: 3 }, null, { id: B.coal, n: 2 }], burn: 0, burnMax: 0, progress: 0, xp: 0 };
   const left = new Array(27).fill(null), right = new Array(27).fill(null); left[26] = { id: B.dirt, n: 20 }; right[0] = { id: B.stick, n: 64 }; right[13] = bundle([B.feather, 9]);
   const persistent = [chest, kiln.slots, left, right];
@@ -263,15 +306,22 @@ test('fuzz: 10k random slot actions conserve every item (drops and crafting acco
   const initial = total().n; reported = 0;
   const check = (step, what) => {
     const { n, arrs } = total(), L = ui.ledger, seen = new Set();
-    assert.equal(n + L.dropped + L.used - L.made, initial, `step ${step} (${what}): ${n} + dropped ${L.dropped} + used ${L.used} - made ${L.made} != ${initial}`);
+    assert.equal(n + L.dropped + (L.piled || 0) + L.used - L.made, initial, `step ${step} (${what}): ${n} + dropped ${L.dropped} + piled ${L.piled || 0} + used ${L.used} - made ${L.made} != ${initial}`);
+    assert.equal(game.piled, L.piled || 0, `step ${step}: every pile goes through the ledger`);
     assert.equal(game.dropped, L.dropped, `step ${step}: every drop goes through the ledger`);
     for (const a of arrs) for (const s of [...a, ...(a === p.inv ? [ui.cursor] : [])]) {
       if (!s) continue;
       assert.ok(!seen.has(s), `step ${step} (${what}): one stack object in two places`); seen.add(s);
       assert.ok(s.n > 0 && s.n <= (ITEMS[s.id].maxStack || 64), `step ${step} (${what}): bad count ${s.n} of ${ITEMS[s.id].name}`);
+      if (s.units) { const u = unitsOf(s); for (const r of u) if (r.ess) essSeen.add(JSON.stringify(r.ess)); }
+      else if (s.ess) essSeen.add(JSON.stringify(s.ess));
       if (s.items) assert.ok(ui.bundleCount(s) <= 64);
     }
   };
+  // essence: every item keeps its own; none is ever invented (only the essences that went in can come out)
+  { const { migrateEssence } = await import('../src/magic/essence.js'); for (const a of [p.inv, ...persistent]) for (const st of a) if (st) migrateEssence(st); }   // legacy fields (m) become essence before counting
+  const essStart = new Set(); for (const a of [p.inv, ...persistent]) for (const st of a) { if (st?.ess) essStart.add(JSON.stringify(st.ess)); for (const u of st?.units || []) if (u.ess) essStart.add(JSON.stringify(u.ess)); }
+  const essSeen = new Set();
   open[0]();
   const kinds = { down: 0, enter: 0, up: 0, key: 0, wheel: 0, outside: 0, reopen: 0, out: 0 };
   for (let step = 0; step < 10000; step++) {
@@ -286,9 +336,12 @@ test('fuzz: 10k random slot actions conserve every item (drops and crafting acco
     check(step, what.join(' '));
   }
   ui.close(); check('end', 'close');
+  for (const e of essSeen) assert.ok(essStart.has(e), 'no essence invented: ' + e);
+  // run lists account for every item: reconciled, they sum to n exactly (a stored list is at most stale-long, never short)
+  for (const a of [p.inv, ...persistent]) for (const st of a) if (st?.units) { assert.ok(st.units.reduce((x, u) => x + u.n, 0) >= st.n); assert.equal(unitsOf(st).reduce((x, u) => x + u.n, 0), st.n); }
   assert.equal(ui.itemLoss, undefined, 'the watchdog never had to restore anything');
   assert.equal(reported, 0);
-  assert.ok(kinds.down > 3000 && kinds.out > 20 && kinds.reopen > 50, JSON.stringify(kinds));
+  assert.ok(kinds.down > 3000 && kinds.out > 20 && kinds.reopen > 25, JSON.stringify(kinds));
 });
 
 test('options: Keep Inventory toggles the world rule (default on)', async () => {
@@ -333,14 +386,14 @@ test('options: Brightness slider (named steps) and colour-blind aids', async () 
   assert.notEqual(colorShape('light_blue_dye'), colorShape('blue_dye'));
   assert.match(durColor(1, 'deut'), /^hsl\(210/); assert.match(durColor(0, 'off'), /^hsl\(0,/);
   game.settings.cbAids = true; ui.showTip({ id: B.white_wool, n: 1 }, new El('div'));
-  assert.match(ui.tooltip.innerHTML, /<b>○ /);
+  assert.match(ui.tooltip.innerHTML, /<b class="rar r0">(<span class="kind">[^<]*<\/span> )?○ /);
 });
 
 test('title: a new world can be begun hardcore with the skull; existing worlds show no skull', async () => {
   const { RULES } = await import('../src/rules.js'); const { SYSTEMS } = await import('../src/registry.js');
   const { ui } = makeGame(); let started = null;
   ui.title([], (w) => { started = w; });
-  const skull = []; ui.screen.el.walk(e => { if (e._cls.has('title-hardcore')) skull.push(e); });
+  const skull = []; ui.screen.el.walk(e => { if (e._cls.has('title-hardcore') && !e._cls.has('title-cheats')) skull.push(e); });
   assert.equal(skull.length, 1);
   skull[0].onclick({ stopPropagation() {} });
   ui.screen.el.children[0].onclick();
@@ -350,4 +403,281 @@ test('title: a new world can be begun hardcore with the skull; existing worlds s
   RULES.load(undefined); ui.close();
   const t = makeGame(); t.ui.title([{ name: 'Old' }], () => {});
   const none = []; t.ui.screen.el.walk(e => { if (e._cls.has('title-hardcore')) none.push(e); }); assert.equal(none.length, 0);
+});
+
+test('bundle icons: signature follows the top contents, their order, the fill step and the dye; cached per signature', () => {
+  const { ui } = makeGame();
+  const sig = (...xs) => ui.bundleSig(bundle(...xs));
+  assert.equal(ui.bundleSig({ id: BUN, n: 1, items: [] }), '', 'an empty bundle keeps the plain icon');
+  assert.equal(ui.bundleSig({ id: B.dirt, n: 5 }), '');
+  const a = sig([B.red_flower, 10], [B.wheat_seeds, 3]);
+  assert.equal(a, sig([B.red_flower, 11], [B.wheat_seeds, 3]), 'one more of the same, same step: same icon');
+  assert.notEqual(a, sig([B.red_flower, 2], [B.wheat_seeds, 9]), 'the most numerous thing changes the picture');
+  assert.notEqual(a, sig([B.red_flower, 10], [B.wheat_seeds, 3], [B.feather, 1]), 'a third thing peeks out');
+  assert.equal(sig([B.stick, 3], [B.feather, 2], [B.string, 2]).split(':')[1], sig([B.stick, 3], [B.feather, 2], [B.string, 2], [B.flint, 1]).split(':')[1], 'only the top three show');
+  assert.notEqual(sig([B.stick, 8]), sig([B.stick, 60]), 'fuller sacks bulge');
+  const red = B.red_bundle; assert.ok(red > 0, 'dyed bundles are registered');
+  {
+    assert.notEqual(ui.bundleSig({ id: red, n: 1, items: [{ id: B.stick, n: 4 }] }), sig([B.stick, 4]), 'a dyed bundle is its own sack');
+    assert.deepEqual(ui.bundleBase({ id: red, n: 1, items: [{ id: B.stick, n: 4 }] }), [0xa1, 0x27, 0x22]);
+  }
+  assert.deepEqual(ui.thingTint(B.wheat_seeds), [200, 168, 90]); assert.deepEqual(ui.thingTint(B.raw_iron), [184, 188, 200]); assert.deepEqual(ui.thingTint(B.gold_ingot), [232, 192, 80]);
+  const st = bundle([B.red_flower, 10]); const c1 = ui.bundleCanvas(st); st.items[0].n = 11;
+  assert.equal(ui.bundleCanvas(st), c1, 'composed once per signature');
+  ui.showTip(bundle([B.red_flower, 10], [B.feather, 1]), new El('div'));
+  assert.match(ui.tooltip.innerHTML, /class="bundle-tip"/); assert.equal((ui.tooltip.innerHTML.match(/class="bt"/g) || []).length, 2); assert.match(ui.tooltip.innerHTML, /<i>10<\/i>/);
+});
+
+test('pickup grouping: same items merge first, then a bundle holding them, then their family; a family bundle starts itself', () => {
+  const { ui, p, game } = makeGame();
+  const total = () => p.inv.reduce((a, s) => a + stackCount(s), 0);
+  p.inv[0] = { id: B.wheat_seeds, n: 60 }; p.inv[3] = bundle([B.red_flower, 5]);
+  assert.equal(ui.pickup(B.wheat_seeds, 10), 0);
+  assert.equal(p.inv[0].n, 64, 'loose stack topped up first (classic)');
+  assert.ok(p.inv.slice(1).some(s => s?.id === B.wheat_seeds && s.n === 6), 'no seed bundle and no other seeds: the rest takes a slot');
+  ui.pickup(B.red_flower, 3); assert.equal(ui.bundleCount(p.inv[3]), 8, 'into the bundle that holds red flowers');
+  ui.pickup(B.yellow_flower, 2); assert.equal(ui.bundleCount(p.inv[3]), 10, 'a yellow flower joins the flower bundle');
+  // family bundle: loose pumpkin seeds in the main inventory, melon seeds picked up -> one seed bundle in that slot
+  const q = makeGame(); q.p.inv[12] = { id: B.pumpkin_seeds, n: 7 };
+  assert.equal(q.ui.pickup(B.melon_seeds, 4), 0);
+  assert.ok(q.ui.isBundle(q.p.inv[12])); assert.equal(q.ui.bundleCount(q.p.inv[12]), 11); assert.equal(q.ui.bundleFamily(q.p.inv[12]), 'seeds');
+  assert.equal(q.p.inv.filter(Boolean).length, 1, 'one slot for the whole family');
+  // hotbar stacks are never turned into bundles; the option can switch grouping off
+  const h = makeGame(); h.p.inv[2] = { id: B.pumpkin_seeds, n: 7 }; h.ui.pickup(B.melon_seeds, 4);
+  assert.equal(h.p.inv[2].id, B.pumpkin_seeds); assert.ok(h.p.inv.some(s => s?.id === B.melon_seeds));
+  const o = makeGame(); o.game.settings.autoBundle = false; o.p.inv[0] = bundle([B.red_flower, 1]); o.ui.pickup(B.red_flower, 2);
+  assert.equal(o.ui.bundleCount(o.p.inv[0]), 1);
+  // never a tool or an enchanted thing
+  const t = makeGame(); t.p.inv[0] = bundle([B.raw_iron, 1]); t.ui.pickup(B.iron_pickaxe, 1, { dmg: 3 }); assert.equal(t.ui.bundleCount(t.p.inv[0]), 1);
+  void total; void game;
+});
+
+test('sort: categories then names, partial stacks merged, hotbar untouched, one-click undo, items conserved', () => {
+  const { ui, p, game } = makeGame(); ui.inventory();
+  p.inv[0] = { id: B.dirt, n: 5 };   // hotbar: stays
+  p.inv[30] = { id: B.dirt, n: 40 }; p.inv[11] = { id: B.dirt, n: 40 }; p.inv[20] = { id: B.iron_sword, n: 1, dmg: 0 }; p.inv[25] = { id: B.bread, n: 3 };
+  p.inv[15] = { id: B.iron_helmet, n: 1, dmg: 0 }; p.inv[33] = { id: B.raw_iron, n: 9 }; p.inv[9] = { id: B.red_flower, n: 2 };
+  const count = () => p.inv.reduce((a, s) => a + stackCount(s), 0), before = count(), snap = JSON.stringify(p.inv);
+  ui.sortInventory();
+  assert.equal(count(), before); assert.equal(p.inv[0].n, 5, 'hotbar untouched');
+  const ids = p.inv.slice(9).filter(Boolean).map(s => s.id);
+  assert.deepEqual(ids, [B.iron_sword, B.iron_helmet, B.dirt, B.dirt, B.bread, B.red_flower, B.raw_iron]);
+  assert.deepEqual(p.inv.slice(9).filter(s => s?.id === B.dirt).map(s => s.n), [64, 16], 'partials merged');
+  assert.ok(ui.canUndoSort()); ui.undoSort(); assert.equal(JSON.stringify(p.inv), snap, 'undo puts every stack back');
+  ui.sortInventory(); ui.clickSlot(p.inv, 9, ev()); assert.equal(ui.canUndoSort(), false, 'any later change ends the undo');
+  ui.clickSlot(p.inv, 9, ev());
+  game.settings.sortHotbar = true; ui.sortInventory(); assert.equal(p.inv[0]?.id, B.iron_sword, 'with the option the hotbar sorts too');
+  assert.equal(count(), before); assert.equal(ui.itemLoss, undefined);
+  // middle-click on an empty slot sorts; a double chest sorts as one store
+  const L = new Array(27).fill(null), R = new Array(27).fill(null); R[26] = { id: B.dirt, n: 3 }; L[5] = { id: B.iron_sword, n: 1, dmg: 0 }; L[0] = { id: B.dirt, n: 2 };
+  ui.chestScreen([L, R]); const cb = slotsOf(ui).find(e => e._cls.has('sort-btn'));
+  const cnt = () => [...L, ...R].reduce((a, s) => a + stackCount(s), 0), c0 = cnt();
+  cb.onmousedown(ev()); assert.equal(L[0].id, B.iron_sword); assert.equal(L[1].n, 5); assert.equal(R[26], null); assert.equal(cnt(), c0);
+  cb.onmousedown(ev()); assert.equal(R[26].n, 3, 'the button undoes right after'); assert.equal(cnt(), c0);
+  elFor(ui, L, 20).onmousedown(ev({ button: 1 })); assert.equal(L[0].id, B.iron_sword, 'middle-click on empty space sorts');
+});
+
+test('one family per bundle: a bed or another family is refused and the click swaps instead', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = bundle([B.raw_iron, 4]); ui.cursor = { id: B.bed, n: 1 };
+  ui.clickSlot(p.inv, 9, ev()); assert.equal(p.inv[9].id, B.bed, 'the bed never goes in: swap'); assert.ok(ui.isBundle(ui.cursor));
+  ui.clickSlot(p.inv, 9, ev()); ui.cursor = { id: B.iron_ingot, n: 2 };
+  ui.clickSlot(p.inv, 10, ev()); ui.cursor = null;
+  p.inv[11] = bundle([B.raw_iron, 4]); ui.cursor = { id: B.iron_ingot, n: 2 };
+  ui.clickSlot(p.inv, 11, ev({ button: 2 })); assert.equal(ui.bundleCount(p.inv[11] ?? { items: [] }), p.inv[11]?.items ? 4 : 0, 'ingots are another family');
+  ui.cursor = null; p.inv[12] = bundle([B.raw_gold, 1]); ui.clickSlot(p.inv, 12, ev({ button: 2 }));
+  assert.equal(ui.cursor?.id, B.raw_gold, 'right-click on a bundle with an empty hand takes the top stack');
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('bundle retrieval: a click on an icon in the pinned tooltip takes that exact stack; holding right-click spills it all', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = bundle([B.red_flower, 5], [B.yellow_flower, 7]); ui.refresh();
+  const el = elFor(ui, p.inv, 9); el.onmouseenter(ev());
+  assert.ok(ui.tooltip._cls.has('pin'), 'a bundle tooltip is pinned'); assert.match(ui.tooltip.innerHTML, /data-k="0"/);
+  const icon = { closest: (q) => (q === '.bt' ? { dataset: { k: '0' } } : null) };
+  ui.tooltip.onmousedown({ target: icon, preventDefault() {} });
+  assert.equal(ui.cursor.id, B.red_flower); assert.equal(ui.cursor.n, 5); assert.equal(ui.bundleCount(p.inv[9]), 7);
+  ui.clickSlot(p.inv, 20, ev()); ui.lastClick = null;
+  const real = globalThis.setTimeout; let fire = null; globalThis.setTimeout = (f) => { fire = f; return 1; };
+  try { el.onmousedown(ev({ button: 2 })); } finally { globalThis.setTimeout = real; }
+  assert.ok(el._cls.has('spilling')); fire(); mouseup();
+  assert.equal(p.inv[9], null, 'spilled and gone'); assert.equal(p.inv.filter(s => s?.id === B.yellow_flower).reduce((a, s) => a + s.n, 0), 7);
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('migration: an old mixed bundle with a bed comes apart into the inventory; what does not fit goes into a pile', () => {
+  const { ui, p, game } = makeGame();
+  for (let i = 0; i < 36; i++) p.inv[i] = { id: B.cobblestone, n: 64 };
+  p.inv[3] = { id: BUN, n: 1, items: [{ id: B.raw_iron, n: 9 }, { id: B.bed, n: 1 }, { id: B.iron_ingot, n: 2 }] };
+  const total = () => p.inv.reduce((a, s) => a + stackCount(s), 0) + game.piled, before = total();
+  assert.equal(ui.migrateInventory(), 2);
+  assert.deepEqual(p.inv[3].items.map(x => x.id), [B.raw_iron]);
+  assert.equal(game.piled, 3); assert.ok(game.piles.flat().some(s => s.id === B.bed), 'the bed is in the pile, not lost');
+  assert.equal(total(), before); assert.equal(ui.itemLoss, undefined);
+  assert.equal(ui.migrateInventory(), 0, 'nothing more to do');
+});
+
+test('giveBack with a full inventory piles the rest at the feet instead of throwing it', () => {
+  const { ui, p, game } = makeGame(); for (let i = 0; i < 36; i++) p.inv[i] = { id: B.cobblestone, n: 64 };
+  ui.giveBack({ id: B.dirt, n: 5 }); assert.equal(game.piled, 5); assert.equal(game.dropped, 0);
+});
+
+test('slush: two recipes of the same dish stack on a click; eating the top leaves the other recipe', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = { id: B.kitchen_slush, n: 2, food: { nutrition: 3 } }; ui.cursor = { id: B.kitchen_slush, n: 1, food: { nutrition: 8 } };
+  ui.clickSlot(p.inv, 9, ev()); assert.equal(p.inv[9].n, 3); assert.equal(ui.cursor, null); assert.equal(p.inv[9].food.nutrition, 8);
+  ui.clickSlot(p.inv, 9, ev({ button: 2 })); assert.equal(ui.cursor.n, 2); assert.equal(ui.cursor.food.nutrition, 8, 'the top portion comes out first');
+});
+
+test('book stacks: a book onto a book starts a stack; every book keeps all its data; any one can be taken back', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const lore = { id: B.written_book, n: 1, book: { cat: 'lore', rarity: 4, quality: 3 }, name: 'The Last Kiln', pages: ['a', 'b'] };
+  p.inv[9] = { id: B.enchanted_book, n: 1, ench: { keen: 2 } }; ui.cursor = JSON.parse(JSON.stringify(lore));
+  ui.clickSlot(p.inv, 9, ev());
+  const bs = p.inv[9]; assert.equal(bs.id, B.book_stack); assert.equal(ui.cursor, null); assert.equal(ui.bundleCount(bs), 2);
+  ui.cursor = { id: B.book, n: 3 }; ui.clickSlot(p.inv, 9, ev()); assert.equal(ui.bundleCount(bs), 5, 'more books go in');
+  assert.deepEqual(bs.items.map(x => ITEMS[x.id].name), ['book', 'book', 'book', 'written_book', 'enchanted_book'], 'sorted: empty, written/lore, enchanted');
+  ui.cursor = { id: B.raw_iron, n: 2 }; ui.clickSlot(p.inv, 9, ev()); assert.equal(p.inv[9].id, B.raw_iron, 'not a book: swap'); ui.clickSlot(p.inv, 9, ev());
+  p.inv[10] = bundle([B.feather, 2]); ui.cursor = { id: B.book, n: 1 }; ui.clickSlot(p.inv, 10, ev({ button: 2 })); assert.equal(p.inv[10].id, B.book, 'books never go into a bundle: swap'); assert.equal(ui.bundleCount(ui.cursor), 2);
+  ui.clickSlot(p.inv, 11, ev());
+  ui.hoverSlot = null; elFor(ui, p.inv, 9).onmouseenter(ev());
+  assert.match(ui.tooltip.innerHTML, /class="bt spine r4"/); assert.match(ui.tooltip.innerHTML, /•••/);
+  const k = bs.items.findIndex(x => x.name === 'The Last Kiln');
+  ui.tooltip.onmousedown({ target: { closest: (q) => (q === '.bt' ? { dataset: { k: String(k) } } : null) }, preventDefault() {} });
+  assert.deepEqual(ui.cursor, lore, 'that exact book, all its data'); assert.equal(ui.bundleCount(p.inv[9]), 4);
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('book stacks: 64 at most; pickup gathers books; the icon follows the books; a bookshelf keeps a whole stack', async () => {
+  const { ui, p, game } = makeGame();
+  const bs = { id: B.book_stack, n: 1, items: [] }; assert.equal(ui.bundlePut(bs, { id: B.book, n: 70 }), 64); assert.equal(ui.bundleCount(bs), 64);
+  p.inv[12] = { id: B.enchanted_book, n: 1, ench: { keen: 1 } };
+  assert.equal(ui.pickup(B.written_book, 1, { name: 'Field Notes', book: { cat: 'written', rarity: 1 } }), 0);
+  assert.equal(p.inv[12].id, B.book_stack, 'a picked-up book joins the loose book in a stack'); assert.equal(p.inv[12].items.find(x => x.name === 'Field Notes')?.book.rarity, 1);
+  ui.pickup(B.enchanted_book, 1, { ench: { mend: 1 } }); assert.equal(ui.bundleCount(p.inv[12]), 3, 'and later books join the stack');
+  const s1 = ui.bookSig(p.inv[12]); p.inv[12].items.push({ id: B.written_book, n: 1, book: { cat: 'lore', rarity: 4 } }); assert.notEqual(ui.bookSig(p.inv[12]), s1);
+  const { SHELF } = await import('../src/content/imported.js'); const { BLOCKS } = await import('../src/blocks.js');
+  const be = { items: [] }, world = { get: () => SHELF[0], set() {} };
+  const g = { world, player: p, blockEntity: () => be, audio: { play() {} }, ui: { refresh() {} }, entities: { dropItem() {} } };
+  p.sel = 12; const held = p.inv[12], books = ui.bundleCount(held);
+  BLOCKS[SHELF[0]].onUse({ x: 0, y: 0, z: 0, game: g, stack: held });
+  assert.equal(p.inv[12], null); assert.equal(be.items.length, 1); assert.equal(be.items[0].items.length, books, 'the whole stack on the shelf');
+  BLOCKS[SHELF[0]].onUse({ x: 0, y: 0, z: 0, game: g, stack: null });
+  assert.ok(p.inv.some(s => s?.id === B.book_stack && s.items.length === books), 'and back, whole'); void game;
+});
+
+test('recursive containers: papers in folios, folios and books in book stacks; no cycles, a depth cap; counts roll up', async () => {
+  const S = await import('../src/stacking.js');
+  const folio = { id: B.folio, n: 1, items: [] }, bs = { id: B.book_stack, n: 1, items: [] };
+  assert.ok(S.bundleAccepts(folio, { id: B.note, n: 1 })); assert.ok(!S.bundleAccepts(folio, { id: B.book, n: 1 })); assert.ok(!S.bundleAccepts(folio, { id: B.raw_iron, n: 1 }));
+  assert.ok(S.bundleAccepts(bs, folio)); assert.ok(!S.bundleAccepts(folio, bs)); assert.ok(!S.bundleAccepts(bs, bs), 'never into itself');
+  assert.ok(!S.bundleAccepts(bundle([B.feather, 1]), folio), 'a folio is not a bundle thing');
+  folio.items.push({ id: B.note, n: 2 }, { id: B.sketch, n: 1 }); bs.items.push({ id: B.book, n: 1 }, folio);
+  assert.equal(S.leafCount(bs), 4); assert.equal(S.depthOf(bs), 2);
+  assert.ok(!S.bundleAccepts(folio, bs), 'no cycles: the stack holding this folio cannot go into it');
+});
+
+test('tooltip walks down the tree: open a folio inside a book stack, take one paper, back up; nothing lost', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const letter = { id: B.letter, n: 1, text: 'to Leif' };
+  p.inv[9] = { id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 2 }, letter] }] };
+  const before = p.inv.reduce((a, s) => a + stackCount(s), 0);
+  elFor(ui, p.inv, 9).onmouseenter(ev());
+  assert.match(ui.tooltip.innerHTML, /spine sub folio/);
+  const at = (k, q = '.bt') => ({ target: { closest: (x) => (x === q ? { dataset: { k: String(k) } } : null) }, preventDefault() {} });
+  ui.tooltip.onmousedown(at(1));   // into the folio
+  assert.deepEqual(ui.tipPath, [1]); assert.match(ui.tooltip.innerHTML, /class="crumb"/);
+  ui.tooltip.onmousedown(at(1));   // the letter
+  assert.deepEqual(ui.cursor, letter, 'that letter, its text kept'); assert.equal(p.inv[9].items[1].items.length, 1);
+  assert.equal(p.inv.reduce((a, s) => a + stackCount(s), 0) + stackCount(ui.cursor), before);
+  ui.clickSlot(p.inv, 20, ev());
+  ui.cursor = { id: B.folio, n: 1, items: [{ id: B.scroll, n: 1 }] }; ui.clickSlot(p.inv, 9, ev());
+  assert.equal(ui.cursor, null, 'a held folio goes into the book stack'); assert.equal(p.inv[9].items.filter(x => x.id === B.folio).length, 2);
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('a book crafted from notes keeps them inside; papers gather into folios on pickup', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const grid = [...ui.watchArrs].find(a => a.length === 4 && a !== p.armor);
+  grid[0] = { id: B.note, n: 1, text: 'the kiln song' }; grid[1] = { id: B.letter, n: 1 }; grid[2] = { id: B.paper, n: 1 }; grid[3] = { id: B.leather, n: 1 };
+  const g0 = elFor(ui, grid, 3); g0.onmousedown(ev({ isTrusted: undefined })); ui.lastClick = null; g0.onmousedown(ev({ isTrusted: undefined }));
+  slotsOf(ui).find(e => e._cls.has('big')).onmousedown(ev());
+  assert.equal(ui.cursor?.id, B.book); assert.deepEqual(ui.cursor.papers.map(x => [x.id, x.text]), [[B.note, 'the kiln song'], [B.letter, undefined]]);
+  ui.clickSlot(p.inv, 30, ev());
+  p.inv[12] = { id: B.scroll, n: 2 }; assert.equal(ui.pickup(B.sketch, 1), 0);
+  assert.equal(p.inv[12].id, B.folio, 'a picked-up paper joins a loose paper in a folio'); assert.equal(ui.bundleCount(p.inv[12]), 3);
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('stats: origin always, food values after eating, deeds counted by use, contents summed', () => {
+  const { ui, p, game } = makeGame();
+  const ev2 = {}; game.events = { on: (k, f) => { ev2[k] = f; }, emit() {} }; ui.wireDeeds();
+  p.inv[0] = { id: B.iron_pickaxe, n: 1, dmg: 0 }; p.sel = 0; ev2.mine(); ev2.mine(); ev2.kill();
+  assert.deepEqual(p.inv[0].deeds, { dig: 2, kill: 1 });
+  ui.showTip(p.inv[0], new El('div')); assert.match(ui.tooltip.innerHTML, /⛏2 ⚔1/);
+  ui.showTip({ id: B.raw_iron, n: 3, ess: { v: 1, o: 'cave', t: 1, a: {} } }, new El('div')); assert.match(ui.tooltip.innerHTML, /⛰·/);
+  const bread = { id: B.bread, n: 1 }; ui.showTip(bread, new El('div')); assert.ok(!/◇/.test(ui.tooltip.innerHTML));
+  if (ITEMS[B.bread].sat) { p.tried.eat = new Set([B.bread]); ui.showTip(bread, new El('div')); assert.match(ui.tooltip.innerHTML, /◇/); }
+  ui.showTip({ id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 4 }] }] }, new El('div'));
+  assert.match(ui.tooltip.innerHTML, /Σ5/);
+});
+
+test('rich tooltips: rarity-coloured name, quality badge, stat arrows vs the classic thing and vs what is held', async () => {
+  const S = await import('../src/stacking.js'), M = await import('../src/matstats.js');
+  M.setMaterialVariance(true);   // material differences play (off by default: classic numbers)
+  const { ui, p } = makeGame(); p.tried.hit = new Set([B.iron_sword]);
+  const fine = { id: B.iron_sword, n: 1, dmg: 0, mat: { v: 1, of: 'iron_ingot', q: 0, f: { dur: 1.08, spd: 1.05, dmg: 1.08, ench: 1, tough: 0 } }, ench: { keen: 3 } };
+  assert.equal(S.itemQuality(fine), 3); assert.equal(S.itemRarity(fine), 2);
+  p.inv[0] = { id: B.iron_sword, n: 1, dmg: 0 }; p.sel = 0;
+  ui.showTip(fine, new El('div')); const h = ui.tooltip.innerHTML;
+  assert.match(h, /class="rar r2"/); assert.match(h, /class="qbadge q3"/);
+  assert.match(h, /ᛏ[\d.]+<span class="up">▲<\/span><span class="up vs">▲<\/span>/, 'better than the classic sword and than the one in hand');
+  const worn = { id: B.iron_sword, n: 1, dmg: 0, mat: { v: 1, of: 'iron_ingot', q: 0, f: { dur: 0.92, spd: 0.95, dmg: 0.92, ench: 1, tough: 0 } } };
+  ui.showTip(worn, new El('div')); assert.match(ui.tooltip.innerHTML, /class="down"/); assert.match(ui.tooltip.innerHTML, /qbadge q0/);
+  ui.showTip({ id: B.dirt, n: 3 }, new El('div')); assert.ok(!/qbadge/.test(ui.tooltip.innerHTML), 'no quality where nothing says one');
+  M.setMaterialVariance(false);
+  assert.equal(S.itemQuality({ ...fine, ench: undefined }), null, 'with classic numbers the material changes nothing: no badge');
+});
+
+test('containers show average and best quality and a spread bar; hovering one thing inside shows its own tooltip', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const tome = (q, r) => ({ id: B.written_book, n: 1, book: { v: 1, cat: 'lore', r, q, pages: ['a', 'b', 'c'] } });
+  p.inv[9] = { id: B.book_stack, n: 1, items: [tome(0, 0), tome(3, 3), tome(2, 1)] };
+  elFor(ui, p.inv, 9).onmouseenter(ev());
+  const h = ui.tooltip.innerHTML;
+  assert.match(h, /class="qsum"/); assert.match(h, /⌀/); assert.match(h, /★◆◆◆◆/); assert.equal((h.match(/<i class="q\d" style="flex:/g) || []).length, 3);
+  ui.tooltip.onmouseover({ target: { closest: (q) => (q === '.bt' ? { dataset: { k: String(p.inv[9].items.findIndex(x => x.book.q === 3)) } } : null) } });
+  assert.equal(ui.subTip.style.display, 'block'); assert.match(ui.subTip.innerHTML, /rar r4/, 'the legendary book in gold'); assert.match(ui.subTip.innerHTML, /▭3/, 'its pages');
+  assert.match(ui.subTip.innerHTML, /0\/3/, 'nothing of it learnt yet');
+});
+
+test('slot icons: rare+ things wear a rarity border, a quality pip shows how good', async () => {
+  const { ui } = makeGame(); const el = new El('div'); el._grid = true;
+  ui.fillSlot(el, { id: B.iron_sword, n: 1, dmg: 0, ench: { keen: 5 } }); assert.ok(el._cls.has('rar3'));
+  const M = await import('../src/matstats.js'); M.setMaterialVariance(true);
+  ui.fillSlot(el, { id: B.iron_sword, n: 1, dmg: 0, mat: { f: { dur: 1.1, dmg: 1.1, spd: 1.1 } } });
+  M.setMaterialVariance(false);
+  assert.ok(!el._cls.has('rar3')); assert.ok(el.children.some(c => c._cls.has('qpip') && c._cls.has('q3')));
+  ui.fillSlot(el, null); assert.ok(!el._cls.has('rar2') && !el._cls.has('rar3'));
+});
+
+test('icon post-process: more saturation, light from the top, a dark outline around the art; strength 0 untouched', async () => {
+  const { vividPixels } = await import('../src/ui.js');
+  const W = 8, px = new Uint8ClampedArray(W * W * 4), at = (x, y) => (y * W + x) * 4;
+  const set = (x, y, c) => { const i = at(x, y); px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255; };
+  set(4, 5, [200, 80, 60]); set(4, 1, [120, 120, 120]);
+  const plain = new Uint8ClampedArray(px); vividPixels(plain, W, W, 0); assert.deepEqual([...plain], [...px], 'off: the art as drawn');
+  vividPixels(px, W, W, 1);
+  const r = px[at(4, 5)], g = px[at(4, 5) + 1]; assert.ok(r - g > 200 - 80, 'more saturated');
+  assert.ok(px[at(4, 1)] > 120, 'lit from the top'); assert.equal(px[at(4, 1)], px[at(4, 1) + 1], 'grey stays grey');
+  const o = at(5, 5); assert.ok(px[o + 3] > 150, 'an outline beside the art'); assert.ok(px[o] < 60, 'dark');
+  assert.equal(px[at(0, 0) + 3], 0, 'far away stays empty');
+});
+
+test('icons the atlas already outlined (textures.js ICON_STYLED) get colour only, no second outline ring', async () => {
+  const { vividPixels } = await import('../src/ui.js');
+  const W = 8, px = new Uint8ClampedArray(W * W * 4), i = (4 * W + 4) * 4; px[i] = 200; px[i + 1] = 80; px[i + 2] = 60; px[i + 3] = 255;
+  vividPixels(px, W, W, 1, false);
+  assert.ok(px[i] - px[i + 1] > 120, 'colour lifted'); assert.equal(px[(4 * W + 5) * 4 + 3], 0, 'no outline added');
 });

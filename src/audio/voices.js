@@ -296,6 +296,11 @@ export const ARCHETYPES = {
     hurt: [[V(0, { f: 280, to: 210, dur: 0.3, vo: 'u', breath: 0.3, g: 0.28 }), N(0, { type: 'lowpass', f: 700, q: 0, dur: 0.1, buf: 'pink', g: 0.3 })]],
     size: 0.9, step: null,
   },
+  frog: {
+    idle: [[V(0, { f: 120, to: 100, dur: 0.18, vo: 'er', voTo: 'u', breath: 0.3, am: [32, 0.7], att: 0.01, g: 0.32 }), V(0.24, { f: 128, to: 104, dur: 0.14, vo: 'er', breath: 0.3, am: [32, 0.7], att: 0.01, g: 0.28 })]],
+    hurt: [[V(0, { f: 300, to: 220, dur: 0.12, vo: 'e', breath: 0.4, g: 0.28 })]],
+    size: 1.2, step: 'slime',
+  },
   critter: {
     idle: [[V(0, { f: 700, to: 860, dur: 0.1, vo: 'i', breath: 0.4, g: 0.15, env: 'perc' }), V(0.16, { f: 740, to: 900, dur: 0.08, vo: 'i', breath: 0.4, g: 0.12, env: 'perc' })]],
     size: 1.8, step: 'tiny',
@@ -321,7 +326,15 @@ export const MOB_VOICES = {
   reaver: ['raider', 1], reaver_captain: ['raider', 0.82], cleaver: ['raider', 1.06], hexwright: ['hexer', 1], rift_wisp: ['wisp', 1], ironhorn: ['ravager', 1],
   cinder_boar: ['boar', 1], ash_strider: ['strider', 1], pale_shell: ['shell', 1], gale_wisp: ['gale', 1],
   tide_sentinel: ['sentinel', 1], elder_sentinel: ['sentinel', 0.55],
+  duskbat: ['screech', 1.7], warlord: ['raider', 0.8], gloom_magus: ['hexer', 0.9], mirror_magus: ['hexer', 1.1], mirror_image: ['hexer', 1.2],
+  gleaner: ['bee', 1.25], longear: ['neigh', 0.78], muleling: ['neigh', 0.85], sworn: ['villager', 0.85], frostbear: ['beast', 0.72],
+  packhorn: ['goat', 0.8], tidesong: ['critter', 1.4], inkling: ['fish', 0.8], shellback: ['shell', 0.8], mireling: ['critter', 1.5],
+  croaker: ['frog', 1], bog_body: ['drowned', 0.9], grave_knight: ['groan', 0.85], bone_rider: ['rattle', 0.85], burrower: ['mite', 0.7],
+  glow_crawler: ['spider', 1.1], deep_stalker: ['listener', 1.1], fallow_deer: ['goat', 1.2], wild_boar: ['boar', 1], songbird: ['critter', 2],
+  barn_owl: ['critter', 0.8], firefly: ['mite', 1.8],
 };
+// recorded CC0 calls where one fits the animal (idle; hurt and death pitch it): mob type -> sample
+export const MOB_SAMPLES = { woolback: 'sheep', lowhorn: 'town_cow', cluckling: 'town_chicken', snoutling: 'town_pig', dunrunner: 'town_horse', longear: 'town_horse', muleling: 'town_horse', greymaw: 'wolf', barn_owl: 'owl', songbird: 'bird', wild_boar: 'town_pig' };
 
 // type + def -> { arche, pitch, name, explicit }; never null
 export function voiceOf(type, def = {}) {

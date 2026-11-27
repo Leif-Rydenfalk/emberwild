@@ -9,13 +9,18 @@
 import { Section } from '../chunkstore.js';
 import { migrateSection } from '../orient.js';
 
-const DB = 'emberwild-imported', VER = 1, STORE = 'cols';
+const DB = 'emberwild-imported', VER = 2, STORE = 'cols', JOBS = 'jobs', PARTS = 'parts';
 let dbp = null;
 export function openDB(idb = globalThis.indexedDB) {
   if (dbp) return dbp;
   dbp = new Promise((res, rej) => {
     const r = idb.open(DB, VER);
-    r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE);
+      if (!d.objectStoreNames.contains(JOBS)) d.createObjectStore(JOBS);     // fingerprint -> { world, started, radius }
+      if (!d.objectStoreNames.contains(PARTS)) d.createObjectStore(PARTS);   // 'fingerprint|regionKey' -> what that region added
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   return dbp;
@@ -47,6 +52,31 @@ export async function getColumns(world, list) {   // list: [[dim, cx, cz]] -> Ma
 export async function deleteImported(world) {
   const d = await openDB();
   return new Promise((res) => { const t = d.transaction(STORE, 'readwrite'); t.objectStore(STORE).delete(IDBKeyRange.bound(world + '|', world + '|￿')); t.oncomplete = res; t.onerror = res; });
+}
+
+// ---------- interrupted imports: a job per source fingerprint, one part per finished region ----------
+const req = (store, mode, fn) => openDB().then(d => new Promise((res, rej) => { const t = d.transaction(store, mode), r = fn(t.objectStore(store)); t.oncomplete = () => res(r?.result); t.onerror = () => rej(t.error); }));
+export const getJob = (fp) => req(JOBS, 'readonly', s => s.get(fp));
+export const putJob = (fp, job) => req(JOBS, 'readwrite', s => s.put(job, fp));
+export const putPart = (fp, key, part) => req(PARTS, 'readwrite', s => s.put(part, fp + '|' + key));
+export async function getParts(fp) {
+  const d = await openDB(), out = [];
+  return new Promise((res) => {
+    const r = d.transaction(PARTS).objectStore(PARTS).openCursor(IDBKeyRange.bound(fp + '|', fp + '|\uffff'));
+    r.onsuccess = () => { const c = r.result; if (!c) return res(out); out.push([String(c.key).slice(fp.length + 1), c.value]); c.continue(); };
+    r.onerror = () => res(out);
+  });
+}
+export async function deleteJob(fp) {
+  await req(JOBS, 'readwrite', s => s.delete(fp));
+  await req(PARTS, 'readwrite', s => s.delete(IDBKeyRange.bound(fp + '|', fp + '|\uffff')));
+}
+// a source's identity: names and sizes of its files (a .zip: its name, size and date)
+export function fingerprint(src) {
+  if (src.zip) return 'zip:' + src.zip.name + ':' + src.zip.size + ':' + (src.zip.lastModified || 0);
+  let n = 0, size = 0, h = 0;
+  for (const { path, file } of src.files) { n++; size += file.size; for (let i = 0; i < path.length; i++) h = (h * 31 + path.charCodeAt(i)) | 0; }
+  return 'dir:' + n + ':' + size + ':' + (h >>> 0).toString(36);
 }
 
 // ---------- reading side (chunk workers) ----------

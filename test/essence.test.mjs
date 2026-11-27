@@ -79,21 +79,6 @@ test('placed blocks keep their item essence, give it back when mined, and radiat
   assert.equal(AU.blockEssence(g, 4, Y, 0, B.cobblestone), null);
 });
 
-test('stacks: same essence merges, distinct essences never; plain stacks stay classic', () => {
-  const p = new Player({});
-  const cave2 = ES.originEss('cave', 2), cave2b = ES.originEss('cave', 2), deep3 = ES.originEss('deep', 3);
-  p.give(B.cobblestone, 10); p.give(B.cobblestone, 10);
-  assert.equal(p.inv.filter(s => s?.id === B.cobblestone).length, 1, 'classic merge');
-  p.give(B.cobblestone, 5, { ess: cave2 }); p.give(B.cobblestone, 7, { ess: cave2b });
-  const cs = p.inv.filter(s => s?.id === B.cobblestone && s.ess?.o === 'cave');
-  assert.equal(cs.length, 1); assert.equal(cs[0].n, 12, 'same-origin natural drops merge');
-  p.give(B.cobblestone, 3, { ess: deep3 });
-  assert.equal(p.inv.filter(s => s?.id === B.cobblestone).length, 3, 'distinct essence does not');
-  assert.equal(p.inv.find(s => s?.id === B.cobblestone && !s.ess).n, 20, 'plain never takes essence stacks in');
-  assert.ok(ES.sameExtra({ id: 1, n: 3, ess: cave2 }, { id: 1, n: 9, ess: cave2b }));
-  assert.ok(!ES.sameExtra({ id: 1, n: 3, ess: cave2 }, { id: 1, n: 3 }));
-});
-
 test('migration: stack.aura and stack.m become one essence record; stats unchanged; idempotent', () => {
   const old = { id: B.iron_pickaxe, n: 1, dmg: 0, aura: { v: 1, a: { lore: 0.012, warmth: 0.01 } }, m: 0.042 };
   const before = statDef({ ...old }).durability;
@@ -146,14 +131,52 @@ test('perf: natural essence at mine time is cheap; the sparse map costs nothing 
   assert.equal(m2.get(0, 5, 20, 0), m2.get(0, 6, 20, 0), 'equal records shared after load');
 });
 
-test('stations: essence travels through the ore kiln and smoke oven, different essences never share the output', async () => {
+test('stations: essence travels through the ore kiln and smoke oven, mixing into the output', async () => {
   const CK = await import('../src/cooking.js');
   R.finalizeRecipes(true);
   const e = ES.originEss('deep', 2), raw = B.raw_iron, fuel = { [B.coal]: 8 }, opt = { fuel, smelt: R.SMELT };
   const be = { ...CK.newKiln(), slots: [{ id: raw, n: 2, ess: e }, { id: B.coal, n: 4 }, null] };
   let made = 0; for (let i = 0; i < 2000 && made < 2; i++) if (CK.kilnTick(be, 'blast', opt).done) made++;
   assert.equal(made, 2); assert.equal(be.slots[2].n, 2); assert.ok(ES.sameEss(be.slots[2].ess, e));
-  be.slots[0] = { id: raw, n: 1 };   // a plain ore waits rather than merging into the deep ingots
-  for (let i = 0; i < 2000; i++) CK.kilnTick(be, 'blast', opt);
-  assert.equal(be.slots[2].n, 2); assert.equal(be.slots[0].n, 1);
+  be.slots[0] = { id: raw, n: 1 };   // a plain ore joins the deep ingots (similar things bundle; each keeps its own)
+  for (let i = 0; i < 2000 && be.slots[0]; i++) CK.kilnTick(be, 'blast', opt);
+  assert.equal(be.slots[2].n, 3); assert.deepEqual(be.slots[2].units, [{ ess: e, n: 2 }, { ess: null, n: 1 }]);
+  // a mixed input stack smelts top first, each ingot with its own ore's essence
+  const cave = ES.originEss('cave', 1), mixed = { id: raw, n: 3, units: [{ ess: e, n: 1 }, { ess: cave, n: 2 }], ess: cave };
+  const be2 = { ...CK.newKiln(), slots: [mixed, { id: B.coal, n: 4 }, null] };
+  for (let i = 0; i < 4000 && be2.slots[0]; i++) CK.kilnTick(be2, 'blast', opt);
+  assert.deepEqual(ES.unitsOf(be2.slots[2]), [{ ess: cave, n: 2 }, { ess: e, n: 1 }], 'LIFO: the cave ore (top) smelted first');
+});
+
+test('similar things always bundle and every item keeps its own essence: runs, LIFO splits, no averaging', () => {
+  const deep = ES.originEss('deep', 3), cave = ES.originEss('cave', 1);
+  const p = new Player({});
+  p.give(B.raw_iron, 6, { ess: deep }); p.give(B.raw_iron, 2, { ess: cave }); p.give(B.raw_iron, 4);
+  const st = p.inv.filter(s => s?.id === B.raw_iron);
+  assert.equal(st.length, 1, 'one stack'); assert.equal(st[0].n, 12);
+  assert.deepEqual(st[0].units, [{ ess: deep, n: 6 }, { ess: cave, n: 2 }, { ess: null, n: 4 }], 'three runs, exact');
+  assert.equal(st[0].ess, undefined, 'the top items are plain');
+  // splitting takes the top items with their own essences
+  const top5 = ES.tailCopy(st[0], 5); st[0].n -= 5;
+  assert.deepEqual(ES.unitsOf(top5), [{ ess: cave, n: 1 }, { ess: null, n: 4 }]);
+  assert.deepEqual(ES.unitsOf(st[0]), [{ ess: deep, n: 6 }, { ess: cave, n: 1 }]);
+  assert.deepEqual(ES.topEss(st[0]), cave, 'the next one out is a cave ore');
+  // merging back restores the runs exactly (no information lost)
+  ES.mixInto(st[0], top5, 5); st[0].n += 5;
+  assert.deepEqual(ES.unitsOf(st[0]), [{ ess: deep, n: 6 }, { ess: cave, n: 2 }, { ess: null, n: 4 }]);
+  // consuming one by count alone (any unaware site) trims the top, never invents; adding by count adds plain
+  st[0].n -= 4; assert.deepEqual(ES.topEss(st[0]), cave); st[0].n += 1; assert.deepEqual(ES.unitsOf(st[0]).at(-1), { ess: null, n: 1 });
+  // merge helpers: stackables merge whatever their essence; gear (maxStack 1) keeps its own; plain stays plain
+  assert.ok(ES.canMerge({ id: B.raw_iron, n: 3, ess: deep }, { id: B.raw_iron, n: 3 }));
+  assert.ok(!ES.canMerge({ id: B.iron_sword, n: 1, ess: deep }, { id: B.iron_sword, n: 1 }));
+  const a = { id: B.stone, n: 5 }; ES.mixInto(a, { id: B.stone, n: 5 }, 5); assert.deepEqual(a, { id: B.stone, n: 5 });
+  // bounded: many distinct essences stay within MAX_RUNS and the total never grows
+  const big = { id: B.raw_iron, n: 0 }; let total = 0;
+  for (let i = 0; i < 40; i++) { const e = ES.originEss(['cave', 'deep', 'crystal', 'ruin', 'holy'][i % 5], 1 + (i % 3)); const one = { id: B.raw_iron, n: 1, ess: e }; ES.mixInto(big, one, 1); big.n++; total += ES.essPower(e); }
+  const runs = ES.unitsOf(big); assert.ok(runs.length <= ES.MAX_RUNS); assert.equal(runs.reduce((x, u) => x + u.n, 0), 40);
+  assert.ok(runs.reduce((x, u) => x + ES.essPower(u.ess) * u.n, 0) <= total + 1e-9, 'no essence invented');
+  // a placed block takes the top item's essence
+  const g = gameFor(S.flatWorld()); const stack = { id: B.cobblestone, n: 3, units: [{ ess: deep, n: 2 }, { ess: cave, n: 1 }], ess: cave };
+  for (const h of HOOKS.place) h(g, { stack, x: 5, y: Y, z: 5 }); g.world.set(5, Y, 5, B.cobblestone);
+  assert.deepEqual(AU.blockEssence(g, 5, Y, 5, B.cobblestone), cave);
 });

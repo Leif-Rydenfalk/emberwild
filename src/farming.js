@@ -9,6 +9,7 @@ import { mulberry, seedFromString } from './noise.js';
 import { speciesFor, PROFILES } from './flora/species.js';
 import { growTree } from './flora/grow.js';
 import { FAMILY } from './flora/materials.js';
+import { extraBoneMeal } from './flora/interact.js';   // every other plant type (flowers, tufts, mushrooms, vines, bushes)
 
 // ---------- tables ----------
 // crop kind -> rules. scale converts the genre's per-age odds to our 4-stage ids (8 ages -> 0.5).
@@ -201,7 +202,7 @@ export function applyBoneMeal(game, x, y, z, rng = rand) {
     }
     return true;
   }
-  return false;
+  return extraBoneMeal(game, x, y, z, rng);
 }
 
 // ---------- saplings and trees ----------

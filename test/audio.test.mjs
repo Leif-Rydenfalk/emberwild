@@ -12,7 +12,7 @@ import '../src/mobs/raiders.js';
 import '../src/mobs/realm.js';
 import '../src/mobs/animals.js';
 import { FAMILIES, familyOf, materialSound } from '../src/audio/materials.js';
-import { ARCHETYPES, MOB_VOICES, voiceOf } from '../src/audio/voices.js';
+import { ARCHETYPES, MOB_VOICES, MOB_SAMPLES, voiceOf } from '../src/audio/voices.js';
 import { categoryOf, CAT } from '../src/audio/ambience.js';
 import { SFX, NOTE_INSTRUMENTS } from '../src/audio/sfx.js';
 import { MUSIC_MOODS } from '../src/audio/music.js';
@@ -208,8 +208,12 @@ test('every material family and sampled sound maps to CC0 files that exist, unde
   assert.ok(bytes < 3 * 1024 * 1024, `${bytes} bytes`);
   const lic = readFileSync(new URL('LICENSES.md', SFXDIR), 'utf8');
   const packs = { 'impact-sounds': 'Impact Sounds', 'rpg-audio': 'RPG Audio', 'interface-sounds': 'Interface Sounds', cc0sfx: '100 CC0 SFX', steps: 'Different steps' };
-  for (const e of Object.values(MAN)) for (const f of e.files) { const top = f.src.split('/')[0], name = packs[top] || top.replace(/^oga-/, ''); assert.ok(lic.includes(name), `licence listed for ${top}`); }
-  for (const d of ['steps', 'blocks', 'items', 'ui', 'mobs', 'amb']) assert.ok(readdirSync(new URL(d + '/', SFXDIR)).length, d);
+  for (const e of Object.values(MAN)) for (const f of e.files) {
+    const fsid = /^\.\.\/fs\/[^/]+\/(\d+)\.ogg$/.exec(f.src);
+    if (fsid) { assert.ok(lic.includes(`/sounds/${fsid[1]}/`), `licence row for Freesound ${fsid[1]}`); continue; }
+    const top = f.src.split('/')[0], name = packs[top] || top.replace(/^oga-/, ''); assert.ok(lic.includes(name), `licence listed for ${top}`);
+  }
+  for (const d of ['steps', 'blocks', 'items', 'ui', 'mobs', 'amb', 'town', 'biome']) assert.ok(readdirSync(new URL(d + '/', SFXDIR)).length, d);
   console.log(`  ${Object.keys(MAN).length} sample sets, ${files} files, ${(bytes / 1024).toFixed(0)} KB`);
 });
 
@@ -265,4 +269,219 @@ test('orb, pickup and explosion samples: classic orb pitch range, big blasts lay
   assert.deepEqual(SAMPLED.explode({ dist: 6, size: 4 }).l.map(x => x[0]), ['explosion', 'explosion_far']);
   assert.deepEqual(SAMPLED.explode({ dist: 60, size: 4 }).l.map(x => x[0]), ['explosion_far']);
   assert.ok(SAMPLED.explode({ dist: 6 }).bus === undefined, 'explosions go to the world bus (reverb), not UI');
+});
+
+// ---------------------------------------------------------------- towns
+import { townOf, townSources, hourOf, bellDue, actOf, TownScape } from '../src/audio/town.js';
+const bld = (role, x, z) => ({ role, box: { x0: x, y0: 64, z0: z, x1: x + 6, y1: 70, z1: z + 6 }, ruined: false });
+const settlement = (o = {}) => ({ id: 'town:t', bell: [0, 64, 0], r: 48, dormant: false, folk: [], vx: { prosperity: o.prosperity ?? 0.6, econ: { state: o.state || 'thriving', pop: o.pop ?? 40, prosperity: o.prosperity ?? 0.6,
+  b: [bld('smithy', 10, 0), bld('market', -5, -5), bld('tavern', 0, 12), bld('windmill', 20, 20), bld('chapel', -20, 0), bld('barn', 30, -10), bld('weaver', 5, -20), bld('guard_tower', -40, 0), bld('well', 2, 2), bld('house', 15, 15)] } } });
+const keys = (src) => ({ beds: src.beds.map(b => b.key).sort(), shots: src.shots.map(s => s.key).sort() });
+const at = (x, z, hour, raid = false) => ({ x, y: 65, z, hour, raid });
+
+test('town sound sources follow population, roles, time of day, raids and ruin', () => {
+  assert.equal(actOf('smithy'), 'smithy'); assert.equal(actOf('market_stall'), 'market'); assert.equal(actOf('house'), null);
+  assert.equal(hourOf(0), 6); assert.equal(hourOf(6000), 12); assert.equal(hourOf(18000), 0);
+  const T = townOf(settlement());
+  // a thriving town at noon, standing in it: the murmur and the working buildings
+  const noon = keys(townSources(T, at(0, 0, 12)));
+  for (const k of ['crowd', 'market', 'mill', 'loom', 'children', 'tavern']) assert.ok(noon.beds.includes(k), 'noon bed ' + k);
+  for (const k of ['smithy', 'cow', 'hens', 'dog', 'cart', 'well']) assert.ok(noon.shots.includes(k), 'noon shot ' + k);
+  assert.ok(!noon.shots.includes('guard'), 'no night patrol at noon');
+  // at night: the tavern and the patrol; no market, smithy or children; the murmur much lower
+  const nightSrc = townSources(T, at(0, 0, 1)), night = keys(nightSrc);
+  assert.ok(night.beds.includes('tavern') && night.shots.includes('guard'));
+  for (const k of ['market', 'children', 'mill']) assert.ok(!night.beds.includes(k), 'night has no ' + k);
+  assert.ok(!night.shots.includes('smithy'));
+  const crowd = (src) => src.beds.find(b => b.key === 'crowd').level;
+  assert.ok(crowd(nightSrc) < crowd(townSources(T, at(0, 0, 12))) * 0.3);
+  assert.ok(townSources(T, at(0, 0, 21)).beds.find(b => b.key === 'tavern').level > townSources(T, at(0, 0, 12)).beds.find(b => b.key === 'tavern').level * 4, 'the tavern fills in the evening');
+  // the size of a town is heard: a bigger, richer town murmurs louder
+  assert.ok(crowd(townSources(townOf(settlement({ pop: 80, prosperity: 1 })), at(0, 0, 12))) > crowd(townSources(townOf(settlement({ pop: 6, prosperity: 0.2 })), at(0, 0, 12))) * 2);
+  // from outside the walls: only the murmur, darker the further away; beyond earshot nothing
+  const far = townSources(T, at(150, 0, 12));
+  assert.deepEqual(keys(far), { beds: ['crowd'], shots: [] });
+  assert.ok(far.beds[0].lp < townSources(T, at(0, 0, 12)).beds.find(b => b.key === 'crowd').lp && far.beds[0].maxD > 150, 'heard from outside, muffled');
+  // a raid: panic and alarm, no market or tavern
+  const raid = keys(townSources(T, at(0, 0, 12, true)));
+  assert.deepEqual(raid.beds, ['panic']); assert.ok(raid.shots.includes('alarm') && raid.shots.includes('dog') && !raid.shots.includes('smithy'));
+  assert.equal(townSources(T, at(0, 0, 12, true)).shots.find(s => s.key === 'alarm').sample, 'town_churchbell', 'the chapel rings the alarm');
+  // fallen: silence but crows and creaking doors, and the eerie wind
+  const fallenSrc = townSources(townOf(settlement({ state: 'fallen' })), at(0, 0, 12)), fallen = keys(fallenSrc);
+  assert.deepEqual(fallen.beds, []); assert.deepEqual(fallen.shots, ['creak', 'crow']); assert.equal(fallenSrc.eerie, 1);
+  // a plain village (no economy): its folk count is its size; dogs and hens, no workshops
+  const village = townOf({ id: 'set:v', bell: [0, 64, 0], r: 24, folk: Array.from({ length: 7 }, () => ({ alive: true })), vx: { prosperity: 0.3 } });
+  assert.equal(village.pop, 7);
+  const vk = keys(townSources(village, at(0, 0, 12)));
+  assert.ok(vk.beds.includes('crowd') && vk.shots.includes('dog') && vk.shots.includes('hens') && !vk.shots.includes('smithy'));
+  // the bell at dawn, noon and dusk
+  assert.ok(bellDue(5.9, 6.05) && bellDue(11.95, 12.1) && bellDue(17.9, 18.02) && !bellDue(12.1, 12.3) && !bellDue(9, 9.2));
+  // every sample a town asks for exists
+  for (const src of [townSources(T, at(0, 0, 12)), townSources(T, at(0, 0, 1)), townSources(T, at(0, 0, 5)), townSources(T, at(0, 0, 12, true)), fallenSrc])
+    for (const x of [...src.beds, ...src.shots]) assert.ok(MAN[x.sample], 'sample ' + x.sample);
+});
+
+test('the town soundscape stays inside the node budget and keeps only a few beds', () => {
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const towns = { a: settlement(), b: { ...settlement({ pop: 60 }), id: 'town:b', bell: [90, 64, 0] }, c: { ...settlement({ state: 'fallen' }), id: 'town:c', bell: [-120, 64, 0] } };
+  const game = { player: { pos: { x: 0, y: 65, z: 0 } }, time: 6000, raids: { active: (id) => id === 'town:b' && ctx.currentTime > 30 } };
+  const ts = new TownScape(a);
+  for (let t = 0; t < 1200; t++) {
+    ctx.currentTime += 0.05; game.time = (6000 + t * 20) % 24000;
+    if (t % 10 === 0) ts.update(game, towns);
+    ts.tick(0.05); a.pump();
+    assert.ok(ts.beds.size <= 3, 'beds ' + ts.beds.size);
+    check('town tick ' + t);
+  }
+  assert.ok(a.peak <= BUDGET);
+});
+
+// ---------------------------------------------------------------- layered ambience, flight, footfalls per leg
+import { ambientLayers, pickBeds, phaseOf, gustAt, SITE_TAGS } from '../src/audio/layers.js';
+import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from '../src/audio/gait.js';
+const ENV = (o = {}) => ({ dim: 0, biome: 'forest', temp: 0.6, day: 1, time: 4000, y: 66, h: 64, exposed: true, open: 1, cave: 0, deep: 0, coast: 0, river: 0, rain: 0, thunder: 0, snow: false, dry: false, under: false, speed: 0, flow: 0, leaves: 0.3, ...o });
+const bk = (o) => ambientLayers(ENV(o)).beds.map(b => b.key).sort();
+const sk = (o) => ambientLayers(ENV(o)).shots.map(b => b.key).sort();
+test('ambience layers follow biome, time of day, weather, depth, realm and flight', () => {
+  assert.equal(phaseOf(0), 'dawn'); assert.equal(phaseOf(6000), 'day'); assert.equal(phaseOf(12500), 'dusk'); assert.equal(phaseOf(18000), 'night');
+  assert.deepEqual(bk({ time: 6000 }), ['forest']);
+  assert.deepEqual(bk({ time: 23500 }), ['dawn'], 'the dawn chorus');
+  assert.deepEqual(sk({ time: 18000, day: 0.1 }), ['owl', 'wolf'], 'owls and wolves at night in the woods');
+  assert.deepEqual(bk({ biome: 'swamp', time: 18000 }), ['bubbles', 'frogs']);
+  assert.ok(ambientLayers(ENV({ biome: 'swamp', time: 18000 })).beds.find(b => b.key === 'frogs').level > ambientLayers(ENV({ biome: 'swamp', time: 6000 })).beds.find(b => b.key === 'frogs').level, 'frogs louder at night');
+  assert.deepEqual(bk({ biome: 'desert', leaves: 0, temp: 0.9 }), ['cicadas', 'desert']);
+  assert.deepEqual(bk({ biome: 'rainforest' }), ['cicadas', 'jungle']);
+  assert.deepEqual(bk({ biome: 'snowy_taiga' }), ['cold']);
+  assert.ok(bk({ biome: 'stony_peaks', y: 200, h: 150 }).includes('high'), 'mountains: high wind');
+  // weather: rain on leaves, on the roof above you, snow hush
+  assert.ok(bk({ rain: 1 }).includes('leafrain'));
+  assert.ok(bk({ rain: 1, exposed: false }).includes('roofrain'));
+  assert.ok(bk({ rain: 1, snow: true }).includes('snow'));
+  assert.ok(!bk({ rain: 1, biome: 'plains', leaves: 0 }).some(k => /leafrain|roofrain/.test(k)), 'rain on open ground: the base rain bed');
+  // underground by depth; the deep dark is near silence with pulses
+  assert.deepEqual(bk({ cave: 0.9, y: 20, h: 70, exposed: false }), ['cave']);
+  assert.ok(ambientLayers(ENV({ cave: 0.9, y: 10, h: 70 })).shots.find(s => s.key === 'rumble').rate > ambientLayers(ENV({ cave: 0.9, y: 60, h: 70 })).shots.find(s => s.key === 'rumble').rate, 'deeper rumbles more');
+  const dd = ambientLayers(ENV({ cave: 0.9, deep: 0.6 }));
+  assert.ok(dd.beds.every(b => b.level < 0.02) && dd.shots.some(s => s.key === 'pulse'));
+  // realms
+  assert.ok(bk({ dim: 1 }).includes('lava') && sk({ dim: 1 }).includes('roar'));
+  assert.deepEqual(bk({ dim: 2 }), ['void', 'voidwind']);
+  // flight: rush grows with speed (louder, brighter, faster); high above ground the land thins
+  const r1 = ambientLayers(ENV({ speed: 0.6 })).beds.find(b => b.key === 'rush'), r2 = ambientLayers(ENV({ speed: 2 })).beds.find(b => b.key === 'rush');
+  assert.ok(r1 && r2 && r2.level > r1.level && r2.f > r1.f && r2.rate > r1.rate);
+  assert.ok(!ambientLayers(ENV({ speed: 0.1 })).beds.some(b => b.key === 'rush'));
+  assert.ok((ambientLayers(ENV({ time: 6000, y: 160, h: 64 })).beds.find(b => b.key === 'forest')?.level ?? 0) < ambientLayers(ENV({ time: 6000 })).beds.find(b => b.key === 'forest').level, 'altitude thins the land');
+  // budget: a few beds; flight's rush always kept
+  const many = [{ key: 'a', level: 0.1 }, { key: 'b', level: 0.2 }, { key: 'c', level: 0.05 }, { key: 'd', level: 0.3 }, { key: 'e', level: 0.15 }, { key: 'rush', level: 0.001 }];
+  assert.deepEqual(pickBeds(many, 3).map(b => b.key), ['rush', 'd', 'b']);
+  // every sample asked for exists
+  for (const o of [{}, { time: 23500 }, { time: 18000, day: 0.1 }, { biome: 'swamp' }, { biome: 'desert', temp: 0.9 }, { biome: 'rainforest' }, { biome: 'snowy_taiga' }, { rain: 1 }, { rain: 1, exposed: false }, { rain: 1, snow: true }, { cave: 0.9 }, { cave: 0.9, deep: 0.6 }, { dim: 1 }, { dim: 2 }, { speed: 2 }, { biome: 'stony_peaks', y: 220 }]) {
+    const L = ambientLayers(ENV(o)); for (const x of [...L.beds, ...L.shots]) assert.ok(MAN[x.sample], 'sample ' + x.sample);
+  }
+  assert.ok(MAN.whoosh && MAN.loop_wind);
+  const g = gustAt(10, 20, 3); assert.ok(g >= 0 && g <= 1);
+});
+
+test('footfalls per leg: bipeds alternate, quadrupeds walk four beats, trot in pairs, gallop; spiders patter', () => {
+  assert.equal(bodyOf('moo', 'hoof'), 'quad'); assert.equal(bodyOf('villager', 'boot'), 'biped'); assert.equal(bodyOf('spider', 'claw'), 'spider');
+  assert.equal(bodyOf('slime', 'slime'), 'hop'); assert.equal(bodyOf('bee', null), 'none'); assert.equal(bodyOf('cluck', 'tiny'), 'biped');
+  assert.equal(gaitOf('quad', 0.04), 'walk4'); assert.equal(gaitOf('quad', 0.12), 'trot'); assert.equal(gaitOf('quad', 0.3), 'gallop');
+  const walk = (pat, n, step) => { const legs = []; let ph = 0; for (let k = 0; k < n; k++) { legs.push(...contacts(ph, ph + step, pat)); ph += step; } return legs; };
+  assert.deepEqual(walk(PATTERNS.biped, 8, 0.25), [1, 0, 1, 0], 'left, right, left, right');
+  assert.deepEqual(walk(PATTERNS.walk4, 8, 0.125).slice(0, 4), [3, 1, 2, 0], 'four distinct beats');
+  const trot = []; let ph = 0; for (let k = 0; k < 100; k++) { for (const l of contacts(ph, ph + 0.01, PATTERNS.trot)) trot.push([+(ph + 0.01).toFixed(2), l]); ph += 0.01; }
+  const tt = trot.map(x => x[0] % 1).sort((x, y) => x - y);
+  assert.ok(trot.length === 4 && tt.every((x, i) => tt.some((y, j) => j !== i && Math.min(Math.abs(x - y), 1 - Math.abs(x - y)) <= 0.04)), 'trot: diagonal pairs ' + JSON.stringify(trot));
+  assert.equal(walk(PATTERNS.spider, 16, 0.0625).length, 8, 'eight feet a cycle');
+  assert.ok(cycleOf('quad', 'gallop', 1.4) > cycleOf('quad', 'walk4', 1.4), 'a gallop covers more ground per cycle');
+  const e = { pos: { x: 0, y: 64, z: 0 }, w: 1.4, h: 1.6, yaw: 0 };
+  const lf = footPos(e, 0, 'quad'), rh = footPos(e, 3, 'quad');
+  assert.ok(lf.x !== rh.x && lf.z !== rh.z, 'feet at their own places');
+  assert.ok(weightOf({ w: 1.4, h: 1.6, ind: { size: 1.3 } }) > weightOf({ w: 0.4, h: 0.5 }), 'heavier mobs fall harder');
+});
+
+test('the player steps left and right in turn, lands on both feet, and a mob animation can send footfalls', async () => {
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const events = { h: {}, on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { for (const f of this.h[e] || []) f(...x); } };
+  const world = { get: (x, y) => (Math.floor(y) < 64 ? B.stone : 0), skyExposed: () => true };
+  const player = { pos: { x: 0, y: 64, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, onGround: true, fallStart: null };
+  const game = { player, world, events, entities: { list: [] } };
+  a.attach(game);
+  const pans = []; const cp = ctx.createPanner.bind(ctx); ctx.createPanner = () => { const p = cp(); pans.push(p); return p; };
+  a.step('stone'); a.step('stone');
+  assert.equal(pans.length, 2); assert.ok(Math.sign(pans[0].positionX.value) !== Math.sign(pans[1].positionX.value), 'left foot, then right');
+  pans.length = 0; player.fallStart = 70; a.step('stone'); player.fallStart = null;
+  for (let k = 0; k < 4; k++) { ctx.currentTime += 0.05; a.pump(); }
+  assert.ok(pans.length >= 2, 'landing on both feet');
+  pans.length = 0;
+  const cow = { type: 'lowhorn', def: MOBS.lowhorn, pos: { x: 3, y: 64, z: 0 }, w: 0.9, h: 1.4, walk: 0, onGround: true, dead: 0 };
+  events.emit('footfall', { e: cow, leg: 2, x: 3.2, y: 64, z: 0.4, weight: 1.2 });
+  assert.equal(pans.length, 1); assert.ok(Math.abs(pans[0].positionX.value - 3.2) < 1e-9, 'the foot where the animation put it');
+  check('footfalls');
+});
+
+// ---------------------------------------------------------------- full coverage
+import { readdirSync as rd } from 'node:fs';
+import { ITEM_CLASSES, itemClass, SCREEN_SOUNDS, DEFAULT_SCREEN, EVENT_SOUNDS, FLAG_SOUNDS, FOLK_SOUNDS, EMPIRE_SOUNDS, SYSTEM_SOUNDS } from '../src/audio/coverage.js';
+import { UI_SCREENS } from '../src/registry.js';
+import { SFX as SFXR } from '../src/audio/sfx.js';
+const SRC = new URL('../src/', import.meta.url);
+const walk = (u) => rd(u, { withFileTypes: true }).flatMap(d => d.isDirectory() ? walk(new URL(d.name + '/', u)) : d.name.endsWith('.js') ? [new URL(d.name, u)] : []);
+const sources = walk(SRC).filter(u => !/\/src\/audio(\/|\.js)/.test(u.pathname)).map(u => readFileSync(u, 'utf8'));
+const loaded = [];
+for (const m of ['../src/villagers/index.js', '../src/empires/index.js', '../src/raids.js', '../src/mobs/companions.js', '../src/mobs/individual.js', '../src/pets/index.js', '../src/systems/parity/index.js', '../src/magic/aura.js', '../src/decor.js', '../src/farming.js'])
+  try { await import(m); loaded.push(m.split('/src/')[1]); } catch (e) { loaded.push('(' + m.split('/src/')[1] + ': ' + e.message.slice(0, 40) + ')'); }
+test('coverage: every block, item, mob, event, played name, screen and system has a sound', () => {
+  const rows = [], miss = [], ok = (c, m) => { if (!c) miss.push(m); }, have = new Set([...Object.keys(SFXR), ...Object.keys(SAMPLED)]);
+  // blocks: a material family with sampled step/dig/break/place
+  const blocksAll = Object.values(BLOCKS).filter(b => b && b.name !== 'air'); let bOk = 0;
+  for (const d of blocksAll) { const f = familyOf(d); if (FAMILIES[f] && MATERIAL_SAMPLES[f]) bOk++; else miss.push('block ' + d.name); }
+  rows.push(['blocks', blocksAll.length, bOk, `${Object.keys(FAMILIES).length} families`]);
+  // items: a class with a pickup layer and a use sound
+  const items = Object.values(ITEMS).filter(d => d && !d.isBlock), cls = {};
+  for (const d of items) { const c = itemClass(d), e = ITEM_CLASSES[c]; ok(e, 'item ' + d.name); (cls[c] ||= 0); cls[c]++;
+    ok(e.use === 'place' || have.has(e.use), `item ${d.name}: use ${e.use}`); if (e.pickup) ok(MAN[e.pickup[0]], 'pickup ' + e.pickup[0]); }
+  rows.push(['items', items.length, items.length, Object.entries(cls).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ')]);
+  // mobs: a voice (idle/hurt/death/attack derive) and a footstep body
+  const mobs = Object.entries(MOBS); let sampledMobs = 0;
+  for (const [t, d] of mobs) { const v = voiceOf(t, d); ok(v.explicit && v.arche.idle, 'mob ' + t); ok(bodyOf(v.name, v.arche.step), 'body ' + t); if (MOB_SAMPLES[t] || v.name === 'bleat') sampledMobs++; }
+  rows.push(['mobs', mobs.length, mobs.length, `voices for all; recorded calls: ${sampledMobs}, the rest soft synthesis on vowel formants; footsteps per leg`]);
+  // events emitted anywhere in the game
+  const evs = new Set(), flags = new Set(), folk = new Set(), emp = new Set(), plays = new Set();
+  for (const s of sources) {
+    for (const m of s.matchAll(/events\??\.emit\??\.?\(\s*'([a-zA-Z_:]+)'(?:\s*,\s*'([a-zA-Z_]+)')?/g)) { evs.add(m[1]); if (m[1] === 'flag' && m[2]) flags.add(m[2]); if (m[1] === 'folk' && m[2]) folk.add(m[2]); if (m[1] === 'empire' && m[2]) emp.add(m[2]); }
+    for (const m of s.matchAll(/audio\??\.(?:play|sfx)\??\.?\(\s*'([a-zA-Z_]+)'/g)) plays.add(m[1]);
+  }
+  for (const e of evs) ok(EVENT_SOUNDS[e], 'event ' + e);
+  for (const f of flags) ok(FLAG_SOUNDS[f] || /^visited/.test(f), 'flag ' + f);
+  for (const f of folk) ok(FOLK_SOUNDS[f], 'folk event ' + f);
+  for (const f of emp) ok(EMPIRE_SOUNDS[f], 'empire event ' + f);
+  rows.push(['events', evs.size, evs.size, `${flags.size} flags, ${folk.size} folk, ${emp.size} empire kinds`]);
+  for (const n of plays) ok(have.has(n) || /^equip_/.test(n), 'played name ' + n);
+  rows.push(['played names', plays.size, plays.size, 'every audio.play / sfx name has a recipe']);
+  // screens: package screens and the classic ones (block def.ui)
+  const screens = new Set([...Object.keys(UI_SCREENS), ...Object.values(BLOCKS).filter(b => b?.ui).map(b => b.ui)]); let sOwn = 0;
+  for (const k of screens) { const s = SCREEN_SOUNDS[k] || DEFAULT_SCREEN; if (SCREEN_SOUNDS[k]) sOwn++; for (const l of s) for (const [n] of l) ok(MAN[n], `screen ${k}: ${n}`); }
+  rows.push(['UI screens', screens.size, screens.size, `${sOwn} with their own open/close, the rest a soft tick`]);
+  // systems
+  const sys = SYSTEMS.map(s => s.name); for (const n of sys) ok(SYSTEM_SOUNDS[n] || SYSTEM_SOUNDS[n.replace(/^parity_/, '')], 'system ' + n);
+  rows.push(['systems', sys.length, sys.length, sys.join(' ')]);
+  for (const [n, f] of Object.entries(SAMPLED)) for (const [s] of f({ size: 3, dist: 5, def: {} }).l) ok(MAN[s], `${n}: ${s}`);
+  assert.deepEqual(miss, [], 'missing sounds');
+  console.log('  coverage (packages loaded: ' + loaded.join(', ') + ')\n' + rows.map(r => `  ${r[0].padEnd(13)} ${String(r[2]).padStart(4)}/${String(r[1]).padEnd(4)} ${r[3]}`).join('\n'));
+});
+
+test('underground sites sound as what they are (g.underAmbience)', () => {
+  const site = (tag, o = {}) => ambientLayers(ENV({ cave: 0.8, exposed: false, site: { kind: 'hold', tag, size: 30, depth: 2, lit: true, ...o } }));
+  const k = (L) => [...L.beds.map(b => 'b:' + b.key), ...L.shots.map(s => 's:' + s.key)];
+  assert.ok(k(site('village')).includes('b:hold') && k(site('village')).includes('b:holdmarket'), 'a hold-town murmurs');
+  assert.ok(!k(site('village', { lit: false })).includes('b:holdmarket'), 'an empty hold has no market');
+  assert.ok(k(site('forge')).includes('s:forge'));
+  assert.ok(k(site('drip')).includes('b:drips') && k(site('water')).includes('b:water'));
+  assert.ok(k(site('silence')).includes('s:pulse') && site('silence').beds.every(b => b.level < 0.01), 'the Hush: silence and pulses');
+  assert.ok(k(site('skitter')).includes('s:skitter') && k(site('drums')).includes('s:drums') && k(site('chains')).includes('s:chains'));
+  for (const t of SITE_TAGS) for (const x of [...site(t).beds, ...site(t).shots]) assert.ok(MAN[x.sample], t + ': ' + x.sample);
+  assert.ok(site('hall', { size: 60 }).beds.find(b => b.key === 'cave').level > site('hall', { size: 10 }).beds.find(b => b.key === 'cave').level, 'big halls ring more');
 });

@@ -16,6 +16,17 @@
 // FAMILY[material] lists the ids of every shape of one material (existing ids are reused), and the
 // mapper (src/mcimport/blockmap.js) reads it.
 import { orientedId } from '../orient.js';
+// The packages content/index.js registers before this one, in the same order: imported.js reads their blocks
+// (oak fence gate, slabs, walls, copper...) while it registers. Importing them here keeps that order whatever
+// module reaches this file first (a bundle chunk, the import worker, a test); through index.js they are no-ops.
+import './alchemy.js';
+import './building.js';
+import './mobs.js';
+import './farming.js';
+import './fluids.js';
+import './medieval.js';
+import './worldgen_extra.js';
+import './kitchen.js';
 import { registerBlock, registerItem, BY_NAME, BLOCKS, ITEMS, TEX } from '../blocks.js';
 import * as TX from '../textures.js';
 import { BE_TYPES, HOOKS } from '../registry.js';
@@ -59,8 +70,8 @@ function tile(name, painter, fallback) {
   // textures.js STONES (shared calm chiselled stone kit) wins for stone tiles; read lazily at paint time
   const own = painter ? paint(painter) : null;
   // no stone painter and no own painter (yet): draw the fallback tile, never crash the atlas
-  if (!own && !(TX.STONES && TX.STONES[name])) return fallback;
-  TX.addPainter(name, (img, r, k) => { const f = (TX.STONES && TX.STONES[name]) || own; if (f) f(img, r, k); });
+  if (!own && !(TX.STONES && TX.STONES[name]) && !(TX.VALUABLE && TX.VALUABLE[name])) return fallback;
+  TX.addPainter(name, (img, r, k) => { const f = (TX.STONES && TX.STONES[name]) || own || (TX.VALUABLE && TX.VALUABLE[name]); if (f) f(img, r, k); });
   return name;
 }
 
@@ -397,7 +408,7 @@ fence('nether_brick', B('ember_bricks'), 'ember_brick');
 
 // ================= 7. items without an Emberwild equivalent =================
 export const NEW_ITEMS = {
-  emerald: addItem('verdant_gem', { icon: 'item_skycrystal', display: 'Verdant Gem' }), redstone: addItem('glimmer_dust', { icon: 'item_sunshard_dust', display: 'Glimmer Dust', places: glimmerTrace }),
+  emerald: addItem('verdant_gem', { icon: tile('item_verdant_gem', null, 'item_skycrystal'), display: 'Verdant Gem' }), redstone: addItem('glimmer_dust', { icon: tile('item_glimmer_dust', null, 'item_sunshard_dust'), display: 'Glimmer Dust', places: glimmerTrace }),
   ender_pearl: addItem('rift_pearl', { icon: 'item_void_eye', maxStack: 16, display: 'Rift Pearl' }), ghast_tear: addItem('wail_tear', { icon: 'item_lens_shard', display: 'Wail Tear' }),
   slime_ball: addItem('gel_ball', { icon: 'item_gel_bead', display: 'Gel Ball' }), blaze_rod: addItem('cinder_rod', { icon: 'item_stick', display: 'Cinder Rod', fuel: 120 }),
   prismarine_shard: addItem('tide_shard', { icon: 'item_tide_scale', display: 'Tide Shard' }), prismarine_crystals: addItem('tide_crystals', { icon: 'item_lens_shard', display: 'Tide Crystals' }),
@@ -513,8 +524,17 @@ function shelfUse({ x, y, z, game, stack }) {
   const be = game.blockEntity(x, y, z, 'bookshelf'), books = be.items || (be.items = []);
   const p = game.player, held = stack && ITEMS[stack.id];
   let changed = false;
-  if (held && BOOKISH.test(held.name) && books.length < 6) { books.push({ id: stack.id, n: 1, ench: stack.ench, name: stack.name }); p.consumeHeld(); changed = true; }
-  else if (!stack && books.length) { const b = books.pop(); const left = p.give(b.id, 1, b.ench || b.name ? { ench: b.ench, name: b.name } : null); if (left) game.entities.dropItem(b.id, 1, x + 0.5, y + 1, z + 0.5); changed = true; }
+  // a slot holds one book or a whole book stack, with all their data (never trimmed to a name and enchantments)
+  if (held && (BOOKISH.test(held.name) || held.bookStack || held.bookKind) && books.length < 6) {
+    if (held.bookStack) { books.push(JSON.parse(JSON.stringify(stack))); p.inv[p.sel] = null; }
+    else { const one = JSON.parse(JSON.stringify(stack)); one.n = 1; books.push(one); p.consumeHeld(); }
+    changed = true;
+  }
+  else if (!stack && books.length) {
+    const b = books.pop(), { id: bid, n: bn, ...ex } = b; const left = p.give(bid, bn || 1, Object.keys(ex).length ? ex : null);
+    if (left && !game.stash?.([{ ...b, n: left }])) game.entities.dropItem(bid, left, x + 0.5, y + 1, z + 0.5, Object.keys(ex).length ? ex : null);
+    changed = true;
+  }
   if (!changed) return false;
   game.world.set(x, y, z, withFacing(SHELF[books.length], cur.facing || 0));
   game.audio?.play?.('click'); game.ui?.refresh?.();
@@ -631,7 +651,7 @@ CM.tools = {};
 // golden tools and armour are parity's (1680-1688); their slots stay taken here so later ids never move
 for (const t of ['golden', 'copper']) for (const k of ['pickaxe', 'axe', 'shovel', 'sword', 'hoe']) { if (t === 'golden') { nextItem--; continue; } CM.tools[t + '_' + k] = addItem(t + '_' + k, { icon: `tool_${k}_2`, maxStack: 1 }); }
 for (const t of ['golden', 'copper']) ['helmet', 'chestplate', 'leggings', 'boots'].forEach((sl, si) => { if (t === 'golden') { nextItem--; return; } CM.tools[t + '_' + sl] = addItem(t + '_' + sl, { icon: `armor_${si}_0`, maxStack: 1, armor: { slot: si, points: 1 }, durability: 100 }); });
-CM.copperNugget = addItem('copper_nugget', { icon: 'item_copper_ingot' });
+CM.copperNugget = addItem('copper_nugget', { icon: tile('item_copper_nugget', null, 'item_copper_ingot') });
 // --- armour trim templates (the six Emberwild ones stay; these are the classic set) ---
 export const TRIM_NAMES = { sentry: 'trim_sentry', vex: 'trim_specter', wild: 'trim_wild', coast: 'trim_coast', dune: 'trim_dune', wayfinder: 'trim_wayfinder', raiser: 'trim_raiser',
   shaper: 'trim_shaper', host: 'trim_host', ward: 'trim_ward', silence: 'trim_silence', tide: 'trim_tide', snout: 'trim_tusk', rib: 'trim_ribcage', eye: 'trim_eye', spire: 'trim_spire', flow: 'trim_flow', bolt: 'trim_bolt' };

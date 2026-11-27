@@ -58,7 +58,10 @@ export function popDrops(d, rnd = Math.random) {
 }
 export function pop(g, x, y, z, id = g.world.get(x, y, z)) {
   const d = BLOCKS[id]; if (!d) return;
-  g.world.set(x, y, z, 0);
+  // water plants leave their water behind (never an air pocket in a lake or the sea)
+  const w = g.world, wet = id => id > 0 && !!BLOCKS[id]?.liquid && (BLOCKS[id].fluid || BLOCKS[id].name) === 'water';
+  const under = d.aquatic || /seagrass|kelp|_reef_|coral|lily/.test(d.name) || wet(w.get(x, y + 1, z)) || [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => wet(w.get(x + dx, y, z + dz))).length >= 2;
+  w.set(x, y, z, under && !/lily/.test(d.name) && B.water !== undefined ? B.water : 0);
   for (const [di, k] of popDrops(d)) g.entities?.dropItem?.(di, k, x + 0.5, y + 0.3, z + 0.5);
   if (d.tall === 'bottom' && BLOCKS[g.world.get(x, y + 1, z)]?.tall === 'top') g.world.set(x, y + 1, z, 0);   // the pair goes together, one drop
 }
@@ -70,7 +73,9 @@ export function check(g, x, y, z) {
 
 // ---------------------------------------------------------------- settle pass over arriving sections
 const FLUID = id => id > 0 && !!BLOCKS[id]?.fluid;
-const pending = [];
+const pending = [], settled = new Set();
+export const SETTLE_FLUID_MAX = 64;   // fluid updates one section may ask for (generation leftovers are a few cells, never a sea)
+export const SETTLE_PER_TICK = 4;
 // generated blocks that need a one-time touch when their section first arrives (id -> fn(g, x, y, z, id, edited))
 export const SETTLE = new Map();
 // the biomes builder's bubble column marker (31226, a plant shape) becomes real water, and fluids.js turns that into
@@ -87,8 +92,13 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
     const d = BLOCKS[id];
     const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z)); if (g.world.get(x, y, z) !== id) continue; }
     if (d.fluid) {
-      const below = get(x, y - 1, z), open = n => n === 0 || (n > 0 && BLOCKS[n]?.replaceable && !BLOCKS[n]?.liquid);
-      if (open(below) || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => open(get(x + dx, y, z + dz))) || (d.flow && d.flow !== 8 && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))) && !FLUID(get(x, y + 1, z)))) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
+      // only cells generation truly left unsupported: a fluid with air right under it (floating), or a flowing cell
+      // with no fluid beside or above it (an orphan). Water beside water, stone, beach or plants is a body: left alone.
+      if (fluids >= SETTLE_FLUID_MAX) continue;
+      const below = get(x, y - 1, z);
+      let bad = below === 0;
+      if (!bad && d.flow && d.flow !== 0) { bad = !FLUID(get(x, y + 1, z)) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))); }
+      if (bad) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
     } else if (supportOf(d) && !supported(g.world, x, y, z, id)) { pop(g, x, y, z, id); fixed++; }
   }
   return { fixed, fluids };
@@ -106,10 +116,10 @@ export const Support = system({
     const w = g.world;
     if (installed !== w && w?.onMsg) {   // note the sections each mesh message brings
       installed = w; const m0 = w.onMsg.bind(w);
-      w.onMsg = (m) => { const r = m0(m); try { if (m?.t === 'mesh' && m.data && m.dim === w.dim) for (const cy in m.data) pending.push([m.cx, +cy, m.cz, w.dim]); } catch { /* keep the mesher going */ } return r; };
+      w.onMsg = (m) => { const r = m0(m); try { if (m?.t === 'mesh' && m.data && m.dim === w.dim) for (const cy in m.data) { const k = w.dim + ':' + m.cx + ',' + cy + ',' + m.cz; if (!settled.has(k)) { if (settled.size > 200000) settled.clear(); settled.add(k); pending.push([m.cx, +cy, m.cz, w.dim]); } } } catch { /* keep the mesher going */ } return r; };   // each section once (remeshes come again and again)
     }
     if (!pending.length || g.player?.frozen) return;
-    for (let k = 0; k < 4 && pending.length; k++) { const [cx, cy, cz, dim] = pending.shift(); if (dim === w.dim) settleSection(g, cx, cy, cz); }
+    for (let k = 0; k < SETTLE_PER_TICK && pending.length; k++) { const [cx, cy, cz, dim] = pending.shift(); if (dim === w.dim) settleSection(g, cx, cy, cz); }
   },
 });
 export { ITEMS, B };

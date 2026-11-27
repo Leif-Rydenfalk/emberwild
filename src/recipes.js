@@ -254,7 +254,10 @@ function addStorageBlocks() {
     if (!RECIPES.some(r => r.out === ii && r.shapeless && r.shapeless.length === 1)) shapeless([bb], ii, 9, 'storage');
   }
 }
+let lateDone = 0;
 export function finalizeRecipes(force = false) {
+  // packages that recipes.js itself imports register their recipes here, once (HOOKS.recipes)
+  while (lateDone < HOOKS.recipes.length) { try { HOOKS.recipes[lateDone]({ shaped, shapeless }); } catch (e) { console.error(e); } lateDone++; }
   if (!force && finN >= 0 && now() - finT < 1000) return false;
   finT = now();
   const n = Object.keys(B).length; if (n === finN && RECIPES.length === finR) return false;
@@ -272,6 +275,8 @@ export function finalizeRecipes(force = false) {
   invalidateRecipes();
   // the classic game's recipes, smelting, stonecutting and fuel win (src/classic); globalThis.__ewNoClassic skips (audits)
   if (!globalThis.__ewNoClassic) CLASSIC_STATS = CLASSIC.apply(api());
+  addCopperAlternatives();
+  addCoins();
   finR = RECIPES.length;
   return true;
 }
@@ -339,4 +344,51 @@ function materialSmeltAndFuel() {
   for (const id of tag('sapling')) FUEL[id] ??= 0.5;
   balanceSmelt(SMELT, B);
   balanceFuel(FUEL, B);   // the classic table by name still wins
+}
+
+// Copper is common in our worlds (Leif: "copper should be a commonly used block, and copper weapons too"): where the
+// classic game asks for iron in a plain metal part, copper does too, a little less generously where it would be
+// cheaper. Distinct grids from the classic ones (the classic recipes stay exactly as they are). Classic names,
+// mapped through the importer's item map (src/classic/parity.js idOf); entries whose items are missing are skipped.
+// [pattern | null (shapeless), key | ins, output, count]
+export const COPPER_ALT = [
+  [['# #', ' # '], { '#': 'copper_ingot' }, 'bucket', 1],
+  [[' #', '# '], { '#': 'copper_ingot' }, 'shears', 1],
+  [null, ['copper_ingot', 'flint'], 'flint_and_steel', 1],
+  [['X X', 'X#X', 'X X'], { X: 'copper_ingot', '#': 'stick' }, 'rail', 12],
+  [['XXX', 'X#X', 'XXX'], { X: 'copper_nugget', '#': 'torch' }, 'lantern', 1],
+  [['XXX', 'X#X', 'XXX'], { X: 'copper_nugget', '#': 'soul_torch' }, 'soul_lantern', 1],
+  [['N', 'I', 'N'], { N: 'copper_nugget', I: 'copper_ingot' }, 'chain', 1],
+  [['###', '###'], { '#': 'copper_ingot' }, 'iron_bars', 12],
+  [['# #', '# #', '###'], { '#': 'copper_ingot' }, 'cauldron', 1],
+  [['I I', 'ICI', ' I '], { I: 'copper_ingot', C: 'chest' }, 'hopper', 1],
+  [['# #', '###'], { '#': 'copper_ingot' }, 'minecart', 1],
+  [['@@', '##', '##'], { '@': 'copper_ingot', '#': '#planks' }, 'smithing_table', 1],
+  [['I', 'S', '#'], { I: 'copper_ingot', S: 'stick', '#': '#planks' }, 'tripwire_hook', 2],
+  [['##'], { '#': 'copper_ingot' }, 'heavy_weighted_pressure_plate', 1],
+  [['#$#', 'X&X', ' # '], { '#': 'stick', $: 'copper_ingot', X: 'string', '&': 'tripwire_hook' }, 'crossbow', 1],
+  [['WoW', 'WWW', ' W '], { W: '#planks', o: 'copper_ingot' }, 'shield', 1],
+];
+// our own names (not classic items): the kitchen's metal pot and knife
+const COPPER_OWN = [[['ISI', 'I I', 'III'], { I: 'copper_ingot', S: 'stick' }, 'cooking_pot', 1]];
+function addCopperAlternatives() {
+  if (B.copper_ingot === undefined || RECIPES.some(r => r.src === 'copper')) return;
+  const val = v => v[0] === '#' ? CLASSIC.tagOf(v).ours : CLASSIC.idOf(v);
+  for (const [p, k, o, n] of COPPER_ALT) {
+    const out = CLASSIC.idOf(o, 'out'); if (!out) continue;
+    if (p) { const key = Object.fromEntries(Object.entries(k).map(([c, v]) => [c, val(v)])); if (Object.values(key).some(v => !v || (Array.isArray(v) && !v.length))) continue; shaped(p, key, out, n, 'copper', {}); }
+    else { const ins = k.map(val); if (ins.some(v => !v)) continue; shapeless(ins, out, n, 'copper', {}); }
+  }
+  for (const [p, k, o, n] of COPPER_OWN) { const key = Object.fromEntries(Object.entries(k).map(([c, v]) => [c, B[v]])); if (B[o] !== undefined && Object.values(key).every(v => v !== undefined)) shaped(p, key, B[o], n, 'copper', {}); }
+  invalidateRecipes();
+}
+
+// coins (src/content/coins.js): 3 nuggets mint 4 coins, 4 coins melt back to 3 nuggets
+function addCoins() {
+  for (const [c, nug] of [['copper_coin', 'copper_nugget'], ['gold_coin', 'gold_nugget']]) {
+    if (B[c] === undefined || B[nug] === undefined || RECIPES.some(r => r.src === 'coins' && r.out === B[c])) continue;
+    shapeless([B[nug], B[nug], B[nug]], B[c], 4, 'coins', {});
+    shapeless([B[c], B[c], B[c], B[c]], B[nug], 3, 'coins', {});
+  }
+  invalidateRecipes();
 }

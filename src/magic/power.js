@@ -15,7 +15,7 @@
 import { BLOCKS, ITEMS } from '../blocks.js';
 import { hash3, seedFromString } from '../noise.js';
 import { powerOf } from './emanation.js';
-import { essPower } from './essence.js';
+import { essPower, topEss } from './essence.js';
 
 // ---- the pot
 export const DEEDS = {
@@ -73,7 +73,7 @@ export function processScore({ home = 0, base = 0, field = null, around = null, 
 // chaining: a strong process on strong inputs is stronger still (never above 1); quantized to 0.05 so the
 // outputs of one forge stack together
 export { chainP } from './essence.js';
-export const inputPower = inputs => { let m = 0, n = 0; for (const s of inputs || []) if (s) { n++; m += s.ess?.p || 0; } return n ? m / n : 0; };
+export const inputPower = inputs => { let m = 0, n = 0; for (const s of inputs || []) if (s) { n++; m += topEss(s)?.p || 0; } return n ? m / n : 0; };   // the item each input gives
 
 // ---- outcomes on crafted gear
 export const OUTCOME = { STAT_MAX: 0.25, STAT_CHANCE: 0.6, DEED_CHANCE: 0.3, DEEDS_MAX: 2, ABILITY_CHANCE: 0.15 };
@@ -121,6 +121,6 @@ export function rollOutcome(st, P, ctx = {}, seed = 0) {
   st.ess = e;
   return st;
 }
-export const craftSeed = (inputs, salt = 0) => seedFromString(JSON.stringify((inputs || []).map(s => s ? [s.id, s.ess?.p || 0, s.ess?.o || 0] : 0)) + ':' + salt) >>> 0;
+export const craftSeed = (inputs, salt = 0) => seedFromString(JSON.stringify((inputs || []).map(s => { const e = s && topEss(s); return s ? [s.id, e?.p || 0, e?.o || 0] : 0; })) + ':' + salt) >>> 0;
 export { powerFactors } from './whisper.js';   // statDef reads it (dependency-free there)
 export const hasAbility = (st, k) => st?.ess?.k === k;

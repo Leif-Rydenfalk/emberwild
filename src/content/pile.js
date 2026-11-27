@@ -1,0 +1,72 @@
+// The Pile block (ids 32400-32409; 32400 used, the rest kept): a low heap of mixed goods that keeps things nobody
+// had room for (src/pile.js). Walk over it (not solid), a slight heap to look at, opens like a chest, never
+// despawns, disappears when emptied; breaking it first empties it into the inventory (src/pile.js breakPile).
+import { registerBlock as R } from '../blocks.js';
+import { addPainter } from '../textures.js';
+import { BE_TYPES, UI_SCREENS, HOOKS } from '../registry.js';
+
+// heaped goods: sacking, planks, a glint of metal, a red cloth, straw; darker towards the bottom of the side
+const GOODS = [[150, 112, 72], [176, 132, 82], [120, 84, 52], [196, 196, 204], [160, 48, 40], [214, 186, 110], [92, 120, 64], [110, 80, 120]];
+function heap(side) {
+  return (img, r) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const i = (y * 16 + x) * 4, blob = ((x >> 2) * 7 + (y >> 2) * 13 + Math.floor(r() * 2)) % GOODS.length, c = GOODS[blob];
+      const f = (side ? 0.62 + (1 - y / 16) * 0.38 : 0.86 + r() * 0.2) * (r() < 0.12 ? 0.75 : 1);
+      img[i] = Math.min(255, c[0] * f); img[i + 1] = Math.min(255, c[1] * f); img[i + 2] = Math.min(255, c[2] * f); img[i + 3] = 255;
+    }
+  };
+}
+addPainter('pile_top', heap(false));
+addPainter('pile_side', heap(true));
+R(32400, 'pile', {
+  orient: false, tex: { top: 'pile_top', side: 'pile_side', bottom: 'pile_side' }, shape: 'boxes',
+  boxes: [[0, 0, 0, 16, 3, 16], [2, 3, 3, 13, 5, 14], [5, 5, 4, 11, 7, 10]], solid: false, opaque: false, filter: 0,
+  hardness: 0.4, sound: 'wood', ui: 'pile', drop: 0, display: 'Pile',
+  // never destroys things: empties into the inventory first; what does not fit keeps the pile (and opens it)
+  onBreak: ({ x, y, z, game }) => game.breakPile?.(x, y, z) ?? true,
+});
+BE_TYPES.pile = () => ({ items: new Array(27).fill(null) });
+UI_SCREENS.pile = (game, be, x, y, z) => game.ui?.pileScreen?.(be, x, y, z);
+
+// a book stack (Leif 2026-11-27): any books gather into one slot, up to 64, each book keeping all its data; its icon
+// is drawn per contents by ui.js (a leaning pile of spines); here only the item and a plain fallback picture
+import { registerItem as I } from '../blocks.js';
+addPainter('item_book_stack', (img, r) => {
+  const spines = [[122, 42, 36], [42, 74, 122], [74, 106, 42], [106, 58, 122], [138, 106, 36]];
+  for (let k = 0; k < 5; k++) { const c = spines[k], y0 = 12 - k * 2; for (let y = y0; y < y0 + 2; y++) for (let x = 2 + (k & 1); x < 14 - (k & 1); x++) { const i = (y * 16 + x) * 4, f = 0.85 + r() * 0.2; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; } }
+});
+I(32401, 'book_stack', { icon: 'item_book_stack', maxStack: 1, bundle: true, bookStack: true, display: 'Books' });
+
+// papers (Leif: "papers and scripts forming books forming book piles forming bookshelves"): small written things
+// that gather into a folio (32402); a book crafted from them keeps them inside (ui.js craftOnce). 32403-32407.
+import { BY_NAME as BN } from '../blocks.js';
+const sheet = (ink, mark) => (img, r) => {
+  for (let y = 3; y < 14; y++) for (let x = 3; x < 13; x++) { const i = (y * 16 + x) * 4, f = 0.9 + r() * 0.1; img[i] = 236 * f; img[i + 1] = 226 * f; img[i + 2] = 196 * f; img[i + 3] = 255; }
+  for (const [x, y] of mark) { const i = (y * 16 + x) * 4; img[i] = ink[0]; img[i + 1] = ink[1]; img[i + 2] = ink[2]; }
+};
+const lines = (ys, x0 = 4, x1 = 11) => ys.flatMap(y => Array.from({ length: x1 - x0 + 1 }, (_, k) => [x0 + k, y]));
+const PAPERS = [
+  ['scroll', [60, 40, 30], lines([5, 7, 9, 11]), 'Scroll'],
+  ['note', [40, 40, 60], lines([6, 8], 4, 9), 'Note'],
+  ['letter', [60, 30, 30], [...lines([5], 4, 8), ...lines([8, 10], 4, 11)], 'Letter'],
+  ['sketch', [70, 70, 70], [[5, 10], [6, 9], [7, 8], [8, 7], [9, 8], [10, 9], [6, 11], [9, 11]], 'Sketch'],
+  ['map_fragment', [60, 90, 60], [[4, 6], [5, 6], [6, 7], [7, 7], [8, 8], [9, 10], [10, 10], [6, 11], [11, 5]], 'Map Fragment'],
+];
+PAPERS.forEach(([n, ink, mark, display], i) => { addPainter('item_' + n, sheet(ink, mark)); I(32403 + i, n, { icon: 'item_' + n, maxStack: 64, paper: true, display }); });
+addPainter('item_folio', (img, r) => {
+  for (let y = 3; y < 14; y++) for (let x = 2; x < 14; x++) { const i = (y * 16 + x) * 4, edge = y === 3 || y === 13 || x === 2 || x === 13, f = 0.9 + r() * 0.1; img[i] = (edge ? 90 : 150) * f; img[i + 1] = (edge ? 60 : 110) * f; img[i + 2] = (edge ? 36 : 70) * f; img[i + 3] = 255; }
+  for (let x = 4; x < 12; x++) { const i = (8 * 16 + x) * 4; img[i] = 236; img[i + 1] = 226; img[i + 2] = 196; }
+});
+I(32402, 'folio', { icon: 'item_folio', maxStack: 1, bundle: true, folio: true, display: 'Folio' });
+// papers from paper: ink for a note, coal for a sketch, string for a scroll; a book from any three papers and leather,
+// the papers living on inside it (ui.js craftOnce keeps them in stack.papers). Registered through HOOKS.recipes
+// (run once by recipes.js finalizeRecipes): recipes.js imports this content, so it cannot be imported here.
+HOOKS.recipes.push(({ shapeless }) => {
+  if (BN.paper !== undefined) {
+    if (BN.ink_sac !== undefined) shapeless([BN.paper, BN.ink_sac], BN.note, 1);
+    if (BN.coal !== undefined) shapeless([BN.paper, BN.coal], BN.sketch, 1);
+    if (BN.string !== undefined) shapeless([BN.paper, BN.paper, BN.string], BN.scroll, 1);
+  }
+  const P = ['paper', 'note', 'letter', 'scroll', 'sketch', 'map_fragment'].map(n => BN[n]).filter(v => v !== undefined);
+  if (BN.book !== undefined && BN.leather !== undefined) shapeless([P, P, P, BN.leather], BN.book, 1);
+});

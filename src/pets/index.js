@@ -15,7 +15,7 @@ import { system, HOOKS } from '../registry.js';
 import { TAMING, HORSE } from '../balance.js';
 import { ANIMAL_HOOKS, HORSES, SPECIES, useOnAnimal, snapshotOne, queueRestore, restore as restoreAnimal, rideTameStep } from '../animals.js';
 import { rollGenome, inheritGenome, rollHorseStats, inheritHorseStats, lifespanTicks, PET, hasQuirk } from './genome.js';
-import { installPanel } from './panel.js';
+import { installPanel, horseScreen, rideHud } from './panel.js';
 import { bondTime, bondDeed, statMods, yieldOf, petAspects, homeAspectsAt, mergeField, moodTarget, panelRows, HOME, BOND } from './bond.js';
 
 export const PETS = { uid: 1, memory: [], homes: [], roster: new Map(), lastDim: null, follow: [], game: null };
@@ -43,8 +43,18 @@ HOOKS.playerHurt.push((p, amount, cause, from, attacker) => {
 // ---------- individuals ----------
 const newUid = () => PETS.uid++;
 const baseHealth = e => (e.hs ? e.hs.health : e.type === 'greymaw' && e.tamed ? TAMING.greymaw.tameHealth : e.def?.health || 10);
+// a tamed animal's genome grows from what it already was (its individual record, src/mobs/individual.js)
+export function genomeFromIndividual(type, ind, rng = rand) {
+  const g = rollGenome(type, rng); if (!ind) return g;
+  const to01 = v => Math.max(0, Math.min(1, +((v - 0.85) / 0.3).toFixed(3)));
+  g.genes.strength = to01(ind.stats.damage); g.genes.speed = to01(ind.stats.speed); g.genes.vitality = to01(ind.stats.health);
+  const map = { limp: 'limp', frail: 'frail', cowardly: 'skittish', keen_eyed: 'keen', hardy: 'stout', strong: 'bold' };
+  const q = [...(ind.traits || []), ...(ind.defects || [])].map(k => map[k]).filter(Boolean);
+  if (q.length) g.quirks = [...new Set(q)].slice(0, PET.QUIRK_MAX);
+  return g;
+}
 export function ensurePet(e, rng = rand) {
-  if (!e.pet) e.pet = { uid: newUid(), genome: rollGenome(e.type, rng), bond: 0, happy: 0.5, ageT: 0 };
+  if (!e.pet) e.pet = { uid: newUid(), genome: genomeFromIndividual(e.type, e.ind, rng), bond: 0, happy: 0.5, ageT: 0 };
   else if (e.pet.uid >= PETS.uid) PETS.uid = e.pet.uid + 1;
   e.pet.genome ||= rollGenome(e.type, rng);
   return e.pet;
@@ -61,6 +71,7 @@ export function applyMods(e) {
   const life = lifespanTicks(p.genome), elder = (p.ageT || 0) > life * PET.ELDER;
   const m = statMods(p, elder, HORSES.has(e.type));
   e.petMods = m;
+  if (e.ind) { e.ind.taken = 1; e.ind.speed = 1; }   // the individual record stays (looks, abilities); the genome rules its numbers
   if (e.tamed) {
     const want = Math.max(1, Math.round(baseHealth(e) * m.hp + m.hpAdd));
     if (want !== e.maxHealth) { const share = e.maxHealth ? e.health / e.maxHealth : 1; e.maxHealth = want; e.health = Math.min(want, Math.max(1, Math.round(share * want))); }
@@ -85,6 +96,11 @@ ANIMAL_HOOKS.bred = (g, a, b, c, rng = rand) => {
   for (const o of [a, b]) if (o.pet && o.tamed) bondDeed(o.pet, 'fed', dayOf(g));
 };
 ANIMAL_HOOKS.owns = (g, e) => isOwner(e, ownerKey(g));
+// the horse's inventory: sneak + use on it, or the inventory key while riding it (classic)
+ANIMAL_HOOKS.inventory = (g, e) => (e.tamed && isOwner(e, ownerKey(g)) ? horseScreen(g, e, e.pet ? panelRows(e, e.pet) : []) : false);
+HOOKS.inventory.push(g => { const e = g.player?.riding?.() || ridden(g); return e && HORSES.has(e.type) && e.tamed ? ANIMAL_HOOKS.inventory(g, e) : undefined; });
+HOOKS.render.push(g => rideHud(g, ridden(g)));
+function ridden(g) { for (const e of g.entities?.list || []) if (e.rider && e.rider === g.player && !e.dead) return e; return null; }
 ANIMAL_HOOKS.fed = (g, e, r) => { if (e.tamed && e.pet && r !== 'tame-fail') bondDeed(e.pet, 'fed', dayOf(g)); };
 ANIMAL_HOOKS.panel = (g, e) => {
   if (!isOwner(e, ownerKey(g)) || !e.pet) return false;
@@ -193,6 +209,31 @@ export function catGift(g, rng = rand) {
   return out;
 }
 
+// ---------- llama caravans: a led llama draws the llamas near it into a line (classic: 9 blocks, up to 10) ----------
+export function caravans(g, E) {
+  const L = HORSE.llama, llamas = E.list.filter(e => e.type === 'packhorn' && !e.dead);
+  if (!llamas.length) return 0;
+  const byId = new Map(llamas.map(e => [e.id, e]));
+  const rootOf = e => { let r = e, k = 0; while (r?.caravan && k++ < L.caravanMax) r = byId.get(r.caravan); return r; };
+  const lengthOf = root => llamas.filter(o => rootOf(o) === root).length;
+  let n = 0;
+  for (const e of llamas) {
+    if (e.leash) { e.caravan = null; continue; }
+    const head = e.caravan && byId.get(e.caravan), root = head && rootOf(head);
+    if (head && (!root?.leash || Math.hypot(head.pos.x - e.pos.x, head.pos.z - e.pos.z) > 16)) e.caravan = null;
+    if (!e.caravan) {   // join the tail of a led line within reach
+      for (const o of llamas) {
+        if (o === e || !(o.leash || o.caravan) || llamas.some(x => x.caravan === o.id)) continue;
+        const r = rootOf(o); if (!r?.leash || rootOf(o) === e || lengthOf(r) >= L.caravanMax) continue;
+        if (Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < L.caravan) { e.caravan = o.id; break; }
+      }
+    }
+    const h = e.caravan && byId.get(e.caravan);
+    if (h && e.vel) { const dx = h.pos.x - e.pos.x, dz = h.pos.z - e.pos.z, d = Math.hypot(dx, dz); if (d > L.gap) { const k = Math.min(0.1, (d - L.gap) * 0.03); e.vel.x += dx / d * k; e.vel.z += dz / d * k; if (h.pos.y - e.pos.y > 0.6 && e.onGround) e.vel.y = 0.42; } n++; }
+  }
+  return n;
+}
+
 // ---------- portals: following pets come along, the rest wait where they were ----------
 function travelled(g) {
   const list = g.entities?.list || [], here = new Set(list.filter(e => e.pet).map(e => e.pet.uid)), stay = [];
@@ -252,10 +293,12 @@ export const petsSystem = system({
       }
       if (e.tamed && !e.pet) { ensurePet(e); if (e.owner === 'player') e.owner = ownerKey(g); applyMods(e); }
       if (e.tamed && step && e.pet) stepPet(g, e);
+      if (step && e.model) { if (e.model.saddle) e.model.saddle.visible = !!e.saddled; if (e.model.packs) e.model.packs.visible = !!e.chest; }
       // the owner's last target (a melee hit by the player marks it, entities.js damage)
       if (e.playerHitAt !== undefined && e.playerHitAt >= t - 1 && !e.tamed) { const f = foesOf(g, ownerKey(g)); f.target = e; f.targetAt = e.playerHitAt; }
     }
     if (t % 4 === 0) scareCreepers(E);
+    caravans(g, E);
   },
   save() { return { uid: PETS.uid, memory: PETS.memory, follow: PETS.follow.map(r => r.snap) }; },
   load(o) {

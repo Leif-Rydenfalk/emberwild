@@ -28,3 +28,26 @@ addPainter('faint_moss', (i, r) => { for (let y = 0; y < 16; y++) for (let x = 0
 addPainter('pale_glowcap', (i, r) => { for (let k = 0; k < i.length; k++) i[k] = 0; for (const [cx, h, w] of [[5, 7, 3], [10, 10, 4]]) { for (let y = 15; y > 15 - h; y--) px(i, cx, y, hex('#d8d0c0')); for (let x = cx - w; x <= cx + w; x++) for (let y = 15 - h - 2; y <= 15 - h; y++) if (Math.abs(x - cx) + (15 - h - y) <= w) px(i, x, y, shade(hex('#cfe8e0'), 0.85 + r() * 0.25)); } });
 addPainter('lantern_root', (i, r) => { for (let k = 0; k < i.length; k++) i[k] = 0; let x = 7; for (let y = 0; y < 16; y++) { px(i, x, y, shade(hex('#6a5038'), 0.8 + r() * 0.3)); if (y % 5 === 3) { px(i, x - 1, y, hex('#ffd88a')); px(i, x + 1, y, hex('#ffe0a0')); px(i, x, y + 1, hex('#ffcc70')); } if (r() < 0.25) x += r() < 0.5 ? 1 : -1; x = Math.max(3, Math.min(12, x)); } });
 addPainter('wall_fungus', (i, r) => { for (let k = 0; k < i.length; k++) i[k] = 0; for (const [cy, w] of [[5, 5], [9, 4], [12, 3]]) for (let x = 8 - w; x <= 8 + w; x++) { px(i, x, cy, shade(hex('#a8c870'), 0.85 + r() * 0.2)); px(i, x, cy + 1, shade(hex('#6a8a40'), 0.9)); } for (let k = 0; k < 4; k++) px(i, 3 + (r() * 10) | 0, 4 + (r() * 9) | 0, hex('#e0ffb0')); });
+
+// ---- road furniture and path stairs (ids 32300-32399, worldgen builder) ----
+// Stairs follow the house convention (name_stairs_<dir>, dir 0 high side +x, 1 -x, 2 +z, 3 -z; the id is the facing),
+// slabs the bottom/top pair. Tiles are the existing path, gravel and cobble tiles.
+import { registerBlock as RB } from '../blocks.js';
+const STAIR_HI = [[8, 8, 0, 16, 16, 16], [0, 8, 0, 8, 16, 16], [0, 8, 8, 16, 16, 16], [0, 8, 0, 16, 16, 8]];
+const pathFamilies = [
+  ['dirt_path', 32300, { top: 'trodden_path', side: 'trodden_path_side', bottom: 'dirt' }, 'shovel', 'gravel', 'Dirt Path'],
+  ['gravel_path', 32306, 'gravel', 'shovel', 'gravel', 'Gravel Path'],
+  ['cobble_path', 32312, 'cobblestone', 'pick', 'stone', 'Cobbled Path'],
+];
+for (const [m, b, tex, tool, sound, disp] of pathFamilies) {
+  for (let dir = 0; dir < 4; dir++) RB(b + dir, `${m}_stairs_${dir}`, { tex, shape: 'boxes', boxes: [[0, 0, 0, 16, 8, 16], STAIR_HI[dir]], hardness: 0.8, tool, sound, orient: false, drop: b, display: disp + ' Stairs', hidden: dir > 0 });
+  RB(b + 4, `${m}_slab`, { tex, shape: 'boxes', boxes: [[0, 0, 0, 16, 8, 16]], hardness: 0.6, tool, sound, orient: false, slab: m, display: disp + ' Slab' });
+  RB(b + 5, `${m}_slab_top`, { tex, shape: 'boxes', boxes: [[0, 8, 0, 16, 16, 16]], hardness: 0.6, tool, sound, orient: false, slab: m, drop: b + 4, hidden: true, display: disp + ' Slab' });
+}
+// a signpost at a junction: names of the places its roads lead to (WorldGen.loreAt answers from the plan)
+RB(32318, 'road_signpost', { tex: 'oak_planks', shape: 'boxes', boxes: [[7, 0, 7, 9, 16, 9], [1, 11, 7, 15, 14, 8], [7, 7, 1, 8, 10, 15]], hardness: 1, tool: 'axe', sound: 'wood', orient: false, ui: 'lore', display: 'Signpost' });
+RB(32319, 'milestone', { tex: { top: 'cobblestone', side: 'mossy_cobblestone' }, shape: 'boxes', boxes: [[4, 0, 4, 12, 12, 12]], hardness: 2, tool: 'pick', orient: false, display: 'Milestone' });
+RB(32320, 'boundary_stone', { tex: { top: 'stone_bricks', side: 'mossy_stone_bricks' }, shape: 'boxes', boxes: [[4, 0, 5, 12, 16, 11]], hardness: 2.5, tool: 'pick', orient: false, ui: 'lore', display: 'Boundary Stone' });
+RB(32321, 'wayside_bench', { tex: 'oak_planks', shape: 'boxes', boxes: [[0, 6, 2, 16, 8, 14], [1, 0, 3, 3, 6, 13], [13, 0, 3, 15, 6, 13]], hardness: 1, tool: 'axe', sound: 'wood', orient: false, display: 'Wayside Bench' });
+RB(32322, 'water_trough', { tex: { top: 'water', side: 'oak_planks', bottom: 'oak_planks' }, shape: 'boxes', boxes: [[0, 0, 2, 16, 8, 14]], hardness: 1, tool: 'axe', sound: 'wood', orient: false, display: 'Water Trough' });
+RB(32323, 'broken_wheel', { tex: { top: 'oak_log_top', side: 'oak_log' }, shape: 'boxes', boxes: [[1, 0, 1, 15, 2, 15]], solid: false, hardness: 0.5, tool: 'axe', sound: 'wood', orient: false, display: 'Broken Wheel' });

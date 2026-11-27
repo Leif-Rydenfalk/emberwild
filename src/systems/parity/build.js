@@ -3,12 +3,14 @@
 // and glazed in the kiln; travel chests that keep what they hold (shulker box); the rift chest, one private store
 // that every rift chest opens (ender chest); recipe unlocks when you first hold an ingredient.
 import * as BAL from '../../balance.js';
+import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, UI_SCREENS } from '../../registry.js';
 import { shaped, shapeless, SMELT, RECIPES } from '../../recipes.js';
 import { FAMILY, COLOR_IDS } from '../../content/imported.js';
 import { COLOR_BEDS } from '../../content/parity.js';
 import { tag } from '../../materials.js';
+import { familyOf, bundleAccepts, isBookStack, CAPACITY, sortBooks } from '../../stacking.js';   // a bundle holds one family (Leif 2026-11-27)
 import { orientedId, orientable, facingToward, sixWay, baseOf } from '../../orient.js';
 
 // ---------------------------------------------------------------- stairs and slabs
@@ -157,20 +159,23 @@ export function weightOf(st) {
   return (BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64)) * (st.n || 1);
 }
 export function bundleWeight(b) { return (b.items || []).reduce((t, x) => t + weightOf(x), 0); }
+// Leif 2026-11-27: "completely different items like iron ore, copper ingots and beds cannot be bundled together":
+// only things with a bundle family go in (src/stacking.js), never blocks, beds, tools, armour or other bundles
 export function bundleable(st) {
   const d = st && ITEMS[st.id];
-  if (!d || d.noNest) return false;   // travel chests stay out (classic shulker rule)
-  if (isBundleDef(d)) return true;
-  return true;
+  if (!d || d.noNest || isBundleDef(d)) return false;
+  return !!familyOf(st.id);
 }
 export function bundlePut(b, st) {
   b.items ||= [];
-  if (st === b) return 0;
-  const per = st.items && isBundleDef(ITEMS[st.id]) ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
-  const room = BUNDLE.cap - bundleWeight(b), k = Math.min(st.n, Math.floor(room / per + 1e-9)); if (k <= 0) return 0;
-  const { n, ...extra } = st, plain = !Object.keys(extra).some(key => key !== 'id');
-  const same = plain && b.items.find(x => x.id === st.id && Object.keys(x).length === 2 && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
-  if (same) same.n += k; else b.items.push({ ...extra, id: st.id, n: k });
+  if (st === b || !bundleAccepts(b, st)) return 0;   // one family per bundle, fixed by its first thing
+  const books = isBookStack(b);   // a book stack counts books (64), each keeping its own full data
+  const per = books ? 1 : st.items && isBundleDef(ITEMS[st.id]) ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
+  const room = books ? CAPACITY - countThings(b) : BUNDLE.cap - bundleWeight(b), k = Math.min(st.n, Math.floor(room / per + 1e-9)); if (k <= 0) return 0;
+  const { n, ...extra } = st, plain = !st.items;   // similar things bundle together, each keeping its essence
+  const same = plain && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st) && x.n + k <= (ITEMS[st.id]?.maxStack || 64));
+  if (same) { mixInto(same, st, k); same.n += k; } else if (books) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); } else b.items.push(st.items ? { ...extra, id: st.id, n: k } : tailCopy(st, k));
+  if (books) b.items = sortBooks(b.items);   // by category, rarity, quality
   st.n -= k; return k;
 }
 // the watchdog counts what a bundle (or a travel chest) holds, all the way down, so nested bundles are covered too

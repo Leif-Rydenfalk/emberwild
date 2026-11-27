@@ -12,6 +12,9 @@ import { levelSite, surfaceFor, vines, curtain, tower } from './arch.js';
 import { houseSpec, placeHouse, chapel } from './houses.js';
 import { well, path, planCastle } from './castle.js';
 import { cistern, complex, connectDown } from './below.js';
+import { planTown } from './town.js';
+import { TYPES, CLASS, derive } from './params.js';
+import { buildType, marketStall, STALL_GOODS } from './buildings.js';
 import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
@@ -25,6 +28,8 @@ export function stationFor(role, rng) {
 }
 
 export function planVillage(site, T, seed) {
+  // towns and cities: a 2D plan first (wards, lanes, walls, plots with parametric buildings), then blocks
+  if (site.size === 'town' || site.size === 'city') return planTown(site, T, seed);
   const plan = new Plan(site, T), rng = new Rand(site.id, 7201, seed);
   const biome = site.biome || T.biome(site.x, site.z), group = biomeGroup(biome);
   const living = !!site.living || !!site.restore;   // restore: the same town, rebuilt and lived in
@@ -61,81 +66,8 @@ export function planVillage(site, T, seed) {
   well(plan, wellAt[0], wellAt[1], y0, P, story);
   { const cisR = rng.sub(31), roll = rng.f(); if (roll < (living ? 0.25 : 0.5)) cistern(plan, wellAt[0], wellAt[1], y0, P, story, cisR); }   // same draws whatever the state
   for (const [a, b] of [[-pr + 1, -pr + 1], [pr - 1, pr - 1]]) if (living || lampRolls.shift() < 0.4) { plan.put(cx + a, y0 + 1, cz + b, P.W.fence); plan.put(cx + a, y0 + 2, cz + b, living ? P.lantern : P.W.fence); }
-  // ---- organic growth (cities): the castle at the heart on the highest central ground, the market square
-  // before its gate, lanes grown outward by branching walkers that follow the contours (never straight for
-  // long), forks, dead ends and little squares where lanes meet; importance (width) falls with each branch
-  function growCity() {
-    // the castle: highest ground within a short walk of the square
-    let best = null;
-    for (let k = 0; k < 16; k++) { const a = k / 16 * 6.283, d = pr + 34, x = Math.round(cx + Math.cos(a) * d), z = Math.round(cz + Math.sin(a) * d), g = gy(x, z), w = T.water(x, z); if (w > g) continue; if (!best || g > best.g) best = { x, z, g, a }; }
-    if (best) {
-      const cs = { type: 'castle', kind: 'castle', x: best.x, z: best.z, y: best.g, id: (plan.id * 13 + 7) | 0, size: 'medium', state: living ? 'held' : story.rebuilding ? 'rebuilding' : 'fallen', living, heraldry: story.heraldry,
-        facing: Math.abs(cx - best.x) > Math.abs(cz - best.z) ? (cx > best.x ? 0 : 1) : (cz > best.z ? 2 : 3) };
-      const cp = planCastle(cs, T, seed);
-      plan.merge(cp); plan.castle = { x: cs.x, z: cs.z, size: cs.size };
-      const cr = Math.max(cp.bb.x1 - cp.bb.x0, cp.bb.z1 - cp.bb.z0) >> 1;
-      occ.add(box(cs.x - Math.min(cr, 40), y0 - 30, cs.z - Math.min(cr, 40), cs.x + Math.min(cr, 40), y0 + 60, cs.z + Math.min(cr, 40)), 'castle');
-    }
-    // walkers: start round the square, away from the castle
-    const cells = new Set(), key = (x, z) => (x >> 1) + ',' + (z >> 1), walkers = [];
-    const ca = best ? Math.atan2(best.z - cz, best.x - cx) : 0;
-    const starts = rng.int(4, 6);
-    for (let k = 0; k < starts; k++) { const a = ca + Math.PI * (0.35 + 1.3 * (k + 0.5) / starts) + rng.range(-0.2, 0.2); walkers.push({ x: cx + Math.cos(a) * (pr + 1), z: cz + Math.sin(a) * (pr + 1), a, lvl: 0, pts: [], since: 0 }); }
-    let budget = Math.round(R * (size === 'city' ? 30 : 12)), squares = 0;
-    while (walkers.length && budget > 0) {
-      walkers.sort((p, q) => Math.hypot(p.x - cx, p.z - cz) - Math.hypot(q.x - cx, q.z - cz));   // grow ring by ring: the inner lanes first
-      const w = walkers.shift();
-      for (let step = 0; step < 6 && budget > 0; step++, budget--) {
-        // follow the contour: of three headings take the one whose ground changes least, bend every few steps
-        const g0 = gy(Math.round(w.x), Math.round(w.z));
-        const cand = [-0.35, 0, 0.35].map(d => { const a = w.a + d + rng.range(-0.08, 0.08), nx = w.x + Math.cos(a) * 3, nz = w.z + Math.sin(a) * 3; return [Math.abs(gy(Math.round(nx), Math.round(nz)) - g0) + (d === 0 && w.since > 3 ? 1.5 : 0) + Math.abs(d) * 0.3, a, nx, nz]; });
-        cand.sort((p, q) => p[0] - q[0]);
-        const [cost, a, nx, nz] = cand[0];
-        const x = Math.round(nx), z = Math.round(nz), d = Math.hypot(x - cx, z - cz);
-        if (d > R || T.water(x, z) > gy(x, z) || cost > 4) { w.dead = true; break; }   // edge, water, cliff: a dead end
-        w.since = Math.abs(a - w.a) < 0.05 ? w.since + 1 : 0; w.a = a; w.x = nx; w.z = nz;
-        const k = key(x, z);
-        if (cells.has(k) && w.pts.length > 2) { w.pts.push([x, z]); w.joined = true; if (squares < 8 && rng.chance(0.3)) { squares++; plan.squares = (plan.squares || []).concat([[x, z]]); } break; }   // met another lane: a junction
-        cells.add(k); w.pts.push([x, z]);
-        // forks: a side lane now and then (less often for minor lanes), off to either side
-        if (w.pts.length > 3 && rng.chance(w.lvl === 0 ? 0.16 : w.lvl === 1 ? 0.1 : 0.05) && w.lvl < 3) walkers.push({ x: nx, z: nz, a: a + rng.pick([-1, 1]) * rng.range(1.0, 1.6), lvl: w.lvl + 1, pts: [[x, z]], since: 0 });
-      }
-      if (!w.dead && !w.joined && budget > 0 && w.pts.length < (w.lvl === 0 ? 60 : w.lvl === 1 ? 30 : 14)) walkers.push(w);
-      else if (w.pts.length > 2) lanes.push({ pts: w.pts, a: w.a, lvl: w.lvl, branch: w.lvl > 0 });
-    }
-    for (const w of walkers) if (w.pts.length > 2) lanes.push({ pts: w.pts, a: w.a, lvl: w.lvl, branch: w.lvl > 0 });
-    // plots fill the core first: lanes in order of their start's distance from the square
-    lanes.sort((p, q) => Math.hypot(p.pts[0][0] - cx, p.pts[0][1] - cz) - Math.hypot(q.pts[0][0] - cx, q.pts[0][1] - cz));
-  }
-  // ring walls round a grown city: the old core's wall and, outside it, the newer outer wall; gates where
-  // lanes pass, towers along the ring
-  function ringWalls() {
-    const rings = [Math.round(R * 0.5), R + 8], Dd = new Decay(P, rng, story);
-    const laneAt = new Set(); for (const L of lanes) for (const [x, z] of L.pts) laneAt.add((x >> 1) + ',' + (z >> 1));
-    rings.forEach((WR, ri) => {
-      if (ri === 1 && !rng.chance(0.7)) return;   // the outer wall is not always built
-      const h = ri ? 7 : 6, n = Math.round(WR * 6.283);
-      plan.op(cx - WR - 2, y0 - 30, cz - WR - 2, cx + WR + 2, y0 + 30, cz + WR + 2, c => {
-        for (let k = 0; k < n; k++) {
-          const a = k / n * 6.283, x = Math.round(cx + Math.cos(a) * WR), z = Math.round(cz + Math.sin(a) * WR);
-          if (x < c.x0 || x > c.x1 || z < c.z0 || z > c.z1) continue;
-          let gate = false; for (let o = -2; o <= 2 && !gate; o++) for (let p = -2; p <= 2 && !gate; p++) if (laneAt.has(((x + o) >> 1) + ',' + ((z + p) >> 1))) gate = true;
-          const g = c.ground(x, z);
-          for (let q = g - 1; q <= g + h + 1; q++) {
-            let b = q <= g + h ? P.stone(x, q, z) : ((k & 1) ? P.stone(x, q, z) : 0);
-            if (gate && q > g && q <= g + 4) b = 0;
-            if (!Dd.keep(x, q, z, g + h + 1, g)) b = 0;
-            c.set(x, q, z, b);
-          }
-        }
-      }, 1);
-      const nt = Math.max(6, Math.round(WR / 12));
-      for (let k = 0; k < nt; k++) { const a = k / nt * 6.283 + 0.2, tx = Math.round(cx + Math.cos(a) * WR), tz = Math.round(cz + Math.sin(a) * WR); if (laneAt.has((tx >> 1) + ',' + (tz >> 1))) continue; tower(plan, { cx: tx, cz: tz, y: gy(tx, tz), h: h + 4, r: 2, shape: rng.pick(['round', 'square']), roof: P.R.name === 'flat' ? 'flat' : 'cone', P, D: Dd, door: [], stairs: false, R: P.R, banner: P.banner(true), seed: P.seed + tx * 3 + tz, roofLoss: living ? 0 : 0.4 * sev }); }
-    });
-    site.r = Math.max(site.r, R + 16);
-  }
   // ---- lanes: 2-4 winding roads out from the plaza ----
-  const nRoads = size === 'city' ? rng.int(5, 7) : size === 'town' ? rng.int(4, 5) : rng.int(2, 4), a0 = rng.f() * 6.283, lanes = [];
+  const nRoads = size === 'hamlet' ? rng.int(2, 3) : rng.int(3, 5), a0 = rng.f() * 6.283, lanes = [];
   for (let k = 0; k < (size === 'city' ? 0 : nRoads); k++) {
     let a = a0 + k * 6.283 / nRoads + rng.range(-0.4, 0.4), x = cx + Math.cos(a) * pr, z = cz + Math.sin(a) * pr;
     const pts = [[Math.round(x), Math.round(z)]], len = R - pr + rng.int(0, 8);
@@ -145,7 +77,7 @@ export function planVillage(site, T, seed) {
     if (size === 'town' && pts.length > 8) for (let b = 3; b < pts.length - 3; b += rng.int(5, 7)) { let sa = a + rng.pick([-1.5, 1.5]), sx = pts[b][0], sz = pts[b][1]; const sp = [pts[b].slice()]; for (let t = 0; t < R * (size === 'city' ? 0.7 : 0.45); t += 3) { sa += rng.range(-0.15, 0.15); sx += Math.cos(sa) * 3; sz += Math.sin(sa) * 3; if (Math.hypot(sx - cx, sz - cz) > R) break; sp.push([Math.round(sx), Math.round(sz)]); } if (sp.length > 3) lanes.push({ pts: sp, a: sa, branch: true }); }
     lanes.push({ pts, a });
     // a branch lane sometimes
-    if (rng.chance(0.4) && pts.length > 6) { const m = pts[Math.floor(pts.length / 2)]; let b = a + rng.pick([-1.3, 1.3]), bx = m[0], bz = m[1]; const bp = [m.slice()]; for (let s = 0; s < len * 0.5; s += 3) { b += rng.range(-0.2, 0.2); bx += Math.cos(b) * 3; bz += Math.sin(b) * 3; bp.push([Math.round(bx), Math.round(bz)]); } lanes.push({ pts: bp, a: b, branch: true }); }
+    if (rng.chance(0.65) && pts.length > 6) { const m = pts[Math.floor(pts.length / 2)]; let b = a + rng.pick([-1.3, 1.3]), bx = m[0], bz = m[1]; const bp = [m.slice()]; for (let s = 0; s < len * 0.5; s += 3) { b += rng.range(-0.2, 0.2); bx += Math.cos(b) * 3; bz += Math.sin(b) * 3; bp.push([Math.round(bx), Math.round(bz)]); } lanes.push({ pts: bp, a: b, branch: true }); }
   }
   // a slot along a river: the main lane follows the bank, a few paces up from the water
   if (site.river && site.river.length >= 2) {
@@ -154,15 +86,30 @@ export function planVillage(site, T, seed) {
     for (let t = 0; t <= L; t += 3) { const x = Math.round(ax + (bx - ax) * t / L + nx * sd * 7), z = Math.round(az + (bz - az) * t / L + nz * sd * 7); if (Math.hypot(x - cx, z - cz) <= R + 10) pts.push([x, z]); }
     if (pts.length > 3) lanes.unshift({ pts, a: Math.atan2(bz - az, bx - ax), river: true });
   }
-  // cities grow: a castle at the heart, lanes branching outward from its gate and the square (growCity)
-  if (size === 'city') growCity();
   // reserve lane cells so plots keep off the street
   for (const L of lanes) for (const [x, z] of L.pts) occ.add(box(x - 1, y0 - 20, z - 1, x + 1, y0 + 30, z + 1), 'lane');
+  // ---- the market round the plaza: every village has one (Leif: markets are central), stalls by trade ----
+  {
+    const n = size === 'hamlet' ? rng.int(2, 3) : rng.int(4, 7), goods = Object.keys(STALL_GOODS);
+    for (let k = 0, made = 0; k < n * 4 && made < n; k++) {
+      const a = rng.f() * 6.283, ring = pr + 3 + Math.floor(k / n) * 2, sx = Math.round(cx + Math.cos(a) * ring), sz = Math.round(cz + Math.sin(a) * ring);
+      const bb = box(sx - 2, y0, sz - 1, sx + 2, y0 + 4, sz + 1);
+      if (!occ.test(bb, 1)) continue;
+      made++;
+      const awn = rng.pick(['red_wool', 'yellow_wool', 'blue_wool', 'white_wool', 'green_wool', 'orange_wool'].map(n2 => B[n2]).filter(Boolean)), kind = rng.pick(goods);
+      occ.add(Object.assign(bb, { kind }), 'stall');
+      marketStall(plan, sx, sz, gy(sx, sz), true, kind, P, living, awn, P.seed + k);
+    }
+  }
   // ---- buildings along the lanes ----
   const roles = [];
+  const vWealth = (() => { const wr = new Rand(site.id, 7209, seed), C = CLASS[size] || CLASS.village; return wr.range(C.wealth[0], C.wealth[1]) + (living ? 0.1 : 0) * 0; })();
   const nB = site.size ? { hamlet: rng.int(5, 10), village: rng.int(15, 30), town: rng.int(40, 70), city: rng.int(90, 140) }[size] : Math.round((R / 40) * rng.int(7, 14));
-  roles.push('smithy'); if (rng.chance(0.8)) roles.push('chapel'); if (rng.chance(0.6)) roles.push('tavern'); if (rng.chance(0.6)) roles.push('granary');
-  for (let k = roles.length; k < nB; k++) roles.push(rng.wpick({ cottage: 5, hut: 3, townhouse: 2, longhouse: 1.5, farmhouse: 2, shop: 1.5 }));
+  roles.push('smithy'); if (size !== 'hamlet') roles.push('windmill', 'bakery'); if (rng.chance(0.8)) roles.push('chapel'); if (rng.chance(0.6)) roles.push('tavern'); if (rng.chance(0.6)) roles.push('granary');
+  // the rest from the village's own mix of building types (each built by its type's grammar, params.js / buildings.js)
+  const MIX = size === 'hamlet' ? { cottage: 5, hut: 4, longhouse: 1.5, farmhouse: 2.5, garden: 0.8, well: 0.4, barn: 0.8, windmill: 0.4, granary: 0.4 }
+    : { cottage: 5, hut: 3, jettied_cottage: 1, townhouse: 1, longhouse: 1.5, farmhouse: 2, shop: 1.2, bakery: 0.7, carpenter: 0.6, weaver: 0.5, potter: 0.5, herbalist: 0.5, cooper: 0.4, butcher: 0.4, tannery: 0.4, well: 0.5, garden: 0.8, ruin: 0.5, barn: 0.8, stable: 0.4, windmill: 0.8, granary: 0.5, orchard: 0.5 };
+  for (let k = roles.length; k < nB; k++) roles.push(rng.wpick(MIX));
   rng.shuffle(roles);
   const trades = rng.shuffle(['butchery', 'tannery', 'mason', 'weaver', 'fletcher', 'cartographer', 'library', 'dock', 'farmhouse']);
   const houses = [];
@@ -170,15 +117,8 @@ export function planVillage(site, T, seed) {
   // districts (towns and cities): the market round the square, craftsmen in one quarter, the temple
   // quarter, homes, and (cities) the poor quarter at the edge; the docks go by the water (below)
   const dA = rng.f() * 6.283, temple = { done: false };
-  const districtRole = (x, z, L) => {
+  const districtRole = (x, z) => {
     const d = Math.hypot(x - cx, z - cz) / R, sec = Math.floor((((Math.atan2(z - cz, x - cx) - dA) % 6.283 + 6.283) % 6.283) / 1.5708);
-    if (size === 'city') {   // districts emerge from growth: market by the square, craftsmen on the main lanes, huts at the edge
-      if (d < 0.3) return rng.wpick({ shop: 4, tavern: 1.5, townhouse: 3 });
-      if (!temple.done && d < 0.6 && gy(x, z) >= y0 + 3) { temple.done = true; return 'chapel'; }   // the temple on a rise
-      if (d > 0.8) return rng.wpick({ hut: 5, cottage: 3, farmhouse: 1 });
-      if (L && L.lvl === 0) return rng.wpick({ smithy: 3, shop: 2, granary: 1.5, longhouse: 1.5, tavern: 1 });
-      return rng.wpick({ townhouse: 3, cottage: 4, longhouse: 1.5 });
-    }
     if (d < 0.38) return rng.wpick({ shop: 4, tavern: 1.5, townhouse: 3 });
     if (size === 'city' && d > 0.82) return rng.wpick({ hut: 5, cottage: 2 });
     if (sec === 0) return rng.wpick({ smithy: 3, shop: 2, granary: 1.5, longhouse: 1.5 });
@@ -191,9 +131,11 @@ export function planVillage(site, T, seed) {
       const tx = qx - px, tz = qz - pz, side = (tries & 1) ? -1 : 1;
       // perpendicular to the lane
       let nx = -tz * side, nz = tx * side; const nl = Math.hypot(nx, nz) || 1; nx /= nl; nz /= nl;
-      const role = big ? districtRole(px, pz, L) : roles[0];
-      const spec = role === 'chapel' ? null : houseSpec(rng.sub(100 + houses.length), role, P, story);
-      const depth = spec ? Math.max(spec.w, spec.d) : 16;
+      const role = big ? districtRole(px, pz) : roles[0];
+      const type = role === 'shop' ? 'workshop_house' : TYPES[role] ? role : 'cottage';
+      const spec = role === 'chapel' ? null : derive(type, { cls: size === 'hamlet' ? 'hamlet' : 'village', wealth: vWealth, ward: 'green', wardWealth: 0, core: Math.hypot(px - cx, pz - cz) < R * 0.4, group, edge: Math.min(1, Math.hypot(px - cx, pz - cz) / R) }, rng.sub(100 + houses.length));
+      if (spec) { spec.yd = Math.min(spec.yd, 3); if (!spec.yd) spec.yard = []; }
+      const depth = spec ? Math.max(spec.w, spec.d + spec.yd) : 16;
       const off = (depth >> 1) + 4 + rng.int(0, 2);
       const hx = Math.round(px + nx * off), hz = Math.round(pz + nz * off);
       if (Math.hypot(hx - cx, hz - cz) > R + 4) continue;
@@ -201,7 +143,7 @@ export function planVillage(site, T, seed) {
       const door = Math.abs(nx) > Math.abs(nz) ? (nx > 0 ? 1 : 0) : (nz > 0 ? 3 : 2);
       const half = (depth >> 1) + 1;
       const bb = box(hx - half, y0 - 20, hz - half, hx + half, y0 + 30, hz + half);
-      if (!occ.test(bb, 1)) continue;
+      if (!occ.test(bb, 1)) { if (roles.length > 1) roles.push(roles.shift()); continue; }   // too big here: try the next building
       // floor follows the land at the plot: median of five samples
       const hs = [gy(hx, hz), gy(hx - half, hz - half), gy(hx + half, hz - half), gy(hx - half, hz + half), gy(hx + half, hz + half)].sort((a, b) => a - b);
       const fy = hs[2];
@@ -220,13 +162,21 @@ export function planVillage(site, T, seed) {
       // fate (all draws above are made first, so the layout is the ruin's own)
       if (site.restore) Object.assign(hStory, { living: true, severity: 0, age: 'pristine', flags: {} });
       const HP = makePalette(hr.sub(1), biome, hStory, { stone: P.stoneK, wood: hr.chance(0.85) ? P.woodK : undefined, roof: hr.chance(0.7) ? P.roofK : undefined });
-      if (size === 'city' && spec) spec.style = Math.hypot(hx - cx, hz - cz) < R * 0.45 ? hr.pick(['stone', 'stone', 'mixed']) : hr.pick(['timber', 'plank', 'timber']);   // the old core in stone, the outskirts in timber
       const HD = new Decay(HP, hr, hStory);
       const trade = role === 'smithy' ? 'smithy' : role === 'tavern' ? 'tavern' : role === 'granary' ? 'granary' : (trades.length && hr.chance(0.6) ? trades.shift() : role);
-      const ctx = { P: HP, D: HD, story: hStory, rng: hr, seed: HP.seed, ground: surf, work: living ? stationFor(trade, hr) : (hr.chance(0.3) ? stationFor(trade, hr) : null), role };
+      const wRoll = hr.f(), wPick = stationFor(trade, hr);   // drawn whatever the state (a restored village keeps its layout)
+      const ctx = { P: HP, D: HD, story: hStory, rng: hr, seed: HP.seed, ground: surf, work: living || wRoll < 0.3 ? wPick : null, role };
       let s;
       if (role === 'chapel') s = chapel(plan, hx, hz, fy, door, ctx);
-      else s = placeHouse(plan, spec, hx, hz, fy, door, ctx);
+      else {
+        // the building at the front of its plot (long side along the lane), the yard behind
+        const [ddx, ddz] = DIRS[door], fw = door < 2 ? spec.w : spec.w, bd = spec.d, ex = door < 2 ? bd : fw, ez = door < 2 ? fw : bd;
+        const bx0 = hx - (ex >> 1) + (ddx ? Math.round(ddx * spec.yd / 2) : 0), bz0 = hz - (ez >> 1) + (ddz ? Math.round(ddz * spec.yd / 2) : 0);
+        const b = [bx0, bz0, bx0 + ex - 1, bz0 + ez - 1];
+        const plot = { b, door, x0: Math.min(b[0], ddx < 0 ? b[2] + 1 : b[0] - (ddx > 0 ? spec.yd : 0)), x1: Math.max(b[2], ddx < 0 ? b[2] + spec.yd : b[2]), z0: Math.min(b[1], ddz > 0 ? b[1] - spec.yd : b[1]), z1: Math.max(b[3], ddz < 0 ? b[3] + spec.yd : b[3]) };
+        s = buildType(plan, plot, spec, { P, biome, story: hStory, rng: hr, seed: HP.seed, surf, y: fy, T, work: ctx.work });
+        s.type = type;
+      }
       s.trade = trade; s.role = role;
       houses.push(s);
       // path from the door to the lane
@@ -242,23 +192,6 @@ export function planVillage(site, T, seed) {
     connectDown(plan, ci.x0, ci.z1 - 2, ci.cy - 1, lv, P, rng, 'refuge', [ci.x1, h.y + 1, ci.z0]); } }
   // ---- lanes on the land (after the plots so paths run up to doors) ----
   for (const L of lanes) for (let k = 0; k + 1 < L.pts.length; k++) path(plan, L.pts[k][0], L.pts[k][1], L.pts[k + 1][0], L.pts[k + 1][1], null, P, living, 1);
-  // ---- market stalls round the plaza ----
-  if (big || rng.chance(0.7)) {
-    const n = size === 'city' ? rng.int(10, 16) : size === 'town' ? rng.int(6, 10) : rng.int(2, 4);
-    for (let k = 0, made = 0; k < n * 4 && made < n; k++) {
-      const a = rng.f() * 6.283, ring = pr + 3 + (k >= n * 2 ? 4 : 0), sx = Math.round(cx + Math.cos(a) * ring), sz = Math.round(cz + Math.sin(a) * ring);
-      const bb = box(sx - 2, y0, sz - 1, sx + 2, y0 + 4, sz + 1);
-      if (!occ.test(bb, 1)) continue;
-      occ.add(bb, 'stall'); made++;
-      const awn = rng.pick(['red_wool', 'yellow_wool', 'blue_wool', 'white_wool', 'green_wool', 'orange_wool'].map(n => B[n]).filter(Boolean));
-      const g = gy(sx, sz);
-      plan.op(sx - 2, g, sz - 1, sx + 2, g + 4, sz + 1, c => {
-        for (const [a2, b2] of [[-2, -1], [2, -1], [-2, 1], [2, 1]]) for (let q = 1; q <= 3; q++) c.set(sx + a2, g + q, sz + b2, P.W.fence);
-        for (let a2 = -2; a2 <= 2; a2++) for (let b2 = -1; b2 <= 1; b2++) if (living || H(sx + a2, 4, sz + b2, P.seed) > 0.4 * sev + 0.2) c.set(sx + a2, g + 4, sz + b2, ((a2 + 10) & 1) ? awn : B.white_wool ?? awn);
-        for (let a2 = -1; a2 <= 1; a2++) c.set(sx + a2, g + 1, sz, living ? (a2 === 0 ? B.barrel : P.W.slab) : (H(sx + a2, 1, sz, P.seed) < 0.5 ? P.W.slab : 0));
-      });
-    }
-  }
   // ---- fields and a barn at the edge ----
   const nF = rng.int(1, 4);
   for (let k = 0; k < nF; k++) {
@@ -337,7 +270,6 @@ export function planVillage(site, T, seed) {
     plan.dock = dock;
   }
   // ---- town walls: a curtain round the town with gatehouses where the main roads leave ----
-  if (size === 'city') ringWalls();
   if (size === 'town') {
     const WR = R + 10, Dd = new Decay(P, rng, story);
     const gates = lanes.filter(L => !L.branch).map(L => Math.atan2(L.pts[L.pts.length - 1][1] - cz, L.pts[L.pts.length - 1][0] - cx));
@@ -359,8 +291,9 @@ export function planVillage(site, T, seed) {
   if (!living && F.overgrow) for (const s of houses) if (rng.chance(0.4)) vines(plan, s.x0 - 1, s.y + (s.fh || 4) - 1, s.z0 + 1, rng.int(2, 3));
   // someone still tends a shrine in the dead village: lit candles, fresh flowers, the stones swept
   if (!living && rng.chance(0.35)) {
-    const a = rng.f() * 6.283, sx = Math.round(cx + Math.cos(a) * (pr + 2)), sz = Math.round(cz + Math.sin(a) * (pr + 2));
-    if (occ.test(box(sx - 1, y0, sz - 1, sx + 1, y0 + 3, sz + 1))) {
+    const a0 = rng.f() * 6.283; let sx = 0, sz = 0, ok = false;
+    for (let k = 0; k < 12 && !ok; k++) { const a = a0 + k * 0.52, d = pr + 2 + (k >> 2) * 3; sx = Math.round(cx + Math.cos(a) * d); sz = Math.round(cz + Math.sin(a) * d); ok = occ.test(box(sx - 1, y0, sz - 1, sx + 1, y0 + 3, sz + 1)); }   // a free corner by the square
+    if (ok) {
       occ.add(box(sx - 1, y0, sz - 1, sx + 1, y0 + 3, sz + 1), 'shrine');
       const g = gy(sx, sz), fl = [B.red_flower, B.yellow_flower, B.bluebell ?? B.red_flower, B.meadow_daisy ?? B.yellow_flower].filter(Boolean);
       plan.op(sx - 1, g, sz - 1, sx + 1, g + 2, sz + 1, c => {
@@ -379,9 +312,9 @@ export function planVillage(site, T, seed) {
   // the town record the villagers' economy reads (README Structures): buildings with role, box, door
   const ROLE = { cottage: 'house', hut: 'house', townhouse: 'house', longhouse: 'house', farmhouse: 'house', homestead: 'house', smithy: 'smithy', chapel: 'temple', tavern: 'inn', inn: 'inn', granary: 'mill', barn: 'barn', shop: 'market stall',
     weaver: 'weaver', tannery: 'tannery', library: 'scriptorium', mason: 'house', butchery: 'bakery', fletcher: 'house', cartographer: 'scriptorium', dock: 'house' };
-  const buildings = houses.map(h => ({ role: ROLE[h.trade] || ROLE[h.role] || 'house', box: [h.x0, h.y, h.z0, h.x1, h.y + (h.floors || 1) * (h.fh || 4) + 4, h.z1], door: [h.door, h.doorAt || null] }));
+  const buildings = houses.map(h => ({ role: ROLE[h.trade] || ROLE[h.role] || TYPES[h.type]?.role || 'house', box: [h.x0, h.y, h.z0, h.x1, h.y + (h.floors || 1) * (h.fh || 4) + 4, h.z1], door: [h.door, h.doorAt || null] }));
   for (const o of occ.list) if (o.tag === 'field') buildings.push({ role: 'field', box: [o.x0, y0, o.z0, o.x1, y0 + 2, o.z1], door: null });
-  for (const o of occ.list) if (o.tag === 'stall') buildings.push({ role: 'market stall', box: [o.x0, o.y0, o.z0, o.x1, o.y1, o.z1], door: null });
+  for (const o of occ.list) if (o.tag === 'stall') buildings.push({ role: 'market stall' + (o.kind ? ' ' + o.kind : ''), goods: o.kind, box: [o.x0, o.y0, o.z0, o.x1, o.y1, o.z1], door: null });
   site.town = { size, state: living ? 'thriving' : story.rebuilding ? 'rebuilding' : 'fallen', buildings, centre: [cx, y0, cz] };
   plan.town = site.town;
   return plan;

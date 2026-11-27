@@ -8,7 +8,7 @@ import * as LORE from '../../lore/index.js';
 import { networkPlan, NET_CELL } from '../crystal.js';
 import { valleyScene, valleyPlan } from './valley.js';
 
-export const REGION = 2048;
+export const REGION = 2048, ROFF = 1024;   // regions start at 1024 (spawn sits in a region's middle, not on four corners)
 const SEA = 120;
 const sstep = (e0, e1, x) => { let t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 
@@ -33,8 +33,11 @@ function meets(p, needs = {}) {
 // (one direction only - structures.js never asks scenes - so placement stays deterministic)
 const UNDERGROUND = new Set(['mine', 'dungeon', 'sanctum', 'deep_city', 'geode', 'lava_tube']);
 function clearOfSites(g, x, z, r, placed) {
-  const pad = r + 160;
-  for (const s of g.st.near(0, x - pad, z - pad, x + pad, z + pad)) {
+  // small sites in a box just past the footprint; the big landmarks (castles, towns: up to 160 across) by their own
+  // cells, which is far cheaper than asking every kind of site in a 2 x 160 block margin
+  const pad = r + 60, LM = 640, near = g.st.near(0, x - pad, z - pad, x + pad, z + pad);
+  for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const s = g.st._cell?.('landmark', Math.floor(x / LM) + i, Math.floor(z / LM) + j); if (s) near.push(s); }
+  for (const s of near) {
     if (UNDERGROUND.has(s.kind || s.type)) continue;
     if (Math.hypot(s.x - x, s.z - z) < r + (s.r || 10) + 40) return false;
   }
@@ -55,21 +58,21 @@ export function planRegion(g, rx, rz) {
   // coarse survey of the region
   const S = 192, pts = [];   // coarse survey: ~100 points per 2 km region
   for (let i = 1; i < REGION / S; i++) for (let j = 1; j < REGION / S; j++) {
-    const x = rx * REGION + i * S + Math.round((r() - 0.5) * 60), z = rz * REGION + j * S + Math.round((r() - 0.5) * 60);
+    const x = rx * REGION + ROFF + i * S + Math.round((r() - 0.5) * 60), z = rz * REGION + ROFF + j * S + Math.round((r() - 0.5) * 60);
     pts.push(props(g, x, z));
   }
   const used = [];
   // crystal networks: their marked surface points form one scene with one story
-  for (let gx = Math.floor(rx * REGION / NET_CELL); gx <= Math.floor(((rx + 1) * REGION - 1) / NET_CELL); gx++) for (let gz = Math.floor(rz * REGION / NET_CELL); gz <= Math.floor(((rz + 1) * REGION - 1) / NET_CELL); gz++) {
+  for (let gx = Math.floor((rx * REGION + ROFF) / NET_CELL); gx <= Math.floor(((rx + 1) * REGION + ROFF - 1) / NET_CELL); gx++) for (let gz = Math.floor((rz * REGION + ROFF) / NET_CELL); gz <= Math.floor(((rz + 1) * REGION + ROFF - 1) / NET_CELL); gz++) {
     const N = networkPlan(g, gx, gz);
-    if (!N || Math.floor(N.x / REGION) !== rx || Math.floor(N.z / REGION) !== rz) continue;
+    if (!N || Math.floor((N.x - ROFF) / REGION) !== rx || Math.floor((N.z - ROFF) / REGION) !== rz) continue;
     const sc = networkScene(g, N);
     P.scenes.push(sc); used.push({ x: N.x, z: N.z });
   }
   // the guarded valley: its scene lives in the region of its mouth
   try {
     const V = valleyPlan(g);
-    if (V && Math.floor(V.pts[0][0] / REGION) === rx && Math.floor(V.pts[0][1] / REGION) === rz) { const vs = valleyScene(g, ELEMENTS, LORE); if (vs) { P.scenes.push(vs); used.push({ x: vs.x, z: vs.z }); } }
+    if (V && Math.floor((V.pts[0][0] - ROFF) / REGION) === rx && Math.floor((V.pts[0][1] - ROFF) / REGION) === rz) { const vs = valleyScene(g, ELEMENTS, LORE); if (vs) { P.scenes.push(vs); used.push({ x: vs.x, z: vs.z }); } }
   } catch (e) { /* never break planning */ }
   const want = 1 + (r() < 0.6 ? 1 : 0) + (r() < 0.25 ? 1 : 0);
   for (let n = 0; n < want; n++) {
@@ -114,7 +117,7 @@ function buildScene(g, t, anc, r, rx, rz, n, P) {
   // refine the anchor locally
   const an = needsOf(t.anchor, t.anchorNeeds);
   let best = null;
-  for (let k = 0; k < 14; k++) {
+  for (let k = 0; k < 6; k++) {
     const p = k === 0 ? anc : props(g, anc.x + Math.round((r() - 0.5) * 96), anc.z + Math.round((r() - 0.5) * 96));
     if (!meets(p, an)) continue;
     if (ELEMENTS[t.anchor].renderer === 'structgen' && !clearOfSites(g, p.x, p.z, ELEMENTS[t.anchor].r, placedAll())) continue;
@@ -129,7 +132,7 @@ function buildScene(g, t, anc, r, rx, rz, n, P) {
     const needs = needsOf(part.el, part.needs);
     const def = ELEMENTS[part.el], isStruct = def.renderer === 'structgen';
     // distances are edge to edge: big footprints push their neighbours out
-    const ring = (o, dist, nPts = 12) => { const out = [], add = (o.r || 0) * 0.85 + def.r * 0.85; for (let k = 0; k < nPts; k++) { const a = r() * 6.283, d = add + dist[0] + r() * (dist[1] - dist[0]); out.push(props(g, Math.round(o.x + Math.cos(a) * d), Math.round(o.z + Math.sin(a) * d))); } return out.filter(p => meets(p, needs) && (!isStruct || clearOfSites(g, p.x, p.z, def.r, placedAll()))); };
+    const ring = (o, dist, nPts = 8) => { const out = [], add = (o.r || 0) * 0.85 + def.r * 0.85; for (let k = 0; k < nPts; k++) { const a = r() * 6.283, d = add + dist[0] + r() * (dist[1] - dist[0]); out.push(props(g, Math.round(o.x + Math.cos(a) * d), Math.round(o.z + Math.sin(a) * d))); } return out.filter(p => meets(p, needs) && (!isStruct || clearOfSites(g, p.x, p.z, def.r, placedAll()))); };
     let el = null;
     switch (part.rel) {
       case 'on': el = mk(part.el, { x: of.x, z: of.z, h: of.y }); break;
@@ -137,12 +140,12 @@ function buildScene(g, t, anc, r, rx, rz, n, P) {
       case 'below': { const c = ring(of, part.dist).sort((a, b) => a.h - b.h)[0]; if (c) el = mk(part.el, c, { facing: Math.atan2(of.z - c.z, of.x - c.x) }); break; }
       case 'overlooks': { const c = ring(of, part.dist).sort((a, b) => b.h - a.h)[0]; if (c) el = mk(part.el, c, { facing: Math.atan2(of.z - c.z, of.x - c.x) }); break; }
       case 'near': case 'hides': { const c = ring(of, part.dist)[0]; if (c) el = mk(part.el, c, { facing: Math.atan2(of.z - c.z, of.x - c.x) }); break; }
-      case 'in': { const c = ring(of, part.dist, 24).sort((a, b) => (b.c.water - b.h) - (a.c.water - a.h))[0]; if (c) el = mk(part.el, c); break; }
+      case 'in': { const c = ring(of, part.dist, 16).sort((a, b) => (b.c.water - b.h) - (a.c.water - a.h))[0]; if (c) el = mk(part.el, c); break; }
       case 'frames': {   // the anchor sits between a viewpoint and this element
         const c = ring(of, part.dist)[0]; if (c) el = mk(part.el, c, { facing: Math.atan2(of.z - c.z, of.x - c.x), framedBy: of.id }); break;
       }
       case 'guards': {   // on the way out toward the region's middle (where roads and people would come from)
-        const cx = rx * REGION + REGION / 2, cz = rz * REGION + REGION / 2, a = Math.atan2(cz - of.z, cx - of.x);
+        const cx = rx * REGION + ROFF + REGION / 2, cz = rz * REGION + ROFF + REGION / 2, a = Math.atan2(cz - of.z, cx - of.x);
         for (let k = 0; k < 10 && !el; k++) { const d = part.dist[0] + r() * (part.dist[1] - part.dist[0]), aa = a + (r() - 0.5) * 1.2, p = props(g, Math.round(of.x + Math.cos(aa) * d), Math.round(of.z + Math.sin(aa) * d)); if (meets(p, needs)) el = mk(part.el, p, { facing: aa + Math.PI }); }
         break;
       }
@@ -192,7 +195,7 @@ function networkScene(g, N) {
 
 export function scenesIn(g, x0, z0, x1, z1) {
   const out = [];
-  for (let rx = Math.floor((x0 - 400) / REGION); rx <= Math.floor((x1 + 400) / REGION); rx++) for (let rz = Math.floor((z0 - 400) / REGION); rz <= Math.floor((z1 + 400) / REGION); rz++)
+  for (let rx = Math.floor((x0 - 400 - ROFF) / REGION); rx <= Math.floor((x1 + 400 - ROFF) / REGION); rx++) for (let rz = Math.floor((z0 - 400 - ROFF) / REGION); rz <= Math.floor((z1 + 400 - ROFF) / REGION); rz++)
     for (const sc of planRegion(g, rx, rz).scenes) if (sc.x1 >= x0 && sc.x0 <= x1 && sc.z1 >= z0 && sc.z0 <= z1) out.push(sc);
   return out;
 }

@@ -181,6 +181,8 @@ const HAT = { farmer: '#d8c060', fletcher: '#6a8a3a', fisherman: '#2a4a6a', cart
 export function dress(e, prof) {
   prof = prof && profOf(prof);
   const m = e.model; if (!m?.head || e.dressed === prof) return;
+  // art models (src/mobs/art/species/people.js): the trade is a painted outfit and its hat, swapped in place
+  if (m.art && m.reskin) { e.dressed = prof; m.reskin(e.skin ?? m.skin ?? 0, prof && m.sp.outfits?.includes(prof) ? prof : ''); e.dressing = m.parts.hat || null; e.apron = null; return; }
   if (e.dressing) { m.head.remove(e.dressing); m.root.remove(e.apron); }
   e.dressed = prof;
   e.dressing = cube(9, 2, 9, HAT[prof] || '#7a5a3a'); e.dressing.position.y = 8.5 / 16; e.dressing.visible = !!HAT[prof]; m.head.add(e.dressing);
@@ -255,6 +257,7 @@ export function spawnFolk(g, v, at) {
   const e = g.entities.spawn(v.wayfarer ? 'wayfarer' : 'hearthfolk', at[0] + 0.5, at[1] + 1, at[2] + 0.5);
   if (!e) return null;
   e.folk = v; v.eid = e.id; ents.set(v.fid, e);
+  e.skin = v.seed;   // the same face, hair and skin every time this one is seen (src/mobs/art)
   if (v.baby) e.mesh.scale.setScalar(0.55);
   if (!v.wayfarer) dress(e, v.simple ? 'simple' : v.prof);
   return e;

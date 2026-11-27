@@ -6,7 +6,8 @@ import { move, boxFree } from './physics.js';
 import { Effects } from './effects.js';
 import * as BAL from './balance.js';   // armour formula, damage causes armour ignores
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (durability, armour toughness)
-import { sameExtra } from './magic/essence.js';   // stacks merge only when their extras (essence ...) match
+import { canMerge, mixInto, tailCopy } from './magic/essence.js';   // similar stacks always bundle, each item keeps its essence
+import { dishJoins, joinDish } from './stacking.js';   // dishes of one kind stack whatever their recipe (one profile per portion)
 import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 
@@ -43,16 +44,19 @@ export class Player {
     const def = ITEMS[id];
     if (!def) return n;
     const max = def.maxStack || 64;
-    // stacks with extra fields (essence, food profiles ...) merge only into a stack whose extras are the very same
-    if (max > 1) for (let i = 0; i < 36 && n > 0; i++) {
+    // stackables merge whatever their essence and keep each item's own (stack.units); other extras must match.
+    // `src` is what is given: n items, its extras, its own run list when it carries one (a drop of a mixed stack)
+    const src = Object.assign({}, extra || {}, { id, n });
+    if (max > 1) for (let i = 0; i < 36 && src.n > 0; i++) {
       const s = this.inv[i];
-      if (s && s.id === id && !s.ench && s.n < max && (extra ? sameExtra(s, extra) : sameExtra(s, null))) { const k = Math.min(n, max - s.n); s.n += k; n -= k; }
+      if (s && s.id === id && !s.ench && s.n < max && canMerge(s, src)) { const k = Math.min(src.n, max - s.n); mixInto(s, src, k); s.n += k; src.n -= k; }
+      else if (s && s.n < max && dishJoins(s, src)) joinDish(s, src, Math.min(src.n, max - s.n));
     }
-    for (let i = 0; i < 36 && n > 0; i++) {
-      if (!this.inv[i]) { const k = Math.min(n, max); this.inv[i] = Object.assign({ id, n: k }, extra || {}); if (def.durability && !this.inv[i].dmg) this.inv[i].dmg = 0; n -= k; }
+    for (let i = 0; i < 36 && src.n > 0; i++) {
+      if (!this.inv[i]) { const k = Math.min(src.n, max); this.inv[i] = tailCopy(src, k); if (def.durability && !this.inv[i].dmg) this.inv[i].dmg = 0; src.n -= k; }
     }
     this.game.ui?.refresh();
-    return n;
+    return src.n;
   }
   count(id) { let c = 0; for (const s of this.inv) if (s && s.id === id) c += s.n; return c; }
   take(id, n) {
@@ -266,7 +270,7 @@ export class Player {
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
-      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], pot: this.pot || undefined, fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], pot: this.pot || undefined, knowledge: this.knowledge || undefined, fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
   }
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
@@ -278,5 +282,6 @@ export class Player {
     for (const k in this.tried) this.tried[k] = new Set(o.tried?.[k] || []);
     this.knownEnch = new Set(o.knownEnch || []);
     this.pot = o.pot && typeof o.pot === 'object' ? o.pot : null;   // the power pot (src/magic/power.js)
+    this.knowledge = o.knowledge && typeof o.knowledge === 'object' ? o.knowledge : null;   // what books taught (src/magic/books.js)
   }
 }

@@ -4,7 +4,7 @@
 // warm highlights), features are deliberate pixel clusters (cells, bricks, boards, flecks) rather
 // than per-pixel noise, light always comes from the top-left, and every block tiles seamlessly
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
-import { TEX, tex } from './blocks.js';
+import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
 import { calm } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
@@ -137,7 +137,7 @@ function finish(img, o = {}) {
       if (ca(x, y)) continue;
       let nb = null;
       for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) if (ca(x + dx, y + dy)) { const i = (((y + dy) << 4) | (x + dx)) * 4; nb = [cur[i], cur[i + 1], cur[i + 2]]; break; }
-      if (nb) px(img, x, y, mix(shade(nb, 0.3), OUTLINE, 0.55));
+      if (nb) px(img, x, y, mix(shade(nb, 0.42), OUTLINE, 0.38));   // gentle outline: a deep shade of the neighbour, never pure black
     }
   }
 }
@@ -346,6 +346,48 @@ function cobbleP(rp, n = 7, minD = 4.6, mortar) {
   };
 }
 // bricks with per-brick tone, bevel light from the top-left and sunk mortar
+// classic readable cobble: rounded stones domed toward the top-left light, a mid-dark (never black) mortar,
+// stones never near-white, so it survives the screen grade (ACES + S-curve) without turning harsh or muddy
+const COBBLE = R('#62646d', '#73757f', '#84868f', '#93959e', '#a2a4ac'), COBBLE_M = R('#50515a', '#585962');
+function cobbleClassic(rp = COBBLE, mortar = COBBLE_M, n = 8) {
+  return (img, r) => {
+    const C = cells(r, n, 4.4);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const i = at(x, y), e = C.d2[i] - C.d1[i];
+      if (e < 0.95) { px(img, x, y, mortar[(x * 3 + y) % 5 === 0 ? 1 : 0]); continue; }
+      const p = C.pts[C.id[i]]; let dx = x + 0.5 - p[0]; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - p[1]; dy -= Math.round(dy / 16) * 16;
+      const dir = -(dx + dy) / (Math.abs(dx) + Math.abs(dy) + 0.8), rim = e < 1.9;
+      let t = 0.42 + C.tone[C.id[i]] * 0.2 + dir * 0.12 * Math.min(1, C.d1[i] / 2.2);
+      if (rim) t += dir > 0 ? 0.12 : -0.14;
+      px(img, x, y, pick(rp, t));
+    }
+    for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0, c = get(img, x, y); if (c[0] > COBBLE_M[1][0] + 8) pxw(img, x, y, rp[1]); }
+  };
+}
+// the furnace (kiln): cobble body in a smooth stone frame; crisp front with lintel, sooty mouth, iron grate
+const KSTONE = R('#5c5d66', '#757781', '#8d8f98', '#a3a5ad', '#b8b9c0'), KIRON = R('#1e1d22', '#34333a', '#55545c', '#7a7880');
+function kilnBody(img, r) {
+  cobbleClassic()(img, r);
+  for (let x = 0; x < 16; x++) { px(img, x, 0, KSTONE[4]); px(img, x, 1, KSTONE[3]); px(img, x, 2, KSTONE[1]); px(img, x, 14, KSTONE[3]); px(img, x, 15, KSTONE[1]); }
+  for (let x = 0; x < 16; x += 8) { px(img, x, 1, KSTONE[1]); px(img, x, 14, KSTONE[1]); }
+}
+function kilnMouth(img, fire) {
+  // stone jambs and lintel around a 8x6 mouth
+  for (let y = 5; y <= 13; y++) for (let x = 3; x <= 12; x++) {
+    const jamb = x === 3 || x === 12, lintel = y === 5 || y === 6;
+    if (jamb || lintel) px(img, x, y, KSTONE[lintel ? (y === 5 ? 4 : 2) : x === 3 ? 3 : 1]);
+  }
+  for (let y = 7; y <= 13; y++) for (let x = 4; x <= 11; x++) {
+    if (!fire) { px(img, x, y, y < 9 ? hex('#3a322c') : y < 12 ? hex('#463b34') : hex('#52463c')); continue; }
+    const cx = Math.abs(x - 7.5), h = 13 - y, tongue = ((x * 5) % 3 === 0 ? 1 : 0);
+    const t = h < 2 ? 3 : h < 4 - (cx > 2 ? 1 : 0) + tongue ? 2 : h < 5 - cx * 0.6 + tongue ? 1 : -1;
+    px(img, x, y, t < 0 ? hex('#2a120a') : FIRE[Math.min(3, t + (cx < 1.5 && h < 3 ? 1 : 0))]);
+  }
+  for (let x = 4; x <= 11; x += 2) px(img, x, 13, fire ? KIRON[3] : KIRON[2]);   // grate
+  for (const x of [6, 9]) { px(img, x, 3, KSTONE[0]); px(img, x + 1, 3, KSTONE[0]); px(img, x, 4, KSTONE[4]); }   // vent slits
+  if (fire) { for (let y = 6; y <= 13; y++) { px(img, 3, y, mix(get(img, 3, y), FIRE[1], 0.35)); px(img, 12, y, mix(get(img, 12, y), FIRE[1], 0.35)); } for (let x = 4; x <= 11; x++) px(img, x, 6, mix(get(img, x, 6), FIRE[2], 0.3)); }
+}
+
 function bricks(col, mortar, bw = 8, bh = 4, o = {}) {
   const rp = Array.isArray(col[0]) ? col : ramp(col, 5, 0.55, 1.3), mp = Array.isArray(mortar[0]) ? mortar : ramp(mortar, 4, 0.7, 1.15);
   return (img, r) => {
@@ -385,7 +427,7 @@ function planks(col, o = {}) {
 }
 function logSide(bark, dark, birch) {
   if (birch) {
-    const rp = ramp(bark, 5, 0.86, 1.04), dk = ramp(dark, 3, 0.9, 1.3);
+    const rp = ramp(bark, 5, 0.86, 1.04), dk = ramp(dark, 3, 1.25, 1.6);
     return (img, r) => {
       const H = vnoise(r, 2, 8), c1 = (r() * 8) | 0, c2 = c1 + 6 + ((r() * 4) | 0);
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.35 + H[at(x, y)] * 0.5 + (x === c1 || x === (c2 & 15) ? -0.2 : 0)));
@@ -576,7 +618,7 @@ const AZURE = R('#0c1a6a', '#1a34b0', '#2a5cff', '#5a8cff', '#a8c4ff');
 
 Object.assign(painters, {
   stone: rock(PAL.stone.slice(1), { cracks: 1, c: 0.9, k: 1.2, cellW: 0.22, o: 0.02 }),
-  cobblestone: cobbleP(PAL.stone),
+  cobblestone: cobbleClassic(),
   mossy_cobblestone: (i, r) => mossy(painters.cobblestone)(i, r),
   dirt: dirtP(),
   grass_top: grassBlades(N_GRASS),
@@ -594,7 +636,7 @@ Object.assign(painters, {
     crack(i, r, alpha(hex('#f4faff'), 230), null, 2, 6);
   },
   sand: sandP(PAL.sand),
-  gravel: gravelP([PAL.stone, R('#4a3c34', '#6a5a4e', '#8a786a', '#a8968a', '#c4b4a6'), R('#2a2a30', '#3e3e48', '#585864', '#767682')]),
+  gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
   clay: (i, r) => {
     const rp = R('#6c7088', '#868ca4', '#a0a6bc', '#b8bdd0', '#d0d4e0');
     const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
@@ -664,7 +706,7 @@ Object.assign(painters, {
   },
   crafting_side: (i, r) => {
     planks(WOOD.oak)(i, r);
-    const top = R('#3a2414', '#8a6038', '#c89860');
+    const top = R('#6a4628', '#8a6038', '#b88a56');
     for (let x = 0; x < 16; x++) { px(i, x, 0, top[2]); px(i, x, 1, top[1]); px(i, x, 2, top[0]); }
     // saw
     for (let y = 4; y < 11; y++) for (let x = 3; x < 6; x++) px(i, x, y, x === 3 ? IRON[4] : IRON[2]);
@@ -680,27 +722,18 @@ Object.assign(painters, {
     for (let x = 8; x < 14; x++) for (let y = 4; y < 13; y++) if ((x + y) % 4 === 0) px(i, x, y, hex('#4a2c16'));
     for (let x = 8; x < 14; x++) { px(i, x, 4, hex('#c89860')); px(i, x, 13, hex('#3a2414')); }
   },
-  kiln_side: cobbleP(PAL.stone, 7, 4.6),
+  kiln_side: (i, r) => kilnBody(i, r),
   kiln_top: (i, r) => {
-    ashlar(i, r, PAL.stone.slice(1));
-    // sooty round flue
-    for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 3.1) px(i, x, y, d > 2.3 ? (x + y < 15 ? hex('#2a2622') : PAL.stone[4]) : hex(d < 1.2 ? '#1a1614' : '#34302a')); }
+    // smooth stone slab in a chiselled frame with a sooty flue
+    const H = fbm(r, [[4, 4, 1]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const e = Math.min(x, y, 15 - x, 15 - y);
+      px(i, x, y, e === 0 ? KSTONE[x === 15 || y === 15 ? 1 : 4] : e === 1 ? KSTONE[x === 14 || y === 14 ? 3 : 1] : pick(KSTONE, 0.45 + H[at(x, y)] * 0.2));
+    }
+    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 3) px(i, x, y, d > 2.3 ? (x + y < 15 ? KSTONE[0] : KSTONE[4]) : hex(d < 1.3 ? '#141214' : '#2a2628')); }
   },
-  kiln_front: (i, r) => {
-    painters.kiln_side(i, r);
-    const rp = PAL.stone;
-    for (let y = 6; y < 15; y++) for (let x = 3; x < 13; x++) px(i, x, y, rp[y === 6 || x === 3 ? 5 : y === 14 || x === 12 ? 1 : 3]);
-    for (let y = 8; y < 13; y++) for (let x = 5; x < 11; x++) px(i, x, y, y === 8 ? hex('#08080c') : hex('#141218'));
-    for (let x = 5; x < 11; x++) px(i, x, 11, hex('#2a2a32'));
-    for (let x = 4; x < 12; x++) px(i, x, 3, rp[1]);
-  },
-  kiln_front_lit: (i, r) => {
-    painters.kiln_front(i, r);
-    const F = R('#c02a0a', '#ff6a14', '#ffb030', '#fff0a0');
-    for (let y = 8; y < 13; y++) for (let x = 5; x < 11; x++) { const t = (y - 8) / 4 + (((x * 5 + y * 3) % 4) - 1.5) * 0.12; px(i, x, y, pick(F, t)); }
-    px(i, 7, 12, F[3]); px(i, 8, 11, F[3]);
-    for (let x = 4; x < 12; x++) px(i, x, 7, mix(get(i, x, 7), F[1], 0.4));
-  },
+  kiln_front: (i, r) => { kilnBody(i, r); kilnMouth(i, false); },
+  kiln_front_lit: (i, r) => { kilnBody(i, r); kilnMouth(i, true); },
   chest_side: (i, r) => {
     planks(ramp('#b07a3a', 6, 0.45, 1.25), { nails: false })(i, r);
     const B = R('#2a1a10', '#4a2e18', '#6a4424');
@@ -754,23 +787,23 @@ Object.assign(painters, {
     after: (img, r, M) => { for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; if (M[at(x, y)]) pxw(img, x, y, hex(k & 1 ? '#ff6a20' : '#c03a14')); } },
   }),
   bookshelf: (i, r) => {
-    planks(WOOD.oak, { nails: false })(i, r);
-    const cols = [hex('#b02e34'), hex('#2e58b0'), hex('#2e9a4c'), hex('#c8982e'), hex('#7a34b0'), hex('#3a8a8a'), hex('#9a5a2a')];
-    const D = R('#2a180c', '#4a2e18', '#c89860');
+    // cartoony shelf: chunky colourful spines with soft two-tone shading on clean wooden boards, no black gaps
+    const W = ramp('#b07d46', 4, 0.78, 1.12), back = hex('#6e4a2c');
+    const books = [R('#9a3438', '#c24a48', '#d86a5e'), R('#2e5c9a', '#3e78c0', '#5e96d6'), R('#3a8a4e', '#4caa62', '#6cc47c'), R('#b88a2c', '#d8aa40', '#ecc664'), R('#6e3e9a', '#8a56b8', '#a676cc'), R('#2e8a8a', '#3eaaa6', '#64c4bc'), R('#a85a2a', '#c8743a', '#de9256')];
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, back);
     for (const y0 of [1, 9]) {
-      for (let x = 1; x < 15; x++) for (let y = y0; y < y0 + 6; y++) px(i, x, y, D[0]);
       let x = 1;
       while (x < 15) {
-        const w = r() < 0.3 ? 2 : 1, h = 4 + ((r() * 3) | 0), c = cols[(r() * cols.length) | 0], lean = r() < 0.12;
-        for (let s = 0; s < w && x + s < 15; s++) for (let y = y0 + 6 - h; y < y0 + 6; y++) px(i, x + s, y, shade(c, s === 0 ? 1.15 : 0.85));
-        if (h > 4) px(i, x, y0 + 7 - h, shade(c, 1.4));
-        px(i, x, y0 + 3, shade(c, 0.6)); void lean;
-        x += w + (r() < 0.15 ? 1 : 0);
+        const w = Math.min(15 - x, 2 + (r() < 0.3 ? 1 : 0)), h = 5 + (r() < 0.55 ? 1 : 0), B = books[(r() * books.length) | 0];
+        for (let s = 0; s < w; s++) for (let y = y0 + 6 - h; y < y0 + 6; y++) px(i, x + s, y, B[s === 0 ? 2 : s === w - 1 ? 0 : 1]);
+        px(i, x, y0 + 6 - h, B[2]);
+        for (let s = 0; s < w; s++) px(i, x + s, y0 + 3, mix(B[1], [255, 240, 200], 0.35));   // label band
+        x += w;
       }
-      for (let x2 = 0; x2 < 16; x2++) { px(i, x2, y0 - 1, D[2]); px(i, x2, y0 + 6, D[1]); }
+      for (let x2 = 0; x2 < 16; x2++) { px(i, x2, y0 - 1, W[3]); px(i, x2, y0 + 6, W[2]); }
     }
-    for (let x = 0; x < 16; x++) { px(i, x, 0, D[2]); px(i, x, 15, D[0]); }
-    for (let y = 0; y < 16; y++) { px(i, 0, y, D[1]); px(i, 15, y, D[0]); }
+    for (let x = 0; x < 16; x++) { px(i, x, 0, W[3]); px(i, x, 7, W[1]); px(i, x, 15, W[1]); }
+    for (let y = 0; y < 16; y++) { px(i, 0, y, W[2]); px(i, 15, y, W[1]); }
   },
   glow_lamp: (i, r) => {
     const F = R('#c87818', '#f0a830', '#ffd060', '#ffec9a', '#fffbe0'), W = R('#3a2410', '#6a4420', '#9a6a38');
@@ -1072,38 +1105,44 @@ function crop(img, r, s) {
   }
 }
 // ---- tools: hand-placed geometry with a two-tone handle, ramped head and outline ----
-function tool(kind, headCol) {
-  const H = ramp(headCol, 4, 0.55, 1.3), S = R('#4a2e14', '#8a5a2a', '#b07a40');
+// chunky polished tools: bevelled heads from shape fields (bright edge line, light, mid, dark inner edge),
+// a two-tone wooden handle with a leather wrap; same geometry for every tier, tier colours from the ramp
+const HANDLE = R('#5a3818', '#8a5a2c', '#b07c44', '#cc9a5e'), WRAP = R('#4a2c18', '#7a4a2a');
+function tool(kind, headCol, ramp5) {
+  const H = ramp5 || ramp(headCol, 5, 0.5, 1.35);
   return (img) => {
     clear(img);
-    const stick = n => { for (let k = 0; k < n; k++) { px(img, 2 + k, 13 - k, S[k % 2 ? 1 : 2]); px(img, 3 + k, 13 - k, S[0]); } };
-    const P = (x, y, t) => px(img, x, y, H[t]);
+    const P = (x, y, c) => px(img, x, y, c);
+    const handle = (x0, y0, x1, y1) => {   // 2px diagonal handle, lit on the upper-left side
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
+      for (let k = 0; k <= n; k++) { const x = Math.round(x0 + (x1 - x0) * k / n), y = Math.round(y0 + (y1 - y0) * k / n); P(x, y, HANDLE[k % 4 === 0 ? 3 : 2]); P(x + 1, y, HANDLE[1]); if (k < 3) { P(x, y, WRAP[1]); P(x + 1, y, WRAP[0]); } }
+    };
+    const field = (inside, shadeOf) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (inside(x + 0.5, y + 0.5)) P(x, y, H[shadeOf(x + 0.5, y + 0.5)]); };
     if (kind === 'pickaxe') {
-      stick(9);
-      const outer = [[3, 3], [4, 2], [5, 2], [6, 1], [7, 1], [8, 1], [9, 2], [10, 2], [11, 3], [12, 4], [13, 5], [13, 6], [14, 7], [14, 8], [14, 9], [13, 10]];
-      const inner = [[4, 3], [5, 3], [6, 2], [7, 2], [8, 2], [9, 3], [10, 3], [11, 4], [12, 5], [12, 6], [13, 7], [13, 8], [13, 9]];
-      outer.forEach(([x, y], k) => P(x, y, k < 9 ? 3 : 2)); inner.forEach(([x, y], k) => P(x, y, k < 7 ? 2 : 1));
-      P(10, 4, 1); P(11, 5, 0); P(12, 7, 0); P(3, 4, 1); P(12, 10, 1);
+      handle(3, 13, 10, 6);
+      const cx = 3.5, cy = 13.5;
+      field((x, y) => { const d = Math.hypot(x - cx, y - cy), a = Math.atan2(cy - y, x - cx); return d > 8.3 && d < 11.2 - Math.abs(a - 0.78) * 1.1 && a > 0.05 && a < 1.5; },
+        (x, y) => { const d = Math.hypot(x - cx, y - cy); return d > 10.2 ? 4 : d > 9.6 ? 3 : d > 9 ? 2 : 1; });
     } else if (kind === 'axe') {
-      stick(10);
-      const blade = ['', '......333', '.....3322...2', '....33222212..', '....3322221...', '.....332.1', '......33'];
-      blade.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') P(x, y, +ch); }));
-      P(12, 3, 1); P(13, 2, 0);
+      handle(3, 13, 11, 5);
+      // half-moon blade facing left from a short neck on the haft
+      const e = (x, y) => ((x - 9.8) / 4.6) ** 2 + ((y - 4.8) / 4.2) ** 2;
+      field((x, y) => (e(x, y) < 1 && x < 9.8) || (x > 9.6 && x < 12 && y > 3.6 && y < 6),
+        (x, y) => x > 9.6 ? 1 : e(x, y) > 0.62 ? 4 : e(x, y) > 0.36 ? 3 : y > 6 ? 1 : 2);
     } else if (kind === 'shovel') {
-      stick(8);
-      const spade = ['...###', '..#####', '.######', '.######', '..####', '...##'];
-      spade.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') P(x + 9, y + 1, x + y < 5 ? 3 : x + y > 7 ? 1 : 2); }));
-      P(10, 7, 0); P(11, 7, 0);
+      handle(3, 13, 9, 7);
+      field((x, y) => { const u = (x - 11.6 + (y - 4.4)) / 1.414, v = (x - 11.6 - (y - 4.4)) / 1.414; return (u / 2.6) ** 2 + (v / 3.4) ** 2 < 1; },
+        (x, y) => { const v = (x - 11.6 - (y - 4.4)) / 1.414, u = (x - 11.6 + (y - 4.4)) / 1.414; return v < -2 ? 4 : v < -0.8 ? 3 : u > 1.5 ? 1 : 2; });
     } else if (kind === 'sword') {
-      for (let k = 0; k < 9; k++) { P(5 + k, 10 - k, k === 8 ? 3 : 2); P(6 + k, 10 - k, 1); P(5 + k, 9 - k, 3); }
-      P(14, 1, 3); P(13, 1, 2);
-      const G = R('#3a2410', '#8a6a2a', '#d0a040');
-      for (const [x, y] of [[2, 8], [3, 9], [4, 10], [5, 11], [6, 12]]) px(img, x, y, G[x < 4 ? 2 : 1]);
-      px(img, 3, 12, S[2]); px(img, 4, 11, S[1]); px(img, 2, 13, S[1]); px(img, 1, 14, G[2]);
+      field((x, y) => { const t = (x - 5 - (y - 11) * -1) / 2, along = ((x - 5) - (y - 11)) / 2, perp = ((x - 5) + (y - 11)) / 1.414; return along > 0.3 && along < 9.6 && Math.abs(perp) < (along > 8.4 ? 0.6 : 1.25); },
+        (x, y) => { const perp = ((x - 5) + (y - 11)) / 1.414; return perp < -0.55 ? 4 : perp < 0.1 ? 3 : 2; });
+      for (const [x, y] of [[2, 8], [3, 9], [4, 10], [5, 11], [6, 12], [7, 13]]) P(x, y, HANDLE[x < 4 ? 3 : 1]);   // guard
+      for (const [x, y] of [[2, 9], [3, 10], [4, 11], [5, 12], [6, 13]]) if (x > 3 && x < 6) P(x - 1, y, HANDLE[0]);
+      P(3, 12, WRAP[1]); P(2, 13, WRAP[0]); P(4, 11, WRAP[1]); P(1, 14, H[3]); P(1, 15, H[1]); P(0, 14, H[2]);   // grip, pommel
     } else if (kind === 'hoe') {
-      stick(9);
-      for (let x = 6; x < 12; x++) { P(x, 2, 3); P(x, 3, x > 9 ? 1 : 2); }
-      P(6, 4, 2); P(6, 5, 1); P(7, 4, 1); P(12, 3, 1); P(12, 2, 2);
+      handle(3, 13, 10, 6);
+      field((x, y) => (y > 1.5 && y < 4.5 && x > 5 && x < 11.5) || (x > 5 && x < 7.5 && y > 4 && y < 6.5),
+        (x, y) => y < 2.6 ? 4 : x < 6.2 ? 3 : y > 3.6 ? 1 : 2);
     }
     finish(img, { edge: false });
   };
@@ -1678,7 +1717,7 @@ export function variantTables() {
     for (let k = 0; k < n; k++) { const v = k ? TEX.index[`${name}#${k}`] : t; VARIANT_ORIENT[v] = orient[name] || 0; VARIANT_COUNT[v] = n; VARIANT_FIRST[v] = VARIANT_FIRST[t]; if (k >= n - feat) VARIANT_WEIGHT[v] = VARIANT_WEIGHTS.feature; }
   }
   TEX.names.forEach((nm, t) => {
-    const base = nm.split('#')[0], tp = TINT_PLAN[base] || TINT_PLAN[base.replace(/_under$/, '')];   // undersides tint like their leaves
+    const base = nm.split('#')[0], tp = TINT_PLAN[base] || TINT_PLAN[base.replace(/_(under|fruit)$/, '')];   // undersides tint like their leaves
     if (!tp) return;
     TINT_KIND[t] = tp[0]; TINT_RGB.set(tp[1], t * 3); TINTED.add(t);
   });
@@ -1997,8 +2036,15 @@ const atlasRows = () => { try { return typeof ATLAS_ROWS === 'number' ? ATLAS_RO
 // tile names each tile's painter asked painterFor about, so repaintPack redraws exactly the tiles a pack tile
 // feeds (the pack tiles and anything derived from them); the result is the atlas a build with the pack gives.
 let PACK_TILES = {};
+// content packs (src/packs/index.js): tile name -> Uint8ClampedArray(1024) RGBA, painted as is (variants share their base)
+export const TILE_OVERRIDE = {};
+export function setTileOverrides(map) { for (const k of Object.keys(TILE_OVERRIDE)) delete TILE_OVERRIDE[k]; Object.assign(TILE_OVERRIDE, map || {}); }
+const overridePainter = (px) => (img) => { for (let i = 0; i < 1024; i++) img[i] = px[i]; };
+// the baked licensed tiles (PPCE) as one switch for the packs screen: false paints ours everywhere
+export function setBakedPack(on) { for (const n in PACK_TILES) if (n !== 'composter_top') TILE_SOURCE[n] = on ? 'pack' : 'proc'; }
+export const bakedTiles = () => Object.keys(PACK_TILES);
 export const PACK_SOURCES = {};
-export const TILE_SOURCE = {};
+export const TILE_SOURCE = { composter_top: 'proc' };   // the pack's composter top has a see-through hole; on a solid block that showed the world through it
 let packLoad = null, ASKED = null;
 export const texturePackLoaded = () => packLoad?.done === true;
 export function loadTexturePack() {
@@ -2042,7 +2088,10 @@ const packPainter = name => calm((img, r) => {
 export function painterFor(n) {
   const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
   if (ASKED) ASKED.add(base);
+  const ov = TILE_OVERRIDE[base]; if (ov) return overridePainter(ov);   // content packs (src/packs): a 16x16 RGBA tile
   if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base]) return packPainter(base);
+  const vp = valuableFor(base); if (vp) return vp;
+  if (LEAF_KIT.on && /_leaves(_\d+)?$/.test(base)) return leafKit(base);
   const p = painters[n] || (hashAt > 0 ? painters[base] : null);
   if (p) return p;
   // derived tree tiles for any wood family: <wood>_leaves_under, <wood>_needle_carpet
@@ -2088,6 +2137,266 @@ function needleCarpet(wood) {
   };
 }
 
+// ================= VALUABLES: bold, saturated, shiny (Leif: "shiny and attractive, cartoony") =================
+// A deliberate exception to the calm palette: anything of value pops (high-contrast 5-tone ramps ending in white,
+// crisp outlines, specular glints). Ordinary blocks keep the calm stone/medieval style; ore hosts stay calm so
+// the ore pops. VALUABLE[name] wins over every other painter (see painterFor); set USE_VALUABLES[name] = false
+// to fall back.
+const V = {   // dark .. light .. specular white
+  iron: R('#3e3e4c', '#7e7e90', '#bcbccc', '#e6e6f0', '#ffffff'), gold: R('#6e3e04', '#c87c0a', '#ffc21e', '#fff07a', '#ffffff'),
+  copper: R('#5e240e', '#b85224', '#ec8044', '#ffb888', '#fff4e6'), ember: R('#34080c', '#86181a', '#d23c26', '#ff8a48', '#ffe6c0'),
+  sky: R('#08505e', '#14a6be', '#40e4f2', '#b2fcff', '#ffffff'), verdant: R('#063e1c', '#119838', '#34de5a', '#a6ffb6', '#ffffff'),
+  azurite: R('#081664', '#1834c2', '#3a68ff', '#9ab6ff', '#ffffff'), glimmer: R('#400404', '#a40e0e', '#ff2a18', '#ff9c7c', '#ffffff'),
+  coal: R('#08080c', '#1c1c24', '#363644', '#76768a', '#d6d6e2'), quartz: R('#8a7c6c', '#d4ccbe', '#f2eee6', '#ffffff', '#ffffff'),
+  heart: R('#560a1e', '#bc183e', '#ff466a', '#ffb0c2', '#ffffff'), wood: R('#3e2410', '#7a4c22', '#b07c40', '#d8a868', '#f4d8a8'),
+  stone: R('#2e2e36', '#5e5e6a', '#8c8c98', '#b6b6c0', '#e2e2ea'), leather: R('#3e2010', '#7a4424', '#a8663a', '#c88a5a', '#e8b890'),
+};
+const W1 = [255, 255, 255, 255];
+function sprite(rows, rp, extra) {   // digits = ramp index (1 darkest .. 5 white); letters from extra palette
+  return (img) => {
+    clear(img);
+    rows.forEach((row, y) => [...row].forEach((ch, x) => { const c = ch >= '1' && ch <= '5' ? rp[ch - 1] : extra && extra[ch]; if (c) px(img, x, y, c); }));
+    finish(img, { edge: false });
+  };
+}
+const sparkle = (img, x, y) => { px(img, x, y, W1); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const c = get(img, x + dx, y + dy); if (c[3] < 40) px(img, x + dx, y + dy, [255, 255, 255, 170]); } };
+// ---- ore: calm host, chunky outlined clusters, bright facets, white glints (gems sparkle twice, glimmer glows)
+function valOre(host, rp, o = {}) {
+  return (img, r, k) => {
+    (painterFor(host) || painters.stone)(img, r, k);
+    const pts = [];
+    for (let t = 0; pts.length < (o.n || 4) && t < 120; t++) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; if (pts.every(([a, b]) => Math.min(Math.abs(a - cx), 16 - Math.abs(a - cx)) + Math.min(Math.abs(b - cy), 16 - Math.abs(b - cy)) >= 6)) pts.push([cx, cy]); }
+    for (const [cx, cy] of pts) {
+      const shape = VEIN_SHAPES[(r() * VEIN_SHAPES.length) | 0], fx = r() < 0.5, m = new Set();
+      shape.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') m.add(at(cx + (fx ? row.length - 1 - x : x), cy + y)); }));
+      const has = (x, y) => m.has(at(x, y));
+      for (const q of m) { const X = q & 15, Y = q >> 4; for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) if (!has(X + dx, Y + dy)) pxw(img, X + dx, Y + dy, mix(shade(rp[0], 0.55), get(img, X + dx, Y + dy), dx < 0 || dy < 0 ? 0.45 : 0.15)); }
+      let best = null;
+      for (const q of m) {
+        const X = q & 15, Y = q >> 4, lit = !has(X - 1, Y) || !has(X, Y - 1), dk = !has(X + 1, Y) || !has(X, Y + 1);
+        pxw(img, X, Y, rp[lit && !dk ? 3 : dk && !lit ? 1 : 2]);
+        if (lit && (!best || X + Y < best[0] + best[1])) best = [X, Y];
+      }
+      if (best) { pxw(img, best[0], best[1], rp[4]); if (o.gem && m.size > 4) pxw(img, best[0] + 1, best[1] + 1, rp[3]); }
+      if (o.glow) for (const q of m) { const X = q & 15, Y = q >> 4; if (has(X - 1, Y) && has(X + 1, Y) && has(X, Y - 1) && has(X, Y + 1)) pxw(img, X, Y, rp[4]); }
+    }
+  };
+}
+// ---- ingot: chunky bevelled bar, bright top facet, white sheen line and glint
+function valIngot(rp) {
+  return (img) => {
+    clear(img);
+    for (let y = 5; y <= 7; y++) { const x0 = 7 - (y - 5) * 2, x1 = 13 - (y - 5); for (let x = x0; x <= x1; x++) px(img, x, y, rp[y === 5 ? 4 : 3]); }
+    for (let y = 8; y <= 10; y++) for (let x = 2 + (y === 10 ? 0 : 0); x <= 11; x++) px(img, x, y, rp[x === 2 ? 3 : 2]);
+    for (let y = 6; y <= 10; y++) for (let x = 12; x <= 13; x++) if (x - 12 <= 10 - y && y + x >= 18) px(img, x, y, rp[1]);
+    px(img, 12, 6, rp[2]); px(img, 13, 5, rp[3]); px(img, 12, 7, rp[1]); px(img, 13, 6, rp[1]);
+    for (let x = 2; x <= 11; x++) px(img, x, 11, rp[0]);
+    for (const [x, y] of [[10, 5], [9, 6], [8, 7]]) px(img, x, y, W1);                   // sheen line across the top facet
+    for (let x = 4; x <= 9; x++) px(img, x, 9, rp[3]);                                   // bevel highlight on the face
+    finish(img, { edge: false }); sparkle(img, 13, 3);
+  };
+}
+const valNugget = rp => sprite(['', '', '', '', '', '......44', '.....4543', '....233332', '.....2222', '', '..44', '.45431', '.33332.....44', '..222.....4543', '..........3332', '...........22'], rp);
+// ---- gem: faceted crystal with a white table and a sparkle
+const valGem = rp => (img) => {
+  sprite(['', '', '', '....44444433', '...4555443333', '..44554443332', '..222222222211', '...222332211', '....2233221', '.....22321', '......221', '.......21'], rp)(img);
+  sparkle(img, 13, 2);
+};
+// ---- storage blocks: polished bevel + shine (metals) or a grid of faceted gems (crystals)
+function valMetalBlock(rp) {
+  return (img) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const e = Math.min(x, y, 15 - x, 15 - y), d = (x + y) % 16;
+      let t = e === 0 ? (x === 15 || y === 15 ? 0 : 4) : e === 1 ? (x === 14 || y === 14 ? 1 : 3) : (d === 5 || d === 6 || d === 12 ? 3 : 2);
+      if (e > 1 && (x + y === 9 || x + y === 10)) t = 4;
+      px(img, x, y, rp[t]);
+    }
+    for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12]]) { px(img, x, y, rp[4]); px(img, x + 1, y + 1, rp[1]); }
+  };
+}
+function valGemBlock(rp) {
+  return (img) => {
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const cx = x & 7, cy = y & 7, d = Math.abs(cx - 3.5) + Math.abs(cy - 3.5);
+      let t = cx === 7 || cy === 7 ? 0 : d > 3.6 ? 1 : (cx < 4 && cy < 4) ? 3 : (cx >= 4 && cy >= 4) ? 1 : 2;
+      if (d <= 1.2) t = 3; px(img, x, y, rp[t]);
+    }
+    for (const [x, y] of [[2, 2], [10, 2], [2, 10], [10, 10]]) { px(img, x, y, rp[4]); px(img, x + 1, y, rp[3]); }
+    for (let k = 0; k < 16; k++) { px(img, k, 0, rp[3]); px(img, 0, k, rp[3]); }
+  };
+}
+// ---- tools and armour with tier colours and a glint
+function valTool(kind, head) {
+  return (img) => {
+    tool(kind, head[2], head)(img);
+    const glint = { pickaxe: [7, 1], axe: [6, 1], shovel: [11, 1], sword: [13, 1], hoe: [7, 2] }[kind];
+    if (glint && get(img, glint[0], glint[1])[3]) px(img, glint[0], glint[1], W1);
+  };
+}
+function valArmor(slot, rp, chain) {
+  return (img) => {
+    armor(slot, rp[2], rp)(img);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const c = get(img, x, y); if (c[3] < 40 || c[0] + c[1] + c[2] < 120) continue;
+      if (chain && (x + y) % 2 === 0) px(img, x, y, rp[1]);
+    }
+    const g = [[5, 4], [3, 4], [4, 3], [3, 8]][slot]; if (get(img, g[0], g[1])[3] > 40) px(img, g[0], g[1], W1);
+  };
+}
+// ---- food: tasty, glossy
+const FOOD = {
+  apple: R('#6a0a0a', '#b81616', '#ec3030', '#ff8a7a', '#ffffff'), crust: R('#5a2e0e', '#a0581c', '#d88a34', '#f4bc62', '#fff0c8'),
+  meat: R('#3a160a', '#7a3416', '#b05a2a', '#d88a4a', '#ffe0b8'), cream: R('#b0a090', '#e6dccc', '#fff8ee', '#ffffff', '#ffffff'),
+};
+const LEAF = [hex('#2a6a1a'), hex('#4ab02a')], STEM = hex('#4a2a12');
+const appleShape = ['', '.......s', '.......sLL', '....33.s33', '..3344333333', '.334544333332', '.34543333332', '.33433333332', '.3333333332', '..33333322', '...333322', '....3..32'];
+const valApple = (rp, glow) => (img) => {
+  sprite(appleShape, rp, { s: STEM, L: LEAF[1] })(img);
+  if (glow) { sparkle(img, 2, 2); sparkle(img, 13, 12); }
+};
+const valPotion = liquid => (img) => {
+  clear(img); const G = R('#6a8aa8', '#b4d0e6', '#e8f6ff'), Lq = ramp(liquid, 4, 0.55, 1.35);
+  for (let y = 5; y < 15; y++) for (let x = 3; x < 13; x++) {
+    const d = Math.hypot(x - 7.5, y - 10); if (d > 4.6) continue;
+    px(img, x, y, d > 4 ? G[x + y < 18 ? 2 : 0] : y < 8 ? alpha(G[1], 180) : Lq[Math.min(3, Math.max(0, Math.round(2.6 - (d / 4) * 1.4 - (x + y - 17) * 0.12)))]);
+  }
+  for (let y = 2; y < 6; y++) { px(img, 7, y, G[2]); px(img, 8, y, G[0]); }
+  px(img, 7, 1, hex('#a8763a')); px(img, 8, 1, hex('#7a4e22')); px(img, 7, 2, hex('#c8955a')); px(img, 8, 2, hex('#8a5a2a'));
+  px(img, 5, 9, W1); px(img, 5, 10, W1); px(img, 6, 8, [255, 255, 255, 200]);
+  finish(img, { edge: false });
+};
+export const USE_VALUABLES = {};
+export const VALUABLE = {
+  // ores (hosts stay calm)
+  ...Object.fromEntries([['', 'stone'], ['dusk_', 'duskstone'], ['deep_', 'gloomrock']].flatMap(([p, host]) => [
+    [p + 'coal_ore', valOre(host, V.coal, { n: 5 })], [p + 'iron_ore', valOre(host, V.iron)], [p + 'gold_ore', valOre(host, V.gold)],
+    [p + 'copper_ore', (i, r, k) => { valOre(host, V.copper, { n: 5 })(i, r, k); for (let q = 0; q < 3; q++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; const c = get(i, x, y); if (c[0] > 150 && c[1] < 150) { pxw(i, x, y, hex('#38c8a8')); } } }],
+    [p + 'azurite_ore', valOre(host, V.azurite, { gem: true })], [p + 'skycrystal_ore', valOre(host, V.sky, { gem: true })],
+    [p + 'verdant_ore', valOre(host, V.verdant, { gem: true })], [p + 'glimmer_ore', valOre(host, V.glimmer, { glow: true })],
+  ])),
+  cinder_gold_ore: valOre('cinderstone', V.gold), ember_quartz_ore: valOre('cinderstone', V.quartz, { gem: true }), heartstone_ore: valOre('umbral_stone', V.heart, { gem: true }),
+  // ingots, nuggets, gems, raw
+  item_iron_ingot: valIngot(V.iron), item_gold_ingot: valIngot(V.gold), item_copper_ingot: valIngot(V.copper), item_embersteel_ingot: valIngot(V.ember),
+  item_iron_nugget: valNugget(V.iron), item_gold_nugget: valNugget(V.gold), item_copper_nugget: valNugget(V.copper),
+  item_skycrystal: valGem(V.sky), item_verdant_gem: valGem(V.verdant), item_azurite: valGem(V.azurite), item_ember_quartz: valGem(V.quartz), item_tide_scale: valGem(R('#0a4a44', '#16a090', '#3ae0c4', '#b0fff0', '#ffffff')),
+  item_glimmer_dust: (img) => { sprite(['', '', '', '', '', '', '.......4', '......545', '.....33433', '...3343343343', '..23332433332', '.2222223222221', '..11111111111'], V.glimmer)(img); sparkle(img, 4, 5); sparkle(img, 12, 6); },
+  item_coal: sprite(['', '', '', '.....44', '....4553', '...445333', '..4453333322', '..33333333222', '.233333322221', '.22223322221', '..2222222211', '...11111111'], V.coal),
+  item_raw_iron: rawLump(V.iron.slice(0, 4)), item_raw_gold: rawLump(V.gold.slice(0, 4)), item_raw_copper: rawLump(V.copper.slice(0, 4), true),
+  // storage blocks
+  iron_block: valMetalBlock(V.iron), gold_block: valMetalBlock(V.gold), copper_block: valMetalBlock(V.copper), embersteel_block: valMetalBlock(V.ember),
+  skycrystal_block: valGemBlock(V.sky), verdant_block: valGemBlock(V.verdant), azurite_block: valGemBlock(V.azurite),
+  glimmer_block: (img) => { valGemBlock(V.glimmer)(img); for (const [x, y] of [[3, 3], [11, 3], [3, 11], [11, 11]]) px(img, x, y, W1); },
+  coal_block: valGemBlock(V.coal),
+  // tools: tiers 0 wood, 1 stone, 2 iron, 3 skycrystal; golden and embersteel sets
+  ...Object.fromEntries(['pickaxe', 'axe', 'shovel', 'sword', 'hoe'].flatMap(kd => [
+    ...[V.wood, V.stone, V.iron, V.sky].map((rp, t) => [`tool_${kd}_${t}`, valTool(kd, rp)]),
+    [`item_golden_${kd}`, valTool(kd, V.gold)], [`item_embersteel_${kd}`, valTool(kd, V.ember)],
+  ])),
+  // armour: armor_<slot>_0 iron, _1 skycrystal; golden, embersteel, leather, chain
+  ...Object.fromEntries(['helmet', 'chestplate', 'leggings', 'boots'].flatMap((sl, s) => [
+    [`armor_${s}_0`, valArmor(s, V.iron)], [`armor_${s}_1`, valArmor(s, V.sky)], [`item_golden_${sl}`, valArmor(s, V.gold)],
+    [`item_embersteel_${sl}`, valArmor(s, V.ember)], [`item_leather_${sl}`, valArmor(s, V.leather)], [`item_chain_${sl}`, valArmor(s, V.iron, true)],
+  ])),
+  // food
+  item_apple: valApple(FOOD.apple), item_golden_apple: valApple(V.gold, true),
+  item_golden_carrot: (img) => { sprite(['', '', '..........LL', '.........LsL', '........345', '.......3454', '......34543', '.....34543', '....34543', '...3443', '..343', '..33', '.2'], V.gold, { L: LEAF[1], s: LEAF[0] })(img); sparkle(img, 3, 4); sparkle(img, 12, 9); },
+  item_bread: sprite(['', '', '', '', '', '.....3333333', '...33455445433', '..3445544554443', '..3444444444443', '..2333333333332', '...22222222222', '....111111111'], FOOD.crust),
+  item_cooked_meat: sprite(['', '', '', '....33333', '..334554433', '.33455444333', '.3444444443332', '.34ff4444f3332', '.344444444333.', '..222222222211', '...11111111'], FOOD.meat, { f: hex('#f4d8b0') }),
+  item_cooked_chicken: sprite(['', '', '...3333', '..345543', '.34554443', '.344444433', '.3444444432', '..33444443322', '...223333222.ww', '.....22222..www', '..........wwww', '.........ww..w'], FOOD.crust, { w: hex('#f4ece0') }),
+  item_cooked_bacon: sprite(['', '', '', '', '...33333333333', '..3fff4444fff43', '..44444fff44443', '..3fff4444fff43', '..22222222222', '', ''], FOOD.meat, { f: hex('#f6d6c0') }),
+  item_cookie: sprite(['', '', '', '....333333', '...34455443', '..3455c4c443', '..344c44444c3', '..3c4444c4443', '..3444c44443', '...234444c32', '....2222222', '.....11111'], FOOD.crust, { c: hex('#3a1e0e') }),
+  item_pumpkin_pie: sprite(['', '', '', '', '....ccccccccc', '..ccooooooooocc', '.cooOOOOooooooc', '.cooooooooooooc', '.c222222222222c', '..1111111111111'], FOOD.crust, { c: FOOD.crust[3], o: hex('#e08420'), O: hex('#ffb850') }),
+  item_apple_pie_slice: sprite(['', '', '', '', '........cc', '......ccooc', '....ccoOoooc', '..ccooooooooc', '.c3333333333c', '.c22222222222', '..1111111111'], FOOD.crust, { c: FOOD.crust[3], o: hex('#e0b060'), O: hex('#fff0a8') }),
+  item_berry_pie_slice: sprite(['', '', '', '', '........cc', '......ccbbc', '....ccbBbbbc', '..ccbbbbbbbbc', '.c3333333333c', '.c22222222222', '..1111111111'], FOOD.crust, { c: FOOD.crust[3], b: hex('#8a1a4a'), B: hex('#e04a8a') }),
+  cake_top: (img) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, FOOD.cream[(x + y) % 7 === 0 ? 1 : x === 0 || y === 0 ? 3 : 2]); for (const [x, y] of [[4, 4], [11, 4], [4, 11], [11, 11], [7, 7]]) { px(img, x, y, hex('#e01a2a')); px(img, x + 1, y, hex('#a00e1a')); px(img, x, y - 1, W1); } },
+  cake_side: (img) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, y < 3 ? FOOD.cream[y === 0 ? 3 : 2] : y === 3 ? FOOD.cream[(x & 1) ? 2 : 1] : y === 8 ? hex('#e01a2a') : y > 13 ? FOOD.crust[1] : FOOD.crust[y === 4 || y === 9 ? 3 : 2]); },
+  cake_bottom: (img) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, FOOD.crust[(x * 3 + y) % 5 === 0 ? 1 : 2]); },
+  // potions: glossy glass, bright liquid
+  item_potion: valPotion(hex('#e0308a')), item_splash_potion: valPotion(hex('#3a78ff')), item_lingering_potion: valPotion(hex('#9a3ae0')),
+  item_glass_flask: (img) => { valPotion(hex('#c8e0f0'))(img); for (let y = 8; y < 15; y++) for (let x = 4; x < 12; x++) { const c = get(img, x, y); if (c[3] === 255 && Math.hypot(x - 7.5, y - 10) < 4) px(img, x, y, [210, 232, 248, 120]); } },
+  item_honey_bottle: valPotion(hex('#f0a020')),
+  // coins, books, relics
+  item_old_coin: (img) => { sprite(['', '', '', '', '.....44444', '....4555443', '...44433333', '...4433c3332', '...4433c3332', '...3333c3322', '....3333322', '.....22222'], V.gold, { c: V.gold[1] })(img); sparkle(img, 12, 3); },
+  item_book: sprite(['', '', '...gbbbbbbbbg', '..gbbbbbbbbbbg', '..bb44444444bb', '..bb4bbbbbb4bb', '..bb4b5555b4bb', '..bb4bbbbbb4bb', '..bb44444444bb', '..bbbbbbbbbbbb', '..ppppppppppp', '..gbbbbbbbbbg'], V.gold, { b: hex('#8a1e1e'), p: hex('#f4ecd8'), g: V.gold[2] }),
+  item_enchanted_book: (img) => { sprite(['', '', '...gbbbbbbbbg', '..gbbbbbbbbbbg', '..bb44444444bb', '..bb4bbbbbb4bb', '..bb4b5555b4bb', '..bb4bbbbbb4bb', '..bb44444444bb', '..bbbbbbbbbbbb', '..ppppppppppp', '..gbbbbbbbbbg'], V.gold, { b: hex('#5a2a9a'), p: hex('#f4ecd8'), g: hex('#c8a0ff') })(img); sparkle(img, 1, 1); sparkle(img, 14, 9); sparkle(img, 13, 2); },
+  item_lens_shard: (img) => { sprite(['', '', '........33', '.......3553', '......35543', '.....354432', '....35443', '...3443', '..3432', '..332', '..2'], V.sky)(img); sparkle(img, 13, 1); },
+  item_heartstone: valGem(V.heart), item_heart_of_dawn: (img) => { valGem(V.gold)(img); sparkle(img, 2, 3); },
+};
+// ================= LEAVES: clusters of individual leaves with real gaps (cutout) =================
+// Two layers per tile: dark inner leaves (depth), then lit outer leaves; stamping stops near 66% coverage so
+// ~34% of the tile is see-through. Shapes per family; tinted woods stay neutral (biome tint), others keep the
+// hue their family painter gives them. Wraps at 16 so canopies tile seamlessly. LEAF_KIT.on = false disables.
+export const LEAF_KIT = { on: true };   // set LEAF_KIT.on = false to use the family painters again
+const LEAF_STYLE = {
+  oak: 'broad', canopy: 'broad', elder: 'broad', duskwood: 'broad', amberwood: 'broad', gloam: 'glow', veil: 'broad', beech: 'broad', linden: 'broad',
+  mahogany: 'broad', kapok: 'broad', mangrove: 'broad', bottlewood: 'broad', acacia: 'small', maple: 'maple',
+  birch: 'small', aspen: 'small', frostbirch: 'small', pine: 'needle', fir: 'needle', larch: 'needle', juniper: 'scale',
+  palm: 'frond', willow: 'frond', cherry: 'blossom', jacaranda: 'blossom', moonpetal: 'blossom',
+  glimmerwood: 'glow', prism: 'glow', emberheart: 'glow', crystalbark: 'shard',
+};
+const BLOSSOM = { cherry: R('#c8608a', '#f4a8c8', '#ffe4f0'), jacaranda: R('#6a48b0', '#a878e0', '#e4d0ff'), moonpetal: R('#9aa8d8', '#dce4ff', '#ffffff') };
+const LEAF_FIXED = { amberwood: '#c08a2c', gloam: '#3a9aae', veil: '#9466cc' };
+const LEAF_SPRITES = {
+  broad: [['.33.', '3322', '3221', '.21.'], ['.3.', '332', '321', '.1.'], ['33.', '3221', '.21']],
+  maple: [['.3.', '323', '3221', '.1.'], ['3.3', '322', '.21']],
+  small: [['32', '21'], ['3', '2'], ['.3', '32', '1.']],
+  blossom: [['.33.', '3322', '3221', '.21.'], ['.3.', '332', '321']],
+  glow: [['.33.', '3322', '3221', '.21.'], ['33', '21']],
+  shard: [['.3.', '332', '321', '.1.']],
+};
+function leafColour(base, wood) {
+  if (TINT_PLAN[base]) return null;                       // tinted family: neutral base
+  if (LEAF_FIXED[wood]) return hex(LEAF_FIXED[wood]);
+  const p = painters[base]; if (!p) return hex('#4a8a3a');
+  const tmp = new Uint8ClampedArray(1024); p(tmp, mulberry(seedFromString(base)));
+  const m = [0, 0, 0]; let n = 0;
+  for (let q = 0; q < 256; q++) if (tmp[q * 4 + 3] > 40) { const c = [tmp[q * 4], tmp[q * 4 + 1], tmp[q * 4 + 2]]; if (BLOSSOM[wood] && c[0] > c[1] + 30) continue; n++; for (let k = 0; k < 3; k++) m[k] += c[k]; }
+  return n ? m.map(v => v / n) : hex('#4a8a3a');
+}
+function leafKit(base) {
+  const wood = base.replace(/_leaves(_\d+)?$/, ''), style = LEAF_STYLE[wood] || 'broad';
+  return (img, r) => {
+    const col = leafColour(base, wood);
+    const rp = col ? ramp(col, 5, 0.58, 1.22) : (wood === 'birch' ? N_LEAF_LIGHT : wood === 'pine' || wood === 'elder' || wood === 'duskwood' ? N_LEAF_DARK : N_LEAF);
+    clear(img);
+    let filled = 0; const cov = () => filled / 256;
+    const put = (x, y, c) => { x &= 15; y &= 15; if (!img[((y << 4) | x) * 4 + 3]) filled++; px(img, x, y, c); };
+    const stamp = (layer) => {
+      const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, tone = layer ? [rp[1], rp[2], rp[3]] : [rp[0], rp[0], rp[1]];
+      if (style === 'needle' || style === 'scale') {   // needle spray: a short twig with paired needles, light tips
+        const dx = r() < 0.5 ? 1 : -1, len = 3 + ((r() * 3) | 0);
+        for (let s = 0; s < len; s++) {
+          const x = x0 + s * dx, y = y0 + (s >> 1);
+          put(x, y, layer ? rp[1] : rp[0]);
+          if (style === 'needle') { if (s % 2 === 0) { put(x, y - 1, tone[2]); put(x + dx, y + 1, tone[1]); } }
+          else { put(x + 1, y, tone[s & 1 ? 1 : 2]); }
+        }
+        if (layer && r() < 0.4) put(x0 + len * dx, y0 + (len >> 1), rp[4]);
+        return;
+      }
+      if (style === 'frond') {   // arching frond: rib with leaflets on both sides
+        let x = x0, y = y0; const dx = r() < 0.5 ? 1 : -1;
+        for (let s = 0; s < 7; s++) { put(x, y, tone[1]); if (s % 2 === 0) { put(x, y - 1, tone[2]); put(x, y + 1, tone[0]); } x += dx; if (s > 3) y++; }
+        return;
+      }
+      const set = LEAF_SPRITES[style] || LEAF_SPRITES.broad, spr = set[(r() * set.length) | 0], fx = r() < 0.5, tr = r() < 0.5;
+      spr.forEach((row, y) => [...row].forEach((ch, x) => {
+        if (ch === '.') return;
+        let X = fx ? row.length - 1 - x : x, Y = y; if (tr) [X, Y] = [Y, X];
+        put(x0 + X, y0 + Y, tone[3 - (+ch)]);
+      }));
+      if (layer && r() < 0.35) put(x0, y0, rp[4]);
+    };
+    for (let g = 0; cov() < 0.36 && g < 300; g++) stamp(0);
+    for (let g = 0; cov() < 0.66 && g < 600; g++) stamp(1);
+    if (style === 'blossom') { const B = BLOSSOM[wood]; for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; put(x, y - 1, B[1]); put(x - 1, y, B[1]); put(x + 1, y, B[0]); put(x, y + 1, B[0]); put(x, y, B[2]); } }
+    if (style === 'glow') { const g = mix(rp[4], [255, 255, 255], 0.5); for (let k = 0; k < 6; k++) put((r() * 16) | 0, (r() * 16) | 0, g); }
+    if (style === 'shard') for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; put(x, y, [230, 250, 255, 255]); put(x, y + 1, rp[3]); put(x, y + 2, rp[2]); }
+  };
+}
+
+const valuableFor = base => USE_VALUABLES[base] !== false && VALUABLE[base];
+
 export function addPainter(name, fn) { painters[name] = fn; }
 
 // Paints every registered texture name into the atlas canvas; returns the canvas.
@@ -2099,6 +2408,7 @@ export function buildAtlas(canvas) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const id = ctx.createImageData(16, 16);
   const asked = packLoad?.done ? null : [];   // before the pack lands: which names each tile's painter consulted
+  SOLID_ONLY = solidOnlyTiles(); ICON_ONLY = iconOnlyTiles(); ICON_STYLED.clear();
   TEX.names.forEach((n, k) => {
     if (asked) ASKED = asked[k] = new Set();
     try { paintTile(ctx, id, n, k); } finally { ASKED = null; }
@@ -2112,6 +2422,7 @@ export function repaintPack(canvas) {
   const asked = canvas?.ewPackAsked; if (!asked || !packLoad?.done) return 0;
   canvas.ewPackAsked = null;
   const ctx = canvas.getContext('2d'), id = ctx.createImageData(16, 16);
+  SOLID_ONLY = solidOnlyTiles(); ICON_ONLY = iconOnlyTiles();
   let n = 0;
   TEX.names.forEach((nm, k) => {
     const a = asked[k];
@@ -2119,6 +2430,68 @@ export function repaintPack(canvas) {
     for (const b of a) if (TILE_SOURCE[b] === 'pack' && PACK_TILES[b]) { paintTile(ctx, id, nm, k); n++; return; }
   });
   return n;
+}
+// x-ray guard: a tile drawn only on opaque blocks must have no see-through pixels (an opaque block culls the
+// faces behind it, so a hole shows the void). Holes are filled with a shadowed tone of the tile itself.
+let SOLID_ONLY = new Set();
+function solidOnlyTiles() {
+  const op = new Set(), non = new Set();
+  for (const d of BLOCKS) { if (!d || !d.tiles) continue; for (const k of ['top', 'bottom', 'side', 'front']) { const t = d.tiles[k]; if (t != null) (d.opaque ? op : non).add(TEX.names[t]); } }
+  return new Set([...op].filter(n => !non.has(n)));
+}
+function sealAlpha(img) {
+  const m = [0, 0, 0]; let n = 0;
+  for (let i = 0; i < 1024; i += 4) if (img[i + 3] >= 250) { n++; m[0] += img[i]; m[1] += img[i + 1]; m[2] += img[i + 2]; }
+  const f = n ? m.map(v => v / n * 0.55) : [40, 36, 34];
+  for (let i = 0; i < 1024; i += 4) { const a = img[i + 3] / 255; if (a >= 1) continue; for (let c = 0; c < 3; c++) img[i + c] = img[i + c] * a + f[c] * (1 - a); img[i + 3] = 255; }
+}
+export const alphaSealed = () => SOLID_ONLY;
+
+// ---- icon vibrance (Leif: "the UI and icons need to look and feel more vibrant") ----
+// Tiles that are only item icons (never a block face) get one bake-time pass: saturation lift (muted colours more
+// than vivid ones), mid-tone contrast, warm top-left highlights, cool lower-right shading and a crisp hue-tinted
+// dark outline where the icon has none. Valuables are already styled. ICON_STYLED lists every tile that left the
+// atlas styled, so a renderer-side icon post-process must skip those (no double outline / saturation).
+export const ICON_VIBRANCE = { on: true, sat: 1, con: 1 };   // colour (saturation/contrast) is left to ui.js vividPixels; the bake adds form only
+export const ICON_STYLED = new Set();
+let ICON_ONLY = new Set();
+function iconOnlyTiles() {
+  const face = new Set();
+  for (const d of BLOCKS) if (d && d.tiles) for (const k of ['top', 'bottom', 'side', 'front']) if (d.tiles[k] != null) face.add(TEX.names[d.tiles[k]]);
+  const out = new Set();
+  for (const d of Object.values(ITEMS)) if (d && d.icon != null) { const n = TEX.names[d.icon]; if (n && !face.has(n)) out.add(n); }
+  return out;
+}
+const lum = (r, g, b) => 0.3 * r + 0.59 * g + 0.11 * b;
+function iconVibrance(img) {
+  const a = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && img[((y << 4) | x) * 4 + 3] > 40;
+  let sprite = false; for (let i = 3; i < 1024; i += 4) if (img[i] < 40) { sprite = true; break; }
+  // colour: saturation (more for muted pixels) and mid-tone contrast
+  for (let i = 0; i < 1024; i += 4) {
+    if (img[i + 3] < 40) continue;
+    const c = [img[i], img[i + 1], img[i + 2]], L = lum(...c), s0 = (Math.max(...c) - Math.min(...c)) / 255;
+    const k = 1 + (ICON_VIBRANCE.sat - 1) * (1.2 - s0);
+    const L2 = 128 + (L - 128) * ICON_VIBRANCE.con;
+    for (let j = 0; j < 3; j++) img[i + j] = clamp(L2 + (c[j] - L) * k);
+  }
+  if (!sprite) return;
+  // has it an outline already? (most silhouette pixels next to a hole are dark)
+  let edge = 0, dark = 0;
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (!a(x, y)) continue;
+    if (!a(x - 1, y) || !a(x + 1, y) || !a(x, y - 1) || !a(x, y + 1)) { edge++; const i = ((y << 4) | x) * 4; if (lum(img[i], img[i + 1], img[i + 2]) < 60) dark++; }
+  }
+  const outlined = edge && dark / edge > 0.55;
+  // light: warm highlight on the lit rim, cool shade on the far rim (inside the outline when there is one)
+  const src = new Uint8ClampedArray(img);
+  const sa = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && src[((y << 4) | x) * 4 + 3] > 40 && lum(src[((y << 4) | x) * 4], src[((y << 4) | x) * 4 + 1], src[((y << 4) | x) * 4 + 2]) >= (outlined ? 60 : 0);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    if (!sa(x, y)) continue; const i = ((y << 4) | x) * 4, c = [src[i], src[i + 1], src[i + 2]];
+    let o = null;
+    if (!sa(x - 1, y) || !sa(x, y - 1)) o = mix(shade(c, 1.18), WARM, 0.14); else if (!sa(x + 1, y) || !sa(x, y + 1)) o = mix(shade(c, 0.8), COOL, 0.1);
+    if (o) { img[i] = clamp(o[0]); img[i + 1] = clamp(o[1]); img[i + 2] = clamp(o[2]); }
+  }
+  if (!outlined) finish(img, { edge: false });
 }
 function paintTile(ctx, id, n, k) {
   const img = id.data;
@@ -2131,6 +2504,8 @@ function paintTile(ctx, id, n, k) {
     p(img, r, vk);
     if (info && feats && vk >= info.n - info.feat) feats[(vk - (info.n - info.feat)) % feats.length](img, r);
   } else noisy(img, r, [(seedFromString(n) & 255), (seedFromString(n) >> 8) & 255, (seedFromString(n) >> 16) & 255, 255], 0.2);
+  if (SOLID_ONLY.has(base)) sealAlpha(img);
+  else if (ICON_VIBRANCE.on && ICON_ONLY.has(base)) { if (!valuableFor(base)) iconVibrance(img); ICON_STYLED.add(base); }
   ctx.putImageData(id, (k % COLS) * TILE, Math.floor(k / COLS) * TILE);
 }
 function noisy(img, r, base, v = 0.12) {

@@ -1,5 +1,6 @@
 // Terrain experiment switches (v6). Every experiment sits behind a flag so before/after renders are one toggle.
 export const TP = {
+  naturalWater: true,    // ragged, breathing river banks and lake shores (coves, shelves, islands, bars, patchy beds, reeds)
   warpClimate: true,     // two-scale domain warp of the climate fields -> lobed, interlocking biome borders
   ecotones: true,        // fine ragged jitter on climate -> interleaved patches along borders
   riparian: true,        // river woods through dry biomes, oases around desert water
@@ -16,5 +17,6 @@ export const TP = {
   caves: true,
   valley: true,          // the guarded valley near spawn (compose/valley.js)
   details: true,         // detail layer: roads, waterfalls, decals, story details (compose/detail.js)           // caves v7 (terrain/caves.js)         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
+  underworld: true,      // plan3d: underground sites (holds, villages, lost cities, mazes, fortresses) and their route network
   vegetation: true,      // debug: false renders bare terrain + features        // 3D natural-feature registry (arches, spires, geodes, ...)
 };

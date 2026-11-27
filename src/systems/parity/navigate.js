@@ -129,7 +129,7 @@ export function fillBlank(g, stack) {
   const p = g.player, id = newMap(g, p.pos.x, p.pos.z, 0);
   if (p.mode !== 'creative') { if (stack.n > 1) { stack.n--; } else p.inv[p.sel] = null; }
   const left = p.give(B.drawn_chart, 1, { map: id });
-  if (left) g.entities.dropItem(B.drawn_chart, 1, p.pos.x, p.pos.y + 1, p.pos.z, { map: id });
+  if (left && !g.stash?.([{ id: B.drawn_chart, n: 1, map: id }])) g.entities.dropItem(B.drawn_chart, 1, p.pos.x, p.pos.y + 1, p.pos.z, { map: id });
   g.audio?.play?.('page'); g.ui?.refresh?.();
   return id;
 }

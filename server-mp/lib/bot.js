@@ -1,6 +1,7 @@
 // A headless client for tests and the soak: joins, moves, clicks, keeps the edits and entities it is
 // told about, acknowledges position corrections. Uses node's built-in WebSocket.
 import * as P from '../../src/net/protocol.js';
+import { inflateRawSync } from 'node:zlib';
 
 export class Bot {
   constructor(url, name, { token = 'bot-token-' + name, pass = '' } = {}) {
@@ -16,9 +17,15 @@ export class Bot {
       ws.onerror = (e) => bad(new Error('ws error ' + (e.message || '')));
       ws.onclose = () => { this.closed = true; if (!this.welcome) bad(new Error(this.err || 'closed')); };
       ws.onmessage = (e) => {
-        if (typeof e.data !== 'string') { this.bytesIn += e.data.byteLength; this.counts.snap = (this.counts.snap || 0) + 1; P.decodeSnap(new Uint8Array(e.data), this.snap); this.poke(); return; }
-        this.bytesIn += e.data.length;
-        const m = P.dec(e.data); if (!m) return;
+        let m;
+        if (typeof e.data !== 'string') {
+          const u8 = new Uint8Array(e.data); this.bytesIn += u8.byteLength;
+          if (u8[0] === P.MSG.SNAP) { this.counts.snap = (this.counts.snap || 0) + 1; P.decodeSnap(u8, this.snap); this.poke(); return; }
+          if (u8[0] === P.MSG.EDITS) { const r = P.decodeEdits(u8); m = { t: 'edits', dim: r.dim, list: r.list }; }
+          else if (u8[0] === P.MSG.ZJSON) m = P.dec(inflateRawSync(u8.subarray(1)).toString());
+          else return;
+        } else { this.bytesIn += e.data.length; m = P.dec(e.data); }
+        if (!m) return;
         this.counts[m.t] = (this.counts[m.t] || 0) + 1;
         this.msgs.push(m); if (this.msgs.length > 500) this.msgs.shift();
         if (m.t === 'welcome') { this.welcome = m; this.pos = m.player.pos.slice(); this.dim = m.dim; ok(this); }

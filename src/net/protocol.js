@@ -11,7 +11,7 @@
 
 export const PROTO = 1;
 export const DEFAULT_PORT = 8766;
-export const MSG = { MOVE: 1, SNAP: 2 };
+export const MSG = { MOVE: 1, SNAP: 2, EDITS: 3, ZJSON: 4 };
 export const KIND = { mob: 0, drop: 1, proj: 2, player: 3 };
 // MOVE flags
 export const MF = { ground: 1, sneak: 2, sprint: 4, fly: 8, left: 16, right: 32, water: 64 };
@@ -138,6 +138,35 @@ export function decodeSnap(u8, state = new Map()) {
   return out;
 }
 
+// ---------- EDITS (server -> client): one realm's block edits of one tick, batched ----------
+// u8 3, u8 dim, u8 mode, u16 count, then mode 1 (all within +-32767 of the first): i32 x0 y0 z0 and per
+// edit i16 dx dy dz u16 id (8 bytes); mode 0: per edit i32 x y z u16 id (14 bytes).
+export function encodeEdits(dim, flat) {
+  const n = Math.min(65535, (flat.length / 4) | 0);
+  let rel = n > 0;
+  for (let i = 0; i < n * 4 && rel; i += 4) for (let k = 0; k < 3; k++) if (Math.abs(flat[i + k] - flat[k]) > 32767) rel = false;
+  const w = new Writer(5 + (rel ? 12 + n * 8 : n * 14));
+  w.u8(MSG.EDITS); w.u8(dim); w.u8(rel ? 1 : 0); w.u16(n);
+  if (rel) { w.i32(flat[0]); w.i32(flat[1]); w.i32(flat[2]); for (let i = 0; i < n * 4; i += 4) { w.i16(flat[i] - flat[0]); w.i16(flat[i + 1] - flat[1]); w.i16(flat[i + 2] - flat[2]); w.u16(flat[i + 3]); } }
+  else for (let i = 0; i < n * 4; i += 4) { w.i32(flat[i]); w.i32(flat[i + 1]); w.i32(flat[i + 2]); w.u16(flat[i + 3]); }
+  return w.done();
+}
+export function decodeEdits(u8) {
+  const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  if (v.getUint8(0) !== MSG.EDITS) return null;
+  const dim = v.getUint8(1), rel = v.getUint8(2) === 1, n = v.getUint16(3), list = new Array(n * 4);
+  let o = 5;
+  if (rel) { const x0 = v.getInt32(o), y0 = v.getInt32(o + 4), z0 = v.getInt32(o + 8); o += 12; for (let i = 0; i < n; i++, o += 8) { list[i * 4] = x0 + v.getInt16(o); list[i * 4 + 1] = y0 + v.getInt16(o + 2); list[i * 4 + 2] = z0 + v.getInt16(o + 4); list[i * 4 + 3] = v.getUint16(o + 6); } }
+  else for (let i = 0; i < n; i++, o += 14) { list[i * 4] = v.getInt32(o); list[i * 4 + 1] = v.getInt32(o + 4); list[i * 4 + 2] = v.getInt32(o + 8); list[i * 4 + 3] = v.getUint16(o + 12); }
+  return { dim, list };
+}
+// ZJSON: u8 4 + deflate-raw(JSON) for big messages (welcome, column edit sets). Packing is server side
+// (node zlib); the browser unpacks with DecompressionStream.
+export async function unpackZJSON(u8) {
+  const s = new Blob([u8.subarray(1)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return dec(await new Response(s).text());
+}
+
 // ---------- JSON messages ----------
 export const enc = (o) => JSON.stringify(o);
 export function dec(s) { try { const o = JSON.parse(s); return o && typeof o === 'object' && typeof o.t === 'string' ? o : null; } catch { return null; } }
@@ -150,12 +179,12 @@ export function worldPos(sk, i) { const [cx, cy, cz] = sk.split(',').map(Number)
 
 // ---------- inventory accounting ----------
 // Every stack a container holds, bundles opened up: [{ sig, n, id, plain }]. sig is the item id plus
-// everything that makes it distinct (enchantments, potion kind, names) except count and wear.
+// everything that makes it distinct (enchantments, potion kind, names) except count, wear and essence.
 export function flattenStacks(v, out = [], d = 0) {
   if (!v || typeof v !== 'object' || d > 6) return out;
   if (Array.isArray(v)) { for (const s of v) flattenStacks(s, out, d + 1); return out; }
   if (typeof v.id === 'number' && typeof v.n === 'number') {
-    const { id, n, dmg, items, ...extra } = v;
+    const { id, n, dmg, items, ess, m, units, fr, ...extra } = v;   // per-item essence (and its run list) is not part of the kind: count n only
     const ks = Object.keys(extra).sort(), plain = ks.length === 0;
     out.push({ sig: plain ? String(id) : id + JSON.stringify(ks.map(k => [k, extra[k]])), n: Math.max(0, n | 0), id, plain });
     if (items) flattenStacks(items, out, d + 1);

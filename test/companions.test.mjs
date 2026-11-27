@@ -326,3 +326,95 @@ test('multiplayer: two players, each owns their own pets and band; bond, targets
   assert.ok(Math.hypot(fa.pos.x - pa.pos.x, fa.pos.z) < 6, 'A\'s follower steps to A: ' + fa.pos.x);
   assert.ok(Math.hypot(fb.pos.x - pb.pos.x, fb.pos.z) < 6, 'B\'s follower steps to B: ' + fb.pos.x);
 });
+
+test('riding like classic: empty hand mounts an untamed horse, it bucks until tamed; sneak opens a tamed one\'s inventory; llamas (temper 30, packs 3 x strength, caravans); saddled pigs', () => {
+  const g = mkGame(); let mounted = null; g.mount = e => { mounted = e; e.rider = g.player; return true; };
+  const h = g.entities.spawn('dunrunner', 0, 1, -3); P.ensureHorse(h);
+  assert.equal(A.interact(g, h), true); assert.equal(mounted, h, 'empty hand: on its back');
+  const baby = g.entities.spawn('dunrunner', 0, 1, -3); A.makeBaby(baby); mounted = null; h.rider = null;
+  assert.equal(A.interact(g, baby), false, 'foals are not ridden');
+  let opened = null; A.ANIMAL_HOOKS.inventory = (gg, e) => { opened = e; return true; };
+  A.tame(g, h, 'p'); g.player.sneak = true; assert.equal(A.interact(g, h), true); assert.equal(opened, h, 'sneak + use: the horse inventory'); g.player.sneak = false;
+  // llamas: temper out of 30, wheat +3, hay +6; packs hold 3 x strength
+  const R = rng(8), ll = g.entities.spawn('packhorn', 4, 1, 0); P.ensureHorse(ll, R);
+  assert.ok(ll.hs.strength >= 1 && ll.hs.strength <= 5);
+  if (B.straw_bale !== undefined) { assert.equal(A.feed(g, ll, B.straw_bale, R), 'temper'); assert.equal(ll.temper, 6); }
+  let n = 0, t = 0; for (let i = 0; i < 100000; i++) { ll.tamed = false; ll.temper = 15; const r = A.rideTameStep(g, ll, R); if (r) { n++; if (r === 'tame') t++; } }
+  assert.ok(Math.abs(t / n - 0.5) < 0.04, 'rand(30) < temper: ' + t / n);
+  ll.tamed = true; ll.hs.strength = 4; assert.ok(A.chestOn(g, ll)); assert.equal(ll.chest.length, 12);
+  let five = 0; for (let i = 0; i < 20000; i++) if (G.llamaStrength(R) > 3) five++; assert.ok(Math.abs(five / 20000 - 0.04 * 2 / 5) < 0.006, 'strength 4-5 is rare');
+  // caravan: a led llama draws the others into a line behind it
+  const lead = g.entities.spawn('packhorn', 0, 1, 10), b = g.entities.spawn('packhorn', 4, 1, 10), c = g.entities.spawn('packhorn', 30, 1, 10);
+  lead.leash = { holder: 'player' };
+  g.entities.list = [lead, b, c]; P.caravans(g, g.entities);
+  assert.equal(b.caravan, lead.id); assert.ok(!c.caravan, 'too far to join'); assert.ok(b.vel.x < 0, 'pulled after the leader');
+  lead.leash = null; P.caravans(g, g.entities); assert.equal(b.caravan, null, 'the line breaks when no one leads');
+  // pigs: a saddle on any adult pig; steered with a carrot on a stick (src/systems/parity/vehicles.js)
+  assert.deepEqual(MOBS.snoutling.mount, { saddle: true, stick: true, speed: BAL.HORSE.pig.speed }); assert.equal(MOBS.snoutling.ai, 'grazer');
+});
+
+test('every mob an individual: stats around the classic numbers (exact average), traits, defects, scars, abilities; known by kills or a bestiary page', async () => {
+  const IN = await import('../src/mobs/individual.js');
+  const R = rng(77), kinds = [['mirewalker', { hostile: true, health: 20 }], ['crawler', { hostile: true, health: 16 }], ['greymaw', { health: 8 }], ['lowhorn', { health: 10 }], ['hushwing', { hostile: true, fly: true, health: 20 }]];
+  for (const [type, def] of kinds) {
+    const N = 20000, sum = { health: 0, damage: 0, speed: 0, defence: 0, perception: 0 }; let traits = 0, defects = 0, scars = 0, lo = 9, hi = 0;
+    for (let i = 0; i < N; i++) {
+      const I = IN.rollIndividual(type, def, R);
+      for (const k in sum) sum[k] += I.stats[k];
+      traits += I.traits.length > 0; defects += I.defects.length > 0; scars += I.scars.length > 0;
+      lo = Math.min(lo, I.stats.health); hi = Math.max(hi, I.stats.health);
+    }
+    for (const k in sum) assert.ok(Math.abs(sum[k] / N - 1) < 0.006, `${type} ${k} averages classic: ${sum[k] / N}`);
+    assert.ok(traits / N > 0.25 && traits / N < 0.45 && defects / N > 0.2 && defects / N < 0.35, `${type}: some special, most plain`);
+    const [L, H] = type === 'crawler' ? [0.45, 2.1] : [0.6, 1.45];   // spiders come in all sizes
+    assert.ok(scars > 0 && lo > L && hi < H, `${type} spread ${lo}..${hi}`);
+  }
+  // body size: per-kind ranges, most near 1x; bigger is tougher and hits harder, a little slower; hitbox follows
+  let sLo = 9, sHi = 0, nearOne = 0, big = 0, bigHp = 0, small = 0, smallHp = 0; const NS = 20000;
+  for (let i = 0; i < NS; i++) {
+    const I = IN.rollIndividual('crawler', { hostile: true }, R); sLo = Math.min(sLo, I.size); sHi = Math.max(sHi, I.size);
+    if (Math.abs(I.size - 1) < 0.2) nearOne++;
+    if (I.size > 1.3) { big++; bigHp += I.stats.health; } if (I.size < 0.8) { small++; smallHp += I.stats.health; }
+  }
+  assert.ok(sLo >= 0.6 && sHi <= 1.8 && sLo < 0.75 && sHi > 1.55, `spiders ${sLo}..${sHi}`);
+  assert.ok(nearOne / NS > 0.4, 'most spiders near 1x: ' + nearOne / NS); assert.ok(bigHp / big > smallHp / small + 0.3, 'big ones are tougher');
+  for (let i = 0; i < 2000; i++) { const s2 = IN.rollIndividual('greymaw', {}, R).size, s3 = IN.rollIndividual('mirewalker', { hostile: true }, R).size; assert.ok(s2 >= 0.85 && s2 <= 1.2 && s3 >= 0.9 && s3 <= 1.1); }
+  assert.equal(IN.rollIndividual('gel_cube_big', { hostile: true }, R).size, 1, 'splitting cubes keep their classic size');
+  const body = { def: { w: 1.4, h: 0.9 }, w: 1.4, h: 0.9 }; IN.applyIndividual(body, { ...IN.rollIndividual('crawler', { hostile: true }, R), size: 1.5 });
+  assert.ok(Math.abs(body.w - 2.1) < 1e-9 && Math.abs(body.h - 1.35) < 1e-9);
+  const cub = { def: { w: 0.6, h: 0.85 }, w: 0.3, h: 0.425, age: -100 }; IN.applyIndividual(cub, { ...IN.rollIndividual('greymaw', {}, R), size: 1.2 });
+  assert.ok(Math.abs(cub.w - 0.36) < 1e-9 && Math.abs(cub.baseW - 0.72) < 1e-9, 'a cub: half its own adult size');
+  A.growUp(cub); assert.ok(Math.abs(cub.w - 0.72) < 1e-9, 'grows into its own size');
+
+  let fire = 0, web = 0, alpha = 0, wing = 0, horn = 0;
+  for (let i = 0; i < 20000; i++) {
+    if (IN.rollIndividual('bone_archer', { hostile: true }, R).abilities.includes('fire_arrows')) fire++;
+    if (IN.rollIndividual('crawler', { hostile: true }, R).abilities.includes('webber')) web++;
+    if (IN.rollIndividual('greymaw', {}, R).abilities.includes('alpha')) alpha++;
+    if (IN.rollIndividual('hushwing', { fly: true }, R).scars.includes('torn_wing')) wing++;
+    if (IN.rollIndividual('craghorn', {}, R).scars.includes('broken_horn')) horn++;
+  }
+  assert.ok(Math.abs(fire / 20000 - 0.05) < 0.006 && Math.abs(web / 20000 - 0.06) < 0.006 && Math.abs(alpha / 20000 - 0.08) < 0.007);
+  assert.ok(wing > 0 && horn > 0); assert.equal(IN.rollIndividual('mirewalker', { hostile: true }, R).abilities.includes('webber'), false, 'zombies do not web');
+  // applied: damage onto the player, hits taken, pace, sight; bosses and folk keep their classic selves
+  const g = mkGame(); IN.individualsSystem.tick(g);
+  const z = g.entities.spawn('mirewalker', 3, 1, 0); z.def = { hostile: true, health: 20 };
+  const I = IN.individualOf(g, z, R);
+  assert.equal(z.dmgMul, I.stats.damage); assert.ok(Math.abs(z.ind.taken - I.stats.defence / I.stats.health) < 1e-3); assert.equal(z.ind.speed, I.stats.speed);
+  const hp0 = z.health; g.entities.damage(z, 4); assert.ok(Math.abs(hp0 - z.health - 4 * z.ind.taken) < 1e-9, 'its build decides what a hit takes');
+  const boss = g.entities.spawn('hollow_warden', 0, 1, 0); boss.def = { boss: true, health: 200 }; assert.equal(IN.individualOf(g, boss, R), null);
+  // a tamed wolf's genome grows from the wolf it was
+  const w = g.entities.spawn('greymaw', 1, 1, 0); IN.applyIndividual(w, { ...IN.rollIndividual('greymaw', {}, R), stats: { health: 1.1, damage: 1.15, speed: 0.9, defence: 1, perception: 1 }, traits: ['strong'], defects: ['limp'] });
+  A.tame(g, w, 'p'); assert.ok(w.pet.genome.genes.strength > 0.9 && w.pet.genome.genes.speed < 0.2 && w.pet.genome.quirks.includes('limp'));
+  assert.equal(w.ind.taken, 1, 'the genome rules a pet\'s numbers');
+  // knowing: nothing, then its build after a kill, traits after five, everything from a bestiary page
+  const p = { knowledge: { mobs: [] } };
+  assert.equal(IN.knowLevel(p, 'mirewalker'), 0); assert.equal(IN.inspectRows(z, 0).length, 0);
+  IN.noteKill(p, 'mirewalker'); assert.equal(IN.knowLevel(p, 'mirewalker'), 1);
+  for (let i = 0; i < 4; i++) IN.noteKill(p, 'mirewalker'); assert.equal(IN.knowLevel(p, 'mirewalker'), 2);
+  p.knowledge.mobs.push('crawler'); assert.equal(IN.knowLevel(p, 'crawler'), 3);
+  assert.ok(IN.inspectRows(z, 1).length >= 4);
+  // persisted with the animal
+  const cow = g.entities.spawn('lowhorn', 0, 1, 0); cow.bred = true; IN.individualOf(g, cow, R);
+  assert.deepEqual(JSON.parse(JSON.stringify(A.snapshotOne(cow))).ind.stats, cow.ind.stats);
+});

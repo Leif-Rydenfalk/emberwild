@@ -275,6 +275,11 @@ const ARCH = {
     leafTips(G, cR, cR * 0.72 * (F.flat ? 0.85 : 1), rnd(r, 0.82, 0.92), { holes: rnd(r, 0.1, 0.18), bottom: 1.5, along: 0.6 });
     if ((F.stilts || G.wet) && age >= 0.55) stilts(G, base, rint(r, 2, 4) + (giant ? 2 : 0) + G.wet);
   },
+  // wild fruit tree: low bole, decurrent, wide rounded crown (fruit / blossom added by grow.js)
+  orchard(G, S, r, H, base, thick, age) {
+    G.F = Object.assign({}, G.F, { bole: 0.24, spread: 1.4, decurrent: 1, gnarl: Math.max(0.16, G.F.gnarl), flat: 0.85, heavy: 0.05, angle: 1.15 });
+    return ARCH.round(G, S, r, H, base, thick, age);
+  },
   giant(G, S, r, H, base, thick, age) {
     if (S.family === 'willow') return ARCH.weeping(G, S, r, H, base, thick, age);
     return ARCH.round(G, S, r, H, base, thick, age);

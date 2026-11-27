@@ -1,1 +1,1 @@
-{ "mods": ["builders-kit.js"] }
+{ "mods": ["builders-kit.js"], "entries": [{ "file": "examples/hearthstone/mod.js", "enabled": false }] }

@@ -646,7 +646,7 @@ function densityPass(g, d, base, ox, oy, oz, surf, objs, G, F, act, mark, WB, DO
     }
     const col = lx + (lz << 4);
     const seaM = !!(surf && surf.sea && surf.sea[col]), capY = surf ? (seaM ? 1e9 : surf.cap[col]) : 1e9, topY = surf ? surf.h[col] : 1e9;   // sea mouths: no roof cap
-    const wetC = !!(surf && surf.wet[col]), surfH = surf ? surf.h[col] : 0;
+    const wetC = !!(surf && (surf.wet[col] || (surf.hard && surf.hard[col]))), surfH = surf ? surf.h[col] : 0;   // hard: an imported world's edge band (never opened)
     const x = ox + lx, z = oz + lz;
     RV_N = 0;
     for (let k = 0; k < rav.length; k++) {
@@ -1006,4 +1006,12 @@ export function exposeCopper(g, d, base, ox, oy, oz, sx, sz) {
     else if (ly < 15 && d[i + 256] === 0) exposed = true; else if (ly > 0 && d[i - 256] === 0) exposed = true;
     if (exposed) d[i] = CU;
   }
+}
+// vein ribbons at a point (the same fields carveSection uses, without the ragged-edge jitter): 'copper' above y 0
+// (below SEA + 40), 'iron' below 0 (above -400), else null. For queries (WorldGen.oreRichness), not for placing.
+export function veinAt(g, x, y, z) {
+  if (!CAVE_PARAMS.veins) return null;
+  const n = N(g), v1 = n.v1.n3(x / 70, y / 60, z / 70);
+  if (v1 <= -0.07 || v1 >= 0.07 || n.v2.n3(x / 30, y / 30, z / 30) <= -0.1) return null;
+  return y > 0 ? (y < SEA + 40 ? 'copper' : null) : (y > -400 ? 'iron' : null);
 }

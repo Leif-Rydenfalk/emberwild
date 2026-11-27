@@ -4,6 +4,7 @@
 // heartbeat, the Ember Realm's roar, the Void's whistle). Sources in the world are positional.
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
+import { ambientLayers, pickBeds, gustAt } from './layers.js';
 
 const SEA = 120, R = Math.random;
 export const CAT = { NONE: 0, FLOW: 1, STILL: 2, LAVA: 3, FIRE: 4, FURNACE: 5, PORTAL: 6, BEACON: 7, LEAVES: 8, DEEP: 9, CRYSTAL: 10, PLANT: 11 };
@@ -118,22 +119,32 @@ export class Ambience {
   }
 
   // ---------- beds ----------
-  // beds are recorded CC0 loops (assets/sfx/amb) at very low levels; nothing plays until they have loaded
+  // beds are recorded CC0 loops (assets/sfx/amb, assets/sfx/biome) at very low levels, chosen from the place
+  // (layers.js) plus the base weather and water beds; the strongest few play, the rest fade out
   beds_(game) {
     const e = this.env, s = this.src, A = this.A;
-    this.gust = clamp(this.gust + (R() - 0.5) * 0.3, 0.6, 1.4);
     const quiet = 1 - e.deep * 0.95, night = e.day < 0.35, surface = e.dim === 0 && e.cave < 0.3 && !e.under;
+    // the wind follows the grass: the same gusts roll over the land (grass.js), its strength the weather's
+    const ws = game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6, wd = game.wind?.dir;
+    this.gust = 0.55 + 0.9 * gustAt(e.x, e.z, (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000, wd) * Math.min(1.5, ws);
     const alt = clamp((e.y - SEA - 10) / 120);
     let wind = 0;
     if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * (0.2 + e.open * 0.8) * (1 - e.cave);
-    else if (e.dim === 2) wind = 0.05;
-    wind += clamp((e.speed - 0.5) * 0.08, 0, 0.08);
-    this.bed('wind', wind * this.gust * quiet, { f: 1800 + alt * 3000 });
-    this.bed('rain', e.rain * (e.snow ? 0.1 : 1) * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.035), { f: e.exposed ? 9000 : 900 });
-    this.bed('water', s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), { pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
-    this.bed('ocean', e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), { f: 2500 });
-    this.bed('crickets', surface && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 ? 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w) * quiet : 0, { f: 7000 });
-    this.bed('drips', (e.cave > 0.4 ? 0.04 * e.cave : 0) * (1 - e.deep * 0.5), { f: 5000 });
+    else if (e.dim === 2) wind = 0.02;
+    wind += (A.town?.eerie || 0) * 0.025;            // a fallen town: the wind through empty streets
+    const L = ambientLayers({ ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null });
+    const has = (k) => L.beds.some(x => x.key === k);
+    const cand = L.beds.map(x => ({ ...x, kind: x.key }));
+    cand.push({ kind: 'wind', sample: 'loop_wind', level: wind * this.gust * quiet, f: 1800 + alt * 3000 });
+    if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
+    cand.push({ kind: 'water', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
+    cand.push({ kind: 'ocean', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
+    cand.push({ kind: 'crickets', sample: 'loop_crickets', level: surface && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 ? 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w) * quiet : 0, f: 7000 });
+    cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
+    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002), 5).map(c => c.key));
+    for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
+    for (const k in this.beds) if (!cand.some(c => c.kind === k)) this.bed(k, 0, {});
+    this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
     for (const k in this.beds) { const b = this.beds[k]; if (b.target <= 0.002 && A.now() - b.zeroAt > 5) this.dropBed(k); }
@@ -148,18 +159,19 @@ export class Ambience {
     if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
-    b.gain.gain.setTargetAtTime(g, now, kind === 'ocean' ? 1.2 : 0.8);
-    if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, 1);
+    b.gain.gain.setTargetAtTime(g, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
+    if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, kind === 'rush' ? 0.15 : 1);
+    if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);
   }
   makeBed(kind, o) {
-    const A = this.A, c = A.ctx, name = LOOPS[kind];
+    const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
     const buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
     if (!buf) return null;                        // not loaded yet: silence
     const positional = !!o.pos, n = positional ? 4 : 3;
     if (!A.bedAlloc(n)) return null;
     const gain = A.mk('gain'); gain.gain.value = 0.0001;
-    const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = 0.97 + R() * 0.06;
+    const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = (o.rate || 1) * (0.97 + R() * 0.06);
     const filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0;
     src.connect(filt); filt.connect(gain);
     let pan = null;
@@ -189,6 +201,18 @@ export class Ambience {
     const surface = e.dim === 0 && e.cave < 0.3 && !e.under, forest = (FOREST[e.biome] || 0) * (1 + this.src[CAT.LEAVES].w);
     if (this.due('bird', dt, 18, 45) && surface && e.rain < 0.3 && e.day > 0.5 && e.deep < 0.15 && R() < Math.min(1, forest)) this.birdSample();
     if (this.due('thunder', dt, 30, 80) && e.dim === 0 && e.thunder > 0.5) this.thunder(this.around(104, 260), true);
+    for (const s of this.layerShots || []) if (R() < s.rate * dt) this.layerShot(s);
+    // flying past terrain or trees: a whoosh, brighter and higher the faster you go
+    const ac = this.A.acoustic;
+    if (e.speed > 0.5 && ac && ac.near < 3.5 && this.A.now() > (this.whooshAt || 0)) { this.whooshAt = this.A.now() + 0.7; this.layerShot({ sample: 'whoosh', vol: Math.min(0.22, 0.06 + e.speed * 0.06), rateMul: 0.8 + Math.min(1, e.speed * 0.25), dist: [1.5, 3], up: [-1, 1] }); }
+  }
+  layerShot(s) {
+    const A = this.A; if (!A.bank?.has(s.sample)) return;
+    const [d0, d1] = s.dist || (s.far ? [30, 70] : [6, 18]), [u0, u1] = s.up || [0, 4];
+    const v = A.voice(0, this.around(d0, d1, u0, u1), s.far ? 160 : 60, s.vol ?? 0.12, 'amb', { air: !!s.far }); if (!v) return;
+    const n = s.burst || 1;
+    A.bank.layers(v, Array.from({ length: n }, (_, k) => [s.sample, (s.rateMul || 1) * (0.96 + R() * 0.08), k ? 0.7 : 1, k * (s.gap || 0.3)]), { lp: s.lp });
+    A.done(v);
   }
   birdSample() {
     const A = this.A; if (!A.bank?.has('bird')) return;

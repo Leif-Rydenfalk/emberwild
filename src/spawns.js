@@ -6,7 +6,7 @@
 import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { hash3 } from './noise.js';
 import { system, HOOKS } from './registry.js';
-import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD } from './balance.js';
+import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD, MOB_CAPS as CAPS } from './balance.js';
 import { FAMILY, SPAWN_ROWS as BIOME_ROWS, EMBER_SPAWN_ROWS, EMBER_QUIET } from './terrain/biomes.js';
 
 export const SEA = 120;
@@ -180,13 +180,20 @@ export function spawnTick(E, opts = {}) {
   const onlyNew = !!opts.onlyNew;
   if (!onlyNew) E._spawnsDelegated = true;
   E._spT = (E._spT || 0) + 1;
-  if (E._spT < (onlyNew ? 40 : 20)) return 0;
+  if (E._spT < (onlyNew ? 40 : CAPS.every)) return 0;
   E._spT = 0;
   const dim = w.dim, key = DIM_KEY[dim] || 'overworld', T = SPAWNS[key] || {};
-  const hostile = E.list.filter(e => e.def.hostile).length, passive = E.list.length - hostile;
-  const hostCap = dim === 0 ? Math.round(4 + 14 * Math.min(1, dangerAt(g, p.pos.x, p.pos.y, p.pos.z))) : dim === 1 ? 14 : 6;
+  // classic per-player caps, scaled by the loaded area (classic: cap x chunks / 289); danger still thins hostiles near spawn
+  const rd = Math.max(2, Math.min(16, g.settings?.rd ?? 8)), chunks = (2 * rd + 1) ** 2, area = Math.min(1, chunks / 289);
+  const kind = e => (e.def.hostile ? 'monster' : e.def.ai === 'fish' ? 'water_ambient' : e.def.ambient ? 'ambient' : e.def.aquatic || /squid|dolphin|inkling|tidesong/.test(e.type) ? 'water' : 'creature');
+  const count = { monster: 0, creature: 0, water: 0, water_ambient: 0, ambient: 0 }; for (const e of E.list) if (!e.dead) count[kind(e)]++;
+  const hostile = count.monster, passive = count.creature;
+  const hostCap = Math.round(CAPS.monster * area * (dim === 0 ? Math.max(0.15, Math.min(1, dangerAt(g, p.pos.x, p.pos.y, p.pos.z))) : 1));
   let made = 0;
-  for (let attempt = 0; attempt < (onlyNew ? 1 : 3); attempt++) {
+  // nothing to do when every category is full: no spot searches, no biome lookups (the cost at sea and in caves)
+  const full = c => (c === 'monster' ? hostile >= hostCap : c === 'creature' ? passive >= CAPS.creature * area : c === 'water' ? count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area : count.ambient >= CAPS.ambient * area);
+  if (!onlyNew && ['monster', 'creature', 'water', 'ambient'].every(full)) return 0;
+  for (let attempt = 0; attempt < (onlyNew ? 1 : CAPS.attempts(chunks)); attempt++) {
     const a = rand() * 6.283, r = 24 + rand() * 32;
     const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
     if (!w.loadedAt(x, z)) continue;
@@ -195,14 +202,17 @@ export function spawnTick(E, opts = {}) {
     if (dim === 0 && !w.loadedAt(x, z, spot.y + 1)) continue;
     const ctx = spotContext(g, x, z, spot);
     let cat = spot.water ? 'water' : spot.lava ? 'lava' : ctx.dark ? 'monster' : 'creature';
+    if (!spot.water && !spot.lava && cat && T.ambient && rand() < CAPS.ambientShare) cat = 'ambient';   // bats under ground, birds by day, owls and fireflies by night (rows choose by cave / biome)
     const danger = dangerAt(g, x, spot.y + 1, z);
     // monsters thin out toward spawn: none at danger 0, all at danger >= 1 (cages and bosses spawn elsewhere)
     // a home's good field keeps monsters off a little beyond its light, a dark field draws them (src/magic/aura.js)
     if (cat === 'monster' && rand() > Math.min(1, danger * spawnMul(g, x, spot.y + 1, z))) cat = null;
     if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = ctx.structure ? 'monster' : null;
     if (!cat || !T[cat]) continue;
-    if (cat !== 'creature' && hostile + made >= hostCap) continue;
-    if (cat === 'creature' && passive >= 12) continue;
+    if (cat === 'monster' && hostile + made >= hostCap) continue;
+    if (cat === 'creature' && (passive >= CAPS.creature * area || (g.ticks || 0) % CAPS.creatureEvery > CAPS.every)) continue;   // classic: animals mostly come with new land (chunk spawns), a top-up every 400 ticks
+    if (cat === 'water' && count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area) continue;
+    if (cat === 'ambient' && count.ambient >= CAPS.ambient * area) continue;
     ctx.cat = cat;
     const pick = pickSpawn(T[cat], ctx, rand);
     if (!pick || (onlyNew && pick.base)) continue;

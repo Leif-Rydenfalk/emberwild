@@ -5,7 +5,7 @@
 // per anchor; a column copies only its own slice.
 import { BLOCKS, BY_NAME } from '../blocks.js';
 import { hash3, seedFromString, mulberry } from '../noise.js';
-import { PROFILES, biomeKind, speciesFor, familySize } from './species.js';
+import { PROFILES, biomeKind, speciesFor, familySize, orchardSpecies } from './species.js';
 import { buildModel, compileModel, colKey, EXTENT, GEXTENT, UEXTENT, ageSpecies, featureModel, buildRoots, unorient, axisSwap } from './grow.js';
 import { litterFor } from './litter.js';
 import { FLOWERS, PLANTS } from './plants.js';
@@ -22,6 +22,8 @@ const oX = (x, z, rot, mir) => { if (mir) z = -z; return rot === 0 ? x : rot ===
 const oZ = (x, z, rot, mir) => { if (mir) z = -z; return rot === 0 ? z : rot === 1 ? x : rot === 2 ? -z : -x; };
 const isLeafDef = d => !!d && (d.leaves || /_leaves(_\d+)?$/.test(d.name));   // flora + core leaves
 const DMAX = 0.2, GMAX = 0.022, UMAX = 0.3, FMAX = 0.016, PMAX = 0.011;   // candidate ceilings per column
+// chance a canopy tree is a wild fruit tree [inside, at the forest edge] by biome kind
+const FRUIT_P = { plains: [0.4, 0.4], meadow: [0.45, 0.45], flower_forest: [0.25, 0.35], forest: [0.04, 0.25], birch: [0.03, 0.18], old_birch: [0.02, 0.12], riparian: [0.06, 0.15], windswept_forest: [0.03, 0.12], cherry: [0.35, 0.4] };
 const WET_MAX = 3, WET_WOODS = new Set(['mangrove', 'willow']);   // woods that root in shallow water
 const TEXT = EXTENT, G_R = 9, T_R = 3, U_R = 2;   // extents and Poisson spacing per layer: giants, trees, understory
 
@@ -152,6 +154,7 @@ function poolGet(S, age, v, wk, sb, EXT, giant, wet = 0) {
   if (base) return base;
   STATS.poolMiss++;
   const r0 = mulberry(seedFromString(pk)), inst = instance(S, r0, age);
+  if (S.orchard) inst.blossom = v === 0;   // one in four wild fruit trees is in flower
   const model = buildModel(inst, r0, { wind: wk ? { x: 1, z: 0, k: wk } : null, lean: sb ? { x: 1, z: 0, k: 0.6 } : null, roots: false, ext: EXT, wet });
   base = { inst, cols: compileModel(model), roots: null, reach: 1, n: model.m.size };
   { const K0 = model.m.k, V0 = model.m.v; let r2 = 1; for (let i = 0; i < K0.length; i++) { const kk = K0[i]; if ((V0[i] & 7) === 2 && (kk >> 12) - 32 >= 2) { const dx = ((kk >> 6) & 63) - 32, dz = (kk & 63) - 32, q = dx * dx + dz * dz; if (q > r2) r2 = q; } } base.reach = Math.sqrt(r2); }
@@ -228,6 +231,12 @@ function treeAnchor(ctx, W, x, z, layer) {
   let S = speciesFor(ctx.seed, biomeName, {}, variant, giant);   // no humidity bucket: one model family per species (pool hits)
   if (!S) return null;
   if (depth && !(WET_WOODS.has(S.family) && S.shape !== 'mushroom' && S.shape !== 'shrub')) return null;
+  // wild fruit trees (Leif: "apple trees should be common"): apples in open temperate land and at forest
+  // edges, cherries in cherry groves
+  if (layer === 't' && !depth) {
+    const fp = FRUIT_P[kind], e = cov > 0.12 && cov < 0.88;
+    if (fp && hash3(x, 23, z, W.s) < (e ? fp[1] : fp[0])) S = orchardSpecies(ctx.seed, kind === 'cherry' ? 'cherry' : 'oak', kind);
+  }
   const r = mulberry((hash3(x, 15, z, W.s) * 4294967296) | 0);
   const old = standAge(kind, cov, soft.climate, x, z, W.s);
   let age;
@@ -522,7 +531,7 @@ function pickType(W, t) { let tot = 0; for (const k in W) tot += W[k]; let q = t
 // Per-chunk ground pattern: the 256 column samples, water flags and the low-frequency noise fields
 // (cover 46, bare 11, grass 7) on a coarse lattice with bilinear interpolation, computed once per chunk
 // instead of per column. Needs ctx.sample (worldgen and the test harness both give it).
-const CH = { ox: NaN, oz: NaN, s: 0, f: null, smp: new Array(256), wf: new Uint8Array(256), cov: new Float32Array(256), bare: new Float32Array(256), gn: new Float32Array(256) };
+const CH = { ox: NaN, oz: NaN, s: 0, f: null, smp: new Array(256), wf: new Uint8Array(256), path: new Uint8Array(256), cov: new Float32Array(256), bare: new Float32Array(256), gn: new Float32Array(256) };
 function lattice(out, ox, oz, sp, sc, seed) {
   const n = 16 / sp + 1, L = new Float32Array(n * n);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) L[j * n + i] = wnoise(ox + i * sp, oz + j * sp, sc, seed);
@@ -541,11 +550,36 @@ function chunkPattern(ctx, s) {
     const o = f(ox + x, oz + z), v = o ? (o._fl || norm(o, ctx)) : sampleAt(ctx, ox + x, oz + z);
     CH.smp[z * 16 + x] = v; CH.wf[z * 16 + x] = v.water > v.y ? 1 : 0;
   }
+  // distance to trodden ground (roads, paths, settlements) inside the chunk, capped at 3: grass thins toward it
+  const P = CH.path; P.fill(3);
+  for (let i = 0; i < 256; i++) if (CH.smp[i].block === TRODDEN()) P[i] = 0;
+  for (let pass = 0; pass < 3; pass++) for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+    const i = z * 16 + x; let m = P[i];
+    if (x > 0 && P[i - 1] + 1 < m) m = P[i - 1] + 1; if (x < 15 && P[i + 1] + 1 < m) m = P[i + 1] + 1;
+    if (z > 0 && P[i - 16] + 1 < m) m = P[i - 16] + 1; if (z < 15 && P[i + 16] + 1 < m) m = P[i + 16] + 1;
+    P[i] = m;
+  }
   lattice(CH.cov, ox, oz, 4, 46, s + 3); lattice(CH.bare, ox, oz, 4, 11, s + 66); lattice(CH.gn, ox, oz, 2, 7, s + 67);
   return CH;
 }
+let TROD = -1;
+const TRODDEN = () => (TROD >= 0 ? TROD : (TROD = BY_NAME.trodden_path ?? 0));
 const coverG = (P, g) => g < P.glade ? 1 : Math.max(0, 1 - (g - P.glade) / 0.13);
 
+// sugar cane density by biome kind (chance per bank column inside a stand)
+const CANE_P = { swamp: 0.6, mangrove: 0.5, riparian: 0.55, oasis: 0.55, rainforest: 0.35, sparse_jungle: 0.35, bamboo: 0.35, beach: 0.3, plains: 0.3, meadow: 0.3, savanna: 0.3, desert: 0.35, forest: 0.2, birch: 0.2, flower_forest: 0.25, cherry: 0.2, badlands: 0.25, wooded_badlands: 0.25 };
+let REEDS = -1;
+const B_REEDS = () => (REEDS >= 0 ? REEDS : (REEDS = BY_NAME.reeds ?? 0));
+// classic rule: water right beside the ground block, at its level (a bank), in one of the 4 directions
+function besideWater(ctx, C, lx, lz, wx, wz, h) {
+  for (const [dx, dz] of N4) {
+    const x2 = lx + dx, z2 = lz + dz;
+    const o = C && x2 >= 0 && x2 < 16 && z2 >= 0 && z2 < 16 ? C.smp[z2 * 16 + x2] : sampleAt(ctx, wx + dx, wz + dz);
+    if (o && o.water > o.y && o.water >= h && o.y < h) return true;
+  }
+  return false;
+}
+const N4 = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 function placeGround(ctx, W, T) {
   const { wx, wz, lx, lz, surfaceY } = ctx, s = W.s, shade = T.shade;
   const climate = ctx.climate || {}, y = surfaceY + 1;
@@ -579,6 +613,19 @@ function placeGround(ctx, W, T) {
       const px2 = Math.min(bx + 15, Math.max(bx, wx + dx)), pz2 = Math.min(bz + 15, Math.max(bz, wz + dz));
       if (px2 === wx && pz2 === wz) continue;
       const o = sampleAt(ctx, px2, pz2); if (o.water > o.y) { wet = true; break; }
+    }
+  }
+  // sugar cane (Leif: "if books are so common then sugar cane should be common"): classic placement, on
+  // grass / dirt / sand / mud beside water at the same level, 1-4 tall; dense stands in wetlands, patches
+  // along rivers, lakes and beaches
+  if (wet && (sc === 'fertile' || sc === 'sandy' || ctx.surfaceBlock === BY_NAME.gravel) && B_REEDS() && !(climate.temp < -0.55)) {   // gravel: our river banks (worldgen grows cane there too)
+    const CANE = CANE_P[kind] ?? 0.12, pn = wnoise(wx, wz, 7, s + 71);
+    const wetland = CANE >= 0.5;   // swamps, riparian woods, oases: stands nearly everywhere along the water
+    if (r2 < CANE * (pn > (wetland ? 0.2 : 0.35) ? 1 : wetland ? 0.45 : 0.15) && besideWater(ctx, C, lx, lz, wx, wz, surfaceY)) {
+      const k = 1 + Math.floor(hash3(wx, 72, wz, s) * hash3(wx, 73, wz, s) * 3.999);   // mostly 1-2, sometimes 3-4
+      let n = 0; while (n < k && ctx.get(lx, y + n, lz) === 0) n++;
+      for (let i = 0; i < n; i++) ctx.set(lx, y + i, lz, B_REEDS(), false);
+      if (n) return;
     }
   }
   const shore = wet && surfaceY <= sea + 2;
@@ -622,7 +669,10 @@ function placeGround(ctx, W, T) {
   if ((C ? C.bare[ci] : wnoise(wx, wz, 11, s + 66)) < bareT) { if (r < 0.03) put(PLANTS.tuft_dry_short); return; }
   // grass coverage roll (reused to set flowers into grass)
   const gn = C ? C.gn[ci] : wnoise(wx, wz, 7, s + 67);
-  const gcov = (g.grass || 0.2) * (0.45 + 0.6 * h01 + (wet ? 0.25 : 0)) * gF * (0.35 + 1.3 * gn) * (edge ? 1.25 : 1);
+  // ground cover: short tufts on most grass, taller where it is moist or the noise peaks, thinning to bare
+  // ground within 3 blocks of trodden paths and in deep shade (grassFactor)
+  const pathK = C ? [0, 0.3, 0.65, 1][C.path[ci]] : 1;
+  const gcov = Math.min(0.97, (0.4 + 1.2 * (g.grass || 0.2)) * (0.6 + 0.45 * h01 + (wet ? 0.2 : 0)) * gF * (0.75 + 0.5 * gn) * (edge ? 1.15 : 1)) * pathK;
   const grassy = r3 < gcov;
   const pal = tuftPalette(kind, climate, sc);
   // 1. rare singular flowers anywhere in the sun
@@ -679,7 +729,7 @@ function placeGround(ctx, W, T) {
     const tg = g.tallPal === 'golden' ? 'golden' : 'lush';
     return put2(PLANTS['tallgrass_' + tg], PLANTS[`tallgrass_${tg}_top`]);
   }
-  const hh = gn + (r2 - 0.5) * 0.5;
+  const hh = gn + (r2 - 0.5) * 0.5 + (h01 - 0.5) * 0.3 + (wet ? 0.15 : 0) - (C ? (3 - C.path[ci]) * 0.12 : 0);   // taller where moist, short by paths
   if (pal === 'ash') return put(kind === 'ash' || r2 < 0.6 ? PLANTS.ashen_tuft : PLANTS.tuft_dry_short);
   const tuft = PLANTS[`tuft_${pal}_${hh < 0.45 ? 'short' : hh < 0.78 ? 'mid' : 'tall'}`];
   if (r2 < 0.12) {   // two grasses in one cell

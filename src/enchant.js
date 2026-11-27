@@ -9,6 +9,7 @@ import { ASPECT_OF_ENCHANT, ASPECTS, ASPECT_KEYS } from './magic/aspects.js';
 import { addWhisper } from './magic/whisper.js';   // elixirs worked into gear at the anvil
 import { REFINE } from './magic/elixirs.js';
 import { migrateEssence } from './magic/essence.js';
+import { tradeKnowledge } from './magic/books.js';
 
 // ---------- roster ----------
 // weight: classic rarity weight (10 common, 5 uncommon, 2 rare, 1 very rare): table pick odds and anvil price.
@@ -112,7 +113,7 @@ export function migrateEnch(ench) {
 }
 export function migrateStack(st) {
   if (st && st.ench) st.ench = migrateEnch(st.ench);
-  if (st && (st.aura || st.m !== undefined || st.ess)) migrateEssence(st);   // old per-stack fields -> one essence record
+  if (st && (st.aura || st.m !== undefined || st.ess || st.units)) migrateEssence(st);   // old per-stack fields -> one essence record; run lists reconciled
   return st;
 }
 export function migrateStacks(arr) { for (const s of arr || []) migrateStack(s); return arr; }
@@ -333,7 +334,8 @@ export function enchantAtLevel(id, level, r = Math.random, treasure = false) {
   return list.length ? Object.fromEntries(list.map(e => [e.key, e.lvl])) : undefined;
 }
 // librarian book: any tradeable enchantment at a random level; price 2 + rand(5 + 10l) + 3l, doubled for treasure
-export function tradeBook(r = Math.random) {
+export function tradeBook(r = Math.random, knowledge = 0.3) {
+  if (knowledge && r() < knowledge) return tradeKnowledge(r);   // librarians also sell knowledge books by rarity (src/magic/books.js)
   const pool = ENCHANTS.filter(e => !e.noTrade);
   const e = pool[rint(r, pool.length)], l = 1 + rint(r, e.max);
   const price = Math.min(64, (2 + rint(r, 5 + l * 10) + 3 * l) * (e.treasure ? 2 : 1));

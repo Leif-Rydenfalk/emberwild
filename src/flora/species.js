@@ -178,6 +178,11 @@ function params(shape, r, size, mt, prof) {
       Object.assign(C, { rx: rnd(r, 2.6, 4.8) + (T.thick - 1), ry: rint(r, 1, 3), flat: r() < 0.4 });
       S.deco = { vines: 0, fruit: 0, fungi: 0, moss: 0 };
       break;
+    case 'orchard':   // wild apple / cherry: short bole, low rounded spreading crown
+      T.h = H(rint(r, 5, 7), rint(r, 8, 10)); T.thick = 1; T.lean = rnd(r, 0, 0.14); T.roots = r() < 0.5 ? 'flare' : 'none';
+      Object.assign(B, { count: rint(r, 3, 5), angle: rnd(r, 0.8, 1.1), depth: 2, len: rnd(r, 2.5, 3.5) });
+      Object.assign(C, { rx: rnd(r, 2.6, 3.4), ry: rnd(r, 1.8, 2.4), density: rnd(r, 0.8, 0.92) });
+      break;
     case 'shrub':
       T.h = [1, 1 + (r() < 0.4 ? 1 : 0)];
       Object.assign(C, { rx: rnd(r, 1.9, 2.9), ry: rnd(r, 1.5, 2.2), density: rnd(r, 0.75, 0.92) });
@@ -189,6 +194,18 @@ function params(shape, r, size, mt, prof) {
   return S;
 }
 
+// Fruit trees (Leif: "apple trees should be common"): one wild orchard species per wood per world seed,
+// placed by place.js in temperate open land and forest edges (apples on oak, cherries in cherry groves).
+export function orchardSpecies(seed, fam = 'oak', kind = 'plains') {
+  const key = `${seed}|orchard|${fam}`;
+  let S = spCache.get(key);
+  if (S) return S;
+  const r = mulberry(seedFromString(key));
+  S = params('orchard', r, 0.9 + r() * 0.25, mat(fam), PROFILES[kind] || PROFILES.plains);
+  S.key = key; S.kind = kind; S.variant = -1; S.giant = false; S.orchard = true; S.name = `${fam}_orchard`;
+  spCache.set(key, S);
+  return S;
+}
 // Deterministic: same (seed, biome-kind, climate bucket, variant) -> same species object.
 const spCache = new Map();
 export function familySize(seed, biome) {

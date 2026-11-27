@@ -125,6 +125,7 @@ export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
   if (lk.letter === key) lines.push(['faded_letter', 1, { write: 'private', link: lk.letterTo }]);
   const mult = { intact: 1, abandoned: 0.75, haunted: 0.7, looted: 0.4, burned: 0.5, flooded: 0.6 }[state] ?? 0.7;
   const core = [];
+  let slushed = false;   // one rotten stack at most
   for (const [name, n0, op = {}] of lines) {
     let name2 = name, n = n0;
     if (!n || B[name] === undefined) continue;
@@ -133,7 +134,7 @@ export function composeChest(x, y, z, table, plan, ctx, r, o = {}) {
     if (state === 'looted' && VALUABLE.has(name) && !op.link && r() < 0.8) continue;           // looters took what was worth taking
     if (state === 'burned' && (c === 'written' || c === 'cloth' || c === 'food' || name.startsWith('wooden'))) { if (op.write) continue; name2 = r() < 0.5 ? 'charcoal' : null; if (!name2) continue; }
     if (state === 'flooded' && c === 'written' && !op.link) continue;
-    if ((state === 'flooded' || state === 'abandoned' || state === 'looted' || state === 'haunted') && PERISH.has(name) && r() < 0.5) name2 = 'kitchen_slush';   // grain, roots and jars keep; bread and meat do not
+    if ((state === 'flooded' || state === 'abandoned' || state === 'looted' || state === 'haunted') && PERISH.has(name) && r() < 0.5) { if (slushed) continue; name2 = 'kitchen_slush'; slushed = true; }   // grain, roots and jars keep; bread and meat do not (rot once, the rest is gone)
     if (name2 === name) n = Math.max(1, Math.round(n * mult * (0.8 + r() * 0.4)));
     const st = { name: name2, n, op };
     core.push(st);

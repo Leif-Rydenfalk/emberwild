@@ -3,6 +3,7 @@
 // on flat land and terraced wards on hills, keep form (rectangular with bartizans, or a round shell keep),
 // bailey buildings along the curtain, dungeon cells under the keep. The story picks the damage: a breach
 // on the side the siege came from, burned roofs, plague graves in the bailey, a collapsed tower.
+import { buildEstate } from './estate.js';
 import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, Occ, DIRS, H, box } from './core.js';
 import { makePalette, Decay, biomeGroup } from './palette.js';
@@ -19,7 +20,9 @@ const sideOf = (d) => d;   // 0 east(+x) 1 west 2 south(+z) 3 north
 export function planCastle(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7101, seed);
   const biome = T.biome(site.x, site.z), group = biomeGroup(biome);
-  const held = site.living || site.state === 'held';
+  // occupied: the host holds it whole (built held, in black stone with sable banners; evil.js fills it afterwards)
+  if (site.state === 'occupied') site.dark = true;
+  const held = site.living || site.state === 'held' || site.state === 'occupied';
   const story = plan.story = storyFor('castle', rng.sub(1), { biome, x: site.x, z: site.z, living: !!held, ruined: !held });
   // states of the realm: fallen (the story's own end), besieged (a camp outside, a breach), rebuilding
   // (scaffolds, lighter damage, someone has come back), held (lived in)
@@ -77,6 +80,22 @@ export function planCastle(site, T, seed) {
   const found = (x, yy, z) => P.rough(x, yy, z);
   if (W2) levelSite(plan, W2.x0, W2.z0, W2.x1, W2.z1, y2, { margin: 4, clear: 30, surface: surf, top: surf, found, retain: found });
   levelSite(plan, W1.x0, W1.z0, W1.x1, W1.z1, y, { margin: W2 ? 0 : 4, clear: 30, surface: surf, top: surf, found, retain: found });
+  // undercrofts (Leif: "all space must be used"): where the ward floor stands on more than 4 blocks of fill, the fill
+  // is vaulted storerooms on pillars every 4, reached by ladders through the ward floor; the outer 3 stay solid
+  for (const Wd of [W1, W2].filter(Boolean)) {
+    const fy = Wd === W1 ? y : y2, gx0 = Wd.x0 + 3, gx1 = Wd.x1 - 3, gz0 = Wd.z0 + 3, gz1 = Wd.z1 - 3;
+    if (gx1 - gx0 < 4 || gz1 - gz0 < 4) continue;
+    plan.op(gx0, fy - 40, gz0, gx1, fy, gz1, c => c.cols(gx0, gz0, gx1, gz1, (x, z) => {
+      const g = c.ground(x, z); if (fy - g < 5) return;
+      const pillar = (x - gx0) % 4 === 0 && (z - gz0) % 4 === 0;
+      if (pillar) return;
+      for (let q = g + 1; q <= fy - 2; q++) c.set(x, q, z, 0);
+      c.set(x, g, z, P.rough(x, g, z));
+      if ((x - gx0) % 8 === 2 && (z - gz0) % 8 === 2) { c.set(x, fy - 2, z, P.chain); c.set(x, fy - 3, z, living ? P.lantern : 0); }
+      if ((x - gx0) % 16 === 6 && (z - gz0) % 16 === 6) { for (let q = g + 1; q <= fy; q++) c.set(x, q, z, B.ladder); c.set(x, fy + 1, z, 0); }   // the way down
+      else if ((x + z) % 7 === 0 && H(x, 2, z, P.seed) < 0.4) c.set(x, g + 1, z, H(x, 3, z, P.seed) < 0.5 ? B.barrel : (B.straw_bale ?? B.barrel));
+    }), 1);
+  }
   if (moat) {
     const m0 = moat.d, m1 = moat.d + moat.w - 1, lv = moat.level, wet = !moat.dry;
     const X0 = OUT.x0 - m1 - 1, X1 = OUT.x1 + m1 + 1, Z0 = OUT.z0 - m1 - 1, Z1 = OUT.z1 + m1 + 1;
@@ -370,6 +389,8 @@ export function planCastle(site, T, seed) {
   {
     const lv = complex(plan, kcx, kcz, cl.y - 12, P, story, rng.sub(81), { role: rng.pick(['cells', 'vault', 'catacomb']), levels: rng.int(1, 2), w: rng.int(26, 38), d: rng.int(22, 32) });
     connectDown(plan, cl.ex, cl.ez, cl.y - 1, lv, P, rng, 'castle_dungeon', [cl.sx, y + 1, cl.sz]);
+    // the way down stays open whatever the keep built over it: a ladder through the floor, headroom above
+    plan.op(cl.sx, y - 1, cl.sz, cl.sx, y + 2, cl.sz, c => { c.set(cl.sx, y, cl.sz, B.ladder); c.set(cl.sx, y - 1, cl.sz, B.ladder); c.set(cl.sx, y + 1, cl.sz, 0); c.set(cl.sx, y + 2, cl.sz, 0); }, 3);
     const cellsAlongX = kHalfX >= kHalfZ; let best = 0, low = 1e9; for (let d = 0; d < 4; d++) { if (d === gateDir || (d < 2) === cellsAlongX) continue; const [dx, dz] = DIRS[d], g = T.ground(kcx + dx * (site.r + 10), kcz + dz * (site.r + 10)); if (g < low) { low = g; best = d; } }
     sallyPort(plan, kcx, kcz, cl.y, best, P, story, rng.sub(82), 92 - Math.max(Math.abs(kcx - cx), Math.abs(kcz - cz)));
     plan.under[plan.under.length - 1].entry = [cl.sx, y + 1, cl.sz];
@@ -379,6 +400,11 @@ export function planCastle(site, T, seed) {
   // a living castle: guards spawn hook
   if (living) plan.mark(cx, y + 1, cz, { t: 'spawn', mob: 'guard', n: rng.int(3, 7) });
   plan.occ = occ; plan.gateDir = gateDir;
+  // the estate round a landmark castle (estate.js): its village, mill, chapel, fields, towers, paths
+  if (site.estate) {
+    let half = 0; for (const o of occ.list) if (o.y1 > y - 3) half = Math.max(half, o.x1 - cx, cx - o.x0, o.z1 - cz, cz - o.z0);
+    buildEstate(plan, site, T, seed, { P, story, gateDir, castleR: Math.round(half * 1.15) + 4, half: half + 2 });
+  }
   return plan;
 }
 
@@ -576,13 +602,26 @@ function cells(plan, cx, cz, y, hx, hz, P, D, story, rng, gateDir) {
 }
 
 export function well(plan, x, z, y, P, story) {
-  plan.op(x - 1, y - 7, z - 1, x + 1, y + 4, z + 1, c => {
-    c.box(x - 1, y - 6, z - 1, x + 1, y, z + 1, (a, q, b) => P.rough(a, q, b));
-    c.box(x, y - 5, z, x, y - 1, z, story.living ? B.water : (story.flags.bones ? B.bone_pile ?? 0 : 0));
+  // parametric: depth, a round or square kerb, and its head (a slab roof on posts, a winch beam, a pyramid cap or open)
+  const h = H(x, 11, z, P.seed), deep = 4 + Math.floor(H(x, 12, z, P.seed) * 6), head = Math.floor(h * 4), round = H(x, 13, z, P.seed) < 0.4, postH = 2 + (H(x, 14, z, P.seed) < 0.5 ? 1 : 0);
+  plan.op(x - 1, y - deep - 1, z - 1, x + 1, y + postH + 3, z + 1, c => {
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const rim = a || b, corner = a && b;
+      for (let q = y - deep; q <= y; q++) c.set(x + a, q, z + b, rim ? P.rough(x + a, q, z + b) : q < y - 1 ? (story.living ? B.water : (story.flags.bones ? B.bone_pile ?? 0 : 0)) : 0);
+      if (rim && !(round && corner)) c.set(x + a, y + 1, z + b, P.trim(x + a, y + 1, z + b));
+    }
     c.set(x, y, z, story.living ? B.water : 0);
-    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) { c.set(x + a, y + 1, z + b, P.W.fence); c.set(x + a, y + 2, z + b, P.W.fence); }
-    c.box(x - 1, y + 3, z - 1, x + 1, y + 3, z + 1, P.W.slab);
-    if (story.living) c.set(x, y + 2, z, P.chain);
+    if (head === 0) {   // slab roof on four posts
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let q = 1; q <= postH; q++) c.set(x + a, y + q + (round ? 0 : 1) - (round ? 0 : 1), z + b, P.W.fence);
+      c.box(x - 1, y + postH + 1, z - 1, x + 1, y + postH + 1, z + 1, P.W.slab);
+    } else if (head === 1) {   // a winch beam on two posts
+      for (const a of [-1, 1]) for (let q = 2; q <= postH + 1; q++) c.set(x + a, y + q, z, P.W.fence);
+      for (let a = -1; a <= 1; a++) c.set(x + a, y + postH + 2, z, P.W.log);
+    } else if (head === 2) {   // a stone cap on corner pillars
+      for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) for (let q = 2; q <= postH + 1; q++) c.set(x + a, y + q, z + b, P.trim(x + a, y + q, z + b));
+      c.box(x - 1, y + postH + 2, z - 1, x + 1, y + postH + 2, z + 1, P.S.slab); c.set(x, y + postH + 2, z, P.trim(x, y, z));
+    }
+    if (story.living && head !== 3) c.set(x, y + postH, z, P.chain);
   });
 }
 // a path between two points at ground level (follows the land); width 2

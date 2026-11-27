@@ -13,3 +13,10 @@ import './parity.js';     // Parity: classic mechanics content (blocks 300-399, 
 import './athanor.js';    // Home aura: the Athanor and its elixirs (blocks 880-888, items 2020-2027), src/magic/aura.js
 import './realm.js';      // Lore & realms: fungi, nuggets, ember charge, glimmer arrow (blocks/items 29200-29205, orient: false)
 import './companions.js'; // Pets and followers: the war horn (items 28700-29199), src/pets, src/army
+import './pile.js';       // the Pile: things nobody had room for (block 32400, src/pile.js)
+import './coins.js';      // copper and gold coins (items 32500-32501), minted from nuggets
+import './underworld.js'; // the underworld: hold stone, lanterns, nests, mazes, lichen bread, cave fish (blocks 32600-32614, items 32700-32703), src/plan3d
+import { applyStackPolicy } from '../stacking.js';
+applyStackPolicy();   // stack sizes after all content above: dishes, flasks and filled buckets stack to 16 (src/stacking.js)
+import './books.js';      // Knowledge books by category (items 2028-2035), src/magic/books.js
+import './larder.js';     // Freshness: salt and rotten food (items 2036-2037), src/magic/freshness.js

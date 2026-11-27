@@ -514,16 +514,17 @@ test('plaster powder sets in water; travel chests keep their things; the rift ch
   p.known = new Set(); assert.ok(Bd.unlockFrom(p, [B.gold_ingot]) > 0); assert.ok(p.known.has(B.golden_pickaxe));
 });
 
-test('bundles: any item by classic weight (64 / stack size), nested bundles weigh 4 + contents, fields kept', async () => {
+test('bundles: one family per bundle (Leif 2026-11-27), classic weight (64 / stack size), fields kept', async () => {
   const Bd = await import('../src/systems/parity/build.js');
   const b = { id: B.gathered_bundle, n: 1, items: [] };
-  assert.equal(Bd.bundlePut(b, { id: B.cobblestone, n: 40 }), 40);
-  const pearls = { id: B.rift_pearl, n: 5 }; assert.equal(Bd.bundlePut(b, pearls), 5); assert.equal(Bd.bundleWeight(b), 60);
-  assert.equal(Bd.bundlePut(b, { id: B.iron_sword, n: 1, dmg: 3, ench: { keen: 2 } }), 0, 'a sword weighs 64');
-  const b2 = { id: B.gathered_bundle, n: 1, items: [] }, sw = { id: B.iron_sword, n: 1, dmg: 3, ench: { keen: 2 } };
-  assert.equal(Bd.bundlePut(b2, sw), 1); assert.deepEqual(b2.items[0].ench, { keen: 2 });
-  assert.equal(Bd.weightOf(b2), 68); assert.ok(!Bd.bundleable({ id: B.plain_travel_chest, n: 1 }));
-  const outer = { id: B.gathered_bundle, n: 1, items: [b2, { id: B.arrow, n: 3 }] }; assert.equal(Bd.countThings(outer), 4, 'counted all the way down');
+  assert.equal(Bd.bundlePut(b, { id: B.cobblestone, n: 40 }), 0, 'blocks never go in');
+  assert.equal(Bd.bundlePut(b, { id: B.raw_iron, n: 40 }), 40); assert.equal(Bd.bundlePut(b, { id: B.raw_gold, n: 5 }), 5); assert.equal(Bd.bundleWeight(b), 45);
+  assert.equal(Bd.bundlePut(b, { id: B.iron_ingot, n: 1 }), 0, 'ingots are another family than ores');
+  assert.equal(Bd.bundlePut(b, { id: B.iron_sword, n: 1, dmg: 3, ench: { keen: 2 } }), 0, 'tools never go in');
+  const b2 = { id: B.gathered_bundle, n: 1, items: [] };
+  assert.equal(Bd.bundlePut(b2, { id: B.feather, n: 3, ess: { v: 1, q: 0.1 } }), 3); assert.equal(b2.items[0].ess?.q, 0.1, 'fields kept');
+  assert.equal(Bd.bundlePut(b2, b), 0, 'no bundle inside a bundle'); assert.ok(!Bd.bundleable({ id: B.plain_travel_chest, n: 1 })); assert.ok(!Bd.bundleable({ id: B.bed, n: 1 }));
+  const outer = { id: B.gathered_bundle, n: 1, items: [b2, { id: B.arrow, n: 3 }] }; assert.equal(Bd.countThings(outer), 6, 'old nested bundles are still counted all the way down');
 });
 
 test('placement: wall torches and levers on the clicked wall (and they power it), ladders, trapdoor halves, snow stacks, scaffolding reach', async () => {

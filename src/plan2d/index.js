@@ -7,13 +7,16 @@
 // Layers only ever read layers registered before them (no cycles), so planning order cannot change results.
 import { LAYERS as ATLAS_LAYERS } from './atlas.js';
 import { LAYERS as ROUTE_LAYERS } from './routes.js';
+import { LAYERS as IMPORT_LAYERS } from './imported.js';
 
 export const LAYERS = [];
 export function registerLayer(def) { if (!LAYERS.some(l => l.name === def.name)) LAYERS.push(def); }
+for (const l of IMPORT_LAYERS) registerLayer(l);
 for (const l of ATLAS_LAYERS) registerLayer(l);
 for (const l of ROUTE_LAYERS) registerLayer(l);
 
 export { bboxOf, element } from './el.js';
+import { biomeGroup } from '../structgen/palette.js';
 
 export class WorldPlan {
   constructor(gen) {
@@ -42,9 +45,9 @@ export class WorldPlan {
   query(name, x0, z0, x1, z1, type = null) {
     const L = this.layer(name), out = [];
     if (!L.tile) { for (const e of this.tile(name, 0, 0)) if (hit(e, x0, z0, x1, z1, type)) out.push(e); return out; }
-    const S = L.tile, pad = L.pad || 0;
+    const S = L.tile, pad = L.pad || 0, o = L.off || 0;   // off: where the layer's tile grid starts
     const seen = new Set();
-    for (let tx = Math.floor((x0 - pad) / S); tx <= Math.floor((x1 + pad) / S); tx++) for (let tz = Math.floor((z0 - pad) / S); tz <= Math.floor((z1 + pad) / S); tz++)
+    for (let tx = Math.floor((x0 - pad - o) / S); tx <= Math.floor((x1 + pad - o) / S); tx++) for (let tz = Math.floor((z0 - pad - o) / S); tz <= Math.floor((z1 + pad - o) / S); tz++)
       for (const e of this.tile(name, tx, tz)) if (!seen.has(e.id) && hit(e, x0, z0, x1, z1, type)) { seen.add(e.id); out.push(e); }
     return out;
   }
@@ -85,10 +88,17 @@ export function burgContract(plan, b) {
       if ((da < 0) !== (db < 0)) { const f = da / (da - db); entries.push({ x: Math.round(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f), z: Math.round(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f), route: r.id }); }
     }
   }
-  const st = plan.get(b.links[0]);
-  return { id: P.siteId | 0, seed: plan.seed, x: b.geom.x, z: b.geom.z, cls, r: Math.round(R * 0.8), population: P.population || P.former, wealth: P.wealth / 100,
+  // one gate per way in: crossings closer than 24 blocks are the same entry
+  for (let i = entries.length - 1; i > 0; i--) if (entries.slice(0, i).some(e => Math.hypot(e.x - entries[i].x, e.z - entries[i].z) < 24)) entries.splice(i, 1);
+  const g = plan.gen, c = g.col(Math.round(b.geom.x), Math.round(b.geom.z));
+  // a river through the town: where water crosses its rim (the first and last wet points of a 24-point ring)
+  let river; { const wet = []; for (let k = 0; k < 24; k++) { const a = k / 24 * 6.2832, x = Math.round(b.geom.x + Math.cos(a) * R), z = Math.round(b.geom.z + Math.sin(a) * R), q = g.col(x, z); if (q.water > q.h && q.river < 1.5) wet.push([x, z]); } if (wet.length >= 2) river = [wet[0], wet[Math.floor(wet.length / 2)]]; }
+  // a castle burg standing inside the footprint holds the heart (its gate looks toward the town's middle)
+  let castle; for (const o of plan.query('burgs', b.geom.x - R, b.geom.z - R, b.geom.x + R, b.geom.z + R)) if (o !== b && o.params.kind === 'castle' && Math.hypot(o.geom.x - b.geom.x, o.geom.z - b.geom.z) < R * 0.6) { const a = Math.atan2(b.geom.z - o.geom.z, b.geom.x - o.geom.x), cr = Math.min(40, o.geom.r * 0.6); castle = { x: o.geom.x, z: o.geom.z, r: Math.round(cr), gate: [Math.round(o.geom.x + Math.cos(a) * cr), Math.round(o.geom.z + Math.sin(a) * cr)], facing: a }; break; }
+  const AGE = { lamp: 900, high_lumen: 600, kindling: 20 };
+  return { id: P.siteId | 0, seed: plan.seed, x: b.geom.x, z: b.geom.z, cls, r: Math.round(R * 0.8), maxR: Math.round(R), population: P.population || P.former, wealth: P.wealth / 100,
     culture: P.culture ? ({ hearth: 'hearth', pale: 'pale', dune: 'dune', tide: 'tide', root: 'root', mire: 'mire', aerie: 'aerie', hush: 'hush', keeper: 'keeper' })[P.culture] : undefined,
-    group: st ? undefined : undefined, entries, living: P.living, state: P.state, name: P.name, planId: b.id };
+    group: biomeGroup(g.biomes[c.biome].name), age: AGE[b.story?.founded] ?? 400, river, castle, entries, living: P.living, state: P.state, name: P.name, planId: b.id };
 }
 export const envOf = plan => ({ height: (x, z) => plan.gen.col(Math.round(x), Math.round(z)).h, water: (x, z) => { const c = plan.gen.col(Math.round(x), Math.round(z)); return c.water > c.h ? c.water : -1e9; } });
 const hit = (e, x0, z0, x1, z1, type) => (!type || e.type === type) && e.bbox[2] >= x0 && e.bbox[0] <= x1 && e.bbox[3] >= z0 && e.bbox[1] <= z1;

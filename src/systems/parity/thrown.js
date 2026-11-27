@@ -13,7 +13,7 @@ export function returnStack(g, st) {
   if (!st) return;
   const p = g.player, { id, n, ...extra } = st;
   const left = p.give(id, n, Object.keys(extra).length ? extra : undefined);
-  if (left > 0) g.entities.dropItem(id, left, p.pos.x, p.pos.y + 0.5, p.pos.z, Object.keys(extra).length ? extra : null);
+  if (left > 0 && !g.stash?.([{ ...extra, id, n: left }])) g.entities.dropItem(id, left, p.pos.x, p.pos.y + 0.5, p.pos.z, Object.keys(extra).length ? extra : null);
 }
 
 export function throwThing(g, o) {

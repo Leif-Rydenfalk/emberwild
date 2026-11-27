@@ -13,7 +13,8 @@
 // is that burg's realm. Everything deterministic per seed and lazy per tile.
 import { hash3 } from '../noise.js';
 import { element } from './el.js';
-import { REALM, realmOf } from '../structgen/land.js';
+import { REALM } from '../structgen/realm_grid.js';
+import { realmOf } from '../structgen/land.js';
 import { biomeGroup } from '../structgen/palette.js';
 import { nameOf, placeOf, fullNameOf, mulberry } from '../lore/fragments.js';
 import { FACTIONS, factionOfCell, SEAT_CELL } from '../empires/lore.js';
@@ -130,7 +131,7 @@ function buildBurgs(plan, rx, rz) {
     used.add(name);
     const geom = { kind: 'circle', x: s.x, z: s.z, r: s.foot || s.r || 40 };
     out.push(element('burgs', 'burg', s.x + ',' + s.z, geom,
-      { name, kind: s.kind, size: s.size || null, rank, state: s.state || 'fallen', living: !!s.living, capital: !!s.capital, population, former, wealth, habit: +hb.v.toFixed(2), coast: hb.coast, river: hb.river, culture: cul.key, src, siteId: s.id, y: s.y },
+      { name, importBand: g.imp ? g.importDist(s.x, s.z) < 48 : false, kind: s.kind, size: s.size || null, rank, state: s.state || 'fallen', living: !!s.living, capital: !!s.capital, population, former, wealth, habit: +hb.v.toFixed(2), coast: hb.coast, river: hb.river, culture: cul.key, src, siteId: s.id, y: s.y },
       { culture: cul.key, people: C.lore, founded: hb.v > 0.8 ? 'lamp' : 'high_lumen', fate: s.state }, [stateId, cul.id]));
   };
   for (let i = 0; i < REALM; i++) for (let j = 0; j < REALM; j++) {

@@ -18,7 +18,7 @@ import { BY_NAME as B, ITEMS } from '../blocks.js';
 import { system, AI, HOOKS } from '../registry.js';
 import { armorReduce, attackDamageOf } from '../balance.js';
 import { GEAR, tierOf, guardStats } from '../villagers/realm.js';
-import { newSquad, setOrder, intent, morale, SQUAD } from './squad.js';
+import { newSquad, setOrder, intent, morale, SQUAD, steer } from './squad.js';
 import { ownerOf, keyOfPlayer, ownerKey } from '../pets/index.js';
 import { shaped } from '../recipes.js';
 
@@ -73,6 +73,8 @@ export function pickUpGear(g, e) {
 }
 export function dropGear(g, e) {
   const gear = e.fol?.gear; if (!gear) return;
+  const kit = [gear.weapon, ...(gear.armor || [])].filter(Boolean);
+  if (kit.length && g.giveOrStash) { for (const st of kit) g.giveOrStash(st, e.pos); e.fol.gear = { weapon: null, armor: [null, null, null, null] }; return; }   // returned gear: inventory, else a pile
   for (const st of [gear.weapon, ...(gear.armor || [])]) if (st) { const { id, n, ...x } = st; g.entities?.dropItem?.(id, n, e.pos.x, e.pos.y + 0.5, e.pos.z, Object.keys(x).length ? x : undefined); }
   e.fol.gear = { weapon: null, armor: [null, null, null, null] };
 }
@@ -179,10 +181,10 @@ export function tickFollower(E, e, c) {
     if (t) {
       const d = Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z), reach = SQUAD.reach + (t.w || 0.6) / 2;
       if (d < reach && ai.cd === 0 && Math.abs(t.pos.y - e.pos.y) < 2.2) { ai.cd = SQUAD.hit; e.attackAnim = 8; t.lastHitBy = e; t.lastHitAt = g.ticks | 0; E.damage?.(t, e.fol.dmg, e.pos, 0.4); }
-      for (const h of HOOKS.mobSteer) { const r = h(g, e, t.pos.x, t.pos.y, t.pos.z); if (r) { c.face(r.mx, r.mz); return r; } }   // paths round walls (parity)
+      { const r = steer(g, e, t.pos.x, t.pos.y, t.pos.z, { doors: 'open' }); if (r) { c.face(r.mx, r.mz); return r; } }   // paths through doors, up stairs, round walls (squad.js steer: SERVICES.nav)
     }
   } else if (it.kind === 'move' && Math.hypot(tx - e.pos.x, tz - e.pos.z) > 3) {
-    for (const h of HOOKS.mobSteer) { const r = h(g, e, tx, o?.pos.y ?? e.pos.y, tz); if (r) { c.face(r.mx, r.mz); return r; } }
+    { const r = steer(g, e, tx, o?.pos.y ?? e.pos.y, tz, { doors: 'open' }); if (r) { c.face(r.mx, r.mz); return r; } }
   }
   const dx = tx - e.pos.x, dz = tz - e.pos.z; c.face(dx, dz);
   return { mx: dx, mz: dz };

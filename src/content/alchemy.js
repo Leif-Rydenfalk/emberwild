@@ -11,6 +11,7 @@ import * as BR from '../brewing.js';
 import * as CK from '../cooking.js';
 import * as SM from '../smithing.js';
 import { cuts } from '../stonecut.js';
+import { canMerge, mixInto, tailCopy } from '../magic/essence.js';   // similar things bundle; each item keeps its essence
 
 // ---------------------------------------------------------------- painters
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 255];
@@ -216,7 +217,7 @@ ITEMS[B.glass_flask].onUse = ({ game, hit }) => {
   if (lh?.def?.name === 'water') got = [B.potion, { dmg: BR.code('water') }];
   else if (lh?.def?.name === 'void_crystal' && game.world.dim === 2) got = [B.rift_breath, null];
   if (!got) return;
-  p.consumeHeld(); const left = p.give(got[0], 1, got[1]); if (left) game.dropStack?.({ id: got[0], n: 1, ...(got[1] || {}) });
+  p.consumeHeld(); const left = p.give(got[0], 1, got[1]); if (left && !game.stash?.([{ id: got[0], n: 1, ...(got[1] || {}) }])) game.dropStack?.({ id: got[0], n: 1, ...(got[1] || {}) });
   game.audio?.play('splash');
 };
 // drinking is a hold action (32 ticks): main.js calls onUse every few ticks while the button is held
@@ -246,7 +247,7 @@ function throwFlask({ game, hit, stack }) {
     const n = Math.min(8, p.count(B.arrow)); if (!n) return;
     p.take(B.arrow, n); const c = stack.dmg | 0;
     if (p.mode !== 'creative') p.inv[p.sel] = { id: B.glass_flask, n: 1 };
-    const left = p.give(B.tipped_arrow, n, { dmg: c }); if (left) game.dropStack?.({ id: B.tipped_arrow, n: left, dmg: c });
+    const left = p.give(B.tipped_arrow, n, { dmg: c }); if (left && !game.stash?.([{ id: B.tipped_arrow, n: left, dmg: c }])) game.dropStack?.({ id: B.tipped_arrow, n: left, dmg: c });
     game.audio?.play('splash'); game.ui?.refresh?.(); return;
   }
   const cam = game.camera?.position || { x: p.pos.x, y: p.pos.y + 1.6, z: p.pos.z }, d = lookDir(game);
@@ -388,8 +389,8 @@ function outputSlot(ui, arr, i, onTake) {
   [...g.children][0].onmousedown = (e) => {
     e.preventDefault(); const s = arr[i]; if (!s) return;
     const c = ui.cursor;
-    if (c && !(c.id === s.id && !c.dmg && !s.dmg && !c.ench && c.n + s.n <= (ITEMS[s.id].maxStack || 64))) return;
-    if (c) c.n += s.n; else ui.cursor = s;
+    if (c && !(c.id === s.id && !c.dmg && !s.dmg && !c.ench && canMerge(c, s) && c.n + s.n <= (ITEMS[s.id].maxStack || 64))) return;
+    if (c) { mixInto(c, s, s.n); c.n += s.n; } else ui.cursor = s;
     arr[i] = null; onTake?.(s, e); ui.drawCursor(); ui.refresh(); ui.screen?.redraw?.();
   };
   return g;
@@ -422,7 +423,7 @@ UI_SCREENS.brewing = (game, be) => {
   const scr = screenShell(ui, 'ᛒ ᚱ ᛖ', body, redraws, (arr, i) => {
     const st = arr[i]; let l;
     if (arr === s) l = ui.moveInto(st, p.inv, 0, 36);
-    else if (isBottle(st)) { l = st.n; for (let k = 0; k < 3 && l; k++) if (!s[k]) { s[k] = { ...st, n: 1 }; l--; } }
+    else if (isBottle(st)) { l = st.n; for (let k = 0; k < 3 && l; k++) if (!s[k]) { s[k] = tailCopy({ ...st, n: l }, 1); l--; } }
     else if (BR.isFuel(st.id) && (!s[4] || s[4].n < 64)) l = ui.moveInto(st, s, 4, 5);
     else l = ui.moveInto(st, s, 3, 4);
     if (!l) arr[i] = null; else st.n = l;
@@ -490,7 +491,7 @@ UI_SCREENS.stonecutter = (game) => {
       const o = options[pick], cur = ui.cursor; ui.cursor = null;
       let left = p.give(cur.id, cur.n);
       while (!left && slots[0] && o) { left = p.give(o.out, o.n); if (--slots[0].n <= 0) slots[0] = null; }
-      if (left) game.dropStack({ id: taken.id, n: left });
+      if (left && !game.stash?.([{ id: taken.id, n: left }])) game.dropStack({ id: taken.id, n: left });
     }
     game.audio?.dig?.('stone'); inG.redraw(); rebuild();
   });

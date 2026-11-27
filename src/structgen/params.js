@@ -8,12 +8,13 @@
 export const TUNE = {
   wealthMix: 0.55,          // building wealth = settlement wealth * mix + ward wealth * (1 - mix) + jitter
   jitter: 0.14,             // per-building wealth jitter (+-)
-  floorAt: [0.5, 0.82],     // wealth above which a building gets one / two more storeys (towns and cities)
+  floorAt: [0.6, 0.86],     // wealth above which a building gets one / two more storeys (towns and cities)
   scale: [0.82, 0.4],       // footprint scale = scale[0] + scale[1] * wealth
   stoneAt: 0.66,            // wealth above which walls are stone (or stone below, timber above)
   timberAt: 0.32,           // below: plank and wattle; between: timber framing
   thatchAt: 0.3,            // roof covering by wealth: thatch < thatchAt < shingle < slateAt < slate / tile
   slateAt: 0.6,
+  copperAt: 0.84,           // above (towns and cities): copper roofs, a storm rod, copper lamps
   glassAt: 0.34,            // below: open shutters; above: glazed windows
   winDense: 0.62,           // above: a window every second post
   chimney2At: 0.72,         // above: a chimney at both gable ends
@@ -21,7 +22,10 @@ export const TUNE = {
   balconyAt: 0.55,
   signP: 0.75,              // tradesmen hang a sign by the door
   coreStone: 0.25,          // extra wealth for building stone in the walled core
-  gardenOut: 0.65,          // chance of a kitchen garden behind an outskirts house
+  gardenOut: 0.85,          // chance of a kitchen garden behind an outskirts house
+  wearBase: 0.15,           // wear = base + (1 - wealth) * wearPoor + (ruined ? wearRuin : 0): weeds, clutter, worn paths, missing tiles, fence gaps
+  wearPoor: 0.5,
+  wearRuin: 0.3,
 };
 export function setTune(patch) { Object.assign(TUNE, patch || {}); return TUNE; }
 
@@ -45,14 +49,14 @@ export const WARDS = {
   patriciate: { density: 0.65, wealth: 0.45, mix: { manor_house: 3, townhouse: 2, merchant_house: 1, library: 0.7, garden: 1, orchard: 0.6, bathhouse: 0.4, fountain: 0.5 } },
   administration: { density: 0.7, wealth: 0.35, mix: { town_hall: 1, guildhall: 1, prison: 1, barracks: 0.6, library: 0.8, townhouse: 2, merchant_house: 1 } },
   temple: { density: 0.6, wealth: 0.2, mix: { cathedral: 2, temple: 2, chapel: 1.5, monastery: 1, almshouse: 1, library: 0.7, graveyard: 1.5, herbalist: 0.6, bell_tower: 0.6, cottage: 1, garden: 0.6 } },
-  craftsmen: { density: 0.85, wealth: 0, mix: { smithy: 2, armourer: 1, fletcher: 1, tannery: 1.2, dyer: 1, weaver: 1.2, carpenter: 1.2, masons_yard: 1, cooper: 1, potter: 1, brewery: 0.8, glassblower: 0.5, townhouse: 2, cottage: 1.5, workshop_house: 2 } },
-  residential: { density: 0.75, wealth: -0.05, mix: { cottage: 4, jettied_cottage: 2.5, townhouse: 3, longhouse: 1, bakery: 0.6, butcher: 0.4, tavern: 0.6, well: 0.4, garden: 0.6, herbalist: 0.4, workshop_house: 1, ruin: 0.4 } },
+  craftsmen: { density: 0.85, wealth: 0, mix: { smithy: 2, armourer: 1, fletcher: 1, tannery: 1.2, dyer: 1, weaver: 1.2, carpenter: 1.2, masons_yard: 1, cooper: 1, potter: 1, brewery: 0.8, glassblower: 0.5, paper_maker: 0.8, smokehouse: 0.6, townhouse: 2, cottage: 1.5, workshop_house: 2 } },
+  residential: { density: 0.75, wealth: -0.05, mix: { apiary: 0.3, smokehouse: 0.3, cottage: 4, jettied_cottage: 2.5, townhouse: 3, longhouse: 1, bakery: 0.6, butcher: 0.4, tavern: 0.6, well: 0.4, garden: 0.6, herbalist: 0.4, workshop_house: 1, ruin: 0.4 } },
   military: { density: 0.6, wealth: 0.05, mix: { barracks: 2, watchtower: 1.5, armourer: 1.5, stable: 1.5, smithy: 1, fletcher: 1, prison: 0.6, cottage: 1 } },
   slum: { density: 0.9, wealth: -0.35, mix: { hut: 5, cottage: 2, tannery: 0.6, almshouse: 0.5, tavern: 0.4, ruin: 1 } },
-  dock: { density: 0.75, wealth: -0.05, mix: { dock_shed: 3, warehouse: 2, fishmonger: 2, cooper: 1, tavern: 1, inn: 0.6, watermill: 1, cottage: 1.5 } },
-  farm: { density: 0.35, wealth: -0.2, mix: { farmhouse: 4, barn: 3, granary: 1.5, stable: 1, windmill: 1, orchard: 1.2, garden: 1, hut: 1, longhouse: 1 } },
+  dock: { density: 0.75, wealth: -0.05, mix: { dock_shed: 3, warehouse: 2, fishmonger: 2, smokehouse: 1.5, paper_maker: 0.8, cooper: 1, tavern: 1, inn: 0.6, watermill: 1, cottage: 1.5 } },
+  farm: { density: 0.35, wealth: -0.2, mix: { farmhouse: 4, barn: 3, granary: 1.5, stable: 1, windmill: 1.5, orchard: 1.2, garden: 1, apiary: 0.8, smokehouse: 0.5, hut: 1, longhouse: 1 } },
   park: { density: 0.25, wealth: 0.2, mix: { garden: 3, orchard: 2, fountain: 1, well: 1, chapel: 0.5 } },
-  green: { density: 0.7, wealth: 0, mix: { cottage: 4, longhouse: 2, smithy: 1, tavern: 1, bakery: 1, granary: 0.8, chapel: 0.8, well: 0.6, carpenter: 0.6, weaver: 0.5, herbalist: 0.4, potter: 0.4, farmhouse: 1.2, barn: 1, hut: 1.5 } },
+  green: { density: 0.7, wealth: 0, mix: { windmill: 0.6, apiary: 0.4, smokehouse: 0.4, cottage: 4, longhouse: 2, smithy: 1, tavern: 1, bakery: 1, granary: 0.8, chapel: 0.8, well: 0.6, carpenter: 0.6, weaver: 0.5, herbalist: 0.4, potter: 0.4, farmhouse: 1.2, barn: 1, hut: 1.5 } },
 };
 
 // ---------- building types: every one a grammar over these ranges (buildings.js builds it) ----------
@@ -73,7 +77,7 @@ export const TYPES = {
   workshop_house: T({ role: 'workshop', w: [7, 9], d: [7, 9], fl: [1, 2], rooms: [['workshop'], ['bedroom']], items: ['crafting_table', 'barrel', 'grindstone'], work: ['grindstone', 'crafting_table'], det: { sign: 0.7, chimney: 0.5 }, yard: ['stack_log'] }),
   inn: T({ role: 'inn', w: [12, 15], d: [9, 11], fl: [2, 3], mass: 'L', rooms: [['hall', 'kitchen'], ['bedroom', 'bedroom'], ['bedroom', 'bedroom']], work: ['barrel', 'smoke_oven'], det: { sign: 1, chimney: 1, balcony: 0.4, dormer: 0.5, jetty: 0.4 }, yard: ['stable_yard'], yd: [4, 6], cellar: 0.8 }),
   tavern: T({ role: 'tavern', w: [9, 12], d: [8, 10], fl: [1, 2], rooms: [['hall', 'kitchen'], ['bedroom']], work: ['barrel', 'smoke_oven'], det: { sign: 1, chimney: 1, porch: 0.6 }, yard: ['stack_barrel'], cellar: 0.8 }),
-  bakery: T({ role: 'bakery', w: [7, 9], d: [6, 8], fl: [1, 2], rooms: [['workshop'], ['bedroom']], items: ['smoke_oven', 'smoke_oven', 'barrel', 'wheat'], work: ['smoke_oven'], det: { sign: 1, chimney: 1, awning: 0.5 }, yard: ['stack_log'] }),
+  bakery: T({ role: 'bakery', w: [7, 9], d: [6, 8], fl: [1, 2], rooms: [['workshop'], ['bedroom']], items: ['smoke_oven', 'smoke_oven', 'barrel', 'straw_bale'], work: ['smoke_oven'], det: { sign: 1, chimney: 1, awning: 0.5 }, yard: ['stack_log'] }),
   butcher: T({ role: 'butchery', w: [6, 8], d: [6, 8], rooms: [['workshop']], items: ['smoke_oven', 'barrel', 'crafting_table'], work: ['smoke_oven'], det: { sign: 1, awning: 0.6 }, yard: ['pen'], yd: [3, 5] }),
   smithy: T({ role: 'smithy', w: [7, 10], d: [6, 8], style: { stone: 3, mixed: 2 }, rooms: [['smithy']], work: ['blast_kiln', 'anvil'], det: { chimney: 1, sign: 0.8 }, yard: ['forge', 'stack_ore'], yd: [3, 5] }),
   armourer: T({ role: 'armoury smithy', w: [7, 9], d: [7, 9], fl: [1, 2], style: { stone: 3, mixed: 1 }, rooms: [['armoury'], ['bedroom']], work: ['smithing_table', 'grindstone'], det: { chimney: 1, sign: 1 }, yard: ['forge'], yd: [2, 4], min: 1 }),
@@ -115,6 +119,10 @@ export const TYPES = {
   dock_shed: T({ role: 'dock', w: [8, 11], d: [6, 8], style: { plank: 3 }, rooms: [['store']], items: ['barrel'], yard: ['pier', 'racks'], yd: [2, 4] }),
   fishmonger: T({ role: 'fish shop', w: [6, 8], d: [6, 7], rooms: [['shop']], items: ['barrel', 'smoke_oven'], work: ['smoke_oven'], det: { awning: 1, sign: 1 }, yard: ['racks'] }),
   cartographer: T({ role: 'shop cartographer', w: [6, 8], d: [7, 9], fl: [2, 2], rooms: [['shop'], ['library']], work: ['cartography_table'], det: { sign: 1, dormer: 0.5 }, min: 2, unique: 1 }),
+  paper_maker: T({ role: 'paper workshop', w: [7, 9], d: [6, 8], rooms: [['workshop']], items: ['cauldron', 'barrel', 'crafting_table', 'white_carpet'], work: ['cauldron'], det: { sign: 1 }, yard: ['vats', 'racks'], yd: [4, 6], min: 1 }),
+  smokehouse: T({ role: 'smokehouse bake', w: [5, 7], d: [5, 6], style: { stone: 1, timber: 1 }, rooms: [['workshop']], items: ['smoke_oven', 'smoke_oven', 'barrel'], work: ['smoke_oven'], det: { chimney: 1 }, yard: ['racks'] }),
+  apiary: T({ role: 'apiary farm', w: [6, 9], d: [6, 9], mass: 'open', open: 'apiary' }),
+  weigh_house: T({ role: 'market weigh house exchange', w: [8, 10], d: [7, 9], fl: [2, 2], style: { stone: 2, mixed: 1 }, mass: 'hall', rooms: [['shop'], ['store']], det: { sign: 1, chimney: 0 }, min: 2, unique: 1 }),
   well: T({ role: 'well', w: [3, 5], d: [3, 5], mass: 'open', open: 'well' }),
   fountain: T({ role: 'fountain', w: [5, 9], d: [5, 9], mass: 'open', open: 'fountain', min: 1 }),
   graveyard: T({ role: 'graveyard', w: [9, 14], d: [8, 12], mass: 'open', open: 'graveyard', unique: 2 }),
@@ -126,16 +134,16 @@ export const TYPE_NAMES = Object.keys(TYPES);
 // one civic building of each kind a settlement class wants (placed first, in its ward)
 export const CIVIC = {
   hamlet: ['well'],
-  village: ['chapel', 'smithy', 'tavern', 'well', 'bakery', 'granary'],
-  town: ['temple', 'town_hall', 'market_hall', 'guildhall', 'smithy', 'inn', 'tavern', 'bakery', 'fountain', 'watchtower', 'barracks', 'graveyard', 'windmill', 'library', 'almshouse', 'bell_tower'],
-  city: ['cathedral', 'town_hall', 'market_hall', 'guildhall', 'monastery', 'library', 'bathhouse', 'prison', 'barracks', 'bell_tower', 'temple', 'almshouse', 'inn', 'fountain', 'graveyard', 'alchemist', 'cartographer', 'windmill', 'watermill', 'glassblower', 'jeweller', 'brewery', 'masons_yard', 'dyer', 'tannery', 'apothecary', 'armourer', 'cooper', 'potter', 'weaver', 'carpenter', 'fletcher', 'butcher', 'bakery', 'herbalist', 'warehouse', 'stable', 'watchtower', 'chapel', 'smithy', 'tavern', 'fishmonger', 'manor_house', 'orchard', 'garden', 'well', 'ruin', 'workshop_house', 'merchant_house', 'jettied_cottage', 'townhouse', 'hut', 'longhouse', 'granary'],
+  village: ['windmill', 'bakery', 'granary', 'chapel', 'smithy', 'tavern', 'well', 'smokehouse'],
+  town: ['windmill', 'bakery', 'granary', 'weigh_house', 'paper_maker', 'library', 'temple', 'town_hall', 'market_hall', 'guildhall', 'smithy', 'inn', 'tavern', 'bakery', 'fountain', 'watchtower', 'barracks', 'graveyard', 'windmill', 'library', 'almshouse', 'bell_tower'],
+  city: ['windmill', 'bakery', 'granary', 'weigh_house', 'paper_maker', 'smokehouse', 'cathedral', 'town_hall', 'market_hall', 'guildhall', 'monastery', 'library', 'bathhouse', 'prison', 'barracks', 'bell_tower', 'temple', 'almshouse', 'inn', 'fountain', 'graveyard', 'alchemist', 'cartographer', 'windmill', 'watermill', 'glassblower', 'jeweller', 'brewery', 'masons_yard', 'dyer', 'tannery', 'apothecary', 'armourer', 'cooper', 'potter', 'weaver', 'carpenter', 'fletcher', 'butcher', 'bakery', 'herbalist', 'warehouse', 'stable', 'watchtower', 'chapel', 'smithy', 'tavern', 'fishmonger', 'manor_house', 'orchard', 'garden', 'well', 'ruin', 'workshop_house', 'merchant_house', 'jettied_cottage', 'townhouse', 'hut', 'longhouse', 'granary'],
 };
 // where a civic building wants to stand (ward preference, best first)
 export const CIVIC_WARD = {
   cathedral: ['temple', 'market'], temple: ['temple', 'residential'], chapel: ['temple', 'residential', 'green'], monastery: ['temple', 'park', 'farm'], graveyard: ['temple', 'residential', 'green'],
   town_hall: ['market', 'administration'], market_hall: ['market'], guildhall: ['market', 'merchant', 'administration'], bell_tower: ['market', 'temple'], fountain: ['market', 'patriciate', 'park'],
   library: ['administration', 'temple', 'patriciate'], bathhouse: ['merchant', 'patriciate', 'dock'], prison: ['administration', 'military'], barracks: ['military', 'administration'],
-  watchtower: ['military', 'slum', 'farm'], windmill: ['farm'], watermill: ['dock', 'farm'], manor_house: ['patriciate'], almshouse: ['temple', 'slum'],
+  watchtower: ['military', 'slum', 'farm'], windmill: ['farm', 'green', 'slum', 'residential', 'park'], weigh_house: ['market'], paper_maker: ['craftsmen', 'dock'], granary: ['farm', 'green', 'residential', 'craftsmen'], bakery: ['market', 'residential', 'green', 'craftsmen'], watermill: ['dock', 'farm'], manor_house: ['patriciate'], almshouse: ['temple', 'slum'],
 };
 
 // ---------- mapping functions: settlement + ward + plot -> one building's parameters ----------
@@ -173,6 +181,7 @@ export function derive(type, ctx, rng) {
   let roof = pickW(rng, t.roof);
   const mats = ROOF_MATS[ctx.group] || ROOF_MATS.temperate;
   let roofMat = mats[W < tu.thatchAt ? 0 : W < tu.slateAt ? 1 : rr < 0.5 ? 2 : 3];
+  if (C.idx >= 2 && W > tu.copperAt && rr < 0.45 && roofMat !== 'flat') roofMat = 'copper';
   if (roofMat === 'flat') roof = 'flat';
   if (style === 'stone' && roofMat === 'thatch') roofMat = mats[1];
   const det = t.det || {}, has = (k, p) => rx[k] < p;
@@ -183,7 +192,7 @@ export function derive(type, ctx, rng) {
     jetty: floors > 1 && (style === 'timber' || style === 'mixed') && has(2, det.jetty ?? 0.25),
     chimneys: has(3, det.chimney ?? 0.5) ? (W > tu.chimney2At && w >= 8 ? 2 : 1) : 0,
     winEvery: W > tu.winDense ? 2 : rx[4] < 0.5 ? 3 : 4,
-    glass: W > tu.glassAt || t.barred,
+    glass: !!(W > tu.glassAt || t.barred),
     barred: !!t.barred,
     door: W > 0.75 ? 'canopy' : rx[5] < 0.3 ? 'lantern' : 'plain',
     porch: has(6, det.porch ?? 0.2) ? 1 + (rx[6] < 0.1 ? 1 : 0) : 0,
@@ -195,7 +204,7 @@ export function derive(type, ctx, rng) {
     tower: rx[11] < (t.tower || 0),
     transept: !!t.transept, bell: !!t.bell,
     rooms: t.rooms, items: t.items, work: t.work, yard: t.yard.slice(), yd: lerp(t.yd, rx[2]),
-    garden: !t.yard.length && t.mass === 'block' && (ctx.edge || 0) > 0.55 && rx[3] < tu.gardenOut,
+    garden: !t.yard.length && t.mass === 'block' && (ctx.edge || 0) > 0.4 && rx[3] < tu.gardenOut,   // a kitchen garden behind most houses beyond the core
     cellar: rx[0] < (t.cellar ?? 0.25) * (0.6 + W * 0.8),
     rich: W, decay: 0, ruin: !!t.ruin, stilts: rx[7] < (t.stilts || 0),
     colour: ['red', 'blue', 'yellow', 'green', 'white', 'orange', 'purple', 'cyan', 'brown'][Math.floor(rx[9] * 9)],

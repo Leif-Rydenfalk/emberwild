@@ -530,6 +530,11 @@ export const CLASSIC = {
 // classic pack sizes (Java spawn table min/max; each member is placed and checked on its own, up to 6 blocks from the first)
 export const SPAWN_PACKS = { overworld: { monster: { mirewalker: [4, 4], dune_walker: [4, 4], bone_archer: [4, 4], frost_archer: [4, 4], crawler: [4, 4], bloomer: [4, 4], voidling: [1, 4], bog_crone: [1, 1] } } };
 export const PACK_SPREAD = 6;
+// classic per-player mob caps (Java MobCategory), spawning every tick in the classic game: here every 2 ticks with
+// one attempt per 24 loaded chunks; animals top up every 400 ticks (chunk-generation herds do the rest)
+export const MOB_CAPS = { monster: 70, creature: 10, ambient: 15, water: 5, water_ambient: 20, axolotls: 5, underground_water: 5, every: 2, creatureEvery: 400, ambientShare: 0.2, attempts: chunks => 1 + Math.floor(chunks / 48) };
+// chunk-generation animals (classic: a 10% chance per new chunk, rolled again after each pack)
+export const CHUNK_SPAWN = { chance: 0.1, tries: 4 };
 export function balanceSpawns(SPAWNS) {
   for (const [dim, cats] of Object.entries(CLASSIC.spawnWeights)) for (const [cat, ws] of Object.entries(cats))
     for (const en of SPAWNS[dim]?.[cat] || []) if (!en.added && !en.structure && !en.slimeChunk && ws[en.type] !== undefined) en.w = ws[en.type];
@@ -571,6 +576,9 @@ export const HORSE = {
   food: { wheat: [2, 3, 20], sugar: [1, 3, 30], apple: [3, 3, 60], golden_carrot: [4, 5, 60], golden_apple: [10, 10, 240], hay_bale: [20, 0, 180], straw_bale: [20, 0, 180] },   // straw bale: our hay block (blocks.js 171)
   donkey: { speed: 0.175, jump: 0.5 }, mule: { speed: 0.175, jump: 0.5 },   // donkeys and mules: fixed speed and jump, random health
   chestSlots: 15,
+  // llamas: tamed by riding against a temper of 30; packs hold 3 x strength (1-3, rarely 4-5); fed wheat or hay
+  llama: { maxTemper: 30, food: { wheat: [2, 3, 10], hay_bale: [10, 6, 90], straw_bale: [10, 6, 90] }, caravan: 9, caravanMax: 10, gap: 2.5 },
+  pig: { speed: 0.25 },   // a saddled pig, steered with a carrot on a stick (boost costs the stick 7)
   baseSpeed: 0.225,   // the average horse; the riding code scales the mount's feel by speed / baseSpeed
 };
 // classic random rolls (generateMaxHealth, generateSpeed, generateJumpStrength)
@@ -592,14 +600,15 @@ export const REALM = {
   // piglin: 16 hp, golden sword hit 8 (normal); admires gold 6 s; anger 30 s at 16 blocks; zombifies after 15 s outside its realm
   haggler: { health: 16, damage: 8, admireTicks: 120, angerTicks: 600, angerRange: 16, zombifyTicks: 300, goldArmorCalms: true,
     babyChance: 0.2, crossbowChance: 0.5, crossbowTicks: 40, boltPower: 1.4, weaponDrop: 0.085,           // 20% young (never grow), half carry crossbows; held weapon 8.5% (+1%/looting)
+    bandRange: 8, greyFear: 6,                                                                            // a band counts its own against boars within 8; it backs from the greyed within 6
     soulRange: 8, soulRepel: ['soul_lantern', 'hanging_soul_lantern', 'soul_torch', 'soul_campfire', 'soul_fire', 'soul_wall_torch'] },
   thane: { health: 50, damage: 13, xp: 20 },                                  // brute: golden axe, always hostile, no barter
   greyed_haggler: { health: 20, damage: 8, angerTicks: 600, groupRange: 20, drops: { raw_meat: [0, 1, 1], gold_nugget: [0, 1, 1], gold_ingot: [1, 1, 0.025] } },
   // hoglin: 40 hp, 3-8 (normal), strong upward knock; breeds on crimson fungus; avoids warped fungus, portals, anchors within 7 blocks
-  boar: { health: 40, damageMin: 3, damageMax: 8, knockUp: 0.5, repelRange: 7, outnumberRange: 8, zombifyTicks: 300, breed: 'ember_fungus', repel: ['glimmer_fungus', 'ember_portal', 'soul_anchor'], drops: { cinder_pork: [2, 4, 1], leather: [0, 1, 1] }, xp: 5 },
+  boar: { health: 40, damageMin: 3, damageMax: 8, knockUp: 0.5, repelRange: 7, outnumberRange: 8, herdAlert: 16, herdRange: 8, zombifyTicks: 300, breed: 'ember_fungus', repel: ['glimmer_fungus', 'ember_portal', 'soul_anchor'], drops: { cinder_pork: [2, 4, 1], leather: [0, 1, 1] }, xp: 5 },
   greyed_boar: { health: 40, damageMin: 3, damageMax: 8, drops: { raw_meat: [1, 3, 1] }, xp: 5 },
   // blaze: 20 hp, melee 6, a volley of 3 small fireballs (5 each), 0-1 rod (our ember core), 10 xp
-  lampwraith: { health: 20, damage: 6, fireball: 5, volley: 3, volleyGap: 6, volleyCooldown: 100, drops: { ember_core: [0, 1, 1] }, xp: 10 },
+  lampwraith: { health: 20, damage: 6, fireball: 5, volley: 3, volleyGap: 6, volleyCooldown: 100, windup: 60, hover: 3, keepMin: 6, keepMax: 12, drops: { ember_core: [0, 1, 1] }, xp: 10 },
   // ghast: 10 hp, fireball power 1, 0-2 gunpowder, 0-1 tear, 5 xp
   imp: { health: 10, blast: 1, impact: 6, returnDamage: 1000, drops: { wail_tear: [0, 1, 1], blast_powder: [0, 2, 1] }, xp: 5 },
   // wither skeleton: 20 hp, stone sword 8, wither 10 s, coal 0-1 (1/3), bones 0-2, skull 2.5%
@@ -620,4 +629,23 @@ export const REALM = {
   complex: { region: 432, fortress: 2, bastion: 3, bastionKinds: ['housing', 'stables', 'treasure', 'bridge'] },
   // fortress-bounds spawns (classic): blaze 10, zombified piglin 5, wither skeleton 8, skeleton 2, magma cube 3
   fortressSpawns: { lampwraith: 10, greyed_haggler: 5, cinder_skeleton: 8, bone_archer: 2, magma_blob: 3 },
+};
+
+// ---- food freshness (src/magic/freshness.js; Leif: "food must last so much longer ... even meat like 10 days")
+// in-game days each kind stays FRESH; it then stays stale as long again, spoiled as long again, then rots.
+// First matching rule wins; Infinity keeps forever. Preservation multiplies the days.
+export const FRESHNESS = {
+  days: [
+    [/^elixir_|^golden_|honey|hardtack|^dried_kelp$|^rotten_food$|^salt$/, Infinity],
+    [/^raw_|^mutton$|^minced_|^chicken_cuts$|^fish_slice$|^silverfin$|^rosefin$|^glassfish$|^spinepuff$|^spider_eye$|^ham$|^bacon$|^cinder_pork$/, 10],
+    [/^cooked_|^steak$|^seared_|^beef_patty$|^baked_potato$|^fried_egg$|^smoked_/, 20],
+    [/stew|soup|^kitchen_|_portion$|feast/, 12],
+    [/bread|cookie|pie|cake|crust/, 15],
+    [/apple|berr|melon|pumpkin_slice|tomato|riftbloom|fruit/, 15],
+    [/carrot|potato|beetroot|cabbage|onion/, 40],
+  ],
+  defaultDays: 15,
+  keep: { smoked: 4, dried: 4, salted: 4 },       // preserved: x4 on top
+  // per stage (fresh, stale, spoiled, rotten): hunger/saturation multiplier and effects [effect, level, ticks, chance]
+  eat: [{ mul: 1, fx: [] }, { mul: 0.9, fx: [] }, { mul: 0.7, fx: [['hunger', 1, 300, 0.3]] }, { mul: 0.4, fx: [['hunger', 1, 600, 0.6], ['poison', 1, 80, 0.2]] }],
 };

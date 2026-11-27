@@ -1,6 +1,6 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
-import { ITEMS, BLOCKS, BY_NAME as B, TIERS } from './blocks.js';
-import { TILE, COLS } from './textures.js';
+import { ITEMS, BLOCKS, BY_NAME as B, TIERS, TEX } from './blocks.js';
+import { TILE, COLS, ICON_STYLED } from './textures.js';
 import { matchRecipe, SMELT, FUEL, RECIPES, craftResult } from './recipes.js';
 import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
@@ -9,7 +9,14 @@ import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, 
 import { price } from './trades.js';
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
-import { auraTip, imbue, enchantFieldAt } from './magic/aura.js';
+import { auraTip, imbue, enchantFieldAt, bookOffersAt } from './magic/aura.js';
+import { CATEGORIES as BOOK_KINDS, QUALITY_GLYPH, RARITY_GLYPH } from './magic/books.js';
+import { canMerge, mixInto, tailCopy } from './magic/essence.js';
+import { freshTip } from './magic/freshness.js';   // similar things bundle; each item keeps its essence (units)
+import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
+import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
+import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
+import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
 const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -38,6 +45,8 @@ const ICONS = {
   home: sprite(['...#...', '..###..', '.#####.', '#######', '.#...#.', '.#.#.#.', '.#.#.#.'], { '#': '#f2ecdf' }),
   keep: sprite(['.#####.', '#.....#', '#######', '#..#..#', '#.###.#', '#.....#', '#######'], { '#': '#ffb347' }),   // a kept chest
   skull: sprite(['.#####.', '#######', '#..#..#', '#..#..#', '#######', '.##.##.', '.#.#.#.'], { '#': '#f2ecdf' }),
+  sort: sprite(['#......', '###....', '.......', '#####..', '.......', '#######', '.......'], { '#': '#f2ecdf' }),
+  undo: sprite(['..#....', '.##....', '#######', '.##...#', '..#...#', '......#', '..#####'], { '#': '#ffb347' }),
   bin: sprite(['..###..', '#######', '.#####.', '.#.#.#.', '.#.#.#.', '.#.#.#.', '.#####.'], { '#': '#ff5a5a' }),
 };
 // colour-blind aids: a shape for every dye colour, so wool, dye, glass and carpet read without hue
@@ -46,8 +55,42 @@ const COLOR_SHAPES = [['light_gray', '░'], ['light_blue', '◇'], ['white', '�
 export const colorShape = (name) => { for (const [c, g] of COLOR_SHAPES) if (name === c || name.startsWith(c + '_')) return g; return null; };
 // durability colour: classic green -> red, or (deutan/protan palette) blue -> orange, which both read apart
 export const durColor = (f, pal) => (pal && pal !== 'off' ? `hsl(${30 + f * 180},90%,55%)` : `hsl(${f * 120},90%,50%)`);
+// dye colours (the importer's HEX16), the base of a dyed bundle's sack
+const DYE_HEX = { white: '#e9ecec', light_gray: '#8e8e86', gray: '#3e4447', black: '#141519', brown: '#724728', red: '#a12722', orange: '#f07613', yellow: '#f8c527',
+  lime: '#70b919', green: '#546d1b', cyan: '#158991', light_blue: '#3aafd9', blue: '#35399d', purple: '#792aac', magenta: '#bd44b3', pink: '#ed8dac' };
+// a bundle's family as one glyph on the sack
+// icon post-process (Leif: "the UI and icons need to look and feel more vibrant"): saturation and contrast up, a
+// soft light from the top, and a 1px outline in a darkened shade of the edge pixel, so every icon reads on any
+// background. Pure pixel math on the 32x32 icon (done once per icon, cached); strength 0 leaves the art untouched.
+export function vividPixels(px, W, H, strength = 1, outline = true) {
+  if (!(strength > 0)) return px;
+  const sat = 1 + 0.28 * strength, con = 1 + 0.12 * strength, src = new Uint8ClampedArray(px);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; if (src[i + 3] < 8) continue;
+    let r = src[i], gg = src[i + 1], b = src[i + 2];
+    const l = 0.299 * r + 0.587 * gg + 0.114 * b;
+    r = l + (r - l) * sat; gg = l + (gg - l) * sat; b = l + (b - l) * sat;                 // saturation
+    r = (r - 128) * con + 128; gg = (gg - 128) * con + 128; b = (b - 128) * con + 128;      // contrast
+    const top = 1 + 0.1 * strength * Math.max(0, 1 - y / (H * 0.45));                     // light from above
+    px[i] = r * top; px[i + 1] = gg * top; px[i + 2] = b * top;
+  }
+  if (!outline) return px;   // the atlas already outlined this icon (textures.js ICON_STYLED): no second ring
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {   // the outline: empty pixels next to the art
+    const i = (y * W + x) * 4; if (src[i + 3] >= 8) continue;
+    let best = -1;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const j = (ny * W + nx) * 4; if (src[j + 3] >= 128) { best = j; break; } }
+    if (best < 0) continue;
+    px[i] = src[best] * 0.22; px[i + 1] = src[best + 1] * 0.22; px[i + 2] = src[best + 2] * 0.22; px[i + 3] = Math.round(210 * Math.min(1, strength));
+  }
+  return px;
+}
+function vividIcon(g, size, strength, outline = true) {
+  if (!(strength > 0) || !g.getImageData) return;
+  try { const img = g.getImageData(0, 0, size, size); if (!img?.data) return; vividPixels(img.data, size, size, strength, outline); g.putImageData(img, 0, 0); } catch {}
+}
 const glyph = (k) => `<img class="glyph" src="${ICONS[k]}" alt="">`;
 // a fake empty-handed output marker: slots whose array is a preview (anvil, grindstone) are never watched or keyed
+const HOLD_MS = 600;   // hold-over time that ties two things of a family into a bundle
 const PREVIEW = Object.assign(() => false, { preview: true });
 const OUT = Object.assign(() => false, { output: true });   // real output slots (kiln): take only
 // creative tabs: icon item name + test; the last one is the search tab
@@ -61,7 +104,9 @@ const TABS = [
 ];
 
 // two stacks may merge only when every field besides the count matches (food profiles, potions, trims, names)
-const sameExtra = (a, b) => { const { n: _a, ...x } = a, { n: _b, ...y } = b; return JSON.stringify(x) === JSON.stringify(y); };
+// (essence never keeps stackables apart: similar things always bundle and each item keeps its own essence in the
+// stack's run list, splits take the top items; src/magic/essence.js units)
+const sameExtra = (a, b) => canMerge(a, b);
 
 export class UI {
   constructor(game) {
@@ -111,9 +156,105 @@ export class UI {
     if (ench) {
       g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(180,90,255,0.35)'; g.fillRect(0, 0, 32, 32);
     }
+    if (ench) g.globalCompositeOperation = 'source-over';
+    const flat = !(def && def.isBlock && (def.shape === 'cube' || def.shape === 'liquid' || def.shape === 'portal' || (def.shape === 'boxes' && !def.icon2d && !def.door && def.name !== 'torch' && def.name !== 'ladder' && def.name !== 'glass_pane')));
+    const styled = flat && def && ICON_STYLED.has(TEX.names[def.icon]);   // already outlined at bake time
+    vividIcon(g, 32, this.game.settings?.iconPop ?? 1, !styled);   // more colour and contrast, a top light and a dark outline: reads on any background
+    (this.iconCanvases ||= {})[k] = c;
     return (this.iconCache[k] = c.toDataURL());
   }
-  clearIcons() { this.iconCache = {}; }
+  // the item's icon as a canvas (for composing: bundle sacks)
+  iconCanvas(id) { this.icon(id); return this.iconCanvases?.[id + ''] || null; }
+  clearIcons() { this.iconCache = {}; this.iconCanvases = {}; this.tintCache = {}; this.bundleCanvases = new Map(); }
+
+  // ---------- bundle icons: a sack showing what it holds ----------
+  // the 1-3 most numerous things inside, most first
+  bundleTop(st) {
+    const by = new Map(); for (const x of st.items || []) by.set(x.id, (by.get(x.id) || 0) + (x.items ? 1 : x.n));
+    return [...by].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 3);
+  }
+  // signature: kind (dye), the top things in order and a fill step 0..4; equal signatures share one icon
+  bundleSig(st) {
+    if (!st?.items?.length || !this.isBundle(st)) return '';
+    const fill = Math.min(4, Math.round(Math.min(1, this.bundleCount(st) / 64) * 4));
+    return `b${st.id}:${this.bundleTop(st).map(t => t[0]).join('.')}:${fill}`;
+  }
+  // the colour a thing shows: seeds and grain read as straw, ores and ingots as metal, otherwise the most
+  // saturated quarter of its icon (a flower's petals, not its stem)
+  thingTint(id) {
+    const c = (this.tintCache ||= {}); if (c[id]) return c[id];
+    const n = ITEMS[id]?.name || '';
+    if (/seed|wheat|straw|hay|grain/.test(n)) return (c[id] = [200, 168, 90]);
+    if (/gold/.test(n) && /ingot|nugget|ore|raw/.test(n)) return (c[id] = [232, 192, 80]);
+    if (/copper/.test(n) && /ingot|nugget|ore|raw/.test(n)) return (c[id] = [200, 120, 80]);
+    if (/ingot|nugget|_ore$|^raw_/.test(n)) return (c[id] = [184, 188, 200]);
+    let rgb = [150, 110, 70];
+    try {
+      const atlas = this.game.atlasCanvas, def = ITEMS[id];
+      if (atlas && def) {
+        const t = def.isBlock && def.tiles ? def.tiles.top : def.icon, x = (t % COLS) * TILE, y = Math.floor(t / COLS) * TILE;
+        const px = atlas.getContext('2d').getImageData(x, y, TILE, TILE).data, all = [];
+        for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 128) { const r = px[i], g = px[i + 1], b = px[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b); all.push([mx ? (mx - mn) / mx : 0, r, g, b]); }
+        if (all.length) { all.sort((a, b) => b[0] - a[0]); const top = all.slice(0, Math.max(1, all.length >> 2)); rgb = [1, 2, 3].map(k => Math.round(top.reduce((a, q) => a + q[k], 0) / top.length)); }
+      }
+    } catch {}
+    return (c[id] = rgb);
+  }
+  // sack base colour: its dye when dyed, else burlap leaning toward what fills it most
+  bundleBase(st) {
+    const d = ITEMS[st.id], top = this.bundleTop(st);
+    if (d?.color && DYE_HEX[d.color]) return [1, 3, 5].map(i => parseInt(DYE_HEX[d.color].slice(i, i + 2), 16));
+    const burlap = [150, 112, 72], tint = top.length ? this.thingTint(top[0][0]) : burlap;
+    return burlap.map((v, k) => Math.round(v * 0.55 + tint[k] * 0.45));
+  }
+  bundleCanvas(st) {
+    const sig = this.bundleSig(st); if (!sig) return null;
+    const cc = (this.bundleCanvases ||= new Map()); if (cc.has(sig)) return cc.get(sig);
+    const top = this.bundleTop(st), fill = +sig.split(':')[2] / 4, base = this.bundleBase(st);
+    const rgb = (m, a = 1) => `rgba(${base.map(v => Math.max(0, Math.min(255, Math.round(v * m)))).join(',')},${a})`;
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    // things peeking out of the open top: the most numerous biggest and in front, the others behind at the sides
+    const peek = (id, x, y, s) => { const t = this.iconCanvas(id); if (t) g.drawImage(t, x, y, s, s); };
+    if (top[1]) peek(top[1][0], 5, 1, 11); if (top[2]) peek(top[2][0], 16, 1, 11);
+    peek(top[0][0], 9, -1, 14);
+    // body: wider and rounder the fuller it is
+    const w = 9 + fill * 4, cx = 16, cy = 22, h = 8 + fill * 1.5;
+    g.fillStyle = rgb(1); g.beginPath(); g.ellipse(cx, cy, w, h, 0, 0, Math.PI * 2); g.fill();
+    g.fillStyle = rgb(0.72); g.beginPath(); g.ellipse(cx + 2, cy + 3, w - 2, h - 3, 0, 0, Math.PI); g.fill();   // shade
+    g.fillStyle = rgb(1.25, 0.8); g.fillRect(cx - w + 3, cy - 3, 3, 3);                                         // highlight
+    g.fillStyle = rgb(0.85); g.fillRect(9, 12, 14, 3);                                                          // neck
+    g.fillStyle = '#3a2614'; g.fillRect(10, 14, 12, 2);                                                         // tie
+    g.strokeStyle = 'rgba(20,12,6,0.9)'; g.lineWidth = 1; g.beginPath(); g.ellipse(cx, cy, w, h, 0, 0, Math.PI * 2); g.stroke();
+    cc.set(sig, c);
+    return c;
+  }
+  // a book stack: a leaning pile of spines (colour = category) in a glow of the rarest book's colour; one icon per signature
+  bookSig(st) {
+    const bs = (st.items || []).slice(-6).map(x => { const m = bookMeta(x); return m.cat[0] + m.rarity; }).join('');
+    const top = Math.max(0, ...(st.items || []).map(x => bookMeta(x).rarity)), size = Math.min(6, Math.ceil(this.bundleCount(st) / 11));
+    return `k${st.id}:${bs}:${top}:${size}`;
+  }
+  bookStackIcon(st) {
+    const sig = this.bookSig(st), k = 'K' + sig; if (this.iconCache[k]) return this.iconCache[k];
+    const c = document.createElement('canvas'); c.width = c.height = 32;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    const books = (st.items || []).slice(-6), top = Math.max(0, ...books.map(x => bookMeta(x).rarity)), n = Math.max(1, +sig.split(':')[3]);
+    if (top > 0) { g.fillStyle = RARITY_COLOR[top] + '55'; g.fillRect(2, 30 - n * 4 - 4, 28, n * 4 + 4); }   // the rarest book glows
+    for (let j = 0; j < n; j++) {
+      const m = bookMeta(books[j % books.length] || {}), y = 28 - (j + 1) * 4, lean = (j % 2 ? 2 : -1) + (j === n - 1 ? 2 : 0), w = 22 - (j % 3) * 2;
+      g.fillStyle = '#1a120a'; g.fillRect(16 - w / 2 + lean - 1, y - 1, w + 2, 5);
+      g.fillStyle = CAT_COLOR[m.cat] || '#6a4a2a'; g.fillRect(16 - w / 2 + lean, y, w, 3);
+      g.fillStyle = '#e8dcc0'; g.fillRect(16 + w / 2 + lean - 3, y, 2, 3);   // page edges
+      if (m.rarity > 1) { g.fillStyle = RARITY_COLOR[m.rarity]; g.fillRect(16 - w / 2 + lean + 2, y + 1, 3, 1); }   // a gilt band
+    }
+    return (this.iconCache[k] = c.toDataURL());
+  }
+  bundleIcon(st) {
+    const sig = this.bundleSig(st); if (!sig) return null;
+    const k = 'B' + sig; if (this.iconCache[k]) return this.iconCache[k];
+    const c = this.bundleCanvas(st); return (this.iconCache[k] = c ? c.toDataURL() : null);
+  }
 
   slotEl(stack, extraCls = '') {
     const s = $('div', 'slot ' + extraCls);
@@ -124,12 +265,19 @@ export class UI {
     el.innerHTML = '';
     el.classList.toggle('ench', !!stack?.ench);
     el._stack = stack;
+    { const rar = stack ? itemRarity(stack) : 0; for (let k = 2; k <= 4; k++) el.classList.toggle('rar' + k, rar === k); }
     // grid slots own their hover handlers (hover key target, drag-split, tooltip); plain slots get a tooltip here
     if (!el._grid) { el.onmouseenter = () => this.showTip(el._stack, el); el.onmouseleave = () => this.hideTip(); }
     if (!stack) return;
-    const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
+    const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || (stack.items?.length && this.isBundle(stack) ? (isBookStack(stack) ? this.bookStackIcon(stack) : this.bundleIcon(stack)) : null) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
-    else if (stack.items) el.appendChild($('span', 'count', this.bundleCount(stack)));
+    else if (stack.items) {
+      el.appendChild($('span', 'count badge', this.bundleCount(stack)));   // how many things are inside
+      const f = this.isBundle(stack) && this.bundleFamily(stack); if (f) el.appendChild($('span', 'fam', FAMILY_GLYPH[f] || ''));
+    }
+    // rare and better things wear a thin border of their colour; a tiny pip tells their quality
+    const q = itemQuality(stack);
+    if (q !== null && q !== 1) el.appendChild($('span', 'qpip q' + q));
     const d = statDef(stack);   // per-stack material stats (durability within +-10% of the tier)
     if (d?.durability && stack.dmg) {
       const f = 1 - stack.dmg / d.durability, bar = $('div', 'dur'), fill = $('div');
@@ -140,38 +288,179 @@ export class UI {
       const bar = $('div', 'bfill'), fill = $('div'); fill.style.width = Math.min(1, this.bundleCount(stack) / 64) * 100 + '%'; bar.appendChild(fill); el.appendChild(bar);
     }
   }
-  hideTip() { this.tooltip.style.display = 'none'; }
+  // every item's own numbers, compact and glyph-first, each only once known (tried, or read in a book):
+  // speed, food and its effects, how good it is, where it came from and who made it, what it has done, what it holds
+  statLines(st, d, knows) {
+    const p = this.game.player, K = p.knowledge || {}, out = [];
+    if (d.attackSpeed && knows('hit')) out.push(`⟳${d.attackSpeed}`);
+    const readHerb = (K.herbs || []).includes(st.id);
+    if ((d.food || d.sat) && (knows('eat') || readHerb)) { if (d.sat) out.push(`◇${d.sat}`); for (const [fx, lv] of d.eatFx || []) if (EFFECTS[fx]) out.push(`<span style="color:${EFFECTS[fx].color}">${EFFECTS[fx].glyph}${lv > 1 ? lv : ''}</span>`); }
+    const q = st.mat?.q ?? st.ess?.q; if (typeof q === 'number' && q > 0 && (knows('hit') || knows('dig') || knows('wear') || knows('eat'))) out.push('✦'.repeat(Math.min(3, Math.max(1, Math.round(q * 30)))));
+    const ORIGIN = { cave: '⛰', deep: '▼', place: '⌂', craft: '⚒', mixed: '≈', sea: '≋', sky: '☁', wild: '♣', ruin: '▞', trade: '⚖' };
+    const o = st.ess?.o; if (o) out.push(`${ORIGIN[o] || o[0]}${st.ess.t ? '·'.repeat(Math.min(3, st.ess.t)) : ''}`);   // where it came from: a memory, always shown
+    if (st.by) out.push(`⚒${esc(String(st.by).slice(0, 12))}`);
+    if (st.deeds) { const D = { dig: '⛏', kill: '⚔', hit: 'ᛏ', block: '⛨', walk: '∿' }; for (const k in st.deeds) if (st.deeds[k] > 0) out.push(`${D[k] || k[0]}${st.deeds[k]}`); }
+    if (st.papers?.length) out.push(`▭${st.papers.length}`);
+    if (Array.isArray(st.items) && st.items.length) { const n = leafCount(st); out.push(`Σ${n}`); }
+    return out.length ? `<div class="dim stats">${out.join(' ')}</div>` : '';
+  }
+  // what a held tool or weapon has done (Leif: "every single item should have stats")
+  wireDeeds() {
+    const g = this.game; if (this.deedsWired || !g.events?.on) return; this.deedsWired = true;
+    const add = (k) => { const s = g.player?.held?.(); if (s && ITEMS[s.id]?.durability) (s.deeds ||= {})[k] = (s.deeds[k] || 0) + 1; };
+    g.events.on('mine', () => add('dig')); g.events.on('kill', () => add('kill'));
+  }
+  hideTip(now = false) {
+    clearTimeout(this.tipHide); if (now || !this.tipPinned) this.hideSub?.();
+    // a bundle's tooltip is pinned beside its slot so its icons can be clicked: it waits a moment for the pointer
+    if (this.tipPinned && !now) { this.tipHide = setTimeout(() => this.hideTip(true), 300); return; }
+    this.tipPinned = null; this.tooltip.classList?.remove('pin'); this.tooltip.style.display = 'none';
+  }
+  // take one exact stack out of a bundle (a click on its icon in the pinned tooltip)
+  // the container at the tooltip's current level (a path of indices down from the slot's stack)
+  tipNode(root) { let n = root; for (const k of this.tipPath || []) { n = n?.items?.[k]; if (!n?.items) return root; } return n; }
+  reshowTip() { const t = this.tipPinned; if (!t) return; const st = t.arr[t.i]; if (st) this.showTip(st, t.el, true); }
+  // a compact view of a container's contents at the current level: spines for books (colour = category, glow =
+  // rarity, pips = quality), icons with counts for the rest; containers inside are marked and open on a click
+  containerView(root) {
+    const node = this.tipNode(root), back = (this.tipPath || []).length ? '<span class="crumb">◂</span>' : '';
+    if (isBookStack(node)) {
+      return `<div class="bundle-tip books">${back}${node.items.map((x, k) => {
+        if (isFolio(x)) return `<span class="bt spine sub folio" data-k="${k}" style="--c:#a8845a;--g:#e8dcc0"><i class="q">${leafCount(x)}</i></span>`;
+        const m = bookMeta(x); return `<span class="bt spine r${m.rarity}${x.papers?.length ? ' has' : ''}" data-k="${k}" style="--c:${CAT_COLOR[m.cat] || '#4a5a7a'};--g:${RARITY_COLOR[m.rarity]}">${m.quality ? `<i class="q">${'•'.repeat(m.quality)}</i>` : ''}</span>`;
+      }).join('')}</div>`;
+    }
+    return `<div class="bundle-tip">${back}${node.items.map((x, k) => `<span class="bt${x.items?.length ? ' sub' : ''}" data-k="${k}"><img src="${x.items?.length && !isBookStack(x) ? this.bundleIcon(x) || this.icon(x.id) : this.icon(x.id)}">${(x.items ? leafCount(x) : x.n) > 1 ? `<i>${x.items ? leafCount(x) : x.n}</i>` : ''}</span>`).join('')}</div>`;
+  }
+  takeFromBundle(slot, k, path = []) {
+    const b = slot?.arr[slot.i]; if (!b || !this.isBundle(b) || this.cursor) return false;
+    let node = b; for (const j of path) { node = node?.items?.[j]; if (!node?.items) return false; }
+    if (!node.items?.[k]) return false;
+    const r = this.watch('bundle:take', () => { this.cursor = node.items.splice(k, 1)[0]; if (!b.items.length) slot.arr[slot.i] = null; slot.onChange?.(); return true; }, [slot.arr]);
+    if (path.length && node.items.length) { this.tipPath = path; }
+    this.hideTip(true); this.clickSfx(); this.refresh(); this.drawCursor();
+    return r;
+  }
+  // hold right-click on a bundle: everything inside goes into the inventory (what does not fit stays in the bundle)
+  spillBundle(slot) {
+    return this.watch('bundle:spill', () => {
+      const b = slot.arr[slot.i]; if (!this.isBundle(b)) return false;
+      for (let j = (b.items || []).length - 1; j >= 0; j--) { const x = b.items[j]; this.toInv(x); if (!x.n) b.items.splice(j, 1); }
+      if (!b.items.length) slot.arr[slot.i] = null;
+      slot.onChange?.(); this.clickSfx('pop'); this.refresh(); this.drawCursor(); this.screen?.redraw?.();
+      return true;
+    }, [slot.arr]);
+  }
   // classic: next to the pointer, flipped left / up when it would leave the screen
   placeTip() {
     const t = this.tooltip, W = globalThis.innerWidth || 1e4, H = globalThis.innerHeight || 1e4, w = t.offsetWidth || 0, h = t.offsetHeight || 0, pad = 4;
     let x, y;
-    if (this.mx === undefined && this.tipEl) { const r = this.tipEl.getBoundingClientRect(); x = r.right + 8; y = r.top; }
+    if (this.tipPinned && this.tipEl?.getBoundingClientRect) { const r = this.tipEl.getBoundingClientRect(); x = r.right - 2; y = r.top; if (x + w > W - pad) x = r.left - w + 2; }
+    else if (this.mx === undefined && this.tipEl) { const r = this.tipEl.getBoundingClientRect(); x = r.right + 8; y = r.top; }
     else { x = this.mx + 14; y = this.my - 18; if (x + w > W - pad) x = this.mx - 14 - w; }
     x = Math.max(pad, Math.min(x, W - w - pad)); y = Math.max(pad, Math.min(y, H - h - pad));
     t.style.left = x + 'px'; t.style.top = y + 'px';
   }
-  showTip(stack, el) {
+  showTip(stack, el, keepPath = false) {
     if (!stack || this.cursor) { this.hideTip(); return; }   // nothing to read while a stack is carried (classic)
-    const d = statDef(stack); if (!d) return;
-    let h = `<b>${esc(d.display)}</b>`;
-    if (this.game.settings?.cbAids) { const sh = colorShape(d.name); if (sh) h = `<b>${sh} ${esc(d.display)}</b>`; }
-    // nothing is known before trying: each line appears only after the player has used the thing that way
-    const tried = this.game.player.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
-    const kn = this.game.player.knownEnch || new Set();
+    if (!keepPath || this.tipRoot !== stack) { this.tipPath = []; this.tipRoot = stack; }
+    if (!statDef(stack)) return;
+    const pin = !!(stack.items?.length && this.isBundle(stack) && this.hoverSlot && this.hoverSlot.arr[this.hoverSlot.i] === stack && this.screen);
+    this.tipPinned = pin ? this.hoverSlot : null; this.tooltip.classList?.toggle('pin', pin); clearTimeout(this.tipHide);
+    if (pin && !this.tooltip._wired) {
+      this.tooltip._wired = true;
+      this.tooltip.onmouseenter = () => clearTimeout(this.tipHide);
+      this.tooltip.onmouseleave = () => { this.hideSub(); this.hideTip(true); };
+      this.tooltip.onmousedown = (e) => {
+        if (!this.tipPinned) return;
+        if (e.target?.closest?.('.crumb')) { e.preventDefault?.(); this.tipPath.pop(); this.reshowTip(); return; }   // back up one level
+        const t = e.target?.closest?.('.bt'); if (!t) return; e.preventDefault?.();
+        const node = this.tipNode(this.tipPinned.arr[this.tipPinned.i]), ch = node?.items?.[+t.dataset.k];
+        if (ch?.items?.length && !e.shiftKey) { this.tipPath.push(+t.dataset.k); this.reshowTip(); return; }   // into a folio inside a book stack
+        this.hideSub(); this.takeFromBundle(this.tipPinned, +t.dataset.k, this.tipPath.slice());
+      };
+      // hovering one thing inside shows that individual's own full tooltip beside the container's
+      this.tooltip.onmouseover = (e) => {
+        const t = e.target?.closest?.('.bt'); if (!t || !this.tipPinned) { this.hideSub(); return; }
+        const node = this.tipNode(this.tipPinned.arr[this.tipPinned.i]), ch = node?.items?.[+t.dataset.k];
+        if (ch) this.showSub(ch); else this.hideSub();
+      };
+    }
+    this.tooltip.innerHTML = this.tipHTML(stack, true); this.tooltip.style.display = 'block'; this.tipEl = el;
+    this.placeTip();
+  }
+  showSub(st) {
+    let s = this.subTip; if (!s) { s = this.subTip = $('div', 'tooltip sub-tip'); document.body.appendChild(s); }
+    s.innerHTML = this.tipHTML(st, false); s.style.display = 'block';
+    const r = this.tooltip.getBoundingClientRect?.() || { right: 0, top: 0, left: 0 }, W = globalThis.innerWidth || 1e4, w = s.offsetWidth || 0;
+    s.style.left = (r.right + 4 + w > W ? Math.max(4, r.left - w - 4) : r.right + 4) + 'px'; s.style.top = r.top + 'px';
+  }
+  hideSub() { if (this.subTip) this.subTip.style.display = 'none'; }
+  // the whole tooltip of one stack as html (also used for a single thing inside a container)
+  tipHTML(stack, withContents = true) {
+    const d = statDef(stack); if (!d) return '';
+    const p = this.game.player, tried = p.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
+    const kn = p.knownEnch || new Set();
+    // header: kind glyph, the name in its rarity's colour, the quality badge
+    const rar = itemRarity(stack), qual = itemQuality(stack), fam = famOf(stack.id);
+    const kind = fam === 'books' ? '▤' : fam ? (FAMILY_GLYPH[fam] || '') : d.armor ? '⛨' : d.tool ? '⛏' : d.damage ? '⚔' : d.food ? '◆' : d.isBlock ? '▦' : '';
+    const sh = this.game.settings?.cbAids ? colorShape(d.name) : null;
+    let h = `<div class="tip-head"><b class="rar r${rar}">${kind ? `<span class="kind">${kind}</span> ` : ''}${sh ? sh + ' ' : ''}${esc(stack.name || d.display)}</b>${qual !== null ? `<span class="qbadge q${qual}" title="${QUALITY_NAMES[qual]}">${'◆'.repeat(qual + 1)}</span>` : ''}</div>`;
+    if (withContents && stack.items?.length && this.isBundle(stack)) h += this.containerView(stack);
+    if (stack.items?.length) h += this.qualityBar(stack);
+    if (fam === 'books') h += this.bookLines(stack);
     if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${kn.has(k) ? esc(enchantName(k, stack.ench[k])) : sigil(k).repeat(stack.ench[k])}</div>`;
-    if (d.damage && knows('hit')) h += `<div class="dim">+${d.damage} ᛏ</div>`;
-    if (d.armor && knows('wear')) h += `<div class="dim">+${d.armor.points} ᛉ</div>`;
-    if (d.food && knows('eat')) h += `<div class="dim">+${d.food} ◆</div>`;
-    if (d.durability && knows('wear') || d.durability && knows('hit') || d.durability && knows('dig')) h += `<div class="dim">${d.durability - (stack.dmg || 0)} / ${d.durability}</div>`;
+    h += this.statRows(stack, d, knows);
     // what it is made of, dimly, once the thing has been tried in hand (hit, dig or wear)
     if (stack.mat?.of && (knows('hit') || knows('dig') || knows('wear'))) { const m = ITEMS[BY_NAME[stack.mat.of]]?.display; if (m) h += `<div class="dim mat">${esc(m)}</div>`; }
     // a whisper of the place it was made or mended in: a glyph, again only after the thing was used
     if ((stack.ess || stack.aura) && (knows('hit') || knows('dig') || knows('wear') || knows('eat'))) { const t = auraTip(stack); if (t) h += `<div class="dim" style="color:${t.tint}">${t.glyphs}</div>`; }
+    if (d.food && knows('eat')) { const ft = freshTip(stack, this.game.ticks | 0); if (ft) h += `<div class="dim" style="color:${ft.tint}">${ft.glyphs}</div>`; }   // freshness, once that food is known
     const t = d.tipOf?.(stack); if (t) h += `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
+    h += this.statLines(stack, d, knows);
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
-    this.tooltip.innerHTML = h; this.tooltip.style.display = 'block'; this.tipEl = el;
-    this.placeTip();
+    return h;
   }
+  // the numbers that say how good it is: each known stat with an arrow against the classic thing of its kind
+  // (green up, red down) and a second against what is held or worn in its place; '?' until it is known
+  statRows(st, d, knows) {
+    const base = ITEMS[st.id] || {}, p = this.game.player, rows = [];
+    const same = (() => {   // what it would replace: the worn piece of its slot, or the held thing of its kind
+      if (d.armor) { const w = p.armor?.[d.armor.slot]; return w && w !== st ? statDef(w) : null; }
+      const h = p.held?.(); if (!h || h === st) return null; const hd = statDef(h);
+      return hd && ((d.tool && hd.tool === d.tool) || (!d.tool && d.damage && hd.damage && !hd.tool)) ? hd : null;
+    })();
+    const arrow = (v, b, cls = '') => { if (!(b > 0) || !(v > 0)) return ''; const r = v / b; return r > 1.01 ? `<span class="up${cls}">▲</span>` : r < 0.99 ? `<span class="down${cls}">▼</span>` : ''; };
+    const row = (g, known, v, b, sv, fmt = (x) => +(+x).toFixed(2)) => rows.push(known ? `${g}${fmt(v)}${arrow(v, b)}${sv !== undefined ? arrow(v, sv, ' vs') : ''}` : `${g}?`);
+    if (d.damage) row('ᛏ', knows('hit'), d.damage, base.damage, same?.damage);
+    if (d.speed && d.tool) row('⛏', knows('dig'), d.speed, base.speed, same?.speed);
+    if (d.armor) row('ᛉ', knows('wear'), d.armor.points, base.armor?.points, same?.armor?.points);
+    if (d.armor?.toughness) row('⛨', knows('wear'), d.armor.toughness, base.armor?.toughness, same?.armor?.toughness);
+    if (d.durability) { const left = d.durability - (st.dmg || 0), k = knows('wear') || knows('hit') || knows('dig'); rows.push(k ? `⚒${left}/${d.durability}${arrow(d.durability, base.durability)}${same ? arrow(d.durability, same.durability, ' vs') : ''}` : '⚒?'); }
+    if (d.food) row('◆', knows('eat') || (p.knowledge?.herbs || []).includes(st.id), d.food, base.food);
+    return rows.length ? `<div class="stat-rows">${rows.join(' ')}</div>` : '';
+  }
+  // a container's overall quality: average and best, and how its things spread over worn..masterwork
+  qualityBar(st) {
+    const q = qualitySummary(st); if (!q.n) return '';
+    const seg = q.dist.map((c, k) => c ? `<i class="q${k}" style="flex:${c}"></i>` : '').join('');
+    return `<div class="qsum"><span class="qbadge q${Math.round(q.avg)}">⌀${'◆'.repeat(Math.round(q.avg) + 1)}</span> <span class="qbadge q${q.best}">★${'◆'.repeat(q.best + 1)}</span><div class="qbar">${seg}</div></div>`;
+  }
+  // a book: its kind in its colour, rarity and quality words kept to glyphs, its pages and what they teach
+  bookLines(st) {
+    const m = bookMeta(st), b = st.book, p = this.game.player, col = CAT_COLOR[m.cat] || '#c8c0b0';
+    let h = `<div class="dim"><span style="color:${col}">▤ ${esc(BOOK_KINDS[m.cat]?.display || m.cat)}</span> <span class="rar r${m.rarity}">${RARITY_NAMES5[m.rarity]}</span></div>`;
+    const pages = b?.pages || [];
+    if (pages.length) {
+      const K = p.knowledge || {}, known = (x) => b.cat === 'enchant' ? p.knownEnch?.has?.(x) : b.cat === 'recipes' ? p.known?.has?.(x) : [K.lore, K.charts, K.mobs, K.herbs, K.potions, K.aspects].some(a => a?.includes?.(x));
+      const glyphOf = (x) => b.cat === 'enchant' ? sigil(x) : (b.cat === 'recipes' || b.cat === 'herbalism') && ITEMS[x] ? `<img class="pg" src="${this.icon(x)}">` : '▫';
+      const learnt = pages.filter(known).length;
+      h += `<div class="dim teaches">▭${pages.length} ${pages.slice(0, 8).map(x => `<span class="${known(x) ? 'kn' : 'unk'}">${glyphOf(x)}</span>`).join('')}${pages.length > 8 ? '…' : ''} ${learnt === pages.length ? '✓' : `${learnt}/${pages.length}`}</div>`;
+    }
+    if (st.papers?.length) h += `<div class="dim">${st.papers.map(x => `<img class="pg" src="${this.icon(x.id)}">`).join('')}</div>`;
+    return h;
+  }
+
 
   // ---------- HUD ----------
   buildHUD() {
@@ -194,7 +483,8 @@ export class UI {
   }
   refresh() {
     const p = this.game.player;
-    [...this.hotbar.children].forEach((el, i) => { this.fillSlot(el, p.inv[i]); el.classList.toggle('sel', i === p.sel); });
+    const now = globalThis.performance?.now?.() || 0;
+    [...this.hotbar.children].forEach((el, i) => { this.fillSlot(el, p.inv[i]); el.classList.toggle('sel', i === p.sel); el.classList.toggle('pop', now - (this.pops?.[i] || -1e9) < 300); });
     if (!this.offEl) { this.offEl = $('div', 'slot off-hud'); this.hotbar.parentElement.appendChild(this.offEl); }
     this.fillSlot(this.offEl, p.offhand?.[0]); this.offEl.style.visibility = p.offhand?.[0] ? 'visible' : 'hidden';
     if (this.screen?.redraw) this.screen.redraw();
@@ -255,7 +545,10 @@ export class UI {
     bb.style.display = boss ? 'block' : 'none';
     if (boss) { const f = boss.health / boss.def.health; bb.querySelector('.bname').textContent = boss.def.display + (this.game.settings?.cbAids ? ' ' + Math.ceil(f * 100) : ''); bb.querySelector('.bbar div').style.width = f * 100 + '%'; }
     this.applyAccess();
-    this.powerCue();
+    this.powerCue(); this.deathArrow(); this.wireDeeds();
+    if (this.game.settingsRefreshed) { this.game.settingsRefreshed = false; this.toast('⚙ ✦'); }   // the settings baseline was applied (once)
+    // after a load: tidy the inventory once the ground by the feet is there (a pile may be needed)
+    if (this.needMigrate && this.game.world?.get?.(Math.floor(p.pos.x), Math.floor(p.pos.y), Math.floor(p.pos.z)) >= 0) { this.needMigrate = false; this.migrateInventory(); }
     if (this.debugOn) {
       const g = this.game, pp = p.pos;
       const col = g.world.dim === 0 ? g.gen.column(Math.floor(pp.x), Math.floor(pp.z)) : null;
@@ -343,17 +636,18 @@ export class UI {
   giveBack(st) {
     if (!st || !(st.n > 0)) return;
     const { id, n, ...extra } = st, left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null);
-    if (left) this.dropOut(st, left);
+    if (left) this.overflow([{ ...st, n: left }]);   // no room: a pile at the feet, never thrown away (src/pile.js)
   }
   // every item that leaves the slots for the world goes through here, so the watchdog knows the drop was meant
   dropOut(st, k = st.n) {
     if (!st || !(k > 0)) return;
-    const things = st.items ? this.bundleCount(st) : k;   // a bundle counts as what it holds
-    this.game.dropStack({ ...st, n: k }); this.lostOk = (this.lostOk || 0) + things; this.ledger.dropped += things;
+    const things = st.items ? leafCount(st) : k;   // a container counts as every leaf it holds
+    this.game.dropStack(this.takeTop(JSON.parse(JSON.stringify(st)), k));   // the top k (the caller takes them off st)
+    this.lostOk = (this.lostOk || 0) + things; this.ledger.dropped += things;
   }
   close() {
     if (!this.screen) return;
-    this.drag = null; this.shiftDrag = false; this.hoverSlot = null; this.lastClick = null;   // a drag must never outlive its screen
+    this.drag = null; this.shiftDrag = false; this.hoverSlot = null; this.lastClick = null; this.lastSort = null;   // a drag must never outlive its screen
     if (this.cursor) { const c = this.cursor; this.cursor = null; this.giveBack(c); }
     this.screen.onClose?.();
     this.screen.el.remove(); this.screen = null; this.watchArrs = null; this.hideTip(); this.drawCursor();
@@ -385,7 +679,10 @@ export class UI {
   }
   bindSlotKeys() {
     if (this._slotKeys) return; this._slotKeys = true;
-    addEventListener('mouseup', () => { this.shiftDrag = false; if (this.drag) this.finishDrag(); });
+    addEventListener('mouseup', () => {
+      this.shiftDrag = false; if (this.drag) this.finishDrag();
+      const sp = this.spillHold; if (sp) { this.spillHold = null; clearTimeout(sp.timer); sp.slot.el.classList.remove('spilling'); if (!sp.fired) this.clickSlot(sp.slot.arr, sp.slot.i, { button: 2, shiftKey: false }, sp.slot.filter, sp.slot.onChange); }
+    });
     addEventListener('keydown', (e) => {
       if (!this.screen || this.chatOpen || e.target?.tagName === 'INPUT') return;
       if (this.screen.paletteKey?.(e)) { e.preventDefault?.(); return; }
@@ -424,18 +721,17 @@ export class UI {
   }
 
   // small loose things can be tied together into one slot
-  bundleable(st) {
-    const d = st && ITEMS[st.id];
-    if (!d || st.ench || d.durability || d.name === 'gathered_bundle' || d.bundle || d.ui) return false;
-    return (d.isBlock && (d.shape === 'cross' || /flower|sapling|mushroom|fern|grass|reeds/.test(d.name))) || /seeds|petal|stick|feather|string|flint|bone|sugar|wheat|herb/.test(d.name);
-  }
+  // Leif 2026-11-27: one family per bundle (src/stacking.js); beds, blocks, tools, armour never go in
+  bundleable(st) { if (!st || this.isBundle(st)) return false; const f = famOf(st.id); return !!f && (!st.ench || f === 'books'); }
   bundleCount(b) { return (b.items || []).reduce((a, x) => a + x.n, 0); }
   isBundle(x) { return !!x && ((BY_NAME.gathered_bundle !== undefined && x.id === BY_NAME.gathered_bundle) || !!ITEMS[x.id]?.bundle); }   // dyed bundles (def.bundle) too
   // put up to the bundle's room (64 things in all) of a loose stack into it; returns how many went in
   bundlePut(b, st) {
     b.items ||= [];
-    const room = 64 - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
-    const same = b.items.find(x => x.id === st.id); if (same) same.n += k; else b.items.push({ id: st.id, n: k });
+    if (!bundleAccepts(b, st)) return 0;   // another family, or no family: refused (the click swaps instead)
+    const room = CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
+    if (isBookStack(b)) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); b.items = sortBooks(b.items); st.n -= k; return k; }   // each book keeps all its data
+    const same = b.items.find(x => x.id === st.id && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
     st.n -= k; return k;
   }
   // pour bundle `from` into bundle `to` (all of it, or only its last stack); emptied stacks leave `from`
@@ -454,7 +750,7 @@ export class UI {
     const s = arr[i], c = this.cursor;
     if (BY_NAME.gathered_bundle === undefined) return false;
     const isB = (x) => this.isBundle(x), p = this.game.player;
-    const roomy = (b, not) => b && b !== not && isB(b) && this.bundleCount(b) < 64;
+    const roomy = (b, not) => b && b !== not && isB(b) && this.bundleCount(b) < 64 && (!not || !bunFam(b) || bunFam(b) === bunFam(not));   // same family only
     if (e.shiftKey && !c && s && arr === p.inv && this.screen?.own) {
       // shift on a bundle: pour it into the first other bundle in the inventory with room
       if (isB(s)) {
@@ -462,27 +758,32 @@ export class UI {
         this.bundleMerge(to, s); if (!this.bundleCount(s)) arr[i] = null;
         return true;
       }
-      // shift on a loose small thing: into a bundle with room (setting, on by default)
-      if (this.bundleable(s) && this.game.settings?.bundleAuto !== false) {
-        const to = p.inv.find(b => roomy(b)); if (!to) return false;
-        this.bundlePut(to, s); if (s.n <= 0) arr[i] = null;
-        return true;
-      }
       return false;
     }
     if (e.shiftKey) return false;
-    if (isB(c) && isB(s)) {
+    if (c && isB(s) && isB(c) && bundleAccepts(s, c)) { this.bundlePut(s, c); if (c.n <= 0) this.cursor = null; return true; }   // a folio into a book stack
+    if (isB(c) && isB(s) && (!bunFam(c) || !bunFam(s) || bunFam(c) === bunFam(s))) {   // two families never pour together: swap
       // held bundle onto a bundle: left pours everything (up to 64), right moves one stack
       if (!this.bundleMerge(s, c, e.button === 2)) return true;
       if (!this.bundleCount(c)) this.cursor = null;
       return true;
     }
-    if (e.button === 0 && c && s && this.bundleable(c) && (isB(s) || (this.bundleable(s) && s.id !== c.id))) {
-      if (!isB(s)) arr[i] = { id: BY_NAME.gathered_bundle, n: 1, items: [{ id: s.id, n: s.n }] };
-      this.bundlePut(arr[i], c); if (c.n <= 0) this.cursor = null;
+    // Leif 2026-11-27: a plain click onto a different item always swaps (classic). Bundling only: onto an existing
+    // bundle (left: all, right: one), a held bundle pulling one stack in (right), pickup grouping, and the
+    // hold-over gesture (finishDrag). Nothing here ever creates a bundle.
+    // books are the one exception to "a click swaps": a book put onto another book starts a book stack (Leif)
+    if (e.button === 0 && c && s && !isB(c) && !isB(s) && famOf(c.id) === 'books' && famOf(s.id) === 'books' && BY_NAME.book_stack !== undefined) {
+      const bs = { id: BY_NAME.book_stack, n: 1, items: [] }; this.bundlePut(bs, s); this.bundlePut(bs, c);
+      arr[i] = bs; if (c.n <= 0) this.cursor = null;   // (a slot holds at most 64 books, all of which fit; what is left of the hand stays in hand)
       return true;
     }
-    if (e.button === 0 && isB(c) && s && this.bundleable(s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
+    if (e.button === 0 && isB(c) && isBookStack(c) && s && !isB(s) && bundleAccepts(c, s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
+    if (c && isB(s) && !isB(c) && this.bundleable(c) && bundleAccepts(s, c)) {   // another family: plain swap
+      if (e.button === 2) { const one = { ...c, n: 1 }; if (this.bundlePut(s, one)) c.n--; } else this.bundlePut(s, c);
+      if (c.n <= 0) this.cursor = null;
+      return true;
+    }
+    if (e.button === 2 && isB(c) && s && !isB(s) && this.bundleable(s) && bundleAccepts(c, s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
     if (e.button === 2 && isB(s) && !c) {          // take the last stack back out
       const last = (s.items || []).pop(); if (last) this.cursor = last;
       if (!s.items?.length) arr[i] = null;
@@ -494,7 +795,7 @@ export class UI {
   // item watchdog: counts every item in open slots + cursor around each click; a drop without a craft is
   // restored on the spot and reported to the server (Leif lost 6 wool on 2026-11-26 and we could not see why)
   countItems(extra = []) {
-    let n = 0; const add = (s) => { if (s) n += s.items ? s.items.reduce((a, x) => a + x.n, 0) : s.n; };   // a bundle counts as its contents
+    let n = 0; const add = (s) => { if (s) n += leafCount(s); };   // a container counts as every leaf inside it, all the way down
     const p = this.game.player; for (const s of p.inv) add(s); for (const s of p.armor || []) add(s); for (const s of p.offhand || []) add(s);
     for (const arr of new Set([...(this.watchArrs || []), ...extra])) if (arr !== p.inv && arr !== p.armor && arr !== p.offhand) for (const s of arr) add(s);
     add(this.cursor); return n;
@@ -519,12 +820,21 @@ export class UI {
     }
     return r;
   }
+  // may b join stack a? same thing, nothing enchanted or worn; extras alike (essence runs and dish recipes may differ)
+  stacks(a, b) {
+    if (!a || !b || a.id !== b.id || a.ench || b.ench || ITEMS[a.id]?.durability || a.items || b.items) return false;
+    return sameExtra(a, b) || dishJoins(a, b) || ((ITEMS[a.id]?.maxStack || 64) > 1 && canMerge(a, b));
+  }
+  // move k from src onto dst, each item keeping its own essence / each portion its own recipe
+  joinInto(dst, src, k) { if (!(k > 0)) return 0; if (isDish(dst.id)) return joinDish(dst, src, k); mixInto(dst, src, k); dst.n += k; src.n -= k; return k; }
+  // the top k of st as a new stack (st keeps the rest)
+  takeTop(st, k) { if (isDish(st.id)) return splitDish(st, k); const t = tailCopy(st, k); st.n -= k; return t; }
   clickSlot(arr, i, e, filter, onChange) { return this.watch('click:' + (e.button === 2 ? 'right' : 'left') + (e.shiftKey ? '+shift' : ''), () => this._clickSlot(arr, i, e, filter, onChange), filter?.preview ? [] : [arr]); }   // the clicked array is always watched
   _clickSlot(arr, i, e, filter, onChange) {
     if (filter?.preview) return;
     if (!filter && this.bundleClick(arr, i, e)) { this.clickSfx(); onChange?.(); this.refresh(); this.drawCursor(); return; }
     const s = arr[i], c = this.cursor, fits = st => !filter || filter(st, i);
-    const same = (a, b) => a && b && a.id === b.id && !a.ench && !b.ench && !a.dmg && !b.dmg && sameExtra(a, b);
+    const same = (a, b) => this.stacks(a, b);
     const max = st => ITEMS[st.id].maxStack || 64;
     if (e.shiftKey && s && this.screen) {
       const p = this.game.player;
@@ -535,17 +845,17 @@ export class UI {
     if (c && !fits(c)) {
       // nothing goes in (output slots, wrong item): the slot's stack may still join the one carried, like classic
       if (!same(s, c) || c.n + s.n > max(c)) return;
-      c.n += s.n; arr[i] = null;
+      this.joinInto(c, s, s.n); arr[i] = null;
     } else if (e.button === 2) {
-      if (!c) { if (!s) return; const k = Math.ceil(s.n / 2); this.cursor = { ...s, n: k }; s.n -= k; if (!s.n) arr[i] = null; }
-      else if (!s) { arr[i] = { ...c, n: 1 }; c.n--; }
-      else if (same(s, c)) { if (s.n >= max(s)) return; s.n++; c.n--; }
+      if (!c) { if (!s) return; this.cursor = this.takeTop(s, Math.ceil(s.n / 2)); if (!s.n) arr[i] = null; }
+      else if (!s) { arr[i] = this.takeTop(c, 1); }
+      else if (same(s, c)) { if (s.n >= max(s)) return; this.joinInto(s, c, 1); }
       else { arr[i] = c; this.cursor = s; }   // classic: right-click on a different stack swaps them
       if (this.cursor && this.cursor.n <= 0) this.cursor = null;
     } else {
       if (!c) { if (!s) return; this.cursor = s; arr[i] = null; }
       else if (!s) { arr[i] = c; this.cursor = null; }
-      else if (same(s, c)) { const k = Math.min(c.n, max(s) - s.n); if (k <= 0) return; s.n += k; c.n -= k; if (!c.n) this.cursor = null; }
+      else if (same(s, c)) { const k = Math.min(c.n, max(s) - s.n); if (k <= 0) return; this.joinInto(s, c, k); if (!c.n) this.cursor = null; }
       else { arr[i] = c; this.cursor = s; }
     }
     this.clickSfx();
@@ -563,6 +873,7 @@ export class UI {
         e.preventDefault?.();
         if (filter?.preview) return;
         const p = this.game.player;
+        if (e.button === 1 && !arr[i] && !this.cursor && (arr === p.inv || this.screen?.pools?.includes(arr))) { if (arr === p.inv) this.sortInventory(); else if (this.screen.pools.length > 1) this.sortStores(this.screen.pools); else this.sortRange(arr, 0, arr.length); this.screen?.redraw?.(); return; }   // middle-click on empty space sorts
         if (e.button === 1) { if (p.mode === 'creative' && arr[i] && !this.cursor) { this.cursor = { ...arr[i], n: ITEMS[arr[i].id].maxStack || 64 }; this.drawCursor(); } return; }
         const now = performance.now();
         // double-click: gather every matching stack onto the cursor (shift: move them all)
@@ -572,8 +883,14 @@ export class UI {
           onChange?.(); this.afterChange(); return;
         }
         this.lastClick = { arr, i, t: now };
+        // right-click held on a bundle (empty hand): spill it into the inventory after 0.6 s; a quick right-click
+        // takes the top stack out as before
+        if (e.button === 2 && !this.cursor && !filter && this.isBundle(arr[i]) && e.isTrusted) {
+          const sp = this.spillHold = { slot, fired: false, timer: setTimeout(() => { sp.fired = true; el.classList.remove('spilling'); this.spillBundle(slot); }, HOLD_MS) };
+          el.classList.add('spilling'); return;
+        }
         // a carried stack may become a drag-split; touch taps (synthetic, no mouseup follows) place at once
-        if (this.cursor && !e.shiftKey && (e.button === 0 || e.button === 2) && e.isTrusted) { this.drag = { button: e.button, stack: this.cursor, total: this.cursor.n, slots: [slot] }; return; }
+        if (this.cursor && !e.shiftKey && (e.button === 0 || e.button === 2) && e.isTrusted) { this.drag = { button: e.button, stack: this.cursor, total: this.cursor.n, slots: [slot] }; this.holdOver(slot); return; }
         if (e.shiftKey && e.button === 0) this.shiftDrag = true;
         this.clickSlot(arr, i, e, filter, onChange);
       };
@@ -582,12 +899,13 @@ export class UI {
         const d = this.drag;
         if (d && d.stack === this.cursor && !d.slots.some(s => s.arr === arr && s.i === i) && d.slots.length < d.total) {
           const st = arr[i], c = d.stack;
-          if ((!filter || filter(c, i)) && (!st || (st.id === c.id && !st.ench && !c.ench && !st.dmg && sameExtra(st, c)))) { d.slots.push(slot); this.previewDrag(); }
+          if ((!filter || filter(c, i)) && (!st || this.stacks(st, c))) { d.slots.push(slot); this.previewDrag(); }
         }
+        if (d && d.stack === this.cursor) this.holdOver(slot);
         if (this.shiftDrag && (e?.buttons & 1) && arr[i]) this.clickSlot(arr, i, { shiftKey: true, button: 0 }, filter, onChange);
         if (!this.drag) this.showTip(arr[i], el);
       };
-      el.onmouseleave = () => { if (this.hoverSlot === slot) this.hoverSlot = null; this.hideTip(); };
+      el.onmouseleave = () => { if (this.hoverSlot === slot) this.hoverSlot = null; if (this.drag?.hold?.slot === slot) this.holdOver(null); this.hideTip(); };
       // wheel: scroll items one by one toward the other side
       el.onwheel = (e) => { e.preventDefault?.(); if (filter?.preview || this.cursor || !e.deltaY) return; this.watch('wheel', () => this.wheelSlot(slot)); };
       el.oncontextmenu = e => e.preventDefault();
@@ -598,10 +916,32 @@ export class UI {
   }
   wheelSlot({ arr, i, onChange }) {
     const st = arr[i]; if (!st || !this.screen?.quickMove) return;
-    const tmp = [{ ...st, n: 1 }]; this.screen.quickMove(tmp, 0, arr, i);
+    const tmp = [tailCopy(st, 1)]; this.screen.quickMove(tmp, 0, arr, i);
     if (tmp[0] && tmp[0].n > 0) return;   // nowhere to go
     st.n--; if (!st.n) arr[i] = null;
     onChange?.(); this.afterChange();
+  }
+  // the hold-over gesture: a carried small thing held ~0.6 s over a different thing of its family ties them into a
+  // bundle on release (the slot shows a growing sack); releasing sooner is the plain classic swap
+  holdable(c, s) {
+    if (!c || !s || this.isBundle(c) || this.isBundle(s) || (c.id === s.id && famOf(c.id) !== 'books') || !this.bundleable(c) || !this.bundleable(s)) return false;
+    const f = this.familyOf(c.id); return !!f && f === this.familyOf(s.id);
+  }
+  holdOver(slot) {
+    const d = this.drag; if (!d) return;
+    if (d.hold && d.hold.slot !== slot) { d.hold.slot.el.classList.remove('bundling'); d.hold = null; }
+    if (!slot || d.hold || slot.filter || !this.holdable(d.stack, slot.arr[slot.i])) return;
+    d.hold = { slot, t0: performance.now() }; slot.el.classList.add('bundling');
+  }
+  holdBundle(slot) {
+    const s = slot.arr[slot.i], c = this.cursor, BUN = containerFor(famOf(c?.id));
+    if (BUN === undefined || !this.holdable(c, s)) return false;
+    const b = { id: BUN, n: 1, items: [] }, k = this.bundlePut(b, s);
+    if (s.n > 0) { s.n += k; return false; }   // the target alone does not fit: plain swap instead
+    slot.arr[slot.i] = b; this.bundlePut(b, c);
+    if (c.n <= 0) this.cursor = null;
+    slot.onChange?.(); this.clickSfx(); this.refresh(); this.drawCursor();
+    return true;
   }
   // classic drag-split: left spreads the held stack evenly over the slots dragged across, right drops one in each
   previewDrag() { const d = this.drag; d.slots.forEach(s => s.el.classList.add('drag-over')); }
@@ -609,7 +949,9 @@ export class UI {
   _finishDrag() {
     const d = this.drag; this.drag = null;
     (globalThis.document?.querySelectorAll?.(".drag-over") || []).forEach(el => el.classList.remove('drag-over'));
+    if (d?.hold) d.hold.slot.el.classList.remove('bundling');
     if (!d || d.stack !== this.cursor) return;   // the screen closed or the stack changed hands meanwhile
+    if (d.hold && performance.now() - d.hold.t0 >= HOLD_MS && this.holdBundle(d.hold.slot)) return;
     if (d.slots.length <= 1) { const s = d.slots[0]; this.clickSlot(s.arr, s.i, { button: d.button, shiftKey: false }, s.filter, s.onChange); return; }
     const c = d.stack, max = ITEMS[c.id].maxStack || 64;
     const per = d.button === 2 ? 1 : Math.max(1, Math.floor(c.n / d.slots.length));
@@ -617,11 +959,11 @@ export class UI {
       if (c.n <= 0) break;
       if (s.filter && !s.filter(c, s.i)) continue;
       const st = s.arr[s.i];
-      if (st && !(st.id === c.id && !st.ench && !c.ench && !st.dmg && sameExtra(st, c))) continue;   // changed meanwhile
+      if (st && !this.stacks(st, c)) continue;   // changed meanwhile
       const room = st ? max - st.n : max, k = Math.min(per, room, c.n);
       if (k <= 0) continue;
-      if (st) st.n += k; else s.arr[s.i] = { ...c, n: k };
-      c.n -= k; s.onChange?.();
+      if (st) this.joinInto(st, c, k); else s.arr[s.i] = this.takeTop(c, k);
+      s.onChange?.();
     }
     if (c.n <= 0) this.cursor = null;
     this.clickSfx(); this.refresh(); this.drawCursor();
@@ -639,21 +981,119 @@ export class UI {
     const max = ITEMS[c.id].maxStack || 64;
     const p = this.game.player, pools = [...(this.screen?.pools || []), p.inv];
     for (const arr of pools) for (let i = 0; i < arr.length && c.n < max; i++) {
-      const st = arr[i]; if (!st || st.id !== c.id || st.ench || c.ench || st.dmg || !sameExtra(st, c)) continue;
-      const k = Math.min(max - c.n, st.n); c.n += k; st.n -= k; if (!st.n) arr[i] = null;
+      const st = arr[i]; if (!st || st === c) continue;
+      if (!this.stacks(c, st)) continue;
+      const k = Math.min(max - c.n, st.n); this.joinInto(c, st, k); if (!st.n) arr[i] = null;
     }
     if (move && this.screen?.quickMove) { const tmp = [c]; this.screen.quickMove(tmp, 0, p.inv, 0); this.cursor = tmp[0] && tmp[0].n > 0 ? tmp[0] : null; }
+  }
+  // ---------- families, pickup grouping, sorting ----------
+  // the family a small thing belongs to (bundles group by it): flowers, seeds, ores/nuggets/ingots/gems, saplings, mushrooms
+  familyOf(id) { return famOf(id); }
+
+  // a bundle's family: the one every thing inside shares (null when mixed)
+  bundleFamily(b) { return bunFam(b); }
+  // picked up from the ground: same items merge into their loose stacks first (classic); then into a bundle that
+  // already holds that thing or its family; a thing that would open a new slot beside a loose stack of its family
+  // (main inventory) starts a family bundle there. Returns what did not fit (the caller leaves it on the ground).
+  pickup(id, n, extra) {
+    const p = this.game.player, d = ITEMS[id], fam0 = famOf(id), BUN = containerFor(fam0);
+    const plain = !extra || !Object.keys(extra).length || fam0 === 'books';   // a book keeps all its data in a book stack
+    if (!d || !plain || BUN === undefined || this.game.settings?.autoBundle === false || !this.bundleable({ ...(extra || {}), id, n }) || this.isBundle({ id })) return p.give(id, n, extra);
+    const max = d.maxStack || 64, fam = this.familyOf(id), st = { ...(extra || {}), id, n };
+    for (let i = 0; i < 36 && st.n; i++) { const s = p.inv[i]; if (s && s.id === id && !s.ench && !s.items && s.n < max && sameExtra({ ...s, n: 0 }, { id, n: 0 })) { const k = Math.min(st.n, max - s.n); s.n += k; st.n -= k; } }
+    const into = (pred) => { for (let i = 0; i < 36 && st.n; i++) { const b = p.inv[i]; if (this.isBundle(b) && pred(b)) { const k = this.bundlePut(b, st); if (k) this.stowed(i, id, b); } } };
+    into(b => (b.items || []).some(x => x.id === id));
+    if (fam) into(b => b.items?.length && this.bundleFamily(b) === fam);
+    if (st.n && fam && !p.inv.some(s => !s)) { /* full: nothing to save, give() leaves the rest */ }
+    else if (st.n && fam) {
+      const j = p.inv.findIndex((s, k) => k >= 9 && k < 36 && s && !s.items && (fam === 'books' || (!s.ench && s.id !== id && Object.keys(s).length <= 3)) && this.familyOf(s.id) === fam);
+      if (j >= 0) {
+        const loose = p.inv[j], b = { id: BUN, n: 1, items: [] };
+        const k0 = this.bundlePut(b, { ...loose }); 
+        if (k0 === loose.n) { p.inv[j] = b; this.bundlePut(b, st); this.stowed(j, id, b); }
+      }
+    }
+    const { id: _i, n: _n, ...ex } = st;
+    const left = st.n ? p.give(id, st.n, Object.keys(ex).length ? ex : null) : 0;
+    this.refresh();
+    return left;
+  }
+  // a thing went into a bundle: the bundle pops, a small cue shows it flying in
+  stowed(i, id, b) {
+    (this.pops ||= {})[i] = performance.now();
+    if (!this.hud?.appendChild) return;
+    let el = this.stowEl; if (!el) { el = this.stowEl = $('div', 'stow-cue'); this.hud.appendChild(el); }
+    el.innerHTML = `<img class="from" src="${this.icon(id)}"><img class="to" src="${this.bundleIcon(b) || this.icon(b.id)}">`;
+    el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+  }
+  // sort order: tools and weapons, armour, blocks by material, food, plants, ores/ingots/gems, misc; then by name
+  sortKey(s) {
+    const d = ITEMS[s.id] || {}, fam = this.familyOf(s.id);
+    const cat = !d.isBlock && (d.tool || d.damage) ? 0 : d.armor ? 1 : d.isBlock && d.shape !== 'cross' && !fam ? 2 : d.food ? 3 : fam && fam !== 'ores' || d.shape === 'cross' ? 4 : fam === 'ores' ? 5 : this.isBundle(s) ? 6 : 7;
+    const mat = cat === 2 ? (d.tool || '') + '|' + (d.sound || '') : cat === 0 ? (d.tool || 'weapon') : '';   // blocks by what mines them, then their sound (stone, wood, earth...)
+    return [cat, mat, (d.display || d.name || '').toLowerCase(), s.id, -(s.n || 0)];
+  }
+  // sort arr[from, to): merge partial stacks of the same thing, then order by sortKey; one click undoes it
+  sortRange(arr, from, to) {
+    return this.watch('sort', () => {
+      const before = JSON.parse(JSON.stringify(arr.slice(from, to)));
+      const list = arr.slice(from, to).filter(Boolean);
+      const merged = [];
+      for (const s of list) {
+        const max = ITEMS[s.id]?.maxStack || 64;
+        if (max > 1) for (const m of merged) { if (!s.n) break; if (m.n < max && this.stacks(m, s)) this.joinInto(m, s, Math.min(s.n, max - m.n)); }
+        if (s.n > 0) merged.push(s);
+      }
+      const cmp = (a, b) => { const x = this.sortKey(a), y = this.sortKey(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] < y[k] ? -1 : 1; return 0; };
+      merged.sort(cmp);
+      for (let i = from; i < to; i++) arr[i] = merged[i - from] || null;
+      this.lastSort = { arr, from, to, before, after: JSON.stringify(arr.slice(from, to)) };
+      this.clickSfx(); this.refresh(); this.drawCursor();
+      return true;
+    });
+  }
+  // a double chest sorts as one 54-slot store (undo restores both halves)
+  sortStores(stores) {
+    const all = [].concat(...stores);
+    return this.watch('sort', () => {
+      const before = stores.map(a => JSON.parse(JSON.stringify(a)));
+      const tmp = all.slice(); const r = this.sortRange(tmp, 0, tmp.length);
+      let k = 0; for (const a of stores) for (let i = 0; i < a.length; i++) a[i] = tmp[k++];
+      this.lastSort = { multi: stores, before, after: JSON.stringify(stores), arr: stores, from: 0, to: 0 };
+      this.refresh(); return r;
+    }, stores);
+  }
+  canUndoSort() {
+    const u = this.lastSort; if (u?.multi) return JSON.stringify(u.multi) === u.after; return !!u && JSON.stringify(u.arr.slice(u.from, u.to)) === u.after; }
+  undoSort() {
+    if (!this.canUndoSort()) { this.lastSort = null; return false; }
+    const u = this.lastSort; this.lastSort = null;
+    if (u.multi) return this.watch('unsort', () => { u.multi.forEach((a, k) => { for (let i = 0; i < a.length; i++) a[i] = u.before[k][i]; }); this.clickSfx(); this.refresh(); this.drawCursor(); return true; }, u.multi);
+    return this.watch('unsort', () => { for (let i = u.from; i < u.to; i++) u.arr[i] = u.before[i - u.from]; this.clickSfx(); this.refresh(); this.drawCursor(); return true; });
+  }
+  // the player's inventory: main part, and the hotbar too when the option says so
+  sortInventory() { const p = this.game.player; return this.sortRange(p.inv, this.game.settings?.sortHotbar ? 0 : 9, 36); }
+  // a small glyph button: sorts; right after a sort it is an undo
+  sortButton(doSort) {
+    const b = $('div', 'slot sort-btn', glyph('sort'));
+    const mine = () => this.lastSort?.btn === b && this.canUndoSort();   // each button undoes only its own sort
+    const draw = () => { const u = mine(); b.innerHTML = glyph(u ? 'undo' : 'sort'); b.classList.toggle('undo', u); };
+    b.onmousedown = (e) => { e.preventDefault?.(); if (this.cursor) return; if (mine()) this.undoSort(); else { doSort(); if (this.lastSort) this.lastSort.btn = b; } draw(); };
+    b.redraw = draw;
+    return b;
   }
   playerInvSection(redraws) {
     const p = this.game.player, sec = $('div', 'inv-main');
     const main = this.grid(p.inv, 9, 27, 9), hot = this.grid(p.inv, 0, 9, 9, null, null, 'hot');
-    sec.append($('div', 'label', 'Inventory'), main, hot);
-    redraws.push(main.redraw, hot.redraw);
+    const sb = this.sortButton(() => this.sortInventory()), head = $('div', 'inv-head'); head.append($('div', 'label', 'Inventory'), sb);
+    sec.append(head, main, hot);
+    redraws.push(main.redraw, hot.redraw, sb.redraw);
     return sec;
   }
   moveInto(stack, arr, from, to, mergeOnly = false) {
     const max = ITEMS[stack.id].maxStack || 64;
-    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s !== stack && s.id === stack.id && !s.ench && !stack.ench && !s.dmg && sameExtra(s, stack) && s.n < max) { const k = Math.min(stack.n, max - s.n); s.n += k; stack.n -= k; } }
+    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s !== stack && s.n < max && this.stacks(s, stack)) this.joinInto(s, stack, Math.min(stack.n, max - s.n)); }
     if (!mergeOnly) for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
     return stack.n;
   }
@@ -695,10 +1135,13 @@ export class UI {
     const craftOnce = () => {
       const res = out[0]; if (!res) return null;
       let used = 0;
+      // papers that go into a book live on inside it (Leif: "a book made from lore notes contains them")
+      const kept = famOf(res.id) === 'books' ? grid.filter(g => g && famOf(g.id) === 'papers' && (ITEMS[g.id].name !== 'paper' || Object.keys(g).some(k => k !== 'id' && k !== 'n'))).map(g => ({ ...JSON.parse(JSON.stringify(g)), n: 1 })) : [];
       for (let i = 0; i < grid.length; i++) if (grid[i]) { grid[i].n--; used++; if (!grid[i].n) grid[i] = null; }
       this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += res.n;
       this.game.events?.emit('craft', res.id, res.n);
-      return { ...res, ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}) };
+      const maker = ITEMS[res.id].durability && this.game.playerName ? { by: this.game.playerName } : {};   // tools and armour remember who made them
+      return { ...res, ...(kept.length ? { papers: kept } : {}), ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}), ...maker };
     };
     // the result slot: a click takes one craft onto the hand, shift crafts as many as the inventory can hold
     const take = (e) => this.watch('craft' + (e.shiftKey ? '+shift' : ''), () => {
@@ -708,9 +1151,10 @@ export class UI {
         while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { this.giveBack(craftOnce()); recompute(); }
       } else {
         const r = out[0];
+        if (this.cursor && famOf(r.id) === 'books' && grid.some(g => g && famOf(g.id) === 'papers' && ITEMS[g.id].name !== 'paper')) return;   // a book with papers inside is its own: an empty hand takes it
         if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, { ...r, ...(ITEMS[r.id].durability ? { dmg: 0 } : {}) }) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
         const made = craftOnce();
-        if (this.cursor) this.cursor.n += made.n; else this.cursor = made;
+        if (this.cursor) { mixInto(this.cursor, made, made.n); this.cursor.n += made.n; } else this.cursor = made;
         recompute();
       }
       this.clickSfx(); g.redraw(); this.refresh(); this.drawCursor();
@@ -788,13 +1232,116 @@ export class UI {
     for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
   }
 
+  // ---------- piles (src/pile.js) ----------
+  // stacks nobody has room for: into a pile by the feet (counted as leaving the slots); a plain drop only when no pile can stand anywhere
+  overflow(stacks) {
+    const list = stacks.filter(s => s && s.n > 0); if (!list.length) return;
+    const things = list.reduce((a, s) => a + leafCount(s), 0);
+    if (this.game.stash?.(list.map(s => ({ ...s })))) { this.lostOk = (this.lostOk || 0) + things; this.ledger.piled = (this.ledger.piled || 0) + things; return; }
+    for (const s of list) this.dropOut(s, s.n);
+  }
+  // a pile is shown with a small cue: its icon falling into place
+  pileNotice() {
+    if (!this.hud?.appendChild || BY_NAME.pile === undefined) return;
+    const t = $('div', 'toast pile-toast', `<img src="${this.icon(BY_NAME.pile)}">▼`); this.hud.querySelector('.toasts')?.appendChild(t);
+    setTimeout(() => t.classList.add('out'), 3000); setTimeout(() => t.remove(), 3700);
+  }
+  // after a load (and when rules change): every bundle holds one family, no stack is over its size; whatever comes
+  // out goes back into the inventory, the rest into a pile at the feet. Nothing stays hidden, nothing is lost.
+  tidyStacks(arrs) {
+    const out = [];
+    const fix = (arr) => {
+      for (let i = 0; i < arr.length; i++) {
+        const s = arr[i]; if (!s) continue;
+        if (this.isBundle(s)) { out.push(...splitMixed(s)); if (!s.items?.length) { /* an empty bundle stays a bundle */ } continue; }
+        const max = ITEMS[s.id]?.maxStack || 64;
+        while (s.n > max) { const k = Math.min(max, s.n - max); out.push(this.takeTop(s, k)); }
+      }
+    };
+    for (const a of arrs) if (a) fix(a);
+    return out;
+  }
+  migrateInventory() {
+    const p = this.game.player;
+    return this.watch('migrate', () => {
+      const out = this.tidyStacks([p.inv, p.armor, p.offhand]);
+      if (!out.length) return 0;
+      const left = [];
+      for (const s of out) { const { id, n, ...ex } = s; const l = p.give(id, n, Object.keys(ex).length ? ex : null); if (l > 0) left.push({ ...s, n: l }); }
+      this.overflow(left);
+      this.refresh();
+      return out.length;
+    });
+  }
+  // a pile opens like a chest, a page of 27 at a time; arrows turn the pages; sort works on the whole pile; an
+  // emptied pile disappears when closed
+  pileScreen(be, x, y, z) {
+    const items = be.items || (be.items = []); tidyPile(be);
+    const panel = $('div', 'panel pile'), redraws = [];
+    let page = 0, g = null;
+    const pages = () => Math.max(1, Math.ceil(items.length / PILE_PAGE));
+    const nav = $('div', 'pile-nav'), prev = $('div', 'slot pile-pg', '◀'), next = $('div', 'slot pile-pg', '▶'), num = $('span', 'pile-num');
+    const holder = $('div', 'pile-grid');
+    const grow = () => { if (items.slice(-PILE_PAGE).every(Boolean)) items.push(...new Array(PILE_PAGE).fill(null)); };   // always room for one more
+    const build = () => {
+      grow(); page = Math.max(0, Math.min(page, pages() - 1));
+      holder.innerHTML = ''; g = this.grid(items, page * PILE_PAGE, PILE_PAGE, 9, null, grow); holder.appendChild(g);
+      (this.watchArrs ||= new Set()).add(items);
+      num.textContent = pages() > 1 ? `${page + 1}/${pages()}` : '';
+      prev.style.visibility = page > 0 ? 'visible' : 'hidden'; next.style.visibility = page < pages() - 1 ? 'visible' : 'hidden';
+    };
+    prev.onmousedown = (e) => { e.preventDefault?.(); page--; build(); this.clickSfx(); };
+    next.onmousedown = (e) => { e.preventDefault?.(); page++; build(); this.clickSfx(); };
+    const sort = this.sortButton(() => { this.sortRange(items, 0, items.length); build(); });
+    nav.append(prev, num, next, sort);
+    const head = $('div', 'inv-head'); head.append($('div', 'label', ''), nav);
+    panel.append(head, holder, this.playerInvSection(redraws));
+    build();
+    const scr = this.show(panel);
+    scr.redraw = () => { g?.redraw(); redraws.forEach(f => f()); };
+    scr.pools = [items];
+    scr.quickMove = (arr, i, src = arr) => {
+      const s = arr[i]; if (!s) return;
+      if (src === items) { if (!this.toInv(s)) arr[i] = null; return; }
+      this.moveInto(s, items, 0, items.length, true);
+      while (s.n > 0) { let j = items.indexOf(null); if (j < 0) { j = items.length; items.push(...new Array(PILE_PAGE).fill(null)); } items[j] = { ...s }; s.n = 0; }
+      arr[i] = null; build();
+    };
+    scr.onClose = () => { tidyPile(be); if (pileEmpty(be)) this.game.removePile?.(x, y, z); };
+    this.game.audio?.play?.('chest');
+  }
+  // where the last death pile lies: an arrow by the hotbar turns toward it, with the distance
+  deathArrow() {
+    const g = this.game, dp = g.meta?.deathPile, p = g.player;
+    let el = this.arrowEl;
+    const show = dp && p && !p.dead && (g.world?.dim ?? 0) === dp.dim;
+    if (!show) { if (el) el.style.display = 'none'; return; }
+    const id = g.world?.get?.(dp.x, dp.y, dp.z);
+    if (id >= 0 && id !== BY_NAME.pile) { g.meta.deathPile = null; if (el) el.style.display = 'none'; return; }   // emptied: done
+    const dx = dp.x + 0.5 - p.pos.x, dz = dp.z + 0.5 - p.pos.z, dist = Math.hypot(dx, dz);
+    if (!el) { el = this.arrowEl = $('div', 'death-arrow', '<span class="a">▲</span><span class="d"></span>'); this.hud.appendChild?.(el); }
+    if (dist < 2) { el.style.display = 'none'; return; }
+    const fx = -Math.sin(p.yaw || 0), fz = -Math.cos(p.yaw || 0), rx = Math.cos(p.yaw || 0), rz = -Math.sin(p.yaw || 0);
+    const rel = Math.atan2(dx * rx + dz * rz, dx * fx + dz * fz);
+    el.style.display = 'flex';
+    const a = el.querySelector?.('.a'), d = el.querySelector?.('.d');
+    if (a) a.style.transform = `rotate(${rel}rad)`; if (d) d.textContent = Math.round(dist);
+  }
   // one chest (27 slots) or a double chest: stores = [left, right], each the 27 slots of its own block entity
   chestScreen(contents, title = 'Chest') {
     const stores = Array.isArray(contents[0]) ? contents : [contents];
+    { // old mixed bundles and oversized stacks in the chest: what comes out goes into the chest's free slots, else a pile
+      const out = this.tidyStacks(stores), left = [];
+      for (const s of out) { let l = s.n; for (const a of stores) { if (l <= 0) break; l = this.moveInto(s, a, 0, a.length); } if (l > 0) left.push({ ...s, n: l }); }
+      if (left.length) this.overflow(left);
+    }
     const panel = $('div', 'panel' + (stores.length > 1 ? ' double-chest' : '')), redraws = [];
     const gs = stores.map(arr => this.grid(arr, 0, arr.length, 9, null, null, 'chest-part'));
     redraws.push(...gs.map(g => g.redraw));
-    panel.append($('div', 'label', title), ...gs, this.playerInvSection(redraws));
+    // the chest's own sort: both halves of a double chest as one
+    const csort = this.sortButton(() => { if (stores.length === 1) this.sortRange(stores[0], 0, stores[0].length); else this.sortStores(stores); });
+    const chead = $('div', 'inv-head'); chead.append($('div', 'label', title), csort); redraws.push(csort.redraw);
+    panel.append(chead, ...gs, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
     scr.pools = stores;   // double-click gathers from the chest too
@@ -877,11 +1424,32 @@ export class UI {
         };
         opts.appendChild(b);
       }
+      // an empty book can be written here instead: one offer per kind this table can write (aura builder's
+      // bookOffersAt); category glyph in its colour, rarity and quality glyphs, lapis and levels like the classic offers
+      bopts.innerHTML = '';
+      const empty = slots[0] && ITEMS[slots[0].id]?.name === 'book' && !slots[0].ench && !slots[0].book;
+      const bo = empty && hit ? (bookOffersAt(g, hit.x, hit.y, hit.z, bookshelves, g.enchantSeed) || []) : [];
+      for (const o of bo) {
+        const can = p.mode === 'creative' || (p.level >= o.levels && (slots[1]?.n || 0) >= o.lapis);
+        const bk = o.result?.book || {}, col = BOOK_KINDS[o.cat]?.color || '#c8c0b0';
+        const lap = `<img src="${lapIcon}" style="height:1em;image-rendering:pixelated;vertical-align:middle">`.repeat(o.lapis);
+        const b = $('button', 'ench-btn book-offer' + (can ? '' : ' off'), `<span class="glyphs" style="color:${col}">${esc(o.glyphs || '')}</span><span class="en">${RARITY_GLYPH[bk.r | 0] || ''} ${QUALITY_GLYPH[bk.q | 0] || ''}</span><span class="lap">${lap}</span><span class="cost">${o.levels}</span>`);
+        b.onclick = () => {
+          if (!can || !slots[0]) return;
+          if (p.mode !== 'creative') { p.level -= o.levels; slots[1].n -= o.lapis; if (!slots[1].n) slots[1] = null; }
+          if (slots[0].n > 1) { slots[0].n--; this.giveBack(o.result); } else slots[0] = o.result;   // one book of a stack is written
+          g.enchantSeed = nextSeed(g.enchantSeed);
+          g.audio.play('enchant'); g.events.emit('flag', 'book_written');
+          reroll(); scr.redraw(); this.refresh();
+        };
+        bopts.appendChild(b);
+      }
     };
+    const bopts = $('div', 'ench-opts book-opts');
     const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
     const shelf = $('div', 'dim', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${bookshelves}`);
-    const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); row.append(left, opts);
+    const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
     panel.append(shelf, row, this.playerInvSection(redraws));
     const scr = this.show(panel);
@@ -890,7 +1458,7 @@ export class UI {
       const s = arr[i]; if (!s) return; let l;
       if (src === slots) l = this.toInv(s);
       else if (s.id === B.azurite) l = this.moveInto(s, slots, 1, 2);
-      else if (enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book') { if (slots[0]) return; slots[0] = { ...s, n: 1 }; s.n--; l = s.n; }   // one item at a time
+      else if (enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book') { if (slots[0]) return; slots[0] = tailCopy(s, 1); s.n--; l = s.n; }   // one item at a time
       else return this.invQuickMove(arr, i, src, i, false);
       if (!l) arr[i] = null; reroll();
     };
@@ -1125,14 +1693,19 @@ export class UI {
     el.style.backgroundImage = `url(${t.toDataURL()})`;
     el.innerHTML = `<div class="logo">EMBERWILD</div><div class="title-hint">${esc(worlds[0]?.name || 'New World')}</div><div class="title-ver">${esc(this.game.version)}</div>`;
     // a new world may be begun hardcore: one life, hard, the end is spectating (a skull, lit when on)
-    let hard = false;
+    let hard = false, cheats = false;
     if (!worlds[0]) {
       const hc = $('div', 'title-hardcore', glyph('skull'));
       hc.onclick = (e) => { e.stopPropagation?.(); hard = !hard; hc.classList.toggle('on', hard); this.clickSfx(); };
       el.appendChild(hc);
+      // Allow Cheats for the new world (src/cheats.js): off unless lit
+      const ch = $('div', 'title-hardcore title-cheats', '⚑'); ch.title = 'Allow cheats';
+      ch.style.right = 'calc(var(--gui) * 26px)'; ch.style.fontSize = 'calc(var(--gui) * 10px)'; ch.style.lineHeight = '1';
+      ch.onclick = (e) => { e.stopPropagation?.(); cheats = !cheats; ch.classList.toggle('on', cheats); this.clickSfx(); };
+      el.appendChild(ch);
     }
     el.onclick = () => {
-      const w = worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true };
+      const w = worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true, cheats };
       if (w.isNew && hard) { w.hardcore = true; RULES.newHardcore = true; }   // rules.js load() picks it up for the fresh world
       onPlay(w);
     };
@@ -1185,8 +1758,10 @@ export class UI {
     const BR = g.world?.constructor?.BRIGHTNESS || [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
     slider('Brightness', 'brightness', 0, 1, 0.05, v => BR.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0]);
     slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
-    { const looks = ['classic', 'warm', 'cold'], x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${(s.look || 'classic')[0].toUpperCase() + (s.look || 'classic').slice(1)}`);
-      x.onclick = () => { s.look = looks[(looks.indexOf(s.look || 'classic') + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
+    { const looks = ['cinematic', 'vivid', 'natural', 'classic'], cur = () => (looks.includes(s.look) ? s.look : 'cinematic'), x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${cur()[0].toUpperCase() + cur().slice(1)}`);
+      x.onclick = () => { s.look = looks[(looks.indexOf(cur()) + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
+    slider('Contrast', 'contrast', 0.5, 1.6, 0.05, v => Math.round(v * 100) + '%');
+    slider('Saturation', 'saturation', 0.4, 1.6, 0.05, v => Math.round(v * 100) + '%');
     slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
     // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
@@ -1197,8 +1772,18 @@ export class UI {
       x.onclick = () => { s.fpsCap = C[(C.indexOf(cur()) + 1) % C.length]; u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x);
     }
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
+    // renderer options (settings baseline v3; main.js applyGraphics applies them live)
+    const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
+    tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
+    cyc('Cloud Style', 'cloudStyle', ['fancy', 'fast'], 'fancy');
+    tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
+    tog('Grass Blades', 'grass', true); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
+    cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');
+    tog('Water Reflections', 'reflections', true); tog('Vignette', 'vignette', true);
+    cyc('Particles', 'particles', ['all', 'some', 'minimal'], 'all');
     tog('Hotbar Refill', 'refill', false);      // classic has none: off unless chosen
-    tog('Bundle Pickup', 'bundleAuto', true);   // shift-click small things into a bundle with room
+    tog('Auto Bundles', 'autoBundle', true);    // picked-up small things go into a bundle of their family
+    tog('Sort Hotbar', 'sortHotbar', false);    // the sort button leaves the hotbar alone unless chosen
     tog('Colour Aids', 'cbAids', false);   // shapes and patterns wherever colour alone carries meaning
     { const P = [['off', 'Classic'], ['deut', 'Deutan'], ['prot', 'Protan']], x = $('button', 'btn', '');
       const u = () => (x.textContent = `Palette: ${(P.find(q => q[0] === (s.cbPalette || 'off')) || P[0])[1]}`);

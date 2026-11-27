@@ -7,21 +7,26 @@
 // Structures (rare, biome-bound ruins of a story that already happened) live in structures.js.
 import { Simplex, hash3, mulberry } from './noise.js';
 import { BY_NAME as B } from './blocks.js';
+import { layoutSublayer } from './structgen/town.js';
 import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt } from './structures.js';
 import { TP } from './terrain/params.js';
 import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
-import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper, registerMouthProvider } from './terrain/caves.js';
+import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper, registerMouthProvider, veinAt } from './terrain/caves.js';
 import { valleyPlan, valleyShape, valleyPass, valleyCaveMouths } from './terrain/compose/valley.js';
 import { detailPass, roadsNear, waterfallsNear } from './terrain/compose/detail.js';
-import { WorldPlan } from './plan2d/index.js';
+import { roadAt, roadClearPass, roadLore, profileOf } from './terrain/compose/roads.js';
+import { roadRoute } from './plan2d/routes.js';
+import { WorldPlan, burgContract, envOf } from './plan2d/index.js';
+import { underSection } from './plan3d/index.js';   // the underworld: sites, mazes, cities and their routes (plan3d)
+import { importBlend, ditherBelow, nearestImported } from './plan2d/imported.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
 // v9 biomes: the classic biome set, climate tables, shaping, surface rules and decoration (terrain/biomes.js)
 import * as BG from './terrain/biomes.js';
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 9;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 10;
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
@@ -108,7 +113,10 @@ export class WorldGen {
     this.lakeCache = new Array(8192);
     this.biomes = BIOMES;
     this.st = new Structures(this);
+    this.imp = null;                   // an imported world's 2D summary (setImported; src/plan2d/imported.js)
     this.plan = new WorldPlan(this);   // the 2D world plan (src/plan2d): lazy, the 3D side reads from it
+    this.plan.sublayer?.('layout', (plan, b) => layoutSublayer(plan, b, burgContract, envOf));   // structgen's settlement layouts
+    this.plan.burgContract = burgContract;   // structgen (town.js) reads the plan's castle placement through it
     setActiveStructures(this.st);
     this.flora = flora;
     this._cave = null;
@@ -206,11 +214,20 @@ export class WorldGen {
     const width = 0.0085 * (1 + 2.6 * sstep(0.3, -0.1, C) + 1.5 * fj) * Math.max(pres, fj) * (1 - 0.65 * sstep(0.4, 0.9, mtn) * (1 - fj)) * (1 - 0.6 * bw);
     let rt = 99;
     if (width > 0.0005) {
-      rt = rv / width;
-      const k = lerp(lerp(8, 2.6, Math.min(1, mtn * 1.4 + pl * 0.6 + bw * 0.8)), 1.7, fj);
+      // natural water (Leif: "river sides ... voxel-perfect"): the width breathes along the course (narrows and pools),
+      // the banks are ragged at three scales, and their steepness varies (gentle beaches, steep cut banks)
+      const nb = this.nEc, NW = TP.naturalWater && rv / width < 7, wv = !NW ? 1 : 0.45 +   /* only within reach of a channel */ 1.2 * (0.5 + 0.5 * nb.n2(x / 160 + 311, z / 160 - 77)) * (0.8 + 0.4 * (0.5 + 0.5 * nb.n2(x / 55, z / 55 + 711)));
+      rt = rv / (width * wv);
+      if (NW && rt < 4) rt += (nb.n2(x / 27 + 101, z / 27) * 0.45 + nb.n2(x / 11, z / 11 + 57) * 0.22 + nb.n2(x / 5 + 13, z / 5) * 0.1) * sstep(0.2, 1, rt);
+      const k = lerp(lerp(8, 2.6, Math.min(1, mtn * 1.4 + pl * 0.6 + bw * 0.8)), 1.7, fj) * (NW ? 0.55 + 0.9 * (0.5 + 0.5 * nb.n2(x / 70 - 31, z / 70)) : 1);
       if (rt < k) {
         let target;
-        if (rt < 1) target = SEA - 1.2 - (2 + 5 * sstep(0.2, -0.1, C) + 16 * fj) * (1 - rt * rt);
+        if (rt < 1) {
+          target = SEA - 1.2 - (2 + 5 * sstep(0.2, -0.1, C) + 16 * fj) * (1 - rt * rt) + (NW ? this.nEc.n2(x / 9, z / 9 + 211) * 0.8 : 0);   // an uneven bed
+          // sandbars and islands where the channel is wide: a bed that rises to just under, or just over, the water
+          const isl = this.nEc.n2(x / 31 - 401, z / 31) * 0.65 + this.nEc.n2(x / 13, z / 13 - 401) * 0.35;
+          if (NW && !fj && rt > 0.2 && wv > 1 && isl > 0.42) target = Math.max(target, SEA - 1.6 + (isl - 0.42) * 9);
+        }
         else target = lerp(SEA + 0.5, h, Math.pow(sstep(1, k, rt), 0.85));
         if (target < h) h = target;
       }
@@ -260,9 +277,13 @@ export class WorldGen {
     for (const size of [520, 160]) {
       const L = this._lake(Math.floor(x / size), Math.floor(z / size), size);
       if (!L) continue;
-      const d = Math.hypot(x - L.x, z - L.z) / L.r + this.nLn.n2(x / 33, z / 33) * 0.16;
+      // natural lake shores: the outline is warped (coves and points) and ragged at three scales, never a circle
+      const n = this.nLn, NW = TP.naturalWater, qx = NW ? x + n.n2(x / 70, z / 70 + 41) * L.r * 0.3 : x, qz = NW ? z + n.n2(x / 70 - 41, z / 70) * L.r * 0.3 : z;
+      const d = Math.hypot(qx - L.x, qz - L.z) / L.r + n.n2(x / 33, z / 33) * 0.16 + (NW ? n.n2(x / 12 + 9, z / 12) * 0.07 + n.n2(x / 5, z / 5 + 9) * 0.035 : 0);
       if (d < 2.2) nearLake = true;
-      if (d < 1) { h = Math.min(h, L.lvl - 1 - L.depth * (1 - d * d)); if (h < L.lvl) { water = L.lvl; lake = 1; } }
+      // shelves that step down (no perfect bowl): the depth comes in noisy terraces, shallow along the shore
+      if (d < 1 && !NW) { h = Math.min(h, L.lvl - 1 - L.depth * (1 - d * d)); if (h < L.lvl) { water = L.lvl; lake = 1; } }
+      else if (d < 1) { const f = 1 - d * d, sh = Math.floor(f * 4 + n.n2(x / 19, z / 19 - 7) * 0.7 + 0.35) / 4; h = Math.min(h, L.lvl - 1 - L.depth * Math.max(0, Math.min(1, sh)) + n.n2(x / 7, z / 7) * 0.5); if (h < L.lvl) { water = L.lvl; lake = 1; } }
       else if (d < 1.4) h = Math.max(h, lerp(L.lvl + 1, h, sstep(1, 1.4, d)));
     }
     // sea stacks off the coast
@@ -284,8 +305,29 @@ export class WorldGen {
       if (d < site.r + 18) { settle = sstep(site.r + 18, site.r, d); h = lerp(h, site.y, settle); }
     }
     if (b.vwater >= 0 && b.vwater !== undefined) { water = b.vwater; lake = 1; }
+    // an imported world's edge: height and water level lerp toward the imported edge column (plan2d/imported.js)
+    const ib = this.imp ? importBlend(this, x, z) : null;
+    let keepDry = false;
+    if (ib) {
+      const hGen = h;
+      h = lerp(h, ib.s.h + 0.5, ib.w);
+      // water stays flat: each side keeps its own level, and where they differ the mid-band line holds them apart
+      // (a sandbar between two seas, a bank round imported water, a shore where our sea meets imported land)
+      // our water is what the generated land holds (sea, lake), not what the eased height happens to dip under: low
+      // imported land (a classic valley below our sea level) eases down dry, with no bank
+      const gw = water >= 0 ? water : Math.floor(hGen) < SEA ? SEA : -1, iw = ib.s.water > ib.s.h ? ib.s.water : -1, w = ib.w;
+      if (iw >= 0 && gw >= 0) {
+        if (iw !== gw && Math.abs(w - 0.5) < 0.05) { h = Math.max(h, Math.max(iw, gw) + 1); water = -1; keepDry = true; }
+        else { water = w > 0.5 ? iw : gw; if (water !== gw) keepDry = true; }
+      } else if (iw >= 0) {
+        if (w > 0.5) { water = iw; keepDry = true; } else { water = -1; keepDry = true; if (w > 0.38) h = Math.max(h, iw + 1); }
+      } else if (gw >= 0) {
+        // a dune shore holds our sea back from low imported land: its crest just above our water, falling away over ~14 blocks
+        if (w > 0.5) { water = -1; keepDry = true; h = Math.max(h, gw + 1 - Math.max(0, w - 0.56) * 60); } else water = gw;
+      } else keepDry = true;   // dry on both sides: dry, whatever the height
+    }
     const hi = Math.floor(h);
-    if (water < 0 && hi < SEA) water = SEA;
+    if (water < 0 && hi < SEA && !keepDry) water = SEA;
     // magic (rare regions)
     const magic = sstep(0.5, 0.72, this.nMg.fbm2(x / 9000 - 1234, z / 9000 + 777, 3) * 1.8);
     // biome
@@ -305,6 +347,7 @@ export class WorldGen {
       else if (bio === BI.ash_field || bio === BI.blighted_woods || [BI.desert, BI.badlands, BI.beach, BI.ocean, BI.deep_ocean, BI.river].includes(BG.PARENT[bio])) bio = BI.plains;
     }
     if (blight > 0.5 && water < 0 && !b.vzone && !(BG.PARENT[bio] <= 2 || BG.PARENT[bio] === BI.river || BG.PARENT[bio] === BI.snowy_peaks || bio === BI.stony_peaks || bio === BI.mushroom_isles)) bio = war ? BI.ash_field : BI.blighted_woods;
+    if (ib && ib.s.biome != null && ditherBelow(this, x, z, ib.w)) bio = typeof ib.s.biome === 'number' ? ib.s.biome : (BI[ib.s.biome] ?? bio);
     // sub-biome variation: clearings and groves
     const sub = this.nSub.fbm2(x / 260, z / 260, 2);
     // ancient roads: a sparse network of long lines on gentle land
@@ -313,7 +356,7 @@ export class WorldGen {
       const rw = this.nRoad.fbm2(x / 3000 + this.nw3.n2(x / 400, z / 400) * 0.08, z / 3000, 2);
       road = Math.abs(rw) < 0.0011 && sstep(0.0, 0.3, this.nRp.n2(x / 5000, z / 5000)) > 0.5 && !settle;
     }
-    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, canyon: b.canyon, blight, war, vzone: b.vzone || null, slope: -1, top: 0, fv: null };
+    return { x, z, h: hi, hf: h, water, lake, biome: bio, T: Te, Hm: b.Hm, C: b.C, mtn: b.mtn, river: b.rt, magic, sub, road, settle, bw: b.bw, rockN: b.pl, canyon: b.canyon, blight, war, vzone: b.vzone || null, imp: ib ? ib.w : 0, impTop: ib ? ib.s.top | 0 : 0, impBuilt: ib ? !!ib.s.built : false, slope: -1, top: 0, fv: null };
   }
 
   // ---- v6 2D landform helpers (cached per cell, deterministic) ----
@@ -392,7 +435,14 @@ export class WorldGen {
     if (bs !== undefined) return bs;
     const bio = BG.PARENT[c.biome], h = c.h, under = c.water > h;
     if (under) {
-      if (bio === BI.river || c.lake) return c.river < 1.6 && c.T > 0.25 ? B.sand : (c.lake && c.T < -0.2 ? B.gravel : hash3(c.x, 1, c.z, this.seed) < 0.3 ? B.clay : c.T > 0.1 ? B.sand : B.gravel);
+      if ((bio === BI.river || c.lake) && !TP.naturalWater) return c.river < 1.6 && c.T > 0.25 ? B.sand : (c.lake && c.T < -0.2 ? B.gravel : hash3(c.x, 1, c.z, this.seed) < 0.3 ? B.clay : c.T > 0.1 ? B.sand : B.gravel);
+      if (bio === BI.river || c.lake) {   // beds in patches: mud in the quiet, clay, sand, gravel bars (no clean bands)
+        const p = this.nEc.n2(c.x / 8 + 517, c.z / 8) + (hash3(c.x, 1, c.z, this.seed) - 0.5) * 0.35;
+        if (p < -0.45 && B.mud !== undefined) return B.mud;
+        if (p < -0.15) return B.clay;
+        if (p > 0.45) return B.gravel;
+        return c.T > 0.1 ? B.sand : B.gravel;
+      }
       if (bio === BI.deep_ocean) return h < SEA - 40 ? B.gravel : hash3(c.x >> 2, 2, c.z >> 2, this.seed) < 0.2 ? B.clay : B.gravel;
       if (bio === BI.swamp) return B.mud;
       return h > SEA - 14 ? (c.T > 0.38 ? B.sand : B.sand) : B.gravel;
@@ -407,7 +457,13 @@ export class WorldGen {
     if (bio === BI.beach) return c.T < 0 ? B.gravel : B.sand;
     if (slope > 3 + (c.mtn > 0.3 ? 0 : 2)) return B.stone;
     if (slope > 2 && c.mtn > 0.3 && hash3(c.x, 3, c.z, this.seed) < 0.5) return B.gravel;
-    if (c.river < 1.7 && h <= SEA + 2) return c.T > 0.2 ? B.sand : B.gravel;
+    if (!TP.naturalWater && c.river < 1.7 && h <= SEA + 2) return c.T > 0.2 ? B.sand : B.gravel;
+    if (c.river < 1.9 && h <= SEA + 2) {   // banks: gravel bars, sand, coarse earth and mud, with grass breaking in
+      const p = this.nEc.n2(c.x / 7, c.z / 7 + 99) + (hash3(c.x, 2, c.z, this.seed) - 0.5) * 0.4;
+      if (p > 0.45) return B.gravel;
+      if (p > 0.1) return c.T > 0.2 ? B.sand : (B.coarse_dirt ?? B.gravel);
+      if (p < -0.45 && B.mud !== undefined) return B.mud;
+    }
     if (bio === BI.snowy_tundra) return B.snowy_grass;
     if (bio === BI.mushroom_isles) return B.spore_turf;
     if (bio === BI.gloamwood) return c.sub > 0.1 ? B.glowmoss_block : B.deep_moss;
@@ -439,7 +495,7 @@ export class WorldGen {
     const c = this._compute(x, z);
     // slope only matters where rock can show (mountains, mesas, high ground)
     const slope = (c.mtn > 0.05 || c.bw > 0.05 || c.h > 175) ? Math.abs(this._base(x + 3, z + 3).h - c.hf) / 3 : 0;
-    const s = this._surface(c, Math.round(slope));
+    const s = c.imp >= 0.5 && c.impTop ? c.impTop : this._surface(c, Math.round(slope));   // imported land shows its own surface
     let col = BLOCK_COL[s] || BIOMES[c.biome].col;
     if (s === B.grass) col = BIOMES[c.biome].col;
     const bd = BIOMES[c.biome];
@@ -465,6 +521,7 @@ export class WorldGen {
       for (let cy = 0; cy * 16 <= surf.maxTop; cy++) { surf.colBase = cy << 12; carveSection(this, d, cy << 12, cx * 16, cy * 16, cz * 16, surf); exposeCopper(this, d, cy << 12, cx * 16, cy * 16, cz * 16, sp[0], sp[1]); }
       surf.col = null;
     }
+    if (TP.underworld) for (let cy = 0; cy < WORLD_H >> 4; cy++) underSection(this, d, cy << 12, cx * 16, cy * 16, cz * 16);
     return d;
   }
   // surface info of a chunk (terrain height, cave roof cap, wet, cold), from the base column pass
@@ -504,6 +561,7 @@ export class WorldGen {
       const slope = this._slope(wx, wz, h);
       c.slope = slope;
       let top = this._surface(c, slope);
+      if (c.imp && c.impTop && ditherBelow(this, wx, wz, c.imp)) top = c.impTop;   // the imported edge's surface blends in
       if (TP.aspectSnow && c.water < 0 && top !== B.stone && top !== B.snow_block && h > 212 + c.T * 45) {
         const gz = this.col(wx, wz + 1).h - this.col(wx, wz - 1).h;   // rising toward +z = facing the cold
         if (gz >= 2 || h > 232 + c.T * 45) top = B.snow_block;
@@ -549,7 +607,8 @@ export class WorldGen {
         surf.wet[i] = nearWet ? 1 : 0;
         // underwater cave mouths (biomes.js): caves may break through the sea floor there, flooded to the sea
         if (wet && typeof BG.seaCaveMouth === 'function' && BG.seaCaveMouth(this, c.x, c.z)) surf.sea[i] = 1;
-        surf.cap[i] = nearWet ? c.h - 7 : (c.settle > 0 || c.road) ? c.h - 6 : (c.slope >= 3 ? c.h : c.h - 5);   // hillside breaches only, never at a shore
+        surf.cap[i] = nearWet ? c.h - 7 : (c.settle > 0 || c.road) ? c.h - 6 : (c.slope >= 3 ? c.h : c.h - 5);
+        if (c.imp) { surf.cap[i] -= Math.round(c.imp * 40); (surf.hard ||= new Uint8Array(256))[i] = 1; }   // no cave breaks out near an imported edge (a hard roof)   // hillside breaches only, never at a shore
       }
       // a mouth column on the chunk edge floods only if the column across the border is a mouth too (both
       // chunks apply the same rule, so sea-filled cells never face a neighbour chunk's dry cave)
@@ -568,11 +627,14 @@ export class WorldGen {
     // composed scenes: their elements, then the transition belts that join them to the land
     if (TP.compose) this._composePass(d, cx, cz, cols);
     if (TP.valley) valleyPass(this, d, cx, cz, cols);
-    if (TP.details) detailPass(this, d, cx, cz, cols);
+    const roadsDrawn = TP.details ? detailPass(this, d, cx, cz, cols) : null;
+    // caves never open through a road or its verges: a closed roof 4 below the road (the sections carve later)
+    if (roadsDrawn && TP.caves) { const sf = this._surfCache?.get(cx * 65536 + cz); if (sf) for (let k = 0; k < 256; k++) if (roadsDrawn.mask[k] || roadsDrawn.side[k]) { const y = Number.isNaN(roadsDrawn.surf[k]) ? cols[k].h : Math.min(cols[k].h, Math.floor(roadsDrawn.surf[k])); /* under a bridge: the ground its piers stand on */ sf.cap[k] = Math.min(sf.cap[k], y - 4); (sf.hard ||= new Uint8Array(256))[k] = 1; } }
     // vegetation
     if (!TP.vegetation) { /* debug renders */ } else if (this.flora && typeof this.flora.plantColumn === 'function') this._floraPass(d, cx, cz, cols);
     else { this._plants(d, cx, cz, cols); this._trees(d, cx, cz); }
     if (TP.vegetation) BG.decorate(this, d, cx, cz, cols);   // v9: ocean life, reefs, icebergs, spires, sunflowers, bamboo, snow cover
+    if (roadsDrawn) roadClearPass(this, d, cx, cz, roadsDrawn);   // trees and plants off the roads, 3 blocks of headroom
     // structures
     this.st.place(d, 0, cx, cz);
     return d;
@@ -583,6 +645,8 @@ export class WorldGen {
     if (c.fv) return c.fv;
     const bd = BIOMES[c.biome], magic = bd.magic ? Math.max(0.9, c.magic) : Math.min(c.magic, 0.5);
     let blocked = c.road || c.settle > 0.05;   // no trees on roads or in settlements
+    if (c.imp > 0.25 || (c.impBuilt && c.imp > 0.1)) blocked = true;
+    if (TP.details) { const ra = roadAt(this, c.x, c.z); if (ra && (ra.zone === 'road' || ra.dd < ra.we + 2)) blocked = true; }   // the planned roads and their verges   // nor against an imported world's edge and builds
     if ((c.vzone === 'floor' || c.vzone === 'terrace' || c.vzone === 'river') && c.biome !== BI.shadow_vale) blocked = true;   // the valley's open fields
     let blight = c.blight || 0, compose = c.compose || null;
     if (TP.compose) {
@@ -592,9 +656,11 @@ export class WorldGen {
         if ((e.renderer === 'structgen' || e.name === 'trail' || e.kind === 'story') && dd < e.r + 1) blocked = true;   // keep built and scarred ground clear
       }
     }
+    // a castle's glacis stays clear of trees (structures.js clearDiscs, structgen/estate.js)
+    let glacis = false; for (const [sx, sz, r] of this.st.clearDiscs(c.x >> 4, c.z >> 4)) if (Math.hypot(c.x - sx, c.z - sz) < r) { glacis = true; break; }
     if (!c.top) { c.slope = this._slope(c.x, c.z, c.h); c.top = this._surface(c, c.slope); }
     return (c.fv = { surfaceY: c.h, biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic, sub: c.sub, blight, war: c.war }, compose,
-      surfaceBlock: blocked ? B.trodden_path : c.top, water: c.water, noTrees: blocked });
+      surfaceBlock: blocked ? B.trodden_path : c.top, water: c.water, noTrees: blocked || glacis });
   }
   _floraPass(d, cx, cz, cols) {
     const ox = cx * CW, oz = cz * CW, seed = this.seed;
@@ -695,6 +761,46 @@ export class WorldGen {
     for (let k = 0; k < 4; k++) blob(tri(0, 60, 22), 3 + (r() * 5 | 0), B.azurite_ore, B.dusk_azurite_ore);
     for (let k = 0; k < 2; k++) blob(4 + (r() * 22 | 0), 2 + (r() * 3 | 0), B.skycrystal_ore, B.dusk_skycrystal_ore);
     for (let k = 0; k < 5; k++) { const g = r() < 0.5 ? B.gravel : B.dirt; blob(10 + (r() * 220 | 0), 14 + (r() * 14 | 0), g, r() < 0.5 ? B.cobbled_duskstone : g); }
+  }
+
+  // ---------- ore queries (structures: mines where the ore is) ----------
+  // oreRichness(x, z, kind, { y0, y1, r }) -> { kind, richness, blocks, veins, typical, bestY, chunks }
+  //   kind: 'coal' | 'iron' | 'copper' | 'gold' | 'azurite' | 'skycrystal'. Replays the chunk ore draws (_ores: the
+  //   same random sequence, without placing a block) of the chunks within r chunks (default 1) and samples the vein
+  //   ribbons (terrain/caves.js veinAt) on a 4-block lattice; counts only what lies under the ground (rock to replace),
+  //   between y0 and y1 (default: from the surface down 160, a mine's reach). richness: 1 = what that ore usually
+  //   comes to, 3 = a rich lode; bestY = the depth with the most of it. Deterministic, cheap (no chunk is generated).
+  oreRichness(x, z, kind, o = {}) {
+    const R = o.r ?? 1, cx0 = Math.floor(x / 16), cz0 = Math.floor(z / 16), byY = new Map();
+    let blocks = 0, veins = 0, chunks = 0;
+    for (let cx = cx0 - R; cx <= cx0 + R; cx++) for (let cz = cz0 - R; cz <= cz0 + R; cz++) {
+      chunks++;
+      const c = this.col(cx * 16 + 8, cz * 16 + 8), y1 = Math.min(o.y1 ?? c.h - 2, c.h - 2), y0 = o.y0 ?? c.h - 160;   // a mine's reach
+      const r = mulberry((hash3(cx, 4401, cz, this.seed) * 4294967296) >>> 0);
+      // the same draws as _ores, in the same order (positions are not needed, only where and how much)
+      const blob = (y, n, k) => { r(); r(); for (let q = 0; q < n; q++) r(); if (k === kind && y <= y1 && y >= y0) { blocks += n; byY.set(y >> 3, (byY.get(y >> 3) || 0) + n); } };
+      const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
+      for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), 'coal');
+      for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), 'iron');
+      if (B.copper_ore !== undefined) for (let k = 0; k < 14; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), 'copper');
+      for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), 'iron');
+      for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), 'gold');
+      if (BG.PARENT[c.biome] === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), 'gold');
+      for (let k = 0; k < 4; k++) blob(tri(0, 60, 22), 3 + (r() * 5 | 0), 'azurite');
+      for (let k = 0; k < 2; k++) blob(4 + (r() * 22 | 0), 2 + (r() * 3 | 0), 'skycrystal');
+      // vein ribbons (copper, deep iron): ~22% of a ribbon's rock is ore
+      if (kind === 'copper' || kind === 'iron') for (let lx = 2; lx < 16; lx += 4) for (let lz = 2; lz < 16; lz += 4) {
+        const yTop = Math.min(y1, kind === 'copper' ? SEA + 39 : -1), yBot = Math.max(y0, kind === 'copper' ? 1 : -400);
+        for (let y = yBot; y <= yTop; y += 4) if (veinAt(this, cx * 16 + lx, y, cz * 16 + lz) === kind) { const v = 64 * 0.22; veins += v; byY.set(y >> 3, (byY.get(y >> 3) || 0) + v); }
+      }
+    }
+    let bestY = null, bv = 0; for (const [k, v] of byY) if (v > bv) { bv = v; bestY = k * 8 + 4; }
+    const found = blocks + veins;
+    if (o.raw) return found;
+    // 1 = what this ore usually comes to (the median of a fixed sample of the world, same reach), 3 = a rich lode
+    const base = this._oreBase || (this._oreBase = {}), key = kind + (o.y0 !== undefined || o.y1 !== undefined ? ':' + o.y0 + ':' + o.y1 : '');
+    if (base[key] === undefined) { const v = []; for (let i = 0; i < 24; i++) v.push(this.oreRichness(Math.cos(i * 2.4) * (3000 + i * 400), Math.sin(i * 2.4) * (3000 + i * 400), kind, { ...o, raw: true })); v.sort((a, b) => a - b); base[key] = Math.max(1, v[12]); }
+    return { kind, richness: +(found / base[key]).toFixed(2), blocks, veins: Math.round(veins), typical: Math.round(base[key]), bestY, chunks };
   }
 
   // ---------- built-in vegetation (fallback until flora.js exists) ----------
@@ -850,7 +956,7 @@ export class WorldGen {
 
   // Legacy waystone query (main.js 'lore' case) -> chapter number; prefer loreAt().
   shrineAt(rx, rz) { return { x: rx * 160 + 80, z: rz * 160 + 80, y: 0, chapter: Math.abs((rx * 31 + rz * 17) | 0) }; }
-  loreAt(x, y, z, dim = 0) { return _loreAt(x, y, z, dim); }
+  loreAt(x, y, z, dim = 0) { if (dim === 0 && TP.details) { const t = roadLore(this, x, y, z); if (t) return t; } return _loreAt(x, y, z, dim); }
   lootAt(x, y, z, dim = 0) { return _lootAt(x, y, z, dim); }
   stateAt(x, y, z, dim = 0) { return _stateAt(x, y, z, dim); }   // pre-set block-entity state (teaching scenes: a cold kiln with ore)
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
@@ -869,6 +975,17 @@ export class WorldGen {
   // the atlas at a point: province, state, culture (naming, building style, colours), faith, ruling power, history, legends
   atlas(x, z) { return this.plan.atlas(x, z); }
   planAt(x, z) { return this.plan.at(x, z); }
+  // the way along the planned, graded roads between two points (caravans, travellers): { pts: [[x, y, z]...], len, roads }
+  roadRoute(ax, az, bx, bz) { return roadRoute(this, ax, az, bx, bz, profileOf); }
+  // an imported world (src/plan2d/imported.js has the contract): its 2D summary, set before generating
+  setImported(src) {
+    this.imp = src || null;
+    if (this.cache) this.cache.fill(undefined);
+    for (const m of [this._cols, this._surfCache, this._topCache, this._roadNets]) m?.clear();
+    this.plan = new WorldPlan(this);
+  }
+  // blocks from (x, z) to the nearest imported column (0 inside; Infinity when none within the blend band)
+  importDist(x, z) { const n = this.imp ? nearestImported(this.imp, x, z) : null; return n ? n.d : Infinity; }
   waterfallsNear(x0, z0, x1, z1) { return waterfallsNear(this, x0, z0, x1, z1); }
   caveEntrancesNear(x, z, r = 400) { return entrancesNear(this, x, z, r); }
   _chunkEls(cx, cz) {
@@ -1126,6 +1243,7 @@ Object.assign(WorldGen.prototype, {
     const d = this._column(dim, cx, cz);
     const sec = d.slice(cy << 12, (cy + 1) << 12);
     if (dim === 0 && TP.caves) { const surf = this._surfOf(cx, cz); if (cy * 16 <= surf.maxTop) { surf.col = d; surf.colBase = cy << 12; carveSection(this, sec, 0, cx * 16, cy * 16, cz * 16, surf); surf.col = null; const sp = this._spawnXZ(); exposeCopper(this, sec, 0, cx * 16, cy * 16, cz * 16, sp[0], sp[1]); } }
+    if (dim === 0 && TP.underworld) underSection(this, sec, 0, cx * 16, cy * 16, cz * 16);
     return this._finish(sec);
   },
 
@@ -1213,6 +1331,7 @@ Object.assign(WorldGen.prototype, {
       for (let i = 0; i < 4096; i++) if (d[i] & 0x8000) d[i] = 0;
     }
     if (TP.caves) carveSection(this, d, 0, ox, oy, oz, null);
+    if (TP.underworld) underSection(this, d, 0, ox, oy, oz);
     return this._finish(d);
   },
   _giantFungus(d, lx, ly, lz, r) {

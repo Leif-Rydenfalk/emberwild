@@ -94,7 +94,8 @@ const ITEM_VARIANT = {
   sand: d => d ? 'red_sand' : 'sand', dirt: d => ['dirt', 'coarse_dirt', 'podzol'][d] || 'dirt', quartz_block: d => ['quartz_block', 'chiseled_quartz_block', 'quartz_pillar'][d] || 'quartz_block',
   skull: () => 'skeleton_skull', spawn_egg: () => 'spawn_egg', hardened_clay: () => 'terracotta', grass: () => 'grass_block', reeds: () => 'sugar_cane', web: () => 'cobweb',
   wooden_door: () => 'oak_door', fence: () => 'oak_fence', fence_gate: () => 'oak_fence_gate', trapdoor: () => 'oak_trapdoor', boat: () => 'oak_boat', sign: () => 'oak_sign',
-  netherbrick: () => 'nether_brick', melon: () => 'melon_slice', speckled_melon: () => 'glistering_melon_slice', lit_pumpkin: () => 'jack_o_lantern', pumpkin: () => 'carved_pumpkin',
+  netherbrick: () => 'nether_brick', melon_block: () => 'melon', wooden_button: () => 'oak_button', wooden_pressure_plate: () => 'oak_pressure_plate',
+  fireworks: () => 'firework_rocket', record_mall: () => 'music_disc_mall', record_13: () => 'music_disc_13', record_cat: () => 'music_disc_cat', golden_rail: () => 'powered_rail', melon: () => 'melon_slice', speckled_melon: () => 'glistering_melon_slice', lit_pumpkin: () => 'jack_o_lantern', pumpkin: () => 'carved_pumpkin',
 };
 export function legacyItem(name, damage) {
   const n = name.startsWith('minecraft:') ? name.slice(10) : name, f = ITEM_VARIANT[n];

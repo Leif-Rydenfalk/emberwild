@@ -18,6 +18,7 @@
 // Pure module (no document, no three.js).
 import { CAP_EACH, CAP_SUM } from './whisper.js';
 import { hash3 } from '../noise.js';
+import { ITEMS } from '../blocks.js';
 
 export const ESS_V = 1;
 export const TIER = [0, 0.34, 0.67, 1];          // share of CAP_SUM a tier fills
@@ -80,8 +81,111 @@ export function stronger(a, b) { return !a ? b : !b ? a : essPower(b) > essPower
 export const sameEss = (a, b) => JSON.stringify(a || null) === JSON.stringify(b || null);
 
 // ---- stacks
-// two stacks may merge when every field besides the count matches (same as ui.js sameExtra)
+// Leif: "similar items must be able to be bundled together" and "always keep track of the individual items, even in
+// a stack": stackable things (maxStack > 1) of one id ALWAYS merge whatever their essence, and the stack keeps each
+// item's own essence in its run list (units, below). Unstackable gear keeps its own. Every merge site (player.give,
+// ground items, ui.js clicks / gather / shift / drag, chests, bundles, station outputs, hoppers, crafting output)
+// asks canMerge and calls mixInto before adding the count; every split takes tailCopy (the top items).
+const stackMax = id => ITEMS[id]?.maxStack || 64;
+// exact match of every field besides the count (and id)
 export function sameExtra(a, b) { const { n: _a, id: _i, ...x } = a || {}, { n: _b, id: _j, ...y } = b || {}; return JSON.stringify(x) === JSON.stringify(y); }
+// may stack b go onto stack a? (b may be an extras object without id: it is then taken as a's kind)
+export function canMerge(a, b) {
+  if (!a || !b) return false;
+  const id = a.id, bid = b.id ?? id; if (id !== bid) return false;
+  if (stackMax(id) <= 1) return sameExtra(a, b);
+  const { n: _a, id: _i, ess: _e, m: _m, units: _u, fr: _r, ...x } = a, { n: _b, id: _j, ess: _f, m: _n, units: _v, fr: _s, ...y } = b;
+  return JSON.stringify(x) === JSON.stringify(y);
+}
+// Leif: "do NOT average; always keep track of the individual items, even in a stack." A stack with items of
+// different essence carries them as a run list: stack.units = [{ ess, n }, ...] (identical essences grouped, plain
+// items as ess null; the sum of n is stack.n). The LAST run is the top of the stack: it comes out first (LIFO) when
+// the stack is split, dropped, placed, eaten, smelted or crafted from, and stack.ess mirrors it so every reader of
+// stack.ess sees the item that will be used next. A uniform stack has no units (stack.ess alone, or nothing).
+// Sites that change stack.n without knowing about units stay correct: reconcile() trims the top when n went down
+// (those items were used, LIFO) and adds plain items when n went up (never invents essence).
+export const MAX_RUNS = 16;
+// a run is { ess, n } plus, for food, its freshness record fr = { t: made tick, k?: 'smoked' | 'dried' | 'salted' }
+// (src/magic/freshness.js); runs differ by both
+const runKey = (e, f) => (e ? JSON.stringify(e) : '') + (f ? '|' + f.t + (f.k || '') : '');
+const run = (ess, n, fr) => fr ? { ess: ess || null, n, fr } : { ess: ess || null, n };
+// the runs of a stack, reconciled with its count (always a fresh array of fresh run objects)
+export function unitsOf(st) {
+  if (!st) return [];
+  const n = Math.max(0, st.n | 0);
+  if (!Array.isArray(st.units)) return n ? [run(st.ess, n, st.fr)] : [];
+  const runs = st.units.filter(u => u && u.n > 0).map(u => run(u.ess, u.n | 0, u.fr));
+  let sum = runs.reduce((a, u) => a + u.n, 0);
+  while (sum > n && runs.length) { const t = runs[runs.length - 1], k = Math.min(t.n, sum - n); t.n -= k; sum -= k; if (!t.n) runs.pop(); }
+  if (sum < n) runs.push(run(null, n - sum, runs[runs.length - 1]?.fr));   // counted up blindly: plain, as old as the top
+  return runs;
+}
+// write runs back (merging neighbours, bounding the run count, collapsing a uniform stack); n is not touched
+export function setUnits(st, runs) {
+  let r = [];
+  for (const u of runs) { if (!(u.n > 0)) continue; const l = r[r.length - 1]; if (l && runKey(l.ess, l.fr) === runKey(u.ess, u.fr)) l.n += u.n; else r.push(run(u.ess, u.n, u.fr)); }
+  if (r.length > MAX_RUNS) r = boundRuns(r);
+  if (r.length <= 1) { delete st.units; if (r[0]?.ess) st.ess = r[0].ess; else delete st.ess; if (r[0]?.fr) st.fr = r[0].fr; else delete st.fr; return st; }
+  st.units = r;
+  const top = r[r.length - 1]; if (top.ess) st.ess = top.ess; else delete st.ess; if (top.fr) st.fr = top.fr; else delete st.fr;
+  return st;
+}
+// more than MAX_RUNS distinct runs: identical essences join their latest run; then the oldest runs lose detail
+// (aspects floored to a coarser grid, never raised); last, the two oldest join as their weaker common part.
+// Nothing is ever invented or averaged up.
+function boundRuns(r) {
+  const at = new Map(), out = [];
+  for (const u of r) { const k = runKey(u.ess, u.fr); if (at.has(k)) { const o = at.get(k); o.n += u.n; out.splice(out.indexOf(o), 1); out.push(o); } else { const o = { ...u }; at.set(k, o); out.push(o); } }
+  const regroup = () => { const again = []; for (const u of out) { const l = again.find(x => runKey(x.ess, x.fr) === runKey(u.ess, u.fr)); if (l) l.n += u.n; else again.push(u); } out.length = 0; out.push(...again); };
+  for (const step of [0.005, 0.01, 0.02]) {
+    if (out.length <= MAX_RUNS) break;
+    for (let i = 0; i < out.length - MAX_RUNS + 1 && i < out.length; i++) { out[i].ess = coarse(out[i].ess, step); if (out[i].fr) out[i].fr = olderDay(out[i].fr); }
+    regroup();
+  }
+  while (out.length > MAX_RUNS) { const a = out.shift(), b = out[0]; b.ess = weaker(a.ess, b.ess); b.fr = older(a.fr, b.fr); b.n += a.n; if (!b.fr) delete b.fr; }
+  return out;
+}
+// freshness never improves when runs join: the older making time, the weaker preservation
+const olderDay = f => ({ ...f, t: Math.floor(f.t / 24000) * 24000 });
+const older = (a, b) => !a || !b ? a || b || null : { t: Math.min(a.t, b.t), ...(a.k && a.k === b.k ? { k: a.k } : {}) };
+function coarse(e, step) {
+  if (!e?.a) return e; const a = {}; for (const k in e.a) { const v = Math.floor(e.a[k] / step) * step; if (v > 0) a[k] = v; }
+  return makeEss(e.o, e.t, a, e.q, e);
+}
+function weaker(a, b) {
+  if (!a || !b) return null; const x = {}; for (const k in a.a || {}) if (b.a?.[k]) x[k] = Math.min(a.a[k], b.a[k]);
+  return makeEss(a.o === b.o ? a.o : 'mixed', Math.min(a.t || 0, b.t || 0), x, undefined, { p: Math.min(a.p || 0, b.p || 0) });
+}
+// the essence of the item on top (the next one out), reconciled
+export function topEss(st) { if (!st) return null; if (st.units) setUnits(st, unitsOf(st)); return st.ess || null; }
+// the runs of the top k items (a copy; the stack itself is not changed)
+export function tailUnits(st, k) {
+  const runs = unitsOf(st), out = [];
+  for (let i = runs.length - 1; i >= 0 && k > 0; i--) { const t = Math.min(k, runs[i].n); out.unshift(run(runs[i].ess, t, runs[i].fr)); k -= t; }
+  return out;
+}
+// a new stack of the top k items of st, with their own essences (st is not changed: the caller then lowers st.n,
+// and the next look at st trims exactly those items off its top)
+export function tailCopy(st, k) {
+  const { units: _u, ess: _e, fr: _f, n: _n, ...rest } = st; k = Math.max(0, Math.min(k | 0, st.n | 0));
+  return setUnits({ ...rest, n: k }, tailUnits(st, k));
+}
+// move k items from the top of src onto the top of dst, each keeping its essence (call BEFORE dst.n += k and
+// src.n -= k, which the caller does; src may be an extras object for k items of one essence, e.g. a drop's extra)
+export function mixInto(dst, src, k) {
+  if (!dst || !src || !(k > 0)) return dst;
+  const from = src.n === undefined ? { ...src, n: Array.isArray(src.units) ? src.units.reduce((a, u) => a + (u.n || 0), 0) : k } : src;
+  const moved = tailUnits(from, k);
+  if (!dst.units && !dst.ess && !dst.fr && moved.every(u => !u.ess && !u.fr)) return dst;   // plain into plain: nothing to track
+  setUnits(dst, [...unitsOf(dst), ...moved]);
+  return dst;
+}
+// apply f to every run's essence (charging what is kept in a place)
+export function mapUnits(st, f) { setUnits(st, unitsOf(st).map(u => run(f(u.ess) || null, u.n, u.fr))); return st; }
+// apply g to every run's freshness record (stamping, preserving)
+export function mapFresh(st, g) { setUnits(st, unitsOf(st).map(u => run(u.ess, u.n, g(u.fr) || undefined))); return st; }
+// reorder runs so `pick` (index into unitsOf) comes out next (eating the oldest first); nothing else changes
+export function bringToTop(st, i) { const r = unitsOf(st); if (i < 0 || i >= r.length - 1) return st; const [u] = r.splice(i, 1); r.push(u); return setUnits(st, r); }
 // old fields -> stack.ess: stack.aura (the place whisper) moves in; stack.m (the hand-mark) is copied to q and kept
 // as a legacy mirror for its readers (kitchen ingredients, materials quality, anvil)
 export function migrateEssence(st) {
@@ -91,6 +195,7 @@ export function migrateEssence(st) {
     if (e) st.ess = e; delete st.aura;
   }
   if (st.m !== undefined && st.m !== 0 && (!st.ess || st.ess.q === undefined)) { const e = makeEss(st.ess?.o ?? null, st.ess?.t || 0, st.ess?.a || {}, st.m); if (e) st.ess = e; }
+  if (st.units) { if (Array.isArray(st.units)) setUnits(st, unitsOf(st).map(u => run(u.ess && typeof u.ess === 'object' ? (u.ess.v === ESS_V ? u.ess : makeEss(u.ess.o, u.ess.t, u.ess.a, u.ess.q, u.ess)) : null, u.n, u.fr))); else delete st.units; }   // runs reconciled with n
   if (st.ess && (typeof st.ess !== 'object' || st.ess.v !== ESS_V)) { const e = st.ess && typeof st.ess === 'object' ? makeEss(st.ess.o, st.ess.t, st.ess.a, st.ess.q, st.ess) : null; if (e) st.ess = e; else delete st.ess; }
   return st;
 }
@@ -99,7 +204,7 @@ export const essAspects = st => st?.ess?.a || st?.aura?.a || null;
 // shared essence only when every input carries the very same one (so planks of one charged log still stack)
 export function craftedEss(inputs, individual) {
   const xs = (inputs || []).filter(Boolean); if (!xs.length) return null;
-  const es = xs.map(s => s.ess || null);
+  const es = xs.map(s => topEss(s));   // the item each input gives (its top)
   if (!individual) { const f = es[0]; return f && es.every(e => sameEss(e, f)) ? makeEss(f.o, f.t, f.a, undefined, f) : null; }
   const a = {}; let any = null;
   for (const e of es) if (e?.a) { any = any ? stronger(any, e) : e; for (const k in e.a) a[k] = (a[k] || 0) + e.a[k] / es.length; }
@@ -196,11 +301,17 @@ export const chainP = (s, inP = 0) => Math.round(Math.min(1, 1 - (1 - (s || 0)) 
 // the essence of what a station turns out of `inp` (be.proc.s = the station's process score, aura.js refreshes it);
 // null when neither the input nor the station carries anything (classic)
 export function smeltedEss(inp, be) {
-  const base = inp?.ess || null, s = be?.proc?.s || 0, p = s > 0 ? chainP(s, base?.p || 0) : base?.p || 0;
+  const base = topEss(inp), s = be?.proc?.s || 0, p = s > 0 ? chainP(s, base?.p || 0) : base?.p || 0;
   if (!base && !(p > 0)) return null;
   if (!base) return makeEss('made', 0, {}, undefined, { p });
   return p === (base.p || 0) ? base : { ...base, p };   // the record itself travels (no re-rounding)
 }
 // the output stack a station makes (one item), and whether it may join the stack already in the output slot
 export const smeltedStack = (res, inp, be) => { const e = smeltedEss(inp, be); return e ? { id: res, n: 1, ess: e } : { id: res, n: 1 }; };
-export const joinsOutput = (out, res, inp, be) => !out || (out.id === res && sameEss(out.ess, smeltedEss(inp, be)));
+export const joinsOutput = (out, res) => !out || out.id === res;   // similar things always bundle (the essence is mixed)
+// add one smelted item to the output slot (a fresh stack, or one more on the stack there with essence mixed)
+export function addSmelted(be, i, res, inp) {
+  const st = smeltedStack(res, inp, be), out = be.slots[i];
+  if (!out) { be.slots[i] = st; return st; }
+  mixInto(out, st, 1); out.n++; return out;
+}

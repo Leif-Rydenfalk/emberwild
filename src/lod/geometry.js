@@ -18,12 +18,12 @@ function make(pos, idx, maxInstances) {
 
 // stepped columns: per cell a top quad, plus one quad per +x and +z edge (between the cell and its
 // neighbour); border edges toward the -x / -z neighbour tile are the i = -1 / j = -1 edges
-export function boxGeometry(maxInstances) {
+export function boxGeometry(maxInstances, n = N) {     // n columns per edge (N, or N / 2 for far tiles)
   const pos = [], idx = [];
   const quad = (verts) => { const b = pos.length / 3; for (const v of verts) pos.push(...v); idx.push(b, b + 2, b + 3, b, b + 3, b + 1); };
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, c]));
-  for (let j = 0; j < N; j++) for (let i = -1; i < N; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 4 + c]));
-  for (let j = -1; j < N; j++) for (let i = 0; i < N; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 8 + c]));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, c]));
+  for (let j = 0; j < n; j++) for (let i = -1; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 4 + c]));
+  for (let j = -1; j < n; j++) for (let i = 0; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 8 + c]));
   return make(pos, idx, maxInstances);
 }
 
@@ -47,4 +47,23 @@ export function facetGeometry(maxInstances) {
     idx.push(a, b, a2, b, b2, a2, a, a2, b, b, a2, b2);
   }
   return make(pos, idx, maxInstances);
+}
+
+// structure box: 4 walls + top (part 0 walls, 1 top) and a pyramid roof (part 2 eave corners, 3 apex) whose apex
+// rises by the instance's roof height (0 = flat, the pyramid collapses). Instanced attributes sa, sb, sc
+// (see src/lod/structures.js box record)
+export function structGeometry(maxInstances) {
+  const pos = [], part = [], idx = [];
+  const quad = (a, b, c, d, p) => { const o = pos.length / 3; pos.push(...a, ...b, ...c, ...d); part.push(p, p, p, p); idx.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+  const C = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (let i = 0; i < 4; i++) { const [ax, az] = C[i], [bx, bz] = C[(i + 1) % 4]; quad([ax, 0, az], [bx, 0, bz], [bx, 1, bz], [ax, 1, az], 0); }
+  quad([-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1], 1);
+  for (let i = 0; i < 4; i++) { const [ax, az] = C[i], [bx, bz] = C[(i + 1) % 4], o = pos.length / 3; pos.push(ax, 1, az, bx, 1, bz, 0, 1, 0); part.push(2, 2, 3); idx.push(o, o + 2, o + 1); }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('part', new THREE.BufferAttribute(new Float32Array(part), 1));
+  g.setIndex(idx);
+  for (const n of ['sa', 'sb', 'sc']) { const a = new THREE.InstancedBufferAttribute(new Float32Array(maxInstances * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); }
+  g.instanceCount = 0; g.userData.tris = idx.length / 3; g.userData.max = maxInstances;
+  return g;
 }

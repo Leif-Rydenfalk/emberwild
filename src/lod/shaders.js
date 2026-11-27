@@ -1,12 +1,12 @@
 // LOD shaders. All terrain geometry is pulled on the GPU from a texture array of exact worldgen samples
 // (one RGBA32F layer per tile, see src/lodworker.js): r = surface top, g = water top or -1,
-// b = colour 0xRRGGBB, a = 1 for ice. One shared instanced mesh per style:
-//  BOX   near rings (2..16 blocks per cell): stepped columns, top + exposed sides, flat stepped water;
-//        morphs into a smooth surface between morphNear and morphFar so it meets the far rings seamlessly
-//  else  far rings: faceted heightfield with skirts.
+// b = colour 0xRRGGBB, a = 1 for ice. Terrain is cubic at every distance (stepped columns, top + exposed
+// sides, flat stepped water; far tiles a column per 2 texels), STRUCT draws real structure silhouettes
+// (src/lod/structures.js). FACET (a faceted heightfield) is kept for the placeholder ground only.
 // Cells under loaded voxel chunks are collapsed in the vertex shader (no fragment discard), fog / sky
-// colour / water reflection are per vertex, so the fragment shader stays tiny.
+// colour are per vertex, so the fragment shader stays small.
 import { N } from '../lodworker.js';
+import { TONE_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk shader (ewOut finishes on phones)
 
 const COMMON = `
 attribute vec4 tile;                      // x0, z0, cell size, texture layer (per instance)
@@ -14,8 +14,18 @@ uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;                    // chunk origin x, z, size
 uniform mat4 lodProj;
-uniform float fogNear, fogFar, sea, morphNear, morphFar;
-uniform vec3 skyTop, skyHor, sunDir, sunCol;
+uniform float fogNear, fogFar, sea;
+uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
+uniform float hfog, hfogH, fogK, scatterK;
+const float SEA = 120.0;
+float hfogAmt(vec3 cam, vec3 p, float dens, float H){
+  // exponential height fog, integrated analytically along the view ray: thick in valleys and over water,
+  // thinning with altitude (mountain tops rise out of it)
+  float d = distance(p, cam), dy = p.y - cam.y, b = 1.0 / H;
+  float e0 = min(exp(-(cam.y - SEA) * b), 1.6);
+  float k = abs(dy * b) > 0.001 ? (1.0 - exp(-dy * b)) / (dy * b) : 1.0;
+  return 1.0 - exp(-dens * d * e0 * max(k, 0.0));
+}
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 const int NC = ${N};
 vec3 skyAt(vec3 d) {
@@ -25,12 +35,14 @@ vec3 skyAt(vec3 d) {
 // tile.w = layer, or -(layer + 1) for centre-sampled (column) data drawn as a smooth facet tile
 vec4 cellAt(int i, int j) { return texelFetch(hmap, ivec3(i + 1, j + 1, int(abs(tile.w) + 0.5) - (tile.w < 0.0 ? 1 : 0)), 0); }
 vec3 unpackCol(float p) { float r = floor(p / 65536.0); float g = floor((p - r * 65536.0) / 256.0); return vec3(r, g, p - r * 65536.0 - g * 256.0) / 255.0; }
-bool loadedAt(vec2 xz) {
+// mask: 0 = no voxels, ramps to 1 over ~0.6 s after the chunk loads (lod.js updateMask)
+float maskAt(vec2 xz) {
   ivec2 c = ivec2(floor(xz / 16.0)) - ivec2(maskInfo.xy);
   int n = int(maskInfo.z);
-  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return false;
-  return texelFetch(mask, c, 0).r > 0.5;
+  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return 0.0;
+  return texelFetch(mask, c, 0).r;
 }
+bool loadedAt(vec2 xz) { return maskAt(xz) > 0.5; }
 const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
@@ -45,44 +57,66 @@ void finish(vec3 w, bool hide, float wet) {
   vWorld = w;
   vec3 V = w - cameraPosition; float d = length(V); vec3 vd = V / max(d, 1e-3);
   float f1 = smoothstep(fogNear, fogFar, d);
-  float f2 = (1.0 - exp(-d / 1400.0)) * 0.45 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
-  vFog = 1.0 - (1.0 - f1) * (1.0 - f2);
-  vSky = skyAt(vd); vDist = d; vWet = wet;
+  float f2 = (1.0 - exp(-d / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
+  float hf = hfogAmt(cameraPosition, w, hfog * fogK, hfogH);   // = world.js height fog
+  vFog = 1.0 - (1.0 - f1) * (1.0 - f2 * fogK) * (1.0 - hf);
+  vSky = skyAt(vd) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet;
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
 
 // position = (i, j, code); code = kind * 4 + corner
+// STRIDE (define): 1 = one column per texel (cells of 2..32 blocks), 2 = one per 2 texels (far tiles, a quarter
+// of the vertices). Cubic at every distance; as the camera nears the distance where the parent tile takes over,
+// each column's top slides to the mean of its group (the parent's column), so level switches do not pop.
 export const BOX_VERT = `
+#ifndef STRIDE
+#define STRIDE 1
+#endif
 flat varying vec3 vCol;
 ${COMMON}
+const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
 float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
-float cornerH(int gi, int gj) { return 0.25 * (topOf(cellAt(gi - 1, gj - 1)) + topOf(cellAt(gi, gj - 1)) + topOf(cellAt(gi - 1, gj)) + topOf(cellAt(gi, gj))); }
+vec4 cellM(int i, int j) { return cellAt(clamp(i * STRIDE, -1, NC + 1), clamp(j * STRIDE, -1, NC + 1)); }
+int strideOf(float cell) { return cell >= 64.0 ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL
+// mean top of the G x G group of this mesh's columns that one parent column covers
+float groupTop(int i, int j, int G) {
+  int i0 = i >= 0 ? (i / G) * G : -G, j0 = j >= 0 ? (j / G) * G : -G;
+  float sum = 0.0;
+  for (int a = 0; a < 4; a++) { if (a >= G) break; for (int b = 0; b < 4; b++) { if (b >= G) break; sum += topOf(cellM(i0 + a, j0 + b)); } }
+  return sum / float(G * G);
+}
 void main() {
   int i = int(position.x + 0.5) - 1, j = int(position.y + 0.5) - 1, code = int(position.z + 0.5);
   int kind = code / 4, corner = code - kind * 4;
   int c0 = corner & 1, c1 = corner >> 1;
-  float s = tile.z;
-  int gi, gj; float y, skirt = 0.0; bool hide; vec4 C;
-  vec4 A = cellAt(i, j);
-  if (kind == 0) {                                   // top face of cell (i, j)
+  float s = tile.z, cs = s * float(STRIDE);
+  int gi, gj; float ya, yb = 0.0, skirt = 0.0; bool hide; vec4 A = cellM(i, j), B = A, C;
+  int bi = i, bj = j;
+  if (kind == 0) {                                   // top face of column (i, j)
     gi = i + c0; gj = j + c1;
-    y = topOf(A); C = A;
-    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * s);
+    ya = topOf(A);
+    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * cs);
   } else {                                           // side between A and B (+x for kind 1, +z for kind 2)
-    vec4 B = kind == 1 ? cellAt(i + 1, j) : cellAt(i, j + 1);
+    bi = kind == 1 ? i + 1 : i; bj = kind == 1 ? j : j + 1;
+    B = cellM(bi, bj);
     gi = kind == 1 ? i + 1 : i + c0; gj = kind == 1 ? j + c0 : j + 1;
-    float ya = topOf(A), yb = topOf(B);
-    C = ya > yb ? A : B;
-    y = c1 == 1 ? max(ya, yb) : min(ya, yb);
-    bool border = kind == 1 ? (i < 0 || i >= NC - 1) : (j < 0 || j >= NC - 1);
-    if (border && c1 == 0) skirt = s * 2.0 + 4.0;   // skirt toward a coarser neighbour tile
-    vec2 cb = kind == 1 ? vec2(i + 1, j) : vec2(i, j + 1);
-    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * s) && loadedAt(tile.xy + (cb + 0.5) * s);
+    ya = topOf(A); yb = topOf(B);
+    bool border = kind == 1 ? (i < 0 || i >= NM - 1) : (j < 0 || j >= NM - 1);
+    if (border && c1 == 0) skirt = cs * 2.0 + 4.0;   // skirt toward a coarser neighbour tile
+    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * cs) && loadedAt(tile.xy + (vec2(bi, bj) + 0.5) * cs);
   }
-  vec2 xz = tile.xy + vec2(gi, gj) * s;
-  float m = smoothstep(morphNear, morphFar, distance(cameraPosition.xz, xz));
-  if (m > 0.0) y = mix(y, cornerH(gi, gj), m);   // blend toward the smooth surface of the far rings
+  vec2 xz = tile.xy + vec2(gi, gj) * cs;
+  // geomorph toward the parent's columns: parent tile size 2S takes over at Dp (lod.js SPLIT)
+  float S2 = 2.0 * float(NC) * s, Dp = S2 * (S2 <= 512.0 ? 0.75 : 0.5);
+  float m = smoothstep(0.7 * Dp, 0.97 * Dp, distance(cameraPosition.xz, xz));
+  if (m > 0.0) {
+    int G = (2 * strideOf(2.0 * s)) / STRIDE;       // 2, or 4 where the parent switches to the far stride
+    ya = mix(ya, groupTop(i, j, G), m);
+    if (kind != 0) yb = mix(yb, groupTop(bi, bj, G), m);
+  }
+  float y = kind == 0 ? ya : (c1 == 1 ? max(ya, yb) : min(ya, yb));
+  C = kind == 0 || ya > yb ? A : B;
   y -= skirt;
   float wet; vCol = colOf(C, wet);
   finish(vec3(xz.x, y, xz.y), hide, wet);
@@ -97,22 +131,57 @@ void main() {
   float s = tile.z;
   vec4 t = cellAt(i, j);
   float y = max(t.r, t.g);
-  if (position.z > 0.5) y -= s * 3.0 + 6.0;
   vec2 xz = tile.xy + (vec2(i, j) + (tile.w < 0.0 ? 0.5 : 0.0)) * s;
+  // geomorph: odd vertices slide onto the parent tile's surface as the camera nears the distance where the
+  // parent takes over (lod.js SPLIT), so level switches do not pop
+  if (tile.w >= 0.0 && ((i & 1) == 1 || (j & 1) == 1)) {
+    float S2 = 2.0 * float(NC) * s, Dp = S2 * (S2 <= 512.0 ? 0.75 : 0.5);
+    float k = smoothstep(0.7 * Dp, 0.97 * Dp, distance(cameraPosition.xz, xz));
+    if (k > 0.0) {
+      int ia = i - (i & 1), ib = i + (i & 1), ja = j - (j & 1), jb = j + (j & 1);
+      vec4 a = cellAt(ia, ja), b = cellAt(ib, ja), c = cellAt(ia, jb), d = cellAt(ib, jb);
+      y = mix(y, 0.25 * (max(a.r, a.g) + max(b.r, b.g) + max(c.r, c.g) + max(d.r, d.g)), k);
+    }
+  }
+  if (position.z > 0.5) y -= s * 3.0 + 6.0;
   if (loadedAt(xz)) y -= 600.0;                      // only when a coarse fallback tile covers loaded voxels
   float wet; vCol = colOf(t, wet);
   finish(vec3(xz.x, y, xz.y), false, wet);
 }`;
 
+// structure boxes (castles, towns, walls): instanced boxes with pitched roofs, hidden inside loaded chunks
+export const STRUCT_VERT = `
+flat varying vec3 vCol;
+flat varying float vFade;
+attribute float part;
+attribute vec4 sa, sb, sc;                // (cx, cz, hx, hz), (y0, y1, wallRGB, roofRGB), (roofH, angle, -, -)
+${COMMON}
+void main() {
+  float c = cos(sc.y), sn = sin(sc.y);
+  vec2 l = vec2(position.x * sa.z, position.z * sa.w), r = vec2(l.x * c - l.y * sn, l.x * sn + l.y * c);
+  float y = mix(sb.x, sb.y, position.y);
+  if (part > 2.5) { r = vec2(0.0); y = sb.y + sc.x; }
+  if (part > 1.5 && sc.x < 0.1) { r = vec2(0.0); y = sb.y; }      // flat roof: the pyramid collapses to a point
+  vCol = unpackCol(part > 0.5 ? sb.w : sb.z);
+  vFade = maskAt(sa.xy);                                          // dithers out while its chunk fades in
+  finish(vec3(sa.x + r.x, y, sa.y + r.y), vFade > 0.995, 0.0);
+}`;
+
 const FRAG_BODY = `
 uniform float daylight, vibrance, time;
-uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol;
+uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
+${TONE_GLSL}
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 void main() {
+#ifdef STRUCT
+  if (vFade > 0.0 && float(hsh(ivec3(ivec2(gl_FragCoord.xy), 7)) & 255u) / 255.0 < vFade) discard;
+#endif
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (dot(n, cameraPosition - vWorld) < 0.0) n = -n;
-  vec3 lit = skyLight * (daylight + 0.04) + ambient;
+  // HDR, as the chunk shader: sky ambient (radiance) with face shading + the key light by the facet normal
+  vec3 alb = pow(vCol, vec3(2.2)) * 0.75;                     // worldgen colours are display values
+  vec3 lit = skyLight + ambient, key = keyRad * max(dot(n, keyDir), 0.0) * 0.9;
   vec3 c;
   float fw = max(fwidth(vWorld.x), fwidth(vWorld.z));         // world metres per pixel (outside the branch)
   if (vWet > 0.99) {
@@ -135,7 +204,7 @@ void main() {
     vec3 refl = mix(skyHor, skyTop, pow(t, 0.7));
     float fres = 0.06 + 0.5 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
     float glint = pow(max(dot(r, sunDir), 0.0), 220.0) * 2.2 + pow(max(dot(r, sunDir), 0.0), 24.0) * 0.12;
-    c = mix(vCol * lit * (0.9 + 0.1 * wx), refl, fres * 0.7) + sunCol * glint;
+    c = mix(alb * (lit + key) * (0.9 + 0.1 * wx), refl, fres * 0.7) + keyRad * glint * 6.0;
   } else {
     // the chunk shader's face shades (top 1, z sides 0.8, x sides 0.62, bottom 0.5), blended by the normal so
     // smooth far facets shade like the blocks they stand for
@@ -146,11 +215,12 @@ void main() {
     float tx = float(hsh(ivec3(bp)) & 255u) / 255.0;
     sh *= 1.0 + (tx - 0.5) * 0.16 * (1.0 - smoothstep(120.0, 500.0, vDist));
 #endif
-    c = vCol * 0.88 * lit * sh;
+    c = alb * (lit * sh + key);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
-  gl_FragColor = vec4(mix(c, vSky, vFog), 1.0);
+  gl_FragColor = vec4(ewOut(mix(c, vSky, vFog)), 1.0);
 }`;
 export const BOX_FRAG = `#define BOX\nflat varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
+export const STRUCT_FRAG = `#define BOX\n#define STRUCT\nflat varying vec3 vCol;\nflat varying float vFade;\n` + FRAG_BODY;

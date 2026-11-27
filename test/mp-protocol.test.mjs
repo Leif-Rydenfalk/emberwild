@@ -58,3 +58,20 @@ test('conservation: rearranging is fine, duplication is not, crafts must have th
   const chest = { type: 'chest', items: [{ id: 3, n: 64 }] }, bundle = { id: 900, n: 1, items: [{ id: 17, n: 2 }] };
   assert.ok(P.checkConservation(T(inv, { type: 'chest', items: [] }, [{ id: 900, n: 1, items: [] }]), T([null, null, null, inv[3]], chest, [bundle])).ok);
 });
+
+test('EDITS: one binary batch per tick, 8 bytes an edit when close together; big JSON goes deflated', async () => {
+  const near = [100, 64, -20, 1, 101, 64, -20, 0, 90, 70, -40, 5];
+  const a = P.encodeEdits(0, near);
+  assert.equal(a.byteLength, 5 + 12 + 3 * 8);
+  assert.deepEqual(P.decodeEdits(a), { dim: 0, list: near });
+  const far = [0, 0, 0, 1, 100000, -5, -70000, 2];
+  const b = P.encodeEdits(2, far);
+  assert.equal(b.byteLength, 5 + 2 * 14);
+  assert.deepEqual(P.decodeEdits(b), { dim: 2, list: far });
+  const { packJSON } = await import('../server-mp/lib/pack.js');
+  const big = { t: 'cols', dim: 0, cols: Object.fromEntries(Array.from({ length: 200 }, (_, i) => [i + ',0', { [i + ',4,0']: [1, 2, 3, 4] }])) };
+  const z = packJSON(big);
+  assert.ok(z instanceof Uint8Array && z[0] === P.MSG.ZJSON && z.byteLength < JSON.stringify(big).length / 3);
+  assert.deepEqual(await P.unpackZJSON(z), big);
+  assert.equal(typeof packJSON({ t: 'small' }), 'string');
+});

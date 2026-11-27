@@ -12,6 +12,7 @@
 // Solid opaque blocks conduct: strongly powered (by a torch below, a relay, a lever on them) they power wires too;
 // weakly powered (by a wire) they power only the parts beside them.
 import * as BAL from '../../balance.js';
+import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, UI_SCREENS, BE_TYPES } from '../../registry.js';
 import { shaped, shapeless, craftResult } from '../../recipes.js';
@@ -371,15 +372,15 @@ export function containerSignal(g, x, y, z) {
 }
 // put one item of a stack into a container (from: 'top' | 'side' for kilns); true when it went in
 export function insertOne(be, st, from = 'top') {
-  const arr = be.items || be.slots, one = { ...st, n: 1 }, max = ITEMS[st.id]?.maxStack || 64;
+  const arr = be.items || be.slots, one = tailCopy(st, 1), max = ITEMS[st.id]?.maxStack || 64;
   const idx = be.slots ? [from === 'top' ? 0 : 1] : arr.map((_, i) => i);
-  for (const i of idx) { const s = arr[i]; if (s && s.id === st.id && s.n < max && !s.ench && !st.ench && !s.map && !st.map && !s.dmg && !st.dmg) { s.n++; return true; } }
+  for (const i of idx) { const s = arr[i]; if (s && s.id === st.id && s.n < max && !s.ench && !st.ench && !s.map && !st.map && !s.dmg && !st.dmg && canMerge(s, one)) { mixInto(s, one, 1); s.n++; return true; } }
   for (const i of idx) if (!arr[i]) { arr[i] = one; return true; }
   return false;
 }
 export function takeOne(be) {
   const arr = be.items || be.slots, idx = be.slots ? [2] : arr.map((_, i) => i);
-  for (const i of idx) { const s = arr[i]; if (s && s.n > 0) { const one = { ...s, n: 1 }; s.n--; if (s.n <= 0) arr[i] = null; return one; } }
+  for (const i of idx) { const s = arr[i]; if (s && s.n > 0) { const one = tailCopy(s, 1); s.n--; if (s.n <= 0) arr[i] = null; return one; } }
   return null;
 }
 const dropOut = (g, st, x, y, z, f) => { const { id, n, ...extra } = st; g.entities?.dropItem?.(id, n, x + 0.5 + f[0] * 0.7, y + 0.5 + f[1] * 0.7, z + 0.5 + f[2] * 0.7, Object.keys(extra).length ? extra : null); const d = g.entities?.drops?.[g.entities.drops.length - 1]; if (d?.vel?.set) d.vel.set(f[0] * 0.2, f[1] * 0.2 + 0.05, f[2] * 0.2); };
@@ -395,14 +396,14 @@ function act(g, S, x, y, z, id) {
     for (let i = 0; i < 9; i++) if (be.items[i]) { if (--be.items[i].n <= 0) be.items[i] = null; }
     const into = containerAt(g, tx, ty, tz); let left = r.n;
     if (into) while (left > 0 && insertOne(into, r, 'top')) left--;
-    if (left > 0) dropOut(g, { ...r, n: left }, x, y, z, f);
+    if (left > 0) dropOut(g, tailCopy(r, left), x, y, z, f);
     g.audio?.play?.('craft'); return;
   }
   const be = g.blockEntity?.(x, y, z, 'chest'); if (!be?.items) return;
   const full = be.items.map((s, i) => (s ? i : -1)).filter(i => i >= 0); if (!full.length) { g.audio?.play?.('click'); return; }
   const i = full[Math.floor(Math.random() * full.length)], s = be.items[i], d = ITEMS[s.id];
   const use = () => { if (--s.n <= 0) be.items[i] = null; };
-  if (k === 'dropper') { const into = containerAt(g, tx, ty, tz); if (into) { if (insertOne(into, s)) use(); return; } dropOut(g, { ...s, n: 1 }, x, y, z, f); use(); g.audio?.play?.('click'); return; }
+  if (k === 'dropper') { const into = containerAt(g, tx, ty, tz); if (into) { if (insertOne(into, s)) use(); return; } dropOut(g, tailCopy(s, 1), x, y, z, f); use(); g.audio?.play?.('click'); return; }
   // thrower: the classic dispenser behaviours
   const cur = w.get(tx, ty, tz), T = g.THREE;
   if (DISPENSE[d.name]?.(g, { x, y, z, tx, ty, tz, f, stack: s, use, be, i })) return;
@@ -418,7 +419,7 @@ function act(g, S, x, y, z, id) {
   if (d.name === 'flint_striker' && (cur === 0)) { if (B.fire !== undefined) w.set(tx, ty, tz, B.fire); s.dmg = (s.dmg || 0) + 1; if (s.dmg >= (d.durability || 64)) be.items[i] = null; return; }
   if (d.isBlock && BLOCKS[s.id]?.explosive && cur === 0) { use(); if (g.entities?.prime) g.entities.prime(tx, ty, tz, BLOCKS[s.id].explosive); else { g.audio?.play?.('fuse'); g.schedule(tx, ty, tz, 80, 'glim_keg:' + BLOCKS[s.id].explosive); } return; }
   if (d.armor && g.player && Math.abs(g.player.pos.x - (tx + 0.5)) < 1 && Math.abs(g.player.pos.z - (tz + 0.5)) < 1 && Math.abs(g.player.pos.y - ty) < 2 && !g.player.armor[d.armor.slot]) { g.player.armor[d.armor.slot] = { ...s, n: 1 }; use(); g.ui?.refresh?.(); return; }
-  dropOut(g, { ...s, n: 1 }, x, y, z, f); use(); g.audio?.play?.('click');
+  dropOut(g, tailCopy(s, 1), x, y, z, f); use(); g.audio?.play?.('click');
 }
 const INSTRUMENT = d => { const n = d?.name || '', s = d?.sound; if (!d) return 'harp'; if (/gold_block/.test(n)) return 'bell'; if (/clay/.test(n)) return 'flute'; if (/packed_ice|ice/.test(n)) return 'chime'; if (/wool/.test(n)) return 'guitar'; if (/bone/.test(n)) return 'xylophone'; if (/iron_block/.test(n)) return 'iron_xylophone'; if (/soul|ashsoil/.test(n)) return 'cow_bell'; if (/pumpkin/.test(n)) return 'didgeridoo'; if (/hay|bale/.test(n)) return 'banjo'; if (/sunshard|glow/.test(n)) return 'pling'; if (s === 'wood') return 'bass'; if (s === 'sand' || s === 'gravel') return 'snare'; if (s === 'glass') return 'hat'; if (s === 'stone') return 'basedrum'; return 'harp'; };
 export function playChime(g, S, x, y, z) {

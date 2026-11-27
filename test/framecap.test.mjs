@@ -46,26 +46,29 @@ const feed = (a, ms, frames, workMs = 5) => { let changed = 0, t = 0; while (t <
 const AT_45 = [33.33, 16.67, 16.67];              // a GPU that holds 45 on a 60 Hz display
 const AT_30 = [33.33];                             // a hot M1: 30 fps under a 45 cap
 
-test('effects tier comes only after the render scale floor, in order rays then bloom', () => {
+test('quality ladder: render scale and effects tier step down together, rays then bloom, floor 0.5', () => {
+  // HDR round (2026-11-27): the effects tier (contact shadows / smooth light) is as costly as pixels, so it
+  // steps down alongside the render scale instead of only after its floor; the scale floor is 0.5
   const firstFx = LEVELS.findIndex(l => l.fx > 0);
-  assert.ok(firstFx > 0 && LEVELS.slice(0, firstFx).some(l => l.scaleMul === 0.75));
-  assert.ok(LEVELS.slice(firstFx).every(l => l.scaleMul === 0.75));
+  assert.ok(firstFx > 0 && LEVELS[firstFx - 1].scaleMul < 1);
+  assert.deepEqual(LEVELS.map(l => l.scaleMul), [...LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
+  assert.ok(LEVELS.every(l => l.scaleMul >= 0.5) && LEVELS.at(-1).scaleMul === 0.5);
   assert.deepEqual(LEVELS.map(l => l.fx), [...LEVELS.map(l => l.fx)].sort((a, b) => a - b));
-  const t1 = LEVELS.find(l => l.fx === 1), t2 = LEVELS.find(l => l.fx === 2);
+  const t1 = LEVELS.find(l => l.fx === 1), t2 = LEVELS.at(-1);
   assert.equal(t1.rays, 6); assert.equal(t1.bloom, true); assert.equal(t2.rays, 6); assert.equal(t2.bloom, false);
   assert.equal(LEVELS[0].rays, 12); assert.equal(LEVELS[0].bloom, true);
 });
 test('a GPU holding the 45 cap stays at full quality (uneven 60 Hz cadence is not slowness)', () => {
   const a = new Adaptive(); a.setBudget(1000 / 45); feed(a, 60000, AT_45); assert.equal(a.level, 0); assert.equal(a.fx, 0);
 });
-test('a throttled GPU under the 45 cap steps down to the effects tier, with >= 4 s between effect steps', () => {
+test('a throttled GPU under the 45 cap steps down to the effects tier, with >= 2.5 s between effect steps', () => {
   const a = new Adaptive(); a.setBudget(1000 / 45);
   let t = 0; const at = [];
   while (t < 90000) { t += 33.33; if (a.push(33.33, 5)) at.push([t, a.level, a.fx]); }
   assert.equal(a.level, LEVELS.length - 1); assert.equal(a.fx, 2);
   const fxSteps = at.filter(([, l]) => LEVELS[l].fx !== LEVELS[l - 1].fx);
   assert.equal(fxSteps.length, 2);
-  assert.ok(fxSteps[1][0] - fxSteps[0][0] >= 4000, 'effect steps too close');
+  assert.ok(fxSteps[1][0] - fxSteps[0][0] >= 2500, 'effect steps too close');
 });
 test('CPU hitches under a cap do not lower quality', () => {
   const a = new Adaptive(); a.setBudget(1000 / 45);
@@ -85,7 +88,7 @@ test('climbs back from the effects tier with hysteresis, and backs off when the 
   // and the next climb is at least the effects hold plus the retry away
   const b = new Adaptive({ level: LEVELS.length - 1 }); b.setBudget(1000 / 45); const bc = []; let tb = 0;
   while (bc.length < 2 && tb < 60000) for (const f of AT_45) { tb += f; if (b.push(f, 5)) bc.push(tb); }
-  assert.ok(bc[1] - bc[0] >= 12000, `second climb after ${bc[1] - bc[0]} ms`);
+  assert.ok(bc[1] - bc[0] >= 9000, `second climb after ${bc[1] - bc[0]} ms`);   // effects hold 2.5 s (was 4) + retry
   // bloom on does not hold: drop back, and the next try waits twice as long
   feed(a, 6000, AT_30); assert.equal(a.level, LEVELS.length - 1); assert.equal(a.failedUp, 1); assert.equal(a.retry, 16000);
   const before = a.changes; feed(a, 15000, AT_45); assert.equal(a.changes, before, 'oscillated');

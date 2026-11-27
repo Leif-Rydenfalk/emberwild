@@ -3,6 +3,8 @@
 // (WorldGen.lodSample) packed as RGBA32F texels: r = surface top (h + 1), g = water top or -1,
 // b = colour packed 0xRRGGBB, a = flags (1 = ice). The GPU builds all geometry from it (src/lod.js).
 import * as WG from './worldgen.js';
+import { importSource } from './mcimport/blend.js';
+import { structureSteps, roadMask, setBlockColours } from './lod/structures.js';
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
@@ -23,8 +25,8 @@ export function sampler(gen, dim) {
       const q = gen.lodSample(dim, x, z);
       if (canopy && q.biome != null && !(q.water > q.h)) {
         let v = lift.get(q.biome);
-        if (v === undefined) { const bd = WG.BIOMES?.[q.biome]; const c = bd ? canopy(bd.magic ? 'magical_forest' : bd.name) : null; v = c ? c.h * c.cover : 0; lift.set(q.biome, v); }
-        q.canopy = v;
+        if (v === undefined) { const bd = WG.BIOMES?.[q.biome]; const c = bd ? canopy(bd.magic ? 'magical_forest' : bd.name) : null; v = c ? [c.h, c.cover] : [0, 0]; lift.set(q.biome, v); }
+        q.canopy = v[0] * v[1]; q.canopyH = v[0]; q.cover = v[1];
       }
       return q;
     };
@@ -47,22 +49,23 @@ const c8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 // else cell corners (faceted heightfield). Texel (ti, tj) is cell/vertex (ti - 1, tj - 1).
 // sampleSteps is a generator that yields every few samples (the main-thread fallback runs it in
 // small time slices); sampleTile runs it to the end (worker).
-export function sampleTile(sample, x0, z0, size, box) {
-  const it = sampleSteps(sample, x0, z0, size, box);
+export function sampleTile(sample, x0, z0, size, box, gen = null) {
+  const it = sampleSteps(sample, x0, z0, size, box, gen);
   let r;
   while (!(r = it.next()).done);
   return r.value;
 }
-export function* sampleSteps(sample, x0, z0, size, box) {
+// gen (worker only): also roads (cells up to 16 blocks) from the 2D world plan
+export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const t0 = performance.now();
   const s = size / N, G = T, off = box ? 0.5 : 0;
-  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G);
+  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G), canH = new Float32Array(G * G), cov = new Float32Array(G * G);
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const q = sample(x0 + (i - 1 + off) * s, z0 + (j - 1 + off) * s), k = j * G + i;
     let h = q.h;
     const wet = q.water > q.h;
     if (wet && h > q.water - 1) h = q.water - 1;
-    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; lift[k] = wet ? 0 : q.canopy || 0;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; lift[k] = wet ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
     rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
     if ((k & 3) === 3) yield;
   }
@@ -104,6 +107,8 @@ export function* sampleSteps(sample, x0, z0, size, box) {
       rgb[k * 3] = rgb[kw * 3]; rgb[k * 3 + 1] = rgb[kw * 3 + 1]; rgb[k * 3 + 2] = rgb[kw * 3 + 2];
     }
   }
+  const roads = gen ? roadMask(gen, x0, z0, size, s, G, off) : null;
+  if (roads) yield;
   // colour: slope -> rock and a little darker, high + flat -> snow
   const data = new Float32Array(G * G * 4), liftK = s >= 8 ? 1 : s >= 4 ? 0.5 : 0;
   let minY = 1e9, maxY = -1e9;
@@ -118,8 +123,17 @@ export function* sampleSteps(sample, x0, z0, size, box) {
     const snow = Math.min(1, Math.max(0, (h - SNOW - (hash(wx >> 3, wz >> 3) - 0.5) * 14) / 6)) * Math.max(0, 1 - Math.max(0, sl - 1.1) * 1.5);
     r += (SNOWC[0] - r) * snow; g += (SNOWC[1] - g) * snow; b += (SNOWC[2] - b) * snow;
     const dark = 1 - Math.min(0.25, sl * 0.1);
-    // canopy lift: full for cells of 8+ blocks, half at 4, none at 2 (next to the real voxel trees); not on rock
-    const lf = ww[k] >= 0 ? 0 : lift[k] * (1 - rock) * liftK;
+    if (roads && roads[k] > 0 && ww[k] < 0) { const m = roads[k] * 0.6; r += (0.55 - r) * m; g += (0.48 - g) * m; b += (0.38 - b) * m; }   // trodden road
+    // canopy: cells up to 16 blocks get blocky tree clumps (a cell is crown or gap by the forest's cover, its own
+    // height, the crown a little darker); coarser cells carry the forest as one layer (height x cover).
+    // None at 2-block cells (beside the real voxel trees) and none on rock
+    let lf = 0;
+    if (ww[k] < 0 && liftK > 0 && !(roads && roads[k] > 0)) {
+      if (s <= 16 && canH[k] > 0) {
+        const wxc = Math.floor((x0 + (i - 1 + off) * s) / s), wzc = Math.floor((z0 + (j - 1 + off) * s) / s);
+        if (hash(wxc, wzc) < cov[k] * 1.1) { lf = canH[k] * (0.65 + 0.55 * hash(wzc + 77, wxc - 31)) * (1 - rock); r *= 0.82; g *= 0.86; b *= 0.82; }
+      } else lf = lift[k] * (1 - rock) * liftK;
+    }
     data[k * 4] = h + lf; data[k * 4 + 1] = ww[k];
     data[k * 4 + 2] = c8(r * dark) * 65536 + c8(g * dark) * 256 + c8(b * dark);
     data[k * 4 + 3] = icy[k];
@@ -133,23 +147,35 @@ export function* sampleSteps(sample, x0, z0, size, box) {
 // ---------- worker side ----------
 const IS_WORKER = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
 if (IS_WORKER) {
-  let gen = null, seed = null, epoch = 0, queue = [], busy = false;
+  // terrain jobs run whole; structure jobs run in ~30 ms slices and give way to any terrain job that arrives
+  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null;
+  const post = (m, tr) => self.postMessage(m, tr);
   const step = () => {
     busy = false;
-    const job = queue.shift();
-    if (!job || !gen) return;
-    try {
-      const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box);
-      self.postMessage({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
-    } catch (err) {                                   // never stall the queue on one bad tile
-      self.postMessage({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) });
+    if (!gen) return;
+    const t0 = performance.now();
+    const ti = queue.findIndex(j => !j.struct);
+    if (ti >= 0) {
+      const job = queue.splice(ti, 1)[0];
+      try {
+        const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, job.dim === 0 ? gen : null);
+        post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
+      } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
+      return kick();
     }
+    if (!cur) { const job = queue.shift(); if (!job) return; cur = { job, it: structureSteps(gen, job.x, job.z, job.size, job.size / N), t0 }; }
+    try {
+      let r;
+      while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
+      if (r.done) { const b = r.value || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, ms: performance.now() - cur.t0 }, b ? [b.buffer] : []); cur = null; }
+    } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     kick();
   };
-  const kick = () => { if (!busy && queue.length) { busy = true; setTimeout(step, 0); } };
+  const kick = () => { if (!busy && (queue.length || cur)) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
-    if (m.t === 'init') { if (m.seed !== seed) { seed = m.seed; gen = new WG.WorldGen(seed); } epoch = m.epoch; queue = []; }
-    else if (m.t === 'queue') { if (m.epoch === epoch) { queue = m.jobs; kick(); } }
+    if (m.t === 'init' && m.colours) setBlockColours(m.colours);
+    if (m.t === 'init') { cur = null; if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); } epoch = m.epoch; queue = []; }   // far terrain over and round an imported world
+    else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };
 }

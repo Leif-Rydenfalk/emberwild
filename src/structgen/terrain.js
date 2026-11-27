@@ -8,6 +8,7 @@ export function worldTerrain(gen) {
     ground: (x, z) => gen.col(x, z).h,
     water: (x, z) => { const c = gen.col(x, z); return c.water > c.h ? c.water : -1; },
     biome: (x, z) => gen.biomes[gen.col(x, z).biome].name,
+    gen,   // the world (its 2D plan: town.js reads the plan's castle placement)
   };
 }
 // smooth value noise for synthetic land

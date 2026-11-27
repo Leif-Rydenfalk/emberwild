@@ -82,18 +82,8 @@ test('seats: unique names, rulers and plans; neighbouring cells hold other facti
   const seen = new Set(); for (let gx = 0; gx < 4; gx++) seen.add(factionOfCell(gx, 0, SEED)); assert.equal(seen.size, FACTION_KEYS.length, 'all four powers hold seats');
 });
 
-test('seats: plan < 20 ms, sections < 1 ms on average; the cells are reachable from the great hall', () => {
-  const times = [];
-  for (let i = 0; i < 12; i++) { const T = fakeTerrain({ base: 120, amp: 5, seed: i + 60 }), s = { kind: 'empire_seat', type: 'empire_seat', x: 0, z: 0, id: 9000 + i, r: 30 }; const t0 = performance.now(); PLANNERS.empire_seat(s, T, SEED); times.push(performance.now() - t0); }
-  times.sort((a, c) => a - c); const med = times[6];
-  const { T, p } = seat(3), b = p.bb, arr = new Uint16Array(4096);
-  let ox = 0, oy = 0, oz = 0; const sink = { set: (x, y, z, v) => { arr[(x - ox) + ((z - oz) << 4) + ((y - oy) << 8)] = v; }, get: (x, y, z) => arr[(x - ox) + ((z - oz) << 4) + ((y - oy) << 8)] };
-  let n = 0, t0 = 0;
-  for (let pass = 0; pass < 2; pass++) { n = 0; t0 = performance.now(); for (let cx = Math.floor(b.x0 / 16); cx <= Math.floor(b.x1 / 16); cx++) for (let cz = Math.floor(b.z0 / 16); cz <= Math.floor(b.z1 / 16); cz++) for (let cy = Math.floor(b.y0 / 16); cy <= Math.floor(b.y1 / 16); cy++) { ox = cx * 16; oy = cy * 16; oz = cz * 16; arr.fill(0); p.emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15); n++; } }
-  const avg = (performance.now() - t0) / n;
-  console.log('empire seat perf:', JSON.stringify({ planMedianMs: +med.toFixed(2), sectionAvgMs: +avg.toFixed(3), sections: n }));
-  assert.ok(med < 20, 'plan median ' + med);
-  assert.ok(avg < 1, 'section avg ' + avg);
+test('seats: the cells are reachable from the great hall (timings: test/empires.slow.mjs)', () => {
+  const { T, p } = seat(3);
   // flood from the ladder top down to the corridor
   const full = build(p, T), u = p.under.find(q => q.name === 'empire_cells');
   const pass = v => v === 0 || (BLOCKS[v] && (!BLOCKS[v].solid || BLOCKS[v].shape !== 'cube' || !BLOCKS[v].opaque));
@@ -169,16 +159,15 @@ test('setbacks: outposts and the heart cost the empire; heart and ruler both los
   assert.equal(ev.length, 0, 'a fallen empire does nothing');
 });
 
-test('perf and persistence: 8 empires x 30 days in a few ms per day; save/load continues identically', () => {
+test('persistence: save/load continues identically (timings: test/empires.slow.mjs)', () => {
   const mk = () => { const s = new EmpireSim(); for (let i = 0; i < 8; i++) s.ensure({ id: 100 + i, x: 3000 + i * 900, z: (i - 4) * 1500, faction: FACTION_KEYS[i & 3] }); return s; };
   const ctx = () => ({ diff: 'hard', gates: { wake: true, raids: true, campaign: true }, targets: [homeAt(50, 50, 2), { id: 'ham:a', kind: 'hamlet', x: 900, z: -400, y: 80, worth: 1.2, danger: 0.4 }], power: 1, shadow: 0.3, spawn: { x: 0, z: 0 }, homes: [{ x: 50, z: 50 }] });
-  const a = mk(), t0 = performance.now(); run(a, 30, ctx); const ms = performance.now() - t0;
-  assert.ok(ms / 30 < 20, 'per simulated day ' + (ms / 30).toFixed(2) + ' ms');
+  const a = mk(); run(a, 30, ctx);
+  assert.ok([...a.E.values()].every(e => e.woke >= 0), 'every empire awake after a month');
   const b = mk(); run(b, 12, ctx); const saved = JSON.parse(JSON.stringify(b.save()));
   const c = new EmpireSim(); c.load(saved);
   run(b, 6, ctx); run(c, 6, ctx);
   assert.deepEqual(JSON.parse(JSON.stringify(c.save())), JSON.parse(JSON.stringify(b.save())), 'a loaded world goes on exactly as the one that kept running');
-  console.log('empire sim perf:', JSON.stringify({ msPerDay8: +(ms / 30).toFixed(3) }));
 });
 
 // ---------- the world arc ----------
@@ -488,7 +477,10 @@ test('raiders path through rooms, doors and stairs to prey out of sight', async 
   assert.equal(lineOfSight(w, e.pos, prey.pos), false);
   const out = raidSteer(E, e, { game: g, target: false }, { mx: -1, mz: 0 });
   assert.ok(out && Number.isFinite(out.mx), 'steered');
-  assert.ok(e.vai.path && e.vai.path.some(p => p[0] === 0 && p[2] === 3), 'its path goes through the doorway');
+  // the shared nav (corner waypoints) when the parity package is loaded, else the villagers' A* (every cell)
+  const P = e.nav?.path || e.vai?.path || e.path || [];
+  const via = P.some(p => p[0] === 0 && p[2] === 3) || P.some((p, i) => i > 0 && p[2] === 3 && P[i - 1][2] === 3 && Math.min(p[0], P[i - 1][0]) <= 0 && Math.max(p[0], P[i - 1][0]) >= 0);
+  assert.ok(via, 'its path goes through the doorway: ' + JSON.stringify(P));
   const free = raidSteer(E, Object.assign(e, { pos: new THREE.Vector3(3.5, 101, 1.5), ai: {} }), { game: g, target: false }, { mx: 0, mz: 1 });
   assert.deepEqual(free, { mx: 0, mz: 1 }, 'in sight: its own way');
 });
@@ -590,4 +582,71 @@ test('mirror magus (illusioner analogue): 32 hp, blindness on the player, four s
   const img = spawned[0]; let gone = false; const E2 = { damage: () => { gone = true; } };
   for (let k = 0; k < MIRROR.imageLife + 2; k++) AI.mirror_image(E2, img, { face() {} });
   assert.ok(gone, 'images fade');
+});
+
+test('squad paths: with the shared nav service (SERVICES.nav), raiders and followers plan through doors, up stairs and round walls', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  await import('../src/systems/parity/ai/more.js');
+  const { SERVICES } = await import('../src/registry.js');
+  const { steer, sharedGet } = await import('../src/army/squad.js');
+  const { raidSteer } = await import('../src/mobs/empire.js');
+  assert.ok(SERVICES.nav?.navigate, 'nav service');
+  const w = FakeWorld.flat(B.stone, 100);
+  for (let x = 0; x <= 6; x++) for (let z = 0; z <= 6; z++) for (let y = 101; y <= 104; y++) if (x === 0 || x === 6 || z === 0 || z === 6 || y === 104) w.set(x, y, z, B.cobblestone);
+  w.set(0, 101, 3, 90); w.set(0, 102, 3, 91);
+  // a stair up to a loft inside: two steps to y 102
+  w.set(3, 101, 5, B.cobblestone); w.set(4, 101, 5, B.cobblestone); w.set(4, 102, 5, B.cobblestone);
+  const g = { world: w, ticks: 1, rules: { difficulty: 'normal' }, player: { pos: new THREE.Vector3(100, 101, 100) } };
+  const mk = (x, z, raid) => ({ id: Math.random(), pos: new THREE.Vector3(x, 101, z), def: { raider: true, h: 1.95 }, h: 1.95, ai: {}, raid });
+  const e = mk(10.5, 3.5, 'r');
+  const r = steer(g, e, 3.5, 101, 3.5, { doors: 'open' });
+  assert.ok(r && e.nav?.path?.length, 'a path');
+  // waypoints are corners: a segment along z = 3 crossing x = 0 goes through the door
+  const through = P => (P || []).some((p, i) => i > 0 && p[2] === 3 && P[i - 1][2] === 3 && Math.min(p[0], P[i - 1][0]) <= 0 && Math.max(p[0], P[i - 1][0]) >= 0);
+  assert.ok(through(e.nav.path), 'through the doorway: ' + JSON.stringify(e.nav.path));
+  const shut = mk(10.5, 3.5, null); steer(g, shut, 3.5, 101, 3.5, { doors: null });
+  assert.ok(!through(shut.nav?.path), 'a closed door blocks a body that cannot open it');
+  // a raider hunting folk out of sight uses the same service
+  const prey = { pos: new THREE.Vector3(3.5, 101, 3.5), def: { folk: true }, dead: 0 };
+  g.ticks = 40; const rd = mk(10.5, 3.5, 'r'); const out = raidSteer({ list: [prey, rd] }, rd, { game: g, target: false }, { mx: -1, mz: 0 });
+  assert.ok(out && rd.nav?.path?.length, 'raider path via nav');
+  assert.equal(typeof sharedGet(g), 'function');
+});
+
+test('occupied castles: a holding of the nearest power, garrisoned from its post markers; slaying the lieutenant frees it', () => {
+  const p = fakePlayer(1500, 0, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
+  const { g, E } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4501 }], players: [p] });
+  const castle = { kind: 'castle', type: 'castle', x: 1500, z: 0, y: GROUND, id: 77701, r: 75, state: 'occupied' };
+  g.gen.st.near = (dim) => (dim === 0 ? [castle] : []);
+  const plan = g.gen.st.planOf(castle);
+  assert.ok(plan.occupied && plan.occupied.posts.length, 'the castle plan carries its garrison posts');
+  sys().load(undefined);
+  for (let t = 0; t < 24000 * 3; t += 20) { g.ticks = t; sys().tick(g); }
+  const info = EMP.EMPIRES.sites[77701], e = EMP.EMPIRES.sim.E.get(4501);
+  assert.ok(info && info.kind === 'holding' && info.emp === 4501, 'held by the nearest power');
+  assert.ok(e.outposts.some(o => o.id === 77701 && o.holding), 'it counts in the empire as an outpost-like holding');
+  const band = E.list.filter(o => o.emp === 4501 && !o.dead && Math.hypot(o.pos.x - 1500, o.pos.z) < 120);
+  const lt = E.list.find(o => o.lieutenant === 77701);
+  assert.ok(band.length >= 3 && lt, 'a garrison and its lieutenant: ' + band.map(o => o.type));
+  const army = e.army; lt.dead = 1; g.events.emit('kill', lt);
+  assert.ok(info.freed && !e.outposts.some(o => o.id === 77701), 'freed');
+  assert.ok(g.events.log.some(x => x[0] === 'empire' && x[1] === 'freed' && x[2].id === 77701), 'the realm is told');
+  assert.ok(e.army <= army && EMP.EMPIRES.arc.freed[77701]);
+  const before = E.list.length; for (let k = 0; k < 40; k++) { g.ticks += 20; sys().tick(g); }
+  assert.ok(E.list.length <= before, 'no new garrison after it is freed');
+});
+
+test('world arc: the world starts alive; shadow stays in the seats\' regions; light rests high and comes back', async () => {
+  const { LIGHT_BASE, DORMANT_SHARE, FRONT } = await import('../src/world/arc.js');
+  const A = new Arc();
+  assert.ok(A.light >= 0.6 && A.shadow <= 0.1, 'alive from the first day: light ' + A.light);
+  assert.ok(DORMANT_SHARE >= 0.1 && DORMANT_SHARE <= 0.15, 'dormant places are a minority');
+  A.note('home'); A.note('iron');
+  for (let h = 0; h < 24 * 60; h++) A.hour([{ id: 1, x: 3000, z: 0, awake: true, fallen: false }, { id: 2, x: -4000, z: 2000, awake: true, fallen: false }]);
+  assert.ok(A.fronts[1].r <= FRONT.max && A.shadowAt(3000 - FRONT.max - 50, 0) === 0, 'the front is the seat\'s own region');
+  assert.equal(A.shadowAt(0, 0), 0, 'the heartland is untouched');
+  assert.ok(A.light >= 0.5, 'two months of awake empires do not make the world dead: light ' + A.light.toFixed(2));
+  A.event('raidLost', 5); const low = A.light;
+  for (let h = 0; h < 24 * 20; h++) A.hour([]);
+  assert.ok(A.light > low && Math.abs(A.light - LIGHT_BASE) < 0.12, 'light drifts back toward the living world');
 });

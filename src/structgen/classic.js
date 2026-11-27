@@ -6,7 +6,7 @@
 // overgrown (jungle, swamp), on a mountain ledge, and rarely a giant frame. Story: one of the gates the
 // Sundering tore open; it went cold when the war ended.
 import { BY_NAME as B } from '../blocks.js';
-import { Plan, Rand, H } from './core.js';
+import { Plan, Rand, H, SKIP } from './core.js';
 import { storyFor } from './story.js';
 import { biomeGroup } from './palette.js';
 
@@ -73,11 +73,13 @@ export function planOceanRuin(site, T, seed) {
   const big = rng.chance(0.3), n = big ? rng.int(3, 6) : 1, mats = warm ? [B.sandstone, B.cut_sandstone ?? B.sandstone, B.sandstone] : [B.stone_bricks, B.cracked_stone_bricks, B.mossy_stone_bricks];
   plan.variant = (warm ? 'warm' : 'cold') + (big ? '_big' : '_small');
   const rooms = [];
-  for (let k = 0; k < n; k++) { const a = rng.f() * 6.283, d = k ? rng.int(8, 16) : 0; rooms.push([Math.round(site.x + Math.cos(a) * d), Math.round(site.z + Math.sin(a) * d), rng.int(2, big ? 5 : 3), rng.int(2, 4)]); }
+  for (let k = 0; k < n; k++) { const a = rng.f() * 6.283, d = k ? rng.int(8, 16) : 0; rooms.push([Math.round(site.x + Math.cos(a) * d), Math.round(site.z + Math.sin(a) * d), rng.int(2, big ? 5 : 4), rng.int(2, 5), rng.int(2, big ? 5 : 4), rng.pick(['box', 'box', 'round', 'apse'])]); }   // each room its own size, height and plan
   site.r = big ? 24 : 10;
-  for (const [cx, cz, hw, wh] of rooms) {
-    plan.op(cx - hw, -64, cz - hw, cx + hw, 400, cz + hw, c => c.cols(cx - hw, cz - hw, cx + hw, cz + hw, (x, z) => {
-      const g = c.ground(x, z), e = Math.abs(x - cx) === hw || Math.abs(z - cz) === hw, top = e ? Math.floor(wh * (0.4 + H(x, 1, z, plan.id) * 0.8)) : 0;
+  for (const [cx, cz, hw, wh, hd, shape] of rooms) {
+    const inside = (x, z, a, b2) => shape === 'round' ? ((x - cx) / (a + 0.5)) ** 2 + ((z - cz) / (b2 + 0.5)) ** 2 <= 1 : shape === 'apse' ? (z - cz <= 0 ? Math.abs(x - cx) <= a : ((x - cx) / (a + 0.5)) ** 2 + ((z - cz) / (b2 + 0.5)) ** 2 <= 1) : Math.abs(x - cx) <= a && Math.abs(z - cz) <= b2;
+    plan.op(cx - hw, -64, cz - hd, cx + hw, 400, cz + hd, c => c.cols(cx - hw, cz - hd, cx + hw, cz + hd, (x, z) => {
+      if (!inside(x, z, hw, hd)) return;
+      const g = c.ground(x, z), e = !inside(x, z, hw - 1, hd - 1), top = e ? Math.floor(wh * (0.4 + H(x, 1, z, plan.id) * 0.8)) : 0;
       c.set(x, g, z, mats[Math.floor(H(x, 0, z, plan.id + 1) * 3)]);
       for (let k = 1; k <= top; k++) if (H(x, k, z, plan.id + 2) > 0.25) c.set(x, g + k, z, mats[Math.floor(H(x, k, z, plan.id + 3) * 3)]);
       if (!e && H(x, 9, z, plan.id) < 0.15) c.set(x, g + 1, z, warm ? (B.loose_sand ?? B.sand) : (B.loose_gravel ?? B.gravel));   // brushable sand and gravel
@@ -90,30 +92,43 @@ export function planOceanRuin(site, T, seed) {
 
 // ---------- buried treasure: a chest under the beach sand; the charts in wrecks and ruins lead here ----------
 export function planBuriedTreasure(site, T, seed) {
-  const plan = new Plan(site, T), rng = new Rand(site.id, 8301, seed), g = T.ground(site.x, site.z), y = g - rng.int(2, 4);
+  const plan = new Plan(site, T), rng = new Rand(site.id, 8301, seed);
+  // parameters: where under the sand, how deep, and the signs above (a cross of stones, a driftwood log, bones, nothing)
+  const x = site.x + rng.int(-2, 2), z = site.z + rng.int(-2, 2), g = T.ground(x, z), y = g - rng.int(2, 5);
+  const sign = rng.wpick({ none: 2, cross: 2, log: 1.5, bones: 1, cairn: 1 }), arm = rng.int(1, 2), la = rng.int(0, 3), ll = rng.int(2, 4), lo = rng.int(-3, 3);
   plan.story = storyFor('shipwreck', rng.sub(1), { ruined: true });
-  plan.op(site.x, y, site.z, site.x, g, site.z, c => { c.set(site.x, y, site.z, B.chest); for (let q = y + 1; q <= g; q++) c.set(site.x, q, site.z, B.sand); });
-  plan.mark(site.x, y, site.z, { t: 'chest', table: 'buried_treasure', kind: 'buried_treasure' });
-  site.r = 4; plan.treasure = [site.x, y, site.z];
+  plan.op(x - 5, y, z - 5, x + 5, g + 3, z + 5, c => {
+    c.set(x, y, z, B.chest); for (let q = y + 1; q <= g; q++) c.set(x, q, z, B.sand);
+    // the dug-over sand above it: a patch of its own shape (the only sign some treasures have)
+    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) if ((a || b) && H(x + a, 3, z + b, site.id) < 0.45 - Math.hypot(a, b) * 0.1) { const gg = c.ground(x + a, z + b); c.set(x + a, gg, z + b, B.loose_sand ?? B.sand); }
+    if (sign === 'cross') for (let k = -arm; k <= arm; k++) { c.set(x + k, c.ground(x + k, z + k), z + k, B.gravel); c.set(x + k, c.ground(x + k, z - k), z - k, B.gravel); }
+    else if (sign === 'log') { const [dx, dz] = [[1, 0], [0, 1], [1, 0], [0, 1]][la]; for (let k = 0; k < ll; k++) { const a = x + lo * dz + dx * k, b = z + lo * dx + dz * k; c.soft(a, c.ground(a, b) + 1, b, B.oak_log); } }
+    else if (sign === 'bones') { for (let k = 0; k < 3; k++) { const a = x + Math.round((H(site.id, k, 1, 9) - 0.5) * 6), b = z + Math.round((H(site.id, k, 2, 9) - 0.5) * 6); c.soft(a, c.ground(a, b) + 1, b, B.bone_pile ?? B.gravel); } }
+    else if (sign === 'cairn') { const a = x + lo, b = z - lo; c.soft(a, c.ground(a, b) + 1, b, B.cobblestone); if (arm > 1) c.soft(a, c.ground(a, b) + 2, b, B.cobblestone); }
+  });
+  plan.mark(x, y, z, { t: 'chest', table: 'buried_treasure', kind: 'buried_treasure' });
+  site.r = 6; plan.treasure = [x, y, z];
   return plan;
 }
 
 // ---------- desert well: a sandstone basin with water and a little roof; brushable sand round it ----------
 export function planDesertWell(site, T, seed) {
-  const plan = new Plan(site, T), rng = new Rand(site.id, 8401, seed), g = T.ground(site.x, site.z), x = site.x, z = site.z;
+  const plan = new Plan(site, T), rng = new Rand(site.id, 8401, seed), x = site.x + Math.floor(H(site.id, 1, 2, 13) * 7) - 3, z = site.z + Math.floor(H(site.id, 3, 4, 13) * 7) - 3, g = T.ground(x, z);
   plan.story = storyFor('desert_ruin', rng.sub(1), { ruined: true });
   // each well its own: depth, roof (slab canopy, flat stone, or none: fallen), a bucket left, sand drifts
-  const depth = rng.int(2, 5), roofK = rng.wpick({ slab: 3, flat: 1, fallen: 1 }), drift = rng.range(0.2, 0.7);
-  plan.op(x - 3, g - 6, z - 3, x + 3, g + 4, z + 3, c => {
-    for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { c.set(x + a, g, z + b, B.sandstone); c.box(x + a, g + 1, z + b, x + a, g + 4, z + b, 0); }
+  const depth = rng.int(2, 5), roofK = rng.wpick({ slab: 3, flat: 1, fallen: 1 }), drift = rng.range(0.2, 0.7), pr = rng.int(2, 3), ph = rng.int(2, 3), erode = rng.range(0.1, 0.4);
+  plan.op(x - 4, g - 6, z - 4, x + 4, g + 5, z + 4, c => {
+    for (let a = -pr; a <= pr; a++) for (let b = -pr; b <= pr; b++) { if ((Math.abs(a) === pr || Math.abs(b) === pr) && Math.abs(a) + Math.abs(b) > 2 && H(x + a, 4, z + b, plan.id) < erode) continue; c.set(x + a, g, z + b, B.sandstone); c.box(x + a, g + 1, z + b, x + a, g + 5, z + b, 0); }
     for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) if ((Math.abs(a) === 3 || Math.abs(b) === 3) && H(x + a, 2, z + b, plan.id) < drift) c.soft(x + a, c.ground(x + a, z + b) + 1, z + b, B.sand);
     for (let q = g - depth; q < g - 2; q++) c.set(x, q, z, B.water);
     if (roofK === 'fallen') c.soft(x + 2, g + 1, z - 2, B.sandstone_slab ?? B.sandstone);
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { if (a || b) c.set(x + a, g + 1, z + b, B.sandstone_slab ?? B.sandstone); }
     for (let q = g - 2; q <= g; q++) c.set(x, q, z, B.water);
-    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (roofK !== 'fallen' || H(x + a, 3, z + b, plan.id) < 0.4) { c.set(x + a, g + 2, z + b, B.sandstone); c.set(x + a, g + 3, z + b, B.sandstone); }
-    if (roofK !== 'fallen') c.box(x - 1, g + 4, z - 1, x + 1, g + 4, z + 1, roofK === 'flat' ? B.sandstone : (B.sandstone_slab ?? B.sandstone));
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) if (roofK !== 'fallen' || H(x + a, 3, z + b, plan.id) < 0.4) { for (let q = 2; q <= ph + 1; q++) c.set(x + a, g + q, z + b, B.sandstone); }
+    if (roofK !== 'fallen') c.box(x - 1, g + ph + 2, z - 1, x + 1, g + ph + 2, z + 1, roofK === 'flat' ? B.sandstone : (B.sandstone_slab ?? B.sandstone));
     if (H(x, 7, z, plan.id) < 0.4) c.soft(x + 1, g + 1, z + 1, B.barrel);
+    // the desert creeping back: sand heaped on the platform and against the kerb, its own drift every time
+    for (let a = -4; a <= 4; a++) for (let b = -4; b <= 4; b++) { const d = Math.max(Math.abs(a), Math.abs(b)); if (d < 2) continue; const hh = H(x + a, 9, z + b, plan.id + site.id); if (hh < drift * 0.55) { const gg = c.ground(x + a, z + b); const top = d <= pr ? g + 1 : gg + 1; c.soft(x + a, top, z + b, B.sand); if (hh < drift * 0.15) c.soft(x + a, top + 1, z + b, B.sand); } }
     for (const [a, b] of [[2, 0], [-2, 1], [0, -2]]) if (H(x + a, 1, z + b, plan.id) < 0.6) c.set(x + a, g - 1, z + b, B.loose_sand ?? B.sand);
   });
   site.r = 4;
@@ -123,19 +138,24 @@ export function planDesertWell(site, T, seed) {
 // ---------- fossils: a buried skeleton of bone blocks (and sometimes coal where the flesh was) ----------
 export function planFossil(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 8501, seed), g = T.ground(site.x, site.z), y = g - rng.int(9, 22), along = rng.chance(0.5);
-  const L = rng.int(6, 12), coal = rng.chance(0.3);
-  plan.op(site.x - L, y - 3, site.z - L, site.x + L, y + 6, site.z + L, c => {
+  const L = rng.int(6, 14), coal = rng.chance(0.3);
+  // the beast: spine curve (amplitude, phase), rib span and spacing, a skull at one end, its own tilt
+  const amp = rng.range(0, 1.8), ph = rng.f() * 6.283, ribK = rng.int(2, 4), ribEvery = rng.int(2, 3), skull = rng.chance(0.6), head = rng.pick([-1, 1]), tilt = rng.range(-0.25, 0.25);
+  plan.op(site.x - L - 3, y - 6, site.z - L - 3, site.x + L + 3, y + 9, site.z + L + 3, c => {
     for (let t = -L / 2; t <= L / 2; t++) {
-      const sx = along ? site.x + Math.round(t) : site.x, sz = along ? site.z : site.z + Math.round(t);
-      c.set(sx, y, sz, B.ancient_bone_block);                                                    // spine
-      if (Math.round(t) % 2 === 0 && Math.abs(t) < L / 2 - 1) for (let k = 1; k <= 3; k++) for (const sgn of [-1, 1]) {           // ribs
-        const rx = along ? sx : sx + sgn * k, rz = along ? sz + sgn * k : sz, ry = y + (k === 3 ? -1 : k === 1 ? 1 : 2);
+      const bend = Math.round(Math.sin(t / L * 3.1 + ph) * amp), yy = y + Math.round(t * tilt);
+      const sx = along ? site.x + Math.round(t) : site.x + bend, sz = along ? site.z + bend : site.z + Math.round(t);
+      c.set(sx, yy, sz, B.ancient_bone_block);                                                   // spine
+      const kr = Math.max(1, ribK - (Math.abs(t) > L / 3 ? 1 : 0));
+      if (Math.round(t) % ribEvery === 0 && Math.abs(t) < L / 2 - 1) for (let k = 1; k <= kr; k++) for (const sgn of [-1, 1]) {   // ribs
+        const rx = along ? sx : sx + sgn * k, rz = along ? sz + sgn * k : sz, ry = yy + (k === kr ? -1 : k === 1 ? 1 : 2);
         if (H(rx, ry, rz, plan.id) > 0.15) c.set(rx, ry, rz, B.ancient_bone_block);
-        if (coal && k === 2 && H(rx, 9, rz, plan.id) < 0.5) c.set(along ? sx : sx + sgn, y + 1, along ? sz + sgn : sz, B.coal_ore);
+        if (coal && k === 2 && H(rx, 9, rz, plan.id) < 0.5) c.set(along ? sx : sx + sgn, yy + 1, along ? sz + sgn : sz, B.coal_ore);
       }
     }
+    if (skull) { const e = head * Math.round(L / 2 + 1), cx = along ? site.x + e : site.x, cz = along ? site.z : site.z + e, cy = y + Math.round(e * tilt); for (let a = -1; a <= 1; a++) for (let b = 0; b <= 1; b++) for (let q = 0; q <= 1; q++) if (H(cx + a, cy + q, cz + b, plan.id + 3) > 0.3) c.set(along ? cx + b * head : cx + a, cy + q, along ? cz + a : cz + b * head, B.ancient_bone_block); }
   });
-  site.r = L + 2;
+  site.r = L + 3;
   return plan;
 }
 
@@ -195,16 +215,23 @@ export function planValleyGate(site, T, seed) {
 
 // ---------- the classic small dungeon: one mossy room, a spawner cage, one or two chests ----------
 export function planDungeonRoom(site, T, seed) {
-  const plan = new Plan(site, T), rng = new Rand(site.id, 9201, seed), y = site.y, x = site.x, z = site.z;
+  const plan = new Plan(site, T), rng = new Rand(site.id, 9201, seed), y = site.y + Math.floor(H(site.id, 7, 8, 17) * 3) - 1, x = site.x + Math.floor(H(site.id, 1, 2, 17) * 5) - 2, z = site.z + Math.floor(H(site.id, 3, 4, 17) * 5) - 2;
   plan.story = storyFor('dungeon', rng.sub(1), { ruined: true });
-  const hx = rng.int(2, 3), hz = rng.int(2, 3);
-  plan.op(x - hx - 1, y - 1, z - hz - 1, x + hx + 1, y + 4, z + hz + 1, c => c.box(x - hx - 1, y - 1, z - hz - 1, x + hx + 1, y + 4, z + hz + 1, (a, q, b) => {
-    const wall = Math.abs(a - x) === hx + 1 || Math.abs(b - z) === hz + 1 || q === y - 1 || q === y + 4;
-    return wall ? (H(a, q, b, plan.id) < (q === y - 1 ? 0.7 : 0.4) ? B.mossy_cobblestone : B.cobblestone) : 0;
+  // parameters: the room's half sizes and height, the breaches where the caves broke in, a fallen pillar, clutter
+  const hx = rng.int(2, 4), hz = rng.int(2, 4), h = rng.int(3, 5), breaches = rng.int(0, 3), moss = rng.range(0.25, 0.8), clutter = rng.range(0.03, 0.15);
+  const br = Array.from({ length: breaches }, () => [rng.int(0, 3), rng.f(), rng.int(1, 2)]);
+  const broken = (a, q, b) => br.some(([side, t, w]) => { const along = side < 2 ? b - (z - hz) : a - (x - hx), len = side < 2 ? 2 * hz : 2 * hx, onSide = side === 0 ? a === x + hx + 1 : side === 1 ? a === x - hx - 1 : side === 2 ? b === z + hz + 1 : b === z - hz - 1; return onSide && Math.abs(along - Math.round(t * len)) <= w && q >= y && q <= y + 1 + w; });
+  plan.op(x - hx - 2, y - 2, z - hz - 2, x + hx + 2, y + h + 1, z + hz + 2, c => c.box(x - hx - 2, y - 2, z - hz - 2, x + hx + 2, y + h + 1, z + hz + 2, (a, q, b) => {
+    // the shell is rough: masonry bulges into the rock round it, its own pattern every time
+    if (Math.abs(a - x) === hx + 2 || Math.abs(b - z) === hz + 2 || q === y - 2 || q === y + h + 1) return H(a, q, b, plan.id + 9) < 0.3 ? B.cobblestone : SKIP;
+    const wall = Math.abs(a - x) === hx + 1 || Math.abs(b - z) === hz + 1 || q === y - 1 || q === y + h;
+    if (wall && broken(a, q, b)) return 0;
+    if (!wall) return q === y && H(a, q, b, plan.id + 5) < clutter ? (H(a, 2, b, plan.id) < 0.5 ? (B.bone_pile ?? 0) : (B.cobweb ?? 0)) : 0;
+    return H(a, q, b, plan.id) < (q === y - 1 ? moss + 0.2 : moss) ? B.mossy_cobblestone : B.cobblestone;
   }));
   plan.put(x, y, z, B.spawner_cage); plan.mark(x, y, z, { t: 'cage', mob: rng.pick(['crawler', 'mirewalker', 'bones']) });
   const n = rng.chance(0.5) ? 2 : 1;
-  for (let k = 0; k < n; k++) { const cx = k ? x + hx : x - hx, cz = k ? z - hz : z + hz; plan.put(cx, y, cz, B.chest); plan.mark(cx, y, cz, { t: 'chest', table: 'dungeon', kind: 'dungeon_room' }); }
-  site.r = 6;
+  for (let k = 0; k < n; k++) { const side = rng.int(0, 3), t = rng.int(-1, 1), cx = side === 0 ? x + hx : side === 1 ? x - hx : x + t * (hx - 1), cz = side === 2 ? z + hz : side === 3 ? z - hz : z + t * (hz - 1); if (cx === x && cz === z) continue; plan.put(cx, y, cz, B.chest); plan.mark(cx, y, cz, { t: 'chest', table: 'dungeon', kind: 'dungeon_room' }); }
+  site.r = 7;
   return plan;
 }

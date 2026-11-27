@@ -6,6 +6,23 @@
 // anchor), and `skirmish` runs both sides headless for balance tests and abstract fights far from players.
 // Pure logic: no three.js, no document.
 import { armorReduce, TAMING } from '../balance.js';
+import { SERVICES, HOOKS } from '../registry.js';
+
+// ---------- moving a member: one path service for both sides ----------
+// SERVICES.nav (src/systems/parity/ai/nav.js: A* over a shared section block cache, doors by the body's profile,
+// stairs, falls, hazards) when it is loaded, else the mobSteer hooks, else null (walk straight). doors: 'open'
+// (followers, raiders in a raid) or 'break' (a vindicator-like raider on Hard) - nav plans through them.
+export function steer(g, e, tx, ty, tz, { doors = null, repath } = {}) {
+  const nav = SERVICES.nav;
+  if (nav?.navigate && g?.world) {
+    if (doors !== null) { const p = e.prof ||= nav.profileOf(e); if (p.doors !== doors) { p.doors = doors; if (e.nav) e.nav.at = -1e9; } }
+    const r = nav.navigate(g, e, tx, ty, tz, repath ? { repath } : {});
+    if (r && Number.isFinite(r.mx)) return r;
+  }
+  for (const h of HOOKS.mobSteer) { const r = h(g, e, tx, ty, tz); if (r) return r; }
+  return null;
+}
+export const sharedGet = g => (SERVICES.nav?.cachedGet && g?.world ? SERVICES.nav.cachedGet(g.world) : (x, y, z) => g.world.get(x, y, z));
 
 export const ORDERS = ['follow', 'hold', 'guard', 'attack', 'retreat'];
 export const SQUAD = {

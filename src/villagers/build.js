@@ -65,6 +65,12 @@ function finish(cap, get, room) {
   clear.sort((a, c) => c[1] - a[1]); solid.sort((a, c) => a[1] - c[1] || a[0] - c[0] || a[2] - c[2]); late.sort((a, c) => a[1] - c[1]);
   return clear.concat(solid, late);
 }
+// steps from cells planned elsewhere (a worker): flat [x, y, z, b, ...], diffed against the live world here
+export function stepsFromCells(cells, get, room = null) {
+  const cap = capture(get);
+  for (let i = 0; i + 3 < cells.length; i += 4) cap.m.set(cells[i] + ',' + cells[i + 1] + ',' + cells[i + 2], cells[i + 3]);
+  return finish(cap, get, room);
+}
 // rasterising a whole house takes a few milliseconds: done a column at a time inside the tick budget instead.
 // A plan's ops are clipped to the query box, so columns give exactly the blocks of one big emit.
 const PLANS = new Map();                                   // job id -> { plan, cap, cols, ci, room } (not saved)

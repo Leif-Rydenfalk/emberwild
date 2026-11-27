@@ -10,6 +10,7 @@ import { BLOCKS } from '../blocks.js';
 import { growArbor } from './arbor.js';
 import { orientedId } from '../orient.js';
 import { UNDER } from './litter.js';
+import { FRUIT_OF, BLOSSOM_OF } from './interact.js';
 
 export const EXTENT = 10, GEXTENT = 15, UEXTENT = 5;
 const P_DECO = 1, P_LEAF = 2, P_LOG = 4;
@@ -202,6 +203,7 @@ function buildModelInner(S, r) {
   hollow(M, S, r, g);
   const dist = settle(M);
   undersides(M);
+  fruiting(M, S, r);
   deco(M, S, r, g, dist);
   return { m: M.freeze(), height: g.height, top: [0, g.top, 0] };
 }
@@ -244,6 +246,24 @@ function undersides(M) {
     if ((v & 7) !== P_LEAF || KY(k) < 1 || GV[k + U] !== 0) continue;
     const id = v >> 3; if (id !== last) { last = id; lu = UNDER.get(id) || 0; }
     if (lu) GV[k] = lu << 3 | P_LEAF;
+  }
+}
+
+// fruit-bearing woods (oak, beech: apples; cherry: cherries) show some ripe fruit on the crown's underside
+function fruiting(M, S, r) {
+  if (!FRUIT_OF.size || (S.age ?? 1) < 0.9) return;
+  const plain = S.leaves && S.leaves[0], fid = FRUIT_OF.get(plain); if (!fid) return;
+  // wild fruit trees (orchard species) carry far more fruit, on the underside and the outer sides; one in
+  // four is in flower instead (blossom on the top and sides)
+  const bl = S.blossom && BLOSSOM_OF.get(plain);
+  const keys = M.m.keys32(), U = K(0, -1, 0) - K(0, 0, 0), UP = -U, SX = K(1, 0, 0) - K(0, 0, 0), SZ = 1;
+  const pU = S.orchard ? 0.22 : 0.06, pS = S.orchard ? 0.08 : 0;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], v = GV[k];
+    if ((v & 7) !== P_LEAF) continue;
+    const under = GV[k + U] === 0 && BLOCKS[v >> 3]?.underOf, side = GV[k + SX] === 0 || GV[k - SX] === 0 || GV[k + SZ] === 0 || GV[k - SZ] === 0;
+    if (bl) { if ((GV[k + UP] === 0 || side) && !under && r() < 0.3) GV[k] = bl << 3 | P_LEAF; continue; }
+    if (under ? r() < pU : side && pS && r() < pS) GV[k] = fid << 3 | P_LEAF;
   }
 }
 

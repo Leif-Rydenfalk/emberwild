@@ -13,6 +13,10 @@ Type=simple
 WorkingDirectory=%h/dev/emberwild
 ExecStart=/usr/bin/env node --max-old-space-size=512 server-mp/main.js --world emberwild --seed 42 --host 127.0.0.1 --port 8766
 Environment=NODE_ENV=production
+# fewer malloc arenas: worker threads otherwise hold on to hundreds of MB of freed memory
+Environment=MALLOC_ARENA_MAX=2
+# scale mode (hundreds+ players): gateway + region servers, e.g. one per spare core; raise MemoryMax to ~1 GB per region
+# ExecStart=/usr/bin/env node --max-old-space-size=1024 server-mp/main.js --world emberwild --seed 42 --host 127.0.0.1 --port 8766 --workers 4 --simr 3
 # EW_MP_OPS=Leif makes Leif the operator (/give, /tp, /time, /gamemode, /kick, /save)
 Environment=EW_MP_OPS=Leif
 Restart=on-failure

@@ -617,3 +617,291 @@ test('gear shows: tools in workers\' hands and armour on guards, by the settleme
   equip(g2, 0.3, true); assert.equal(g2.gear.armor, 'leather', 'a poorer place: poorer armour');
   assert.ok(!g2.model.root.children.some(c => c.material?.color && '#' + c.material.color.getHexString() === ARMOR_COLOR.skycrystal), 'the old pieces are taken off');
 });
+
+test('walking on the shared navigation: round a wall, through a door it opens and closes behind it', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { Entities } = await import('../src/entities.js');
+  const { SYSTEMS, SERVICES } = await import('../src/registry.js');
+  const { Effects } = await import('../src/effects.js');
+  await import('../src/systems/parity/ai/more.js');
+  assert.ok(SERVICES.nav?.navigate, 'SERVICES.nav is there');
+  const { FOLK_STATE, makeFolk } = await import('../src/mobs/folk.js');
+  const V = await import('../src/villagers/index.js');
+  FOLK_STATE.settlements = {}; V.resetVillagers();
+  const { BLOCKS: BL, BED } = await import('../src/blocks.js');
+  const Y = 100, w = new FakeWorld({ fill: (x, y) => (y > Y ? 0 : y === Y ? B.grass : B.dirt) }); w.dim = 0;
+  // a closed hut with one door on its +z wall, the bed inside; a wall outside between the folk and the hut
+  for (let x = 10; x <= 16; x++) for (let z = -3; z <= 3; z++) for (let y = Y + 1; y <= Y + 4; y++) if (x === 10 || x === 16 || z === -3 || z === 3 || y === Y + 4) w.set(x, y, z, B.cobblestone);
+  const door0 = BL.findIndex(d => d?.door && !d.door.open && !d.door.up && d.door.axis === 0);
+  w.set(13, Y + 1, 3, door0); w.set(13, Y + 2, 3, door0 + 1);
+  w.set(13, Y + 1, 0, BED[0][0]); w.set(13, Y + 1, -1, BED[1][0]);
+  for (let z = -6; z <= 6; z++) for (let y = Y + 1; y <= Y + 2; y++) w.set(5, y, z, B.stone);
+  const player = { pos: new THREE.Vector3(0, Y + 1, 8), vel: new THREE.Vector3(), mode: 'survival', dead: false, hurt() { return true; }, held: () => null, addXp() {}, consumeHeld() {} };
+  player.fx = new Effects(player);
+  const toggles = [];
+  const g = { scene: { add() {} }, world: w, player, events: { on() {}, emit() {} }, ticks: 0, time: 15000, daylight: 0.1, seed: 3, rules: { difficulty: 'peaceful' }, schedule() {},
+    audio: { play() {}, mob() {} }, particles: { burst() {}, spark() {} }, ui: {}, gen: { column: () => ({ biome: 'plains' }) },
+    toggleDoor(x, y, z) { const id = w.get(x, y, z), d = BL[id]?.door; if (!d) return; const fam = id - (d.axis * 4 + d.open * 2 + d.up), by = d.up ? y - 1 : y, base = fam + d.axis * 4 + (1 - d.open) * 2; w.setMany([[x, by, z, base], [x, by + 1, z, base + 1]]); toggles.push(!d.open); } };
+  g.entities = new Entities(g); g.entities.spawning = () => {}; g.entities.dropItem = () => {};
+  const s = V.newSettlement(g, 'ham:0,101,0', [0, Y + 1, 0], 24); s.vx.founded = true;
+  const v = makeFolk(4242, null, s.id); v.bed = [13, Y + 1, 0]; v.n = freshNeeds(1); v.n.rest = 0.1; s.folk.push(v);
+  const { spawnFolk } = await import('../src/mobs/folk.js'); const e = spawnFolk(g, v, [0, Y, 0]);
+  const folkSys = SYSTEMS.find(x => x.name === 'folk');
+  let inside = false, stuckFrames = 0, lastX = e.pos.x, lastZ = e.pos.z;
+  for (let t = 0; t < 2400 && !inside; t++) {
+    g.ticks++; g.time = (g.time + 1) % 24000; g.entities.tick(); V.villagersSystem.tick(g);
+    inside = e.pos.x > 11 && e.pos.x < 16 && e.pos.z > -3 && e.pos.z < 3;
+    if (t % 20 === 0) { if (Math.hypot(e.pos.x - lastX, e.pos.z - lastZ) < 0.05) stuckFrames++; lastX = e.pos.x; lastZ = e.pos.z; }
+  }
+  assert.ok(inside, `reached its bed inside the hut: ${e.pos.x.toFixed(1)}, ${e.pos.z.toFixed(1)} toggles ${toggles} door ${JSON.stringify(BL[w.get(13, Y + 1, 3)].door)} act ${JSON.stringify(v.act)} nav ${JSON.stringify(e.nav?.path)}`);
+  assert.ok(toggles.includes(true), 'it opened the door');
+  for (let t = 0; t < 200; t++) { g.ticks++; g.entities.tick(); V.villagersSystem.tick(g); }
+  assert.ok(toggles.includes(false) && !BL[w.get(13, Y + 1, 3)].door.open, 'and closed it behind itself');
+  assert.ok(stuckFrames < 10, 'no long stalls on the way: ' + stuckFrames);
+});
+
+test('real towns (structgen/town.js site.town): jobs from its buildings, workers at its doors, ruined houses rebuilt from its own plots', async () => {
+  const { planVillage } = await import('../src/structgen/village.js');
+  const { fakeTerrain } = await import('../src/structgen/terrain.js');
+  const T = fakeTerrain({ base: 70, amp: 2 });
+  const site = { type: 'settlement', kind: 'settlement', size: 'town', state: 'thriving', living: true, id: 4321, x: 0, z: 0, r: 60 };
+  site.plan = planVillage(site, T, 9);
+  assert.ok(T_.isTown(site) && T_.isTown({ type: 'settlement', size: 'village', town: { size: 'village' } }) && !T_.isTown({ type: 'settlement' }), 'every lived-in settlement with a town record');
+  const bl = T_.townBuildings(site), E = E_.newEconomy(bl, T_.townState(site), 1);
+  const jobs = new Set(E.b.flatMap(b => b.jobs));
+  for (const j of ['farmer', 'baker', 'smelter', 'merchant']) assert.ok(jobs.has(j), 'a town has its ' + j);
+  for (const b of bl.filter(x => x.door)) assert.ok(b.door[0] >= b.box.x0 - 1 && b.door[0] <= b.box.x1 + 1 && b.door[2] >= b.box.z0 - 1 && b.door[2] <= b.box.z1 + 1, 'a door on its building');
+  days(E, 10); assert.ok(E.hunger < 0.1 && E.made.bread > 0 && E.sold > 0, 'it feeds and trades itself');
+  // a rebuilding town: one of its fallen houses rebuilt from its own plot, block by block
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const rs = { type: 'village_ruin', kind: 'village_ruin', size: 'town', state: 'rebuilding', living: false, id: 4322, x: 0, z: 0, r: 60 };
+  rs.plan = planVillage(rs, T, 9);
+  assert.equal(T_.townState(rs), 'rebuilding');
+  const w = FakeWorld.flat(B.grass, 70), g = fakeGame(w, null);
+  g.gen.st = { T, seed: 9, planOf: s => s.plan }; g.gen.structureAt = () => rs;
+  const s = V.townSettlement(g, rs);
+  assert.ok(s.id.startsWith('town:') && s.vx.econ.state === 'rebuilding');
+  const b = s.vx.econ.b.find(x => x.ruined && x.box && x.house);
+  const { pieceFromPlan } = await import('../src/villagers/townpiece.js');
+  const piece = pieceFromPlan(rs.plan, rs, b.box, 9);
+  assert.ok(piece, 'the plot is found in the town\'s own layout');
+  const job = makeJob('t', 'repair', piece, (x, y, z) => w.get(x, y, z));
+  assert.ok(job.steps.length > 40, 'a house\'s worth of steps: ' + job.steps.length);
+  const bb = piece.plan.bb;
+  assert.ok(bb.x0 >= b.box.x0 - 12 && bb.x1 <= b.box.x1 + 12 && bb.z0 >= b.box.z0 - 12 && bb.z1 <= b.box.z1 + 12, 'only that building (its plot, yard and wings)');
+  assert.ok(job.steps.every(([x, , z]) => x >= bb.x0 && x <= bb.x1 && z >= bb.z0 && z <= bb.z1));
+  // the economy marks it raised; near a player its blocks go up as a job
+  b.ruined = false; b.progress = 1; g.player.pos = { x: b.box.x0, y: 71, z: b.box.z0 }; s.vx.dueTown = 0;
+  for (let k = 0; k < 5 && !s.vx.jobs.some(j => j.kind === 'repair'); k++) { g.ticks++; V.villagersSystem.tick(g); }   // (a cold first tick may be over the budget: upkeep waits)
+  const rj = s.vx.jobs.find(j => j.kind === 'repair');
+  assert.ok(rj && rj.planning, 'the builders ask for how it stood (a worker in the game, between ticks here)');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(!rj.planning && rj.steps.length > 40, 'and put it up in blocks: ' + rj.steps.length);
+});
+
+test('caravans walk the roads: the way is asked off the frame (gen.roadRoute), followed, and asked again after a load', async () => {
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const w = FakeWorld.flat(B.grass, 60), g = fakeGame(w, null); g.ticks = 1000;
+  let calls = 0;
+  // an L-shaped road: east along z = 0, then north along x = 300 (one point per block, y = the road surface)
+  g.gen.roadRoute = (ax, az, bx, bz) => { calls++; const pts = []; for (let x = ax; x <= bx; x++) pts.push([x, 61, az]); for (let z = az; z <= az + 200; z++) pts.push([bx, 61, z]); return { pts, len: pts.length }; };
+  let n = 0; const mk = (x, z, spec) => ({ type: 'settlement', kind: 'settlement', size: 'town', id: 800 + (n++), x, z, y: 60, r: 40, town: { size: 'town', state: 'thriving', buildings: bld(spec).map((b, i) => ({ ...b, box: [x - 30 + (i % 8) * 8, 60, z - 10 + Math.floor(i / 8) * 8, x - 25 + (i % 8) * 8, 66, z - 5 + Math.floor(i / 8) * 8], door: [2] })), centre: [x, 60, z] } });
+  const A = V.townSettlement(g, mk(0, 0, { field: 8, barn: 1, house: 6, market_stall: 1 }));
+  const Bt = V.townSettlement(g, mk(300, 200, { smithy: 2, mine: 1, house: 6, market_stall: 1 }));
+  g.player.pos = { x: 5000, y: 61, z: 5000 };
+  for (let h = 0; h < 30 && !V.VS.caravans.length; h++) { g.ticks += 1000; V.villagersSystem.tick(g); }
+  const c = V.VS.caravans[0];
+  assert.ok(c && c.wait, 'a caravan loaded and waits at the gate for its way');
+  const before = calls; V.villagersSystem.tick(g);
+  assert.equal(calls, before, 'the road is not planned on the game tick');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(!c.wait && c.roads && calls === 1, 'it set out along the roads');
+  assert.ok(c.d >= 500, 'the way is the road\'s length, not the crow\'s: ' + c.d);
+  c.prog = 0.5; const mid = T_.caravanAt(c);
+  assert.ok(mid[2] === 0 || mid[0] === 300, 'half way it is on the road, not cutting across: ' + mid);
+  // a walker near it follows the road a few blocks ahead
+  const st = T_.routeStep(c, mid[0], mid[2]); assert.ok(st.target && Math.hypot(st.target[0] - mid[0], st.target[2] - mid[2]) <= 8 && st.off < 1);
+  // after a load the way is asked again; and it arrives
+  T_.ROUTES.clear(); c.asked = -1e9; g.ticks += 20; V.villagersSystem.tick(g); await new Promise(r => setTimeout(r, 20));
+  assert.ok(T_.ROUTES.has(c.id), 'the way again after a load');
+  const wheat0 = Bt.vx.econ.stock.wheat;
+  for (let h = 0; h < 40 && V.VS.caravans.includes(c); h++) { g.ticks += 1000; V.villagersSystem.tick(g); }
+  assert.ok(!V.VS.caravans.includes(c) && A.vx.econ.caravans > 0, 'it arrived and the sender was paid');
+});
+
+test('town life: crowds at midday, revellers in the evening, few at night, animals in pens and streets, activity for the soundscape', async () => {
+  const L = await import('../src/villagers/townlife.js');
+  // the routine by the hour
+  assert.equal(L.routineAt(6000).phase, 'market'); assert.equal(L.routineAt(10000).phase, 'evening'); assert.equal(L.routineAt(15000).phase, 'night');
+  assert.ok(L.liveCount(1000, 'city', 6000) === 80 && L.liveCount(1000, 'town', 6000) === 48 && L.liveCount(300, 'city', 15000) < L.liveCount(300, 'city', 6000), 'up to 80 out in a city by day, fewer at night');
+  // a real town, generated and built into a world, with its economy
+  const { planVillage } = await import('../src/structgen/village.js');
+  const { fakeTerrain } = await import('../src/structgen/terrain.js');
+  const T = fakeTerrain({ base: 70, amp: 0 });
+  const site = { type: 'settlement', kind: 'settlement', size: 'town', state: 'thriving', living: true, id: 5151, x: 0, z: 0, r: 60 };
+  const plan = planVillage(site, T, 9);
+  const E = E_.newEconomy(T_.townBuildings(site), 'thriving', 1); E.pop = 300;
+  const near = (x, z) => Math.hypot(x - site.town.centre[0], z - site.town.centre[2]);
+  const day = L.slotsFor(E, 'town', 6000, near, site.town.centre), eve = L.slotsFor(E, 'town', 10000, near, site.town.centre), night = L.slotsFor(E, 'town', 15000, near, site.town.centre);
+  const roles = sl => sl.reduce((o, x) => (o[x.role] = (o[x.role] || 0) + 1, o), {});
+  assert.ok(day.length >= 40 && roles(day).shopper >= 10 && roles(day).worker >= 10, 'midday: workers and a market crowd: ' + JSON.stringify(roles(day)));
+  assert.ok(roles(eve).reveller > roles(eve).worker, 'evening: at the inns and fires: ' + JSON.stringify(roles(eve)));
+  const outside = sl => sl.filter(x => x.role !== 'resident').length;
+  assert.ok(outside(night) < outside(day) / 3 && roles(night).guard >= 1 && roles(night).resident > outside(night), 'night: most asleep at home, a few guards on their rounds: ' + JSON.stringify(roles(night)));
+  assert.ok(day.filter(x => x.role === 'guard').every(x => x.patrol?.length), 'guards have rounds to walk');
+  assert.ok(new Set(day.map(x => x.key)).size === day.length, 'stable keys');
+  const fest = L.slotsFor(E, 'town', 6000, near, site.town.centre, true); assert.ok(roles(fest).festive >= 10, 'a festival fills the square');
+  const an = L.animalSlots(E, 'town', near, 6000);
+  assert.ok(an.some(a => a.pen) && an.some(a => a.tied && a.type === 'dunrunner') && an.some(a => a.street), 'animals in pens, horses tied, dogs and cats in the streets');
+  const act = L.activity(day, day.map((x, i) => [x.spot[0], x.spot[1], x.spot[2], x.role]), 'market');
+  assert.ok(act.counts.shopper && act.crowds.length && act.crowds[0].n >= 3, 'crowds for the soundscape');
+  let fd = 0; for (let d = 0; d < 600; d++) if (L.festivalDay(7, d, 0.8)) fd++; assert.ok(fd > 60 && fd < 150, 'a festival about one day in six: ' + fd);
+  assert.equal(L.festivalDay(7, 3, 0.2), false, 'not in a poor town');
+});
+
+test('town life live: a real town near a player fills with folk and animals inside the budget (LOD, shared nav)', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { Entities } = await import('../src/entities.js');
+  const { SYSTEMS } = await import('../src/registry.js');
+  const { Effects } = await import('../src/effects.js');
+  await import('../src/systems/parity/ai/more.js'); await import('../src/mobs/animals.js'); await import('../src/content/index.js');
+  const { MOBS } = await import('../src/entities.js'); const { biped: bp } = await import('../src/mobs/hostile.js');
+  for (const t of ['woolback', 'lowhorn', 'snoutling', 'cluckling', 'craghorn', 'dunrunner', 'greymaw', 'hearthcat']) if (MOBS[t]) MOBS[t].model = () => bp({ skin: '#888', shirt: '#888', pants: '#888', s: 0.5 });   // (their canvas skins need a document)
+  const { FOLK_STATE } = await import('../src/mobs/folk.js');
+  const V = await import('../src/villagers/index.js'); FOLK_STATE.settlements = {}; V.resetVillagers();
+  const { planVillage } = await import('../src/structgen/village.js');
+  const { fakeTerrain } = await import('../src/structgen/terrain.js');
+  const Y = 70, T = fakeTerrain({ base: Y, amp: 0 });
+  const site = { type: 'settlement', kind: 'settlement', size: 'town', state: 'thriving', living: true, id: 5151, x: 0, z: 0, r: 60 };
+  const plan = planVillage(site, T, 9);
+  const w = new FakeWorld({ fill: (x, y) => (y > Y ? 0 : y === Y ? B.grass : B.dirt) }); w.dim = 0;
+  const c = site.town.centre; plan.emit({ get: (x, y, z) => w.get(x, y, z), set: (x, y, z, b) => { if (b <= 0 || BLOCKS[b]) w.m.set(x + ',' + y + ',' + z, b); } }, c[0] - 48,   /* (an item id placed as a block by the planner is skipped) */ Y - 4, c[2] - 48, c[0] + 48, Y + 24, c[2] + 48);
+  const player = { pos: new THREE.Vector3(c[0] + 2, Y + 1, c[2] + 2), vel: new THREE.Vector3(), mode: 'survival', dead: false, hurt() { return true; }, held: () => null, addXp() {}, consumeHeld() {} };
+  player.fx = new Effects(player);
+  const g = { scene: { add() {} }, world: w, player, events: { on() {}, emit() {} }, ticks: 0, time: 5500, daylight: 1, seed: 3, rules: { difficulty: 'peaceful' }, schedule() {},
+    audio: { play() {}, mob() {} }, particles: { burst() {}, spark() {} }, ui: {}, gen: { column: () => ({ biome: 'plains' }), structureAt: () => site, st: { T, seed: 9 } } };
+  g.entities = new Entities(g); g.entities.spawning = () => {}; g.entities.dropItem = () => {};
+  w.blockListeners.push((x, y, z, old, b) => { for (const s of SYSTEMS) s.onNeighbor?.(g, x, y, z, old, b); });
+  const folkSys = SYSTEMS.find(x => x.name === 'folk');
+  const step = n => { for (let i = 0; i < n; i++) { g.ticks++; g.time = (g.time + 1) % 24000; g.entities.tick(); folkSys.tick(g); V.villagersSystem.tick(g); } };
+  step(60);
+  const s = FOLK_STATE.settlements['set:5151']; assert.ok(s?.vx?.econ, 'the town is discovered from its site.town record');
+  s.vx.econ.pop = 300; s.vx.dueTown = 0;
+  step(1400);
+  const folk = g.entities.list.filter(e => e.folk && !e.dead), animals = g.entities.list.filter(e => e.townAnimal);
+  assert.ok(folk.length >= 30, 'the streets fill: ' + folk.length);
+  assert.ok(animals.length >= 3, 'and animals: ' + animals.length);
+  const act = g.villagers.activity(c[0], c[2]);
+  assert.ok(act.length && act[0].out >= 30 && act[0].counts.shopper > 0, 'activity for the soundscape: ' + JSON.stringify(act[0]?.counts));
+  // the budget, measured on this process's CPU (clock reads taken off)
+  V.VS.clock = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
+  const clk = V.VS.clock; let t0 = performance.now(); for (let i = 0; i < 20000; i++) clk(); const perRead = (performance.now() - t0) / 20000;
+  const means = [];
+  for (let k = 0; k < 3; k++) { V.VS.perf.ms = 0; V.VS.perf.ticks = 0; V.VS.perf.calls = 0; step(300); means.push(Math.max(0, V.VS.perf.ms - V.VS.perf.calls * perRead) / V.VS.perf.ticks); }
+  console.log('town life: %d folk, %d animals, villagers %s ms/tick (windows %j)', folk.length, animals.length, Math.min(...means).toFixed(3), means.map(m => +m.toFixed(3)));
+  assert.ok(Math.min(...means) < 0.5, 'inside the budget');
+  V.VS.clock = () => performance.now();
+});
+
+test('food at the heart: field to windmill (flour) to bakery (bread) to market; stalls show real stock; famine empties them', async () => {
+  const E = E_.newEconomy([...bld({ field: 4, house: 8, bakery: 1, market_stall: 2 }), { role: 'mill', type: 'windmill', box: { x0: 40, y0: 60, z0: 0, x1: 48, y1: 76, z1: 8 }, doorDir: 2 }], 'thriving', 2);
+  assert.ok(E.b.some(b => b.job === 'miller'), 'the windmill has its miller');
+  days(E, 6);
+  assert.ok(E.made.flour > 0 && E.made.bread > 0, 'grain ground to flour, flour baked to bread');
+  const noMill = E_.newEconomy(bld({ field: 4, house: 8, bakery: 1, market_stall: 2 }), 'thriving', 2); days(noMill, 6);
+  assert.ok(!noMill.made.flour && noMill.made.bread > 0 && noMill.made.bread < E.made.bread, 'without a mill the baker grinds his own, slowly');
+  const L = await import('../src/villagers/townlife.js');
+  const m = L.millsOf(E.b); assert.equal(m.length, 1); assert.deepEqual(m[0].face, [0, -1], 'sails on the side away from the door');
+  E_.economyHour(E, true); assert.ok(E.milling > 0, 'the mill is working (its sails turn)');
+  assert.ok(E_.stallGoods(E, 'food').length > 0, 'the food stall has bread and grain to show');
+  const empty = E_.newEconomy(bld({ house: 8, market_stall: 1 }), 'thriving', 2); empty.stock.bread = empty.stock.wheat = empty.stock.flour = 0;
+  assert.deepEqual(E_.stallGoods(empty, 'food'), [], 'nothing to sell, nothing shown');
+  // market days: every third day, more shoppers
+  assert.equal([0, 1, 2, 3, 4, 5].filter(d => L.marketDay(0, d)).length, 2);
+  const near = () => 0, centre = [0, 60, 0];
+  const busy = E_.newEconomy(bld({ market_stall: 6, house: 20, field: 4 }), 'thriving', 2); busy.pop = 200;
+  const plain = L.slotsFor(busy, 'town', 6000, near, centre, false, false).filter(x => x.role === 'shopper').length;
+  const mday = L.slotsFor(busy, 'town', 6000, near, centre, false, true).filter(x => x.role === 'shopper').length;
+  assert.ok(mday > plain, `a market day draws a crowd: ${plain} -> ${mday}`);
+  busy.famine = true; assert.ok(L.slotsFor(busy, 'town', 6000, near, centre).length < L.slotsFor({ ...busy, famine: false }, 'town', 6000, near, centre).length, 'a hungry town keeps in');
+  // live: a stall's counter shows the stock, and goes bare in a famine
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const w = FakeWorld.flat(B.grass, 60), g = fakeGame(w, null);
+  for (const x of [-1, 0, 1]) w.set(x, 61, 20, x ? B.oak_slab : B.barrel);   // the counter (structgen/town.js stalls)
+  const site = { type: 'settlement', kind: 'settlement', size: 'town', id: 901, x: 0, z: 0, y: 60, r: 40, town: { size: 'town', state: 'thriving', centre: [0, 60, 0], buildings: [{ role: 'market stall', box: [-2, 60, 18, 2, 64, 22] }, ...bld({ field: 4, house: 6, bakery: 1 }).map((b, i) => ({ ...b, box: [10 + i * 8, 60, -20, 15 + i * 8, 66, -15] }))] } };
+  const s = V.townSettlement(g, site); g.player.pos = { x: 0, y: 61, z: 10 };
+  s.vx.econ.stock.bread = 60; s.vx.econ.stock.wheat = 60; s.vx.dueTown = 0;
+  for (let k = 0; k < 3; k++) { g.ticks++; V.villagersSystem.tick(g); }
+  const shown = [-1, 0, 1].map(x => w.get(x, 62, 20)).filter(Boolean);
+  assert.ok(shown.length >= 1 && shown.every(b => b === B.straw_bale || b === B.pumpkin || b === B.barrel), 'bread and grain on the counter: ' + shown);
+  s.vx.econ.stock.bread = s.vx.econ.stock.wheat = s.vx.econ.stock.flour = s.vx.econ.stock.fish = s.vx.econ.stock.meat = 0; s.vx.econ.famine = true;
+  s.vx.dueTown = 0; s.vx.dueStalls = 0; g.ticks++; V.villagersSystem.tick(g);
+  assert.deepEqual([-1, 0, 1].map(x => w.get(x, 62, 20)), [0, 0, 0], 'a famine: the stall is bare');
+  assert.ok(g.villagers.activity(0, 0)[0].famine, 'the soundscape hears the famine');
+});
+
+test('life at home: each house\'s bed, hearth and table found; at home they cook in the morning, eat in the evening, sleep at night; pets from the markers', async () => {
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const { BED } = await import('../src/blocks.js');
+  const w = FakeWorld.flat(B.grass, 60), g = fakeGame(w, null);
+  // a cottage: bed, a lit kiln, a table
+  w.set(3, 61, 3, BED[0][0]); w.set(3, 61, 4, BED[1][0]); w.set(6, 61, 3, B.kiln_lit ?? B.campfire); w.set(5, 61, 6, B.crafting_table);
+  const site = { type: 'settlement', kind: 'settlement', size: 'village', id: 931, x: 0, z: 0, y: 60, r: 30, town: { size: 'village', state: 'thriving', centre: [0, 60, 0], buildings: [{ role: 'cottage', box: [1, 60, 1, 8, 66, 8], door: [2] }, ...bld({ field: 2, house: 3, bakery: 1 }).map((b, i) => ({ ...b, box: [20 + i * 8, 60, -20, 25 + i * 8, 66, -15] }))] } };
+  const s = V.townSettlement(g, site); g.player.pos = { x: 4, y: 61, z: 12 }; s.vx.econ.pop = 60;
+  g.time = 15000; s.vx.dueTown = 0; for (let k = 0; k < 3; k++) { g.ticks++; V.villagersSystem.tick(g); }
+  const home = s.vx.econ.b[0].home;
+  assert.deepEqual(home.bed, [3, 61, 3]); assert.ok(home.hearth && home.table, 'bed, hearth and table');
+  const res = s.folk.find(v => v.alive && v.townRole === 'resident' && v.homeSpots === home);
+  assert.ok(res, 'someone lives here');
+  g.time = 15000; assert.equal(V.homeGoal(g, res).act, 'sleep'); assert.deepEqual(V.homeGoal(g, res).at, home.bed);
+  g.time = 1000; assert.equal(V.homeGoal(g, res).act, 'cook');
+  g.time = 10000; assert.equal(V.homeGoal(g, res).act, 'eat');
+  const { MOB_ALIAS } = await import('../src/systems/parity/populate.js');
+  assert.ok(MOB_ALIAS.cat === 'hearthcat' && MOB_ALIAS.dog === 'greymaw', 'the structures builder\'s pet markers spawn our cats and dogs');
+});
+
+test('survivors are a modest trickle in a world that starts alive (arc light resting at 0.7)', async () => {
+  const S_ = await import('../src/villagers/settle.js'), V = await import('../src/villagers/index.js');
+  const odds = (light, d = 1500) => Math.min(0.2, S_.survivorChance(d, {}) * 0.6 + 0.1 * Math.max(0, (light - V.ARC_REST) / (1 - V.ARC_REST)));
+  assert.ok(odds(0.7) < 0.1, 'at rest: rare, ' + odds(0.7).toFixed(3));
+  assert.ok(odds(1) > odds(0.7) && odds(1) <= 0.2, 'more light, a few more');
+});
+
+test('towns below (src/plan3d): lichen bread and cave fish, torches from the surface, caravans up the stair shaft', async () => {
+  await import('../src/content/index.js');
+  const under = E_.newEconomy([{ role: 'farm' }, { role: 'farm' }, { role: 'bakery' }, { role: 'fisher' }, ...bld({ house: 6 })], 'thriving', 3, true);
+  days(under, 12);                                                     // the torches they started with burn down
+  assert.ok(under.made.lichen > 0 && under.made.bread > 0 && under.made.glow > 0, 'lichen beds feed the ovens; glow lichen grows');
+  assert.ok(!under.made.wheat, 'no grain below');
+  assert.ok(under.price.torch > 1.2, 'torches run short in the dark: ' + under.price.torch.toFixed(2));
+  const surface = E_.newEconomy(bld({ field: 4, house: 6, carpenter_workshop: 1, mine: 1, lumber_yard: 1, sawmill: 1 }), 'thriving', 4); days(surface, 4);
+  assert.ok(surface.made.torch > 0, 'the surface makes torches');
+  const load = E_.caravanLoad(surface, under); assert.ok(load, 'a caravan worth sending down');
+  // a real hold below a real world, and its way up the stair shaft
+  const { WorldGen } = await import('../src/worldgen.js'); const P3 = await import('../src/plan3d/index.js');
+  const gen = new WorldGen(1234);
+  const n = P3.sitesNear(gen, -952, -61, -1097, 40).find(x => P3.siteRecord(gen, x).town);
+  assert.ok(n, 'the hold is there');
+  const V = await import('../src/villagers/index.js'); V.resetVillagers();
+  const { FOLK_STATE } = await import('../src/mobs/folk.js'); FOLK_STATE.settlements = {};
+  const w = FakeWorld.flat(B.stone, -62), g = fakeGame(w, null); g.gen = gen; g.ticks = 13;
+  g.player.pos = { x: n.x, y: n.y + 1, z: n.z };
+  V.villagersSystem.tick(g);   // tick 13: the look below
+  const s = FOLK_STATE.settlements['under:' + n.id];
+  assert.ok(s?.vx?.econ?.under && s.abstract, 'the hold runs as a town below');
+  assert.ok(s.vx.econ.b.some(b => b.job === 'baker') || s.vx.econ.b.some(b => b.job), 'its buildings hold jobs');
+  // a surface town 300 blocks off: a caravan down the shaft with torches
+  const sur = V.townSettlement(g, { type: 'settlement', kind: 'settlement', size: 'town', id: 951, x: n.x + 300, z: n.z, y: 120, r: 40, town: { size: 'town', state: 'thriving', centre: [n.x + 300, 120, n.z], buildings: bld({ field: 4, house: 6, carpenter_workshop: 2, mine: 1, lumber_yard: 1, sawmill: 1 }).map((b, i) => ({ ...b, box: [n.x + 270 + (i % 8) * 8, 120, n.z - 10 + Math.floor(i / 8) * 8, n.x + 275 + (i % 8) * 8, 126, n.z - 5 + Math.floor(i / 8) * 8] })) } });
+  sur.vx.econ.stock.torch = 300; s.vx.econ.stock.torch = 0; s.vx.econ.price = E_.prices(s.vx.econ); sur.vx.econ.price = E_.prices(sur.vx.econ);
+  g.player.pos = { x: 5000, y: 61, z: 5000 };
+  for (let h = 0; h < 30 && !V.VS.caravans.length; h++) { g.ticks += 1000; V.villagersSystem.tick(g); }
+  const c = V.VS.caravans[0]; assert.ok(c, 'a caravan sets out between the hold and the town');
+  for (let k = 0; k < 300 && c.wait; k++) await new Promise(r => setTimeout(r, 20));
+  assert.ok(!c.wait, 'it has its way');
+  const P = T_.ROUTES.get(c.id);
+  assert.ok(P && P.some(p => p[1] < 0) && P.some(p => p[1] > 100), 'from the deep up the stair shaft to the surface: ' + (P ? [Math.min(...P.map(p => p[1])), Math.max(...P.map(p => p[1]))] : 'none'));
+});

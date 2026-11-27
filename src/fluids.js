@@ -54,6 +54,7 @@ function passable(id, fluid) {
   if (id === 0) return true;
   const d = BLOCKS[id]; if (!d) return false;
   if (d.fluid) return d.fluid === fluid && d.flow !== 0;
+  if (fluid === 'water' && (d.aquatic || d.name === 'kelp')) return false;   // water plants live in water: flowing water must not wash them out (server-mp load test: oceans shed thousands of kelp drops)
   return !!d.replaceable || d.fire || d.shape === 'cross' || d.name === 'torch';
 }
 function washAway(game, x, y, z, id) {

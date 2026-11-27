@@ -5,6 +5,7 @@
 // mob heads from charged bloomer blasts, wearable; painted urns made from sherds that hold one stack; effect
 // swirls on mobs; hanging dripstone falls when its ceiling goes.
 import * as BAL from '../../balance.js';
+import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, AI, BE_TYPES, BE_TICK } from '../../registry.js';
 import { shaped, shapeless } from '../../recipes.js';
@@ -170,8 +171,8 @@ export function useUrn({ x, y, z, game: g, stack }) {
   const be = g.blockEntity(x, y, z, 'urn'), p = g.player;
   if (!stack) { const s = be.items[0]; if (s) { g.audio?.play?.('pop'); } return true; }
   const cur = be.items[0], max = ITEMS[stack.id]?.maxStack || 64;
-  if (!cur) { const { n, ...rest } = stack; be.items[0] = { ...rest, n: 1 }; }
-  else if (cur.id === stack.id && cur.n < max && !cur.ench && !stack.ench) cur.n++;
+  if (!cur) be.items[0] = tailCopy(stack, 1);
+  else if (cur.id === stack.id && cur.n < max && !cur.ench && !stack.ench && canMerge(cur, stack)) { mixInto(cur, stack, 1); cur.n++; }
   else return true;
   p.consumeHeld(1); g.audio?.play?.('click'); g.particles?.burst?.(x + 0.5, y + 1, z + 0.5, 0xc89060, 4, 0.05);
   return true;

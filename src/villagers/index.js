@@ -14,7 +14,7 @@
 // hamlet grows with its people and its prosperity, also while you are away. No text: glyphs, gestures, sounds.
 // DOM-free: the multiplayer server runs this as is.
 import { BLOCKS, BY_NAME as B } from '../blocks.js';
-import { AI, system } from '../registry.js';
+import { AI, system, SERVICES } from '../registry.js';
 import { FOLK_STATE as S, makeFolk, Gossip, spawnFolk, dress, takeJob, restockDue, folkPhase, folkEntity, FOLK_HOOKS, isBedFoot, gossipV, tradeRep, simpletonRoll } from '../mobs/folk.js';
 import { restock, needsRestock } from '../trades.js';
 import { nearestMob, wander } from '../mobs/hostile.js';
@@ -22,7 +22,7 @@ import { freshNeeds, tickNeeds, chooseAction, isGuard } from './needs.js';
 import { fieldAt, rankPlaces, decideSettle, SETTLE_MIN, HAMLET_AT, survivorChance, survivorRoll } from './settle.js';
 import { Claims } from './claims.js';
 import { PathBudget, steerTo } from './path.js';
-import { planHouse, planWell, makeJob, beginSteps, stepSome, isPlanning, findSite, advance, damaged, groundAt, FOOT, pending, nextMat, canPay, pay } from './build.js';
+import { stepsFromCells, planHouse, planWell, makeJob, beginSteps, stepSome, isPlanning, findSite, advance, damaged, groundAt, FOOT, pending, nextMat, canPay, pay } from './build.js';
 import { fieldTask, countFieldWork, doField, fieldSiteOk, findTree, fellTree, findRock, quarry, darkSpot, isHearth, COOK_RAW, COOK_FOOD } from './work.js';
 import { coarseHour, catchUp, HOUR, MAX_HOURS, needOf } from './sim.js';
 import { prosperity, repBonus, restockBonus, giftFor, homeMood } from './trade.js';
@@ -33,14 +33,24 @@ import { lacksFor, hiddenCount, wakeScore, stageFor, nextStage, foodWorth, light
 import { tierOf, gearOf, guards, guardStats, houseRole, palettePick, tradeSlots, apprenticeTier, realmStrength, resistance, wantsDaughter, DAUGHTER } from './realm.js';
 import { planVillage } from '../structgen/village.js';
 import { PLANNERS } from '../structgen/index.js';
-import { isTown, townBuildings, townState, marketOf, applyEconDemand, townHour, staffLive, departCaravan, arriveCaravan, caravanAt, newEconomy } from './towns.js';
-import { CARAVAN } from './economy.js';
+import { townPieceCells } from './townpiece.js';
+import { townRecordOf } from '../structures.js';
+import { sitesNear as underSitesNear, siteRecord as underRecord, topNode, edgesOf, CX as UCX } from '../plan3d/index.js';
+import { MOB_ALIAS } from '../systems/parity/populate.js';
+// the structures builder's pet markers ({ t: 'spawn', mob: 'cat' | 'dog', pet }) are spawned by parity/populate.js: our names
+MOB_ALIAS.cat ??= 'hearthcat'; MOB_ALIAS.dog ??= 'greymaw'; MOB_ALIAS.bee ??= 'bloomwing';
+import { ask, requestRoute } from './routes.js';
+import { isTown, townBuildings, townState, marketOf, applyEconDemand, townHour, staffLive, departCaravan, arriveCaravan, caravanAt, newEconomy, setOut, routeStep, ROUTES } from './towns.js';
+import { CARAVAN, JOBS as ECON_JOBS, STALL_PROFS as STALL_PROF } from './economy.js';
+import { slotsFor, animalSlots, routineAt, festivalDay, activity as activityOf, LIVE_MAX, marketDay, millsOf } from './townlife.js';
+import { stallKind, stallGoods } from './economy.js';
 import { equip } from './gear.js';
 import { wayfarerOffers } from '../mobs/folk.js';
 import { worldTerrain } from '../structgen/terrain.js';
 import { WORKSTATIONS } from '../gameplay_blocks.js';
+import { biomeGroup as biomeGroupOf } from '../structgen/palette.js';
 import { TIER_XP, profOf } from '../trades.js';
-import { villagerLevel, pidOf, isLocked } from '../mobs/folk.js';
+import { villagerLevel, pidOf, isLocked, setProfession } from '../mobs/folk.js';
 
 // the clock the budget is kept by: wall time in the game; a test can count only this thread's CPU time
 const wall = () => (globalThis.performance?.now?.() ?? Date.now());
@@ -51,6 +61,7 @@ function meter(g) { const P = VS.perf; if (P.t !== g.ticks) { P.t = g.ticks; P.t
 export const BUDGET_MS = 0.25;                       // the villagers' own time per tick (all folk); measured below
 export const VS = { caravans: [], realm: {}, realmDay: -1, lastTick: -1, survivors: [], day: -1, claims: new Claims(), budget: new PathBudget(1, 200), perf: { ms: 0, ticks: 0, worst: 0, tickMs: 0, t: -1, calls: 0 }, clock: wall };
 const NEAR = 96;
+export const ARC_REST = 0.7;                           // the arc's resting light (the world starts alive)
 const NO_SEARCH = { take: () => false, max: 0 };   // follow a path already found, search no new one
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const dist2 = (a, x, z) => hyp(a[0] - x, a[2] - z);
@@ -174,7 +185,9 @@ function tickSurvivors(g) {
     const rx = Math.floor(p.pos.x / 256), rz = Math.floor(p.pos.z / 256), home = homeOf(g);
     const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
     const near = { settlement: st?.type === 'settlement', ruin: !!st && st.type !== 'settlement', home: !!home && dist2(home, p.pos.x, p.pos.z) < 96 };
-    const chance = Math.min(0.45, survivorChance(hyp(p.pos.x, p.pos.z), near) + 0.25 * arcLight(g));   // the more light in the world, the more come out of the grey
+    // a modest trickle: the world starts alive (game.arc.light rests at 0.7, src/world/arc.js) and most people already
+    // have a home; only light beyond that resting level draws a few more out of the grey
+    const chance = Math.min(0.2, survivorChance(hyp(p.pos.x, p.pos.z), near) * 0.6 + 0.1 * Math.max(0, (arcLight(g) - ARC_REST) / (1 - ARC_REST)));
     if (VS.survivors.length < 2 && survivorRoll(g.seed | 0, day, rx, rz, chance)) {
       const a = (g.ticks * 0.618) % 6.283, r = 40 + (day % 3) * 6;
       const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
@@ -288,7 +301,8 @@ function upkeep(g, s) {
   const vx = vxOf(s, g.ticks), get = (x, y, z) => g.world.get(x, y, z);
   // a house plan being rasterised: a few columns in what is left of the tick's budget (planned again after a load)
   for (const j of vx.jobs) if (j.planning) {
-    if (!isPlanning(j)) { if (!j.params) { j.planning = false; j.done = true; continue; } const pl = j.kind === 'repair' ? restoredPiece(g, j.params) : j.kind === 'well' ? planWell(j.params) : planHouse({ ...j.params, get }); if (!pl) { j.planning = false; j.done = true; continue; } beginSteps(j, pl, get); }
+    if (!isPlanning(j)) { if (!j.params) { j.planning = false; j.done = true; continue; } if (j.params?.town) { if (!j.asked || g.ticks - j.asked > 2400) askTownPiece(g, j); continue; }   // waiting for the worker
+    const pl = j.kind === 'repair' ? restoredPiece(g, j.params) : j.kind === 'well' ? planWell(j.params) : planHouse({ ...j.params, get }); if (!pl) { j.planning = false; j.done = true; continue; } beginSteps(j, pl, get); }
     stepSome(j, get, Math.max(0.03, Math.min(0.08, BUDGET_MS - spent()))); break;   // a slice, not the whole remainder
   }
   if (spent() > BUDGET_MS) return;           // the rest can wait for a quieter tick
@@ -301,6 +315,7 @@ function upkeep(g, s) {
     if (!vx.econ) vx.prosperity = prosperity(s, vx.field);   // a town's comes from its economy (townHourly)
   }
   if (vx.econ && g.ticks >= (vx.dueTown || 0)) { vx.dueTown = g.ticks + 100; townLive(g, s); }
+  if (vx.animals && g.ticks % 20 === 5) tether(g, s);
   if (s.dormant && vx.dorm && g.ticks >= (vx.dueWake || 0)) { vx.dueWake = g.ticks + 15; assess(g, s); }   // a layer of the wake scan each time
   if (g.ticks >= (vx.dueRealm || 0)) { vx.dueRealm = g.ticks + 1200; realmTick(g, s); if (!s.dormant && wantsDaughter(s, g.ticks)) daughter(g, s); }
   if (g.ticks >= (vx.dueStore || 0)) { vx.dueStore = g.ticks + 40; const ch = storeChests(g, s); if (ch) syncStore(vx, s, ch); }
@@ -465,11 +480,12 @@ function restoredPlan(g, site) {
   RESTORED.set(site.id, p); if (RESTORED.size > 8) RESTORED.delete(RESTORED.keys().next().value);
   return p;
 }
-function restoredPiece(g, { site, i, town }) {
-  const plan = town ? townRestored(g, site) : restoredPlan(g, site), pc = plan?.pieces?.[i]; if (!pc) return null;
+function restoredPiece(g, { site, i }) {
+  const plan = restoredPlan(g, site), pc = plan?.pieces?.[i]; if (!pc) return null;
   return { plan, box: { x0: pc.x0, z0: pc.z0, x1: pc.x1, z1: pc.z1, y: pc.y0 }, clip: { x0: pc.x0 - 1, z0: pc.z0 - 1, x1: pc.x1 + 1, z1: pc.z1 + 1 }, role: pc.tag };
 }
-const HOUSE_TAGS = /^(house|hut|cottage|longhouse|townhouse|farmhouse|smithy|tavern|granary|barn|shop|chapel)$/;
+// every building piece of the village (the building grammar's types: cottages, bakeries, smithies, ...), not its open ground
+const HOUSE_TAGS = { test: t => !!t && !/^(ruin|well|field|plaza|stall|fountain|wall|road|lane|square|garden|orchard|pasture)$/.test(t) };
 function planRepair(g, s) {
   const vx = s.vx, D = vx.dorm, get = (x, y, z) => g.world.get(x, y, z);
   if (!D.repairs) { const plan = restoredPlan(g, D.site); if (!plan) return; D.repairs = plan.pieces.map((p, i) => [p, i]).filter(([p]) => HOUSE_TAGS.test(p.tag) && p.x1 - p.x0 < 24 && p.z1 - p.z0 < 24).map(([, i]) => i); }
@@ -481,48 +497,195 @@ function planRepair(g, s) {
 }
 // ---------- towns and cities (towns.js, economy.js) ----------
 export function townSettlement(g, st) {
-  const id = 'town:' + st.id;
-  if (S.settlements[id]) return S.settlements[id];
+  // a living town is the same record the folk system makes for a living settlement ('set:'), so it is one place
+  const state0 = townState(st), id = st.under ? 'under:' + st.id : st.type === 'settlement' && state0 !== 'fallen' ? 'set:' + st.id : 'town:' + st.id;
+  if (S.settlements[id]?.vx?.econ) return S.settlements[id];
   const buildings = townBuildings(st), state = townState(st), bell = marketOf(st, buildings);
   const get = (x, y, z) => g.world.get(x, y, z);
   if (st.y === undefined && bell[1] === 64) { const y = groundAt(get, bell[0], bell[2], 200); if (y > -Infinity) bell[1] = y; }
-  const site = { type: st.type, kind: st.kind || st.type, id: st.id, x: st.x, z: st.z, y: st.y, r: st.r, biome: st.biome, living: st.living, state };
-  const s = state === 'fallen' ? dormantSettlement(g, st, id) : newSettlement(g, id, [bell[0], bell[1] + 1, bell[2]], Math.min(64, st.r || 48));
+  const site = { type: st.type, kind: st.kind || st.type, id: st.id, x: st.x, z: st.z, y: st.y, r: st.r, biome: st.biome, living: st.living, state, size: st.size, culture: st.culture, population: st.population, wealth: st.wealth, entries: st.entries };
+  const s = state === 'fallen' ? dormantSettlement(g, st, id) : (S.settlements[id] || newSettlement(g, id, [bell[0], bell[1] + 1, bell[2]], Math.min(64, st.r || 48)));
+  vxOf(s, g.ticks); s.seeded = true;
   s.abstract = true;
-  Object.assign(s.vx, { kind: 'town', founded: true, townSite: site, econ: newEconomy(buildings, state, st.id) });
+  if (st.under) Object.assign(site, { under: true, gx: st.gx, gz: st.gz, centre: st.town?.centre });
+  Object.assign(s.vx, { kind: 'town', founded: true, townSite: site, econ: newEconomy(buildings, state, st.id, !!st.under) });
   if (s.vx.dorm) s.vx.dorm.site = site;
   return s;
 }
 // the town plan as its builders mean it to stand again: the town planner run with site.restore, used only when it
 // keeps the same buildings in the same places (checked against the plan as generated)
-function townRestored(g, site) {
-  let p = RESTORED.get('t' + site.id); if (p !== undefined) return p;
-  const T = g.gen?.st?.T, seed = g.gen?.st?.seed ?? g.seed, plan = PLANNERS[site.kind];
-  p = null;
-  if (T && plan) try {
-    const a = plan({ ...site }, T, seed), b = plan({ ...site, restore: true }, T, seed);
-    const sig = q => JSON.stringify(q.pieces.map(x => [x.tag, x.x0, x.z0, x.x1, x.z1]));
-    if (sig(a) === sig(b)) p = b;
-  } catch (e) { p = null; }
-  RESTORED.set('t' + site.id, p);
-  return p;
-}
 // near a rebuilding town: a building the builders have raised (economy) is put up in blocks, one at a time
 function townRepair(g, s) {
   const vx = s.vx, E = vx.econ, get = (x, y, z) => g.world.get(x, y, z);
   if (vx.jobs.some(j => j.kind === 'repair' && !j.done)) return;
-  const b = E.b.find(x => !x.ruined && !x.built && x.piece !== undefined && (E.state === 'rebuilding' || x.progress > 0)); if (!b) return;
-  const plan = townRestored(g, vx.townSite); if (!plan) { b.built = true; return; }
-  const pc = plan.pieces[b.piece]; if (!pc) { b.built = true; return; }
-  b.built = true;
-  vx.jobs.push(makeJob(`repair:${s.id}:${b.piece}`, 'repair', { plan, box: { x0: pc.x0, z0: pc.z0, x1: pc.x1, z1: pc.z1, y: pc.y0 }, clip: { x0: pc.x0 - 1, z0: pc.z0 - 1, x1: pc.x1 + 1, z1: pc.z1 + 1 }, role: pc.tag }, get, { lazy: true, params: { site: vx.townSite, i: b.piece, town: true } }));
+  const b = E.b.find(x => !x.ruined && !x.built && x.box && x.progress > 0); if (!b) return;
+  b.built = true;                                        // tried once: built now, or no plan can show how it stood
+  const job = { id: `repair:${s.id}:${b.i}`, kind: 'repair', role: b.role, box: { x0: b.box.x0, z0: b.box.z0, x1: b.box.x1, z1: b.box.z1, y: b.box.y0 }, y: b.box.y0, steps: [], i: 0, ap: 0, placed: 0, skipped: 0, scaffold: [], done: false, door: null, beds: 0, planning: true, params: { site: vx.townSite, box: b.box, town: true } };
+  vx.jobs.push(job); askTownPiece(g, job);
+}
+// the house as it stood comes from a worldgen worker (the town was planned there, townpiece.js); no workers: here,
+// between ticks
+function askTownPiece(g, job) {
+  const { site, box } = job.params; job.asked = g.ticks;
+  ask(g, { t: 'townpiece', sx: site.x, sz: site.z, sid: site.id, box }, () => townPieceCells(g.gen, site.x, site.z, site.id, box), (r) => {
+    job.asked = 0;
+    if (!r?.cells?.length) { job.planning = false; job.done = true; job.after = true; return; }
+    job.steps = stepsFromCells(r.cells, (x, y, z) => g.world.get(x, y, z), null); job.planning = false;
+  });
 }
 function townLive(g, s) {
   const E = s.vx.econ; if (!E || E.state === 'fallen') return;
   const players = playersOf(g), near = (x, z) => Math.min(...players.map(p => hyp(p.pos.x - x, p.pos.z - z)));
-  const gone = staffLive(s, E, near, s.id.length * 7919);
-  for (const v of gone) { const e = folkEntity(v.fid); if (e && g.entities.list.includes(e)) g.entities.remove(e); }
-  if (E.b.some(x => !x.ruined && !x.built && x.piece !== undefined && x.progress > 0)) townRepair(g, s);
+  const vx = s.vx, size = /city|town/.test(vx.townSite?.size || '') ? vx.townSite.size : 'village', day = Math.floor(g.ticks / 24000);
+  // homes near players: their bed, hearth and table, found once a house (a couple of houses a look)
+  let scans = 0; for (const b of E.b) { if (scans >= 2) break; if (b.home === undefined && b.box && !b.ruined && /house|cottage|hut|home|dwelling|tenement|farmhouse|longhouse|townhouse|manor/.test(b.role) && near((b.box.x0 + b.box.x1) >> 1, (b.box.z0 + b.box.z1) >> 1) < 72) { b.home = homeSpots(g, b.box); scans++; } }
+  if (vx.festDay !== day) { vx.festDay = day; vx.festival = festivalDay(s.id.length * 977 + (vx.townSite?.id | 0), day, vx.prosperity || 0); }
+  const fest = vx.festival && routineAt(g.time, true).phase === 'festival', market = marketDay(vx.townSite?.id, day);
+  const slots = slotsFor(E, size, g.time, near, vx.townSite?.centre || s.bell, fest, market);
+  populate(g, s, slots);
+  animals(g, s, animalSlots(E, size, near, g.time));
+  // what is going on (the town soundscape reads it: g.villagers.activity)
+  const live = [];
+  for (const v of s.folk) { if (!v.alive || !v.townKey) continue; const e = folkEntity(v.fid); if (e && !e.dead && g.entities.list.includes(e)) live.push([e.pos.x, e.pos.y, e.pos.z, v.townRole || 'worker']); }
+  const mills = (vx.mills ||= millsOf(E.b));
+  for (const m of mills) { const on = E.milling > 0 && !E.b[m.i]?.ruined; if (on !== m.working) { m.working = on; g.events?.emit?.('folk', 'mill', s.id, m.hub, on); } }   // the art side turns the sails
+  vx.activity = { ...activityOf(slots, live, routineAt(g.time, fest, market, !!E.famine).phase), festival: !!fest, market, famine: !!E.famine, hunger: +E.hunger.toFixed(2), mills, animals: Object.keys(vx.animals || {}).length, t: g.ticks };
+  if (g.ticks >= (vx.dueStalls || 0)) { vx.dueStalls = g.ticks + 300; stalls(g, s, near); }
+  marketLife(g, s, market, !!E.famine);
+  if (fest && g.ticks >= (vx.festFx || 0)) { vx.festFx = g.ticks + 200; const c = vx.townSite?.centre || s.bell; g.particles?.burst?.(c[0] + 0.5, c[1] + 4, c[2] + 0.5, [0xffc070, 0xff6080, 0x80c0ff][(g.ticks / 200 | 0) % 3], 30, 0.25); if ((g.ticks / 200 | 0) % 5 === 0) g.audio?.play?.('chapter'); g.events?.emit?.('folk', 'festival', s.id); }
+  if (E.b.some(x => !x.ruined && !x.built && x.box && x.progress > 0)) townRepair(g, s);
+}
+// the market stalls show the town's real stock on their counters (economy.js stallGoods): bread and grain, cloth,
+// tools, timber; a famine leaves the food stalls bare. Only the counter tops, only air or what the folk put there.
+function stalls(g, s, near) {
+  const E = s.vx.econ, w = g.world;
+  for (const b of E.b) {
+    if (!b.box || b.ruined || !/stall|market/.test(b.role)) continue;
+    const sx = (b.box.x0 + b.box.x1) >> 1, sz = (b.box.z0 + b.box.z1) >> 1, gy = b.box.y0; if (near(sx, sz) > 48) continue;
+    const kind = stallKind(b.role, b.i), goods = E.famine && kind === 'food' || E.famine && kind === 'produce' ? [] : stallGoods(E, kind);
+    const key = kind + ':' + goods.join(','); if (b.shown === key) continue;
+    const alongX = BLOCKS[w.get(sx - 1, gy + 1, sz)]?.solid && BLOCKS[w.get(sx + 1, gy + 1, sz)]?.solid;
+    const cells = [-1, 0, 1].map(t => alongX ? [sx + t, gy + 2, sz] : [sx, gy + 2, sz + t]);
+    let ok = true;
+    cells.forEach((c, k) => {
+      const now = w.get(...c); if (now < 0) { ok = false; return; }
+      if (now !== 0 && !VS.claims.mine(...c)) return;     // something of someone else's: left alone
+      const want = goods[k] !== undefined && B[goods[k]] !== undefined ? B[goods[k]] : 0;
+      if (now !== want) setOwn(g, c[0], c[1], c[2], want);
+    });
+    if (ok) b.shown = key;
+  }
+}
+// a market day: shoppers haggle with the stall-keepers (a gesture and a murmur, the soundscape hears 'haggle');
+// in a famine the hungry show it
+function marketLife(g, s, market, famine) {
+  const vx = s.vx; if (g.ticks < (vx.dueHaggle || 0)) return; vx.dueHaggle = g.ticks + 40;
+  const P = g.particles;
+  for (const v of s.folk) {
+    if (!v.alive || (v.townRole !== 'shopper' && !famine)) continue;
+    const e = folkEntity(v.fid); if (!e || e.dead || (e.vai?.pd ?? 1e9) > 32) continue;
+    if (famine) { if (Math.random() < 0.08) P?.burst?.(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x606060, 3, 0.03); continue; }
+    if (market && Math.random() < 0.12 && v.spot && hyp(v.spot[0] - e.pos.x, v.spot[2] - e.pos.z) < 3.5) {
+      P?.burst?.(e.pos.x, e.pos.y + 2.1, e.pos.z, Math.random() < 0.5 ? 0x4af0a0 : 0xffc070, 3, 0.04);
+      e.attackAnim = 4; g.audio?.mob?.('hearthfolk', 'idle', e.vai?.pd ?? 16);
+      g.events?.emit?.('folk', 'haggle', s.id, [e.pos.x, e.pos.y, e.pos.z]);
+    }
+  }
+}
+// the folk wanted out now (townlife.js slots): new ones step out of their doors, those no longer wanted go in
+const TOWN_PROF = { guard: 'weaponsmith', merchant: 'cartographer' };
+function populate(g, s, slots) {
+  const want = new Map(slots.map(x => [x.key, x]));
+  for (const v of s.folk) {
+    if (!v.alive || !v.townKey) continue;
+    const sl = want.get(v.townKey);
+    if (sl) { v.spot = sl.spot; v.patrol = sl.patrol || null; want.delete(v.townKey); continue; }
+    v.alive = false; v.gone = true; const e = folkEntity(v.fid); if (e && g.entities.list.includes(e)) g.entities.remove(e);
+  }
+  s.folk = s.folk.filter(v => v.alive || !v.gone);
+  let made = 0;
+  for (const sl of want.values()) {
+    if (made++ >= 6) break;                                // a few step out each look (every 100 ticks), not all at once
+    const at = [sl.spot[0], sl.spot[1] - 1, sl.spot[2]]; if (g.world.get(at[0], at[1] + 1, at[2]) < 0) continue;
+    const v = makeFolk(Math.imul((s.id.length + 7) * 31 + hashKey(sl.key), 2654435761) >>> 0, null, s.id);
+    v.townKey = sl.key; v.n = freshNeeds(v.seed); v.inv = { wood: 0, stone: 0, raw: 0 };
+    if (sl.role === 'worker') { v.econJob = sl.job; v.bld = sl.b?.i; setProfession(v, sl.job === 'merchant' ? STALL_PROF[sl.b.i % STALL_PROF.length] : (ECON_JOBS[sl.job]?.prof || null)); v.work = sl.spot.slice(); v.want = null; }
+    else { v.townRole = sl.role; v.spot = sl.spot; v.patrol = sl.patrol || null; v.homeSpots = sl.home || null; if (sl.role === 'child') v.baby = true, v.grow = Infinity; if (sl.role === 'guard') v.guard = true; if (TOWN_PROF[sl.role]) setProfession(v, TOWN_PROF[sl.role]); }
+    s.folk.push(v);
+    try { spawnFolk(g, v, at); } catch (e) { /* headless */ }
+  }
+}
+const hashKey = k => { let h = 2166136261; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619); return h >>> 0; };
+// animals in the pens and the streets: spawned near players, kept where they belong, gone when nobody is near
+function animals(g, s, slots) {
+  const vx = s.vx, A = vx.animals || (vx.animals = {}), E = g.entities, want = new Set(slots.map(x => x.key));
+  for (const k of Object.keys(A)) { const e = E.list.find(o => o.id === A[k].id); if (!want.has(k) || !e || e.dead) { if (e && !want.has(k)) E.remove(e); if (!want.has(k) || !e) delete A[k]; } }
+  let made = 0;
+  for (const a of slots) {
+    if (A[a.key] || made >= 3 || !E.spawn) continue;
+    if (g.world.get(a.spot[0], a.spot[1], a.spot[2]) < 0) continue;
+    let e = null; try { e = E.spawn(a.type, a.spot[0] + 0.5, a.spot[1], a.spot[2] + 0.5); } catch (err) { e = null; } if (!e) continue;
+    e.townAnimal = s.id; e.persist = true; made++;
+    A[a.key] = { id: e.id, tie: a.tied ? a.spot : null, pen: a.pen || null, home: a.spot };
+  }
+}
+// keep them where they belong: a tied horse at its post, the pen's animals inside it, street animals near home
+function tether(g, s) {
+  const A = s.vx.animals; if (!A) return;
+  for (const k in A) {
+    const a = A[k], e = g.entities.list.find(o => o.id === a.id); if (!e || e.dead) continue;
+    let tx = null, tz = null;
+    if (a.tie && hyp(e.pos.x - a.tie[0] - 0.5, e.pos.z - a.tie[2] - 0.5) > 1.5) { tx = a.tie[0] + 0.5; tz = a.tie[2] + 0.5; }
+    else if (a.pen && (e.pos.x < a.pen.x0 || e.pos.x > a.pen.x1 + 1 || e.pos.z < a.pen.z0 || e.pos.z > a.pen.z1 + 1)) { tx = (a.pen.x0 + a.pen.x1) / 2; tz = (a.pen.z0 + a.pen.z1) / 2; }
+    else if (!a.pen && !a.tie && hyp(e.pos.x - a.home[0], e.pos.z - a.home[2]) > 12) { tx = a.home[0] + 0.5; tz = a.home[2] + 0.5; }
+    if (tx !== null) { const dx = tx - e.pos.x, dz = tz - e.pos.z, l = hyp(dx, dz) || 1; e.vel.x += dx / l * 0.04; e.vel.z += dz / l * 0.04; if (e.ai) { e.ai.wx = 0; e.ai.wz = 0; } }
+  }
+}
+// a townsperson out on a routine (not a worker): shoppers at the stalls, children on the squares, guards on their
+// rounds, merchants between store and stalls, revellers at the inn, the festival crowd; cheap when far (LOD)
+// a house's bed, hearth (a lit oven or kiln, a fire, the cooking pot) and table, by its blocks (bounded scan)
+const HEARTH = /kiln_lit|smoke_oven_lit|blast_kiln_lit|campfire|fireplace|stove|kitchen_pot|cooking_pot|wooden_pot|hearth/;
+function homeSpots(g, box) {
+  const w = g.world, out = { bed: null, hearth: null, table: null };
+  for (let y = box.y0 + 1; y <= Math.min(box.y1, box.y0 + 6); y++) for (let x = box.x0; x <= box.x1; x++) for (let z = box.z0; z <= box.z1; z++) {
+    const id = w.get(x, y, z); if (id <= 0) continue;
+    const n = BLOCKS[id]?.name || '';
+    if (!out.bed && isBedFoot(id)) out.bed = [x, y, z];
+    else if (!out.hearth && HEARTH.test(n)) out.hearth = [x, y, z];
+    else if (!out.table && /table|lectern/.test(n)) out.table = [x, y, z];
+  }
+  return out.bed || out.hearth || out.table ? out : null;
+}
+// someone at home: at the hearth cooking in the morning, at the table in the evening, in bed at night
+export function homeGoal(g, v) {
+  const H = v.homeSpots, ph = routineAt(g.time).phase; if (!H) return null;
+  return ph === 'night' ? (H.bed && { at: H.bed, act: 'sleep' }) : ph === 'morning' || ph === 'work' ? (H.hearth && { at: H.hearth, act: 'cook' }) : (H.table && { at: H.table, act: 'eat' }) || (H.hearth && { at: H.hearth, act: 'cook' });
+}
+function townWalker(g, s, v, e, c, tight) {
+  const ai = e.vai || (e.vai = {});
+  if ((g.ticks + v.fid) % 20 === 0 || ai.pd === undefined) { const q = nearestPlayer(g, e.pos.x, e.pos.z); ai.pd = q ? q.d : 1e9; }
+  const far = ai.pd > 40;
+  if (far && (g.ticks + v.fid) % 6 !== 0 && ai.lm) return ai.lm;   // far from everyone: a decision now and then (LOD)
+  const hg = v.townRole === 'resident' ? homeGoal(g, v) : null;
+  if (hg) {
+    const d = hyp(hg.at[0] + 0.5 - e.pos.x, hg.at[2] + 0.5 - e.pos.z);
+    if (d > 1.6) { if (e.mesh?.rotation?.x) e.mesh.rotation.x = 0; const m = far ? { mx: hg.at[0] + 0.5 - e.pos.x, mz: hg.at[2] + 0.5 - e.pos.z } : walkTo(g, e, hg.at, tight); c.face(m.mx, m.mz); return (ai.lm = m); }
+    c.face(hg.at[0] + 0.5 - e.pos.x, hg.at[2] + 0.5 - e.pos.z);
+    if (hg.act === 'sleep') { if (e.mesh) e.mesh.rotation.x = -Math.PI / 2; e.vel.x *= 0.5; e.vel.z *= 0.5; }
+    else if (!far && (g.ticks + v.fid) % 80 === 0) { if (hg.act === 'cook') g.particles?.burst?.(hg.at[0] + 0.5, hg.at[1] + 1.2, hg.at[2] + 0.5, 0xc0c0c0, 4, 0.04); e.attackAnim = 5; g.events?.emit?.('folk', hg.act, s.id, hg.at); }
+    return (ai.lm = { mx: 0, mz: 0 });
+  }
+  if (e.mesh?.rotation?.x) e.mesh.rotation.x = 0;
+  let goal = v.spot, r = v.townRole === 'child' ? 6 : v.townRole === 'festive' ? 5 : 3;
+  if (v.patrol?.length) {
+    ai.pi ??= v.fid % v.patrol.length; goal = v.patrol[ai.pi % v.patrol.length]; r = 1.8;
+    if (hyp(goal[0] + 0.5 - e.pos.x, goal[2] + 0.5 - e.pos.z) < r) { if (!ai.pause) ai.pause = g.ticks + 40 + (v.fid % 40); if (g.ticks > ai.pause) { ai.pi++; ai.pause = 0; } return (ai.lm = { mx: 0, mz: 0 }); }
+  }
+  if (!goal) return (ai.lm = wander(e, c, s.bell, 16, 0.4));
+  const d = hyp(goal[0] + 0.5 - e.pos.x, goal[2] + 0.5 - e.pos.z);
+  if (d > r) { const m = far ? { mx: goal[0] + 0.5 - e.pos.x, mz: goal[2] + 0.5 - e.pos.z } : walkTo(g, e, goal, tight); c.face(m.mx, m.mz); return (ai.lm = m); }
+  if (v.townRole === 'festive' && e.onGround && Math.random() < 0.02) e.vel.y = 0.32;   // dancing
+  return (ai.lm = wander(e, c, goal, r, v.townRole === 'child' ? 0.8 : 0.35));
 }
 function townHourly(g, s) {
   const vx = s.vx, E = vx.econ; if (!E) return;
@@ -534,22 +697,63 @@ function townHourly(g, s) {
     for (const o of settlements()) {
       if (o === s || !o.vx?.econ || o.vx.econ.state === 'fallen' || dist2(o.bell, s.bell[0], s.bell[2]) > 700) continue;
       const c = departCaravan(E, o.vx.econ, s, o, g.ticks, HOUR); if (!c) continue;
-      VS.caravans.push(c);
+      VS.caravans.push(c); askRoad(g, c);
       if (!vx.roads.some(r => r.to.join() === o.bell.join()) && !o.vx.roads?.some(r => r.to.join() === s.bell.join())) vx.roads.push(road(s.bell, o.bell, false));
       g.events?.emit?.('folk', 'caravan', s.id, o.id);
       break;
     }
   }
 }
+// the way along the roads for a caravan waiting at the gate (asked off the frame, routes.js); a town below climbs
+// its stair shaft to the well-head first (src/plan3d surface link), and the surface roads go on from there
+function askRoad(g, c) {
+  c.asked = g.ticks;
+  const A = S.settlements[c.from]?.vx?.townSite, Bs = S.settlements[c.to]?.vx?.townSite;
+  const upA = A?.under ? shaftLeg(g, A) : null, upB = Bs?.under ? shaftLeg(g, Bs) : null;
+  if ((A?.under && !upA) || (Bs?.under && !upB)) { setOut(c, null, g.ticks, HOUR); return; }   // no way up: across, coarsely
+  const a = upA ? upA[upA.length - 1] : c.a, b = upB ? upB[upB.length - 1] : c.b;
+  const done = (r) => {
+    if (!VS.caravans.includes(c)) return;
+    const mid = r?.pts?.length > 1 ? r.pts : line(a, b);
+    const pts = [...(upA || []), ...mid, ...(upB ? upB.slice().reverse() : [])];
+    setOut(c, { pts, len: pts.length }, g.ticks, HOUR);
+    g.events?.emit?.('folk', 'caravanRoad', c.from, c.to, pts.length);
+  };
+  if (Math.hypot(a[0] - b[0], a[2] - b[2]) < 12) done(null); else requestRoute(g, a[0], a[2], b[0], b[2], done);
+}
+// per-block points along a straight line (y interpolated)
+function line(a, b) { const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]))), out = []; for (let k = 0; k <= n; k++) out.push([Math.round(a[0] + (b[0] - a[0]) * k / n), Math.round(a[1] + (b[1] - a[1]) * k / n), Math.round(a[2] + (b[2] - a[2]) * k / n)]); return out; }
+// from a town below to daylight: its market, its column's top hall, the stair shaft's gate and its well-head
+function shaftLeg(g, site) {
+  if (!g.gen?.col) return null;
+  let top = null, up = null;
+  try { top = topNode(g.gen, site.gx ?? Math.floor(site.x / UCX), site.gz ?? Math.floor(site.z / UCX)); up = top && edgesOf(g.gen, top).find(e => e.kind === 'surface'); } catch (e) { return null; }
+  if (!up) return null;
+  const m = site.centre || [site.x, site.y, site.z];
+  return [...line(m, [top.x, top.y, top.z]), ...line([top.x, top.y, top.z], up.from), ...line(up.from, up.to)];
+}
+// towns below (src/plan3d): their records carry a town in the same format (holds, fungus villages, lake docks)
+function underTowns(g, p) {
+  if (!g.gen?.col || !underSitesNear) return;
+  let list = []; try { list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); } catch (e) { return; }
+  for (const n of list) {
+    if (S.settlements['under:' + n.id]?.vx?.econ || Math.abs(n.y - p.pos.y) > 64) continue;
+    let rec = null; try { rec = underRecord(g.gen, n); } catch (e) { rec = null; }
+    if (!rec?.town) continue;
+    townSettlement(g, { type: 'under', kind: rec.kind, under: true, id: rec.id, x: rec.x, y: rec.y, z: rec.z, r: rec.r, gx: n.gx, gz: n.gz, size: rec.town.size, town: rec.town, living: true });
+  }
+}
 // caravans on the road: coarse when nobody watches, a trader with pack walking the road when a player is near
 function tickCaravans(g) {
   for (const c of [...VS.caravans]) {
+    if (c.wait) { if (g.ticks - (c.asked ?? 0) > 2400) setOut(c, null, g.ticks, HOUR); continue; }   // no answer: across the land
+    if (c.roads && !ROUTES.has(c.id) && !(g.ticks - (c.asked ?? -1e9) < 2400)) { c.asked = g.ticks; requestRoute(g, c.a[0], c.a[2], c.b[0], c.b[2], (r) => { if (r?.pts?.length > 1) ROUTES.set(c.id, r.pts); }); }   // after a load: the way again
     const e0 = c.v && folkEntity(c.v.fid), e = e0 && !e0.dead && g.entities.list.includes(e0) ? e0 : null;
-    if (e) c.prog = Math.max(c.prog, 1 - hyp(c.b[0] - e.pos.x, c.b[2] - e.pos.z) / Math.max(1, c.d));
+    if (e) { const st = routeStep(c, e.pos.x, e.pos.z); c.prog = Math.max(c.prog, st.prog ?? 1 - hyp(c.b[0] - e.pos.x, c.b[2] - e.pos.z) / Math.max(1, c.d)); }
     else c.prog = Math.max(c.prog, Math.min(1, (g.ticks - c.t0) / Math.max(1, c.eta - c.t0)));
     if (c.prog >= 0.98) {
       const A = S.settlements[c.from]?.vx?.econ, Bt = S.settlements[c.to]?.vx?.econ;
-      arriveCaravan(A, Bt, c); VS.caravans = VS.caravans.filter(x => x !== c);
+      arriveCaravan(A, Bt, c); VS.caravans = VS.caravans.filter(x => x !== c); ROUTES.delete(c.id);
       if (e) g.entities.remove(e);
       g.events?.emit?.('folk', 'caravanIn', c.to, c.good, c.n);
       continue;
@@ -557,8 +761,8 @@ function tickCaravans(g) {
     if (!e) {
       const at = caravanAt(c), q = nearestPlayer(g, at[0], at[2]);
       if (q && q.d < 72) {
-        const y = groundAt((a, b2, c2) => g.world.get(a, b2, c2), at[0], at[2], q.p.pos.y + 24);
-        if (y > -Infinity) {
+        const y = ROUTES.has(c.id) ? at[1] - 1 : groundAt((a, b2, c2) => g.world.get(a, b2, c2), at[0], at[2], q.p.pos.y + 24);   // on the road surface
+        if (y > -Infinity && g.world.get(at[0], y + 1, at[2]) >= 0) {
           if (!c.v) { const seed = (Math.imul(c.t0 + c.n, 2654435761) ^ c.d) >>> 0; c.v = makeFolk(seed); c.v.wayfarer = true; c.v.caravan = c.id; c.v.offers = wayfarerOffers(seed); }
           try { spawnFolk(g, c.v, [at[0], y, at[2]]); } catch (err) { /* headless */ }
         }
@@ -617,8 +821,45 @@ function shadowHour(g, s, near) {
   if (!alive(s).length && (vx.kind === 'revived' || vx.dorm)) { s.dormant = true; vx.dorm ||= { stage: 0, lacks: lacksFor(null, s.id.length), met: {}, kills: 0, rebuilt: 0, site: null, repairs: null }; vx.dorm.stage = 0; vx.kind = 'ruin'; }
 }
 
+// ---------- walking ----------
+// the shared mob navigation (src/systems/parity/ai/nav.js, SERVICES.nav: A* with a movement profile, smoothing,
+// corner look-ahead, stuck recovery, a shared search budget) with a folk's profile: folk open doors (and close
+// them behind them). Without it (a bare test world) path.js steers. tight: the tick's budget is nearly spent,
+// so only a short search (or the path already found) is used.
+const FOLK_DOORS = 'open';
+function walkTo(g, e, goal, tight) {
+  const nav = SERVICES.nav;
+  if (!nav?.navigate) return tight && !e.vai?.path ? { mx: goal[0] + 0.5 - e.pos.x, mz: goal[2] + 0.5 - e.pos.z } : steerTo(g, e, goal, tight ? NO_SEARCH : VS.budget);
+  if (!e.prof || e.prof.doors !== FOLK_DOORS) e.prof = { ...nav.profileOf(e), doors: FOLK_DOORS, maxFall: 3 };
+  const r = nav.navigate(g, e, goal[0] + 0.5, goal[1], goal[2] + 0.5, { max: tight ? 40 : 250, repath: 30 });
+  // a closed door on the way (the waypoint, the next one, the cell ahead or the one it stands in) is opened
+  const P = e.nav?.path, i = e.nav?.i ?? 0, l = Math.hypot(r.mx, r.mz) || 1;
+  const cells = [r.door, P?.[i], P?.[i + 1], [Math.floor(e.pos.x + r.mx / l * 0.9), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z + r.mz / l * 0.9)], [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)]];
+  for (const c of cells) if (c && BLOCKS[g.world.get(c[0], c[1], c[2])]?.door) { openDoor(g, e, c); break; }
+  return r;
+}
+// a door it opened is closed again once it is clear of the doorway (the hamlet keeps its warmth in, and its monsters out)
+function closeBehind(g, e) {
+  const ai = e.vai; if (!ai?.door || hyp(ai.door[0] + 0.5 - e.pos.x, ai.door[2] + 0.5 - e.pos.z) <= 1.5) return;
+  const [x, y, z] = ai.door; ai.door = null; if (BLOCKS[g.world.get(x, y, z)]?.door?.open) g.toggleDoor?.(x, y, z);
+}
+function openDoor(g, e, at) {
+  const [x, y, z] = at, d = BLOCKS[g.world.get(x, y, z)]?.door, ai = e.vai || (e.vai = {});
+  if (!d || d.open || BLOCKS[g.world.get(x, y, z)]?.powerOnly) return;
+  if (Math.hypot(x + 0.5 - e.pos.x, z + 0.5 - e.pos.z) > 1.8) return;
+  g.toggleDoor?.(x, y, z); ai.door = [x, d.up ? y - 1 : y, z];
+}
+
 // ---------- the autonomous folk ----------
 const base = AI.folk;
+// folk near a point, from a grid of every folk entity rebuilt once a tick (8-block cells): no scan of all entities
+const GRID = { t: -1, m: new Map() };
+function folkNear(E, g, x, z) {
+  if (GRID.t !== g.ticks) { GRID.t = g.ticks; GRID.m.clear(); for (const o of E.list) if (o.folk) { const k = ((o.pos.x >> 3) & 0xffff) * 65536 + ((o.pos.z >> 3) & 0xffff); let l = GRID.m.get(k); if (!l) GRID.m.set(k, l = []); l.push(o); } }
+  const out = [], cx = x >> 3, cz = z >> 3;
+  for (let a = cx - 1; a <= cx + 1; a++) for (let b = cz - 1; b <= cz + 1; b++) { const l = GRID.m.get((a & 0xffff) * 65536 + (b & 0xffff)); if (l) for (const o of l) out.push(o); }
+  return out;
+}
 function threatNear(E, e) { const t = nearestMob(E, e, 12, o => o.def.hostile && !o.dead); return t; }
 function ctxFor(g, s, v, e, E) {
   const vx = s.vx, sv = vx.survey, inv = v.inv || (v.inv = { wood: 0, stone: 0, raw: 0 });
@@ -716,25 +957,30 @@ function wait(act, g, n) { if (act.w0 === undefined) act.w0 = g.ticks; return g.
 function restocked(s, v) { const b = restockBonus(s.vx?.prosperity ?? 0); if (b) for (const o of v.offers) o.uses = -b; if (s.vx?.econ) applyEconDemand(s.vx.econ, v); }
 
 function live(E, e, c, g, v) {
-  if (v.caravan && !(v.trading > g.ticks)) { const cv = VS.caravans.find(x => x.id === v.caravan); if (cv) { const m = steerTo(g, e, cv.b, VS.budget); c.face(m.mx, m.mz); return m; } }   // a caravan walks its road
+  if (e.vai?.door) closeBehind(g, e);
+  if (v.caravan && !(v.trading > g.ticks)) { const cv = VS.caravans.find(x => x.id === v.caravan); if (cv) { const t = routeStep(cv, e.pos.x, e.pos.z).target; const m = walkTo(g, e, t, false); c.face(m.mx, m.mz); return m; } }   // a caravan walks its road
   if (v.trading > g.ticks || v.wayfarer) return null;
   const ai = e.vai || (e.vai = {});
   const used = meter(g).tickMs, late = used > BUDGET_MS, tight = used > BUDGET_MS * 0.4;   // tight: no new path searches                // over budget this tick: keep going as before
   if (v.survivor) {
     const rec = VS.survivors.find(r => r.v === v);
-    if (rec?.goal) { const d = dist2(rec.goal, e.pos.x, e.pos.z); if (d > 3) return tight ? { mx: rec.goal[0] - e.pos.x, mz: rec.goal[2] - e.pos.z } : steerTo(g, e, rec.goal, VS.budget); }
+    if (rec?.goal) { const d = dist2(rec.goal, e.pos.x, e.pos.z); if (d > 3) return walkTo(g, e, rec.goal, tight); }
     return wander(e, c, rec?.goal, 12, 0.5);
   }
   const s = S.settlements[v.sid]; if (!s) return null;
   if (g.raids?.active?.(s.id) || (s.rungAt && g.ticks - s.rungAt < 1200)) { v.act = null; return null; }   // a raid or the bell: the classic hiding (mobs/folk.js)
   vxOf(s, g.ticks);
+  if (v.townRole) return townWalker(g, s, v, e, c, tight);
+  // LOD: a folk far from every player decides now and then and keeps its last step between (the player cannot see it)
+  if ((g.ticks + v.fid) % 20 === 0 || ai.pd === undefined) { const q = nearestPlayer(g, e.pos.x, e.pos.z); ai.pd = q ? q.d : 1e9; }
+  if (ai.pd > 40 && (g.ticks + v.fid) % 4 !== 0 && ai.lm) return ai.lm;
   if (v.fearful) { const q = nearestPlayer(g, e.pos.x, e.pos.z); if (q && q.d < 7) { const dx = e.pos.x - q.p.pos.x, dz = e.pos.z - q.p.pos.z; c.face(dx, dz); return { mx: dx, mz: dz }; } }   // wary: keeps away
   v.n ||= freshNeeds(v.seed); v.inv ||= { wood: 0, stone: 0, raw: 0 };
   if (!v.baby && (g.ticks + v.fid) % 40 === 0) equip(e, s.vx.prosperity || 0, !!v.guard);   // the place's wealth in their hands (gear.js)
   const slot = (g.ticks + v.fid) % 10 === 0;
   if (slot && !late) {
     const t = threatNear(E, e); ai.threat = t ? { d: t.d, e: t.e } : null;
-    let others = 0, peer = null; for (const o of E.list) if (o !== e && o.folk && !o.dead && Math.abs(o.pos.x - e.pos.x) < 4 && Math.abs(o.pos.z - e.pos.z) < 4) { others++; peer = o; }
+    let others = 0, peer = null; for (const o of folkNear(E, g, e.pos.x, e.pos.z)) if (o !== e && !o.dead && Math.abs(o.pos.x - e.pos.x) < 4 && Math.abs(o.pos.z - e.pos.z) < 4) { others++; peer = o; }
     ai.others = others; ai.peer = peer;
     const field = v.home === 'player' ? s.vx.homeField : s.vx.field;
     const place = 0.35 + 0.25 * (v.bed && dist2(v.bed, e.pos.x, e.pos.z) < 6 ? 1 : 0) + 0.4 * (field ?? 0.5);
@@ -755,7 +1001,7 @@ function live(E, e, c, g, v) {
   const d = hyp(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z);
   if (d > act.r) {
     if (g.ticks - act.since > 2400) { if (act.name === 'work' && v.want && v.work) { (v.skip ||= {})[v.work.join()] = g.ticks + 6000; v.work = null; v.want = null; } v.act = null; return null; }   // cannot get there
-    const m = tight && !e.vai?.path ? { mx: act.goal[0] + 0.5 - e.pos.x, mz: act.goal[2] + 0.5 - e.pos.z } : steerTo(g, e, act.goal, tight ? NO_SEARCH : VS.budget);
+    const m = walkTo(g, e, act.goal, tight);
     c.face(m.mx, m.mz); return m;
   }
   if (late && act.name !== 'sleep') { c.face(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z); return { mx: 0, mz: 0 }; }   // the chore waits a tick
@@ -788,6 +1034,7 @@ AI.folk = (E, e, c) => {
   const t0 = now();
   let r = null;
   try { r = live(E, e, c, c.game, v); } finally { const dt = now() - t0, P = meter(c.game); P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs; }
+  if (r && e.vai) e.vai.lm = r;
   return r || base(E, e, c);
 };
 
@@ -823,7 +1070,10 @@ function tickRealms(g) {
 function hook(g) {
   if (g.__vill === g.events) return; g.__vill = g.events;
   g.villagers = { state: VS, claims: VS.claims, homeOf: () => homeOf(g), settle: settleSurvivor, survivors: () => VS.survivors,
-    spawnSurvivor: (at, o) => spawnSurvivorAt(g, at, o), wake: (site, bell, n) => wakeVillage(g, site, bell, n), ownsRevival: true };
+    spawnSurvivor: (at, o) => spawnSurvivorAt(g, at, o), wake: (site, bell, n) => wakeVillage(g, site, bell, n), ownsRevival: true,
+    // town life for the soundscape: towns within r of (x, z) with what is going on (townlife.js activity)
+    mills: (x, z, r = 200) => settlements().filter(o => o.vx?.mills && hyp(o.bell[0] - x, o.bell[2] - z) < r + (o.r || 48)).flatMap(o => o.vx.mills.map(m => ({ town: o.id, ...m }))),
+    activity: (x, z, r = 160) => settlements().filter(o => o.vx?.activity && hyp(o.bell[0] - x, o.bell[2] - z) < r + (o.r || 48)).map(o => ({ id: o.id, centre: o.vx.townSite?.centre || o.bell, size: o.vx.townSite?.size || 'town', prosperity: o.vx.prosperity || 0, ...o.vx.activity })) };
   g.events?.on?.('mine', (was, x, y, z) => VS.claims.unmark(x, y, z));                  // the player's hand: theirs now
   g.events?.on?.('kill', (e) => { if (!e?.def?.hostile) return; for (const s of settlements()) if (s.dormant && s.vx?.dorm && hyp(s.bell[0] - e.pos.x, s.bell[2] - e.pos.z) < s.r) s.vx.dorm.kills++; });
   g.mods?.hooks?.place?.push?.((x, y, z, id) => { VS.claims.unmark(x, y, z); if (id === B.hearth_bell) VS.claims.invite(x, y, z, 32); });
@@ -837,7 +1087,10 @@ export const villagersSystem = system({
     P.ticks++; VS.sysT0 = t0;
     const p = g.player;
     // ruins near any player become dormant settlements (every player's tick looks around that player)
-    if (g.ticks % 40 === 11) { const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z)); const kd = st && (st.kind || st.type); if (isTown(st) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 160) townSettlement(g, st); else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
+    if (g.ticks % 40 === 11) { const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z)); const kd = st && (st.kind || st.type); const tr = st && !st.town && isTown(st) ? townRecordOf(g.gen?.st?.seed ?? g.gen?.seed ?? g.seed, st.id) : null;   // the worker's compact town record (structures.js)
+    if (isTown(st) && (st.town || tr) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 160) townSettlement(g, tr ? { ...st, town: tr } : st);
+    else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
+    if (g.ticks % 40 === 13) underTowns(g, p);              // and towns below (src/plan3d)
     // on the server this system ticks once per player: the settlements are shared and run once a game tick
     if (VS.lastTick === g.ticks) { VS.sysT0 = 0; const dt0 = now() - t0; P.ms += dt0; P.tickMs += dt0; return; }
     VS.lastTick = g.ticks;
@@ -878,5 +1131,5 @@ export const villagersSystem = system({
 // for tests and tools
 // real milliseconds while the game was closed -> game ticks (20 a second), at most MAX_HOURS of the folk's hours
 export function offlineTicks(savedAt, nowMs) { return Math.max(0, Math.min(MAX_HOURS * HOUR, Math.floor((nowMs - savedAt) / 50))); }
-export function resetVillagers() { VS.caravans = []; VS.caravanAt = 0; VS.realm = {}; VS.realmDay = -1; VS.lastTick = -1; RESTORED.clear(); VS.offline = 0; VS.loadStamp = 0; VS.clock = wall; VS.survivors = []; VS.day = -1; VS.claims = new Claims(); VS.perf = { ms: 0, ticks: 0, worst: 0, tickMs: 0, t: -1, calls: 0 }; FIELD_CACHE.clear(); }
+export function resetVillagers() { ROUTES.clear(); VS.caravans = []; VS.caravanAt = 0; VS.realm = {}; VS.realmDay = -1; VS.lastTick = -1; RESTORED.clear(); VS.offline = 0; VS.loadStamp = 0; VS.clock = wall; VS.survivors = []; VS.day = -1; VS.claims = new Claims(); VS.perf = { ms: 0, ticks: 0, worst: 0, tickMs: 0, t: -1, calls: 0 }; FIELD_CACHE.clear(); }
 export { chooseAction, prosperity };

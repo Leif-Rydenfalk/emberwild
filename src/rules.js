@@ -270,7 +270,10 @@ export function install(g) {
     wrap(g, 'onDeath', function (orig, cause) {
       const p = this.player, out = deathOutcome(p);
       if (!out.keep) {
-        for (const s of out.drops) this.entities.dropItem(s.id, s.n, p.pos.x + (Math.random() - 0.5), p.pos.y + 0.8, p.pos.z + (Math.random() - 0.5), s.ench || s.dmg || s.banner ? { ench: s.ench, dmg: s.dmg, banner: s.banner } : null);
+        // classic drops become a pile at the death spot: nothing despawns (src/pile.js); a glyph points back to it
+        const at = this.stash ? this.stash(out.drops, p.pos) : null;
+        if (at && this.meta) this.meta.deathPile = { dim: this.world?.dim ?? 0, x: at[0], y: at[1], z: at[2] };
+        if (!at) for (const s of out.drops) this.entities.dropItem(s.id, s.n, p.pos.x + (Math.random() - 0.5), p.pos.y + 0.8, p.pos.z + (Math.random() - 0.5), s.ench || s.dmg || s.banner ? { ench: s.ench, dmg: s.dmg, banner: s.banner } : null);
         spawnXp(this, p.pos.x, p.pos.y + 0.5, p.pos.z, out.xp);
         applyDeath(p, out);
       }

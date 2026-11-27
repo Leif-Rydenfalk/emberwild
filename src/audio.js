@@ -7,11 +7,15 @@
 import { system, UI_SCREENS } from './registry.js';
 import { BLOCKS, ITEMS } from './blocks.js';
 import { familyOf, familyOfSound, materialSound } from './audio/materials.js';
-import { voiceOf, speak, mobStep } from './audio/voices.js';
+import { voiceOf, speak, mobStep, MOB_SAMPLES } from './audio/voices.js';
 import { Ambience } from './audio/ambience.js';
 import { Music } from './audio/music.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
+import { TownScape } from './audio/town.js';
+import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
+import { FOLK_STATE } from './mobs/folk.js';
+import { attachCoverage, watchCoverage } from './audio/coverage.js';
 import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
 
 export const BUDGET = 63;              // live nodes, all buses and beds included
@@ -30,11 +34,11 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this);
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
-    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0;
+    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0; this.foot = 0; this.hsWas = 0; this.footEvt = new WeakSet(); this.far = { n: 0, x: 0, y: 0, z: 0 };
   }
   start() {
     if (this.ctx) { this.ctx.resume?.(); return; }
@@ -313,10 +317,22 @@ export class Audio {
       speed = p.sneak ? 'sneak' : p.sprint ? 'sprint' : 'walk';
       if (p.fallStart != null) { const h = p.fallStart - p.pos.y; if (h > 1.2) { this.land(fam, h); this.mute('place'); return; } }
     }
-    materialSound(this, fam, 'step', { speed });
+    this.footStep(fam, { speed });
+  }
+  // the player's feet: left and right alternate, a little to each side and each its own pitch
+  feetPos(side) {
+    const p = this.game?.player; if (!p?.pos) return null;
+    const yaw = p.yaw || 0, rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    return { x: p.pos.x + rx * side * 0.22, y: p.pos.y + 0.05, z: p.pos.z + rz * side * 0.22 };
+  }
+  footStep(fam, o = {}) {
+    this.foot ^= 1;
+    const side = this.foot ? 1 : -1;
+    materialSound(this, fam, 'step', { ...o, pos: this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });
   }
   land(fam, h) {
-    materialSound(this, fam, 'land', { height: h });
+    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1) });         // both feet: the second a moment later
+    this.later(this.now() + 0.03 + Math.random() * 0.02, () => materialSound(this, fam, 'land', { height: h * 0.8, pos: this.feetPos(1), pitch: 1.04 }));
     if (h > 3.5) { const v = this.voice(2, null, 0, Math.min(0.7, 0.2 + h * 0.05)); if (v) { this.osc(v, v.t, { f: 85, to: 40, dur: 0.18, w: 'sine', g: 0.6, env: 'perc' }); this.done(v); } }
   }
   dig(kind) { if (this.ctx) { const r = this.blockAt(this.game?.mining, kind); materialSound(this, r.fam, 'dig', { pos: r.pos }); } }
@@ -348,6 +364,7 @@ export class Audio {
       case 'chest': if (this.chestAt) { Object.assign(o, this.chestAt); this.chestOpen = this.chestAt; this.chestAt = null; } break;
       case 'eat': case 'swim': o.drink = this.drinking(); break;
       case 'kiln': o.pos = null; break;
+      default: if (name.startsWith('equip_') && !SAMPLED[name]) { o.material = name.slice(6) === 'leather' ? 'cloth' : name.slice(6); return this.sfx('equip', o); }
     }
     this.sfx(name, o);
   }
@@ -387,9 +404,11 @@ export class Audio {
     let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
     const baby = e?.age < 0 ? 1.35 : 1;
-    if (voice.name === 'bleat' && this.bank.has('sheep')) {          // a recorded sheep
-      const v = this.voice(kind === 'idle' ? 0 : 1, pos, 32, vol * 1.3); if (!v) return;
-      this.bank.layers(v, [['sheep', (kind === 'hurt' ? 1.2 : kind === 'death' ? 0.82 : 1) * baby, 1]], { lp: kind === 'death' ? 2500 : 0 }); this.done(v); return;
+    const rec = MOB_SAMPLES[type] || (voice.name === 'bleat' ? 'sheep' : null);
+    if (rec && (kind !== 'attack') && this.bank.has(rec)) {          // a recorded animal
+      const v = this.voice(kind === 'idle' ? 0 : 1, pos, 40, vol * 1.25); if (!v) return;
+      const big = Math.pow(Math.max(0.3, e ? weightOf(e) : 1), -0.08);
+      this.bank.layers(v, [[rec, (kind === 'hurt' ? 1.2 : kind === 'death' ? 0.82 : 1) * baby * big * (voice.pitch || 1) ** 0.3, 1]], { lp: kind === 'death' ? 2500 : 0 }); this.done(v); return;
     }
     speak(this, voice, kind, { pos, vol, pitch: baby });
   }
@@ -423,6 +442,9 @@ export class Audio {
     this.pump();
     this.ambience.tick(game, 0.05);
     if (++this.probeT % 10 === 0) this.updateReverb(game);
+    if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
+    this.town.tick(0.05);
+    watchCoverage(this, game);
     this.watchPlayer(game);
     this.watchMobs(game);
   }
@@ -444,6 +466,12 @@ export class Audio {
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
   }
+  // in a fight the world steps back: ambience ducks for a few seconds
+  combat() {
+    if (!this.ctx || this.paused) return;
+    const t = this.ctx.currentTime; this.duckUntil = t + 3;
+    this.ambBus.gain.setTargetAtTime(0.3, t, 0.15); this.ambBus.gain.setTargetAtTime(0.6, t + 3, 1.2);
+  }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;
     this.paused = true; this.ambBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.4);     // the game is paused: the world goes quiet
@@ -459,9 +487,13 @@ export class Audio {
     // sneaking steps (the game only steps when walking)
     if (p.sneak && p.onGround && !p.flying && p.walkDist !== undefined) {
       const k = Math.floor(p.walkDist / 1.6);
-      if (this.sneakStep >= 0 && k !== this.sneakStep) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) materialSound(this, familyOf(BLOCKS[b]), 'step', { speed: 'sneak' }); }
+      if (this.sneakStep >= 0 && k !== this.sneakStep) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { speed: 'sneak' }); }
       this.sneakStep = k;
     } else this.sneakStep = -1;
+    // a scuff when you stop walking
+    const hs = Math.hypot(p.vel?.x || 0, p.vel?.z || 0);
+    if (p.onGround && !p.flying && this.hsWas > 0.1 && hs < 0.025) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { vol: 0.045, pitch: 0.88, speed: 'sneak' }); }
+    this.hsWas = hs;
     // falling into water
     const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) this.sfx('splash', { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;
     // the lid comes down when the chest screen closes
@@ -478,22 +510,37 @@ export class Audio {
       const a = e.attackAnim || 0;
       if (a > s.a) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
       s.a = a;
-      const stride = Math.max(0.5, (e.w || 0.6) * 1.3), w = e.walk || 0;
-      if (w - s.w >= stride) {
-        s.w = w;
-        if (steps < 2 && d < 16 && (e.onGround || e.def?.fly)) {
-          steps++;
-          const vo = voiceFor(e.type, e.def), id = e.def?.fly ? 0 : game.world?.get(e.pos.x, e.pos.y - 0.2, e.pos.z);
-          mobStep(this, vo.arche.step, { pos: e.pos, vol: 0.1 * Math.min(2, 0.6 + (e.w || 0.6) * (e.h || 1) * 0.4), pitch: e.age < 0 ? 1.3 : 1 }, materialSound, id > 0 ? familyOf(BLOCKS[id]) : 'stone');
-        }
-      } else if (w < s.w) s.w = w;
+      // footfalls per leg from the walk cycle (unless the mob's animation sends them as 'footfall' events)
+      const w = e.walk || 0, dw = w - s.w; s.w = w;
+      if (dw <= 0 || this.footEvt.has(e) || !(e.onGround || e.def?.fly)) continue;
+      const vo = voiceFor(e.type, e.def), style = vo.arche.step, body = bodyOf(vo.name, style);
+      if (body === 'none' && style !== 'wing') continue;
+      const gait = gaitOf(body, Math.hypot(e.vel?.x || 0, e.vel?.z || 0)) || 'hop', pat = style === 'wing' ? PATTERNS.hop : PATTERNS[gait];
+      const ph0 = s.ph || 0; s.ph = ph0 + dw / cycleOf(body, gait, e.w);
+      const legs = contacts(ph0, s.ph, pat);
+      if (!legs.length) continue;
+      if (d > 16) { const f = this.far; f.n += legs.length; f.x += e.pos.x; f.y += e.pos.y; f.z += e.pos.z; f.m = (f.m || 0) + 1; continue; }
+      for (const leg of legs) { if (steps >= 4) break; steps++; this.mobFoot(game, e, vo, style, body, leg, footPos(e, leg, body), weightOf(e)); }
     }
+    // distant walkers share one soft, coarse step now and then
+    const f = this.far;
+    if (f.n && (this.probeT % 6 === 0)) { const m = f.m || 1; this.mobFoot(game, null, null, 'paw', 'quad', 0, { x: f.x / m, y: f.y / m, z: f.z / m }, 0.5, 0.5); this.far = { n: 0, x: 0, y: 0, z: 0 }; }
+  }
+  // one foot landing: the mob's step style on the material under that foot, by its weight
+  mobFoot(game, e, vo, style, body, leg, pos, weight, gain = 1) {
+    const id = e?.def?.fly ? 0 : game.world?.get(pos.x, pos.y - 0.2, pos.z);
+    const wt = Math.min(4, Math.max(0.1, weight)), vol = (body === 'spider' ? 0.035 : 0.045 + 0.05 * Math.pow(wt, 0.6)) * gain;
+    const pitch = (e?.age < 0 ? 1.3 : 1) * Math.pow(1 / Math.max(0.3, wt), 0.12) * (leg % 2 ? 1.02 : 0.98);
+    mobStep(this, style, { pos, vol, pitch }, materialSound, id > 0 ? familyOf(BLOCKS[id]) : 'stone');
   }
 
   // ---------------------------------------------------------------- events
+  townSettlements() { return FOLK_STATE.settlements; }
   attach(game) {
     this.game = game;
+    import('./systems/parity/vehicles.js').then(m => { this.VEH = m.VEH; }).catch(() => {});   // carts on rails
     const ev = game.events; if (!ev?.on) return;
+    attachCoverage(this, game);
     const center = (x, y, z) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
     ev.on('neighbor', (x, y, z, old, b) => {
       this.lastSet = { x, y, z, old, b };
@@ -510,7 +557,16 @@ export class Audio {
       this.chestAt = { pos: center(x, y, z), def: BLOCKS[game.world?.get(x, y, z)] || null, fresh: !!fresh };
     });
     ev.on('xp', n => { this.xpSize = n; });
-    ev.on('hurt', a => { this.hurtAmt = a; });
+    // a mob animation's own footfalls (one per leg contact): { e, leg, x, y, z, weight }
+    ev.on('footfall', (o) => {
+      if (!o?.e || !this.ctx) return;
+      this.footEvt.add(o.e);
+      const pos = { x: o.x ?? o.e.pos.x, y: o.y ?? o.e.pos.y, z: o.z ?? o.e.pos.z }; if (this.dist(pos) > 20) return;
+      const vo = voiceFor(o.e.type, o.e.def), style = vo.arche.step; if (!style) return;
+      this.mobFoot(game, o.e, vo, style, bodyOf(vo.name, style), o.leg | 0, pos, o.weight ?? weightOf(o.e));
+    });
+    ev.on('hurt', a => { this.hurtAmt = a; this.combat(); });
+    ev.on('dealt', () => this.combat());
     ev.on('anvil', () => { this.anvilJust = true; this.sfx('anvil', {}); });
     ev.on('craft', () => { const t = this.now(); if (t - this.craftAt > 0.06) { this.craftAt = t; this.sfx('craft', {}); } });
     ev.on('smelt', () => { if (game.ui?.open) this.sfx('smelt', {}); });

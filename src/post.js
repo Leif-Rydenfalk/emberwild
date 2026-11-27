@@ -1,20 +1,16 @@
-// Final look: sun shafts (screen-space light scattering), a near-neutral grade (subtle dusk warmth and night
-// coolness only, so the pixel palette reads as painted), a soft shoulder above white and a light vignette.
-// Nothing in the grade depends on the adaptive quality level, so colours never jump when it changes (its effects
-// tier only lowers the god-ray taps and switches bloom off). One full-screen pass after bloom. The bloom's own full-screen additive blend is
-// folded into this pass (it re-read and re-wrote the whole scene target, costly on tiled GPUs like the M1).
+// Final look (HDR): the scene renders LINEAR RADIANCE into a half-float target (no clamping anywhere before
+// this pass). Glow takes only what is brighter than white after exposure; this one pass then adds glow and sun
+// shafts, exposes (auto exposure: sky.js adapt), white-balances per biome and hour, tonemaps (ACES fit),
+// encodes to sRGB and grades for film: lift / gamma / gain, a gentle S-curve, warm highlights / cool shadows,
+// saturation with vibrance (skin- and wood-like hues protected), vignette. The adaptive quality level only
+// lowers the shaft taps and switches glow off, so colours never jump. Phones without this pass finish the
+// frame in each scene shader (sky.js TONE_GLSL ewOut).
 import * as THREE from '../vendor/three.module.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
 
-// Colour pipeline (one rule for every pass): every colour is a display value (sRGB-encoded, as painted) and is
-// used raw. Textures are sampled raw (CanvasTexture, no colour space), light is a plain multiplier in that same
-// space (classic block-game lighting: full daylight on a top face = the texture exactly, = the inventory icon),
-// the renderer writes raw (outputColorSpace Linear = no encode), and the grade below is the only curve.
-// three.js would otherwise linearise every hex colour (material.color = 0xd8a27a, light colours, particle
-// colours) and never re-encode it, so hand, mobs and sparks came out darker and more saturated than painted.
-// Set here at import, before the game builds any material.
-THREE.ColorManagement.enabled = false;
+// three.js colour management stays ON: hex colours on materials, lights and particles are sRGB and become
+// linear, like the textures (the atlas decodes sRGB in hardware, main.js).
 
 // Glow: a cheap bloom in 5 tiny passes (dual-filter downsample chain), replacing UnrealBloomPass, which drew
 // 13 passes a frame (1 threshold, 10 blurs, composite, full-screen blend) and measured 77-90% of the GPU
@@ -23,17 +19,34 @@ THREE.ColorManagement.enabled = false;
 //   A0 = bright parts at 1/4 res (16 taps, threshold per tap), A1..A3 = 1/8, 1/16, 1/32 (5-tap dual filter),
 //   U  = A0 + tent-upsampled A1..A3 at 1/4 res, weighted like the old mips; the grade pass adds U.
 const FSV = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
-const EXTRACT = `uniform sampler2D src; uniform vec2 ts; uniform float threshold; varying vec2 vUv;
-// only the light above the threshold glows (soft knee): lit snow, sand and clouds at 1.0 add nothing, so the
-// glow never lays a grey veil over the scene; emissive blocks, the sun and lava (above 1.0) do
-vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb; float l = dot(c, vec3(0.299, 0.587, 0.114)); float k = max(l - threshold, 0.0); return c * (k * k / (k + 0.08)) / max(l, 1e-3); }
+const EXTRACT = `uniform sampler2D src; uniform vec2 ts; uniform float threshold, exposure; varying vec2 vUv;
+// HDR glow: only light brighter than white AFTER exposure (soft knee) glows - the sun, lava, torches up close,
+// emissive blocks, sun glints on water; lit snow, sand and clouds stay out, so no grey veil. Output in radiance.
+vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb; float l = dot(c, vec3(0.299, 0.587, 0.114)) * exposure; float k = max(l - threshold, 0.0); return c * (k * k / (k + 0.25)) / max(l, 1e-3); }
 void main(){ gl_FragColor = vec4((b(vec2(-1.0,-1.0)) + b(vec2(1.0,-1.0)) + b(vec2(-1.0,1.0)) + b(vec2(1.0,1.0))) * 0.25, 1.0); }`;
 const DOWN = `uniform sampler2D src; uniform vec2 ts; varying vec2 vUv;
 void main(){ vec3 c = texture2D(src, vUv).rgb * 4.0 + texture2D(src, vUv + vec2(-ts.x, -ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, -ts.y)).rgb
   + texture2D(src, vUv + vec2(-ts.x, ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, ts.y)).rgb; gl_FragColor = vec4(c * 0.125, 1.0); }`;
+// COMBINE also gathers the sun shafts (god rays) here at quarter resolution from the bright-pass target: the
+// grade used to march 12 full-resolution taps per pixel (the costliest part of it on a 2x display)
 const COMBINE = `uniform sampler2D a0, a1, a2, a3; uniform vec2 t1, t2, t3; uniform float strength; varying vec2 vUv;
+uniform vec2 sunUV; uniform float sunOn, shafts, rays, aspect, exposure; uniform vec3 sunTint;
 vec3 tent(sampler2D t, vec2 s){ return (texture2D(t, vUv + vec2(-s.x, -s.y)).rgb + texture2D(t, vUv + vec2(s.x, -s.y)).rgb + texture2D(t, vUv + vec2(-s.x, s.y)).rgb + texture2D(t, vUv + vec2(s.x, s.y)).rgb) * 0.25; }
-void main(){ gl_FragColor = vec4(strength * (texture2D(a0, vUv).rgb * 0.7 + tent(a1, t1) * 0.65 + tent(a2, t2) * 0.6 + tent(a3, t3) * 1.0), 1.0); }`;
+void main(){
+  vec3 c = strength * (texture2D(a0, vUv).rgb * 0.7 + tent(a1, t1) * 0.65 + tent(a2, t2) * 0.6 + tent(a3, t3) * 1.0);
+  if (sunOn > 0.01) {
+    vec2 dir = (sunUV - vUv) / rays, p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
+    for (int i = 0; i < 12; i++) {
+      if (float(i) >= rays) break;
+      p += dir;
+      acc += min(dot(texture2D(a0, clamp(p, 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114)) * exposure, 2.0) * w;
+      ws += w; w *= k;
+    }
+    float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
+    c += sunTint * acc * (0.598 / ws) * shafts * sunOn * fall * 2.0;
+  }
+  gl_FragColor = vec4(c, 1.0);
+}`;
 
 export class Glow extends Pass {
   constructor(strength = 0.5, threshold = 1.0) {
@@ -43,7 +56,7 @@ export class Glow extends Pass {
     const rt = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.rts = [rt(), rt(), rt(), rt()]; this.out = rt(); this.texture = this.out.texture;
     const mat = (f, u) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: FSV, fragmentShader: f, depthTest: false, depthWrite: false });
-    this.extract = mat(EXTRACT, { src: { value: null }, ts: { value: new THREE.Vector2() }, threshold: { value: threshold } });
+    this.extract = mat(EXTRACT, { src: { value: null }, ts: { value: new THREE.Vector2() }, threshold: { value: threshold }, exposure: { value: 0.42 } });   // main.js shares exposure
     this.down = [1, 2, 3].map(() => mat(DOWN, { src: { value: null }, ts: { value: new THREE.Vector2() } }));
     this.combine = mat(COMBINE, { a0: { value: this.rts[0].texture }, a1: { value: this.rts[1].texture }, a2: { value: this.rts[2].texture }, a3: { value: this.rts[3].texture },
       t1: { value: new THREE.Vector2() }, t2: { value: new THREE.Vector2() }, t3: { value: new THREE.Vector2() }, strength: { value: strength } });
@@ -72,64 +85,99 @@ export class Glow extends Pass {
   dispose() { for (const r of [...this.rts, this.out]) r.dispose(); this.quad.dispose(); }
 }
 
-// Look presets: multiplier on the lights (> mid grey) and on the shade; Classic is neutral with a tiny warmth.
+// Look presets (white balance of highlights / shadows, linear) and the film grade.
+// Look presets (Options: Look, plus Contrast / Saturation sliders that scale con / sat): split tone (hi = warm
+// highlights, lo = teal-cool shadows, linear), saturation, S-curve strength, midtone detail factor (mid < 1 eases
+// midtone contrast only, black and white points stay), vignette. Cinematic is the default (Leif 2026-11-27:
+// "vibrant, high contrast and saturation, HDR all the way"; v0.26.0 values).
 export const LOOKS = {
-  classic: { hi: [1.008, 1.0, 0.99], lo: [1.0, 1.0, 1.0] },
-  warm: { hi: [1.045, 1.0, 0.93], lo: [1.03, 0.99, 0.95] },
-  cold: { hi: [0.97, 1.0, 1.04], lo: [0.95, 0.99, 1.06] },
+  cinematic: { hi: [1.07, 1.0, 0.89], lo: [0.86, 0.98, 1.12], sat: 1.38, con: 0.18, mid: 0.84, vig: 0.24 },   // Leif: bookshelves too contrasty -> con 0.18, mid 0.84 (texel steps stay readable)
+  vivid: { hi: [1.04, 1.0, 0.93], lo: [0.92, 1.0, 1.07], sat: 1.55, con: 0.4, mid: 1.06, vig: 0.2 },
+  natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.14, con: 0.16, mid: 0.92, vig: 0.16 },
+  classic: { hi: [1.01, 1.0, 0.99], lo: [1.0, 1.0, 1.0], sat: 1.0, con: 0.06, mid: 0.82, vig: 0.1 },
+};
+LOOKS.warm = LOOKS.cinematic; LOOKS.cold = LOOKS.natural;   // older saved settings
+// Biome palettes for the grade (blended by the biome around the player, sky.js biomeAir): white balance,
+// saturation, contrast. Desert hot and bright, jungle saturated and humid, taiga cool and blue, swamp murky
+// green, badlands orange-red, cherry soft pink, frozen crisp cyan. Unlisted biomes: neutral.
+export const BIOME_GRADE = {
+  desert: { wb: [1.07, 1.0, 0.86], sat: 1.12, con: 1.08, exp: 1.08 }, badlands: { wb: [1.1, 0.97, 0.84], sat: 1.2, con: 1.1, exp: 1.04 },
+  wooded_badlands: { wb: [1.08, 0.98, 0.86], sat: 1.15, con: 1.08 }, eroded_badlands: { wb: [1.1, 0.97, 0.84], sat: 1.2, con: 1.1 },
+  savanna: { wb: [1.06, 1.0, 0.88], sat: 1.06, con: 1.05, exp: 1.04 }, savanna_plateau: { wb: [1.06, 1.0, 0.88], sat: 1.06, con: 1.05 },
+  rainforest: { wb: [0.98, 1.04, 0.94], sat: 1.28, con: 1.02 }, jungle: { wb: [0.98, 1.04, 0.94], sat: 1.28, con: 1.02 },
+  sparse_jungle: { wb: [0.99, 1.03, 0.95], sat: 1.2 }, bamboo_thicket: { wb: [0.98, 1.05, 0.93], sat: 1.25 },
+  pine_taiga: { wb: [0.94, 1.0, 1.08], sat: 0.95, con: 1.04 }, taiga: { wb: [0.94, 1.0, 1.08], sat: 0.95, con: 1.04 },
+  old_growth_pine_taiga: { wb: [0.93, 1.0, 1.09], sat: 0.93, con: 1.05 }, old_growth_spruce_taiga: { wb: [0.93, 1.0, 1.09], sat: 0.93, con: 1.05 },
+  snowy_taiga: { wb: [0.92, 0.99, 1.1], sat: 0.92, con: 1.06 }, fir_grove: { wb: [0.93, 1.0, 1.08], sat: 0.95, con: 1.05 },
+  swamp: { wb: [0.98, 1.03, 0.86], sat: 0.85, con: 0.96, exp: 0.92 }, mangrove_swamp: { wb: [0.97, 1.04, 0.88], sat: 0.9, con: 0.96, exp: 0.92 },
+  cherry_grove: { wb: [1.05, 0.97, 1.03], sat: 1.04, con: 0.97, exp: 1.04 },
+  snowy_tundra: { wb: [0.92, 1.0, 1.1], sat: 1.05, con: 1.1 }, snowy_plains: { wb: [0.92, 1.0, 1.1], sat: 1.05, con: 1.1 },
+  snowy_slopes: { wb: [0.92, 1.0, 1.1], sat: 1.05, con: 1.1 }, frozen_peaks: { wb: [0.9, 1.0, 1.12], sat: 1.08, con: 1.12 },
+  frost_spires: { wb: [0.88, 1.0, 1.14], sat: 1.12, con: 1.12 }, ice_spikes: { wb: [0.88, 1.0, 1.14], sat: 1.12, con: 1.12 },
+  frozen_ocean: { wb: [0.9, 1.0, 1.12], sat: 1.08, con: 1.08 }, frozen_river: { wb: [0.9, 1.0, 1.12], sat: 1.08, con: 1.08 },
+  dark_forest: { wb: [0.98, 1.02, 0.97], sat: 1.05, con: 1.06, exp: 0.94 }, meadow: { wb: [1.03, 1.0, 0.96], sat: 1.1 },
+  flower_forest: { wb: [1.02, 1.0, 0.98], sat: 1.15 }, plains: { wb: [1.03, 1.0, 0.95], sat: 1.08 }, sunflower_plains: { wb: [1.04, 1.0, 0.94], sat: 1.1 },
+  mushroom_isles: { wb: [1.03, 0.97, 1.04], sat: 1.15 }, warm_ocean: { wb: [0.98, 1.02, 1.0], sat: 1.15 },
 };
 const GRADE = {
   uniforms: {
     tDiffuse: { value: null }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, sunOn: { value: 0 }, sunTint: { value: new THREE.Color(1, 0.85, 0.6) },
-    shafts: { value: 0.25 }, warm: { value: new THREE.Color(1, 1, 1) }, cool: { value: new THREE.Color(1, 1, 1) },
-    vignette: { value: 0.12 }, aspect: { value: 1.7 }, underwater: { value: 0 },
+    shafts: { value: 0.25 }, warm: { value: new THREE.Color(1, 1, 1) }, cool: { value: new THREE.Color(1, 1, 1) }, wb: { value: new THREE.Color(1, 1, 1) },
+    vignette: { value: 0.22 }, aspect: { value: 1.7 }, underwater: { value: 0 }, exposure: { value: 0.42 },
+    sat: { value: 1.07 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
     tBloom: { value: null }, bloomOn: { value: 0 }, rays: { value: 12 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;
-uniform vec3 sunTint, warm, cool;
+uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays, exposure;
+uniform float sat, con, mid, lift, gain, gam;
+uniform vec3 sunTint, warm, cool, wb;
 varying vec2 vUv;
 float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
-  vec3 c = texture2D(tDiffuse, vUv).rgb;
+  vec3 c = texture2D(tDiffuse, vUv).rgb;                       // linear radiance, unclamped
   if (bloomOn > 0.5) c += texture2D(tBloom, vUv).rgb;
-  // god rays: march toward the sun and gather the bright sky that leaks between leaves, peaks and clouds
-  if (sunOn > 0.01) {
-    // rays = taps (12, or 6 on the effects tier / mobile): the same 12-step reach and falloff either way, and the
-    // sum is weight-normalised (0.598 = sum of 0.9^i over 12 taps / 12), so fewer taps only coarsen the shafts
-    vec2 dir = (sunUV - vUv) / rays;
-    vec2 p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
-    for (int i = 0; i < 12; i++) {
-      if (float(i) >= rays) break;
-      p += dir;
-      vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
-      acc += smoothstep(1.05, 1.4, luma(s)) * w;   // only the sun and its glow, not lit snow, sand or clouds (<= 1.0)
-      ws += w; w *= k;
-    }
-    float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
-    c += sunTint * acc * (0.598 / ws) * shafts * sunOn * fall * 2.0;
-  }
-  // look: split tone, lights x warm, shade x cool (Post.update: look preset, dusk warmth, night coolness)
-  c *= mix(cool, warm, smoothstep(0.1, 0.6, luma(c)));
-  // shoulder on the brightest channel (hue kept): identity up to 0.93, then rolls off toward 1.0, so torch-lit
-  // snow, sunset sand and lava keep their texel steps instead of clipping to flat white or flat orange
-  float m = max(c.r, max(c.g, c.b));
-  if (m > 0.93) c *= (0.93 + 0.07 * (1.0 - exp(-(m - 0.93) / 0.07))) / m;
-  if (underwater > 0.5) c *= vec3(0.86, 0.96, 1.04);   // the fog does the murk; this only cools the shade a touch
+  // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
+  c = max(c, vec3(0.0)) * exposure * wb;
+  // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)
+  float L = luma(c);
+  c *= mix(cool, warm, smoothstep(0.03, 0.5, L));
+  if (underwater > 0.5) c *= vec3(0.86, 0.97, 1.05);
+  c = pow(aces(c), vec3(1.0 / 2.2));                          // filmic tonemap, then sRGB
+  // film grade (display): lift / gamma / gain, a gentle S-curve around mid grey
+  c = gain * (c + lift * (1.0 - c));
+  c = pow(max(c, vec3(0.0)), vec3(1.0 / gam));
+  c = mix(c, c * c * (3.0 - 2.0 * c), con);
+  // texture-detail guard: the linear-light + ACES chain steepens the midtones (~1.35x on high-contrast tiles:
+  // near-white stones, near-black mortar); pull midtone contrast back toward the painted texel steps
+  c = mix(c, 0.5 + (c - 0.5) * mid, 4.0 * c * (1.0 - c));   // midtones only: black and white points stay put
+  // saturation with vibrance: muted colours gain more than already-saturated ones; skin / wood / sand-like
+  // hues (orange, 20-50 deg) are protected so faces and planks never go orange
+  float l = luma(c), mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), s0 = mx - mn;
+  float warmHue = smoothstep(0.02, 0.12, c.r - c.g) * smoothstep(0.0, 0.08, c.g - c.b);
+  float amt = (sat - 1.0) * (1.2 - s0) * (1.0 - 0.6 * warmHue);
+  c = mix(vec3(l), c, 1.0 + amt);
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
-  c *= 1.0 - vignette * smoothstep(0.45, 1.1, length(v));
-  gl_FragColor = vec4(c, 1.0);
+  c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
+  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`,
 };
-// JS mirror of the grade's colour part (split tone + shoulder) for node checks (bench colour check)
+// JS mirror of the grade's colour part (no shafts / bloom / vignette) for node checks: radiance in, display out
 export function gradeJS(c, u) {
-  const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, t = Math.min(1, Math.max(0, (l - 0.1) / 0.5)), k = t * t * (3 - 2 * t);
-  const w = u.warm.value, o = u.cool.value;
+  const v = (k) => u[k].value, aces = x => Math.min(1, Math.max(0, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)));
+  const wb = v('wb'), w = v('warm'), o = v('cool'), e = v('exposure');
+  c = [c[0] * e * wb.r, c[1] * e * wb.g, c[2] * e * wb.b];
+  const L = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, t = Math.min(1, Math.max(0, (L - 0.03) / 0.47)), k = t * t * (3 - 2 * t);
   c = [c[0] * (o.r + (w.r - o.r) * k), c[1] * (o.g + (w.g - o.g) * k), c[2] * (o.b + (w.b - o.b) * k)];
-  const m = Math.max(...c);
-  if (m > 0.93) c = c.map(v => v * (0.93 + 0.07 * (1 - Math.exp(-(m - 0.93) / 0.07))) / m);
-  return c;
+  c = c.map(x => Math.pow(aces(x), 1 / 2.2));
+  c = c.map(x => v('gain') * (x + v('lift') * (1 - x))).map(x => Math.pow(Math.max(0, x), 1 / v('gam')));
+  c = c.map(x => x + (x * x * (3 - 2 * x) - x) * v('con')).map(x => x + (0.5 + (x - 0.5) * v('mid') - x) * 4 * x * (1 - x));
+  const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, s0 = Math.max(...c) - Math.min(...c);
+  const sm = (a, b, x) => { const q = Math.min(1, Math.max(0, (x - a) / (b - a))); return q * q * (3 - 2 * q); };
+  const warmHue = sm(0.02, 0.12, c[0] - c[1]) * sm(0, 0.08, c[1] - c[2]);
+  const amt = (v('sat') - 1) * (1.2 - s0) * (1 - 0.6 * warmHue);
+  return c.map(x => Math.min(1, Math.max(0, l + (x - l) * (1 + amt))));
 }
 
 export class Post {
@@ -138,16 +186,26 @@ export class Post {
   constructor(composer, bloom) {
     this.pass = new ShaderPass(GRADE); composer.addPass(this.pass); this.u = this.pass.uniforms;
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
-    this.look = 'classic';   // settings.look: classic | warm | cold
+    this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
+    this.biome = { wb: [1, 1, 1], sat: 1, con: 1, exp: 1 };   // eased biome palette (update)
     if (bloom?.texture) this.u.tBloom.value = bloom.texture;
+    if (bloom?.combine) for (const k of ['sunUV', 'sunOn', 'shafts', 'rays', 'aspect', 'sunTint', 'exposure']) bloom.combine.uniforms[k] = this.u[k];   // shafts live in the glow pass
     else if (bloom?.blendMaterial) {       // UnrealBloomPass: skip its own blend, sample its composite here
       const q = bloom.fsQuad, r = q.render.bind(q);
       q.render = (renderer) => { if (q.material !== bloom.blendMaterial) r(renderer); };
       this.u.tBloom.value = bloom.renderTargetsHorizontal[0].texture;
     }
   }
-  update(cam, sunDir, daylight, dim, underwater, aspect, sunTint) {
+  update(cam, sunDir, daylight, dim, underwater, aspect, sunTint, biome) {
     const u = this.u;
+    // biome palette, eased over ~3 s so crossing a border fades the grade
+    const g = (biome && BIOME_GRADE[biome]) || {}, b = this.biome, k = 0.02;
+    for (let i = 0; i < 3; i++) b.wb[i] += ((g.wb ? g.wb[i] : 1) - b.wb[i]) * k;
+    b.sat += ((g.sat ?? 1) - b.sat) * k; b.con += ((g.con ?? 1) - b.con) * k; b.exp += ((g.exp ?? 1) - b.exp) * k;
+    u.wb.value.setRGB(b.wb[0] * b.exp, b.wb[1] * b.exp, b.wb[2] * b.exp);
+    const LK = LOOKS[this.look] || LOOKS.cinematic, uc = this.userContrast ?? 1, us = this.userSaturation ?? 1;
+    u.sat.value = LK.sat * b.sat * us; u.con.value = Math.min(0.6, LK.con * b.con * b.con * uc); u.mid.value = Math.min(1.15, LK.mid * b.con * (0.85 + 0.15 * uc));
+    u.vignette.value = this.vignetteOn === false ? 0 : LK.vig;
     u.aspect.value = aspect; u.underwater.value = underwater ? 1 : 0;
     u.bloomOn.value = this.bloom && this.bloom.enabled ? 1 : 0;
     const p = this._p.copy(cam.position).addScaledVector(sunDir, 1000).project(cam);
@@ -158,9 +216,9 @@ export class Post {
     // realms keep their own mood through sky, fog and ambient light; the grade stays neutral there
     const dusk = dim === 0 && sunDir.y > -0.3 ? Math.max(0, 1 - Math.abs(sunDir.y) * 4) : 0;
     const night = dim === 0 ? Math.max(0, Math.min(1, (0.5 - daylight) / 0.3)) : 0;
-    const L = LOOKS[this.look] || LOOKS.classic;
-    u.warm.value.setRGB(L.hi[0] * (1 + 0.03 * dusk), L.hi[1], L.hi[2] * (1 - 0.04 * dusk));
-    u.cool.value.setRGB(L.lo[0] * (1 - 0.04 * night), L.lo[1] * (1 - 0.01 * night), L.lo[2] * (1 + 0.05 * night));
+    const L = LOOKS[this.look] || LOOKS.cinematic;
+    u.warm.value.setRGB(L.hi[0] * (1 + 0.06 * dusk), L.hi[1], L.hi[2] * (1 - 0.08 * dusk));
+    u.cool.value.setRGB(L.lo[0] * (1 - 0.02 * night), L.lo[1], L.lo[2] * (1 + 0.03 * night));
   }
 }
 

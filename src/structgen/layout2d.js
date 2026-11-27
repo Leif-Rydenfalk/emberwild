@@ -23,7 +23,7 @@ import { CLASS, WARDS, TYPES, CIVIC, CIVIC_WARD, derive, plotSize, pickType } fr
 import { placeOf, fullNameOf, titleOf } from '../lore/fragments.js';
 
 // mask values on the 1-block grid
-export const M = { free: 0, alley: 1, street: 2, main: 3, square: 4, castle: 5, wall: 6, plot: 7, field: 8, water: 9, building: 10, yard: 11, gate: 12 };
+export const M = { free: 0, alley: 1, street: 2, main: 3, square: 4, castle: 5, wall: 6, plot: 7, field: 8, water: 9, building: 10, yard: 11, gate: 12, bridge: 13 };
 const CULTURE = { temperate: 'hearth', birch: 'hearth', north: 'reaver', dark: 'hush', desert: 'dune', savanna: 'dune', jungle: 'root', wet: 'mire' };
 // smooth value noise from the hash (for bending ward boundaries)
 function vnoise(x, z, s) {
@@ -39,7 +39,7 @@ function vnoise(x, z, s) {
 // env: { height(x, z), water(x, z) }  (water above height = wet)
 export function layout2d(B, env) {
   const rng = new Rand(B.id | 0, 9301, B.seed | 0), C = CLASS[B.cls] || CLASS.village;
-  const R = B.r || rng.int(C.R[0], C.R[1]), cx = Math.round(B.x), cz = Math.round(B.z);
+  const R0 = B.r || rng.int(C.R[0], C.R[1]) + Math.max(0, Math.round(((B.castle && B.castle.r) || 0) - 24)), maxR = B.maxR || R0 + 40, R = Math.min(R0, maxR - 22), cx = Math.round(B.x), cz = Math.round(B.z);
   const pop = B.population || rng.int(C.pop[0], C.pop[1]);
   const wealth = B.wealth ?? rng.range(C.wealth[0], C.wealth[1]);
   const group = B.group || 'temperate', culture = B.culture || CULTURE[group] || 'hearth';
@@ -51,17 +51,28 @@ export function layout2d(B, env) {
   const idx = (x, z) => { const i = x - x0, j = z - z0; return i < 0 || j < 0 || i >= N || j >= N ? -1 : j * N + i; };
   const at = (x, z) => { const k = idx(x, z); return k < 0 ? 255 : mask[k]; };
   const set = (x, z, v) => { const k = idx(x, z); if (k >= 0) mask[k] = v; };
-  // heights every 2 blocks (bilinear in between)
-  for (let j = 0; j < N; j += 2) for (let i = 0; i < N; i += 2) {
-    const x = x0 + i, z = z0 + j, g = env.height(x, z), w = env.water ? env.water(x, z) : -1e9;
-    for (let b = 0; b < 2 && j + b < N; b++) for (let a = 0; a < 2 && i + a < N; a++) { const k = (j + b) * N + i + a; hgt[k] = g; if (w > g) mask[k] = M.water; }
+  // the land sampled every 4 blocks, bilinear in between (the planner's main cost on real terrain is the samples);
+  // water where a sample is wet, refined at 1 block along wet/dry edges
+  const ST = 4, NS = Math.ceil(N / ST) + 1, hs = new Float32Array(NS * NS), ws2 = new Uint8Array(NS * NS);
+  for (let j = 0; j < NS; j++) for (let i = 0; i < NS; i++) { const x = x0 + i * ST, z = z0 + j * ST, g = env.height(x, z), w = env.water ? env.water(x, z) : -1e9; hs[j * NS + i] = g; ws2[j * NS + i] = w > g ? 1 : 0; }
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const fi = i / ST, fj = j / ST, a0 = Math.floor(fi), b0 = Math.floor(fj), u = fi - a0, v = fj - b0, a1 = Math.min(NS - 1, a0 + 1), b1 = Math.min(NS - 1, b0 + 1);
+    const k = j * N + i;
+    hgt[k] = (hs[b0 * NS + a0] * (1 - u) + hs[b0 * NS + a1] * u) * (1 - v) + (hs[b1 * NS + a0] * (1 - u) + hs[b1 * NS + a1] * u) * v;
+    const wsum = ws2[b0 * NS + a0] + ws2[b0 * NS + a1] + ws2[b1 * NS + a0] + ws2[b1 * NS + a1];
+    if (wsum === 4) mask[k] = M.water;
+    else if (wsum > 0 && env.water) { const x = x0 + i, z = z0 + j; if (env.water(x, z) > env.height(x, z)) mask[k] = M.water; }
   }
   const hAt = (x, z) => { const k = idx(Math.round(x), Math.round(z)); return k < 0 ? env.height(x, z) : hgt[k]; };
   const wet = (x, z) => at(Math.round(x), Math.round(z)) === M.water;
   const y0 = hAt(cx, cz);
   // ---- the castle at the heart (planned beforehand: its footprint) and the square before its gate ----
   const castle = B.castle || null;
-  if (castle) for (let z = castle.z - castle.r; z <= castle.z + castle.r; z++) for (let x = castle.x - castle.r; x <= castle.x + castle.r; x++) if (Math.hypot(x - castle.x, z - castle.z) <= castle.r + 0.5 && at(x, z) !== M.water) set(x, z, M.castle);
+  // (a square castle reserves its square, half = its half-width with the moat; otherwise a disc of radius r)
+  if (castle) for (let z = castle.z - castle.r; z <= castle.z + castle.r; z++) for (let x = castle.x - castle.r; x <= castle.x + castle.r; x++) {
+    const inside = castle.half ? Math.max(Math.abs(x - castle.x), Math.abs(z - castle.z)) <= castle.half : Math.hypot(x - castle.x, z - castle.z) <= castle.r + 0.5;
+    if (inside && at(x, z) !== M.water) set(x, z, M.castle);
+  }
   const sqR = C.square + rng.int(-1, 1);
   let sq;
   if (castle) { const a = Math.atan2(castle.gate[1] - castle.z, castle.gate[0] - castle.x); sq = { x: Math.round(castle.gate[0] + Math.cos(a) * (sqR + 4)), z: Math.round(castle.gate[1] + Math.sin(a) * (sqR + 4)), r: sqR, kind: 'market' }; }
@@ -124,35 +135,55 @@ export function layout2d(B, env) {
   // ---- lanes ----
   const lanes = [];
   const stamp = (x, z, r, v) => disc(Math.round(x), Math.round(z), r, v, [M.free, M.field, M.alley, M.street].filter(m => m < v || m === M.field));
-  const paint = L => { for (let i = 0; i < L.pts.length; i++) { const [x, z] = L.pts[i], [px, pz] = L.pts[Math.max(0, i - 1)]; for (let t = 0; t <= 1; t += 0.25) stamp(px + (x - px) * t, pz + (z - pz) * t, L.w / 2, L.lvl === 0 ? M.main : L.lvl === 1 ? M.street : M.alley); } };
+  // bridges where any lane crosses a short stretch of water (a run of wet points no longer than ~15 blocks)
+  const bridgeOK = L => { const w = L.pts.map(([x, z]) => wet(x, z)), ok = new Array(w.length).fill(false); for (let i = 0; i < w.length; ) { if (!w[i]) { i++; continue; } let j = i; while (j < w.length && w[j]) j++; const span = j - i; if (span <= 5 && i > 0 && j < w.length) for (let k = i - 1; k <= j; k++) ok[Math.max(0, Math.min(w.length - 1, k))] = true; i = j; } return ok; };
+  const paint = L => { for (let i = 0; i < L.pts.length; i++) { const [x, z] = L.pts[i], [px, pz] = L.pts[Math.max(0, i - 1)]; for (let t = 0; t <= 1; t += 0.25) { const sx = px + (x - px) * t, sz = pz + (z - pz) * t; stamp(sx, sz, L.w / 2, L.lvl === 0 ? M.main : L.lvl === 1 ? M.street : M.alley); if (L.lvl === 0 || (L.bok || (L.bok = bridgeOK(L)))[i]) disc(Math.round(sx), Math.round(sz), L.w / 2, M.bridge, [M.water]); } } };   // lanes bridge the water they cross
   // a walker: from (x, z) toward a target heading, following the contour, a bend at least every 4 steps
   const walk = (x, z, a, o) => {
-    const pts = [[Math.round(x), Math.round(z)]]; let straight = 0;
+    const pts = [[Math.round(x), Math.round(z)]]; let straight = 0, wetRun = 0;
     for (let s = 0; s < o.max; s++) {
-      const want = o.to ? Math.atan2(o.to[1] - z, o.to[0] - x) : a;
+      // meander: a slow swing of the wanted heading (lanes wander round plots and stones; never a ruler line)
+      const sway = vnoise(s * 3 / 17, (o.salt || 0) * 1.7, ws + 13) * 1.3;
+      const want = (o.to ? Math.atan2(o.to[1] - z, o.to[0] - x) : a) + (o.to ? sway : 0);
       let da = Math.atan2(Math.sin(want - a), Math.cos(want - a)); da = Math.max(-0.4, Math.min(0.4, da)) * (o.pull ?? 0.6);
       const g0 = hAt(x, z), cand = [-0.3, -0.12, 0, 0.12, 0.3].map(dd => {
         const na = a + da + dd, nx = x + Math.cos(na) * 3, nz = z + Math.sin(na) * 3;
-        let cost = Math.abs(hAt(nx, nz) - g0) * 1.2 + Math.abs(dd) * 0.6 + (Math.abs(dd + da) < 0.06 && straight >= 3 ? 9 : 0) + (wet(nx, nz) ? 20 : 0) + (at(Math.round(nx), Math.round(nz)) === M.castle ? 50 : 0);
+        let cost = Math.abs(hAt(nx, nz) - g0) * 1.2 + Math.abs(dd) * 0.6 + (Math.abs(dd + da) < 0.2 && straight >= 3 ? 9 : 0) + (wet(nx, nz) ? (o.bridge ? 6 : 20) : 0) + (at(Math.round(nx), Math.round(nz)) === M.castle ? 50 : 0);
         cost += H(Math.round(nx), s, Math.round(nz), ws + 5) * 0.5;
         return [cost, na, nx, nz];
       }).sort((p, q) => p[0] - q[0]);
       const [cost, na, nx, nz] = cand[0];
       if (cost >= 20) break;
-      straight = Math.abs(na - a) < 0.06 ? straight + 1 : 0; a = na; x = nx; z = nz;
+      wetRun = wet(nx, nz) ? wetRun + 1 : 0; if (wetRun > 4) break;   // a bridge spans a stream or a river, not a lake
+      straight = Math.abs(na - a) < 0.2 ? straight + 1 : 0; a = na; x = nx; z = nz;
       pts.push([Math.round(x), Math.round(z)]);
       if (o.to && Math.hypot(o.to[0] - x, o.to[1] - z) < 3) break;
       if (o.stop && o.stop(Math.round(x), Math.round(z), s)) break;
     }
     return pts;
   };
+  // sway: a lane's points pushed sideways by a smooth noise of the distance along it (both ends held), so no
+  // stretch runs ruler-straight for more than ~10 blocks; it is the plan's own rule (tests measure it)
+  const sway = (pts, salt, amp) => {
+    if (pts.length < 3) return pts;
+    const S = [0]; for (let i = 1; i < pts.length; i++) S.push(S[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    const tot = S[S.length - 1];
+    return pts.map((p, i) => {
+      if (i === 0 || i === pts.length - 1) return p;
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i + 1], tl = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / tl, nz = (bx - ax) / tl;
+      const lam = Math.min(13 + H(salt, 1, 2, ws) * 7, Math.max(8, tot * 0.9)), ph = H(salt, 3, 4, ws) * 6.283;
+      const taper = Math.min(1, S[i] / 3, (tot - S[i]) / 3), off = (Math.sin(S[i] / lam * 6.283 + ph) * (0.75 + vnoise(S[i] / 9, salt, ws + 21) * 0.5) + vnoise(S[i] / 4, salt * 5.3, ws + 23) * 0.5) * amp * taper;
+      const q = [Math.round(p[0] + nx * off), Math.round(p[1] + nz * off)];
+      return at(q[0], q[1]) === M.castle || wet(q[0], q[1]) ? p : q;
+    });
+  };
   // entries: the route crossings (or spread angles) at the burg's rim
   let entries = (B.entries || []).map(e => typeof e === 'number' ? e : Math.atan2(e.z - cz, e.x - cx));
   if (!entries.length) { const n = rng.int(C.entries[0], C.entries[1]), a0 = rng.f() * 6.283; for (let k = 0; k < n; k++) entries.push(a0 + k * 6.283 / n + rng.range(-0.35, 0.35)); }
   const sqEdge = a => [sq.x + Math.cos(a) * (sq.r + 1), sq.z + Math.sin(a) * (sq.r + 1)];
   for (const ea of entries) {
-    const to = [cx + Math.cos(ea) * (R + 24), cz + Math.sin(ea) * (R + 24)], a = Math.atan2(to[1] - sq.z, to[0] - sq.x), [sx, sz] = sqEdge(a);
-    const pts = walk(sx, sz, a, { to, max: Math.round((R + 40) / 2.4), pull: 0.55 });
+    const RE = Math.min(R + 24, maxR - 3), to = [cx + Math.cos(ea) * RE, cz + Math.sin(ea) * RE], a = Math.atan2(to[1] - sq.z, to[0] - sq.x), [sx, sz] = sqEdge(a);
+    const pts = sway(walk(sx, sz, a, { to, max: Math.round((R + 40) / 2.4), pull: 0.55, salt: lanes.length + 1, bridge: true }), lanes.length + 1, 2.6);
     lanes.push({ pts, w: C.mainW, lvl: 0, a: ea, main: true });
   }
   // the castle approach: square to gate
@@ -169,14 +200,14 @@ export function layout2d(B, env) {
   for (let z = z0 + 1; z < z0 + N - 1; z++) for (let x = x0 + 1; x < x0 + N - 1; x++) {
     const k = idx(x, z), a = ward[k]; if (a < 0) continue;
     const b1 = ward[k + 1], b2 = ward[k + N];
-    for (const b of [b1, b2]) if (b >= 0 && b !== a) { if (W[a].type === 'castle' || W[b].type === 'castle') continue; if (mask[k] === M.water || mask[k] === M.castle) continue; const key = Math.min(a, b) * 1000 + Math.max(a, b); if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push([x, z]); }
+    for (const b of [b1, b2]) if (b >= 0 && b !== a) { if (W[a].type === 'castle' || W[b].type === 'castle') continue; if (mask[k] === M.castle) continue; const key = Math.min(a, b) * 1000 + Math.max(a, b); if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push([x, z]); }
   }
   for (const [key, cells] of pairs) {
     if (cells.length < 8) continue;
     const a = Math.floor(key / 1000), b = key % 1000, dx = W[b].x - W[a].x, dz = W[b].z - W[a].z, L = Math.hypot(dx, dz) || 1, ux = -dz / L, uz = dx / L;
     cells.sort((p, q) => (p[0] * ux + p[1] * uz) - (q[0] * ux + q[1] * uz));
     let cur = [];
-    const flush = () => { if (cur.length >= 3) { const farm = W[a].type === 'farm' && W[b].type === 'farm'; if (!farm) lanes.push({ pts: cur, w: (W[a].d + W[b].d) / 2 < 0.6 ? C.streetW : Math.max(2, C.streetW - 1), lvl: 1, wards: [a, b] }); } cur = []; };
+    const flush = () => { if (cur.length >= 3) { const farm = W[a].type === 'farm' && W[b].type === 'farm'; if (!farm) lanes.push({ pts: sway(cur, key % 977, 2.2), w: (W[a].d + W[b].d) / 2 < 0.6 ? C.streetW : Math.max(2, C.streetW - 1), lvl: 1, wards: [a, b] }); } cur = []; };
     let last = null, accx = 0, accz = 0, n = 0, t0 = null;
     for (const c of cells) {
       const t = c[0] * ux + c[1] * uz;
@@ -249,7 +280,7 @@ export function layout2d(B, env) {
     if (ax) { const sx = Math.sign(nx); rx0 = Math.round(sx > 0 ? fx : fx - deep + 1); rx1 = rx0 + deep - 1; rz0 = Math.round(fz - front / 2); rz1 = rz0 + front - 1; }
     else { const sz = Math.sign(nz); rz0 = Math.round(sz > 0 ? fz : fz - deep + 1); rz1 = rz0 + deep - 1; rx0 = Math.round(fx - front / 2); rx1 = rx0 + front - 1; }
     const g = pr.gap;
-    let bad = false;
+    let bad = [[rx0, rz0], [rx1, rz0], [rx0, rz1], [rx1, rz1]].some(([a, b2]) => Math.hypot(a - cx, b2 - cz) > maxR - 3);   // inside the burg's footprint
     for (let z = rz0 - g; z <= rz1 + g && !bad; z++) for (let x = rx0 - g; x <= rx1 + g; x++) { const v = at(x, z), inPlot = x >= rx0 && x <= rx1 && z >= rz0 && z <= rz1; if (inPlot ? (v !== M.free && v !== M.field) : (v === M.plot || v === M.building || v === M.yard || v === M.castle || v === M.wall)) { bad = true; break; } }
     // too steep for one floor: the land across the plot may differ by 6 at most
     const hs = [hAt(rx0, rz0), hAt(rx1, rz0), hAt(rx0, rz1), hAt(rx1, rz1)];
@@ -268,8 +299,8 @@ export function layout2d(B, env) {
   const fill = slots => { for (const s of slots) {
     if (plots.length >= target) break;
     const k = idx(s.px, s.pz); if (k < 0) continue;
-    const wi = ward[k] >= 0 ? ward[k] : null, wT = wi === null ? 'farm' : W[wi].type;
-    if (wT === 'castle') continue;
+    const wi = ward[k] >= 0 ? ward[k] : null, wT0 = wi === null ? 'farm' : W[wi].type;
+    const wT = wT0 === 'castle' ? (C.idx >= 3 ? 'administration' : 'military') : wT0;   // the castle's own ward: its garrison and household outside the walls
     const dens = (WARDS[wT] || WARDS.residential).density, pr = new Rand((B.id | 0) * 977 + s.i * 31 + (s.side > 0 ? 7 : 3) + s.px * 13 + s.pz * 17, 9303, B.seed | 0);
     if (pr.f() > dens) continue;
     const edge = Math.min(1, Math.hypot(s.px - heart[0], s.pz - heart[1]) / R), core = wi !== null && inner.has(wi);
@@ -293,20 +324,20 @@ export function layout2d(B, env) {
   // joining another lane), and their frontage fills in turn
   fill(slotsOf(lanes));
   const room = (x, z, r) => { for (let b = -r; b <= r; b++) for (let a = -r; a <= r; a++) { const v = at(x + a, z + b); if (v !== M.free && v !== M.field) return false; } return true; };
-  for (let round = 0; round < 4 && plots.length < target; round++) {
+  for (let round = 0; round < 9 && plots.length < target; round++) {
     const fresh = [], hosts = lanes.slice();
     const n = Math.round(W.length * C.alleys * 5);
     for (let k = 0; k < n * 3 && fresh.length < n; k++) {
       const host = hosts[rng.int(0, hosts.length - 1)]; if (!host || host.pts.length < 3) continue;
       const i = rng.int(0, host.pts.length - 2), [px, pz] = host.pts[i], [qx, qz] = host.pts[i + 1];
-      const wd = ward[idx(px, pz)]; if (wd < 0 || ['castle', 'farm', 'park'].includes(W[wd].type)) continue;
+      const wk = idx(px, pz), wd = wk < 0 ? -1 : ward[wk]; if (wd < 0 || ['castle', 'farm', 'park'].includes(W[wd].type)) continue;
       const a = Math.atan2(qz - pz, qx - px) + rng.pick([-1, 1]) * rng.range(1.25, 1.85);
       const sx = px + Math.cos(a) * (host.w / 2 + 2), sz = pz + Math.sin(a) * (host.w / 2 + 2);
       if (!room(Math.round(sx + Math.cos(a) * 5), Math.round(sz + Math.sin(a) * 5), 3)) continue;
-      const pts = walk(sx, sz, a, { max: rng.int(3, 9), pull: 0, stop: (x, z, s) => !inR(x, z) || !room(Math.round(x + Math.cos(a) * 3), Math.round(z + Math.sin(a) * 3), 1) });
+      const pts = walk(sx, sz, a, { max: rng.int(3, 9), pull: 0, stop: (x, z, s) => Math.hypot(x - cx, z - cz) > Math.min(R + round * 3, maxR - 12) || !room(Math.round(x + Math.cos(a) * 3), Math.round(z + Math.sin(a) * 3), 1) });
       if (pts.length < 3) continue;
       pts.unshift([px, pz]);
-      const L = { pts, w: C.alleyW, lvl: 2, round }; lanes.push(L); fresh.push(L); paint(L);
+      const L = { pts: sway(pts, lanes.length + 50, 1.5), w: C.alleyW, lvl: 2, round }; lanes.push(L); fresh.push(L); paint(L);
     }
     if (!fresh.length) break;
     fill(slotsOf(fresh));
@@ -314,17 +345,19 @@ export function layout2d(B, env) {
   // ---- fields: strips round the edge and in farm wards, along the nearest road ----
   const fields = [];
   if (C.fields > 0) {
-    const fr = new Rand(B.id | 0, 9304, B.seed | 0), nf = Math.round((C.idx >= 2 ? 14 : 8) * C.fields * (0.7 + fr.f() * 0.6));
+    const fr = new Rand(B.id | 0, 9304, B.seed | 0), nf = Math.round((C.idx >= 2 ? 22 : 14) * Math.max(0.6, C.fields) * (0.7 + fr.f() * 0.6));   // the food in its chests grows here
     for (let t = 0, made = 0; t < nf * 8 && made < nf; t++) {
-      const a = fr.f() * 6.283, r = R * fr.range(0.75, 1.15), x = Math.round(cx + Math.cos(a) * r), z = Math.round(cz + Math.sin(a) * r);
+      const a = fr.f() * 6.283, r = R * fr.range(0.7, 1.25), x = Math.round(cx + Math.cos(a) * r), z = Math.round(cz + Math.sin(a) * r);
       const wi = ward[idx(x, z)]; if (wi >= 0 && W[wi].type !== 'farm') continue;
+      if (Math.hypot(x - cx, z - cz) > maxR - 22) continue;
       const long = fr.int(10, 18), short = fr.int(4, 7), alongX = Math.abs(Math.cos(a)) < 0.7 ? fr.chance(0.7) : fr.chance(0.3);
       const fx0 = alongX ? x - (long >> 1) : x - (short >> 1), fz0 = alongX ? z - (short >> 1) : z - (long >> 1), fx1 = fx0 + (alongX ? long : short) - 1, fz1 = fz0 + (alongX ? short : long) - 1;
       let ok = true; for (let zz = fz0 - 1; zz <= fz1 + 1 && ok; zz++) for (let xx = fx0 - 1; xx <= fx1 + 1 && ok; xx++) if (at(xx, zz) !== M.free) ok = false;
       if (!ok) continue;
       const hs = [hAt(fx0, fz0), hAt(fx1, fz0), hAt(fx0, fz1), hAt(fx1, fz1)]; if (Math.max(...hs) - Math.min(...hs) > 3) continue;
       for (let zz = fz0; zz <= fz1; zz++) for (let xx = fx0; xx <= fx1; xx++) set(xx, zz, M.field);
-      fields.push({ x0: fx0, z0: fz0, x1: fx1, z1: fz1, alongX, crop: fr.pick(['wheat', 'wheat', 'wheat', 'carrot', 'potato', 'pumpkin']) }); made++;
+      const byWater = [[-6, 0], [6, 0], [0, -6], [0, 6]].some(([a2, b2]) => wet(x + a2, z + b2)), crop = fr.pick(['wheat', 'wheat', 'wheat', 'carrot', 'potato', 'beetroot', 'pumpkin', 'pasture', 'pasture']);
+      fields.push({ x0: fx0, z0: fz0, x1: fx1, z1: fz1, alongX, crop: byWater && fr.chance(0.7) ? 'cane' : crop }); made++;   // cane by the water (the paper makers' stock)
     }
   }
   // ---- story hooks (donjon-style tables): who rules, what happened, a rumour; each tied to a plot ----
@@ -347,7 +380,7 @@ export function layout2d(B, env) {
     if (p) { p.hook = { express, text }; hooks.push({ plot: p.index, express, text }); }
   }
   return { id: B.id, cls: B.cls, cx, cz, R, y0, pop, wealth, culture, group, name, ruler, title: titleOf(culture, () => nr.f()), castle, square: sq, squares, wards: W.map(w => ({ id: w.id, type: w.type, x: w.x, z: w.z, name: w.name, cells: w.cells, h: Math.round(w.h), inner: inner.has(w.id) })),
-    lanes, walls, plots, fields, hooks, entries, grid: { x0, z0, N, mask, ward } };
+    lanes, walls, plots, fields, hooks, entries, maxR, grid: { x0, z0, N, mask, ward, h: hgt } };
 }
 
 // ---------- an image of the plan (RGBA), s pixels per block ----------
@@ -359,7 +392,7 @@ export function rasterLayout(L, s = 2) {
     const v = mask[k], wi = ward[k], wt = wi >= 0 ? WARD_TINT[L.wards[wi].type] : [110, 140, 90];
     switch (v) {
       case M.water: return [50, 90, 150]; case M.main: return [120, 95, 70]; case M.street: return [140, 115, 85]; case M.alley: return [160, 135, 100];
-      case M.square: return [200, 190, 160]; case M.castle: return [100, 30, 30]; case M.wall: return [60, 60, 66]; case M.gate: return [200, 40, 40];
+      case M.square: return [200, 190, 160]; case M.bridge: return [110, 80, 50]; case M.castle: return [100, 30, 30]; case M.wall: return [60, 60, 66]; case M.gate: return [200, 40, 40];
       case M.field: return [200, 190, 90]; case M.yard: return [wt[0] * 0.7 + 50, wt[1] * 0.7 + 60, wt[2] * 0.7 + 30];
       default: return [wt[0] * 0.55 + 40, wt[1] * 0.55 + 50, wt[2] * 0.55 + 30];
     }

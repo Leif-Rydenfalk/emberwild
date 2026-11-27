@@ -16,8 +16,12 @@ export function system(s) { const i = SYSTEMS.findIndex(x => x.name === s.name);
 //   spawnMul(game, x, y, z) -> number: multiplies the monster spawn chance there (1 = classic); spawns.js spawnTick
 //   craft(stack, inputs) : a crafted stack was just made from inputs (adds essence: theirs, the place's); recipes.js craftResult
 //   blockDrop(game, x, y, z, id) -> extra fields for the mined block's drop (its essence), or undefined; main.js breakBlock
+//   loot(game, be, x, y, z) : a generated chest was just filled (add books by place); main.js blockEntity
 //   place(game, {hit, stack, d, place, x, y, z}) -> true: placed (or refused) here; a number: place that id instead; main.js use
 //   mobSteer(game, e, tx, ty, tz) -> {mx, mz}: the way a chasing mob walks toward its target (paths round walls); entities.js melee
 //   click(game, 'attack' | 'use') -> true: a parity thing under the crosshair took the click (carts, boats); main.js attackOrMine / use
+//   inventory(game) -> true: this hook opened its own screen for the inventory key (riding a horse: its saddle, armour and packs); main.js keys
 //   fieldAt(field, x, y, z, f) -> a field to use instead (living things on top of the block field: pets at home, src/pets); src/magic/field.js at
-export const HOOKS = { playerMove: [], playerHurt: [], render: [], projectileHit: [], effectAdd: [], spawnMul: [], craft: [], click: [], mobSteer: [], place: [], blockDrop: [], fieldAt: [] };
+export const HOOKS = { playerMove: [], playerHurt: [], render: [], projectileHit: [], effectAdd: [], spawnMul: [], craft: [], click: [], mobSteer: [], place: [], blockDrop: [], fieldAt: [], inventory: [], loot: [], recipes: [] };   // recipes: (api {shaped, shapeless}) run once by finalizeRecipes, for packages recipes.js imports (no cycle)
+// shared services one package offers others: SERVICES.nav = { navigate, findPath, profileOf, unsafeStep, standable, cachedGet } (src/systems/parity/ai/nav.js)
+export const SERVICES = {};

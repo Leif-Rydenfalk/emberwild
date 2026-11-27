@@ -7,12 +7,16 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MPServer } from './lib/server.js';
+import { Gateway } from './lib/gateway.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : d; };
 const name = arg('world', process.env.EW_MP_WORLD || 'emberwild');
 if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) { console.error('world name: letters, digits, _ and -'); process.exit(2); }
-const srv = new MPServer({
+// --workers N (N >= 1): gateway + N region servers in worker threads (for hundreds to thousands of players);
+// without it one process does everything (fine for a few dozen)
+const workers = +arg('workers', process.env.EW_MP_WORKERS || 0);
+const opts = {
   name, dir: path.join(HERE, 'worlds', name),
   seed: arg('seed', process.env.EW_MP_SEED || String((Math.random() * 1e9) | 0)),
   mode: arg('mode', 'survival'),
@@ -20,7 +24,9 @@ const srv = new MPServer({
   port: +arg('port', process.env.EW_MP_PORT || 8766),
   password: process.env.EW_MP_PASSWORD || '',
   ops: (process.env.EW_MP_OPS || '').split(',').map(s => s.trim()).filter(Boolean),
-});
+  cell: +arg('cell', 256), genThreads: +arg('gen-threads', workers ? 1 : 0), simR: +arg('simr', workers ? 3 : 4), vr: +arg('vr', workers ? 1 : 2),
+};
+const srv = workers > 0 ? new Gateway({ ...opts, workers }) : new MPServer(opts);
 await srv.start();
 let stopping = false;
 const stop = async (sig) => { if (stopping) return; stopping = true; console.log(`[mp] ${sig}: saving`); try { await srv.stop(); } finally { process.exit(0); } };

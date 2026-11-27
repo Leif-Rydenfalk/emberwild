@@ -17,7 +17,7 @@ const FUEL_FALLBACK = { coal: 8, stick: 0.5, oak_planks: 1.5, oak_log: 1.5, bamb
 export const fuelOf = id => TABLES.fuel?.[id] ?? FUEL_FALLBACK[ITEMS[id]?.name];
 const creative = g => g.player?.mode === 'creative';
 const drop = (game, id, n, x, y, z, extra) => { if (id !== undefined && n > 0) game.entities?.dropItem?.(id, n, x + 0.5, y + 0.7, z + 0.5, extra); };
-const giveOrDrop = (game, st) => { const { id, n, ...ex } = st; const left = game.player.give(id, n, Object.keys(ex).length ? ex : null); if (left) drop(game, id, left, game.player.pos.x, game.player.pos.y, game.player.pos.z, Object.keys(ex).length ? ex : null); };
+const giveOrDrop = (game, st) => { const { id, n, ...ex } = st; const left = game.player.give(id, n, Object.keys(ex).length ? ex : null); if (left && game.stash?.([{ ...st, n: left }])) return; if (left) drop(game, id, left, game.player.pos.x, game.player.pos.y, game.player.pos.z, Object.keys(ex).length ? ex : null); };
 
 // ---------------------------------------------------------------- effects (registered into effects.js)
 EFFECTS.nourishment ??= { glyph: 'ᛠ', color: '#e0a040' };   // no hunger drain while it lasts (healing still costs)

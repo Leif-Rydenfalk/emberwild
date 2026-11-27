@@ -4,6 +4,7 @@
 // sparse section storage the workers use (chunkstore.js) for physics and gameplay, applies edits
 // and remeshes only the sections an edit (and its light) can reach, and renders one merged mesh
 // per column with the lighting shader (sky light + RGB block light, light.js).
+import { acceptTownRecord } from './structures.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME as B, blockOf, TEX } from './blocks.js';
 import * as TX from './textures.js';
@@ -14,6 +15,9 @@ import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
 import { waterlogged } from './fluids.js';
+import { TONE_GLSL, makeWaterNormals } from './sky.js';
+import { isBladePlant } from './grass.js';   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
+import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan roads (src/villagers/routes.js)
 
 const CW = W.CW ?? 16;
 const LIGHT_REACH = 14;
@@ -28,8 +32,9 @@ const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D sur
 const VERT = `
 attribute vec4 lt;   // sky, block r, g, b (0..1)
 attribute vec2 fx;   // shade*ao (0..255), anim id
+attribute vec2 wf;   // chunk water: distance to shore (0..255 = 0..4+ blocks), depth (0..255 = 0..15+ blocks); 0 elsewhere
 uniform float time;
-varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
+varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
 #ifdef LV
 attribute float tile; attribute float ls;
 uniform vec2 lvSlots;
@@ -54,7 +59,7 @@ void main() {
   vWorld = wp.xyz;
   vec4 mv = viewMatrix * wp;
   gl_Position = projectionMatrix * mv;
-  vUv = uv; vLt = lt; vFog = length(mv.xyz); vSh = fx.x / 255.0; vAn = an;
+  vUv = uv; vLt = lt; vFog = length(mv.xyz); vSh = fx.x / 255.0; vAn = an; vWater = wf / 255.0;   // vWater.x shore 0..1, .y depth 0..1
 #ifdef LV
   vTile = tile;
   vBase = vec3(mod(ls, lvSlots.x), mod(floor(ls / lvSlots.x), lvSlots.y), floor(ls / (lvSlots.x * lvSlots.y))) * 20.0;
@@ -70,15 +75,35 @@ uniform float softLight;   // 1 = soft faint-light pools + cave floor (default),
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
 uniform vec3 sunDir, fogSun;   // fogSun: the sky's sun colour, for the warm haze toward the sun in the fog
 uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills shallow water (main.js)
+// HDR (sky.js TONE_GLSL, post.js): linear radiance out. keyDir/keyRad = the sun (or moon) direction and radiance,
+// skyLight = sky ambient radiance, skyTop/skyHor = the dome (radiance) for water reflections; tier = effects
+// quality from the adaptive optimizer (0 phone/low: no contact shadows, stepped light; 1 high; 2 ultra)
+uniform vec3 keyDir, keyRad, skyTop, skyHor;
+uniform float tier;
+uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
+uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable pixel wave normals
+uniform float hfog, hfogH;
+uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter   // height fog density at sea level (per block) and scale height (sky.js feed: hour, morning mist, biome)
+float hfogAmt(vec3 cam, vec3 p, float dens, float H){
+  // exponential height fog, integrated analytically along the view ray: thick in valleys and over water,
+  // thinning with altitude (mountain tops rise out of it)
+  float d = distance(p, cam), dy = p.y - cam.y, b = 1.0 / H;
+  float e0 = min(exp(-(cam.y - SEA) * b), 1.6);
+  float k = abs(dy * b) > 0.001 ? (1.0 - exp(-dy * b)) / (dy * b) : 1.0;
+  return 1.0 - exp(-dens * d * e0 * max(k, 0.0));
+}   // cloud shadows: the sky.js cloud mask projected along the key light
+uniform float grassR;   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
+${TONE_GLSL}
+vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, skyTop, pow(t, 0.7)) + fogSun * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35; }
 uniform sampler2D tintMap;   // rows 0..1023 grass/foliage tint, 1024.. biome water tint (worker.js tintGrid)
-varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
+varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
 #ifdef LV
 precision highp sampler3D;
 uniform sampler3D lightVol;
 uniform sampler2D tileInfo;
 uniform float cols, rows;
 flat varying vec3 vBase; flat varying float vTile; varying vec3 vP0;
-const float AOT[4] = float[4](1.0, 0.82, 0.68, 0.56);   // subtle: corners read, faces never go muddy
+const float AOT[4] = float[4](1.0, 0.74, 0.52, 0.38);   // HDR/linear: crevices and inner corners read deep, open faces untouched
 ivec3 LB;
 float occ(ivec3 c) { return texelFetch(lightVol, LB + c, 0).b > 0.5 ? 1.0 : 0.0; }
 float aoc(ivec3 F, ivec3 a, ivec3 b) {
@@ -136,6 +161,7 @@ void main() {
   vec2 uv = vUv;
   float an = vAn;
   vec4 lt = vLt; float sh = vSh;
+  float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0;
 #ifdef LV
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
@@ -190,16 +216,53 @@ void main() {
     lt /= 15.0;
     // texel AO: the four corner AO values of this cell face, bilinear at atlas-texel steps
     float q = (floor(fract(dot(vP0, vec3(T1))) * 16.0) + 0.5) / 16.0, w = (floor(fract(dot(vP0, vec3(T2))) * 16.0) + 0.5) / 16.0;
-    float ao = mix(mix(aoc(F, -T1, -T2), aoc(F, T1, -T2), q), mix(aoc(F, -T1, T2), aoc(F, T1, T2), q), w);
+    float ao = mix(1.0, mix(mix(aoc(F, -T1, -T2), aoc(F, T1, -T2), q), mix(aoc(F, -T1, T2), aoc(F, T1, T2), q), w), aoK);
     float shade = N.y > 0 ? 1.0 : N.y < 0 ? 0.5 : N.x != 0 ? 0.62 : 0.8;
-    sh = shade * ao;
+    sh = shade * ao; aoF = ao; Nf = vec3(N);
+#ifndef MOBILE
+    if (tier > 0.5 && vFog < 64.0) {   // near terrain only: far pixels are many and the detail is sub-pixel there
+      // smooth sky light across the face: bilinear toward the neighbouring cells' light at atlas-texel steps
+      // (pixel-art gradient instead of hard per-block steps); solid neighbours take the centre value
+      vec2 d = vec2(q, w) - 0.5;
+      ivec3 o1 = d.x < 0.0 ? -T1 : T1, o2 = d.y < 0.0 ? -T2 : T2;
+      vec4 va = floor(texelFetch(lightVol, LB + F + o1, 0) * 255.0 + 0.5), vb = floor(texelFetch(lightVol, LB + F + o2, 0) * 255.0 + 0.5), vc = floor(texelFetch(lightVol, LB + F + o1 + o2, 0) * 255.0 + 0.5);
+      float s0 = lt.x, sa = va.b > 127.5 ? s0 : floor(va.r / 16.0) / 15.0, sb = vb.b > 127.5 ? s0 : floor(vb.r / 16.0) / 15.0, sc = vc.b > 127.5 ? (sa + sb) * 0.5 : floor(vc.r / 16.0) / 15.0;
+      float fx = abs(d.x), fy = abs(d.y);
+      skyS = mix(mix(s0, sa, fx), mix(sb, sc, fx), fy);
+      // voxel contact shadow: march toward the key light through this section's occupancy (the light volume
+      // holds the section plus 2 cells around it), from the texel's own position, 4 (high) or 8 (ultra) steps
+      if (lt.x > 0.8 && dot(Nf, keyDir) > 0.0 && vFog < 40.0) {
+        vec3 o = floor((vP0 - org) * 16.0) / 16.0 + 1.0 / 32.0 + Nf * 0.02;
+        int steps = tier > 1.5 ? 8 : 4;
+        for (int i = 1; i <= 8; i++) {
+          if (i > steps) break;
+          ivec3 cc = ivec3(floor(o + keyDir * (float(i) * 0.75)));
+          if (any(lessThan(cc, ivec3(-2))) || any(greaterThan(cc, ivec3(17)))) break;
+          if (texelFetch(lightVol, LB + cc, 0).b > 0.5) { contact = 0.0; break; }
+        }
+      }
+    }
+#endif
   }
 #endif
   vec4 t = texture2D(atlas, uv);
+#ifdef LV
+  // fast leaves far away: canopies keep their mass (the atlas has no mipmaps, so far gaps flicker); holes fill
+  // with the darkest leaf tone (tinted below like the leaf). Near: real alpha-tested gaps.
+  if (tiled && (flags & 8) != 0 && t.a < 0.3 && (leafFast > 0.5 || vFog > mix(16.0, 40.0, min(tier, 1.0)))) t = vec4(vec3(0.075, 0.085, 0.06), 1.0);
+#endif
   if (t.a < 0.08) discard;
+#ifdef LV
+  if (grassR > 0.0 && !tiled && an > 0.001 && an < 1.5) {
+    float tl = floor(vUv.x * cols) + floor((1.0 - vUv.y) * rows - 0.001) * cols;
+    ivec2 TB = ivec2(int(mod(tl, 1024.0)), int(floor(tl / 1024.0)) * 8);
+    if ((int(floor(texelFetch(tileInfo, TB, 0).g * 255.0 + 0.5)) & 16) != 0
+        && fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > smoothstep(grassR * 0.6, grassR, vFog)) discard;
+  }
+#endif
   // water takes its biome's classic colour (warm seas turquoise, cold ones deep blue, swamps grey-green),
   // blended over ~32 blocks like the grass tint
-  if (an > 1.5 && an < 2.5) t.rgb *= texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), 1024 + int(mod(floor(vWorld.z), 1024.0))), 0).rgb * 2.0;
+  if (an > 1.5 && an < 2.5) t.rgb *= pow(texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), 1024 + int(mod(floor(vWorld.z), 1024.0))), 0).rgb * 2.0, vec3(2.2));   // display ratio -> linear
 #ifdef LV
   if (tiled) {
     // tint: grass/foliage = the tile's tint x the climate ratio of this block; fixed species tint as is;
@@ -207,6 +270,7 @@ void main() {
     bool keep = abs(t.a * 255.0 - 254.0) < 0.5;
     if (keep) t.a = 1.0;
     vec3 tm = kind == 1 || kind == 2 ? tintDef * texelFetch(tintMap, ivec2(mod(cellB.x, 1024.0), mod(cellB.z, 1024.0)), 0).rgb * 2.0 : kind == 3 ? tintDef : vec3(1.0);
+    tm = pow(tm, vec3(2.2));   // tints are display-space ratios; the texture is linear here
     if (ovTile > 0.5) {
       // overlay over the (untinted) base: alpha > 200 = tinted grass, 44..96 = untinted shadow lip
       vec4 o = texture2D(atlas, atlasUV(ovTile, fo));
@@ -221,62 +285,98 @@ void main() {
 #endif
   }
 #endif
-  // light levels -> brightness: sky a little steeper (shade under trees and overhangs), block light gentle
+  // ---- HDR light, linear radiance (textures decode sRGB in hardware) ----
   // brightness option: classic-style lift of the dark end of the light levels
   lt = mix(lt, 1.0 - (1.0 - lt) * (1.0 - lt) * (1.0 - lt), bright * 0.55 * softLight);
-  float sky = pow(lt.x, 1.5);
-  // block light: torches keep their curve; faint levels (glowing plants, a torch's far tail) use a
-  // softer exponent so a level 3-6 plant makes a visible, tinted pool instead of near black
-  float bmax = max(lt.y, max(lt.z, lt.w));
-  vec3 blk = pow(lt.yzw, vec3(mix(mix(1.35, 0.85, softLight), 1.35, smoothstep(0.12, 0.5, bmax))));
+  float skyL = skyS >= 0.0 ? skyS : lt.x;
+  float skyV = skyL * skyL;                                   // sky visibility: smooth quadratic falloff into shade
+  vec3 blk = lt.yzw;
   if (heldLight.w > 0.0) {
     float h = clamp(1.0 - distance(vWorld, heldLight.xyz) / heldLight.w, 0.0, 1.0);
-    blk = max(blk, heldLightColor * (h * h));
+    blk = max(blk, heldLightColor * h);
   }
-  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // block light keeps its hue but warm, not orange neon
-  vec3 sl = skyLight * sky * daylight;
+  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.5);   // warm, not orange neon
+  float bmax = max(blk.r, max(blk.g, blk.b));
+  // inverse-square-like falloff; faint levels (glowing plants, a torch's far tail) keep a soft tinted pool
+  blk = mix(blk * blk, blk * 0.45, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight);
 #ifdef MOBILE
   vec3 bl = torchLight * blk;
 #else
-  vec3 bl = torchLight * blk * (1.0 + 0.06 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3));
+  vec3 bl = torchLight * blk * (1.0 + 0.05 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3));
 #endif
-  // bounce: sky fills the shadowed sides, torches spill warm onto everything around
-  vec3 light = max(sl, bl) + 0.3 * min(sl, bl) + ambient + skyLight * 0.04 * sky;
-  // cave floor: never pitch black - a faint cool light so rock shapes still read (no effect where sky
-  // or block light is brighter)
-  light = max(light, vec3(0.78, 0.84, 1.0) * mix(0.018, 0.075, bright) * softLight);
-  light = max(light, skyLight * daylight * 0.4 * uw);   // under water by day the reef reads 20-30 blocks out
-  vec3 c = t.rgb * light * sh;
+  // face normal: from the light volume path, else the geometry
+  if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
+  float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nf, keyDir), 0.0);   // swaying plants: soft wrap light
+  float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
+  // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
+  if (cshadow > 0.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // not on water (cost at sea)
+    vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
+    if (texelFetch(cmask, ivec2(mod(floor(vec2(cp.x + cdrift, cp.y) / 12.0), 256.0)), 0).r > ccover) sunVis *= 1.0 - cshadow;
+  }
 #ifdef LV
-  // leaves: light through the canopy when looking toward the sun
+  if ((flags & 8) != 0) sunVis = smoothstep(0.35, 1.0, skyL);           // leaves: sun filters through the canopy, no solid shadow
+#endif
+  vec3 light = skyLight * skyV * sh + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
+  // cave floor: never pitch black - a faint cool light so rock shapes still read
+  light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
+  light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
+  vec3 c = t.rgb * light;
+#ifdef LV
 #ifndef MOBILE
+  // leaves: sunlight through the canopy when looking toward the sun
   if ((flags & 8) != 0) {
-    float back = pow(max(dot(normalize(vP0 - cameraPosition), sunDir), 0.0), 6.0) * daylight * lt.x;
-    c += t.rgb * vec3(1.0, 0.95, 0.7) * back * 0.45;
+    float back = pow(max(dot(normalize(vP0 - cameraPosition), keyDir), 0.0), 6.0) * skyL;
+    c += t.rgb * keyRad * vec3(1.0, 0.95, 0.7) * back * 0.5;
+  }
+  // valuables (gold, azurite, skycrystal ... blocks; tileInfo flag 32): a specular sheen toward the key light and
+  // pixel glints that twinkle (HDR, so they bloom instead of clipping)
+  if ((flags & 32) != 0) {
+    vec3 Rv = reflect(normalize(vP0 - cameraPosition), Nf);
+    float sp = pow(max(dot(Rv, keyDir), 0.0), 24.0);
+    vec3 tp = floor(vP0 * 16.0);
+    float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719)) + floor(time * 3.0 + hf(ivec3(tp), 7u) * 3.0)) * 43758.5453);
+    c += t.rgb * keyRad * (sp * 1.6 + step(0.985, tw) * 3.0 * (0.3 + sp)) * sunVis + t.rgb * skyLight * step(0.99, tw) * 1.5;
   }
   // caustics: drifting light lines on the tops of blocks under the sea (sky light dimmed by water above,
   // below sea level), stepped to 1/8 block so they stay pixel-art
   if (N.y > 0 && vP0.y < SEA - 0.5 && lt.x > 0.15 && lt.x < 0.97) {
     vec2 q = floor(vP0.xz * 8.0) / 8.0;
     float w = sin(q.x * 1.9 + time * 1.1) + sin(q.y * 2.3 - time * 0.9) + sin((q.x + q.y) * 1.4 + time * 0.7);
-    c += t.rgb * skyLight * smoothstep(1.7, 2.6, w) * daylight * lt.x * 0.35;
+    c += t.rgb * keyRad * smoothstep(1.7, 2.6, w) * lt.x * 0.6;
   }
 #endif
 #endif
   if (an > 2.5) {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
-    c = t.rgb * (an > 5.5 ? 1.3 : 1.45) * pulse;   // emissive: over 1.0 so it glows; the grade's shoulder keeps its texels
+    c = t.rgb * (an > 5.5 ? 4.0 : 5.0) * pulse;   // emissive: HDR, blooms after exposure
+  }
+  float alpha = t.a * alphaMul;
+  // water: Fresnel reflection of the sky and a sun glint on a pixel-stepped wave normal (from above only)
+  if (reflOn > 0.5 && an > 1.5 && an < 2.5 && Nf.y > 0.5 && cameraPosition.y > vWorld.y) {
+    vec2 wq = floor(vWorld.xz * 16.0) / 16.0; float wt = floor(time * 8.0) / 8.0;
+    vec2 n1 = texture2D(waterN, (wq + wt * vec2(0.55, 0.2)) / 9.0).rg, n2 = texture2D(waterN, (wq * vec2(0.8, 1.1) - wt * vec2(0.25, 0.45)) / 6.5).rg;
+    vec2 nxz = (n1 + n2 - 1.0) * 0.16;
+    vec3 wn = normalize(vec3(nxz.x, 1.0, nxz.y));
+    vec3 Vd = normalize(vWorld - cameraPosition), R = reflect(Vd, wn);
+    float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, wn), 0.0), 5.0);
+    vec3 refl = (skyAtW(R) + keyRad * pow(max(dot(R, keyDir), 0.0), 400.0) * 60.0) * mix(0.12, 1.0, skyV);
+    c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
-  // fog = the sky at the horizon (same colour, same warm glow toward the sun), plus the subtle aerial haze the
-  // far terrain (lod/shaders.js) uses, so chunks hand over to the LOD and the sky without a seam
+  // fog = the sky at the horizon (same colour, same warm glow toward the sun), plus the aerial haze the far
+  // terrain (lod/shaders.js) uses, so chunks hand over to the LOD and the sky without a seam
   vec3 V = (vWorld - cameraPosition) / max(vFog, 1e-3);
   vec3 fc = fogColor + fogSun * pow(max(dot(V, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
-  float haze = (1.0 - exp(-vFog / 1400.0)) * 0.45 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
-  float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze);
+  float haze = (1.0 - exp(-vFog / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
+  // height fog / morning mist (open sky only, so caves stay clear); light shafts at low sun: the key light
+  // in-scattered toward the sun (analytic, no raymarch)
+  float hf = hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x);
+  fc += keyRad * pow(max(dot(V, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
+  haze *= fogK;
+  float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze) * (1.0 - hf);
   c = mix(c, fc, f);
-  gl_FragColor = vec4(c, t.a * alphaMul);
+  gl_FragColor = vec4(ewOut(c), alpha);
 }`;
 
 const lightKey = (d) => {
@@ -294,6 +394,7 @@ export class World {
     this.scene = game.scene;
     this.dim = 0;
     this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
+    this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
     this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
@@ -321,6 +422,8 @@ export class World {
           this.stats.shared = (this.stats.shared || 0) + 1;
           return;
         }
+        if (e.data.t === 'town') { acceptTownRecord(e.data); return; }   // a town a worker planned: its compact record (structures.js)
+        if (e.data.t === 'route') { SERVICES.routeReply?.(e.data); return; }   // a caravan's road (src/villagers/routes.js)
         if (e.data.t === 'core') { this.stats.core = e.data; return; }
         if (e.data.t === 'wlimport') {   // waterlogged cells of imported columns -> fluids.js gameplay set
           if (e.data.dim === this.dim) for (const [x, y, z] of e.data.cells) (this._wlAddRaw || ((k) => waterlogged.add(k)))(e.data.dim + ':' + x + ',' + y + ',' + z);
@@ -334,12 +437,16 @@ export class World {
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
-      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(1.06, 1.0, 0.94) },
+      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.8, 2.7, 2.5) },   // HDR: torch radiance at the source (warm from the light colours)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
-      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 }, bright: { value: 0.3 }, softLight: { value: 1 },
+      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
+      keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 },
+      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      bright: { value: 0.3 }, softLight: { value: 1 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
     let q = null; try { q = new URLSearchParams(globalThis.location?.search || ''); } catch (e) { /* no location */ }
@@ -352,7 +459,7 @@ export class World {
     this.mats = {
       opaque: mk(this.lvOn ? { defines: { LV: '' } } : {}),
       cutout: mk(Object.assign({ side: THREE.DoubleSide }, this.lvOn ? { defines: { LV: '' } } : {})),
-      trans: mk({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }) }),
+      trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }) }, this.lvOn ? { defines: { LV: '' } } : {})),
     };
     this.group = new THREE.Group();
     this.scene.add(this.group);
@@ -398,7 +505,8 @@ export class World {
     const TXo = test ? { ...TX0, variantsOf: (t) => test.variants?.[t] ?? test.variants?.[TEX.names[t]] ?? null, VARIANT_WEIGHTS: test.weights || {}, TINTED: new Set(test.tinted || []), ROTATE: test.rotate ? new Set(test.rotate) : undefined } : TX0;
     const idOf = (v) => typeof v === 'number' ? v : TEX.index[v];
     const has = (set, t) => !!set && (set.has ? (set.has(t) || set.has(TEX.names[t])) : Array.isArray(set) ? (set.includes(t) || set.includes(TEX.names[t])) : !!(set[t] || set[TEX.names[t]]));
-    const leafTiles = new Set();
+    const leafTiles = new Set(), bladeTiles = new Set();
+    for (const b of BLOCKS) if (isBladePlant(b) && b.tiles) bladeTiles.add(b.tiles.side);
     for (const b of BLOCKS) if (b && isLeaf(b) && b.tiles) for (const k of ['top', 'bottom', 'side', 'front']) leafTiles.add(b.tiles[k]);
     // textures.js builds its variant/tint tables in variantTables(); make sure they exist
     if (!test && TX.variantTables && (TX.TINT_KIND?.length || 0) < TEX.names.length) { try { TX.variantTables(); } catch (e) { /* tables optional */ } }
@@ -415,7 +523,7 @@ export class World {
       const orient = VO[t] || (test && cnt > 1 ? 2 : 0);
       const kind = ov ? (TK[ov] || 1) : TK[t] || (has(TXo.TINTED, t) ? 1 : 0);
       const base = idOf(String(TEX.names[t] || '').split('#')[0]);
-      const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0);
+      const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0) | (bladeTiles.has(t) || bladeTiles.has(base) ? 16 : 0) | (/gold|azurite|skycrystal|diamond|emerald|ruby|amethyst|sunshard|iron_block|silver|quartz|crystal/.test(nm || '') && !/ore|raw_/.test(nm || '') ? 32 : 0);
       const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
       let o = at(0); d[o] = cnt; d[o + 1] = flags; d[o + 2] = kind; d[o + 3] = ov & 255;
       for (let v = 0; v < cnt; v++) { o = at(1 + (v >> 1)) + (v & 1) * 2; d[o] = vs[v] & 255; d[o + 1] = vs[v] >> 8; }
@@ -511,7 +619,8 @@ export class World {
   setDim(dim) {
     this.stats.dimT = performance.now(); this.stats.ttfr = null;
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
-    this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    for (const g of this.groups.values()) this.disposeGroup(g);
+    this.groups.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
@@ -533,6 +642,10 @@ export class World {
     if (!(this.editTops.get(k) >= cy)) this.editTops.set(k, cy);
   }
 
+  disposeGroup(g) {
+    for (const m of g.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+    g.meshes = [];
+  }
   disposeChunk(c) {
     // detach the shared quad index first: disposing a geometry frees its index buffer on the GPU,
     // which would force every other chunk's shared index to be uploaded again
@@ -616,28 +729,38 @@ export class World {
       this.stats.editTrace = { toWorker: m.rt - o - c.editT, inWorker: m.wt - m.rt, toMain: m.at - m.wt, inQueue: t + o - m.at };
       c.editT = 0;
     }
-    this.disposeChunk(c);
+    // the mesh is the whole 2x2 column group (worker.js merge)
+    const gk = m.gx + ',' + m.gz;
+    let grp = this.groups.get(gk);
+    if (!grp) this.groups.set(gk, grp = { gx: m.gx, gz: m.gz, meshes: [], members: [] });
+    this.disposeGroup(grp);
+    grp.members = m.members || [[m.cx, m.cz]];
     c.y0 = m.y0; c.y1 = m.y1;
     const ls = {};
     if (this.lvOn) {
       // map each section's vertices to its volume slot; free slots of sections no longer drawn
-      const keep = new Set();
+      const keep = new Map();   // column -> Set(cy)
+      for (const [mx, mz] of grp.members) { const mc = this.cols.get(this.key(mx, mz)); if (mc) keep.set(mc, new Set()); }
       for (const part of ['opaque', 'cutout']) {
         const P = m.mesh[part];
         if (!P || !P.ranges) continue;
         const a = ls[part] = new Uint16Array(P.v);
-        for (const [cy, start, count] of P.ranges) {
-          let slot = c.slots.get(cy);
-          if (slot === undefined) { slot = this.lvAlloc(); c.slots.set(cy, slot); if (!m.vols || !m.vols[cy]) c.needVol.add(cy); }
-          a.fill(slot, start, start + count); keep.add(cy);
+        for (const [rx, rz, cy, start, count] of P.ranges) {
+          const mc = rx === m.cx && rz === m.cz ? c : this.cols.get(this.key(rx, rz));
+          if (!mc) continue;
+          let slot = mc.slots.get(cy);
+          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (mc !== c || !m.vols || !m.vols[cy]) mc.needVol.add(cy); }
+          a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
-      for (const [cy, slot] of [...c.slots]) if (!keep.has(cy)) { this.lvFree(slot); c.slots.delete(cy); c.needVol.delete(cy); }
+      for (const [mc, cys] of keep) for (const [cy, slot] of [...mc.slots]) if (!cys.has(cy)) { this.lvFree(slot); mc.slots.delete(cy); mc.needVol.delete(cy); }
     }
     if (m.vols) for (const cy in m.vols) {
       const slot = c.slots.get(+cy);
       if (slot !== undefined) { this.lvUpload(slot, m.vols[cy]); c.needVol.delete(+cy); }
     }
+    // group members still owed volumes ask for them themselves
+    for (const [mx, mz] of grp.members) { const mc = this.cols.get(this.key(mx, mz)); if (mc && mc !== c && mc.ready && !mc.jobs && mc.needVol.size) this.job(mc, 1, {}); }
     const hy = (m.y1 - m.y0) / 2;
     for (const part of ['opaque', 'cutout', 'trans']) {
       const p = m.mesh[part];
@@ -648,18 +771,19 @@ export class World {
       g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2));
       g.setAttribute('lt', new THREE.BufferAttribute(p.lt, 4, true));
       g.setAttribute('fx', new THREE.BufferAttribute(p.fx, 2, false));
-      if (part !== 'trans' && this.lvOn) {
+      if (this.lvOn) {   // trans too: merged sea surfaces use tile-local uv
         g.setAttribute('tile', new THREE.BufferAttribute(p.tile || new Uint16Array(p.v).fill(65535), 1, false));
         g.setAttribute('ls', new THREE.BufferAttribute(ls[part] || new Uint16Array(p.v), 1, false));
       }
+      if (p.wf) g.setAttribute('wf', new THREE.BufferAttribute(p.wf, 2, false));
       g.setIndex(this.indexFor(p.v / 4));
       g.setDrawRange(0, (p.v / 4) * 6);
-      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, (m.y0 + m.y1) / 2 - m.baseY, 8), Math.sqrt(128 + hy * hy) + 1);
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(16, (m.y0 + m.y1) / 2 - m.baseY, 16), Math.sqrt(512 + hy * hy) + 1);
       const mesh = new THREE.Mesh(g, this.mats[part]);
-      mesh.position.set(m.cx * CW, m.baseY, m.cz * CW);
+      mesh.position.set(m.gx * 2 * CW, m.baseY, m.gz * 2 * CW);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;   // leaves after opaque terrain
-      this.group.add(mesh); c.meshes.push(mesh);
+      this.group.add(mesh); grp.meshes.push(mesh);
     }
   }
 
@@ -741,7 +865,19 @@ export class World {
         this.cols.delete(k); this.chunks.delete(k); drop.push(k);
       }
     }
-    if (drop.length) { this._lc = null; this.worker.postMessage({ t: 'unload', dim: this.dim, keys: drop }); }
+    if (drop.length) {
+      this._lc = null; this.worker.postMessage({ t: 'unload', dim: this.dim, keys: drop });
+      // their 2x2 groups: gone when empty, else re-merged without them by a job for a remaining column
+      const seen = new Set();
+      for (const k of drop) {
+        const [cx, cz] = k.split(',').map(Number), gk = Math.floor(cx / 2) + ',' + Math.floor(cz / 2);
+        if (seen.has(gk)) continue; seen.add(gk);
+        const g = this.groups.get(gk); if (!g) continue;
+        const rest = g.members.map(([x, z]) => this.chunks.get(this.key(x, z))).filter(Boolean);
+        if (!rest.length) { this.disposeGroup(g); this.groups.delete(gk); }
+        else this.job(rest[0], 2, { force: true });
+      }
+    }
   }
 
   // x,z (column ready) or x,y,z (that section's blocks are loaded)
@@ -943,7 +1079,7 @@ export class World {
   // triangles in the world meshes (all loaded columns, before frustum culling)
   triangles() {
     const t = { opaque: 0, cutout: 0, trans: 0, meshes: 0 };
-    for (const c of this.chunks.values()) for (const m of c.meshes) {
+    for (const g of this.groups.values()) for (const m of g.meshes) {
       const k = m.material === this.mats.opaque ? 'opaque' : m.material === this.mats.cutout ? 'cutout' : 'trans';
       t[k] += m.geometry.drawRange.count / 3; t.meshes++;
     }
@@ -952,7 +1088,7 @@ export class World {
   // memory actually held by loaded block data (bytes), and what flat 16-bit sections would take
   memory() {
     let b = 0, n = 0; for (const c of this.chunks.values()) for (const s of c.secs.values()) { b += s.bytes(); n++; }
-    let meshes = 0; for (const c of this.chunks.values()) for (const m of c.meshes) { const a = m.geometry.attributes; meshes += a.position.array.byteLength + a.uv.array.byteLength + a.lt.array.byteLength + a.fx.array.byteLength; }
+    let meshes = 0; for (const g of this.groups.values()) for (const m of g.meshes) { const a = m.geometry.attributes; meshes += a.position.array.byteLength + a.uv.array.byteLength + a.lt.array.byteLength + a.fx.array.byteLength; }
     return { bytes: b, sections: n, flat: n * 8192, columns: this.chunks.size, meshBytes: meshes };
   }
 }

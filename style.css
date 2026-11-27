@@ -429,3 +429,141 @@ body.cb-deut .xpfill, body.cb-prot .xpfill { background: linear-gradient(#9ad0ff
 body.cb-deut .lvl, body.cb-prot .lvl { color: #9ad0ff; }
 body.cb-deut .trade-xp div, body.cb-prot .trade-xp div { background: #6ab0ff; }
 body.cb-prot .hearts img, body.cb-prot .hurt { filter: saturate(1.4) brightness(1.15); }
+/* bundle tooltip: what is inside as a small icon grid with counts */
+.bundle-tip { display: grid; grid-template-columns: repeat(4, calc(var(--gui) * 12px)); gap: var(--px); margin: calc(var(--gui) * 2px) 0; }
+.bundle-tip .bt { position: relative; width: calc(var(--gui) * 12px); height: calc(var(--gui) * 12px); background: #1c1924; }
+.bundle-tip .bt img { width: 100%; height: 100%; }
+.bundle-tip .bt i { position: absolute; right: 0; bottom: calc(var(--px) * -1); font-style: normal; font-size: 0.8em; text-shadow: var(--px) var(--px) 0 #000; }
+/* bundles: family glyph, count badge, a pop when something goes in; the pickup cue flies into the sack */
+.slot .count.badge { background: rgba(10, 8, 16, 0.75); padding: 0 calc(var(--px) * 1.5); border-radius: calc(var(--px) * 2); }
+.slot .fam { position: absolute; left: calc(var(--px) * 1.5); top: 0; font-size: 0.85em; color: #ffe8b0; text-shadow: var(--px) var(--px) 0 #000; pointer-events: none; }
+.slot.pop img { animation: bpop 0.3s ease-out; }
+@keyframes bpop { 40% { transform: scale(1.25); } }
+.stow-cue { position: absolute; left: 50%; bottom: calc(var(--slot) + var(--gui) * 40px); transform: translateX(-50%); display: flex; gap: calc(var(--gui) * 6px); opacity: 0; pointer-events: none; }
+.stow-cue img { width: calc(var(--gui) * 14px); height: calc(var(--gui) * 14px); }
+.stow-cue.go { animation: stowfade 1.1s forwards; }
+.stow-cue.go .from { animation: stowfly 0.7s ease-in forwards; }
+@keyframes stowfade { 0%, 75% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes stowfly { 0% { transform: translateX(0) scale(1); } 100% { transform: translateX(calc(var(--gui) * 20px)) scale(0.3); opacity: 0; } }
+/* sort: a glyph button by the label; after sorting it offers the undo */
+.inv-head { display: flex; align-items: center; justify-content: space-between; }
+.sort-btn { cursor: pointer; width: calc(var(--slot) * 0.8); height: calc(var(--slot) * 0.8); }
+.sort-btn.undo { box-shadow: inset 0 0 0 var(--px) var(--accent); }
+.slot.sort-btn .glyph { width: calc(var(--gui) * 8px); height: calc(var(--gui) * 8px); }
+/* hold-over bundling: a sack grows in the slot while a family thing is held over it */
+.slot.bundling::before { content: ''; position: absolute; inset: 15%; z-index: 2; pointer-events: none; border-radius: 40% 40% 45% 45%;
+  background: radial-gradient(circle at 50% 60%, #c8a070 0 55%, #6a4a28 56% 62%, transparent 63%); animation: sackgrow 0.6s linear forwards; opacity: 0.85; }
+@keyframes sackgrow { from { transform: scale(0.1); } to { transform: scale(1); } }
+/* a bundle's tooltip is pinned by its slot and its icons can be clicked; holding right-click spills it */
+.tooltip.pin { pointer-events: auto; }
+.tooltip.pin .bt { cursor: pointer; }
+.tooltip.pin .bt:hover { outline: var(--px) solid #ffe08a; }
+.slot.spilling::before { content: ''; position: absolute; inset: 0; z-index: 2; pointer-events: none; background: conic-gradient(rgba(255, 224, 138, 0.45) 0 var(--sp, 0%), transparent 0); animation: spill 0.6s linear forwards; }
+@property --sp { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes spill { to { --sp: 100%; } }
+/* the pile: paged like a chest; its notice; the arrow back to the last death pile */
+.pile-nav { display: flex; align-items: center; gap: calc(var(--gui) * 2px); }
+.pile-pg { cursor: pointer; width: calc(var(--slot) * 0.8); height: calc(var(--slot) * 0.8); color: var(--text); }
+.pile-num { min-width: calc(var(--gui) * 16px); text-align: center; color: var(--dim); }
+.pile-toast img { width: calc(var(--gui) * 12px); height: calc(var(--gui) * 12px); vertical-align: middle; margin-right: calc(var(--gui) * 2px); }
+.death-arrow { position: absolute; left: calc(50% + var(--slot) * 5.2); bottom: calc(var(--gui) * 6px); display: none; flex-direction: column; align-items: center; color: #ff8a7a; text-shadow: var(--px) var(--px) 0 #000; }
+.death-arrow .a { display: inline-block; font-size: 1.4em; line-height: 1; }
+.death-arrow .d { font-size: 0.8em; }
+/* book stacks: spines in the pinned tooltip (colour = category, glow = rarity, pips = quality) */
+.bundle-tip.books { grid-template-columns: repeat(16, calc(var(--gui) * 4px)); gap: var(--px); }
+.bundle-tip .bt.spine { width: calc(var(--gui) * 4px); height: calc(var(--gui) * 14px); background: var(--c); box-shadow: inset calc(var(--px) * -1) 0 0 rgba(0,0,0,0.4); }
+.bundle-tip .bt.spine.r1, .bundle-tip .bt.spine.r2, .bundle-tip .bt.spine.r3, .bundle-tip .bt.spine.r4 { box-shadow: 0 0 calc(var(--gui) * 2px) var(--g), inset 0 0 0 var(--px) var(--g); }
+.bundle-tip .bt.spine .q { position: absolute; left: 0; right: 0; bottom: 0; font-size: 0.6em; line-height: 0.8; color: #ffe8a0; text-align: center; writing-mode: vertical-rl; }
+/* nested containers in the tooltip: a marked child opens on click, ◂ backs up; the stats line under the name */
+.bundle-tip .crumb { cursor: pointer; color: #ffe08a; padding: 0 calc(var(--gui) * 2px); align-self: center; }
+.bundle-tip .bt.sub { outline: var(--px) dashed #ffe08a; }
+.bundle-tip .bt.spine.folio { height: calc(var(--gui) * 11px); align-self: end; }
+.bundle-tip .bt.spine.has::after { content: ''; position: absolute; left: 25%; right: 25%; top: 20%; height: var(--px); background: #e8dcc0; }
+.tooltip .stats { letter-spacing: 0.05em; white-space: normal; }
+.ench-cols { flex: 1; display: flex; flex-direction: column; gap: calc(var(--gui) * 3px); }
+.book-opts:empty { display: none; }
+.book-offer .glyphs { font-weight: 700; letter-spacing: 0.1em; }
+/* rich tooltips: rarity-coloured name, quality badge, stat rows with arrows, container quality bar */
+.tooltip .tip-head { display: flex; align-items: center; gap: calc(var(--gui) * 3px); }
+.tooltip .rar.r0 { color: #f2ecdf; } .tooltip .rar.r1 { color: #6ad06a; } .tooltip .rar.r2 { color: #4aa8ff; } .tooltip .rar.r3 { color: #c070ff; } .tooltip .rar.r4 { color: #ffb347; }
+.tooltip .kind { opacity: 0.8; }
+.qbadge { font-size: 0.75em; letter-spacing: -0.05em; }
+.qbadge.q0 { color: #8a7a6a; } .qbadge.q1 { color: #c8c0b0; } .qbadge.q2 { color: #8ad0ff; } .qbadge.q3 { color: #ffd060; text-shadow: 0 0 calc(var(--gui) * 2px) #ffb347; }
+.tooltip .stat-rows { color: #e8e0d0; font-size: 0.9em; word-spacing: 0.3em; }
+.tooltip .up { color: #6ad06a; } .tooltip .down { color: #ff6a5a; } .tooltip .up.vs, .tooltip .down.vs { font-size: 0.7em; vertical-align: super; }
+body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb-deut .tooltip .down, body.cb-prot .tooltip .down { color: #ffa040; }
+.tooltip .qsum { display: flex; align-items: center; gap: calc(var(--gui) * 2px); margin: var(--px) 0; }
+.tooltip .qbar { display: flex; flex: 1; min-width: calc(var(--gui) * 30px); height: calc(var(--gui) * 2px); background: #000; }
+.tooltip .qbar i { display: block; height: 100%; } .qbar .q0 { background: #8a7a6a; } .qbar .q1 { background: #c8c0b0; } .qbar .q2 { background: #8ad0ff; } .qbar .q3 { background: #ffd060; }
+.tooltip .teaches .unk { opacity: 0.4; } .tooltip img.pg { width: calc(var(--gui) * 8px); height: calc(var(--gui) * 8px); vertical-align: middle; }
+.tooltip.sub-tip { z-index: 61; }
+/* slots: a thin corner of the rarity colour on rare+, a tiny quality pip */
+.slot.rar2 { box-shadow: inset 0 0 0 var(--px) #4aa8ff88, inset var(--px) var(--px) 0 var(--slot-lo); }
+.slot.rar3 { box-shadow: inset 0 0 0 var(--px) #c070ffaa, inset var(--px) var(--px) 0 var(--slot-lo); }
+.slot.rar4 { box-shadow: inset 0 0 0 var(--px) #ffb347cc, 0 0 calc(var(--gui) * 2px) #ffb34766; }
+.slot .qpip { position: absolute; left: calc(var(--px) * 1.5); bottom: calc(var(--px) * 1.5); width: calc(var(--gui) * 2px); height: calc(var(--gui) * 2px); pointer-events: none; }
+.slot .qpip.q0 { background: #8a7a6a; } .slot .qpip.q2 { background: #8ad0ff; } .slot .qpip.q3 { background: #ffd060; box-shadow: 0 0 var(--px) #ffb347; }
+
+/* ---------- vibrant theme (Leif 2026-11-27: "the UI and icons need to look and feel more vibrant") ----------
+   Dark slate panels with a gold trim, a faint woven texture and pixel bevels; brighter slot frames that glow on hover;
+   vivid rarity colours; outlined Monocraft text; a livelier HUD. Overrides the base rules above, same pixel scale. */
+:root {
+  --panel: #2c2838; --panel-hi: #5a5270; --panel-lo: #120f18;
+  --slot-bg: #1d1a27; --slot-hi: #4a4260; --slot-lo: #08060c;
+  --gold: #e8b850; --gold-lo: #8a5a1a; --glow: #ffd88a;
+  --text: #fff4e0; --dim: #b8aed0; --accent: #ffbf50; --accent2: #7af6ff;
+  --outline: var(--px) 0 0 #000, calc(var(--px) * -1) 0 0 #000, 0 var(--px) 0 #000, 0 calc(var(--px) * -1) 0 #000;
+}
+.panel {
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.018) 0 var(--px), transparent var(--px) calc(var(--px) * 3)),
+    radial-gradient(ellipse at 50% 0%, #3a3350 0%, var(--panel) 60%, #221e2c 100%);
+  border: var(--px) solid #000;
+  box-shadow: inset var(--px) var(--px) 0 var(--panel-hi), inset calc(var(--px) * -1) calc(var(--px) * -1) 0 var(--panel-lo),
+    0 0 0 var(--px) var(--gold-lo), 0 0 0 calc(var(--px) * 2) #000, 0 calc(var(--gui) * 4px) calc(var(--gui) * 10px) rgba(0, 0, 0, 0.55);
+  animation: panelin 0.14s ease-out;
+}
+@keyframes panelin { from { transform: scale(0.97); opacity: 0.6; } }
+.label { color: var(--gold); text-shadow: var(--outline); }
+.label.center { color: var(--text); }
+.tooltip, .toast, .btn, .slot .count, .held-name, .chat .line, .lvl, .bname, .anvil-cost, .ench-btn { text-shadow: var(--outline); }
+/* slots: a brighter frame, a warm glow under the pointer, a press */
+.slot { background: linear-gradient(#221e2e, #17141f); }
+.slot:hover { background: linear-gradient(#3a3352, #2a2440); box-shadow: inset var(--px) var(--px) 0 var(--slot-lo), inset calc(var(--px) * -1) calc(var(--px) * -1) 0 var(--slot-hi), 0 0 calc(var(--gui) * 3px) rgba(255, 216, 138, 0.35); z-index: 1; }
+.slot:hover::after { background: rgba(255, 236, 190, 0.16); }
+.slot:active img { transform: scale(0.92); }
+.slot img { transition: transform 0.08s; filter: drop-shadow(0 var(--px) 0 rgba(0, 0, 0, 0.35)); }
+.slot.ench img { filter: drop-shadow(0 0 calc(var(--gui) * 2px) #d080ff) saturate(1.2); }
+.slot.rar2 { box-shadow: inset 0 0 0 var(--px) #4ab0ff, 0 0 calc(var(--gui) * 2px) #4ab0ff66; }
+.slot.rar3 { box-shadow: inset 0 0 0 var(--px) #c878ff, 0 0 calc(var(--gui) * 3px) #c878ff88; }
+.slot.rar4 { box-shadow: inset 0 0 0 var(--px) #ffbf50, 0 0 calc(var(--gui) * 4px) #ffbf50aa; animation: legend 2.4s ease-in-out infinite; }
+@keyframes legend { 50% { box-shadow: inset 0 0 0 var(--px) #ffe08a, 0 0 calc(var(--gui) * 6px) #ffbf50cc; } }
+.tooltip .rar.r1 { color: #7cf07c; } .tooltip .rar.r2 { color: #5ab8ff; } .tooltip .rar.r3 { color: #d088ff; } .tooltip .rar.r4 { color: #ffc95a; text-shadow: var(--outline), 0 0 calc(var(--gui) * 3px) #ffb347; }
+.tooltip { background: linear-gradient(#1c1428f2, #120c1cf2); border-color: #7a4ac0; box-shadow: 0 0 0 var(--px) #000, 0 calc(var(--gui) * 2px) calc(var(--gui) * 6px) rgba(0, 0, 0, 0.5); }
+/* buttons: gold-trimmed, lift on hover, press down */
+.btn { background: linear-gradient(#6a6280, #4e4862); --hi: #9a90b8; --lo: #26222f; transition: transform 0.06s; }
+.btn:hover { background: linear-gradient(#7c7ac0, #5c5a98); outline: var(--px) solid var(--glow); }
+.btn:active, .ench-btn:active, .sort-btn:active, .ctab:active { transform: translateY(var(--px)); filter: brightness(0.9); }
+.ench-btn { background: linear-gradient(#4a3466, #36264c); } .ench-btn:hover { background: linear-gradient(#6a48a0, #4a3270); }
+/* toasts slide in */
+.toast { background: linear-gradient(rgba(36, 26, 52, 0.92), rgba(20, 14, 30, 0.92)); border-color: var(--gold-lo); animation: toastin 0.25s ease-out; }
+@keyframes toastin { from { transform: translateY(calc(var(--gui) * -6px)); opacity: 0; } }
+/* HUD: brighter hotbar, a glowing selection, an XP bar that shines, hearts and food with a soft glow */
+.hotbar { background: rgba(14, 10, 22, 0.6); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) rgba(232, 184, 80, 0.35); }
+.hotbar .slot { background: rgba(32, 28, 44, 0.65); }
+.hotbar .slot.sel { outline: calc(var(--px) * 2) solid #fff2c0; background: rgba(120, 92, 44, 0.65); box-shadow: 0 0 calc(var(--gui) * 4px) rgba(255, 210, 120, 0.75); }
+.hearts img, .foods img, .armor img { filter: drop-shadow(0 0 var(--px) rgba(0, 0, 0, 0.8)) saturate(1.25); }
+.hearts img.h { filter: drop-shadow(0 0 calc(var(--px) * 1.5) rgba(255, 40, 70, 0.55)) saturate(1.3); }
+.xpfill { background: linear-gradient(#d8ff7a, #6ad020 60%, #3a9a10); position: relative; overflow: hidden; }
+.xpfill::after { content: ''; position: absolute; top: 0; bottom: 0; width: 30%; left: -40%; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent); animation: shine 3.2s ease-in-out infinite; }
+@keyframes shine { 60%, 100% { left: 110%; } }
+.lvl { color: #b6ff5a; }
+.held-name { color: #fff8e8; }
+/* furnace and enchanting: livelier gauges */
+.flame { background: linear-gradient(to top, #ffd040 0, #ff6a10 calc(var(--f) * 100%), #2a2430 calc(var(--f) * 100%)); }
+.prog { background: linear-gradient(to right, #fff0c0 calc(var(--p) * 100%), #2a2430 calc(var(--p) * 100%)); }
+/* trade rows and the title */
+.trade-row { background: linear-gradient(#2a2436, #221e2c); } .trade-row:hover { background: linear-gradient(#3c3456, #2e2844); box-shadow: 0 0 calc(var(--gui) * 3px) rgba(255, 216, 138, 0.3); }
+.title-screen.classic .logo { color: #ffc24a; text-shadow: calc(var(--px) * 3) calc(var(--px) * 3) 0 #3a1a00, 0 0 calc(var(--gui) * 12px) #ff9a30cc, 0 0 calc(var(--gui) * 28px) #ff6a0088; }
+/* the cursor stack sits a little above the world */
+.cursor-stack img { filter: drop-shadow(0 calc(var(--gui) * 2px) calc(var(--gui) * 2px) rgba(0, 0, 0, 0.6)); }

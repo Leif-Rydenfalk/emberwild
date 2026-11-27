@@ -18,7 +18,7 @@ import { pathToFileURL } from 'url';
 const root = path.resolve(new URL('..', import.meta.url).pathname);
 const argv = process.argv.slice(2), opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
 const seed = opt('seed', '42'), ring = +opt('ring', 1);
-const T0 = performance.now(), errors = [], notes = [];
+let T0 = performance.now(); const errors = [], notes = [];
 const lap = (what) => notes.push(`${what} ${Math.round(performance.now() - T0)} ms`);
 const fail = (msg) => { errors.push(msg); };
 process.on('uncaughtException', (e) => fail('uncaught: ' + (e?.stack || e)));
@@ -79,6 +79,8 @@ export function mapThree() {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
   installStubs(); mapThree();
   const distOnly = argv.includes('--dist-only');
+  // the full smoke is a heavy job: wait for the machine-wide test queue (test/lock.mjs); --dist-only is light
+  if (!distOnly) { await (await import('./lock.mjs')).acquire(`npm run smoke in ${root}`, { maxMin: 10 }); T0 = performance.now(); }
   if (!distOnly) {
   // ---------- 2. main.js's imports, in order ----------
   const mainSrc = fs.readFileSync(path.join(root, 'src/main.js'), 'utf8');
@@ -183,6 +185,27 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(im
       else notes.push(`note: worker ${wfp.tex} tiles, main ${mainFp.tex}`);
     }
   }
+  // ---------- 6. mods: everything in mods/index.json (listed-but-off ones too) loads through the mod host ----------
+  try {
+    const { ModHost, dataImporter } = await import(path.join(root, 'src/mods.js'));
+    const MG = await import(path.join(root, 'src/modgen.js'));
+    const { Section } = await import(path.join(root, 'src/chunkstore.js'));
+    const modDir = path.join(root, 'mods') + '/', idx = JSON.parse(fs.readFileSync(modDir + 'index.json', 'utf8'));
+    const all = [...(idx.mods || []), ...(idx.entries || [])].map(e => typeof e === 'string' ? e : e.file);
+    const fake = { headless: true, gen: new WorldGen(seed), events: { on() {} }, ui: { chat() {}, toast() {} }, world: { get: () => 0, set() {}, setMany() {} } };
+    const host = new ModHost(fake, { headless: true, importer: dataImporter, enable: all, log: () => {},
+      source: { index: async () => idx, read: async (f) => fs.readFileSync(modDir + f, 'utf8'), asset: async (b, p) => new Uint8Array(fs.readFileSync(modDir + b + p)) } });
+    await host.poll();
+    for (const [f, e] of host.errors) fail(`mod ${f}: ${e}`);
+    for (const f of all) if (!host.loaded.has(f)) fail(`mod ${f} did not load`);
+    T.buildAtlas(document.createElement('canvas'));
+    for (const d of B.BLOCKS) if (d?.mod && !(d.tiles.side >= 0 && d.tiles.side < B.TEX.names.length)) fail(`mod block ${d.name}: tile outside the atlas`);
+    await new Promise(r => setTimeout(r, 50));   // worldgen exports load asynchronously
+    let mg = 0; for (const e of MG.MODGEN.values()) mg += e.features.length + e.structures.length;
+    const sec = new Section(1); MG.applyModgen(sec, 0, scx, 0, scz, fake.gen);
+    if (MG.MODGEN_STATS.errors) fail('mod worldgen: ' + MG.MODGEN_STATS.lastError);
+    lap(`mods: ${[...host.loaded.values()].map(i => `${i.id} ${i.version} (${i.blocks} blocks, ${i.recipes} recipes)`).join(', ')}; ${mg} worldgen features`);
+  } catch (e) { fail('mods: ' + (e?.stack || e)); }
   }
   // ---------- 5. --dist DIR: the built bundle (publish runs this on the new build before switching) ----------
   const distDir = opt('dist', null) || opt('dist-only', null);

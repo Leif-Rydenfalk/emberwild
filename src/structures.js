@@ -21,6 +21,10 @@ import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
 import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
 import { SCENE_LOOT } from './structgen/teach.js';
+import { makeEss } from './magic/essence.js';
+import { underLootAt, underLoreAt } from './plan3d/living.js';   // chests and tablets of the underworld (plan3d)
+import { stamp, perishable, CLOCK, DAY } from './magic/freshness.js';
+import { libraryBooks } from './magic/books.js';
 import { REALM_KINDS, REALM_FOOT } from './structgen/realm_index.js';   // lore & realms: bastions (4 kinds), ember fortress, fossils
 import { BASTION_KINDS } from './structgen/realm_bastion.js';
 const isRealmPlan = k => REALM_KINDS.has(k) || k === 'realm_seat';   // + the empires' realm seats (structgen/empire.js)
@@ -33,7 +37,7 @@ registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = world
 
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
-  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.6 }, watchtower: { cell: 4400, p: 0.8 },
+  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.3 }, watchtower: { cell: 4400, p: 0.8 },
   vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},
   // the density layers (structgen/land): a landmark every ~640 blocks (castles of every size, towns and
   // cities, manors), and a wayside place every ~128 (homes, inns, waystations, shrines, towers, huts)
@@ -65,7 +69,7 @@ const TITLE = { settlement: 'Scratched board', ruin: 'Worn tablet', desert_ruin:
 // every profession station (living hamlets draw one per house by trade: structgen/village.js stationFor)
 export const WORKSTATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
 // share of settlements and castles still lived in (the world is broken: most are ruins)
-export const LIVING = { settlement: 0.22, castle: 0.12, manor: 0.04, homestead: 0.12 };
+export const LIVING = { settlement: 0.75, castle: 0.7, manor: 0.7, homestead: 0.75 };   // Leif: most places complete and lived in
 
 // ---------- chunk canvas ----------
 class Canvas {
@@ -107,7 +111,7 @@ export class Structures {
     let s = null;
     try { s = ALL_SPECS[type] ? this._site_spec(type, gx, gz) : this['_site_' + type](gx, gz); } catch (e) { s = null; }
     if (s) s.foot = footOf(s);
-    if (this.sites.size > 40000) this.sites.clear();
+    if (this.sites.size > SITE_CACHE) this.sites.clear();
     this.sites.set(key, s);
     return s;
   }
@@ -119,12 +123,23 @@ export class Structures {
     if (this.sites.has(key)) return this.sites.get(key);
     let s = this._raw(type, gx, gz);
     if (s && PRIO[type] !== undefined && this._crowded(s, type, gx, gz)) s = null;
+    // an imported world's blend band stays clear (the seam between an imported map and our terrain)
+    if (s && this._inImportBand(s)) s = null;
     // the ground round the world's spawn (beside the waystone) stays open: no footprint within 40 blocks
     if (s && !this._wsBusy) { const w = this.waystone(); if (Math.hypot(s.x - w.x, s.z - w.z) < (s.foot || s.r + 6) + SPAWN_CLEAR) s = null; }
-    if (this.sites.size > 40000) this.sites.clear();
+    if (this.sites.size > SITE_CACHE) this.sites.clear();
     this.sites.set(key, s);
     return s;
   }
+  // ground the flora keeps clear (a castle's glacis, estate.js): discs touching chunk (cx, cz), cached per chunk
+  clearDiscs(cx, cz) {
+    const m = this._clr || (this._clr = new Map()), k = cx * 65537 + cz; let v = m.get(k);
+    if (v) return v;
+    v = []; const x0 = cx * 16, z0 = cz * 16;
+    for (const s of this.near(0, x0, z0, x0 + 15, z0 + 15)) if (s.estate) { const r = clearRadius(s); if (Math.hypot(Math.max(0, Math.abs(s.x - (x0 + 8)) - 8), Math.max(0, Math.abs(s.z - (z0 + 8)) - 8)) < r) v.push([s.x, s.z, r]); }
+    if (m.size > 4096) m.clear(); m.set(k, v); return v;
+  }
+  _inImportBand(s) { const g = this.gen; return !!(g && g.importDist && g.importDist(s.x, s.z) < IMPORT_BAND); }   // importDist is Infinity without an imported world
   _crowded(s, type, gx, gz) {
     const p = PRIO[type];
     if (type !== 'settlement') { const w = this.waystone(); if (Math.hypot(w.x - s.x, w.z - s.z) < s.foot + 10 + SPACING) return true; }
@@ -259,7 +274,7 @@ export class Structures {
         if (c.water >= 0 || c.h <= SEA + 1 || c.river < 5 || c.road || g._slope(x, z, c.h) > 2) continue;
         const s = { type: 'homestead', kind: 'homestead', starter: true, living: false, x, z, y: c.h, r: 22, id: (90001 + k * 7919) | 0 };
         s.foot = footOf(s);
-        if (out.some(o => Math.hypot(o.x - x, o.z - z) < o.foot + s.foot + SPACING) || this._crowded(s, 'homestead', 1e9, 1e9)) continue;
+        if (out.some(o => Math.hypot(o.x - x, o.z - z) < o.foot + s.foot + SPACING) || this._crowded(s, 'homestead', 1e9, 1e9) || this._inImportBand(s)) continue;
         const w = this.waystone(); if (Math.hypot(w.x - x, w.z - z) < s.foot + SPAWN_CLEAR) continue;
         out.push(s); break;
       }
@@ -290,9 +305,8 @@ export class Structures {
         }
       }
       this._nearSpecs(out, x0, z0, x1, z1);
-      // realm roads (one plan per realm, bucketed by chunk)
-      const RS = REALM * 640;
-      for (let rx = Math.floor(x0 / RS); rx <= Math.floor(x1 / RS); rx++) for (let rz = Math.floor(z0 / RS); rz <= Math.floor(z1 / RS); rz++) { const r = realmRoadSite(this, rx, rz); if (r) out.push(r); }
+      // realm roads are no longer a structure: the plan's trunk layer carries each realm's capital->member links
+      // and the one road system (plan2d/routes.js roadNet, terrain/compose/roads.js) grades and draws them
       for (const t of this.starters()) if (t.x + t.foot >= x0 && t.x - t.foot <= x1 && t.z + t.foot >= z0 && t.z - t.foot <= z1) out.push(t);
       const w = this.waystone();
       if (w.x + 10 >= x0 && w.x - 10 <= x1 && w.z + 10 >= z0 && w.z - 10 <= z1) out.push(w);   // its clearing reaches 9.5 out
@@ -350,6 +364,7 @@ export class Structures {
   find(dim, x, z) {
     let best = null, bd = 1e9;
     for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < Math.max(s.r + 10, s.foot || 0)) { bd = d; best = s; } }
+    if (best && !best.town) { const t = townRecordOf(this.seed, best.id); if (t) best.town = t; }   // a worker planned it: its record, no plan here
     return best;
   }
 
@@ -594,6 +609,7 @@ export class Structures {
 // ---------- public queries (main thread) ----------
 // Text shown by a tablet / reading stand at (x,y,z): short, worn, ambiguous.
 export function loreAt(x, y, z, dim = 0) {
+  if (dim === 0 && ACTIVE) { const u = underLoreAt(ACTIVE.gen, x, y, z); if (u) return u; }
   const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
   const kind = s ? (s.kind || s.type) : 'wild';
   if (s && (dim === 0 || isRealmPlan(kind)) && isStructgenKind(kind)) {
@@ -632,6 +648,7 @@ const SCENE_TABLE = { dungeon: 'dungeon', vault: 'vault', ruin_hall: 'ruin', lon
   frozen_crypt: 'crypt', sealed_circle: 'vault', collapsed_hall: 'ruin', grey_farm: 'house', grave_field: 'crypt', battle_scar: 'battlefield', growth_heart: 'vault', castle: 'castle', watchtower: 'watchtower',
   waystone: 'waystone', hermit_hut: 'hermit_hut', sunken: 'sunken', raider_camp: 'siege_camp', tower: 'ruin', mine: 'mine', tomb: 'tomb', shipwreck: 'shipwreck' };
 export function resolveLoot(x, y, z, dim = 0) {
+  if (dim === 0 && ACTIVE) { const u = underLootAt(ACTIVE.gen, x, y, z); if (u) return u; }   // an underworld site's own chest (depth sets the tier)
   let s = ACTIVE ? ACTIVE.find(dim, x, z) : null, plan = null, m = null, source = 'kind';
   if (!s && ACTIVE && dim === 0) {
     // a scene element built by structgen (castle_ruin, burned_village, ...) is not in our own site cells
@@ -669,14 +686,65 @@ export function lootAt(x, y, z, dim = 0) {
   const r = rngAt(x, y, z, seed + 4412);
   if (CLASSIC_KINDS.has(R.kind) || CLASSIC_KINDS.has(R.table)) {   // classic analogue: the classic table, exactly
     const out = rollTable(tableFor(R.table), r, R.ctx, [], true);
+    if (R.table === 'evil_hoard') darken(out, R.ctx, r);
     // charts lead to the nearest buried treasure (classic treasure maps)
-    for (const st of out) if (st.id === B.tide_chart && ACTIVE) { const t = ACTIVE.treasureNear(x, z); if (t) { st.target = [t.x, t.z]; st.title = 'Tide chart'; } }
+    for (const st of out) if (st.id === B.tide_chart && ACTIVE) { const t = ACTIVE.treasureNear(x, z); if (t) { const tp = ACTIVE.planOf(t)?.treasure; st.target = tp ? [tp[0], tp[2]] : [t.x, t.z]; st.title = 'Tide chart'; } }
     return out;
   }
   // story first (room role x site identity x story state), a 20-30% share of classic luck
   const out = composeChest(x, y, z, R.table, R.plan || R.pseudo, R.ctx, r).stacks;
   if (R.hints.length && r() < 0.35) { const [n] = R.hints[Math.floor(r() * R.hints.length)]; out.push({ id: B[n], n: 1, slot: (out.length * 7 + 3) % 27 }); }
-  return (R.rotten ? weather(out, r) : out).map(({ src, ...s }) => s);
+  // a looted ruin (story fate 'looted'): the plunderers left little, and that little worn
+  const fate = (R.plan || R.pseudo)?.story?.ruin, story0 = (R.plan || R.pseudo)?.story;
+  aged(out, story0, r);
+  if (story0?.living) { for (let i = out.length - 1; i >= 0; i--) if (JUNK.has(ITEMS[out[i].id]?.name)) out.splice(i, 1); grand(out, R, r); }   // a lived-in room holds no junk; a great one holds the best
+  const kept = fate === 'looted' ? out.filter(() => r() < 0.3).map(st => { const d = ITEMS[st.id]; if (d && d.durability) st.dmg = Math.floor(d.durability * (0.6 + r() * 0.35)); return st; }) : out;
+  return (R.rotten || fate === 'looted' ? weather(kept, r) : kept).map(({ src, ...s }) => s);
+}
+// what only ruins hold
+export const JUNK = new Set(['silk_web', 'cobweb', 'kitchen_slush', 'bone', 'potsherd', 'string', 'rotten_flesh', 'faded_letter', 'bowl', 'stick', 'flint', 'straw']);
+// a great house's rooms by their importance (Leif: "the king's room ... some cobweb in its main chest"): the rank of
+// the place (a huge castle, a city) x the room (treasury, throne, royal chambers, library, great hall) adds gold,
+// gems, rare books (magic/books.js libraryBooks), fine arms with the smith's mark, golden apples and coin
+const RANK = { huge: 3, large: 2, medium: 1, small: 0, city: 3, town: 2, village: 0, hamlet: 0 };
+const ROOM_W = { treasury: 3, throne: 3, royal: 3, great_hall: 2, library: 2, hall: 1, keep: 2, bedroom: 1, chapel: 1, armoury: 1 };
+export function grand(out, R, r) {
+  const site = R.plan?.site || {}, rank = (RANK[site.size] ?? (R.kind === 'castle' ? 1 : 0)) + (R.kind === 'castle' || R.kind === 'manor' || R.kind === 'empire_seat' ? 1 : 0);
+  const room = ROOM_W[String(R.table).replace(/^scene:/, '')] ?? 0, w = rank * room;
+  if (w < 2) return out;
+  const put = (name, lo, hi) => { const id = B[name]; if (id === undefined || out.length >= 27) return; const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; out.push({ id, n: lo + Math.floor(r() * (hi - lo + 1)), slot }); };
+  put('gold_ingot', 2 + w, 4 + w * 2); put('old_coin', 8 + w * 4, 16 + w * 8);
+  if (w >= 4) { put('azurite', 1, 2 + (w >> 2)); put('verdant_gem', 1, 1 + (w >> 3)); }
+  if (w >= 6) { put('golden_apple', 1, 1 + (w >= 9 ? 1 : 0)); put('keeper_token', 1, 1); put('skycrystal', 1, 2); }
+  const books = String(R.table) === 'library' ? 3 + (w >> 1) : w >= 4 ? 1 + (w >> 2) : 0;
+  if (books) for (const b of libraryBooks({ n: Math.min(books, 8), seed: (R.ctx?.seed | 0) + out.length * 31, minRarity: w >= 6 ? 'rare' : 'common', power: 0.5 + w * 0.05 })) { if (out.length >= 27) break; const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; out.push(Object.assign(b, { slot })); }
+  if (w >= 6) for (const n of ['embersteel_sword', 'iron_chestplate']) { const id = B[n]; if (id === undefined || out.length >= 27) continue; const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; out.push({ id, n: 1, slot, ess: { v: 1, o: 'made', t: 2, a: {}, p: 0.9, f: { dur: 1.1, ...(ITEMS[id]?.damage ? { dmg: 1.08 } : {}) }, d: ['smith_blessed'] } }); }
+  return out;
+}
+// contents as old as the place: food made long ago (its freshness stamp set back by the site's age, so it reads
+// spoiled or rotten), tools and arms worn, letters faded; a lived-in place keeps fresh things
+export function aged(out, story, r) {
+  if (!story || story.living) return out;
+  const days = story.age === 'ruined' ? 300 + r() * 600 : story.age === 'pristine' ? 20 + r() * 40 : 80 + r() * 200;
+  for (const st of out) {
+    if (perishable(st.id)) stamp(st, CLOCK.now - Math.round(days * DAY));
+    const d = ITEMS[st.id]; if (d && d.durability && !st.dmg) st.dmg = Math.floor(d.durability * (0.35 + r() * 0.45));
+  }
+  return out;
+}
+// the evil host's hoard: arms and armour tempered in its darkness (an essence of the dark with the shadow-tempered
+// deed and a little more bite), stronger the further from spawn the hold lies
+function darken(out, ctx, r) {
+  const d0 = ctx?.dist ?? 0, t = d0 < 1500 ? 1 : d0 < 4000 ? 2 : 3;
+  for (const st of out) {
+    const d = ITEMS[st.id]; if (!d || !(d.durability || d.armor)) continue;
+    const e = makeEss('haunted', t, { dark: 0.12 * t, decay: 0.04 * t, might: 0.03 * t });
+    if (!e) continue;
+    e.p = Math.round(Math.min(1, 0.25 * t + r() * 0.2) * 20) / 20; e.d = ['shadow_tempered'];
+    if (d.damage) e.f = { dmg: +(1 + 0.04 * t + r() * 0.03).toFixed(3) };
+    st.ess = e;
+  }
+  return out;
 }
 
 // A teaching scene's chest: the few things that make the still life make sense (sticks and planks by a
@@ -714,7 +782,7 @@ export function rottenLoot(x, y, z, table, hints = [], seed = 0) {
 // =====================================================================================================
 // where: land (dry, gentle), under (below land), coast (beach/shallow sea), deep (deep ocean floor), swamp
 export const SPECS = {
-  mine: { cell: 256, p: 0.65, where: 'under', r: 100 },          // classic mineshaft odds (~0.4% of chunks)
+  mine: { cell: 192, p: 0.85, where: 'under', r: 100, ore: true },   // common where ore is rich (orePotential), ~2x classic          // classic mineshaft odds (~0.4% of chunks)
   dungeon: { cell: 1500, p: 0.7, where: 'under', r: 34 },
   tomb: { cell: 512, p: 1, where: 'land', biomes: ['desert'], r: 14 },
   jungle_shrine: { cell: 512, p: 1, where: 'land', biomes: ['rainforest'], r: 9 },
@@ -765,10 +833,25 @@ const isOcean = bn => /ocean/.test(bn) || /ocean/.test(parentBiome(bn)), isDeep 
 export const FOOT = { castle: 100, settlement: 70, village_ruin: 70, manor: 45, tower: 26, hall: 26, homestead: 32, burned_farmstead: 32, battlefield: 36, siege_camp: 26, plague_pit: 24, empire_seat: 84, empire_outpost: 24, war_camp: 18, vault: 20, watchtower: 8, waystone: 8 };
 const footOf = s => s.foot ?? FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6);
 // largest footprint a cell of each type can hold (search pads)
-const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20, landmark: 160, wayside: 32 };
+const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20, landmark: 285, wayside: 32 };   // landmark: a huge castle and its estate
 for (const t of Object.keys(ALL_SPECS)) FOOT_MAX[t] = Math.max(FOOT[t] ?? 0, ALL_SPECS[t].r + 6);
 // spacing between surface sites (earlier wins); underground kinds (mine, dungeon, sanctum, deep city) are free
 export const SPAWN_CLEAR = 40;
+// town records relayed from the chunk workers (worker.js plans towns as it generates them; the main thread gets
+// only the compact record, never the plan): seed:id -> site.town
+const TOWNS = new Map();
+export function acceptTownRecord(m) { if (m && m.town) { TOWNS.set(m.seed + ':' + m.id, m.town); if (TOWNS.size > 4000) TOWNS.delete(TOWNS.keys().next().value); } }
+export const townRecordOf = (seed, id) => TOWNS.get(seed + ':' + id) || null;
+const clearRadius = s => ({ small: 30, medium: 45, large: 62, huge: 100 }[s.size] || 45) + 16;   // the castle's reach plus its glacis (estate.js)
+// how rich the ground is in metal (a broad province field, 0..1; copper and iron country): mines cluster in it.
+// A proxy until worldgen exposes its ore density (gen.oreRich); deterministic per seed
+export function orePotential(seed, x, z) {
+  const f = (s, k) => { const xi = Math.floor(x / s), zi = Math.floor(z / s), fx = x / s - xi, fz = z / s - zi, u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz), h = (a, b) => hash3(a, k, b, seed + 9311);
+    return (h(xi, zi) * (1 - u) + h(xi + 1, zi) * u) * (1 - v) + (h(xi, zi + 1) * (1 - u) + h(xi + 1, zi + 1) * u) * v; };
+  return Math.min(1, f(900, 1) * 0.7 + f(260, 2) * 0.45);
+}
+export const IMPORT_BAND = 48;   // no structure within 48 blocks of an imported world (gen.importDist; plan2d/imported.js)
+const SITE_CACHE = 150000;   // site cells kept (a clear mid-query re-derives cells in another order; keep it rare)
 export const SPACING = 6;   // overlap prevention only (Leif: many structures, seen several at once)
 const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', 'homestead', 'wayside'];
 const PRIO = Object.fromEntries(SURFACE.map((t, i) => [t, i]));
@@ -797,7 +880,8 @@ Object.assign(Structures.prototype, {
       const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
       const c = g.col(x, z), bn = g.biomes[c.biome].name;
       if (!biomeOk(type, S.biomes, bn)) continue;
-      if (S.minDist && Math.hypot(x, z) < S.minDist) continue;   // empire seats and outposts keep away from spawn
+      if (S.minDist && Math.hypot(x, z) < S.minDist) continue;
+      if (S.ore && orePotential(this.seed, x, z) < 0.4) continue;   // mines follow the ore country   // empire seats and outposts keep away from spawn
       const dry = c.water < 0 && c.h > SEA + 1;
       if (S.where === 'land') {
         if (!dry || c.river < 5 || c.road || c.mtn > 0.4 || g._slope(x, z, c.h) > (S.flat ? 1 : 2) || this.settlementNear(x, z, S.r + 60)) continue;
@@ -814,9 +898,16 @@ Object.assign(Structures.prototype, {
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
       if (type === 'mine') { s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40)); if ((BIOME_STRUCTURES.mesa_mineshaft || ['badlands']).includes(bn)) { s.y = c.h - 9; s.badlands = true; } }   // badlands mines run shallow, out into the canyon walls
+      if (type === 'mine') {   // where the ore is (worldgen's oreRichness: the chunk ore draws replayed): the richest metal decides
+        let best = null;
+        if (g.oreRichness) for (const k of ['copper', 'iron', 'coal']) { const o = g.oreRichness(x, z, k, { r: 1 }); if (o && (!best || o.richness > best.richness)) best = o; }
+        if (best && best.richness < 1.05) continue;   // a poor seam: no one dug here
+        if (best) { s.ore = best.kind; s.richness = +best.richness.toFixed(2); if (!s.badlands && best.bestY !== undefined && best.bestY !== null) s.y = Math.max(16, Math.min(c.h - 22, best.bestY)); }
+        s.living = this.h(gx, 65, gz, ti) < 0.3 + Math.min(0.4, ((best?.richness ?? 1) - 1) * 0.2);   // working mines where the ore is richest
+      }
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
       if (type === 'dungeon_room') s.y = Math.min(c.h - 10, 10 + Math.floor(u * 70));
-      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.3; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
+      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.78; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;
@@ -865,7 +956,7 @@ Object.assign(Structures.prototype, {
     for (const s of this.sanctums()) if (s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
     for (const t of SPEC_TYPES) {
       if (t === 'sanctum') continue;   // sanctums sit on the classic rings (sanctums())
-      const S = ALL_SPECS[t], pad = Math.max(S.r + 16, FOOT_MAX[t] + 8);
+      const S = ALL_SPECS[t], spill = Math.max(0, 2 * Math.max(S.r + 30, 80) - S.cell), pad = Math.max(S.r + 16, FOOT_MAX[t] + 8) + spill;   // small cells: _site_spec's margin can put a site outside its cell
       for (let gx = Math.floor((x0 - pad) / S.cell); gx <= Math.floor((x1 + pad) / S.cell); gx++) for (let gz = Math.floor((z0 - pad) / S.cell); gz <= Math.floor((z1 + pad) / S.cell); gz++) {
         const s = this._cell(t, gx, gz), f = s && Math.max(s.r + 4, s.foot || 0);
         if (s && s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1) out.push(s);

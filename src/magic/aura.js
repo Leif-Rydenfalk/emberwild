@@ -25,9 +25,12 @@ import { AuraField, NEUTRAL } from './field.js';
 import { addWhisper, whisperOf } from './whisper.js';
 import { ELIXIR_BY_KIND, ATHANOR, elixirKind, athanorStrength } from './elixirs.js';
 import { lifeStep, freshLifeState, saveLife, loadLife, tread, editedAt } from './life.js';
-import { EssenceMap, NaturalContext, naturalEss, chargedEss, stronger, craftedEss } from './essence.js';
+import { EssenceMap, NaturalContext, naturalEss, chargedEss, stronger, craftedEss, topEss, mapUnits, unitsOf } from './essence.js';
 import { primaryClass } from '../materials.js';
 import { BaseMap } from './base.js';
+import { lootBook, bookOffers, setPool } from './books.js';
+import { CLOCK, stamp, preserve, placeRate, rotAway, perishable, stampOf } from './freshness.js';
+import { hash3 } from '../noise.js';
 import { addDeed, potOf, baseline, placeValue, DEEDS, surroundings, processScore, chainP, inputPower, rollOutcome, craftSeed, DEED_MARKS, ABILITIES, hasAbility } from './power.js';
 import { mulberry } from '../noise.js';
 import { EFFECTS } from '../effects.js';
@@ -66,7 +69,14 @@ export function imbue(st, field, rate) {
   return addWhisper(st, Object.fromEntries(top), rate);
 }
 // tooltip glyph for a stack that whispers (the UI shows it only after the player has used the thing)
+const essGlyph = e => { if (!e?.a) return '·'; let b = null, v = 0; for (const k in e.a) if (e.a[k] > v) { v = e.a[k]; b = k; } const fx = b && ASPECTS[b]?.fx?.[0]; return (b && EFFECTS[fx]?.glyph) || 'ᛜ'; };
 export function auraTip(st) {
+  if (st?.units) {   // a stack of individuals: one small glyph group per run (plain items as a dot), top last
+    const runs = unitsOf(st); if (runs.length > 1) {
+      const top = runs[runs.length - 1].ess, w = whisperOf({ ess: top });
+      return { glyphs: runs.map(u => essGlyph(u.ess) + (u.n > 1 ? '' + u.n : '')).join(' '), tint: w ? ASPECTS[w.aspect]?.color || '#c8c0b0' : '#c8c0b0', aspect: w?.aspect || null, runs: runs.length };
+    }
+  }
   const w = whisperOf(st), e = st?.ess; if (!w && !e?.d && !e?.k && !e?.f) return null;
   const fx = w && ASPECTS[w.aspect]?.fx?.[0];
   let glyphs = w ? EFFECTS[fx]?.glyph || 'ᛜ' : '';
@@ -83,7 +93,7 @@ HOOKS.effectAdd.push((target, name, level, ticks) => {
   const f = auraOf(G).at(target.pos.x, target.pos.y + 0.5, target.pos.z);
   let bonus = AURA.EFFECT * (f.asp[k] || 0);
   const held = typeof target.held === 'function' ? target.held() : null;
-  bonus += AURA.HELD * ((held?.ess?.a || held?.aura?.a)?.[k] || 0);
+  bonus += AURA.HELD * ((topEss(held)?.a || held?.aura?.a)?.[k] || 0);   // the item in use (the top of the stack)
   return bonus >= 0.005 ? Math.round(ticks * (1 + bonus)) : undefined;
 });
 export function spawnFactor(f) {
@@ -95,6 +105,12 @@ HOOKS.craft.push((st, inputs) => {
   // what went in: gear averages its inputs' essence, stackables keep one only when all inputs share it
   const ind = imbuable(st), e = craftedEss(inputs, ind);
   if (e) st.ess = e;
+  // food: made now, as old as its oldest perishable input; salt preserves it
+  if (perishable(st.id)) {
+    const ins = (inputs || []).filter(s => s && perishable(s.id)), salted = (inputs || []).some(s => s?.id === B.salt);
+    const t0 = Math.min(CLOCK.now, ...ins.map(s => s.fr?.t ?? CLOCK.now));
+    st.fr = { ...stampOf(t0), ...(salted ? { k: 'salted' } : {}) };
+  }
   const p = G?.player; if (!p?.pos || !ind) return;
   const f = auraOf(G).at(p.pos.x, p.pos.y + 1, p.pos.z);
   imbue(st, f, AURA.CRAFT);
@@ -136,7 +152,7 @@ export function blockEssence(game, x, y, z, id) {
 }
 HOOKS.blockDrop.push((game, x, y, z, id) => { const e = blockEssence(game, x, y, z, id); return e ? { ess: e } : undefined; });
 // a placed stack's essence goes into the block (confirmed by the block change that follows)
-HOOKS.place.push((game, o) => { pending = o.stack ? { x: o.x, y: o.y, z: o.z, ess: o.stack.ess || null, t: game.ticks | 0 } : null; return undefined; });
+HOOKS.place.push((game, o) => { pending = o.stack ? { x: o.x, y: o.y, z: o.z, ess: topEss(o.stack), t: game.ticks | 0 } : null; return undefined; });   // the top item is the one placed
 function blockChanged(game, x, y, z, old, b) {
   const dim = game.world?.dim | 0;
   if (pending && pending.x === x && pending.y === y && pending.z === z && Math.abs((game.ticks | 0) - pending.t) <= 2 && b > 0) {
@@ -188,17 +204,36 @@ function restStep(game, budget = 24) {
     if (!ps.some(p => Math.abs(p.pos.x - x) < 96 && Math.abs(p.pos.z - z) < 96)) continue;
     if (STATIONS.has(be.type)) refreshStation(game, be, x, y, z, ps);
     const list = [...(be.items || []), ...(be.slots || []), ...(be.item ? [be.item] : [])].filter(Boolean);
+    freshStep(game, be, x, y, z, list);
     const tier = chargeTier(chargeAt(game, x, y, z));
     if (!tier && !list.some(imbuable)) continue;
     const f = a.at(x, y, z), ch = tier ? chargedEss(f, tier) : null;
     for (const st of list) {
       if (imbuable(st)) { if (imbue(st, f, AURA.REST)) done++; }
-      else if (ch && !ITEMS[st.id]?.elixir) { const e = stronger(st.ess || null, ch); if (e !== st.ess) { st.ess = e; done++; } }   // quantized: kept things of one place still stack
+      else if (ch && !ITEMS[st.id]?.elixir) { const before = JSON.stringify([st.ess, st.units]); mapUnits(st, e => stronger(e, ch)); if (JSON.stringify([st.ess, st.units]) !== before) done++; }   // every kept item charges, each in its own run
     }
   }
   return done;
 }
 
+// ---- freshness of kept food: stamp what is new, credit the time a cold or closed place kept it (for the whole
+// time since the last visit, so it holds while away), let what rotted rot (src/magic/freshness.js)
+const SMOKED = { smoke_oven: 'smoked', campfire: 'dried' };
+function freshStep(game, be, x, y, z, list) {
+  const now = game.ticks | 0, food = list.filter(st => perishable(st.id)); if (!food.length) { be._ft = now; return; }
+  const dt = be._ft === undefined ? 0 : now - be._ft; be._ft = now;
+  let rate = 1;
+  if (dt > 0) {
+    const c = natCtx.of(game, x, y, z); let cold = false; try { cold = (game.gen?.column?.(x, z)?.temp ?? 1) < 0; } catch { }
+    rate = placeRate(game.world, x, y, z, { surf: c.dim ? null : c.surf, cold, barrel: be.type === 'barrel' || /barrel/.test(BLOCKS[game.world.get(x, y, z)]?.name || '') });
+  }
+  const outK = SMOKED[be.type];
+  for (const st of food) {
+    stamp(st, now, outK && be.slots && st === be.slots[2] ? outK : undefined);
+    if (dt > 0) preserve(st, dt, rate);
+    rotAway(st, now);
+  }
+}
 // ---- the Athanor
 BE_TYPES.athanor = () => ({ slots: [null, null, null, null], charge: 0 });
 export function athanorStep(field, be, x, y, z) {
@@ -240,6 +275,9 @@ export function addAuraRecipes(m) {
   recipesAdded = true;
   // classic-like: a kiln under a glass dome, gold and copper bands (cf. the enchanting table's book, gems, obsidian)
   m.shaped([' F ', 'GKG', 'CCC'], { F: B.glass_flask, G: B.gold_ingot, K: B.kiln, C: B.copper_ingot ?? B.iron_ingot }, B.athanor, 1, 'aura');
+  // salt from dried kelp; salt with raw meat or fish keeps it for weeks (src/magic/freshness.js)
+  if (B.salt !== undefined && B.dried_kelp !== undefined) m.shapeless([B.dried_kelp, B.dried_kelp], B.salt, 1, 'aura');
+  if (B.salt !== undefined) for (const id in ITEMS) { const d = ITEMS[id]; if (d?.food && /^raw_|^mutton$|^ham$|^bacon$|^fish_slice$|^silverfin$|^rosefin$|^chicken_cuts$|^minced_beef$/.test(d.name)) m.shapeless([+id, B.salt], +id, 1, 'aura'); }
   return true;
 }
 function loadRecipes() { import('../recipes.js').then(m => addAuraRecipes(m)).catch(e => console.error('aura recipes', e)); }
@@ -329,6 +367,26 @@ export function enchantFieldAt(game, x, y, z) {
   return { ...f, power: +(1 - (1 - (f.power || 0)) * (1 - 0.6 * home)).toFixed(4), mag: Math.max(f.mag, 0.06) };
 }
 
+// ---- books (src/magic/books.js): generated chests hold some, rarer in stranger places; the table can write them
+export const BOOK_LOOT = { CHANCE: 0.3 };
+HOOKS.loot.push((game, be, x, y, z) => {
+  const items = be.items; if (!Array.isArray(items)) return;
+  const u = k => hash3(x, y + k, z, (game.seed | 0) + 6007);
+  if (u(0) >= BOOK_LOOT.CHANCE) return;
+  const c = natCtx.of(game, x, y, z), depth = Math.max(0, c.surf - y);
+  const tier = c.dim ? 3 : c.crystal || c.colossal ? 3 : c.site === 'sanctum' || c.site === 'deep_city' ? 3 : c.site || depth > 60 ? 2 : depth > 10 ? 1 : 0;
+  const slot = items.findIndex((s, i) => !s && i >= Math.floor(u(1) * items.length)); const at = slot >= 0 ? slot : items.indexOf(null);
+  if (at >= 0) items[at] = lootBook(u(2), tier, Math.floor(u(3) * 1e9));
+});
+// what an enchanting table at (x, y, z) can write into an empty book, with the process power behind it:
+// [{ cat, result, levels, lapis, glyphs }] (the UI shows them beside the classic offers)
+export function bookOffersAt(game, x, y, z, shelves, seed = 0) {
+  const f = enchantFieldAt(game, x, y + 1, z), p = game.player;
+  const pr = processAt(game, x, y, z, p, []);
+  return bookOffers({ field: f, shelves, power: pr.home?.power || 0, flasks: pr.around?.flasks || 0 }, pr.s, seed);
+}
+let mobPool = false;
+
 // ---- the system
 let life = freshLifeState(), slept = new WeakSet();
 export const AuraSystem = system({
@@ -336,9 +394,11 @@ export const AuraSystem = system({
   tick(game) {
     G = game;
     const a = auraOf(game), t = game.ticks | 0;
+    CLOCK.now = t;
     if (pendingDrains) { a.loadDrains(pendingDrains); pendingDrains = null; }
     if (B.athanor !== undefined && BLOCKS[B.athanor].onUse !== athanorUse) BLOCKS[B.athanor].onUse = athanorUse;
     if (!recipesAdded && t % 200 === 1) loadRecipes();
+    if (!mobPool && typeof document !== 'undefined' || !mobPool && game.sessions) { mobPool = true; import('../entities.js').then(m => setPool('bestiary', () => Object.keys(m.MOBS || {}))).catch(() => {}); }   // the creatures a bestiary can describe
     if (game.events?.on && !slept.has(game.events)) { slept.add(game.events); game.events.on('sleep', () => onSleep(game)); onDeeds(game); }
     const ps = playersOf(game);
     if (t % 10 === 0) for (const p of ps) if (p?.pos && p.onGround !== false) tread(life, p.pos.x, p.pos.z);
@@ -348,6 +408,7 @@ export const AuraSystem = system({
     if (t % 40 === 7) bold(game, a, ps);
     if (t % 200 === 113) chargeStep(game, a, ps);
     if (t % 200 === 157) mendStep(ps);
+    if (t % 200 === 61) for (const p of ps) for (const st of [...(p.inv || []), ...(p.offhand || [])]) if (st && perishable(st.id)) { stamp(st, t); rotAway(st, t); }   // food in hand ages at the normal rate
     if (t % 10 === 0) for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z);   // know the base before anyone crafts
     if (t % 200 === 13) {
       restStep(game);

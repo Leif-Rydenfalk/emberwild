@@ -23,6 +23,10 @@ import { BLOCKS } from '../blocks.js';
 import { rayAABB } from '../physics.js';
 import { DISPENSE } from '../systems/parity/glimmer.js';
 import { REALM_STATE } from './realm.js';
+import { SERVICES } from '../registry.js';
+import '../systems/parity/ai/more.js';                                    // SERVICES.nav, fly3D (the parity AI package)
+import { fly3D } from '../systems/parity/ai/more.js';
+import { lineOfSight } from '../systems/parity/ai/brain.js';
 import { addSpawn } from '../spawns.js';
 import { code as potionCode } from '../brewing.js';
 import { biped, quad, cube, hunt, wander, strike, nearestMob } from './hostile.js';
@@ -65,37 +69,105 @@ function greyOut(E, e, into, ticks) {
   return true;
 }
 
+// ---------- movement on the shared navigation (SERVICES.nav, src/systems/parity/ai/nav.js) ----------
+// go: walk a real path to a point (steps, gaps, no drops into lava); away: a point `d` blocks away from (fx, fz)
+// that the path search can reach; roam: a slow wander with a home and a herd/band centre to keep near.
+const NAVS = () => SERVICES.nav;
+function turn(e, mx, mz) { if (!mx && !mz) return; const want = Math.atan2(-mx, -mz); let d = want - (e.yaw || 0); d = Math.atan2(Math.sin(d), Math.cos(d)); e.yaw = (e.yaw || 0) + Math.max(-0.35, Math.min(0.35, d)); }
+export function go(c, e, tx, ty, tz, spd = 1) {
+  const N = NAVS(); e.ai.spd = spd;
+  if (!N) { const mx = tx - e.pos.x, mz = tz - e.pos.z; c.face(mx, mz); return { mx, mz }; }
+  const r = N.navigate(c.game, e, tx, ty, tz);
+  if (r.jump && e.onGround) e.vel.y = Math.max(e.vel.y, 0.42);
+  turn(e, r.mx, r.mz);
+  return { mx: r.mx, mz: r.mz, arrived: r.arrived };
+}
+export function away(c, e, fx, fz, d = 10, spd = 1.25) {
+  let dx = e.pos.x - fx, dz = e.pos.z - fz; const l = Math.hypot(dx, dz) || 1; dx /= l; dz /= l;
+  const a = e.ai.fleeA ??= (e.id % 7 - 3) * 0.15;                          // each one veers a little its own way
+  const x = e.pos.x + (dx * Math.cos(a) - dz * Math.sin(a)) * d, z = e.pos.z + (dx * Math.sin(a) + dz * Math.cos(a)) * d;
+  return go(c, e, x, e.pos.y, z, spd);
+}
+const centreOf = (E, e, type, r) => { let n = 0, x = 0, z = 0; for (const o of E.list) if (o !== e && !o.dead && o.type === type && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < r) { n++; x += o.pos.x; z += o.pos.z; } return n ? { x: x / n, z: z / n, n } : null; };
+export function roam(E, c, e, { home = null, rad = 10, herd = null, herdR = 12, spd = 0.8 } = {}) {
+  const ai = e.ai, now = c.game.ticks || 0;
+  if (!ai.goal || now > ai.goalT) {
+    ai.goalT = now + 100 + ((e.id * 37) % 120);
+    if (Math.random() < 0.4) { ai.goal = null; return { mx: 0, mz: 0 }; }
+    let bx = e.pos.x, bz = e.pos.z;
+    const hc = herd && centreOf(E, e, herd, herdR * 2);
+    if (hc && Math.hypot(hc.x - bx, hc.z - bz) > herdR * 0.5) { bx = hc.x; bz = hc.z; }            // keep with the herd / band
+    else if (home && Math.hypot(home[0] - bx, home[2] - bz) > rad) { bx = home[0]; bz = home[2]; } // drift home
+    const an = Math.random() * 6.283, r = 3 + Math.random() * (rad * 0.6);
+    ai.goal = [bx + Math.cos(an) * r, e.pos.y, bz + Math.sin(an) * r];
+  }
+  if (!ai.goal) return { mx: 0, mz: 0 };
+  const r = go(c, e, ai.goal[0], ai.goal[1], ai.goal[2], spd);
+  if (r.arrived) ai.goal = null;
+  return r;
+}
+// a melee blow when the target is in reach (classic 20-tick swing)
+function blow(E, e, t, dmg, knock = 0.4) {
+  const R = 1.6 + (e.def.w || 0.6) / 2, d = Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z);
+  if (d < R && e.ai.cd === 0 && Math.abs(t.pos.y - e.pos.y) < 2.2) { strike(E, e, t, dmg, knock); e.ai.cd = 20; e.attackAnim = 8; return true; }
+  return false;
+}
+const ableP = p => p && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator';
+const sight = (g, e, t) => lineOfSight(g, { x: e.pos.x, y: e.pos.y + (e.h || 1.8) * 0.85, z: e.pos.z }, { x: t.pos.x, y: t.pos.y + 1.5, z: t.pos.z });
+
 // ---------- the ember haggler (piglin) ----------
 AI.haggler = (E, e, c) => {
-  const g = c.game, ai = e.ai, p = g.player;
+  const g = c.game, ai = e.ai, p = g.player, now = g.ticks || 0;
   if (!ai.init) initHaggler(e);
   if (greyOut(E, e, 'greyed_haggler', H.zombifyTicks)) return { mx: 0, mz: 0 };
-  // soul fire, soul torches, lanterns and campfires: they keep away (the cold flame of the sunk dead)
-  if ((g.ticks + e.id) % 20 === 0) ai.fear = repelledAt(g.world, e.pos.x, e.pos.y, e.pos.z, H.soulRange, SOUL_IDS());
-  if (ai.fear && !(ai.barter > 0)) { const dx = e.pos.x - ai.fear[0], dz = e.pos.z - ai.fear[1]; c.face(dx, dz); return { mx: dx || 1, mz: dz }; }
-  if (ai.seek && !(ai.angry > 0) && !(ai.barter > 0)) { const d = ai.seek; if (d.n > 0 && E.drops.includes(d)) { const dx = d.pos.x - e.pos.x, dz = d.pos.z - e.pos.z; c.face(dx, dz); return { mx: dx, mz: dz }; } ai.seek = null; }
-  if (e.age < 0) return wander(e, c);                                     // the young never fight or trade
-  // hit by the player: the whole band within 16 stands together
-  if (e.health < (ai.hp ?? e.def.health) && !(e.lastHitAt >= g.ticks - 2) && c.dist < 8) angerNear(E, e.pos.x, e.pos.y, e.pos.z);
-  ai.hp = e.health;
+  // admiring: it stands and turns the ingot over for 6 s, then gives what burns its hands
   if (ai.barter > 0) {
-    c.face(c.dx, c.dz);
-    if (--ai.barter === 0) { const s = barterStack(barterRoll()); if (s) E.dropItem(s.id, s.n, e.pos.x, e.pos.y + 1, e.pos.z, s.dmg !== undefined ? Object.assign({ dmg: s.dmg }, s.extra) : s.extra); g.audio?.play?.('pop'); }
+    c.face(c.dx, c.dz); e.look = { x: e.pos.x, y: e.pos.y + 0.6, z: e.pos.z - 0.6 };
+    if (--ai.barter === 0) { const st = barterStack(barterRoll()); if (st) E.dropItem(st.id, st.n, e.pos.x, e.pos.y + 1, e.pos.z, st.dmg !== undefined ? Object.assign({ dmg: st.dmg }, st.extra) : st.extra); g.audio?.play?.('pop'); }
     return { mx: 0, mz: 0 };
   }
-  const able = !p.dead && p.mode !== 'creative' && p.mode !== 'spectator';
-  if (ai.angry > 0) ai.angry--;
-  const hostile = able && c.dist < 16 && (ai.angry > 0 || !wearsGold(p));
-  if (hostile && ai.bow) {                                                // crossbow: keep 4-8 off and loose a bolt
-    c.face(c.dx, c.dz);
-    if (ai.cd === 0 && c.dist < 16) { ai.cd = H.crossbowTicks; const from = e.pos.clone(); from.y += 1.5; E.shoot('arrow', from, new THREE.Vector3(c.dx, c.dy + 1.2 + c.dist * 0.04, c.dz), e, H.boltPower); e.attackAnim = 8; }
-    return c.dist > 8 ? { mx: c.dx, mz: c.dz } : c.dist < 4 ? { mx: -c.dx, mz: -c.dz } : { mx: 0, mz: 0 };
+  // retreat: the cold flame (soul fire, torches, lanterns, campfires), the greyed, and boars that outnumber the band
+  if ((now + e.id) % 20 === 0) {
+    ai.fear = repelledAt(g.world, e.pos.x, e.pos.y, e.pos.z, H.soulRange, SOUL_IDS());
+    if (!ai.fear) {
+      let boars = 0, band = 1, grey = null, bx = 0, bz = 0;
+      for (const o of E.list) { if (o === e || o.dead) continue; const d = Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z); if (d > H.bandRange) continue;
+        if (o.type === 'cinder_boar' && !(o.age < 0)) { boars++; bx = o.pos.x; bz = o.pos.z; } else if (o.type === 'ember_haggler' && !(o.age < 0)) band++;
+        else if ((o.type === 'greyed_haggler' || o.type === 'greyed_boar') && d < H.greyFear) grey = [o.pos.x, o.pos.z]; }
+      ai.fear = grey || (boars > band ? [bx, bz] : null);
+    }
   }
-  if (hostile) { const h = hunt(E, e, { ...c, target: true }); if (h) return h; }
-  // a gold ingot held near a calm haggler draws its eye
-  if (able && c.dist < 8 && p.held?.()?.id === B.gold_ingot) { c.face(c.dx, c.dz); return { mx: c.dist > 2.5 ? c.dx : 0, mz: c.dist > 2.5 ? c.dz : 0 }; }
-  return wander(e, c);
+  if (ai.fear) return away(c, e, ai.fear[0], ai.fear[1], 10, 1.2);
+  // gold on the ground: walk to it (hagglersSeekGold picks it up)
+  if (ai.seek && !(ai.angry > 0)) { const d = ai.seek; if (d.n > 0 && E.drops.includes(d)) return go(c, e, d.pos.x, d.pos.y, d.pos.z, 1.1); ai.seek = null; }
+  if (e.age < 0) return roam(E, c, e, { herd: 'ember_haggler', rad: 8, spd: 1 });   // the young play near the band, never fight or trade
+  // hit by the player: the whole band within 16 stands together
+  if (e.health < (ai.hp ?? e.def.health) && !(e.lastHitAt >= now - 2) && c.dist < 8) angerNear(E, e.pos.x, e.pos.y, e.pos.z);
+  ai.hp = e.health;
+  if (ai.angry > 0) ai.angry--;
+  const hostile = ableP(p) && c.dist < 16 && (ai.angry > 0 || !wearsGold(p)) && (ai.angry > 0 || sight(g, e, p));
+  if (hostile) {
+    if (!ai.called || now - ai.called > 100) { ai.called = now; callBand(E, e); }     // one that has seen you brings the band
+    if (ai.bow) {                                                         // crossbow: keep 4-8 off, a bolt when it sees you
+      c.face(c.dx, c.dz);
+      if (ai.cd === 0 && sight(g, e, p)) { ai.cd = H.crossbowTicks; const from = e.pos.clone(); from.y += 1.5; E.shoot('arrow', from, new THREE.Vector3(c.dx, c.dy + 1.2 + c.dist * 0.04, c.dz), e, H.boltPower); e.attackAnim = 8; }
+      if (c.dist > 8) return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1);
+      if (c.dist < 4) return away(c, e, p.pos.x, p.pos.z, 4, 1);
+      return { mx: 0, mz: 0 };
+    }
+    blow(E, e, p, e.def.damage);
+    return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1.2);
+  }
+  // a gold ingot held near a calm haggler draws its eye (and it comes closer)
+  if (ableP(p) && c.dist < 8 && p.held?.()?.id === B.gold_ingot) { c.face(c.dx, c.dz); return c.dist > 2.5 ? go(c, e, p.pos.x, p.pos.y, p.pos.z, 0.9) : { mx: 0, mz: 0 }; }
+  return roam(E, c, e, { home: ai.home, herd: 'ember_haggler', rad: 12 });
 };
+// call the band: adults within 16 take up the same anger (classic piglins alert their kin)
+export function callBand(E, e, range = H.angerRange) {
+  let n = 0;
+  for (const o of E.list) if (o !== e && !o.dead && (o.type === 'ember_haggler' || o.type === 'cinder_thane') && !(o.age < 0) && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) <= range) { o.ai.angry = Math.max(o.ai.angry || 0, H.angerTicks / 2); n++; }
+  return n;
+}
 function initHaggler(e) {
   const ai = e.ai; ai.init = 1;
   if (!e.persist && Math.random() < H.babyChance) { makeBaby(e); return; }  // classic: 20% are young, and never grow up
@@ -116,9 +188,10 @@ if (haggler) Object.assign(haggler, {
 AI.thane = (E, e, c) => {
   const g = c.game, p = g.player;
   if (greyOut(E, e, 'greyed_haggler', H.zombifyTicks)) return { mx: 0, mz: 0 };
-  const able = !p.dead && p.mode !== 'creative' && p.mode !== 'spectator';
-  if (able && c.dist < 16) { const h = hunt(E, e, { ...c, target: true }); if (h) return h; }
-  return wander(e, c, e.ai.home, 10, 0.4);
+  // it keeps the hoard: hunts what comes within 16 and does not stray far from it
+  const home = e.ai.home, far = home && Math.hypot(home[0] - e.pos.x, home[2] - e.pos.z) > 24;
+  if (ableP(p) && c.dist < 16 && !far && (c.dist < 6 || sight(g, e, p))) { callBand(E, e); blow(E, e, p, e.def.damage); return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1.15); }
+  return roam(E, c, e, { home, rad: 8, spd: 0.7 });
 };
 def('cinder_thane', { display: 'Cinder Thane', ai: 'thane', fireproof: true, w: 0.6, h: 1.95, health: REALM.thane.health, damage: REALM.thane.damage, speed: 0.1, xp: REALM.thane.xp,
   drops: [[B.golden_axe, 1, 1, 0.085]],
@@ -131,11 +204,11 @@ def('cinder_thane', { display: 'Cinder Thane', ai: 'thane', fireproof: true, w: 
 
 // ---------- greyed haggler (zombified piglin): neutral, a band's grudge ----------
 AI.greyed = (E, e, c) => {
-  const g = c.game, ai = e.ai, G = REALM.greyed_haggler;
+  const g = c.game, ai = e.ai, G = REALM.greyed_haggler, p = g.player;
   if (e.health < (ai.hp ?? e.def.health) && !(ai.angry > 0)) for (const o of E.list) if (o.type === e.type && !o.dead && o.pos.distanceTo(e.pos) < G.groupRange) o.ai.angry = G.angerTicks;
   ai.hp = e.health;
-  if (ai.angry > 0) { ai.angry--; const h = hunt(E, e, { ...c, target: !g.player.dead && g.player.mode !== 'creative' && c.dist < 32 }); if (h) return h; }
-  return wander(e, c, null, 12, 0.4);
+  if (ai.angry > 0) { ai.angry--; if (ableP(p) && c.dist < 40) { blow(E, e, p, e.def.damage); return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1.2); } }
+  return roam(E, c, e, { herd: 'greyed_haggler', rad: 12, spd: 0.6 });
 };
 def('greyed_haggler', { display: 'Greyed Haggler', ai: 'greyed', dims: [0, 1, 2], fireproof: true, health: REALM.greyed_haggler.health, damage: REALM.greyed_haggler.damage, speed: 0.1,
   drops: drops(REALM.greyed_haggler.drops),
@@ -151,29 +224,32 @@ function repelledAt(w, x, y, z, r = BO.repelRange, only = null) {
 }
 export { repelledAt };
 AI.boar = (E, e, c) => {
-  const g = c.game, ai = e.ai, p = g.player;
+  const g = c.game, ai = e.ai, p = g.player, now = g.ticks || 0;
   if (greyOut(E, e, 'greyed_boar', BO.zombifyTicks)) return { mx: 0, mz: 0 };
-  if (e.age < 0) return wander(e, c);                                    // the young do not attack
-  if ((g.ticks + e.id) % 20 === 0) ai.fear = repelledAt(g.world, e.pos.x, e.pos.y, e.pos.z);
-  if (ai.fear) { const dx = e.pos.x - ai.fear[0], dz = e.pos.z - ai.fear[1]; c.face(dx, dz); return { mx: dx || 1, mz: dz }; }
-  // outnumbered by hagglers: it backs off (classic hoglin retreat)
-  if ((g.ticks + e.id) % 20 === 10) {
-    let hag = 0, kin = 0, near = null;
-    for (const o of E.list) { if (o.dead) continue; const d = Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z); if (d > BO.outnumberRange) continue; if (o.type === 'ember_haggler' && !(o.age < 0)) { hag++; near = o; } else if (o.type === 'cinder_boar') kin++; }
-    ai.retreat = hag > kin && near ? [near.pos.x, near.pos.z, 100] : ai.retreat;
+  // the herd: one boar hurt brings every adult within 16 (classic hoglin retaliation); the young panic instead
+  if (e.hurt === 9) {
+    if (e.age < 0) ai.panic = now + 100;
+    else for (const o of E.list) if (o.type === 'cinder_boar' && !o.dead && !(o.age < 0) && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < BO.herdAlert) o.ai.angry = 400;
   }
-  if (ai.retreat && ai.retreat[2]-- > 0) { const dx = e.pos.x - ai.retreat[0], dz = e.pos.z - ai.retreat[1]; c.face(dx, dz); return { mx: dx || 1, mz: dz }; }
-  if (e.love > 0) return wander(e, c);
-  const able = !p.dead && p.mode !== 'creative' && p.mode !== 'spectator';
-  if (able && c.dist < 16) {
-    c.face(c.dx, c.dz);
-    if (c.dist < 1.6 + e.def.w / 2 && ai.cd === 0 && Math.abs(c.dy) < 2.2) {
-      const dmg = BO.damageMin + Math.floor(Math.random() * (BO.damageMax - BO.damageMin + 1));
-      strike(E, e, p, dmg, 0.6); p.vel.y = Math.max(p.vel.y, BO.knockUp); ai.cd = 20; e.attackAnim = 8;
-    }
-    return { mx: c.dx, mz: c.dz };
+  if (ai.panic > now) return away(c, e, p.pos.x, p.pos.z, 8, 1.4);
+  if (e.age < 0) return roam(E, c, e, { herd: 'cinder_boar', herdR: 6, rad: 6, spd: 1 });   // the young keep close to the herd
+  // flee rules: glimmer fungus, gates, soul anchors (within 7); hagglers that outnumber the herd (within 8)
+  if ((now + e.id) % 20 === 0) ai.fear = repelledAt(g.world, e.pos.x, e.pos.y, e.pos.z);
+  if ((now + e.id) % 20 === 10) {
+    let hag = 0, kin = 1, near = null;
+    for (const o of E.list) { if (o === e || o.dead) continue; const d = Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z); if (d > BO.outnumberRange) continue; if (o.type === 'ember_haggler' && !(o.age < 0)) { hag++; near = o; } else if (o.type === 'cinder_boar' && !(o.age < 0)) kin++; }
+    if (hag > kin && near) ai.retreat = [near.pos.x, near.pos.z, now + 100];
   }
-  return wander(e, c);
+  if (ai.fear) return away(c, e, ai.fear[0], ai.fear[1], BO.repelRange + 3, 1.2);
+  if (ai.retreat && ai.retreat[2] > now) return away(c, e, ai.retreat[0], ai.retreat[1], 10, 1.2);
+  if (e.love > 0) return roam(E, c, e, { herd: 'cinder_boar', herdR: 4, rad: 4 });
+  if (ai.angry > 0) ai.angry--;
+  if (ableP(p) && (c.dist < 16 && (ai.angry > 0 || sight(g, e, p)))) {
+    const cd0 = ai.cd;
+    if (cd0 === 0 && blow(E, e, p, BO.damageMin + Math.floor(Math.random() * (BO.damageMax - BO.damageMin + 1)), 0.6)) p.vel.y = Math.max(p.vel.y, BO.knockUp);   // the toss
+    return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1.2);
+  }
+  return roam(E, c, e, { herd: 'cinder_boar', herdR: BO.herdRange, rad: 12 });
 };
 const boar = MOBS.cinder_boar;
 if (boar) Object.assign(boar, { ai: 'boar', health: BO.health, xp: BO.xp, drops: drops(BO.drops), knock: 0.6 });
@@ -181,12 +257,19 @@ if (SPECIES && !SPECIES.cinder_boar) SPECIES.cinder_boar = { breed: [BO.breed] }
 
 // greyed boar (zoglin): everything that moves
 AI.zoglin = (E, e, c) => {
-  const p = c.game.player, able = !p.dead && p.mode !== 'creative' && p.mode !== 'spectator';
-  if (e.age < 0) return wander(e, c);
-  const prey = o => !o.def.boss && o.type !== 'greyed_boar' && o.type !== 'greyed_haggler';
-  const cd0 = e.ai.cd, r = hunt(E, e, { ...c, target: able && c.dist < 16 }, { prey, range: 16 });
-  if (r && r.t === p && cd0 === 0 && e.ai.cd > 0) p.vel.y = Math.max(p.vel.y, BO.knockUp);   // it struck: the toss
-  return r || wander(e, c);
+  const g = c.game, p = g.player, now = g.ticks || 0, ai = e.ai;
+  if (e.age < 0) return roam(E, c, e, { rad: 6 });
+  if (!ai.preyT || now > ai.preyT) {                                        // the nearest thing that moves (the player too)
+    ai.preyT = now + 10; let best = ableP(p) && c.dist < 16 ? p : null, bd = best ? c.dist : 16;
+    for (const o of E.list) { if (o === e || o.dead || o.def.boss || o.type === 'greyed_boar' || o.type === 'greyed_haggler') continue; const d = Math.hypot(o.pos.x - e.pos.x, o.pos.y - e.pos.y, o.pos.z - e.pos.z); if (d < bd) { bd = d; best = o; } }
+    ai.prey = best;
+  }
+  const t = ai.prey;
+  if (t && !t.dead && (t !== p || ableP(p))) {
+    if (blow(E, e, t, e.def.damage, 0.6) && t === p) p.vel.y = Math.max(p.vel.y, BO.knockUp);
+    return go(c, e, t.pos.x, t.pos.y, t.pos.z, 1.2);
+  }
+  return roam(E, c, e, { rad: 12 });
 };
 def('greyed_boar', { display: 'Greyed Boar', ai: 'zoglin', dims: [0, 1, 2], hostile: true, fireproof: true, w: 1.4, h: 1.4, health: REALM.greyed_boar.health,
   damage: Math.round((REALM.greyed_boar.damageMin + REALM.greyed_boar.damageMax) / 2), knock: 0.6, speed: 0.09, xp: REALM.greyed_boar.xp,
@@ -195,25 +278,37 @@ def('greyed_boar', { display: 'Greyed Boar', ai: 'zoglin', dims: [0, 1, 2], host
 
 // ---------- the lampwraith (blaze) ----------
 AI.wraith = (E, e, c) => {
-  const g = c.game, ai = e.ai, L = REALM.lampwraith, p = g.player, able = c.target;
-  // it hovers: drifts toward a spot a little above and off the target, slow, with its own drag (a flyer)
-  const t = able ? new THREE.Vector3(c.dx * (c.dist > 10 ? 1 : c.dist < 5 ? -1 : 0), c.dy + 2, c.dz * (c.dist > 10 ? 1 : c.dist < 5 ? -1 : 0))
-    : new THREE.Vector3(Math.sin((g.ticks + e.id * 31) / 70), Math.sin((g.ticks + e.id * 13) / 40) * 0.5, Math.cos((g.ticks + e.id * 31) / 70));
-  if (t.lengthSq() > 1e-4) e.vel.add(t.normalize().multiplyScalar(e.def.speed * 0.3));
-  e.vel.multiplyScalar(0.9);
+  const g = c.game, ai = e.ai, L = REALM.lampwraith, p = g.player, able = c.target, now = g.ticks || 0;
   if (Math.random() < 0.03) g.particles?.spark?.(e.pos.x, e.pos.y + 1, e.pos.z, 0xffa030);
-  if (!able) { ai.shots = 0; return; }
-  c.face(c.dx, c.dz);
-  if (c.dist < 2 && ai.cd === 0) { strike(E, e, p, L.damage); ai.cd = 20; e.attackAnim = 8; }
+  // it hovers: a 3D path (fly3D) to a station above the target and off to one side, rising and sinking slowly
+  let tx, ty, tz;
+  if (able) {
+    const a = (e.id % 8) / 8 * 6.283 + now / 400, keep = c.dist < L.keepMin ? L.keepMax : Math.min(L.keepMax, Math.max(L.keepMin, c.dist));
+    tx = p.pos.x + Math.cos(a) * keep; tz = p.pos.z + Math.sin(a) * keep; ty = p.pos.y + L.hover + Math.sin(now / 30 + e.id) * 1.2;
+  } else {
+    const h = ai.home ||= [e.pos.x, e.pos.y, e.pos.z];
+    tx = h[0] + Math.sin((now + e.id * 31) / 90) * 4; tz = h[2] + Math.cos((now + e.id * 31) / 90) * 4; ty = h[1] + Math.sin((now + e.id * 13) / 40) * 1.5;
+  }
+  const d = fly3D(g, e, tx, ty, tz), l = Math.hypot(d.x, d.y, d.z) || 1, sp = e.def.speed * 0.35 * Math.min(1, l / 2);
+  e.vel.x += d.x / l * sp; e.vel.y += d.y / l * sp; e.vel.z += d.z / l * sp;
+  e.vel.multiplyScalar(0.88);
+  if (!able) { ai.shots = 0; return { mx: 0, mz: 0 }; }
+  c.face(c.dx, c.dz); e.look = { x: p.pos.x, y: p.pos.y + 1.6, z: p.pos.z };
+  if (c.dist < 2) blow(E, e, p, L.damage);
   ai.vcd = (ai.vcd ?? L.volleyCooldown) - 1;
-  if (ai.vcd <= 0 && c.dist < 48 && !ai.shots) { ai.shots = L.volley; ai.gap = 0; ai.vcd = L.volleyCooldown; e.burn = Math.max(e.burn || 0, 40); }
+  const seen = sight(g, e, p);
+  if (ai.vcd <= 0 && c.dist < 48 && !ai.shots && seen) { ai.shots = L.volley; ai.gap = L.windup; ai.vcd = L.volleyCooldown; e.burn = Math.max(e.burn || 0, L.windup + 20); }   // it flares, then fires
   if (ai.shots > 0 && --ai.gap <= 0) {
-    const from = e.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), sp = c.dist * 0.04;
-    E.shoot('fire', from, new THREE.Vector3(c.dx + (Math.random() - 0.5) * sp, c.dy + 1.2, c.dz + (Math.random() - 0.5) * sp), e);
-    const pr = E.projectiles?.[E.projectiles.length - 1]; if (pr) pr.dmg = L.fireball;
+    if (seen) {
+      const from = e.pos.clone().add(new THREE.Vector3(0, 1.3, 0)), spread = c.dist * 0.04;
+      E.shoot('fire', from, new THREE.Vector3(c.dx + (Math.random() - 0.5) * spread, c.dy + 1.2 - 1.3, c.dz + (Math.random() - 0.5) * spread), e);
+      const pr = E.projectiles?.[E.projectiles.length - 1]; if (pr) pr.dmg = L.fireball;
+    }
     ai.shots--; ai.gap = L.volleyGap;
   }
+  return { mx: 0, mz: 0 };
 };
+AI.wraith.paritySafe = true; AI.wraith.parityBody = true;                                            // a flyer: the walking safety layer does not apply
 def('lampwraith', { display: 'Lampwraith', ai: 'wraith', hostile: true, fireproof: true, fly: true, w: 0.6, h: 1.8, health: REALM.lampwraith.health, damage: REALM.lampwraith.damage, speed: 0.08, xp: REALM.lampwraith.xp,
   drops: drops(REALM.lampwraith.drops),
   model: () => {

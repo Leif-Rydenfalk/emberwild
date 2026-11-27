@@ -10,6 +10,7 @@ import { BLOCKS, ITEMS } from '../blocks.js';
 import { ILLAGERS } from '../balance.js';
 import { DECOR } from '../decor.js';
 import { steerTo, PathBudget } from '../villagers/path.js';
+import { steer as squadSteer, sharedGet } from '../army/squad.js';
 import { biped, cube, hunt, wander, nearestMob, strike, shootAt } from './hostile.js';
 import { isRaidPrey } from './raiders.js';
 import { corruptPatch } from '../empires/corrupt.js';
@@ -215,10 +216,10 @@ system({ name: 'gleaner_music', perPlayer: false, tick(g) {
 // When a raider's target (the player, or folk in a raid) is out of its line of sight (inside a house, upstairs),
 // it walks a budgeted A* path (villagers/path.js) instead of straight at the wall; doors on the way open (above).
 export const RAID_PATH = { budget: new PathBudget(3, 700), losEvery: 10, range: 48 };
-const solidAt = (w, x, y, z) => { const b = w.get(Math.floor(x), Math.floor(y), Math.floor(z)); const d = BLOCKS[b]; return b < 0 || (!!d?.solid && !d.door && d.shape !== 'cross'); };
-export function lineOfSight(w, a, b) {
+const solidAt = (w, x, y, z, get = null) => { const b = (get || w.get.bind(w))(Math.floor(x), Math.floor(y), Math.floor(z)); const d = BLOCKS[b]; return b < 0 || (!!d?.solid && !d.door && d.shape !== 'cross'); };
+export function lineOfSight(w, a, b, get = null) {
   const dx = b.x - a.x, dy = (b.y + 1.5) - (a.y + 1.5), dz = b.z - a.z, n = Math.ceil(Math.hypot(dx, dy, dz) * 2);
-  for (let k = 1; k < n; k++) { const t = k / n; if (solidAt(w, a.x + dx * t, a.y + 1.5 + dy * t, a.z + dz * t)) return false; }
+  for (let k = 1; k < n; k++) { const t = k / n; if (solidAt(w, a.x + dx * t, a.y + 1.5 + dy * t, a.z + dz * t, get)) return false; }
   return true;
 }
 function preyOf(E, e, c, range) {
@@ -230,12 +231,16 @@ export function raidSteer(E, e, c, out) {
   if (!(e.raid || e.emp != null) || e.def.fly || !out) return out;
   // a squad member out of the fight takes its slot, marches on the target or falls back (src/army/squad.js)
   const I = e.sqIntent;
-  if (I && I.kind !== 'attack' && I.kind !== 'hold' && !(c.target && c.dist < 8)) { c.face?.(I.x - e.pos.x, I.z - e.pos.z); return Object.assign({}, out, { mx: I.x - e.pos.x, mz: I.z - e.pos.z }); }
+  const doors = e.type === 'cleaver' && (c.game.rules?.difficulty ?? c.game.difficulty) === 'hard' && c.game.rules?.mobGriefing !== false ? 'break' : e.raid ? 'open' : null;
+  if (I && I.kind !== 'attack' && I.kind !== 'hold' && !(c.target && c.dist < 8)) {
+    const r = squadSteer(c.game, e, I.x, e.pos.y, I.z, { doors }) || { mx: I.x - e.pos.x, mz: I.z - e.pos.z };
+    c.face?.(r.mx, r.mz); return Object.assign({}, out, { mx: r.mx, mz: r.mz });
+  }
   const g = c.game, w = g.world, ai = e.ai, t = preyOf(E, e, c, RAID_PATH.range);
   if (!t) return out;
-  if (!ai.losT || (g.ticks | 0) >= ai.losT) { ai.losT = (g.ticks | 0) + RAID_PATH.losEvery; ai.los = lineOfSight(w, e.pos, t.pos); }
+  if (!ai.losT || (g.ticks | 0) >= ai.losT) { ai.losT = (g.ticks | 0) + RAID_PATH.losEvery; ai.los = lineOfSight(w, e.pos, t.pos, sharedGet(g)); }
   if (ai.los) return out;
-  const st = steerTo(g, e, [Math.floor(t.pos.x), Math.floor(t.pos.y + 0.01), Math.floor(t.pos.z)], RAID_PATH.budget);
+  const st = squadSteer(g, e, t.pos.x, t.pos.y, t.pos.z, { doors }) || steerTo(g, e, [Math.floor(t.pos.x), Math.floor(t.pos.y + 0.01), Math.floor(t.pos.z)], RAID_PATH.budget);
   return Object.assign({}, out, { mx: st.mx, mz: st.mz });
 }
 for (const name of ['reaver', 'cleaver', 'hexwright', 'ironhorn', 'warlord', 'gloom_magus']) {

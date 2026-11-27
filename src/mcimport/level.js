@@ -115,12 +115,15 @@ export function convertPlayer(p, levelMode) {
 }
 
 // ---------- block entities ----------
+const LEGACY_BE = { Trap: 'dispenser', Cauldron: 'brewing_stand', RecordPlayer: 'jukebox', MobSpawner: 'mob_spawner', EnderChest: 'ender_chest', Music: 'noteblock' };
 const CHESTLIKE = /^(minecraft:)?(chest|trapped_chest|barrel|shulker_box|hopper|dispenser|dropper|ender_chest|(\w+_)?copper_chest)$/;
 const KILNS = { furnace: 'kiln', blast_furnace: 'blast_kiln', smoker: 'smoke_oven' };
 // one block entity (y already shifted) -> [key, record, kind] or null. kind: 'be' (game.blockEntities)
 // or 'decor' (wp7.decor records: signs, banners, pots)
 export function convertBlockEntity(b, dim, decorAt) {
-  const id = String(b.id || '').replace(/^minecraft:/, '').replace(/^\w+?_?shulker_box$/, 'shulker_box');
+  let id = String(b.id || '').replace(/^minecraft:/, '');
+  id = LEGACY_BE[id] ?? (/^[A-Z]/.test(id) ? id.replace(/([a-z])([A-Z])/g, '$1_$2').toLowerCase() : id);   // <= 1.10 ids ('Chest', 'Trap')
+  id = id.replace(/^\w+?_?shulker_box$/, 'shulker_box');
   const key = `${dim}:${b.x},${b.y},${b.z}`;
   const items = b.Items;
   if (CHESTLIKE.test(id) || /shulker_box$/.test(id)) {

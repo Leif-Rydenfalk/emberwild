@@ -14,3 +14,7 @@ import './build.js';    // stairs/slab placement, plaster (concrete), fired clay
 import './place.js';    // wall torches/buttons/levers, ladders on the clicked wall, trapdoor halves, snow layers stack, scaffolding reach 6
 import './wonders.js';  // crystal growth, mystery stew, conduit, hush catalyst/shrieker, trial cages + vault seals, bees in hives, heads, urns, effect swirls, falling dripstone
 import './gamepad.js';  // gamepad: sticks, triggers, bumpers, classic console layout
+import './ai/brain.js'; // mob brains: classic goals, sight/hearing/memory, A* paths (ai/nav.js), safety for every walking AI
+import './ai/more.js';  // fliers' 3D paths, fish schools, wolf packs, head look, spacing, knockback recovery, SERVICES.nav
+import './populate.js'; // chunk-generation herds kept with their chunk, bats in caves
+import './bestiary.js'; // bog bodies, grave knights, bone riders, burrowers, glow crawlers, deep stalker, deer, boar, birds, owls, fireflies, elites

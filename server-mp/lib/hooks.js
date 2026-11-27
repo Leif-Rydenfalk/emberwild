@@ -42,6 +42,7 @@ function fakeDocument() {
   const sink = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === 'then' ? undefined : k === 'data' ? new Uint8ClampedArray(4) : sink()), apply: () => sink(), set: () => true });
   const el = (tag) => ({ tagName: String(tag).toUpperCase(), width: 16, height: 16, style: {}, classList: { add() {}, remove() {}, toggle() {} }, children: [],
     getContext: () => sink(), appendChild(c) { return c; }, remove() {}, addEventListener() {}, setAttribute() {}, toDataURL: () => '', querySelector: () => null });
+  globalThis.ImageData ||= class ImageData { constructor(data, w, h) { this.data = data; this.width = w; this.height = h ?? (data.length / 4 / w); } };
   globalThis.document = { headless: true, createElement: el, getElementById: () => null, querySelector: () => null, body: el('body'), head: el('head'), addEventListener() {} };
 }
 

@@ -4,6 +4,7 @@
 // structgen: determinism, section clipping == full build, collision-free layouts, terrain adaptation
 // bounds, performance (plan < 20 ms, per-section query < 1 ms) and uniqueness (no two instances alike).
 import test from 'node:test';
+import { CLASSIC_KINDS } from '../src/structgen/loot.js';
 import assert from 'node:assert/strict';
 import { BY_NAME as B, BLOCKS, ITEMS, BED } from '../src/blocks.js';
 import '../src/gameplay_blocks.js';
@@ -17,7 +18,7 @@ import { VoxelSink } from '../src/structgen/sim.js';
 import { storyFor } from '../src/structgen/story.js';
 
 const SEED = 1234;
-const KINDS = Object.keys(PLANNERS);
+const KINDS = Object.keys(PLANNERS).filter(k => k !== 'realm_roads');   // realm roads are drawn by the road system now (plan2d trunk)
 const UNDER = { mine: 26, dungeon: 18 };
 function site(kind, id, T, o = {}) {
   const s = { type: kind, kind, x: o.x ?? 0, z: o.z ?? 0, id, living: !!o.living, r: { settlement: 44, village_ruin: 44, mine: 70 }[kind] || 30 };
@@ -131,18 +132,18 @@ test('loot: every chest resolves its own table; classic-style variety and rarity
       else { const r = Math.min(s.r + 6, 32); for (let cx = Math.floor((s.x - r) / 16); cx <= Math.floor((s.x + r) / 16); cx++) for (let cz = Math.floor((s.z - r) / 16); cz <= Math.floor((s.z + r) / 16); cz++) { const d = g.generateColumn(0, cx, cz); for (let i = 0; i < d.length; i++) if (CH.has(d[i]) && Math.abs((i >> 8) - s.y) <= 30) chests.push([cx * 16 + (i & 15), i >> 8, cz * 16 + ((i >> 4) & 15), g, k]); } }   // only this site's own band (other builders' features place chests too)
     }
     setActiveStructures(g.st);
-    for (const [x, y, z, , k] of chests) { const R = resolveLoot(x, y, z, 0); results.push([x, y, z, k, { source: R.source, table: R.table }, lootAt(x, y, z, 0)]); }
+    for (const [x, y, z, , k] of chests) { const R = resolveLoot(x, y, z, 0); results.push([x, y, z, k, { source: R.source, table: R.table, ruin: (R.plan || R.pseudo)?.story?.ruin || null }, lootAt(x, y, z, 0)]); }
     N0 += chests.length; chests = null;
   }
   assert.ok(N0 >= 500, 'sampled chests: ' + N0);
   const tables = {}, freq = {}, contents = [], perChest = { golden_apple: 0, enchanted_book: 0, skycrystal: 0, iron_ingot: 0, azurite: 0 };
-  let empty = 0, cache = 0; const cacheAt = [];
+  let empty = 0, cache = 0, nOwn = 0, looted = 0, lootedEmpty = 0; const cacheAt = [];
   for (const [x, y, z, k, R, L] of results) {
     if (R.source === 'cache') { cache++; if (cacheAt.length < 5) cacheAt.push([x, y, z, k]); }
     tables[R.table] = (tables[R.table] || 0) + 1;
     contents.push([x, y, z, L.map(s => s.id + ':' + s.n).sort().join(',')]);
-    if (L.length <= 1) empty++;
-    const ids = new Set(L.map(s => ITEMS[s.id].name)); for (const n of ids) freq[n] = (freq[n] || 0) + 1; for (const n of Object.keys(perChest)) if (ids.has(n)) perChest[n]++;
+    if (R.ruin === 'looted') { looted++; if (L.length <= 1) lootedEmpty++; } else if (L.length <= 1) empty++;   // looted ruins are meant to be near empty
+    const ids = new Set(L.map(s => ITEMS[s.id].name)); if (!CLASSIC_KINDS.has(R.table) && !CLASSIC_KINDS.has(k)) { nOwn++; for (const n of ids) freq[n] = (freq[n] || 0) + 1; }   // classic tables roll classic odds (their rotten flesh is common by design) for (const n of Object.keys(perChest)) if (ids.has(n)) perChest[n]++;
   }
   const N = results.length;
   assert.equal(cache, 0, 'no chest inside a structure falls back to a generic cache: ' + JSON.stringify(cacheAt));
@@ -151,15 +152,53 @@ test('loot: every chest resolves its own table; classic-style variety and rarity
   const H = -Object.values(freq).reduce((a, v) => { const p = v / Object.values(freq).reduce((b, w) => b + w, 0); return a + p * Math.log2(p); }, 0);
   assert.ok(Object.keys(freq).length >= 80, 'distinct items: ' + Object.keys(freq).length);
   assert.ok(H > 4.8, 'item entropy ' + H.toFixed(2));   // story-first contents: varied, not uniform noise
-  for (const [n, v] of Object.entries(freq)) assert.ok(v / N < 0.35, `${n} in ${(100 * v / N).toFixed(0)}% of chests`);
+  for (const [n, v] of Object.entries(freq)) assert.ok(v / Math.max(1, nOwn) < 0.35, `${n} in ${(100 * v / Math.max(1, nOwn)).toFixed(0)}% of chests (own tables)`);
   // classic-like rarity of valuables; some near-empty chests, not many
   assert.ok(perChest.golden_apple / N < 0.08 && perChest.enchanted_book / N < 0.1 && perChest.skycrystal / N < 0.12, JSON.stringify(perChest) + ' of ' + N);
   assert.ok(perChest.iron_ingot / N < 0.3 && perChest.azurite / N < 0.12, 'not every chest has iron and azurite: ' + JSON.stringify(perChest));
-  assert.ok(empty / N > 0.02 && empty / N < 0.25, 'near-empty chests: ' + empty);
+  assert.ok(empty / (N - looted) > 0.02 && empty / (N - looted) < 0.25, 'near-empty chests (not looted): ' + empty + ' of ' + (N - looted));
+  if (looted >= 20) assert.ok(lootedEmpty / looted > 0.3, 'looted ruins keep little: ' + lootedEmpty + ' of ' + looted);
   // neighbouring chests differ
   for (let i = 0; i < contents.length; i++) for (let j = i + 1; j < Math.min(contents.length, i + 40); j++) {
     const a = contents[i], b = contents[j];
     if (Math.abs(a[0] - b[0]) + Math.abs(a[2] - b[2]) <= 12 && a[3].length > 0 && a[3] === b[3]) assert.fail('neighbouring chests identical at ' + a.slice(0, 3) + ' / ' + b.slice(0, 3));
   }
   console.log('structgen loot:', JSON.stringify({ chests: N, tables: Object.keys(tables).length, items: Object.keys(freq).length, entropy: +H.toFixed(2), nearEmpty: empty, perChest }));
+});
+
+test('castle states and loot by fate (sampled world): fewer fallen castles; looted ruins near spawn, evil holds far out with cages, a lieutenant and a dark hoard', async () => {
+  const { WorldGen } = await import('../src/worldgen.js');
+  const { setActiveStructures, lootAt } = await import('../src/structures.js');
+  const g = new WorldGen(12);
+  const cs = g.st.near(0, -4500, -4500, 4500, 4500).filter(s => s.kind === 'castle');
+  const st = {}; for (const s of cs) st[s.state] = (st[s.state] || 0) + 1;
+  assert.ok(cs.length >= 20, 'castles sampled: ' + cs.length);
+  assert.ok((st.fallen || 0) / cs.length < 0.4 && ((st.held || 0) + (st.besieged || 0) + (st.rebuilding || 0)) / cs.length > 0.45, JSON.stringify(st));
+  // fates
+  const { fateFor } = await import('../src/structgen/evil.js');
+  const near = { x: 300, z: 200, id: 5, state: 'fallen' }, story = { living: false };
+  assert.equal(fateFor(near, story), 'looted', 'near spawn a ruin is plundered, not held by evil');
+  let evil = 0; for (let i = 0; i < 200; i++) if (fateFor({ x: 7000, z: 0, id: i, state: 'fallen' }, story) === 'evil') evil++;
+  assert.ok(evil > 60 && evil < 160, 'far out, many are held by evil: ' + evil);
+  // an occupied castle: cages, the hoard, darkened arms
+  const s = cs.filter(c => c.state === 'occupied').sort((a, b) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0];
+  if (!s) return;   // occupied castles are rare now (Leif: most places lived in)
+  const p = g.st.planOf(s), marks = [...p.markers.entries()];
+  assert.ok(p.story.ruin === 'evil' && p.occupied && p.occupied.posts.length >= 2, 'held by the host');
+  assert.ok(marks.filter(([, m]) => m.t === 'cage').length >= 2, 'cages through its halls');
+  const hoard = marks.filter(([, m]) => m.table === 'evil_hoard');
+  assert.ok(hoard.length >= 2, 'the hoard in the keep');
+  setActiveStructures(g.st);
+  let dark = 0, items = 0;
+  for (const [k] of hoard) { const [x, y, z] = k.split(',').map(Number); for (const it of lootAt(x, y, z)) { items++; if (it.ess?.d?.includes('shadow_tempered')) dark++; } }
+  assert.ok(items >= 4 && dark >= 1, 'dark arms in the hoard: ' + dark + ' of ' + items);
+});
+
+test('most places are lived in (sampled world): settlements and castles held or thriving, few ruins', async () => {
+  const { WorldGen } = await import('../src/worldgen.js');
+  const g = new WorldGen(31), all = g.st.near(0, -5000, -5000, 5000, 5000);
+  const castles = all.filter(s => s.kind === 'castle'), towns = all.filter(s => /settlement|village_ruin/.test(s.kind));
+  const share = (L, f) => L.filter(f).length / Math.max(1, L.length);
+  assert.ok(share(castles, s => s.state === 'held') > 0.55 && share(castles, s => s.state === 'fallen' || s.state === 'occupied') < 0.2, 'castles: ' + JSON.stringify(castles.reduce((a, s) => (a[s.state] = (a[s.state] || 0) + 1, a), {})));
+  assert.ok(share(towns, s => s.living) > 0.6, 'settlements lived in: ' + share(towns, s => s.living).toFixed(2));
 });

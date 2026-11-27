@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node server/build.mjs",
     "test": "node test/run.mjs",
-    "iter": "test -n \"$V\" && rm -rf _iter/$V && node server/build.mjs --out _iter/$V/dist && cp -p style.css style.css.gz _iter/$V/ && sed -e 's#<script type=\"importmap\">.*</script>##' -e 's#src=\"src/main.js\"#src=\"dist/main.js?v='$V'\"#' -e 's#content=\"dev\"#content=\"'$V'\"#' -e 's#href=\"style.css\"#href=\"style.css?v='$V'\"#' index.html > _iter/$V/index.html && ln -s ../../vendor _iter/$V/vendor && ln -s ../../mods _iter/$V/mods",
+    "iter": "test -n \"$V\" && rm -rf _iter/$V && node server/build.mjs --out _iter/$V/dist && cp -p style.css style.css.gz _iter/$V/ && sed -e 's#<script type=\"importmap\">.*</script>##' -e 's#src=\"src/main.js\"#src=\"dist/main.js?v='$V'\"#' -e 's#content=\"dev\"#content=\"'$V'\"#' -e 's#href=\"style.css\"#href=\"style.css?v='$V'\"#' index.html > _iter/$V/index.html && ln -s ../../vendor _iter/$V/vendor && cp -rp mods _iter/$V/mods",
     "publish": "test -n \"$V\" && npm run smoke && npm run test:changed && npm run iter && node test/smoke.mjs --dist-only _iter/$V/dist && echo $V > _iter/$V/version.txt && ln -sfn _iter/$V emberwild && echo \"published $V\"",
     "build:core": "cd core && cargo build --release --target wasm32-unknown-unknown && mkdir -p ../src/core/pkg && cp target/wasm32-unknown-unknown/release/core_bg.wasm ../src/core/pkg/core_bg.wasm",
     "test:slow": "node test/run.mjs --slow",

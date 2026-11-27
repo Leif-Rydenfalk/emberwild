@@ -38,6 +38,7 @@ function fakeGame(w, bed) {
 
 
 test('perf: thirty folk think, walk and work inside the budget', async () => {
+  await import('../src/systems/parity/ai/more.js');            // walking on the shared navigation, as in the game
   const THREE = await import('../vendor/three.module.js');
   const { Entities } = await import('../src/entities.js');
   const { SYSTEMS } = await import('../src/registry.js');
@@ -80,7 +81,7 @@ test('perf: thirty folk think, walk and work inside the budget', async () => {
   console.log('villagers: %s ms/tick mean (windows %j), worst tick %s ms, actions %j, jobs %j', per.toFixed(3), means.map(m => +m.toFixed(3)), V.VS.perf.worst.toFixed(2), seen, s.vx.jobs.map(j => [j.kind, j.ap, j.steps.length]));
   assert.ok(per < 0.5, 'mean per tick under half a millisecond: ' + per.toFixed(3));
   assert.ok(Object.keys(seen).length >= 4, 'they do many things: ' + JSON.stringify(seen));
-  assert.ok(V.VS.budget.searches > 0, 'paths were searched under the budget');
+  assert.ok(V.VS.budget.searches > 0 || g.entities.list.some(e => e.nav?.path?.length), 'paths were searched under the budget (the shared navigation in the game)');
   assert.ok(s.vx.jobs.some(j => j.kind === 'house' && j.steps.length > 100 && !j.planning), 'a house was planned inside the budget');
 });
 

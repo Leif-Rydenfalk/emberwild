@@ -5,6 +5,7 @@ import { BY_NAME as B, BLOCKS, BED, BED_DIRS } from '../blocks.js';
 import { station, teachIn } from './teach.js';
 import { H, SKIP } from './core.js';
 import { chestFor } from './below.js';
+import { orientedId } from '../orient.js';
 
 const b = (n, f) => B[n] ?? (f !== undefined ? (typeof f === 'string' ? B[f] : f) : B.oak_planks);
 const stair = (base, dir) => base + dir;
@@ -35,6 +36,11 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   const bed = (x, z, d) => {
     const bd = INTO_BED[d], [fx, , fz] = BED_DIRS[bd], foot = [x - fx, z - fz];
     if (!free(foot[0], foot[1]) || BED === undefined) return false;
+    // an old bed: the bedding rotted away, a frame left (or nothing but straw); a lived-in house keeps its beds
+    if (ruin) { const h = H(x, 6, z, sid); if (h < 0.3) { put(x, y + 1, z, b('straw_bale', P.W.slab)); return; } if (h < 0.85) { put(x, y + 1, z, P.W.slab); put(foot[0], y + 1, foot[1], P.W.slab); return; } }
+    // a lived-in bed in the house's own colour (the 16 coloured beds, content/parity.js), else the red bed
+    const BC = ['white', 'light_gray', 'brown', 'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink', 'gray', 'black'], cn = BC[Math.floor(H(x, 8, z, sid) * BC.length)], cb = B[cn + '_cot'];
+    if (living && cb !== undefined && H(x, 9, z, sid) < 0.85) { const OPP = [1, 0, 3, 2]; put(foot[0], y + 1, foot[1], orientedId(cb, OPP[bd])); put(x, y + 1, z, orientedId(cb + 1, bd)); return; }
     put(foot[0], y + 1, foot[1], BED[0][bd]); put(x, y + 1, z, BED[1][bd]);
   };
   // stations follow the discovery curve (teach.js): distance from spawn and depth decide what can stand here
@@ -62,7 +68,8 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
       const x = axisX ? a : cx, z = axisX ? cz : a;
       if (ruin && H(x, y, z, sid) < 0.12 * sev) continue;
       put(x, y + 1, z, P.W.planks);
-      const top = TABLE_TOP()[Math.floor(H(x, 2, z, sid) * 5)];
+      let top = TABLE_TOP()[Math.floor(H(x, 2, z, sid) * 5)]; if (ruin && top === b('flower_pot', 0)) top = B.withered_shrub ?? 0;   // no fresh flowers in an old house
+      if (living && !top && H(x, 6, z, sid) < 0.6) top = [B.apple_pie_0, B.cooking_pot, B.melon, B.honey_block].filter(v => v !== undefined)[Math.floor(H(x, 7, z, sid) * 4) % 4] ?? 0;   // a meal laid out
       if (top) items.push([x, y + 2, z, top]);
       // benches both sides (stairs facing the table)
       for (const s of [-1, 1]) {
@@ -152,8 +159,31 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     case 'ritual': { const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1; put(cx, y + 1, cz, b('altar_stone', 'obsidian')); plan.mark(cx, y + 1, cz, { t: 'lore', kind: plan.kind, altar: true }); for (const [a, c] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) if (free(cx + a, cz + c)) { put(cx + a, y + 1, cz + c, b('candle', 'torch')); } take(2, (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block'))); break; }
     default: light();
   }
-  // the story's marks: bones, webs, debris
+  // a lived-in room is cozy (Leif: "carpets and cozy fireplaces and ovens cooking with food"): a patterned rug, a
+  // lit oven with food cooking (its slots: structures.js stateAt), a pot on the table, hangings on the walls, a pet
   const extra = [];
+  if (living && !o.noCozy) {
+    if (/cottage|house|kitchen|hall|great_hall|workshop/.test(type) && B.smoke_oven_lit !== undefined) take(1, (x, z) => {
+      put(x, y + 1, z, B.smoke_oven_lit);
+      const food = [B.raw_meat, B.raw_beef, B.potato, B.raw_chicken].filter(v => v !== undefined), fuel = [B.charcoal, B.coal, P.W.log].filter(v => v !== undefined);
+      plan.mark(x, y + 1, z, { t: 'state', type: 'kiln', slots: [{ id: food[Math.floor(H(x, 1, z, sid) * food.length)], n: 1 + Math.floor(H(x, 2, z, sid) * 3) }, { id: fuel[0], n: 2 + Math.floor(H(x, 3, z, sid) * 4) }, B.cooked_meat !== undefined ? { id: B.cooked_meat, n: 1 + Math.floor(H(x, 4, z, sid) * 2) } : null] });
+    });
+    if (/cottage|house|kitchen|hall/.test(type) && B.cooking_pot !== undefined) take(1, (x, z) => { put(x, y + 1, z, P.W.planks); items.push([x, y + 2, z, B.cooking_pot]); });
+    const CARPETS = ['red', 'blue', 'green', 'yellow', 'brown', 'cyan', 'purple', 'orange', 'light_blue', 'magenta'].map(c => B[c + '_carpet']).filter(v => v !== undefined);
+    if (CARPETS.length && W >= 3 && D >= 3 && type !== 'smithy' && type !== 'store' && type !== 'stable' && type !== 'cell') {
+      const c1 = CARPETS[Math.floor(H(sid, 21, 1, 3) * CARPETS.length)], c2 = CARPETS[Math.floor(H(sid, 22, 1, 3) * CARPETS.length)];
+      const rx0 = x0 + 1, rx1 = x1 - 1, rz0 = z0 + 1, rz1 = z1 - 1;
+      for (let x = rx0; x <= rx1; x++) for (let z = rz0; z <= rz1; z++) if (free(x, z)) { const border = x === rx0 || x === rx1 || z === rz0 || z === rz1; extra.push([x, y + 1, z, border ? c1 : ((x + z) % 3 === 0 ? c1 : c2)]); }
+    }
+    // painted urns in rich rooms, with something worth keeping in them (structures.js stateAt slots)
+    if (B.painted_urn !== undefined && ((o.rich ?? 0) > 0.65 || /throne|treasury|great_hall|library/.test(type))) take(1 + (W * D > 40 ? 1 : 0), (x, z) => { put(x, y + 1, z, B.painted_urn); const g2 = [B.gold_ingot, B.old_coin, B.azurite, B.honey_bottle].filter(v => v !== undefined); plan.mark(x, y + 1, z, { t: 'state', type: 'urn', slots: [{ id: g2[Math.floor(H(x, 9, z, sid) * g2.length)], n: 1 + Math.floor(H(x, 10, z, sid) * 6) }] }); });
+    // a kitchen: herbs drying from the beams along one wall, a counter of slabs with a barrel and the pot
+    if (type === 'kitchen' && h >= 3) { let k = 0; for (const [x, z] of edge) { if (k >= 4) break; extra.push([x, y + h - 1, z, k & 1 ? (B.oak_leaves ?? P.W.fence) : (B.straw_bale ?? P.W.fence)]); k++; } take(2, (x, z) => put(x, y + 1, z, H(x, 5, z, sid) < 0.5 ? P.W.slab : B.barrel)); }
+    // hangings: the house's colours on a wall or two, above the furniture
+    if (h >= 4) { let k = 0; for (const [x, z, d] of edge) { if (k >= 2) break; if (H(x, 7, z, sid) > 0.25) continue; extra.push([x, y + 3, z, B[(d < 2 ? 'banner_' + (P.bannerName || 'crimson') + '_z' : 'banner_' + (P.bannerName || 'crimson') + '_x')] ?? P.wool]); k++; } }
+    if (/cottage|house|bedroom|hall/.test(type) && H(sid, 31, 2, 5) < 0.4) plan.mark((x0 + x1) >> 1, y + 1, (z0 + z1) >> 1, { t: 'spawn', mob: H(sid, 32, 2, 5) < 0.5 ? 'cat' : 'dog', pet: true, n: 1, passive: true });   // a pet (the folk system spawns it)
+  }
+  // the story's marks: bones, webs, debris
   if (ruin) {
     if (flags.bones && H(sid, 11, 1, 3) < flags.bones * sev) take(1 + (sev > 0.8 ? 1 : 0), (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block')));
     for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) if (H(x, ceil, z, sid) < 0.25 + sev * 0.3) extra.push([x, ceil - 1, z, b('silk_web', 0)]);

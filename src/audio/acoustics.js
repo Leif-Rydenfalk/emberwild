@@ -31,13 +31,13 @@ const solid = (id) => { if (id <= 0) return false; const d = BLOCKS[id]; return 
 
 // one probe: { enclosure 0..1, free (mean free path, blocks), open (sky 0..1), absorb 0..1, up (ceiling hit) }
 export function probe(world, x, y, z) {
-  let hits = 0, dsum = 0, asum = 0, upHits = 0, ups = 0;
+  let hits = 0, dsum = 0, asum = 0, upHits = 0, ups = 0, near = MAX;
   for (const [dx, dy, dz] of RAYS) {
     let hit = 0;
     for (let s = 1; s <= MAX * 2; s++) {
       const t = s * 0.5, id = world.get(x + dx * t, y + dy * t, z + dz * t);
       if (id < 0) break;                       // unloaded: treat as open
-      if (solid(id)) { hit = t; asum += absorbOf(id); break; }
+      if (solid(id)) { hit = t; asum += absorbOf(id); if (t < near) near = t; break; }
     }
     if (dy > 0.3) { ups++; if (hit) upHits++; }
     if (hit) { hits++; dsum += hit; } else dsum += MAX;
@@ -45,7 +45,7 @@ export function probe(world, x, y, z) {
   const n = RAYS.length;
   let open = ups ? 1 - upHits / ups : 0;
   try { if (world.skyExposed) open = Math.max(open * 0.7, world.skyExposed(x, y, z) ? Math.max(open, 0.6) : 0); } catch {}
-  return { enclosure: hits / n, free: dsum / n, open, absorb: hits ? asum / hits : 1 };
+  return { enclosure: hits / n, free: dsum / n, open, absorb: hits ? asum / hits : 1, near };
 }
 
 // probe -> reverb parameters

@@ -6,6 +6,7 @@ import { ingredientOf, FOODLIKE } from './ingredients.js';
 import { cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
 import { seedFromString } from '../noise.js';
 import { KITCHEN } from '../balance.js';
+import { reconcileDish } from '../stacking.js';
 
 export const DIM = 0.75;                                   // each extra unit of the same thing counts 75% of the one before
 export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
@@ -21,7 +22,9 @@ export function groupInputs(stacks) {
   for (const s of stacks) {
     if (!s || !(s.n > 0)) continue;
     const g = by.get(s.id) || { id: s.id, n: 0, m: 0 };
-    g.m = (g.m * g.n + (s.m || 0) * s.n) / (g.n + s.n); g.n += s.n;
+    g.m = (g.m * g.n + (s.m || 0) * s.n) / (g.n + s.n);
+    if (s.fz !== undefined || g.fz !== undefined) g.fz = ((g.fz ?? 1) * g.n + (s.fz ?? 1) * s.n) / (g.n + s.n);   // freshness of what went in
+    g.n += s.n;
     by.set(s.id, g);
   }
   return [...by.values()].sort((a, b) => a.id - b.id);
@@ -56,6 +59,9 @@ export function computeProfile(stacks, opts = {}) {
     const cw = w * v.vol; for (let i = 0; i < 3; i++) col[i] += v.col[i] * cw; colW += cw;
     power += (v.power + Math.abs(g.m || 0)) * g.n; polW += (v.power * v.polarity + (g.m || 0)) * g.n;
   }
+  // freshness: stale and spoiled ingredients feed less and taste of it (src/magic/freshness.js)
+  let fzW = 0, fzN = 0; for (const g of groups) if (g.fz !== undefined) { fzW += g.fz * g.n; fzN += g.n; }
+  const fresh = fzN ? fzW / fzN : 1;
   const has = c => (cat[c] || 0) > 0.5;
   const meat = has('meat') || has('fish'), veg = has('veg') || has('mushroom'), grain = has('grain');
   // balance: real meals work together, garnish dilutes, a pot of weeds stays weeds
@@ -86,6 +92,7 @@ export function computeProfile(stacks, opts = {}) {
     asp.poison = (asp.poison || 0) + 0.45 * burn; asp.dark = (asp.dark || 0) + 0.12 * burn; asp.decay = (asp.decay || 0) + 0.08 * burn;
   }
   if (opts.recipe) mult *= opts.recipe.mult || 1.15;
+  if (fresh < 1) { mult *= 0.4 + 0.6 * fresh; asp.poison = (asp.poison || 0) + 0.15 * (1 - fresh); }
   const portions = opts.portions || portionsFor(groups, water);
   const conc = water ? 1 : 1.3;
   const aspPer = {}; for (const k in asp) if (asp[k] > 0) aspPer[k] = asp[k] / portions * conc;
@@ -132,7 +139,7 @@ export function computeProfile(stacks, opts = {}) {
 }
 
 // the profile carried by a stack (pot food), or null for ordinary items
-export function profileOf(stack) { return stack && stack.food && typeof stack.food === 'object' ? stack.food : null; }
+export function profileOf(stack) { if (stack?.dishes) reconcileDish(stack); return stack && stack.food && typeof stack.food === 'object' ? stack.food : null; }
 
 // eat one portion: nutrition, saturation, effect rolls, poison. `p` is the player (food, saturation, fx).
 export function applyProfile(p, prof, rng = Math.random) {

@@ -13,6 +13,7 @@
 // A plan is built once per instance and cached; plan.emit(sink, box) writes only what lies inside a
 // query box (a 16^3 section or a column), so a structure crossing many chunks is cut identically.
 // Each kind is also a composable scene element (ELEMENTS) that a region planner can place directly.
+import { RUIN_KINDS, fateFor, applyFate } from './evil.js';
 import { planCastle } from './castle.js';
 import { planVillage } from './village.js';
 import { planManor } from './manor.js';
@@ -46,6 +47,7 @@ export function planFor(site, terrain, seed) {
   let p = CACHE.get(key);
   if (!p) {
     p = PLANNERS[kind](site, terrain, seed);
+    if (RUIN_KINDS.has(kind) && !p.story?.ruin) applyFate(p, site, fateFor(site, p.story));   // looted, or held by evil (evil.js)
     p._seed = seed;
     CACHE.set(key, p);
     if (CACHE.size > 192) CACHE.delete(CACHE.keys().next().value);   // dense layers: a chunk's neighbourhood holds many plans

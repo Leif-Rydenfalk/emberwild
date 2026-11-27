@@ -5,6 +5,7 @@
 // near; player edits stay in `modified` (shared by the three realms, keys 'dim|cx,cy,cz', like the client).
 import { BLOCKS, blockOf } from '../../src/blocks.js';
 import { Section, sectionFrom, secKey } from '../../src/chunkstore.js';
+import { applyModgen, hasModgen } from '../../src/modgen.js';
 
 export class HeadlessWorld {
   constructor(game, dim, modified) {
@@ -20,7 +21,7 @@ export class HeadlessWorld {
     this.rd = 4; this.rdCur = 4;
     this.stats = { generated: 0, genMs: 0, sections: 0, unloaded: 0 };
     this.uniforms = {};
-    this.queue = []; this.wanted = new Set(); this._lc = null; this._lk = '';
+    this.queue = []; this.wanted = new Set(); this._lc = null; this._lk = ''; this.inflight = new Set();
     for (const k of modified.keys()) this.indexEdit(k);
   }
   indexEdit(mk) {
@@ -49,40 +50,63 @@ export class HeadlessWorld {
           if (wanted.has(k)) continue;
           wanted.add(k);
           const c = this.chunks.get(ck);
-          if (!c || !c.secs.has(pcy + dy)) need.push([dx * dx + dz * dz + dy * dy * 4, pcx + dx, pcy + dy, pcz + dz]);
+          if (!c || !c.secs.has(pcy + dy)) need.push([dx * dx + dz * dz + dy * dy * 4 - (p.urgent ? 1e6 : 0), pcx + dx, pcy + dy, pcz + dz]);
         }
       }
     }
     need.sort((a, b) => a[0] - b[0]);
     this.queue = need; this.wanted = wanted;
     // unload columns nobody is near (keep a margin so walking back and forth does not thrash)
-    for (const [ck, c] of this.chunks) {
-      let near = false;
-      for (const p of points) { const dx = c.cx - (Math.floor(p.x) >> 4), dz = c.cz - (Math.floor(p.z) >> 4); if (dx * dx + dz * dz <= (p.r + 2) * (p.r + 2)) { near = true; break; } }
-      if (!near) { this.chunks.delete(ck); this.stats.unloaded++; this._lc = null; }
-    }
+    const keep = new Set();
+    for (const p of points) { const pcx = Math.floor(p.x) >> 4, pcz = Math.floor(p.z) >> 4, r = p.r + 2; for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dz * dz <= r * r) keep.add((pcx + dx) + ',' + (pcz + dz)); }
+    for (const ck of this.chunks.keys()) if (!keep.has(ck)) { this.chunks.delete(ck); this.stats.unloaded++; this._lc = null; }
   }
-  // generate queued sections for up to budgetMs; returns sections made
+  // generate queued sections for up to budgetMs; returns sections made. With a generation thread
+  // (game.genPool, see gen-worker.js) the queue is handed over instead and nothing blocks the tick.
   load(budgetMs = 15) {
+    const pool = this.game.genPool;
+    if (pool) {
+      const room = pool.room(); if (room <= 0 || !this.queue.length) return 0;
+      const take = [];
+      let i = 0;
+      while (i < this.queue.length && take.length < room) {
+        const [, cx, cy, cz] = this.queue[i++], k = cx + ',' + cy + ',' + cz;
+        if (this.inflight.has(k) || this.chunks.get(cx + ',' + cz)?.secs.has(cy)) continue;
+        this.inflight.add(k); take.push([this.dim, cx, cy, cz]);
+      }
+      this.queue = this.queue.slice(i);
+      if (take.length) pool.request(take);
+      return 0;
+    }
     const t0 = performance.now(); let n = 0;
-    while (this.queue.length && performance.now() - t0 < budgetMs) {
-      const [, cx, cy, cz] = this.queue.shift();
+    let i = 0;
+    while (i < this.queue.length && performance.now() - t0 < budgetMs) {
+      const [, cx, cy, cz] = this.queue[i++];
       if (this.loadSection(cx, cy, cz)) n++;
     }
+    if (i) this.queue = this.queue.slice(i);
     this.stats.genMs += performance.now() - t0;
     return n;
   }
-  loadSection(cx, cy, cz) {
+  // a section generated elsewhere (gen-worker.js): kept only if someone still wants that column
+  putSection(cx, cy, cz, sec) {
+    this.inflight.delete(cx + ',' + cy + ',' + cz);
+    if (!this.wanted.has(cx + ',' + cz + ',' + cy)) return false;
+    return this.loadSection(cx, cy, cz, sec);
+  }
+  loadSection(cx, cy, cz, given) {
     const ck = cx + ',' + cz;
     let c = this.chunks.get(ck);
     if (c?.secs.has(cy)) return false;
     const t0 = performance.now();
-    const sec = sectionFrom(this.game.gen.generateSection(this.dim, cx, cy, cz));
+    const sec = given || sectionFrom(this.game.gen.generateSection(this.dim, cx, cy, cz));
+    if (hasModgen()) applyModgen(sec, this.dim, cx, cy, cz, this.game.gen);   // mod worldgen, as in the clients' workers
     const ed = this.modified.get(this.dim + '|' + secKey(cx, cy, cz));
     if (ed instanceof Map) for (const [i, id] of ed) sec.set(i, id);
     if (!c) { c = { cx, cz, secs: new Map(), light: new Map() }; this.chunks.set(ck, c); this._lc = null; }
     c.secs.set(cy, sec);
     this.stats.generated++; this.stats.lastGenMs = performance.now() - t0;
+    if (++this.game.genSinceTrim > (this.game.shed?.trimEvery ?? 1500)) this.game.trimGen?.();
     return true;
   }
   // load everything queued now (tests, teleports)
@@ -166,25 +190,33 @@ export class HeadlessWorld {
 
   // ---------- writes ----------
   set(x, y, z, b) { this.setMany([[x, y, z, b]]); }
-  setMany(list) {
-    let n = 0;
+  // opts.remote: an edit another region server already applied (from the gateway): no broadcast, no
+  // neighbour updates (the owner runs those), not ours to save
+  setMany(list, opts) {
+    let n = 0; const remote = !!opts?.remote;
     for (const [x0, y0, z0, b] of list) {
       const x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
       const sec = this.section(x, y, z);
-      if (!sec) continue;
       const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
+      const sk = secKey(x >> 4, y >> 4, z >> 4), mk = this.dim + '|' + sk;
+      if (!sec) {   // not loaded here: only an edit from another region server is kept (for when we load it)
+        if (remote) { let mm = this.modified.get(mk); if (!(mm instanceof Map)) { this.modified.set(mk, mm = new Map()); this.indexEdit(mk); } mm.set(i, b); }
+        continue;
+      }
       const old = sec.get(i);
       if (old === b) continue;
       sec.set(i, b);
-      const sk = secKey(x >> 4, y >> 4, z >> 4), mk = this.dim + '|' + sk;
       let mm = this.modified.get(mk);
       if (!(mm instanceof Map)) { this.modified.set(mk, mm = new Map()); this.indexEdit(mk); }
       mm.set(i, b);
-      this.outbox.push([x, y, z, b]); n++;
+      n++;
+      if (remote) continue;
+      this.outbox.push([x, y, z, b]);
       this.game.dirtySecs?.add(mk);
+      this.game.editLog?.(this.dim, sk, i, b);
       for (const f of this.blockListeners) f(x, y, z, old, b);
     }
-    if (n) this.game.saveDirty = true;
+    if (n && !remote) this.game.saveDirty = true;
   }
   // sparse edits of every section in column cx,cz: { secKey: [i, id, i, id, ...] }
   editsForColumn(cx, cz) {

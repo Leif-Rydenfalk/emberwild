@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Mob Gallery</title>
+<!-- Model gallery for every mob in MOBS (src/mobs/art): ?seeds=3 variants per mob, ?only=a,b ids, ?cols=10, ?cell=200,
+     ?pose=walk|idle|baby|sheared|tamed, ?t=0.6 animation phase, ?bg=sky|night. Shot with chromium --headless --screenshot.
+     Lit like the game's open-sky daylight (hemisphere + sun, ACES), so the skins read as they do in the world. -->
+<script type="importmap">{ "imports": { "three": "../vendor/three.module.js", "three/addons/": "../vendor/jsm/" } }</script>
+<style>
+  html, body { margin: 0; background: #7aa6d6; font: 12px/1.2 system-ui, sans-serif; color: #10202e; }
+  body.night { background: #10141e; color: #cfd8e8; }
+  #wrap { position: relative; }
+  .lab { position: absolute; text-align: center; font-weight: 600; text-shadow: 0 1px 0 rgba(255,255,255,.4); }
+  body.night .lab { text-shadow: none; }
+  #status { position: fixed; right: 4px; bottom: 4px; font-size: 10px; opacity: .6; }
+</style></head>
+<body><div id="wrap"><canvas id="c"></canvas></div><div id="status">loading</div>
+<script type="module">
+import * as THREE from '../vendor/three.module.js';
+window.__parityTHREE = THREE;
+const Q = new URLSearchParams(location.search);
+const status = document.getElementById('status');
+window.onerror = (m) => { status.textContent = 'ERR ' + m; document.title = 'ERR'; };
+const { MOBS, Entities } = await import('../src/entities.js');
+for (const m of ['../src/mobs/hostile.js', '../src/mobs/folk.js', '../src/mobs/raiders.js', '../src/mobs/realm.js', '../src/mobs/realm_folk.js',
+  '../src/mobs/empire.js', '../src/mobs/animals.js', '../src/mobs/companions.js', '../src/systems/parity/fauna.js', '../src/systems/parity/bestiary.js', '../src/mobs/art/index.js']) {
+  try { await import(m); } catch (e) { if (!/art\/index/.test(m)) console.warn(m, e); }
+}
+const only = Q.get('only')?.split(',');
+const ids = Object.keys(MOBS).filter(k => !only || only.includes(k)).filter(k => { try { return typeof MOBS[k].model === 'function'; } catch { return false; } });
+const seeds = +(Q.get('seeds') || 1), cols = +(Q.get('cols') || Math.max(seeds, Math.ceil(Math.sqrt(ids.length * seeds) * 1.25))), cell = +(Q.get('cell') || 150);
+const pose = Q.get('pose') || 'idle', T = +(Q.get('t') || 0.6), night = Q.get('bg') === 'night';
+if (night) document.body.classList.add('night');
+const cells = [];
+if (pose === 'outfits') { const { OUTFIT } = await import('../src/mobs/art/index.js'); Object.keys(OUTFIT).forEach((o, i) => cells.push({ id: 'hearthfolk', seed: i * 7919 + 13, outfit: o })); }
+else {
+  // one cell per distinct look: walk seeds until the art picks a variant not shown yet (src/mobs/art variantOf)
+  let vo = null; try { const A = await import('../src/mobs/art/index.js'); vo = (id, sd) => A.SPECIES[id] ? A.variantOf(A.SPECIES[id], sd) : sd; } catch {}
+  for (const id of ids) { const seen = new Set(); for (let s = 0, k = 0; s < seeds && k < 400; k++) { const sd = k * 7919 + 13, v = vo ? vo(id, sd) : sd; if (seen.has(v)) continue; seen.add(v); cells.push({ id, seed: sd }); s++; } }
+}
+const rows = Math.ceil(cells.length / cols), W = cols * cell, H = rows * (cell + 14);
+const canvas = document.getElementById('c');
+const R = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
+R.setPixelRatio(1); R.setSize(W, H); R.outputColorSpace = THREE.SRGBColorSpace; R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.0;
+R.setScissorTest(true); R.setClearColor(night ? 0x10141e : 0x7aa6d6, 1);
+const scene = new THREE.Scene();
+const hemi = new THREE.HemisphereLight(night ? 0x5060a0 : 0xdfe8ff, night ? 0x202030 : 0x6a6458, night ? 0.6 : Math.PI * 0.62); scene.add(hemi);
+const sun = new THREE.DirectionalLight(night ? 0x8090c0 : 0xfff2dc, night ? 0.3 : Math.PI * 0.55); sun.position.set(0.3, 1, 0.5); scene.add(sun);
+const wrap = document.getElementById('wrap');
+const fakeGame = { player: { pos: new THREE.Vector3(Q.get('look') === 'off' ? 999 : -1.5, 0, -4) } };
+let ok = 0, bad = [];
+const ents = new Entities({ scene: new THREE.Scene(), entitiesFake: true });
+for (let i = 0; i < cells.length; i++) {
+  const c = cells[i], def = MOBS[c.id];
+  let m;
+  try { m = def.model(c.seed, c.outfit); } catch (err) { bad.push(c.id + ': ' + err.message); continue; }
+  const e = { id: i + 1, type: c.id, def, model: m, mesh: m.root, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(pose === 'walk' ? 0.08 : 0, 0, 0),
+    yaw: 0, walk: pose === 'walk' ? T * 3 : 0, hurt: pose === 'hurt' ? 6 : 0, dead: pose === 'dead' ? 12 : 0, sit: pose === 'sit', walkPose: pose === 'walk' || pose === 'run' ? T * 6.283 : undefined, inW: pose === 'swim', climb: pose === 'climb' ? 4 : 0, onGround: !(MOBS[c.id].fly || /fish|swim|squid|dolphin/.test(MOBS[c.id].ai || '')), ai: {}, skin: c.seed, age: pose === 'baby' ? -1000 : 0, sheared: pose === 'sheared', tamed: pose === 'tamed',
+    h: def.h || 1, w: def.w || 0.6, lit: 1, litT: 99, idleT: pose === 'idle' ? 0 : 0 };
+  if (pose === 'baby') m.root.scale.multiplyScalar(0.5);
+  if (m.collar) m.collar.visible = pose === 'tamed';
+  try { if (m.anim) { for (let f = 0; f < 90; f++) m.anim(e, T * 2 + f / 60, fakeGame, 1); if (m.reskin && pose === 'outfits') {} } } catch (err) { bad.push(c.id + ' anim: ' + err.message); }
+  const g = new THREE.Group(); g.add(m.root); g.rotation.y = Math.PI + (+(Q.get('rot') ?? 0.62)); scene.add(g);
+  g.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(g); const size = bb.getSize(new THREE.Vector3()), ctr = bb.getCenter(new THREE.Vector3());
+  const rad = Math.max(size.x, size.y, size.z, 0.3) * 0.62;
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
+  const dist = rad / Math.tan(15 * Math.PI / 180) * 1.05;
+  cam.position.set(ctr.x + dist * 0.25, ctr.y + dist * 0.28, ctr.z + dist * 0.93); cam.lookAt(ctr);
+  const cx = (i % cols) * cell, cy = Math.floor(i / cols) * (cell + 14);
+  R.setViewport(cx, H - cy - cell - 14, cell, cell); R.setScissor(cx, H - cy - cell - 14, cell, cell + 14);
+  R.render(scene, cam);
+  scene.remove(g);
+  const lab = document.createElement('div'); lab.className = 'lab'; lab.style.left = cx + 'px'; lab.style.top = (cy + cell) + 'px'; lab.style.width = cell + 'px';
+  lab.textContent = (def.display || c.id) + (seeds > 1 ? ' #' + (i % seeds === 0 ? c.id : '') : ''); lab.textContent = c.outfit !== undefined ? (c.outfit || 'unemployed') : seeds > 1 && c.seed !== 13 ? '' : (def.display || c.id);
+  wrap.appendChild(lab); ok++;
+}
+document.body.style.width = W + 'px';
+status.textContent = `${ok} models, ${bad.length} failed ${bad.join('; ')}`;
+let atlas = null; try { atlas = (await import('../src/mobs/art/atlas.js')).stats(); } catch {}
+window.__gallery = { atlas, ok, bad, W, H, draws: R.info.render.calls, tex: R.info.memory.textures, geo: R.info.memory.geometries };
+document.title = 'DONE ' + ok + ' ' + W + 'x' + H;
+console.log('GALLERY', JSON.stringify(window.__gallery));
+</script></body></html>

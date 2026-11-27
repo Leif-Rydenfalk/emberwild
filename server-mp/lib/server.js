@@ -9,12 +9,37 @@ import { createHash } from 'node:crypto';
 import { attachWebSocket } from './ws.js';
 import { HeadlessGame, BE_UI } from './game.js';
 import { WorldStore } from './persist.js';
-import { ITEMS } from '../../src/blocks.js';
+import { GenPool } from './genpool.js';
+import { ITEMS, BLOCKS } from '../../src/blocks.js';
 import { RECIPES } from '../../src/recipes.js';
 import { BE_TICK } from '../../src/registry.js';
 import { waterlogged } from '../../src/fluids.js';
+import { readFileSync, existsSync } from 'node:fs';
+import { ROOT } from './hooks.js';
+// packs/index.json { "packs": ["my-pack.zip"] }: the zips the clients fetch (src/packs ensureServer); EW_MP_PACKS=0 lists none
+function loadServerPacks(log) {
+  const dir = path.join(ROOT, 'packs'), idx = path.join(dir, 'index.json');
+  if (process.env.EW_MP_PACKS === '0' || !existsSync(idx)) return [];
+  const out = [];
+  try {
+    for (const f of JSON.parse(readFileSync(idx, 'utf8')).packs || []) {
+      if (typeof f !== 'string' || !/^[\w.-]+\.zip$/.test(f)) continue;
+      const bytes = readFileSync(path.join(dir, f)); let h = 0x811c9dc5; for (const b of bytes) { h ^= b; h = Math.imul(h, 16777619); }
+      out.push({ id: f.replace(/\.zip$/, ''), name: f.replace(/\.zip$/, ''), file: f, hash: (h >>> 0).toString(16), bytes });
+    }
+    if (out.length) log(`[mp] packs: ${out.map(p => p.file).join(', ')}`);
+  } catch (e) { log('[mp] packs', e.message); }
+  return out;
+}
 import { GEN_VERSION } from '../../src/worldgen.js';
-import { PROTO, MSG, KIND, EF, MF, SnapBuilder, decodeMove, enc, dec, tally, checkConservation } from '../../src/net/protocol.js';
+import { PROTO, MSG, KIND, EF, MF, SnapBuilder, decodeMove, encodeEdits, enc, dec, tally, checkConservation } from '../../src/net/protocol.js';
+
+export const PLAYER_ID0 = 0xF0000000;   // snapshot ids of players (mobs/drops of region i use i * 2^26 + n)
+export { ZJSON_MIN, packJSON } from './pack.js';
+import { packJSON } from './pack.js';
+// which region server owns a block column: cells of `cell` blocks, spread over `count` servers
+export const cellOf = (x, z, cell) => [Math.floor(x / cell), Math.floor(z / cell)];
+export const ownerOf = (dim, x, z, cell, count) => { if (count <= 1) return 0; const [a, b] = cellOf(x, z, cell); const h = (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(dim + 1, 83492791)) >>> 0; return h % count; };
 
 const TICK_MS = 50;
 const NAME_RE = /^[A-Za-z0-9_\- ]{1,16}$/;
@@ -22,38 +47,51 @@ const hashToken = (t) => createHash('sha256').update('emberwild-mp:' + t).digest
 const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 
 export class MPServer {
-  constructor({ dir, name = 'world', seed = '42', mode = 'survival', host = '127.0.0.1', port = 8766, password = '', ops = [], log = console.log, autosaveTicks = 1200, entityRadius = 80, simR = 4 } = {}) {
+  // region: { index, count, cell, emit(msg) } runs this as one region server behind a gateway (gateway.js)
+  constructor({ dir, name = 'world', seed = '42', mode = 'survival', host = '127.0.0.1', port = 8766, password = '', ops = [], log = console.log, autosaveTicks = 1200, entityRadius = 80, simR = 4, vr = 2, region = null, genThreads = 0 } = {}) {
     this.dir = dir || path.resolve('server-mp/worlds', name);
-    Object.assign(this, { name, host, port, password, log, autosaveTicks, entityRadius, simR });
+    Object.assign(this, { name, host, port, password, log, autosaveTicks, entityRadius, simR, vr, region });
+    this.idBase = (region?.index || 0) * 2 ** 26; this.genThreads = genThreads;
+    this.tickMs = new Float32Array(400); this.tickN = 0;
     this.ops = new Set(ops.map(s => s.toLowerCase()));
     this.store = new WorldStore(this.dir);
-    const meta = this.store.loadMeta(), fresh = !meta;
+    let meta = this.store.loadMeta(); const fresh = !meta;
+    if (region && meta) meta = Object.assign({}, meta, this.store.loadWorkerMeta(region.index) || { be: {}, schedByDim: {} });
     let modified = fresh ? new Map() : this.store.loadEdits();
     if (meta && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator changed (${meta.genVersion} -> ${GEN_VERSION}): terrain edits dropped, players kept`); modified = new Map(); meta.be = {}; meta.schedByDim = {}; meta.worldSpawn = null; }
     this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now() }, modified, log });
     this.game.server = this;
-    this.players = this.store.loadPlayers();
+    this.players = region ? {} : this.store.loadPlayers();
+    if (region) this.game.editLog = (dim, sk, i, id) => { if (this.owns(dim, sk)) this.store.logEdit(dim, sk, i, id); };
+    else this.game.editLog = (dim, sk, i, id) => this.store.logEdit(dim, sk, i, id);
     this.sessions = new Map();      // id -> session
     this.nextId = 1;
     this.entIds = new WeakMap(); this.nextEnt = 1_000_000;
     this.wlOut = [];
     this.stats = { started: Date.now(), ticks: 0, overruns: 0, maxTickMs: 0, bytesOut: 0, bytesIn: 0, rejectedMoves: 0, rejectedSyncs: 0, corrections: 0 };
     this.hookWaterlogged();
-    if (fresh) this.saveSync();
+    if (fresh && !region) this.saveSync();
   }
+  owns(dim, sk) { if (!this.region) return true; const [cx, , cz] = sk.split(','); return ownerOf(dim, cx * 16, cz * 16, this.region.cell, this.region.count) === this.region.index; }
 
   // ---------- lifecycle ----------
   async start() {
-    this.http = http.createServer((req, res) => this.httpRequest(req, res));
-    attachWebSocket(this.http, { path: '/mp', onConnection: (c, req) => this.connect(c, req), maxPayload: 1 << 20 });
-    await new Promise((ok, bad) => { this.http.once('error', bad); this.http.listen(this.port, this.host, ok); });
-    this.port = this.http.address().port;
+    this.packs = loadServerPacks(this.log);
+    if (this.genThreads > 0) this.game.genPool = new GenPool(this.game, { threads: this.genThreads });
+    if (process.env.EW_MP_MODS !== '0') try { await this.game.mods.poll(); const n = this.game.mods.loaded.size; if (n) this.log(`[mp] mods: ${[...this.game.mods.loaded.values()].map(i => i.id + ' ' + i.version).join(', ')}`); } catch (e) { this.log('[mp] mods', e.message); }
+    if (!this.region) {
+      this.http = http.createServer((req, res) => this.httpRequest(req, res));
+      attachWebSocket(this.http, { path: '/mp', onConnection: (c, req) => this.connect(c, req), maxPayload: 1 << 20 });
+      await new Promise((ok, bad) => { this.http.once('error', bad); this.http.listen(this.port, this.host, ok); });
+      this.port = this.http.address().port;
+    }
     this.running = true; this.t0 = performance.now(); this.n = 0;
     const loop = () => {
       if (!this.running) return;
       const a = performance.now();
       try { this.step(); } catch (e) { this.log('[mp] tick error', e.stack || e); }
       const ms = performance.now() - a;
+      this.tickMs[this.tickN++ % this.tickMs.length] = ms;
       this.stats.maxTickMs = Math.max(this.stats.maxTickMs, ms); if (ms > TICK_MS) this.stats.overruns++;
       this.n++;
       let next = this.t0 + this.n * TICK_MS - performance.now();
@@ -61,25 +99,41 @@ export class MPServer {
       this.timer = setTimeout(loop, Math.max(0, next));
     };
     this.timer = setTimeout(loop, TICK_MS);
-    this.log(`[mp] ${this.name} (seed ${this.game.meta.seed}, gen v${GEN_VERSION}) on ws://${this.host}:${this.port}/mp`);
+    if (this.region) this.log(`[mp] region ${this.region.index + 1}/${this.region.count} up`);
+    else this.log(`[mp] ${this.name} (seed ${this.game.meta.seed}, gen v${GEN_VERSION}) on ws://${this.host}:${this.port}/mp`);
     return this;
   }
   async stop() {
     if (this.stopped) return; this.stopped = true;
     this.running = false; clearTimeout(this.timer);
-    for (const s of this.sessions.values()) { s.conn.close(1001, 'server stopping'); s.conn.socket.destroy(); }
+    for (const s of this.sessions.values()) { if (this.region) { if (s.player) this.region.emit({ t: 'left', sid: s.id, key: s.key, data: this.game.saveSession(s) }); } else { s.conn.close(1001, 'server stopping'); s.conn.socket.destroy(); } }
     try { this.saveSync(); } catch (e) { this.log('[mp] save on stop failed', e.message); }
+    await this.game.genPool?.close();
     if (this.http) { this.http.closeAllConnections?.(); await new Promise(r => { const t = setTimeout(r, 2000); t.unref(); this.http.close(() => { clearTimeout(t); r(); }); }); }
     this.log('[mp] stopped, world saved');
   }
   saveSync() {
     const g = this.game;
+    if (this.region) {   // own regions, own block entities and schedules; players and meta.json belong to the gateway
+      const mine = new Set([...g.dirtySecs].filter(mk => { const [d, sk] = mk.split('|'); return this.owns(+d, sk); }));
+      const files = this.store.saveEdits(g.modified, mine); g.dirtySecs.clear();
+      const m = g.serializeMeta();
+      this.store.saveWorkerMeta(this.region.index, { be: m.be, schedByDim: m.schedByDim, systems: m.systems, flags: m.flags, dawnRestored: m.dawnRestored, enchantSeed: m.enchantSeed });
+      for (const s of this.sessions.values()) if (s.player) this.region.emit({ t: 'save', key: s.key, data: g.saveSession(s) });
+      g.saveDirty = false;
+      return files;
+    }
     for (const s of this.sessions.values()) if (s.player) this.players[s.key].data = g.saveSession(s);
     const files = this.store.saveEdits(g.modified, g.dirtySecs); g.dirtySecs.clear();
     this.store.saveMeta(g.serializeMeta());
     this.store.savePlayers(this.players);
     g.saveDirty = false;
     return files;
+  }
+  tickStats() {
+    const n = Math.min(this.tickN, this.tickMs.length), a = Array.from(this.tickMs.subarray(0, n)).sort((x, y) => x - y);
+    const q = (f) => (n ? +a[Math.min(n - 1, Math.floor(f * n))].toFixed(2) : 0);
+    return { p50: q(0.5), p90: q(0.9), p99: q(0.99), max: n ? +a[n - 1].toFixed(1) : 0 };
   }
   async save() { return this.saveSync(); }
 
@@ -89,12 +143,15 @@ export class MPServer {
       res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
       res.end(JSON.stringify(this.status())); return;
     }
+    // content packs the server asks clients to use (packs/index.json): served as they are, data only
+    const pk = /^\/packs\/([^/]+)$/.exec(url.pathname), hit = pk && (this.packs || []).find(p => p.file === decodeURIComponent(pk[1]));
+    if (hit) { res.writeHead(200, { 'content-type': 'application/zip', 'access-control-allow-origin': '*', 'content-length': hit.bytes.length }); res.end(hit.bytes); return; }
     res.writeHead(404); res.end();
   }
   status() {
     const g = this.game, T = g.timing, mem = process.memoryUsage();
     return { world: this.name, seed: g.meta.seed, genVersion: GEN_VERSION, proto: PROTO, ticks: g.ticks, time: g.time, uptimeS: Math.round((Date.now() - this.stats.started) / 1000),
-      tickMsAvg: T.n ? +(T.tick / T.n).toFixed(2) : 0, maxTickMs: +this.stats.maxTickMs.toFixed(1), overruns: this.stats.overruns,
+      tickMsAvg: T.n ? +(T.tick / T.n).toFixed(2) : 0, tick: this.tickStats(), maxTickMs: +this.stats.maxTickMs.toFixed(1), overruns: this.stats.overruns,
       rssMB: +(mem.rss / 1e6).toFixed(1), heapMB: +(mem.heapUsed / 1e6).toFixed(1),
       sections: g.worlds.map(w => w.sections), entities: g.ents.map(e => e.list.length + e.drops.length + e.projectiles.length), edits: g.modified.size,
       players: [...this.sessions.values()].filter(s => s.player).map(s => ({ name: s.name, dim: s.dim, pos: s.player.pos.toArray().map(v => +v.toFixed(1)), health: s.player.health, rttMs: s.rtt ?? null, kbIn: +(s.conn.bytesIn / 1024).toFixed(1), kbOut: +(s.conn.bytesOut / 1024).toFixed(1), violations: s.violations, lastViolation: s.lastViolation || null })) };
@@ -104,6 +161,7 @@ export class MPServer {
   connect(conn) {
     const s = { id: this.nextId++, conn, name: null, dim: 0, base: new Map(), joinedAt: Date.now(), server: this, sentCols: new Set() };
     s.send = (o) => { if (conn.open) conn.send(typeof o === 'string' || o instanceof Uint8Array ? o : enc(o)); };
+    s.sendBig = (o) => s.send(packJSON(o));
     this.sessions.set(s.id, s);
     const deadline = setTimeout(() => { if (!s.player) conn.close(4000, 'join timeout'); }, 10000); deadline.unref?.();
     conn.on('message', (data, bin) => {
@@ -128,28 +186,38 @@ export class MPServer {
     if (rec && rec.tokenHash !== th) return fail(`the name ${name} belongs to someone else on this server`);
     if (!rec) rec = this.players[key] = { name, tokenHash: th, created: Date.now(), data: null };
     for (const o of this.sessions.values()) if (o !== s && o.key === key) { o.send({ t: 'err', why: 'you joined from somewhere else' }); o.conn.close(4002, 'replaced'); this.leave(o); }
-    s.name = name; s.key = key; s.op = this.ops.has(key) || rec.op === true || (this.ops.size === 0 && Object.keys(this.players).length === 1);
-    rec.op = s.op || rec.op; s.rd = Math.max(2, Math.min(32, m.rd | 0 || 8)); s.simR = this.simR;
-    const g = this.game, p = g.addSession(s, rec.data);
-    s.teleportOnArrive = true;
-    s.lastInvSig = ''; s.lastStatSig = '';
-    s.send({ t: 'welcome', id: s.id, world: this.name, seed: g.meta.seed, genVersion: GEN_VERSION, op: s.op, dim: s.dim, time: g.time, ticks: g.ticks,
-      player: p.serialize(), health: p.health, weather: this.weatherState(), flags: g.flags, dawnRestored: g.dawnRestored, worldSpawn: g.worldSpawn,
-      wl: [...waterlogged], players: [...this.sessions.values()].filter(o => o.player && o !== s).map(o => o.name) });
+    const op = this.ops.has('*') || this.ops.has(key) || rec.op === true || (this.ops.size === 0 && Object.keys(this.players).length === 1);
+    rec.op = op || rec.op;
+    this.attach(s, { name, key, op, rd: m.rd, data: rec.data });
     this.broadcast({ t: 'chat', text: `${name} joined`, cls: 'sys' }, s);
     this.log(`[mp] + ${name} (${s.conn.remote})`);
+  }
+  // a player enters this server: a fresh join, or (region mode) a hand-off from a neighbouring region
+  attach(s, { name, key, op, rd, data, handoff = false, players = null }) {
+    s.name = name; s.key = key; s.op = !!op; s.rd = Math.max(2, Math.min(32, rd | 0 || 8)); s.simR = this.simR; s.vr = this.vr;
+    const g = this.game, p = g.addSession(s, data);
+    s.teleportOnArrive = !handoff; s.handoff = handoff; s.attachedAt = Date.now();
+    s.lastInvSig = ''; s.lastStatSig = '';
+    // a hand-off is simulated at once: sections still generating only mean no collision checks and no
+    // mob spawns there for a moment (the client keeps walking; nothing to wait for)
+    if (handoff) { p.frozen = false; s.handoff = false; s.lastMoveTick = g.ticks - 20; this.arrived(s); return p; }
+    s.sendBig({ t: 'welcome', id: s.id, world: this.name, seed: g.meta.seed, genVersion: GEN_VERSION, op: s.op, dim: s.dim, time: g.time, ticks: g.ticks,
+      player: p.serialize(), health: p.health, weather: this.weatherState(), flags: g.flags, dawnRestored: g.dawnRestored, worldSpawn: g.worldSpawn,
+      mods: g.mods.manifest?.() || [], packs: (this.packs || []).map(({ id, name, file, hash }) => ({ id, name, file, hash })), wl: [...waterlogged], players: players || [...this.sessions.values()].filter(o => o.player && o !== s).map(o => o.name) });
+    return p;
   }
   leave(s) {
     if (!this.sessions.has(s.id)) return;
     this.sessions.delete(s.id);
     if (!s.player) return;
     this.game.removeSession(s);
+    if (this.region) { this.region.emit({ t: 'left', sid: s.id, key: s.key, data: this.game.saveSession(s) }); return; }
     this.players[s.key].data = this.game.saveSession(s);
     try { this.store.savePlayers(this.players); } catch (e) { this.log('[mp] save players', e.message); }
     this.broadcast({ t: 'chat', text: `${s.name} left`, cls: 'sys' });
     this.log(`[mp] - ${s.name}`);
   }
-  broadcast(o, except, filter) { const t = enc(o); for (const s of this.sessions.values()) if (s.player && s !== except && (!filter || filter(s))) s.send(t); }
+  broadcast(o, except, filter) { const t = enc(o); if (this.region && !filter) { this.region.emit({ t: 'bcast', d: t, except: except?.id }); return; } for (const s of this.sessions.values()) if (s.player && s !== except && (!filter || filter(s))) s.send(t); }
   broadcastChat(text) { this.broadcast({ t: 'chat', text, cls: 'sys' }); }
 
   // ---------- client messages ----------
@@ -165,13 +233,23 @@ export class MPServer {
       case 'sync': this.sync(s, m); break;
       case 'chat': this.chat(s, String(m.text || '').slice(0, 256)); break;
       case 'respawn': if (s.player.dead) g.withSession(s, () => g.respawn()); break;
+      // the in-game editor (src/editor): operators only, at most 16384 blocks a message, ids the server knows
+      case 'wedit': {
+        if (!s.op) { s.send({ t: 'chat', text: 'Only operators can use the editor here.', cls: 'sys' }); break; }
+        const w = g.worlds[m.dim | 0], L = Array.isArray(m.list) ? m.list : [];
+        if (!w || L.length > 4 * 16384 || L.length % 4) break;
+        const list = [];
+        for (let i = 0; i < L.length; i += 4) { const [x, y, z, b] = [L[i], L[i + 1], L[i + 2], L[i + 3]]; if ([x, y, z, b].every(Number.isInteger) && (b === 0 || ITEMS[b]?.isBlock || BLOCKS[b])) list.push([x, y, z, b]); }
+        if (list.length) w.setMany(list);
+        break;
+      }
     }
   }
   sendColumns(s, m) {
     const w = this.game.worlds[m.dim | 0]; if (!w || !Array.isArray(m.cols)) return;
     const out = {};
     for (const c of m.cols.slice(0, 1024)) { if (!Array.isArray(c)) continue; const [cx, cz] = c; out[cx + ',' + cz] = w.editsForColumn(cx | 0, cz | 0); }
-    s.send({ t: 'cols', dim: w.dim, cols: out });
+    s.sendBig({ t: 'cols', dim: w.dim, cols: out });
   }
   chat(s, text) {
     if (!text) return;
@@ -180,6 +258,8 @@ export class MPServer {
     if (cmd === 'who' || cmd === 'list') return say('Online: ' + [...this.sessions.values()].filter(o => o.player).map(o => o.name).join(', '));
     if (cmd === 'seed') return say('Seed: ' + g.meta.seed);
     if (!s.op) return say('Only operators can use /' + cmd + ' here. Try /who or /seed.');
+    // /surface x z: stand on the ground at x z (load tests spread bots over the world with it)
+    if (cmd === 'surface') { const x = +a[0], z = +a[1]; if (![x, z].every(Number.isFinite)) return say('/surface x z'); const h = g.gen.lodSample(s.dim, x, z).h; g.withSession(s, () => { const p = s.player; p.pos.set(Math.floor(x) + 0.5, Math.ceil(Math.max(h, g.gen.lodSample(s.dim, x, z).water ?? h)) + 1, Math.floor(z) + 0.5); p.prev.copy(p.pos); p.vel.set(0, 0, 0); p.frozen = true; }); return; }
     if (cmd === 'save') { const n = this.saveSync(); return say(`Saved (${n} regions).`); }
     if (cmd === 'kick') { const o = [...this.sessions.values()].find(o => o.key === String(a.join(' ')).toLowerCase()); if (o) { o.send({ t: 'err', why: 'kicked by ' + s.name }); o.conn.close(4003, 'kicked'); } return say(o ? 'Kicked ' + o.name : 'No such player'); }
     if (cmd === 'op') { const k = a.join(' ').toLowerCase(); if (this.players[k]) { this.players[k].op = true; for (const o of this.sessions.values()) if (o.key === k) o.op = true; } return say('Op: ' + k); }
@@ -221,31 +301,65 @@ export class MPServer {
 
   // ---------- per tick ----------
   step() {
-    const g = this.game;
-    g.tick();
+    const g = this.game, R = this.region;
+    if (!R) for (const s of this.sessions.values()) s.conn.cork?.();
+    try { this.stepInner(); } finally { if (!R) for (const s of this.sessions.values()) s.conn.uncork?.(); }
+  }
+  stepInner() {
+    const g = this.game, R = this.region;
+    try { g.tick(); } catch (e) { this.stats.tickErrors = (this.stats.tickErrors || 0) + 1; if (this.stats.tickErrors < 5 || this.stats.tickErrors % 1000 === 0) this.log('[mp] tick error', e.stack || e); }   // a broken behaviour must not silence the network
     this.stats.ticks++;
-    // block edits: everyone in the realm whose view reaches them
+    // block edits of this tick: one binary batch per realm (region mode: the gateway routes them)
     for (const w of g.worlds) {
       if (!w.outbox.length) continue;
       const list = w.outbox; w.outbox = [];
+      if (R) { const flat = []; for (const e of list) flat.push(e[0], e[1], e[2], e[3]); R.emit({ t: 'edits', dim: w.dim, list: flat }); continue; }
       for (const s of this.sessions.values()) {
         if (!s.player || s.dim !== w.dim) continue;
-        const R = (s.rd + 2) * 16, px = s.player.pos.x, pz = s.player.pos.z, flat = [];
-        for (const [x, y, z, b] of list) if (Math.abs(x - px) <= R && Math.abs(z - pz) <= R) flat.push(x, y, z, b);
-        if (flat.length) s.send({ t: 'edits', dim: w.dim, list: flat });
+        const RR = (s.rd + 2) * 16, px = s.player.pos.x, pz = s.player.pos.z, flat = [];
+        for (const [x, y, z, b] of list) if (Math.abs(x - px) <= RR && Math.abs(z - pz) <= RR) flat.push(x, y, z, b);
+        if (flat.length) s.send(encodeEdits(w.dim, flat));
       }
     }
     if (this.wlOut.length) { this.broadcast({ t: 'wl', cells: this.wlOut }); this.wlOut = []; }
-    const snap = g.ticks % 2 === 0, states = snap ? this.entityStates() : null;
+    const snap = g.ticks % 2 === 0, grid = snap ? this.entityGrid() : null;
     for (const s of this.sessions.values()) {
       if (!s.player) continue;
       this.checkPreds(s);
       if (g.ticks % 2 === 1) this.pushPlayer(s);
-      if (snap) this.sendSnap(s, states[s.dim]);
+      if (snap) this.sendSnap(s, grid[s.dim]);
     }
-    if (g.ticks % 20 === 0) this.broadcast({ t: 'time', time: g.time, ticks: g.ticks, weather: this.weatherState(), dawn: g.dawnRestored });
+    if (R) {
+      if (g.ticks % 2 === 0 && this.sessions.size) {   // where everyone is: the gateway does player-to-player visibility
+        const pos = [];
+        for (const s of this.sessions.values()) { if (!s.player) continue; const p = s.player, c = s.ctx; pos.push(s.id, s.dim, +p.pos.x.toFixed(3), +p.pos.y.toFixed(3), +p.pos.z.toFixed(3), +p.yaw.toFixed(3), +p.pitch.toFixed(3), (p.hurtTime > 0 ? EF.hurt : 0) | (p.dead ? EF.dead : 0) | (p.onGround ? EF.ground : 0) | (p.sneak ? EF.sneak : 0) | (c.swing > 0 ? EF.swing : 0) | (p.burnT > 0 ? EF.burning : 0), +p.health.toFixed(1)); }
+        R.emit({ t: 'pos', list: pos });
+      }
+      if (g.ticks % 10 === 5) this.checkHandoffs();
+      if (g.ticks % 20 === 0 && R.index === 0) R.emit({ t: 'time', time: g.time, ticks: g.ticks, weather: this.weatherState(), dawn: g.dawnRestored });
+    } else if (g.ticks % 20 === 0) this.broadcast({ t: 'time', time: g.time, ticks: g.ticks, weather: this.weatherState(), dawn: g.dawnRestored });
+    if (g.ticks % 20 === 10) this.store.flushLog();
     if (g.ticks % this.autosaveTicks === 0 && (g.saveDirty || this.sessions.size)) { const a = performance.now(); this.saveSync(); this.log(`[mp] autosave ${(performance.now() - a).toFixed(0)} ms`); }
   }
+  // region mode: a player more than 4 blocks into a cell another server owns moves there
+  checkHandoffs() {
+    const R = this.region, g = this.game;
+    for (const s of [...this.sessions.values()]) {
+      const p = s.player; if (!p || p.frozen || p.dead || s.uiOpen) continue;
+      const to = ownerOf(s.dim, p.pos.x, p.pos.z, R.cell, R.count);
+      if (to === R.index) continue;
+      const ok = [[4, 0], [-4, 0], [0, 4], [0, -4]].every(([dx, dz]) => ownerOf(s.dim, p.pos.x + dx, p.pos.z + dz, R.cell, R.count) === to);
+      if (!ok) continue;
+      // the client forgets this server's mobs and drops; the next server sends its own
+      const b = new SnapBuilder(g.ticks, s.base); b.prune(new Set()); if (b.n) s.send(b.finish());
+      this.sessions.delete(s.id);
+      g.removeSession(s);
+      R.emit({ t: 'handoff', sid: s.id, to, at: Date.now(), info: { name: s.name, key: s.key, op: s.op, rd: s.rd, data: g.saveSession(s), lastInvSig: s.lastInvSig, lastStatSig: s.lastStatSig } });
+    }
+  }
+  arrived(s) { if (this.region && s.attachedAt) this.region.emit({ t: 'arrived', sid: s.id, at: Date.now() }); }
+  // the gateway relays edits applied by other region servers
+  remoteEdits(dim, flat) { const w = this.game.worlds[dim]; if (!w) return; const list = []; for (let i = 0; i + 3 < flat.length; i += 4) list.push([flat[i], flat[i + 1], flat[i + 2], flat[i + 3]]); w.setMany(list, { remote: true }); }
   weatherState() { const ws = this.game.systems.find(s => s.name === 'weather'); try { return ws?.save?.() || null; } catch { return null; } }
   pushPlayer(s) {
     const p = s.player;
@@ -268,32 +382,38 @@ export class MPServer {
     }
     if (fix.length) { this.stats.corrections += fix.length / 4; s.send({ t: 'set', dim: s.dim, list: fix }); }
   }
-  entId(o) { let id = this.entIds.get(o); if (!id) this.entIds.set(o, id = this.nextEnt++); return id; }
-  // every visible thing per realm, as snapshot records
-  entityStates() {
-    const g = this.game, out = [[], [], []];
+  entId(o) { let id = this.entIds.get(o); if (!id) this.entIds.set(o, id = this.idBase + this.nextEnt++); return id; }
+  // every visible thing per realm as snapshot records, in a 32-block grid for the per-client queries
+  entityGrid() {
+    const g = this.game, out = [new Map(), new Map(), new Map()], C = 32;
+    const put = (d, e) => { const k = Math.floor(e.x / C) + ',' + Math.floor(e.z / C); let a = out[d].get(k); if (!a) out[d].set(k, a = []); a.push(e); };
     for (let d = 0; d < 3; d++) {
-      const E = g.ents[d], a = out[d];
-      for (const e of E.list) a.push({ id: e.id, kind: KIND.mob, type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, yaw: e.yaw, pitch: 0, hp: e.health,
+      const E = g.ents[d];
+      if (!E.list.length && !E.drops.length && !E.projectiles.length && !this.sessions.size) continue;
+      for (const e of E.list) put(d, { id: this.idBase + e.id, kind: KIND.mob, type: e.type, x: e.pos.x, y: e.pos.y, z: e.pos.z, yaw: e.yaw, pitch: 0, hp: e.health,
         flags: (e.hurt > 0 ? EF.hurt : 0) | (e.dead ? EF.dead : 0) | (e.onGround ? EF.ground : 0) | (e.age < 0 ? EF.baby : 0) | (e.burn > 0 ? EF.burning : 0) | (e.attackAnim > 0 ? EF.swing : 0) | (e.ai?.fuse > 0 ? EF.fuse : 0) });
-      for (const dr of E.drops) a.push({ id: this.entId(dr), kind: KIND.drop, type: String(dr.id), x: dr.pos.x, y: dr.pos.y, z: dr.pos.z, yaw: 0, hp: 0, flags: 0, n: Math.min(255, dr.n) });
-      for (const pr of E.projectiles) { const v = pr.vel; a.push({ id: this.entId(pr), kind: KIND.proj, type: pr.kind, x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, yaw: Math.atan2(-v.x, -v.z), pitch: Math.atan2(v.y, Math.hypot(v.x, v.z)), hp: 0, flags: pr.stuck ? EF.ground : 0 }); }
+      for (const dr of E.drops) put(d, { id: this.entId(dr), kind: KIND.drop, type: String(dr.id), x: dr.pos.x, y: dr.pos.y, z: dr.pos.z, yaw: 0, hp: 0, flags: 0, n: Math.min(255, dr.n) });
+      for (const pr of E.projectiles) { const v = pr.vel; put(d, { id: this.entId(pr), kind: KIND.proj, type: pr.kind, x: pr.pos.x, y: pr.pos.y, z: pr.pos.z, yaw: Math.atan2(-v.x, -v.z), pitch: Math.atan2(v.y, Math.hypot(v.x, v.z)), hp: 0, flags: pr.stuck ? EF.ground : 0 }); }
     }
-    for (const s of this.sessions.values()) {
+    if (!this.region) for (const s of this.sessions.values()) {   // players (region mode: the gateway sends players)
       if (!s.player) continue;
       const p = s.player, c = s.ctx;
-      out[s.dim].push({ id: 2_000_000 + s.id, kind: KIND.player, type: s.name, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, pitch: p.pitch, hp: p.health,
+      put(s.dim, { id: PLAYER_ID0 + s.id, kind: KIND.player, type: s.name, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, pitch: p.pitch, hp: p.health,
         flags: (p.hurtTime > 0 ? EF.hurt : 0) | (p.dead ? EF.dead : 0) | (p.onGround ? EF.ground : 0) | (p.sneak ? EF.sneak : 0) | (c.swing > 0 ? EF.swing : 0) | (p.burnT > 0 ? EF.burning : 0), self: s });
     }
     return out;
   }
-  sendSnap(s, list) {
-    const b = new SnapBuilder(this.game.ticks, s.base), seen = new Set(), p = s.player.pos, R2 = this.entityRadius ** 2, PR2 = (s.rd * 16) ** 2;
-    for (const e of list) {
-      if (e.self === s) continue;
-      const d2 = (e.x - p.x) ** 2 + (e.z - p.z) ** 2;
-      if (d2 > (e.kind === KIND.player ? PR2 : R2) || Math.abs(e.y - p.y) > 96) continue;
-      seen.add(e.id); b.put(e);
+  sendSnap(s, grid) {
+    const b = new SnapBuilder(this.game.ticks, s.base), seen = new Set(), p = s.player.pos, R = this.entityRadius, R2 = R * R, PR = Math.min(s.rd * 16, 256), PR2 = PR * PR, C = 32;
+    const reach = Math.ceil(Math.max(R, this.region ? 0 : PR) / C), cx = Math.floor(p.x / C), cz = Math.floor(p.z / C);
+    for (let dz = -reach; dz <= reach; dz++) for (let dx = -reach; dx <= reach; dx++) {
+      const a = grid.get((cx + dx) + ',' + (cz + dz)); if (!a) continue;
+      for (const e of a) {
+        if (e.self === s) continue;
+        const d2 = (e.x - p.x) ** 2 + (e.z - p.z) ** 2;
+        if (d2 > (e.kind === KIND.player ? PR2 : R2) || Math.abs(e.y - p.y) > 96) continue;
+        seen.add(e.id); b.put(e);
+      }
     }
     b.prune(seen);
     if (b.n) s.send(b.finish());

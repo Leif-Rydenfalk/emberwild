@@ -5,6 +5,7 @@
 // Each cell draws its kind from the land it finds (biome, height, roads, water) and its own state
 // (fallen, besieged, rebuilding, held / living); sites keep apart only enough not to overlap.
 import { hash3 } from '../noise.js';
+import { ESTATE_R } from './estate.js';
 import { parentBiome, biomeGroup } from './palette.js';
 
 const SEA = 120;
@@ -13,7 +14,8 @@ const BIOME_OK = b => !/ocean|river/.test(b) && !['snowy_peaks', 'mushroom_isles
 
 // ---- realms: a region of 4 x 4 landmark cells under one power, a capital city, its towns and castles,
 // one banner, one fate (fallen, or rebuilding), and the old roads between them ----
-export const REALM = 4;
+import { REALM } from './realm_grid.js';
+export { REALM };
 export function realmOf(st, rx, rz) {
   const key = 'realm' + rx + ',' + rz;
   if (st.sites.has(key)) return st.sites.get(key);
@@ -25,10 +27,10 @@ export function realmOf(st, rx, rz) {
     if (members.length >= 3) {
       const cxr = (rx + 0.5) * REALM * 640, czr = (rz + 0.5) * REALM * 640;
       const cap = (towns.length ? towns : members).reduce((a, b) => Math.hypot(a.x - cxr, a.z - czr) < Math.hypot(b.x - cxr, b.z - czr) ? a : b);
-      R = { rx, rz, heraldry: Math.floor(hash3(rx, 2, rz, st.seed + 9191) * 4), state: hash3(rx, 3, rz, st.seed + 9191) < 0.5 ? 'fallen' : 'rebuilding', capital: [cap.gx, cap.gz], members: members.map(m => [m.gx, m.gz, m.x, m.z]) };
+      R = { rx, rz, heraldry: Math.floor(hash3(rx, 2, rz, st.seed + 9191) * 4), state: hash3(rx, 3, rz, st.seed + 9191) < 0.15 ? 'fallen' : hash3(rx, 4, rz, st.seed + 9191) < 0.2 ? 'rebuilding' : 'held', capital: [cap.gx, cap.gz], members: members.map(m => [m.gx, m.gz, m.x, m.z]) };
     }
   }
-  if (st.sites.size > 40000) st.sites.clear();
+  if (st.sites.size > 150000) st.sites.clear();   // same cap as structures.js SITE_CACHE
   st.sites.set(key, R);
   return R;
 }
@@ -39,8 +41,8 @@ export function landmarkSite(st, gx, gz, raw = false) {
   if (R) {
     s.realm = [R.rx, R.rz]; s.heraldry = R.heraldry;
     if (R.capital[0] === gx && R.capital[1] === gz) {   // the capital: a city, held or being rebuilt
-      s.capital = true; s.size = 'city'; s.state = R.state === 'rebuilding' ? 'held' : 'rebuilding'; s.living = true; s.kind = s.type === 'landmark' && (s.kind === 'castle' || s.kind === 'manor') ? 'settlement' : 'settlement'; s.r = 130; s.foot = 230;
-    } else if (s.state !== 'besieged') { s.state = R.state; s.living = R.state === 'rebuilding' && hash3(gx, 5, gz, st.seed) < 0.4; if (s.kind === 'settlement' || s.kind === 'village_ruin') s.kind = s.living ? 'settlement' : 'village_ruin'; }
+      s.capital = true; s.size = 'city'; s.state = R.state === 'fallen' ? 'rebuilding' : 'held'; s.living = true; s.kind = s.type === 'landmark' && (s.kind === 'castle' || s.kind === 'manor') ? 'settlement' : 'settlement'; s.r = 130; s.foot = 230;
+    } else if (s.state !== 'besieged') { s.state = R.state === 'fallen' && s.kind === 'castle' && hash3(gx, 6, gz, st.seed) < 0.4 ? 'occupied' : R.state; s.living = R.state === 'held' || (R.state === 'rebuilding' && hash3(gx, 5, gz, st.seed) < 0.6); if (s.kind === 'settlement' || s.kind === 'village_ruin') s.kind = s.living ? 'settlement' : 'village_ruin'; }
   }
   return s;
 }
@@ -57,10 +59,10 @@ function landmarkBase(st, gx, gz) {
     const prom = c.h - ring, u = h(40 + k);
     // high ground calls for a castle; open low land for a town
     const kind = prom > 6 ? (u < 0.8 ? 'castle' : 'manor') : pickW(u, [['castle', 40], ['town', 40], ['manor', 12], ['castle', 8]]);
-    const id = (gx * 92821 + gz * 68917 + 31) | 0, state = pickW(h(60), kind === 'town' ? [['fallen', 30], ['rebuilding', 30], ['besieged', 10], ['held', 30]] : [['fallen', 45], ['rebuilding', 25], ['besieged', 10], ['held', 20]]);
+    const id = (gx * 92821 + gz * 68917 + 31) | 0, state = pickW(h(60), kind === 'town' ? [['fallen', 10], ['rebuilding', 15], ['besieged', 3], ['held', 72]] : [['fallen', 9], ['occupied', Math.hypot(x, z) > 2500 ? 8 : 2], ['rebuilding', 12], ['besieged', 4], ['held', 70]]);
     if (kind === 'castle') {
       const size = pickW(h(61), [['small', 20], ['medium', 35], ['large', 28], ['huge', 17]]);
-      return { type: 'landmark', kind: 'castle', x, z, y: c.h, r: { small: 30, medium: 45, large: 70, huge: 120 }[size], foot: { small: 45, medium: 70, large: 100, huge: 160 }[size], size, state, living: state === 'held', id, gx, gz };
+      return { type: 'landmark', kind: 'castle', x, z, y: c.h, r: { small: 30, medium: 45, large: 70, huge: 120 }[size], foot: { small: 45, medium: 70, large: 100, huge: 160 }[size] + ESTATE_R[size], size, state, living: state === 'held', id, gx, gz, estate: true };   // the castle and its estate (estate.js)
     }
     if (kind === 'town') {
       const size = pickW(h(62), [['hamlet', 15], ['village', 40], ['town', 32], ['city', 13]]), living = state === 'held' || (state === 'rebuilding' && h(63) < 0.5);
@@ -77,7 +79,7 @@ export function waysideSite(st, gx, gz) {
   if (h(1) > 0.95) return null;
   for (let k = 0; k < 3; k++) {
     const x = Math.round(gx * C + 16 + h(2 + k) * (C - 32)), z = Math.round(gz * C + 16 + h(20 + k) * (C - 32)), c = g.col(x, z);
-    const bn = g.biomes[c.biome].name, u = h(40 + k), id = (gx * 31337 + gz * 7919 + 77) | 0, living = h(70) < 0.25;
+    const bn = g.biomes[c.biome].name, u = h(40 + k), id = (gx * 31337 + gz * 7919 + 77) | 0, living = h(70) < 0.8;   // wayside homes and inns are mostly lived in
     if ((bn === 'beach' || parentBiome(bn) === 'beach' || /beach|shore/.test(bn)) && c.water < 0) { if (u < 0.3) return { type: 'wayside', kind: 'lighthouse', x, z, y: c.h, r: 12, foot: 14, id, living, gx, gz }; continue; }
     if (c.water >= 0 || c.h <= SEA || !BIOME_OK(bn)) continue;
     if (g._slope(x, z, c.h) > 3) continue;
@@ -87,10 +89,10 @@ export function waysideSite(st, gx, gz) {
     let kind;
     if (nearRoad) kind = pickW(u, [['inn', 22], ['waystation', 30], ['shrine', 25], ['homestead', 15], ['tower', 8]]);
     else if (nearWater) kind = pickW(u, [['fishing_hut', 40], ['homestead', 30], ['shrine', 10], ['waystation', 10], ['tower', 10]]);
-    else kind = pickW(u, [['homestead', 28], ['tower', 12], ['hall', 6], ['castle', 6], ['shrine', 10], ['waystation', 8], ['burned_farmstead', 7], ['plague_pit', 3], ['battlefield', 3], ['siege_camp', 2], ['desert_well', biomeGroup(bn) === 'desert' ? 12 : 0]]);
+    else kind = pickW(u, [['homestead', 28], ['tower', 12], ['hall', 6], ['castle', 6], ['shrine', 10], ['waystation', 8], ['burned_farmstead', 2], ['plague_pit', 1], ['battlefield', 1.5], ['siege_camp', 1], ['desert_well', biomeGroup(bn) === 'desert' ? 12 : 0]]);
     const s = { type: 'wayside', kind, x, z, y: c.h, r: 16, id, living, gx, gz };
-    if (kind === 'homestead') { s.vacant = h(71) < 0.3; s.living = !s.vacant && living; s.foot = 34; }
-    if (kind === 'castle') { s.size = 'small'; s.state = pickW(h(72), [['fallen', 50], ['rebuilding', 25], ['held', 25]]); s.living = s.state === 'held'; s.foot = 45; s.r = 30; }
+    if (kind === 'homestead') { s.vacant = h(71) < 0.12; s.living = !s.vacant && living; s.foot = 34; }
+    if (kind === 'castle') { s.size = 'small'; s.state = pickW(h(72), [['fallen', 10], ['occupied', Math.hypot(x, z) > 2500 ? 7 : 2], ['rebuilding', 13], ['held', 70]]); s.living = s.state === 'held'; s.foot = 45; s.r = 30; }
     if (kind === 'inn') s.foot = 30;
     if (kind === 'tower' || kind === 'hall') s.foot = 26;
     return s;

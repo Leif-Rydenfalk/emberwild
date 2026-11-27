@@ -35,7 +35,7 @@ export function house(plan, s) {
   const doorD = s.door, [ddx, ddz] = DIRS[doorD];
   const doorX = ddx ? (ddx > 0 ? s.x1 : s.x0) : (s.doorOff ?? ((s.x0 + s.x1) >> 1)), doorZ = ddz ? (ddz > 0 ? s.z1 : s.z0) : (s.doorOff ?? ((s.z0 + s.z1) >> 1));
   const boarded = flags.boarded && !living;
-  const roofLoss = living ? 0 : Math.min(1, (flags.roofLoss || 0.15) * sev * (flags.burn ? 1.3 : 1) + (story?.age === 'ruined' ? 0.35 : 0));
+  const roofLoss = living ? (s.roofWear || 0) : Math.min(1, (flags.roofLoss || 0.15) * sev * (flags.burn ? 1.3 : 1) + (story?.age === 'ruined' ? 0.35 : 0));
   const winEvery = s.winEvery || 3;
   // walls of every floor
   plan.op(tx0, y, tz0, tx1, top, tz1, c => {
@@ -65,7 +65,7 @@ export function house(plan, s) {
           // door
           if (f === 0 && x === doorX && z === doorZ && (k === 1 || k === 2)) blk = boarded ? P.plank(x, yy, z) : living ? DOOR(ddx ? 1 : 0, k - 1) : 0;
           if (f === 0 && x === doorX && z === doorZ && k === 3) blk = P.trim(x, yy, z);
-          if (D && D.on && !D.keep(x, yy, z, top, y)) blk = 0;
+          if (D && D.on && !D.keep(x, yy, z, 1e9, y)) blk = 0;
           c.set(x, yy, z, blk);
         }
       });
@@ -130,7 +130,7 @@ export function house(plan, s) {
       const cross = axisX ? ((iz0 + iz1) >> 1) : ((ix0 + ix1) >> 1);
       plan.op(axisX ? mid : ix0, fy + 1, axisX ? iz0 : mid, axisX ? mid : ix1, fy + fh - 1, axisX ? iz1 : mid, c => c.box(axisX ? mid : ix0, fy + 1, axisX ? iz0 : mid, axisX ? mid : ix1, fy + fh - 1, axisX ? iz1 : mid, (x, yy, z) => {
         const onDoor = (axisX ? z : x) === cross && yy <= fy + 2;
-        return onDoor ? 0 : (D && D.on && !D.keep(x, yy, z, top, y)) ? 0 : P.plank(x, yy, z);
+        return onDoor ? 0 : (D && D.on && !D.keep(x, yy, z, 1e9, y)) ? 0 : P.plank(x, yy, z);
       }));
       const dA = axisX ? [mid - 1, cross] : [cross, mid - 1], dB = axisX ? [mid + 1, cross] : [cross, mid + 1];
       furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]) }, types[0], story, { work: s.work });

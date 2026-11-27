@@ -125,7 +125,7 @@ function usable(id, world, place) {
 }
 const facing = game => { const fx = -Math.sin(game.player.yaw), fz = -Math.cos(game.player.yaw); return { fx, fz, xMajor: Math.abs(fx) > Math.abs(fz) }; };
 const drop = (game, id, n, x, y, z, extra) => { if (game.player.mode !== 'creative') game.entities.dropItem(id, n, x + 0.5, y + 0.5, z + 0.5, extra); };
-const give = (game, s) => { const left = game.player.give(s.id, s.n, s.banner || s.ench ? { banner: s.banner, ench: s.ench, dmg: s.dmg } : null); if (left) game.entities.dropItem(s.id, left, game.player.pos.x, game.player.pos.y + 1, game.player.pos.z); };
+const give = (game, s) => { const left = game.player.give(s.id, s.n, s.banner || s.ench ? { banner: s.banner, ench: s.ench, dmg: s.dmg } : null); if (left && game.stash?.([{ ...s, n: left }])) return; if (left) game.entities.dropItem(s.id, left, game.player.pos.x, game.player.pos.y + 1, game.player.pos.z); };
 
 // ---------------------------------------------------------------- behaviours
 export function attachBehaviours() {
@@ -250,7 +250,7 @@ BE_TICK.hive = (game, be) => { if (be.honey < HONEY_MAX && Math.random() < HONEY
 
 // ---------------------------------------------------------------- rendering (main thread)
 function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
-function tex(game, c) { const T = game.THREE, t = new T.CanvasTexture(c); t.magFilter = t.minFilter = T.NearestFilter; t.generateMipmaps = false; return t; }
+function tex(game, c) { const T = game.THREE, t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; t.magFilter = t.minFilter = T.NearestFilter; t.generateMipmaps = false; return t; }
 const NORMALS = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
 const yawFor = a => [Math.PI / 2, -Math.PI / 2, 0, Math.PI][a];
 export function signCanvasLines(text) { return (text || []).slice(0, 4).map(l => String(l || '').slice(0, 15)); }
