@@ -69,8 +69,8 @@ This README is the single source for features, plan and architecture. Update it 
 What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
 
 **Bugs (fix first)**
-- Chunk jobs fail in the worker: `Cannot read properties of undefined (reading 'maxTop') at _slice`, leaving holes and broken chunks; failed jobs must retry. (Engine builder was mid-fix when paused.)
-- "World not playable after 60 s" loading stalls (seen on v0.46.4 and v0.48.0).
+- Chunk jobs fail in the worker: `Cannot read properties of undefined (reading 'maxTop') at _slice` (column cache outlives its surface record after 512 columns). Fixed in the working tree, not yet published: worker regenerates such columns and retries failed jobs (`test/jobretry.test.mjs`). Proper fix still open in `src/worldgen.js` `_surfOf` (lead.emberwild's file): drop the `_cols` entry when the record is missing.
+- "World not playable after 60 s" loading stalls: fixed in the working tree, not yet published (every worker job answers; unanswered columns are re-requested after 20 s). Needs smoke + full suite before publishing.
 - Sound: `this.far.tick is not a function` (far calls). (Sound builder was mid-fix when paused.)
 - "Countless rendering bugs": collect specifics (water edges, seams, flicker); the white flash on chunk reload and water flow glitches had fixes in v0.46.x that are unverified in play.
 - Stutter while exploring and in caves: render submission (~11 ms CPU/frame), worker message handling and GC still open; the named spike tracker in perf samples shows what is left.
