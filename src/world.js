@@ -110,6 +110,18 @@ uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform 
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
 uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN;
+uniform sampler2D lightTex; uniform float lightOn;   // traced local light at low resolution (shadows.js LIGHT_F)
+vec3 vibLights(float myDist){
+  vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
+  vec3 acc = vec3(0.0); float wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    vec4 s = texelFetch(lightTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
+    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(s.a - myDist) * 4.0 / max(myDist * 0.02, 0.15));
+    acc += s.rgb * w; wsum += w;
+  }
+  return wsum > 1e-4 ? acc / wsum : vec3(0.0);
+}
 float visTo(vec3 from, vec3 to){
   vec3 ro = from - volMin, d = to - from; float len = length(d); vec3 rd = d / max(len, 1e-4);
   ivec3 cell = ivec3(floor(ro)), goal = ivec3(floor(to - volMin)), stp = ivec3(sign(rd));
@@ -391,21 +403,16 @@ void main() {
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
-  bool vibL = vibOn > 0.5 && vFog < 18.0 && !(an > 1.5 && an < 2.5);   // traced lights: near, opaque surfaces only (cost)
+  bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);   // traced lights (low-res pass): opaque surfaces within 40 blocks
   vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
     float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
-    if (vibL && h > 0.0) { h *= visTo(pT + Nf * 0.02, heldLight.xyz) * (0.35 + 0.65 * max(dot(Nf, normalize(heldLight.xyz - pT)), 0.0)); traced += heldLightColor * h * h * 2.8; anyL = true; }
+    if (vibL && lightOn > 0.5 && h > 0.0) anyL = true;   // traced at low resolution (vibLights below)
     else blk = max(blk, heldLightColor * h);
   }
-  if (vibL) for (int i = 0; i < 8; i++) {
-    if (float(i) >= pLightN) break;
-    vec4 L = pLights[i]; float d = distance(pT, L.xyz);
-    if (d > L.w) continue;
-    anyL = true;
-    float f = 1.0 - d / L.w; f *= f;
-    float nl = 0.35 + 0.65 * max(dot(Nf, normalize(L.xyz - pT)), 0.0);
-    traced += pLightCol[i].rgb * f * nl * visTo(pT + Nf * 0.02, L.xyz) * 2.8;
+  if (vibL && lightOn > 0.5) {
+    for (int i = 0; i < 8; i++) { if (float(i) >= pLightN) break; if (distance(pT, pLights[i].xyz) < pLights[i].w) { anyL = true; break; } }
+    if (anyL) traced = vibLights(vFog);
   }
   blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
   float bmax = max(blk.r, max(blk.g, blk.b));
@@ -589,7 +596,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };

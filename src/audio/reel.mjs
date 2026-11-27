@@ -32,7 +32,7 @@ const ctx = a.ctx;
 const man = JSON.parse(readFileSync(resolve(SFX, 'manifest.json')));
 for (const [name, e] of Object.entries(man)) a.bank.set(name, e.files.map(f => {
   const raw = execFileSync('ffmpeg', ['-v', 'error', '-i', resolve(SFX, f.f), '-ac', '1', '-ar', String(SR), '-f', 'f32le', '-'], { maxBuffer: 64 << 20 });
-  const d = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), b = ctx.createBuffer(1, d.length, SR);
+  const d = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength)), b = ctx.createBuffer(1, d.length, SR);   // an aligned copy
   b.getChannelData(0).set(d); return b;
 }));
 

@@ -102,6 +102,49 @@ void main(){
   gl_FragColor = vec4(ok ? mix(hv.rgb, cur, 0.12) : cur, dist);
 }`;
 
+// Traced local lights at low resolution: per lighting pixel, the held light and the nearest light blocks
+// (lights.js) each get a DDA visibility ray through the volume (12 cells), falloff (1 - d/r)^2 and a facing term,
+// at the texel-snapped surface point. rgb = radiance, a = view distance. The chunk shader samples it depth-aware
+// (it used to trace every light per full-resolution fragment).
+export const LIGHT_F = `
+precision highp sampler3D;
+uniform sampler2D depthTex; uniform highp sampler3D vox; uniform mat4 invVP; uniform vec3 camPos, volMin;
+uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN; uniform vec4 heldLight; uniform vec3 heldLightColor;
+varying vec2 vUv;
+const ivec3 VS = ivec3(${VX}, ${VY}, ${VZ});
+float visTo(vec3 from, vec3 to){
+  vec3 ro = from - volMin, d = to - from; float len = length(d); vec3 rd = d / max(len, 1e-4);
+  ivec3 cell = ivec3(floor(ro)), goal = ivec3(floor(to - volMin)), stp = ivec3(sign(rd));
+  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
+  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
+  float T = 1.0;
+  for (int i = 0; i < 12; i++) {
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
+    if (cell == goal || T < 0.05) break;
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VS))) break;
+    T *= 1.0 - texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(VS))), 0).r;
+  }
+  return T;
+}
+void main(){
+  float z = texture2D(depthTex, vUv).r;
+  if (z >= 0.99999) { gl_FragColor = vec4(0.0, 0.0, 0.0, 65000.0); return; }
+  vec4 h = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = h.xyz / h.w;
+  vec3 n = normalize(cross(dFdx(P), dFdy(P))); if (dot(n, camPos - P) < 0.0) n = -n;
+  vec3 an3 = abs(n), ax = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3); P = mix(floor(P * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, P, ax);
+  float dist = length(P - camPos);
+  vec3 L = vec3(0.0);
+  if (heldLight.w > 0.0) { float d = distance(P, heldLight.xyz), f = clamp(1.0 - d / heldLight.w, 0.0, 1.0); if (f > 0.0) L += heldLightColor * f * f * 2.8 * (0.35 + 0.65 * max(dot(n, normalize(heldLight.xyz - P)), 0.0)) * visTo(P + n * 0.02, heldLight.xyz); }
+  for (int i = 0; i < 8; i++) {
+    if (float(i) >= pLightN) break;
+    vec4 l = pLights[i]; float d = distance(P, l.xyz);
+    if (d > l.w) continue;
+    float f = 1.0 - d / l.w; f *= f;
+    L += pLightCol[i].rgb * f * 2.8 * (0.35 + 0.65 * max(dot(n, normalize(l.xyz - P)), 0.0)) * visTo(P + n * 0.02, l.xyz);
+  }
+  gl_FragColor = vec4(L, dist);
+}`;
+
 export class VoxelShadowPass extends Pass {
   constructor(game, volume, scale = 0.5) {
     super();
@@ -121,11 +164,18 @@ export class VoxelShadowPass extends Pass {
       hist: { value: null }, prevVP: { value: new THREE.Matrix4() }, prevCam: { value: new THREE.Vector3() }, frame: { value: 0 } };
     this.giQuad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.gu, vertexShader: FS_V, fragmentShader: GI_F, depthTest: false, depthWrite: false }));
     this.giOn = true;
+    // traced local lights (shares the world's light arrays)
+    const wu = game.world.uniforms;
+    this.lightRT = gi();
+    this.lu = { depthTex: this.u.depthTex, vox: this.u.vox, invVP: this.u.invVP, camPos: this.u.camPos, volMin: this.u.volMin,
+      pLights: wu.pLights, pLightCol: wu.pLightCol, pLightN: wu.pLightN, heldLight: wu.heldLight, heldLightColor: wu.heldLightColor };
+    this.lightQuad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.lu, vertexShader: FS_V, fragmentShader: LIGHT_F, depthTest: false, depthWrite: false }));
+    if (wu.lightTex) wu.lightTex.value = this.lightRT.texture;
     this._sz = new THREE.Vector2();
   }
   setSize(w, h) {
     const W = Math.max(1, Math.round(w * this.scale)), H = Math.max(1, Math.round(h * this.scale));
-    this.depthRT.setSize(W, H); this.shadowRTs[0].setSize(W, H); this.shadowRTs[1].setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H);
+    this.depthRT.setSize(W, H); this.shadowRTs[0].setSize(W, H); this.shadowRTs[1].setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H); this.lightRT?.setSize(W, H);
     const wu = this.game.world.uniforms; wu.shadowSize?.value.set(W, H); wu.shadowK && (wu.shadowK.value = this.scale);
   }
   render(renderer) {
@@ -154,8 +204,11 @@ export class VoxelShadowPass extends Pass {
       this.gu.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.gu.prevCam.value.copy(cam.position);
       this.gIdx = 1 - this.gIdx; wu.giTex && (wu.giTex.value = dst.texture);
     }
+    // 4. traced local lights (only when there is any: held light or light blocks near)
+    if (wu.pLightN.value > 0 || wu.heldLight.value.w > 0) { renderer.setRenderTarget(this.lightRT); this.lightQuad.render(renderer); wu.lightOn && (wu.lightOn.value = 1); }
+    else if (wu.lightOn) wu.lightOn.value = 0;
     this.u.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.u.prevCam.value.copy(cam.position);
     renderer.setRenderTarget(prev); renderer.autoClear = auto;
   }
-  dispose() { this.depthRT.dispose(); this.shadowRTs.forEach(r => r.dispose()); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); }
+  dispose() { this.depthRT.dispose(); this.shadowRTs.forEach(r => r.dispose()); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); this.lightRT.dispose(); this.lightQuad.dispose(); }
 }

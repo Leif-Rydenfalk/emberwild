@@ -123,8 +123,12 @@ class Game {
     // hand / held item overlay
     this.handScene = new THREE.Scene(); this.handCam = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
     this.handScene.add(new THREE.AmbientLight(0xffffff, 1.4)); const hl = new THREE.DirectionalLight(0xffffff, 1); hl.position.set(-1, 2, 1); this.handScene.add(hl);
-    this.hand = new THREE.Group(); this.handScene.add(this.hand);
-    { const hp = new RenderPass(this.handScene, this.handCam); hp.clear = false; hp.clearDepth = true; hp.ewName = 'hand'; this.composer.insertPass(hp, 1); this.handPass = hp; }
+    // the hand and held items live in the main scene, parented to the camera, drawn last in the transparent list
+    // without depth test (always on top): no extra render pass and no mid-frame depth clear (9.9 ms on Leif's M1
+    // as a separate pass). Lit through the scene's lights scaled by the local light (like mobs, see handLight)
+    this.handRoot = new THREE.Group(); this.handRoot.name = 'hand'; this.camera.add(this.handRoot);
+    this.hand = new THREE.Group(); this.handRoot.add(this.hand);
+    { const hp = new RenderPass(this.handScene, this.handCam); hp.clear = false; hp.clearDepth = true; hp.ewName = 'hand'; hp.enabled = false; this.composer.insertPass(hp, 1); this.handPass = hp; }
     this.audio = new Audio();
     registerTextureVariants();   // texture variants + tint tables (same call in the worker), before the atlas
     registerOrientations();      // facing variants of orientable blocks, ids 4000+ (same call in the worker)
@@ -701,7 +705,8 @@ class Game {
     // the hand is a pass inside the composer (after the scene, before glow and grade): rendering it straight to
     // the screen after the grade cost a full framebuffer reload on tiled GPUs (5.5 ms on Leif's M1), and it now
     // gets the same HDR grade as the world
-    if (this.handPass) this.handPass.enabled = !this.ui.open || !this.ui.screen?.titleScreen;
+    if (this.handPass) this.handPass.enabled = false;
+    this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
     this.composer.render();
   }
 
@@ -770,9 +775,9 @@ class Game {
     const oh = p.offhand?.[0], okey = oh ? 'o' + oh.id : '';
     if (okey !== this.offKey) {
       this.offKey = okey;
-      if (this.offMesh) this.handScene.remove(this.offMesh);
+      if (this.offMesh) this.handRoot.remove(this.offMesh);
       this.offMesh = null;
-      if (oh) { const om = this.itemMesh(oh.id); const isCube = om.geometry.type === 'BoxGeometry'; om.scale.setScalar(isCube ? 0.28 : 0.55); om.position.set(-0.5, -0.38, -0.7); om.rotation.set(0, isCube ? Math.PI / 4 : Math.PI / 2 - 0.3, isCube ? 0 : -Math.PI / 8); this.handScene.add(om); this.offMesh = om; }
+      if (oh) { const om = this.itemMesh(oh.id); const isCube = om.geometry.type === 'BoxGeometry'; om.scale.setScalar(isCube ? 0.28 : 0.55); om.position.set(-0.5, -0.38, -0.7); om.rotation.set(0, isCube ? Math.PI / 4 : Math.PI / 2 - 0.3, isCube ? 0 : -Math.PI / 8); this.handRoot.add(om); this.offMesh = om; }
     }
     if (this.offMesh) this.offMesh.position.y = -0.38 + (this.settings.bob ? Math.abs(Math.sin(p.walkDist * Math.PI)) * 0.02 : 0);
     const m = this.hand.children[0]; if (!m) return;
@@ -797,8 +802,18 @@ class Game {
     const uwF = 0.5 * (wu.uw?.value || 0), floor = 0.35 / Math.max(0.05, wu.exposure.value);
     const hl = (this._handC ||= new THREE.Color()).setRGB(Math.max(L[0] + uwF, floor), Math.max(L[1] + uwF, floor), Math.max(L[2] + uwF, floor));
     const bright = (hl.r + hl.g + hl.b) / 3;
-    this.handScene.children[0].color.copy(hl); this.handScene.children[0].intensity = Math.PI * 0.72;
-    if (this.handScene.children[1]) { this.handScene.children[1].color.copy(hl); this.handScene.children[1].intensity = Math.PI * 0.34; }
+    // the scene lights carry open-sky light (hemi + sun); the hand's colour scales by its own light over that, per
+    // channel (warm by your torch, dark in a cave); its own materials draw on top without depth test
+    const G = Math.max(0.02, this.lightG || openLight(this.world));
+    this.handRoot.traverse(o => {
+      if (!o.isMesh) return;
+      const m0 = o.material;
+      if (!m0.userData.handOwn) {
+        const mm = m0.clone(); mm.userData = { handOwn: true, base: (m0.color || new THREE.Color(1, 1, 1)).clone() };
+        mm.depthTest = false; mm.depthWrite = false; mm.transparent = true; o.material = mm; o.renderOrder = 1000; o.frustumCulled = false;
+      }
+      const b = o.material.userData.base; o.material.color?.setRGB(b.r * hl.r / G, b.g * hl.g / G, b.b * hl.b / G);
+    });
     this.particles.u.light.value = bright * 0.92;
   }
 
