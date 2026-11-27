@@ -111,7 +111,7 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
             keep_alive = lower.contains("keep-alive") || (!http10 && !lower.contains("close"));
         }
     }
-    if len > 4_000_000 {
+    if len > 16_000_000 {
         return None;
     }
     let mut body = vec![0u8; len];
@@ -172,7 +172,7 @@ fn snapshot_api(root: &Path, req: &Req, who: &Who) -> Option<(&'static str, Vec<
     let (bucket, per_min, cap) = match (req.path.as_str(), write) {
         ("/api/metrics", _) => ("metrics", 30, 16_384usize),
         ("/api/snapshot", true) => ("snap", 20, 512 * 1024),
-        ("/api/worldsave", true) => ("wsave", 8, 4_000_000),
+        ("/api/worldsave", true) => ("wsave", 8, 16_000_000),
         ("/api/profile", true) => ("prof", 30, 1_000_000),
         _ => ("read", 60, 0),
     };
