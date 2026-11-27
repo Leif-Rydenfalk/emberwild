@@ -315,7 +315,7 @@ export const SFX_PRESETS = {
   waterSplash:  { name: 'Water Splash',       cat: 'World',  kind: 9, pitch: 1.0,  dur: 0.68, resonance: 0.45, grit: 0.35, brightness: 0.62 },
   potionBubble: { name: 'Alchemy Brew Pop',   cat: 'Magic',  kind: 9, pitch: 1.55, dur: 0.42, resonance: 0.68, grit: 0.15, brightness: 0.72 },
   xpOrb:        { name: 'XP Orb Chime',       cat: 'UI',     kind: 10, pitch: 1.85, dur: 0.52, resonance: 0.74, grit: 0.05, brightness: 0.82 },
-  levelUp:      { name: 'Level Up Fanfare',   cat: 'UI',     kind: 10, pitch: 1.0,  dur: 1.45, resonance: 0.88, grit: 0.08, brightness: 0.86 },
+  levelUp:      { name: 'Level Up (Iron Shield Cathedral)', cat: 'UI', kind: 3, pitch: 0.80, dur: 0.62, resonance: 0.82, grit: 0.56, brightness: 0.66 },
   uiClick:      { name: 'UI Stone Click',     cat: 'UI',     kind: 11, pitch: 1.25, dur: 0.08, resonance: 0.25, grit: 0.35, brightness: 0.65 },
   itemPop:      { name: 'Item Pickup Pop',    cat: 'UI',     kind: 11, pitch: 0.92, dur: 0.11, resonance: 0.45, grit: 0.12, brightness: 0.55 },
 };
