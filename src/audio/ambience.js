@@ -175,7 +175,7 @@ export class Ambience {
     // muffled), so a step outside only opens a filter and moves gains (never a new bed, never a slow fade)
     const wet = e.rain > 0.02 && !e.snow && e.dim === 0, leafy = (s[CAT.LEAVES].w > 0.1) || /forest|taiga|jungle|wood|grove/.test(e.biome || '');
     const inside = !e.exposed, cav = e.cave;
-    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (inside ? (cav > 0.3 ? 0.004 : 0.02) : 0.07) : 0, f: inside ? (cav > 0.3 ? 500 : 900) : 9000 });
+    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (inside ? (cav > 0.3 ? 0.004 : 0.02) : 0.07) : 0, f: inside ? (cav > 0.3 ? 500 : 900) : 6000, rate: 0.9 });   // lower and fuller: more rumble, less hiss
     cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && inside && cav < 0.3 ? 0.06 * e.rain : 0, f: 5000 });
     cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy ? 0.07 * e.rain * (inside ? 0.2 : 1) : 0, f: inside ? 1000 : 9000 });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });

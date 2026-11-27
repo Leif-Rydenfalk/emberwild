@@ -74,7 +74,11 @@ class Biquad extends Node {
     const sr = this.ctx.sampleRate, f = Math.min(sr * 0.49, Math.max(10, this.frequency.fill(this.ctx.t0, this.ctx.dt)[0])), q = this.Q.fill(this.ctx.t0, this.ctx.dt)[0];
     const w = 2 * Math.PI * f / sr, cw = Math.cos(w), sw = Math.sin(w);
     let b0, b1, b2, a0, a1, a2;
-    if (this.type === 'bandpass') { const al = sw / (2 * Math.max(1e-4, q)); b0 = al; b1 = 0; b2 = -al; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }
+    if (this.type === 'lowshelf') {           // RBJ low shelf, S = 1
+      const A = Math.pow(10, this.gain.fill(this.ctx.t0, this.ctx.dt)[0] / 40), al = sw / 2 * Math.SQRT2, sa = 2 * Math.sqrt(A) * al;
+      b0 = A * ((A + 1) - (A - 1) * cw + sa); b1 = 2 * A * ((A - 1) - (A + 1) * cw); b2 = A * ((A + 1) - (A - 1) * cw - sa);
+      a0 = (A + 1) + (A - 1) * cw + sa; a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sa;
+    } else if (this.type === 'bandpass') { const al = sw / (2 * Math.max(1e-4, q)); b0 = al; b1 = 0; b2 = -al; a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al; }
     else { const al = sw / (2 * Math.pow(10, q / 20)); a0 = 1 + al; a1 = -2 * cw; a2 = 1 - al;
       if (this.type === 'highpass') { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2; } else { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2; } }
     b0 /= a0; b1 /= a0; b2 /= a0; a1 /= a0; a2 /= a0;

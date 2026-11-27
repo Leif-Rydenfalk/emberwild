@@ -16,6 +16,7 @@ import { TownScape } from './audio/town.js';
 import { CaveMood, MoodScape, setMoodBank } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
 import { Footwork, feelOf } from './audio/footwork.js';
+import { FarCalls } from './audio/far.js';
 import { Emitters } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
@@ -38,7 +39,7 @@ export const BED_LIFT = 3.5;
 const MAKEUP = 1.4;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
-const FIXED = 19, MUSIC_CAP = 20, BED_CAP = 56;
+const FIXED = 23, MUSIC_CAP = 20, BED_CAP = 56;
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -52,7 +53,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.far = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -75,8 +76,13 @@ export class Audio {
       this.comp = this.mk('gain');                                       // the mix sum: no glue compression (Leif: levels must not pump when other sounds play)
       this.comp.connect(this.limiter);
       this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
-      this.sfxBus = g(1); this.sfxBus.connect(this.muffle);           // world sounds: player actions, world SFX, mobs (software bus gains)
-      this.ambBus = g(1); this.ambBus.connect(this.muffle);           // ambience and weather (static: never ducked)
+      // world sounds: player actions, world SFX, mobs; a gentle low shelf (+2.5 dB under 150 Hz) for weight (Leif: more bassy)
+      this.sfxShelf = this.mk('filter'); this.sfxShelf.type = 'lowshelf'; this.sfxShelf.frequency.value = 150; this.sfxShelf.gain.value = 2.5; this.sfxShelf.connect(this.muffle);
+      this.sfxBus = g(1); this.sfxBus.connect(this.sfxShelf);
+      // close sounds (within ~4 blocks): proximity bass (+3.5 dB under 120 Hz) and less room (40 % of the reverb send)
+      this.nearBus = this.mk('filter'); this.nearBus.type = 'lowshelf'; this.nearBus.frequency.value = 120; this.nearBus.gain.value = 3.5; this.nearBus.connect(this.sfxShelf);
+      this.ambShelf = this.mk('filter'); this.ambShelf.type = 'lowshelf'; this.ambShelf.frequency.value = 160; this.ambShelf.gain.value = 3; this.ambShelf.connect(this.muffle);   // ambience lower and fuller (Leif)
+      this.ambBus = g(1); this.ambBus.connect(this.ambShelf);           // ambience and weather (static: never ducked)
       this.musicFade = g(1); this.musicFade.connect(this.comp);
       this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
       this.uiBus = g(1); this.uiBus.connect(this.comp);                // UI: dry and unmuffled
@@ -84,7 +90,7 @@ export class Audio {
     if (!core) return;
     // reverb on world sounds: two convolvers crossfaded when the room changes, damping, pre-delay (optional)
     const verbOk = step('reverb', () => {
-      this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend);
+      this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.nearSend = g(0.4); this.nearBus.connect(this.nearSend); this.nearSend.connect(this.verbSend); this.ambBus.connect(this.verbSend);
       this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
       this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
       this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
@@ -217,7 +223,7 @@ export class Audio {
     const air = !!(pos && o.air && d > 12), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
     const music = bus === 'music';
     if (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP)) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
-    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
+    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
     if (chain) {
       v.pe = { end: now + 30, n: chain, m: music }; this.live.push(v.pe); this.liveN += chain; if (music) this.musicN += chain;
       let out = v.dest;
@@ -426,7 +432,7 @@ export class Audio {
     if (!this.ctx) return false;
     const list = Array.isArray(ids) ? ids : [ids], id = list[(Math.random() * list.length) | 0];
     const buf = catalogBuffer(this.ctx, id); if (!buf) return false;
-    const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air }); if (!v) return true;
+    const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air, wet: o.wet }); if (!v) return true;
     const lp = o.lp || (/^heav_|chime|celesta|beacon/.test(id) ? 3200 : 0);    // bells and chimes: no high partials (they read as a laser whine)
     this.sample(v, v.t, buf, { rate: (o.rate || 1) * (0.97 + Math.random() * 0.06), g: 1, lp }); this.done(v);
     return true;
@@ -447,7 +453,7 @@ export class Audio {
     const e = f(o); if (!e.l.every(([n]) => this.bank.has(n))) return false;
     const pos = e.bus === 'ui' ? null : o.pos;
     const v = this.voice(2, pos, e.maxD || 32, e.v, e.bus || (name === 'thunder' ? 'amb' : 'sfx'), { loud: e.loud, air: e.air, delay: o.delay || (e.air && o.pos ? Math.min(3, this.dist(o.pos) / 220) : 0) });
-    if (v) { this.bank.layers(v, e.l); this.done(v); }
+    if (v) { this.bank.layers(v, e.l, { lp: e.lp }); this.done(v); }
     return true;
   }
   // what is being eaten, by its name: crunchy, soft, meat, soup or drink
@@ -493,6 +499,11 @@ export class Audio {
     const v = this.voice(kind === 'idle' ? 0 : 1, pos, 40, vol * 1.25, 'mob'); if (!v) return true;
     const n = r.burst || 1, lp = Math.min(r.lp || 16000, kind === 'death' ? 2500 : 16000, wt > 2 ? 5000 : 16000);
     this.bank.layers(v, Array.from({ length: n }, (_, k) => [name, rate * (0.97 + Math.random() * 0.06), k ? 0.75 : 1, k * (r.gap || 0.06)]), { lp: lp < 16000 ? lp : 0 });
+    // fuller and deeper (Leif): the voice itself an octave down, under it, for attacks, hurts, deaths and growls; a
+    // body thump under attacks and hurts; both scaled by the mob's size
+    const big = Math.min(1.4, Math.max(0.3, wt));
+    if (kind !== 'idle' || wt > 1.5) this.bank.layers(v, [[name, rate * 0.5, 0.35 * big]], { lp: 900 });
+    if ((kind === 'attack' || kind === 'hurt') && this.bank.has('hit_heavy')) this.bank.layers(v, [['hit_heavy', 0.5 / Math.sqrt(big), 0.4 * big]], { lp: 400 });
     this.done(v); return true;
   }
   findMob(type, kind, dist) {
@@ -525,6 +536,7 @@ export class Audio {
     this.pump();
     this.ambience.tick(game, 0.05);
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
+    try { this.far.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
     if (++this.probeT % 10 === 0) this.updateReverb(game);
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here

@@ -267,7 +267,7 @@ test('orb, pickup and explosion samples: classic orb pitch range, big blasts lay
   for (const n of ['orb', 'pickup', 'explosion', 'explosion_far']) assert.ok(MAN[n]?.files.length, n);
   for (let k = 0; k < 200; k++) { const r = SAMPLED.xp({ size: 3 }).l[0][1] / 1.15; assert.ok(r >= 0.55 && r <= 1.25, 'orb pitch ' + r); }
   assert.equal(SAMPLED.pop().l[0][0], 'pickup');
-  assert.deepEqual(SAMPLED.explode({ dist: 6, size: 4 }).l.map(x => x[0]), ['explosion', 'explosion_far']);
+  assert.deepEqual(SAMPLED.explode({ dist: 6, size: 4 }).l.map(x => x[0]), ['explosion', 'explosion_far', 'rumble']);
   assert.deepEqual(SAMPLED.explode({ dist: 60, size: 4 }).l.map(x => x[0]), ['explosion_far']);
   assert.ok(SAMPLED.explode({ dist: 6 }).bus === undefined, 'explosions go to the world bus (reverb), not UI');
 });
@@ -419,6 +419,7 @@ test('the player steps left and right in turn, lands on both feet, and a mob ani
   pans.length = 0; player.fallStart = 70; a.step('stone'); player.fallStart = null;
   for (let k = 0; k < 4; k++) { ctx.currentTime += 0.05; a.pump(); }
   assert.ok(pans.length >= 2, 'landing on both feet');
+  for (let k = 0; k < 20; k++) { ctx.currentTime += 0.05; a.pump(); }   // the landing's tails die away
   pans.length = 0;
   const cow = { type: 'lowhorn', def: MOBS.lowhorn, pos: { x: 3, y: 64, z: 0 }, w: 0.9, h: 1.4, walk: 0, onGround: true, dead: 0 };
   events.emit('footfall', { e: cow, leg: 2, x: 3.2, y: 64, z: 0.4, weight: 1.2 });
@@ -839,6 +840,7 @@ test('footwork: every block maps to jump, land, step, strafe, pivot, settle, ste
   player.onGround = false; player.vel.y = 0.42; frame(); assert.ok(made() > m, 'jump take-off'); m = made();
   player.pos.y = 65.2; player.vel.y = 0; frame(); frame(); player.pos.y = 64; player.onGround = true; frame(); frame(); assert.ok(made() > m, 'a small hop lands'); m = made();
   player.vel.x = 0.2; player.vel.z = 0; a.step('sand'); assert.ok(made() > m, 'strafe step'); frame(); m = made();
+  for (let k = 0; k < 20; k++) { ctx.currentTime += 0.05; a.pump(); } m = made();
   player.vel.x = 0; frame(); assert.ok(made() > m, 'stopping settles'); m = made();
   for (let k = 0; k < 4; k++) { player.yaw += 0.6; frame(); } assert.ok(made() > m, 'pivot on the spot'); m = made();
   ground = 65; player.pos.y = 64.5; frame(); assert.ok(made() > m, 'step up a slab'); m = made();
@@ -888,4 +890,20 @@ test('stepping outdoors moves the rain bed filter and gain within 0.25 s and cre
   const f = calls.find(c => c[0] === 'filt' && c[1] > 5000), g = calls.find(c => c[0] === 'gain');
   assert.ok(f && f[2] - t0 <= 0.05 && f[3] * 3 <= 0.25, 'the filter opens within 0.25 s'); assert.ok(g && g[3] * 3 <= 0.25, 'the gain moves within 0.25 s');
   check('rain transition');
+});
+
+// ---------------------------------------------------------------- far calls from special structures
+import { farSites, callAt, classOf, FarCalls } from '../src/audio/far.js';
+test('far calls: holy and dread sites call from kilometres away, nearest two of each, darker and quieter with distance', () => {
+  assert.equal(classOf('temple'), 'holy'); assert.equal(classOf('citadel'), 'dread'); assert.equal(classOf('settlement'), null);
+  const list = [{ kind: 'temple', x: 900, z: 0 }, { kind: 'shrine', x: 400, z: 0 }, { kind: 'sanctum', x: 2500, z: 0 }, { kind: 'citadel', x: 0, z: 1800 }, { kind: 'temple', x: 10, z: 0 }, { kind: 'settlement', x: 300, z: 0 }];
+  const s = farSites(list, 0, 0);
+  assert.deepEqual(s.map(x => x.kind), ['shrine', 'temple', 'citadel'], 'nearest two holy, the dread one; not the place you stand in');
+  assert.ok(callAt(2800).lp < callAt(300).lp && callAt(2800).vol < callAt(300).vol);
+  const { a, ctx, check } = started();
+  const player = { pos: { x: 0, y: 64, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0 };
+  const game = { player, world: { dim: 0, get: () => 0 }, gen: { st: { near: () => list } }, events: { on() {}, emit() {} }, entities: { list: [] } };
+  a.game = game; const f = new FarCalls(a); f.next = 0;
+  const m = a.made; f.tick(game);
+  assert.ok(f.last && a.made >= m, 'a call'); check('far calls');
 });

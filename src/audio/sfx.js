@@ -260,18 +260,18 @@ export const SAMPLED = {
   level: () => L([['ui_confirm', 1, 1]], 0.16, { bus: 'ui' }),
   chapter: () => L([['ui_confirm', 0.85, 1]], 0.16, { bus: 'ui' }),
   whisper: () => L([['mob_ghost', 0.8 + Math.random() * 0.15, 1]], 0.07, { bus: 'amb', lp: 2200 }),   // a soul's whisper (parity/souls.js): breathy, soft, through the room
-  hurt: (o) => L([['hit_heavy', 0.92, 1]], 0.2 + Math.min(0.18, (o.size ?? 3) / 30)),
-  hit: () => L([['hit', 1, 1]], 0.26),
-  crit: () => L([['hit_heavy', 1.08, 1], ['ui_glass', 1.5, 0.12]], 0.3),
+  hurt: (o) => L([['hit_heavy', 0.92, 1], ['hit_heavy', 0.55, 0.6, 0.004], ['hit', 1.1, 0.35]], 0.24 + Math.min(0.2, (o.size ?? 3) / 30)),   // a punchy thud, a low body, a crack
+  hit: () => L([['hit', 1, 1], ['hit_heavy', 0.6, 0.55, 0.003]], 0.32),
+  crit: () => L([['hit_heavy', 1.08, 1], ['hit_heavy', 0.55, 0.7, 0.004], ['hit', 1.25, 0.5, 0.012]], 0.38),   // an extra impact, no glassy ping
   splash: (o) => L([['water_splash', 1, 1]], 0.2 + 0.05 * (o.size ?? 1)),
   swim: () => L([['water_stroke', 1, 1]], 0.07),
   door: (o) => { const d = o.def || {}, open = !!(d.door?.open ?? d.trapdoor?.open ?? d.gate?.open), r = d.trapdoor ? 1.3 : d.gate ? 1.15 : 1;
     return L(open ? [['door_open', r, 1]] : [['door_close', r, 1]], 0.26); },
-  arrowhit: () => L([['chop', 1, 1]], 0.24),
+  arrowhit: () => L([['chop', 1, 1], ['hit_heavy', 0.6, 0.45, 0.003]], 0.3),   // a thunk with body
   // explosions are world sounds (room reverb + air absorption); a big nearby blast is the near crack with the far
   // rumble rolling out behind it, a distant one only the far rumble
   explode: (o) => (o.dist ?? 6) > 24 ? L([['explosion_far', 1, 1]], 0.75, { maxD: 160, loud: true, air: true })
-    : L((o.size ?? 3) >= 3 ? [['explosion', 1, 1], ['explosion_far', 0.9, 0.45, 0.12]] : [['explosion', 1.08, 1]], 0.9, { maxD: 160, loud: true, air: true }),
+    : L((o.size ?? 3) >= 3 ? [['explosion', 0.94, 1], ['explosion_far', 0.8, 0.55, 0.08], ['rumble', 0.85, 0.5, 0.05]] : [['explosion', 1.0, 1], ['rumble', 0.9, 0.35, 0.04]], 0.9, { maxD: 160, loud: true, air: true }),
   thunder: (o) => L([['explosion_far', 0.7, 1]], (o.dist ?? 100) < 60 ? 0.6 : 0.35, { maxD: 400, loud: true, air: true, bus: 'amb' }),
   chest: (o) => /barrel/.test(o.def?.name || '') ? L([['box_open', 1, 1]], 0.24) : L([['creak', 1.15, 1], ['latch', 1, 0.7, 0.05]], 0.2),
   chestclose: (o) => L([['door_close', /barrel/.test(o.def?.name || '') ? 1.5 : 1.4, 1]], 0.2),
@@ -294,11 +294,14 @@ export const SAMPLED = {
   death: () => L([['hit_heavy', 0.7, 1]], 0.32),
   gate: () => L([['bell', 0.5, 1]], 0.3),
   // eating and drinking by what it is (real recordings), the end of a meal a soft swallow
-  eat: (o) => o.drink ? L([['drink_gulp', 1, 1]], 0.2) : L([[{ crunchy: 'eat_crunch', soft: 'eat_soft', meat: 'eat_meat', soup: 'eat_slurp' }[o.food] || 'eat_crunch', 1, 1]], 0.2),
-  gulp: () => L([['drink_gulp', 1, 1]], 0.2),
-  burp: () => L([['eat_swallow', 1, 1]], 0.16),
+  // eating: full and close (the player's own mouth: the near bus, proximity bass, little room), a soft jaw thump
+  // under every bite, the crunch a little lower and darker; gulps deeper
+  eat: (o) => o.drink ? L([['drink_gulp', 0.86, 1], ['eat_swallow', 0.7, 0.4, 0.05]], 0.24, { lp: 5000 })
+    : L([[{ crunchy: 'eat_crunch', soft: 'eat_soft', meat: 'eat_meat', soup: 'eat_slurp' }[o.food] || 'eat_crunch', 0.92, 1], ['hit', 0.5, 0.3]], 0.24, { lp: 5500 }),
+  gulp: () => L([['drink_gulp', 0.86, 1], ['eat_swallow', 0.7, 0.4, 0.05]], 0.24, { lp: 5000 }),
+  burp: () => L([['eat_swallow', 0.85, 1]], 0.18),
   fuse: () => L([['fx_fuse', 1, 1]], 0.18),
-  shoot: () => L([['whoosh', 0.8, 1], ['fx_fuse', 1.3, 0.5]], 0.24),
+  shoot: () => L([['whoosh', 0.8, 1], ['creak', 0.6, 0.35], ['hit_heavy', 0.5, 0.35]], 0.28),   // a bassy twang: the release, the bow wood, a low body
   boss: () => L([['fx_horn', 0.7, 1]], 0.3, { maxD: 200 }),
   raidhorn: () => L([['fx_horn', 1, 1]], 0.32),
   teleport: () => L([['fx_teleport', 1, 1]], 0.22),
@@ -324,7 +327,7 @@ export const SAMPLED = {
   ui_close: () => L([['ui_drop', 0.95, 0.7], ['ui_tick', 0.78, 0.6, 0.03]], 0.11, { bus: 'ui' }),
   piston_out: () => L([['place_metal', 0.8, 1], ['dig_wood', 0.7, 0.5]], 0.22),
   piston_in: () => L([['place_metal', 0.7, 1]], 0.18),
-  shield: () => L([['hit_heavy', 1.2, 0.7], ['dig_metal', 0.6, 0.6]], 0.28),
+  shield: () => L([['hit_heavy', 0.85, 0.9], ['place_wood', 0.7, 0.6], ['dig_metal', 0.55, 0.5]], 0.36),   // heavy wood and metal
   unlock: () => L([['latch', 1.1, 1], ['coins', 1.3, 0.3]], 0.2),
   shriek: () => L([['owl', 1.8, 1], ['wolf', 1.4, 0.4]], 0.2, { maxD: 64 }),
   // machines and the world's own events
