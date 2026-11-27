@@ -323,6 +323,8 @@ class Game {
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
     this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
     if (this.grass) this.grass.enabled = this.settings.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
+    this.vibTier = q.vib ?? 3;   // Vibrant effects the adaptive optimizer allows: 3 all, 2 no AO / bounce, 1 shadows only, 0 off
+    if (this.vibShadow) this.vibShadow.giOn = this.vibTier >= 3;
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
   }
   // desktop frame cap (mobile.js has its own governor): the setting, and at most 30 behind the title or pause menu
@@ -651,9 +653,9 @@ class Game {
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
     try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
-      const on = this.vibShadow.enabled = this.vibrantOn();
+      const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
-      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); } else u.pLightN.value = 0;
+      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 8 : this.vibTier >= 2 ? 4 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; } else u.pLightN.value = 0;
     }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame

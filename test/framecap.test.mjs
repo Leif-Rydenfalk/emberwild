@@ -50,7 +50,10 @@ test('quality ladder: render scale and effects tier step down together, rays the
   // HDR round (2026-11-27): the effects tier (contact shadows / smooth light) is as costly as pixels, so it
   // steps down alongside the render scale instead of only after its floor; the scale floor is 0.5
   const firstFx = LEVELS.findIndex(l => l.fx > 0);
-  assert.ok(firstFx > 0 && LEVELS[firstFx - 1].scaleMul < 1);
+  assert.ok(firstFx > 0);
+  // the traced Vibrant effects step down first, before any pixels are given up
+  assert.deepEqual(LEVELS.map(l => l.vib), [...LEVELS.map(l => l.vib)].sort((a, b) => b - a));
+  assert.ok(LEVELS.findIndex(l => l.scaleMul < 1) > LEVELS.findIndex(l => l.vib < 3));
   assert.deepEqual(LEVELS.map(l => l.scaleMul), [...LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
   assert.ok(LEVELS.every(l => l.scaleMul >= 0.5) && LEVELS.at(-1).scaleMul === 0.5);
   assert.deepEqual(LEVELS.map(l => l.fx), [...LEVELS.map(l => l.fx)].sort((a, b) => a - b));

@@ -13,7 +13,7 @@ import { VX, VY, VZ } from './voxels.js';
 const FS_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 export const DDA_F = `
 precision highp sampler3D;
-uniform sampler2D depthTex; uniform highp sampler3D vox; uniform mat4 invVP; uniform vec3 camPos, keyDir, volMin; uniform float steps;
+uniform sampler2D depthTex, shist; uniform highp sampler3D vox; uniform mat4 invVP, prevVP; uniform vec3 camPos, keyDir, volMin, prevCam; uniform float steps, frame;
 varying vec2 vUv;
 const ivec3 VS = ivec3(${VX}, ${VY}, ${VZ});
 float occAt(ivec3 w){ ivec3 t = ivec3(mod(vec3(w), vec3(VS))); return texelFetch(vox, t, 0).r; }
@@ -26,7 +26,11 @@ void main(){
   float dist = length(P - camPos) / 1024.0;
   vec2 enc = vec2(floor(dist * 255.0) / 255.0, fract(dist * 255.0));
   if (dot(n, keyDir) <= 0.0) { gl_FragColor = vec4(0.0, enc, 1.0); return; }      // facing away: no direct light anyway
-  vec3 ro = P + n * 0.03 + keyDir * 0.02 - volMin, rd = keyDir;
+  // soft shadows: the ray aims at a random point of the sun's disc each frame; frames accumulate (below)
+  float ja = fract(sin(dot(gl_FragCoord.xy + frame * 3.7, vec2(12.9898, 78.233))) * 43758.5453) * 6.2832, jr = sqrt(fract(sin(dot(gl_FragCoord.yx + frame, vec2(39.3468, 11.135))) * 24634.6345)) * 0.035;
+  vec3 tA = normalize(cross(keyDir, abs(keyDir.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0))), tB = cross(keyDir, tA);
+  vec3 rd = normalize(keyDir + (tA * cos(ja) + tB * sin(ja)) * jr);
+  vec3 ro = P + n * 0.03 + rd * 0.02 - volMin;
   ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tDelta = inv;
   vec3 tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
@@ -40,7 +44,11 @@ void main(){
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VS))) break;   // left the volume: open sky
     T *= 1.0 - occAt(cell + ivec3(volMin));
   }
-  gl_FragColor = vec4(T, enc, 1.0);
+  // temporal accumulation: the same world point last frame (rejected where the depth disagrees)
+  vec4 pc = prevVP * vec4(P, 1.0); vec2 puv = pc.xy / pc.w * 0.5 + 0.5; vec4 hv = texture2D(shist, puv);
+  float hd = (hv.g + hv.b / 255.0) * 1024.0, expect = length(P - prevCam);
+  bool ok = all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0))) && abs(hd - expect) < 0.05 * expect + 0.35;
+  gl_FragColor = vec4(ok ? mix(hv.r, T, 0.25) : T, enc, 1.0);
 }`;
 
 // Milestone (b): voxel AO and one-bounce colour, temporally accumulated. Per low-res pixel two cosine-weighted
@@ -100,10 +108,11 @@ export class VoxelShadowPass extends Pass {
     this.game = game; this.vol = volume; this.scale = scale; this.needsSwap = false; this.ewName = 'vshadow';
     const mk = (depth) => { const rt = new THREE.WebGLRenderTarget(1, 1, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: depth });
       if (depth) { rt.depthTexture = new THREE.DepthTexture(1, 1); rt.depthTexture.type = THREE.UnsignedIntType; } return rt; };
-    this.depthRT = mk(true); this.shadowRT = mk(false);
+    this.depthRT = mk(true); this.shadowRTs = [mk(false), mk(false)]; this.sIdx = 0; this.shadowRT = this.shadowRTs[0];
     this.depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
     this.u = { depthTex: { value: this.depthRT.depthTexture }, vox: { value: volume.tex }, invVP: { value: new THREE.Matrix4() }, camPos: { value: new THREE.Vector3() },
-      keyDir: { value: new THREE.Vector3(0, 1, 0) }, volMin: { value: new THREE.Vector3() }, steps: { value: 64 } };
+      keyDir: { value: new THREE.Vector3(0, 1, 0) }, volMin: { value: new THREE.Vector3() }, steps: { value: 64 },
+      shist: { value: null }, prevVP: { value: new THREE.Matrix4() }, prevCam: { value: new THREE.Vector3() }, frame: { value: 0 } };
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: FS_V, fragmentShader: DDA_F, depthTest: false, depthWrite: false }));
     // AO / bounce, ping-pong history targets (half float: rgb multiplier, a = distance)
     const gi = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
@@ -116,7 +125,7 @@ export class VoxelShadowPass extends Pass {
   }
   setSize(w, h) {
     const W = Math.max(1, Math.round(w * this.scale)), H = Math.max(1, Math.round(h * this.scale));
-    this.depthRT.setSize(W, H); this.shadowRT.setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H);
+    this.depthRT.setSize(W, H); this.shadowRTs[0].setSize(W, H); this.shadowRTs[1].setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H);
     const wu = this.game.world.uniforms; wu.shadowSize?.value.set(W, H); wu.shadowK && (wu.shadowK.value = this.scale);
   }
   render(renderer) {
@@ -133,7 +142,10 @@ export class VoxelShadowPass extends Pass {
     cam.updateMatrixWorld();
     this.u.invVP.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
     this.u.camPos.value.copy(cam.position); this.u.keyDir.value.copy(wu.keyDir.value); this.u.volMin.value.copy(this.vol.min);
-    renderer.setRenderTarget(this.shadowRT); this.quad.render(renderer);
+    { const src = this.shadowRTs[this.sIdx], dst = this.shadowRTs[1 - this.sIdx];
+      this.u.shist.value = src.texture; this.u.frame.value = (this.u.frame.value + 1) % 997;
+      renderer.setRenderTarget(dst); this.quad.render(renderer);
+      this.sIdx = 1 - this.sIdx; this.shadowRT = dst; if (wu.shadowTex) wu.shadowTex.value = dst.texture; }
     // 3. AO / one bounce, accumulated over frames
     if (this.giOn) {
       const src = this.gi[this.gIdx], dst = this.gi[1 - this.gIdx];
@@ -142,7 +154,8 @@ export class VoxelShadowPass extends Pass {
       this.gu.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.gu.prevCam.value.copy(cam.position);
       this.gIdx = 1 - this.gIdx; wu.giTex && (wu.giTex.value = dst.texture);
     }
+    this.u.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.u.prevCam.value.copy(cam.position);
     renderer.setRenderTarget(prev); renderer.autoClear = auto;
   }
-  dispose() { this.depthRT.dispose(); this.shadowRT.dispose(); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); }
+  dispose() { this.depthRT.dispose(); this.shadowRTs.forEach(r => r.dispose()); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); }
 }

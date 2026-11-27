@@ -16,16 +16,18 @@ const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra);
 // (a hot M1 slows every pass at once): 0 full, 1 god rays 12 -> 6 taps, 2 also bloom off. The grade does not
 // change with any level (src/post.js), so colours stay put; only glow and shafts get cheaper.
 export const LEVELS = [
-  // HDR round (2026-11-27): render scale and the effects tier step down together, earlier and further (to 0.5 of
-  // the player's scale); fx 1 = contact shadows 4 steps + 6 shaft taps, fx 2 = no contact shadows / smooth light
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true },
-  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
-  { scaleMul: 0.8, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
-  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true },
-  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true },
-  { scaleMul: 0.6, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true },
-  { scaleMul: 0.5, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false },
+  // Vibrant first (2026-11-27): the traced effects step down before pixels do. vib 3 = sun shadows + voxel AO /
+  // bounce + 8 traced lights, 2 = no AO / bounce, 4 traced lights, 1 = sun shadows only, 0 = the Vibrant path off.
+  // Then render scale and the effects tier together, down to 0.5 of the player's scale; fx 1 = contact shadows 4
+  // steps + 6 shaft taps, fx 2 = no contact shadows / smooth light
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 3 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 2 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 1 },
+  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true, vib: 1 },
+  { scaleMul: 0.8, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 0.6, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 0.5, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0 },
 ];
 // ms to wait after a change before judging again; an effects step is visible, so it waits longer
 const holdFor = (a, b) => (LEVELS[a].fx !== LEVELS[b].fx ? 2500 : 900);

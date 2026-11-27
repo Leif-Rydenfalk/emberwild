@@ -15,6 +15,8 @@ import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
 import { CaveMood } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
+import { Emitters } from './audio/emitters.js';
+import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
@@ -47,7 +49,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0;
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0; this.emitters = new Emitters(this); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -208,7 +210,7 @@ export class Audio {
     const now = this.ctx.currentTime; this.prune(now);
     let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0;
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; g *= this.att(pos, maxD, d); if (g < 0.003) return null; }
-    const air = !!(pos && o.air && d > 12), chain = (pos ? 1 : 0) + (air ? 1 : 0);
+    const air = !!(pos && o.air && d > 12), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
     const music = bus === 'music';
     if (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP)) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
     const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
@@ -217,6 +219,7 @@ export class Audio {
       let out = v.dest;
       if (pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, pos); p.connect(out); out = p; }
       if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.max(400, 16000 / (1 + (d - 12) / 12)); lp.connect(out); out = lp; }
+      if (wet) { const wg = this.mk('gain'); wg.gain.value = o.wet; out.connect(wg); wg.connect(this.gA); wg.connect(this.gB); }   // the emitter's own room
       v.dest = out;
     }
     return v;
@@ -505,6 +508,7 @@ export class Audio {
     this.updateListener(game);
     this.pump();
     this.ambience.tick(game, 0.05);
+    try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
     if (++this.probeT % 10 === 0) this.updateReverb(game);
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
@@ -694,6 +698,8 @@ export class Audio {
 
   // ---------------------------------------------------------------- events
   townSettlements() { return FOLK_STATE.settlements; }
+  catalogBuffer(id) { return this.ctx ? catalogBuffer(this.ctx, id) : null; }
+  speakAt(kind, pos, vol) { speak(this, voiceFor(kind, {}), 'idle', { pos, vol }); }
   attach(game) {
     this.game = game;
     import('./systems/parity/vehicles.js').then(m => { this.VEH = m.VEH; }).catch(() => {});   // carts on rails
@@ -702,6 +708,7 @@ export class Audio {
     const center = (x, y, z) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
     ev.on('neighbor', (x, y, z, old, b) => {
       this.lastSet = { x, y, z, old, b };
+      this.emitters?.invalidate(x, y, z);
       if (b === 0 && old > 0) { const a = this.brkAcc ||= { n: 0, sx: 0, sy: 0, sz: 0 }; a.n++; a.sx += x + 0.5; a.sy += y + 0.5; a.sz += z + 0.5; if (!this.flushQ) { this.flushQ = true; microtask(() => this.flush()); } }
       const nd = BLOCKS[b], od = BLOCKS[old];
       if (nd?.name === 'beacon' && od?.name !== 'beacon') this.sfx('beacon_on', { pos: center(x, y, z) });

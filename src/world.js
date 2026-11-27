@@ -106,7 +106,7 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
 uniform float grassR;
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
 // with a depth-aware 2x2 lookup so block edges stay crisp
-uniform float vibOn, shadowK; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
+uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
 uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN;
@@ -123,6 +123,20 @@ float visTo(vec3 from, vec3 to){
     T *= 1.0 - texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0).r;
   }
   return T;
+}
+// a reflected ray through the voxel volume (up to 24 cells): the first solid block's colour, lit roughly by the
+// sky and the sun (rgb, a = 1 when it hit), else a = 0 and the caller uses the sky
+vec4 traceRefl(vec3 from, vec3 rd){
+  vec3 ro = from - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
+  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
+  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
+  for (int i = 0; i < 24; i++) {
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
+    vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0);
+    if (v.r > 0.5) return vec4(pow(v.gba, vec3(2.2)) * (skyLight * 0.7 + keyRad * max(keyDir.y, 0.0) * 0.6 + ambient), 1.0);
+  }
+  return vec4(0.0);
 }
 // voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
 vec3 vibGI(float myDist){
@@ -423,7 +437,7 @@ void main() {
 #ifdef LV
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
 #endif
-  vec3 giM = vib ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
+  vec3 giM = vib && giOn > 0.5 ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
   // the traced lights give the direct, shadowed, pixel-resolved light
   if (anyL) bl = max(bl * 0.3, traced * (1.0 + 0.05 * sin(time * 9.0 + pT.x * 3.1 + pT.z * 2.3)));
@@ -442,7 +456,9 @@ void main() {
   // valuables (gold, azurite, skycrystal ... blocks; tileInfo flag 32): a specular sheen toward the key light and
   // pixel glints that twinkle (HDR, so they bloom instead of clipping)
   // polished / smooth / glazed / metal blocks (tileInfo flag 64): a soft specular sheen toward the key light
-  if ((flags & 64) != 0) { vec3 Rp = reflect(normalize(vP0 - cameraPosition), Nl); c += keyRad * pow(max(dot(Rp, keyDir), 0.0), 32.0) * 0.35 * sunVis + skyLight * pow(1.0 - max(dot(-normalize(vP0 - cameraPosition), Nf), 0.0), 4.0) * 0.12; }
+  if ((flags & 64) != 0) { vec3 Rp = reflect(normalize(vP0 - cameraPosition), Nl);
+    if (vibOn > 0.5 && vFog < 24.0) { vec4 tr = traceRefl(vP0 + Nf * 0.02, Rp); c += tr.rgb * tr.a * 0.18; }   // polished / metal: a faint traced reflection
+    c += keyRad * pow(max(dot(Rp, keyDir), 0.0), 32.0) * 0.35 * sunVis + skyLight * pow(1.0 - max(dot(-normalize(vP0 - cameraPosition), Nf), 0.0), 4.0) * 0.12; }
   if ((flags & 32) != 0) {
     vec3 Rv = reflect(normalize(vP0 - cameraPosition), Nf);
     float sp = pow(max(dot(Rv, keyDir), 0.0), 24.0);
@@ -483,6 +499,8 @@ void main() {
     vec3 Vd = normalize(vWorld - cameraPosition), R = reflect(Vd, wn);
     float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, wn), 0.0), 5.0);
     vec3 refl = (skyAtW(R) + keyRad * pow(max(dot(R, keyDir), 0.0), 400.0) * 60.0) * mix(0.12, 1.0, skyV);
+    // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
+    if (vibOn > 0.5 && vFog < 56.0) { vec4 tr = traceRefl(vWorld + vec3(0.0, 0.02, 0.0), R); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(40.0, 56.0, vFog))); }
     c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
@@ -571,7 +589,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };

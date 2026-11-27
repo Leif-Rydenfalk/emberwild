@@ -688,3 +688,35 @@ test('caves by ear: a dead-end tunnel is silent (floor + breath), a tunnel towar
   assert.ok(a.made - made0 > 20, 'breathing and heartbeat');
   check('caves');
 });
+
+// ---------------------------------------------------------------- block emitters
+import { emitterOf, occlusion, occluded, echoDelay, pickVoices, LIMITS as ELIM, EMIT, Emitters } from '../src/audio/emitters.js';
+test('block emitters: kinds, voice limits, occlusion through walls, echo by room size; a real fire sounds in the engine', () => {
+  for (const [n, k] of [['campfire', 'fire'], ['kiln_lit', 'furnace'], ['lava', 'lava'], ['torch', 'lamp'], ['beacon', 'beacon'], ['oak_leaves', 'leaves'], ['tall_grass', 'grass'], ['stone', null]])
+    if (B[n] !== undefined) assert.equal(emitterOf(B[n]), k, n);
+  for (const k of Object.values(EMIT)) for (const part of [k.loop, k.shot].filter(Boolean)) assert.ok(part.cat ? CAT_IDS[part.cat] : part.sample ? MAN[part.sample] : part.voice || part.synth, JSON.stringify(part));
+  // the voice manager: many emitters, a few voices
+  const many = Array.from({ length: 120 }, (_, i) => ({ key: 'e' + i, kind: ['fire', 'lava', 'crystal', 'leaves', 'hive', 'furnace'][i % 6], score: Math.random() }));
+  const pick = pickVoices(many);
+  assert.ok(pick.loops.length <= ELIM.LOOPS && pick.shots.length <= ELIM.SHOTS && pick.virtual > 80, `loops ${pick.loops.length} shots ${pick.shots.length} virtual ${pick.virtual}`);
+  assert.ok(pick.loops.every(e => EMIT[e.kind].loop) && pick.loops[0].score >= pick.loops.at(-1).score, 'the loudest loops win');
+  // occlusion: open air, a stone wall, a glass pane
+  const wall = (id) => ({ get: (x) => (Math.floor(x) === 5 ? id : 0) });
+  assert.equal(occlusion(wall(0), 0.5, 1, 0.5, 10.5, 1, 0.5), 0);
+  const stone = occlusion(wall(B.stone), 0.5, 1, 0.5, 10.5, 1, 0.5), glass = occlusion(wall(B.glass), 0.5, 1, 0.5, 10.5, 1, 0.5);
+  assert.ok(stone >= 1 && glass > 0 && glass < stone, `stone ${stone} glass ${glass}`);
+  assert.ok(occluded(stone).gain < occluded(glass).gain && occluded(stone).lp < occluded(glass).lp, 'behind stone: quieter and darker than behind glass');
+  // echo: none in a small room, later in a bigger cavern
+  assert.equal(echoDelay(4, 1), 0); assert.ok(echoDelay(30, 0.9) > echoDelay(14, 0.9) && echoDelay(14, 0.9) > 0.07, 'slap-back delay grows with the room');
+  assert.equal(echoDelay(30, 0.2), 0, 'no slap-back outdoors');
+  // the engine: a campfire beside you is found, plays as a loop, within the budget
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const world = { dim: 0, get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 60) return B.stone; if (x === 3 && y === 60 && z === 0) return B.lava; return 0; }, skyExposed: () => true, blockLightAt: () => 15, skyLightAt: () => 15 };
+  const game = { player: { pos: { x: 0.5, y: 60, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true }, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', h: 60 }) }, daylight: 1, time: 6000, weather: {} };
+  a.attach(game);
+  for (let k = 0; k < 27 * 9 + 40; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+  assert.ok(a.emitters.n >= 1, 'the lava is found: ' + a.emitters.n);
+  assert.ok(a.emitters.beds.size >= 1, 'and sounds as a loop');
+  check('emitters');
+});
