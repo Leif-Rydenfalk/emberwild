@@ -10,7 +10,13 @@ const q = (a, p) => { const s = a.slice().sort((x, y) => x - y); return s.length
 const readme = fs.readFileSync(root + 'README.md', 'utf8');
 const m = readme.match(/have\D{0,10}(\d+)\D{1,20}partial\D{0,10}(\d+)\D{1,20}missing\D{0,10}(\d+)/i);
 let tests = null;
-try { const out = execSync('npm test --silent 2>&1', { cwd: root, timeout: 600000 }).toString(); tests = { pass: +(out.match(/(?:#|ℹ) pass (\d+)/) || [])[1], fail: +(out.match(/(?:#|ℹ) fail (\d+)/) || [])[1] }; } catch (e) { const out = String(e.stdout || ''); tests = { pass: +(out.match(/(?:#|ℹ) pass (\d+)/) || [])[1] || 0, fail: +(out.match(/(?:#|ℹ) fail (\d+)/) || [])[1] || -1 }; }
+// the runner prints either node:test's "# pass N / # fail N" or its own "# N tests in M files, K failed file(s)"
+const parseTests = out => {
+  const runner = out.match(/# (\d+) tests in \d+ files, (\d+) failed file/);
+  if (runner) return { pass: +runner[1], fail: +runner[2] };
+  return { pass: +(out.match(/(?:#|ℹ) pass (\d+)/) || [])[1] || 0, fail: +(out.match(/(?:#|ℹ) fail (\d+)/) || [])[1] || 0 };
+};
+try { tests = parseTests(execSync('npm test --silent 2>&1', { cwd: root, timeout: 600000 }).toString()); } catch (e) { tests = parseTests(String(e.stdout || '')); if (!tests.fail) tests.fail = -1; }
 let gen = null;
 try { const { WorldGen } = await import(root + 'src/worldgen.js'); const g = new WorldGen(42); const t0 = performance.now(); for (let i = 0; i < 64; i++) g.generateColumn ? g.generateColumn(0, i % 8, (i / 8) | 0) : g.generate(0, i % 8, (i / 8) | 0); gen = +((performance.now() - t0) / 64).toFixed(2); } catch (e) { gen = 'error: ' + e.message; }
 const size = f => { try { return fs.statSync(root + f).size; } catch { return null; } };
