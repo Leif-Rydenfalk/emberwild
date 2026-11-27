@@ -64,18 +64,48 @@ Credits and licences: [CREDITS.md](CREDITS.md).
 
 This README is the single source for features, plan and architecture. Update it in place and do not add parallel plan files. [docs/MODDING.md](docs/MODDING.md) is the modder's reference.
 
-## Backlog (paused 2026-11-27, Leif's open ideas)
+## Backlog (paused 2026-11-27, v0.48.2 live)
 
-Development paused at v0.45.x to save usage. Picked up from here next time; Leif keeps adding ideas while playing.
+What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
 
-- **Look:** classic Performance mode is the reference look (Leif: "more balanced and good"). Vibrant path, voxel shadows/AO, traced lights and voxel GI milestone 1 are in the code behind the Looks switch, paused. Open: per-section texture-variant precompute (speed), distant rain curtains.
-- **Engine:** instant block edits are opt-in (`?instant=1`): the main-thread re-mesh stuttered mining; a cheaper instant path is open. Verify in play: water flow (now batched through the worker) and the white-flash fix (stand-in light). GPU terrain generation for far terrain not started.
-- **Sound:** arrow chain (draw, release, Doppler flight, per-material impacts, skeletons); real rain recordings (download again); doorway-distance filter opening; cave reverb on the continuous-bed path; check the +2.1 dBFS peak in the offline reel.
-- **Items and UI:** recipe book with a craftable-now filter and unlock-by-acquiring for every station incl. the cooking pot (not started); Area panel (B) beside the crafting/anvil/pot screens; remaining rune labels in pet/follower/mob-trait panels, import and stats screens; bone-handle look on items; tooltip lines for make/remains words.
-- **World:** evil-held places only beyond ~2,500 blocks; async road planning and worldgen speed (lead.emberwild lane); GPU terrain; LOD hooks (cheaper lodSample, canopy cover).
-- **Villagers and raids (Leif, 2026-11-27):** villagers use cooking pots, chests and other inventories, interact with each other and craft things; the raid system needs a lot of polish.
-- **Saves:** chest changes post an immediate server backup when a container closes (done); still open: a backup list in Options and on the title screen (`/restore world [minutes]` works now).
-- **Multiplayer:** 1,000+ player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
+**Bugs (fix first)**
+- Chunk jobs fail in the worker: `Cannot read properties of undefined (reading 'maxTop') at _slice`, leaving holes and broken chunks; failed jobs must retry. (Engine builder was mid-fix when paused.)
+- "World not playable after 60 s" loading stalls (seen on v0.46.4 and v0.48.0).
+- Sound: `this.far.tick is not a function` (far calls). (Sound builder was mid-fix when paused.)
+- "Countless rendering bugs": collect specifics (water edges, seams, flicker); the white flash on chunk reload and water flow glitches had fixes in v0.46.x that are unverified in play.
+- Stutter while exploring and in caves: render submission (~11 ms CPU/frame), worker message handling and GC still open; the named spike tracker in perf samples shows what is left.
+- World "shifting" when removing a block (instant edits are now opt-in, `?instant=1`).
+
+**Saves**
+- Backup list in Options and on the title screen (the server register and `/restore world [minutes]` already work).
+- A section not yet loaded when you build next to it is pinned later, from whatever the generator makes then.
+
+**Sound**
+- Rust/WASM mixer in an AudioWorklet: at least 10x the voice budget (640-1000+ voices), no content cut for performance (Leif's rule).
+- Arrow chain (draw, release, Doppler flight, per-material impacts, skeletons).
+- Real rain recordings with roof, leaf and puddle layers; doorway-distance filter opening.
+- Sword swing sounds; hurt sounds by damage cause (fall, fire, hit, explosion); darker, lower ambience beds.
+- Check the +4.4 dBFS peaks in the offline reel against the browser.
+
+**Look and performance**
+- Classic Performance mode is the reference look. Vibrant, voxel shadows, traced lights and voxel GI are behind the Looks switch, paused.
+- Per-section texture-variant precompute; distant rain curtains; GPU terrain generation for far terrain.
+- README screenshots: render on debian with `tools/readme-shots.mjs` (ops-1 headless crashes).
+
+**Gameplay**
+- Villagers use cooking pots, chests and other inventories, interact with each other and craft things.
+- The raid system needs a lot of polish.
+- Recipe book on the blast kiln, smoke oven, campfire and brewing stand.
+- Enchanting luck from better books is shown but not yet used in the rolls; shelves in libraries and castles should be richer.
+- Bone-handle look on items; tooltip lines for make and remains words; remaining rune labels in pet, follower, mob-trait, import and stats panels.
+- Evil-held places appear only beyond ~2,500 blocks.
+
+**World generation (lead.emberwild lane, paused)**
+- Worldgen speed: first column ~1 s, far columns, streaming; async road planning.
+- LOD hooks: cheaper `lodSample`, canopy cover, stable column-view export.
+
+**Multiplayer**
+- A 1,000-player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
 
 ## Play
 
