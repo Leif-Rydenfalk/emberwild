@@ -754,7 +754,7 @@ export class WorldGen {
     const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
     for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), B.coal_ore, B.dusk_coal_ore);
     for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
-    if (B.copper_ore !== undefined) for (let k = 0; k < 14; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), B.copper_ore, B.copper_ore);
+    if (B.copper_ore !== undefined) for (let k = 0; k < 8; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), B.copper_ore, B.copper_ore);   // 14 -> 8 (too common)
     for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), B.iron_ore, B.dusk_iron_ore);
     for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), B.gold_ore, B.dusk_gold_ore);
     const c0 = this.col(cx * 16 + 8, cz * 16 + 8);
@@ -783,16 +783,16 @@ export class WorldGen {
       const tri = (a, b, peak) => { const u = r(), f = (peak - a) / (b - a); return Math.round(u < f ? a + Math.sqrt(u * (b - a) * (peak - a)) : b - Math.sqrt((1 - u) * (b - a) * (b - peak))); };
       for (let k = 0; k < 26; k++) blob(tri(20, 330, 170), 6 + (r() * 9 | 0), 'coal');
       for (let k = 0; k < 18; k++) blob(tri(0, 250, 70), 4 + (r() * 6 | 0), 'iron');
-      if (B.copper_ore !== undefined) for (let k = 0; k < 14; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), 'copper');
+      if (B.copper_ore !== undefined) for (let k = 0; k < 8; k++) blob(tri(20, 220, 110), 5 + (r() * 7 | 0), 'copper');
       for (let k = 0; k < 6; k++) blob(200 + (r() * 140 | 0), 5 + (r() * 6 | 0), 'iron');
       for (let k = 0; k < 5; k++) blob(tri(0, 80, 28), 3 + (r() * 5 | 0), 'gold');
       if (BG.PARENT[c.biome] === BI.badlands) for (let k = 0; k < 10; k++) blob(SEA - 10 + (r() * 90 | 0), 4 + (r() * 5 | 0), 'gold');
       for (let k = 0; k < 4; k++) blob(tri(0, 60, 22), 3 + (r() * 5 | 0), 'azurite');
       for (let k = 0; k < 2; k++) blob(4 + (r() * 22 | 0), 2 + (r() * 3 | 0), 'skycrystal');
-      // vein ribbons (copper, deep iron): ~22% of a ribbon's rock is ore
+      // vein ribbons (copper ~7%, deep iron): of a ribbon's rock is ore
       if (kind === 'copper' || kind === 'iron') for (let lx = 2; lx < 16; lx += 4) for (let lz = 2; lz < 16; lz += 4) {
         const yTop = Math.min(y1, kind === 'copper' ? SEA + 39 : -1), yBot = Math.max(y0, kind === 'copper' ? 1 : -400);
-        for (let y = yBot; y <= yTop; y += 4) if (veinAt(this, cx * 16 + lx, y, cz * 16 + lz) === kind) { const v = 64 * 0.22; veins += v; byY.set(y >> 3, (byY.get(y >> 3) || 0) + v); }
+        for (let y = yBot; y <= yTop; y += 4) if (veinAt(this, cx * 16 + lx, y, cz * 16 + lz) === kind) { const v = 64 * 0.07; veins += v; byY.set(y >> 3, (byY.get(y >> 3) || 0) + v); }
       }
     }
     let bestY = null, bv = 0; for (const [k, v] of byY) if (v > bv) { bv = v; bestY = k * 8 + 4; }
@@ -1366,7 +1366,7 @@ Object.assign(WorldGen.prototype, {
     const add = (p, id, dusk, n0, n1) => { let q = p; while (q > 0) { if (rng() < q) out.push({ id, dusk, x: (rng() * 16) | 0, y: (rng() * 16) | 0, z: (rng() * 16) | 0, n: n0 + ((rng() * (n1 - n0 + 1)) | 0) }); q -= 1; } };
     add(0.5 / m, B.deep_coal_ore, B.dusk_coal_ore, 5, 12);
     add(0.75, B.deep_iron_ore, B.dusk_iron_ore, 4, 9);
-    if (B.copper_ore !== undefined && depth < 700) add(0.45, B.copper_ore, B.copper_ore, 4, 9);
+    if (B.copper_ore !== undefined && depth < 700) add(0.15, B.copper_ore, B.copper_ore, 4, 9);
     add(0.25 * m, B.deep_gold_ore, B.dusk_gold_ore, 3, 7);
     add(0.2 * m, B.deep_azurite_ore, B.dusk_azurite_ore, 3, 7);
     add(0.06 * m, B.deep_skycrystal_ore, B.dusk_skycrystal_ore, 2, 4);

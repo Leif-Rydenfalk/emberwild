@@ -873,7 +873,7 @@ export class World {
     }
     return v;
   }
-  lvFree(slot) { if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
+  lvFree(slot) { this.volQ?.delete(slot); if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
   lvUpload(slot, vol) {
     const L = this.lv, r = this.game.renderer;
     if (!L) return;
@@ -902,7 +902,7 @@ export class World {
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
-    this.groups.clear(); this.swapQ.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
@@ -1060,6 +1060,15 @@ export class World {
       if (!loading && (swaps >= 1 || performance.now() - t0 > budget)) break;
       this.swapQ.delete(gk); this.doSwap(e); swaps++;
     }
+    // paced light-volume updates (doSwap queues them): up to ~1.5 ms or 16 slots a frame, all while loading
+    if (this.volQ?.size) {
+      const tv = performance.now(); let n = 0;
+      for (const [slot, e] of this.volQ) {
+        if (!loading && (n >= 16 || performance.now() - tv > 1.5)) break;
+        this.volQ.delete(slot); if (e.lv === this.lv) { this.lvUpload(slot, e.vol); n++; }
+      }
+      s0.volQ = this.volQ.size;
+    }
     const ms = performance.now() - t0;
     s0.pumpMs = ms; s0.pumpBytes = this._bytes;
     if (!loading) { (this.pumpLog ||= []).push(ms); if (this.pumpLog.length > 1200) this.pumpLog.splice(0, 600); }
@@ -1138,7 +1147,12 @@ export class World {
     for (const k in vols) {   // 'cx,cz,cy' (any column of the group)
       const [vx, vz, cy] = k.split(',').map(Number), mc = this.cols.get(this.key(vx, vz));
       const slot = mc?.slots.get(cy);
-      if (slot !== undefined) { this.lvUpload(slot, vols[k]); mc.needVol.delete(cy); }
+      if (slot === undefined) continue;
+      mc.needVol.delete(cy);
+      // a slot that already holds a volume keeps showing it until the paced queue (pump) uploads the new one:
+      // a 2x2 group swap used to push every section's 32 KB volume at once (swapVolMs 40 ms when exploring)
+      if (this.lv?.filled?.has(slot)) (this.volQ ||= new Map()).set(slot, { vol: vols[k], lv: this.lv });
+      else { this.volQ?.delete(slot); this.lvUpload(slot, vols[k]); }
     }
     const t1 = performance.now();
     // group members still owed volumes ask for them themselves

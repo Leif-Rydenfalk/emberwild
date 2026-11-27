@@ -607,7 +607,7 @@ function stonesPass(g, d, base, ox, oy, oz, G, F, I) {
         const v1 = (cS[a0 + 4] + (cS[a1 + 4] - cS[a0 + 4]) * fy) + jit * 0.3;
         if (v1 > -0.07 && v1 < 0.07 && (cS[a0 + 5] + (cS[a1 + 5] - cS[a0 + 5]) * fy) > -0.1) {
           const h = hash3(ox + lx, y, oz + lz, seed5), up = y > 0;
-          if (up && y < SEA + 40) { d[i] = h < 0.22 ? I.copper_ore : h < 0.235 && I.raw_copper_block !== undefined ? I.raw_copper_block : I.granite ?? o; changed = true; continue; }
+          if (up && y < SEA + 40) { d[i] = h < 0.07 ? I.copper_ore : h < 0.075 && I.raw_copper_block !== undefined ? I.raw_copper_block : I.granite ?? o; changed = true; continue; }
           if (!up && y > -400) { d[i] = h < 0.2 ? (I.deep_iron_ore ?? I.iron_ore) : h < 0.215 && I.raw_iron_block !== undefined ? I.raw_iron_block : I.tuff ?? o; changed = true; continue; }
         }
       }
@@ -999,7 +999,7 @@ export function exposeCopper(g, d, base, ox, oy, oz, sx, sz) {
     // clusters: a sparse set of 3-block cells, ragged inside
     const cx3 = Math.floor(x / 3), cy3 = Math.floor(y / 3), cz3 = Math.floor(z / 3), ci = ((cy3 - fy0) * 7 + (cz3 - fz0)) * 7 + (cx3 - fx0);
     let hc = CC[ci]; if (hc < 0) hc = CC[ci] = hash3(cx3, cy3, cz3, s1);
-    if (hc > 0.07 || hash3(x, y, z, s2) > 0.6) continue;
+    if (hc > 0.025 || hash3(x, y, z, s2) > 0.6) continue;   // Leif: copper was far too common (0.07 -> 0.025)
     let exposed = false;
     if (lx > 0 && d[i - 1] === 0) exposed = true; else if (lx < 15 && d[i + 1] === 0) exposed = true;
     else if (lz > 0 && d[i - 16] === 0) exposed = true; else if (lz < 15 && d[i + 16] === 0) exposed = true;
