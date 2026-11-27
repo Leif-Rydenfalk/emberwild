@@ -73,6 +73,8 @@ Development paused at v0.45.x to save usage. Picked up from here next time; Leif
 - **Sound:** arrow chain (draw, release, Doppler flight, per-material impacts, skeletons); real rain recordings (download again); doorway-distance filter opening; cave reverb on the continuous-bed path; check the +2.1 dBFS peak in the offline reel.
 - **Items and UI:** recipe book with a craftable-now filter and unlock-by-acquiring for every station incl. the cooking pot (not started); Area panel (B) beside the crafting/anvil/pot screens; remaining rune labels in pet/follower/mob-trait panels, import and stats screens; bone-handle look on items; tooltip lines for make/remains words.
 - **World:** evil-held places only beyond ~2,500 blocks; async road planning and worldgen speed (lead.emberwild lane); GPU terrain; LOD hooks (cheaper lodSample, canopy cover).
+- **Villagers and raids (Leif, 2026-11-27):** villagers use cooking pots, chests and other inventories, interact with each other and craft things; the raid system needs a lot of polish.
+- **Saves:** chest changes post an immediate server backup when a container closes (done); still open: a backup list in Options and on the title screen (`/restore world [minutes]` works now).
 - **Multiplayer:** 1,000+ player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
 
 ## Play

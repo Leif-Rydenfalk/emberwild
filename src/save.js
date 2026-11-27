@@ -55,6 +55,7 @@ export async function loadChunks(name, keep = null) {
       const c = r.result;
       if (!c) return;
       const v = c.value, k = c.key.slice(name.length + 1);
+      if (k.startsWith('full|')) { c.continue(); return; }   // stored full sections (loadFull)
       const [kd, kc] = k.split('|'), kp = kc ? kc.split(',').map(Number) : [];
       const kept = v && v.gen !== GEN && keep && kp.length === 3 && keep(+kd, kp[0], kp[2]);
       if (v && (v.v === 5 || v.v === 4) && (v.gen === GEN || kept) && v.i && v.b) {
@@ -71,4 +72,30 @@ export async function loadChunks(name, keep = null) {
     };
     t.oncomplete = () => res(out); t.onerror = () => res(out);
   });
+}
+
+// Full sections around everything the player touched (edits, chests, beds, homes, spawn): stored as they
+// were (generated base + edits) and preferred over the generator on every later load, so generator changes
+// (caves, ores, ...) can never carve, shift or remove a house or the ground under it. Never dropped on a
+// generator bump. key 'world|full|dim|cx,cy,cz' -> { v: 1, s: Section.toMsg() }
+export async function saveFull(name, pinned, only = null) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
+    for (const [k, msg] of pinned) if (!only || only.has(k)) s.put({ v: 1, s: msg }, name + '|full|' + k);
+    t.oncomplete = res; t.onerror = () => rej(t.error);
+  });
+}
+export async function loadFull(name) {
+  const d = await db(), out = new Map(), pre = name + '|full|';
+  return new Promise(res => {
+    const r = d.transaction('chunks').objectStore('chunks').openCursor(IDBKeyRange.bound(pre, pre + '\uffff'));
+    r.onsuccess = () => { const c = r.result; if (!c) return res(out); if (c.value?.s !== undefined) out.set(c.key.slice(pre.length), c.value.s); c.continue(); };
+    r.onerror = () => res(out);
+  });
+}
+
+// every terrain record of a world (edits and full sections), before a restore rewrites them
+export async function clearChunks(name) {
+  await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|\uffff')));
 }

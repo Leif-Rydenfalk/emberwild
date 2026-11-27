@@ -605,6 +605,21 @@ const lightKey = (d) => {
 };
 // tiles drawn as a base texture with an overlay on top (textures.js may export OVERLAY_BASE to extend)
 const OVERLAY_BASE = { grass_side: 'dirt' };
+// backup encoding (JSON): typed arrays as base64
+const b64 = (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = (s, T) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); };
+export function encodeBackup(meta, modified, pinned) {
+  const mod = [], pin = [];
+  for (const [k, m] of modified || []) if (m instanceof Map) mod.push([k, b64(Uint16Array.from(m.keys())), b64(Uint16Array.from(m.values()))]);
+  for (const [k, msg] of pinned || []) pin.push([k, typeof msg === 'number' ? msg : { b: msg.b, n: msg.n, pal: msg.pal ? b64(msg.pal) : null, d: b64(msg.d), d16: msg.d instanceof Uint16Array }]);
+  return { v: 1, at: Date.now(), world: meta.name, meta, modified: mod, pinned: pin, counts: { edits: mod.length, pinned: pin.length, containers: Object.keys(meta.be || {}).length } };
+}
+export function decodeBackup(o) {
+  const modified = new Map(), pinned = new Map();
+  for (const [k, i, b] of o.modified || []) { const is = unb64(i, Uint16Array), bs = unb64(b, Uint16Array), m = new Map(); for (let j = 0; j < is.length; j++) m.set(is[j], bs[j]); modified.set(k, m); }
+  for (const [k, s] of o.pinned || []) pinned.set(k, typeof s === 'number' ? s : { b: s.b, n: s.n, pal: s.pal ? unb64(s.pal, Uint16Array) : null, d: unb64(s.d, s.d16 ? Uint16Array : Uint8Array) });
+  return { meta: o.meta, modified, pinned, counts: o.counts };
+}
 const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3();
 
 export class World {
@@ -618,6 +633,8 @@ export class World {
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
+    // full sections stored around the player's places ('dim|cx,cy,cz' -> Section msg; save.js saveFull/loadFull)
+    this.pinned = new Map(); this.pinWant = new Set(); this.pinNew = new Set();
     this.editSeq = 0;
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
@@ -914,7 +931,9 @@ export class World {
       this._noteEditTop(+d, cx, cy, cz, m);
       if (+d === dim) saved.push([sk, Uint16Array.from(m.keys()), Uint16Array.from(m.values())]);
     }
-    this.worker.postMessage({ t: 'saved', dim, chunks: saved });
+    const pins = [];
+    for (const [k, msg] of this.pinned) { const [d, sk] = k.split('|'); if (+d === dim) pins.push([sk, msg]); }
+    this.worker.postMessage({ t: 'saved', dim, chunks: saved, pinned: pins });
     this.syncWaterlogged();
   }
   _noteEditTop(dim, cx, cy, cz, m) {
@@ -922,6 +941,57 @@ export class World {
     if (!any) return;
     const k = dim + '|' + cx + ',' + cz;
     if (!(this.editTops.get(k) >= cy)) this.editTops.set(k, cy);
+  }
+
+  // ---------- terrain register: full sections around the player's places ----------
+  // every section within 2 columns sideways and 2 sections up/down of an edit, chest, bed, home or the spawn
+  // is stored as it is the first time it is loaded (generated base + edits) and loaded from storage forever
+  // after, so later generator changes (caves, ores, ...) cannot alter anything there
+  pinAround(x, y, z, dim = this.dim, rc = 2, rs = 2) {
+    const cx = Math.floor(x) >> 4, cy = Math.floor(y) >> 4, cz = Math.floor(z) >> 4, lk = dim + '|' + cx + ',' + cy + ',' + cz;
+    if (this._pinLast === lk) return; this._pinLast = lk;
+    for (let dx = -rc; dx <= rc; dx++) for (let dz = -rc; dz <= rc; dz++) for (let dy = -rs; dy <= rs; dy++) {
+      const k = dim + '|' + secKey(cx + dx, cy + dy, cz + dz);
+      if (!this.pinned.has(k)) this.pinWant.add(k);
+    }
+  }
+  pinTick() {
+    if (!this.pinWant.size) return;
+    const list = [];
+    for (const k of this.pinWant) {
+      const [d, sk] = k.split('|'); if (+d !== this.dim) continue;
+      const [cx, cy, cz] = sk.split(',').map(Number), c = this.chunks.get(this.key(cx, cz)), sec = c?.secs.get(cy);
+      if (!sec) continue;   // not loaded yet: stored when it is
+      const msg = sec.toMsg(null);
+      this.pinned.set(k, msg); this.pinNew.add(k); this.pinWant.delete(k); list.push([sk, msg]);
+      if (list.length >= 64) break;
+    }
+    if (list.length) this.worker.postMessage({ t: 'pin', dim: this.dim, list });
+  }
+
+  // ---------- server register: the whole save, versioned on the server (server/src/main.rs /api/worldsave) ----------
+  // meta (every chest and container with its items, homes, spawn, flags, player), every player edit and every
+  // stored full section. Posted with the save (at most every 2 minutes, or `now`), restorable by time.
+  serverBackup(meta, now = false) {
+    if (!meta?.name || typeof fetch !== 'function') return;
+    const t = Date.now();
+    if (!now && this._bkT && t - this._bkT < 120000) { this._bkLater = meta; return; }
+    this._bkT = t; this._bkLater = null;
+    try {
+      const body = JSON.stringify(encodeBackup(meta, this.modified, this.pinned));
+      fetch('/api/worldsave?world=' + encodeURIComponent(meta.name), { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
+    } catch (e) { console.error('world backup', e); }
+  }
+  async backups(name) {
+    const r = await fetch('/api/worldsaves?world=' + encodeURIComponent(name), { cache: 'no-store' }).catch(() => null);
+    return r && r.ok ? r.json() : [];
+  }
+  // newest backup at or before `before` (ms), decoded: { meta, modified: Map, pinned: Map } or null
+  async fetchBackup(name, before = Infinity) {
+    const list = await this.backups(name), pick = list.find(b => b.t <= before);
+    if (!pick) return null;
+    const r = await fetch(`/api/worldsave?world=${encodeURIComponent(name)}&t=${pick.t}`, { cache: 'no-store' }).catch(() => null);
+    return r && r.ok ? Object.assign(decodeBackup(await r.json()), { t: pick.t }) : null;
   }
 
   // ---------- instant edits ----------
@@ -1027,6 +1097,7 @@ export class World {
     const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
+    this.pinTick();
     for (const f of this.fluidJobs.values()) {   // fluid flow batched per column per frame
       const c = this.chunks.get(this.key(f.cx, f.cz)); if (!c) continue;
       const remesh = [...new Set([...f.lit, ...f.geo])].filter(s => c.want.has(s));
@@ -1391,6 +1462,7 @@ export class World {
         }
       }
       for (const f of this.blockListeners) f(x, y, z, OR.baseOf(old), OR.baseOf(b));
+      if (!fluidOnly || !(BLOCKS[old]?.liquid || BLOCKS[b]?.liquid)) this.pinAround(x, y, z);   // the player's places keep their terrain
       if ((x & 15) === 0 || (x & 15) === 15 || (z & 15) === 0 || (z & 15) === 15) this.game.dirty = true;
     }
     if (!sent.length) return;

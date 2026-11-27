@@ -34,6 +34,7 @@ onTownPlan((site, town, seed) => { const k = seed + ':' + site.id; if (TOWN_SENT
 // terrain imported from a classic world (src/mcimport): full sections per column from IndexedDB,
 // prefetched for the 3x3 columns around a job before it runs; null for generated worlds
 let IMP = null;
+const pinned = [new Map(), new Map(), new Map()];   // secKey -> Section.toMsg(): full sections stored around the player's places
 const wlSent = new Set();
 
 // Rust/WASM kernels (core/): light flood + section mesher, byte-identical to the JS below.
@@ -48,6 +49,7 @@ const bootSend = () => postMessage({ t: 'boot', boot: { ...BOOT } });
 // first minute: a heartbeat with progress, so a stalled start shows where it is stuck
 const PROG = { gens: 0, genMs: 0, meshes: 0, jobs: 0, at: '' };
 const hb = setInterval(() => { BOOT.prog = { ...PROG, genMs: Math.round(PROG.genMs), t: Math.round(performance.now()) }; bootSend(); if (performance.now() > 90000) clearInterval(hb); }, 2000);
+hb.unref?.();   // node tests: never keeps the process alive
 const LEGACY_NS = (W.WORLD_H ?? W.CH ?? 384) >> 4;   // only for slicing a column generator
 let MAX_SECS = 20000;                  // LRU cap of sections kept per worker (data + cached meshes)
 const MAX_GENCOLS = 600;              // legacy column-generator outputs kept for slicing
@@ -104,6 +106,9 @@ function legacyColumn(dim, cx, cz) {
   return c;
 }
 function genSection(dim, cx, cy, cz) {
+  // stored full sections around the player's places win over everything (generator changes can't touch them)
+  const pin = pinned[dim].get(secKey(cx, cy, cz));
+  if (pin !== undefined) return Section.fromMsg(typeof pin === 'number' ? pin : { b: pin.b, n: pin.n, pal: pin.pal, d: pin.d.slice() });
   const imp = IMP?.section(dim, cx, cy, cz);
   if (imp) return imp;
   const t0 = performance.now();
@@ -1099,6 +1104,7 @@ onmessage = (e) => {
     const ed = edits[m.dim];
     ed.clear(); editSeq++; cols[m.dim].clear();
     for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
+    if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); secs[m.dim].clear(); }
   } else if (m.t === 'dim') {
     curDim = m.dim;
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change
@@ -1130,6 +1136,8 @@ onmessage = (e) => {
   } else if (m.t === 'genput') {
     // a section another worker generated
     if (m.dim === curDim && !secs[m.dim].has(m.k)) addEntry(m.dim, m.k, m.cx, m.cy, m.cz, Section.fromMsg(m.s));
+  } else if (m.t === 'pin') {   // newly stored full sections (already identical to what the worker has)
+    for (const [k, msg] of m.list) pinned[m.dim].set(k, msg);
   } else if (m.t === 'wl') {
     // waterlogged cells from fluids.js: { dim, reset, cells: [[x, y, z, on]] }
     const W2 = wlog[m.dim];

@@ -442,6 +442,7 @@ class Game {
     const imp = this.meta.imported, impCols = [0, 1, 2].map(d => { const s = new Set(), a = imp?.cols?.[d] || []; for (let i = 0; i + 1 < a.length; i += 2) s.add(a[i] + ',' + a[i + 1]); return s; });
     const inImported = (d, cx, cz) => !!imp && impCols[d]?.has(cx + ',' + cz);
     this.world.modified = w.isNew ? new Map() : await Save.loadChunks(this.meta.name, imp ? inImported : null);
+    this.world.pinned = w.isNew ? new Map() : await Save.loadFull(this.meta.name).catch(() => new Map()); this.world.pinWant.clear(); this.world.pinNew.clear();
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
     this.player = new Player(this);
@@ -484,7 +485,12 @@ class Game {
     this.sched = []; if (!regen) for (const [d, x, y, z, k] of this.meta.sched || []) this.schedule(x, y, z, d, k);
     for (const s of this.systems) if (s.load) try { s.load(this.meta.systems?.[s.name]); } catch (e) { console.error(e); }
     try { sessionStorage.setItem('ew-last-world', this.meta.name); } catch {}
+    // the player's places keep their terrain: spawn, bed/home, every chest/container
+    if (this.worldSpawn) this.world.pinAround(this.worldSpawn[0], this.worldSpawn[1], this.worldSpawn[2], 0);
+    if (this.player.spawn?.bed) this.world.pinAround(...this.player.spawn.bed, 0);
+    for (const k of this.blockEntities.keys()) { const [d, xyz] = k.split(':'); const [x, y, z] = (xyz || '').split(',').map(Number); if (Number.isFinite(x)) this.world.pinAround(x, y, z, +d); }
     this.world.setDim(dim);
+    if (!w.isNew) setTimeout(() => this.checkBackup(), 15000);
     this.player.frozen = true;
     if (!behindTitle) { this.ui.close(); this.ui.hud.style.display = ''; }
     this.playing = true;
@@ -498,6 +504,9 @@ class Game {
       dim: this.world.dim, be: Object.fromEntries(this.blockEntities), enchantSeed: this.enchantSeed, dawnRestored: this.dawnRestored, flags: this.flags, mode: this.player.mode });
     await Save.saveWorld(this.meta);
     await Save.saveChunks(this.meta.name, this.world.modified);
+    // terrain register: full sections around the player's places (world.js pinAround), and the server copy
+    if (this.world.pinNew?.size) { const only = new Set(this.world.pinNew); this.world.pinNew.clear(); await Save.saveFull(this.meta.name, this.world.pinned, only).catch(e => { console.error('saveFull', e); for (const k of only) this.world.pinNew.add(k); }); }
+    this.world.serverBackup?.(this.meta);
     this.saveDirty = false;
   }
   async quitToTitle() { try { sessionStorage.removeItem('ew-last-world'); } catch {} await this.saveWorld(); this.ui.close(); this.entities.clear(); this.world.setDim(0); this.meta = null; this.showTitle(); }
@@ -1758,6 +1767,36 @@ class Game {
     this.ui.refresh(); this.ui.lastStats = null; this.saveWorld();
     return snap.at;
   }
+  // the whole world from the server register (world.js serverBackup): chests and their items, homes, spawn,
+  // flags, every player edit and the stored full sections around the player's places. /restore world [minutes]
+  async restoreWorld(before) {
+    if (!this.meta) return false;
+    const b = await this.world.fetchBackup(this.meta.name, before || Infinity).catch(() => null);
+    if (!b || !b.meta) return false;
+    this.blockEntities = new Map(Object.entries(b.meta.be || {}));
+    for (const be of this.blockEntities.values()) this.migrateBE?.(be);
+    for (const k of ['be', 'stash', 'flags', 'worldSpawn', 'homes']) if (b.meta[k] !== undefined) this.meta[k] = b.meta[k];
+    if (b.meta.flags) this.flags = b.meta.flags;
+    if (b.meta.worldSpawn) this.worldSpawn = b.meta.worldSpawn;
+    await Save.clearChunks(this.meta.name);   // the damaged local terrain records go; the backup's are written back
+    this.world.modified = b.modified; this.world.pinned = b.pinned;
+    this.world.pinWant.clear(); this.world.pinNew = new Set(b.pinned.keys());
+    this.world.setDim(this.world.dim);   // reload every column from the restored edits and sections
+    this.player.frozen = true;
+    await this.saveWorld();
+    return b.t;
+  }
+  // after loading: if the server holds a much fuller copy of this world (local storage lost or damaged), say so
+  async checkBackup() {
+    const name = this.meta?.name; if (!name) return;
+    const b = await this.world.fetchBackup(name).catch(() => null);
+    if (!b || !b.counts || this.meta?.name !== name) return;
+    const edits = [...this.world.modified.values()].filter(m => m instanceof Map).length, boxes = this.blockEntities.size;
+    if (b.counts.edits > edits * 1.5 + 10 || b.counts.containers > boxes) {
+      const msg = `A fuller backup of this world exists (${b.counts.edits} edited sections, ${b.counts.containers} containers, ${new Date(b.t).toLocaleString()}): type /restore world`;
+      console.warn('EW-backup', msg); this.ui.toast?.(msg); this.ui.say?.(msg);
+    }
+  }
   onDeath(cause) {
     const p = this.player; p.dead = true;
     this.snapshot('death');
@@ -1810,7 +1849,9 @@ class Game {
         p.pos.set(x + 0.5, y + 2, z + 0.5); p.prev.copy(p.pos); p.vel.set(0, 0, 0); p.fallStart = null; p.frozen = true;
         this.arrival = null; this.surfaceDrop = true; break;
       }
-      case 'restore': this.restore(a[0] ? Date.now() - (+a[0]) * 60000 : 0).then(t => say(t ? 'Restored.' : 'Nothing to restore.')); break;
+      case 'restore':
+        if (a[0] === 'world') { this.restoreWorld(a[1] ? Date.now() - (+a[1]) * 60000 : 0).then(t => say(t ? 'World restored from ' + new Date(t).toLocaleString() + '.' : 'No world backup.')); break; }
+        this.restore(a[0] ? Date.now() - (+a[0]) * 60000 : 0).then(t => say(t ? 'Restored.' : 'Nothing to restore.')); break;
       case 'kill': p.health = 0; p.hurt(0.01, 'void'); this.onDeath('void'); break;
       case 'rd': this.settings.rd = Math.max(2, Math.min(16, +a[0] || 8)); this.applySettings(); this.saveSettings(); break;
       case 'mods': say([...this.mods.loaded.keys()].join(', ') || 'no mods'); break;

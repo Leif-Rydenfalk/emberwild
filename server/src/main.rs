@@ -165,6 +165,39 @@ fn snapshot_api(root: &Path, req: &Req) -> Option<(&'static str, Vec<u8>)> {
         std::io::Write::write_all(&mut f, &[&req.body[..], b"\n"].concat()).ok()?;
         return Some(("200 OK", b"{}".to_vec()));
     }
+    // World register (the player's places): POST /api/worldsave stores the whole save (meta with every chest,
+    // homes, spawn, flags; player edits; the full sections around the player's places) under
+    // saves/<world>/full/<ms>.json. Kept: the newest 50, the first of every hour for 7 days, the first of every
+    // day forever - never all deleted. GET /api/worldsaves lists them (newest first), GET /api/worldsave?t=MS
+    // returns one (no t: the newest).
+    if req.path == "/api/worldsave" || req.path == "/api/worldsaves" {
+        let fdir = dir.join("full");
+        let mut all: Vec<(u128, PathBuf, u64)> = fs::read_dir(&fdir).ok().into_iter().flatten().flatten()
+            .filter_map(|e| { let p = e.path(); let t: u128 = p.file_stem()?.to_str()?.parse().ok()?; let n = e.metadata().ok()?.len(); Some((t, p, n)) }).collect();
+        all.sort_by_key(|a| a.0);
+        if req.method == "POST" && req.path == "/api/worldsave" {
+            if req.body.is_empty() || req.body[0] != b'{' { return Some(("400 Bad Request", b"json object expected".to_vec())); }
+            fs::create_dir_all(&fdir).ok()?;
+            fs::write(fdir.join(format!("{now}.json")), &req.body).ok()?;
+            all.push((now, fdir.join(format!("{now}.json")), req.body.len() as u64));
+            // thin: keep newest 50, first per hour within 7 days, first per day forever
+            let (hour, day, week) = (3_600_000u128, 86_400_000u128, 7 * 86_400_000u128);
+            let n = all.len();
+            let mut seen_h = std::collections::HashSet::new(); let mut seen_d = std::collections::HashSet::new();
+            for (i, (t, p, _)) in all.iter().enumerate() {
+                let keep = i + 50 >= n || seen_d.insert(t / day) || (now.saturating_sub(*t) < week && seen_h.insert(t / hour));
+                if !keep { let _ = fs::remove_file(p); }
+            }
+            return Some(("200 OK", format!("{{\"saved\":{now}}}").into_bytes()));
+        }
+        if req.path == "/api/worldsaves" {
+            let list: Vec<String> = all.iter().rev().map(|(t, _, n)| format!("{{\"t\":{t},\"bytes\":{n}}}")).collect();
+            return Some(("200 OK", format!("[{}]", list.join(",")).into_bytes()));
+        }
+        let want: Option<u128> = query_param(&req.query, "t").and_then(|v| v.parse().ok());
+        let pick = match want { Some(w) => all.iter().find(|a| a.0 == w), None => all.last() };
+        return Some(match pick { Some((_, p, _)) => ("200 OK", fs::read(p).unwrap_or_default()), None => ("404 Not Found", b"{}".to_vec()) });
+    }
     if req.path == "/api/snapshots" {
         let before: u128 = query_param(&req.query, "before").and_then(|v| v.parse().ok()).unwrap_or(u128::MAX);
         let mut all: Vec<(u128, PathBuf)> = fs::read_dir(&dir).ok().into_iter().flatten().flatten()

@@ -840,6 +840,9 @@ export class UI {
     this.drag = null; this.shiftDrag = false; this.hoverSlot = null; this.lastClick = null; this.lastSort = null;   // a drag must never outlive its screen
     if (this.cursor) { const c = this.cursor; this.cursor = null; this.giveBack(c); }
     this.screen.onClose?.();
+    // a container was open: save and back the world up to the server now (chests are as precious as the inventory)
+    const g = this.game, isBox = this._boxOpen; this._boxOpen = false;
+    if (isBox && g.meta && g.world?.serverBackup && Date.now() - (g._boxBk || 0) > 15000) { g._boxBk = Date.now(); Promise.resolve(g.saveWorld?.()).then(() => g.world.serverBackup(g.meta, true)).catch(() => {}); }
     if (!this.screen.dark && !this.screen.titleScreen) { this.lastSfx = 0; this.clickSfx('ui_close'); }
     this.screen.el.remove(); this.screen = null; this.watchArrs = null; this.hideTip(); this.drawCursor();
     if (this.game.playing) this.game.lock();
@@ -1543,6 +1546,7 @@ export class UI {
   // one chest (27 slots) or a double chest: stores = [left, right], each the 27 slots of its own block entity
   // opts.accepts: a family name (a pantry shelf takes only 'food'); things of it, and containers of it, go in
   chestScreen(contents, title = 'Chest', opts = {}) {
+    this._boxOpen = true;   // close() backs the world up to the server
     const stores = Array.isArray(contents[0]) ? contents : [contents];
     const fits = opts.accepts ? Object.assign((st) => { const f = famOf(st.id), d = ITEMS[st.id]; return f === opts.accepts || d?.holds === opts.accepts || (opts.accepts === 'food' && (d?.basket || (d?.crate && (st.items || []).every(b => (b.items || []).every(x => famOf(x.id) === 'food'))))) || (opts.accepts === 'books' && (d?.bookStack || d?.folio)); }, { bundles: true }) : null;   // grouping and pouring work on it too
     { // old mixed bundles and oversized stacks in the chest: what comes out goes into the chest's free slots, else a pile
