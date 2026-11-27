@@ -120,3 +120,23 @@ for (const [id, name, holds, cap, look, tint, display] of FAMILY_BOXES) {
   addPainter('item_' + name, shapePaint(look, tint));
   I(id, name, { icon: 'item_' + name, maxStack: 1, bundle: true, holds, cap, look, lookTint: tint, display });
 }
+
+// bookshelves hold real books (src/shelves.js): right-click opens one (books, book stacks, folios); a placed one starts
+// with its 3 books, a generated one is filled with random books on first open or break; breaking drops its books
+// and the shelf itself. The enchanting table counts the books (ui.js enchantScreen).
+import { BLOCKS as BL } from '../blocks.js';
+import { shelfBooks, placedShelf, SHELF_SLOTS } from '../shelves.js';
+if (BN.bookshelf !== undefined) {
+  const d = BL[BN.bookshelf];
+  d.drop = BN.bookshelf; delete d.dropN; d.display = 'Bookshelf';
+  d.onPlace = ({ x, y, z, game }) => placedShelf(game, x, y, z);
+  d.onBreak = ({ x, y, z, game }) => { try { shelfBooks(game, x, y, z); } catch { /* no block entities here */ } return true; };
+  d.onUse = ({ x, y, z, game, stack }) => {
+    if (stack && BL[stack.id]?.isBlock && !/bookshelf/.test(BL[stack.id].name)) return false;   // a block in hand: place against it
+    if (!game.ui?.chestScreen) return false;
+    const books = shelfBooks(game, x, y, z), slots = [...books, ...new Array(Math.max(0, SHELF_SLOTS - books.length)).fill(null)];
+    game.ui.chestScreen(slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; } });
+    return true;
+  };
+}
+if (BN.arcane_table !== undefined) BL[BN.arcane_table].display = 'Enchanting Table';

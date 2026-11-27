@@ -525,7 +525,7 @@ function shelfUse({ x, y, z, game, stack }) {
   const p = game.player, held = stack && ITEMS[stack.id];
   let changed = false;
   // sneak with an empty hand: open the shelf like a chest (6 places): book stacks open, books read in place, taken out one by one
-  if (!stack && p.sneak && game.ui?.chestScreen) {
+  if (!stack && game.ui?.chestScreen) {   // right-click with an empty hand opens it (Leif)
     const slots = [...books.slice(0, 6), ...new Array(Math.max(0, 6 - books.length)).fill(null)];
     game.ui.chestScreen(slots, cur.display || 'Shelf', { accepts: 'books', onClose: () => {
       be.items = slots.filter(Boolean);

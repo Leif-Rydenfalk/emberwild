@@ -455,8 +455,10 @@ export class Sky {
     // far flat continuation of both layers
     const farF = FAR_F_SRC().replace('${TONE_GLSL}', TONE_GLSL).replace('${CLOUD_FIELD}', CLOUD_FIELD).replace('${SKY_AT}', SKY_AT);
     this.farClouds = [this.u, this.u2].map((uu, i) => {
-      const m = new THREE.Mesh(new THREE.PlaneGeometry(FAR_R * 2, FAR_R * 2), new THREE.ShaderMaterial({ uniforms: uu, vertexShader: FAR_V, fragmentShader: farF, side: THREE.DoubleSide }));
-      m.rotation.x = -Math.PI / 2; m.frustumCulled = false; m.renderOrder = 1; m.name = i ? 'clouds-far-high' : 'clouds-far'; scene.add(m); return m;
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(FAR_R * 2, FAR_R * 2), new THREE.ShaderMaterial({ uniforms: uu, vertexShader: FAR_V, fragmentShader: farF, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+      // drawn with the sky (before the world): the plane is squeezed into a 940-block shell, so its depth would put it
+      // in front of far mountains (Leif: clouds in front of terrain); terrain now always draws over it
+      m.rotation.x = -Math.PI / 2; m.frustumCulled = false; m.renderOrder = -8; m.name = i ? 'clouds-far-high' : 'clouds-far'; scene.add(m); return m;
     });
   }
   // kept for main.js: the box clouds need no pre-pass (the raymarched layer drew its render target here)

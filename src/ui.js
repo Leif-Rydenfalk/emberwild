@@ -19,6 +19,7 @@ import { itemLines } from './tiplines.js';
 import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
+import { enchantPower } from './shelves.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
 import { isBasket, isCrate, roomIn, sortBasket, foodWarmth, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
@@ -1609,8 +1610,9 @@ export class UI {
     const panel = $('div', 'panel'), redraws = [], p = this.game.player, g = this.game;
     // classic ring count (2 away, two high, open space between); main.js passes its own count as a fallback
     const hit = g.target?.()?.hit;
-    if (hit && g.world && ITEMS[g.world.get(hit.x, hit.y, hit.z)]?.ui === 'enchant')
-      bookshelves = countBookshelves((x, y, z) => g.world.get(x, y, z), hit.x, hit.y, hit.z, id => id === B.bookshelf, id => id === 0 || !!BLOCKS[id]?.replaceable);
+    // the classic ring of shelves, each counted by its books (src/shelves.js): more and better books, a stronger table
+    let ep = null;
+    if (hit && g.world && ITEMS[g.world.get(hit.x, hit.y, hit.z)]?.ui === 'enchant') { ep = enchantPower(g, hit.x, hit.y, hit.z); bookshelves = Math.round(ep.power); }
     const slots = [null, null];
     let offers = [];
     const opts = $('div', 'ench-opts');
@@ -1667,7 +1669,7 @@ export class UI {
     const bopts = $('div', 'ench-opts book-opts');
     const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
-    const shelf = $('div', 'dim', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${bookshelves}`);
+    const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> Power ${ep ? ep.power : bookshelves} / 15${ep ? ` · ${ep.shelves} shelves${ep.luck > 0 ? ` · luck +${Math.round(ep.luck * 100)}%` : ''}` : ''}`);
     const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
     panel.append(shelf, row, this.playerInvSection(redraws));
