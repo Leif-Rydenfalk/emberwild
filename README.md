@@ -95,6 +95,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 **Gameplay**
 - Villagers use cooking pots, chests and other inventories, interact with each other and craft things.
 - The raid system needs a lot of polish.
+- Recipe unlocks exactly like Minecraft (toast, new-recipe markers, fresh worlds start with the basics) (Leif: later, small).
 - Recipe book on the blast kiln, smoke oven, campfire and brewing stand.
 - Enchanting luck from better books is shown but not yet used in the rolls; shelves in libraries and castles should be richer.
 - Bone-handle look on items; tooltip lines for make and remains words; remaining rune labels in pet, follower, mob-trait, import and stats panels.
