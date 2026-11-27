@@ -431,7 +431,16 @@ class Game {
       // every item stored in chests, kilns and other containers rides along and waits in chests beside the new spawn
       this.reseedNext = false;
       const stash = [...(this.meta.stash || [])];
-      for (const be of Object.values(this.meta.be || {})) for (const it of [...(be.items || []), ...(be.slots || [])]) if (it && it.id) stash.push(it);
+      // only containers that are truly the player's: ones they placed (a player edit at that spot, or flagged mine);
+      // loot chests they merely opened in ruins and villages stay behind with the old world
+      const edits = await Save.loadChunks(this.meta.name).catch(() => new Map());
+      const mine = (k, be) => {
+        if (be?.mine) return true;
+        const m = /^(-?\d+):(-?\d+),(-?\d+),(-?\d+)$/.exec(k); if (!m) return false;
+        const [x, y, z] = [+m[2], +m[3], +m[4]], sec = edits.get(m[1] + '|' + (x >> 4) + ',' + (y >> 4) + ',' + (z >> 4));
+        return !!sec?.has((x & 15) + ((z & 15) << 4) + ((y & 15) << 8));
+      };
+      for (const [k, be] of Object.entries(this.meta.be || {})) if (mine(k, be)) for (const it of [...(be.items || []), ...(be.slots || [])]) if (it && it.id) stash.push(it);
       Object.assign(this.meta, { seed: String((Math.random() * 2 ** 31) | 0), genVersion: -1, worldSpawn: null, stash, be: {} });
       // a fresh world: drop every stored record of the old one (edits and pinned full sections), so nothing of the
       // old terrain is pasted into the new seed; the old world stays recoverable from the server backups
@@ -1304,6 +1313,7 @@ class Game {
     let be = this.blockEntities.get(k);
     if (!be) {
       be = BE_TYPES[type] ? Object.assign({ type }, BE_TYPES[type]()) : type === 'kiln' ? { type, slots: [null, null, null], burn: 0, burnMax: 0, progress: 0 } : type === 'beacon' ? { type, primary: null, secondary: null } : { type, items: new Array(27).fill(null) };
+      if (placed) be.mine = true;   // the player's own container (reseed carries it over; backups treat it as precious)
       if (!placed && be.slots) { const st = this.gen.stateAt?.(x, y, z, this.world.dim)?.slots; if (st) st.forEach((it, i) => { if (it && i < be.slots.length) be.slots[i] = { ...it }; }); }
       const loot = type === 'chest' && !placed ? this.gen.lootAt?.(x, y, z, this.world.dim) : null;
       if (loot?.length) for (const it of loot) be.items[(it.slot ?? Math.floor(Math.random() * 27)) % 27] = { id: it.id, n: it.n, ...(it.dmg ? { dmg: it.dmg } : {}), ...(it.text ? { text: it.text } : {}), ...(it.title ? { title: it.title } : {}), ...(it.target ? { target: it.target } : {}) };   // worn loot keeps its wear; letters and charts keep their words
