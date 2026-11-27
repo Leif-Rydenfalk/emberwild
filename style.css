@@ -200,7 +200,7 @@ input[type=range] { padding: 0; accent-color: var(--accent); }
 /* ---------- title / death ---------- */
 .title-screen { display: flex; flex-direction: column; align-items: center; gap: calc(var(--gui) * 4px); width: 100%; height: 100%; justify-content: center;
   background: radial-gradient(ellipse at 50% 120%, #ff7a2055, transparent 60%), radial-gradient(ellipse at 50% -20%, #5a3aa055, transparent 60%); }
-.logo { font-family: 'Silkscreen', var(--font); font-size: calc(var(--gui) * 26px); color: var(--accent); letter-spacing: 0.06em;
+.logo { font-family: 'Silkscreen', var(--font); font-size: min(calc(var(--gui) * 26px), 4.6vw); text-align: center; max-width: 94vw; color: var(--accent); letter-spacing: 0.06em;
   text-shadow: calc(var(--px) * 2) calc(var(--px) * 2) 0 #6a2a00, calc(var(--px) * 4) calc(var(--px) * 4) 0 #200a00, 0 0 calc(var(--gui) * 12px) #ff8a2088; animation: float 4s ease-in-out infinite; }
 @keyframes float { 50% { transform: translateY(calc(var(--gui) * -2px)); } }
 .tag { color: #ffd890; font-size: 1.3em; margin-bottom: calc(var(--gui) * 4px); animation: pulse 2s infinite; }

@@ -1910,7 +1910,7 @@ export class UI {
     const tile = (BY_NAME.cobblestone ?? 4), tx = (tile % COLS) * TILE, ty = Math.floor(tile / COLS) * TILE;
     g.drawImage(atlas, tx, ty, 16, 16, 0, 0, 64, 64); g.fillStyle = 'rgba(0,0,0,0.55)'; g.fillRect(0, 0, 64, 64);
     el.style.backgroundImage = `url(${t.toDataURL()})`;
-    el.innerHTML = `<div class="logo">EMBERWILD</div><div class="title-hint">${esc(worlds[0]?.name || 'New World')}</div><div class="title-ver">${esc(this.game.version)}</div>`;
+    el.innerHTML = `<div class="logo">VIVI&rsquo;S WONDERFUL ADVENTURE</div><div class="title-hint">${esc(worlds[0]?.name || 'New World')}</div><div class="title-ver">${esc(this.game.version)}</div>`;
     // a new world may be begun hardcore: one life, hard, the end is spectating (a skull, lit when on)
     let hard = false, cheats = false;
     if (!worlds[0]) {
