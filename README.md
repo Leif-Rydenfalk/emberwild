@@ -108,6 +108,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Mobs (Leif, 2026-11-27, for when usage resets): zombie arms point the wrong way (classic: arms stretched forward); zombies are silent while approaching (need idle groans and footsteps as they come); monster faces look friendly and cute (smiles): make hostile mobs menacing (no smiles, dark eyes, scowls); villagers and pillagers need classic-style textures with big noses.
 - Villagers use cooking pots, chests and other inventories, interact with each other and craft things.
 - The raid system needs a lot of polish.
+- Recipe book can't take ingredients out of bundles properly (Leif): 'can make now' counts items inside bundles/pouches/baskets, but clicking a recipe must actually pull them out of those containers into the grid/pot/kiln (respecting take-out order and units), and put leftovers back.
 - Recipe unlocks exactly like Minecraft (toast, new-recipe markers, fresh worlds start with the basics) (Leif: later, small).
 - Recipe book on the blast kiln, smoke oven, campfire and brewing stand.
 - Enchanting luck from better books is shown but not yet used in the rolls; shelves in libraries and castles should be richer.
