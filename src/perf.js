@@ -32,7 +32,8 @@ export const LEVELS = [
 // Performance mode (Leif 2026-11-27: "ultra high performance ... classic look"; then "the aliasing is extreme" at
 // scale 0.5): its own ladder, scale last. main.js applyQuality sheds by level index in Performance mode: render
 // distance from level 2, far-terrain range from 2, fast leaves from 3, fewer particles from 4. Render scale stays at
-// 1 until the last two levels and never goes below 0.85 (main.js floors it there too).
+// 1 until the last two levels and never goes below 0.85 (main.js floors it there too). Keep those semantics when
+// changing this ladder (dev-05 2026-11-27, v0.45.0): rd = settings.rd - (level - 1) (min 5), LOD 0.5 -> 0.15 of Far View.
 const P = { cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0, shed: true };
 export const PERF_LEVELS = [1, 1, 1, 1, 1, 1, 0.92, 0.85].map(scaleMul => ({ ...P, scaleMul }));
 // ms to wait after a change before judging again; an effects step is visible, and a Performance-mode step reloads
