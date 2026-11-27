@@ -191,7 +191,7 @@ export class CaveScape {
     b.g.gain.setTargetAtTime(Math.max(0.0001, lv), t, 1.2);
     b.gp.gain.setTargetAtTime(Math.max(0.0001, lv * 2.2), t, 1.2);                       // the room's pressure
     b.bp.frequency.setTargetAtTime(Math.max(70, 320 - (o.room || 4) * 30), t, 1);          // smaller room, higher
-    b.gr.gain.setTargetAtTime(Math.max(0.0001, lv * 0.012), t, 1.5);                       // a faint ring
+    b.gr.gain.setTargetAtTime(0.0001, t, 0.2);   // no ring: a dry high sine read as a constant laser whine (Leif)
     if (lv <= 0.0005 && (this.floorZero ||= t) && t - this.floorZero > 4) { try { b.src.stop(t + 0.1); b.ring.stop(t + 0.1); } catch {} this.beds.floor = null; A.bedN = Math.max(0, A.bedN - 7); this.floorZero = 0; }
     else if (lv > 0.0005) this.floorZero = 0;
   }
