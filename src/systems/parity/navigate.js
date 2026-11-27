@@ -211,10 +211,12 @@ function tickHud(g) {
 }
 
 // ---------------------------------------------------------------- name plates (render hook)
+const PLATES_ON = false;   // name plates off (Leif)
 function plates(g) {
   const T = g.THREE; if (!T || typeof document === 'undefined') return;
   for (const e of g.entities.list) {
     if (!e.tag || !e.mesh) continue;
+    if (!PLATES_ON) { if (e._plate) e._plate.s.visible = false; continue; }
     if (e._plate?.text !== e.tag) {
       if (e._plate) e.mesh.remove(e._plate.s);
       const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '28px monospace'; const w = Math.ceil(x.measureText(e.tag).width) + 16; c.width = w; c.height = 40;
@@ -224,7 +226,7 @@ function plates(g) {
       const sc = e.mesh.scale.x || 1; s.scale.set(w / 40 * 0.3 / sc, 0.3 / sc, 1); s.position.y = ((e.h || 1) + 0.35) / sc; s.renderOrder = 10;
       e.mesh.add(s); e._plate = { s, text: e.tag };
     }
-    const near = g.player.pos.distanceTo?.(e.pos) < 24; e._plate.s.visible = near;
+    e._plate.s.visible = false;   // no floating name plates over people, mobs or bosses (Leif: looks low quality); names stay on the entity
   }
 }
 HOOKS.render.push(plates);
