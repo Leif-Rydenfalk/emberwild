@@ -105,6 +105,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - LOD hooks: cheaper `lodSample`, canopy cover, stable column-view export.
 
 **Multiplayer**
+- Many worlds on one server later (world id in the join); one shared world now. Public URL via Tailscale Funnel on :10000 (needs Funnel enabled in the tailnet admin).
 - A 1,000-player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
 
 ## Play
