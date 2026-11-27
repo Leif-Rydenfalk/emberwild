@@ -458,7 +458,7 @@ class Game {
     this.world.pinned = w.isNew ? new Map() : await Save.loadFull(this.meta.name).catch(() => new Map()); this.world.pinWant.clear(); this.world.pinNew.clear();
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
-    const prof = await this.myProfile();
+    const profP = this.myProfile();   // never awaited before the world starts (a slow link must not delay the first frame)
     this.player = new Player(this);
     this.player.mode = this.meta.mode;
     this.adv = new Advancements(this);
@@ -495,7 +495,10 @@ class Game {
       for (const id of this.meta.story?.crafted || []) this.player.known.add(id);
       if (regen) { this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); }
     } else { this.adv.load(null); this.player.pos.set(...this.worldSpawn); this.player.prev.copy(this.player.pos); this.player.yaw = Math.PI; }
-    this.applyProfile(prof);
+    {   // the profile lands when the server answers; the world starts now
+      const meta = this.meta, name = Profile.currentName(); this.profileName = null;
+      profP.then(prof => { if (this.meta === meta && Profile.currentName() === name && this.player) this.applyProfile(prof); }).catch(() => {});
+    }
     this.meta.genVersion = genVersion; this.meta.worldSpawn = this.worldSpawn;
     this.sched = []; if (!regen) for (const [d, x, y, z, k] of this.meta.sched || []) this.schedule(x, y, z, d, k);
     for (const s of this.systems) if (s.load) try { s.load(this.meta.systems?.[s.name]); } catch (e) { console.error(e); }
@@ -1038,7 +1041,7 @@ class Game {
     }
     const was = def.liquid ? 0 : id;
     let dropExtra; for (const f of HOOKS.blockDrop) { dropExtra = f(this, x, y, z, id); if (dropExtra) break; }   // the block's own essence (src/magic/aura.js)
-    w.setMany(edits);
+    w.setMany(edits, { player: true });   // a player edit: its re-mesh jumps the queue (world.js setMany)
     // liquids flow into the hole on their own (fluids.js, through neighbour updates)
     const key = this.beKey(x, y, z), be = this.blockEntities.get(key);
     if (be?.pair) unlinkChest(this.chestWorld(), x, y, z);   // the other half of a double stays, single, with its own things
@@ -1158,7 +1161,7 @@ class Game {
     if (d && (d.name === 'bucket')) {
       const cam = this.camera, dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion);
       const lh = raycast(this.world, cam.position, dir, 5, (dd) => dd.liquid || dd.solid);
-      if (lh && lh.def.liquid && (lh.def.flow ?? 0) === 0) { this.world.set(lh.x, lh.y, lh.z, 0); p.consumeHeld(); p.give((lh.def.fluid || lh.def.name) === 'water' ? B.water_bucket : B.lava_bucket, 1); this.audio.play('splash'); this.swing = 6; }
+      if (lh && lh.def.liquid && (lh.def.flow ?? 0) === 0) { this.world.set(lh.x, lh.y, lh.z, 0, { player: true }); p.consumeHeld(); p.give((lh.def.fluid || lh.def.name) === 'water' ? B.water_bucket : B.lava_bucket, 1); this.audio.play('splash'); this.swing = 6; }
       return;
     }
     if (!hit) return;
@@ -1179,7 +1182,7 @@ class Game {
       p.damageHeld(1); this.swing = 6; return;
     }
     if (d?.tool === 'hoe' && (hd.name === 'grass' || hd.name === 'dirt') && this.world.get(hit.x, hit.y + 1, hit.z) === 0) {
-      this.world.set(hit.x, hit.y, hit.z, B.farmland); this.audio.place('gravel'); p.damageHeld(1); this.swing = 6; return;
+      this.world.set(hit.x, hit.y, hit.z, B.farmland, { player: true }); this.audio.place('gravel'); p.damageHeld(1); this.swing = 6; return;
     }
     if (!d || !(d.isBlock || d.places)) {
       const o = p.offhand?.[0], od = o && ITEMS[o.id];
@@ -1227,7 +1230,7 @@ class Game {
     for (const f of this.mods.hooks.place) if (f(x, y, z, place) === false) return;
     // orientable blocks (kilns, benches, chests, lanterns...): the front looks back at the player
     const facePitch = Math.sin(p.pitch || 0);
-    this.world.set(x, y, z, orientable(place) ? orientedId(place, pillar(place) ? pillarDir(hit.n) : facingToward(fx, facePitch, fz, sixWay(place))) : place);
+    this.world.set(x, y, z, orientable(place) ? orientedId(place, pillar(place) ? pillarDir(hit.n) : facingToward(fx, facePitch, fz, sixWay(place))) : place, { player: true });
     if (place === B.kiln || BLOCKS[place].ui === 'chest' || chestKind(place) >= 0) this.blockEntity(x, y, z, BLOCKS[place].ui || 'chest', true);   // placed by you: empty, never loot
     if (chestKind(place) >= 0) linkChest(this.chestWorld(), x, y, z);   // classic double chest with a free neighbour
     if (place === B.beacon) this.blockEntity(x, y, z, 'beacon');

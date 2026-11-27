@@ -13,11 +13,12 @@ import * as WG from '../src/worldgen.js';
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const TICKS = !process.argv.includes('--no-ticks');
+const OLDPRIO = process.argv.includes('--old-prio');
 const CLASS = arg('class', 'desktop'), SECS = +arg('seconds', 120), JSON_OUT = process.argv.includes('--json');
 const PROFILES = { desktop: null, phone: { kind: 'phone', workers: 2, lodWorkers: 1, maxSecs: 2500 } };
 const RD = { desktop: 8, m1: 8, phone: 4 }[CLASS] ?? 8;
 // m1: the 8-core rule of src/world.js (4 chunk workers); --workers N overrides any class
-const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', ''); globalThis.location = { search: '?' + (WK ? 'workers=' + WK + '&' : '') + (TILE ? 'tile=' + TILE : '') };
+const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', ''); globalThis.location = { search: '?' + (WK ? 'workers=' + WK + '&' : '') + (TILE ? 'tile=' + TILE + '&' : '') + (OLDPRIO ? 'viewfirst=0' : '') };
 
 const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
 globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
@@ -42,9 +43,11 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   world.setAtlas(null); world.init(seed, []); world.setDim(0); world.rd = rd;
   const cap = world.workers.length * (game.mobile ? 6 : 8);
   const frames = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  let lastHole = 0, holeN = 0, holeSec = 0;
   let maxIn = 0, walkFrames = 0, aheadOk = 0, digs = 0, fluids = 0, ticks = 0;
   const frame = () => {
     const p = game.player.pos; msgMs = 0; const t0 = performance.now();
+    game.camera.position.copy(p); game.camera.rotation.set(0, game.player.yaw, 0, 'YXZ'); game.camera.updateMatrixWorld(); game.camera.matrixWorldInverse.copy(game.camera.matrixWorld).invert();
     world.update(p.x, p.z, p.y); world.pump(game.player.frozen ? 12 : 4);
     const ms = performance.now() - t0 + msgMs; maxIn = Math.max(maxIn, world.stats.inflight);
     return ms;
@@ -66,7 +69,6 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
     game.player.vel.set(dx * 6, 0, dz * 6);
     p.x += dx * 6 * dt; p.z += dz * 6 * dt;
     const top = world.top(Math.floor(p.x), Math.floor(p.z)); if (top > 0) p.y = top + 1;
-    game.camera.position.copy(p); game.camera.rotation.set(0, yaw, 0);
     if (now - lastDig > 2000) { lastDig = now; const x = Math.floor(p.x + dx * 2), z = Math.floor(p.z + dz * 2), y = world.top(x, z); if (y > 0) { world.setMany([[x, y, z, 0]]); digs++; } }
     if (TICKS) {
       // flowing water ahead (fluid path) and random ticks (grass/dirt, crops) all around: each its own small setMany,
@@ -79,22 +81,30 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
       }
     }
     frames.push(frame());
+    if (now - lastHole >= 1000) { lastHole = now; holeN++; const h = world.holes(); if (h) holeSec++; }
     const ccx = Math.floor(p.x / 16), ccz = Math.floor(p.z / 16);
     walkFrames++; if (world.chunks.has(world.key(ccx, ccz)) && world.chunks.has(world.key(Math.floor((p.x + dx * 24) / 16), Math.floor((p.z + dz * 24) / 16)))) aheadOk++;
     await sleep(16);
   }
   const walkS = (Date.now() - wT0) / 1000, genPerS = +((gens - g0) / walkS).toFixed(1), secPerS = +((secs - s0) / walkS).toFixed(1);
+  // arrive somewhere new (1500 blocks on) and look around: time until no voxel column in view is missing, first
+  // facing ahead, then after turning 180° (what was behind was never loaded)
+  game.player.vel.set(0, 0, 0); { const p = game.player.pos; p.x += 1500; const t = world.top(Math.floor(p.x), Math.floor(p.z)); p.y = t > 0 ? t + 1 : gen.surfaceY?.(Math.floor(p.x), Math.floor(p.z)) ?? p.y; }
+  const fillTime = async () => { const r0 = Date.now(); while (Date.now() - r0 < 60000) { frame(); await sleep(16); if (!world.holes()) return (Date.now() - r0) / 1000; } return null; };
+  const arriveS = await fillTime();
+  game.player.yaw += Math.PI;
+  const fillS = await fillTime();
   const d0 = Date.now(); while (Date.now() - d0 < 30000 && world.stats.inflight) { frame(); await sleep(16); }
   let pinBytes = 0; for (const m of world.pinned.values()) pinBytes += typeof m === 'number' ? 8 : (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
   const s = [...frames].sort((a, b) => a - b), q = (f) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2);
   const out = { class: cls, workers: world.workers.length, rd, seconds, bootS, frames: frames.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1),
-    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, fluids, ticks, deferred: world.stats.deferred || 0, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), end: world.stats.inflight };
+    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, arriveFillS: arriveS, holesPerMin: +(holeSec * 60 / Math.max(1, holeN)).toFixed(1), turnFillS: fillS, fluids, ticks, deferred: world.stats.deferred || 0, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), end: world.stats.inflight };
   await Promise.all(world.workers.map(w => w.terminate()));
   return out;
 }
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const r = await bench();
-  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB; main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
+  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; holes/min ${r.holesPerMin}, new place: view filled in ${r.arriveFillS} s, ${r.turnFillS} s after a 180° turn; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB; main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
   process.exit(0);
 }

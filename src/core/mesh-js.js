@@ -15,7 +15,8 @@ const FACE_KEY = ['side', 'side', 'top', 'bottom', 'front', 'side'];
 let TILE_MAP = null;
 export function setTileMap(m) { TILE_MAP = m; }
 const rawTile = (d, f) => d.ftiles ? d.ftiles[f] : d.tiles?.[FACE_KEY[f]] ?? 0;
-export const faceTile = (d, f) => { const t = rawTile(d, f); return TILE_MAP && t < TILE_MAP.length ? TILE_MAP[t] : t; };
+export const mapTile = (t) => TILE_MAP && t < TILE_MAP.length ? TILE_MAP[t] : t;   // any tile index the worker writes goes through this
+export const faceTile = (d, f) => mapTile(rawTile(d, f));
 // quarter turns of a tile-local uv, (u, v) -> (1 - v, u) (same arithmetic as core/ rotuv)
 export function rotuv(u, v, rot) { for (let k = 0; k < (rot & 3); k++) { const t = u; u = 1 - v; v = t; } return [u, v]; }
 export function blockTables(BLOCKS, n = 1024) {
@@ -167,7 +168,7 @@ export function createMesher(R, tb) {
   }
 
   function emitCross(buf, x, y, z, ri, d, id, anim) {
-    const tile = d.tiles.side, tc = tile % COLS, tr = Math.floor(tile / COLS);
+    const tile = mapTile(d.tiles.side), tc = tile % COLS, tr = Math.floor(tile / COLS);
     const s = sky[ri], r = Math.max(LR[ri], T.ER[id]), g = Math.max(LG[ri], T.EG[id]), b = Math.max(LB[ri], T.EB[id]);
     const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / ROWS, v1 = 1 - tr / ROWS;
     const q = (ax, az, bx, bz) => {

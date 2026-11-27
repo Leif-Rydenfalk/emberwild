@@ -18,7 +18,7 @@ const ROWS = ATLAS_ROWS || COLS;   // atlas rows: v divides by ROWS, u by COLS
 import { Column, Section, SV, sectionFrom, secKey } from './chunkstore.js';
 import { lightTables, skyLight, blockLight } from './light.js';
 import * as core from './core/core.js';
-import { faceTile, rotuv, setTileMap } from './core/mesh-js.js';
+import { faceTile, rotuv, setTileMap, mapTile } from './core/mesh-js.js';
 import { TEX } from './blocks.js';
 import { registerOrientations } from './orient.js';
 import { ImportedSource, colKey } from './mcimport/store.js';
@@ -601,7 +601,7 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
     const F = FACES[f], ni = ri + F.dn, nb = region[ni];
     if (grpAt(ni) === g) continue;
     if (f !== 2 && OPQ[nb]) continue;
-    const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+    const tile = mapTile(d.tiles[F.tile]), tc = tile % COLS, tr = Math.floor(tile / COLS);   // main's index (mapTiles)
     if (f === 2 && LV && hc[0] === hc[1] && hc[0] === hc[2] && hc[0] === hc[3]) {
       // a flat surface cell: if its four corners carry the same light, merge it with its neighbours
       corner(ni, F.c[0]); const l0 = cl[0], l1 = Math.max(cl[1], er), l2 = Math.max(cl[2], eg), l3 = Math.max(cl[3], eb), a0 = cl[4];
@@ -684,7 +684,7 @@ function emitCross(buf, x, y, z, ri, d, id, anim) {
   };
   const parts = d.parts;
   if (!parts || !parts.length) {
-    const tile = d.tiles.side;
+    const tile = mapTile(d.tiles.side);   // main's index (mapTiles)
     quad(tile, 0.15, 0.15, 0.85, 0.85, 1); quad(tile, 0.15, 0.85, 0.85, 0.15, 1);
     return;
   }
@@ -696,8 +696,8 @@ function emitCross(buf, x, y, z, ri, d, id, anim) {
     const ox = 0.5 + (h1 - 0.5) * 2 * spread, oz = 0.5 + (h2 - 0.5) * 2 * spread;
     const a = h3 * Math.PI / 2, half = n > 1 ? 0.36 : 0.45, ht = 0.8 + 0.2 * h4;
     const ca = Math.cos(a) * half, sa = Math.sin(a) * half;
-    quad(parts[k], ox - ca, oz - sa, ox + ca, oz + sa, ht);
-    quad(parts[k], ox + sa, oz - ca, ox - sa, oz + ca, ht);
+    quad(mapTile(parts[k]), ox - ca, oz - sa, ox + ca, oz + sa, ht);
+    quad(mapTile(parts[k]), ox + sa, oz - ca, ox - sa, oz + ca, ht);
   }
 }
 
@@ -1023,7 +1023,9 @@ function idleWarm() {
     warmTimer = 0;
     if (pending.length) return;   // run() calls back when the queue drains
     let more = false;
-    if (warmAt && gen.prewarm) { try { more = gen.prewarm(warmAt.x, warmAt.z, 6, 2); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
+    // the region plan around the player, only after this worker's first mesh: one plan item can take seconds
+    // (a town or capital), and it must never sit in front of the first ring (v0.51.1: first mesh 24 s on an M1)
+    if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, 1); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
     else if (gen.flora?.prewarmFlora) try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
     if (more) idleWarm();
   }, 2);
@@ -1138,8 +1140,12 @@ onmessage = (e) => {
     ed.clear(); editSeq++; cols[m.dim].clear();
     for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
     if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); secs[m.dim].clear(); }
+  } else if (m.t === 'prio') {   // the camera turned: queued (not started) streaming jobs take their new priority
+    const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
+    // streaming jobs only (edits keep theirs)
+    for (const j of pending) if (!j.started && !j.urgent && j.force && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
   } else if (m.t === 'prewarm') {
-    if (m.dim === 0) { warmAt = { x: m.x, z: m.z }; if (!pending.length) idleWarm(); }
+    if (m.dim === 0) warmAt = { x: m.x, z: m.z };   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
   } else if (m.t === 'dim') {
     curDim = m.dim;
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change

@@ -620,6 +620,7 @@ export class World {
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
+    this.viewFirst = /[?&]viewfirst=1/.test(globalThis.location?.search || '') ? true : false;   // opt-in (?viewfirst=1) until its scoring is rebalanced: it fills a turn faster but leaves more holes while walking
     this._jid = 0; this.out = new Map(); this.deferred = new Set();   // columns with a merged re-mesh waiting (job)   // job id -> { k: column key, w: worker, t } (job)
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
@@ -1082,25 +1083,44 @@ export class World {
   // { quads, checked, bad: [{ at, block, want, got }] }; 'bad' empty = every face shows its own texture.
   // devtools / tests: game.world.tileAudit()
   tileAudit(maxBad = 40) {
-    const out = { quads: 0, checked: 0, bad: [] }, nm = (t) => TEX.names[t] ?? '#' + t;
+    const out = { quads: 0, checked: 0, bad: [], workerTex: this.stats.tex || null }, nm = (t) => TEX.names[t] ?? '#' + t;
     const axisOf = (n) => { const a = Math.abs(n[0]), b = Math.abs(n[1]), c = Math.abs(n[2]); return a > b && a > c ? 0 : b > c ? 1 : 2; };
     for (const g of this.groups.values()) for (const mesh of g.meshes || []) {
-      const ga = mesh.geometry.attributes, P = ga.position?.array, T = ga.tile?.array; if (!P || !T) continue;
-      const o = mesh.position, nq = Math.floor(Math.min(T.length, P.length / 3) / 4);
+      const ga = mesh.geometry.attributes, P = ga.position?.array, T = ga.tile?.array, UV = ga.uv?.array; if (!P) continue;
+      const o = mesh.position, nq = Math.floor(P.length / 12), C = this.uniforms.cols.value, R = this.uniforms.rows.value;
       for (let q = 0; q < nq; q++) {
-        const t = T[q * 4]; out.quads++; if (t === 65535) continue;
+        let t = T ? T[q * 4] : 65535; out.quads++;
+        if (t === 65535) {   // atlas-uv quads (plants, liquids, parts): the tile the uv points into, as the shader samples it
+          if (!UV) continue;
+          let u = 0, v = 0; for (let k = 0; k < 4; k++) { u += UV[(q * 4 + k) * 2]; v += UV[(q * 4 + k) * 2 + 1]; }
+          u /= 4; v /= 4; if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+          t = Math.floor(u * C) + Math.floor((1 - v) * R) * C;
+        }
         const v = (k) => [P[(q * 4 + k) * 3] + o.x, P[(q * 4 + k) * 3 + 1] + o.y, P[(q * 4 + k) * 3 + 2] + o.z];
         const a = v(0), b = v(1), c = v(2), d = v(3);
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], ax = axisOf(n);
         const cen = [0, 1, 2].map(i => (a[i] + b[i] + c[i] + d[i]) / 4);
+        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+        if (Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])) / nl < 0.9) {
+          // plant crosses (diagonal) and sloped liquid tops: the quad's own cell
+          const raw = this.getRaw(Math.floor(cen[0]), Math.floor(cen[1] - (n[1] / nl > 0.5 ? 0.25 : 0)), Math.floor(cen[2]));
+          const def = raw > 0 ? BLOCKS[raw] : null; if (!def || !def.tiles) continue;
+          const ok = Object.values(def.tiles).includes(t) || (def.parts || []).includes(t);   // compound plants: one sprite per part
+          out.checked++; out.plants = (out.plants || 0) + 1;
+          if (!ok && out.bad.length < maxBad) out.bad.push({ at: cen.map(x => Math.round(x * 2) / 2), block: def.name + ':' + nm(def.tiles.side), got: nm(t) });
+          else if (!ok) out.more = (out.more || 0) + 1;
+          continue;
+        }
         // the two cells either side of the face; the drawn block is the one whose face (towards the other) has this tile
         const want = [];
         let ok = false, seen = false;
         for (const s of [1, -1]) {
           const p = cen.slice(); p[ax] -= s * 0.5;
           const raw = this.getRaw(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])); if (!(raw > 0)) continue;
-          const def = BLOCKS[raw]; if (!def || def.liquid || (def.shape && def.shape !== 'cube')) { ok = true; continue; }
+          const def = BLOCKS[raw]; if (!def) continue;
+          if (def.liquid) { seen = true; if (Object.values(def.tiles || {}).includes(t)) ok = true; else want.push(def.name + ':' + nm(def.tiles?.side)); continue; }
+          if (def.shape && def.shape !== 'cube') { ok = true; continue; }
           seen = true;
           const f = ax * 2 + (s > 0 ? 0 : 1), e = faceTile(def, f);   // mesher face order +x, -x, +y, -y, +z, -z
           if (e === t) ok = true; else want.push(def.name + ':' + nm(e));
@@ -1129,6 +1149,23 @@ export class World {
           if (!okFam && out.tileInfoBad.length < maxBad) out.tileInfoBad.push({ tile: own, why: 'variant ' + v + ' is ' + vn });
         }
       }
+    }
+    return out;
+  }
+  // The atlas pixels: paint a fresh atlas from the current registries (packs, overrides, mods included) and
+  // compare every 16x16 slot with the live atlas the game draws with. Returns { tiles, bad: [{ tile, name }] }:
+  // a slot that differs was painted with something else (a stale or misdirected repaint). game.world.atlasAudit()
+  atlasAudit(maxBad = 60) {
+    const live = this.game.atlasCanvas; if (!live?.getContext || typeof document === 'undefined') return null;
+    const fresh = TX.buildAtlas(document.createElement('canvas'));
+    const W = Math.min(live.width, fresh.width), H = Math.min(live.height, fresh.height);
+    const a = live.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data, b = fresh.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const cols = W / 16, out = { tiles: TEX.names.length, size: [live.width, live.height, fresh.width, fresh.height], bad: [] };
+    for (let t = 0; t < TEX.names.length; t++) {
+      const x0 = (t % cols) * 16, y0 = Math.floor(t / cols) * 16; if (y0 + 16 > H) { out.bad.push({ tile: t, name: TEX.names[t], why: 'outside the live atlas' }); continue; }
+      let diff = 0;
+      for (let y = 0; y < 16 && !diff; y++) for (let x = 0; x < 16; x++) { const i = ((y0 + y) * W + x0 + x) * 4; if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) + Math.abs(a[i + 3] - b[i + 3]) > 12) { diff = 1; break; } }
+      if (diff) { if (out.bad.length < maxBad) out.bad.push({ tile: t, name: TEX.names[t] }); else out.more = (out.more || 0) + 1; }
     }
     return out;
   }
@@ -1170,7 +1207,7 @@ export class World {
   // Leif's M1: 470-580 jobs in flight from flowing water and ticks).
   capOf() { return this.workers.length * (this.game.mobile ? 6 : 8); }
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
-    const full = this.stats.inflight >= this.capOf(), urgent = p === -3 && (this._urgentOut || 0) < 8;
+    const full = this.stats.inflight >= this.capOf(), urgent = p === -3 && (this._urgentOut || 0) < 16;
     const remeshOnly = !data.length && !force;
     if (!urgent && remeshOnly && (c.jobs > 0 || full)) {
       const d = c.defer || (c.defer = { p, remesh: new Set(), geo: new Set() });
@@ -1402,6 +1439,34 @@ export class World {
     return [c.band[0], Math.max(c.band[1], et)];
   }
 
+  // Streaming order (Leif: "prioritise the chunks I'm facing"): in view first, nearest first; in front but outside
+  // the view next, then the sides; behind the player last (the 2 columns around you count as in view).
+  viewPrio(dx, dz, d2, vis, fx, fz, ax = 0, az = 0, ready = false) {
+    const d = Math.sqrt(d2), cos = d ? (dx * fx + dz * fz) / d : 1;
+    if (this.viewFirst === false) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) + (vis ? 0 : 24) - (ready ? 0 : 2) - Math.max(0, Math.min(3, dx * fx + dz * fz)); }   // v0.51 order (A/B: ?viewfirst=0)
+    if (d2 <= 4.5) return d2 - 8;                                   // the ground around you, any side
+    if (vis) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) * (1.6 - 0.6 * cos) - (ready ? 0 : 1); }
+    if (cos > 0.2) return 60 + d2 * 1.5;                            // just off screen ahead: what a small turn shows next
+    if (cos > -0.3) return 300 + d2 * 2;                            // to the side
+    return 900 + d2 * 3;                                            // behind: last
+  }
+  // jobs already queued in the workers follow the view: when the camera turns, their priority is sent again
+  // (not cancelled), so what you now face is meshed before what you turned away from
+  reprioritise(pcx, pcz, fx, fz) {
+    const now = performance.now(); if (now - (this._rpT || 0) < 200) return; this._rpT = now;
+    const yawKey = Math.round(Math.atan2(fx, fz) * 8); if (yawKey === this._rpYaw && pcx === this._rpX && pcz === this._rpZ) return;
+    this._rpYaw = yawKey; this._rpX = pcx; this._rpZ = pcz;
+    const per = new Map();
+    for (const o of this.out.values()) {
+      if (o.u) continue;
+      const c = this.cols.get(o.k); if (!c) continue;
+      const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
+      _box.min.set(c.cx * 16, (c.sent[0] ?? 0) * 16, c.cz * 16); _box.max.set(c.cx * 16 + 16, ((c.sent[c.sent.length - 1] ?? 8) + 1) * 16, c.cz * 16 + 16);
+      const p = this.viewPrio(dx, dz, d2, _frustum.intersectsBox(_box), fx, fz) ?? 2000;
+      let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push([c.cx, c.cz, p]);
+    }
+    for (const [w, list] of per) w.postMessage({ t: 'prio', dim: this.dim, list });
+  }
   update(px, pz, py = this.game.player?.pos.y ?? 64) {
     const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW), pcy = Math.floor(py / 16);
     if (this.rdCur > this.rd) this.rdCur = this.rd;
@@ -1435,10 +1500,12 @@ export class World {
       if (sig === c.sig || c.jobs) continue;
       let vis = true;
       if (cam) { _box.min.set(cx * 16, list[0] * 16, cz * 16); _box.max.set(cx * 16 + 16, list[list.length - 1] * 16 + 16, cz * 16 + 16); vis = _frustum.intersectsBox(_box); }
-      const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), facing = dx * fx + dz * fz;
-      cand.push({ c, list, sig, want, p: Math.min(d2, ahead) + (vis ? 0 : 24) - (c.ready ? 0 : 2) - Math.max(0, Math.min(3, facing)) });
+      const p = this.viewPrio(dx, dz, d2, vis, fx, fz, ax, az, c.ready);
+      if (p === null) continue;   // behind the player beyond 2 columns: later, when you turn
+      cand.push({ c, list, sig, want, p });
     }
     cand.sort((a, b) => a.p - b.p);
+    if (cam) this.reprioritise(pcx, pcz, fx, fz);
     let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
     for (const q of cand) {
       if (room <= 0) break;
@@ -1603,15 +1670,20 @@ export class World {
     const [fcx, fcz, fsy] = first;
     // the edited section goes first, on its own, so the change shows within a frame or two
     const fc = this.chunks.get(this.key(fcx, fcz));
-    const urgent = sent.length <= 8 && fc && fc.want.has(fsy);
-    if (urgent) { fc.editT = performance.now(); this.job(fc, -3, { remesh: [fsy], geo: [fsy] }); }
+    // A player's edit (opts.player: dig, place, bucket, hoe) re-meshes every touched section of every touched column
+    // at once, at the front of the queue and past the cap (p -3): the edited section and the neighbours whose faces
+    // it uncovers land together, so digging never shows caves or sky through the ground. Other small edits (ticks,
+    // growth, fire) go through the normal merged path.
+    const urgent = !!opts.player && sent.length <= 8 && fc && fc.want.has(fsy);
+    if (urgent) fc.editT = performance.now();
     for (const j of jobs.values()) {
       const c = this.chunks.get(this.key(j.cx, j.cz));
       if (!c) continue;
       const own = j.cx === fcx && j.cz === fcz;
-      const geo = [...j.geo].filter(s => c.want.has(s) && !(own && urgent && s === fsy));
+      const geo = [...j.geo].filter(s => c.want.has(s));
       const remesh = [...new Set([...j.lit, ...j.geo])].filter(s => c.want.has(s));
       if (!remesh.length) continue;
+      if (urgent && (own || geo.length)) { this.job(c, -3, { remesh, geo }); continue; }
       this.job(c, own ? -2 : -1, { remesh, geo });
     }
   }

@@ -162,3 +162,25 @@ test('a volume slot waiting for its real volume shows the section\'s own last li
   const empty = world.lvFallback({ light: new Map() }, 0);
   assert.ok(empty.every(b => b === 0), 'unknown light: dark');
 });
+
+test('digging 10 blocks down: every touched section of every touched column lands in one urgent round, ahead of ticks', async () => {
+  world.instantEdits = false;   // the default: the worker re-mesh is what you see
+  const x = pcx * 16 + 5, z = pcz * 16 + 5;
+  let y = world.top(x, z);
+  // random ticks elsewhere keep the queue busy (they must not hold the dig back)
+  const busy = () => { for (let i = 0; i < 6; i++) { const tx = pcx * 16 - 8 + ((Math.random() * 40) | 0), tz = pcz * 16 - 8 + ((Math.random() * 40) | 0), ty = world.top(tx, tz); if (ty > 0) world.setMany([[tx, ty, tz, world.get(tx, ty, tz)]]); } };
+  for (let i = 0; i < 10; i++, y--) {
+    const k = world.key(pcx, pcz), before = world.stats.meshed;
+    world.setMany([[x, y, z, 0]], { player: true });
+    const urgentOut = [...world.out.values()].filter(o => o.u).length;
+    assert.ok(urgentOut >= 1, 'the dig went out as an urgent job');
+    assert.ok(!world.chunks.get(k).defer, 'nothing of the dug column waits behind another job');
+    let frames = 0;
+    while (frames < 400 && [...world.out.values()].some(o => o.u)) { busy(); world.update(game.player.pos.x, game.player.pos.z, game.player.pos.y); world.pump(4); frames++; await sleep(5); }
+    assert.ok(![...world.out.values()].some(o => o.u), 'urgent jobs answered');
+    assert.ok(!world.chunks.get(k).defer || !world.chunks.get(k).defer.geo.size, 'no uncovered section left for a later round');
+    assert.equal(world.get(x, y, z), 0);
+    assert.ok(world.stats.meshed > before);
+  }
+  world.instantEdits = true;
+});
