@@ -1,0 +1,52 @@
+// Shared tooltip lines (src/tiplines.js): state, every effect in words, per-unit runs, container contents.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+await import('../src/gameplay_blocks.js');
+const { ITEMS, BY_NAME: B } = await import('../src/blocks.js');
+const T = await import('../src/tiplines.js');
+const { DAY } = await import('../src/magic/freshness.js');
+const txt = (L) => L.map(l => l.text).join('\n');
+
+test('weapons and tools: every enchantment in words with its level, curses in red, essence bonuses with arrows', () => {
+  const sword = { id: B.iron_sword, n: 1, dmg: 50, ench: { keen: 3, endurance: 2 }, ess: { v: 1, o: 'cave', t: 1, a: { might: 0.03, haste: 0.02 } } };
+  const L = T.effectLines(sword, ITEMS[sword.id]);
+  assert.match(txt(L), /Keen Edge III — \+2 damage/); assert.match(txt(L), /Endurance II — wears 3× slower/);
+  assert.equal(L.find(l => /Keen/.test(l.text)).color, '#d8b0ff');
+  assert.match(txt(L), /might/); assert.ok(L.some(l => /▲ \+\d+% damage/.test(l.text) && l.color === T.GOOD), 'what the essence does to it');
+  const S = T.stateLines(sword, ITEMS[sword.id], {});
+  assert.match(txt(S), /⚒ 200\/250/); assert.match(txt(S), /from a cave/);
+  assert.equal(T.enchantLine('curse_vanish', 1).color, T.BAD);
+});
+
+test('state: charges, temperature, cooked, deeds, quality and rarity names', () => {
+  const st = { id: B.cooked_meat, n: 1, temp: 0.8, charges: 3, deeds: { dig: 4 }, rarity: 2, quality: 3 };
+  const L = txt(T.stateLines(st, ITEMS[st.id], {}));
+  assert.match(L, /⚡ 3 left/); assert.match(L, /hot/); assert.match(L, /♨ cooked/); assert.match(L, /4 blocks dug/); assert.match(L, /rare · masterwork/);
+});
+
+test('a stack of individuals: per-unit freshness counted, the first out and the next different one, then how many kinds more', () => {
+  const now = 100 * DAY, id = B.raw_meat ?? B.raw_iron;
+  const fr = (age) => ({ t: now - age * DAY });
+  const st = { id, n: 9, units: [{ ess: null, n: 3, fr: fr(15) }, { ess: { v: 1, o: 'wild', a: { life: 0.02 } }, n: 2, fr: fr(25) }, { ess: null, n: 4, fr: fr(1) }] };
+  const S = txt(T.stateLines(st, ITEMS[id], { now }));
+  assert.match(S, /4 fresh · 3 stale · 2 spoiled/);
+  const R = T.runLines(st, ITEMS[id], { now });
+  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /fresh \(\d+d\)/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /life/);
+  assert.match(txt(R), /\+1 more kind below/);
+});
+
+test('a container: take-out order, the first two in full (title, category, rarity, quality, effects), then a count by kind', () => {
+  const tome = (q, r, name) => ({ id: B.written_book, n: 1, name, book: { v: 1, cat: 'lore', r, q, pages: ['a'] } });
+  const bs = { id: B.book_stack, n: 1, items: [tome(0, 0, 'Old Notes'), tome(1, 1, 'Ash Saga'), { id: B.enchanted_book, n: 1, ench: { keen: 2 } }, tome(3, 3, 'The Last Kiln')] };
+  const L = T.contentLines(bs);
+  assert.match(L[0].text, /Σ 4 inside/);
+  assert.match(L[1].text, /First: The Last Kiln/); assert.equal(L[1].color, T.RARITY_TEXT[4]);
+  assert.match(txt(L), /lore · legendary · masterwork/);
+  assert.match(txt(L), /Next: Enchanted Book/); assert.match(txt(L), /Keen Edge II/);
+  assert.match(L[L.length - 1].text, /1 Written Book|2 Written Book/, 'the rest counted by kind');
+});
+
+test('food effects in words, good green and bad red', () => {
+  const L = [T.effectLine('swift', 2, 600, 0.5), T.effectLine('poison', 1, 100)];
+  assert.match(L[0].text, /swift II 30s \(50%\)/); assert.equal(L[0].color, T.GOOD); assert.equal(L[1].color, T.BAD);
+});

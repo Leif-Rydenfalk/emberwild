@@ -7,6 +7,7 @@ import { ITEMS, BLOCKS } from '../blocks.js';
 import { UI_SCREENS } from '../registry.js';
 import { familyOf } from './materials.js';
 import { CATALOG_FOR_FLAG } from './catalog.js';
+import { voiceOf, speak } from './voices.js';
 
 // ---------------------------------------------------------------- items
 // class -> { pickup: [sample, rate, gain] layered under the pop, use: play name when used/swung }
@@ -65,7 +66,7 @@ export const EVENT_SOUNDS = {
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
   funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
-  creepy: '- cue for the sound side (ambientfx.js: hand / ghost / figure at x, y, z): whispers, an earth crack, a ghost breath - not wired yet',
+  creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
 };
 export const FLAG_SOUNDS = {
   boss: 'boss_down', brewed: 'bubble', brushed: 'brush', crystals: 'crystal', cured: 'enchant', disc: 'click', enchanted: 'enchant', home: 'level', house: 'level',
@@ -124,6 +125,20 @@ export function attachCoverage(A, game) {
     const pos = { x: x + 0.5, y: y + 0.5, z: z + 0.5 }; if (A.dist(pos) > 16) return;
     A.sfx('funnel', { pos });
   });
+  // the uncanny (ambientfx.js): rare, at night or in evil places
+  ev.on('creepy', (o) => {
+    if (!o || !Number.isFinite(o.x) || !A.ctx) return;
+    const pos = { x: o.x, y: o.y + 0.5, z: o.z };
+    if (o.kind === 'hand') {
+      if (!A.playCatalog?.(['break_5', 'break_0'], { pos, vol: 0.22, prio: 1, maxD: 32, rate: 0.8 })) A.sfx('break', { pos });
+      A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.12, rateMul: 0.5, burst: 4, gap: 0.22, dist: [0, 0.1], at: pos });
+      A.later(A.now() + 1.2, () => A.mob('mirewalker', 'idle', A.dist(pos)));          // the low groan as it reaches
+      A.later(A.now() + 4.4, () => A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.09, rateMul: 0.55, burst: 3, gap: 0.3, at: pos }));
+    } else if (o.kind === 'ghost') {
+      A.ambience?.whisper?.([o.x, o.y + 1, o.z]);
+      A.later(A.now() + 0.8, () => speak(A, voiceOf('voidling', {}), 'idle', { pos, vol: 0.06, pitch: 1.3 }));
+    } else if (o.kind === 'figure') A.figureBreath?.(pos);
+  });
   ev.on('pile', (r) => sfx('pile', { pos: r && Number.isFinite(r.x) ? { x: r.x + 0.5, y: r.y + 0.5, z: r.z + 0.5 } : null }));
   // screens: the packages' screens play on open; the classic ones (crafting, kiln, beacon, anvil, grindstone,
   // chests) are found from the block in front of you when a screen opens
@@ -154,6 +169,13 @@ export function watchCoverage(A, game) {
   const sw = game.swing || 0;
   if (sw > (A.swingWas || 0) && sw >= 5) { const h = game.player?.held?.(); if (h && itemClass(ITEMS[h.id]) === 'swing' && A.bank?.has('whoosh')) { const v = A.voice(1, null, 0, 0.05); if (v) { A.bank.layers(v, [['whoosh', 1.3 + Math.random() * 0.2, 1]], { lp: 5000 }); A.done(v); } } }
   A.swingWas = sw;
+  // evil lands (ambientfx.js env.evil): demon embers crackle close, a chant far off
+  const evil = game.ambientFx?.env?.evil || 0;
+  if (evil > 0.35 && A.ambience) {
+    const dt = 0.05;
+    if (Math.random() < dt * 0.5 * evil) { const e = A.ambience.env, q = [Math.floor(e.x + (Math.random() - 0.5) * 10), Math.floor(e.y), Math.floor(e.z + (Math.random() - 0.5) * 10)]; A.ambience.crackle(q, 0.5); }
+    if (Math.random() < dt * 0.012 * evil) A.ambience.layerShot({ sample: 'town_crowd', vol: 0.07, rateMul: 0.55, lp: 500, far: true, dist: [40, 70] });
+  }
   // carts on rails: clacks over the joints, faster with speed; the rolling now and then
   const VEH = A.VEH; if (!VEH) return;
   for (const v of VEH) {

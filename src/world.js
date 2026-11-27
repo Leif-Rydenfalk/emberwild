@@ -34,6 +34,7 @@ attribute vec4 lt;   // sky, block r, g, b (0..1)
 attribute vec2 fx;   // shade*ao (0..255), anim id
 attribute vec2 wf;   // chunk water: distance to shore (0..255 = 0..4+ blocks), depth (0..255 = 0..15+ blocks); 0 elsewhere
 uniform float time;
+uniform vec2 windDir; uniform float windStr;   // the shared wind (grass.js / sky.js game.wind)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
 #ifdef LV
 attribute float tile; attribute float ls;
@@ -48,12 +49,15 @@ void main() {
   vP0 = wp.xyz;   // before wind/wave: per-block hashes must not flicker
 #endif
   if (an > 0.5 && an < 1.5) {
-    // gentle sway, stepped in time (8 steps/s) and space (1/32 block) to stay pixel-art; a smooth
-    // field over corner positions so merged quads and neighbours never crack
-    float ts = floor(time * 8.0) / 8.0;
-    float s = sin(ts * 1.7 + wp.x * 0.6 + wp.z * 0.45) * 0.045 + sin(ts * 2.9 + wp.z) * 0.02;
-    s = floor(s * 32.0 + 0.5) / 32.0;
-    wp.x += s; wp.z += s * 0.6;
+    // natural sway (Leif: "randomize the animation"): continuous time, a phase / speed / amplitude per position
+    // (a function of the vertex's own position, so shared corners of merged leaf quads never crack), riding the
+    // wind's gust wave that travels across the land, so neighbours move together but never in lockstep
+    vec3 hp = floor(wp.xyz * 2.0 + 0.5);
+    float h1 = fract(sin(dot(hp, vec3(12.9898, 78.233, 37.719))) * 43758.5453), h2 = fract(h1 * 157.31 + 0.37);
+    float gust = 0.55 + 0.45 * sin(dot(wp.xz, windDir) * 0.05 - time * 1.1 + sin(dot(wp.xz, vec2(0.021, 0.034)) + time * 0.3) * 1.6);
+    float sp = 1.1 + h2 * 1.3, amp = (0.025 + 0.03 * h1) * (0.4 + windStr * gust);
+    float s = sin(time * sp + h1 * 6.2832 + dot(wp.xz, windDir) * 0.4) * amp + sin(time * sp * 2.3 + h2 * 6.2832) * amp * 0.35;
+    wp.x += s * windDir.x + s * 0.3; wp.z += s * windDir.y;
   }
   if (an > 1.5 && an < 2.5) wp.y += sin(time * 1.3 + wp.x * 0.8 + wp.z * 0.6) * 0.03 - 0.03;
   vWorld = wp.xyz;
@@ -477,7 +481,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };

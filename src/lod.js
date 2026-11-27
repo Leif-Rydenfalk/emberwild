@@ -249,13 +249,11 @@ export class Lod {
     }
     jobs.sort((a, b) => a.pr - b.pr);
     this.stats.pending = jobs.length;
-    // voxel chunks first: while they stream (many in flight), LOD workers get only coarse tiles and a short
-    // queue; update() reselects once the chunk workers calm down
-    const busy = (this.game.world.stats?.inflight || 0) > 6 && this.stats.tCover !== null;
-    this.throttled = busy;
-    if (busy) jobs.splice(0, jobs.length, ...jobs.filter(j => j.size >= ROOT / 4).concat(jobs.filter(j => j.size < ROOT / 4).slice(0, this.workers.length || 1)));
-    // structures (real block silhouettes) are background jobs after all terrain, nearest first; not while chunks stream
-    if (!busy && this.dim === 0 && this.workers.length) {
+    // no throttling: LOD workers are their own threads; a throttle starved the fine tiles and every structure job
+    // on slower machines (chunk streaming always 'busy'). The order (coarse first, then nearest) is what matters.
+    this.throttled = false;
+    // structures (real block silhouettes, lights) are background jobs after all terrain, nearest first
+    if (this.dim === 0 && this.workers.length) {
       const sj = [];
       for (const nd of nodes) {
         if (nd.d > STRUCT_RANGE) continue;
@@ -467,6 +465,9 @@ export class Lod {
     for (const [t, fade] of vis) {
       // placeholder ground on the flat facet mesh; terrain as columns (far tiles on the half-resolution mesh)
       if (t.ph) { put(this.facet, t, 0); continue; }
+      // a stand-in for finer tiles still on their way draws smooth (facet) under the veil: coarse cubes beside
+      // the player read as broken terrain, a soft hazy surface reads as 'still loading'
+      if (t.veil && !fade) { const n = cnt.get(this.facet) || 0; put(this.facet, t, 0); this.facet.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : (far ? this.boxFar : this.box), t, fade);
     }

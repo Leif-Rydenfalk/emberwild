@@ -12,7 +12,7 @@ export function baseline(mobile = false) {
     rd: mobile ? 6 : 12,      // * chunks (the adaptive governor may lower the cost, never this choice)
     farView: true, farViewRange: 'max',   // LOD terrain out to its full range
     clouds: true,             // * sky.js (two layers: the fancy clouds)
-    cloudStyle: 'fancy',
+    cloudStyle: mobile ? 'fast' : 'volumetric',   // renderer: raymarched soft clouds (Vibrant); 'fancy' = blocky two layers, 'fast' = one
     fog: true, volumetric: true,
     grass: true, leaves: 'fancy',
     shadows: mobile ? 'low' : 'high', ao: mobile ? 'low' : 'high',

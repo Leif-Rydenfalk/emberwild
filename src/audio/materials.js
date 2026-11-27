@@ -126,7 +126,7 @@ function sampled(A, family, action, o) {
   let vol = o.vol !== undefined ? o.vol * 2 : SAMPLE_VOL[action] || 0.2, rate = o.pitch || 1, lp = 0;
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; lp = 1800; rate *= 0.95; } else if (o.speed === 'sprint') { vol *= 1.2; rate *= 1.04; } }
   if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.6 + h * 0.08; rate *= 0.9; lp = 3500; }
-  const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, vol);
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol);
   if (!v) return true;
   A.bank.layers(v, map, { rate, lp }); A.done(v);
   return true;
@@ -138,7 +138,7 @@ function catalogued(A, family, action, o, table) {
   const buf = catalogBuffer(A.ctx, CAT_BY_ID[`${MAT_ACT[action] || 'step'}_${i}`]); if (!buf) return false;
   let vol = (SAMPLE_VOL[action] || 0.2) * 1.1, rate = (o.pitch || 1) * (0.96 + Math.random() * 0.08);
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; rate *= 0.95; } else if (o.speed === 'sprint') vol *= 1.2; }
-  const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol); if (!v) return true;
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol); if (!v) return true;
   A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); A.done(v);
   return true;
 }
@@ -154,7 +154,7 @@ export function materialSound(A, family, action, o = {}) {
     else if (o.speed === 'sprint') { vol *= 1.25; dur *= 0.9; lp *= 1.1; }
   }
   if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.7 + h * 0.1; dur *= 1 + h * 0.03; lp *= 0.9; }
-  const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, vol);
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol);
   if (!v) return;
   const t = v.t, grains = (m.grains || 1) * a.grains, gap = (m.gap || 0.02) * va.gap;
   const [bt, bf, bq] = m.b;

@@ -23,7 +23,7 @@ import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuff
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
 export const BUDGET = 63;              // live nodes, all buses and beds included
-const CAPS = [55, 60, 63];             // by priority: background (mob idles, steps; ambience 4 lower), normal, important (UI, player)
+const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 18, MUSIC_CAP = 20, BED_CAP = 56;
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
@@ -347,10 +347,10 @@ export class Audio {
   footStep(fam, o = {}) {
     this.foot ^= 1;
     const side = this.foot ? 1 : -1;
-    materialSound(this, fam, 'step', { ...o, pos: this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });
+    materialSound(this, fam, 'step', { ...o, prio: 2, pos: this.total() > 58 ? null : this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });   // never culled
   }
   land(fam, h) {
-    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1) });         // both feet: the second a moment later
+    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1), prio: 2 });         // both feet: the second a moment later
     this.later(this.now() + 0.03 + Math.random() * 0.02, () => materialSound(this, fam, 'land', { height: h * 0.8, pos: this.feetPos(1), pitch: 1.04 }));
     if (h > 3.5) { const v = this.voice(2, null, 0, Math.min(0.7, 0.2 + h * 0.05)); if (v) { this.osc(v, v.t, { f: 85, to: 40, dur: 0.18, w: 'sine', g: 0.6, env: 'perc' }); this.done(v); } }
   }
@@ -490,6 +490,7 @@ export class Audio {
       this.tickMusic(0.05, e.dim === 1 ? 'ember' : e.dim === 2 ? 'void' : e.cave > 0.3 ? 'cave' : (game.daylight ?? 1) > 0.5 ? 'day' : 'night');
     } else if (st && !st.musicOn && !game.musicEnabled && this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0;
     watchCoverage(this, game);
+    this.watchBreath(game);
     this.watchPlayer(game);
     this.watchMobs(game);
   }
@@ -534,6 +535,40 @@ export class Audio {
     if (pr.enclosure > 0.8 && pr.free > 5) return 2;                             // Symphony Concert Hall
     return 3;                                                                    // Minecraft Felt Room (small rooms)
   }
+  // the shadow figure breathes at the edge of your light; the breath stops the moment you look at it
+  figureBreath(pos) {
+    if (!this.ctx) return;
+    if (this.breath) this.endBreath(0.05);
+    this.prune(this.ctx.currentTime);
+    if (this.total() + 4 > BUDGET) return;       // a rare cue: it may use the top of the budget, like the player's steps
+    this.bedN += 4;
+    const t = this.ctx.currentTime, src = this.mk('src'), f = this.mk('filter'), g = this.mk('gain'), p = this.mk('panner');
+    src.buffer = this.buf('pink'); src.loop = true; f.type = 'bandpass'; f.frequency.value = 750; f.Q.value = 1.4; g.gain.value = 0.0001;
+    this.setupPanner(p); this.setPos(p, pos); src.connect(f); f.connect(g); g.connect(p); p.connect(this.ambBus);
+    let tt = t + 0.4;
+    for (let k = 0; k < 4; k++) {        // in, out, a pause
+      g.gain.setTargetAtTime(0.05, tt, 0.35); f.frequency.setTargetAtTime(900, tt, 0.4);
+      g.gain.setTargetAtTime(0.012, tt + 1.1, 0.15); g.gain.setTargetAtTime(0.04, tt + 1.3, 0.4); f.frequency.setTargetAtTime(600, tt + 1.3, 0.5);
+      g.gain.setTargetAtTime(0.0001, tt + 2.6, 0.25); tt += 3.2;
+    }
+    src.start(t); src.stop(t + 13.5);
+    this.breath = { src, g, pos, until: t + 13.5 };
+  }
+  endBreath(tc = 0.04) {
+    const b = this.breath; if (!b) return; this.breath = null;
+    const t = this.ctx.currentTime;
+    b.g.gain.cancelScheduledValues(t); b.g.gain.setTargetAtTime(0.0001, t, tc);
+    try { b.src.stop(t + 0.3); } catch {}
+    this.bedFree(4);
+  }
+  watchBreath(game) {
+    const b = this.breath; if (!b) return;
+    if (this.ctx.currentTime > b.until) { this.breath = null; this.bedFree(4); return; }
+    const p = game.player, yaw = p?.yaw || 0, pitch = p?.pitch || 0, L = this.L;
+    const fx = -Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
+    const dx = b.pos.x - L.x, dy = b.pos.y - L.y, dz = b.pos.z - L.z, d = Math.hypot(dx, dy, dz) || 1;
+    if ((fx * dx + fy * dy + fz * dz) / d > 0.94) this.endBreath(0.03);      // looked at: gone
+  }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;
     this.paused = true; this.ambBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.4);     // the game is paused: the world goes quiet
@@ -556,6 +591,11 @@ export class Audio {
     const hs = Math.hypot(p.vel?.x || 0, p.vel?.z || 0);
     if (p.onGround && !p.flying && this.hsWas > 0.1 && hs < 0.025) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { vol: 0.045, pitch: 0.88, speed: 'sneak' }); }
     this.hsWas = hs;
+    // swimming: one stroke sound per stroke (the synth's water)
+    if (p.inWater && !p.onGround) {
+      this.swimDist = (this.swimDist || 0) + Math.hypot(p.vel?.x || 0, p.vel?.y || 0, p.vel?.z || 0);
+      if (this.swimDist > 1.1) { this.swimDist = 0; materialSound(this, 'water', p.headInWater ? 'step' : 'place', { vol: p.headInWater ? 0.05 : 0.08, pitch: 0.9 + Math.random() * 0.2 }); }
+    } else this.swimDist = 0;
     // falling into water
     const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) this.sfx('splash', { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;
     // the lid comes down when the chest screen closes
@@ -593,7 +633,7 @@ export class Audio {
     const id = e?.def?.fly ? 0 : game.world?.get(pos.x, pos.y - 0.2, pos.z);
     const wt = Math.min(4, Math.max(0.1, weight)), vol = (body === 'spider' ? 0.035 : 0.045 + 0.05 * Math.pow(wt, 0.6)) * gain;
     const pitch = (e?.age < 0 ? 1.3 : 1) * Math.pow(1 / Math.max(0.3, wt), 0.12) * (leg % 2 ? 1.02 : 0.98);
-    mobStep(this, style, { pos, vol, pitch }, materialSound, id > 0 ? familyOf(BLOCKS[id]) : 'stone');
+    mobStep(this, style, { pos, vol, pitch, prio: this.dist(pos) < 8 ? 1 : 0 }, materialSound, id > 0 ? familyOf(BLOCKS[id]) : 'stone');
   }
 
   // ---------------------------------------------------------------- events

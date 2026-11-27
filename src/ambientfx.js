@@ -127,6 +127,9 @@ export class AmbientFX {
       const c = set[(rnd() * set.length) | 0];
       for (let m = 0; m < 2; m++) P.add(x + m * 0.06, y + 1.2 + rnd() * 1.2, z, (rnd() - 0.5) * 0.04, 0.004, (rnd() - 0.5) * 0.04, col(c), 7, 0.055, null, -0.003, 2);
     }
+    // seeds and grass fluff drifting low over grassland in the wind (tiny pale squares)
+    if (day > 0.4 && w.dim === 0 && /plains|meadow|savanna|forest|flower|cherry|birch/.test(biome)) for (let k = n(0.8); k-- > 0;)
+      P.add(px + (rnd() - 0.5) * 26, py - 0.5 + rnd() * 2.5, pz + (rnd() - 0.5) * 26, 0, 0.002, 0, col(rnd() < 0.7 ? 0xe8e4c8 : 0xb8c890), 6 + rnd() * 4, 0.022, null, 0.004, 2);
     // gnat swarms over still water (dusk and day), bees at flowers (day), moths round lights (night)
     for (let k = n(3); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 20), y = Math.floor(py + (rnd() - 0.5) * 6), z = Math.floor(pz + (rnd() - 0.5) * 20), id = w.get(x, y, z);

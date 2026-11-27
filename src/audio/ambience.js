@@ -157,8 +157,9 @@ export class Ambience {
     const cand = L.beds.map(x => ({ ...x, kind: x.key }));
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
-    cand.push({ kind: 'water', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
-    cand.push({ kind: 'ocean', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
+    cand.push({ kind: 'lake', cat: 'amb_4', sample: 'loop_stream', level: s[CAT.STILL].w > 0.08 && e.coast < 0.3 && !e.under ? 0.02 * Math.min(1, s[CAT.STILL].w * 2) : 0, pos: s[CAT.STILL].w > 0.08 ? s[CAT.STILL] : null, f: 700, rate: 0.8 });
+    cand.push({ kind: 'water', cat: 'amb_4', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
+    cand.push({ kind: 'ocean', cat: 'amb_5', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
     const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 5).map(c => c.key));
@@ -175,7 +176,7 @@ export class Ambience {
     const pos = o.pos && (o.pos.pts ? (o.pos.w > 0.01 ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : null) : o.pos);
     let g = level;
     if (pos) g *= A.att(pos, 40);
-    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth)) && g > 0.003) { this.dropBed(kind); b = null; }
+    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null)) && g > 0.003) { this.dropBed(kind); b = null; }
     if (b && b.synth && o.sample && A.bank?.has(o.sample)) { this.dropBed(kind); b = null; }   // the recording arrived: swap the noise stand-in for it
     if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
@@ -187,7 +188,8 @@ export class Ambience {
   }
   makeBed(kind, o) {
     const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
-    let buf = name && A.bank?.has(name) ? A.bank.pick(name) : null, synth = false;
+    let buf = o.cat ? catalogBuffer(c, o.cat, R()) : null, synth = false;   // the synth's own loop first where one is named (water: river, waves)
+    if (!buf) buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
     if (!buf && CATALOG_FOR_BED[name]) { buf = catalogBuffer(c, CATALOG_FOR_BED[name], 0); synth = !!buf; }   // the procedural weather loop (Aetherplant) while the recording loads
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
     if (!buf) return null;                        // not loaded yet: silence
@@ -201,7 +203,7 @@ export class Ambience {
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);
     const t = c.currentTime;
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
-    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth };
+    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null };
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;
@@ -244,7 +246,7 @@ export class Ambience {
       A.done(v); return;
     }
     const [d0, d1] = s.dist || (s.far ? [30, 70] : [6, 18]), [u0, u1] = s.up || [0, 4];
-    const v = A.voice(0, this.around(d0, d1, u0, u1), s.far ? 160 : 60, s.vol ?? 0.12, 'amb', { air: !!s.far }); if (!v) return;
+    const v = A.voice(0, s.at || this.around(d0, d1, u0, u1), s.far ? 160 : 60, s.vol ?? 0.12, 'amb', { air: !!s.far }); if (!v) return;
     const n = s.burst || 1;
     A.bank.layers(v, Array.from({ length: n }, (_, k) => [s.sample, (s.rateMul || 1) * (0.96 + R() * 0.08), k ? 0.7 : 1, k * (s.gap || 0.3)]), { lp: s.lp });
     A.done(v);

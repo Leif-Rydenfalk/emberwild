@@ -281,7 +281,7 @@ class Game {
   applyGraphics() {
     const s = this.settings, u = this.world?.uniforms; if (!u) return;
     if (this.lod) { this.lod._urlOff ??= !this.lod.enabled; this.lod.enabled = s.farView !== false && !this.lod._urlOff; this.lod.setRange?.({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1); }
-    if (this.sky) this.sky.cloudStyle = s.cloudStyle || 'fancy';
+    if (this.sky) this.sky.cloudStyle = s.cloudStyle || (this.mobile ? 'fast' : 'volumetric');
     u.fogK.value = s.fog === false ? 0 : 1; u.scatterK.value = s.fog === false || s.volumetric === false ? 0 : 1;
     if (this.grass) this.grass.enabled = s.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);   // blades off on the lowest effects tier
     u.leafFast.value = s.leaves === 'fast' ? 1 : 0;
@@ -621,7 +621,7 @@ class Game {
     else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
     if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
-    if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1;
+    if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1 && this.settings.cloudStyle !== 'volumetric';   // volumetric: the raymarched layer replaces the boxes
     if (this.sky.clouds2) this.sky.clouds2.visible = this.sky.clouds.visible && this.settings.cloudStyle !== 'fast';   // Options: fast clouds = the low layer only   // no sky layer through water, lava or blindness
     this.perf?.lap('sky');
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
@@ -629,7 +629,7 @@ class Game {
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
     try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
-    if (this.grass) { this.grass.update(dt); u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
+    if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
     this.renderer.toneMappingExposure = u.exposure.value;
     { // open-sky light level and colour (the terrain's top-face light), see post.js

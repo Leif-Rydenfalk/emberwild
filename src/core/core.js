@@ -237,6 +237,19 @@ export function synthRenderSfx(sr, kind, pitch, dur, resonance, grit, brightness
   return copyStereo(n);
 }
 
+// materials (16 x step/dig/break/place/land), weather beds and drums (aetherplant-dsp 9bc4989)
+export function synthRenderMaterial(sr, material, action, intensity = 1, pitch = 1, seed = 1) {
+  if (!hasSynth() || !X.synth_render_material) return null;
+  return copyStereo(X.synth_render_material(sr, material | 0, action | 0, intensity, pitch, seed >>> 0));
+}
+export function synthRenderWeather(sr, kind, dur = 4.5, intensity = 0.85, brightness = 0.5, seed = 1) {
+  if (!hasSynth() || !X.synth_render_weather) return null;
+  return copyStereo(X.synth_render_weather(sr, kind | 0, dur, intensity, brightness, seed >>> 0));
+}
+export function synthRenderDrum(sr, kind, pitch = 1, dur = 0.5, punch = 0.6, seed = 1) {
+  if (!hasSynth() || !X.synth_render_drum) return null;
+  return copyStereo(X.synth_render_drum(sr, kind | 0, pitch, dur, punch, seed >>> 0));
+}
 export function synthRenderReverbIR(sr, preset, dur, damp, shimmer) {
   if (!hasSynth()) return null;
   const n = X.synth_render_reverb_ir(sr, preset | 0, dur, damp, shimmer);

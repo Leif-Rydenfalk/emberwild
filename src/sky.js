@@ -55,6 +55,65 @@ float cellDensity(sampler2D mk, vec2 c){
   float a = texelFetch(mk, ivec2(mod(c, 256.0)), 0).r, b = texelFetch(mk, ivec2(mod(c + vec2(41.0, 17.0), 256.0)), 0).r;
   return mix(a, b, 0.5 + 0.5 * sin(cphase + cfh(floor(c / 3.0)) * 6.2832));
 }`;
+// Volumetric clouds (Cloud Style 'volumetric', the Vibrant default): a short raymarch through the low cloud band
+// (y 330..440) at a quarter of the screen resolution (an eighth on phones), per-pixel jittered start (blue-noise-
+// like hash, new each frame) and linear upsampling; density = the live cloud field (the mask sampled smoothly,
+// the weather fronts closing the sky, morphing cells) shaped by a height profile and eroded by 3D value noise;
+// light: one sample toward the sun (silver lining, powder on edges), storm bellies dark. The dome composites the
+// result behind the terrain; cloud shadows on the land come from the same field (world.js).
+const VOL_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const VOL_F = `
+uniform sampler2D cmask; uniform mat4 cloudMat; uniform vec3 camPos, sunDir, sunCol, cloudLit, cloudShade; uniform float time, cdrift, ccover, cy, frame;
+varying vec2 vNdc;
+${CLOUD_FIELD}
+float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
+const float B0 = 330.0, B1 = 440.0;
+float dens(vec3 p){
+  vec2 q = vec2(p.x + cdrift, p.z) / 12.0;
+  float m = texture2D(cmask, q / 256.0).r * 0.6 + texture2D(cmask, (q + vec2(41.0, 17.0)) / 256.0).r * 0.4;
+  float st = stormAt(p.xz);
+  float cover = ccover - st * 0.42;
+  float h = (p.y - B0) / (B1 - B0);
+  float top = 0.35 + 0.65 * smoothstep(cover, 1.0, m) + st * 0.5;           // denser cells and storms reach higher
+  float prof = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(top * 0.7, top, h));
+  float d = (m - cover) * 3.0 * prof;
+  d -= (1.0 - vn3(p * 0.045 + vec3(time * 0.02, 0.0, 0.0))) * 0.35;       // soft eroded edges
+  return clamp(d, 0.0, 1.0);
+}
+void main(){
+  vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
+  vec4 o = vec4(0.0);
+  if (abs(d.y) > 0.01) {
+    float ta = (B0 - camPos.y) / d.y, tb = (B1 - camPos.y) / d.y;
+    float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
+    if (t1 > 0.0) {
+      t1 = min(t1, t0 + 900.0);
+      const int N = 18; float dt = (t1 - t0) / float(N);
+      float j = fract(sin(dot(gl_FragCoord.xy + frame * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
+      vec3 acc = vec3(0.0); float tr = 1.0;
+      float ph = 0.6 + 1.2 * pow(max(dot(d, sunDir), 0.0), 6.0);           // silver lining toward the sun
+      for (int i = 0; i < N; i++) {
+        if (tr < 0.03) break;
+        vec3 p = camPos + d * (t0 + (float(i) + j) * dt);
+        float den = dens(p);
+        if (den > 0.003) {
+          float toward = dens(p + sunDir * 40.0);
+          float light = exp(-toward * 2.5) * (1.0 - exp(-den * 5.0) * 0.5);   // + powder on the edges
+          float st = stormAt(p.xz);
+          vec3 col = mix(cloudShade * (1.0 - 0.6 * st), cloudLit * ph, light);
+          float a = 1.0 - exp(-den * dt * 0.045);
+          acc += col * a * tr; tr *= 1.0 - a;
+        }
+      }
+      float fade = exp(-t0 * 0.00022);
+      o = vec4(acc, 1.0 - tr) * fade;
+    }
+  }
+  gl_FragColor = o;
+}`;
 const CLOUD_V = `
 uniform sampler2D cmask; uniform vec2 cbase, cmoff; uniform float cdrift, ccover, cy, ccell, cthick, ctower;
 attribute vec2 cell;
@@ -209,7 +268,7 @@ void main(){
 // screen: 13.8 ms on Leif's M1 at v0.29).
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
-uniform sampler2D skyTex; uniform vec3 sunDir, sunCol;
+uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes;
 varying vec3 vDir;
 ${TONE_GLSL}
 void main(){
@@ -218,6 +277,7 @@ void main(){
   vec3 c = texture2D(skyTex, uv).rgb;
   float s = max(dot(d, sunDir), 0.0);
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
+  if (volOn > 0.5) { vec4 v = texture2D(volTex, gl_FragCoord.xy * volRes); c = c * (1.0 - v.a) + v.rgb; }
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
 
@@ -245,6 +305,7 @@ export class Sky {
       cmask: { value: null }, cbase: { value: new THREE.Vector2() }, cdrift: { value: 0 }, ccover: { value: 0.5 },
       cy: { value: 330 }, cfade: { value: CLOUD_CELL * CLOUD_GRID * 0.5 - CLOUD_CELL }, ccell: { value: CLOUD_CELL }, cthick: { value: CLOUD_THICK }, cmoff: { value: new THREE.Vector2(0, 0) }, ctower: { value: 40 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
+      volTex: { value: null }, volOn: { value: 0 }, volRes: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
       exposure: { value: 0.42 }, toneInline: { value: 0 },
       golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
       meteorA: { value: new THREE.Vector3(1, 0.5, 0) }, meteorB: { value: new THREE.Vector3(0, 0.4, 1) }, meteorP: { value: -1 } };   // main.js points these at world.uniforms' objects
@@ -333,7 +394,7 @@ export class Sky {
     for (let k = 1; k <= B; k++) hist[k] += hist[k - 1];                         // cumulative: rank of each bin
     for (let k = 0; k < N * N; k++) d[k] = Math.min(255, (hist[bin(v[k])] / (N * N) * 256) | 0);
     const tex = new THREE.DataTexture(d, N, N, THREE.RedFormat, THREE.UnsignedByteType);
-    tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+    tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.generateMipmaps = false; tex.needsUpdate = true;
     this.u.cmask.value = tex;
     const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0.5, 0.5, 0.5);
     const g = new THREE.InstancedBufferGeometry(); g.index = box.index;
@@ -351,9 +412,29 @@ export class Sky {
     this.clouds2.frustumCulled = false; this.clouds2.renderOrder = 1; this.clouds2.name = 'clouds-high'; scene.add(this.clouds2);
   }
   // kept for main.js: the box clouds need no pre-pass (the raymarched layer drew its render target here)
+  // volumetric clouds into the low-res target (Cloud Style 'volumetric'), every frame
+  renderVolume(renderer, cam) {
+    const u = this.u, on = this.cloudStyle === 'volumetric' && u.cloudOn.value > 0.5 && cam;
+    u.volOn.value = on ? 1 : 0;
+    if (!on) return;
+    if (!this.volRT) {
+      this.volRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      u.volTex.value = this.volRT.texture;
+      const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+      this.volQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: u, vertexShader: VOL_V, fragmentShader: VOL_F, depthTest: false, depthWrite: false }));
+      this.volQuad.frustumCulled = false; this.volScene = new THREE.Scene(); this.volScene.add(this.volQuad); this._db = new THREE.Vector2();
+    }
+    const db = renderer.getDrawingBufferSize(this._db), k = this.game?.mobile ? 0.125 : 0.25;
+    const w = Math.max(1, Math.round(db.x * k)), h = Math.max(1, Math.round(db.y * k));
+    if (this.volRT.width !== w || this.volRT.height !== h) this.volRT.setSize(w, h);
+    u.volRes.value.set(1 / db.x, 1 / db.y); u.frame.value = (u.frame.value + 1) % 64;
+    cam.updateMatrixWorld(); u.cloudMat.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
+    const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.volRT); renderer.render(this.volScene, this.bakeCam); renderer.setRenderTarget(prev);
+  }
   // (main.js calls this before the frame) bake the sky texture every 3rd frame
-  renderClouds(renderer) {
+  renderClouds(renderer, cam) {
     if (!this.dome.visible || !renderer) return;
+    this.renderVolume(renderer, cam);
     if (this.bakeN-- > 0) return;
     this.bakeN = 2;
     const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.skyRT); renderer.render(this.bakeScene, this.bakeCam); renderer.setRenderTarget(prev);
@@ -538,7 +619,7 @@ export class Sky {
       wu.hfogH.value = dim === 0 ? 38 - 24 * mist : 60;
     }
     if (wu.windOff) { wu.windOff.value.copy(u.windOff.value); wu.stormBias.value = u.stormBias.value; wu.cphase.value = u.cphase.value; }
-    if (wu.cmask) { wu.cmask.value = u.cmask.value; wu.cdrift.value = u.cdrift.value; wu.ccover.value = u.ccover.value; wu.cy.value = u.cy.value; wu.cshadow.value = this.clouds.visible ? 0.55 * (1 - 0.5 * (this.weather.rain || 0)) : 0; }
+    if (wu.cmask) { wu.cmask.value = u.cmask.value; wu.cdrift.value = u.cdrift.value; wu.ccover.value = u.ccover.value; wu.cy.value = u.cy.value; wu.cshadow.value = u.cloudOn.value > 0.5 && this.cloudStyle !== 'off' ? 0.55 * (1 - 0.5 * (this.weather.rain || 0)) : 0; }
     wu.keyDir?.value.copy(o.keyDir); wu.keyRad?.value.copy(o.keyRad);
     wu.skyTop?.value.copy(u.top.value); wu.skyHor?.value.copy(u.horizon.value); wu.fogSun?.value.copy(u.sunCol.value);
   }

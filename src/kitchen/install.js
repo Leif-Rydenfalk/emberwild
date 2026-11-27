@@ -10,6 +10,7 @@ import * as POT from './pot.js';
 import { profileOf, applyProfile, computeProfile } from './profile.js';
 import { cutResult, cutsFor, skilletResult, SKILLET_TICKS, FEASTS, POT_RECIPES, craftingList } from './recipes.js';
 import { slushIcon } from './paint.js';
+import { dishRuns } from '../stacking.js';
 import { potScreen, stoveScreen } from './screens.js';
 
 export const KSTATE = { eat: null, skillet: null, game: null, smelt: {} };
@@ -252,7 +253,29 @@ export function tickSkillet(game) {
 
 // ---------------------------------------------------------------- item and block wiring
 const potFoodTint = s => profileOf(s)?.color;
-const potFoodTip = s => { const prof = profileOf(s), g = KSTATE.game; if (!prof) return null; const knows = g?.player?.tried?.eat?.has?.(s.id); return { tint: prof.color, glyphs: knows ? `+${prof.nutrition} ◆` : '◇' }; };
+// what one portion does: food, then each effect (name, seconds, chance) and its cure/poison, good green, bad red
+const FX_GOOD = '#8fe07a', FX_BAD = '#ff7a6a';
+function portionLines(prof, label) {
+  const L = [{ text: `${label}${prof.name}  +${prof.nutrition} food, +${prof.saturation} saturation`, color: prof.color }];
+  for (const e of prof.effects || []) {
+    const fx = EFFECTS[e.key], pct = Math.round((e.chance ?? 1) * 100);
+    L.push({ text: `  ${fx?.glyph || '•'} ${e.key}${e.level > 1 ? ' ' + e.level : ''} ${Math.round(e.ticks / 20)}s${pct < 100 ? ` (${pct}%)` : ''}`, color: fx?.bad ? FX_BAD : FX_GOOD });
+  }
+  if (prof.cures) L.push({ text: `  cures poison (${Math.round(prof.cures * 100)}%)`, color: FX_GOOD });
+  if (!(prof.effects || []).length && !prof.cures) L.push({ text: '  no effects', dim: true });
+  return L;
+}
+// the portion eaten first, then the next different one in line (a stack keeps every recipe's portions apart)
+const potFoodTip = s => {
+  const prof = profileOf(s); if (!prof) return null;
+  const runs = dishRuns(s), mixed = runs.length > 1;
+  const lines = portionLines(prof, mixed ? `First (×${runs[runs.length - 1].n}): ` : '');
+  if (mixed) {
+    const next = runs[runs.length - 2]; if (next?.food) lines.push(...portionLines(next.food, `Next (×${next.n}): `));
+    if (runs.length > 2) lines.push({ text: `+${runs.length - 2} more kind${runs.length > 3 ? 's' : ''} below`, dim: true });
+  }
+  return { tint: prof.color, glyphs: `+${prof.nutrition} ◆`, lines };
+};
 function wireItems() {
   for (const d of Object.values(ITEMS)) {
     if (!d) continue;

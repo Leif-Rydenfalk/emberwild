@@ -123,7 +123,7 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
 export const BASE_MIN = 0.006;
 export function baseBed(env, room = {}) {
   const alt = clamp(((env.y ?? 64) - 130) / 120), w = env.wind ?? 1;
-  if (env.under) return { key: 'base', sample: 'loop_stream', level: 0.03, f: 380, rate: 0.7, synth: 'brown' };
+  if (env.under) return { key: 'base', cat: 'amb_4', sample: 'loop_stream', level: 0.03, f: 380, rate: 0.7, synth: 'brown' };
   if (env.dim === 1) return { key: 'base', sample: 'bed_cave', level: 0.016, f: 900, rate: 0.8, synth: 'brown' };
   if (env.dim === 2) return { key: 'base', sample: 'bed_void', level: 0.02, f: 3000, rate: 0.9, synth: 'brown' };
   if (env.cave > 0.3 || env.site) return { key: 'base', sample: 'bed_cave', level: env.deep > 0.15 ? BASE_MIN : 0.01 + env.cave * 0.01, f: 1600, rate: 1, synth: 'brown' };
@@ -132,7 +132,8 @@ export function baseBed(env, room = {}) {
     return { key: 'base', sample: 'loop_wind', level: 0.007 + size * 0.005 + (env.rain || 0) * 0.004, f: 280 + size * 500, rate: 0.75, synth: 'brown' };
   }
   const lv = (0.01 + alt * 0.05 + (/peak|mountain/.test(env.biome || '') ? 0.02 : 0) + (env.rain || 0) * 0.012 + (env.thunder || 0) * 0.02) * (0.4 + (env.open ?? 1) * 0.6) * w;
-  return { key: 'base', sample: 'loop_wind', level: Math.max(BASE_MIN, lv), f: 1400 + alt * 3000, rate: 1, synth: 'pink' };
+  const cat = FORESTS.test(env.biome || '') ? 'amb_1' : alt > 0.25 || /peak|mountain/.test(env.biome || '') ? 'amb_0' : null;   // the synth's forest breeze, its mountain wind
+  return { key: 'base', cat, sample: 'loop_wind', level: Math.max(BASE_MIN, lv), f: 1400 + alt * 3000, rate: 1, synth: 'pink' };
 }
 // the strongest few beds, always keeping flight's rush (it is the listener's own)
 export function pickBeds(list, max = BEDS_MAX) {

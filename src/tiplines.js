@@ -1,0 +1,138 @@
+// Tooltip lines for every kind of stack (Leif: "show the different properties and effects and state" ... "swords,
+// tools, everything that has many effects: show them"). One shared layout: each line is { text, color?, dim?, cls? }
+// and ui.js turns them into compact coloured rows. Pure (no DOM): tests read the lines directly.
+//   stateLines   what this thing is like now: durability, freshness, charges, essence power, quality, rarity,
+//                material, origin and maker, temperature or cooked, deeds
+//   effectLines  every enchantment, aura/essence bonus and food effect, in real words, good green / bad red
+//   runLines     a stack of individuals (stack.units): the one that comes out first and the next different one
+//   contentLines a container (bundle, folio, book stack, pile, quiver): take-out order, the first two in full,
+//                then a count by kind
+import { ITEMS, BY_NAME } from './blocks.js';
+import { EFFECTS } from './effects.js';
+import { ENCH_BY_KEY } from './enchant.js';
+import { unitsOf } from './magic/essence.js';
+import { stageOf, shelfLife, STAGES, DAY } from './magic/freshness.js';
+import { whisperFactors, powerFactors } from './magic/whisper.js';
+import { ASPECTS } from './magic/aspects.js';
+import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount } from './stacking.js';
+
+export const GOOD = '#7cf07c', BAD = '#ff6a5a', NOTE = '#c8bfa8';
+export const RARITY_TEXT = ['#f2ecdf', '#7cf07c', '#5ab8ff', '#d088ff', '#ffc95a'];
+const roman = (n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][n] || String(n);
+const pct = (f) => `${f >= 1 ? '+' : ''}${Math.round((f - 1) * 100)}%`;
+const secs = (t) => `${Math.round((t || 0) / 20)}s`;
+const nameOf = (id) => ITEMS[id]?.display || ITEMS[id]?.name || '?';
+
+// what each enchantment does, in a few words (classic numbers)
+export const ENCH_WORDS = {
+  keen: l => `+${0.5 * l + 0.5} damage`, gravebane: l => `+${2.5 * l} damage to the undead`, chitinbane: l => `+${2.5 * l} damage to crawlers`,
+  thrust: l => `knocks back ${l * 3} blocks`, flamebrand: l => `sets foes alight ${4 * l}s`, spoils: l => `+${l} creature drops`,
+  widearc: l => `sweeping strikes ${Math.round(l / (l + 1) * 100)}%`, swiftdig: l => `digs faster (+${l * l + 1})`, gentlehand: () => 'blocks drop as themselves',
+  bounty: l => `more ore drops (up to ×${l + 1})`, endurance: l => `wears ${l + 1}× slower`, power: l => `+${25 * (l + 1)}% arrow damage`,
+  recoil: l => `arrows knock back ${l * 3} blocks`, flame: () => 'burning arrows', boundless: () => 'never uses arrows',
+  warding: l => `-${4 * l}% damage taken`, emberward: l => `-${8 * l}% fire damage`, blastward: l => `-${8 * l}% blast damage`, shaftward: l => `-${8 * l}% arrow damage`,
+  featherstep: l => `-${12 * l}% fall damage`, gills: l => `+${15 * l}s breath underwater`, tidehand: () => 'digs at full speed underwater',
+  bramblehide: l => `${15 * l}% chance to hurt attackers`, tidestride: l => `faster in water (${l}/3)`, rimewalk: l => `freezes water underfoot (${l + 1} wide)`,
+  soulstride: l => `faster on soul ground (${l})`, hushstep: l => `+${15 * l}% speed while sneaking`, deepluck: l => `better catches (+${l})`, lurecall: l => `bites ${5 * l}s sooner`,
+  homing: l => `returns when thrown (${l})`, undertow: l => `carries you with it in rain or water (${l})`, stormcall: () => 'calls lightning in storms',
+  harpoon: l => `+${2.5 * l} damage to sea creatures`, triadshot: () => 'three arrows at once', skewer: l => `arrows pass through ${l} foes`, quickdraw: l => `reloads ${(0.25 * l).toFixed(2)}s faster`,
+  mending: () => 'experience mends it', mend: () => 'experience mends it',
+};
+const isCurse = (k) => /curse|bind|vanish|hex/.test(k) || ENCH_BY_KEY[k]?.curse;
+export function enchantLine(k, lvl) {
+  const e = ENCH_BY_KEY[k], words = ENCH_WORDS[k]?.(lvl);
+  const name = `${e?.name || k}${(e?.max || 1) > 1 || lvl > 1 ? ' ' + roman(lvl) : ''}`;
+  return { text: `✦ ${name}${words ? ' — ' + words : ''}`, color: isCurse(k) ? BAD : '#d8b0ff' };
+}
+export function effectLine(key, level = 1, ticks = 0, chance = 1, prefix = '  ') {
+  const fx = EFFECTS[key], p = Math.round((chance ?? 1) * 100);
+  return { text: `${prefix}${fx?.glyph || '•'} ${key.replace(/_/g, ' ')}${level > 1 ? ' ' + roman(level) : ''}${ticks ? ' ' + secs(ticks) : ''}${p < 100 ? ` (${p}%)` : ''}`, color: fx?.bad ? BAD : GOOD };
+}
+// the aura / essence an item carries, in words: its strongest aspects and what they do to the item
+function essenceLines(ess, prefix = '') {
+  if (!ess || typeof ess !== 'object') return [];
+  const L = [], a = ess.a || {}, top = Object.entries(a).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
+  if (top.length) L.push({ text: `${prefix}≈ ${top.map(([k, v]) => `${k} ${(v * 100).toFixed(v < 0.01 ? 2 : 1)}`).join(', ')}`, color: ASPECTS[top[0][0]]?.color || NOTE });
+  const wf = whisperFactors(a), pf = powerFactors(ess), f = { dur: (wf?.dur ?? 1) * (pf?.dur ?? 1), spd: (wf?.spd ?? 1) * (pf?.spd ?? 1), dmg: (wf?.dmg ?? 1) * (pf?.dmg ?? 1) };
+  const parts = [['dur', 'durability'], ['spd', 'speed'], ['dmg', 'damage']].filter(([k]) => Math.abs(f[k] - 1) >= 0.005).map(([k, w]) => ({ t: `${pct(f[k])} ${w}`, good: f[k] > 1 }));
+  for (const x of parts) L.push({ text: `${prefix}  ${x.good ? '▲' : '▼'} ${x.t}`, color: x.good ? GOOD : BAD });
+  if (ess.p > 0) L.push({ text: `${prefix}  power ${Math.round(ess.p * 100)}${ess.pol ? `, ${ess.pol > 0 ? 'bright' : 'dark'} ${Math.abs(Math.round(ess.pol * 100))}` : ''}`, color: NOTE, dim: true });
+  return L;
+}
+const ORIGIN = { cave: 'from a cave', deep: 'from the deep', place: 'made at home', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
+// freshness of one item (fr) of kind id: stage word and days left in it
+function freshText(id, fr, now) {
+  const span = shelfLife(id); if (!fr || !(span > 0) || span === Infinity) return null;
+  const { stage, x } = stageOf(id, fr, now), left = Math.max(0, (Math.floor(x) + 1 - x) * span / DAY);
+  return { stage, text: `${STAGES[stage]}${stage < 3 ? ` (${left < 1 ? '<1' : Math.round(left)}d)` : ''}`, color: ['#a8f0a0', '#e0d080', '#c09050', '#8a6a3a'][stage] };
+}
+
+export function stateLines(st, d, ctx = {}) {
+  const L = [], now = ctx.now ?? 0;
+  if (d.durability) { const left = d.durability - (st.dmg || 0), f = left / d.durability; L.push({ text: `⚒ ${left}/${d.durability}`, color: f > 0.5 ? GOOD : f > 0.2 ? '#e0d080' : BAD }); }
+  if (st.charges !== undefined || st.uses !== undefined) L.push({ text: `⚡ ${st.charges ?? st.uses} left`, color: NOTE });
+  // freshness, per item when they differ (3 fresh · 2 stale)
+  const runs = st.units ? unitsOf(st) : null;
+  if (runs && runs.some(u => u.fr)) {
+    const by = [0, 0, 0, 0]; for (const u of runs) { const t = freshText(st.id, u.fr, now); if (t) by[t.stage] += u.n; }
+    const parts = by.map((n, k) => n ? `${n} ${STAGES[k]}` : '').filter(Boolean);
+    if (parts.length) L.push({ text: `❀ ${parts.join(' · ')}`, color: by[2] || by[3] ? BAD : by[1] ? '#e0d080' : GOOD });
+  } else { const t = freshText(st.id, st.fr, now); if (t) L.push({ text: `❀ ${t.text}`, color: t.color }); }
+  const q = itemQuality(st), r = itemRarity(st);
+  if (q !== null || r > 0) L.push({ text: [r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · '), color: RARITY_TEXT[r] });
+  if (st.mat?.of) L.push({ text: `◇ ${nameOf(BY_NAME[st.mat.of])}`, color: NOTE, dim: true });
+  const o = st.ess?.o; if (o || st.by) L.push({ text: [o ? ORIGIN[o] || o : '', st.by ? `made by ${st.by}` : ''].filter(Boolean).join(', '), color: NOTE, dim: true });
+  if (st.temp !== undefined) L.push({ text: `🌡 ${st.temp > 0.6 ? 'hot' : st.temp > 0.3 ? 'warm' : st.temp < -0.3 ? 'frozen' : 'cool'}`, color: st.temp > 0.3 ? '#ffa050' : '#9ad0f0' });
+  if (/^cooked_|^roast|^baked/.test(d.name || '') || st.cooked) L.push({ text: '♨ cooked', color: '#e8b070', dim: true });
+  if (st.deeds) { const D = { dig: 'blocks dug', kill: 'foes felled', hit: 'hits', block: 'blows blocked' }; const t = Object.entries(st.deeds).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${D[k] || k}`); if (t.length) L.push({ text: `☉ ${t.join(', ')}`, color: '#ffe08a' }); }
+  if (st.papers?.length) L.push({ text: `▭ ${st.papers.length} paper${st.papers.length > 1 ? 's' : ''} bound in: ${st.papers.slice(0, 3).map(x => nameOf(x.id)).join(', ')}${st.papers.length > 3 ? '…' : ''}`, color: NOTE, dim: true });
+  return L;
+}
+
+export function effectLines(st, d) {
+  const L = [];
+  for (const k in st.ench || {}) L.push(enchantLine(k, st.ench[k] | 0));
+  if (!st.units) L.push(...essenceLines(st.ess));
+  else if (st.aura) L.push(...essenceLines({ a: st.aura.a || st.aura }));
+  for (const e of d.eatFx || []) { const [key, level, ticks, chance] = Array.isArray(e) ? e : [e.key, e.level, e.ticks, e.chance]; L.push(effectLine(key, level, ticks, chance)); }
+  if (d.food) L.push({ text: `◆ +${d.food} food${d.sat ? `, +${d.sat} saturation` : ''}`, color: '#e8c070' });
+  return L;
+}
+
+// a stack of individuals: what comes out first, the next different one, and how many kinds more
+export function runLines(st, d, ctx = {}) {
+  if (!Array.isArray(st.units)) return [];
+  const runs = unitsOf(st); if (runs.length < 2) return [];
+  const L = [], one = (u, label) => {
+    L.push({ text: `${label} (×${u.n})`, color: '#ffe08a' });
+    const t = freshText(st.id, u.fr, ctx.now ?? 0); if (t) L.push({ text: `  ❀ ${t.text}`, color: t.color });
+    L.push(...essenceLines(u.ess, '  '));
+  };
+  one(runs[runs.length - 1], 'First'); one(runs[runs.length - 2], 'Next');
+  if (runs.length > 2) L.push({ text: `+${runs.length - 2} more kind${runs.length > 3 ? 's' : ''} below`, dim: true });
+  return L;
+}
+
+// a container: what comes out first (the top), the first two in full, then a count by kind
+export function contentLines(st, ctx = {}) {
+  const items = (st.items || []).filter(Boolean); if (!items.length) return [];
+  const order = items.slice().reverse(), L = [{ text: `Σ ${leafCount(st)} inside`, color: NOTE }];
+  const full = (x, label) => {
+    const d = ITEMS[x.id] || {}, r = itemRarity(x), q = itemQuality(x), fam = familyOf(x.id);
+    const cat = fam === 'books' ? bookMeta(x).cat : fam || (d.tool ? 'tool' : d.armor ? 'armour' : d.damage ? 'weapon' : d.food ? 'food' : d.isBlock ? 'block' : 'item');
+    L.push({ text: `${label}: ${x.name || d.display || '?'}${x.n > 1 ? ' ×' + x.n : ''}${x.items ? ` (${leafCount(x)})` : ''}`, color: RARITY_TEXT[r] });
+    L.push({ text: `  ${[cat, r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · ')}`, dim: true });
+    for (const e of effectLines(x, d).slice(0, 4)) L.push({ ...e, text: '  ' + e.text });
+  };
+  full(order[0], 'First'); if (order[1]) full(order[1], 'Next');
+  if (order.length > 2) {
+    const by = new Map(); for (const x of order.slice(2)) { const k = x.items ? `${nameOf(x.id)}` : nameOf(x.id); by.set(k, (by.get(k) || 0) + (x.items ? 1 : x.n)); }
+    L.push({ text: [...by].map(([k, n]) => `${n} ${k}`).join(' · '), dim: true });
+  }
+  return L;
+}
+
+// everything below the header for one stack, in one order for every kind of thing
+export function itemLines(st, d, ctx = {}) {
+  return [...stateLines(st, d, ctx), ...effectLines(st, d), ...runLines(st, d, ctx), ...(st.items?.length && !ctx.noContents ? contentLines(st, ctx) : [])];
+}

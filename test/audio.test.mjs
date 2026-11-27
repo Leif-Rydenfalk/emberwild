@@ -561,3 +561,23 @@ test('the Aetherplant catalogue: 123 procedural sounds, every mapping points at 
   for (const e of CATALOG) { if (!canRender(e)) { skipped++; continue; } const b = catalogBuffer(ctx, e, 0); if (b) { made++; assert.ok(b.length > 0); } }
   console.log(`  catalogue: ${made} rendered here, ${skipped} waiting on the synth or its core.js bindings (material/weather/drum)`);
 });
+
+test('every step is heard (even with the budget full), the figure stops breathing when looked at, water is the synth river', async () => {
+  const { a, ctx, check } = started();
+  const events = { h: {}, on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { for (const f of this.h[e] || []) f(...x); } };
+  const player = { pos: { x: 0, y: 64, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, pitch: 0, onGround: true, fallStart: null };
+  const game = { player, world: { get: (x, y) => (Math.floor(y) < 64 ? B.stone : 0), skyExposed: () => true }, events, entities: { list: [] } };
+  a.attach(game); a.updateListener(game);
+  // fill the budget with background sounds, then step: the step still sounds
+  for (let k = 0; k < 400; k++) a.mob('mirewalker', 'idle', 3);
+  const before = a.made; a.step('stone');
+  assert.ok(a.made > before, 'the step played with the budget full'); check('steps');
+  // the shadow figure: breathing until it is looked at
+  events.emit('creepy', { kind: 'figure', x: 0, y: 64, z: -10 });          // straight ahead (yaw 0 looks along -z)
+  assert.ok(a.breath, 'breathing'); a.watchBreath(game); assert.equal(a.breath, null, 'looked at: the breath stops');
+  events.emit('creepy', { kind: 'figure', x: 10, y: 64, z: 0 }); a.watchBreath(game); assert.ok(a.breath, 'off to the side it breathes on');
+  for (const k of ['hand', 'ghost']) events.emit('creepy', { kind: k, x: 3, y: 64, z: -4 });
+  check('creepy');
+  await core.ready().catch(() => {});
+  assert.ok(catalogBuffer(ctx, 'amb_4', 0) || !canRender(CAT_IDS.amb_4), 'the river renders where the synth can');
+});

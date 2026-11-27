@@ -15,6 +15,9 @@ import { canMerge, mixInto, tailCopy } from './magic/essence.js';
 import { freshTip } from './magic/freshness.js';   // similar things bundle; each item keeps its essence (units)
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
 import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
+import { itemLines } from './tiplines.js';
+// tooltip lines -> compact coloured rows
+const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
 import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
 import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
@@ -409,15 +412,10 @@ export class UI {
     if (withContents && stack.items?.length && this.isBundle(stack)) h += this.containerView(stack);
     if (stack.items?.length) h += this.qualityBar(stack);
     if (fam === 'books') h += this.bookLines(stack);
-    if (stack.ench) for (const k in stack.ench) h += `<div class="ench-line">${kn.has(k) ? esc(enchantName(k, stack.ench[k])) : sigil(k).repeat(stack.ench[k])}</div>`;
     h += this.statRows(stack, d, knows);
-    // what it is made of, dimly, once the thing has been tried in hand (hit, dig or wear)
-    if (stack.mat?.of && (knows('hit') || knows('dig') || knows('wear'))) { const m = ITEMS[BY_NAME[stack.mat.of]]?.display; if (m) h += `<div class="dim mat">${esc(m)}</div>`; }
-    // a whisper of the place it was made or mended in: a glyph, again only after the thing was used
-    if ((stack.ess || stack.aura) && (knows('hit') || knows('dig') || knows('wear') || knows('eat'))) { const t = auraTip(stack); if (t) h += `<div class="dim" style="color:${t.tint}">${t.glyphs}</div>`; }
-    if (d.food && knows('eat')) { const ft = freshTip(stack, this.game.ticks | 0); if (ft) h += `<div class="dim" style="color:${ft.tint}">${ft.glyphs}</div>`; }   // freshness, once that food is known
-    const t = d.tipOf?.(stack); if (t) h += `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
-    h += this.statLines(stack, d, knows);
+    // state, every effect in words, the unit that comes out first, a container's contents (src/tiplines.js)
+    h += renderLines(itemLines(stack, d, { now: this.game.ticks | 0 }));
+    const t = d.tipOf?.(stack); if (t) h += t.lines ? renderLines(t.lines, t.tint) : `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
     return h;
   }
@@ -436,8 +434,7 @@ export class UI {
     if (d.speed && d.tool) row('⛏', knows('dig'), d.speed, base.speed, same?.speed);
     if (d.armor) row('ᛉ', knows('wear'), d.armor.points, base.armor?.points, same?.armor?.points);
     if (d.armor?.toughness) row('⛨', knows('wear'), d.armor.toughness, base.armor?.toughness, same?.armor?.toughness);
-    if (d.durability) { const left = d.durability - (st.dmg || 0), k = knows('wear') || knows('hit') || knows('dig'); rows.push(k ? `⚒${left}/${d.durability}${arrow(d.durability, base.durability)}${same ? arrow(d.durability, same.durability, ' vs') : ''}` : '⚒?'); }
-    if (d.food) row('◆', knows('eat') || (p.knowledge?.herbs || []).includes(st.id), d.food, base.food);
+    if (d.durability && (d.durability !== base.durability || same)) rows.push(`⚒${arrow(d.durability, base.durability)}${same ? arrow(d.durability, same.durability, ' vs') : ''}`);   // the count itself is in the state lines
     return rows.length ? `<div class="stat-rows">${rows.join(' ')}</div>` : '';
   }
   // a container's overall quality: average and best, and how its things spread over worn..masterwork
@@ -1782,14 +1779,14 @@ export class UI {
     { // quality presets: one click sets the whole renderer bundle below (each can still be changed after)
       const Q = { low: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
         medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
-        high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fancy', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
-        vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fancy', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true } };
+        high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
+        vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true } };
       const names = ['low', 'medium', 'high', 'vibrant'], cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
       const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
       x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
     }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
-    cyc('Cloud Style', 'cloudStyle', ['fancy', 'fast'], 'fancy');
+    cyc('Cloud Style', 'cloudStyle', ['volumetric', 'fancy', 'fast'], g.mobile ? 'fast' : 'volumetric', { fancy: 'Blocky', fast: 'Fast', volumetric: 'Volumetric' });
     tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
     tog('Grass Blades', 'grass', true); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
     cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');

@@ -365,9 +365,9 @@ test('materials: crafted gear carries stack.mat; the material shows dimly only a
   const sword = ui.cursor; assert.equal(sword?.id, B.iron_sword); assert.equal(sword.mat?.of, 'iron_ingot'); assert.equal(sword.dmg, 0);
   assert.equal(ui.ledger.used, 3); assert.equal(ui.ledger.made, 1);
   ui.cursor = null; ui.showTip(sword, new El('div'));
-  assert.ok(!/class="dim mat"/.test(ui.tooltip.innerHTML), 'nothing known before trying');
+  assert.match(ui.tooltip.innerHTML, /◇ Iron Ingot/, 'what it is made of is its state: always shown (Leif 2026-11-27)');
   p.tried.hit = new Set([B.iron_sword]); ui.showTip(sword, new El('div'));
-  assert.match(ui.tooltip.innerHTML, /class="dim mat">Iron Ingot/);
+  assert.match(ui.tooltip.innerHTML, /◇ Iron Ingot/);
   ui.giveBack(sword);
 });
 
@@ -610,17 +610,16 @@ test('a book crafted from notes keeps them inside; papers gather into folios on 
   assert.equal(ui.itemLoss, undefined);
 });
 
-test('stats: origin always, food values after eating, deeds counted by use, contents summed', () => {
+test('stats: origin, deeds counted by use, food values and contents, all in words', () => {
   const { ui, p, game } = makeGame();
   const ev2 = {}; game.events = { on: (k, f) => { ev2[k] = f; }, emit() {} }; ui.wireDeeds();
   p.inv[0] = { id: B.iron_pickaxe, n: 1, dmg: 0 }; p.sel = 0; ev2.mine(); ev2.mine(); ev2.kill();
   assert.deepEqual(p.inv[0].deeds, { dig: 2, kill: 1 });
-  ui.showTip(p.inv[0], new El('div')); assert.match(ui.tooltip.innerHTML, /⛏2 ⚔1/);
-  ui.showTip({ id: B.raw_iron, n: 3, ess: { v: 1, o: 'cave', t: 1, a: {} } }, new El('div')); assert.match(ui.tooltip.innerHTML, /⛰·/);
-  const bread = { id: B.bread, n: 1 }; ui.showTip(bread, new El('div')); assert.ok(!/◇/.test(ui.tooltip.innerHTML));
-  if (ITEMS[B.bread].sat) { p.tried.eat = new Set([B.bread]); ui.showTip(bread, new El('div')); assert.match(ui.tooltip.innerHTML, /◇/); }
+  ui.showTip(p.inv[0], new El('div')); assert.match(ui.tooltip.innerHTML, /☉ 2 blocks dug, 1 foes felled/);
+  ui.showTip({ id: B.raw_iron, n: 3, ess: { v: 1, o: 'cave', t: 1, a: {} } }, new El('div')); assert.match(ui.tooltip.innerHTML, /from a cave/);
+  const bread = { id: B.bread, n: 1 }; ui.showTip(bread, new El('div')); assert.match(ui.tooltip.innerHTML, /◆ \+\d+ food/, 'food value shown before eating');
   ui.showTip({ id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 4 }] }] }, new El('div'));
-  assert.match(ui.tooltip.innerHTML, /Σ5/);
+  assert.match(ui.tooltip.innerHTML, /Σ 5 inside/);
 });
 
 test('rich tooltips: rarity-coloured name, quality badge, stat arrows vs the classic thing and vs what is held', async () => {

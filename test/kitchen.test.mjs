@@ -232,3 +232,16 @@ test('feasts serve portions; Nourishment stops hunger drain, Comfort sheds slown
   assert.equal(p.exhaustion, 0); assert.ok(!p.fx.has('slow'));
   assert.ok(EFFECTS.nourishment && EFFECTS.comfort);
 });
+
+test('pot food tooltip shows the first portion, the next one in line, and every effect', () => {
+  const id = B.kitchen_slush, d = ITEMS[id];
+  const a = { name: 'slush', nutrition: 4, saturation: 2.4, effects: [{ key: 'swift', level: 1, ticks: 600, chance: 0.5 }], color: '#a08060' };
+  const b = { name: 'slush', nutrition: 2, saturation: 1, effects: [{ key: 'slow', level: 1, ticks: 200, chance: 1 }], cures: 0.3, color: '#608040' };
+  const lines = d.tipOf({ id, n: 5, food: a, dishes: [{ food: b, n: 2 }, { food: a, n: 3 }] }).lines.map(l => l.text);
+  assert.match(lines[0], /^First \(×3\): slush {2}\+4 food/);
+  assert.ok(lines.some(l => /swift 30s \(50%\)/.test(l)));
+  assert.ok(lines.some(l => /^Next \(×2\): slush {2}\+2 food/.test(l)));
+  assert.ok(lines.some(l => /slow 10s/.test(l)) && lines.some(l => /cures poison/.test(l)));
+  const one = d.tipOf({ id, n: 2, food: a }).lines.map(l => l.text);
+  assert.match(one[0], /^slush {2}\+4 food/);
+});
