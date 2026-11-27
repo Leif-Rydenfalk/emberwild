@@ -7,6 +7,7 @@
 // underworld site you are in. Pure parts (moodStep, moodPick, renderMood) are tested.
 import * as core from '../core/core.js';
 import { renderSfxBuffer, renderVoiceBuffer, renderBirdBuffer } from './aetherplant.js';
+import { BY_ID, catalogBuffer } from './catalog.js';
 
 // recipe parts: { r: renderer, ...params, rate, at, g } mixed into one buffer
 const sfx = (kind, pitch, dur, res, grit, bright, o = {}) => ({ r: 'sfx', kind, pitch, dur, res, grit, bright, ...o });
@@ -143,13 +144,33 @@ export const PLACE_SETS = {
   town: ['dog_far', 'door_close', 'cart_far', 'bell_distant'], castle: ['steps_far', 'banner', 'voice_far', 'door_close'],
   ruins: ['broken_wind', 'stone_settle', 'timber_creak', 'whisper'], evil: ['whisper', 'rev_choir', 'war_drums', 'breath_deep', 'stone_groan'],
   magic: ['glass_harmonics', 'shimmer_swell', 'strange_glow', 'whisper'],
+  temple: ['voice_far', 'glass_harmonics', 'bell_distant', 'steps_far', 'shimmer_swell'],
   ember: ['ember_breath', 'rumble', 'scrape', 'knock_stone', 'drone_under'], void: ['void_air', 'void_smear', 'choir_moan', 'strange_glow'],
+};
+// each place's evolving synth bed (Aetherplant weather kinds: 0 wind, 1 forest breeze, 4 river, 5 waves, 7 lava, 8 cave air, 9 crickets)
+export const PLACE_BED = {
+  forest: { kind: 1, i: 0.5, b: 0.4, level: 0.016, f: 5000 }, plains: { kind: 1, i: 0.4, b: 0.55, level: 0.013, f: 6000 }, peaks: { kind: 0, i: 0.8, b: 0.5, level: 0.02, f: 4500 },
+  desert: { kind: 0, i: 0.5, b: 0.85, level: 0.014, f: 6000 }, shore: { kind: 5, i: 0.5, b: 0.4, level: 0.012, f: 4000 }, swamp: { kind: 9, i: 0.5, b: 0.5, level: 0.012, f: 6000 },
+  snow: { kind: 0, i: 0.45, b: 0.9, level: 0.014, f: 7000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 7000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
+  town: { kind: 1, i: 0.3, b: 0.4, level: 0.008, f: 4000 }, castle: { kind: 0, i: 0.5, b: 0.3, level: 0.014, f: 2500 }, ruins: { kind: 0, i: 0.5, b: 0.45, level: 0.016, f: 3000 },
+  evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.85, level: 0.01, f: 8000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
+  ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.95, level: 0.016, f: 6000 },
 };
 export const LIFE_SET = ['bat_colony', 'crawler_click', 'pool_plop', 'big_shift', 'leaf_creak', 'moss_drip', 'spore_puff', 'roots_groan'];
 export const DREAD_SET = ['dead_choir', 'not_your_breath', 'bones', 'chains', 'long_moan', 'death_knell', 'other_heart', 'choir_deep'];
 // the open-world place from the ambience's view of where you are
-export function placeOf(env = {}, fx = {}, town = 0, site = null) {
+// a surface structure's kind (gen.st sites) -> its place
+export function structurePlace(kind = '') {
+  if (/^(castle|citadel|tower|manor|estate|siege_camp|empire_outpost|lighthouse)$/.test(kind)) return 'castle';
+  if (/ruin|ruined_gate|burned_farmstead|battlefield|plague_pit|shipwreck/.test(kind)) return 'ruins';
+  if (/shrine|sanctum|temple|waystone/.test(kind)) return 'temple';
+  if (/^(settlement|town|city|homestead|fishing_hut|waystation|hermit_hut)$/.test(kind)) return 'town';
+  return null;
+}
+export function placeOf(env = {}, fx = {}, town = 0, site = null, surface = null) {
   if (env.dim === 1) return 'ember'; if (env.dim === 2) return 'void';
+  const sp = surface && structurePlace(surface.kind || surface.type); if (sp && sp !== 'town') return sp;
+  if (sp === 'town') town = Math.max(town, 0.5);
   if ((fx.evil || 0) > 0.35) return 'evil'; if ((fx.magic || 0) > 0.35) return 'magic';
   if (site?.kind && /castle|keep|hall|fort/.test(site.kind)) return 'castle'; if (site?.kind && /ruin/.test(site.kind)) return 'ruins';
   if (town > 0.2) return 'town';
@@ -293,7 +314,10 @@ export class MoodScape {
   tick(game) {
     const A = this.A, e = A.ambience?.env, p = game.player; if (!e || !p?.pos || !A.ctx) return;
     const fx = game.ambientFx?.env || {}, air = A.caves?.air, depth = Math.max(0, (e.h ?? 64) - p.pos.y), under = e.cave > 0.3 || (!e.exposed && depth > 8);
-    const place = placeOf(e, fx, A.town?.beds?.size ? 1 : 0, game.underAmbience); this.place = place;
+    // the surface structure you stand in (castle, ruin, temple, town), looked up every 2 s
+    if (!this.stAt || A.probeT - this.stAt > 40) { this.stAt = A.probeT; try { const s = game.gen?.st?.find?.(game.world?.dim | 0, Math.floor(p.pos.x), Math.floor(p.pos.z)); this.surface = s && Math.abs((s.y ?? p.pos.y) - p.pos.y) < 30 && !under ? s : null; } catch { this.surface = null; } }
+    const place = placeOf(e, fx, A.town?.beds?.size ? 1 : 0, game.underAmbience, this.surface); this.place = place;
+    this.bedStep(place, under);
     const calm = !e.danger && !(A.duckUntil > A.now()), night = e.day < 0.35;
     if (!under && !e.home) this.bump('place', METERS.PLACE * (night ? 1.4 : 1) * (calm ? 1 : 0.2), PLACE_SETS[place] || PLACE_SETS.plains, game);
     if (under && lifeDue(air) && !e.home) this.bump('life', METERS.LIFE, LIFE_SET, game);
@@ -317,6 +341,22 @@ export class MoodScape {
     const pos = this.where(k, game);
     const v = A.voice(1, pos, k === 'place' && this.place === 'peaks' ? 120 : 70, k === 'dread' ? 0.2 : 0.22, 'amb', { air: true }); if (!v) return;
     A.sample(v, v.t, buf, { g: 1 }); A.done(v);
+  }
+  // the place's own evolving bed: the synth's weather loop for it, re-rendered every 90 s with drifting
+  // brightness and intensity, crossfaded between two slots (ambience.js picks it up as 'placebedA' / 'placebedB')
+  bedStep(place, under) {
+    const A = this.A, sp = PLACE_BED[place];
+    if (!sp || under) { this.placeBed = null; return; }
+    const t = A.now(), step = Math.floor(t / 90);
+    if (this.placeBed && this.placeBed.place === place && this.placeBed.step === step) return;
+    const slot = this.placeBed?.slot === 'A' ? 'B' : 'A', r = (k) => Math.sin(step * 1.7 + k) * 0.5 + 0.5;
+    const id = `pbed_${place}_${step}`;
+    if (this.bedPending === id) return;
+    if (!BY_ID[id]) BY_ID[id] = { id, name: 'Place bed ' + place, cat: 'Place', type: 'weather', kind: sp.kind, dur: 14, intensity: sp.i * (0.8 + r(1) * 0.4), brightness: Math.min(0.95, sp.b * (0.75 + r(2) * 0.5)) };
+    // rendered in idle time first (14 s of synth), then the new take crossfades in
+    this.bedPending = id;
+    const go = () => { try { catalogBuffer(A.ctx, id, 0); } catch {} if (this.bedPending === id) { this.placeBed = { place, step, slot, cat: id, level: sp.level, f: sp.f }; this.bedPending = null; } };
+    globalThis.requestIdleCallback ? globalThis.requestIdleCallback(go, { timeout: 2000 }) : setTimeout(go, 0);
   }
   where(k, game) {
     const A = this.A, e = A.ambience.env, air = A.caves?.air;

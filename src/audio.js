@@ -207,6 +207,7 @@ export class Audio {
   // a voice is one sound: its start time, gain, destination (bus, or a panner/air filter chain for positions)
   voice(prio, pos, maxD = 32, vol = 1, bus = 'sfx', o = {}) {
     if (!this.ctx) return null;
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') return null;   // a frozen clock: nothing would play, and nothing would ever be freed
     const now = this.ctx.currentTime; this.prune(now);
     let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0;
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; g *= this.att(pos, maxD, d); if (g < 0.003) return null; }

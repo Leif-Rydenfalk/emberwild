@@ -185,6 +185,9 @@ export class Ambience {
     cand.push({ kind: 'lake', sample: 'water_lake', level: lake && st.w > 0.04 ? 0.03 * Math.min(1, 0.4 + st.w * 2) : 0, pos: lake ? { x: lake.q[0] + 0.5, y: lake.q[1] + 0.8, z: lake.q[2] + 0.5 } : null, f: 6000, dist: true });
     const shoreAt = near(st.pts)[0];
     cand.push({ kind: 'ocean', sample: e.coast > 0.7 ? 'water_surf' : 'water_shore', level: e.coast * 0.05 * (1 - e.cave * 0.9) * (e.under ? 0.3 : 1), pos: shoreAt && e.coast > 0.2 ? { x: shoreAt.q[0] + 0.5, y: shoreAt.q[1] + 0.8, z: shoreAt.q[2] + 0.5 } : null, f: 6500, dist: true });
+    // the place's evolving synth bed (mood.js), two slots so a new take crossfades in
+    const pb = A.moods?.placeBed;
+    for (const sl of ['A', 'B']) cand.push({ kind: 'placebed' + sl, cat: pb && pb.slot === sl ? pb.cat : null, sample: null, level: pb && pb.slot === sl ? pb.level * quiet : 0, f: pb?.f || 5000, pick: 0 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
     const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 6).map(c => c.key));
@@ -216,7 +219,7 @@ export class Ambience {
   }
   makeBed(kind, o) {
     const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
-    let buf = o.cat ? catalogBuffer(c, o.cat, R()) : null, synth = false;   // the synth's own loop first where one is named (water: river, waves)
+    let buf = o.cat ? catalogBuffer(c, o.cat, o.pick ?? R()) : null, synth = false;   // the synth's own loop first where one is named (water: river, waves)
     if (!buf) buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
     if (!buf && CATALOG_FOR_BED[name]) { buf = catalogBuffer(c, CATALOG_FOR_BED[name], 0); synth = !!buf; }   // the procedural weather loop (Aetherplant) while the recording loads
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download

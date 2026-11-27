@@ -753,3 +753,25 @@ test('mood sets for every place, cave life in big caves, a slow dread in deep, d
     console.log(`  moods: ${MOOD_IDS.length} sounds (${ids.length} new for places, life and dread), ${ok} rendered deterministically`);
   }
 });
+
+// ---------------------------------------------------------------- surface structures, evolving place beds, a suspended context
+import { structurePlace, PLACE_BED, MoodScape } from '../src/audio/mood.js';
+test('surface structures give their places; each place has an evolving bed; a suspended context makes no voices', async () => {
+  assert.equal(structurePlace('castle'), 'castle'); assert.equal(structurePlace('citadel'), 'castle'); assert.equal(structurePlace('village_ruin'), 'ruins');
+  assert.equal(structurePlace('ruined_gate'), 'ruins'); assert.equal(structurePlace('shrine'), 'temple'); assert.equal(structurePlace('settlement'), 'town'); assert.equal(structurePlace('mine'), null);
+  const E = { dim: 0, biome: 'plains', coast: 0, river: 0, y: 70 };
+  assert.equal(placeOf(E, {}, 0, null, { kind: 'castle' }), 'castle'); assert.equal(placeOf(E, {}, 0, null, { kind: 'shrine' }), 'temple'); assert.equal(placeOf(E, {}, 0, null, { kind: 'settlement' }), 'town');
+  for (const p of Object.keys(PLACE_SETS)) assert.ok(PLACE_BED[p], 'an evolving bed for ' + p);
+  // the bed drifts: a new take every 90 s, alternating slots
+  const { a, ctx } = started();
+  const ms = new MoodScape(a);
+  globalThis.requestIdleCallback = (f) => { f(); return 0; };
+  ms.bedStep('forest', false); const b1 = ms.placeBed; ctx.currentTime += 95; ms.bedStep('forest', false); const b2 = ms.placeBed;
+  delete globalThis.requestIdleCallback;
+  assert.ok(b1 && b2 && b1.cat !== b2.cat && b1.slot !== b2.slot, 'a new take, the other slot');
+  assert.ok(CAT_IDS[b2.cat].brightness !== CAT_IDS[b1.cat].brightness, 'its colour drifts');
+  ms.bedStep('forest', true); assert.equal(ms.placeBed, null, 'no place bed underground');
+  // a suspended context (Chrome before the first gesture): no voices pile up
+  ctx.state = 'suspended'; const made = a.made; a.sfx('hit', { pos: { x: 1, y: 64, z: 1 } }); a.step('stone');
+  assert.equal(a.made, made, 'nothing made while suspended'); ctx.state = 'running';
+});
