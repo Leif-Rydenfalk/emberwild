@@ -1,0 +1,85 @@
+// Headless streaming bench (real src/world.js + src/worker.js in worker threads, wasm core, no GPU):
+// a scripted walk + turn + dig, per device class. Reports frame time of the main-thread streaming work
+// (world.update + world.pump + worker message handling = the 'outside' part of a frame) as p50/p95/p99/max,
+// the in-flight maximum against the cap, and how often the ground ahead was loaded.
+//   node bench/walkbench.mjs [--class desktop|phone] [--seconds 120] [--json]
+// Run capped: ~/dev/ce-fleet/bin/host-room demo ew-bench-$RANDOM --cpu 400% --mem 4G -- node bench/walkbench.mjs
+import { Worker as WT } from 'node:worker_threads';
+import * as THREE from '../vendor/three.module.js';
+import '../src/blocks.js';
+import '../src/gameplay_blocks.js';
+import { BY_NAME as B } from '../src/blocks.js';
+import * as WG from '../src/worldgen.js';
+
+const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
+const CLASS = arg('class', 'desktop'), SECS = +arg('seconds', 120), JSON_OUT = process.argv.includes('--json');
+const PROFILES = { desktop: null, phone: { kind: 'phone', workers: 2, lodWorkers: 1, maxSecs: 2500 } };
+const RD = { desktop: 8, phone: 4 }[CLASS] ?? 8;
+
+const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
+globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
+import(workerData.url).then(() => parentPort.on('message', (d) => globalThis.onmessage && globalThis.onmessage({ data: d })));`;
+let msgMs = 0, msgMax = 0;
+globalThis.Worker = class {
+  constructor(url) {
+    this.w = new WT(BOOT, { eval: true, workerData: { url: String(url) } });
+    this.w.on('message', (d) => { const t = performance.now(); this.onmessage && this.onmessage({ data: d }); const e = performance.now() - t; msgMs += e; msgMax = Math.max(msgMax, e); });
+    this.w.on('error', (e) => this.onerror && this.onerror(e));
+  }
+  postMessage(m, t) { this.w.postMessage(m, t); }
+  terminate() { return this.w.terminate(); }
+};
+const { World } = await import('../src/world.js');
+
+export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
+  const seed = 42, gen = new WG.WorldGen(seed), sp = gen.spawnPoint(0);
+  const game = { scene: new THREE.Scene(), renderer: null, camera: new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000), settings: {}, gen, mobile: PROFILES[cls] || null,
+    player: { pos: new THREE.Vector3(sp[0], sp[1], sp[2]), vel: new THREE.Vector3(6, 0, 0), yaw: -Math.PI / 2, frozen: true } };
+  const world = new World(game);
+  world.setAtlas(null); world.init(seed, []); world.setDim(0); world.rd = rd;
+  const cap = world.workers.length * (game.mobile ? 6 : 8);
+  const frames = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));
+  let maxIn = 0, walkFrames = 0, aheadOk = 0, digs = 0;
+  const frame = () => {
+    const p = game.player.pos; msgMs = 0; const t0 = performance.now();
+    world.update(p.x, p.z, p.y); world.pump(game.player.frozen ? 12 : 4);
+    const ms = performance.now() - t0 + msgMs; maxIn = Math.max(maxIn, world.stats.inflight);
+    return ms;
+  };
+  const pcx = Math.floor(sp[0] / 16), pcz = Math.floor(sp[2] / 16), b0 = Date.now();
+  while (Date.now() - b0 < 120000) {
+    frame(); await sleep(16);
+    let n = 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (world.chunks.has(world.key(pcx + dx, pcz + dz))) n++;
+    if (n === 9) break;
+  }
+  const bootS = (Date.now() - b0) / 1000;
+  game.player.frozen = false;
+  // script: walk 6 b/s, turn a full circle every 20 s (walk direction follows), dig the block ahead every 2 s
+  let last = Date.now(), lastDig = 0; const w0 = Date.now();
+  while (Date.now() - w0 < seconds * 1000) {
+    const now = Date.now(), dt = (now - last) / 1000, el = (now - w0) / 1000; last = now;
+    const yaw = -Math.PI / 2 + (el / 20) * Math.PI * 2 * 0.25, p = game.player.pos;   // a slow quarter turn per 20 s
+    game.player.yaw = yaw; const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
+    game.player.vel.set(dx * 6, 0, dz * 6);
+    p.x += dx * 6 * dt; p.z += dz * 6 * dt;
+    const top = world.top(Math.floor(p.x), Math.floor(p.z)); if (top > 0) p.y = top + 1;
+    game.camera.position.copy(p); game.camera.rotation.set(0, yaw, 0);
+    if (now - lastDig > 2000) { lastDig = now; const x = Math.floor(p.x + dx * 2), z = Math.floor(p.z + dz * 2), y = world.top(x, z); if (y > 0) { world.setMany([[x, y, z, 0]]); digs++; } }
+    frames.push(frame());
+    const ccx = Math.floor(p.x / 16), ccz = Math.floor(p.z / 16);
+    walkFrames++; if (world.chunks.has(world.key(ccx, ccz)) && world.chunks.has(world.key(Math.floor((p.x + dx * 24) / 16), Math.floor((p.z + dz * 24) / 16)))) aheadOk++;
+    await sleep(16);
+  }
+  const d0 = Date.now(); while (Date.now() - d0 < 30000 && world.stats.inflight) { frame(); await sleep(16); }
+  const s = [...frames].sort((a, b) => a - b), q = (f) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2);
+  const out = { class: cls, workers: world.workers.length, rd, seconds, bootS, frames: frames.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1),
+    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, end: world.stats.inflight };
+  await Promise.all(world.workers.map(w => w.terminate()));
+  return out;
+}
+
+if (import.meta.url === 'file://' + process.argv[1]) {
+  const r = await bench();
+  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; ${r.digs} digs`);
+  process.exit(0);
+}

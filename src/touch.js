@@ -105,6 +105,16 @@ export class TouchControls {
     ui.addEventListener('pointerdown', e => this.slotDown(e), { capture: true, passive: false });
     addEventListener('pointerup', e => this.slotUp(e), { capture: true });
     addEventListener('pointercancel', e => this.slotCancel(e), { capture: true });
+    // iOS: no pinch zoom, double-tap zoom, rubber-band scroll, text selection or callout in the game view; every
+    // lost touch end (Safari sometimes drops pointerup/cancel) is caught by the native touch events and lifecycle
+    for (const t of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(t, e => e.preventDefault(), opt);
+    document.addEventListener('dblclick', e => e.preventDefault(), opt);
+    document.addEventListener('touchmove', e => { if (!e.target?.closest?.('.panel, .recipe-book, .rbook, .adv-tree, .chat .log, input')) e.preventDefault(); }, opt);
+    document.addEventListener('selectstart', e => { if (!e.target?.closest?.('input')) e.preventDefault(); }, opt);
+    const sweep = (e) => this.sweep(e?.touches);
+    document.addEventListener('touchend', sweep, { capture: true }); document.addEventListener('touchcancel', sweep, { capture: true });
+    document.addEventListener('visibilitychange', () => this.reset(true));
+    addEventListener('orientationchange', () => this.reset(true)); addEventListener('blur', () => this.reset(true)); addEventListener('pagehide', () => this.reset(true));
     // the keyboard's "done" closes chat on phones (Enter still sends)
     this.game.ui.chatIn.addEventListener('blur', () => setTimeout(() => { if (this.game.ui.chatOpen) this.game.ui.closeChat(); }, 120));
   }
@@ -115,7 +125,12 @@ export class TouchControls {
     e.preventDefault();
     this.game.audio.start();
     const b = e.target.closest('[data-b]');
-    if (b) { this.press(b.dataset.b, e); b.classList.add('down'); this.held = this.held || new Map(); this.held.set(e.pointerId, b); return; }
+    if (b) {
+      this.held ||= new Map(); this.lastPress ||= {};
+      const name = b.dataset.b, t = e.timeStamp || performance.now();
+      if ([...this.held.values()].includes(b) || t - (this.lastPress[name] ?? -1e9) < 80) return;   // one action per tap: no ghost or double fire
+      this.lastPress[name] = t; this.press(name, e); b.classList.add('down'); this.held.set(e.pointerId, b); return;
+    }
     if (!this.active) return;
     const W = innerWidth, H = innerHeight, x = e.clientX, y = e.clientY;
     const portrait = H > W;
@@ -125,13 +140,16 @@ export class TouchControls {
       this.stick = { id: e.pointerId, cx: x, cy: y, r, out: joystick(0, 0, r) };
       Object.assign(this.base.style, { left: x - r + 'px', top: y - r + 'px', width: 2 * r + 'px', height: 2 * r + 'px' });
       this.base.classList.add('live'); this.knob.style.transform = 'translate(-50%, -50%)';
+      try { this.root?.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }   // the stick keeps its finger over buttons and the HUD
       return;
     }
     if (this.look) return;                       // one look finger at a time
+    try { this.root?.setPointerCapture?.(e.pointerId); } catch { /* not capturable */ }
     this.look = { id: e.pointerId, g: new Gesture(), x, y, act: null };
     this.look.g.down(x, y, e.timeStamp);
     if (this.settings.taim) this.aimAt = [x, y];
     this.holdTimer = setTimeout(() => this.pollHold(), GESTURE.holdMs + 5);
+    this.showHoldRing(x, y);   // the clear timer: a ring fills under the finger until a hold starts mining
   }
   move(e) {
     if (e.pointerType === 'mouse') return;
@@ -149,7 +167,7 @@ export class TouchControls {
       e.preventDefault();
       // coalesced events: every intermediate point counts (smooth look on 120 Hz touch panels)
       const evs = e.getCoalescedEvents?.() || [e];
-      for (const ce of evs.length ? evs : [e]) for (const ev of l.g.move(ce.clientX, ce.clientY, ce.timeStamp || e.timeStamp)) this.gesture(ev);
+      for (const ce of evs.length ? evs : [e]) for (const ev of l.g.move(ce.clientX, ce.clientY, ce.timeStamp || e.timeStamp)) { if (ev.type === 'drag') this.hideHoldRing(); this.gesture(ev); }
     }
   }
   up(e, cancel) {
@@ -157,10 +175,10 @@ export class TouchControls {
     const hb = this.held?.get(e.pointerId);
     if (hb) { hb.classList.remove('down'); this.held.delete(e.pointerId); this.release(hb.dataset.b); return; }
     const s = this.stick;
-    if (s && e.pointerId === s.id) { this.stick = null; this.base.classList.remove('live', 'sprint'); return; }
+    if (s && e.pointerId === s.id) { this.stick = null; this.base.classList.remove('live', 'sprint'); this.knob.style.transform = 'translate(-50%, -50%)'; return; }   // back to the centre
     const l = this.look;
     if (l && e.pointerId === l.id) {
-      clearTimeout(this.holdTimer);
+      clearTimeout(this.holdTimer); this.hideHoldRing();
       for (const ev of cancel ? l.g.cancel() : l.g.up(e.clientX, e.clientY, e.timeStamp)) this.gesture(ev);
       this.look = null;
       if (!this.game.mouse.left && !this.game.mouse.right) this.aimAt = null;
@@ -181,7 +199,7 @@ export class TouchControls {
     if (!this.active) return;
     const s = p.held(), d = s && ITEMS[s.id];
     if (ev.type === 'hold') {
-      navigator.vibrate?.(8);
+      this.hideHoldRing(); navigator.vibrate?.(8);
       if (HOLD_USE(d)) { g.mouse.right = true; g.use(true); this.look.act = 'use'; }
       else { g.mouse.left = true; g.attackOrMine(true); this.look.act = 'mine'; }
       return;
@@ -293,7 +311,7 @@ export class TouchControls {
     requestAnimationFrame(() => this.loop());
     const g = this.game, ui = g.ui, act = this.active;
     const show = this.on && g.playing && !ui.open && !ui.chatOpen;
-    if (show !== this._show) { this._show = show; this.root.classList.toggle('hide', !show); if (!show) this.reset(); }
+    if (show !== this._show) { this._show = show; this.root.classList.toggle('hide', !show); this.reset(); }   // a screen opened or closed: nothing stays held
     const close = this.on && (ui.chatOpen || (ui.open && !ui.screen?.death && !ui.screen?.titleScreen));
     if (close !== this._close) { this._close = close; this.closeBtn.classList.toggle('show', close); }
     const p = g.player; if (!p) return;
@@ -301,9 +319,28 @@ export class TouchControls {
     if (sk !== this._sk) { this._sk = sk; this.btn.sneak.firstChild.src = this.imgs[sk]; }
     if (act) this.pollHold();
   }
-  reset() {
-    if (this.stick) { this.stick = null; this.base.classList.remove('live', 'sprint'); }
+  // everything a finger holds lets go (a screen opened or closed, the page hid, the phone turned, touches got lost)
+  reset(all = false) {
+    if (this.stick) { this.stick = null; this.base.classList.remove('live', 'sprint'); this.knob.style.transform = 'translate(-50%, -50%)'; }
     if (this.look) { this.look = null; clearTimeout(this.holdTimer); }
+    this.hideHoldRing();
+    for (const b of this.held?.values() || []) b.classList.remove('down');
+    this.held?.clear();
+    if (this.dropT) { clearTimeout(this.dropT); this.dropT = 0; }
     this.jump = false; this.descend = false; this.endHold();
+    if (all) { for (const st of this.slotG?.values() || []) clearTimeout(st.timer); this.slotG?.clear(); }
   }
+  // native touch end/cancel: any pointer we track that is no longer on the glass was lost by Safari; let it go
+  // only when no finger at all is left: another thumb lifting must never touch the stick or a pending tap
+  sweep(touches) {
+    if (!touches || touches.length !== 0) return;
+    if (this.stick || this.look || this.held?.size) setTimeout(() => { if (this.stick || this.look || this.held?.size) this.reset(); }, 0);   // after any late pointerup
+  }
+  showHoldRing(x, y) {
+    if (typeof document === 'undefined' || !document.createElement) return;
+    let r = this.ring; if (!r) { r = this.ring = document.createElement('div'); r.className = 't-holdring'; this.root?.appendChild(r); }
+    r.style.left = x + 'px'; r.style.top = y + 'px'; r.style.setProperty?.('--hold', GESTURE.holdMs + 'ms');
+    r.classList.remove('go'); void r.offsetWidth; r.classList.add('go');
+  }
+  hideHoldRing() { this.ring?.classList.remove('go'); }
 }

@@ -20,7 +20,7 @@ import { waterlogged } from './fluids.js';
 import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD } from './sky.js';
 import { isBladePlant } from './grass.js';
 import { PROBE_GLSL } from './render/vibrant/probeglsl.js';   // Vibrant voxel GI probe lookup   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
-import { api } from './profile.js';   // /api on this origin or the shared ops-1 server
+import { api, apiBase } from './profile.js';   // /api on this origin or the shared ops-1 server
 import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan roads (src/villagers/routes.js)
 
 const CW = W.CW ?? 16;
@@ -606,21 +606,9 @@ const lightKey = (d) => {
 };
 // tiles drawn as a base texture with an overlay on top (textures.js may export OVERLAY_BASE to extend)
 const OVERLAY_BASE = { grass_side: 'dirt' };
-// backup encoding (JSON): typed arrays as base64
-const b64 = (a) => { const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
-const unb64 = (s, T) => { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer); };
-export function encodeBackup(meta, modified, pinned) {
-  const mod = [], pin = [];
-  for (const [k, m] of modified || []) if (m instanceof Map) mod.push([k, b64(Uint16Array.from(m.keys())), b64(Uint16Array.from(m.values()))]);
-  for (const [k, msg] of pinned || []) pin.push([k, typeof msg === 'number' ? msg : { b: msg.b, n: msg.n, pal: msg.pal ? b64(msg.pal) : null, d: b64(msg.d), d16: msg.d instanceof Uint16Array }]);
-  return { v: 1, at: Date.now(), world: meta.name, meta, modified: mod, pinned: pin, counts: { edits: mod.length, pinned: pin.length, containers: Object.keys(meta.be || {}).length } };
-}
-export function decodeBackup(o) {
-  const modified = new Map(), pinned = new Map();
-  for (const [k, i, b] of o.modified || []) { const is = unb64(i, Uint16Array), bs = unb64(b, Uint16Array), m = new Map(); for (let j = 0; j < is.length; j++) m.set(is[j], bs[j]); modified.set(k, m); }
-  for (const [k, s] of o.pinned || []) pinned.set(k, typeof s === 'number' ? s : { b: s.b, n: s.n, pal: s.pal ? unb64(s.pal, Uint16Array) : null, d: unb64(s.d, s.d16 ? Uint16Array : Uint8Array) });
-  return { meta: o.meta, modified, pinned, counts: o.counts };
-}
+// backup encoding lives in src/backupcodec.js (shared with src/backupworker.js)
+export { encodeBackup, decodeBackup } from './backupcodec.js';
+import { encodeBackup } from './backupcodec.js';
 const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3();
 
 export class World {
@@ -632,6 +620,7 @@ export class World {
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
+    this._jid = 0; this.out = new Map();   // job id -> { k: column key, w: worker, t } (job)
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
     // full sections stored around the player's places ('dim|cx,cy,cz' -> Section msg; save.js saveFull/loadFull)
@@ -656,7 +645,7 @@ export class World {
     for (let i = 0; i < n; i++) {
       this._wT.push(Math.round(performance.now()));
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
-      w.onerror = (e) => console.error('EW-worker error', e.message || e);
+      w.onerror = (e) => { console.error('EW-worker error', e.message || e); this.lostWorker?.(w); };
       w.onmessage = (e) => {
         if (e.data.t === 'gen') {   // relay a generated section to the other workers (no copy for the sender)
           const m = e.data; m.t = 'genput';
@@ -921,7 +910,7 @@ export class World {
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
     this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
-    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
+    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear();
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
     this.editTops.clear();
@@ -967,7 +956,7 @@ export class World {
       this.pinned.set(k, msg); this.pinNew.add(k); this.pinWant.delete(k); list.push([sk, msg]);
       if (list.length >= 64) break;
     }
-    if (list.length) this.worker.postMessage({ t: 'pin', dim: this.dim, list });
+    if (list.length) { this.worker.postMessage({ t: 'pin', dim: this.dim, list }); if (this._bkw && this._bkPinned === this.pinned) this._bkw.postMessage({ t: 'pins', list: list.map(([sk, msg]) => [this.dim + '|' + sk, msg]) }); }
   }
 
   // ---------- server register: the whole save, versioned on the server (server/src/main.rs /api/worldsave) ----------
@@ -978,9 +967,21 @@ export class World {
     const t = Date.now();
     if (!now && this._bkT && t - this._bkT < 120000) { this._bkLater = meta; return; }
     this._bkT = t; this._bkLater = null;
+    const path = '/api/worldsave?world=' + encodeURIComponent(meta.name);
     try {
+      // encoding and the POST run in src/backupworker.js; it holds its own copy of the full sections (sent once,
+      // then only new ones), so the main thread only hands over meta and the sparse edits
+      if (typeof Worker === 'function' && this._bkw !== false) {
+        if (!this._bkw) { try { this._bkw = new Worker(new URL('./backupworker.js', import.meta.url), { type: 'module' }); this._bkw.onmessage = (e) => { this.stats.backup = e.data; }; } catch { this._bkw = false; } }
+        if (this._bkw) {
+          if (this._bkPinned !== this.pinned) { this._bkPinned = this.pinned; this._bkw.postMessage({ t: 'reset', pinned: [...this.pinned] }); }
+          const mods = []; for (const [k, m] of this.modified) if (m instanceof Map) mods.push([k, Uint16Array.from(m.keys()), Uint16Array.from(m.values())]);
+          apiBase().then(b => this._bkw.postMessage({ t: 'backup', url: b + path, meta, mods }));
+          return;
+        }
+      }
       const body = JSON.stringify(encodeBackup(meta, this.modified, this.pinned));
-      api('/api/worldsave?world=' + encodeURIComponent(meta.name), { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
+      api(path, { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
     } catch (e) { console.error('world backup', e); }
   }
   async backups(name) {
@@ -1065,6 +1066,13 @@ export class World {
     for (const m of c.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
     c.meshes = [];
   }
+  // a worker died: its unanswered jobs free their slots and their columns are asked again
+  lostWorker(w) {
+    for (const [id, o] of this.out) if (o.w === w) {
+      this.out.delete(id); this.stats.inflight = Math.max(0, this.stats.inflight - 1);
+      const c = this.cols.get(o.k); if (c) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
+    }
+  }
   freeSlots(c) { for (const s of c.slots.values()) this.lvFree(s); c.slots.clear(); c.needVol.clear(); }
 
   // Each 4x4-column tile belongs to one worker for good (it keeps that tile's section meshes and 2x2 group
@@ -1076,17 +1084,25 @@ export class World {
     let i = this.tileOwner.get(k);
     if (i === undefined) {
       const n = this.workers.length;
-      i = this.game.player?.frozen ? 0 : ((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n;
+      // (only the tiles right around the player: a slow start must not hand the whole ring to worker 0 for good)
+      const pp = this.game.player?.pos, near = pp && Math.abs(cx - Math.floor(pp.x / 16)) <= 6 && Math.abs(cz - Math.floor(pp.z / 16)) <= 6;
+      i = this.game.player?.frozen && near ? 0 : ((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n;
       this.tileOwner.set(k, i);
     }
     return this.workers[i];
   }
   // list: the sections this column should show; data: sections whose blocks main needs;
   // remesh: sections whose light may have changed; geo: sections whose blocks changed
+  // Every job has an id and gets exactly one answer (mesh or skip) with it; only answered ids free in-flight
+  // slots, so counts never drift. Hard cap: beyond workers*8 in flight only edit/fluid jobs (p <= -2) go out;
+  // a capped column is simply asked again by update().
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
-    this.stats.inflight++; c.jobs++; c.jobAt = performance.now();
+    if (p > -2 && this.stats.inflight >= this.workers.length * (this.game.mobile ? 6 : 8)) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
+    const id = ++this._jid, w = this.jobWorker(c.cx, c.cz);
+    this.out.set(id, { k: this.key(c.cx, c.cz), w, t: performance.now() });
+    this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
-    this.jobWorker(c.cx, c.cz).postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
+    w.postMessage({ t: 'load', id, dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
   }
   // upload finished meshes until the frame budget is spent (keeps frames smooth while the world streams in)
   // While loading (frozen) the caller passes a big budget; in play the budget is at most 2 ms, 1 ms
@@ -1105,16 +1121,19 @@ export class World {
       if (remesh.length) this.job(c, -2, { remesh, geo: [...f.geo].filter(s => c.want.has(s)) });
     }
     this.fluidJobs.clear();
-    const budget = loading ? budgetMs : Math.min(budgetMs, dt > 20 ? 1 : 2);
-    const cap = loading ? Infinity : dt > 20 ? 0.75e6 : 1.5e6;
+    // phones: half the time and a third of the bytes per frame in play (smooth beats fast; Leif 2026-11-27)
+    const mob = !!this.game.mobile;
+    const budget = loading ? budgetMs : Math.min(budgetMs, mob ? (dt > 20 ? 0.5 : 1) : dt > 20 ? 1 : 2);
+    const cap = loading ? Infinity : mob ? (dt > 20 ? 0.25e6 : 0.5e6) : dt > 20 ? 0.75e6 : 1.5e6;
     this._bytes = 0;
     while (this.inbox.length && performance.now() - t0 < budget && this._bytes < cap) {
       const m = this.inbox.shift();
       const s = this.stats;
       if (m.t === 'skip' || m.t === 'mesh') {
-        s.inflight = Math.max(0, s.inflight - 1);
         const c = m.dim === this.dim && this.cols.get(this.key(m.cx, m.cz));
-        if (c) c.jobs = Math.max(0, c.jobs - 1);
+        // only an outstanding id frees a slot (a reply from before a realm change or a lost worker counts once)
+        if (m.id === undefined || this.out.delete(m.id)) { s.inflight = Math.max(0, s.inflight - 1); if (c) c.jobs = Math.max(0, c.jobs - 1); }
+        if (m.failed && c) { c.sig = ''; c.retryAt = performance.now() + 5000; }   // the worker gave up after its retries: ask again later
         if (m.t === 'skip' && c && c.ready && !c.jobs && c.needVol.size) this.job(c, 1, {});
       }
       if (m.t !== 'mesh') continue;
@@ -1317,12 +1336,7 @@ export class World {
       for (let cy = pcy - below; cy <= pcy + vw; cy++) want.add(cy);
       if (b) for (let cy = b[0]; cy <= b[1]; cy++) want.add(cy);
       const list = [...want].sort((a, b2) => a - b2), sig = list.join();
-      // watchdog: a column whose jobs got no answer for 20 s (lost reply, wedged job) frees its in-flight
-      // slots and is asked again, so the ring never stalls on it
-      if (c.jobs && performance.now() - c.jobAt > 20000) {
-        this.stats.inflight = Math.max(0, this.stats.inflight - c.jobs); c.jobs = 0; c.sig = ''; this.stats.stuck = (this.stats.stuck || 0) + 1;
-        console.warn('EW-world job unanswered 20 s, asking again', cx, cz);
-      }
+      if (c.retryAt && performance.now() < c.retryAt) continue;
       if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.job(c, d2 + 1, {}); continue; }   // volumes still owed
       if (sig === c.sig || c.jobs) continue;
       let vis = true;
@@ -1331,7 +1345,7 @@ export class World {
       cand.push({ c, list, sig, want, p: Math.min(d2, ahead) + (vis ? 0 : 24) - (c.ready ? 0 : 2) - Math.max(0, Math.min(3, facing)) });
     }
     cand.sort((a, b) => a.p - b.p);
-    let room = Math.max(0, this.workers.length * 6 - this.stats.inflight);
+    let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
     for (const q of cand) {
       if (room <= 0) break;
       const c = q.c;
@@ -1469,7 +1483,7 @@ export class World {
         }
       }
       for (const f of this.blockListeners) f(x, y, z, OR.baseOf(old), OR.baseOf(b));
-      if (!fluidOnly || !(BLOCKS[old]?.liquid || BLOCKS[b]?.liquid)) this.pinAround(x, y, z);   // the player's places keep their terrain
+      if (!fluidOnly || !(BLOCKS[old]?.liquid || BLOCKS[b]?.liquid)) this.pinAround(x, y, z, this.dim, 1, 1);   // the player's places keep their terrain (3x3x3 around an edit; chests, beds, spawn get 5x5x5)
       if ((x & 15) === 0 || (x & 15) === 15 || (z & 15) === 0 || (z & 15) === 15) this.game.dirty = true;
     }
     if (!sent.length) return;

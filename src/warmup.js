@@ -1,0 +1,56 @@
+// Shader warm-up: compile, behind the loading screen, every built-in material program the game creates
+// on the fly (mobs, art-mob instancing, items, arrows, particles, avatars, sprites). three.js keys a program
+// by its parameters (map, alphaTest, emissiveMap, vertex colours, instancing, side, fog, lights, tone
+// mapping of the target), not by the material object, so one stand-in per combination is enough. Without it
+// the first creature or dropped item of a kind costs a 200+ ms frame on phones (Leif's iPhone, v0.50).
+import * as THREE from '../vendor/three.module.js';
+
+function variants() {
+  const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); tex.needsUpdate = true;
+  const L = (o) => new THREE.MeshLambertMaterial(o), Bm = (o) => new THREE.MeshBasicMaterial(o);
+  const mats = [];
+  for (const side of [THREE.FrontSide, THREE.DoubleSide]) {
+    mats.push(L({ side }), L({ side, vertexColors: true }), L({ side, map: tex }), L({ side, map: tex, alphaTest: 0.5 }),
+      L({ side, map: tex, emissive: 0xffffff }), L({ side, map: tex, emissiveMap: tex, emissive: 0xffffff, alphaTest: 0.5 }),
+      L({ side, map: tex, emissiveMap: tex, emissive: 0xffffff, transparent: true, depthWrite: false, alphaTest: 0.02 }),
+      Bm({ side }), Bm({ side, map: tex }), Bm({ side, map: tex, alphaTest: 0.1 }), Bm({ side, transparent: true, depthWrite: false }),
+      Bm({ side, vertexColors: true }), Bm({ side, fog: false }), Bm({ side, transparent: true, fog: false }));
+  }
+  return { tex, mats };
+}
+
+const KEEP = [];
+// game: { renderer, scene, camera, composer? }. Compiles for the composer's target and for the canvas.
+export function warmShaders(game) {
+  const { renderer, scene, camera } = game;
+  if (!renderer?.compile || !scene || !camera) return 0;
+  const t0 = performance.now();
+  const warm = new THREE.Scene(), geo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
+  const { tex, mats } = variants();
+  const at = camera.position.clone().add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(2));
+  for (const m of mats) {
+    const a = new THREE.Mesh(geo, m); a.position.copy(at); warm.add(a);
+    const inst = new THREE.InstancedMesh(geo, m, 1); inst.position.copy(at); warm.add(inst);   // instanced art mobs, avatars
+  }
+  const sm = new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true }), sp = new THREE.Sprite(sm); sp.position.copy(at); warm.add(sp);
+  const pm = new THREE.PointsMaterial({ size: 1, vertexColors: true, transparent: true }), pts = new THREE.Points(geo, pm); pts.position.copy(at); warm.add(pts);
+  const lm = new THREE.LineBasicMaterial({ transparent: true }), ln = new THREE.LineSegments(geo, lm); ln.position.copy(at); warm.add(ln);
+  const prev = renderer.getRenderTarget();
+  let n = 0;
+  try {
+    const targets = [null];
+    const rt = game.composer?.readBuffer || game.composer?.renderTarget1; if (rt) targets.push(rt);
+    for (const t of targets) {
+      renderer.setRenderTarget(t);
+      n += renderer.compile(warm, camera, scene).size || 0;   // the real scene's lights and fog
+      n += renderer.compile(scene, camera).size || 0;          // and whatever is already in it
+    }
+  } catch (e) { console.warn('EW-warmup', e); }
+  finally { renderer.setRenderTarget(prev); }
+  // kept alive on purpose: three frees a program when its last material is disposed, and the real ones come later
+  KEEP.push(warm, geo, mats, sm, pm, lm, tex);
+  const ms = performance.now() - t0;
+  console.log('EW-warmup', mats.length + 3, 'materials,', n, 'compiled,', Math.round(ms), 'ms');
+  return ms;
+}

@@ -64,6 +64,7 @@ import { chestKind, linkChest, unlinkChest, chestStores } from './chests.js';
 import { migrateSettings } from './settings_baseline.js';
 import { stashAt, pileEmpty, tidyPile } from './pile.js';
 import { addSmelted, joinsOutput, tailCopy } from './magic/essence.js';
+import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
@@ -679,6 +680,7 @@ class Game {
       if (!behind) this.boot('', have / 25);
       // the ground under you and the ring around it is enough; the rest streams in while you move
       if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
+        if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } }   // first-use shader stalls happen here, not in play
         p.frozen = false; this.boot('', 1, true); this.onArrive();
       }
       w.update(p.pos.x, p.pos.z);

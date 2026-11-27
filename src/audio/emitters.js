@@ -106,12 +106,13 @@ export class Emitters {
     this.scanStep(w, p.pos.x, p.pos.y, p.pos.z);
     // everything in reach, scored by loudness, distance and what is in the way
     const all = [];
-    for (const list of this.secs.values()) for (const e of list) { const d = Math.hypot(e.x - L.x, e.y - L.y, e.z - L.z); if (d < LIMITS.REACH) all.push({ ...e, d }); }
+    for (const list of this.secs.values()) for (const e of list) { const d = Math.hypot(e.x - L.x, e.y - L.y, e.z - L.z); if (d < LIMITS.REACH) { e.d = d; all.push(e); } }   // no copies (no garbage each tick)
     this.n = all.length;
     // occlusion and the emitter's own room, a few per tick (amortised)
+    let probes = 1;                     // the room probe (24 rays) is the costly part: one per tick at most
     for (let k = 0; k < 3 && all.length; k++) {
       const e = all[this.occK++ % all.length]; let m = this.meta.get(e.key); if (!m) { m = {}; this.meta.set(e.key, m); }
-      try { m.occ = occlusion(w, L.x, L.y, L.z, e.x, e.y, e.z); if (m.wet === undefined) { const pr = probe(w, e.x, e.y + 0.5, e.z); m.wet = Math.min(0.5, pr.enclosure * (1 - pr.open) * (1 - pr.absorb) * 0.6); } } catch {}
+      try { m.occ = occlusion(w, L.x, L.y, L.z, e.x, e.y, e.z); if (m.wet === undefined && probes-- > 0) { const pr = probe(w, e.x, e.y + 0.5, e.z); m.wet = Math.min(0.5, pr.enclosure * (1 - pr.open) * (1 - pr.absorb) * 0.6); } } catch {}
       if (this.meta.size > 400) this.meta.delete(this.meta.keys().next().value);
     }
     for (const e of all) { const m = this.meta.get(e.key) || {}, sp = EMIT[e.kind], base = (sp.loop?.level || sp.shot?.vol || 0.05); e.occ = m.occ || 0; e.wet = m.wet || 0; e.score = base * A.att(e, LIMITS.REACH, e.d) * occluded(e.occ).gain; }

@@ -60,3 +60,28 @@ test('server backup round trip: edits, full sections, containers with items', as
   }
   assert.equal(json.counts.containers, 1);
 });
+
+test('backup worker: full sections sent once plus new ones, encoded off the main thread, decodes to the same save', async () => {
+  const { decodeBackup } = await import('../src/backupcodec.js');
+  const posts = [], replies = [];
+  const saveOn = globalThis.onmessage, savePost = globalThis.postMessage, saveFetch = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { posts.push({ url, body: o.body }); return { status: 200 }; };
+  globalThis.postMessage = (m) => replies.push(m);
+  await import('../src/backupworker.js?bk');
+  const bk = globalThis.onmessage;
+  globalThis.onmessage = saveOn; globalThis.postMessage = savePost;
+  try {
+    const s1 = sectionFrom(new Uint16Array(4096).fill(B.stone)); s1.set(3, B.chest);
+    bk({ data: { t: 'reset', pinned: [['0|1,2,3', s1.toMsg(null)]] } });
+    bk({ data: { t: 'pins', list: [['0|1,3,3', 0]] } });
+    bk({ data: { t: 'backup', url: 'http://x/api/worldsave?world=w', meta: { name: 'w', be: { '0:1,2,3': { type: 'chest', items: [] } } }, mods: [['0|1,2,3', Uint16Array.of(3), Uint16Array.of(B.chest)]] } });
+    for (let i = 0; i < 100 && !replies.length; i++) await new Promise(r => setTimeout(r, 5));
+    assert.equal(posts.length, 1); assert.equal(replies[0].status, 200);
+    const back = decodeBackup(JSON.parse(posts[0].body));
+    assert.deepEqual([...back.pinned.keys()].sort(), ['0|1,2,3', '0|1,3,3']);
+    const a = new Uint16Array(4096); Section.fromMsg(back.pinned.get('0|1,2,3')).decode(a, 0);
+    assert.equal(a[3], B.chest); assert.equal(a[4], B.stone);
+    assert.equal(back.modified.get('0|1,2,3').get(3), B.chest);
+    assert.ok(back.meta.be['0:1,2,3']);
+  } finally { globalThis.fetch = saveFetch; }
+});

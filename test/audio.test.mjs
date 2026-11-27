@@ -910,3 +910,30 @@ test('far calls: holy and dread sites call from kilometres away, nearest two of 
   assert.equal(typeof a.farCalls.tick, 'function'); a.attach(game); for (let k = 0; k < 3; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
   assert.ok(!a.farErr, 'far calls tick in the engine'); check('far calls');
 });
+
+// ---------------------------------------------------------------- perf guard: no synth render inside an audio tick
+import { _stubWorker, asyncRenders } from '../src/audio/render.js';
+test('perf: with renders in the synth worker, no audio tick takes more than a few ms (rain, forest, temple far, moods, place beds)', async () => {
+  await core.ready().catch(() => {});
+  _stubWorker(true);
+  try {
+    assert.ok(asyncRenders());
+    const { a, ctx, check } = started();
+    for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+    const world = { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : Math.floor(y) === 66 && Math.abs(x) > 6 ? B.oak_leaves : 0), skyExposed: () => true };
+    const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0.1, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+    const sites = [{ kind: 'temple', x: 700, z: 30, y: 70 }, { kind: 'citadel', x: -1500, z: 900, y: 80 }];
+    const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, daylight: 0.2, time: 17000, weather: { rain: 0.7, thunder: 0.2 },
+      gen: { column: () => ({ biome: 'forest', climate: { temp: 0.6 }, h: 60 }), st: { near: () => sites, find: () => null } } };
+    a.attach(game);
+    const parts = {}; const wrap = (o, m, n) => { const f = o?.[m]; if (typeof f !== 'function') return; o[m] = function (...x) { const t = performance.now(); try { return f.apply(this, x); } finally { const d = performance.now() - t; parts[n] = Math.max(parts[n] || 0, d); } }; };
+    for (const [o, m, n] of [[a.ambience, 'tick', 'ambience'], [a.ambience, 'beds_', 'beds'], [a.ambience, 'scan', 'scan'], [a.caves, 'tick', 'caves'], [a.moods, 'tick', 'moods'], [a.caveMood, 'tick', 'caveMood'], [a.emitters, 'tick', 'emitters'], [a.town, 'tick', 'town'], [a, 'updateReverb', 'reverb'], [a.farCalls, 'tick', 'far'], [a.footwork, 'watch', 'footwork'], [a, 'watchPlayer', 'player'], [a, 'mobSteps', 'mobs']]) wrap(o, m, n);
+    const times = [];
+    for (let k = 0; k < 400; k++) { ctx.currentTime += 0.05; player.pos.x += 0.1; const t0 = performance.now(); a.tickSystem(game); times.push(performance.now() - t0); }
+    const after = times.slice(40).sort((x, y) => x - y), max = after[after.length - 1], p50 = after[after.length >> 1];
+    console.log(`  audio tick: median ${p50.toFixed(2)} ms, max ${max.toFixed(2)} ms over ${after.length} ticks (renders in the worker); worst parts ${JSON.stringify(Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, +v.toFixed(1)])))}`);
+    const p99 = after[Math.floor(after.length * 0.99)];
+    assert.ok(p50 < 2, `median audio tick ${p50.toFixed(1)} ms`); assert.ok(max < 250, `an audio tick took ${max.toFixed(1)} ms (the M1 saw 4169 ms when a render ran inside it)`);
+    check('perf');
+  } finally { _stubWorker(false); }
+});

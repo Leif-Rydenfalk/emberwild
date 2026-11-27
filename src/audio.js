@@ -17,6 +17,7 @@ import { CaveMood, MoodScape, setMoodBank } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
 import { Footwork, feelOf } from './audio/footwork.js';
 import { FarCalls } from './audio/far.js';
+import { startRenderWorker, asyncRenders, requestRender, pooled } from './audio/render.js';
 import { Emitters } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
@@ -96,7 +97,8 @@ export class Audio {
       this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
       this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
       this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
-      let ir = null; try { ir = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55); } catch {}
+      startRenderWorker();                                         // synth renders off the main thread (render.js)
+      let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55); } catch {}
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
       this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     });
@@ -119,14 +121,10 @@ export class Audio {
     step('samples', () => whenPlayable(() => { try { this.bank.init(); } catch (e) { this.initErrors.push('samples: ' + e.message); } }));
     step('synth', () => initAetherWasm().then((ok) => {
       if (!ok || !this.ctx) return;
-      // the catalogue sounds the game uses, rendered ahead in idle time (no hitch on first use)
-      step('prerender', () => {
-        const ids = [...new Set([...Object.values(CATALOG_FOR_PLAY).flat(), ...Object.values(CATALOG_FOR_FLAG).flat(), ...Object.values(CATALOG_FOR_BED), HEARTH])];
-        const later = (f, ms) => globalThis.requestIdleCallback ? globalThis.requestIdleCallback(() => f(), { timeout: ms }) : setTimeout(f, ms);
-        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; try { for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); } catch (e) { this.initErrors.push('prerender ' + id + ': ' + e.message); } later(next, 250); };
-        whenPlayable(next);
-      });
-      step('reverb ir', () => { if (this.convA && !this.irKey) { const ir = renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65); if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; } } });
+      // no prerender (v0.50.0: it put seconds of synth into play); every catalogue sound renders on first use in
+      // the synth worker (render.js) while its fallback plays
+      step('reverb ir', () => { const put = (ir) => { if (ir && this.convA && !this.irKey) { this.convA.buffer = ir; this.convB.buffer = ir; } };
+        if (!requestRender(this.ctx, { kind: 'ir', args: [1, 3.6, 0.66, 0.65] }, put)) put(renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65)); });
     }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
     step('expose', () => { this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer }; globalThis.__emberwildAudio = this; });
   }
@@ -447,10 +445,10 @@ export class Audio {
   // a few rendered variants per Aetherplant effect, cached; false when the WASM synth is not there
   aetherSfx(name, o) {
     const key = AETHER_SFX[name]; if (!key) return false;
-    let set = (this.aetherBufs ||= {})[key];
-    if (!set) { set = []; try { if (hasWasmSynth()) for (let k = 0; k < 3; k++) { const b = renderSfxBuffer(this.ctx, key, 101 + k * 7919); if (b) set.push(b); } } catch {} if (!set.length) return false; this.aetherBufs[key] = set; }
+    if (!hasWasmSynth()) return false;
+    const buf = pooled(this.ctx, { kind: 'sfx', key }, 3, (k) => renderSfxBuffer(this.ctx, key, 101 + k * 7919)); if (!buf) return false;   // rendered in the synth worker
     const v = this.voice(2, o.pos, 48, 0.32, 'sfx'); if (!v) return true;
-    this.sample(v, v.t, set[(Math.random() * set.length) | 0], { rate: 0.97 + Math.random() * 0.06, g: 1 }); this.done(v);
+    this.sample(v, v.t, buf, { rate: 0.97 + Math.random() * 0.06, g: 1 }); this.done(v);
     return true;
   }
   // a recorded sample for this sound when one fits and has loaded; true when it handled the sound
@@ -579,7 +577,15 @@ export class Audio {
       let ir = this.irs.get(key);
       // a new impulse response is seconds of samples (tens of ms to render): build it in idle time, keep the
       // current reverb meanwhile; the next probe (10 ticks on) swaps to it from the cache
-      if (!ir && typeof game.idle === 'function' && !this._irSync) {
+      if (!ir && asyncRenders()) {       // the synth worker renders it; the next probe swaps to it from the cache
+        this.irPend ||= new Set();
+        if (!this.irPend.has(key)) {
+          this.irPend.add(key); const dec = b.decay, dmp = b.damp;
+          requestRender(this.ctx, { kind: 'ir', args: [preset, Math.min(6, dec * 1.1), Math.min(0.95, Math.max(0.05, 1 - (dmp - 700) / 9000)), preset <= 1 ? 0.6 : 0] }, (w) => {
+            this.irPend.delete(key); const r = w || makeIR(this.ctx, dec, dmp); r.t60 = dec; this.irs.set(key, r); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value);
+          });
+        }
+      } else if (!ir && typeof game.idle === 'function' && !this._irSync) {
         game.idle(() => { if (this.irs.has(key)) return; this._irSync = true; try { this.updateReverb(game); } finally { this._irSync = false; } }, 'audio-ir:' + key);
       } else if (!ir) {
         // the Aetherplant synth's impulse responses (Heavenly Shimmer for great halls), else the procedural one

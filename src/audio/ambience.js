@@ -3,6 +3,7 @@
 // leaves, waves, cave drips and moans, fire crackle, lava pops, crystal shimmer, thunder, the deep city's
 // heartbeat, the Ember Realm's roar, the Void's whistle). Sources in the world are positional.
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
+import { pooled } from './render.js';
 import { BLOCKS } from '../blocks.js';
 import { BUS, BED_LIFT } from '../audio.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
@@ -303,7 +304,7 @@ export class Ambience {
     if (!A.bank?.has('bird') || R() < 0.65) {
       const kind = palette[(R() * palette.length) | 0];
       const species = BIRD_TO_SPECIES[kind] || 'robin';
-      const buf = renderBirdBuffer(A.ctx, species, (R() * 1e9) | 0);
+      const buf = pooled(A.ctx, { kind: 'bird', key: species }, 4, (k) => renderBirdBuffer(A.ctx, species, 101 + k * 7919));
       if (buf) {
         const v = A.voice(0, this.around(12, 32, 4, 12), 48, 0.16, 'amb');
         if (v) { A.sample(v, v.t, buf, { g: 0.85, lp: 8500 }); A.done(v); return; }
@@ -352,7 +353,7 @@ export class Ambience {
     const A = this.A, kind = palette[(R() * palette.length) | 0], pos = this.around(10.4, 33.8, 3, 10);
     const v = A.voice(0, pos, 48, 0.21, 'amb'); if (!v) return;
     const species = BIRD_TO_SPECIES[kind] || kind;
-    const buf = renderBirdBuffer(A.ctx, species, (R() * 1e9) | 0);
+    const buf = pooled(A.ctx, { kind: 'bird', key: species }, 4, (k) => renderBirdBuffer(A.ctx, species, 101 + k * 7919));
     if (buf) { A.sample(v, v.t, buf, { g: 0.9, lp: 9000 }); A.done(v); return; }
     const notes = [];
     if (kind === 'warbler') { let f = range(2600, 4200); const n = 6 + (R() * 8 | 0); for (let k = 0; k < n; k++) { const f1 = f * range(1.05, 1.35); notes.push([k * 0.065, f, f1, 0.045, 0.5 + R() * 0.5]); f = clamp(f * range(0.85, 1.15), 2200, 5200); } }

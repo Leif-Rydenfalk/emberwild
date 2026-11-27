@@ -6,6 +6,8 @@
 // The set leans by depth (deeper is stranger), by realm (the Ember Realm hotter, the Void airy) and by the
 // underworld site you are in. Pure parts (moodStep, moodPick, renderMood) are tested.
 import * as core from '../core/core.js';
+import { asyncRenders, requestRender } from './render.js';
+const PENDING = Symbol('rendering');
 import { renderSfxBuffer, renderVoiceBuffer, renderBirdBuffer } from './aetherplant.js';
 import { BY_ID, catalogBuffer } from './catalog.js';
 
@@ -224,7 +226,12 @@ function part(ctx, p, seed) {
 export function renderMood(ctx, id, seed = 1) {
   const m = MOOD_SOUNDS[id]; if (!m || !ctx) return null;
   const key = id + ':' + (seed >>> 0) + ':' + (ctx.sampleRate | 0);
-  if (cache.has(key)) return cache.get(key);
+  if (cache.has(key)) { const c = cache.get(key); return c === PENDING ? null : c; }
+  if (asyncRenders()) {               // the synth worker renders it (seconds for a choir); null until it is back
+    cache.set(key, PENDING);
+    requestRender(ctx, { kind: 'mood', mid: id, seed }, (b) => { if (b) { cache.set(key, b); if (cache.size > 48) cache.delete(cache.keys().next().value); } else cache.delete(key); });
+    return null;
+  }
   let ready = false; try { ready = core.hasSynth(); } catch {}
   if (!ready) return null;
   const sr = ctx.sampleRate || 44100, bufs = [];
@@ -284,11 +291,11 @@ export class CaveMood {
       this.rendering = true;
       let id = moodPick(set); if (id === this.last) id = moodPick(set);
       const seed = (Math.random() * 1e9) >>> 0;
-      (globalThis.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 500 }) : setTimeout)(() => { this.next = { id, set, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; }, 0);
+      (globalThis.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 500 }) : setTimeout)(() => { this.next = { id, set, seed, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; }, 0);
     }
     if (!r.fire) return;
     let id, buf;
-    if (this.next && this.next.set === set && this.next.buf) ({ id, buf } = this.next);
+    if (this.next && this.next.set === set && (this.next.buf || (this.next.buf = renderMood(A.ctx, this.next.id, this.next.seed)))) ({ id, buf } = this.next);
     else { id = moodPick(set); if (id === this.last) id = moodPick(set); buf = renderMood(A.ctx, id, (Math.random() * 1e9) >>> 0); }
     this.next = null; this.last = id; this.n++;
     if (!buf) return;
@@ -329,13 +336,13 @@ export class MoodScape {
     this.m[k] += rate;
     if (this.m[k] > 0.8 && !this.next[k] && !this.rendering) {      // render ahead in idle time
       this.rendering = true; let id = set[(Math.random() * set.length) | 0]; if (id === this.last[k]) id = set[(Math.random() * set.length) | 0];
-      const seed = (Math.random() * 1e9) >>> 0, go = () => { this.next[k] = { id, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; };
+      const seed = (Math.random() * 1e9) >>> 0, go = () => { this.next[k] = { id, seed, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; };
       globalThis.requestIdleCallback ? globalThis.requestIdleCallback(go, { timeout: 800 }) : setTimeout(go, 0);
     }
     if (this.m[k] < 1) return;
     this.m[k] = 0;
     const nx = this.next[k]; this.next[k] = null;
-    const id = nx?.id || set[(Math.random() * set.length) | 0], buf = nx?.buf || renderMood(A.ctx, id, (Math.random() * 1e9) >>> 0);
+    const id = nx?.id || set[(Math.random() * set.length) | 0], buf = nx?.buf || (nx ? renderMood(A.ctx, nx.id, nx.seed) : renderMood(A.ctx, id, (Math.random() * 1e9) >>> 0));
     this.last[k] = id; this.n[k]++;
     if (!buf) return;
     const pos = this.where(k, game);
@@ -355,7 +362,7 @@ export class MoodScape {
     if (!BY_ID[id]) BY_ID[id] = { id, name: 'Place bed ' + place, cat: 'Place', type: 'weather', kind: sp.kind, dur: 14, intensity: sp.i * (0.8 + r(1) * 0.4), brightness: Math.min(0.7, sp.b * (0.75 + r(2) * 0.5)) };
     // rendered in idle time first (14 s of synth), then the new take crossfades in
     this.bedPending = id;
-    const go = () => { try { catalogBuffer(A.ctx, id, 0); } catch {} if (this.bedPending === id) { this.placeBed = { place, step, slot, cat: id, level: sp.level, f: sp.f }; this.bedPending = null; } };
+    const go = () => { let b = null; try { b = catalogBuffer(A.ctx, id, 0); } catch {} if (this.bedPending !== id) return; if (!b && (this.bedTries = (this.bedTries || 0) + 1) < 40) { setTimeout(go, 500); return; } this.bedTries = 0; this.placeBed = { place, step, slot, cat: id, level: sp.level, f: sp.f }; this.bedPending = null; };
     globalThis.requestIdleCallback ? globalThis.requestIdleCallback(go, { timeout: 2000 }) : setTimeout(go, 0);
   }
   where(k, game) {

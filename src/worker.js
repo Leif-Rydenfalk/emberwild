@@ -925,7 +925,7 @@ function failJob(job, err) {
   postMessage({ t: 'error', msg: String(err && err.stack || err), cx: job.cx, cz: job.cz, cy: job.list[job.k - 1], tries: job.tries });
   try { gen?._cols?.delete?.(job.dim + ':' + job.cx + ':' + job.cz); gen?._surfCache?.delete?.(job.cx * 65536 + job.cz); } catch (e) { /* best effort */ }
   if (job.tries < 3) { job.started = false; job.p += 50; pending.push(job); }
-  else postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz });
+  else postMessage({ t: 'skip', id: job.id, failed: true, dim: job.dim, cx: job.cx, cz: job.cz });
 }
 function run() {
   try { runJobs(); } catch (err) { postMessage({ t: 'error', msg: 'worker run: ' + String(err && err.stack || err) }); }
@@ -942,7 +942,7 @@ function runJobs() {
     const { dim, cx, cz } = job;
     if (!job.started) {
       bootMark('firstJob');
-      if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
+      if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
       job.started = true; job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
     // any failure (generator, mesher, merge) retries the job instead of leaving a hole; it never stops the queue
@@ -961,7 +961,7 @@ function runJobs() {
       if (job.k < job.list.length) continue;
       pending.splice(pending.indexOf(job), 1);
       const want = [...job.data].filter(cy => job.list.includes(cy));
-      if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
+      if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
       const t2 = performance.now();
       colLists[dim].set(cx + ',' + cz, job.list);
       const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
@@ -992,7 +992,7 @@ function runJobs() {
         if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
       }
       if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-      postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
         ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
         bytes, nbytes: want.length }, tr);
     } catch (err) { failJob(job, err); }
@@ -1018,7 +1018,7 @@ let curDim = 0;
 function enqueue(job) {
   // an urgent edit job is never folded into a bigger one, so it comes back first
   const ex = pending.find(j => !j.started && j.dim === job.dim && j.cx === job.cx && j.cz === job.cz && j.urgent === job.urgent);
-  if (ex) { mergeJob(ex, job); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); }
+  if (ex) { mergeJob(ex, job); postMessage({ t: 'skip', id: job.id, merged: true, dim: job.dim, cx: job.cx, cz: job.cz }); }   // one answer per job id
   else pending.push(job);
   schedule();
 }
@@ -1126,7 +1126,7 @@ onmessage = (e) => {
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change
     pending.length = 0;
   } else if (m.t === 'load') {
-    const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
+    const job = { id: m.id, rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
       remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, es: m.es || 0, urgent: m.p <= -3 };
     // imported worlds: fetch the 3x3 imported columns from IndexedDB first (async), then queue
     if (IMP && !IMP.ready(job.dim, job.cx, job.cz)) {

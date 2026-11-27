@@ -7,6 +7,8 @@
 // Material, weather and drum entries need the core.js bindings (synthRenderMaterial / Weather / Drum); until
 // those exist they are skipped and the recordings or the soft synthesis play instead.
 import * as core from '../core/core.js';
+import { asyncRenders, requestRender } from './render.js';
+const PENDING = Symbol('rendering');
 import { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, AETHER_PRESETS } from './aetherplant.js';
 
 export const MATERIAL_NAMES = ['Stone / Cobble', 'Duskstone / Slate', 'Wood / Oak Log', 'Planks / Bamboo', 'Grass / Turf', 'Dirt / Mud', 'Gravel', 'Sand', 'Snow', 'Ice', 'Glass', 'Metal / Iron', 'Crystal / Amethyst', 'Leaves / Foliage', 'Wool / Cloth', 'Slime / Water'];
@@ -118,7 +120,13 @@ function render(ctx, e, seed) {
 export function catalogBuffer(ctx, idOrEntry, pick = Math.random()) {
   const e = typeof idOrEntry === 'string' ? BY_ID[idOrEntry] : idOrEntry; if (!canRender(e)) return null;
   const k = Math.floor(pick * 3) % 3, key = e.id + ':' + k + ':' + (ctx.sampleRate | 0);
-  if (cache.has(key)) return cache.get(key);
+  if (cache.has(key)) { const c = cache.get(key); return c === PENDING ? null : c; }
+  // in the browser the render runs in the synth worker (a render can take seconds); null until it is back
+  if (asyncRenders()) {
+    cache.set(key, PENDING);
+    requestRender(ctx, { kind: 'cat', entry: { ...e }, pick: k / 3 + 0.01 }, (b) => { if (b) cache.set(key, b); else cache.delete(key); });
+    return null;
+  }
   let b = null; try { b = render(ctx, e, 1009 + k * 7919); } catch { b = null; }
   if (cache.size > 160) cache.delete(cache.keys().next().value);
   cache.set(key, b);
