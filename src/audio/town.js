@@ -8,6 +8,7 @@
 // at most a few beds and a couple of one-shots a second, inside the engine's node budget.
 // townOf / townSources are pure (tested); TownScape renders them.
 import { voiceOf, speak } from './voices.js';
+import { BUS } from '../audio.js';
 const R = Math.random;
 // building role -> activity
 export const ROLE_ACTS = [
@@ -138,7 +139,7 @@ export class TownScape {
       src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
       b = { src, filt, gain, pan, dead: false }; this.beds.set(w.id, b);
     }
-    const g = w.level * A.att(pos, w.maxD || 60);
+    const g = w.level * A.att(pos, w.maxD || 60) * BUS.amb;
     b.gain.gain.setTargetAtTime(Math.max(0.0001, g), t, 1.2);
     b.filt.frequency.setTargetAtTime(w.lp || 6000, t, 1);
     A.setPos(b.pan, pos, 0.5);

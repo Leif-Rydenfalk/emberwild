@@ -237,3 +237,11 @@ export function foodAge(st, now = CLOCK.now) {
   return runs.reduce((m, u) => Math.max(m, u.fr ? stageOf(st.id, u.fr, now).x : 0), 0);
 }
 export const sortBasket = (b, now) => { if (b?.items) b.items = sortFood(b.items, (s) => foodAge(s, now)); return b; };
+
+// containers pressed together for free (bundles, book stacks, folios, the family containers) are wrappings, not
+// items: they appear when things are grouped and go when the last thing leaves. Crafted ones (baskets, crates, dyed
+// bundles) are real items: they stay when emptied and count like any item.
+export function freeContainer(id) {
+  const d = ITEMS[id?.id ?? id]; if (!d) return false;
+  return d.name === 'gathered_bundle' || !!d.bookStack || !!d.folio || !!d.holds;
+}

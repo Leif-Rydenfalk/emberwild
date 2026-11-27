@@ -10,7 +10,7 @@ import { price } from './trades.js';
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
 import { auraTip, imbue, enchantFieldAt, bookOffersAt } from './magic/aura.js';
-import { CATEGORIES as BOOK_KINDS, QUALITY_GLYPH, RARITY_GLYPH } from './magic/books.js';
+import { CATEGORIES as BOOK_KINDS, QUALITY_GLYPH, RARITY_GLYPH, readBook } from './magic/books.js';
 import { canMerge, mixInto, tailCopy } from './magic/essence.js';
 import { freshTip } from './magic/freshness.js';   // similar things bundle; each item keeps its essence (units)
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
@@ -18,7 +18,7 @@ import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 }
 import { itemLines } from './tiplines.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
-import { isBasket, isCrate, roomIn, sortBasket, foodAge, counted, FAMILY_CONTAINER } from './stacking.js';
+import { isBasket, isCrate, roomIn, sortBasket, foodAge, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
 import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
 import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
@@ -346,11 +346,18 @@ export class UI {
   // take one exact stack out of a bundle (a click on its icon in the pinned tooltip)
   // the container at the tooltip's current level (a path of indices down from the slot's stack)
   tipNode(root) { let n = root; for (const k of this.tipPath || []) { n = n?.items?.[k]; if (!n?.items) return root; } return n; }
+  // read a book where it lies (inside a book stack in a chest or on a shelf): what it teaches is learnt, it stays put
+  readInPlace(st) {
+    const n = readBook(this.game.player, st.book);
+    this.toast(n > 0 ? `▤ +${n}` : '▤ ✓'); this.clickSfx('page'); this.lastStats = null; this.reshowTip?.();
+    return n;
+  }
   reshowTip() { const t = this.tipPinned; if (!t) return; const st = t.arr[t.i]; if (st) this.showTip(st, t.el, true); }
   // a compact view of a container's contents at the current level: spines for books (colour = category, glow =
   // rarity, pips = quality), icons with counts for the rest; containers inside are marked and open on a click
   containerView(root) {
-    const node = this.tipNode(root), back = (this.tipPath || []).length ? '<span class="crumb">◂</span>' : '';
+    const node = this.tipNode(root), trail = []; { let n = root; trail.push(n); for (const k of this.tipPath || []) { n = n?.items?.[k]; if (n) trail.push(n); } }
+    const back = (this.tipPath || []).length ? `<span class="crumb">◂ ${trail.map(x => esc(ITEMS[x.id]?.display || '?')).join(' ▸ ')}</span>` : '';   // the way down: Crate ▸ Basket
     if (isBasket(node) || ITEMS[node.id]?.holds === 'food') {   // the pantry: soonest to spoil first (it is eaten first), a freshness bar and effect badges each
       const now = this.game.ticks | 0;
       const cells = node.items.map((x, k) => [x, k]).reverse().map(([x, k], j) => {
@@ -369,11 +376,22 @@ export class UI {
     }
     return `<div class="bundle-tip">${back}${node.items.map((x, k) => `<span class="bt${x.items?.length ? ' sub' : ''}" data-k="${k}"><img src="${x.items?.length && !isBookStack(x) ? this.bundleIcon(x) || this.icon(x.id) : this.icon(x.id)}">${(x.items ? leafCount(x) : x.n) > 1 ? `<i>${x.items ? leafCount(x) : x.n}</i>` : ''}</span>`).join('')}</div>`;
   }
-  takeFromBundle(slot, k, path = []) {
-    const b = slot?.arr[slot.i]; if (!b || !this.isBundle(b) || this.cursor) return false;
-    let node = b; for (const j of path) { node = node?.items?.[j]; if (!node?.items) return false; }
+  // take one thing out of a container (at any depth): into the hand, one unit of it (right), or straight into the
+  // inventory (shift); emptied free containers on the way unwrap, crafted ones stay
+  takeFromBundle(slot, k, path = [], o = {}) {
+    const b = slot?.arr[slot.i]; if (!b || !this.isBundle(b) || (this.cursor && !o.toInv)) return false;
+    let node = b; const chain = [b]; for (const j of path) { node = node?.items?.[j]; if (!node?.items) return false; chain.push(node); }
     if (!node.items?.[k]) return false;
-    const r = this.watch('bundle:take', () => { this.cursor = node.items.splice(k, 1)[0]; if (!b.items.length) slot.arr[slot.i] = null; slot.onChange?.(); return true; }, [slot.arr]);
+    const r = this.watch('bundle:take', () => {
+      const x = node.items[k];
+      let got;
+      if (o.one && x.n > 1) got = this.takeTop(x, 1); else got = node.items.splice(k, 1)[0];
+      if (o.toInv) { const left = this.toInv(got); if (left > 0) { if (node.items.includes(x)) x.n += left; else node.items.splice(k, 0, got); } }
+      else this.cursor = got;
+      for (let c = chain.length - 1; c > 0; c--) if (!chain[c].items.length && freeContainer(chain[c])) chain[c - 1].items.splice(chain[c - 1].items.indexOf(chain[c]), 1);   // an emptied wrapping inside unwraps
+      if (!b.items.length && freeContainer(b)) slot.arr[slot.i] = null;
+      slot.onChange?.(); return true;
+    }, [slot.arr]);
     if (path.length && node.items.length) { this.tipPath = path; }
     this.hideTip(true); this.clickSfx(); this.refresh(); this.drawCursor();
     return r;
@@ -383,7 +401,7 @@ export class UI {
     return this.watch('bundle:spill', () => {
       const b = slot.arr[slot.i]; if (!this.isBundle(b)) return false;
       for (let j = (b.items || []).length - 1; j >= 0; j--) { const x = b.items[j]; this.toInv(x); if (!x.n) b.items.splice(j, 1); }
-      if (!b.items.length) slot.arr[slot.i] = null;
+      if (!b.items.length && freeContainer(b)) slot.arr[slot.i] = null;
       slot.onChange?.(); this.clickSfx('pop'); this.refresh(); this.drawCursor(); this.screen?.redraw?.();
       return true;
     }, [slot.arr]);
@@ -414,8 +432,11 @@ export class UI {
         const t = e.target?.closest?.('.bt'); if (!t) return; e.preventDefault?.();
         const node = this.tipNode(this.tipPinned.arr[this.tipPinned.i]), ch = node?.items?.[+t.dataset.k];
         if (ch?.items?.length && !e.shiftKey) { this.tipPath.push(+t.dataset.k); this.reshowTip(); return; }   // into a folio inside a book stack
-        this.hideSub(); this.takeFromBundle(this.tipPinned, +t.dataset.k, this.tipPath.slice());
+        this.hideSub();
+        if (e.button === 2 && ch && famOf(ch.id) === 'books' && ch.book) { this.readInPlace(ch); return; }   // read it where it is
+        this.takeFromBundle(this.tipPinned, +t.dataset.k, this.tipPath.slice(), { one: e.button === 2, toInv: !!e.shiftKey });
       };
+      this.tooltip.oncontextmenu = (e) => e.preventDefault?.();
       // hovering one thing inside shows that individual's own full tooltip beside the container's
       this.tooltip.onmouseover = (e) => {
         const t = e.target?.closest?.('.bt'); if (!t || !this.tipPinned) { this.hideSub(); return; }
@@ -789,7 +810,7 @@ export class UI {
       // shift on a bundle: pour it into the first other bundle in the inventory with room
       if (isB(s)) {
         const to = p.inv.find(b => roomy(b, s)); if (!to) return false;
-        this.bundleMerge(to, s); if (!this.bundleCount(s)) arr[i] = null;
+        this.bundleMerge(to, s); if (!this.bundleCount(s) && freeContainer(s)) arr[i] = null;
         return true;
       }
       return false;
@@ -799,7 +820,7 @@ export class UI {
     if (isB(c) && isB(s) && (!bunFam(c) || !bunFam(s) || bunFam(c) === bunFam(s))) {   // two families never pour together: swap
       // held bundle onto a bundle: left pours everything (up to 64), right moves one stack
       if (!this.bundleMerge(s, c, e.button === 2)) return true;
-      if (!this.bundleCount(c)) this.cursor = null;
+      if (!this.bundleCount(c) && freeContainer(c)) this.cursor = null;
       return true;
     }
     // Leif 2026-11-27: a plain click onto a different item always swaps (classic). Bundling only: onto an existing
@@ -827,7 +848,7 @@ export class UI {
     if (e.button === 2 && isB(c) && s && !isB(s) && this.bundleable(s) && bundleAccepts(c, s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
     if (e.button === 2 && isB(s) && !c) {          // take the last stack back out
       const last = (s.items || []).pop(); if (last) this.cursor = last;
-      if (!s.items?.length) arr[i] = null;
+      if (!s.items?.length && freeContainer(s)) arr[i] = null;
       return true;
     }
     return false;
@@ -873,7 +894,7 @@ export class UI {
   clickSlot(arr, i, e, filter, onChange) { return this.watch('click:' + (e.button === 2 ? 'right' : 'left') + (e.shiftKey ? '+shift' : ''), () => this._clickSlot(arr, i, e, filter, onChange), filter?.preview ? [] : [arr]); }   // the clicked array is always watched
   _clickSlot(arr, i, e, filter, onChange) {
     if (filter?.preview) return;
-    if (!filter && this.bundleClick(arr, i, e)) { this.clickSfx(); onChange?.(); this.refresh(); this.drawCursor(); return; }
+    if ((!filter || filter.bundles) && this.bundleClick(arr, i, e)) { this.clickSfx(); onChange?.(); this.refresh(); this.drawCursor(); return; }
     const s = arr[i], c = this.cursor, fits = st => !filter || filter(st, i);
     const same = (a, b) => this.stacks(a, b);
     const max = st => ITEMS[st.id].maxStack || 64;
@@ -1015,7 +1036,7 @@ export class UI {
     if (this.isBundle(c)) {   // a bundle on the hand pulls in every other bundle's contents (up to 64)
       for (const arr of [...(this.screen?.pools || []), this.game.player.inv]) for (let i = 0; i < arr.length && this.bundleCount(c) < 64; i++) {
         const b = arr[i]; if (!b || b === c || !this.isBundle(b)) continue;
-        this.bundleMerge(c, b); if (!this.bundleCount(b)) arr[i] = null;
+        this.bundleMerge(c, b); if (!this.bundleCount(b) && freeContainer(b)) arr[i] = null;
       }
       return;
     }
@@ -1372,7 +1393,7 @@ export class UI {
   // opts.accepts: a family name (a pantry shelf takes only 'food'); things of it, and containers of it, go in
   chestScreen(contents, title = 'Chest', opts = {}) {
     const stores = Array.isArray(contents[0]) ? contents : [contents];
-    const fits = opts.accepts ? (st) => { const f = famOf(st.id), d = ITEMS[st.id]; return f === opts.accepts || d?.holds === opts.accepts || (opts.accepts === 'food' && (d?.basket || (d?.crate && (st.items || []).every(b => (b.items || []).every(x => famOf(x.id) === 'food'))))); } : null;
+    const fits = opts.accepts ? Object.assign((st) => { const f = famOf(st.id), d = ITEMS[st.id]; return f === opts.accepts || d?.holds === opts.accepts || (opts.accepts === 'food' && (d?.basket || (d?.crate && (st.items || []).every(b => (b.items || []).every(x => famOf(x.id) === 'food'))))) || (opts.accepts === 'books' && (d?.bookStack || d?.folio)); }, { bundles: true }) : null;   // grouping and pouring work on it too
     { // old mixed bundles and oversized stacks in the chest: what comes out goes into the chest's free slots, else a pile
       const out = this.tidyStacks(stores), left = [];
       for (const s of out) { let l = s.n; for (const a of stores) { if (l <= 0) break; l = this.moveInto(s, a, 0, a.length); } if (l > 0) left.push({ ...s, n: l }); }
@@ -1395,6 +1416,7 @@ export class UI {
       if (!stores.includes(src) && fits && !fits(s)) return this.invQuickMove(arr, i, src, si, false);   // not for this shelf: hotbar <-> main as usual
       const left = stores.includes(src) ? this.toInv(s) : intoChest(s); if (!left) arr[i] = null;
     };
+    scr.onClose = opts.onClose;
     this.game.audio.play('chest');
   }
 

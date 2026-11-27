@@ -524,6 +524,15 @@ function shelfUse({ x, y, z, game, stack }) {
   const be = game.blockEntity(x, y, z, 'bookshelf'), books = be.items || (be.items = []);
   const p = game.player, held = stack && ITEMS[stack.id];
   let changed = false;
+  // sneak with an empty hand: open the shelf like a chest (6 places): book stacks open, books read in place, taken out one by one
+  if (!stack && p.sneak && game.ui?.chestScreen) {
+    const slots = [...books.slice(0, 6), ...new Array(Math.max(0, 6 - books.length)).fill(null)];
+    game.ui.chestScreen(slots, cur.display || 'Shelf', { accepts: 'books', onClose: () => {
+      be.items = slots.filter(Boolean);
+      const now = BLOCKS[game.world.get(x, y, z)]; if (now?.books !== undefined) game.world.set(x, y, z, withFacing(SHELF[Math.min(6, be.items.length)], now.facing || 0));
+    } });
+    return true;
+  }
   // a slot holds one book or a whole book stack, with all their data (never trimmed to a name and enchantments)
   if (held && (BOOKISH.test(held.name) || held.bookStack || held.bookKind) && books.length < 6) {
     if (held.bookStack) { books.push(JSON.parse(JSON.stringify(stack))); p.inv[p.sel] = null; }

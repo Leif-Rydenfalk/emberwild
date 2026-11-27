@@ -9,7 +9,7 @@ import { BLOCKS } from './blocks.js';
 import { baseOf, facingOf } from './orient.js';
 
 // the chest kind (base id) of a block, -1 when it is not a chest (barrels share the chest screen but never pair)
-export const chestKind = (id) => { const b = baseOf(id), d = BLOCKS[b]; return d && d.ui === 'chest' && /chest$/.test(d.name) ? b : -1; };
+export const chestKind = (id) => { const b = baseOf(id), d = BLOCKS[b]; return d && d.ui === 'chest' && /chest$/.test(d.name) && !/travel_chest$/.test(d.name) && !d.accepts ? b : -1; };   // travel chests (shulker-like) and special shelves stay single
 // side by side across the front: facing +-z pairs along x, facing +-x along z
 const sides = (dir) => (dir >= 2 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]]);
 

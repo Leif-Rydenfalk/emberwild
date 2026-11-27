@@ -178,6 +178,7 @@ export const localIndex = (x, y, z) => (x & 15) + ((z & 15) << 4) + ((y & 15) <<
 export function worldPos(sk, i) { const [cx, cy, cz] = sk.split(',').map(Number); return [cx * 16 + (i & 15), cy * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15)]; }
 
 // ---------- inventory accounting ----------
+import { freeContainer } from '../stacking.js';
 // Every stack a container holds, bundles opened up: [{ sig, n, id, plain }]. sig is the item id plus
 // everything that makes it distinct (enchantments, potion kind, names) except count, wear and essence.
 export function flattenStacks(v, out = [], d = 0) {
@@ -185,6 +186,9 @@ export function flattenStacks(v, out = [], d = 0) {
   if (Array.isArray(v)) { for (const s of v) flattenStacks(s, out, d + 1); return out; }
   if (typeof v.id === 'number' && typeof v.n === 'number') {
     const { id, n, dmg, items, ess, m, units, fr, ...extra } = v;   // per-item essence (and its run list) is not part of the kind: count n only
+    // a container pressed together for free (bundle, book stack, folio, quiver...) is a wrapping, not an item: only
+    // what it holds counts, so grouping and emptying are plain rearranging (src/stacking.js freeContainer)
+    if (items && freeContainer(id)) { flattenStacks(items, out, d + 1); return out; }
     const ks = Object.keys(extra).sort(), plain = ks.length === 0;
     out.push({ sig: plain ? String(id) : id + JSON.stringify(ks.map(k => [k, extra[k]])), n: Math.max(0, n | 0), id, plain });
     if (items) flattenStacks(items, out, d + 1);

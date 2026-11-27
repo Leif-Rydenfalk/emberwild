@@ -256,7 +256,7 @@ export class Lod {
     if (this.dim === 0 && this.workers.length) {
       const sj = [];
       for (const nd of nodes) {
-        if (nd.d > STRUCT_RANGE) continue;
+        if (nd.d > STRUCT_RANGE || nd.s / N > 64) continue;   // coarser tiles: whole regions of plans per job (minutes, 0.5 GB+)
         const t = this.tiles.get(this.key(nd.x, nd.z, nd.s));
         if (t && !t.sDone && !this.covered(t)) sj.push({ key: t.key, x: nd.x, z: nd.z, size: nd.s, struct: true, dim: 0, epoch: this.epoch, pr: nd.d });
       }

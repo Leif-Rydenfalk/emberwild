@@ -63,3 +63,7 @@ test('a link is dropped when the partner block changed under it (explosion, edit
   w.set(1, 0, 0, B.dirt);
   assert.equal(chestStores(w, 0, 0, 0).length, 1); assert.equal(w.peek(0, 0, 0).pair, null);
 });
+test('travel chests (shulker-like) never pair', () => {
+  const w = world(); const tc = B.plain_travel_chest; if (tc === undefined) return;
+  w.place(0, 0, 0, tc); assert.equal(w.place(1, 0, 0, tc), null); assert.equal(chestStores(w, 0, 0, 0).length, 1);
+});

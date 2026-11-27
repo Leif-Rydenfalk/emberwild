@@ -764,3 +764,64 @@ test('a pantry shelf (accepts: food) takes only food and food containers; shift-
   ui.cursor = { id: B.raw_iron, n: 2 }; elFor(ui, shelf, 20).onmousedown(ev({ isTrusted: undefined })); assert.equal(shelf[20], null, 'a click cannot put ore on it'); ui.cursor = null;
   assert.equal(ui.itemLoss, undefined);
 });
+
+// ---------- every container screen: the same grouping, pouring, taking, nesting, sorting ----------
+const SCREENS = {
+  chest: (ui) => { const a = new Array(27).fill(null); ui.chestScreen(a); return a; },
+  'double chest': (ui) => { const L = new Array(27).fill(null), R = new Array(27).fill(null); ui.chestScreen([L, R]); return R; },
+  'pantry shelf': (ui) => { const a = new Array(27).fill(null); ui.chestScreen(a, 'Pantry', { accepts: 'food' }); return a; },
+  pile: (ui) => { const be = { items: new Array(27).fill(null) }; ui.game.removePile = () => {}; ui.pileScreen(be, 0, 0, 0); return be.items; },
+  'pack animal': async (ui) => { const { horseScreen } = await import('../src/pets/panel.js'); const e = { type: 'packhorn', def: {}, chest: new Array(15).fill(null) }; horseScreen(ui.game, e); return e.chest; },
+  'rift / cart chest': (ui) => { const a = new Array(27).fill(null); ui.chestScreen(a, 'Rift'); return a; },
+};
+for (const [name, open] of Object.entries(SCREENS)) {
+  test(`${name}: press together, pour into, take out (hand, one, inventory), nested breadcrumbs, middle-click sort`, async () => {
+    const { ui, p } = makeGame(); const arr = await open(ui);
+    const total = () => [...p.inv, ...arr].reduce((a, s) => a + stackCount(s), 0) + stackCount(ui.cursor);
+    arr[0] = { id: B.bread, n: 3 }; arr[1] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 2 }, { id: B.cooked_meat, n: 4 }] };
+    arr[2] = { id: B.provision_crate, n: 1, items: [{ id: B.basket, n: 1, items: [{ id: B.bread, n: 5 }] }] };
+    ui.refresh(); const t0 = total();
+    ui.cursor = { id: B.cooked_meat, n: 2 }; elFor(ui, arr, 0).onmousedown(ev({ isTrusted: undefined }));
+    assert.equal(ITEMS[arr[0].id].name, 'food_bunch', 'pressed together in the container'); assert.equal(ui.cursor, null);
+    ui.cursor = { id: B.bread, n: 1 }; elFor(ui, arr, 1).onmousedown(ev({ isTrusted: undefined }));
+    assert.equal(stackCount(arr[1]), 7, 'poured into the basket in the container');
+    const at = (k, o = {}) => ({ button: 0, ...o, target: { closest: (x) => (x === '.bt' ? { dataset: { k: String(k) } } : null) }, preventDefault() {} });
+    ui.hoverSlot = null; elFor(ui, arr, 1).onmouseenter(ev());
+    const meatAt = arr[1].items.findIndex(x => x.id === B.cooked_meat);
+    ui.tooltip.onmousedown(at(meatAt, { button: 2 })); assert.equal(ui.cursor?.n, 1, 'right: one of them into the hand'); ui.clickSlot(p.inv, 20, ev());
+    ui.tooltip.onmousedown(at(0, { shiftKey: true })); assert.ok(p.inv.some(s => s && s !== p.inv[20] && ITEMS[s.id].food), 'shift: straight into the inventory'); assert.equal(ui.cursor, null);
+    ui.hoverSlot = null; elFor(ui, arr, 2).onmouseenter(ev());
+    ui.tooltip.onmousedown(at(0)); assert.match(ui.tooltip.innerHTML, /Provision Crate ▸ Basket/, 'breadcrumbs down the tree');
+    ui.tooltip.onmousedown(at(0)); assert.equal(ui.cursor?.id, B.bread, 'an item from a basket inside a crate'); assert.equal(arr[2].items[0].items.length, 0, 'the crafted basket stays, empty');
+    ui.clickSlot(p.inv, 21, ev());
+    assert.equal(total(), t0 + 3, 'nothing appeared or vanished (the 3 handed in by the test)'); assert.equal(ui.itemLoss, undefined);
+    const free = arr.findIndex((s, k) => k > 3 && !s); elFor(ui, arr, free).onmousedown(ev({ button: 1 }));
+    assert.ok(ui.canUndoSort(), 'middle-click on an empty place sorts the container (a double chest as one)');
+  });
+}
+
+test('bookshelf: sneak-open it like a chest; read a book inside a book stack in place; the shelf block follows its contents', async () => {
+  const { SHELF } = await import('../src/content/imported.js'); const { BLOCKS } = await import('../src/blocks.js');
+  const { ui, p } = makeGame(); p.knowledge = {}; p.sneak = true;
+  const tome = { id: B.written_book, n: 1, book: { v: 1, cat: 'lore', r: 1, q: 1, pages: ['lore_a', 'lore_b'] } };
+  const be = { items: [{ id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, tome] }] }; let block = SHELF[1];
+  const g = Object.assign(ui.game, { world: { get: () => block, set: (x, y, z, id) => { block = id; } }, blockEntity: () => be, audio: { play() {} } });
+  BLOCKS[SHELF[1]].onUse({ x: 0, y: 0, z: 0, game: g, stack: null });
+  assert.ok(ui.screen, 'the shelf opened'); const slots = [...ui.watchArrs].find(a => a.length === 6);
+  elFor(ui, slots, 0).onmouseenter(ev());
+  const k = slots[0].items.indexOf(tome);
+  ui.tooltip.onmousedown({ button: 2, target: { closest: (x) => (x === '.bt' ? { dataset: { k: String(k) } } : null) }, preventDefault() {} });
+  assert.deepEqual(p.knowledge.lore, ['lore_a', 'lore_b'], 'read in place'); assert.equal(slots[0].items.length, 2, 'the book stays in its stack');
+  ui.cursor = { id: B.raw_iron, n: 1 }; elFor(ui, slots, 3).onmousedown(ev({ isTrusted: undefined })); assert.equal(slots[3], null, 'only books on a shelf'); ui.cursor = null;
+  slots[0] = null; ui.close();
+  assert.equal(be.items.length, 0); assert.equal(block, SHELF[0], 'the block shows an empty shelf');
+});
+
+test('multiplayer accounting: grouping into a free container and unwrapping it are rearranging; a crafted basket cannot vanish', async () => {
+  const { tally, checkConservation } = await import('../src/net/protocol.js');
+  const before = tally([{ id: B.bread, n: 3 }, { id: B.cooked_meat, n: 2 }]);
+  assert.ok(checkConservation(before, tally([{ id: B.food_bunch, n: 1, items: [{ id: B.bread, n: 3 }, { id: B.cooked_meat, n: 2 }] }])).ok, 'pressing together');
+  assert.ok(checkConservation(tally([{ id: B.quiver, n: 1, items: [{ id: B.arrow, n: 5 }] }]), tally([{ id: B.arrow, n: 5 }])).ok, 'unwrapping');
+  assert.ok(!checkConservation(tally([{ id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }]), tally([{ id: B.bread, n: 1 }])).ok, 'a crafted basket is an item');
+  assert.ok(!checkConservation(tally([{ id: B.quiver, n: 1, items: [{ id: B.arrow, n: 5 }] }]), tally([{ id: B.arrow, n: 6 }])).ok, 'no arrow from nothing');
+});

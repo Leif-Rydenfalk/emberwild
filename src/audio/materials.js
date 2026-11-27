@@ -119,17 +119,25 @@ const ACT = {
 };
 const PENTA = [1, 1.122, 1.26, 1.498, 1.682];
 // recorded samples first (assets/sfx), the synthesis below only until they have loaded
-const SAMPLE_VOL = { step: 0.16, dig: 0.2, break: 0.3, place: 0.26, land: 0.26 };
+const SAMPLE_VOL = { step: 0.2, dig: 0.34, break: 0.55, place: 0.45, land: 0.34 };   // breaks and places +5 dB (Leif: louder)
 function sampled(A, family, action, o) {
   const map = MATERIAL_SAMPLES[family]?.[action === 'land' ? 'place' : action];
   if (!A.bank || !map || !map.every(([n]) => A.bank.has(n))) return false;
   let vol = o.vol !== undefined ? o.vol * 2 : SAMPLE_VOL[action] || 0.2, rate = o.pitch || 1, lp = 0;
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; lp = 1800; rate *= 0.95; } else if (o.speed === 'sprint') { vol *= 1.2; rate *= 1.04; } }
   if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.6 + h * 0.08; rate *= 0.9; lp = 3500; }
-  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol);
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol, o.bus || 'sfx');
   if (!v) return true;
-  A.bank.layers(v, map, { rate, lp }); A.done(v);
+  A.bank.layers(v, map, { rate, lp });
+  punch(A, v, family, action);
+  A.done(v);
   return true;
+}
+// the punch under a block being broken or set down: a short low thump (and a bright tick on a dig)
+const SOFT = /^(wool|leaves|grass|plant|moss|snow|sand|soulsilt|cloudstone|water|fire)$/;
+function punch(A, v, family, action) {
+  if (action === 'break' || action === 'place') A.osc(v, v.t, { f: SOFT.test(family) ? 95 : 120, to: 52, dur: action === 'break' ? 0.09 : 0.07, w: 'sine', g: SOFT.test(family) ? 0.35 : 0.6, att: 0.002, env: 'perc' });
+  else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.018, g: 0.25 });
 }
 // the Aetherplant catalogue's material sounds: first for the bright, ringing families; for every family while
 // the recordings load
@@ -138,8 +146,8 @@ function catalogued(A, family, action, o, table) {
   const buf = catalogBuffer(A.ctx, CAT_BY_ID[`${MAT_ACT[action] || 'step'}_${i}`]); if (!buf) return false;
   let vol = (SAMPLE_VOL[action] || 0.2) * 1.1, rate = (o.pitch || 1) * (0.96 + Math.random() * 0.08);
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; rate *= 0.95; } else if (o.speed === 'sprint') vol *= 1.2; }
-  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol); if (!v) return true;
-  A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); A.done(v);
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol, o.bus || 'sfx'); if (!v) return true;
+  A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); punch(A, v, family, action); A.done(v);
   return true;
 }
 export function materialSound(A, family, action, o = {}) {
@@ -154,7 +162,7 @@ export function materialSound(A, family, action, o = {}) {
     else if (o.speed === 'sprint') { vol *= 1.25; dur *= 0.9; lp *= 1.1; }
   }
   if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.7 + h * 0.1; dur *= 1 + h * 0.03; lp *= 0.9; }
-  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol);
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol, o.bus || 'sfx');
   if (!v) return;
   const t = v.t, grains = (m.grains || 1) * a.grains, gap = (m.gap || 0.02) * va.gap;
   const [bt, bf, bq] = m.b;

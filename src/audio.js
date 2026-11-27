@@ -23,7 +23,12 @@ import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuff
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
-export const BUDGET = 63;              // live nodes, all buses and beds included
+export const BUDGET = 63;
+// the mix: a gain per bus (software buses on the two world nodes, so the node budget stays the same). Player
+// actions and the world are punchy, mobs a little under them, ambience and weather beds well up (Leif: the
+// ambience was far too quiet), UI dry and light. solo() in the reel measures each bus alone.
+export const BUS = { player: 1.7, sfx: 1.25, mob: 1.0, amb: 3.2, weather: 3.2, music: 1, ui: 0.85 };
+const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 18, MUSIC_CAP = 20, BED_CAP = 56;
 const VCACHE = new Map();
@@ -41,53 +46,59 @@ export class Audio {
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
     this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this);
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
-    this.muted = {}; this.muteQ = false; this.deferred = []; this.flushQ = false;
+    this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
     this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0; this.foot = 0; this.hsWas = 0; this.footEvt = new WeakSet(); this.far = { n: 0, x: 0, y: 0, z: 0 };
   }
   start() {
-    if (this.ctx) { this.ctx.resume?.(); return; }
+    if (this.ctx) { try { this.ctx.resume?.(); } catch {} return; }
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext; if (!AC) return;
-    const c = this.ctx = new AC();
-    const g = (v) => { const n = this.mk('gain'); n.gain.value = v; return n; };
-    this.master = g(this.vol); this.master.connect(c.destination);
-    this.comp = this.mk('comp'); this.comp.threshold.value = -18; this.comp.knee.value = 10; this.comp.ratio.value = 2.5; this.comp.attack.value = 0.005; this.comp.release.value = 0.25;
-    this.limiter = this.mk('comp'); this.limiter.threshold.value = -4; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.002; this.limiter.release.value = 0.12;
-    this.comp.connect(this.limiter); this.limiter.connect(this.master);
-    this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
-    this.sfxBus = g(0.85); this.sfxBus.connect(this.muffle);
-    this.ambBus = g(0.6); this.ambBus.connect(this.muffle);
-    this.musicFade = g(1); this.musicFade.connect(this.comp);
-    this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
-    this.uiBus = g(0.9); this.uiBus.connect(this.comp);                     // UI stays dry and unmuffled
-    // reverb on world sounds: two convolvers crossfaded when the room changes (no clicks), damping, pre-delay
-    this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend);
-    this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
-    this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
-    this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
-    this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
-    this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
-    this.convA.buffer = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55) || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
-    this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
-    this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') };
-    this.noiseBuffer = this.bufs.white;
-    const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.();
-    this.bank.init();
-    initAetherWasm().then((ok) => {
-      // render the catalogue sounds the game uses ahead of time, a few at a time while idle (no hitch on first use)
-      if (ok) {
+    // every step on its own: one failure is logged and never silences the rest (Leif's Chrome lost a step once)
+    const step = (name, f) => { try { f(); return true; } catch (e) { this.initErrors.push(name + ': ' + (e?.message || e)); try { globalThis.window?.__ewErr?.('audio', 'init ' + name + ': ' + (e?.message || e)); } catch {} console.error('audio init', name, e); return false; } };
+    try { this.ctx = new AC(); } catch (e) { this.initErrors.push('context: ' + e.message); try { globalThis.window?.__ewErr?.('audio', 'init context: ' + e.message); } catch {} return; }
+    const c = this.ctx, g = (v) => { const n = this.mk('gain'); n.gain.value = v; return n; };
+    // the core graph: master <- limiter <- glue compressor <- muffle (under water) <- buses
+    const core = step('master', () => {
+      this.master = g(this.vol); this.master.connect(c.destination);
+      this.limiter = this.mk('comp'); this.limiter.threshold.value = -1.5; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
+      this.limiter.connect(this.master);
+      this.comp = this.mk('comp'); this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 2.2; this.comp.attack.value = 0.01; this.comp.release.value = 0.3;
+      this.comp.connect(this.limiter);
+      this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
+      this.sfxBus = g(1); this.sfxBus.connect(this.muffle);           // world sounds: player actions, world SFX, mobs (software bus gains)
+      this.ambBus = g(1); this.ambBus.connect(this.muffle);           // ambience and weather (ducked under breaks and combat)
+      this.musicFade = g(1); this.musicFade.connect(this.comp);
+      this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
+      this.uiBus = g(1); this.uiBus.connect(this.comp);                // UI: dry and unmuffled
+    });
+    if (!core) return;
+    // reverb on world sounds: two convolvers crossfaded when the room changes, damping, pre-delay (optional)
+    step('reverb', () => {
+      this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend);
+      this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
+      this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
+      this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
+      this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
+      this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
+      let ir = null; try { ir = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55); } catch {}
+      this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
+      this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
+    });
+    step('noise', () => { this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') }; this.noiseBuffer = this.bufs.white; });
+    step('watchdog', () => { const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.(); });
+    step('samples', () => this.bank.init());
+    step('synth', () => initAetherWasm().then((ok) => {
+      if (!ok || !this.ctx) return;
+      // the catalogue sounds the game uses, rendered ahead in idle time (no hitch on first use)
+      step('prerender', () => {
         const ids = [...new Set([...Object.values(CATALOG_FOR_PLAY).flat(), ...Object.values(CATALOG_FOR_FLAG).flat(), ...Object.values(CATALOG_FOR_BED), HEARTH])];
-        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); if (globalThis.requestIdleCallback) requestIdleCallback(next, { timeout: 250 }); else setTimeout(next, 250); };
-        setTimeout(next, 3000);
-      }
-      if (ok && this.ctx && this.convA && !this.irKey) {
-        const ir = renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65);
-        if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; }
-      }
-    }).catch(() => {});
-    // Expose real-time Aetherplant hooks for in-game studio / console / mods
-    this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer };
-    if (typeof globalThis !== 'undefined') globalThis.__emberwildAudio = this;
+        const later = (f, ms) => globalThis.requestIdleCallback ? globalThis.requestIdleCallback(() => f(), { timeout: ms }) : setTimeout(f, ms);
+        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; try { for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); } catch (e) { this.initErrors.push('prerender ' + id + ': ' + e.message); } later(next, 250); };
+        setTimeout(next, 1500);
+      });
+      step('reverb ir', () => { if (this.convA && !this.irKey) { const ir = renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65); if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; } } });
+    }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
+    step('expose', () => { this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer }; globalThis.__emberwildAudio = this; });
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
@@ -173,7 +184,7 @@ export class Audio {
   setEnv({ cave = 0, under = false }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.muffle.frequency.setTargetAtTime(under ? 650 : 20000, t, 0.15);
+    this.muffle?.frequency.setTargetAtTime(under ? 650 : 20000, t, 0.15);
   }
 
   // ---------------------------------------------------------------- voices and primitives
@@ -181,12 +192,12 @@ export class Audio {
   voice(prio, pos, maxD = 32, vol = 1, bus = 'sfx', o = {}) {
     if (!this.ctx) return null;
     const now = this.ctx.currentTime; this.prune(now);
-    let g = Math.min(vol, o.loud ? 1 : 0.6), d = 0;
+    let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0;
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; g *= this.att(pos, maxD, d); if (g < 0.003) return null; }
     const air = !!(pos && o.air && d > 12), chain = (pos ? 1 : 0) + (air ? 1 : 0);
     const music = bus === 'music';
     if (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP)) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
-    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: music ? this.musicBus : bus === 'amb' ? this.ambBus : bus === 'ui' ? this.uiBus : this.sfxBus, pe: null, d };
+    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
     if (chain) {
       v.pe = { end: now + 30, n: chain, m: music }; this.live.push(v.pe); this.liveN += chain; if (music) this.musicN += chain;
       let out = v.dest;
@@ -348,25 +359,25 @@ export class Audio {
   footStep(fam, o = {}) {
     this.foot ^= 1;
     const side = this.foot ? 1 : -1;
-    materialSound(this, fam, 'step', { ...o, prio: 2, pos: this.total() > 58 ? null : this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });   // never culled
+    materialSound(this, fam, 'step', { ...o, prio: 2, bus: 'player', pos: this.total() > 58 ? null : this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });   // never culled
   }
   land(fam, h) {
-    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1), prio: 2 });         // both feet: the second a moment later
-    this.later(this.now() + 0.03 + Math.random() * 0.02, () => materialSound(this, fam, 'land', { height: h * 0.8, pos: this.feetPos(1), pitch: 1.04 }));
+    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1), prio: 2, bus: 'player' });         // both feet: the second a moment later
+    this.later(this.now() + 0.03 + Math.random() * 0.02, () => materialSound(this, fam, 'land', { height: h * 0.8, pos: this.feetPos(1), pitch: 1.04, prio: 2, bus: 'player' }));
     if (h > 3.5) { const v = this.voice(2, null, 0, Math.min(0.7, 0.2 + h * 0.05)); if (v) { this.osc(v, v.t, { f: 85, to: 40, dur: 0.18, w: 'sine', g: 0.6, env: 'perc' }); this.done(v); } }
   }
-  dig(kind) { if (this.ctx) { const r = this.blockAt(this.game?.mining, kind); materialSound(this, r.fam, 'dig', { pos: r.pos }); } }
+  dig(kind) { if (this.ctx) { const r = this.blockAt(this.game?.mining, kind); materialSound(this, r.fam, 'dig', { pos: r.pos, bus: 'player' }); } }
   brk(kind) {
     if (!this.ctx) return;
     const xp = this.game?._xpAt, at = xp ? { x: Math.floor(xp[0]), y: Math.floor(xp[1]), z: Math.floor(xp[2]) } : this.game?.mining;
-    const r = this.blockAt(at, kind); materialSound(this, r.fam, 'break', { pos: r.pos });
+    const r = this.blockAt(at, kind); materialSound(this, r.fam, 'break', { pos: r.pos, bus: 'player' }); this.duckAmb(0.55, 0.35);
   }
   place(kind) {
     if (!this.ctx || this.muted.place) return;
     const s = this.lastSet, d = s && s.b > 0 ? BLOCKS[s.b] : null;
-    if (d && d.sound === kind) return materialSound(this, familyOf(d), 'place', { pos: { x: s.x + 0.5, y: s.y + 0.5, z: s.z + 0.5 } });
+    if (d && d.sound === kind) return materialSound(this, familyOf(d), 'place', { pos: { x: s.x + 0.5, y: s.y + 0.5, z: s.z + 0.5 }, bus: 'player' });
     const held = this.game?.player?.held?.(), hd = held && BLOCKS[held.id];
-    materialSound(this, hd && hd.sound === kind ? familyOf(hd) : familyOfSound(kind), 'place', {});
+    materialSound(this, hd && hd.sound === kind ? familyOf(hd) : familyOfSound(kind), 'place', { bus: 'player' });
   }
   blockAt(at, kind) {
     const w = this.game?.world;
@@ -475,7 +486,7 @@ export class Audio {
     if (this.game !== game) this.attach(game);
     this.lastTick = Date.now();
     if (!this.ctx) return;
-    if (this.paused) { this.paused = false; this.ambBus.gain.setTargetAtTime(0.6, this.ctx.currentTime, 0.5); }
+    if (this.paused) { this.paused = false; this.ambBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.5); }
     this.lastSet = null;
     this.updateListener(game);
     this.pump();
@@ -496,7 +507,7 @@ export class Audio {
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {
       const el = game.ui.hud?.querySelector?.('.debug');
-      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: ${Math.round(this.caveMood.mood * 100)}% &nbsp; cave sounds ${this.caveMood.n} &nbsp; reverb ${this.acoustic ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
+      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: ${Math.round(this.caveMood.mood * 100)}% &nbsp; cave sounds ${this.caveMood.n} &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
     }
     this.watchPlayer(game);
     this.watchMobs(game);
@@ -505,6 +516,7 @@ export class Audio {
   // into the idle convolver and crossfades)
   updateReverb(game) {
     const p = game.player, w = game.world; if (!p?.pos || !w?.get) return;
+    if (!this.verbSend) { this.acoustic = { ...probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z) }; return; }
     const pr = probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
     this.acoustic = { ...pr, ...rp };
     const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), preset = this.irPreset(game, pr, rp), key = irKey(b.decay, b.damp) + ':' + preset;
@@ -525,11 +537,17 @@ export class Audio {
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
   }
+  // sidechain-style: the ambience dips under a break (and longer under combat), then comes back
+  duckAmb(depth = 0.55, hold = 0.35) {
+    if (!this.ctx || this.paused || !this.ambBus) return;
+    const t = this.ctx.currentTime, g = this.ambBus.gain, base = t < (this.duckUntil || 0) ? 0.5 : 1;
+    g.cancelScheduledValues(t); g.setTargetAtTime(base * depth, t, 0.02); g.setTargetAtTime(base, t + hold, 0.25);
+  }
   // in a fight the world steps back: ambience ducks for a few seconds
   combat() {
     if (!this.ctx || this.paused) return;
     const t = this.ctx.currentTime; this.duckUntil = t + 3;
-    this.ambBus.gain.setTargetAtTime(0.3, t, 0.15); this.ambBus.gain.setTargetAtTime(0.6, t + 3, 1.2);
+    this.ambBus.gain.setTargetAtTime(0.5, t, 0.15); this.ambBus.gain.setTargetAtTime(1, t + 3, 1.2);
   }
   // which Aetherplant impulse suits the place (REVERB_IR_NAMES order)
   irPreset(game, pr, rp) {

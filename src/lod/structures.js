@@ -8,7 +8,8 @@
 // A site whose plan cannot be built shows nothing (never a guessed shape).
 // Box record (BOX_F floats): cx, cz, hx, hz, y0, y1, wallRGB, topRGB, roofH (0), angle (0), glow (0..1: share of the
 // cell's columns holding a light source: torches, lanterns, fires, lit windows), 0
-import { isStructgenKind } from '../structgen/index.js';
+import { isStructgenKind, PLANNERS } from '../structgen/index.js';
+import { RUIN_KINDS, fateFor, applyFate } from '../structgen/evil.js';
 import { BLOCKS } from '../blocks.js';
 
 export const BOX_F = 12;
@@ -30,7 +31,11 @@ function* columnsOf(gen, site) {
   if (columns.has(key)) { const v = columns.get(key); columns.delete(key); columns.set(key, v); return v; }
   let res = null;
   try {
-    const plan = gen.st.planOf(site), bb = plan.bb, T = plan.T;
+    // the planner itself, not gen.st.planOf: the shared plan cache would keep ~190 full plans alive in each LOD
+    // worker (1+ GB); here a plan is garbage once its columns are taken (same planner and fate as planFor)
+    const kind = site.kind || site.type, plan = PLANNERS[kind](Object.assign({}, site, { plan: undefined }), gen.st.T, gen.st.seed);
+    if (RUIN_KINDS.has(kind) && !plan.story?.ruin) applyFate(plan, site, fateFor(site, plan.story));
+    const bb = plan.bb, T = plan.T;
     if (bb.x1 >= bb.x0 && bb.x1 - bb.x0 < 1200 && bb.z1 - bb.z0 < 1200) {
       const X0 = bb.x0, Z0 = bb.z0, W = bb.x1 - bb.x0 + 1, D = bb.z1 - bb.z0 + 1, Y0 = Math.max(0, bb.y0 - 1), Y1 = bb.y1, HH = Y1 - Y0 + 1;
       const lights = [], top = new Int16Array(W * D).fill(-1), blk = new Uint16Array(W * D), side = new Uint16Array(W * D), gr = new Int16Array(W * D), lit = new Uint8Array(W * D);
@@ -72,7 +77,7 @@ function* columnsOf(gen, site) {
     }
   } catch { res = null; }
   columns.set(key, res);
-  if (columns.size > 48) columns.delete(columns.keys().next().value);
+  if (columns.size > 24) columns.delete(columns.keys().next().value);
   return res;
 }
 

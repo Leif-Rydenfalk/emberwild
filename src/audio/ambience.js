@@ -4,6 +4,7 @@
 // heartbeat, the Ember Realm's roar, the Void's whistle). Sources in the world are positional.
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
+import { BUS } from '../audio.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -157,8 +158,12 @@ export class Ambience {
     const cand = L.beds.map(x => ({ ...x, kind: x.key }));
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
-    cand.push({ kind: 'lake', cat: 'amb_4', sample: 'loop_stream', level: s[CAT.STILL].w > 0.08 && e.coast < 0.3 && !e.under ? 0.02 * Math.min(1, s[CAT.STILL].w * 2) : 0, pos: s[CAT.STILL].w > 0.08 ? s[CAT.STILL] : null, f: 700, rate: 0.8 });
-    cand.push({ kind: 'water', cat: 'amb_4', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
+    // water (Leif: rivers must play): rivers are mostly still water in a river column, so the river plays at the
+    // nearest flowing water or at the river's water; lakes lap gently; the sea is the shore bed below
+    const fl = s[CAT.FLOW], st = s[CAT.STILL], riverHere = e.river > 0.2 && st.w > 0.03 && !e.under;
+    const riverLv = Math.max(fl.w * 0.12, riverHere ? 0.05 * Math.min(1, 0.4 + st.w * 3) : 0);
+    cand.push({ kind: 'water', cat: 'amb_4', sample: 'loop_stream', level: riverLv, pos: fl.w > 0.02 ? fl : riverHere ? st : null, f: 6000 });
+    cand.push({ kind: 'lake', cat: 'amb_4', sample: 'loop_stream', level: !riverHere && st.w > 0.06 && e.coast < 0.3 && !e.under ? 0.025 * Math.min(1, st.w * 2.5) : 0, pos: st.w > 0.06 ? st : null, f: 700, rate: 0.8 });
     cand.push({ kind: 'ocean', cat: 'amb_5', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
@@ -181,7 +186,8 @@ export class Ambience {
     if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
-    b.gain.gain.setTargetAtTime(g, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
+    const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
+    b.gain.gain.setTargetAtTime(g * busGain, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
     if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, kind === 'rush' ? 0.15 : 1);
     if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);

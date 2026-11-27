@@ -364,7 +364,7 @@ export function speak(A, voice, kind, o = {}) {
   const jit = 0.95 + Math.random() * 0.1, p = voice.pitch * (o.pitch || 1) * pm * jit;
   const fs = (ar.size || 1) * Math.pow(voice.pitch * (o.pitch || 1), 0.5) * (0.97 + Math.random() * 0.06), nf = Math.sqrt(p);
   const big = voice.name === 'roar' || voice.name === 'triad' || voice.name === 'listener' || voice.name === 'ravager';
-  const v = A.voice(kind === 'idle' ? 0 : 1, o.pos, big ? 96 : 32, o.vol ?? 0.5);
+  const v = A.voice(kind === 'idle' ? 0 : 1, o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob');
   if (!v) return;
   for (const q of pick(parts)) {
     const t = v.t + q.at * dm, dur = q.dur * dm;
@@ -383,8 +383,8 @@ export function speak(A, voice, kind, o = {}) {
 export function mobStep(A, style, o, materialSound, fam) {
   if (!style) return;
   const R = Math.random, vol = o.vol ?? 0.1;
-  if (style === 'boot' || style === 'shuffle') return materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 0.7 : 0.6), pitch: style === 'shuffle' ? 0.85 : 1, pos: o.pos, prio: o.prio ?? 0 });
-  const v = A.voice(o.prio ?? 0, o.pos, 20, vol);
+  if (style === 'boot' || style === 'shuffle') return materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 0.7 : 0.6), pitch: style === 'shuffle' ? 0.85 : 1, pos: o.pos, prio: o.prio ?? 0, bus: 'mob' });
+  const v = A.voice(o.prio ?? 0, o.pos, 20, vol, 'mob');
   if (!v) return;
   const t = v.t, p = (o.pitch || 1) * (0.9 + R() * 0.2);
   switch (style) {
