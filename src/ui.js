@@ -16,6 +16,7 @@ import { freshTip } from './magic/freshness.js';   // similar things bundle; eac
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
 import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
 import { itemLines } from './tiplines.js';
+import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
@@ -1929,6 +1930,12 @@ export class UI {
       inp.oninput = () => { s[key] = +inp.value; upd(); g.applySettings(); };
       upd(); row.append(lab, inp); box.appendChild(row);
     };
+    { // Leif: "performance mode instead of looks mode ... so he can switch back": the two-way switch, first in Video
+      const mode = () => (s.mode === 'looks' || (!s.mode && s.quality === 'vibrant') ? 'looks' : 'performance');
+      const x = $('button', 'btn mode-switch', ''), u = () => (x.innerHTML = mode() === 'looks' ? '✦ Looks <span class="dim">(switch to Performance)</span>' : '⚡ Performance <span class="dim">(switch to Looks)</span>');
+      x.onclick = () => { Object.assign(s, modeSettings(mode() === 'looks' ? 'performance' : 'looks', !!g.mobile)); if (s.mode === 'looks') g.vibAutoOff = false; g.applySettings(); g.saveSettings?.(); this.clickSfx('ui_toggle', { on: s.mode === 'looks' }); this.settings(back); };
+      u(); box.appendChild(x);
+    }
     slider('Resolution', 'scale', 0.5, 2, 0.25, v => Math.round(v * 100) + '%');
     slider('Render Distance', 'rd', 3, 16, 1, v => v + ' chunks');
     slider('FOV', 'fov', 50, 110, 1);
@@ -1954,7 +1961,7 @@ export class UI {
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
     const tog = (label, key, def = false) => { const x = $('button', 'btn tog', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.applyAccess(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: on() }); }; u(); box.appendChild(x); };
     if (!g.mobile) {   // desktop frame cap (main.js frameCap / perf.js FramePacer); mobile has its own slider
-      const C = [30, 45, 60, 0], x = $('button', 'btn', ''), cur = () => s.fpsCap ?? 45;
+      const C = [30, 45, 60, 0], x = $('button', 'btn', ''), cur = () => s.fpsCap ?? 0;
       const u = () => (x.textContent = `Frame Cap: ${cur() ? cur() + ' fps' : 'OFF'}`);
       x.onclick = () => { s.fpsCap = C[(C.indexOf(cur()) + 1) % C.length]; u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x);
     }
@@ -1962,13 +1969,10 @@ export class UI {
     // renderer options (settings baseline v3; main.js applyGraphics applies them live)
     const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
     { // quality presets: one click sets the whole renderer bundle below (each can still be changed after)
-      const Q = { low: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
-        medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
-        high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
-        vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true } };
-      const names = ['low', 'medium', 'high', 'vibrant'], cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
-      const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
-      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); if (s.quality === 'vibrant') g.vibAutoOff = false; /* picking Vibrant again re-arms it */ u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
+      const Q = GRAPHICS_PRESETS;   // src/settings_baseline.js (shared with the Performance / Looks switch)
+      const names = GRAPHICS_ORDER, cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
+      const u = () => (x.textContent = `Graphics: ${cur() === 'classic' ? 'Classic (Performance)' : cur()[0].toUpperCase() + cur().slice(1)}`);
+      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); s.mode = s.quality === 'vibrant' || s.quality === 'high' ? 'looks' : 'performance'; if (s.quality === 'vibrant') g.vibAutoOff = false; /* picking Vibrant again re-arms it */ u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
     }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
     cyc('Cloud Style', 'cloudStyle', ['volumetric', 'fancy', 'fast'], g.mobile ? 'fast' : 'volumetric', { fancy: 'Blocky', fast: 'Fast', volumetric: 'Volumetric' });

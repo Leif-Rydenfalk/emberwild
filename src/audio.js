@@ -344,8 +344,9 @@ export class Audio {
   tone(t, freq, dur, vol, type = 'sine', slide = 0, dest) {
     if (!this.ctx) return;
     if (dest !== this.musicBus && type === 'sine') {          // a bare sine for an effect (the magic aura): a designed sound in its place
-      const now = this.ctx.currentTime; if (now < (this.toneAt || 0)) return; this.toneAt = now + 4;
-      if (this.playCatalog(freq < 120 ? 'heav_void_halo' : 'heav_432', { vol: Math.min(0.12, vol * 12), prio: 0, bus: 'amb' })) return;
+      const now = this.ctx.currentTime; if (now < (this.toneAt || 0)) return; this.toneAt = now + 45;   // rare: a chord every few seconds read as a constant tone
+      if (this.playCatalog(freq < 120 ? 'heav_void_halo' : 'heav_432', { vol: Math.min(0.06, vol * 8), prio: 0, bus: 'amb', lp: 2500 })) return;
+      return;
     }
     const music = dest === this.musicBus, now = this.ctx.currentTime;
     if (music) this.jukeboxUntil = Math.max(this.jukeboxUntil, t + dur + 4);     // a jukebox is playing: the score waits

@@ -41,7 +41,7 @@ export class AmbientFX {
       if (d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower|blossom/.test(d.name)) this.flowerIds.add(d.id); if (d.liquid && /water/.test(d.name)) this.waterIds.add(d.id); }
   }
   on() { return this.game.settings?.particles !== 'off'; }
-  rate() { const s = this.game.settings?.particles; return (s === 'minimal' ? 0.15 : s === 'some' ? 0.5 : 1) * (this.game.mobile ? 0.5 : 1); }
+  rate() { const s = this.game.settings?.particles; return (s === 'minimal' ? 0.15 : s === 'some' ? 0.5 : 1) * (this.game.mobile ? 0.5 : 1) * (this.game._perfMode ? 0.3 : 1); }   // Performance mode: few
   // every ambient particle has a source that makes sense and spawns at least MIN_D blocks from the eye
   // (Leif: "random black squares covering the screen is just annoying"); never black, never in open air
   add(x, y, z, vx, vy, vz, c, life, size, grav, flags) {
@@ -103,7 +103,7 @@ export class AmbientFX {
     }
     this.life(dt, R, n, day, biome, cold);
     this.uncanny(dt, R, n, day);
-    this.game.creatures?.update(dt, { day, biome, cold, R, evil: this.env.evil, magic: this.env.magic });
+    if (!this.game._perfMode) this.game.creatures?.update(dt, { day, biome, cold, R, evil: this.env.evil, magic: this.env.magic });
     // footsteps: a splash in shallow water only (dust underfoot read as dark squares at the screen edge)
     this.step += Math.hypot(p.vel.x, p.vel.z) * 20 * dt;
     if (p.onGround && this.step > 1.6) {

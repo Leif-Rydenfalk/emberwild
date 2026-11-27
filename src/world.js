@@ -75,6 +75,11 @@ void main() {
 #endif
 }`;
 const FRAG = `
+#ifdef CLASSIC
+#define CLASSIC_OFF false   // Performance / Classic: the costly effects are compiled out
+#else
+#define CLASSIC_OFF true
+#endif
 const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
@@ -316,7 +321,7 @@ void main() {
       if ((k & 4) != 0) f.x = 1.0 - f.x;
     }
     uv = atlasUV(tile, f);
-#ifndef MOBILE
+#if !defined(MOBILE) && !defined(CLASSIC)
     // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
     // tile), so faces catch the light at grazing angles; near terrain on the high tiers only
     if (tier > 0.5 && vFog < 48.0) {
@@ -341,7 +346,7 @@ void main() {
     float ao = mix(1.0, mix(mix(aoc(F, -T1, -T2), aoc(F, T1, -T2), q), mix(aoc(F, -T1, T2), aoc(F, T1, T2), q), w), aoK);
     float shade = N.y > 0 ? 1.0 : N.y < 0 ? 0.5 : N.x != 0 ? 0.62 : 0.8;
     sh = shade * ao; aoF = ao; Nf = vec3(N);
-#ifndef MOBILE
+#if !defined(MOBILE) && !defined(CLASSIC)
     if (tier > 0.5 && vFog < 64.0) {   // near terrain only: far pixels are many and the detail is sub-pixel there
       // smooth sky light across the face: bilinear toward the neighbouring cells' light at atlas-texel steps
       // (pixel-art gradient instead of hard per-block steps); solid neighbours take the centre value
@@ -433,7 +438,11 @@ void main() {
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
-  bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);   // traced lights (low-res pass): opaque surfaces within 40 blocks
+#ifdef CLASSIC
+  bool vibL = false;   // Performance / Classic: no traced lights compiled in
+#else
+  bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);
+#endif   // traced lights (low-res pass): opaque surfaces within 40 blocks
   vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
     float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
@@ -465,10 +474,14 @@ void main() {
   float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nl, keyDir), 0.0);   // swaying plants: soft wrap light
   float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
   // Vibrant: real shadows from the voxel ray march within the volume (64 blocks); the sky-light mask beyond
+#ifdef CLASSIC
+  bool vib = false;
+#else
   bool vib = vibOn > 0.5 && vFog < 60.0;
+#endif
   if (vib) sunVis = mix(vibShadow(vFog), sunVis, smoothstep(48.0, 60.0, vFog)) * smoothstep(0.05, 0.35, skyL);
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
-  if (cshadow > 0.0 && tier > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
+  if (CLASSIC_OFF && cshadow > 0.0 && tier > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
     vec2 cc = floor(vec2(cp.x + cdrift, cp.y) / 12.0);
     if (cellDensity(cmask, cc) > ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42) sunVis *= 1.0 - cshadow;   // the live field (sky.js CLOUD_FIELD)
@@ -493,7 +506,7 @@ void main() {
   light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
   vec3 c = t.rgb * light;
 #ifdef LV
-#ifndef MOBILE
+#if !defined(MOBILE) && !defined(CLASSIC)
   // leaves: sunlight through the canopy when looking toward the sun
   if ((flags & 8) != 0) {
     float back = pow(max(dot(normalize(vP0 - cameraPosition), keyDir), 0.0), 6.0) * skyL;
@@ -530,14 +543,14 @@ void main() {
   }
   float alpha = t.a * alphaMul;
   // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach
-  if (an > 1.5 && an < 2.5 && Nf.y > 0.5 && vWater.x < 0.3) {
+  if (CLASSIC_OFF && an > 1.5 && an < 2.5 && Nf.y > 0.5 && vWater.x < 0.3) {
     vec2 fq = floor(vWorld.xz * 16.0); float ft = floor(time * 6.0) / 6.0;
     float band = step(0.55, sin(vWater.x * 40.0 - ft * 2.2 + hash1(floor(vWorld.xz * 2.0)) * 2.0));
     float foam = (1.0 - smoothstep(0.0, 0.3, vWater.x)) * max(band, step(0.94 - (0.3 - vWater.x), hash1(fq + floor(ft * 2.0))));
     c = mix(c, (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis + ambient) * 0.85, foam * 0.85); alpha = mix(alpha, 1.0, foam);
   }
   // water: Fresnel reflection of the sky and a sun glint on a pixel-stepped wave normal (from above only)
-  if (reflOn > 0.5 && an > 1.5 && an < 2.5 && Nf.y > 0.5 && cameraPosition.y > vWorld.y) {
+  if (CLASSIC_OFF && reflOn > 0.5 && an > 1.5 && an < 2.5 && Nf.y > 0.5 && cameraPosition.y > vWorld.y) {
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0; float wt = floor(time * 8.0) / 8.0;
     vec2 n1 = texture2D(waterN, (wq + wt * vec2(0.55, 0.2)) / 9.0).rg, n2 = texture2D(waterN, (wq * vec2(0.8, 1.1) - wt * vec2(0.25, 0.45)) / 6.5).rg;
     vec2 nxz = (n1 + n2 - 1.0) * 0.16;
@@ -558,7 +571,7 @@ void main() {
   float haze = (1.0 - exp(-vFog / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
   // height fog / morning mist (open sky only, so caves stay clear); light shafts at low sun: the key light
   // in-scattered toward the sun (analytic, no raymarch)
-  float hf = hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x);
+  float hf = CLASSIC_OFF ? hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x) : 0.0;
   fc += keyRad * pow(max(dot(V, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
   haze *= fogK;
   float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze) * (1.0 - hf);
@@ -683,6 +696,11 @@ export class World {
   setBrightness(v) { this.uniforms.bright.value = Math.max(0, Math.min(1, +v || 0)); }
   static BRIGHTNESS = [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
   setAtlas(tex) { this.uniforms.atlas.value = tex; this.buildTileInfo(); }
+  // Performance / Classic path: the chunk materials recompile without the costly effects (CLASSIC define)
+  setClassic(on) {
+    if (this._classic === !!on) return; this._classic = !!on;
+    for (const m of Object.values(this.mats)) { m.defines = Object.assign({}, m.defines); if (on) m.defines.CLASSIC = ''; else delete m.defines.CLASSIC; m.needsUpdate = true; }
+  }
   // depth-only twin of the chunk material (Vibrant shadow prepass): the same vertex sway and alpha cutouts
   depthMaterial() {
     return this._depthMat ||= new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,

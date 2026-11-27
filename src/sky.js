@@ -266,6 +266,17 @@ void main(){
 // equirect target at radiance) plus the sun's halo and disc per pixel. The full sky above costs a fixed 131k
 // pixels a bake instead of every screen pixel every frame (the dome is drawn first, so it shaded the whole
 // screen: 13.8 ms on Leif's M1 at v0.29).
+// Performance / Classic sky: a plain gradient with the sun's glow and disc, per pixel, no bake, no extras
+const SKY_SIMPLE_F = `
+uniform vec3 top, horizon, sunDir, sunCol;
+varying vec3 vDir;
+${TONE_GLSL}
+void main(){
+  vec3 d = normalize(vDir); float t = clamp(d.y * 1.6, 0.0, 1.0);
+  vec3 c = mix(horizon, top, pow(t, 0.7)); float s = max(dot(d, sunDir), 0.0);
+  c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
+  gl_FragColor = vec4(ewOut(c), 1.0);
+}`;
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
 uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes;
@@ -434,8 +445,15 @@ export class Sky {
     const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.volRT); renderer.render(this.volScene, this.bakeCam); renderer.setRenderTarget(prev);
   }
   // (main.js calls this before the frame) bake the sky texture every 3rd frame
+  // Performance / Classic: the plain dome, no sky bake, no volumetric clouds
+  setClassic(on) {
+    if (this.classic === !!on) return; this.classic = !!on;
+    this._domeFull ||= this.dome.material;
+    this._domeSimple ||= new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_SIMPLE_F, side: THREE.BackSide, depthWrite: false });
+    this.dome.material = on ? this._domeSimple : this._domeFull;
+  }
   renderClouds(renderer, cam) {
-    if (!this.dome.visible || !renderer) return;
+    if (!this.dome.visible || !renderer || this.classic) return;
     this.renderVolume(renderer, cam);
     if (this.bakeN-- > 0) return;
     this.bakeN = 2;

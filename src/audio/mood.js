@@ -77,7 +77,7 @@ export const MOOD_SOUNDS = {
   swamp_insects: { name: 'Insects over still water', parts: [wx(9, 4, 0.5, 0.6)], lp: 7000, env: 'swell' },
   // snow
   ice_creak:     { name: 'Ice creaking', parts: [mat(9, 3, { rate: 0.4 }), mat(9, 1, { rate: 0.35, at: 0.6, g: 0.7 })], lp: 4000, fx: 'echo' },
-  crystal_wind:  { name: 'A crystalline wind', parts: [wx(0, 4, 0.4, 0.9, { rate: 1.1 }), sfx(2, 1.4, 2, 0.95, 0.05, 0.9, { g: 0.3 })], lp: 7000, env: 'swell' },
+  crystal_wind:  { name: 'A crystalline wind', parts: [wx(0, 4, 0.4, 0.6, { rate: 1.0 }), sfx(2, 1.1, 2, 0.95, 0.05, 0.6, { g: 0.25 })], lp: 4500, env: 'swell' },
   wolf_far:      { name: 'A wolf, far, echoing', parts: [smp('wolf')], lp: 2500, fx: 'longecho' },
   // jungle
   canopy_call:   { name: 'A call from the canopy', parts: [bird('glimmerbird')], lp: 8000, fx: 'damp' },
@@ -99,8 +99,8 @@ export const MOOD_SOUNDS = {
   rev_choir:     { name: 'A choir sung backwards', parts: [voice('celestialChoir', 47, 4, { rate: 0.8, rev: true })], lp: 1800, env: 'swell' },
   war_drums:     { name: 'Drums, far off', parts: many(drum(6), 6, 0.45), lp: 600, fx: 'echo' },
   // magic places: shimmer
-  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 1.4, 2.5, 0.95, 0.03, 0.85)], lp: 9000, fx: 'shimmer' },
-  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 72, 3.5)], lp: 8000, env: 'swell', fx: 'shimmer' },
+  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 1.1, 2.5, 0.95, 0.03, 0.6)], lp: 4500, fx: 'shimmer' },
+  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 67, 3.5)], lp: 4500, env: 'swell', fx: 'shimmer' },
   // cave life (big caves)
   bat_colony:    { name: 'Bats chittering, wings rushing', parts: [...many(sfx(11, 2.2, 0.08, 0.3, 0.4, 0.9), 8, 0.09), wx(0, 1.4, 0.4, 0.6, { rate: 1.8, at: 0.4, g: 0.6 })], lp: 7000 },
   crawler_click: { name: 'Clicking in the dark', parts: many(mat(0, 0, { rate: 2.2 }), 6, 0.07), lp: 5000 },
@@ -149,12 +149,12 @@ export const PLACE_SETS = {
 };
 // each place's evolving synth bed (Aetherplant weather kinds: 0 wind, 1 forest breeze, 4 river, 5 waves, 7 lava, 8 cave air, 9 crickets)
 export const PLACE_BED = {
-  forest: { kind: 1, i: 0.5, b: 0.4, level: 0.016, f: 5000 }, plains: { kind: 1, i: 0.4, b: 0.55, level: 0.013, f: 6000 }, peaks: { kind: 0, i: 0.8, b: 0.5, level: 0.02, f: 4500 },
-  desert: { kind: 0, i: 0.5, b: 0.85, level: 0.014, f: 6000 }, shore: { kind: 5, i: 0.5, b: 0.4, level: 0.012, f: 4000 }, swamp: { kind: 9, i: 0.5, b: 0.5, level: 0.012, f: 6000 },
-  snow: { kind: 0, i: 0.45, b: 0.9, level: 0.014, f: 7000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 7000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
+  forest: { kind: 1, i: 0.5, b: 0.4, level: 0.016, f: 5000 }, plains: { kind: 1, i: 0.4, b: 0.55, level: 0.013, f: 5000 }, peaks: { kind: 0, i: 0.8, b: 0.5, level: 0.02, f: 4500 },
+  desert: { kind: 0, i: 0.5, b: 0.6, level: 0.014, f: 5000 }, shore: { kind: 5, i: 0.5, b: 0.4, level: 0.012, f: 4000 }, swamp: { kind: 9, i: 0.5, b: 0.5, level: 0.012, f: 5000 },
+  snow: { kind: 0, i: 0.45, b: 0.9, level: 0.014, f: 5000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 5000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
   town: { kind: 1, i: 0.3, b: 0.4, level: 0.008, f: 4000 }, castle: { kind: 0, i: 0.5, b: 0.3, level: 0.014, f: 2500 }, ruins: { kind: 0, i: 0.5, b: 0.45, level: 0.016, f: 3000 },
-  evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.85, level: 0.01, f: 8000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
-  ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.95, level: 0.016, f: 6000 },
+  evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.6, level: 0.01, f: 5000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
+  ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.6, level: 0.016, f: 5000 },
 };
 export const LIFE_SET = ['bat_colony', 'crawler_click', 'pool_plop', 'big_shift', 'leaf_creak', 'moss_drip', 'spore_puff', 'roots_groan'];
 export const DREAD_SET = ['dead_choir', 'not_your_breath', 'bones', 'chains', 'long_moan', 'death_knell', 'other_heart', 'choir_deep'];
@@ -245,7 +245,7 @@ export function renderMood(ctx, id, seed = 1) {
   // effects per place: echoes (peaks long, cliffs a slap), damp (forest), smear (the Void), shimmer (magic places)
   const taps = m.fx === 'longecho' ? [[0.6, 0.45], [1.2, 0.25]] : m.fx === 'echo' ? [[0.35, 0.35], [0.75, 0.15]] : m.fx === 'slap' ? [[0.22, 0.4]] : m.fx === 'smear' ? [[0.05, 0.6], [0.11, 0.45], [0.19, 0.35], [0.3, 0.25]] : [];
   if (taps.length) for (let ch = 0; ch < 2; ch++) { const d = out.getChannelData(ch), src = d.slice(); for (const [dt, g] of taps) { const o = Math.floor(dt * sr) + ch * 37; for (let i = 0; i + o < len; i++) d[i + o] += src[i] * g; } }
-  if (m.fx === 'shimmer') for (let ch = 0; ch < 2; ch++) { const d = out.getChannelData(ch), src = d.slice(); for (let i = 0; 2 * i + 1 < len && i < len; i++) d[i] += src[2 * i] * 0.25; }   // an octave up, faint
+  if (m.fx === 'shimmer') for (let ch = 0; ch < 2; ch++) { const d = out.getChannelData(ch), src = d.slice(), o = Math.floor(0.023 * sr) + ch * 11; for (let i = 0; i + o < len; i++) d[i + o] += src[i] * 0.35; }   // a soft chorus (no octave-up: it was a high whistle)
   // a dark low-pass (one-pole, twice), then the envelope: breaths swell in and out, swells rise slowly
   const a = 1 - Math.exp(-2 * Math.PI * ((m.lp || 4000) * (m.fx === 'damp' ? 0.7 : 1)) / sr);
   let peak = 0;
@@ -352,7 +352,7 @@ export class MoodScape {
     const slot = this.placeBed?.slot === 'A' ? 'B' : 'A', r = (k) => Math.sin(step * 1.7 + k) * 0.5 + 0.5;
     const id = `pbed_${place}_${step}`;
     if (this.bedPending === id) return;
-    if (!BY_ID[id]) BY_ID[id] = { id, name: 'Place bed ' + place, cat: 'Place', type: 'weather', kind: sp.kind, dur: 14, intensity: sp.i * (0.8 + r(1) * 0.4), brightness: Math.min(0.95, sp.b * (0.75 + r(2) * 0.5)) };
+    if (!BY_ID[id]) BY_ID[id] = { id, name: 'Place bed ' + place, cat: 'Place', type: 'weather', kind: sp.kind, dur: 14, intensity: sp.i * (0.8 + r(1) * 0.4), brightness: Math.min(0.7, sp.b * (0.75 + r(2) * 0.5)) };
     // rendered in idle time first (14 s of synth), then the new take crossfades in
     this.bedPending = id;
     const go = () => { try { catalogBuffer(A.ctx, id, 0); } catch {} if (this.bedPending === id) { this.placeBed = { place, step, slot, cat: id, level: sp.level, f: sp.f }; this.bedPending = null; } };

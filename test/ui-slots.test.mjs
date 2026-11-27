@@ -891,3 +891,14 @@ test('effects in the UI: top-right tiles with level, timer and blink; the screen
   panel.find(e => /Poison/.test(e.innerHTML)).onmouseenter(); assert.match(ui.tooltip.innerHTML, /health drains/);
   const list = panel[0].parentElement; p.fx.on = {}; ui.effectsHud(p, h); assert.equal(list.style.display, 'none', 'nothing active: the list hides');
 });
+
+test('options: the Performance / Looks switch sits first in Video and flips the whole graphics bundle', () => {
+  const { ui, game } = makeGame(); Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {}, mobile: false });
+  Object.assign(game.settings, { mode: 'performance', quality: 'classic', vibrantPath: false });
+  ui.settings(() => {});
+  const sw = () => { const b = []; ui.screen.el.walk(e => { if (e._cls.has('mode-switch')) b.push(e); }); return b[0]; };
+  assert.match(sw().innerHTML, /Performance/);
+  sw().onclick(); assert.equal(game.settings.mode, 'looks'); assert.equal(game.settings.vibrantPath, true); assert.equal(game.settings.quality, 'vibrant'); assert.match(sw().innerHTML, /Looks/);
+  sw().onclick(); assert.equal(game.settings.mode, 'performance'); assert.equal(game.settings.shadows, 'off'); assert.equal(game.settings.look, 'classic');
+  game.playing = false; ui.close();
+});

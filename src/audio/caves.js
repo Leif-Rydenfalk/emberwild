@@ -4,7 +4,7 @@
 //   of what is beyond: an airy roar and drips of a cavern, flowing water, the heat of lava; it sits along that
 //   direction, louder and wider as you get closer. A dead-end tunnel has none, so you can follow sound to caves.
 // - Human silence: in a small closed space far from any opening the world falls away to what people hear as
-//   silence (never digital silence): a warm low noise floor about -50 dBFS, a faint high ring, the low pressure
+//   silence (never digital silence): a warm low noise floor about -50 dBFS, the low pressure
 //   of the little room, your own soft breathing (faster after effort, held while sneaking) and, in the dark, a
 //   faint heartbeat (quicker with danger). As the tunnel opens out, this gives way to the cavern's space.
 // - Cave mouths: from the surface, rays that pass from open air into dark air below ground mark an entrance; it
@@ -162,7 +162,7 @@ export class CaveScape {
       if (s.lava && s.lava.fd > 3) { const i = this.rays.indexOf(s.lava), d = Math.min(12, s.lava.fd); want.cuelava = { pos: { x: x + DIRS[i][0] * d, y: y + DIRS[i][1] * d, z: z + DIRS[i][2] * d }, level: 0.04 * (1 - s.lava.fd / RAY_MAX), cat: 'amb_7', sample: 'bed_lava', f: 1500 }; }
     }
     this.mouths.forEach((m, k) => { if (k < 2) want['mouth' + k] = { pos: m, level: Math.min(0.06, 0.015 + m.size * 0.0015), cat: 'amb_8', sample: 'bed_cave', f: 900, rate: 0.8, maxD: 40 }; });
-    // the floor of silence: warm noise, a faint high ring, the low pressure of the room
+    // the floor of silence: warm noise and the low pressure of the room (no tones: a high ring read as a laser)
     want.floor = { level: this.silence > 0.05 ? 0.012 * this.silence : 0, floor: true, room: s ? s.median : 4 };
     const A = this.A, amb = A.ambience;
     for (const [k, o] of Object.entries(want)) {
@@ -175,24 +175,22 @@ export class CaveScape {
     const A = this.A, t = A.now();
     let b = this.beds.floor;
     if (!b && o.level > 0.0005) {
-      A.prune(t); if (A.total() + 7 > 63) return;
-      A.bedN += 7;
-      const src = A.mk('src'), lp = A.mk('filter'), g = A.mk('gain'), bp = A.mk('filter'), gp = A.mk('gain'), ring = A.mk('osc'), gr = A.mk('gain');
+      A.prune(t); if (A.total() + 5 > 63) return;
+      A.bedN += 5;
+      const src = A.mk('src'), lp = A.mk('filter'), g = A.mk('gain'), bp = A.mk('filter'), gp = A.mk('gain');
       src.buffer = A.buf('brown'); src.loop = true; lp.type = 'lowpass'; lp.frequency.value = 900; lp.Q.value = 0; g.gain.value = 0.0001;
       bp.type = 'bandpass'; bp.frequency.value = 160; bp.Q.value = 2.5; gp.gain.value = 0.0001;
-      ring.type = 'sine'; ring.frequency.value = 7400 + Math.random() * 500; gr.gain.value = 0.0001;
-      src.connect(lp); lp.connect(g); src.connect(bp); bp.connect(gp); ring.connect(gr);
-      for (const n of [g, gp, gr]) n.connect(A.comp || A.master);         // dry: the sound of your own ears
-      src.start(t); ring.start(t);
-      b = this.beds.floor = { src, ring, g, gp, gr, bp };
+      src.connect(lp); lp.connect(g); src.connect(bp); bp.connect(gp);
+      for (const n of [g, gp]) n.connect(A.ambBus || A.comp);              // through the ambience bus: the room's reverb, the muffle
+      src.start(t);
+      b = this.beds.floor = { src, g, gp, bp };
     }
     if (!b) return;
     const lv = o.level;
     b.g.gain.setTargetAtTime(Math.max(0.0001, lv), t, 1.2);
     b.gp.gain.setTargetAtTime(Math.max(0.0001, lv * 2.2), t, 1.2);                       // the room's pressure
     b.bp.frequency.setTargetAtTime(Math.max(70, 320 - (o.room || 4) * 30), t, 1);          // smaller room, higher
-    b.gr.gain.setTargetAtTime(0.0001, t, 0.2);   // no ring: a dry high sine read as a constant laser whine (Leif)
-    if (lv <= 0.0005 && (this.floorZero ||= t) && t - this.floorZero > 4) { try { b.src.stop(t + 0.1); b.ring.stop(t + 0.1); } catch {} this.beds.floor = null; A.bedN = Math.max(0, A.bedN - 7); this.floorZero = 0; }
+    if (lv <= 0.0005 && (this.floorZero ||= t) && t - this.floorZero > 4) { try { b.src.stop(t + 0.1); } catch {} this.beds.floor = null; A.bedN = Math.max(0, A.bedN - 5); this.floorZero = 0; }
     else if (lv > 0.0005) this.floorZero = 0;
   }
   // your own body in the quiet: breathing (held while sneaking), and a heartbeat in the dark

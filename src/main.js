@@ -323,11 +323,15 @@ class Game {
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();
   }
+  // Performance / Classic mode (Leif: "performance mode instead of looks mode"): Graphics Low / Performance, or
+  // settings.performance. Everything extra off: no Vibrant passes, CLASSIC shader variants, plain sky, no blades,
+  // few particles; and when glow is off the frame renders straight to the canvas (no composer passes at all)
+  perfMode() { const s = this.settings, q = s.quality; return s.performance === true || q === 'low' || q === 'performance' || q === 'classic'; }
   // the Vibrant render path is on with Graphics: Vibrant (?vibrant=1 / =0 overrides for testing)
   vibrantOn() {
     if (this._vibQ === undefined) { let q = null; try { q = new URLSearchParams(location.search).get('vibrant'); } catch (e) { /* no location */ } this._vibQ = q; }
     if (this._vibQ === '1') return !this.vibAutoOff; if (this._vibQ === '0') return false;
-    if (this.vibAutoOff) return false;   // switched off for this session: frames ran long (vibrantWatch)
+    if (this.vibAutoOff || this.perfMode()) return false;   // switched off: Performance mode, or frames ran long this session (vibrantWatch)
     // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
     return false && this.settings.vibrantPath === true &&   // performance mode (Leif): Vibrant only via ?vibrant=1 until he asks for looks again
       (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
@@ -361,6 +365,11 @@ class Game {
     if (this.vibShadow) this.vibShadow.reflOn = s.reflections !== false;
     if (this.post) this.post.vignetteOn = s.vignette !== false;
     if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, { all: 4000, some: 1500, minimal: 400 }[s.particles] ?? 4000);
+    { const pm = this.perfMode();
+      this.world.setClassic?.(pm); this.sky?.setClassic?.(pm);
+      if (pm) { if (this.grass) this.grass.enabled = false; if (this.sky) this.sky.cloudStyle = 'fast'; if (this.particles) this.particles.max = Math.min(this.particles.max, 800); }
+      if (this.creatures) this.creatures.mesh.visible = !pm;
+      this._perfMode = pm; }
   }
   // render scale and effect quality: the player's settings, lowered by the adaptive optimizer (src/perf.js)
   // while frames run long. Scale never drops below 0.75 of the player's own scale.
@@ -741,7 +750,11 @@ class Game {
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
-    this.composer.render();
+    if (this._perfMode && !(this.bloom?.enabled)) {
+      // Performance: straight to the canvas; the scene shaders tonemap themselves (toneInline), three's ACES covers
+      // the built-in materials; no composer render targets, no grade pass
+      this.world.uniforms.toneInline.value = 1; this.renderer.setRenderTarget(null); this.renderer.render(this.scene, this.camera);
+    } else this.composer.render();
   }
 
   // ---------- selection / cracks / hand ----------
