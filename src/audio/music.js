@@ -146,12 +146,14 @@ export class Music {
   constructor(A) {
     this.A = A;
     this.state = 'rest';
-    this.next = range(8, 18); // start first symphony sooner so the world feels alive
+    this.next = 1.5; // Begin "Elegy of the Dead King" right upon entering Emberwild!
     this.endAt = 0;
     this.mood = null;
     this.dim = 0;
     this.holdUntil = 0;
     this.gen = 0;
+    this.entryPlayed = false;
+    this.movementCount = 0; // escalates dread intensity across 10+ minutes of play
     initAetherWasm();
   }
 
@@ -215,12 +217,18 @@ export class Music {
     this.state = 'play';
     const gen = ++this.gen;
     const t0 = A.now() + 0.4;
-    const beat = M.beat * range(0.94, 1.06);
-    const root = M.roots[(R() * M.roots.length) | 0];
-    const prog = M.prog[(R() * M.prog.length) | 0];
-    const bars = Math.min(prog.length * (R() < 0.65 ? 2 : 1), 8);
-    const lead = M.lead[(R() * M.lead.length) | 0];
-    const sc = M.scale;
+    // On first world entry, play the slow dark-moll "Elegy of the Dead King" opening (C#m7 -> Dmaj7 -> Bm7b5 -> G#7b9)
+    // and escalate dread intensity across successive movements (10+ min arc) ending in a long 60s+ reverb swell rest!
+    const isEntry = !this.entryPlayed;
+    this.entryPlayed = true;
+    const dread = Math.min(1, this.movementCount / 12); // ramps 0 -> 1 over ~10+ minutes
+    this.movementCount = (this.movementCount + 1) % 14;
+    const beat = isEntry ? 1.28 : M.beat * range(0.94, 1.06);
+    const root = isEntry ? 138.59 : M.roots[(R() * M.roots.length) | 0]; // C#3 for Elegy of the Dead King
+    const prog = isEntry ? [0, 1, 10, 7] : M.prog[(R() * M.prog.length) | 0];
+    const bars = isEntry ? 8 : Math.min(prog.length * (R() < 0.65 ? 2 : 1), 8);
+    const lead = isEntry ? 'grandPiano' : (dread > 0.72 ? 'emberBrass' : M.lead[(R() * M.lead.length) | 0]);
+    const sc = isEntry ? [0, 1, 3, 5, 7, 8, 10] : M.scale;
     const deg = (i) => {
       const o = Math.floor(i / sc.length);
       return sc[((i % sc.length) + sc.length) % sc.length] + 12 * o;
