@@ -329,7 +329,8 @@ class Game {
     if (this._vibQ === '1') return !this.vibAutoOff; if (this._vibQ === '0') return false;
     if (this.vibAutoOff) return false;   // switched off for this session: frames ran long (vibrantWatch)
     // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
-    return this.settings.vibrantPath === true && (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
+    return false && this.settings.vibrantPath === true &&   // performance mode (Leif): Vibrant only via ?vibrant=1 until he asks for looks again
+      (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
   }
   // Vibrant safety (lead.emberwild + Leif's M1 at 19 fps): if frames run over 20 ms for 2 s while the path is
   // on, or the optimizer reaches the lowest effects tier, the path turns off for the rest of the session
