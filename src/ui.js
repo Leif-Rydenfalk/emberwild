@@ -132,7 +132,30 @@ export class UI {
     globalThis.addEventListener?.('resize', () => { const g = this.game; if (!g.touch && g.settings) document.documentElement.style.setProperty('--gui', this.guiScale(g.settings.gui)); });
   }
   // one soft click for every slot action, never stacked when many happen at once (shift-drag, gather)
-  clickSfx(name = 'click') { const t = performance.now(); if (t - (this.lastSfx || 0) < 35) return; this.lastSfx = t; this.game.audio?.play(name); }
+  // UI sounds (Leif: "play sounds for clicks in the UI menus"): ui_click for buttons, tabs, sliders and the title;
+  // ui_toggle (on high, off low); slot_pick / slot_place, soft thumps pitched by the thing's family; never stacked
+  clickSfx(name = 'ui_click', o = {}) {
+    const t = performance.now(); if (t - (this.lastSfx || 0) < 35) return; this.lastSfx = t;
+    const A = this.game.audio; if (!A) return;
+    if (name === 'click') name = 'ui_click';
+    if (A.sfx) A.sfx(name, o); else A.play?.(name);
+  }
+  // the thump for a slot action: picked up when the hand was empty and now holds something, else placed
+  slotSfx(before, after, st) {
+    const d = st && ITEMS[st.id], f = st ? famOf(st.id) || (d?.isBlock ? 'block' : d?.tool || d?.damage ? 'tool' : null) : null;
+    this.clickSfx(!before && after ? 'slot_pick' : 'slot_place', { family: f });
+  }
+  // every button, tab, slider and the title answer a click with the UI click (and wake the audio on the first one)
+  bindUiSounds() {
+    if (this._uiSounds || !globalThis.document?.addEventListener) return; this._uiSounds = true;
+    const SEL = 'button, .btn, .ench-btn, .ctab, .sort-btn, .pile-pg, .book-btn, .creative-btn, .title-hardcore, .trade-row, .beacon-fx, .crumb, .title-screen';
+    document.addEventListener('pointerdown', (e) => {
+      const el = e.target?.closest?.(SEL); if (!el) return;
+      try { this.game.audio?.start?.(); } catch {}
+      if (!el.classList?.contains('tog')) this.clickSfx('ui_click');
+    }, true);
+    document.addEventListener('change', (e) => { if (e.target?.type === 'range') this.clickSfx('ui_click'); }, true);   // a slider let go
+  }
 
   // ---------- icons ----------
   icon(id, ench, tint) {
@@ -703,6 +726,7 @@ export class UI {
     this.drag = null; this.shiftDrag = false; this.hoverSlot = null; this.lastClick = null; this.lastSort = null;   // a drag must never outlive its screen
     if (this.cursor) { const c = this.cursor; this.cursor = null; this.giveBack(c); }
     this.screen.onClose?.();
+    if (!this.screen.dark && !this.screen.titleScreen) { this.lastSfx = 0; this.clickSfx('ui_close'); }
     this.screen.el.remove(); this.screen = null; this.watchArrs = null; this.hideTip(); this.drawCursor();
     if (this.game.playing) this.game.lock();
   }
@@ -726,7 +750,8 @@ export class UI {
     wrap.addEventListener('contextmenu', (e) => e.preventDefault());
     this.root.appendChild(wrap);
     this.screen = { el: wrap, ...opts };
-    this.watchArrs = arrs; this.bindSlotKeys();   // hover keys work from the first frame, not only after a click
+    this.watchArrs = arrs; this.bindSlotKeys(); this.bindUiSounds();
+    if (!opts.dark && !opts.titleScreen) { this.lastSfx = 0; this.clickSfx('ui_open'); }   // a container or the inventory opening   // hover keys work from the first frame, not only after a click
     document.exitPointerLock?.();
     return this.screen;
   }
@@ -920,7 +945,7 @@ export class UI {
       else if (same(s, c)) { const k = Math.min(c.n, max(s) - s.n); if (k <= 0) return; this.joinInto(s, c, k); if (!c.n) this.cursor = null; }
       else { arr[i] = c; this.cursor = s; }
     }
-    this.clickSfx();
+    this.slotSfx(c, this.cursor, c || this.cursor || arr[i]);
     onChange?.(); this.refresh(); this.drawCursor();
   }
   grid(arr, start, n, cols, filter, onChange, cls = '') {
@@ -1028,7 +1053,7 @@ export class UI {
       s.onChange?.();
     }
     if (c.n <= 0) this.cursor = null;
-    this.clickSfx(); this.refresh(); this.drawCursor();
+    this.slotSfx(c, this.cursor, c); this.refresh(); this.drawCursor();
   }
   // pull every stack of the cursor's kind from the open screen's slots onto the cursor (or quick-move them all)
   gather(c, move) {
@@ -1252,7 +1277,7 @@ export class UI {
         book.appendChild(el);
       }
     };
-    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.clickSfx(); };
+    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
     head.appendChild(bookBtn);
     panel.append(head, book, this.playerInvSection(redraws));
     if (size === 2 && p.mode === 'creative') {   // back to the creative tabs
@@ -1823,8 +1848,8 @@ export class UI {
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     { // the generative symphonies play only when switched on (settings.musicOn, off by default; audio.js reads it)
-      const x = $('button', 'btn small music-on', ''), u = () => (x.textContent = `♪ ${s.musicOn ? 'ON' : 'OFF'}`);
-      x.onclick = () => { s.musicOn = !s.musicOn; if (s.musicOn && !(s.music > 0)) s.music = 0.35; u(); g.applySettings(); g.saveSettings?.(); this.clickSfx(); };
+      const x = $('button', 'btn small music-on tog', ''), u = () => (x.textContent = `♪ ${s.musicOn ? 'ON' : 'OFF'}`);
+      x.onclick = () => { s.musicOn = !s.musicOn; if (s.musicOn && !(s.music > 0)) s.music = 0.35; u(); g.applySettings(); g.saveSettings?.(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: s.musicOn }); };
       u(); box.appendChild(x);
     }
     // classic brightness steps by name (World.BRIGHTNESS); the engine reads settings.brightness every frame
@@ -1839,7 +1864,7 @@ export class UI {
     slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
     // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
-    const tog = (label, key, def = false) => { const x = $('button', 'btn', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.applyAccess(); this.clickSfx(); }; u(); box.appendChild(x); };
+    const tog = (label, key, def = false) => { const x = $('button', 'btn tog', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.applyAccess(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: on() }); }; u(); box.appendChild(x); };
     if (!g.mobile) {   // desktop frame cap (main.js frameCap / perf.js FramePacer); mobile has its own slider
       const C = [30, 45, 60, 0], x = $('button', 'btn', ''), cur = () => s.fpsCap ?? 45;
       const u = () => (x.textContent = `Frame Cap: ${cur() ? cur() + ' fps' : 'OFF'}`);

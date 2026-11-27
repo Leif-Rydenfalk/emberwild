@@ -98,7 +98,22 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   float k = abs(dy * b) > 0.001 ? (1.0 - exp(-dy * b)) / (dy * b) : 1.0;
   return 1.0 - exp(-dens * d * e0 * max(k, 0.0));
 }   // cloud shadows: the sky.js cloud mask projected along the key light
-uniform float grassR;   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
+uniform float grassR;
+// Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
+// with a depth-aware 2x2 lookup so block edges stay crisp
+uniform float vibOn, shadowK; uniform sampler2D shadowTex; uniform vec2 shadowSize;
+float vibShadow(float myDist){
+  vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
+  float acc = 0.0, wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    vec4 s = texelFetch(shadowTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
+    float d = (s.g + s.b / 255.0) * 1024.0;
+    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(d - myDist) * 4.0 / max(myDist * 0.02, 0.15));
+    acc += s.r * w; wsum += w;
+  }
+  return wsum > 1e-4 ? acc / wsum : 1.0;
+}   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
 ${TONE_GLSL}
 float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, skyTop, pow(t, 0.7)) + fogSun * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35; }
@@ -248,7 +263,7 @@ void main() {
       skyS = mix(mix(s0, sa, fx), mix(sb, sc, fx), fy);
       // voxel contact shadow: march toward the key light through this section's occupancy (the light volume
       // holds the section plus 2 cells around it), from the texel's own position, 4 (high) or 8 (ultra) steps
-      if (lt.x > 0.8 && dot(Nf, keyDir) > 0.0 && vFog < 40.0) {
+      if (lt.x > 0.8 && dot(Nf, keyDir) > 0.0 && vFog < 40.0 && vibOn < 0.5) {   // the Vibrant path traces real shadows instead
         vec3 o = floor((vP0 - org) * 16.0) / 16.0 + 1.0 / 32.0 + Nf * 0.02;
         int steps = tier > 1.5 ? 8 : 4;
         for (int i = 1; i <= 8; i++) {
@@ -332,6 +347,9 @@ void main() {
 #endif
   float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nl, keyDir), 0.0);   // swaying plants: soft wrap light
   float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
+  // Vibrant: real shadows from the voxel ray march within the volume (64 blocks); the sky-light mask beyond
+  bool vib = vibOn > 0.5 && vFog < 60.0;
+  if (vib) sunVis = mix(vibShadow(vFog), sunVis, smoothstep(48.0, 60.0, vFog)) * smoothstep(0.05, 0.35, skyL);
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
   if (cshadow > 0.0 && tier > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
@@ -339,7 +357,7 @@ void main() {
     if (cellDensity(cmask, cc) > ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42) sunVis *= 1.0 - cshadow;   // the live field (sky.js CLOUD_FIELD)
   }
 #ifdef LV
-  if ((flags & 8) != 0) sunVis = smoothstep(0.35, 1.0, skyL);           // leaves: sun filters through the canopy, no solid shadow
+  if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
 #endif
   vec3 light = skyLight * skyV * sh + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // cave floor: never pitch black - a faint cool light so rock shapes still read
@@ -484,7 +502,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
@@ -540,6 +558,10 @@ export class World {
   // test: { variants: { tileOrName: [tiles...] }, weights: {...}, tinted: [...] } overrides textures.js
   buildTileInfo(test = null) {
     OR.registerOrientations();   // idempotent: picks up mod blocks registered since (rebuildAtlas calls this)
+    try {   // warm the instant-edit mesher: the first edit must not pay for its tables or a cold JIT
+      const tb = tablesFor(BLOCKS, TX.COLS || 32, TX.ATLAS_ROWS || TX.COLS || 32);
+      meshLocal((x, y, z) => (y < 8 ? (B.stone ?? 1) : 0), () => 240, 0, 0, 0, tb);
+    } catch (e) { console.warn('editmesh warm-up', e); }
     const n = Math.max(1, TEX.names.length), H = 8 * Math.ceil(n / 1024), d = new Uint8Array(1024 * H * 4);
     const TX0 = TX;
     const TXo = test ? { ...TX0, variantsOf: (t) => test.variants?.[t] ?? test.variants?.[TEX.names[t]] ?? null, VARIANT_WEIGHTS: test.weights || {}, TINTED: new Set(test.tinted || []), ROTATE: test.rotate ? new Set(test.rotate) : undefined } : TX0;

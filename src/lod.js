@@ -375,12 +375,14 @@ export class Lod {
   applyRoads(t, roads) {
     const T4 = T * T * 4, D = this.hmap.image.data, old = t.layer, nl = this.free.length > 8 ? this.free.pop() : old;
     if (nl !== old) D.copyWithin(nl * T4, old * T4, old * T4 + T4);
-    for (let i = 0; i < roads.length; i += 2) {
-      const o = nl * T4 + roads[i] * 4, m = roads[i + 1] * 0.6;
+    // (texel, strength, colour) triples: colour -1 = a road (trodden), else a town street in its block colour
+    const c8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
+    for (let i = 0; i < roads.length; i += 3) {
+      const o = nl * T4 + roads[i] * 4, pc = roads[i + 2], m = roads[i + 1] * (pc < 0 ? 0.6 : 0.85);
       if (D[o + 1] >= 0) continue;                       // wet: no road
       const p = D[o + 2], r = Math.floor(p / 65536) / 255, g = Math.floor(p / 256) % 256 / 255, b = (p % 256) / 255;
-      const c8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
-      D[o + 2] = c8(r + (0.55 - r) * m) * 65536 + c8(g + (0.48 - g) * m) * 256 + c8(b + (0.38 - b) * m);
+      const [tr, tg, tb] = pc < 0 ? [0.55, 0.48, 0.38] : [Math.floor(pc / 65536) / 255, Math.floor(pc / 256) % 256 / 255, (pc % 256) / 255];
+      D[o + 2] = c8(r + (tr - r) * m) * 65536 + c8(g + (tg - g) * m) * 256 + c8(b + (tb - b) * m);
     }
     this.hmap.addLayerUpdate(nl); this.hmap.needsUpdate = true;
     if (nl !== old) {

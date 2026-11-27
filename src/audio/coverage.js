@@ -84,7 +84,7 @@ export const SYSTEM_SOUNDS = {
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',
   pets: 'pet voices (mob archetypes), pet event', vehicles: 'rail clacks and rolling, equip_leather/iron (saddles, armour)', glimmer: 'piston_in/out, note, vibration, click, hoppers (funnel)',
-  enchanting: 'enchant, book', books: 'page', bundles: 'bundle_in/out, sort', piles: 'pile', importer: '- offline', editor: 'click', empires: 'empire events, raids',
+  ui: 'ui_click (buttons, tabs, sliders, title), ui_toggle (on/off), slot_pick / slot_place (by family), ui_open / ui_close, page', enchanting: 'enchant, book', books: 'page', bundles: 'bundle_in/out, sort', piles: 'pile', importer: '- offline', editor: 'click', empires: 'empire events, raids',
   'wp7.decor': 'doors, trapdoors, gates, jukebox, loom, banners', 'wp7.xporbs': 'xp orb chime', 'wp7.stats': '- statistics only', 'wp7.rules': 'subtitles for sounds',
   'flora.actions': 'plant place/break (plant, leaves families), shears', 'wp3.farming': 'till (dirt), plant, composter, bone meal pop', 'wp3.animals': 'animal voices (recorded where fitting), shear pop, milk splash',
   'wp3.fishing': 'cast (bow), bite and catch (splash)', mobworld: 'explosions (explode event)', wp5_hostile: 'hostile voices and steps', folk: 'villager hums, trades, bell',

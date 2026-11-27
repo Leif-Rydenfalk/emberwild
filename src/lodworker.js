@@ -1,10 +1,10 @@
 // Far-terrain (LOD) tile sampler. Runs as a module Web Worker; lod.js also imports sampleTile()
 // as a main-thread fallback when no worker starts. A tile is a T x T grid of exact worldgen samples
 // (WorldGen.lodSample) packed as RGBA32F texels: r = surface top (h + 1), g = water top or -1,
-// b = colour packed 0xRRGGBB, a = flags (1 = ice). The GPU builds all geometry from it (src/lod.js).
+// b = colour packed 0xRRGGBB, a = flags (bit 0 ice, a >> 1 = the surface block's light level). The GPU builds all geometry from it (src/lod.js).
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
-import { structureSteps, roadMask, setBlockColours } from './lod/structures.js';
+import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels } from './lod/structures.js';
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
@@ -59,13 +59,13 @@ export function sampleTile(sample, x0, z0, size, box, gen = null) {
 export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const t0 = performance.now();
   const s = size / N, G = T, off = box ? 0.5 : 0;
-  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G), canH = new Float32Array(G * G), cov = new Float32Array(G * G);
+  const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G), canH = new Float32Array(G * G), cov = new Float32Array(G * G), glw = new Uint8Array(G * G);
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const q = sample(x0 + (i - 1 + off) * s, z0 + (j - 1 + off) * s), k = j * G + i;
     let h = q.h;
     const wet = q.water > q.h;
     if (wet && h > q.water - 1) h = q.water - 1;
-    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; lift[k] = wet ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
     rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
     if ((k & 3) === 3) yield;
   }
@@ -110,7 +110,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const roads = gen ? roadMask(gen, x0, z0, size, s, G, off) : null;
   if (roads) yield;
   // colour: slope -> rock and a little darker, high + flat -> snow
-  const data = new Float32Array(G * G * 4), liftK = s >= 8 ? 1 : s >= 4 ? 0.5 : 0;
+  const data = new Float32Array(G * G * 4), liftK = s >= 8 ? 1 : 0;   // cells <= 4: real trees as boxes instead
   let minY = 1e9, maxY = -1e9;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const k = j * G + i, h = hh[k];
@@ -129,14 +129,14 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
     // None at 2-block cells (beside the real voxel trees) and none on rock
     let lf = 0;
     if (ww[k] < 0 && liftK > 0 && !(roads && roads[k] > 0)) {
-      if (s <= 16 && canH[k] > 0) {
+      if (s >= 8 && s <= 16 && canH[k] > 0) {   // cells <= 4: the real trees come as boxes (treeBoxes)
         const wxc = Math.floor((x0 + (i - 1 + off) * s) / s), wzc = Math.floor((z0 + (j - 1 + off) * s) / s);
         if (hash(wxc, wzc) < cov[k] * 1.1) { lf = canH[k] * (0.65 + 0.55 * hash(wzc + 77, wxc - 31)) * (1 - rock); r *= 0.82; g *= 0.86; b *= 0.82; }
       } else lf = lift[k] * (1 - rock) * liftK;
     }
     data[k * 4] = h + lf; data[k * 4 + 1] = ww[k];
     data[k * 4 + 2] = c8(r * dark) * 65536 + c8(g * dark) * 256 + c8(b * dark);
-    data[k * 4 + 3] = icy[k];
+    data[k * 4 + 3] = icy[k] + 2 * glw[k];   // flags: bit 0 ice, the rest the surface's light level (emissive ground)
     const top = Math.max(h + lf, ww[k]);
     if (h < minY) minY = h; if (top > maxY) maxY = top;
     if (i === G - 1) yield;
@@ -170,10 +170,15 @@ if (IS_WORKER) {
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
       const s = job.size / N, it = (function* () {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
-        if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k]);
+        if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k], -1);   // (texel, strength, colour or -1 = road)
         yield;
         const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2);   // at most 2 new site summaries per job
-        return { boxes: st?.boxes || null, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
+        yield;
+        const tb = s <= 4 ? treeBoxes(gen, job.x, job.z, job.size) : null;     // near rings: the real trees
+        if (s <= 16) roads.push(...streetTexels(job.x, job.z, job.size, s, T, 0.5));   // town streets in their block colours
+        let boxes = st?.boxes || null;
+        if (tb) { const o = new Float32Array((boxes?.length || 0) + tb.length); if (boxes) o.set(boxes); o.set(tb, boxes?.length || 0); boxes = o; }
+        return { boxes, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
       })();
       cur = { job, it, t0 };
     }

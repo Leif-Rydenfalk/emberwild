@@ -40,7 +40,7 @@ function* columnsOf(gen, site) {
     const bb = plan.bb, T = plan.T;
     if (bb.x1 >= bb.x0 && bb.x1 - bb.x0 < 1200 && bb.z1 - bb.z0 < 1200) {
       const X0 = bb.x0, Z0 = bb.z0, W = bb.x1 - bb.x0 + 1, D = bb.z1 - bb.z0 + 1, Y0 = Math.max(0, bb.y0 - 1), Y1 = bb.y1, HH = Y1 - Y0 + 1;
-      const lights = [], top = new Int16Array(W * D).fill(-1), blk = new Uint16Array(W * D), side = new Uint16Array(W * D), gr = new Int16Array(W * D), lit = new Uint8Array(W * D);
+      const lights = [], top = new Int16Array(W * D).fill(-1), blk = new Uint16Array(W * D), side = new Uint16Array(W * D), gr = new Int16Array(W * D), lit = new Uint8Array(W * D), street = new Uint16Array(W * D);
       const buf = new Uint16Array(16 * 16 * HH);
       for (let cz = Math.floor(Z0 / 16) * 16; cz <= bb.z1; cz += 16) for (let cx = Math.floor(X0 / 16) * 16; cx <= bb.x1; cx += 16) {
         buf.fill(0);
@@ -69,13 +69,18 @@ function* columnsOf(gen, site) {
             side[k] = sb;
             break;
           }
+          if (top[k] < 0) for (let y = Math.min(Y1, g + 1); y >= Math.max(Y0, g - 1); y--) {   // ground cover the plan laid: streets, squares, paths
+            const b = buf[((y - Y0) * 16 + z) * 16 + x];
+            if (b === TERR) break;
+            if (b && isSurface(b)) { street[k] = b; break; }
+          }
         }
         yield;
       }
       // the light sources (windows, torches, lanterns, hearths, forges, beacons): at most 600 per structure
       let L = lights;
       if (L.length > 2400) { const step = L.length / 2400, o = []; for (let i = 0; i < 600; i++) { const q = Math.floor(i * step / 4) * 4; o.push(L[q], L[q + 1], L[q + 2], L[q + 3]); } L = o; }
-      res = { X0, Z0, W, D, top, blk, side, gr, lit, lights: new Float32Array(L), cells: new Map() };
+      res = { X0, Z0, W, D, top, blk, side, gr, lit, street, lights: new Float32Array(L), cells: new Map() };
     }
   } catch { res = null; }
   columns.set(key, res);
@@ -169,6 +174,45 @@ export function* structureSteps(gen, x0, z0, size, s, maxNew = Infinity) {   // 
   }
   const cat = (list) => { const len = list.reduce((a, b) => a + b.length, 0); if (!len) return null; const o = new Float32Array(len); let i = 0; for (const b of list) { o.set(b, i); i += b.length; } return o; };
   return { boxes: cat(parts), lights: cat(lights), more };
+}
+
+// trees for the near rings (cells of 2..4 blocks): every tree at its exact place (flora.treesIn, the placement chunk
+// generation uses) as a trunk box and a crown box in its leaf and log colours, so the voxel tree that later
+// replaces it stands in the same spot with the same silhouette
+export function treeBoxes(gen, x0, z0, size) {
+  if (typeof gen.flora?.treesIn !== 'function' || !COL) return null;
+  let trees;
+  try { trees = gen.flora.treesIn(gen, x0, z0, x0 + size, z0 + size); } catch { return null; }
+  if (!trees.length) return null;
+  const out = new Float32Array(trees.length * 2 * BOX_F), col = (id, side) => COL ? pack(COL[id * 6 + (side ? 3 : 0)], COL[id * 6 + (side ? 4 : 1)], COL[id * 6 + (side ? 5 : 2)]) : pack(0.3, 0.5, 0.2);
+  let o = 0;
+  for (const t of trees) {
+    const h = t.top - t.y, cb = t.y + h * (t.conifer ? 0.25 : 0.4), r = Math.max(1, t.r * (t.conifer ? 0.7 : 0.85)), tw = t.giant ? 1.2 : 0.5;
+    const leaf = col(t.leaves, false), leafS = col(t.leaves, true), logC = t.log ? col(t.log, true) : pack(0.4, 0.3, 0.2);
+    out.set([t.x, t.z, tw, tw, t.y - 1, cb, logC, logC, 0, 0, 0, 0], o); o += BOX_F;
+    out.set([t.x, t.z, r, r, cb, t.top, leafS, leaf, t.conifer ? r * 0.8 : 0, 0, 0, 0], o); o += BOX_F;   // conifers get a pointed crown
+  }
+  return out;
+}
+
+// town streets, squares and paths of every summarised structure touching the tile, as (texel, strength, colour)
+// triples for the tile's terrain colour (lod.js applyRoads); texel layout as roadMask (cell centres: off 0.5)
+export function streetTexels(x0, z0, size, s, G, off) {
+  const acc = new Map();
+  for (const S of columns.values()) {
+    if (!S || !S.street || S.X0 > x0 + size || S.X0 + S.W < x0 || S.Z0 > z0 + size || S.Z0 + S.D < z0) continue;
+    for (let j = 0; j < S.D; j++) for (let i = 0; i < S.W; i++) {
+      const b = S.street[j * S.W + i]; if (!b) continue;
+      const wx = S.X0 + i, wz = S.Z0 + j;
+      const ti = Math.round((wx - x0) / s - off) + 1, tj = Math.round((wz - z0) / s - off) + 1;
+      if (ti < 0 || tj < 0 || ti >= G || tj >= G) continue;
+      const k = tj * G + ti; let a = acc.get(k); if (!a) acc.set(k, a = [0, 0, 0, 0]);
+      a[0]++; if (COL) { a[1] += COL[b * 6]; a[2] += COL[b * 6 + 1]; a[3] += COL[b * 6 + 2]; }
+    }
+  }
+  const out = [];
+  for (const [k, a] of acc) { const m = Math.min(1, a[0] / (s * s)); if (m >= 0.15) out.push(k, m, COL ? pack(a[1] / a[0], a[2] / a[0], a[3] / a[0]) : -1); }
+  return out;
 }
 
 // road lines for near tiles: rasterise the plan's routes into a per-texel strength (0..1)

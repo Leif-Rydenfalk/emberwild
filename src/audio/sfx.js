@@ -14,7 +14,13 @@ function latch(A, v, t, g = 0.4, f = 2600) { A.noise(v, t, { type: 'bandpass', f
 function thud(A, v, t, f = 120, g = 0.5) { A.osc(v, t, { f, to: f * 0.55, dur: 0.1, w: SIN, g }); A.noise(v, t, { type: 'lowpass', f: 500, q: 0.8, dur: 0.09, buf: 'pink', g: g * 0.8 }); }
 function bellRing(A, v, t, f, dur, g) { A.ring(v, t, { f, ratios: [0.5, 1, 1.19, 1.5, 2, 2.52, 3.01], dur, g }); }
 
+const uiTock = (A, f, g = 0.5, dur = 0.03) => { const v = A.voice(2, null, 0, 0.2, 'ui'); if (!v) return; A.osc(v, v.t, { f, to: f * 0.7, dur, w: 'triangle', g, att: 0.002, env: 'perc' }); A.noise(v, v.t, { type: 'bandpass', f: f * 3, q: 2, dur: 0.012, buf: 'pink', g: g * 0.5 }); A.done(v); };
 export const SFX = {
+  ui_click: (A) => uiTock(A, 620 * (0.95 + Math.random() * 0.1)),
+  ui_toggle: (A, o) => uiTock(A, o.on ? 820 : 470),
+  slot_pick: (A, o) => uiTock(A, 380 * (UI_FAMILY_RATE[o.family] ?? 1), 0.35, 0.04),
+  slot_place: (A, o) => uiTock(A, 300 * (UI_FAMILY_RATE[o.family] ?? 1), 0.4, 0.045),
+  ui_open: (A) => uiTock(A, 520, 0.4), ui_close: (A) => uiTock(A, 420, 0.35),
   click: (A, o) => { const v = A.voice(2, o.pos, 16, 0.22); if (!v) return; A.noise(v, v.t, { type: 'bandpass', f: 1900, q: 1.5, dur: 0.018, buf: 'pink', g: 0.5 }); A.done(v); },
   pop: (A, o) => { const v = A.voice(2, o.pos, 16, 0.28); if (!v) return; const f = 520 + R() * 160; A.osc(v, v.t, { f, to: f * 1.5, dur: 0.06, w: SIN, g: 0.3, att: 0.006, env: 'perc' }); A.noise(v, v.t, { type: 'lowpass', f: 1400, q: 0, dur: 0.03, buf: 'pink', g: 0.25 }); A.done(v); },
   hurt: (A, o) => {
@@ -245,6 +251,8 @@ export function playNote(A, inst, pitch = 12, pos) {
 // name -> (o) => { l: layers [sample, rate, gain, at], v: volume, bus, maxD, loud, air }; the synth recipes above
 // are the fallback until the samples have loaded (or for sounds that have no fitting recording)
 const L = (l, v, x = {}) => ({ l, v, ...x });
+// slot thumps: heavier things sound lower (metal, stone), light things higher (paper, cloth, plants)
+export const UI_FAMILY_RATE = { ores: 0.78, ingots: 0.8, gems: 1.15, coins: 1.2, keys: 1.25, books: 0.92, papers: 1.25, flowers: 1.2, seeds: 1.18, fibres: 1.15, food: 1, flasks: 1.2, arrows: 1.1, scraps: 0.9, block: 0.85, tool: 0.9 };
 export const SAMPLED = {
   click: () => L([['ui_tick', 1, 1]], 0.12, { bus: 'ui' }),
   pop: () => L([['pickup', 1.1 * (1 + (Math.random() - Math.random()) * 0.35), 1]], 0.14, { bus: 'ui' }),   // classic: pickup pitch wanders
@@ -295,6 +303,14 @@ export const SAMPLED = {
   door_bang: () => L([['door_close', 0.85, 1]], 0.3),
   fizz: () => L([['splash_small', 1.7, 0.5]], 0.08),
   page: () => L([['book', 1, 1]], 0.16, { bus: 'ui' }),
+  // menus and slots (Leif: "sounds for clicks in the UI menus"): a dry wooden/stone tock with a small pitch wander,
+  // toggles high for on and low for off, slot pick and place as soft thumps pitched by what the thing is made of
+  ui_click: () => L([['ui_tick', 0.95 + Math.random() * 0.1, 1]], 0.13, { bus: 'ui' }),
+  ui_toggle: (o) => L([['ui_tick', o.on ? 1.25 : 0.8, 1], ['ui_tick', o.on ? 1.5 : 0.7, 0.4, 0.035]], 0.13, { bus: 'ui' }),
+  slot_pick: (o) => L([['ui_drop', (UI_FAMILY_RATE[o.family] ?? 1) * (1.05 + Math.random() * 0.06), 0.8]], 0.09, { bus: 'ui' }),
+  slot_place: (o) => L([['ui_drop', (UI_FAMILY_RATE[o.family] ?? 1) * (0.88 + Math.random() * 0.06), 1]], 0.1, { bus: 'ui' }),
+  ui_open: () => L([['ui_tick', 0.9, 1], ['ui_drop', 1.1, 0.5, 0.03]], 0.12, { bus: 'ui' }),
+  ui_close: () => L([['ui_drop', 0.95, 0.7], ['ui_tick', 0.78, 0.6, 0.03]], 0.11, { bus: 'ui' }),
   piston_out: () => L([['place_metal', 0.8, 1], ['dig_wood', 0.7, 0.5]], 0.22),
   piston_in: () => L([['place_metal', 0.7, 1]], 0.18),
   shield: () => L([['hit_heavy', 1.2, 0.7], ['dig_metal', 0.6, 0.6]], 0.28),

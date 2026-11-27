@@ -157,7 +157,7 @@ function poolGet(S, age, v, wk, sb, EXT, giant, wet = 0) {
   if (S.orchard) inst.blossom = v === 0;   // one in four wild fruit trees is in flower
   const model = buildModel(inst, r0, { wind: wk ? { x: 1, z: 0, k: wk } : null, lean: sb ? { x: 1, z: 0, k: 0.6 } : null, roots: false, ext: EXT, wet });
   base = { inst, cols: compileModel(model), roots: null, reach: 1, n: model.m.size };
-  { const K0 = model.m.k, V0 = model.m.v; let r2 = 1; for (let i = 0; i < K0.length; i++) { const kk = K0[i]; if ((V0[i] & 7) === 2 && (kk >> 12) - 32 >= 2) { const dx = ((kk >> 6) & 63) - 32, dz = (kk & 63) - 32, q = dx * dx + dz * dz; if (q > r2) r2 = q; } } base.reach = Math.sqrt(r2); }
+  { const K0 = model.m.k, V0 = model.m.v; let r2 = 1, top = 1; for (let i = 0; i < K0.length; i++) { const kk = K0[i], y = (kk >> 12) - 32; if (y > top) top = y; if ((V0[i] & 7) === 2 && y >= 2) { const dx = ((kk >> 6) & 63) - 32, dz = (kk & 63) - 32, q = dx * dx + dz * dz; if (q > r2) r2 = q; } } base.reach = Math.sqrt(r2); base.top = top + 1; }   // top: crown height above the base (LOD treesIn)
   if (!wet && inst.shape !== 'mushroom' && inst.shape !== 'shrub' && (inst.age ?? 1) >= 0.5) { base.roots = compileModel(buildRoots(Object.assign({ giant }, inst), r0, { ground: () => 0, ext: EXT })); base.n += colsSize(base.roots); }
   poolPut(pk, base);
   return base;
@@ -283,12 +283,29 @@ function treeAnchor(ctx, W, x, z, layer) {
     cols = [compileModel(buildRoots(Object.assign({ giant }, inst), r, { ground, water: bank ? water : null, rock, stone, ext: EXT })), base.cols];   // roots first, trunk last
   } else cols = base.roots ? [base.roots, base.cols] : [base.cols];
   const fam = inst.family || '', sap = BY_NAME[fam + '_sapling'];
-  a = { ax: x, az: z, ay: smp.y + 1, cols, rot, mir, ext: EXT, species: inst, reach: base.reach + 0.5, age: inst.age ?? 1, layer,
+  a = { ax: x, az: z, ay: smp.y + 1, cols, rot, mir, ext: EXT, species: inst, reach: base.reach + 0.5, top: base.top ?? 8, age: inst.age ?? 1, layer,
     conifer: inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam), log: inst.log, leaves: inst.leaves[0], litter: litterFor(fam, x, z),
     sapling: sap !== undefined && BLOCKS[sap] && BLOCKS[sap].shape === 'cross' ? sap : 0, dry: kind === 'savanna' || kind === 'desert' || kind === 'badlands' };
   map.set(key, a);
   return a;
 }
+// LOD: the trees standing in [x0, x1) x [z0, z1), from the exact placement chunk generation uses (canopy and giant
+// layers; the understory does not read from afar), so a far tree stands where its voxel tree will.
+// gen: the WorldGen (its flora view of a column). -> [{ x, z, y (base), top (crown top y), r (crown reach), leaves, log (block ids), conifer, giant }]
+export function treesIn(gen, x0, z0, x1, z1) {
+  if (!gen?._floraView || !gen.col) return [];
+  if (!LEAFY || BLOCKS.length !== tablesLen) { tables(); tablesLen = BLOCKS.length; }
+  const W = world(gen.seed, 0), s = W.s, out = [];
+  const ctx = { seed: gen.seed, dim: 0, sea: gen.sea ?? SEA_DEFAULT, gen, sample: (wx, wz) => gen._floraView(gen.col(wx, wz)) };
+  for (const [layer, salt, MAX] of [['g', 21, GMAX], ['t', 11, DMAX]])
+    for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
+      if (hash3(x, salt, z, s) >= MAX) continue;
+      const a = treeAnchor(ctx, W, x, z, layer);
+      if (a && a.layer !== 'u') out.push({ x: a.ax + 0.5, z: a.az + 0.5, y: a.ay, top: a.ay + (a.top ?? 8), r: a.reach, leaves: a.leaves, log: a.log, conifer: a.conifer, giant: layer === 'g' });
+    }
+  return out;
+}
+
 // a bush of the same wood (understory shrub layer)
 const bushes = new Map();
 function bushOf(S) {

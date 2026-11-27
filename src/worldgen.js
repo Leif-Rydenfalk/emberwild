@@ -6,7 +6,7 @@
 // lava at depth and duskstone below y 40. Everything that sets the surface is 2D so lodSample() is cheap.
 // Structures (rare, biome-bound ruins of a story that already happened) live in structures.js.
 import { Simplex, hash3, mulberry } from './noise.js';
-import { BY_NAME as B } from './blocks.js';
+import { BY_NAME as B, BLOCKS as BLOCK_DEFS } from './blocks.js';
 import { layoutSublayer } from './structgen/town.js';
 import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt } from './structures.js';
 import { TP } from './terrain/params.js';
@@ -506,6 +506,7 @@ export class WorldGen {
     }
     const out = { h: c.hf, r: col[0], g: col[1], b: col[2], water: c.water, biome: c.biome };
     if (c.water > c.h && BG.frozenWater(this, c)) out.ice = true;
+    const lv = BLOCK_DEFS[s]?.light; if (lv) out.glow = lv;   // LOD: emissive ground (glow moss, magma) glows far off at night
     return out;
   }
 

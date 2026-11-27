@@ -28,7 +28,9 @@ import './pets/index.js';      // pets: stats, bond, home field, lineage, horse 
 import { Sky, Particles, litAt, openLight, lightRGBAt } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
 import { AmbientFX } from './ambientfx.js';
-import { Creatures } from './creatures.js';   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
+import { Creatures } from './creatures.js';
+import { VoxelVolume } from './render/vibrant/voxels.js';   // Vibrant path (milestone a): voxel volume + ray-marched sun shadows
+import { VoxelShadowPass } from './render/vibrant/shadows.js';   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -146,6 +148,12 @@ class Game {
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
     this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
     this.grass = new Grass(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this);
+    { // Vibrant render path: the voxel volume and the low-res shadow pass ahead of the scene (off unless Graphics: Vibrant)
+      this.voxels = new VoxelVolume(this);
+      this.vibShadow = new VoxelShadowPass(this, this.voxels, this.mobile ? 1 / 3 : 0.5); this.vibShadow.enabled = false;
+      this.composer.insertPass(this.vibShadow, 0);
+      this.world.uniforms.shadowTex.value = this.vibShadow.shadowRT.texture;
+    }
     this.player = new Player(this);
     this.entities = new Entities(this);
     bootMark('lod');
@@ -277,6 +285,12 @@ class Game {
     document.documentElement.style.setProperty('--gui', this.touch ? s.gui : this.ui.guiScale(s.gui));   // 0 = auto; never larger than fits
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();
+  }
+  // the Vibrant render path is on with Graphics: Vibrant (?vibrant=1 / =0 overrides for testing)
+  vibrantOn() {
+    if (this._vibQ === undefined) { let q = null; try { q = new URLSearchParams(location.search).get('vibrant'); } catch (e) { /* no location */ } this._vibQ = q; }
+    if (this._vibQ === '1') return true; if (this._vibQ === '0') return false;
+    return (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
   }
   // renderer options from the settings baseline (src/settings_baseline.js v3), live on every change:
   // far view (+ range), cloud style, fog, volumetric, grass blades, fancy leaves, shadows / AO tier,
@@ -632,6 +646,11 @@ class Game {
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
     try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
+    if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
+      const on = this.vibShadow.enabled = this.vibrantOn();
+      u.vibOn.value = on ? 1 : 0;
+      if (on) this.voxels.update(this.mobile ? 3 : 6);
+    }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
     this.renderer.toneMappingExposure = u.exposure.value;

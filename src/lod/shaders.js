@@ -13,6 +13,8 @@ attribute vec4 tile;                      // x0, z0, cell size, texture layer (p
 attribute float tfade;                    // 0 steady, +t fading in since t, -t fading out since t (lodTime, s)
 uniform float lodTime;
 flat varying float vDF;                   // dither: >= 0 show where hash < vDF; < 0 show where hash >= -vDF
+varying float vEmi;                       // emissive ground (texel flags >> 1: its light level / 15)
+float glowOf(vec4 t) { return t.g > 0.0 ? 0.0 : floor(t.a * 0.5) / 15.0; }
 float fadeOf(float t) { if (t == 0.0) return 1.0; float f = clamp((lodTime - abs(t)) / 0.5, 0.0, 1.0); return t > 0.0 ? f : -f; }
 uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
@@ -51,7 +53,7 @@ const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE =
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
   if (t.g > 0.0) {
-    if (t.a > 0.5) return ICE;
+    if (mod(t.a, 2.0) >= 1.0) return ICE;
     wet = 1.0;
     return mix(SHALLOW, DEEP, clamp((t.g - t.r) / 20.0, 0.0, 1.0));
   }
@@ -123,7 +125,7 @@ void main() {
   float y = kind == 0 ? ya : (c1 == 1 ? max(ya, yb) : min(ya, yb));
   C = kind == 0 || ya > yb ? A : B;
   y -= skirt;
-  float wet; vCol = colOf(C, wet);
+  float wet; vCol = colOf(C, wet); vEmi = glowOf(C);
   finish(vec3(xz.x, y, xz.y), hide, wet);
 }`;
 
@@ -150,7 +152,7 @@ void main() {
   }
   if (position.z > 0.5) y -= s * 3.0 + 6.0;
   if (loadedAt(xz)) y -= 600.0;                      // only when a coarse fallback tile covers loaded voxels
-  float wet; vCol = colOf(t, wet);
+  float wet; vCol = colOf(t, wet); vEmi = glowOf(t);
   finish(vec3(xz.x, y, xz.y), false, wet);
 }`;
 
@@ -172,6 +174,7 @@ void main() {
   vFade = maskAt(sa.xy);                                          // dithers out while its chunk fades in
   finish(vec3(sa.x + r.x, y, sa.y + r.y), vFade > 0.995, 0.0);
   vDF = fadeOf(sc.z);                                             // its tile cross-fades with the tile it replaces
+  vEmi = 0.0;
   vGlow = part < 0.5 ? sc.w : sc.w * 0.4;                         // lights show mostly in the walls (windows, doorways)
 }`;
 
@@ -180,6 +183,7 @@ uniform float daylight, vibrance, time;
 uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 flat varying float vDF;
+varying float vEmi;
 ${TONE_GLSL}
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 void main() {
@@ -234,6 +238,8 @@ void main() {
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
   c = mix(c, vSky, vFog);
+  // emissive ground (glow moss, magma): its own colour, at night, through most of the haze
+  if (vEmi > 0.0) c += alb * vEmi * clamp(1.0 - daylight * 1.6, 0.0, 1.0) * 2.5 * (1.0 - vFog * 0.5);
 #ifdef STRUCT
   if (vGlow > 0.0) {
     float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);

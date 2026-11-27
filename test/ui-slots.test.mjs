@@ -825,3 +825,26 @@ test('multiplayer accounting: grouping into a free container and unwrapping it a
   assert.ok(!checkConservation(tally([{ id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }]), tally([{ id: B.bread, n: 1 }])).ok, 'a crafted basket is an item');
   assert.ok(!checkConservation(tally([{ id: B.quiver, n: 1, items: [{ id: B.arrow, n: 5 }] }]), tally([{ id: B.arrow, n: 6 }])).ok, 'no arrow from nothing');
 });
+
+test('UI sounds: slot pick and place by family, toggles on/off, buttons and sliders click, screens open and close, the recipe book pages', async () => {
+  const { SFX, SAMPLED } = await import('../src/audio/sfx.js');
+  for (const n of ['ui_click', 'ui_toggle', 'slot_pick', 'slot_place', 'ui_open', 'ui_close', 'page']) assert.ok(SAMPLED[n] || SFX[n], 'a sound for ' + n);
+  const docL = {}; const realAdd = globalThis.document.addEventListener; globalThis.document.addEventListener = (t, f) => { (docL[t] ||= []).push(f); };
+  try {
+    const { ui, p, game } = makeGame(); const heard = []; let started = 0;
+    game.audio = { play() {}, sfx: (n, o) => heard.push([n, o]), start: () => { started++; } };
+    const last = () => heard[heard.length - 1];
+    ui.inventory(); assert.equal(last()[0], 'ui_open');
+    p.inv[9] = { id: B.raw_iron, n: 3 }; ui.lastSfx = 0; ui.clickSlot(p.inv, 9, ev()); assert.deepEqual(last(), ['slot_pick', { family: 'ores' }]);
+    ui.lastSfx = 0; ui.clickSlot(p.inv, 10, ev()); assert.deepEqual(last(), ['slot_place', { family: 'ores' }]);
+    ui.lastSfx = 0; const btn = new El('button'); btn.className = 'btn'; (docL.pointerdown || []).forEach(f => f({ target: { closest: (q) => btn } }));
+    assert.equal(last()[0], 'ui_click'); assert.equal(started, 1, 'the first click wakes the audio (title screen too)');
+    ui.lastSfx = 0; (docL.change || []).forEach(f => f({ target: { type: 'range' } })); assert.equal(last()[0], 'ui_click', 'a slider let go');
+    ui.lastSfx = 0; const bookBtn = slotsOf(ui).find(e => e._cls.has('book-btn')); bookBtn.onmousedown(ev()); assert.equal(last()[0], 'page');
+    ui.close(); assert.equal(last()[0], 'ui_close');
+    Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {} }); ui.settings(() => {});
+    const t = []; ui.screen.el.walk(e => { if (e._cls.has('tog')) t.push(e); });
+    t[0].onclick(); assert.equal(last()[0], 'ui_toggle'); assert.equal(typeof last()[1].on, 'boolean');
+    game.playing = false; ui.close();
+  } finally { globalThis.document.addEventListener = realAdd; }
+});
