@@ -615,3 +615,12 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 /* the Area panel (B): numbers for the player's spot */
 .area-panel { position: absolute; left: calc(var(--gui) * 4px); top: calc(var(--gui) * 40px); display: none; min-width: calc(var(--gui) * 110px); background: rgba(16, 12, 24, 0.82); box-shadow: 0 0 0 var(--px) #000, inset 0 0 0 var(--px) #e8b85066; padding: calc(var(--gui) * 3px) calc(var(--gui) * 4px); font-size: 0.8em; text-shadow: var(--outline); pointer-events: none; }
 .area-panel b { color: var(--gold); } .area-panel .ar { display: flex; gap: calc(var(--gui) * 3px); flex-wrap: wrap; } .area-panel .ar span { flex: 1; } .area-panel .ar em { font-style: normal; color: #fff4e0; } .area-panel .ar i { width: 100%; font-size: 0.8em; color: var(--dim); font-style: normal; }
+/* the recipe book: left of the screen, tabs, search, 'can make now', entries (missing ones dim) */
+.rbook { width: calc(var(--slot) * 6 + var(--gui) * 10px); max-height: 80vh; display: flex; flex-direction: column; gap: calc(var(--gui) * 2px); padding: calc(var(--gui) * 4px); pointer-events: auto;
+  background: radial-gradient(ellipse at 50% 0%, #3a3350 0%, #2c2838 60%, #221e2c 100%); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) #8a5a1a; }
+.rbook.hidden { display: none; }
+.rb-tabs { display: flex; flex-wrap: wrap; gap: var(--px); } .rb-tab.on { background: linear-gradient(#8a7ac0, #5c5a98); outline: var(--px) solid #ffd88a; }
+.rb-head { display: flex; gap: calc(var(--gui) * 2px); align-items: center; } .rb-search { flex: 1; margin: 0; }
+.rb-list { display: grid; grid-template-columns: repeat(6, var(--slot)); overflow-y: auto; max-height: 56vh; }
+.rb-list .rb-entry { cursor: pointer; } .rb-list .rb-entry.cant { opacity: 0.45; } .rb-list .rb-entry.cant::before { content: ''; position: absolute; inset: 0; box-shadow: inset 0 0 0 var(--px) #d03a3a88; }
+.rb-empty { grid-column: 1 / -1; padding: calc(var(--gui) * 4px); }

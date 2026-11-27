@@ -965,3 +965,19 @@ test('the Area panel (B) shows numbers for the spot: comfort, magic, haunt, luck
   assert.ok(rows.every(r => /^-?[\d.]+%?$/.test(String(r.value))), 'every value a number');
   ui.toggleArea(true); ui.areaTick(); assert.match(ui.areaEl.innerHTML, /Craft: bonus chance/);
 });
+
+test('recipe book panel: the inventory and the kiln list what you can make; a click fills the grid or the furnace input', () => {
+  const { ui, p } = makeGame(); p.inv[9] = { id: B.oak_log, n: 2 }; p.inv[10] = { id: B.raw_iron ?? B.iron_ore, n: 3 }; ui.refresh();
+  assert.ok(p.seen.has(B.oak_log), 'what you hold is remembered');
+  ui.inventory(); const bk = ui.screen.recipeBook; bk.draw();
+  const cells = []; bk.el.walk(e => { if (e._cls.has('rb-entry')) cells.push(e); });
+  const planks = cells.find(c => c._stack?.id === B.oak_planks); assert.ok(planks, 'planks are listed'); assert.ok(!planks._cls.has('cant'));
+  planks.onmouseenter(); assert.match(ui.tooltip.innerHTML, /✓ 1 × Oak Log/);
+  planks.onmousedown(ev()); const grid = [...ui.watchArrs].find(a => a.length === 4 && a !== p.armor);
+  assert.equal(grid.filter(Boolean).length, 1, 'laid out in the grid'); assert.equal(ui.itemLoss, undefined);
+  ui.close();
+  const kiln = { slots: [null, null, null], burn: 0, burnMax: 0, progress: 0, xp: 0 }; ui.kilnScreen(kiln);
+  const kb = ui.screen.recipeBook; kb.draw(); const kc = []; kb.el.walk(e => { if (e._cls.has('rb-entry')) kc.push(e); });
+  const ingot = kc.find(c => !c._cls.has('cant')); assert.ok(ingot, 'something to smelt'); ingot.onmousedown(ev());
+  assert.ok(kiln.slots[0] && kiln.slots[0].n === 1, 'the input went into the kiln');
+});

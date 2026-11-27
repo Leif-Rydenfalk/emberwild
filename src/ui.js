@@ -20,6 +20,9 @@ import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_basel
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
 import { enchantPower } from './shelves.js';
+import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS } from './recipebook.js';
+import { UI_SCREENS } from './registry.js';
+import { ING_SLOTS as POT_ING_SLOTS } from './kitchen/pot.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
 import { isBasket, isCrate, roomIn, sortBasket, foodWarmth, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
@@ -636,6 +639,7 @@ export class UI {
   }
   refresh() {
     const p = this.game.player;
+    if (p?.inv) { const seen = (p.seen ||= new Set()); const add = (x) => { if (!x) return; if (Array.isArray(x.items)) x.items.forEach(add); else seen.add(x.id); }; p.inv.forEach(add); (p.offhand || []).forEach(add); add(this.cursor); }   // the recipe book unlocks by what you have held
     const now = globalThis.performance?.now?.() || 0;
     [...this.hotbar.children].forEach((el, i) => { this.fillSlot(el, p.inv[i]); el.classList.toggle('sel', i === p.sel); el.classList.toggle('pop', now - (this.pops?.[i] || -1e9) < 300); });
     if (!this.offEl) { this.offEl = $('div', 'slot off-hud'); this.hotbar.parentElement.appendChild(this.offEl); }
@@ -698,7 +702,7 @@ export class UI {
     bb.style.display = boss ? 'block' : 'none';
     if (boss) { const f = boss.health / boss.def.health; bb.querySelector('.bname').textContent = boss.def.display + (this.game.settings?.cbAids ? ' ' + Math.ceil(f * 100) : ''); bb.querySelector('.bbar div').style.width = f * 100 + '%'; }
     this.applyAccess();
-    this.powerCue(); this.deathArrow(); this.wireDeeds(); this.areaTick();
+    this.powerCue(); this.deathArrow(); this.wireDeeds(); this.areaTick(); this.hookPotBook();
     if (this.game.settingsRefreshed) { this.game.settingsRefreshed = false; this.toast('⚙ ✦'); }   // the settings baseline was applied (once)
     // after a load: tidy the inventory once the ground by the feet is there (a pile may be needed)
     if (this.needMigrate && this.game.world?.get?.(Math.floor(p.pos.x), Math.floor(p.pos.y), Math.floor(p.pos.z)) >= 0) { this.needMigrate = false; this.migrateInventory(); }
@@ -1387,25 +1391,7 @@ export class UI {
     const head = $('div', 'craft-head');
     if (armorSec) { const pv = $('div', 'avatar'); pv.innerHTML = `<div class="av-head"></div><div class="av-body"></div><div class="av-legs"></div>`; head.append(armorSec, pv); }
     const craftBox = $('div', 'craft-box'); craftBox.append($('div', 'label', title), top); head.appendChild(craftBox);
-    // recipe book: only what you have crafted yourself appears; a click lays it out from your inventory
-    const bookBtn = $('div', 'slot book-btn'); bookBtn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
-    const book = $('div', 'recipe-book hidden');
-    const fits = (r) => r.shapeless ? r.shapeless.length <= w * w : r.pattern.length <= w && Math.max(...r.pattern.map(x => x.length)) <= w;
-    const drawBook = () => {
-      book.innerHTML = '';
-      const known = p.known || new Set(), seen = new Set();
-      for (const r of RECIPES) {
-        if (!known.has(r.out) || seen.has(r.out + ':' + (r.pattern || r.shapeless).join()) || !fits(r)) continue;
-        seen.add(r.out + ':' + (r.pattern || r.shapeless).join());
-        const el = this.slotEl({ id: r.out, n: r.n });
-        el.classList.toggle('cant', !this.canLayOut(r, w));
-        el.onmousedown = (e) => { e.preventDefault(); this.watch('book', () => this.layOut(r, grid, w)); recompute(); g.redraw(); this.refresh(); this.clickSfx(); };
-        book.appendChild(el);
-      }
-    };
-    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
-    head.appendChild(bookBtn);
-    panel.append(head, book, this.playerInvSection(redraws));
+    panel.append(head, this.playerInvSection(redraws));
     const fxp = size === 2 ? this.fxPanelEl() : null;   // the player's own inventory: active effects listed on the left
     if (size === 2 && p.mode === 'creative') {   // back to the creative tabs
       const b = $('div', 'slot book-btn creative-btn'); b.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.grass ?? 1) }));
@@ -1413,6 +1399,13 @@ export class UI {
     }
     let holder = panel; if (fxp) { holder = $('div', 'inv-holder'); holder.append(fxp.el, panel); }
     const scr = this.show(holder);
+    // the recipe book: everything this grid can make that you have met an ingredient of; a click lays it out
+    { const bk = this.recipeBookEl(craftEntries(w), { station: () => grid, apply: (e) => { this.layOut(e.r, grid, w); recompute(); g.redraw(); } }); bk.el.classList.add('hidden');
+      const bookBtn = $('div', 'slot book-btn'); bookBtn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
+      bookBtn.onmousedown = (e) => { e.preventDefault(); bk.el.classList.toggle('hidden'); bk.draw(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
+      head.appendChild(bookBtn);
+      const wrapBook = $('div', 'inv-holder'); wrapBook.append(bk.el); const par = holder.parentElement; if (holder === panel && par?.insertBefore) { par.insertBefore(wrapBook, holder); wrapBook.appendChild(panel); } else if (holder !== panel) holder.insertBefore?.(bk.el, holder.firstChild);
+      scr.recipeBook = bk; }
     if (fxp) { scr.fxPanel = fxp.draw; fxp.draw(effectRows(p.fx, (this.fxMax ||= {}))); }
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i, src = arr, si = i) => {
@@ -1448,6 +1441,69 @@ export class UI {
     for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
   }
 
+  // ---------- the recipe book (src/recipebook.js): tabs, search, 'can make now', click to fill, missing in red ----------
+  recipeBookEl(entries, o = {}) {
+    const p = this.game.player, el = $('div', 'rbook'), tabs = $('div', 'rb-tabs'), list = $('div', 'rb-list'), search = $('input', 'rb-search');
+    search.placeholder = 'Search'; search.spellcheck = false; search.addEventListener?.('keydown', e => { if (e.key !== 'Escape') e.stopPropagation?.(); });
+    const st = (this.rbState ||= { tab: 'All', craftableOnly: false });
+    const only = $('button', 'btn small rb-only tog', '');
+    const draw = () => {
+      tabs.innerHTML = ''; for (const c of CATS) { const t = $('button', 'btn small rb-tab' + (st.tab === c ? ' on' : ''), esc(c)); t.onclick = () => { st.tab = c; draw(); }; tabs.appendChild(t); }
+      only.textContent = st.craftableOnly ? 'Can make now: ON' : 'Can make now: OFF';
+      const have = haveOf(p.inv, p.offhand, ...(o.station ? [o.station()] : []));
+      const rows = bookList(entries, { seenIds: p.seen, known: p.known, have, tab: st.tab, query: search.value || '', craftableOnly: st.craftableOnly });
+      list.innerHTML = '';
+      for (const e of rows.slice(0, 240)) {
+        const cell = this.slotEl({ id: e.out, n: e.n }, 'rb-entry' + (e.ok ? '' : ' cant'));
+        cell.onmouseenter = () => {
+          const L = [{ text: e.name + (e.n > 1 ? ` ×${e.n}` : ''), color: '#ffe08a' }, ...e.parts.map(g => ({ text: `${g.got >= g.n ? '✓' : '✗'} ${g.n} × ${g.ids.slice(0, 3).map(id => ITEMS[id]?.display || '?').join(' or ')}${g.ids.length > 3 ? ' or …' : ''}`, color: g.got >= g.n ? '#7cf07c' : '#ff6a5a' }))];
+          if (e.effects?.length) L.push({ text: 'Eating gives: ' + e.effects.join(', '), color: '#e8c070' });
+          if (e.fuel?.length) L.push({ text: 'Fuel: ' + e.fuel.map(id => ITEMS[id]?.display).join(', '), dim: true });
+          this.tooltip.innerHTML = renderLines(L); this.tooltip.style.display = 'block'; this.placeTip();
+        };
+        cell.onmouseleave = () => this.hideTip(true);
+        cell.onmousedown = (ev) => { ev.preventDefault?.(); if (o.apply) { this.watch('book', () => o.apply(e)); this.clickSfx('page'); this.refresh(); draw(); } };
+        list.appendChild(cell);
+      }
+      if (!rows.length) list.appendChild($('div', 'dim rb-empty', st.craftableOnly ? 'Nothing you can make right now.' : 'Hold an ingredient to learn what it makes.'));
+    };
+    only.onclick = () => { st.craftableOnly = !st.craftableOnly; draw(); };
+    search.oninput = draw;
+    const head = $('div', 'rb-head'); head.append(search, only);
+    el.append(tabs, head, list); draw();
+    return { el, draw };
+  }
+  // the cooking pot (kitchen package) gets the same recipe book: named dishes, what goes in, what eating them gives
+  hookPotBook() {
+    const f = UI_SCREENS.kitchen_pot; if (!f || f.withBook) return;
+    const ui = this, w = function (game, be, ...rest) { const r = f.call(this, game, be, ...rest); if (ui.screen && be?.slots) ui.attachRecipeBook(ui.screen, potEntries(), { station: () => be.slots, apply: (e) => { ui.fillFrom(e, be.slots, 0, POT_ING_SLOTS); ui.screen?.redraw?.(); } }); return r; };
+    w.withBook = true; w.audioOpen = f.audioOpen; UI_SCREENS.kitchen_pot = w;
+  }
+  // a recipe book button and its panel at the left of a screen's panel
+  attachRecipeBook(scr, entries, o = {}) {
+    const book = this.recipeBookEl(entries, o); book.el.classList.add('hidden');
+    const btn = $('div', 'slot book-btn'); btn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
+    btn.onmousedown = (e) => { e.preventDefault?.(); book.el.classList.toggle('hidden'); book.draw(); this.lastSfx = 0; this.clickSfx('page'); };
+    const panel = scr.el.children?.[0]; if (panel) { if (scr.el.insertBefore) { const holder = $('div', 'inv-holder'); scr.el.insertBefore(holder, panel); holder.append(book.el, panel); } if (panel.insertBefore) panel.insertBefore(btn, panel.firstChild); else panel.appendChild(btn); }
+    const old = scr.redraw; scr.redraw = () => { old?.(); if (!book.el.classList.contains('hidden')) book.draw(); };
+    scr.recipeBook = book; return book;
+  }
+  // move what a recipe needs from the inventory into station slots (furnace input, pot ingredients)
+  fillFrom(entry, slots, from, to) {
+    const p = this.game.player;
+    for (const g of entry.groups) {
+      let need = g.n;
+      for (const id of g.ids) {
+        while (need > 0 && p.count(id) > 0) {
+          let i = -1; for (let k = from; k < to; k++) if (slots[k] && slots[k].id === id && slots[k].n < (ITEMS[id].maxStack || 64)) { i = k; break; }
+          if (i < 0) for (let k = from; k < to; k++) if (!slots[k]) { i = k; break; }
+          if (i < 0) return;
+          p.take(id, 1); if (slots[i]) slots[i].n++; else slots[i] = { id, n: 1 }; need--;
+        }
+        if (need <= 0) break;
+      }
+    }
+  }
   // ---------- piles (src/pile.js) ----------
   // stacks nobody has room for: into a pile by the feet (counted as leaving the slots); a plain drop only when no pile can stand anywhere
   overflow(stacks) {
@@ -1596,6 +1652,7 @@ export class UI {
     redraws.push(inG.redraw, fuelG.redraw, outG.redraw, gauges);
     panel.append($('div', 'label', 'Kiln'), mid, this.playerInvSection(redraws));
     const scr = this.show(panel);
+    this.attachRecipeBook(scr, smeltEntries(), { station: () => slots, apply: (e) => { this.fillFrom(e, slots, 0, 1); scr.redraw?.(); } });   // smelting: click puts the input in
     scr.redraw = () => redraws.forEach(f => f());
     // per frame: the gauges move; the slots are redrawn only when the kiln changed them (keeps hover and tooltips)
     let sig = '';

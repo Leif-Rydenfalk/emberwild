@@ -1,0 +1,29 @@
+// The recipe book (src/recipebook.js): entries per station, unlock by holding an ingredient, what can be made now.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+await import('../src/gameplay_blocks.js');
+const { BY_NAME: B } = await import('../src/blocks.js');
+const R = await import('../src/recipes.js'); R.finalizeRecipes?.();
+const RB = await import('../src/recipebook.js');
+
+test('crafting: a recipe appears once you have held one of its ingredients; craftable now when you carry enough', () => {
+  const all = RB.craftEntries(3), planks = all.find(e => e.out === B.oak_planks);
+  assert.ok(planks && all.find(e => e.out === B.crafting_table));
+  assert.deepEqual(RB.bookList(all, { seenIds: new Set(), known: new Set(), have: new Map() }), [], 'nothing met: an empty book');
+  const seen = new Set([B.oak_log]), list = RB.bookList(all, { seenIds: seen, known: new Set(), have: RB.haveOf([{ id: B.oak_log, n: 1 }]) });
+  assert.ok(list.some(e => e.out === B.oak_planks && e.ok), 'planks: can make now');
+  const table = RB.bookList(all, { seenIds: new Set([B.oak_planks]), known: new Set(), have: RB.haveOf([{ id: B.oak_planks, n: 2 }]), query: 'crafting' });
+  const t = table.find(e => e.out === B.crafting_table); assert.ok(t && !t.ok, 'seen but short'); assert.ok(t.parts.some(g => g.got < g.n), 'the missing part is marked');
+  assert.ok(!RB.bookList(all, { seenIds: new Set([B.oak_planks]), known: new Set(), have: RB.haveOf([{ id: B.oak_planks, n: 2 }]), craftableOnly: true }).some(e => e.out === B.crafting_table), 'can-make-now hides it');
+  assert.ok(RB.craftEntries(2).every(e => e.r.shapeless ? e.r.shapeless.length <= 4 : e.r.pattern.length <= 2), 'the 2x2 book only lists what fits');
+  assert.ok(RB.bookList(all, { seenIds: seen, known: new Set(), have: new Map(), tab: 'Blocks' }).every(e => e.cat === 'Blocks'));
+});
+
+test('furnace and cooking pot books: smelting with a fuel hint; named dishes with what goes in and what eating gives', () => {
+  const sm = RB.smeltEntries(); const iron = sm.find(e => e.groups[0].ids.includes(B.raw_iron ?? B.iron_ore)); assert.ok(iron && iron.fuel.length);
+  const pot = RB.potEntries(); const stew = pot.find(e => e.name === 'Beef Stew');
+  assert.ok(stew && stew.groups.length >= 3 && stew.effects.some(t => /Comfort/.test(t)));
+  const have = RB.haveOf([{ id: B.raw_beef, n: 1 }, { id: B.carrot, n: 1 }, { id: B.potato, n: 1 }]);
+  assert.ok(RB.bookList(pot, { seenIds: new Set([B.carrot]), known: new Set(), have }).find(e => e.name === 'Beef Stew').ok, 'beef, carrot and potato make the stew');
+  assert.ok(RB.haveOf([{ id: B.food_bunch, n: 1, items: [{ id: B.carrot, n: 3 }] }]).get(B.carrot) === 3, 'what is in a bunch counts');
+});
