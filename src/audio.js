@@ -643,7 +643,7 @@ export class Audio {
     // swimming: one stroke sound per stroke (the synth's water)
     if (p.inWater && !p.onGround) {
       this.swimDist = (this.swimDist || 0) + Math.hypot(p.vel?.x || 0, p.vel?.y || 0, p.vel?.z || 0);
-      if (this.swimDist > 1.1) { this.swimDist = 0; materialSound(this, 'water', p.headInWater ? 'step' : 'place', { vol: p.headInWater ? 0.05 : 0.08, pitch: 0.9 + Math.random() * 0.2 }); }
+      if (this.swimDist > 1.1) { this.swimDist = 0; this.sfx('swim', {}); }   // a stroke per stroke (real recordings)
     } else this.swimDist = 0;
     // falling into water
     const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) this.sfx('splash', { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;

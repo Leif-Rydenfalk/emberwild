@@ -154,11 +154,11 @@ export class CaveScape {
     if (f && !env.exposed && (game.world.dim | 0) === 0) {
       // the way toward the biggest far air: the cavern's airy roar and drips come through the tunnel mouth
       if (f.way?.pos && f.far > 40) want.cue = { pos: f.way.pos, level: Math.min(0.08, 0.012 + Math.sqrt(f.way.far) * 0.0015), cat: 'amb_8', sample: 'loop_drips', f: 1200 + Math.min(3000, f.way.far) };
-      if (f.water?.pos && f.water.d > 3) want.cuewater = { pos: f.water.pos, level: 0.05 * Math.max(0.2, 1 - f.water.d / 40), cat: 'amb_4', sample: 'loop_stream', f: 2500 };
+      if (f.water?.pos && f.water.d > 3) want.cuewater = { pos: f.water.pos, level: 0.05 * Math.max(0.2, 1 - f.water.d / 40), sample: 'water_river', f: 2500 };
       if (f.lava?.pos && f.lava.d > 3) want.cuelava = { pos: f.lava.pos, level: 0.05 * Math.max(0.2, 1 - f.lava.d / 40), cat: 'amb_7', sample: 'bed_lava', f: 1500 };
     } else if (s && !env.exposed && (game.world.dim | 0) === 0) {
       if (s.best) { const i = this.rays.indexOf(s.best), d = Math.min(14, s.best.free * 0.5); want.cue = { pos: { x: x + DIRS[i][0] * d, y: y + DIRS[i][1] * d, z: z + DIRS[i][2] * d }, level: Math.min(0.07, 0.012 + s.best.free * 0.0012), cat: 'amb_8', sample: 'loop_drips', f: 1400 + s.best.free * 40 }; }
-      if (s.water && s.water.fd > 3) { const i = this.rays.indexOf(s.water), d = Math.min(12, s.water.fd); want.cuewater = { pos: { x: x + DIRS[i][0] * d, y: y + DIRS[i][1] * d, z: z + DIRS[i][2] * d }, level: 0.04 * (1 - s.water.fd / RAY_MAX), cat: 'amb_4', sample: 'loop_stream', f: 2500 }; }
+      if (s.water && s.water.fd > 3) { const i = this.rays.indexOf(s.water), d = Math.min(12, s.water.fd); want.cuewater = { pos: { x: x + DIRS[i][0] * d, y: y + DIRS[i][1] * d, z: z + DIRS[i][2] * d }, level: 0.04 * (1 - s.water.fd / RAY_MAX), sample: 'water_river', f: 2500 }; }
       if (s.lava && s.lava.fd > 3) { const i = this.rays.indexOf(s.lava), d = Math.min(12, s.lava.fd); want.cuelava = { pos: { x: x + DIRS[i][0] * d, y: y + DIRS[i][1] * d, z: z + DIRS[i][2] * d }, level: 0.04 * (1 - s.lava.fd / RAY_MAX), cat: 'amb_7', sample: 'bed_lava', f: 1500 }; }
     }
     this.mouths.forEach((m, k) => { if (k < 2) want['mouth' + k] = { pos: m, level: Math.min(0.06, 0.015 + m.size * 0.0015), cat: 'amb_8', sample: 'bed_cave', f: 900, rate: 0.8, maxD: 40 }; });

@@ -22,8 +22,9 @@ if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // mea
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
+const WATER = process.argv.includes('--water');
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
-const out = resolve(args[0] || resolve(HERE, TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : '../../dist/audio-reel.wav'));
+const out = resolve(args[0] || resolve(HERE, TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
 const a = new Audio(); a.start();
 const ctx = a.ctx;
@@ -59,7 +60,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else {
+if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -87,6 +88,27 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
 }
 const END = 60;
 
+function waterReel() {
+  // brook -> river -> lake -> sea shore -> surf -> under water
+  let mode = 'brook';
+  const W = B.water_flow_2, still = B.water;
+  rooms.water = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 57) return B.stone;
+    if (mode === 'brook') return (y === 59 || y === 60) && x >= 4 && x <= 5 ? W : y <= 60 ? B.grass : 0;
+    if (mode === 'river') return y >= 56 && y <= 60 && x >= 4 && x <= 14 ? W : y <= 60 ? B.grass : 0;
+    if (mode === 'lake' || mode === 'shore' || mode === 'surf') return y <= 60 && x >= 3 ? still : y <= 60 ? B.sand : 0;
+    return y <= 66 ? still : 0; }, sky: true };
+  const col = { brook: { river: false }, river: { river: true }, lake: {}, shore: { ocean: false }, surf: {} };
+  game.gen.column = () => ({ biome: mode === 'shore' || mode === 'surf' ? 'beach' : 'forest', climate: { temp: 0.6 }, h: 60, river: mode === 'river', ocean: mode === 'shore' || mode === 'surf' });
+  const set = (m) => () => { mode = m; room = 'water'; player.pos.y = m === 'under' ? 62 : 61; player.headInWater = m === 'under'; player.inWater = m === 'under'; game.time = 4000; };
+  const walk = (n, fam) => { for (let k = 0; k < n; k++) add(0.5, () => materialSound(a, fam, 'step', {})); };
+  section('brook'); add(0, set('brook')); walk(20, 'grass');
+  section('river'); add(0, set('river')); walk(20, 'grass');
+  section('lake'); add(0, set('lake')); walk(18, 'sand');
+  section('sea shore'); add(0, set('shore')); for (let k = 0; k < 18; k++) add(0.5, () => { a.ambience.env.coast = 0.5; });
+  section('surf'); add(0, set('surf')); for (let k = 0; k < 14; k++) add(0.5, () => { a.ambience.env.coast = 0.9; });
+  section('under water'); add(0, set('under')); for (let k = 0; k < 14; k++) add(0.5, () => { if (k % 3 === 0) a.sfx('swim', {}); });
+  add(0, () => {}); void col;
+}
 function worldReel() {
   let biome = 'forest';
   game.gen.column = () => ({ biome, climate: { temp: biome === 'desert' ? 0.95 : 0.6 }, h: 60, ocean: false, river: false });

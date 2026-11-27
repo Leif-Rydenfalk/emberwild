@@ -2,7 +2,7 @@
 // per play (never the same file twice in a row), with +-4 % pitch and +-2 dB of variation. Until a category
 // has loaded (or when files are unavailable), callers fall back to the soft synthesis.
 export const SAMPLE_BASE = globalThis.EW_SFX_BASE ?? '/assets/sfx/';
-const EAGER = ['steps', 'blocks', 'ui', 'items'];
+const EAGER = ['steps', 'blocks', 'ui', 'items', 'water'];
 
 // material family -> action -> layers [sample, rate, gain]
 export const MATERIAL_SAMPLES = {
@@ -31,7 +31,7 @@ export const MATERIAL_SAMPLES = {
   fungal:     { step: [['step_mud', 1.15, 0.7]], dig: [['slime', 1.2, 0.5]], break: [['slime', 1, 0.7]], place: [['step_mud', 1.1, 0.8]] },
   soulsilt:   { step: [['step_sand', 0.85, 1]], dig: [['step_sand', 0.9, 1]], break: [['step_sand', 0.8, 1], ['dig_soft', 0.9, 0.4]], place: [['step_sand', 0.9, 1]] },
   cloudstone: { step: [['step_wool', 0.8, 0.9]], dig: [['step_snow', 0.9, 0.8]], break: [['step_snow', 0.8, 1], ['dig_soft', 0.9, 0.4]], place: [['step_wool', 0.85, 1]] },
-  water:      { step: [['splash_small', 1.2, 0.35]], dig: [['splash_small', 1.1, 0.4]], break: [['splash_small', 1, 0.5]], place: [['splash', 1, 0.5]] },
+  water:      { step: [['water_step', 1, 0.8]], dig: [['water_step', 1.1, 0.8]], break: [['water_splash', 1.1, 0.6]], place: [['water_splash', 1, 0.6]] },
   lava:       { step: [['step_mud', 0.7, 0.6]], dig: [['step_mud', 0.7, 0.8]], break: [['slime', 0.6, 0.6]], place: [['slime', 0.6, 0.6]] },
   fire:       { step: [['step_leaves', 1.3, 0.4]], dig: [['step_leaves', 1.4, 0.5]], break: [['step_leaves', 1.2, 0.6]], place: [['step_leaves', 1.3, 0.4]] },
 };

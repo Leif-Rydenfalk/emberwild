@@ -262,8 +262,8 @@ export const SAMPLED = {
   hurt: (o) => L([['hit_heavy', 0.92, 1]], 0.2 + Math.min(0.18, (o.size ?? 3) / 30)),
   hit: () => L([['hit', 1, 1]], 0.26),
   crit: () => L([['hit_heavy', 1.08, 1], ['ui_glass', 1.5, 0.12]], 0.3),
-  splash: (o) => L([['splash', 1, 1]], 0.22 + 0.06 * (o.size ?? 1)),
-  swim: () => L([['splash_small', 1.05, 1]], 0.08),
+  splash: (o) => L([['water_splash', 1, 1]], 0.2 + 0.05 * (o.size ?? 1)),
+  swim: () => L([['water_stroke', 1, 1]], 0.07),
   door: (o) => { const d = o.def || {}, open = !!(d.door?.open ?? d.trapdoor?.open ?? d.gate?.open), r = d.trapdoor ? 1.3 : d.gate ? 1.15 : 1;
     return L(open ? [['door_open', r, 1]] : [['door_close', r, 1]], 0.26); },
   arrowhit: () => L([['chop', 1, 1]], 0.24),

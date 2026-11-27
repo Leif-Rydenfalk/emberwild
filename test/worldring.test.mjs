@@ -1,0 +1,93 @@
+// The real streaming path (src/world.js + src/worker.js in worker threads, wasm core): a 3x3 ring around spawn
+// loads, block data reaches the main thread for every column the 2x2 group meshes draw (world.get never -1 for
+// a drawn column), walking and raycasting cross column borders, a dug block never lights up brighter than its
+// surroundings, and re-meshed groups never reference an empty light volume.
+import test, { after } from 'node:test';
+import assert from 'node:assert/strict';
+import { Worker as WT } from 'node:worker_threads';
+import * as THREE from '../vendor/three.module.js';
+import { BLOCKS, BY_NAME as B } from '../src/blocks.js';
+import '../src/gameplay_blocks.js';
+import * as WG from '../src/worldgen.js';
+import { move, raycast } from '../src/physics.js';
+
+// browser-style module Worker on top of worker_threads
+const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
+globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
+import(workerData.url).then(() => parentPort.on('message', (d) => globalThis.onmessage && globalThis.onmessage({ data: d })));`;
+globalThis.Worker = class {
+  constructor(url) { this.w = new WT(BOOT, { eval: true, workerData: { url: String(url) } }); this.w.on('message', (d) => this.onmessage && this.onmessage({ data: d })); this.w.on('error', (e) => this.onerror && this.onerror(e)); }
+  postMessage(m, t) { this.w.postMessage(m, t); }
+  terminate() { return this.w.terminate(); }
+};
+const { World } = await import('../src/world.js');
+
+const seed = 42, gen = new WG.WorldGen(seed), sp = gen.spawnPoint(0);
+const game = { scene: new THREE.Scene(), renderer: null, camera: new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000), settings: {}, gen,
+  player: { pos: new THREE.Vector3(sp[0], sp[1], sp[2]), vel: new THREE.Vector3(), yaw: 0 } };
+game.camera.position.copy(game.player.pos);
+const world = new World(game);
+after(() => Promise.all(world.workers.map(w => w.terminate())));
+world.setAtlas(null);
+world.init(seed, []);
+world.setDim(0);
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+const pcx = Math.floor(sp[0] / 16), pcz = Math.floor(sp[2] / 16);
+const ring = [];
+for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) ring.push([pcx + dx, pcz + dz]);
+async function settle(ms = 120000, until = () => ring.every(([x, z]) => world.chunks.has(world.key(x, z))) && !world.swapQ.size && !world.stats.inflight) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { world.update(game.player.pos.x, game.player.pos.z, game.player.pos.y); world.pump(4); if (until()) return true; await sleep(15); }
+  return false;
+}
+
+test('3x3 ring: every column that is drawn has its block data (no invisible walls)', async () => {
+  assert.ok(await settle(), 'ring loaded');
+  for (const [cx, cz] of ring) {
+    const c = world.chunks.get(world.key(cx, cz));
+    assert.ok(c.secs.size > 0, `column ${cx},${cz} has sections`);
+    const y = world.top(cx * 16 + 8, cz * 16 + 8);
+    assert.ok(y > -1, `column ${cx},${cz} surface found`);
+    assert.ok(world.get(cx * 16 + 8, y, cz * 16 + 8) > 0, `world.get on column ${cx},${cz}`);
+  }
+  // every column of a drawn 2x2 group that has data is ready
+  for (const g of world.groups.values()) for (const [mx, mz] of g.members) { const c = world.cols.get(world.key(mx, mz)); if (c?.gotData) assert.ok(c.ready, `group member ${mx},${mz} ready`); }
+});
+
+test('walking and raycasting across a column border', async () => {
+  const x0 = (pcx + 1) * 16 - 4, z = pcz * 16 + 8;
+  let y = -1; for (let x = x0; x < x0 + 8; x++) y = Math.max(y, world.top(x, z));
+  y += 1;
+  const L = [];
+  for (let x = x0 - 1; x < x0 + 9; x++) { L.push([x, y, z, B.stone]); for (let k = 1; k <= 3; k++) L.push([x, y + k, z, 0]); }
+  world.setMany(L);
+  const e = { pos: new THREE.Vector3(x0 + 0.5, y + 1, z + 0.5), w: 0.6, h: 1.8 };
+  for (let i = 0; i < 80; i++) move(world, e, 0.1, -0.08, 0, 0.6);
+  assert.ok(e.pos.x > (pcx + 1) * 16 + 2, `walked across the border to x=${e.pos.x.toFixed(2)}`);
+  const hit = raycast(world, new THREE.Vector3(e.pos.x - 3, y + 2.5, z + 0.5), new THREE.Vector3(1, -0.4, 0).normalize(), 12, (d) => d.solid);
+  assert.ok(hit && hit.id > 0, 'ray hits a real block across the border');
+});
+
+test('digging: the instant section mesh never lights up brighter than its surroundings', async () => {
+  const x = pcx * 16 + 8, z = pcz * 16 + 8, y = world.top(x, z) - 2;
+  let around = 0;
+  for (let dx = -3; dx <= 3; dx++) for (let dy = -3; dy <= 3; dy++) for (let dz = -3; dz <= 3; dz++) { const v = world._light(x + dx, y + dy, z + dz); if (v > 0) around = Math.max(around, v >> 4, v & 15); }
+  world.setMany([[x, y, z, 0]]);
+  const ov = world.overrides.get(Math.floor(x / 16) + ',' + Math.floor(z / 16) + ',' + Math.floor(y / 16));
+  assert.ok(ov, 'instant override shown');
+  let mx = 0;
+  for (const m of ov.meshes) { const lt = m.geometry.attributes.lt.array; for (let i = 0; i < lt.length; i++) mx = Math.max(mx, lt[i]); }
+  assert.ok(mx <= around * 17 + 1, `override light ${mx / 17} <= surroundings ${around}`);
+});
+
+test('re-meshed groups never reference an empty light volume', async () => {
+  for (let k = 0; k < 3; k++) { world.remeshAll(); await settle(60000, () => !world.stats.inflight && !world.swapQ.size); }
+  const filled = world.lv?.filled || new Set();
+  let n = 0;
+  for (const g of world.groups.values()) for (const m of g.meshes) {
+    const ls = m.geometry.attributes.ls?.array, fx = m.geometry.attributes.fx.array;
+    if (!ls) continue;
+    for (let v = 0; v < ls.length; v++) if (fx[v * 2] === 0) { n++; assert.ok(filled.has(ls[v]), `volume-lit vertex uses slot ${ls[v]} with no volume`); }
+  }
+  assert.ok(n > 0, 'volume-lit faces checked');
+});

@@ -18,7 +18,7 @@ const BIRD_TO_SPECIES = {
 export const CAT = { NONE: 0, FLOW: 1, STILL: 2, LAVA: 3, FIRE: 4, FURNACE: 5, PORTAL: 6, BEACON: 7, LEAVES: 8, DEEP: 9, CRYSTAL: 10, PLANT: 11 };
 const NCAT = 12;
 const SYNTH_ONESHOTS = false;      // the synthesized wildlife and cave one-shots are dormant (Leif: mostly silence)
-const LOOPS = { wind: 'loop_wind', rain: 'loop_rain', water: 'loop_stream', ocean: 'loop_waves', crickets: 'loop_crickets', drips: 'loop_drips' };
+const LOOPS = { wind: 'loop_wind', rain: 'loop_rain', water: 'water_river', ocean: 'water_shore', crickets: 'loop_crickets', drips: 'loop_drips' };
 export function categoryOf(d) {
   if (!d || !d.name) return CAT.NONE;
   const n = d.name;
@@ -78,7 +78,7 @@ export class Ambience {
 
   // ---------- sampling ----------
   scan(game, n) {
-    const p = game.player.pos, w = game.world;
+    const p = game.player.pos, w = game.world; this.game_world = w;
     for (let k = 0; k < n; k++) {
       const dx = (R() * 2 - 1) * 18, dy = (R() * 2 - 1) * 12, dz = (R() * 2 - 1) * 18;
       const x = Math.floor(p.x + dx), y = Math.floor(p.y + 1 + dy), z = Math.floor(p.z + dz);
@@ -88,6 +88,8 @@ export class Ambience {
       const s = this.src[c]; s.n++; s.sx += x + 0.5; s.sy += y + 0.5; s.sz += z + 0.5;
       if (c === CAT.FIRE || c === CAT.FURNACE || c === CAT.LAVA || c === CAT.PORTAL || c === CAT.BEACON || c === CAT.CRYSTAL) {
         if (!s.pts.some(q => q[0] === x && q[1] === y && q[2] === z)) { if (s.pts.length >= 4) s.pts.shift(); s.pts.push([x, y, z, 0]); }
+      } else if ((c === CAT.FLOW || c === CAT.STILL) && !s.pts.some(q => Math.abs(q[0] - x) + Math.abs(q[2] - z) < 5)) {   // water: points spread out along it
+        if (s.pts.length >= 10) s.pts.shift(); s.pts.push([x, y, z, 0, BLOCKS[this.game_world?.get?.(x, y, z)]?.name === 'water_fall' ? 1 : 0]);
       }
     }
   }
@@ -167,16 +169,25 @@ export class Ambience {
     const cand = L.beds.map(x => ({ ...x, kind: x.key }));
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
-    // water (Leif: rivers must play): rivers are mostly still water in a river column, so the river plays at the
-    // nearest flowing water or at the river's water; lakes lap gently; the sea is the shore bed below
+    // water (Leif: real, soothing water): recordings at the water itself. Up to three emitters along the river or
+    // brook (the nearest water points, spread out), falls where water falls, lakes lap at their still water, the
+    // shore by how near the coast is (gentle waves, then surf), all with distance low-pass (bed()).
     const fl = s[CAT.FLOW], st = s[CAT.STILL], riverHere = e.river > 0.2 && st.w > 0.03 && !e.under;
-    const riverLv = Math.max(fl.w * 0.12, riverHere ? 0.05 * Math.min(1, 0.4 + st.w * 3) : 0);
-    cand.push({ kind: 'water', cat: 'amb_4', sample: 'loop_stream', level: riverLv, pos: fl.w > 0.02 ? fl : riverHere ? st : null, f: 6000 });
-    cand.push({ kind: 'lake', cat: 'amb_4', sample: 'loop_stream', level: !riverHere && st.w > 0.06 && e.coast < 0.3 && !e.under ? 0.025 * Math.min(1, st.w * 2.5) : 0, pos: st.w > 0.06 ? st : null, f: 700, rate: 0.8 });
-    cand.push({ kind: 'ocean', cat: 'amb_5', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
+    const near = (pts) => pts.map(q => ({ q, d: Math.hypot(q[0] + 0.5 - e.x, q[2] + 0.5 - e.z) })).sort((a, b) => a.d - b.d);
+    const running = near([...fl.pts, ...(riverHere ? st.pts : [])]).slice(0, 3), big = fl.w > 0.12 || riverHere;
+    for (let k = 0; k < 3; k++) {
+      const r = running[k];
+      cand.push({ kind: 'water' + k, sample: big ? 'water_river' : 'water_brook', level: r && !e.under ? (big ? 0.045 : 0.035) * (k ? 0.7 : 1) : 0, pos: r ? { x: r.q[0] + 0.5, y: r.q[1] + 0.8, z: r.q[2] + 0.5 } : null, f: 7500, dist: true });
+    }
+    const falls = fl.pts.find(q => q[4]);
+    cand.push({ kind: 'falls', sample: 'water_falls', level: falls && !e.under ? 0.05 : 0, pos: falls ? { x: falls[0] + 0.5, y: falls[1] + 0.5, z: falls[2] + 0.5 } : null, f: 7500, dist: true });
+    const lake = !riverHere && e.coast < 0.3 && !e.under ? near(st.pts)[0] : null;
+    cand.push({ kind: 'lake', sample: 'water_lake', level: lake && st.w > 0.04 ? 0.03 * Math.min(1, 0.4 + st.w * 2) : 0, pos: lake ? { x: lake.q[0] + 0.5, y: lake.q[1] + 0.8, z: lake.q[2] + 0.5 } : null, f: 6000, dist: true });
+    const shoreAt = near(st.pts)[0];
+    cand.push({ kind: 'ocean', sample: e.coast > 0.7 ? 'water_surf' : 'water_shore', level: e.coast * 0.05 * (1 - e.cave * 0.9) * (e.under ? 0.3 : 1), pos: shoreAt && e.coast > 0.2 ? { x: shoreAt.q[0] + 0.5, y: shoreAt.q[1] + 0.8, z: shoreAt.q[2] + 0.5 } : null, f: 6500, dist: true });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
-    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 5).map(c => c.key));
+    const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 6).map(c => c.key));
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
     for (const k in this.beds) if (!cand.some(c => c.kind === k)) this.bed(k, 0, {});
     this.layerShots = L.shots;
@@ -198,7 +209,8 @@ export class Ambience {
     if (!kind.startsWith('cave:')) g *= 1 - 0.92 * (A.silence || 0);         // human silence: the world falls away
     const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
     b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT * (b.norm || 1), now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
-    if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, kind === 'rush' ? 0.15 : 1);
+    const fEff = o.f && o.dist && pos ? o.f / (1 + A.dist(pos) / 14) : o.f;            // further water is darker
+    if (b.filt && fEff) b.filt.frequency.setTargetAtTime(Math.max(500, fEff), now, kind === 'rush' ? 0.15 : 1);
     if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);
   }

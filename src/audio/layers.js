@@ -57,7 +57,6 @@ export function ambientLayers(env) {
   if (!surface) return { beds, shots };
   const quiet = (env.rain > 0.5 ? 0.5 : 1) * thin;
   // falls and fast water close by
-  if ((env.flow || 0) > 0.2) bed('falls', 'bed_waterfall', 0.05 * env.flow, 8000);
   // the biome's own life by the time of day
   if (/rainforest|jungle/.test(b)) { bed('jungle', 'bed_jungle', (nightish ? 0.035 : 0.055) * quiet, 9000); if (!nightish) bed('cicadas', 'bed_cicadas', 0.012 * quiet, 9000); }
   else if (/swamp|marsh|bog|mangrove/.test(b)) { bed('frogs', 'bed_frogs', (nightish ? 0.06 : 0.02) * quiet, 8000); bed('bubbles', 'bed_bubbles', 0.02 * quiet, 4000); }
@@ -101,7 +100,7 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
       shot('forge', 'town_smithy', 0.06, 0.12, { dist: [10, 28], up: [-2, 2] }); shot('dog', 'town_dog', 0.01, 0.08, { dist: [12, 30] }); break;   // a hold-town's murmur under stone
     case 'forge': shot('forge', 'town_smithy', 0.3, 0.18, { dist: [4, 14], up: [-1, 2], burst: 3, gap: 0.55 }); bed('fire', 'bed_lava', 0.02, 1800); tone(0.012); break;
     case 'hall': case 'echo': tone(0.02 + big * 0.015); shot('drop', 'step_gravel', 0.03, 0.06, { dist: [10, 30], up: [-4, 8], rateMul: 0.8 }); break;
-    case 'water': bed('water', 'loop_stream', 0.05, 5000); tone(0.01); break;
+    case 'water': bed('water', 'water_river', 0.045, 5000); tone(0.01); break;
     case 'drip': bed('drips', 'loop_drips', 0.06, 6000); tone(0.012); break;     // dripping catacombs
     case 'lava': bed('lava', 'bed_lava', 0.06, 2500); shot('quake', 'rumble', 0.01, 0.15, { lp: 500, far: true }); break;
     case 'wind': bed('shaft', 'bed_highwind', 0.035, 2000, 0.8); break;
@@ -123,7 +122,7 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
 export const BASE_MIN = 0.006;
 export function baseBed(env, room = {}) {
   const alt = clamp(((env.y ?? 64) - 130) / 120), w = env.wind ?? 1;
-  if (env.under) return { key: 'base', cat: 'amb_4', sample: 'loop_stream', level: 0.03, f: 380, rate: 0.7, synth: 'brown' };
+  if (env.under) return { key: 'base', sample: 'water_under', level: 0.04, f: 1500, rate: 1, synth: 'brown' };
   if (env.dim === 1) return { key: 'base', sample: 'bed_cave', level: 0.016, f: 900, rate: 0.8, synth: 'brown' };
   if (env.dim === 2) return { key: 'base', sample: 'bed_void', level: 0.02, f: 3000, rate: 0.9, synth: 'brown' };
   if (env.cave > 0.3 || env.site) return { key: 'base', sample: 'bed_cave', level: env.deep > 0.15 ? BASE_MIN : 0.01 + env.cave * 0.01, f: 1600, rate: 1, synth: 'brown' };

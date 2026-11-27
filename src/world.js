@@ -12,6 +12,7 @@ import { isLeaf } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import { compileModule } from './core/core.js';
 import { meshLocal, tablesFor } from './editmesh.js';
+import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
@@ -34,6 +35,8 @@ const VERT = `
 attribute vec4 lt;   // sky, block r, g, b (0..1)
 attribute vec2 fx;   // shade*ao (0..255), anim id
 attribute vec2 wf;   // chunk water: distance to shore (0..255 = 0..4+ blocks), depth (0..255 = 0..15+ blocks); 0 elsewhere
+attribute float born;   // seconds (performance clock) the column appeared: dithered in over fadeS; 0 = shown
+varying float vBorn;
 uniform float time;
 uniform vec2 windDir; uniform float windStr;   // the shared wind (grass.js / sky.js game.wind)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
@@ -64,7 +67,7 @@ void main() {
   vWorld = wp.xyz;
   vec4 mv = viewMatrix * wp;
   gl_Position = projectionMatrix * mv;
-  vUv = uv; vLt = lt; vFog = length(mv.xyz); vSh = fx.x / 255.0; vAn = an; vWater = wf / 255.0;   // vWater.x shore 0..1, .y depth 0..1
+  vUv = uv; vLt = lt; vFog = length(mv.xyz); vSh = fx.x / 255.0; vAn = an; vWater = wf / 255.0; vBorn = born;   // vWater.x shore 0..1, .y depth 0..1
 #ifdef LV
   vTile = tile;
   vBase = vec3(mod(ls, lvSlots.x), mod(floor(ls / lvSlots.x), lvSlots.y), floor(ls / (lvSlots.x * lvSlots.y))) * 20.0;
@@ -77,6 +80,8 @@ uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
 uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts dark levels, raises the cave floor
 uniform float softLight;   // 1 = soft faint-light pools + cave floor (default), 0 = the previous hard curve (A/B)
+uniform float fadeS;   // chunk dither-in time (s), lod.js FADE_MS
+varying float vBorn;
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
 uniform vec3 sunDir, fogSun;   // fogSun: the sky's sun colour, for the warm haze toward the sun in the fog
 uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills shallow water (main.js)
@@ -284,6 +289,16 @@ void main() {
   if (tiled && (flags & 8) != 0 && t.a < 0.3 && (leafFast > 0.5 || vFog > mix(16.0, 40.0, min(tier, 1.0)))) t = vec4(vec3(0.075, 0.085, 0.06), 1.0);
 #endif
   if (t.a < 0.08) discard;
+  // chunk hand-over from the LOD: a new column dithers in over fadeS (4x4 ordered dither, pixel-art)
+  if (vBorn > 0.0) {
+    float fa = (time - vBorn) / fadeS;
+    if (fa < 1.0) {
+      ivec2 q = ivec2(gl_FragCoord.xy) & 3;
+      int bi = q.x + q.y * 4;
+      float th = (float((bi == 0 ? 0 : bi == 1 ? 8 : bi == 2 ? 2 : bi == 3 ? 10 : bi == 4 ? 12 : bi == 5 ? 4 : bi == 6 ? 14 : bi == 7 ? 6 : bi == 8 ? 3 : bi == 9 ? 11 : bi == 10 ? 1 : bi == 11 ? 9 : bi == 12 ? 15 : bi == 13 ? 7 : bi == 14 ? 13 : 5)) + 0.5) / 16.0;
+      if (fa < th) discard;
+    }
+  }
 #ifdef LV
   if (grassR > 0.0 && !tiled && an > 0.001 && an < 1.5) {
     float tl = floor(vUv.x * cols) + floor((1.0 - vUv.y) * rows - 0.001) * cols;
@@ -504,7 +519,7 @@ export class World {
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
-      bright: { value: 0.3 }, softLight: { value: 1 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
+      bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
     let q = null; try { q = new URLSearchParams(globalThis.location?.search || ''); } catch (e) { /* no location */ }
@@ -682,10 +697,12 @@ export class World {
     this.lvAtlas(L.depth * 2);   // full: grow in place (slots keep their volumes)
     return this.lv.next++;
   }
-  lvFree(slot) { if (this.lv && slot < this.lv.cap) this.lv.free.push(slot); }
+  lvFree(slot) { if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
   lvUpload(slot, vol) {
     const L = this.lv, r = this.game.renderer;
-    if (!L || !r) return;
+    if (!L) return;
+    (L.filled ||= new Set()).add(slot);   // slots holding a real volume (tests: never draw an empty one)
+    if (!r) return;
     this._bytes = (this._bytes || 0) + vol.byteLength;
     this.texSub(L.tex, true, (slot % L.SX) * 20, (Math.floor(slot / L.SX) % L.SY) * 20, Math.floor(slot / (L.SX * L.SY)) * 20, 20, 20, 20, vol);
   }
@@ -760,7 +777,7 @@ export class World {
     // light of a cell that was solid until now is unknown (0): borrow the brightest neighbour, one step less
     const getLight = (x, y, z) => {
       const v = this._light(x, y, z);
-      if (v !== 0 || this.getRaw(x, y, z) !== 0) return v;
+      if (v > 0 || (v === 0 && this.getRaw(x, y, z) !== 0)) return v;   // unknown (-1) or a newly opened cell: borrow
       let s = 0, b = 0;
       for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
         const n = this._light(x + dx, y + dy, z + dz); if (n <= 0) continue;
@@ -867,7 +884,8 @@ export class World {
     const k = this.key(m.cx, m.cz);
     const c = this.cols.get(k);
     if (!c) return;
-    if (m.data) for (const cy in m.data) if (c.want.has(+cy)) { c.secs.set(+cy, Section.fromMsg(m.data[cy])); this.stats.sections++; }
+    // block data always lands, whatever happens to this message's geometry (a newer group message may replace it)
+    if (m.data) { for (const cy in m.data) if (c.want.has(+cy)) { c.secs.set(+cy, Section.fromMsg(m.data[cy])); this.stats.sections++; } c.gotData = true; }
     if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
     if (c.editT && m.urgent) {
@@ -888,7 +906,16 @@ export class World {
     const t0 = performance.now();
     const gk = m.gx + ',' + m.gz;
     // a column becomes ready (LOD hides its tile) in the same frame its geometry appears: no holes
-    if (!c.ready) { c.ready = true; this.chunks.set(this.key(m.cx, m.cz), c); this._lc = null; this.game.onChunkLoaded?.(c); }
+    // the group mesh draws every member, so every member with block data becomes ready now (a member whose own
+    // message was superseded in the queue would otherwise render but stay unloaded: world.get -1 = a wall)
+    for (const [mx, mz] of (m.members || [[m.cx, m.cz]])) {
+      const mc = this.cols.get(this.key(mx, mz));
+      if (mc && !mc.ready && mc.gotData) {
+        mc.ready = true; this.chunks.set(this.key(mx, mz), mc); this._lc = null; this.game.onChunkLoaded?.(mc);
+        // meshed and lit: dither in from now (lod.js hands over on this clock); instant while the world loads
+        mc.fadeT = this.game.player?.frozen ? performance.now() - 1e4 : performance.now();
+      }
+    }
     let grp = this.groups.get(gk);
     if (!grp) this.groups.set(gk, grp = { gx: m.gx, gz: m.gz, meshes: [], members: [] });
     this.disposeGroup(grp);
@@ -936,6 +963,10 @@ export class World {
         g.setAttribute('ls', new THREE.BufferAttribute(ls[part] || new Uint16Array(p.v), 1, false));
       }
       if (p.wf) g.setAttribute('wf', new THREE.BufferAttribute(p.wf, 2, false));
+      // dither-in clock per column (seconds); columns that finished fading draw plainly
+      const born = new Float32Array(p.v), now = performance.now();
+      for (const [rx, rz, , start, count] of p.secr || []) { const fc = this.cols.get(this.key(rx, rz)); if (fc?.fadeT && now - fc.fadeT < 2000) born.fill(fc.fadeT / 1000, start, start + count); }
+      g.setAttribute('born', new THREE.BufferAttribute(born, 1));
       g.setIndex(this.indexFor(p.v / 4));
       g.setDrawRange(0, (p.v / 4) * 6);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(16, (m.y0 + m.y1) / 2 - m.baseY, 16), Math.sqrt(512 + hy * hy) + 1);
@@ -994,7 +1025,7 @@ export class World {
       if (d2 > rd * rd + 1) continue;
       const cx = pcx + dx, cz = pcz + dz, k = this.key(cx, cz);
       let c = this.cols.get(k);
-      if (!c) { c = { cx, cz, secs: new Map(), light: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
       // wanted sections: vertical window around the player + the surface band
       const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
       const want = new Set();
@@ -1032,6 +1063,9 @@ export class World {
     for (const [k, c] of this.cols) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
       if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3)) {
+        // hide its sections in the group mesh before its volume slots go back to the pool (a reused slot
+        // would light the leftover geometry with another section's light until the group re-merges)
+        { const g = this.groups.get(Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2)); if (g?.secr) for (const sk in g.secr) { const [sx, sz] = sk.split(',').map(Number); if (sx === c.cx && sz === c.cz) this.collapse(g, sk); } }
         this.disposeChunk(c); this.freeSlots(c); this.stats.sections -= c.secs.size;
         this.cols.delete(k); this.chunks.delete(k); drop.push(k);
       }

@@ -1502,28 +1502,6 @@
    }
   ]
  },
- "loop_stream": {
-  "cat": "amb",
-  "kind": "loop",
-  "files": [
-   {
-    "f": "amb/loop_stream_0.ogg",
-    "dur": 16.0,
-    "src": "oga-sea-and-river-wave-sounds/VistulaShort_0.mp3"
-   }
-  ]
- },
- "loop_waves": {
-  "cat": "amb",
-  "kind": "loop",
-  "files": [
-   {
-    "f": "amb/loop_waves_0.ogg",
-    "dur": 20.0,
-    "src": "oga-sea-and-river-wave-sounds/VistulaShort_0.mp3"
-   }
-  ]
- },
  "loop_crickets": {
   "cat": "amb",
   "kind": "loop",
@@ -2140,17 +2118,6 @@
    }
   ]
  },
- "bed_waterfall": {
-  "cat": "biome",
-  "kind": "loop",
-  "files": [
-   {
-    "f": "biome/bed_waterfall_0.ogg",
-    "dur": 14.0,
-    "src": "../fs/waterfall/787426.ogg"
-   }
-  ]
- },
  "bed_snow": {
   "cat": "biome",
   "kind": "loop",
@@ -2258,6 +2225,231 @@
     "f": "biome/whoosh_3.ogg",
     "dur": 1.5,
     "src": "../fs/whoosh/334130.ogg"
+   }
+  ]
+ },
+ "water_brook": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_brook_0.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_brook/691616.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_brook_1.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_brook/818648.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_river": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_river_0.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_river/156014.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_river_1.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_river/660250.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 6500 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_falls": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_falls_0.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_river/660258.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_lake": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_lake_0.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_lake/518467.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_lake_1.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_lake/827295.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_lake_2.ogg",
+    "dur": 24.0,
+    "src": "../fs/w_lake/573171.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 5000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_shore": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_shore_0.ogg",
+    "dur": 26.0,
+    "src": "../fs/w_shore/568819.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_shore_1.ogg",
+    "dur": 26.0,
+    "src": "../fs/w_shore/612692.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7500 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_surf": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_surf_0.ogg",
+    "dur": 26.0,
+    "src": "../fs/w_surf/623052.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_surf_1.ogg",
+    "dur": 26.0,
+    "src": "../fs/w_surf/543819.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_under": {
+  "cat": "water",
+  "kind": "loop",
+  "files": [
+   {
+    "f": "water/water_under_0.ogg",
+    "dur": 22.0,
+    "src": "../fs/w_under/482116.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 1800 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_stroke": {
+  "cat": "water",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "water/water_stroke_0.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_stroke_1.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_stroke_2.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_stroke_3.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_stroke_4.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim2/431627.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_stroke_5.ogg",
+    "dur": 1.3,
+    "src": "../fs/w_swim2/431627.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_step": {
+  "cat": "water",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "water/water_step_0.ogg",
+    "dur": 0.45,
+    "src": "../fs/w_swim2/431627.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_step_1.ogg",
+    "dur": 0.45,
+    "src": "../fs/w_swim2/431627.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_step_2.ogg",
+    "dur": 0.45,
+    "src": "../fs/w_swim2/431627.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_step_3.ogg",
+    "dur": 0.45,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_step_4.ogg",
+    "dur": 0.45,
+    "src": "../fs/w_swim/435055.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 7000 Hz, highs -4 dB"
+   }
+  ]
+ },
+ "water_splash": {
+  "cat": "water",
+  "kind": "sfx",
+  "files": [
+   {
+    "f": "water/water_splash_0.ogg",
+    "dur": 1.171,
+    "src": "../fs/w_splash/189504.ogg",
+    "proc": "soft: high-pass 80 Hz, low-pass 8000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_splash_1.ogg",
+    "dur": 1.055,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-01.flac"
+   },
+   {
+    "f": "water/water_splash_2.ogg",
+    "dur": 0.387,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-02.flac"
+   },
+   {
+    "f": "water/water_splash_3.ogg",
+    "dur": 0.709,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-03.flac"
    }
   ]
  }

@@ -56,21 +56,21 @@ const PRESET_ALIAS = { feltPiano: 'heavenlyPiano', subWarmBass: 'aetherBass', re
 // ---------------------------------------------------------------- what plays where
 // game play names (audio.play / sfx) -> catalogue ids (one picked per play); these win over recordings
 export const CATALOG_FOR_PLAY = {
-  splash: ['water_splash'], swim: ['step_15'], bowdraw: ['bow_draw'], bow: ['bow_twang', 'bow_heavy'], arrowhit: ['arrow_wood'], shield: ['shield_block'], crit: ['arrow_crit'],
+  bowdraw: ['bow_draw'], bow: ['bow_twang', 'bow_heavy'], arrowhit: ['arrow_wood'], shield: ['shield_block'], crit: ['arrow_crit'],
   enchant: ['enchant_cast'], portal: ['portal_hum'], beacon_on: ['heav_beacon'], gate: ['heav_bless', 'void_gate'], travel: ['heav_ascend'],
   lore: ['heav_starlight'], chapter: ['heav_celesta'], victory: ['heav_sunbeam'], boss_down: ['heav_cathedral'],
 };
 // flags and events with a heavenly answer: enchanting, a home claimed, a house made, a cure
 export const CATALOG_FOR_FLAG = { enchanted: ['heav_528'], cured: ['heav_bless'], home: ['heav_felt_c418'], house: ['heav_432'], crystals: ['heav_chimes'], brewed: ['potion_brew'] };
 // material families whose procedural sound beats the recordings we have (bright, hard, ringing ones)
-export const CATALOG_MATERIAL_PREFER = { crystal: 12, ice: 9, glass: 10, metal: 11, water: 15 };
+export const CATALOG_MATERIAL_PREFER = { crystal: 12, ice: 9, glass: 10, metal: 11 };   // water: real recordings now
 // every family's nearest catalogue material (the procedural fallback while recordings load)
 export const CATALOG_MATERIAL = { stone: 0, duskstone: 1, cinder: 6, brick: 0, wood: 2, planks: 3, bamboo: 3, leaves: 13, grass: 4, plant: 13, dirt: 5, gravel: 6, sand: 7, snow: 8,
   ice: 9, glass: 10, wool: 14, metal: 11, crystal: 12, bone: 3, mud: 5, moss: 14, fungal: 15, soulsilt: 7, cloudstone: 14, water: 15, lava: 15, fire: 13 };
 export const MAT_ACT = { step: 'step', dig: 'dig', break: 'break', place: 'place', land: 'land' };
 // base and weather beds: the procedural loop that stands in while the recording loads
-export const CATALOG_FOR_BED = { loop_wind: 'amb_0', bed_highwind: 'amb_0', bed_forest: 'amb_1', bed_rain_leaves: 'amb_2', loop_rain: 'amb_2', bed_rain_roof: 'amb_2', loop_stream: 'amb_4', bed_waterfall: 'amb_4',
-  loop_waves: 'amb_5', bed_lava: 'amb_7', bed_cave: 'amb_8', loop_drips: 'amb_8', loop_crickets: 'amb_9' };
+export const CATALOG_FOR_BED = { water_river: 'amb_4', water_brook: 'amb_4', water_falls: 'amb_4', water_lake: 'amb_4', water_shore: 'amb_5', water_surf: 'amb_5', loop_wind: 'amb_0', bed_highwind: 'amb_0', bed_forest: 'amb_1', bed_rain_leaves: 'amb_2', loop_rain: 'amb_2', bed_rain_roof: 'amb_2',
+  bed_lava: 'amb_7', bed_cave: 'amb_8', loop_drips: 'amb_8', loop_crickets: 'amb_9' };
 export const HEARTH = 'amb_6';
 
 // ---------------------------------------------------------------- rendering

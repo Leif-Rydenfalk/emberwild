@@ -290,7 +290,8 @@ class Game {
   vibrantOn() {
     if (this._vibQ === undefined) { let q = null; try { q = new URLSearchParams(location.search).get('vibrant'); } catch (e) { /* no location */ } this._vibQ = q; }
     if (this._vibQ === '1') return true; if (this._vibQ === '0') return false;
-    return (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
+    // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
+    return this.settings.vibrantPath === true && (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
   }
   // renderer options from the settings baseline (src/settings_baseline.js v3), live on every change:
   // far view (+ range), cloud style, fog, volumetric, grass blades, fancy leaves, shadows / AO tier,

@@ -39,7 +39,7 @@ export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1) {
       R.region[i] = id;
       if (id) any = true;
       const l = getLight(x0 + x, y0 + y, z0 + z);
-      const s = l < 0 ? 15 : l >> 4, b = l < 0 ? 0 : l & 15;
+      const s = l < 0 ? 0 : l >> 4, b = l < 0 ? 0 : l & 15;   // unknown light: dark, never full bright
       R.sky[i] = s; R.LR[i] = b; R.LG[i] = b; R.LB[i] = b;
     }
   }

@@ -649,7 +649,7 @@ test('audio init survives a throwing step; the base bed, water and footsteps sti
     for (let k = 0; k < 120; k++) { a.ctx.currentTime += 0.05; a.tickSystem(game); }
     const live = Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.003).map(([k]) => k);
     assert.ok(live.includes('base'), 'the base bed (wind) plays: ' + live);
-    assert.ok(live.includes('water'), 'the river plays beside flowing water: ' + live);
+    assert.ok(live.some(k => /^water/.test(k)), 'the river plays beside flowing water: ' + live);
     const before = a.made; a.step('grass'); assert.ok(a.made > before, 'a footstep');
     await new Promise(r => setTimeout(r, 30));      // let any idle callbacks run under the strict rule
   } finally { globalThis.AudioContext = AC0; globalThis.requestIdleCallback = rIC0; }
