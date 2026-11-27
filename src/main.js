@@ -389,7 +389,7 @@ class Game {
       const shed = Math.max(0, lvl - 1);
       this.world.rd = Math.max(5, s.rd - shed);                                   // nearer chunks first
       this.lod?.setRange?.([0.5, 0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15][Math.min(7, lvl)] * ({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1));
-      this.world.uniforms.leafFast.value = lvl >= 3 || s.leaves === 'fast' ? 1 : 0;
+      this.world.uniforms.leafFast.value = s.leaves === 'fast' ? 1 : 0;   // leaves stay see-through under load (Leif); only the setting makes them fast
       if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, lvl >= 4 ? 300 : 800);
     } else this.world.rd = s.rd;
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }

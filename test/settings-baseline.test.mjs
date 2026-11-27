@@ -10,7 +10,7 @@ test('v5: Performance (classic) for everyone once; key bindings, volume, GUI sca
   assert.equal(s.quality, 'classic'); assert.equal(s.mode, 'performance'); assert.equal(s.vibrantPath, false); assert.equal(s.look, 'classic');
   assert.equal(s.rd, 10); assert.equal(s.farView, true); assert.equal(s.farViewRange, 'medium'); assert.equal(s.cloudStyle, 'fast'); assert.equal(s.volumetric, false);
   assert.equal(s.shadows, 'off'); assert.equal(s.ao, 'low'); assert.equal(s.reflections, false); assert.equal(s.grass, false); assert.equal(s.particles, 'some');
-  assert.equal(s.leaves, 'fast'); assert.equal(s.bloom, 0); assert.equal(s.vignette, false); assert.equal(s.fpsCap, 0, 'no frame cap: every vsync'); assert.equal(s.adaptive, true);
+  assert.equal(s.leaves, 'fancy');   // Leif: see-through leaves in Performance too assert.equal(s.bloom, 0); assert.equal(s.vignette, false); assert.equal(s.fpsCap, 0, 'no frame cap: every vsync'); assert.equal(s.adaptive, true);
   assert.equal(s.music, 0); assert.equal(s.musicOn, false); assert.equal(s.fov, 75); assert.equal(s.clouds, true);
   assert.equal(s.vol, 0.3); assert.equal(s.gui, 3); assert.equal(s.sens, 1.4); assert.equal(s.cbAids, true); assert.equal(s.cbPalette, 'deut');
   assert.deepEqual(s.wp7, { keymap: { jump: 'KeyK' }, reducedMotion: true }, 'key bindings and accessibility options untouched');

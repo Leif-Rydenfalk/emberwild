@@ -7,9 +7,9 @@ export const SETTINGS_V = 5;   // v5 (Leif 2026-11-27): "performance mode instea
 // Graphics presets (Options 'Graphics', and the Performance / Looks switch at the top of Video). One click sets the
 // whole renderer bundle; every option can still be changed after.
 export const GRAPHICS_PRESETS = {
-  classic: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'some', farView: true, farViewRange: 'medium', fog: true, vignette: false, vibrantPath: false, look: 'classic' },
+  classic: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fancy', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'some', farView: true, farViewRange: 'medium', fog: true, vignette: false, vibrantPath: false, look: 'classic' },
   low: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
-  medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
+  medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
   high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
   vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true, vignette: true, vibrantPath: true, look: 'cinematic' },
 };
