@@ -51,7 +51,8 @@ export function registerItem(id, name, o = {}) {
 
 function title(n) { return n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()); }
 // the deep stone layer reads 'Darkstone' (Leif); internal names stay 'duskstone' so saves keep working
-const shown = (t) => t.replace(/Duskstone/g, 'Darkstone').replace(/\bDusk (\w+) Ore\b/g, 'Darkstone $1 Ore');
+const shown = (t) => t.replace(/Duskstone/g, 'Darkstone').replace(/\bDusk (\w+) Ore\b/g, 'Darkstone $1 Ore')
+  .replace(/Skycrystal/g, 'Diamond').replace(/^Arcane Table$/, 'Enchanting Table');   // classic names (Leif)
 
 // ---- blocks ----
 const R = registerBlock;
