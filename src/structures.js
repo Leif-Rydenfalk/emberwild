@@ -37,8 +37,8 @@ registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = world
 
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
-  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.15 }, watchtower: { cell: 4400, p: 0.8 },
-  vault: { cell: 544, p: 0.3 }, ember_hall: { cell: 256 }, void_city: {},
+  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.3 }, watchtower: { cell: 4400, p: 0.8 },
+  vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},
   // the density layers (structgen/land): a landmark every ~640 blocks (castles of every size, towns and
   // cities, manors), and a wayside place every ~128 (homes, inns, waystations, shrines, towers, huts)
   landmark: { cell: 640, p: 0.9 }, wayside: { cell: 112, p: 0.95 },   // vault: trial-chamber analogue, classic 34-chunk spacing
@@ -839,13 +839,13 @@ export const SPECS = {
   jungle_shrine: { cell: 512, p: 1, where: 'land', biomes: ['rainforest'], r: 9 },
   hermit_hut: { cell: 512, p: 1, where: 'swamp', biomes: ['swamp'], r: 6 },
   snow_dome: { cell: 512, p: 1, where: 'land', biomes: ['snowy_tundra'], r: 5 },
-  shipwreck: { cell: 384, p: 0.35, where: 'coast', r: 12 },
+  shipwreck: { cell: 384, p: 1, where: 'coast', r: 12 },
   citadel: { cell: 512, p: 1, where: 'deep', r: 31 },
   manor: { cell: 1280, p: 1, where: 'land', biomes: ['dark_forest'], r: 50, flat: 4 },   // classic woodland mansion: 80-chunk spacing, dark forest only
   raider_camp: { cell: 512, p: 0.2, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
   deep_city: { cell: 384, p: 1, where: 'under', r: 58 },
-  trail_ruin: { cell: 544, p: 0.3, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
+  trail_ruin: { cell: 544, p: 1, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
   ruined_gate: { cell: 600, p: 1, where: 'landsea', r: 10 },   // classic spacing again: essential progression (obsidian, flint striker) must be easy to find (Leif)          // classic ruined portal spacing (40 chunks)
   // structgen kinds (appended: earlier type indices, and so earlier sites, stay where they were)
   castle: { cell: 9000, p: 0.9, where: 'castle', r: 75 },
@@ -854,10 +854,10 @@ export const SPECS = {
 // burned_farmstead; new lore kinds battlefield, siege_camp, plague_pit); they use the built-in story fallback.
 export const STORY_SITES = {
   homestead: { cell: 520, p: 0.9, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna', 'snowy_tundra', 'dark_forest', 'swamp', 'desert'], r: 22 },
-  burned_farmstead: { cell: 2600, p: 0.12, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'savanna', 'pine_taiga'], r: 22 },
-  battlefield: { cell: 3800, p: 0.15, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
-  siege_camp: { cell: 4600, p: 0.12, where: 'land', r: 26 },
-  plague_pit: { cell: 3200, p: 0.1, where: 'land', r: 14 },
+  burned_farmstead: { cell: 2600, p: 0.5, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'savanna', 'pine_taiga'], r: 22 },
+  battlefield: { cell: 3800, p: 0.6, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
+  siege_camp: { cell: 4600, p: 0.5, where: 'land', r: 26 },
+  plague_pit: { cell: 3200, p: 0.5, where: 'land', r: 14 },
   // empire seats and outposts (structgen/empire.js, src/empires): rare, huge, living, never near spawn (minDist)
   empire_seat: { cell: 9000, p: 0.95, where: 'land', biomes: ['dark_forest', 'forest', 'plains', 'meadow', 'pine_taiga', 'savanna', 'snowy_tundra', 'birch_forest', 'swamp', 'badlands'], r: 52, minDist: 2500 },
   empire_outpost: { cell: 3600, p: 0.6, where: 'land', r: 18, minDist: 1200 },
@@ -865,7 +865,7 @@ export const STORY_SITES = {
 // remaining classic overworld structures (structgen/classic.js), classic spacing; not spaced against the
 // others (classic places them independently), out of SPECS until src/lore maps them
 export const CLASSIC_SITES = {
-  ocean_ruin: { cell: 320, p: 0.3, where: 'sea', r: 24 },                                       // 20 chunks
+  ocean_ruin: { cell: 320, p: 1, where: 'sea', r: 24 },                                       // 20 chunks
   buried_treasure: { cell: 320, p: 0.35, where: 'beachonly', r: 4 },                            // ~1% of beach chunks
   desert_well: { cell: 1024, p: 0.6, where: 'land', biomes: ['desert'], r: 4 },              // 1 in ~1000 desert chunks
   village: { cell: 448, p: 1, where: 'land', biomes: ['plains', 'meadow', 'desert', 'savanna', 'pine_taiga', 'snowy_tundra', 'forest', 'birch_forest', 'swamp', 'badlands', 'rainforest', 'dark_forest'], r: 60 },   // living villages near everywhere (Leif: "more alive villages"), closer than classic
@@ -958,7 +958,7 @@ Object.assign(Structures.prototype, {
       }
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
       if (type === 'dungeon_room') s.y = Math.min(c.h - 10, 10 + Math.floor(u * 70));
-      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.9; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
+      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.78; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;
