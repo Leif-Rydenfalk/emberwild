@@ -1,12 +1,15 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS } from './blocks.js';
 import { TILE, COLS } from './textures.js';
-import { matchRecipe, SMELT, FUEL, RECIPES } from './recipes.js';
+import { matchRecipe, SMELT, FUEL, RECIPES, craftResult } from './recipes.js';
+import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
 import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman } from './enchant.js';
 import { price } from './trades.js';
 import { EFFECTS } from './effects.js';
+import { RULES } from './rules.js';
+import { auraTip, imbue, enchantFieldAt } from './magic/aura.js';
 
 const RUNES = 'ᚠᚢᚦᚨᚱᚲᚷᚹᚺᚾᛁᛃᛇᛈᛉᛊᛏᛒᛖᛗᛚᛜᛞᛟ';
 const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
@@ -28,7 +31,27 @@ const ICONS = {
   armor: sprite(['##...##', '#a###a#', '#aaaaa#', '#aaaaa#', '.#aaa#.', '.#aaa#.', '..###..'], { '#': '#222', a: '#d8dce8' }),
   armorEmpty: sprite(['##...##', '#.###.#', '#.....#', '#.....#', '.#...#.', '.#...#.', '..###..'], { '#': '#555' }),
   bubble: sprite(['.###.', '#aa.#', '#a..#', '#...#', '.###.'], { '#': '#2a60ff', a: '#fff' }),
+  // menu glyphs drawn as pixels (font glyphs like U+26F6 are missing on many systems and showed as boxes)
+  full: sprite(['###.###', '#.....#', '#.....#', '.......', '#.....#', '#.....#', '###.###'], { '#': '#f2ecdf' }),
+  keys: sprite(['#########', '#.#.#.#.#', '#########', '#.#.#.#.#', '#########', '#..###..#', '#########'], { '#': '#f2ecdf' }),
+  again: sprite(['#......', '###....', '#####..', '#######', '#####..', '###....', '#......'], { '#': '#f2ecdf' }),   // go on
+  home: sprite(['...#...', '..###..', '.#####.', '#######', '.#...#.', '.#.#.#.', '.#.#.#.'], { '#': '#f2ecdf' }),
+  keep: sprite(['.#####.', '#.....#', '#######', '#..#..#', '#.###.#', '#.....#', '#######'], { '#': '#ffb347' }),   // a kept chest
+  bin: sprite(['..###..', '#######', '.#####.', '.#.#.#.', '.#.#.#.', '.#.#.#.', '.#####.'], { '#': '#ff5a5a' }),
 };
+const glyph = (k) => `<img class="glyph" src="${ICONS[k]}" alt="">`;
+// a fake empty-handed output marker: slots whose array is a preview (anvil, grindstone) are never watched or keyed
+const PREVIEW = Object.assign(() => false, { preview: true });
+const OUT = Object.assign(() => false, { output: true });   // real output slots (kiln): take only
+// creative tabs: icon item name + test; the last one is the search tab
+const TABS = [
+  ['grass', d => d.isBlock && d.shape === 'cube'],
+  ['torch', d => d.isBlock && d.shape !== 'cube'],
+  ['iron_pickaxe', d => !d.isBlock && !!d.tool],
+  ['iron_sword', d => !d.isBlock && (!!d.damage || !!d.armor) && !d.tool],
+  ['bread', d => !!d.food],
+  ['stick', d => !d.isBlock && !d.tool && !d.damage && !d.armor && !d.food],
+];
 
 // two stacks may merge only when every field besides the count matches (food profiles, potions, trims, names)
 const sameExtra = (a, b) => { const { n: _a, ...x } = a, { n: _b, ...y } = b; return JSON.stringify(x) === JSON.stringify(y); };
@@ -44,8 +67,16 @@ export class UI {
     this.buildHUD();
     this.cursorEl = $('div', 'cursor-stack'); document.body.appendChild(this.cursorEl);
     document.addEventListener('mousemove', e => { this.cursorEl.style.left = e.clientX - 18 + 'px'; this.cursorEl.style.top = e.clientY - 18 + 'px'; });
+    // the tooltip follows the pointer (mouse or finger) and stays on screen
+    const at = e => { this.mx = e.clientX; this.my = e.clientY; if (this.tooltip.style.display === 'block') this.placeTip(); };
+    document.addEventListener('pointermove', at); document.addEventListener('pointerdown', at);
     this.tooltip = $('div', 'tooltip'); document.body.appendChild(this.tooltip);
+    this.ledger = { dropped: 0, used: 0, made: 0 };   // items that legitimately left or entered the slots (drops, crafting)
+    // Auto GUI scale follows the window (touch devices have their own fit in mobile.js)
+    globalThis.addEventListener?.('resize', () => { const g = this.game; if (!g.touch && g.settings) document.documentElement.style.setProperty('--gui', this.guiScale(g.settings.gui)); });
   }
+  // one soft click for every slot action, never stacked when many happen at once (shift-drag, gather)
+  clickSfx(name = 'click') { const t = performance.now(); if (t - (this.lastSfx || 0) < 35) return; this.lastSfx = t; this.game.audio?.play(name); }
 
   // ---------- icons ----------
   icon(id, ench, tint) {
@@ -60,9 +91,9 @@ export class UI {
       const hgt = def.boxes ? Math.max(...def.boxes.map(b => b[4])) / 16 : 1;
       g.save(); g.setTransform(1, 0.5, -1, 0.5, 16, 2 + (1 - hgt) * 16); g.drawImage(atlas, tx, ty, 16, 16, 0, 0, 16, 16); g.restore();
       g.save(); g.setTransform(1, 0.5, 0, 1, 0, 10 + (1 - hgt) * 16); g.drawImage(atlas, fx, fy, 16, 16 * hgt, 0, 0, 16, 16 * hgt);
-      g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, 16, 16 * hgt); g.restore();
+      g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(0, 0, 16, 16 * hgt); g.restore();   // = the world's face shades: front 0.8
       g.save(); g.setTransform(1, -0.5, 0, 1, 16, 18 + (1 - hgt) * 16); g.drawImage(atlas, sx, sy, 16, 16 * hgt, 0, 0, 16, 16 * hgt);
-      g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(0, 0, 16, 16 * hgt); g.restore();
+      g.fillStyle = 'rgba(0,0,0,0.38)'; g.fillRect(0, 0, 16, 16 * hgt); g.restore();   // side 0.62
     } else if (def) {
       const [ix, iy] = tileXY(def.icon);
       g.drawImage(atlas, ix, iy, 16, 16, 0, 0, 32, 32);
@@ -85,21 +116,32 @@ export class UI {
   fillSlot(el, stack) {
     el.innerHTML = '';
     el.classList.toggle('ench', !!stack?.ench);
+    el._stack = stack;
+    // grid slots own their hover handlers (hover key target, drag-split, tooltip); plain slots get a tooltip here
+    if (!el._grid) { el.onmouseenter = () => this.showTip(el._stack, el); el.onmouseleave = () => this.hideTip(); }
     if (!stack) return;
     const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
     else if (stack.items) el.appendChild($('span', 'count', this.bundleCount(stack)));
-    const d = ITEMS[stack.id];
+    const d = statDef(stack);   // per-stack material stats (durability within +-10% of the tier)
     if (d?.durability && stack.dmg) {
       const f = 1 - stack.dmg / d.durability, bar = $('div', 'dur'), fill = $('div');
       fill.style.width = f * 100 + '%'; fill.style.background = `hsl(${f * 120},90%,50%)`; bar.appendChild(fill); el.appendChild(bar);
     }
-    el.onmouseenter = () => this.showTip(stack, el);
-    el.onmouseleave = () => (this.tooltip.style.display = 'none');
+  }
+  hideTip() { this.tooltip.style.display = 'none'; }
+  // classic: next to the pointer, flipped left / up when it would leave the screen
+  placeTip() {
+    const t = this.tooltip, W = globalThis.innerWidth || 1e4, H = globalThis.innerHeight || 1e4, w = t.offsetWidth || 0, h = t.offsetHeight || 0, pad = 4;
+    let x, y;
+    if (this.mx === undefined && this.tipEl) { const r = this.tipEl.getBoundingClientRect(); x = r.right + 8; y = r.top; }
+    else { x = this.mx + 14; y = this.my - 18; if (x + w > W - pad) x = this.mx - 14 - w; }
+    x = Math.max(pad, Math.min(x, W - w - pad)); y = Math.max(pad, Math.min(y, H - h - pad));
+    t.style.left = x + 'px'; t.style.top = y + 'px';
   }
   showTip(stack, el) {
-    if (!stack) return;
-    const d = ITEMS[stack.id];
+    if (!stack || this.cursor) { this.hideTip(); return; }   // nothing to read while a stack is carried (classic)
+    const d = statDef(stack); if (!d) return;
     let h = `<b>${esc(d.display)}</b>`;
     // nothing is known before trying: each line appears only after the player has used the thing that way
     const tried = this.game.player.tried || {}, knows = (k) => tried[k]?.has?.(stack.id);
@@ -109,10 +151,14 @@ export class UI {
     if (d.armor && knows('wear')) h += `<div class="dim">+${d.armor.points} ᛉ</div>`;
     if (d.food && knows('eat')) h += `<div class="dim">+${d.food} ◆</div>`;
     if (d.durability && knows('wear') || d.durability && knows('hit') || d.durability && knows('dig')) h += `<div class="dim">${d.durability - (stack.dmg || 0)} / ${d.durability}</div>`;
+    // what it is made of, dimly, once the thing has been tried in hand (hit, dig or wear)
+    if (stack.mat?.of && (knows('hit') || knows('dig') || knows('wear'))) { const m = ITEMS[BY_NAME[stack.mat.of]]?.display; if (m) h += `<div class="dim mat">${esc(m)}</div>`; }
+    // a whisper of the place it was made or mended in: a glyph, again only after the thing was used
+    if ((stack.ess || stack.aura) && (knows('hit') || knows('dig') || knows('wear') || knows('eat'))) { const t = auraTip(stack); if (t) h += `<div class="dim" style="color:${t.tint}">${t.glyphs}</div>`; }
     const t = d.tipOf?.(stack); if (t) h += `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
-    this.tooltip.innerHTML = h; this.tooltip.style.display = 'block';
-    const r = el.getBoundingClientRect(); this.tooltip.style.left = r.right + 8 + 'px'; this.tooltip.style.top = r.top + 'px';
+    this.tooltip.innerHTML = h; this.tooltip.style.display = 'block'; this.tipEl = el;
+    this.placeTip();
   }
 
   // ---------- HUD ----------
@@ -141,8 +187,34 @@ export class UI {
     this.fillSlot(this.offEl, p.offhand?.[0]); this.offEl.style.visibility = p.offhand?.[0] ? 'visible' : 'hidden';
     if (this.screen?.redraw) this.screen.redraw();
     const name = this.hud.querySelector('.held-name'), s = p.inv[p.sel];
-    const label = s ? ITEMS[s.id].display : '';
-    if (label !== this.lastHeld) { this.lastHeld = label; name.textContent = label; name.classList.remove('show'); void name.offsetWidth; if (label) name.classList.add('show'); }
+    // the name pops on every switch to a filled slot (also between two slots of the same thing), like classic
+    const label = s ? (s.name || ITEMS[s.id].display) : '', key = p.sel + ':' + label;
+    if (key !== this.lastHeld) { this.lastHeld = key; name.textContent = label; name.classList.remove('show'); void name.offsetWidth; if (label) name.classList.add('show'); }
+  }
+  // optional (off by default, as classic): a placed stack that runs out is refilled from the rest of the inventory
+  refillHeld(prev) {
+    const p = this.game.player;
+    if (!prev || !this.game.settings?.refill || p.mode === 'creative' || p.inv[p.sel] || this.screen) return false;
+    const match = s => s && s.id === prev.id && sameExtra(s, prev);
+    let j = -1; for (let i = 9; i < 36 && j < 0; i++) if (match(p.inv[i])) j = i;
+    for (let i = 0; i < 9 && j < 0; i++) if (i !== p.sel && match(p.inv[i])) j = i;
+    if (j < 0) return false;
+    p.inv[p.sel] = p.inv[j]; p.inv[j] = null; this.refresh(); return true;
+  }
+  // pick block: the hotbar slot that holds it, else swap it in from the main inventory, else (creative) a new one
+  pickBlock(id) {
+    const p = this.game.player, inv = p.inv, has = (s) => s && s.id === id && !s.ench;
+    const hot = inv.findIndex((s, k) => k < 9 && has(s));
+    if (hot >= 0) { p.sel = hot; this.refresh(); return 'select'; }
+    // classic slot choice: the selected one if empty, else the first empty hotbar slot, else the selected one
+    let t = inv[p.sel] ? inv.findIndex((s, k) => k < 9 && !s) : p.sel; if (t < 0) t = p.sel;
+    const main = inv.findIndex((s, k) => k >= 9 && k < 36 && has(s));
+    if (main >= 0) { [inv[t], inv[main]] = [inv[main], inv[t]]; p.sel = t; this.refresh(); this.clickSfx(); return 'swap'; }
+    if (p.mode === 'creative' && ITEMS[id]) {
+      if (inv[t]) { const free = inv.findIndex((s, k) => k >= 9 && k < 36 && !s); if (free >= 0) inv[free] = inv[t]; }   // keep what was there
+      inv[t] = { id, n: 1, ...(ITEMS[id].durability ? { dmg: 0 } : {}) }; p.sel = t; this.refresh(); return 'new';
+    }
+    return null;
   }
   hudTick() {
     const p = this.game.player, h = this.hud, creative = p.mode === 'creative';
@@ -235,29 +307,86 @@ export class UI {
   get open() { return !!this.screen; }
   // hand a stack back to the player with every field it carries (enchantments, damage, names, food profiles, trims)
   giveBack(st) {
-    if (!st) return;
+    if (!st || !(st.n > 0)) return;
     const { id, n, ...extra } = st, left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null);
-    if (left) this.game.dropStack({ ...st, n: left });
+    if (left) this.dropOut(st, left);
+  }
+  // every item that leaves the slots for the world goes through here, so the watchdog knows the drop was meant
+  dropOut(st, k = st.n) {
+    if (!st || !(k > 0)) return;
+    const things = st.items ? this.bundleCount(st) : k;   // a bundle counts as what it holds
+    this.game.dropStack({ ...st, n: k }); this.lostOk = (this.lostOk || 0) + things; this.ledger.dropped += things;
   }
   close() {
     if (!this.screen) return;
-    if (this.cursor) { const { id, n, ...extra } = this.cursor; const left = this.game.player.give(id, n, Object.keys(extra).length ? extra : null); if (left) this.game.dropStack({ ...this.cursor, n: left }); this.cursor = null; }
+    this.drag = null; this.shiftDrag = false; this.hoverSlot = null; this.lastClick = null;   // a drag must never outlive its screen
+    if (this.cursor) { const c = this.cursor; this.cursor = null; this.giveBack(c); }
     this.screen.onClose?.();
-    this.screen.el.remove(); this.screen = null; this.tooltip.style.display = 'none'; this.drawCursor();
+    this.screen.el.remove(); this.screen = null; this.watchArrs = null; this.hideTip(); this.drawCursor();
     if (this.game.playing) this.game.lock();
   }
+  // Esc: one step back (options -> pause), otherwise close; the death and title screens stay
+  escape() {
+    const s = this.screen; if (!s || s.death || s.titleScreen) return false;
+    if (s.back) s.back(); else this.close();
+    return true;
+  }
   show(el, opts = {}) {
+    const arrs = this.buildArrs; this.buildArrs = null;   // the new screen's slots (built before the old one closes)
     if (this.screen) this.close();
     const wrap = $('div', 'screen-wrap' + (opts.dark ? ' dark' : '')); wrap.appendChild(el);
+    // a click outside the panel throws the carried stack (right: one), like classic
+    wrap.addEventListener('mousedown', (e) => {
+      if (e.target !== wrap || !this.cursor || opts.titleScreen) return;
+      e.preventDefault();
+      this.watch('drop:outside', () => { const c = this.cursor, k = e.button === 2 ? 1 : c.n; this.dropOut(c, k); c.n -= k; if (c.n <= 0) this.cursor = null; });
+      this.clickSfx('pop'); this.drawCursor();
+    });
+    wrap.addEventListener('contextmenu', (e) => e.preventDefault());
     this.root.appendChild(wrap);
     this.screen = { el: wrap, ...opts };
-    document.exitPointerLock();
+    this.watchArrs = arrs; this.bindSlotKeys();   // hover keys work from the first frame, not only after a click
+    document.exitPointerLock?.();
     return this.screen;
   }
+  bindSlotKeys() {
+    if (this._slotKeys) return; this._slotKeys = true;
+    addEventListener('mouseup', () => { this.shiftDrag = false; if (this.drag) this.finishDrag(); });
+    addEventListener('keydown', (e) => {
+      if (!this.screen || this.chatOpen || e.target?.tagName === 'INPUT') return;
+      if (this.screen.paletteKey?.(e)) { e.preventDefault?.(); return; }
+      const h = this.hoverSlot; if (!h) return;
+      if (this.slotKey(h, e)) e.preventDefault?.();
+    });
+  }
+  // keys over the hovered slot: 1-9 swap with that hotbar slot, F with the offhand, Q drops one (Ctrl+Q the stack)
+  slotKey(h, e) {
+    const p = this.game.player, code = e.code;
+    if (h.filter?.preview || this.cursor) return false;   // classic: keys act on slots only with an empty hand
+    const swapWith = (arr, j, label) => this.watch('key:' + label, () => {
+      if (!arr || (arr === h.arr && j === h.i)) return false;
+      const a = h.arr[h.i], b = arr[j];
+      if (!a && !b) return false;
+      if (b && h.filter && !h.filter(b, h.i)) return false;   // armour slot, fuel slot, output slot: only what fits there
+      h.arr[h.i] = b; arr[j] = a; h.onChange?.(); this.afterChange(); return true;
+    });
+    if (/^Digit[1-9]$/.test(code)) return swapWith(p.inv, +code.slice(5) - 1, code.slice(5));
+    if (code === 'KeyF') return swapWith(p.offhand, 0, 'F');
+    if (code === 'KeyQ' && h.arr[h.i]) return this.watch('key:Q', () => {
+      const st = h.arr[h.i], k = e.ctrlKey ? st.n : 1; this.dropOut(st, k); st.n -= k; if (st.n <= 0) h.arr[h.i] = null;
+      h.onChange?.(); this.afterChange(); return true;
+    });
+    return false;
+  }
+  afterChange() { this.clickSfx(); this.refresh(); this.drawCursor(); }
   drawCursor() {
+    this.bindSlotKeys();
+    this.cursorEl._grid = true;   // the carried stack never shows a tooltip of its own
     this.fillSlot(this.cursorEl, this.cursor);
-    this.cursorEl.onmouseenter = null;
     this.cursorEl.style.display = this.cursor ? 'block' : 'none';
+    // the tooltip always describes what is under the pointer now (and hides while a stack is carried)
+    const h = this.hoverSlot;
+    if (this.cursor) this.hideTip(); else if (h && this.screen) { if (h.arr[h.i]) this.showTip(h.arr[h.i], h.el); else this.hideTip(); }
   }
 
   // small loose things can be tied together into one slot
@@ -267,60 +396,219 @@ export class UI {
     return (d.isBlock && (d.shape === 'cross' || /flower|sapling|mushroom|fern|grass|reeds/.test(d.name))) || /seeds|petal|stick|feather|string|flint|bone|sugar|wheat|herb/.test(d.name);
   }
   bundleCount(b) { return (b.items || []).reduce((a, x) => a + x.n, 0); }
-  // returns true if the click was a bundle action
+  isBundle(x) { return !!x && BY_NAME.gathered_bundle !== undefined && x.id === BY_NAME.gathered_bundle; }
+  // put up to the bundle's room (64 things in all) of a loose stack into it; returns how many went in
+  bundlePut(b, st) {
+    b.items ||= [];
+    const room = 64 - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
+    const same = b.items.find(x => x.id === st.id); if (same) same.n += k; else b.items.push({ id: st.id, n: k });
+    st.n -= k; return k;
+  }
+  // pour bundle `from` into bundle `to` (all of it, or only its last stack); emptied stacks leave `from`
+  bundleMerge(to, from, one = false) {
+    let moved = 0; const list = from.items || [];
+    for (let j = list.length - 1; j >= 0; j--) {
+      moved += this.bundlePut(to, list[j]);
+      if (!list[j].n) list.splice(j, 1);
+      if (one || this.bundleCount(to) >= 64) break;
+    }
+    return moved;
+  }
+  // returns true if the click was a bundle action. A bundle's tie is not an item: the watchdog counts only
+  // what is inside, so a bundle that empties may vanish while every thing in it is conserved.
   bundleClick(arr, i, e) {
-    const s = arr[i], c = this.cursor, BUN = BY_NAME.gathered_bundle;
-    if (BUN === undefined) return false;
-    const isB = (x) => x && x.id === BUN;
-    const put = (b, st) => { const room = 64 - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0; const same = b.items.find(x => x.id === st.id); if (same) same.n += k; else b.items.push({ id: st.id, n: k }); st.n -= k; return k; };
-    if (e.button === 0 && c && s && this.bundleable(c) && (isB(s) || (this.bundleable(s) && s.id !== c.id))) {
-      if (!isB(s)) arr[i] = { id: BUN, n: 1, items: [{ id: s.id, n: s.n }] };
-      put(arr[i], c); if (c.n <= 0) this.cursor = null;
+    const s = arr[i], c = this.cursor;
+    if (BY_NAME.gathered_bundle === undefined) return false;
+    const isB = (x) => this.isBundle(x), p = this.game.player;
+    const roomy = (b, not) => b && b !== not && isB(b) && this.bundleCount(b) < 64;
+    if (e.shiftKey && !c && s && arr === p.inv && this.screen?.own) {
+      // shift on a bundle: pour it into the first other bundle in the inventory with room
+      if (isB(s)) {
+        const to = p.inv.find(b => roomy(b, s)); if (!to) return false;
+        this.bundleMerge(to, s); if (!this.bundleCount(s)) arr[i] = null;
+        return true;
+      }
+      // shift on a loose small thing: into a bundle with room (setting, on by default)
+      if (this.bundleable(s) && this.game.settings?.bundleAuto !== false) {
+        const to = p.inv.find(b => roomy(b)); if (!to) return false;
+        this.bundlePut(to, s); if (s.n <= 0) arr[i] = null;
+        return true;
+      }
+      return false;
+    }
+    if (e.shiftKey) return false;
+    if (isB(c) && isB(s)) {
+      // held bundle onto a bundle: left pours everything (up to 64), right moves one stack
+      if (!this.bundleMerge(s, c, e.button === 2)) return true;
+      if (!this.bundleCount(c)) this.cursor = null;
       return true;
     }
-    if (e.button === 0 && isB(c) && s && this.bundleable(s)) { put(c, s); if (s.n <= 0) arr[i] = null; return true; }
+    if (e.button === 0 && c && s && this.bundleable(c) && (isB(s) || (this.bundleable(s) && s.id !== c.id))) {
+      if (!isB(s)) arr[i] = { id: BY_NAME.gathered_bundle, n: 1, items: [{ id: s.id, n: s.n }] };
+      this.bundlePut(arr[i], c); if (c.n <= 0) this.cursor = null;
+      return true;
+    }
+    if (e.button === 0 && isB(c) && s && this.bundleable(s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
     if (e.button === 2 && isB(s) && !c) {          // take the last stack back out
-      const last = s.items.pop(); if (last) this.cursor = last;
-      if (!s.items.length) arr[i] = null;
+      const last = (s.items || []).pop(); if (last) this.cursor = last;
+      if (!s.items?.length) arr[i] = null;
       return true;
     }
     return false;
   }
-  // Generic slot click on container arr[i]. filter(stack) restricts what goes in.
-  clickSlot(arr, i, e, filter, onChange) {
-    if (this.bundleClick(arr, i, e)) { this.game.audio.play('click'); onChange?.(); this.refresh(); this.drawCursor(); return; }
-    const s = arr[i], c = this.cursor;
+  // Generic slot click on container arr[i]. filter(stack, i) restricts what goes in.
+  // item watchdog: counts every item in open slots + cursor around each click; a drop without a craft is
+  // restored on the spot and reported to the server (Leif lost 6 wool on 2026-11-26 and we could not see why)
+  countItems(extra = []) {
+    let n = 0; const add = (s) => { if (s) n += s.items ? s.items.reduce((a, x) => a + x.n, 0) : s.n; };   // a bundle counts as its contents
+    const p = this.game.player; for (const s of p.inv) add(s); for (const s of p.armor || []) add(s); for (const s of p.offhand || []) add(s);
+    for (const arr of new Set([...(this.watchArrs || []), ...extra])) if (arr !== p.inv && arr !== p.armor && arr !== p.offhand) for (const s of arr) add(s);
+    add(this.cursor); return n;
+  }
+  // every slot mutation runs inside watch(); meant losses (drops, crafting inputs) are declared through this.lostOk
+  watch(label, fn, extra = []) {
+    const p = this.game.player, arrs = [p.inv, p.armor, p.offhand, ...(this.watchArrs || []), ...extra].filter((a, k, all) => a && all.indexOf(a) === k);
+    const before = this.countItems(extra), copies = arrs.map(a => JSON.parse(JSON.stringify(a))), cur = this.cursor ? JSON.parse(JSON.stringify(this.cursor)) : null;
+    const snap = JSON.stringify({ inv: p.inv, cursor: this.cursor });
+    const outer = this.lostOk || 0; this.lostOk = 0;
+    let r;
+    try { r = fn(); } finally {
+      const ok = this.lostOk; this.lostOk = outer + ok;
+      const after = this.countItems(extra);
+      if (after < before - ok && !this.crafting) {
+        arrs.forEach((a, k) => { for (let i = 0; i < a.length; i++) a[i] = copies[k][i]; });   // undo: nothing may vanish
+        this.cursor = cur; this.lostOk = outer; this.refresh(); this.drawCursor(); this.screen?.redraw?.();
+        this.itemLoss = (this.itemLoss || 0) + 1;
+        globalThis.fetch?.('/api/errors', { method: 'POST', body: JSON.stringify({ t: Date.now(), kind: 'item-loss', label, before, after, ok, ver: this.game.version, snap }), keepalive: true })?.catch?.(() => {});
+        console.log('EW-ERROR item-loss', label, before, '->', after);
+      }
+    }
+    return r;
+  }
+  clickSlot(arr, i, e, filter, onChange) { return this.watch('click:' + (e.button === 2 ? 'right' : 'left') + (e.shiftKey ? '+shift' : ''), () => this._clickSlot(arr, i, e, filter, onChange), filter?.preview ? [] : [arr]); }   // the clicked array is always watched
+  _clickSlot(arr, i, e, filter, onChange) {
+    if (filter?.preview) return;
+    if (!filter && this.bundleClick(arr, i, e)) { this.clickSfx(); onChange?.(); this.refresh(); this.drawCursor(); return; }
+    const s = arr[i], c = this.cursor, fits = st => !filter || filter(st, i);
     const same = (a, b) => a && b && a.id === b.id && !a.ench && !b.ench && !a.dmg && !b.dmg && sameExtra(a, b);
     const max = st => ITEMS[st.id].maxStack || 64;
-    if (e.shiftKey && s && this.screen?.quickMove) { this.screen.quickMove(arr, i); onChange?.(); this.refresh(); return; }
-    if (e.button === 2) {
-      if (!c && s) { const k = Math.ceil(s.n / 2); this.cursor = { ...s, n: k }; s.n -= k; if (!s.n) arr[i] = null; }
-      else if (c && (!filter || filter(c))) {
-        if (!s) { arr[i] = { ...c, n: 1 }; c.n--; }
-        else if (same(s, c) && s.n < max(s)) { s.n++; c.n--; }
-        if (c.n <= 0) this.cursor = null;
-      }
+    if (e.shiftKey && s && this.screen) {
+      const p = this.game.player;
+      if (this.screen.quickMove) this.screen.quickMove(arr, i);
+      else if (arr === p.inv) this.invQuickMove(arr, i, arr, i, false);   // screens without slots of their own (trading, beacon)
+      onChange?.(); this.afterChange(); return;
+    }
+    if (c && !fits(c)) {
+      // nothing goes in (output slots, wrong item): the slot's stack may still join the one carried, like classic
+      if (!same(s, c) || c.n + s.n > max(c)) return;
+      c.n += s.n; arr[i] = null;
+    } else if (e.button === 2) {
+      if (!c) { if (!s) return; const k = Math.ceil(s.n / 2); this.cursor = { ...s, n: k }; s.n -= k; if (!s.n) arr[i] = null; }
+      else if (!s) { arr[i] = { ...c, n: 1 }; c.n--; }
+      else if (same(s, c)) { if (s.n >= max(s)) return; s.n++; c.n--; }
+      else { arr[i] = c; this.cursor = s; }   // classic: right-click on a different stack swaps them
+      if (this.cursor && this.cursor.n <= 0) this.cursor = null;
     } else {
-      if (!c) { this.cursor = s; arr[i] = null; }
-      else if (filter && !filter(c)) return;
+      if (!c) { if (!s) return; this.cursor = s; arr[i] = null; }
       else if (!s) { arr[i] = c; this.cursor = null; }
-      else if (same(s, c)) { const k = Math.min(c.n, max(s) - s.n); s.n += k; c.n -= k; if (!c.n) this.cursor = null; }
+      else if (same(s, c)) { const k = Math.min(c.n, max(s) - s.n); if (k <= 0) return; s.n += k; c.n -= k; if (!c.n) this.cursor = null; }
       else { arr[i] = c; this.cursor = s; }
     }
-    this.game.audio.play('click');
+    this.clickSfx();
     onChange?.(); this.refresh(); this.drawCursor();
   }
   grid(arr, start, n, cols, filter, onChange, cls = '') {
     const g = $('div', 'grid ' + cls); g.style.gridTemplateColumns = `repeat(${cols}, var(--slot))`;
+    if (!filter?.preview) (this.buildArrs ||= new Set()).add(arr);   // previews (anvil result) are not items yet
     const els = [];
     for (let k = 0; k < n; k++) {
-      const i = start + k, el = this.slotEl(arr[i]);
-      el.onmousedown = (e) => { e.preventDefault(); this.clickSlot(arr, i, e, filter, onChange); };
+      const i = start + k, el = $('div', 'slot');
+      el._grid = true; this.fillSlot(el, arr[i]);
+      const slot = { arr, i, filter, onChange, el };
+      el.onmousedown = (e) => {
+        e.preventDefault?.();
+        if (filter?.preview) return;
+        const p = this.game.player;
+        if (e.button === 1) { if (p.mode === 'creative' && arr[i] && !this.cursor) { this.cursor = { ...arr[i], n: ITEMS[arr[i].id].maxStack || 64 }; this.drawCursor(); } return; }
+        const now = performance.now();
+        // double-click: gather every matching stack onto the cursor (shift: move them all)
+        if (e.button === 0 && this.lastClick && this.lastClick.arr === arr && this.lastClick.i === i && now - this.lastClick.t < 300 && this.cursor) {
+          this.lastClick = null;
+          this.watch('gather', () => this.gather(this.cursor, e.shiftKey));
+          onChange?.(); this.afterChange(); return;
+        }
+        this.lastClick = { arr, i, t: now };
+        // a carried stack may become a drag-split; touch taps (synthetic, no mouseup follows) place at once
+        if (this.cursor && !e.shiftKey && (e.button === 0 || e.button === 2) && e.isTrusted) { this.drag = { button: e.button, stack: this.cursor, total: this.cursor.n, slots: [slot] }; return; }
+        if (e.shiftKey && e.button === 0) this.shiftDrag = true;
+        this.clickSlot(arr, i, e, filter, onChange);
+      };
+      el.onmouseenter = (e) => {
+        this.hoverSlot = slot;
+        const d = this.drag;
+        if (d && d.stack === this.cursor && !d.slots.some(s => s.arr === arr && s.i === i) && d.slots.length < d.total) {
+          const st = arr[i], c = d.stack;
+          if ((!filter || filter(c, i)) && (!st || (st.id === c.id && !st.ench && !c.ench && !st.dmg && sameExtra(st, c)))) { d.slots.push(slot); this.previewDrag(); }
+        }
+        if (this.shiftDrag && (e?.buttons & 1) && arr[i]) this.clickSlot(arr, i, { shiftKey: true, button: 0 }, filter, onChange);
+        if (!this.drag) this.showTip(arr[i], el);
+      };
+      el.onmouseleave = () => { if (this.hoverSlot === slot) this.hoverSlot = null; this.hideTip(); };
+      // wheel: scroll items one by one toward the other side
+      el.onwheel = (e) => { e.preventDefault?.(); if (filter?.preview || this.cursor || !e.deltaY) return; this.watch('wheel', () => this.wheelSlot(slot)); };
       el.oncontextmenu = e => e.preventDefault();
       g.appendChild(el); els.push([el, i]);
     }
     g.redraw = () => els.forEach(([el, i]) => this.fillSlot(el, arr[i]));
     return g;
+  }
+  wheelSlot({ arr, i, onChange }) {
+    const st = arr[i]; if (!st || !this.screen?.quickMove) return;
+    const tmp = [{ ...st, n: 1 }]; this.screen.quickMove(tmp, 0, arr, i);
+    if (tmp[0] && tmp[0].n > 0) return;   // nowhere to go
+    st.n--; if (!st.n) arr[i] = null;
+    onChange?.(); this.afterChange();
+  }
+  // classic drag-split: left spreads the held stack evenly over the slots dragged across, right drops one in each
+  previewDrag() { const d = this.drag; d.slots.forEach(s => s.el.classList.add('drag-over')); }
+  finishDrag() { return this.watch('drag', () => this._finishDrag(), (this.drag?.slots || []).map(s => s.arr).filter(a => !a.preview)); }
+  _finishDrag() {
+    const d = this.drag; this.drag = null;
+    (globalThis.document?.querySelectorAll?.(".drag-over") || []).forEach(el => el.classList.remove('drag-over'));
+    if (!d || d.stack !== this.cursor) return;   // the screen closed or the stack changed hands meanwhile
+    if (d.slots.length <= 1) { const s = d.slots[0]; this.clickSlot(s.arr, s.i, { button: d.button, shiftKey: false }, s.filter, s.onChange); return; }
+    const c = d.stack, max = ITEMS[c.id].maxStack || 64;
+    const per = d.button === 2 ? 1 : Math.max(1, Math.floor(c.n / d.slots.length));
+    for (const s of d.slots) {
+      if (c.n <= 0) break;
+      if (s.filter && !s.filter(c, s.i)) continue;
+      const st = s.arr[s.i];
+      if (st && !(st.id === c.id && !st.ench && !c.ench && !st.dmg && sameExtra(st, c))) continue;   // changed meanwhile
+      const room = st ? max - st.n : max, k = Math.min(per, room, c.n);
+      if (k <= 0) continue;
+      if (st) st.n += k; else s.arr[s.i] = { ...c, n: k };
+      c.n -= k; s.onChange?.();
+    }
+    if (c.n <= 0) this.cursor = null;
+    this.clickSfx(); this.refresh(); this.drawCursor();
+  }
+  // pull every stack of the cursor's kind from the open screen's slots onto the cursor (or quick-move them all)
+  gather(c, move) {
+    if (!c) return;
+    if (this.isBundle(c)) {   // a bundle on the hand pulls in every other bundle's contents (up to 64)
+      for (const arr of [...(this.screen?.pools || []), this.game.player.inv]) for (let i = 0; i < arr.length && this.bundleCount(c) < 64; i++) {
+        const b = arr[i]; if (!b || b === c || !this.isBundle(b)) continue;
+        this.bundleMerge(c, b); if (!this.bundleCount(b)) arr[i] = null;
+      }
+      return;
+    }
+    const max = ITEMS[c.id].maxStack || 64;
+    const p = this.game.player, pools = [...(this.screen?.pools || []), p.inv];
+    for (const arr of pools) for (let i = 0; i < arr.length && c.n < max; i++) {
+      const st = arr[i]; if (!st || st.id !== c.id || st.ench || c.ench || st.dmg || !sameExtra(st, c)) continue;
+      const k = Math.min(max - c.n, st.n); c.n += k; st.n -= k; if (!st.n) arr[i] = null;
+    }
+    if (move && this.screen?.quickMove) { const tmp = [c]; this.screen.quickMove(tmp, 0, p.inv, 0); this.cursor = tmp[0] && tmp[0].n > 0 ? tmp[0] : null; }
   }
   playerInvSection(redraws) {
     const p = this.game.player, sec = $('div', 'inv-main');
@@ -329,49 +617,78 @@ export class UI {
     redraws.push(main.redraw, hot.redraw);
     return sec;
   }
-  moveInto(stack, arr, from, to) {
+  moveInto(stack, arr, from, to, mergeOnly = false) {
     const max = ITEMS[stack.id].maxStack || 64;
-    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s.id === stack.id && !s.ench && !stack.ench && sameExtra(s, stack) && s.n < max) { const k = Math.min(stack.n, max - s.n); s.n += k; stack.n -= k; } }
-    for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
+    for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s !== stack && s.id === stack.id && !s.ench && !stack.ench && !s.dmg && sameExtra(s, stack) && s.n < max) { const k = Math.min(stack.n, max - s.n); s.n += k; stack.n -= k; } }
+    if (!mergeOnly) for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
     return stack.n;
+  }
+
+  // how many of this stack the inventory can still take (the way player.give fills it)
+  roomFor(st) {
+    const max = ITEMS[st.id]?.maxStack || 64, { id, n, ...extra } = st, plain = !Object.keys(extra).length && max > 1;
+    let room = 0; for (let i = 0; i < 36; i++) { const s = this.game.player.inv[i]; if (!s) room += max; else if (plain && s.id === id && !s.ench && s.n < max) room += max - s.n; }
+    return room;
+  }
+  // shift-click from the player's own slots (no container): armour to its slot, a shield to the offhand,
+  // otherwise between hotbar and main inventory
+  invQuickMove(arr, i, src = arr, si = i, armour = true) {
+    const p = this.game.player, s = arr[i]; if (!s) return;
+    const d = ITEMS[s.id];
+    if (armour && src === p.inv) {
+      if (d.armor && !p.armor[d.armor.slot]) { p.armor[d.armor.slot] = s; arr[i] = null; this.lastStats = null; return; }
+      if (/shield|totem/.test(d.name) && p.offhand && !p.offhand[0]) { p.offhand[0] = s; arr[i] = null; return; }
+    }
+    const left = src === p.inv ? (si < 9 ? this.moveInto(s, p.inv, 9, 36) : this.moveInto(s, p.inv, 0, 9)) : this.toInv(s);
+    if (!left) arr[i] = null;
+    if (src === p.armor) this.lastStats = null;
+  }
+  // into the player's inventory from a container: main inventory first, then the hotbar (merging first everywhere)
+  toInv(s) {
+    const p = this.game.player; this.moveInto(s, p.inv, 0, 36, true);
+    if (s.n) this.moveInto(s, p.inv, 9, 36); if (s.n) this.moveInto(s, p.inv, 0, 9);
+    return s.n;
   }
 
   craftingScreen(size, title) {
     const p = this.game.player, w = size, grid = new Array(w * w).fill(null), out = [null];
     const panel = $('div', 'panel'), redraws = [];
     const top = $('div', 'craft-row');
-    const recompute = () => { const r = matchRecipe(grid.map(s => s?.id || 0), w); out[0] = r ? { id: r.out, n: r.n } : null; outEl.redraw(); };
+    const recompute = () => { out[0] = craftResult(grid, w); outEl.redraw(); };   // crafted gear carries its material (stack.mat)
     const g = this.grid(grid, 0, w * w, w, null, recompute);
     const outEl = $('div', 'grid out'); const oslot = this.slotEl(null, 'big'); outEl.appendChild(oslot);
     outEl.redraw = () => this.fillSlot(oslot, out[0]);
-    const take = (e) => {
+    const craftOnce = () => {
+      const res = out[0]; if (!res) return null;
+      let used = 0;
+      for (let i = 0; i < grid.length; i++) if (grid[i]) { grid[i].n--; used++; if (!grid[i].n) grid[i] = null; }
+      this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += res.n;
+      this.game.events?.emit('craft', res.id, res.n);
+      return { ...res, ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}) };
+    };
+    // the result slot: a click takes one craft onto the hand, shift crafts as many as the inventory can hold
+    const take = (e) => this.watch('craft' + (e.shiftKey ? '+shift' : ''), () => {
       if (!out[0]) return;
-      const craftOnce = () => {
-        const res = out[0]; if (!res) return false;
-        for (let i = 0; i < grid.length; i++) if (grid[i]) { grid[i].n--; if (!grid[i].n) grid[i] = null; }
-        this.game.events.emit('craft', res.id, res.n);
-        return res;
-      };
       if (e.shiftKey) {
         let guard = 64;
-        while (out[0] && guard--) { const r = { ...out[0] }; craftOnce(); this.giveBack(r); recompute(); }
+        while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { this.giveBack(craftOnce()); recompute(); }
       } else {
         const r = out[0];
-        if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, r) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
-        craftOnce();
-        if (this.cursor) this.cursor.n += r.n; else this.cursor = { ...r, ...(ITEMS[r.id].durability && r.dmg === undefined ? { dmg: 0 } : {}) };
+        if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, { ...r, ...(ITEMS[r.id].durability ? { dmg: 0 } : {}) }) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
+        const made = craftOnce();
+        if (this.cursor) this.cursor.n += made.n; else this.cursor = made;
         recompute();
       }
-      this.game.audio.play('click'); g.redraw(); this.refresh(); this.drawCursor();
-    };
-    oslot.onmousedown = (e) => { e.preventDefault(); take(e); };
+      this.clickSfx(); g.redraw(); this.refresh(); this.drawCursor();
+    });
+    oslot.onmousedown = (e) => { e.preventDefault?.(); if (e.button !== 1) take(e); };
     top.append(g, $('div', 'arrow', '&#10140;'), outEl);
     redraws.push(g.redraw, outEl.redraw);
     let armorSec = null;
     if (size === 2) {
-      armorSec = this.grid(p.armor, 0, 4, 1, null, null, 'armor-col');
-      const filt = (slot) => (s) => ITEMS[s.id].armor?.slot === slot;
-      [...armorSec.children].forEach((el, k) => { el.classList.add('armor-slot'); el.onmousedown = (e) => { e.preventDefault(); this.clickSlot(p.armor, k, e, filt(k)); armorSec.redraw(); this.lastStats = null; }; });
+      // each armour slot takes only its own piece (also for drags, number keys and shift-clicks)
+      armorSec = this.grid(p.armor, 0, 4, 1, (s, k) => ITEMS[s.id].armor?.slot === k, () => { this.lastStats = null; }, 'armor-col');
+      [...armorSec.children].forEach(el => el.classList.add('armor-slot'));
       redraws.push(armorSec.redraw);
       const off = this.grid(p.offhand, 0, 1, 1, null, null, 'offhand');
       redraws.push(off.redraw); armorSec.appendChild(off);
@@ -391,30 +708,28 @@ export class UI {
         seen.add(r.out + ':' + (r.pattern || r.shapeless).join());
         const el = this.slotEl({ id: r.out, n: r.n });
         el.classList.toggle('cant', !this.canLayOut(r, w));
-        el.onmousedown = (e) => { e.preventDefault(); this.layOut(r, grid, w); recompute(); g.redraw(); this.refresh(); this.game.audio.play('click'); };
+        el.onmousedown = (e) => { e.preventDefault(); this.watch('book', () => this.layOut(r, grid, w)); recompute(); g.redraw(); this.refresh(); this.clickSfx(); };
         book.appendChild(el);
       }
     };
-    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.game.audio.play('click'); };
+    bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.clickSfx(); };
     head.appendChild(bookBtn);
     panel.append(head, book, this.playerInvSection(redraws));
-    if (size === 2 && p.mode === 'creative') {
-      const b = $('button', 'btn small', 'Creative items'); b.onclick = () => this.creativeScreen(); panel.appendChild(b);
+    if (size === 2 && p.mode === 'creative') {   // back to the creative tabs
+      const b = $('div', 'slot book-btn creative-btn'); b.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.grass ?? 1) }));
+      b.onmousedown = (e) => { e.preventDefault(); this.creativeScreen(); }; head.appendChild(b);
     }
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.quickMove = (arr, i) => {
+    scr.quickMove = (arr, i, src = arr, si = i) => {
       const s = arr[i]; if (!s) return;
-      if (arr === p.inv) {
-        const a = ITEMS[s.id].armor;
-        if (a && size === 2 && !p.armor[a.slot]) { p.armor[a.slot] = s; arr[i] = null; this.lastStats = null; return; }
-        const left = i < 9 ? this.moveInto(s, p.inv, 9, 36) : this.moveInto(s, p.inv, 0, 9);
-        if (!left) arr[i] = null;
-      } else { const left = this.moveInto(s, p.inv, 0, 36); if (!left) arr[i] = null; if (arr === grid) recompute(); }
+      if (src === p.inv) this.invQuickMove(arr, i, src, si, size === 2);
+      else { const left = this.toInv(s); if (!left) arr[i] = null; if (src === grid) recompute(); if (src === p.armor) this.lastStats = null; }
     };
-    scr.onClose = () => { for (const s of grid) this.giveBack(s); };
+    scr.own = size === 2;   // the player's own inventory (bundle shortcuts)
+    scr.onClose = () => { for (let i = 0; i < grid.length; i++) { const s = grid[i]; grid[i] = null; this.giveBack(s); } };
   }
-  inventory() { this.craftingScreen(2, 'Crafting'); }
+  inventory() { if (this.game.player.mode === 'creative') this.creativeScreen(); else this.craftingScreen(2, 'Crafting'); }
   // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
   recipePlan(r, w) {
     const inv = this.game.player.inv, have = {};
@@ -439,43 +754,53 @@ export class UI {
     for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
   }
 
+  // one chest (27 slots) or a double chest: stores = [left, right], each the 27 slots of its own block entity
   chestScreen(contents, title = 'Chest') {
-    const panel = $('div', 'panel'), redraws = [];
-    const g = this.grid(contents, 0, contents.length, 9);
-    redraws.push(g.redraw);
-    panel.append($('div', 'label', title), g, this.playerInvSection(redraws));
+    const stores = Array.isArray(contents[0]) ? contents : [contents];
+    const panel = $('div', 'panel' + (stores.length > 1 ? ' double-chest' : '')), redraws = [];
+    const gs = stores.map(arr => this.grid(arr, 0, arr.length, 9, null, null, 'chest-part'));
+    redraws.push(...gs.map(g => g.redraw));
+    panel.append($('div', 'label', title), ...gs, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.quickMove = (arr, i) => { const s = arr[i]; const left = arr === contents ? this.moveInto(s, this.game.player.inv, 0, 36) : this.moveInto(s, contents, 0, contents.length); if (!left) arr[i] = null; };
+    scr.pools = stores;   // double-click gathers from the chest too
+    // into the chest: top up matching stacks in both halves first, then the first free slot (left half first)
+    const intoChest = (s) => { for (const a of stores) this.moveInto(s, a, 0, a.length, true); for (const a of stores) if (s.n) this.moveInto(s, a, 0, a.length); return s.n; };
+    scr.quickMove = (arr, i, src = arr) => { const s = arr[i]; if (!s) return; const left = stores.includes(src) ? this.toInv(s) : intoChest(s); if (!left) arr[i] = null; };
     this.game.audio.play('chest');
   }
 
   kilnScreen(k) {
     const panel = $('div', 'panel'), redraws = [], p = this.game.player;
     const slots = k.slots;
-    const inG = this.grid(slots, 0, 1, 1), fuelG = this.grid(slots, 1, 1, 1, s => FUEL[s.id] !== undefined), outG = this.grid(slots, 2, 1, 1, () => false, () => payXp());
+    const inG = this.grid(slots, 0, 1, 1), fuelG = this.grid(slots, 1, 1, 1, s => FUEL[s.id] !== undefined), outG = this.grid(slots, 2, 1, 1, OUT, () => payXp());
     // stored smelting XP is paid out as the output is taken (share of the stack taken)
     let had = slots[2]?.n || 0;
-    const payXp = () => { const now = slots[2]?.n || 0; if (now < had && k.xp) { const x = now ? Math.floor(k.xp * (had - now) / had) : k.xp; if (x > 0) { p.addXp(x); k.xp -= x; } } had = now; };
+    const payXp = () => { const now = slots[2]?.n || 0; if (now < had && k.xp) { const x = now ? Math.floor(k.xp * (had - now) / had) : k.xp; if (x > 0) { (this.game.xpOrbs ? this.game.xpOrbs(x) : p.addXp(x)); k.xp -= x; } } had = now; };
     const flame = $('div', 'flame'), prog = $('div', 'prog');
     const mid = $('div', 'kiln-mid');
     const col = $('div', 'kiln-col'); col.append(inG, flame, fuelG);
     mid.append(col, prog, outG);
-    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, () => {
+    // fuel left as a flame that burns down, cooking as an arrow that fills; both glow while the kiln works
+    const gauges = () => {
       if ((slots[2]?.n || 0) > had) had = slots[2].n;
-      flame.style.setProperty('--f', k.burnMax ? k.burn / k.burnMax : 0);
-      prog.style.setProperty('--p', k.progress / 200);
-    });
+      const f = k.burnMax ? Math.max(0, Math.min(1, k.burn / k.burnMax)) : 0, pr = Math.max(0, Math.min(1, k.progress / 200));
+      flame.style.setProperty('--f', f); prog.style.setProperty('--p', pr);
+      flame.classList.toggle('lit', f > 0); prog.classList.toggle('lit', pr > 0);
+    };
+    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, gauges);
     panel.append($('div', 'label', 'Kiln'), mid, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.tick = scr.redraw;
-    scr.quickMove = (arr, i) => {
-      const s = arr[i]; let left;
-      if (arr === slots) { left = this.moveInto(s, p.inv, 0, 36); if (i === 2) { if (!left) arr[i] = null; payXp(); } }
-      else if (SMELT[s.id] !== undefined) left = this.moveInto(s, slots, 0, 1);
+    // per frame: the gauges move; the slots are redrawn only when the kiln changed them (keeps hover and tooltips)
+    let sig = '';
+    scr.tick = () => { gauges(); const n = JSON.stringify(slots); if (n !== sig) { sig = n; inG.redraw(); fuelG.redraw(); outG.redraw(); } };
+    scr.quickMove = (arr, i, src = arr, si = i) => {
+      const s = arr[i]; if (!s) return; let left;
+      if (src === slots) { left = this.toInv(s); if (!left) arr[i] = null; if (si === 2) payXp(); return; }
+      if (SMELT[s.id] !== undefined) left = this.moveInto(s, slots, 0, 1);
       else if (FUEL[s.id] !== undefined) left = this.moveInto(s, slots, 1, 2);
-      else left = s.n;
+      else return this.invQuickMove(arr, i, src, si, false);   // neither: hotbar <-> main, like classic
       if (!left) arr[i] = null;
     };
   }
@@ -492,7 +817,9 @@ export class UI {
     const lapIcon = this.icon(B.azurite);
     const reroll = () => {
       if (slots[0]) migrateStack(slots[0]);
-      offers = slots[0] && !slots[0].ench ? rollEnchants(slots[0].id, bookshelves, g.enchantSeed) : [];
+      // the stack (its material sets enchantability) and the place's aura field (home-aura builder)
+      const field = hit && g.aura?.at ? enchantFieldAt(g, hit.x, hit.y + 1, hit.z) : null;   // the field and the base around the table
+      offers = slots[0] && !slots[0].ench ? rollEnchants(slots[0], bookshelves, g.enchantSeed, field) : [];
       opts.innerHTML = '';
       for (let k = 0; k < 3; k++) {
         const o = offers.find(x => x.slot === k);
@@ -525,7 +852,14 @@ export class UI {
     panel.append(shelf, row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.quickMove = (arr, i) => { const s = arr[i]; let l; if (arr === slots) l = this.moveInto(s, p.inv, 0, 36); else if (s.id === B.azurite) l = this.moveInto(s, slots, 1, 2); else l = this.moveInto(s, slots, 0, 1); if (!l) arr[i] = null; reroll(); };
+    scr.quickMove = (arr, i, src = arr) => {
+      const s = arr[i]; if (!s) return; let l;
+      if (src === slots) l = this.toInv(s);
+      else if (s.id === B.azurite) l = this.moveInto(s, slots, 1, 2);
+      else if (enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book') { if (slots[0]) return; slots[0] = { ...s, n: 1 }; s.n--; l = s.n; }   // one item at a time
+      else return this.invQuickMove(arr, i, src, i, false);
+      if (!l) arr[i] = null; reroll();
+    };
     scr.onClose = () => { for (const s of slots) this.giveBack(s); };
     reroll();
   }
@@ -535,7 +869,7 @@ export class UI {
     const g = this.game, p = g.player, panel = $('div', 'panel'), redraws = [];
     const slots = [null, null], out = [null];
     let res = null;
-    const name = $('input', 'anvil-name'); name.maxLength = 30; name.addEventListener('keydown', e => e.stopPropagation());
+    const name = $('input', 'anvil-name'); name.maxLength = 30; name.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });   // Esc still closes
     const cost = $('div', 'anvil-cost');
     const recompute = () => {
       for (const s of slots) migrateStack(s);
@@ -548,13 +882,20 @@ export class UI {
     name.oninput = recompute;
     const a = this.grid(slots, 0, 1, 1, null, () => { if (slots[0] && !name.value) name.value = slots[0].name || ''; recompute(); });
     const b = this.grid(slots, 1, 1, 1, null, recompute);
-    const outG = this.grid(out, 0, 1, 1, () => false);
+    const outG = this.grid(out, 0, 1, 1, PREVIEW);
+    // the result is taken onto the hand (shift: straight into the inventory); inputs are used up
     [...outG.children][0].onmousedown = (e) => {
-      e.preventDefault(); if (!out[0] || this.cursor) return;
-      this.cursor = out[0];
-      if (p.mode !== 'creative') p.level -= res.cost;
-      slots[0] = null;
-      if (slots[1]) { slots[1].n -= res.use; if (slots[1].n <= 0) slots[1] = null; }
+      e.preventDefault?.(); if (!out[0] || e.button === 1 || this.cursor || (e.shiftKey && this.roomFor(out[0]) < out[0].n)) return;
+      this.watch('anvil', () => {
+        const r = out[0], mended = (r.dmg ?? 0) < (slots[0]?.dmg ?? 0), used = (slots[0]?.n || 0) + (slots[1] ? Math.min(slots[1].n, res.use || 0) : 0);
+        this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += r.n;
+        if (p.mode !== 'creative') p.level -= res.cost;
+        slots[0] = null;
+        if (slots[1]) { slots[1].n -= res.use; if (slots[1].n <= 0) slots[1] = null; }
+        out[0] = null;
+        if (mended && g.aura?.at) imbue(r, g.aura.at(p.pos.x, p.pos.y + 1, p.pos.z), 0.5);   // mended here: takes a little of the place
+        if (e.shiftKey) this.giveBack(r); else this.cursor = r;
+      });
       name.value = ''; g.audio.play('enchant'); g.events.emit('anvil');
       a.redraw(); b.redraw(); recompute(); this.drawCursor(); this.refresh();
     };
@@ -563,7 +904,7 @@ export class UI {
     panel.append(name, row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
+    scr.quickMove = (arr, i, src = arr) => { const st = arr[i]; if (!st) return; const l = src === slots ? this.toInv(st) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
     scr.onClose = () => { for (const st of slots) this.giveBack(st); };
   }
   // two of the same (merge + repair) or one: every enchantment but curses comes off, some experience comes back
@@ -574,12 +915,17 @@ export class UI {
     const recompute = () => { for (const s of slots) migrateStack(s); res = slots[0] || slots[1] ? grind(slots[0], slots[1]) : null; out[0] = res?.result || null; outG.redraw(); };
     const ok = s => !!s.ench || !!ITEMS[s.id]?.durability;
     const inA = this.grid(slots, 0, 1, 1, ok, recompute), inB = this.grid(slots, 1, 1, 1, ok, recompute);
-    const outG = this.grid(out, 0, 1, 1, () => false);
+    const outG = this.grid(out, 0, 1, 1, PREVIEW);
     [...outG.children][0].onmousedown = (e) => {
-      e.preventDefault(); if (!out[0] || this.cursor) return;
-      this.cursor = out[0];
-      for (let k = 0; k < 2; k++) if (slots[k]) { slots[k].n -= 1; if (slots[k].n <= 0) slots[k] = null; }
-      if (res.xp) p.addXp(res.xp);
+      e.preventDefault?.(); if (!out[0] || e.button === 1 || this.cursor || (e.shiftKey && this.roomFor(out[0]) < out[0].n)) return;
+      this.watch('grind', () => {
+        const r = out[0]; let used = 0;
+        for (let k = 0; k < 2; k++) if (slots[k]) { slots[k].n -= 1; used++; if (slots[k].n <= 0) slots[k] = null; }
+        this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += r.n;
+        out[0] = null;
+        if (e.shiftKey) this.giveBack(r); else this.cursor = r;
+      });
+      if (res.xp) (this.game.xpOrbs ? this.game.xpOrbs(res.xp) : p.addXp(res.xp));
       g.audio.play('kiln'); g.events.emit('grind');
       inA.redraw(); inB.redraw(); recompute(); this.drawCursor(); this.refresh();
     };
@@ -589,7 +935,7 @@ export class UI {
     panel.append(row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
-    scr.quickMove = (arr, i) => { const st = arr[i]; const l = arr === slots ? this.moveInto(st, p.inv, 0, 36) : this.moveInto(st, slots, slots[0] ? 1 : 0, 2); if (!l) arr[i] = null; recompute(); };
+    scr.quickMove = (arr, i, src = arr) => { const st = arr[i]; if (!st) return; const l = src === slots ? this.toInv(st) : ok(st) ? this.moveInto(st, slots, slots[0] ? 1 : 0, 2) : st.n; if (!l) arr[i] = null; recompute(); };
     scr.onClose = () => { for (const st of slots) this.giveBack(st); };
   }
   // no words from the folk: just what they want and what they give
@@ -607,7 +953,7 @@ export class UI {
           p.take(o.give.id, cost); if (o.give2) p.take(o.give2.id, o.give2.n);
           const ench = o.take.ench ?? o.ench;   // offers keep the enchantment on the item (or on the offer, older saves)
           this.giveBack(migrateStack({ ...o.take, ...(ench ? { ench: { ...ench } } : {}) }));
-          o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; p.addXp(Math.ceil(o.xp / 3));
+          o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; { const tx = 3 + Math.floor(Math.random() * 4); this.game.xpOrbs ? this.game.xpOrbs(tx) : p.addXp(tx); }   // classic: 3-6 XP per trade
           g.events.emit('trade', v, o);
           g.entities.villagerLevel?.(v);
           g.audio.play('pop'); draw(); this.refresh();
@@ -660,28 +1006,59 @@ export class UI {
     scr.onClose = () => this.giveBack(pay[0]);
   }
 
+  // creative: icon tabs by kind, a search tab, the survival inventory tab; no words
   creativeScreen() {
-    const panel = $('div', 'panel wide'), p = this.game.player, redraws = [];
-    const search = $('input', 'search'); search.placeholder = 'Search items...';
+    const panel = $('div', 'panel wide creative-ui'), p = this.game.player, redraws = [];
+    const search = $('input', 'search'); search.placeholder = '⌕'; search.spellcheck = false;
     const list = $('div', 'grid creative'); list.style.gridTemplateColumns = 'repeat(9, var(--slot))';
+    const tabs = $('div', 'ctabs');
+    const all = Object.keys(ITEMS).map(Number).filter(id => { const d = ITEMS[id]; return d && !d.hidden && id !== 0 && d.name !== 'water' && d.name !== 'lava' && !d.name.endsWith('portal'); });
+    this.creativeTab ??= 0;
+    const tabEls = [];
     const fill = () => {
       list.innerHTML = '';
-      const q = search.value.toLowerCase();
-      for (const id in ITEMS) {
-        const d = ITEMS[id]; if (!d || d.hidden || +id === 0 || d.name === 'water' || d.name === 'lava' || d.name.endsWith('portal')) continue;
-        if (q && !d.display.toLowerCase().includes(q)) continue;
-        const el = this.slotEl({ id: +id, n: 1 });
-        el.onmousedown = (e) => { e.preventDefault(); this.cursor = { id: +id, n: e.shiftKey ? (d.maxStack || 64) : 1, ...(d.durability ? { dmg: 0 } : {}) }; this.drawCursor(); };
+      const q = search.value.trim().toLowerCase(), t = this.creativeTab, test = TABS[t]?.[1];
+      tabEls.forEach((el, k) => el.classList.toggle('on', k === t));
+      for (const id of all) {
+        const d = ITEMS[id];
+        if (q ? !(d.display.toLowerCase().includes(q) || d.name.includes(q)) : test && !test(d)) continue;
+        const el = this.slotEl({ id, n: 1 });
+        el.onmousedown = (e) => {
+          e.preventDefault?.();
+          const max = d.maxStack || 64, c = this.cursor;
+          // classic: a click with a stack in hand throws it away, unless it is the same thing (then one more)
+          if (c && !e.shiftKey) { if (c.id === id && !c.ench && e.button !== 2) c.n = Math.min(max, c.n + 1); else this.cursor = null; }
+          else if (e.shiftKey) { this.cursor = null; this.moveInto({ id, n: max, ...(d.durability ? { dmg: 0 } : {}) }, p.inv, 0, 36); this.refresh(); }   // a full stack straight into the inventory
+          else this.cursor = { id, n: e.button === 1 ? max : 1, ...(d.durability ? { dmg: 0 } : {}) };
+          this.clickSfx(); this.drawCursor(); this.hideTip();
+        };
+        const enter = el.onmouseenter; el.onmouseenter = () => { this.paletteHover = id; enter(); };
+        const leave = el.onmouseleave; el.onmouseleave = () => { if (this.paletteHover === id) this.paletteHover = null; leave(); };
         list.appendChild(el);
       }
     };
-    search.addEventListener('keydown', e => e.stopPropagation());
-    search.oninput = fill; fill();
-    const trash = $('div', 'slot trash', '&#10006;'); trash.onmousedown = () => { this.cursor = null; this.drawCursor(); };
-    panel.append($('div', 'label', 'Creative'), search, list, $('div', 'label', 'Hotbar &amp; inventory (drop on X to delete)'), trash, this.playerInvSection(redraws));
+    const tab = (iconId, onPick) => { const el = $('div', 'slot ctab'); el._grid = true; el.appendChild(Object.assign($('img'), { src: this.icon(iconId) })); el.onmousedown = (e) => { e.preventDefault?.(); onPick(); this.clickSfx(); }; tabs.appendChild(el); return el; };
+    TABS.forEach(([n], k) => tabEls.push(tab(BY_NAME[n] ?? 1, () => { this.creativeTab = k; search.value = ''; fill(); })));
+    tabEls.push(tab(BY_NAME.book ?? 1, () => { this.creativeTab = TABS.length; fill(); setTimeout(() => search.focus?.(), 0); }));   // search: everything
+    tab(BY_NAME.chest ?? 1, () => this.craftingScreen(2, 'Crafting')).classList.add('inv-tab');   // armour, offhand, crafting
+    search.addEventListener('keydown', e => { if (e.key !== 'Escape') e.stopPropagation(); });   // Esc still closes
+    search.oninput = () => { if (search.value) { this.creativeTab = TABS.length; } fill(); };
+    fill();
+    const trash = $('div', 'slot trash', glyph('bin'));
+    trash._grid = true;
+    trash.onmousedown = (e) => { e.preventDefault?.(); if (e.shiftKey && !this.cursor) { for (let i = 0; i < 36; i++) p.inv[i] = null; this.refresh(); } this.cursor = null; this.clickSfx(); this.drawCursor(); };   // shift: clear all
+    const foot = $('div', 'creative-foot'); foot.append(this.playerInvSection(redraws), trash);
+    panel.append(tabs, search, list, foot);
     const scr = this.show(panel);
+    scr.own = true;
     scr.redraw = () => redraws.forEach(f => f());
-    setTimeout(() => search.focus(), 0);
+    scr.quickMove = (arr, i, src = arr, si = i) => this.invQuickMove(arr, i, src, si, true);
+    // number keys over a palette item put a full stack in that hotbar slot
+    scr.paletteKey = (e) => {
+      const id = this.paletteHover; if (id == null || !/^Digit[1-9]$/.test(e.code)) return false;
+      const d = ITEMS[id]; p.inv[+e.code.slice(5) - 1] = { id, n: d.maxStack || 64, ...(d.durability ? { dmg: 0 } : {}) }; this.afterChange(); return true;
+    };
+    scr.onClose = () => { this.paletteHover = null; };
   }
 
   loreScreen(L, key) {
@@ -721,6 +1098,7 @@ export class UI {
     const b = (t, f, cls = '') => { const x = $('button', 'btn ' + cls, t); x.onclick = f; box.appendChild(x); return x; };
     b('Return', () => this.close());
     b('Options', () => this.settings(() => this.pause()));
+    b(glyph('full'), () => { this.game.toggleFullscreen(); }, 'glyph-btn');
     b('Leave', () => this.game.quitToTitle());
     this.show(box, { dark: true, pause: true });
   }
@@ -739,7 +1117,7 @@ export class UI {
     const r = $('button', 'btn', 'Reload all now'); r.onclick = async () => { await m.poll(true); draw(); };
     const back = $('button', 'btn', 'Done'); back.onclick = () => this.pause();
     box.append(r, back);
-    this.show(box, { dark: true });
+    this.show(box, { dark: true, back: () => this.pause() });
   }
   settings(back) {
     const g = this.game, s = g.settings;
@@ -758,20 +1136,38 @@ export class UI {
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
+    { const looks = ['classic', 'warm', 'cold'], x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${(s.look || 'classic')[0].toUpperCase() + (s.look || 'classic').slice(1)}`);
+      x.onclick = () => { s.look = looks[(looks.indexOf(s.look || 'classic') + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
     slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
-    slider('GUI Scale', 'gui', 1, 4, 1);
-    const tog = (label, key) => { const x = $('button', 'btn', ''); const u = () => (x.textContent = `${label}: ${s[key] ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !s[key]; u(); g.applySettings(); }; u(); box.appendChild(x); };
+    // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
+    slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
+    const tog = (label, key, def = false) => { const x = $('button', 'btn', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x); };
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
-    if (g.optionsScreen) { const k = $('button', 'btn', '⌨'); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
-    const done = $('button', 'btn', 'Done'); done.onclick = () => { g.saveSettings(); back(); }; box.appendChild(done);
-    this.show(box, { dark: true });
+    tog('Hotbar Refill', 'refill', false);      // classic has none: off unless chosen
+    tog('Bundle Pickup', 'bundleAuto', true);   // shift-click small things into a bundle with room
+    // world rule (saved with the world, same as /gamerule keepInventory): Leif 2026-11-26 wants it on for now
+    if (g.playing) {
+      const x = $('button', 'btn glyph-label', ''), u = () => (x.innerHTML = `${glyph('keep')} Keep Inventory: ${RULES.get('keepInventory') ? 'ON' : 'OFF'}`);
+      x.onclick = () => { RULES.set('keepInventory', !RULES.get('keepInventory')); g.saveDirty = true; u(); this.clickSfx(); }; u(); box.appendChild(x);
+    }
+    g.mobileOptions?.(slider, tog);   // mobile hook: touch look, frame cap, post, aim
+    if (g.optionsScreen) { const k = $('button', 'btn glyph-btn', glyph('keys')); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
+    const leave = () => { g.saveSettings(); back(); };
+    const done = $('button', 'btn', 'Done'); done.onclick = leave; box.appendChild(done);
+    this.show(box, { dark: true, back: leave });   // Esc saves and steps back, like Done
   }
+  // minimal: the cause, the score, two glyph buttons that wake after a second (no accidental respawn mid-click)
   death(cause, score) {
     const box = $('div', 'death');
-    box.innerHTML = `<div class="dt">You Perished</div><div class="ds">${esc(cause)}</div><div class="ds">Score: <b>${score}</b></div>`;
-    const r = $('button', 'btn', 'Respawn'); r.onclick = () => { this.close(); this.game.respawn(); };
-    const q = $('button', 'btn', 'Title Screen'); q.onclick = () => this.game.quitToTitle();
+    box.innerHTML = `<div class="dt">You Perished</div><div class="ds">${esc(cause)}</div><div class="ds score">${score | 0}</div>`;
+    const r = $('button', 'btn glyph-btn', glyph('again')); r.onclick = () => { this.close(); this.game.respawn(); };
+    const q = $('button', 'btn glyph-btn', glyph('home')); q.onclick = () => this.game.quitToTitle();
+    r.disabled = q.disabled = true; setTimeout(() => { r.disabled = q.disabled = false; }, 1000);
     box.append(r, q);
     this.show(box, { dark: true, death: true });
   }
+  // the largest whole GUI scale that still fits the window (classic: 320 x 240 per step)
+  maxGui() { return Math.max(1, Math.min(6, Math.floor(Math.min((globalThis.innerWidth || 1280) / 320, (globalThis.innerHeight || 720) / 240)))); }
+  guiScale(v) { return v ? Math.min(v, this.maxGui()) : this.maxGui(); }
+
 }

@@ -20,6 +20,11 @@ fn content_type(p: &Path) -> &'static str {
         "png" => "image/png",
         "svg" => "image/svg+xml",
         "woff2" => "font/woff2",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "wasm" => "application/wasm",
+        "ogg" => "audio/ogg",
+        "webm" => "audio/webm",
         "md" => "text/markdown; charset=utf-8",
         _ => "application/octet-stream",
     }
@@ -46,6 +51,8 @@ struct Req {
     path: String,
     query: String,
     gzip: bool,
+    /// If-None-Match: the ETag the browser already holds
+    inm: Option<String>,
     keep_alive: bool,
     body: Vec<u8>,
 }
@@ -59,7 +66,7 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
     let method = it.next()?.to_string();
     let target = it.next()?.to_string();
     let http10 = it.next().map(|v| v == "HTTP/1.0").unwrap_or(false);
-    let (mut gzip, mut keep_alive, mut len) = (false, !http10, 0usize);
+    let (mut gzip, mut keep_alive, mut len, mut inm) = (false, !http10, 0usize, None);
     loop {
         let mut h = String::new();
         if r.read_line(&mut h).ok()? == 0 {
@@ -76,6 +83,9 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
         if let Some(v) = lower.strip_prefix("content-length:") {
             len = v.trim().parse().unwrap_or(0);
         }
+        if lower.starts_with("if-none-match:") {
+            inm = Some(h["if-none-match:".len()..].trim().to_string());
+        }
         if lower.starts_with("connection:") {
             keep_alive = lower.contains("keep-alive") || (!http10 && !lower.contains("close"));
         }
@@ -91,7 +101,7 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
         Some((p, q)) => (p.to_string(), q.to_string()),
         None => (target, String::new()),
     };
-    Some(Req { method, path: percent_decode(&path), query, gzip, keep_alive, body })
+    Some(Req { method, path: percent_decode(&path), query, gzip, inm, keep_alive, body })
 }
 
 fn percent_decode(s: &str) -> String {
@@ -112,8 +122,15 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// esbuild's shared chunks carry a content hash in the name (dist/chunk-ABCD1234.js): safe to cache forever
+fn hashed_chunk(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or("");
+    let stem = name.strip_suffix(".js").or_else(|| name.strip_suffix(".js.map")).unwrap_or("");
+    stem.strip_prefix("chunk-").map(|h| h.len() == 8 && h.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())).unwrap_or(false)
+}
+
 fn cache_control(path: &str, query: &str) -> &'static str {
-    if query.contains("v=") || path.contains("/fonts/") || path.ends_with("three.module.js") {
+    if query.contains("v=") || path.contains("/fonts/") || path.ends_with("three.module.js") || hashed_chunk(path) {
         "public, max-age=31536000, immutable"
     } else {
         "no-cache"
@@ -193,7 +210,26 @@ fn query_param(q: &str, key: &str) -> Option<String> {
     q.split('&').find_map(|kv| { let (k, v) = kv.split_once('=')?; (k == key).then(|| percent_decode(v)) })
 }
 
+extern "C" {
+    fn setsockopt(fd: i32, level: i32, name: i32, val: *const u8, len: u32) -> i32;
+}
+
+/// Ask for BBR congestion control on this connection. Leif's path loses ~10% of packets, which makes cubic
+/// halve its window again and again; BBR paces by measured bandwidth instead. Works only when the kernel has
+/// tcp_bbr loaded and lists it in net.ipv4.tcp_allowed_congestion_control; otherwise the default stays.
+fn try_bbr(stream: &TcpStream) -> bool {
+    use std::os::fd::AsRawFd;
+    const IPPROTO_TCP: i32 = 6;
+    const TCP_CONGESTION: i32 = 13;
+    unsafe { setsockopt(stream.as_raw_fd(), IPPROTO_TCP, TCP_CONGESTION, b"bbr".as_ptr(), 3) == 0 }
+}
+
 fn serve(stream: TcpStream, root: Arc<PathBuf>) {
+    {
+        static ONCE: OnceLock<()> = OnceLock::new();
+        let ok = try_bbr(&stream);
+        ONCE.get_or_init(|| eprintln!("congestion control: {}", if ok { "bbr" } else { "default (bbr not available)" }));
+    }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
     let _ = stream.set_nodelay(true);
     let peer = stream.peer_addr().map(|a| a.ip().to_string()).unwrap_or_default();
@@ -209,6 +245,8 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
             continue;
         }
         let file = resolve(&root, &req.path);
+        let mut etag: Option<String> = None;
+        let t0 = std::time::Instant::now();
         let api = errors_api(&root, &req, &peer).or_else(|| snapshot_api(&root, &req));
         let (status, body, enc, ctype) = if let Some((st, b)) = api { (st, b, false, "application/json") } else { match file {
             Some(f) if f.is_file() => {
@@ -218,9 +256,20 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
                     m(&gz) >= m(&f)
                 };
                 let src = if gz_fresh { &gz } else { &f };
-                match fs::read(src) {
-                    Ok(b) => ("200 OK", b, gz_fresh, content_type(&f)),
-                    Err(_) => ("500 Internal Server Error", b"read error".to_vec(), false, "text/plain"),
+                // validator: mtime + size of the bytes we would send. "no-cache" files (pages, workers, wasm, mods)
+                // are then revalidated with a 304 instead of sent again; on Leif's link (RTT ~0.3-0.9 s, ~10%
+                // loss, ~16 KB/s per connection) re-sending six worker copies cost tens of seconds per boot
+                etag = fs::metadata(src).ok().map(|m| {
+                    let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_nanos()).unwrap_or(0);
+                    format!("\"{:x}-{:x}{}\"", t, m.len(), if gz_fresh { "g" } else { "" })
+                });
+                if etag.is_some() && req.inm.as_deref().map(|v| v.split(',').any(|x| x.trim() == etag.as_deref().unwrap())).unwrap_or(false) {
+                    ("304 Not Modified", Vec::new(), gz_fresh, content_type(&f))
+                } else {
+                    match fs::read(src) {
+                        Ok(b) => ("200 OK", b, gz_fresh, content_type(&f)),
+                        Err(_) => ("500 Internal Server Error", b"read error".to_vec(), false, "text/plain"),
+                    }
                 }
             }
             Some(_) => ("404 Not Found", b"not found".to_vec(), false, "text/plain"),
@@ -235,14 +284,19 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
         if enc {
             head.push_str("Content-Encoding: gzip\r\n");
         }
+        if let Some(e) = &etag {
+            head.push_str(&format!("ETag: {e}\r\n"));
+        }
         head.push_str("\r\n");
-        eprintln!("{peer} {} {} {} {}{}", req.method, req.path, &status[..3], body.len(), if enc { " gz" } else { "" });
         if w.write_all(head.as_bytes()).is_err() {
             return;
         }
         if req.method != "HEAD" && w.write_all(&body).is_err() {
             return;
         }
+        // unix ms, then ms spent writing (for big files ~ the transfer time once the socket buffer is full)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+        eprintln!("{now} {peer} {} {} {} {}{} {}ms", req.method, req.path, &status[..3], body.len(), if enc { " gz" } else { "" }, t0.elapsed().as_millis());
         if !req.keep_alive {
             return;
         }

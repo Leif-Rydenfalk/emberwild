@@ -1,3 +1,6 @@
+/* Monocraft (OFL 1.1, github.com/IdreesInc/Monocraft): a readable pixel font with clear numerals */
+@font-face { font-family: 'Monocraft'; src: url(vendor/fonts/Monocraft.otf) format('opentype'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Monocraft'; src: url(vendor/fonts/Monocraft-Bold.otf) format('opentype'); font-weight: 700; font-display: swap; }
 /* Self-hosted pixel fonts (OFL): Google Fonts is blocked in China and stalled the page. */
 /* cyrillic */
 @font-face {
@@ -106,7 +109,7 @@
   --panel: #2b2733; --panel-hi: #4a4458; --panel-lo: #15121b;
   --slot-bg: #1c1924; --slot-hi: #3a3446; --slot-lo: #0b0910;
   --text: #f2ecdf; --dim: #a89fb5; --accent: #ffb347; --accent2: #7af0ff; --danger: #ff5a5a;
-  --font: 'Pixelify Sans', 'Silkscreen', ui-monospace, monospace;
+  --font: 'Monocraft', 'Pixelify Sans', ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0810; color: var(--text); font-family: var(--font); user-select: none; }
@@ -321,3 +324,90 @@ body.sleeping .hud::after { content: ''; position: absolute; inset: 0; backgroun
 .recipe-book { display: grid; grid-template-columns: repeat(9, var(--slot)); max-height: calc(var(--slot) * 3); overflow-y: auto; margin-bottom: calc(var(--gui) * 4px); background: #15121b; }
 .recipe-book.hidden { display: none; }
 .recipe-book .slot { cursor: pointer; } .recipe-book .slot.cant { opacity: 0.35; }
+
+/* ---------- touch / mobile (src/touch.js, src/mobile.js) ---------- */
+#boot .b-fatal { font-size: 64px; color: #ffb347; text-shadow: 0 0 12px #ff7a20; }
+body.touch { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; position: fixed; inset: 0; overflow: hidden; }
+body.touch .panel, body.touch .recipe-book, body.touch .adv-tree, body.touch .chat .log { touch-action: pan-y; -webkit-overflow-scrolling: touch; }
+body.touch .btn, body.touch .ench-btn, body.touch button, body.touch input { touch-action: manipulation; }
+body.touch .slot:hover { background: var(--slot-bg); }
+body.touch .hotbar .slot { pointer-events: auto; touch-action: none; }
+body.touch .hud .bottom { bottom: calc(var(--gui) * 2px + env(safe-area-inset-bottom, 0px)); }
+body.touch .chat { padding-left: env(safe-area-inset-left, 0px); }
+#touch { --tb: clamp(42px, 8.5vmin, 64px); --gap: clamp(6px, 1.6vmin, 12px);
+  position: fixed; inset: 0; z-index: 1; touch-action: none; pointer-events: auto;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+#touch.hide { display: none; }
+body.touch #ui { z-index: 2; }
+#touch-top { position: fixed; inset: 0; z-index: 60; pointer-events: none; }
+.t-btn { position: absolute; width: var(--tb); height: var(--tb); display: flex; align-items: center; justify-content: center; pointer-events: auto; touch-action: none;
+  background: rgba(20, 16, 28, 0.42); box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.16), inset -2px -2px 0 rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(0, 0, 0, 0.55); }
+.t-btn img { width: 56%; height: 56%; image-rendering: pixelated; pointer-events: none; opacity: 0.92; }
+.t-btn.down { background: rgba(120, 96, 56, 0.6); box-shadow: inset -2px -2px 0 rgba(255, 255, 255, 0.16), inset 2px 2px 0 rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(0, 0, 0, 0.55); }
+.t-btn.big { --tb2: calc(var(--tb) * 1.35); width: var(--tb2); height: var(--tb2); }
+/* landscape: right thumb cluster, menu row along the top */
+.t-jump { right: calc(var(--gap) * 2 + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) * 3 + env(safe-area-inset-bottom, 0px)); }
+.t-sneak { right: calc(var(--gap) * 3 + var(--tb) * 1.35 + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) * 2 + env(safe-area-inset-bottom, 0px)); }
+.t-swap { right: calc(var(--gap) * 2 + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) * 4 + var(--tb) * 1.35 + env(safe-area-inset-bottom, 0px)); }
+.t-drop { right: calc(var(--gap) * 3 + var(--tb) * 1.35 + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) * 3 + var(--tb) + env(safe-area-inset-bottom, 0px)); }
+.t-inv { right: calc(var(--gap) * 3 + var(--tb) * 1.35 + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) * 4 + var(--tb) * 2 + env(safe-area-inset-bottom, 0px)); }
+.t-btn.top { --tb: clamp(34px, 6.5vmin, 48px); top: calc(var(--gap) + env(safe-area-inset-top, 0px)); }
+.t-pause { right: calc(var(--gap) + env(safe-area-inset-right, 0px)); }
+.t-chat { right: calc(var(--gap) * 2 + var(--tb) + env(safe-area-inset-right, 0px)); }
+.t-aim { right: calc(var(--gap) * 3 + var(--tb) * 2 + env(safe-area-inset-right, 0px)); }
+.t-full { left: calc(var(--gap) + env(safe-area-inset-left, 0px)); }
+.t-full.a2hs img { opacity: 0.6; }
+.t-close { right: calc(12px + env(safe-area-inset-right, 0px)); top: calc(12px + env(safe-area-inset-top, 0px)); display: none; z-index: 61; }
+.t-close.show { display: flex; }
+/* floating joystick: shows where the left thumb lands */
+.t-stick { position: absolute; display: none; background-size: 100% 100%; image-rendering: pixelated; pointer-events: none; }
+.t-stick.live { display: block; }
+.t-stick.sprint { filter: drop-shadow(0 0 6px #ffb347) brightness(1.3); }
+.t-knob { position: absolute; left: 50%; top: 50%; width: 42%; height: 42%; transform: translate(-50%, -50%);
+  background: rgba(242, 230, 200, 0.55); box-shadow: inset 2px 2px 0 rgba(255, 255, 255, 0.5), inset -2px -2px 0 rgba(0, 0, 0, 0.4), 0 0 0 2px #000a; }
+/* portrait: compact, lifted above the hotbar */
+@media (orientation: portrait) {
+  #touch { --tb: clamp(40px, 11vmin, 56px); --lift: calc(var(--gui) * 44px + env(safe-area-inset-bottom, 0px)); }
+  .t-jump { bottom: calc(var(--lift) + var(--gap)); }
+  .t-sneak { bottom: calc(var(--lift) + var(--gap)); }
+  .t-swap { bottom: calc(var(--lift) + var(--gap) * 2 + var(--tb) * 1.35); }
+  .t-drop { bottom: calc(var(--lift) + var(--gap) * 2 + var(--tb)); }
+  .t-inv { bottom: calc(var(--lift) + var(--gap) * 3 + var(--tb) * 2); }
+}
+/* add-to-home-screen hint (iPhone Safari has no element fullscreen): share, then add */
+.t-a2hs { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 70; display: none; gap: 14px; padding: 10px 16px;
+  font: 28px ui-monospace, monospace; color: #f2e6c8; background: rgba(20, 16, 28, 0.85); box-shadow: 0 0 0 2px #000, inset 2px 2px 0 rgba(255, 255, 255, 0.16); }
+.t-a2hs.show { display: flex; }
+.cursor-stack { pointer-events: none; }
+.slot.drag-over { background: #4a4060; box-shadow: inset 0 0 0 var(--px) #ffe08a; }
+
+/* readable numbers: stack counts, levels, costs */
+.slot .count, .lvl, .anvil-cost, .trade-row .count { font-family: 'Monocraft', monospace; font-weight: 700; letter-spacing: 0;
+  text-shadow: var(--px) var(--px) 0 #000, calc(var(--px) * -1) 0 0 #000, 0 calc(var(--px) * -1) 0 #000, var(--px) 0 0 #000; }
+.slot .count { font-size: 1.05em; right: calc(var(--px) * 1.5); bottom: var(--px); }
+/* the slot under the pointer is lit, like the classic inventory */
+.slot:hover::after { content: ''; position: absolute; inset: 0; background: rgba(255, 255, 255, 0.28); pointer-events: none; }
+
+/* ---------- UX pass 2026-11-26 (ui.js owner) ---------- */
+.glyph { width: calc(var(--gui) * 7px); height: calc(var(--gui) * 7px); image-rendering: pixelated; vertical-align: middle; filter: drop-shadow(var(--px) var(--px) 0 #000); }
+.glyph-btn { display: flex; align-items: center; justify-content: center; min-height: calc(var(--gui) * 18px); }
+.glyph-btn .glyph { width: calc(var(--gui) * 9px); height: calc(var(--gui) * 9px); }
+.slot.trash .glyph { width: calc(var(--gui) * 10px); height: calc(var(--gui) * 10px); }
+.tooltip { white-space: nowrap; }
+/* durability bar and count like classic: the bar hugs the bottom edge, the count sits above it */
+.slot .dur { left: calc(var(--gui) * 2px); right: calc(var(--gui) * 3px); bottom: calc(var(--gui) * 2px); height: calc(var(--gui) * 2px); }
+/* kiln: the flame burns down, the arrow fills; both glow while working */
+.flame.lit { filter: drop-shadow(0 0 calc(var(--gui) * 3px) #ff8a20); animation: flick 0.6s steps(2) infinite; }
+@keyframes flick { 50% { filter: drop-shadow(0 0 calc(var(--gui) * 4px) #ffb347) brightness(1.15); } }
+.prog.lit { filter: drop-shadow(0 0 calc(var(--gui) * 2px) #ffe0a0); }
+/* creative: icon tabs, search, palette, inventory with a bin beside the hotbar */
+.ctabs { display: flex; gap: var(--px); margin-bottom: calc(var(--gui) * 3px); }
+.ctab { cursor: pointer; opacity: 0.6; }
+.ctab.on { opacity: 1; background: #3c3650; box-shadow: inset 0 calc(var(--px) * -2) 0 var(--accent); }
+.ctab.inv-tab { margin-left: auto; }
+.creative-foot { display: flex; align-items: flex-end; gap: calc(var(--gui) * 4px); }
+.creative-btn { cursor: pointer; }
+/* death: big title, score number, two glyph buttons */
+.death .score { color: #ffe08a; font-size: 1.3em; text-shadow: var(--px) var(--px) 0 #000; }
+.death .btn.glyph-btn { display: flex; }
+.btn.glyph-label .glyph { margin-right: calc(var(--gui) * 3px); }

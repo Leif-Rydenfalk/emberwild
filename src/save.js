@@ -1,5 +1,6 @@
 // IndexedDB saves: world metadata + every modified chunk (generated chunks are recomputed from the seed).
 import * as W from './worldgen.js';
+import { deleteImported } from './mcimport/store.js';
 const DB = 'emberwild', VER = 1;
 let dbp = null;
 function db() {
@@ -20,6 +21,7 @@ export async function listWorlds() {
 export const saveWorld = (meta) => tx('worlds', 'readwrite', s => s.put(meta));
 export async function deleteWorld(name) {
   await tx('worlds', 'readwrite', s => s.delete(name));
+  await deleteImported(name).catch(() => {});   // imported terrain lives in its own database
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|￿')));
 }
 // Chunks: only sparse player edits are stored, one record per 16^3 section (cubic chunks, any y):
@@ -39,7 +41,9 @@ export async function saveChunks(name, modified) {
     t.oncomplete = res; t.onerror = () => rej(t.error);
   });
 }
-export async function loadChunks(name) {
+// keep(dim, cx, cz): records of an older generator version are kept where this returns true
+// (imported worlds keep the player's edits inside imported columns across a generator bump)
+export async function loadChunks(name, keep = null) {
   const d = await db(), out = new Map();
   const put = (k, i, b) => { let m = out.get(k); if (!m) out.set(k, m = new Map()); m.set(i, b); };
   return new Promise(res => {
@@ -49,7 +53,9 @@ export async function loadChunks(name) {
       const c = r.result;
       if (!c) return;
       const v = c.value, k = c.key.slice(name.length + 1);
-      if (v && v.v === 4 && v.gen === GEN && v.i && v.b) {
+      const [kd, kc] = k.split('|'), kp = kc ? kc.split(',').map(Number) : [];
+      const kept = v && v.gen !== GEN && keep && kp.length === 3 && keep(+kd, kp[0], kp[2]);
+      if (v && v.v === 4 && (v.gen === GEN || kept) && v.i && v.b) {
         for (let j = 0; j < v.i.length; j++) put(k, v.i[j], v.b[j]);
       } else if (v && v.v === 3 && v.gen === GEN && v.i && v.b) {
         // v3: 'dim|cx,cz' with column index x + z*16 + y*256 (y >= 0)

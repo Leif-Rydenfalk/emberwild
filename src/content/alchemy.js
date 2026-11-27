@@ -3,7 +3,7 @@
 // ember wart growth). Imported by content/index.js, so the worker registers the same ids; nothing here touches
 // `document` or three.js at import time (screens build their DOM only when opened).
 import { registerBlock as R, registerItem as I, BY_NAME as B, ITEMS, BLOCKS } from '../blocks.js';
-import { addPainter } from '../textures.js';
+import { addPainter, MEDIEVAL } from '../textures.js';
 import { system, BE_TYPES, BE_TICK, UI_SCREENS } from '../registry.js';
 import { FX_CTX, EFFECTS } from '../effects.js';
 import { raycast } from '../physics.js';
@@ -22,17 +22,17 @@ const STONE = hex('#7a7a80'), DARKST = hex('#3a3a40'), OAK = hex('#a87a44'), LOG
 const STEEL = hex('#5a2a2e'), STEEL_HI = hex('#a04a40'), HANDLE = hex('#6a4a2a'), GLASS = hex('#c8e0f0');
 
 const P = {
-  brewing_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 7) px(x, y, shade(STONE, 0.8 + r() * 0.3)); } px(7, 7, EMBER); px(8, 8, EMBER); }),
-  brewing_side: paint((px, r) => { for (let y = 2; y < 15; y++) { px(7, y, shade(hex('#d8a040'), 0.9 + r() * 0.2)); px(8, y, shade(hex('#b08030'), 0.9 + r() * 0.2)); } for (let x = 1; x < 15; x++) { px(x, 15, shade(STONE, 0.9 + r() * 0.2)); px(x, 14, shade(STONE, 0.7)); } for (const bx of [2, 12]) for (let y = 9; y < 14; y++) for (let x = bx; x < bx + 3; x++) px(x, y, y > 10 ? hex('#8a40c0') : GLASS); }),
+  brewing_top: (i, r) => MEDIEVAL.brewing_top(i, r),
+  brewing_side: (i, r) => MEDIEVAL.brewing_side(i, r),
   item_brewing_stand: art(['', '.......y', '......yyy', '.......y', '.......y', '..g....y....g', '.ggg...y...ggg', '.gpg...y...gpg', '.gpg...y...gpg', '..g..sssss..g', '....sssssss', '...sssssssss'], { y: hex('#e0b040'), g: GLASS, p: hex('#8a40c0'), s: STONE }),
-  blast_top: paint((px, r) => { fill(px, r, DARKST, 0.15); for (let k = 3; k < 13; k++) { px(k, 3, STONE); px(k, 12, STONE); px(3, k, STONE); px(12, k, STONE); } }),
-  blast_side: paint((px, r) => { fill(px, r, hex('#5a5a62'), 0.12); for (let y = 0; y < 16; y += 5) for (let x = 0; x < 16; x++) px(x, y, hex('#9a9aa6')); }),
-  blast_front: paint((px, r) => { fill(px, r, hex('#5a5a62'), 0.12); for (let y = 8; y < 14; y++) for (let x = 4; x < 12; x++) px(x, y, hex('#1a1a1e')); for (let x = 0; x < 16; x++) px(x, 0, hex('#9a9aa6')); }),
-  blast_front_lit: paint((px, r) => { fill(px, r, hex('#5a5a62'), 0.12); for (let y = 8; y < 14; y++) for (let x = 4; x < 12; x++) px(x, y, shade(EMBER, 0.8 + r() * 0.5)); for (let x = 0; x < 16; x++) px(x, 0, hex('#9a9aa6')); }),
-  oven_top: paint((px, r) => { fill(px, r, LOG, 0.15); for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) px(x, y, hex('#2a2a2a')); }),
-  oven_side: paint((px, r) => { fill(px, r, hex('#5a5a5e'), 0.14); for (let x = 0; x < 16; x++) for (let y = 0; y < 3; y++) px(x, y, shade(LOG, 0.9 + r() * 0.2)); for (let x = 0; x < 16; x++) for (let y = 13; y < 16; y++) px(x, y, shade(LOG, 0.9 + r() * 0.2)); }),
-  oven_front: paint((px, r) => { fill(px, r, hex('#5a5a5e'), 0.14); for (let y = 6; y < 12; y++) for (let x = 3; x < 13; x++) px(x, y, hex('#1a1a1a')); for (let x = 0; x < 16; x++) for (let y = 13; y < 16; y++) px(x, y, LOG); }),
-  oven_front_lit: paint((px, r) => { fill(px, r, hex('#5a5a5e'), 0.14); for (let y = 6; y < 12; y++) for (let x = 3; x < 13; x++) px(x, y, shade(EMBER, 0.7 + r() * 0.5)); for (let x = 0; x < 16; x++) for (let y = 13; y < 16; y++) px(x, y, LOG); }),
+  blast_top: (i, r) => MEDIEVAL.blast_top(i, r),
+  blast_side: (i, r) => MEDIEVAL.blast_side(i, r),
+  blast_front: (i, r) => MEDIEVAL.blast_front(i, r),
+  blast_front_lit: (i, r) => MEDIEVAL.blast_front_lit(i, r),
+  oven_top: (i, r) => MEDIEVAL.oven_top(i, r),
+  oven_side: (i, r) => MEDIEVAL.oven_side(i, r),
+  oven_front: (i, r) => MEDIEVAL.oven_front(i, r),
+  oven_front_lit: (i, r) => MEDIEVAL.oven_front_lit(i, r),
   campfire_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (y % 5 < 3) px(x, y, shade(LOG, 0.8 + r() * 0.3)); for (let k = 0; k < 18; k++) px(4 + (r() * 8) | 0, 4 + (r() * 8) | 0, shade(EMBER, 0.9 + r() * 0.4)); }),
   campfire_side: paint((px, r) => { for (let y = 9; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade(LOG, 0.75 + r() * 0.3 + (y === 9 ? 0.3 : 0))); for (let k = 0; k < 22; k++) { const x = 3 + (r() * 10) | 0, y = 2 + (r() * 8) | 0; px(x, y, shade(y < 5 ? hex('#ffd040') : EMBER, 0.9 + r() * 0.3)); } }),
   campfire_out_top: paint((px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (y % 5 < 3) px(x, y, shade(hex('#3a3430'), 0.8 + r() * 0.3)); }),
@@ -55,10 +55,10 @@ const P = {
   item_rift_breath: art(['', '', '......bb', '......gg', '......gg', '.....gvvg', '....gvVvvg', '...gvvvVvvg', '...gvVvvvvg', '...gvvvvVvg', '....gvvvvg', '.....gggg'], { b: hex('#5a3a6a'), g: GLASS, v: hex('#9a50d0'), V: hex('#e0b0ff') }),
   item_embersteel_scrap: art(['', '', '', '', '....ddd', '...dSSSd.dd', '..dSSHSSdSSd', '..dSSSSSSSSd', '...dSSSSSSd', '....dSSSd', '.....ddd'], { d: shade(STEEL, 0.6), S: STEEL, H: STEEL_HI }),
   item_embersteel_ingot: art(['', '', '', '', '', '.....HHHHHHH', '....HSSSSSSSd', '...HSSSSSSSd', '..HSSSSSSSd', '..dddddddd'], { H: STEEL_HI, S: STEEL, d: shade(STEEL, 0.55) }),
-  item_upgrade_template: art(['', '..dddddddddd', '..dSSSSSSSSd', '..dSSeeSSSSd', '..dSSeeeSSSd', '..dSSSeeeSSd', '..dSSSSeeSSd', '..dSSSSSSSSd', '..dSSSSSSSSd', '..dddddddddd'], { d: hex('#2a2224'), S: hex('#4a3a3a'), e: EMBER }),
+  item_upgrade_template: (i, r) => MEDIEVAL.upgrade_template(i, r),
 };
 const TRIM_COLORS = { tide: '#3ab0c0', ember: '#ff7a20', hush: '#40d0c0', keeper: '#d8c890', dusk: '#7a60c0', vault: '#e0e0f0' };
-for (const [k, c] of Object.entries(TRIM_COLORS)) P['item_trim_' + k] = art(['', '..dddddddddd', '..dSSSSSSSSd', '..dScSSSScSd', '..dSScSScSSd', '..dSSSccSSSd', '..dSScSScSSd', '..dScSSSScSd', '..dSSSSSSSSd', '..dddddddddd'], { d: hex('#2a2a30'), S: hex('#50505a'), c: hex(c) });
+for (const [k, c] of Object.entries(TRIM_COLORS)) P['item_trim_' + k] = (i, r) => MEDIEVAL.trim(k, c)(i, r);
 for (let s = 0; s < 4; s++) P['ember_wart_' + s] = paint((px, r) => { const h = 3 + s * 3; for (const x of [3, 7, 11]) for (let y = 15; y > 15 - h; y--) px(x + ((y + x) % 3 === 0 ? 1 : 0), y, shade(hex(s === 3 ? '#e03020' : '#902018'), 0.8 + r() * 0.4)); if (s === 3) for (const x of [3, 7, 11]) { px(x - 1, 15 - h, hex('#ff5a3a')); px(x + 1, 15 - h, hex('#ff5a3a')); } });
 // embersteel tool and armour icons (same silhouettes as the other tiers, dark ember metal)
 const TOOL_ART = {
@@ -434,14 +434,14 @@ function kilnScreen(station, glyph) {
     const ui = game.ui, p = game.player, s = be.slots, redraws = [];
     const inG = ui.grid(s, 0, 1, 1, st => CK.recipeFor(station, st.id) !== null);
     const fuelG = ui.grid(s, 1, 1, 1, st => CK.TABLES.fuel[st.id] !== undefined);
-    const outG = outputSlot(ui, s, 2, () => { const xp = CK.takeXp(be); if (xp) p.addXp(xp); });
+    const outG = outputSlot(ui, s, 2, () => { const xp = CK.takeXp(be); if (xp) (game.xpOrbs ? game.xpOrbs(xp) : p.addXp(xp)); });
     const flame = bar('alc-bar', '#ff8a30'), prog = bar('alc-hbar', '#e8e8e8');
     const col = el('div', 'alc-col'); col.append(inG, flame, fuelG);
     const body = el('div', 'alc-row'); body.append(col, prog, outG);
     redraws.push(inG.redraw, fuelG.redraw, outG.redraw, () => { flame.set(be.burnMax ? be.burn / be.burnMax : 0); prog.set(be.progress / CK.FAST_TICKS); });
     const scr = screenShell(ui, glyph, body, redraws, (arr, i) => {
       const st = arr[i]; let l;
-      if (arr === s) { l = ui.moveInto(st, p.inv, 0, 36); if (i === 2 && !l) { const xp = CK.takeXp(be); if (xp) p.addXp(xp); } }
+      if (arr === s) { l = ui.moveInto(st, p.inv, 0, 36); if (i === 2 && !l) { const xp = CK.takeXp(be); if (xp) (game.xpOrbs ? game.xpOrbs(xp) : p.addXp(xp)); } }
       else if (CK.recipeFor(station, st.id) !== null) l = ui.moveInto(st, s, 0, 1);
       else if (CK.TABLES.fuel[st.id] !== undefined) l = ui.moveInto(st, s, 1, 2);
       else l = st.n;

@@ -6,8 +6,12 @@
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
 import { TEX, tex } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
+import { calm } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
+import { PACK_TILES, PACK_SOURCES } from './texture_pack_data.js';   // licensed pack tiles (assets/textures/LICENSES.md)
 
 export const TILE = 16, COLS = 32;
+// atlas rows (the atlas is COLS x ATLAS_ROWS tiles; v coordinates divide by this, u by COLS)
+export const ATLAS_ROWS = 64;
 const painters = {};
 
 function px(img, x, y, c) {
@@ -91,6 +95,27 @@ function crack(img, r, dark, lip, n = 2, len = 6) {
   for (let k = 0; k < n; k++) walk(r, (r() * 16) | 0, (r() * 16) | 0, len + ((r() * 3) | 0), (x, y) => { pxw(img, x, y, dark); if (lip) { const c = get(img, x + 1, y + 1); if (c[0] + c[1] + c[2] > dark[0] + dark[1] + dark[2] + 30) pxw(img, x + 1, y + 1, lip); } }, r() < 0.5 ? 1 : -1);
 }
 
+// carved runes (3x5 glyphs): a dark groove with a lit lower-right lip, optional faint glow fill
+const RUNES = [
+  ['#.#', '##.', '#..', '##.', '#.#'], ['#..', '##.', '#.#', '#..', '#..'], ['.#.', '#.#', '.#.', '#.#', '#.#'],
+  ['##.', '#.#', '##.', '#.#', '#.#'], ['#.#', '#.#', '.#.', '#.#', '#.#'], ['.#.', '###', '.#.', '.#.', '.#.'],
+];
+function carveRune(img, x0, y0, k, groove, lip, glow) {
+  const g = RUNES[k % RUNES.length], on = (x, y) => g[y] && g[y][x] === '#';
+  g.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#' && !on(x + 1, y + 1)) pxw(img, x0 + x + 1, y0 + y + 1, lip); }));
+  g.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') pxw(img, x0 + x, y0 + y, glow && (x + y) % 2 === 0 ? glow : groove); }));
+}
+// dressed stone with a chiselled (drafted) margin and tool marks: medieval ashlar, not a bevel panel
+function ashlar(img, r, rp) {
+  const H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const m = x === 0 || y === 0 || x === 15 || y === 15, d = x === 1 || y === 1;
+    const tool = ((x * 3 + y * 5) % 11 === 0) ? -0.12 : 0;
+    px(img, x, y, m ? rp[x === 15 || y === 15 ? 0 : 1] : pick(rp, (d ? 0.72 : 0.4 + H[at(x, y)] * 0.3) + tool));
+  }
+  for (let k = 0; k < 3; k++) { const x = 1 + ((r() * 14) | 0); px(img, x, 0, rp[2]); px(img, 0, x, rp[2]); }
+}
+
 // ---------- sprites ----------
 const OUTLINE = [22, 16, 30];
 // shade sprite edges toward the light and wrap it in a hue-keeping dark outline
@@ -144,19 +169,19 @@ function blob(col, spots, rx = 5.2, ry = 5) {
 // near-neutral ramps for tinted tiles (multiplied by a biome colour in the shader); slight cool
 // shadows / warm highlights survive the multiply so the hue shift is kept after tinting
 const NEUTRAL = Ls => Ls.map((L, k) => { const t = k / (Ls.length - 1); return [L * (0.9 + 0.14 * t), L, L * (1.08 - 0.22 * t)].map(v => Math.round(clamp(v))).concat(255); });
-const N_GRASS = NEUTRAL([92, 122, 150, 178, 206, 234]);
-const N_LEAF = NEUTRAL([66, 98, 132, 166, 204]);
-const N_LEAF_LIGHT = NEUTRAL([96, 128, 160, 192, 226]);
-const N_LEAF_DARK = NEUTRAL([52, 78, 106, 136, 170]);
-const N_PLANT = NEUTRAL([96, 136, 176, 216]);
+const N_GRASS = NEUTRAL([136, 149, 161, 173, 186, 204]);
+const N_LEAF = NEUTRAL([104, 117, 130, 143, 160]);
+const N_LEAF_LIGHT = NEUTRAL([136, 149, 162, 175, 192]);
+const N_LEAF_DARK = NEUTRAL([82, 94, 106, 118, 134]);
+const N_PLANT = NEUTRAL([128, 146, 164, 184]);
 const PAL = {
   stone: R('#3a3d4c', '#565a68', '#71757f', '#8a8e96', '#a6a8aa', '#c4c2b8'),
-  dirt: R('#3a2219', '#55331f', '#714629', '#8b5a35', '#a6714a', '#c08d64'),
+  dirt: R('#5a3923', '#664128', '#72492d', '#7e5132', '#8a5a38', '#9a6742'),
   grass: R('#1d5034', '#2c7232', '#3f9634', '#58b93a', '#7fd548', '#b4ea6a'),
   sand: R('#b48d5a', '#cfac6c', '#e2c47e', '#efd890', '#f8e8ae', '#fff6d2'),
   snow: R('#9cb0d8', '#c4d4ee', '#dfe9f8', '#f2f7fd', '#ffffff'),
-  oak: R('#4a2e1a', '#6e4a2a', '#916238', '#b07d46', '#c8975a', '#dcb478'),
-  oakBark: R('#3a2618', '#55381f', '#6e4a2a', '#8a6038', '#a87c4c'),
+  oak: ramp('#b07d46', 6, 0.72, 1.12),
+  oakBark: ramp('#6e4a2a', 5, 0.8, 1.15),
   dusk: R('#1c1c2a', '#2a2a3a', '#3a3a4c', '#4c4b5e', '#625f70'),
 };
 
@@ -177,43 +202,59 @@ function flecks(img, r, rp, n, size = 2) { // deliberate 2-3 px flecks with a li
   }
 }
 // ore clusters: lit top-left, dark bottom-right, embedded shadow in the host rock, one glint
+// ore veins: chunky hand-shaped clusters (classic readable silhouette), lit top-left, dark lower-right,
+// a dark rim cut into the host rock and one glint; placement wraps so tiles stay seamless.
+const VEIN_SHAPES = [
+  ['.##', '###', '##.'], ['##.', '###', '.##'], ['###', '##.'], ['.#.', '###', '##.'], ['##', '###', '.#'],
+  ['#..', '###', '.##'], ['.##', '##.'], ['##', '##'], ['.###', '###.'], ['##.', '.##', '.#.'],
+];
 function oreClusters(img, r, rp, n = 4, sz = 5, glint = true) {
   const pts = [];
-  for (let k = 0, tries = 0; k < n && tries < 80; tries++) {
+  for (let tries = 0; pts.length < n && tries < 120; tries++) {
     const cx = (r() * 16) | 0, cy = (r() * 16) | 0;
-    if (pts.some(([a, b]) => { const dx = Math.min(Math.abs(a - cx), 16 - Math.abs(a - cx)), dy = Math.min(Math.abs(b - cy), 16 - Math.abs(b - cy)); return dx + dy < 6; })) continue;
-    pts.push([cx, cy]); k++;
+    if (pts.every(([a, b]) => { const dx = Math.min(Math.abs(a - cx), 16 - Math.abs(a - cx)), dy = Math.min(Math.abs(b - cy), 16 - Math.abs(b - cy)); return dx + dy >= 6; })) pts.push([cx, cy]);
   }
   for (const [cx, cy] of pts) {
-    const m = new Set([at(cx, cy)]);
-    let x = cx, y = cy;
-    const target = sz - 1 + ((r() * 3) | 0);
-    for (let s = 0; m.size < target && s < 40; s++) { const d = (r() * 4) | 0; x += [1, -1, 0, 0][d]; y += [0, 0, 1, -1][d]; if (Math.abs(x - cx) > 2 || Math.abs(y - cy) > 1) { x = cx; y = cy; } m.add(at(x, y)); }
+    const small = sz < 5, shape = VEIN_SHAPES[small ? 6 + ((r() * 2) | 0) : (r() * VEIN_SHAPES.length) | 0], fx = r() < 0.5, fy = r() < 0.3;
+    const m = new Set(), H = shape.length, W = shape[0].length;
+    shape.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') m.add(at(cx + (fx ? W - 1 - x : x), cy + (fy ? H - 1 - y : y))); }));
     const has = (x, y) => m.has(at(x, y));
-    for (const i of m) { const X = i & 15, Y = i >> 4; if (!has(X + 1, Y + 1)) { const c = get(img, X + 1, Y + 1); pxw(img, X + 1, Y + 1, shade(c, 0.62)); } }
-    for (const i of m) {
-      const X = i & 15, Y = i >> 4;
-      const lit = !has(X - 1, Y) || !has(X, Y - 1), dk = !has(X + 1, Y) || !has(X, Y + 1);
-      pxw(img, X, Y, lit && !dk ? rp[2] : dk && !lit ? rp[0] : rp[1]);
+    // rim: darken the host rock around the vein, deeper below/right than above/left
+    for (const k of m) { const X = k & 15, Y = k >> 4; for (const [dx, dy, f] of [[1, 0, 0.6], [0, 1, 0.6], [1, 1, 0.66], [-1, 0, 0.8], [0, -1, 0.8]]) if (!has(X + dx, Y + dy)) pxw(img, X + dx, Y + dy, shade(get(img, X + dx, Y + dy), f)); }
+    let first = null;
+    for (const k of m) {
+      const X = k & 15, Y = k >> 4, lit = !has(X - 1, Y) || !has(X, Y - 1), dk = !has(X + 1, Y) || !has(X, Y + 1);
+      pxw(img, X, Y, rp.glossy ? (lit ? rp[2] : dk ? rp[0] : rp[1]) : lit && !dk ? rp[2] : dk && !lit ? rp[0] : rp[1]);
+      if (lit && !dk && (!first || X + Y < first[0] + first[1])) first = [X, Y];
     }
-    if (glint) pxw(img, cx, cy, rp[3]);
+    if (glint && first) pxw(img, first[0], first[1], rp[3]);
   }
+  return pts;
 }
 const oreRamp = col => { const c = typeof col === 'string' ? hex(col) : col; return [mix(shade(c, 0.55), COOL, 0.2), c, mix(shade(c, 1.25), WARM, 0.25), [255, 255, 245, 255]].map(v => v.map(Math.round)); };
-const COAL = R('#101014', '#25252c', '#4a4a56', '#8a8a9a');
-function oreOn(baseName, col, n = 4) {
-  const rp = col === 'coal' ? COAL : oreRamp(col);
-  return (img, r) => { painters[baseName](img, r); oreClusters(img, r, rp, n, 7); };
+const COAL = R('#141418', '#2a2a32', '#44444e', '#70707e');
+const ORE_RAMPS = {
+  coal: R('#141418', '#2a2a32', '#44444e', '#70707e'), iron: R('#7e5038', '#c08a64', '#e2b48c', '#fadcbe'),
+  gold: R('#9a5e0a', '#e0a01c', '#ffd448', '#fff4b4'), copper: R('#7e3a1c', '#c86a40', '#ec9466', '#ffd2b0'),
+};
+const VERDI = R('#2a6a58', '#46a084', '#7ccaae');
+function oreOn(baseName, col, n = 5) {
+  const rp = col === 'coal' && baseName !== 'stone' ? Object.assign(R('#060608', '#121216', '#6e6e86', '#d0d0e0'), { glossy: true }) : ORE_RAMPS[col] || oreRamp(col);   // glossier coal on dark hosts
+  return (img, r) => {
+    painters[baseName](img, r);
+    const pts = oreClusters(img, r, rp, n, 6);
+    if (col === 'copper') for (const [x, y] of pts) if (r() < 0.75) { pxw(img, x + 1, y + 1, VERDI[1]); if (r() < 0.5) pxw(img, x + 2, y + 1, VERDI[0]); }
+  };
 }
 function ore(base, col) { return oreOn('stone', col); }
 
 function dirtP(rp = PAL.dirt, pebbles = true) {
   return (img, r) => {
     const H = fbm(r, [[4, 4, 0.5], [8, 8, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.22 + H[at(x, y)] * 0.5 + lightOf(H, x, y) * 0.9));
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.2 + H[at(x, y)] * 0.6 + lightOf(H, x, y) * 0.8));
     // clods: 2x1 dark with lit top, plus small warm pebbles
-    for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, rp[1]); pxw(img, x + 1, y, rp[1]); pxw(img, x, y - 1, rp[4]); }
-    if (pebbles) for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, hex('#a89888')); pxw(img, x + 1, y, hex('#6a5a4c')); }
+    for (let k = 0; k < 6; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, rp[1]); pxw(img, x + 1, y, rp[1]); pxw(img, x, y - 1, rp[3]); }
+    if (pebbles) for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, hex('#9a8270')); pxw(img, x + 1, y, hex('#76604e')); }
   };
 }
 function turfTop(rp) {
@@ -229,15 +270,15 @@ function turfTop(rp) {
 function grassBlades(rp) {
   return (img, r) => {
     const N = vnoise(r, 4), C = vnoise(r, 8);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, rp[N[at(x, y)] > 0.5 ? 1 : 0]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, rp[N[at(x, y)] > 0.45 ? 2 : N[at(x, y)] > 0.12 ? 1 : 0]);
     const lean = r() < 0.4 ? 0 : r() < 0.5 ? 1 : -1, blades = [];
     for (let k = 0; k < 60; k++) blades.push([(r() * 16) | 0, (r() * 16) | 0, 3 + ((r() * 3) | 0), lean && r() < 0.6 ? lean : r() < 0.15 ? (r() < 0.5 ? -1 : 1) : 0]);
     blades.sort((a, b) => a[1] - b[1]);
     for (const [x0, y0, len, dx] of blades) {
-      const lit = C[at(x0, y0)] > 0.6 ? 1 : 0;
+      const lit = C[at(x0, y0)] > 0.78 ? 1 : 0, shade0 = C[at(x0, y0)] < 0.3 ? -1 : 0;
       for (let s = 0; s < len; s++) {
         const t = s / (len - 1), x = x0 + Math.round(dx * s * 0.5), y = y0 - s;
-        pxw(img, x, y, rp[Math.min(5, 1 + Math.round(t * 2.6) + (s === len - 1 ? lit : 0))]);
+        pxw(img, x, y, rp[Math.max(1, Math.min(5, 2 + Math.round(t * 2) + shade0 + (s === len - 1 ? lit : 0)))]);
       }
     }
   };
@@ -249,15 +290,15 @@ function grassFringe(img, r, rp, tint, shadow) {
   const M = new Uint8Array(256), N = vnoise(r, 4, 1);
   for (let x = 0; x < 16; x++) {
     const h = 2 + ((N[x] * 2.2) | 0) + (r() < 0.35 ? 1 : 0);
-    for (let y = 0; y < h; y++) { px(img, x, y, col(rp[y === 0 ? ((x * 5) % 3 ? 5 : 4) : y === h - 1 ? 2 : y === 1 ? 4 - ((x * 3) % 2) : 3])); M[at(x, y)] = 1; }
+    for (let y = 0; y < h; y++) { px(img, x, y, col(rp[y === 0 ? ((x * 5) % 7 ? 4 : 5) : y === h - 1 ? 2 : 3 + (((x * 3 + y) % 5) === 0 ? 1 : 0)])); M[at(x, y)] = 1; }
   }
   // a few short hanging tufts, darker as they curl under
   for (let k = 0; k < 5; k++) {
     let x = (r() * 16) | 0; const len = 1 + ((r() * 2) | 0);
     let y = 0; while (y < 15 && M[at(x, y)]) y++;
-    for (let s = 0; s < len; s++, y++) { px(img, x & 15, y, col(rp[2 - s])); M[at(x, y)] = 1; }
+    for (let s = 0; s < len; s++, y++) { px(img, x & 15, y, col(rp[2 - (s >> 1)])); M[at(x, y)] = 1; }
   }
-  for (let x = 0; x < 16; x++) { let y = 0; while (y < 15 && M[at(x, y)]) y++; shadow(x, y, 0.62); shadow(x, y + 1, 0.82); }
+  for (let x = 0; x < 16; x++) { let y = 0; while (y < 15 && M[at(x, y)]) y++; shadow(x, y, 0.8); shadow(x, y + 1, 0.92); }
 }
 // side of a turf block: base below, top material hanging over with drips and a shadow lip
 function turfSide(top, h0 = 3, baseName = 'dirt') {
@@ -325,7 +366,7 @@ function bricks(col, mortar, bw = 8, bh = 4, o = {}) {
   };
 }
 function planks(col, o = {}) {
-  const rp = Array.isArray(col[0]) ? col : ramp(col, 6, 0.42, 1.22);
+  const rp = Array.isArray(col[0]) ? col : ramp(col, 6, 0.72, 1.12);
   return (img, r) => {
     const G = vnoise(r, 2, 16), G2 = vnoise(r, 4, 16);
     for (let b = 0; b < 4; b++) {
@@ -344,7 +385,7 @@ function planks(col, o = {}) {
 }
 function logSide(bark, dark, birch) {
   if (birch) {
-    const rp = ramp(bark, 5, 0.72, 1.06), dk = ramp(dark, 3, 0.7, 1.2);
+    const rp = ramp(bark, 5, 0.86, 1.04), dk = ramp(dark, 3, 0.9, 1.3);
     return (img, r) => {
       const H = vnoise(r, 2, 8), c1 = (r() * 8) | 0, c2 = c1 + 6 + ((r() * 4) | 0);
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.35 + H[at(x, y)] * 0.5 + (x === c1 || x === (c2 & 15) ? -0.2 : 0)));
@@ -352,21 +393,21 @@ function logSide(bark, dark, birch) {
       for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, dk[0]); pxw(img, x + 1, y, dk[0]); pxw(img, x, y + 1, dk[1]); pxw(img, x + 1, y + 1, dk[0]); pxw(img, x - 1, y, dk[2]); }
     };
   }
-  const rp = Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.5, 1.3);
+  const rp = Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14);
   return (img, r) => {
     // vertical ridged bark: ridges from a field that changes fast across x and slowly down y
     const H = vnoise(r, 8, 2), H2 = vnoise(r, 16, 4);
     for (let i = 0; i < 256; i++) H[i] = H[i] * 0.75 + H2[i] * 0.25;
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
       const h = H[at(x, y)], L = H[at(x, y)] - H[at(x - 1, y)];
-      px(img, x, y, h < 0.28 ? rp[0] : pick(rp, 0.3 + h * 0.6 + L * 1.6));
+      px(img, x, y, h < 0.16 ? rp[0] : pick(rp, 0.3 + h * 0.55 + L * 1.2));
     }
     if (dark) for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, hex8(dark)); pxw(img, x, y + 1, hex8(dark)); pxw(img, x + 1, y + 1, rp[3]); }
   };
 }
 const hex8 = c => (typeof c === 'string' ? hex(c) : c);
 function logTop(ring, bark) {
-  const rp = ramp(ring, 5, 0.6, 1.2), bp = ramp(bark, 4, 0.55, 1.2);
+  const rp = ramp(ring, 5, 0.82, 1.12), bp = ramp(bark, 4, 0.78, 1.1);
   return (img, r) => {
     const N = vnoise(r, 4);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -431,12 +472,16 @@ function plant(stem, flower, kind) {
 // metal storage block: bevelled frame, rivets, a diagonal sheen band
 function metalBlock(rp, o = {}) {
   return (img, r) => {
+    // hammered plate: shallow dimples from a cell field, lit from the top-left
+    const C2 = cells(r, 9, 3.6), Hm = new Float32Array(256), Fm = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
+    for (let k = 0; k < 256; k++) Hm[k] = Math.min(1, C2.d1[k] / 3);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      let t = 0.5 + ((x + y) % 16 > 4 && (x + y) % 16 < 8 ? 0.22 : 0) + ((x + y) % 16 === 9 ? 0.12 : 0) - (x + y) * 0.008;
+      let t = 0.46 + Fm[at(x, y)] * 0.2 + (Hm[at(x, y)] < 0.18 ? -0.14 : 0);
       if (x === 0 || y === 0) t = 0.95; else if (x === 15 || y === 15) t = 0.05;
       else if (x === 1 || y === 1) t = 0.72; else if (x === 14 || y === 14) t = 0.25;
       px(img, x, y, pick(rp, t));
     }
+    for (const [x0, y0] of C2.pts.map(p => [p[0] | 0, p[1] | 0])) if (x0 > 1 && y0 > 1 && x0 < 14 && y0 < 14) px(img, x0 - 1, y0 - 1, rp[Math.min(rp.length - 1, 4)]);
     if (o.rivets !== false) for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12]]) { px(img, x, y, rp[rp.length - 1]); px(img, x + 1, y + 1, rp[0]); px(img, x + 1, y, rp[2]); px(img, x, y + 1, rp[2]); }
     if (o.after) o.after(img, r);
   };
@@ -523,7 +568,7 @@ const C = {
   oak: hex('#c4924f'), birch: hex('#e8d9a6'), pine: hex('#7a5232'), snow: hex('#f4fbff'), cinder: hex('#9a3a3a'),
   pale: hex('#ece6b4'),
 };
-const WOOD = { oak: PAL.oak, birch: ramp('#e6d4a0', 6, 0.55, 1.12), pine: ramp('#7a5232', 6, 0.5, 1.3) };
+const WOOD = { oak: PAL.oak, birch: ramp('#e6d4a0', 6, 0.78, 1.06), pine: ramp('#7a5232', 6, 0.74, 1.14) };
 const IRON = R('#4a4c5c', '#7a7c8c', '#a8aab6', '#cfd0d8', '#eeeef2', '#ffffff');
 const GOLD = R('#7a4410', '#b8741a', '#e0a424', '#f8cc38', '#ffe874', '#fffbd0');
 const SKY = R('#0e5a6e', '#1a94a8', '#38cce0', '#6ff0ff', '#c4fcff');
@@ -587,7 +632,7 @@ Object.assign(painters, {
   oak_planks: planks(WOOD.oak), birch_planks: planks(WOOD.birch), pine_planks: planks(WOOD.pine),
   oak_log: logSide(PAL.oakBark), oak_log_top: logTop(C.oak, hex('#6b4a2b')),
   birch_log: logSide(hex('#ece8dc'), hex('#3a3632'), true), birch_log_top: logTop(C.birch, hex('#e4e0d4')),
-  pine_log: logSide(ramp('#4a3020', 5, 0.5, 1.35)), pine_log_top: logTop(C.pine, hex('#4a3020')),
+  pine_log: logSide(ramp('#4a3020', 5, 0.8, 1.14)), pine_log_top: logTop(C.pine, hex('#4a3020')),
   oak_leaves: leaves(null, { ramp: N_LEAF }), birch_leaves: leaves(null, { ramp: N_LEAF_LIGHT }), pine_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   glass: (i) => {
     clear(i);
@@ -609,7 +654,7 @@ Object.assign(painters, {
     const C2 = cells(r, 8, 4);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const k = at(x, y), e = C2.d2[k] - C2.d1[k]; px(i, x, y, pick(rp, e < 1 ? 0.92 : e < 2 ? 0.62 : 0.15 + C2.tone[C2.id[k]] * 0.35 + (e > 3.5 ? -0.12 : 0))); }
   },
-  coal_ore: oreOn('stone', 'coal'), iron_ore: oreOn('stone', hex('#d8a07a')), gold_ore: oreOn('stone', hex('#f8cc38')),
+  coal_ore: oreOn('stone', 'coal'), iron_ore: oreOn('stone', 'iron'), gold_ore: oreOn('stone', 'gold'),
   azurite_ore: oreOn('stone', hex('#2a5cff')), skycrystal_ore: oreOn('stone', hex('#4ae8f8')),
   crafting_top: (i, r) => {
     planks(WOOD.oak)(i, r);
@@ -637,10 +682,9 @@ Object.assign(painters, {
   },
   kiln_side: cobbleP(PAL.stone, 7, 4.6),
   kiln_top: (i, r) => {
-    const rp = PAL.stone, H = fbm(r, [[4, 4, 1]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.45 + H[at(x, y)] * 0.2));
-    framed(i, [rp[1], rp[4]]);
-    for (let k = 3; k < 13; k++) { px(i, k, 3, rp[1]); px(i, 3, k, rp[1]); px(i, k, 12, rp[4]); px(i, 12, k, rp[4]); }
+    ashlar(i, r, PAL.stone.slice(1));
+    // sooty round flue
+    for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 3.1) px(i, x, y, d > 2.3 ? (x + y < 15 ? hex('#2a2622') : PAL.stone[4]) : hex(d < 1.2 ? '#1a1614' : '#34302a')); }
   },
   kiln_front: (i, r) => {
     painters.kiln_side(i, r);
@@ -741,16 +785,52 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const fy = y & 3; px(i, x, y, fy === 0 ? rp[0] : fy === 1 ? rp[4] : pick(rp, 0.35 + H[at(x, y)] * 0.35)); }
   },
   wheat_0: (i, r) => crop(i, r, 0), wheat_1: (i, r) => crop(i, r, 1), wheat_2: (i, r) => crop(i, r, 2), wheat_3: (i, r) => crop(i, r, 3),
-  bed_top: (i, r) => {
-    const Rd = R('#7a141e', '#a82030', '#d0303a', '#e8584e'), Wt = R('#b8bccc', '#dcdee6', '#f4f4f6');
+  // two-block bed (blocks.js BED): on top tiles the image bottom (y 15) points from foot to head;
+  // the box is 9/16 high, so only rows 7..15 of the side and end tiles show
+  bed_foot_top: (i, r) => {
+    const Rd = R('#7e1a22', '#9a2430', '#ac2c36', '#bc3a40'), H = fbm(r, [[4, 4, 1]]);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      if (y < 5) px(i, x, y, Wt[y === 0 || x === 0 ? 2 : y === 4 || x === 15 ? 0 : 1]);
-      else px(i, x, y, Rd[y === 5 ? 3 : x === 0 ? 3 : x === 15 ? 0 : ((x + y) % 6 === 0 ? 1 : 2)]);
+      const edge = x === 0 || x === 15;
+      px(i, x, y, y < 2 ? Rd[y === 0 ? 1 : 3] : edge ? Rd[0] : Rd[(x + 2 * y) % 7 === 0 ? 1 : H[at(x, y)] > 0.62 ? 3 : 2]);
+    }
+  },
+  bed_head_top: (i, r) => {
+    const Rd = R('#7e1a22', '#9a2430', '#ac2c36', '#bc3a40'), Wt = R('#bcbfc8', '#d2d4dc', '#e2e3e8', '#eeeef2'), H = fbm(r, [[4, 4, 1]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const edge = x === 0 || x === 15;
+      let c;
+      if (y < 6) c = edge ? Rd[0] : Rd[(x + 2 * y) % 7 === 0 ? 1 : H[at(x, y)] > 0.62 ? 3 : 2];   // blanket, continued from the foot
+      else if (y < 8) c = Wt[y === 6 ? 3 : 1];                                                     // folded sheet
+      else if (x >= 2 && x <= 13 && y >= 9 && y <= 14) c = Wt[y === 9 || x === 2 ? 3 : y === 14 || x === 13 ? 0 : 2];   // pillow
+      else c = Wt[edge || y === 15 ? 0 : 1];
+      px(i, x, y, c);
     }
   },
   bed_side: (i, r) => {
-    const Rd = R('#7a141e', '#a82030', '#d0303a', '#e8584e');
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, y > 9 ? (x < 2 || x > 13 ? WOOD.oak[y === 10 ? 4 : 2] : [0, 0, 0, 0]) : y > 6 ? (y === 7 ? hex('#f4f4f6') : hex('#c8cad4')) : Rd[y === 0 ? 3 : y === 6 ? 0 : 2]);
+    const Rd = R('#7e1a22', '#9a2430', '#ac2c36', '#bc3a40'), W = WOOD.oak;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++)
+      px(i, x, y, y < 8 ? Rd[y === 7 ? 3 : 2] : y < 11 ? Rd[y === 10 ? 1 : (x * 5 + y) % 9 === 0 ? 3 : 2] : y === 11 ? hex('#d2d4dc') : y < 14 ? W[y === 12 ? 4 : 3] : W[1]);
+  },
+  bed_foot_end: (i, r) => {
+    const Rd = R('#7e1a22', '#9a2430', '#ac2c36', '#bc3a40'), W = WOOD.oak;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const leg = x < 3 || x > 12;
+      px(i, x, y, y < 8 ? Rd[y === 7 ? 3 : 2] : y < 12 ? Rd[y === 11 ? 1 : 2] : y < 14 ? W[y === 12 ? 4 : 3] : leg ? W[2] : W[0]);
+    }
+  },
+  bed_head_end: (i, r) => {
+    const W = WOOD.oak;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const leg = x < 3 || x > 12;
+      px(i, x, y, y < 8 ? W[3] : y === 8 ? W[4] : y < 11 ? hex(y === 9 ? '#e2e3e8' : '#c8cad2') : y < 14 ? W[((x >> 2) & 1) ? 3 : 2] : leg ? W[2] : W[0]);
+    }
+  },
+  bed_icon: (i, r) => {
+    const Rd = R('#7e1a22', '#9a2430', '#ac2c36', '#bc3a40'), W = WOOD.oak;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, [0, 0, 0, 0]);
+    for (let x = 1; x < 15; x++) { for (let y = 6; y < 10; y++) px(i, x, y, x < 5 ? hex(y === 6 ? '#eeeef2' : '#d2d4dc') : Rd[y === 6 ? 3 : y === 9 ? 1 : 2]); for (let y = 10; y < 12; y++) px(i, x, y, W[y === 10 ? 4 : 2]); }
+    for (const x of [1, 2, 13, 14]) px(i, x, 12, W[1]);
+    for (let y = 3; y < 10; y++) { px(i, 1, y, W[3]); px(i, 2, y, W[2]); }
   },
   arcane_top: (i, r) => {
     const Rd = R('#5a1020', '#8a1c2c', '#c0303a', '#e0544c'), Ob = R('#120c1c', '#2a1838', '#46305e');
@@ -765,15 +845,15 @@ Object.assign(painters, {
     const Ob = R('#0c0814', '#1a1028', '#2a1838', '#46305e', '#6a4a8a'), Rd = R('#5a1020', '#8a1c2c', '#c0303a', '#e0544c');
     painters.obsidian(i, r);
     for (let x = 0; x < 16; x++) { for (let y = 0; y < 4; y++) px(i, x, y, Rd[y === 0 ? 3 : y === 3 ? 0 : 2]); px(i, x, 4, Ob[0]); }
-    for (const [x, y] of [[3, 9], [8, 11], [12, 8]]) { px(i, x, y, hex('#5ff2ff')); px(i, x + 1, y + 1, hex('#1a8a9a')); }
+    for (const [x, y] of [[3, 9], [8, 11], [12, 8]]) { px(i, x, y, hex('#e8c060')); px(i, x + 1, y + 1, hex('#6a4a1a')); }
     void Ob;
   },
   lore_tablet: (i, r) => {
     painters.stone_bricks(i, r);
-    const S = R('#1c1828', '#2a2440', '#3a3256', '#55507a');
-    for (let y = 2; y < 14; y++) for (let x = 2; x < 14; x++) px(i, x, y, x === 2 || y === 2 ? S[0] : x === 13 || y === 13 ? S[3] : S[1]);
-    const glyph = [hex('#7af0ff'), hex('#3ab8d8')];
-    for (let y = 4; y < 12; y += 2) { let x = 4; while (x < 12) { const w = 1 + ((r() * 3) | 0); for (let s = 0; s < w && x + s < 12; s++) px(i, x + s, y, glyph[s === 0 ? 0 : 1]); x += w + 1; } }
+    const S = R('#3a342c', '#544c40', '#6e6454', '#8a806c', '#a89c84');
+    for (let y = 2; y < 14; y++) for (let x = 2; x < 14; x++) px(i, x, y, x === 2 || y === 2 ? S[0] : x === 13 || y === 13 ? S[4] : pick(S, 0.45 + ((x * 3 + y * 7) % 10 === 0 ? -0.15 : 0)));
+    // carved rune lines, a little gold left in the grooves
+    for (let row = 0; row < 2; row++) for (let k = 0; k < 3; k++) carveRune(i, 3 + k * 4, 3 + row * 5, (k + row * 3), S[0], S[4], hex('#c09a44'));
   },
   ember_portal: (i, r) => {
     const rp = R('#4a1080', '#7a20c0', '#a848f0', '#d080ff', '#f8d0ff').map(c => alpha(c, 200));
@@ -793,11 +873,7 @@ Object.assign(painters, {
     for (let k = 0; k < 3; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#ff6a20')); pxw(i, x + 1, y, hex('#8a2a10')); }
   },
   ember_quartz_ore: (i, r) => { painters.cinderstone(i, r); oreClusters(i, r, R('#a89a8a', '#e8e0d2', '#fffaf0', '#ffffff'), 4, 5); },
-  quartz_block: (i, r) => {
-    const rp = R('#b8ae9e', '#d4ccbe', '#e8e2d6', '#f4f0e8', '#ffffff');
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.55 + (((x * 7 + y * 13) % 17) === 0 ? -0.2 : 0)));
-    framed(i, [rp[1], rp[4]]);
-  },
+  quartz_block: (i, r) => ashlar(i, r, R('#a8a090', '#c8c0b0', '#dcd6c8', '#ece8de', '#faf8f2')),
   magma_rock: (i, r) => {
     const rp = R('#1e0806', '#3a120a', '#5a2010', '#7a3018'), F = R('#c02a0a', '#ff7a14', '#ffc040', '#fff0a0');
     const C2 = cells(r, 7, 4.5);
@@ -807,11 +883,11 @@ Object.assign(painters, {
   },
   palestone: rock(R('#8a8468', '#aca688', '#c8c2a2', '#dcd6b6', '#ece6c8', '#f8f4e0'), { cracks: 1 }),
   riftstone: (i, r) => {
-    rock(R('#0a1c1e', '#122a2c', '#1a3a3a', '#24504e', '#326a66'))(i, r);
-    const G = R('#1a8a70', '#3ad0a0', '#5ff2c0', '#d8fff0');
-    for (let k = 3; k < 13; k++) { px(i, k, 3, G[2]); px(i, 3, k, G[2]); px(i, k, 12, G[0]); px(i, 12, k, G[0]); }
-    for (const [x, y] of [[7, 6], [8, 7], [7, 8], [6, 7]]) px(i, x, y, G[1]);
-    px(i, 7, 7, G[3]); px(i, 8, 8, G[2]);
+    const rp = R('#1a2222', '#283232', '#364242', '#465454', '#5a6a68');
+    rock(rp, { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
+    // carved ring with four runes and a faint jade glow in the grooves
+    for (let a = 0; a < 40; a++) { const x = Math.round(7.5 + Math.cos(a / 40 * 6.283) * 6), y = Math.round(7.5 + Math.sin(a / 40 * 6.283) * 6); px(i, x, y, a % 4 === 0 ? hex('#5aa88a') : hex('#0c1010')); if (x < 15 && y < 15 && a % 2) px(i, x + 1, y + 1, rp[4]); }
+    carveRune(i, 6, 5, 3, hex('#0a0e0e'), rp[4], hex('#4e8a74'));
   },
   void_crystal: (i, r) => {
     clear(i); const rp = R('#4a1880', '#7a30c0', '#b060f0', '#d890ff', '#f8e0ff');
@@ -1088,7 +1164,7 @@ Object.assign(painters, {
     flecks(i, r, R('#2a2a3a', '#55556a', '#76748a'), 3);
   },
   cobbled_duskstone: cobbleP(PAL.dusk, 9, 4),
-  dusk_coal_ore: oreOn('duskstone', 'coal'), dusk_iron_ore: oreOn('duskstone', hex('#e0a87e')), dusk_gold_ore: oreOn('duskstone', hex('#ffd83a')),
+  dusk_coal_ore: oreOn('duskstone', 'coal'), dusk_iron_ore: oreOn('duskstone', 'iron'), dusk_gold_ore: oreOn('duskstone', 'gold'),
   dusk_azurite_ore: oreOn('duskstone', hex('#3a6cff')), dusk_skycrystal_ore: oreOn('duskstone', hex('#5ff2ff')),
   red_sand: sandP(R('#7a3a1a', '#9e4e24', '#b8622e', '#c8743a', '#dc9050', '#f0b070')),
   fired_clay: clayBand('#a46a48'), rust_clay: clayBand('#a84a2c'), cream_clay: clayBand('#dcc29a'), umber_clay: clayBand('#6a4a36'), rose_clay: clayBand('#c0766a'),
@@ -1107,16 +1183,16 @@ Object.assign(painters, {
   },
   mossy_stone_bricks: (i, r) => mossy(painters.stone_bricks)(i, r),
   cracked_stone_bricks: (i, r) => { painters.stone_bricks(i, r); crack(i, r, hex('#2a2c36'), PAL.stone[4], 3, 7); },
-  amberwood_log: logSide(ramp('#7a6a5a', 5, 0.5, 1.3)), amberwood_log_top: logTop(hex('#d0803a'), hex('#7a6a5a')),
+  amberwood_log: logSide(ramp('#7a6a5a', 5, 0.8, 1.14)), amberwood_log_top: logTop(hex('#d0803a'), hex('#7a6a5a')),
   amberwood_planks: planks(hex('#c8703a')), amberwood_leaves: leaves(hex('#c09030'), { dots: hex('#ffd060') }),
-  duskwood_log: logSide(ramp('#3e2c1e', 5, 0.5, 1.4)), duskwood_log_top: logTop(hex('#5a4028'), hex('#3e2c1e')),
+  duskwood_log: logSide(ramp('#3e2c1e', 5, 0.8, 1.14)), duskwood_log_top: logTop(hex('#5a4028'), hex('#3e2c1e')),
   duskwood_planks: planks(hex('#4e3520')), duskwood_leaves: leaves(null, { ramp: N_LEAF_DARK }),
-  canopy_log: logSide(ramp('#5a4a2a', 5, 0.5, 1.35), hex('#3a6a20')), canopy_log_top: logTop(hex('#b08a50'), hex('#5a4a2a')),
+  canopy_log: logSide(ramp('#5a4a2a', 5, 0.8, 1.14), hex('#3a6a20')), canopy_log_top: logTop(hex('#b08a50'), hex('#5a4a2a')),
   canopy_planks: planks(hex('#b07850')), canopy_leaves: leaves(null, { ramp: N_LEAF }),
-  gloam_log: (i, r) => { logSide(ramp('#2a3a4a', 5, 0.5, 1.4))(i, r); for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#8afff0')); pxw(i, x, y + 1, hex('#3ab8b0')); } },
+  gloam_log: (i, r) => { logSide(ramp('#2a3a4a', 5, 0.8, 1.14))(i, r); for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#8afff0')); pxw(i, x, y + 1, hex('#3ab8b0')); } },
   gloam_log_top: logTop(hex('#3a5a6a'), hex('#2a3a4a')),
   gloam_leaves: leaves(hex('#38a0b4'), { dots: hex('#c8fff4'), n: 7 }),
-  elder_log: logSide(ramp('#5a4630', 5, 0.5, 1.35), hex('#3a6a2a')), elder_log_top: logTop(hex('#8a6a40'), hex('#5a4630')), elder_leaves: leaves(null, { ramp: N_LEAF_DARK }),
+  elder_log: logSide(ramp('#5a4630', 5, 0.8, 1.14), hex('#3a6a2a')), elder_log_top: logTop(hex('#8a6a40'), hex('#5a4630')), elder_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   veil_log: logSide(hex('#d8d0e8'), hex('#6a5a8a'), true), veil_log_top: logTop(hex('#c8b8e0'), hex('#d8d0e8')),
   veil_leaves: leaves(hex('#9a68d0'), { dots: hex('#f8d0ff'), n: 5 }),
   hanging_vines: smallPlant((i, r) => {
@@ -1183,12 +1259,13 @@ Object.assign(painters, {
     for (let y = 5; y < 12; y += 2) for (let x = 3; x < 13; x++) if (x !== 7 && x !== 8 && x !== 2 && (x * 5 + y * 3) % 7 > 1) px(i, x, y, hex('#7a6a5a'));
   },
   vault_seal: (i, r) => {
-    const rp = R('#141420', '#1e1c2c', '#2a2836', '#3a3848', '#4c4a5c'), V = R('#4a2a90', '#7a5ac0', '#b090ff', '#e8dcff');
-    const H = fbm(r, [[4, 4, 1]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.3 + H[at(x, y)] * 0.4));
-    framed(i, [rp[0], rp[4]]);
-    for (let k = 1; k < 15; k++) { px(i, k, k, V[1]); px(i, 15 - k, k, V[1]); }
-    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 2.9) px(i, x, y, d > 2.2 ? V[0] : pick(V, 0.9 - d * 0.25 - (x + y - 15) * 0.05)); }
+    // a heavy slab with a carved seal: ring groove, inner runes, worn gold-and-violet inlay
+    const rp = R('#16141e', '#221e2a', '#2e2a38', '#3c3848', '#4e4a5a');
+    ashlar(i, r, rp);
+    const Inl = [hex('#a88a4a'), hex('#6a5a9a')];
+    for (let a = 0; a < 36; a++) { const x = Math.round(7.5 + Math.cos(a / 36 * 6.283) * 5), y = Math.round(7.5 + Math.sin(a / 36 * 6.283) * 5); px(i, x, y, a % 3 === 0 ? Inl[(a / 3) & 1] : hex('#0c0a12')); if (a % 2) px(i, x + 1, y + 1, rp[4]); }
+    carveRune(i, 6, 5, 5, hex('#0c0a12'), rp[4], Inl[0]);
+    crack(i, r, rp[0], rp[3], 1, 5);
   },
   lumen_bricks: bricks(LUMEN, LUMEN_M), cracked_lumen_bricks: (i, r) => { bricks(LUMEN, LUMEN_M)(i, r); crack(i, r, shade(LUMEN_M, 0.6), shade(LUMEN, 1.12), 3, 7); },
   mossy_lumen_bricks: (i, r) => mossy(bricks(LUMEN, LUMEN_M))(i, r),
@@ -1233,12 +1310,17 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5), a = Math.atan2(y - 7.5, x - 7.5); px(i, x, y, pick(rp, 0.45 + Math.sin(d * 1.6 + a * 2) * 0.25 + (x + y < 15 ? 0.1 : -0.1))); }
   },
   dusk_tiles: (i, r) => {
-    const rp = PAL.dusk, V = R('#4a2a90', '#9a78e0');
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const tx = x & 7, ty = y & 7;
-      px(i, x, y, tx === 7 || ty === 7 ? rp[0] : tx === 0 || ty === 0 ? rp[4] : tx === 6 || ty === 6 ? rp[1] : rp[(x >> 3) ^ (y >> 3) ? 2 : 3]);
+    // flagstones of uneven sizes, chiselled joints, a faint silver inlay knot on one slab
+    const rp = PAL.dusk, H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]);
+    const rows = [[0, 6, [0, 9]], [6, 5, [4, 12]], [11, 5, [2, 8]]];
+    for (const [y0, h, cuts] of rows) for (let y = y0; y < y0 + h; y++) for (let x = 0; x < 16; x++) {
+      const joint = y === y0 + h - 1 || cuts.includes(x), lip = y === y0 || cuts.includes(x - 1);
+      const tone = ((cuts.filter(c => c <= x).length + y0) % 3) * 0.08;
+      px(i, x, y, joint ? rp[0] : pick(rp, 0.35 + tone + H[at(x, y)] * 0.3 + (lip ? 0.25 : 0) + ((x * 5 + y * 3) % 13 === 0 ? -0.15 : 0)));
     }
-    for (const [x, y] of [[3, 3], [11, 11]]) { px(i, x, y, V[1]); px(i, x + 1, y, V[0]); px(i, x, y + 1, V[0]); px(i, x + 1, y + 1, V[0]); }
+    const In = hex('#8a84a0');
+    for (const [x, y] of [[5, 2], [6, 3], [7, 2], [6, 1], [6, 2]]) px(i, x, y, (x + y) % 2 ? In : shade(In, 0.75));
+    crack(i, r, rp[0], rp[3], 1, 4);
   },
   cap_block: (i, r) => {
     const rp = R('#6a1414', '#9a2020', '#c83030', '#e04a40', '#f07a60'), S = R('#c8beb0', '#ece6da', '#ffffff');
@@ -1276,18 +1358,20 @@ const TIDE = hex('#4aa89a'), ASH = hex('#2e2a30');
 const TIDES = R('#123a44', '#1e5a62', '#2e7a7e', '#4aa89a', '#74c8b4', '#a8e8d0');
 Object.assign(painters, {
   spawner_cage: (i, r) => {
-    const M = R('#14141c', '#2a2a36', '#4a4a5a', '#7a7a8c');
+    // wrought iron cage, rust-flecked, a dim ember smouldering inside
+    const M = R('#14120f', '#2e2a26', '#4c4640', '#6e665c'), rust = hex('#7a4424');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const bx = x % 5 === 0, by = y % 5 === 0;
-      px(i, x, y, bx || by ? M[(bx && by) ? 3 : bx ? (y % 5 === 1 ? 3 : 2) : 1] : [40, 10, 60, 90]);
+      const bx = x === 0 || x === 15 || x === 5 || x === 10, by = y === 0 || y === 15 || y === 7;
+      px(i, x, y, bx || by ? ((x * 7 + y * 11) % 13 === 0 ? rust : M[bx && by ? 3 : bx ? (y % 4 === 0 ? 3 : 2) : 1]) : [30, 16, 10, 90]);
     }
-    for (let y = 0; y < 16; y++) px(i, 15, y, M[0]);
-    for (const [x, y] of [[7, 7], [8, 8], [8, 7], [7, 8]]) px(i, x, y, hex(x === y ? '#e0a0ff' : '#9a40e0'));
+    for (const [x, y, c] of [[7, 10, '#ff8a30'], [8, 10, '#c04a14'], [7, 11, '#c04a14'], [8, 11, '#6a2a10'], [7, 9, '#ffc070']]) px(i, x, y, hex(c));
   },
   mine_track: (i, r) => {
-    clear(i); const W = R('#3a2414', '#5a3a22', '#7a5232', '#9a6c44'), M = R('#4a4a56', '#8a8a9a', '#c8c8d4');
-    for (const y of [1, 5, 9, 13]) for (let x = 1; x < 15; x++) { px(i, x, y, W[y === 1 && x % 3 === 0 ? 1 : 3 - (x % 5 === 0 ? 1 : 0)]); px(i, x, y + 1, W[1]); px(i, x, y + 2, W[0]); }
-    for (let y = 0; y < 16; y++) { px(i, 3, y, M[2]); px(i, 4, y, M[0]); px(i, 11, y, M[2]); px(i, 12, y, M[0]); }
+    // timber trackway: split-log sleepers under two oak runner beams pegged with iron
+    clear(i); const W = R('#2e1c10', '#4a2e18', '#6a4426', '#8a5c34', '#a8784a'), B = R('#24160c', '#3a2414', '#563820', '#704a2c');
+    for (const y of [1, 5, 9, 13]) { const off = (y * 3) % 3; for (let x = 1 + (off & 1); x < 15 - (off & 1); x++) { px(i, x, y, W[(x * 7 + y) % 5 === 0 ? 2 : 4]); px(i, x, y + 1, W[(x + y) % 4 === 0 ? 1 : 3]); px(i, x, y + 2, W[0]); } }
+    for (let y = 0; y < 16; y++) for (const x of [3, 11]) { px(i, x, y, B[3]); px(i, x + 1, y, B[(y & 3) === 0 ? 1 : 2]); px(i, x + 2, y, B[0]); }
+    for (const y of [2, 6, 10, 14]) { px(i, 4, y, hex('#8a8690')); px(i, 12, y, hex('#8a8690')); }
   },
   silk_web: (i) => {
     clear(i); const c = [236, 236, 244, 220], d = [190, 190, 206, 200];
@@ -1303,18 +1387,21 @@ Object.assign(painters, {
   },
   tidestone_bricks: bricks(TIDES.slice(1), R('#0c262c', '#123a44', '#1a4c54'), 8, 8),
   dark_tidestone: (i, r) => {
-    const rp = R('#0a1c1e', '#12282a', '#1a3638', '#244648', '#305a5a');
-    const H = fbm(r, [[4, 4, 1]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.3 + H[at(x, y)] * 0.4));
-    framed(i, [rp[0], rp[4]]);
-    for (const [x, y] of [[4, 4], [11, 4], [4, 11], [11, 11]]) { px(i, x, y, TIDES[3]); px(i, x + 1, y + 1, rp[0]); }
+    // sea-worn dark stone, pitted, with a few pale barnacles
+    rock(R('#101c1e', '#182828', '#203434', '#2a4242', '#365252'), { cellW: 0.2, c: 0.7, k: 1.0 })(i, r);
+    for (let k = 0; k < 4; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#c8c4b4')); pxw(i, x + 1, y, hex('#8a887c')); pxw(i, x, y + 1, hex('#5e5e56')); }
   },
   tide_lantern: (i, r) => {
-    const F = R('#5ad8c0', '#90f0dc', '#c8fff0', '#f4fffc');
+    // sea glass panes (muted, uneven) held in a hammered iron cage
+    const I = R('#16181c', '#2c2c32', '#4a4848', '#6e6a66'), panes = [R('#4a7a70', '#6a9e90', '#8cc0aa', '#c4e4d2'), R('#567a62', '#78a07e', '#9cc4a0', '#d0e8cc'), R('#3e6e72', '#5e9498', '#84b8b8', '#c0e0dc')];
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
-      px(i, x, y, d > 6 ? TIDES[x === 0 || y === 0 ? 4 : x === 15 || y === 15 ? 1 : 2] : ((x + y) & 3) === 0 ? F[1] : pick(F, 1 - Math.hypot(x - 7.5, y - 7.5) / 9));
+      const bar = x < 2 || x > 13 || y < 2 || y > 13 || x === 7 + (y > 9 ? 1 : 0) || y === 8;
+      if (bar) { px(i, x, y, I[x === 0 || y === 0 ? 3 : x === 15 || y === 15 ? 0 : (x * 7 + y * 3) % 6 === 0 ? 1 : 2]); continue; }
+      const q = (x > 7 ? 1 : 0) + (y > 8 ? 1 : 0), P = panes[q % 3], g = 1 - Math.hypot(x - 7.5, y - 8) / 9;
+      px(i, x, y, pick(P, g * 0.8 + ((x * 5 + y * 3) % 7 === 0 ? 0.2 : 0)));
     }
+    for (const [x, y] of [[1, 1], [14, 1], [1, 14], [14, 14], [7, 1], [7, 14], [1, 8], [14, 8]]) px(i, x, y, I[3]);
+    for (let k = 0; k < 3; k++) { const x = 3 + ((r() * 10) | 0), y = 3 + ((r() * 10) | 0); if (get(i, x, y)[1] > 90) px(i, x, y, hex('#eef8f0')); }
   },
   ashen_bricks: bricks(R('#16141a', '#221e26', '#2e2a30', '#3e3a40', '#524c52'), R('#08070a', '#100e12', '#18161a'), 8, 4),
   cracked_ashen_bricks: (i, r) => { painters.ashen_bricks(i, r); crack(i, r, hex('#050406'), hex('#4a444a'), 3, 7); },
@@ -1324,10 +1411,18 @@ Object.assign(painters, {
     for (let k = 0; k < 4; k++) { const x = (r() * 16) | 0, y = 1 + (((r() * 4) | 0) * 4); pxw(i, x, y, GOLD[2]); }
   },
   hush_vein: (i, r) => {
-    const rp = R('#060c12', '#0a141c', '#0e1a24', '#16263a'), G = R('#0e6a80', '#20b0c8', '#5af0ff', '#d0ffff');
-    const H = fbm(r, [[4, 4, 1]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, H[at(x, y)]));
-    for (let k = 0; k < 3; k++) walk(r, (r() * 16) | 0, (r() * 16) | 0, 9, (x, y, s) => { pxw(i, x, y, G[s % 4 === 0 ? 3 : 2]); pxw(i, x + 1, y + 1, G[0]); }, r() < 0.5 ? 1 : -1);
+    // dark slate shot through with soft verdigris veins that branch and fade
+    rock(R('#16191c', '#20252a', '#2c3236', '#383f42', '#464e50'), { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
+    const V = R('#203a36', '#335e54', '#4e8676', '#78ae98');
+    for (let k = 0; k < 3; k++) {
+      let x = (r() * 16) | 0, y = (r() * 16) | 0; const dir = r() < 0.5 ? 1 : -1;
+      for (let s = 0; s < 11; s++) {
+        const core = s > 2 && s < 8;
+        pxw(i, x, y, V[core ? 2 : 1]); if (core && s % 3 === 1) pxw(i, x, y - 1, V[3]); pxw(i, x + 1, y + 1, V[0]);
+        if (r() < 0.6) x += dir; else y += r() < 0.75 ? 1 : -1;
+        if (s === 5 && r() < 0.6) { let bx = x, by = y; for (let t = 0; t < 3; t++) { by++; bx -= dir; pxw(i, bx, by, V[1]); } }
+      }
+    }
   },
   hush_bloom: (i, r) => {
     clear(i); const G = R('#0e6a80', '#20b0c8', '#5af0ff', '#d0ffff');
@@ -1337,11 +1432,7 @@ Object.assign(painters, {
     finish(i, { edge: false });
   },
   duskstone_bricks: bricks(PAL.dusk, R('#121218', '#1a1a22', '#22222c'), 8, 8),
-  polished_duskstone: (i, r) => {
-    const rp = PAL.dusk;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.55 + ((x + y) % 16 > 5 && (x + y) % 16 < 8 ? 0.2 : 0)));
-    framed(i, [rp[0], rp[4]]);
-  },
+  polished_duskstone: (i, r) => ashlar(i, r, PAL.dusk),
   painted_tile: (i, r) => {
     const T = R('#5a2a14', '#8a4424', '#b86a40', '#d8925e', '#ecc08a'), I = hex('#2a1a3a'), Bl = hex('#2a6aa0');
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
@@ -1356,21 +1447,26 @@ Object.assign(painters, {
     for (let x = 5; x < 11; x += 2) px(i, x, 8, T[4]);
   },
   rift_frame_side: (i, r) => {
-    const rp = R('#14201f', '#1e302e', '#2a4a48', '#3a5e5a', '#4c7470'), G = R('#1a8a70', '#3ad0a0', '#5ff2c0', '#d8fff0');
-    rock(rp)(i, r);
-    for (let x = 0; x < 16; x++) for (let y = 0; y < 4; y++) px(i, x, y, y === 3 ? rp[0] : y === 0 ? G[3] : G[x % 4 === 0 ? 1 : 2]);
-    for (let y = 6; y < 14; y += 4) for (let x = 3; x < 13; x++) if ((x & 1) === 0) px(i, x, y, G[0]);
+    const rp = R('#1a1e20', '#2a3032', '#3a4244', '#4c5656', '#646e6c');
+    rock(rp, { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
+    for (let x = 0; x < 16; x++) { px(i, x, 0, rp[4]); px(i, x, 1, rp[3]); px(i, x, 2, rp[1]); px(i, x, 3, rp[0]); }
+    for (let k = 0; k < 3; k++) carveRune(i, 1 + k * 5, 6, (k * 2 + 1), hex('#0c1012'), rp[4], hex('#5aa88a'));
   },
   rift_frame_top: (i, r) => {
-    const rp = R('#14201f', '#1e302e', '#2a4a48', '#3a5e5a', '#4c7470');
-    rock(rp)(i, r);
-    for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) px(i, x, y, x === 3 || y === 3 ? hex('#08100f') : x === 12 || y === 12 ? rp[4] : hex('#0e1716'));
+    const rp = R('#1a1e20', '#2a3032', '#3a4244', '#4c5656', '#646e6c');
+    rock(rp, { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
+    // sunk basin with a chiselled, slightly uneven rim
+    for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) {
+      const rim = x === 3 || y === 3 || x === 12 || y === 12;
+      px(i, x, y, rim ? (x === 3 || y === 3 ? hex('#0a0c0e') : rp[4]) : pick(rp, 0.1 + ((x * 5 + y * 7) % 9 === 0 ? 0.2 : 0)));
+    }
+    for (const [x, y, k] of [[6, 0, 0], [0, 6, 2], [13, 6, 4]]) carveRune(i, x, y, k, hex('#0a0c0e'), rp[4], null);
   },
   rift_frame_eyed_top: (i, r) => {
     painters.rift_frame_top(i, r);
-    const G = R('#0e6a52', '#2fd0a0', '#7affd8', '#e0fff4');
-    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 3) px(i, x, y, pick(G, 1 - d / 3 - (x + y - 15) * 0.06)); }
-    px(i, 7, 7, [10, 30, 30, 255]); px(i, 8, 7, [10, 30, 30, 255]); px(i, 6, 6, G[3]);
+    const G = R('#1e4438', '#356e5a', '#5a9c80', '#a8d8bc');
+    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 2.9) px(i, x, y, d > 2.3 ? G[0] : pick(G, 0.95 - d / 3 - (x + y - 15) * 0.07)); }
+    px(i, 7, 7, hex('#0c1a16')); px(i, 8, 8, hex('#0c1a16')); px(i, 6, 6, G[3]);
   },
   canvas: (i, r) => {
     const rp = R('#a89878', '#c4b494', '#d8ccb0', '#e8dec6');
@@ -1437,7 +1533,7 @@ Object.assign(painters, {
     for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, G[2]); pxw(i, x + 1, y, G[1]); pxw(i, x, y + 1, G[0]); }
   },
   glow_fungus: plant(hex('#5a3a6a'), hex('#50e0c0'), 'mushroom'),
-  deep_coal_ore: oreOn('gloomrock', 'coal'), deep_iron_ore: oreOn('gloomrock', hex('#f0b890')), deep_gold_ore: oreOn('gloomrock', hex('#ffe050')),
+  deep_coal_ore: oreOn('gloomrock', 'coal'), deep_iron_ore: oreOn('gloomrock', 'iron'), deep_gold_ore: oreOn('gloomrock', 'gold'),
   deep_azurite_ore: oreOn('gloomrock', hex('#3a7aff')), deep_skycrystal_ore: oreOn('gloomrock', hex('#7ff8ff')),
   heartstone_ore: (i, r) => { painters.umbral_stone(i, r); oreClusters(i, r, R('#8a1a30', '#e03a58', '#ff8aa0', '#fff0f4'), 4, 5); },
   cloudstone: (i, r) => {
@@ -1457,6 +1553,12 @@ Object.assign(painters, {
 void DEEP; void DUSK; void TIDE; void ASH; void mix;
 
 
+// ---- shared calm pass (Leif: low contrast, soft clusters, rare accents), same as flora ----
+for (const [n, k] of [['grass_top', 0.5], ['grass_side', 0.5], ['dirt', 0.5], ['stone', 0.55], ['oak_leaves', 0.42], ['birch_leaves', 0.42],
+  ['pine_leaves', 0.42], ['oak_log', 0.42], ['birch_log', 0.42], ['pine_log', 0.42], ['oak_log_top', 0.5], ['birch_log_top', 0.5], ['pine_log_top', 0.5]]) {
+  painters[n] = calm(painters[n], { k });
+}
+
 // ================= dynamic textures: variants, tint masks, overlays =================
 // Natural blocks get K seamless variants painted by the same painter with another seed (same
 // palette, clusters in other places), plus a few rarer "feature" variants. They are registered as
@@ -1470,6 +1572,8 @@ const VARIANT_PLAN = [
   ['grass_top', 8, 2, 1], ['dirt', 8, 2, 1], ['stone', 8, 2, 1], ['sand', 8, 2, 2], ['snow_block', 8, 1, 2], ['water', 8, 0, 2],
   ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
   ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 6, 0, 1],
+  ['copper_ore', 4, 0, 1], ['dusk_copper_ore', 3, 0, 1], ['deep_copper_ore', 3, 0, 1], ['raw_copper_block', 3, 0, 1], ['raw_iron_block', 3, 0, 1], ['raw_gold_block', 3, 0, 1],
+  ['granite', 6, 0, 1], ['diorite', 6, 0, 1], ['andesite', 6, 0, 1], ['tuff', 6, 0, 1], ['soot_stone', 6, 0, 1], ['calcite', 4, 0, 2], ['dripstone_block', 4, 0, 0],
   ...['grass_side', 'snowy_grass_side', 'coal_ore', 'iron_ore', 'gold_ore', 'azurite_ore', 'skycrystal_ore', 'clay', 'oak_log', 'birch_log', 'pine_log',
     'birch_leaves', 'pine_leaves', 'umbral_stone', 'cinderstone', 'ashsoil', 'palestone', 'mud', 'leaf_litter', 'trodden_path', 'spore_turf',
     'violet_turf', 'fungal_turf', 'packed_ice', 'cloudstone', 'bedrock', 'deep_moss_side', 'canopy_leaves', 'elder_leaves', 'duskwood_leaves']
@@ -1487,7 +1591,7 @@ export const ATLAS_RESERVE = 16;       // tiles kept free for mods registered la
 // tint kinds: 1 grass (biome grass colour), 2 foliage (biome foliage colour), 3 fixed (species colour only)
 const tintOf = (target, neutral) => { const t = hex8(target); return [0, 1, 2].map(c => +(t[c] / Math.max(1, neutral[c])).toFixed(3)); };
 const TINT_PLAN = {
-  grass_top: [1, tintOf('#5ea83c', N_GRASS[3])], grass_side_overlay: [1, tintOf('#5ea83c', N_GRASS[3])],
+  grass_top: [1, tintOf('#5ea83c', N_GRASS[2])], grass_side_overlay: [1, tintOf('#5ea83c', N_GRASS[2])],
   tall_grass: [1, tintOf(ramp('#5fcf3a', 4, 0.55, 1.25)[2], N_PLANT[2])], wood_fern: [1, tintOf('#46a03c', N_PLANT[2])],
   oak_leaves: [2, tintOf(ramp('#3fae2a', 5, 0.42, 1.32)[2], N_LEAF[2])], canopy_leaves: [2, tintOf(ramp('#2f9a26', 5, 0.42, 1.32)[2], N_LEAF[2])],
   elder_leaves: [2, tintOf(ramp('#22702a', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])], duskwood_leaves: [2, tintOf(ramp('#2a6a24', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])],
@@ -1524,7 +1628,7 @@ const FEATURES = {
 // overlay tiles: transparent except the overlay itself
 Object.assign(painters, {
   // grass fringe for the side of any dirt-like block; neutral, tinted like grass_top
-  grass_side_overlay: (i, r) => { clear(i); grassFringe(i, r, N_GRASS, null, (x, y, f) => { if (y < 16) px(i, x, y, [0, 0, 0, f < 0.7 ? 96 : 44]); }); },
+  grass_side_overlay: (i, r) => { clear(i); grassFringe(i, r, N_GRASS, null, (x, y, f) => { if (y < 16) px(i, x, y, [0, 0, 0, f < 0.85 ? 52 : 22]); }); },
   snow_overlay: (i, r) => {
     clear(i); const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = H[at(x, y)]; if (v > 0.5) px(i, x, y, v > 0.56 ? pick(PAL.snow, 0.4 + v * 0.5 + lightOf(H, x, y) * 2) : alpha(PAL.snow[1], 160)); }
@@ -1549,7 +1653,7 @@ export let TINT_RGB = new Float32Array(0);      // tile*3 -> default multiplier 
 export const TINTED = new Set();
 const VINFO = {};   // base name -> { n, feat }
 
-export function registerTextureVariants({ maxTiles = COLS * COLS - ATLAS_RESERVE } = {}) {
+export function registerTextureVariants({ maxTiles = COLS * atlasRows() - ATLAS_RESERVE } = {}) {
   for (const o of OVERLAYS) tex(o);
   for (const [name, n, feat] of VARIANT_PLAN) {
     if (!(name in TEX.index) || !painters[name]) continue;
@@ -1625,13 +1729,311 @@ export function pickOrient(t, x, y, z) {
   return o === 2 ? h & 7 : o === 1 ? ((h & 1) ? 5 : 0) : 0;   // 5 = quarter turn + mirror = transpose
 }
 
+// ================= medieval painters used by other modules (content/alchemy.js, content/building.js) ==========
+// Exported so those files keep their names/ids and simply call these; same pixel-art + calm palette rules.
+const BRICK_K = R('#3e2218', '#5a3020', '#6e3c28', '#804a32', '#90583c'), MORT_K = R('#3a3430', '#4a4440', '#5a5450');
+const IRON_D = R('#18171a', '#2a282c', '#3c393c', '#524e4e', '#6a6460'), CLAY = R('#7a5a44', '#8a6850', '#98765c', '#a68468', '#b49276');
+const BRASS = R('#5a3e14', '#8a6424', '#b08a3a', '#d0ae5a', '#ecd49a'), FIRE = R('#a8320c', '#e0661a', '#ffa236', '#ffd890');
+function ironDoor(img, x0, y0, x1, y1, vent) {
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const edge = x === x0 || y === y0 || x === x1 || y === y1;
+    px(img, x, y, edge ? IRON_D[x === x0 || y === y0 ? 3 : 0] : IRON_D[(x * 3 + y * 5) % 7 === 0 ? 1 : 2]);
+  }
+  for (const y of [y0 + 2, y1 - 2]) { px(img, x0 + 1, y, IRON_D[4]); px(img, x0 + 2, y, IRON_D[4]); }  // hinges
+  for (const [x, y] of [[x1 - 1, y0 + 1], [x1 - 1, y1 - 1], [x0 + 1, y0 + 1], [x0 + 1, y1 - 1]]) px(img, x, y, IRON_D[4]);
+  if (vent) for (let y = y0 + 2; y < y0 + 5; y++) for (let x = x0 + 3; x <= x1 - 3; x++) px(img, x, y, (x & 1) ? IRON_D[3] : vent(x, y));
+}
+function engrave(img, pts, groove, lip) { for (const [x, y] of pts) { px(img, x + 1, y + 1, lip); } for (const [x, y] of pts) px(img, x, y, groove); }
+const TRIM_MOTIF = {
+  tide: [[5, 6], [6, 5], [7, 6], [8, 7], [9, 6], [10, 5], [5, 9], [6, 8], [7, 9], [8, 10], [9, 9], [10, 8]],
+  ember: [[8, 4], [7, 5], [8, 6], [9, 6], [7, 7], [9, 7], [6, 8], [10, 8], [6, 9], [10, 9], [7, 10], [8, 10], [9, 10], [8, 8]],
+  hush: [[8, 7], [9, 7], [9, 8], [8, 9], [7, 9], [6, 8], [6, 7], [6, 6], [7, 5], [8, 5], [9, 5], [10, 6], [11, 7]],
+  keeper: [[6, 7], [7, 6], [8, 6], [9, 6], [10, 7], [9, 8], [8, 8], [7, 8], [8, 7], [8, 10], [8, 11]],
+  dusk: [[7, 4], [6, 5], [5, 6], [5, 7], [5, 8], [6, 9], [7, 10], [8, 10], [7, 5], [6, 6], [6, 7], [6, 8]],
+  vault: [[8, 5], [7, 6], [9, 6], [7, 7], [9, 7], [8, 8], [8, 9], [8, 10], [7, 10], [9, 10]],
+};
+export const MEDIEVAL = {
+  // brick kiln with iron bands and an iron door
+  blast_top: (i, r) => {
+    ashlar(i, r, PAL.stone.slice(1));
+    for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) px(i, x, y, (x === 4 || y === 4) ? hex('#141214') : (x & 1) && y > 4 ? IRON_D[3] : hex('#201c1c'));
+  },
+  blast_side: (i, r) => { bricks(BRICK_K, MORT_K, 8, 4)(i, r); for (let x = 0; x < 16; x++) { px(i, x, 0, IRON_D[4]); px(i, x, 1, IRON_D[2]); px(i, x, 14, IRON_D[3]); px(i, x, 15, IRON_D[1]); } for (const x of [3, 12]) { px(i, x, 1, IRON_D[4]); px(i, x, 14, IRON_D[4]); } },
+  blast_front: (i, r) => { MEDIEVAL.blast_side(i, r); ironDoor(i, 3, 4, 12, 13, () => hex('#0e0c0c')); },
+  blast_front_lit: (i, r) => {
+    MEDIEVAL.blast_side(i, r); ironDoor(i, 3, 4, 12, 13, (x, y) => FIRE[(x + y) % 3 + 1]);
+    for (let x = 4; x < 12; x++) px(i, x, 14, mix(get(i, x, 14), FIRE[1], 0.5));
+  },
+  // clay smoke oven: plastered dome, soot near the top, arched mouth
+  oven_top: (i, r) => {
+    const H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5); px(i, x, y, d < 2.2 ? hex('#1a1412') : d < 3.4 ? mix(pick(CLAY, 0.2), [30, 24, 20], 0.5) : pick(CLAY, 0.3 + H[at(x, y)] * 0.4 - (d < 5 ? 0.15 : 0))); }
+  },
+  oven_side: (i, r) => {
+    const H = fbm(r, [[4, 2, 0.6], [8, 4, 0.4]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, y > 12 ? PAL.stone[y === 13 ? 4 : 2] : pick(CLAY, 0.3 + H[at(x, y)] * 0.45 - (y < 3 ? 0.25 : 0) + (y % 4 === 3 ? -0.1 : 0)));
+    crack(i, r, CLAY[0], CLAY[4], 1, 5);
+  },
+  oven_front: (i, r) => { MEDIEVAL.oven_side(i, r); MEDIEVAL._mouth(i, null); },
+  oven_front_lit: (i, r) => { MEDIEVAL.oven_side(i, r); MEDIEVAL._mouth(i, FIRE); },
+  _mouth: (i, F) => {
+    for (let y = 5; y < 13; y++) for (let x = 3; x < 13; x++) {
+      const inArch = y >= 8 || Math.hypot(x - 7.5, y - 8) < 4.6;
+      const rim = !(y >= 8 ? x > 3 && x < 12 : Math.hypot(x - 7.5, y - 8) < 3.6);
+      if (!inArch) continue;
+      px(i, x, y, rim ? CLAY[4] : F ? F[Math.max(0, Math.min(3, Math.round((y - 7) / 1.7) + ((x + y) & 1)))] : hex(y > 10 ? '#2a1e18' : '#140e0c'));
+    }
+  },
+  // alembic stand: brass column and arms, two glass bulbs, stone foot (cutout sprite)
+  brewing_top: (i, r) => {
+    clear(i);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 7) px(i, x, y, d > 6 ? BRASS[1] : d > 5.2 ? BRASS[x + y < 15 ? 4 : 2] : pick(PAL.stone, 0.45 + ((x * 3 + y * 5) % 7 === 0 ? -0.15 : 0))); }
+    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 2.8) px(i, x, y, d < 1.2 ? BRASS[3] : [200, 226, 236, 200]); }
+  },
+  brewing_side: (i, r) => {
+    clear(i);
+    for (let y = 1; y < 14; y++) { px(i, 7, y, BRASS[3]); px(i, 8, y, BRASS[1]); }
+    px(i, 7, 0, BRASS[4]); px(i, 8, 0, BRASS[2]);
+    for (let x = 3; x < 13; x++) px(i, x, 7, BRASS[x < 8 ? 3 : 2]);
+    for (const cx of [3, 12]) for (let y = 8; y < 14; y++) for (let x = cx - 2; x <= cx + 2; x++) {
+      const d = Math.hypot(x - cx, y - 11.2); if (y > 8 && d > 2.6) continue; if (y === 8 && x !== cx) continue;
+      px(i, x, y, y === 8 ? [210, 232, 240, 220] : y > 11 ? alpha(cx < 8 ? hex('#a03a5a') : hex('#3a7a6a'), 235) : x < cx ? [230, 244, 250, 210] : [176, 206, 220, 190]);
+    }
+    for (let x = 1; x < 15; x++) { px(i, x, 14, PAL.stone[4]); px(i, x, 15, PAL.stone[1]); }
+  },
+  // smith's template: dark iron plate with an inlaid hammer-and-anvil
+  upgrade_template: (i) => {
+    clear(i);
+    for (let y = 2; y < 14; y++) for (let x = 3; x < 13; x++) { if ((x === 3 || x === 12) && (y === 2 || y === 13)) continue; px(i, x, y, IRON_D[(x + y) % 5 === 0 ? 2 : 3]); }
+    for (let x = 4; x < 12; x++) px(i, x, 3, IRON_D[4]);
+    const G = GOLD[3], g = GOLD[1];
+    for (let x = 5; x < 11; x++) px(i, x, 10, G); for (let x = 6; x < 10; x++) px(i, x, 11, g); px(i, 7, 9, G); px(i, 8, 9, G);
+    for (let y = 5; y < 8; y++) px(i, 8, y, BRASS[1]); for (let x = 6; x < 10; x++) px(i, x, 5, G);
+    finish(i, { edge: false });
+  },
+  // trim template: an engraved bronze plaque with a muted inlay motif
+  trim: (kind, col) => (i) => {
+    clear(i);
+    const B = R('#4a3418', '#6e5026', '#8e6c36', '#ac8a4c', '#c8a868'), inl = mix(hex(col), [120, 110, 100], 0.35);
+    for (let y = 2; y < 14; y++) for (let x = 3; x < 13; x++) {
+      const notch = (y > 10 && Math.abs(x - 7.5) > 14 - y) || ((x === 3 || x === 12) && y === 2);
+      if (!notch) px(i, x, y, B[x === 3 || y === 2 ? 4 : x === 12 || y === 13 || Math.abs(x - 7.5) > 13.5 - y ? 1 : 2 + ((x * 3 + y) % 6 === 0 ? 1 : 0)]);
+    }
+    engrave(i, TRIM_MOTIF[kind] || TRIM_MOTIF.vault, inl.map(Math.round), B[4]);
+    finish(i, { edge: false });
+  },
+  // the music "discs": fired clay roundels with a spiral groove and a glazed sigil
+  disc: (col) => (i) => {
+    clear(i);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const dx = x - 7.5, dy = y - 7.5, d = Math.hypot(dx, dy); if (d > 6.6) continue;
+      const a = Math.atan2(dy, dx), groove = Math.abs(((d - a * 0.32) % 1.6 + 1.6) % 1.6 - 0.8) < 0.22 && d > 2.6 && d < 6;
+      px(i, x, y, d < 2.2 ? col : groove ? CLAY[0] : pick(CLAY, 0.65 - (dx + dy) * 0.04));
+    }
+    px(i, 7, 7, mix(col, WARM, 0.5)); finish(i, { edge: false });
+  },
+  // leaded quarry glass: diamond panes in lead cames, gentle tone shifts per pane
+  leadedGlass: (k) => (i) => {
+    const lead = R('#2a2a30', '#44444c', '#5a5a62');
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const a = (x + y) & 7, b = (x - y + 16) & 7, border = x === 0 || y === 0 || x === 15 || y === 15;
+      if (border) { px(i, x, y, lead[x === 0 || y === 0 ? 2 : 0]); continue; }
+      if (a === 0 || b === 0) { px(i, x, y, lead[1]); continue; }
+      const pane = (((x + y) >> 3) * 3 + ((x - y + 16) >> 3)) % 3, f = [0.92, 1.0, 1.1][pane] + (a === 1 || b === 1 ? 0.12 : 0);
+      px(i, x, y, alpha(shade(k, f).map(Math.round), 130 + pane * 12));
+    }
+    for (const [x, y] of [[3, 5], [4, 4], [10, 11], [11, 10]]) px(i, x, y, [250, 252, 255, 200]);
+  },
+  // hammered copper sheet; verdigris creeps in from the seams with each stage
+  copper: (stage) => (i, r) => {
+    const Cu = [R('#7a3a20', '#9a4c2a', '#b45e36', '#c87044', '#dc8a5a'), R('#6e4a36', '#8a5e44', '#a07052', '#b48262', '#c49478'), R('#4e5e4a', '#64745a', '#7a8466', '#8e9472', '#a0a07e'), R('#2e6a5e', '#3e8070', '#509482', '#64a894', '#7cbaa6')][stage];
+    metalBlock(Cu, { rivets: true })(i, r);
+    if (stage > 0) {
+      const V = R('#2e6a5e', '#3e8a76', '#5aa48e', '#7cc0a8'), N = vnoise(r, 4), th = [1, 0.66, 0.5, 0.25][stage];
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = N[at(x, y)] + ((x === 0 || y === 0 || x === 15 || y === 15) ? 0.15 : 0); if (v > th) px(i, x, y, V[v > th + 0.15 ? 2 : v > th + 0.07 ? 1 : 0 + ((x + y) & 1)]); }
+    }
+  },
+};
+
+// ================= stone families (tile names as registered by content/imported.js) =================
+// Same calm chiselled kit as stone / polished duskstone: short ramps (~5-7 L* steps), soft clusters,
+// deliberate flecks, chiselled margins on dressed forms, carved emblems on chiseled forms.
+const cr = (h, lo = 0.8, hi = 1.14) => ramp(h, 5, lo, hi);
+// raw ore lump item: a few overlapping knobs, faceted, lit top-left, outlined
+function rawLump(rp, verdi) {
+  return (i, r) => {
+    clear(i);
+    const knobs = [[8, 9, 4.3], [5.2 + r(), 6.6 + r(), 2.9], [10.8 - r(), 6.4 + r(), 3.0], [6.5, 11.5, 2.6]];
+    const inside = (x, y) => knobs.some(([cx, cy, rad]) => Math.hypot(x + 0.5 - cx, y + 0.5 - cy) < rad);
+    const C2 = cells(r, 5, 3.5);
+    for (let y = 1; y < 15; y++) for (let x = 1; x < 15; x++) {
+      if (!inside(x, y)) continue;
+      const lit = !inside(x - 1, y) || !inside(x, y - 1), dk = !inside(x + 1, y) || !inside(x, y + 1), e = C2.d2[at(x, y)] - C2.d1[at(x, y)];
+      px(i, x, y, lit && !dk ? rp[2] : dk && !lit ? rp[0] : e < 0.7 ? rp[0] : rp[C2.tone[C2.id[at(x, y)]] > 0.5 ? 2 : 1]);
+    }
+    for (const [x, y] of [[5, 5], [10, 5], [7, 7]]) if (inside(x, y) && inside(x + 1, y + 1)) px(i, x, y, rp[3]);
+    if (verdi) for (const [x, y] of [[9, 10], [6, 9], [11, 8]]) if (inside(x, y) && inside(x + 1, y)) { px(i, x, y, VERDI[1]); px(i, x + 1, y, VERDI[0]); }
+    finish(i, { edge: false });
+  };
+}
+// raw ore block: compressed chunks with dark crevices and a few bright facets
+function rawBlock(rp, verdi) {
+  return (i, r) => {
+    cobbleP(rp, 9, 4, [shade(rp[0], 0.7), shade(rp[0], 0.82), rp[0]])(i, r);
+    for (let k = 0; k < 4; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; if (get(i, x, y)[0] > rp[1][0]) pxw(i, x, y, rp[4]); }
+    if (verdi) for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, VERDI[1]); pxw(i, x + 1, y, VERDI[0]); pxw(i, x, y - 1, VERDI[2]); }
+  };
+}
+const naturalStone = (rp, extra, o = {}) => (i, r) => { calm(rock(rp, Object.assign({ cellW: 0.3, cracks: 1, c: 0.9, k: 1.2 }, o)), { k: 0.6 })(i, r); if (extra) extra(i, r); };
+const pits = (n, dark, lip) => (i, r) => { for (let k = 0; k < n; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, dark); pxw(i, x + 1, y + 1, lip); } };
+const dressed = rp => (i, r) => ashlar(i, r, rp);
+const smoothFace = rp => (i, r) => {
+  const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.38 + H[at(x, y)] * 0.28));
+  for (let k = 0; k < 16; k++) { px(i, k, 0, rp[3]); px(i, 0, k, rp[3]); px(i, k, 15, rp[1]); px(i, 15, k, rp[1]); }
+};
+function tilesForm(rp, s = 8) {
+  return (i, r) => {
+    const H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]), n = 16 / s, tones = Array.from({ length: n * n }, () => r());
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const tx = x % s, ty = y % s, joint = tx === s - 1 || ty === s - 1, lip = tx === 0 || ty === 0;
+      px(i, x, y, joint ? rp[0] : pick(rp, 0.38 + tones[((y / s) | 0) * n + ((x / s) | 0)] * 0.18 + H[at(x, y)] * 0.18 + (lip ? 0.22 : 0)));
+    }
+  };
+}
+function chiseled(rp, kind, glow) {
+  return (i, r) => {
+    ashlar(i, r, rp);
+    const g = rp[0], lip = rp[rp.length - 1];
+    if (kind === 'ring') { for (let a = 0; a < 28; a++) { const x = Math.round(7.5 + Math.cos(a / 28 * 6.283) * 4), y = Math.round(7.5 + Math.sin(a / 28 * 6.283) * 4); px(i, x + 1, y + 1, lip); } for (let a = 0; a < 28; a++) px(i, Math.round(7.5 + Math.cos(a / 28 * 6.283) * 4), Math.round(7.5 + Math.sin(a / 28 * 6.283) * 4), glow && a % 4 === 0 ? glow : g); px(i, 7, 7, g); px(i, 8, 8, lip); }
+    else if (kind === 'bands') { for (const y of [3, 12]) for (let x = 2; x < 14; x++) { px(i, x, y, g); px(i, x, y + 1, lip); } carveRune(i, 6, 5, 3, g, lip, glow); }
+    else carveRune(i, 6, 5, kind === 'rune2' ? 4 : 1, g, lip, glow);
+  };
+}
+const cutForm = (rp) => (i, r) => {   // cut sandstone: two dressed courses with a carved band
+  const H = fbm(r, [[4, 2, 0.6], [8, 4, 0.4]]);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const yy = y & 7; px(i, x, y, yy === 7 ? rp[0] : yy === 0 ? rp[4] : pick(rp, 0.35 + H[at(x, y)] * 0.3 + (yy === 1 ? 0.15 : 0))); }
+  for (let x = 0; x < 16; x++) if ((x & 3) === 0) { px(i, x, 3, rp[1]); px(i, x, 11, rp[1]); }
+};
+const SANDS = R('#c8aa6c', '#d6b97a', '#e2c78a', '#ecd49a', '#f4e0ac'), REDS = R('#9a4e22', '#a85a2a', '#b66632', '#c4723c', '#d08248');
+const QUARTZ = R('#cfc8ba', '#ddd6c8', '#e8e2d6', '#f0ece2', '#f8f6f0'), SOOT = cr('#34303a', 0.78, 1.2), BASALT = cr('#3a3e48', 0.8, 1.16);
+const TUFF = cr('#6c6d66'), DUSKS = PAL.dusk, PURP = cr('#a77ca8', 0.84, 1.12), EMB = R('#3a0c10', '#4e1216', '#62181c', '#761f22', '#8a282a');
+export const STONES = {
+  granite: naturalStone(cr('#9a6a58'), (i, r) => { flecks(i, r, R('#7a4a3c', '#c49080', '#dcae9c'), 7); flecks(i, r, R('#3e2c28', '#5a4440', '#76605a'), 4); }),
+  polished_granite: dressed(cr('#a06e5c', 0.86, 1.1)),
+  diorite: naturalStone(cr('#c4c2bc', 0.84, 1.08), (i, r) => flecks(i, r, R('#46464a', '#626266', '#8a8a8e'), 9)),
+  polished_diorite: dressed(cr('#cfcdc8', 0.88, 1.06)),
+  andesite: naturalStone(cr('#86888a'), (i, r) => flecks(i, r, R('#6c6e70', '#a6a8a8', '#bebfbe'), 6)),
+  polished_andesite: dressed(cr('#8a8c8e', 0.86, 1.1)),
+  tuff: naturalStone(TUFF, pits(9, hex('#44453f'), hex('#8a8b80'))),
+  polished_tuff: dressed(cr('#6e7068', 0.86, 1.1)),
+  tuff_bricks: bricks(TUFF, R('#3a3b36', '#46473f', '#50524a'), 8, 4),
+  chiseled_tuff: chiseled(cr('#6e7068', 0.86, 1.1), 'bands'),
+  calcite: crystalBlock(R('#c8c8c0', '#d8d8d0', '#e4e4dc', '#eeeee8', '#f8f8f4')),
+  dripstone_block: (i, r) => {
+    const rp = cr('#86684e'), H = vnoise(r, 8, 2), H2 = vnoise(r, 16, 4);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const h = H[at(x, y)] * 0.7 + H2[at(x, y)] * 0.3; px(i, x, y, pick(rp, 0.25 + h * 0.55 + ((y + ((x * 5) & 7)) % 8 === 0 ? -0.12 : 0))); }
+  },
+  smooth_stone: smoothFace(cr('#9e9ea0', 0.9, 1.06)),
+  red_sandstone: (i, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, y === 4 || y === 11 ? REDS[0] : y === 5 || y === 12 ? REDS[4] : pick(REDS, y < 4 ? 0.65 : 0.35 + ((x * 7 + y * 3) % 9 === 0 ? -0.15 : 0.1))); },
+  smooth_red_sandstone: smoothFace(REDS), cut_red_sandstone: cutForm(REDS), chiseled_red_sandstone: chiseled(REDS, 'rune'),
+  smooth_sandstone: smoothFace(SANDS), cut_sandstone: cutForm(SANDS),
+  soot_stone: naturalStone(SOOT, (i, r) => crack(i, r, hex('#141216'), SOOT[3], 1, 5), { aniso: true }),
+  polished_soot_stone: dressed(cr('#38343c', 0.82, 1.16)),
+  soot_bricks: bricks(SOOT, R('#141216', '#1c1a1e', '#242226'), 8, 4),
+  cracked_soot_bricks: cracked(bricks(SOOT, R('#141216', '#1c1a1e', '#242226'), 8, 4), hex('#0c0a0e')),
+  chiseled_soot_stone: chiseled(cr('#38343c', 0.82, 1.16), 'rune2', hex('#a8863a')),
+  gilded_soot_stone: (i, r) => { STONES.soot_stone(i, r); oreClusters(i, r, R('#8a5a14', '#d8a634', '#f6d470', '#fff2c0'), 3, 5); },
+  blood_ember_bricks: bricks(EMB, R('#1a0406', '#24080a', '#2e0c0e'), 8, 4),
+  chiseled_ember_bricks: chiseled(cr('#5a1a1e', 0.82, 1.16), 'ring', hex('#e0662a')),
+  violet_pale_tiles: tilesForm(PURP, 8),
+  violet_pale_pillar: pillar(hex('#a77ca8'), hex('#8a6090')), violet_pale_pillar_top: pillarTop(hex('#a77ca8'), hex('#8a6090')),
+  smooth_quartz: smoothFace(QUARTZ), quartz_bricks: bricks(QUARTZ, R('#b8b0a2', '#c6beb0', '#d2cabc'), 8, 8),
+  quartz_pillar: pillar(hex('#e8e2d6'), hex('#c8c0b0')), quartz_pillar_top: pillarTop(hex('#e8e2d6'), hex('#c8c0b0')),
+  chiseled_quartz: chiseled(QUARTZ, 'ring'),
+  carved_stone_bricks: chiseled(PAL.stone.slice(1), 'ring'),
+  cracked_duskstone_bricks: (i, r) => { painters.duskstone_bricks(i, r); crack(i, r, hex('#0e0e14'), DUSKS[3], 3, 7); },
+  cracked_dusk_tiles: (i, r) => { painters.dusk_tiles(i, r); crack(i, r, hex('#0e0e14'), DUSKS[3], 2, 7); },
+  chiseled_duskstone: chiseled(DUSKS, 'rune', hex('#6a5a8a')),
+  polished_basalt: (i, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const c = x % 5; px(i, x, y, c === 0 ? BASALT[0] : c === 1 ? BASALT[3] : BASALT[((y * 3 + x) % 11 === 0) ? 1 : 2]); } },
+  polished_basalt_top: (i, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)) | 0; px(i, x, y, d === 7 ? BASALT[x === 0 || y === 0 ? 4 : 0] : BASALT[d % 3 === 0 ? 1 : (x < y ? 3 : 2)]); } },
+  smooth_basalt: smoothFace(BASALT),
+  packed_mud: (i, r) => {
+    const rp = cr('#8a6a50', 0.86, 1.1), H = fbm(r, [[4, 4, 0.6], [8, 8, 0.4]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.3 + H[at(x, y)] * 0.4));
+    for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#c8aa5a')); pxw(i, x + 1, y, hex('#a88a44')); }
+  },
+  // deep strata, realm stones, calcite and palestone: dressed + bricks (tile names from imported.js STRATA)
+  ...Object.fromEntries([['gloomrock', '#3e3c4a'], ['umbral_stone', '#32293a', 'umbral_bricks'], ['abyssal_basalt', '#3a3e48'], ['primeval_stone', '#4e3e30', 'primeval_bricks'],
+    ['cloudstone', '#dde2ec'], ['cinderstone', '#8e3a36'], ['calcite', '#dcdcd4'], ['palestone', '#e0daaa', null]].flatMap(([b, c, bri]) => {
+    const rp = cr(c, 0.82, 1.12), mort = ramp(c, 3, 0.58, 0.74);
+    const out = [['polished_' + b, dressed(cr(c, 0.86, 1.1))]];
+    if (bri !== null) out.push([bri || b + '_bricks', bricks(rp, mort, 8, 4)]);
+    return out;
+  })),
+  // ores and raw ore (copper: warm salmon with verdigris; iron, gold match)
+  copper_ore: oreOn('stone', 'copper'), dusk_copper_ore: oreOn('duskstone', 'copper'), deep_copper_ore: oreOn('gloomrock', 'copper'),
+  raw_copper_block: rawBlock(R('#6e3018', '#9a4a26', '#c06a40', '#dc8a5c', '#f0aa80'), true), raw_iron_block: rawBlock(R('#6e5444', '#94745c', '#b49478', '#cdb094', '#e2cab0')),
+  raw_gold_block: rawBlock(R('#8a5a0a', '#b8841a', '#dcaa2c', '#f0c84a', '#fde27a')),
+  item_raw_copper: rawLump(R('#7e3a1c', '#c86a40', '#ec9466', '#ffd2b0'), true), item_raw_iron: rawLump(R('#7a5a46', '#b08c70', '#d2b294', '#f0dcc4')),
+  item_raw_gold: rawLump(R('#9a5e0a', '#e0a01c', '#ffd448', '#fff4b4')),
+  weeping_obsidian: (i, r) => {
+    painters.obsidian(i, r);
+    const T = R('#5a1e9a', '#8a3ad8', '#b878f4', '#e4c4ff');
+    for (let k = 0; k < 4; k++) { const x = (r() * 16) | 0, y0 = (r() * 16) | 0, len = 2 + ((r() * 3) | 0); for (let s = 0; s < len; s++) pxw(i, x, y0 + s, T[s === len - 1 ? 3 : s === 0 ? 0 : 2]); }
+  },
+};
+// rows available in the atlas: the engine exports ATLAS_ROWS from this module when it grows the atlas
+const atlasRows = () => { try { return typeof ATLAS_ROWS === 'number' ? ATLAS_ROWS : 32; } catch { return 32; } };   // eslint-disable-line no-undef
+
+// ================= imported pack tiles: per-tile source switch + harmoniser =================
+// TILE_SOURCE[tileName] = 'pack' uses the baked pack tile (src/texture_pack_data.js), 'proc' our painter.
+// Default: pack where a tile was baked (only families where ours was weak or missing); flip any entry to
+// 'proc' to go back. Pack tiles are harmonised at atlas build: calm() palette compression + our lighting
+// curve (cool shadows, warm highlights, a little less saturation) so mixed sources read as one pack.
+export { PACK_SOURCES };
+export const TILE_SOURCE = Object.fromEntries(Object.keys(PACK_TILES).map(n => [n, 'pack']));
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function b64bytes(s) {
+  const out = []; let buf = 0, bits = 0;
+  for (const ch of s) { if (ch === '=') break; buf = (buf << 6) | B64.indexOf(ch); bits += 6; if (bits >= 8) { bits -= 8; out.push((buf >> bits) & 255); } }
+  return out;
+}
+function harmonise(img) {
+  for (let k = 0; k < 256; k++) {
+    const i = k * 4; if (img[i + 3] < 8) continue;
+    let c = [img[i], img[i + 1], img[i + 2]];
+    const L = (0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2]) / 255, g = L * 255;
+    c = c.map(v => v + (g - v) * 0.1);                                   // a little less saturation
+    if (L < 0.4) c = mix(c, COOL, (0.4 - L) * 0.18); else if (L > 0.6) c = mix(c, WARM, (L - 0.6) * 0.15);
+    img[i] = clamp(c[0]); img[i + 1] = clamp(c[1]); img[i + 2] = clamp(c[2]);
+  }
+}
+// harmoniser strength per family: concrete reads flat, powder keeps its grain, the rest is calmed lightly
+const packCalm = name => /_plaster$/.test(name) ? 0.3 : /_plaster_powder$/.test(name) ? 0.95 : 0.78;
+const packPainter = name => calm((img, r) => {
+  const t = PACK_TILES[name], idx = b64bytes(t.i);
+  for (let k = 0; k < 256; k++) { const h = t.p.substr(idx[k] * 8, 8); img[k * 4] = parseInt(h.slice(0, 2), 16); img[k * 4 + 1] = parseInt(h.slice(2, 4), 16); img[k * 4 + 2] = parseInt(h.slice(4, 6), 16); img[k * 4 + 3] = parseInt(h.slice(6, 8), 16); }
+  harmonise(img);
+  if (/_plaster$/.test(name)) {   // concrete: the pack colour, laid nearly flat with faint soft clusters
+    const m = [0, 1, 2].map(c => { let s = 0; for (let k = 0; k < 256; k++) s += img[k * 4 + c]; return s / 256; }), N = vnoise(r, 4);
+    for (let k = 0; k < 256; k++) { const f = 0.985 + (N[k] > 0.62 ? 0.03 : N[k] < 0.3 ? -0.025 : 0); img[k * 4] = clamp(m[0] * f); img[k * 4 + 1] = clamp(m[1] * f); img[k * 4 + 2] = clamp(m[2] * f); }
+  }
+}, { k: packCalm(name) });
+// the painter actually used for a tile name (variants share their base's source)
+export function painterFor(n) {
+  const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
+  if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base]) return packPainter(base);
+  return painters[n] || (hashAt > 0 ? painters[base] : null);
+}
+
 export function addPainter(name, fn) { painters[name] = fn; }
 
 // Paints every registered texture name into the atlas canvas; returns the canvas.
 export function buildAtlas(canvas) {
   const rows = Math.ceil(TEX.names.length / COLS) || 1;
   canvas = canvas || document.createElement('canvas');
-  canvas.width = COLS * TILE; canvas.height = Math.max(rows, 32) * TILE;
+  canvas.width = COLS * TILE; canvas.height = Math.max(rows, atlasRows()) * TILE;
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const id = ctx.createImageData(16, 16);
@@ -1640,7 +2042,7 @@ export function buildAtlas(canvas) {
     img.fill(255);
     const r = mulberry(seedFromString(n));
     const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n, vk = hashAt > 0 ? +n.slice(hashAt + 1) : 0;
-    const p = painters[n] || (hashAt > 0 ? painters[base] : null);
+    const p = painterFor(n);
     const info = VINFO[base], feats = FEATURES[base];
     if (p) {
       p(img, r, vk);

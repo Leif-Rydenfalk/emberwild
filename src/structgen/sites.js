@@ -5,6 +5,7 @@ import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, Occ, DIRS, H, box } from './core.js';
 import { makePalette, Decay, biomeGroup } from './palette.js';
 import { storyFor } from './story.js';
+import { chestFor } from './below.js';
 import { surfaceFor } from './arch.js';
 import { houseSpec, placeHouse } from './houses.js';
 import { well } from './castle.js';
@@ -19,7 +20,9 @@ export function planHomestead(site, T, seed) {
   const P = makePalette(rng.sub(2), biome, story, {});
   const D = new Decay(P, rng, story), F = story.flags, living = story.living, surf = surfaceFor(group);
   const occ = new Occ(8), cx = site.x, cz = site.z;
-  const role = rng.wpick({ hut: 3, cottage: 3, farmhouse: 2, longhouse: 1.5 });
+  const role = site.starter ? 'farmhouse' : rng.wpick({ hut: 3, cottage: 3, farmhouse: 2, longhouse: 1.5 });
+  // a starter farmstead (near spawn) always shows the basics: a cold kiln with ore, a workbench, the plot
+  if (site.starter) plan.forceTeach = ['cold_kiln', 'workbench'];
   const spec = houseSpec(rng.sub(3), role, P, story);
   const door = rng.int(0, 3);
   const hr = rng.sub(4);
@@ -38,9 +41,23 @@ export function planHomestead(site, T, seed) {
       for (let q = g + 1; q <= g + 3; q++) c.set(x, q, z, 0);
       if (edge) { if (((x + z) & 1) === 0 || living) c.set(x, g + 1, z, burned ? 0 : P.W.fence); return; }
       if (burned || F.ashField) { c.set(x, g, z, H(x, 1, z, P.seed) < 0.5 ? B.gravel : B.dirt); return; }
+      if (x === fx && !F.blight) { c.set(x, g, z, B.water); return; }
       if (living) { c.set(x, g, z, B.farmland); c.set(x, g + 1, z, B['wheat_' + (1 + Math.floor(H(x, 2, z, P.seed) * 3))] ?? B.wheat_1); }
-      else { c.set(x, g, z, B.dirt); if (H(x, 3, z, P.seed) < 0.4) c.set(x, g + 1, z, F.blight ? (B.withered_shrub ?? 0) : (B.tall_grass ?? 0)); }
+      else {
+        // an abandoned plot still shows the idea: tilled rows by the water, a few sprouts gone wild
+        const tilled = H(x, 5, z, P.seed) < 0.6;
+        c.set(x, g, z, tilled ? B.farmland : B.dirt);
+        const h = H(x, 3, z, P.seed);
+        if (h < 0.15 && tilled) c.set(x, g + 1, z, B.wheat_0 ?? 0); else if (h < 0.4) c.set(x, g + 1, z, F.blight ? (B.withered_shrub ?? 0) : (B.tall_grass ?? 0));
+      }
     }), 1);
+    // the farmer's chest by the plot: seeds and the old hoe (the hint, not the harvest)
+    if (site.starter || rng.chance(0.65)) {
+      const kx = bb.x0 - 1, kz = fz, g = T.ground(kx, kz), cb = chestFor(story, rng.f());
+      plan.op(kx, g + 1, kz, kx, g + 1, kz, c => c.set(kx, g + 1, kz, cb), 2);
+      plan.mark(kx, g + 1, kz, { t: 'chest', table: 'scene:farm', scene: 'farm', kind: plan.kind, rotten: cb !== B.chest });
+      (plan.teach || (plan.teach = [])).push({ name: 'farm_plot', x: kx, y: g + 1, z: kz, story: story.event || story.fate });
+    }
   }
   // woodpile against a wall, charred when burned
   {
@@ -128,7 +145,7 @@ export function planSiegeCamp(site, T, seed) {
   const P = makePalette(rng.sub(2), biome, story, {});
   const R = rng.int(14, 22); site.r = R + 4;
   siegeCampInto(plan, site.x, site.z, rng.f() * 6.283, R, P, rng);
-  if (rng.chance(0.4)) { const g = T.ground(site.x, site.z); plan.put(site.x, g + 1, site.z, B.chest); plan.mark(site.x, g + 1, site.z, { t: 'chest', table: 'siege_camp', kind: 'siege_camp' }); }
+  if (rng.chance(0.4)) { const g = T.ground(site.x, site.z); const cb = chestFor(story, rng.f()); plan.put(site.x, g + 1, site.z, cb); plan.mark(site.x, g + 1, site.z, { t: 'chest', table: 'siege_camp', kind: 'siege_camp', rotten: cb !== B.chest }); }
   plan.palette = P;
   return plan;
 }

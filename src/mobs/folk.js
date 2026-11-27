@@ -54,9 +54,12 @@ export function spreadGossip(from, to) {
   }
   return b;
 }
-export const gossipV = v => (v.g instanceof Gossip ? v.g : (v.g = new Gossip(v.g)));
+// per player in multiplayer: pid = the player's session key (pidOf); single player (pid null) keeps the one record
+export const pidOf = g => { const ss = g?.player?._session; return ss ? (ss.key ?? ss.name ?? null) : (g?.player?.pid ?? null); };
+const wrapG = (o, k) => (o[k] instanceof Gossip ? o[k] : (o[k] = new Gossip(o[k])));
+export const gossipV = (v, pid = null) => (pid == null ? wrapG(v, 'g') : wrapG(v.gp || (v.gp = {}), pid));
 // what one folk thinks of the player: its own memory plus what the hamlet says (gossip, raids won)
-export function tradeRep(s, v) { return gossipV(v).rep() + (s ? gossipOf(s).rep() : 0); }
+export function tradeRep(s, v, pid = null) { return gossipV(v, pid).rep() + (s ? gossipOf(s, pid).rep() : 0); }
 // breeding: two adults, a free bed for the child, 12 food points, daylight, no raid
 export const BREED_FOOD = 12;
 export const FOOD_VALUE = { bread: 4, carrot: 1, potato: 1, beetroot: 1, baked_potato: 1 };
@@ -175,7 +178,7 @@ const ROBE = { farmer: '#8a6a3a', smith: '#3a3a3a', fletcher: '#5a7a3a', shepher
   armorer: '#2a2a30', butcher: '#d8d0c0', cleric: '#6a2a7a', leatherworker: '#6a3a1a', mason: '#7a7a80', toolsmith: '#4a3a2a', weaponsmith: '#202024', simple: '#3a7a2a' };
 const HAT = { farmer: '#d8c060', fletcher: '#6a8a3a', fisherman: '#2a4a6a', cartographer: '#e8dcb8', librarian: '#3a2a1a', armorer: '#5a5a66', butcher: '#a02020',
   leatherworker: '#8a5a2a', shepherd: '#e8e0d0', weaponsmith: '#1a1a1a', cleric: '#c8a040' };
-function dress(e, prof) {
+export function dress(e, prof) {
   prof = prof && profOf(prof);
   const m = e.model; if (!m?.head || e.dressed === prof) return;
   if (e.dressing) { m.head.remove(e.dressing); m.root.remove(e.apron); }
@@ -183,6 +186,11 @@ function dress(e, prof) {
   e.dressing = cube(9, 2, 9, HAT[prof] || '#7a5a3a'); e.dressing.position.y = 8.5 / 16; e.dressing.visible = !!HAT[prof]; m.head.add(e.dressing);
   e.apron = cube(8.4, 10, 1, ROBE[prof] || '#7a5a3a'); e.apron.position.set(0, 16 / 16, -2.5 / 16); e.apron.visible = !!prof; m.root.add(e.apron);
 }
+// beds: the foot half of any two-block bed (and the old one-block bed, which is the same id as a +z foot)
+export const isBedFoot = id => id > 0 && BLOCKS[id]?.bed?.part === 0;
+// the villagers package (src/villagers) plugs in here: rep(s, v) -> extra reputation for prices, restock(s, v)
+export const FOLK_HOOKS = { rep: null, restock: null, canTrade: null, trade: null };   // canTrade(s, v, g) -> false: not yet; trade(s, v, g) after each trade
+export const folkEntity = fid => ents.get(fid);
 const def = (name, o) => (MOBS[name] = Object.assign({ display: name, w: 0.6, h: 1.95, health: 20, speed: 0.07, xp: 0, dims: [0], drops: [] }, o));
 
 // ---------- live state ----------
@@ -195,10 +203,10 @@ export function settlementNear(x, z, r = 64) {
   for (const s of Object.values(S.settlements)) { const d = dist2(s.bell, x, z); if (d < Math.max(bd, 0) && d < s.r + 16) { bd = d; best = s; } }
   return best;
 }
-function gossipOf(s) { return s.gossip instanceof Gossip ? s.gossip : (s.gossip = new Gossip(s.gossip)); }
-export function repFor(s, g) { return (s ? gossipOf(s).rep() : 0) + 10 * (g?.player?.fx?.level('hero') || 0); }
+export function gossipOf(s, pid = null) { return pid == null ? (s.gossip instanceof Gossip ? s.gossip : (s.gossip = new Gossip(s.gossip))) : wrapG(s.gp || (s.gp = {}), pid); }
+export function repFor(s, g) { return (s ? gossipOf(s, pidOf(g)).rep() : 0) + 10 * (g?.player?.fx?.level('hero') || 0); }
 // natural settlements come with folk; a bell the player sets down gathers only folk that arrive (cured, born)
-function addSettlement(g, id, bell, r, natural = false) {
+export function addSettlement(g, id, bell, r, natural = false) {
   if (S.settlements[id]) return S.settlements[id];
   return (S.settlements[id] = { id, bell, r, folk: [], beds: [], stations: [], scan: 0, seeded: !natural, gossip: new Gossip(), food: 6, lastBreed: g.ticks, golem: null });
 }
@@ -211,14 +219,14 @@ function scanStep(g, s, budget = 3000) {
     const i = s.scan, x = bx - R + (i % side), z = bz - R + (Math.floor(i / side) % side), y = by - 6 + Math.floor(i / (side * side));
     const b = w.get(x, y, z);
     if (b < 0) { s.scan = 0; return false; }            // not loaded yet: start over later
-    if (b === B.bed) s.beds.push([x, y, z]);
+    if (isBedFoot(b)) s.beds.push([x, y, z]);
     else if (st.includes(b)) s.stations.push({ p: [x, y, z], prof: WORKSTATIONS[BLOCKS[b].name], by: null });
   }
   return s.scan >= total;
 }
 // beds and workstations: a claimed station is walked to; the trade is taken on arrival (AI.folk -> takeJob)
 function claim(s, v, ticks = 0) {
-  if (!v.bed) { const b = s.beds.find(b => !s.folk.some(o => o.alive && o.bed && o.bed.join() === b.join())); if (b) v.bed = b; }
+  if (!v.bed) { const b = s.beds.find(b => !s.folk.some(o => o.alive && o.bed && o.bed.join() === b.join()) && !(s.reserved || []).some(r => r.join() === b.join())); if (b) v.bed = b; }
   const e = ents.get(v.fid);
   const st = pickStation(s, v, ticks, e ? [e.pos.x, e.pos.y, e.pos.z] : null);
   if (st) { v.work = st.p; v.want = profOf(v.prof) === st.prof ? null : st.prof; v.claimAt = ticks; }
@@ -243,7 +251,7 @@ function steer(g, e, c, goal) {
   c.face(dx, dz);
   return { mx: dx, mz: dz };
 }
-function spawnFolk(g, v, at) {
+export function spawnFolk(g, v, at) {
   const e = g.entities.spawn(v.wayfarer ? 'wayfarer' : 'hearthfolk', at[0] + 0.5, at[1] + 1, at[2] + 0.5);
   if (!e) return null;
   e.folk = v; v.eid = e.id; ents.set(v.fid, e);
@@ -262,7 +270,7 @@ function openSpot(g, at) {
 function inList(g, e) { return g.entities.list.includes(e); }
 
 export function countFolk(sid) { const s = S.settlements[sid]; return s ? s.folk.filter(v => v.alive).length : 0; }
-export function gossipAdd(sid, kind, n) { const s = S.settlements[sid]; if (s) gossipOf(s).add(kind, n); }
+export function gossipAdd(sid, kind, n, pid = null) { const s = S.settlements[sid]; if (s) gossipOf(s, pid).add(kind, n); }
 
 // ---------- AI: hearthfolk ----------
 AI.folk = (E, e, c) => {
@@ -270,7 +278,7 @@ AI.folk = (E, e, c) => {
   const g = c.game, v = e.folk, ai = e.ai, p = g.player;
   if (!v) return wander(e, c);
   if (e.health < (ai.hp ?? e.health)) {                                   // hurt: by a mob, or by the player
-    if (!(e.lastHitAt >= g.ticks - 2) && c.dist < 6) { gossipV(v).add('minor_negative', 25); if (v.sid) gossipAdd(v.sid, 'minor_negative', 5); }
+    if (!(e.lastHitAt >= g.ticks - 2) && c.dist < 6) { const pid = pidOf(g); gossipV(v, pid).add('minor_negative', 25); if (v.sid) gossipAdd(v.sid, 'minor_negative', 5, pid); }
     ai.panic = 120;
   }
   ai.hp = e.health;
@@ -306,7 +314,7 @@ AI.folk = (E, e, c) => {
   if (phase === 'sleep' && v.bed) { e.mesh.rotation.x = -Math.PI / 2; e.vel.x *= 0.5; e.vel.z *= 0.5; return { mx: 0, mz: 0 }; }
   if (phase === 'work' && v.work) {
     const day = Math.floor(g.ticks / 24000);
-    if (v.prof && !v.want && restockDue(v, g.time, day) && needsRestock(v)) { restock(v); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x4af0a0, 6, 0.1); }
+    if (v.prof && !v.want && restockDue(v, g.time, day) && needsRestock(v)) { restock(v); FOLK_HOOKS.restock?.(s, v); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x4af0a0, 6, 0.1); }
     if (v.prof === 'farmer' && v.fed !== day) { v.fed = day; s.food = Math.min(48, s.food + 3); }
     c.face(dx, dz);
     return { mx: 0, mz: 0 };
@@ -319,7 +327,8 @@ function interact({ game: g, ent: e, stack }) {
   const food = stack && FOOD_VALUE[BLOCKS[stack.id]?.name];
   if (food && s) { g.player.consumeHeld(); s.food = Math.min(48, s.food + food); g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0xff6080, 8); return; }
   if (!v.offers?.length || v.simple || v.want) { g.audio.play('click'); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x606060, 4); return; }
-  v.rep = v.wayfarer ? 0 : tradeRep(s, v);
+  if (!v.wayfarer && FOLK_HOOKS.canTrade && !FOLK_HOOKS.canTrade(s, v, g)) { g.audio.play('click'); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x606060, 4); return; }   // a fearful survivor will not trade yet
+  v.rep = v.wayfarer ? 0 : tradeRep(s, v, pidOf(g)) + (FOLK_HOOKS.rep?.(s, v) || 0);
   const hero = v.wayfarer ? 0 : (g.player?.fx?.level?.('hero') || 0);
   for (const o of v.offers) o.hero = hero;
   v.trading = g.ticks + 600;
@@ -358,8 +367,9 @@ function cureFolk(g, e) {
   const s = settlementNear(e.pos.x, e.pos.z, 96);
   if (s && v.sid !== s.id) { const old = S.settlements[v.sid]; if (old) old.folk = old.folk.filter(o => o !== v); v.sid = s.id; v.bed = v.work = null; if (!s.folk.includes(v)) s.folk.push(v); }
   if (!s && !S.homeless.includes(v)) S.homeless.push(v);
-  if (v.sid) gossipAdd(v.sid, 'minor_positive', 10);
-  gossipV(v).add('major_positive', 20); gossipV(v).add('minor_positive', 25);   // the cured one remembers: a deep discount
+  const pid = pidOf(g);
+  if (v.sid) gossipAdd(v.sid, 'minor_positive', 10, pid);
+  gossipV(v, pid).add('major_positive', 20); gossipV(v, pid).add('minor_positive', 25);   // the cured one remembers: a deep discount
   g.entities.remove(e);
   const n = spawnFolk(g, v, [Math.floor(e.pos.x), Math.floor(e.pos.y) - 1, Math.floor(e.pos.z)]);
   if (n) g.particles.burst(n.pos.x, n.pos.y + 1, n.pos.z, 0xffd050, 20);
@@ -413,8 +423,9 @@ function hook(g) {
   if (g.__wp5f === g.events) return; g.__wp5f = g.events;
   g.entities.villagerLevel = (v) => {
     const s = S.settlements[v.sid];
-    if (!v.wayfarer) { v.locked = true; gossipV(v).add('trading', 2); }       // traded with once: the trade is for life
-    if (s) { gossipOf(s).add('trading', 2); v.rep = tradeRep(s, v); }
+    const pid = pidOf(g);
+    if (!v.wayfarer) { v.locked = true; gossipV(v, pid).add('trading', 2); }       // traded with once: the trade is for life
+    if (s) { gossipOf(s, pid).add('trading', 2); v.rep = tradeRep(s, v, pid) + (FOLK_HOOKS.rep?.(s, v) || 0); FOLK_HOOKS.trade?.(s, v, g); }
     const e = ents.get(v.fid);
     if (villagerLevel(v) && e) { g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0x4af0a0, 16); g.audio.play('level'); }
   };
@@ -424,7 +435,7 @@ function hook(g) {
     const v = e.folk; if (!v || v.wayfarer) { if (v?.wayfarer) S.wayfarer = null; return; }
     v.alive = false; ents.delete(v.fid);
     const byMob = e.lastHitAt >= g.ticks - 2 ? e.lastHitBy : null;
-    if (!byMob && v.sid && g.player.pos.distanceTo(e.pos) < 8) gossipAdd(v.sid, 'major_negative', 25);
+    if (!byMob && v.sid && g.player.pos.distanceTo(e.pos) < 8) gossipAdd(v.sid, 'major_negative', 25, pidOf(g));
     if (byMob?.def.undead && Math.random() < (TURN_CHANCE[difficulty(g)] ?? 0.5)) {
       const z = g.entities.spawn('hollowed_folk', e.pos.x, e.pos.y, e.pos.z);
       if (z) z.folkRec = v;
@@ -444,16 +455,16 @@ function tickSettlement(g, s) {
     const n = Math.max(2, Math.min(10, s.beds.length));
     for (let k = 0; k < n; k++) { const seed = (g.seed * 31 + k * 7919 + s.bell[0] * 13 + s.bell[2]) >>> 0; s.folk.push(makeFolk(seed, null, s.id, k >= 2 && simpletonRoll(seed))); }
   }
-  for (const v of s.folk) if (v.alive) claim(s, v, g.ticks);
+  for (const v of s.folk) if (v.alive && (!v.bed || !v.work) && (g.ticks + v.fid) % 10 === 0) claim(s, v, g.ticks);   // only the bedless or jobless look, now and then
   // gossip passes between folk who meet at the bell
   if (folkPhase(g.time) === 'gather' && g.ticks % 200 === 0) {
     const here = s.folk.filter(v => v.alive && !v.baby && (e => e && Math.hypot(e.pos.x - s.bell[0], e.pos.z - s.bell[2]) < 8)(ents.get(v.fid)));
-    for (let i = 0; i + 1 < here.length; i += 2) { spreadGossip(gossipV(here[i]), gossipV(here[i + 1])); spreadGossip(gossipV(here[i + 1]), gossipV(here[i])); }
+    for (let i = 0; i + 1 < here.length; i += 2) for (const pid of [null, ...new Set([...Object.keys(here[i].gp || {}), ...Object.keys(here[i + 1].gp || {})])]) { spreadGossip(gossipV(here[i], pid), gossipV(here[i + 1], pid)); spreadGossip(gossipV(here[i + 1], pid), gossipV(here[i], pid)); }
   }
   // bring them to life near the player
   if (g.ticks % 20 === 0 && Math.hypot(s.bell[0] - p.pos.x, s.bell[2] - p.pos.z) < 80) {
     for (const v of s.folk) {
-      if (!v.alive) continue;
+      if (!v.alive || v.hidden) continue;                  // hidden survivors of a dormant village stay out of sight
       const e = ents.get(v.fid);
       if (e && inList(g, e) && !e.dead) continue;
       const at = folkPhase(g.time) === 'sleep' && v.bed ? v.bed : openSpot(g, [s.bell[0] + (v.fid % 5) - 2, s.bell[1] - 1, s.bell[2] + ((v.fid >> 2) % 5) - 2]);
@@ -471,7 +482,7 @@ function tickSettlement(g, s) {
   if (g.ticks - s.lastBreed > 1200) {
     s.lastBreed = g.ticks;
     const alive = s.folk.filter(v => v.alive), adults = alive.filter(v => !v.baby);
-    if (canBreed({ adults: adults.length, alive: alive.length, beds: s.beds.length, food: s.food, phase: folkPhase(g.time), raid: g.raids?.active?.(s.id) })) {
+    if (!s.dormant && canBreed({ adults: adults.length, alive: alive.length, beds: s.beds.length, food: s.food, phase: folkPhase(g.time), raid: g.raids?.active?.(s.id) })) {
       s.food -= BREED_FOOD;
       const seed = Math.imul(g.ticks, 2654435761) >>> 0;
       const v = makeFolk(seed, null, s.id, simpletonRoll(seed)); v.baby = true; v.grow = g.ticks + 24000;
@@ -492,7 +503,7 @@ system({
     }
     for (const s of Object.values(S.settlements)) tickSettlement(g, s);
     // gossip fades a little each day
-    if (g.ticks % 24000 === 0) for (const s of Object.values(S.settlements)) gossipOf(s).decay(1);
+    if (g.ticks % 24000 === 0) for (const s of Object.values(S.settlements)) { gossipOf(s).decay(1); for (const pid of Object.keys(s.gp || {})) gossipOf(s, pid).decay(1); }
     // raiders revealed by the bell
     if (g.ticks % 8 === 0) for (const e of g.entities.list) if (e.glowUntil > g.ticks) g.particles.spark(e.pos.x, e.pos.y + e.h + 0.2, e.pos.z, 0xffffff);
     // the wayfarer
@@ -520,8 +531,8 @@ system({
     for (const s of Object.values(S.settlements)) {
       if (same) continue;
       if (Math.abs(s.bell[0] - x) > s.r || Math.abs(s.bell[2] - z) > s.r || Math.abs(s.bell[1] - y) > 12) continue;
-      if (b === B.bed) s.beds.push([x, y, z]);
-      if (old === B.bed) { s.beds = s.beds.filter(q => q.join() !== [x, y, z].join()); for (const v of s.folk) if (v.bed?.join() === [x, y, z].join()) v.bed = null; }
+      if (isBedFoot(b)) s.beds.push([x, y, z]);
+      if (isBedFoot(old)) { s.beds = s.beds.filter(q => q.join() !== [x, y, z].join()); for (const v of s.folk) if (v.bed?.join() === [x, y, z].join()) v.bed = null; }
       if (st.includes(b)) s.stations.push({ p: [x, y, z], prof: WORKSTATIONS[BLOCKS[b].name], keep: true });
       if (st.includes(old)) {
         s.stations = s.stations.filter(q => q.p.join() !== [x, y, z].join());

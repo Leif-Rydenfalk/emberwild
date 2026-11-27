@@ -46,7 +46,9 @@ pub fn st() -> &'static mut State {
     t.boxes.resize(n as usize * 6, 0);
     t.boxes.as_mut_ptr()
 }
-#[no_mangle] pub extern "C" fn tables_cols(c: f64) { st().t.cols = c; }
+#[no_mangle] pub extern "C" fn tables_cols(c: f64) { st().t.cols = c; st().t.rows = c; }
+/// atlas rows (call after tables_cols when the atlas is taller than wide)
+#[no_mangle] pub extern "C" fn tables_rows(r: f64) { st().t.rows = r; }
 
 // ---------- region ----------
 /// (re)allocate the padded region: rx*rz*ry cells, margin m (sideways). Returns cell count.

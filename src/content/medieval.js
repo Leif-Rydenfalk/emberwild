@@ -125,3 +125,33 @@ R(b + 23, 'charred_planks', { tex: 'charred_planks', hardness: 1.5, tool: 'axe',
 R(b + 24, 'bone_pile', Object.assign({ tex: 'bone_pile', boxes: [[1, 0, 1, 15, 5, 15]], solid: false, hardness: 0.5, sound: 'gravel', drop: 1014 }, thin));
 R(b + 25, 'altar_stone', { tex: 'altar_stone', hardness: 4, tool: 'pick' });
 export const MEDIEVAL_COUNT = 26;
+
+// ---- old chests in bad state (ruins): weathered, rotten and mossy, broken lid. They open like any chest
+// (ui 'chest'); worn loot comes from structures.js lootAt. Rotten and broken ones fall apart when broken:
+// their contents spill (onBreak materialises the generated loot first) and a few planks drop.
+// Ids 112-114 (TENTATIVE: the free stair-family slots after stone_brick_stairs; the lead confirms).
+export const ROTTEN_BASE = 112;
+const WOOD_OLD = hex('#6e5434'), WOOD_ROT = hex('#4e4030'), BAND = hex('#3e3a36'), RUST = hex('#7a4a2a'), MOSS = hex('#4e6a2a');
+const boards = (px, r, base, rot, moss) => {
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    const seam = (y % 4) === 3, knot = r() < 0.03, hole = rot > 0 && r() < rot * 0.08;
+    let c = shade(base, 0.82 + r() * 0.2 - (seam ? 0.3 : 0) - (knot ? 0.2 : 0));
+    if (moss && r() < moss * (y > 9 ? 1.4 : 0.6)) c = shade(MOSS, 0.8 + r() * 0.4);
+    px(x, y, hole ? [18, 14, 10, 255] : c);
+  }
+};
+const bands = (px, rust) => { for (let k = 0; k < 16; k++) { px(0, k, rust ? RUST : BAND); px(15, k, rust ? RUST : BAND); px(k, 0, BAND); px(k, 15, shade(BAND, 0.8)); } };
+P('old_chest_side', (px, r) => { boards(px, r, WOOD_OLD, 0.3, 0.15); bands(px, true); });
+P('old_chest_top', (px, r) => { boards(px, r, shade(WOOD_OLD, 1.05), 0.2, 0.25); bands(px, true); });
+P('old_chest_front', (px, r) => { boards(px, r, WOOD_OLD, 0.3, 0.15); bands(px, true); for (let y = 5; y < 9; y++) for (let x = 6; x < 10; x++) px(x, y, y === 5 || x === 6 ? hex('#8a7a5a') : RUST); });
+P('rotten_chest_side', (px, r) => { boards(px, r, WOOD_ROT, 1, 0.55); bands(px, true); for (let k = 0; k < 4; k++) px(Math.floor(r() * 16), 12 + Math.floor(r() * 4), shade(MOSS, 1.2)); });
+P('rotten_chest_top', (px, r) => { boards(px, r, WOOD_ROT, 1, 0.8); bands(px, true); });
+P('rotten_chest_front', (px, r) => { boards(px, r, WOOD_ROT, 1, 0.5); bands(px, true); for (let y = 5; y < 8; y++) px(8, y, RUST); });
+P('broken_chest_top', (px, r) => { boards(px, r, WOOD_ROT, 0.6, 0.3); bands(px, true); for (let y = 2; y < 14; y++) for (let x = 3 + (y & 1); x < 12 - (y % 3); x++) px(x, y, shade([28, 22, 16, 255], 0.8 + r() * 0.4)); });
+P('broken_chest_side', (px, r) => { boards(px, r, WOOD_ROT, 0.6, 0.3); bands(px, true); for (let x = 0; x < 16; x++) for (let y = 0; y < 3 + ((x * 7) % 4); y++) px(x, y, [0, 0, 0, 0]); });
+const CH = [[1, 0, 1, 15, 14, 15]];
+const onBreak = ({ x, y, z, game }) => { try { game.blockEntity?.(x, y, z, 'chest'); } catch (e) { /* the loot is optional */ } };
+const rb = ROTTEN_BASE;
+R(rb + 0, 'old_chest', { tex: { top: 'old_chest_top', side: 'old_chest_side', front: 'old_chest_front' }, hardness: 2, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: CH, opaque: false, filter: 0, onBreak, display: 'Old Chest', rotten: 1 });
+R(rb + 1, 'rotten_chest', { tex: { top: 'rotten_chest_top', side: 'rotten_chest_side', front: 'rotten_chest_front' }, hardness: 1, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: CH, opaque: false, filter: 0, onBreak, drop: 5, dropN: [1, 3], display: 'Rotten Chest', rotten: 2 });
+R(rb + 2, 'broken_chest', { tex: { top: 'broken_chest_top', side: 'broken_chest_side', front: 'rotten_chest_front' }, hardness: 0.8, tool: 'axe', sound: 'wood', ui: 'chest', shape: 'boxes', boxes: [[1, 0, 1, 15, 11, 15]], opaque: false, filter: 0, onBreak, drop: 5, dropN: [0, 2], display: 'Broken Chest', rotten: 3 });

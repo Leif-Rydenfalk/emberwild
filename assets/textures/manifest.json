@@ -1,0 +1,814 @@
+{
+ "packs": {
+  "ppce": {
+   "name": "Pixel Perfection Community Edition",
+   "author": "XSSheep (original), Pixel Perfection CE contributors",
+   "url": "https://github.com/Athemis/PixelPerfectionCE",
+   "licence": "CC-BY-SA-4.0",
+   "licenceUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+   "excluded": [
+    "entity/banner/globe.png (listed in content_with_issues.md)"
+   ]
+  }
+ },
+ "tiles": {
+  "white_wool": {
+   "pack": "ppce",
+   "file": "ppce/white_wool.png",
+   "source": "assets/minecraft/textures/block/white_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "white_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/white_terracotta.png",
+   "source": "assets/minecraft/textures/block/white_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "white_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/white_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/white_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "white_plaster": {
+   "pack": "ppce",
+   "file": "ppce/white_concrete.png",
+   "source": "assets/minecraft/textures/block/white_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "white_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/white_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/white_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_gray_wool": {
+   "pack": "ppce",
+   "file": "ppce/light_gray_wool.png",
+   "source": "assets/minecraft/textures/block/light_gray_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_gray_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/light_gray_terracotta.png",
+   "source": "assets/minecraft/textures/block/light_gray_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_gray_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/light_gray_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/light_gray_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_gray_plaster": {
+   "pack": "ppce",
+   "file": "ppce/light_gray_concrete.png",
+   "source": "assets/minecraft/textures/block/light_gray_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_gray_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/light_gray_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/light_gray_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "gray_wool": {
+   "pack": "ppce",
+   "file": "ppce/gray_wool.png",
+   "source": "assets/minecraft/textures/block/gray_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "gray_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/gray_terracotta.png",
+   "source": "assets/minecraft/textures/block/gray_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "gray_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/gray_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/gray_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "gray_plaster": {
+   "pack": "ppce",
+   "file": "ppce/gray_concrete.png",
+   "source": "assets/minecraft/textures/block/gray_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "gray_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/gray_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/gray_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "black_wool": {
+   "pack": "ppce",
+   "file": "ppce/black_wool.png",
+   "source": "assets/minecraft/textures/block/black_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "black_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/black_terracotta.png",
+   "source": "assets/minecraft/textures/block/black_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "black_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/black_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/black_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "black_plaster": {
+   "pack": "ppce",
+   "file": "ppce/black_concrete.png",
+   "source": "assets/minecraft/textures/block/black_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "black_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/black_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/black_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "brown_wool": {
+   "pack": "ppce",
+   "file": "ppce/brown_wool.png",
+   "source": "assets/minecraft/textures/block/brown_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "brown_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/brown_terracotta.png",
+   "source": "assets/minecraft/textures/block/brown_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "brown_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/brown_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/brown_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "brown_plaster": {
+   "pack": "ppce",
+   "file": "ppce/brown_concrete.png",
+   "source": "assets/minecraft/textures/block/brown_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "brown_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/brown_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/brown_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "red_wool": {
+   "pack": "ppce",
+   "file": "ppce/red_wool.png",
+   "source": "assets/minecraft/textures/block/red_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "red_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/red_terracotta.png",
+   "source": "assets/minecraft/textures/block/red_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "red_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/red_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/red_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "red_plaster": {
+   "pack": "ppce",
+   "file": "ppce/red_concrete.png",
+   "source": "assets/minecraft/textures/block/red_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "red_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/red_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/red_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "orange_wool": {
+   "pack": "ppce",
+   "file": "ppce/orange_wool.png",
+   "source": "assets/minecraft/textures/block/orange_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "orange_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/orange_terracotta.png",
+   "source": "assets/minecraft/textures/block/orange_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "orange_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/orange_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/orange_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "orange_plaster": {
+   "pack": "ppce",
+   "file": "ppce/orange_concrete.png",
+   "source": "assets/minecraft/textures/block/orange_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "orange_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/orange_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/orange_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "yellow_wool": {
+   "pack": "ppce",
+   "file": "ppce/yellow_wool.png",
+   "source": "assets/minecraft/textures/block/yellow_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "yellow_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/yellow_terracotta.png",
+   "source": "assets/minecraft/textures/block/yellow_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "yellow_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/yellow_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/yellow_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "yellow_plaster": {
+   "pack": "ppce",
+   "file": "ppce/yellow_concrete.png",
+   "source": "assets/minecraft/textures/block/yellow_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "yellow_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/yellow_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/yellow_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lime_wool": {
+   "pack": "ppce",
+   "file": "ppce/lime_wool.png",
+   "source": "assets/minecraft/textures/block/lime_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lime_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/lime_terracotta.png",
+   "source": "assets/minecraft/textures/block/lime_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lime_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/lime_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/lime_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lime_plaster": {
+   "pack": "ppce",
+   "file": "ppce/lime_concrete.png",
+   "source": "assets/minecraft/textures/block/lime_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lime_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/lime_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/lime_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "green_wool": {
+   "pack": "ppce",
+   "file": "ppce/green_wool.png",
+   "source": "assets/minecraft/textures/block/green_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "green_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/green_terracotta.png",
+   "source": "assets/minecraft/textures/block/green_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "green_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/green_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/green_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "green_plaster": {
+   "pack": "ppce",
+   "file": "ppce/green_concrete.png",
+   "source": "assets/minecraft/textures/block/green_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "green_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/green_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/green_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cyan_wool": {
+   "pack": "ppce",
+   "file": "ppce/cyan_wool.png",
+   "source": "assets/minecraft/textures/block/cyan_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cyan_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/cyan_terracotta.png",
+   "source": "assets/minecraft/textures/block/cyan_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cyan_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/cyan_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/cyan_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cyan_plaster": {
+   "pack": "ppce",
+   "file": "ppce/cyan_concrete.png",
+   "source": "assets/minecraft/textures/block/cyan_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cyan_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/cyan_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/cyan_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_blue_wool": {
+   "pack": "ppce",
+   "file": "ppce/light_blue_wool.png",
+   "source": "assets/minecraft/textures/block/light_blue_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_blue_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/light_blue_terracotta.png",
+   "source": "assets/minecraft/textures/block/light_blue_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_blue_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/light_blue_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/light_blue_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_blue_plaster": {
+   "pack": "ppce",
+   "file": "ppce/light_blue_concrete.png",
+   "source": "assets/minecraft/textures/block/light_blue_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "light_blue_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/light_blue_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/light_blue_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_wool": {
+   "pack": "ppce",
+   "file": "ppce/blue_wool.png",
+   "source": "assets/minecraft/textures/block/blue_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/blue_terracotta.png",
+   "source": "assets/minecraft/textures/block/blue_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/blue_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/blue_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_plaster": {
+   "pack": "ppce",
+   "file": "ppce/blue_concrete.png",
+   "source": "assets/minecraft/textures/block/blue_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/blue_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/blue_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "purple_wool": {
+   "pack": "ppce",
+   "file": "ppce/purple_wool.png",
+   "source": "assets/minecraft/textures/block/purple_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "purple_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/purple_terracotta.png",
+   "source": "assets/minecraft/textures/block/purple_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "purple_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/purple_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/purple_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "purple_plaster": {
+   "pack": "ppce",
+   "file": "ppce/purple_concrete.png",
+   "source": "assets/minecraft/textures/block/purple_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "purple_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/purple_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/purple_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "magenta_wool": {
+   "pack": "ppce",
+   "file": "ppce/magenta_wool.png",
+   "source": "assets/minecraft/textures/block/magenta_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "magenta_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/magenta_terracotta.png",
+   "source": "assets/minecraft/textures/block/magenta_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "magenta_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/magenta_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/magenta_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "magenta_plaster": {
+   "pack": "ppce",
+   "file": "ppce/magenta_concrete.png",
+   "source": "assets/minecraft/textures/block/magenta_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "magenta_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/magenta_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/magenta_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pink_wool": {
+   "pack": "ppce",
+   "file": "ppce/pink_wool.png",
+   "source": "assets/minecraft/textures/block/pink_wool.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pink_fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/pink_terracotta.png",
+   "source": "assets/minecraft/textures/block/pink_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pink_glazed_tiles": {
+   "pack": "ppce",
+   "file": "ppce/pink_glazed_terracotta.png",
+   "source": "assets/minecraft/textures/block/pink_glazed_terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pink_plaster": {
+   "pack": "ppce",
+   "file": "ppce/pink_concrete.png",
+   "source": "assets/minecraft/textures/block/pink_concrete.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pink_plaster_powder": {
+   "pack": "ppce",
+   "file": "ppce/pink_concrete_powder.png",
+   "source": "assets/minecraft/textures/block/pink_concrete_powder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "fired_clay": {
+   "pack": "ppce",
+   "file": "ppce/terracotta.png",
+   "source": "assets/minecraft/textures/block/terracotta.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "door_top": {
+   "pack": "ppce",
+   "file": "ppce/oak_door_top.png",
+   "source": "assets/minecraft/textures/block/oak_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/oak_door_bottom.png",
+   "source": "assets/minecraft/textures/block/oak_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "oak_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/oak_trapdoor.png",
+   "source": "assets/minecraft/textures/block/oak_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pine_door_top": {
+   "pack": "ppce",
+   "file": "ppce/spruce_door_top.png",
+   "source": "assets/minecraft/textures/block/spruce_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pine_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/spruce_door_bottom.png",
+   "source": "assets/minecraft/textures/block/spruce_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "pine_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/spruce_trapdoor.png",
+   "source": "assets/minecraft/textures/block/spruce_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "birch_door_top": {
+   "pack": "ppce",
+   "file": "ppce/birch_door_top.png",
+   "source": "assets/minecraft/textures/block/birch_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "birch_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/birch_door_bottom.png",
+   "source": "assets/minecraft/textures/block/birch_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "birch_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/birch_trapdoor.png",
+   "source": "assets/minecraft/textures/block/birch_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "kapok_door_top": {
+   "pack": "ppce",
+   "file": "ppce/jungle_door_top.png",
+   "source": "assets/minecraft/textures/block/jungle_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "kapok_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/jungle_door_bottom.png",
+   "source": "assets/minecraft/textures/block/jungle_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "kapok_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/jungle_trapdoor.png",
+   "source": "assets/minecraft/textures/block/jungle_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "acacia_door_top": {
+   "pack": "ppce",
+   "file": "ppce/acacia_door_top.png",
+   "source": "assets/minecraft/textures/block/acacia_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "acacia_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/acacia_door_bottom.png",
+   "source": "assets/minecraft/textures/block/acacia_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "acacia_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/acacia_trapdoor.png",
+   "source": "assets/minecraft/textures/block/acacia_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "duskwood_door_top": {
+   "pack": "ppce",
+   "file": "ppce/dark_oak_door_top.png",
+   "source": "assets/minecraft/textures/block/dark_oak_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "duskwood_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/dark_oak_door_bottom.png",
+   "source": "assets/minecraft/textures/block/dark_oak_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "duskwood_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/dark_oak_trapdoor.png",
+   "source": "assets/minecraft/textures/block/dark_oak_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "emberheart_door_top": {
+   "pack": "ppce",
+   "file": "ppce/crimson_door_top.png",
+   "source": "assets/minecraft/textures/block/crimson_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "emberheart_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/crimson_door_bottom.png",
+   "source": "assets/minecraft/textures/block/crimson_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "emberheart_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/crimson_trapdoor.png",
+   "source": "assets/minecraft/textures/block/crimson_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "glimmerwood_door_top": {
+   "pack": "ppce",
+   "file": "ppce/warped_door_top.png",
+   "source": "assets/minecraft/textures/block/warped_door_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "glimmerwood_door_bottom": {
+   "pack": "ppce",
+   "file": "ppce/warped_door_bottom.png",
+   "source": "assets/minecraft/textures/block/warped_door_bottom.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "glimmerwood_trapdoor": {
+   "pack": "ppce",
+   "file": "ppce/warped_trapdoor.png",
+   "source": "assets/minecraft/textures/block/warped_trapdoor.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "ladder": {
+   "pack": "ppce",
+   "file": "ppce/ladder.png",
+   "source": "assets/minecraft/textures/block/ladder.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "iron_bars": {
+   "pack": "ppce",
+   "file": "ppce/iron_bars.png",
+   "source": "assets/minecraft/textures/block/iron_bars.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "iron_chain": {
+   "pack": "ppce",
+   "file": "ppce/chain.png",
+   "source": "assets/minecraft/textures/block/chain.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "coal_block": {
+   "pack": "ppce",
+   "file": "ppce/coal_block.png",
+   "source": "assets/minecraft/textures/block/coal_block.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "scaffold_side": {
+   "pack": "ppce",
+   "file": "ppce/scaffolding_side.png",
+   "source": "assets/minecraft/textures/block/scaffolding_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "scaffold_top": {
+   "pack": "ppce",
+   "file": "ppce/scaffolding_top.png",
+   "source": "assets/minecraft/textures/block/scaffolding_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "barrel_top": {
+   "pack": "ppce",
+   "file": "ppce/barrel_top.png",
+   "source": "assets/minecraft/textures/block/barrel_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "barrel_side": {
+   "pack": "ppce",
+   "file": "ppce/barrel_side.png",
+   "source": "assets/minecraft/textures/block/barrel_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "composter_top": {
+   "pack": "ppce",
+   "file": "ppce/composter_top.png",
+   "source": "assets/minecraft/textures/block/composter_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "composter_side": {
+   "pack": "ppce",
+   "file": "ppce/composter_side.png",
+   "source": "assets/minecraft/textures/block/composter_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "loom_top": {
+   "pack": "ppce",
+   "file": "ppce/loom_top.png",
+   "source": "assets/minecraft/textures/block/loom_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "loom_side": {
+   "pack": "ppce",
+   "file": "ppce/loom_side.png",
+   "source": "assets/minecraft/textures/block/loom_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cauldron_top": {
+   "pack": "ppce",
+   "file": "ppce/cauldron_top.png",
+   "source": "assets/minecraft/textures/block/cauldron_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "cauldron_side": {
+   "pack": "ppce",
+   "file": "ppce/cauldron_side.png",
+   "source": "assets/minecraft/textures/block/cauldron_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "jukebox_top": {
+   "pack": "ppce",
+   "file": "ppce/jukebox_top.png",
+   "source": "assets/minecraft/textures/block/jukebox_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "jukebox_side": {
+   "pack": "ppce",
+   "file": "ppce/jukebox_side.png",
+   "source": "assets/minecraft/textures/block/jukebox_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "anvil_top": {
+   "pack": "ppce",
+   "file": "ppce/anvil_top.png",
+   "source": "assets/minecraft/textures/block/anvil_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "anvil_side": {
+   "pack": "ppce",
+   "file": "ppce/anvil.png",
+   "source": "assets/minecraft/textures/block/anvil.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "chipped_anvil_top": {
+   "pack": "ppce",
+   "file": "ppce/chipped_anvil_top.png",
+   "source": "assets/minecraft/textures/block/chipped_anvil_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "damaged_anvil_top": {
+   "pack": "ppce",
+   "file": "ppce/damaged_anvil_top.png",
+   "source": "assets/minecraft/textures/block/damaged_anvil_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lectern_top": {
+   "pack": "ppce",
+   "file": "ppce/lectern_top.png",
+   "source": "assets/minecraft/textures/block/lectern_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lectern_side": {
+   "pack": "ppce",
+   "file": "ppce/lectern_sides.png",
+   "source": "assets/minecraft/textures/block/lectern_sides.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "grindstone_side": {
+   "pack": "ppce",
+   "file": "ppce/grindstone_side.png",
+   "source": "assets/minecraft/textures/block/grindstone_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "stonecutter_top": {
+   "pack": "ppce",
+   "file": "ppce/stonecutter_top.png",
+   "source": "assets/minecraft/textures/block/stonecutter_top.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "stonecutter_side": {
+   "pack": "ppce",
+   "file": "ppce/stonecutter_side.png",
+   "source": "assets/minecraft/textures/block/stonecutter_side.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "lantern": {
+   "pack": "ppce",
+   "file": "ppce/lantern.png",
+   "source": "assets/minecraft/textures/block/lantern.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "blue_ice": {
+   "pack": "ppce",
+   "file": "ppce/blue_ice.png",
+   "source": "assets/minecraft/textures/block/blue_ice.png",
+   "licence": "CC-BY-SA-4.0"
+  },
+  "item_frame": {
+   "pack": "ppce",
+   "file": "ppce/item_frame.png",
+   "source": "assets/minecraft/textures/block/item_frame.png",
+   "licence": "CC-BY-SA-4.0"
+  }
+ }
+}

@@ -2,6 +2,7 @@
 // Owner: WP4 (alchemy). Pure module: no document, no three.js. The same class serves the player (p.game, max
 // health 20) and mobs (e.def.health, e.def.burns/undead). Instant kinds (heal, harm, saturation) never sit
 // in `on`; they act inside add(). Readers: player.js (speedMul, hurtMul, jumpAdd), main.js (damageAdd, digMul).
+import { HOOKS } from './registry.js';   // effectAdd: the place field lengthens matching effects a little (src/magic/aura.js)
 export const EFFECTS = {
   swift: { glyph: 'ᛖ', color: '#7ae0ff' },          // movement speed
   slow: { glyph: 'ᛁ', color: '#6a7a9a', bad: true },
@@ -48,6 +49,7 @@ export class Effects {
     const def = EFFECTS[name];
     if (def?.instant) { this.instant(name, level, 1); return; }
     if (name === 'absorption') this.absorb = Math.max(this.absorb, 4 * level);
+    for (const f of HOOKS.effectAdd) { const t = f(this.p, name, level, ticks); if (t !== undefined) { ticks = t; break; } }
     const cur = this.on[name];
     if (!cur || cur.level < level || (cur.level === level && cur.t < ticks)) this.on[name] = { level, t: Math.max(1, ticks | 0) };
   }

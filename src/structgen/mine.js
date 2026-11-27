@@ -8,6 +8,7 @@ import { makePalette, Decay } from './palette.js';
 import { storyFor } from './story.js';
 import { jigsaw } from './jigsaw.js';
 import { levelSite, roof } from './arch.js';
+import { chestFor } from './below.js';
 
 export function planMine(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7301, seed);
@@ -28,6 +29,7 @@ export function planMine(site, T, seed) {
       weight: 6, params: r => ({ len: r.int(7, 15), w: r.chance(0.3) ? 2 : 1 }), box: p => [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1],
       exits: p => [{ at: [0, 0, p.len], d: 'f' }, { at: [p.w + 1, 0, p.len >> 1], d: 'r', p: 0.22 }, { at: [-p.w - 1, 0, (p.len >> 1) - 1], d: 'l', p: 0.12 }],
       build(plan, Fm, p) {
+        if (H(Fm.x, Fm.y, Fm.z, P.seed + 6) < 0.25) { const [x, y, z] = Fm.w(p.w + 1, 0, p.len >> 1); plan.mark(x, y, z, { t: 'chest', table: 'mine', kind: 'mine', rotten: chestFor(story, H(x, y, z, P.seed)) !== B.chest }); }
         opL(Fm, [-p.w - 1, -1, 0, p.w + 1, 3, p.len - 1], c => {
           for (let lz = 0; lz < p.len; lz++) for (let lx = -p.w; lx <= p.w; lx++) {
             const [x, y, z] = Fm.w(lx, 0, lz);
@@ -45,7 +47,7 @@ export function planMine(site, T, seed) {
           // a lantern on one post in every few sets
           for (let lz = 1; lz < p.len; lz += tw * 2) { const [x, y, z] = Fm.w(-p.w, 2, lz); if (H(x, y, z, P.seed + 5) < 0.4) c.set(x, y - 1, z, B.old_lantern); }
           // barrels / a chest in an alcove
-          if (H(Fm.x, Fm.y, Fm.z, P.seed + 6) < 0.25) { const [x, y, z] = Fm.w(p.w + 1, 0, p.len >> 1); c.set(x, y, z, B.chest); plan.mark(x, y, z, { t: 'chest', table: 'mine', kind: 'mine' }); c.set(x, y + 1, z, 0); }
+          if (H(Fm.x, Fm.y, Fm.z, P.seed + 6) < 0.25) { const [x, y, z] = Fm.w(p.w + 1, 0, p.len >> 1); c.set(x, y, z, chestFor(story, H(x, y, z, P.seed))); c.set(x, y + 1, z, 0); }
           else if (H(Fm.x, Fm.y, Fm.z, P.seed + 8) < 0.3) { const [x, y, z] = Fm.w(-p.w, 0, (p.len >> 1) + 1); c.set(x, y, z, B.barrel); }
         });
       },
@@ -100,6 +102,8 @@ export function planMine(site, T, seed) {
       weight: 1.2, max: 3, minDepth: 2, params: r => ({ hw: r.int(3, 6), L: r.int(7, 13), h: r.int(4, 6) }), box: p => [-p.hw - 1, -1, 0, p.hw + 1, p.h + 1, p.L],
       exits: p => [{ at: [0, 0, p.L + 1], d: 'f', p: 0.6 }, { at: [-p.hw - 2, 0, p.L >> 1], d: 'l', p: 0.5 }, { at: [p.hw + 2, 0, p.L >> 1], d: 'r', p: 0.5 }],
       build(plan, Fm, p) {
+        if (story.flags.altar && !plan._altar) { plan._altar = true; p.altar = true; const [ax, ay, az] = Fm.w(0, 0, p.L >> 1); plan.mark(ax, ay, az, { t: 'lore', kind: 'mine', altar: true }); }
+        { const [kx, ky, kz] = Fm.w(-2, 0, p.L - 2); if (H(kx, ky, kz, P.seed + 9) < 0.6) plan.mark(kx, ky, kz, { t: 'chest', table: 'mine', kind: 'mine', rotten: chestFor(story, H(kx, ky, kz, P.seed)) !== B.chest }); }
         opL(Fm, [-p.hw - 1, -1, 0, p.hw + 1, p.h + 1, p.L], c => {
           for (let lz = 0; lz <= p.L; lz++) for (let lx = -p.hw - 1; lx <= p.hw + 1; lx++) {
             const [x, y, z] = Fm.w(lx, 0, lz);
@@ -113,14 +117,15 @@ export function planMine(site, T, seed) {
           }
           const [bx, by, bz] = Fm.w(2, 0, 2); c.set(bx, by, bz, B.barrel); c.set(bx, by + 1, bz, B.barrel);
           const [kx, ky, kz] = Fm.w(-2, 0, p.L - 2);
-          if (H(kx, ky, kz, P.seed + 9) < 0.6) { c.set(kx, ky, kz, B.chest); plan.mark(kx, ky, kz, { t: 'chest', table: 'mine', kind: 'mine' }); }
-          if (story.flags.altar && !plan._altar) { plan._altar = true; const [ax, ay, az] = Fm.w(0, 0, p.L >> 1); c.set(ax, ay, az, B.altar_stone ?? B.obsidian); plan.mark(ax, ay, az, { t: 'lore', kind: 'mine', altar: true }); }
+          if (H(kx, ky, kz, P.seed + 9) < 0.6) c.set(kx, ky, kz, chestFor(story, H(kx, ky, kz, P.seed)));
+          if (p.altar) { const [ax, ay, az] = Fm.w(0, 0, p.L >> 1); c.set(ax, ay, az, B.altar_stone ?? B.obsidian); }
         });
       },
     },
     collapse: {
       weight: F.cavein ? 1 : 0.3, max: 2, minDepth: 3, terminal: true, params: r => ({ len: r.int(5, 9) }), box: p => [-2, -1, 0, 2, 3, p.len], exits: [],
       build(plan, Fm, p) {
+        { const [tx, ty, tz] = Fm.w(-1, 0, 2); if (H(tx, ty, tz, P.seed + 3) < 0.5) plan.mark(tx, ty, tz, { t: 'lore', kind: 'mine' }); }
         opL(Fm, [-2, -1, 0, 2, 3, p.len], c => {
           for (let lz = 0; lz <= p.len; lz++) for (let lx = -1; lx <= 1; lx++) {
             const [x, y, z] = Fm.w(lx, 0, lz), fill = lz >= p.len - 3 + Math.floor(H(x, 0, z, P.seed) * 2);
@@ -131,19 +136,20 @@ export function planMine(site, T, seed) {
           // a trapped cart (a barrel on planks) and the miners who did not get out
           const [cx2, cy2, cz2] = Fm.w(0, 0, p.len - 4); c.set(cx2, cy2, cz2, B.barrel);
           const [bx, by, bz] = Fm.w(1, 0, p.len - 5); c.set(bx, by, bz, B.bone_pile ?? B.ancient_bone_block);
-          const [tx, ty, tz] = Fm.w(-1, 0, 2); if (H(tx, ty, tz, P.seed + 3) < 0.5) { c.set(tx, ty, tz, B.lore_tablet); plan.mark(tx, ty, tz, { t: 'lore', kind: 'mine' }); }
+          const [tx, ty, tz] = Fm.w(-1, 0, 2); if (H(tx, ty, tz, P.seed + 3) < 0.5) c.set(tx, ty, tz, B.lore_tablet);
         });
       },
     },
     spawner: {
       weight: 0.7, max: 2, minDepth: 2, terminal: true, box: [-3, -1, 0, 3, 4, 6], exits: [],
       build(plan, Fm) {
+        { const [x, y, z] = Fm.w(0, 0, 3); plan.mark(x, y, z, { t: 'cage', mob: 'silk' }); }
         opL(Fm, [-3, -1, 0, 3, 4, 6], c => {
           for (let lz = 0; lz <= 6; lz++) for (let lx = -3; lx <= 3; lx++) {
             const [x, y, z] = Fm.w(lx, 0, lz), edge = Math.abs(lx) === 3 || lz === 6;
             for (let k = 0; k <= 3; k++) c.set(x, y + k, z, edge ? 0 : (H(x, y + k, z, P.seed + 11) < 0.25 ? B.silk_web : 0));
           }
-          const [x, y, z] = Fm.w(0, 0, 3); c.set(x, y, z, B.spawner_cage); plan.mark(x, y, z, { t: 'cage', mob: 'silk' });
+          const [x, y, z] = Fm.w(0, 0, 3); c.set(x, y, z, B.spawner_cage);
         });
       },
     },

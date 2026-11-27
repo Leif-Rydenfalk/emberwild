@@ -49,7 +49,7 @@ export const LIGHT_RULES = [
 
 // Per-channel extra attenuation for light filters (water soaks up red first, ice is bluish).
 export const FILTER_RGB = {
-  water: [3, 2, 1],
+  water: [2, 1, 1],   // light carries across and through water (red still fades first)
   ice: [2, 1, 1],
 };
 

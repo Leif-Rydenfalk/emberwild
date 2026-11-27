@@ -7,15 +7,16 @@
 // Structures (rare, biome-bound ruins of a story that already happened) live in structures.js.
 import { Simplex, hash3, mulberry } from './noise.js';
 import { BY_NAME as B } from './blocks.js';
-import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt } from './structures.js';
+import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt } from './structures.js';
 import { TP } from './terrain/params.js';
 import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
+import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper } from './terrain/caves.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 6;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 8;
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
@@ -442,7 +443,23 @@ export class WorldGen {
   generateColumn(dim, cx, cz) {
     if (dim === 1) return this.genEmber(cx, cz);
     if (dim === 2) return this.genVoid(cx, cz);
-    return this.genOverworld(cx, cz);
+    const d = this.genOverworld(cx, cz);
+    if (TP.caves) {
+      const surf = this._surfOf(cx, cz), base = d.slice();   // carve every section against the untouched base (same result as per-section requests)
+      surf.col = base;
+      const sp = this._spawnXZ();
+      for (let cy = 0; cy * 16 <= surf.maxTop; cy++) { surf.colBase = cy << 12; carveSection(this, d, cy << 12, cx * 16, cy * 16, cz * 16, surf); exposeCopper(this, d, cy << 12, cx * 16, cy * 16, cz * 16, sp[0], sp[1]); }
+      surf.col = null;
+    }
+    return d;
+  }
+  // surface info of a chunk (terrain height, cave roof cap, wet, cold), from the base column pass
+  _spawnXZ() { if (!this._spXZ) { const w = this.st.waystone(); this._spXZ = [w.x, w.z]; } return this._spXZ; }
+  _surfOf(cx, cz) {
+    const m = this._surfCache || (this._surfCache = new Map());
+    let s = m.get(cx * 65536 + cz);
+    if (!s) { this._column(0, cx, cz); s = m.get(cx * 65536 + cz); }
+    return s;
   }
   generate(dim, cx, cz) { return this.generateColumn(dim, cx, cz); }
 
@@ -456,7 +473,6 @@ export class WorldGen {
       cols[x + z * 16] = c;
       maxTop = Math.max(maxTop, c.h, c.water);
     }
-    const cave = this._caveGrid(ox, oz, Math.min(WORLD_H - 8, maxTop + 4));
     const DUSK = B.duskstone, STONE = B.stone, BED = B.bedrock;
     // solid layers below every column's soil are filled a whole layer at a time
     let minH = 1e9, bad = false, peaks = false;
@@ -494,6 +510,8 @@ export class WorldGen {
         if (dep === 0) b = top;
         else if (dep <= fd) b = filler;
         else if (bio === BI.desert && dep <= fd + (c.canyon < 4 ? 40 : 6)) b = c.canyon < 4 && ((y >> 2) % 3 === 0) ? B.cream_clay : B.sandstone;
+        else if ((bio === BI.beach || bio === BI.oasis) && filler === B.sand && dep <= fd + 4) b = B.sandstone;
+        else if (bio === BI.badlands && dep <= fd + 4 && B.red_sandstone !== undefined && filler === B.red_sand) b = B.red_sandstone;   // red sandstone under red sand, clay bands in the cliffs
         else if (bio === BI.badlands && y > SEA - 20) b = bands[y];
         else b = y < 35 ? DUSK : y > 41 ? (peak && hash3(wx, y, wz, seed + 31) < 0.015 ? B.hollow_stone ?? STONE : STONE) : y < 35 + ((hash3(wx, y, wz, seed + 9) * 6) | 0) ? DUSK : STONE;
         d[base + (y << 8)] = b;
@@ -503,10 +521,22 @@ export class WorldGen {
         const frozen = c.T < -0.62;
         for (let y = h + 1; y <= c.water; y++) d[base + (y << 8)] = y === c.water && frozen ? B.ice : B.water;
       }
-      // caves
-      this._carve(d, x, z, c, cave);
     }
     this._ores(d, cx, cz);
+    // caves v7 (terrain/caves.js): one blended density field, section by section, same code as the deep
+    // (caves are carved per section afterwards, only for the sections asked for: see _caveSection)
+    if (TP.caves) {
+      const surf = { h: new Int16Array(256), cap: new Int16Array(256), wet: new Uint8Array(256), cold: new Uint8Array(256), maxTop };
+      for (let i = 0; i < 256; i++) {
+        const c = cols[i], wet = c.water > c.h;
+        surf.h[i] = c.h; surf.wet[i] = wet ? 1 : 0; surf.cold[i] = c.T < -0.45 ? 1 : 0;
+        const nearWet = wet || [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]].some(([a, b]) => { const n = this.col(c.x + a, c.z + b); return n.water > n.h; });
+        surf.wet[i] = nearWet ? 1 : 0;
+        surf.cap[i] = nearWet ? c.h - 7 : (c.settle > 0 || c.road) ? c.h - 6 : (c.slope >= 3 ? c.h : c.h - 5);   // hillside breaches only, never at a shore
+      }
+      const m = this._surfCache || (this._surfCache = new Map());
+      m.set(cx * 65536 + cz, surf); if (m.size > 512) m.delete(m.keys().next().value);
+    }
     // the Lumen Growth: rare crystal cave networks with marked entrances
     if (TP.crystal) placeNetworks(this, d, cx, cz, WORLD_H);
     // natural features (arches, spires, geodes, sinkholes, fallen giants, ...)
@@ -794,6 +824,7 @@ export class WorldGen {
   shrineAt(rx, rz) { return { x: rx * 160 + 80, z: rz * 160 + 80, y: 0, chapter: Math.abs((rx * 31 + rz * 17) | 0) }; }
   loreAt(x, y, z, dim = 0) { return _loreAt(x, y, z, dim); }
   lootAt(x, y, z, dim = 0) { return _lootAt(x, y, z, dim); }
+  stateAt(x, y, z, dim = 0) { return _stateAt(x, y, z, dim); }   // pre-set block-entity state (teaching scenes: a cold kiln with ore)
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
   // ---- composition hooks (see src/terrain/compose/index.js) ----
   sceneAt(x, z) { return COMPOSE.sceneAt(this, x, z); }
@@ -801,6 +832,9 @@ export class WorldGen {
   transitionAt(x, z) { return COMPOSE.transitionAt(this, x, z); }
   crystalNetworksIn(x0, z0, x1, z1) { return networksNear(this, x0, z0, x1, z1); }
   growthAt(x, y, z) { return growthAt(this, x, y, z); }
+  // caves v7 queries: planned chambers / colossal caverns near a point, and surface entrances near a point
+  chamberNear(x, y, z, r = 160) { return chambersNear(this, x, y, z, r); }
+  caveEntrancesNear(x, z, r = 400) { return entrancesNear(this, x, z, r); }
   _chunkEls(cx, cz) {
     const m = this._celCache || (this._celCache = new Map()), k = cx * 65536 + cz;
     let v = m.get(k);
@@ -848,10 +882,16 @@ export class WorldGen {
       const bias = (y < 30 ? (30 - y) / 30 * 0.9 : 0) + (y > 190 ? (y - 190) / 60 * 1.1 : 0) - (y > 50 && y < 150 ? 0.12 : 0);
       g[(gz * 5 + gx) * ny + gy] = n + bias;
     }
+    const SOOT = B.soot_stone, SOOT2 = B.polished_soot_stone ?? B.soot_stone, BAS = B.smooth_basalt, BASP = B.polished_basalt ?? B.smooth_basalt;
     for (let z = 0; z < CW; z++) for (let x = 0; x < CW; x++) {
       const wx = ox + x, wz = oz + z, ix = x >> 2, iz = z >> 2, fx = (x & 3) / 4, fz = (z & 3) / 4;
       const a0 = (iz * 5 + ix) * ny, a1 = (iz * 5 + ix + 1) * ny, b0 = ((iz + 1) * 5 + ix) * ny, b1 = ((iz + 1) * 5 + ix + 1) * ny;
       const ash = this.e2.n2(wx / 50, wz / 50) > 0.3, base = x + (z << 4), wartPatch = this.e2.n2(wx / 13 + 77, wz / 13) > 0.45;
+      // blackstone country and basalt deltas over the lava sea
+      const soot = SOOT !== undefined && this.e2.n2(wx / 140 + 31, wz / 140) + this.e2.n2(wx / 23, wz / 23 + 9) * 0.15 > 0.18;
+      const delta = BAS !== undefined && this.e1.n2(wx / 90 - 50, wz / 90) > 0.22;
+      const dField = delta ? this.e1.n2(wx / 9, wz / 9 + 40) : -1;
+      const pillar = delta && hash3(wx >> 1, 0, wz >> 1, seed + 90) < 0.07 ? 33 + Math.floor(hash3(wx >> 1, 1, wz >> 1, seed + 90) * 16) : -1;
       const cb = this._emb || (this._emb = new Float32Array(ny));
       const w00 = (1 - fx) * (1 - fz), w10 = fx * (1 - fz), w01 = (1 - fx) * fz, w11 = fx * fz;
       for (let gy = 0; gy < ny; gy++) cb[gy] = g[a0 + gy] * w00 + g[a1 + gy] * w10 + g[b0 + gy] * w01 + g[b1 + gy] * w11;
@@ -861,8 +901,10 @@ export class WorldGen {
         if (y === 0 || y === H - 1 || ((y < 4 || y > H - 5) && hash3(wx, y, wz, seed) < 0.5)) b = B.bedrock;
         else if (v > 0.14) {
           const hh = hash3(wx, y, wz, seed + 21);
-          b = hh < 0.012 ? B.ember_quartz_ore : (y < 44 && y > 28 && hh < 0.07) ? B.magma_rock : B.cinderstone;
+          b = hh < 0.012 ? B.ember_quartz_ore : (y < 44 && y > 28 && hh < 0.07) ? B.magma_rock : soot ? (hh < 0.2 ? SOOT2 : SOOT) : B.cinderstone;
         } else if (y <= 31) b = B.lava;
+        if (delta && y >= 26 && y <= 31 && b === B.lava && dField > 0.1) b = y >= 30 && hash3(wx, y, wz, seed + 91) < 0.25 ? B.magma_rock : BAS;   // basalt crust floating on the lava
+        if (pillar > 0 && y >= 20 && y <= pillar && (b === 0 || b === B.lava)) b = y === pillar ? BAS : BASP;              // basalt columns
         d[base + (y << 8)] = b;
       }
       for (let y = 1; y < H - 1; y++) {
@@ -1030,7 +1072,7 @@ Object.assign(WorldGen.prototype, {
     const k = dim + ':' + cx + ':' + cz;
     let d = this._cols.get(k);
     if (d) { this._cols.delete(k); this._cols.set(k, d); return d; }
-    d = this.generateColumn(dim, cx, cz);
+    d = dim === 0 ? this.genOverworld(cx, cz) : this.generateColumn(dim, cx, cz);   // overworld: base column, caves come per section
     this._cols.set(k, d);
     if (this._cols.size > 64) this._cols.delete(this._cols.keys().next().value);
     return d;
@@ -1042,7 +1084,9 @@ Object.assign(WorldGen.prototype, {
   },
   _slice(dim, cx, cy, cz) {
     const d = this._column(dim, cx, cz);
-    return this._finish(d.slice(cy << 12, (cy + 1) << 12));
+    const sec = d.slice(cy << 12, (cy + 1) << 12);
+    if (dim === 0 && TP.caves) { const surf = this._surfOf(cx, cz); if (cy * 16 <= surf.maxTop) { surf.col = d; surf.colBase = cy << 12; carveSection(this, sec, 0, cx * 16, cy * 16, cz * 16, surf); surf.col = null; const sp = this._spawnXZ(); exposeCopper(this, sec, 0, cx * 16, cy * 16, cz * 16, sp[0], sp[1]); } }
+    return this._finish(sec);
   },
 
   // ---------------- the deep ----------------
@@ -1063,28 +1107,9 @@ Object.assign(WorldGen.prototype, {
   _deepSection(cx, cy, cz) {
     const N = this._deepNoise(), seed = this.seed, ox = cx * 16, oy = cy * 16, oz = cz * 16;
     const depthTop = -oy - 15;                     // shallowest depth (blocks below y 0) in this section
-    // 5x5x5 coarse grid of fields
-    const G = this._dgrid || (this._dgrid = new Float32Array(150 * 5));   // y levels: oy-4 .. oy+16
-    let anyCave = false;
-    for (let gz = 0; gz < 5; gz++) for (let gx = 0; gx < 5; gx++) for (let gy = 0; gy < 6; gy++) {
-      const x = ox + gx * 4, y = oy + (gy - 1) * 4, z = oz + gz * 4, o = ((gz * 5 + gx) * 6 + gy) * 5;
-      G[o] = N.ch.n3(x / 120, y / 70, z / 120) + N.ch.n3(x / 40, y / 28, z / 40) * 0.22;
-      G[o + 1] = N.ta.n3(x / 80, y / 50, z / 80);
-      G[o + 2] = N.tb.n3(x / 80, y / 50, z / 80);
-      G[o + 3] = N.b1.n3(x / 700, y / 300, z / 700);
-      G[o + 4] = N.b2.n3(x / 700, y / 300, z / 700);
-    }
-    const depthMid = -oy - 8;
-    const chT2 = (dm) => 0.5 - Math.min(0.17, dm / 6000), chT = chT2(depthMid);     // caverns grow with depth
-    // can any 4^3 cell hold a cave? (values are linear between grid points)
-    for (let cz2 = 0; cz2 < 4 && !anyCave; cz2++) for (let cx2 = 0; cx2 < 4 && !anyCave; cx2++) for (let cy2 = 0; cy2 < 4 && !anyCave; cy2++) {
-      let cmax = -9, amin = 9, amax = -9, bmin = 9, bmax = -9;
-      for (let k = 0; k < 8; k++) {
-        const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 6 + cy2 + 1 + (k & 1)) * 5;
-        cmax = Math.max(cmax, G[o]); amin = Math.min(amin, G[o + 1]); amax = Math.max(amax, G[o + 1]); bmin = Math.min(bmin, G[o + 2]); bmax = Math.max(bmax, G[o + 2]);
-      }
-      if (cmax > chT || (amin < 0.095 && amax > -0.095 && bmin < 0.095 && bmax > -0.095)) anyCave = true;
-    }
+    const G = this._dgrid || (this._dgrid = new Float32Array(150 * 5));
+    let anyCave = false;   // v7: caves come from terrain/caves.js
+    const depthMid = -oy - 8, chT2 = (dm) => 0.5 - Math.min(0.17, dm / 6000), chT = chT2(depthMid);
     // strata: band index per column with a wavy boundary
     const band = this._bandBuf || (this._bandBuf = new Int16Array(256 * 16));
     let famMin = 99, famMax = -1;
@@ -1098,43 +1123,19 @@ Object.assign(WorldGen.prototype, {
     const rng = mulberry((hash3(cx, cy, cz, seed + 4403) * 4294967296) >>> 0);
     const ores = this._deepOrePlan(rng, depthMid);
     const fossils = this._fossilsNear(ox, oy, oz);
-    if (!anyCave && famMin === famMax && !ores.length && !fossils.length) return { uniform: B[STRATA[famMin]] };
+    anyCave = false;   // v7: caves come from terrain/caves.js (carveSection below)
     const d = new Uint16Array(4096);
     void band;
-    // fill stone, carve, fill fluids
-    const colBuf = this._dcol || (this._dcol = new Float32Array(6 * 5));
+    // fill the strata (caves are carved afterwards by terrain/caves.js)
+    const SID = STRATA.map(n => B[n]), HD = B.hollow_duskstone;
     for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
-      const ix = lx >> 2, iz = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4;
-      const w00 = (1 - fx) * (1 - fz), w10 = fx * (1 - fz), w01 = (1 - fx) * fz, w11 = fx * fz;
-      for (let gy = 0; gy < 6; gy++) for (let f = 0; f < 5; f++) {
-        const o00 = ((iz * 5 + ix) * 6 + gy) * 5 + f, o10 = ((iz * 5 + ix + 1) * 6 + gy) * 5 + f, o01 = (((iz + 1) * 5 + ix) * 6 + gy) * 5 + f, o11 = (((iz + 1) * 5 + ix + 1) * 6 + gy) * 5 + f;
-        colBuf[gy * 5 + f] = G[o00] * w00 + G[o10] * w10 + G[o01] * w01 + G[o11] * w11;
-      }
       const off = offs[lx + lz * 16] - 40, base = lx + (lz << 4);
       for (let ly = 0; ly < 16; ly++) {
-        const y = oy + ly, depth = -y, gy = ly >> 2, fy = (ly & 3) / 4, a = (gy + 1) * 5, b = a + 5;
-        const fam = famOf(depth + off);
-        let id = B[STRATA[fam]];
-        if (fam === 0 && B.hollow_duskstone !== undefined && hash3(ox + lx, y, oz + lz, seed + 32) < 0.015) id = B.hollow_duskstone;
-        if (anyCave) {
-          const ch = colBuf[a] + (colBuf[b] - colBuf[a]) * fy;
-          const ta = colBuf[a + 1] + (colBuf[b + 1] - colBuf[a + 1]) * fy, tb = colBuf[a + 2] + (colBuf[b + 2] - colBuf[a + 2]) * fy;
-          if (ch > chT || ta * ta + tb * tb < 0.0075) {
-            const bio = this._caveBiome(colBuf[a + 3] + (colBuf[b + 3] - colBuf[a + 3]) * fy, colBuf[a + 4] + (colBuf[b + 4] - colBuf[a + 4]) * fy, depth);
-            // fluid seas fill 96-high cells up to a level; a thin rock plate at each cell floor keeps them from floating
-            const rel = ((y % 96) + 96) % 96;
-            if ((bio === 2 || bio === 4) && rel <= 1) { d[base + (ly << 8)] = id; continue; }
-            if (bio === 2 && rel < 30) id = B.lava;
-            else if (bio === 4 && rel < 72) id = B.water;
-            else id = 0;
-            d[base + (ly << 8)] = id;
-            if (id === 0) d[base + (ly << 8)] = 0x8000 | bio;   // mark air + biome for decoration pass
-            continue;
-          }
-        }
-        d[base + (ly << 8)] = id;
+        const y = oy + ly, fam = famOf(-y + off);
+        d[base + (ly << 8)] = fam === 0 && HD !== undefined && hash3(ox + lx, y, oz + lz, seed + 32) < 0.015 ? HD : SID[fam];
       }
     }
+    void anyCave; void chT; void G;
     // ores (blobs inside the section, host = any stratum stone)
     const hosts = new Set(STRATA.map(n => B[n]));
     for (const o of ores) {
@@ -1171,6 +1172,7 @@ Object.assign(WorldGen.prototype, {
       }
       for (let i = 0; i < 4096; i++) if (d[i] & 0x8000) d[i] = 0;
     }
+    if (TP.caves) carveSection(this, d, 0, ox, oy, oz, null);
     return this._finish(d);
   },
   _giantFungus(d, lx, ly, lz, r) {

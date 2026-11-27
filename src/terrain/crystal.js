@@ -125,7 +125,7 @@ export function placeNetworks(g, d, cx, cz, H) {
             let b = 0;
             for (const p of n.pillars) if (Math.hypot(x - p.x, z - p.z) < p.rad * (1 + 0.25 * Math.sin(y * 0.5))) b = B.cave_crystal;
             const floor = y < n.y - n.ry * 0.72, ceil = y > n.y + n.ry * 0.78;
-            if (!b && floor && n.stage !== 'young') b = hash3(x, y, z, 78) < 0.4 ? B.cave_crystal : B.cloudstone;
+            if (!b && floor && n.stage !== 'young') b = hash3(x, y, z, 78) < 0.4 ? B.cave_crystal : (B.calcite ?? B.cloudstone);
             d[i] = b;
           } else if (q < 1 + 8 / n.r) {
             const shell = (q - 1) * n.r, o = d[i];
@@ -161,7 +161,7 @@ export function placeNetworks(g, d, cx, cz, H) {
           if (!inC(x, z) || y < 2 || y >= H) continue;
           const dd = Math.hypot(x - bd.x, y - bd.y, z - bd.z);
           if (dd > bd.r) continue;
-          d[I(x, y, z)] = dd > bd.r - 1 ? B.polished_duskstone : dd > bd.r - 2 ? B.cave_crystal : (hash3(x, y, z, 79) < 0.3 ? B.crystal_cluster : 0);
+          d[I(x, y, z)] = dd > bd.r - 1 ? (B.smooth_basalt ?? B.polished_duskstone) : dd > bd.r - 2 ? (B.calcite ?? B.cave_crystal) : (hash3(x, y, z, 79) < 0.3 ? B.crystal_cluster : 0);
         }
       }
     }

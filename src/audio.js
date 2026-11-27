@@ -10,11 +10,13 @@ import { familyOf, familyOfSound, materialSound } from './audio/materials.js';
 import { voiceOf, speak, mobStep } from './audio/voices.js';
 import { Ambience } from './audio/ambience.js';
 import { Music } from './audio/music.js';
-import { SFX, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
+import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
+import { SampleBank } from './audio/samples.js';
+import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
 
 export const BUDGET = 63;              // live nodes, all buses and beds included
 const CAPS = [55, 60, 63];             // by priority: background (mob idles, steps; ambience 4 lower), normal, important (UI, player)
-const FIXED = 11, MUSIC_CAP = 20, BED_CAP = 56;
+const FIXED = 18, MUSIC_CAP = 20, BED_CAP = 56;
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -28,10 +30,11 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this);
+    this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
-    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0;
+    this.mobSeen = new WeakMap(); this.armorIds = null; this.bowWas = 0; this.inWaterWas = false; this.chestOpen = null; this.sneakStep = -1; this.craftAt = 0; this.probeT = 0;
   }
   start() {
     if (this.ctx) { this.ctx.resume?.(); return; }
@@ -39,20 +42,28 @@ export class Audio {
     const c = this.ctx = new AC();
     const g = (v) => { const n = this.mk('gain'); n.gain.value = v; return n; };
     this.master = g(this.vol); this.master.connect(c.destination);
-    this.comp = this.mk('comp'); this.comp.threshold.value = -12; this.comp.knee.value = 12; this.comp.ratio.value = 3; this.comp.attack.value = 0.005; this.comp.release.value = 0.25;
-    this.comp.connect(this.master);
+    this.comp = this.mk('comp'); this.comp.threshold.value = -18; this.comp.knee.value = 10; this.comp.ratio.value = 2.5; this.comp.attack.value = 0.005; this.comp.release.value = 0.25;
+    this.limiter = this.mk('comp'); this.limiter.threshold.value = -4; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.002; this.limiter.release.value = 0.12;
+    this.comp.connect(this.limiter); this.limiter.connect(this.master);
     this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
-    this.sfxBus = g(1); this.sfxBus.connect(this.muffle);
-    this.ambBus = g(1); this.ambBus.connect(this.muffle);
+    this.sfxBus = g(0.85); this.sfxBus.connect(this.muffle);
+    this.ambBus = g(0.6); this.ambBus.connect(this.muffle);
     this.musicFade = g(1); this.musicFade.connect(this.comp);
     this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
-    this.verb = this.mk('convolver'); this.verb.buffer = this.impulse(2.6);
-    this.wet = g(0.6); this.verb.connect(this.wet); this.wet.connect(this.comp);
-    this.verbSend = g(0.05); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend); this.verbSend.connect(this.verb);
-    this.musicSend = g(0.45); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verb);
+    this.uiBus = g(0.9); this.uiBus.connect(this.comp);                     // UI stays dry and unmuffled
+    // reverb on world sounds: two convolvers crossfaded when the room changes (no clicks), damping, pre-delay
+    this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.ambBus.connect(this.verbSend);
+    this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
+    this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
+    this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
+    this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
+    this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
+    this.convA.buffer = makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
+    this.musicSend = g(0.45); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') };
     this.noiseBuffer = this.bufs.white;
     const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.();
+    this.bank.init();
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
@@ -92,6 +103,7 @@ export class Audio {
       case 'panner': return c.createPanner();
       case 'comp': return c.createDynamicsCompressor();
       case 'convolver': return c.createConvolver();
+      case 'delay': return c.createDelay(0.5);
     }
     throw new Error('node kind ' + kind);
   }
@@ -117,7 +129,7 @@ export class Audio {
   dist(p) { const L = this.L; return Math.hypot(p.x - L.x, p.y - L.y, p.z - L.z); }
   att(p, maxD = 32, d = this.dist(p)) { return (1 / Math.sqrt(1 + d * d / 36)) * (1 - Math.pow(Math.min(1, d / maxD), 3)); }
   setupPanner(p) { p.panningModel = 'equalpower'; p.distanceModel = 'linear'; p.refDistance = 1; p.maxDistance = 10000; p.rolloffFactor = 0; }
-  place(p, pos, tc) {
+  setPos(p, pos, tc) {
     if (p.positionX) {
       if (tc) { const t = this.ctx.currentTime; p.positionX.setTargetAtTime(pos.x, t, tc); p.positionY.setTargetAtTime(pos.y, t, tc); p.positionZ.setTargetAtTime(pos.z, t, tc); }
       else { p.positionX.value = pos.x; p.positionY.value = pos.y; p.positionZ.value = pos.z; }
@@ -137,7 +149,6 @@ export class Audio {
   setEnv({ cave = 0, under = false }) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.verbSend.gain.setTargetAtTime(0.05 + cave * 0.5, t, 0.8);
     this.muffle.frequency.setTargetAtTime(under ? 650 : 20000, t, 0.15);
   }
 
@@ -146,16 +157,16 @@ export class Audio {
   voice(prio, pos, maxD = 32, vol = 1, bus = 'sfx', o = {}) {
     if (!this.ctx) return null;
     const now = this.ctx.currentTime; this.prune(now);
-    let g = vol, d = 0;
+    let g = Math.min(vol, o.loud ? 1 : 0.6), d = 0;
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; g *= this.att(pos, maxD, d); if (g < 0.003) return null; }
     const air = !!(pos && o.air && d > 12), chain = (pos ? 1 : 0) + (air ? 1 : 0);
     const music = bus === 'music';
     if (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP)) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
-    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: music ? this.musicBus : bus === 'amb' ? this.ambBus : this.sfxBus, pe: null, d };
+    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: music ? this.musicBus : bus === 'amb' ? this.ambBus : bus === 'ui' ? this.uiBus : this.sfxBus, pe: null, d };
     if (chain) {
       v.pe = { end: now + 30, n: chain, m: music }; this.live.push(v.pe); this.liveN += chain; if (music) this.musicN += chain;
       let out = v.dest;
-      if (pos) { const p = this.mk('panner'); this.setupPanner(p); this.place(p, pos); p.connect(out); out = p; }
+      if (pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, pos); p.connect(out); out = p; }
       if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.max(400, 16000 / (1 + (d - 12) / 12)); lp.connect(out); out = lp; }
       v.dest = out;
     }
@@ -232,6 +243,16 @@ export class Audio {
     const g1 = this.mk('gain'); this.env(g1.gain, t, 0.002, peak, dur, false); g1.connect(v.dest);
     let g2 = null; if (r.length > lo) { g2 = this.mk('gain'); this.env(g2.gain, t, 0.002, peak * 0.7, Math.max(0.04, dur * 0.45), false); g2.connect(v.dest); }
     for (let i = 0; i < r.length; i++) { const o = this.mk('osc'); o.type = 'sine'; o.frequency.value = clampF(s.f * r[i]); o.connect(i < lo ? g1 : g2); o.start(t); o.stop(end); }
+    return true;
+  }
+  // sample: a recorded buffer through an optional filter (src + gain [+ filter])
+  sample(v, t, buf, s = {}) {
+    if (!buf) return false;
+    const rate = s.rate || 1, dur = (buf.duration || buf.length / (buf.sampleRate || 48000)) / rate, n = 2 + (s.lp || s.hp ? 1 : 0), end = t + dur + 0.02;
+    if (!this.take(v, n, end)) return false;
+    const src = this.mk('src'), g = this.mk('gain'); src.buffer = buf; src.playbackRate.value = rate; g.gain.value = (s.g ?? 1) * v.g;
+    if (s.lp || s.hp) { const f = this.mk('filter'); f.type = s.lp ? 'lowpass' : 'highpass'; f.frequency.value = s.lp || s.hp; f.Q.value = 0; src.connect(f); f.connect(g); } else src.connect(g);
+    g.connect(v.dest); src.start(t); src.stop(end);
     return true;
   }
   // seq: one oscillator playing a run of short notes [dt, f0, f1, dur, gain] (birds, crickets, frogs, drips)
@@ -328,11 +349,20 @@ export class Audio {
       case 'eat': case 'swim': o.drink = this.drinking(); break;
       case 'kiln': o.pos = null; break;
     }
-    const f = SFX[name]; if (f) f(this, o);
+    this.sfx(name, o);
   }
   // a note-block style instrument: inst in NOTE_INSTRUMENTS, pitch 0..24, pos {x,y,z} (optional)
   note(inst, pitch, pos) { if (this.ctx) playNote(this, inst, pitch, pos); }
-  sfx(name, o = {}) { if (this.ctx && SFX[name]) SFX[name](this, o); }
+  sfx(name, o = {}) { if (this.ctx && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  // a recorded sample for this sound when one fits and has loaded; true when it handled the sound
+  sampled(name, o = {}) {
+    const f = SAMPLED[name]; if (!f) return false;
+    const e = f(o); if (!e.l.every(([n]) => this.bank.has(n))) return false;
+    const pos = e.bus === 'ui' ? null : o.pos;
+    const v = this.voice(2, pos, e.maxD || 32, e.v, e.bus || (name === 'thunder' ? 'amb' : 'sfx'), { loud: e.loud, air: e.air, delay: o.delay || (e.air && o.pos ? Math.min(3, this.dist(o.pos) / 220) : 0) });
+    if (v) { this.bank.layers(v, e.l); this.done(v); }
+    return true;
+  }
   drinking() { const h = this.game?.player?.held?.(), d = h && ITEMS[h.id]; return !!(d && DRINKS.test(d.name)); }
   mute(name) { this.muted[name] = true; if (!this.muteQ) { this.muteQ = true; microtask(() => { this.muted = {}; this.muteQ = false; }); } }
   defer(name, o) { this.deferred.push([name, o]); if (!this.flushQ) { this.flushQ = true; microtask(() => this.flush()); } }
@@ -340,12 +370,12 @@ export class Audio {
     this.flushQ = false;
     const list = this.deferred; this.deferred = [];
     for (const [name, o] of list) {
-      if (name === 'hurt') { o.size = this.hurtAmt ?? 3; SFX.hurt(this, o); }
-      else if (name === 'enchant') { if (!this.anvilJust) SFX.enchant(this, o); }
+      if (name === 'hurt') { o.size = this.hurtAmt ?? 3; this.sfx('hurt', o); }
+      else if (name === 'enchant') { if (!this.anvilJust) this.sfx('enchant', o); }
       else if (name === 'explode') {
         const a = this.brkAcc;
         o.pos = o.pos || this.explodeAt || (a && a.n ? { x: a.sx / a.n, y: a.sy / a.n, z: a.sz / a.n } : null);
-        o.size = this.explodeR || 3; o.dist = o.pos ? this.dist(o.pos) : 4; SFX.explode(this, o);
+        o.size = this.explodeR || 3; o.dist = o.pos ? this.dist(o.pos) : 4; this.sfx('explode', o);
       }
     }
     this.hurtAmt = null; this.anvilJust = false; this.explodeAt = null; this.explodeR = null; this.brkAcc = null;
@@ -354,9 +384,14 @@ export class Audio {
     if (!this.ctx) return;
     const e = this.findMob(type, kind, dist), def = e?.def || {};
     const voice = voiceFor(type, e?.def), pos = e ? { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } : null;
-    let vol = kind === 'idle' ? 0.42 : 0.5;
+    let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
-    speak(this, voice, kind, { pos, vol, pitch: e?.age < 0 ? 1.4 : 1 });
+    const baby = e?.age < 0 ? 1.35 : 1;
+    if (voice.name === 'bleat' && this.bank.has('sheep')) {          // a recorded sheep
+      const v = this.voice(kind === 'idle' ? 0 : 1, pos, 32, vol * 1.3); if (!v) return;
+      this.bank.layers(v, [['sheep', (kind === 'hurt' ? 1.2 : kind === 'death' ? 0.82 : 1) * baby, 1]], { lp: kind === 'death' ? 2500 : 0 }); this.done(v); return;
+    }
+    speak(this, voice, kind, { pos, vol, pitch: baby });
   }
   findMob(type, kind, dist) {
     const list = this.game?.entities?.list, L = this.game?.player?.pos; if (!list || !L) return null;
@@ -382,13 +417,32 @@ export class Audio {
     if (this.game !== game) this.attach(game);
     this.lastTick = Date.now();
     if (!this.ctx) return;
-    if (this.paused) { this.paused = false; this.ambBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.5); }
+    if (this.paused) { this.paused = false; this.ambBus.gain.setTargetAtTime(0.6, this.ctx.currentTime, 0.5); }
     this.lastSet = null;
     this.updateListener(game);
     this.pump();
     this.ambience.tick(game, 0.05);
+    if (++this.probeT % 10 === 0) this.updateReverb(game);
     this.watchPlayer(game);
     this.watchMobs(game);
+  }
+  // acoustics: probe the room around the head, then steer the reverb (smoothly; the impulse response swaps
+  // into the idle convolver and crossfades)
+  updateReverb(game) {
+    const p = game.player, w = game.world; if (!p?.pos || !w?.get) return;
+    const pr = probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
+    this.acoustic = { ...pr, ...rp };
+    const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), key = irKey(b.decay, b.damp);
+    if (key !== this.irKey) {
+      let ir = this.irs.get(key);
+      if (!ir) { ir = makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value); }
+      const [conv, on, off] = this.irSlot ? [this.convA, this.gA, this.gB] : [this.convB, this.gB, this.gA];
+      conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
+      on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
+    }
+    this.verbSend.gain.setTargetAtTime(Math.max(0.01, rp.wet), t, 0.35);
+    this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
+    this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
   }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;
@@ -398,10 +452,10 @@ export class Audio {
     const p = game.player; if (!p) return;
     // armour: a clink by material when a piece goes on
     const ids = (p.armor || []).map(a => a?.id || 0);
-    if (this.armorIds) for (let i = 0; i < ids.length; i++) if (ids[i] && ids[i] !== this.armorIds[i]) { SFX.equip(this, { material: armorMaterial(ITEMS[ids[i]]?.name) }); break; }
+    if (this.armorIds) for (let i = 0; i < ids.length; i++) if (ids[i] && ids[i] !== this.armorIds[i]) { this.sfx('equip', { material: armorMaterial(ITEMS[ids[i]]?.name) }); break; }
     this.armorIds = ids;
     // the bow creaks as you draw it
-    const bp = game.bowPull || 0; if (bp > 0 && !this.bowWas) SFX.bowdraw(this, {}); this.bowWas = bp;
+    const bp = game.bowPull || 0; if (bp > 0 && !this.bowWas) this.sfx('bowdraw', {}); this.bowWas = bp;
     // sneaking steps (the game only steps when walking)
     if (p.sneak && p.onGround && !p.flying && p.walkDist !== undefined) {
       const k = Math.floor(p.walkDist / 1.6);
@@ -409,9 +463,9 @@ export class Audio {
       this.sneakStep = k;
     } else this.sneakStep = -1;
     // falling into water
-    const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) SFX.splash(this, { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;
+    const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) this.sfx('splash', { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;
     // the lid comes down when the chest screen closes
-    if (this.chestOpen && !game.ui?.open) { SFX.chestclose(this, this.chestOpen); this.chestOpen = null; }
+    if (this.chestOpen && !game.ui?.open) { this.sfx('chestclose', this.chestOpen); this.chestOpen = null; }
   }
   watchMobs(game) {
     const list = game.entities?.list; if (!list) return;
@@ -422,7 +476,7 @@ export class Audio {
       let s = this.mobSeen.get(e);
       if (!s) { s = { a: e.attackAnim || 0, w: e.walk || 0 }; this.mobSeen.set(e, s); continue; }
       const a = e.attackAnim || 0;
-      if (a > s.a) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.45, pitch: e.age < 0 ? 1.4 : 1 });
+      if (a > s.a) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
       s.a = a;
       const stride = Math.max(0.5, (e.w || 0.6) * 1.3), w = e.walk || 0;
       if (w - s.w >= stride) {
@@ -445,8 +499,8 @@ export class Audio {
       this.lastSet = { x, y, z, old, b };
       if (b === 0 && old > 0) { const a = this.brkAcc ||= { n: 0, sx: 0, sy: 0, sz: 0 }; a.n++; a.sx += x + 0.5; a.sy += y + 0.5; a.sz += z + 0.5; if (!this.flushQ) { this.flushQ = true; microtask(() => this.flush()); } }
       const nd = BLOCKS[b], od = BLOCKS[old];
-      if (nd?.name === 'beacon' && od?.name !== 'beacon') SFX.beacon_on(this, { pos: center(x, y, z) });
-      else if (od?.name === 'beacon' && nd?.name !== 'beacon') SFX.beacon_off(this, { pos: center(x, y, z) });
+      if (nd?.name === 'beacon' && od?.name !== 'beacon') this.sfx('beacon_on', { pos: center(x, y, z) });
+      else if (od?.name === 'beacon' && nd?.name !== 'beacon') this.sfx('beacon_off', { pos: center(x, y, z) });
     });
     ev.on('lightning', (x, y, z) => { this.mute('explode'); this.ambience.thunder({ x: x + 0.5, y: y + 1, z: z + 0.5 }, false); });
     ev.on('explode', (x, y, z, r) => { this.explodeAt = { x, y, z }; this.explodeR = r; });      // wanted from entities.explode
@@ -457,27 +511,27 @@ export class Audio {
     });
     ev.on('xp', n => { this.xpSize = n; });
     ev.on('hurt', a => { this.hurtAmt = a; });
-    ev.on('anvil', () => { this.anvilJust = true; SFX.anvil(this, {}); });
-    ev.on('craft', () => { const t = this.now(); if (t - this.craftAt > 0.06) { this.craftAt = t; SFX.craft(this, {}); } });
-    ev.on('smelt', () => { if (game.ui?.open) SFX.smelt(this, {}); });
+    ev.on('anvil', () => { this.anvilJust = true; this.sfx('anvil', {}); });
+    ev.on('craft', () => { const t = this.now(); if (t - this.craftAt > 0.06) { this.craftAt = t; this.sfx('craft', {}); } });
+    ev.on('smelt', () => { if (game.ui?.open) this.sfx('smelt', {}); });
     ev.on('trade', (v) => {
       const e = this.findMob('villager', 'idle', 2) || v, pos = e?.pos ? { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z } : null;
-      speak(this, voiceOf(e?.type || 'hearthfolk', e?.def || {}), 'yes', { pos, vol: 0.45 }); SFX.coins(this, { pos });
+      speak(this, voiceOf(e?.type || 'hearthfolk', e?.def || {}), 'yes', { pos, vol: 0.26 }); this.sfx('coins', { pos });
     });
-    ev.on('lore', () => { this.music.hold(12); SFX.lore(this, {}); });
-    ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); SFX.raidhorn(this, {}); } else if (kind === 'won') SFX.victory(this, {}); });
-    ev.on('flag', (name) => { if (name === 'emberGate' || name === 'voidGate') SFX.gate(this, {}); else if (name === 'boss') { this.music.hold(20); SFX.boss_down(this, {}); } });
+    ev.on('lore', () => { this.music.hold(12); this.sfx('lore', {}); });
+    ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); this.sfx('raidhorn', {}); } else if (kind === 'won') this.sfx('victory', {}); });
+    ev.on('flag', (name) => { if (name === 'emberGate' || name === 'voidGate') this.sfx('gate', {}); else if (name === 'boss') { this.music.hold(20); this.sfx('boss_down', {}); } });
     ev.on('sleep', () => { const t = this.now(); for (let k = 0; k < 4; k++) this.later(t + 0.5 + k * 0.7, () => this.ambience.bird(['thrush', 'warbler', 'tit'])); });
-    ev.on('death', () => { this.music.hold(30); SFX.death(this, {}); });
-    ev.on('bell', (x, y, z) => { this.bellHeard = true; SFX.bell(this, { pos: center(x, y, z) }); });   // wanted from the bell screen
-    ev.on('grind', () => SFX.grind(this, {}));
+    ev.on('death', () => { this.music.hold(30); this.sfx('death', {}); });
+    ev.on('bell', (x, y, z) => { this.bellHeard = true; this.sfx('bell', { pos: center(x, y, z) }); });   // wanted from the bell screen
+    ev.on('grind', () => this.sfx('grind', {}));
     ev.on('note', (x, y, z, inst, pitch) => this.note(inst, pitch, center(x, y, z)));   // for WP2 note blocks
     // the settlement bell rings where it hangs (the screen itself only shows a chapter chime)
     const bell = UI_SCREENS.bell;
     if (bell && !bell.audioWrapped) {
       const w = (g, be, x, y, z) => {
         this.bellHeard = false; this.mute('chapter');
-        try { return bell(g, be, x, y, z); } finally { if (!this.bellHeard) SFX.bell(this, { pos: center(x, y, z) }); this.bellHeard = false; }
+        try { return bell(g, be, x, y, z); } finally { if (!this.bellHeard) this.sfx('bell', { pos: center(x, y, z) }); this.bellHeard = false; }
       };
       w.audioWrapped = true; UI_SCREENS.bell = w;
     }

@@ -5,7 +5,8 @@
 // then the 'spawns' system adds only the new roster, at a low rate, next to the old built-in spawner.
 import { BLOCKS, BY_NAME as B } from './blocks.js';
 import { hash3 } from './noise.js';
-import { system } from './registry.js';
+import { system, HOOKS } from './registry.js';
+import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns } from './balance.js';
 
 export const SEA = 120;
 export const MOON_FULL = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];   // phase 0 = full moon, 4 = new moon
@@ -55,6 +56,7 @@ export const SPAWNS = {
 };
 const DIM_KEY = ['overworld', 'ember', 'void'];
 // other packages (WP3 animals, mods) add their own rows
+balanceSpawns(SPAWNS);   // classic overworld weights (balance.js CLASSIC.spawnWeights)
 export function addSpawn(dim, cat, entry) { entry.added ??= true; ((SPAWNS[dim] ||= {})[cat] ||= []).push(entry); return entry; }
 
 export function moonPhase(g) {
@@ -140,7 +142,12 @@ export function spotContext(g, x, z, spot) {
     deep: spot.y < SEA - 80, slimeChunk: slimeChunk(x, z, g.seed), solid: !!spot.solid, ground: spot.ground,
     night, moon: moonPhase(g), difficulty: difficulty(g), dark: true,
   };
-  if (dim === 0) ctx.dark = (spot.cave || night || spot.water) && !(w.lightNear?.(x, spot.y + 1, z, 6));
+  // classic (1.18+): monsters only where block light is 0; the light engine's value when it has one, else torches nearby
+  if (dim === 0) {
+    const bl = w.blockLightAt ? w.blockLightAt(x, spot.y + 1, z) : -1;
+    const lit = bl >= 0 ? bl > SPAWN_MAX_BLOCK_LIGHT : !!(w.lightNear?.(x, spot.y + 1, z, 6));
+    ctx.dark = (spot.cave || night || spot.water) && !lit;
+  }
   return ctx;
 }
 
@@ -159,6 +166,9 @@ export function dangerAt(g, x, y, z) {
   const below = depth > 400 ? Math.min(1, (depth - 400) / 2000) : 0;
   return Math.min(3, Math.max(reach, deep) + far + below);
 }
+
+// the place field's say on a monster spawn here (HOOKS.spawnMul; 1 when nothing is registered = classic)
+export function spawnMul(g, x, y, z) { let m = 1; for (const f of HOOKS.spawnMul) { const v = f(g, x, y, z); if (v > 0) m *= v; } return m; }
 
 export function spawnTick(E, opts = {}) {
   const g = E.game, w = g.world, p = g.player, rand = opts.rand || Math.random;
@@ -182,7 +192,8 @@ export function spawnTick(E, opts = {}) {
     let cat = spot.water ? 'water' : spot.lava ? 'lava' : ctx.dark ? 'monster' : 'creature';
     const danger = dangerAt(g, x, spot.y + 1, z);
     // monsters thin out toward spawn: none at danger 0, all at danger >= 1 (cages and bosses spawn elsewhere)
-    if (cat === 'monster' && rand() > Math.min(1, danger)) cat = null;
+    // a home's good field keeps monsters off a little beyond its light, a dark field draws them (src/magic/aura.js)
+    if (cat === 'monster' && rand() > Math.min(1, danger * spawnMul(g, x, spot.y + 1, z))) cat = null;
     if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = ctx.structure ? 'monster' : null;
     if (!cat || !T[cat]) continue;
     if (cat !== 'creature' && hostile + made >= hostCap) continue;
@@ -197,7 +208,7 @@ export function spawnTick(E, opts = {}) {
       if (e) {
         made++; e.def.onSpawn?.(E, e, ctx);
         // past normal danger, hostiles come tougher: more health, harder hits, a chance of armour-like ward
-        if (e.def.hostile && danger > 1) { const m = 1 + (danger - 1) * 0.6; e.health = Math.round(e.health * m); e.dmgMul = m; if (rand() < (danger - 1) * 0.3) e.fx?.add('ward', 1, 1e9); }
+        if (e.def.hostile && danger > 1) { const m = dangerMul(danger); e.health = Math.round(e.health * m); e.dmgMul = m; if (rand() < (danger - 1) * DANGER.wardChance) e.fx?.add('ward', 1, 1e9); }
       }
     }
   }

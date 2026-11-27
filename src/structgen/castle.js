@@ -7,10 +7,12 @@ import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, Occ, DIRS, H, box } from './core.js';
 import { makePalette, Decay, biomeGroup } from './palette.js';
 import { storyFor } from './story.js';
+import { chestFor } from './below.js';
 import { levelSite, tower, curtain, roof, rubble, vines, surfaceFor } from './arch.js';
 import { house, houseSpec } from './houses.js';
 import { furnish } from './interior.js';
 import { siegeCampInto } from './sites.js';
+import { complex, connectDown, sallyPort } from './below.js';
 
 const sideOf = (d) => d;   // 0 east(+x) 1 west 2 south(+z) 3 north
 
@@ -322,7 +324,7 @@ export function planCastle(site, T, seed) {
   }
   // the besiegers' camp is still out there, facing the breach; scaling ladders against the walls
   if (!living && F.siegeCamp) {
-    const sd = breach ? breach.side : story.side, [sx, sz] = DIRS[sd], d = site.r + 22;
+    const sd = breach ? breach.side : story.side, [sx, sz] = DIRS[sd], d = Math.min(site.r + 22, 76);
     siegeCampInto(plan, cx + sx * d, cz + sz * d, Math.atan2(-sz, -sx), rng.int(12, 18), P, rng.sub(95));
     site.r += 40;
   }
@@ -333,7 +335,15 @@ export function planCastle(site, T, seed) {
     plan.op(x, Wd.y - 20, z, x, top, z, c => { for (let q = c.ground(x, z) + 1; q <= top; q++) c.soft(x, q, z, B.ladder); }, 2);
   }
   // dungeon cells under the keep
-  cells(plan, kcx, kcz, y - 7, kHalfX, kHalfZ, P, D, story, rng.sub(80), gateDir);
+  const cl = cells(plan, kcx, kcz, y - 7, kHalfX, kHalfZ, P, D, story, rng.sub(80), gateDir);
+  // below the cells: the old dungeon levels; from the cells a sally port runs out under the walls
+  {
+    const lv = complex(plan, kcx, kcz, cl.y - 12, P, story, rng.sub(81), { role: rng.pick(['cells', 'vault', 'catacomb']), levels: rng.int(1, 2), w: rng.int(26, 38), d: rng.int(22, 32) });
+    connectDown(plan, cl.ex, cl.ez, cl.y - 1, lv, P, rng, 'castle_dungeon', [cl.sx, y + 1, cl.sz]);
+    const cellsAlongX = kHalfX >= kHalfZ; let best = 0, low = 1e9; for (let d = 0; d < 4; d++) { if (d === gateDir || (d < 2) === cellsAlongX) continue; const [dx, dz] = DIRS[d], g = T.ground(kcx + dx * (site.r + 10), kcz + dz * (site.r + 10)); if (g < low) { low = g; best = d; } }
+    sallyPort(plan, kcx, kcz, cl.y, best, P, story, rng.sub(82), 92 - Math.max(Math.abs(kcx - cx), Math.abs(kcz - cz)));
+    plan.under[plan.under.length - 1].entry = [cl.sx, y + 1, cl.sz];
+  }
   // lore: one stone, sometimes
   if (rng.chance(0.5)) { const lx = kcx - DIRS[backDir][0] * (kHalfX + 3) + 2, lz = kcz - DIRS[backDir][1] * (kHalfZ + 3) + 2; plan.put(lx, y + 1, lz, B.lore_tablet); plan.mark(lx, y + 1, lz, { t: 'lore', kind: 'castle' }); }
   // a living castle: guards spawn hook
@@ -519,9 +529,11 @@ function cells(plan, cx, cz, y, hx, hz, P, D, story, rng, gateDir) {
   // stair up to the keep's ground floor
   const [sx, sz] = alongX ? [cx + L, cz] : [cx, cz + L];
   plan.op(sx - 1, y, sz - 1, sx + 1, y + 8, sz + 1, c => { for (let q = y; q <= y + 7; q++) { c.set(sx, q, sz, B.ladder); if (q > y + 3) c.set(sx, q, sz, B.ladder); } c.set(sx, y + 7, sz, 0); });
-  if (rng.chance(0.6)) { const tx = alongX ? cx - L : cx - 4, tz = alongX ? cz - 4 : cz - L; plan.put(tx, y, tz, B.chest); plan.mark(tx, y, tz, { t: 'chest', table: 'cell', kind: 'castle' }); }
+  if (rng.chance(0.6)) { const tx = alongX ? cx - L : cx - 4, tz = alongX ? cz - 4 : cz - L; const cb = chestFor(story, rng.f()); plan.put(tx, y, tz, cb); plan.mark(tx, y, tz, { t: 'chest', table: 'cell', kind: 'castle', rotten: cb !== B.chest }); }
   plan.piece(box(x0 - 4, y - 1, z0 - 4, x1 + 4, y + 4, z1 + 4), 'cells');
   void gateDir;
+  // ends of the passage: a (the far end, for the sally port), e (a cell-row corner for the stair down), s (ladder up)
+  return { y, sx, sz, ax: alongX ? cx - L : cx, az: alongX ? cz : cz - L, ex: alongX ? cx - L : cx - 1, ez: alongX ? cz - 1 : cz - L };
 }
 
 export function well(plan, x, z, y, P, story) {

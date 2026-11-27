@@ -39,14 +39,14 @@ impl Buf {
     }
     /// atlas vertex from a tile and tile-local (fu, fv): the worker's inset formula, or local+tile in greedy encoding
     #[inline(always)]
-    fn tvert(&mut self, x: f64, y: f64, z: f64, tile: u16, cols: f64, fu: f64, fv: f64, s: f64, r: f64, g: f64, b: f64, sh: f64, an: u8) {
+    fn tvert(&mut self, x: f64, y: f64, z: f64, tile: u16, cols: f64, rows: f64, fu: f64, fv: f64, s: f64, r: f64, g: f64, b: f64, sh: f64, an: u8) {
         if self.local {
             self.vert(x, y, z, fu, fv, s, r, g, b, sh, an);
             self.tile.push(tile);
         } else {
             let tc = (tile as f64) % cols;
             let tr = (tile as f64 / cols).floor();
-            self.vert(x, y, z, (tc + UVE + fu * UVK) / cols, 1.0 - (tr + 1.0 - UVE - fv * UVK) / cols, s, r, g, b, sh, an);
+            self.vert(x, y, z, (tc + UVE + fu * UVK) / cols, 1.0 - (tr + 1.0 - UVE - fv * UVK) / rows, s, r, g, b, sh, an);
         }
     }
 }
@@ -149,7 +149,8 @@ impl Mesher {
                 // one double-sided quad per leaf pair: only the +x/+y/+z face of the pair is emitted
                 if leaf[id] == 0 || f & 1 == 1 || !(self.exposed(r, opq, leaf, ri) || self.exposed(r, opq, leaf, ni)) { continue; }
             }
-            let tile = t.tiles[id * 4 + fc.tile];
+            let tile = t.tiles[id * 6 + f];
+            let rot = if f == 2 || f == 3 { t.t(ROT)[id] } else { 0 };
             let mut q = [[0f32; 5]; 4];
             for k in 0..4 { q[k] = Self::corner(r, opq, ni, &self.c[f][k]); }
             if self.flat {
@@ -157,7 +158,7 @@ impl Mesher {
                 for k in 0..4 { q[k][0] = s; q[k][1] = lr; q[k][2] = lg; q[k][3] = lb; }
             }
             let flip = (q[0][4] as f64 + q[2][4] as f64) < (q[1][4] as f64 + q[3][4] as f64);
-            if greedy {
+            if greedy && rot == 0 {
                 self.quads_in += 1;
                 // per-corner quantised attributes; merge only when all four corners agree
                 let at = |k: usize| -> u64 {
@@ -182,7 +183,8 @@ impl Mesher {
                 let k = if flip { (kk + 1) & 3 } else { kk };
                 let cc = &self.c[f][k];
                 let qk = &q[k];
-                buf.tvert(x as f64 + cc.px, y as f64 + cc.py, z as f64 + cc.pz, tile, cols, cc.fu, cc.fv,
+                let (fu, fv) = rotuv(cc.fu, cc.fv, rot);
+                buf.tvert(x as f64 + cc.px, y as f64 + cc.py, z as f64 + cc.pz, tile, cols, t.rows, fu, fv,
                     qk[0] as f64, mx(qk[1] as f64, er), mx(qk[2] as f64, eg), mx(qk[3] as f64, eb), fc.sh * qk[4] as f64, anim);
             }
         }
@@ -213,7 +215,8 @@ impl Mesher {
                 if nb as usize == id && (is_cube || liq[id] != 0) { continue; }
                 if liq[id] != 0 && f == 2 && liquid_top.is_some() && liq[ix(nb)] != 0 { continue; }
             }
-            let tile = t.tiles[id * 4 + fc.tile];
+            let tile = t.tiles[id * 6 + f];
+            let rot = if f == 2 || f == 3 { t.t(ROT)[id] } else { 0 };
             let ra = if fc.r[0] != 0 { 0 } else if fc.r[1] != 0 { 1 } else { 2 };
             let ua = if fc.u[0] != 0 { 0 } else if fc.u[1] != 0 { 1 } else { 2 };
             let (rs, us) = (fc.r[ra], fc.u[ua]);
@@ -235,7 +238,8 @@ impl Mesher {
                 }
                 let fu = if sr < 0 { fu0 } else { fu1 };
                 let fv = if su < 0 { fv0 } else { fv1 };
-                self.bufs[bi].tvert(x as f64 + p(0), y as f64 + p(1), z as f64 + p(2), tile, cols, fu, fv,
+                let (fu, fv) = rotuv(fu, fv, rot);
+                self.bufs[bi].tvert(x as f64 + p(0), y as f64 + p(1), z as f64 + p(2), tile, cols, t.rows, fu, fv,
                     s, mx(rr, er), mx(g, eg), mx(b, eb), fc.sh * ao, anim);
             }
         }
@@ -243,14 +247,15 @@ impl Mesher {
 
     fn emit_cross(&mut self, r: &Region, t: &Tables, x: i32, y: i32, z: i32, ri: usize, id: usize, anim: u8) {
         let cols = t.cols;
-        let tile = t.tiles[id * 4 + 2] as f64;
+        let tile = t.tiles[id * 6] as f64;
         let tc = tile % cols;
         let tr = (tile / cols).floor();
         let s = r.sky[ri] as f64;
         let rr = mx(r.lr[ri] as f64, t.t(ER)[id] as f64);
         let g = mx(r.lg[ri] as f64, t.t(EG)[id] as f64);
         let b = mx(r.lb[ri] as f64, t.t(EB)[id] as f64);
-        let (u0, u1, v0, v1) = (tc / cols, (tc + 1.0) / cols, 1.0 - (tr + 1.0) / cols, 1.0 - tr / cols);
+        let rows = t.rows;
+        let (u0, u1, v0, v1) = (tc / cols, (tc + 1.0) / cols, 1.0 - (tr + 1.0) / rows, 1.0 - tr / rows);
         let (xf, yf, zf) = (x as f64, y as f64, z as f64);
         let buf = &mut self.bufs[1];
         let mut q = |ax: f64, az: f64, bx: f64, bz: f64| {
@@ -361,6 +366,14 @@ impl Mesher {
             }
         }
     }
+}
+
+/// quarter turns of a tile-local uv: (u, v) -> (1 - v, u), `rot` times (orientable tops/bottoms)
+#[inline(always)]
+fn rotuv(u: f64, v: f64, rot: u8) -> (f64, f64) {
+    let (mut u, mut v) = (u, v);
+    for _ in 0..(rot & 3) { let t = u; u = 1.0 - v; v = t; }
+    (u, v)
 }
 
 #[inline(always)]

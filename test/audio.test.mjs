@@ -42,7 +42,7 @@ class Ctx {
   constructor() { this.created = 0; this.currentTime = 0; this.sampleRate = 4000; this.destination = { connect() {} };
     this.listener = { positionX: new Param(), positionY: new Param(), positionZ: new Param(), forwardX: new Param(), forwardY: new Param(), forwardZ: new Param(-1), upX: new Param(), upY: new Param(1), upZ: new Param() }; }
   resume() {}
-  createBuffer(ch, n) { const d = Array.from({ length: ch }, () => new Float32Array(n)); return { length: n, getChannelData: (c) => d[c] }; }
+  createBuffer(ch, n, sr = 4000) { const d = Array.from({ length: ch }, () => new Float32Array(n)); return { length: n, sampleRate: sr, duration: n / sr, getChannelData: (c) => d[c] }; }
   createGain() { const n = new Node(this); n.gain = new Param(1); return n; }
   createBiquadFilter() { const n = new Node(this); n.type = 'lowpass'; n.frequency = new Param(350); n.Q = new Param(1); n.gain = new Param(0); return n; }
   createOscillator() { const n = new Src(this); n.type = 'sine'; n.frequency = new Param(440); n.detune = new Param(0); return n; }
@@ -50,6 +50,7 @@ class Ctx {
   createPanner() { const n = new Node(this); for (const k of ['positionX', 'positionY', 'positionZ']) n[k] = new Param(); return n; }
   createDynamicsCompressor() { const n = new Node(this); for (const k of ['threshold', 'knee', 'ratio', 'attack', 'release']) n[k] = new Param(); return n; }
   createConvolver() { return new Node(this); }
+  createDelay() { const n = new Node(this); n.delayTime = new Param(0); return n; }
 }
 globalThis.AudioContext = Ctx;
 
@@ -186,4 +187,82 @@ test('music moods all compose a phrase', () => {
     for (let k = 0; k < 400; k++) { ctx.currentTime += 0.1; a.pump(); check('music ' + m); }
     a.music.stop();
   }
+});
+
+// ---------------------------------------------------------------- recorded samples and acoustics
+import { readFileSync, statSync, readdirSync } from 'node:fs';
+import { MATERIAL_SAMPLES } from '../src/audio/samples.js';
+import { SAMPLED } from '../src/audio/sfx.js';
+import { probe, reverbParams, makeIR, ABSORB } from '../src/audio/acoustics.js';
+const SFXDIR = new URL('../assets/sfx/', import.meta.url);
+const MAN = JSON.parse(readFileSync(new URL('manifest.json', SFXDIR)));
+
+test('every material family and sampled sound maps to CC0 files that exist, under 3 MB in total', () => {
+  for (const fam of Object.keys(FAMILIES)) for (const act of ['step', 'dig', 'break', 'place']) {
+    const l = MATERIAL_SAMPLES[fam]?.[act]; assert.ok(l?.length, `${fam} ${act}`);
+    for (const [n] of l) assert.ok(MAN[n], `${fam} ${act}: ${n} in the manifest`);
+  }
+  for (const [name, f] of Object.entries(SAMPLED)) for (const [n] of f({ size: 3, dist: 5, def: {} }).l) assert.ok(MAN[n], `${name}: ${n}`);
+  let bytes = 0, files = 0;
+  for (const e of Object.values(MAN)) for (const f of e.files) { bytes += statSync(new URL(f.f, SFXDIR)).size; files++; assert.ok(f.dur > 0.01, f.f); }
+  assert.ok(bytes < 3 * 1024 * 1024, `${bytes} bytes`);
+  const lic = readFileSync(new URL('LICENSES.md', SFXDIR), 'utf8');
+  const packs = { 'impact-sounds': 'Impact Sounds', 'rpg-audio': 'RPG Audio', 'interface-sounds': 'Interface Sounds', cc0sfx: '100 CC0 SFX', steps: 'Different steps' };
+  for (const e of Object.values(MAN)) for (const f of e.files) { const top = f.src.split('/')[0], name = packs[top] || top.replace(/^oga-/, ''); assert.ok(lic.includes(name), `licence listed for ${top}`); }
+  for (const d of ['steps', 'blocks', 'items', 'ui', 'mobs', 'amb']) assert.ok(readdirSync(new URL(d + '/', SFXDIR)).length, d);
+  console.log(`  ${Object.keys(MAN).length} sample sets, ${files} files, ${(bytes / 1024).toFixed(0)} KB`);
+});
+
+test('with the samples loaded, every sound plays from them within the budget', () => {
+  const { a, ctx, check } = started();
+  const fake = (d) => { const b = ctx.createBuffer(1, Math.max(1, Math.round(d * 4000)), 4000); return b; };
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => fake(f.dur)));
+  const made0 = a.made;
+  for (const fam of Object.keys(FAMILIES)) for (const act of ['step', 'dig', 'break', 'place', 'land']) { materialSound(a, fam, act, { pos: { x: 1, y: 64, z: 0 }, height: 5 }); check(`sample ${fam} ${act}`); ctx.currentTime += 0.2; }
+  for (const name of Object.keys(SAMPLED)) { a.sfx(name, { pos: { x: 2, y: 64, z: 2 }, size: 4, dist: 6, def: {} }); check('sampled ' + name); ctx.currentTime += 0.3; }
+  a.mob('woolback', 'idle', 3); check('sheep');
+  // a sampled step costs 2-3 nodes (+ a panner), far below the synthesis
+  assert.ok((a.made - made0) / (Object.keys(FAMILIES).length * 5 + Object.keys(SAMPLED).length) < 8, 'samples are cheap');
+  // the bank never plays the same file twice in a row
+  let last = null; for (let k = 0; k < 40; k++) { const b = a.bank.pick('step_grass'); assert.notEqual(b, last); last = b; }
+});
+
+// fake worlds for the acoustic probe
+const box = (fill, w, h, d) => ({ get(x, y, z) { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return (x <= -w || x >= w || y <= 60 || y >= 60 + h || z <= -d || z >= d) ? fill : 0; }, skyExposed: () => false });
+test('the acoustic probe tells an open field, a stone cave, a wooden room and a wool room apart', () => {
+  const open = { get: (x, y) => (Math.floor(y) <= 60 ? B.grass : 0), skyExposed: () => true };
+  const cave = box(B.stone, 12, 14, 12), wood = box(B.oak_planks, 3, 4, 3), wool = box(B.white_wool, 3, 4, 3);
+  const r = {};
+  for (const [k, w] of Object.entries({ open, cave, wood, wool })) { const p = probe(w, 0.5, 62.6, 0.5); r[k] = { ...p, ...reverbParams(p) }; }
+  const deep = reverbParams(probe(cave, 0.5, 62.6, 0.5), { deep: 1 });
+  console.log('  ' + Object.entries(r).map(([k, v]) => `${k}: enc ${v.enclosure.toFixed(2)} free ${v.free.toFixed(1)} sky ${v.open.toFixed(2)} abs ${v.absorb.toFixed(2)} -> decay ${v.decay.toFixed(2)}s wet ${v.wet.toFixed(2)} pre ${(v.predelay * 1000).toFixed(0)}ms damp ${v.damp.toFixed(0)}Hz`).join('\n  '));
+  assert.ok(r.open.wet < 0.05 && r.open.open > 0.9, 'outdoors is almost dry');
+  assert.ok(r.cave.enclosure === 1 && r.wood.enclosure === 1 && r.wool.enclosure === 1);
+  assert.ok(r.cave.decay > 2 && r.cave.decay > r.wood.decay * 3, 'a big stone cavern rings long');
+  assert.ok(r.wood.decay > r.wool.decay && r.wood.decay < 1, 'a small wooden room is short');
+  assert.ok(r.wool.wet < r.wood.wet && r.wool.damp < r.wood.damp, 'soft rooms are drier and darker');
+  assert.ok(r.cave.damp < 6000 && r.wood.damp < 6000, 'caverns are dark, wooden rooms warm');
+  assert.ok(r.cave.predelay > r.wood.predelay, 'bigger rooms have later reflections');
+  assert.ok(deep.decay > r.cave.decay && deep.damp < r.cave.damp, 'the deep city is longer and darker still');
+  for (const v of Object.values(ABSORB)) assert.ok(v >= 0 && v <= 1);
+  const ir = makeIR(new Ctx(), 2, 3000); assert.ok(ir.length > 2 * 4000 && Number.isFinite(ir.getChannelData(0)[100]));
+});
+
+test('a positional sound positions its panner and plays nothing else', () => {
+  const { a, ctx } = started();
+  let placed = 0; const orig = a.place.bind(a); a.place = (...x) => { placed++; return orig(...x); };
+  const made = [];
+  const cp = ctx.createPanner.bind(ctx); ctx.createPanner = () => { const p = cp(); made.push(p); return p; };
+  a.sfx('hit', { pos: { x: 7, y: 64, z: -2 } });
+  assert.equal(placed, 0, 'no stray block-place sound');
+  assert.ok(made.length === 1 && made[0].positionX.value === 7 && made[0].positionZ.value === -2, 'panner at the source');
+});
+
+test('orb, pickup and explosion samples: classic orb pitch range, big blasts layer near and far', () => {
+  for (const n of ['orb', 'pickup', 'explosion', 'explosion_far']) assert.ok(MAN[n]?.files.length, n);
+  for (let k = 0; k < 200; k++) { const r = SAMPLED.xp({ size: 3 }).l[0][1] / 1.15; assert.ok(r >= 0.55 && r <= 1.25, 'orb pitch ' + r); }
+  assert.equal(SAMPLED.pop().l[0][0], 'pickup');
+  assert.deepEqual(SAMPLED.explode({ dist: 6, size: 4 }).l.map(x => x[0]), ['explosion', 'explosion_far']);
+  assert.deepEqual(SAMPLED.explode({ dist: 60, size: 4 }).l.map(x => x[0]), ['explosion_far']);
+  assert.ok(SAMPLED.explode({ dist: 6 }).bus === undefined, 'explosions go to the world bus (reverb), not UI');
 });

@@ -1,305 +1,308 @@
-// Mob voices: every mob type maps to an archetype (cow-like low moo, bleat, cluck, growl, meow, neigh, hums,
-// groans, rattles, hisses, roars...). An archetype is a few synth parts per kind (idle / hurt / death /
-// attack) plus a step style. Kinds that are missing are derived from idle (hurt: higher and shorter,
-// death: lower and longer), so no mob is ever silent.
+// Mob voices: every mob type maps to an archetype, an archetype is a few parts per kind (idle / hurt / death /
+// attack / yes / no) plus a step style. Animals are voiced: a sawtooth glottal source through a pair of vowel
+// formants (bandpass F1/F2, moving from one vowel to another) with a pitch contour and a breath of noise.
+// The undead are mostly filtered breath. Nothing is a bare oscillator beep. Missing kinds derive from idle
+// (hurt: higher and shorter, death: lower and longer), so no mob is silent.
 //
-// Parts: V = voiced (oscillator through formant filters), N = noise, G = ring (bells, metal), all with `at`
-// offset in seconds. Frequencies are for an adult; `pitch` scales them (babies, gel cube sizes).
+// Parts: V = voiced { f, mid [f, frac], to, dur, vo, voTo (vowels), breath, vib [rate, Hz], am [rate, depth] },
+//        N = noise { type, f, to, q, dur, grains, gap, buf, am }, G = ring (bells, metal), all with `at` offset.
 const V = (at, o) => ({ k: 'v', at, ...o }), N = (at, o) => ({ k: 'n', at, ...o }), G = (at, o) => ({ k: 'r', at, ...o });
-const SAW = 'sawtooth', TRI = 'triangle', SIN = 'sine', SQ = 'square';
+
+// adult vowel formants [F1, F2]; `size` in speak() shifts them (small creatures have higher formants)
+export const VOWELS = { a: [760, 1250], e: [520, 1800], i: [300, 2250], o: [520, 880], u: [330, 800], ae: [660, 1700], er: [480, 1350], m: [260, 1900], aw: [600, 1000] };
 
 export const ARCHETYPES = {
   moo: {
-    idle: [[V(0, { f: 118, mid: [130, 0.3], to: 92, dur: 1.3, w: SAW, form: [[420, 5], [880, 6]], vib: [4.5, 2], att: 0.18, g: 0.5 })],
-      [V(0, { f: 104, mid: [112, 0.5], to: 88, dur: 0.85, w: SAW, form: [[400, 5], [820, 6]], att: 0.12, g: 0.45 })]],
-    hurt: [[V(0, { f: 150, to: 110, dur: 0.35, w: SAW, form: [[450, 5], [950, 6]], att: 0.02, g: 0.55 })]],
-    death: [[V(0, { f: 122, to: 68, dur: 1.6, w: SAW, form: [[420, 5], [860, 6]], att: 0.05, g: 0.5 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 112, mid: [126, 0.3], to: 90, dur: 1.3, vo: 'm', voTo: 'o', breath: 0.25, vib: [4.5, 1.5], att: 0.2, g: 0.5 })],
+      [V(0, { f: 100, mid: [108, 0.5], to: 86, dur: 0.85, vo: 'm', voTo: 'u', breath: 0.2, att: 0.12, g: 0.45 })]],
+    hurt: [[V(0, { f: 150, to: 108, dur: 0.35, vo: 'o', voTo: 'u', breath: 0.3, att: 0.02, g: 0.5 })]],
+    death: [[V(0, { f: 120, to: 66, dur: 1.5, vo: 'o', voTo: 'u', breath: 0.35, att: 0.05, g: 0.45 })]],
+    size: 0.8, step: 'hoof',
   },
   bleat: {
-    idle: [[V(0, { f: 330, to: 300, dur: 0.65, w: SAW, form: [[700, 6], [1700, 8]], vib: [8, 22], am: [8, 0.45], att: 0.04, g: 0.38 })],
-      [V(0, { f: 360, to: 310, dur: 0.45, w: SAW, form: [[720, 6], [1800, 8]], vib: [9, 26], am: [9, 0.5], att: 0.03, g: 0.34 })]],
-    hurt: [[V(0, { f: 420, to: 340, dur: 0.25, w: SAW, form: [[760, 6], [1900, 8]], am: [11, 0.5], g: 0.42 })]],
-    death: [[V(0, { f: 340, to: 210, dur: 0.95, w: SAW, form: [[680, 6], [1600, 8]], vib: [7, 20], am: [7, 0.5], g: 0.38 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 300, to: 270, dur: 0.6, vo: 'e', voTo: 'ae', breath: 0.25, vib: [7.5, 14], am: [7.5, 0.4], att: 0.04, g: 0.38 })],
+      [V(0, { f: 330, to: 290, dur: 0.42, vo: 'ae', voTo: 'e', breath: 0.25, vib: [8, 16], am: [8, 0.45], att: 0.03, g: 0.34 })]],
+    hurt: [[V(0, { f: 380, to: 300, dur: 0.24, vo: 'ae', voTo: 'e', breath: 0.3, am: [10, 0.4], g: 0.4 })]],
+    death: [[V(0, { f: 320, to: 200, dur: 0.9, vo: 'e', voTo: 'u', breath: 0.3, vib: [6, 14], am: [6, 0.4], g: 0.36 })]],
+    size: 1, step: 'hoof',
   },
   goat: {
-    idle: [[V(0, { f: 255, mid: [290, 0.25], to: 230, dur: 0.75, w: SAW, form: [[620, 5], [1500, 6]], vib: [6, 30], am: [6, 0.5], att: 0.05, g: 0.36 }),
-      N(0, { type: 'bandpass', f: 1800, q: 1, dur: 0.55, att: 0.06, g: 0.1 })]],
-    hurt: [[V(0, { f: 330, to: 260, dur: 0.25, w: SAW, form: [[680, 5], [1600, 6]], am: [10, 0.4], g: 0.4 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 240, mid: [275, 0.25], to: 215, dur: 0.75, vo: 'ae', voTo: 'e', breath: 0.4, vib: [6, 20], am: [6, 0.45], att: 0.05, g: 0.36 })]],
+    hurt: [[V(0, { f: 310, to: 240, dur: 0.25, vo: 'ae', breath: 0.4, am: [9, 0.35], g: 0.4 })]],
+    size: 0.95, step: 'hoof',
   },
   oink: {
-    idle: [[V(0, { f: 140, to: 108, dur: 0.14, w: SAW, form: [[380, 4], [1100, 5]], am: [35, 0.6], att: 0.01, g: 0.45 }),
-      V(0.19, { f: 150, to: 112, dur: 0.12, w: SAW, form: [[380, 4], [1100, 5]], am: [35, 0.6], att: 0.01, g: 0.4 })],
-      [V(0, { f: 128, to: 100, dur: 0.22, w: SAW, form: [[360, 4], [1000, 5]], am: [30, 0.6], att: 0.02, g: 0.45 })]],
-    hurt: [[V(0, { f: 600, mid: [820, 0.3], to: 500, dur: 0.3, w: SAW, form: [[900, 4], [2200, 6]], g: 0.38 })]],
-    death: [[V(0, { f: 640, mid: [780, 0.2], to: 260, dur: 0.85, w: SAW, form: [[900, 4], [2000, 6]], g: 0.36 })]],
-    step: 'paw',
+    idle: [[V(0, { f: 130, to: 104, dur: 0.15, vo: 'u', voTo: 'er', breath: 0.4, am: [32, 0.55], att: 0.01, g: 0.45 }),
+      V(0.2, { f: 140, to: 108, dur: 0.12, vo: 'u', voTo: 'er', breath: 0.4, am: [32, 0.55], att: 0.01, g: 0.4 })],
+      [V(0, { f: 120, to: 96, dur: 0.24, vo: 'o', voTo: 'u', breath: 0.45, am: [28, 0.55], att: 0.02, g: 0.45 })]],
+    hurt: [[V(0, { f: 520, mid: [700, 0.3], to: 430, dur: 0.3, vo: 'i', voTo: 'e', breath: 0.3, g: 0.36 })]],
+    death: [[V(0, { f: 560, mid: [660, 0.2], to: 230, dur: 0.85, vo: 'i', voTo: 'u', breath: 0.3, g: 0.34 })]],
+    size: 1, step: 'paw',
   },
   cluck: {
-    idle: [[V(0, { f: 520, to: 380, dur: 0.05, w: SQ, form: [[950, 5], [2400, 7]], g: 0.26 }), V(0.11, { f: 540, to: 390, dur: 0.05, w: SQ, form: [[950, 5], [2400, 7]], g: 0.24 }),
-      V(0.19, { f: 500, to: 360, dur: 0.06, w: SQ, form: [[950, 5], [2400, 7]], g: 0.22 })],
-      [V(0, { f: 480, mid: [640, 0.6], to: 560, dur: 0.22, w: SQ, form: [[1000, 5], [2500, 7]], g: 0.22 })]],
-    hurt: [[V(0, { f: 900, to: 600, dur: 0.12, w: SQ, form: [[1200, 5], [2600, 7]], g: 0.3 }), N(0, { type: 'bandpass', f: 1400, q: 1, dur: 0.25, grains: 4, gap: 0.05, g: 0.25 })]],
-    death: [[V(0, { f: 820, to: 420, dur: 0.3, w: SQ, form: [[1100, 5], [2500, 7]], g: 0.28 }), N(0.05, { type: 'bandpass', f: 1200, q: 1, dur: 0.4, grains: 6, gap: 0.05, g: 0.25 })]],
-    step: 'tiny',
+    idle: [[V(0, { f: 420, to: 330, dur: 0.06, vo: 'aw', breath: 0.35, g: 0.28, env: 'perc' }), V(0.12, { f: 440, to: 340, dur: 0.06, vo: 'aw', breath: 0.35, g: 0.25, env: 'perc' }),
+      V(0.21, { f: 410, to: 320, dur: 0.07, vo: 'aw', breath: 0.35, g: 0.22, env: 'perc' })],
+      [V(0, { f: 400, mid: [560, 0.6], to: 500, dur: 0.24, vo: 'aw', voTo: 'ae', breath: 0.3, g: 0.24 })]],
+    hurt: [[V(0, { f: 720, to: 500, dur: 0.14, vo: 'ae', voTo: 'aw', breath: 0.35, g: 0.3 }), N(0, { type: 'bandpass', f: 1200, q: 0.8, dur: 0.3, grains: 4, gap: 0.06, buf: 'pink', g: 0.25 })]],
+    death: [[V(0, { f: 640, to: 340, dur: 0.32, vo: 'ae', voTo: 'u', breath: 0.35, g: 0.28 }), N(0.05, { type: 'bandpass', f: 1100, q: 0.8, dur: 0.45, grains: 6, gap: 0.06, buf: 'pink', g: 0.25 })]],
+    size: 1.6, step: 'tiny',
   },
   neigh: {
-    idle: [[V(0, { f: 520, mid: [960, 0.18], to: 400, dur: 1.15, w: SAW, form: [[800, 4], [2000, 6]], vib: [11, 60], att: 0.05, g: 0.32 })],
-      [N(0, { type: 'lowpass', f: 900, q: 0.6, dur: 0.38, att: 0.02, buf: 'pink', am: [32, 0.6], g: 0.5 })]],
-    hurt: [[V(0, { f: 720, to: 480, dur: 0.3, w: SAW, form: [[900, 4], [2100, 6]], vib: [12, 40], g: 0.36 })]],
-    death: [[V(0, { f: 640, mid: [800, 0.15], to: 230, dur: 1.5, w: SAW, form: [[800, 4], [1900, 6]], vib: [9, 50], g: 0.34 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 480, mid: [860, 0.18], to: 380, dur: 1.15, vo: 'i', voTo: 'ae', breath: 0.35, vib: [10, 40], att: 0.05, g: 0.32 })],
+      [N(0, { type: 'lowpass', f: 900, q: 0, dur: 0.38, att: 0.02, buf: 'pink', am: [30, 0.6], g: 0.5 })]],
+    hurt: [[V(0, { f: 660, to: 440, dur: 0.3, vo: 'i', voTo: 'e', breath: 0.35, vib: [12, 30], g: 0.36 })]],
+    death: [[V(0, { f: 600, mid: [740, 0.15], to: 220, dur: 1.5, vo: 'i', voTo: 'o', breath: 0.4, vib: [8, 35], g: 0.34 })]],
+    size: 0.85, step: 'hoof',
   },
   rabbit: {
-    idle: [[N(0, { type: 'highpass', f: 2600, q: 0.8, dur: 0.18, grains: 3, gap: 0.06, g: 0.25 })]],
-    hurt: [[V(0, { f: 1800, to: 1350, dur: 0.1, w: SIN, g: 0.25 })]],
-    death: [[V(0, { f: 1900, to: 900, dur: 0.35, w: TRI, g: 0.22 })]],
-    step: 'tiny',
+    idle: [[N(0, { type: 'highpass', f: 2600, q: 0, dur: 0.18, grains: 3, gap: 0.07, buf: 'pink', g: 0.22 })]],
+    hurt: [[V(0, { f: 900, to: 720, dur: 0.1, vo: 'i', breath: 0.4, g: 0.25 })]],
+    death: [[V(0, { f: 950, to: 520, dur: 0.32, vo: 'i', voTo: 'e', breath: 0.4, g: 0.22 })]],
+    size: 2, step: 'tiny',
   },
   wolf: {
     idle: [[N(0, { type: 'bandpass', f: 1100, q: 1, dur: 0.7, grains: 4, gap: 0.17, buf: 'pink', g: 0.28 })],
-      [V(0, { f: 700, mid: [960, 0.5], to: 740, dur: 0.85, w: SIN, form: [[1000, 3]], vib: [6, 14], att: 0.08, g: 0.22 })],
-      [V(0, { f: 330, to: 210, dur: 0.12, w: SAW, form: [[600, 3], [1500, 4]], g: 0.45 }), N(0, { type: 'bandpass', f: 900, q: 1, dur: 0.1, g: 0.25 })]],
-    attack: [[V(0, { f: 86, to: 80, dur: 0.65, w: SAW, form: [[450, 3], [1100, 5]], am: [28, 0.7], att: 0.04, g: 0.45 })]],
-    hurt: [[V(0, { f: 920, to: 600, dur: 0.16, w: SAW, form: [[1200, 3], [2400, 5]], g: 0.32 })]],
-    death: [[V(0, { f: 820, mid: [900, 0.2], to: 300, dur: 1.1, w: SIN, form: [[1000, 3]], vib: [5, 18], g: 0.26 })]],
-    step: 'paw',
+      [V(0, { f: 560, mid: [760, 0.5], to: 600, dur: 0.85, vo: 'i', voTo: 'u', breath: 0.35, vib: [6, 10], att: 0.08, g: 0.24 })],
+      [V(0, { f: 300, to: 200, dur: 0.13, vo: 'aw', voTo: 'u', breath: 0.5, g: 0.45, env: 'perc' })]],
+    attack: [[V(0, { f: 82, to: 78, dur: 0.65, vo: 'er', voTo: 'aw', breath: 0.5, am: [26, 0.65], att: 0.04, g: 0.45 })]],
+    hurt: [[V(0, { f: 760, to: 520, dur: 0.16, vo: 'i', voTo: 'e', breath: 0.4, g: 0.32 })]],
+    death: [[V(0, { f: 680, mid: [740, 0.2], to: 260, dur: 1.1, vo: 'i', voTo: 'u', breath: 0.4, vib: [5, 12], g: 0.26 })]],
+    size: 1.05, step: 'paw',
   },
   cat: {
-    idle: [[V(0, { f: 520, mid: [720, 0.4], to: 460, dur: 0.7, w: SAW, form: [[600, 5], [1900, 7]], formTo: [[1000, 5], [1300, 7]], att: 0.05, g: 0.28 })],
-      [N(0, { type: 'lowpass', f: 320, q: 1, buf: 'brown', dur: 1.6, att: 0.2, am: [26, 0.85], g: 0.5 })]],
-    attack: [[N(0, { type: 'highpass', f: 3400, q: 0.7, dur: 0.5, att: 0.03, g: 0.32 })]],
-    hurt: [[V(0, { f: 800, to: 620, dur: 0.22, w: SAW, form: [[900, 5], [2000, 7]], g: 0.3 })]],
-    death: [[V(0, { f: 640, mid: [700, 0.2], to: 330, dur: 0.9, w: SAW, form: [[700, 5], [1700, 7]], formTo: [[500, 5], [1200, 7]], g: 0.26 })]],
-    step: 'paw',
+    idle: [[V(0, { f: 480, mid: [660, 0.4], to: 420, dur: 0.7, vo: 'i', voTo: 'aw', breath: 0.25, att: 0.05, g: 0.28 })],
+      [N(0, { type: 'lowpass', f: 320, q: 0, buf: 'brown', dur: 1.6, att: 0.2, am: [26, 0.85], g: 0.5 })]],
+    attack: [[N(0, { type: 'highpass', f: 3200, q: 0, dur: 0.5, att: 0.03, buf: 'pink', g: 0.3 })]],
+    hurt: [[V(0, { f: 700, to: 560, dur: 0.22, vo: 'ae', voTo: 'aw', breath: 0.3, g: 0.3 })]],
+    death: [[V(0, { f: 580, mid: [640, 0.2], to: 300, dur: 0.9, vo: 'i', voTo: 'u', breath: 0.3, g: 0.26 })]],
+    size: 1.4, step: 'paw',
   },
   fox: {
-    idle: [[V(0, { f: 900, to: 680, dur: 0.12, w: SAW, form: [[1300, 4], [2600, 6]], g: 0.26 }), V(0.2, { f: 940, to: 700, dur: 0.11, w: SAW, form: [[1300, 4], [2600, 6]], g: 0.22 })],
-      [V(0, { f: 1150, mid: [1500, 0.3], to: 900, dur: 0.5, w: SAW, form: [[1500, 4], [3000, 6]], vib: [9, 30], g: 0.2 })]],
-    step: 'paw',
+    idle: [[V(0, { f: 760, to: 580, dur: 0.12, vo: 'ae', voTo: 'aw', breath: 0.4, g: 0.26, env: 'perc' }), V(0.2, { f: 790, to: 600, dur: 0.11, vo: 'ae', voTo: 'aw', breath: 0.4, g: 0.22, env: 'perc' })],
+      [V(0, { f: 980, mid: [1250, 0.3], to: 760, dur: 0.5, vo: 'i', voTo: 'ae', breath: 0.45, vib: [9, 20], g: 0.2 })]],
+    size: 1.4, step: 'paw',
   },
   bee: {
-    idle: [[V(0, { f: 205, to: 225, dur: 1.2, w: SAW, form: [[900, 1.5], [2200, 3]], vib: [9, 8], am: [52, 0.35], att: 0.25, g: 0.16 })]],
-    hurt: [[V(0, { f: 300, to: 260, dur: 0.25, w: SAW, form: [[1000, 1.5]], am: [60, 0.4], g: 0.2 })]],
-    death: [[V(0, { f: 260, to: 120, dur: 0.6, w: SAW, form: [[900, 1.5]], am: [50, 0.4], g: 0.18 })]],
-    step: null,
+    idle: [[V(0, { f: 205, to: 225, dur: 1.2, vo: 'er', breath: 0.15, vib: [9, 6], am: [48, 0.3], att: 0.25, g: 0.14 })]],
+    hurt: [[V(0, { f: 290, to: 250, dur: 0.25, vo: 'er', am: [56, 0.35], g: 0.18 })]],
+    death: [[V(0, { f: 250, to: 120, dur: 0.6, vo: 'er', voTo: 'u', am: [48, 0.35], g: 0.16 })]],
+    size: 1.6, step: null,
   },
   fish: {
-    idle: [[V(0, { f: 600, to: 1200, dur: 0.05, w: SIN, g: 0.14 }), V(0.12, { f: 700, to: 1350, dur: 0.045, w: SIN, g: 0.1 })]],
-    hurt: [[N(0, { type: 'lowpass', f: 750, q: 1, dur: 0.08, buf: 'pink', g: 0.5 }), V(0, { f: 300, to: 180, dur: 0.06, w: SIN, g: 0.2 })]],
-    death: [[N(0, { type: 'lowpass', f: 700, q: 1, dur: 0.3, grains: 3, gap: 0.1, buf: 'pink', g: 0.45 })]],
+    idle: [[N(0, { type: 'bandpass', f: 500, to: 1150, q: 12, dur: 0.06, g: 0.25 }), N(0.13, { type: 'bandpass', f: 600, to: 1300, q: 12, dur: 0.05, g: 0.18 })]],
+    hurt: [[N(0, { type: 'lowpass', f: 750, q: 0, dur: 0.08, buf: 'pink', g: 0.5 })]],
+    death: [[N(0, { type: 'lowpass', f: 700, q: 0, dur: 0.3, grains: 3, gap: 0.1, buf: 'pink', g: 0.45 })]],
     step: null,
   },
   puffer: {
-    idle: [[N(0, { type: 'lowpass', f: 450, to: 1600, q: 1, dur: 0.3, buf: 'pink', att: 0.1, g: 0.35 }), V(0.25, { f: 500, to: 900, dur: 0.06, w: SIN, g: 0.12 })]],
-    hurt: [[N(0, { type: 'lowpass', f: 1600, to: 400, q: 1, dur: 0.35, buf: 'pink', g: 0.4 })]],
+    idle: [[N(0, { type: 'lowpass', f: 450, to: 1600, q: 0, dur: 0.3, buf: 'pink', att: 0.1, g: 0.35 }), N(0.25, { type: 'bandpass', f: 500, to: 900, q: 12, dur: 0.06, g: 0.2 })]],
+    hurt: [[N(0, { type: 'lowpass', f: 1600, to: 400, q: 0, dur: 0.35, buf: 'pink', g: 0.4 })]],
     step: null,
   },
+  // the undead: breath through a mouth shape, a low rough voice underneath
   groan: {
-    idle: [[V(0, { f: 82, mid: [96, 0.4], to: 70, dur: 1.4, w: SAW, form: [[380, 4], [750, 5]], vib: [3, 4], att: 0.25, g: 0.42 }),
-      N(0.05, { type: 'bandpass', f: 900, q: 1, dur: 1.2, att: 0.3, g: 0.1 })],
-      [V(0, { f: 92, mid: [80, 0.6], to: 84, dur: 0.9, w: SAW, form: [[400, 4], [800, 5]], am: [6, 0.4], att: 0.15, g: 0.4 })]],
-    attack: [[V(0, { f: 104, mid: [132, 0.3], to: 86, dur: 0.5, w: SAW, form: [[420, 4], [880, 5]], am: [20, 0.4], att: 0.03, g: 0.45 })]],
-    hurt: [[V(0, { f: 112, to: 80, dur: 0.3, w: SAW, form: [[420, 4], [860, 5]], att: 0.02, g: 0.45 })]],
-    death: [[V(0, { f: 92, to: 44, dur: 1.8, w: SAW, form: [[380, 4], [720, 5]], vib: [3, 5], g: 0.42 }), N(0.1, { type: 'bandpass', f: 800, q: 1, dur: 1.4, g: 0.08 })]],
-    step: 'shuffle',
+    idle: [[N(0, { type: 'bandpass', f: 520, to: 420, q: 3, dur: 1.4, att: 0.3, buf: 'pink', hold: true, g: 0.55 }), N(0, { type: 'bandpass', f: 880, to: 780, q: 4, dur: 1.3, att: 0.35, buf: 'pink', hold: true, g: 0.3 }),
+      V(0.05, { f: 80, mid: [92, 0.4], to: 68, dur: 1.3, vo: 'o', voTo: 'u', breath: 0.3, vib: [3, 3], am: [11, 0.4], att: 0.3, g: 0.22 })],
+      [N(0, { type: 'bandpass', f: 480, q: 3, dur: 0.9, att: 0.2, buf: 'pink', am: [6, 0.5], hold: true, g: 0.55 }), V(0, { f: 88, mid: [78, 0.6], to: 82, dur: 0.9, vo: 'aw', voTo: 'o', am: [9, 0.4], att: 0.15, g: 0.2 })]],
+    attack: [[N(0, { type: 'bandpass', f: 650, q: 2.5, dur: 0.5, att: 0.03, buf: 'pink', g: 0.5 }), V(0, { f: 100, mid: [126, 0.3], to: 84, dur: 0.5, vo: 'aw', breath: 0.4, am: [18, 0.4], att: 0.03, g: 0.3 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 600, q: 2.5, dur: 0.3, att: 0.02, buf: 'pink', g: 0.5 }), V(0, { f: 108, to: 78, dur: 0.3, vo: 'aw', breath: 0.4, g: 0.3 })]],
+    death: [[N(0, { type: 'bandpass', f: 560, to: 300, q: 3, dur: 1.8, att: 0.05, buf: 'pink', hold: true, g: 0.55 }), V(0.1, { f: 88, to: 42, dur: 1.7, vo: 'o', voTo: 'u', breath: 0.3, vib: [3, 4], g: 0.25 })]],
+    size: 0.9, step: 'shuffle',
   },
   husk: {
-    idle: [[V(0, { f: 76, mid: [88, 0.4], to: 66, dur: 1.3, w: SAW, form: [[500, 3], [1000, 4]], vib: [3, 4], att: 0.2, g: 0.38 }),
-      N(0, { type: 'highpass', f: 1800, q: 0.7, dur: 1.2, att: 0.3, g: 0.14 })]],
-    step: 'shuffle',
+    idle: [[N(0, { type: 'bandpass', f: 1400, to: 1100, q: 2, dur: 1.3, att: 0.3, buf: 'white', hold: true, g: 0.3 }), N(0, { type: 'bandpass', f: 560, q: 3, dur: 1.3, att: 0.3, buf: 'pink', hold: true, g: 0.4 }),
+      V(0, { f: 72, mid: [84, 0.4], to: 62, dur: 1.2, vo: 'aw', breath: 0.5, am: [10, 0.4], att: 0.25, g: 0.18 })]],
+    size: 0.9, step: 'shuffle',
   },
   drowned: {
-    idle: [[V(0, { f: 88, mid: [98, 0.4], to: 74, dur: 1.3, w: SAW, form: [[360, 4], [700, 5]], am: [18, 0.55], att: 0.2, g: 0.38 }),
-      V(0.4, { f: 500, to: 1000, dur: 0.05, w: SIN, g: 0.1 }), V(0.7, { f: 600, to: 1150, dur: 0.05, w: SIN, g: 0.08 })]],
-    step: 'shuffle',
+    idle: [[N(0, { type: 'bandpass', f: 460, q: 3, dur: 1.3, att: 0.25, buf: 'pink', am: [16, 0.55], hold: true, g: 0.5 }), V(0, { f: 86, mid: [96, 0.4], to: 72, dur: 1.2, vo: 'u', breath: 0.3, am: [18, 0.5], att: 0.2, g: 0.2 }),
+      N(0.45, { type: 'bandpass', f: 500, to: 1000, q: 12, dur: 0.06, g: 0.2 }), N(0.75, { type: 'bandpass', f: 600, to: 1150, q: 12, dur: 0.05, g: 0.16 })]],
+    size: 0.9, step: 'shuffle',
   },
   rattle: {
-    idle: [[N(0, { type: 'bandpass', f: 2400, q: 4, dur: 0.42, grains: 7, gap: 0.045, g: 0.48 }), V(0, { f: 720, to: 600, dur: 0.04, w: TRI, g: 0.18 })]],
-    hurt: [[N(0, { type: 'bandpass', f: 2600, q: 3, dur: 0.2, grains: 4, gap: 0.035, g: 0.55 }), V(0, { f: 820, to: 520, dur: 0.06, w: TRI, g: 0.22 })]],
-    death: [[N(0, { type: 'bandpass', f: 2200, q: 3, dur: 0.9, grains: 14, gap: 0.055, g: 0.5 }), V(0.5, { f: 160, to: 80, dur: 0.12, w: SIN, g: 0.3 })]],
+    idle: [[N(0, { type: 'bandpass', f: 2200, q: 3, dur: 0.42, grains: 7, gap: 0.045, buf: 'pink', g: 0.45 }), N(0, { type: 'lowpass', f: 900, q: 0, dur: 0.05, g: 0.25 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 2400, q: 2.5, dur: 0.2, grains: 4, gap: 0.035, buf: 'pink', g: 0.5 }), N(0, { type: 'lowpass', f: 1100, q: 0, dur: 0.06, g: 0.3 })]],
+    death: [[N(0, { type: 'bandpass', f: 2000, q: 2.5, dur: 0.9, grains: 14, gap: 0.055, buf: 'pink', g: 0.45 }), N(0.5, { type: 'lowpass', f: 300, q: 0, dur: 0.15, buf: 'brown', g: 0.5 })]],
     step: 'bone',
   },
   frostbones: {
-    idle: [[N(0, { type: 'bandpass', f: 2700, q: 4, dur: 0.4, grains: 6, gap: 0.045, g: 0.42 }), G(0.05, { f: 2800, ratios: [1, 1.5], dur: 0.35, g: 0.05 })]],
+    idle: [[N(0, { type: 'bandpass', f: 2600, q: 3, dur: 0.4, grains: 6, gap: 0.045, buf: 'pink', g: 0.4 }), G(0.05, { f: 2800, ratios: [1, 1.5], dur: 0.3, g: 0.03 })]],
     step: 'bone',
   },
   bogbones: {
-    idle: [[N(0, { type: 'bandpass', f: 1500, q: 2, dur: 0.42, grains: 6, gap: 0.05, g: 0.42 }), V(0.1, { f: 180, to: 90, dur: 0.14, w: SIN, g: 0.2 })]],
+    idle: [[N(0, { type: 'bandpass', f: 1400, q: 2, dur: 0.42, grains: 6, gap: 0.05, buf: 'pink', g: 0.42 }), N(0.1, { type: 'lowpass', f: 500, q: 0, dur: 0.14, buf: 'brown', g: 0.35 })]],
     step: 'bone',
   },
   charbones: {
-    idle: [[N(0, { type: 'bandpass', f: 2100, q: 3, dur: 0.4, grains: 6, gap: 0.05, g: 0.42 }), N(0.05, { type: 'highpass', f: 3000, q: 0.7, dur: 0.4, grains: 5, gap: 0.06, g: 0.2 })]],
+    idle: [[N(0, { type: 'bandpass', f: 2000, q: 2.5, dur: 0.4, grains: 6, gap: 0.05, buf: 'pink', g: 0.4 }), N(0.05, { type: 'highpass', f: 3000, q: 0, dur: 0.4, grains: 5, gap: 0.06, g: 0.15 })]],
     step: 'bone',
   },
   spider: {
-    idle: [[N(0, { type: 'bandpass', f: 3200, q: 2, dur: 0.7, att: 0.15, g: 0.3 }), N(0.25, { type: 'bandpass', f: 5000, q: 5, dur: 0.25, grains: 6, gap: 0.03, g: 0.26 })]],
-    hurt: [[N(0, { type: 'bandpass', f: 3800, q: 2, dur: 0.25, att: 0.01, g: 0.4 })]],
-    death: [[N(0, { type: 'bandpass', f: 3000, to: 1200, q: 2, dur: 1.1, att: 0.02, g: 0.35 }), N(0.3, { type: 'bandpass', f: 4500, q: 5, dur: 0.6, grains: 10, gap: 0.05, g: 0.22 })]],
-    attack: [[N(0, { type: 'bandpass', f: 4200, q: 3, dur: 0.18, att: 0.01, g: 0.38 })]],
+    idle: [[N(0, { type: 'bandpass', f: 3000, q: 1.5, dur: 0.7, att: 0.15, buf: 'pink', hold: true, g: 0.28 }), N(0.25, { type: 'bandpass', f: 4500, q: 4, dur: 0.25, grains: 6, gap: 0.03, g: 0.22 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 3500, q: 1.5, dur: 0.25, att: 0.01, buf: 'pink', g: 0.38 })]],
+    death: [[N(0, { type: 'bandpass', f: 2800, to: 1100, q: 1.5, dur: 1.1, att: 0.02, buf: 'pink', g: 0.34 }), N(0.3, { type: 'bandpass', f: 4200, q: 4, dur: 0.6, grains: 10, gap: 0.05, g: 0.2 })]],
+    attack: [[N(0, { type: 'bandpass', f: 3800, q: 2, dur: 0.18, att: 0.01, buf: 'pink', g: 0.36 })]],
     step: 'claw',
   },
   mite: {
-    idle: [[N(0, { type: 'bandpass', f: 5500, q: 6, dur: 0.3, grains: 9, gap: 0.025, g: 0.25 })]],
-    hurt: [[N(0, { type: 'bandpass', f: 6000, q: 4, dur: 0.12, grains: 3, gap: 0.02, g: 0.3 })]],
+    idle: [[N(0, { type: 'bandpass', f: 5000, q: 5, dur: 0.3, grains: 9, gap: 0.025, g: 0.22 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 5500, q: 3, dur: 0.12, grains: 3, gap: 0.02, g: 0.28 })]],
     step: 'claw',
   },
   bloomer: {
-    idle: [[N(0, { type: 'highpass', f: 2000, q: 0.7, dur: 0.45, grains: 3, gap: 0.12, buf: 'pink', g: 0.25 })]],
-    hurt: [[N(0, { type: 'highpass', f: 1800, q: 0.7, dur: 0.2, grains: 2, gap: 0.05, g: 0.35 }), V(0, { f: 300, to: 200, dur: 0.06, w: SIN, g: 0.2 })]],
+    idle: [[N(0, { type: 'highpass', f: 2000, q: 0, dur: 0.45, grains: 3, gap: 0.12, buf: 'pink', g: 0.25 })]],
+    hurt: [[N(0, { type: 'highpass', f: 1800, q: 0, dur: 0.2, grains: 2, gap: 0.05, buf: 'pink', g: 0.35 }), N(0, { type: 'lowpass', f: 400, q: 0, dur: 0.06, buf: 'brown', g: 0.3 })]],
     death: [[N(0, { type: 'bandpass', f: 1500, to: 400, q: 0.8, dur: 0.9, buf: 'pink', g: 0.3 })]],
     step: 'grassy',
   },
   imp: {
-    idle: [[V(0, { f: 640, mid: [900, 0.4], to: 700, dur: 0.6, w: TRI, form: [[1200, 2]], vib: [7, 30], att: 0.06, g: 0.24 }),
-      N(0, { type: 'highpass', f: 3000, q: 0.7, dur: 0.5, grains: 5, gap: 0.08, g: 0.16 })]],
-    hurt: [[V(0, { f: 1100, to: 760, dur: 0.2, w: TRI, form: [[1500, 2]], g: 0.28 })]],
-    death: [[V(0, { f: 900, to: 220, dur: 0.9, w: TRI, form: [[1200, 2]], g: 0.24 }), N(0.1, { type: 'highpass', f: 2500, to: 600, q: 0.7, dur: 0.9, g: 0.16 })]],
-    step: null,
+    idle: [[V(0, { f: 560, mid: [780, 0.4], to: 620, dur: 0.6, vo: 'i', voTo: 'e', breath: 0.5, vib: [7, 20], att: 0.06, g: 0.22 }),
+      N(0, { type: 'highpass', f: 3000, q: 0, dur: 0.5, grains: 5, gap: 0.08, g: 0.14 })]],
+    hurt: [[V(0, { f: 900, to: 640, dur: 0.2, vo: 'i', breath: 0.5, g: 0.26 })]],
+    death: [[V(0, { f: 780, to: 200, dur: 0.9, vo: 'i', voTo: 'u', breath: 0.5, g: 0.22 }), N(0.1, { type: 'highpass', f: 2500, to: 600, q: 0, dur: 0.9, g: 0.14 })]],
+    size: 1.3, step: null,
   },
   slime: {
-    idle: [[V(0, { f: 230, to: 120, dur: 0.15, w: SIN, g: 0.38 }), N(0, { type: 'lowpass', f: 650, q: 1.2, dur: 0.12, buf: 'pink', g: 0.36 })]],
-    hurt: [[V(0, { f: 320, to: 170, dur: 0.12, w: SIN, g: 0.38 }), N(0, { type: 'lowpass', f: 800, q: 1.2, dur: 0.1, buf: 'pink', g: 0.36 })]],
-    death: [[V(0, { f: 260, to: 70, dur: 0.4, w: SIN, g: 0.4 }), N(0, { type: 'lowpass', f: 900, to: 250, q: 1.2, dur: 0.35, buf: 'pink', g: 0.4 })]],
+    idle: [[N(0, { type: 'lowpass', f: 650, to: 300, q: 4, dur: 0.14, buf: 'pink', g: 0.45 }), N(0.02, { type: 'bandpass', f: 260, to: 140, q: 6, dur: 0.12, buf: 'brown', g: 0.4 })]],
+    hurt: [[N(0, { type: 'lowpass', f: 900, to: 380, q: 4, dur: 0.12, buf: 'pink', g: 0.45 }), N(0, { type: 'bandpass', f: 340, to: 180, q: 6, dur: 0.1, buf: 'brown', g: 0.4 })]],
+    death: [[N(0, { type: 'lowpass', f: 900, to: 200, q: 4, dur: 0.4, buf: 'pink', g: 0.45 }), N(0.05, { type: 'bandpass', f: 280, to: 80, q: 6, dur: 0.35, buf: 'brown', g: 0.4 })]],
     step: 'slime',
   },
   magma: {
-    idle: [[V(0, { f: 160, to: 80, dur: 0.18, w: SIN, g: 0.4 }), N(0, { type: 'lowpass', f: 450, q: 1.2, dur: 0.14, buf: 'brown', g: 0.4 }), N(0.05, { type: 'highpass', f: 4200, q: 0.6, dur: 0.25, g: 0.14 })]],
+    idle: [[N(0, { type: 'lowpass', f: 450, to: 220, q: 4, dur: 0.16, buf: 'brown', g: 0.45 }), N(0.05, { type: 'highpass', f: 4200, q: 0, dur: 0.25, g: 0.12 })]],
     step: 'slime',
   },
   warp: {
-    idle: [[V(0, { f: 180, to: 540, dur: 0.7, w: SIN, vib: [14, 40], g: 0.26 }), V(0, { f: 184, to: 62, dur: 0.7, w: TRI, g: 0.18 })],
-      [V(0, { f: 120, mid: [90, 0.5], to: 140, dur: 1.1, w: TRI, form: [[500, 3]], vib: [4, 12], att: 0.2, g: 0.22 })]],
-    hurt: [[V(0, { f: 400, mid: [720, 0.2], to: 300, dur: 0.6, w: SAW, form: [[900, 3], [2500, 5]], vib: [20, 60], g: 0.28 })]],
-    death: [[V(0, { f: 520, mid: [700, 0.1], to: 70, dur: 1.7, w: SAW, form: [[900, 3], [2200, 5]], vib: [18, 50], g: 0.28 })]],
-    step: 'soft',
+    idle: [[V(0, { f: 150, to: 260, dur: 0.75, vo: 'o', voTo: 'u', breath: 0.4, vib: [12, 25], g: 0.26 }), N(0, { type: 'bandpass', f: 400, to: 1600, q: 5, dur: 0.75, att: 0.2, buf: 'pink', g: 0.25 })],
+      [V(0, { f: 110, mid: [86, 0.5], to: 130, dur: 1.1, vo: 'u', voTo: 'o', breath: 0.35, vib: [4, 8], att: 0.2, g: 0.22 })]],
+    hurt: [[V(0, { f: 340, mid: [600, 0.2], to: 260, dur: 0.6, vo: 'ae', voTo: 'i', breath: 0.4, vib: [18, 40], g: 0.28 })]],
+    death: [[V(0, { f: 440, mid: [600, 0.1], to: 70, dur: 1.7, vo: 'ae', voTo: 'u', breath: 0.4, vib: [16, 35], g: 0.28 })]],
+    size: 0.85, step: 'soft',
   },
   roar: {
-    idle: [[V(0, { f: 52, mid: [62, 0.35], to: 44, dur: 2.6, w: SAW, form: [[300, 3], [620, 4]], vib: [5, 3], am: [13, 0.35], att: 0.4, g: 0.62 }),
-      V(0, { f: 78, mid: [93, 0.35], to: 66, dur: 2.4, w: SAW, form: [[420, 4]], att: 0.45, g: 0.3 }),
-      N(0, { type: 'lowpass', f: 480, q: 0.8, dur: 2.4, buf: 'brown', att: 0.4, g: 0.4 })]],
-    hurt: [[V(0, { f: 70, to: 52, dur: 0.7, w: SAW, form: [[320, 3], [660, 4]], am: [16, 0.4], att: 0.05, g: 0.6 })]],
-    death: [[V(0, { f: 64, mid: [74, 0.15], to: 28, dur: 4, w: SAW, form: [[300, 3], [600, 4]], vib: [3, 4], am: [9, 0.4], att: 0.1, g: 0.6 }),
-      N(0.2, { type: 'lowpass', f: 300, to: 80, q: 0.8, dur: 4, buf: 'brown', g: 0.5 })]],
-    step: 'heavy',
+    idle: [[V(0, { f: 50, mid: [60, 0.35], to: 42, dur: 2.6, vo: 'aw', voTo: 'o', breath: 0.5, vib: [5, 2], am: [12, 0.35], att: 0.4, g: 0.55 }),
+      V(0, { f: 75, mid: [90, 0.35], to: 64, dur: 2.4, vo: 'o', breath: 0.2, att: 0.45, g: 0.28 }),
+      N(0, { type: 'lowpass', f: 480, q: 0, dur: 2.4, buf: 'brown', att: 0.4, hold: true, g: 0.4 })]],
+    hurt: [[V(0, { f: 68, to: 50, dur: 0.7, vo: 'aw', breath: 0.5, am: [15, 0.4], att: 0.05, g: 0.55 })]],
+    death: [[V(0, { f: 62, mid: [72, 0.15], to: 28, dur: 4, vo: 'aw', voTo: 'u', breath: 0.5, vib: [3, 3], am: [9, 0.4], att: 0.1, g: 0.55 }),
+      N(0.2, { type: 'lowpass', f: 300, to: 80, q: 0, dur: 4, buf: 'brown', hold: true, g: 0.5 })]],
+    size: 0.6, step: 'heavy',
   },
   triad: {
-    idle: [[V(0, { f: 70, mid: [78, 0.4], to: 62, dur: 1.8, w: SAW, form: [[350, 3]], am: [9, 0.4], att: 0.3, g: 0.34 }),
-      V(0.08, { f: 105, mid: [118, 0.4], to: 93, dur: 1.7, w: SAW, form: [[480, 3]], am: [11, 0.4], att: 0.3, g: 0.26 }),
-      V(0.16, { f: 140, mid: [158, 0.4], to: 124, dur: 1.6, w: SAW, form: [[620, 3]], am: [13, 0.4], att: 0.3, g: 0.2 })]],
-    hurt: [[N(0, { type: 'bandpass', f: 1800, q: 1, dur: 0.5, att: 0.02, g: 0.35 }), V(0, { f: 95, to: 70, dur: 0.5, w: SAW, form: [[400, 3]], g: 0.4 })]],
-    step: null,
+    idle: [[V(0, { f: 70, mid: [78, 0.4], to: 62, dur: 1.8, vo: 'o', breath: 0.4, am: [9, 0.4], att: 0.3, g: 0.3 }),
+      V(0.08, { f: 105, mid: [118, 0.4], to: 93, dur: 1.7, vo: 'aw', breath: 0.4, am: [11, 0.4], att: 0.3, g: 0.24 }),
+      V(0.16, { f: 140, mid: [158, 0.4], to: 124, dur: 1.6, vo: 'u', breath: 0.4, am: [13, 0.4], att: 0.3, g: 0.18 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 1600, q: 1, dur: 0.5, att: 0.02, buf: 'pink', g: 0.35 }), V(0, { f: 95, to: 70, dur: 0.5, vo: 'aw', breath: 0.4, g: 0.35 })]],
+    size: 0.7, step: null,
   },
   listener: {
-    idle: [[V(0, { f: 55, to: 40, dur: 0.14, w: SIN, g: 0.6 }), V(0.24, { f: 50, to: 38, dur: 0.16, w: SIN, g: 0.5 }),
-      N(0.5, { type: 'bandpass', f: 900, q: 3, dur: 0.6, grains: 6, gap: 0.09, g: 0.22 })]],
-    attack: [[V(0, { f: 70, mid: [84, 0.3], to: 55, dur: 1.1, w: SAW, form: [[320, 3], [700, 4]], am: [22, 0.45], att: 0.08, g: 0.6 }),
-      N(0, { type: 'lowpass', f: 600, q: 0.8, dur: 1, buf: 'brown', att: 0.08, g: 0.4 })]],
-    hurt: [[V(0, { f: 78, to: 58, dur: 0.5, w: SAW, form: [[320, 3], [700, 4]], am: [18, 0.4], g: 0.55 })]],
-    step: 'heavy',
+    idle: [[N(0, { type: 'lowpass', f: 120, q: 0, dur: 0.14, buf: 'brown', g: 0.8 }), N(0.26, { type: 'lowpass', f: 110, q: 0, dur: 0.16, buf: 'brown', g: 0.7 }),
+      N(0.5, { type: 'bandpass', f: 900, q: 3, dur: 0.6, grains: 6, gap: 0.09, g: 0.2 })]],
+    attack: [[V(0, { f: 68, mid: [82, 0.3], to: 54, dur: 1.1, vo: 'aw', voTo: 'o', breath: 0.5, am: [20, 0.45], att: 0.08, g: 0.55 }),
+      N(0, { type: 'lowpass', f: 600, q: 0, dur: 1, buf: 'brown', att: 0.08, g: 0.4 })]],
+    hurt: [[V(0, { f: 76, to: 56, dur: 0.5, vo: 'aw', breath: 0.5, am: [16, 0.4], g: 0.5 })]],
+    size: 0.6, step: 'heavy',
   },
   crone: {
-    idle: [[V(0, { f: 330, mid: [390, 0.3], to: 300, dur: 0.9, w: SAW, form: [[700, 6], [1800, 8]], am: [7, 0.7], att: 0.03, g: 0.24 })],
-      [V(0, { f: 260, mid: [300, 0.5], to: 250, dur: 1.1, w: SAW, form: [[600, 7], [2000, 9]], att: 0.15, g: 0.2 })]],
-    hurt: [[V(0, { f: 500, to: 380, dur: 0.25, w: SAW, form: [[800, 6], [1900, 8]], g: 0.3 })]],
-    step: 'shuffle',
+    idle: [[V(0, { f: 300, mid: [360, 0.3], to: 280, dur: 0.9, vo: 'e', voTo: 'ae', breath: 0.4, am: [7, 0.65], att: 0.03, g: 0.24 })],
+      [V(0, { f: 240, mid: [280, 0.5], to: 230, dur: 1.1, vo: 'm', voTo: 'u', breath: 0.3, att: 0.15, g: 0.2 })]],
+    hurt: [[V(0, { f: 440, to: 340, dur: 0.25, vo: 'ae', breath: 0.4, g: 0.3 })]],
+    size: 1.1, step: 'shuffle',
   },
   screech: {
-    idle: [[V(0, { f: 780, mid: [980, 0.3], to: 620, dur: 0.9, w: SAW, form: [[1500, 3], [3000, 5]], vib: [6, 25], att: 0.1, g: 0.18 }),
-      N(0, { type: 'highpass', f: 2500, q: 0.7, dur: 0.8, att: 0.2, g: 0.08 })]],
-    hurt: [[V(0, { f: 1100, to: 800, dur: 0.3, w: SAW, form: [[1700, 3], [3200, 5]], g: 0.24 })]],
-    death: [[V(0, { f: 950, to: 300, dur: 1.4, w: SAW, form: [[1500, 3], [3000, 5]], vib: [5, 30], g: 0.2 })]],
-    step: 'wing',
+    idle: [[V(0, { f: 640, mid: [820, 0.3], to: 520, dur: 0.9, vo: 'i', voTo: 'ae', breath: 0.6, vib: [6, 18], att: 0.1, g: 0.16 }),
+      N(0, { type: 'highpass', f: 2500, q: 0, dur: 0.8, att: 0.2, g: 0.07 })]],
+    hurt: [[V(0, { f: 900, to: 660, dur: 0.3, vo: 'i', breath: 0.6, g: 0.22 })]],
+    death: [[V(0, { f: 800, to: 260, dur: 1.4, vo: 'i', voTo: 'u', breath: 0.6, vib: [5, 20], g: 0.18 })]],
+    size: 1.3, step: 'wing',
   },
   villager: {
-    idle: [[V(0, { f: 170, mid: [212, 0.35], to: 158, dur: 0.45, w: SAW, form: [[300, 6], [2300, 10]], att: 0.05, g: 0.32 })],
-      [V(0, { f: 175, to: 160, dur: 0.16, w: SAW, form: [[300, 6], [2300, 10]], att: 0.02, g: 0.3 }), V(0.22, { f: 185, mid: [205, 0.5], to: 168, dur: 0.24, w: SAW, form: [[300, 6], [2300, 10]], att: 0.02, g: 0.3 })],
-      [V(0, { f: 160, to: 232, dur: 0.4, w: SAW, form: [[300, 6], [2300, 10]], att: 0.05, g: 0.3 })]],
-    yes: [[V(0, { f: 180, to: 190, dur: 0.14, w: SAW, form: [[300, 6], [2300, 10]], g: 0.3 }), V(0.2, { f: 200, to: 240, dur: 0.26, w: SAW, form: [[300, 6], [2300, 10]], g: 0.3 })]],
-    no: [[V(0, { f: 210, to: 140, dur: 0.45, w: SAW, form: [[300, 6], [2200, 10]], am: [9, 0.3], g: 0.3 })]],
-    hurt: [[V(0, { f: 245, to: 180, dur: 0.2, w: SAW, form: [[320, 6], [2300, 10]], g: 0.34 })]],
-    death: [[V(0, { f: 205, to: 110, dur: 0.85, w: SAW, form: [[300, 6], [2200, 10]], g: 0.32 })]],
-    step: 'boot',
+    idle: [[V(0, { f: 160, mid: [200, 0.35], to: 148, dur: 0.45, vo: 'm', voTo: 'er', breath: 0.15, att: 0.05, g: 0.32 })],
+      [V(0, { f: 165, to: 150, dur: 0.16, vo: 'm', breath: 0.15, att: 0.02, g: 0.3 }), V(0.22, { f: 175, mid: [195, 0.5], to: 158, dur: 0.24, vo: 'm', voTo: 'er', breath: 0.15, att: 0.02, g: 0.3 })],
+      [V(0, { f: 150, to: 218, dur: 0.4, vo: 'er', voTo: 'm', breath: 0.15, att: 0.05, g: 0.3 })]],
+    yes: [[V(0, { f: 170, to: 180, dur: 0.14, vo: 'm', breath: 0.15, g: 0.3 }), V(0.2, { f: 190, to: 228, dur: 0.26, vo: 'm', voTo: 'er', breath: 0.15, g: 0.3 })]],
+    no: [[V(0, { f: 200, to: 132, dur: 0.45, vo: 'er', voTo: 'm', breath: 0.2, am: [9, 0.3], g: 0.3 })]],
+    hurt: [[V(0, { f: 230, to: 170, dur: 0.2, vo: 'aw', breath: 0.3, g: 0.34 })]],
+    death: [[V(0, { f: 195, to: 104, dur: 0.85, vo: 'aw', voTo: 'u', breath: 0.3, g: 0.32 })]],
+    size: 0.9, step: 'boot',
   },
   haggler: {
-    idle: [[V(0, { f: 122, to: 96, dur: 0.3, w: SAW, form: [[400, 4], [1100, 5]], am: [30, 0.5], att: 0.02, g: 0.38 }), N(0.32, { type: 'lowpass', f: 900, q: 0.7, dur: 0.18, buf: 'pink', g: 0.35 })],
-      [V(0, { f: 140, mid: [175, 0.4], to: 130, dur: 0.5, w: SAW, form: [[420, 5], [1500, 7]], att: 0.04, g: 0.32 })]],
-    yes: [[V(0, { f: 150, to: 200, dur: 0.35, w: SAW, form: [[420, 5], [1500, 7]], g: 0.32 })]],
-    step: 'boot',
+    idle: [[V(0, { f: 115, to: 92, dur: 0.3, vo: 'u', voTo: 'er', breath: 0.45, am: [28, 0.5], att: 0.02, g: 0.38 }), N(0.32, { type: 'lowpass', f: 900, q: 0, dur: 0.18, buf: 'pink', g: 0.35 })],
+      [V(0, { f: 132, mid: [165, 0.4], to: 122, dur: 0.5, vo: 'aw', voTo: 'er', breath: 0.3, att: 0.04, g: 0.32 })]],
+    yes: [[V(0, { f: 140, to: 190, dur: 0.35, vo: 'er', voTo: 'aw', breath: 0.3, g: 0.32 })]],
+    size: 0.85, step: 'boot',
   },
   golem: {
-    idle: [[G(0, { f: 196, ratios: [1, 2, 2.76, 5.4], dur: 2.2, g: 0.11 }), V(0, { f: 60, to: 58, dur: 0.6, w: SAW, form: [[300, 6]], am: [12, 0.8], g: 0.14 })]],
-    attack: [[N(0, { type: 'lowpass', f: 1200, to: 300, q: 0.8, dur: 0.3, buf: 'pink', g: 0.45 }), V(0.12, { f: 90, to: 45, dur: 0.2, w: SIN, g: 0.5 })]],
-    hurt: [[G(0, { f: 330, ratios: [1, 2.71, 4.32], dur: 0.45, g: 0.26 }), N(0, { type: 'bandpass', f: 1800, q: 2, dur: 0.06, g: 0.4 })]],
-    death: [[G(0, { f: 146, ratios: [1, 2, 2.76, 5.4], dur: 3, g: 0.22 }), N(0.05, { type: 'lowpass', f: 600, to: 120, q: 0.8, dur: 1.2, buf: 'brown', g: 0.55 }),
-      G(0.4, { f: 400, ratios: [1, 2.71, 4.32], dur: 0.5, g: 0.18 })]],
+    idle: [[G(0, { f: 196, ratios: [1, 2, 2.76, 5.4], dur: 2.2, g: 0.09 }), N(0, { type: 'bandpass', f: 300, q: 4, dur: 0.6, buf: 'brown', am: [11, 0.8], g: 0.3 })]],
+    attack: [[N(0, { type: 'lowpass', f: 1200, to: 300, q: 0, dur: 0.3, buf: 'pink', g: 0.45 }), N(0.12, { type: 'lowpass', f: 160, q: 0, dur: 0.2, buf: 'brown', g: 0.6 })]],
+    hurt: [[G(0, { f: 330, ratios: [1, 2.71, 4.32], dur: 0.45, g: 0.2 }), N(0, { type: 'bandpass', f: 1800, q: 2, dur: 0.06, g: 0.35 })]],
+    death: [[G(0, { f: 146, ratios: [1, 2, 2.76, 5.4], dur: 3, g: 0.18 }), N(0.05, { type: 'lowpass', f: 600, to: 120, q: 0, dur: 1.2, buf: 'brown', g: 0.55 }),
+      G(0.4, { f: 400, ratios: [1, 2.71, 4.32], dur: 0.5, g: 0.14 })]],
     step: 'heavy',
   },
   raider: {
-    idle: [[V(0, { f: 115, mid: [136, 0.4], to: 100, dur: 0.5, w: SAW, form: [[450, 5], [1300, 6]], am: [22, 0.3], att: 0.03, g: 0.34 })],
-      [V(0, { f: 120, to: 105, dur: 0.18, w: SAW, form: [[460, 5], [1300, 6]], g: 0.3 }), V(0.26, { f: 128, to: 100, dur: 0.3, w: SAW, form: [[460, 5], [1300, 6]], am: [20, 0.3], g: 0.3 })]],
-    attack: [[V(0, { f: 210, mid: [262, 0.3], to: 180, dur: 0.4, w: SAW, form: [[600, 4], [1600, 5]], att: 0.02, g: 0.38 })]],
-    hurt: [[V(0, { f: 180, to: 130, dur: 0.2, w: SAW, form: [[500, 5], [1400, 6]], g: 0.38 })]],
-    death: [[V(0, { f: 152, to: 80, dur: 0.9, w: SAW, form: [[450, 5], [1300, 6]], g: 0.36 })]],
-    step: 'boot',
+    idle: [[V(0, { f: 110, mid: [130, 0.4], to: 96, dur: 0.5, vo: 'er', voTo: 'aw', breath: 0.35, am: [20, 0.3], att: 0.03, g: 0.34 })],
+      [V(0, { f: 115, to: 100, dur: 0.18, vo: 'aw', breath: 0.35, g: 0.3 }), V(0.26, { f: 122, to: 96, dur: 0.3, vo: 'er', voTo: 'u', breath: 0.35, am: [18, 0.3], g: 0.3 })]],
+    attack: [[V(0, { f: 190, mid: [240, 0.3], to: 165, dur: 0.4, vo: 'a', voTo: 'aw', breath: 0.45, att: 0.02, g: 0.38 })]],
+    hurt: [[V(0, { f: 170, to: 124, dur: 0.2, vo: 'aw', breath: 0.4, g: 0.38 })]],
+    death: [[V(0, { f: 145, to: 76, dur: 0.9, vo: 'aw', voTo: 'u', breath: 0.4, g: 0.36 })]],
+    size: 0.9, step: 'boot',
   },
   hexer: {
-    idle: [[V(0, { f: 140, to: 150, dur: 0.95, w: SAW, form: [[500, 8], [1500, 9]], am: [9, 0.6], att: 0.1, g: 0.24 }), G(0.25, { f: 1400, ratios: [1, 1.5, 2], dur: 0.6, g: 0.05 })]],
-    attack: [[G(0, { f: 880, ratios: [1, 1.5, 2.25, 3], dur: 1.1, g: 0.1 }), N(0, { type: 'bandpass', f: 600, to: 3000, q: 3, dur: 0.9, att: 0.3, g: 0.22 })]],
-    hurt: [[V(0, { f: 190, to: 140, dur: 0.22, w: SAW, form: [[520, 6], [1500, 7]], g: 0.36 })]],
-    step: 'boot',
+    idle: [[V(0, { f: 135, to: 145, dur: 0.95, vo: 'm', voTo: 'u', breath: 0.4, am: [8, 0.55], att: 0.1, g: 0.24 }), G(0.25, { f: 1400, ratios: [1, 1.5, 2], dur: 0.6, g: 0.035 })]],
+    attack: [[G(0, { f: 880, ratios: [1, 1.5, 2.25, 3], dur: 1.1, g: 0.07 }), N(0, { type: 'bandpass', f: 600, to: 3000, q: 3, dur: 0.9, att: 0.3, buf: 'pink', g: 0.2 })]],
+    hurt: [[V(0, { f: 180, to: 132, dur: 0.22, vo: 'aw', breath: 0.4, g: 0.36 })]],
+    size: 0.9, step: 'boot',
   },
   wisp: {
-    idle: [[V(0, { f: 1300, mid: [1700, 0.5], to: 1200, dur: 0.45, w: SIN, vib: [16, 80], g: 0.14 })]],
-    hurt: [[V(0, { f: 1800, to: 1200, dur: 0.25, w: TRI, vib: [20, 90], g: 0.18 })]],
-    death: [[V(0, { f: 1600, to: 500, dur: 0.8, w: TRI, vib: [12, 60], g: 0.16 }), G(0.3, { f: 2400, ratios: [1, 1.5], dur: 0.5, g: 0.05 })]],
-    step: null,
+    idle: [[N(0, { type: 'bandpass', f: 1800, to: 2400, q: 8, dur: 0.45, att: 0.1, am: [14, 0.6], g: 0.22 }), V(0, { f: 900, mid: [1100, 0.5], to: 820, dur: 0.45, vo: 'i', breath: 0.6, g: 0.08 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 2400, to: 1500, q: 8, dur: 0.25, att: 0.01, g: 0.28 })]],
+    death: [[N(0, { type: 'bandpass', f: 2200, to: 600, q: 6, dur: 0.8, att: 0.02, am: [10, 0.5], g: 0.24 }), G(0.3, { f: 2400, ratios: [1, 1.5], dur: 0.5, g: 0.03 })]],
+    size: 1.8, step: null,
   },
   ravager: {
-    idle: [[N(0, { type: 'lowpass', f: 700, q: 0.7, dur: 0.5, buf: 'pink', att: 0.05, g: 0.5 }), V(0.1, { f: 70, to: 60, dur: 0.6, w: SAW, form: [[350, 4], [800, 5]], am: [18, 0.5], g: 0.42 })]],
-    attack: [[V(0, { f: 90, mid: [112, 0.3], to: 70, dur: 1.2, w: SAW, form: [[380, 4], [850, 5]], am: [25, 0.4], att: 0.06, g: 0.55 }), N(0, { type: 'lowpass', f: 500, q: 0.8, dur: 1, buf: 'brown', g: 0.4 })]],
-    hurt: [[V(0, { f: 98, to: 74, dur: 0.4, w: SAW, form: [[380, 4], [850, 5]], am: [20, 0.4], g: 0.5 })]],
-    death: [[V(0, { f: 90, to: 38, dur: 2, w: SAW, form: [[350, 4], [800, 5]], am: [14, 0.4], g: 0.5 })]],
-    step: 'heavy',
+    idle: [[N(0, { type: 'lowpass', f: 700, q: 0, dur: 0.5, buf: 'pink', att: 0.05, g: 0.5 }), V(0.1, { f: 68, to: 58, dur: 0.6, vo: 'aw', voTo: 'o', breath: 0.5, am: [16, 0.5], g: 0.4 })]],
+    attack: [[V(0, { f: 88, mid: [108, 0.3], to: 68, dur: 1.2, vo: 'a', voTo: 'aw', breath: 0.5, am: [22, 0.4], att: 0.06, g: 0.5 }), N(0, { type: 'lowpass', f: 500, q: 0, dur: 1, buf: 'brown', g: 0.4 })]],
+    hurt: [[V(0, { f: 95, to: 72, dur: 0.4, vo: 'aw', breath: 0.5, am: [18, 0.4], g: 0.48 })]],
+    death: [[V(0, { f: 88, to: 38, dur: 2, vo: 'aw', voTo: 'u', breath: 0.5, am: [13, 0.4], g: 0.48 })]],
+    size: 0.65, step: 'heavy',
   },
   boar: {
-    idle: [[V(0, { f: 100, to: 82, dur: 0.28, w: SAW, form: [[350, 4], [1000, 5]], am: [34, 0.6], att: 0.01, g: 0.45 }), N(0.3, { type: 'lowpass', f: 800, q: 0.7, dur: 0.2, buf: 'pink', g: 0.35 })]],
-    hurt: [[V(0, { f: 420, mid: [560, 0.3], to: 360, dur: 0.3, w: SAW, form: [[700, 4], [1800, 6]], g: 0.38 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 98, to: 80, dur: 0.28, vo: 'u', voTo: 'er', breath: 0.5, am: [32, 0.55], att: 0.01, g: 0.45 }), N(0.3, { type: 'lowpass', f: 800, q: 0, dur: 0.2, buf: 'pink', g: 0.35 })]],
+    hurt: [[V(0, { f: 380, mid: [500, 0.3], to: 320, dur: 0.3, vo: 'i', voTo: 'e', breath: 0.4, g: 0.36 })]],
+    size: 0.85, step: 'hoof',
   },
   strider: {
-    idle: [[V(0, { f: 300, to: 280, dur: 0.7, w: TRI, form: [[800, 3]], vib: [15, 40], att: 0.05, g: 0.24 })]],
-    hurt: [[V(0, { f: 520, to: 400, dur: 0.18, w: TRI, form: [[900, 3]], vib: [18, 40], g: 0.28 })]],
-    step: 'hoof',
+    idle: [[V(0, { f: 280, to: 260, dur: 0.7, vo: 'u', voTo: 'o', breath: 0.3, vib: [14, 30], att: 0.05, g: 0.24 })]],
+    hurt: [[V(0, { f: 480, to: 370, dur: 0.18, vo: 'e', breath: 0.3, vib: [16, 30], g: 0.28 })]],
+    size: 1, step: 'hoof',
   },
   shell: {
-    idle: [[V(0, { f: 220, to: 180, dur: 0.12, w: TRI, g: 0.2 }), N(0, { type: 'bandpass', f: 1200, q: 3, dur: 0.08, g: 0.3 })]],
-    attack: [[N(0, { type: 'bandpass', f: 900, q: 2, dur: 0.1, g: 0.35 }), V(0, { f: 400, to: 800, dur: 0.1, w: SIN, g: 0.2 })]],
-    hurt: [[N(0, { type: 'bandpass', f: 1500, q: 3, dur: 0.06, g: 0.4 }), V(0, { f: 260, to: 200, dur: 0.1, w: TRI, g: 0.24 })]],
-    death: [[G(0, { f: 520, ratios: [1, 2.1, 3.3], dur: 0.6, g: 0.16 }), N(0, { type: 'bandpass', f: 1300, q: 2, dur: 0.3, grains: 4, gap: 0.06, g: 0.35 })]],
+    idle: [[N(0, { type: 'bandpass', f: 1100, q: 3, dur: 0.08, g: 0.3 }), N(0.06, { type: 'lowpass', f: 500, q: 0, dur: 0.1, buf: 'pink', g: 0.3 })]],
+    attack: [[N(0, { type: 'bandpass', f: 900, q: 2, dur: 0.1, g: 0.35 }), N(0, { type: 'bandpass', f: 400, to: 800, q: 8, dur: 0.1, g: 0.2 })]],
+    hurt: [[N(0, { type: 'bandpass', f: 1500, q: 3, dur: 0.06, g: 0.4 }), N(0, { type: 'lowpass', f: 600, q: 0, dur: 0.1, buf: 'pink', g: 0.3 })]],
+    death: [[G(0, { f: 520, ratios: [1, 2.1, 3.3], dur: 0.6, g: 0.12 }), N(0, { type: 'bandpass', f: 1300, q: 2, dur: 0.3, grains: 4, gap: 0.06, g: 0.35 })]],
     step: null,
   },
   gale: {
-    idle: [[N(0, { type: 'bandpass', f: 600, to: 2400, q: 2, dur: 0.9, att: 0.3, buf: 'pink', g: 0.35 }), V(0.1, { f: 900, mid: [1400, 0.5], to: 1000, dur: 0.8, w: SIN, g: 0.05 })]],
+    idle: [[N(0, { type: 'bandpass', f: 600, to: 2400, q: 2, dur: 0.9, att: 0.3, buf: 'pink', g: 0.35 }), N(0.1, { type: 'bandpass', f: 900, to: 1300, q: 14, dur: 0.8, att: 0.3, g: 0.1 })]],
     attack: [[N(0, { type: 'bandpass', f: 2400, to: 500, q: 1.5, dur: 0.45, att: 0.02, buf: 'pink', g: 0.45 })]],
     death: [[N(0, { type: 'bandpass', f: 1500, to: 300, q: 1.5, dur: 1.4, att: 0.05, buf: 'pink', g: 0.4 })]],
     step: null,
   },
   sentinel: {
-    idle: [[V(0, { f: 240, mid: [300, 0.5], to: 220, dur: 1.4, w: SIN, form: [[600, 3]], vib: [3, 10], att: 0.3, g: 0.22 })]],
-    attack: [[V(0, { f: 400, to: 1400, dur: 1.5, w: TRI, vib: [8, 10], att: 0.2, g: 0.1 })]],
-    hurt: [[V(0, { f: 320, to: 240, dur: 0.3, w: SIN, form: [[600, 3]], g: 0.28 }), N(0, { type: 'lowpass', f: 700, q: 1, dur: 0.1, buf: 'pink', g: 0.3 })]],
-    step: null,
+    idle: [[V(0, { f: 210, mid: [260, 0.5], to: 195, dur: 1.4, vo: 'u', voTo: 'o', breath: 0.3, vib: [3, 6], att: 0.3, g: 0.22 })]],
+    attack: [[N(0, { type: 'bandpass', f: 400, to: 1400, q: 10, dur: 1.5, att: 0.2, g: 0.18 })]],
+    hurt: [[V(0, { f: 280, to: 210, dur: 0.3, vo: 'u', breath: 0.3, g: 0.28 }), N(0, { type: 'lowpass', f: 700, q: 0, dur: 0.1, buf: 'pink', g: 0.3 })]],
+    size: 0.9, step: null,
   },
   critter: {
-    idle: [[V(0, { f: 900, to: 1100, dur: 0.1, w: TRI, g: 0.15 }), V(0.16, { f: 950, to: 1200, dur: 0.08, w: TRI, g: 0.12 })]],
-    step: 'tiny',
+    idle: [[V(0, { f: 700, to: 860, dur: 0.1, vo: 'i', breath: 0.4, g: 0.15, env: 'perc' }), V(0.16, { f: 740, to: 900, dur: 0.08, vo: 'i', breath: 0.4, g: 0.12, env: 'perc' })]],
+    size: 1.8, step: 'tiny',
   },
   beast: {
-    idle: [[V(0, { f: 95, to: 85, dur: 0.7, w: SAW, form: [[420, 3], [1000, 5]], am: [24, 0.6], att: 0.05, g: 0.4 })]],
-    step: 'paw',
+    idle: [[V(0, { f: 92, to: 82, dur: 0.7, vo: 'aw', voTo: 'u', breath: 0.5, am: [22, 0.55], att: 0.05, g: 0.4 })]],
+    size: 0.9, step: 'paw',
   },
 };
 
@@ -333,6 +336,7 @@ export function voiceOf(type, def = {}) {
 
 // ---------------------------------------------------------------- synth
 const pick = l => l[(Math.random() * l.length) | 0];
+const vowel = (k, fs) => { const w = VOWELS[k] || VOWELS.er; return [[w[0] * fs, 6], [w[1] * fs, 9]]; };
 // kind: idle | hurt | death | attack | yes | no; o: { vol, pos, pitch }
 export function speak(A, voice, kind, o = {}) {
   const ar = voice.arche;
@@ -344,14 +348,18 @@ export function speak(A, voice, kind, o = {}) {
     else if (kind === 'attack') { pm = 1.1; dm = 0.7; }
     else if (kind === 'no') { pm = 0.9; tm = 0.8; }
   }
-  const p = voice.pitch * (o.pitch || 1) * pm * (0.94 + Math.random() * 0.12), fs = Math.pow(p, 0.4), nf = Math.sqrt(p);
+  const jit = 0.95 + Math.random() * 0.1, p = voice.pitch * (o.pitch || 1) * pm * jit;
+  const fs = (ar.size || 1) * Math.pow(voice.pitch * (o.pitch || 1), 0.5) * (0.97 + Math.random() * 0.06), nf = Math.sqrt(p);
   const big = voice.name === 'roar' || voice.name === 'triad' || voice.name === 'listener' || voice.name === 'ravager';
   const v = A.voice(kind === 'idle' ? 0 : 1, o.pos, big ? 96 : 32, o.vol ?? 0.5);
   if (!v) return;
   for (const q of pick(parts)) {
     const t = v.t + q.at * dm, dur = q.dur * dm;
-    if (q.k === 'v') A.osc(v, t, { ...q, f: q.f * p, to: q.to ? q.to * p * tm : 0, mid: q.mid ? [q.mid[0] * p, q.mid[1]] : null, dur,
-      form: q.form ? q.form.map(([F, Q]) => [F * fs, Q]) : null, formTo: q.formTo ? q.formTo.map(([F, Q]) => [F * fs, Q]) : null, att: Math.min(q.att ?? 0.01, dur * 0.4) });
+    if (q.k === 'v') {
+      const form = q.vo ? vowel(q.vo, fs) : null, formTo = q.voTo ? vowel(q.voTo, fs) : null, att = Math.min(q.att ?? 0.01, dur * 0.4);
+      A.osc(v, t, { ...q, w: 'sawtooth', f: q.f * p, to: q.to ? q.to * p * tm : 0, mid: q.mid ? [q.mid[0] * p, q.mid[1]] : null, dur, form, formTo, att });
+      if (q.breath) { const F = (form || vowel('er', fs))[1][0]; A.noise(v, t, { type: 'bandpass', f: F, to: formTo ? formTo[1][0] : 0, q: 1.6, dur, att: Math.max(att, 0.015), buf: 'pink', hold: q.env !== 'perc' && dur > 0.2, g: q.g * q.breath * 0.8 }); }
+    }
     else if (q.k === 'n') A.noise(v, t, { ...q, f: q.f * nf, to: q.to ? q.to * nf * tm : 0, dur, att: Math.min(q.att ?? 0.005, dur * 0.4) });
     else A.ring(v, t, { ...q, f: q.f * p, dur });
   }
@@ -361,22 +369,22 @@ export function speak(A, voice, kind, o = {}) {
 // mob footsteps by style; fam is the material family under the mob (for boots and shuffles)
 export function mobStep(A, style, o, materialSound, fam) {
   if (!style) return;
-  const R = Math.random, vol = o.vol ?? 0.12;
-  if (style === 'boot' || style === 'shuffle') return materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 0.9 : 0.75), pitch: style === 'shuffle' ? 0.85 : 1, pos: o.pos });
+  const R = Math.random, vol = o.vol ?? 0.1;
+  if (style === 'boot' || style === 'shuffle') return materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 0.7 : 0.6), pitch: style === 'shuffle' ? 0.85 : 1, pos: o.pos });
   const v = A.voice(0, o.pos, 20, vol);
   if (!v) return;
   const t = v.t, p = (o.pitch || 1) * (0.9 + R() * 0.2);
   switch (style) {
-    case 'hoof': A.noise(v, t, { type: 'bandpass', f: 1000 * p, q: 3, dur: 0.04, g: 0.6 }); A.osc(v, t, { f: 320 * p, to: 240 * p, dur: 0.05, w: TRI, g: 0.3 }); break;
-    case 'paw': A.noise(v, t, { type: 'lowpass', f: 900 * p, q: 0.8, dur: 0.06, buf: 'pink', g: 0.5 }); break;
-    case 'tiny': A.noise(v, t, { type: 'highpass', f: 2600 * p, q: 0.8, dur: 0.03, g: 0.35 }); break;
-    case 'grassy': A.noise(v, t, { type: 'bandpass', f: 2200 * p, q: 0.7, dur: 0.08, grains: 2, gap: 0.03, buf: 'pink', g: 0.4 }); break;
-    case 'soft': A.noise(v, t, { type: 'lowpass', f: 600 * p, q: 0.7, dur: 0.08, buf: 'pink', g: 0.35 }); break;
-    case 'bone': A.noise(v, t, { type: 'bandpass', f: 2200 * p, q: 4, dur: 0.08, grains: 2, gap: 0.03, g: 0.45 }); break;
-    case 'claw': A.noise(v, t, { type: 'bandpass', f: 4200 * p, q: 5, dur: 0.06, grains: 3, gap: 0.018, g: 0.3 }); break;
-    case 'slime': A.osc(v, t, { f: 200 * p, to: 110 * p, dur: 0.12, w: SIN, g: 0.4 }); A.noise(v, t, { type: 'lowpass', f: 600 * p, q: 1.2, dur: 0.1, buf: 'pink', g: 0.4 }); break;
-    case 'heavy': A.osc(v, t, { f: 62 * p, to: 40 * p, dur: 0.2, w: SIN, g: 0.7 }); A.noise(v, t, { type: 'lowpass', f: 260 * p, q: 0.8, dur: 0.15, buf: 'brown', g: 0.6 }); break;
-    case 'wing': A.noise(v, t, { type: 'lowpass', f: 500 * p, to: 200 * p, q: 0.8, dur: 0.18, att: 0.05, buf: 'pink', g: 0.45 }); break;
+    case 'hoof': A.noise(v, t, { type: 'bandpass', f: 900 * p, q: 2, dur: 0.045, buf: 'pink', g: 0.6 }); A.noise(v, t, { type: 'lowpass', f: 350 * p, q: 0, dur: 0.05, buf: 'brown', g: 0.5 }); break;
+    case 'paw': A.noise(v, t, { type: 'lowpass', f: 800 * p, q: 0, dur: 0.05, buf: 'pink', g: 0.45 }); break;
+    case 'tiny': A.noise(v, t, { type: 'bandpass', f: 2400 * p, q: 0.8, dur: 0.03, buf: 'pink', g: 0.3 }); break;
+    case 'grassy': A.noise(v, t, { type: 'bandpass', f: 1800 * p, q: 0.7, dur: 0.07, grains: 2, gap: 0.025, buf: 'pink', g: 0.35 }); break;
+    case 'soft': A.noise(v, t, { type: 'lowpass', f: 550 * p, q: 0, dur: 0.07, buf: 'pink', g: 0.35 }); break;
+    case 'bone': A.noise(v, t, { type: 'bandpass', f: 2000 * p, q: 3, dur: 0.07, grains: 2, gap: 0.03, buf: 'pink', g: 0.4 }); break;
+    case 'claw': A.noise(v, t, { type: 'bandpass', f: 3800 * p, q: 4, dur: 0.06, grains: 3, gap: 0.018, g: 0.25 }); break;
+    case 'slime': A.noise(v, t, { type: 'lowpass', f: 600 * p, to: 260 * p, q: 4, dur: 0.11, buf: 'pink', g: 0.45 }); break;
+    case 'heavy': A.noise(v, t, { type: 'lowpass', f: 160 * p, q: 0, dur: 0.2, buf: 'brown', g: 0.8 }); A.noise(v, t, { type: 'lowpass', f: 500 * p, q: 0, dur: 0.08, buf: 'pink', g: 0.3 }); break;
+    case 'wing': A.noise(v, t, { type: 'lowpass', f: 500 * p, to: 200 * p, q: 0, dur: 0.18, att: 0.05, buf: 'pink', g: 0.4 }); break;
   }
   A.done(v);
 }

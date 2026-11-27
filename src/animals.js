@@ -368,7 +368,7 @@ export const SPAWN_ROWS = [
 export const onAnimalSpawn = (E, e) => { if (Math.random() < 0.1) makeBaby(e); };
 
 // ---------- persistence: tamed, named, leashed, dyed or baby animals survive a reload ----------
-const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT'];
+const KEEP = ['tamed', 'owner', 'sit', 'tag', 'persist', 'wool', 'sheared', 'age', 'breedCd', 'temper', 'eggT', 'saddled', 'barding'];   // saddle and barding: parity riding
 export function snapshot(list) {
   return list.filter(e => SPECIES[e.type] && !e.dead && (e.tamed || e.tag || e.leash || e.wool || e.age < 0)).map(e => {
     const o = { type: e.type, x: +e.pos.x.toFixed(2), y: +e.pos.y.toFixed(2), z: +e.pos.z.toFixed(2), health: e.health, dim: e.dim };

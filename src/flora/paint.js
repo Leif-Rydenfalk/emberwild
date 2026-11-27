@@ -4,11 +4,79 @@
 import { addPainter } from '../textures.js';
 
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
+// Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
+const STRONG = /_leaves(_\d+)?$|_log$|_log_mossy$|_log_top$|^tuft_|^tallgrass_|^fern$|^bracken$|_bush$|_shrub$|_vine$|^forest_floor|needle_floor|^ashen_tuft|^root_|^moss_carpet|^dry_litter|^twigs/;
+const MILD = /^flower_|^tall_|_planks$|^cattail|^rush|^lily|^frost_lichen|^desert_sage|^prickly/;
+const SPRITE = /^tuft_|^tallgrass_|^fern$|^bracken$|^glowfern|^flower_|^tall_|_bush$|_shrub$|_vine$|^cattail|^rush|^ashen_tuft|^desert_sage|^prickly|^dead_bush/;
 export function paint(name, fn) {
   if (FLORA_PAINTERS[name]) return name;
-  FLORA_PAINTERS[name] = fn;
-  addPainter(name, fn);
+  const k = STRONG.test(name) ? 0.42 : MILD.test(name) ? 0.7 : 0;
+  const f = k ? calm(fn, { k, wrap: !SPRITE.test(name) }) : fn;
+  FLORA_PAINTERS[name] = f;
+  addPainter(name, f);
   return name;
+}
+
+// ---- calm: 3-4 close tones per hue group, soft clusters, rare accents ------------------------
+// Per hue group (blossoms, leaves, twigs stay separate): lightness is blurred with same-group
+// neighbours (soft clusters instead of per-pixel speckle), compressed toward the group mean by k,
+// and snapped to steps of ~5 L units (4 tones within +-0.075); only the ~4% most extreme pixels keep
+// an accent tone at +-0.12. Saturation and hue are pulled toward the group mean as well.
+function rgb2hsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l];
+  const d = mx - mn, s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h * 60, s, l];
+}
+export function calm(fn, { k = 0.45, wrap = true, step = 0.05 } = {}) {
+  return (img, r, vk) => {
+    fn(img, r, vk);
+    const H = new Float32Array(256), S = new Float32Array(256), L = new Float32Array(256), G = new Int16Array(256).fill(-1);
+    const sums = new Map();
+    for (let i = 0; i < 256; i++) {
+      if (img[i * 4 + 3] < 8) continue;
+      const [h, s, l] = rgb2hsl(img[i * 4], img[i * 4 + 1], img[i * 4 + 2]);
+      H[i] = h; S[i] = s; L[i] = l;
+      const g = s < 0.12 ? 99 : Math.round(h / 36) % 10;
+      G[i] = g;
+      let a = sums.get(g); if (!a) sums.set(g, a = { n: 0, l: 0, s: 0, hx: 0, hy: 0 });
+      a.n++; a.l += l; a.s += s; a.hx += Math.cos(h * Math.PI / 180) * s; a.hy += Math.sin(h * Math.PI / 180) * s;
+    }
+    for (const a of sums.values()) { a.l /= a.n; a.s /= a.n; a.h = Math.atan2(a.hy, a.hx) * 180 / Math.PI; }
+    // soft clusters: blend with same-group neighbours
+    const B = new Float32Array(256);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const i = y * 16 + x; if (G[i] < 0) continue;
+      let t = L[i] * 2, n = 2;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        let X = x + dx, Y = y + dy;
+        if (wrap) { X &= 15; Y &= 15; } else if (X < 0 || Y < 0 || X > 15 || Y > 15) continue;
+        const j = Y * 16 + X; if (G[j] !== G[i]) continue;
+        t += L[j]; n++;
+      }
+      B[i] = t / n;
+    }
+    // accent thresholds: the ~4% most extreme pixels per group keep a stronger tone
+    for (const [g, a] of sums) {
+      const dev = [];
+      for (let i = 0; i < 256; i++) if (G[i] === g) dev.push(B[i] - a.l);
+      dev.sort((p, q) => p - q);
+      a.lo = dev[Math.floor(dev.length * 0.02)] ?? 0; a.hi = dev[Math.ceil(dev.length * 0.98) - 1] ?? 0;
+    }
+    for (let i = 0; i < 256; i++) {
+      const g = G[i]; if (g < 0) continue;
+      const a = sums.get(g), dev = B[i] - a.l;
+      let l;
+      if (a.n > 6 && (dev <= a.lo || dev >= a.hi) && Math.abs(dev) > 0.1) l = a.l + Math.sign(dev) * 0.12;   // rare accent
+      else l = a.l + Math.max(-0.075, Math.min(0.075, Math.round(dev * k / step) * step + (dev * k > 0 ? 0.025 : -0.025)));
+      const s2 = a.s + (S[i] - a.s) * 0.55;
+      let dh = ((H[i] - a.h + 540) % 360) - 180;
+      const c = hsl(g === 99 ? H[i] : a.h + dh * 0.5, s2, l);
+      img[i * 4] = c[0]; img[i * 4 + 1] = c[1]; img[i * 4 + 2] = c[2];
+    }
+  };
 }
 
 export const clamp = v => v < 0 ? 0 : v > 255 ? 255 : v;

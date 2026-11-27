@@ -32,8 +32,8 @@ function tickBolts(g) {
     const blk = w.get(b.pos.x, b.pos.y, b.pos.z);
     const hitP = !p.dead && Math.abs(b.pos.x - p.pos.x) < 0.6 && Math.abs(b.pos.z - p.pos.z) < 0.6 && b.pos.y > p.pos.y - 0.2 && b.pos.y < p.pos.y + 2;
     if (hitP) {
-      if (b.kind === 'shell') { p.hurt(4, b.owner?.def.display || 'magic', b.pos); p.fx?.add('levitation', 1, 200); }
-      else { p.hurt(1, b.owner?.def.display || 'magic', b.pos); const l = Math.hypot(b.vel.x, b.vel.z) || 1; p.vel.x += b.vel.x / l * 1.2; p.vel.z += b.vel.z / l * 1.2; p.vel.y = 0.6; }
+      if (b.kind === 'shell') { p.hurt(4, b.owner?.def.display || 'projectile', b.pos); p.fx?.add('levitation', 1, 200); }
+      else { p.hurt(1, b.owner?.def.display || 'projectile', b.pos); const l = Math.hypot(b.vel.x, b.vel.z) || 1; p.vel.x += b.vel.x / l * 1.2; p.vel.z += b.vel.z / l * 1.2; p.vel.y = 0.6; }
     }
     if (hitP || b.age > (b.kind === 'shell' ? 300 : 60) || (blk > 0 && BLOCKS[blk]?.solid)) {
       if (b.kind === 'gust') g.particles.burst(b.pos.x, b.pos.y, b.pos.z, 0xe0f0ff, 12, 0.35);

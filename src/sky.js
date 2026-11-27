@@ -3,82 +3,70 @@ import * as THREE from '../vendor/three.module.js';
 import { Simplex } from './noise.js';
 
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-// Clouds are raymarched (up to 48 steps, two density lookups each) - the costliest pixels of the frame on an
-// M1. They render into a small target (cloudScale of the screen, half by default) and the dome samples it.
-const CLOUD_FN = `
-uniform vec3 sunDir, camPos, cloudLit, cloudShade; uniform float time, cloudSteps, rain;
-float h(vec3 p){ return fract(sin(dot(p, vec3(12.9898,78.233,45.164))) * 43758.5453); }
-float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float vnoise(vec3 x){
-  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z);
-}
-float fbm(vec3 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 3; i++) { s += a * vnoise(p); p = p * 2.03 + vec3(1.7, 9.2, 3.1); a *= 0.5; } return s; }
-const float C0 = 420.0, C1 = 560.0;
-float density(vec3 p){
-  p = floor(p / 8.0) * 8.0 + 4.0;                                              // pixel-art clouds: 8-block cells
-  vec3 q = p * 0.0022 + vec3(time * 0.004, 0.0, time * 0.0015);
-  float cover = 0.52 + 0.12 * sin(p.x * 0.00025 + 1.3) * cos(p.z * 0.0002) + rain * 0.38;   // weather fronts: clear and overcast regions; rain closes the sky
-  float base = fbm(q);
-  float hgt = (p.y - C0) / (C1 - C0);
-  float profile = smoothstep(0.0, 0.18, hgt) * smoothstep(1.0, 0.45, hgt);   // flat bottoms, billowing tops
-  float d = (base - (1.0 - cover)) * 2.4 * profile;
-  d -= (1.0 - vnoise(q * 3.1 + 4.0)) * 0.22;                                    // eroded wisps (one octave)
-  return clamp(d, 0.0, 1.0);
-}
-vec4 clouds(vec3 d){
-  if (d.y > 0.015) {
-    float ta = (C0 - camPos.y) / d.y, tb = (C1 - camPos.y) / d.y;
-    float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
-    if (t1 > 0.0) {
-      t1 = min(t1, t0 + 1600.0);
-      float far = min(t0, 9000.0);
-      float steps = cloudSteps, dt = (t1 - t0) / steps;
-      float jitter = h(vec3(gl_FragCoord.xy, time));
-      vec3 acc = vec3(0.0); float trans = 1.0;
-      for (int i = 0; i < 48; i++) {
-        if (float(i) >= steps || trans < 0.03) break;
-        vec3 p = camPos + d * (t0 + (float(i) + jitter) * dt);
-        float den = density(p);
-        if (den > 0.002) {
-          float toward = density(p + sunDir * 60.0) * 1.4;
-          float light = exp(-toward * 2.2);
-          float powder = 1.0 - exp(-den * 4.0);                                  // dark edges, bright cores toward the sun
-          float phase = 0.6 + 0.9 * pow(max(dot(d, sunDir), 0.0), 8.0);          // silver lining
-          float band = floor(light * mix(0.6, 1.0, powder) * 4.0 + 0.5) / 4.0;   // four flat light bands
-          vec3 col = mix(cloudShade, cloudLit * phase, band);
-          float a = den * dt * 0.018;
-          acc += col * a * trans; trans *= exp(-a * 1.6);
-        }
-      }
-      float fade = exp(-far * 0.00018);
-      return vec4(acc / max(1.0 - trans, 0.001), 1.0) * ((1.0 - trans) * fade);
-    }
-  }
-  return vec4(0.0);
+// Clouds: the classic flat layer of boxes. A 256x256 cell mask (each cell 12 x 12 blocks, 4 thick) wraps over the
+// world and drifts east; one instanced draw of a 64 x 64 grid of unit boxes around the camera, every box placed,
+// hidden (empty cell) and its inner side faces dropped (filled neighbour) in the vertex shader, so nothing is
+// rebuilt on the CPU. Opaque, depth-tested against the terrain, drawn right after the world's opaque meshes; lit
+// by the hour (cloudLit / cloudShade: white noon, gold dusk, slate night) with block-face shading, and faded into
+// the sky colour of its own direction toward the edge of the grid (fog = sky, so the layer ends without a rim).
+const CLOUD_CELL = 12, CLOUD_THICK = 4, CLOUD_GRID = 64, CLOUD_MASK = 256;
+const CLOUD_V = `
+uniform sampler2D cmask; uniform vec2 cbase; uniform float cdrift, ccover, cy;
+attribute vec2 cell;
+varying vec3 vW; flat varying float vFace;
+float occ(vec2 c){ return texelFetch(cmask, ivec2(mod(c, ${CLOUD_MASK}.0)), 0).r > ccover ? 1.0 : 0.0; }
+void main(){
+  vec2 c = cbase + cell;
+  vec3 n = normal;
+  bool hide = occ(c) < 0.5 || (n.y == 0.0 && occ(c + n.xz) > 0.5);
+  vec3 w = vec3((c.x + position.x) * ${CLOUD_CELL}.0 - cdrift, cy + position.y * ${CLOUD_THICK}.0, (c.y + position.z) * ${CLOUD_CELL}.0);
+  vW = w;
+  vFace = n.y > 0.5 ? 0.0 : n.y < -0.5 ? 1.0 : n.x != 0.0 ? 2.0 : 3.0;
+  gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
-const CLOUD_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
-const CLOUD_F = CLOUD_FN + `
-uniform mat4 cloudMat; varying vec2 vNdc;
-void main(){ vec4 p = cloudMat * vec4(vNdc, 1.0, 1.0); gl_FragColor = clouds(normalize(p.xyz / p.w - camPos)); }`;
+const SKY_AT = `
+vec3 skyAt(vec3 d){
+  float t = clamp(d.y * 1.6, 0.0, 1.0);
+  vec3 c = mix(horizon, top, pow(t, 0.7));
+  float s = max(dot(d, sunDir), 0.0);
+  return c + sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6);
+}`;
+const CLOUD_F = `
+uniform vec3 top, horizon, sunDir, sunCol, cloudLit, cloudShade; uniform float cfade;
+varying vec3 vW; flat varying float vFace;
+${SKY_AT}
+void main(){
+  // top 1.0, x sides 0.86, z sides 0.8, underside 0.62 of the way from the shade colour to the lit colour
+  float k = vFace < 0.5 ? 1.0 : vFace < 1.5 ? 0.62 : vFace < 2.5 ? 0.86 : 0.8;
+  vec3 c = mix(cloudShade, cloudLit, k);
+  vec3 V = vW - cameraPosition;
+  float f = smoothstep(cfade * 0.62, cfade, length(V.xz));
+  gl_FragColor = vec4(mix(c, skyAt(normalize(V)), f), 1.0);
+}`;
 const SKY_F = `
-uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, cloudOn; uniform sampler2D tClouds; uniform vec2 cloudRes;
+uniform vec3 top, horizon, sunDir, sunCol; uniform float stars;
 varying vec3 vDir;
 void main(){
   vec3 d = normalize(vDir);
-  float t = clamp(d.y * 1.4 + 0.15, 0.0, 1.0);
-  vec3 c = mix(horizon, top, pow(t, 0.8));
+  // at and below the horizon the sky is exactly the horizon colour = the fog colour, so far terrain melts into it
+  float t = clamp(d.y * 1.6, 0.0, 1.0);
+  vec3 c = mix(horizon, top, pow(t, 0.7));
   float s = max(dot(d, sunDir), 0.0);
   c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6 + pow(s, 900.0) * 3.0);
-  if (cloudOn > 0.5) { vec4 cl = texture2D(tClouds, gl_FragCoord.xy * cloudRes); c = c * (1.0 - cl.a) + cl.rgb; }
   gl_FragColor = vec4(c, 1.0);
 }`;
 
+// Sky and light moods. Colours are display values (see post.js: one raw pipeline). fog = horizon always.
+// Overworld light: dayLight is calibrated so a top face in full noon sun gets exactly 1.0 (texture = icon):
+// dayLight * (1 + 0.04 bounce) + ambient = 1.0 per channel. Night is cool moonlight, dark but readable;
+// ambient is what a sealed cave gets without a torch (nearly black, as it should be).
 const MOODS = {
-  0: { dayTop: [0.25, 0.55, 1.0], dayHor: [0.68, 0.85, 1.0], nightTop: [0.01, 0.015, 0.05], nightHor: [0.04, 0.06, 0.14], sunset: [1.0, 0.45, 0.2] },
-  1: { fixed: true, top: [0.22, 0.03, 0.02], hor: [0.55, 0.12, 0.04], fog: [0.45, 0.1, 0.04], skyLight: [0, 0, 0], ambient: [0.32, 0.18, 0.14] },
-  2: { fixed: true, top: [0.03, 0.0, 0.06], hor: [0.12, 0.05, 0.18], fog: [0.1, 0.05, 0.16], skyLight: [0.55, 0.45, 0.75], ambient: [0.12, 0.1, 0.16], stars: 1 },
+  0: { dayTop: [0.36, 0.56, 0.92], dayHor: [0.72, 0.83, 0.95], nightTop: [0.012, 0.018, 0.05], nightHor: [0.045, 0.065, 0.13], sunset: [0.96, 0.54, 0.3],
+    dayLight: [0.928, 0.923, 0.904], nightLight: [0.72, 0.84, 1.18], ambient: [0.035, 0.04, 0.06] },
+  // Ember Realm: a warm dark haze, light from below (lava) and a dim red ambient, never neon red
+  1: { fixed: true, top: [0.13, 0.045, 0.03], hor: [0.34, 0.13, 0.07], skyLight: [0, 0, 0], ambient: [0.34, 0.22, 0.17] },
+  // Void: cold purple
+  2: { fixed: true, top: [0.022, 0.014, 0.05], hor: [0.1, 0.07, 0.17], skyLight: [0.6, 0.56, 0.84], ambient: [0.1, 0.09, 0.15], stars: 1 },
 };
 
 export class Sky {
@@ -86,24 +74,24 @@ export class Sky {
     this.u = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
       sunCol: { value: new THREE.Color(1, 0.9, 0.7) }, stars: { value: 0 }, time: { value: 0 },
       camPos: { value: new THREE.Vector3() }, cloudLit: { value: new THREE.Color(1, 1, 1) }, cloudShade: { value: new THREE.Color(0.5, 0.55, 0.65) },
-      cloudOn: { value: 1 }, cloudSteps: { value: 28 }, rain: { value: 0 },
-      tClouds: { value: null }, cloudRes: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() } };
-    // low-resolution cloud layer (see CLOUD_FN): one full-screen triangle into cloudRT, drawn before the frame
-    this.cloudScale = 0.5;
-    this.cloudRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-    this.u.tClouds.value = this.cloudRT.texture;
-    const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    this.cloudQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: CLOUD_V, fragmentShader: CLOUD_F, depthTest: false, depthWrite: false }));
-    this.cloudQuad.frustumCulled = false;
-    this.cloudScene = new THREE.Scene(); this.cloudScene.name = 'clouds'; this.cloudScene.add(this.cloudQuad);
-    this.cloudCam = new THREE.Camera(); this._db = new THREE.Vector2();
+      cloudOn: { value: 1 }, rain: { value: 0 },
+      cloudSteps: { value: 0 },   // unused since the box clouds (perf.js / mobile.js still write it)
+      cmask: { value: null }, cbase: { value: new THREE.Vector2() }, cdrift: { value: 0 }, ccover: { value: 0.5 },
+      cy: { value: 330 }, cfade: { value: CLOUD_CELL * CLOUD_GRID * 0.5 - CLOUD_CELL } };
+    this.cloudScale = 0;   // unused since the box clouds (no render target any more)
     this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
-    this._dusk = new THREE.Color(1.1, 0.7, 0.45); this._duskLit = new THREE.Color(1.25, 0.62, 0.38); this._duskShade = new THREE.Color(0.45, 0.28, 0.4);
+    // morning/evening light (warm, gold not orange) and the clouds at those hours
+    this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.7, 0.5); this._duskShade = new THREE.Color(0.42, 0.31, 0.4);
     this.weather = { rain: 0, thunder: 0, flash: 0, moon: 0 };
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_F, side: THREE.BackSide, depthWrite: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
     scene.add(this.dome);
-    const sq = (col, size) => new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: col, fog: false, depthWrite: false, transparent: true }));
+    // sun, moon, glow and stars draw in the OPAQUE pass right after the dome (renderOrder -9), before the far
+    // terrain (-8) and the world, alpha-blended but writing no depth: every mountain, LOD hill, block and cloud
+    // then covers them. (As transparent objects they drew after everything and showed through far terrain,
+    // whose depth is cleared before the near world.) CustomBlending = alpha blend without the transparent flag.
+    const SKYOBJ = { depthWrite: false, transparent: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
+    const sq = (col, size) => new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: col, fog: false, ...SKYOBJ }));
     this.sun = sq(0xfff2b0, 40); this.moon = sq(0xdde6ff, 26);
     this.sunGlow = sq(0xffc070, 110); this.sunGlow.material.opacity = 0.25;
     const gc = document.createElement('canvas'); gc.width = gc.height = 64;
@@ -112,18 +100,7 @@ export class Sky {
     gg.fillStyle = grad; gg.fillRect(0, 0, 64, 64);
     this.sunGlow.material.map = new THREE.CanvasTexture(gc);
     for (const m of [this.sun, this.moon, this.sunGlow]) { m.renderOrder = -9; scene.add(m); }
-    // clouds: one blocky layer from noise, drifting
-    const c = document.createElement('canvas'); c.width = c.height = 128;
-    const g = c.getContext('2d'), n = new Simplex(42);
-    for (let y = 0; y < 128; y++) for (let x = 0; x < 128; x++) {
-      const v = n.fbm2(x / 18, y / 18, 3);
-      if (v > 0.18) { g.fillStyle = 'rgba(255,255,255,0.85)'; g.fillRect(x, y, 1, 1); }
-    }
-    const tex = new THREE.CanvasTexture(c); tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    this.cloudTex = tex;
-    this.clouds = new THREE.Mesh(new THREE.PlaneGeometry(1536, 1536), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, opacity: 0.9 }));
-    this.clouds.rotation.x = -Math.PI / 2; tex.repeat.set(1, 1);
-    this.clouds.visible = false; // the old flat layer; clouds are raymarched in the sky shader now
+    this.buildClouds(scene);
     this.out = { fog: new THREE.Color(), skyLight: new THREE.Color(), ambient: new THREE.Color(), daylight: 1 };
     // stars: fixed points on a sphere, square pixels, no twinkle; the field turns slowly with the time of night
     const N = 1500, sp = new Float32Array(N * 3), sc = new Float32Array(N * 3), ss = new Float32Array(N);
@@ -139,27 +116,44 @@ export class Sky {
     sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('px', new THREE.BufferAttribute(ss, 1));
     this.starU = { fade: { value: 0 }, ratio: { value: 1 } };
     this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
-      uniforms: this.starU, vertexColors: true, transparent: true, depthWrite: false,
+      uniforms: this.starU, vertexColors: true, ...SKYOBJ,
       vertexShader: `attribute float px; uniform float ratio; varying vec3 vC; void main(){ vC = color; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
       fragmentShader: `uniform float fade; varying vec3 vC; void main(){ gl_FragColor = vec4(vC, fade); }`,
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }
 
-  // Draw the cloud layer for this frame (after update, before the main scene). Skipped when clouds are off,
-  // outside the overworld, or when the camera looks so far down that no pixel can reach the cloud band.
-  renderClouds(renderer, cam) {
-    const u = this.u;
-    if (u.cloudOn.value < 0.5) return;
-    const db = renderer.getDrawingBufferSize(this._db);
-    const w = Math.max(1, Math.round(db.x * this.cloudScale)), h = Math.max(1, Math.round(db.y * this.cloudScale));
-    if (this.cloudRT.width !== w || this.cloudRT.height !== h) this.cloudRT.setSize(w, h);
-    u.cloudRes.value.set(1 / db.x, 1 / db.y);
-    cam.updateMatrixWorld();
-    u.cloudMat.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
-    const prev = renderer.getRenderTarget();
-    renderer.setRenderTarget(this.cloudRT); renderer.render(this.cloudScene, this.cloudCam); renderer.setRenderTarget(prev);
+  // The cloud layer (see CLOUD_V): mask texture (value noise, the cover threshold decides which cells fill), one
+  // unit box with 6 faces, instanced over the 64 x 64 grid.
+  buildClouds(scene) {
+    const N = CLOUD_MASK, d = new Uint8Array(N * N), n = new Simplex(4242);
+    // tileable over the mask (four shifted samples blended), then rank-equalised: the cover uniform is the
+    // fraction of empty cells (0.6 = 40 % cloud), whatever the noise distribution
+    const f = (x, y) => n.fbm2(x / 13, y / 13, 2), v = new Float32Array(N * N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const u = x / N, w = y / N;
+      v[y * N + x] = (f(x, y) * (1 - u) + f(x - N, y) * u) * (1 - w) + (f(x, y - N) * (1 - u) + f(x - N, y - N) * u) * w;
+    }
+    let lo = Infinity, hi = -Infinity; for (const x of v) { if (x < lo) lo = x; if (x > hi) hi = x; }
+    const B = 4096, hist = new Uint32Array(B + 1), bin = (x) => Math.min(B - 1, ((x - lo) / (hi - lo + 1e-9) * B) | 0);
+    for (const x of v) hist[bin(x) + 1]++;
+    for (let k = 1; k <= B; k++) hist[k] += hist[k - 1];                         // cumulative: rank of each bin
+    for (let k = 0; k < N * N; k++) d[k] = Math.min(255, (hist[bin(v[k])] / (N * N) * 256) | 0);
+    const tex = new THREE.DataTexture(d, N, N, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+    this.u.cmask.value = tex;
+    const box = new THREE.BoxGeometry(1, 1, 1); box.translate(0.5, 0.5, 0.5);
+    const g = new THREE.InstancedBufferGeometry(); g.index = box.index;
+    g.setAttribute('position', box.attributes.position); g.setAttribute('normal', box.attributes.normal);
+    const cells = new Float32Array(CLOUD_GRID * CLOUD_GRID * 2);
+    for (let j = 0; j < CLOUD_GRID; j++) for (let i = 0; i < CLOUD_GRID; i++) { cells[(j * CLOUD_GRID + i) * 2] = i; cells[(j * CLOUD_GRID + i) * 2 + 1] = j; }
+    g.setAttribute('cell', new THREE.InstancedBufferAttribute(cells, 2)); g.instanceCount = CLOUD_GRID * CLOUD_GRID;
+    this.clouds = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: CLOUD_V, fragmentShader: CLOUD_F, side: THREE.FrontSide }));
+    this.clouds.frustumCulled = false; this.clouds.renderOrder = 1;   // after the world's opaque meshes (0), before water
+    this.clouds.name = 'clouds'; scene.add(this.clouds);
   }
+  // kept for main.js: the box clouds need no pre-pass (the raymarched layer drew its render target here)
+  renderClouds() {}
 
   // time: 0..24000 (0 = sunrise), returns lighting for the world shader
   update(time, dim, cam, dawnRestored) {
@@ -171,11 +165,12 @@ export class Sky {
     this.sun.visible = this.moon.visible = this.sunGlow.visible = show;
     this.u.camPos.value.copy(cam.position);
     this.u.cloudOn.value = show && this.cloudsEnabled !== false ? 1 : 0;
+    this.clouds.visible = this.u.cloudOn.value > 0.5;
     if (M.fixed) {
       this.u.rain.value = 0;
       this.u.top.value.setRGB(...M.top); this.u.horizon.value.setRGB(...M.hor);
       this.u.sunCol.value.setRGB(0, 0, 0); this.u.stars.value = M.stars || 0;
-      out.fog.setRGB(...M.fog); out.skyLight.setRGB(...M.skyLight); out.ambient.setRGB(...M.ambient);
+      out.fog.setRGB(...(M.fog || M.hor)); out.skyLight.setRGB(...M.skyLight); out.ambient.setRGB(...M.ambient);
       out.daylight = dim === 2 ? 1 : 0;
       if (this.starU) { this.starU.fade.value = dim === 2 ? 0.9 : 0; this.stars.position.copy(cam.position); }
       return out;
@@ -197,17 +192,21 @@ export class Sky {
     this.stars.position.copy(cam.position);
     this.stars.rotation.set(0.35, 0, a);                                          // turns with the night, tilted pole
     out.fog.setRGB(...hor);
-    out.daylight = 0.12 + day * 0.88;
-    out.skyLight.setRGB(...lerp([0.55, 0.62, 0.95], [0.97, 0.95, 0.88], day)).lerp(this._dusk, dusk * 0.5);
-    out.ambient.setRGB(0.035, 0.04, 0.07);
+    out.daylight = 0.25 + day * 0.75;                                            // night floor: moonlight you can read by
+    out.skyLight.setRGB(...lerp(M.nightLight, M.dayLight, day)).lerp(this._dusk, dusk * 0.7);
+    out.ambient.setRGB(...M.ambient);
     const place = (m, dir, dist) => { m.position.copy(cam.position).addScaledVector(dir, dist); m.lookAt(cam.position); };
     place(this.sun, sunDir, 300); place(this.sunGlow, sunDir, 310); place(this.moon, this._moonDir.copy(sunDir).negate(), 300);
     this.sunGlow.material.opacity = 0.18 + dusk * 0.3;
-    this.clouds.position.set(cam.position.x, 132, cam.position.z);
-    this.cloudTex.offset.set((cam.position.x / 1536) + time * 0.00002, -(cam.position.z / 1536));
+    {   // the layer drifts east about 1 block per 2 s; the grid follows the camera cell by cell
+      const u = this.u, drift = u.cdrift.value = (this.u.time.value * 0.5) % (CLOUD_CELL * CLOUD_MASK), half = CLOUD_GRID / 2;
+      u.cbase.value.set(Math.floor((cam.position.x + drift) / CLOUD_CELL) - half, Math.floor(cam.position.z / CLOUD_CELL) - half);
+      u.ccover.value = 0.6 - this.weather.rain * 0.3;   // mask > cover fills (40 % cloud); rain closes the sky
+    }
     // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
-    this.u.cloudLit.value.setRGB(...lerp([0.16, 0.18, 0.28], [1.05, 1.02, 0.98], day)).lerp(this._duskLit, dusk * 0.8);
-    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.52, 0.58, 0.72], day)).lerp(this._duskShade, dusk * 0.6);
+    // (lit cloud tops stay at or under 1.0 so they never trip the glow; the silver lining near the sun may)
+    this.u.cloudLit.value.setRGB(...lerp([0.15, 0.17, 0.26], [0.96, 0.955, 0.94], day)).lerp(this._duskLit, dusk * 0.8);
+    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.6, 0.64, 0.74], day)).lerp(this._duskShade, dusk * 0.6);
     this.shadeWeather(out);
     return out;
   }
@@ -231,6 +230,19 @@ export class Sky {
   }
 }
 
+// Scalar light for things three.js lights (mobs, hand, particles), on the terrain's scale: what a top face in
+// that cell gets (sky light x daylight, or block light) plus ambient. openLight = the same in open sky.
+// The scene lights carry openLight; entities multiply their colour by litAt / openLight (entities.js).
+const lum = (c) => c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+export function litAt(world, x, y, z) {
+  const b = world.brightnessAt ? world.brightnessAt(x, y, z) : 1;
+  return b * 0.96 + lum(world.uniforms.ambient.value);
+}
+export function openLight(world) {
+  const u = world.uniforms, open = world.dim === 1 ? 0 : u.daylight.value;   // the Ember Realm has no sky light
+  return Math.max(0.04, open * 0.96 + lum(u.ambient.value));
+}
+
 // Particles: square chips. "Chip" particles carry a 4x4-texel window of a block's own texture (like breaking
 // debris in the classic games); plain ones are flat-coloured squares (sparks, dust, crits). Points sprites,
 // gravity, ground bounce, fade by shrinking, lit by the time of day.
@@ -244,17 +256,17 @@ export class Particles {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1)); g.setAttribute('uvw', new THREE.BufferAttribute(this.uv, 3));
     this.geo = g;
-    this.u = { atlas: { value: null }, light: { value: 1 }, cols: { value: 32 } };
+    this.u = { atlas: { value: null }, light: { value: 1 }, cols: { value: 32 }, rows: { value: 32 } };
     const mat = new THREE.ShaderMaterial({
       uniforms: this.u, vertexColors: true, transparent: false, depthWrite: true,
       vertexShader: `attribute float size; attribute vec3 uvw; varying vec3 vC; varying vec3 vUv;
         void main(){ vC = color; vUv = uvw; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * 520.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform sampler2D atlas; uniform float light, cols; varying vec3 vC; varying vec3 vUv;
+      fragmentShader: `uniform sampler2D atlas; uniform float light, cols, rows; varying vec3 vC; varying vec3 vUv;
         void main(){
           vec3 c = vC;
           if (vUv.z > 0.5) {                                   // a chip of the block's texture: 4x4 texels
             vec2 t = (vUv.xy + floor(gl_PointCoord * 4.0) / 16.0 + vec2(0.0, 0.0)) ;
-            vec4 tx = texture2D(atlas, vec2(t.x / cols, 1.0 - t.y / cols));
+            vec4 tx = texture2D(atlas, vec2(t.x / cols, 1.0 - t.y / rows));
             if (tx.a < 0.3) discard;
             c = tx.rgb * vC;
           }
@@ -265,7 +277,7 @@ export class Particles {
     scene.add(this.points);
     this.world = null;
   }
-  setAtlas(tex, cols) { this.u.atlas.value = tex; this.u.cols.value = cols; }
+  setAtlas(tex, cols, rows = cols) { this.u.atlas.value = tex; this.u.cols.value = cols; this.u.rows.value = rows; }
   add(x, y, z, vx, vy, vz, c, life, size, chip, grav = 0.4) {
     if (this.n >= this.max) return;
     const i = this.n++, j = i * 3;

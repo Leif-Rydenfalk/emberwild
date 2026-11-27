@@ -1,0 +1,27 @@
+# systemd user unit for the Emberwild multiplayer server (tailnet only: 127.0.0.1:8766).
+# Install:  mkdir -p ~/.config/systemd/user && cp server-mp/emberwild-mp.service ~/.config/systemd/user/
+#           systemctl --user daemon-reload && systemctl --user enable --now emberwild-mp
+#           loginctl enable-linger $USER     # keep it running without a login session
+# Logs:     journalctl --user -u emberwild-mp -f        Status: curl http://127.0.0.1:8766/status
+[Unit]
+Description=Emberwild multiplayer server (headless, authoritative)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/dev/emberwild
+ExecStart=/usr/bin/env node --max-old-space-size=512 server-mp/main.js --world emberwild --seed 42 --host 127.0.0.1 --port 8766
+Environment=NODE_ENV=production
+# EW_MP_OPS=Leif makes Leif the operator (/give, /tp, /time, /gamemode, /kick, /save)
+Environment=EW_MP_OPS=Leif
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=20
+MemoryMax=768M
+CPUQuota=150%
+Nice=5
+
+[Install]
+WantedBy=default.target

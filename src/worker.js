@@ -12,18 +12,34 @@
 // The main thread owns edits and sends them here.
 import * as W from './worldgen.js';
 import { BLOCKS, BY_NAME, registerBlock } from './blocks.js';
-import { COLS, registerTextureVariants, variantTables } from './textures.js';
+import { COLS, ATLAS_ROWS, registerTextureVariants, variantTables } from './textures.js';
+const ROWS = ATLAS_ROWS || COLS;   // atlas rows: v divides by ROWS, u by COLS
 import { Column, Section, SV, sectionFrom, secKey } from './chunkstore.js';
 import { lightTables, skyLight, blockLight } from './light.js';
 import * as core from './core/core.js';
+import { faceTile, rotuv } from './core/mesh-js.js';
+import { registerOrientations } from './orient.js';
+import { ImportedSource, colKey } from './mcimport/store.js';
+
+// terrain imported from a classic world (src/mcimport): full sections per column from IndexedDB,
+// prefetched for the 3x3 columns around a job before it runs; null for generated worlds
+let IMP = null;
+const wlSent = new Set();
 
 // Rust/WASM kernels (core/): light flood + section mesher, byte-identical to the JS below.
 // CORE = wasm in use. LV = light-volume rendering: opaque cube faces are greedy-merged by tile and
 // lit in the shader from a per-section 20^3 light/occupancy volume (stepped light, texel AO).
 let CORE = false, coreReady = null, coreSettled = true, LV = false;
 
+// startup phases (ms since this worker started), reported to main as { t: 'boot' }
+const BOOT = { modules: Math.round(performance.now()) };
+const bootMark = (k) => { if (BOOT[k] === undefined) BOOT[k] = Math.round(performance.now()); };
+const bootSend = () => postMessage({ t: 'boot', boot: { ...BOOT } });
+// first minute: a heartbeat with progress, so a stalled start shows where it is stuck
+const PROG = { gens: 0, genMs: 0, meshes: 0, jobs: 0, at: '' };
+const hb = setInterval(() => { BOOT.prog = { ...PROG, genMs: Math.round(PROG.genMs), t: Math.round(performance.now()) }; bootSend(); if (performance.now() > 90000) clearInterval(hb); }, 2000);
 const LEGACY_NS = (W.WORLD_H ?? W.CH ?? 384) >> 4;   // only for slicing a column generator
-const MAX_SECS = 20000;                // LRU cap of sections kept per worker (data + cached meshes)
+let MAX_SECS = 20000;                  // LRU cap of sections kept per worker (data + cached meshes)
 const MAX_GENCOLS = 600;              // legacy column-generator outputs kept for slicing
 const BEAM_DEPTH = 64;                // sections below a column's sky top that the beam is traced
 
@@ -55,7 +71,7 @@ function tables() {
   SPECIAL = new Uint8Array(n); LEAF = new Uint8Array(n);
   for (const d of BLOCKS) if (d && core.isLeaf(d)) LEAF[d.id] = 1;
   for (const d of BLOCKS) if (d && (GRP[d.id] || (d.parts && d.parts.length))) SPECIAL[d.id] = 1;
-  if (CORE) { core.setTables(BLOCKS, T, COLS); core.regionInit(RX, RZ, RY, M); bind(); }
+  if (CORE) { core.setTables(BLOCKS, T, COLS, ROWS); core.regionInit(RX, RZ, RY, M); bind(); }
   regionAt = '';
   BEDROCK = BY_NAME.bedrock ?? 6; STONE = BY_NAME.stone ?? 1; WATER = BY_NAME.water ?? 12;
 }
@@ -76,18 +92,28 @@ function legacyColumn(dim, cx, cz) {
   return c;
 }
 function genSection(dim, cx, cy, cz) {
+  const imp = IMP?.section(dim, cx, cy, cz);
+  if (imp) return imp;
   const t0 = performance.now();
   let sec;
   if (gen.generateSection) sec = sectionFrom(gen.generateSection(dim, cx, cy, cz));
   else if (cy < 0) sec = new Section(dim === 2 ? 0 : STONE);
   else if (cy >= LEGACY_NS) sec = new Section(0);
   else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
-  timing.genMs += performance.now() - t0; timing.gens++;
+  timing.genMs += performance.now() - t0; timing.gens++; PROG.gens++; PROG.genMs += performance.now() - t0; PROG.at = cx + ',' + cy + ',' + cz;
   return sec;
 }
 // highest section of a column that generation can fill (sky light enters above it)
 function genTop(dim, cx, cz) {
-  if (gen.sectionTop) return gen.sectionTop(dim, cx, cz);
+  const it = IMP?.top(dim, cx, cz);
+  if (it !== undefined) return it;   // above an imported column's top there is only air
+  return genTopGen(dim, cx, cz);
+}
+function genTopGen(dim, cx, cz) {
+  // worldgen.sectionTop returns the highest block y (not a section index): treating it as a section
+  // index traced the sky beam down from y ~3500 / ~12000 and generated ~600 sections per column at
+  // world start (the 30 s stall on Leif's M1)
+  if (gen.sectionTop) return Math.floor(gen.sectionTop(dim, cx, cz) / 16);
   if (!gen.generateSection) return legacyColumn(dim, cx, cz).top;
   // the generator fills nothing above chunkTop + 64 in the surface band (sky islands far above cast no shade)
   if (dim === 0 && gen._chunkTop) return (gen._chunkTop(cx, cz) + 64) >> 4;
@@ -136,17 +162,47 @@ function evict(m) {
 // climate (temperature, humidity, magic, blight) so colours blend smoothly across chunk borders
 const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const cl01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
-const LUSH = [0.40, 0.68, 0.24], DRY = [0.74, 0.68, 0.34], COLD = [0.44, 0.60, 0.52], MAGIC = [0.32, 0.60, 0.70], BLIGHT = [0.55, 0.52, 0.38], ASH = [0.50, 0.48, 0.44];
+const LUSH = [0.40, 0.68, 0.24], DRY = [0.70, 0.66, 0.34], COLD = [0.40, 0.58, 0.46], MAGIC = [0.32, 0.60, 0.70], BLIGHT = [0.55, 0.52, 0.38], ASH = [0.50, 0.48, 0.44];
+// classic biome colours (grass/foliage, absolute; stored as the ratio to LUSH, the temperate colour the
+// artist painted): plains a warm medium green, forests deeper, swamp olive, savanna/desert yellow-olive,
+// taiga blue-green, snow desaturated. Water/beach biomes take the climate colour so shores never jump.
+const BIOME_TINT = {
+  plains: [0.47, 0.67, 0.26], meadow: [0.46, 0.69, 0.28], oasis: [0.42, 0.66, 0.24], mushroom_isles: [0.40, 0.62, 0.30],
+  forest: [0.34, 0.58, 0.21], birch_forest: [0.43, 0.64, 0.27], dark_forest: [0.28, 0.50, 0.19], riparian_forest: [0.35, 0.60, 0.23],
+  rainforest: [0.33, 0.64, 0.18], elderwood: [0.30, 0.52, 0.22], gloamwood: [0.31, 0.50, 0.34], veilwood: [0.33, 0.55, 0.44],
+  swamp: [0.42, 0.47, 0.23], savanna: [0.64, 0.62, 0.30], desert: [0.66, 0.62, 0.32], badlands: [0.62, 0.56, 0.32],
+  pine_taiga: [0.35, 0.55, 0.42], snowy_tundra: [0.52, 0.58, 0.52], snowy_peaks: [0.52, 0.58, 0.52], stony_peaks: [0.44, 0.57, 0.42],
+  ash_field: [0.52, 0.50, 0.42], blighted_woods: [0.50, 0.48, 0.34],
+};
+function climateTint(c) {
+  const t = cl01(((c.T ?? 0) + 0.6) / 1.2), h = cl01(((c.Hm ?? 0) + 0.5) / 1.0);
+  let col = mixc(COLD, LUSH, cl01(t * 1.6));
+  return mixc(col, DRY, (1 - h) * cl01((t - 0.5) * 2) * 0.85);
+}
+function pointTint(x, z) {
+  const c = gen.col(x, z), b = gen.biomes?.[c.biome]?.name;
+  let col = BIOME_TINT[b] || climateTint(c);
+  if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);       // a hint of teal where magic runs, not mint fields
+  if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
+  return col;
+}
+// smooth blending: biome colours averaged over a 3x3 (+-16 block) neighbourhood at every 16-block lattice
+// corner (cached, shared by the four columns around it), bilinear between corners: ~32-block transitions,
+// continuous across chunk borders, 9 worldgen lookups per new corner
+const tintCorners = new Map();
+function cornerTint(gx, gz) {
+  const k = gx + ',' + gz; let v = tintCorners.get(k);
+  if (v) return v;
+  v = [0, 0, 0];
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const t = pointTint((gx + dx) * 16, (gz + dz) * 16), w = (dx || dz) ? 1 / 12 : 1 / 3; v[0] += t[0] * w; v[1] += t[1] * w; v[2] += t[2] * w; }
+  if (tintCorners.size > 20000) tintCorners.clear();
+  tintCorners.set(k, v); return v;
+}
 function tintOf(dim, x, z) {
   if (gen.tintAt) return gen.tintAt(dim, x, z);
   if (dim !== 0 || !gen.col) return LUSH;
-  const c = gen.col(x, z);
-  const t = cl01(((c.T ?? 0) + 0.6) / 1.2), h = cl01(((c.Hm ?? 0) + 0.5) / 1.0);
-  let col = mixc(COLD, LUSH, t);
-  col = mixc(col, DRY, (1 - h) * t * 0.85);
-  if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.55);
-  if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
-  return col;
+  const gx = Math.floor(x / 16), gz = Math.floor(z / 16), fx = (x - gx * 16) / 16, fz = (z - gz * 16) / 16;
+  return mixc(mixc(cornerTint(gx, gz), cornerTint(gx + 1, gz), fx), mixc(cornerTint(gx, gz + 1), cornerTint(gx + 1, gz + 1), fx), fz);
 }
 function tintGrid(dim, cx, cz) {
   const g = new Uint8Array(256 * 4);
@@ -176,37 +232,37 @@ function colInfo(dim, cx, cz) {
   }
   return c;
 }
-// sky light entering section cy of column cx,cz from above (256 values, x + z*16)
+// sky light entering section cy of column cx,cz from above (256 values, x + z*16). Traced lazily
+// from the column's sky top down only as far as a request needs (it used to trace up to 64
+// sections at once, which generated ~200 sections per column at world start), and it stops for
+// good once every cell is dark.
 function beamIn(dim, cx, cz, cy) {
   if (dim === 1) return ZERO;
   const c = colInfo(dim, cx, cz), top = Math.max(c.top, c.editTop);
   if (cy > top) return FULL15;
-  if (!c.valid) {
-    const FILT = T.FILT, cur = new Uint8Array(256).fill(15);
-    c.beams = new Map(); c.zeroCy = -1e9; c.tail = null;
-    let s = top;
-    for (; s >= top - BEAM_DEPTH; s--) {
-      c.beams.set(s, cur.slice());
-      const sec = getEntry(dim, cx, s, cz).sec;
-      let any = 0;
-      if (sec.d === null) {
-        const f = FILT[sec.id];
-        if (f >= 15) cur.fill(0);
-        else if (f) for (let k = 0; k < 256; k++) cur[k] = cur[k] > 16 * f ? cur[k] - 16 * f : 0;
-        for (let k = 0; k < 256; k++) any |= cur[k];
-      } else {
-        for (let k = 0; k < 256; k++) {
-          let l = cur[k];
-          for (let y = 15; y >= 0 && l; y--) { const f = FILT[sec.get(k + (y << 8))]; l = f >= 15 ? 0 : l > f ? l - f : 0; }
-          cur[k] = l; any |= l;
-        }
+  if (!c.valid) { c.beams = new Map(); c.cur = new Uint8Array(256).fill(15); c.next = top; c.zeroCy = -1e9; c.valid = true; }
+  const FILT = T.FILT, cur = c.cur, floor = top - BEAM_DEPTH;
+  while (c.zeroCy === -1e9 && c.next >= cy && c.next >= floor) {
+    const s = c.next--;
+    c.beams.set(s, cur.slice());
+    const sec = getEntry(dim, cx, s, cz).sec;
+    let any = 0;
+    if (sec.d === null) {
+      const f = FILT[sec.id];
+      if (f >= 15) cur.fill(0);
+      else if (f) for (let k = 0; k < 256; k++) cur[k] = cur[k] > 16 * f ? cur[k] - 16 * f : 0;
+      for (let k = 0; k < 256; k++) any |= cur[k];
+    } else {
+      for (let k = 0; k < 256; k++) {
+        let l = cur[k];
+        for (let y = 15; y >= 0 && l; y--) { const f = FILT[sec.get(k + (y << 8))]; l = f >= 15 ? 0 : l > f ? l - f : 0; }
+        cur[k] = l; any |= l;
       }
-      if (!any) { c.zeroCy = s - 1; break; }
     }
-    c.lowCy = s; c.tail = cur; c.valid = true;
+    if (!any) c.zeroCy = s - 1;
   }
   if (cy <= c.zeroCy) return ZERO;
-  return c.beams.get(cy) || c.tail;
+  return c.beams.get(cy) || cur;   // below the traced depth: the last beam continues straight down
 }
 
 // ---------- decoded-section cache (sections are re-read by neighbouring regions) ----------
@@ -380,12 +436,12 @@ function emitCube(buf, x, y, z, ri, d, id, anim) {
     if (OPQ[nb]) continue;
     // fancy leaves: leaf-leaf faces are drawn when either cell touches open air (same rule as core/)
     if (nb === id && (!LEAF[id] || (f & 1) || !(exposedLeaf(ri) || exposedLeaf(ni)))) continue;   // one double-sided quad per leaf pair
-    const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+    const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
     if (LV && buf !== bufs.trans) {
       // volume-lit face (same encoding as the wasm greedy mesher): tile-local uv, tile id, shade 0;
       // light and AO come from the section light volume in the shader
       buf.ct = tile;
-      for (let k = 0; k < 4; k++) { const C = F.c[k]; buf.vert(x + C.px, y + C.py, z + C.pz, C.fu, C.fv, 0, 0, 0, 0, 0, anim); }
+      for (let k = 0; k < 4; k++) { const C = F.c[k], [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv]; buf.vert(x + C.px, y + C.py, z + C.pz, fu, fv, 0, 0, 0, 0, 0, anim); }
       buf.ct = 65535;
       continue;
     }
@@ -397,8 +453,9 @@ function emitCube(buf, x, y, z, ri, d, id, anim) {
     const flip = q4[4] + q4[14] < q4[9] + q4[19];
     for (let kk = 0; kk < 4; kk++) {
       const k = flip ? (kk + 1) & 3 : kk, C = F.c[k], o = k * 5;
+      const [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv];
       buf.vert(x + C.px, y + C.py, z + C.pz,
-        (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - C.fv * (1 - 2 * UVE)) / COLS,
+        (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
         q4[o], q4[o + 1] > er ? q4[o + 1] : er, q4[o + 2] > eg ? q4[o + 2] : eg, q4[o + 3] > eb ? q4[o + 3] : eb, F.sh * q4[o + 4], anim);
     }
   }
@@ -422,7 +479,7 @@ function emitBox(buf, x, y, z, ri, box, d, id, anim, liquidTop) {
       if (nb === id && (isCube || LIQ[id])) continue;
       if (LIQ[id] && f === 2 && liquidTop !== undefined && LIQ[nb]) continue;
     }
-    const tile = d.tiles[F.tile];
+    const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
     const tc = tile % COLS, tr = Math.floor(tile / COLS);
     const ra = F.r[0] ? 0 : F.r[1] ? 1 : 2, ua = F.u[0] ? 0 : F.u[1] ? 1 : 2;
     const rs = F.r[ra], us = F.u[ua];
@@ -440,8 +497,9 @@ function emitBox(buf, x, y, z, ri, box, d, id, anim, liquidTop) {
       let s, r, g, b, ao = 1;
       if (smooth) { corner(ni, F.c[k]); s = cl[0]; r = cl[1]; g = cl[2]; b = cl[3]; ao = cl[4]; }
       else { s = sky[li]; r = LR[li]; g = LG[li]; b = LB[li]; }
-      const fu = sr < 0 ? fu0 : fu1, fv = su < 0 ? fv0 : fv1;
-      buf.vert(x + px, y + py, z + pz, (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / COLS,
+      let fu = sr < 0 ? fu0 : fu1, fv = su < 0 ? fv0 : fv1;
+      if (rot) [fu, fv] = rotuv(fu, fv, rot);
+      buf.vert(x + px, y + py, z + pz, (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
         s, Math.max(r, er), Math.max(g, eg), Math.max(b, eb), F.sh * ao, anim);
     }
   }
@@ -481,7 +539,7 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
       corner(ni, C);
       const py = C.py > 0.5 ? hc[(C.px > 0.5 ? 1 : 0) + (C.pz > 0.5 ? 2 : 0)] : 0;
       const fv = f === 2 || f === 3 ? C.fv : py;
-      buf.vert(x + C.px, y + py, z + C.pz, (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / COLS,
+      buf.vert(x + C.px, y + py, z + C.pz, (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
         cl[0], Math.max(cl[1], er), Math.max(cl[2], eg), Math.max(cl[3], eb), F.sh * cl[4], anim);
     }
   }
@@ -499,7 +557,7 @@ function emitCross(buf, x, y, z, ri, d, id, anim) {
   const s = sky[ri], r = Math.max(LR[ri], T.ER[id]), g = Math.max(LG[ri], T.EG[id]), b = Math.max(LB[ri], T.EB[id]);
   const quad = (tile, ax, az, bx, bz, h) => {
     const tc = tile % COLS, tr = Math.floor(tile / COLS);
-    const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / COLS, v1 = 1 - tr / COLS;
+    const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / ROWS, v1 = 1 - tr / ROWS;
     buf.vert(x + ax, y, z + az, u0, v0, s, r, g, b, 0.9, 0);
     buf.vert(x + bx, y, z + bz, u1, v0, s, r, g, b, 0.9, 0);
     buf.vert(x + bx, y + h, z + bz, u1, v1, s, r, g, b, 0.9, anim);
@@ -727,6 +785,7 @@ function run() {
     const job = pending[bi];
     const { dim, cx, cz } = job;
     if (!job.started) {
+      bootMark('firstJob');
       if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
       job.started = true; job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
@@ -778,6 +837,7 @@ function run() {
       if (lg === undefined) continue;
       if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
     }
+    if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
     postMessage({ t: 'mesh', dim, cx, cz, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
       ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
       bytes, nbytes: want.length }, tr);
@@ -786,6 +846,34 @@ function run() {
 }
 let curDim = 0;
 
+function enqueue(job) {
+  // an urgent edit job is never folded into a bigger one, so it comes back first
+  const ex = pending.find(j => !j.started && j.dim === job.dim && j.cx === job.cx && j.cz === job.cz && j.urgent === job.urgent);
+  if (ex) { mergeJob(ex, job); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); }
+  else pending.push(job);
+  schedule();
+}
+// waterlogged cells of imported columns (record.wl, world x,y,z triples): local mesh mask now, and
+// main adds them to fluids.js `waterlogged` (gameplay) once per column
+function importedWaterlog(dim, cx, cz) {
+  for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) {
+    const k = colKey(IMP.world, dim, x, z);
+    if (wlSent.has(k)) continue;
+    const rec = IMP.cache.get(k);
+    if (!rec) continue;
+    wlSent.add(k);
+    const wl = rec.wl;
+    if (!wl || !wl.length) continue;
+    const cells = [];
+    for (let i = 0; i + 2 < wl.length; i += 3) {
+      cells.push([wl[i], wl[i + 1], wl[i + 2], true]);
+      const sk = secKey(wl[i] >> 4, wl[i + 1] >> 4, wl[i + 2] >> 4), li = (wl[i] & 15) + ((wl[i + 2] & 15) << 4) + ((wl[i + 1] & 15) << 8);
+      let st = wlog[dim].get(sk); if (!st) wlog[dim].set(sk, st = new Set()); st.add(li);
+    }
+    editSeq++;
+    postMessage({ t: 'wlimport', dim, cells });
+  }
+}
 function mergeJob(ex, job) {
   ex.p = Math.min(ex.p, job.p); ex.gen = job.gen; ex.force = ex.force || job.force; ex.rt = job.rt;
   ex.list = job.list;                                  // the newest request reflects what main shows now
@@ -813,18 +901,24 @@ function invalidate(dim, x0, y0, z0, x1, y1, z1) {
 onmessage = (e) => {
   const m = e.data;
   if (m.t === 'init') {
-    gen = new W.WorldGen(m.seed);
+    bootMark('init');
+    gen = new W.WorldGen(m.seed); tintCorners.clear();
+    bootMark('worldgen');
     for (const def of m.extraBlocks || []) registerBlock(def.id, def.name, def.opts);
     registerTextureVariants?.();   // same point as the main thread: after block registration
+    registerOrientations();        // facing variants of orientable blocks (ids 4000+), same point as main
     LV = !!m.lv; SHARE = m.share === true;
+    if (m.maxSecs > 0) MAX_SECS = m.maxSecs;   // mobile memory cap (src/mobile.js)
+    IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
     core.setMode(m.core === 'js' ? 'js' : 'wasm');
     CORE = false; coreSettled = false;
-    coreReady = core.ready().then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); postMessage({ t: 'core', wasm: CORE, lv: LV }); });
+    coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });
     tables();
     for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); }
     decoded.clear(); editSeq++;
   } else if (m.t === 'register') {
     registerBlock(m.def.id, m.def.name, m.def.opts);
+    registerOrientations();
     variantTables?.();
     tables();
   } else if (m.t === 'saved') {
@@ -838,11 +932,12 @@ onmessage = (e) => {
   } else if (m.t === 'load') {
     const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
       remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, urgent: m.p <= -3 };
-    // an urgent edit job is never folded into a bigger one, so it comes back first
-    const ex = pending.find(j => !j.started && j.dim === m.dim && j.cx === m.cx && j.cz === m.cz && j.urgent === job.urgent);
-    if (ex) { mergeJob(ex, job); postMessage({ t: 'skip', dim: job.dim, cx: job.cx, cz: job.cz }); }
-    else pending.push(job);
-    schedule();
+    // imported worlds: fetch the 3x3 imported columns from IndexedDB first (async), then queue
+    if (IMP && !IMP.ready(job.dim, job.cx, job.cz)) {
+      IMP.prefetch(job.dim, job.cx, job.cz).then(() => { importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }, (err) => {
+        postMessage({ t: 'error', msg: 'imported prefetch: ' + (err?.message || err), cx: job.cx, cz: job.cz }); enqueue(job);
+      });
+    } else { if (IMP) importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }
   } else if (m.t === 'set') {
     editSeq++;
     let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;

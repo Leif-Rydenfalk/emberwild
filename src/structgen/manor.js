@@ -10,6 +10,7 @@ import { levelSite, surfaceFor, vines } from './arch.js';
 import { house, houseSpec, placeHouse } from './houses.js';
 import { furnish } from './interior.js';
 import { path } from './castle.js';
+import { complex, connectDown, under } from './below.js';
 
 export function planManor(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7501, seed);
@@ -117,6 +118,12 @@ export function planManor(site, T, seed) {
     plan.op(lx, cy, lz, lx, y + 1, lz, c => { for (let q = cy; q <= y; q++) c.set(lx, q, lz, B.ladder); });
     furnish(plan, P, rng.sub(950), { x0: mx0 + 2, z0: mz0 + 2, x1: mx1 - 2, z1: mz1 - 2, y: cy - 1, h: 5, doors: [[lx, lz]] }, ritual ? 'ritual' : 'cellar', story);
     if (ritual) plan.mark((mx0 + mx1) >> 1, cy, (mz0 + mz1) >> 1, { t: 'cage', mob: 'hexwright' });
+    under(plan).push({ name: 'manor_cellar', entry: [lx, y + 1, lz], targets: [[(mx0 + mx1) >> 1, cy, (mz0 + mz1) >> 1]] });
+    // the family crypt or the hexwrights' deeper rooms, behind the cellar
+    if (ritual || F.hidden || rng.chance(0.4)) {
+      const lv = complex(plan, (mx0 + mx1) >> 1, (mz0 + mz1) >> 1, cy - 11, P, story, rng.sub(960), { role: ritual ? 'vault' : 'catacomb', levels: rng.int(1, 2), w: rng.int(22, 32), d: rng.int(20, 28) });
+      connectDown(plan, mx1 - 5, mz1 - 5, cy - 1, lv, P, rng, 'manor_crypt', [lx, y + 1, lz]);
+    }
   }
   if (!living) for (let k = 0; k < 10; k++) { const b = rng.pick(blocks).r, side = rng.int(0, 3), [dx, dz] = DIRS[side]; const x = dx ? (dx > 0 ? b[2] + 1 : b[0] - 1) : rng.int(b[0] + 1, b[2] - 1), z = dz ? (dz > 0 ? b[3] + 1 : b[1] - 1) : rng.int(b[1] + 1, b[3] - 1); if (F.overgrow || rng.chance(0.4)) vines(plan, x, y + fh * 2 - 1, z, rng.int(2, fh * 2 - 2)); }
   if (rng.chance(0.5)) { const [lx, lz] = toW(2, -2); plan.put(lx, y + 1, lz, B.reading_stand); plan.mark(lx, y + 1, lz, { t: 'lore', kind: 'manor' }); }

@@ -8,6 +8,8 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME as B, blockOf, TEX } from './blocks.js';
 import * as TX from './textures.js';
 import { isLeaf } from './core/mesh-js.js';
+import * as OR from './orient.js';
+import { compileModule } from './core/core.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
@@ -59,19 +61,22 @@ void main() {
 #endif
 }`;
 const FRAG = `
+const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
+uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts dark levels, raises the cave floor
+uniform float softLight;   // 1 = soft faint-light pools + cave floor (default), 0 = the previous hard curve (A/B)
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
-uniform vec3 sunDir;
+uniform vec3 sunDir, fogSun;   // fogSun: the sky's sun colour, for the warm haze toward the sun in the fog
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn;
 #ifdef LV
 precision highp sampler3D;
 uniform sampler3D lightVol;
 uniform sampler2D tileInfo, tintMap;
-uniform float cols;
+uniform float cols, rows;
 flat varying vec3 vBase; flat varying float vTile; varying vec3 vP0;
-const float AOT[4] = float[4](1.0, 0.78, 0.6, 0.45);
+const float AOT[4] = float[4](1.0, 0.82, 0.68, 0.56);   // subtle: corners read, faces never go muddy
 ivec3 LB;
 float occ(ivec3 c) { return texelFetch(lightVol, LB + c, 0).b > 0.5 ? 1.0 : 0.0; }
 float aoc(ivec3 F, ivec3 a, ivec3 b) {
@@ -105,7 +110,11 @@ int pickVariant(ivec3 p, int axis) {
   if (axis == 0) { nb[0] = ivec3(0, -1, 0); nb[1] = ivec3(0, 1, 0); nb[2] = ivec3(0, 0, -1); nb[3] = ivec3(0, 0, 1); }
   else if (axis == 1) { nb[0] = ivec3(-1, 0, 0); nb[1] = ivec3(1, 0, 0); nb[2] = ivec3(0, 0, -1); nb[3] = ivec3(0, 0, 1); }
   else { nb[0] = ivec3(-1, 0, 0); nb[1] = ivec3(1, 0, 0); nb[2] = ivec3(0, -1, 0); nb[3] = ivec3(0, 1, 0); }
-  int mine = wpick(p, SALT); uint pr = hash32(p, SALT ^ 0x7f4au);
+  int mine = wpick(p, SALT);
+#ifdef MOBILE
+  return mine;   // no neighbour re-roll: 5 weighted picks fewer per fragment
+#endif
+  uint pr = hash32(p, SALT ^ 0x7f4au);
   int pk[4]; bool move = false;
   for (int k = 0; k < 4; k++) { pk[k] = wpick(p + nb[k], SALT); if (pk[k] == mine && hash32(p + nb[k], SALT ^ 0x7f4au) > pr) move = true; }
   if (!move) return mine;
@@ -114,7 +123,7 @@ int pickVariant(ivec3 p, int axis) {
 }
 vec2 atlasUV(float tile, vec2 f) {
   float tc = mod(tile, cols), tr = floor(tile / cols), e = 0.0005;
-  return vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / cols);
+  return vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / rows);
 }
 float variantTile(int v) {
   vec4 t = floor(texelFetch(tileInfo, TI + ivec2(0, 1 + v / 2), 0) * 255.0 + 0.5);
@@ -201,36 +210,59 @@ void main() {
       else if (oa >= 44.0 && oa <= 96.0) t.rgb = mix(t.rgb, o.rgb, o.a);
     } else if (!keep) t.rgb *= tm;
     // macro variation: two octaves of block-stepped value noise at 11 and 37 blocks (no common period with 16)
+#ifndef MOBILE
     float m = (vn(cellB.xz / 11.0 + cellB.y * 0.13, 11u) - 0.5) * 0.10 + (vn(cellB.xz / 37.0, 37u) - 0.5) * 0.16;
     t.rgb *= vec3(1.0 + m * 1.3, 1.0 + m, 1.0 + m * 0.7);
+#endif
   }
 #endif
+  // light levels -> brightness: sky a little steeper (shade under trees and overhangs), block light gentle
+  // brightness option: classic-style lift of the dark end of the light levels
+  lt = mix(lt, 1.0 - (1.0 - lt) * (1.0 - lt) * (1.0 - lt), bright * 0.55 * softLight);
   float sky = pow(lt.x, 1.5);
-  vec3 blk = pow(lt.yzw, vec3(1.35));
+  // block light: torches keep their curve; faint levels (glowing plants, a torch's far tail) use a
+  // softer exponent so a level 3-6 plant makes a visible, tinted pool instead of near black
+  float bmax = max(lt.y, max(lt.z, lt.w));
+  vec3 blk = pow(lt.yzw, vec3(mix(mix(1.35, 0.85, softLight), 1.35, smoothstep(0.12, 0.5, bmax))));
   if (heldLight.w > 0.0) {
     float h = clamp(1.0 - distance(vWorld, heldLight.xyz) / heldLight.w, 0.0, 1.0);
     blk = max(blk, heldLightColor * (h * h));
   }
+  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // block light keeps its hue but warm, not orange neon
   vec3 sl = skyLight * sky * daylight;
+#ifdef MOBILE
+  vec3 bl = torchLight * blk;
+#else
   vec3 bl = torchLight * blk * (1.0 + 0.06 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3));
+#endif
   // bounce: sky fills the shadowed sides, torches spill warm onto everything around
   vec3 light = max(sl, bl) + 0.3 * min(sl, bl) + ambient + skyLight * 0.04 * sky;
+  // cave floor: never pitch black - a faint cool light so rock shapes still read (no effect where sky
+  // or block light is brighter)
+  light = max(light, vec3(0.78, 0.84, 1.0) * mix(0.018, 0.075, bright) * softLight);
   vec3 c = t.rgb * light * sh;
 #ifdef LV
   // leaves: light through the canopy when looking toward the sun
+#ifndef MOBILE
   if ((flags & 8) != 0) {
     float back = pow(max(dot(normalize(vP0 - cameraPosition), sunDir), 0.0), 6.0) * daylight * lt.x;
-    c += t.rgb * vec3(1.0, 0.95, 0.55) * back * 0.7;
+    c += t.rgb * vec3(1.0, 0.95, 0.7) * back * 0.45;
   }
+#endif
 #endif
   if (an > 2.5) {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
-    c = t.rgb * (an > 5.5 ? 1.6 : 1.9) * pulse;
+    c = t.rgb * (an > 5.5 ? 1.3 : 1.45) * pulse;   // emissive: over 1.0 so it glows; the grade's shoulder keeps its texels
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
-  float f = smoothstep(fogNear, fogFar, vFog);
-  c = mix(c, fogColor, f);
+  // fog = the sky at the horizon (same colour, same warm glow toward the sun), plus the subtle aerial haze the
+  // far terrain (lod/shaders.js) uses, so chunks hand over to the LOD and the sky without a seam
+  vec3 V = (vWorld - cameraPosition) / max(vFog, 1e-3);
+  vec3 fc = fogColor + fogSun * pow(max(dot(V, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
+  float haze = (1.0 - exp(-vFog / 1400.0)) * 0.45 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
+  float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze);
+  c = mix(c, fc, f);
   gl_FragColor = vec4(c, t.a * alphaMul);
 }`;
 
@@ -259,9 +291,14 @@ export class World {
     this.stats = { meshed: 0, meshMs: 0, secMs: 0, genMs: 0, colBytes: 0, uploads: 0, inflight: 0, editMs: 0, sections: 0 };
     this._lc = null; this._lk = '';     // last-column cache for get()
     // M1 (8 cores): 6 workers; leave two cores for the main thread and the GPU driver
-    const n = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));
+    const n = game.mobile?.workers || Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));   // mobile: 2-3
     this.workers = [];
+    // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
+    this.wasmModule = null;
+    try { compileModule().then(m => { this.wasmModule = m; }, () => {}); } catch (e) { /* no wasm */ }
+    this._wT = [];
     for (let i = 0; i < n; i++) {
+      this._wT.push(Math.round(performance.now()));
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
       w.onerror = (e) => console.error('EW-worker error', e.message || e);
       w.onmessage = (e) => {
@@ -271,7 +308,12 @@ export class World {
           this.stats.shared = (this.stats.shared || 0) + 1;
           return;
         }
-        if (e.data.t === 'core') { this.stats.core = e.data; return; } if (e.data.t === 'error') { console.error('EW-worker job failed', e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
+        if (e.data.t === 'core') { this.stats.core = e.data; return; }
+        if (e.data.t === 'wlimport') {   // waterlogged cells of imported columns -> fluids.js gameplay set
+          if (e.data.dim === this.dim) for (const [x, y, z] of e.data.cells) (this._wlAddRaw || ((k) => waterlogged.add(k)))(e.data.dim + ':' + x + ',' + y + ',' + z);
+          return;
+        }
+        if (e.data.t === 'boot') { (this.stats.boot ||= [])[this.workers.indexOf(w)] = { ...e.data.boot, created: this._wT[this.workers.indexOf(w)] }; return; } if (e.data.t === 'error') { console.error('EW-worker job failed', e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
       this.workers.push(w);
     }
     // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-column tile
@@ -279,12 +321,12 @@ export class World {
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
-      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(1.3, 1.18, 1.05) },
+      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(1.06, 1.0, 0.94) },
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
-      fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.25 },
+      fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },
-      lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 },
-      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) },
+      lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
+      tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, bright: { value: 0.3 }, softLight: { value: 1 },
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
     let q = null; try { q = new URLSearchParams(globalThis.location?.search || ''); } catch (e) { /* no location */ }
@@ -292,7 +334,8 @@ export class World {
     this.lvOn = q?.get('lv') !== '0';
     this.share = q?.get('share') === '1';
     this.lv = null;
-    const mk = (o) => new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o));
+    const mob = this.game.mobile ? { MOBILE: '' } : null;   // mobile: cheaper fragment path (see #ifndef MOBILE in FRAG)
+    const mk = (o) => { const m = new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o)); if (mob) m.defines = Object.assign({}, m.defines, mob); return m; };
     this.mats = {
       opaque: mk(this.lvOn ? { defines: { LV: '' } } : {}),
       cutout: mk(Object.assign({ side: THREE.DoubleSide }, this.lvOn ? { defines: { LV: '' } } : {})),
@@ -308,6 +351,7 @@ export class World {
   // workers (they draw a water box in those cells) and remesh the touched section
   hookWaterlogged() {
     const S = waterlogged, add = S.add.bind(S), del = S.delete.bind(S), clr = S.clear.bind(S);
+    this._wlAddRaw = add;   // imported cells: the workers already know them, no remesh per cell
     const note = (k, on) => {
       const [d, rest] = String(k).split(':'); if (+d !== this.dim || !rest) return;
       const [x, y, z] = rest.split(',').map(Number);
@@ -324,6 +368,9 @@ export class World {
     for (const k of waterlogged) { const [d, rest] = String(k).split(':'); if (+d === this.dim && rest) cells.push([...rest.split(',').map(Number), true]); }
     this.worker.postMessage({ t: 'wl', dim: this.dim, reset: true, cells });
   }
+  // brightness 0 ('Moody') .. 1 ('Bright'); default 0.3, just above moody. settings.brightness wins when set.
+  setBrightness(v) { this.uniforms.bright.value = Math.max(0, Math.min(1, +v || 0)); }
+  static BRIGHTNESS = [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
   setAtlas(tex) { this.uniforms.atlas.value = tex; this.buildTileInfo(); }
 
   // ---------- procedural texturing tables ----------
@@ -332,6 +379,7 @@ export class World {
   // default every tile with variants). 8 texel rows per tile, 1024 tiles per row block.
   // test: { variants: { tileOrName: [tiles...] }, weights: {...}, tinted: [...] } overrides textures.js
   buildTileInfo(test = null) {
+    OR.registerOrientations();   // idempotent: picks up mod blocks registered since (rebuildAtlas calls this)
     const n = Math.max(1, TEX.names.length), H = 8 * Math.ceil(n / 1024), d = new Uint8Array(1024 * H * 4);
     const TX0 = TX;
     const TXo = test ? { ...TX0, variantsOf: (t) => test.variants?.[t] ?? test.variants?.[TEX.names[t]] ?? null, VARIANT_WEIGHTS: test.weights || {}, TINTED: new Set(test.tinted || []), ROTATE: test.rotate ? new Set(test.rotate) : undefined } : TX0;
@@ -368,7 +416,7 @@ export class World {
     tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
     this.uniforms.tileInfo.value?.dispose?.();
     this.uniforms.tileInfo.value = tex;
-    this.uniforms.cols.value = TX0.COLS || 32;
+    this.uniforms.cols.value = TX0.COLS || 32; this.uniforms.rows.value = TX0.ATLAS_ROWS || this.uniforms.cols.value;
     if (!this.uniforms.tintMap.value) {
       const tm = new THREE.DataTexture(new Uint8Array(1024 * 1024 * 4).fill(255), 1024, 1024, THREE.RGBAFormat, THREE.UnsignedByteType);
       tm.minFilter = tm.magFilter = THREE.NearestFilter; tm.generateMipmaps = false; tm.needsUpdate = true;
@@ -390,9 +438,10 @@ export class World {
     this._bytes = (this._bytes || 0) + grid.byteLength;
   }
 
-  init(seed, extraBlocks) {
+  // imported: { world, cols } for a world imported from a classic save (src/mcimport), else null
+  init(seed, extraBlocks, imported = null) {
     this.seed = seed;
-    this.worker.postMessage({ t: 'init', seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share });
+    this.worker.postMessage({ t: 'init', seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null });
   }
 
   // ---------- light volume atlas (LV) ----------
@@ -491,7 +540,8 @@ export class World {
   // happens at render time, so bytes are paced too).
   pump(budgetMs = 4) {
     const t0 = performance.now(), s0 = this.stats;
-    const sd = this.game.sky?.u?.sunDir?.value; if (sd) this.uniforms.sunDir.value.copy(sd);
+    const su = this.game.sky?.u; if (su) { this.uniforms.sunDir.value.copy(su.sunDir.value); this.uniforms.fogSun.value.copy(su.sunCol.value); }
+    const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
     const budget = loading ? budgetMs : Math.min(budgetMs, dt > 20 ? 1 : 2);
@@ -593,7 +643,7 @@ export class World {
       const mesh = new THREE.Mesh(g, this.mats[part]);
       mesh.position.set(m.cx * CW, m.baseY, m.cz * CW);
       mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      if (part === 'trans') mesh.renderOrder = 2;
+      if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;   // leaves after opaque terrain
       this.group.add(mesh); c.meshes.push(mesh);
     }
   }
@@ -694,8 +744,14 @@ export class World {
   }
   section(x, y, z) { const c = this.column(x >> 4, z >> 4); return c ? c.secs.get(y >> 4) : undefined; }
 
-  // block id at any integer position; -1 = not loaded (physics treats it as solid)
+  // block id at any integer position; -1 = not loaded (physics treats it as solid). Facing variants
+  // of orientable blocks read as their base id, so gameplay code compares ids as before; getRaw()
+  // gives the stored id (the mesher and collision boxes use that).
   get(x, y, z) {
+    const v = this.getRaw(x, y, z);
+    return v >= OR.ORIENT_FIRST && v < OR.BASE.length ? OR.BASE[v] : v;
+  }
+  getRaw(x, y, z) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
     const c = this.column(x >> 4, z >> 4);
     if (!c) return -1;
@@ -713,6 +769,13 @@ export class World {
     if (g === undefined) return -1;
     return typeof g === 'number' ? g : g[(x & 15) + ((z & 15) << 4) + ((y & 15) << 8)];
   }
+  // how bright a point looks right now: sky light scaled by the hour, block light as is (0.06 floor so night is not pitch black)
+  brightnessAt(x, y, z) {
+    const v = this._light(x, y, z);
+    if (v < 0) return 1;
+    const sky = (v >> 4) / 15, blk = (v & 15) / 15, day = this.uniforms.daylight.value;
+    return Math.max(0.06, Math.max(Math.pow(sky, 1.5) * day, Math.pow(blk, 1.35)));
+  }
   lightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : Math.max(v >> 4, v & 15); }
   skyLightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : v >> 4; }
   blockLightAt(x, y, z) { const v = this._light(x, y, z); return v < 0 ? -1 : v & 15; }
@@ -724,13 +787,15 @@ export class World {
     const job = (cx, cz) => { const k = this.key(cx, cz); let j = jobs.get(k); if (!j) jobs.set(k, j = { cx, cz, geo: new Set(), lit: new Set() }); return j; };
     const hasSky = this.dim !== 1;
     let first = null;
-    for (const [x0, y0, z0, b] of list) {
+    for (let [x0, y0, z0, b] of list) {
       const x = Math.floor(x0), y = Math.floor(y0), z = Math.floor(z0);
       const cx = x >> 4, cy = y >> 4, cz = z >> 4;
       const sec = this.section(x, y, z);
       if (!sec) continue;
       const i = (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
       const old = sec.get(i);
+      // an orientable base id written over a facing variant keeps the facing (kiln <-> kiln_lit, ...)
+      if (b >= 0 && old >= OR.ORIENT_FIRST && OR.facingOf(old) && OR.orientable(b) && OR.facingOf(b) === 0) b = OR.orientedId(b, OR.facingOf(old));
       if (old === b) continue;
       const lightChange = lightKey(BLOCKS[old]) !== lightKey(BLOCKS[b]);
       // the sky beam below this cell changes too: find where it stops (loaded blocks only)
@@ -759,7 +824,7 @@ export class World {
           const j = job(a, cc); for (let s = ys0; s <= ys1; s++) j.lit.add(s);
         }
       }
-      for (const f of this.blockListeners) f(x, y, z, old, b);
+      for (const f of this.blockListeners) f(x, y, z, OR.baseOf(old), OR.baseOf(b));
       if ((x & 15) === 0 || (x & 15) === 15 || (z & 15) === 0 || (z & 15) === 15) this.game.dirty = true;
     }
     if (!sent.length) return;
@@ -840,7 +905,7 @@ export class World {
       if (sec.d === null) continue;
       for (let k = 0; k < n; k++) {
         const i = (R() * 4096) | 0, id = sec.get(i);
-        if (id) fn(cx * 16 + (i & 15), cy * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15), id);
+        if (id) fn(cx * 16 + (i & 15), cy * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15), OR.baseOf(id));
       }
     }
   }

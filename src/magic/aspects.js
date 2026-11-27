@@ -27,10 +27,14 @@ export const ASPECTS = {
   dark:    { fx: ['invis', 'gloom'], ench: ['chitinbane', 'fading'], polarity: -0.8, color: '#2a1a3a' },
   binding: { fx: [], ench: ['clinging', 'endurance'], polarity: 0, color: '#a08a60' },
   cleanse: { fx: [], cure: true, ench: ['gentlehand'], polarity: 0.3, color: '#f0f0ff' },
+  // place aspects (src/magic/emanation.js): what a home radiates. Rarely on food; mostly in the area field.
+  lore:    { fx: [], ench: ['endurance', 'rekindle'], polarity: 0.35, color: '#c8a8ff' },   // books, lecterns, altars: knowledge
+  life:    { fx: ['mend'], ench: ['rekindle'], polarity: 0.4, color: '#6ad060' },            // flowers, plants, pots: life attracts life
+  comfort: { fx: [], ench: ['endurance', 'featherstep'], polarity: 0.25, color: '#e8c8a0' },  // wool, carpets, beds: rest
 };
 export const ASPECT_KEYS = Object.keys(ASPECTS);
 // opposite pairs: when both are present they cancel each other (the smaller one is subtracted from both)
-export const OPPOSED = [['warmth', 'chill'], ['light', 'dark'], ['mend', 'decay'], ['might', 'frailty'], ['swift', 'chill']];
+export const OPPOSED = [['warmth', 'chill'], ['light', 'dark'], ['mend', 'decay'], ['might', 'frailty'], ['swift', 'chill'], ['life', 'decay']];
 
 export function emptyAspects() { return {}; }
 export function addAspects(into, from, w = 1) { for (const k in from) into[k] = (into[k] || 0) + from[k] * w; return into; }

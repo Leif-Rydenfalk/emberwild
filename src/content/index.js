@@ -5,6 +5,10 @@ import './building.js';     // WP7 building, decoration, rules and meta (blocks 
 import './mobs.js';         // WP5 folk, raids, hostile roster (blocks 860-879, items 1640-1679)
 import './farming.js';     // WP3 farming, food, animals, fishing (blocks 760-819, items 1500-1569)
 import './fluids.js';       // WP1 fluids, fire, weather and sky (blocks 650-679, items 1450-1469)
-import './medieval.js';      // Structures medieval blocks (TENTATIVE 227-252, see medieval.js)
+import './medieval.js';      // Structures medieval blocks (TENTATIVE 227-252 and 112-114, see medieval.js)
 import './worldgen_extra.js'; // worldgen v6 painters (withered lands)
 import './kitchen.js';      // Kitchen: pots, slush, cutting board, crops, feasts (blocks 256-299, items 1800-1999)
+import './imported.js';   // World import: blocks for imported saves (blocks 2100-3999, items counted down from 3999)
+import './parity.js';     // Parity: classic mechanics content (blocks 300-399, items 1680-1729 and 1470-1499)
+import './athanor.js';    // Home aura: the Athanor and its elixirs (blocks 880-888, items 2020-2027), src/magic/aura.js
+import './realm.js';      // Lore & realms: fungi, nuggets, ember charge, glimmer arrow (blocks/items 6500-6506)

@@ -3,8 +3,11 @@
 // or package that adds a smelt recipe gets the fast stations for free. recipes.js is not imported here (it sits
 // in an import cycle with content/); the alchemy content hands its SMELT / FUEL over through useTables().
 import { ITEMS } from './blocks.js';
+import { smeltedStack, joinsOutput } from './magic/essence.js';   // essence and the station's power travel through it
 
-export const TABLES = { smelt: {}, fuel: {} };
+// info: input id -> { xp, s } from the classic list (s: f furnace, b blast furnace, k smoker, c campfire; src/classic)
+// xp: output name -> classic experience (the furnace's table in src/enchant.js)
+export const TABLES = { smelt: {}, fuel: {}, info: null, xp: null };
 export function useTables(smelt, fuel) { TABLES.smelt = smelt; TABLES.fuel = fuel; }
 
 export const KILN_TICKS = 200, FAST_TICKS = 100, CAMPFIRE_TICKS = 600;
@@ -18,6 +21,8 @@ export function recipeFor(station, id, smelt = TABLES.smelt) {
   const out = smelt[id];
   if (out === undefined || !id) return null;
   if (station === 'kiln') return out;
+  const info = TABLES.info?.[id];
+  if (info) return (station === 'blast' ? info.s.includes('b') : station === 'oven' ? info.s.includes('k') : station === 'campfire' ? info.s.includes('c') : false) ? out : null;
   if (station === 'blast') return isOreRecipe(id, out) ? out : null;
   if (station === 'oven' || station === 'campfire') return isFoodRecipe(id, out) ? out : null;
   return null;
@@ -25,6 +30,7 @@ export function recipeFor(station, id, smelt = TABLES.smelt) {
 // experience stored per item smelted (the genre's values)
 export function xpFor(out) {
   const n = name(out);
+  if (TABLES.xp?.[n] !== undefined) return TABLES.xp[n];
   if (/embersteel_scrap/.test(n)) return 2;
   if (/gold_ingot|skycrystal|azurite|lumen/.test(n)) return 1;
   if (/_ingot$/.test(n)) return 0.7;
@@ -39,7 +45,8 @@ export function kilnTick(be, station, opt = {}) {
   const fuel = opt.fuel || TABLES.fuel, total = station === 'kiln' ? KILN_TICKS : FAST_TICKS;
   const [inp, f, out] = be.slots;
   const res = inp ? recipeFor(station, inp.id, opt.smelt) : null;
-  const canOut = res !== null && (!out || (out.id === res && out.n < (ITEMS[res]?.maxStack || 64)));
+  // essence travels through the station (src/magic/essence.js); different essences never share the output slot
+  const canOut = res !== null && (!out || (out.n < (ITEMS[res]?.maxStack || 64) && joinsOutput(out, res, inp, be)));
   let done = 0;
   if (be.burn > 0) be.burn--;
   if (be.burn === 0 && canOut && f && fuel[f.id]) {
@@ -52,7 +59,8 @@ export function kilnTick(be, station, opt = {}) {
     if (++be.progress >= total) {
       be.progress = 0;
       if (--inp.n <= 0) be.slots[0] = null;
-      if (out) out.n++; else be.slots[2] = { id: res, n: 1 };
+      if (out) out.n++; else be.slots[2] = smeltedStack(res, inp, be);
+      be.made = (be.made || 0) + 1;
       be.xp = (be.xp || 0) + xpFor(res);
       done = res;
     }

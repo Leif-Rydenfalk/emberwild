@@ -11,6 +11,7 @@ import { storyFor } from './story.js';
 import { levelSite, surfaceFor, vines } from './arch.js';
 import { houseSpec, placeHouse, chapel } from './houses.js';
 import { well, path } from './castle.js';
+import { cistern, complex, connectDown } from './below.js';
 import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
@@ -48,6 +49,7 @@ export function planVillage(site, T, seed) {
   if (living) { plan.put(cx, y0 + 1, cz, B.hearth_bell ?? B.dusk_bell); plan.put(cx, y0, cz, P.S.trim); }
   else if (F.brokenBell || rng.chance(0.4)) { plan.put(cx, y0 + 1, cz, B.dusk_bell); plan.put(cx + 1, y0 + 1, cz, P.W.log); }
   well(plan, wellAt[0], wellAt[1], y0, P, story);
+  if (rng.chance(living ? 0.25 : 0.5)) cistern(plan, wellAt[0], wellAt[1], y0, P, story, rng.sub(31));
   for (const [a, b] of [[-pr + 1, -pr + 1], [pr - 1, pr - 1]]) if (living || rng.chance(0.4)) { plan.put(cx + a, y0 + 1, cz + b, P.W.fence); plan.put(cx + a, y0 + 2, cz + b, living ? P.lantern : P.W.fence); }
   // ---- lanes: 2-4 winding roads out from the plaza ----
   const nRoads = rng.int(2, 4), a0 = rng.f() * 6.283, lanes = [];
@@ -100,6 +102,9 @@ export function planVillage(site, T, seed) {
         hStory.flags = Object.assign({}, F, { burn: burnt && hr.chance(0.6) ? 1 : 0, boarded: plague && hr.chance(0.55) });
         hStory.age = hStory.severity > 0.7 ? 'ruined' : 'weathered';
       }
+      // a dormant village being rebuilt by its folk (src/villagers/revive.js): the same house, as it stood before the
+      // fate (all draws above are made first, so the layout is the ruin's own)
+      if (site.restore) Object.assign(hStory, { living: true, severity: 0, age: 'pristine', flags: {} });
       const HP = makePalette(hr.sub(1), biome, hStory, { stone: P.stoneK, wood: hr.chance(0.85) ? P.woodK : undefined, roof: hr.chance(0.7) ? P.roofK : undefined });
       const HD = new Decay(HP, hr, hStory);
       const trade = role === 'smithy' ? 'smithy' : role === 'tavern' ? 'tavern' : role === 'granary' ? 'granary' : (trades.length && hr.chance(0.6) ? trades.shift() : role);
@@ -115,6 +120,10 @@ export function planVillage(site, T, seed) {
       if (plague && hStory.flags.boarded) plan.op(dx0 - 2, fy - 2, dz0 - 2, dx0 + 2, fy + 1, dz0 + 2, c => { for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const r = Math.hypot(a, b); if (r > 1.5 && r < 2.6) { const g = c.ground(dx0 + a, dz0 + b); c.set(dx0 + a, g, dz0 + b, B.gravel); } } }, 2);
     }
   }
+  // ---- a refuge dug under one house in the war or the plague: rooms, stores, beds, two levels ----
+  { const hs2 = houses.filter(h => h.cellarInfo); if (hs2.length && rng.chance(living ? 0.15 : 0.4)) { const h = rng.pick(hs2), ci = h.cellarInfo;
+    const lv = complex(plan, (ci.x0 + ci.x1) >> 1, (ci.z0 + ci.z1) >> 1, ci.cy - 11, P, story, rng.sub(61), { role: 'refuge', levels: rng.int(1, 2), w: rng.int(22, 32), d: rng.int(20, 30) });
+    connectDown(plan, ci.x0, ci.z1 - 2, ci.cy - 1, lv, P, rng, 'refuge', [ci.x1, h.y + 1, ci.z0]); } }
   // ---- lanes on the land (after the plots so paths run up to doors) ----
   for (const L of lanes) for (let k = 0; k + 1 < L.pts.length; k++) path(plan, L.pts[k][0], L.pts[k][1], L.pts[k + 1][0], L.pts[k + 1][1], null, P, living, 1);
   // ---- market stalls round the plaza ----
@@ -147,9 +156,9 @@ export function planVillage(site, T, seed) {
       const g = c.ground(x, z), edge = x === bb.x0 || x === bb.x1 || z === bb.z0 || z === bb.z1;
       for (let q = g + 1; q <= g + 4; q++) c.set(x, q, z, 0);
       if (edge) { c.set(x, g, z, P.W.log); if (living && (x + z) % 4 === 0) c.set(x, g + 1, z, P.W.fence); return; }
-      if (x === fx) { c.set(x, g, z, F.blight || !living ? B.dirt : B.water); return; }
+      if (x === fx) { c.set(x, g, z, F.blight ? B.dirt : B.water); return; }
       if (living) { c.set(x, g, z, B.farmland); const st = 1 + Math.floor(H(x, 2, z, P.seed) * 3); c.set(x, g + 1, z, B[crop[0] + st] ?? B.wheat_1); }
-      else { c.set(x, g, z, H(x, 3, z, P.seed) < 0.6 ? B.dirt : B.coarse_dirt ?? B.dirt); const h = H(x, 4, z, P.seed); if (h < 0.35) c.set(x, g + 1, z, F.blight ? (B.withered_shrub ?? B.dead_bush ?? 0) : (B.tall_grass ?? 0)); }
+      else { const tilled = !F.blight && H(x, 3, z, P.seed) < 0.55; c.set(x, g, z, tilled ? B.farmland : B.dirt); const h = H(x, 4, z, P.seed); if (h < 0.12 && tilled) c.set(x, g + 1, z, B[crop[0] + '0'] ?? 0); else if (h < 0.35) c.set(x, g + 1, z, F.blight ? (B.withered_shrub ?? B.dead_bush ?? 0) : (B.tall_grass ?? 0)); }
     }), 1);
     if (k === 0 && rng.chance(0.6)) {
       const spec = houseSpec(rng.sub(700), 'barn', P, story);

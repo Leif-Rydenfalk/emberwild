@@ -13,7 +13,7 @@
 //   core.simplex(seed)            Simplex with n2/n3/fbm2/fbm3 (+ grid2/grid3 batch) - JS or wasm
 import { Simplex as JsSimplex } from '../noise.js';
 import { skyLight as skyLightJS, blockLight as blockLightJS } from '../light.js';
-import { blockTables, isLeaf } from './mesh-js.js';
+import { blockTables, isLeaf, faceTile } from './mesh-js.js';
 export { isLeaf };
 
 let X = null;          // wasm exports
@@ -43,10 +43,17 @@ async function wasmBytes() {
   return r.arrayBuffer();
 }
 
-export function ready() {
+// compile the module once (main thread) and hand it to every worker: ready(module) skips the
+// per-worker fetch + compile
+export function compileModule() {
+  const url = new URL('./pkg/core_bg.wasm', import.meta.url);
+  if (url.protocol === 'file:' || !WebAssembly.compileStreaming) return wasmBytes().then(b => WebAssembly.compile(b));
+  return WebAssembly.compileStreaming(fetch(url)).catch(() => wasmBytes().then(b => WebAssembly.compile(b)));
+}
+export function ready(module = null) {
   if (!loading) loading = (async () => {
     try {
-      const { instance } = await WebAssembly.instantiate(await wasmBytes(), {});
+      const instance = module instanceof WebAssembly.Module ? await WebAssembly.instantiate(module, {}) : (await WebAssembly.instantiate(await wasmBytes(), {})).instance;
       X = instance.exports; mem = X.memory;
       return true;
     } catch (e) {
@@ -66,15 +73,15 @@ const u8 = (p, n) => new Uint8Array(mem.buffer, p, n);
 
 // ---------- tables ----------
 // byte slots, mirrored in core/src/tables.rs
-const SLOTS = ['OPQ', 'SHAPE', 'CUT', 'TRANS', 'LIQ', 'DOP', 'FILT', 'FR', 'FG', 'FB', 'ER', 'EG', 'EB', 'EMIT', 'ANIM', 'ANIMC', 'LEAF'];
+const SLOTS = ['OPQ', 'SHAPE', 'CUT', 'TRANS', 'LIQ', 'DOP', 'FILT', 'FR', 'FG', 'FB', 'ER', 'EG', 'EB', 'EMIT', 'ANIM', 'ANIMC', 'LEAF', 'ROT'];
 const TILE_KEYS = ['top', 'bottom', 'side', 'front'];
 const BLOCKED = new Set(['FILT', 'FR', 'FG', 'FB']);   // unknown ids block light
-export function setTables(BLOCKS, T, COLS = 32) {
+export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS) {
   if (!X) return;
   const N = X.tables_n();
   const bt = blockTables(BLOCKS, N);
-  const DOP = new Uint8Array(N), ANIM = new Uint8Array(N), ANIMC = new Uint8Array(N), LEAF = new Uint8Array(N);
-  const tiles = new Uint16Array(N * 4), start = new Uint32Array(N + 1);
+  const DOP = new Uint8Array(N), ANIM = new Uint8Array(N), ANIMC = new Uint8Array(N), LEAF = new Uint8Array(N), ROT = new Uint8Array(N);
+  const tiles = new Uint16Array(N * 6), start = new Uint32Array(N + 1);
   const boxes = [];
   for (let id = 0; id < N; id++) {
     start[id] = boxes.length / 6;
@@ -84,18 +91,20 @@ export function setTables(BLOCKS, T, COLS = 32) {
     LEAF[id] = isLeaf(d) ? 1 : 0;
     ANIM[id] = d.anim || 0;
     ANIMC[id] = d.anim || ((T.EMIT[id] || 0) >= 12 ? 6 : 0);
-    for (let k = 0; k < 4; k++) tiles[id * 4 + k] = d.tiles?.[TILE_KEYS[k]] ?? 0;
+    for (let f = 0; f < 6; f++) tiles[id * 6 + f] = faceTile(d, f);
+    ROT[id] = d.frot || 0;
     if (d.shape === 'boxes' && d.boxes) for (const b of d.boxes) boxes.push(b[0], b[1], b[2], b[3], b[4], b[5]);
   }
   start[N] = boxes.length / 6;
-  const src = { ...bt, DOP, ANIM, ANIMC, LEAF, FILT: T.FILT, FR: T.FR, FG: T.FG, FB: T.FB, ER: T.ER, EG: T.EG, EB: T.EB, EMIT: T.EMIT };
+  const src = { ...bt, DOP, ANIM, ANIMC, LEAF, ROT, FILT: T.FILT, FR: T.FR, FG: T.FG, FB: T.FB, ER: T.ER, EG: T.EG, EB: T.EB, EMIT: T.EMIT };
   const bp = X.tables_bytes();
   SLOTS.forEach((k, s) => { const a = src[k], dst = u8(bp + s * N, N); dst.fill(BLOCKED.has(k) ? 15 : 0); dst.set(a.subarray(0, Math.min(N, a.length))); });
-  new Uint16Array(mem.buffer, X.tables_tiles(), N * 4).set(tiles);
+  new Uint16Array(mem.buffer, X.tables_tiles(), N * 6).set(tiles);
   new Uint32Array(mem.buffer, X.tables_box_start(), N + 1).set(start);
   const p = X.tables_boxes(boxes.length / 6);
   u8(p, boxes.length).set(boxes);
   X.tables_cols(COLS);
+  if (X.tables_rows) X.tables_rows(ROWS);
 }
 
 // ---------- region ----------

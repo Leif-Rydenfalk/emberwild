@@ -8,6 +8,8 @@ import { BLOCKS } from '../blocks.js';
 const SEA = 120, R = Math.random;
 export const CAT = { NONE: 0, FLOW: 1, STILL: 2, LAVA: 3, FIRE: 4, FURNACE: 5, PORTAL: 6, BEACON: 7, LEAVES: 8, DEEP: 9, CRYSTAL: 10, PLANT: 11 };
 const NCAT = 12;
+const SYNTH_ONESHOTS = false;      // the synthesized wildlife and cave one-shots are dormant (Leif: mostly silence)
+const LOOPS = { wind: 'loop_wind', rain: 'loop_rain', water: 'loop_stream', ocean: 'loop_waves', crickets: 'loop_crickets', drips: 'loop_drips' };
 export function categoryOf(d) {
   if (!d || !d.name) return CAT.NONE;
   const n = d.name;
@@ -116,37 +118,22 @@ export class Ambience {
   }
 
   // ---------- beds ----------
+  // beds are recorded CC0 loops (assets/sfx/amb) at very low levels; nothing plays until they have loaded
   beds_(game) {
     const e = this.env, s = this.src, A = this.A;
-    this.gust = clamp(this.gust + (R() - 0.5) * 0.35, 0.45, 1.6);
-    const quiet = 1 - e.deep * 0.9;
-    // wind: altitude, open sky, peaks and snow, storms, speed; the Void has its own low wind
+    this.gust = clamp(this.gust + (R() - 0.5) * 0.3, 0.6, 1.4);
+    const quiet = 1 - e.deep * 0.95, night = e.day < 0.35, surface = e.dim === 0 && e.cave < 0.3 && !e.under;
     const alt = clamp((e.y - SEA - 10) / 120);
-    let wind = 0, wf = 380;
-    if (e.dim === 0) {
-      wind = (0.02 + alt * 0.22 + (/peaks/.test(e.biome) ? 0.08 : 0) + (e.snow ? 0.04 : 0) + (e.dry ? 0.03 : 0) + e.rain * 0.04 + e.thunder * 0.06) * (0.25 + e.open * 0.75) * (1 - e.cave);
-      wf = 300 + alt * 700;
-    } else if (e.dim === 2) { wind = 0.16; wf = 180; }
-    wind += clamp((e.speed - 0.5) * 0.25, 0, 0.25);
-    this.bed('wind', wind * this.gust * quiet, { f: wf * (0.8 + this.gust * 0.3), q: 0.7 });
-    // rain: muffled under a roof, a hush on snow
-    const rain = e.rain * (e.snow ? 0.12 : 1) * (e.exposed ? 0.2 : e.cave ? 0.02 : 0.1);
-    this.bed('rain', rain, { f: e.exposed ? 2600 : 650, q: e.exposed ? 0.35 : 0.6 });
-    // flowing water (rivers, falls) at its centroid; the sea at the coast with slow swells
-    this.bed('water', s[CAT.FLOW].w * 0.22, { pos: s[CAT.FLOW], f: 700 + s[CAT.FLOW].w * 500, q: 0.6 });
-    this.wave += 0.5 / 7;
-    const swell = 0.55 + 0.45 * Math.sin(this.wave * Math.PI * 2);
-    this.bed('ocean', e.coast * 0.16 * swell * (1 - e.cave * 0.8) * (e.under ? 0.4 : 1), { f: 380 + swell * 260, q: 0.6 });
-    this.bed('lava', s[CAT.LAVA].w * 0.2, { pos: s[CAT.LAVA], f: 240, q: 0.8 });
-    // room tone: caves rumble softly; the Ember Realm breathes; the deep city is almost silent
-    const rum = e.dim === 1 ? 0.07 + 0.04 * Math.sin(this.ticks / 90) : e.cave * 0.035 + e.deep * 0.02;
-    this.bed('rumble', rum, { f: e.dim === 1 ? 90 : 120, q: 0.7 });
-    // hum: the nearest portal or beacon
-    const P = s[CAT.PORTAL], B = s[CAT.BEACON], hp = P.pts[0] ? P : B.pts[0] ? B : null;
-    const kind = hp === P ? 'portal' : 'beacon';
-    if (this.beds.hum && hp && this.beds.hum.sub !== kind) this.dropBed('hum');
-    const hpos = hp ? { x: hp.pts[0][0] + 0.5, y: hp.pts[0][1] + 0.5, z: hp.pts[0][2] + 0.5 } : null;
-    this.bed('hum', hp ? (kind === 'portal' ? 0.11 : 0.06) : 0, { pos: hpos, kind });
+    let wind = 0;
+    if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * (0.2 + e.open * 0.8) * (1 - e.cave);
+    else if (e.dim === 2) wind = 0.05;
+    wind += clamp((e.speed - 0.5) * 0.08, 0, 0.08);
+    this.bed('wind', wind * this.gust * quiet, { f: 1800 + alt * 3000 });
+    this.bed('rain', e.rain * (e.snow ? 0.1 : 1) * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.035), { f: e.exposed ? 9000 : 900 });
+    this.bed('water', s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), { pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
+    this.bed('ocean', e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), { f: 2500 });
+    this.bed('crickets', surface && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 ? 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w) * quiet : 0, { f: 7000 });
+    this.bed('drips', (e.cave > 0.4 ? 0.04 * e.cave : 0) * (1 - e.deep * 0.5), { f: 5000 });
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
     for (const k in this.beds) { const b = this.beds[k]; if (b.target <= 0.002 && A.now() - b.zeroAt > 5) this.dropBed(k); }
@@ -157,37 +144,29 @@ export class Ambience {
     const pos = o.pos && (o.pos.pts ? (o.pos.w > 0.01 ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : null) : o.pos);
     let g = level;
     if (pos) g *= A.att(pos, 40);
-    if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, o); if (!b) { delete this.beds[kind]; return; } }
+    if (b && !!b.pan !== !!pos && g > 0.003) { this.dropBed(kind); b = null; }
+    if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
     b.gain.gain.setTargetAtTime(g, now, kind === 'ocean' ? 1.2 : 0.8);
-    if (b.filt && o.f) { b.filt.frequency.setTargetAtTime(o.f, now, 1); if (o.q) b.filt.Q.setTargetAtTime(o.q, now, 1); }
-    if (b.pan && pos) A.place(b.pan, pos, 0.5);
+    if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, 1);
+    if (b.pan && pos) A.setPos(b.pan, pos, 0.5);
   }
   makeBed(kind, o) {
-    const A = this.A, c = A.ctx, positional = kind === 'water' || kind === 'lava' || kind === 'hum';
-    const n = kind === 'hum' ? 5 : positional ? 4 : 3;
+    const A = this.A, c = A.ctx, name = LOOPS[kind];
+    const buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
+    if (!buf) return null;                        // not loaded yet: silence
+    const positional = !!o.pos, n = positional ? 4 : 3;
     if (!A.bedAlloc(n)) return null;
     const gain = A.mk('gain'); gain.gain.value = 0.0001;
-    let filt, srcs;
-    if (kind === 'hum') {
-      const a = A.mk('osc'), b = A.mk('osc');
-      if (o.kind === 'beacon') { a.type = 'sine'; a.frequency.value = 196; b.type = 'sine'; b.frequency.value = 294.3; }
-      else { a.type = 'sawtooth'; a.frequency.value = 55; b.type = 'sine'; b.frequency.value = 82.6; }
-      filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.kind === 'beacon' ? 900 : 380; filt.Q.value = 1.5;
-      a.connect(filt); b.connect(filt); srcs = [a, b];
-    } else {
-      const s = A.mk('src'); s.buffer = A.buf(kind === 'ocean' || kind === 'lava' || kind === 'rumble' ? 'brown' : kind === 'rain' ? 'white' : 'pink'); s.loop = true;
-      s.playbackRate.value = 0.9 + R() * 0.2;
-      filt = A.mk('filter'); filt.type = kind === 'ocean' || kind === 'lava' || kind === 'rumble' ? 'lowpass' : 'bandpass'; filt.frequency.value = o.f || 400; filt.Q.value = o.q || 0.7;
-      s.connect(filt); srcs = [s];
-    }
-    filt.connect(gain);
+    const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = 0.97 + R() * 0.06;
+    const filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0;
+    src.connect(filt); filt.connect(gain);
     let pan = null;
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);
     const t = c.currentTime;
-    for (const s of srcs) s.start(t, s.buffer ? R() * 1.5 : 0);
-    return { kind, n, gain, filt, pan, srcs, target: 0, zeroAt: t, sub: o.kind };
+    src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
+    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t };
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;
@@ -205,6 +184,18 @@ export class Ambience {
   }
   due(k, dt, a, b) { if ((this.timers[k] -= dt) > 0) return false; this.timers[k] = range(a, b); return true; }
   oneShots(game, dt) {
+    const e = this.env;
+    if (SYNTH_ONESHOTS) return this.synthOneShots(game, dt);
+    const surface = e.dim === 0 && e.cave < 0.3 && !e.under, forest = (FOREST[e.biome] || 0) * (1 + this.src[CAT.LEAVES].w);
+    if (this.due('bird', dt, 18, 45) && surface && e.rain < 0.3 && e.day > 0.5 && e.deep < 0.15 && R() < Math.min(1, forest)) this.birdSample();
+    if (this.due('thunder', dt, 30, 80) && e.dim === 0 && e.thunder > 0.5) this.thunder(this.around(104, 260), true);
+  }
+  birdSample() {
+    const A = this.A; if (!A.bank?.has('bird')) return;
+    const v = A.voice(0, this.around(14, 34, 4, 12), 48, 0.12, 'amb'); if (!v) return;
+    A.bank.layers(v, [['bird', 0.97 + R() * 0.06, 1]], { lp: 7000 }); A.done(v);
+  }
+  synthOneShots(game, dt) {
     const e = this.env, A = this.A, s = this.src;
     const over = e.dim === 0, surface = over && e.cave < 0.3 && !e.under, calm = e.rain < 0.3;
     const quiet = e.deep > 0.15;
@@ -213,35 +204,35 @@ export class Ambience {
     if (!quiet) {
       // birds by day, a dawn chorus at first light
       const dawn = e.time > 22800 || e.time < 1800;
-      if (this.due('bird', dt, dawn ? 0.8 : 2.5, dawn ? 3 : 9) && surface && calm && e.day > 0.5 && R() < Math.min(1, forest + 0.15)) this.bird(BIRDS[e.biome] || ['warbler']);
-      if (this.due('owl', dt, 14, 40) && surface && calm && night && forest > 0.3) this.owl();
-      if (this.due('insect', dt, 1.2, 3.5) && surface && calm && (night || dusk) && e.temp > 0.15 && R() < grassy) this.cricket();
-      if (this.due('cicada', dt, 14, 30) && surface && calm && e.day > 0.7 && e.temp > 0.65 && R() < 0.6) this.cicada();
-      if (this.due('frog', dt, 2, 6) && surface && (night || dusk) && e.temp > 0.1 && (s[CAT.STILL].w > 0.12 || e.river > 0.25 || e.biome === 'swamp')) this.frog(s[CAT.STILL]);
-      if (this.due('rustle', dt, 3, 8) && surface && s[CAT.LEAVES].w > 0.08 && (this.beds.wind?.target || 0) > 0.02) this.rustle(s[CAT.LEAVES]);
-      if (this.due('wave', dt, 5, 10) && surface && e.coast > 0.2) this.waveCrash();
-      if (this.due('lap', dt, 3, 7) && s[CAT.STILL].w > 0.15 && e.coast < 0.3 && !e.under) this.lap(s[CAT.STILL]);
-      if (this.due('thunder', dt, 15, 45) && over && e.thunder > 0.5) this.thunder(this.around(80, 200), true);
-      if (this.due('voidw', dt, 12, 30) && e.dim === 2) this.voidWhistle();
-      if (this.due('ember', dt, 20, 60) && e.dim === 1) this.emberRoar();
+      if (this.due('bird', dt, dawn ? 1.2 : 4.25, dawn ? 4.5 : 15.3) && surface && calm && e.day > 0.5 && R() < Math.min(1, forest + 0.15)) this.bird(BIRDS[e.biome] || ['warbler']);
+      if (this.due('owl', dt, 23.8, 68) && surface && calm && night && forest > 0.3) this.owl();
+      if (this.due('insect', dt, 2.04, 5.95) && surface && calm && (night || dusk) && e.temp > 0.15 && R() < grassy) this.cricket();
+      if (this.due('cicada', dt, 23.8, 51) && surface && calm && e.day > 0.7 && e.temp > 0.65 && R() < 0.6) this.cicada();
+      if (this.due('frog', dt, 3.4, 10.2) && surface && (night || dusk) && e.temp > 0.1 && (s[CAT.STILL].w > 0.12 || e.river > 0.25 || e.biome === 'swamp')) this.frog(s[CAT.STILL]);
+      if (this.due('rustle', dt, 5.1, 13.6) && surface && s[CAT.LEAVES].w > 0.08 && (this.beds.wind?.target || 0) > 0.02) this.rustle(s[CAT.LEAVES]);
+      if (this.due('wave', dt, 8.5, 17) && surface && e.coast > 0.2) this.waveCrash();
+      if (this.due('lap', dt, 5.1, 11.9) && s[CAT.STILL].w > 0.15 && e.coast < 0.3 && !e.under) this.lap(s[CAT.STILL]);
+      if (this.due('thunder', dt, 25.5, 76.5) && over && e.thunder > 0.5) this.thunder(this.around(104, 260), true);
+      if (this.due('voidw', dt, 20.4, 51) && e.dim === 2) this.voidWhistle();
+      if (this.due('ember', dt, 34, 102) && e.dim === 1) this.emberRoar();
     }
     // underground: drips, rumbles and moans; the deep city's heartbeat
-    if (this.due('drip', dt, 2, 7) && (e.cave > 0.3 || e.dim === 1 && R() < 0.2) && !e.under) this.drip();
-    if (this.due('rumble', dt, 40, 120) && e.cave > 0.5) this.rumble();
-    if (this.due('moan', dt, 60, 150) && e.cave > 0.6 && !quiet) this.moan();
-    if (this.due('heart', dt, 6, 14) && quiet) this.heartbeat();
-    if (this.due('whisper', dt, 25, 60) && (quiet || s[CAT.PORTAL].pts.length)) this.whisper(s[CAT.PORTAL].pts[0]);
-    if (this.due('bubble', dt, 1, 3) && e.under) this.bubbles();
+    if (this.due('drip', dt, 3.4, 11.9) && (e.cave > 0.3 || e.dim === 1 && R() < 0.2) && !e.under) this.drip();
+    if (this.due('rumble', dt, 68, 204) && e.cave > 0.5) this.rumble();
+    if (this.due('moan', dt, 102, 255) && e.cave > 0.6 && !quiet) this.moan();
+    if (this.due('heart', dt, 10.2, 23.8) && quiet) this.heartbeat();
+    if (this.due('whisper', dt, 42.5, 102) && (quiet || s[CAT.PORTAL].pts.length)) this.whisper(s[CAT.PORTAL].pts[0]);
+    if (this.due('bubble', dt, 1.7, 5.1) && e.under) this.bubbles();
     // point sources: fire, furnaces, lava, crystals
-    for (const q of s[CAT.FIRE].pts) if (R() < dt * 1.6) this.crackle(q, 1);
-    for (const q of s[CAT.FURNACE].pts) if (R() < dt * 0.7) this.crackle(q, 0.6);
-    for (const q of s[CAT.LAVA].pts) if (R() < dt * 0.35) this.lavaPop(q);
+    for (const q of s[CAT.FIRE].pts) if (R() < dt * 0.9) this.crackle(q, 1);
+    for (const q of s[CAT.FURNACE].pts) if (R() < dt * 0.4) this.crackle(q, 0.6);
+    for (const q of s[CAT.LAVA].pts) if (R() < dt * 0.22) this.lavaPop(q);
     for (const q of s[CAT.CRYSTAL].pts) if (R() < dt * 0.06) this.shimmer(q);
   }
 
   bird(palette) {
-    const A = this.A, kind = palette[(R() * palette.length) | 0], pos = this.around(8, 26, 3, 10);
-    const v = A.voice(0, pos, 48, 0.32, 'amb'); if (!v) return;
+    const A = this.A, kind = palette[(R() * palette.length) | 0], pos = this.around(10.4, 33.8, 3, 10);
+    const v = A.voice(0, pos, 48, 0.21, 'amb'); if (!v) return;
     const notes = [];
     if (kind === 'warbler') { let f = range(2600, 4200); const n = 6 + (R() * 8 | 0); for (let k = 0; k < n; k++) { const f1 = f * range(1.05, 1.35); notes.push([k * 0.065, f, f1, 0.045, 0.5 + R() * 0.5]); f = clamp(f * range(0.85, 1.15), 2200, 5200); } }
     else if (kind === 'thrush') { const n = 3 + (R() * 3 | 0); let f = range(1700, 2600); for (let k = 0; k < n; k++) { notes.push([k * 0.24, f, f * range(0.9, 1.25), range(0.12, 0.2), 0.8]); f *= [1, 1.125, 1.25, 0.89, 1.5][(R() * 5) | 0]; f = clamp(f, 1500, 3600); } }
@@ -255,74 +246,76 @@ export class Ambience {
     A.done(v);
   }
   owl() {
-    const A = this.A, v = A.voice(0, this.around(18, 40, 4, 12), 60, 0.45, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, this.around(23.4, 52, 4, 12), 60, 0.29, 'amb'); if (!v) return;
     const f = range(360, 410);
     A.seq(v, v.t, { w: 'sine', g: 0.28, notes: [[0, f, f * 0.93, 0.38, 0.8], [0.85, f * 1.02, f * 0.96, 0.18, 0.6], [1.1, f * 1.02, f * 0.96, 0.18, 0.6], [1.36, f, f * 0.9, 0.45, 0.75]] });
     A.done(v);
   }
   cricket() {
-    const A = this.A, v = A.voice(0, this.around(5, 18, -1, 1), 28, 0.2, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, this.around(6.5, 23.4, -1, 1), 28, 0.13, 'amb'); if (!v) return;
     const f = range(4200, 4800), notes = [], groups = 5 + (R() * 6 | 0), gap = range(0.32, 0.5);
     for (let g = 0; g < groups; g++) for (let k = 0; k < 3; k++) notes.push([g * gap + k * 0.028, f, f * 0.99, 0.014, 0.9]);
     A.seq(v, v.t, { w: 'sine', g: 0.1, notes }); A.done(v);
   }
-  cicada() { const A = this.A, v = A.voice(0, this.around(10, 24, 2, 8), 40, 0.16, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'bandpass', f: range(4300, 5200), q: 6, dur: range(2.5, 4.5), att: 1, am: [range(40, 55), 0.75], g: 0.5, hold: true }); A.done(v); }
+  cicada() { const A = this.A, v = A.voice(0, this.around(13, 31.2, 2, 8), 40, 0.1, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'bandpass', f: range(4300, 5200), q: 6, dur: range(2.5, 4.5), att: 1, am: [range(40, 55), 0.75], g: 0.5, hold: true }); A.done(v); }
   frog(still) {
-    const A = this.A, pos = still.w > 0.05 ? { x: still.x + range(-4, 4), y: still.y, z: still.z + range(-4, 4) } : this.around(6, 16, -1, 0);
-    const v = A.voice(0, pos, 32, 0.3, 'amb'); if (!v) return;
+    const A = this.A, pos = still.w > 0.05 ? { x: still.x + range(-4, 4), y: still.y, z: still.z + range(-4, 4) } : this.around(7.8, 20.8, -1, 0);
+    const v = A.voice(0, pos, 32, 0.2, 'amb'); if (!v) return;
     const f = range(105, 160), n = 2 + (R() * 3 | 0), notes = [];
     for (let k = 0; k < n; k++) notes.push([k * 0.16, f, f * 0.85, 0.09, 0.8]);
     A.seq(v, v.t, { w: 'sawtooth', g: 0.3, notes, form: [range(550, 800), 4] }); A.done(v);
   }
-  rustle(l) { const A = this.A, v = A.voice(0, { x: l.x + range(-3, 3), y: l.y, z: l.z + range(-3, 3) }, 32, 0.18, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'highpass', f: range(1600, 2400), q: 0.5, dur: range(1.2, 2.2), att: 0.6, buf: 'pink', grains: 0, g: 0.35, hold: true }); A.done(v); }
+  rustle(l) { const A = this.A, v = A.voice(0, { x: l.x + range(-3, 3), y: l.y, z: l.z + range(-3, 3) }, 32, 0.12, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'highpass', f: range(1600, 2400), q: 0.5, dur: range(1.2, 2.2), att: 0.6, buf: 'pink', grains: 0, g: 0.35, hold: true }); A.done(v); }
   waveCrash() {
     const A = this.A, v = A.voice(0, null, 0, 0.1 + this.env.coast * 0.12, 'amb'); if (!v) return;
     A.noise(v, v.t, { type: 'lowpass', f: 1300, to: 300, q: 0.6, dur: 2.6, att: 0.9, buf: 'pink', g: 0.7, hold: true });
     A.noise(v, v.t + 1, { type: 'highpass', f: 2500, q: 0.5, dur: 1.8, att: 0.3, g: 0.12 }); A.done(v);
   }
-  lap(s) { const A = this.A, v = A.voice(0, { x: s.x + range(-2, 2), y: s.y, z: s.z + range(-2, 2) }, 24, 0.2, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'lowpass', f: 650, to: 350, q: 1, dur: 0.6, att: 0.15, buf: 'pink', g: 0.5 }); A.done(v); }
+  lap(s) { const A = this.A, v = A.voice(0, { x: s.x + range(-2, 2), y: s.y, z: s.z + range(-2, 2) }, 24, 0.13, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'lowpass', f: 650, to: 350, q: 1, dur: 0.6, att: 0.15, buf: 'pink', g: 0.5 }); A.done(v); }
   drip() {
-    const A = this.A, v = A.voice(0, this.around(3, 12, 2, 6), 24, 0.22, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, this.around(3.9, 15.6, 2, 6), 24, 0.14, 'amb'); if (!v) return;
     const f = range(1300, 2700);
     A.seq(v, v.t, { w: 'sine', g: 0.25, notes: [[0, f, f * 0.55, 0.06, 1]] });
     A.done(v);
   }
-  rumble() { const A = this.A, v = A.voice(0, null, 0, 0.4, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'lowpass', f: 110, to: 60, q: 0.8, dur: range(3, 5), att: 1.5, buf: 'brown', g: 0.8, hold: true }); A.done(v); }
+  rumble() { const A = this.A, v = A.voice(0, null, 0, 0.26, 'amb'); if (!v) return; A.noise(v, v.t, { type: 'lowpass', f: 110, to: 60, q: 0.8, dur: range(3, 5), att: 1.5, buf: 'brown', g: 0.8, hold: true }); A.done(v); }
   moan() {
-    const A = this.A, v = A.voice(0, this.around(10, 30, -6, 2), 48, 0.16, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, this.around(13, 39, -6, 2), 48, 0.1, 'amb'); if (!v) return;
     const f = range(65, 110); A.osc(v, v.t, { f, mid: [f * range(1.1, 1.3), 0.5], to: f * 0.9, dur: range(4, 6), w: 'triangle', form: [[f * 3, 2]], vib: [range(3, 6), f * 0.02], att: 1.5, g: 0.4 }); A.done(v);
   }
   heartbeat() {
-    const A = this.A, v = A.voice(0, null, 0, 0.32, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, null, 0, 0.21, 'amb'); if (!v) return;
     for (const at of [0, 0.3]) { A.osc(v, v.t + at, { f: 50, to: 34, dur: 0.18, w: 'sine', g: at ? 0.6 : 0.8, env: 'perc' }); }
     A.noise(v, v.t, { type: 'lowpass', f: 140, q: 1, dur: 0.5, buf: 'brown', grains: 2, gap: 0.3, g: 0.5 }); A.done(v);
   }
   whisper(pt) {
-    const A = this.A, pos = pt ? { x: pt[0] + 0.5, y: pt[1] + 1, z: pt[2] + 0.5 } : this.around(6, 14, 0, 3), v = A.voice(0, pos, 32, 0.12, 'amb'); if (!v) return;
+    const A = this.A, pos = pt ? { x: pt[0] + 0.5, y: pt[1] + 1, z: pt[2] + 0.5 } : this.around(7.8, 18.2, 0, 3), v = A.voice(0, pos, 32, 0.08, 'amb'); if (!v) return;
     A.noise(v, v.t, { type: 'bandpass', f: range(500, 900), to: range(1200, 2200), q: 5, dur: range(1.5, 2.5), att: 0.6, buf: 'pink', am: [range(5, 9), 0.6], g: 0.8, hold: true }); A.done(v);
   }
-  bubbles() { const A = this.A, v = A.voice(0, null, 0, 0.14, 'amb'); if (!v) return; const n = 2 + (R() * 3 | 0), notes = []; for (let k = 0; k < n; k++) { const f = range(350, 800); notes.push([k * range(0.06, 0.14), f, f * 1.9, 0.05, 0.8]); } A.seq(v, v.t, { w: 'sine', g: 0.25, notes }); A.done(v); }
-  voidWhistle() { const A = this.A, v = A.voice(0, this.around(20, 50, -10, 10), 80, 0.12, 'amb'); if (!v) return; const f = range(600, 900); A.seq(v, v.t, { w: 'sine', g: 0.3, vib: [4, 8], notes: [[0, f, f * 1.5, 1.4, 0.8], [1.4, f * 1.5, f * 0.8, 1.8, 0.7]] }); A.done(v); }
+  bubbles() { const A = this.A, v = A.voice(0, null, 0, 0.09, 'amb'); if (!v) return; const n = 2 + (R() * 3 | 0), notes = []; for (let k = 0; k < n; k++) { const f = range(350, 800); notes.push([k * range(0.06, 0.14), f, f * 1.9, 0.05, 0.8]); } A.seq(v, v.t, { w: 'sine', g: 0.25, notes }); A.done(v); }
+  voidWhistle() { const A = this.A, v = A.voice(0, this.around(26, 65, -10, 10), 80, 0.08, 'amb'); if (!v) return; const f = range(600, 900); A.seq(v, v.t, { w: 'sine', g: 0.3, vib: [4, 8], notes: [[0, f, f * 1.5, 1.4, 0.8], [1.4, f * 1.5, f * 0.8, 1.8, 0.7]] }); A.done(v); }
   emberRoar() {
-    const A = this.A, v = A.voice(0, this.around(40, 90, -10, 10), 140, 0.4, 'amb', { air: true }); if (!v) return;
+    const A = this.A, v = A.voice(0, this.around(52, 117, -10, 10), 140, 0.26, 'amb', { air: true }); if (!v) return;
     A.osc(v, v.t, { f: 46, mid: [52, 0.4], to: 38, dur: 4, w: 'sawtooth', form: [[200, 2], [420, 3]], am: [8, 0.3], att: 1.2, g: 0.6 });
     A.noise(v, v.t, { type: 'lowpass', f: 200, q: 0.7, dur: 4, att: 1.2, buf: 'brown', g: 0.5, hold: true }); A.done(v);
   }
   crackle(q, k) {
-    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 0.5, z: q[2] + 0.5 }, 16, 0.22 * k, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 0.5, z: q[2] + 0.5 }, 16, 0.14 * k, 'amb'); if (!v) return;
     A.noise(v, v.t, { type: 'highpass', f: range(2200, 3400), q: 0.8, dur: 0.18, grains: 2 + (R() * 4 | 0), gap: range(0.02, 0.05), g: 0.6 }); A.done(v);
   }
   lavaPop(q) {
-    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 1, z: q[2] + 0.5 }, 20, 0.3, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 1, z: q[2] + 0.5 }, 20, 0.2, 'amb'); if (!v) return;
     A.osc(v, v.t, { f: range(110, 170), to: 55, dur: 0.14, w: 'sine', g: 0.5, env: 'perc' });
     A.noise(v, v.t + 0.04, { type: 'highpass', f: 4000, q: 0.6, dur: 0.25, g: 0.15 }); A.done(v);
   }
   shimmer(q) {
-    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 0.5, z: q[2] + 0.5 }, 14, 0.12, 'amb'); if (!v) return;
+    const A = this.A, v = A.voice(0, { x: q[0] + 0.5, y: q[1] + 0.5, z: q[2] + 0.5 }, 14, 0.08, 'amb'); if (!v) return;
     A.ring(v, v.t, { f: 1046.5 * [1, 1.125, 1.25, 1.5, 1.667, 2][(R() * 6) | 0], ratios: [1, 2.01, 3.03], dur: 2.2, g: 0.3 }); A.done(v);
   }
   thunder(pos, distant) {
-    const A = this.A, d = A.dist(pos), v = A.voice(1, pos, 400, distant ? 0.5 : 0.9, 'amb', { air: true, delay: Math.min(4, d / 110) }); if (!v) return;
+    const A = this.A, d = A.dist(pos);
+    if (A.bank?.has('explosion_far')) { A.sfx('thunder', { pos, dist: d, delay: Math.min(4, d / 110) }); return; }
+    const v = A.voice(1, pos, 400, distant ? 0.5 : 0.9, 'amb', { air: true, delay: Math.min(4, d / 110), loud: !distant }); if (!v) return;
     if (d < 60 && !distant) A.noise(v, v.t, { type: 'lowpass', f: 7000, to: 1500, q: 0.6, dur: 0.45, g: 0.8 });
     A.noise(v, v.t + 0.05, { type: 'lowpass', f: 320, to: 70, q: 0.7, dur: range(4, 6), buf: 'brown', grains: 4, gap: 0.9, g: 1 });
     A.done(v);

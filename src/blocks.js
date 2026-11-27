@@ -2,6 +2,8 @@
 // and agree on ids and texture tile indices. Mods add entries through registerBlock/registerItem
 // on both sides in the same order.
 
+import { balanceBlock, balanceItem, TOOL_TIERS } from './balance.js';   // classic numbers win over the ones written here
+
 export const TEX = { names: [], index: {} };
 export function tex(name) {
   if (!(name in TEX.index)) { TEX.index[name] = TEX.names.length; TEX.names.push(name); }
@@ -32,6 +34,7 @@ export function registerBlock(id, name, o = {}) {
   d.icon = o.icon ? tex(o.icon) : d.tiles.side;
   d.display = o.display || title(name);
   if (d.drop === undefined) d.drop = id;
+  balanceBlock(d);
   BLOCKS[id] = d; ITEMS[id] = d; BY_NAME[name] = id;
   return d;
 }
@@ -40,6 +43,7 @@ export function registerItem(id, name, o = {}) {
   const d = Object.assign({ maxStack: 64 }, o, { id, name, isBlock: false });
   d.icon = tex(o.icon || 'item_' + name);
   d.display = o.display || title(name);
+  balanceItem(d);
   if (d.durability) d.maxStack = 1;
   ITEMS[id] = d; BY_NAME[name] = id;
   return d;
@@ -100,7 +104,23 @@ R(53, 'glow_lamp', { hardness: 0.3, light: 15, sound: 'glass' });
 R(54, 'farmland', { tex: { top: 'farmland', bottom: 'dirt', side: 'dirt' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 15, 16]], opaque: true, filter: 15, hardness: 0.6, tool: 'shovel', sound: 'gravel', drop: 3 });
 for (let s = 0; s < 4; s++) R(55 + s, 'wheat_' + s, { shape: 'cross', hardness: 0, sound: 'grass', tex: 'wheat_' + s, drop: s === 3 ? 1018 : 1017, crop: s, anim: 1, display: 'Wheat' });
 R(59, 'oak_sapling', { shape: 'cross', hardness: 0, sound: 'grass', anim: 1 });
-R(60, 'bed', { tex: { top: 'bed_top', side: 'bed_side', bottom: 'oak_planks' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 9, 16]], hardness: 0.2, sound: 'wool', ui: 'bed' });
+R(60, 'bed', { tex: { top: 'bed_foot_top', side: 'bed_side', bottom: 'oak_planks' }, icon: 'bed_icon', shape: 'boxes', boxes: [[0, 0, 0, 16, 9, 16]], hardness: 0.2, sound: 'wool', ui: 'bed' });
+// A bed is two blocks like the classic one: the foot (id 60 is the item and the foot facing +z) and the
+// head one block further along the facing. BED[part][dir]: part 0 foot, 1 head; dir 0 +z, 1 -z, 2 +x, 3 -x
+// is the direction from foot to head. Old one-block beds (60) stay valid feet.
+export const BED = [[60, 98, 99, 115], [116, 117, 118, 119]];
+export const BED_DIRS = [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]];
+{
+  const FACE = [4, 5, 0, 1], OPP = [5, 4, 1, 0], ROT = [0, 2, 3, 1];   // mesher face toward dir / away; top-texture turns (image bottom -> dir)
+  const side = tex('bed_side'), wood = tex('oak_planks'), tops = [tex('bed_foot_top'), tex('bed_head_top')], ends = [tex('bed_foot_end'), tex('bed_head_end')];
+  for (let part = 0; part < 2; part++) for (let dir = 0; dir < 4; dir++) {
+    const id = BED[part][dir];
+    const d = id === 60 ? BLOCKS[60] : registerBlock(id, `bed_${part ? 'head' : 'foot'}_${dir}`, { tex: { top: 'bed_foot_top', side: 'bed_side', bottom: 'oak_planks' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 9, 16]], hardness: 0.2, sound: 'wool', ui: 'bed', drop: 60, display: 'Bed', creative: false, hidden: true });
+    const ft = [side, side, tops[part], wood, side, side];
+    ft[part ? FACE[dir] : OPP[dir]] = ends[part];
+    Object.assign(d, { ftiles: ft, frot: ROT[dir], bed: { part, dir }, orient: false });
+  }
+}
 R(61, 'arcane_table', { tex: { top: 'arcane_top', side: 'arcane_side', bottom: 'obsidian' }, shape: 'boxes', boxes: [[0, 0, 0, 16, 12, 16]], hardness: 5, tool: 'pick', light: 7, ui: 'enchant' });
 R(62, 'lore_tablet', { tex: { top: 'stone_bricks', side: 'lore_tablet', front: 'lore_tablet' }, hardness: -1, light: 9, ui: 'lore' });
 R(63, 'ember_portal', { shape: 'portal', solid: false, opaque: false, translucent: true, filter: 0, light: 11, hardness: -1, anim: 4, drop: 0 });
@@ -149,6 +169,11 @@ STAIR_MATS.forEach(([m, t, tool, sound], mi) => {
   }
 });
 
+// v8 faint cave light (889-892, TENTATIVE: free gap between mobs 860-879 and building 920-999; 112-115 is taken by medieval chests); painters in src/content/worldgen_extra.js
+R(889, 'faint_moss', { shape: 'boxes', boxes: [[0, 0, 0, 16, 1, 16]], solid: false, opaque: false, filter: 0, hardness: 0.1, sound: 'grass', light: 3, replaceable: true, drop: 0 });
+R(890, 'pale_glowcap', { shape: 'cross', solid: false, hardness: 0, sound: 'grass', light: 4, anim: 1, replaceable: true, drop: 0 });
+R(891, 'lantern_root', { shape: 'cross', solid: false, hardness: 0, sound: 'grass', light: 5, anim: 1, climb: true, drop: 0 });
+R(892, 'wall_fungus', { shape: 'cross', solid: false, hardness: 0, sound: 'grass', light: 3, drop: 0 });
 // ---- v3 worldgen blocks (120-199 worldgen; never renumber) ----
 const leafO = { opaque: false, cutout: true, filter: 1, hardness: 0.2, sound: 'grass', drop: 0, anim: 1 };
 const logT = (n, o = {}) => Object.assign({ tex: { top: n + '_top', side: n }, hardness: 2, tool: 'axe', sound: 'wood' }, o);
@@ -266,6 +291,10 @@ R(226, 'cloudstone', { hardness: 1.5, tool: 'pick' });
 R(253, 'withered_grass', { tex: { top: 'withered_grass_top', bottom: 'dirt', side: 'withered_grass_side' }, hardness: 0.6, tool: 'shovel', sound: 'grass', drop: 3 });
 R(254, 'scorched_earth', { hardness: 0.6, tool: 'shovel', sound: 'gravel', drop: 3 });
 R(255, 'blighted_soil', { tex: { top: 'blighted_soil', bottom: 'dirt', side: 'blighted_soil_side' }, hardness: 0.6, tool: 'shovel', sound: 'gravel', drop: 3 });
+// v7 lush caves (297-299; 256-296 belong to content/kitchen.js); painters in src/content/worldgen_extra.js
+R(297, 'glowberry_vine', { shape: 'cross', solid: false, hardness: 0, sound: 'grass', climb: true, light: 12, anim: 1, replaceable: true, drop: 0 });
+R(298, 'spore_bloom', { shape: 'cross', solid: false, hardness: 0, sound: 'grass', light: 6, anim: 1, drop: 0 });
+R(299, 'cave_bush', { tex: { top: 'cave_bush_top', side: 'cave_bush' }, opaque: false, cutout: true, filter: 1, hardness: 0.3, sound: 'grass', drop: 0 });
 
 // ---- items ----
 const I = registerItem;
@@ -288,11 +317,11 @@ I(1309, 'hush_echo', { display: 'Hush Echo' });
 I(1310, 'heartstone', { display: 'Heartstone' });
 
 export const TIERS = [
-  { name: 'wooden', mat: 5, speed: 2, dur: 60, dmg: 0, tier: 0 },
-  { name: 'stone', mat: 4, speed: 4, dur: 130, dmg: 1, tier: 1 },
-  { name: 'iron', mat: 1002, speed: 6, dur: 250, dmg: 2, tier: 2 },
-  { name: 'skycrystal', mat: 1005, speed: 8, dur: 1500, dmg: 3, tier: 3 },
-];
+  { name: 'wooden', mat: 5, tier: 0 },
+  { name: 'stone', mat: 4, tier: 1 },
+  { name: 'iron', mat: 1002, tier: 2 },
+  { name: 'skycrystal', mat: 1005, tier: 3 },
+].map(t => Object.assign(t, { speed: TOOL_TIERS[t.name].speed, dur: TOOL_TIERS[t.name].durability }));   // numbers: src/balance.js
 export const TOOL_KINDS = ['pickaxe', 'axe', 'shovel', 'sword', 'hoe'];
 TIERS.forEach((t, ti) => TOOL_KINDS.forEach((k, ki) => {
   const tool = { pickaxe: 'pick', axe: 'axe', shovel: 'shovel', sword: 'sword', hoe: 'hoe' }[k];

@@ -5,7 +5,7 @@ import { BLOCKS, BY_NAME } from './blocks.js';
 
 // each family: members in cutting order (a member cuts into every later member, never back)
 export const FAMILIES = [
-  ['stone', 'smooth_stone', 'stone_bricks', 'chiseled_stone_bricks'],
+  ['stone', 'smooth_stone', 'stone_bricks', 'carved_stone_bricks'],
   ['cobblestone'],
   ['mossy_cobblestone'],
   ['mossy_stone_bricks'],
@@ -13,15 +13,15 @@ export const FAMILIES = [
   ['red_sandstone', 'cut_red_sandstone', 'smooth_red_sandstone'],
   ['bricks'], ['mud_bricks'], ['ember_bricks'], ['ashen_bricks', 'gilded_ashen_bricks'],
   ['duskstone', 'cobbled_duskstone', 'polished_duskstone', 'duskstone_bricks', 'dusk_tiles'],
-  ['palestone', 'pale_bricks', 'pale_pillar'],
+  ['palestone', 'polished_palestone', 'pale_bricks', 'pale_pillar'],
   ['lumen_bricks', 'lumen_pillar'],
   ['tidestone', 'tidestone_bricks'], ['dark_tidestone'],
   ['quartz_block', 'quartz_bricks', 'quartz_pillar', 'chiseled_quartz_block'],
-  ['cinderstone', 'cinderstone_bricks'],
-  ['gloomrock', 'polished_gloomrock', 'gloomrock_bricks'],
-  ['umbral_stone', 'polished_umbral_stone', 'umbral_bricks'],
-  ['abyssal_basalt', 'polished_abyssal_basalt'],
-  ['primeval_stone', 'polished_primeval_stone', 'primeval_bricks'],
+  ['cinderstone', 'polished_cinderstone', 'cinderstone_bricks'],
+  ['gloomrock', 'polished_gloomrock', 'gloomrock_bricks', 'cracked_gloomrock_bricks'],
+  ['umbral_stone', 'polished_umbral_stone', 'umbral_bricks', 'cracked_umbral_bricks'],
+  ['abyssal_basalt', 'polished_abyssal_basalt', 'abyssal_basalt_bricks'],
+  ['primeval_stone', 'polished_primeval_stone', 'primeval_bricks', 'cracked_primeval_bricks'],
   ['cloudstone', 'polished_cloudstone', 'cloudstone_bricks'],
   ['obsidian'],
 ];
@@ -39,6 +39,8 @@ function shapesOf(n) {
   return out.filter(([x]) => !seen.has(x) && seen.add(x));
 }
 const stoneLike = d => d && d.tool === 'pick' && d.shape === 'cube' && !/ore$|_ore_|^deep_|block$|lantern|sunshard|portal|frame|cage|vault|lore|kiln|anvil/.test(d.name) || /^(quartz_block|obsidian)$/.test(d?.name);
+// classic cuts the name rules cannot derive (src/classic/parity.js fills it): input id -> [{ out, n }]
+export const CUT_EXTRA = {};
 let cache = null, cacheN = -1;
 export function buildTable() {
   const fams = FAMILIES.map(f => f.filter(n => BY_NAME[n] !== undefined)).filter(f => f.length);
@@ -56,11 +58,12 @@ export function buildTable() {
     const seen = new Set(), out = list.filter(([n]) => n !== fam[i] && !seen.has(n) && seen.add(n)).map(([n, k]) => ({ out: BY_NAME[n], n: k }));
     if (out.length) T[BY_NAME[fam[i]]] = out;
   }
+  for (const id in CUT_EXTRA) for (const c of CUT_EXTRA[id]) { const l = (T[id] ||= []), h = l.find(x => x.out === c.out); if (h) h.n = c.n; else l.push(c); }
   return T;
 }
 // input id -> [{ out, n }] (empty when the stonecutter cannot cut it)
 export function cuts(id) {
-  const n = Object.keys(BY_NAME).length;
+  const n = BLOCKS.length;   // cuts are blocks: the block table's size is enough to notice new ones
   if (!cache || n !== cacheN) { cache = buildTable(); cacheN = n; }
   return cache[id] || [];
 }

@@ -7,23 +7,24 @@
 // then depth is cleared and the voxel world draws over it. Cells under loaded voxel chunks are
 // collapsed in the vertex shader (a per-chunk mask texture), so there is no overlap or z-fight.
 import * as THREE from '../vendor/three.module.js';
-import { N, T, sampleTile, sampler } from './lodworker.js';
+import { N, T, sampleSteps, sampler } from './lodworker.js';
 import { WorldGen, SEA } from './worldgen.js';
 import { BOX_VERT, BOX_FRAG, FACET_VERT, FACET_FRAG } from './lod/shaders.js';
 import { boxGeometry, facetGeometry } from './lod/geometry.js';
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 7;            // 16384: root tile, 256 blocks per cell
-const RANGE = 16384;              // view distance of far terrain (blocks)
+let RANGE = 16384;                // view distance of far terrain (blocks)
 const SPLIT = (s) => s <= 512 ? 0.75 : 0.5;   // split a node while player distance < SPLIT * size (~10-20 px cells)
 const BOX_MAX_CELL = 16;          // tiles with cells up to this size draw as stepped columns
 const MORPH = [650, 1000];        // columns blend into the smooth surface between these distances
-const LAYERS = 192;               // texture array layers = tiles kept on the GPU (LRU)
+let LAYERS = 192;                 // texture array layers = tiles kept on the GPU (LRU)
 const MASK = 64;                  // chunk mask texture edge (chunks)
 
 export class Lod {
   constructor(game) {
     this.game = game;
+    if (game.mobile) { RANGE = game.mobile.lodRange || RANGE; LAYERS = game.mobile.lodLayers || LAYERS; }   // mobile: nearer far terrain, fewer GPU tiles
     this.enabled = !new URLSearchParams(location.search).has('nolod');
     const wu = game.world.uniforms, su = game.sky.u;
     this.maskData = new Uint8Array(MASK * MASK);
@@ -33,15 +34,20 @@ export class Lod {
     this.hmap.format = THREE.RGBAFormat; this.hmap.type = THREE.FloatType;
     this.hmap.magFilter = this.hmap.minFilter = THREE.NearestFilter; this.hmap.generateMipmaps = false;
     this.hmap.needsUpdate = true;
-    this.free = Array.from({ length: LAYERS }, (_, i) => LAYERS - 1 - i);
+    // the last layer is a placeholder ground (flat, just under sea level, muted land colour): drawn under any
+    // root square that is not fully built yet, so a slow fill shows hazy distant land, never sky-blue holes
+    this.PH = LAYERS - 1;
+    const ph = this.hmap.image.data, base = this.PH * T * T * 4, col = 107 * 65536 + 124 * 256 + 94;
+    for (let i = 0; i < T * T; i++) { ph[base + i * 4] = SEA - 2; ph[base + i * 4 + 1] = -1; ph[base + i * 4 + 2] = col; ph[base + i * 4 + 3] = 0; }
+    this.free = Array.from({ length: LAYERS - 1 }, (_, i) => LAYERS - 2 - i);
     this.uniforms = {
       daylight: wu.daylight, skyLight: wu.skyLight, ambient: wu.ambient, fogNear: wu.fogNear, fogFar: wu.fogFar,
-      vibrance: wu.vibrance, skyTop: su.top, skyHor: su.horizon, sunDir: su.sunDir, sunCol: su.sunCol,
+      vibrance: wu.vibrance, time: wu.time, skyTop: su.top, skyHor: su.horizon, sunDir: su.sunDir, sunCol: su.sunCol,
       lodProj: { value: new THREE.Matrix4() }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
       morphNear: { value: MORPH[0] }, morphFar: { value: MORPH[1] },
     };
-    const mat = (v, f, side) => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side });
+    const mat = (v, f, side) => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: game.mobile ? { MOBILE: '' } : {} });
     this.group = new THREE.Group();
     // opaque draw order (renderOrder): sky dome -10, LOD -8, depth clear -7, world 0
     this.box = new THREE.Mesh(boxGeometry(LAYERS), mat(BOX_VERT, BOX_FRAG, THREE.DoubleSide));
@@ -57,43 +63,50 @@ export class Lod {
     this.tiles = new Map();           // key -> { key, x, z, size, box, layer, ready, used, minY, maxY }
     this.picked = []; this.epoch = 0; this.wgen = -1; this.seed = null; this.frame = 0;
     this.inbox = []; this.fallbackQueue = [];
-    this.stats = { tiles: 0, drawn: 0, boxes: 0, facets: 0, tris: 0, calls: 0, built: 0, buildMs: 0, ms: 0, pending: 0 };
+    this.stats = { tiles: 0, drawn: 0, boxes: 0, facets: 0, tris: 0, calls: 0, built: 0, buildMs: 0, ms: 0, pending: 0,
+      mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null };
     this.startWorkers();
   }
 
-  // dev: src/lodworker.js next to src/lod.js; bundle: dist/lodworker.js, else ../src/lodworker.js;
-  // if no worker starts, tiles are sampled on the main thread (slow, last resort)
-  startWorkers(urls = [new URL('./lodworker.js', import.meta.url), new URL('../src/lodworker.js', import.meta.url)]) {
+  // dev: src/lodworker.js next to src/lod.js; bundle: dist/lodworker.js, else ../src/lodworker.js. A worker
+  // that fails to load (slow or lossy link) is retried twice per URL; if none starts, tiles are sampled
+  // on the main thread in small time slices (last resort, stats.mode = 'main')
+  startWorkers(urls = [new URL('./lodworker.js', import.meta.url), new URL('../src/lodworker.js', import.meta.url)], tries = 0) {
     for (const w of this.workers || []) w.terminate();
     this.workers = [];
-    if (!urls.length) { console.warn('LOD: no worker, sampling tiles on the main thread'); this.resend = true; return; }
-    const n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 5));
+    if (!urls.length) { console.warn('LOD: no worker, sampling tiles on the main thread'); this.stats.mode = 'main'; this.resend = true; return; }
+    const n = this.game.mobile?.lodWorkers || Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 5));
     let failed = false;
+    const fail = () => {
+      if (failed) return; failed = true; this.stats.workerErr++;
+      const again = tries < 2;
+      setTimeout(() => {
+        this.startWorkers(again ? urls : urls.slice(1), again ? tries + 1 : 0);
+        for (const nw of this.workers) nw.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch });
+        this.resend = true;
+      }, again ? 1500 * (tries + 1) : 0);
+    };
+    this.stats.mode = 'workers';
     for (let i = 0; i < n; i++) {
       try {
         const w = new Worker(urls[0], { type: 'module' });
         w.onmessage = (e) => this.inbox.push(e.data);
-        w.onerror = (e) => {
-          e.preventDefault?.();
-          if (failed) return; failed = true;
-          this.startWorkers(urls.slice(1));
-          for (const nw of this.workers) nw.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch });
-          this.resend = true;
-        };
+        w.onerror = (e) => { e.preventDefault?.(); fail(); };
         this.workers.push(w);
-      } catch { this.workers = []; return this.startWorkers(urls.slice(1)); }
+      } catch { fail(); return; }
     }
   }
 
   reset() {
     this.epoch++;
     for (const t of this.tiles.values()) this.release(t);
-    this.tiles.clear(); this.picked = []; this.inbox.length = 0; this.fallbackQueue = []; this.lastSel = null;
+    this.tiles.clear(); this.picked = []; this.inbox.length = 0; this.fallbackQueue = []; this.fallbackJob = null; this.lastSel = null;
+    this.t0 = performance.now(); this.stats.tCover = this.stats.tFull = null;
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch });
     this.fallbackGen = null;
   }
-  release(t) { if (t.layer >= 0) { this.free.push(t.layer); t.layer = -1; } t.ready = false; }
+  release(t) { if (t.layer >= 0 && t.layer !== this.PH) this.free.push(t.layer); t.layer = -1; t.ready = false; }
 
   // call every frame after main.js has set the fog uniforms; ok = not underwater / in lava / blinded
   update(ok = true) {
@@ -168,7 +181,7 @@ export class Lod {
       let t = this.tiles.get(k);
       if (!t) { t = { key: k, x: nd.x, z: nd.z, size: nd.s, box: nd.s / N <= BOX_MAX_CELL, layer: -1, ready: false, used: this.sel, minY: 0, maxY: 0 }; this.tiles.set(k, t); }
       t.used = this.sel;
-      if (!t.ready) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pr: nd.d / nd.s + (this.covered(t) ? 4 : 0) });
+      if (!t.ready) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pr: nd.d / nd.s + (this.covered(t) ? 4 : 0) - (nd.s >= ROOT / 2 ? 10 : 0) });   // the two coarsest levels first: the whole horizon is real terrain within ~1 s
     }
     jobs.sort((a, b) => a.pr - b.pr);
     this.stats.pending = jobs.length;
@@ -183,10 +196,21 @@ export class Lod {
   key(x, z, s) { return s + ':' + x + ':' + z; }
 
   receive(t0) {
-    if (!this.workers.length && this.fallbackQueue.length) {
+    // main-thread fallback: advance one tile's sampling for ~2 ms per frame
+    if (!this.workers.length && (this.fallbackJob || this.fallbackQueue.length)) {
       this.fallbackGen ||= new WorldGen(this.seed);
-      const job = this.fallbackQueue.shift(), t = this.tiles.get(job.key);
-      if (t && !t.ready) this.inbox.push({ t: 'tile', key: job.key, epoch: this.epoch, ...sampleTile(sampler(this.fallbackGen, this.dim), job.x, job.z, job.size, job.box) });
+      if (!this.fallbackJob) {
+        const job = this.fallbackQueue.shift(), t = this.tiles.get(job.key);
+        if (t && !t.ready) this.fallbackJob = { job, it: sampleSteps(sampler(this.fallbackGen, this.dim), job.x, job.z, job.size, job.box) };
+      }
+      const fj = this.fallbackJob;
+      if (fj) {
+        try {
+          let r;
+          while (!(r = fj.it.next()).done && performance.now() - t0 < 2);
+          if (r.done) { this.fallbackJob = null; this.inbox.push({ t: 'tile', key: fj.job.key, epoch: this.epoch, ...r.value }); }
+        } catch (err) { this.fallbackJob = null; this.inbox.push({ t: 'fail', key: fj.job.key, epoch: this.epoch, err: String(err) }); }
+      }
     }
     let made = 0;
     while (this.inbox.length && made < 6 && performance.now() - t0 < 1.5) {
@@ -194,6 +218,10 @@ export class Lod {
       if (m.epoch !== this.epoch) continue;
       const t = this.tiles.get(m.key);
       if (!t || t.ready) continue;
+      if (m.t === 'fail') {                             // sampling threw: show placeholder ground there, keep going
+        this.stats.tileErr++; this.lastErr = m.err;
+        t.layer = this.PH; t.minY = SEA - 2; t.maxY = SEA - 1; t.ready = true; this.dirty = true; continue;
+      }
       if (!this.free.length) this.evict(true);
       if (!this.free.length) { this.inbox.unshift(m); break; }
       t.layer = this.free.pop();
@@ -227,8 +255,28 @@ export class Lod {
       return self?.ready ? { list: [self], full: true } : { list, full: false };
     };
     const out = [];
-    for (const r of this.roots || []) out.push(...pick(r).list);
+    let full = 0, holes = 0;
+    for (const r of this.roots || []) {
+      const p = pick(r);
+      out.push(...p.list);
+      if (p.full) full++;
+      else { holes++; out.push({ ph: true, x: r.x, z: r.z, size: r.s, box: false, layer: this.PH, ready: true, minY: SEA - 2, maxY: SEA - 1 }); }
+    }
+    // fill progress for perf samples: share of root squares fully built, time to cover / to finish
+    const st = this.stats, now = performance.now() - (this.t0 || 0);
+    st.cover = this.roots?.length ? +(full / this.roots.length).toFixed(2) : 0; st.holes = holes;
+    if (!holes && st.tCover === null) st.tCover = Math.round(now);
+    if (!holes && !st.pending && st.tFull === null) st.tFull = Math.round(now);
+    let want = 0, ready = 0;
+    for (const t of this.tiles.values()) if (t.used === this.sel) { want++; if (t.ready) ready++; }
+    st.want = want; st.ready = ready;
     return out;
+  }
+  // compact LOD state for perf.js samples (saves/metrics.jsonl)
+  perfSample() {
+    const s = this.stats;
+    return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tCover: s.tCover, tFull: s.tFull, tileMs: Math.round(s.buildMs), tris: s.tris };
   }
 
   // per frame: frustum-cull the picked tiles, order near-first, write the two instance buffers
@@ -240,7 +288,7 @@ export class Lod {
       if (!t.ready || this.covered(t)) continue;
       this.box3.min.set(t.x, t.minY - 8, t.z); this.box3.max.set(t.x + t.size, t.maxY + 1, t.z + t.size);
       if (!this.frustum.intersectsBox(this.box3)) continue;
-      t.d = Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));
+      t.d = t.ph ? 1e9 : Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));   // placeholders last
       vis.push(t);
     }
     vis.sort((a, b) => a.d - b.d);

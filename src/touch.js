@@ -192,14 +192,14 @@ export class TouchControls {
       const { ent } = g.target();
       const talk = ent && (d?.onUseEntity || ent.def.onInteract || (d?.name === 'wheat' && ent.def.ai === 'passive'));
       if (ent && !talk) { g.attackOrMine(true); g.mining = null; }
-      else { g.mouse.right = true; g.use(true); g.mouse.right = false; g.eating = 0; if (g.bowPull > 0) g.releaseBow(); }
+      else { g.mouse.right = true; g.use(true); g.mouse.right = false; g.eating = 0; g.useHeld = false; if (g.bowPull > 0) g.releaseBow(); }
       this.aimAt = null;
     }
   }
   endHold() {
     const g = this.game;
     if (g.mouse.left) { g.mouse.left = false; g.mining = null; }
-    if (g.mouse.right) { g.mouse.right = false; if (g.bowPull > 0) g.releaseBow(); g.eating = 0; }
+    if (g.mouse.right) { g.mouse.right = false; if (g.bowPull > 0) g.releaseBow(); g.eating = 0; g.useHeld = false; }
     this.aimAt = null;
   }
 
@@ -226,7 +226,7 @@ export class TouchControls {
       case 'inv': if (!p.dead) { if (ui.open && !ui.screen.pause && !ui.screen.dark) ui.close(); else if (!ui.open) ui.inventory(); } break;
       case 'drop': if (this.active) { this.dropT = setTimeout(() => { this.dropT = 0; g.dropHeld(true); }, 420); } break;
       case 'swap': if (this.active) { [p.inv[p.sel], p.offhand[0]] = [p.offhand[0], p.inv[p.sel]]; ui.refresh(); g.audio.play('click'); } break;
-      case 'chat': if (this.active) ui.openChat(); break;
+      case 'chat': if (this.active) { ui.openChat(); ui.chatIn.focus(); } break;   // focus inside the gesture: iOS only raises the keyboard then
       case 'pause': if (g.playing && !ui.open) ui.pause(); break;
       case 'aim': this.settings.taim = !this.settings.taim; g.saveSettings(); this.syncAim(); break;
       case 'full': this.game.mobileFullscreen?.(); break;

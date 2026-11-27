@@ -2,7 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Emberwild">
+<meta name="theme-color" content="#0b0a0e">
+<meta name="format-detection" content="telephone=no">
 <meta name="ew-version" content="dev">
 <title>Emberwild</title>
 <link rel="stylesheet" href="style.css">
@@ -21,6 +27,8 @@
 // load health: page errors, failed script/style/fetch loads, worker errors and failed module imports go to
 // POST /api/errors (saves/errors.jsonl). Deduped by message, batched every 4 s, at most 40 reports a session.
 (function () {
+  window.__ewBoot = { head: Math.round(performance.now()) };
+  try { performance.setResourceTimingBufferSize(2000); } catch (e) {}
   var q = [], seen = {}, sent = 0, t0 = performance.now(), ver = (document.querySelector('meta[name=ew-version]') || {}).content || 'dev';
   function flush() { if (!q.length) return; var b = q.splice(0, 10); try { (window.__ewFetch || fetch)('/api/errors', { method: 'POST', body: JSON.stringify({ ver: ver, ua: navigator.userAgent.slice(0, 120), url: location.pathname, errs: b }), keepalive: true }).catch(function () {}); } catch (e) {} }
   window.__ewErr = function (kind, msg, extra) {

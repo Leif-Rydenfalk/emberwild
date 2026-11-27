@@ -6,6 +6,11 @@
 // worker.js tables(): per-id flags the mesher needs besides light.js lightTables
 // leaves get 'fancy' rendering: cutout cubes named *leaves* (or def.leaves)
 export const isLeaf = (d) => !!d && d.shape === 'cube' && !!d.cutout && (d.leaves === true || /leaves/.test(d.name));
+// tile of face f (mesher order +x, -x, +y, -y, +z, -z): orientable variants carry ftiles
+const FACE_KEY = ['side', 'side', 'top', 'bottom', 'front', 'side'];
+export const faceTile = (d, f) => d.ftiles ? d.ftiles[f] : d.tiles?.[FACE_KEY[f]] ?? 0;
+// quarter turns of a tile-local uv, (u, v) -> (1 - v, u) (same arithmetic as core/ rotuv)
+export function rotuv(u, v, rot) { for (let k = 0; k < (rot & 3); k++) { const t = u; u = 1 - v; v = t; } return [u, v]; }
 export function blockTables(BLOCKS, n = 1024) {
   const OPQ = new Uint8Array(n), SHAPE = new Uint8Array(n), CUT = new Uint8Array(n), TRANS = new Uint8Array(n), LIQ = new Uint8Array(n), LEAF = new Uint8Array(n);
   for (const d of BLOCKS) {
@@ -59,6 +64,7 @@ const UVE = 0.0005;
 export function createMesher(R, tb) {
   const { RX, RZ } = R, RA = RX * RZ;
   const { BLOCKS, T, COLS, OPQ, SHAPE, CUT, TRANS, LIQ, LEAF = new Uint8Array(OPQ.length) } = tb;
+  const ROWS = tb.ROWS || COLS;   // atlas rows (v), COLS = tiles per row (u)
   const D6 = [1, -1, RA, -RA, RX, -RX];
   const exposed = (i) => { for (let f = 0; f < 6; f++) { const n = region[i + D6[f]]; if (n === 0 || (!OPQ[n] && !LEAF[n])) return true; } return false; };
   const bufs = { opaque: new Buf(), cutout: new Buf(), trans: new Buf() };
@@ -96,7 +102,7 @@ export function createMesher(R, tb) {
       if (OPQ[nb]) continue;
       // fancy leaves: leaf-leaf faces are drawn when either cell touches open air
       if (nb === id && (!LEAF[id] || (f & 1) || !(exposed(ri) || exposed(ni)))) continue;   // one double-sided quad per leaf pair
-      const tile = d.tiles[F.tile], tc = tile % COLS, tr = Math.floor(tile / COLS);
+      const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
       for (let k = 0; k < 4; k++) {
         corner(ni, F.c[k]);
         const o = k * 5; q4[o] = cl[0]; q4[o + 1] = cl[1]; q4[o + 2] = cl[2]; q4[o + 3] = cl[3]; q4[o + 4] = cl[4];
@@ -104,8 +110,9 @@ export function createMesher(R, tb) {
       const flip = q4[4] + q4[14] < q4[9] + q4[19];
       for (let kk = 0; kk < 4; kk++) {
         const k = flip ? (kk + 1) & 3 : kk, C = F.c[k], o = k * 5;
+        const [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv];
         buf.vert(x + C.px, y + C.py, z + C.pz,
-          (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - C.fv * (1 - 2 * UVE)) / COLS,
+          (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
           q4[o], q4[o + 1] > er ? q4[o + 1] : er, q4[o + 2] > eg ? q4[o + 2] : eg, q4[o + 3] > eb ? q4[o + 3] : eb, F.sh * q4[o + 4], anim);
       }
     }
@@ -128,7 +135,7 @@ export function createMesher(R, tb) {
         if (nb === id && (isCube || LIQ[id])) continue;
         if (LIQ[id] && f === 2 && liquidTop !== undefined && LIQ[nb]) continue;
       }
-      const tile = d.tiles[F.tile];
+      const tile = faceTile(d, f), rot = (f === 2 || f === 3) ? d.frot || 0 : 0;
       const tc = tile % COLS, tr = Math.floor(tile / COLS);
       const ra = F.r[0] ? 0 : F.r[1] ? 1 : 2, ua = F.u[0] ? 0 : F.u[1] ? 1 : 2;
       const rs = F.r[ra], us = F.u[ua];
@@ -144,8 +151,9 @@ export function createMesher(R, tb) {
         let s, r, g, b, ao = 1;
         if (smooth) { corner(ni, F.c[k]); s = cl[0]; r = cl[1]; g = cl[2]; b = cl[3]; ao = cl[4]; }
         else { s = sky[li]; r = LR[li]; g = LG[li]; b = LB[li]; }
-        const fu = sr < 0 ? fu0 : fu1, fv = su < 0 ? fv0 : fv1;
-        buf.vert(x + px, y + py, z + pz, (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / COLS,
+        let fu = sr < 0 ? fu0 : fu1, fv = su < 0 ? fv0 : fv1;
+        if (rot) [fu, fv] = rotuv(fu, fv, rot);
+        buf.vert(x + px, y + py, z + pz, (tc + UVE + fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
           s, Math.max(r, er), Math.max(g, eg), Math.max(b, eb), F.sh * ao, anim);
       }
     }
@@ -154,7 +162,7 @@ export function createMesher(R, tb) {
   function emitCross(buf, x, y, z, ri, d, id, anim) {
     const tile = d.tiles.side, tc = tile % COLS, tr = Math.floor(tile / COLS);
     const s = sky[ri], r = Math.max(LR[ri], T.ER[id]), g = Math.max(LG[ri], T.EG[id]), b = Math.max(LB[ri], T.EB[id]);
-    const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / COLS, v1 = 1 - tr / COLS;
+    const u0 = tc / COLS, u1 = (tc + 1) / COLS, v0 = 1 - (tr + 1) / ROWS, v1 = 1 - tr / ROWS;
     const q = (ax, az, bx, bz) => {
       buf.vert(x + ax, y, z + az, u0, v0, s, r, g, b, 0.9, 0);
       buf.vert(x + bx, y, z + bz, u1, v0, s, r, g, b, 0.9, 0);

@@ -131,7 +131,7 @@ system({
   tick(g) {
     hook(g);
     const p = g.player;
-    g.raids = { active: activeRaid, list: R.raids };
+    g.raids = { active: activeRaid, list: R.raids, start: (s, omen = 1) => startRaid(g, s, omen) };   // start: the shadow sends raiders (src/villagers)
     if (g.world.dim !== 0) return;
     // the omen meets a settlement
     if (g.ticks % 20 === 0 && p.fx?.level('omen') > 0 && difficulty(g) !== 'peaceful') {

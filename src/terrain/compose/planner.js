@@ -51,7 +51,7 @@ export function planRegion(g, rx, rz) {
   if (m.size > 400) m.delete(m.keys().next().value);
   const seed = g.seed + 31337, r = mulberry((hash3(rx, 1, rz, seed) * 4294967296) >>> 0);
   // coarse survey of the region
-  const S = 128, pts = [];
+  const S = 192, pts = [];   // coarse survey: ~100 points per 2 km region
   for (let i = 1; i < REGION / S; i++) for (let j = 1; j < REGION / S; j++) {
     const x = rx * REGION + i * S + Math.round((r() - 0.5) * 60), z = rz * REGION + j * S + Math.round((r() - 0.5) * 60);
     pts.push(props(g, x, z));
@@ -122,7 +122,7 @@ function buildScene(g, t, anc, r, rx, rz, n, P) {
     const needs = needsOf(part.el, part.needs);
     const def = ELEMENTS[part.el], isStruct = def.renderer === 'structgen';
     // distances are edge to edge: big footprints push their neighbours out
-    const ring = (o, dist, nPts = 18) => { const out = [], add = (o.r || 0) * 0.85 + def.r * 0.85; for (let k = 0; k < nPts; k++) { const a = r() * 6.283, d = add + dist[0] + r() * (dist[1] - dist[0]); out.push(props(g, Math.round(o.x + Math.cos(a) * d), Math.round(o.z + Math.sin(a) * d))); } return out.filter(p => meets(p, needs) && (!isStruct || clearOfSites(g, p.x, p.z, def.r, placedAll()))); };
+    const ring = (o, dist, nPts = 12) => { const out = [], add = (o.r || 0) * 0.85 + def.r * 0.85; for (let k = 0; k < nPts; k++) { const a = r() * 6.283, d = add + dist[0] + r() * (dist[1] - dist[0]); out.push(props(g, Math.round(o.x + Math.cos(a) * d), Math.round(o.z + Math.sin(a) * d))); } return out.filter(p => meets(p, needs) && (!isStruct || clearOfSites(g, p.x, p.z, def.r, placedAll()))); };
     let el = null;
     switch (part.rel) {
       case 'on': el = mk(part.el, { x: of.x, z: of.z, h: of.y }); break;

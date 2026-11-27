@@ -4,10 +4,13 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { move, rayAABB } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
-import { AI, VEHICLE_TYPES } from './registry.js';
+import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
 import { Effects, FX_CTX } from './effects.js';
 import { spawnTick } from './spawns.js';
+import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp, explosionRays, blastResistance, explosionExposure, explosionDamage, explosionKnock, explosionDropChance } from './balance.js';
+import { spawnXp } from './xporbs.js';
 import { arrowHit } from './content/alchemy.js';
+import { litAt } from './sky.js';
 
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 
@@ -143,13 +146,15 @@ export const MOBS = {
 let nextId = 1;
 export class Entities {
   constructor(game) {
-    this.game = game; this.list = []; this.projectiles = []; this.drops = []; this.vehicles = [];
+    this.game = game; this.list = []; this.projectiles = []; this.drops = []; this.vehicles = []; this.primed = [];
     this.group = new THREE.Group(); game.scene.add(this.group);
     this.spawnTimer = 0;
+    balanceMobs(MOBS);   // classic Normal health/damage/xp from src/balance.js, over every mob package's numbers
   }
   clear() {
     for (const e of [...this.list, ...this.projectiles, ...this.drops]) this.group.remove(e.mesh);
-    this.list = []; this.projectiles = []; this.drops = [];
+    for (const k of this.primed || []) if (k.mesh) this.group.remove(k.mesh);
+    this.list = []; this.projectiles = []; this.drops = []; this.primed = [];
   }
   spawn(type, x, y, z) {
     const def = MOBS[type]; if (!def) return null;
@@ -168,8 +173,33 @@ export class Entities {
     const mesh = this.game.itemMesh(id);
     mesh.scale.setScalar(0.25);
     const d = { id, n, extra, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.2, (Math.random() - 0.5) * 0.15),
-      w: 0.25, h: 0.25, mesh, age: 0, onGround: false };
+      w: 0.25, h: 0.25, mesh, age: 0, onGround: false, spin: Math.random() * 6.283 };
     this.group.add(mesh); this.drops.push(d);
+  }
+  // a lit blastkeg, like classic primed TNT: it hops, falls, flashes and goes off when its fuse runs out
+  // (80 ticks when lit by hand or a mechanism, 10-30 when another blast sets it off)
+  prime(x, y, z, r = 4, fuse = 80) {
+    let mesh = null;
+    try {
+      mesh = this.game.itemMesh(B.blastkeg); mesh.scale.setScalar(0.98);
+      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m.clone()) : mesh.material.clone();
+      this.group.add(mesh);
+    } catch { mesh = null; }
+    this.primed.push({ pos: new THREE.Vector3(x + 0.5, y, z + 0.5), vel: new THREE.Vector3((Math.random() - 0.5) * 0.04, 0.2, (Math.random() - 0.5) * 0.04), w: 0.98, h: 0.98, fuse, r, mesh, onGround: false });
+    this.game.audio?.play?.('fuse');
+  }
+  tickPrimed() {
+    const w = this.game.world;
+    for (const k of [...this.primed]) {
+      k.vel.y -= 0.04;
+      const m = move(w, k, k.vel.x, k.vel.y, k.vel.z);
+      k.onGround = m.onGround; if (m.hitY) k.vel.y = 0;
+      k.vel.multiplyScalar(0.98); if (k.onGround) { k.vel.x *= 0.7; k.vel.z *= 0.7; }
+      if (--k.fuse <= 0) {
+        this.primed.splice(this.primed.indexOf(k), 1); if (k.mesh) this.group.remove(k.mesh);
+        this.explode(k.pos.x, k.pos.y + 0.06, k.pos.z, k.r);
+      }
+    }
   }
   shoot(kind, from, dir, owner, power = 1) {
     const g = kind === 'arrow' ? new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.6), new THREE.MeshLambertMaterial({ color: 0x9a6a3a }))
@@ -186,6 +216,7 @@ export class Entities {
 
   damage(e, amount, from, knock = 0.4, fire = 0) {
     if (e.hurt > 0 || e.dead) return false;
+    if (from && from === this.game.player?.pos) e.playerHitAt = this.game.ticks ?? 0;   // melee by the player
     e.health -= amount; e.hurt = 10;
     if (fire) e.burn = Math.max(e.burn, fire);
     if (from) { const dx = e.pos.x - from.x, dz = e.pos.z - from.z, l = Math.hypot(dx, dz) || 1; e.vel.x += dx / l * knock; e.vel.z += dz / l * knock; if (!e.def.fly) e.vel.y = 0.3; }
@@ -202,7 +233,10 @@ export class Entities {
     const loot = this.game.lootBonus || 0;
     if (!(e.age < 0)) {   // babies drop nothing
       for (const [id, a, b, ch] of e.def.drops || []) if (Math.random() < ch) this.dropItem(id, a + Math.floor(Math.random() * (b - a + 1 + loot)), e.pos.x, e.pos.y + 0.5, e.pos.z);
-      this.game.player.addXp(e.def.xp || 0);
+      // classic: experience only for a kill the player took part in (hit within the last 100 ticks), as orbs
+      const g = this.game, credit = e.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= PLAYER_KILL_WINDOW;
+      const xp = credit ? (e.def.xp ?? (e.def.hostile ? 5 : animalXp())) : 0;
+      if (xp > 0) { if (g.scene) spawnXp(g, e.pos.x, e.pos.y + 0.5, e.pos.z, xp); else g.player.addXp(xp); }
     }
     this.game.events.emit('kill', e);
     this.game.particles.burst(e.pos.x, e.pos.y + e.h / 2, e.pos.z, 0xeeeeee, 14);
@@ -221,28 +255,38 @@ export class Entities {
   }
   // byMob: blasts from mobs leave blocks alone when the mobGriefing rule is off
   explode(x, y, z, r, byMob) {
-    const w = this.game.world, list = [], grief = !(byMob && this.game.rules?.mobGriefing === false);
+    const w = this.game.world, list = [], got = new Map(), grief = !(byMob && this.game.rules?.mobGriefing === false);
     this.game.events.emit('explode', x, y, z, r);
     this.game.audio.play('explode');
     this.game.particles.burst(x, y, z, 0xffcc66, 50, 0.6);
     this.game.particles.burst(x, y, z, 0x555555, 40, 0.4);
-    if (grief) for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
-      if (dx * dx + dy * dy + dz * dz > r * r + Math.random() * 2) continue;
-      const bx = Math.floor(x + dx), by = Math.floor(y + dy), bz = Math.floor(z + dz);
+    // classic ray explosion: blast resistance (balance.js), not hardness, decides what breaks
+    const cells = grief ? explosionRays(x, y, z, r, (bx, by, bz) => { const b = w.get(bx, by, bz); return b > 0 ? blastResistance(BLOCKS[b]) : -1; }) : [];
+    for (const [bx, by, bz] of cells) {
       const b = w.get(bx, by, bz); if (b <= 0) continue;
       const d = BLOCKS[b];
-      if (d.hardness < 0 || d.hardness >= 50 || d.liquid) continue;
-      if (d.explosive && !(dx === 0 && dy === 0 && dz === 0)) { setTimeout(() => this.explode(bx + 0.5, by + 0.5, bz + 0.5, d.explosive), 200 + Math.random() * 300); }
+      if (d.hardness < 0 || d.liquid) continue;
+      if (d.explosive && !(bx === Math.floor(x) && by === Math.floor(y) && bz === Math.floor(z))) { this.prime(bx, by, bz, d.explosive, 10 + Math.floor(Math.random() * 21)); list.push([bx, by, bz, 0]); continue; }
       list.push([bx, by, bz, 0]);
-      if (Math.random() < 0.3 && d.drop) this.dropItem(d.drop, 1, bx + 0.5, by + 0.5, bz + 0.5);
+      // classic explosion decay: each destroyed block drops with chance 1/radius (a blastkeg: 1 in 4)
+      if (d.drop && Math.random() < explosionDropChance(r)) got.set(d.drop, (got.get(d.drop) || 0) + 1);
     }
     w.setMany(list);
+    // the drops come out as a few grouped stacks, not one item per block
+    for (const [id, n] of got) {
+      const max = ITEMS[id]?.maxStack || 64;
+      for (let left = n; left > 0; left -= max) this.dropItem(id, Math.min(max, left), x + (Math.random() - 0.5) * r * 0.8, y + 0.3, z + (Math.random() - 0.5) * r * 0.8);
+    }
     const p = this.game.player, pd = p.pos.distanceTo(new THREE.Vector3(x, y, z));
-    if (pd < r * 2) p.hurt(Math.round((1 - pd / (r * 2)) * r * 6), 'explosion', { x, z });
-    for (const e of this.list) { const d = e.pos.distanceTo(new THREE.Vector3(x, y, z)); if (d < r * 2) this.damage(e, Math.round((1 - d / (r * 2)) * r * 6), { x, z }, 1); }
+    // classic damage: (impact^2 + impact) / 2 * 7 * 2r + 1, impact = closeness x exposure (blocks shield you)
+    const solid = (bx, by, bz) => { const b = w.get(bx, by, bz); return b > 0 && !!BLOCKS[b]?.solid && !BLOCKS[b].liquid; };
+    const expo = o => explosionExposure(x, y, z, [o.pos.x - (o.w || 0.6) / 2, o.pos.y, o.pos.z - (o.w || 0.6) / 2, o.pos.x + (o.w || 0.6) / 2, o.pos.y + (o.h || 1.8), o.pos.z + (o.w || 0.6) / 2], solid);
+    if (pd < r * 2) { const ex = expo(p), dmg = explosionDamage(pd, r, ex); if (dmg > 0) p.hurt(dmg, 'explosion', { x, z }); }
+    for (const e of this.list) { const d = e.pos.distanceTo(new THREE.Vector3(x, y, z)); if (d < r * 2) { const ex = expo(e), dmg = explosionDamage(d, r, ex); if (dmg > 0) this.damage(e, dmg, { x, z }, explosionKnock(d, r, ex) * 1.5); } }
   }
 
   tick() {
+    if (this.primed.length) this.tickPrimed();
     const g = this.game, p = g.player, w = g.world;
     const day = g.daylight > 0.5;
     FX_CTX.game = g;
@@ -272,7 +316,9 @@ export class Entities {
         if (p.held()?.id === B.wheat && dist < 8 && dist > 2) { mx = dx; mz = dz; face(dx, dz); }
       } else if (def.ai === 'melee' || def.ai === 'voidling') {
         if (target && (def.ai !== 'voidling' || e.health < def.health || dist < 5)) {
-          mx = dx; mz = dz; face(dx, dz);
+          mx = dx; mz = dz;
+          for (const h of HOOKS.mobSteer) { const r = h(g, e, p.pos.x, p.pos.y, p.pos.z); if (r) { mx = r.mx; mz = r.mz; break; } }   // paths round walls (parity)
+          face(mx, mz);
           if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage + e.fx.damageAdd(def.damage), def.display, e.pos, e); ai.cd = 20; e.attackAnim = 8; if (def.onHit) for (const [n, [l, t]] of Object.entries(def.onHit)) p.fx?.add(n, l, t); }
         } else if (ai.t <= 0) { ai.t = 80 + Math.random() * 100; const a = Math.random() * 6.28; ai.wx = Math.random() < 0.5 ? Math.sin(a) : 0; ai.wz = Math.cos(a) * (ai.wx ? 1 : 0); }
         else { mx = ai.wx; mz = ai.wz; if (mx || mz) face(mx, mz); }
@@ -298,7 +344,7 @@ export class Entities {
       } else if (def.ai === 'hopper') {
         if (target) face(dx, dz);
         if (e.onGround && ai.cd === 0) { ai.cd = 25 + Math.random() * 20; e.vel.y = 0.45; const l = target ? Math.hypot(dx, dz) || 1 : 1; const a = Math.random() * 6.28; e.vel.x = target ? dx / l * 0.25 : Math.sin(a) * 0.15; e.vel.z = target ? dz / l * 0.25 : Math.cos(a) * 0.15; }
-        if (target && dist < 1.4 && e.ai.hitcd !== true) { p.hurt(def.damage * (e.dmgMul || 1), def.display, e.pos, e); e.ai.hitcd = true; setTimeout(() => (e.ai.hitcd = false), 1000); }
+        if (target && dist < 1.4 && e.ai.hitcd !== true) { p.hurt(def.damage, def.display, e.pos, e); e.ai.hitcd = true; setTimeout(() => (e.ai.hitcd = false), 1000); }
       } else if (def.ai === 'flyer') {
         if (target) {
           face(dx, dz);
@@ -314,7 +360,7 @@ export class Entities {
       if (!def.fly && def.ai !== 'hopper') {
         const l = Math.hypot(mx, mz);
         if (l > 0.01) {
-          const sp = def.speed * (ai.flee ? 1.6 : 1) * e.fx.speedMul();
+          const sp = def.speed * (ai.flee ? 1.6 : 1) * e.fx.speedMul() * (e.bold || 1);   // e.bold: a dark place emboldens (src/magic/aura.js)
           e.vel.x += mx / l * sp * 0.3; e.vel.z += mz / l * sp * 0.3;
         }
       }
@@ -396,7 +442,7 @@ export class Entities {
       let hit = null, ht = len;
       const cands = pr.owner === p ? this.list : [p];
       for (const e of cands) {
-        if (e === pr.owner || e.dead) continue;
+        if (e === pr.owner || e.dead || pr.skip?.has(e)) continue;   // skip: mobs a piercing bolt already went through
         const hw = (e.w || 0.6) / 2, h = e.h || 1.8;
         const r = rayAABB(from, dir, [e.pos.x - hw, e.pos.y, e.pos.z - hw], [e.pos.x + hw, e.pos.y + h, e.pos.z + hw]);
         if (r && r.t < ht) { ht = r.t; hit = e; }
@@ -411,11 +457,12 @@ export class Entities {
         if (b > 0 && BLOCKS[b].solid) blockHit = { q, b };
         else if (b > 0 && BLOCKS[b].name === 'void_crystal') blockHit = { q, b };
       }
+      if (hit && !blockHit && HOOKS.projectileHit.length) { let fly = false; for (const h of HOOKS.projectileHit) if (h(this, pr, hit) === true) fly = true; if (fly) { pr.pos.add(step); pr.mesh.position.copy(pr.pos); continue; } }   // parity: piercing bolts, thrown spears
       if (hit && !blockHit) {
         if (hit === p) {
-          if (p.hurt(pr.dmg, pr.kind === 'arrow' ? 'arrow' : 'magic', from, pr.owner !== p ? pr.owner : null)) { if (pr.fx) for (const [n, l, t] of pr.fx) p.fx?.add(n, l, t); }
+          if (p.hurt(pr.dmg, projectileCause(pr.kind), from, pr.owner !== p ? pr.owner : null)) { if (pr.fx) for (const [n, l, t] of pr.fx) p.fx?.add(n, l, t); }
           if (pr.kind === 'skull') p.fx?.add('decay', 2, 200);
-        } else { this.damage(hit, pr.dmg, from, 0.5 + (pr.knock || 0), pr.flame ? 80 : 0); g.audio.play('arrowhit'); }
+        } else { if (pr.owner === p) hit.playerHitAt = g.ticks ?? 0; this.damage(hit, pr.dmg, from, 0.5 + (pr.knock || 0), pr.flame ? 80 : 0); g.audio.play('arrowhit'); }
         if (pr.pot !== undefined && pr.pot !== null) try { arrowHit(g, hit, pr.pot); } catch (err) { console.error(err); }
         if (pr.kind === 'fire') hit.burn = 60;
         this.group.remove(pr.mesh); this.projectiles.splice(this.projectiles.indexOf(pr), 1); continue;
@@ -441,17 +488,26 @@ export class Entities {
     const g = this.game, w = g.world, p = g.player;
     for (const d of [...this.drops]) {
       d.age++;
-      if (d.age > 6000) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
+      if (d.age > 6000 || d.n <= 0) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
+      // like items lying close together merge into one stack (classic item merging), checked every 10 ticks
+      if (d.age % 10 === 0 && !d.extra?.ench) {   // drops with the same extras (essence) merge too, others never
+        const max = ITEMS[d.id]?.maxStack || 64;
+        for (const o of this.drops) {
+          if (o === d || o.n <= 0 || o.id !== d.id || d.n >= max || (o.extra || d.extra) && JSON.stringify(o.extra || null) !== JSON.stringify(d.extra || null)) continue;
+          if (Math.abs(o.pos.x - d.pos.x) > 1.25 || Math.abs(o.pos.z - d.pos.z) > 1.25 || Math.abs(o.pos.y - d.pos.y) > 0.75) continue;
+          const k = Math.min(o.n, max - d.n); d.n += k; o.n -= k; if (o.age > d.age) d.age = o.age;
+        }
+      }
       const r = move(w, d, d.vel.x, d.vel.y, d.vel.z, 0);
       d.vel.y = (d.vel.y - 0.04) * 0.98; if (r.onGround) { d.vel.x *= 0.6; d.vel.z *= 0.6; d.vel.y = 0; }
       if (w.get(d.pos.x, d.pos.y, d.pos.z) > 0 && BLOCKS[w.get(d.pos.x, d.pos.y, d.pos.z)].solid) d.pos.y += 0.1;
       const dist = d.pos.distanceTo(new THREE.Vector3(p.pos.x, p.pos.y + 0.6, p.pos.z));
-      if (d.age > 10 && dist < 1.6 && !p.dead) {
+      if (d.age > (d.delay ?? 10) && dist < 1.6 && !p.dead) {
         const left = p.give(d.id, d.n, d.extra);
         if (left < d.n) { g.audio.play('pop'); g.events.emit('pickup', d.id, d.n - left); }
         d.n = left;
         if (!d.n) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
-      } else if (d.age > 10 && dist < 2.5) {
+      } else if (d.age > (d.delay ?? 10) && dist < 2.5) {
         d.vel.x += (p.pos.x - d.pos.x) * 0.03; d.vel.z += (p.pos.z - d.pos.z) * 0.03;
       }
     }
@@ -524,14 +580,51 @@ export class Entities {
       if (m.body && e.type === 'magma_blob') m.body.scale.y = e.onGround ? 0.85 : 1.15;
       if (e.dead) { e.mesh.rotation.z = Math.min(Math.PI / 2, e.dead * 0.15); }
       const red = e.hurt > 0 || !!e.dead;
-      if (red !== e.red) {
-        e.red = red;
-        e.mesh.traverse(o => { if (o.material) for (const mm of [].concat(o.material)) { if (!mm.userData.base) mm.userData.base = mm.color.clone(); mm.color.copy(red ? RED : mm.userData.base); } });
+      // light: the scene lights give the face shading at the open-sky level (main.js lightG); the colour scales by
+      // this spot's light over that, on the terrain's scale (post.js litAt), so a mob reads like the blocks
+      // around it: same at noon, dark in a cave, warm-lit by a torch. Brighter of its cell and the one above, so
+      // a cell that is re-lighting (reads 0 for a moment) never turns it black.
+      if ((e.litT = (e.litT || 0) - 1) <= 0) {
+        e.litT = 10; const w = this.game.world;
+        e.lit = w.brightnessAt ? Math.max(litAt(w, e.pos.x, e.pos.y + e.h * 0.6, e.pos.z), litAt(w, e.pos.x, e.pos.y + e.h + 0.5, e.pos.z) * 0.9) / (this.game.lightG || 1) : 1;
+      }
+      const shade = Math.round(Math.min(6, e.lit ?? 1) * 20) / 20;
+      if (red !== e.red || shade !== e.shade) {
+        e.red = red; e.shade = shade;
+        e.mesh.traverse(o => { if (o.material) for (const mm of [].concat(o.material)) { if (!mm.userData.base) mm.userData.base = mm.color.clone(); mm.color.copy(red ? RED : mm.userData.base).multiplyScalar(red ? 1 : shade); } });
       }
     }
+    for (const k of this.primed) {
+      if (!k.mesh) continue;
+      const a = Math.min(1, ((this.game.alpha ?? 1))), y = k.pos.y + 0.49;
+      k.mesh.position.set(k.pos.x, y, k.pos.z);
+      const flash = ((k.fuse / 5) | 0) % 2 === 0, swell = k.fuse < 10 ? 1 + (1 - k.fuse / 10) * 0.2 : 1;
+      k.mesh.scale.setScalar(0.98 * swell);
+      for (const mm of [].concat(k.mesh.material)) mm.color?.setScalar(flash ? 2.2 : 1);
+    }
     for (const d of this.drops) {
+      // dropped items are unlit (like the classic ones) and take the brighter of their cell and the one above,
+      // so an item lying where a block was just broken is not black while that chunk re-lights
+      if ((d.litT = (d.litT || 0) - 1) <= 0) {
+        d.litT = 15;
+        const w = this.game.world, b = Math.max(w.brightnessAt?.(d.pos.x, d.pos.y + 0.3, d.pos.z) ?? 1, w.brightnessAt?.(d.pos.x, d.pos.y + 1.3, d.pos.z) ?? 1);
+        if (!d.mesh.material.userData.own) {
+          const m0 = d.mesh.material;
+          d.mesh.material = new THREE.MeshBasicMaterial({ map: m0.map, alphaTest: m0.alphaTest ?? 0.1, side: m0.side, transparent: false });
+          d.mesh.material.userData.own = true;
+        }
+        d.mesh.material.color.setScalar(Math.min(1, 0.3 + b * 0.8));
+        for (const c of d.mesh.children) c.material = d.mesh.material;
+      }
+      // classic stacks on the ground show 1-5 models (balance.js stackModels)
+      const want = stackModels(d.n);
+      if (d.models !== want) {
+        d.models = want;
+        for (const c of [...d.mesh.children]) d.mesh.remove(c);
+        for (let k = 1; k < want; k++) { const c = new THREE.Mesh(d.mesh.geometry, d.mesh.material); const a = k * 2.4; c.position.set(Math.cos(a) * 0.35, k * 0.18, Math.sin(a) * 0.35); c.rotation.y = a; d.mesh.add(c); }
+      }
       d.mesh.position.set(d.pos.x, d.pos.y + 0.15 + Math.sin(time * 2.5 + d.age * 0.01) * 0.06, d.pos.z);
-      d.mesh.rotation.y = time * 1.4;
+      d.mesh.rotation.y = time * 1.4 + (d.spin || 0);
     }
   }
 }

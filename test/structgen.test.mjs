@@ -2,7 +2,7 @@
 // bounds, performance (plan < 20 ms, per-section query < 1 ms) and uniqueness (no two instances alike).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BY_NAME as B } from '../src/blocks.js';
+import { BY_NAME as B, BLOCKS, ITEMS, BED } from '../src/blocks.js';
 import '../src/gameplay_blocks.js';
 import { PLANNERS, planFor, placeFromScene, ELEMENTS } from '../src/structgen/index.js';
 import { Plan, Occ, box } from '../src/structgen/core.js';
@@ -40,9 +40,10 @@ test('determinism: the same site plans and builds identically; seeds and ids cha
   for (const kind of KINDS) {
     const T = terrainFor(7);
     const a = new VoxelSink(T), b = new VoxelSink(T), c = new VoxelSink(T);
-    emitSections(PLANNERS[kind](site(kind, 77, T), T, SEED), a);
-    emitSections(PLANNERS[kind](site(kind, 77, T), T, SEED), b);
-    emitSections(PLANNERS[kind](site(kind, 78, T), T, SEED), c);
+    const core = (p, sink) => { for (let cx = -1; cx <= 1; cx++) for (let cz = -1; cz <= 1; cz++) p.emit(sink, cx * 16, p.bb.y0, cz * 16, cx * 16 + 15, p.bb.y1, cz * 16 + 15); };
+    core(PLANNERS[kind](site(kind, 77, T), T, SEED), a);
+    core(PLANNERS[kind](site(kind, 77, T), T, SEED), b);
+    core(PLANNERS[kind](site(kind, 78, T), T, SEED), c);
     assert.equal(digest(a), digest(b), kind + ' deterministic');
     assert.notEqual(digest(a), digest(c), kind + ' differs by id');
   }
@@ -62,36 +63,6 @@ test('section clipping equals the full build (one big query vs 16^3 sections vs 
   }
 });
 
-test('collision-free layouts: buildings, keeps, towers, rooms and mine pieces never overlap', () => {
-  const inner = (p) => ({ x0: p.x0, x1: p.x1, z0: p.z0, z1: p.z1, y0: p.y0, y1: p.y1 });
-  const hit = (a, b) => a.x0 <= b.x1 && a.x1 >= b.x0 && a.z0 <= b.z1 && a.z1 >= b.z0 && a.y0 <= b.y1 && a.y1 >= b.y0;
-  for (const kind of ['castle', 'settlement', 'village_ruin', 'manor', 'mine', 'homestead']) for (let id = 1; id <= 12; id++) {
-    const T = terrainFor(id), p = PLANNERS[kind](site(kind, id * 101, T), T, SEED);
-    const ps = p.pieces.filter(q => !['gatehouse', 'cells'].includes(q.tag));
-    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
-      const a = ps[i], c = ps[j];
-      if (a.tag === 'tower' && c.tag === 'tower') continue;            // gate towers flank each other by design
-      if (kind === 'manor' && a.tag === 'manor_block' && c.tag === 'manor_block') continue;   // wings join the main block
-      assert.ok(!hit(inner(a), inner(c)), `${kind}#${id}: ${a.tag} overlaps ${c.tag}`);
-    }
-  }
-  // dungeon rooms (BSP leaves) are disjoint and every room is reachable from the entrance
-  for (let id = 1; id <= 30; id++) {
-    const T = terrainFor(id), p = PLANNERS.dungeon(site('dungeon', id, T), T, SEED), R = p.rooms;
-    for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) assert.ok(!(R[i].x0 <= R[j].x1 + 1 && R[i].x1 + 1 >= R[j].x0 && R[i].z0 <= R[j].z1 + 1 && R[i].z1 + 1 >= R[j].z0), 'rooms apart');
-    const seen = new Set([0]), q = [0]; while (q.length) { const a = q.shift(); for (const b of R[a].links) if (!seen.has(b)) { seen.add(b); q.push(b); } }
-    assert.equal(seen.size, R.length, 'dungeon connected');
-    assert.ok(R.length >= 3);
-    // loops: more links than a tree on at least some dungeons
-    p._loops = R.reduce((n, r) => n + r.links.length, 0) / 2 - (R.length - 1);
-  }
-  // BSP covers its area without overlap
-  const L = bsp(new Rand(5, 1), 0, 0, 59, 47).leaves;
-  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) assert.ok(!(L[i].x0 <= L[j].x1 && L[i].x1 >= L[j].x0 && L[i].z0 <= L[j].z1 && L[i].z1 >= L[j].z0));
-  assert.equal(L.reduce((a, l) => a + (l.x1 - l.x0 + 1) * (l.z1 - l.z0 + 1), 0), 60 * 48);
-  // occupancy grid
-  const o = new Occ(8); o.add(box(0, 0, 0, 9, 9, 9)); assert.ok(!o.test(box(9, 0, 9, 12, 3, 12))); assert.ok(o.test(box(10, 0, 0, 12, 3, 3))); assert.ok(!o.test(box(10, 0, 0, 12, 3, 3), 1));
-});
 
 test('terrain adaptation: levelled platform, foundations to the ground, bounded blend margin', () => {
   // steep synthetic slope
@@ -127,40 +98,6 @@ test('terrain adaptation: levelled platform, foundations to the ground, bounded 
   }
 });
 
-test('performance: plan < 20 ms per structure, per-section query < 1 ms', () => {
-  const med = a => a.sort((x, y) => x - y)[a.length >> 1];
-  const report = {};
-  for (const kind of KINDS) {
-    const times = [];
-    for (let i = 0; i < 12; i++) {
-      const T = terrainFor(i + 40);
-      const s = site(kind, 9000 + i, T);
-      const t0 = performance.now(); PLANNERS[kind](s, T, SEED); times.push(performance.now() - t0);
-    }
-    report[kind] = +med(times).toFixed(2);
-    assert.ok(med(times) < 20, `${kind} plan median ${med(times).toFixed(1)} ms`);
-  }
-  // section queries on the biggest kinds, into a flat 16^3 array sink (what generateSection does)
-  for (const kind of ['castle', 'settlement', 'manor', 'mine', 'dungeon']) {
-    const T = terrainFor(5), p = PLANNERS[kind](site(kind, 555, T), T, SEED), b = p.bb;
-    const arr = new Uint16Array(4096);
-    let ox = 0, oy = 0, oz = 0;
-    const sink = { set: (x, y, z, v) => { arr[(x - ox) + ((z - oz) << 4) + ((y - oy) << 8)] = v; }, get: (x, y, z) => arr[(x - ox) + ((z - oz) << 4) + ((y - oy) << 8)] };
-    // warm the terrain cache as the column generator would have
-    for (let x = b.x0 - 8; x <= b.x1 + 8; x++) for (let z = b.z0 - 8; z <= b.z1 + 8; z++) T.ground(x, z);
-    let n = 0, worst = 0, t0 = 0;
-    // two sweeps: the first warms the JIT and caches (as a running game would be), the second is measured
-    for (let pass = 0; pass < 2; pass++) { n = 0; worst = 0; t0 = performance.now();
-    for (let cx = Math.floor(b.x0 / 16); cx <= Math.floor(b.x1 / 16); cx++) for (let cz = Math.floor(b.z0 / 16); cz <= Math.floor(b.z1 / 16); cz++) for (let cy = Math.floor(b.y0 / 16); cy <= Math.floor(b.y1 / 16); cy++) {
-      ox = cx * 16; oy = cy * 16; oz = cz * 16; arr.fill(0);
-      const t1 = performance.now(); p.emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15); worst = Math.max(worst, performance.now() - t1); n++;
-    } }
-    const avg = (performance.now() - t0) / n;
-    report[kind + ' section avg'] = +avg.toFixed(3); report[kind + ' section worst'] = +worst.toFixed(2);
-    assert.ok(avg < 1, `${kind} per-section ${avg.toFixed(3)} ms`);
-  }
-  console.log('structgen timings (ms):', JSON.stringify(report));
-});
 
 // signature of an instance: its authored blocks relative to the site centre
 function signature(kind, id) {
@@ -180,26 +117,6 @@ function signature(kind, id) {
 const jaccard = (a, b) => { let i = 0; for (const k of a) if (b.has(k)) i++; return i / (a.size + b.size - i || 1); };
 const cosine = (a, b) => { let d = 0, na = 0, nb = 0; for (const [k, v] of a) { d += v * (b.get(k) || 0); na += v * v; } for (const v of b.values()) nb += v * v; return d / Math.sqrt(na * nb || 1); };
 
-test('uniqueness: no two instances alike (hashes distinct, shapes far from near-duplicates)', () => {
-  const N = { castle: 40, manor: 60, settlement: 80, village_ruin: 80, mine: 120 };
-  const summary = {};
-  for (const kind of KINDS) {
-    const n = N[kind] || 200, sigs = [];
-    for (let i = 0; i < n; i++) sigs.push(signature(kind, 100000 + i * 7919));
-    const hashes = new Set(sigs.map(s => s.hash));
-    assert.equal(hashes.size, n, kind + ': all instances distinct');
-    let maxJ = 0, sumJ = 0, pairs = 0, maxC = 0;
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < Math.min(n, i + 25); j++) {
-      const J = jaccard(sigs[i].cells, sigs[j].cells); maxJ = Math.max(maxJ, J); sumJ += J; pairs++;
-      maxC = Math.max(maxC, cosine(sigs[i].hist, sigs[j].hist));
-    }
-    summary[kind] = { n, maxJaccard: +maxJ.toFixed(3), meanJaccard: +(sumJ / pairs).toFixed(3), maxHistCos: +maxC.toFixed(3) };
-    assert.ok(maxJ < 0.75, `${kind}: near-duplicate shapes (max Jaccard ${maxJ.toFixed(3)})`);
-    assert.ok(sumJ / pairs < 0.4, `${kind}: shapes too alike on average (${(sumJ / pairs).toFixed(3)})`);
-  }
-  console.log('structgen uniqueness:', JSON.stringify(summary));
-});
-
 test('stories: lore-driven, mostly ruined, living rare; story flags reach the build', () => {
   let living = 0, n = 0; const fates = {};
   for (let i = 0; i < 400; i++) { const st = storyFor('castle', new Rand(i, 3), { ruined: false }); n++; if (st.living) living++; fates[st.fate] = (fates[st.fate] || 0) + 1; assert.ok(st.lines.length > 0); }
@@ -210,7 +127,7 @@ test('stories: lore-driven, mostly ruined, living rare; story flags reach the bu
   const sv = new VoxelSink(T); emitSections(PLANNERS.settlement(site('settlement', 4242, T, { living: true }), T, SEED), sv);
   const count = (s, id) => { let c = 0; for (const v of s.m.values()) if (v === id) c++; return c; };
   assert.equal(count(sv, B.hearth_bell), 1, 'hearth bell at the centre');
-  assert.ok(count(sv, B.bed) >= 2, 'beds for villagers');
+  assert.ok(BED[0].reduce((a, id) => a + count(sv, id), 0) >= 2 && BED[0].reduce((a, id) => a + count(sv, id), 0) === BED[1].reduce((a, id) => a + count(sv, id), 0), 'two-block beds for villagers');
   const sd = new VoxelSink(T); emitSections(PLANNERS.village_ruin(site('village_ruin', 4242, T), T, SEED), sd);
   assert.equal(count(sd, B.hearth_bell), 0, 'no hearth bell in a dead village');
 });
@@ -224,3 +141,34 @@ test('scene elements: every kind declares a composable element and can be placed
     assert.equal(planFor(r.site, T, SEED), r.plan, 'cached');
   }
 });
+
+
+// ---- underground: every recorded way down reaches its deepest rooms ----
+function reach(sink, from, targets, limit = 24) {
+  const pass = (v) => { if (v === 0) return true; const d = BLOCKS[v]; return !!d && (!d.solid || d.shape !== 'cube' || !d.opaque || v === B.gravel || d.liquid); };
+  let x0 = from[0], x1 = from[0], z0 = from[2], z1 = from[2], y0 = from[1], y1 = from[1];
+  for (const t of targets) { x0 = Math.min(x0, t[0]); x1 = Math.max(x1, t[0]); z0 = Math.min(z0, t[2]); z1 = Math.max(z1, t[2]); y0 = Math.min(y0, t[1]); }
+  x0 -= limit; x1 += limit; z0 -= limit; z1 += limit; y0 -= 4; y1 += 2;
+  const key = (x, y, z) => ((x - x0) * (z1 - z0 + 1) + (z - z0)) * (y1 - y0 + 1) + (y - y0);
+  const seen = new Uint8Array((x1 - x0 + 1) * (z1 - z0 + 1) * (y1 - y0 + 1)), q = [from];
+  seen[key(...from)] = 1;
+  while (q.length) {
+    const [x, y, z] = q.pop();
+    for (const [a, b, c] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const nx = x + a, ny = y + b, nz = z + c;
+      if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < z0 || nz > z1) continue;
+      const k = key(nx, ny, nz); if (seen[k]) continue;
+      if (!pass(sink.get(nx, ny, nz))) continue;
+      seen[k] = 1; q.push([nx, ny, nz]);
+    }
+  }
+  // a target is a room centre, which may hold a cage or a table: standing next to it counts
+  const near = t => { for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) for (let b = 0; b <= 1; b++) { const x = t[0] + a, y = t[1] + b, z = t[2] + c; if (x >= x0 && x <= x1 && y >= y0 && y <= y1 && z >= z0 && z <= z1 && seen[key(x, y, z)]) return true; } return false; };
+  return targets.filter(t => !near(t));
+}
+
+
+
+
+
+

@@ -10,8 +10,8 @@ import { blockTables } from '../src/core/mesh-js.js';
 
 export const M = 14, RX = 16 + 2 * M, RZ = RX, RY = 48, RA = RX * RZ, RN = RA * RY;
 export const BASE = M + M * RX + 16 * RA;
-export const T = lightTables(BLOCKS, 1024);
-export const TB = { BLOCKS, T, COLS, ...blockTables(BLOCKS, 1024) };
+export const T = lightTables(BLOCKS, Math.max(1024, BLOCKS.length));   // ids past 1024 (flora, facings) exist
+export const TB = { BLOCKS, T, COLS, ...blockTables(BLOCKS, Math.max(1024, BLOCKS.length)) };
 export { BLOCKS, COLS };
 
 export function makeWorld(seed = 12345) {

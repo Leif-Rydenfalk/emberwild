@@ -4,6 +4,10 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME } from './blocks.js';
 import { move, boxFree } from './physics.js';
 import { Effects } from './effects.js';
+import * as BAL from './balance.js';   // armour formula, damage causes armour ignores
+import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (durability, armour toughness)
+import { sameExtra } from './magic/essence.js';   // stacks merge only when their extras (essence ...) match
+import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
@@ -31,7 +35,7 @@ export class Player {
     this.spawn = null; this.portalTime = 0; this.portalCooldown = 0; this.dead = false;
     this.fx = new Effects(this);
   }
-  get eye() { return this.sneak && !this.flying ? 1.27 : 1.62; }
+  get eye() { return this.pose === 'crawl' ? 0.4 : this.sneak && !this.flying ? 1.27 : 1.62; }   // pose: set by the parity crawl/swim hook
   held() { return this.inv[this.sel]; }
   heldDef() { const s = this.held(); return s ? ITEMS[s.id] : null; }
 
@@ -39,9 +43,10 @@ export class Player {
     const def = ITEMS[id];
     if (!def) return n;
     const max = def.maxStack || 64;
-    if (!extra && max > 1) for (let i = 0; i < 36 && n > 0; i++) {
+    // stacks with extra fields (essence, food profiles ...) merge only into a stack whose extras are the very same
+    if (max > 1) for (let i = 0; i < 36 && n > 0; i++) {
       const s = this.inv[i];
-      if (s && s.id === id && !s.ench && s.n < max) { const k = Math.min(n, max - s.n); s.n += k; n -= k; }
+      if (s && s.id === id && !s.ench && s.n < max && (extra ? sameExtra(s, extra) : sameExtra(s, null))) { const k = Math.min(n, max - s.n); s.n += k; n -= k; }
     }
     for (let i = 0; i < 36 && n > 0; i++) {
       if (!this.inv[i]) { const k = Math.min(n, max); this.inv[i] = Object.assign({ id, n: k }, extra || {}); if (def.durability && !this.inv[i].dmg) this.inv[i].dmg = 0; n -= k; }
@@ -62,24 +67,31 @@ export class Player {
   }
   damageHeld(n = 1) {
     if (this.mode === 'creative') return;
-    const s = this.held(); const d = s && ITEMS[s.id];
+    const s = this.held(); const d = s && statDef(s);
     if (!d || !d.durability) return;
     if (Math.random() >= wearChance(s, false)) return;   // Endurance
     s.dmg = (s.dmg || 0) + n;
     if (s.dmg >= d.durability) { this.inv[this.sel] = null; this.game.audio.play('hit'); this.game.ui.toast(`${d.display} broke`); }
     this.game.ui?.refresh();
   }
-  armorPoints() { let p = 0; for (const a of this.armor) if (a) p += ITEMS[a.id].armor.points; return p; }
+  armorPoints() { let p = 0; for (const a of this.armor) if (a) p += statDef(a).armor.points; return p; }
+  armorToughness() { let t = 0; for (const a of this.armor) if (a) t += statDef(a).armor.toughness || 0; return t; }
+  knockResist() { let k = 0; for (const a of this.armor) if (a) k += statDef(a).armor.knockResist || 0; return Math.min(1, k); }
 
   // attacker: the mob (or projectile owner) that dealt the hit, for Bramblehide
   hurt(amount, cause = 'damage', from, attacker) {
     if (this.mode === 'creative' || this.dead || this.invuln > 0) return false;
-    let dmg = amount * this.fx.hurtMul(cause);
-    if (cause !== 'starve' && cause !== 'drown' && cause !== 'void') {
-      dmg *= 1 - Math.min(20, this.armorPoints()) / 25;
+    for (const h of HOOKS.playerHurt) { const r = h(this, amount, cause, from, attacker); if (r !== undefined) amount = r; if (amount <= 0) return false; }   // shield
+    // classic order: armour (points and toughness) on the raw hit, then Resistance, then protection EPF, then
+    // absorption. Mobs past danger 1 hit harder (dmgMul set at spawn, balance.js dangerMul).
+    let dmg = amount * (attacker?.dmgMul || 1);
+    if (!BAL.ARMOR_BYPASS.has(cause)) {
+      dmg = BAL.armorReduce(dmg, this.armorPoints(), this.armorToughness());
       for (const a of this.armor) if (a) this.tried.wear.add(a.id);
-      for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < wearChance(a, true)) { a.dmg = (a.dmg || 0) + 1; if (a.dmg >= ITEMS[a.id].durability) this.armor[i] = null; } }
+      const wear = BAL.armorWear(amount);
+      for (let i = 0; i < 4; i++) { const a = this.armor[i]; if (a && Math.random() < wearChance(a, true)) { a.dmg = (a.dmg || 0) + wear; if (a.dmg >= statDef(a).durability) this.armor[i] = null; } }
     }
+    dmg *= this.fx.hurtMul(cause);
     dmg *= 1 - protectionReduction(this.armor, cause);   // Warding, Emberward, Blastward, Shaftward, Featherstep
     if (attacker && attacker !== this && attacker.def && !attacker.dead) {   // Bramblehide returns part of a hit
       const back = brambleDamage(this.armor);
@@ -87,7 +99,7 @@ export class Player {
     }
     dmg = this.fx.absorbDamage(dmg);
     this.health -= dmg; this.hurtTime = 10; this.invuln = 10; this.exhaustion += 0.1;
-    if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; this.vel.x += dx / l * 0.4; this.vel.z += dz / l * 0.4; this.vel.y = 0.36; }
+    if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; const kb = BAL.PLAYER_KNOCKBACK * (1 - this.knockResist()); this.vel.x += dx / l * kb; this.vel.z += dz / l * kb; this.vel.y = 0.36 * (1 - this.knockResist()); }
     this.game.audio.play('hurt');
     this.game.ui.hurtFlash();
     if (this.health <= 0 && cause !== 'void' && this.useKnot()) return true;
@@ -131,6 +143,7 @@ export class Player {
     this.inLava = fluidOf(feet) === 'lava' || fluidOf(body) === 'lava';
     this.headInWater = fluidOf(head) === 'water';
     const climbing = feet.climb || body.climb;
+    for (const h of HOOKS.playerMove) if (h(this, input) === true) { this.survival(); return; }   // riding, gliding (src/systems/parity)
 
     // input direction in world space
     let f = input.forward, s = input.strafe;
@@ -209,7 +222,7 @@ export class Player {
       if (this.onGround) {
         if (this.fallStart !== null) {
           const dist = this.fallStart - this.pos.y;
-          if (dist > 3.4 && !creative) this.hurt(Math.ceil(dist - 3), 'fall');
+          if (dist > BAL.SAFE_FALL && !creative) this.hurt(BAL.fallDamage(dist), 'fall');
           if (dist > 1.2) this.game.stepSound(true);
         }
         this.fallStart = null;
@@ -241,7 +254,8 @@ export class Player {
     // Gills stretch each breath
     if (this.headInWater) { if (Math.random() < 300 / (300 + airBonusTicks(this.armor[0]))) this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
     else this.air = Math.min(300, this.air + 5);
-    if (this.inLava) { this.invuln = Math.min(this.invuln, 0); this.hurt(4, 'lava'); this.burnT = Math.max(this.burnT || 0, Math.round(300 * burnTimeMul(this.armor))); }
+    if (this.inLava) { this.hurt(BAL.HAZARD.lava, 'lava');   // classic: 4 per hit, the usual 10-tick grace between hits
+      this.burnT = Math.max(this.burnT || 0, Math.round(300 * burnTimeMul(this.armor))); }
     const below = BLOCKS[Math.max(0, this.game.world.get(this.pos.x, this.pos.y - 0.1, this.pos.z))];
     if (below.damage && this.onGround && !this.sneak) this.hurt(below.damage, 'burn');
     for (const [ox, oz] of [[0.31, 0], [-0.31, 0], [0, 0.31], [0, -0.31]]) {
@@ -252,15 +266,17 @@ export class Player {
   }
   serialize() {
     return { pos: this.pos.toArray(), yaw: this.yaw, pitch: this.pitch, health: this.health, food: this.food, sat: this.saturation,
-      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
+      xp: this.xp, level: this.level, inv: this.inv, armor: this.armor, offhand: this.offhand, known: [...this.known], tried: Object.fromEntries(Object.entries(this.tried).map(([k, v]) => [k, [...v]])), knownEnch: [...this.knownEnch], pot: this.pot || undefined, fx: this.fx.serialize(), sel: this.sel, mode: this.mode, spawn: this.spawn, flying: this.flying };
   }
   load(o) {
     this.pos.fromArray(o.pos); this.prev.copy(this.pos); this.yaw = o.yaw; this.pitch = o.pitch;
     Object.assign(this, { health: o.health, food: o.food, saturation: o.sat ?? 5, xp: o.xp, level: o.level, inv: o.inv, armor: o.armor || [null, null, null, null], offhand: o.offhand || [null], sel: o.sel, mode: o.mode, spawn: o.spawn, flying: !!o.flying });
     migrateStacks(this.inv); migrateStacks(this.armor); migrateStacks(this.offhand);   // old enchantment keys are translated on load
+    for (const st of [...this.inv, ...this.armor, ...this.offhand]) migrateMaterial(st);   // old gear gets its tier's reference material (classic numbers)
     this.fx.load(o.fx);
     this.known = new Set(o.known || []);
     for (const k in this.tried) this.tried[k] = new Set(o.tried?.[k] || []);
     this.knownEnch = new Set(o.knownEnch || []);
+    this.pot = o.pot && typeof o.pot === 'object' ? o.pot : null;   // the power pot (src/magic/power.js)
   }
 }

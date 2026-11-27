@@ -5,6 +5,7 @@ import { BY_NAME as B } from '../blocks.js';
 import { H, DIRS } from './core.js';
 import { roof, levelSite, DOOR, vines, tower } from './arch.js';
 import { furnish } from './interior.js';
+import { cellar, complex, connectDown } from './below.js';
 
 // spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground }
 export function house(plan, s) {
@@ -93,6 +94,7 @@ export function house(plan, s) {
     const doors = f === 0 ? [[doorX - ddx, doorZ - ddz]] : [];
     const ladder = [ix0, iz1];
     if (nf > 1) doors.push(ladder);
+    if (f === 0 && s.cellar && ix1 - ix0 >= 2 && iz1 - iz0 >= 2) doors.push([ix1, iz0]);
     if (types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6) {
       // split along the ridge axis with a plank partition and a doorway
       const mid = axisX ? ((ix0 + ix1) >> 1) + (H(seed, f, 1, 3) < 0.5 ? 0 : 1) : ((iz0 + iz1) >> 1);
@@ -107,6 +109,11 @@ export function house(plan, s) {
     } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors }, types[0], story, { work: s.work });
     // ladder to the floor above (and a hole in that floor)
     if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); });
+  }
+  // a cellar under the ground floor, down a ladder through a trapdoor (a crypt under a chapel)
+  if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4) {
+    plan.cellarAt = cellar(plan, s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1, y, P, story, s.rng.sub(23), { lx: s.x1 - 1, lz: s.z0 + 1, type: s.cellarType });
+    s.cellarInfo = plan.cellarAt;
   }
   // overgrowth: vines on the walls of old houses
   if (!living && (flags.overgrow || D?.a.vines > 0)) for (let k = 0; k < 4; k++) {
@@ -137,6 +144,8 @@ export function houseSpec(rng, role, P, story) {
     default: s.w = 7; s.d = 6; s.rooms = [['cottage']];
   }
   if (s.floors === 1 && s.roof !== 'flat' && rng.chance(0.2)) s.fh = 5;
+  // cellars: most farmhouses, townhouses and taverns, some cottages; dug deeper in a hard story
+  s.cellar = rng.chance({ farmhouse: 0.5, townhouse: 0.5, tavern: 0.7, longhouse: 0.4, cottage: 0.3, hut: 0.15, granary: 0.4 }[role] ?? 0.2);
   s.axisX = s.w >= s.d ? !rng.chance(0.15) : rng.chance(0.15);
   return s;
 }
@@ -162,8 +171,13 @@ export function chapel(plan, x, z, y, door, ctx) {
   const glass = ['red_stained_glass', 'blue_stained_glass', 'yellow_stained_glass', 'purple_stained_glass', 'green_stained_glass'].map(n => B[n]).filter(v => v !== undefined);
   const P2 = Object.assign({}, P, { glass: glass.length ? glass[Math.floor(H(ctx.seed, 1, 2, 3) * glass.length)] : P.glass });
   s.P = P2;
-  // the altar end is the far side from the door: rotate furnishing axis
+  s.cellar = true; s.cellarType = 'crypt';
   house(plan, s);
+  // under the crypt, sometimes, the catacombs: levels of burial rooms, corridors that loop
+  if (s.cellarInfo && (story.flags.graves || rng.chance(0.35))) {
+    const ci = s.cellarInfo, lv = complex(plan, (x0 + x1) >> 1, (z0 + z1) >> 1, ci.cy - 11, P, story, rng.sub(44), { role: 'catacomb', levels: rng.int(1, 2) });
+    connectDown(plan, ci.x0, ci.z1 - 2, ci.cy - 1, lv, P, rng, 'catacombs', [ci.x1, y + 1, ci.z0]);
+  }
   if (rng.chance(0.75)) {
     const [dx, dz] = DIRS[door];
     const tx = alongX ? (dx > 0 ? x1 - 2 : x0 + 2) : (rng.chance(0.5) ? x0 - 3 : x1 + 3), tz = alongX ? (rng.chance(0.5) ? z0 - 3 : z1 + 3) : (dz > 0 ? z1 - 2 : z0 + 2);

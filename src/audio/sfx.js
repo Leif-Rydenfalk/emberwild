@@ -15,8 +15,8 @@ function thud(A, v, t, f = 120, g = 0.5) { A.osc(v, t, { f, to: f * 0.55, dur: 0
 function bellRing(A, v, t, f, dur, g) { A.ring(v, t, { f, ratios: [0.5, 1, 1.19, 1.5, 2, 2.52, 3.01], dur, g }); }
 
 export const SFX = {
-  click: (A, o) => { const v = A.voice(2, o.pos, 16, 0.5); if (!v) return; A.noise(v, v.t, { type: 'bandpass', f: 2400, q: 3, dur: 0.02, g: 0.25 }); A.osc(v, v.t, { f: 1150, to: 900, dur: 0.025, w: TRI, g: 0.12 }); A.done(v); },
-  pop: (A, o) => { const v = A.voice(2, o.pos, 16, 0.5); if (!v) return; const f = 380 + R() * 240; A.osc(v, v.t, { f, to: f * 1.9, dur: 0.08, w: SIN, g: 0.3, env: 'perc' }); A.noise(v, v.t, { type: 'bandpass', f: 1800, q: 1.5, dur: 0.03, g: 0.12 }); A.done(v); },
+  click: (A, o) => { const v = A.voice(2, o.pos, 16, 0.22); if (!v) return; A.noise(v, v.t, { type: 'bandpass', f: 1900, q: 1.5, dur: 0.018, buf: 'pink', g: 0.5 }); A.done(v); },
+  pop: (A, o) => { const v = A.voice(2, o.pos, 16, 0.28); if (!v) return; const f = 520 + R() * 160; A.osc(v, v.t, { f, to: f * 1.5, dur: 0.06, w: SIN, g: 0.3, att: 0.006, env: 'perc' }); A.noise(v, v.t, { type: 'lowpass', f: 1400, q: 0, dur: 0.03, buf: 'pink', g: 0.25 }); A.done(v); },
   hurt: (A, o) => {
     const a = Math.min(1, (o.size ?? 3) / 8), v = A.voice(2, null, 0, 0.55 + a * 0.4); if (!v) return;
     thud(A, v, v.t, 110, 0.5);
@@ -30,16 +30,16 @@ export const SFX = {
     A.ring(v, v.t + 0.01, { f: 1760, ratios: [1, 1.5], dur: 0.3, g: 0.06 }); A.done(v);
   },
   xp: (A, o) => {
-    const n = o.size ?? 1, notes = n >= 10 ? 3 : n >= 3 ? 2 : 1, v = A.voice(2, null, 0, 0.32 + Math.min(0.25, n / 60)); if (!v) return;
+    const n = o.size ?? 1, notes = n >= 10 ? 3 : n >= 3 ? 2 : 1, v = A.voice(2, null, 0, 0.16 + Math.min(0.12, n / 80)); if (!v) return;
     const base = 1318 * (0.95 + R() * 0.1), deg = (R() * 4) | 0;
     for (let k = 0; k < notes; k++) A.osc(v, v.t + k * 0.06, { f: semi(base, PENTA[deg + k * 2]), dur: 0.35 + k * 0.1, w: SIN, g: 0.2 / (1 + k * 0.3), env: 'perc' });
     if (n >= 10) A.noise(v, v.t, { type: 'highpass', f: 6500, q: 0.7, dur: 0.4, att: 0.1, g: 0.05 });
     A.done(v);
   },
   level: (A, o) => {
-    const big = (o.size ?? 1) % 5 === 0, v = A.voice(2, null, 0, 0.42); if (!v) return;
+    const big = (o.size ?? 1) % 5 === 0, v = A.voice(2, null, 0, 0.3); if (!v) return;
     const root = 523.25, seq = big ? [0, 4, 7, 12, 16] : [0, 7, 12];
-    seq.forEach((s, i) => A.osc(v, v.t + i * 0.09, { f: semi(root, s), dur: 1.1, w: TRI, g: 0.16, env: 'perc' }));
+    seq.forEach((s, i) => A.osc(v, v.t + i * 0.11, { f: semi(root, s), dur: 0.9, w: TRI, g: 0.12, att: 0.006, env: 'perc' }));
     if (big) bellRing(A, v, v.t, 261.6, 2.4, 0.06);
     A.done(v);
   },
@@ -89,7 +89,7 @@ export const SFX = {
     A.noise(v, v.t, { type: 'bandpass', f: 650, q: 2, dur: 0.06, g: 0.55 }); A.osc(v, v.t, { f: 260, to: 150, dur: 0.08, w: TRI, g: 0.3 }); A.done(v);
   },
   explode: (A, o) => {
-    const d = o.dist ?? 6, r = o.size ?? 3, v = A.voice(2, o.pos, 160, 0.9 + r * 0.05, 'sfx', { air: true, delay: d / 220 }); if (!v) return;
+    const d = o.dist ?? 6, r = o.size ?? 3, v = A.voice(2, o.pos, 160, 0.9 + r * 0.03, 'sfx', { air: true, delay: d / 220, loud: true }); if (!v) return;
     const t = v.t;
     A.osc(v, t, { f: 72, to: 26, dur: 1.3, w: SIN, g: 0.8, env: 'perc' });
     A.noise(v, t, { type: 'lowpass', f: 1100, to: 110, q: 0.7, dur: 2.4, buf: 'brown', g: 0.9 });
@@ -115,7 +115,7 @@ export const SFX = {
     A.noise(v, v.t + 0.05, { type: 'lowpass', f: 300, to: 1500, q: 0.8, dur: 0.5, att: 0.05, buf: 'pink', g: 0.4 }); A.done(v);
   },
   enchant: (A) => {
-    const v = A.voice(2, null, 0, 0.32); if (!v) return;
+    const v = A.voice(2, null, 0, 0.22); if (!v) return;
     const base = 880 * (0.97 + R() * 0.06);
     for (let k = 0; k < 4; k++) A.osc(v, v.t + k * 0.08, { f: semi(base, PENTA[k * 2 + ((R() * 2) | 0)]), dur: 1.3 - k * 0.15, w: SIN, vib: [5 + k, 4], att: 0.05, g: 0.12 });
     A.noise(v, v.t, { type: 'highpass', f: 6000, q: 0.6, dur: 1.2, att: 0.4, g: 0.06 }); A.done(v);
@@ -179,7 +179,7 @@ export const SFX = {
     A.ring(v, v.t + 0.4, { f: 146.8, ratios: [1, 2, 3.01], dur: 3, g: 0.06 }); A.done(v);
   },
   craft: (A) => {
-    const v = A.voice(2, null, 0, 0.42); if (!v) return;
+    const v = A.voice(2, null, 0, 0.26); if (!v) return;
     A.noise(v, v.t, { type: 'bandpass', f: 1800, q: 2, dur: 0.04, g: 0.4 }); A.osc(v, v.t, { f: 420, to: 300, dur: 0.05, w: TRI, g: 0.22 });
     A.noise(v, v.t + 0.07, { type: 'highpass', f: 2500, q: 0.7, dur: 0.12, grains: 2, gap: 0.05, buf: 'pink', g: 0.18 }); A.done(v);
   },
@@ -190,7 +190,7 @@ export const SFX = {
     A.done(v);
   },
   equip: (A, o) => {
-    const m = o.material || 'cloth', v = A.voice(2, null, 0, 0.42); if (!v) return;
+    const m = o.material || 'cloth', v = A.voice(2, null, 0, 0.28); if (!v) return;
     if (m === 'iron') { A.noise(v, v.t, { type: 'bandpass', f: 3000, q: 3, dur: 0.18, grains: 4, gap: 0.04, g: 0.4 }); A.ring(v, v.t, { f: 1200, ratios: [1, 2.7], dur: 0.25, g: 0.08 }); }
     else if (m === 'skycrystal') { A.ring(v, v.t, { f: semi(1046.5, PENTA[(R() * 5) | 0]), ratios: [1, 2, 3.01], dur: 0.8, g: 0.09 }); A.noise(v, v.t, { type: 'bandpass', f: 3500, q: 3, dur: 0.1, grains: 2, gap: 0.04, g: 0.25 }); }
     else if (m === 'embersteel') { A.ring(v, v.t, { f: 300, ratios: [1, 2.71, 4.32], dur: 0.5, g: 0.14 }); A.noise(v, v.t + 0.04, { type: 'highpass', f: 3000, q: 0.7, dur: 0.3, grains: 4, gap: 0.06, g: 0.15 }); }
@@ -240,3 +240,48 @@ export function playNote(A, inst, pitch = 12, pos) {
   }
   A.done(v);
 }
+
+// ---------------------------------------------------------------- recorded samples first
+// name -> (o) => { l: layers [sample, rate, gain, at], v: volume, bus, maxD, loud, air }; the synth recipes above
+// are the fallback until the samples have loaded (or for sounds that have no fitting recording)
+const L = (l, v, x = {}) => ({ l, v, ...x });
+export const SAMPLED = {
+  click: () => L([['ui_tick', 1, 1]], 0.12, { bus: 'ui' }),
+  pop: () => L([['pickup', 1.1 * (1 + (Math.random() - Math.random()) * 0.35), 1]], 0.14, { bus: 'ui' }),   // classic: pickup pitch wanders
+  xp: (o) => L([['orb', 1.15 * (0.55 + Math.random() * 0.7), 1]], 0.08 + Math.min(0.05, (o.size ?? 1) / 200), { bus: 'ui' }),   // classic: a bright chime, pitch 0.55-1.25
+  level: () => L([['ui_confirm', 1, 1]], 0.16, { bus: 'ui' }),
+  chapter: () => L([['ui_confirm', 0.85, 1]], 0.16, { bus: 'ui' }),
+  hurt: (o) => L([['hit_heavy', 0.92, 1]], 0.2 + Math.min(0.18, (o.size ?? 3) / 30)),
+  hit: () => L([['hit', 1, 1]], 0.26),
+  crit: () => L([['hit_heavy', 1.08, 1], ['ui_glass', 1.5, 0.12]], 0.3),
+  splash: (o) => L([['splash', 1, 1]], 0.22 + 0.06 * (o.size ?? 1)),
+  swim: () => L([['splash_small', 1.05, 1]], 0.08),
+  door: (o) => { const d = o.def || {}, open = !!(d.door?.open ?? d.trapdoor?.open ?? d.gate?.open), r = d.trapdoor ? 1.3 : d.gate ? 1.15 : 1;
+    return L(open ? [['door_open', r, 1]] : [['door_close', r, 1]], 0.26); },
+  arrowhit: () => L([['chop', 1, 1]], 0.24),
+  // explosions are world sounds (room reverb + air absorption); a big nearby blast is the near crack with the far
+  // rumble rolling out behind it, a distant one only the far rumble
+  explode: (o) => (o.dist ?? 6) > 24 ? L([['explosion_far', 1, 1]], 0.75, { maxD: 160, loud: true, air: true })
+    : L((o.size ?? 3) >= 3 ? [['explosion', 1, 1], ['explosion_far', 0.9, 0.45, 0.12]] : [['explosion', 1.08, 1]], 0.9, { maxD: 160, loud: true, air: true }),
+  thunder: (o) => L([['explosion_far', 0.7, 1]], (o.dist ?? 100) < 60 ? 0.6 : 0.35, { maxD: 400, loud: true, air: true, bus: 'amb' }),
+  chest: (o) => /barrel/.test(o.def?.name || '') ? L([['box_open', 1, 1]], 0.24) : L([['creak', 1.15, 1], ['latch', 1, 0.7, 0.05]], 0.2),
+  chestclose: (o) => L([['door_close', /barrel/.test(o.def?.name || '') ? 1.5 : 1.4, 1]], 0.2),
+  anvil: () => L([['anvil', 1, 1]], 0.26),
+  bell: (o) => L([['bell', o.pitch || 1, 1]], 0.38, { maxD: 96 }),
+  coins: () => L([['coins', 1, 1]], 0.24),
+  equip: (o) => { const m = o.material;
+    return m === 'iron' ? L([['metal_gear', 1.1, 0.8], ['cloth', 1, 0.6]], 0.2) : m === 'embersteel' ? L([['metal_gear', 0.85, 1], ['cloth', 0.9, 0.5]], 0.22)
+      : m === 'gold' ? L([['metal_gear', 1.25, 0.8], ['cloth', 1, 0.5]], 0.18) : m === 'skycrystal' ? L([['cloth', 1, 0.8], ['ui_glass', 1, 0.3]], 0.2) : L([['cloth', 1, 1]], 0.22); },
+  craft: () => L([['book', 1, 1]], 0.18, { bus: 'ui' }),
+  glass: () => L([['break_glass', 1, 1]], 0.3),
+  smelt: () => L([['metal_gear', 1.3, 1]], 0.08, { bus: 'ui' }),
+  bowdraw: () => L([['creak', 0.75, 1]], 0.12),
+  ignite: () => L([['latch', 1.5, 0.8]], 0.18),
+  kiln: () => L([['step_gravel', 0.55, 1], ['step_gravel', 0.6, 1, 0.15], ['step_gravel', 0.58, 1, 0.3]], 0.18, { bus: 'ui' }),
+  grind: () => L([['step_gravel', 0.55, 1], ['step_gravel', 0.6, 1, 0.15], ['step_gravel', 0.58, 1, 0.3]], 0.18, { bus: 'ui' }),
+  lore: () => L([['bell', 0.7, 1]], 0.2),
+  victory: () => L([['bell', 1, 1], ['bell', 1.26, 1, 0.5], ['bell', 1.5, 1, 1]], 0.26),
+  boss_down: () => L([['bell', 0.6, 1]], 0.32),
+  death: () => L([['hit_heavy', 0.7, 1]], 0.32),
+  gate: () => L([['bell', 0.5, 1]], 0.3),
+};

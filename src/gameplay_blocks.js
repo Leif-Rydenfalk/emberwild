@@ -94,6 +94,12 @@ addPainter('item_gathered_bundle', paint((px, r) => {
   for (let x = 4; x < 12; x++) { px(x, 10, hex('#c8a860')); px(x, 11, hex('#a8884a')); }
 }));
 I(2000, 'gathered_bundle', { maxStack: 1, display: 'Bundle' });
+addPainter('item_charcoal', paint((px, r) => {
+  for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) { const d = Math.abs(x - 7.5) + Math.abs(y - 8) * 1.2; if (d < 6.2) px(x, y, shade(hex('#2e2620'), 0.8 + r() * 0.35 + (x + y < 13 ? 0.25 : 0))); }
+  for (let k = 0; k < 3; k++) { const x = 5 + (r() * 6) | 0, y = 5 + (r() * 6) | 0; px(x, y, hex('#5a4a3e')); }
+  for (let x = 6; x < 10; x++) px(x, 4, hex('#6a5a4a'));
+}));
+I(2001, 'charcoal', { fuel: 8, display: 'Charcoal' });
 
 // villager professions: workstation block name -> profession id (used by entities/trading)
 // the classic thirteen (one block each, lit kilns count as the same station) plus the old anvil blacksmith

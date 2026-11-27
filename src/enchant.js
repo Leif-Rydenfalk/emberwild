@@ -4,7 +4,11 @@
 // grindstone use the classic cost math. Names and glyphs are ours; every enchantment maps to shared aspects.
 import { ITEMS } from './blocks.js';
 import { mulberry } from './noise.js';
-import { ASPECT_OF_ENCHANT } from './magic/aspects.js';
+import { statDef } from './matstats.js';   // per-stack material stats (enchantability, durability)
+import { ASPECT_OF_ENCHANT, ASPECTS, ASPECT_KEYS } from './magic/aspects.js';
+import { addWhisper } from './magic/whisper.js';   // elixirs worked into gear at the anvil
+import { REFINE } from './magic/elixirs.js';
+import { migrateEssence } from './magic/essence.js';
 
 // ---------- roster ----------
 // weight: classic rarity weight (10 common, 5 uncommon, 2 rare, 1 very rare): table pick odds and anvil price.
@@ -108,6 +112,7 @@ export function migrateEnch(ench) {
 }
 export function migrateStack(st) {
   if (st && st.ench) st.ench = migrateEnch(st.ench);
+  if (st && (st.aura || st.m !== undefined || st.ess)) migrateEssence(st);   // old per-stack fields -> one essence record
   return st;
 }
 export function migrateStacks(arr) { for (const s of arr || []) migrateStack(s); return arr; }
@@ -133,6 +138,39 @@ for (const e of ENCHANTS) {
   e.aspects = ASPECT_OF[e.key];
 }
 export const ASPECT_TODO = ENCHANTS.filter(e => !ASPECT_OF_ENCHANT[e.key]).map(e => e.key);   // not yet in aspects.js
+
+// ---------- the place (src/magic/field.js): what the table stands in ----------
+// Classic is the baseline: at a neutral field (nothing built around, or no field passed) every number, pick and
+// random draw is exactly the classic table. A field tilts the weights toward the enchantments whose aspects the
+// place carries (a warm library toward endurance and warding, a bone shrine toward damage, with a chance of a
+// curse riding along); its POWER (collected wealth in blocks: gold, gems, quartz, banners, candles, skulls ...)
+// deepens the modified level and evens the rarity weights (higher, more varied offers at the same cost); a place
+// strong in both light and dark makes the rare twinned offer: one level more and a treasure enchantment.
+export const ALIGN = {};   // key -> [[aspect, weight]]
+for (const e of ENCHANTS) {
+  const m = new Map(); e.aspects.forEach((a, i) => m.set(a, i ? 0.5 : 1));
+  for (const k of ASPECT_KEYS) if (ASPECTS[k].ench.includes(e.key)) m.set(k, Math.max(m.get(k) || 0, 0.7));
+  ALIGN[e.key] = [...m];
+}
+const DARKISH = e => e.group === 'dmg' || e.aspects.some(a => a === 'might' || a === 'dark' || a === 'poison');
+const KINDLY = e => e.key === 'endurance' || e.group === 'ward' || e.aspects.some(a => a === 'mend' || a === 'ward' || a === 'levity');
+export const PLACE = { NEUTRAL: 0.05, MAXMUL: 2.5, LEVEL: 6, FLATTEN: 0.4, CURSE: 0.3, TWIN: 0.12 };
+// field -> bias for the table, or null when the place is neutral (classic)
+export function placeBias(field) {
+  if (!field || !(Math.max(field.mag || 0, field.power || 0) >= PLACE.NEUTRAL)) return null;
+  const a = field.asp || {}, mul = {};
+  for (const e of ENCHANTS) {
+    let s = 0; for (const [k, w] of ALIGN[e.key]) s += w * (a[k] || 0);
+    if (DARKISH(e)) s += 0.5 * (field.dark || 0);
+    if (KINDLY(e)) s += 0.4 * (field.good || 0);
+    mul[e.key] = +(1 + (PLACE.MAXMUL - 1) * Math.min(1, s)).toFixed(4);
+  }
+  const dark = field.dark || 0, good = field.good || 0, power = field.power || 0;
+  return { mul, levelAdd: Math.round(PLACE.LEVEL * power), flatten: PLACE.FLATTEN * power,
+    curse: dark > 0.3 && dark > good ? +(PLACE.CURSE * (dark - 0.3) / 0.7).toFixed(4) : 0,
+    twin: field.twin ? +Math.min(PLACE.TWIN, field.twin * 0.3).toFixed(4) : 0 };
+}
+const biased = (list, bias) => bias ? list.map(a => ({ ...a, weight: a.weight ** (1 - bias.flatten) * (bias.mul[a.key] ?? 1) })) : list;
 
 // ---------- conflicts ----------
 export function conflicts(a, b) {
@@ -215,12 +253,13 @@ export function available(d, level, treasure = false) {
   return out;
 }
 // classic selection: modified level from enchantability, a weighted pick, then extras while rand(50) <= level, halving
-export function selectEnchants(r, d, level, treasure = false) {
+export function selectEnchants(r, d, level, treasure = false, bias = null) {
   const ench = enchantability(d); if (!ench) return [];
   level += 1 + rint(r, Math.floor(ench / 4) + 1) + rint(r, Math.floor(ench / 4) + 1);
   const f = (r() + r() - 1) * 0.15;
   level = Math.max(1, Math.round(level + level * f));
-  let avail = available(d, level, treasure);
+  if (bias?.levelAdd) level += bias.levelAdd;   // a powerful place reaches further at the same cost
+  let avail = biased(available(d, level, treasure), bias);
   const out = [];
   if (!avail.length) return out;
   out.push(weighted(r, avail));
@@ -235,24 +274,50 @@ export function selectEnchants(r, d, level, treasure = false) {
 }
 // three offers for this item: [{ slot, level, cost, list:[{key,lvl}], ench, hint:{key,lvl}, glyphs, key, lvl, bonus }]
 // (slots that classic leaves empty are left out; key/lvl/bonus = first two picks, for older callers)
-export function rollEnchants(id, shelves, seed) {
-  const d = ITEMS[id];
+// `id` may be the stack itself: its material then sets the enchantability (within +-10% of the classic value)
+// `field`: the place field at the table (game.aura.at(x, y, z), src/magic/field.js); omitted or neutral = classic
+export function rollEnchants(id, shelves, seed, field = null) {
+  const d = id && typeof id === 'object' ? statDef(id) : ITEMS[id];
   if (!enchantability(d)) return [];
+  const bias = placeBias(field);
   const r = mulberry(seed | 0), out = [];
   const levels = [0, 1, 2].map(k => offerLevel(r, k, shelves));
   levels.forEach((level, k) => {
     if (level < k + 1) return;
     const rr = mulberry(((seed | 0) + k) >>> 0);
-    const list = selectEnchants(rr, d, level);
+    const list = selectEnchants(rr, d, level, false, bias);
     if (d.name === 'book' && list.length > 1) list.splice(rint(rr, list.length), 1);
     if (!list.length) return;
+    const place = bias ? placeOffer(list, d, k, bias, mulberry((((seed | 0) ^ 0x5bd1e995) + k * 7919) >>> 0)) : null;
     const hint = list[rint(rr, list.length)];
     const gr = mulberry(((seed | 0) * 31 + k * 977 + 7) >>> 0);
     let glyphs = ''; const gn = 3 + rint(gr, 4); for (let i = 0; i < gn; i++) glyphs += RUNES[rint(gr, RUNES.length)];
-    out.push({ slot: k, level, cost: k + 1, list, ench: Object.fromEntries(list.map(e => [e.key, e.lvl])), hint, glyphs,
-      key: list[0].key, lvl: list[0].lvl, bonus: list[1] || null });
+    const o = { slot: k, level, cost: k + 1, list, ench: Object.fromEntries(list.map(e => [e.key, e.lvl])), hint, glyphs,
+      key: list[0].key, lvl: list[0].lvl, bonus: list[1] || null };
+    if (place) o[place] = true;   // 'twinned' | 'cursed' (hidden; the outcome is the only tell)
+    out.push(o);
   });
   return out;
+}
+// the place's own touch on one offer (its own random stream, so the classic draws stay untouched):
+// twinned (third slot, strong light and dark together): the first pick one level up and a treasure enchantment;
+// cursed (a dark place): a curse rides along and the strongest damage-like pick gains a level
+function placeOffer(list, d, k, bias, pr) {
+  const book = d.name === 'book', fits = e => (book || e.applies(d)) && !list.some(x => x.key === e.key || conflicts(x.key, e.key));
+  if (bias.twin && k === 2 && pr() < bias.twin) {
+    const e0 = ENCH_BY_KEY[list[0].key]; if (e0) list[0].lvl = Math.min(e0.max, list[0].lvl + 1);
+    const tr = ENCHANTS.filter(e => e.treasure && !e.curse && !e.noTrade && fits(e)).sort((a, b) => (bias.mul[b.key] ?? 1) - (bias.mul[a.key] ?? 1) || (a.key < b.key ? -1 : 1));
+    if (tr.length) list.push({ key: tr[0].key, lvl: 1 });
+    return 'twinned';
+  }
+  if (bias.curse && !book && pr() < bias.curse) {
+    const cs = ENCHANTS.filter(e => e.curse && fits(e)); if (!cs.length) return null;
+    list.push({ key: cs[Math.floor(pr() * cs.length)].key, lvl: 1 });
+    const dmg = list.filter(x => DARKISH(ENCH_BY_KEY[x.key] || { aspects: [] }) && !ENCH_BY_KEY[x.key]?.curse).sort((a, b) => b.lvl - a.lvl)[0];
+    if (dmg) dmg.lvl = Math.min(ENCH_BY_KEY[dmg.key].max, dmg.lvl + 1);
+    return 'cursed';
+  }
+  return null;
 }
 // enchant a stack with an offer: books become enchanted books
 export function applyOffer(stack, offer, enchBookId = byName('enchanted_book')) {
@@ -291,7 +356,7 @@ export function repairMaterial(d) {
   const n = d?.name || '';
   if (d?.repairWith) return x => x === d.repairWith;
   if (n.startsWith('wooden_')) return x => x.endsWith('_planks');
-  if (n.startsWith('stone_')) return x => x === 'cobblestone' || x.startsWith('cobbled_');
+  if (n.startsWith('stone_')) return x => x === 'cobblestone' || x.startsWith('cobbled_') || /^(mossy_cobblestone|soot_stone|gloomrock|umbral_stone|abyssal_basalt|primeval_stone|granite|diorite|andesite|tuff)$/.test(x);   // any cobble-like (src/materials.js tag cobble)
   if (n.startsWith('iron_') || n.startsWith('chain_')) return x => x === 'iron_ingot';
   if (n.startsWith('gold_') || n.startsWith('golden_')) return x => x === 'gold_ingot';
   if (n.startsWith('skycrystal_')) return x => x === 'skycrystal';
@@ -303,7 +368,7 @@ export function repairMaterial(d) {
 // -> { result, cost, use: right-hand items consumed, tooExpensive } or null when nothing happens
 export function anvilCombine(left, right, rename, creative) {
   if (!left) return null;
-  const ld = ITEMS[left.id]; if (!ld) return null;
+  const ld = statDef(left); if (!ld) return null;   // the stack's own durability (material)
   const out = migrateStack(JSON.parse(JSON.stringify(left)));
   let cost = 0, use = 0, changed = false;
   if (right) {
@@ -316,6 +381,12 @@ export function anvilCombine(left, right, rename, creative) {
       if (step <= 0) return null;
       while (step > 0 && use < right.n) { dmg -= step; use++; cost++; step = Math.min(dmg, Math.floor(ld.durability / 4)); }
       out.dmg = dmg; changed = true;
+    } else if (rd.elixir && rd.elixir.asp) {
+      // an elixir worked into gear: a bounded whisper of its aspects on the stack (src/magic/whisper.js caps)
+      if (!(ld.durability || ld.armor)) return null;
+      const add = {}; for (const k in rd.elixir.asp) add[k] = rd.elixir.asp[k] * REFINE;
+      if (!addWhisper(out, add, 1)) return null;
+      cost += 3; use = 1; changed = true;
     } else {
       const fromBook = isBook(right);
       if (!(right.id === left.id || fromBook)) return null;
@@ -359,7 +430,7 @@ export function anvilCombine(left, right, rename, creative) {
 export function grind(a, b = null, rnd = Math.random) {
   if (!a && !b) return null;
   if (a && b && a.id !== b.id) return null;
-  const st = a || b, d = ITEMS[st.id]; if (!d) return null;
+  const st = a || b, d = statDef(st); if (!d) return null;   // the stack's own durability (material)
   if (a && b && !d.durability) return null;
   let t = 0, curses = null, removed = false;
   for (const s of [a, b]) for (const [k, l] of Object.entries(migrateEnch(s?.ench) || {})) {
@@ -386,7 +457,7 @@ export function totalXpFor(level) { let t = 0; for (let l = 0; l < level; l++) t
 // ore -> [min, max] when mined without Gentlehand
 export const ORE_XP = { coal_ore: [0, 2], azurite_ore: [2, 5], skycrystal_ore: [3, 7], emerald_ore: [3, 7], redstone_ore: [1, 5], quartz_ore: [2, 5], heartstone_ore: [7, 12] };
 // smelted output -> xp per item (fractions add up and round by chance, as classic)
-export const SMELT_XP = { iron_ingot: 0.7, gold_ingot: 1, skycrystal: 1, azurite: 0.2, coal: 0.1, glass: 0.1, stone: 0.1, brick: 0.3, cooked_meat: 0.35, cooked_chicken: 0.35, cooked_fish: 0.35, charcoal: 0.15, dried_kelp: 0.1, embersteel_ingot: 2 };
+export const SMELT_XP = { iron_ingot: 0.7, copper_ingot: 0.7, gold_ingot: 1, skycrystal: 1, azurite: 0.2, coal: 0.1, glass: 0.1, stone: 0.1, brick: 0.3, cooked_meat: 0.35, cooked_chicken: 0.35, cooked_fish: 0.35, charcoal: 0.15, dried_kelp: 0.1, embersteel_ingot: 2 };
 export function smeltXp(name, n = 1, rnd = Math.random) { const x = (SMELT_XP[name] ?? 0.1) * n, f = Math.floor(x); return f + (rnd() < x - f ? 1 : 0); }
 export const breedXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 7);   // 1-7
 export const fishXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 6);    // 1-6
@@ -402,7 +473,7 @@ const lv = (stack, k) => stack?.ench?.[k] || 0;
 // extra melee damage against this mob def: keen for all (classic 0.5 + 0.5 per level), bane kinds +2.5/level
 export function damageBonus(stack, mobDef) {
   const k = lv(stack, 'keen');
-  let b = k ? 1.25 * k : 0;
+  let b = k ? 0.5 * k + 0.5 : 0;   // classic (Java) Sharpness: +1, +1.5, +2 ... (balance.js sharpnessBonus)
   const nm = mobDef ? (mobDef.name || mobDef.display || '') : '';
   const undead = !!(mobDef && (mobDef.undead || mobDef.burns || /skeleton|bone|mire/.test(nm)));
   const bug = !!(mobDef && (mobDef.arthropod || mobDef.climbs || /crawler|spider|pest/.test(nm)));
@@ -410,6 +481,11 @@ export function damageBonus(stack, mobDef) {
   if (undead) b += 2.5 * lv(stack, 'gravebane');
   if (bug) b += 2.5 * lv(stack, 'chitinbane');
   if (aquatic) b += 2.5 * lv(stack, 'harpoon');
+  // rare abilities a strong forge can give (src/magic/power.js): ember edge bites all but the fireproof,
+  // nightbite all but the undead
+  const ab = stack?.ess?.k;
+  if (ab === 'ember_edge' && !mobDef?.fireproof) b += 1;
+  if (ab === 'nightbite' && !undead) b += 1;
   return b;
 }
 // classic protection points (EPF): warding 1/level any, emberward 2 fire, blastward 2 explosion, shaftward 2

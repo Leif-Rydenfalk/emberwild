@@ -67,8 +67,8 @@ test('dye matrix: 16 dyes reachable from plants and minerals; each dyes wool, gl
     const G = B.glass, sg = match([[G, G, G], [G, dye, G], [G, G, G]]); assert.equal(sg?.out, glass); assert.equal(sg.n, 8);
     const cp = match([[wool, wool]]); assert.equal(cp?.out, carpet); assert.equal(cp.n, 3);
   }
-  // the bed recipe takes all 16 wools
-  assert.equal(match([[B.magenta_wool, B.magenta_wool, B.magenta_wool], [B.oak_planks, B.fir_planks, B.oak_planks]])?.out, B.bed);
+  // classic: three wools of one colour make that colour's bed (src/classic), any planks
+  assert.equal(match([[B.magenta_wool, B.magenta_wool, B.magenta_wool], [B.oak_planks, B.fir_planks, B.oak_planks]])?.out, B.magenta_cot ?? B.bed);
 });
 
 test('block states: trapdoor, gate, stairs', () => {

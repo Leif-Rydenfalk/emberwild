@@ -1,9 +1,19 @@
-// Final look: sun shafts (screen-space light scattering), split-tone colour grade, gentle filmic curve,
-// vibrance and vignette. One full-screen pass after bloom. The bloom's own full-screen additive blend is
+// Final look: sun shafts (screen-space light scattering), a near-neutral grade (subtle dusk warmth and night
+// coolness only, so the pixel palette reads as painted), a soft shoulder above white and a light vignette.
+// Nothing here depends on the adaptive quality level, so colours never jump when it changes. One full-screen pass after bloom. The bloom's own full-screen additive blend is
 // folded into this pass (it re-read and re-wrote the whole scene target, costly on tiled GPUs like the M1).
 import * as THREE from '../vendor/three.module.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
+
+// Colour pipeline (one rule for every pass): every colour is a display value (sRGB-encoded, as painted) and is
+// used raw. Textures are sampled raw (CanvasTexture, no colour space), light is a plain multiplier in that same
+// space (classic block-game lighting: full daylight on a top face = the texture exactly, = the inventory icon),
+// the renderer writes raw (outputColorSpace Linear = no encode), and the grade below is the only curve.
+// three.js would otherwise linearise every hex colour (material.color = 0xd8a27a, light colours, particle
+// colours) and never re-encode it, so hand, mobs and sparks came out darker and more saturated than painted.
+// Set here at import, before the game builds any material.
+THREE.ColorManagement.enabled = false;
 
 // Glow: a cheap bloom in 5 tiny passes (dual-filter downsample chain), replacing UnrealBloomPass, which drew
 // 13 passes a frame (1 threshold, 10 blurs, composite, full-screen blend) and measured 77-90% of the GPU
@@ -13,7 +23,9 @@ import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
 //   U  = A0 + tent-upsampled A1..A3 at 1/4 res, weighted like the old mips; the grade pass adds U.
 const FSV = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const EXTRACT = `uniform sampler2D src; uniform vec2 ts; uniform float threshold; varying vec2 vUv;
-vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb; return c * smoothstep(threshold, threshold + 0.05, dot(c, vec3(0.299, 0.587, 0.114))); }
+// only the light above the threshold glows (soft knee): lit snow, sand and clouds at 1.0 add nothing, so the
+// glow never lays a grey veil over the scene; emissive blocks, the sun and lava (above 1.0) do
+vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb; float l = dot(c, vec3(0.299, 0.587, 0.114)); float k = max(l - threshold, 0.0); return c * (k * k / (k + 0.08)) / max(l, 1e-3); }
 void main(){ gl_FragColor = vec4((b(vec2(-1.0,-1.0)) + b(vec2(1.0,-1.0)) + b(vec2(-1.0,1.0)) + b(vec2(1.0,1.0))) * 0.25, 1.0); }`;
 const DOWN = `uniform sampler2D src; uniform vec2 ts; varying vec2 vUv;
 void main(){ vec3 c = texture2D(src, vUv).rgb * 4.0 + texture2D(src, vUv + vec2(-ts.x, -ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, -ts.y)).rgb
@@ -23,9 +35,10 @@ vec3 tent(sampler2D t, vec2 s){ return (texture2D(t, vUv + vec2(-s.x, -s.y)).rgb
 void main(){ gl_FragColor = vec4(strength * (texture2D(a0, vUv).rgb * 0.7 + tent(a1, t1) * 0.65 + tent(a2, t2) * 0.6 + tent(a3, t3) * 1.0), 1.0); }`;
 
 export class Glow extends Pass {
-  constructor(strength = 0.5, threshold = 0.97) {
+  constructor(strength = 0.5, threshold = 1.0) {
     super();
-    this.strength = strength; this.threshold = threshold; this.needsSwap = false;
+    // the threshold sits at full daylight white: nothing a lit texture can reach (<= 1.0) glows
+    this.strength = strength; this.threshold = Math.max(1.0, threshold); this.needsSwap = false;
     const rt = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
     this.rts = [rt(), rt(), rt(), rt()]; this.out = rt(); this.texture = this.out.texture;
     const mat = (f, u) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: FSV, fragmentShader: f, depthTest: false, depthWrite: false });
@@ -58,16 +71,22 @@ export class Glow extends Pass {
   dispose() { for (const r of [...this.rts, this.out]) r.dispose(); this.quad.dispose(); }
 }
 
+// Look presets: multiplier on the lights (> mid grey) and on the shade; Classic is neutral with a tiny warmth.
+export const LOOKS = {
+  classic: { hi: [1.008, 1.0, 0.99], lo: [1.0, 1.0, 1.0] },
+  warm: { hi: [1.045, 1.0, 0.93], lo: [1.03, 0.99, 0.95] },
+  cold: { hi: [0.97, 1.0, 1.04], lo: [0.95, 0.99, 1.06] },
+};
 const GRADE = {
   uniforms: {
     tDiffuse: { value: null }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, sunOn: { value: 0 }, sunTint: { value: new THREE.Color(1, 0.85, 0.6) },
-    shafts: { value: 0.35 }, vibrance: { value: 0.25 }, warm: { value: new THREE.Color(1.04, 1.0, 0.94) }, cool: { value: new THREE.Color(0.94, 0.98, 1.06) },
-    vignette: { value: 0.28 }, aspect: { value: 1.7 }, underwater: { value: 0 },
+    shafts: { value: 0.25 }, warm: { value: new THREE.Color(1, 1, 1) }, cool: { value: new THREE.Color(1, 1, 1) },
+    vignette: { value: 0.12 }, aspect: { value: 1.7 }, underwater: { value: 0 },
     tBloom: { value: null }, bloomOn: { value: 0 }, rays: { value: 12 },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vibrance, vignette, aspect, underwater, bloomOn, rays;
+uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;
 uniform vec3 sunTint, warm, cool;
 varying vec2 vUv;
 float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
@@ -79,29 +98,35 @@ void main(){
     vec2 dir = (sunUV - vUv) / rays;
     vec2 p = vUv; float acc = 0.0, w = 1.0;
     for (int i = 0; i < 12; i++) {
-      if (float(i) >= rays) break;
       p += dir;
       vec3 s = texture2D(tDiffuse, clamp(p, 0.0, 1.0)).rgb;
-      acc += smoothstep(0.75, 1.1, luma(s)) * w; w *= 0.9;
+      acc += smoothstep(1.05, 1.4, luma(s)) * w;   // only the sun and its glow, not lit snow, sand or clouds (<= 1.0)
+      w *= 0.9;
     }
     float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
     c += sunTint * acc / rays * shafts * sunOn * fall * 2.0;
   }
-  // split tone: warm light, cool shade
-  float l = luma(c);
-  c *= mix(cool, warm, smoothstep(0.15, 0.7, l));
-  // soft filmic shoulder so bright skies and lava never clip to flat white
-  c = c / (1.0 + max(c - 1.0, 0.0) * 0.6);
-  c = mix(c, c * c * (3.0 - 2.0 * c), 0.18);
-  // vibrance: lift weak colours more than strong ones
-  float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-  c = mix(vec3(luma(c)), c, 1.0 + vibrance * (1.0 - sat));
-  if (underwater > 0.5) c = mix(c, c * vec3(0.55, 0.85, 1.15), 0.6);
+  // look: split tone, lights x warm, shade x cool (Post.update: look preset, dusk warmth, night coolness)
+  c *= mix(cool, warm, smoothstep(0.1, 0.6, luma(c)));
+  // shoulder on the brightest channel (hue kept): identity up to 0.93, then rolls off toward 1.0, so torch-lit
+  // snow, sunset sand and lava keep their texel steps instead of clipping to flat white or flat orange
+  float m = max(c.r, max(c.g, c.b));
+  if (m > 0.93) c *= (0.93 + 0.07 * (1.0 - exp(-(m - 0.93) / 0.07))) / m;
+  if (underwater > 0.5) c *= vec3(0.86, 0.96, 1.04);   // the fog does the murk; this only cools the shade a touch
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
-  c *= 1.0 - vignette * smoothstep(0.35, 1.05, length(v));
+  c *= 1.0 - vignette * smoothstep(0.45, 1.1, length(v));
   gl_FragColor = vec4(c, 1.0);
 }`,
 };
+// JS mirror of the grade's colour part (split tone + shoulder) for node checks (bench colour check)
+export function gradeJS(c, u) {
+  const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, t = Math.min(1, Math.max(0, (l - 0.1) / 0.5)), k = t * t * (3 - 2 * t);
+  const w = u.warm.value, o = u.cool.value;
+  c = [c[0] * (o.r + (w.r - o.r) * k), c[1] * (o.g + (w.g - o.g) * k), c[2] * (o.b + (w.b - o.b) * k)];
+  const m = Math.max(...c);
+  if (m > 0.93) c = c.map(v => v * (0.93 + 0.07 * (1 - Math.exp(-(m - 0.93) / 0.07))) / m);
+  return c;
+}
 
 export class Post {
   // bloom: the glow pass ahead of this one (Glow, or an UnrealBloomPass whose last step, the additive blend onto
@@ -109,6 +134,7 @@ export class Post {
   constructor(composer, bloom) {
     this.pass = new ShaderPass(GRADE); composer.addPass(this.pass); this.u = this.pass.uniforms;
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
+    this.look = 'classic';   // settings.look: classic | warm | cold
     if (bloom?.texture) this.u.tBloom.value = bloom.texture;
     else if (bloom?.blendMaterial) {       // UnrealBloomPass: skip its own blend, sample its composite here
       const q = bloom.fsQuad, r = q.render.bind(q);
@@ -125,8 +151,12 @@ export class Post {
     u.sunUV.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
     u.sunOn.value = dim === 0 && facing > 0 && sunDir.y > -0.05 ? Math.min(1, facing * 1.5) * Math.min(1, (sunDir.y + 0.05) * 6) : 0;
     if (sunTint) u.sunTint.value.copy(sunTint);
-    if (dim === 1) { u.warm.value.setRGB(1.1, 0.98, 0.88); u.cool.value.setRGB(1.0, 0.9, 0.9); }
-    else if (dim === 2) { u.warm.value.setRGB(1.02, 0.96, 1.08); u.cool.value.setRGB(0.9, 0.92, 1.12); }
-    else { u.warm.value.setRGB(1.04, 1.0, 0.94); if (daylight < 0.4) u.cool.value.setRGB(0.88, 0.95, 1.12); else u.cool.value.setRGB(0.94, 0.98, 1.06); }
+    // realms keep their own mood through sky, fog and ambient light; the grade stays neutral there
+    const dusk = dim === 0 && sunDir.y > -0.3 ? Math.max(0, 1 - Math.abs(sunDir.y) * 4) : 0;
+    const night = dim === 0 ? Math.max(0, Math.min(1, (0.5 - daylight) / 0.3)) : 0;
+    const L = LOOKS[this.look] || LOOKS.classic;
+    u.warm.value.setRGB(L.hi[0] * (1 + 0.03 * dusk), L.hi[1], L.hi[2] * (1 - 0.04 * dusk));
+    u.cool.value.setRGB(L.lo[0] * (1 - 0.04 * night), L.lo[1] * (1 - 0.01 * night), L.lo[2] * (1 + 0.05 * night));
   }
 }
+

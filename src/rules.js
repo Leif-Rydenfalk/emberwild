@@ -28,8 +28,9 @@ export class Rules {
     return true;
   }
   setDifficulty(d) { if (this.hardcore) d = 'hard'; if (!DIFFICULTIES.includes(d)) return false; this.difficulty = d; return true; }
-  serialize() { return { r: this.r, difficulty: this.difficulty, hardcore: this.hardcore, frozenTime: this.frozenTime }; }
-  load(o) { this.r = { ...RULE_DEFS, ...(o?.r || {}) }; this.difficulty = o?.difficulty || 'normal'; this.hardcore = !!o?.hardcore; this.frozenTime = o?.frozenTime ?? null; if (this.hardcore) this.difficulty = 'hard'; }
+  serialize() { return { r: this.r, difficulty: this.difficulty, hardcore: this.hardcore, frozenTime: this.frozenTime, ki: 1 }; }
+  // Leif 2026-11-26: keep inventory on for now, still a setting (/gamerule keepInventory false); turned on once for older worlds
+  load(o) { this.r = { ...RULE_DEFS, ...(o?.r || {}) }; if (!o?.ki) this.r.keepInventory = true; this.difficulty = o?.difficulty || 'normal'; this.hardcore = !!o?.hardcore; this.frozenTime = o?.frozenTime ?? null; if (this.hardcore) this.difficulty = 'hard'; }
 }
 export const RULES = new Rules();
 

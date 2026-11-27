@@ -3,12 +3,21 @@
 // structure crossing chunk borders is cut identically in every chunk. The story is in the places; the few
 // inscriptions are short, worn and never explain.
 import { hash3, mulberry } from './noise.js';
-import { BY_NAME as B } from './blocks.js';
+import { BY_NAME as B, ITEMS, BED } from './blocks.js';
 import './gameplay_blocks.js';
-import { planFor, isStructgenKind, LOOT_ROOM, sceneRenderer } from './structgen/index.js';
+import { planFor, isStructgenKind, sceneRenderer, placeFromScene, SCENE_KIND } from './structgen/index.js';
+import { tableFor, rollTable, weather, rngAt, CLASSIC_KINDS } from './structgen/loot.js';
+import { composeChest } from './structgen/contents.js';
+import { storyFor } from './structgen/story.js';
+import { Rand } from './structgen/core.js';
+import { biomeGroup } from './structgen/palette.js';
+import * as COMPOSE from './terrain/compose/index.js';
 import { worldTerrain } from './structgen/terrain.js';
 import { registerRenderer } from './terrain/compose/registry.js';
+import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
+import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
+import { SCENE_LOOT } from './structgen/teach.js';
 
 const WORLD_H = 384, SEA = 120;
 let ACTIVE = null;
@@ -19,7 +28,7 @@ registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = world
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
   settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.6 }, watchtower: { cell: 4400, p: 0.8 },
-  vault: { cell: 5200, p: 0.7 }, ember_hall: { cell: 256 }, void_city: {},
+  vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},   // vault: trial-chamber analogue, classic 34-chunk spacing
 };
 const SETTLE_BIOMES = { plains: 'oak', meadow: 'birch', forest: 'oak', birch_forest: 'birch', pine_taiga: 'pine', snowy_tundra: 'pine', desert: 'mud', savanna: 'amber' };
 
@@ -42,19 +51,7 @@ const FRAG = {
 const TITLE = { settlement: 'Scratched board', ruin: 'Worn tablet', desert_ruin: 'Sand-worn tablet', jungle_ruin: 'Mossy tablet', sunken: 'Drowned tablet',
   watchtower: 'Carved post', vault: 'Seal stone', waystone: 'Waystone', ember_hall: 'Charred plaque', void_city: 'Pale shard', wild: 'Worn stone' };
 
-// ---------- loot (modest) ----------
-const LOOT = {
-  settlement: [['bread', 3], ['wheat_seeds', 5], ['apple', 3], ['torch', 6], ['string', 3], ['coal', 4], ['old_coin', 2], ['faded_letter', 1], ['iron_ingot', 1]],
-  ruin: [['torch', 4], ['bone', 3], ['old_coin', 3], ['keeper_token', 1], ['lens_shard', 1], ['iron_ingot', 2], ['book', 1], ['azurite', 3]],
-  desert_ruin: [['bone', 4], ['gold_ingot', 2], ['old_coin', 4], ['keeper_token', 1], ['azurite', 3], ['sunshard_dust', 2], ['trim_keeper', 1]],
-  jungle_ruin: [['bone', 3], ['old_coin', 3], ['lens_shard', 1], ['gold_ingot', 1], ['apple', 2], ['keeper_token', 1]],
-  sunken: [['old_coin', 4], ['lens_shard', 1], ['iron_ingot', 2], ['keeper_token', 1], ['gold_ingot', 1]],
-  watchtower: [['arrow', 8], ['bow', 1], ['torch', 6], ['bread', 2], ['iron_ingot', 2], ['flint', 3]],
-  vault: [['skycrystal', 2], ['gold_ingot', 4], ['lens_shard', 2], ['keeper_token', 1], ['tarnished_key', 1], ['golden_apple', 1], ['book', 2], ['trim_vault', 1], ['disc_ember', 1], ['disc_tide', 1]],
-  waystone: [['bread', 3], ['apple', 3], ['torch', 8], ['wheat_seeds', 4]],
-  ember_hall: [['ember_sigil', 1], ['gold_ingot', 3], ['ember_quartz', 6], ['obsidian', 2], ['iron_ingot', 3], ['sunshard_dust', 3], ['trim_ember', 1]],
-  void_city: [['skycrystal', 1], ['void_eye', 1], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1]],
-};
+// loot lives in structgen/loot.js (classic-style tables per kind and room)
 
 // every profession station (living hamlets draw one per house by trade: structgen/village.js stationFor)
 export const WORKSTATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
@@ -94,14 +91,43 @@ export class Structures {
   h(a, b, c, k = 0) { return hash3(a, b, c, this.seed + 1000 + k); }
 
   // ---------- site selection (cached per cell) ----------
-  _cell(type, gx, gz) {
-    const key = type + gx + ',' + gz;
+  // raw candidate of a cell (land suitability only), cached
+  _raw(type, gx, gz) {
+    const key = 'r' + type + gx + ',' + gz;
     if (this.sites.has(key)) return this.sites.get(key);
     let s = null;
     try { s = ALL_SPECS[type] ? this._site_spec(type, gx, gz) : this['_site_' + type](gx, gz); } catch (e) { s = null; }
-    if (this.sites.size > 20000) this.sites.clear();
+    if (s) s.foot = footOf(s);
+    if (this.sites.size > 40000) this.sites.clear();
     this.sites.set(key, s);
     return s;
+  }
+  // the site of a cell after spacing: a surface site is dropped when a raw site that comes earlier in
+  // PRIORITY (or of the same type in an earlier cell) lies within foot1 + foot2 + SPACING. Comparing
+  // against raw candidates only keeps this deterministic and free of recursion; it never asks scenes.
+  _cell(type, gx, gz) {
+    const key = type + gx + ',' + gz;
+    if (this.sites.has(key)) return this.sites.get(key);
+    let s = this._raw(type, gx, gz);
+    if (s && PRIO[type] !== undefined && this._crowded(s, type, gx, gz)) s = null;
+    if (this.sites.size > 40000) this.sites.clear();
+    this.sites.set(key, s);
+    return s;
+  }
+  _crowded(s, type, gx, gz) {
+    const p = PRIO[type];
+    if (type !== 'settlement') { const w = this.waystone(); if (Math.hypot(w.x - s.x, w.z - s.z) < s.foot + 10 + SPACING) return true; }
+    if (type !== 'settlement' && !this._stBusy && Math.hypot(s.x, s.z) < 900) for (const t of this.starters()) if (Math.hypot(t.x - s.x, t.z - s.z) < s.foot + t.foot + SPACING) return true;
+    for (const u of SURFACE) {
+      const pu = PRIO[u]; if (pu > p) break;
+      const C = cellOf(u), reach = s.foot + FOOT_MAX[u] + SPACING;
+      for (let ux = Math.floor((s.x - reach) / C); ux <= Math.floor((s.x + reach) / C); ux++) for (let uz = Math.floor((s.z - reach) / C); uz <= Math.floor((s.z + reach) / C); uz++) {
+        if (u === type && (ux > gx || (ux === gx && uz >= gz))) continue;
+        const t = this._raw(u, ux, uz);
+        if (t && Math.hypot(t.x - s.x, t.z - s.z) < s.foot + t.foot + SPACING) return true;
+      }
+    }
+    return false;
   }
   _cands(type, gx, gz, n, margin) {
     const R = RARITY[type], out = [];
@@ -191,6 +217,27 @@ export class Structures {
     return (this._wv = { type: 'waystone', x: 18, z: 18, y: g.col(18, 18).h, r: 5, id: 77 });
   }
 
+  // the first places a new player meets: a few small abandoned farmsteads 150-650 blocks from the centre,
+  // each a still life of the basics (a cold kiln with ore, a workbench, a tilled plot with seeds and a hoe)
+  starters() {
+    if (this._st) return this._st;
+    const g = this.gen, out = [];
+    this._stBusy = true;
+    for (let k = 0; k < 4; k++) {
+      const a0 = this.h(k, 501, 7) * 6.283, r0 = 150 + k * 120 + this.h(k, 502, 7) * 90;
+      for (let t = 0; t < 16; t++) {
+        const a = a0 + t * 0.4, r = r0 + (t & 3) * 12, x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r), c = g.col(x, z);
+        if (c.water >= 0 || c.h <= SEA + 1 || c.river < 5 || c.road || g._slope(x, z, c.h) > 2) continue;
+        const s = { type: 'homestead', kind: 'homestead', starter: true, living: false, x, z, y: c.h, r: 22, id: (90001 + k * 7919) | 0 };
+        s.foot = footOf(s);
+        if (out.some(o => Math.hypot(o.x - x, o.z - z) < o.foot + s.foot + SPACING) || this._crowded(s, 'homestead', 1e9, 1e9)) continue;
+        const w = this.waystone(); if (Math.hypot(w.x - x, w.z - z) < s.foot + 10 + SPACING) continue;
+        out.push(s); break;
+      }
+    }
+    this._stBusy = false;
+    return (this._st = out);
+  }
   // settlement whose levelled ground may cover (x,z); called by WorldGen._compute for every column
   settlementNear(x, z, pad = 0) {
     const S = RARITY.settlement.cell, gx = Math.floor(x / S), gz = Math.floor(z / S);
@@ -207,12 +254,14 @@ export class Structures {
     if (dim === 0) {
       for (const t of ['settlement', 'ruin', 'watchtower', 'vault']) {
         const S = RARITY[t].cell;
-        for (let gx = Math.floor((x0 - 80) / S); gx <= Math.floor((x1 + 80) / S); gx++) for (let gz = Math.floor((z0 - 80) / S); gz <= Math.floor((z1 + 80) / S); gz++) {
-          const s = this._cell(t, gx, gz);
-          if (s && s.x + s.r + 8 >= x0 && s.x - s.r - 8 <= x1 && s.z + s.r + 8 >= z0 && s.z - s.r - 8 <= z1) out.push(s);
+        const pad = FOOT_MAX[t] + 8;
+        for (let gx = Math.floor((x0 - pad) / S); gx <= Math.floor((x1 + pad) / S); gx++) for (let gz = Math.floor((z0 - pad) / S); gz <= Math.floor((z1 + pad) / S); gz++) {
+          const s = this._cell(t, gx, gz), f = s && s.foot + 4;
+          if (s && s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1) out.push(s);
         }
       }
       this._nearSpecs(out, x0, z0, x1, z1);
+      for (const t of this.starters()) if (t.x + t.foot >= x0 && t.x - t.foot <= x1 && t.z + t.foot >= z0 && t.z - t.foot <= z1) out.push(t);
       const w = this.waystone();
       if (w.x + 8 >= x0 && w.x - 8 <= x1 && w.z + 8 >= z0 && w.z - 8 <= z1) out.push(w);
     } else if (dim === 1) {
@@ -222,9 +271,17 @@ export class Structures {
         const s = { type: 'ember_hall', x: gx * S + 4, z: gz * S + 4, y: 58, r: 12, id: (gx * 811 + gz * 1213 + 4) | 0 };
         if (s.x + 14 >= x0 && s.x - 14 <= x1 && s.z + 14 >= z0 && s.z - 14 <= z1) out.push(s);
       }
-      const BS = 640;   // bastion ruins
+      const GS = 640;   // ruined gates on the bridges (the classic portal spacing): cold frames the war left
+      for (let gx = Math.floor((x0 - 20) / GS); gx <= Math.floor((x1 + 20) / GS); gx++) for (let gz = Math.floor((z0 - 20) / GS); gz <= Math.floor((z1 + 20) / GS); gz++) {
+        if (this.h(gx, 78, gz) > 0.85) continue;
+        const onX = this.h(gx, 79, gz) < 0.5, line = Math.floor(this.h(gx, 80, gz) * 2) * 256 + 4;
+        const along = Math.floor(this.h(gx, 81, gz) * (GS - 40)) + 20;
+        const s = { type: 'ember_gate', kind: 'ember_gate', x: onX ? gx * GS + along : Math.floor(gx * GS / 256) * 256 + line, z: onX ? Math.floor(gz * GS / 256) * 256 + line : gz * GS + along, y: 59, r: 8, foot: 12, id: (gx * 6271 + gz * 3301 + 8) | 0, alongX: onX };
+        if (s.x + 9 >= x0 && s.x - 9 <= x1 && s.z + 9 >= z0 && s.z - 9 <= z1) out.push(s);
+      }
+      const BS = 432;   // bastion ruins: the classic 27-chunk regions, 60% bastion (the rest is the hall-and-bridge fortress)
       for (let gx = Math.floor((x0 - 20) / BS); gx <= Math.floor((x1 + 20) / BS); gx++) for (let gz = Math.floor((z0 - 20) / BS); gz <= Math.floor((z1 + 20) / BS); gz++) {
-        if ((gx === 0 && gz === 0) || this.h(gx, 71, gz) > 0.45) continue;
+        if ((gx === 0 && gz === 0) || this.h(gx, 71, gz) > 0.6) continue;
         const s = { type: 'bastion', kind: 'bastion', x: gx * BS + 60 + Math.floor(this.h(gx, 72, gz) * (BS - 120)), z: gz * BS + 60 + Math.floor(this.h(gx, 73, gz) * (BS - 120)), y: 40, r: 16, id: (gx * 3571 + gz * 2741 + 6) | 0 };
         if (s.x + 17 >= x0 && s.x - 17 <= x1 && s.z + 17 >= z0 && s.z - 17 <= z1) out.push(s);
       }
@@ -245,7 +302,7 @@ export class Structures {
   }
   find(dim, x, z) {
     let best = null, bd = 1e9;
-    for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < s.r + 10) { bd = d; best = s; } }
+    for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < Math.max(s.r + 10, s.foot || 0)) { bd = d; best = s; } }
     return best;
   }
 
@@ -513,27 +570,82 @@ export function loreAt(x, y, z, dim = 0) {
   }
   return { id: key + ':' + (Math.floor(r0 * 1e6)), kind: key, title: TITLE[key] || TITLE.wild, pages };
 }
-// Deterministic chest contents for a generated chest at (x,y,z): [{id, n, slot}]
-export function lootAt(x, y, z, dim = 0) {
-  const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
-  const kind = s ? (s.kind || s.type) : 'ruin';
-  let pool = LOOT[kind === 'tower' || kind === 'hall' ? 'ruin' : kind] || LOOT.ruin;
-  if (s && dim === 0 && isStructgenKind(kind)) {
-    // by piece type: the room the chest stands in, plus what the story says was left behind
-    const P = ACTIVE.planOf(s), m = P.markerAt(x, y, z);
-    if (m && m.table && LOOT_ROOM[m.table]) pool = LOOT_ROOM[m.table];
-    const hints = (P.story.lootHints || []).filter(n => B[n] !== undefined).map(n => [n, 2]);
-    if (hints.length) pool = pool.concat(hints);
+// Which table a generated chest at (x,y,z) rolls, and why: the room it stands in (plan marker), else its
+// structure kind, else a structure the composition layer placed there, else a small mixed cache.
+export const LOOT_STATS = { marker: 0, kind: 0, scene: 0, cache: 0 };
+// composition elements (and their lore kinds) -> tables
+const SCENE_TABLE = { dungeon: 'dungeon', vault: 'vault', ruin_hall: 'ruin', lone_house: 'cellar', root_cellar: 'cellar', war: 'battlefield', plague: 'plague_pit', village: 'house',
+  frozen_crypt: 'crypt', sealed_circle: 'vault', collapsed_hall: 'ruin', grey_farm: 'house', grave_field: 'crypt', battle_scar: 'battlefield', growth_heart: 'vault', castle: 'castle', watchtower: 'watchtower',
+  waystone: 'waystone', hermit_hut: 'hermit_hut', sunken: 'sunken', raider_camp: 'siege_camp', tower: 'ruin', mine: 'mine', tomb: 'tomb', shipwreck: 'shipwreck' };
+export function resolveLoot(x, y, z, dim = 0) {
+  let s = ACTIVE ? ACTIVE.find(dim, x, z) : null, plan = null, m = null, source = 'kind';
+  if (!s && ACTIVE && dim === 0) {
+    // a scene element built by structgen (castle_ruin, burned_village, ...) is not in our own site cells
+    // (structgen builds a scene element to its own true footprint, wider than the element's slot radius)
+    for (const e of COMPOSE.elementsIn(ACTIVE.gen, x - 110, z - 110, x + 110, z + 110)) {
+      if (e.renderer !== 'structgen' || !SCENE_KIND[e.name]) continue;
+      const kind = SCENE_KIND[e.name];
+      const r = placeFromScene({ kind, x: e.x, z: e.z, y: kind === 'castle' || kind === 'village_ruin' ? undefined : e.y, id: e.id, living: false }, { terrain: ACTIVE.gen._sgT || (ACTIVE.gen._sgT = ACTIVE.T), seed: ACTIVE.gen.seed });
+      if (r && r.plan.markerAt(x, y, z)) { s = r.site; plan = r.plan; source = 'scene'; break; }
+    }
+    // a scene element worldgen built itself (frozen crypt, root cellar, grey farm, ...): its story kind
+    if (!s) for (const e of COMPOSE.elementsIn(ACTIVE.gen, x - 2, z - 2, x + 2, z + 2)) {
+      const t = SCENE_TABLE[e.name] || SCENE_TABLE[e.def?.story] || null;
+      if (t) return { source: 'scene', kind: e.name, table: t, ctx: { group: biomeGroup(ACTIVE.T.biome(x, z)), y, dist: Math.hypot(x, z), flags: {}, kind: e.name }, hints: [], rotten: true, scene: null, plan: null };
+    }
   }
-  const r = mulberry((hash3(x, y, z, (ACTIVE ? ACTIVE.seed : 0) + 4412) * 4294967296) >>> 0);
-  const out = [], n = 3 + Math.floor(r() * 4), used = new Set();
-  for (let k = 0; k < n; k++) {
-    const [name, max] = pool[Math.floor(r() * pool.length)];
-    const id = B[name]; if (id === undefined || out.some(o => o.id === id)) continue;
+  const kind = s ? (s.kind || s.type) : null;
+  if (s && dim === 0 && isStructgenKind(kind)) { plan = plan || ACTIVE.planOf(s); m = plan.markerAt(x, y, z); if (m) source = source === 'scene' ? 'scene' : 'marker'; }
+  let tname = CLASSIC_KINDS.has(kind) ? kind : m && m.table ? m.table : kind === 'tower' || kind === 'hall' ? 'ruin' : kind;
+  if (!tname || !tableFor(tname)) { tname = kind && tableFor(kind) ? kind : 'cache'; if (!s) source = 'cache'; }
+  const story = plan ? plan.story : null;
+  const ctx = { group: ACTIVE ? biomeGroup(ACTIVE.T.biome(x, z)) : 'temperate', y, dist: Math.hypot(x, z), flags: story ? story.flags : {}, kind, living: !!(story && story.living) };
+  const hints = story ? (story.lootHints || []).filter(n => B[n] !== undefined).map(n => [n, 2]) : [];
+  // legacy kinds have no plan: their story still comes from the lore (cached on the site)
+  let pseudo = null;
+  if (!plan && s) pseudo = s._lootPlan || (s._lootPlan = { id: s.id | 0, kind, story: storyFor(kind, new Rand(s.id | 0, 9001, ACTIVE ? ACTIVE.seed : 0), {}), palette: null, markers: new Map(), under: [] });
+  ctx.seed = s ? s.id | 0 : hash3(x, 0, z, 77) * 1e6 | 0;
+  return { source, kind, table: tname, ctx, hints, rotten: !!(m && m.rotten), scene: m && m.scene, plan, pseudo };
+}
+// Deterministic chest contents for a generated chest at (x,y,z): [{id, n, slot, dmg?}]
+export function lootAt(x, y, z, dim = 0) {
+  const R = resolveLoot(x, y, z, dim), seed = ACTIVE ? ACTIVE.seed : 0;
+  LOOT_STATS[R.source]++;
+  if (R.scene) return sceneLoot(x, y, z, R.scene, R.rotten, seed);
+  const r = rngAt(x, y, z, seed + 4412);
+  if (CLASSIC_KINDS.has(R.table)) return rollTable(tableFor(R.table), r, R.ctx, [], true);   // classic analogue: the classic table, exactly
+  // story first (room role x site identity x story state), a 20-30% share of classic luck
+  const out = composeChest(x, y, z, R.table, R.plan || R.pseudo, R.ctx, r).stacks;
+  if (R.hints.length && r() < 0.35) { const [n] = R.hints[Math.floor(r() * R.hints.length)]; out.push({ id: B[n], n: 1, slot: (out.length * 7 + 3) % 27 }); }
+  return (R.rotten ? weather(out, r) : out).map(({ src, ...s }) => s);
+}
+
+// A teaching scene's chest: the few things that make the still life make sense (sticks and planks by a
+// broken pick, seeds and a hoe by a tilled plot). Small on purpose; old chests keep less and wear tools.
+export function sceneLoot(x, y, z, scene, rotten = false, seed = 0) {
+  const r = mulberry((hash3(x, y, z, seed + 4414) * 4294967296) >>> 0), out = [], used = new Set();
+  for (const [name, lo, hi, p, worn] of SCENE_LOOT[scene] || []) {
+    const id = B[name]; if (id === undefined || r() > p * (rotten ? 0.7 : 1)) continue;
     let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; used.add(slot);
-    out.push({ id, n: 1 + Math.floor(r() * max), slot });
+    const d = ITEMS[id], st = { id, n: lo + Math.floor(r() * (hi - lo + 1)), slot };
+    if (d && d.durability && (worn || rotten)) st.dmg = Math.floor(d.durability * (0.55 + r() * 0.4));
+    out.push(st);
   }
   return out;
+}
+// Pre-filled block entities of structure stations (a kiln with ore in its mouth): { slots } or null
+export function stateAt(x, y, z, dim = 0) {
+  const s = ACTIVE ? ACTIVE.find(dim, x, z) : null;
+  if (!s || dim !== 0 || !isStructgenKind(s.kind || s.type)) return null;
+  const m = ACTIVE.planOf(s).markerAt(x, y, z);
+  return m && m.t === 'state' ? { slots: m.slots.map(v => v && Object.assign({}, v)) } : null;
+}
+
+// Old chests in bad state: fewer stacks, worn. Food has spoiled, tools are nearly broken (stack.dmg), the
+// rest is scraps; now and then something the place's story left (hints) or a small treasure survived.
+export function rottenLoot(x, y, z, table, hints = [], seed = 0) {
+  const r = rngAt(x, y, z, seed + 4413), ctx = { group: 'temperate', y, dist: Math.hypot(x, z), flags: {} };
+  return weather(rollTable(tableFor(table) || tableFor('cache'), r, ctx, hints), r);
 }
 
 // =====================================================================================================
@@ -545,18 +657,18 @@ export function lootAt(x, y, z, dim = 0) {
 export const SPECS = {
   mine: { cell: 2400, p: 0.7, where: 'under', r: 100 },
   dungeon: { cell: 1500, p: 0.7, where: 'under', r: 34 },
-  tomb: { cell: 3400, p: 0.85, where: 'land', biomes: ['desert'], r: 14 },
-  jungle_shrine: { cell: 3400, p: 0.85, where: 'land', biomes: ['rainforest'], r: 9 },
-  hermit_hut: { cell: 2600, p: 0.8, where: 'swamp', biomes: ['swamp'], r: 6 },
-  snow_dome: { cell: 2600, p: 0.8, where: 'land', biomes: ['snowy_tundra'], r: 5 },
-  shipwreck: { cell: 2800, p: 0.7, where: 'coast', r: 12 },
-  citadel: { cell: 7000, p: 0.8, where: 'deep', r: 24 },
-  manor: { cell: 9000, p: 0.9, where: 'land', biomes: ['dark_forest', 'forest', 'birch_forest', 'meadow', 'pine_taiga'], r: 50, flat: 4 },
-  raider_camp: { cell: 4200, p: 0.75, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
+  tomb: { cell: 512, p: 1, where: 'land', biomes: ['desert'], r: 14 },
+  jungle_shrine: { cell: 512, p: 1, where: 'land', biomes: ['rainforest'], r: 9 },
+  hermit_hut: { cell: 512, p: 1, where: 'swamp', biomes: ['swamp'], r: 6 },
+  snow_dome: { cell: 512, p: 1, where: 'land', biomes: ['snowy_tundra'], r: 5 },
+  shipwreck: { cell: 384, p: 1, where: 'coast', r: 12 },
+  citadel: { cell: 512, p: 1, where: 'deep', r: 24 },
+  manor: { cell: 1280, p: 1, where: 'land', biomes: ['dark_forest'], r: 50, flat: 4 },   // classic woodland mansion: 80-chunk spacing, dark forest only
+  raider_camp: { cell: 512, p: 0.2, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
-  deep_city: { cell: 8000, p: 0.85, where: 'under', r: 58 },
-  trail_ruin: { cell: 3600, p: 0.75, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
-  ruined_gate: { cell: 2800, p: 0.6, where: 'land', r: 6 },
+  deep_city: { cell: 384, p: 1, where: 'under', r: 58 },
+  trail_ruin: { cell: 544, p: 1, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
+  ruined_gate: { cell: 640, p: 1, where: 'landsea', r: 10 },          // classic ruined portal spacing (40 chunks)
   // structgen kinds (appended: earlier type indices, and so earlier sites, stay where they were)
   castle: { cell: 9000, p: 0.9, where: 'castle', r: 75 },
 };
@@ -568,34 +680,24 @@ export const STORY_SITES = {
   battlefield: { cell: 3800, p: 0.6, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
   siege_camp: { cell: 4600, p: 0.5, where: 'land', r: 26 },
   plague_pit: { cell: 3200, p: 0.5, where: 'land', r: 14 },
+  // empire seats and outposts (structgen/empire.js, src/empires): rare, huge, living, never near spawn (minDist)
+  empire_seat: { cell: 9000, p: 0.95, where: 'land', biomes: ['dark_forest', 'forest', 'plains', 'meadow', 'pine_taiga', 'savanna', 'snowy_tundra', 'birch_forest', 'swamp', 'badlands'], r: 52, minDist: 2500 },
+  empire_outpost: { cell: 3600, p: 0.6, where: 'land', r: 18, minDist: 1200 },
 };
 const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES);
+// true footprints (radius in blocks of everything a build writes, measured over 120 instances per kind,
+// test/structgen.test.mjs keeps them honest); legacy builders fit in r + 6
+export const FOOT = { castle: 100, settlement: 70, village_ruin: 70, manor: 45, tower: 26, hall: 26, homestead: 32, burned_farmstead: 32, battlefield: 36, siege_camp: 26, plague_pit: 24, empire_seat: 84, empire_outpost: 24, war_camp: 18, vault: 20, watchtower: 8, waystone: 8 };
+const footOf = s => FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6);
+// largest footprint a cell of each type can hold (search pads)
+const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20 };
+for (const t of Object.keys(ALL_SPECS)) FOOT_MAX[t] = Math.max(FOOT[t] ?? 0, ALL_SPECS[t].r + 6);
+// spacing between surface sites (earlier wins); underground kinds (mine, dungeon, sanctum, deep city) are free
+export const SPACING = 40;
+const SURFACE = ['settlement', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', 'homestead'];
+const PRIO = Object.fromEntries(SURFACE.map((t, i) => [t, i]));
+const cellOf = t => (RARITY[t] && RARITY[t].cell) || ALL_SPECS[t].cell;
 const SPEC_TYPES = Object.keys(ALL_SPECS);
-Object.assign(LOOT, {
-  castle: [['iron_ingot', 4], ['gold_ingot', 3], ['old_coin', 6], ['arrow', 12], ['bread', 3], ['book', 1], ['iron_sword', 1], ['golden_apple', 1]],
-  village_ruin: [['bread', 2], ['wheat_seeds', 5], ['torch', 4], ['string', 3], ['old_coin', 2], ['faded_letter', 1], ['bone', 3]],
-  homestead: [['bread', 3], ['apple', 3], ['wheat_seeds', 6], ['string', 2], ['old_coin', 1], ['faded_letter', 1]],
-  burned_farmstead: [['coal', 4], ['bone', 3], ['old_coin', 1], ['faded_letter', 1]],
-  battlefield: [['arrow', 12], ['bone', 6], ['iron_ingot', 2], ['old_coin', 4], ['iron_sword', 1]],
-  siege_camp: [['arrow', 16], ['bread', 3], ['iron_ingot', 3], ['old_coin', 5], ['bow', 1]],
-  plague_pit: [['bone', 8], ['old_coin', 2], ['faded_letter', 1]],
-  mine: [['torch', 12], ['coal', 8], ['iron_ingot', 4], ['bread', 3], ['mine_track', 12], ['gold_ingot', 2], ['azurite', 4], ['iron_pickaxe', 1], ['blastkeg', 2]],
-  dungeon: [['bone', 6], ['string', 5], ['bread', 2], ['iron_ingot', 3], ['gold_ingot', 2], ['golden_apple', 1], ['bow', 1], ['arrow', 10], ['book', 1]],
-  tomb: [['bone', 6], ['gold_ingot', 5], ['azurite', 5], ['skycrystal', 1], ['golden_apple', 1], ['old_coin', 6], ['blastkeg', 3], ['potsherd', 2]],
-  jungle_shrine: [['bone', 4], ['gold_ingot', 4], ['skycrystal', 1], ['lens_shard', 1], ['arrow', 12], ['old_coin', 4]],
-  hermit_hut: [['red_mushroom', 4], ['brown_mushroom', 4], ['spore_sac', 3], ['book', 2], ['glowcap', 2], ['faded_letter', 1]],
-  snow_dome: [['bread', 3], ['coal', 6], ['leather', 4], ['golden_apple', 1], ['book', 1], ['faded_letter', 1]],
-  shipwreck: [['old_coin', 8], ['iron_ingot', 4], ['gold_ingot', 3], ['azurite', 4], ['bread', 3], ['tide_scale', 1], ['faded_letter', 1], ['trim_tide', 1]],
-  citadel: [['tide_scale', 4], ['gold_ingot', 6], ['skycrystal', 2], ['lens_shard', 2], ['golden_apple', 1], ['trim_tide', 1]],
-  manor: [['book', 3], ['gold_ingot', 4], ['skycrystal', 2], ['golden_apple', 1], ['iron_ingot', 5], ['old_coin', 6], ['tarnished_key', 1], ['bow', 1], ['trim_dusk', 1]],
-  raider_camp: [['arrow', 16], ['bow', 1], ['iron_ingot', 3], ['bread', 4], ['raw_meat', 4], ['old_coin', 4], ['iron_sword', 1]],
-  sanctum: [['void_eye', 2], ['book', 4], ['skycrystal', 2], ['lens_shard', 2], ['keeper_token', 1], ['golden_apple', 1], ['iron_ingot', 4], ['trim_dusk', 1]],
-  deep_city: [['hush_echo', 3], ['skycrystal', 3], ['golden_apple', 2], ['lens_shard', 2], ['book', 2], ['skycrystal_pickaxe', 1], ['tarnished_key', 1], ['trim_hush', 1], ['disc_hush', 1], ['disc_coin', 1]],
-  trail_ruin: [['potsherd', 3], ['old_coin', 3], ['keeper_token', 1], ['faded_letter', 1], ['lens_shard', 1]],
-  ruined_gate: [['gold_ingot', 4], ['obsidian', 3], ['flint_striker', 1], ['ember_quartz', 4], ['golden_apple', 1]],
-  bastion: [['gold_ingot', 8], ['gold_block', 1], ['ember_core', 2], ['ember_sigil', 1], ['golden_apple', 1], ['ember_quartz', 8], ['upgrade_template', 1], ['ember_wart', 4], ['trim_ember', 1]],
-  void_ship: [['drift_wings', 1], ['skycrystal', 2], ['void_eye', 1], ['golden_apple', 1]],
-});
 Object.assign(FRAG, {
   mine: ['shift 9. the seam ran deeper', 'do not wake the silk'], dungeon: [], tomb: ['step lightly'], jungle_shrine: ['three, then the fourth'],
   hermit_hut: ['the frogs know', 'ask the water'], snow_dome: ['under the floor'], shipwreck: ['bound for ░░ with lamps', 'the light went down with her'],
@@ -619,6 +721,7 @@ Object.assign(Structures.prototype, {
       const x = Math.round(gx * S.cell + m + this.h(gx, 2 + k, gz, ti) * (S.cell - 2 * m)), z = Math.round(gz * S.cell + m + this.h(gx, 20 + k, gz, ti) * (S.cell - 2 * m));
       const c = g.col(x, z), bn = g.biomes[c.biome].name;
       if (S.biomes && !S.biomes.includes(bn)) continue;
+      if (S.minDist && Math.hypot(x, z) < S.minDist) continue;   // empire seats and outposts keep away from spawn
       const dry = c.water < 0 && c.h > SEA + 1;
       if (S.where === 'land') {
         if (!dry || c.river < 5 || c.road || c.mtn > 0.4 || g._slope(x, z, c.h) > (S.flat ? 1 : 2) || this.settlementNear(x, z, S.r + 60)) continue;
@@ -627,13 +730,14 @@ Object.assign(Structures.prototype, {
       else if (S.where === 'coast') { if (!(bn === 'beach' || ((bn === 'ocean') && c.h > SEA - 22))) continue; }
       else if (S.where === 'deep') { if (bn !== 'deep_ocean' || c.h > SEA - 26) continue; }
       else if (S.where === 'swamp') { if (c.h < SEA - 3) continue; }
+      else if (S.where === 'landsea') { if (!dry && !((bn === 'ocean' || bn === 'beach') && c.h > SEA - 20)) continue; if (dry && (c.river < 4 || c.road || g._slope(x, z, c.h) > 3)) continue; }
       else if (S.where === 'castle') { const cs = this._castleSite(x, z, c, bn); if (!cs) continue; if (!best || cs.score > best.score) best = Object.assign(cs, { type, kind: type, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz, r: S.r, living: this.h(gx, 63, gz, ti) < LIVING.castle }); continue; }
       const s = { type, kind: type, x, z, y: c.h, r: S.r, id: (gx * 7919 + gz * 104729 + ti * 1299709) | 0, gx, gz };
       const u = this.h(gx, 61, gz, ti);
       if (type === 'mine') s.y = Math.min(c.h - 22, 34 + Math.floor(u * 40));
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
-      if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < s.y + 50) continue; }
+      if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;
       if (type === 'manor') s.living = this.h(gx, 64, gz, ti) < LIVING.manor;
       if (type === 'homestead') s.living = this.h(gx, 64, gz, ti) < LIVING.homestead;
@@ -653,22 +757,37 @@ Object.assign(Structures.prototype, {
     const prom = c.h - ring / 8;
     return { x, z, y: c.h, score: prom * 1.5 - (mx - mn) * 1.5 };
   },
+  // Keeper sanctums (stronghold analogue) on the classic rings round the world centre: 3 at 1280-2816
+  // blocks, 6 at 4352-5888, 10, 15, 21, 28, 36, then 9 in the eighth ring (128 in all), evenly spread
+  // round each ring from a seeded start angle. Thrown void eyes lead to the nearest one.
+  sanctums() {
+    if (this._sanct) return this._sanct;
+    const RINGS = [3, 6, 10, 15, 21, 28, 36, 9], g = this.gen, out = [];
+    RINGS.forEach((n, i) => {
+      const a0 = this.h(i, 601, 3) * 6.283, lo = 1280 + 3072 * i, hi = 2816 + 3072 * i;
+      for (let j = 0; j < n; j++) {
+        const a = a0 + j * 6.283 / n, d = lo + this.h(i, 602 + j, 3) * (hi - lo), x = Math.round(Math.cos(a) * d), z = Math.round(Math.sin(a) * d);
+        const c = g.col(x, z), y = Math.max(10, Math.min(c.h - 24, 26 + Math.floor(this.h(i, 650 + j, 3) * 14)));
+        out.push({ type: 'sanctum', kind: 'sanctum', x, z, y, r: 44, foot: 50, id: ((i * 100 + j) * 7919 + 5) | 0, ring: i });
+      }
+    });
+    return (this._sanct = out);
+  },
   // nearest keeper sanctum (for clues / a pointing item): {x,y,z} or null
   sanctumNear(x, z, cells = 2) {
-    const S = SPECS.sanctum.cell, gx0 = Math.floor(x / S), gz0 = Math.floor(z / S);
     let best = null, bd = 1e18;
-    for (let gx = gx0 - cells; gx <= gx0 + cells; gx++) for (let gz = gz0 - cells; gz <= gz0 + cells; gz++) {
-      const s = this._cell('sanctum', gx, gz);
-      if (s) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; best = s; } }
-    }
+    for (const s of this.sanctums()) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; best = s; } }
+    void cells;
     return best && { x: best.x, y: best.y, z: best.z };
   },
   _nearSpecs(out, x0, z0, x1, z1) {
+    for (const s of this.sanctums()) if (s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
     for (const t of SPEC_TYPES) {
-      const S = ALL_SPECS[t], pad = S.r + 16;
+      if (t === 'sanctum') continue;   // sanctums sit on the classic rings (sanctums())
+      const S = ALL_SPECS[t], pad = Math.max(S.r + 16, FOOT_MAX[t] + 8);
       for (let gx = Math.floor((x0 - pad) / S.cell); gx <= Math.floor((x1 + pad) / S.cell); gx++) for (let gz = Math.floor((z0 - pad) / S.cell); gz <= Math.floor((z1 + pad) / S.cell); gz++) {
-        const s = this._cell(t, gx, gz);
-        if (s && s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
+        const s = this._cell(t, gx, gz), f = s && Math.max(s.r + 4, s.foot || 0);
+        if (s && s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1) out.push(s);
       }
     }
   },
@@ -759,7 +878,7 @@ Object.assign(Structures.prototype, {
     for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) { cv.set(s.x + dx, y, s.z + dz, B.snow_block); cv.footing(s.x + dx, y, s.z + dz, B.snow_block, 6); }
     cv.box(s.x - 1, y + 1, s.z + 3, s.x + 1, y + 3, s.z + 6, (x, yy, z) => Math.abs(x - s.x) === 1 || yy === y + 3 ? B.snow_block : 0);
     cv.box(s.x - 1, y, s.z + 3, s.x + 1, y, s.z + 6, B.snow_block);
-    cv.set(s.x - 2, y + 1, s.z - 1, B.bed); cv.set(s.x + 2, y + 1, s.z - 1, B.kiln); cv.set(s.x + 2, y + 1, s.z + 1, B.crafting_table); cv.set(s.x - 2, y + 1, s.z + 1, B.torch);
+    cv.set(s.x - 2, y + 1, s.z - 1, BED[0][0]); cv.set(s.x - 2, y + 1, s.z, BED[1][0]); cv.set(s.x + 2, y + 1, s.z - 1, B.kiln); cv.set(s.x + 2, y + 1, s.z + 1, B.crafting_table); cv.set(s.x - 2, y + 1, s.z + 1, B.torch);
     if (this.h(s.id, 9, 9) < 0.45) {
       const by = y - 9;
       cv.set(s.x, y, s.z, B.canvas);
@@ -1013,6 +1132,20 @@ Object.assign(Structures.prototype, {
     this._chest(cv, s.x - 2, y + 1, s.z - 2, s, 0.6);
   },
 
+  // ---------- ember realm: a ruined gate on a bridge deck ----------
+  _build_ember_gate(cv, s) {
+    const y = s.y;
+    if (!cv.touches(s.x - 9, s.z - 9, s.x + 9, s.z + 9)) return;
+    const ax = s.alongX;   // the bridge runs along x: the frame stands across it
+    for (let a = -1; a <= 2; a++) for (let k = 0; k <= 4; k++) {
+      if (!(a === -1 || a === 2 || k === 0 || k === 4) || this._decay(a, k, 3, s, 0.3)) continue;
+      const x = ax ? s.x : s.x + a, z = ax ? s.z + a : s.z;
+      cv.set(x, y + k, z, this._decay(a, k, 4, s, 0.25) ? (B.weeping_obsidian ?? B.obsidian) : B.obsidian);
+    }
+    for (let dx = -5; dx <= 5; dx++) for (let dz = -5; dz <= 5; dz++) { const x = s.x + dx, z = s.z + dz, r = hash3(x, 1, z, this.seed + s.id); if (Math.hypot(dx, dz) < 5 && cv.get(x, 58, z) === B.ember_bricks && r < 0.5) cv.set(x, 58, z, r < 0.35 ? B.cinderstone : B.magma_rock); }
+    const kx = s.x + (ax ? 2 : 0), kz = s.z + (ax ? 0 : 2);
+    if (this.h(s.id, 92, 1) < 0.8) cv.set(kx, y, kz, B.chest);
+  },
   // ---------- ember realm: bastion ruin ----------
   _build_bastion(cv, s) {
     const R = 15, y = s.y, H = 34;

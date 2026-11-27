@@ -5,6 +5,7 @@
 import { ingredientOf, FOODLIKE } from './ingredients.js';
 import { cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
 import { seedFromString } from '../noise.js';
+import { KITCHEN } from '../balance.js';
 
 export const DIM = 0.75;                                   // each extra unit of the same thing counts 75% of the one before
 export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
@@ -39,12 +40,14 @@ export function portionsFor(groups, water) {
 export function computeProfile(stacks, opts = {}) {
   const water = opts.water || 0, stirs = opts.stirs || 0, burn = clamp(opts.burn || 0, 0, 1), kind = opts.kind || 'wood';
   const groups = groupInputs(stacks);
+  let budget = 0;   // hunger the ingredients would give cooked one by one (the pot never beats that by much)
   let nut = 0, satPts = 0, sweet = 0, mass = 0, foodMass = 0, junkMass = 0, power = 0, polW = 0, bulk = 0;
   const asp = {}, cat = {}, col = [0, 0, 0];
   let colW = 0, foodKinds = 0;
   for (const g of groups) {
     const v = ingredientOf(g), w = effN(g.n);
     const cooked = v.nut * v.cook;
+    budget += cooked * g.n;
     nut += cooked * w; satPts += cooked * v.sat * w; sweet += v.sweet * w; mass += w; bulk += g.n * v.vol;
     for (const k in v.asp) asp[k] = (asp[k] || 0) + v.asp[k] * w;
     if (v.raw) asp.poison = (asp.poison || 0) + v.raw * w * 0.1;        // heat kills most of what raw food carries
@@ -86,10 +89,12 @@ export function computeProfile(stacks, opts = {}) {
   const portions = opts.portions || portionsFor(groups, water);
   const conc = water ? 1 : 1.3;
   const aspPer = {}; for (const k in asp) if (asp[k] > 0) aspPer[k] = asp[k] / portions * conc;
-  const nutF = nut * mult / portions;
-  const nutrition = clamp(Math.round(nutF), 0, 14);
+  // classic scale (src/balance.js KITCHEN): a bowl tops at a rabbit stew, the pot as a whole yields at most
+  // potYield of what its ingredients give cooked one by one, saturation at the classic stews' modifier
+  const nutF = Math.min(nut * mult / portions, budget * KITCHEN.potYield / portions, KITCHEN.maxNutrition);
+  const nutrition = clamp(Math.round(nutF), 0, KITCHEN.maxNutrition);
   const satMod = nut ? satPts / nut : 0;
-  const saturation = +clamp(nutF * satMod * 2 * (balanced ? 1.1 : 1), 0, nutF * 2.4).toFixed(2);
+  const saturation = +clamp(nutF * satMod * 2 * (balanced ? KITCHEN.balancedSat : 1), 0, nutF * 2 * KITCHEN.satMod * (balanced ? KITCHEN.balancedSat : 1)).toFixed(2);
   // colour: what went in, the water, and soot when burnt
   let c = colW ? col.map(v => v / colW) : [...WATER_COL];
   if (water) { const ww = water * 0.5 / (water * 0.5 + colW * 0.6 + 0.001); c = c.map((v, i) => v * (1 - ww) + WATER_COL[i] * ww); }

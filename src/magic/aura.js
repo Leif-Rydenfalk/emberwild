@@ -1,0 +1,387 @@
+// Home aura: the quiet system that lets a place become what it is built to be (Leif: "I don't want it to be
+// forcing ... all blocks have an effects system on their surroundings, so that your home becomes what you build
+// it to be. And it affects spells and enchanting and tools."). Never a quest, a meter or a line of text; vanilla
+// play stays classic and the field only nudges. Discovered by noticing: a faint mote now and then, a warm room
+// tone, outcomes, and (knowledge-gated) a glyph on things that carry a whisper.
+//
+//   field      src/magic/field.js (area field from src/magic/emanation.js), game.aura.at(x, y, z) for everyone
+//   enchanting src/enchant.js rollEnchants(..., field) and placeBias (the table reads the field at itself)
+//   whispers   stacks made, mended, kept (chests, stands, pots, racks) or used in a strong field carry a bounded
+//              stack.aura (src/magic/whisper.js) worth a few percent (matstats.js statDef, effect lengths)
+//   effects    HOOKS.effectAdd: effects taken inside a field (or from a stack that whispers) last a little longer
+//   sleep      a cozy, lit, enclosed bed gives a faint rested mend
+//   mobs       HOOKS.spawnMul: a good field keeps monsters off a little more than light alone, a dark one draws
+//              them; dark fields make nearby hostiles a little bolder (e.bold, entities.js)
+//   life       src/magic/life.js: life attracts life
+//   Athanor    collects the excess power of a place into glass flasks as elixirs (src/magic/elixirs.js)
+//   essence    every stack and block is an individual (src/magic/essence.js): natural blocks give an essence by
+//              where they lie when mined, placed blocks keep their item's (sparse map, saved), regions in strong
+//              fields charge over time and what is mined or kept there takes it
+// Registered as the 'aura' system (registry SYSTEMS); pure logic, so it runs on the MP server too.
+import { ITEMS, BLOCKS, BY_NAME as B } from '../blocks.js';
+import { system, HOOKS, BE_TYPES, BE_TICK } from '../registry.js';
+import { ASPECTS, ASPECT_OF_EFFECT } from './aspects.js';
+import { AuraField, NEUTRAL } from './field.js';
+import { addWhisper, whisperOf } from './whisper.js';
+import { ELIXIR_BY_KIND, ATHANOR, elixirKind, athanorStrength } from './elixirs.js';
+import { lifeStep, freshLifeState, saveLife, loadLife, tread, editedAt } from './life.js';
+import { EssenceMap, NaturalContext, naturalEss, chargedEss, stronger, craftedEss } from './essence.js';
+import { primaryClass } from '../materials.js';
+import { BaseMap } from './base.js';
+import { addDeed, potOf, baseline, placeValue, DEEDS, surroundings, processScore, chainP, inputPower, rollOutcome, craftSeed, DEED_MARKS, ABILITIES, hasAbility } from './power.js';
+import { mulberry } from '../noise.js';
+import { EFFECTS } from '../effects.js';
+
+export const AURA = {
+  WHISPER_MIN: 0.15,      // a field aspect below this leaves no whisper
+  CRAFT: 0.5, REST: 0.03, USE: 0.01,   // whisper rates: made here, kept here (per visit, ~10 s), held here (per ~10 s)
+  EFFECT: 0.12, HELD: 2,  // effect length: +12% at a full matching field, + 2x the held stack's whisper (<= +6%)
+  SPAWN_GOOD: 0.6, SPAWN_DARK: 0.6, BOLD: 0.08,
+  MOTE: 0.3, TONE: 0.35,
+};
+let G = null;   // the game the hooks read (set every tick; the MP server runs one game)
+
+// the field for a game (created on first use, follows world swaps)
+export function auraOf(game) {
+  if (!game) return null;
+  let a = game.aura;
+  if (!(a instanceof AuraField)) a = game.aura = new AuraField(game.world);
+  a.setWorld(game.world);
+  a.ess = essMap;
+  a.now = game.ticks | 0;
+  return a;
+}
+const playersOf = g => g.sessions ? [...g.sessions].map(s => s.player).filter(Boolean) : g.player ? [g.player] : [];
+
+// ---- whispers
+export function imbuable(st) {
+  const d = st && ITEMS[st.id];
+  return !!d && !d.isBlock && !d.elixir && !!(d.durability || d.armor || st.food || d.potion !== undefined || d.maxStack === 1);
+}
+// add the place's strongest aspects to a stack at `rate` (1 = fill the room once); -> true when it changed
+export function imbue(st, field, rate) {
+  if (!imbuable(st) || !field || field.mag < AURA.WHISPER_MIN) return false;
+  const top = Object.entries(field.asp).filter(([, v]) => v >= AURA.WHISPER_MIN).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, 3);
+  if (!top.length) return false;
+  return addWhisper(st, Object.fromEntries(top), rate);
+}
+// tooltip glyph for a stack that whispers (the UI shows it only after the player has used the thing)
+export function auraTip(st) {
+  const w = whisperOf(st), e = st?.ess; if (!w && !e?.d && !e?.k && !e?.f) return null;
+  const fx = w && ASPECTS[w.aspect]?.fx?.[0];
+  let glyphs = w ? EFFECTS[fx]?.glyph || 'ᛜ' : '';
+  for (const d of e?.d || []) glyphs += DEED_MARKS[d]?.glyph || '';      // the marks of how it was made or what it went through
+  if (e?.k) glyphs += ABILITIES[e.k]?.glyph || '';
+  if (e?.f) glyphs += '᛫'.repeat(Math.min(3, Object.keys(e.f).length));   // it is better than it looks
+  return { glyphs, tint: w ? ASPECTS[w.aspect]?.color || '#c8c0b0' : '#d8c890', aspect: w?.aspect || null };
+}
+
+// ---- hooks (no-ops at a neutral field, so classic play is unchanged)
+HOOKS.effectAdd.push((target, name, level, ticks) => {
+  if (!G || !target?.pos || !(ticks > 0) || ticks > 1e6 || EFFECTS[name]?.instant) return undefined;
+  const k = ASPECT_OF_EFFECT[name]; if (!k) return undefined;
+  const f = auraOf(G).at(target.pos.x, target.pos.y + 0.5, target.pos.z);
+  let bonus = AURA.EFFECT * (f.asp[k] || 0);
+  const held = typeof target.held === 'function' ? target.held() : null;
+  bonus += AURA.HELD * ((held?.ess?.a || held?.aura?.a)?.[k] || 0);
+  return bonus >= 0.005 ? Math.round(ticks * (1 + bonus)) : undefined;
+});
+export function spawnFactor(f) {
+  if (!f || f.mag < NEUTRAL) return 1;
+  return Math.max(0.25, Math.min(1.6, (1 - AURA.SPAWN_GOOD * f.good * (0.6 + 0.4 * f.enclosure)) * (1 + AURA.SPAWN_DARK * f.dark)));
+}
+HOOKS.spawnMul.push((g, x, y, z) => spawnFactor(auraOf(g).at(x, y, z)));
+HOOKS.craft.push((st, inputs) => {
+  // what went in: gear averages its inputs' essence, stackables keep one only when all inputs share it
+  const ind = imbuable(st), e = craftedEss(inputs, ind);
+  if (e) st.ess = e;
+  const p = G?.player; if (!p?.pos || !ind) return;
+  const f = auraOf(G).at(p.pos.x, p.pos.y + 1, p.pos.z);
+  imbue(st, f, AURA.CRAFT);
+  // the whole process: the base around, the bench's surroundings, the maker, the inputs -> outcome (gear only)
+  const pr = processAt(G, p.pos.x, p.pos.y, p.pos.z, p, inputs);
+  const P = chainP(pr.s, inputPower(inputs));
+  if (P > 0) rollOutcome(st, P, { around: pr.around, field: f, aspects: { ...f.asp, ...(st.ess?.a || {}) } }, craftSeed(inputs, Math.floor((G.ticks | 0) / 6000)));
+});
+
+// ---- essence of blocks
+const essMap = new EssenceMap(), natCtx = new NaturalContext();
+const FILLER = new Set(['stone', 'cobble', 'earth', 'dirt', 'sand', 'gravel', 'clay', 'snow', 'ice', 'block']);
+let charges = new Map(), pending = null;
+export const ESSENCE = { CHARGE_TICKS: 72000, CHARGE_MIN: 0.3 };   // a strong place charges fully in ~3 days nearby
+const regionKey = (dim, x, y, z) => dim + '|' + (Math.floor(x) >> 4) + ',' + (Math.floor(y) >> 4) + ',' + (Math.floor(z) >> 4);
+export const chargeTier = c => c >= 0.9 ? 3 : c >= 0.6 ? 2 : c >= 0.3 ? 1 : 0;
+export function chargeAt(game, x, y, z) { return charges.get(regionKey(game.world?.dim | 0, x, y, z)) || 0; }
+// the block's light for natural essence: the brightest face (-1 when the world has no light data)
+function faceLight(w, x, y, z) {
+  if (!w.blockLightAt) return -1;
+  let L = -1; for (const [dx, dy, dz] of [[0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]]) L = Math.max(L, w.blockLightAt(x + dx, y + dy, z + dz));
+  return L;
+}
+// what a block at (x, y, z) carries when it is mined: its stored essence, else where it lies; a charged place
+// adds its own when stronger
+export function blockEssence(game, x, y, z, id) {
+  const w = game.world, dim = w?.dim | 0, d = BLOCKS[id];
+  if (!d || d.liquid || id <= 0) return null;
+  let e = essMap.get(dim, x, y, z);
+  if (!e && !editedAt(w, x, y, z)) {
+    e = naturalEss(natCtx.of(game, x, y, z), x, y, z, faceLight(w, x, y, z), game.seed | 0);
+    // plain filler (stone, cobble, dirt, gravel) only takes essence from truly special places, so a day of
+    // digging still fills one stack; ores, gems, bones, crystal and everything rarer carry caves and depth too
+    if (e && (e.o === 'cave' || e.o === 'deep') && FILLER.has(primaryClass(id))) e = null;
+  }
+  const t = chargeTier(chargeAt(game, x, y, z));
+  if (t) e = stronger(e, chargedEss(auraOf(game).at(x, y, z), t));
+  return e || null;
+}
+HOOKS.blockDrop.push((game, x, y, z, id) => { const e = blockEssence(game, x, y, z, id); return e ? { ess: e } : undefined; });
+// a placed stack's essence goes into the block (confirmed by the block change that follows)
+HOOKS.place.push((game, o) => { pending = o.stack ? { x: o.x, y: o.y, z: o.z, ess: o.stack.ess || null, t: game.ticks | 0 } : null; return undefined; });
+function blockChanged(game, x, y, z, old, b) {
+  const dim = game.world?.dim | 0;
+  if (pending && pending.x === x && pending.y === y && pending.z === z && Math.abs((game.ticks | 0) - pending.t) <= 2 && b > 0) {
+    addDeed(game.player, 'place', placeValue(b, pending.ess));   // everything you build goes into your pot
+    const had = !!pending.ess; if (had) essMap.set(dim, x, y, z, pending.ess); pending = null; return had;
+  }
+  if ((b === 0 || BLOCKS[b]?.liquid) && essMap.get(dim, x, y, z)) { essMap.set(dim, x, y, z, null); return true; }
+  return false;
+}
+// regions near players in strong fields gain charge (bounded); sampled at the centre and two corners
+function chargeStep(game, a, ps, dt = 200) {
+  const dim = game.world?.dim | 0;
+  for (const p of ps) {
+    if (!p?.pos) continue;
+    const rx = Math.floor(p.pos.x) >> 4, ry = Math.floor(p.pos.y) >> 4, rz = Math.floor(p.pos.z) >> 4;
+    for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const X = (rx + dx) * 16, Y = (ry + dy) * 16, Z = (rz + dz) * 16;
+      const mag = Math.max(a.at(X + 8, Y + 8, Z + 8).mag, a.at(X + 3, Y + 3, Z + 3).mag, a.at(X + 12, Y + 12, Z + 12).mag);
+      if (mag < ESSENCE.CHARGE_MIN) continue;
+      const k = dim + '|' + (rx + dx) + ',' + (ry + dy) + ',' + (rz + dz);
+      charges.set(k, Math.min(1, (charges.get(k) || 0) + (mag - 0.2) * dt / ESSENCE.CHARGE_TICKS));
+    }
+  }
+}
+
+// ---- sleeping in a cozy home
+export function restedTicks(f) {
+  const cozy = (f.good || 0) * (0.5 + 0.5 * (f.enclosure || 0)) * (0.6 + 0.4 * (f.lit || 0));
+  return cozy > 0.25 ? Math.round(100 + 400 * Math.min(1, cozy)) : 0;
+}
+function onSleep(game) {
+  const p = game.player, bed = p?.spawn?.bed; if (!bed || !p.fx) return;
+  const t = restedTicks(auraOf(game).at(bed[0], bed[1] + 1, bed[2]));
+  if (t) { p.fx.add('mend', 1, t); if (p.exhaustion !== undefined) p.exhaustion = 0; }
+}
+
+// ---- resting: block entities near players, a few per visit (cursor over the map)
+function restStep(game, budget = 24) {
+  const bes = game.blockEntities; if (!bes?.size) return 0;
+  const a = auraOf(game), prefix = (game.world.dim | 0) + ':', ps = playersOf(game);
+  if (!game._auraIt) game._auraIt = bes.entries();
+  let n = 0, done = 0;
+  while (n < budget) {
+    const r = game._auraIt.next();
+    if (r.done) { game._auraIt = null; break; }
+    n++;
+    const [k, be] = r.value; if (!k.startsWith(prefix)) continue;
+    const [x, y, z] = k.slice(prefix.length).split(',').map(Number);
+    if (!ps.some(p => Math.abs(p.pos.x - x) < 96 && Math.abs(p.pos.z - z) < 96)) continue;
+    if (STATIONS.has(be.type)) refreshStation(game, be, x, y, z, ps);
+    const list = [...(be.items || []), ...(be.slots || []), ...(be.item ? [be.item] : [])].filter(Boolean);
+    const tier = chargeTier(chargeAt(game, x, y, z));
+    if (!tier && !list.some(imbuable)) continue;
+    const f = a.at(x, y, z), ch = tier ? chargedEss(f, tier) : null;
+    for (const st of list) {
+      if (imbuable(st)) { if (imbue(st, f, AURA.REST)) done++; }
+      else if (ch && !ITEMS[st.id]?.elixir) { const e = stronger(st.ess || null, ch); if (e !== st.ess) { st.ess = e; done++; } }   // quantized: kept things of one place still stack
+    }
+  }
+  return done;
+}
+
+// ---- the Athanor
+BE_TYPES.athanor = () => ({ slots: [null, null, null, null], charge: 0 });
+export function athanorStep(field, be, x, y, z) {
+  const f = field.at(x, y + 1, z), drained = field.drainAt(x, y, z);
+  const excess = Math.max(0, athanorStrength(f) - drained - ATHANOR.BASE);
+  const flask = be.slots.findIndex(s => s && s.id === B.glass_flask);
+  if (flask < 0 || excess <= 0) return null;
+  be.charge = Math.min(1.5, (be.charge || 0) + excess * ATHANOR.RATE);
+  if (be.charge < 1) return null;
+  const kind = elixirKind(f); if (!kind) return null;
+  const e = ELIXIR_BY_KIND[kind];
+  be.slots[flask] = { id: e.item, n: 1 };
+  be.charge -= 1;
+  field.drain(x, y, z, ATHANOR.DRAIN);   // a little of the excess is gone for a while; the base field never
+  return kind;
+}
+BE_TICK.athanor = (game, be, x, y, z) => {
+  if (((game.ticks | 0) + x * 7 + z * 13) % 100) return;
+  const k = athanorStep(auraOf(game), be, x, y, z);
+  if (k && game.particles?.spark) game.particles.spark(x + 0.5, y + 1.1, z + 0.5, ELIXIR_BY_KIND[k].color);
+};
+// right click: a glass flask goes in; a finished elixir comes out
+export function athanorUse({ game, x, y, z, stack }) {
+  const be = game.blockEntity?.(x, y, z, 'athanor'); if (!be) return false;
+  const p = game.player;
+  const done = be.slots.findIndex(s => s && ITEMS[s.id]?.elixir);
+  if (done >= 0 && stack?.id !== B.glass_flask) { const s = be.slots[done]; be.slots[done] = null; const left = p.give(s.id, 1); if (left) game.dropStack?.(s, x + 0.5, y + 1, z + 0.5); game.audio?.play?.('click'); return true; }
+  if (stack?.id === B.glass_flask) {
+    const i = be.slots.findIndex(s => !s); if (i < 0) return false;
+    be.slots[i] = { id: B.glass_flask, n: 1 }; p.consumeHeld(1); game.audio?.play?.('click'); game.ui?.refresh?.();
+    return true;
+  }
+  return false;
+}
+if (B.athanor !== undefined) BLOCKS[B.athanor].onUse = athanorUse;
+let recipesAdded = false;
+export function addAuraRecipes(m) {
+  if (recipesAdded || !m?.shaped || B.athanor === undefined) return false;
+  recipesAdded = true;
+  // classic-like: a kiln under a glass dome, gold and copper bands (cf. the enchanting table's book, gems, obsidian)
+  m.shaped([' F ', 'GKG', 'CCC'], { F: B.glass_flask, G: B.gold_ingot, K: B.kiln, C: B.copper_ingot ?? B.iron_ingot }, B.athanor, 1, 'aura');
+  return true;
+}
+function loadRecipes() { import('../recipes.js').then(m => addAuraRecipes(m)).catch(e => console.error('aura recipes', e)); }
+
+// ---- noticing: motes and room tone (client only)
+function notice(game, rng) {
+  const p = game.player; if (!p?.pos) return;
+  const f = auraOf(game).at(p.pos.x, p.pos.y + 1, p.pos.z);
+  if (game.particles?.spark && f.mag >= AURA.MOTE && f.dominant && rng() < 0.35 * f.mag) {
+    const c = ASPECTS[f.dominant].color, n = 1 + (rng() < 0.3 ? 1 : 0);
+    for (let i = 0; i < n; i++) game.particles.spark(p.pos.x + (rng() - 0.5) * 8, p.pos.y + 0.5 + rng() * 2, p.pos.z + (rng() - 0.5) * 8, c);
+  }
+  return f;
+}
+function roomTone(game, rng) {
+  const au = game.audio, p = game.player; if (!au?.ctx || !au.tone || !p?.pos) return;
+  const f = auraOf(game).at(p.pos.x, p.pos.y + 1, p.pos.z);
+  if (f.enclosure < 0.5 || rng() > 0.35) return;
+  const t = au.ctx.currentTime + 0.05;
+  if (f.good >= AURA.TONE && f.good > f.dark) { au.tone(t, 130.81, 3.5, 0.007, 'sine'); au.tone(t + 0.4, 196, 3, 0.005, 'sine'); }
+  else if (f.dark >= AURA.TONE) { au.tone(t, 98, 3.5, 0.006, 'sine'); au.tone(t + 0.6, 103.83, 3, 0.004, 'sine'); }
+}
+
+// ---- power: the base, the maker's pot, the process (src/magic/base.js, src/magic/power.js)
+const baseMap = new BaseMap();
+export const baseMapOf = () => baseMap;
+const surrCache = new Map();
+// process score at (x, y, z) for player p (cached a few seconds per spot: crafting previews ask often)
+export function processAt(game, x, y, z, p, inputs, made = 0) {
+  const w = game.world, now = game.ticks | 0, X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z), k = (w?.dim | 0) + '|' + X + ',' + Y + ',' + Z;
+  let c = surrCache.get(k);
+  if (!c || now - c.t > 100) {
+    const site = natCtx.of(game, X, Y, Z).site;
+    c = { t: now, around: surroundings(w, X, Y, Z, game.entities?.list), home: baseMap.at(w, X, Y, Z, now, undefined, site), field: auraOf(game).at(X, Y + 1, Z) };
+    if (surrCache.size > 256) surrCache.clear();
+    surrCache.set(k, c);
+  }
+  const r = processScore({ home: c.home.power, base: baseline(p), field: c.field, around: c.around, inputP: inputPower(inputs), made });
+  r.around = c.around; r.home = c.home;
+  return r;
+}
+const STATIONS = new Set(['kiln', 'blast_kiln', 'smoke_oven', 'campfire', 'brewing']);
+const nearestPlayer = (ps, x, z) => { let b = null, bd = Infinity; for (const p of ps) { const d = Math.abs(p.pos.x - x) + Math.abs(p.pos.z - z); if (d < bd) { bd = d; b = p; } } return b; };
+// a station's process score (refreshed while players are near; read where it turns out its product)
+function refreshStation(game, be, x, y, z, ps) {
+  const p = nearestPlayer(ps, x, z);
+  const pr = processAt(game, x, y, z, p, be.slots?.slice(0, 1), be.made || 0);
+  be.proc = { s: pr.s, t: game.ticks | 0 };
+  if (be.burn > 0) baseMap.bump(game.world?.dim | 0, x, y, z, 0.5, game.ticks | 0);   // a burning furnace is activity
+}
+function onDeeds(game) {
+  const ev = game.events, P = () => game.player;
+  ev.on('kill', e => {
+    const p = P(); if (!p || !e?.def) return;
+    if (e.def.boss) addDeed(p, 'boss'); else if (e.def.hostile) addDeed(p, 'kill');
+    // activity at the base: a kill counts, a sacrifice in a dark place counts double
+    const f = e.pos ? auraOf(game).at(e.pos.x, e.pos.y, e.pos.z) : null;
+    if (e.pos) baseMap.bump(game.world?.dim | 0, e.pos.x, e.pos.y, e.pos.z, f && f.dark > 0.3 ? 2 : 1, game.ticks | 0);
+  });
+  ev.on('xp', n => { if (n > 0) addDeed(P(), 'xp', n); });
+  ev.on('trade', () => addDeed(P(), 'trade'));
+  ev.on('lore', () => addDeed(P(), 'discovery'));
+  ev.on('smelt', (res, n) => addDeed(P(), 'smelt', n || 1));
+  ev.on('flag', k => { const w = DEEDS.flag[k]; if (w) addDeed(P(), 'flag', w); });
+  ev.on('raid', (kind) => {
+    if (kind !== 'won') return; const p = P(); if (!p) return;
+    addDeed(p, 'raid');
+    for (const st of [p.held?.(), ...(p.armor || [])]) if (st && imbuable(st) && (ITEMS[st.id]?.durability || ITEMS[st.id]?.armor)) {   // the gear that held the line earns its mark
+      const e = st.ess ? { ...st.ess } : { v: 1, o: 'made', t: 0, a: {} };
+      const d = new Set(e.d || []); if (d.size < 3) { d.add('raid_tested'); e.d = [...d]; st.ess = e; }
+    }
+  });
+  ev.on('mine', (was, x, y, z) => { const d = BLOCKS[was]; if (d?.crop !== undefined && x !== undefined) baseMap.bump(game.world?.dim | 0, x, y, z, 0.3, game.ticks | 0); });   // harvests
+}
+// abilities (rare, bounded): warding armour, mending touch; ember edge / nightbite live in enchant.js damageBonus
+HOOKS.playerHurt.push((p, amount) => {
+  let n = 0; for (const a of p.armor || []) if (hasAbility(a, 'warding')) n++;
+  return n ? amount * Math.pow(0.95, Math.min(3, n)) : undefined;
+});
+function mendStep(ps) {
+  for (const p of ps) for (const st of [p.held?.(), ...(p.armor || [])]) if (st?.dmg > 0 && hasAbility(st, 'mending_touch')) st.dmg--;
+}
+// the enchanting table reads the place and the base: a powerful base deepens it like collected wealth
+export function enchantFieldAt(game, x, y, z) {
+  const f = auraOf(game).at(x, y, z), home = baseMap.at(game.world, x, y, z, game.ticks | 0).power;
+  if (!(home > 0.02)) return f;
+  return { ...f, power: +(1 - (1 - (f.power || 0)) * (1 - 0.6 * home)).toFixed(4), mag: Math.max(f.mag, 0.06) };
+}
+
+// ---- the system
+let life = freshLifeState(), slept = new WeakSet();
+export const AuraSystem = system({
+  name: 'aura',
+  tick(game) {
+    G = game;
+    const a = auraOf(game), t = game.ticks | 0;
+    if (pendingDrains) { a.loadDrains(pendingDrains); pendingDrains = null; }
+    if (B.athanor !== undefined && BLOCKS[B.athanor].onUse !== athanorUse) BLOCKS[B.athanor].onUse = athanorUse;
+    if (!recipesAdded && t % 200 === 1) loadRecipes();
+    if (game.events?.on && !slept.has(game.events)) { slept.add(game.events); game.events.on('sleep', () => onSleep(game)); onDeeds(game); }
+    const ps = playersOf(game);
+    if (t % 10 === 0) for (const p of ps) if (p?.pos && p.onGround !== false) tread(life, p.pos.x, p.pos.z);
+    if (t % 100 === 0) a.recover();
+    const rng = mulberry(((game.seed | 0) * 31 + t) >>> 0);
+    if (t % 20 === 0) for (const p of ps) if (p?.pos && game.world?.dim !== 1) lifeStep(game.world, a, p.pos.x, p.pos.y, p.pos.z, rng, life, t, game.seed | 0);
+    if (t % 40 === 7) bold(game, a, ps);
+    if (t % 200 === 113) chargeStep(game, a, ps);
+    if (t % 200 === 157) mendStep(ps);
+    if (t % 3 === 0) for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z);   // know the base before anyone crafts
+    if (t % 200 === 13) {
+      restStep(game);
+      for (const p of ps) { const h = p.held?.(); if (h && imbuable(h)) imbue(h, a.at(p.pos.x, p.pos.y + 1, p.pos.z), AURA.USE); }
+    }
+    if (typeof document !== 'undefined') {
+      if (t % 40 === 21) notice(game, rng);
+      if (t % 600 === 300) roomTone(game, rng);
+    }
+  },
+  onNeighbor(game, x, y, z, old, b, isNb) {
+    if (isNb) return;
+    const a = auraOf(game);
+    baseMap.change(game.world?.dim | 0, x, y, z, old, b);
+    if (blockChanged(game, x, y, z, old, b)) a.invalidate(x, y, z); else a.invalidate(x, y, z, old, b);
+  },
+  save() {
+    const a = G?.aura;
+    return { v: 2, life: saveLife(life), drains: a instanceof AuraField ? a.saveDrains() : [], ess: essMap.save(), charge: [...charges].filter(([, c]) => c >= 0.01).map(([k, c]) => [k, +c.toFixed(4)]), act: baseMap.saveActivity(G?.ticks | 0) };
+  },
+  load(o) { life = loadLife(o?.life); pendingDrains = o?.drains || []; essMap.load(o?.ess); charges = new Map(o?.charge || []); natCtx.clear(); baseMap.clear(); baseMap.loadActivity(o?.act, 0); surrCache.clear(); },
+});
+let pendingDrains = null;
+// dark places embolden hostiles a little (e.bold, read by entities.js)
+function bold(game, a, ps) {
+  for (const e of game.entities?.list || []) {
+    if (!e.def?.hostile || e.dead) continue;
+    if (!ps.some(p => Math.abs(p.pos.x - e.pos.x) < 40 && Math.abs(p.pos.z - e.pos.z) < 40)) { if (e.bold) e.bold = 1; continue; }
+    const f = a.at(e.pos.x, e.pos.y + 0.5, e.pos.z);
+    e.bold = f.dark > 0.1 ? +(1 + AURA.BOLD * f.dark).toFixed(3) : 1;
+  }
+}
+// tests and tools: the live life state
+export const lifeState = () => life;
+export function resetAura() { life = freshLifeState(); G = null; essMap.load(null); charges = new Map(); natCtx.clear(); pending = null; baseMap.clear(); baseMap.act.clear(); surrCache.clear(); }
+export const essenceMap = () => essMap;
+export const chargeMap = () => charges;

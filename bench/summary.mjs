@@ -20,6 +20,10 @@ const snap = {
   tris: q(rows.map(r => r.tris), 0.5), calls: q(rows.map(r => r.calls), 0.5), versions: [...new Set(rows.map(r => r.ver))],
   features: m ? { have: +m[1], partial: +m[2], missing: +m[3] } : null, tests,
   genMsPerColumn: gen, bundleGz: size('dist/main.js.gz'), workerGz: size('dist/worker.js.gz'),
+  // split build (v0.9+): every gzipped module a fresh browser downloads once (main, workers, shared chunks, wasm)
+  allGz: (() => { try { return fs.readdirSync(root + 'dist').filter(f => f.endsWith('.js.gz')).reduce((a, f) => a + fs.statSync(root + 'dist/' + f).size, 0) + (size('dist/pkg/core_bg.wasm.gz') || size('dist/pkg/core_bg.wasm') || 0); } catch { return null; } })(),
+  // Leif's M1 per build (the optimizer's proof: compare the newest build with the one before)
+  mac: Object.fromEntries([...new Set(rows.filter(r => /Macintosh/.test(r.ua)).map(r => r.ver))].map(v => { const R = rows.filter(r => r.ver === v && /Macintosh/.test(r.ua)); return [v, { n: R.length, fps: q(R.map(r => r.fps), 0.5), p95: q(R.map(r => r.p95), 0.5), p99: q(R.map(r => r.p99), 0.9), aq: q(R.map(r => r.aq ?? null).filter(x => x != null), 0.5) }]; })),
   load: +fs.readFileSync('/proc/loadavg', 'utf8').split(' ')[0],
 };
 fs.appendFileSync(root + 'bench/history.jsonl', JSON.stringify(snap) + '\n');

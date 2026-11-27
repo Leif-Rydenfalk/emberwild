@@ -16,11 +16,11 @@ uniform vec3 maskInfo;                    // chunk origin x, z, size
 uniform mat4 lodProj;
 uniform float fogNear, fogFar, sea, morphNear, morphFar;
 uniform vec3 skyTop, skyHor, sunDir, sunCol;
-varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying vec3 vRefl; varying float vWet; varying float vDist;
+varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 const int NC = ${N};
 vec3 skyAt(vec3 d) {
-  float t = clamp(d.y * 1.4 + 0.15, 0.0, 1.0);
-  return mix(skyHor, skyTop, pow(t, 0.8)) + sunCol * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35;
+  float t = clamp(d.y * 1.6, 0.0, 1.0);                        // = sky.js SKY_F (horizon colour at and below 0)
+  return mix(skyHor, skyTop, pow(t, 0.7)) + sunCol * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35;
 }
 // tile.w = layer, or -(layer + 1) for centre-sampled (column) data drawn as a smooth facet tile
 vec4 cellAt(int i, int j) { return texelFetch(hmap, ivec3(i + 1, j + 1, int(abs(tile.w) + 0.5) - (tile.w < 0.0 ? 1 : 0)), 0); }
@@ -45,14 +45,9 @@ void finish(vec3 w, bool hide, float wet) {
   vWorld = w;
   vec3 V = w - cameraPosition; float d = length(V); vec3 vd = V / max(d, 1e-3);
   float f1 = smoothstep(fogNear, fogFar, d);
-  float f2 = (1.0 - exp(-d / 6500.0)) * 0.5 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));
+  float f2 = (1.0 - exp(-d / 1400.0)) * 0.45 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
   vFog = 1.0 - (1.0 - f1) * (1.0 - f2);
-  vSky = skyAt(vd); vDist = d; vWet = 0.0; vRefl = vec3(0.0);
-  if (wet > 0.5) {
-    vec3 r = reflect(vd, vec3(0.0, 1.0, 0.0));
-    vWet = (0.12 + 0.55 * pow(1.0 - clamp(-vd.y, 0.0, 1.0), 5.0)) * 0.55 + 0.001;
-    vRefl = skyAt(r) + sunCol * pow(max(dot(r, sunDir), 0.0), 120.0) * 0.6;
-  }
+  vSky = skyAt(vd); vDist = d; vWet = wet;
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -110,19 +105,42 @@ void main() {
 }`;
 
 const FRAG_BODY = `
-uniform float daylight, vibrance;
-uniform vec3 skyLight, ambient;
-varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying vec3 vRefl; varying float vWet; varying float vDist;
+uniform float daylight, vibrance, time;
+uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol;
+varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 void main() {
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (dot(n, cameraPosition - vWorld) < 0.0) n = -n;
   vec3 lit = skyLight * (daylight + 0.04) + ambient;
   vec3 c;
-  if (vWet > 0.0) c = mix(vCol * lit, vRefl, vWet);
-  else {
-    float sh = 0.55 + 0.45 * max(n.y, 0.0) + 0.12 * abs(n.x);   // voxel-like: tops bright, x sides mid, z sides dark
-#ifdef BOX
+  float fw = max(fwidth(vWorld.x), fwidth(vWorld.z));         // world metres per pixel (outside the branch)
+  if (vWet > 0.99) {
+    // water: world-space swell in three wavelengths (7, 45, 300 m); each fades out once its wavelength nears
+    // the pixel footprint, so far sea keeps visible swell, a bluer-than-horizon reflection and sun glitter
+    // without moire. Darker body than the sky so it never reads as pale ground.
+    vec3 V = normalize(vWorld - cameraPosition);
+    vec2 q = vWorld.xz, g = vec2(0.0);
+    for (int o = 0; o < 3; o++) {
+      float L = o == 0 ? 7.0 : o == 1 ? 45.0 : 300.0, a = 1.0 - smoothstep(L * 0.12, L * 0.45, fw);
+      if (a <= 0.0) continue;
+      float kk = 6.2832 / L, sp = time * sqrt(9.8 * kk) * 0.5;
+      vec2 d1 = vec2(0.8, 0.6), d2 = vec2(-0.45, 0.89);
+      g += a * 0.07 * (d1 * cos(dot(d1, q) * kk + sp) + d2 * cos(dot(d2, q) * kk * 1.37 - sp * 1.2 + float(o) * 2.1));
+    }
+    float wx = g.x * 6.0;
+    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
+    vec3 r = reflect(V, wn); r.y = abs(r.y);
+    float t = clamp(r.y * 1.6, 0.0, 1.0);
+    vec3 refl = mix(skyHor, skyTop, pow(t, 0.7));
+    float fres = 0.06 + 0.5 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
+    float glint = pow(max(dot(r, sunDir), 0.0), 220.0) * 2.2 + pow(max(dot(r, sunDir), 0.0), 24.0) * 0.12;
+    c = mix(vCol * lit * (0.9 + 0.1 * wx), refl, fres * 0.7) + sunCol * glint;
+  } else {
+    // the chunk shader's face shades (top 1, z sides 0.8, x sides 0.62, bottom 0.5), blended by the normal so
+    // smooth far facets shade like the blocks they stand for
+    float sh = max(n.y, 0.0) * n.y * 1.0 + n.z * n.z * 0.8 + n.x * n.x * 0.62 + min(n.y, 0.0) * n.y * 0.5;
+#if defined(BOX) && !defined(MOBILE)
     // block texture feel: per-block brightness speckle, fading out with distance
     vec3 bp = floor(vWorld - n * 0.02);
     float tx = float(hsh(ivec3(bp)) & 255u) / 255.0;

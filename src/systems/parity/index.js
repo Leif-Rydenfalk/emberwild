@@ -1,0 +1,16 @@
+// Parity package (main thread): classic mechanics registered through src/registry.js (SYSTEMS, HOOKS, item hooks).
+// Each module installs itself on import; content (ids) lives in src/content/parity.js.
+import './thrown.js';   // thrown things that carry a stack (spears, pearls): never lost
+import './combat.js';   // shield, crossbow, spear, mace, spyglass, rift pearl, golden gear
+import './blocks.js';   // falling blocks, anvil wear, iron doors, gel and honey, crawl/swim pose
+import './realm.js';    // soul anchor, Warden rematch, rift gateways
+import './navigate.js';  // compass, lodestone, echo compass, sun dial, charts, explorer charts, cartography, name plates
+import './glimmer.js';   // glimmer circuits: power 0-15, wires, torches, relays, gauges, watchers, rams, funnels, throwers, plates, snares, sensors
+import './vehicles.js';  // tracks and mine carts, boats, riding (saddle, barding, strider), drift wings and sky rockets
+import './mobworld.js'; // classic explosions with blast resistance, mob gear, chasing mobs path round walls
+import './fauna.js';    // bear, llama, dolphin, squid, turtle (scute, shell), axolotl, frog
+import './support.js';  // classic support: plants, crops, carpets, tracks, doors pop off; hanging vines; tall pairs; settle pass for floating fluids
+import './build.js';    // stairs/slab placement, plaster (concrete), fired clay and glazed tiles, travel chests keep contents, rift chest, recipe unlocks
+import './place.js';    // wall torches/buttons/levers, ladders on the clicked wall, trapdoor halves, snow layers stack, scaffolding reach 6
+import './wonders.js';  // crystal growth, mystery stew, conduit, hush catalyst/shrieker, trial cages + vault seals, bees in hives, heads, urns, effect swirls, falling dripstone
+import './gamepad.js';  // gamepad: sticks, triggers, bumpers, classic console layout

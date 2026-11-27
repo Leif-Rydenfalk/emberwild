@@ -21,11 +21,14 @@ import { planDungeon } from './dungeon.js';
 import { planRuin } from './ruins.js';
 import { planHomestead, planBattlefield, planSiegeCamp, planPlaguePit } from './sites.js';
 import { hash3 } from '../noise.js';
+import { planRuinedGate } from './classic.js';
+import { EMPIRE_PLANNERS, EMPIRE_ELEMENTS } from './empire.js';   // empire seats, outposts, war camps (empires builder)
 
 export const PLANNERS = {
   castle: planCastle, settlement: planVillage, village_ruin: planVillage, manor: planManor, mine: planMine, dungeon: planDungeon,
   tower: planRuin, hall: planRuin, homestead: planHomestead, burned_farmstead: planHomestead,
-  battlefield: planBattlefield, siege_camp: planSiegeCamp, plague_pit: planPlaguePit,
+  battlefield: planBattlefield, siege_camp: planSiegeCamp, plague_pit: planPlaguePit, ruined_gate: planRuinedGate,
+  ...EMPIRE_PLANNERS,
 };
 export const isStructgenKind = k => k in PLANNERS;
 
@@ -47,22 +50,24 @@ export function planFor(site, terrain, seed) {
 }
 
 // ---- composable scene elements (for a region planner such as src/terrain/compose) ----
-// footprint: radius range in blocks; needs: what the land must offer; relations it can take part in;
+// footprint: radius range in blocks (the max is the true extent of everything a build writes, tested); needs: what the land must offer; relations it can take part in;
 // joins: how its edges blend into neighbours.
 export const ELEMENTS = {
-  castle: { footprint: [40, 75], needs: { dry: true, prominence: 'prefer', slope: 'hill ok', biomes: 'any but ocean' }, relations: ['overlooks', 'guards', 'frames', 'leads-to'], joins: { road: 'gate', rubbleFan: true, overgrowth: 'forest', moat: 'flat land' }, living: 0.1 },
-  settlement: { footprint: [30, 50], needs: { dry: true, flat: 14, biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'snowy_tundra', 'desert', 'savanna'] }, relations: ['near-water', 'leads-to', 'below'], joins: { road: 'lanes', fields: true, overgrowth: 'fields' }, living: 1 },
-  village_ruin: { footprint: [30, 50], needs: { dry: true, flat: 14 }, relations: ['near-water', 'leads-to', 'below'], joins: { road: 'lanes', fields: true, overgrowth: 'forest' }, living: 0 },
-  manor: { footprint: [28, 50], needs: { dry: true, flat: 10 }, relations: ['secluded', 'overlooks', 'leads-to'], joins: { road: 'drive', garden: true, overgrowth: 'forest' }, living: 0.05 },
-  homestead: { footprint: [10, 20], needs: { dry: true, flat: 4 }, relations: ['near-water', 'secluded', 'leads-to'], joins: { road: 'path', fields: true }, living: 0.15 },
-  burned_farmstead: { footprint: [12, 20], needs: { dry: true, flat: 4 }, relations: ['near-road'], joins: { ashField: true }, living: 0 },
-  mine: { footprint: [60, 100], needs: { dry: true, depth: 24 }, relations: ['in-hill', 'below'], joins: { spoil: 'downhill', road: 'path' }, living: 0 },
-  dungeon: { footprint: [16, 32], needs: { depth: 14 }, relations: ['below', 'guards'], joins: { entrance: 'surface stair' }, living: 0 },
-  tower: { footprint: [6, 14], needs: { dry: true }, relations: ['overlooks', 'marks'], joins: { rubbleFan: true }, living: 0 },
-  hall: { footprint: [12, 22], needs: { dry: true, flat: 3 }, relations: ['secluded', 'marks'], joins: { rubbleFan: true, overgrowth: 'forest' }, living: 0 },
-  battlefield: { footprint: [18, 38], needs: { dry: true, open: true }, relations: ['below', 'near-road'], joins: { churned: true }, living: 0 },
+  castle: { footprint: [40, 100], needs: { dry: true, prominence: 'prefer', slope: 'hill ok', biomes: 'any but ocean' }, relations: ['overlooks', 'guards', 'frames', 'leads-to'], joins: { road: 'gate', rubbleFan: true, overgrowth: 'forest', moat: 'flat land' }, living: 0.1 },
+  settlement: { footprint: [30, 70], needs: { dry: true, flat: 14, biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'snowy_tundra', 'desert', 'savanna'] }, relations: ['near-water', 'leads-to', 'below'], joins: { road: 'lanes', fields: true, overgrowth: 'fields' }, living: 1 },
+  village_ruin: { footprint: [30, 70], needs: { dry: true, flat: 14 }, relations: ['near-water', 'leads-to', 'below'], joins: { road: 'lanes', fields: true, overgrowth: 'forest' }, living: 0 },
+  manor: { footprint: [28, 45], needs: { dry: true, flat: 10 }, relations: ['secluded', 'overlooks', 'leads-to'], joins: { road: 'drive', garden: true, overgrowth: 'forest' }, living: 0.05 },
+  homestead: { footprint: [14, 32], needs: { dry: true, flat: 4 }, relations: ['near-water', 'secluded', 'leads-to'], joins: { road: 'path', fields: true }, living: 0.15 },
+  burned_farmstead: { footprint: [14, 32], needs: { dry: true, flat: 4 }, relations: ['near-road'], joins: { ashField: true }, living: 0 },
+  mine: { footprint: [60, 102], needs: { dry: true, depth: 24 }, relations: ['in-hill', 'below'], joins: { spoil: 'downhill', road: 'path' }, living: 0 },
+  dungeon: { footprint: [16, 30], needs: { depth: 14 }, relations: ['below', 'guards'], joins: { entrance: 'surface stair' }, living: 0 },
+  tower: { footprint: [8, 26], needs: { dry: true }, relations: ['overlooks', 'marks'], joins: { rubbleFan: true }, living: 0 },
+  hall: { footprint: [12, 26], needs: { dry: true, flat: 3 }, relations: ['secluded', 'marks'], joins: { rubbleFan: true, overgrowth: 'forest' }, living: 0 },
+  battlefield: { footprint: [18, 36], needs: { dry: true, open: true }, relations: ['below', 'near-road'], joins: { churned: true }, living: 0 },
   siege_camp: { footprint: [16, 26], needs: { dry: true }, relations: ['faces'], joins: { trampled: true }, living: 0 },
-  plague_pit: { footprint: [8, 14], needs: { dry: true }, relations: ['outside', 'near-road'], joins: { fence: true }, living: 0 },
+  ruined_gate: { footprint: [8, 16], needs: { any: 'land or shallow sea' }, relations: ['marks', 'near-road'], joins: { scorch: true }, living: 0 },
+  ...EMPIRE_ELEMENTS,
+  plague_pit: { footprint: [8, 24], needs: { dry: true }, relations: ['outside', 'near-road'], joins: { fence: true }, living: 0 },
 };
 // place an element chosen by a scene planner: element { kind, x, z, y?, id?, living?, biome? }, ctx { terrain, seed }
 export function placeFromScene(element, ctx) {

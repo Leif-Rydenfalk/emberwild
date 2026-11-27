@@ -9,6 +9,7 @@ import { makePalette, Decay } from './palette.js';
 import { storyFor } from './story.js';
 import { furnish } from './interior.js';
 import { levelSite } from './arch.js';
+import { under } from './below.js';
 
 // BSP: split rect until leaves are small; returns { leaves, edges (tree) }
 export function bsp(rng, x0, z0, x1, z1, minLeaf = 9, maxLeaf = 18) {
@@ -67,7 +68,14 @@ export function planDungeon(site, T, seed, o = {}) {
   const roles = {};
   roles[entry] = 'guard';
   if (order.length > 1) roles[order[0]] = 'treasury';
-  const pool = rng.shuffle(['cell', 'crypt', 'store', 'spawner', 'spawner', 'library', 'barracks', 'cell', 'crypt', 'kitchen']);
+  const THEMES = {
+    dungeon: ['cell', 'crypt', 'store', 'spawner', 'spawner', 'library', 'barracks', 'cell', 'crypt', 'kitchen'],
+    catacomb: ['crypt', 'crypt', 'crypt', 'store', 'spawner', 'crypt', 'cell', 'library'],
+    refuge: ['barracks', 'store', 'kitchen', 'cellar', 'barracks', 'cell', 'store', 'library'],
+    vault: ['treasury', 'store', 'library', 'spawner', 'crypt', 'store'],
+    cells: ['cell', 'cell', 'cell', 'store', 'barracks', 'spawner', 'crypt'],
+  };
+  const pool = rng.shuffle((THEMES[o.roles] || THEMES.dungeon).slice());
   if (F.altar || rng.chance(0.25)) pool.unshift('ritual');
   for (const i of order) if (!roles[i]) roles[i] = pool.shift() || rng.pick(['cell', 'store', 'crypt']);
   rooms.forEach(r => { r.role = roles[r.i]; });
@@ -99,7 +107,7 @@ export function planDungeon(site, T, seed, o = {}) {
       const inRoom = rooms.some(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
       for (let yy = co.y; yy <= co.y + 2; yy++) c.set(x, yy, z, 0);
       if (inRoom) return;
-      if (co.collapsed && Math.abs(k - (n >> 1)) <= 1) for (let yy = co.y; yy <= co.y + 2; yy++) c.set(x, yy, z, H(x, yy, z, P.seed) < 0.6 ? B.gravel : P.rough(x, yy, z));
+      if (co.collapsed && Math.abs(k - (n >> 1)) <= 1) for (let yy = co.y; yy <= co.y + 2; yy++) c.set(x, yy, z, yy === co.y + 2 && H(x, yy, z, P.seed) < 0.5 ? 0 : B.gravel);   // a cave-in: loose fill, dig through
       if (k % 6 === 3 && H(x, 1, z, P.seed + 3) < 0.5) c.set(x, co.y + 2, z, F.lit ? B.old_lantern : (H(x, 2, z, P.seed) < 0.3 ? B.torch : 0));
       if (co.trap && k === (n >> 1) + 1) { c.set(x, co.y, z, B.pressure_tile); c.set(x, co.y - 1, z, B.blastkeg); c.set(x, co.y - 2, z, B.blastkeg); }
       if (F.webs && H(x, 5, z, P.seed + 4) < 0.08) c.set(x, co.y + 2, z, B.silk_web);
@@ -126,10 +134,18 @@ export function planDungeon(site, T, seed, o = {}) {
     if (!story.living && H(r.i, 3, 3, P.seed) < 0.3 + sev * 0.4) plan.op(r.x0, r.y, r.z0, r.x1, r.y + 1, r.z1, c => { const n = 3 + Math.floor(sev * 8); for (let k = 0; k < n; k++) { const x = r.x0 + Math.floor(H(r.i, k, 1, P.seed) * (r.x1 - r.x0 + 1)), z = r.z0 + Math.floor(H(r.i, k, 2, P.seed) * (r.z1 - r.z0 + 1)); c.soft(x, r.y, z, H(k, r.i, 3, P.seed) < 0.5 ? B.gravel : P.rough(x, r.y, z)); } }, 2);
     if (F.flood && dist[r.i] >= 2) plan.op(r.x0, r.y, r.z0, r.x1, r.y + 1, r.z1, c => c.box(r.x0, r.y, r.z0, r.x1, r.y + 1, r.z1, (x, yy, z) => c.get(x, yy, z) === 0 ? B.water : -1), 2);
   }
+  // corridor aisles through rooms stay open (furniture, cell bars and story debris never seal a way)
+  for (const co of cors) plan.op(co.bb.x0, co.bb.y0, co.bb.z0, co.bb.x1, co.bb.y1, co.bb.z1, c => {
+    for (const [x, z] of co.cells) {
+      const r = rooms.find(q => x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1);
+      if (!r || (x === r.cx && z === r.cz)) continue;
+      for (let yy = Math.max(co.y, r.y); yy <= Math.max(co.y, r.y) + 1; yy++) { const v = c.get(x, yy, z); if (v !== 0 && v !== B.water && v !== -1) c.set(x, yy, z, 0); }
+    }
+  }, 3);
   // treasure: chests are added by furnish('treasury'); the entrance stair to the surface
   const E = rooms[entry];
   if (!o.noEntrance) entrance(plan, E, T, P, D, story, rng.sub(900));
-  plan.palette = P;
+  if (!o.plan) plan.palette = P;
   return plan;
 }
 
@@ -143,7 +159,7 @@ function entrance(plan, E, T, P, D, story, rng) {
     for (let yy = E.y - 1; yy <= top + 3; yy++) for (let a = -1; a <= 3; a++) for (let b2 = -1; b2 <= 3; b2++) {
       const x = ex + a, z = ez + b2, wall = a === -1 || a === 3 || b2 === -1 || b2 === 3;
       if (yy > g + 3) continue;
-      if (wall) { if (yy <= g + (H(x, 0, z, P.seed) < 0.5 ? 2 : 3) && (yy < g || D.keep(x, yy, z, g + 3, g))) c.set(x, yy, z, P.stone(x, yy, z)); else if (yy > g) c.set(x, yy, z, 0); continue; }
+      if (wall) { if (yy < g) { const v = c.get(x, yy, z); if (v !== 0 && v !== B.water) c.set(x, yy, z, P.stone(x, yy, z)); } else if (yy <= g + (H(x, 0, z, P.seed) < 0.5 ? 2 : 3) && D.keep(x, yy, z, g + 3, g)) c.set(x, yy, z, P.stone(x, yy, z)); else if (yy > g) c.set(x, yy, z, 0); continue; }
       if (a === 1 && b2 === 1) { c.set(x, yy, z, yy <= g ? P.trim(x, yy, z) : 0); continue; }
       c.set(x, yy, z, 0);
     }
@@ -152,5 +168,6 @@ function entrance(plan, E, T, P, D, story, rng) {
     c.set(ex + 1, g + 1, ez - 1, 0); c.set(ex + 1, g + 2, ez - 1, 0);
   });
   levelSite(plan, ex - 1, ez - 1, ex + 3, ez + 3, g, { margin: 1, clear: 4, top: null, found: (x, y, z) => P.rough(x, y, z) });
+  under(plan).push({ name: 'dungeon', entry: [ex + 1, g + 1, ez - 1], targets: plan.rooms.map(r => [r.cx, r.y, r.cz]) });
   if (rng.chance(0.5)) { plan.put(ex + 3, g + 1, ez + 4, B.lore_tablet); plan.mark(ex + 3, g + 1, ez + 4, { t: 'lore', kind: 'dungeon' }); }
 }

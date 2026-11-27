@@ -1,46 +1,45 @@
 // Material sound families: every block maps to one family by name (then by its `sound` field), and every
 // family is a small recipe the engine turns into step / dig / break / place / land sounds.
-// Pure data plus one synth function; nothing here touches Web Audio until a sound plays.
+// These are heard all the time, so they are soft, short (40-90 ms) and earthy: a filtered noise body, a
+// gentler texture band above it, a little pitched knock for hard or hollow things, and a faint ring only
+// for glass, ice, metal and crystal. Each family has six seeded micro-variants; no two hits in a row match.
 //
-// Recipe fields (all optional except n):
-//   n      [filter, freq, Q]   the main noise burst ('bandpass' | 'lowpass' | 'highpass')
-//   buf    'white' | 'pink' | 'brown'   the noise colour
-//   dur    seconds of the burst; grains: micro-bursts inside it (crunch), gap: seconds between grains
-//   body   [freq, wave, decay]  a pitched knock (wood, bone, planks)
-//   ring   [freq, ratios[], decay]  a bright ring (metal, glass, crystal, ice)
-//   thump  low sine freq for weight (place, break, land)
-//   slide  [from, to] a pitch slide (mud, fungal, liquids)
-//   sweep  filter end frequency (the burst closes or opens over its length)
-//   v      loudness of the family; soft families (wool, moss) are quieter
+// Recipe fields:
+//   b     [filter, freq, Q]        the noise body (lowpass Q is in dB, as in Web Audio)
+//   t     [filter, freq, Q, gain]  the texture band (optional)
+//   k     [freq, wave, gain, to]   a short pitched knock (optional; `to` slides it)
+//   ring  [freq, ratios, dur, gain] hard, bright materials only
+//   dur   seconds; grains/gap: a soft crunch of several micro-hits; buf: noise colour; v: loudness
+import { MATERIAL_SAMPLES } from './samples.js';
 export const FAMILIES = {
-  stone:      { n: ['bandpass', 1150, 1.3], dur: 0.075, grains: 1, thump: 120, v: 1 },
-  duskstone:  { n: ['bandpass', 700, 1.8], buf: 'pink', dur: 0.085, grains: 1, thump: 85, v: 1.05 },
-  cinder:     { n: ['bandpass', 1350, 0.9], dur: 0.08, grains: 3, gap: 0.018, thump: 100, v: 0.95 },
-  brick:      { n: ['bandpass', 1500, 2.2], dur: 0.065, grains: 1, body: [520, 'triangle', 0.04], thump: 140, v: 0.95 },
-  wood:       { n: ['bandpass', 520, 2.6], buf: 'pink', dur: 0.09, body: [170, 'triangle', 0.09], thump: 95, v: 1 },
-  planks:     { n: ['bandpass', 760, 3.2], buf: 'pink', dur: 0.08, body: [235, 'triangle', 0.08], body2: 365, thump: 110, v: 0.95 },
-  bamboo:     { n: ['bandpass', 1300, 4], dur: 0.05, body: [420, 'triangle', 0.06], v: 0.8 },
-  leaves:     { n: ['highpass', 2200, 0.6], dur: 0.16, grains: 5, gap: 0.03, v: 0.55 },
-  grass:      { n: ['bandpass', 2300, 0.7], buf: 'pink', dur: 0.11, grains: 2, gap: 0.035, v: 0.75 },
-  plant:      { n: ['highpass', 2800, 0.7], dur: 0.08, grains: 3, gap: 0.02, v: 0.45 },
-  dirt:       { n: ['lowpass', 950, 0.8], buf: 'pink', dur: 0.1, grains: 2, gap: 0.03, thump: 90, v: 0.9 },
-  gravel:     { n: ['bandpass', 1450, 0.8], dur: 0.15, grains: 6, gap: 0.022, thump: 100, v: 0.9 },
-  sand:       { n: ['highpass', 1900, 0.6], buf: 'pink', dur: 0.13, grains: 3, gap: 0.03, v: 0.6 },
-  snow:       { n: ['bandpass', 1300, 1.1], buf: 'pink', dur: 0.16, grains: 5, gap: 0.026, sweep: 700, v: 0.65 },
-  ice:        { n: ['bandpass', 2900, 5], dur: 0.05, ring: [1850, [1, 1.47, 2.31], 0.12], thump: 160, v: 0.8 },
-  glass:      { n: ['highpass', 3200, 1.5], dur: 0.05, ring: [2350, [1, 1.58, 2.21], 0.18], v: 0.75 },
-  wool:       { n: ['lowpass', 520, 0.5], buf: 'pink', dur: 0.12, v: 0.55 },
-  metal:      { n: ['bandpass', 1900, 3], dur: 0.04, ring: [510, [1, 2.71, 4.32, 6.1], 0.35], thump: 130, v: 0.85 },
-  crystal:    { n: ['highpass', 4200, 1], dur: 0.035, ring: [1568, [1, 1.5, 2.01, 3.02], 0.55], chime: true, v: 0.65 },
-  bone:       { n: ['bandpass', 1900, 5], dur: 0.04, body: [880, 'triangle', 0.035], grains: 2, gap: 0.03, v: 0.85 },
-  mud:        { n: ['lowpass', 650, 1.4], buf: 'pink', dur: 0.14, slide: [190, 75], sweep: 260, thump: 70, v: 0.9 },
-  moss:       { n: ['lowpass', 1350, 0.6], buf: 'pink', dur: 0.12, grains: 2, gap: 0.04, v: 0.5 },
-  fungal:     { n: ['lowpass', 900, 1.2], buf: 'pink', dur: 0.12, slide: [320, 190], sweep: 420, v: 0.65 },
-  soulsilt:   { n: ['bandpass', 1500, 0.6], buf: 'pink', dur: 0.15, grains: 3, gap: 0.035, slide: [330, 250], whisper: true, v: 0.6 },
-  cloudstone: { n: ['bandpass', 850, 0.5], buf: 'pink', dur: 0.16, sweep: 450, v: 0.6 },
-  water:      { n: ['lowpass', 1800, 0.7], buf: 'pink', dur: 0.22, sweep: 420, slide: [420, 900], bubbles: 2, v: 0.8 },
-  lava:       { n: ['lowpass', 420, 1], buf: 'brown', dur: 0.25, slide: [120, 55], sizzle: true, v: 0.9 },
-  fire:       { n: ['highpass', 2600, 0.8], dur: 0.16, grains: 5, gap: 0.03, v: 0.55 },
+  stone:      { b: ['lowpass', 1300, 0], t: ['bandpass', 2400, 1.2, 0.3], k: [150, 'sine', 0.3], dur: 0.05, v: 1 },
+  duskstone:  { b: ['lowpass', 850, 0], t: ['bandpass', 1700, 1.2, 0.25], k: [108, 'sine', 0.35], dur: 0.055, v: 1 },
+  cinder:     { b: ['lowpass', 1500, 0], t: ['bandpass', 2600, 1, 0.35], k: [130, 'sine', 0.2], dur: 0.05, grains: 2, gap: 0.014, v: 0.95 },
+  brick:      { b: ['lowpass', 1700, 0], t: ['bandpass', 3000, 1.5, 0.28], k: [210, 'triangle', 0.25], dur: 0.045, v: 0.95 },
+  wood:       { b: ['lowpass', 900, 0], t: ['bandpass', 1600, 1.4, 0.22], k: [185, 'triangle', 0.45], dur: 0.06, v: 1 },
+  planks:     { b: ['lowpass', 1150, 0], t: ['bandpass', 2000, 1.6, 0.22], k: [255, 'triangle', 0.4], dur: 0.05, v: 0.95 },
+  bamboo:     { b: ['lowpass', 1600, 0], t: ['bandpass', 2800, 2, 0.25], k: [420, 'triangle', 0.3], dur: 0.04, v: 0.85 },
+  leaves:     { b: ['bandpass', 2200, 0.7], t: ['highpass', 4500, 0, 0.22], dur: 0.08, grains: 3, gap: 0.018, v: 0.6 },
+  grass:      { b: ['bandpass', 1500, 0.6], t: ['highpass', 3600, 0, 0.18], k: [90, 'sine', 0.12], dur: 0.07, grains: 2, gap: 0.02, v: 0.85 },
+  plant:      { b: ['bandpass', 2500, 0.7], t: ['highpass', 5000, 0, 0.15], dur: 0.05, grains: 2, gap: 0.016, v: 0.55 },
+  dirt:       { b: ['lowpass', 700, 0], t: ['bandpass', 1500, 0.8, 0.22], k: [95, 'sine', 0.25], dur: 0.065, grains: 2, gap: 0.016, buf: 'pink', v: 0.95 },
+  gravel:     { b: ['lowpass', 1600, 0], t: ['bandpass', 2800, 1, 0.35], k: [110, 'sine', 0.15], dur: 0.08, grains: 4, gap: 0.014, v: 0.9 },
+  sand:       { b: ['bandpass', 1800, 0.5], t: ['highpass', 4000, 0, 0.18], dur: 0.08, grains: 3, gap: 0.02, v: 0.65 },
+  snow:       { b: ['lowpass', 1400, 0], t: ['bandpass', 2600, 1.5, 0.28], dur: 0.085, grains: 3, gap: 0.02, v: 0.7 },
+  ice:        { b: ['lowpass', 2000, 0], t: ['bandpass', 4000, 2, 0.3], k: [900, 'sine', 0.1], ring: [2200, [1, 1.47], 0.08, 0.05], dur: 0.04, v: 0.8 },
+  glass:      { b: ['lowpass', 2500, 0], t: ['bandpass', 4500, 2, 0.3], ring: [2600, [1, 1.58], 0.1, 0.06], dur: 0.035, v: 0.75 },
+  wool:       { b: ['lowpass', 520, 0], dur: 0.07, buf: 'pink', v: 0.7 },
+  metal:      { b: ['lowpass', 1800, 0], t: ['bandpass', 3500, 2, 0.25], k: [300, 'triangle', 0.2], ring: [620, [1, 2.71, 4.32], 0.18, 0.06], dur: 0.045, v: 0.85 },
+  crystal:    { b: ['lowpass', 2200, 0], t: ['bandpass', 5000, 2, 0.25], ring: [1568, [1, 2.01, 3.02], 0.35, 0.06], chime: true, dur: 0.035, v: 0.7 },
+  bone:       { b: ['lowpass', 1600, 0], t: ['bandpass', 2800, 2.5, 0.3], k: [700, 'triangle', 0.22], dur: 0.04, grains: 2, gap: 0.02, v: 0.85 },
+  mud:        { b: ['lowpass', 450, 0], k: [130, 'sine', 0.35, 70], dur: 0.09, buf: 'brown', v: 0.95 },
+  moss:       { b: ['lowpass', 900, 0], t: ['bandpass', 1800, 0.7, 0.14], dur: 0.07, buf: 'pink', v: 0.7 },
+  fungal:     { b: ['lowpass', 700, 0], k: [220, 'sine', 0.28, 150], dur: 0.08, buf: 'pink', v: 0.75 },
+  soulsilt:   { b: ['bandpass', 1300, 0.5], t: ['highpass', 3500, 0, 0.14], k: [260, 'sine', 0.1, 200], dur: 0.09, grains: 2, gap: 0.025, buf: 'pink', v: 0.7 },
+  cloudstone: { b: ['lowpass', 700, 0], t: ['bandpass', 1400, 0.6, 0.18], dur: 0.09, buf: 'pink', v: 0.7 },
+  water:      { b: ['lowpass', 1200, 0], k: [380, 'sine', 0.1, 700], dur: 0.12, buf: 'pink', sweep: 450, v: 0.8 },
+  lava:       { b: ['lowpass', 380, 0], t: ['highpass', 5000, 0, 0.1], k: [110, 'sine', 0.3, 55], dur: 0.14, buf: 'brown', v: 0.9 },
+  fire:       { b: ['highpass', 2500, 0], dur: 0.07, grains: 3, gap: 0.02, v: 0.55 },
 };
 
 // name rules, checked in order (first match wins); the fallback is the block's `sound` field
@@ -92,52 +91,70 @@ export function familyOf(def) {
 }
 export function familyOfSound(kind) { return BY_SOUND[kind] || (FAMILIES[kind] ? kind : 'stone'); }
 
+// ---------------------------------------------------------------- variants
+// six seeded micro-variants per family: small shifts of filters, length, knock pitch, crunch timing and tilt
+let seed = 0x5eed;
+const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const span = (a, b) => a + rnd() * (b - a);
+export const VARIANTS = {};
+for (const f of Object.keys(FAMILIES)) VARIANTS[f] = Array.from({ length: 6 }, () => ({
+  bf: span(0.85, 1.15), tf: span(0.85, 1.18), d: span(0.85, 1.15), kf: span(0.9, 1.1), tg: span(0.7, 1.3), gap: span(0.8, 1.25), rate: span(0.9, 1.1),
+}));
+const lastPick = {};
+function variant(f) {
+  const l = VARIANTS[f]; let i = (Math.random() * l.length) | 0;
+  if (i === lastPick[f]) i = (i + 1 + ((Math.random() * (l.length - 1)) | 0)) % l.length;
+  lastPick[f] = i; return l[i];
+}
+
 // ---------------------------------------------------------------- synth
 // action: 'step' | 'dig' | 'break' | 'place' | 'land'; o: { vol, pitch, pos, speed: 'sneak'|'walk'|'sprint', height }
 const ACT = {
-  step:  { v: 0.13, p: 1, d: 1, g: 0.6, body: 0.45, ring: 0.25, thump: 0 },
-  dig:   { v: 0.2, p: 0.92, d: 0.8, g: 0.5, body: 0.8, ring: 0.45, thump: 0.15 },
-  break: { v: 0.3, p: 0.78, d: 1.6, g: 2, body: 1, ring: 1, thump: 0.6 },
-  place: { v: 0.26, p: 0.9, d: 1, g: 0.7, body: 1, ring: 0.5, thump: 0.7 },
-  land:  { v: 0.24, p: 0.8, d: 1.3, g: 1, body: 0.9, ring: 0.3, thump: 1 },
+  step:  { v: 0.075, d: 1, tex: 0.7, k: 0.55, ring: 0.3, lp: 0.9, grains: 1 },
+  dig:   { v: 0.1, d: 0.8, tex: 1, k: 0.8, ring: 0.6, lp: 1.1, grains: 1 },
+  break: { v: 0.15, d: 1.5, tex: 1, k: 1, ring: 1, lp: 1, grains: 2 },
+  place: { v: 0.13, d: 0.9, tex: 0.6, k: 1.2, ring: 0.6, lp: 0.75, grains: 1 },
+  land:  { v: 0.1, d: 1.2, tex: 0.6, k: 1.2, ring: 0.3, lp: 0.7, grains: 1 },
 };
-const PENTA = [1, 1.122, 1.26, 1.498, 1.682, 2];
+const PENTA = [1, 1.122, 1.26, 1.498, 1.682];
+// recorded samples first (assets/sfx), the synthesis below only until they have loaded
+const SAMPLE_VOL = { step: 0.16, dig: 0.2, break: 0.3, place: 0.26, land: 0.26 };
+function sampled(A, family, action, o) {
+  const map = MATERIAL_SAMPLES[family]?.[action === 'land' ? 'place' : action];
+  if (!A.bank || !map || !map.every(([n]) => A.bank.has(n))) return false;
+  let vol = o.vol !== undefined ? o.vol * 2 : SAMPLE_VOL[action] || 0.2, rate = o.pitch || 1, lp = 0;
+  if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; lp = 1800; rate *= 0.95; } else if (o.speed === 'sprint') { vol *= 1.2; rate *= 1.04; } }
+  if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.6 + h * 0.08; rate *= 0.9; lp = 3500; }
+  const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, vol);
+  if (!v) return true;
+  A.bank.layers(v, map, { rate, lp }); A.done(v);
+  return true;
+}
 export function materialSound(A, family, action, o = {}) {
-  const m = FAMILIES[family] || FAMILIES.stone, a = ACT[action] || ACT.step, R = Math.random;
-  let vol = (o.vol ?? a.v) * m.v, pitch = (o.pitch ?? 1) * a.p * (0.92 + R() * 0.16), dur = m.dur * a.d;
+  if (sampled(A, family, action, o)) return;
+  const m = FAMILIES[family] || FAMILIES.stone, a = ACT[action] || ACT.step, va = variant(family in FAMILIES ? family : 'stone');
+  const pitch = (o.pitch ?? 1) * va.rate;
+  let vol = (o.vol ?? a.v) * m.v, dur = m.dur * a.d * va.d, lp = a.lp;
   if (action === 'step') {
-    if (o.speed === 'sneak') { vol *= 0.35; dur *= 1.3; pitch *= 0.94; }
-    else if (o.speed === 'sprint') { vol *= 1.3; pitch *= 1.06; dur *= 0.85; }
+    if (o.speed === 'sneak') { vol *= 0.4; dur *= 1.2; lp *= 0.6; }
+    else if (o.speed === 'sprint') { vol *= 1.25; dur *= 0.9; lp *= 1.1; }
   }
-  if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.6 + h * 0.12; dur *= 1 + h * 0.04; }
+  if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.7 + h * 0.1; dur *= 1 + h * 0.03; lp *= 0.9; }
   const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, vol);
   if (!v) return;
-  const t = v.t, [ft, ff, fq] = m.n;
-  const grains = Math.max(1, Math.round((m.grains || 1) * a.g));
-  // shattering glass and ice: a burst of bright shards
-  if (action === 'break' && (family === 'glass' || family === 'ice')) {
-    A.noise(v, t, { type: 'highpass', f: 2600, q: 0.8, dur: 0.35, grains: 9, gap: 0.03, g: 0.9 });
-    for (let k = 0; k < 3; k++) A.ring(v, t + k * 0.045 + R() * 0.03, { f: m.ring[0] * (0.8 + R() * 0.9), ratios: [1, 1.41, 2.3], dur: 0.25, g: 0.18 });
-    A.osc(v, t, { f: 180, to: 90, dur: 0.12, w: 'sine', g: 0.25 });
-    return A.done(v);
+  const t = v.t, grains = (m.grains || 1) * a.grains, gap = (m.gap || 0.02) * va.gap;
+  const [bt, bf, bq] = m.b;
+  A.noise(v, t, { type: bt, f: bf * va.bf * pitch * (bt === 'lowpass' ? lp : 1), q: bq, dur, buf: m.buf || 'pink', grains, gap, to: m.sweep ? m.sweep : 0, g: 1, att: 0.004, rate: pitch });
+  if (m.t && a.tex) { const [tt, tf, tq, tg] = m.t; A.noise(v, t + 0.002, { type: tt, f: tf * va.tf * pitch, q: tq, dur: dur * 0.7, grains: Math.max(1, grains - 1), gap: gap * 1.1, g: tg * a.tex * va.tg, att: 0.003, rate: pitch * 1.05 }); }
+  if (m.k && a.k) { const [kf, kw, kg, kto] = m.k, f = kf * va.kf * pitch; A.osc(v, t, { f, to: kto ? kto * va.kf * pitch : f * 0.8, dur: Math.min(0.09, dur * 1.1), w: kw, g: kg * a.k, att: 0.003, env: 'perc' }); }
+  if (m.ring && a.ring && action !== 'step') {
+    const [rf, ratios, rd, rg] = m.ring, f = m.chime ? rf * PENTA[(Math.random() * PENTA.length) | 0] : rf * pitch * va.kf;
+    A.ring(v, t, { f, ratios, dur: rd * (action === 'break' ? 1.6 : 1), g: rg * a.ring });
   }
-  A.noise(v, t, { type: ft, f: ff * pitch, q: fq, dur, buf: m.buf, grains, gap: (m.gap || 0.03) / Math.sqrt(pitch), to: m.sweep ? m.sweep * pitch : 0, g: 1, rate: pitch });
-  if (m.body && a.body) {
-    A.osc(v, t, { f: m.body[0] * pitch, to: m.body[0] * pitch * 0.82, dur: m.body[2] * a.d, w: m.body[1], g: 0.35 * a.body, att: 0.002 });
-    if (m.body2 && action !== 'step') A.osc(v, t + 0.004, { f: m.body2 * pitch, dur: m.body[2] * 0.8, w: 'sine', g: 0.15 * a.body, att: 0.002 });
+  // the rubble of a broken block settles a moment after the crack; glass and ice shatter softly
+  if (action === 'break' && family !== 'wool' && family !== 'water' && family !== 'lava') {
+    const shards = family === 'glass' || family === 'ice';
+    A.noise(v, t + 0.05 + Math.random() * 0.02, { type: shards ? 'bandpass' : bt, f: shards ? 3800 : bf * 0.8 * va.bf, q: shards ? 1.5 : bq, dur: shards ? 0.22 : dur * 1.2, grains: shards ? 6 : 3, gap: shards ? 0.03 : 0.022, g: 0.45, buf: m.buf || 'pink', rate: pitch * 0.95 });
   }
-  if (m.ring && a.ring) {
-    if (m.chime) { const base = m.ring[0] * PENTA[(R() * PENTA.length) | 0] * (action === 'step' ? 1 : 0.5 + (pitch > 0.9 ? 0.5 : 0)); A.ring(v, t, { f: base, ratios: m.ring[1], dur: m.ring[2] * a.ring * (action === 'break' ? 2 : 1), g: 0.16 * a.ring }); }
-    else A.ring(v, t, { f: m.ring[0] * pitch, ratios: m.ring[1], dur: m.ring[2] * (action === 'break' ? 1.6 : 1), g: 0.2 * a.ring });
-  }
-  if (m.slide) A.osc(v, t, { f: m.slide[0] * pitch, to: m.slide[1] * pitch, dur: dur * 1.2, w: 'sine', g: 0.3, att: 0.01 });
-  if (m.bubbles) for (let k = 0; k < m.bubbles; k++) A.osc(v, t + 0.04 + R() * 0.12, { f: 500 + R() * 500, to: 1100 + R() * 700, dur: 0.05, w: 'sine', g: 0.12 });
-  if (m.sizzle) A.noise(v, t + 0.03, { type: 'highpass', f: 4200, q: 0.6, dur: 0.3, g: 0.25 });
-  if (m.whisper && action !== 'step') A.osc(v, t, { f: 300 * pitch, to: 190 * pitch, dur: 0.5, w: 'sine', g: 0.06, att: 0.08, vib: [5, 6] });
-  const th = (m.thump || 0) * a.thump;
-  if (th) A.osc(v, t, { f: m.thump * pitch * (action === 'land' ? 0.8 : 1), to: m.thump * 0.55, dur: action === 'land' ? 0.16 : 0.09, w: 'sine', g: 0.45 * a.thump, att: 0.003 });
-  // the rubble of a broken block settles after the first crack
-  if (action === 'break' && family !== 'wool' && family !== 'water' && family !== 'lava')
-    A.noise(v, t + 0.06 + R() * 0.03, { type: ft, f: ff * pitch * 0.8, q: fq, dur: dur * 0.8, buf: m.buf, grains: 3, gap: 0.028, g: 0.5, rate: pitch * 0.9 });
   A.done(v);
 }

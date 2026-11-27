@@ -1,26 +1,70 @@
 // Shaped and shapeless crafting, smelting and fuel. Mods push into RECIPES / SMELT at runtime.
 import { BY_NAME as B, ITEMS } from './blocks.js';
 import './gameplay_blocks.js';
+import { balanceFuel, balanceSmelt } from './balance.js';
+import { tag, ensureTags, isTagArray, familyOutput, planksOf, flowerDye, fuelFactor, craftedMaterial } from './materials.js';
+import { addRecipes as addBuildingRecipes } from './building.js';
+import { SMELT_XP } from './enchant.js';
+import { TABLES as COOK } from './cooking.js';
+import * as CLASSIC from './classic/parity.js';
+import { HOOKS } from './registry.js';
 
 export const RECIPES = [];
 export const SMELT = {};
 export const FUEL = {};
+// classic per-input cooking info { xp, s: stations } and per-output experience (src/classic/parity.js fills both)
+export const SMELT_INFO = {};
+export const SMELT_XP_BY_OUT = SMELT_XP;
+COOK.info = SMELT_INFO; COOK.xp = SMELT_XP;
 
-const PLANKS = [B.oak_planks, B.birch_planks, B.pine_planks];
-const LOGS = [B.oak_log, B.birch_log, B.pine_log];
+// Material tags (src/materials.js): a key value may be a tag array (tag('planks')): any member of the tag fits,
+// the way the classic game accepts any planks, any cobble-like, any wool. Tag arrays are live id arrays, so
+// older code that reads keys as id lists keeps working.
+const PLANKS = tag('planks'), LOGS = tag('log'), COBBLE = tag('cobble'), WOOL = tag('wool'), COAL = tag('coal');
 
-// pattern: array of strings; key: char -> id or [ids]
-export function shaped(pattern, key, out, n = 1, src = 'core') { RECIPES.push({ pattern, key, out, n, src }); }
-export function shapeless(ins, out, n = 1, src = 'core') { RECIPES.push({ shapeless: ins, out, n, src }); }
+// Generic id lists written by packages (planks, logs, wool, coal) become tags at registration, and the classic
+// "any X" ingredients of named outputs too; exact-id recipes stay exact (and win over tag recipes, see matchRecipe).
+const TAGIFY_OUT = {
+  kiln: { C: 'cobble' }, brewing_stand: { C: 'cobble' }, bow: { x: 'fibre' }, fishing_rod: { T: 'fibre' }, loom: { S: 'fibre' },
+  candle: { S: 'fibre' }, composter: { S: 'wooden_slab' }, lectern: { S: 'wooden_slab' }, barrel: { S: 'wooden_slab' }, campfire: { C: 'coal', L: 'log' },
+  stone_pickaxe: { M: 'cobble' }, stone_axe: { M: 'cobble' }, stone_shovel: { M: 'cobble' }, stone_sword: { M: 'cobble' }, stone_hoe: { M: 'cobble' }, smoke_oven: { L: 'log' },
+};
+function tagify(v) {
+  if (!Array.isArray(v) || isTagArray(v)) return v;
+  if (v.includes(B.oak_planks) && v.length > 1 && v.every(id => /_planks$/.test(ITEMS[id]?.name || ''))) return PLANKS;
+  if (v.includes(B.oak_log) && v.length > 1 && v.every(id => /_log$/.test(ITEMS[id]?.name || ''))) return LOGS;
+  if (v.includes(43) && v.includes(51)) return WOOL;
+  if (v.includes(B.coal) && v.includes(B.charcoal) && v.length === 2) return COAL;
+  return v;
+}
+function convert(key, out) {
+  const t = TAGIFY_OUT[ITEMS[out]?.name];
+  for (const k in key) { key[k] = tagify(key[k]); if (t?.[k]) key[k] = tag(t[k]); }
+  return key;
+}
+// pattern: array of strings; key: char -> id or [ids] or tag; o.resolve(ids) -> output id (or null: no match)
+const WOOD_SHAPE = { resolve(ids) { return familyOutput(this.out, ids); } };
+const woodShape = (vals, out) => vals.includes(PLANKS) && /^(oak|wooden)_/.test(ITEMS[out]?.name || '') ? WOOD_SHAPE : null;
+// classic patterns may carry blank border rows/columns (' # ' spyglass): trimmed, the grid is matched by its extent
+function trimPattern(p) {
+  const w = Math.max(...p.map(r => r.length)); let rows = p.map(r => r.padEnd(w));
+  while (rows.length && !rows[0].trim()) rows.shift(); while (rows.length && !rows[rows.length - 1].trim()) rows.pop();
+  let a = 0, b = w; while (a < b && rows.every(r => r[a] === ' ')) a++; while (b > a && rows.every(r => r[b - 1] === ' ')) b--;
+  rows = rows.map(r => r.slice(a, b));
+  return rows.join('|') === p.join('|') ? p : rows;
+}
+export function shaped(pattern, key, out, n = 1, src = 'core', o) { pattern = trimPattern(pattern); if (!o?._ref) key = convert(key, out); RECIPES.push(Object.assign({ pattern, key, out, n, src }, o || woodShape(Object.values(key), out))); }
+export function shapeless(ins, out, n = 1, src = 'core', o) { ins = ins.map(tagify); RECIPES.push(Object.assign({ shapeless: ins, out, n, src }, o || woodShape(ins, out))); }
 
-LOGS.forEach((l, i) => shapeless([l], PLANKS[i], 4));
+// any log (log, bark, hewn log, cane bundle) -> 4 planks of its own family
+shapeless([LOGS], B.oak_planks, 4, 'core', { resolve: ids => planksOf(ids.find(Boolean)) ?? null });
 shaped(['P', 'P'], { P: PLANKS }, B.stick, 4);
 shaped(['PP', 'PP'], { P: PLANKS }, B.crafting_table);
-shaped(['C', 'S'], { C: B.coal, S: B.stick }, B.torch, 4);
+shaped(['C', 'S'], { C: COAL, S: B.stick }, B.torch, 4);
 const TOOL_PAT = {
   pickaxe: ['MMM', ' S ', ' S '], axe: ['MM', 'MS', ' S'], shovel: ['M', 'S', 'S'], sword: ['M', 'M', 'S'], hoe: ['MM', ' S', ' S'],
 };
-[[PLANKS, 'wooden'], [[B.cobblestone], 'stone'], [B.iron_ingot, 'iron'], [B.skycrystal, 'skycrystal']].forEach(([m, t]) => {
+[[PLANKS, 'wooden'], [COBBLE, 'stone'], [B.iron_ingot, 'iron'], [B.skycrystal, 'skycrystal']].forEach(([m, t]) => {
   for (const k in TOOL_PAT) shaped(TOOL_PAT[k], { M: m, S: B.stick }, B[`${t}_${k}`]);
 });
 [[B.iron_ingot, 'iron'], [B.skycrystal, 'skycrystal']].forEach(([m, t]) => {
@@ -29,9 +73,9 @@ const TOOL_PAT = {
   shaped(['MMM', 'M M', 'M M'], { M: m }, B[`${t}_leggings`]);
   shaped(['M M', 'M M'], { M: m }, B[`${t}_boots`]);
 });
-shaped(['CCC', 'C C', 'CCC'], { C: B.cobblestone }, B.kiln);
+shaped(['CCC', 'C C', 'CCC'], { C: COBBLE }, B.kiln);
 shaped(['PPP', 'P P', 'PPP'], { P: PLANKS }, B.chest);
-shaped(['WWW', 'PPP'], { W: [43, 44, 45, 46, 47, 48, 49, 50, 51], P: PLANKS }, B.bed);
+shaped(['WWW', 'PPP'], { W: WOOL, P: PLANKS }, B.bed);
 shaped(['PP', 'PP', 'PP'], { P: PLANKS }, B.oak_door, 3);
 shaped(['S S', 'SSS', 'S S'], { S: B.stick }, B.ladder, 3);
 if (B.snowball) shaped(['SS', 'SS'], { S: B.snowball }, B.snow_block);
@@ -57,7 +101,7 @@ shaped(['P', 'T'], { P: B.pumpkin, T: B.torch }, B.jack_lantern);
 shaped(['SXS', 'XSX', 'SXS'], { S: B.spore_sac, X: B.sand }, B.blastkeg);
 shaped(['WWW'], { W: B.wheat }, B.bread);
 shaped(['SS', 'SS'], { S: B.string }, B.white_wool);
-shapeless([B.white_wool, B.red_flower], B.red_wool);
+shapeless([B.white_wool, B.red_flower], B.red_wool);   // the dye-free classic shortcuts stay exact
 shapeless([B.white_wool, B.yellow_flower], B.yellow_wool);
 shapeless([B.white_wool, B.azurite], B.blue_wool);
 shapeless([B.white_wool, B.coal], B.black_wool);
@@ -94,10 +138,29 @@ Object.assign(SMELT, {
 Object.assign(FUEL, { [B.coal]: 8, [B.lava_bucket]: 100, [B.stick]: 0.5, [B.blastkeg]: 0, [B.bookshelf]: 1.5, [B.oak_sapling]: 0.5 });
 for (const p of [...PLANKS, ...LOGS, B.crafting_table, B.chest, B.ladder, B.oak_fence]) FUEL[p] = 1.5;
 
-const matches = (k, id) => Array.isArray(k) ? k.includes(id) : k === id;
+// lists: tag arrays carry their Set; plain lists get one cached (rebuilt if the list's length changes)
+const setOf = k => k.set || (k._sn === k.length ? k._s : (k._sn = k.length, k._s = new Set(k)));
+const matches = (k, id) => Array.isArray(k) ? (k.length < 4 ? k.includes(id) : setOf(k).has(id)) : k === id;
+// exact: every key is one id (a specific recipe); generic recipes (lists, tags) only win when no exact one fits
+const isExact = r => (r.shapeless || Object.values(r.key)).every(v => !Array.isArray(v));
+const cellsOf = r => r.shapeless ? r.shapeless.length : r.pattern.join('').replace(/ /g, '').length;
 
-// grid: array of item ids (0 empty), w x w. Returns {out, n} or null.
+// recipes by cell count, in RECIPES order (rebuilt when the list changes: length, first or last entry)
+let IDX = null, idxKey = '';
+export function invalidateRecipes() { IDX = null; }
+function bucket(n) {
+  const key = RECIPES.length + ':' + (RECIPES[0]?.out) + ':' + (RECIPES[RECIPES.length - 1]?.out);
+  if (!IDX || key !== idxKey) {
+    IDX = []; idxKey = key;
+    for (const r of RECIPES) { if (r._cells === undefined) { r._cells = cellsOf(r); r._exact = isExact(r); } (IDX[r._cells] ||= []).push(r); }
+  }
+  return IDX[n] || [];
+}
+// grid: array of item ids (0 empty), w x w. Returns the recipe ({out, n, ...}) or null. A recipe with a
+// resolver (family planks, family shapes, flower dyes) comes back as a copy with its resolved `out`.
+// Cost: one pass over the recipes, skipping on cell count and size before any key test.
 export function matchRecipe(grid, w) {
+  finalizeRecipes();
   let minx = w, miny = w, maxx = -1, maxy = -1;
   const ids = [];
   for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
@@ -108,28 +171,172 @@ export function matchRecipe(grid, w) {
   }
   if (!ids.length) return null;
   const gw = maxx - minx + 1, gh = maxy - miny + 1;
-  for (const r of RECIPES) {
-    if (r.shapeless) {
-      if (r.shapeless.length !== ids.length) continue;
-      const left = ids.slice();
-      let ok = true;
-      for (const k of r.shapeless) { const j = left.findIndex(id => matches(k, id)); if (j < 0) { ok = false; break; } left.splice(j, 1); }
-      if (ok) return r;
-      continue;
-    }
-    const ph = r.pattern.length, pw = Math.max(...r.pattern.map(s => s.length));
-    if (pw !== gw || ph !== gh) continue;
-    for (const mirror of [false, true]) {
-      let ok = true;
-      for (let y = 0; y < gh && ok; y++) for (let x = 0; x < gw && ok; x++) {
-        const ch = (r.pattern[y][mirror ? pw - 1 - x : x] || ' ');
-        const id = grid[(y + miny) * w + x + minx];
-        if (ch === ' ') { if (id) ok = false; }
-        else if (!id || !matches(r.key[ch], id)) ok = false;
-      }
-      if (ok) return r;
-    }
+  let generic = null;
+  for (const r of bucket(ids.length)) {
+    if (!r._exact && generic) continue;
+    if (!fits(r, grid, w, ids, minx, miny, gw, gh)) continue;
+    let hit = r;
+    if (r.resolve) { const out = r.resolve(ids); if (out === null || out === undefined) continue; if (out !== r.out) hit = Object.assign(Object.create(r), { out }); }
+    if (r._exact) return hit;
+    generic = hit;
   }
-  return null;
+  return generic;
+}
+function fits(r, grid, w, ids, minx, miny, gw, gh) {
+  if (r.shapeless) {
+    if (r.shapeless.length !== ids.length) return false;
+    const left = ids.slice();
+    for (const k of r.shapeless) { const j = left.findIndex(id => matches(k, id)); if (j < 0) return false; left.splice(j, 1); }
+    return true;
+  }
+  const ph = r.pattern.length, pw = r._pw ??= Math.max(...r.pattern.map(s => s.length));
+  if (pw !== gw || ph !== gh) return false;
+  for (const mirror of [false, true]) {
+    let ok = true;
+    for (let y = 0; y < gh && ok; y++) for (let x = 0; x < gw && ok; x++) {
+      const ch = (r.pattern[y][mirror ? pw - 1 - x : x] || ' ');
+      const id = grid[(y + miny) * w + x + minx];
+      if (ch === ' ') { if (id) ok = false; }
+      else if (!id || !matches(r.key[ch], id)) ok = false;
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+// does this one recipe take this grid (ignores priority and resolvers)
+export function recipeFits(r, grid, w) {
+  let minx = w, miny = w, maxx = -1, maxy = -1; const ids = [];
+  for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) { const id = grid[y * w + x]; if (!id) continue; ids.push(id); minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); }
+  return ids.length > 0 && fits(r, grid, w, ids, minx, miny, maxx - minx + 1, maxy - miny + 1);
+}
+// the crafted stack for a grid of stacks (null when nothing matches): tools, weapons and armour carry the
+// material they were made of (stack.mat, src/materials.js); everything else is a plain stack
+export function craftResult(stacks, w) {
+  const r = matchRecipe(stacks.map(s => s?.id || 0), w); if (!r) return null;
+  const st = { id: r.out, n: r.n };
+  const mat = craftedMaterial(r.out, stacks.filter(Boolean)); if (mat) st.mat = mat;
+  if (ITEMS[r.out]?.durability) st.dmg = 0;
+  for (const f of HOOKS.craft) f(st, stacks);   // the inputs' essence and the place it was made in (src/magic/aura.js)
+  return st;
 }
 export const itemName = (id) => ITEMS[id]?.display || '?';
+
+// every log of every wood family smelts to charcoal (classic: logs, not planks), and charcoal is fuel
+export function registerLogSmelting() {
+  for (const id in ITEMS) {
+    const d = ITEMS[id];
+    if (d && d.isBlock && /(_log|_stem|_wood)$/.test(d.name) && !/stripped_/.test(d.name) && B.charcoal) SMELT[id] = B.charcoal;
+  }
+  if (B.charcoal) FUEL[B.charcoal] = 8;
+  balanceSmelt(SMELT, B);   // raw metal and ore blocks to ingots (src/balance.js)
+  balanceFuel(FUEL, B);   // classic burn times by name (src/balance.js); TNT is no fuel
+}
+registerLogSmelting();
+
+// ---------------------------------------------------------------- finalize (after every package, flora and import block exists)
+// Runs once per registry size (main.js calls it at boot; matchRecipe calls it lazily, so tests and mods are
+// covered): refreshes the tags, adds the WP7 building recipes, the stone family sets, flower dyes, and smelting
+// and fuel by material. Every step only adds what is missing, so it is idempotent.
+let finN = -1, finT = -1e9, finR = -1;
+const api = () => ({ matchRecipe, recipeFits, invalidateRecipes, shaped, shapeless, RECIPES, SMELT, SMELT_INFO, SMELT_XP_BY_OUT, FUEL });
+export let CLASSIC_STATS = null;
+const now = () => globalThis.performance?.now?.() ?? Date.now();
+// force: check the registry now (otherwise at most once a second: counting the registry is the only cost)
+// classic 9 <-> 1 storage blocks, by name, for every pair that exists (raw ores, metals, gems, coal, slime-like...)
+const STORAGE = [['raw_iron', 'raw_iron_block'], ['raw_gold', 'raw_gold_block'], ['raw_copper', 'raw_copper_block'], ['copper_ingot', 'copper_block'],
+  ['coal', 'coal_block'], ['verdant', 'verdant_block'], ['emerald', 'emerald_block'], ['glimmer_dust', 'glimmer_block'], ['redstone', 'redstone_block'],
+  ['embersteel_ingot', 'embersteel_block'], ['wheat', 'hay_bale'], ['bone_meal', 'bone_block'], ['dried_kelp', 'dried_kelp_block'], ['slime_ball', 'slime_block'],
+  ['iron_nugget', 'iron_ingot'], ['gold_nugget', 'gold_ingot'], ['amethyst_shard', 'amethyst_block']];
+function addStorageBlocks() {
+  for (const [i, b] of STORAGE) {
+    const ii = B[i], bb = B[b]; if (ii === undefined || bb === undefined) continue;
+    if (!RECIPES.some(r => r.out === bb && r.pattern && r.pattern.join('') === 'III' + 'III' + 'III')) shaped(['III', 'III', 'III'], { I: ii }, bb, 1, 'storage');
+    if (!RECIPES.some(r => r.out === ii && r.shapeless && r.shapeless.length === 1)) shapeless([bb], ii, 9, 'storage');
+  }
+}
+export function finalizeRecipes(force = false) {
+  if (!force && finN >= 0 && now() - finT < 1000) return false;
+  finT = now();
+  const n = Object.keys(B).length; if (n === finN && RECIPES.length === finR) return false;
+  if (n === finN && finR >= 0 && RECIPES.length > finR) {   // only recipes were added (packages load late): check just those
+    if (!globalThis.__ewNoClassic) CLASSIC_STATS = CLASSIC.apply(api(), { since: finR });
+    finR = RECIPES.length; invalidateRecipes(); return true;
+  }
+  finN = n; ensureTags();
+  addBuildingRecipes({ shaped, shapeless, RECIPES, SMELT, FUEL });
+  addStoneFamilies();
+  addStorageBlocks();
+  if (B.red_dye !== undefined && !RECIPES.some(r => r.src === 'materials:dye')) shapeless([tag('flower')], B.red_dye, 1, 'materials:dye', { resolve: ids => flowerDye(ids[0]) ?? null });
+  materialSmeltAndFuel();
+  for (const r of RECIPES) delete r._cells;   // key lists may have changed
+  invalidateRecipes();
+  // the classic game's recipes, smelting, stonecutting and fuel win (src/classic); globalThis.__ewNoClassic skips (audits)
+  if (!globalThis.__ewNoClassic) CLASSIC_STATS = CLASSIC.apply(api());
+  finR = RECIPES.length;
+  return true;
+}
+
+// Every stone family gets the classic set where its forms exist (names from the registry, importer included):
+// polished (2x2), bricks (2x2 of polished, else of the stone), tiles (2x2 of bricks), cut (2x2), chiseled/carved
+// (2 slabs), pillar (2 high), cracked (smelt), smooth (smelt), mossy (+ vine or moss), slabs, stairs and walls
+// for every form. The stonecutter (src/stonecut.js) derives its 1:1 cuts and 1 -> 2 slabs from the same names.
+// shape base names that differ from the block (the importer's STONE_MATS): stone -> plain_stone_*, stone_bricks -> stone_slab
+const SHAPE_BASE = { stone: 'plain_stone' }, SLAB_OF = { stone_bricks: 'stone_slab' };
+const stemOf = n => n.replace(/_bricks$/, '_brick').replace(/_tiles$/, '_tile').replace(/_block$/, '');
+export function stoneForms(n) {
+  const s = SHAPE_BASE[n] || stemOf(n), self = SHAPE_BASE[n] ? s : n, pick = (...c) => c.find(x => x && B[x] !== undefined && !ITEMS[B[x]].hidden && x !== n);
+  return {
+    slab: SLAB_OF[n] ? pick(SLAB_OF[n]) : pick(self + '_slab', s + '_slab'),
+    stairs: pick(self + '_stairs_0', s + '_stairs_0', n + '_stairs_0'), wall: pick(self + '_wall', s + '_wall', n + '_wall'),
+  };
+}
+function addStoneFamilies() {
+  const produced = new Set(RECIPES.map(r => r.out)), src = 'stone';
+  const ok = o => o !== undefined && !produced.has(o) && !ITEMS[o]?.hidden;
+  const S = (pat, key, on, k = 1) => { const o = B[on]; if (!ok(o) || Object.values(key).some(v => v === undefined)) return; shaped(pat, key, o, k, src); produced.add(o); };
+  const L = (ins, on, k = 1) => { const o = B[on]; if (!ok(o) || ins.some(v => v === undefined)) return; shapeless(ins, o, k, src); produced.add(o); };
+  const smelt = (a, b) => { if (B[a] !== undefined && B[b] !== undefined && SMELT[B[a]] === undefined) SMELT[B[a]] = B[b]; };
+  const forms = tag('stone').map(id => ITEMS[id]).filter(d => d && d.isBlock && d.shape === 'cube' && !d.hidden).map(d => d.name);
+  for (const n of ['copper_block', 'tarnished_copper', 'weathered_copper', 'verdigris_copper', 'red_sand']) if (B[n] !== undefined) forms.push(n);
+  const MOSS = tag('moss');
+  for (const n of forms) {
+    const st = stemOf(n), base = !/^(polished|smooth|cut|chiseled|carved|cracked|mossy|cobbled)_/.test(n) && !/_(bricks|tiles|pillar)$/.test(n);
+    const root = n.replace(/_?stone$/, '');
+    if (base) {
+      S(['SS', 'SS'], { S: B[n] }, 'polished_' + n, 4);
+      const pol = B['polished_' + n] !== undefined ? B['polished_' + n] : B[n];
+      for (const b of [n + '_bricks', root && root + '_bricks']) if (b && b !== n) S(['SS', 'SS'], { S: pol }, b, 4);
+      const br = [n + '_bricks', root + '_bricks'].find(b => B[b] !== undefined);
+      if (br) for (const t of [n + '_tiles', root + '_tiles']) S(['SS', 'SS'], { S: B[br] }, t, 4);
+      S(['SS', 'SS'], { S: B[n] }, 'cut_' + st, 4);
+      smelt(n, 'smooth_' + n); smelt(n, 'smooth_' + st);
+    }
+    smelt(n, 'cracked_' + n);
+    L([B[n], MOSS], 'mossy_' + n);
+    const f = stoneForms(n);
+    for (const p of ['chiseled_', 'carved_']) S(['S', 'S'], { S: B[f.slab] ?? B[n] }, p + n, 1);
+    for (const p of [n + '_pillar', st + '_pillar', root + '_pillar']) S(['S', 'S'], { S: B[n] }, p, 2);
+    if (f.slab) S(['MMM'], { M: B[n] }, f.slab, 6);
+    if (f.stairs) S(['M  ', 'MM ', 'MMM'], { M: B[n] }, f.stairs, 4);
+    if (f.wall) S(['MMM', 'MMM'], { M: B[n] }, f.wall, 6);
+  }
+  S(['SS', 'SS'], { S: B.red_sand }, 'red_sandstone', 1);
+}
+
+// smelting and fuel by tag: every sand melts to glass, every log burns to charcoal; wood fuel by material
+// (dense, resinous woods burn up to 10% longer; oak is the classic number), wool and saplings classic
+function materialSmeltAndFuel() {
+  for (const id of tag('sand')) if (B.glass !== undefined) SMELT[id] ??= B.glass;
+  for (const id of tag('log')) if (B.charcoal !== undefined && SMELT[id] === undefined) SMELT[id] = B.charcoal;
+  const r2 = v => +v.toFixed(2);
+  // classic first (Leif: the game's systems exactly as the classic one, advanced systems later): every log and planks
+  // burns 1.5 items; materials.fuelFactor (+-10% by density) is kept for that later round
+  for (const id of tag('log')) FUEL[id] = 1.5;
+  for (const id of tag('planks')) FUEL[id] = 1.5;
+  for (const id of tag('wooden_slab')) FUEL[id] ??= 0.75;
+  for (const id of tag('wool')) FUEL[id] ??= 0.5;
+  for (const id of tag('carpet')) FUEL[id] ??= 0.335;
+  for (const id of tag('sapling')) FUEL[id] ??= 0.5;
+  balanceSmelt(SMELT, B);
+  balanceFuel(FUEL, B);   // the classic table by name still wins
+}

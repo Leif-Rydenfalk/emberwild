@@ -12,6 +12,7 @@ export const TP = {
   withering: true,       // war (ash fields, craters) and plague (blighted woods) zones
   features: true,
   compose: true,
-  crystal: true,         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
+  crystal: true,
+  caves: true,           // caves v7 (terrain/caves.js)         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
   vegetation: true,      // debug: false renders bare terrain + features        // 3D natural-feature registry (arches, spires, geodes, ...)
 };

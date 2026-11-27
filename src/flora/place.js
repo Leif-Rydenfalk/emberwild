@@ -277,16 +277,27 @@ function writeAnchor(ctx, a) {
       const y = a.ay + col[i], id = col[i + 1];
       if (col[i] >= 2 && LEAFY[id]) shade = 1;
       if (col[i + 2]) ctx.set(ctx.lx, y, ctx.lz, id, true);
-      else { const o = ctx.get(ctx.lx, y, ctx.lz); if (o === 0 || (o > 0 && SOFT[o])) ctx.set(ctx.lx, y, ctx.lz, id, false); }
+      else {
+        const o = ctx.get(ctx.lx, y, ctx.lz);
+        if (o === 0 || (o > 0 && SOFT[o])) {
+          // a ground plant from a model (mushroom on a stump, moss on a log) needs something solid under it
+          if (GROUNDP[id]) { const u = ctx.get(ctx.lx, y - 1, ctx.lz); if (!(u > 0 && SUPPORT[u])) continue; }
+          ctx.set(ctx.lx, y, ctx.lz, id, false);
+        }
+      }
     }
   }
   return shade;
 }
 // lookup tables (built lazily: other modules may register blocks after flora)
-let LEAFY = null, SOFT = null, tablesLen = 0;
+let LEAFY = null, SOFT = null, GROUNDP = null, SUPPORT = null, tablesLen = 0;
 function tables() {
-  LEAFY = new Uint8Array(4096); SOFT = new Uint8Array(4096);
-  for (const d of BLOCKS) if (d) { if (isLeafDef(d)) LEAFY[d.id] = 1; if (d.replaceable && !d.liquid) SOFT[d.id] = 1; }
+  LEAFY = new Uint8Array(4096); SOFT = new Uint8Array(4096); GROUNDP = new Uint8Array(4096); SUPPORT = new Uint8Array(4096);
+  for (const d of BLOCKS) if (d) {
+    if (isLeafDef(d)) LEAFY[d.id] = 1; if (d.replaceable && !d.liquid) SOFT[d.id] = 1;
+    if (!d.liquid && !d.climb && (d.shape === 'cross' || (d.shape === 'boxes' && d.solid === false))) GROUNDP[d.id] = 1;   // stands on the ground
+    if (!d.liquid && d.solid !== false && d.shape !== 'cross' && d.shape !== 'none') SUPPORT[d.id] = 1;
+  }
 }
 
 // Per 16x16 block: every anchor (giant, tree, feature) and patch centre that can reach any column of

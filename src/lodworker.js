@@ -33,7 +33,15 @@ const c8 = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
 
 // x0,z0: tile corner (blocks), size: tile edge (blocks). box: sample cell centres (stepped columns),
 // else cell corners (faceted heightfield). Texel (ti, tj) is cell/vertex (ti - 1, tj - 1).
+// sampleSteps is a generator that yields every few samples (the main-thread fallback runs it in
+// small time slices); sampleTile runs it to the end (worker).
 export function sampleTile(sample, x0, z0, size, box) {
+  const it = sampleSteps(sample, x0, z0, size, box);
+  let r;
+  while (!(r = it.next()).done);
+  return r.value;
+}
+export function* sampleSteps(sample, x0, z0, size, box) {
   const t0 = performance.now();
   const s = size / N, G = T, off = box ? 0.5 : 0;
   const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G);
@@ -44,6 +52,7 @@ export function sampleTile(sample, x0, z0, size, box) {
     if (wet && h > q.water - 1) h = q.water - 1;
     hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0;
     rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
+    if ((k & 3) === 3) yield;
   }
   // cells of 8..64 blocks: rivers are narrower than a cell, so dry valley-floor samples probe 4 nearby
   // points and turn wet when one hits water (keeps rivers continuous out to ~8 km)
@@ -57,12 +66,30 @@ export function sampleTile(sample, x0, z0, size, box) {
         const q = sample(x + dx, z + dz);
         if (q.water > q.h) { wet2.push(k, q.water, q.ice ? 1 : 0, q.r, q.g, q.b); break; }
       }
+      yield;
     }
     for (let n = 0; n < wet2.length; n += 6) {
       const k = wet2[n], w = wet2[n + 1];
       ww[k] = w + 0.88; icy[k] = wet2[n + 2];
       if (hh[k] > w) hh[k] = w;
       rgb[k * 3] = wet2[n + 3]; rgb[k * 3 + 1] = wet2[n + 4]; rgb[k * 3 + 2] = wet2[n + 5];
+    }
+  }
+  // cells of 4+ blocks: a dry sample with 3-4 wet neighbours is a sub-cell feature (sea stack, islet, a pier
+  // of rock); drawn at cell size it becomes a fat pillar, so it turns to water like its surroundings
+  if (s >= 4) {
+    const fix = [];
+    for (let j = 1; j < G - 1; j++) for (let i = 1; i < G - 1; i++) {
+      const k = j * G + i;
+      if (ww[k] >= 0) continue;
+      let n = 0, w = 0, h = 0, kw = -1;
+      for (const o of [1, -1, G, -G]) if (ww[k + o] >= 0) { n++; w += ww[k + o]; h += hh[k + o]; kw = k + o; }
+      if (n >= 3) fix.push(k, w / n, h / n, kw);
+    }
+    for (let f = 0; f < fix.length; f += 4) {
+      const k = fix[f], kw = fix[f + 3];
+      ww[k] = fix[f + 1]; hh[k] = Math.min(hh[k], fix[f + 2]); icy[k] = icy[kw];
+      rgb[k * 3] = rgb[kw * 3]; rgb[k * 3 + 1] = rgb[kw * 3 + 1]; rgb[k * 3 + 2] = rgb[kw * 3 + 2];
     }
   }
   // colour: slope -> rock and a little darker, high + flat -> snow
@@ -84,6 +111,7 @@ export function sampleTile(sample, x0, z0, size, box) {
     data[k * 4 + 3] = icy[k];
     const top = Math.max(h, ww[k]);
     if (h < minY) minY = h; if (top > maxY) maxY = top;
+    if (i === G - 1) yield;
   }
   return { data, minY, maxY, ms: performance.now() - t0 };
 }
@@ -96,8 +124,12 @@ if (IS_WORKER) {
     busy = false;
     const job = queue.shift();
     if (!job || !gen) return;
-    const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box);
-    self.postMessage({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
+    try {
+      const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box);
+      self.postMessage({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
+    } catch (err) {                                   // never stall the queue on one bad tile
+      self.postMessage({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) });
+    }
     kick();
   };
   const kick = () => { if (!busy && queue.length) { busy = true; setTimeout(step, 0); } };

@@ -115,11 +115,11 @@ export const FEATURE_TYPES = [
         cv.set(x, y, z, hash3(x, y, z, 12) < 0.55 ? B.dirt : hash3(x, y, z, 13) < 0.5 ? log : B.gravel);
       }
     } },
-  { name: 'geode', cell: 900, p: 0.06, r: 12, under: true,   // buds belong to crystal networks (crystal.js)
+  { name: 'geode', cell: 400, p: 0.35, r: 12, under: true,   // buried, classic frequency (smooth basalt, calcite, crystal)
     fits: (c) => c.h > 50 && c.water < 0,
     build(cv, f, g) {
-      // 8-20 across, crystal-lined hollow; about a third broke open at the surface
-      const r = rngOf(f.id, g.seed), R = 4 + r() * 6, open = r() < 0.35;
+      // 8-20 across, crystal-lined hollow; buried (a scene may crack one open at the surface)
+      const r = rngOf(f.id, g.seed), R = 4 + r() * 6, open = f.open === true && r() < 2;   // buried unless a scene opens it
       const cy = open ? f.y - Math.round(R * 0.35) : 14 + Math.floor(r() * Math.max(1, Math.min(70, f.y - 30)));
       for (let x = Math.floor(f.x - R - 1); x <= f.x + R + 1; x++) for (let z = Math.floor(f.z - R - 1); z <= f.z + R + 1; z++) {
         if (!cv.in(x, z)) continue;
@@ -128,7 +128,7 @@ export const FEATURE_TYPES = [
           const d = Math.hypot(x - f.x, (y - cy) * 1.1, z - f.z) + (hash3(x, y, z, 14) - 0.5) * 0.8;
           if (d > R) continue;
           if (open && y > top - 1 && d > R - 2.2) { cv.set(x, y, z, 0); continue; }          // cracked shell at the surface
-          let b = d > R - 1 ? B.polished_duskstone : d > R - 2 ? B.cloudstone : d > R - 3.2 ? B.cave_crystal : 0;
+          let b = d > R - 1 ? (B.smooth_basalt ?? B.polished_duskstone) : d > R - 2 ? (B.calcite ?? B.cloudstone) : d > R - 3.2 ? B.cave_crystal : 0;
           if (b === 0 && d > R - 4.2 && hash3(x, y, z, 15) < 0.35) b = B.crystal_cluster;   // clusters all over the inner wall
           if (b === 0 && y > top) continue;
           cv.set(x, y, z, b);

@@ -11,19 +11,20 @@ export class ModHost {
     this.loaded = new Map(); this.errors = new Map(); this.hashes = new Map(); this.disposers = new Map();
     this.hooks = { tick: [], place: [], break: [], use: [], chat: [], worldgen: [] };
     this.commands = {}; this.structures = {};
-    this.nextBlock = 300; this.nextItem = 3000;
+    this.nextBlock = 300; this.nextItem = 5000;   // 2100-3999 belong to imported-world blocks
     this.blockIds = {};               // stable ids by name across reloads
     this.timer = null;
   }
-  start() { this.poll(); this.timer = setInterval(() => this.poll(), 2000); }
+  start() { this.poll(); // every 2 s while developing mods (?dev), every 30 s otherwise: Leif's link from China is slow and lossy
+    this.timer = setInterval(() => this.poll(), /[?&]dev\b/.test(location.search) ? 2000 : 30000); }
   async poll(force) {
     let list;
-    try { list = await (await fetch('mods/index.json', { cache: 'no-store' })).json(); } catch { return; }
+    try { list = await (await fetch('mods/index.json', { cache: 'no-cache' })).json(); } catch { return; }
     const files = list.mods || list;
     for (const f of [...this.loaded.keys()]) if (!files.includes(f)) this.unload(f);
     for (const f of files) {
       try {
-        const src = await (await fetch('mods/' + f, { cache: 'no-store' })).text();
+        const src = await (await fetch('mods/' + f, { cache: 'no-cache' })).text();
         const h = hash(src);
         if (!force && this.hashes.get(f) === h) continue;
         this.hashes.set(f, h);

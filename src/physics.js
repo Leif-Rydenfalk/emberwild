@@ -21,7 +21,7 @@ function gather(world, bb, out) {
   const x0 = Math.floor(bb[0]) - 1, y0 = Math.floor(bb[1]) - 1, z0 = Math.floor(bb[2]) - 1;
   const x1 = Math.floor(bb[3]) + 1, y1 = Math.floor(bb[4]) + 1, z1 = Math.floor(bb[5]) + 1;
   for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-    const b = world.get(x, y, z);
+    const b = world.getRaw ? world.getRaw(x, y, z) : world.get(x, y, z);   // raw: facing variants carry rotated boxes
     if (b === 0) continue;
     const d = b < 0 ? BLOCKS[1] : BLOCKS[b];
     const boxes = collideBoxes(d);
@@ -84,12 +84,13 @@ export function raycast(world, o, d, maxDist, filter) {
   let ty = d.y > 0 ? (y + 1 - o.y) * tdy : (o.y - y) * tdy;
   let tz = d.z > 0 ? (z + 1 - o.z) * tdz : (o.z - z) * tdz;
   for (let i = 0; i < 200; i++) {
-    const b = world.get(x, y, z);
-    if (b > 0) {
-      const def = BLOCKS[b];
+    const raw = world.getRaw ? world.getRaw(x, y, z) : world.get(x, y, z);
+    if (raw > 0) {
+      // def of the stored id (rotated boxes of facing variants); id = the base id gameplay compares
+      const def = BLOCKS[raw], b = def?.orientBase ?? raw;
       if (filter(def, b)) {
         const hit = rayBoxes(o, d, x, y, z, pickBoxes(def));
-        if (hit && hit.t <= maxDist) return { x, y, z, id: b, def, n: hit.n, t: hit.t, p: hit.p };
+        if (hit && hit.t <= maxDist) return { x, y, z, id: b, rawId: raw, def, n: hit.n, t: hit.t, p: hit.p };
       }
     }
     let t;
