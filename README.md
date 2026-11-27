@@ -95,6 +95,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - README screenshots: render on debian with `tools/readme-shots.mjs` (ops-1 headless crashes).
 
 **Gameplay**
+- Ore quality by depth (Leif): ores and coal get better the deeper and harder to obtain they are, with more effects and better (and some worse) properties shaped by their environment (depth, biome, realm, heat, water, evil or magic nearby); feeds the per-item material stats.
 - HUD layout (Leif, later): overlays collide (effect tiles cover the achievement/advancement toasts); one layout system that stacks top-right items (effects, toasts, recipe unlocks, pickup text) without overlap, adapting to screen size.
 - Pickup text (Leif, for when usage resets): a short message when you pick something up, e.g. "1x Iron Ore" (stacked/merged when several).
 - Mobs (Leif, 2026-11-27, for when usage resets): zombie arms point the wrong way (classic: arms stretched forward); zombies are silent while approaching (need idle groans and footsteps as they come); monster faces look friendly and cute (smiles): make hostile mobs menacing (no smiles, dark eyes, scowls); villagers and pillagers need classic-style textures with big noses.
