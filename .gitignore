@@ -34,3 +34,4 @@ Thumbs.db
 # lane state that changes every cycle
 agent/*.lock
 agent/LOCK.expired-*
+emberwild-local.tar.gz
