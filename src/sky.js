@@ -91,7 +91,7 @@ void main(){
     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
     if (t1 > 0.0) {
       t1 = min(t1, t0 + 900.0);
-      const int N = 18; float dt = (t1 - t0) / float(N);
+      const int N = 12; float dt = (t1 - t0) / float(N);
       float j = fract(sin(dot(gl_FragCoord.xy + frame * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
       vec3 acc = vec3(0.0); float tr = 1.0;
       float ph = 0.6 + 1.2 * pow(max(dot(d, sunDir), 0.0), 6.0);           // silver lining toward the sun
@@ -424,7 +424,9 @@ export class Sky {
       this.volQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: u, vertexShader: VOL_V, fragmentShader: VOL_F, depthTest: false, depthWrite: false }));
       this.volQuad.frustumCulled = false; this.volScene = new THREE.Scene(); this.volScene.add(this.volQuad); this._db = new THREE.Vector2();
     }
-    const db = renderer.getDrawingBufferSize(this._db), k = this.game?.mobile ? 0.125 : 0.25;
+    // every other frame at an eighth of the screen (a quarter of the pixels of v0.38: 'other' was 20 ms on the M1)
+    if ((this._volN = (this._volN || 0) + 1) & 1) return;
+    const db = renderer.getDrawingBufferSize(this._db), k = this.game?.mobile ? 0.1 : 0.125;
     const w = Math.max(1, Math.round(db.x * k)), h = Math.max(1, Math.round(db.y * k));
     if (this.volRT.width !== w || this.volRT.height !== h) this.volRT.setSize(w, h);
     u.volRes.value.set(1 / db.x, 1 / db.y); u.frame.value = (u.frame.value + 1) % 64;

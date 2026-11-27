@@ -62,7 +62,7 @@ export class AirFlood {
   constructor() { this.done = true; this.result = null; }
   start(x, y, z) {
     this.o = [Math.floor(x), Math.floor(y), Math.floor(z)]; this.seen = new Map(); this.q = [[0, 0, 0, 0, -1]]; this.qi = 0; this.seen.set(0, 1);
-    this.far = new Map(); this.farN = 0; this.water = null; this.lava = null; this.near = new Map(); this.done = false;
+    this.far = new Map(); this.farN = 0; this.farPts = []; this.water = null; this.lava = null; this.near = new Map(); this.done = false;
   }
   key(dx, dy, dz) { return (dx + 64) | ((dy + 64) << 7) | ((dz + 64) << 14); }
   step(world, budget = 600) {
@@ -82,7 +82,7 @@ export class AirFlood {
         if (kind === 'water' && (!this.water || nd < this.water.d)) this.water = { d: nd, anc: a2, at: [nx, ny, nz] };
         if (kind === 'lava' && (!this.lava || nd < this.lava.d)) this.lava = { d: nd, anc: a2, at: [nx, ny, nz] };
         if (isSolid(id) || kind) continue;
-        if (nd >= FLOOD.FAR && a2 >= 0) { this.far.set(a2, (this.far.get(a2) || 0) + 1); this.farN++; }
+        if (nd >= FLOOD.FAR && a2 >= 0) { this.far.set(a2, (this.far.get(a2) || 0) + 1); this.farN++; const c = [ox + nx + 0.5, oy + ny + 0.5, oz + nz + 0.5]; if (this.farPts.length < 12) this.farPts.push(c); else if (Math.random() < 12 / this.farN) this.farPts[(Math.random() * 12) | 0] = c; }
         if (this.seen.size < FLOOD.CAP) q.push([nx, ny, nz, nd, a2]);
       }
     }
@@ -95,7 +95,7 @@ export class AirFlood {
     const [ox, oy, oz] = this.o, at = (k) => { const c = this.near.get(k); return c ? { x: ox + c[0] + 0.5, y: oy + c[1] + 0.5, z: oz + c[2] + 0.5 } : null; };
     const w = this.water && { pos: this.water.anc >= 0 ? at(this.water.anc) : { x: ox + this.water.at[0] + 0.5, y: oy + this.water.at[1] + 0.5, z: oz + this.water.at[2] + 0.5 }, d: this.water.d };
     const l = this.lava && { pos: this.lava.anc >= 0 ? at(this.lava.anc) : { x: ox + this.lava.at[0] + 0.5, y: oy + this.lava.at[1] + 0.5, z: oz + this.lava.at[2] + 0.5 }, d: this.lava.d };
-    return { volume: this.seen.size, open: this.seen.size >= FLOOD.CAP, far: this.farN, way: best != null ? { pos: at(best), far: bn } : null, water: w, lava: l };
+    return { volume: this.seen.size, open: this.seen.size >= FLOOD.CAP, far: this.farN, farPts: this.farPts.slice(), way: best != null ? { pos: at(best), far: bn } : null, water: w, lava: l };
   }
 }
 // 0..1 from the flood: a small pocket with no far air and no water near

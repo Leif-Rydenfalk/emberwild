@@ -116,7 +116,7 @@ float visTo(vec3 from, vec3 to){
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
   tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
   float T = 1.0;
-  for (int i = 0; i < 18; i++) {
+  for (int i = 0; i < 12; i++) {
     if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
     if (cell == goal || T < 0.05) break;
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
@@ -130,7 +130,7 @@ vec4 traceRefl(vec3 from, vec3 rd){
   vec3 ro = from - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
   tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
-  for (int i = 0; i < 24; i++) {
+  for (int i = 0; i < 14; i++) {
     if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
     vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0);
@@ -391,7 +391,7 @@ void main() {
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
-  bool vibL = vibOn > 0.5 && vFog < 40.0;
+  bool vibL = vibOn > 0.5 && vFog < 18.0 && !(an > 1.5 && an < 2.5);   // traced lights: near, opaque surfaces only (cost)
   vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
     float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
@@ -437,7 +437,7 @@ void main() {
 #ifdef LV
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
 #endif
-  vec3 giM = vib && giOn > 0.5 ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
+  vec3 giM = vib && giOn > 0.5 && !(an > 1.5 && an < 2.5) ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
   // the traced lights give the direct, shadowed, pixel-resolved light
   if (anyL) bl = max(bl * 0.3, traced * (1.0 + 0.05 * sin(time * 9.0 + pT.x * 3.1 + pT.z * 2.3)));
@@ -500,7 +500,7 @@ void main() {
     float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, wn), 0.0), 5.0);
     vec3 refl = (skyAtW(R) + keyRad * pow(max(dot(R, keyDir), 0.0), 400.0) * 60.0) * mix(0.12, 1.0, skyV);
     // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
-    if (vibOn > 0.5 && vFog < 56.0) { vec4 tr = traceRefl(vWorld + vec3(0.0, 0.02, 0.0), R); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(40.0, 56.0, vFog))); }
+    if (vibOn > 0.5 && giOn > 0.5 && vFog < 28.0) { vec4 tr = traceRefl(vWorld + vec3(0.0, 0.02, 0.0), R); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(20.0, 28.0, vFog))); }   // top tier only, near
     c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));

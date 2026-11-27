@@ -13,7 +13,7 @@ import { Music } from './audio/music.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
-import { CaveMood } from './audio/mood.js';
+import { CaveMood, MoodScape, setMoodBank } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
 import { Emitters } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
@@ -49,7 +49,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0; this.emitters = new Emitters(this); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -523,11 +523,12 @@ export class Audio {
     watchCoverage(this, game);
     this.watchBreath(game);
     this.caveMood.tick(game);
+    try { this.moods.tick(game); } catch (e) { if (!this.moodErr) { this.moodErr = true; console.error('audio moods', e); } }
     if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {
       const el = game.ui.hud?.querySelector?.('.debug');
-      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: ${Math.round(this.caveMood.mood * 100)}% &nbsp; cave sounds ${this.caveMood.n} &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
+      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: cave ${Math.round(this.caveMood.mood * 100)}% place ${this.moods.place || '-'} ${Math.round(this.moods.m.place * 100)}% life ${Math.round(this.moods.m.life * 100)}% dread ${Math.round(this.moods.m.dread * 100)}% &nbsp; sounds ${this.caveMood.n}+${this.moods.n.place}/${this.moods.n.life}/${this.moods.n.dread} &nbsp; emitters ${this.emitters.n} (${this.emitters.beds.size} loops, ${this.emitters.virtual} virtual) &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
     }
     this.watchPlayer(game);
     this.watchMobs(game);

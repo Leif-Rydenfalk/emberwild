@@ -6,13 +6,17 @@
 // The set leans by depth (deeper is stranger), by realm (the Ember Realm hotter, the Void airy) and by the
 // underworld site you are in. Pure parts (moodStep, moodPick, renderMood) are tested.
 import * as core from '../core/core.js';
-import { renderSfxBuffer, renderVoiceBuffer } from './aetherplant.js';
+import { renderSfxBuffer, renderVoiceBuffer, renderBirdBuffer } from './aetherplant.js';
 
 // recipe parts: { r: renderer, ...params, rate, at, g } mixed into one buffer
 const sfx = (kind, pitch, dur, res, grit, bright, o = {}) => ({ r: 'sfx', kind, pitch, dur, res, grit, bright, ...o });
 const voice = (preset, midi, dur, o = {}) => ({ r: 'voice', preset, midi, dur, ...o });
 const mat = (m, act, o = {}) => ({ r: 'mat', m, act, ...o });
 const wx = (kind, dur, intensity, bright, o = {}) => ({ r: 'weather', kind, dur, intensity, bright, ...o });
+const bird = (species, o = {}) => ({ r: 'bird', species, ...o });
+const drum = (kind, o = {}) => ({ r: 'drum', kind, ...o });
+const smp = (name, o = {}) => ({ r: 'sample', name, ...o });            // a recorded CC0 sample from the bank
+const many = (p, n, gap) => Array.from({ length: n }, (_, k) => ({ ...p, at: (p.at || 0) + k * gap * (0.85 + ((k * 7) % 5) * 0.07), g: (p.g ?? 1) * (1 - k * 0.06) }));
 export const MOOD_SOUNDS = {
   stone_groan:   { name: 'Distant groaning stone', parts: [mat(1, 2, { rate: 0.32 }), sfx(0, 0.35, 2.4, 0.6, 0.7, 0.18, { at: 0.2, g: 0.6 })], lp: 700 },
   stone_settle:  { name: 'Stone settling far off', parts: [sfx(0, 0.42, 1.8, 0.55, 0.8, 0.22)], lp: 900 },
@@ -38,9 +42,84 @@ export const MOOD_SOUNDS = {
   bell_far:      { name: 'A bell too deep to be a bell', parts: [sfx(3, 0.3, 3, 0.97, 0.05, 0.3)], lp: 1500 },
   strange_glow:  { name: 'A shimmer with no source', parts: [sfx(7, 0.45, 3, 0.9, 0.3, 0.3)], lp: 2500 },
   ember_breath:  { name: 'The hot breath of the Ember Realm', parts: [wx(7, 3, 0.6, 0.3, { rate: 0.7 }), sfx(6, 0.4, 3, 0.7, 0.6, 0.2, { g: 0.5 })], lp: 1200 },
-  void_air:      { name: 'Thin air of the Void', parts: [wx(0, 4, 0.3, 0.9, { rate: 1.4 }), voice('voidCrystal', 71, 4, { g: 0.4 })], lp: 5000, env: 'swell' },
+  void_air:      { name: 'Thin air of the Void', parts: [wx(0, 4, 0.3, 0.9, { rate: 1.4 }), voice('voidCrystal', 71, 4, { g: 0.4 })], lp: 5000, env: 'swell', fx: 'smear' },
+  void_smear:    { name: 'Light stretched thin', parts: [voice('voidCrystal', 64, 4, { rate: 0.8 })], lp: 4000, env: 'swell', fx: 'smear' },
+  // forests: damp, close
+  trunk_creak:   { name: 'A trunk creaking in the wind', parts: [sfx(1, 0.45, 1.6, 0.85, 0.5, 0.35)], lp: 2400, fx: 'damp' },
+  woodpecker:    { name: 'A woodpecker far off', parts: many(mat(2, 0, { rate: 1.5 }), 9, 0.07), lp: 3500, fx: 'damp' },
+  branch_fall:   { name: 'A branch falling', parts: [mat(2, 2, { rate: 0.7 }), mat(13, 2, { at: 0.08, g: 0.7 }), mat(13, 0, { at: 0.5, g: 0.5 })], lp: 3000, fx: 'damp' },
+  needle_wind:   { name: 'Wind through the needles', parts: [wx(1, 4, 0.5, 0.65, { rate: 0.9 })], lp: 5000, env: 'swell', fx: 'damp' },
+  undergrowth:   { name: 'Something moving in the undergrowth', parts: many(mat(13, 0, { rate: 0.8 }), 4, 0.35), lp: 3000, fx: 'damp' },
+  forest_bird:   { name: 'A bird deep in the wood', parts: [bird('thrush')], lp: 6000, fx: 'damp' },
+  // plains and meadows: open
+  grass_wave:    { name: 'Wind running over the grass', parts: [wx(1, 5, 0.45, 0.5, { rate: 0.8 })], lp: 5000, env: 'swell' },
+  bell_distant:  { name: 'A bell, very far', parts: [sfx(3, 0.7, 3, 0.95, 0.05, 0.4)], lp: 1800, fx: 'echo' },
+  lark:          { name: 'A lark high up', parts: [bird('skylark')], lp: 8000 },
+  gust:          { name: 'A gust', parts: [wx(0, 3, 0.6, 0.45)], lp: 4000, env: 'swell' },
+  // peaks: long echoes off rock
+  rock_howl:     { name: 'Wind howling through rock', parts: [wx(0, 5, 0.8, 0.5, { rate: 0.7 })], lp: 3000, env: 'swell', fx: 'longecho' },
+  rockfall:      { name: 'Rocks falling, echoing', parts: many(mat(0, 2, { rate: 0.8 }), 5, 0.22), lp: 3000, fx: 'longecho' },
+  eagle:         { name: 'A great bird crying', parts: [bird('seagull', { rate: 0.7 })], lp: 5000, fx: 'longecho' },
+  // desert
+  sand_hiss:     { name: 'Sand hissing over sand', parts: [wx(1, 4, 0.4, 0.9, { rate: 1.3 })], lp: 6000, env: 'swell' },
+  heat_drone:    { name: 'The drone of the heat', parts: [voice('voidCrystal', 45, 5, { rate: 1 })], lp: 1500, env: 'swell' },
+  dune_boom:     { name: 'A dune booming', parts: [sfx(6, 0.3, 4, 0.8, 0.3, 0.1)], lp: 400, env: 'swell' },
+  // shore
+  gull:          { name: 'A gull', parts: [bird('seagull')], lp: 7000, fx: 'slap' },
+  buoy_bell:     { name: 'A bell rocking on the water', parts: [sfx(3, 0.9, 3, 0.95, 0.05, 0.5), sfx(3, 0.9, 3, 0.95, 0.05, 0.5, { at: 1.6, g: 0.6 })], lp: 3000 },
+  deep_moan:     { name: 'Something vast moaning far out', parts: [voice('celestialChoir', 36, 5, { rate: 0.5 })], lp: 700, env: 'swell' },
+  cliff_wave:    { name: 'A wave breaking against cliffs', parts: [smp('water_surf', { rate: 0.95 })], lp: 5000, fx: 'slap', env: 'swell' },
+  // swamp
+  bog_bubble:    { name: 'Bubbles rising from the mud', parts: many(sfx(9, 0.6, 0.4, 0.8, 0.1, 0.4), 4, 0.25), lp: 2000 },
+  croak:         { name: 'A deep croak', parts: many(mat(15, 0, { rate: 0.5 }), 3, 0.2), lp: 1800 },
+  heavy_splash:  { name: 'Something heavy into the water', parts: [smp('water_splash', { rate: 0.7 })], lp: 3000 },
+  swamp_insects: { name: 'Insects over still water', parts: [wx(9, 4, 0.5, 0.6)], lp: 7000, env: 'swell' },
+  // snow
+  ice_creak:     { name: 'Ice creaking', parts: [mat(9, 3, { rate: 0.4 }), mat(9, 1, { rate: 0.35, at: 0.6, g: 0.7 })], lp: 4000, fx: 'echo' },
+  crystal_wind:  { name: 'A crystalline wind', parts: [wx(0, 4, 0.4, 0.9, { rate: 1.1 }), sfx(2, 1.4, 2, 0.95, 0.05, 0.9, { g: 0.3 })], lp: 7000, env: 'swell' },
+  wolf_far:      { name: 'A wolf, far, echoing', parts: [smp('wolf')], lp: 2500, fx: 'longecho' },
+  // jungle
+  canopy_call:   { name: 'A call from the canopy', parts: [bird('glimmerbird')], lp: 8000, fx: 'damp' },
+  canopy_drip:   { name: 'Rain dripping through layers of leaves', parts: many(sfx(9, 1.8, 0.4, 0.8, 0.05, 0.7), 7, 0.18), lp: 6000, fx: 'damp' },
+  // rivers
+  current:       { name: 'The current turning', parts: [smp('water_river', { rate: 0.9 })], lp: 3000, env: 'swell' },
+  stones_knock:  { name: 'Stones knocking under water', parts: many(mat(0, 0, { rate: 0.7 }), 3, 0.3), lp: 900 },
+  // towns
+  dog_far:       { name: 'A dog far off', parts: [smp('town_dog')], lp: 2500, fx: 'echo' },
+  door_close:    { name: 'A door closing somewhere', parts: [smp('door_close')], lp: 2500 },
+  cart_far:      { name: 'A cart passing far away', parts: [smp('town_trot')], lp: 2000 },
+  // castles and halls
+  steps_far:     { name: 'Footsteps far away in a hall', parts: many(smp('step_stone'), 5, 0.55), lp: 2500, fx: 'slap' },
+  banner:        { name: 'A banner flapping', parts: [wx(1, 2, 0.5, 0.35, { rate: 1.6 })], lp: 4000 },
+  voice_far:     { name: 'A voice echoing far away', parts: [voice('celestialChoir', 52, 2, { rate: 0.7 })], lp: 1600, fx: 'longecho', env: 'breath' },
+  // ruins
+  broken_wind:   { name: 'Wind through broken walls', parts: [wx(0, 4, 0.5, 0.5, { rate: 0.8 })], lp: 2500, env: 'swell' },
+  // evil lands
+  rev_choir:     { name: 'A choir sung backwards', parts: [voice('celestialChoir', 47, 4, { rate: 0.8, rev: true })], lp: 1800, env: 'swell' },
+  war_drums:     { name: 'Drums, far off', parts: many(drum(6), 6, 0.45), lp: 600, fx: 'echo' },
+  // magic places: shimmer
+  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 1.4, 2.5, 0.95, 0.03, 0.85)], lp: 9000, fx: 'shimmer' },
+  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 72, 3.5)], lp: 8000, env: 'swell', fx: 'shimmer' },
+  // cave life (big caves)
+  bat_colony:    { name: 'Bats chittering, wings rushing', parts: [...many(sfx(11, 2.2, 0.08, 0.3, 0.4, 0.9), 8, 0.09), wx(0, 1.4, 0.4, 0.6, { rate: 1.8, at: 0.4, g: 0.6 })], lp: 7000 },
+  crawler_click: { name: 'Clicking in the dark', parts: many(mat(0, 0, { rate: 2.2 }), 6, 0.07), lp: 5000 },
+  pool_plop:     { name: 'A plop in a pool', parts: [smp('water_step', { rate: 0.8 })], lp: 3000 },
+  big_shift:     { name: 'Something large shifting far off', parts: [sfx(0, 0.25, 3, 0.7, 0.6, 0.12)], lp: 500, env: 'swell' },
+  leaf_creak:    { name: 'A great leaf creaking', parts: [sfx(1, 0.8, 1.2, 0.8, 0.4, 0.4)], lp: 3500 },
+  moss_drip:     { name: 'Moss dripping', parts: many(sfx(9, 1.5, 0.35, 0.85, 0.05, 0.6), 3, 0.6), lp: 5000 },
+  spore_puff:    { name: 'A spore puff', parts: [wx(1, 0.8, 0.3, 0.4, { rate: 1.4 })], lp: 3000, env: 'breath' },
+  roots_groan:   { name: 'Roots groaning', parts: [mat(2, 3, { rate: 0.35 }), sfx(1, 0.3, 2, 0.8, 0.6, 0.2, { at: 0.3, g: 0.6 })], lp: 1200 },
+  // the evil within
+  dead_choir:    { name: 'A distant choir of the dead', parts: [voice('celestialChoir', 41, 6, { rate: 0.7 }), voice('celestialChoir', 46, 6, { rate: 0.7, g: 0.6 })], lp: 700, env: 'swell' },
+  not_your_breath: { name: 'Breathing that is not yours', parts: [wx(0, 3, 0.45, 0.2, { rate: 0.6 })], lp: 900, env: 'breath' },
+  bones:         { name: 'Bones rattling', parts: many(mat(0, 0, { rate: 1.8 }), 7, 0.05), lp: 3000 },
+  chains:        { name: 'Chains', parts: [smp('town_well', { rate: 0.8 })], lp: 2500 },
+  long_moan:     { name: 'A long low moan from below', parts: [voice('cathedralOrgan', 31, 7, { rate: 0.9 })], lp: 500, env: 'swell' },
+  death_knell:   { name: 'A death-knell muffled through rock', parts: [sfx(3, 0.35, 3.5, 0.97, 0.05, 0.25), sfx(3, 0.35, 3.5, 0.97, 0.05, 0.25, { at: 2.6, g: 0.8 })], lp: 400 },
+  other_heart:   { name: 'A heartbeat that is not yours', parts: [...many(drum(0, { rate: 0.6 }), 4, 0.9)], lp: 300 },
 };
 export const MOOD_IDS = Object.keys(MOOD_SOUNDS);
+export const CAVE_IDS = ['stone_groan', 'stone_settle', 'breath', 'breath_deep', 'drone_swell', 'drone_under', 'scrape', 'scrape_drag', 'drip_hall', 'drip_pair', 'whisper', 'whisper_close', 'rumble', 'rumble_deep', 'timber_creak', 'timber_strain', 'tunnel_wind', 'choir_moan', 'choir_deep', 'knock', 'knock_stone', 'bell_far', 'strange_glow', 'ember_breath', 'void_air'];
 // sets by place: the ordinary dark, deeper layers, realms and underworld sites
 const BASE = ['stone_groan', 'stone_settle', 'breath', 'drip_hall', 'drip_pair', 'rumble', 'timber_creak', 'tunnel_wind', 'knock', 'knock_stone', 'scrape', 'whisper'];
 const DEEP = ['breath_deep', 'drone_swell', 'drone_under', 'choir_moan', 'choir_deep', 'bell_far', 'strange_glow', 'whisper_close', 'rumble_deep', 'scrape_drag', 'stone_groan'];
@@ -54,6 +133,35 @@ export const MOOD_SETS = {
   forge: ['scrape', 'scrape_drag', 'knock_stone', 'rumble'], water: ['drip_hall', 'drip_pair', 'tunnel_wind'], drip: ['drip_hall', 'drip_pair', 'stone_settle'],
   village: ['timber_creak', 'knock', 'drip_hall'], wind: ['tunnel_wind', 'breath', 'void_air'],
 };
+// the open world: one set per place (each sound has seeded takes, so a set of 4-7 recipes gives 16-24 variants)
+export const PLACE_SETS = {
+  forest: ['trunk_creak', 'woodpecker', 'branch_fall', 'needle_wind', 'undergrowth', 'forest_bird'],
+  plains: ['grass_wave', 'bell_distant', 'lark', 'gust'], peaks: ['rock_howl', 'rockfall', 'eagle', 'gust'],
+  desert: ['sand_hiss', 'heat_drone', 'dune_boom', 'gust'], shore: ['gull', 'buoy_bell', 'deep_moan', 'cliff_wave'],
+  swamp: ['bog_bubble', 'croak', 'heavy_splash', 'swamp_insects'], snow: ['ice_creak', 'crystal_wind', 'wolf_far', 'gust'],
+  jungle: ['canopy_call', 'canopy_drip', 'forest_bird', 'undergrowth'], river: ['current', 'stones_knock', 'forest_bird'],
+  town: ['dog_far', 'door_close', 'cart_far', 'bell_distant'], castle: ['steps_far', 'banner', 'voice_far', 'door_close'],
+  ruins: ['broken_wind', 'stone_settle', 'timber_creak', 'whisper'], evil: ['whisper', 'rev_choir', 'war_drums', 'breath_deep', 'stone_groan'],
+  magic: ['glass_harmonics', 'shimmer_swell', 'strange_glow', 'whisper'],
+  ember: ['ember_breath', 'rumble', 'scrape', 'knock_stone', 'drone_under'], void: ['void_air', 'void_smear', 'choir_moan', 'strange_glow'],
+};
+export const LIFE_SET = ['bat_colony', 'crawler_click', 'pool_plop', 'big_shift', 'leaf_creak', 'moss_drip', 'spore_puff', 'roots_groan'];
+export const DREAD_SET = ['dead_choir', 'not_your_breath', 'bones', 'chains', 'long_moan', 'death_knell', 'other_heart', 'choir_deep'];
+// the open-world place from the ambience's view of where you are
+export function placeOf(env = {}, fx = {}, town = 0, site = null) {
+  if (env.dim === 1) return 'ember'; if (env.dim === 2) return 'void';
+  if ((fx.evil || 0) > 0.35) return 'evil'; if ((fx.magic || 0) > 0.35) return 'magic';
+  if (site?.kind && /castle|keep|hall|fort/.test(site.kind)) return 'castle'; if (site?.kind && /ruin/.test(site.kind)) return 'ruins';
+  if (town > 0.2) return 'town';
+  const b = env.biome || '';
+  if (/peak|mountain|alp|stony/.test(b) || (env.y ?? 64) > 190) return 'peaks';
+  if (env.coast > 0.4 || /beach|ocean|shore/.test(b)) return 'shore';
+  if (/swamp|marsh|bog|mangrove/.test(b)) return 'swamp'; if (/desert|badlands|dune|mesa/.test(b)) return 'desert';
+  if (/snow|tundra|frozen|ice|taiga/.test(b)) return 'snow'; if (/jungle|rainforest/.test(b)) return 'jungle';
+  if (env.river > 0.3 || /river/.test(b)) return 'river';
+  if (/forest|wood|grove|elder|gloam|veil|canopy/.test(b)) return 'forest';
+  return 'plains';
+}
 // which set: realm, site, depth (y below the surface)
 export function moodSet({ dim = 0, site = null, depth = 0 } = {}) {
   if (dim === 1) return 'ember';
@@ -77,11 +185,16 @@ export function moodStep(mood, s) {
 
 // ---------------------------------------------------------------- rendering (deterministic by seed)
 const cache = new Map();
+let BANK = null;                       // the sample bank, for recipes that use recordings
+export function setMoodBank(b) { BANK = b; }
 const midiHz = m => 440 * Math.pow(2, (m - 69) / 12);
 function part(ctx, p, seed) {
   const sr = ctx.sampleRate || 44100;
   if (p.r === 'sfx') return renderSfxBuffer(ctx, { kind: p.kind, pitch: p.pitch, dur: p.dur, resonance: p.res, grit: p.grit, brightness: p.bright }, seed);
-  if (p.r === 'voice') return renderVoiceBuffer(ctx, p.preset, midiHz(p.midi), p.dur, 0.6, seed, false);
+  if (p.r === 'voice') { const b = renderVoiceBuffer(ctx, p.preset, midiHz(p.midi), p.dur, 0.6, seed, false); if (b && p.rev) for (let ch = 0; ch < b.numberOfChannels; ch++) b.getChannelData(ch).reverse(); return b; }
+  if (p.r === 'bird') return renderBirdBuffer(ctx, p.species, seed);
+  if (p.r === 'sample') { const l = BANK?.buf?.[p.name]; return l?.length ? l[seed % l.length] : null; }
+  if (p.r === 'drum') { const st = core.synthRenderDrum?.(sr, p.kind, 1, 0.6, 0.6, seed); if (!st?.left?.length) return null; const b = ctx.createBuffer(2, st.left.length, sr); b.getChannelData(0).set(st.left); b.getChannelData(1).set(st.right); return b; }
   const st = p.r === 'mat' ? core.synthRenderMaterial?.(sr, p.m, p.act, 1, 1, seed) : core.synthRenderWeather?.(sr, p.kind, p.dur, p.intensity, p.bright, seed);
   if (!st?.left?.length) return null;
   const b = ctx.createBuffer(2, st.left.length, sr); b.getChannelData(0).set(st.left); b.getChannelData(1).set(st.right); return b;
@@ -97,17 +210,23 @@ export function renderMood(ctx, id, seed = 1) {
   m.parts.forEach((p, i) => { let b = null; try { b = part(ctx, p, (seed * 31 + i * 7919) >>> 0); } catch {} if (b) bufs.push([b, p]); });
   if (!bufs.length) return null;
   let len = 0;
-  for (const [b, p] of bufs) len = Math.max(len, Math.floor((p.at || 0) * sr) + Math.ceil(b.length / (p.rate || 1)));
+  const rr = (b, p) => (p.rate || 1) * ((b.sampleRate || sr) / sr);          // resample recordings to the context rate
+  for (const [b, p] of bufs) len = Math.max(len, Math.floor((p.at || 0) * sr) + Math.ceil(b.length / rr(b, p)));
+  const fxTail = m.fx === 'longecho' ? 1.6 : m.fx === 'echo' ? 0.9 : m.fx === 'slap' ? 0.4 : m.fx === 'smear' ? 0.5 : 0; len += Math.floor(fxTail * sr);
   const out = ctx.createBuffer(2, len, sr);
   for (const [b, p] of bufs) {
-    const r = p.rate || 1, off = Math.floor((p.at || 0) * sr), g = p.g ?? 1;
+    const r = rr(b, p), off = Math.floor((p.at || 0) * sr), g = p.g ?? 1;
     for (let ch = 0; ch < 2; ch++) {
       const s = b.getChannelData(Math.min(ch, (b.numberOfChannels ?? 2) - 1)), d = out.getChannelData(ch), n = Math.floor(s.length / r);
       for (let i = 0; i < n && i + off < len; i++) { const x = i * r, k = x | 0, f = x - k; d[i + off] += g * (s[k] + ((s[k + 1] ?? s[k]) - s[k]) * f); }
     }
   }
+  // effects per place: echoes (peaks long, cliffs a slap), damp (forest), smear (the Void), shimmer (magic places)
+  const taps = m.fx === 'longecho' ? [[0.6, 0.45], [1.2, 0.25]] : m.fx === 'echo' ? [[0.35, 0.35], [0.75, 0.15]] : m.fx === 'slap' ? [[0.22, 0.4]] : m.fx === 'smear' ? [[0.05, 0.6], [0.11, 0.45], [0.19, 0.35], [0.3, 0.25]] : [];
+  if (taps.length) for (let ch = 0; ch < 2; ch++) { const d = out.getChannelData(ch), src = d.slice(); for (const [dt, g] of taps) { const o = Math.floor(dt * sr) + ch * 37; for (let i = 0; i + o < len; i++) d[i + o] += src[i] * g; } }
+  if (m.fx === 'shimmer') for (let ch = 0; ch < 2; ch++) { const d = out.getChannelData(ch), src = d.slice(); for (let i = 0; 2 * i + 1 < len && i < len; i++) d[i] += src[2 * i] * 0.25; }   // an octave up, faint
   // a dark low-pass (one-pole, twice), then the envelope: breaths swell in and out, swells rise slowly
-  const a = 1 - Math.exp(-2 * Math.PI * (m.lp || 4000) / sr);
+  const a = 1 - Math.exp(-2 * Math.PI * ((m.lp || 4000) * (m.fx === 'damp' ? 0.7 : 1)) / sr);
   let peak = 0;
   for (let ch = 0; ch < 2; ch++) {
     const d = out.getChannelData(ch); let y1 = 0, y2 = 0;
@@ -154,5 +273,55 @@ export class CaveMood {
     if (!buf) return;
     const v = A.voice(1, { x: x + 0.5, y: y + 0.5, z: z + 0.5 }, 40, 0.22, 'sfx'); if (!v) return;   // a world sound: the room's reverb
     A.sample(v, v.t, buf, { g: 1 }); A.done(v);
+  }
+}
+
+// ---------------------------------------------------------------- the open world, cave life, the evil within
+// three more meters beside the cave's darkness: the place (open world: about two minutes of calm, quicker at night),
+// life (big caves: bats, crawlers, pools, plants) and dread (deep, dark and evil places: slow to build). Each
+// plays one sound when it fills, placed where it would be: around you in the open (farther on peaks), at far
+// air the cave flood reached underground, so you hear it from where it is.
+export const METERS = { PLACE: 0.0004, LIFE: 0.0006, DREAD: 0.00025 };
+export function lifeDue(air) { return !!air && (air.open || air.volume > 1500) && air.far > 200; }
+export function dreadRate({ depth = 0, dark = false, site = null, evil = 0, home = false } = {}) {
+  if (home) return 0;
+  const deep = Math.max(0, Math.min(1, (depth - 30) / 60)), siteK = site?.tag && /tomb|silence|skitter|chant|hall/.test(site.tag) ? 1 : 0;
+  return METERS.DREAD * (deep + siteK + evil) * (dark ? 1 : 0.25);
+}
+export class MoodScape {
+  constructor(A) { this.A = A; this.m = { place: 0, life: 0, dread: 0 }; this.next = {}; this.n = { place: 0, life: 0, dread: 0 }; this.last = {}; this.place = null; }
+  tick(game) {
+    const A = this.A, e = A.ambience?.env, p = game.player; if (!e || !p?.pos || !A.ctx) return;
+    const fx = game.ambientFx?.env || {}, air = A.caves?.air, depth = Math.max(0, (e.h ?? 64) - p.pos.y), under = e.cave > 0.3 || (!e.exposed && depth > 8);
+    const place = placeOf(e, fx, A.town?.beds?.size ? 1 : 0, game.underAmbience); this.place = place;
+    const calm = !e.danger && !(A.duckUntil > A.now()), night = e.day < 0.35;
+    if (!under && !e.home) this.bump('place', METERS.PLACE * (night ? 1.4 : 1) * (calm ? 1 : 0.2), PLACE_SETS[place] || PLACE_SETS.plains, game);
+    if (under && lifeDue(air) && !e.home) this.bump('life', METERS.LIFE, LIFE_SET, game);
+    const dr = dreadRate({ depth, dark: e.dark || e.cave > 0.5, site: game.underAmbience, evil: fx.evil || 0, home: e.home });
+    if (dr > 0) this.bump('dread', dr, DREAD_SET, game);
+  }
+  bump(k, rate, set, game) {
+    const A = this.A;
+    this.m[k] += rate;
+    if (this.m[k] > 0.8 && !this.next[k] && !this.rendering) {      // render ahead in idle time
+      this.rendering = true; let id = set[(Math.random() * set.length) | 0]; if (id === this.last[k]) id = set[(Math.random() * set.length) | 0];
+      const seed = (Math.random() * 1e9) >>> 0, go = () => { this.next[k] = { id, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; };
+      globalThis.requestIdleCallback ? globalThis.requestIdleCallback(go, { timeout: 800 }) : setTimeout(go, 0);
+    }
+    if (this.m[k] < 1) return;
+    this.m[k] = 0;
+    const nx = this.next[k]; this.next[k] = null;
+    const id = nx?.id || set[(Math.random() * set.length) | 0], buf = nx?.buf || renderMood(A.ctx, id, (Math.random() * 1e9) >>> 0);
+    this.last[k] = id; this.n[k]++;
+    if (!buf) return;
+    const pos = this.where(k, game);
+    const v = A.voice(1, pos, k === 'place' && this.place === 'peaks' ? 120 : 70, k === 'dread' ? 0.2 : 0.22, 'amb', { air: true }); if (!v) return;
+    A.sample(v, v.t, buf, { g: 1 }); A.done(v);
+  }
+  where(k, game) {
+    const A = this.A, e = A.ambience.env, air = A.caves?.air;
+    if ((k === 'life' || k === 'dread') && air?.farPts?.length) { const c = air.farPts[(Math.random() * air.farPts.length) | 0]; return { x: c[0], y: c[1], z: c[2] }; }
+    const far = this.place === 'peaks' ? [30, 70] : this.place === 'town' || this.place === 'castle' ? [12, 30] : [14, 40];
+    return A.ambience.around(far[0], far[1], 1, this.place === 'peaks' ? 20 : 8);
   }
 }

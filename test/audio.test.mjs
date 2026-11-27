@@ -720,3 +720,36 @@ test('block emitters: kinds, voice limits, occlusion through walls, echo by room
   assert.ok(a.emitters.beds.size >= 1, 'and sounds as a loop');
   check('emitters');
 });
+
+// ---------------------------------------------------------------- moods everywhere, cave life, the evil within
+import { PLACE_SETS, LIFE_SET, DREAD_SET, placeOf, lifeDue, dreadRate, METERS, setMoodBank, CAVE_IDS } from '../src/audio/mood.js';
+test('mood sets for every place, cave life in big caves, a slow dread in deep, dark and evil places', async () => {
+  for (const l of [...Object.values(PLACE_SETS), LIFE_SET, DREAD_SET]) for (const id of l) assert.ok(MOOD_SOUNDS[id], id);
+  for (const p of ['forest', 'plains', 'peaks', 'desert', 'shore', 'swamp', 'snow', 'jungle', 'river', 'town', 'castle', 'ruins', 'evil', 'magic', 'ember', 'void']) assert.ok(PLACE_SETS[p]?.length >= 3, p);
+  const E = (o) => ({ dim: 0, biome: 'plains', coast: 0, river: 0, y: 70, ...o });
+  assert.equal(placeOf(E({ biome: 'dark_forest' })), 'forest'); assert.equal(placeOf(E({ biome: 'stony_peaks' })), 'peaks'); assert.equal(placeOf(E({ coast: 0.8 })), 'shore');
+  assert.equal(placeOf(E({ biome: 'swamp' })), 'swamp'); assert.equal(placeOf(E({ biome: 'desert' })), 'desert'); assert.equal(placeOf(E({ biome: 'snowy_tundra' })), 'snow');
+  assert.equal(placeOf(E({ biome: 'rainforest' })), 'jungle'); assert.equal(placeOf(E({ river: 0.6 })), 'river'); assert.equal(placeOf(E({}), {}, 1), 'town');
+  assert.equal(placeOf(E({}), { evil: 0.6 }), 'evil'); assert.equal(placeOf(E({}), { magic: 0.6 }), 'magic'); assert.equal(placeOf(E({ dim: 1 })), 'ember'); assert.equal(placeOf(E({ dim: 2 })), 'void');
+  assert.equal(placeOf(E({}), {}, 0, { kind: 'castle' }), 'castle'); assert.equal(placeOf(E({}), {}, 0, { kind: 'ruin' }), 'ruins');
+  // the meters: about two minutes of calm in the open; life only in big caves; dread slow, deeper and darker, never at home
+  const t = 1 / METERS.PLACE / 20; assert.ok(t > 90 && t < 180, `a place sound every ~${t.toFixed(0)} s of calm`);
+  assert.ok(!lifeDue({ volume: 300, far: 10 }) && lifeDue({ volume: 3000, open: true, far: 800 }), 'cave life in big caves only');
+  assert.equal(dreadRate({ depth: 80, dark: true, home: true }), 0, 'never at home');
+  assert.ok(dreadRate({ depth: 90, dark: true }) > dreadRate({ depth: 45, dark: true }) && dreadRate({ depth: 45, dark: true }) > dreadRate({ depth: 45, dark: false }), 'deeper and darker builds faster');
+  assert.ok(dreadRate({ depth: 10, dark: true, site: { tag: 'tomb' } }) > 0, 'tombs build dread');
+  assert.ok(1 / dreadRate({ depth: 90, dark: true }) / 20 > 150, 'slow-building: minutes, not seconds');
+  // renders: every new recipe, deterministic by seed (recordings from a bank)
+  await core.ready().catch(() => {});
+  if (core.hasSynth()) {
+    const ctx = new OfflineCtxForTest(), bank = { buf: {} };
+    for (const [n, e] of Object.entries(MAN)) bank.buf[n] = e.files.map(f => { const b = ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 8000)), 8000); b.getChannelData(0).fill(0.1); return b; });
+    setMoodBank(bank);
+    const ids = [...new Set([...Object.values(PLACE_SETS).flat(), ...LIFE_SET, ...DREAD_SET])].filter(id => !CAVE_IDS.includes(id));
+    let ok = 0;
+    for (const id of ids) { const a = renderMood(ctx, id, 99), b = renderMood(new OfflineCtxForTest(), id, 99); if (!a) continue; ok++; assert.equal(a.length, b.length, id); assert.equal(a.getChannelData(0)[Math.floor(a.length / 3)], b.getChannelData(0)[Math.floor(b.length / 3)], id); }
+    setMoodBank(null);
+    assert.ok(ok >= ids.length - 2, `${ok}/${ids.length} new mood sounds rendered`);
+    console.log(`  moods: ${MOOD_IDS.length} sounds (${ids.length} new for places, life and dread), ${ok} rendered deterministically`);
+  }
+});

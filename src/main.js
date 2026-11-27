@@ -292,9 +292,23 @@ class Game {
   // the Vibrant render path is on with Graphics: Vibrant (?vibrant=1 / =0 overrides for testing)
   vibrantOn() {
     if (this._vibQ === undefined) { let q = null; try { q = new URLSearchParams(location.search).get('vibrant'); } catch (e) { /* no location */ } this._vibQ = q; }
-    if (this._vibQ === '1') return true; if (this._vibQ === '0') return false;
+    if (this._vibQ === '1') return !this.vibAutoOff; if (this._vibQ === '0') return false;
+    if (this.vibAutoOff) return false;   // switched off for this session: frames ran long (vibrantWatch)
     // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
     return this.settings.vibrantPath === true && (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
+  }
+  // Vibrant safety (lead.emberwild + Leif's M1 at 19 fps): if frames run over 20 ms for 2 s while the path is
+  // on, or the optimizer reaches the lowest effects tier, the path turns off for the rest of the session
+  // (volumetric clouds fall back to the blocky layer with it). Picking Graphics: Vibrant again clears it.
+  vibrantWatch(dt) {
+    if (this.vibAutoOff || !this.vibShadow?.enabled || !this.playing) { this._vibSlow = 0; return; }
+    const lvl = this.perf?.adaptive?.level ?? 0, fx = this.perf?.quality?.()?.fx ?? 0;
+    this._vibSlow = dt * 1000 > 20 ? (this._vibSlow || 0) + dt : Math.max(0, (this._vibSlow || 0) - dt * 0.5);
+    if (this._vibSlow > 2 || fx >= 2) {
+      this.vibAutoOff = true; this.vibShadow.enabled = false; this.world.uniforms.vibOn.value = 0; this.world.uniforms.pLightN.value = 0;
+      if (this.sky?.cloudStyle === 'volumetric') this.sky.cloudStyle = 'fancy';
+      console.log('EW-vibrant auto-off: frames ran long', { slowFor: +this._vibSlow.toFixed(2), level: lvl, fx });
+    }
   }
   // renderer options from the settings baseline (src/settings_baseline.js v3), live on every change:
   // far view (+ range), cloud style, fog, volumetric, grass blades, fancy leaves, shadows / AO tier,
@@ -302,7 +316,7 @@ class Game {
   applyGraphics() {
     const s = this.settings, u = this.world?.uniforms; if (!u) return;
     if (this.lod) { this.lod._urlOff ??= !this.lod.enabled; this.lod.enabled = s.farView !== false && !this.lod._urlOff; this.lod.setRange?.({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1); }
-    if (this.sky) this.sky.cloudStyle = s.cloudStyle || (this.mobile ? 'fast' : 'volumetric');
+    if (this.sky) this.sky.cloudStyle = this.vibAutoOff && s.cloudStyle === 'volumetric' ? 'fancy' : s.cloudStyle || (this.mobile ? 'fast' : 'volumetric');
     u.fogK.value = s.fog === false ? 0 : 1; u.scatterK.value = s.fog === false || s.volumetric === false ? 0 : 1;
     if (this.grass) this.grass.enabled = s.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);   // blades off on the lowest effects tier
     u.leafFast.value = s.leaves === 'fast' ? 1 : 0;
@@ -655,6 +669,7 @@ class Game {
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
+      this.vibrantWatch(dt);
       if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 8 : this.vibTier >= 2 ? 4 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; } else u.pLightN.value = 0;
     }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }

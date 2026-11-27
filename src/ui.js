@@ -1928,7 +1928,7 @@ export class UI {
         vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true } };
       const names = ['low', 'medium', 'high', 'vibrant'], cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
       const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
-      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
+      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); if (s.quality === 'vibrant') g.vibAutoOff = false; /* picking Vibrant again re-arms it */ u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
     }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
     cyc('Cloud Style', 'cloudStyle', ['volumetric', 'fancy', 'fast'], g.mobile ? 'fast' : 'volumetric', { fancy: 'Blocky', fast: 'Fast', volumetric: 'Volumetric' });
