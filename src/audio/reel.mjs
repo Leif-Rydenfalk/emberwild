@@ -98,7 +98,7 @@ function waterReel() {
     if (mode === 'lake' || mode === 'shore' || mode === 'surf') return y <= 60 && x >= 3 ? still : y <= 60 ? B.sand : 0;
     return y <= 66 ? still : 0; }, sky: true };
   const col = { brook: { river: false }, river: { river: true }, lake: {}, shore: { ocean: false }, surf: {} };
-  game.gen.column = () => ({ biome: mode === 'shore' || mode === 'surf' ? 'beach' : 'forest', climate: { temp: 0.6 }, h: 60, river: mode === 'river', ocean: mode === 'shore' || mode === 'surf' });
+  game.gen.column = () => ({ biome: mode === 'shore' || mode === 'surf' ? 'beach' : 'river', climate: { temp: 0.6 }, h: 60, river: mode === 'river', ocean: mode === 'shore' || mode === 'surf' });
   const set = (m) => () => { mode = m; room = 'water'; player.pos.y = m === 'under' ? 62 : 61; player.headInWater = m === 'under'; player.inWater = m === 'under'; game.time = 4000; };
   const walk = (n, fam) => { for (let k = 0; k < n; k++) add(0.5, () => materialSound(a, fam, 'step', {})); };
   section('brook'); add(0, set('brook')); walk(20, 'grass');

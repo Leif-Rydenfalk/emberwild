@@ -106,7 +106,19 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
 uniform float grassR;
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
 // with a depth-aware 2x2 lookup so block edges stay crisp
-uniform float vibOn, shadowK; uniform sampler2D shadowTex; uniform vec2 shadowSize;
+uniform float vibOn, shadowK; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
+// voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
+vec3 vibGI(float myDist){
+  vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
+  vec3 acc = vec3(0.0); float wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    vec4 s = texelFetch(giTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
+    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(s.a - myDist) * 4.0 / max(myDist * 0.02, 0.15));
+    acc += s.rgb * w; wsum += w;
+  }
+  return wsum > 1e-4 ? acc / wsum : vec3(1.0);
+}
 float vibShadow(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   float acc = 0.0, wsum = 0.0;
@@ -289,6 +301,9 @@ void main() {
   if (tiled && (flags & 8) != 0 && t.a < 0.3 && (leafFast > 0.5 || vFog > mix(16.0, 40.0, min(tier, 1.0)))) t = vec4(vec3(0.075, 0.085, 0.06), 1.0);
 #endif
   if (t.a < 0.08) discard;
+#ifdef DEPTHONLY
+  gl_FragColor = vec4(0.0); return;   // Vibrant shadow prepass: depth with the real sway and leaf cutouts, nothing else
+#endif
   // chunk hand-over from the LOD: a new column dithers in over fadeS (4x4 ordered dither, pixel-art)
   if (vBorn > 0.0) {
     float fa = (time - vBorn) / fadeS;
@@ -374,7 +389,8 @@ void main() {
 #ifdef LV
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
 #endif
-  vec3 light = skyLight * skyV * sh + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
+  vec3 giM = vib ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
+  vec3 light = skyLight * skyV * sh * giM + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
   light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
@@ -467,6 +483,7 @@ export class World {
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
+    this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.editSeq = 0;
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
@@ -517,7 +534,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
@@ -565,6 +582,11 @@ export class World {
   setBrightness(v) { this.uniforms.bright.value = Math.max(0, Math.min(1, +v || 0)); }
   static BRIGHTNESS = [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
   setAtlas(tex) { this.uniforms.atlas.value = tex; this.buildTileInfo(); }
+  // depth-only twin of the chunk material (Vibrant shadow prepass): the same vertex sway and alpha cutouts
+  depthMaterial() {
+    return this._depthMat ||= new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
+      defines: Object.assign({ LV: '', DEPTHONLY: '' }, this.game.mobile ? { MOBILE: '' } : {}), side: THREE.DoubleSide, colorWrite: false });
+  }
 
   // ---------- procedural texturing tables ----------
   // per tile id: variants (from textures.js variantsOf / VARIANT_BASE+VARIANT_COUNT, optional weights
@@ -726,7 +748,7 @@ export class World {
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
-    this.groups.clear(); this.swapQ.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    this.groups.clear(); this.swapQ.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
@@ -820,7 +842,20 @@ export class World {
   }
   freeSlots(c) { for (const s of c.slots.values()) this.lvFree(s); c.slots.clear(); c.needVol.clear(); }
 
-  jobWorker(cx, cz) { const n = this.workers.length; return this.workers[((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n]; }
+  // Each 4x4-column tile belongs to one worker for good (it keeps that tile's section meshes and 2x2 group
+  // lists). Tiles first asked for while the player waits (world start, teleport, realm change) all go to one
+  // worker: the generator plans a region (towns, castles, routes) once instead of once per worker, which made
+  // the first ring at a capital take 12 s with six workers planning the same city in parallel.
+  jobWorker(cx, cz) {
+    const k = (cx >> 2) + ',' + (cz >> 2);
+    let i = this.tileOwner.get(k);
+    if (i === undefined) {
+      const n = this.workers.length;
+      i = this.game.player?.frozen ? 0 : ((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n;
+      this.tileOwner.set(k, i);
+    }
+    return this.workers[i];
+  }
   // list: the sections this column should show; data: sections whose blocks main needs;
   // remesh: sections whose light may have changed; geo: sections whose blocks changed
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {

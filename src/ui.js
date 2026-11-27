@@ -140,6 +140,52 @@ export class UI {
     if (name === 'click') name = 'ui_click';
     if (A.sfx) A.sfx(name, o); else A.play?.(name);
   }
+  // ---------- a container in hand acts as its next thing (Leif: "I can eat a food bunch and that means I eat the
+  // item that's next"): the top of its top, down through nested containers
+  nextOf(box) {
+    let node = box; if (!Array.isArray(node?.items) || !node.items.length) return null;
+    for (let d = 0; d < 6; d++) {
+      const k = node.items.length - 1, it = node.items[k]; if (!it) return null;
+      if (Array.isArray(it.items)) { if (!it.items.length) return null; node = it; continue; }
+      return { node, k, item: it };
+    }
+    return null;
+  }
+  // after an action used the next thing: write back what is left of it (or what it turned into), unwrap emptied free
+  // containers on the way up; returns the box, or null when an emptied free box is gone from the hand
+  settleNext(box, nx, after) {
+    const p = this.game.player;
+    if (after !== nx.item) {   // it became something else (a bucket emptied, a flask drunk): that goes back in, else to the inventory
+      nx.node.items.splice(nx.k, 1);
+      if (after && after.n > 0) { if (bundleAccepts(nx.node, after)) nx.node.items.push(after); else { const { id, n, ...ex } = after; const left = p.give(id, n, Object.keys(ex).length ? ex : null); if (left > 0) this.overflow([{ ...after, n: left }]); } }
+    } else if (!(after.n > 0)) nx.node.items.splice(nx.k, 1);
+    const prune = (b) => { for (let j = b.items.length - 1; j >= 0; j--) { const x = b.items[j]; if (Array.isArray(x.items)) { prune(x); if (!x.items.length && freeContainer(x)) b.items.splice(j, 1); } } };
+    prune(box);
+    return box.items.length || !freeContainer(box) ? box : null;
+  }
+  // run an action with the next thing of the held container in the hand, then put everything right (null: not a container)
+  withNextInHand(fn) {
+    const p = this.game.player, box = p.inv[p.sel]; if (!box || !this.isBundle(box)) return null;
+    const nx = this.nextOf(box); if (!nx) return null;
+    p.inv[p.sel] = nx.item;
+    let r; try { r = fn(nx.item); } finally {
+      p.inv[p.sel] = this.settleNext(box, nx, p.inv[p.sel]);
+      this.refresh();
+    }
+    return r;
+  }
+  // the bow takes its arrow from a quiver first (offhand, then hotbar, then inventory), in take-out order
+  quiverArrow() {
+    const p = this.game.player, spots = [[p.offhand, 0], ...p.inv.map((_, i) => [p.inv, i])];
+    for (const [arr, i] of spots) {
+      const q = arr?.[i]; if (!q || ITEMS[q.id]?.holds !== 'arrows') continue;
+      const nx = this.nextOf(q); if (!nx) continue;
+      const one = this.takeTop(nx.item, 1); if (!(nx.item.n > 0)) nx.node.items.splice(nx.k, 1);
+      if (!q.items.length && freeContainer(q)) arr[i] = null;
+      this.refresh(); return one;
+    }
+    return null;
+  }
   // the thump for a slot action: picked up when the hand was empty and now holds something, else placed
   slotSfx(before, after, st) {
     const d = st && ITEMS[st.id], f = st ? famOf(st.id) || (d?.isBlock ? 'block' : d?.tool || d?.damage ? 'tool' : null) : null;
@@ -323,6 +369,8 @@ export class UI {
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
     else if (stack.items) {
       el.appendChild($('span', 'count badge', this.bundleCount(stack)));   // how many things are inside
+      const nx = this.isBundle(stack) && this.nextOf(stack);   // what comes out (and is used) next, small in the corner
+      if (nx) { const im = $('img', 'nx'); im.src = this.icon(nx.item.id); im.draggable = false; el.appendChild(im); }
       const f = this.isBundle(stack) && this.bundleFamily(stack); if (f) el.appendChild($('span', 'fam', FAMILY_GLYPH[f] || ''));
     }
     // rare and better things wear a thin border of their colour; a tiny pip tells their quality

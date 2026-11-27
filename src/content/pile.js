@@ -72,7 +72,7 @@ HOOKS.recipes.push(({ shapeless }) => {
 });
 
 // food containers (Leif: "food should be able to be grouped together too ... like books"): a basket holds food (64,
-// the soonest to spoil on top, eaten first from the hand), a provision crate holds baskets (8). 32408-32409.
+// the soonest to spoil on top, eaten first from the hand), a provision crate holds baskets (64). 32408-32409.
 const weave = (light, dark) => (img, r) => {
   for (let y = 6; y < 15; y++) { const w = 4 + Math.round((y - 6) * 0.15); for (let x = 2 + (y > 12 ? 1 : 0); x < 14 - (y > 12 ? 1 : 0); x++) { const i = (y * 16 + x) * 4, c = (x + y) % 3 === 0 ? dark : light, f = 0.9 + r() * 0.15; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; void w; } }
   for (let x = 4; x < 12; x++) { const i = (3 * 16 + x) * 4; img[i] = dark[0]; img[i + 1] = dark[1]; img[i + 2] = dark[2]; img[i + 3] = 255; }
@@ -96,17 +96,17 @@ HOOKS.recipes.push(({ shaped, shapeless }) => {
 // container of that family (ui.js bundleClick). 32410-32420. `holds` is the family, `cap` how many things fit,
 // `look` the shape ui.js draws around the contents (sack, tube, cone, rack, ring, cloth).
 const FAMILY_BOXES = [
-  [32410, 'food_bunch', 'food', 16, 'cloth', [120, 150, 70], 'Food Bunch'],
+  [32410, 'food_bunch', 'food', 64, 'cloth', [120, 150, 70], 'Food Bunch'],
   [32411, 'quiver', 'arrows', 64, 'tube', [130, 84, 46], 'Quiver'],
   [32412, 'seed_pouch', 'seeds', 64, 'sack', [150, 130, 80], 'Seed Pouch'],
   [32413, 'bouquet', 'flowers', 64, 'cone', [230, 220, 190], 'Bouquet'],
   [32414, 'ore_sack', 'ores', 64, 'sack', [110, 96, 82], 'Ore Sack'],
   [32415, 'gem_pouch', 'gems', 64, 'sack', [70, 60, 120], 'Gem Pouch'],
-  [32416, 'flask_rack', 'flasks', 16, 'rack', [150, 104, 58], 'Flask Rack'],
+  [32416, 'flask_rack', 'flasks', 64, 'rack', [150, 104, 58], 'Flask Rack'],
   [32417, 'purse', 'coins', 64, 'sack', [150, 40, 40], 'Purse'],
-  [32418, 'key_ring', 'keys', 16, 'ring', [190, 170, 90], 'Key Ring'],
+  [32418, 'key_ring', 'keys', 64, 'ring', [190, 170, 90], 'Key Ring'],
   [32419, 'scrap_sack', 'scraps', 64, 'sack', [96, 90, 80], 'Scrap Sack'],
-  [32420, 'map_case', 'maps', 16, 'tube', [96, 70, 50], 'Map Case'],
+  [32420, 'map_case', 'maps', 64, 'tube', [96, 70, 50], 'Map Case'],
 ];
 const shapePaint = (look, c) => (img, r) => {
   const put = (x, y, k = 1) => { if (x < 0 || y < 0 || x > 15 || y > 15) return; const i = (y * 16 + x) * 4, f = (0.88 + r() * 0.15) * k; img[i] = Math.min(255, c[0] * f); img[i + 1] = Math.min(255, c[1] * f); img[i + 2] = Math.min(255, c[2] * f); img[i + 3] = 255; };

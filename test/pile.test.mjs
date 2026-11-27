@@ -74,8 +74,8 @@ test('an old mixed bundle (iron ore, copper ingots and a bed) comes apart: the m
   assert.ok(out.some(x => x.id === B.bed), 'the bed comes back'); assert.equal(things([b]) + things(out), before);
 });
 test('dishes of one kind stack whatever their recipe; each portion keeps its own profile, the top is eaten first', () => {
-  const id = B.kitchen_slush; assert.equal(ITEMS[id].maxStack, 16, 'slush stacks to 16');
-  assert.equal(ITEMS[B.mushroom_stew].maxStack, 16); assert.equal(ITEMS[B.potion].maxStack, 16); assert.equal(ITEMS[B.water_bucket].maxStack, 16);
+  const id = B.kitchen_slush; assert.equal(ITEMS[id].maxStack, 64, 'slush stacks to 64 (Leif: every stack 64)');
+  assert.equal(ITEMS[B.mushroom_stew].maxStack, 64); assert.equal(ITEMS[B.potion].maxStack, 64); assert.equal(ITEMS[B.water_bucket].maxStack, 64); assert.equal(ITEMS[B.egg].maxStack, 64);
   assert.equal(ITEMS[B.iron_sword].maxStack, 1); assert.equal(ITEMS[B.iron_chestplate].maxStack, 1);
   const A = { nutrition: 4, color: '#a0' }, C = { nutrition: 9, color: '#c0' };
   const a = { id, n: 2, food: A }, c = { id, n: 3, food: C };

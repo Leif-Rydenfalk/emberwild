@@ -7,7 +7,7 @@ import { Effects } from './effects.js';
 import * as BAL from './balance.js';   // armour formula, damage causes armour ignores
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (durability, armour toughness)
 import { canMerge, mixInto, tailCopy } from './magic/essence.js';   // similar stacks always bundle, each item keeps its essence
-import { dishJoins, joinDish } from './stacking.js';   // dishes of one kind stack whatever their recipe (one profile per portion)
+import { dishJoins, joinDish, freeContainer } from './stacking.js';   // dishes of one kind stack whatever their recipe (one profile per portion)
 import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 
@@ -58,9 +58,13 @@ export class Player {
     this.game.ui?.refresh();
     return src.n;
   }
-  count(id) { let c = 0; for (const s of this.inv) if (s && s.id === id) c += s.n; return c; }
+  // things inside carried containers count too (Leif: arrows from a quiver, paying from a purse); loose stacks are
+  // used first, then the containers' contents from the top; an emptied free container unwraps
+  count(id) { let c = 0; const walk = (s) => { if (!s) return; if (Array.isArray(s.items)) s.items.forEach(walk); else if (s.id === id) c += s.n; }; for (const s of this.inv) walk(s); return c; }
   take(id, n) {
-    for (let i = 35; i >= 0 && n > 0; i--) { const s = this.inv[i]; if (s && s.id === id) { const k = Math.min(n, s.n); s.n -= k; n -= k; if (!s.n) this.inv[i] = null; } }
+    for (let i = 35; i >= 0 && n > 0; i--) { const s = this.inv[i]; if (s && s.id === id && !s.items) { const k = Math.min(n, s.n); s.n -= k; n -= k; if (!s.n) this.inv[i] = null; } }
+    const from = (box) => { for (let j = box.items.length - 1; j >= 0 && n > 0; j--) { const x = box.items[j]; if (Array.isArray(x.items)) { from(x); if (!x.items.length && freeContainer(x)) box.items.splice(j, 1); } else if (x.id === id) { const k = Math.min(n, x.n); x.n -= k; n -= k; if (!x.n) box.items.splice(j, 1); } } };
+    for (let i = 35; i >= 0 && n > 0; i--) { const s = this.inv[i]; if (s && Array.isArray(s.items)) { from(s); if (!s.items.length && freeContainer(s)) this.inv[i] = null; } }
     this.game.ui?.refresh();
   }
   consumeHeld(n = 1) {

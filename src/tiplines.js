@@ -15,7 +15,7 @@ import { stageOf, shelfLife, STAGES, DAY } from './magic/freshness.js';
 import { whisperFactors, powerFactors } from './magic/whisper.js';
 import { ASPECTS } from './magic/aspects.js';
 import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
-import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount } from './stacking.js';
+import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount, capacityOf, isCrate } from './stacking.js';
 
 export const GOOD = '#7cf07c', BAD = '#ff6a5a', NOTE = '#c8bfa8';
 export const RARITY_TEXT = ['#f2ecdf', '#7cf07c', '#5ab8ff', '#d088ff', '#ffc95a'];
@@ -134,7 +134,8 @@ export function runLines(st, d, ctx = {}) {
 // a container: what comes out first (the top), the first two in full, then a count by kind
 export function contentLines(st, ctx = {}) {
   const items = (st.items || []).filter(Boolean); if (!items.length) return [];
-  const order = items.slice().reverse(), L = [{ text: `Σ ${leafCount(st)} inside`, color: NOTE }];
+  const order = items.slice().reverse(), used = isCrate(st) ? items.reduce((t, x) => t + (x.n || 1), 0) : leafCount(st);
+  const L = [{ text: `Σ ${leafCount(st)} inside · holds ${used}/${capacityOf(st)}`, color: NOTE }];
   const full = (x, label) => {
     const d = ITEMS[x.id] || {}, r = itemRarity(x), q = itemQuality(x), fam = familyOf(x.id);
     const cat = fam === 'books' ? bookMeta(x).cat : fam || (d.tool ? 'tool' : d.armor ? 'armour' : d.damage ? 'weapon' : d.food ? 'food' : d.isBlock ? 'block' : 'item');

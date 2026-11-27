@@ -3,7 +3,7 @@
 // moving never shifts data; a 16^3 section is one slot (8 x 4 x 8 slots). Each frame a few slots are (re)written
 // from the world's sections: slots whose section changed (block edits), slots that now map to a different section
 // as the window follows the player, and sections that had not streamed in yet.
-// Values: 255 opaque, ~150 leaves (light filters through), 200 partial solids (slabs, stairs), 0 air / water /
+// R: 255 opaque, ~150 leaves (light filters through), 200 partial solids (slabs, stairs), 0 air / water /
 // glass / plants. The window (in world cells) is window.min .. window.min + size; outside it rays see air.
 import * as THREE from '../../../vendor/three.module.js';
 import { BLOCKS } from '../../blocks.js';
@@ -14,21 +14,29 @@ const SX = VX / 16, SY = VY / 16, SZ = VZ / 16;
 export class VoxelVolume {
   constructor(game) {
     this.game = game;
-    this.tex = new THREE.Data3DTexture(new Uint8Array(VX * VY * VZ), VX, VY, VZ);
-    this.tex.format = THREE.RedFormat; this.tex.type = THREE.UnsignedByteType;
+    // RGBA: R occupancy, GBA the block's average colour (sRGB) for one-bounce light (milestone b); 4 MB
+    this.tex = new THREE.Data3DTexture(new Uint8Array(VX * VY * VZ * 4), VX, VY, VZ);
+    this.tex.format = THREE.RGBAFormat; this.tex.type = THREE.UnsignedByteType;
     this.tex.minFilter = this.tex.magFilter = THREE.NearestFilter; this.tex.unpackAlignment = 1; this.tex.needsUpdate = true;
-    this.occ = new Uint8Array(65536); this.refreshTable();
+    this.occ = new Uint8Array(65536); this.alb = new Uint8Array(65536 * 3); this.refreshTable();
     this.slot = new Array(SX * SY * SZ).fill(null);       // section key held by each slot
     this.dirty = new Set();                                // section keys whose blocks changed
-    this.buf = new Uint8Array(4096);
+    this.buf = new Uint8Array(4096 * 4);
     this.min = new THREE.Vector3(); this.center = null;
     this.stats = { uploads: 0, ms: 0 };
     game.world.blockListeners?.push((x, y, z) => this.dirty.add((x >> 4) + ',' + (y >> 4) + ',' + (z >> 4)));
   }
   refreshTable() {
-    this.occ.fill(0);
+    this.occ.fill(0); this.alb.fill(128);
+    let px = null, COLS = 32;
+    try { const cv = this.game.atlasCanvas; COLS = cv.width / 16; px = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height); } catch (e) { px = null; }
     for (const d of BLOCKS) {
       if (!d) continue;
+      if (px && d.tiles) {   // average colour of the block's top tile (grass and leaves get a green, their tint is per biome)
+        const t = d.tiles.top ?? d.tiles.side, x0 = (t % COLS) * 16, y0 = Math.floor(t / COLS) * 16; let r = 0, gg = 0, b = 0, n = 0;
+        for (let y = 0; y < 16; y += 2) for (let x = 0; x < 16; x += 2) { const o = ((y0 + y) * px.width + x0 + x) * 4; if (px.data[o + 3] < 40) continue; r += px.data[o]; gg += px.data[o + 1]; b += px.data[o + 2]; n++; }
+        if (n) { const tint = /grass|leaves|fern|vine/.test(d.name) ? [0.62, 1.0, 0.5] : [1, 1, 1]; this.alb[d.id * 3] = r / n * tint[0]; this.alb[d.id * 3 + 1] = gg / n * tint[1]; this.alb[d.id * 3 + 2] = b / n * tint[2]; }
+      }
       const leaf = /leaves/.test(d.name);
       this.occ[d.id] = leaf ? 150 : d.liquid || d.translucent || d.shape === 'cross' || !d.solid ? 0 : d.opaque && d.shape === 'cube' ? 255 : d.opaque ? 200 : 0;
     }
@@ -57,11 +65,12 @@ export class VoxelVolume {
     this.stats.uploads += n; this.stats.ms = this.stats.ms * 0.9 + (performance.now() - t0) * 0.1;
   }
   fill(sec) {
-    const b = this.buf, O = this.occ;
+    const b = this.buf, O = this.occ, A = this.alb;
     if (!sec) { b.fill(0); return; }
-    if (sec.d === null) { b.fill(O[sec.id] || 0); return; }
+    const put = (o, id) => { b[o] = O[id] || 0; b[o + 1] = A[id * 3]; b[o + 2] = A[id * 3 + 1]; b[o + 3] = A[id * 3 + 2]; };
+    if (sec.d === null) { for (let i = 0; i < 4096; i++) put(i * 4, sec.id); return; }
     // section order is x + z*16 + y*256; the texture wants x + y*W + z*W*H inside the 16^3 block
-    for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) { const s = z * 16 + y * 256, d = y * 16 + z * 256; for (let x = 0; x < 16; x++) b[d + x] = O[sec.get(s + x)] || 0; }
+    for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) { const s = z * 16 + y * 256, d = y * 16 + z * 256; for (let x = 0; x < 16; x++) put((d + x) * 4, sec.get(s + x)); }
   }
   upload(x, y, z) {
     const r = this.game.renderer, gl = r.getContext(), tex = this.tex;
@@ -70,6 +79,6 @@ export class VoxelVolume {
     if (!p.__webglTexture) return;
     r.state.bindTexture(gl.TEXTURE_3D, p.__webglTexture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, 16, 16, 16, gl.RED, gl.UNSIGNED_BYTE, this.buf);
+    gl.texSubImage3D(gl.TEXTURE_3D, 0, x, y, z, 16, 16, 16, gl.RGBA, gl.UNSIGNED_BYTE, this.buf);
   }
 }

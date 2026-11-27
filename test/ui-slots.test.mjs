@@ -621,7 +621,7 @@ test('stats: origin, deeds counted by use, food values and contents, all in word
   ui.showTip({ id: B.raw_iron, n: 3, ess: { v: 1, o: 'cave', t: 1, a: {} } }, new El('div')); assert.match(ui.tooltip.innerHTML, /from a cave/);
   const bread = { id: B.bread, n: 1 }; ui.showTip(bread, new El('div')); assert.match(ui.tooltip.innerHTML, /◆ \+\d+ food/, 'food value shown before eating');
   ui.showTip({ id: B.book_stack, n: 1, items: [{ id: B.book, n: 1 }, { id: B.folio, n: 1, items: [{ id: B.note, n: 4 }] }] }, new El('div'));
-  assert.match(ui.tooltip.innerHTML, /Σ 5 inside/);
+  assert.match(ui.tooltip.innerHTML, /Σ 5 inside · holds/);
 });
 
 test('rich tooltips: rarity-coloured name, quality badge, stat arrows vs the classic thing and vs what is held', async () => {
@@ -703,8 +703,8 @@ test('food: baskets hold food (soonest to spoil on top), crates hold baskets; pi
   const fr = (age) => ({ t: game.ticks - age * DAY });
   ui.bundlePut(basket, { id: B.bread, n: 4, fr: fr(1) }); ui.bundlePut(basket, { id: B.cooked_meat, n: 2, fr: fr(18) }); ui.bundlePut(basket, { id: B.bread, n: 2 });
   assert.equal(basket.items[basket.items.length - 1].id, B.cooked_meat, 'the oldest food (soonest to spoil) is on top: eaten first');
-  for (let i = 0; i < 8; i++) assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 1);
-  assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 0, 'a crate takes 8 baskets');
+  for (let i = 0; i < 64; i++) assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 1);
+  assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 0, 'a crate takes 64 baskets');
   p.inv[3] = basket; const before = S.leafCount(basket);
   assert.equal(ui.pickup(B.bread, 2, { fr: fr(0) }), 0); assert.equal(S.leafCount(basket), before + 2, 'picked-up food joins the basket');
   const q = makeGame(); q.p.inv[12] = { id: B.bread, n: 3 }; q.ui.pickup(B.cooked_meat, 1);
@@ -744,13 +744,13 @@ test('press together: every natural family forms its own container; another fami
   assert.equal(p.inv[10].id, B.bread); assert.equal(p.inv[10].n, 5, 'the same kind stacks as always');
 });
 
-test('a food bunch holds 16 and goes into a basket (the upgrade); what does not fit stays in hand', () => {
+test('a food bunch holds 64 and goes into a basket (the upgrade); what does not fit stays in hand', () => {
   const { ui, p } = makeGame(); ui.inventory();
-  p.inv[9] = { id: B.bread, n: 10 }; ui.cursor = { id: B.cooked_meat, n: 10 }; ui.clickSlot(p.inv, 9, ev());
-  assert.equal(p.inv[9].id, B.food_bunch); assert.equal(stackCount(p.inv[9]), 16); assert.equal(ui.cursor.n, 4, 'the rest stays in hand');
+  p.inv[9] = { id: B.bread, n: 40 }; ui.cursor = { id: B.cooked_meat, n: 30 }; ui.clickSlot(p.inv, 9, ev());
+  assert.equal(p.inv[9].id, B.food_bunch); assert.equal(stackCount(p.inv[9]), 64); assert.equal(ui.cursor.n, 6, 'the rest stays in hand');
   ui.clickSlot(p.inv, 20, ev());
   p.inv[11] = { id: B.basket, n: 1, items: [] }; ui.cursor = p.inv[9]; p.inv[9] = null;
-  ui.clickSlot(p.inv, 11, ev()); assert.equal(ui.cursor, null); assert.equal(stackCount(p.inv[11]), 16, 'the bunch went into the basket');
+  ui.clickSlot(p.inv, 11, ev()); assert.equal(ui.cursor, null); assert.equal(stackCount(p.inv[11]), 64, 'the bunch went into the basket');
   assert.equal(ui.itemLoss, undefined);
 });
 
@@ -847,4 +847,34 @@ test('UI sounds: slot pick and place by family, toggles on/off, buttons and slid
     t[0].onclick(); assert.equal(last()[0], 'ui_toggle'); assert.equal(typeof last()[1].on, 'boolean');
     game.playing = false; ui.close();
   } finally { globalThis.document.addEventListener = realAdd; }
+});
+
+test('a container in hand acts as its next thing: seeds plant, flasks drink and return their bottle, food is eaten, the bow draws from a quiver', () => {
+  const { ui, p } = makeGame(); p.sel = 0;
+  // a seed pouch: the next seed is used as if held (here: placed, so one is consumed); the last one unwraps the pouch
+  p.inv[0] = { id: B.seed_pouch, n: 1, items: [{ id: B.wheat_seeds, n: 1 }, { id: B.pumpkin_seeds, n: 2 }] };
+  const used = []; ui.withNextInHand((it) => { used.push(it.id); p.consumeHeld(); });
+  assert.deepEqual(used, [B.pumpkin_seeds], 'the next (top) seed'); assert.equal(p.inv[0].id, B.seed_pouch); assert.equal(stackCount(p.inv[0]), 2);
+  ui.withNextInHand(() => p.consumeHeld()); ui.withNextInHand(() => p.consumeHeld());
+  assert.equal(p.inv[0], null, 'emptied: the free pouch unwraps');
+  // a flask rack: drinking turns the next flask into an empty bottle, which goes back in the rack
+  p.inv[0] = { id: B.flask_rack, n: 1, items: [{ id: B.potion, n: 1, dmg: 20 }] };
+  ui.withNextInHand(() => { p.inv[p.sel] = { id: B.glass_flask, n: 1 }; });
+  assert.equal(p.inv[0].id, B.flask_rack); assert.deepEqual(p.inv[0].items.map(x => x.id), [B.glass_flask]);
+  // food: the next of a nested crate -> basket -> food, eaten one by one, the crafted basket stays
+  const box = { id: B.provision_crate, n: 1, items: [{ id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }] };
+  const nx = ui.nextOf(box); assert.equal(nx.item.id, B.bread);
+  nx.item.n--; assert.equal(ui.settleNext(box, nx, nx.item), box, 'a crafted crate never unwraps'); assert.equal(box.items[0].items.length, 0);
+  // the quiver: the next arrow, a tipped one carries its flask
+  p.inv.fill(null); p.offhand[0] = null; p.inv[5] = { id: B.quiver, n: 1, items: [{ id: B.arrow, n: 2 }, { id: B.tipped_arrow, n: 1, dmg: 40 }] };
+  const a1 = ui.quiverArrow(); assert.equal(a1.id, B.tipped_arrow); assert.equal(a1.dmg, 40);
+  assert.equal(ui.quiverArrow().id, B.arrow); ui.quiverArrow(); assert.equal(p.inv[5], null, 'the empty quiver unwraps'); assert.equal(ui.quiverArrow(), null);
+});
+
+test('paying and counting reach into carried containers (a purse, a quiver); loose stacks go first', () => {
+  const { p } = makeGame();
+  p.inv[0] = { id: B.old_coin, n: 2 }; p.inv[1] = { id: B.purse, n: 1, items: [{ id: B.old_coin, n: 5 }] };
+  assert.equal(p.count(B.old_coin), 7);
+  p.take(B.old_coin, 4); assert.equal(p.inv[0], null, 'loose coins first'); assert.equal(stackCount(p.inv[1]), 3);
+  p.take(B.old_coin, 3); assert.equal(p.inv[1], null, 'the empty purse unwraps');
 });

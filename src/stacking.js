@@ -47,8 +47,9 @@ export const isBookStack = (x) => !!ITEMS[x?.id ?? x]?.bookStack;
 export const isFolio = (x) => !!ITEMS[x?.id ?? x]?.folio;
 export const isBasket = (x) => !!ITEMS[x?.id ?? x]?.basket;
 export const isCrate = (x) => !!ITEMS[x?.id ?? x]?.crate;
-export const CRATE_SLOTS = 8;   // baskets per provision crate
+export const CRATE_SLOTS = 64;   // baskets per provision crate (Leif: every container holds 64)
 // room left in a container, counted the way it fills: books and food one by one, a crate by its baskets
+export const capacityOf = (b) => (isCrate(b) ? CRATE_SLOTS : ITEMS[b?.id]?.cap ?? CAPACITY);   // what the tooltip says it holds
 export function roomIn(b) {
   if (isCrate(b)) return CRATE_SLOTS - (b.items || []).reduce((t, x) => t + (x?.n || 0), 0);
   return (ITEMS[b?.id]?.cap ?? CAPACITY) - leafCount(b);
@@ -105,15 +106,18 @@ export function splitMixed(b) {
 }
 
 // ---------------------------------------------------------------- 2. stack sizes
+// Leif 2026-11-27: "make all stacks ... be 64. All of the stacks and types of stacks should be 64." Every item that
+// is not an individual stacks to 64: food and dishes, flasks, buckets, eggs, snowballs, pearls, signs, banners, beds...
+// Individuals stay single: tools, weapons and armour (durability), vehicles, containers, books, maps, music discs,
+// saddles and bardings, the spyglass.
 export function applyStackPolicy() {
   let changed = 0;
   for (const id in ITEMS) {
-    const d = ITEMS[id]; if (!d || (d.maxStack || 64) > 1 || d.durability || d.armor || d.vehicle) continue;
+    const d = ITEMS[id]; if (!d || (d.maxStack || 64) >= 64) continue;
     const n = d.name || '';
-    const dish = d.kitchenFood || d.bowl || /stew|soup/.test(n);
-    const flask = d.potion !== undefined;
-    const bucket = /_bucket$/.test(n);
-    if (dish || flask || bucket) { d.maxStack = 16; changed++; }
+    if (d.durability || d.armor || d.vehicle || d.bundle || d.disc !== undefined || d.barding || /^saddle$|spyglass/.test(n)) continue;
+    const f = familyOf(+id); if (f === 'books' || f === 'maps') continue;
+    d.maxStack = 64; changed++;
   }
   return changed;
 }

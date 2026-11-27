@@ -578,3 +578,5 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .bundle-tip .bt.food .fb u { display: block; height: 100%; }
 .bundle-tip .bt.food .fx { position: absolute; left: 0; top: 0; font-size: 0.6em; text-decoration: none; line-height: 1; }
 .bundle-tip .crumb { grid-column: 1 / -1; font-size: 0.8em; }
+/* a container's next thing (used from the hand), small in the slot's corner */
+.slot img.nx { position: absolute; left: var(--px); bottom: var(--px); width: calc(var(--gui) * 7px); height: calc(var(--gui) * 7px); filter: drop-shadow(0 0 var(--px) #000); }

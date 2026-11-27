@@ -25,9 +25,9 @@ peak-normalised, loops made seamless with a 1.5 s crossfade, then encoded as Ogg
 | Muffled Distant Explosion | NenadSimic | far explosions, distant thunder | <https://opengameart.org/content/muffled-distant-explosion> (License: CC0) |
 | Sheep baa | AntumDeluge | the sheep (Woolback) | <https://opengameart.org/content/sheep-baa> (License: CC0) |
 | Forest bird sounds | pauliuw | birdsong one-shots | <https://opengameart.org/content/forest-bird-sounds> (License: CC0) |
-| Mild wind background noise | Bashar3A | the wind loop | <https://opengameart.org/content/mild-wind-background-noise> (License: CC0) |
+| Mild wind background noise | Bashar3A | (formerly the wind loop; replaced 2026-11-27, it was mostly microphone rumble) | <https://opengameart.org/content/mild-wind-background-noise> (License: CC0) |
 | Amb rain loop 1 | Kresiek | the rain loop | <https://opengameart.org/content/amb-rain-loop-1> (License: CC0) |
-| Sea and river wave sounds (Vistula) | RandomMind | the stream and the shore loops | <https://opengameart.org/content/sea-and-river-wave-sounds> (License: CC0) |
+| Sea and river wave sounds (Vistula) | RandomMind | (formerly the stream and shore loops; replaced 2026-11-27 by the water recordings below) | <https://opengameart.org/content/sea-and-river-wave-sounds> (License: CC0) |
 | Crickets ambient noise (loopable) | Wolfgang_ | the night crickets loop | <https://opengameart.org/content/crickets-ambient-noise-loopable> (License: CC0) |
 | Dripping water loop | Independent.nu (submitted by qubodup) | the cave drips loop | <https://opengameart.org/content/dripping-water-loop> (License: CC0) |
 
@@ -54,7 +54,7 @@ Medieval check (2026-11-27): every recording's tags were searched for modern sou
 | Caw.ogg | egomassive | town_crow | <https://freesound.org/people/egomassive/sounds/536732/> (License: Creative Commons 0) |
 | Hooded Crow: Cawing | Mish7913 | town_crow | <https://freesound.org/people/Mish7913/sounds/741366/> (License: Creative Commons 0) |
 | Crow Caw | qubodup | town_crow | <https://freesound.org/people/qubodup/sounds/813115/> (License: Creative Commons 0) |
-| Wind blowing into some cactus spine, on the top of the mountain, in the desert of Atacama (Chile). | felix.blume | bed_desert (high-pass 120 Hz) | <https://freesound.org/people/felix.blume/sounds/156414/> (License: Creative Commons 0) |
+| Wind blowing into some cactus spine, on the top of the mountain, in the desert of Atacama (Chile). | felix.blume | bed_desert, loop_wind (high-pass 120 Hz; high-pass 120 Hz, low-pass 6.5 kHz) | <https://freesound.org/people/felix.blume/sounds/156414/> (License: Creative Commons 0) |
 | Dog Barking Distance - 1.wav | SpaceJoe | town_dog | <https://freesound.org/people/SpaceJoe/sounds/485962/> (License: Creative Commons 0) |
 | Dog Bark | aunrea | town_dog | <https://freesound.org/people/aunrea/sounds/495658/> (License: Creative Commons 0) |
 | Dog.wav | Weak_Hero | town_dog | <https://freesound.org/people/Weak_Hero/sounds/612858/> (License: Creative Commons 0) |
@@ -76,7 +76,7 @@ Medieval check (2026-11-27): every recording's tags were searched for modern sou
 | Machinery Inside Top Of Windmill (Veendermolen in Roelofarendsveen).aif | RutgerMuller | town_mill | <https://freesound.org/people/RutgerMuller/sounds/148292/> (License: Creative Commons 0) |
 | Windmill and Crows 01.wav | LiftPizzas | town_mill | <https://freesound.org/people/LiftPizzas/sounds/611152/> (License: Creative Commons 0) |
 | Wind_howl_minor.mp3 | Defaultv | bed_highwind | <https://freesound.org/people/Defaultv/sounds/534353/> (License: Creative Commons 0) |
-| Burlingame howling wind.wav | Andron827 | bed_highwind | <https://freesound.org/people/Andron827/sounds/646874/> (License: Creative Commons 0) |
+| Burlingame howling wind.wav | Andron827 | bed_highwind, loop_wind (high-pass 120 Hz, low-pass 6.5 kHz) | <https://freesound.org/people/Andron827/sounds/646874/> (License: Creative Commons 0) |
 | owl.wav | stomachache | owl | <https://freesound.org/people/stomachache/sounds/53262/> (License: Creative Commons 0) |
 | Owl Recording | smllfrey84 | owl | <https://freesound.org/people/smllfrey84/sounds/763652/> (License: Creative Commons 0) |
 | Crowd in panic | IENBA | town_panic (babble x3, low-pass 2400 Hz) | <https://freesound.org/people/IENBA/sounds/491405/> (License: Creative Commons 0) |

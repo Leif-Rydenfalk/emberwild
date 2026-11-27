@@ -244,7 +244,7 @@ class Game {
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.voxels?.refreshTable(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / ATLAS_ROWS, (c + 1) / COLS, 1 - r / ATLAS_ROWS]; }
   itemMesh(id, stack) {
@@ -731,7 +731,7 @@ class Game {
     } else this.crack.visible = false;
   }
   updateHand(dt) {
-    const p = this.player, s = p.held();
+    const p = this.player, s0 = p.held(), s = s0?.items ? (this.ui.nextOf?.(s0)?.item || s0) : s0;   // a container in hand shows its next thing
     const key = s ? s.id + (s.ench ? 'e' : '') + (s.items ? this.ui.bundleSig?.(s) || '' : '') : 'hand';
     if (key !== this.handKey) {
       this.handKey = key;
@@ -965,13 +965,23 @@ class Game {
   }
   facing() { const fx = -Math.sin(this.player.yaw), fz = -Math.cos(this.player.yaw); return { fx, fz, xMajor: Math.abs(fx) > Math.abs(fz) }; }
 
-  use(click) {
+  use(click, inner = false) {
     const p = this.player;
     if (p.dead || this.ui.open) return;
     if (click) for (const h of HOOKS.click) if (h(this, 'use') === true) return;   // carts, boats, mounts (parity)
     if (!click && this.useCd > 0) return;
     const s = p.held(), d = s && ITEMS[s.id];
     const { hit, ent } = this.target();
+    // a container in hand acts as its next thing (Leif: "I can eat a food bunch and that means I eat the item that's
+    // next"): food is eaten from it (the soonest to spoil first), anything else is used as if held (placing, planting,
+    // drinking, throwing, a key on its lock); opening a block's screen still comes first
+    if (s && !inner && Array.isArray(s.items) && this.ui.isBundle?.(s) && !(hit && hit.def.ui && !p.sneak)) {
+      const nx = this.ui.nextOf(s); if (!nx) return;
+      const nd = ITEMS[nx.item.id];
+      if ((nd?.food || nd?.kitchenFood) && (p.food < 20 || nd.regen || p.mode === 'creative')) { this.eatFrom = s; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
+      if (nd?.food || nd?.kitchenFood) return;
+      return this.ui.withNextInHand(() => this.use(click, true));
+    }
     // items are asked first (planting, feeding, milking, bucketing a fish), then eating / bow are hold actions
     if (ent && d?.onUseEntity) { if (!click && this.useCd > 0) return; this.useCd = 4; d.onUseEntity({ game: this, ent, stack: s }); this.swing = 6; return; }
     if (hit && !p.sneak && hit.def.kitchenUse?.({ game: this, hit, stack: s, x: hit.x, y: hit.y, z: hit.z })) { this.useCd = 4; this.swing = 6; return; }
@@ -980,10 +990,8 @@ class Game {
       const sl = d.armor.slot; [p.armor[sl], p.inv[p.sel]] = [p.inv[p.sel], p.armor[sl]];
       this.audio.play('equip_' + (d.name.split('_')[0] || 'iron')); this.audio.play('click'); this.ui.lastStats = null; this.ui.refresh(); this.swing = 6; return;
     }
-    // a basket in hand: eat from it, the food that spoils soonest first (ui.js keeps that on top)
-    if (s && ITEMS[s.id]?.basket && s.items?.length && (p.food < 20 || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { this.eatFrom = s; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
     if (d?.food && (p.food < 20 || d.regen || p.mode === 'creative') && !(hit && hit.def.ui && !p.sneak)) { this.eatFrom = null; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
-    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || (B.tipped_arrow && p.count(B.tipped_arrow)) || (B.glimmer_arrow && p.count(B.glimmer_arrow)) || p.mode === 'creative')) { this.bowPull = 1; this.useHeld = true; } return; }
+    if (d?.name === 'bow') { if (!this.bowPull && (p.count(B.arrow) || p.inv.some(q => q && ITEMS[q.id]?.holds === 'arrows' && q.items?.length) || ITEMS[p.offhand?.[0]?.id]?.holds === 'arrows' || (B.tipped_arrow && p.count(B.tipped_arrow)) || (B.glimmer_arrow && p.count(B.glimmer_arrow)) || p.mode === 'creative')) { this.bowPull = 1; this.useHeld = true; } return; }
     if (!click && this.useCd > 0) return;
     this.useCd = 4;
     if (ent && ent.def.onInteract) { ent.def.onInteract({ game: this, ent, stack: s }); this.swing = 6; return; }
@@ -1092,7 +1100,7 @@ class Game {
   tickEating() {
     if (!this.eating) return;
     const p = this.player, held = p.held(), fromBasket = !!this.eatFrom && held === this.eatFrom;
-    const s = fromBasket ? held.items?.[held.items.length - 1] : held, d = s && ITEMS[s.id];   // from a basket: its top food
+    const nx = fromBasket ? this.ui.nextOf(held) : null, s = fromBasket ? nx?.item : held, d = s && ITEMS[s.id];   // from a container: its next food
     if (!this.mouse.right || !(d?.food || d?.kitchenFood) || (!fromBasket && this.eatFrom)) { this.eating = 0; this.eatFrom = null; return; }
     this.eating++;
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
@@ -1104,7 +1112,7 @@ class Game {
       else { const fd = Math.max(fm < 1 ? 0 : 1, Math.round(d.food * fm)); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
       for (const [k, l, t, ch] of d.eatFx || []) if (Math.random() < ch) p.fx?.add(k, l, t);   // golden apple: Regeneration II 5 s (balance.js)
       for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // spoiled: a chance of hunger or worse
-      if (fromBasket) { if (p.mode !== 'creative' && --s.n <= 0) held.items.pop(); this.ui.refresh(); } else p.consumeHeld();
+      if (fromBasket) { if (p.mode !== 'creative') s.n--; p.inv[p.sel] = this.ui.settleNext(held, nx, s); this.ui.refresh(); } else p.consumeHeld();   // an emptied bunch unwraps
       this.audio.play('burp'); this.eating = 0; this.eatFrom = null; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }
   }
@@ -1116,7 +1124,9 @@ class Game {
     let tip;
     const ti = B.tipped_arrow ? p.inv.findIndex(x => x?.id === B.tipped_arrow) : -1;
     let glim = false;   // a glimmer arrow (spectral role) is shot before plain arrows and marks what it hits (mobs/realm_folk.js)
-    if (ti >= 0) { tip = p.inv[ti].dmg | 0; if (p.mode !== 'creative') { if (--p.inv[ti].n <= 0) p.inv[ti] = null; this.ui.refresh(); } }
+    const qa = p.mode !== 'creative' && !keepsArrow(s) ? this.ui.quiverArrow?.() : null;   // a quiver first, its next arrow
+    if (qa) { if (qa.id === B.tipped_arrow) tip = qa.dmg | 0; else if (qa.id === B.glimmer_arrow) glim = true; }
+    else if (ti >= 0) { tip = p.inv[ti].dmg | 0; if (p.mode !== 'creative') { if (--p.inv[ti].n <= 0) p.inv[ti] = null; this.ui.refresh(); } }
     else if (B.glimmer_arrow && p.count(B.glimmer_arrow)) { glim = true; if (p.mode !== 'creative' && !keepsArrow(s)) { p.take(B.glimmer_arrow, 1); this.ui.refresh(); } }
     else if (p.mode !== 'creative') { if (!p.count(B.arrow)) return; if (!keepsArrow(s)) p.take(B.arrow, 1); }
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);

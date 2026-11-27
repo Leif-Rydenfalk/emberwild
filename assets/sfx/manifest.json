@@ -1486,8 +1486,15 @@
   "files": [
    {
     "f": "amb/loop_wind_0.ogg",
-    "dur": 18.0,
-    "src": "oga-mild-wind-background-noise/wind_background_noise_2.wav"
+    "dur": 24.0,
+    "src": "../fs/mtnwind/646874.ogg",
+    "proc": "high-pass 120 Hz, low-pass 6.5 kHz"
+   },
+   {
+    "f": "amb/loop_wind_1.ogg",
+    "dur": 24.0,
+    "src": "../fs/desert/156414.ogg",
+    "proc": "high-pass 120 Hz, low-pass 6.5 kHz"
    }
   ]
  },
@@ -2438,18 +2445,27 @@
    },
    {
     "f": "water/water_splash_1.ogg",
-    "dur": 1.055,
-    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-01.flac"
+    "dur": 1.08,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-01.flac",
+    "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
    },
    {
     "f": "water/water_splash_2.ogg",
-    "dur": 0.387,
-    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-02.flac"
+    "dur": 0.392,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-02.flac",
+    "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
    },
    {
     "f": "water/water_splash_3.ogg",
-    "dur": 0.709,
-    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-03.flac"
+    "dur": 0.708,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-03.flac",
+    "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
+   },
+   {
+    "f": "water/water_splash_4.ogg",
+    "dur": 1.086,
+    "src": "oga-6-short-water-splashes/ex/ezwa-water_splash/water_splash-04.flac",
+    "proc": "soft: high-pass 80 Hz, low-pass 6000 Hz, highs -4 dB"
    }
   ]
  }
