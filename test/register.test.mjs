@@ -69,7 +69,7 @@ test('backup worker: full sections sent once plus new ones, encoded off the main
   globalThis.postMessage = (m) => replies.push(m);
   await import('../src/backupworker.js?bk');
   const bk = globalThis.onmessage;
-  globalThis.onmessage = saveOn; globalThis.postMessage = savePost;
+  globalThis.onmessage = saveOn;
   try {
     const s1 = sectionFrom(new Uint16Array(4096).fill(B.stone)); s1.set(3, B.chest);
     bk({ data: { t: 'reset', pinned: [['0|1,2,3', s1.toMsg(null)]] } });
@@ -83,5 +83,5 @@ test('backup worker: full sections sent once plus new ones, encoded off the main
     assert.equal(a[3], B.chest); assert.equal(a[4], B.stone);
     assert.equal(back.modified.get('0|1,2,3').get(3), B.chest);
     assert.ok(back.meta.be['0:1,2,3']);
-  } finally { globalThis.fetch = saveFetch; }
+  } finally { globalThis.fetch = saveFetch; globalThis.postMessage = savePost; }
 });
