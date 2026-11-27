@@ -94,6 +94,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - README screenshots: render on debian with `tools/readme-shots.mjs` (ops-1 headless crashes).
 
 **Gameplay**
+- HUD layout (Leif, later): overlays collide (effect tiles cover the achievement/advancement toasts); one layout system that stacks top-right items (effects, toasts, recipe unlocks, pickup text) without overlap, adapting to screen size.
 - Pickup text (Leif, for when usage resets): a short message when you pick something up, e.g. "1x Iron Ore" (stacked/merged when several).
 - Mobs (Leif, 2026-11-27, for when usage resets): zombie arms point the wrong way (classic: arms stretched forward); zombies are silent while approaching (need idle groans and footsteps as they come); monster faces look friendly and cute (smiles): make hostile mobs menacing (no smiles, dark eyes, scowls); villagers and pillagers need classic-style textures with big noses.
 - Villagers use cooking pots, chests and other inventories, interact with each other and craft things.
