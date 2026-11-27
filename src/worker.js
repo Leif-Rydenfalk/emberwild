@@ -18,7 +18,8 @@ const ROWS = ATLAS_ROWS || COLS;   // atlas rows: v divides by ROWS, u by COLS
 import { Column, Section, SV, sectionFrom, secKey } from './chunkstore.js';
 import { lightTables, skyLight, blockLight } from './light.js';
 import * as core from './core/core.js';
-import { faceTile, rotuv } from './core/mesh-js.js';
+import { faceTile, rotuv, setTileMap } from './core/mesh-js.js';
+import { TEX } from './blocks.js';
 import { registerOrientations } from './orient.js';
 import { ImportedSource, colKey } from './mcimport/store.js';
 import { importSource } from './mcimport/blend.js';
@@ -104,6 +105,17 @@ function legacyColumn(dim, cx, cz) {
     if (m.size > MAX_GENCOLS) { const it = m.keys(); for (let i = 0; i < MAX_GENCOLS / 4; i++) m.delete(it.next().value); }
   } else { m.delete(k); m.set(k, c); }
   return c;
+}
+// tile indices in meshes must be main's (its atlas and tile info): map this thread's by name; names main does
+// not have yet keep their index and are reported (src/core/mesh-js.js TILE_MAP)
+let texNamesMain = null;
+function mapTiles(names) {
+  texNamesMain = names;
+  const idx = new Map(names.map((n, i) => [n, i])), N = TEX.names.length, map = new Int32Array(N);
+  let moved = 0; const missing = [];
+  for (let i = 0; i < N; i++) { const j = idx.get(TEX.names[i]); if (j === undefined) { map[i] = i; missing.push(TEX.names[i]); } else { map[i] = j; if (j !== i) moved++; } }
+  setTileMap(moved ? map : null);
+  postMessage({ t: 'texcheck', moved, missing: missing.slice(0, 20), nMissing: missing.length, n: N, main: names.length });
 }
 function genSection(dim, cx, cy, cz) {
   // stored full sections around the player's places win over everything (generator changes can't touch them)
@@ -1003,13 +1015,16 @@ function runJobs() {
 // flora: build the common tree models of the biomes around spawn in 6 ms slices while no job waits
 // (src/flora/place.js prewarmFlora), so the first chunks do not pay for them
 let warmTimer = 0;
+let warmAt = null;   // { x, z }: plan the region around the player while idle ('prewarm' from main)
 function idleWarm() {
-  if (warmTimer || !gen || !gen.flora || !gen.flora.prewarmFlora) return;
+  if (warmTimer || !gen) return;
+  if (!warmAt && !gen.flora?.prewarmFlora) return;
   warmTimer = setTimeout(() => {
     warmTimer = 0;
     if (pending.length) return;   // run() calls back when the queue drains
     let more = false;
-    try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
+    if (warmAt && gen.prewarm) { try { more = gen.prewarm(warmAt.x, warmAt.z, 6, 2); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
+    else if (gen.flora?.prewarmFlora) try { more = gen.flora.prewarmFlora(gen.seed, gen, 6, W.BIOMES); } catch (e) { more = false; }
     if (more) idleWarm();
   }, 2);
 }
@@ -1078,6 +1093,7 @@ onmessage = (e) => {
     registerTextureVariants?.();   // same point as the main thread: after block registration
     registerOrientations();        // facing variants of orientable blocks, same point as main
     registerShapes();              // neighbour-dependent box shapes (src/shapes.js), same point as main
+    if (m.texNames) mapTiles(m.texNames);
     LV = !!m.lv; SHARE = m.share === true;
     if (m.maxSecs > 0) MAX_SECS = m.maxSecs;   // mobile memory cap (src/mobile.js)
     IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
@@ -1114,6 +1130,7 @@ onmessage = (e) => {
     registerBlock(m.def.id, m.def.name, m.def.opts);
     registerOrientations(); registerShapes();
     variantTables?.();
+    if (m.texNames) mapTiles(m.texNames);
     tables();
   } else if (m.t === 'saved') {
     // sparse player edits for this realm: [secKey, Uint16Array localIndex, Uint16Array id]
@@ -1121,6 +1138,8 @@ onmessage = (e) => {
     ed.clear(); editSeq++; cols[m.dim].clear();
     for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
     if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); secs[m.dim].clear(); }
+  } else if (m.t === 'prewarm') {
+    if (m.dim === 0) { warmAt = { x: m.x, z: m.z }; if (!pending.length) idleWarm(); }
   } else if (m.t === 'dim') {
     curDim = m.dim;
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change

@@ -8,7 +8,14 @@
 export const isLeaf = (d) => !!d && d.shape === 'cube' && !!d.cutout && (d.leaves === true || /leaves/.test(d.name));
 // tile of face f (mesher order +x, -x, +y, -y, +z, -z): orientable variants carry ftiles
 const FACE_KEY = ['side', 'side', 'top', 'bottom', 'front', 'side'];
-export const faceTile = (d, f) => d.ftiles ? d.ftiles[f] : d.tiles?.[FACE_KEY[f]] ?? 0;
+// TILE_MAP (worker only): this thread's tile index -> the main thread's (its atlas and tile info), by name.
+// The two threads register texture names in different orders (main adds icons, mods, imported content,
+// packs, extruded items), so a tile index from the worker's own table can name another texture on main
+// (moss drawn with the apple texture). worker.js setTileMap() builds it from main's TEX.names.
+let TILE_MAP = null;
+export function setTileMap(m) { TILE_MAP = m; }
+const rawTile = (d, f) => d.ftiles ? d.ftiles[f] : d.tiles?.[FACE_KEY[f]] ?? 0;
+export const faceTile = (d, f) => { const t = rawTile(d, f); return TILE_MAP && t < TILE_MAP.length ? TILE_MAP[t] : t; };
 // quarter turns of a tile-local uv, (u, v) -> (1 - v, u) (same arithmetic as core/ rotuv)
 export function rotuv(u, v, rot) { for (let k = 0; k < (rot & 3); k++) { const t = u; u = 1 - v; v = t; } return [u, v]; }
 export function blockTables(BLOCKS, n = 1024) {

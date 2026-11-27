@@ -643,3 +643,7 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 body.touch, body.touch * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 body.touch input { -webkit-user-select: text; user-select: text; }
 html, body { touch-action: none; }
+/* classic recipe unlocks: the toast, a dot on new recipes, the book button pulsing until opened */
+.recipe-toast .ri { display: flex; gap: var(--px); margin-top: var(--px); } .recipe-toast .ri img { width: calc(var(--gui) * 12px); height: calc(var(--gui) * 12px); } .recipe-toast .rmore { color: #ffe08a; font-size: 0.8em; align-self: center; }
+.rb-list .rb-entry.new::after { content: ''; position: absolute; right: var(--px); top: var(--px); width: calc(var(--gui) * 3px); height: calc(var(--gui) * 3px); background: #ffd060; box-shadow: 0 0 calc(var(--gui) * 2px) #ffb347; border-radius: 50%; }
+.book-btn.pulse { animation: bookpulse 1.2s ease-in-out infinite; } @keyframes bookpulse { 50% { box-shadow: 0 0 calc(var(--gui) * 5px) #ffd060, inset 0 0 0 var(--px) #ffd060; } }

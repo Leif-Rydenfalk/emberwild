@@ -636,7 +636,11 @@ export class World {
     this.stats = { meshed: 0, meshMs: 0, secMs: 0, genMs: 0, colBytes: 0, uploads: 0, inflight: 0, editMs: 0, sections: 0 };
     this._lc = null; this._lk = '';     // last-column cache for get()
     // M1 (8 cores): 6 workers; leave two cores for the main thread and the GPU driver
-    const n = game.mobile?.workers || Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 2));   // mobile: 2-3
+    // chunk workers: leave the performance cores to the main and GPU threads. 8-10 cores (M1 = 4P+4E): 4;
+    // 12+: 6; fewer: cores - 2. Each worker holds 230-300 MB, so fewer workers also cut memory (Leif's M1:
+    // 23 ms per section under contention vs 2 ms alone). ?workers=N overrides.
+    const cores = navigator.hardwareConcurrency || 4, qw = +(globalThis.location?.search?.match?.(/[?&]workers=(\d+)/)?.[1] || 0);
+    const n = qw || game.mobile?.workers || (cores >= 12 ? 6 : cores >= 8 ? Math.min(4, cores - 4) : Math.max(1, Math.min(6, cores - 2)));   // mobile: 2-3
     this.workers = [];
     // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
     this.wasmModule = null;
@@ -656,6 +660,11 @@ export class World {
         if (e.data.t === 'town') { acceptTownRecord(e.data); return; }   // a town a worker planned: its compact record (structures.js)
         if (e.data.t === 'route') { SERVICES.routeReply?.(e.data); return; }   // a caravan's road (src/villagers/routes.js)
         if (e.data.t === 'core') { this.stats.core = e.data; return; }
+        if (e.data.t === 'texcheck') {   // worker tile indices are mapped to main's by name (worker.js mapTiles)
+          this.stats.tex = e.data;
+          if (e.data.nMissing) { const msg = `worker has ${e.data.nMissing} texture names main lacks: ${e.data.missing.join(', ')}`; console.warn('EW-tex', msg); globalThis.__ewErr?.('tex', msg); }
+          return;
+        }
         if (e.data.t === 'wlimport') {   // waterlogged cells of imported columns -> fluids.js gameplay set
           if (e.data.dim === this.dim) for (const [x, y, z] of e.data.cells) (this._wlAddRaw || ((k) => waterlogged.add(k)))(e.data.dim + ':' + x + ',' + y + ',' + z);
           return;
@@ -811,7 +820,7 @@ export class World {
   // imported: { world, cols } for a world imported from a classic save (src/mcimport), else null
   init(seed, extraBlocks, imported = null) {
     this.seed = seed;
-    this.worker.postMessage({ t: 'init', seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null });
+    this.worker.postMessage({ t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null });
   }
 
   // ---------- light volume atlas (LV) ----------
@@ -924,6 +933,8 @@ export class World {
     const pins = [];
     for (const [k, msg] of this.pinned) { const [d, sk] = k.split('|'); if (+d === dim) pins.push([sk, msg]); }
     this.worker.postMessage({ t: 'saved', dim, chunks: saved, pinned: pins });
+    // idle workers plan the region around the player (routes, composed scenes) before their first job
+    const pp = this.game.player?.pos; if (pp) this.worker.postMessage({ t: 'prewarm', dim, x: pp.x, z: pp.z });
     this.syncWaterlogged();
   }
   _noteEditTop(dim, cx, cy, cz, m) {
@@ -1075,18 +1086,20 @@ export class World {
   }
   freeSlots(c) { for (const s of c.slots.values()) this.lvFree(s); c.slots.clear(); c.needVol.clear(); }
 
-  // Each 4x4-column tile belongs to one worker for good (it keeps that tile's section meshes and 2x2 group
+  // Each 8x8-column tile belongs to one worker for good (4x4 had neighbours generated again in several
+  // workers: a 6-worker walk generated 570 columns for 262 jobs) (it keeps that tile's section meshes and 2x2 group
   // lists). Tiles first asked for while the player waits (world start, teleport, realm change) all go to one
   // worker: the generator plans a region (towns, castles, routes) once instead of once per worker, which made
   // the first ring at a capital take 12 s with six workers planning the same city in parallel.
   jobWorker(cx, cz) {
-    const k = (cx >> 2) + ',' + (cz >> 2);
+    const T = this.tileShift ??= +(globalThis.location?.search?.match?.(/[?&]tile=(\d)/)?.[1] || 3);   // ?tile=2: the old 4x4 (A/B)
+    const k = (cx >> T) + ',' + (cz >> T);
     let i = this.tileOwner.get(k);
     if (i === undefined) {
       const n = this.workers.length;
       // (only the tiles right around the player: a slow start must not hand the whole ring to worker 0 for good)
       const pp = this.game.player?.pos, near = pp && Math.abs(cx - Math.floor(pp.x / 16)) <= 6 && Math.abs(cz - Math.floor(pp.z / 16)) <= 6;
-      i = this.game.player?.frozen && near ? 0 : ((((cx >> 2) * 7 + (cz >> 2) * 13) % n) + n) % n;
+      i = this.game.player?.frozen && near ? 0 : ((((cx >> T) * 7 + (cz >> T) * 13) % n) + n) % n;
       this.tileOwner.set(k, i);
     }
     return this.workers[i];

@@ -14,16 +14,18 @@ import * as WG from '../src/worldgen.js';
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const CLASS = arg('class', 'desktop'), SECS = +arg('seconds', 120), JSON_OUT = process.argv.includes('--json');
 const PROFILES = { desktop: null, phone: { kind: 'phone', workers: 2, lodWorkers: 1, maxSecs: 2500 } };
-const RD = { desktop: 8, phone: 4 }[CLASS] ?? 8;
+const RD = { desktop: 8, m1: 8, phone: 4 }[CLASS] ?? 8;
+// m1: the 8-core rule of src/world.js (4 chunk workers); --workers N overrides any class
+const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', ''); globalThis.location = { search: '?' + (WK ? 'workers=' + WK + '&' : '') + (TILE ? 'tile=' + TILE : '') };
 
 const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
 globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
 import(workerData.url).then(() => parentPort.on('message', (d) => globalThis.onmessage && globalThis.onmessage({ data: d })));`;
-let msgMs = 0, msgMax = 0;
+let msgMs = 0, msgMax = 0, gens = 0, secs = 0;
 globalThis.Worker = class {
   constructor(url) {
     this.w = new WT(BOOT, { eval: true, workerData: { url: String(url) } });
-    this.w.on('message', (d) => { const t = performance.now(); this.onmessage && this.onmessage({ data: d }); const e = performance.now() - t; msgMs += e; msgMax = Math.max(msgMax, e); });
+    this.w.on('message', (d) => { if (d && d.t === 'mesh') { gens += d.gens || 0; secs += d.nsec || 0; } const t = performance.now(); this.onmessage && this.onmessage({ data: d }); const e = performance.now() - t; msgMs += e; msgMax = Math.max(msgMax, e); });
     this.w.on('error', (e) => this.onerror && this.onerror(e));
   }
   postMessage(m, t) { this.w.postMessage(m, t); }
@@ -52,7 +54,7 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
     let n = 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (world.chunks.has(world.key(pcx + dx, pcz + dz))) n++;
     if (n === 9) break;
   }
-  const bootS = (Date.now() - b0) / 1000;
+  const bootS = (Date.now() - b0) / 1000, g0 = gens, s0 = secs, wT0 = Date.now();
   game.player.frozen = false;
   // script: walk 6 b/s, turn a full circle every 20 s (walk direction follows), dig the block ahead every 2 s
   let last = Date.now(), lastDig = 0; const w0 = Date.now();
@@ -70,16 +72,18 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
     walkFrames++; if (world.chunks.has(world.key(ccx, ccz)) && world.chunks.has(world.key(Math.floor((p.x + dx * 24) / 16), Math.floor((p.z + dz * 24) / 16)))) aheadOk++;
     await sleep(16);
   }
+  const walkS = (Date.now() - wT0) / 1000, genPerS = +((gens - g0) / walkS).toFixed(1), secPerS = +((secs - s0) / walkS).toFixed(1);
   const d0 = Date.now(); while (Date.now() - d0 < 30000 && world.stats.inflight) { frame(); await sleep(16); }
+  let pinBytes = 0; for (const m of world.pinned.values()) pinBytes += typeof m === 'number' ? 8 : (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
   const s = [...frames].sort((a, b) => a - b), q = (f) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2);
   const out = { class: cls, workers: world.workers.length, rd, seconds, bootS, frames: frames.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1),
-    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, end: world.stats.inflight };
+    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), end: world.stats.inflight };
   await Promise.all(world.workers.map(w => w.terminate()));
   return out;
 }
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const r = await bench();
-  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; ${r.digs} digs`);
+  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; ${r.digs} digs; ${r.pinned} pinned sections ${r.pinMB} MB; main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
   process.exit(0);
 }

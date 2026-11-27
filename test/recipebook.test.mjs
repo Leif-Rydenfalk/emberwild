@@ -9,7 +9,8 @@ const RB = await import('../src/recipebook.js');
 test('crafting: a recipe appears once you have held one of its ingredients; craftable now when you carry enough', () => {
   const all = RB.craftEntries(3), planks = all.find(e => e.out === B.oak_planks);
   assert.ok(planks && all.find(e => e.out === B.crafting_table));
-  assert.deepEqual(RB.bookList(all, { seenIds: new Set(), known: new Set(), have: new Map() }), [], 'nothing met: an empty book');
+  const fresh = RB.bookList(all, { seenIds: new Set(), known: new Set(), have: new Map() });
+  assert.ok(fresh.length > 0 && fresh.every(e => RB.BASICS.has(e.out)), 'a fresh world: only the basics (planks, table, sticks)'); assert.ok(fresh.some(e => e.out === B.crafting_table));
   const seen = new Set([B.oak_log]), list = RB.bookList(all, { seenIds: seen, known: new Set(), have: RB.haveOf([{ id: B.oak_log, n: 1 }]) });
   assert.ok(list.some(e => e.out === B.oak_planks && e.ok), 'planks: can make now');
   const table = RB.bookList(all, { seenIds: new Set([B.oak_planks]), known: new Set(), have: RB.haveOf([{ id: B.oak_planks, n: 2 }]), query: 'crafting' });
@@ -26,4 +27,13 @@ test('furnace and cooking pot books: smelting with a fuel hint; named dishes wit
   const have = RB.haveOf([{ id: B.raw_beef, n: 1 }, { id: B.carrot, n: 1 }, { id: B.potato, n: 1 }]);
   assert.ok(RB.bookList(pot, { seenIds: new Set([B.carrot]), known: new Set(), have }).find(e => e.name === 'Beef Stew').ok, 'beef, carrot and potato make the stew');
   assert.ok(RB.haveOf([{ id: B.food_bunch, n: 1, items: [{ id: B.carrot, n: 3 }] }]).get(B.carrot) === 3, 'what is in a bunch counts');
+});
+
+test('collecting unlocks: newlyUnlocked reports what a new thing opened up, once', () => {
+  const done = new Set(), seen = new Set();
+  const first = RB.newlyUnlocked(done, seen, new Set()); assert.ok(first.every(e => RB.BASICS.has(e.out)));
+  assert.deepEqual(RB.newlyUnlocked(done, seen, new Set()), [], 'nothing new');
+  seen.add(B.cobblestone); const fresh = RB.newlyUnlocked(done, seen, new Set());
+  assert.ok(fresh.some(e => e.out === B.stone_pickaxe || e.out === B.furnace || e.out === B.kiln || /cobble/.test(e.name.toLowerCase())), 'cobblestone opens its recipes');
+  assert.deepEqual(RB.newlyUnlocked(done, seen, new Set()), [], 'and only once');
 });

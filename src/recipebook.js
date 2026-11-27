@@ -58,7 +58,20 @@ export function check(entry, have) {
   const parts = entry.groups.map(g => { let got = 0; for (const id of g.ids) { const k = Math.min(g.n - got, left.get(id) || 0); if (k > 0) { left.set(id, left.get(id) - k); got += k; } } if (got < g.n) ok = false; return { ...g, got }; });
   return { ok, parts };
 }
-export const unlocked = (entry, seenIds, known) => !!known?.has?.(entry.out) || entry.groups.some(g => g.ids.some(id => seenIds?.has?.(id)));
+// a fresh world knows only the basics (planks from logs, the crafting table, sticks); the rest unlocks as you collect
+export const BASICS = new Set(['oak_planks', 'birch_planks', 'pine_planks', 'crafting_table', 'stick'].map(n => B[n]).filter(v => v !== undefined));
+export const entryKey = (e) => `${e.kind}:${e.out}`;
+export const unlocked = (entry, seenIds, known) => BASICS.has(entry.out) || !!known?.has?.(entry.out) || entry.groups.some(g => g.ids.some(id => seenIds?.has?.(id)));
+// every station's entries (for the unlock toast: what a new thing opened up anywhere)
+let ALL = null;
+export const allEntries = () => (ALL ||= [...craftEntries(3), ...smeltEntries(), ...potEntries()]);
+export function resetEntries() { ALL = null; }
+// entries unlocked now that were not before (done: the keys already unlocked, updated in place)
+export function newlyUnlocked(done, seenIds, known) {
+  const out = [];
+  for (const e of allEntries()) { const k = entryKey(e); if (done.has(k)) continue; if (unlocked(e, seenIds, known)) { done.add(k); out.push(e); } }
+  return out;
+}
 // the list the book shows: unlocked, in this tab, matching the search, optionally only what can be made now
 export function bookList(entries, { seenIds, known, have, tab = 'All', query = '', craftableOnly = false }) {
   const q = query.trim().toLowerCase();

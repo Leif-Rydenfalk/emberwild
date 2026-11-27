@@ -12,7 +12,7 @@
 // (its blocks stay registered under the same ids, everything else it added is removed) and loaded again, and the
 // mods that depend on it are reloaded after it. Polls every 2 s on the dev page (?dev, npm run dev); published
 // builds load their frozen copy of mods/ once at boot.
-import { BLOCKS, ITEMS, BY_NAME, registerBlock, registerItem } from './blocks.js';
+import { BLOCKS, ITEMS, BY_NAME, registerBlock, registerItem, TEX } from './blocks.js';
 import { addPainter } from './textures.js';
 import { RECIPES, SMELT, FUEL, shaped, shapeless } from './recipes.js';
 import { MOBS } from './entities.js';
@@ -359,7 +359,7 @@ export class ModHost {
         registerBlock(id, name, opts);
         BLOCKS[id].onUse = G(o.onUse, name + '.onUse'); BLOCKS[id].onBreak = G(o.onBreak, name + '.onBreak'); BLOCKS[id].onPlace = G(o.onPlace, name + '.onPlace');
         const wire = clonable(opts);
-        g.world?.worker?.postMessage?.({ t: 'register', def: { id, name, opts: wire } });
+        g.world?.worker?.postMessage?.({ t: 'register', def: { id, name, opts: wire }, texNames: [...TEX.names] });
         g.modBlocks?.set(id, { id, name, opts: wire });
         info.blocks++;
         return id;

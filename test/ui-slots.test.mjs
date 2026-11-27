@@ -983,3 +983,16 @@ test('recipe book panel: the inventory and the kiln list what you can make; a cl
   const ingot = kc.find(c => !c._cls.has('cant')); assert.ok(ingot, 'something to smelt'); ingot.onmousedown(ev());
   assert.ok(kiln.slots[0] && kiln.slots[0].n === 1, 'the input went into the kiln');
 });
+
+test('classic unlocks: picking something up shows "New Recipes Unlocked!", marks them new in the book and pulses the book button', () => {
+  const { ui, p } = makeGame(); ui.refresh();   // first look at a save: no toast flood
+  assert.ok(p.recipesDone && p.recipesNew.size === 0);
+  p.inv[9] = { id: B.cobblestone, n: 3 }; ui.refresh();
+  const toast = ui.hud.querySelector('.adv-toasts').children.find?.(c => c._cls.has('recipe-toast')) || ui.rtoast;
+  assert.ok(toast); assert.match(toast.innerHTML, /New Recipes Unlocked!/); assert.ok(p.recipesNew.size > 0);
+  ui.inventory(); const bk = ui.screen.recipeBook; const btn = slotsOf(ui).find(e => e._cls.has('book-btn'));
+  bk.draw(); const cells = []; bk.el.walk(e => { if (e._cls.has('rb-entry')) cells.push(e); });
+  const fresh = cells.find(c => c._cls.has('new'));
+  if (fresh) { fresh.onmouseenter(); assert.ok(!fresh._cls.has('new'), 'seen once hovered'); }
+  btn.onmousedown(ev()); assert.ok(!btn._cls.has('pulse'), 'opening the book stops the pulse');
+});
