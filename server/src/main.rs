@@ -282,7 +282,8 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
         let mut head = format!(
             "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nCache-Control: {}\r\nVary: Accept-Encoding\r\nConnection: {}\r\n",
             body.len(),
-            cache_control(&req.path, &req.query),
+            // errors are never cached: a 404 on a hashed chunk would otherwise stick as "immutable"
+            if status.starts_with('2') || status.starts_with('3') { cache_control(&req.path, &req.query) } else { "no-store".into() },
             if req.keep_alive { "keep-alive" } else { "close" }
         );
         if enc {

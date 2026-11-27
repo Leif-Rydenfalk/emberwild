@@ -1,8 +1,36 @@
-_iter/
-node_modules/
+# build output and published snapshots (rebuilt by npm run build / publish)
 dist/
-*.gz
-server/target/
+_iter/
 emberwild
+*.gz
+*.map
+
+# player data, telemetry and server state: never in the repo
 saves/
+server-mp/worlds/
+*.jsonl.tmp
+bench/tests.jsonl
+
+# toolchains
+node_modules/
+server/target/
 core/target/
+target/
+
+# logs, scratch, OS and editor files
+*.log
+logs/
+scratch/
+tmp/
+.cache/
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+.env
+.env.*
+
+# lane state that changes every cycle
+agent/*.lock
+agent/LOCK.expired-*

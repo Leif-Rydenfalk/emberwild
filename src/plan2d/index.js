@@ -69,6 +69,28 @@ export class WorldPlan {
     return v;
   }
 }
+// The burg contract structgen's settlement layout takes (structgen/layout2d.js layout2d(B, env)), filled from the
+// plan: class, population, wealth, culture, biome group, and the entries: where the plan's routes cross the burg.
+// structgen registers the layout as a sub-layer:  gen.plan.sublayer('layout', (plan, b) => layout2d(burgContract(plan, b), envOf(plan)))
+const CLS = { capital: 'city', city: 'city', town: 'town', village: 'village', hamlet: 'hamlet' };
+export function burgContract(plan, b) {
+  const P = b.params, cls = CLS[P.rank] || (P.kind === 'settlement' || P.kind === 'village_ruin' ? 'village' : null);
+  if (!cls) return null;   // castles and manors are single builds, not settlements
+  const R = b.geom.r, entries = [];
+  for (const r of plan.query('routes', b.geom.x - R, b.geom.z - R, b.geom.x + R, b.geom.z + R)) {
+    if (r.type === 'junction') continue;
+    const pts = r.geom.pts;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const da = Math.hypot(pts[i][0] - b.geom.x, pts[i][1] - b.geom.z) - R, db = Math.hypot(pts[i + 1][0] - b.geom.x, pts[i + 1][1] - b.geom.z) - R;
+      if ((da < 0) !== (db < 0)) { const f = da / (da - db); entries.push({ x: Math.round(pts[i][0] + (pts[i + 1][0] - pts[i][0]) * f), z: Math.round(pts[i][1] + (pts[i + 1][1] - pts[i][1]) * f), route: r.id }); }
+    }
+  }
+  const st = plan.get(b.links[0]);
+  return { id: P.siteId | 0, seed: plan.seed, x: b.geom.x, z: b.geom.z, cls, r: Math.round(R * 0.8), population: P.population || P.former, wealth: P.wealth / 100,
+    culture: P.culture ? ({ hearth: 'hearth', pale: 'pale', dune: 'dune', tide: 'tide', root: 'root', mire: 'mire', aerie: 'aerie', hush: 'hush', keeper: 'keeper' })[P.culture] : undefined,
+    group: st ? undefined : undefined, entries, living: P.living, state: P.state, name: P.name, planId: b.id };
+}
+export const envOf = plan => ({ height: (x, z) => plan.gen.col(Math.round(x), Math.round(z)).h, water: (x, z) => { const c = plan.gen.col(Math.round(x), Math.round(z)); return c.water > c.h ? c.water : -1e9; } });
 const hit = (e, x0, z0, x1, z1, type) => (!type || e.type === type) && e.bbox[2] >= x0 && e.bbox[0] <= x1 && e.bbox[3] >= z0 && e.bbox[1] <= z1;
 export function distPolyline(pts, x, z) {
   let d = 1e18;

@@ -57,9 +57,11 @@ export function house(plan, s) {
           else if (style === 'plank') blk = post ? P.log(x, yy, z) : P.plank(x, yy, z);
           else blk = post || k === fh - 1 ? P.log(x, yy, z) : (P.plaster || P.plank(x, yy, z));
           if (f === 0 && k === 1 && style !== 'stone' && style !== 'mud') blk = P.rough(x, yy, z);
+          // an arcade (market hall): the ground floor stands open on posts
+          if (f === 0 && s.arcade) blk = (corner || along % 3 === 0) ? (style === 'stone' ? P.trim(x, yy, z) : P.log(x, yy, z)) : k === fh - 1 ? P.log(x, yy, z) : 0;
           // windows
           const isWin = !corner && along > 1 && along < len - 1 && (along % winEvery) === (winEvery >> 1) && (k === 2 || (k === 3 && fh >= 5));
-          if (isWin) blk = living || H(x, yy, z, seed + 3) > 0.45 + sev * 0.4 ? P.glass : 0;
+          if (isWin && !(f === 0 && s.arcade)) blk = s.barred ? P.bars : living || H(x, yy, z, seed + 3) > 0.45 + sev * 0.4 ? (s.shutters ? P.W.fence : P.glass) : 0;
           // door
           if (f === 0 && x === doorX && z === doorZ && (k === 1 || k === 2)) blk = boarded ? P.plank(x, yy, z) : living ? DOOR(ddx ? 1 : 0, k - 1) : 0;
           if (f === 0 && x === doorX && z === doorZ && k === 3) blk = P.trim(x, yy, z);
@@ -94,8 +96,8 @@ export function house(plan, s) {
   const gable = (x, yy, z) => (D && D.on && !D.keep(x, yy, z, 1e9)) ? 0 : (s.style === 'stone' ? P.stone(x, yy, z) : (P.plaster && H(x, yy, z, seed) < 0.8 ? P.plaster : P.plank(x, yy, z)));
   roof(plan, s.roof, tx0, tz0, tx1, tz1, roofY, axisX, s.R || P.R, gable, null, { over: s.over ?? 1, loss: roofLoss, seed: seed + 9, trim: P.trim(0, 0, 0), rafter: flags.burn ? (B.charred_planks ?? P.W.log) : P.W.log });
   // chimney on a gable end, outside
-  if (s.chimney) {
-    const end = s.chimney > 0 ? 1 : 0;
+  for (const chim of s.chimneys >= 2 ? [1, -1] : s.chimney ? [s.chimney] : []) {
+    const end = chim > 0 ? 1 : 0;
     const cxp = axisX ? (end ? tx1 + 1 : tx0 - 1) : ((tx0 + tx1) >> 1) + 1, czp = axisX ? ((tz0 + tz1) >> 1) + 1 : (end ? tz1 + 1 : tz0 - 1);
     const span = axisX ? (tz1 - tz0) : (tx1 - tx0), ch = roofY + (s.roof === 'steep' ? span : span >> 1) + 2;
     plan.op(cxp, y - 8, czp, cxp, ch + 1, czp, c => {
@@ -132,8 +134,8 @@ export function house(plan, s) {
       }));
       const dA = axisX ? [mid - 1, cross] : [cross, mid - 1], dB = axisX ? [mid + 1, cross] : [cross, mid + 1];
       furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]) }, types[0], story, { work: s.work });
-      furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]) }, types[1], story, { work: f === 0 ? null : s.work });
-    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors }, types[0], story, { work: s.work });
+      furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]) }, types[1], story, { work: f === 0 ? null : s.work, items: s.items, rich: s.rich });
+    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors }, types[0], story, { work: s.work, items: s.items, rich: s.rich });
     // ladder to the floor above (and a hole in that floor)
     if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); });
   }

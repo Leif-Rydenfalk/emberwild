@@ -1,8 +1,66 @@
 # Emberwild
 
-An original voxel survival sandbox that runs in the browser (three.js, plain ES modules). It has three realms, a world that holds the ruins of a story that has already happened, crafting, smelting, enchanting, trading tables, house building, mobs and two bosses. Far terrain is drawn as LOD out to 16 km. Mods hot-reload while you play.
+**You wake in a world whose story already happened.** Ruins, fallen empires, sealed vaults and tablets in a script
+nobody speaks are all that is left. Emberwild is a voxel survival sandbox that runs in the browser: classic block-game
+mechanics (mining, crafting, smelting, enchanting, farming, villagers, redstone-like circuits, two bosses) with
+our own names, art and lore, in a medieval world of quiet magic. There are no quest lists and almost no text. You
+find its depth by exploring.
 
-STATUS (2026-11-26): the shipped build is **v3**, served from foreman-ops-1 on the tailnet at `http://127.0.0.1:8765/emberwild/`. That path is a symlink to `_iter/v3/`, and older snapshots stay in `_iter/` (v1, v2, v2.1, v2.2, v3). The next release is **v0.3**: every mechanic of the genre, with our own names and content. See [Features (status)](#features-status) and [Roadmap (v0.3)](#roadmap-v03).
+- **An endless old world:** 58 biomes, procedural trees, oceans and sea caves, and castles, towns and cities that grew around
+  a keep. Far terrain is drawn out to 16 km.
+- **Three realms:** the Overworld, the Ember Realm and the Void Isles, each with its own sky, mobs and structures.
+- **Classic balance:** drops, durability, food, smelting and enchanting start at the familiar numbers. The extras (home aura,
+  materials, elixirs) are small, bounded and found by noticing them.
+- **The world moves with you:** dead colonies revive through trade and help, while dark empires spread. It works in multiplayer too.
+- **Built to grow while you play:** mods hot-reload in the running game, saves migrate forward, and inventories are never lost.
+
+## Screenshots
+
+| | | |
+|---|---|---|
+| ![Sunflower plains by a lake](docs/img/plains.jpg) | ![Jagged peaks](docs/img/peaks.jpg) | ![An old forest on the plateau](docs/img/old-forest.jpg) |
+| ![Frost spires](docs/img/frost-spires.jpg) | ![The Ember Realm](docs/img/ember-realm.jpg) | ![Glimmerwood](docs/img/glimmerwood.jpg) |
+
+## Quick start
+
+Requirements: **Node 24** (npm), a WebGL2 browser. **Rust** (stable, with the `wasm32-unknown-unknown` target) is only
+needed for the static server and the wasm core. A built `src/core/pkg/core_bg.wasm` is checked in.
+
+```sh
+npm install                  # esbuild (the only dependency)
+npm run dev                  # http://localhost:8766/ from the source, live reload on save
+npm test                     # fast suite (~25 s); npm run test:slow for sweeps and soaks
+npm run smoke                # the whole boot in node: registries, atlas, worker first ring (<20 s)
+npm run build                # bundle into dist/ (hashed shared chunks, gzip copies)
+V=v1.0 npm run publish       # smoke + changed tests + build into _iter/v1.0, then switch emberwild/ to it
+
+cd server && cargo build --release            # static server: keep-alive, gzip, ETag/304, /api/metrics, /api/errors
+./server/target/release/emberwild-serve 0.0.0.0:8765 .   # then open http://localhost:8765/emberwild/
+npm run build:core           # rebuild the wasm core (core/, Rust) into src/core/pkg
+node server-mp/main.js       # optional multiplayer server (see server-mp/)
+```
+
+URL options: `?autoplay&seed=42` jumps straight into a world, `?debug` shows the overlay, `?noadapt` turns off adaptive quality.
+
+## Project layout
+
+| path | what |
+|---|---|
+| `src/` | the game: `main.js` (loop, input, interaction), `world.js` + `worker.js` (streaming, light, meshing), `worldgen.js` + `terrain/`, `structgen/` (structures), `textures.js` (procedural pixel art), `entities.js` + `mobs/`, `villagers/`, `empires/`, `systems/`, `ui.js`, `audio/` |
+| `core/` | Rust kernels (light flood fill, section mesher, noise) compiled to `src/core/pkg/core_bg.wasm` |
+| `server/` | `emberwild-serve` (Rust static server and player metrics), `dev.mjs` (live-reload dev server), `build.mjs` (bundle) |
+| `server-mp/` | authoritative multiplayer server (node, WebSocket) |
+| `mods/` | hot-reloaded mods (see [MODDING.md](MODDING.md)) |
+| `assets/` | recorded CC0 sounds, a few CC-BY-SA texture tiles (licences inside) |
+| `test/` | `*.test.mjs` fast suite, `*.slow.mjs` sweeps, `smoke.mjs`, `run.mjs` |
+| `bench/` | perf tools: `optimize.mjs` and `health.mjs` (player metrics), `summary.mjs` (history), core benches |
+| `vendor/` | three.js r170 (MIT), its post-processing passes, fonts (OFL) |
+
+Credits and licences: [CREDITS.md](CREDITS.md).
+
+## Status
+
+2026-11-27: the shipped build is **v0.19.3**. `emberwild/` is a symlink to `_iter/<version>/`, and `V=... npm run publish` switches it only after the checks pass. Open games see a small update glyph and step over when the player chooses. Feature coverage is tracked in [Features (status)](#features-status). The older plan for v0.3 is kept under [Roadmap (v0.3)](#roadmap-v03).
 
 This README is the single source for features, plan and architecture. Update it in place and do not add parallel plan files. [MODDING.md](MODDING.md) is the modder's reference.
 
@@ -763,6 +821,16 @@ only, no code taken.
   plots (owned by structgen), drawn in the same 2D coordinates.
 - **Review:** `node bench/planmap.mjs --x X --z Z --size S` renders any area to a PNG (terrain shading,
   rivers, state borders, routes by type, burgs, POIs, labels).
+- **API (v1, 2026-11-27).** `gen.atlas(x, z)` -> `{ sea, province {id, name, rank}, state {id, name, fate, power,
+  powerName, ruler, banner, capital}, culture {key, name, lore, style {group, stone, wood, roof}, colour, banner},
+  landCulture, faith {name, power, rite}, history [{id, era, kind, text, at, links}], legends [{id, kind, text, x, z,
+  links}], fragmentCtx {people, era, topic} }` (fragmentCtx goes straight into src/lore fragmentFor / storyFor;
+  style into structgen makePalette). Layers: `atlas` and `burgs` (tile 2560 = one structgen realm), `water`
+  (lakes), `pois` and `routes` (tile 512; route params: kind road|trail, segs way|bridge|ford, w, theme),
+  `trunk` (realm roads, highways, sea routes), `valley`. `burgContract(plan, burg)` fills structgen's
+  layout2d burg contract (class, population, wealth, culture, entries where routes cross the edge).
+- **Still in 3D, to move next:** scene placement (compose/planner), the valley shape, structure sites (structures.js
+  cells; the plan reads them, same spacing). Rivers are still the noise network (rendered from the terrain).
 
 ## Architecture
 

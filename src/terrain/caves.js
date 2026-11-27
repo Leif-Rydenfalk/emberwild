@@ -52,15 +52,15 @@ function N(g) {
 // ---------------- planned objects (cached per cell) ----------------
 const CH = 128, CHY = 96;           // chamber cells
 // numeric cache keys (exact, injective in range; string keys beyond it)
-const key3 = (a, b, c) => (a >= -1048576 && a < 1048576 && c >= -1048576 && c < 1048576 && b >= -1024 && b < 1024) ? ((a + 1048576) * 2097152 + (c + 1048576)) * 2048 + (b + 1024) : a + ',' + b + ',' + c;
-const key2 = (a, b) => (a >= -33554432 && a < 33554432 && b >= -33554432 && b < 33554432) ? (a + 33554432) * 67108864 + (b + 33554432) : a + ',' + b;
+const key3 = (a, b, c) => (a >= -2048 && a < 2048 && c >= -2048 && c < 2048 && b >= -32 && b < 32) ? ((a + 2048) * 4096 + (c + 2048)) * 64 + (b + 32) : a + ',' + b + ',' + c;   // small integers (Smi) near the world centre
+const key2 = (a, b) => (a >= -16384 && a < 16384 && b >= -16384 && b < 16384) ? (a + 16384) * 32768 + (b + 16384) : a + ',' + b;
 const keyOb = (x, z, band) => (x >= -8388608 && x < 8388608 && z >= -8388608 && z < 8388608 && band >= -16 && band < 16) ? ((x + 8388608) * 16777216 + (z + 8388608)) * 32 + (band + 16) : x + ',' + z + ',' + band;
 function cache(g, name) { return g['_cv_' + name] || (g['_cv_' + name] = new Map()); }
 function surfaceH(g, x, z) { return g.col(Math.round(x), Math.round(z)).h; }
 
 export function chamberAt(g, gx, gy, gz) {
   const m = cache(g, 'ch'), k = key3(gx, gy, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   let c = null;
   const seed = g.seed + 71001, depthMid = SEA - gy * CHY;
   if (hash3(gx, gy, gz, seed) < 0.52) {
@@ -84,7 +84,7 @@ export function chamberAt(g, gx, gy, gz) {
 // worm tunnels: each chamber links to its +x, +z and (sometimes) lower neighbours
 function wormsOf(g, gx, gy, gz) {
   const m = cache(g, 'wm'), k = key3(gx, gy, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   const out = [], a = chamberAt(g, gx, gy, gz);
   if (a) {
     const seed = g.seed + 71101;
@@ -160,7 +160,7 @@ function makeWorm(g, A, Bp, id, mouth) {
 const COL = 1400;
 export function colossalAt(g, gx, gz) {
   const m = cache(g, 'co'), k = key2(gx, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   let c = null;
   const seed = g.seed + 71201;
   if (hash3(gx, 0, gz, seed) < 0.3) {
@@ -184,7 +184,7 @@ export function colossalAt(g, gx, gz) {
 const RAV = 640;
 function ravineAt(g, gx, gz) {
   const m = cache(g, 'rv'), k = key2(gx, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   let v = null;
   const seed = g.seed + 71301;
   if (hash3(gx, 0, gz, seed) < 0.5) {
@@ -209,7 +209,7 @@ function ravineAt(g, gx, gz) {
 const SHA = 300, MOU = 220;
 function shaftAt(g, gx, gz) {
   const m = cache(g, 'sh'), k = key2(gx, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   let v = null;
   const seed = g.seed + 71401;
   if (hash3(gx, 0, gz, seed) < 0.3) {
@@ -227,7 +227,7 @@ function shaftAt(g, gx, gz) {
 }
 function mouthAt(g, gx, gz) {
   const m = cache(g, 'mo'), k = key2(gx, gz);
-  if (m.has(k)) return m.get(k);
+  { const h = m.get(k); if (h !== undefined) return h; }
   let v = null;
   const seed = g.seed + 71501;
   if (hash3(gx, 0, gz, seed) < 0.85) {
@@ -732,7 +732,7 @@ export function carveSection(g, d, base, ox, oy, oz, surf) {
   for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
     let mn = 99;
     for (let k = 0; k < 8; k++) { const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12; if (G[o] < mn) mn = G[o]; }
-    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = hasObj ? cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4) : null;
+    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = hasObj ? cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4, ci) : null;
     cellL[ci] = L;
     const a = mn <= 2.4 || L !== null;
     act[ci] = a ? 1 : 0; if (a) anyAct = true;
@@ -784,9 +784,11 @@ function cellTubes(list, x0, y0, z0, x1, y1, z1) {
   return out;
 }
 // the objects that can reach a 4^3 cell (null if none): keeps the per-voxel loops short
-function cellObjs(o, x0, y0, z0) {
+const CELL_POOL = Array.from({ length: 64 }, newCellL), NO_TUBES = genArr();
+function cellObjs(o, x0, y0, z0, ci) {
   const x1 = x0 + 3, y1 = y0 + 3, z1 = z0 + 3, M = 12;
   let L = null;
+  const newCellL = () => { const r = CELL_POOL[ci]; r.chambers.length = 0; r.colossal.length = 0; r.shafts.length = 0; r.worms = NO_TUBES; r.mouths = NO_TUBES; return r; };
   for (const c of o.chambers) if (c.x + c.rx + M >= x0 && c.x - c.rx - M <= x1 && c.z + c.rz + M >= z0 && c.z - c.rz - M <= z1 && c.y + c.ry + M >= y0 && c.y - c.ry - M <= y1) (L || (L = newCellL())).chambers.push(c);
   for (const c of o.colossal) if (c.x + c.rx * 1.25 + M >= x0 && c.x - c.rx * 1.25 - M <= x1 && c.z + c.rz * 1.25 + M >= z0 && c.z - c.rz * 1.25 - M <= z1 && c.y + c.ry * 1.25 + M >= y0 && c.y - c.ry * 1.25 - M <= y1) (L || (L = newCellL())).colossal.push(c);
   const tw = cellTubes(o.worms, x0, y0, z0, x1, y1, z1); if (tw) (L || (L = newCellL())).worms = tw;
@@ -980,17 +982,24 @@ export function _wormsOf(g, gx, gy, gz) { return wormsOf(g, gx, gy, gz); }   // 
 
 // Copper you meet early: near the spawn, small natural clusters of copper ore on exposed rock faces (cliffs,
 // cave mouths, ravine walls). Run after carving on a band section; elsewhere copper stays at classic frequency.
+const CU_CELL = new Float64Array(343);
 export function exposeCopper(g, d, base, ox, oy, oz, sx, sz) {
   const I = ids(), CU = I.copper_ore;
   if (CU === undefined) return;
   if (Math.hypot(ox + 8 - sx, oz + 8 - sz) > 600) return;
-  const host = id => id === I.stone || id === I.andesite || id === I.granite || id === I.diorite || id === I.tuff;
+  if (!I.host) { I.host = new Uint8Array(65536); for (const id of [I.stone, I.andesite, I.granite, I.diorite, I.tuff]) if (id !== undefined) I.host[id] = 1; }
+  const HOST = I.host, s1 = g.seed + 88001, s2 = g.seed + 88002;
+  // the cluster hash is per 3-block cell: computed once per cell of this section (7^3 at most), on demand
+  const fx0 = Math.floor(ox / 3), fy0 = Math.floor(oy / 3), fz0 = Math.floor(oz / 3), CC = CU_CELL;
+  CC.fill(-1);
   for (let ly = 0; ly < 16; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
     const i = base + lx + (lz << 4) + (ly << 8);
-    if (!host(d[i])) continue;
+    if (!HOST[d[i]]) continue;
     const x = ox + lx, y = oy + ly, z = oz + lz;
     // clusters: a sparse set of 3-block cells, ragged inside
-    if (hash3(Math.floor(x / 3), Math.floor(y / 3), Math.floor(z / 3), g.seed + 88001) > 0.07 || hash3(x, y, z, g.seed + 88002) > 0.6) continue;
+    const cx3 = Math.floor(x / 3), cy3 = Math.floor(y / 3), cz3 = Math.floor(z / 3), ci = ((cy3 - fy0) * 7 + (cz3 - fz0)) * 7 + (cx3 - fx0);
+    let hc = CC[ci]; if (hc < 0) hc = CC[ci] = hash3(cx3, cy3, cz3, s1);
+    if (hc > 0.07 || hash3(x, y, z, s2) > 0.6) continue;
     let exposed = false;
     if (lx > 0 && d[i - 1] === 0) exposed = true; else if (lx < 15 && d[i + 1] === 0) exposed = true;
     else if (lz > 0 && d[i - 16] === 0) exposed = true; else if (lz < 15 && d[i + 16] === 0) exposed = true;

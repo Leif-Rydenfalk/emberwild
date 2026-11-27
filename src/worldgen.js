@@ -15,6 +15,7 @@ import { placeNetworks, networksNear, growthAt } from './terrain/crystal.js';
 import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, exposeCopper, registerMouthProvider } from './terrain/caves.js';
 import { valleyPlan, valleyShape, valleyPass, valleyCaveMouths } from './terrain/compose/valley.js';
 import { detailPass, roadsNear, waterfallsNear } from './terrain/compose/detail.js';
+import { WorldPlan } from './plan2d/index.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
 // v9 biomes: the classic biome set, climate tables, shaping, surface rules and decoration (terrain/biomes.js)
@@ -107,6 +108,7 @@ export class WorldGen {
     this.lakeCache = new Array(8192);
     this.biomes = BIOMES;
     this.st = new Structures(this);
+    this.plan = new WorldPlan(this);   // the 2D world plan (src/plan2d): lazy, the 3D side reads from it
     setActiveStructures(this.st);
     this.flora = flora;
     this._cave = null;
@@ -864,6 +866,9 @@ export class WorldGen {
   chamberNear(x, y, z, r = 160) { return chambersNear(this, x, y, z, r); }
   valley() { return valleyPlan(this); }
   roadsNear(x0, z0, x1, z1) { return roadsNear(this, x0, z0, x1, z1); }
+  // the atlas at a point: province, state, culture (naming, building style, colours), faith, ruling power, history, legends
+  atlas(x, z) { return this.plan.atlas(x, z); }
+  planAt(x, z) { return this.plan.at(x, z); }
   waterfallsNear(x0, z0, x1, z1) { return waterfallsNear(this, x0, z0, x1, z1); }
   caveEntrancesNear(x, z, r = 400) { return entrancesNear(this, x, z, r); }
   _chunkEls(cx, cz) {

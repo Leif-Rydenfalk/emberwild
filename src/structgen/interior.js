@@ -131,6 +131,23 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     case 'crypt': for (let x = x0 + 1; x <= x1 - 1; x += 3) for (let z = z0 + 1; z <= z1 - 1; z += 2) { if (!free(x, z) || !free(x + 1, z)) continue; put(x, y + 1, z, P.trim(x, y + 1, z)); put(x + 1, y + 1, z, P.trim(x + 1, y + 1, z)); items.push([x, y + 2, z, P.S.slab]); items.push([x + 1, y + 2, z, P.S.slab]); }
       take(2, (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block'))); take(1, (x, z) => put(x, y + 1, z, b('candle', 'torch'))); take(1, (x, z) => chest(x, z, 'crypt')); break;
     case 'shop': take(2, (x, z) => put(x, y + 1, z, b('barrel'))); if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel)); take(1, (x, z) => chest(x, z, 'house')); light(); break;
+    // a trade's workshop: its tools along the walls (stations follow the discovery curve), a bench, stock, a chest
+    case 'workshop': {
+      const list = (o.items && o.items.length ? o.items : ['crafting_table', 'barrel']).slice();
+      let wi = 0; take(Math.min(edge.length, list.length + (W * D > 30 ? 2 : 0)), (x, z) => { const n = list[wi++ % list.length]; const v = st(n, x, z) || b(n, 'barrel'); put(x, y + 1, z, v); });
+      if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));
+      take(rng.int(1, 3), (x, z) => put(x, y + 1, z, H(x, 4, z, sid) < 0.5 ? b('barrel') : P.W.planks));
+      take(1, (x, z) => chest(x, z, 'house'));
+      if ((o.rich ?? 0) > 0.6) runner(ax);
+      light(); break;
+    }
+    // a bathhouse: a sunken pool in the middle, benches round it
+    case 'bath': {
+      const px0 = x0 + 2, px1 = x1 - 2, pz0 = z0 + 2, pz1 = z1 - 2;
+      for (let x = px0; x <= px1; x++) for (let z = pz0; z <= pz1; z++) { const rim = x === px0 || x === px1 || z === pz0 || z === pz1; items.push([x, y, z, rim ? P.trim(x, y, z) : (living ? B.water : (H(x, 2, z, sid) < 0.5 ? B.gravel : B.water))]); used.add(key(x, z)); }
+      take(edge.length >> 1, (x, z, d) => put(x, y + 1, z, stair(100, [1, 0, 3, 2][d])));
+      light(); break;
+    }
     case 'treasury': take(rng.int(2, 4), (x, z) => chest(x, z, 'treasury')); take(2, (x, z) => put(x, y + 1, z, b('gold_block'))); light(); break;
     case 'ritual': { const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1; put(cx, y + 1, cz, b('altar_stone', 'obsidian')); plan.mark(cx, y + 1, cz, { t: 'lore', kind: plan.kind, altar: true }); for (const [a, c] of [[-2, -2], [2, -2], [-2, 2], [2, 2]]) if (free(cx + a, cz + c)) { put(cx + a, y + 1, cz + c, b('candle', 'torch')); } take(2, (x, z) => put(x, y + 1, z, b('bone_pile', 'bone_block'))); break; }
     default: light();

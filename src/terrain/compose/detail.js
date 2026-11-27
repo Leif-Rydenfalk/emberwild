@@ -13,15 +13,8 @@
 // All deterministic and section-local: planning is 2D and cached per region; drawing touches one chunk column.
 import { hash3 } from '../../noise.js';
 import { BY_NAME as B } from '../../blocks.js';
-import { scenesIn } from './planner.js';
 
-// roads are planned lazily per 512 tile (only tiles a column touches); tiles meet at shared edge portals so the
-// network still runs on across the world. Routing grid is 16 blocks.
-const SEA = 120, REG = 512, CELL = 16, NC = REG / CELL;
-// places people walked to: only these get roads (underground rooms, wrecks, fossils, buried caches never do)
-const ROADED = new Set(['settlement', 'village', 'village_ruin', 'castle', 'manor', 'tower', 'hall', 'homestead', 'burned_farmstead', 'battlefield',
-  'siege_camp', 'plague_pit', 'shrine', 'waystation', 'watchtower', 'ruined_watchtower', 'inn', 'empire_seat', 'empire_outpost', 'war_camp',
-  'pillager_outpost', 'ruined_gate', 'desert_well', 'fishing_hut', 'hermit_hut', 'lighthouse', 'jungle_shrine', 'raider_camp', 'trail_ruin', 'tomb', 'waystone']);
+const SEA = 120;
 const sstep = (e0, e1, x) => { let t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
 function vnoise2(x, z, s) {
   const xi = Math.floor(x), zi = Math.floor(z), fx = x - xi, fz = z - zi, ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
@@ -29,107 +22,14 @@ function vnoise2(x, z, s) {
   return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
 }
 
-// ---------------- the road graph of one region ----------------
-function portal(g, ex, ez, horiz) {
-  // a crossing point on the shared edge between two regions (both sides compute the same point)
-  const s = g.seed + 81001 + (horiz ? 0 : 7);
-  if (hash3(ex, horiz ? 1 : 2, ez, s) > 0.5) return null;
-  const t = 0.2 + 0.6 * hash3(ex, horiz ? 3 : 4, ez, s);
-  const x = Math.round(horiz ? ex * REG + t * REG : ex * REG), z = Math.round(horiz ? ez * REG : ez * REG + t * REG);
-  const c = g.col(x, z);
-  return c.water < 0 && c.h > SEA + 1 ? { x, z, kind: 'portal' } : null;
-}
-export function roadNet(g, rx, rz) {
-  const m = g._roadNets || (g._roadNets = new Map()), key = rx * 65537 + rz;
-  let R = m.get(key);
-  if (R) return R;
-  R = { roads: [], nodes: [] };
-  m.set(key, R);
-  if (m.size > 1024) m.delete(m.keys().next().value);
-  const x0 = rx * REG, z0 = rz * REG, x1 = x0 + REG, z1 = z0 + REG, nodes = [];
-  try {
-    for (const s of g.st.near(0, x0, z0, x1 - 1, z1 - 1)) if (ROADED.has(s.kind || s.type) && s.x >= x0 && s.x < x1 && s.z >= z0 && s.z < z1) nodes.push({ x: s.x, z: s.z, kind: s.kind || s.type });
-    for (const sc of scenesIn(g, x0, z0, x1 - 1, z1 - 1)) for (const e of sc.elements) if (e.renderer === 'structgen' && e.x >= x0 && e.x < x1 && e.z >= z0 && e.z < z1) nodes.push({ x: e.x, z: e.z, kind: e.name, theme: sc.template });
-  } catch (err) { /* planning must never break generation */ }
-  for (const p of [portal(g, rx, rz, true), portal(g, rx, rz + 1, true), portal(g, rx, rz, false), portal(g, rx + 1, rz, false)]) if (p) nodes.push(p);
-  if (nodes.length < 2) return R;
-  // minimum spanning tree (Prim) plus a few loops
-  const n = nodes.length, inT = new Uint8Array(n), best = new Float64Array(n).fill(1e18), par = new Int32Array(n).fill(-1), edges = [];
-  inT[0] = 1; for (let j = 1; j < n; j++) { best[j] = Math.hypot(nodes[j].x - nodes[0].x, nodes[j].z - nodes[0].z); par[j] = 0; }
-  for (let k = 1; k < n; k++) {
-    let bj = -1; for (let j = 0; j < n; j++) if (!inT[j] && (bj < 0 || best[j] < best[bj])) bj = j;
-    inT[bj] = 1; edges.push([par[bj], bj]);
-    for (let j = 0; j < n; j++) if (!inT[j]) { const d = Math.hypot(nodes[j].x - nodes[bj].x, nodes[j].z - nodes[bj].z); if (d < best[j]) { best[j] = d; par[j] = bj; } }
-  }
-  const has = new Set(edges.map(([a, b]) => Math.min(a, b) * n + Math.max(a, b)));
-  for (let i = 0; i < n; i++) if (hash3(rx * 31 + i, 5, rz, g.seed + 81003) < 0.2) {
-    let bj = -1, bd = 1e18; for (let j = 0; j < n; j++) { if (j === i || has.has(Math.min(i, j) * n + Math.max(i, j))) continue; const d = Math.hypot(nodes[j].x - nodes[i].x, nodes[j].z - nodes[i].z); if (d < bd) { bd = d; bj = j; } }
-    if (bj >= 0 && bd < 400) { edges.push([i, bj]); has.add(Math.min(i, bj) * n + Math.max(i, bj)); }
-  }
-  // coarse terrain of the region for routing
-  const H = new Float32Array(NC * NC).fill(NaN), Wt = new Uint8Array(NC * NC);
-  const hAt = (i, j) => { const k = i + j * NC; if (Number.isNaN(H[k])) { const c = g.col(x0 + i * CELL + (CELL >> 1), z0 + j * CELL + (CELL >> 1)); H[k] = c.h; Wt[k] = c.water >= 0 ? 1 : 0; } return H[k]; };
-  const deg = new Int32Array(n);
-  for (const [a, b] of edges) {
-    const pts = route(nodes[a], nodes[b], x0, z0, hAt, Wt);
-    if (!pts) continue;
-    deg[a]++; deg[b]++;
-    const id = (hash3(rx * 97 + a, rz * 13 + b, 9, g.seed + 81005) * 2147483647) | 0;
-    const cum = [0]; for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
-    let bx0 = 1e9, bz0 = 1e9, bx1 = -1e9, bz1 = -1e9; for (const p of pts) { bx0 = Math.min(bx0, p[0]); bx1 = Math.max(bx1, p[0]); bz0 = Math.min(bz0, p[1]); bz1 = Math.max(bz1, p[1]); }
-    const theme = nodes[a].theme || nodes[b].theme || null;
-    R.roads.push({ pts, cum, len: cum[cum.length - 1], id, w: 1.6 + hash3(id, 1, 2, 3) * 0.9, wood: hash3(id, 2, 3, 4) < 0.4, theme, x0: bx0 - 6, x1: bx1 + 6, z0: bz0 - 6, z1: bz1 + 6 });
-  }
-  nodes.forEach((nd, i) => { nd.deg = deg[i]; });
-  R.nodes = nodes;
-  return R;
-}
-// A* on the 32-block grid: distance + grade + water (bridges are allowed but costly)
-function route(A, Bn, x0, z0, hAt, Wt) {
-  const ci = p => Math.max(0, Math.min(NC - 1, Math.floor((p.x - x0) / CELL))), cj = p => Math.max(0, Math.min(NC - 1, Math.floor((p.z - z0) / CELL)));
-  const si = ci(A), sj = cj(A), ti = ci(Bn), tj = cj(Bn), N2 = NC * NC;
-  const gS = new Float32Array(N2).fill(1e9), came = new Int32Array(N2).fill(-1), closed = new Uint8Array(N2), open = [];
-  const push = (k, f) => { open.push([f, k]); let i = open.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (open[p][0] <= open[i][0]) break; [open[p], open[i]] = [open[i], open[p]]; i = p; } };
-  const pop = () => { const top = open[0], last = open.pop(); if (open.length) { open[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < open.length && open[l][0] < open[m][0]) m = l; if (r < open.length && open[r][0] < open[m][0]) m = r; if (m === i) break; [open[m], open[i]] = [open[i], open[m]]; i = m; } } return top; };
-  const s0 = si + sj * NC, t0 = ti + tj * NC;
-  gS[s0] = 0; push(s0, 0);
-  let steps = 0;
-  while (open.length && steps++ < 6000) {
-    const [, k] = pop();
-    if (closed[k]) continue; closed[k] = 1;
-    if (k === t0) break;
-    const i = k % NC, j = (k - i) / NC, h0 = hAt(i, j);
-    for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
-      if (!di && !dj) continue;
-      const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= NC || nj >= NC) continue;
-      const nk = ni + nj * NC; if (closed[nk]) continue;
-      const h1 = hAt(ni, nj), dl = Math.hypot(di, dj) * CELL, grade = Math.abs(h1 - h0) / dl;
-      const c = gS[k] + dl * (1 + 30 * grade * grade + (grade > 0.35 ? 8 : 0)) + (Wt[nk] ? 260 : 0);
-      if (c < gS[nk]) { gS[nk] = c; came[nk] = k; push(nk, c + Math.hypot(ti - ni, tj - nj) * CELL); }
-    }
-  }
-  if (came[t0] < 0 && t0 !== s0) return null;
-  const cells = []; for (let k = t0; k >= 0; k = came[k]) { cells.push(k); if (k === s0) break; }
-  cells.reverse();
-  let pts = [[A.x, A.z]];
-  for (let q = 1; q < cells.length - 1; q++) { const k = cells[q], i = k % NC, j = (k - i) / NC; pts.push([x0 + i * CELL + (CELL >> 1), z0 + j * CELL + (CELL >> 1)]); }
-  pts.push([Bn.x, Bn.z]);
-  for (let it = 0; it < 2; it++) {   // Chaikin smoothing: curves instead of grid corners
-    const o = [pts[0]];
-    for (let q = 0; q < pts.length - 1; q++) { const a = pts[q], b = pts[q + 1]; o.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]); }
-    o.push(pts[pts.length - 1]); pts = o;
-  }
-  return pts;
-}
+// ---------------- roads: planned in the 2D world plan (src/plan2d/routes.js), drawn here ----------------
 export function roadsNear(g, x0, z0, x1, z1) {
-  const out = [];
-  for (let rx = Math.floor((x0 - 16) / REG); rx <= Math.floor((x1 + 16) / REG); rx++) for (let rz = Math.floor((z0 - 16) / REG); rz <= Math.floor((z1 + 16) / REG); rz++)
-    for (const r of roadNet(g, rx, rz).roads) if (r.x1 >= x0 && r.x0 <= x1 && r.z1 >= z0 && r.z0 <= z1) out.push(r);
-  return out;
+  return g.plan.query('routes', x0, z0, x1, z1).filter(e => e.type !== 'junction').map(e => e.params.legacy);
 }
 export function roadNodesNear(g, x0, z0, x1, z1) {
-  const out = [];
-  for (let rx = Math.floor(x0 / REG); rx <= Math.floor(x1 / REG); rx++) for (let rz = Math.floor(z0 / REG); rz <= Math.floor(z1 / REG); rz++) for (const nd of roadNet(g, rx, rz).nodes) if (nd.x >= x0 - 8 && nd.x <= x1 + 8 && nd.z >= z0 - 8 && nd.z <= z1 + 8) out.push(nd);
+  const out = [], T = 512;   // the tiles under the box (a portal sits in both tiles of its edge: count it once)
+  for (let tx = Math.floor(x0 / T); tx <= Math.floor(x1 / T); tx++) for (let tz = Math.floor(z0 / T); tz <= Math.floor(z1 / T); tz++)
+    for (const e of g.plan.tile('routes', tx, tz)) { const nd = e.params.node; if (e.type === 'junction' && nd.x >= x0 - 8 && nd.x <= x1 + 8 && nd.z >= z0 - 8 && nd.z <= z1 + 8) out.push(nd); }
   return out;
 }
 // nearest point of a road to (x, z): { d, u (distance along), side (signed), tx, tz (direction) }
