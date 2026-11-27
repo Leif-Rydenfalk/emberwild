@@ -29,8 +29,15 @@ export const LEVELS = [
   { scaleMul: 0.6, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true, vib: 0 },
   { scaleMul: 0.5, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0 },
 ];
-// ms to wait after a change before judging again; an effects step is visible, so it waits longer
-const holdFor = (a, b) => (LEVELS[a].fx !== LEVELS[b].fx ? 2500 : 900);
+// Performance mode (Leif 2026-11-27: "ultra high performance ... classic look"; then "the aliasing is extreme" at
+// scale 0.5): its own ladder, scale last. main.js applyQuality sheds by level index in Performance mode: render
+// distance from level 2, far-terrain range from 2, fast leaves from 3, fewer particles from 4. Render scale stays at
+// 1 until the last two levels and never goes below 0.85 (main.js floors it there too).
+const P = { cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0, shed: true };
+export const PERF_LEVELS = [1, 1, 1, 1, 1, 1, 0.92, 0.85].map(scaleMul => ({ ...P, scaleMul }));
+// ms to wait after a change before judging again; an effects step is visible, and a Performance-mode step reloads
+// chunks (render distance), so those wait longer
+const holdFor = (a, b, L = LEVELS) => (L[a].fx !== L[b].fx ? 2500 : L[a].shed ? 4000 : 900);
 const VSYNC60 = 1000 / 60;
 
 // Steady frame cap. Called once per requestAnimationFrame with its timestamp; true = render this one.
@@ -53,13 +60,16 @@ export class FramePacer {
 // Decides quality from measured frame times. Pure (no DOM) so node tests can drive it.
 export class Adaptive {
   constructor(opts = {}) {
-    this.level = opts.level || 0; this.max = LEVELS.length - 1;
+    this.levels = opts.levels || LEVELS;
+    this.level = Math.min(opts.level || 0, this.levels.length - 1); this.max = this.levels.length - 1;
     this.win = []; this.winMs = 0; this.hold = 0;          // hold: ms to wait after a change before judging again
     this.good = 0; this.retry = 8000;                       // ms of smooth frames needed before trying a level up
     this.failedUp = 0; this.changes = 0; this.sinceUp = Infinity;   // ms since the last climb
     this.budget = VSYNC60;                                  // target frame interval (the frame cap's, else 60 Hz)
   }
-  get fx() { return LEVELS[this.level].fx; }
+  get fx() { return this.levels[this.level].fx; }
+  // switch ladders (Performance <-> Looks): start at the top of the new one
+  setLevels(levels) { if (levels === this.levels) return false; this.levels = levels; this.max = levels.length - 1; this.level = 0; this.good = 0; this.hold = 900; this.win = []; this.winMs = 0; this.changes++; return true; }
   // a new frame cap: frames are judged against its budget from the next window on
   setBudget(ms) { ms = ms > 0 ? Math.max(ms, VSYNC60) : VSYNC60; if (Math.abs(ms - this.budget) < 0.01) return; this.budget = ms; this.win = []; this.winMs = 0; this.good = 0; }
   // frameMs: rAF interval; workMs: main-thread time of this frame; returns true when the level changed
@@ -98,12 +108,12 @@ export class Adaptive {
       if (this.sinceUp < 6000) { this.failedUp++; this.retry = Math.min(64000, this.retry * 2); }
       // far over budget (most frames missed by a lot): skip a level
       const step = slow / n > 0.7 && this.lastMean > this.budget * 1.6 && this.level + 2 <= this.max ? 2 : 1;
-      this.sinceUp = Infinity; this.level += step; this.good = 0; this.hold = holdFor(this.level - step, this.level); this.changes++; return true;
+      this.sinceUp = Infinity; this.level += step; this.good = 0; this.hold = holdFor(this.level - step, this.level, this.levels); this.changes++; return true;
     }
     this.sinceUp += span;
     if (smooth / n >= 0.95) this.good += span; else this.good = 0;
     if (this.good >= this.retry && this.level > 0) {
-      this.level--; this.good = 0; this.hold = holdFor(this.level + 1, this.level); this.sinceUp = 0; this.changes++; return true;
+      this.level--; this.good = 0; this.hold = holdFor(this.level + 1, this.level, this.levels); this.sinceUp = 0; this.changes++; return true;
     }
     return false;
   }
@@ -158,7 +168,8 @@ export class Perf {
     this.boot = { engine: Math.round(performance.now()), phases: globalThis.__ewBoot || null };
     // start one level better than where the last session settled, so a slow machine is smooth from the first second
     let last = 0; try { last = +localStorage.getItem('ew-aq') || 0; } catch {}
-    this.adaptive = new Adaptive({ level: Math.max(0, Math.min(LEVELS.length - 1, last - 1)) });
+    const L0 = game.perfMode?.() ? PERF_LEVELS : LEVELS;
+    this.adaptive = new Adaptive({ levels: L0, level: Math.max(0, Math.min(L0.length - 1, last - 1)) });
     this.adaptOn = game.settings.adaptive !== false && !new URLSearchParams(location.search).has('noadapt');
     this.health(game.renderer);
     this.spikes = new SpikeTracker(); this.off = 0;
@@ -275,7 +286,11 @@ export class Perf {
         slowest: res.slice().sort((a, b) => b.duration - a.duration).slice(0, 3).map(r => r.name.split('/').pop().split('?')[0] + ':' + Math.round(r.duration)) };
     } catch { return null; }
   }
-  quality() { return LEVELS[this.adaptOn ? this.adaptive.level : 0]; }
+  quality() {
+    const A = this.adaptive, L = this.game.perfMode?.() ? PERF_LEVELS : LEVELS;
+    A.setLevels(L);
+    return L[this.adaptOn ? A.level : 0];
+  }
   flush() {
     const g = this.game, f = this.frames.slice().sort((a, b) => a - b), n = f.length;
     if (!n || !g.playing) { this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; return; }

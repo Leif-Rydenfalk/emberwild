@@ -1,7 +1,7 @@
 // Steady frame cap (perf.js FramePacer) and the effects tier of the adaptive optimizer (perf.js Adaptive / LEVELS).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FramePacer, Adaptive, LEVELS } from '../src/perf.js';
+import { FramePacer, Adaptive, LEVELS, PERF_LEVELS } from '../src/perf.js';
 
 // drive a pacer with vsync timestamps (optional jitter); returns the rendered timestamps
 const pace = (p, hz, sec, jitter = 0) => {
@@ -99,4 +99,26 @@ test('climbs back from the effects tier with hysteresis, and backs off when the 
 test('changing the budget restarts the judging window', () => {
   const a = new Adaptive(); feed(a, 1400, [16.7]); a.setBudget(1000 / 30); assert.equal(a.winMs, 0); assert.equal(a.budget, 1000 / 30);
   a.setBudget(0); assert.equal(a.budget, 1000 / 60);
+});
+
+// Performance mode (Leif 2026-11-27 "the aliasing is extreme" at scale 0.5): render scale last, never below 0.85
+test('Performance ladder keeps full render scale until its last two levels and never goes below 0.85', () => {
+  assert.equal(PERF_LEVELS.length, 8);
+  assert.ok(PERF_LEVELS.slice(0, 6).every(l => l.scaleMul === 1));
+  assert.ok(PERF_LEVELS.every(l => l.scaleMul >= 0.85) && PERF_LEVELS.at(-1).scaleMul === 0.85);
+  assert.deepEqual(PERF_LEVELS.map(l => l.scaleMul), [...PERF_LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
+  assert.ok(PERF_LEVELS.every(l => l.vib === 0 && l.bloom === false));
+});
+test('a GPU that cannot hold vsync in Performance mode settles at 0.85, with >= 4 s between steps (chunk reloads)', () => {
+  const a = new Adaptive({ levels: PERF_LEVELS });
+  let t = 0; const at = [];
+  while (t < 120000) { t += 20; if (a.push(20, 5)) at.push(t); }    // 50 fps against a 60 Hz budget
+  assert.equal(a.level, PERF_LEVELS.length - 1); assert.equal(PERF_LEVELS[a.level].scaleMul, 0.85);
+  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 4000, `steps ${at[i - 1]} -> ${at[i]}`);
+});
+test('switching Looks <-> Performance starts at the top of the new ladder', () => {
+  const a = new Adaptive({ level: LEVELS.length - 1 });
+  assert.equal(a.setLevels(PERF_LEVELS), true); assert.equal(a.level, 0); assert.equal(a.max, PERF_LEVELS.length - 1);
+  assert.equal(a.setLevels(PERF_LEVELS), false);
+  const b = new Adaptive({ levels: PERF_LEVELS, level: 99 }); assert.equal(b.level, PERF_LEVELS.length - 1);
 });
