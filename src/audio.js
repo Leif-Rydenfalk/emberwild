@@ -110,7 +110,13 @@ export class Audio {
       for (const e of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) d.addEventListener(e, go, true);
     });
     step('watchdog', () => { const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.(); });
-    step('samples', () => this.bank.init());
+    // sounds load after the game: recordings and pre-rendered synth sounds wait until the world is playable, so a
+    // phone on a slow link spends its first seconds on the game (Leif); the synth covers anything played before
+    const whenPlayable = (f) => {
+      if (typeof document === 'undefined') return f();   // node (tests, reels): no page to wait for
+      let n = 0; const t = () => (this.game?.playing && (this.game.world?.chunks?.size || 0) > 20) || ++n > 120 ? setTimeout(f, 2000) : setTimeout(t, 1000); t();
+    };
+    step('samples', () => whenPlayable(() => { try { this.bank.init(); } catch (e) { this.initErrors.push('samples: ' + e.message); } }));
     step('synth', () => initAetherWasm().then((ok) => {
       if (!ok || !this.ctx) return;
       // the catalogue sounds the game uses, rendered ahead in idle time (no hitch on first use)
@@ -118,7 +124,7 @@ export class Audio {
         const ids = [...new Set([...Object.values(CATALOG_FOR_PLAY).flat(), ...Object.values(CATALOG_FOR_FLAG).flat(), ...Object.values(CATALOG_FOR_BED), HEARTH])];
         const later = (f, ms) => globalThis.requestIdleCallback ? globalThis.requestIdleCallback(() => f(), { timeout: ms }) : setTimeout(f, ms);
         const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; try { for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); } catch (e) { this.initErrors.push('prerender ' + id + ': ' + e.message); } later(next, 250); };
-        setTimeout(next, 1500);
+        whenPlayable(next);
       });
       step('reverb ir', () => { if (this.convA && !this.irKey) { const ir = renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65); if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; } } });
     }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
