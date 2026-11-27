@@ -86,6 +86,7 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Real rain recordings with roof, leaf and puddle layers; doorway-distance filter opening.
 - Sword swing sounds; hurt sounds by damage cause (fall, fire, hit, explosion); darker, lower ambience beds.
 - Check the +4.4 dBFS peaks in the offline reel against the browser.
+- Spatial sound everywhere (Leif, 2026-11-27, for when usage resets): every sound has a location and moves; ambience is built from many positioned sources spawned around the player in 3D (wind gusts that shift strength, direction and character like real wind, water drops at real drip points, birds, leaves), changing as the player moves; reverb and convolution update instantly (same frame) when entering or leaving a structure, traced through the voxels like light (per-source and per-listener acoustic rays: occlusion, early reflections, room size), never a slow fade.
 
 **Look and performance**
 - Classic Performance mode is the reference look. Vibrant, voxel shadows, traced lights and voxel GI are behind the Looks switch, paused.
