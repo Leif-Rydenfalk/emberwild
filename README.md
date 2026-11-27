@@ -71,7 +71,6 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 **Bugs (fix first)**
 - Chunk jobs fail in the worker: `Cannot read properties of undefined (reading 'maxTop') at _slice` (column cache outlives its surface record after 512 columns). Fixed in the working tree, not yet published: worker regenerates such columns and retries failed jobs (`test/jobretry.test.mjs`). Proper fix still open in `src/worldgen.js` `_surfOf` (lead.emberwild's file): drop the `_cols` entry when the record is missing.
 - "World not playable after 60 s" loading stalls: fixed in the working tree, not yet published (every worker job answers; unanswered columns are re-requested after 20 s). Needs smoke + full suite before publishing.
-- Sound: `this.far.tick is not a function` (far calls). (Sound builder was mid-fix when paused.)
 - "Countless rendering bugs": collect specifics (water edges, seams, flicker); the white flash on chunk reload and water flow glitches had fixes in v0.46.x that are unverified in play.
 - Stutter while exploring and in caves: render submission (~11 ms CPU/frame), worker message handling and GC still open; the named spike tracker in perf samples shows what is left.
 - World "shifting" when removing a block (instant edits are now opt-in, `?instant=1`).
@@ -81,7 +80,8 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - A section not yet loaded when you build next to it is pinned later, from whatever the generator makes then.
 
 **Sound**
-- Rust/WASM mixer in an AudioWorklet: at least 10x the voice budget (640-1000+ voices), no content cut for performance (Leif's rule).
+- Rust/WASM mixer in an AudioWorklet: at least 10x the voice budget (640-1000+ voices), no content cut for performance (Leif's rule). Prototype in `core/wip/mixer` (not built into the core): 1000 voices mixed cleanly at ~3.0 ms per 128-frame block on loaded ops-1 (target 1.5 ms), not wired into the engine yet.
+- Far-calls crash (`this.far.tick is not a function`) fixed in the working tree (renamed to `farCalls`), not yet published.
 - Arrow chain (draw, release, Doppler flight, per-material impacts, skeletons).
 - Real rain recordings with roof, leaf and puddle layers; doorway-distance filter opening.
 - Sword swing sounds; hurt sounds by damage cause (fall, fire, hit, explosion); darker, lower ambience beds.
