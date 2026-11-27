@@ -41,12 +41,21 @@ export function alertKin(E, e, x, y, z, now) { for (const o of E.list) if (o !==
 // ---------------------------------------------------------------- movement
 function turnTo(e, mx, mz) { if (!mx && !mz) return; const want = Math.atan2(-mx, -mz); let d = want - (e.yaw || 0); d = Math.atan2(Math.sin(d), Math.cos(d)); e.yaw = (e.yaw || 0) + Math.max(-BRAIN.turn, Math.min(BRAIN.turn, d)); }
 function go(c, e, tx, ty, tz, spd = 1) {
+  e.ai.home ||= [e.pos.x, e.pos.y, e.pos.z];   // where it came from: it drifts back there once it gives up
   const r = navigate(c.game, e, tx, ty, tz);
   e.ai.spd = spd * (has(e, 'limp') ? 0.85 : 1);   // a limping mob chases slower
+  // no path (or the path ran out): a straight step only when it does not lead off a drop or into fire
+  if ((r.nopath || r.stuck) && unsafeStep(c.game, e, r.mx, r.mz)) { e.ai.spd = 1; return { mx: 0, mz: 0, arrived: false }; }
   if (r.jump && e.onGround) e.vel.y = Math.max(e.vel.y, 0.42);
   if (r.door) breakDoor(c, e, r.door);
   turnTo(e, r.mx, r.mz);
   return { mx: r.mx, mz: r.mz, arrived: r.arrived };
+}
+// a pack does not queue behind one another: each member closes on its own side of the target until it is near
+function flank(e, tx, tz, dist) {
+  if (dist < 4) return [tx, tz];
+  const a = ((e.id || 0) * 2.399963) % 6.283, r = Math.min(3, dist * 0.25);   // golden-angle sides, a ring that shrinks as they close
+  return [tx + Math.cos(a) * r, tz + Math.sin(a) * r];
 }
 function stay(e) { e.ai.spd = 1; return { mx: 0, mz: 0 }; }
 function lookAt(e, x, z) { turnTo(e, x - e.pos.x, z - e.pos.z); }
@@ -62,6 +71,7 @@ function breakDoor(c, e, w0) {
 }
 function wander(c, e, rad = 10, spd = 1) {
   const ai = e.ai, now = c.game.ticks || 0;
+  if (ai.home && Math.hypot(ai.home[0] - e.pos.x, ai.home[2] - e.pos.z) > 24) { const r = go(c, e, ai.home[0], ai.home[1], ai.home[2], 1); if (!r.arrived) return r; }   // gave up the chase: back where it came from
   if (!ai.wt || (ai.wt.until < now)) {
     if (Math.random() < 1 / BRAIN.wanderEvery * 4 || !ai.wt) {
       const a = Math.random() * 6.283, r = 3 + Math.random() * rad, h = ai.home;
@@ -111,7 +121,7 @@ AI.zombie = (E, e, c) => {
   const g = c.game, now = g.ticks || 0;
   const sh = shade(c, e); if (sh && !(c.dist < 4)) return sh;
   const t = targetFor(c, e, BRAIN.follow.zombie);
-  if (t === 'seen' || (e.ai.angry > 0 && e.mem)) { if (e.ai.angry > 0) e.ai.angry--; melee(c, e); const m = e.mem; return go(c, e, m.x, m.y, m.z, 1); }   // classic MeleeAttackGoal 1.0
+  if (t === 'seen' || (e.ai.angry > 0 && e.mem)) { if (e.ai.angry > 0) e.ai.angry--; melee(c, e); const m = e.mem, [fx, fz] = flank(e, m.x, m.z, c.dist); return go(c, e, fx, m.y, fz, 1); }   // classic MeleeAttackGoal 1.0
   if (e.def.huntsFolk !== false) { const f = prey(c, e); if (f) { const d = Math.hypot(f.pos.x - e.pos.x, f.pos.z - e.pos.z); if (d < 1.8 && e.ai.cd === 0) { E.damage(f, e.def.damage, e.pos, 0.4); e.ai.cd = 20; e.attackAnim = 8; } return go(c, e, f.pos.x, f.pos.y, f.pos.z, 1); } }
   if (t === 'remembered') return search(c, e) || stay(e);
   if (e.ai.look > now) { lookAt(e, e.pos.x + Math.sin(now / 10), e.pos.z + Math.cos(now / 10)); return stay(e); }

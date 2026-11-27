@@ -151,3 +151,34 @@ test('nav: a new goal is planned at once (east, then west, same tick), and nothi
   const r = navigate(g2, z2, 8.5, Y1, 0.5); assert.ok(z2.nav.path && z2.nav.path.length, 'planned in the new game');
   void r;
 });
+
+// ---------------------------------------------------------------- arena: a small maze and an open field
+test('arena: a zombie threads a maze and reaches the player within 30 s; a skeleton holds its range, strafes and fires', () => {
+  const w = world(), g = game(w);
+  // a zig-zag maze: three walls with gaps at alternate ends, two blocks high
+  for (const [x, gapZ] of [[4, 6], [8, -6], [12, 6]]) for (let z = -7; z <= 7; z++) if (Math.abs(z - gapZ) > 1) { w.set(x, Y1, z, B.stone); w.set(x, Y1 + 1, z, B.stone); }
+  g.player.pos = { x: 16.5, y: Y1, z: 0.5 };
+  const z = mob(g, 'mirewalker', 0.5, 0.5); z.ai.angry = 4000;
+  let reached = -1;
+  for (let t = 0; t < 600 && reached < 0; t += 10) { z.mem = { x: 16.5, y: Y1, z: 0.5, t: g.ticks }; walk(g, z, 10, 0.23); if (Math.hypot(z.pos.x - 16.5, z.pos.z - 0.5) < 2) reached = t; }
+  assert.ok(reached >= 0, 'reached the player through the maze: ' + JSON.stringify(z.pos)); assert.ok(g.player.hp < 20, 'and struck');
+  const w2 = world(), g2 = game(w2); g2.player.pos = { x: 0.5, y: Y1, z: 0.5 };
+  const s = mob(g2, 'bone_archer', 0.5, 14.5); /* within its classic 16-block follow range */ const ds = [];
+  for (let t = 0; t < 400; t += 10) { walk(g2, s, 10, 0.2); if (t > 150) ds.push(Math.hypot(s.pos.x - 0.5, s.pos.z - 0.5)); }
+  assert.ok(ds.every(d => d >= 6 && d <= 16), 'holds its range (classic 11-15): ' + Math.min(...ds).toFixed(1) + '..' + Math.max(...ds).toFixed(1));
+  assert.ok(g2.entities.projectiles.length >= 3, 'fires: ' + g2.entities.projectiles.length);
+  assert.ok(Math.abs(s.pos.x - 0.5) > 0.5, 'strafes sideways');
+});
+test('arena: a pack does not stack in one cell; a mob that loses the player goes home; no step off a cliff without a path', () => {
+  const w = world(), g = game(w); g.player.pos = { x: 0.5, y: Y1, z: 0.5 };
+  const pack = [mob(g, 'mirewalker', 20.5, 0.5), mob(g, 'mirewalker', 20.5, 2.5), mob(g, 'mirewalker', 20.5, -1.5)];
+  for (const z of pack) z.ai.angry = 4000;
+  for (let t = 0; t < 30; t++) for (const z of pack) { z.mem = { x: 0.5, y: Y1, z: 0.5, t: g.ticks }; walk(g, z, 1, 0.23); }
+  const zs = pack.map(z => z.pos.z); assert.ok(Math.max(...zs) - Math.min(...zs) > 1.5, 'they spread to come from different sides: ' + zs.map(v => v.toFixed(1)));
+  const lost = mob(g, 'mirewalker', 60.5, 0.5); lost.ai.home = [60.5, Y1, 0.5]; lost.pos = { x: 90.5, y: Y1, z: 0.5 }; lost.mem = null; lost.ai.angry = 0;
+  walk(g, lost, 200, 0.23); assert.ok(lost.pos.x < 86, 'heads home after losing the player: ' + lost.pos.x.toFixed(1));
+  const w3 = world(), g3 = game(w3); for (let x = 2; x < 30; x++) for (let z = -30; z < 30; z++) for (let y = Y - 10; y <= Y; y++) w3.set(x, y, z, 0);
+  g3.player.pos = { x: 20.5, y: Y - 10, z: 0.5 }; const c = mob(g3, 'mirewalker', 0.5, 0.5); c.ai.angry = 4000;
+  for (let t = 0; t < 60; t++) { c.mem = { x: 20.5, y: Y - 10, z: 0.5, t: g3.ticks }; walk(g3, c, 1, 0.23); }
+  assert.ok(c.pos.y >= Y1 - 0.01, 'did not walk off a 10-block drop');
+});
