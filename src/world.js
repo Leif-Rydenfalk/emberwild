@@ -657,6 +657,8 @@ export class World {
     this.coreMode = q?.get('core') === 'js' ? 'js' : 'wasm';
     this.lvOn = q?.get('lv') !== '0';
     this.share = q?.get('share') === '1';
+    // kill switch for instant edits (main-thread section re-mesh): ?instant=0, settings.instantEdits = false or world.instantEdits = false
+    this.instantEdits = q?.get('instant') !== '0';
     this.lv = null;
     const mob = this.game.mobile ? { MOBILE: '' } : null;   // mobile: cheaper fragment path (see #ifndef MOBILE in FRAG)
     const mk = (o) => { const m = new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o)); if (mob) m.defines = Object.assign({}, m.defines, mob); return m; };
@@ -1342,7 +1344,11 @@ export class World {
     this.game.saveDirty = true;
     // player-sized edits show this frame: re-mesh the touched sections here (the worker's re-mesh follows)
     this.editSeq++;
-    if (sent.length <= 8) for (const j of jobs.values()) for (const cy of j.geo) this.instantSection(j.cx, cy, j.cz);
+    if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false) {
+      const t0 = performance.now();
+      for (const j of jobs.values()) for (const cy of j.geo) this.instantSection(j.cx, cy, j.cz);
+      this.stats.instantEditMs = Math.max(this.stats.instantEditMs || 0, performance.now() - t0);   // perf sample: worst edit cost
+    }
     const [fcx, fcz, fsy] = first;
     // the edited section goes first, on its own, so the change shows within a frame or two
     const fc = this.chunks.get(this.key(fcx, fcz));

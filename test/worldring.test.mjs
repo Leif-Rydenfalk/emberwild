@@ -91,3 +91,46 @@ test('re-meshed groups never reference an empty light volume', async () => {
   }
   assert.ok(n > 0, 'volume-lit faces checked');
 });
+
+// Leif v0.44: "the whole world shifts when I remove a block" - nothing but the edited sections may move
+test('digging a block moves no other geometry; the instant mesh sits where the final mesh lands', async () => {
+  await settle(60000, () => !world.stats.inflight && !world.swapQ.size);
+  const snap = () => {
+    const out = new Map();
+    for (const [gk, g] of world.groups) for (const m of g.meshes) {
+      const p = m.geometry.attributes.position.array, o = m.position;
+      let sx = 0, sy = 0, sz = 0, n = 0;
+      for (let i = 0; i < p.length; i += 3) { if (p[i] === 0 && p[i + 1] === 0 && p[i + 2] === 0) continue; sx += p[i] + o.x; sy += p[i + 1] + o.y; sz += p[i + 2] + o.z; n++; }
+      out.set(gk + '/' + m.material.uuid, [sx / n, sy / n, sz / n, n, o.x, o.y, o.z]);
+    }
+    return out;
+  };
+  const x = pcx * 16 + 3, z = pcz * 16 + 3, y = world.top(x, z);
+  const gkEdit = Math.floor(Math.floor(x / 16) / 2) + ',' + Math.floor(Math.floor(z / 16) / 2);
+  const before = snap();
+  world.setMany([[x, y, z, 0]]);
+  // instant mesh: its quads must lie inside the edited section, in world space
+  const key = Math.floor(x / 16) + ',' + Math.floor(z / 16) + ',' + Math.floor(y / 16), ov = world.overrides.get(key);
+  assert.ok(ov && ov.meshes.length, 'instant mesh');
+  for (const m of ov.meshes) {
+    const p = m.geometry.attributes.position.array, o = m.position;
+    for (let i = 0; i < p.length; i += 3) {
+      const wx = p[i] + o.x, wy = p[i + 1] + o.y, wz = p[i + 2] + o.z;
+      assert.ok(wx >= Math.floor(x / 16) * 16 - 0.01 && wx <= Math.floor(x / 16) * 16 + 16.01 && wy >= Math.floor(y / 16) * 16 - 0.01 && wy <= Math.floor(y / 16) * 16 + 16.01 && wz >= Math.floor(z / 16) * 16 - 0.01 && wz <= Math.floor(z / 16) * 16 + 16.01, `instant vertex ${wx},${wy},${wz} outside its section`);
+    }
+  }
+  await settle(60000, () => !world.stats.inflight && !world.swapQ.size);
+  const after = snap();
+  for (const [k, b] of before) {
+    if (k.startsWith(gkEdit + '/')) continue;
+    const a = after.get(k);
+    if (!a) continue;
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1e-6, `group ${k} moved: ${b.slice(0, 3)} -> ${a.slice(0, 3)}`);
+  }
+  // the edited group: same origin convention, centre within a block of where it was
+  for (const [k, b] of before) {
+    if (!k.startsWith(gkEdit + '/')) continue;
+    const a = after.get(k); if (!a) continue;
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1, `edited group ${k} jumped: ${b.slice(0, 3)} -> ${a.slice(0, 3)}`);
+  }
+});
