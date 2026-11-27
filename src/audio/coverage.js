@@ -79,7 +79,7 @@ export const FOLK_SOUNDS = {
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
-  audio: 'this engine', parity_haunt: '- hauntings use the creepy event sounds and cave moods', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
+  audio: 'this engine', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',
