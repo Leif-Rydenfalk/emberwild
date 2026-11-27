@@ -24,7 +24,7 @@ import { HERO } from '../balance.js';
 import { GIFTS } from '../villagers/trade.js';
 import { RAID_STATE } from '../raids.js';
 
-export const LIVE = { hoursPerCall: 2, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
+export const LIVE = { hoursPerCall: 1, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
 const S = { slow: new Map(), perf: { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }, sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
 export const EMPIRES = S;
 export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.queue = []; S.cache = new Map(); S.slow = new Map(); S.perf = { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }; }
@@ -404,10 +404,10 @@ function garrisons(g) {
     const here = nearDim(g, dim, info.x, info.z, info.kind === 'seat' ? LIVE.garrisonR + 40 : LIVE.buildR);
     if (!here.length) continue;
     // a camp is raised in the world the first time a player comes near (only on land no player has built on)
-    if (info.kind === 'camp' && !info.built) { buildCamp(g, w, info); continue; }
+    if (info.kind === 'camp' && !info.built) { if (!info.building) { info.building = true; later(g, 'empires.camp.' + info.id, () => { info.building = false; buildCamp(g, w, info); }); } continue; }
     // the heart: the seat's summoning cage, the outpost's war standard, the camp's horn post
     if (info.heart && nearDim(g, dim, info.heart[0], info.heart[2], LIVE.heartR).length && w.loadedAt(info.heart[0], info.heart[2])) {
-      info.want ??= heartBlock(g, info);
+      if (info.want === undefined) { info.want = null; later(g, 'empires.heart.' + info.id, () => { info.want = heartBlock(g, info); }); }   // may plan the site: idle time
       const b = w.get(...info.heart);
       if (b >= 0 && info.want != null && b !== info.want) { if (e.pool) { info.destroyed = true; S.arc.event('outpost'); } else heartBroken(g, e, info); }
     }
@@ -623,7 +623,8 @@ export const empiresSystem = system({
     const t = g.ticks | 0, jobs = jobsAt(t);
     // seat planning: one queued site per slice, in idle time (or as the slow job)
     if (S.queue.length && !S.slow.has('empires.plan')) later(g, 'empires.plan', () => planQueued(g, 1));
-    for (const j of jobs) RUN[j](g);
+    for (const j of jobs) { const a = performance.now(); RUN[j](g); const d = performance.now() - a; const J = (S.perf.jobs ||= {}); if (!(J[j] >= d)) J[j] = +d.toFixed(3); }
+    { const d = performance.now() - t0; const J = (S.perf.jobs ||= {}); if (!jobs.length && !(J.live >= d)) J.live = +d.toFixed(3); }
     const ms = performance.now() - t0, P = S.perf;
     P.ticks++; P.sum += ms; if (ms > P.worst) P.worst = ms; if (jobs.length > P.jobsMax) P.jobsMax = jobs.length;
   },

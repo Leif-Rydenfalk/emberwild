@@ -8,6 +8,8 @@
 // giving studio-quality symphonies, piano sequences, and birdsong inside the 63-node budget.
 
 import * as core from '../core/core.js';
+import { PRESETS as SYNCED_PRESETS } from './aetherplant-presets.js';
+export { MATERIAL_NAMES, MATERIAL_ACTIONS, WEATHER_NAMES, DRUM_NAMES, SFX_PRESETS as SYNCED_SFX_PRESETS } from './aetherplant-presets.js';
 
 // Ensure WASM is loaded asynchronously when running in browser or Node
 let wasmInitStarted = false;
@@ -39,8 +41,9 @@ export const WAVETABLE_NAMES = [
 ];
 
 export const REVERB_IR_NAMES = [
-  'Heavenly Shimmer Cathedral', 'Concert Symphony Hall', 'Deep Stone Cavern',
-  'Deep Forest Canopy', 'Ember Vault', 'Void Spire', 'Dark Plate', 'Hard Warehouse',
+  // order matches render_reverb_ir in core/src/synth.rs (synced from repo:aetherplant)
+  'Endless Cosmic Space', 'Grand Cathedral', 'Symphony Concert Hall', 'Minecraft Felt Room',
+  'Deep Stone Cavern', 'Deep Forest Canopy', 'Ember Realm Vault', 'Void Spire', 'Vintage Studio Plate',
 ];
 
 export const AETHER_PRESETS = {
@@ -226,6 +229,8 @@ export const AETHER_PRESETS = {
     harmonics: [1.0, 0.92, 0.85, 0.74, 0.65, 0.58, 0.48, 0.42, 0.35, 0.30, 0.24, 0.20, 0.16, 0.14, 0.11, 0.09],
   },
 };
+// the synced patch set from repo:aetherplant replaces and extends these (new felt piano, strings, choir, ...)
+Object.assign(AETHER_PRESETS, SYNCED_PRESETS);
 
 export function packParams64(p) {
   const out = new Float32Array(64);

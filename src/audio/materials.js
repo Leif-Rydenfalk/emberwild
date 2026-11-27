@@ -11,6 +11,7 @@
 //   ring  [freq, ratios, dur, gain] hard, bright materials only
 //   dur   seconds; grains/gap: a soft crunch of several micro-hits; buf: noise colour; v: loudness
 import { MATERIAL_SAMPLES } from './samples.js';
+import { catalogBuffer, BY_ID as CAT_BY_ID, CATALOG_MATERIAL, CATALOG_MATERIAL_PREFER, MAT_ACT } from './catalog.js';
 export const FAMILIES = {
   stone:      { b: ['lowpass', 1300, 0], t: ['bandpass', 2400, 1.2, 0.3], k: [150, 'sine', 0.3], dur: 0.05, v: 1 },
   duskstone:  { b: ['lowpass', 850, 0], t: ['bandpass', 1700, 1.2, 0.25], k: [108, 'sine', 0.35], dur: 0.055, v: 1 },
@@ -130,8 +131,21 @@ function sampled(A, family, action, o) {
   A.bank.layers(v, map, { rate, lp }); A.done(v);
   return true;
 }
+// the Aetherplant catalogue's material sounds: first for the bright, ringing families; for every family while
+// the recordings load
+function catalogued(A, family, action, o, table) {
+  const i = table[family]; if (i === undefined || !A.ctx) return false;
+  const buf = catalogBuffer(A.ctx, CAT_BY_ID[`${MAT_ACT[action] || 'step'}_${i}`]); if (!buf) return false;
+  let vol = (SAMPLE_VOL[action] || 0.2) * 1.1, rate = (o.pitch || 1) * (0.96 + Math.random() * 0.08);
+  if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; rate *= 0.95; } else if (o.speed === 'sprint') vol *= 1.2; }
+  const v = A.voice(action === 'step' ? 1 : 2, o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol); if (!v) return true;
+  A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); A.done(v);
+  return true;
+}
 export function materialSound(A, family, action, o = {}) {
+  if (catalogued(A, family, action, o, CATALOG_MATERIAL_PREFER)) return;
   if (sampled(A, family, action, o)) return;
+  if (catalogued(A, family, action, o, CATALOG_MATERIAL)) return;
   const m = FAMILIES[family] || FAMILIES.stone, a = ACT[action] || ACT.step, va = variant(family in FAMILIES ? family : 'stone');
   const pitch = (o.pitch ?? 1) * va.rate;
   let vol = (o.vol ?? a.v) * m.v, dur = m.dur * a.d * va.d, lp = a.lp;

@@ -16,6 +16,7 @@ import { TownScape } from './audio/town.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
+import { catalogBuffer, CATALOG_FOR_PLAY, CATALOG_FOR_FLAG, CATALOG_FOR_BED, HEARTH } from './audio/catalog.js';
 import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
@@ -65,15 +66,21 @@ export class Audio {
     this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
     this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
     this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
-    this.convA.buffer = renderReverbIRBuffer(c, 0, 3.2, 0.65, 0.55) || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
+    this.convA.buffer = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55) || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
     this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') };
     this.noiseBuffer = this.bufs.white;
     const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.();
     this.bank.init();
     initAetherWasm().then((ok) => {
+      // render the catalogue sounds the game uses ahead of time, a few at a time while idle (no hitch on first use)
+      if (ok) {
+        const ids = [...new Set([...Object.values(CATALOG_FOR_PLAY).flat(), ...Object.values(CATALOG_FOR_FLAG).flat(), ...Object.values(CATALOG_FOR_BED), HEARTH])];
+        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); (globalThis.requestIdleCallback || setTimeout)(next, 250); };
+        setTimeout(next, 3000);
+      }
       if (ok && this.ctx && this.convA && !this.irKey) {
-        const ir = renderReverbIRBuffer(this.ctx, 0, 3.6, 0.66, 0.65);
+        const ir = renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65);
         if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; }
       }
     }).catch(() => {});
@@ -382,7 +389,17 @@ export class Audio {
   }
   // a note-block style instrument: inst in NOTE_INSTRUMENTS, pitch 0..24, pos {x,y,z} (optional)
   note(inst, pitch, pos) { if (this.ctx) playNote(this, inst, pitch, pos); }
-  sfx(name, o = {}) { if (this.ctx && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  sfx(name, o = {}) { if (this.ctx && !this.catalogSfx(name, o) && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  // the Aetherplant catalogue (catalog.js): one rendered buffer per play (2 nodes); false when it cannot render
+  playCatalog(ids, o = {}) {
+    if (!this.ctx) return false;
+    const list = Array.isArray(ids) ? ids : [ids], id = list[(Math.random() * list.length) | 0];
+    const buf = catalogBuffer(this.ctx, id); if (!buf) return false;
+    const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air }); if (!v) return true;
+    this.sample(v, v.t, buf, { rate: (o.rate || 1) * (0.97 + Math.random() * 0.06), g: 1, lp: o.lp }); this.done(v);
+    return true;
+  }
+  catalogSfx(name, o) { const ids = CATALOG_FOR_PLAY[name]; return !!ids && this.playCatalog(ids, { pos: o.pos, vol: /^(bow|bowdraw|arrowhit|shield|crit)$/.test(name) ? 0.26 : 0.3 }); }
   // a few rendered variants per Aetherplant effect, cached; false when the WASM synth is not there
   aetherSfx(name, o) {
     const key = AETHER_SFX[name]; if (!key) return false;
@@ -488,7 +505,7 @@ export class Audio {
       if (!ir) {
         // the Aetherplant synth's impulse responses (Heavenly Shimmer for great halls), else the procedural one
         let wasm = null;
-        try { if (hasWasmSynth()) wasm = renderReverbIRBuffer(this.ctx, preset, Math.min(6, b.decay * 1.1), Math.min(0.95, Math.max(0.05, 1 - (b.damp - 700) / 9000)), preset === 0 ? 0.6 : 0); } catch { wasm = null; }
+        try { if (hasWasmSynth()) wasm = renderReverbIRBuffer(this.ctx, preset, Math.min(6, b.decay * 1.1), Math.min(0.95, Math.max(0.05, 1 - (b.damp - 700) / 9000)), preset <= 1 ? 0.6 : 0); } catch { wasm = null; }
         if (wasm) wasm.t60 = b.decay;
         ir = wasm || makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value);
       }
@@ -509,13 +526,13 @@ export class Audio {
   // which Aetherplant impulse suits the place (REVERB_IR_NAMES order)
   irPreset(game, pr, rp) {
     const dim = game.world?.dim | 0, site = game.underAmbience, e = this.ambience.env;
-    if (dim === 1) return 4;                                                     // Ember Vault
-    if (dim === 2) return 5;                                                     // Void Spire
-    if (site && /hall|echo|chant|silence|tomb/.test(site.tag) || (e.deep > 0.15)) return 0;   // Heavenly Shimmer Cathedral
-    if (pr.enclosure > 0.8 && pr.free > 7 && pr.absorb < 0.2) return 2;          // Deep Stone Cavern
-    if (pr.enclosure < 0.6 && /forest|wood|taiga|jungle|rainforest/.test(e.biome || '')) return 3;   // Deep Forest Canopy
-    if (pr.enclosure > 0.8 && pr.free > 5) return 1;                             // Concert Symphony Hall
-    return 6;                                                                    // Dark Plate (small rooms)
+    if (dim === 1) return 6;                                                     // Ember Realm Vault
+    if (dim === 2) return 7;                                                     // Void Spire
+    if (site && /hall|echo|chant|silence|tomb/.test(site.tag) || (e.deep > 0.15)) return 1;   // Grand Cathedral
+    if (pr.enclosure > 0.8 && pr.free > 7 && pr.absorb < 0.2) return 4;          // Deep Stone Cavern
+    if (pr.enclosure < 0.6 && /forest|wood|taiga|jungle|rainforest/.test(e.biome || '')) return 5;   // Deep Forest Canopy
+    if (pr.enclosure > 0.8 && pr.free > 5) return 2;                             // Symphony Concert Hall
+    return 3;                                                                    // Minecraft Felt Room (small rooms)
   }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;

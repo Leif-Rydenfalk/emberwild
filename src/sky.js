@@ -30,7 +30,7 @@ export function makeWaterNormals() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
   return t;
 }
-export const SKYK = 2.1, SUNK = 1.65, AMBK = 1.5;
+export const SKYK = 2.1, SUNK = 1.75, AMBK = 1.1;   // wider range (Leif: pop, dark really dark): stronger sun, less ambient fill
 export const linc = (c) => [Math.pow(Math.max(0, c[0]), 2.2), Math.pow(Math.max(0, c[1]), 2.2), Math.pow(Math.max(0, c[2]), 2.2)];
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
 // Clouds: the classic flat layer of boxes. A 256x256 cell mask (each cell 12 x 12 blocks, 4 thick) wraps over the
@@ -111,7 +111,7 @@ void main(){
 // - realms: Ember Realm smouldering glow and ash drift below, Void nebula veils
 const SKY_F = `
 uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, time, rain;
-uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus;
+uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus, milky;
 uniform vec3 meteorA, meteorB; uniform float meteorP;
 uniform vec3 camPos;
 varying vec3 vDir;
@@ -176,7 +176,7 @@ void main(){
   if (night > 0.01) {
     float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.5, 0.79))) / 0.16, 2.0));
     float dust = vn(dq.xz * 38.0 + dq.y * 21.0) * 0.6 + hsh(floor(dq.xz * 300.0)) * 0.4;
-    c += vec3(0.55, 0.55, 0.75) * band * dust * night * 0.05 * smoothstep(0.0, 0.25, d.y);
+    c += vec3(0.55, 0.55, 0.75) * band * dust * night * (0.05 + 0.12 * milky) * smoothstep(0.0, 0.25, d.y);   // the Milky Way on clear moonless nights
     if (aurora > 0.01 && d.y > 0.08) {
       float a = atan(dq.z, dq.x);
       float wave = sin(a * 5.0 + time * 0.25 + sin(a * 11.0 - time * 0.4) * 0.8);
@@ -246,7 +246,7 @@ export class Sky {
       cy: { value: 330 }, cfade: { value: CLOUD_CELL * CLOUD_GRID * 0.5 - CLOUD_CELL }, ccell: { value: CLOUD_CELL }, cthick: { value: CLOUD_THICK }, cmoff: { value: new THREE.Vector2(0, 0) }, ctower: { value: 40 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
       exposure: { value: 0.42 }, toneInline: { value: 0 },
-      golden: { value: 0 }, blueHour: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
+      golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
       meteorA: { value: new THREE.Vector3(1, 0.5, 0) }, meteorB: { value: new THREE.Vector3(0, 0.4, 1) }, meteorP: { value: -1 } };   // main.js points these at world.uniforms' objects
     this.cloudScale = 0;   // unused since the box clouds (no render target any more)
     this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
@@ -311,7 +311,7 @@ export class Sky {
     this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
       uniforms: this.starU, vertexColors: true, ...SKYOBJ,
       vertexShader: `attribute float px; uniform float ratio; varying vec3 vC; void main(){ vC = color; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
-      fragmentShader: `uniform float fade; varying vec3 vC; ${TONE_GLSL} void main(){ gl_FragColor = vec4(ewOut(vC * vC * 0.9), fade); }`,
+      fragmentShader: `uniform float fade; varying vec3 vC; ${TONE_GLSL} void main(){ gl_FragColor = vec4(ewOut(vC * vC * 2.6), fade); }`,   // HDR stars: crisp, the brightest bloom a little
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }
@@ -439,7 +439,7 @@ export class Sky {
     const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.04, 0.18), moonUp = THREE.MathUtils.smoothstep(-sunDir.y, -0.04, 0.18);
     const rainDim = 1 - Math.min(0.85, this.weather.rain * 0.85);
     if (sunUp > 0.001) { out.keyDir.copy(sunDir); out.keyRad.setRGB(...linc(lerp([1.0, 0.93, 0.82], [1.0, 0.7, 0.42], dusk))).multiplyScalar(SUNK * sunUp * rainDim); }
-    else { out.keyDir.copy(this._moonDir.copy(sunDir).negate()); out.keyRad.setRGB(0.6, 0.68, 0.85).multiplyScalar(0.11 * moonUp * rainDim); }
+    else { out.keyDir.copy(this._moonDir.copy(sunDir).negate()); out.keyRad.setRGB(0.6, 0.68, 0.85).multiplyScalar(0.11 * moonUp * rainDim * (this.nightDark() === 'pitch' ? 0.35 * this.moonLight() : this.nightDark() === 'dark' ? 0.6 + 0.4 * this.moonLight() : 1)); }
     this.toRadiance(out, dim, day, dusk);
     return out;
   }
@@ -453,7 +453,14 @@ export class Sky {
     // sky ambient: the hour's sky light (daylight baked in) plus a share of the horizon colour, so shade is
     // blue by day; realms: their own ambient carries the light
     const dl = out.daylight, sl = linc([out.skyLight.r, out.skyLight.g, out.skyLight.b]), hl = linc(hor);
-    if (dim === 0) out.skyLight.setRGB(...[0, 1, 2].map(i => (sl[i] * 0.55 + hl[i] * SKYK * 0.25) * dl * AMBK));
+    // night darkness (Options; Leif: "pitch dark at night except lights, scarier"): the visual sky light fades to
+    // ~0 on a moonless night (full moon: a faint cold blue), fog and sky go dark instead of grey; gameplay light
+    // levels (mob spawning) are untouched, this is shading only
+    const nd = this.nightDark(), night = dim === 0 ? Math.max(0, Math.min(1, 1 - day)) : 0;
+    const nightK = nd === 'pitch' ? 0.02 + 0.13 * this.moonLight() : nd === 'dark' ? 0.25 + 0.25 * this.moonLight() : 1;
+    const nk = 1 - night * (1 - nightK);
+    if (night > 0 && nd !== 'classic') { for (const c of [u.top.value, u.horizon.value, out.fog, u.cloudLit.value, u.cloudShade.value]) c.multiplyScalar(0.25 + 0.75 * nk); }
+    if (dim === 0) out.skyLight.setRGB(...[0, 1, 2].map(i => (sl[i] * 0.55 + hl[i] * SKYK * 0.25) * dl * AMBK * nk));
     else out.skyLight.setRGB(...sl.map(v => v * 0.8));
     L(out.ambient, dim === 0 ? 0.6 : 1.6);
   }
@@ -476,7 +483,10 @@ export class Sky {
     }
     let R = n ? sum / n : amb + key * 0.55;
     if (d.y > 0) R = R * (1 - d.y * 0.5) + L(this.out.fog) * 0.6 * d.y * 0.5;    // looking at the sky
-    const target = Math.min(4, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
+    // pitch nights: the eye adapts only a little (no night vision), so the dark stays dark and torches glow
+    const nd = this.nightDark(), nightK = this.u.night ? this.u.night.value : 0;
+    const eMax = nd === 'pitch' ? 4 - 2.9 * nightK : nd === 'dark' ? 4 - 1.8 * nightK : 4;
+    const target = Math.min(eMax, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
     if (!this._eInit) { e.value = target; this._eInit = true; }
     e.value += (target - e.value) * (1 - Math.exp(-Math.min(0.25, dt) / 0.9));
   }
@@ -490,6 +500,7 @@ export class Sky {
     const r = this.weather.rain || 0;
     u.cirrus.value = (0.45 + 0.3 * Math.sin(u.time.value * 0.004)) * (1 - Math.min(1, r * 1.5));
     u.flash.value = this.weather.flash || 0;
+    u.milky.value = (1 - this.moonLight()) * (1 - Math.min(1, r * 2));
     // aurora: cold biomes at night, eased
     const cold = /snow|frozen|ice|frost|taiga|tundra|fir|glacier|peaks/.test(this._air?.name || '') ? 1 : 0;
     u.aurora.value += (cold * night - u.aurora.value) * Math.min(1, dt * 0.3);
@@ -554,6 +565,9 @@ export class Sky {
     const u = this.u, px = (x + u.windOff.value.x) / 2400, pz = (z + u.windOff.value.y) / 2400;
     return Math.max(0, Math.min(1, n(px, pz) * 0.65 + n(px * 2.3 + 7.1, pz * 2.3 + 7.1) * 0.35 + u.stormBias.value - 0.55)) * 1.8;
   }
+  nightDark() { return this.game?.settings?.nightDark || 'pitch'; }
+  // the moon's light by phase (weather.js: 0 full .. 4 new): 1 at full moon, 0 at new moon
+  moonLight() { const ph = this.weather.moon || 0; return (1 + Math.cos(ph * Math.PI / 4)) / 2; }
   // weather.js feeds this every tick: { rain 0..1, thunder 0..1, flash 0..1, moon phase 0..7 }
   setWeather(w) { if (w && typeof w === 'object') Object.assign(this.weather, w); }
   // biome sky / fog / water around the camera (main.js sets this.airAt = (dim, x, z) => gen.biomeAirAt(...)):

@@ -6,6 +6,7 @@
 import { ITEMS, BLOCKS } from '../blocks.js';
 import { UI_SCREENS } from '../registry.js';
 import { familyOf } from './materials.js';
+import { CATALOG_FOR_FLAG } from './catalog.js';
 
 // ---------------------------------------------------------------- items
 // class -> { pickup: [sample, rate, gain] layered under the pop, use: play name when used/swung }
@@ -63,7 +64,8 @@ export const EVENT_SOUNDS = {
   trade: 'villager yes + coins', anvil: 'anvil clang', xp: 'orb chime by size', hurt: 'hurt + combat duck', dealt: 'combat duck', death: 'death thud',
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
-  pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  creepy: '- cue for the sound side (ambientfx.js: hand / ghost / figure at x, y, z): whispers, an earth crack, a ghost breath - not wired yet',
 };
 export const FLAG_SOUNDS = {
   boss: 'boss_down', brewed: 'bubble', brushed: 'brush', crystals: 'crystal', cured: 'enchant', disc: 'click', enchanted: 'enchant', home: 'level', house: 'level',
@@ -80,7 +82,7 @@ export const SYSTEM_SOUNDS = {
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',
-  pets: 'pet voices (mob archetypes), pet event', vehicles: 'rail clacks and rolling, equip_leather/iron (saddles, armour)', glimmer: 'piston_in/out, note, vibration, click',
+  pets: 'pet voices (mob archetypes), pet event', vehicles: 'rail clacks and rolling, equip_leather/iron (saddles, armour)', glimmer: 'piston_in/out, note, vibration, click, hoppers (funnel)',
   enchanting: 'enchant, book', books: 'page', bundles: 'bundle_in/out, sort', piles: 'pile', importer: '- offline', editor: 'click', empires: 'empire events, raids',
   'wp7.decor': 'doors, trapdoors, gates, jukebox, loom, banners', 'wp7.xporbs': 'xp orb chime', 'wp7.stats': '- statistics only', 'wp7.rules': 'subtitles for sounds',
   'flora.actions': 'plant place/break (plant, leaves families), shears', 'wp3.farming': 'till (dirt), plant, composter, bone meal pop', 'wp3.animals': 'animal voices (recorded where fitting), shear pop, milk splash',
@@ -99,7 +101,7 @@ export function attachCoverage(A, game) {
   const at = (p) => Array.isArray(p) ? { x: p[0] + 0.5, y: p[1] + 1, z: p[2] + 0.5 } : p?.pos ? { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z } : null;
   const setPos = (sid) => { const s = A.townSettlements?.()[sid]; return s?.bell ? at(s.bell) : null; };
   ev.on('pickup', (id) => { const c = ITEM_CLASSES[itemClass(ITEMS[id])]; if (c?.pickup && A.bank?.has(c.pickup[0])) { const v = A.voice(2, null, 0, 0.08, 'ui'); if (v) { A.bank.layers(v, [[c.pickup[0], c.pickup[1], c.pickup[2], 0.03]]); A.done(v); } } });
-  ev.on('flag', (name) => { const n = FLAG_SOUNDS[name]; if (n && !/^(gate|boss_down)$/.test(n)) sfx(n === 'crystal' ? 'chapter' : n === 'bubble' ? 'swim' : n, {}); });
+  ev.on('flag', (name) => { if (CATALOG_FOR_FLAG[name] && A.playCatalog?.(CATALOG_FOR_FLAG[name], { vol: 0.26 })) return; const n = FLAG_SOUNDS[name]; if (n && !/^(gate|boss_down)$/.test(n)) sfx(n === 'crystal' ? 'chapter' : n === 'bubble' ? 'swim' : n, {}); });
   ev.on('folk', (kind, a, b, c) => {
     const n = FOLK_SOUNDS[kind]; if (!n || n === '-') return;
     const pos = kind === 'haggle' ? at(b) : kind === 'mill' ? at(b) : kind === 'settled' || kind === 'job' ? at(a) : setPos(a);
@@ -114,7 +116,14 @@ export function attachCoverage(A, game) {
   ev.on('pet', (kind) => { if (kind === 'passed') sfx('bell', { pitch: 0.6 }); });
   ev.on('fish', () => sfx('catch', {}));
   ev.on('vibration', (sx, sy, sz) => { if (Number.isFinite(sx)) sfx('hush', { pos: { x: sx + 0.5, y: sy + 0.5, z: sz + 0.5 } }); });
-  ev.on('homeClaimed', () => sfx('level', {}));
+  ev.on('homeClaimed', () => { if (!A.playCatalog?.('heav_432', { vol: 0.26 })) sfx('level', {}); });
+  const funnelAt = new Map();
+  ev.on('funnel', (x, y, z) => {
+    if (!Number.isFinite(x)) return;
+    const k = x + ',' + y + ',' + z, t = A.now(); if (t - (funnelAt.get(k) || -9) < 0.35) return; funnelAt.set(k, t); if (funnelAt.size > 64) funnelAt.clear();
+    const pos = { x: x + 0.5, y: y + 0.5, z: z + 0.5 }; if (A.dist(pos) > 16) return;
+    A.sfx('funnel', { pos });
+  });
   ev.on('pile', (r) => sfx('pile', { pos: r && Number.isFinite(r.x) ? { x: r.x + 0.5, y: r.y + 0.5, z: r.z + 0.5 } : null }));
   // screens: the packages' screens play on open; the classic ones (crafting, kiln, beacon, anvil, grindstone,
   // chests) are found from the block in front of you when a screen opens

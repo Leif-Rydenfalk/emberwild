@@ -303,20 +303,20 @@ void main() {
   // brightness option: classic-style lift of the dark end of the light levels
   lt = mix(lt, 1.0 - (1.0 - lt) * (1.0 - lt) * (1.0 - lt), bright * 0.55 * softLight);
   float skyL = skyS >= 0.0 ? skyS : lt.x;
-  float skyV = skyL * skyL;                                   // sky visibility: smooth quadratic falloff into shade
+  float skyV = skyL * skyL * skyL;                            // sky visibility: occlusion matters (shade and interiors darker)
   vec3 blk = lt.yzw;
   if (heldLight.w > 0.0) {
     float h = clamp(1.0 - distance(vWorld, heldLight.xyz) / heldLight.w, 0.0, 1.0);
     blk = max(blk, heldLightColor * h);
   }
-  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.5);   // warm, not orange neon
+  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
   float bmax = max(blk.r, max(blk.g, blk.b));
   // inverse-square-like falloff; faint levels (glowing plants, a torch's far tail) keep a soft tinted pool
   blk = mix(blk * blk, blk * 0.45, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight);
 #ifdef MOBILE
   vec3 bl = torchLight * blk;
 #else
-  vec3 bl = torchLight * blk * (1.0 + 0.05 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3));
+  vec3 bl = torchLight * blk * (1.0 + 0.07 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3) + 0.05 * sin(time * 23.0 + vWorld.y * 5.0));   // flames flicker
 #endif
   // face normal: from the light volume path, else the geometry
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
@@ -427,6 +427,7 @@ export class World {
     this.dim = 0;
     this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
+    this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
     this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
@@ -678,7 +679,7 @@ export class World {
     this.stats.dimT = performance.now(); this.stats.ttfr = null;
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
-    this.groups.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    this.groups.clear(); this.swapQ.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
@@ -749,9 +750,13 @@ export class World {
       if (m.gens) s.genMs = s.genMs * 0.9 + (m.genMs / m.gens) * 0.1;
       if (m.nbytes) { const b = m.bytes / m.nbytes; s.secBytes = s.secBytes ? s.secBytes * 0.95 + b * 0.05 : b; }
       this.onMsg(m);
-      // volumes still missing once the column has no job in flight: ask for them now
-      const c = this.cols.get(this.key(m.cx, m.cz));
-      if (c && m.dim === this.dim && !c.jobs && c.needVol.size) this.job(c, 1, {});
+    }
+    // geometry swaps: at most one 2x2 group per frame in play (each is a GPU upload at render time);
+    // everything while loading. Urgent edits were swapped at once in onMsg.
+    let swaps = 0;
+    for (const [gk, e] of this.swapQ) {
+      if (!loading && (swaps >= 1 || performance.now() - t0 > budget)) break;
+      this.swapQ.delete(gk); this.doSwap(e); swaps++;
     }
     const ms = performance.now() - t0;
     s0.pumpMs = ms; s0.pumpBytes = this._bytes;
@@ -775,20 +780,25 @@ export class World {
     if (m.data) for (const cy in m.data) if (c.want.has(+cy)) { c.secs.set(+cy, Section.fromMsg(m.data[cy])); this.stats.sections++; }
     if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
-    if (!c.ready) {
-      c.ready = true;
-      this.chunks.set(k, c);
-      this._lc = null;
-      this.game.onChunkLoaded?.(c);
-    }
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
       this.stats.editMs = t - c.editT;
       this.stats.editTrace = { toWorker: m.rt - o - c.editT, inWorker: m.wt - m.rt, toMain: m.at - m.wt, inQueue: t + o - m.at };
       c.editT = 0;
     }
-    // the mesh is the whole 2x2 column group (worker.js merge)
+    // the mesh is the whole 2x2 column group (worker.js merge): queue the swap (newest per group wins;
+    // the volumes of a superseded message still get uploaded with the newer one)
+    const gk = m.gx + ',' + m.gz, prev = this.swapQ.get(gk);
+    const e = { m, c, vols: Object.assign({}, prev?.vols, m.vols || {}) };
+    if (prev) this.swapQ.delete(gk);
+    if (m.urgent) this.doSwap(e); else this.swapQ.set(gk, e);
+  }
+  doSwap({ m, c, vols }) {
+    if (m.dim !== this.dim || !this.cols.has(this.key(m.cx, m.cz))) return;
+    const t0 = performance.now();
     const gk = m.gx + ',' + m.gz;
+    // a column becomes ready (LOD hides its tile) in the same frame its geometry appears: no holes
+    if (!c.ready) { c.ready = true; this.chunks.set(this.key(m.cx, m.cz), c); this._lc = null; this.game.onChunkLoaded?.(c); }
     let grp = this.groups.get(gk);
     if (!grp) this.groups.set(gk, grp = { gx: m.gx, gz: m.gz, meshes: [], members: [] });
     this.disposeGroup(grp);
@@ -807,19 +817,20 @@ export class World {
           const mc = rx === m.cx && rz === m.cz ? c : this.cols.get(this.key(rx, rz));
           if (!mc) continue;
           let slot = mc.slots.get(cy);
-          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!m.vols || !m.vols[rx + ',' + rz + ',' + cy]) mc.needVol.add(cy); }
+          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!vols[rx + ',' + rz + ',' + cy]) mc.needVol.add(cy); }
           a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
       for (const [mc, cys] of keep) for (const [cy, slot] of [...mc.slots]) if (!cys.has(cy)) { this.lvFree(slot); mc.slots.delete(cy); mc.needVol.delete(cy); }
     }
-    if (m.vols) for (const k in m.vols) {   // 'cx,cz,cy' (any column of the group)
+    for (const k in vols) {   // 'cx,cz,cy' (any column of the group)
       const [vx, vz, cy] = k.split(',').map(Number), mc = this.cols.get(this.key(vx, vz));
       const slot = mc?.slots.get(cy);
-      if (slot !== undefined) { this.lvUpload(slot, m.vols[k]); mc.needVol.delete(cy); }
+      if (slot !== undefined) { this.lvUpload(slot, vols[k]); mc.needVol.delete(cy); }
     }
+    const t1 = performance.now();
     // group members still owed volumes ask for them themselves
-    for (const [mx, mz] of grp.members) { const mc = this.cols.get(this.key(mx, mz)); if (mc && mc !== c && mc.ready && !mc.jobs && mc.needVol.size) this.job(mc, 1, {}); }
+    for (const [mx, mz] of grp.members) { const mc = this.cols.get(this.key(mx, mz)); if (mc && mc.ready && !mc.jobs && mc.needVol.size) this.job(mc, 1, {}); }
     const hy = (m.y1 - m.y0) / 2;
     for (const part of ['opaque', 'cutout', 'trans']) {
       const p = m.mesh[part];
@@ -844,6 +855,9 @@ export class World {
       if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;   // leaves after opaque terrain
       this.group.add(mesh); grp.meshes.push(mesh);
     }
+    // where main-thread time goes per swap (max since the last perf sample): slots + volume uploads, geometry
+    const st = this.stats, t2 = performance.now();
+    st.swapVolMs = Math.max(st.swapVolMs || 0, t1 - t0); st.swapGeoMs = Math.max(st.swapGeoMs || 0, t2 - t1);
   }
 
   // surface band of a column from the generator's cheap 2D sample, plus placed blocks above it
@@ -934,7 +948,7 @@ export class World {
         if (seen.has(gk)) continue; seen.add(gk);
         const g = this.groups.get(gk); if (!g) continue;
         const rest = g.members.map(([x, z]) => this.chunks.get(this.key(x, z))).filter(Boolean);
-        if (!rest.length) { this.disposeGroup(g); this.groups.delete(gk); }
+        if (!rest.length) { this.disposeGroup(g); this.groups.delete(gk); this.swapQ.delete(gk); }
         else this.job(rest[0], 2, { force: true });
       }
     }

@@ -18,7 +18,7 @@ import { blockColours } from './lod/blockcolors.js';
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
 let RANGE = 32768;                // view distance of far terrain (blocks; fog-limited; ?lodrange=N, phones/tablets less)
-const MAX_STRUCT = 24000;         // structure boxes drawn (near tiles first)
+const MAX_STRUCT = 32000;         // structure boxes drawn (near tiles first)
 const FADE_S = 0.5;               // tile / structure cross-fade (s); chunk hand-over ramps over FADE_MS
 export const FADE_MS = 600;
 let STRUCT_RANGE = 16384;         // structures (real silhouettes, night lights) out to this distance; phones/tablets less

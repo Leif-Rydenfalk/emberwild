@@ -318,7 +318,10 @@ test('town sound sources follow population, roles, time of day, raids and ruin',
   assert.ok(bellDue(5.9, 6.05) && bellDue(11.95, 12.1) && bellDue(17.9, 18.02) && !bellDue(12.1, 12.3) && !bellDue(9, 9.2));
   // every sample a town asks for exists
   for (const src of [townSources(T, at(0, 0, 12)), townSources(T, at(0, 0, 1)), townSources(T, at(0, 0, 5)), townSources(T, at(0, 0, 12, true)), fallenSrc])
-    for (const x of [...src.beds, ...src.shots]) assert.ok(MAN[x.sample], 'sample ' + x.sample);
+    for (const x of [...src.beds, ...src.shots]) assert.ok(x.voice || MAN[x.sample], 'sample ' + x.sample);
+  const mk = keys(townSources(T, at(0, 0, 12))).shots;
+  for (const k of ['coins', 'crate', 'call']) assert.ok(mk.includes(k), 'market detail ' + k);
+  assert.ok(keys(townSources(T, at(0, 0, 21))).shots.includes('mugs'), 'the tavern at night: mugs on tables');
 });
 
 test('the town soundscape stays inside the node budget and keeps only a few beds', () => {
@@ -347,8 +350,8 @@ test('ambience layers follow biome, time of day, weather, depth, realm and fligh
   assert.equal(phaseOf(0), 'dawn'); assert.equal(phaseOf(6000), 'day'); assert.equal(phaseOf(12500), 'dusk'); assert.equal(phaseOf(18000), 'night');
   assert.deepEqual(bk({ time: 6000 }), ['forest']);
   assert.deepEqual(bk({ time: 23500 }), ['dawn'], 'the dawn chorus');
-  assert.deepEqual(sk({ time: 18000, day: 0.1 }), ['owl', 'wolf'], 'owls and wolves at night in the woods');
-  assert.deepEqual(bk({ biome: 'swamp', time: 18000 }), ['bubbles', 'frogs']);
+  assert.ok(['owl', 'wolf'].every(k => sk({ time: 18000, day: 0.1 }).includes(k)), 'owls and wolves at night in the woods');
+  assert.deepEqual(bk({ biome: 'swamp', time: 18000 }), ['bubbles', 'frogs', 'moan']);
   assert.ok(ambientLayers(ENV({ biome: 'swamp', time: 18000 })).beds.find(b => b.key === 'frogs').level > ambientLayers(ENV({ biome: 'swamp', time: 6000 })).beds.find(b => b.key === 'frogs').level, 'frogs louder at night');
   assert.deepEqual(bk({ biome: 'desert', leaves: 0, temp: 0.9 }), ['cicadas', 'desert']);
   assert.deepEqual(bk({ biome: 'rainforest' }), ['cicadas', 'jungle']);
@@ -377,7 +380,7 @@ test('ambience layers follow biome, time of day, weather, depth, realm and fligh
   assert.deepEqual(pickBeds(many, 3).map(b => b.key), ['rush', 'd', 'b']);
   // every sample asked for exists
   for (const o of [{}, { time: 23500 }, { time: 18000, day: 0.1 }, { biome: 'swamp' }, { biome: 'desert', temp: 0.9 }, { biome: 'rainforest' }, { biome: 'snowy_taiga' }, { rain: 1 }, { rain: 1, exposed: false }, { rain: 1, snow: true }, { cave: 0.9 }, { cave: 0.9, deep: 0.6 }, { dim: 1 }, { dim: 2 }, { speed: 2 }, { biome: 'stony_peaks', y: 220 }]) {
-    const L = ambientLayers(ENV(o)); for (const x of [...L.beds, ...L.shots]) assert.ok(MAN[x.sample], 'sample ' + x.sample);
+    const L = ambientLayers(ENV(o)); for (const x of [...L.beds, ...L.shots]) assert.ok(x.voice || x.hearth || MAN[x.sample], 'sample ' + x.sample);
   }
   assert.ok(MAN.whoosh && MAN.loop_wind);
   const g = gustAt(10, 20, 3); assert.ok(g >= 0 && g <= 1);
@@ -482,7 +485,7 @@ test('underground sites sound as what they are (g.underAmbience)', () => {
   assert.ok(k(site('drip')).includes('b:drips') && k(site('water')).includes('b:water'));
   assert.ok(k(site('silence')).includes('s:pulse') && site('silence').beds.every(b => b.level < 0.01), 'the Hush: silence and pulses');
   assert.ok(k(site('skitter')).includes('s:skitter') && k(site('drums')).includes('s:drums') && k(site('chains')).includes('s:chains'));
-  for (const t of SITE_TAGS) for (const x of [...site(t).beds, ...site(t).shots]) assert.ok(MAN[x.sample], t + ': ' + x.sample);
+  for (const t of SITE_TAGS) for (const x of [...site(t).beds, ...site(t).shots]) assert.ok(x.cat || MAN[x.sample], t + ': ' + x.sample);
   assert.ok(site('hall', { size: 60 }).beds.find(b => b.key === 'cave').level > site('hall', { size: 10 }).beds.find(b => b.key === 'cave').level, 'big halls ring more');
 });
 
@@ -521,4 +524,40 @@ test('the soundscape is never silent: a base bed plays in every environment, wit
       check('never silent ' + m);
     }
   }
+});
+
+test('nights are stranger: far calls, twigs behind you, insects hush near a hunter, a pulse in the dark, relief at home', () => {
+  const N = (o) => ambientLayers(ENV({ time: 18000, day: 0.1, ...o }));
+  const night = N({}), ks = night.shots.map(s => s.key), kb = night.beds.map(b => b.key);
+  for (const k of ['farhowl', 'fargroan', 'farscream', 'behind']) assert.ok(ks.includes(k), 'night: ' + k);
+  assert.ok(kb.includes('moan'), 'the wind moans');
+  for (const s of night.shots.filter(s => /^far|behind/.test(s.key))) assert.ok(s.rate <= 0.005, s.key + ' is rare: ' + s.rate);
+  assert.ok(!N({ biome: 'plains', leaves: 0 }).shots.some(s => s.key === 'behind'), 'twigs only in the woods');
+  assert.ok(!ambientLayers(ENV({ time: 6000 })).shots.some(s => /^far|behind/.test(s.key)), 'not by day');
+  // a hunter close: the frogs stop; in the dark a pulse that quickens as it comes closer
+  const swamp = N({ biome: 'swamp' }), hunted = N({ biome: 'swamp', danger: true, nearest: 6 });
+  assert.ok(swamp.beds.find(b => b.key === 'frogs').level > 0 && !hunted.beds.some(b => b.key === 'frogs' && b.level > 0), 'frogs fall silent');
+  assert.ok(!hunted.shots.some(s => s.key === 'pulse'), 'no pulse when there is light');
+  const p1 = N({ danger: true, nearest: 9, dark: true }).shots.find(s => s.key === 'pulse'), p2 = N({ danger: true, nearest: 3, dark: true }).shots.find(s => s.key === 'pulse');
+  assert.ok(p1 && p2 && p2.rate > p1.rate, 'a pulse in the dark, quicker when it is close');
+  // home: no strange calls, the hearth, everything else softer
+  const home = N({ home: true, exposed: false });
+  assert.ok(!home.shots.some(s => /^far|behind|owl|wolf/.test(s.key)) && home.shots.some(s => s.key === 'hearth'), 'relief at home');
+});
+
+// ---------------------------------------------------------------- the Aetherplant catalogue
+import { CATALOG, BY_ID as CAT_IDS, CATALOG_FOR_PLAY, CATALOG_FOR_FLAG, CATALOG_MATERIAL, CATALOG_MATERIAL_PREFER, CATALOG_FOR_BED, HEARTH, catalogBuffer, canRender } from '../src/audio/catalog.js';
+import * as core from '../src/core/core.js';
+test('the Aetherplant catalogue: 123 procedural sounds, every mapping points at one, and they render where the synth can', async () => {
+  assert.equal(CATALOG.length, 123); assert.equal(new Set(CATALOG.map(e => e.id)).size, 123);
+  for (const ids of [...Object.values(CATALOG_FOR_PLAY), ...Object.values(CATALOG_FOR_FLAG)]) for (const id of ids) assert.ok(CAT_IDS[id], id);
+  for (const name of Object.keys(CATALOG_FOR_PLAY)) assert.ok(SFXR[name] || SAMPLED[name], 'a played name keeps a fallback: ' + name);
+  for (const f of Object.keys(FAMILIES)) { assert.ok(CATALOG_MATERIAL[f] !== undefined, 'catalogue material for ' + f); for (const a of ['step', 'break', 'place']) assert.ok(CAT_IDS[`${a}_${CATALOG_MATERIAL[f]}`]); }
+  for (const [s, id] of Object.entries(CATALOG_FOR_BED)) { assert.ok(MAN[s], s); assert.ok(CAT_IDS[id], id); }
+  assert.ok(CAT_IDS[HEARTH]);
+  for (const k of Object.keys(CATALOG_MATERIAL_PREFER)) assert.ok(FAMILIES[k]);
+  await core.ready().catch(() => {});
+  const ctx = new Ctx(); let made = 0, skipped = 0;
+  for (const e of CATALOG) { if (!canRender(e)) { skipped++; continue; } const b = catalogBuffer(ctx, e, 0); if (b) { made++; assert.ok(b.length > 0); } }
+  console.log(`  catalogue: ${made} rendered here, ${skipped} waiting on the synth or its core.js bindings (material/weather/drum)`);
 });

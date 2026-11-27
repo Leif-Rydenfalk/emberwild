@@ -296,7 +296,8 @@ export class Perf {
     const w = g.world, pl = (w.pumpLog || []).slice().sort((a, b) => a - b);
     Object.assign(s, { ttfr: w.stats.ttfr ?? null, holesPerMin: this.holeN ? +(this.holeSec * 60 / this.holeN).toFixed(1) : 0, holeCols: this.holeCols,
       pumpP95: pl.length ? +pl[Math.min(pl.length - 1, Math.floor(pl.length * 0.95))].toFixed(2) : null, pumpMax: pl.length ? +pl[pl.length - 1].toFixed(2) : null,
-      secMs: +(w.stats.secMs || 0).toFixed(2), genMs: +(w.stats.genMs || 0).toFixed(2), workers: w.workers.length, boot: w.stats.boot || null });
+      secMs: +(w.stats.secMs || 0).toFixed(2), genMs: +(w.stats.genMs || 0).toFixed(2), workers: w.workers.length, boot: w.stats.boot || null, swapVolMs: +(w.stats.swapVolMs || 0).toFixed(2), swapGeoMs: +(w.stats.swapGeoMs || 0).toFixed(2), swapQ: w.swapQ?.size ?? 0 });
+    w.stats.swapVolMs = 0; w.stats.swapGeoMs = 0;
     w.pumpLog = []; this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
     fetch('/api/metrics', { method: 'POST', body: JSON.stringify(s), keepalive: true }).catch(() => {});
     this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 }; this.off = 0;

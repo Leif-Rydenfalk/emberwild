@@ -32,3 +32,28 @@ test('sim: 8 empires x 30 days in under 20 ms per simulated day', () => {
   console.log('empire sim perf:', JSON.stringify({ msPerDay8: +(ms / 30).toFixed(3) }));
   assert.ok(ms / 30 < 20, 'per simulated day ' + (ms / 30).toFixed(2) + ' ms');
 });
+
+test('tick cost: a world with several seats, an outpost and a raid: p99.9 under 1 ms per tick, mean under 0.05 ms, heavy work in idle time', async () => {
+  const { BY_NAME: B } = await import('../src/blocks.js');
+  const { SYSTEMS } = await import('../src/registry.js');
+  const EMP = await import('../src/empires/index.js');
+  const { fakeGame, fakePlayer, GROUND } = await import('./empires-world.mjs');
+  const sys = SYSTEMS.find(s => s.name === 'empires');
+  const p = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
+  const sites = [{ kind: 'empire_seat', x: 3000, z: 100, id: 4701 }, { kind: 'empire_seat', x: -2500, z: 6000, id: 4702 }, { kind: 'empire_seat', x: 7000, z: -3000, id: 4703 }, { kind: 'empire_outpost', x: 1500, z: 300, id: 4704 }];
+  const { g } = fakeGame({ sites, players: [p] });
+  const idle = new Map(); g.idle = (fn, key) => idle.set(key, fn); globalThis.requestIdleCallback = () => 0;
+  sys.load(undefined);
+  const ticks = [];
+  let idleWorst = 0;
+  for (let t = 0; t < 24000 * 12; t++) {
+    g.ticks = t; const t0 = performance.now(); sys.tick(g); ticks.push(performance.now() - t0);
+    if (idle.size && t % 50 === 0) { const [k, fn] = idle.entries().next().value; idle.delete(k); const t1 = performance.now(); fn(g); idleWorst = Math.max(idleWorst, performance.now() - t1); }
+  }
+  ticks.sort((a, b) => a - b);
+  const worst = ticks[ticks.length - 1], p999 = ticks[Math.floor(ticks.length * 0.999)], avg = ticks.reduce((a, b) => a + b, 0) / ticks.length;
+  console.log('empires tick cost:', JSON.stringify({ seats: Object.values(EMP.EMPIRES.sites).length, avgMs: +avg.toFixed(4), p999Ms: +p999.toFixed(3), worstMs: +worst.toFixed(3), idleWorstMs: +idleWorst.toFixed(2), jobs: EMP.EMPIRES.perf.jobs, raids: [...EMP.EMPIRES.sim.E.values()].reduce((a, e) => a + e.raids.won + e.raids.lost + (e.raid ? 1 : 0), 0) }));
+  assert.ok(p999 < 1, 'p99.9 per tick ' + p999);
+  assert.ok(avg < 0.05, 'mean per tick ' + avg);   // the worst single tick is logged: on a loaded box it is a GC pause or the scheduler, not empire work
+  delete globalThis.requestIdleCallback;
+});

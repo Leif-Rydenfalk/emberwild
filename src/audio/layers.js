@@ -70,8 +70,22 @@ export function ambientLayers(env) {
   if (ph === 'dawn' && !FORESTS.test(b) && /plains|meadow|river|savanna/.test(b)) bed('dawn', 'bed_dawn', 0.03 * quiet, 9000);
   // mountains and heights: a high wind
   if (/peak|mountain|stony|alp/.test(b) || above > 30 || (env.y ?? 64) > 200) bed('high', 'bed_highwind', clamp(0.015 + above * 0.0006 + ((env.y ?? 64) - 160) * 0.0003, 0, 0.06), 4000);
+  // the night is darker and stranger (rare and far, never a jump-scare): a moaning wind, far howls, groans and
+  // screams at the edge of hearing, a twig snapping behind you in the woods; when something hunts close in
+  // the dark a slow pulse; inside a lit home only the muffled crickets and the hearth
+  if (nightish && !env.home) {
+    bed('moan', 'bed_highwind', 0.012 * thin, 900, 0.7);
+    shot('farhowl', 'wolf', 0.004, 0.07, { dist: [70, 120], up: [0, 10], far: true, lp: 1800 });
+    shot('fargroan', null, 0.003, 0.08, { voice: 'groan', kind: 'idle', dist: [55, 90], far: true });
+    shot('farscream', null, 0.0012, 0.06, { voice: 'warp', kind: 'hurt', dist: [70, 110], far: true });
+    if (FORESTS.test(b) || (env.leaves || 0) > 0.15) shot('behind', 'dig_wood', 0.0035, 0.09, { behind: true, rateMul: 1.7, then: ['step_leaves', 2 + Math.floor(Math.random() * 2), 0.55] });
+  }
+  if (env.dark && env.danger && env.nearest < 10) shot('pulse', 'hit_heavy', 0.5 + (10 - env.nearest) * 0.06, 0.08, { lp: 220, rateMul: 0.55, burst: 2, gap: 0.3, dist: [0.5, 1] });
+  if (env.home && nightish) { for (const x of beds) if (x.key !== 'rush') x.level *= 0.4; shot('hearth', null, 0.6, 0.12, { hearth: true }); }
+  // something close: the insects and frogs fall silent
+  if (env.danger) for (const x of beds) if (/frogs|jungle|cicadas|forest|dawn|bubbles/.test(x.key)) x.level = 0;
   // night calls: owls in the woods, wolves in the cold woods and hills
-  if (nightish && calm) {
+  if (nightish && calm && !env.home) {
     if (FORESTS.test(b) || /taiga/.test(b)) shot('owl', 'owl', 0.025, 0.14, { dist: [18, 40], up: [4, 12] });
     if (/taiga|snowy|tundra|forest|hill|mountain|peak/.test(b)) shot('wolf', 'wolf', 0.008, 0.12, { dist: [40, 90], up: [0, 6], far: true });
   }
@@ -91,7 +105,7 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
     case 'drip': bed('drips', 'loop_drips', 0.06, 6000); tone(0.012); break;     // dripping catacombs
     case 'lava': bed('lava', 'bed_lava', 0.06, 2500); shot('quake', 'rumble', 0.01, 0.15, { lp: 500, far: true }); break;
     case 'wind': bed('shaft', 'bed_highwind', 0.035, 2000, 0.8); break;
-    case 'chant': bed('chant', 'town_crowd', 0.02, 600, 0.62); tone(0.012); break;            // a murmur too low to be words
+    case 'chant': bed('chant', 'town_crowd', 0.02, 600, 0.62); tone(0.012); shot('organ', null, 0.02, 0.07, { cat: 'heav_cathedral', dist: [16, 30], lp: 2500 }); break;   // a shrine: a murmur too low to be words, an organ far off
     case 'chains': shot('chains', 'town_well', 0.06, 0.1, { dist: [6, 18], up: [0, 4] }); tone(0.015); break;
     case 'drums': shot('drums', 'hit_heavy', 0.2, 0.12, { dist: [14, 30], lp: 400, rateMul: 0.6, burst: 4, gap: 0.42, far: true }); tone(0.012); break;
     case 'tomb': shot('creak', 'creak', 0.015, 0.08, { dist: [6, 16] }); bed('deep', 'bed_cave', 0.008, 900, 0.8); break;

@@ -1795,6 +1795,7 @@ export class UI {
     cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');
     tog('Water Reflections', 'reflections', true); tog('Vignette', 'vignette', true);
     cyc('Particles', 'particles', ['all', 'some', 'minimal'], 'all');
+    cyc('Night', 'nightDark', ['pitch', 'dark', 'classic'], 'pitch');   // pitch: only lights light the night (sky.js)
     tog('Hotbar Refill', 'refill', false);      // classic has none: off unless chosen
     tog('Auto Bundles', 'autoBundle', true);    // picked-up small things go into a bundle of their family
     tog('Sort Hotbar', 'sortHotbar', false);    // the sort button leaves the hotbar alone unless chosen

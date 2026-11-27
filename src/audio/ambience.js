@@ -5,6 +5,8 @@
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
+import { voiceOf, speak } from './voices.js';
+import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
 import { renderBirdBuffer } from './aetherplant.js';
 
 const SEA = 120, R = Math.random;
@@ -121,6 +123,15 @@ export class Ambience {
     e.under = !!p.headInWater;
     const v = p.vel || { x: 0, y: 0, z: 0 }; e.speed = Math.hypot(v.x, v.y, v.z);
     e.deep = this.src[CAT.DEEP].w > 0.12 && e.cave > 0.3 ? clamp(this.src[CAT.DEEP].w * 2) : 0;
+    // hunters near, darkness, a lit home
+    let near = 99, n = 0;
+    for (const m of game.entities?.list || []) { if (m.dead || !m.def?.hostile || !m.pos) continue; const d = Math.hypot(m.pos.x - pos.x, m.pos.y - pos.y, m.pos.z - pos.z); if (d < 20) { n++; if (d < near) near = d; } }
+    e.danger = n > 0 && near < 16; e.nearest = near;
+    let bl = 15, sl = 15;
+    try { if (w.blockLightAt) { bl = w.blockLightAt(Math.floor(pos.x), Math.floor(hy), Math.floor(pos.z)); sl = w.skyLightAt(Math.floor(pos.x), Math.floor(hy), Math.floor(pos.z)); } } catch {}
+    const held = p.held?.(), hl = held && BLOCKS[held.id]?.light || 0;
+    e.dark = bl >= 0 && Math.max(bl, hl, sl * e.day) <= 3;
+    e.home = e.dim === 0 && !e.exposed && e.cave < 0.3 && bl >= 9;
   }
 
   // ---------- beds ----------
@@ -148,7 +159,7 @@ export class Ambience {
     if (!has('leafrain') && !has('roofrain') && !has('snow')) cand.push({ kind: 'rain', sample: 'loop_rain', level: e.rain * (e.exposed ? 0.07 : e.cave ? 0.005 : 0.03), f: e.exposed ? 9000 : 900 });
     cand.push({ kind: 'water', sample: 'loop_stream', level: s[CAT.FLOW].w * 0.08 + (e.river > 0.3 && surface ? 0.012 : 0), pos: s[CAT.FLOW].w > 0.02 ? s[CAT.FLOW] : null, f: 6000 });
     cand.push({ kind: 'ocean', sample: 'loop_waves', level: e.coast * 0.06 * (1 - e.cave * 0.9) * (e.under ? 0.4 : 1), f: 2500 });
-    cand.push({ kind: 'crickets', sample: 'loop_crickets', level: surface && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 ? 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w) * quiet : 0, f: 7000 });
+    cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
     const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => c.level > 0.002 || c.kind === 'base'), 5).map(c => c.key));
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
@@ -177,6 +188,7 @@ export class Ambience {
   makeBed(kind, o) {
     const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
     let buf = name && A.bank?.has(name) ? A.bank.pick(name) : null, synth = false;
+    if (!buf && CATALOG_FOR_BED[name]) { buf = catalogBuffer(c, CATALOG_FOR_BED[name], 0); synth = !!buf; }   // the procedural weather loop (Aetherplant) while the recording loads
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
     if (!buf) return null;                        // not loaded yet: silence
     const positional = !!o.pos, n = positional ? 4 : 3;
@@ -218,7 +230,19 @@ export class Ambience {
     if (e.speed > 0.5 && ac && ac.near < 3.5 && this.A.now() > (this.whooshAt || 0)) { this.whooshAt = this.A.now() + 0.7; this.layerShot({ sample: 'whoosh', vol: Math.min(0.22, 0.06 + e.speed * 0.06), rateMul: 0.8 + Math.min(1, e.speed * 0.25), dist: [1.5, 3], up: [-1, 1] }); }
   }
   layerShot(s) {
-    const A = this.A; if (!A.bank?.has(s.sample)) return;
+    const A = this.A;
+    if (s.hearth) { const q = this.src[CAT.FIRE].pts[0] || this.src[CAT.FURNACE].pts[0]; if (!q) return; if (!A.playCatalog?.('amb_6', { pos: { x: q[0] + 0.5, y: q[1] + 0.5, z: q[2] + 0.5 }, vol: 0.1, prio: 0, bus: 'amb', maxD: 16 })) this.crackle(q, 0.8); return; }
+    if (s.cat) { if (A.playCatalog?.(s.cat, { pos: this.around(...(s.dist || [20, 40]), 0, 6), vol: s.vol ?? 0.1, prio: 0, bus: 'amb', maxD: 80, lp: s.lp })) return; if (!s.sample) return; }
+    if (s.voice) { const [d0, d1] = s.dist || [50, 90]; speak(A, voiceOf(s.voice, {}), s.kind || 'idle', { pos: this.around(d0, d1, 0, 6), vol: s.vol ?? 0.08, pitch: 0.85 + R() * 0.2 }); return; }
+    if (!A.bank?.has(s.sample)) return;
+    if (s.behind) {          // behind the listener, a few blocks off: a twig, then steps that stop
+      const p = this.A.game?.player, yaw = p?.yaw || 0, d = range(6, 12), e = this.env;
+      const pos = { x: e.x + Math.sin(yaw) * d + range(-2, 2), y: e.y + 0.2, z: e.z + Math.cos(yaw) * d + range(-2, 2) };
+      const v = A.voice(0, pos, 20, s.vol ?? 0.09, 'amb'); if (!v) return;
+      const [st, n, gap] = s.then || [];
+      A.bank.layers(v, [[s.sample, s.rateMul || 1, 1], ...(st && A.bank.has(st) ? Array.from({ length: n }, (_, k) => [st, 0.9 + R() * 0.1, 0.55, 0.45 + k * gap]) : [])], { lp: 4000 });
+      A.done(v); return;
+    }
     const [d0, d1] = s.dist || (s.far ? [30, 70] : [6, 18]), [u0, u1] = s.up || [0, 4];
     const v = A.voice(0, this.around(d0, d1, u0, u1), s.far ? 160 : 60, s.vol ?? 0.12, 'amb', { air: !!s.far }); if (!v) return;
     const n = s.burst || 1;

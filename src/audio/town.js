@@ -7,6 +7,7 @@
 // All recorded CC0 samples (assets/sfx/town, see LICENSES.md). Distant towns collapse into one murmur bed each;
 // at most a few beds and a couple of one-shots a second, inside the engine's node budget.
 // townOf / townSources are pure (tested); TownScape renders them.
+import { voiceOf, speak } from './voices.js';
 const R = Math.random;
 // building role -> activity
 export const ROLE_ACTS = [
@@ -64,7 +65,15 @@ export function townSources(T, ctx) {
   beds.push({ key: 'crowd', sample: 'town_crowd', level: 0.06 * size * wealth * busy * (T.state === 'rebuilding' ? 0.6 : 1), pos: centre, lp: inside ? 7000 : Math.max(500, 4000 - d * 25), maxD: T.r + 140 });
   if (!near) return { beds, shots, eerie: 0 };          // a distant town is its murmur alone
   const per = (act) => at(act);
-  for (const b of per('market')) if (day) beds.push({ key: 'market', sample: 'town_market', level: 0.035 * wealth, pos: b.pos, lp: 8000, maxD: 60 });
+  for (const b of per('market')) if (day) {
+    beds.push({ key: 'market', sample: 'town_market', level: 0.035 * wealth, pos: b.pos, lp: 8000, maxD: 60 });
+    // the stalls up close: coins, crates set down, a trader's wordless call, a hen in a crate
+    shots.push({ key: 'coins', sample: 'coins', rate: 0.07 * wealth, pos: b.pos, vol: 0.1, maxD: 24, spread: 5 });
+    shots.push({ key: 'crate', sample: 'place_wood', rate: 0.05, pos: b.pos, vol: 0.12, maxD: 26, spread: 5, rateMul: 0.85 });
+    shots.push({ key: 'call', voice: R() < 0.5 ? 'haggler' : 'hearthfolk', kind: R() < 0.5 ? 'yes' : 'idle', rate: 0.06 * size, pos: b.pos, vol: 0.2, maxD: 40, spread: 6 });
+    shots.push({ key: 'stallhen', sample: 'town_chicken', rate: 0.015, pos: b.pos, vol: 0.08, maxD: 24, spread: 4 });
+  }
+  for (const b of per('tavern')) if (!day) { shots.push({ key: 'mugs', sample: 'place_wood', rate: 0.12, pos: b.pos, vol: 0.08, maxD: 22, spread: 2, rateMul: 1.35 }); shots.push({ key: 'toast', sample: 'ui_glass', rate: 0.04, pos: b.pos, vol: 0.05, maxD: 18, spread: 2, rateMul: 0.7 }); shots.push({ key: 'laugh', voice: 'hearthfolk', kind: 'yes', rate: 0.05, pos: b.pos, vol: 0.14, maxD: 30, spread: 3 }); }
   for (const b of per('tavern')) beds.push({ key: 'tavern', sample: 'town_tavern', level: (evening ? 0.06 : night ? 0.035 : 0.008) * (0.5 + size), pos: b.pos, lp: 3500, maxD: 50 });
   per('mill').forEach((b, i) => { if (day) beds.push({ key: 'mill' + (i ? i : ''), sample: i % 2 ? 'town_waterwheel' : 'town_mill', level: 0.035, pos: b.pos, lp: 8000, maxD: 45 }); });
   for (const b of per('loom')) if (day) beds.push({ key: 'loom', sample: 'town_loom', level: 0.022, pos: b.pos, lp: 6000, maxD: 30 });
@@ -75,7 +84,7 @@ export function townSources(T, ctx) {
   const farmy = per('livestock').length + per('hens').length;
   if (farmy || T.pop >= 4) shots.push({ key: 'hens', sample: 'town_chicken', rate: (day ? 0.08 : 0.01) * (farmy ? 1 : 0.5), pos: (per('hens')[0] || per('livestock')[0])?.pos || centre, vol: 0.12, maxD: 35, spread: farmy ? 3 : T.r * 0.6 });
   shots.push({ key: 'dog', sample: 'town_dog', rate: 0.012 + size * 0.02 * (night ? 1.4 : 1), pos: centre, vol: 0.13, maxD: 70, spread: T.r });
-  if (day && T.pop >= 5) shots.push({ key: 'cart', sample: R() < 0.5 ? 'town_cart' : 'town_trot', rate: 0.02 * size * wealth, pos: (per('market')[0]?.pos) || centre, vol: 0.12, maxD: 45, spread: T.r * 0.5 });
+  if (day && T.pop >= 5) shots.push({ key: 'cart', sample: 'town_trot', rate: 0.02 * size * wealth, pos: (per('market')[0]?.pos) || centre, vol: 0.12, maxD: 45, spread: T.r * 0.5 });
   for (const b of per('well')) if (day) shots.push({ key: 'well', sample: 'town_well', rate: 0.02, pos: b.pos, vol: 0.12, maxD: 30 });
   if (night) for (const b of per('guard')) shots.push({ key: 'guard', sample: 'step_stone', rate: 0.25, burst: 4, gap: 0.55, pos: b.pos, vol: 0.12, maxD: 30, spread: 4 });
   if (h >= 4.6 && h < 6.2) shots.push({ key: 'rooster', sample: 'town_rooster', rate: 0.05, pos: (per('hens')[0] || per('livestock')[0])?.pos || centre, vol: 0.16, maxD: 80, spread: T.r * 0.4 });
@@ -158,9 +167,10 @@ export class TownScape {
   }
   play(s) {
     const A = this.A;
+    if (s.voice) { const vo = voiceOf(s.voice, {}); speak(A, vo, s.kind || 'idle', { pos: { x: s.pos[0], y: s.pos[1], z: s.pos[2] }, vol: s.vol ?? 0.15, pitch: 0.85 + R() * 0.35 }); return; }   // a call without words
     if (!A.bank?.has(s.sample)) return;
     const v = A.voice(0, { x: s.pos[0], y: s.pos[1], z: s.pos[2] }, s.maxD || 50, s.vol ?? 0.15, 'amb', { air: (s.maxD || 50) > 60 });
     if (!v) return;
-    A.bank.layers(v, [[s.sample, 1, 1]]); A.done(v);
+    A.bank.layers(v, [[s.sample, s.rateMul || 1, 1]]); A.done(v);
   }
 }

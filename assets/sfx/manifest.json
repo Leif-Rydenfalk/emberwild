@@ -1615,12 +1615,14 @@
    {
     "f": "town/town_crowd_0.ogg",
     "dur": 18.0,
-    "src": "../fs/town_crowd/545756.ogg"
+    "src": "../fs/town_crowd/545756.ogg",
+    "proc": "babble x5, low-pass 900 Hz"
    },
    {
     "f": "town/town_crowd_1.ogg",
     "dur": 18.0,
-    "src": "../fs/town_crowd/853387.ogg"
+    "src": "../fs/town_crowd/853387.ogg",
+    "proc": "babble x5, low-pass 900 Hz"
    }
   ]
  },
@@ -1631,7 +1633,8 @@
    {
     "f": "town/town_tavern_0.ogg",
     "dur": 18.0,
-    "src": "../fs/tavern/690595.ogg"
+    "src": "../fs/town_crowd/545756.ogg",
+    "proc": "babble x7, low-pass 650 Hz"
    }
   ]
  },
@@ -1642,12 +1645,14 @@
    {
     "f": "town/town_market_0.ogg",
     "dur": 18.0,
-    "src": "../fs/barter/870337.ogg"
+    "src": "../fs/town_crowd/853387.ogg",
+    "proc": "babble x5, low-pass 1100 Hz"
    },
    {
     "f": "town/town_market_1.ogg",
     "dur": 18.0,
-    "src": "../fs/barter/870336.ogg"
+    "src": "../fs/town_crowd/545756.ogg",
+    "proc": "babble x5, low-pass 1100 Hz"
    }
   ]
  },
@@ -1658,17 +1663,14 @@
    {
     "f": "town/town_children_0.ogg",
     "dur": 16.0,
-    "src": "../fs/children/260126.ogg"
+    "src": "../fs/children/260126.ogg",
+    "proc": "babble x4, low-pass 1200 Hz"
    },
    {
     "f": "town/town_children_1.ogg",
-    "dur": 16.0,
-    "src": "../fs/children/506622.ogg"
-   },
-   {
-    "f": "town/town_children_2.ogg",
-    "dur": 1.623,
-    "src": "oga-children-voices/children.wav"
+    "dur": 6.623,
+    "src": "oga-children-voices/children.wav",
+    "proc": "babble x3, low-pass 1200 Hz"
    }
   ]
  },
@@ -1679,12 +1681,8 @@
    {
     "f": "town/town_panic_0.ogg",
     "dur": 12.0,
-    "src": "../fs/panic/491405.ogg"
-   },
-   {
-    "f": "town/town_panic_1.ogg",
-    "dur": 12.0,
-    "src": "../fs/panic/459101.ogg"
+    "src": "../fs/panic/491405.ogg",
+    "proc": "babble x3, low-pass 2400 Hz"
    }
   ]
  },
@@ -1847,21 +1845,16 @@
    },
    {
     "f": "town/town_cow_1.ogg",
-    "dur": 1.591,
-    "src": "../fs/cow/481433.ogg"
-   },
-   {
-    "f": "town/town_cow_2.ogg",
     "dur": 2.617,
     "src": "../fs/cow2/546479.ogg"
    },
    {
-    "f": "town/town_cow_3.ogg",
+    "f": "town/town_cow_2.ogg",
     "dur": 3.0,
     "src": "../fs/cow2/401636.ogg"
    },
    {
-    "f": "town/town_cow_4.ogg",
+    "f": "town/town_cow_3.ogg",
     "dur": 2.467,
     "src": "../fs/cow2/243343.ogg"
    }
@@ -1902,17 +1895,6 @@
     "f": "town/town_trot_0.ogg",
     "dur": 3.0,
     "src": "oga-horse-trotting/Trot.ogg"
-   }
-  ]
- },
- "town_cart": {
-  "cat": "town",
-  "kind": "sfx",
-  "files": [
-   {
-    "f": "town/town_cart_0.ogg",
-    "dur": 4.0,
-    "src": "../fs/cart3/849492.ogg"
    }
   ]
  },
@@ -1958,8 +1940,18 @@
   "files": [
    {
     "f": "town/town_churchbell_0.ogg",
-    "dur": 8.0,
-    "src": "../fs/churchbell/759983.ogg"
+    "dur": 1.236,
+    "src": "cc0sfx/bell_01.ogg"
+   },
+   {
+    "f": "town/town_churchbell_1.ogg",
+    "dur": 1.289,
+    "src": "cc0sfx/bell_03.ogg"
+   },
+   {
+    "f": "town/town_churchbell_2.ogg",
+    "dur": 1.376,
+    "src": "cc0sfx/gong_01.ogg"
    }
   ]
  },
@@ -2001,12 +1993,14 @@
    {
     "f": "biome/bed_forest_0.ogg",
     "dur": 14.0,
-    "src": "../fs/forest/843607.ogg"
+    "src": "../fs/forest/843607.ogg",
+    "proc": "high-pass 180 Hz"
    },
    {
     "f": "biome/bed_forest_1.ogg",
     "dur": 14.0,
-    "src": "../fs/forest/662084.ogg"
+    "src": "../fs/forest/662084.ogg",
+    "proc": "high-pass 180 Hz"
    }
   ]
  },
@@ -2017,7 +2011,8 @@
    {
     "f": "biome/bed_dawn_0.ogg",
     "dur": 14.0,
-    "src": "../fs/dawn/625463.ogg"
+    "src": "../fs/forest/843607.ogg",
+    "proc": "high-pass 200 Hz"
    }
   ]
  },
@@ -2028,12 +2023,8 @@
    {
     "f": "biome/bed_jungle_0.ogg",
     "dur": 14.0,
-    "src": "../fs/jungle/474703.ogg"
-   },
-   {
-    "f": "biome/bed_jungle_1.ogg",
-    "dur": 14.0,
-    "src": "../fs/jungle/634887.ogg"
+    "src": "../fs/jungle/634887.ogg",
+    "proc": "high-pass 160 Hz"
    }
   ]
  },
@@ -2044,12 +2035,14 @@
    {
     "f": "biome/bed_cicadas_0.ogg",
     "dur": 12.0,
-    "src": "../fs/cicada/320113.ogg"
+    "src": "../fs/cicada/320113.ogg",
+    "proc": "high-pass 250 Hz"
    },
    {
     "f": "biome/bed_cicadas_1.ogg",
     "dur": 12.0,
-    "src": "../fs/cicada/268964.ogg"
+    "src": "../fs/cicada/268964.ogg",
+    "proc": "high-pass 250 Hz"
    }
   ]
  },
@@ -2060,7 +2053,8 @@
    {
     "f": "biome/bed_frogs_0.ogg",
     "dur": 14.0,
-    "src": "../fs/frogs/502204.ogg"
+    "src": "../fs/frogs/502204.ogg",
+    "proc": "high-pass 220 Hz"
    }
   ]
  },
@@ -2082,12 +2076,8 @@
    {
     "f": "biome/bed_desert_0.ogg",
     "dur": 14.0,
-    "src": "../fs/desert/156414.ogg"
-   },
-   {
-    "f": "biome/bed_desert_1.ogg",
-    "dur": 14.0,
-    "src": "../fs/desert/165526.ogg"
+    "src": "../fs/desert/156414.ogg",
+    "proc": "high-pass 120 Hz"
    }
   ]
  },
@@ -2179,12 +2169,8 @@
    {
     "f": "biome/bed_rain_leaves_0.ogg",
     "dur": 14.0,
-    "src": "../fs/leavesrain/836411.ogg"
-   },
-   {
-    "f": "biome/bed_rain_leaves_1.ogg",
-    "dur": 14.0,
-    "src": "../fs/leavesrain/719747.ogg"
+    "src": "../fs/leavesrain/836411.ogg",
+    "proc": "high-pass 200 Hz"
    }
   ]
  },
@@ -2195,12 +2181,14 @@
    {
     "f": "biome/bed_rain_roof_0.ogg",
     "dur": 14.0,
-    "src": "../fs/roofrain/527499.ogg"
+    "src": "../fs/roofrain/527499.ogg",
+    "proc": "high-pass 140 Hz"
    },
    {
     "f": "biome/bed_rain_roof_1.ogg",
     "dur": 14.0,
-    "src": "../fs/roofrain/669487.ogg"
+    "src": "../fs/roofrain/669487.ogg",
+    "proc": "high-pass 140 Hz"
    }
   ]
  },
@@ -2217,11 +2205,6 @@
     "f": "biome/owl_1.ogg",
     "dur": 3.0,
     "src": "../fs/owl/763652.ogg"
-   },
-   {
-    "f": "biome/owl_2.ogg",
-    "dur": 1.364,
-    "src": "../fs/owl/571536.ogg"
    }
   ]
  },

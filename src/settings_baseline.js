@@ -17,6 +17,7 @@ export function baseline(mobile = false) {
     grass: true, leaves: 'fancy',
     shadows: mobile ? 'low' : 'high', ao: mobile ? 'low' : 'high',
     reflections: true,
+    nightDark: 'pitch',       // renderer (sky.js): moonless nights near-black, torches the only real light (Leif 2026-11-27)
     bloom: 0.5,               // * moderate
     vignette: true,
     fov: 75,                  // *

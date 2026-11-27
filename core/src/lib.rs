@@ -208,6 +208,21 @@ pub extern "C" fn synth_render_sfx(
 }
 
 #[no_mangle]
+pub extern "C" fn synth_render_drum(sr: f32, kind: u32, pitch: f32, dur: f32, punch: f32, seed: u32) -> u32 {
+    st().synth.render_drum(sr, kind, pitch, dur, punch, seed) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn synth_render_material(sr: f32, material: u32, action: u32, intensity: f32, pitch: f32, seed: u32) -> u32 {
+    st().synth.render_material(sr, material, action, intensity, pitch, seed) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn synth_render_weather(sr: f32, kind: u32, dur: f32, intensity: f32, brightness: f32, seed: u32) -> u32 {
+    st().synth.render_weather(sr, kind, dur, intensity, brightness, seed) as u32
+}
+
+#[no_mangle]
 pub extern "C" fn synth_render_reverb_ir(sr: f32, preset: u32, dur: f32, damp: f32, shimmer: f32) -> u32 {
     st().synth.render_reverb_ir(sr, preset, dur, damp, shimmer) as u32
 }

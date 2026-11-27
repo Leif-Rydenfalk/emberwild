@@ -650,3 +650,24 @@ test('world arc: the world starts alive; shadow stays in the seats\' regions; li
   for (let h = 0; h < 24 * 20; h++) A.hour([]);
   assert.ok(A.light > low && Math.abs(A.light - LIGHT_BASE) < 0.12, 'light drifts back toward the living world');
 });
+
+test('tick budget: periodic jobs never share a tick; planning and discovery go to idle time when the game has it', () => {
+  const { jobsAt, SCHEDULE } = EMP;
+  for (let t = 0; t < 24000; t++) assert.ok(jobsAt(t).length <= 1, 'tick ' + t + ': ' + jobsAt(t));
+  assert.ok(SCHEDULE.length >= 9);
+  const p = fakePlayer(3000, 100, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
+  const { g } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4601 }], players: [p] });
+  const idle = new Map(); g.idle = (fn, key) => idle.set(key, fn);
+  const had = globalThis.requestIdleCallback; globalThis.requestIdleCallback = () => 0;
+  try {
+    sys().load(undefined);
+    for (let t = 0; t < 1200; t++) { g.ticks = t; sys().tick(g); }
+    assert.ok([...idle.keys()].some(k => /empires\.discover/.test(String(k))), 'discovery waits for idle time');
+    assert.equal(Object.keys(EMP.EMPIRES.sites).length, 0, 'nothing planned inside a tick');
+    for (const fn of idle.values()) fn(g); idle.clear();
+    for (let t = 1200; t < 1300; t++) { g.ticks = t; sys().tick(g); }
+    assert.ok([...idle.keys()].includes('empires.plan'), 'seat planning is an idle job');
+    idle.get('empires.plan')(g);
+    assert.ok(EMP.EMPIRES.sites[4601], 'planned in idle time');
+  } finally { if (had) globalThis.requestIdleCallback = had; else delete globalThis.requestIdleCallback; }
+});

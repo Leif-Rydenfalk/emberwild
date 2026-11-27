@@ -301,7 +301,8 @@ export const SAMPLED = {
   unlock: () => L([['latch', 1.1, 1], ['coins', 1.3, 0.3]], 0.2),
   shriek: () => L([['owl', 1.8, 1], ['wolf', 1.4, 0.4]], 0.2, { maxD: 64 }),
   // machines and the world's own events
-  rail: () => L([['town_cart', 1, 1]], 0.15),
+  funnel: () => L([['place_metal', 1.4, 0.6], ['ui_drop', 0.8, 0.4, 0.04]], 0.07),
+  rail: () => L([['step_gravel', 0.5, 1], ['dig_metal', 0.6, 0.4, 0.12]], 0.14),
   whoosh: () => L([['whoosh', 1.2, 1]], 0.08),
   cheer: () => L([['town_crowd', 1.1, 1]], 0.12),
   catch: () => L([['splash_small', 1.2, 1], ['ui_drop', 1, 0.5]], 0.2),
