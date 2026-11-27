@@ -18,7 +18,7 @@ import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 }
 import { itemLines } from './tiplines.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
-import { isBasket, isCrate, roomIn, sortBasket, foodAge } from './stacking.js';
+import { isBasket, isCrate, roomIn, sortBasket, foodAge, counted, FAMILY_CONTAINER } from './stacking.js';
 import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
 import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
@@ -207,6 +207,7 @@ export class UI {
   // sack base colour: its dye when dyed, else burlap leaning toward what fills it most
   bundleBase(st) {
     const d = ITEMS[st.id], top = this.bundleTop(st);
+    if (d?.lookTint) { const tint = top.length ? this.thingTint(top[0][0]) : d.lookTint; return d.lookTint.map((v, k) => Math.round(v * 0.7 + tint[k] * 0.3)); }   // a family container keeps its own colour
     if (d?.color && DYE_HEX[d.color]) return [1, 3, 5].map(i => parseInt(DYE_HEX[d.color].slice(i, i + 2), 16));
     const burlap = [150, 112, 72], tint = top.length ? this.thingTint(top[0][0]) : burlap;
     return burlap.map((v, k) => Math.round(v * 0.55 + tint[k] * 0.45));
@@ -222,6 +223,18 @@ export class UI {
     const peek = (id, x, y, s) => { const t = this.iconCanvas(id); if (t) g.drawImage(t, x, y, s, s); };
     if (top[1]) peek(top[1][0], 5, 1, 11); if (top[2]) peek(top[2][0], 16, 1, 11);
     peek(top[0][0], 9, -1, 14);
+    const look = ITEMS[st.id]?.look;
+    if (look && look !== 'sack') {   // the family containers: a quiver or map case tube, a bouquet's cone, a rack, a key ring, a cloth bunch
+      const t = ITEMS[st.id].lookTint || [150, 110, 70], col = (m, a = 1) => `rgba(${t.map(v => Math.max(0, Math.min(255, Math.round(v * m)))).join(',')},${a})`;
+      g.fillStyle = col(1);
+      if (look === 'tube') { g.fillRect(10, 12, 12, 19); g.fillStyle = col(0.7); g.fillRect(10, 12, 2, 19); g.fillRect(9, 11, 14, 3); }
+      else if (look === 'cone') { g.beginPath(); g.moveTo(6, 14); g.lineTo(26, 14); g.lineTo(16, 31); g.closePath(); g.fill(); g.fillStyle = col(0.8); g.fillRect(14, 20, 4, 2); }
+      else if (look === 'rack') { g.fillStyle = col(0.75); g.fillRect(3, 22, 26, 3); g.fillRect(3, 29, 26, 2); g.fillRect(3, 22, 2, 9); g.fillRect(27, 22, 2, 9); }
+      else if (look === 'ring') { g.strokeStyle = col(1.1); g.lineWidth = 2; g.beginPath(); g.arc(16, 22, 7, 0, Math.PI * 2); g.stroke(); }
+      else if (look === 'cloth') { g.beginPath(); g.ellipse(16, 24, 12, 7, 0, 0, Math.PI * 2); g.fill(); g.fillStyle = col(0.75); g.fillRect(13, 15, 6, 3); g.fillStyle = col(1.2, 0.6); g.fillRect(7, 21, 4, 2); }
+      g.strokeStyle = 'rgba(20,12,6,0.85)'; g.lineWidth = 1;
+      cc.set(sig, c); return c;
+    }
     if (isBasket(st) || isCrate(st)) {   // a woven basket (or a slatted crate) with the food heaped above its rim
       const wood = isCrate(st) ? [150, 104, 58] : [196, 150, 84], dark = wood.map(v => v * 0.6), col = (c) => `rgb(${c.map(v => Math.round(v)).join(',')})`;
       g.fillStyle = col(wood); g.beginPath(); g.moveTo(5, 17); g.lineTo(27, 17); g.lineTo(24, 30); g.lineTo(8, 30); g.closePath(); g.fill();
@@ -338,7 +351,7 @@ export class UI {
   // rarity, pips = quality), icons with counts for the rest; containers inside are marked and open on a click
   containerView(root) {
     const node = this.tipNode(root), back = (this.tipPath || []).length ? '<span class="crumb">◂</span>' : '';
-    if (isBasket(node)) {   // the pantry: soonest to spoil first (it is eaten first), a freshness bar and effect badges each
+    if (isBasket(node) || ITEMS[node.id]?.holds === 'food') {   // the pantry: soonest to spoil first (it is eaten first), a freshness bar and effect badges each
       const now = this.game.ticks | 0;
       const cells = node.items.map((x, k) => [x, k]).reverse().map(([x, k], j) => {
         const age = foodAge(x, now), fresh = Math.max(0, 1 - age / 3), hue = Math.round(30 + 90 * Math.max(0, 1 - age));
@@ -748,7 +761,7 @@ export class UI {
   bundlePut(b, st) {
     b.items ||= [];
     if (!bundleAccepts(b, st)) return 0;   // another family, or no family: refused (the click swaps instead)
-    const room = isBasket(b) || isCrate(b) ? roomIn(b) : CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
+    const room = counted(b) ? roomIn(b) : CAPACITY - this.bundleCount(b), k = Math.min(room, st.n); if (k <= 0) return 0;
     if (isBookStack(b)) { for (let j = 0; j < k; j++) b.items.push(tailCopy(st, 1)); b.items = sortBooks(b.items); st.n -= k; return k; }   // each book keeps all its data
     const same = !st.items && b.items.find(x => x.id === st.id && !x.items && canMerge(x, st)); if (same) { mixInto(same, st, k); same.n += k; } else b.items.push(tailCopy(st, k));
     st.n -= k;
@@ -792,11 +805,18 @@ export class UI {
     // Leif 2026-11-27: a plain click onto a different item always swaps (classic). Bundling only: onto an existing
     // bundle (left: all, right: one), a held bundle pulling one stack in (right), pickup grouping, and the
     // hold-over gesture (finishDrag). Nothing here ever creates a bundle.
-    // books are the one exception to "a click swaps": a book put onto another book starts a book stack (Leif)
-    if (e.button === 0 && c && s && !isB(c) && !isB(s) && famOf(c.id) === 'books' && famOf(s.id) === 'books' && BY_NAME.book_stack !== undefined) {
-      const bs = { id: BY_NAME.book_stack, n: 1, items: [] }; this.bundlePut(bs, s); this.bundlePut(bs, c);
-      arr[i] = bs; if (c.n <= 0) this.cursor = null;   // (a slot holds at most 64 books, all of which fit; what is left of the hand stays in hand)
-      return true;
+    // Leif: "food auto groups when you press food together ... we need this for more things that group naturally":
+    // a thing pressed onto a different thing of its family puts both into a free container of that family
+    // (book stack, folio, food bunch, quiver, pouch, bouquet, rack, purse, key ring, sack, map case). The same kind
+    // still stacks as before; another family swaps.
+    if (e.button === 0 && c && s && !isB(c) && !isB(s) && this.bundleable(c) && this.bundleable(s) && famOf(c.id) === famOf(s.id) && !this.stacks(s, c)) {
+      const cid = containerFor(famOf(c.id));
+      if (cid !== undefined) {
+        const box = { id: cid, n: 1, items: [] }, k = this.bundlePut(box, s);
+        if (s.n > 0) { s.n += k; return false; }   // the slot's stack alone is more than the container holds: plain swap
+        this.bundlePut(box, c); arr[i] = box; if (c.n <= 0) this.cursor = null;   // what does not fit stays in hand
+        return true;
+      }
     }
     if (e.button === 0 && isB(c) && isBookStack(c) && s && !isB(s) && bundleAccepts(c, s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
     if (c && isB(s) && !isB(c) && this.bundleable(c) && bundleAccepts(s, c)) {   // another family: plain swap
@@ -1349,15 +1369,17 @@ export class UI {
     if (a) a.style.transform = `rotate(${rel}rad)`; if (d) d.textContent = Math.round(dist);
   }
   // one chest (27 slots) or a double chest: stores = [left, right], each the 27 slots of its own block entity
-  chestScreen(contents, title = 'Chest') {
+  // opts.accepts: a family name (a pantry shelf takes only 'food'); things of it, and containers of it, go in
+  chestScreen(contents, title = 'Chest', opts = {}) {
     const stores = Array.isArray(contents[0]) ? contents : [contents];
+    const fits = opts.accepts ? (st) => { const f = famOf(st.id), d = ITEMS[st.id]; return f === opts.accepts || d?.holds === opts.accepts || (opts.accepts === 'food' && (d?.basket || (d?.crate && (st.items || []).every(b => (b.items || []).every(x => famOf(x.id) === 'food'))))); } : null;
     { // old mixed bundles and oversized stacks in the chest: what comes out goes into the chest's free slots, else a pile
       const out = this.tidyStacks(stores), left = [];
       for (const s of out) { let l = s.n; for (const a of stores) { if (l <= 0) break; l = this.moveInto(s, a, 0, a.length); } if (l > 0) left.push({ ...s, n: l }); }
       if (left.length) this.overflow(left);
     }
     const panel = $('div', 'panel' + (stores.length > 1 ? ' double-chest' : '')), redraws = [];
-    const gs = stores.map(arr => this.grid(arr, 0, arr.length, 9, null, null, 'chest-part'));
+    const gs = stores.map(arr => this.grid(arr, 0, arr.length, 9, fits, null, 'chest-part'));
     redraws.push(...gs.map(g => g.redraw));
     // the chest's own sort: both halves of a double chest as one
     const csort = this.sortButton(() => { if (stores.length === 1) this.sortRange(stores[0], 0, stores[0].length); else this.sortStores(stores); });
@@ -1368,7 +1390,11 @@ export class UI {
     scr.pools = stores;   // double-click gathers from the chest too
     // into the chest: top up matching stacks in both halves first, then the first free slot (left half first)
     const intoChest = (s) => { for (const a of stores) this.moveInto(s, a, 0, a.length, true); for (const a of stores) if (s.n) this.moveInto(s, a, 0, a.length); return s.n; };
-    scr.quickMove = (arr, i, src = arr) => { const s = arr[i]; if (!s) return; const left = stores.includes(src) ? this.toInv(s) : intoChest(s); if (!left) arr[i] = null; };
+    scr.quickMove = (arr, i, src = arr, si = i) => {
+      const s = arr[i]; if (!s) return;
+      if (!stores.includes(src) && fits && !fits(s)) return this.invQuickMove(arr, i, src, si, false);   // not for this shelf: hotbar <-> main as usual
+      const left = stores.includes(src) ? this.toInv(s) : intoChest(s); if (!left) arr[i] = null;
+    };
     this.game.audio.play('chest');
   }
 

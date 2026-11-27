@@ -107,7 +107,7 @@ function render(ctx, e, seed) {
         const b = renderVoiceBuffer(ctx, preset, midiHz(m), e.dur, 0.6, seed + k, true); if (!b) return;
         const off = Math.floor(k * 0.06 * sr);
         if (!mix) mix = ctx.createBuffer(2, b.length + off + Math.floor(notes.length * 0.06 * sr), sr);
-        for (let ch = 0; ch < 2; ch++) { const d = mix.getChannelData(ch), s = b.getChannelData(Math.min(ch, b.numberOfChannels - 1)); for (let i = 0; i < s.length && i + off < d.length; i++) d[i + off] += s[i] / Math.sqrt(notes.length); }
+        for (let ch = 0; ch < 2; ch++) { const d = mix.getChannelData(ch), s = b.getChannelData(Math.min(ch, (b.numberOfChannels ?? 2) - 1)); for (let i = 0; i < s.length && i + off < d.length; i++) d[i + off] += s[i] / Math.sqrt(notes.length); }
       });
       return mix;
     }

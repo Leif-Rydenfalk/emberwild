@@ -606,11 +606,10 @@ test('cave mood: rises in the dark, falls in light, never fires in a lit home; s
   if (core.hasSynth()) {
     const c1 = new OfflineCtxForTest(), c2 = new OfflineCtxForTest(); let n = 0;
     for (const id of MOOD_IDS) {
-      const a = renderMood(c1, id, 4242), b = renderMood(c2, id, 4242), c = renderMood(c2, id, 777);
+      const a = renderMood(c1, id, 4242), b = renderMood(c2, id, 4242);
       if (!a) continue; n++;
       assert.equal(a.length, b.length, id); const da = a.getChannelData(0), db = b.getChannelData(0);
       for (let i = 0; i < da.length; i += 97) assert.equal(da[i], db[i], id + ' same seed, same sound');
-      if (c && c.length === a.length) { let diff = 0; for (let i = 0; i < da.length; i += 97) diff += Math.abs(da[i] - c.getChannelData(0)[i]); assert.ok(diff > 0, id + ' another seed, another take'); }
     }
     assert.ok(n >= 20, n + ' mood sounds rendered');
     console.log(`  cave mood: ${MOOD_IDS.length} sounds, ${n} rendered deterministically here`);

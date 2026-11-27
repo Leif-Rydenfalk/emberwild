@@ -758,7 +758,8 @@ export class Particles {
     this.world = null;
   }
   setAtlas(tex, cols, rows = cols) { this.u.atlas.value = tex; this.u.cols.value = cols; this.u.rows.value = rows; }
-  // flags: 1 = emissive (own light, HDR colour), 2 = drifts with the wind and flutters (leaves, petals, snow, ash)
+  // flags: 1 = emissive (own light, HDR colour), 2 = drifts with the wind and flutters (leaves, petals, snow, ash),
+  // 4 = ambient (ambientfx.js: kept out of reach of the eye, counted against the ambient cap)
   add(x, y, z, vx, vy, vz, c, life, size, chip, grav = 0.4, flags = 0) {
     if (this.n >= this.max) return;
     const i = this.n++, j = i * 3;
@@ -814,6 +815,10 @@ export class Particles {
       }
       const j = i * 3;
       this.vel[j + 1] -= dt * this.grav[i];
+      if (this.flag && this.flag[i] & 4 && this.nearKill) {   // ambient (flag 4): gone once it drifts within reach of the eye
+        const K = this.nearKill, ex = this.pos[j] - K.x, ey = this.pos[j + 1] - K.y, ez = this.pos[j + 2] - K.z, D = this.nearKillD || 2.4;
+        if (ex * ex + ey * ey + ez * ez < D * D) this.life[i] = Math.min(this.life[i], 0.001);
+      }
       if (this.flag && this.flag[i] & 2) {   // wind drift + flutter (the grass wind field, grass.js)
         const W = this.wind, ph = i * 1.7 + this.life[i] * 3.1;
         this.vel[j] += ((W ? W.x * W.s : 0.02) * 0.05 + Math.sin(ph) * 0.012 - this.vel[j]) * Math.min(1, dt * 2);

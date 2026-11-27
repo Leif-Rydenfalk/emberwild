@@ -77,7 +77,7 @@ export class Audio {
       // render the catalogue sounds the game uses ahead of time, a few at a time while idle (no hitch on first use)
       if (ok) {
         const ids = [...new Set([...Object.values(CATALOG_FOR_PLAY).flat(), ...Object.values(CATALOG_FOR_FLAG).flat(), ...Object.values(CATALOG_FOR_BED), HEARTH])];
-        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); (globalThis.requestIdleCallback || setTimeout)(next, 250); };
+        const next = () => { const id = ids.shift(); if (!id || !this.ctx) return; for (const k of [0, 0.4, 0.8]) catalogBuffer(this.ctx, id, k); if (globalThis.requestIdleCallback) requestIdleCallback(next, { timeout: 250 }); else setTimeout(next, 250); };
         setTimeout(next, 3000);
       }
       if (ok && this.ctx && this.convA && !this.irKey) {

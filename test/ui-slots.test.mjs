@@ -239,13 +239,17 @@ test('bundles: shift pours into the first other bundle; double-click gathers all
   assert.equal(ui.itemLoss, undefined);
 });
 
-test('Leif: a plain click onto a different thing swaps, also for small things; onto a bundle puts in (right: one)', () => {
+test('Leif: a click onto another family swaps; the same family groups (a bouquet); onto a bundle puts in (right: one)', () => {
   const { ui, p } = makeGame(); ui.inventory();
-  p.inv[9] = { id: B.red_flower, n: 4 }; ui.cursor = { id: B.yellow_flower, n: 3 };
+  p.inv[9] = { id: B.red_flower, n: 4 }; ui.cursor = { id: B.raw_iron, n: 3 };
   ui.clickSlot(p.inv, 9, ev());
-  assert.equal(p.inv[9].id, B.yellow_flower); assert.equal(ui.cursor.id, B.red_flower, 'swapped, no bundle');
+  assert.equal(p.inv[9].id, B.raw_iron); assert.equal(ui.cursor.id, B.red_flower, 'another family: swapped');
   ui.clickSlot(p.inv, 9, ev({ button: 2 }));
-  assert.equal(p.inv[9].id, B.red_flower); assert.equal(ui.cursor.id, B.yellow_flower, 'right-click swaps too');
+  assert.equal(p.inv[9].id, B.red_flower); assert.equal(ui.cursor.id, B.raw_iron, 'right-click swaps too');
+  ui.cursor = { id: B.yellow_flower, n: 3 }; ui.clickSlot(p.inv, 9, ev());
+  assert.equal(p.inv[9].id, B.bouquet, 'flowers pressed together: a bouquet'); assert.equal(ui.cursor, null); assert.equal(ui.bundleCount(p.inv[9]), 7);
+  ui.cursor = { id: B.yellow_flower, n: 3 }; ui.clickSlot(p.inv, 9, ev()); assert.equal(ui.bundleCount(p.inv[9]), 10, 'and more join it');
+  ui.cursor = { id: B.yellow_flower, n: 3 };
   p.inv[10] = bundle([B.red_flower, 2]);
   ui.clickSlot(p.inv, 10, ev({ button: 2 })); assert.equal(ui.bundleCount(p.inv[10]), 3); assert.equal(ui.cursor.n, 2);
   ui.clickSlot(p.inv, 10, ev()); assert.equal(ui.bundleCount(p.inv[10]), 5); assert.equal(ui.cursor, null);
@@ -258,21 +262,18 @@ test('Leif: a plain click onto a different thing swaps, also for small things; o
   assert.equal(ui.itemLoss, undefined);
 });
 
-test('hold-over: a family thing held 0.6 s over another ties a bundle on release; sooner is a swap', () => {
+test('pressing a family thing onto another groups at once (no need to hold); other families never group', () => {
   const { ui, p } = makeGame(); ui.inventory();
   const real = performance.now.bind(performance); let skew = 0; performance.now = () => real() + skew;
   try {
     p.inv[20] = { id: B.red_flower, n: 4 }; ui.cursor = { id: B.yellow_flower, n: 3 };
     const el = elFor(ui, p.inv, 20);
-    el.onmousedown(ev()); assert.ok(el._cls.has('bundling'), 'the slot shows the growing sack'); mouseup();
-    assert.equal(p.inv[20].id, B.yellow_flower, 'released at once: swap'); assert.equal(ui.cursor.id, B.red_flower);
-    ui.lastClick = null; el.onmousedown(ev()); skew += 700; mouseup();
+    el.onmousedown(ev()); mouseup();
     assert.ok(ui.isBundle(p.inv[20])); assert.equal(ui.bundleCount(p.inv[20]), 7); assert.equal(ui.cursor, null); assert.ok(!el._cls.has('bundling'));
     // other families never bundle this way, and leaving the slot cancels
     p.inv[21] = { id: B.dirt, n: 5 }; ui.cursor = { id: B.red_flower, n: 1 }; ui.lastClick = null;
     const d = elFor(ui, p.inv, 21); d.onmousedown(ev()); skew += 700; mouseup(); assert.equal(p.inv[21].id, B.red_flower);
-    p.inv[22] = { id: B.yellow_flower, n: 2 }; ui.lastClick = null;
-    const y = elFor(ui, p.inv, 22); y.onmousedown(ev()); y.onmouseleave(); skew += 700; mouseup(); assert.ok(!ui.isBundle(p.inv[22]));
+
   } finally { performance.now = real; }
   assert.equal(ui.itemLoss, undefined);
 });
@@ -718,4 +719,48 @@ test('pantry view: soonest to spoil first with "eat next" lit, a freshness bar a
   const h = ui.tooltip.innerHTML;
   assert.match(h, /bundle-tip pantry/); assert.match(h, /class="bt food next" data-k="1"/, 'the old meat is next'); assert.match(h, /class="fb"><u style="width:\d+%/);
   assert.match(ui.bundleSig(p.inv[9]), /^b32408:/); assert.ok(ui.bundleCanvas(p.inv[9]));
+});
+
+test('press together: every natural family forms its own container; another family swaps; the same kind stacks', () => {
+  const pairs = [
+    ['food_bunch', B.bread, B.cooked_meat], ['quiver', B.arrow, B.tipped_arrow], ['seed_pouch', B.wheat_seeds, B.pumpkin_seeds], ['bouquet', B.red_flower, B.yellow_flower],
+    ['ore_sack', B.raw_iron, B.raw_gold], ['gem_pouch', B.azurite, B.skycrystal ?? B.diamond], ['flask_rack', B.potion, B.splash_potion], ['purse', B.old_coin, B.gold_coin ?? B.copper_coin],
+    ['key_ring', B.tarnished_key, B.tarnished_key], ['scrap_sack', B.bone, B.rotten_flesh ?? B.embersteel_scrap], ['map_case', B.tide_chart, B.wild_chart], ['folio', B.note, B.letter], ['book_stack', B.book, B.written_book],
+  ];
+  for (const [box, a, b] of pairs) {
+    if (a === undefined || b === undefined) continue;
+    const { ui, p } = makeGame(); ui.inventory();
+    p.inv[9] = { id: a, n: 2, ...(ITEMS[a].maxStack === 1 ? { n: 1 } : {}) }; ui.cursor = { id: b, n: 1, ...(a === b ? { name: 'other' } : {}) }; const want = p.inv[9].n + 1;
+    if (a === B.potion) { p.inv[9].dmg = 20; ui.cursor.dmg = 24; }
+    ui.clickSlot(p.inv, 9, ev());
+    assert.equal(ITEMS[p.inv[9]?.id]?.name, box, `${ITEMS[a].name} + ${ITEMS[b].name} -> ${box}`); assert.equal(ui.cursor, null);
+    assert.equal(stackCount(p.inv[9]), want);
+    assert.equal(ui.itemLoss, undefined);
+  }
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = { id: B.bread, n: 3 }; ui.cursor = { id: B.raw_iron, n: 2 }; ui.clickSlot(p.inv, 9, ev());
+  assert.equal(p.inv[9].id, B.raw_iron, 'food and ore never mix: swap');
+  ui.cursor = null; p.inv[10] = { id: B.bread, n: 3 }; ui.cursor = { id: B.bread, n: 2 }; ui.clickSlot(p.inv, 10, ev());
+  assert.equal(p.inv[10].id, B.bread); assert.equal(p.inv[10].n, 5, 'the same kind stacks as always');
+});
+
+test('a food bunch holds 16 and goes into a basket (the upgrade); what does not fit stays in hand', () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  p.inv[9] = { id: B.bread, n: 10 }; ui.cursor = { id: B.cooked_meat, n: 10 }; ui.clickSlot(p.inv, 9, ev());
+  assert.equal(p.inv[9].id, B.food_bunch); assert.equal(stackCount(p.inv[9]), 16); assert.equal(ui.cursor.n, 4, 'the rest stays in hand');
+  ui.clickSlot(p.inv, 20, ev());
+  p.inv[11] = { id: B.basket, n: 1, items: [] }; ui.cursor = p.inv[9]; p.inv[9] = null;
+  ui.clickSlot(p.inv, 11, ev()); assert.equal(ui.cursor, null); assert.equal(stackCount(p.inv[11]), 16, 'the bunch went into the basket');
+  assert.equal(ui.itemLoss, undefined);
+});
+
+test('a pantry shelf (accepts: food) takes only food and food containers; shift-click routes elsewhere', () => {
+  const { ui, p } = makeGame(); const shelf = new Array(27).fill(null);
+  ui.chestScreen(shelf, 'Pantry', { accepts: 'food' });
+  p.inv[12] = { id: B.dirt, n: 5 }; p.inv[13] = { id: B.bread, n: 4 }; p.inv[14] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] };
+  ui.clickSlot(p.inv, 12, ev({ shiftKey: true })); assert.ok(shelf.every(s => !s), 'dirt does not go on the shelf'); assert.ok(p.inv.slice(0, 9).some(s => s?.id === B.dirt), 'it moved to the hotbar instead');
+  ui.clickSlot(p.inv, 13, ev({ shiftKey: true })); ui.clickSlot(p.inv, 14, ev({ shiftKey: true }));
+  assert.equal(shelf.filter(Boolean).length, 2);
+  ui.cursor = { id: B.raw_iron, n: 2 }; elFor(ui, shelf, 20).onmousedown(ev({ isTrusted: undefined })); assert.equal(shelf[20], null, 'a click cannot put ore on it'); ui.cursor = null;
+  assert.equal(ui.itemLoss, undefined);
 });

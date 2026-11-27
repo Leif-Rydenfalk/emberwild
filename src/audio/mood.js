@@ -102,7 +102,7 @@ export function renderMood(ctx, id, seed = 1) {
   for (const [b, p] of bufs) {
     const r = p.rate || 1, off = Math.floor((p.at || 0) * sr), g = p.g ?? 1;
     for (let ch = 0; ch < 2; ch++) {
-      const s = b.getChannelData(Math.min(ch, b.numberOfChannels - 1)), d = out.getChannelData(ch), n = Math.floor(s.length / r);
+      const s = b.getChannelData(Math.min(ch, (b.numberOfChannels ?? 2) - 1)), d = out.getChannelData(ch), n = Math.floor(s.length / r);
       for (let i = 0; i < n && i + off < len; i++) { const x = i * r, k = x | 0, f = x - k; d[i + off] += g * (s[k] + ((s[k + 1] ?? s[k]) - s[k]) * f); }
     }
   }
@@ -144,7 +144,7 @@ export class CaveMood {
       this.rendering = true;
       let id = moodPick(set); if (id === this.last) id = moodPick(set);
       const seed = (Math.random() * 1e9) >>> 0;
-      (globalThis.requestIdleCallback || setTimeout)(() => { this.next = { id, set, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; }, 0);
+      (globalThis.requestIdleCallback ? (f) => requestIdleCallback(f, { timeout: 500 }) : setTimeout)(() => { this.next = { id, set, buf: renderMood(A.ctx, id, seed) }; this.rendering = false; }, 0);
     }
     if (!r.fire) return;
     let id, buf;

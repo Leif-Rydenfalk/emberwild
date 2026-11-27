@@ -10,7 +10,7 @@ import { shaped, shapeless, SMELT, RECIPES } from '../../recipes.js';
 import { FAMILY, COLOR_IDS } from '../../content/imported.js';
 import { COLOR_BEDS } from '../../content/parity.js';
 import { tag } from '../../materials.js';
-import { familyOf, bundleAccepts, isBookStack, isBasket, isCrate, roomIn, sortBasket, CAPACITY, sortBooks } from '../../stacking.js';   // a bundle holds one family (Leif 2026-11-27)
+import { familyOf, bundleAccepts, isBookStack, isBasket, isCrate, roomIn, sortBasket, CAPACITY, sortBooks, counted as countedBox } from '../../stacking.js';   // a bundle holds one family (Leif 2026-11-27)
 import { orientedId, orientable, facingToward, sixWay, baseOf } from '../../orient.js';
 
 // ---------------------------------------------------------------- stairs and slabs
@@ -169,7 +169,7 @@ export function bundleable(st) {
 export function bundlePut(b, st) {
   b.items ||= [];
   if (st === b || !bundleAccepts(b, st)) return 0;   // one family per bundle, fixed by its first thing
-  const books = isBookStack(b), counted = books || isBasket(b) || isCrate(b);   // book stacks, baskets and crates count things one by one
+  const books = isBookStack(b), counted = countedBox(b);   // book stacks, baskets, crates and the family containers count things one by one   // book stacks, baskets and crates count things one by one
   const per = counted ? 1 : st.items && isBundleDef(ITEMS[st.id]) ? weightOf({ ...st, n: 1 }) : BUNDLE.cap / (ITEMS[st.id]?.maxStack || 64);
   const room = counted ? roomIn(b) : BUNDLE.cap - bundleWeight(b), k = Math.min(st.n, Math.floor(room / per + 1e-9)); if (k <= 0) return 0;
   const { n, ...extra } = st, plain = !st.items;   // similar things bundle together, each keeping its essence

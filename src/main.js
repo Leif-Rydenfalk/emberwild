@@ -27,7 +27,8 @@ import './mobs/individual.js'; // every mob an individual: stats around classic,
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, Particles, litAt, openLight } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
-import { AmbientFX } from './ambientfx.js';   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
+import { AmbientFX } from './ambientfx.js';
+import { Creatures } from './creatures.js';   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -144,7 +145,7 @@ class Game {
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
     this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
-    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this);
+    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this);
     this.player = new Player(this);
     this.entities = new Entities(this);
     bootMark('lod');
@@ -1148,7 +1149,7 @@ class Game {
       case 'chest': {
         const k = this.beKey(x, y, z), fresh = !this.blockEntities.has(k), be = this.blockEntity(x, y, z, 'chest');
         this.events.emit('chest', k, fresh && be.items.some(Boolean));
-        this.ui.chestScreen(chestKind(this.world.get(x, y, z)) >= 0 ? chestStores(this.chestWorld(), x, y, z) : be.items);   // [left, right] when doubled
+        this.ui.chestScreen(chestKind(this.world.get(x, y, z)) >= 0 ? chestStores(this.chestWorld(), x, y, z) : be.items, def.display || 'Chest', { accepts: def.accepts });   // [left, right] when doubled; a pantry shelf takes only food
         break;
       }
       case 'kiln': this.ui.kilnScreen(this.blockEntity(x, y, z, 'kiln')); break;
