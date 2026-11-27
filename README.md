@@ -64,6 +64,17 @@ Credits and licences: [CREDITS.md](CREDITS.md).
 
 This README is the single source for features, plan and architecture. Update it in place and do not add parallel plan files. [docs/MODDING.md](docs/MODDING.md) is the modder's reference.
 
+## Backlog (paused 2026-11-27, Leif's open ideas)
+
+Development paused at v0.45.x to save usage. Picked up from here next time; Leif keeps adding ideas while playing.
+
+- **Look:** classic Performance mode is the reference look (Leif: "more balanced and good"). Vibrant path, voxel shadows/AO, traced lights and voxel GI milestone 1 are in the code behind the Looks switch, paused. Open: per-section texture-variant precompute (speed), distant rain curtains.
+- **Engine:** water flow glitches when levels change; remaining white flash on some chunk reloads; world "shifting" on block removal (A/B with `?instant=0`); GPU terrain generation for far terrain not started.
+- **Sound:** arrow chain (draw, release, Doppler flight, per-material impacts, skeletons); per-foot jump/land/strafe/sneak sounds per block; real rain recordings with roof/leaf/puddle layers; evolving beds polish.
+- **Items and UI:** shift-click into matching bundles; mouse wheel selects inside a held/hovered bundle (scroll books in a book stack); recipe book with craftable-now filter and unlock-by-acquiring for every station incl. the cooking pot (if not finished); Area stats panel (comfort, magic, aspects, luck as numbers) (if not finished); bone-handle look on items; tooltip lines for make/remains words.
+- **World:** evil-held places only beyond ~2,500 blocks; async road planning and worldgen speed (lead.emberwild lane); GPU terrain; LOD hooks (cheaper lodSample, canopy cover).
+- **Multiplayer:** 1,000+ player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
+
 ## Play
 
 Click to capture the mouse. WASD moves, Space jumps, Shift sneaks (it keeps you from walking off edges), and Ctrl or double-tapping W sprints. Left mouse mines or attacks, right mouse places or uses, and middle mouse picks a block. 1-9 or the mouse wheel selects a hotbar slot. E opens the inventory, F swaps the held item with the offhand, Q drops an item (Ctrl+Q drops the stack), T opens chat, / starts a command, L opens the advancements, F3 shows debug info, F1 hides the HUD and Esc opens the menu. In creative mode, double-tap Space to fly.
