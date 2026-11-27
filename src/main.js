@@ -30,7 +30,8 @@ import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass
 import { AmbientFX } from './ambientfx.js';
 import { Creatures } from './creatures.js';
 import { VoxelVolume } from './render/vibrant/voxels.js';   // Vibrant path (milestone a): voxel volume + ray-marched sun shadows
-import { VoxelShadowPass } from './render/vibrant/shadows.js';   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
+import { VoxelShadowPass } from './render/vibrant/shadows.js';
+import { PointLights } from './render/vibrant/lights.js';   // the nearest light blocks as traced point lights   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
@@ -153,6 +154,8 @@ class Game {
       this.vibShadow = new VoxelShadowPass(this, this.voxels, this.mobile ? 1 / 3 : 0.5); this.vibShadow.enabled = false;
       this.composer.insertPass(this.vibShadow, 0);
       this.world.uniforms.shadowTex.value = this.vibShadow.shadowRT.texture;
+      this.pointLights = new PointLights(this);
+      const wu = this.world.uniforms; wu.pLights.value = this.pointLights.pos; wu.pLightCol.value = this.pointLights.col; wu.vox.value = this.voxels.tex;
     }
     this.player = new Player(this);
     this.entities = new Entities(this);
@@ -244,7 +247,7 @@ class Game {
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.voxels?.refreshTable(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.voxels?.refreshTable(); this.pointLights?.refresh(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / ATLAS_ROWS, (c + 1) / COLS, 1 - r / ATLAS_ROWS]; }
   itemMesh(id, stack) {
@@ -650,7 +653,7 @@ class Game {
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn();
       u.vibOn.value = on ? 1 : 0;
-      if (on) this.voxels.update(this.mobile ? 3 : 6);
+      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); } else u.pLightN.value = 0;
     }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame

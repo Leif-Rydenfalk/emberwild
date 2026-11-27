@@ -107,6 +107,23 @@ uniform float grassR;
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
 // with a depth-aware 2x2 lookup so block edges stay crisp
 uniform float vibOn, shadowK; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
+// traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
+// short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
+uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN;
+float visTo(vec3 from, vec3 to){
+  vec3 ro = from - volMin, d = to - from; float len = length(d); vec3 rd = d / max(len, 1e-4);
+  ivec3 cell = ivec3(floor(ro)), goal = ivec3(floor(to - volMin)), stp = ivec3(sign(rd));
+  vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
+  tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
+  float T = 1.0;
+  for (int i = 0; i < 18; i++) {
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
+    if (cell == goal || T < 0.05) break;
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
+    T *= 1.0 - texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0).r;
+  }
+  return T;
+}
 // voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
 vec3 vibGI(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
@@ -355,9 +372,26 @@ void main() {
   float skyL = skyS >= 0.0 ? skyS : lt.x;
   float skyV = skyL * skyL * skyL;                            // sky visibility: occlusion matters (shade and interiors darker)
   vec3 blk = lt.yzw;
+  // the surface point snapped to the texture's texel grid on the face plane: all local light resolves in crisp
+  // 1/16-block pixels (no smooth circles)
+  if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
+  vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
+  vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
+  bool vibL = vibOn > 0.5 && vFog < 40.0;
+  vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
-    float h = clamp(1.0 - distance(vWorld, heldLight.xyz) / heldLight.w, 0.0, 1.0);
-    blk = max(blk, heldLightColor * h);
+    float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
+    if (vibL && h > 0.0) { h *= visTo(pT + Nf * 0.02, heldLight.xyz) * (0.35 + 0.65 * max(dot(Nf, normalize(heldLight.xyz - pT)), 0.0)); traced += heldLightColor * h * h * 2.8; anyL = true; }
+    else blk = max(blk, heldLightColor * h);
+  }
+  if (vibL) for (int i = 0; i < 8; i++) {
+    if (float(i) >= pLightN) break;
+    vec4 L = pLights[i]; float d = distance(pT, L.xyz);
+    if (d > L.w) continue;
+    anyL = true;
+    float f = 1.0 - d / L.w; f *= f;
+    float nl = 0.35 + 0.65 * max(dot(Nf, normalize(L.xyz - pT)), 0.0);
+    traced += pLightCol[i].rgb * f * nl * visTo(pT + Nf * 0.02, L.xyz) * 2.8;
   }
   blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
   float bmax = max(blk.r, max(blk.g, blk.b));
@@ -390,6 +424,9 @@ void main() {
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
 #endif
   vec3 giM = vib ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
+  // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
+  // the traced lights give the direct, shadowed, pixel-resolved light
+  if (anyL) bl = max(bl * 0.3, traced * (1.0 + 0.05 * sin(time * 9.0 + pT.x * 3.1 + pT.z * 2.3)));
   vec3 light = skyLight * skyV * sh * giM + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
@@ -534,7 +571,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };

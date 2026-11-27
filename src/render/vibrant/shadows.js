@@ -22,6 +22,7 @@ void main(){
   if (z >= 0.99999) { gl_FragColor = vec4(1.0, 1.0, 1.0, 1.0); return; }        // sky: lit, far
   vec4 h = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = h.xyz / h.w;
   vec3 n = normalize(cross(dFdx(P), dFdy(P))); if (dot(n, camPos - P) < 0.0) n = -n;
+  vec3 an3 = abs(n), ax = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3); P = mix(floor(P * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, P, ax);   // texel-snapped (crisp 1/16-block light)
   float dist = length(P - camPos) / 1024.0;
   vec2 enc = vec2(floor(dist * 255.0) / 255.0, fract(dist * 255.0));
   if (dot(n, keyDir) <= 0.0) { gl_FragColor = vec4(0.0, enc, 1.0); return; }      // facing away: no direct light anyway
@@ -73,6 +74,7 @@ void main(){
   if (z >= 0.99999) { gl_FragColor = vec4(1.0, 1.0, 1.0, 65000.0); return; }
   vec4 h = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = h.xyz / h.w;
   vec3 n = normalize(cross(dFdx(P), dFdy(P))); if (dot(n, camPos - P) < 0.0) n = -n;
+  vec3 an3 = abs(n), ax = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3); P = mix(floor(P * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, P, ax);   // texel-snapped (crisp 1/16-block light)
   float dist = length(P - camPos);
   vec3 ro = P + n * 0.03 - volMin;
   vec3 acc = vec3(0.0);

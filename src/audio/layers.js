@@ -131,7 +131,7 @@ export function baseBed(env, room = {}) {
     return { key: 'base', sample: 'loop_wind', level: 0.007 + size * 0.005 + (env.rain || 0) * 0.004, f: 280 + size * 500, rate: 0.75, synth: 'brown' };
   }
   const lv = (0.01 + alt * 0.05 + (/peak|mountain/.test(env.biome || '') ? 0.02 : 0) + (env.rain || 0) * 0.012 + (env.thunder || 0) * 0.02) * (0.4 + (env.open ?? 1) * 0.6) * w;
-  const cat = FORESTS.test(env.biome || '') ? 'amb_1' : alt > 0.25 || /peak|mountain/.test(env.biome || '') ? 'amb_0' : null;   // the synth's forest breeze, its mountain wind
+  const cat = null;      // the recorded wind first (the synth's winds stay the fallback while it loads: catalog.js CATALOG_FOR_BED)
   return { key: 'base', cat, sample: 'loop_wind', level: Math.max(BASE_MIN, lv), f: 1400 + alt * 3000, rate: 1, synth: 'pink' };
 }
 // the strongest few beds, always keeping flight's rush (it is the listener's own)
