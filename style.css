@@ -634,3 +634,12 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .title-screen .title-pop-row { display: flex; gap: calc(var(--gui) * 2px); }
 .title-screen .title-pop-input { flex: 1; font: inherit; padding: calc(var(--gui) * 2px); background: #000; color: #fff; border: var(--px) solid #888; }
 .title-screen .title-pop-note { opacity: 0.6; font-size: 0.85em; }
+/* touch: the hold timer under the finger (fills until a hold starts mining); no selection or callout anywhere */
+.t-holdring { position: fixed; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; pointer-events: none; opacity: 0; z-index: 3;
+  background: conic-gradient(rgba(255, 224, 138, 0.75) var(--hp, 0%), rgba(0, 0, 0, 0.25) 0); -webkit-mask: radial-gradient(circle, transparent 55%, #000 57%); mask: radial-gradient(circle, transparent 55%, #000 57%); }
+.t-holdring.go { opacity: 1; animation: holdfill var(--hold, 380ms) linear forwards; }
+@property --hp { syntax: '<percentage>'; inherits: false; initial-value: 0%; }
+@keyframes holdfill { to { --hp: 100%; } }
+body.touch, body.touch * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.touch input { -webkit-user-select: text; user-select: text; }
+html, body { touch-action: none; }
