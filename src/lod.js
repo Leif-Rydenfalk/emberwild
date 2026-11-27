@@ -253,7 +253,10 @@ export class Lod {
     // on slower machines (chunk streaming always 'busy'). The order (coarse first, then nearest) is what matters.
     this.throttled = false;
     // structures (real block silhouettes, lights) are background jobs after all terrain, nearest first
-    if (this.dim === 0 && this.workers.length) {
+    // ...but only once the near world is playable and chunk streaming is light: structure jobs re-plan whole towns
+    // and castles, and on an 8-core laptop they starved the chunk workers (Leif: 'why can't I enter another chunk')
+    const W = this.game.world, busy = !this.game.playing || (W?.stats?.inflight | 0) > (W?.workers?.length | 0) * 2;
+    if (this.dim === 0 && this.workers.length && !busy) {
       const sj = [];
       for (const nd of nodes) {
         if (nd.d > STRUCT_RANGE || nd.s / N > 64) continue;   // coarser tiles: whole regions of plans per job (minutes, 0.5 GB+)
