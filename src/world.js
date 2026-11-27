@@ -99,7 +99,7 @@ uniform float tier;
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
 ${CLOUD_FIELD}
 uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable pixel wave normals
-uniform float hfog, hfogH;
+uniform float hfog, hfogH, fogSky, wet;   // wet: 0..1 ground wetness (rain builds it, it dries after; main.js)
 uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter
 float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   // exponential height fog, integrated analytically along the view ray: thick in valleys and over water,
@@ -504,7 +504,23 @@ void main() {
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
   light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
+  // wet ground and puddles: exposed top faces darken and pick up a sky sheen; low patches (pixel noise on the
+  // block grid) become puddles with ripple rings while it rains
+  float puddle = 0.0;
+  if (wet > 0.01 && Nf.y > 0.5 && skyL > 0.93 && !(an > 1.5 && an < 2.5)) {
+    vec2 pq = floor(vWorld.xz * 4.0) / 4.0;
+    float pn = fract(sin(dot(floor(pq / 3.0), vec2(127.1, 311.7))) * 43758.5453) * 0.6 + fract(sin(dot(floor(pq * 0.5), vec2(269.5, 183.3))) * 43758.5453) * 0.4;
+    puddle = smoothstep(0.72 - wet * 0.25, 0.8 - wet * 0.25, pn) * wet;
+    t.rgb *= mix(1.0, 0.62, wet * 0.7) * mix(1.0, 0.75, puddle);
+  }
   vec3 c = t.rgb * light;
+  if (puddle > 0.0) {
+    vec3 Vd = normalize(vWorld - cameraPosition), Rr = reflect(Vd, vec3(0.0, 1.0, 0.0));
+    float fr = 0.04 + 0.96 * pow(1.0 - max(-Vd.y, 0.0), 5.0);
+    vec2 cell = floor(vWorld.xz * 2.0); float ph = fract(time * 0.8 + fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453));
+    float ring = step(abs(length(fract(vWorld.xz * 2.0) - 0.5) - ph * 0.45), 0.03) * (1.0 - ph) * wet;
+    c = mix(c, skyAtW(Rr), fr * puddle * 0.8) + vec3(ring * 0.15) * skyLight;
+  }
 #ifdef LV
 #if !defined(MOBILE) && !defined(CLASSIC)
   // leaves: sunlight through the canopy when looking toward the sun
@@ -568,10 +584,13 @@ void main() {
   // terrain (lod/shaders.js) uses, so chunks hand over to the LOD and the sky without a seam
   vec3 V = (vWorld - cameraPosition) / max(vFog, 1e-3);
   vec3 fc = fogColor + fogSun * pow(max(dot(V, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
+  // in open air the fog is the sky itself in this direction (gradient + the sun's glow), so terrain melts into
+  // the dome exactly at the horizon; under water, in lava or blind it stays the flat fog colour (fogSky = 0)
+  fc = mix(fc, skyAtW(V), fogSky);
   float haze = (1.0 - exp(-vFog / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((vWorld.y - SEA) / 220.0, 0.0, 1.0));
   // height fog / morning mist (open sky only, so caves stay clear); light shafts at low sun: the key light
   // in-scattered toward the sun (analytic, no raymarch)
-  float hf = CLASSIC_OFF ? hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x) : 0.0;
+  float hf = hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x);   // a few ALU: on every path (thin high up, denser in valleys / over water)
   fc += keyRad * pow(max(dot(V, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
   haze *= fogK;
   float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze) * (1.0 - hf);
@@ -649,7 +668,7 @@ export class World {
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
-      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off

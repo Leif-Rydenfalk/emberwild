@@ -15,6 +15,7 @@ import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
 import { CaveMood, MoodScape, setMoodBank } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
+import { Footwork, feelOf } from './audio/footwork.js';
 import { Emitters } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
@@ -49,7 +50,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -362,16 +363,16 @@ export class Audio {
   step(kind) {
     if (!this.ctx) return;
     const g = this.game, p = g?.player;
-    let fam = familyOfSound(kind), speed = 'walk';
+    let fam = familyOfSound(kind), feel = null, speed = 'walk';
     if (p?.pos && g.world) {
       const w = g.world, top = w.get(p.pos.x, p.pos.y + 0.05, p.pos.z), under = w.get(p.pos.x, p.pos.y - 0.2, p.pos.z);
       const dt = top > 0 ? BLOCKS[top] : null, du = under > 0 ? BLOCKS[under] : null;
-      if (dt && /carpet|snow_layer/.test(dt.name)) fam = familyOf(dt);
-      else if (du && du.sound === kind) fam = familyOf(du);
+      if (dt && /carpet|snow_layer|powder_snow/.test(dt.name)) { fam = familyOf(dt); feel = feelOf(dt, du); }
+      else if (du && du.sound === kind) { fam = familyOf(du); feel = feelOf(du); }
       speed = p.sneak ? 'sneak' : p.sprint ? 'sprint' : 'walk';
-      if (p.fallStart != null) { const h = p.fallStart - p.pos.y; if (h > 1.2) { this.land(fam, h); this.mute('place'); return; } }
+      if (p.fallStart != null) { const h = p.fallStart - p.pos.y; if (h > 1.2) { this.land(fam, h, feel); this.mute('place'); return; } }
     }
-    this.footStep(fam, { speed });
+    this.footStep(fam, { speed }, feel);
   }
   // the player's feet: left and right alternate, a little to each side and each its own pitch
   feetPos(side) {
@@ -379,16 +380,9 @@ export class Audio {
     const yaw = p.yaw || 0, rx = Math.cos(yaw), rz = -Math.sin(yaw);
     return { x: p.pos.x + rx * side * 0.22, y: p.pos.y + 0.05, z: p.pos.z + rz * side * 0.22 };
   }
-  footStep(fam, o = {}) {
-    this.foot ^= 1;
-    const side = this.foot ? 1 : -1;
-    materialSound(this, fam, 'step', { ...o, prio: 2, bus: 'player', pos: this.total() > 58 ? null : this.feetPos(side), pitch: (o.pitch || 1) * (this.foot ? 1.025 : 0.975) });   // never culled
-  }
-  land(fam, h) {
-    materialSound(this, fam, 'land', { height: h, pos: this.feetPos(-1), prio: 2, bus: 'player' });         // both feet: the second a moment later
-    this.later(this.now() + 0.03 + Math.random() * 0.02, () => materialSound(this, fam, 'land', { height: h * 0.8, pos: this.feetPos(1), pitch: 1.04, prio: 2, bus: 'player' }));
-    if (h > 3.5) { const v = this.voice(2, null, 0, Math.min(0.7, 0.2 + h * 0.05)); if (v) { this.osc(v, v.t, { f: 85, to: 40, dur: 0.18, w: 'sine', g: 0.6, env: 'perc' }); this.done(v); } }
-  }
+  // every step, jump, landing, strafe, pivot, stop, step-up and climb is modelled per foot and per block (footwork.js)
+  footStep(fam, o = {}, feel = null) { this.footwork.step(fam, feel, o); }
+  land(fam, h, feel = null) { this.footwork.land(fam, feel, h); }
   dig(kind) { if (this.ctx) { const r = this.blockAt(this.game?.mining, kind); materialSound(this, r.fam, 'dig', { pos: r.pos, bus: 'player' }); } }
   brk(kind) {
     if (!this.ctx) return;
@@ -665,13 +659,11 @@ export class Audio {
     // sneaking steps (the game only steps when walking)
     if (p.sneak && p.onGround && !p.flying && p.walkDist !== undefined) {
       const k = Math.floor(p.walkDist / 1.6);
-      if (this.sneakStep >= 0 && k !== this.sneakStep) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { speed: 'sneak' }); }
+      if (this.sneakStep >= 0 && k !== this.sneakStep) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { speed: 'sneak' }, feelOf(BLOCKS[b])); }
       this.sneakStep = k;
     } else this.sneakStep = -1;
-    // a scuff when you stop walking
-    const hs = Math.hypot(p.vel?.x || 0, p.vel?.z || 0);
-    if (p.onGround && !p.flying && this.hsWas > 0.1 && hs < 0.025) { const b = game.world?.get(p.pos.x, p.pos.y - 0.2, p.pos.z); if (b > 0) this.footStep(familyOf(BLOCKS[b]), { vol: 0.045, pitch: 0.88, speed: 'sneak' }); }
-    this.hsWas = hs;
+    // jumps, landings, stops, pivots, step-ups and climbing (per foot, per block)
+    try { this.footwork.watch(game, BLOCKS); } catch (e) { if (!this.footErr) { this.footErr = true; console.error('audio footwork', e); } }
     // swimming: one stroke sound per stroke (the synth's water)
     if (p.inWater && !p.onGround) {
       this.swimDist = (this.swimDist || 0) + Math.hypot(p.vel?.x || 0, p.vel?.y || 0, p.vel?.z || 0);

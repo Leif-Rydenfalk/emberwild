@@ -55,6 +55,23 @@ float cellDensity(sampler2D mk, vec2 c){
   float a = texelFetch(mk, ivec2(mod(c, 256.0)), 0).r, b = texelFetch(mk, ivec2(mod(c + vec2(41.0, 17.0), 256.0)), 0).r;
   return mix(a, b, 0.5 + 0.5 * sin(cphase + cfh(floor(c / 3.0)) * 6.2832));
 }`;
+const FAR_F_SRC = () => `
+uniform sampler2D cmask; uniform vec2 cmoff; uniform float cdrift, ccover, ccell, cfade, golden;
+uniform vec3 top, horizon, sunDir, sunCol, cloudLit, cloudShade;
+varying vec3 vW;
+\${TONE_GLSL}
+\${CLOUD_FIELD}
+\${SKY_AT}
+void main(){
+  vec3 V = vW - cameraPosition; float hd = length(V.xz);
+  if (hd < cfade * 0.7) discard;                                    // the box layer is here
+  vec2 c = floor(vec2(vW.x + cdrift, vW.z) / ccell);
+  float m = cellDensity(cmask, c + cmoff), cv = ccover - stormAt(vec2((c.x + 0.5) * ccell - cdrift, (c.y + 0.5) * ccell)) * 0.42;
+  if (m <= cv) discard;
+  vec3 col = mix(cloudShade, cloudLit, cameraPosition.y < vW.y ? 0.62 : 1.0) + vec3(1.5, 0.55, 0.3) * golden * 0.5;
+  float f = 1.0 - exp(-hd / (${FAR_R.toFixed(1)} * 0.42));
+  gl_FragColor = vec4(ewOut(mix(col, skyAt(normalize(V)), clamp(f, 0.0, 1.0))), 1.0);
+}`;
 // Volumetric clouds (Cloud Style 'volumetric', the Vibrant default): a short raymarch through the low cloud band
 // (y 330..440) at a quarter of the screen resolution (an eighth on phones), per-pixel jittered start (blue-noise-
 // like hash, new each frame) and linear upsampling; density = the live cloud field (the mask sampled smoothly,
@@ -114,6 +131,11 @@ void main(){
   }
   gl_FragColor = o;
 }`;
+// Far clouds: the same cells continue as one flat textured plane per layer out to ~4 km (the box layer covers the
+// near part), cell-exact (same mask, fronts, morphing), underside-shaded from below, faded into the sky colour of
+// their direction by distance: the cloud deck reaches the horizon for one draw and a few ALU per sky pixel.
+const FAR_R = 4200.0;
+const FAR_V = `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
 const CLOUD_V = `
 uniform sampler2D cmask; uniform vec2 cbase, cmoff; uniform float cdrift, ccover, cy, ccell, cthick, ctower;
 attribute vec2 cell;
@@ -421,6 +443,12 @@ export class Sky {
     this.u2 = Object.assign({}, this.u, { cy: { value: 520 }, ccell: { value: 24 }, cthick: { value: 2 }, ctower: { value: 0 }, cmoff: { value: new THREE.Vector2(97, 53) }, cbase: { value: new THREE.Vector2() }, cdrift: { value: 0 }, ccover: { value: 0.78 }, cfade: { value: 24 * CLOUD_GRID * 0.5 - 24 } });
     this.clouds2 = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u2, vertexShader: CLOUD_V, fragmentShader: CLOUD_F, side: THREE.FrontSide }));
     this.clouds2.frustumCulled = false; this.clouds2.renderOrder = 1; this.clouds2.name = 'clouds-high'; scene.add(this.clouds2);
+    // far flat continuation of both layers
+    const farF = FAR_F_SRC().replace('${TONE_GLSL}', TONE_GLSL).replace('${CLOUD_FIELD}', CLOUD_FIELD).replace('${SKY_AT}', SKY_AT);
+    this.farClouds = [this.u, this.u2].map((uu, i) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(FAR_R * 2, FAR_R * 2), new THREE.ShaderMaterial({ uniforms: uu, vertexShader: FAR_V, fragmentShader: farF, side: THREE.DoubleSide }));
+      m.rotation.x = -Math.PI / 2; m.frustumCulled = false; m.renderOrder = 1; m.name = i ? 'clouds-far-high' : 'clouds-far'; scene.add(m); return m;
+    });
   }
   // kept for main.js: the box clouds need no pre-pass (the raymarched layer drew its render target here)
   // volumetric clouds into the low-res target (Cloud Style 'volumetric'), every frame
@@ -527,9 +555,11 @@ export class Sky {
       u.cbase.value.set(Math.floor((cam.position.x + drift) / CLOUD_CELL) - half, Math.floor(cam.position.z / CLOUD_CELL) - half);
       u.ccover.value = 0.62;   // fair weather: ~40 % cloud; the storm field closes the sky locally (CLOUD_FIELD)
       this.liveWeather(cam);
+      u.cy.value += ((330 - Math.min(1, this.frontAt(cam.position.x, cam.position.z)) * 45) - u.cy.value) * 0.01;   // the deck sinks under a storm
       const u2 = this.u2, d2 = u2.cdrift.value = (this.u.time.value * 0.8 + 7000) % (24 * CLOUD_MASK);   // high layer: faster wind aloft, another region of the mask
       u2.cbase.value.set(Math.floor((cam.position.x + d2) / 24) - half, Math.floor(cam.position.z / 24) - half);
       u2.ccover.value = 0.8 - this.weather.rain * 0.25;
+      if (this.farClouds) { this.farClouds[0].position.set(cam.position.x, u.cy.value + 0.02, cam.position.z); this.farClouds[1].position.set(cam.position.x, u2.cy.value + 0.02, cam.position.z); }
     }
     // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
     // (lit cloud tops stay at or under 1.0 so they never trip the glow; the silver lining near the sun may)
@@ -635,10 +665,18 @@ export class Sky {
       const sd = u.sunDir.value, nm = this._air?.name || '', dim = u.realm.value;
       const humid = /swamp|mangrove|river|jungle|rainforest|bamboo|lake|ocean|beach/.test(nm) ? 1.6 : /desert|badlands|savanna|mesa/.test(nm) ? 0.35 : 1;
       const mist = dim === 0 && sd.x > 0 ? (1 - THREE.MathUtils.smoothstep(sd.y, 0.08, 0.45)) * THREE.MathUtils.smoothstep(sd.y, -0.2, -0.02) : 0;
-      const night = u.night.value * 0.35, rain = this.weather.rain || 0;
+      const night = u.night.value * 0.35, rain = this.localRain ?? (this.weather.rain || 0);
+      // rain pulls the fog in (light rain moderately, storms much closer) and it rises out of the valleys; after rain
+      // a light mist lingers in the low ground for a few minutes; eased so walking into a storm cell is smooth
+      const dt = Math.min(0.1, this._fogT ? u.time.value - this._fogT : 0.016); this._fogT = u.time.value;
+      this._wetFog = (this._wetFog || 0) + (rain - (this._wetFog || 0)) * Math.min(1, dt * 0.25);
+      this._after = Math.max(0, Math.max((this._after || 0) - dt / 240, this._wetFog > 0.3 ? 1 : 0) * (rain > 0.1 ? 0 : 1) + (rain > 0.1 ? 0 : 0));
+      if (rain > 0.1) this._after = 1;
       const k = dim === 0 ? 1 : 0.5;
-      wu.hfog.value = (0.0022 + 0.009 * mist * humid + 0.002 * night * humid + 0.004 * rain) * k;
-      wu.hfogH.value = dim === 0 ? 38 - 24 * mist : 60;
+      const wf = this._wetFog, storm = this.frontAt ? this.frontAt(this.game?.camera?.position.x ?? 0, this.game?.camera?.position.z ?? 0) : 0;
+      const after = rain > 0.1 ? 0 : (this._after || 0);
+      wu.hfog.value = (0.0022 + 0.009 * mist * humid + 0.002 * night * humid + wf * (0.008 + 0.014 * Math.min(1, storm)) + 0.005 * after) * k;
+      wu.hfogH.value = dim === 0 ? (38 - 24 * mist) * (1 - after * 0.5) + wf * 60 : 60;
     }
     if (wu.windOff) { wu.windOff.value.copy(u.windOff.value); wu.stormBias.value = u.stormBias.value; wu.cphase.value = u.cphase.value; }
     if (wu.cmask) { wu.cmask.value = u.cmask.value; wu.cdrift.value = u.cdrift.value; wu.ccover.value = u.ccover.value; wu.cy.value = u.cy.value; wu.cshadow.value = u.cloudOn.value > 0.5 && this.cloudStyle !== 'off' ? 0.55 * (1 - 0.5 * (this.weather.rain || 0)) : 0; }

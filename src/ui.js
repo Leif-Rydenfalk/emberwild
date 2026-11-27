@@ -545,7 +545,8 @@ export class UI {
     if (withContents && stack.items?.length && this.isBundle(stack)) h += this.containerView(stack);
     if (stack.items?.length) h += this.qualityBar(stack);
     if (fam === 'books') h += this.bookLines(stack);
-    h += this.statRows(stack, d, knows);
+    // classic numbers only: the thing's own stats without its aura (the mystical part is told in words below)
+    h += this.statRows(stack, statDef({ ...stack, ess: undefined, aura: undefined, units: undefined }) || d, knows);
     // state, every effect in words, the unit that comes out first, a container's contents (src/tiplines.js)
     h += renderLines(itemLines(stack, d, { now: this.game.ticks | 0 }));
     // flasks and tipped arrows read through the shared lines
@@ -558,8 +559,9 @@ export class UI {
   statRows(st, d, knows) {
     const base = ITEMS[st.id] || {}, p = this.game.player, rows = [];
     const same = (() => {   // what it would replace: the worn piece of its slot, or the held thing of its kind
-      if (d.armor) { const w = p.armor?.[d.armor.slot]; return w && w !== st ? statDef(w) : null; }
-      const h = p.held?.(); if (!h || h === st) return null; const hd = statDef(h);
+      const plain = (x) => statDef({ ...x, ess: undefined, aura: undefined, units: undefined });   // classic numbers on both sides
+      if (d.armor) { const w = p.armor?.[d.armor.slot]; return w && w !== st ? plain(w) : null; }
+      const h = p.held?.(); if (!h || h === st) return null; const hd = plain(h);
       return hd && ((d.tool && hd.tool === d.tool) || (!d.tool && d.damage && hd.damage && !hd.tool)) ? hd : null;
     })();
     const arrow = (v, b, cls = '') => { if (!(b > 0) || !(v > 0)) return ''; const r = v / b; return r > 1.01 ? `<span class="up${cls}">▲</span>` : r < 0.99 ? `<span class="down${cls}">▼</span>` : ''; };

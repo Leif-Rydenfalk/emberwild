@@ -12,7 +12,6 @@ import { EFFECTS } from './effects.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
 import { stageOf, shelfLife, STAGES, DAY } from './magic/freshness.js';
-import { whisperFactors, powerFactors } from './magic/whisper.js';
 import { ASPECTS } from './magic/aspects.js';
 import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
 import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount, capacityOf, isCrate } from './stacking.js';
@@ -50,18 +49,25 @@ export function effectLine(key, level = 1, ticks = 0, chance = 1, prefix = '  ')
   const fx = EFFECTS[key], p = Math.round((chance ?? 1) * 100);
   return { text: `${prefix}${fx?.glyph || '•'} ${key.replace(/_/g, ' ')}${level > 1 ? ' ' + roman(level) : ''}${ticks ? ' ' + secs(ticks) : ''}${p < 100 ? ` (${p}%)` : ''}`, color: fx?.bad ? BAD : GOOD };
 }
-// the aura / essence an item carries, in words: its strongest aspects and what they do to the item
+// the aura / essence an item carries (Leif: "don't show stuff like +1 damage when things are haunted"): never
+// numbers, a word or two with its mood, its strength told by the glyph (◦ faint, • clear, ● strong, ✦ overwhelming)
+export const ASPECT_WORDS = {
+  nourish: 'hearty', warmth: 'warm to the touch', chill: 'cold as stone', ward: 'steadfast', swift: 'light in the hand', haste: 'quick',
+  might: 'eager to strike', frailty: 'brittle', mend: 'soothing', decay: 'restless, stirs with the dead', poison: 'bitter', sight: 'clear-sighted',
+  breath: 'smells of the sea', levity: 'feather-light', luck: 'lucky', light: 'faintly bright', dark: 'shadowed', binding: 'binding',
+  cleanse: 'clean', lore: 'remembers', life: 'alive with green', comfort: 'homely',
+};
+const strengthGlyph = (v) => (v >= 0.25 ? '✦' : v >= 0.08 ? '●' : v >= 0.02 ? '•' : '◦');
+const MOODS = { haunted: { text: 'Haunted', color: '#9a7ad8' }, cursed: { text: 'Cursed', color: '#c04a6a' }, blessed: { text: 'Blessed', color: '#ffe08a' }, deep: { text: 'From the deep', color: '#6a7ad8' } };
 function essenceLines(ess, prefix = '') {
   if (!ess || typeof ess !== 'object') return [];
   const L = [], a = ess.a || {}, top = Object.entries(a).filter(([, v]) => v > 0).sort((x, y) => y[1] - x[1]).slice(0, 3);
-  if (top.length) L.push({ text: `${prefix}≈ ${top.map(([k, v]) => `${k} ${(v * 100).toFixed(v < 0.01 ? 2 : 1)}`).join(', ')}`, color: ASPECTS[top[0][0]]?.color || NOTE });
-  const wf = whisperFactors(a), pf = powerFactors(ess), f = { dur: (wf?.dur ?? 1) * (pf?.dur ?? 1), spd: (wf?.spd ?? 1) * (pf?.spd ?? 1), dmg: (wf?.dmg ?? 1) * (pf?.dmg ?? 1) };
-  const parts = [['dur', 'durability'], ['spd', 'speed'], ['dmg', 'damage']].filter(([k]) => Math.abs(f[k] - 1) >= 0.005).map(([k, w]) => ({ t: `${pct(f[k])} ${w}`, good: f[k] > 1 }));
-  for (const x of parts) L.push({ text: `${prefix}  ${x.good ? '▲' : '▼'} ${x.t}`, color: x.good ? GOOD : BAD });
-  if (ess.p > 0) L.push({ text: `${prefix}  power ${Math.round(ess.p * 100)}${ess.pol ? `, ${ess.pol > 0 ? 'bright' : 'dark'} ${Math.abs(Math.round(ess.pol * 100))}` : ''}`, color: NOTE, dim: true });
+  const mood = MOODS[ess.o]; if (mood) L.push({ text: `${prefix}${strengthGlyph(top[0]?.[1] || 0.05)} ${mood.text}`, color: mood.color });
+  for (const [k, v] of top) L.push({ text: `${prefix}${strengthGlyph(v)} ${ASPECT_WORDS[k] || k}`, color: ASPECTS[k]?.color || NOTE, cls: 'mystic' });
+  if (ess.p > 0) L.push({ text: `${prefix}${strengthGlyph(ess.p / 3)} humming with power${ess.pol ? (ess.pol > 0 ? ', bright' : ', dark') : ''}`, color: NOTE, dim: true, cls: 'mystic' });
   return L;
 }
-const ORIGIN = { cave: 'from a cave', deep: 'from the deep', place: 'made at home', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
+const ORIGIN = { haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'made at home', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
 // freshness of one item (fr) of kind id: stage word and days left in it
 function freshText(id, fr, now) {
   const span = shelfLife(id); if (!fr || !(span > 0) || span === Infinity) return null;

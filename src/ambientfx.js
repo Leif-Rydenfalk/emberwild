@@ -77,10 +77,10 @@ export class AmbientFX {
     // weather: snowflakes in cold biomes (from the sky, 6-24 blocks around), rain splashes on the ground
     if (rain > 0.1 && w.dim === 0) {
       if (cold) for (let k = n(3 * rain); k-- > 0;) this.add(px + (rnd() - 0.5) * 40, py + 6 + rnd() * 10, pz + (rnd() - 0.5) * 40, 0, -0.02, 0, col(0xf2f4ff), 7, 0.04, 0.06, 2);
-      else for (let k = n(1.5 * rain); k-- > 0;) {
+      else for (let k = n(5 * rain); k-- > 0;) {   // many tiny splash droplets
         const x = px + (rnd() - 0.5) * 30, z = pz + (rnd() - 0.5) * 30, top = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 20) : -1e9;
         if (!(top > -1e8) || Math.abs(top - py) > 14) continue;
-        this.add(x, top + 1.02, z, (rnd() - 0.5) * 0.04, 0.05, (rnd() - 0.5) * 0.04, col(0xb8c8e0), 0.35, 0.03, 0.9, 0);
+        this.add(x, top + 1.02, z, (rnd() - 0.5) * 0.04, 0.04, (rnd() - 0.5) * 0.04, col(0xb8c8e0), 0.3, 0.014, 0.9, 0);
       }
     }
     // embers above fires, torches, forges; moths at lights at night

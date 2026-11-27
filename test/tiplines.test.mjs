@@ -12,7 +12,7 @@ test('weapons and tools: every enchantment in words with its level, curses in re
   const L = T.effectLines(sword, ITEMS[sword.id]);
   assert.match(txt(L), /Keen Edge III — \+2 damage/); assert.match(txt(L), /Endurance II — wears 3× slower/);
   assert.equal(L.find(l => /Keen/.test(l.text)).color, '#d8b0ff');
-  assert.match(txt(L), /might/); assert.ok(L.some(l => /▲ \+\d+% damage/.test(l.text) && l.color === T.GOOD), 'what the essence does to it');
+  assert.match(txt(L), /eager to strike/); assert.ok(!L.filter(l => l.cls === 'mystic').some(l => /\d/.test(l.text)), 'the aura in words, never numbers (Leif)');
   const S = T.stateLines(sword, ITEMS[sword.id], {});
   assert.match(txt(S), /⚒ 200\/250/); assert.match(txt(S), /from a cave/);
   assert.equal(T.enchantLine('curse_vanish', 1).color, T.BAD);
@@ -31,7 +31,7 @@ test('a stack of individuals: per-unit freshness counted, the first out and the 
   const S = txt(T.stateLines(st, ITEMS[id], { now }));
   assert.match(S, /4 fresh · 3 stale · 2 spoiled/);
   const R = T.runLines(st, ITEMS[id], { now });
-  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /fresh \(\d+d\)/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /life/);
+  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /fresh \(\d+d\)/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /alive with green/);
   assert.match(txt(R), /\+1 more kind below/);
 });
 
@@ -74,4 +74,13 @@ test('charms: what they give while carried, in words', () => {
   const L = T.charmLines({ id: B.stick, n: 1, charm: { fx: [['swift', 1], ['luck', 2, 0, 0.5]], when: 'while worn' } }, ITEMS[B.stick]);
   assert.match(L[0].text, /❖ while worn/); assert.match(txt(L), /swift/); assert.match(txt(L), /luck II \(50%\)/);
   assert.deepEqual(T.charmLines({ id: B.stick, n: 1 }, ITEMS[B.stick]), []);
+});
+
+test('haunted things: a mood word in cold violet and strength by glyph, never "+1 damage"', () => {
+  const st = { id: B.iron_sword, n: 1, dmg: 0, ess: { v: 1, o: 'haunted', t: 2, a: { dark: 0.24, decay: 0.08, might: 0.06 } } };
+  const L = T.effectLines(st, ITEMS[st.id]), t = txt(L);
+  assert.match(t, /● Haunted/); assert.equal(L.find(l => /Haunted/.test(l.text)).color, '#9a7ad8');
+  assert.match(t, /● shadowed/); assert.match(t, /● restless, stirs with the dead/); assert.match(t, /• eager to strike/);
+  assert.ok(!/%|\+\d|▲|▼/.test(t), 'no percentages, no plus numbers, no arrows');
+  assert.match(txt(T.stateLines(st, ITEMS[st.id], {})), /from a haunted place/);
 });

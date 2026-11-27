@@ -790,3 +790,59 @@ test('no played sound and no mob is a bare oscillator: each has a recording or a
   for (const food of ['crunchy', 'soft', 'meat', 'soup']) assert.ok(MAN[SAMPLED.eat({ food }).l[0][0]], food);
   assert.equal(SAMPLED.eat({ drink: true }).l[0][0], 'drink_gulp'); assert.equal(SAMPLED.burp({}).l[0][0], 'eat_swallow');
 });
+
+// ---------------------------------------------------------------- footwork per foot and per block
+import { footPlan, feelOf, FEELS, MOVES, TEX } from '../src/audio/footwork.js';
+test('footwork: every block maps to jump, land, step, strafe, pivot, settle, step-up and climb sounds from real recordings', async () => {
+  for (const d of blocks()) {
+    const fam = familyOf(d), feel = feelOf(d);
+    for (const mv of MOVES) for (const o of [{}, { speed: 'sprint' }, { speed: 'sneak' }, { dir: 'side' }, { dir: 'back' }, { height: 1 }, { height: 9 }]) {
+      const p = footPlan(fam, feel, mv, o);
+      assert.ok(p.hits.length >= 1, `${d.name} ${mv}`);
+      for (const h of p.hits) { assert.ok(h.layers.length, `${d.name} ${mv} layers`); for (const [n] of h.layers) assert.ok(MAN[n], `${d.name} ${mv}: ${n} is a CC0 recording`); }
+    }
+  }
+  // each material jumps differently
+  const sig = f => JSON.stringify(footPlan(f, null, 'jump').hits[0].layers.map(([n, r]) => [n, +r.toFixed(2)]));
+  const fams = Object.keys(TEX), sigs = new Set(fams.map(sig));
+  assert.ok(sigs.size >= fams.length - 2, `distinct jump sounds: ${sigs.size} of ${fams.length}`);
+  for (const f of Object.keys(FAMILIES)) assert.ok(TEX[f], 'texture for ' + f);
+  // both feet: left then right on a jump and a landing; a heavy landing has the body, debris and a thud
+  const j = footPlan('grass', null, 'jump'); assert.deepEqual(j.hits.map(h => h.foot), [-1, 1]);
+  const l = footPlan('stone', null, 'land', { height: 8 }), lf = l.hits.filter(h => h.action === 'land');
+  assert.deepEqual(lf.map(h => h.foot), [-1, 1]); assert.ok(lf[1].at - lf[0].at >= 0.03 && lf[1].at - lf[0].at <= 0.09, 'feet 40-80 ms apart');
+  assert.ok(l.hits.some(h => h.action === 'body') && l.hits.some(h => h.action === 'debris'), 'body and debris on a heavy landing');
+  assert.ok(!footPlan('stone', null, 'land', { height: 0.5 }).hits.some(h => h.action === 'debris'), 'a light tap has no debris');
+  assert.ok(footPlan('stone', null, 'land', { height: 8 }).hits[0].vol > footPlan('stone', null, 'land', { height: 0.5 }).hits[0].vol * 2, 'heavier by height');
+  // heel-toe on hard ground, a slide on a strafe, sprint harder
+  assert.ok(footPlan('stone', null, 'step').hits[0].layers.some(x => x[3] > 0.02), 'heel then toe');
+  assert.ok(footPlan('grass', null, 'step', { dir: 'side' }).hits[0].noise.length, 'strafe slides');
+  assert.ok(footPlan('stone', null, 'step', { speed: 'sprint' }).hits[0].vol > footPlan('stone', null, 'step').hits[0].vol);
+  // blocks with their own feel
+  const F = n => feelOf(BLOCKS[B[n]], BLOCKS[B.oak_planks]);
+  assert.equal(F('honey_block'), 'honey'); assert.equal(F('gel_block'), 'gel'); assert.equal(F('ashsoil'), 'soulsand');
+  assert.equal(F('farmland'), 'farmland'); assert.equal(F('farmland_wet'), 'wetfarm'); assert.equal(F('white_carpet'), 'carpetwood'); assert.equal(F('scaffold'), 'scaffold');
+  assert.equal(feelOf(BLOCKS[B.white_carpet], BLOCKS[B.stone]), 'carpet'); assert.equal(feelOf({ name: 'powder_snow' }), 'powder');
+  for (const k of Object.keys(FEELS)) assert.notDeepEqual(footPlan(FEELS[k].fam, k, 'jump').hits[0].layers, footPlan(FEELS[k].fam, null, 'jump').hits[0].layers, k + ' sounds like itself');
+  // in the engine: a jump, a small hop landing, a strafe, a pivot, a stop, a step-up, a ladder; all within the budget
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const events = { h: {}, on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { for (const f of this.h[e] || []) f(...x); } };
+  let ground = 64; const lad = { x: 5 };
+  const world = { get: (x, y, z) => (Math.floor(x) === lad.x && y >= 64 && y < 70 ? B.ladder : Math.floor(y) < ground ? B.sand : 0), skyExposed: () => true };
+  const player = { pos: { x: 0, y: 64, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, onGround: true, fallStart: null };
+  const game = { player, world, events, entities: { list: [] } };
+  a.attach(game);
+  const fw = a.footwork, frame = () => { ctx.currentTime += 0.05; fw.watch(game, BLOCKS); a.pump(); };
+  const made = () => a.made;
+  frame(); let m = made();
+  player.onGround = false; player.vel.y = 0.42; frame(); assert.ok(made() > m, 'jump take-off'); m = made();
+  player.pos.y = 65.2; player.vel.y = 0; frame(); frame(); player.pos.y = 64; player.onGround = true; frame(); frame(); assert.ok(made() > m, 'a small hop lands'); m = made();
+  player.vel.x = 0.2; player.vel.z = 0; a.step('sand'); assert.ok(made() > m, 'strafe step'); frame(); m = made();
+  player.vel.x = 0; frame(); assert.ok(made() > m, 'stopping settles'); m = made();
+  for (let k = 0; k < 4; k++) { player.yaw += 0.6; frame(); } assert.ok(made() > m, 'pivot on the spot'); m = made();
+  ground = 65; player.pos.y = 64.5; frame(); assert.ok(made() > m, 'step up a slab'); m = made();
+  player.pos.x = 5.5; player.pos.y = 64.5; player.onGround = false; frame(); for (let k = 0; k < 6; k++) { player.pos.y += 0.2; frame(); }
+  assert.ok(made() > m, 'climbing a ladder');
+  check('footwork');
+});

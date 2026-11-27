@@ -18,3 +18,4 @@ import './ai/brain.js'; // mob brains: classic goals, sight/hearing/memory, A* p
 import './ai/more.js';  // fliers' 3D paths, fish schools, wolf packs, head look, spacing, knockback recovery, SERVICES.nav
 import './populate.js'; // chunk-generation herds kept with their chunk, bats in caves
 import './bestiary.js'; // bog bodies, grave knights, bone riders, burrowers, glow crawlers, deep stalker, deer, boar, birds, owls, fireflies, elites
+import './haunt.js';    // haunted making: crafted gear rolls bonus enchantments / special effects, stronger with haunted things carried and the home field

@@ -29,6 +29,7 @@ import { Sky, Particles, litAt, openLight, lightRGBAt } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
 import { AmbientFX } from './ambientfx.js';
 import { Creatures } from './creatures.js';
+import { Rain } from './rain.js';   // instanced rain streaks
 import { VoxelVolume } from './render/vibrant/voxels.js';   // Vibrant path (milestone a): voxel volume + ray-marched sun shadows
 import { VoxelShadowPass } from './render/vibrant/shadows.js';
 import { PointLights } from './render/vibrant/lights.js';   // the nearest light blocks as traced point lights
@@ -99,7 +100,9 @@ class Game {
       if (m.refreshed) { this.settings = m.settings; this.settingsRefreshed = true; try { localStorage.removeItem('ew-aq'); localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }   // adaptive quality starts again from its best level
     }
     const canvas = document.getElementById('c');
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    // antialias: MSAA on the default framebuffer: Performance mode renders straight to the canvas, so its edges are
+    // multisampled there (Leif: "the aliasing is extreme"); the composer path renders into its own targets
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
     // HDR (post.js): scene shaders write linear radiance into the composer's half-float target; the grade
     // tonemaps and encodes. three's own tone mapping + sRGB output only act on what renders straight to the
@@ -153,7 +156,7 @@ class Game {
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
     this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
-    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this);
+    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this); this.rain = new Rain(this);
     { // Vibrant render path: the voxel volume and the low-res shadow pass ahead of the scene (off unless Graphics: Vibrant)
       this.voxels = new VoxelVolume(this);
       this.vibShadow = new VoxelShadowPass(this, this.voxels, this.mobile ? 1 / 3 : 0.5); this.vibShadow.enabled = false;
@@ -375,7 +378,18 @@ class Game {
   // while frames run long. Scale never drops below 0.75 of the player's own scale.
   applyQuality() {
     const s = this.settings, q = this.perf?.quality() || { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28 };
-    const scale = +(s.scale * Math.max(0.5, q.scaleMul)).toFixed(3);   // HDR round: down to half the player's scale when the GPU is behind
+    // Performance mode: device pixels (DPR, capped at 1.5) and never below 0.85 of that; the optimizer sheds render
+    // distance, far-terrain range, leaves and particles first (below). Looks modes: down to half when behind.
+    const pm = this._perfMode, lvl = this.perf?.adaptOn ? (this.perf?.adaptive?.level ?? 0) : 0;
+    const dpr = pm ? Math.min(1.5, (typeof window !== 'undefined' && window.devicePixelRatio) || 1) : 1;
+    const scale = +(s.scale * dpr * Math.max(pm ? 0.85 : 0.5, q.scaleMul)).toFixed(3);
+    if (pm) {
+      const shed = Math.max(0, lvl - 1);
+      this.world.rd = Math.max(5, s.rd - shed);                                   // nearer chunks first
+      this.lod?.setRange?.([1, 1, 0.75, 0.6, 0.5, 0.4, 0.35, 0.3][Math.min(7, lvl)] * ({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1));
+      this.world.uniforms.leafFast.value = lvl >= 3 || s.leaves === 'fast' ? 1 : 0;
+      if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, lvl >= 4 ? 300 : 800);
+    } else this.world.rd = s.rd;
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
@@ -700,17 +714,23 @@ class Game {
     const under = p.headInWater, lava = BLOCKS[this.world.get(cam.position.x, cam.position.y, cam.position.z)]?.fluid === 'lava';
     if (under) { const wf = this.sky.waterFog(L.daylight, this.world.skyLightAt(cam.position.x, cam.position.y, cam.position.z)); u.fogColor.value.copy(wf.col); u.fogNear.value = wf.near; u.fogFar.value = wf.far; const su = this.sky.u; su.top.value.copy(wf.col); su.horizon.value.copy(wf.col); su.sunCol.value.setRGB(0, 0, 0); this.sky.starU.fade.value = 0; this.sky.sun.visible = this.sky.moon.visible = this.sky.sunGlow.visible = false; }   // the sky through water is the water itself   // biome water colour, 20-30 blocks clear by day (sky.js waterFog)
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
-    else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
+    u.fogSky.value = under || lava || this.world.dim !== 0 ? 0 : 1;   // open-air fog = the sky gradient (world.js)
+    if (under || lava) {} else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
     if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
     if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1 && this.settings.cloudStyle !== 'volumetric';   // volumetric: the raymarched layer replaces the boxes
-    if (this.sky.clouds2) this.sky.clouds2.visible = this.sky.clouds.visible && this.settings.cloudStyle !== 'fast';   // Options: fast clouds = the low layer only   // no sky layer through water, lava or blindness
+    if (this.sky.clouds2) this.sky.clouds2.visible = this.sky.clouds.visible && this.settings.cloudStyle !== 'fast';
+    if (this.sky.farClouds) { this.sky.farClouds[0].visible = this.sky.clouds.visible; this.sky.farClouds[1].visible = this.sky.clouds2.visible; }   // the deck continues to the horizon   // Options: fast clouds = the low layer only   // no sky layer through water, lava or blindness
     this.perf?.lap('sky');
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
-    if (sight < 1) { u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
+    if (sight < 1) { u.fogSky.value = 0; u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
     try { this.ambientFx?.update(dt); } catch (e) { /* never break a frame */ }
+    try { this.rain?.update(dt); } catch (e) { /* never break a frame */ }
+    { // ground wetness: builds over ~a minute of local rain, dries over a few minutes after
+      const r = this.world.dim === 0 ? (this.sky?.localRain ?? 0) : 0, wv = u.wet.value;
+      u.wet.value = Math.max(0, Math.min(1, wv + (r > 0.1 ? dt / 60 * Math.min(1, r * 1.5) : -dt / 200))); }
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
@@ -728,6 +748,8 @@ class Game {
       this.sunLight.color.copy(u.keyRad.value); this.sunLight.intensity = Math.PI; this.sunLight.position.copy(u.keyDir.value);
     }
     this.scene.background = null;
+    // built-in materials (mobs, items, decor) fog like the terrain: the same colour and distances
+    { const f = this.scene.fog || (this.scene.fog = new THREE.Fog(0xffffff, 80, 128)); f.color.copy(u.fogColor.value); f.near = u.fogNear.value; f.far = Math.max(u.fogNear.value + 1, u.fogFar.value); }
     // a torch (or anything glowing) in either hand lights the space around you
     if (u.heldLight) {
       const h0 = p.held(), h1 = p.offhand?.[0], lv = Math.max((h0 && BLOCKS[h0.id]?.light) || 0, (h1 && BLOCKS[h1.id]?.light) || 0);
