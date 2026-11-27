@@ -34,6 +34,8 @@ export const BUDGET = 63;
 export const BUS = { player: 1.7, sfx: 1.25, mob: 1.0, amb: 3.2, weather: 3.2, music: 1, ui: 0.85 };
 // looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-24..-20 dBFS)
 export const BED_LIFT = 3.5;
+// a static make-up gain after the limiter (it replaced the glue compressor's loudness; 0.7 x 1.4 keeps the -1 dBFS ceiling under full scale)
+const MAKEUP = 1.4;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 19, MUSIC_CAP = 20, BED_CAP = 56;
@@ -63,18 +65,18 @@ export class Audio {
     const step = (name, f) => { try { f(); return true; } catch (e) { this.initErrors.push(name + ': ' + (e?.message || e)); try { globalThis.window?.__ewErr?.('audio', 'init ' + name + ': ' + (e?.message || e)); } catch {} console.error('audio init', name, e); return false; } };
     try { this.ctx = new AC(); } catch (e) { this.initErrors.push('context: ' + e.message); try { globalThis.window?.__ewErr?.('audio', 'init context: ' + e.message); } catch {} return; }
     const c = this.ctx, g = (v) => { const n = this.mk('gain'); n.gain.value = v; return n; };
-    // the core graph: master <- limiter <- glue compressor <- muffle (under water) <- buses
+    // the core graph: master <- soft clip <- brickwall limiter <- mix sum (no compression) <- muffle (under water) <- buses
     const core = step('master', () => {
-      this.master = g(this.vol); this.master.connect(c.destination);
-      this.limiter = this.mk('comp'); this.limiter.threshold.value = -1.5; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
+      this.master = g(this.vol * MAKEUP); this.master.connect(c.destination);
+      this.limiter = this.mk('comp'); this.limiter.threshold.value = -1; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.05;   // a transparent brickwall: only rare peaks
       // a soft clip after the limiter: nothing ever goes past full scale, it rounds instead of cracking
-      this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = (i / 512 - 1) * 1.6; cv[i] = Math.tanh(x) / Math.tanh(1.6); } this.clip.curve = cv; this.clip.oversample = '2x';
+      this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1, m = Math.abs(x); cv[i] = m <= 0.85 ? x : Math.sign(x) * (0.85 + 0.15 * Math.tanh((m - 0.85) / 0.15)); }   // linear (transparent) up to -1.4 dBFS, then a soft knee this.clip.curve = cv; this.clip.oversample = '2x';
       this.limiter.connect(this.clip); this.clip.connect(this.master);
-      this.comp = this.mk('comp'); this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 2.2; this.comp.attack.value = 0.01; this.comp.release.value = 0.3;
+      this.comp = this.mk('gain');                                       // the mix sum: no glue compression (Leif: levels must not pump when other sounds play)
       this.comp.connect(this.limiter);
       this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
       this.sfxBus = g(1); this.sfxBus.connect(this.muffle);           // world sounds: player actions, world SFX, mobs (software bus gains)
-      this.ambBus = g(1); this.ambBus.connect(this.muffle);           // ambience and weather (ducked under breaks and combat)
+      this.ambBus = g(1); this.ambBus.connect(this.muffle);           // ambience and weather (static: never ducked)
       this.musicFade = g(1); this.musicFade.connect(this.comp);
       this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
       this.uiBus = g(1); this.uiBus.connect(this.comp);                // UI: dry and unmuffled
@@ -116,7 +118,7 @@ export class Audio {
     }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
     step('expose', () => { this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer }; globalThis.__emberwildAudio = this; });
   }
-  setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
+  setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v * MAKEUP; }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
   now() { return this.ctx ? this.ctx.currentTime : 0; }
   buf(k) { return this.bufs[k] || this.bufs.white; }
@@ -387,7 +389,7 @@ export class Audio {
   brk(kind) {
     if (!this.ctx) return;
     const xp = this.game?._xpAt, at = xp ? { x: Math.floor(xp[0]), y: Math.floor(xp[1]), z: Math.floor(xp[2]) } : this.game?.mining;
-    const r = this.blockAt(at, kind); materialSound(this, r.fam, 'break', { pos: r.pos, bus: 'player' }); this.duckAmb(0.55, 0.35);
+    const r = this.blockAt(at, kind); materialSound(this, r.fam, 'break', { pos: r.pos, bus: 'player' });
   }
   place(kind) {
     if (!this.ctx || this.muted.place) return;
@@ -572,18 +574,10 @@ export class Audio {
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
   }
-  // sidechain-style: the ambience dips under a break (and longer under combat), then comes back
-  duckAmb(depth = 0.55, hold = 0.35) {
-    if (!this.ctx || this.paused || !this.ambBus) return;
-    const t = this.ctx.currentTime, g = this.ambBus.gain, base = t < (this.duckUntil || 0) ? 0.5 : 1;
-    g.cancelScheduledValues(t); g.setTargetAtTime(base * depth, t, 0.02); g.setTargetAtTime(base, t + hold, 0.25);
-  }
-  // in a fight the world steps back: ambience ducks for a few seconds
-  combat() {
-    if (!this.ctx || this.paused) return;
-    const t = this.ctx.currentTime; this.duckUntil = t + 3;
-    this.ambBus.gain.setTargetAtTime(0.5, t, 0.15); this.ambBus.gain.setTargetAtTime(1, t + 3, 1.2);
-  }
+  // no ducking anywhere (Leif: "why does the volume of sounds change when other sounds play? That's not realistic"):
+  // a fight only marks the time (the breath quickens, moods hold off); no bus or bed gain moves
+  duckAmb() {}
+  combat() { if (this.ctx) this.duckUntil = this.ctx.currentTime + 3; }
   // which Aetherplant impulse suits the place (REVERB_IR_NAMES order)
   irPreset(game, pr, rp) {
     const dim = game.world?.dim | 0, site = game.underAmbience, e = this.ambience.env;

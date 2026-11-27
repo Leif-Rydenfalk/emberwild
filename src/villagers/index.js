@@ -16,7 +16,7 @@
 import { BLOCKS, BY_NAME as B } from '../blocks.js';
 import { AI, system, SERVICES } from '../registry.js';
 import { FOLK_STATE as S, makeFolk, Gossip, spawnFolk, dress, takeJob, restockDue, folkPhase, folkEntity, FOLK_HOOKS, isBedFoot, gossipV, tradeRep, simpletonRoll } from '../mobs/folk.js';
-import { restock, needsRestock } from '../trades.js';
+import { restock, needsRestock, PROFESSIONS } from '../trades.js';
 import { nearestMob, wander } from '../mobs/hostile.js';
 import { freshNeeds, tickNeeds, chooseAction, isGuard } from './needs.js';
 import { fieldAt, rankPlaces, decideSettle, SETTLE_MIN, HAMLET_AT, survivorChance, survivorRoll } from './settle.js';
@@ -610,7 +610,13 @@ function populate(g, s, slots) {
     const v = makeFolk(Math.imul((s.id.length + 7) * 31 + hashKey(sl.key), 2654435761) >>> 0, null, s.id);
     v.townKey = sl.key; v.n = freshNeeds(v.seed); v.inv = { wood: 0, stone: 0, raw: 0 };
     if (sl.role === 'worker') { v.econJob = sl.job; v.bld = sl.b?.i; setProfession(v, sl.job === 'merchant' ? STALL_PROF[sl.b.i % STALL_PROF.length] : (ECON_JOBS[sl.job]?.prof || null)); v.work = sl.spot.slice(); v.want = null; }
-    else { v.townRole = sl.role; v.spot = sl.spot; v.patrol = sl.patrol || null; v.homeSpots = sl.home || null; if (sl.role === 'child') v.baby = true, v.grow = Infinity; if (sl.role === 'guard') v.guard = true; if (TOWN_PROF[sl.role]) setProfession(v, TOWN_PROF[sl.role]); }
+    else {
+      v.townRole = sl.role; v.spot = sl.spot; v.patrol = sl.patrol || null; v.homeSpots = sl.home || null;
+      if (sl.role === 'child') { v.baby = true; v.grow = Infinity; }
+      else if (sl.role !== 'guard' && simpletonRoll(v.seed)) v.simple = true;                        // a nitwit: no trade, the green robe
+      else setProfession(v, TOWN_PROF[sl.role] || PROFESSIONS[v.seed % PROFESSIONS.length]);        // everyone else has a trade to offer
+      if (sl.role === 'guard') v.guard = true;
+    }
     s.folk.push(v);
     try { spawnFolk(g, v, at); } catch (e) { /* headless */ }
   }
@@ -731,6 +737,16 @@ function shaftLeg(g, site) {
   if (!up) return null;
   const m = site.centre || [site.x, site.y, site.z];
   return [...line(m, [top.x, top.y, top.z]), ...line([top.x, top.y, top.z], up.from), ...line(up.from, up.to)];
+}
+// a lived-in homestead (structures 'homestead' with living): a small settlement whose folk the folk system seeds,
+// one per bed (two at least), with their trades from the stations in the house
+function homestead(g, p) {
+  const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
+  if (!st || (st.kind || st.type) !== 'homestead' || !st.living || st.town || hyp(st.x - p.pos.x, st.z - p.pos.z) > 64) return;
+  const id = 'stead:' + st.id; if (S.settlements[id]) return;
+  const y = st.y ?? groundAt((a, b, c) => g.world.get(a, b, c), st.x, st.z, p.pos.y + 24);
+  if (!(y > -Infinity)) return;
+  const s = newSettlement(g, id, [st.x, y + 1, st.z], Math.min(28, st.r || 22)); s.seeded = false; s.vx.kind = 'homestead';
 }
 // towns below (src/plan3d): their records carry a town in the same format (holds, fungus villages, lake docks)
 function underTowns(g, p) {
@@ -1031,6 +1047,13 @@ function think(g, s, v, e, E) {
 }
 AI.folk = (E, e, c) => {
   const v = e.folk; if (!v) return base(E, e, c);
+  // a player close by: they stop, look at them and now and then greet (a nod, a murmur); not when afraid or asleep
+  if (c.dist < 3.2 && !(v.trading > c.game.ticks) && !e.mesh?.rotation?.x && v.act?.name !== 'flee' && v.act?.name !== 'defend' && !v.fearful && !e.vai?.threat) {
+    c.face(c.dx, c.dz);
+    const ai = e.vai || (e.vai = {});
+    if (!(ai.greet > c.game.ticks)) { ai.greet = c.game.ticks + 400 + (v.fid % 200); e.attackAnim = 4; c.game.audio?.mob?.('hearthfolk', 'idle', c.dist); c.game.events?.emit?.('folk', 'greet', v); }
+    return { mx: 0, mz: 0 };
+  }
   const t0 = now();
   let r = null;
   try { r = live(E, e, c, c.game, v); } finally { const dt = now() - t0, P = meter(c.game); P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs; }
@@ -1039,7 +1062,7 @@ AI.folk = (E, e, c) => {
 };
 
 // ---------- hooks into trade (mobs/folk.js) ----------
-FOLK_HOOKS.rep = (s) => (s?.vx ? repBonus(s.vx.prosperity) : 0);
+FOLK_HOOKS.rep = (s, v) => { if (s?.vx?.econ && v?.offers) applyEconDemand(s.vx.econ, v); return s?.vx ? repBonus(s.vx.prosperity) : 0; };   // the town's shortages on the offers (bounded), then the classic price
 FOLK_HOOKS.restock = (s, v) => restocked(s, v);
 // a fearful survivor, or a ruin not yet woken to trading, will not trade
 FOLK_HOOKS.canTrade = (s, v) => !(v.fearful || (s?.dormant && (s.vx?.dorm?.stage ?? 0) < 2));
@@ -1049,8 +1072,7 @@ FOLK_HOOKS.trade = (s, v, g) => {
   const vx = vxOf(s, g?.ticks || 0);
   vx.trades = (vx.trades || 0) + 1; vx.boost = Math.min(0.25, (vx.boost || 0) + 0.01); vx.realm[pkey(g)] = true;
   if (vx.econ) { vx.econ.coin += 2; vx.econ.sold++; }
-  reportLight(g, LIGHT.trade, s.bell, 'trade');
-  g?.events?.emit?.('trade', s.id, v);                  // the arc counts trades by this event
+  reportLight(g, LIGHT.trade, s.bell, 'trade');        // (the 'trade' event the arc counts comes from ui.js tradeScreen)
 };
 
 // every realm's strength (per player key): it is light for the world arc and how well its places hold
@@ -1091,6 +1113,7 @@ export const villagersSystem = system({
     if (isTown(st) && (st.town || tr) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 160) townSettlement(g, tr ? { ...st, town: tr } : st);
     else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
     if (g.ticks % 40 === 13) underTowns(g, p);              // and towns below (src/plan3d)
+    if (g.ticks % 40 === 15) homestead(g, p);              // and a lived-in homestead: its people, one to a bed
     // on the server this system ticks once per player: the settlements are shared and run once a game tick
     if (VS.lastTick === g.ticks) { VS.sysT0 = 0; const dt0 = now() - t0; P.ms += dt0; P.tickMs += dt0; return; }
     VS.lastTick = g.ticks;

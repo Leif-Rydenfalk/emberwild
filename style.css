@@ -602,3 +602,9 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .hud.fx-gloom .vignette { background: radial-gradient(ellipse at center, transparent 35%, rgba(0, 0, 0, 0.75)); animation: gloompulse 3s ease-in-out infinite; }
 @keyframes gloompulse { 50% { opacity: 0.7; } }
 .hud.fx-poison .vignette { background: radial-gradient(ellipse at center, transparent 62%, rgba(40, 90, 20, 0.28)); }
+/* the pantry: warm and fresh food glows (food never goes off) */
+.bundle-tip .bt.food.w3 { box-shadow: 0 0 calc(var(--gui) * 3px) #ffb070cc; } .bundle-tip .bt.food.w2 { box-shadow: 0 0 calc(var(--gui) * 2px) #ffc89099; } .bundle-tip .bt.food.w1 { box-shadow: 0 0 calc(var(--gui) * 2px) #a8f0a066; }
+.bundle-tip .bt.food .fw { position: absolute; right: 0; top: 0; font-style: normal; font-size: 0.6em; color: #ffd0a0; text-shadow: var(--outline); }
+/* the wheel's selection inside a container */
+.bundle-tip .bt.sel { outline: calc(var(--px) * 1.5) solid #ffe08a; box-shadow: 0 0 calc(var(--gui) * 3px) #ffd88aaa; z-index: 1; }
+.held-name.sel-pop { color: #ffe8b0; }

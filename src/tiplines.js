@@ -11,7 +11,7 @@ import { ITEMS, BY_NAME } from './blocks.js';
 import { EFFECTS } from './effects.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
-import { stageOf, shelfLife, STAGES, DAY } from './magic/freshness.js';
+import { stageOf, shelfLife, STAGES, STAGE_TINT } from './magic/freshness.js';
 import { ASPECTS } from './magic/aspects.js';
 import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
 import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount, capacityOf, isCrate } from './stacking.js';
@@ -68,11 +68,11 @@ function essenceLines(ess, prefix = '') {
   return L;
 }
 const ORIGIN = { haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'made at home', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
-// freshness of one item (fr) of kind id: stage word and days left in it
+// freshness of one item (fr) of kind id: only ever good news (Leif: food never goes off): still steaming, warm, fresh
 function freshText(id, fr, now) {
   const span = shelfLife(id); if (!fr || !(span > 0) || span === Infinity) return null;
-  const { stage, x } = stageOf(id, fr, now), left = Math.max(0, (Math.floor(x) + 1 - x) * span / DAY);
-  return { stage, text: `${STAGES[stage]}${stage < 3 ? ` (${left < 1 ? '<1' : Math.round(left)}d)` : ''}`, color: ['#a8f0a0', '#e0d080', '#c09050', '#8a6a3a'][stage] };
+  const { stage } = stageOf(id, fr, now); if (stage >= 3) return null;
+  return { stage, text: STAGES[stage], color: STAGE_TINT[stage] };
 }
 
 export function stateLines(st, d, ctx = {}) {
@@ -83,8 +83,8 @@ export function stateLines(st, d, ctx = {}) {
   const runs = st.units ? unitsOf(st) : null;
   if (runs && runs.some(u => u.fr)) {
     const by = [0, 0, 0, 0]; for (const u of runs) { const t = freshText(st.id, u.fr, now); if (t) by[t.stage] += u.n; }
-    const parts = by.map((n, k) => n ? `${n} ${STAGES[k]}` : '').filter(Boolean);
-    if (parts.length) L.push({ text: `❀ ${parts.join(' · ')}`, color: by[2] || by[3] ? BAD : by[1] ? '#e0d080' : GOOD });
+    const parts = by.slice(0, 3).map((n, k) => n ? `${n} ${STAGES[k]}` : '').filter(Boolean);
+    if (parts.length) L.push({ text: `❀ ${parts.join(' · ')}`, color: STAGE_TINT[by.findIndex(n => n > 0)] || GOOD });
   } else { const t = freshText(st.id, st.fr, now); if (t) L.push({ text: `❀ ${t.text}`, color: t.color }); }
   const q = itemQuality(st), r = itemRarity(st);
   if (q !== null || r > 0) L.push({ text: [r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · '), color: RARITY_TEXT[r] });
@@ -148,6 +148,9 @@ export function contentLines(st, ctx = {}) {
     L.push({ text: `${label}: ${x.name || d.display || '?'}${x.n > 1 ? ' ×' + x.n : ''}${x.items ? ` (${leafCount(x)})` : ''}`, color: RARITY_TEXT[r] });
     L.push({ text: `  ${[cat, r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · ')}`, dim: true });
     for (const e of effectLines(x, d).slice(0, 4)) L.push({ ...e, text: '  ' + e.text });
+    // things with their own lines (pot food: what eating the next portion does) show them here too
+    const t = d.potion === undefined ? d.tipOf?.(x) : null;
+    if (t?.lines) for (const l of t.lines.slice(0, 6)) L.push({ ...l, color: l.color || t.tint, text: '  ' + l.text });
   };
   full(order[0], 'First'); if (order[1]) full(order[1], 'Next');
   if (order.length > 2) {

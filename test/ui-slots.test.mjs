@@ -223,7 +223,7 @@ test('bundles: left pours a held bundle into one (cap 64, rest stays held), righ
   assert.equal(ui.bundleCount(p.inv[1]), 8); assert.equal(ui.cursor, null, 'an emptied bundle on the hand disappears');
   assert.equal(ui.itemLoss, undefined);
 });
-test('bundles: shift pours into the first other bundle; double-click gathers all bundles; shift on a loose thing is a plain quick move', () => {
+test('bundles: shift pours into the first other bundle; double-click gathers all bundles; shift moves a loose thing into a matching bundle on the way', () => {
   const { ui, p } = makeGame(); ui.inventory();
   p.inv[0] = bundle([B.stick, 10]); p.inv[5] = bundle([B.feather, 7]);
   ui.clickSlot(p.inv, 5, ev({ shiftKey: true }));
@@ -235,7 +235,7 @@ test('bundles: shift pours into the first other bundle; double-click gathers all
   p.inv[0] = ui.cursor; ui.cursor = null;
   p.inv[9] = { id: B.wheat_seeds, n: 30 };
   ui.clickSlot(p.inv, 9, ev({ shiftKey: true }));
-  assert.equal(ui.bundleCount(p.inv[0]), 28, 'clicks never bundle by themselves'); assert.equal(p.inv[9], null); assert.ok(p.inv.slice(0, 9).some(s => s?.id === B.wheat_seeds));
+  assert.equal(p.inv[9], null); assert.equal(ui.bundleCount(p.inv[0]), 58, 'a shift-click moves into a matching bundle already in the hotbar (Leif)');
   assert.equal(ui.itemLoss, undefined);
 });
 
@@ -427,7 +427,7 @@ test('bundle icons: signature follows the top contents, their order, the fill st
   const st = bundle([B.red_flower, 10]); const c1 = ui.bundleCanvas(st); st.items[0].n = 11;
   assert.equal(ui.bundleCanvas(st), c1, 'composed once per signature');
   ui.showTip(bundle([B.red_flower, 10], [B.feather, 1]), new El('div'));
-  assert.match(ui.tooltip.innerHTML, /class="bundle-tip"/); assert.equal((ui.tooltip.innerHTML.match(/class="bt"/g) || []).length, 2); assert.match(ui.tooltip.innerHTML, /<i>10<\/i>/);
+  assert.match(ui.tooltip.innerHTML, /class="bundle-tip"/); assert.equal((ui.tooltip.innerHTML.match(/class="bt( sel)?"/g) || []).length, 2); assert.match(ui.tooltip.innerHTML, /<i>10<\/i>/);
 });
 
 test('pickup grouping: same items merge first, then a bundle holding them, then their family; a family bundle starts itself', () => {
@@ -693,7 +693,7 @@ test('options: a Music toggle beside the slider switches the generative symphoni
   game.playing = false; ui.close();
 });
 
-test('food: baskets hold food (soonest to spoil on top), crates hold baskets; pickup joins a basket but never makes one', async () => {
+test('food: baskets hold food (the warmest on top), crates hold baskets; pickup joins a basket but never makes one', async () => {
   const S = await import('../src/stacking.js'), { DAY } = await import('../src/magic/freshness.js');
   assert.equal(S.familyOf(B.bread), 'food'); assert.equal(S.familyOf(B.cooked_meat), 'food'); assert.equal(S.familyOf(B.wheat_seeds), 'seeds');
   const basket = { id: B.basket, n: 1, items: [] }, crate = { id: B.provision_crate, n: 1, items: [] };
@@ -701,8 +701,8 @@ test('food: baskets hold food (soonest to spoil on top), crates hold baskets; pi
   assert.ok(S.bundleAccepts(crate, basket)); assert.ok(!S.bundleAccepts(crate, { id: B.bread, n: 1 }));
   const { ui, p, game } = makeGame(); game.ticks = 40 * DAY;
   const fr = (age) => ({ t: game.ticks - age * DAY });
-  ui.bundlePut(basket, { id: B.bread, n: 4, fr: fr(1) }); ui.bundlePut(basket, { id: B.cooked_meat, n: 2, fr: fr(18) }); ui.bundlePut(basket, { id: B.bread, n: 2 });
-  assert.equal(basket.items[basket.items.length - 1].id, B.cooked_meat, 'the oldest food (soonest to spoil) is on top: eaten first');
+  ui.bundlePut(basket, { id: B.bread, n: 4, fr: fr(18) }); ui.bundlePut(basket, { id: B.cooked_meat, n: 2, fr: { t: game.ticks - 300 } }); ui.bundlePut(basket, { id: B.bread, n: 2 });
+  assert.equal(basket.items[basket.items.length - 1].id, B.cooked_meat, 'the warmest food is on top: eaten while it is warm');
   for (let i = 0; i < 64; i++) assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 1);
   assert.equal(ui.bundlePut(crate, { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] }), 0, 'a crate takes 64 baskets');
   p.inv[3] = basket; const before = S.leafCount(basket);
@@ -711,13 +711,14 @@ test('food: baskets hold food (soonest to spoil on top), crates hold baskets; pi
   assert.ok(!q.p.inv.some(x => x?.id === B.basket), 'no basket springs up on its own');
 });
 
-test('pantry view: soonest to spoil first with "eat next" lit, a freshness bar and effect badges; the basket icon shows its food', async () => {
+test('pantry view: the warmest first with "eat next" lit, a warm/fresh glow and effect badges; the basket icon shows its food', async () => {
   const { DAY } = await import('../src/magic/freshness.js');
   const { ui, p, game } = makeGame(); ui.inventory(); game.ticks = 40 * DAY;
-  p.inv[9] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 4, fr: { t: game.ticks - DAY } }, { id: B.cooked_meat, n: 2, fr: { t: game.ticks - 30 * DAY } }] };
+  p.inv[9] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 4, fr: { t: game.ticks - 30 * DAY } }, { id: B.cooked_meat, n: 2, fr: { t: game.ticks - 600 } }] };
   elFor(ui, p.inv, 9).onmouseenter(ev());
   const h = ui.tooltip.innerHTML;
-  assert.match(h, /bundle-tip pantry/); assert.match(h, /class="bt food next" data-k="1"/, 'the old meat is next'); assert.match(h, /class="fb"><u style="width:\d+%/);
+  assert.match(h, /bundle-tip pantry/); assert.match(h, /class="bt food w3 next" data-k="1"/, 'the steaming meat is next, glowing'); assert.match(h, /class="fw">♨/);
+  assert.match(h, /class="bt food w0" data-k="0"/, 'the old bread is plain: no glow, never brown');
   assert.match(ui.bundleSig(p.inv[9]), /^b32408:/); assert.ok(ui.bundleCanvas(p.inv[9]));
 });
 
@@ -901,4 +902,57 @@ test('options: the Performance / Looks switch sits first in Video and flips the 
   sw().onclick(); assert.equal(game.settings.mode, 'looks'); assert.equal(game.settings.vibrantPath, true); assert.equal(game.settings.quality, 'vibrant'); assert.match(sw().innerHTML, /Looks/);
   sw().onclick(); assert.equal(game.settings.mode, 'performance'); assert.equal(game.settings.shadows, 'off'); assert.equal(game.settings.look, 'classic');
   game.playing = false; ui.close();
+});
+
+test('pot food from a real pot: the tooltip lists what eating does (first portion and the next different one), in a container too', async () => {
+  const K = await import('../src/kitchen/install.js'); const { computeProfile } = await import('../src/kitchen/profile.js'); const { FLOWERS } = await import('../src/flora/plants.js');
+  K.install();
+  const good = computeProfile([{ id: B.carrot, n: 2 }, { id: B.skycrystal, n: 3 }], { water: 1 }).profile; void FLOWERS;
+  const bad = computeProfile([{ id: B.poisonous_potato, n: 2 }, { id: B.red_mushroom, n: 2 }], { water: 1 }).profile;
+  assert.ok(good.effects.length && bad.effects.length, 'the pot gives these effects');
+  const { ui } = makeGame();
+  const slush = { id: B.kitchen_slush, n: 5, food: good, dishes: [{ food: bad, n: 2 }, { food: good, n: 3 }] };
+  ui.showTip(slush, new El('div')); const h = ui.tooltip.innerHTML;
+  assert.match(h, /First \(×3\): [^<]*\+\d+ food, \+[\d.]+ saturation/); assert.match(h, /Next \(×2\)/);
+  for (const e of [...good.effects, ...bad.effects]) assert.match(h, new RegExp(e.key.replace(/_/g, '.?')), 'every effect named: ' + e.key);
+  assert.match(h, /color:#ff7a6a|color:#ff6a5a/, 'bad effects in red');
+  const plain = computeProfile([{ id: B.carrot, n: 2 }], { water: 1 }).profile;
+  if (!plain.effects?.length) { ui.showTip({ id: B.kitchen_slush, n: 1, food: plain }, new El('div')); assert.match(ui.tooltip.innerHTML, /no special effects/); }
+  ui.showTip({ id: B.food_bunch, n: 1, items: [{ id: B.bread, n: 2 }, slush] }, new El('div'));
+  assert.match(ui.tooltip.innerHTML, /First: [^<]*Slush/); assert.match(ui.tooltip.innerHTML, new RegExp(good.effects[0].key.replace(/_/g, '.?')), 'the slush inside a bunch shows its effects too');
+});
+
+test('shift-click and other quick moves fill a matching family container in the destination first (capacity respected)', () => {
+  const { ui, p } = makeGame(); const chest = new Array(27).fill(null); ui.chestScreen(chest);
+  chest[3] = { id: B.quiver, n: 1, items: [{ id: B.arrow, n: 60 }] }; chest[4] = { id: B.basket, n: 1, items: [{ id: B.bread, n: 1 }] };
+  p.inv[9] = { id: B.arrow, n: 10 }; p.inv[10] = { id: B.cooked_meat, n: 5 }; p.inv[11] = { id: B.dirt, n: 3 };
+  ui.clickSlot(p.inv, 9, ev({ shiftKey: true }));
+  assert.equal(stackCount(chest[3]), 64, 'the quiver fills to 64'); assert.ok(chest.some(s => s?.id === B.arrow && s.n === 6), 'the rest stacks beside it');
+  ui.clickSlot(p.inv, 10, ev({ shiftKey: true })); assert.equal(stackCount(chest[4]), 6, 'food into the basket');
+  ui.clickSlot(p.inv, 11, ev({ shiftKey: true })); assert.ok(chest.some(s => s?.id === B.dirt), 'no family: a plain stack');
+  ui.close();
+  // into the inventory from a chest: a seed pouch in the hotbar takes the seeds
+  const q = makeGame(); const ch = new Array(27).fill(null); q.p.inv[2] = { id: B.seed_pouch, n: 1, items: [{ id: B.wheat_seeds, n: 1 }] }; ch[0] = { id: B.pumpkin_seeds, n: 7 };
+  q.ui.chestScreen(ch); q.ui.clickSlot(ch, 0, ev({ shiftKey: true }));
+  assert.equal(stackCount(q.p.inv[2]), 8); assert.equal(ch[0], null); assert.equal(q.ui.itemLoss, undefined);
+});
+
+test('the wheel over a container picks the thing inside (nothing moves, no slot changes); taking and using take that one', async () => {
+  const { ui, p } = makeGame(); ui.inventory();
+  const tome = (name) => ({ id: B.written_book, n: 1, name, book: { v: 1, cat: 'lore', r: 0, q: 1, pages: ['x'] } });
+  p.inv[9] = { id: B.book_stack, n: 1, items: [tome('Ash Saga'), tome('The Kiln Song'), tome('Field Notes')] };
+  const snap = JSON.stringify(p.inv.map(s => s && s.items ? s.items.map(x => x.name) : s));
+  const el = elFor(ui, p.inv, 9); el.onmouseenter(ev());
+  el.onwheel(ev({ deltaY: 1 })); assert.equal(ui.selIndex(p.inv[9]), 1, 'wheel down: one deeper'); assert.equal(ui.nextOf(p.inv[9]).item.name, 'The Kiln Song');
+  assert.equal(JSON.stringify(p.inv.map(s => s && s.items ? s.items.map(x => x.name) : s)), snap, 'nothing moved');
+  assert.match(ui.tooltip.innerHTML, /class="bt spine r0 sel" data-k="1"/, 'the pick is lit in the contents view');
+  ui.clickSlot(p.inv, 9, ev({ button: 2 })); assert.equal(ui.cursor.name, 'The Kiln Song', 'right-click takes the picked one'); ui.clickSlot(p.inv, 20, ev());
+  // in the world: the wheel with a container in hand picks inside it and names it; the hand uses the pick
+  const q = makeGame(); q.p.sel = 0; q.p.inv[0] = { id: B.quiver, n: 1, items: [{ id: B.arrow, n: 5 }, { id: B.tipped_arrow, n: 2, dmg: 40 }, { id: B.glimmer_arrow ?? B.arrow, n: 3, name: 'Glim' }] };
+  assert.equal(q.ui.wheelHeld(1), true); assert.equal(q.p.sel, 0, 'the hotbar slot stays');
+  assert.equal(q.ui.nextOf(q.p.inv[0]).item.dmg, 40); assert.match(q.ui.hud.querySelector('.held-name').textContent, /Tipped Arrow ×2/);
+  const a = q.ui.quiverArrow(); assert.equal(a.dmg, 40, 'the bow draws the picked arrow');
+  // the pick is not part of what a thing is: multiplayer accounting ignores it
+  const { tally } = await import('../src/net/protocol.js');
+  assert.deepEqual([...tally([{ id: B.basket, n: 1, sel: 2, items: [] }])], [...tally([{ id: B.basket, n: 1, items: [] }])]);
 });

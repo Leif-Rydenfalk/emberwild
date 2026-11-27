@@ -79,7 +79,7 @@ export function waysideSite(st, gx, gz) {
   if (h(1) > 0.95) return null;
   for (let k = 0; k < 3; k++) {
     const x = Math.round(gx * C + 16 + h(2 + k) * (C - 32)), z = Math.round(gz * C + 16 + h(20 + k) * (C - 32)), c = g.col(x, z);
-    const bn = g.biomes[c.biome].name, u = h(40 + k), id = (gx * 31337 + gz * 7919 + 77) | 0, living = h(70) < 0.8;   // wayside homes and inns are mostly lived in
+    const bn = g.biomes[c.biome].name, u = h(40 + k), id = (gx * 31337 + gz * 7919 + 77) | 0, living = h(70) < 0.95;   // wayside homes, inns, towers and halls are mostly lived in
     if ((bn === 'beach' || parentBiome(bn) === 'beach' || /beach|shore/.test(bn)) && c.water < 0) { if (u < 0.3) return { type: 'wayside', kind: 'lighthouse', x, z, y: c.h, r: 12, foot: 14, id, living, gx, gz }; continue; }
     if (c.water >= 0 || c.h <= SEA || !BIOME_OK(bn)) continue;
     if (g._slope(x, z, c.h) > 3) continue;
@@ -89,9 +89,9 @@ export function waysideSite(st, gx, gz) {
     let kind;
     if (nearRoad) kind = pickW(u, [['inn', 22], ['waystation', 30], ['shrine', 25], ['homestead', 15], ['tower', 8]]);
     else if (nearWater) kind = pickW(u, [['fishing_hut', 40], ['homestead', 30], ['shrine', 10], ['waystation', 10], ['tower', 10]]);
-    else kind = pickW(u, [['homestead', 28], ['tower', 12], ['hall', 6], ['castle', 6], ['shrine', 10], ['waystation', 8], ['burned_farmstead', 2], ['plague_pit', 1], ['battlefield', 1.5], ['siege_camp', 1], ['desert_well', biomeGroup(bn) === 'desert' ? 12 : 0]]);
+    else kind = pickW(u, [['homestead', 28], ['tower', 12], ['hall', 6], ['castle', 6], ['shrine', 10], ['waystation', 8], ['burned_farmstead', 0.4], ['plague_pit', 0.2], ['battlefield', 0.3], ['siege_camp', 0.2], ['desert_well', biomeGroup(bn) === 'desert' ? 12 : 0]]);
     const s = { type: 'wayside', kind, x, z, y: c.h, r: 16, id, living, gx, gz };
-    if (kind === 'homestead') { s.vacant = h(71) < 0.12; s.living = !s.vacant && living; s.foot = 34; }
+    if (kind === 'homestead') { s.vacant = h(71) < 0.04; s.living = !s.vacant && living; s.foot = 34; }
     if (kind === 'castle') { s.size = 'small'; s.state = pickW(h(72), [['fallen', 10], ['occupied', Math.hypot(x, z) > 2500 ? 7 : 2], ['rebuilding', 13], ['held', 70]]); s.living = s.state === 'held'; s.foot = 45; s.r = 30; }
     if (kind === 'inn') s.foot = 30;
     if (kind === 'tower' || kind === 'hall') s.foot = 26;

@@ -259,6 +259,7 @@ export const SAMPLED = {
   xp: (o) => L([['orb', 1.15 * (0.55 + Math.random() * 0.7), 1]], 0.08 + Math.min(0.05, (o.size ?? 1) / 200), { bus: 'ui' }),   // classic: a bright chime, pitch 0.55-1.25
   level: () => L([['ui_confirm', 1, 1]], 0.16, { bus: 'ui' }),
   chapter: () => L([['ui_confirm', 0.85, 1]], 0.16, { bus: 'ui' }),
+  whisper: () => L([['mob_ghost', 0.8 + Math.random() * 0.15, 1]], 0.07, { bus: 'amb', lp: 2200 }),   // a soul's whisper (parity/souls.js): breathy, soft, through the room
   hurt: (o) => L([['hit_heavy', 0.92, 1]], 0.2 + Math.min(0.18, (o.size ?? 3) / 30)),
   hit: () => L([['hit', 1, 1]], 0.26),
   crit: () => L([['hit_heavy', 1.08, 1], ['ui_glass', 1.5, 0.12]], 0.3),

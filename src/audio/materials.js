@@ -113,31 +113,44 @@ function variant(f) {
 const ACT = {
   step:  { v: 0.075, d: 1, tex: 0.7, k: 0.55, ring: 0.3, lp: 0.9, grains: 1 },
   dig:   { v: 0.1, d: 0.8, tex: 1, k: 0.8, ring: 0.6, lp: 1.1, grains: 1 },
-  break: { v: 0.15, d: 1.5, tex: 1, k: 1, ring: 1, lp: 1, grains: 2 },
-  place: { v: 0.13, d: 0.9, tex: 0.6, k: 1.2, ring: 0.6, lp: 0.75, grains: 1 },
+  break: { v: 0.26, d: 1.5, tex: 1, k: 1, ring: 1, lp: 1, grains: 2 },
+  place: { v: 0.23, d: 0.9, tex: 0.6, k: 1.2, ring: 0.6, lp: 0.75, grains: 1 },
   land:  { v: 0.1, d: 1.2, tex: 0.6, k: 1.2, ring: 0.3, lp: 0.7, grains: 1 },
 };
 const PENTA = [1, 1.122, 1.26, 1.498, 1.682];
 // recorded samples first (assets/sfx), the synthesis below only until they have loaded
-const SAMPLE_VOL = { step: 0.2, dig: 0.34, break: 0.55, place: 0.45, land: 0.34 };   // breaks and places +5 dB (Leif: louder)
+const SAMPLE_VOL = { step: 0.2, dig: 0.4, break: 1.0, place: 0.8, land: 0.34 };   // breaks and places the most prominent player sounds (Leif: louder, bassy); a dig a little under its break
 function sampled(A, family, action, o) {
   const map = MATERIAL_SAMPLES[family]?.[action === 'land' ? 'place' : action];
   if (!A.bank || !map || !map.every(([n]) => A.bank.has(n))) return false;
   let vol = o.vol !== undefined ? o.vol * 2 : SAMPLE_VOL[action] || 0.2, rate = o.pitch || 1, lp = 0;
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; lp = 1800; rate *= 0.95; } else if (o.speed === 'sprint') { vol *= 1.2; rate *= 1.04; } }
   if (action === 'land') { const h = Math.min(12, o.height || 2); vol *= 0.6 + h * 0.08; rate *= 0.9; lp = 3500; }
-  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol, o.bus || 'sfx');
+  if (action === 'place' || action === 'break') rate *= 0.98 + Math.random() * 0.04;        // with the bank's own +-4%: about +-5%
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol, o.bus || 'sfx', { wet: action === 'place' || action === 'break' ? 0.18 : undefined });
   if (!v) return true;
   A.bank.layers(v, map, { rate, lp });
   punch(A, v, family, action);
   A.done(v);
   return true;
 }
-// the punch under a block being broken or set down: a short low thump (and a bright tick on a dig)
+// the body under a block being broken or set down: a short low thump (60-150 Hz, 40-80 ms) by material (stone,
+// wood and earth heavy and punchy; glass, leaves and wool lighter but still full) from the Aetherplant sub kick,
+// low-passed (filtered brown noise while it renders); and a crisp tick on a dig
 const SOFT = /^(wool|leaves|grass|plant|moss|snow|sand|soulsilt|cloudstone|water|fire)$/;
+const LIGHT = /^(glass|ice|crystal|leaves|plant|wool|moss|cloudstone|fire|water)$/;
+export const BODY = { stone: 90, duskstone: 80, cinder: 95, brick: 100, wood: 115, planks: 125, bamboo: 140, bone: 135, dirt: 80, gravel: 85, sand: 75, soulsilt: 70,
+  snow: 85, mud: 70, fungal: 90, metal: 110, glass: 145, ice: 130, crystal: 140, wool: 75, moss: 80, cloudstone: 85, leaves: 130, grass: 95, plant: 120, water: 70, lava: 65, fire: 110 };
+export function bodyOf(family, action) {
+  const light = LIGHT.test(family), f = BODY[family] || 95;
+  return { f, g: (light ? 0.55 : 1) * (action === 'break' ? 1 : 0.85), dur: action === 'break' ? 0.08 : 0.055 };
+}
 function punch(A, v, family, action) {
-  if (action === 'break' || action === 'place') A.osc(v, v.t, { f: SOFT.test(family) ? 95 : 120, to: 52, dur: action === 'break' ? 0.09 : 0.07, w: 'sine', g: SOFT.test(family) ? 0.35 : 0.6, att: 0.002, env: 'perc' });
-  else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.018, g: 0.25 });
+  if (action === 'break' || action === 'place') {
+    const b = bodyOf(family, action), kick = A.catalogBuffer?.('drum_0');
+    if (kick) A.sample(v, v.t, kick, { rate: (b.f / 95) * (0.95 + Math.random() * 0.1), g: b.g * 1.6, lp: Math.min(220, b.f * 1.8) });
+    else A.noise(v, v.t, { type: 'lowpass', f: b.f * 1.4, q: 0.7, dur: b.dur, buf: 'brown', g: b.g * 1.4, att: 0.002 });
+  } else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.018, g: 0.25 });
 }
 // the Aetherplant catalogue's material sounds: first for the bright, ringing families; for every family while
 // the recordings load
@@ -146,7 +159,7 @@ function catalogued(A, family, action, o, table) {
   const buf = catalogBuffer(A.ctx, CAT_BY_ID[`${MAT_ACT[action] || 'step'}_${i}`]); if (!buf) return false;
   let vol = (SAMPLE_VOL[action] || 0.2) * 1.1, rate = (o.pitch || 1) * (0.96 + Math.random() * 0.08);
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; rate *= 0.95; } else if (o.speed === 'sprint') vol *= 1.2; }
-  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol, o.bus || 'sfx'); if (!v) return true;
+  const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol, o.bus || 'sfx', { wet: action === 'place' || action === 'break' ? 0.18 : undefined }); if (!v) return true;
   A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); punch(A, v, family, action); A.done(v);
   return true;
 }
@@ -178,5 +191,6 @@ export function materialSound(A, family, action, o = {}) {
     const shards = family === 'glass' || family === 'ice';
     A.noise(v, t + 0.05 + Math.random() * 0.02, { type: shards ? 'bandpass' : bt, f: shards ? 3800 : bf * 0.8 * va.bf, q: shards ? 1.5 : bq, dur: shards ? 0.22 : dur * 1.2, grains: shards ? 6 : 3, gap: shards ? 0.03 : 0.022, g: 0.45, buf: m.buf || 'pink', rate: pitch * 0.95 });
   }
+  if (action === 'place' || action === 'break') punch(A, v, family, action);
   A.done(v);
 }

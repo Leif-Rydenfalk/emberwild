@@ -646,6 +646,9 @@ export const FRESHNESS = {
   ],
   defaultDays: 15,
   keep: { smoked: 4, dried: 4, salted: 4 },       // preserved: x4 on top
-  // per stage (fresh, stale, spoiled, rotten): hunger/saturation multiplier and effects [effect, level, ticks, chance]
-  eat: [{ mul: 1, fx: [] }, { mul: 0.9, fx: [] }, { mul: 0.7, fx: [['hunger', 1, 300, 0.3]] }, { mul: 0.4, fx: [['hunger', 1, 600, 0.6], ['poison', 1, 80, 0.2]] }],
+  // Leif 2026-11-27: "food shouldn't expire ... it should give a buff beyond baseline when it's fresh and warm".
+  // Classic nutrition is the floor forever; per stage (steaming, warm, fresh, plain) a bonus on top: extra saturation
+  // and a short pleasant effect [effect, level, ticks, chance]. Nothing spoils or rots.
+  eat: [{ mul: 1, sat: 1.2, fx: [['comfort', 1, 1200, 1], ['mend', 1, 100, 1]] }, { mul: 1, sat: 0.8, fx: [['comfort', 1, 800, 1]] }, { mul: 1, sat: 0.4, fx: [['nourishment', 1, 600, 1]] }, { mul: 1, sat: 0, fx: [] }],
+  steamTicks: 1200, warmTicks: 4800, freshDays: 1.5,   // just cooked (1 min), still warm (4 min), fresh (1.5 in-game days)
 };

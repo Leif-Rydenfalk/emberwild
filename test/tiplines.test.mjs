@@ -24,14 +24,14 @@ test('state: charges, temperature, cooked, deeds, quality and rarity names', () 
   assert.match(L, /⚡ 3 left/); assert.match(L, /hot/); assert.match(L, /♨ cooked/); assert.match(L, /4 blocks dug/); assert.match(L, /rare · masterwork/);
 });
 
-test('a stack of individuals: per-unit freshness counted, the first out and the next different one, then how many kinds more', () => {
-  const now = 100 * DAY, id = B.raw_meat ?? B.raw_iron;
-  const fr = (age) => ({ t: now - age * DAY });
-  const st = { id, n: 9, units: [{ ess: null, n: 3, fr: fr(15) }, { ess: { v: 1, o: 'wild', a: { life: 0.02 } }, n: 2, fr: fr(25) }, { ess: null, n: 4, fr: fr(1) }] };
+test('a stack of individuals: warm and fresh counted per unit (never stale), the first out and the next different one', () => {
+  const now = 100 * DAY, id = B.cooked_meat ?? B.bread;
+  const fr = (ticks) => ({ t: now - ticks });
+  const st = { id, n: 9, units: [{ ess: null, n: 3, fr: fr(30 * DAY) }, { ess: { v: 1, o: 'wild', a: { life: 0.02 } }, n: 2, fr: fr(DAY) }, { ess: null, n: 4, fr: fr(600) }] };
   const S = txt(T.stateLines(st, ITEMS[id], { now }));
-  assert.match(S, /4 fresh · 3 stale · 2 spoiled/);
+  assert.match(S, /4 still steaming · 2 fresh/); assert.ok(!/stale|spoiled|rotten/.test(S), 'food never goes off');
   const R = T.runLines(st, ITEMS[id], { now });
-  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /fresh \(\d+d\)/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /alive with green/);
+  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /still steaming/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /alive with green/);
   assert.match(txt(R), /\+1 more kind below/);
 });
 

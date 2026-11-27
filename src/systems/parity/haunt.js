@@ -67,7 +67,8 @@ export function hauntCraft(st) {
   let field = null, proc = 0;
   try { field = auraOf(g).at(p.pos.x, p.pos.y + 1, p.pos.z); } catch { field = null; }
   try { proc = processAt(g, p.pos.x, p.pos.y, p.pos.z, p, []).s || 0; } catch { proc = 0; }
-  const H = strengthOf(carryScore(carried), placeScore(field, proc));
+  let H = strengthOf(carryScore(carried), placeScore(field, proc));
+  for (const f of HOOKS.soulCraft || []) H = f(H);   // souls (souls.js) make making luckier too
   rollBonus(st, H, hauntedCarry(carried) || (field?.dark || 0) > 0.5);
 }
 // pushed on the first tick, so it runs after aura.js's own craft hook (which sets the stack's essence)

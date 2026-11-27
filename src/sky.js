@@ -58,11 +58,15 @@ float cellDensity(sampler2D mk, vec2 c){
 const FAR_F_SRC = () => `
 uniform sampler2D cmask; uniform vec2 cmoff; uniform float cdrift, ccover, ccell, cfade, golden;
 uniform vec3 top, horizon, sunDir, sunCol, cloudLit, cloudShade;
-varying vec3 vW;
+varying vec3 vQ; varying float vH;
 \${TONE_GLSL}
 \${CLOUD_FIELD}
 \${SKY_AT}
 void main(){
+  vec3 dir = normalize(vQ - cameraPosition);
+  if (abs(dir.y) < 1e-4) discard;
+  float tr = (vH - cameraPosition.y) / dir.y; if (tr <= 0.0) discard;
+  vec3 vW = cameraPosition + dir * tr;
   vec3 V = vW - cameraPosition; float hd = length(V.xz);
   if (hd < cfade * 0.7) discard;                                    // the box layer is here
   vec2 c = floor(vec2(vW.x + cdrift, vW.z) / ccell);
@@ -135,7 +139,12 @@ void main(){
 // near part), cell-exact (same mask, fronts, morphing), underside-shaded from below, faded into the sky colour of
 // their direction by distance: the cloud deck reaches the horizon for one draw and a few ALU per sky pixel.
 const FAR_R = 4200.0;
-const FAR_V = `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`;
+// drawn pulled in along the view ray to inside the camera's far plane (1000): the same direction on screen, so the
+// deck reads 4 km away without a deeper depth range
+// (the fragment re-finds its point on the cloud plane from the view ray, so the cells stay exact)
+const FAR_V = `varying vec3 vQ; varying float vH; void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vH = w.y;
+  vec3 d = w.xyz - cameraPosition; float l = length(d); vQ = cameraPosition + d * min(1.0, 940.0 / max(l, 1.0));
+  gl_Position = projectionMatrix * viewMatrix * vec4(vQ, 1.0); }`;
 const CLOUD_V = `
 uniform sampler2D cmask; uniform vec2 cbase, cmoff; uniform float cdrift, ccover, cy, ccell, cthick, ctower;
 attribute vec2 cell;
@@ -879,7 +888,27 @@ export class Particles {
     }
   }
   dust(x, y, z, tile, cols, n = 6) { this.chips(x - 0.5, y - 0.5, z - 0.5, tile, cols, n, null, 0.85); }
-  crit(x, y, z) { const c = new THREE.Color(1, 0.95, 0.7); for (let k = 0; k < 10; k++) this.add(x, y, z, (Math.random() - 0.5) * 0.25, Math.random() * 0.2, (Math.random() - 0.5) * 0.25, c, 0.45, 0.06, null, 0.2); }
+  crit(x, y, z) { const c = new THREE.Color(2, 1.8, 1.1); for (let k = 0; k < 16; k++) this.add(x, y, z, (Math.random() - 0.5) * 0.3, Math.random() * 0.24, (Math.random() - 0.5) * 0.3, c, 0.5, 0.07, null, 0.25, 1); }   // crit stars: bright, emissive
+  // soft blocks (dirt, sand, gravel, leaves, wool): a small dust puff in the block's own colour
+  puff(x, y, z, tile, cols, n = 8) {
+    const tc = tile % cols, tr = Math.floor(tile / cols), c = new THREE.Color(0.8, 0.8, 0.8);
+    for (let k = 0; k < n; k++) this.add(x + 0.5 + (Math.random() - 0.5) * 0.9, y + 0.3 + Math.random() * 0.5, z + 0.5 + (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.04, 0.01 + Math.random() * 0.02, (Math.random() - 0.5) * 0.04, c, 0.7 + Math.random() * 0.5, 0.16 + Math.random() * 0.08, [tc + 0.4, tr + 0.4], -0.02);
+  }
+  // pickaxe on stone or metal: a few hot sparks off the hit face (emissive, gravity, short)
+  sparks(x, y, z, face, n = 5) {
+    const c = new THREE.Color(2.2, 1.3, 0.5);
+    for (let k = 0; k < n; k++) this.add(x, y, z, (Math.random() - 0.5) * 0.14 + (face?.[0] || 0) * 0.08, Math.random() * 0.12 + 0.04, (Math.random() - 0.5) * 0.14 + (face?.[2] || 0) * 0.08, c, 0.25 + Math.random() * 0.2, 0.03, null, 0.9, 1);
+  }
+  // melee: small knockback chips off the mob, away from the hitter
+  knock(x, y, z, dx, dz, n = 6) {
+    const c = new THREE.Color(0.75, 0.12, 0.1);
+    for (let k = 0; k < n; k++) this.add(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.3, dx * 0.08 + (Math.random() - 0.5) * 0.06, Math.random() * 0.1, dz * 0.08 + (Math.random() - 0.5) * 0.06, c, 0.35 + Math.random() * 0.2, 0.05, null, 0.9);
+  }
+  // sword sweep: a pale arc of motes in front of the player
+  sweep(x, y, z, yaw) {
+    const c = new THREE.Color(1.6, 1.6, 1.5);
+    for (let k = 0; k < 16; k++) { const a = yaw + (k / 15 - 0.5) * 1.8, fx = -Math.sin(a), fz = -Math.cos(a); this.add(x + fx * 1.6, y, z + fz * 1.6, fx * 0.02, 0, fz * 0.02, c, 0.22, 0.07, null, 0, 1); }
+  }
   smoke(x, y, z) { const v = 0.25 + Math.random() * 0.2; this.add(x, y, z, (Math.random() - 0.5) * 0.01, 0.025, (Math.random() - 0.5) * 0.01, new THREE.Color(v, v, v), 1.4, 0.08, null, -0.05); }
   spark(x, y, z, color) {
     this.add(x, y, z, (Math.random() - 0.5) * 0.03, 0.04 + Math.random() * 0.03, (Math.random() - 0.5) * 0.03, new THREE.Color(color), 0.6, 0.05, null, 0.1);
@@ -911,7 +940,7 @@ export class Particles {
       // chips land on blocks and slide to a stop instead of falling through the world
       if (w && this.grav[i] > 0.5) {
         const b = w.get(nx, ny, nz);
-        if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
+        if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = this.vel[j + 1] < -0.05 ? -this.vel[j + 1] * 0.3 : 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
       }
       this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
       if (w?.uniforms && ((i + this._turn) & 7) === 0) { lightRGBAt(w, nx, ny, nz, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }   // 1/8 per frame

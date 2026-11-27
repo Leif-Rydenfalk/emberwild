@@ -262,7 +262,7 @@ function portionLines(prof, label) {
     L.push({ text: `  ${fx?.glyph || '•'} ${e.key}${e.level > 1 ? ' ' + e.level : ''} ${Math.round(e.ticks / 20)}s${pct < 100 ? ` (${pct}%)` : ''}`, color: fx?.bad ? FX_BAD : FX_GOOD });
   }
   if (prof.cures) L.push({ text: `  cures poison (${Math.round(prof.cures * 100)}%)`, color: FX_GOOD });
-  if (!(prof.effects || []).length && !prof.cures) L.push({ text: '  no effects', dim: true });
+  if (!(prof.effects || []).length && !prof.cures) L.push({ text: '  no special effects', dim: true });
   return L;
 }
 // the portion eaten first, then the next different one in line (a stack keeps every recipe's portions apart)

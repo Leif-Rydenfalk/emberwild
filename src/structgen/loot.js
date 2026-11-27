@@ -186,7 +186,7 @@ export function weather(stacks, r) {
   for (const s of stacks) {
     if (!s.text && (r() < 0.3 || out.length >= 5)) continue;
     const name = ITEMS[s.id]?.name;
-    if (FOOD.has(name)) { if (PERISHABLE.has(name) || r() < 0.3) out.push({ id: B.kitchen_slush ?? s.id, n: Math.max(1, s.n >> 1), slot: s.slot }); else out.push(Object.assign({}, s, { n: Math.max(1, s.n >> 1) })); continue; }
+    if (FOOD.has(name)) { if (PERISHABLE.has(name) && r() < 0.5) continue; out.push(Object.assign({}, s, { n: Math.max(1, s.n >> 1) })); continue; }   // food never spoils (Leif): an old chest just keeps less of it
     const d = ITEMS[s.id];
     if (d && d.durability) { out.push(Object.assign({}, s, { dmg: Math.min(d.durability - 1, Math.ceil(d.durability * (0.6 + r() * 0.37))) })); continue; }
     out.push(Object.assign({}, s, { n: s.text ? 1 : Math.max(1, Math.ceil(s.n * (0.3 + r() * 0.5))) }));

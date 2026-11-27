@@ -846,3 +846,26 @@ test('footwork: every block maps to jump, land, step, strafe, pivot, settle, ste
   assert.ok(made() > m, 'climbing a ladder');
   check('footwork');
 });
+
+// ---------------------------------------------------------------- a static mix: nothing ducks, nothing pumps
+test('a loud one-shot changes no bed or bus gain: no ducking, no glue compressor, only a -1 dBFS brickwall', () => {
+  let comps = 0; const cc = Ctx.prototype.createDynamicsCompressor; Ctx.prototype.createDynamicsCompressor = function () { comps++; return cc.call(this); };
+  const { a, ctx, check } = started(); Ctx.prototype.createDynamicsCompressor = cc;
+  assert.equal(comps, 1, 'one dynamics node: the limiter'); assert.equal(a.limiter.threshold.value, -1); assert.ok(a.limiter.release.value <= 0.06);
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const events = { h: {}, on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { for (const f of this.h[e] || []) f(...x); } };
+  const world = { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : 0), skyExposed: () => true };
+  const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  const game = { player, world, events, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'forest', climate: { temp: 0.6 }, h: 60 }) }, daylight: 1, time: 6000, weather: { rain: 0.6, thunder: 0 } };
+  a.attach(game);
+  for (let k = 0; k < 60; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+  const beds = Object.values(a.ambience.beds).filter(b => b.gain || b.g);
+  assert.ok(beds.length >= 1, 'beds playing');
+  const params = [a.ambBus, a.sfxBus, a.musicBus, a.musicFade, a.comp, a.master, a.uiBus, ...beds.map(b => b.gain || b.g)].map(n => n.gain);
+  let moved = 0; for (const p of params) for (const m of ['setTargetAtTime', 'setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime']) { const f = p[m]; p[m] = function (...x) { moved++; return f.apply(this, x); }; }
+  const vals = params.map(p => p.value), targets = Object.values(a.ambience.beds).map(b => b.target);
+  a.sfx('explosion', { pos: { x: 3, y: 61, z: 0 } }); a.brk('stone'); events.emit('hurt', 6); events.emit('dealt', 4); a.sfx('thunder', {});
+  assert.equal(moved, 0, 'no gain automation from one-shots');
+  assert.deepEqual(params.map(p => p.value), vals); assert.deepEqual(Object.values(a.ambience.beds).map(b => b.target), targets);
+  check('static mix');
+});

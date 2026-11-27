@@ -482,16 +482,14 @@ test('old, not falling: decay keeps what bears load (nothing floats), loses at m
     const fl = auth.length - seen.size, nm = {}; for (const k of auth) if (!seen.has(k)) { const n = BLOCKS[sink.m.get(k)].name; nm[n] = (nm[n] || 0) + 1; }
     assert.ok(fl / auth.length < 0.015, kind + ': unsupported ' + fl + ' of ' + auth.length + ' ' + JSON.stringify(nm));
   }
-  // contents: an old place's food is spoiled, its tools worn; a lived-in place's are not
+  // contents: an old place keeps less food (food never spoils: Leif) and worn tools; a lived-in place keeps all
   const { aged } = await import('../src/structures.js');
-  const { stageOf } = await import('../src/magic/freshness.js');
   const r = (() => { let i = 0; return () => ((i++ * 0.618) % 1); })();
-  const old = aged([{ id: B.bread, n: 3, slot: 0 }, { id: B.iron_sword, n: 1, slot: 1 }], { living: false, age: 'ruined' }, r);
-  const fr = old[0].units ? old[0].units[0].fr : old[0].fr;
-  assert.ok(fr && stageOf(B.bread, fr).stage >= 2, 'old bread is spoiled');
-  assert.ok(old[1].dmg > 0, 'old tools are worn');
+  let oldFood = 0, oldWorn = 0;
+  for (let k = 0; k < 20; k++) { const old = aged([{ id: B.bread, n: 10, slot: 0 }, { id: B.iron_sword, n: 1, slot: 1 }], { living: false, age: 'ruined' }, r); oldFood += old.filter(s => s.id === B.bread).reduce((a, s) => a + s.n, 0); oldWorn += old.some(s => s.id === B.iron_sword && s.dmg > 0) ? 1 : 0; assert.ok(old.every(s => !s.fr && !s.units), 'nothing stamped as spoiled'); }
+  assert.ok(oldFood < 20 * 10 * 0.6 && oldWorn === 20, 'less food, worn tools: ' + oldFood + ' bread, ' + oldWorn + ' worn');
   const fresh = aged([{ id: B.bread, n: 3, slot: 0 }], { living: true }, r);
-  assert.ok(!fresh[0].units && !fresh[0].fr, 'a lived-in larder is fresh');
+  assert.ok(fresh[0].n === 3 && !fresh[0].units && !fresh[0].fr, 'a lived-in larder is full');
 });
 test('paths stand on the ground: every lane, estate path and door path block is supported (nothing floating over a gap)', () => {
   const T = terrainFor(17), s = site('castle', 9401, T, { living: true }); s.size = 'small'; s.state = 'held'; s.estate = true;
@@ -576,17 +574,28 @@ test('loot by importance: a held huge castle\'s treasury and library hold the be
   assert.equal(grand([], R('bedroom', 'small'), r).length, 0, 'a small castle\'s bedroom is no treasury');
   for (const n of ['silk_web', 'kitchen_slush', 'bone']) assert.ok(JUNK.has(n), 'junk list ' + n);
 });
-test('food as people keep it: baskets in kitchens and pantries, provision crates in stores; fresh where lived in, spoiled in ruins', async () => {
+test('food as people keep it: baskets in kitchens and pantries, provision crates in stores; full where lived in, less in ruins', async () => {
   await import('../src/content/index.js');
   const { pantryLoot, provision, aged } = await import('../src/structures.js');
-  const { stageOf } = await import('../src/magic/freshness.js');
-  if (B.basket === undefined || B.provision_crate === undefined) return;   // the food family is not loaded here
+  assert.ok(B.basket !== undefined && B.provision_crate !== undefined, 'the food family is loaded');
   let rr = 0.21; const r = () => (rr = (rr * 9301 + 0.49297) % 1);
   const P = pantryLoot({ kind: 'castle', plan: { site: { size: 'huge' } } }, r);
   assert.ok(P.some(s => s.id === B.basket && s.items.length) && P.some(s => s.id === B.provision_crate && s.items.every(b => b.id === B.basket)), 'baskets and a crate on the pantry shelf');
   const K = provision([{ id: B.bread, n: 3, slot: 1 }, { id: B.apple, n: 5, slot: 2 }, { id: B.barrel ?? 1, n: 1, slot: 3 }], { table: 'kitchen' }, r);
   assert.ok(K.some(s => s.id === B.basket && s.items.length === 2), 'a kitchen\'s loose food goes into a basket');
-  const old = aged(pantryLoot({ kind: 'village_ruin', plan: { site: {} } }, r), { living: false, age: 'ruined' }, r);
-  const inner = old.flatMap(s => s.items || []).filter(s => s.fr || s.units);
-  assert.ok(inner.length && inner.every(s => stageOf(s.id, s.fr || s.units[0].fr).stage >= 2), 'a ruin\'s baskets hold spoiled food');
+  const count = L => L.reduce((a, s) => a + (s.items ? count(s.items) : (s.n || 0)), 0);
+  let liv = 0, rui = 0; for (let k = 0; k < 10; k++) { liv += count(pantryLoot({ kind: 'village_ruin', plan: { site: {} } }, r)); rui += count(aged(pantryLoot({ kind: 'village_ruin', plan: { site: {} } }, r), { living: false, age: 'ruined' }, r)); }
+  assert.ok(rui < liv * 0.7, 'a ruin\'s pantry holds less (never spoiled): ' + rui + ' vs ' + liv);
+});
+test('luck on top of the tables: arms gain essence and deeds, books grow rarer, a lucky chest gains a book; no luck changes nothing', async () => {
+  const { luckLayer, setLootLuck } = await import('../src/structures.js');
+  const base = () => [{ id: B.iron_sword, n: 1, slot: 0, dmg: 100 }, { id: B.iron_chestplate, n: 1, slot: 1 }, { id: B.bread, n: 4, slot: 2 }];
+  let rr = 0.11; const r = () => (rr = (rr * 9301 + 0.49297) % 1);
+  assert.deepEqual(luckLayer(base(), 0, r), base(), 'no luck, the base tables');
+  let ess = 0, extra = 0;
+  for (let k = 0; k < 40; k++) { const o = luckLayer(base(), 1, r); ess += o.filter(s => s.ess?.p > 0).length; if (o.length > 3) extra++; }
+  assert.ok(ess >= 40 && extra >= 8, 'luck shows: essences ' + ess + ', extra books ' + extra);
+  let lowE = 0; for (let k = 0; k < 40; k++) lowE += luckLayer(base(), 0.2, r).filter(s => s.ess?.p > 0).length;
+  assert.ok(lowE < ess, 'more luck, more effect');
+  setLootLuck(null);
 });

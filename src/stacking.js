@@ -9,7 +9,7 @@
 import { ITEMS, BY_NAME as BY_NAME_REF } from './blocks.js';
 import { CATEGORIES as BOOK_CATEGORIES } from './magic/books.js';
 import { statDef } from './matstats.js';
-import { stageOf, CLOCK } from './magic/freshness.js';   // how far food has gone (baskets keep the soonest to spoil on top)
+import { stageOf, CLOCK } from './magic/freshness.js';   // how warm and fresh food is (baskets keep the warmest on top)
 import { unitsOf } from './magic/essence.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
 
 // ---------------------------------------------------------------- 1. families
@@ -230,17 +230,18 @@ export function qualitySummary(st) {
   return { n, avg: n ? sum / n : null, best: n ? best : null, dist, rare };
 }
 
-// a basket keeps the food that spoils soonest on top (it comes out and is eaten first): oldest age fraction last
+// a basket keeps its warmest, freshest food on top (it comes out and is eaten first, while the bonus lasts)
 export function sortFood(items, ageOf) {
   return items.map((s, i) => [ageOf(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }
-// how far along to spoiling a food stack is (its oldest item's age fraction; 0 for food that keeps forever)
-export function foodAge(st, now = CLOCK.now) {
+// how warm or fresh a food stack is (food never spoils): 3 still steaming, 2 warm, 1 fresh, 0 plain (its best item)
+export function foodWarmth(st, now = CLOCK.now) {
   if (!st) return 0;
   const runs = Array.isArray(st.units) ? unitsOf(st) : [{ fr: st.fr }];
-  return runs.reduce((m, u) => Math.max(m, u.fr ? stageOf(st.id, u.fr, now).x : 0), 0);
+  return runs.reduce((m, u) => Math.max(m, u.fr ? 3 - stageOf(st.id, u.fr, now).stage : 0), 0);
 }
-export const sortBasket = (b, now) => { if (b?.items) b.items = sortFood(b.items, (s) => foodAge(s, now)); return b; };
+export const foodAge = (st, now) => 3 - foodWarmth(st, now);   // (older readers: higher = less of a bonus)
+export const sortBasket = (b, now) => { if (b?.items) b.items = sortFood(b.items, (s) => foodWarmth(s, now)); return b; };   // the warmest on top: eaten while it lasts
 
 // containers pressed together for free (bundles, book stacks, folios, the family containers) are wrappings, not
 // items: they appear when things are grouped and go when the last thing leaves. Crafted ones (baskets, crates, dyed

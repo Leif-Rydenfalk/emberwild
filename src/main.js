@@ -386,7 +386,7 @@ class Game {
     if (pm) {
       const shed = Math.max(0, lvl - 1);
       this.world.rd = Math.max(5, s.rd - shed);                                   // nearer chunks first
-      this.lod?.setRange?.([1, 1, 0.75, 0.6, 0.5, 0.4, 0.35, 0.3][Math.min(7, lvl)] * ({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1));
+      this.lod?.setRange?.([0.5, 0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15][Math.min(7, lvl)] * ({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1));
       this.world.uniforms.leafFast.value = lvl >= 3 || s.leaves === 'fast' ? 1 : 0;
       if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, lvl >= 4 ? 300 : 800);
     } else this.world.rd = s.rd;
@@ -531,7 +531,13 @@ class Game {
       this.player.pitch = Math.max(-Math.PI / 2 + 0.001, Math.min(Math.PI / 2 - 0.001, this.player.pitch));
     });
     // classic: wheel down = next slot to the right, wrapping; sideways scrolls (deltaY 0) do nothing
-    addEventListener('wheel', (e) => { if (!this.locked || !e.deltaY) return; this.player.sel = (this.player.sel + (e.deltaY > 0 ? 1 : 8)) % 9; this.ui.refresh(); });
+    addEventListener('wheel', (e) => {
+      if (!this.locked || !e.deltaY) return;
+      // a container in hand: the wheel picks the thing inside it to use (Leif: "scroll through the books in the book
+      // bundle"); sneaking switches hotbar slots as usual
+      const h = this.player.held(); if (h && Array.isArray(h.items) && h.items.length > 1 && !this.player.sneak && !this.keys.ShiftLeft && this.ui.wheelHeld?.(e.deltaY)) return;
+      this.player.sel = (this.player.sel + (e.deltaY > 0 ? 1 : 8)) % 9; this.ui.refresh();
+    });
     addEventListener('keydown', (e) => {
       if (this.ui.chatOpen) return;
       const k = e.code;
@@ -700,6 +706,7 @@ class Game {
     if (this.settings.bob && p.onGround && !p.flying) { const sp = Math.min(1, Math.hypot(p.vel.x, p.vel.z) * 7); bobX = Math.sin(walk * Math.PI) * 0.018 * sp * (this.settings.bobAmt ?? 1); bobY = -Math.abs(Math.cos(walk * Math.PI)) * 0.028 * sp * (this.settings.bobAmt ?? 1); }
     cam.position.y += bobY;
     cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.12;
+    if (p.hurtTime > 0 && this.settings.bob !== false) { const k = p.hurtTime / 10, t = performance.now() * 0.06; cam.rotation.z += Math.sin(t) * 0.035 * k; cam.position.x += Math.sin(t * 1.7) * 0.025 * k; cam.position.y += Math.cos(t * 1.3) * 0.02 * k; }   // a brief shake when hurt
     cam.translateX(bobX);
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
@@ -715,7 +722,7 @@ class Game {
     if (under) { const wf = this.sky.waterFog(L.daylight, this.world.skyLightAt(cam.position.x, cam.position.y, cam.position.z)); u.fogColor.value.copy(wf.col); u.fogNear.value = wf.near; u.fogFar.value = wf.far; const su = this.sky.u; su.top.value.copy(wf.col); su.horizon.value.copy(wf.col); su.sunCol.value.setRGB(0, 0, 0); this.sky.starU.fade.value = 0; this.sky.sun.visible = this.sky.moon.visible = this.sky.sunGlow.visible = false; }   // the sky through water is the water itself   // biome water colour, 20-30 blocks clear by day (sky.js waterFog)
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     u.fogSky.value = under || lava || this.world.dim !== 0 ? 0 : 1;   // open-air fog = the sky gradient (world.js)
-    if (under || lava) {} else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : this.settings.rd * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, this.settings.rd * 16) : this.settings.rd * 16 - 4; }
+    if (under || lava) {} else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : (this.world.rd || this.settings.rd) * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, (this.world.rd || this.settings.rd) * 16) : (this.world.rd || this.settings.rd) * 16 - 4; }
     if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
     if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1 && this.settings.cloudStyle !== 'volumetric';   // volumetric: the raymarched layer replaces the boxes
@@ -787,11 +794,12 @@ class Game {
     for (let s = 0; s < 10; s++) {
       const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
       let r = 7; const rnd = () => (r = (r * 16807) % 2147483647) / 2147483647;
-      g.fillStyle = 'rgba(0,0,0,0.75)';
+      g.fillStyle = `rgba(0,0,0,${(0.04 + s * 0.012).toFixed(3)})`; g.fillRect(0, 0, 16, 16);   // the face darkens a little as it breaks
+      g.fillStyle = 'rgba(0,0,0,0.82)';
       for (let k = 0; k < (s + 1) * 6; k++) { let x = 8, y = 8; const a = rnd() * 6.28; for (let j = 0; j < 2 + s * 0.6; j++) { x += Math.cos(a + rnd() - 0.5) * 1.3; y += Math.sin(a + rnd() - 0.5) * 1.3; g.fillRect(x | 0, y | 0, 1, 1); } }
       const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; this.crackTex.push(t);
     }
-    this.crack = new THREE.Mesh(new THREE.BoxGeometry(1.004, 1.004, 1.004), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    this.crack = new THREE.Mesh(new THREE.BoxGeometry(1.004, 1.004, 1.004), new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4, fog: false }));
     this.crack.visible = false; this.scene.add(this.crack);
   }
   target() {
@@ -826,7 +834,7 @@ class Game {
   }
   updateHand(dt) {
     const p = this.player, s0 = p.held(), s = s0?.items ? (this.ui.nextOf?.(s0)?.item || s0) : s0;   // a container in hand shows its next thing
-    const key = s ? s.id + (s.ench ? 'e' : '') + (s.items ? this.ui.bundleSig?.(s) || '' : '') : 'hand';
+    const key = s ? s.id + (s.ench ? 'e' : '') + (s.items ? this.ui.bundleSig?.(s) || '' : '') + (s0?.items ? ':' + (this.ui.selIndex?.(s0) ?? '') + (s.name || '') : '') : 'hand';
     if (key !== this.handKey) {
       this.handKey = key;
       this.hand.clear();
@@ -927,8 +935,9 @@ class Game {
         this.lootBonus = s?.ench?.spoils || 0;
         const sprintHit = p.sprint && charge > BAL.CHARGE_FULL;
         if (this.entities.damage(ent, dmg, p.pos, BAL.meleeKnock(sprintHit, s?.ench?.thrust || 0), s?.ench?.flamebrand ? 80 * s.ench.flamebrand : 0)) {
+          { const dx = ent.pos.x - p.pos.x, dz = ent.pos.z - p.pos.z, l = Math.hypot(dx, dz) || 1; this.particles.knock?.(ent.pos.x, ent.pos.y + ent.h * 0.6, ent.pos.z, dx / l, dz / l); }
           // a charged, grounded, walking sword swing sweeps the mobs beside the target (Wide Arc adds a share of the hit)
-          if (BAL.canSweep({ tool: d?.tool, charge, onGround: p.onGround, sprinting: p.sprint, crit })) for (const o of this.entities.list) {
+          if (BAL.canSweep({ tool: d?.tool, charge, onGround: p.onGround, sprinting: p.sprint, crit }) && (this.particles.sweep?.(p.pos.x, p.pos.y + p.eye * 0.75, p.pos.z, p.yaw), true)) for (const o of this.entities.list) {
             if (o === ent || o.dead || o.tamed || o.pos.distanceTo(p.pos) > BAL.SWEEP.playerReach) continue;
             if (Math.hypot(o.pos.x - ent.pos.x, o.pos.z - ent.pos.z) < BAL.SWEEP.radius + (o.w + ent.w) / 2 && Math.abs(o.pos.y - ent.pos.y) < 0.25 + ent.h) this.entities.damage(o, BAL.sweepDamage(dmg, sweepShare(s)), p.pos, BAL.SWEEP.knock);
           }
@@ -950,7 +959,8 @@ class Game {
     const { ticks } = this.breakInfo(hit.def);
     if (!isFinite(ticks)) return;
     mm.progress += 1 / ticks; mm.t++;
-    if (mm.t % 4 === 1) { this.audio.dig(hit.def.sound); this.swing = 6; this.particles.chips(hit.x, hit.y, hit.z, hit.def.tiles[hit.n[1] > 0 ? 'top' : hit.n[1] < 0 ? 'bottom' : 'side'], COLS, 1, hit.n); }
+    if (mm.t % 4 === 1) { this.audio.dig(hit.def.sound); this.swing = 6; this.particles.chips(hit.x, hit.y, hit.z, hit.def.tiles[hit.n[1] > 0 ? 'top' : hit.n[1] < 0 ? 'bottom' : 'side'], COLS, 2, hit.n);
+      if (ITEMS[this.player.held()?.id]?.tool === 'pickaxe' && /stone|metal/.test(hit.def.sound || '') && Math.random() < 0.5) this.particles.sparks?.(hit.x + 0.5 + hit.n[0] * 0.52, hit.y + 0.5 + hit.n[1] * 0.52, hit.z + 0.5 + hit.n[2] * 0.52, hit.n, 3); }
     if (mm.progress >= 1) { this.breakBlock(hit.x, hit.y, hit.z, true); this.mining = null; this.mineDelay = BAL.BREAK_DELAY; }
   }
   breakInfo(def) {
@@ -968,7 +978,8 @@ class Game {
     const def = BLOCKS[id];
     for (const f of this.mods.hooks.break) if (f(x, y, z, id) === false) return;
     if (def.onBreak?.({ x, y, z, game: this }) === false) return;
-    this.particles.chips(x, y, z, def.tiles.side, COLS, 18);
+    this.particles.chips(x, y, z, def.tiles.side, COLS, 30);   // more chips, from the block's own texture
+    if (/grass|gravel|sand|dirt|snow|cloth|wool|leaves/.test(def.sound || '')) this.particles.puff?.(x, y, z, def.tiles.side, COLS);
     this.audio.brk(def.sound);
     const edits = [[x, y, z, 0]];
     if (def.door) edits.push([x, y + (def.door.up ? -1 : 1), z, 0]);
@@ -1210,12 +1221,13 @@ class Game {
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
     if (this.eating >= (d.eatTicks ?? 32)) {
       const prof = profileOf(s);   // pot food carries its own nutrition, saturation and effects
-      // freshness (src/magic/freshness.js): the oldest item is eaten first (setting eatOldest), stale food feeds less
-      const fz = eatPrep(s, this.ticks, this.settings?.eatOldest !== false), fm = fz.mul;
+      // freshness (src/magic/freshness.js): never worse than classic; fresh and warm food give a little more on top
+      const fz = eatPrep(s, this.ticks, true), fm = fz.mul;
       if (prof) applyProfile(p, fm < 1 ? { ...prof, nutrition: Math.round(prof.nutrition * fm), saturation: +(prof.saturation * fm).toFixed(2) } : prof);
       else { const fd = Math.max(fm < 1 ? 0 : 1, Math.round(d.food * fm)); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
       for (const [k, l, t, ch] of d.eatFx || []) if (Math.random() < ch) p.fx?.add(k, l, t);   // golden apple: Regeneration II 5 s (balance.js)
-      for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // spoiled: a chance of hunger or worse
+      for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // warm or fresh: a short pleasant effect
+      if (fz.sat) p.saturation = Math.min(p.food, (p.saturation || 0) + fz.sat);              // and a little more saturation
       if (fromBasket) { if (p.mode !== 'creative') s.n--; p.inv[p.sel] = this.ui.settleNext(held, nx, s); this.ui.refresh(); } else p.consumeHeld();   // an emptied bunch unwraps
       this.audio.play('burp'); this.eating = 0; this.eatFrom = null; this.ui.lastStats = null; this.events.emit('eat', d.id);
     }

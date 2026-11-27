@@ -23,7 +23,6 @@ import { inscription } from './structgen/story.js';
 import { SCENE_LOOT } from './structgen/teach.js';
 import { makeEss } from './magic/essence.js';
 import { underLootAt, underLoreAt } from './plan3d/living.js';   // chests and tablets of the underworld (plan3d)
-import { stamp, perishable, CLOCK, DAY } from './magic/freshness.js';
 import { libraryBooks } from './magic/books.js';
 import { familyOf } from './stacking.js';
 import { REALM_KINDS, REALM_FOOT } from './structgen/realm_index.js';   // lore & realms: bastions (4 kinds), ember fortress, fossils
@@ -38,8 +37,8 @@ registerRenderer('structgen', sceneRenderer(gen => gen._sgT || (gen._sgT = world
 
 // cell size (blocks) and chance per cell; real spacing is larger because sites must suit the land
 export const RARITY = {
-  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.3 }, watchtower: { cell: 4400, p: 0.8 },
-  vault: { cell: 544, p: 1 }, ember_hall: { cell: 256 }, void_city: {},
+  settlement: { cell: 3800, p: 0.85 }, ruin: { cell: 3000, p: 0.15 }, watchtower: { cell: 4400, p: 0.8 },
+  vault: { cell: 544, p: 0.3 }, ember_hall: { cell: 256 }, void_city: {},
   // the density layers (structgen/land): a landmark every ~640 blocks (castles of every size, towns and
   // cities, manors), and a wayside place every ~128 (homes, inns, waystations, shrines, towers, huts)
   landmark: { cell: 640, p: 0.9 }, wayside: { cell: 112, p: 0.95 },   // vault: trial-chamber analogue, classic 34-chunk spacing
@@ -70,7 +69,7 @@ const TITLE = { settlement: 'Scratched board', ruin: 'Worn tablet', desert_ruin:
 // every profession station (living hamlets draw one per house by trade: structgen/village.js stationFor)
 export const WORKSTATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
 // share of settlements and castles still lived in (the world is broken: most are ruins)
-export const LIVING = { settlement: 0.75, castle: 0.7, manor: 0.7, homestead: 0.75 };   // Leif: most places complete and lived in
+export const LIVING = { settlement: 0.8, castle: 0.75, manor: 0.75, homestead: 0.94 };   // Leif: most places complete and lived in
 
 // ---------- chunk canvas ----------
 class Canvas {
@@ -680,7 +679,32 @@ export function resolveLoot(x, y, z, dim = 0) {
   return { source, kind, table: tname, ctx, hints, rotten: !!(m && m.rotten), scene: m && m.scene, plan, pseudo };
 }
 // Deterministic chest contents for a generated chest at (x,y,z): [{id, n, slot, dmg?}]
+// luck at the moment a chest is first opened (the feature builder's lootLuck(game, { depth, underground, place }):
+// depth, the underworld, haunted and evil places, the home's aura, the player's souls). Registered by the game
+// (setLootLuck); the classic and story tables stay the base, luck only adds on top (luckLayer)
+let LUCK_FN = null;
+export function setLootLuck(fn) { LUCK_FN = typeof fn === 'function' ? fn : null; }
 export function lootAt(x, y, z, dim = 0) {
+  const out = lootBase(x, y, z, dim);
+  if (!LUCK_FN) return out;
+  let luck = 0;
+  try { const R = resolveLoot(x, y, z, dim), g = ACTIVE ? ACTIVE.T.ground(x, z) : y, st = (R.plan || R.pseudo)?.story; const v = LUCK_FN({ depth: Math.max(0, g - y), underground: y < g - 6, place: R.kind, dim, evil: st?.ruin === 'evil', haunted: /plague|battlefield|haunted/.test(R.kind || '') || st?.ruin === 'evil', x, y, z }); luck = typeof v === 'number' ? v : (v?.luck ?? v?.bonus ?? 0); } catch (e) { luck = 0; }
+  return luckLayer(out, Math.max(0, Math.min(1, luck)), rngAt(x, y, z, (ACTIVE ? ACTIVE.seed : 0) + 4419));
+}
+// luck 0..1 on top of a chest: arms and armour gain an essence (power, a little more bite or wear, a deed now and
+// then), books grow rarer and finer, and a lucky chest gains a rare book or an enchanted one
+export function luckLayer(out, luck, r) {
+  if (!(luck > 0)) return out;
+  const walk = L => { for (const st of L) { if (Array.isArray(st.items)) walk(st.items);
+    const d = ITEMS[st.id];
+    if (d && (d.durability || d.armor) && r() < luck * 0.7) { const e = st.ess ? { ...st.ess } : { v: 1, o: 'found', t: 1, a: {} }; e.p = Math.max(e.p || 0, Math.round(Math.min(1, 0.3 + luck * 0.7 * r() + 0.2) * 20) / 20); e.f = Object.assign({}, e.f, { dur: +(1 + luck * 0.15 * (0.5 + r())).toFixed(3), ...(d.damage ? { dmg: +(1 + luck * 0.1 * (0.5 + r())).toFixed(3) } : {}) }); if (r() < luck * 0.4) e.d = [...new Set([...(e.d || []), luck > 0.6 ? 'shadow_tempered' : 'raid_tested'])]; st.ess = e; if (st.dmg) st.dmg = Math.floor(st.dmg * (1 - luck * 0.6)); }
+    if (st.book && r() < luck * 0.6) { st.book = { ...st.book, r: Math.min(3, (st.book.r | 0) + 1), q: Math.min(3, (st.book.q | 0) + (r() < luck ? 1 : 0)) }; }
+  } };
+  walk(out);
+  if (r() < luck * 0.45 && out.length < 27) { const b = libraryBooks({ n: 1, seed: Math.floor(r() * 1e9), minRarity: luck > 0.6 ? 'rare' : 'common', power: 0.4 + luck * 0.6 })[0]; const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; if (b) out.push(Object.assign(b, { slot })); }
+  return out;
+}
+function lootBase(x, y, z, dim = 0) {
   const R = resolveLoot(x, y, z, dim), seed = ACTIVE ? ACTIVE.seed : 0;
   LOOT_STATS[R.source]++;
   if (R.scene) return sceneLoot(x, y, z, R.scene, R.rotten, seed);
@@ -748,14 +772,13 @@ export function grand(out, R, r) {
   if (w >= 6) for (const n of ['embersteel_sword', 'iron_chestplate']) { const id = B[n]; if (id === undefined || out.length >= 27) continue; const used = new Set(out.map(s => s.slot)); let slot = Math.floor(r() * 27); while (used.has(slot)) slot = (slot + 1) % 27; out.push({ id, n: 1, slot, ess: { v: 1, o: 'made', t: 2, a: {}, p: 0.9, f: { dur: 1.1, ...(ITEMS[id]?.damage ? { dmg: 1.08 } : {}) }, d: ['smith_blessed'] } }); }
   return out;
 }
-// contents as old as the place: food made long ago (its freshness stamp set back by the site's age, so it reads
-// spoiled or rotten), tools and arms worn, letters faded; a lived-in place keeps fresh things
+// contents as old as the place: tools and arms worn, and less food the longer it was left (food never spoils:
+// Leif); a lived-in place keeps its full larder
 export function aged(out, story, r) {
   if (!story || story.living) return out;
-  const days = story.age === 'ruined' ? 300 + r() * 600 : story.age === 'pristine' ? 20 + r() * 40 : 80 + r() * 200;
-  const all = []; const walk = L => { for (const st of L) { all.push(st); if (Array.isArray(st.items)) walk(st.items); } }; walk(out);   // baskets and crates too
+  const keep = story.age === 'ruined' ? 0.35 : story.age === 'pristine' ? 0.8 : 0.55;
+  const all = []; const walk = L => { for (let i = L.length - 1; i >= 0; i--) { const st = L[i]; if (familyOf(st.id) === 'food' && !Array.isArray(st.items)) { if (r() > keep) { L.splice(i, 1); continue; } st.n = Math.max(1, Math.round(st.n * keep)); } all.push(st); if (Array.isArray(st.items)) walk(st.items); } }; walk(out);   // baskets and crates too
   for (const st of all) {
-    if (perishable(st.id)) stamp(st, CLOCK.now - Math.round(days * DAY));
     const d = ITEMS[st.id]; if (d && d.durability && !st.dmg) st.dmg = Math.floor(d.durability * (0.35 + r() * 0.45));
   }
   return out;
@@ -816,25 +839,25 @@ export const SPECS = {
   jungle_shrine: { cell: 512, p: 1, where: 'land', biomes: ['rainforest'], r: 9 },
   hermit_hut: { cell: 512, p: 1, where: 'swamp', biomes: ['swamp'], r: 6 },
   snow_dome: { cell: 512, p: 1, where: 'land', biomes: ['snowy_tundra'], r: 5 },
-  shipwreck: { cell: 384, p: 1, where: 'coast', r: 12 },
+  shipwreck: { cell: 384, p: 0.35, where: 'coast', r: 12 },
   citadel: { cell: 512, p: 1, where: 'deep', r: 31 },
   manor: { cell: 1280, p: 1, where: 'land', biomes: ['dark_forest'], r: 50, flat: 4 },   // classic woodland mansion: 80-chunk spacing, dark forest only
   raider_camp: { cell: 512, p: 0.2, where: 'land', biomes: ['plains', 'savanna', 'pine_taiga', 'meadow'], r: 14 },
   sanctum: { cell: 10000, p: 0.95, where: 'under', r: 44 },
   deep_city: { cell: 384, p: 1, where: 'under', r: 58 },
-  trail_ruin: { cell: 544, p: 1, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
-  ruined_gate: { cell: 640, p: 1, where: 'landsea', r: 10 },          // classic ruined portal spacing (40 chunks)
+  trail_ruin: { cell: 544, p: 0.3, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna'], r: 10 },
+  ruined_gate: { cell: 1500, p: 1, where: 'landsea', r: 10 },   // rarer than classic (Leif: fewer ruins)          // classic ruined portal spacing (40 chunks)
   // structgen kinds (appended: earlier type indices, and so earlier sites, stay where they were)
   castle: { cell: 9000, p: 0.9, where: 'castle', r: 75 },
 };
 // small story places (structgen sites.js). Kept out of SPECS until src/lore maps them (lone_house <- homestead,
 // burned_farmstead; new lore kinds battlefield, siege_camp, plague_pit); they use the built-in story fallback.
 export const STORY_SITES = {
-  homestead: { cell: 1700, p: 0.55, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna', 'snowy_tundra', 'dark_forest', 'swamp', 'desert'], r: 22 },
-  burned_farmstead: { cell: 2600, p: 0.5, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'savanna', 'pine_taiga'], r: 22 },
-  battlefield: { cell: 3800, p: 0.6, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
-  siege_camp: { cell: 4600, p: 0.5, where: 'land', r: 26 },
-  plague_pit: { cell: 3200, p: 0.5, where: 'land', r: 14 },
+  homestead: { cell: 520, p: 0.9, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'pine_taiga', 'savanna', 'snowy_tundra', 'dark_forest', 'swamp', 'desert'], r: 22 },
+  burned_farmstead: { cell: 2600, p: 0.12, where: 'land', biomes: ['plains', 'meadow', 'forest', 'birch_forest', 'savanna', 'pine_taiga'], r: 22 },
+  battlefield: { cell: 3800, p: 0.15, where: 'land', biomes: ['plains', 'meadow', 'savanna', 'snowy_tundra', 'pine_taiga', 'badlands'], r: 38 },
+  siege_camp: { cell: 4600, p: 0.12, where: 'land', r: 26 },
+  plague_pit: { cell: 3200, p: 0.1, where: 'land', r: 14 },
   // empire seats and outposts (structgen/empire.js, src/empires): rare, huge, living, never near spawn (minDist)
   empire_seat: { cell: 9000, p: 0.95, where: 'land', biomes: ['dark_forest', 'forest', 'plains', 'meadow', 'pine_taiga', 'savanna', 'snowy_tundra', 'birch_forest', 'swamp', 'badlands'], r: 52, minDist: 2500 },
   empire_outpost: { cell: 3600, p: 0.6, where: 'land', r: 18, minDist: 1200 },
@@ -842,10 +865,10 @@ export const STORY_SITES = {
 // remaining classic overworld structures (structgen/classic.js), classic spacing; not spaced against the
 // others (classic places them independently), out of SPECS until src/lore maps them
 export const CLASSIC_SITES = {
-  ocean_ruin: { cell: 320, p: 1, where: 'sea', r: 24 },                                       // 20 chunks
+  ocean_ruin: { cell: 320, p: 0.3, where: 'sea', r: 24 },                                       // 20 chunks
   buried_treasure: { cell: 320, p: 0.35, where: 'beachonly', r: 4 },                            // ~1% of beach chunks
   desert_well: { cell: 1024, p: 0.6, where: 'land', biomes: ['desert'], r: 4 },              // 1 in ~1000 desert chunks
-  village: { cell: 544, p: 1, where: 'land', biomes: ['plains', 'meadow', 'desert', 'savanna', 'pine_taiga', 'snowy_tundra'], r: 60 },   // classic village spacing (34 chunks)
+  village: { cell: 448, p: 1, where: 'land', biomes: ['plains', 'meadow', 'desert', 'savanna', 'pine_taiga', 'snowy_tundra', 'forest', 'birch_forest', 'swamp', 'badlands', 'rainforest', 'dark_forest'], r: 60 },   // living villages near everywhere (Leif: "more alive villages"), closer than classic
   dungeon_room: { cell: 48, p: 0.9, where: 'under', r: 6 },                                    // the classic small spawner dungeon
   fossil: { cell: 128, p: 0.25, where: 'fossil', biomes: ['desert', 'swamp', 'badlands'], r: 14 },   // 1 in 64 chunks in desert and swamp
 };
@@ -935,7 +958,7 @@ Object.assign(Structures.prototype, {
       }
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
       if (type === 'dungeon_room') s.y = Math.min(c.h - 10, 10 + Math.floor(u * 70));
-      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.78; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
+      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.9; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;

@@ -507,9 +507,9 @@ test('the world arc: one wake rule, a survivor spawner it can call, light raisin
   const v = V.spawnSurvivorAt(g, [3, Y, 3], { sid: s.id });
   assert.ok(s.folk.includes(v) && counted.includes('settled'), 'a survivor joins and the arc hears of it');
   const lone = V.spawnSurvivorAt(g, [30, Y, 30]); assert.ok(lone.survivor && V.VS.survivors.some(r => r.v === lone));
-  // a trade is an event the arc counts
+  // a trade is an event the arc counts: ui.js tradeScreen emits it (once)
   const { FOLK_HOOKS } = await import('../src/mobs/folk.js'); FOLK_HOOKS.trade(s, v, g);
-  assert.ok(counted.includes('trade'));
+  assert.ok(!counted.includes('trade'), 'the trade event comes once, from the trade screen (ui.js), not again from here');
   // light in the world brings more survivors out of the grey
   const { arcLight } = await import('../src/villagers/arc.js');
   arc.light = 0.8; assert.equal(arcLight(g), 0.8);
@@ -904,4 +904,53 @@ test('towns below (src/plan3d): lichen bread and cave fish, torches from the sur
   assert.ok(!c.wait, 'it has its way');
   const P = T_.ROUTES.get(c.id);
   assert.ok(P && P.some(p => p[1] < 0) && P.some(p => p[1] > 100), 'from the deep up the stair shaft to the surface: ' + (P ? [Math.min(...P.map(p => p[1])), Math.max(...P.map(p => p[1]))] : 'none'));
+});
+
+test('a resident of a planned village opens the classic trade screen; nitwits and children do not; they greet the player', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { Entities, MOBS } = await import('../src/entities.js');
+  const { SYSTEMS } = await import('../src/registry.js');
+  const { Effects } = await import('../src/effects.js');
+  await import('../src/systems/parity/ai/more.js'); await import('../src/mobs/animals.js'); await import('../src/content/index.js');
+  const { biped: bp } = await import('../src/mobs/hostile.js');
+  for (const t of ['woolback', 'lowhorn', 'snoutling', 'cluckling', 'craghorn', 'dunrunner', 'greymaw', 'hearthcat']) if (MOBS[t]) MOBS[t].model = () => bp({ skin: '#888', shirt: '#888', pants: '#888', s: 0.5 });
+  const { FOLK_STATE } = await import('../src/mobs/folk.js');
+  const { price, TIER_XP } = await import('../src/trades.js');
+  const V = await import('../src/villagers/index.js'); FOLK_STATE.settlements = {}; V.resetVillagers();
+  const { planVillage } = await import('../src/structgen/village.js');
+  const { fakeTerrain } = await import('../src/structgen/terrain.js');
+  const Y = 70, T = fakeTerrain({ base: Y, amp: 0 });
+  const site = { type: 'settlement', kind: 'settlement', size: 'village', state: 'thriving', living: true, id: 6161, x: 0, z: 0, r: 40 };
+  const plan = planVillage(site, T, 9); assert.ok(site.town?.buildings?.length, 'the village has its town record');
+  const w = new FakeWorld({ fill: (x, y) => (y > Y ? 0 : y === Y ? B.grass : B.dirt) }); w.dim = 0;
+  const c = site.town.centre; plan.emit({ get: (x, y, z) => w.get(x, y, z), set: (x, y, z, b) => { if (b <= 0 || BLOCKS[b]) w.m.set(x + ',' + y + ',' + z, b); } }, c[0] - 40, Y - 4, c[2] - 40, c[0] + 40, Y + 20, c[2] + 40);
+  const player = { pos: new THREE.Vector3(c[0] + 1, Y + 1, c[2] + 1), vel: new THREE.Vector3(), mode: 'survival', dead: false, hurt() { return true; }, held: () => null, addXp() {}, consumeHeld() {}, fx: null };
+  player.fx = new Effects(player);
+  let screen = null; const greets = [];
+  const g = { scene: { add() {} }, world: w, player, events: { on() {}, emit: (k, a) => { if (a === 'greet') greets.push(1); } }, ticks: 0, time: 5500, daylight: 1, seed: 3, rules: { difficulty: 'peaceful' }, schedule() {},
+    audio: { play() {}, mob() {} }, particles: { burst() {}, spark() {} }, ui: { tradeScreen(v) { screen = v; } }, gen: { column: () => ({ biome: 'plains' }), structureAt: () => site, st: { T, seed: 9 } } };
+  g.entities = new Entities(g); g.entities.spawning = () => {}; g.entities.dropItem = () => {};
+  w.blockListeners.push((x, y, z, old, b) => { for (const s of SYSTEMS) s.onNeighbor?.(g, x, y, z, old, b); });
+  const folkSys = SYSTEMS.find(x => x.name === 'folk');
+  const step = n => { for (let i = 0; i < n; i++) { g.ticks++; g.time = (g.time + 1) % 24000; g.entities.tick(); folkSys.tick(g); V.villagersSystem.tick(g); } };
+  step(60); const s = FOLK_STATE.settlements['set:6161']; assert.ok(s?.vx?.econ); s.vx.econ.pop = 80; s.vx.dueTown = 0;
+  step(900);
+  const folk = g.entities.list.filter(e => e.folk && !e.dead);
+  assert.ok(folk.length >= 8, 'the village is lived in: ' + folk.length);
+  const trader = folk.find(e => e.folk.prof && !e.folk.simple && !e.folk.baby);
+  assert.ok(trader, 'someone with a trade');
+  trader.def.onInteract({ game: g, ent: trader, stack: null });
+  assert.equal(screen, trader.folk, 'right-click: the trade screen opens');
+  const v = screen;
+  assert.ok(v.offers.length >= 2 && v.offers.every(o => o.give?.id !== undefined && o.take?.id !== undefined && o.max > 0 && o.xp > 0), 'classic offers of its trade');
+  for (const o of v.offers) { const p = price(o, v.rep || 0); assert.ok(p >= 1 && p <= 64, 'a classic price'); }
+  assert.deepEqual(TIER_XP, [0, 10, 70, 150, 250], 'classic levels');
+  const fool = folk.find(e => e.folk.simple), child = folk.find(e => e.folk.baby);
+  screen = null; if (fool) { fool.def.onInteract({ game: g, ent: fool, stack: null }); assert.equal(screen, null, 'a nitwit shakes his head'); }
+  screen = null; if (child) { child.def.onInteract({ game: g, ent: child, stack: null }); assert.equal(screen, null, 'children do not trade'); }
+  assert.ok(fool || child, 'nitwits or children are about');
+  // a folk next to the player stops and looks at them
+  const near = trader; near.pos.set(player.pos.x + 1.5, Y + 1, player.pos.z); near.folk.trading = 0; greets.length = 0;
+  step(5);
+  assert.ok(greets.length >= 1 || Math.abs(Math.atan2(-(player.pos.x - near.pos.x), -(player.pos.z - near.pos.z)) - near.yaw) < 0.3, 'they greet and look at the player');
 });

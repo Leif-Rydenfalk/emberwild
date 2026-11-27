@@ -19,3 +19,6 @@ import './ai/more.js';  // fliers' 3D paths, fish schools, wolf packs, head look
 import './populate.js'; // chunk-generation herds kept with their chunk, bats in caves
 import './bestiary.js'; // bog bodies, grave knights, bone riders, burrowers, glow crawlers, deep stalker, deer, boar, birds, owls, fireflies, elites
 import './haunt.js';    // haunted making: crafted gear rolls bonus enchantments / special effects, stronger with haunted things carried and the home field
+import './souls.js';    // cozy and warm (regeneration pace), souls from kills, lootLuck(game, { depth, underground, place })
+import './remains.js';  // remains: bones, hides, feathers... carry where they came from and stats from it; strong bone meal grows more
+import './quality.js';  // every unit its own make (bell, mean classic, per-unit in stacks), bones as sticks, bone handles, magic-tree sticks

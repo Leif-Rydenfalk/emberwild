@@ -74,12 +74,12 @@ export const FLAG_SOUNDS = {
 };
 export const FOLK_SOUNDS = {
   settled: ['villager', 'yes'], founded: 'bell', built: 'hammer', revived: 'bell', stage: 'level', mill: 'mill', festival: 'cheer', haggle: 'coins',
-  caravan: 'rail', caravanRoad: '-', caravanIn: 'rail', daughter: 'bell', left: 'door', job: ['villager', 'idle'],
+  caravan: 'rail', caravanRoad: '-', caravanIn: 'rail', daughter: 'bell', left: 'door', job: ['villager', 'idle'], greet: ['villager', 'idle'],
 };
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
-  audio: 'this engine', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
+  audio: 'this engine', parity_haunt: '- hauntings use the creepy event sounds and cave moods', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',

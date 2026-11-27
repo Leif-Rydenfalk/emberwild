@@ -126,7 +126,7 @@ export function footPlan(fam0, feel, move, o = {}) {
     hit({ foot: 2, vol: SV * 0.5, lp: lp || 3200, layers: [...scale(grip, 1.15, 0.5), ...scale(tex, 1.1, 0.35)] });
     hit({ foot, at: 0.11 + rnd() * 0.04, vol: SV * 0.6, lp: lp || 3000, layers: [...scale(knock, 1.05, 0.5), ...scale(step, 1, 0.6)] });
   }
-  for (const h of hits) { h.at = Math.max(0, h.at + j()); h.layers = h.layers.slice(0, 3); }   // lean: at most three recordings per foot
+  for (const h of hits) { if (h.at > 0) h.at = Math.max(0.005, h.at + j()); h.layers = h.layers.slice(0, 3); }   // lean: at most three recordings per foot
   return { fam, hits };
 }
 

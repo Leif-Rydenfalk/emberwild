@@ -20,7 +20,7 @@ import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_basel
 import { effectRows, barTints } from './effectsview.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
-import { isBasket, isCrate, roomIn, sortBasket, foodAge, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
+import { isBasket, isCrate, roomIn, sortBasket, foodWarmth, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
 import { isFolio, leafCount, isBookStack, containerFor, bookMeta, sortBooks, CAT_COLOR, RARITY_COLOR, CAPACITY } from './stacking.js';
 import { familyOf as famOf, bundleFamily as bunFam, bundleAccepts, splitMixed, FAMILY_GLYPH, dishJoins, joinDish, splitDish, isDish } from './stacking.js';
 
@@ -149,10 +149,27 @@ export class UI {
   }
   // ---------- a container in hand acts as its next thing (Leif: "I can eat a food bunch and that means I eat the
   // item that's next"): the top of its top, down through nested containers
+  // a container's selected thing (the wheel picks it, Leif: "scroll through the books in the book bundle"), else its top
+  selIndex(node) { const n = node?.items?.length || 0; if (!n) return -1; const s = node.sel; return Number.isInteger(s) && s >= 0 && s < n ? s : n - 1; }
+  // the wheel over a container (or in hand) moves its selection; nothing moves, no slot changes
+  cycleSel(box, dir) {
+    const n = box?.items?.length || 0; if (n < 2) return null;
+    const cur = this.selIndex(box), k = ((cur - Math.sign(dir || 1)) % n + n) % n;   // wheel down = deeper into the pile
+    box.sel = k; this.lastSfx = 0; this.clickSfx('ui_click');
+    const it = box.items[k]; this.refresh(); return it;
+  }
+  // the wheel with a container in hand: move its selection and say what is picked (a book by its title)
+  wheelHeld(dy) {
+    const p = this.game.player, box = p.held(); if (!box?.items?.length) return false;
+    const it = this.cycleSel(box, dy); if (!it) return false;
+    const name = it.name || it.book?.title || ITEMS[it.id]?.display || '';
+    const el = this.hud.querySelector('.held-name'); if (el) { el.textContent = name + (it.n > 1 ? ` ×${it.n}` : ''); el.classList.remove('show'); void el.offsetWidth; el.classList.add('show', 'sel-pop'); this.lastHeld = 'sel:' + name; }
+    return true;
+  }
   nextOf(box) {
     let node = box; if (!Array.isArray(node?.items) || !node.items.length) return null;
     for (let d = 0; d < 6; d++) {
-      const k = node.items.length - 1, it = node.items[k]; if (!it) return null;
+      const k = this.selIndex(node), it = node.items[k]; if (!it) return null;
       if (Array.isArray(it.items)) { if (!it.items.length) return null; node = it; continue; }
       return { node, k, item: it };
     }
@@ -434,25 +451,26 @@ export class UI {
   // a compact view of a container's contents at the current level: spines for books (colour = category, glow =
   // rarity, pips = quality), icons with counts for the rest; containers inside are marked and open on a click
   containerView(root) {
-    const node = this.tipNode(root), trail = []; { let n = root; trail.push(n); for (const k of this.tipPath || []) { n = n?.items?.[k]; if (n) trail.push(n); } }
+    const node = this.tipNode(root), trail = [], sk = this.selIndex(node);   // the selected one (wheel) is lit
+    { let n = root; trail.push(n); for (const k of this.tipPath || []) { n = n?.items?.[k]; if (n) trail.push(n); } }
     const back = (this.tipPath || []).length ? `<span class="crumb">◂ ${trail.map(x => esc(ITEMS[x.id]?.display || '?')).join(' ▸ ')}</span>` : '';   // the way down: Crate ▸ Basket
-    if (isBasket(node) || ITEMS[node.id]?.holds === 'food') {   // the pantry: soonest to spoil first (it is eaten first), a freshness bar and effect badges each
+    if (isBasket(node) || ITEMS[node.id]?.holds === 'food') {   // the pantry: warmest first (it is eaten first), a warm/fresh glow and effect badges each
       const now = this.game.ticks | 0;
       const cells = node.items.map((x, k) => [x, k]).reverse().map(([x, k], j) => {
-        const age = foodAge(x, now), fresh = Math.max(0, 1 - age / 3), hue = Math.round(30 + 90 * Math.max(0, 1 - age));
+        const warm = foodWarmth(x, now);   // food never goes off: a glow for warm and fresh, nothing for plain
         const fx = [...(ITEMS[x.id]?.eatFx || []).map(e => e[0]), ...((x.food?.effects || []).map(e => e.key))].slice(0, 3);
         const badges = fx.map(f => `<b style="color:${EFFECTS[f]?.color || '#fff'}">${EFFECTS[f]?.glyph || '•'}</b>`).join('');
-        return `<span class="bt food${j === 0 ? ' next' : ''}" data-k="${k}"><img src="${ITEMS[x.id]?.iconOf?.(x) || this.icon(x.id)}">${x.n > 1 ? `<i>${x.n}</i>` : ''}<em class="fb"><u style="width:${Math.round(fresh * 100)}%;background:hsl(${hue},70%,45%)"></u></em>${badges ? `<s class="fx">${badges}</s>` : ''}</span>`;
+        return `<span class="bt food w${warm}${k === sk ? ' next' : ''}" data-k="${k}"><img src="${ITEMS[x.id]?.iconOf?.(x) || this.icon(x.id)}">${x.n > 1 ? `<i>${x.n}</i>` : ''}${warm ? `<em class="fw">${warm >= 2 ? '♨' : '❀'}</em>` : ''}${badges ? `<s class="fx">${badges}</s>` : ''}</span>`;
       }).join('');
       return `<div class="bundle-tip pantry">${back}${cells}</div>`;
     }
     if (isBookStack(node)) {
       return `<div class="bundle-tip books">${back}${node.items.map((x, k) => {
-        if (isFolio(x)) return `<span class="bt spine sub folio" data-k="${k}" style="--c:#a8845a;--g:#e8dcc0"><i class="q">${leafCount(x)}</i></span>`;
-        const m = bookMeta(x); return `<span class="bt spine r${m.rarity}${x.papers?.length ? ' has' : ''}" data-k="${k}" style="--c:${CAT_COLOR[m.cat] || '#4a5a7a'};--g:${RARITY_COLOR[m.rarity]}">${m.quality ? `<i class="q">${'•'.repeat(m.quality)}</i>` : ''}</span>`;
+        if (isFolio(x)) return `<span class="bt spine sub folio${k === sk ? ' sel' : ''}" data-k="${k}" style="--c:#a8845a;--g:#e8dcc0"><i class="q">${leafCount(x)}</i></span>`;
+        const m = bookMeta(x); return `<span class="bt spine r${m.rarity}${x.papers?.length ? ' has' : ''}${k === sk ? ' sel' : ''}" data-k="${k}" style="--c:${CAT_COLOR[m.cat] || '#4a5a7a'};--g:${RARITY_COLOR[m.rarity]}">${m.quality ? `<i class="q">${'•'.repeat(m.quality)}</i>` : ''}</span>`;
       }).join('')}</div>`;
     }
-    return `<div class="bundle-tip">${back}${node.items.map((x, k) => `<span class="bt${x.items?.length ? ' sub' : ''}" data-k="${k}"><img src="${x.items?.length && !isBookStack(x) ? this.bundleIcon(x) || this.icon(x.id) : this.icon(x.id)}">${(x.items ? leafCount(x) : x.n) > 1 ? `<i>${x.items ? leafCount(x) : x.n}</i>` : ''}</span>`).join('')}</div>`;
+    return `<div class="bundle-tip">${back}${node.items.map((x, k) => `<span class="bt${x.items?.length ? ' sub' : ''}${k === sk ? ' sel' : ''}" data-k="${k}"><img src="${x.items?.length && !isBookStack(x) ? this.bundleIcon(x) || this.icon(x.id) : this.icon(x.id)}">${(x.items ? leafCount(x) : x.n) > 1 ? `<i>${x.items ? leafCount(x) : x.n}</i>` : ''}</span>`).join('')}</div>`;
   }
   // take one thing out of a container (at any depth): into the hand, one unit of it (right), or straight into the
   // inventory (shift); emptied free containers on the way unwrap, crafted ones stay
@@ -959,8 +977,8 @@ export class UI {
       return true;
     }
     if (e.button === 2 && isB(c) && s && !isB(s) && this.bundleable(s) && bundleAccepts(c, s)) { this.bundlePut(c, s); if (s.n <= 0) arr[i] = null; return true; }
-    if (e.button === 2 && isB(s) && !c) {          // take the last stack back out
-      const last = (s.items || []).pop(); if (last) this.cursor = last;
+    if (e.button === 2 && isB(s) && !c) {          // take the selected (else the top) stack back out
+      const k = this.selIndex(s), last = k >= 0 ? s.items.splice(k, 1)[0] : null; if (last) this.cursor = last;
       if (!s.items?.length && freeContainer(s)) arr[i] = null;
       return true;
     }
@@ -1082,7 +1100,13 @@ export class UI {
       };
       el.onmouseleave = () => { if (this.hoverSlot === slot) this.hoverSlot = null; if (this.drag?.hold?.slot === slot) this.holdOver(null); this.hideTip(); };
       // wheel: scroll items one by one toward the other side
-      el.onwheel = (e) => { e.preventDefault?.(); if (filter?.preview || this.cursor || !e.deltaY) return; this.watch('wheel', () => this.wheelSlot(slot)); };
+      el.onwheel = (e) => {
+        e.preventDefault?.(); if (filter?.preview || this.cursor || !e.deltaY) return;
+        const st = arr[i];
+        // over a container: scroll its selection (shown in the pinned contents view); nothing moves (Leif)
+        if (st && this.isBundle(st) && st.items?.length) { this.cycleSel(st, e.deltaY); if (this.hoverSlot?.arr === arr && this.hoverSlot.i === i) this.showTip(st, el, true); return; }
+        this.watch('wheel', () => this.wheelSlot(slot));
+      };
       el.oncontextmenu = e => e.preventDefault();
       g.appendChild(el); els.push([el, i]);
     }
@@ -1268,6 +1292,9 @@ export class UI {
   }
   moveInto(stack, arr, from, to, mergeOnly = false) {
     const max = ITEMS[stack.id].maxStack || 64;
+    // Leif: "when I shift-click and move things, it should auto move into bundles too": a matching family container
+    // already in the destination takes the thing first (quiver for arrows, basket or bunch for food...), then stacks
+    if (stack.n > 0 && this.game.settings?.autoBundle !== false && !Array.isArray(stack.items)) for (let i = from; i < to && stack.n > 0; i++) { const b = arr[i]; if (b && b !== stack && this.isBundle(b) && bundleAccepts(b, stack)) this.bundlePut(b, stack); }
     for (let i = from; i < to && stack.n; i++) { const s = arr[i]; if (s && s !== stack && s.n < max && this.stacks(s, stack)) this.joinInto(s, stack, Math.min(stack.n, max - s.n)); }
     if (!mergeOnly) for (let i = from; i < to && stack.n; i++) if (!arr[i]) { arr[i] = { ...stack }; stack.n = 0; }
     return stack.n;
