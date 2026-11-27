@@ -76,7 +76,7 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
-const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 45, musicOn: false };   // fpsCap: 30/45/60, 0 = every vsync (older saves have none: 45)
+const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 0, musicOn: false };   // fpsCap: 30/45/60, 0 = every vsync (the default since Leif's performance mode; older saves have none: vsync)
 
 class Game {
   constructor() {
@@ -379,7 +379,7 @@ class Game {
   }
   // desktop frame cap (mobile.js has its own governor): the setting, and at most 30 behind the title or pause menu
   frameCap() {
-    const s = this.settings, cap = s.fpsCap ?? 45;
+    const s = this.settings, cap = s.fpsCap ?? 0;
     return !this.playing || this.ui?.screen?.pause || this.ui?.screen?.titleScreen ? (cap ? Math.min(cap, 30) : 30) : cap;
   }
   saveSettings() { try { localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }
