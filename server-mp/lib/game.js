@@ -460,7 +460,7 @@ export class HeadlessGame {
       if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
         p.frozen = false;
         if (s.handoff) { s.handoff = false; s.awaitTeleport = false; s.lastMoveTick = this.ticks - 20; this.server?.arrived?.(s); }   // crossed into this region: no teleport, the client keeps walking
-        else { this.onArrive(); s.teleportOnArrive = false; this.correct(s, true); }   // join, respawn, portal, /tp: the client goes where the server put it
+        else { this.onArrive(); s.teleportOnArrive = false; this.correct(s, true); if (s.attachedAt && !s.placedLogged) { s.placedLogged = true; this.log?.(`[mp] ${s.name} placed ${Date.now() - s.attachedAt} ms after joining (server terrain around them ready)`); } }   // join, respawn, portal, /tp: the client goes where the server put it
       }
       for (const ev of q) if (ev.ack) s.awaitTeleport = false;
       return;

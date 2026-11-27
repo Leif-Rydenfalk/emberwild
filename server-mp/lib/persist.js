@@ -16,7 +16,8 @@ export const REGION = 16;   // columns per region side
 export function writeAtomic(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp' + process.pid;
-  fs.writeFileSync(tmp, data);
+  const fd = fs.openSync(tmp, 'w');
+  try { fs.writeSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   fs.renameSync(tmp, file);
 }
 const readJSON = (f, dflt) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return dflt; } };
@@ -32,7 +33,13 @@ export class WorldStore {
   flushLog() {
     if (!this.logQ.size) return 0;
     let n = 0;
-    for (const [f, lines] of this.logQ) { const [d, rr] = f.split('|'), file = path.join(this.dir, 'sections', d, `r.${rr}.log`); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.appendFileSync(file, lines.join('\n') + '\n'); n += lines.length; }
+    for (const [f, lines] of this.logQ) {
+      const [d, rr] = f.split('|'), file = path.join(this.dir, 'sections', d, `r.${rr}.log`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const fd = fs.openSync(file, 'a');   // durable: on disk (fsync) before the next second's edits
+      try { fs.writeSync(fd, lines.join('\n') + '\n'); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      n += lines.length;
+    }
     this.logQ.clear();
     return n;
   }

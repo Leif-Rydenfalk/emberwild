@@ -1,31 +1,39 @@
-# systemd user unit for the Emberwild multiplayer server (tailnet only: 127.0.0.1:8766).
-# Install:  mkdir -p ~/.config/systemd/user && cp server-mp/emberwild-mp.service ~/.config/systemd/user/
-#           systemctl --user daemon-reload && systemctl --user enable --now emberwild-mp
-#           loginctl enable-linger $USER     # keep it running without a login session
-# Logs:     journalctl --user -u emberwild-mp -f        Status: curl http://127.0.0.1:8766/status
+# systemd user unit for the Emberwild multiplayer server. It listens on 127.0.0.1:8766 only; players reach it
+# through the static server's same-origin proxy: ws(s)://<page host>:<page port>/mp (server/src/main.rs proxy_ws).
+# Install:  cp server-mp/emberwild-mp.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#           systemctl --user enable --now emberwild-mp
+# Join link: <page>/emberwild/?join  (opens 'Play together' straight away)
+# Logs:     journalctl --user -u emberwild-mp -f      Status: curl http://127.0.0.1:8766/status
 [Unit]
-Description=Emberwild multiplayer server (headless, authoritative)
-After=network-online.target tailscaled.service
-Wants=network-online.target
+Description=Emberwild multiplayer server (world "shared", 127.0.0.1:8766 behind the /mp proxy)
+After=network-online.target
 
 [Service]
 Type=simple
 WorkingDirectory=%h/dev/emberwild
-ExecStart=/usr/bin/env node --max-old-space-size=512 server-mp/main.js --world emberwild --seed 42 --host 127.0.0.1 --port 8766
+# open world for now (Leif 2026-11-27 "no security yet"): no invite code; the name a player picks is who they are.
+# For an invite code later: ExecStart=/bin/sh -c 'EW_MP_PASSWORD="$(ce-key get EMBERWILD_MP_INVITE)" exec node ...'
+ExecStart=/usr/bin/env node --max-old-space-size=1024 server-mp/main.js --world shared --seed 20261127 --host 127.0.0.1 --port 8766 --lock
+Environment=EW_MP_NAME_ONLY=1
+# inventory follows the name: profiles on the static server (server/src/main.rs /api/profile)
+Environment=EW_PROFILE_API=http://127.0.0.1:8765
 Environment=NODE_ENV=production
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 # fewer malloc arenas: worker threads otherwise hold on to hundreds of MB of freed memory
 Environment=MALLOC_ARENA_MAX=2
-# scale mode (hundreds+ players): gateway + region servers, e.g. one per spare core; raise MemoryMax to ~1 GB per region
-# ExecStart=/usr/bin/env node --max-old-space-size=1024 server-mp/main.js --world emberwild --seed 42 --host 127.0.0.1 --port 8766 --workers 4 --simr 3
-# EW_MP_OPS=Leif makes Leif the operator (/give, /tp, /time, /gamemode, /kick, /save)
+# Leif is operator (/give, /tp, /time, /gamemode, /kick, /save); everyone else plays
 Environment=EW_MP_OPS=Leif
+Environment=EW_MP_MAX_PLAYERS=16
+Environment=EW_MP_PER_IP=4
 Restart=on-failure
 RestartSec=5
 KillSignal=SIGTERM
 TimeoutStopSec=20
-MemoryMax=768M
-CPUQuota=150%
+MemoryMax=2G
+CPUQuota=200%
 Nice=5
+StandardOutput=append:%h/.local/state/emberwild-mp.log
+StandardError=append:%h/.local/state/emberwild-mp.log
 
 [Install]
 WantedBy=default.target

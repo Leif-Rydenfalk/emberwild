@@ -69,9 +69,11 @@ export class HeadlessWorld {
       const room = pool.room(); if (room <= 0 || !this.queue.length) return 0;
       const take = [];
       let i = 0;
+      const T = this.game.terrain;
       while (i < this.queue.length && take.length < room) {
         const [, cx, cy, cz] = this.queue[i++], k = cx + ',' + cy + ',' + cz;
         if (this.inflight.has(k) || this.chunks.get(cx + ',' + cz)?.secs.has(cy)) continue;
+        if (T?.has(this.dim, k)) { this.loadSection(cx, cy, cz); continue; }   // stored: from disk, never generated again
         this.inflight.add(k); take.push([this.dim, cx, cy, cz]);
       }
       this.queue = this.queue.slice(i);
@@ -99,8 +101,13 @@ export class HeadlessWorld {
     let c = this.chunks.get(ck);
     if (c?.secs.has(cy)) return false;
     const t0 = performance.now();
-    const sec = given || sectionFrom(this.game.gen.generateSection(this.dim, cx, cy, cz));
-    if (hasModgen()) applyModgen(sec, this.dim, cx, cy, cz, this.game.gen);   // mod worldgen, as in the clients' workers
+    const T = this.game.terrain, sk0 = secKey(cx, cy, cz);
+    let sec = T?.get(this.dim, sk0);   // the terrain register: what was generated the first time, for ever
+    if (!sec) {
+      sec = given || sectionFrom(this.game.gen.generateSection(this.dim, cx, cy, cz));
+      if (hasModgen()) applyModgen(sec, this.dim, cx, cy, cz, this.game.gen);   // mod worldgen, as in the clients' workers
+      T?.put(this.dim, sk0, sec);
+    }
     const ed = this.modified.get(this.dim + '|' + secKey(cx, cy, cz));
     if (ed instanceof Map) for (const [i, id] of ed) sec.set(i, id);
     if (!c) { c = { cx, cz, secs: new Map(), light: new Map() }; this.chunks.set(ck, c); this._lc = null; }

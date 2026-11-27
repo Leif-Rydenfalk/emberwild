@@ -177,6 +177,22 @@ export const secKeyOf = (x, y, z) => (x >> 4) + ',' + (y >> 4) + ',' + (z >> 4);
 export const localIndex = (x, y, z) => (x & 15) + ((z & 15) << 4) + ((y & 15) << 8);
 export function worldPos(sk, i) { const [cx, cy, cz] = sk.split(',').map(Number); return [cx * 16 + (i & 15), cy * 16 + (i >> 8), cz * 16 + ((i >> 4) & 15)]; }
 
+// ---------- terrain checks ----------
+// Clients generate terrain themselves (same seed, same GEN_VERSION); after a column streams in they send one hash
+// per section, and the server answers only for sections whose content differs from its own (stored terrain from an
+// older generator, edits made while the client was away): the full section, which the client applies as edits.
+// FNV-1a over the 4096 block ids in local index order; `get(i)` reads one cell.
+export function sectionHash(get) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < 4096; i++) { const v = get(i); h = Math.imul(h ^ (v & 0xff), 16777619); h = Math.imul(h ^ (v >>> 8), 16777619); }
+  return h >>> 0;
+}
+const b64e = (u8) => { if (typeof Buffer !== 'undefined') return Buffer.from(u8.buffer, u8.byteOffset, u8.byteLength).toString('base64'); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+const b64d = (s) => { if (typeof Buffer !== 'undefined') { const b = Buffer.from(s, 'base64'); const c = new Uint8Array(b.length); c.set(b); return c; } const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i); return u; };
+// a whole section as 4096 ids, base64 of a Uint16Array (deflated with the rest of the message)
+export function packSection(get) { const a = new Uint16Array(4096); for (let i = 0; i < 4096; i++) a[i] = get(i); return b64e(new Uint8Array(a.buffer)); }
+export function unpackSection(s) { const u = b64d(s); return new Uint16Array(u.buffer, u.byteOffset, u.byteLength >> 1); }
+
 // ---------- inventory accounting ----------
 import { freeContainer } from '../stacking.js';
 // Every stack a container holds, bundles opened up: [{ sig, n, id, plain }]. sig is the item id plus

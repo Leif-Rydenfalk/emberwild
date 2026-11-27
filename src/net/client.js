@@ -18,6 +18,8 @@ import { W as WEATHER } from '../weather.js';
 import { waterlogged } from '../fluids.js';
 import * as P from './protocol.js';
 import { Avatars } from './avatars.js';
+import * as Profile from '../profile.js';
+import { GEN_VERSION } from '../worldgen.js';
 
 const LS = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
 const BE_UI = (ui) => ui === 'chest' || ui === 'kiln' || ui === 'beacon' || !!BE_TYPES[ui];
@@ -28,7 +30,7 @@ export function defaultAddress() {
   if (typeof location === 'undefined' || !/^https?:$/.test(location.protocol)) return `ws://127.0.0.1:${P.DEFAULT_PORT}/mp`;
   return LS.get('ew-mp-addr2', `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/mp`);
 }
-// ?join=CODE (&world=NAME): an invite link
+// ?join (or ?join=CODE &world=NAME): an invite link
 export function inviteFromURL() {
   try { const q = new URLSearchParams(location.search); if (!q.has('join')) return null; return { code: q.get('join') || '', world: q.get('world') || '' }; } catch { return null; }
 }
@@ -56,7 +58,7 @@ function glyph(game) {
   setInterval(() => { g.style.display = game.ui.screen?.titleScreen && !game.net && !panel.isConnected ? 'block' : 'none'; }, 400);
   // 16px text: iPhone Safari zooms into smaller inputs
   const field = (ph, v, type = 'text') => { const i = document.createElement('input'); i.type = type; i.placeholder = ph; i.value = v; i.spellcheck = false; i.autocapitalize = 'off'; i.autocomplete = 'off'; i.style.cssText = 'font:16px ui-monospace,monospace;background:#1a120c;color:#f0d8b0;border:1px solid #6a4a2a;padding:8px;box-sizing:border-box;width:100%'; i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go.click(); }); return i; };
-  const name = field('your name', LS.get('ew-mp-name', '')), code = field('invite code', invite?.code || LS.get('ew-mp-code', ''));
+  const name = field('your name', LS.get('ew-mp-name', '') || (Profile.currentName?.() || '').replace(/[^A-Za-z0-9_\- ]/g, '').slice(0, 16)), code = field('invite code (if the world has one)', invite?.code || LS.get('ew-mp-code', ''));
   const addr = field('server', defaultAddress()); addr.style.display = 'none';
   const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px';
   const btn = (t) => { const b = document.createElement('button'); b.textContent = t; b.style.cssText = 'flex:1;font:16px ui-monospace,monospace;background:#3a2414;color:#ffd9a0;border:1px solid #8a5a2a;padding:10px;cursor:pointer;touch-action:manipulation'; return b; };
@@ -81,11 +83,11 @@ function glyph(game) {
     finally { go.disabled = false; }
   };
   // an invite link opens the panel straight away (and joins at once when the name is already known)
-  if (invite) {
+  if (invite) {   // on the title or already inside the last world: either way the link joins the shared world
     const wait = setInterval(() => {
-      if (!game.ui.screen?.titleScreen) return;
-      clearInterval(wait); open();
-      if (name.value && code.value) go.click();
+      if (!game.ui.screen?.titleScreen && !game.playing) return;
+      clearInterval(wait); if (!game.ui.screen?.titleScreen) game.ui.pause?.(); open();
+      if (name.value) go.click();
     }, 300);
   }
 }
@@ -101,7 +103,7 @@ export function connect(game, { addr = defaultAddress(), name, pass = '', world 
     const t = setTimeout(() => { if (!done) { done = true; ws.close(); bad(new Error('no answer from ' + addr)); } }, 15000);
     // what the player carries in their own world comes along the first time they join (the server checks it)
     const p = game.meta && game.player, carry = p ? { inv: p.inv, armor: p.armor, offhand: p.offhand } : null;
-    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, name, token: token(), pass, world: world || undefined, rd: game.settings.rd, carry }));
+    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, gen: GEN_VERSION, name, token: token(), pass, world: world || undefined, rd: game.settings.rd, carry }));
     ws.onerror = () => { if (!done) { done = true; clearTimeout(t); bad(new Error('cannot reach ' + addr)); } };
     ws.onclose = () => { if (!done) { done = true; clearTimeout(t); bad(new Error(net.lastErr || 'connection closed')); } else net.closed(); };
     // one queue keeps the server's order even when a compressed message takes a moment to unpack
@@ -171,6 +173,7 @@ export class NetClient {
     this.systemsWas = g.systems; g.systems = SYSTEMS.filter(s => s.name === 'weather');
     for (const k of ['randomTicks', 'tickSchedule', 'tickFalling', 'tickBlockEntities', 'tickCages', 'tickTraps', 'checkBoss', 'snapshot']) wrap(g, k, noop);
     wrap(g, 'saveWorld', async () => {});
+    wrap(g, 'saveProfile', noop);   // the multiplayer server writes this name's profile (one writer)
     wrap(g, 'attackOrMine', function (click) { if (click && !this.player.dead && !this.ui.open) net.send(net.pose({ a: 'ld' })); return proto(g, 'attackOrMine').call(this, click); });
     wrap(g, 'use', function (click) { if (click && !this.player.dead && !this.ui.open) net.send(net.pose({ a: 'rd' })); return proto(g, 'use').call(this, click); });
     wrap(g, 'pickBlock', function () { net.send(net.pose({ a: 'mid' })); return proto(g, 'pickBlock').call(this); });
@@ -277,7 +280,14 @@ export class NetClient {
     for (const k of w.cols.keys()) { const ck = d + '|' + k; if (!this.asked.has(ck)) { this.asked.add(ck); const [cx, cz] = k.split(',').map(Number); ask.push([cx, cz]); } }
     for (const ck of this.asked) { const [dd, k] = ck.split('|'); if (+dd === d && !w.cols.has(k)) this.asked.delete(ck); }
     if (ask.length) this.send({ t: 'need', dim: d, cols: ask });
-    for (const k of w.chunks.keys()) if (!this.seenCols.has(k)) { this.seenCols.add(k); this.applyColumn(d, k); }
+    const hashes = [];
+    for (const k of w.chunks.keys()) if (!this.seenCols.has(k)) {
+      this.seenCols.add(k); this.applyColumn(d, k);
+      // the column is here, generated by this browser: one hash per section, the server answers where it differs
+      const c = w.chunks.get(k), [cx, cz] = k.split(',');
+      for (const [cy, sec] of c.secs) hashes.push([cx + ',' + cy + ',' + cz, P.sectionHash((i) => sec.get(i))]);
+    }
+    if (hashes.length) { this.send({ t: 'sechash', dim: d, list: hashes }); this.stats.hashed = (this.stats.hashed || 0) + hashes.length; }
     for (const k of this.seenCols) if (!w.chunks.has(k)) this.seenCols.delete(k);
   }
   applyColumn(d, k) {
@@ -326,6 +336,17 @@ export class NetClient {
           this.edits.set(m.dim + '|' + k, col);
         }
         if (flat.length) this.applyEdits(m.dim, flat);
+        break;
+      }
+      case 'secfix': {   // sections the server holds differently (stored terrain, edits): applied like edits
+        this.stats.fixed = (this.stats.fixed || 0) + m.list.length;
+        const w = g.world; if (m.dim !== w.dim) break;
+        const list = [];
+        for (const [sk, packed] of m.list) {
+          const ids = P.unpackSection(packed), [cx, cy, cz] = sk.split(',').map(Number), sec = w.chunks.get(cx + ',' + cz)?.secs.get(cy);
+          for (let i = 0; i < 4096; i++) if (!sec || sec.get(i) !== ids[i]) { const [x, y, z] = P.worldPos(sk, i); list.push(x, y, z, ids[i]); }
+        }
+        if (list.length) this.applyEdits(m.dim, list);
         break;
       }
       case 'wl': for (const [k, on] of m.cells) on ? waterlogged.add(k) : waterlogged.delete(k); break;

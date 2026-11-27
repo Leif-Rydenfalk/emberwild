@@ -10,6 +10,11 @@ import { attachWebSocket } from './ws.js';
 import { HeadlessGame, BE_UI } from './game.js';
 import { WorldStore } from './persist.js';
 import { GenPool } from './genpool.js';
+import { TerrainStore, generatorFingerprint } from './terrain-store.js';
+import { backupWorld } from './backup.js';
+import { sectionFrom } from '../../src/chunkstore.js';
+import { hasModgen, applyModgen } from '../../src/modgen.js';
+import fs from 'node:fs';
 import { ITEMS, BLOCKS } from '../../src/blocks.js';
 import { RECIPES } from '../../src/recipes.js';
 import { BE_TICK } from '../../src/registry.js';
@@ -32,9 +37,11 @@ function loadServerPacks(log) {
   return out;
 }
 import { GEN_VERSION } from '../../src/worldgen.js';
-import { PROTO, MSG, KIND, EF, MF, SnapBuilder, decodeMove, encodeEdits, enc, dec, tally, checkConservation } from '../../src/net/protocol.js';
+import { PROTO, MSG, KIND, EF, MF, SnapBuilder, decodeMove, encodeEdits, enc, dec, tally, checkConservation, sectionHash, packSection } from '../../src/net/protocol.js';
 
-export const PLAYER_ID0 = 0xF0000000;   // snapshot ids of players (mobs/drops of region i use i * 2^26 + n)
+export const PLAYER_ID0 = 0xF0000000;
+// what travels with a name between worlds (as src/profile.js CARRY)
+export const PROFILE_CARRY = ['inv', 'armor', 'offhand', 'xp', 'level', 'known', 'seen', 'tried', 'knownEnch', 'pot', 'knowledge', 'fx', 'sel'];   // snapshot ids of players (mobs/drops of region i use i * 2^26 + n)
 export { ZJSON_MIN, packJSON } from './pack.js';
 import { packJSON } from './pack.js';
 // which region server owns a block column: cells of `cell` blocks, spread over `count` servers
@@ -48,19 +55,33 @@ const clone = (o) => (o == null ? o : JSON.parse(JSON.stringify(o)));
 
 export class MPServer {
   // region: { index, count, cell, emit(msg) } runs this as one region server behind a gateway (gateway.js)
-  constructor({ dir, name = 'world', seed = '42', mode = 'survival', host = '127.0.0.1', port = 8766, password = '', ops = [], log = console.log, autosaveTicks = 1200, entityRadius = 80, simR = 4, vr = 2, region = null, genThreads = 0 } = {}) {
+  constructor({ dir, name = 'world', seed = '42', mode = 'survival', host = '127.0.0.1', port = 8766, password = '', ops = [], log = console.log, autosaveTicks = 1200, entityRadius = 80, simR = 4, vr = 2, region = null, genThreads = 0, lock = false, terrain = true, genFP = null, profileApi = undefined, backupDir = null, backupEveryMs = 3600_000 } = {}) {
     this.dir = dir || path.resolve('server-mp/worlds', name);
     Object.assign(this, { name, host, port, password, log, autosaveTicks, entityRadius, simR, vr, region });
     this.idBase = (region?.index || 0) * 2 ** 26; this.genThreads = genThreads;
     this.tickMs = new Float32Array(400); this.tickN = 0;
+    this.nameOnly = process.env.EW_MP_NAME_ONLY === '1';
+    this.profileApi = profileApi ?? process.env.EW_PROFILE_API ?? null;   // e.g. http://127.0.0.1:8765
+    this.limits = { perIp: +(process.env.EW_MP_PER_IP || 4), joinsPerMin: +(process.env.EW_MP_JOINS_PER_MIN || 12), maxPlayers: +(process.env.EW_MP_MAX_PLAYERS || 16), msgsPerSec: 120 };
     this.ops = new Set(ops.map(s => s.toLowerCase()));
     this.store = new WorldStore(this.dir);
+    // world.json { locked: true }: this world is never reset, reseeded or regenerated (Leif and Vivi's houses)
+    this.worldFile = path.join(this.dir, 'world.json');
+    this.world = (() => { try { return JSON.parse(fs.readFileSync(this.worldFile, 'utf8')); } catch { return null; } })();
+    this.locked = !!this.world?.locked || (lock && !this.world);
+    // a copy of the whole world folder before this server (maybe new code) touches it
+    if (!region && this.store.exists()) try { const b = backupWorld(this.dir, backupDir || path.join(path.dirname(this.dir), '.backups', path.basename(this.dir)), 'start'); if (b) log(`[mp] backup ${b}`); } catch (e) { log('[mp] backup failed', e.message); }
     let meta = this.store.loadMeta(); const fresh = !meta;
+    if (meta && this.locked && String(seed) !== String(meta.seed) && seed !== undefined) log(`[mp] world is locked: keeping seed ${meta.seed} (asked for ${seed})`);
     if (region && meta) meta = Object.assign({}, meta, this.store.loadWorkerMeta(region.index) || { be: {}, schedByDim: {} });
     let modified = fresh ? new Map() : this.store.loadEdits();
-    if (meta && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator changed (${meta.genVersion} -> ${GEN_VERSION}): terrain edits dropped, players kept`); modified = new Map(); meta.be = {}; meta.schedByDim = {}; meta.worldSpawn = null; }
+    if (meta && this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator ${meta.genVersion} -> ${GEN_VERSION}: world is locked, everything stays (stored terrain is used, new land uses the new generator)`); meta.genVersion = GEN_VERSION; }
+    if (meta && !this.locked && (meta.genVersion ?? 0) !== GEN_VERSION) { log(`[mp] generator changed (${meta.genVersion} -> ${GEN_VERSION}): terrain edits dropped, players kept`); modified = new Map(); meta.be = {}; meta.schedByDim = {}; meta.worldSpawn = null; }
     this.game = new HeadlessGame({ meta: meta || { name, seed: String(seed), mode, created: Date.now() }, modified, log });
     this.game.server = this;
+    this.backupDir = backupDir || path.join(path.dirname(this.dir), '.backups', path.basename(this.dir)); this.backupEveryMs = backupEveryMs; this.lastBackup = Date.now();
+    if (terrain && !region) { this.genFP = genFP || generatorFingerprint(path.resolve(path.dirname(new URL(import.meta.url).pathname), '../../src'), GEN_VERSION); this.game.terrain = new TerrainStore(path.join(this.dir, 'terrain'), this.genFP); log(`[mp] terrain register: ${this.game.terrain.size} stored sections (generator ${this.genFP})`); }
+    if (this.locked && !this.world?.locked) { this.world = { locked: true, since: Date.now(), seed: String(this.game.meta.seed), note: 'never reset, reseed or regenerate: stored terrain and every edit are kept for ever' }; fs.mkdirSync(this.dir, { recursive: true }); fs.writeFileSync(this.worldFile, JSON.stringify(this.world, null, 1)); }
     this.players = region ? {} : this.store.loadPlayers();
     if (region) this.game.editLog = (dim, sk, i, id) => { if (this.owns(dim, sk)) this.store.logEdit(dim, sk, i, id); };
     else this.game.editLog = (dim, sk, i, id) => this.store.logEdit(dim, sk, i, id);
@@ -107,7 +128,7 @@ export class MPServer {
     if (this.stopped) return; this.stopped = true;
     this.running = false; clearTimeout(this.timer);
     for (const s of this.sessions.values()) { if (this.region) { if (s.player) this.region.emit({ t: 'left', sid: s.id, key: s.key, data: this.game.saveSession(s) }); } else { s.conn.close(1001, 'server stopping'); s.conn.socket.destroy(); } }
-    try { this.saveSync(); } catch (e) { this.log('[mp] save on stop failed', e.message); }
+    try { this.saveSync(); this.game.terrain?.flush(); } catch (e) { this.log('[mp] save on stop failed', e.message); }
     await this.game.genPool?.close();
     if (this.http) { this.http.closeAllConnections?.(); await new Promise(r => { const t = setTimeout(r, 2000); t.unref(); this.http.close(() => { clearTimeout(t); r(); }); }); }
     this.log('[mp] stopped, world saved');
@@ -123,7 +144,7 @@ export class MPServer {
       g.saveDirty = false;
       return files;
     }
-    for (const s of this.sessions.values()) if (s.player) this.players[s.key].data = g.saveSession(s);
+    for (const s of this.sessions.values()) if (s.player) { this.players[s.key].data = g.saveSession(s); if (Date.now() - (s.profileAt || 0) > 30000) { s.profileAt = Date.now(); this.saveProfile(s); } }
     const files = this.store.saveEdits(g.modified, g.dirtySecs); g.dirtySecs.clear();
     this.store.saveMeta(g.serializeMeta());
     this.store.savePlayers(this.players);
@@ -159,51 +180,104 @@ export class MPServer {
 
   // ---------- connections ----------
   connect(conn) {
+    // public safety: a few connections per address, a cap on players, joins rate-limited per address
+    const ip = conn.remote || '?', now = Date.now();
+    let perIp = 0; for (const o of this.sessions.values()) if (o.conn.remote === ip) perIp++;
+    const jr = (this.joinRate ||= new Map()), jk = ip + '|' + Math.floor(now / 60000);
+    jr.set(jk, (jr.get(jk) || 0) + 1); if (jr.size > 5000) jr.clear();
+    if (perIp >= this.limits.perIp || jr.get(jk) > this.limits.joinsPerMin) { conn.send(enc({ t: 'err', why: 'too many connections from your address' })); conn.close(4008, 'rate'); return; }
     const s = { id: this.nextId++, conn, name: null, dim: 0, base: new Map(), joinedAt: Date.now(), server: this, sentCols: new Set() };
     s.send = (o) => { if (conn.open) conn.send(typeof o === 'string' || o instanceof Uint8Array ? o : enc(o)); };
     s.sendBig = (o) => s.send(packJSON(o));
     this.sessions.set(s.id, s);
     const deadline = setTimeout(() => { if (!s.player) conn.close(4000, 'join timeout'); }, 10000); deadline.unref?.();
+    s.rate = { t: 0, n: 0 };
     conn.on('message', (data, bin) => {
       try {
+        // flood guard: past ~120 messages a second (moves are 20) the connection is closed
+        const sec = Math.floor(Date.now() / 1000); if (s.rate.t !== sec) { s.rate.t = sec; s.rate.n = 0; }
+        if (++s.rate.n > this.limits.msgsPerSec) { if (s.rate.n === this.limits.msgsPerSec + 1) { this.log(`[mp] flood from ${s.name || conn.remote}`); conn.close(4009, 'flood'); } return; }
         if (bin) { if (s.player) { const m = decodeMove(data); if (m && s.queue.length < 256) s.queue.push({ mv: m }); } return; }
         const m = dec(data); if (!m) return;
-        if (!s.player) { if (m.t === 'join') this.join(s, m); return; }
+        if (!s.player) { if (m.t === 'join' && !s.joining) { s.joining = true; this.join(s, m).catch(e => { this.log('[mp] join', e.stack || e); s.conn.close(4001, 'join failed'); }); } return; }
         this.message(s, m);
       } catch (e) { this.log('[mp] message error', s.name, e.stack || e); }
     });
     conn.on('close', () => this.leave(s));
   }
-  join(s, m) {
+  async join(s, m) {
     const fail = (why) => { s.send({ t: 'err', why }); s.conn.close(4001, why); };
     if (m.proto !== PROTO) return fail(`protocol ${m.proto} != server ${PROTO}; reload the page`);
-    if (this.password && m.pass !== this.password) return fail('wrong server password');
+    // clients generate the terrain: their generator must be this one (a stale page is told to reload)
+    if (m.gen !== undefined && m.gen !== GEN_VERSION) return fail(`your game is a different version (terrain v${m.gen}, server v${GEN_VERSION}): reload the page`);
+    if (this.password && String(m.pass || '').trim().toLowerCase() !== String(this.password).toLowerCase()) return fail('wrong invite code');
+    // one world per process for now; the join names it so a multi-world host can route by it later
+    if (m.world && String(m.world) !== this.name) return fail(`no world "${String(m.world).slice(0, 40)}" here (this is ${this.name})`);
+    if ([...this.sessions.values()].filter(o => o.player).length >= this.limits.maxPlayers) return fail('the world is full');
     const name = String(m.name || '').trim(), token = String(m.token || '');
     if (!NAME_RE.test(name)) return fail('name: 1-16 letters, digits, space, _ or -');
     if (token.length < 8 || token.length > 128) return fail('bad token');
     const key = name.toLowerCase(), th = hashToken(token);
     let rec = this.players[key];
-    if (rec && rec.tokenHash !== th) return fail(`the name ${name} belongs to someone else on this server`);
+    // EW_MP_NAME_ONLY=1: the name is the identity (no claim by token; whoever types the name is that player)
+    if (rec && rec.tokenHash && rec.tokenHash !== th && !this.nameOnly) return fail(`the name ${name} belongs to someone else on this server`);
+    if (rec && this.nameOnly) rec.tokenHash = th;
+    if (rec && !rec.tokenHash) rec.tokenHash = th;   // a name reserved by the host (no token yet) is claimed by its first join
     if (!rec) rec = this.players[key] = { name, tokenHash: th, created: Date.now(), data: null };
+    // a new player may bring the inventory they carry in their own single-player world (checked stacks only)
+    if (!rec.data && m.carry && typeof m.carry === 'object') rec.carry = this.cleanCarry(m.carry);
     for (const o of this.sessions.values()) if (o !== s && o.key === key) { o.send({ t: 'err', why: 'you joined from somewhere else' }); o.conn.close(4002, 'replaced'); this.leave(o); }
     const op = this.ops.has('*') || this.ops.has(key) || rec.op === true || (this.ops.size === 0 && Object.keys(this.players).length === 1);
     rec.op = op || rec.op;
-    this.attach(s, { name, key, op, rd: m.rd, data: rec.data });
+    // the name's profile (server profiles, src/profile.js): what a player carries follows the name into this world
+    const prof = await this.loadProfile(name);
+    if (!s.conn.open) return;
+    let data = rec.data;
+    if (prof?.player) { data = Object.assign(data ? { ...data } : this.freshPlayerData(), Object.fromEntries(PROFILE_CARRY.filter(k => prof.player[k] !== undefined).map(k => [k, clone(prof.player[k])]))); rec.carry = null; }
+    this.attach(s, { name, key, op, rd: m.rd, data, carry: rec.carry });
+    rec.carry = null; s.profileAt = Date.now();
     this.broadcast({ t: 'chat', text: `${name} joined`, cls: 'sys' }, s);
     this.log(`[mp] + ${name} (${s.conn.remote})`);
   }
+  // ---------- profiles (Rust server /api/profile, versioned) ----------
+  async loadProfile(name) {
+    if (!this.profileApi) return null;
+    try {
+      const r = await fetch(`${this.profileApi}/api/profile?name=${encodeURIComponent(name)}`, { signal: AbortSignal.timeout(3000), cache: 'no-store' });
+      return r.ok ? await r.json() : null;
+    } catch (e) { this.log('[mp] profile unreachable', e.message); return null; }
+  }
+  saveProfile(s) {
+    if (!this.profileApi || !s.player) return;
+    const ser = s.player.serialize(), player = {}; for (const k of PROFILE_CARRY) if (ser[k] !== undefined) player[k] = ser[k];
+    const body = JSON.stringify({ v: 1, name: s.name, at: Date.now(), player, settings: null, lastWorld: 'mp:' + this.name });
+    if (body === s.lastProfile) return; s.lastProfile = body;
+    fetch(`${this.profileApi}/api/profile?name=${encodeURIComponent(s.name)}`, { method: 'POST', body, signal: AbortSignal.timeout(5000) }).catch(e => this.log('[mp] profile save', e.message));
+  }
+  freshPlayerData() { const p = new (this.game.parked.constructor)(this.game); p.pos.set(...this.game.worldSpawn); p.yaw = Math.PI; p.mode = this.game.meta.mode || 'survival'; return p.serialize(); }
+  // stacks a joining player carries in: real item ids, sane counts, the right slot counts; anything else is dropped
+  cleanCarry(c) {
+    const ok = (st) => st && typeof st === 'object' && ITEMS[st.id] && Number.isInteger(st.n) && st.n > 0 && st.n <= (ITEMS[st.id].maxStack || 64) && JSON.stringify(st).length < 4096 ? clone(st) : null;
+    const arr = (a, n) => Array.from({ length: n }, (_, i) => ok(Array.isArray(a) ? a[i] : null));
+    return { inv: arr(c.inv, 36), armor: arr(c.armor, 4), offhand: arr(c.offhand, 1) };
+  }
   // a player enters this server: a fresh join, or (region mode) a hand-off from a neighbouring region
-  attach(s, { name, key, op, rd, data, handoff = false, players = null }) {
+  attach(s, { name, key, op, rd, data, handoff = false, players = null, carry = null }) {
     s.name = name; s.key = key; s.op = !!op; s.rd = Math.max(2, Math.min(32, rd | 0 || 8)); s.simR = this.simR; s.vr = this.vr;
     const g = this.game, p = g.addSession(s, data);
+    if (carry && !data) { for (let i = 0; i < 36; i++) p.inv[i] = carry.inv[i] ?? null; for (let i = 0; i < 4; i++) p.armor[i] = carry.armor[i] ?? null; p.offhand[0] = carry.offhand[0] ?? null; this.log(`[mp] ${name} brought ${carry.inv.filter(Boolean).length} stacks`); }
     s.teleportOnArrive = !handoff; s.handoff = handoff; s.attachedAt = Date.now();
     s.lastInvSig = ''; s.lastStatSig = '';
     // a hand-off is simulated at once: sections still generating only mean no collision checks and no
     // mob spawns there for a moment (the client keeps walking; nothing to wait for)
     if (handoff) { p.frozen = false; s.handoff = false; s.lastMoveTick = g.ticks - 20; this.arrived(s); return p; }
+    // a returning player plays at once where they left: the client has its own terrain, the server's loads around
+    // them in the background (no collision checks or spawns in a section until it is there)
+    if (data) { p.frozen = false; s.teleportOnArrive = false; s.lastMoveTick = g.ticks - 20; s.arrivePending = true; }
     s.sendBig({ t: 'welcome', id: s.id, world: this.name, seed: g.meta.seed, genVersion: GEN_VERSION, op: s.op, dim: s.dim, time: g.time, ticks: g.ticks,
       player: p.serialize(), health: p.health, weather: this.weatherState(), flags: g.flags, dawnRestored: g.dawnRestored, worldSpawn: g.worldSpawn,
       mods: g.mods.manifest?.() || [], packs: (this.packs || []).map(({ id, name, file, hash }) => ({ id, name, file, hash })), wl: [...waterlogged], players: players || [...this.sessions.values()].filter(o => o.player && o !== s).map(o => o.name) });
+    if (s.arrivePending) { s.arrivePending = false; g.correct(s, true); }   // "you are here": the same place as in the welcome
     return p;
   }
   leave(s) {
@@ -211,6 +285,7 @@ export class MPServer {
     this.sessions.delete(s.id);
     if (!s.player) return;
     this.game.removeSession(s);
+    this.saveProfile(s);
     if (this.region) { this.region.emit({ t: 'left', sid: s.id, key: s.key, data: this.game.saveSession(s) }); return; }
     this.players[s.key].data = this.game.saveSession(s);
     try { this.store.savePlayers(this.players); } catch (e) { this.log('[mp] save players', e.message); }
@@ -228,6 +303,7 @@ export class MPServer {
       case 'ack': s.queue.push({ ack: 1 }); break;   // in order with the moves around it
       case 'ping': s.send({ t: 'pong', c: m.c, tick: g.ticks }); if (typeof m.rtt === 'number') s.rtt = Math.round(m.rtt); break;
       case 'need': this.sendColumns(s, m); break;
+      case 'sechash': this.checkSections(s, m); break;
       case 'pred': if (Array.isArray(m.list) && s.preds.length < 256) s.preds.push({ due: g.ticks + 10, dim: m.dim, list: m.list.slice(0, 4096) }); break;
       case 'ui': if (m.open) s.uiOpen = true; else if (!s.ui) s.uiOpen = false; break;
       case 'sync': this.sync(s, m); break;
@@ -248,12 +324,38 @@ export class MPServer {
   sendColumns(s, m) {
     const w = this.game.worlds[m.dim | 0]; if (!w || !Array.isArray(m.cols)) return;
     const out = {};
-    for (const c of m.cols.slice(0, 1024)) { if (!Array.isArray(c)) continue; const [cx, cz] = c; out[cx + ',' + cz] = w.editsForColumn(cx | 0, cz | 0); }
+    for (const c of m.cols.slice(0, 1024)) {
+      if (!Array.isArray(c)) continue; const [cx, cz] = c;
+      const ed = w.editsForColumn(cx | 0, cz | 0);
+      out[cx + ',' + cz] = ed;
+    }
     s.sendBig({ t: 'cols', dim: w.dim, cols: out });
+  }
+  // the client generated these sections itself: send back only the ones whose content differs from ours (the
+  // stored terrain of a locked world made by an older generator, or anything else that drifted), whole
+  checkSections(s, m) {
+    const g = this.game, w = g.worlds[m.dim | 0]; if (!w || !Array.isArray(m.list)) return;
+    const out = [];
+    for (const e of m.list.slice(0, 2048)) {
+      if (!Array.isArray(e)) continue;
+      const [sk, h] = e; if (typeof sk !== 'string' || !/^-?\d+,-?\d+,-?\d+$/.test(sk)) continue;
+      const [cx, cy, cz] = sk.split(',').map(Number);
+      let get = null;
+      const sec = w.chunks.get(cx + ',' + cz)?.secs.get(cy);
+      if (sec) get = (i) => sec.get(i);
+      else {
+        const base = g.terrain?.get(w.dim, sk); if (!base) continue;   // never generated here: the client's own generator is the truth
+        const ed = g.modified.get(w.dim + '|' + sk); if (ed instanceof Map) for (const [i, id] of ed) base.set(i, id);
+        get = (i) => base.get(i);
+      }
+      if (sectionHash(get) !== (h >>> 0)) out.push([sk, packSection(get)]);
+    }
+    this.stats.sectionsChecked = (this.stats.sectionsChecked || 0) + m.list.length; this.stats.sectionsSent = (this.stats.sectionsSent || 0) + out.length;
+    s.sendBig({ t: 'secfix', dim: w.dim, n: m.list.length, list: out });
   }
   chat(s, text) {
     if (!text) return;
-    if (!text.startsWith('/')) { this.broadcast({ t: 'chat', text: `<${s.name}> ${text}` }); return; }
+    if (!text.startsWith('/')) { const now = Date.now(); if (now - (s.chatT || 0) < 700) return; s.chatT = now; this.broadcast({ t: 'chat', text: `<${s.name}> ${text}` }); return; }
     const [cmd, ...a] = text.slice(1).split(/\s+/), g = this.game, say = (t) => s.send({ t: 'chat', text: t, cls: 'sys' });
     if (cmd === 'who' || cmd === 'list') return say('Online: ' + [...this.sessions.values()].filter(o => o.player).map(o => o.name).join(', '));
     if (cmd === 'seed') return say('Seed: ' + g.meta.seed);
@@ -282,6 +384,7 @@ export class MPServer {
       if (ok) for (const [id] of crafts) p.known?.add(id);
     }
     if (ok) {
+      g.saveDirty = true;
       for (let i = 0; i < 36; i++) p.inv[i] = clone(m.inv[i]);
       for (let i = 0; i < 4; i++) p.armor[i] = clone(m.armor[i]);
       p.offhand[0] = clone(m.offhand[0]);
@@ -338,7 +441,8 @@ export class MPServer {
       if (g.ticks % 10 === 5) this.checkHandoffs();
       if (g.ticks % 20 === 0 && R.index === 0) R.emit({ t: 'time', time: g.time, ticks: g.ticks, weather: this.weatherState(), dawn: g.dawnRestored });
     } else if (g.ticks % 20 === 0) this.broadcast({ t: 'time', time: g.time, ticks: g.ticks, weather: this.weatherState(), dawn: g.dawnRestored });
-    if (g.ticks % 20 === 10) this.store.flushLog();
+    if (g.ticks % 20 === 10) { this.store.flushLog(); g.terrain?.flush(); }
+    if (!R && Date.now() - this.lastBackup > this.backupEveryMs) { this.lastBackup = Date.now(); try { this.saveSync(); const b = backupWorld(this.dir, this.backupDir, 'hourly'); if (b) this.log(`[mp] backup ${b}`); } catch (e) { this.log('[mp] backup failed', e.message); } }
     if (g.ticks % this.autosaveTicks === 0 && (g.saveDirty || this.sessions.size)) { const a = performance.now(); this.saveSync(); this.log(`[mp] autosave ${(performance.now() - a).toFixed(0)} ms`); }
   }
   // region mode: a player more than 4 blocks into a cell another server owns moves there

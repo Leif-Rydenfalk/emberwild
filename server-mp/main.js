@@ -24,7 +24,7 @@ const opts = {
   port: +arg('port', process.env.EW_MP_PORT || 8766),
   password: process.env.EW_MP_PASSWORD || '',
   ops: (process.env.EW_MP_OPS || '').split(',').map(s => s.trim()).filter(Boolean),
-  cell: +arg('cell', 256), genThreads: +arg('gen-threads', workers ? 1 : 0), simR: +arg('simr', workers ? 3 : 4), vr: +arg('vr', workers ? 1 : 2),
+  cell: +arg('cell', 256), lock: process.argv.includes('--lock'), autosaveTicks: +arg('autosave', 200), backupDir: path.join(HERE, '..', 'saves', 'mp-backups', name), genThreads: +arg('gen-threads', workers ? 1 : 0), simR: +arg('simr', workers ? 3 : 4), vr: +arg('vr', workers ? 1 : 2),
 };
 const srv = workers > 0 ? new Gateway({ ...opts, workers }) : new MPServer(opts);
 await srv.start();

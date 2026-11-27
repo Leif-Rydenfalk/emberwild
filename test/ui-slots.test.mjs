@@ -393,11 +393,13 @@ test('options: Brightness slider (named steps) and colour-blind aids', async () 
 
 test('title: a new world can be begun hardcore with the skull; existing worlds show no skull', async () => {
   const { RULES } = await import('../src/rules.js'); const { SYSTEMS } = await import('../src/registry.js');
+  const { setName } = await import('../src/profile.js'); setName('Tester');   // the title asks 'Who are you?' until a name is set
   const { ui } = makeGame(); let started = null;
   ui.title([], (w) => { started = w; });
   const skull = []; ui.screen.el.walk(e => { if (e._cls.has('title-hardcore') && !e._cls.has('title-cheats')) skull.push(e); });
   assert.equal(skull.length, 1);
   skull[0].onclick({ stopPropagation() {} });
+  ui.screen.el.querySelector('.title-pop')?.remove?.();   // the 'Who are you?' chooser opens by itself without a stored name
   ui.screen.el.children[0].onclick();
   assert.equal(started.hardcore, true); assert.equal(RULES.newHardcore, true);
   SYSTEMS.find(s => s.name === 'wp7.rules').load(undefined);

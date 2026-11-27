@@ -13,7 +13,11 @@ export class WSConn extends EventEmitter {
     this.socket = socket; this.req = req; this.maxPayload = maxPayload;
     this.open = true; this.buf = Buffer.alloc(0); this.frag = null; this.fragOp = 0;
     this.bytesIn = 0; this.bytesOut = 0; this.msgsIn = 0; this.msgsOut = 0;
-    this.remote = req.socket.remoteAddress;
+    // behind a proxy on this machine (the Rust static server, tailscale serve/funnel) the client is in X-Forwarded-For
+    const peer = req.socket.remoteAddress || '', local = /^(::ffff:)?127\.|^::1$/.test(peer);
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    this.remote = local && xff ? xff : peer;
+    this.viaProxy = local;
     socket.setNoDelay(true);
     socket.on('data', (d) => { this.bytesIn += d.length; this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d; try { this.parse(); } catch (e) { this.fail(1002, e.message); } });
     socket.on('close', () => this.closed(1006));
@@ -85,7 +89,9 @@ export function attachWebSocket(server, { path = '/mp', onConnection, maxPayload
   server.on('upgrade', (req, socket) => {
     const url = new URL(req.url, 'http://x');
     const key = req.headers['sec-websocket-key'];
-    if (url.pathname !== path || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') {
+    // '/mp' directly, or '/' when a proxy mounted us at /mp and stripped the prefix (tailscale serve --set-path)
+    const okPath = url.pathname === path || url.pathname === path + '/' || url.pathname === '/';
+    if (!okPath || String(req.headers.upgrade).toLowerCase() !== 'websocket' || !key || req.headers['sec-websocket-version'] !== '13') {
       socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); return;
     }
     const accept = createHash('sha1').update(key + GUID).digest('base64');
