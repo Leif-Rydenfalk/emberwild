@@ -51,6 +51,7 @@ class Ctx {
   createDynamicsCompressor() { const n = new Node(this); for (const k of ['threshold', 'knee', 'ratio', 'attack', 'release']) n[k] = new Param(); return n; }
   createConvolver() { return new Node(this); }
   createDelay() { const n = new Node(this); n.delayTime = new Param(0); return n; }
+  createWaveShaper() { const n = new Node(this); n.curve = null; n.oversample = 'none'; return n; }
 }
 globalThis.AudioContext = Ctx;
 
@@ -652,4 +653,38 @@ test('audio init survives a throwing step; the base bed, water and footsteps sti
     const before = a.made; a.step('grass'); assert.ok(a.made > before, 'a footstep');
     await new Promise(r => setTimeout(r, 30));      // let any idle callbacks run under the strict rule
   } finally { globalThis.AudioContext = AC0; globalThis.requestIdleCallback = rIC0; }
+});
+
+// ---------------------------------------------------------------- caves by ear
+import { DIRS as CDIRS, castRay, summarize, silenceOf, silenceFrom, AirFlood, findMouths, CaveScape } from '../src/audio/caves.js';
+test('caves by ear: a dead-end tunnel is silent (floor + breath), a tunnel toward a cavern points the cue at it, cave mouths are found from the surface', () => {
+  const S = B.stone;
+  // a short dead-end tunnel along x (1 wide, 2 high) in solid rock
+  const tunnel = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return z === 0 && (y === 40 || y === 41) && x >= -3 && x <= 3 ? 0 : S; }, skyExposed: () => false };
+  // the same tunnel running on to a big cavern at x > 10
+  const toCave = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (x > 10 && x < 46 && y > 30 && y < 56 && Math.abs(z) < 18) return 0; return z === 0 && (y === 40 || y === 41) && x >= -3 && x <= 11 ? 0 : S; }, skyExposed: () => false };
+  const flood = (w) => { const f = new AirFlood(); f.start(0.5, 41.2, 0.5); while (!f.step(w, 5000)); return f.result; };
+  const ft = flood(tunnel), fc = flood(toCave);
+  assert.ok(!ft.way && silenceFrom(ft, {}) > 0.8, 'dead end: no way out heard, silence ' + silenceFrom(ft, {}).toFixed(2));
+  assert.ok(fc.way && fc.far > 100, 'the cavern is heard through the tunnel: far ' + fc.far);
+  assert.ok(fc.way.pos.x > 4 && Math.abs(fc.way.pos.z - 0.5) < 1, 'the cue sits in the tunnel toward the cavern: ' + JSON.stringify(fc.way.pos));
+  assert.ok(silenceFrom(fc, {}) < 0.2, 'no silence where a cavern opens');
+  const st = summarize(CDIRS.map(d => castRay(tunnel, 0.5, 41.2, 0.5, d)));
+  assert.equal(silenceOf(st, { exposed: true }), 0, 'never silence outdoors');
+  // the surface: open ground, a hill from x 10 with a cave opening in its side (a tunnel at y 64-66 running in)
+  const surf = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 64) return S; if (x < 10) return 0; if (y > 75) return 0; return Math.abs(z) <= 1 && y <= 66 && x <= 40 ? 0 : S; },
+    skyExposed: (x, y) => Math.floor(x) < 10 || Math.floor(y) > 75 };
+  const mouths = findMouths(surf, 4.5, 65.6, 0.5, CDIRS, 40);
+  assert.ok(mouths.length && mouths[0].x >= 10, 'a cave mouth found in the hillside: ' + JSON.stringify(mouths[0]));
+  // in the engine: the tunnel gives the floor and breathing, the world beds fall away
+  const { a, ctx, check } = started();
+  const player = { pos: { x: 0.5, y: 40, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  const game = { player, world: { ...tunnel, dim: 0, blockLightAt: () => 0, skyLightAt: () => 0 }, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 70 }) }, daylight: 0.1, time: 18000, weather: {} };
+  a.attach(game);
+  let breaths = 0; const made0 = a.made;
+  for (let k = 0; k < 20 * 20; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+  assert.ok(a.silence > 0.7, 'silence ' + a.silence.toFixed(2));
+  assert.ok(a.caves.beds.floor, 'the noise floor plays: never digital silence');
+  assert.ok(a.made - made0 > 20, 'breathing and heartbeat');
+  check('caves');
 });

@@ -37,7 +37,7 @@ export const MATERIAL_SAMPLES = {
 };
 
 export class SampleBank {
-  constructor(A) { this.A = A; this.man = null; this.buf = {}; this.cats = {}; this.last = {}; this.loader = null; this.failed = false; }
+  constructor(A) { this.A = A; this.man = null; this.buf = {}; this.cats = {}; this.last = {}; this.loader = null; this.failed = false; this.fails = 0; this.loaded = 0; }
   // fetch the manifest, then the everyday categories; the rest load when first asked for
   init() {
     if (this.started || typeof fetch !== 'function' || !this.A.ctx) return;
@@ -52,7 +52,7 @@ export class SampleBank {
     const jobs = [];
     for (const [name, e] of Object.entries(this.man)) {
       if (e.cat !== cat) continue;
-      jobs.push(Promise.all(e.files.map(f => this.fetchOne(f.f).catch(() => null))).then(l => { const b = l.filter(Boolean); if (b.length) this.buf[name] = b; }));
+      jobs.push(Promise.all(e.files.map(f => this.fetchOne(f.f).catch(() => { this.fails++; return null; }))).then(l => { const b = l.filter(Boolean); this.loaded += b.length; if (b.length) this.buf[name] = b; }));
     }
     Promise.all(jobs).then(() => { this.cats[cat] = 'ready'; });
   }

@@ -43,6 +43,15 @@ const BIRDS = { forest: ['thrush', 'warbler', 'tit'], birch_forest: ['tit', 'war
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 const range = (a, b) => a + R() * (b - a);
 
+// a loop's gain to an average of -20 dBFS (measured once per buffer, on every 16th sample); capped both ways
+export function loudnessNorm(buf) {
+  if (!buf) return 1;
+  if (buf._norm) return buf._norm;
+  let sum = 0, n = 0;
+  for (let ch = 0; ch < Math.min(2, buf.numberOfChannels ?? 1); ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < d.length; i += 16) { sum += d[i] * d[i]; n++; } }
+  const rms = Math.sqrt(sum / Math.max(1, n)), k = rms > 1e-6 ? 0.1 / rms : 1;
+  return (buf._norm = Math.min(8, Math.max(0.25, k)));
+}
 export class Ambience {
   constructor(A) {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
@@ -186,8 +195,9 @@ export class Ambience {
     if (!b) { if (g <= 0.003) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
+    if (!kind.startsWith('cave:')) g *= 1 - 0.92 * (A.silence || 0);         // human silence: the world falls away
     const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
-    b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT, now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
+    b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT * (b.norm || 1), now, kind === 'ocean' ? 1.2 : kind === 'rush' ? 0.15 : 0.8);
     if (b.filt && o.f) b.filt.frequency.setTargetAtTime(o.f, now, kind === 'rush' ? 0.15 : 1);
     if (o.rate && b.srcs?.[0]) b.srcs[0].playbackRate.setTargetAtTime(o.rate, now, 0.3);
     if (b.pan && pos) A.setPos(b.pan, pos, 0.5);
@@ -205,11 +215,12 @@ export class Ambience {
     const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = (o.rate || 1) * (0.97 + R() * 0.06);
     const filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0;
     src.connect(filt); filt.connect(gain);
+    const norm = loudnessNorm(buf);         // every loop at the same average level, so a level means the same for all
     let pan = null;
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);
     const t = c.currentTime;
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
-    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null };
+    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null, norm };
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;

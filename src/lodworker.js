@@ -148,11 +148,12 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
 const IS_WORKER = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
 if (IS_WORKER) {
   // terrain jobs run whole; structure jobs run in ~30 ms slices and give way to any terrain job that arrives
-  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null;
+  // pause: 'all' until the near world is playable, 'struct' while chunk streaming is busy (set by lod.js)
+  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false };
   const post = (m, tr) => self.postMessage(m, tr);
   const step = () => {
     busy = false;
-    if (!gen) return;
+    if (!gen || pause.all) return;
     const t0 = performance.now();
     const ti = queue.findIndex(j => !j.struct);
     if (ti >= 0) {
@@ -163,6 +164,7 @@ if (IS_WORKER) {
       } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
       return kick();
     }
+    if (pause.struct) return;                         // chunk streaming first: structure work waits (mid-job too)
     if (!cur) {
       const job = queue.shift(); if (!job) return;
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
@@ -170,23 +172,24 @@ if (IS_WORKER) {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
         if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k]);
         yield;
-        const st = yield* structureSteps(gen, job.x, job.z, job.size, s);
-        return { boxes: st?.boxes || null, lights: st?.lights || null, roads: roads.length ? new Float32Array(roads) : null };
+        const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2);   // at most 2 new site summaries per job
+        return { boxes: st?.boxes || null, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
       })();
       cur = { job, it, t0 };
     }
     try {
       let r;
       while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
-      if (r.done) { const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null; }
+      if (r.done) { const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more: !!r.value?.more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null; }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     kick();
   };
-  const kick = () => { if (!busy && (queue.length || cur)) { busy = true; setTimeout(step, 0); } };
+  const kick = () => { if (!busy && !pause.all && (queue.findIndex(j => !j.struct) >= 0 || (!pause.struct && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
     if (m.t === 'init') { cur = null; if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); } epoch = m.epoch; queue = []; }   // far terrain over and round an imported world
+    else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };
 }

@@ -99,13 +99,16 @@ export class Lod {
     for (const w of this.workers || []) w.terminate();
     this.workers = [];
     if (!urls.length) { console.warn('LOD: no worker, sampling tiles on the main thread'); this.stats.mode = 'main'; this.resend = true; return; }
-    const n = this.game.mobile?.lodWorkers || Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 5));
+    // LOD workers + chunk workers <= cores - 1 (an 8-core M1 with 6 chunk workers gets 1 LOD worker)
+    const cw = this.game.world?.workers?.length || 4;
+    const n = this.game.mobile?.lodWorkers || Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 4) - 1 - cw));
     let failed = false;
     const fail = () => {
       if (failed) return; failed = true; this.stats.workerErr++;
       const again = tries < 2;
       setTimeout(() => {
         this.startWorkers(again ? urls : urls.slice(1), again ? tries + 1 : 0);
+        this.pausedAll = this.pausedStruct = undefined;          // new workers: send the pause state again
         for (const nw of this.workers) nw.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours() });
         this.resend = true;
       }, again ? 1500 * (tries + 1) : 0);
@@ -163,7 +166,14 @@ export class Lod {
     this.uniforms.pxScale.value = (g.renderer?.domElement?.height || 720) / (2 * Math.tan(cam.fov * Math.PI / 360));
     this.updateMask(px, pz);
     const ls = this.lastSel;
-    if (this.throttled && this.frame % 30 === 0) this.resend = true;   // chunk streaming was busy: send more when it calms
+    // chunk streaming first: all LOD work waits until the near world is playable, structure work while streaming is busy
+    const W = this.game.world, pauseAll = !this.game.playing || !!this.game.player?.frozen, pauseStruct = pauseAll || (W?.stats?.inflight | 0) > (W?.workers?.length | 0);
+    if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct) {
+      this.pausedAll = pauseAll; this.pausedStruct = pauseStruct;
+      for (const wk of this.workers) wk.postMessage({ t: 'pause', all: pauseAll, struct: pauseStruct });
+      if (!pauseStruct) this.resend = true;                    // streaming calmed: queue the structure jobs now
+    }
+    if (this.structMore && !pauseStruct && this.frame % 120 === 0) { this.structMore = false; this.resend = true; }
     if (!ls || Math.abs(px - ls[0]) > MIN / 4 || Math.abs(pz - ls[1]) > MIN / 4 || this.resend) { this.select(px, pz); this.resend = false; }
     this.receive(t0);
     const nowS = performance.now() / 1000;
@@ -267,8 +277,10 @@ export class Lod {
       jobs.push(...sj);
     }
     if (this.workers.length) {
+      // terrain round-robin; structure jobs all to worker 0 (one structure worker at most)
       const per = this.workers.map(() => []);
-      jobs.forEach((j, i) => per[i % per.length].push(j));
+      let r = 0;
+      for (const j of jobs) (j.struct ? per[0] : per[r++ % per.length]).push(j);
       this.workers.forEach((wk, i) => wk.postMessage({ t: 'queue', epoch: this.epoch, jobs: per[i] }));
     } else this.fallbackQueue = jobs;
     this.evict();
@@ -299,7 +311,7 @@ export class Lod {
       if (m.epoch !== this.epoch) continue;
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
-        if (t) { t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = true; t.sT = performance.now() / 1000; if (m.roads && t.ready) this.applyRoads(t, m.roads); this.stats.structMs = Math.round(m.ms || 0); if (m.err) this.lastErr = m.err; this.dirty = true; }
+        if (t) { t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = !m.more; if (m.more) this.structMore = true; t.sT = performance.now() / 1000; if (m.roads && t.ready) this.applyRoads(t, m.roads); this.stats.structMs = Math.round(m.ms || 0); if (m.err) this.lastErr = m.err; this.dirty = true; }
         continue;
       }
       if (!t || t.ready) continue;

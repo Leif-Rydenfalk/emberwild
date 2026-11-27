@@ -160,6 +160,13 @@ class Comp extends Node {
     }
   }
 }
+class Shaper extends Node {
+  constructor(c) { super(c); this.curve = null; this.oversample = 'none'; }
+  process() {
+    this.mix(); const cv = this.curve; if (!cv) return; const n = cv.length - 1;
+    for (const ch of [this.L, this.R]) for (let s = 0; s < BLOCK; s++) { const x = Math.max(-1, Math.min(1, ch[s])), p = (x + 1) / 2 * n, i = Math.floor(p), f = p - i; ch[s] = cv[i] + ((cv[Math.min(n, i + 1)] - cv[i]) * f); }
+  }
+}
 class Delay extends Node {
   constructor(c, max = 1) { super(c); this.delayTime = new Param(c, 0); this.n = Math.ceil(max * c.sampleRate) + BLOCK; this.b = [new Float32Array(this.n), new Float32Array(this.n)]; this.w = 0; }
   process() {
@@ -208,6 +215,7 @@ export class OfflineAudioContext {
   createDynamicsCompressor() { return new Comp(this); }
   createConvolver() { return new Convolver(this); }
   createDelay(max) { return new Delay(this, max); }
+  createWaveShaper() { return new Shaper(this); }
   // render `sec` seconds; every `step` seconds of audio time, onStep(time) runs (the game tick)
   render(sec, onStep, step = 0.05) {
     this.rendering = true;

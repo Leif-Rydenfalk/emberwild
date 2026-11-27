@@ -9,6 +9,7 @@
 // townOf / townSources are pure (tested); TownScape renders them.
 import { voiceOf, speak } from './voices.js';
 import { BUS, BED_LIFT } from '../audio.js';
+import { loudnessNorm } from './ambience.js';
 const R = Math.random;
 // building role -> activity
 export const ROLE_ACTS = [
@@ -137,9 +138,9 @@ export class TownScape {
       A.setupPanner(pan); A.setPos(pan, pos);
       src.connect(filt); filt.connect(gain); gain.connect(pan); pan.connect(A.ambBus);
       src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
-      b = { src, filt, gain, pan, dead: false }; this.beds.set(w.id, b);
+      b = { src, filt, gain, pan, dead: false, norm: loudnessNorm(buf) }; this.beds.set(w.id, b);
     }
-    const g = w.level * A.att(pos, w.maxD || 60) * BUS.amb * BED_LIFT;
+    const g = w.level * A.att(pos, w.maxD || 60) * BUS.amb * BED_LIFT * (b.norm || 1) * (1 - 0.92 * (A.silence || 0));
     b.gain.gain.setTargetAtTime(Math.max(0.0001, g), t, 1.2);
     b.filt.frequency.setTargetAtTime(w.lp || 6000, t, 1);
     A.setPos(b.pan, pos, 0.5);

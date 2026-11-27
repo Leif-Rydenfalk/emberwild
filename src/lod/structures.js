@@ -25,9 +25,11 @@ const isSurface = (b) => { let v = skip.get(b); if (v === undefined) { const d =
 
 // ---- per structure: the real top surface, 1 block resolution (cached) ----
 const columns = new Map();
+const siteKey = (site) => (site.kind || site.type) + ':' + site.id + ':' + site.x + ':' + site.z;
+const hasColumns = (site) => columns.has(siteKey(site));
 // a generator (yields after every 16x16 column chunk, so the worker can slice the work); returns the columns
 function* columnsOf(gen, site) {
-  const key = (site.kind || site.type) + ':' + site.id + ':' + site.x + ':' + site.z;
+  const key = siteKey(site);
   if (columns.has(key)) { const v = columns.get(key); columns.delete(key); columns.set(key, v); return v; }
   let res = null;
   try {
@@ -77,7 +79,7 @@ function* columnsOf(gen, site) {
     }
   } catch { res = null; }
   columns.set(key, res);
-  if (columns.size > 24) columns.delete(columns.keys().next().value);
+  if (columns.size > 64) columns.delete(columns.keys().next().value);   // one summary per site, shared by every tile and level
   return res;
 }
 
@@ -144,17 +146,19 @@ export function structureBoxes(gen, x0, z0, size, s) {   // -> boxes (Float32Arr
   let r; while (!(r = it.next()).done);
   return r.value?.boxes || null;
 }
-export function* structureSteps(gen, x0, z0, size, s) {   // -> { boxes, lights: (x, y, z, level) x n } or null
+// maxNew: at most this many sites not yet summarised per call (each costs a plan + emission); more = true if some wait
+export function* structureSteps(gen, x0, z0, size, s, maxNew = Infinity) {   // -> { boxes, lights: (x, y, z, level) x n, more } or null
   if (!gen.st?.near || !gen.plan || !COL) return null;
   let sites;
   try { sites = sitesOf(gen, x0, z0, size, s); } catch { return null; }
   // structures render two levels finer than their ring (a town 1 km out at 2-block cells, not 8), capped per
   // structure: a structure over budget steps back up a level
   const parts = [], lights = [];
-  let n = 0;
+  let n = 0, fresh = 0, more = false;
   for (const site of sites) {
     const foot = site.foot || site.r || 16, c0 = Math.max(2, Math.min(16, s / 4));
     if (foot * 2 < c0 * 3 || (s >= 64 && foot < 40)) continue;              // too small to read at this distance
+    if (!hasColumns(site)) { if (fresh >= maxNew) { more = true; continue; } fresh++; }
     yield;
     const S = yield* columnsOf(gen, site);
     if (!S) continue;                                                       // no plan: nothing, never a guess
@@ -164,7 +168,7 @@ export function* structureSteps(gen, x0, z0, size, s) {   // -> { boxes, lights:
     if (S.lights.length) lights.push(S.lights);
   }
   const cat = (list) => { const len = list.reduce((a, b) => a + b.length, 0); if (!len) return null; const o = new Float32Array(len); let i = 0; for (const b of list) { o.set(b, i); i += b.length; } return o; };
-  return { boxes: cat(parts), lights: cat(lights) };
+  return { boxes: cat(parts), lights: cat(lights), more };
 }
 
 // road lines for near tiles: rasterise the plan's routes into a per-texel strength (0..1)

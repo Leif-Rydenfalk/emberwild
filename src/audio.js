@@ -14,6 +14,7 @@ import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
 import { CaveMood } from './audio/mood.js';
+import { CaveScape } from './audio/caves.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
@@ -32,7 +33,7 @@ export const BUS = { player: 1.7, sfx: 1.25, mob: 1.0, amb: 3.2, weather: 3.2, m
 export const BED_LIFT = 3.5;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
-const FIXED = 18, MUSIC_CAP = 20, BED_CAP = 56;
+const FIXED = 19, MUSIC_CAP = 20, BED_CAP = 56;
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -46,7 +47,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.silence = 0;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -63,7 +64,9 @@ export class Audio {
     const core = step('master', () => {
       this.master = g(this.vol); this.master.connect(c.destination);
       this.limiter = this.mk('comp'); this.limiter.threshold.value = -1.5; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.1;
-      this.limiter.connect(this.master);
+      // a soft clip after the limiter: nothing ever goes past full scale, it rounds instead of cracking
+      this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = (i / 512 - 1) * 1.6; cv[i] = Math.tanh(x) / Math.tanh(1.6); } this.clip.curve = cv; this.clip.oversample = '2x';
+      this.limiter.connect(this.clip); this.clip.connect(this.master);
       this.comp = this.mk('comp'); this.comp.threshold.value = -20; this.comp.knee.value = 12; this.comp.ratio.value = 2.2; this.comp.attack.value = 0.01; this.comp.release.value = 0.3;
       this.comp.connect(this.limiter);
       this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
@@ -142,6 +145,7 @@ export class Audio {
       case 'comp': return c.createDynamicsCompressor();
       case 'convolver': return c.createConvolver();
       case 'delay': return c.createDelay(0.5);
+      case 'shaper': return c.createWaveShaper();
     }
     throw new Error('node kind ' + kind);
   }
@@ -494,6 +498,7 @@ export class Audio {
     this.updateListener(game);
     this.pump();
     this.ambience.tick(game, 0.05);
+    try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
     if (++this.probeT % 10 === 0) this.updateReverb(game);
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
     this.town.tick(0.05);
@@ -507,6 +512,7 @@ export class Audio {
     watchCoverage(this, game);
     this.watchBreath(game);
     this.caveMood.tick(game);
+    if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {
       const el = game.ui.hud?.querySelector?.('.debug');
@@ -536,7 +542,7 @@ export class Audio {
       conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
       on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
     }
-    this.verbSend.gain.setTargetAtTime(Math.max(0.01, rp.wet), t, 0.35);
+    this.verbSend.gain.setTargetAtTime(Math.max(0.05, rp.wet), t, 0.35);     // never bone dry: even open land has a little air
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
   }
@@ -596,6 +602,21 @@ export class Audio {
     const fx = -Math.sin(yaw) * Math.cos(pitch), fy = Math.sin(pitch), fz = -Math.cos(yaw) * Math.cos(pitch);
     const dx = b.pos.x - L.x, dy = b.pos.y - L.y, dz = b.pos.z - L.z, d = Math.hypot(dx, dy, dz) || 1;
     if ((fx * dx + fy * dy + fz * dz) / d > 0.94) this.endBreath(0.03);      // looked at: gone
+  }
+  // what the audio is doing, for the perf log (saves/metrics.jsonl) so Leif's machine can be read from here
+  report(game) {
+    const c = this.ctx, beds = {};
+    for (const [k, b] of Object.entries(this.ambience.beds)) beds[k] = [+b.target.toFixed(3), b.cat ? 'synth:' + b.cat : b.synth ? 'noise' : b.sample];
+    for (const [k, b] of this.town.beds) beds['town:' + k] = [+(b.gain?.gain?.value ?? 0).toFixed(3), 'town'];
+    let synth = false; try { synth = hasWasmSynth(); } catch {}
+    return { kind: 'audio', t: Date.now(), ver: game?.version, state: c?.state, sr: c?.sampleRate, time: +(c?.currentTime ?? 0).toFixed(1), paused: this.paused,
+      master: +(this.master?.gain.value ?? 0).toFixed(2), amb: +(this.ambBus?.gain.value ?? 0).toFixed(2), sfx: +(this.sfxBus?.gain.value ?? 0).toFixed(2), music: +(this.musicBus?.gain.value ?? 0).toFixed(2),
+      beds, live: this.liveNodes?.() ?? null, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
+      acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2) },
+      samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8) };
+  }
+  sendReport(game) {
+    try { const s = JSON.stringify(this.report(game)); globalThis.fetch?.('/api/metrics', { method: 'POST', body: s, keepalive: true }).catch(() => {}); } catch {}
   }
   watchdog() {
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;

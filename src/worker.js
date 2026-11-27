@@ -869,11 +869,13 @@ function merge(dim, gx, gz) {
     if (LV) p.tile = new Uint16Array(v);
     if (lvp) p.ranges = [];
     if (part === 'trans') p.wf = new Uint8Array(v * 2);
+    p.secr = [];   // [cx, cz, cy, start, count] per section (main collapses one for an instant edit)
     let o = 0;
     for (const [e, ox, oz] of ents) {
       const m = e?.sm?.[part]; if (!m) continue;
       if (p.tile) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); }
       if (lvp) p.ranges.push([e.cx, e.cz, e.cy, o, m.v]);
+      p.secr.push([e.cx, e.cz, e.cy, o, m.v]);
       if (p.wf && m.wf) p.wf.set(m.wf, o * 2);
       const dy = e.cy * 16 - baseY, pos = p.pos, b = o * 3;
       pos.set(m.pos, b);
@@ -970,7 +972,7 @@ function run() {
       if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
     }
     if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-    postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+    postMessage({ t: 'mesh', dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
       ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
       bytes, nbytes: want.length }, tr);
   }
@@ -1027,7 +1029,7 @@ function mergeJob(ex, job) {
   for (const s of job.geo) ex.geo.add(s);
   for (const s of job.data) ex.data.add(s);
   for (const s of job.vol) ex.vol.add(s);
-  ex.tint = ex.tint || job.tint;
+  ex.tint = ex.tint || job.tint; ex.es = Math.max(ex.es || 0, job.es || 0);
 }
 
 // mark cached sections whose light an edit inside [x0..x1]x[y0..y1]x[z0..z1] may change; the
@@ -1103,7 +1105,7 @@ onmessage = (e) => {
     pending.length = 0;
   } else if (m.t === 'load') {
     const job = { rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
-      remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, urgent: m.p <= -3 };
+      remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, es: m.es || 0, urgent: m.p <= -3 };
     // imported worlds: fetch the 3x3 imported columns from IndexedDB first (async), then queue
     if (IMP && !IMP.ready(job.dim, job.cx, job.cz)) {
       IMP.prefetch(job.dim, job.cx, job.cz).then(() => { importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }, (err) => {

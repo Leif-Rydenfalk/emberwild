@@ -11,6 +11,7 @@ import * as TX from './textures.js';
 import { isLeaf } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import { compileModule } from './core/core.js';
+import { meshLocal, tablesFor } from './editmesh.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
@@ -432,6 +433,8 @@ export class World {
     this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
+    this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
+    this.editSeq = 0;
     this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
     this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
@@ -683,6 +686,7 @@ export class World {
     this.stats.dimT = performance.now(); this.stats.ttfr = null;
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
+    for (const k of [...this.overrides.keys()]) this.dropOverride(k);
     this.groups.clear(); this.swapQ.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0;
     this.worker.postMessage({ t: 'dim', dim });
@@ -705,6 +709,66 @@ export class World {
     if (!(this.editTops.get(k) >= cy)) this.editTops.set(k, cy);
   }
 
+  // ---------- instant edits ----------
+  // hide one section's vertices inside its group mesh (zero their positions: degenerate quads), uploading
+  // only that range
+  collapse(grp, key) {
+    const r = grp.secr?.[key]; if (!r) return;
+    for (const mesh of grp.meshes) {
+      const part = mesh.material === this.mats.opaque ? 'opaque' : mesh.material === this.mats.cutout ? 'cutout' : 'trans', rr = r[part];
+      if (!rr) continue;
+      const a = mesh.geometry.attributes.position;
+      a.array.fill(0, rr[0] * 3, (rr[0] + rr[1]) * 3);
+      a.addUpdateRange?.(rr[0] * 3, rr[1] * 3); a.needsUpdate = true;
+    }
+  }
+  dropOverride(key) {
+    const ov = this.overrides.get(key); if (!ov) return;
+    for (const m of ov.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+    this.overrides.delete(key);
+  }
+  // re-mesh section cx,cy,cz here and now from the main thread's blocks and last light, show it over the
+  // collapsed old geometry; the worker's re-mesh replaces it
+  instantSection(cx, cy, cz) {
+    const c = this.chunks.get(this.key(cx, cz));
+    if (!c || !c.want.has(cy)) return;
+    const t0 = performance.now();
+    const tb = tablesFor(BLOCKS, TX.COLS || 32, TX.ATLAS_ROWS || TX.COLS || 32);
+    const getId = (x, y, z) => this.getRaw(x, y, z);
+    // light of a cell that was solid until now is unknown (0): borrow the brightest neighbour, one step less
+    const getLight = (x, y, z) => {
+      const v = this._light(x, y, z);
+      if (v !== 0 || this.getRaw(x, y, z) !== 0) return v;
+      let s = 0, b = 0;
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const n = this._light(x + dx, y + dy, z + dz); if (n <= 0) continue;
+        s = Math.max(s, (n >> 4) - (dy === 1 && (n >> 4) === 15 ? 0 : 1)); b = Math.max(b, (n & 15) - 1);
+      }
+      return (Math.max(0, s) << 4) | Math.max(0, b);
+    };
+    const parts = meshLocal(getId, getLight, cx, cy, cz, tb, B.stone ?? 1);
+    const key = cx + ',' + cz + ',' + cy, gk = Math.floor(cx / 2) + ',' + Math.floor(cz / 2);
+    this.dropOverride(key);
+    const meshes = [];
+    if (parts) for (const part of ['opaque', 'cutout', 'trans']) {
+      const p = parts[part]; if (!p || !p.v) continue;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2));
+      g.setAttribute('lt', new THREE.BufferAttribute(p.lt, 4, true));
+      g.setAttribute('fx', new THREE.BufferAttribute(p.fx, 2, false));
+      if (this.lvOn) { g.setAttribute('tile', new THREE.BufferAttribute(new Uint16Array(p.v).fill(65535), 1, false)); g.setAttribute('ls', new THREE.BufferAttribute(new Uint16Array(p.v), 1, false)); }
+      g.setIndex(this.indexFor(p.v / 4)); g.setDrawRange(0, (p.v / 4) * 6);
+      g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, 8, 8), 14);
+      const mesh = new THREE.Mesh(g, this.mats[part]);
+      mesh.position.set(cx * 16, cy * 16, cz * 16); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+      if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;
+      this.group.add(mesh); meshes.push(mesh);
+    }
+    this.overrides.set(key, { meshes, seq: this.editSeq, gk });
+    const grp = this.groups.get(gk); if (grp) this.collapse(grp, key);
+    this.stats.instantMs = performance.now() - t0;
+  }
   disposeGroup(g) {
     for (const m of g.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
     g.meshes = [];
@@ -723,7 +787,7 @@ export class World {
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
     this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
-    this.jobWorker(c.cx, c.cz).postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint });
+    this.jobWorker(c.cx, c.cz).postMessage({ t: 'load', dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
   }
   // upload finished meshes until the frame budget is spent (keeps frames smooth while the world streams in)
   // While loading (frozen) the caller passes a big budget; in play the budget is at most 2 ms, 1 ms
@@ -859,6 +923,13 @@ export class World {
       if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;   // leaves after opaque terrain
       this.group.add(mesh); grp.meshes.push(mesh);
     }
+    // section ranges for instant edits; overrides older than this re-mesh go, newer ones stay on top
+    grp.secr = {};
+    for (const part of ['opaque', 'cutout', 'trans']) for (const [rx, rz, cy, start, count] of m.mesh[part]?.secr || []) (grp.secr[rx + ',' + rz + ',' + cy] ||= {})[part] = [start, count];
+    for (const [k, ov] of [...this.overrides]) {
+      if (ov.gk !== gk) continue;
+      if (ov.seq <= (m.es ?? -1)) this.dropOverride(k); else this.collapse(grp, k);
+    }
     // where main-thread time goes per swap (max since the last perf sample): slots + volume uploads, geometry
     const st = this.stats, t2 = performance.now();
     st.swapVolMs = Math.max(st.swapVolMs || 0, t1 - t0); st.swapGeoMs = Math.max(st.swapGeoMs || 0, t2 - t1);
@@ -952,7 +1023,7 @@ export class World {
         if (seen.has(gk)) continue; seen.add(gk);
         const g = this.groups.get(gk); if (!g) continue;
         const rest = g.members.map(([x, z]) => this.chunks.get(this.key(x, z))).filter(Boolean);
-        if (!rest.length) { this.disposeGroup(g); this.groups.delete(gk); this.swapQ.delete(gk); }
+        if (!rest.length) { this.disposeGroup(g); this.groups.delete(gk); this.swapQ.delete(gk); for (const [ok, ov] of [...this.overrides]) if (ov.gk === gk) this.dropOverride(ok); }
         else this.job(rest[0], 2, { force: true });
       }
     }
@@ -1059,6 +1130,9 @@ export class World {
     if (!sent.length) return;
     this.worker.postMessage({ t: 'set', dim: this.dim, list: sent });
     this.game.saveDirty = true;
+    // player-sized edits show this frame: re-mesh the touched sections here (the worker's re-mesh follows)
+    this.editSeq++;
+    if (sent.length <= 8) for (const j of jobs.values()) for (const cy of j.geo) this.instantSection(j.cx, cy, j.cz);
     const [fcx, fcz, fsy] = first;
     // the edited section goes first, on its own, so the change shows within a frame or two
     const fc = this.chunks.get(this.key(fcx, fcz));
