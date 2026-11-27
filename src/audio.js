@@ -13,6 +13,7 @@ import { Music } from './audio/music.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
 import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
+import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer } from './audio/aetherplant.js';
 
 export const BUDGET = 63;              // live nodes, all buses and beds included
 const CAPS = [55, 60, 63];             // by priority: background (mob idles, steps; ambience 4 lower), normal, important (UI, player)
@@ -58,12 +59,21 @@ export class Audio {
     this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
     this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
     this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
-    this.convA.buffer = makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
-    this.musicSend = g(0.45); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
+    this.convA.buffer = renderReverbIRBuffer(c, 0, 3.2, 0.65, 0.55) || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
+    this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') };
     this.noiseBuffer = this.bufs.white;
     const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.();
     this.bank.init();
+    initAetherWasm().then((ok) => {
+      if (ok && this.ctx && this.convA && !this.irKey) {
+        const ir = renderReverbIRBuffer(this.ctx, 0, 3.6, 0.66, 0.65);
+        if (ir) { this.convA.buffer = ir; this.convB.buffer = ir; }
+      }
+    }).catch(() => {});
+    // Expose real-time Aetherplant hooks for in-game studio / console / mods
+    this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer };
+    if (typeof globalThis !== 'undefined') globalThis.__emberwildAudio = this;
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v; }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }

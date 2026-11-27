@@ -5,3 +5,11 @@ version = 4
 [[package]]
 name = "emberwild-core"
 version = "0.1.0"
+
+[[patch.unused]]
+name = "ce-cap"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "ce-identity"
+version = "0.1.0"
