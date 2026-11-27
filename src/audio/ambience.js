@@ -5,8 +5,13 @@
 // The world is sampled sparsely: a dozen random blocks a tick around the player, a few sky checks a second.
 import { BLOCKS } from '../blocks.js';
 import { ambientLayers, pickBeds, gustAt } from './layers.js';
+import { renderBirdBuffer } from './aetherplant.js';
 
 const SEA = 120, R = Math.random;
+const BIRD_TO_SPECIES = {
+  warbler: 'warbler', thrush: 'thrush', tit: 'robin', dove: 'dove',
+  lark: 'skylark', jungle: 'nightingale', gull: 'seagull', ethereal: 'glimmerbird',
+};
 export const CAT = { NONE: 0, FLOW: 1, STILL: 2, LAVA: 3, FIRE: 4, FURNACE: 5, PORTAL: 6, BEACON: 7, LEAVES: 8, DEEP: 9, CRYSTAL: 10, PLANT: 11 };
 const NCAT = 12;
 const SYNTH_ONESHOTS = false;      // the synthesized wildlife and cave one-shots are dormant (Leif: mostly silence)
@@ -215,7 +220,19 @@ export class Ambience {
     A.done(v);
   }
   birdSample() {
-    const A = this.A; if (!A.bank?.has('bird')) return;
+    const A = this.A;
+    const palette = BIRDS[this.env.biome] || ['robin', 'warbler', 'thrush'];
+    // Blend Rust/WASM bio-acoustic parametric bird chirps with recorded CC0 birdsong
+    if (!A.bank?.has('bird') || R() < 0.65) {
+      const kind = palette[(R() * palette.length) | 0];
+      const species = BIRD_TO_SPECIES[kind] || 'robin';
+      const buf = renderBirdBuffer(A.ctx, species, (R() * 1e9) | 0);
+      if (buf) {
+        const v = A.voice(0, this.around(12, 32, 4, 12), 48, 0.16, 'amb');
+        if (v) { A.sample(v, v.t, buf, { g: 0.85, lp: 8500 }); A.done(v); return; }
+      }
+    }
+    if (!A.bank?.has('bird')) return;
     const v = A.voice(0, this.around(14, 34, 4, 12), 48, 0.12, 'amb'); if (!v) return;
     A.bank.layers(v, [['bird', 0.97 + R() * 0.06, 1]], { lp: 7000 }); A.done(v);
   }
@@ -257,6 +274,9 @@ export class Ambience {
   bird(palette) {
     const A = this.A, kind = palette[(R() * palette.length) | 0], pos = this.around(10.4, 33.8, 3, 10);
     const v = A.voice(0, pos, 48, 0.21, 'amb'); if (!v) return;
+    const species = BIRD_TO_SPECIES[kind] || kind;
+    const buf = renderBirdBuffer(A.ctx, species, (R() * 1e9) | 0);
+    if (buf) { A.sample(v, v.t, buf, { g: 0.9, lp: 9000 }); A.done(v); return; }
     const notes = [];
     if (kind === 'warbler') { let f = range(2600, 4200); const n = 6 + (R() * 8 | 0); for (let k = 0; k < n; k++) { const f1 = f * range(1.05, 1.35); notes.push([k * 0.065, f, f1, 0.045, 0.5 + R() * 0.5]); f = clamp(f * range(0.85, 1.15), 2200, 5200); } }
     else if (kind === 'thrush') { const n = 3 + (R() * 3 | 0); let f = range(1700, 2600); for (let k = 0; k < n; k++) { notes.push([k * 0.24, f, f * range(0.9, 1.25), range(0.12, 0.2), 0.8]); f *= [1, 1.125, 1.25, 0.89, 1.5][(R() * 5) | 0]; f = clamp(f, 1500, 3600); } }

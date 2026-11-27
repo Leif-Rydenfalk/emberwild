@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AETHERPLANT — Rust/WASM Parametric Modular Synth &amp; Emberwild Sound Studio</title>
+<style>
+  :root {
+    --bg: #070910;
+    --panel: #101422;
+    --panel-2: #151b2e;
+    --border: #232c47;
+    --text: #e6ecff;
+    --muted: #8492b8;
+    --cyan: #22d3ee;
+    --violet: #a855f7;
+    --pink: #f43f5e;
+    --amber: #f59e0b;
+    --emerald: #10b981;
+    --indigo: #6366f1;
+    --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    background: radial-gradient(circle at 18% 0%, #151d3a 0%, var(--bg) 56%);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #0a0d16; }
+  ::-webkit-scrollbar-thumb { background: #263152; border-radius: 4px; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 60;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 10px 16px;
+    background: rgba(9, 12, 22, 0.94);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .logo-orb {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: conic-gradient(from 0deg, var(--cyan), var(--violet), var(--gold), var(--pink), var(--cyan));
+    box-shadow: 0 0 18px rgba(168, 85, 247, 0.55);
+    position: relative;
+  }
+  .logo-orb::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #090d1a; }
+  .brand h1 {
+    margin: 0; font-size: 16px; letter-spacing: 2.4px; font-weight: 800;
+    background: linear-gradient(90deg, #fff, var(--cyan), var(--violet), var(--gold));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .brand small { display: block; font-size: 10px; color: var(--muted); letter-spacing: 0.9px; }
+
+  .transport { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  button, select, input { font-family: inherit; color: var(--text); }
+  .btn {
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 7px 12px; border-radius: 8px; cursor: pointer;
+    font-size: 12px; font-weight: 600; letter-spacing: 0.3px;
+    transition: all 0.14s ease; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .btn:hover { border-color: var(--cyan); background: #1a233d; }
+  .btn.play {
+    background: linear-gradient(135deg, #06b6d4, #7c3aed);
+    border: none; color: #fff; box-shadow: 0 0 18px rgba(34, 211, 238, 0.35);
+    padding: 8px 15px;
+  }
+  .btn.play.active {
+    background: linear-gradient(135deg, #f43f5e, #f59e0b);
+    box-shadow: 0 0 18px rgba(244, 63, 94, 0.45);
+  }
+  .btn.gold {
+    background: linear-gradient(135deg, #d97706, #a855f7);
+    border: none; color: #fff;
+  }
+  .btn.sm { padding: 4px 9px; font-size: 11px; border-radius: 6px; }
+  .btn.active-toggle { background: rgba(34, 211, 238, 0.18); border-color: var(--cyan); color: var(--cyan); }
+  .btn.freeze-on { background: linear-gradient(135deg, #22d3ee, #a855f7); color: #04101a; border: none; }
+  .btn.hard-on { background: linear-gradient(135deg, #f43f5e, #f59e0b); color: #fff; border: none; }
+
+  select.sel {
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 7px 9px; border-radius: 8px; font-size: 12px; outline: none; cursor: pointer;
+    max-width: 260px;
+  }
+  .bpm-box {
+    display: flex; align-items: center; gap: 5px;
+    background: var(--panel-2); border: 1px solid var(--border);
+    padding: 5px 9px; border-radius: 8px; font-size: 12px;
+  }
+  .bpm-box input {
+    width: 46px; background: transparent; border: none; color: var(--cyan);
+    font-weight: 700; font-size: 13px; text-align: center; outline: none;
+  }
+  .badge {
+    font-size: 11px; padding: 4px 10px; border-radius: 99px; font-weight: 700;
+    background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.45); color: var(--emerald);
+  }
+  .badge.warn { background: rgba(245, 158, 11, 0.14); border-color: rgba(245, 158, 11, 0.45); color: var(--amber); }
+
+  /* Tabs */
+  .tabs {
+    max-width: 1520px; margin: 12px auto 0; padding: 0 14px;
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+  }
+  .tab-group { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tab-btn {
+    background: rgba(16, 20, 34, 0.85); border: 1px solid var(--border);
+    padding: 8px 15px; border-radius: 9px; font-size: 12px; font-weight: 700;
+    cursor: pointer; color: var(--muted); transition: all 0.15s;
+  }
+  .tab-btn.active {
+    background: linear-gradient(135deg, rgba(34,211,238,0.22), rgba(168,85,247,0.24));
+    border-color: var(--cyan); color: #fff; box-shadow: 0 0 14px rgba(34,211,238,0.22);
+  }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: grid; gap: 12px; }
+
+  .rack { max-width: 1520px; margin: 12px auto; padding: 0 14px 36px; display: grid; gap: 12px; }
+  .grid-top { display: grid; grid-template-columns: 1.25fr 1.15fr 0.95fr; gap: 12px; }
+  .grid-mid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 1120px) { .grid-top, .grid-mid { grid-template-columns: 1fr; } }
+
+  .mod {
+    background: linear-gradient(180deg, rgba(21,27,46,0.94), rgba(12,16,28,0.97));
+    border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+    position: relative; overflow: hidden; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  .mod::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--accent, var(--cyan)); }
+  .mod.cyan { --accent: var(--cyan); }
+  .mod.violet { --accent: var(--violet); }
+  .mod.amber { --accent: var(--amber); }
+  .mod.emerald { --accent: var(--emerald); }
+  .mod.pink { --accent: var(--pink); }
+  .mod.indigo { --accent: var(--indigo); }
+  .mod.gold { --accent: var(--gold); }
+
+  .mod-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 10px; gap: 8px; }
+  .mod-title {
+    font-size: 11px; font-weight: 800; letter-spacing: 1.3px; text-transform: uppercase;
+    color: var(--accent, var(--cyan)); display: flex; align-items: center; gap: 7px;
+  }
+  .mod-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent, var(--cyan)); box-shadow: 0 0 8px var(--accent, var(--cyan)); }
+
+  .ctrl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px; }
+  .ctrl {
+    background: rgba(8, 11, 20, 0.58); border: 1px solid rgba(35, 44, 71, 0.72);
+    border-radius: 8px; padding: 7px 9px;
+  }
+  .ctrl-top {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--muted); margin-bottom: 5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.4px;
+  }
+  .ctrl-val { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700; }
+
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 5px; border-radius: 4px; background: #1f2845; outline: none; cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    background: var(--accent, var(--cyan)); box-shadow: 0 0 8px var(--accent, var(--cyan)); border: 2px solid #fff;
+  }
+
+  /* Macros bar (Phase Plant style) */
+  .macro-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 8px; }
+  .macro-card {
+    background: linear-gradient(180deg, rgba(251,191,36,0.08), rgba(10,13,24,0.8));
+    border: 1px solid rgba(251,191,36,0.32); border-radius: 9px; padding: 8px 10px;
+  }
+
+  /* Visualizer */
+  .viz-row { display: grid; grid-template-columns: 1.55fr 1fr; gap: 12px; }
+  @media (max-width: 900px) { .viz-row { grid-template-columns: 1fr; } }
+  .viz-box { background: #060911; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; position: relative; }
+  .viz-label { position: absolute; top: 8px; left: 12px; font-size: 10px; color: var(--muted); letter-spacing: 1.2px; text-transform: uppercase; pointer-events: none; }
+  #scopeCanvas { width: 100%; height: 92px; display: block; }
+  #harmonicCanvas { width: 100%; height: 112px; display: block; cursor: crosshair; }
+  #wtCanvas { width: 100%; height: 76px; display: block; }
+  .harm-wrap { background: #080b14; border: 1px solid #202a46; border-radius: 8px; padding: 6px; margin-bottom: 9px; }
+
+  /* Mod Matrix */
+  .matrix-row {
+    display: grid; grid-template-columns: 1fr 1fr 1.2fr 26px; gap: 6px; align-items: center;
+    margin-bottom: 6px; background: rgba(8,11,20,0.55); border: 1px solid rgba(35,44,71,0.7);
+    border-radius: 7px; padding: 5px 7px;
+  }
+  .matrix-row select { background: #141a2e; border: 1px solid #263254; border-radius: 5px; padding: 4px 6px; font-size: 11px; width: 100%; }
+
+  /* FX Chain */
+  .fx-chain-bar {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 8px; margin-bottom: 10px; padding: 8px 10px;
+    background: rgba(8, 11, 20, 0.72); border: 1px solid var(--border); border-radius: 9px;
+  }
+  .fx-chain-flow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; }
+  .fx-chip {
+    display: inline-flex; align-items: center; gap: 5px; padding: 4px 8px; border-radius: 7px;
+    font-weight: 700; background: #141b30; border: 1px solid var(--indigo); color: #fff;
+  }
+  .fx-chip.off { opacity: 0.42; border-color: var(--border); }
+  .fx-chip button { background: rgba(255,255,255,0.08); border: none; color: var(--cyan); border-radius: 4px; cursor: pointer; padding: 1px 5px; font-size: 10px; font-weight: 800; }
+  .fx-arrow { color: var(--muted); font-weight: 800; }
+  .fx-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+  .fx-card { background: rgba(8, 11, 20, 0.65); border: 1px solid rgba(99, 102, 241, 0.35); border-radius: 10px; padding: 10px; }
+  .fx-card.disabled { opacity: 0.45; }
+  .fx-card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 6px; }
+  .fx-card-title { font-size: 11px; font-weight: 800; letter-spacing: 1px; text-transform: uppercase; }
+
+  /* Sequencer */
+  .bar-tabs { display: flex; gap: 4px; }
+  .bar-tab { padding: 4px 10px; border-radius: 6px; font-size: 11px; font-weight: 700; background: #121728; border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+  .bar-tab.active { background: var(--cyan); color: #05101a; border-color: var(--cyan); }
+  .bar-tab.playing { box-shadow: 0 0 10px var(--cyan); border-color: #fff; }
+  .track-pill {
+    display: inline-flex; align-items: center; gap: 5px; font-size: 11px; padding: 4px 9px;
+    border-radius: 99px; background: rgba(16, 20, 34, 0.9); border: 1px solid var(--border); cursor: pointer;
+  }
+  .track-pill.on { border-color: var(--emerald); color: #fff; background: rgba(16,185,129,0.16); }
+  .track-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .track-pill.on .dot { background: var(--emerald); box-shadow: 0 0 6px var(--emerald); }
+  .seq-grid {
+    display: grid; grid-template-columns: 66px repeat(16, 1fr); gap: 3px;
+    background: #070a13; border: 1px solid var(--border); border-radius: 9px; padding: 8px; overflow-x: auto;
+  }
+  .seq-note-lbl { font-size: 10px; color: var(--muted); font-weight: 700; display: flex; align-items: center; padding-left: 4px; }
+  .seq-cell { height: 22px; border-radius: 4px; cursor: pointer; background: #12182b; border: 1px solid #1b233d; }
+  .seq-cell.beat { background: #171f38; }
+  .seq-cell.active { background: linear-gradient(135deg, var(--cyan), var(--violet)); border-color: #fff; box-shadow: 0 0 8px rgba(34,211,238,0.55); }
+  .seq-cell.playhead { outline: 2px solid var(--amber); outline-offset: -1px; filter: brightness(1.35); }
+  .seq-step-hdr { text-align: center; font-size: 9px; color: var(--muted); padding-bottom: 3px; font-weight: 700; }
+  .seq-step-hdr.playhead { color: var(--amber); }
+
+  /* Bird & SFX Pad Grids */
+  .pad-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; }
+  .pad-btn {
+    background: linear-gradient(180deg, rgba(24,31,54,0.9), rgba(11,15,27,0.95));
+    border: 1px solid var(--border); border-radius: 9px; padding: 10px 11px;
+    text-align: left; cursor: pointer; transition: all 0.12s;
+  }
+  .pad-btn:hover { border-color: var(--cyan); transform: translateY(-1px); }
+  .pad-btn.selected { border-color: var(--gold); box-shadow: 0 0 14px rgba(251,191,36,0.28); }
+  .pad-btn .pad-name { font-size: 12px; font-weight: 700; color: #fff; display: block; margin-bottom: 3px; }
+  .pad-btn .pad-meta { font-size: 10px; color: var(--muted); }
+
+  /* Piano Keyboard */
+  .kbd-wrap {
+    display: flex; position: relative; height: 92px; background: #070910;
+    border-radius: 9px; padding: 6px; border: 1px solid var(--border); overflow-x: auto;
+  }
+  .key-white {
+    flex: 1; min-width: 28px; height: 100%; background: linear-gradient(180deg, #eef3ff, #cfd8ef);
+    border: 1px solid #8c99bd; border-radius: 0 0 6px 6px; margin: 0 1px; cursor: pointer;
+    display: flex; align-items: flex-end; justify-content: center; padding-bottom: 6px;
+    font-size: 10px; font-weight: 700; color: #47557a;
+  }
+  .key-white.active, .key-white:active { background: linear-gradient(180deg, #67e8f9, #22d3ee); color: #05131f; }
+  .key-black {
+    position: absolute; width: 22px; height: 58%; z-index: 5; top: 6px;
+    background: linear-gradient(180deg, #222940, #0b0e18); border: 1px solid #3c486e;
+    border-radius: 0 0 5px 5px; cursor: pointer;
+    display: flex; align-items: flex-end; justify-content: center; padding-bottom: 5px;
+    font-size: 9px; color: #8c9ac2;
+  }
+  .key-black.active, .key-black:active { background: linear-gradient(180deg, #c084fc, #7e22ce); color: #fff; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo-orb"></div>
+    <div>
+      <h1>AETHERPLANT</h1>
+      <small>RUST/WASM PARAMETRIC MODULAR SYNTH • EMBERWILD SYMPHONY, BIRD &amp; SFX STUDIO</small>
+    </div>
+  </div>
+  <div class="transport">
+    <button id="playSongBtn" class="btn play">▶ PLAY SYMPHONY</button>
+    <select id="songSelect" class="sel" title="Select Built-In Song or Symphony"></select>
+    <select id="presetSelect" class="sel" title="Select Parametric Synth Preset"></select>
+    <div class="bpm-box"><span>BPM</span><input id="bpmInput" type="number" min="50" max="180" value="76" /></div>
+    <button id="chordPreviewBtn" class="btn gold">✦ Heavenly Chord</button>
+    <button id="exportNoteWavBtn" class="btn">⬇ Export WAV</button>
+    <span id="wasmBadge" class="badge warn">Loading Rust/WASM…</span>
+  </div>
+</header>
+
+<div class="tabs">
+  <div class="tab-group">
+    <button class="tab-btn active" data-tab="synth">🎛 Parametric Synth &amp; FX</button>
+    <button class="tab-btn" data-tab="sequencer">🎼 Symphonies &amp; Piano Sequencer (15)</button>
+    <button class="tab-btn" data-tab="birds">🐦 Bio-Acoustic Bird Chirp Lab (14)</button>
+    <button class="tab-btn" data-tab="sfx">⚔ Emberwild SFX Forge (24)</button>
+  </div>
+  <div style="display:flex;gap:6px;align-items:center;">
+    <button id="savePatchBtn" class="btn sm">Save Patch JSON</button>
+    <label class="btn sm" style="cursor:pointer;">Load Patch<input id="loadPatchInput" type="file" accept=".json" style="display:none;" /></label>
+    <a href="./index.html" class="btn sm" style="text-decoration:none;">← Back to Emberwild</a>
+  </div>
+</div>
+
+<main class="rack">
+  <!-- PERSISTENT VISUALIZER & MASTER OUTPUT -->
+  <section class="viz-row">
+    <div class="viz-box">
+      <span class="viz-label">Master Oscilloscope &amp; Spectral Harmonics</span>
+      <canvas id="scopeCanvas" width="760" height="120"></canvas>
+    </div>
+    <div class="viz-box">
+      <span class="viz-label">Master Engine &amp; Tuning</span>
+      <div class="ctrl-grid" style="margin-top:20px;">
+        <div class="ctrl"><div class="ctrl-top"><span>Master Vol</span><span class="ctrl-val" id="val_masterVol">82%</span></div><input id="masterVol" type="range" min="0" max="1" step="0.01" value="0.82" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Warm Drive</span><span class="ctrl-val" id="val_drive">10%</span></div><input id="drive" type="range" min="0" max="1" step="0.01" value="0.10" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Unison</span><span class="ctrl-val" id="val_unison">3</span></div><input id="unison" type="range" min="1" max="5" step="1" value="3" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Detune</span><span class="ctrl-val" id="val_detune">8 ct</span></div><input id="detune" type="range" min="0" max="45" step="1" value="8" /></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TAB 1: PHASE PLANT-STYLE PARAMETRIC SYNTH & FX -->
+  <div class="tab-panel active" data-panel="synth">
+    <!-- 8 PHASE PLANT PERFORMANCE MACROS -->
+    <section class="mod gold">
+      <div class="mod-head">
+        <div class="mod-title"><span class="mod-dot"></span>Phase Plant Performance Macros (Real-Time Multi-Parameter Sculpting)</div>
+        <button id="resetMacrosBtn" class="btn sm">Reset Macros</button>
+      </div>
+      <div class="macro-grid">
+        <div class="macro-card"><div class="ctrl-top"><span>1. Heavenly Shimmer</span><span class="ctrl-val" id="val_shimmer">58%</span></div><input id="shimmer" type="range" min="0" max="1" step="0.01" value="0.58" /></div>
+        <div class="macro-card"><div class="ctrl-top"><span>2. Piano Hammer</span><span class="ctrl-val" id="val_pianoHammer">72%</span></div><input id="pianoHammer" type="range" min="0" max="1" step="0.01" value="0.72" /></div>
+        <div class="macro-card"><div class="ctrl-top"><span>3. Brightness</span><span class="ctrl-val" id="val_macroBright">50%</span></div><input id="macroBright" type="range" min="0" max="1" step="0.01" value="0.50" /></div>
+        <div class="macro-card"><div class="ctrl-top"><span>4. Cathedral Space</span><span class="ctrl-val" id="val_reverbMix">68%</span></div><input id="reverbMix" type="range" min="0" max="0.95" step="0.01" value="0.68" /></div>
+        <div class="macro-card"><div class="ctrl-top"><span>5. Wavetable Morph</span><span class="ctrl-val" id="val_wtMorph">35%</span></div><input id="wtMorph" type="range" min="0" max="1" step="0.01" value="0.35" /></div>
+        <div class="macro-card"><div class="ctrl-top"><span>6. Stereo Width</span><span class="ctrl-val" id="val_width">88%</span></div><input id="width" type="range" min="0" max="1" step="0.01" value="0.88" /></div>
+      </div>
+    </section>
+
+    <!-- GENERATORS ROW -->
+    <section class="grid-top">
+      <div class="mod cyan">
+        <div class="mod-head">
+          <div class="mod-title"><span class="mod-dot"></span>GEN A • 16-Partial Harmonic Additive Osc (Rust)</div>
+          <div style="display:flex;gap:4px;">
+            <button class="btn sm" data-hshape="saw">Saw</button>
+            <button class="btn sm" data-hshape="piano">Piano</button>
+            <button class="btn sm" data-hshape="bell">Bell</button>
+            <button class="btn sm" data-hshape="organ">Organ</button>
+            <button class="btn sm" data-hshape="rand">Evolve</button>
+          </div>
+        </div>
+        <div class="harm-wrap"><canvas id="harmonicCanvas" width="500" height="112"></canvas></div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><div class="ctrl-top"><span>Harm Level</span><span class="ctrl-val" id="val_harmLevel">68%</span></div><input id="harmLevel" type="range" min="0" max="1" step="0.01" value="0.68" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Spectral Tilt</span><span class="ctrl-val" id="val_harmTilt">0.05</span></div><input id="harmTilt" type="range" min="-1" max="1" step="0.05" value="0.05" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Octave</span><span class="ctrl-val" id="val_harmOct">0</span></div><input id="harmOct" type="range" min="-2" max="2" step="1" value="0" /></div>
+        </div>
+      </div>
+
+      <div class="mod violet">
+        <div class="mod-head">
+          <div class="mod-title"><span class="mod-dot"></span>GEN B • Dual Wavetable Morph Osc (Rust)</div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+          <select id="wtA" class="sel"></select>
+          <select id="wtB" class="sel"></select>
+        </div>
+        <div class="harm-wrap"><canvas id="wtCanvas" width="420" height="76"></canvas></div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><div class="ctrl-top"><span>WT Level</span><span class="ctrl-val" id="val_wtLevel">45%</span></div><input id="wtLevel" type="range" min="0" max="1" step="0.01" value="0.45" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>LFO2 → Morph</span><span class="ctrl-val" id="val_lfo2Morph">25%</span></div><input id="lfo2Morph" type="range" min="-1" max="1" step="0.02" value="0.25" /></div>
+        </div>
+      </div>
+
+      <div class="mod amber">
+        <div class="mod-head"><div class="mod-title"><span class="mod-dot"></span>GEN C • FM Operator, Sub &amp; Air</div></div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><div class="ctrl-top"><span>FM Depth</span><span class="ctrl-val" id="val_fmDepth">52 Hz</span></div><input id="fmDepth" type="range" min="0" max="1600" step="5" value="52" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>FM Ratio</span><span class="ctrl-val" id="val_fmRatio">2.0x</span></div><input id="fmRatio" type="range" min="0.5" max="8" step="0.5" value="2" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>FM Decay</span><span class="ctrl-val" id="val_fmDecay">0.22s</span></div><input id="fmDecay" type="range" min="0.03" max="2.5" step="0.01" value="0.22" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Sub (-1 Oct)</span><span class="ctrl-val" id="val_subLevel">18%</span></div><input id="subLevel" type="range" min="0" max="1" step="0.01" value="0.18" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Air Noise</span><span class="ctrl-val" id="val_noiseLevel">2%</span></div><input id="noiseLevel" type="range" min="0" max="0.4" step="0.01" value="0.02" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Voice Mode</span><span class="ctrl-val" id="val_distMode">Tube</span></div>
+            <select id="distMode" class="sel" style="width:100%;padding:3px 5px;font-size:11px;">
+              <option value="0">Warm Tube</option>
+              <option value="1">Wavefold</option>
+            </select>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FILTER + ENVELOPE + LFO MOD MATRIX -->
+    <section class="grid-mid">
+      <div class="mod emerald">
+        <div class="mod-head">
+          <div class="mod-title"><span class="mod-dot"></span>State-Variable Filter &amp; ADSR Envelope</div>
+          <select id="filterMode" class="sel" style="padding:3px 8px;font-size:11px;">
+            <option value="0">Lowpass 12/24dB</option>
+            <option value="1">Bandpass</option>
+            <option value="2">Highpass</option>
+            <option value="3">Notch</option>
+          </select>
+        </div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><div class="ctrl-top"><span>Cutoff</span><span class="ctrl-val" id="val_cutoff">5200 Hz</span></div><input id="cutoff" type="range" min="80" max="16000" step="10" value="5200" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Resonance</span><span class="ctrl-val" id="val_reso">1.1</span></div><input id="reso" type="range" min="0.5" max="14" step="0.1" value="1.1" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Filter Env</span><span class="ctrl-val" id="val_filterEnv">3200 Hz</span></div><input id="filterEnv" type="range" min="-5000" max="9000" step="50" value="3200" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Attack</span><span class="ctrl-val" id="val_atk">0.01s</span></div><input id="atk" type="range" min="0.003" max="2.5" step="0.005" value="0.005" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Decay</span><span class="ctrl-val" id="val_dec">2.10s</span></div><input id="dec" type="range" min="0.04" max="4.0" step="0.02" value="2.1" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Sustain</span><span class="ctrl-val" id="val_sus">24%</span></div><input id="sus" type="range" min="0" max="1" step="0.01" value="0.24" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>Release</span><span class="ctrl-val" id="val_rel">1.90s</span></div><input id="rel" type="range" min="0.05" max="5.0" step="0.02" value="1.9" /></div>
+        </div>
+      </div>
+
+      <div class="mod pink">
+        <div class="mod-head">
+          <div class="mod-title"><span class="mod-dot"></span>Parametric LFOs &amp; Mod Routing</div>
+          <span style="font-size:10px;color:var(--muted);">Per-Voice Rust DSP Modulation</span>
+        </div>
+        <div class="ctrl-grid">
+          <div class="ctrl"><div class="ctrl-top"><span>LFO 1 Rate</span><span class="ctrl-val" id="val_lfo1Rate">0.45 Hz</span></div><input id="lfo1Rate" type="range" min="0.05" max="14" step="0.05" value="0.45" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>LFO1 → Cutoff</span><span class="ctrl-val" id="val_lfo1Cut">8%</span></div><input id="lfo1Cut" type="range" min="-1" max="1" step="0.02" value="0.08" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>LFO1 → Vibrato</span><span class="ctrl-val" id="val_lfo1Vib">4%</span></div><input id="lfo1Vib" type="range" min="0" max="1" step="0.02" value="0.04" /></div>
+          <div class="ctrl"><div class="ctrl-top"><span>LFO 2 Rate</span><span class="ctrl-val" id="val_lfo2Rate">0.22 Hz</span></div><input id="lfo2Rate" type="range" min="0.05" max="10" step="0.05" value="0.22" /></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHAINABLE SNAPIN FX RACK -->
+    <section class="mod indigo">
+      <div class="mod-head">
+        <div class="mod-title"><span class="mod-dot"></span>Snapin Modular FX Rack (Rust Heavenly Shimmer Reverb + Ping-Pong Delay + Chorus + Morph + Distortion)</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="fxPresetHeaven" class="btn sm gold">Chain: Heavenly Cathedral</button>
+          <button id="fxPresetClean" class="btn sm">Chain: Concert Hall</button>
+          <button id="fxPresetDestroy" class="btn sm">Chain: Wavefold Wall</button>
+        </div>
+      </div>
+      <div class="fx-chain-bar">
+        <div id="fxChainFlow" class="fx-chain-flow"></div>
+        <span style="font-size:10px;color:var(--muted);">Reorder ◀ / ▶ live • Toggle ON/OFF</span>
+      </div>
+      <div class="fx-grid">
+        <div class="fx-card" data-fxcard="dist">
+          <div class="fx-card-head">
+            <span class="fx-card-title" style="color:var(--pink);">1. Multi-Distortion</span>
+            <select id="fxDistMode" class="sel" style="padding:2px 6px;font-size:10px;">
+              <option value="tube">Warm Tube</option><option value="fold">Wavefold</option><option value="clip">Hard Clip</option><option value="crush">Bitcrush</option>
+            </select>
+          </div>
+          <div class="ctrl-grid">
+            <div class="ctrl"><div class="ctrl-top"><span>Drive</span><span class="ctrl-val" id="val_fxDistDrive">18%</span></div><input id="fxDistDrive" type="range" min="0" max="1" step="0.01" value="0.18" /></div>
+            <div class="ctrl"><div class="ctrl-top"><span>Mix</span><span class="ctrl-val" id="val_fxDistMix">15%</span></div><input id="fxDistMix" type="range" min="0" max="1" step="0.01" value="0.15" /></div>
+          </div>
+        </div>
+
+        <div class="fx-card" data-fxcard="chorus">
+          <div class="fx-card-head"><span class="fx-card-title" style="color:var(--cyan);">2. Stereo Ensemble Chorus</span></div>
+          <div class="ctrl-grid">
+            <div class="ctrl"><div class="ctrl-top"><span>Mix</span><span class="ctrl-val" id="val_chorusMix">42%</span></div><input id="chorusMix" type="range" min="0" max="1" step="0.01" value="0.42" /></div>
+            <div class="ctrl"><div class="ctrl-top"><span>Rate</span><span class="ctrl-val" id="val_chorusRate">0.55 Hz</span></div><input id="chorusRate" type="range" min="0.1" max="5" step="0.05" value="0.55" /></div>
+          </div>
+        </div>
+
+        <div class="fx-card" data-fxcard="delay">
+          <div class="fx-card-head"><span class="fx-card-title" style="color:var(--amber);">3. Ping-Pong Delay</span></div>
+          <div class="ctrl-grid">
+            <div class="ctrl"><div class="ctrl-top"><span>Mix</span><span class="ctrl-val" id="val_delayMix">28%</span></div><input id="delayMix" type="range" min="0" max="0.85" step="0.01" value="0.28" /></div>
+            <div class="ctrl"><div class="ctrl-top"><span>Feedback</span><span class="ctrl-val" id="val_delayFb">44%</span></div><input id="delayFb" type="range" min="0" max="0.85" step="0.01" value="0.44" /></div>
+          </div>
+        </div>
+
+        <div class="fx-card" data-fxcard="hybridVerb">
+          <div class="fx-card-head">
+            <span class="fx-card-title" style="color:var(--violet);">4. Rust Heavenly Shimmer Reverb</span>
+            <button id="verbFreezeBtn" class="btn sm">∞ Freeze</button>
+          </div>
+          <div style="margin-bottom:8px;"><select id="verbIR" class="sel" style="width:100%;padding:4px 7px;font-size:11px;"></select></div>
+          <div class="ctrl-grid">
+            <div class="ctrl"><div class="ctrl-top"><span>IR Shimmer</span><span class="ctrl-val" id="val_verbShimmer">68%</span></div><input id="verbShimmer" type="range" min="0" max="1" step="0.02" value="0.68" /></div>
+            <div class="ctrl"><div class="ctrl-top"><span>Decay</span><span class="ctrl-val" id="val_verbDur">3.8s</span></div><input id="verbDur" type="range" min="0.6" max="6.0" step="0.1" value="3.8" /></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- TAB 2: 15 SYMPHONIES, PIANO SEQUENCES & SEQUENCER -->
+  <div class="tab-panel" data-panel="sequencer">
+    <section class="mod cyan">
+      <div class="mod-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <div class="mod-title"><span class="mod-dot"></span>4-Bar Polyphonic Symphony &amp; Piano Sequencer</div>
+          <div class="bar-tabs" id="barTabs">
+            <button class="bar-tab active" data-bar="0">Bar 1</button>
+            <button class="bar-tab" data-bar="1">Bar 2</button>
+            <button class="bar-tab" data-bar="2">Bar 3</button>
+            <button class="bar-tab" data-bar="3">Bar 4</button>
+          </div>
+          <button id="followBarBtn" class="btn sm active-toggle">Auto-Follow</button>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <div class="track-pill on" data-track="lead"><span class="dot"></span>Lead Synth</div>
+          <div class="track-pill on" data-track="piano"><span class="dot"></span>Piano Arp</div>
+          <div class="track-pill on" data-track="pad"><span class="dot"></span>Symphony Pad</div>
+          <div class="track-pill on" data-track="bass"><span class="dot"></span>Bass</div>
+          <div class="track-pill on" data-track="drums"><span class="dot"></span>Drums</div>
+          <div class="track-pill on" data-track="birds"><span class="dot"></span>Birds</div>
+          <button id="hardBassBtn" class="btn sm">Hard Bass: Clean</button>
+          <button id="mutateBarBtn" class="btn sm gold">✦ Compose Symphony Motif</button>
+          <button id="clearBarBtn" class="btn sm">Clear Bar</button>
+        </div>
+      </div>
+      <div id="seqGrid" class="seq-grid"></div>
+    </section>
+  </div>
+
+  <!-- TAB 3: BIO-ACOUSTIC BIRD CHIRP LAB -->
+  <div class="tab-panel" data-panel="birds">
+    <section class="mod emerald">
+      <div class="mod-head">
+        <div class="mod-title"><span class="mod-dot"></span>Parametric Bio-Acoustic Bird Syrinx Lab (Rust/WASM DSP)</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;">
+          <button id="triggerBirdBtn" class="btn play">🐦 Chirp Now</button>
+          <button id="flockToggleBtn" class="btn">🌲 Live Dawn Chorus Flock: OFF</button>
+          <button id="exportBirdWavBtn" class="btn">⬇ Export Bird WAV</button>
+        </div>
+      </div>
+      <div id="birdPadGrid" class="pad-grid" style="margin-bottom:12px;"></div>
+      <div class="ctrl-grid">
+        <div class="ctrl"><div class="ctrl-top"><span>Base Pitch</span><span class="ctrl-val" id="val_b_baseFreq">2750 Hz</span></div><input id="b_baseFreq" type="range" min="320" max="6000" step="10" value="2750" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Sweep Ratio</span><span class="ctrl-val" id="val_b_sweep">1.38x</span></div><input id="b_sweep" type="range" min="0.55" max="2.1" step="0.02" value="1.38" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Contour</span></div><select id="b_contour" class="sel" style="width:100%;padding:4px 6px;font-size:11px;"></select></div>
+        <div class="ctrl"><div class="ctrl-top"><span>FM Trill Rate</span><span class="ctrl-val" id="val_b_trillRate">22 Hz</span></div><input id="b_trillRate" type="range" min="2" max="70" step="1" value="22" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Trill Depth</span><span class="ctrl-val" id="val_b_trillDepth">35%</span></div><input id="b_trillDepth" type="range" min="0" max="1" step="0.02" value="0.35" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Syllables</span><span class="ctrl-val" id="val_b_syllables">4</span></div><input id="b_syllables" type="range" min="1" max="14" step="1" value="4" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Spacing</span><span class="ctrl-val" id="val_b_spacing">0.16s</span></div><input id="b_spacing" type="range" min="0.04" max="0.7" step="0.01" value="0.16" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Syl Dur</span><span class="ctrl-val" id="val_b_sylDur">0.11s</span></div><input id="b_sylDur" type="range" min="0.02" max="0.65" step="0.01" value="0.11" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Brightness</span><span class="ctrl-val" id="val_b_brightness">32%</span></div><input id="b_brightness" type="range" min="0" max="1" step="0.02" value="0.32" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Breath Air</span><span class="ctrl-val" id="val_b_breath">6%</span></div><input id="b_breath" type="range" min="0" max="0.6" step="0.01" value="0.06" /></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- TAB 4: EMBERWILD PARAMETRIC SFX FORGE -->
+  <div class="tab-panel" data-panel="sfx">
+    <section class="mod amber">
+      <div class="mod-head">
+        <div class="mod-title"><span class="mod-dot"></span>Emberwild Parametric SFX Forge (24 Rust/WASM Game Sounds)</div>
+        <div style="display:flex;gap:7px;flex-wrap:wrap;">
+          <button id="triggerSfxBtn" class="btn play">⚡ Trigger SFX</button>
+          <button id="randomSfxBtn" class="btn">🎲 Vary Pitch/Seed</button>
+          <button id="exportSfxWavBtn" class="btn">⬇ Export SFX WAV</button>
+        </div>
+      </div>
+      <div id="sfxPadGrid" class="pad-grid" style="margin-bottom:12px;"></div>
+      <div class="ctrl-grid">
+        <div class="ctrl"><div class="ctrl-top"><span>Pitch Scale</span><span class="ctrl-val" id="val_s_pitch">1.00x</span></div><input id="s_pitch" type="range" min="0.35" max="2.5" step="0.02" value="1.0" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Duration</span><span class="ctrl-val" id="val_s_dur">0.65s</span></div><input id="s_dur" type="range" min="0.05" max="3.5" step="0.02" value="0.65" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Resonance</span><span class="ctrl-val" id="val_s_resonance">60%</span></div><input id="s_resonance" type="range" min="0" max="1" step="0.02" value="0.6" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Grit / Impact</span><span class="ctrl-val" id="val_s_grit">40%</span></div><input id="s_grit" type="range" min="0" max="1" step="0.02" value="0.4" /></div>
+        <div class="ctrl"><div class="ctrl-top"><span>Brightness</span><span class="ctrl-val" id="val_s_brightness">70%</span></div><input id="s_brightness" type="range" min="0" max="1" step="0.02" value="0.7" /></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- PERSISTENT PLAYABLE KEYBOARD -->
+  <section class="mod violet" style="padding:10px 14px;">
+    <div class="mod-head" style="margin-bottom:6px;">
+      <div class="mod-title"><span class="mod-dot"></span>Interactive Keyboard (Click, QWERTY A–L, or Web MIDI)</div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <button id="octDown" class="btn sm">Oct -</button>
+        <span id="octDisplay" style="font-size:11px;font-weight:700;color:var(--cyan);">Octave 4</span>
+        <button id="octUp" class="btn sm">Oct +</button>
+      </div>
+    </div>
+    <div id="keyboard" class="kbd-wrap"></div>
+  </section>
+</main>
+
+<script type="module" src="./src/audio/aetherplant-studio.js"></script>
+</body>
+</html>

@@ -204,3 +204,41 @@ JsSimplex.prototype.grid3 ??= function (out, nx, ny, nz, x0, xs, xd, y0, ys, yd,
 };
 export function simplex(seed) { return useWasm() ? new WasmSimplex(seed) : new JsSimplex(seed); }
 export { WasmSimplex, JsSimplex };
+
+// ---------- aetherplant parametric synth (Rust/WASM DSP) ----------
+export function hasSynth() { return !!(X && X.synth_render_voice); }
+
+function copyStereo(n) {
+  if (!n || !X) return null;
+  const b = mem.buffer;
+  return {
+    left: new Float32Array(b, X.synth_out_left(), n).slice(),
+    right: new Float32Array(b, X.synth_out_right(), n).slice(),
+  };
+}
+
+export function synthRenderVoice(params64, sr, freq, dur, vel = 0.85, seed = 1) {
+  if (!hasSynth()) return null;
+  const ptr = X.synth_params_ptr();
+  new Float32Array(mem.buffer, ptr, 64).set(params64.subarray ? params64.subarray(0, 64) : params64.slice(0, 64));
+  const n = X.synth_render_voice(sr, freq, dur, vel, seed >>> 0);
+  return copyStereo(n);
+}
+
+export function synthRenderBird(sr, baseFreq, sweepRatio, contour, trillRate, trillDepth, syllables, spacing, sylDur, brightness, breath, seed = 1) {
+  if (!hasSynth()) return null;
+  const n = X.synth_render_bird(sr, baseFreq, sweepRatio, contour | 0, trillRate, trillDepth, syllables | 0, spacing, sylDur, brightness, breath, seed >>> 0);
+  return copyStereo(n);
+}
+
+export function synthRenderSfx(sr, kind, pitch, dur, resonance, grit, brightness, seed = 1) {
+  if (!hasSynth()) return null;
+  const n = X.synth_render_sfx(sr, kind | 0, pitch, dur, resonance, grit, brightness, seed >>> 0);
+  return copyStereo(n);
+}
+
+export function synthRenderReverbIR(sr, preset, dur, damp, shimmer) {
+  if (!hasSynth()) return null;
+  const n = X.synth_render_reverb_ir(sr, preset | 0, dur, damp, shimmer);
+  return copyStereo(n);
+}

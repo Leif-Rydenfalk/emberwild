@@ -7,11 +7,13 @@
 pub mod light;
 pub mod mesh;
 pub mod noise;
+pub mod synth;
 pub mod tables;
 
 use light::Region;
 use mesh::Mesher;
 use noise::Simplex;
+use synth::SynthEngine;
 use tables::*;
 
 pub struct State {
@@ -20,6 +22,7 @@ pub struct State {
     pub mesher: Option<Mesher>,
     pub noise: Vec<Simplex>,
     pub scratch: Vec<f64>,
+    pub synth: SynthEngine,
 }
 
 static mut STATE: *mut State = core::ptr::null_mut();
@@ -28,7 +31,14 @@ static mut STATE: *mut State = core::ptr::null_mut();
 pub fn st() -> &'static mut State {
     unsafe {
         if STATE.is_null() {
-            STATE = Box::into_raw(Box::new(State { t: Tables::new(), r: None, mesher: None, noise: Vec::new(), scratch: Vec::new() }));
+            STATE = Box::into_raw(Box::new(State {
+                t: Tables::new(),
+                r: None,
+                mesher: None,
+                noise: Vec::new(),
+                scratch: Vec::new(),
+                synth: SynthEngine::new(),
+            }));
         }
         &mut *STATE
     }
@@ -164,4 +174,40 @@ fn buf(b: u32) -> &'static mut mesh::Buf { &mut st().mesher.as_mut().unwrap().bu
         }
     }
     s.scratch.as_ptr()
+}
+
+// ---------- aetherplant parametric synth, birds, sfx & shimmer reverb ----------
+#[no_mangle] pub extern "C" fn synth_params_ptr() -> *mut f32 { st().synth.params.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn synth_out_left() -> *const f32 { st().synth.left.as_ptr() }
+#[no_mangle] pub extern "C" fn synth_out_right() -> *const f32 { st().synth.right.as_ptr() }
+
+#[no_mangle]
+pub extern "C" fn synth_render_voice(sr: f32, freq: f32, dur: f32, vel: f32, seed: u32) -> u32 {
+    st().synth.render_voice(sr, freq, dur, vel, seed) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn synth_render_bird(
+    sr: f32, base_freq: f32, sweep_ratio: f32, contour: u32,
+    trill_rate: f32, trill_depth: f32, syllables: u32, spacing: f32,
+    syl_dur: f32, brightness: f32, breath: f32, seed: u32,
+) -> u32 {
+    st().synth.render_bird(
+        sr, base_freq, sweep_ratio, contour,
+        trill_rate, trill_depth, syllables, spacing,
+        syl_dur, brightness, breath, seed,
+    ) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn synth_render_sfx(
+    sr: f32, kind: u32, pitch: f32, dur: f32,
+    resonance: f32, grit: f32, brightness: f32, seed: u32,
+) -> u32 {
+    st().synth.render_sfx(sr, kind, pitch, dur, resonance, grit, brightness, seed) as u32
+}
+
+#[no_mangle]
+pub extern "C" fn synth_render_reverb_ir(sr: f32, preset: u32, dur: f32, damp: f32, shimmer: f32) -> u32 {
+    st().synth.render_reverb_ir(sr, preset, dur, damp, shimmer) as u32
 }
