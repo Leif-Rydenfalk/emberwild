@@ -70,3 +70,23 @@ HOOKS.recipes.push(({ shapeless }) => {
   const P = ['paper', 'note', 'letter', 'scroll', 'sketch', 'map_fragment'].map(n => BN[n]).filter(v => v !== undefined);
   if (BN.book !== undefined && BN.leather !== undefined) shapeless([P, P, P, BN.leather], BN.book, 1);
 });
+
+// food containers (Leif: "food should be able to be grouped together too ... like books"): a basket holds food (64,
+// the soonest to spoil on top, eaten first from the hand), a provision crate holds baskets (8). 32408-32409.
+const weave = (light, dark) => (img, r) => {
+  for (let y = 6; y < 15; y++) { const w = 4 + Math.round((y - 6) * 0.15); for (let x = 2 + (y > 12 ? 1 : 0); x < 14 - (y > 12 ? 1 : 0); x++) { const i = (y * 16 + x) * 4, c = (x + y) % 3 === 0 ? dark : light, f = 0.9 + r() * 0.15; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; void w; } }
+  for (let x = 4; x < 12; x++) { const i = (3 * 16 + x) * 4; img[i] = dark[0]; img[i + 1] = dark[1]; img[i + 2] = dark[2]; img[i + 3] = 255; }
+  for (let y = 3; y < 6; y++) for (const x of [4, 11]) { const i = (y * 16 + x) * 4; img[i] = dark[0]; img[i + 1] = dark[1]; img[i + 2] = dark[2]; img[i + 3] = 255; }
+};
+addPainter('item_basket', weave([196, 150, 84], [120, 84, 40]));
+addPainter('item_provision_crate', (img, r) => {
+  for (let y = 4; y < 15; y++) for (let x = 2; x < 14; x++) { const i = (y * 16 + x) * 4, edge = y === 4 || y === 14 || x === 2 || x === 13 || y === 9, f = 0.88 + r() * 0.15, c = edge ? [96, 64, 32] : [168, 120, 70]; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; }
+});
+I(32408, 'basket', { icon: 'item_basket', maxStack: 1, bundle: true, basket: true, display: 'Basket' });
+I(32409, 'provision_crate', { icon: 'item_provision_crate', maxStack: 1, bundle: true, crate: true, display: 'Provision Crate' });
+HOOKS.recipes.push(({ shaped, shapeless }) => {
+  // a woven basket from sticks and wheat (or reeds), a food sack from leather or wool; a crate from planks and sticks
+  for (const w of ['wheat', 'reed_stalk', 'bamboo'].map(n => BN[n]).filter(v => v !== undefined)) if (BN.stick !== undefined) shaped(['W W', 'SWS'], { W: w, S: BN.stick }, BN.basket, 1);
+  for (const l of ['leather', 'white_wool'].map(n => BN[n]).filter(v => v !== undefined)) if (BN.string !== undefined) shaped(['L L', 'LSL'], { L: l, S: BN.string }, BN.basket, 1);
+  if (BN.oak_planks !== undefined && BN.stick !== undefined) shaped(['SPS', 'P P', 'SPS'], { S: BN.stick, P: BN.oak_planks }, BN.provision_crate, 1);
+});

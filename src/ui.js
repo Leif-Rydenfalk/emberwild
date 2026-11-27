@@ -415,7 +415,8 @@ export class UI {
     h += this.statRows(stack, d, knows);
     // state, every effect in words, the unit that comes out first, a container's contents (src/tiplines.js)
     h += renderLines(itemLines(stack, d, { now: this.game.ticks | 0 }));
-    const t = d.tipOf?.(stack); if (t) h += t.lines ? renderLines(t.lines, t.tint) : `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
+    // flasks and tipped arrows read through the shared lines
+    const t = d.potion !== undefined ? null : d.tipOf?.(stack); if (t) h += t.lines ? renderLines(t.lines, t.tint) : `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
     return h;
   }

@@ -50,3 +50,28 @@ test('food effects in words, good green and bad red', () => {
   const L = [T.effectLine('swift', 2, 600, 0.5), T.effectLine('poison', 1, 100)];
   assert.match(L[0].text, /swift II 30s \(50%\)/); assert.equal(L[0].color, T.GOOD); assert.equal(L[1].color, T.BAD);
 });
+
+test('every enchantment has words (none falls back to a bare name)', async () => {
+  const { ENCHANTS } = await import('../src/enchant.js');
+  const missing = ENCHANTS.filter(e => typeof T.ENCH_WORDS[e.key] !== 'function').map(e => e.key);
+  assert.deepEqual(missing, []);
+  for (const e of ENCHANTS) assert.match(T.enchantLine(e.key, 1).text, / — \S/, e.key);
+});
+
+test('flasks and tipped arrows: kind, strength, form, every effect with its real duration', async () => {
+  const BR = await import('../src/brewing.js');
+  const swiftLong = { id: B.potion, n: 2, dmg: BR.code('swift', 1) };
+  const L = txt(T.effectLines(swiftLong, ITEMS[B.potion]));
+  assert.match(L, /⚗ swift \(long\)/); assert.match(L, /swift 480s/);
+  const arrow = { id: B.tipped_arrow, n: 8, dmg: BR.code('poison', 0) };
+  const A = T.effectLines(arrow, ITEMS[B.tipped_arrow]);
+  assert.match(txt(A), /on the tip/); assert.match(txt(A), /poison 6s/, 'an arrow carries an eighth'); assert.equal(A[0].color, T.BAD);
+  assert.match(txt(T.effectLines({ id: B.potion, n: 1, dmg: BR.code('heal', 2) }, ITEMS[B.potion])), /\+8 health at once/);
+  assert.match(txt(T.effectLines({ id: B.potion, n: 1, dmg: BR.code('water') }, ITEMS[B.potion])), /a base to brew from/);
+});
+
+test('charms: what they give while carried, in words', () => {
+  const L = T.charmLines({ id: B.stick, n: 1, charm: { fx: [['swift', 1], ['luck', 2, 0, 0.5]], when: 'while worn' } }, ITEMS[B.stick]);
+  assert.match(L[0].text, /❖ while worn/); assert.match(txt(L), /swift/); assert.match(txt(L), /luck II \(50%\)/);
+  assert.deepEqual(T.charmLines({ id: B.stick, n: 1 }, ITEMS[B.stick]), []);
+});

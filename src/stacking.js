@@ -11,14 +11,15 @@ import { CATEGORIES as BOOK_CATEGORIES } from './magic/books.js';
 import { statDef } from './matstats.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
 
 // ---------------------------------------------------------------- 1. families
-export const FAMILIES = ['papers', 'books', 'flowers', 'seeds', 'ores', 'ingots', 'gems', 'dyes', 'fibres', 'mushrooms', 'berries'];
-export const FAMILY_GLYPH = { papers: '▭', books: '▤', flowers: '✿', seeds: '∴', ores: '◆', ingots: '▬', gems: '◇', dyes: '◉', fibres: '≈', mushrooms: '♠', berries: '●' };
+export const FAMILIES = ['food', 'papers', 'books', 'flowers', 'seeds', 'ores', 'ingots', 'gems', 'dyes', 'fibres', 'mushrooms', 'berries'];
+export const FAMILY_GLYPH = { food: '◆', papers: '▭', books: '▤', flowers: '✿', seeds: '∴', ores: '◆', ingots: '▬', gems: '◇', dyes: '◉', fibres: '≈', mushrooms: '♠', berries: '●' };
 const cache = new Map();
 export function familyOf(id) {
   if (cache.has(id)) return cache.get(id);
   const d = ITEMS[id], n = d?.name || '';
   let f = null;
   if (!d || d.durability || d.armor || d.vehicle || d.bundle || n === 'gathered_bundle' || d.bed || /bed$|_bed_/.test(n) || d.ui || d.decor) f = null;
+  else if (!d.isBlock && (d.food || d.kitchenFood) && !d.elixir && d.potion === undefined) f = 'food';   // baskets (Leif: "food grouped together like books")
   else if (!d.isBlock && (d.paper || /^(paper|scroll|note|letter|sketch|map_fragment|faded_letter|parchment|page)$/.test(n))) f = 'papers';   // gather into folios
   else if (!d.isBlock && (d.bookKind || d.book || /^tome_/.test(n) || /(^|_)(book|tome|codex|grimoire|manual|almanac)$/.test(n))) f = 'books';   // every kind of book: book stacks only
   else if (/seed|sapling|propagule/.test(n)) f = 'seeds';
@@ -36,6 +37,14 @@ export function familyOf(id) {
 export const isBundleItem = (d) => !!d && (d.name === 'gathered_bundle' || !!d.bundle);
 export const isBookStack = (x) => !!ITEMS[x?.id ?? x]?.bookStack;
 export const isFolio = (x) => !!ITEMS[x?.id ?? x]?.folio;
+export const isBasket = (x) => !!ITEMS[x?.id ?? x]?.basket;
+export const isCrate = (x) => !!ITEMS[x?.id ?? x]?.crate;
+export const CRATE_SLOTS = 8;   // baskets per provision crate
+// room left in a container, counted the way it fills: books and food one by one, a crate by its baskets
+export function roomIn(b) {
+  if (isCrate(b)) return CRATE_SLOTS - (b.items || []).length;
+  return CAPACITY - leafCount(b);
+}
 // Containers nest (Leif: "papers and scripts forming books forming book piles forming bookshelves"): a folio holds
 // papers; a book stack holds books and folios; a bundle holds one other family; a placed bookshelf holds book
 // stacks and books. Every leaf keeps its full data; counts roll up through leafCount; at most DEPTH levels; no cycles.
@@ -47,12 +56,14 @@ const holds = (a, b) => a === b || (Array.isArray(a?.items) && a.items.some(x =>
 function kindAccepts(b, st) {
   const f = familyOf(st.id);
   if (isFolio(b)) return f === 'papers';
+  if (isBasket(b)) return f === 'food';
+  if (isCrate(b)) return isBasket(st);
   if (isBookStack(b)) return f === 'books' || isFolio(st);
   if (isBundleItem(ITEMS[st.id])) return false;   // bundles never nest in bundles
-  return !!f && f !== 'books' && f !== 'papers';
+  return !!f && f !== 'books' && f !== 'papers' && f !== 'food';
 }
 // the container a family gathers in: books in a book stack, everything else in a bundle
-export const containerFor = (fam) => (fam === 'books' ? BY_NAME_REF.book_stack : fam === 'papers' ? BY_NAME_REF.folio : BY_NAME_REF.gathered_bundle);
+export const containerFor = (fam) => (fam === 'books' ? BY_NAME_REF.book_stack : fam === 'papers' ? BY_NAME_REF.folio : fam === 'food' ? BY_NAME_REF.basket : BY_NAME_REF.gathered_bundle);
 export const CAPACITY = 64;   // things per bundle, books per book stack
 // the family a bundle holds: its first thing's (null when empty)
 export function bundleFamily(b) { const first = (b?.items || []).find(x => x && x.n > 0); return first ? familyOf(first.id) : null; }
@@ -63,19 +74,21 @@ export function bundleAccepts(b, st) {
   if (depthOf(st) + 1 > DEPTH - 1) return false;   // the tree stays shallow enough to read (a shelf is the last level)
   const f = familyOf(st.id);
   if (st.ench && f !== 'books') return false;     // enchanted books are books; other enchanted things stay out
-  if (isBookStack(b) || isFolio(b)) return true;  // their kinds are the family rule
+  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b)) return true;  // their kinds are the family rule
   const bf = bundleFamily(b); return !bf || bf === f;
 }
 // a bundle from an older save that holds several families: keep the family most of its things belong to, hand the
 // rest back (caller gives them to the inventory or drops them). Returns the stacks taken out.
 export function splitMixed(b) {
   const items = (b?.items || []).filter(x => x && x.n > 0); if (!items.length) return [];
-  if (isBookStack(b) || isFolio(b)) { b.items = items.filter(x => kindAccepts(b, x)); return items.filter(x => !kindAccepts(b, x)); }
-  const by = new Map(); for (const x of items) { const f = familyOf(x.id) || '-'; by.set(f, (by.get(f) || 0) + x.n); }
+  if (isBookStack(b) || isFolio(b) || isBasket(b) || isCrate(b)) { b.items = items.filter(x => kindAccepts(b, x)); return items.filter(x => !kindAccepts(b, x)); }
+  // a plain bundle: things that belong in a container of their own (food, books, papers) and no-family things leave
+  const by = new Map(); for (const x of items) { const f = kindAccepts(b, x) ? familyOf(x.id) : '-'; by.set(f, (by.get(f) || 0) + x.n); }
   if (by.size === 1 && !by.has('-')) { b.items = items; return []; }
   const keep = [...by].filter(([f]) => f !== '-').sort((a, c) => c[1] - a[1])[0]?.[0];
-  b.items = items.filter(x => familyOf(x.id) === keep);
-  return items.filter(x => familyOf(x.id) !== keep);
+  const stays = (x) => kindAccepts(b, x) && familyOf(x.id) === keep;
+  b.items = items.filter(stays);
+  return items.filter(x => !stays(x));
 }
 
 // ---------------------------------------------------------------- 2. stack sizes
@@ -198,4 +211,9 @@ export function qualitySummary(st) {
   const walk = (s) => { if (!s) return; if (Array.isArray(s.items)) { s.items.forEach(walk); return; } const q = itemQuality(s), c = s.n || 1; rare = Math.max(rare, itemRarity(s)); if (q === null) return; dist[q] += c; n += c; sum += q * c; best = Math.max(best, q); };
   walk(st);
   return { n, avg: n ? sum / n : null, best: n ? best : null, dist, rare };
+}
+
+// a basket keeps the food that spoils soonest on top (it comes out and is eaten first): oldest age fraction last
+export function sortFood(items, ageOf) {
+  return items.map((s, i) => [ageOf(s), i, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
 }

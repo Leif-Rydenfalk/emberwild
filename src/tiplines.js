@@ -14,6 +14,7 @@ import { unitsOf } from './magic/essence.js';
 import { stageOf, shelfLife, STAGES, DAY } from './magic/freshness.js';
 import { whisperFactors, powerFactors } from './magic/whisper.js';
 import { ASPECTS } from './magic/aspects.js';
+import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
 import { itemRarity, itemQuality, RARITY_NAMES5, QUALITY_NAMES, familyOf, bookMeta, leafCount } from './stacking.js';
 
 export const GOOD = '#7cf07c', BAD = '#ff6a5a', NOTE = '#c8bfa8';
@@ -36,6 +37,7 @@ export const ENCH_WORDS = {
   soulstride: l => `faster on soul ground (${l})`, hushstep: l => `+${15 * l}% speed while sneaking`, deepluck: l => `better catches (+${l})`, lurecall: l => `bites ${5 * l}s sooner`,
   homing: l => `returns when thrown (${l})`, undertow: l => `carries you with it in rain or water (${l})`, stormcall: () => 'calls lightning in storms',
   harpoon: l => `+${2.5 * l} damage to sea creatures`, triadshot: () => 'three arrows at once', skewer: l => `arrows pass through ${l} foes`, quickdraw: l => `reloads ${(0.25 * l).toFixed(2)}s faster`,
+  rekindle: () => 'experience mends it', clinging: () => 'cannot be taken off', fading: () => 'vanishes when you die',
   mending: () => 'experience mends it', mend: () => 'experience mends it',
 };
 const isCurse = (k) => /curse|bind|vanish|hex/.test(k) || ENCH_BY_KEY[k]?.curse;
@@ -89,8 +91,24 @@ export function stateLines(st, d, ctx = {}) {
   return L;
 }
 
+// a flask or a tipped arrow: what is in it, how strong and long (a splash lasts as long, a cloud a quarter, an arrow an eighth)
+export function potionLines(st, d) {
+  const c = st.dmg | 0, k = kindOf(c), v = variantOf(c), form = Math.max(0, formOf(st.id)), mul = FORM_DUR[form] ?? 1;
+  const L = [{ text: `⚗ ${k.key.replace(/_/g, ' ')}${v === 1 ? ' (long)' : v === 2 ? ' (strong)' : ''}${['', ' · splash', ' · lingering', ' · on the tip'][form] || ''}`, color: k.base ? NOTE : (effectsOf(c).some(([key]) => EFFECTS[key]?.bad || key === 'harm') ? BAD : GOOD) }];
+  if (k.base) L.push({ text: '  no effect yet: a base to brew from', dim: true });
+  for (const [key, level, ticks] of effectsOf(c)) L.push(key === 'cure' ? { text: '  clears every effect', color: GOOD } : key === 'heal' || key === 'harm' ? { text: `  ${key === 'heal' ? '+' : '-'}${4 * 2 ** (level - 1)} health at once`, color: key === 'heal' ? GOOD : BAD } : effectLine(key, level, Math.round(ticks * mul)));
+  return L;
+}
+// a charm, a ring, anything worn or held for a passive effect: what it gives while carried
+export function charmLines(st, d) {
+  const fx = st.charm?.fx || d.charm?.fx || d.passive || [], how = st.charm?.when || d.charm?.when || 'while carried';
+  if (!fx.length) return [];
+  return [{ text: `❖ ${how}:`, color: '#ffe08a' }, ...fx.map(e => { const [key, level, ticks, chance] = Array.isArray(e) ? e : [e.key, e.level, e.ticks, e.chance]; return effectLine(key, level || 1, ticks || 0, chance ?? 1); })];
+}
 export function effectLines(st, d) {
   const L = [];
+  if (d.potion !== undefined) L.push(...potionLines(st, d));
+  L.push(...charmLines(st, d));
   for (const k in st.ench || {}) L.push(enchantLine(k, st.ench[k] | 0));
   if (!st.units) L.push(...essenceLines(st.ess));
   else if (st.aura) L.push(...essenceLines({ a: st.aura.a || st.aura }));
