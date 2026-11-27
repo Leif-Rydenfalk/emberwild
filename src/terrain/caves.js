@@ -206,13 +206,13 @@ function ravineAt(g, gx, gz) {
   return v;
 }
 // shafts and hillside mouths: 2D cells
-const SHA = 300, MOU = 220;
+const SHA = 200, MOU = 140;   // more entrances everywhere (Leif): shafts every ~200, hillside mouths every ~140 blocks
 function shaftAt(g, gx, gz) {
   const m = cache(g, 'sh'), k = key2(gx, gz);
   { const h = m.get(k); if (h !== undefined) return h; }
   let v = null;
   const seed = g.seed + 71401;
-  if (hash3(gx, 0, gz, seed) < 0.3) {
+  if (hash3(gx, 0, gz, seed) < 0.45) {
     const r = rngOf(gx, 6, gz, seed), x = gx * SHA + 30 + r() * (SHA - 60), z = gz * SHA + 30 + r() * (SHA - 60), c = g.col(Math.round(x), Math.round(z));
     if (c.water < 0 && !c.road && c.settle <= 0) {
       v = { x, z, top: c.h + 2, bottom: c.h - 60 - r() * 160, r: 2.2 + r() * 4.5, id: (hash3(gx, 7, gz, seed) * 2147483647) | 0, spiral: true };
@@ -237,7 +237,7 @@ function mouthAt(g, gx, gz) {
       const x = Math.round(gx * MOU + 20 + r() * (MOU - 40)), z = Math.round(gz * MOU + 20 + r() * (MOU - 40)), c = g.col(x, z);
       if (c.water >= 0 || c.road || c.settle > 0 || c.h < SEA + 6) continue;
       const hx = g.col(x + 3, z).h - g.col(x - 3, z).h, hz = g.col(x, z + 3).h - g.col(x, z - 3).h, sl = Math.hypot(hx, hz) / 6;
-      if (sl < 0.55) continue;
+      if (sl < 0.42) continue;
       const a = Math.atan2(hz, hx);   // uphill: into the hill
       const len = 80 + r() * 150, drop = Math.min(len * 0.62, 50 + r() * 110), ent = [x - Math.cos(a) * 2, c.h - 1.5, z - Math.sin(a) * 2];
       let end = [x + Math.cos(a) * len, c.h - drop, z + Math.sin(a) * len];
@@ -489,10 +489,10 @@ function coarseGrid(g, n, G, ox, oy, oz) {
     if (P.noise) {
       // cheese: big rooms with natural pillars; more common deeper (scaled classic distribution)
       const ch = n.ch.n3(X / 90, Y / 55, Z / 90) * 0.75 + n.ch.n3(X / 34, Y / 24, Z / 34) * 0.25;
-      const cthr = 0.42 - 0.1 * sstep(20, 260, dep) + 0.14 * sstep(60, -20, dep);
+      const cthr = 0.42 - 0.1 * sstep(20, 260, dep) + 0.14 * sstep(60, -20, dep) - 0.13 * sstep(110, 230, dep);   // the deep dark: many more and bigger rooms (Leif: like Minecraft)
       D = (cthr - ch) * 30;
       // spaghetti: long winding tunnels, width 1..6
-      const sa = n.sa.n3(X / 75, Y / 45, Z / 75), sb = n.sb.n3(X / 75, Y / 45, Z / 75), sw = 0.04 + 0.08 * (n.sw.n3(X / 120, Y / 80, Z / 120) * 0.5 + 0.5);
+      const sa = n.sa.n3(X / 75, Y / 45, Z / 75), sb = n.sb.n3(X / 75, Y / 45, Z / 75), sw = 0.04 + 0.08 * (n.sw.n3(X / 120, Y / 80, Z / 120) * 0.5 + 0.5) + 0.05 * sstep(110, 230, dep);
       D = smin(D, (Math.sqrt(sa * sa + sb * sb) - sw) * 55, 4);
       // noodles: very thin and many, mostly mid depths
       const na = n.na.n3(X / 28, Y / 20, Z / 28), nb = n.nb.n3(X / 28, Y / 20, Z / 28);

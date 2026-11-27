@@ -32,7 +32,7 @@ export function registerBlock(id, name, o = {}) {
     front: tex(faces.front || faces.side),
   };
   d.icon = o.icon ? tex(o.icon) : d.tiles.side;
-  d.display = o.display || title(name);
+  d.display = shown(o.display || title(name));
   if (d.drop === undefined) d.drop = id;
   balanceBlock(d);
   BLOCKS[id] = d; ITEMS[id] = d; BY_NAME[name] = id;
@@ -42,7 +42,7 @@ export function registerBlock(id, name, o = {}) {
 export function registerItem(id, name, o = {}) {
   const d = Object.assign({ maxStack: 64 }, o, { id, name, isBlock: false });
   d.icon = tex(o.icon || 'item_' + name);
-  d.display = o.display || title(name);
+  d.display = shown(o.display || title(name));
   balanceItem(d);
   if (d.durability) d.maxStack = 1;
   ITEMS[id] = d; BY_NAME[name] = id;
@@ -50,6 +50,8 @@ export function registerItem(id, name, o = {}) {
 }
 
 function title(n) { return n.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase()); }
+// the deep stone layer reads 'Darkstone' (Leif); internal names stay 'duskstone' so saves keep working
+const shown = (t) => t.replace(/Duskstone/g, 'Darkstone').replace(/\bDusk (\w+) Ore\b/g, 'Darkstone $1 Ore');
 
 // ---- blocks ----
 const R = registerBlock;
