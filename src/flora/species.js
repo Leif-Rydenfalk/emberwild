@@ -197,7 +197,7 @@ function params(shape, r, size, mt, prof) {
 // Fruit trees (Leif: "apple trees should be common"): one wild orchard species per wood per world seed,
 // placed by place.js in temperate open land and forest edges (apples on oak, cherries in cherry groves).
 export function orchardSpecies(seed, fam = 'oak', kind = 'plains') {
-  const key = `${seed}|orchard|${fam}`;
+  const key = `${seed}|orchard|${fam}|${kind}`;   // kind is baked into the species: without it the first chunk decided every orchard tree (order-dependent)
   let S = spCache.get(key);
   if (S) return S;
   const r = mulberry(seedFromString(key));

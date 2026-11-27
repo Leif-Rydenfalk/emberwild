@@ -8,7 +8,7 @@ import { acceptTownRecord } from './structures.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME as B, blockOf, TEX } from './blocks.js';
 import * as TX from './textures.js';
-import { isLeaf } from './core/mesh-js.js';
+import { isLeaf, faceTile } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import { compileModule } from './core/core.js';
 import { meshLocal, tablesFor } from './editmesh.js';
@@ -620,7 +620,7 @@ export class World {
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
-    this._jid = 0; this.out = new Map();   // job id -> { k: column key, w: worker, t } (job)
+    this._jid = 0; this.out = new Map(); this.deferred = new Set();   // columns with a merged re-mesh waiting (job)   // job id -> { k: column key, w: worker, t } (job)
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
     // full sections stored around the player's places ('dim|cx,cy,cz' -> Section msg; save.js saveFull/loadFull)
@@ -919,7 +919,7 @@ export class World {
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
     this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
-    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear();
+    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this.deferred.clear();
     this.worker.postMessage({ t: 'dim', dim });
     const saved = [];
     this.editTops.clear();
@@ -1077,10 +1077,65 @@ export class World {
     for (const m of c.meshes) { this.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
     c.meshes = [];
   }
+  // End-to-end texture audit of what is drawn: every volume-lit quad's tile attribute (the tile the worker wrote)
+  // against main's block definition at that cell (the texture main paints at that index). Returns
+  // { quads, checked, bad: [{ at, block, want, got }] }; 'bad' empty = every face shows its own texture.
+  // devtools / tests: game.world.tileAudit()
+  tileAudit(maxBad = 40) {
+    const out = { quads: 0, checked: 0, bad: [] }, nm = (t) => TEX.names[t] ?? '#' + t;
+    const axisOf = (n) => { const a = Math.abs(n[0]), b = Math.abs(n[1]), c = Math.abs(n[2]); return a > b && a > c ? 0 : b > c ? 1 : 2; };
+    for (const g of this.groups.values()) for (const mesh of g.meshes || []) {
+      const ga = mesh.geometry.attributes, P = ga.position?.array, T = ga.tile?.array; if (!P || !T) continue;
+      const o = mesh.position, nq = Math.floor(Math.min(T.length, P.length / 3) / 4);
+      for (let q = 0; q < nq; q++) {
+        const t = T[q * 4]; out.quads++; if (t === 65535) continue;
+        const v = (k) => [P[(q * 4 + k) * 3] + o.x, P[(q * 4 + k) * 3 + 1] + o.y, P[(q * 4 + k) * 3 + 2] + o.z];
+        const a = v(0), b = v(1), c = v(2), d = v(3);
+        const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], ax = axisOf(n);
+        const cen = [0, 1, 2].map(i => (a[i] + b[i] + c[i] + d[i]) / 4);
+        // the two cells either side of the face; the drawn block is the one whose face (towards the other) has this tile
+        const want = [];
+        let ok = false, seen = false;
+        for (const s of [1, -1]) {
+          const p = cen.slice(); p[ax] -= s * 0.5;
+          const raw = this.getRaw(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2])); if (!(raw > 0)) continue;
+          const def = BLOCKS[raw]; if (!def || def.liquid || (def.shape && def.shape !== 'cube')) { ok = true; continue; }
+          seen = true;
+          const f = ax * 2 + (s > 0 ? 0 : 1), e = faceTile(def, f);   // mesher face order +x, -x, +y, -y, +z, -z
+          if (e === t) ok = true; else want.push(def.name + ':' + nm(e));
+        }
+        if (!seen) continue;
+        out.checked++;
+        if (!ok && out.bad.length < maxBad) out.bad.push({ at: cen.map(x => Math.round(x * 2) / 2), block: want.join(' | '), got: nm(t) });
+        else if (!ok) out.more = (out.more || 0) + 1;
+      }
+    }
+    // the shader's per-tile table (buildTileInfo): each variant a tile draws must be that tile's own family
+    // (name#k of the same base), an overlay must be '<name>_overlay'
+    const ti = this.uniforms.tileInfo?.value?.image?.data;
+    if (ti) {
+      const base = (n) => String(n || '').split('#')[0], fam = (n) => base(n);
+      out.tileInfoBad = [];
+      for (let t = 0; t < TEX.names.length; t++) {
+        const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
+        if (at(7) + 3 >= ti.length) { out.tileInfoBad.push({ tile: TEX.names[t], why: 'outside tile info (' + ti.length / 4096 + ' rows)' }); continue; }
+        const cnt = ti[at(0)], ov = ti[at(0) + 3] + ti[at(7) + 3] * 256;
+        const own = TEX.names[t], ovName = ov ? TEX.names[ov] : null;
+        if (ov && ovName !== own + '_overlay') out.tileInfoBad.push({ tile: own, why: 'overlay ' + ovName });
+        for (let v = 0; v < cnt; v++) {
+          const o = at(1 + (v >> 1)) + (v & 1) * 2, vt = ti[o] + ti[o + 1] * 256, vn = TEX.names[vt];
+          const okFam = ov ? true : fam(vn) === fam(own);
+          if (!okFam && out.tileInfoBad.length < maxBad) out.tileInfoBad.push({ tile: own, why: 'variant ' + v + ' is ' + vn });
+        }
+      }
+    }
+    return out;
+  }
   // a worker died: its unanswered jobs free their slots and their columns are asked again
   lostWorker(w) {
     for (const [id, o] of this.out) if (o.w === w) {
-      this.out.delete(id); this.stats.inflight = Math.max(0, this.stats.inflight - 1);
+      this.out.delete(id); this.stats.inflight = Math.max(0, this.stats.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
       const c = this.cols.get(o.k); if (c) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
     }
   }
@@ -1109,10 +1164,25 @@ export class World {
   // Every job has an id and gets exactly one answer (mesh or skip) with it; only answered ids free in-flight
   // slots, so counts never drift. Hard cap: beyond workers*8 in flight only edit/fluid jobs (p <= -2) go out;
   // a capped column is simply asked again by update().
+  // Only a player-sized edit (p -3) may go past the cap, and at most 8 of those at a time. Re-meshes (fluid flow,
+  // random ticks, light, neighbours) for a column that already has a job out, or over the cap, are merged into one
+  // deferred re-mesh per column, sent by pump() when the column's job is answered and there is room (v0.51 on
+  // Leif's M1: 470-580 jobs in flight from flowing water and ticks).
+  capOf() { return this.workers.length * (this.game.mobile ? 6 : 8); }
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
-    if (p > -2 && this.stats.inflight >= this.workers.length * (this.game.mobile ? 6 : 8)) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
+    const full = this.stats.inflight >= this.capOf(), urgent = p === -3 && (this._urgentOut || 0) < 8;
+    const remeshOnly = !data.length && !force;
+    if (!urgent && remeshOnly && (c.jobs > 0 || full)) {
+      const d = c.defer || (c.defer = { p, remesh: new Set(), geo: new Set() });
+      d.p = Math.min(d.p, p); for (const s of remesh) d.remesh.add(s); for (const s of geo) d.geo.add(s);
+      this.deferred.add(c); this.stats.deferred = (this.stats.deferred || 0) + 1;
+      return false;
+    }
+    if (!urgent && full) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
+    if (c.defer) { for (const s of c.defer.remesh) remesh = [...remesh, s]; for (const s of c.defer.geo) geo = [...geo, s]; c.defer = null; this.deferred.delete(c); }
     const id = ++this._jid, w = this.jobWorker(c.cx, c.cz);
-    this.out.set(id, { k: this.key(c.cx, c.cz), w, t: performance.now() });
+    this.out.set(id, { k: this.key(c.cx, c.cz), w, t: performance.now(), u: urgent });
+    if (urgent) this._urgentOut = (this._urgentOut || 0) + 1;
     this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
     w.postMessage({ t: 'load', id, dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
@@ -1134,6 +1204,16 @@ export class World {
       if (remesh.length) this.job(c, -2, { remesh, geo: [...f.geo].filter(s => c.want.has(s)) });
     }
     this.fluidJobs.clear();
+    // deferred re-meshes: one per column, once its job is answered, within the cap (nearest first is not needed:
+    // these are few columns; the streaming ring has its own order)
+    for (const c of this.deferred) {
+      if (this.stats.inflight >= this.capOf()) break;
+      if (!this.chunks.has(this.key(c.cx, c.cz)) && !this.cols.has(this.key(c.cx, c.cz))) { c.defer = null; this.deferred.delete(c); continue; }
+      if (c.jobs || !c.defer) { if (!c.defer) this.deferred.delete(c); continue; }
+      const d = c.defer; c.defer = null; this.deferred.delete(c);
+      const remesh = [...new Set([...d.remesh, ...d.geo])].filter(s => c.want.has(s));
+      if (remesh.length) this.job(c, d.p, { remesh, geo: [...d.geo].filter(s => c.want.has(s)) });
+    }
     // phones: half the time and a third of the bytes per frame in play (smooth beats fast; Leif 2026-11-27)
     const mob = !!this.game.mobile;
     const budget = loading ? budgetMs : Math.min(budgetMs, mob ? (dt > 20 ? 0.5 : 1) : dt > 20 ? 1 : 2);
@@ -1145,7 +1225,8 @@ export class World {
       if (m.t === 'skip' || m.t === 'mesh') {
         const c = m.dim === this.dim && this.cols.get(this.key(m.cx, m.cz));
         // only an outstanding id frees a slot (a reply from before a realm change or a lost worker counts once)
-        if (m.id === undefined || this.out.delete(m.id)) { s.inflight = Math.max(0, s.inflight - 1); if (c) c.jobs = Math.max(0, c.jobs - 1); }
+        const o = m.id !== undefined ? this.out.get(m.id) : null;
+        if (m.id === undefined || this.out.delete(m.id)) { s.inflight = Math.max(0, s.inflight - 1); if (c) c.jobs = Math.max(0, c.jobs - 1); if (o?.u) this._urgentOut = Math.max(0, this._urgentOut - 1); }
         if (m.failed && c) { c.sig = ''; c.retryAt = performance.now() + 5000; }   // the worker gave up after its retries: ask again later
         if (m.t === 'skip' && c && c.ready && !c.jobs && c.needVol.size) this.job(c, 1, {});
       }
