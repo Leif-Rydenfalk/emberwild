@@ -69,7 +69,8 @@ This README is the single source for features, plan and architecture. Update it 
 What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
 
 **Bugs (fix first)**
-- Dark chunks sometimes (whole chunks drawn dark: missing/stale light volume or sky light not yet propagated when the mesh lands).
+- Dark chunks sometimes, and they can't be entered (invisible wall): likely a column drawn from a mesh whose block data and light never landed on the main thread (world.get -1 = solid), the same family as the old column-border bug; the job-id/merge changes in v0.50-v0.52 are suspects. Top priority.
+- Some houses have no door (structgen: doorway blocked or the door never placed).
 - Chunk jobs fail in the worker: `Cannot read properties of undefined (reading 'maxTop') at _slice` (column cache outlives its surface record after 512 columns). Fixed in the working tree, not yet published: worker regenerates such columns and retries failed jobs (`test/jobretry.test.mjs`). Proper fix still open in `src/worldgen.js` `_surfOf` (lead.emberwild's file): drop the `_cols` entry when the record is missing.
 - "World not playable after 60 s" loading stalls: fixed in the working tree, not yet published (every worker job answers; unanswered columns are re-requested after 20 s). Needs smoke + full suite before publishing.
 - "Countless rendering bugs": collect specifics (water edges, seams, flicker); the white flash on chunk reload and water flow glitches had fixes in v0.46.x that are unverified in play.
