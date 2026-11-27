@@ -110,7 +110,19 @@ uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform 
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
 uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[8]; uniform vec4 pLightCol[8]; uniform float pLightN;
-uniform sampler2D lightTex; uniform float lightOn;   // traced local light at low resolution (shadows.js LIGHT_F)
+uniform sampler2D lightTex, reflTex; uniform float lightOn, reflOnV;
+// traced water reflections at low resolution: rgb, a = +dist where the ray hit a block, -dist where it saw sky
+vec4 vibRefl(float myDist){
+  vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
+  vec3 acc = vec3(0.0); float hit = 0.0, wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    vec4 s = texelFetch(reflTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
+    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(abs(s.a) - myDist) * 4.0 / max(myDist * 0.02, 0.15));
+    acc += s.rgb * w; hit += (s.a > 0.0 ? 1.0 : 0.0) * w; wsum += w;
+  }
+  return wsum > 1e-4 ? vec4(acc / max(hit, 1e-4), hit / wsum) : vec4(0.0);
+}   // traced local light at low resolution (shadows.js LIGHT_F)
 vec3 vibLights(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   vec3 acc = vec3(0.0); float wsum = 0.0;
@@ -345,7 +357,7 @@ void main() {
 #endif
   if (t.a < 0.08) discard;
 #ifdef DEPTHONLY
-  gl_FragColor = vec4(0.0); return;   // Vibrant shadow prepass: depth with the real sway and leaf cutouts, nothing else
+  gl_FragColor = vec4((an > 1.5 && an < 2.5) ? 1.0 : 0.0, 0.0, 0.0, 1.0); return;   // Vibrant prepass: depth (real sway, leaf cutouts) + a water mask in R
 #endif
   // chunk hand-over from the LOD: a new column dithers in over fadeS (4x4 ordered dither, pixel-art)
   if (vBorn > 0.0) {
@@ -507,7 +519,7 @@ void main() {
     float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, wn), 0.0), 5.0);
     vec3 refl = (skyAtW(R) + keyRad * pow(max(dot(R, keyDir), 0.0), 400.0) * 60.0) * mix(0.12, 1.0, skyV);
     // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
-    if (vibOn > 0.5 && giOn > 0.5 && vFog < 28.0) { vec4 tr = traceRefl(vWorld + vec3(0.0, 0.02, 0.0), R); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(20.0, 28.0, vFog))); }   // top tier only, near
+    if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(36.0, 48.0, vFog))); }   // traced at low resolution (shadows.js REFL_F)
     c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
@@ -596,7 +608,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
@@ -647,7 +659,7 @@ export class World {
   // depth-only twin of the chunk material (Vibrant shadow prepass): the same vertex sway and alpha cutouts
   depthMaterial() {
     return this._depthMat ||= new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
-      defines: Object.assign({ LV: '', DEPTHONLY: '' }, this.game.mobile ? { MOBILE: '' } : {}), side: THREE.DoubleSide, colorWrite: false });
+      defines: Object.assign({ LV: '', DEPTHONLY: '' }, this.game.mobile ? { MOBILE: '' } : {}), side: THREE.DoubleSide });
   }
 
   // ---------- procedural texturing tables ----------

@@ -878,3 +878,16 @@ test('paying and counting reach into carried containers (a purse, a quiver); loo
   p.take(B.old_coin, 4); assert.equal(p.inv[0], null, 'loose coins first'); assert.equal(stackCount(p.inv[1]), 3);
   p.take(B.old_coin, 3); assert.equal(p.inv[1], null, 'the empty purse unwraps');
 });
+
+test('effects in the UI: top-right tiles with level, timer and blink; the screen edge under gloom; the inventory lists them with a hover', () => {
+  const { ui, p } = makeGame(); p.fx = { on: { poison: { level: 2, t: 900 }, gloom: { level: 1, t: 120 }, swift: { level: 1, t: 2400 } } };
+  const h = ui.hud;
+  ui.effectsHud(p, h);
+  const tiles = h.querySelector('.fx-hud').innerHTML;
+  assert.equal((tiles.match(/class="fxi /g) || []).length, 3); assert.match(tiles, /fxi bad/); assert.match(tiles, /<i>II<\/i>/); assert.match(tiles, /fxi bad blink/, 'gloom is in its last 10 s');
+  assert.match(tiles, /<em>45s<\/em>/);
+  ui.inventory(); const panel = []; ui.screen.el.walk(e => { if (e._cls.has('fxp')) panel.push(e); });
+  assert.equal(panel.length, 3); assert.match(panel.map(e => e.innerHTML).join(), /Poison II/);
+  panel.find(e => /Poison/.test(e.innerHTML)).onmouseenter(); assert.match(ui.tooltip.innerHTML, /health drains/);
+  const list = panel[0].parentElement; p.fx.on = {}; ui.effectsHud(p, h); assert.equal(list.style.display, 'none', 'nothing active: the list hides');
+});

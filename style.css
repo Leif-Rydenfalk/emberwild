@@ -580,3 +580,25 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 .bundle-tip .crumb { grid-column: 1 / -1; font-size: 0.8em; }
 /* a container's next thing (used from the hand), small in the slot's corner */
 .slot img.nx { position: absolute; left: var(--px); bottom: var(--px); width: calc(var(--gui) * 7px); height: calc(var(--gui) * 7px); filter: drop-shadow(0 0 var(--px) #000); }
+/* active effects (src/effectsview.js): top-right tiles, gold border good, red bad, level, timer bar and time; blink in the last 10 s */
+.fx-hud { position: absolute; right: calc(var(--gui) * 4px); top: calc(var(--gui) * 34px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(var(--gui) * 2px); max-width: calc(var(--gui) * 120px); pointer-events: none; }
+.fxi { position: relative; width: calc(var(--gui) * 18px); height: calc(var(--gui) * 20px); background: rgba(16, 12, 24, 0.75); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) #e8b850; display: flex; flex-direction: column; align-items: center; }
+.fxi.bad { box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) #d03a3a; }
+.fxi .g { font-size: 1.5em; line-height: 1.1; text-shadow: 0 0 calc(var(--gui) * 2px) currentColor, var(--outline); }
+.fxi i { position: absolute; right: var(--px); top: 0; font-style: normal; font-size: 0.65em; color: #fff; text-shadow: var(--outline); }
+.fxi b { display: block; width: 86%; height: calc(var(--px) * 1.5); background: #000; margin-top: auto; }
+.fxi b u { display: block; height: 100%; background: #e8b850; } .fxi.bad b u { background: #d03a3a; }
+.fxi em { font-style: normal; font-size: 0.6em; color: #e8e0d0; text-shadow: var(--outline); margin-bottom: var(--px); }
+.fxi.blink, .fxp.blink { animation: fxblink 0.5s steps(2) infinite; }
+@keyframes fxblink { 50% { opacity: 0.35; } }
+/* the inventory's left-side effect list */
+.inv-holder { display: flex; align-items: flex-start; gap: calc(var(--gui) * 4px); pointer-events: auto; }
+.fx-panel { display: flex; flex-direction: column; gap: calc(var(--gui) * 2px); min-width: calc(var(--gui) * 70px); }
+.fxp { display: flex; align-items: center; gap: calc(var(--gui) * 3px); padding: calc(var(--gui) * 2px) calc(var(--gui) * 4px); background: linear-gradient(#2c2838, #1e1a28); box-shadow: 0 0 0 var(--px) #000, inset 0 0 0 var(--px) #e8b85066; text-shadow: var(--outline); }
+.fxp.bad { box-shadow: 0 0 0 var(--px) #000, inset 0 0 0 var(--px) #d03a3a88; }
+.fxp .g { font-size: 1.4em; text-shadow: 0 0 calc(var(--gui) * 2px) currentColor, var(--outline); } .fxp .n { flex: 1; } .fxp em { font-style: normal; color: var(--dim); font-size: 0.85em; }
+/* hearts and food by state; the screen edge under gloom and poison (kept subtle) */
+.hearts img.h.poison { filter: drop-shadow(0 0 calc(var(--px) * 1.5) rgba(110, 200, 60, 0.6)); } .hearts img.h.wither { filter: drop-shadow(0 0 var(--px) #000) brightness(0.9); }
+.hud.fx-gloom .vignette { background: radial-gradient(ellipse at center, transparent 35%, rgba(0, 0, 0, 0.75)); animation: gloompulse 3s ease-in-out infinite; }
+@keyframes gloompulse { 50% { opacity: 0.7; } }
+.hud.fx-poison .vignette { background: radial-gradient(ellipse at center, transparent 62%, rgba(40, 90, 20, 0.28)); }

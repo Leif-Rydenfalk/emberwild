@@ -198,7 +198,7 @@ function pointTint(x, z) {
   if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);       // a hint of teal where magic runs, not mint fields
   if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
   // stronger biome contrast (HDR look): push every biome 35 % further from the temperate green
-  return [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (col[i] - LUSH[i]) * 1.35));
+  return [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (col[i] - LUSH[i]) * 1.15));
 }
 // smooth blending: biome colours averaged over a 3x3 (+-16 block) neighbourhood at every 16-block lattice
 // corner (cached, shared by the four columns around it), bilinear between corners: ~32-block transitions,

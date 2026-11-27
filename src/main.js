@@ -251,7 +251,7 @@ class Game {
   }
 
   // ---------- atlas / items ----------
-  rebuildAtlas() { this.grass?.refreshIds(); this.ambientFx?.refresh(); this.voxels?.refreshTable(); this.pointLights?.refresh(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
+  rebuildAtlas() { this._extr?.clear(); this.grass?.refreshIds(); this.ambientFx?.refresh(); this.voxels?.refreshTable(); this.pointLights?.refresh(); this.world.buildTileInfo?.(); buildAtlas(this.atlasCanvas); this.atlas.needsUpdate = true; this.ui.clearIcons(); this.ui.refresh(); this.itemMeshCache = {}; }
   rebuildAtlasSoon() { clearTimeout(this._ra); this._ra = setTimeout(() => this.rebuildAtlas(), 50); }
   tileUV(t) { const c = t % COLS, r = Math.floor(t / COLS); return [c / COLS, 1 - (r + 1) / ATLAS_ROWS, (c + 1) / COLS, 1 - r / ATLAS_ROWS]; }
   itemMesh(id, stack) {
@@ -273,9 +273,37 @@ class Game {
       for (let f = 0; f < 6; f++) { const [u0, v0, u1, v1] = this.tileUV(faces[f]); for (let k = 0; k < 4; k++) { const i = f * 4 + k; uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0)); } }
       return new THREE.Mesh(g, mat);
     }
-    const g = new THREE.PlaneGeometry(1, 1), uv = g.attributes.uv, [u0, v0, u1, v1] = this.tileUV(d ? d.icon : 0);
-    for (let i = 0; i < 4; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
-    return new THREE.Mesh(g, mat);
+    // flat items (tools, swords, torches, sticks, food ...): an extruded voxel model of the icon (cached per tile)
+    return new THREE.Mesh(this.extrudedIcon(d ? d.icon : 0), mat);
+  }
+  // Classic 3D item: the 16 x 16 icon as a 1/16-thick slab: a front and a back face (the icon, alpha-tested) and,
+  // for every opaque texel on an edge, the side faces coloured by that texel (texture-mapped to its centre, so
+  // the scene light shades them like blocks). One BufferGeometry per tile, cached; unit size, centred.
+  extrudedIcon(tile) {
+    const C = (this._extr ||= new Map()); let g = C.get(tile);
+    if (g) return g;
+    const [u0, v0, u1, v1] = this.tileUV(tile), T = 1 / 16, H = T / 2;
+    const pos = [], uv = [], nor = [], idx = [];
+    const quad = (a, b, c, d, n, uvs) => { const o = pos.length / 3; pos.push(...a, ...b, ...c, ...d); nor.push(...n, ...n, ...n, ...n); uv.push(...uvs); idx.push(o, o + 1, o + 2, o, o + 2, o + 3); };
+    // front and back: the whole icon (alpha test drops the empty texels)
+    quad([-0.5, -0.5, H], [0.5, -0.5, H], [0.5, 0.5, H], [-0.5, 0.5, H], [0, 0, 1], [u0, v0, u1, v0, u1, v1, u0, v1]);
+    quad([0.5, -0.5, -H], [-0.5, -0.5, -H], [-0.5, 0.5, -H], [0.5, 0.5, -H], [0, 0, -1], [u1, v0, u0, v0, u0, v1, u1, v1]);
+    let px = null;
+    try { px = this.atlasCanvas.getContext('2d').getImageData((tile % COLS) * 16, Math.floor(tile / COLS) * 16, 16, 16).data; } catch (e) { px = null; }
+    const op = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && px && px[((15 - y) * 16 + x) * 4 + 3] > 25;   // y up
+    if (px) for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      if (!op(x, y)) continue;
+      const X0 = -0.5 + x * T, X1 = X0 + T, Y0 = -0.5 + y * T, Y1 = Y0 + T;
+      const cu = u0 + (x + 0.5) * (u1 - u0) / 16, cvv = v0 + (y + 0.5) * (v1 - v0) / 16, c = [cu, cvv, cu, cvv, cu, cvv, cu, cvv];
+      if (!op(x - 1, y)) quad([X0, Y0, -H], [X0, Y0, H], [X0, Y1, H], [X0, Y1, -H], [-1, 0, 0], c);
+      if (!op(x + 1, y)) quad([X1, Y0, H], [X1, Y0, -H], [X1, Y1, -H], [X1, Y1, H], [1, 0, 0], c);
+      if (!op(x, y - 1)) quad([X0, Y0, -H], [X1, Y0, -H], [X1, Y0, H], [X0, Y0, H], [0, -1, 0], c);
+      if (!op(x, y + 1)) quad([X0, Y1, H], [X1, Y1, H], [X1, Y1, -H], [X0, Y1, -H], [0, 1, 0], c);
+    }
+    g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    g.computeBoundingSphere(); C.set(tile, g);
+    return g;
   }
 
   // ---------- settings ----------
@@ -327,6 +355,7 @@ class Game {
     this.shadowTier = { high: 2, low: 1, off: 0 }[s.shadows] ?? 2;
     u.aoK.value = { high: 1, low: 0.5, off: 0 }[s.ao] ?? 1;
     u.reflOn.value = s.reflections === false ? 0 : 1;
+    if (this.vibShadow) this.vibShadow.reflOn = s.reflections !== false;
     if (this.post) this.post.vignetteOn = s.vignette !== false;
     if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, { all: 4000, some: 1500, minimal: 400 }[s.particles] ?? 4000);
   }

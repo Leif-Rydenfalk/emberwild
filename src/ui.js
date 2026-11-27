@@ -16,6 +16,7 @@ import { freshTip } from './magic/freshness.js';   // similar things bundle; eac
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
 import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
 import { itemLines } from './tiplines.js';
+import { effectRows, barTints } from './effectsview.js';
 // tooltip lines -> compact coloured rows
 const renderLines = (lines, tint) => (lines || []).map(l => `<div class="tl${l.dim ? ' dim' : ''}${l.cls ? ' ' + l.cls : ''}" style="color:${l.color || tint || 'inherit'}">${esc(l.text)}</div>`).join('');
 import { isBasket, isCrate, roomIn, sortBasket, foodAge, counted, FAMILY_CONTAINER, freeContainer } from './stacking.js';
@@ -36,8 +37,13 @@ const HEART = ['.##.##.', '#aa#aa#', '#aaaaa#', '#aaaaa#', '.#aaa#.', '..#a#..',
 const ICONS = {
   heart: sprite(HEART, { '#': '#300', a: '#f2203a' }), heartHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#300', a: '#f2203a', e: '#3a1018' }),
   heartEmpty: sprite(HEART, { '#': '#300', a: '#3a1018' }),
+  // hearts by state (classic: green while poisoned, black while withering) and green food while hungry
+  heartPoison: sprite(HEART, { '#': '#132', a: '#6ab02a' }), heartPoisonHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#132', a: '#6ab02a', e: '#1a3010' }),
+  heartWither: sprite(HEART, { '#': '#000', a: '#2a2a2a' }), heartWitherHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#000', a: '#2a2a2a', e: '#3a1018' }),
   food: sprite(['...##..', '..#bb#.', '.#bbbb#', '.#bbbb#', '..#bb#.', '..#w#..', '.#w#...'], { '#': '#2a1000', b: '#c8702a', w: '#f0e8d0' }),
   foodHalf: sprite(['...##..', '..#bb#.', '.#bbee#', '.#bbee#', '..#be#.', '..#w#..', '.#w#...'], { '#': '#2a1000', b: '#c8702a', e: '#3a2010', w: '#f0e8d0' }),
+  foodHunger: sprite(['...##..', '..#bb#.', '.#bbbb#', '.#bbbb#', '..#bb#.', '..#w#..', '.#w#...'], { '#': '#102a00', b: '#7aa02a', w: '#d0e0a0' }),
+  foodHungerHalf: sprite(['...##..', '..#bb#.', '.#bbee#', '.#bbee#', '..#be#.', '..#w#..', '.#w#...'], { '#': '#102a00', b: '#7aa02a', e: '#2a3010', w: '#d0e0a0' }),
   foodEmpty: sprite(['...##..', '..#ee#.', '.#eeee#', '.#eeee#', '..#ee#.', '..#e#..', '.#e#...'], { '#': '#2a1000', e: '#3a2010' }),
   armor: sprite(['##...##', '#a###a#', '#aaaaa#', '#aaaaa#', '.#aaa#.', '.#aaa#.', '..###..'], { '#': '#222', a: '#d8dce8' }),
   armorEmpty: sprite(['##...##', '#.###.#', '#.....#', '#.....#', '.#...#.', '.#...#.', '..###..'], { '#': '#555' }),
@@ -647,19 +653,19 @@ export class UI {
     h.querySelector('.stats').style.visibility = creative ? 'hidden' : 'visible';
     h.querySelector('.xp').style.visibility = creative ? 'hidden' : 'visible';
     const row = (n, full, half, empty, cls) => { let s = ''; for (let i = 0; i < 10; i++) { const v = n - i * 2; s += `<img class="${cls}" src="${v >= 2 ? full : v === 1 ? half : empty}">`; } return s; };
-    const hk = Math.ceil(p.health) + '|' + p.food + '|' + p.armorPoints() + '|' + Math.ceil(p.air / 30) + '|' + (p.hurtTime > 0);
+    const tint = barTints(p.fx);
+    const hk = Math.ceil(p.health) + '|' + p.food + '|' + p.armorPoints() + '|' + Math.ceil(p.air / 30) + '|' + (p.hurtTime > 0) + '|' + tint.hearts + tint.food;
     if (hk !== this.lastStats) {
       this.lastStats = hk;
-      h.querySelector('.hearts').innerHTML = row(Math.ceil(p.health), ICONS.heart, ICONS.heartHalf, ICONS.heartEmpty, 'h' + (p.health <= 4 ? ' low' : ''));
-      h.querySelector('.foods').innerHTML = row(p.food, ICONS.food, ICONS.foodHalf, ICONS.foodEmpty, 'f');
+      const HT = tint.hearts === 'poison' ? [ICONS.heartPoison, ICONS.heartPoisonHalf] : tint.hearts === 'wither' ? [ICONS.heartWither, ICONS.heartWitherHalf] : [ICONS.heart, ICONS.heartHalf];
+      h.querySelector('.hearts').innerHTML = row(Math.ceil(p.health), HT[0], HT[1], ICONS.heartEmpty, 'h' + (p.health <= 4 ? ' low' : '') + (tint.hearts ? ' ' + tint.hearts : ''));
+      h.querySelector('.foods').innerHTML = tint.food ? row(p.food, ICONS.foodHunger, ICONS.foodHungerHalf, ICONS.foodEmpty, 'f hunger') : row(p.food, ICONS.food, ICONS.foodHalf, ICONS.foodEmpty, 'f');
       const ap = p.armorPoints();
       h.querySelector('.armor').innerHTML = ap ? row(ap, ICONS.armor, ICONS.armor, ICONS.armorEmpty, 'a') : '';
       const b = Math.ceil(p.air / 30);
       h.querySelector('.bubbles').innerHTML = p.headInWater || p.air < 300 ? Array.from({ length: Math.max(0, b) }, () => `<img src="${ICONS.bubble}">`).join('') : '';
     }
-    const fx = p.fx ? Object.entries(p.fx.on) : [];
-    const fk = fx.map(([n, e]) => n + e.level).join();
-    if (fk !== this.lastFx) { this.lastFx = fk; let el = h.querySelector('.fx-row'); if (!el) { el = $('div', 'fx-row'); h.appendChild(el); } el.innerHTML = fx.map(([n, e]) => `<span style="color:${EFFECTS[n]?.color}">${EFFECTS[n]?.glyph || '?'}${e.level > 1 ? '&#8203;' + 'ᛁ'.repeat(e.level - 1) : ''}</span>`).join(''); }
+    this.effectsHud(p, h);
     h.querySelector('.xpfill').style.width = (p.xp / p.xpNeed()) * 100 + '%';
     h.querySelector('.lvl').textContent = p.level > 0 ? p.level : '';
     h.querySelector('.water-fx').style.opacity = p.headInWater ? 1 : 0;
@@ -703,6 +709,37 @@ export class UI {
     this.accessKey = k; const c = document.body.classList;
     c.toggle('cb-aids', !!s.cbAids); c.toggle('cb-deut', s.cbPalette === 'deut'); c.toggle('cb-prot', s.cbPalette === 'prot');
     this.lastStats = null; this.refresh?.();
+  }
+  // classic active effects, top right: a glyph tile per effect (gold border good, red bad), its level, a timer bar and
+  // the time left, blinking in the last 10 s; the screen edge darkens under gloom or blindness, greens under poison
+  effectsHud(p, h) {
+    const rows = effectRows(p.fx, (this.fxMax ||= {}));
+    for (const k in this.fxMax) if (!p.fx?.on?.[k]) delete this.fxMax[k];   // gone: the next one starts a fresh bar
+    const sig = rows.map(r => r.key + r.level + r.time + (r.blink ? '!' : '')).join();
+    if (sig !== this.lastFx) {
+      this.lastFx = sig;
+      let el = h.querySelector('.fx-hud'); if (!el) { el = $('div', 'fx-hud'); h.appendChild(el); }
+      el.innerHTML = rows.map(r => `<div class="fxi ${r.bad ? 'bad' : 'good'}${r.blink ? ' blink' : ''}"><span class="g" style="color:${r.color}">${r.glyph}</span>${r.roman ? `<i>${r.roman}</i>` : ''}<b><u style="width:${Math.round(r.frac * 100)}%"></u></b><em>${r.time}</em></div>`).join('');
+    }
+    const on = p.fx?.on || {}, c = h.classList;
+    c?.toggle('fx-gloom', !!(on.gloom || on.blindness)); c?.toggle('fx-poison', !!(on.poison || on.decay));
+    if (this.screen?.fxPanel) this.screen.fxPanel(rows);
+  }
+  // the inventory's left-side list: each effect with its name, level, time and what it does; hover for the same
+  fxPanelEl() {
+    const el = $('div', 'fx-panel');
+    let sig = '';
+    const draw = (rows) => {
+      const s = rows.map(r => r.key + r.level + r.time).join(); if (s === sig) return; sig = s;
+      el.innerHTML = ''; el.style.display = rows.length ? '' : 'none';
+      for (const r of rows) {
+        const row = $('div', `fxp ${r.bad ? 'bad' : 'good'}${r.blink ? ' blink' : ''}`, `<span class="g" style="color:${r.color}">${r.glyph}</span><span class="n">${esc(r.name)}${r.roman ? ' ' + r.roman : ''}</span><em>${r.time}</em>`);
+        row.onmouseenter = () => { this.tooltip.innerHTML = renderLines([{ text: `${r.glyph} ${r.name}${r.roman ? ' ' + r.roman : ''}`, color: r.color }, { text: r.what, color: r.bad ? '#ff6a5a' : '#7cf07c' }, { text: `${r.time} left`, dim: true }]); this.tooltip.style.display = 'block'; this.placeTip(); };
+        row.onmouseleave = () => this.hideTip(true);
+        el.appendChild(row);
+      }
+    };
+    return { el, draw };
   }
   setDebug(on) { this.debugOn = on; this.hud.querySelector('.debug').style.display = on ? 'block' : 'none'; }
   hurtFlash() { const e = this.hud.querySelector('.hurt'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
@@ -1328,11 +1365,14 @@ export class UI {
     bookBtn.onmousedown = (e) => { e.preventDefault(); book.classList.toggle('hidden'); drawBook(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
     head.appendChild(bookBtn);
     panel.append(head, book, this.playerInvSection(redraws));
+    const fxp = size === 2 ? this.fxPanelEl() : null;   // the player's own inventory: active effects listed on the left
     if (size === 2 && p.mode === 'creative') {   // back to the creative tabs
       const b = $('div', 'slot book-btn creative-btn'); b.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.grass ?? 1) }));
       b.onmousedown = (e) => { e.preventDefault(); this.creativeScreen(); }; head.appendChild(b);
     }
-    const scr = this.show(panel);
+    let holder = panel; if (fxp) { holder = $('div', 'inv-holder'); holder.append(fxp.el, panel); }
+    const scr = this.show(holder);
+    if (fxp) { scr.fxPanel = fxp.draw; fxp.draw(effectRows(p.fx, (this.fxMax ||= {}))); }
     scr.redraw = () => redraws.forEach(f => f());
     scr.quickMove = (arr, i, src = arr, si = i) => {
       const s = arr[i]; if (!s) return;

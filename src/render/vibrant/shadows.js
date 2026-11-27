@@ -145,6 +145,34 @@ void main(){
   gl_FragColor = vec4(L, dist);
 }`;
 
+// Traced water reflections at low resolution: water pixels (the prepass writes a water mask) reflect the view
+// ray about a wave normal (the same normal texture as the water shader) and march it through the volume (24
+// cells); a hit returns that block's colour lit roughly by sky and sun. rgb, a = +dist (hit) / -dist (sky).
+export const REFL_F = `
+precision highp sampler3D;
+uniform sampler2D depthTex, maskTex, waterN; uniform highp sampler3D vox; uniform mat4 invVP; uniform vec3 camPos, volMin, skyLight, keyRad, keyDir, ambient; uniform float time;
+varying vec2 vUv;
+const ivec3 VS = ivec3(${VX}, ${VY}, ${VZ});
+void main(){
+  float z = texture2D(depthTex, vUv).r;
+  if (z >= 0.99999 || texture2D(maskTex, vUv).r < 0.5) { gl_FragColor = vec4(0.0); return; }
+  vec4 h = invVP * vec4(vUv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0); vec3 P = h.xyz / h.w;
+  float dist = length(P - camPos);
+  vec2 wq = floor(P.xz * 16.0) / 16.0; float wt = floor(time * 8.0) / 8.0;
+  vec2 nxz = (texture2D(waterN, (wq + wt * vec2(0.55, 0.2)) / 9.0).rg + texture2D(waterN, (wq * vec2(0.8, 1.1) - wt * vec2(0.25, 0.45)) / 6.5).rg - 1.0) * 0.16;
+  vec3 R = reflect(normalize(P - camPos), normalize(vec3(nxz.x, 1.0, nxz.y)));
+  vec3 ro = P + vec3(0.0, 0.03, 0.0) - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(R));
+  vec3 inv = 1.0 / max(abs(R), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(R) * inv;
+  tMax = mix(tMax, vec3(1e9), step(abs(R), vec3(1e-5)));
+  for (int i = 0; i < 24; i++) {
+    if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
+    if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, VS))) break;
+    vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(VS))), 0);
+    if (v.r > 0.5) { gl_FragColor = vec4(pow(v.gba, vec3(2.2)) * (skyLight * 0.7 + keyRad * max(keyDir.y, 0.0) * 0.6 + ambient), dist); return; }
+  }
+  gl_FragColor = vec4(0.0, 0.0, 0.0, -dist);
+}`;
+
 export class VoxelShadowPass extends Pass {
   constructor(game, volume, scale = 0.5) {
     super();
@@ -171,11 +199,19 @@ export class VoxelShadowPass extends Pass {
       pLights: wu.pLights, pLightCol: wu.pLightCol, pLightN: wu.pLightN, heldLight: wu.heldLight, heldLightColor: wu.heldLightColor };
     this.lightQuad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.lu, vertexShader: FS_V, fragmentShader: LIGHT_F, depthTest: false, depthWrite: false }));
     if (wu.lightTex) wu.lightTex.value = this.lightRT.texture;
+    // traced water reflections (water mask from the prepass colour)
+    this.depthRT.texture.minFilter = this.depthRT.texture.magFilter = THREE.NearestFilter;
+    this.reflRT = gi();
+    this.ru = { depthTex: this.u.depthTex, maskTex: { value: this.depthRT.texture }, vox: this.u.vox, invVP: this.u.invVP, camPos: this.u.camPos, volMin: this.u.volMin,
+      waterN: wu.waterN, time: wu.time, skyLight: wu.skyLight, keyRad: wu.keyRad, keyDir: wu.keyDir, ambient: wu.ambient };
+    this.reflQuad = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: this.ru, vertexShader: FS_V, fragmentShader: REFL_F, depthTest: false, depthWrite: false }));
+    if (wu.reflTex) wu.reflTex.value = this.reflRT.texture;
+    this.reflOn = true;
     this._sz = new THREE.Vector2();
   }
   setSize(w, h) {
     const W = Math.max(1, Math.round(w * this.scale)), H = Math.max(1, Math.round(h * this.scale));
-    this.depthRT.setSize(W, H); this.shadowRTs[0].setSize(W, H); this.shadowRTs[1].setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H); this.lightRT?.setSize(W, H);
+    this.depthRT.setSize(W, H); this.shadowRTs[0].setSize(W, H); this.shadowRTs[1].setSize(W, H); this.gi[0].setSize(W, H); this.gi[1].setSize(W, H); this.lightRT?.setSize(W, H); this.reflRT?.setSize(W, H);
     const wu = this.game.world.uniforms; wu.shadowSize?.value.set(W, H); wu.shadowK && (wu.shadowK.value = this.scale);
   }
   render(renderer) {
@@ -204,11 +240,13 @@ export class VoxelShadowPass extends Pass {
       this.gu.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.gu.prevCam.value.copy(cam.position);
       this.gIdx = 1 - this.gIdx; wu.giTex && (wu.giTex.value = dst.texture);
     }
-    // 4. traced local lights (only when there is any: held light or light blocks near)
+    // 4. traced water reflections (top tier: with AO / bounce; Options: Water Reflections)
+    if (this.reflOn && this.giOn) { renderer.setRenderTarget(this.reflRT); this.reflQuad.render(renderer); if (wu.reflOnV) wu.reflOnV.value = 1; } else if (wu.reflOnV) wu.reflOnV.value = 0;
+    // 5. traced local lights (only when there is any: held light or light blocks near)
     if (wu.pLightN.value > 0 || wu.heldLight.value.w > 0) { renderer.setRenderTarget(this.lightRT); this.lightQuad.render(renderer); wu.lightOn && (wu.lightOn.value = 1); }
     else if (wu.lightOn) wu.lightOn.value = 0;
     this.u.prevVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this.u.prevCam.value.copy(cam.position);
     renderer.setRenderTarget(prev); renderer.autoClear = auto;
   }
-  dispose() { this.depthRT.dispose(); this.shadowRTs.forEach(r => r.dispose()); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); this.lightRT.dispose(); this.lightQuad.dispose(); }
+  dispose() { this.depthRT.dispose(); this.shadowRTs.forEach(r => r.dispose()); this.quad.dispose(); this.gi.forEach(r => r.dispose()); this.giQuad.dispose(); this.lightRT.dispose(); this.lightQuad.dispose(); this.reflRT.dispose(); this.reflQuad.dispose(); }
 }
