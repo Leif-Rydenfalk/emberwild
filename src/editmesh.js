@@ -54,3 +54,67 @@ export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1) {
   }
   return mesher(BASE, 0);
 }
+
+// Fast path (world.js instantSection): the region is filled straight from the 27 sections around cx,cy,cz instead
+// of two callbacks per cell (8000 string-keyed column lookups cost several ms on an M1).
+//   secAt(sx, sy, sz) -> Section | undefined (undefined = unloaded: solid stone)
+//   lightAt(sx, sy, sz) -> number | Uint8Array (4096) | undefined (the section's last light grid)
+//   opts.lv: volume-lit opaque faces (LV); opts.vol: also return the 20^3 RGBA light volume (worker.js lightVolume
+//   layout) with the light of newly opened cells borrowed from their neighbours
+// A cell that is open now but had no light (it was solid until this edit) borrows the brightest open neighbour,
+// one step less (sky straight down keeps 15), like the light flood would give it.
+const OPQ_CACHE = { tb: null, OPQ: null };
+export function meshSections(secAt, lightAt, cx, cy, cz, tb, opts = {}, stoneId = 1) {
+  if (mesherTb !== tb) { mesher = createMesher(R, tb); mesherTb = tb; }
+  const OPQ = tb.OPQ, reg = R.region, sky = R.sky, LR = R.LR;
+  let any = false;
+  for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    const sec = secAt(cx + dx, cy + dy, cz + dz), lg = lightAt(cx + dx, cy + dy, cz + dz);
+    // the part of this section inside the region (local coords)
+    const lx0 = dx < 0 ? 16 - M : 0, lx1 = dx > 0 ? M : 16, ly0 = dy < 0 ? 16 - M : 0, ly1 = dy > 0 ? M : 16, lz0 = dz < 0 ? 16 - M : 0, lz1 = dz > 0 ? M : 16;
+    const rx0 = dx < 0 ? 0 : dx === 0 ? M : M + 16, ry0 = dy < 0 ? 0 : dy === 0 ? M : M + 16, rz0 = dz < 0 ? 0 : dz === 0 ? M : M + 16;
+    const uni = !sec ? stoneId : sec.d === null ? sec.id : -1, lu = lg === undefined ? 0 : typeof lg === 'number' ? lg : -1;
+    if (uni > 0) any = true;
+    for (let y = ly0; y < ly1; y++) for (let z = lz0; z < lz1; z++) {
+      let ri = rx0 + (rz0 + z - lz0) * RX + (ry0 + y - ly0) * RA, li = lx0 + (z << 4) + (y << 8);
+      for (let x = lx0; x < lx1; x++, ri++, li++) {
+        const id = uni >= 0 ? uni : sec.get(li);
+        reg[ri] = id; if (id) any = true;
+        const l = lu >= 0 ? lu : lg[li];
+        sky[ri] = l >> 4; LR[ri] = l & 15;
+      }
+    }
+  }
+  if (!any) return null;
+  // borrow light into open cells that have none (just dug), two passes so a 2-deep hole fills too
+  for (let pass = 0; pass < 2; pass++) for (let y = 1; y < RY - 1; y++) for (let z = 1; z < RZ - 1; z++) {
+    let i = 1 + z * RX + y * RA;
+    for (let x = 1; x < RX - 1; x++, i++) {
+      if (sky[i] || LR[i] || OPQ[reg[i]]) continue;
+      let s = 0, b = 0;
+      for (const o of [1, -1, RX, -RX, -RA]) { const ss = sky[i + o] - 1, bb = LR[i + o] - 1; if (ss > s) s = ss; if (bb > b) b = bb; }
+      const up = sky[i + RA]; if (up === 15) s = 15; else if (up - 1 > s) s = up - 1;
+      if (LR[i + RA] - 1 > b) b = LR[i + RA] - 1;
+      sky[i] = s; LR[i] = b;
+    }
+  }
+  R.LG.set(LR); R.LB.set(LR);
+  // shapes of the section cells
+  for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) {
+    let ri = BASE + z * RX + y * RA;
+    for (let x = 0; x < 16; x++, ri++) {
+      const id = reg[ri];
+      R.shape[ri] = IS_CONNECT[id] ? resolveShape(id, (ddx, ddy, ddz) => reg[ri + ddx + ddz * RX + ddy * RA]) : 0;
+    }
+  }
+  R.lv = !!opts.lv;
+  const out = mesher(BASE, 0) || { opaque: null, cutout: null, trans: null };
+  R.lv = false;
+  if (opts.vol) {
+    // 20^3 RGBA8, x fastest then y then z (worker.js lightVolume): R = sky << 4 | red, G = green << 4 | blue, B = opaque
+    const v = new Uint8Array(8000 * 4); let o = 0;
+    for (let z = 0; z < 20; z++) for (let y = 0; y < 20; y++) { let i = z * RX + y * RA; for (let x = 0; x < 20; x++, i++, o += 4) { v[o] = (sky[i] << 4) | LR[i]; v[o + 1] = (LR[i] << 4) | LR[i]; v[o + 2] = OPQ[reg[i]] ? 255 : 0; } }
+    out.vol = v;
+  }
+  return out;
+}

@@ -4,10 +4,11 @@ import './gameplay_blocks.js';
 import { balanceFuel, balanceSmelt } from './balance.js';
 import { tag, ensureTags, isTagArray, familyOutput, planksOf, flowerDye, fuelFactor, craftedMaterial } from './materials.js';
 import { addRecipes as addBuildingRecipes } from './building.js';
-import { SMELT_XP } from './enchant.js';
+import { SMELT_XP, craftEnchant } from './enchant.js';
 import { TABLES as COOK } from './cooking.js';
 import * as CLASSIC from './classic/parity.js';
 import { HOOKS } from './registry.js';
+import { tailCopy } from './magic/essence.js';
 
 export const RECIPES = [];
 export const SMELT = {};
@@ -94,7 +95,7 @@ shaped([' Sx', 'S x', ' Sx'], { S: B.stick, x: B.string }, B.bow);
 shaped(['F', 'S', 'E'], { F: B.flint, S: B.stick, E: B.feather }, B.arrow, 4);
 shaped(['RRR'], { R: B.reed_stalk }, B.paper, 3);
 shapeless([B.paper, B.paper, B.paper, B.leather], B.book);
-shaped(['PPP', 'BBB', 'PPP'], { P: PLANKS, B: B.book }, B.bookshelf);
+shaped(['PPP', 'BBB', 'PPP'], { P: PLANKS, B: B.enchanted_book !== undefined ? [B.book, B.enchanted_book] : B.book }, B.bookshelf);   // Leif: a shelf of enchanted books keeps them (ui.js craftOnce, stack.books)
 shaped([' B ', 'DOD', 'OOO'], { B: B.book, D: B.skycrystal, O: B.obsidian }, B.arcane_table);
 shaped(['DD', 'DD'], { D: B.sunshard_dust }, B.glow_lamp);
 shaped(['P', 'T'], { P: B.pumpkin, T: B.torch }, B.jack_lantern);
@@ -211,12 +212,44 @@ export function recipeFits(r, grid, w) {
 }
 // the crafted stack for a grid of stacks (null when nothing matches): tools, weapons and armour carry the
 // material they were made of (stack.mat, src/materials.js); everything else is a plain stack
+// Stacks in crafting (Leif 2026-11-28): a container in the grid (a book stack, a bundle, a basket) crafts with the
+// thing on its top, and crafting takes one unit out of it (an enchanting table from a book stack consumes one book);
+// a stack of individuals gives its top unit with its own essence. gridUnit is what one slot offers the recipe.
+const isHolder = st => Array.isArray(st?.items) && st.items.some(Boolean);
+export function gridUnit(st) {
+  if (!st) return null;
+  if (isHolder(st)) { const items = st.items.filter(Boolean); return gridUnit(items[items.length - 1]); }
+  return st.units ? tailCopy(st, 1) : { ...st, n: 1 };
+}
+// take one unit from every slot (containers stay, emptied ones too); -> the units taken (copies, n 1, all data kept)
+export function consumeGrid(grid, raw = false) {
+  const taken = [];
+  const takeFrom = (st) => {
+    if (isHolder(st) && !raw) {
+      const i = st.items.map(Boolean).lastIndexOf(true), top = st.items[i];
+      const u = takeFrom(top); if (!(top.n > 0)) st.items.splice(i, 1);
+      return u;
+    }
+    const u = st.units ? tailCopy(st, 1) : { ...JSON.parse(JSON.stringify(st)), n: 1 }; st.n--; return u;
+  };
+  for (let i = 0; i < grid.length; i++) {
+    const st = grid[i]; if (!st) continue;
+    taken.push(takeFrom(st));
+    if (!(st.n > 0)) grid[i] = null;
+  }
+  return taken;
+}
 export function craftResult(stacks, w) {
-  const r = matchRecipe(stacks.map(s => s?.id || 0), w); if (!r) return null;
+  // the grid as the recipe sees it: containers by their top unit; a container itself only when no unit recipe fits
+  let units = stacks.map(gridUnit), r = matchRecipe(units.map(s => s?.id || 0), w);
+  if (!r && stacks.some(isHolder)) { units = stacks.map(s => s ? { ...s, n: 1 } : null); r = matchRecipe(stacks.map(s => s?.id || 0), w); if (r) units.raw = true; }
+  if (!r) return null;
   const st = { id: r.out, n: r.n };
-  const mat = craftedMaterial(r.out, stacks.filter(Boolean)); if (mat) st.mat = mat;
+  const mat = craftedMaterial(r.out, units.filter(Boolean)); if (mat) st.mat = mat;
   if (ITEMS[r.out]?.durability) st.dmg = 0;
-  for (const f of HOOKS.craft) f(st, stacks);   // the inputs' essence and the place it was made in (src/magic/aura.js)
+  craftEnchant(st, units);   // enchanted inputs pass their enchantments on (a powerful home adds more: aura.js hook)
+  for (const f of HOOKS.craft) f(st, units);   // the inputs' essence and the place it was made in (src/magic/aura.js); enchantments (enchant.js craftEnchant)
+  if (units.raw) st.rawGrid = true;
   return st;
 }
 export const itemName = (id) => ITEMS[id]?.display || '?';

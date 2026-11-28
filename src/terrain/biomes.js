@@ -704,11 +704,28 @@ export const SPAWN_ROWS = [
   ['creature', { type: 'bloomwing', w: 4, n: [1, 2], ground: ['grass'], biomes: ['flower_forest', 'cherry_grove', 'sunflower_plains'], cap: 3 }],
 ];
 export const EMBER_SPAWN_ROWS = [
-  ['monster', { type: 'cinder_boar', w: 9, n: [3, 4], solid: true, biomes: ['emberwood'], cap: 4 }],
-  ['monster', { type: 'ember_haggler', w: 5, n: [3, 4], solid: true, biomes: ['emberwood'], cap: 4 }],
-  ['monster', { type: 'voidling', w: 1, n: [4, 4], solid: true, biomes: ['glimmerwood', 'ash_vale', 'cinder_wastes'], cap: 4 }],
+// classic Nether rows per biome (nether_wastes, soul_sand_valley, crimson_forest, warped_forest, basalt_deltas); the base realm table keeps only structure rows
+  ['monster', { type: 'cinder_imp', w: 50, n: [1, 1], biomes: ['cinder_wastes'], cap: 2 }],
+  ['monster', { type: 'greyed_haggler', w: 100, n: [4, 4], solid: true, biomes: ['cinder_wastes'], cap: 6 }],
+  ['monster', { type: 'magma_blob', w: 2, n: [4, 4], solid: true, biomes: ['cinder_wastes'], cap: 4 }],
+  ['monster', { type: 'voidling', w: 1, n: [4, 4], solid: true, biomes: ['cinder_wastes'], cap: 4 }],
+  ['monster', { type: 'ember_haggler', w: 15, n: [4, 4], solid: true, biomes: ['cinder_wastes'], cap: 4 }],
+  ['lava', { type: 'ash_strider', w: 60, n: [1, 1], biomes: ['cinder_wastes'], cap: 4 }],
   ['monster', { type: 'cinder_skeleton', w: 20, n: [5, 5], solid: true, biomes: ['ash_vale'], cap: 5 }],
-  ['monster', { type: 'magma_blob', w: 100, n: [2, 5], solid: true, biomes: ['basalt_scar'], cap: 5 }],
+  ['monster', { type: 'cinder_imp', w: 50, n: [1, 1], biomes: ['ash_vale'], cap: 2 }],
+  ['monster', { type: 'voidling', w: 1, n: [4, 4], solid: true, biomes: ['ash_vale'], cap: 4 }],
+  ['lava', { type: 'ash_strider', w: 120, n: [1, 1], biomes: ['ash_vale'], cap: 4 }],
+  ['monster', { type: 'cinder_boar', w: 9, n: [4, 4], solid: true, biomes: ['emberwood'], cap: 4 }],
+  ['monster', { type: 'ember_haggler', w: 5, n: [4, 4], solid: true, biomes: ['emberwood'], cap: 4 }],
+  ['monster', { type: 'greyed_haggler', w: 1, n: [4, 4], solid: true, biomes: ['emberwood'], cap: 4 }],
+  ['monster', { type: 'voidling', w: 1, n: [4, 4], solid: true, biomes: ['glimmerwood'], cap: 4 }],
+  ['monster', { type: 'cinder_imp', w: 40, n: [1, 1], biomes: ['basalt_scar'], cap: 2 }],
+  ['monster', { type: 'magma_blob', w: 100, n: [4, 4], solid: true, biomes: ['basalt_scar'], cap: 5 }],
+  ['lava', { type: 'ash_strider', w: 60, n: [1, 1], biomes: ['basalt_scar'], cap: 4 }],
+  ['monster', { type: 'cinder_imp', w: 20, n: [1, 1], biomes: ['soot_heights'], cap: 2 }],
+  ['monster', { type: 'magma_blob', w: 20, n: [2, 2], solid: true, biomes: ['soot_heights'], cap: 4 }],
+  ['monster', { type: 'greyed_haggler', w: 40, n: [3, 3], solid: true, biomes: ['soot_heights'], cap: 5 }],
+  ['lava', { type: 'ash_strider', w: 30, n: [1, 1], biomes: ['soot_heights'], cap: 3 }],
 ];
 // worldgen-independent: which ember rows stay out of a biome (the glimmerwood is the quiet wood)
 export const EMBER_QUIET = ['glimmerwood'];

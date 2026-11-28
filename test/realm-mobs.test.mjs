@@ -10,6 +10,8 @@ import '../src/mobs/realm_folk.js';
 import '../src/mobs/hostile.js';
 import { SPAWNS } from '../src/spawns.js';
 import { REALM } from '../src/balance.js';
+import { REALM_CRIES } from '../src/mobs/realm_folk.js';
+import { MOB_VOICES } from '../src/audio/voices.js';
 
 test('ghast: 10 hp, 4x4 hitbox (hittable), a fireball every 3 s, rare and capped', () => {
   const g = MOBS.cinder_imp;
@@ -40,4 +42,15 @@ test('portal: the far-side frame is 10 obsidian with no platform (source check)'
   const s = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.ok(/classic frame: 10 obsidian, no corners, no platform/.test(s));
   assert.ok(!/a\.to === 1 \? B\.obsidian/.test(s), 'no obsidian floor');
+});
+test('ember spawn rows: classic per-biome weights, ghasts capped, no base swarm rows', () => {
+  const of = (t, b) => SPAWNS.ember.monster.find(e => e.type === t && e.biomes?.includes(b));
+  assert.equal(of('cinder_imp', 'cinder_wastes').w, 50); assert.equal(of('greyed_haggler', 'cinder_wastes').w, 100);
+  assert.equal(of('magma_blob', 'basalt_scar').w, 100); assert.equal(of('cinder_skeleton', 'ash_vale').n[0], 5);
+  assert.ok(SPAWNS.ember.monster.filter(e => e.type === 'cinder_imp').every(e => e.biomes && e.cap <= 2));
+  assert.ok(SPAWNS.ember.lava.every(e => e.biomes) && SPAWNS.ember.lava.length >= 3);
+});
+test('horror: every biome has far cries and every Nether mob has a voice', () => {
+  for (const [b, set] of Object.entries(REALM_CRIES)) assert.ok(set.length, b);
+  for (const m of ['cinder_imp', 'lampwraith', 'cinder_thane', 'greyed_haggler', 'greyed_boar', 'cinder_boar', 'ember_haggler', 'cinder_skeleton', 'magma_blob', 'ash_strider', 'voidling']) assert.ok(MOB_VOICES[m], m);
 });

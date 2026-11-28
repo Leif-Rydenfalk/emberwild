@@ -92,6 +92,15 @@ export function house(plan, s) {
   }
   // boarded door: a plank cross on the outside
   if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
+  // every house keeps a reachable door (Leif): late pass, after fences, wings, yards and vegetation: the door itself, and the
+  // two cells outside it (and the cell inside) free and two high, so nothing built later walls it in
+  if (!boarded) plan.op(doorX - 2, y + 1, doorZ - 2, doorX + 2, y + 3, doorZ + 2, c => {
+    for (let q = 1; q <= 2; q++) {
+      c.set(doorX, y + q, doorZ, living ? DOOR(ddx ? 1 : 0, q - 1) : 0);
+      for (const t of [1, 2]) c.set(doorX + ddx * t, y + q, doorZ + ddz * t, 0);
+      c.set(doorX - ddx, y + q, doorZ - ddz, 0);
+    }
+  }, 2);
   // roof
   const gable = (x, yy, z) => (D && D.on && !D.keep(x, yy, z, 1e9)) ? 0 : (s.style === 'stone' ? P.stone(x, yy, z) : (P.plaster && H(x, yy, z, seed) < 0.8 ? P.plaster : P.plank(x, yy, z)));
   roof(plan, s.roof, tx0, tz0, tx1, tz1, roofY, axisX, s.R || P.R, gable, null, { over: s.over ?? 1, loss: roofLoss, seed: seed + 9, trim: P.trim(0, 0, 0), rafter: flags.burn ? (B.charred_planks ?? P.W.log) : P.W.log });

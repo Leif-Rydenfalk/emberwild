@@ -136,6 +136,7 @@ function potTicker(game, be, x, y, z) {
   POT.autoServe(be);
   const pr = game.particles;
   if (ev === 'done') { game.audio?.play?.('splash'); pr?.burst?.(x + 0.5, y + 0.9, z + 0.5, parseInt((POT.currentProfile(be)?.color || '#a08060').slice(1), 16), 12, 0.06); }
+  if (ev) game.events?.emit?.('kitchen', ev === 'burnt' ? 'burnt' : 'done', [x, y, z]);
   if (ev === 'burnt') pr?.burst?.(x + 0.5, y + 1, z + 0.5, 0x222222, 16, 0.08);
   if (heat > 0 && (be.water || be.cooked) && Math.random() < 0.12) pr?.spark?.(x + 0.3 + Math.random() * 0.4, y + 0.75, z + 0.3 + Math.random() * 0.4, be.burn > 0.4 ? 0x3a3a3a : 0xdde4ee);
 }
@@ -171,7 +172,7 @@ export function boardUse({ game, x, y, z, stack }) {
     if (!res) return true;
     for (const [id, n] of res) drop(game, id, n, x, y, z);
     if (--target.n <= 0) { if (fromOff) p.offhand[0] = null; else be.items[0] = null; }
-    p.damageHeld?.(1); game.audio?.play?.('hit'); game.particles?.burst?.(x + 0.5, y + 0.2, z + 0.5, 0xd8c8a0, 6, 0.05); game.swing = 6; game.ui?.refresh?.();
+    p.damageHeld?.(1); game.audio?.play?.('hit'); game.events?.emit?.('kitchen', 'chop', [x, y, z]); game.particles?.burst?.(x + 0.5, y + 0.2, z + 0.5, 0xd8c8a0, 6, 0.05); game.swing = 6; game.ui?.refresh?.();
     return true;
   }
   if (!stack && on) { giveOrDrop(game, on); be.items[0] = null; return true; }
@@ -249,7 +250,7 @@ export function tickSkillet(game) {
   if (t < SKILLET_TICKS) return;
   const out = skilletResult(off.id, KSTATE.smelt); if (out === null) { KSTATE.skillet = null; return; }
   if (--off.n <= 0) p.offhand[0] = null;
-  giveOrDrop(game, { id: out, n: 1 }); p.damageHeld?.(1); game.audio?.play?.('fuse');
+  giveOrDrop(game, { id: out, n: 1 }); p.damageHeld?.(1); game.audio?.play?.('fuse'); game.events?.emit?.('kitchen', 'sizzle');
   st.start = game.ticks; game.ui?.refresh?.();
 }
 

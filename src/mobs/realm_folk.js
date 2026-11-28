@@ -519,3 +519,30 @@ export { potionCode };
 // (classic: ender pearl + blaze powder), and a voidling now drops its pearl-eye 3 in 4 times instead of 1 in 4
 if (B.rift_pearl !== undefined && B.ember_core !== undefined && B.void_eye !== undefined) shapeless([B.rift_pearl, B.ember_core], B.void_eye);
 if (MOBS.voidling) MOBS.voidling.drops = [[B.void_eye, 0, 1, 0.75], ...(MOBS.voidling.drops || []).filter(d => d[0] !== B.void_eye)];
+
+// ---------- the horror pass: the Ember Realm is never quiet ----------
+// per biome, every 12-40 s a far-off cry from something you cannot see (the game audio plays the mob's own voice,
+// src/audio/voices.js) and sometimes a whisper at your back ('creepy' ghost, the sound side whispers in sync).
+// Nothing spawns: it is only the sound of the realm. [mob voice, kind, distance in blocks]
+export const REALM_CRIES = {
+  cinder_wastes: [['cinder_imp', 'idle', 45], ['cinder_imp', 'idle', 60], ['greyed_haggler', 'idle', 30], ['lampwraith', 'idle', 28]],
+  ash_vale: [['cinder_skeleton', 'idle', 24], ['cinder_imp', 'idle', 55], ['voidling', 'idle', 22], ['cinder_skeleton', 'idle', 36]],
+  emberwood: [['cinder_boar', 'idle', 26], ['ember_haggler', 'idle', 30], ['greyed_boar', 'idle', 22]],
+  glimmerwood: [['voidling', 'idle', 34]],
+  basalt_scar: [['cinder_imp', 'idle', 50], ['magma_blob', 'idle', 18], ['lampwraith', 'idle', 24]],
+  soot_heights: [['cinder_imp', 'idle', 55], ['cinder_thane', 'idle', 30], ['cinder_skeleton', 'idle', 28]],
+};
+export const HORROR = { min: 12, span: 28, whisper: 0.25 };
+let horrorT = 20;
+function horror(g) {
+  if (--horrorT > 0) return;
+  horrorT = (HORROR.min + Math.random() * HORROR.span) * 20 / 20;   // checked once a second below
+  const p = g.player.pos, biome = g.gen?.biomeAt?.(1, Math.floor(p.x), Math.floor(p.z)), set = REALM_CRIES[biome] || REALM_CRIES.cinder_wastes;
+  const [type, kind, dist] = set[(Math.random() * set.length) | 0];
+  try { g.audio?.mob?.(type, kind, dist); } catch { /* sound is optional */ }
+  if (Math.random() < HORROR.whisper) {
+    const a = Math.random() * 6.283;
+    g.events?.emit?.('creepy', { kind: 'ghost', x: p.x + Math.cos(a) * 9, y: p.y, z: p.z + Math.sin(a) * 9 });
+  }
+}
+system({ name: 'realm_horror', tick(g) { if (g.world?.dim === 1 && g.ticks % 20 === 3 && !g.player?.dead) horror(g); } });

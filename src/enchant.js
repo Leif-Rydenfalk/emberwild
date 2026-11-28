@@ -379,6 +379,44 @@ export function applyOffer(stack, offer, enchBookId = byName('enchanted_book')) 
   out.ench = ench; out.tabled = true;
   return out;
 }
+// ---------- crafting-table enchantments (Leif 2026-11-28) ----------
+// A separate system from the enchanting table: (1) what is crafted from enchanted things inherits their enchantments
+// (an enchanted stick makes an enchanted tool); enchanted books only ever go into shelves whole (shelves.js), never
+// melt into the result; (2) crafting in a powerful home (the process power P of src/magic/power.js, 0..1: the base,
+// the field, the maker, what stands around) can enchant even a stick, the place's own aspects choosing what.
+// Crafting enchanted things costs a few experience levels (stack.craftCost, paid by ui.js craftOnce). The keys are
+// listed in stack.cench, so the item can still go on the enchanting table once (canTable).
+export const CRAFT_ENCH = { MIN: 0.45, CHANCE: 0.6, COST_MAX: 5 };
+const NEVER_CRAFT = /^(book|enchanted_book|bookshelf|book_stack|written_book|quill_book)$/;
+export function craftEnchant(st, inputs, P = 0, asp = null, seed = 0) {
+  const d = ITEMS[st?.id]; if (!d || NEVER_CRAFT.test(d.name)) return st;
+  const ench = {};
+  for (const s of inputs || []) {
+    if (!s?.ench || isBookDef(ITEMS[s.id])) continue;
+    for (const k in migrateEnch(s.ench)) if (ENCH_BY_KEY[k]) ench[k] = Math.max(ench[k] || 0, s.ench[k] | 0);
+  }
+  if (P >= CRAFT_ENCH.MIN) {
+    const r = mulberry((seed | 0) ^ 0x2f6b9d1);
+    if (r() < CRAFT_ENCH.CHANCE * (P - CRAFT_ENCH.MIN) / (1 - CRAFT_ENCH.MIN) + 0.05) {
+      // the place's aspects pick; enchantments that fit the thing first, but a stick takes what the home gives
+      const a = asp || {}, score = e => ALIGN[e.key].reduce((t, [k, w]) => t + w * (a[k] || 0), 0);
+      const pool = ENCHANTS.filter(e => !e.curse && !e.treasure && !Object.keys(ench).some(k => conflicts(k, e.key)));
+      const fit = pool.filter(e => e.applies(d)), from = fit.length ? fit : pool;
+      const list = from.map(e => ({ key: e.key, weight: e.weight * (1 + 4 * score(e)) }));
+      if (list.length) {
+        const pick = weighted(() => r(), list.map(x => ({ ...x, weight: Math.max(1, Math.round(x.weight * 10)) })));
+        const e = ENCH_BY_KEY[pick.key], lvl = Math.max(1, Math.min(e.max, 1 + Math.floor((P - CRAFT_ENCH.MIN) * 2 * e.max * r())));
+        ench[pick.key] = Math.max(ench[pick.key] || 0, lvl);
+      }
+    }
+  }
+  const keys = Object.keys(ench); if (!keys.length) return st;
+  st.ench = { ...(st.ench || {}), ...ench };
+  st.cench = Object.fromEntries(keys.map(k => [k, 1]));
+  let sum = 0; for (const k of keys) sum += ench[k];
+  st.craftCost = Math.max(1, Math.min(CRAFT_ENCH.COST_MAX, 1 + (sum >> 1)));
+  return st;
+}
 export const nextSeed = seed => ((Math.imul(seed | 0, 1103515245) + 12345) & 0x7fffffff);
 // random enchanting at a fixed level (loot chests, fishing treasure, enchanted trades; treasure allowed for loot)
 export function enchantAtLevel(id, level, r = Math.random, treasure = false) {

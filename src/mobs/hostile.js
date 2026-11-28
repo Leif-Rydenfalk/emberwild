@@ -6,6 +6,7 @@ import { BLOCKS, BY_NAME as B } from '../blocks.js';
 import { MOBS } from '../entities.js';
 import { AI, system } from '../registry.js';
 import { difficulty } from '../spawns.js';
+import { hitFx } from '../effects.js';
 import '../gameplay_blocks.js';                // workstation and shard ids (it also registers ../content/mobs.js)
 
 // ---------- models (plain coloured boxes; one material per mesh so the hurt tint never bleeds between mobs) ----------
@@ -87,7 +88,7 @@ export function nearestMob(E, e, r, pred) {
 // melee damage onto the player or another mob; `onHit` effects follow the blow
 export function strike(E, e, t, dmg, knock = 0.4) {
   const g = E.game, p = g.player;
-  if (t === p) { p.hurt(dmg, e.def.display, e.pos, e); if (e.def.onHit) for (const [n, [l, d]] of Object.entries(e.def.onHit)) p.fx?.add(n, l, d); return; }
+  if (t === p) { p.hurt(dmg, e.def.display, e.pos, e); if (e.def.onHit) hitFx(p, e.def.onHit, difficulty(g)); return; }
   t.lastHitBy = e; t.lastHitAt = g.ticks;
   E.damage(t, dmg, e.pos, knock);
   if (e.def.onHit && t.fx) for (const [n, [l, d]] of Object.entries(e.def.onHit)) t.fx.add(n, l, d);

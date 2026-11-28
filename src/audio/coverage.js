@@ -55,6 +55,8 @@ export const SCREEN_SOUNDS = {
   kitchen_board: [[['chop', 1, 1]], [['chop', 0.9, 0.7]]], kitchen_feast: [[['ui_confirm', 0.9, 0.8], ['metal_gear', 1.3, 0.3]], [['cloth', 0.9, 0.6]]],
   inventory: [[['cloth', 1.1, 0.6]], [['cloth', 0.95, 0.5]]],
 };
+// kitchen events (game.events.emit('kitchen', kind, [x,y,z])) -> game.audio.sfx names
+export const KITCHEN_SOUNDS = { chop: 'chop', sizzle: 'fuse', stir: 'swim', simmer: 'bubble', pour: 'splash', serve: 'pop', plate: 'place', done: 'pop', burnt: 'fizz', crunch: 'eat', feast: 'ui_confirm', plant: 'place', compost: 'step_leaves' };
 export const DEFAULT_SCREEN = [[['ui_tick', 1, 1]], [['ui_tick', 0.85, 0.8]]];
 
 // ---------------------------------------------------------------- events
@@ -112,6 +114,7 @@ export function attachCoverage(A, game) {
     sfx(n, { pos });
   });
   ev.on('empire', (kind) => { const n = EMPIRE_SOUNDS[kind]; if (n === 'rumble') A.ambience?.layerShot?.({ sample: 'rumble', vol: 0.18, far: true, lp: 500 }); else if (n) sfx(n, {}); });
+  ev.on('kitchen', (kind, p) => { const n = KITCHEN_SOUNDS[kind]; if (n) sfx(n === 'bubble' ? 'swim' : n, { pos: at(p) || undefined }); });
   ev.on('raid', (kind) => { if (kind === 'lost') sfx('death', {}); });
   ev.on('followers', () => sfx('equip_iron', {}));
   ev.on('pet', (kind) => { if (kind === 'passed') sfx('bell', { pitch: 0.6 }); });

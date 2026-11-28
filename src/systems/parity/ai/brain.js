@@ -7,6 +7,7 @@ import { BLOCKS, BY_NAME as B } from '../../../blocks.js';
 import { system, AI } from '../../../registry.js';
 import { navigate, unsafeStep, NAV, resetBudget, cachedGet } from './nav.js';
 import { MOBS } from '../../../entities.js';
+import { hitFx } from '../../../effects.js';
 
 export const BRAIN = { follow: { zombie: 35, skeleton: 16, spider: 16, creeper: 16, enderman: 64 }, hear: { step: 8, mine: 16 }, memory: 200, turn: 0.35, far: 48, farEvery: 4, alert: 16,
   skeleton: { range: 15, shootEvery: 40, strafeEvery: 20, strafeChance: 0.3 }, creeper: { swell: 3, cancel: 7, fuse: 30, cat: 6 }, spider: { leapMin: 2, leapMax: 4, leap: 0.4 },
@@ -95,7 +96,7 @@ function targetFor(c, e, range) {
 }
 function melee(c, e, reach = 1.6 + (e.def.w || 0.6) / 2) {
   const p = c.game.player;
-  if (c.dist < reach && e.ai.cd === 0 && Math.abs(c.dy) < 2) { p.hurt(e.def.damage + (e.fx?.damageAdd?.(e.def.damage) || 0), e.def.display, e.pos, e); e.ai.cd = 20; e.attackAnim = 8; /* classic timing for everyone (frenzied only never retreats) */ if (e.def.onHit) for (const [n, [l, t]] of Object.entries(e.def.onHit)) p.fx?.add?.(n, l, t); }
+  if (c.dist < reach && e.ai.cd === 0 && Math.abs(c.dy) < 2) { p.hurt(e.def.damage + (e.fx?.damageAdd?.(e.def.damage) || 0), e.def.display, e.pos, e); e.ai.cd = 20; e.attackAnim = 8; /* classic timing for everyone (frenzied only never retreats) */ if (e.def.onHit) hitFx(p, e.def.onHit, (g.rules?.difficulty ?? g.difficulty ?? 'normal')); }
 }
 function search(c, e, spd = 1) {
   const m = e.mem; if (!m) return null;

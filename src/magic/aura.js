@@ -34,6 +34,7 @@ import { hash3 } from '../noise.js';
 import { addDeed, potOf, baseline, placeValue, DEEDS, surroundings, processScore, chainP, inputPower, rollOutcome, craftSeed, DEED_MARKS, ABILITIES, hasAbility } from './power.js';
 import { mulberry } from '../noise.js';
 import { EFFECTS } from '../effects.js';
+import { craftEnchant } from '../enchant.js';
 
 export const AURA = {
   WHISPER_MIN: 0.15,      // a field aspect below this leaves no whisper
@@ -111,13 +112,19 @@ HOOKS.craft.push((st, inputs) => {
     const t0 = Math.min(CLOCK.now, ...ins.map(s => s.fr?.t ?? CLOCK.now));
     st.fr = { ...stampOf(t0), ...(salted ? { k: 'salted' } : {}) };
   }
-  const p = G?.player; if (!p?.pos || !ind) return;
+  const p = G?.player; if (!p?.pos) return;
+  if (!ind) {   // not gear: a powerful home can still enchant it, and enchanted inputs pass on (enchant.js craftEnchant)
+    const pr = processAt(G, p.pos.x, p.pos.y, p.pos.z, p, inputs), f = auraOf(G).at(p.pos.x, p.pos.y + 1, p.pos.z);
+    craftEnchant(st, inputs, chainP(pr.s, inputPower(inputs)), { ...f.asp, ...(st.ess?.a || {}) }, craftSeed(inputs, Math.floor((G.ticks | 0) / 6000)));
+    return;
+  }
   const f = auraOf(G).at(p.pos.x, p.pos.y + 1, p.pos.z);
   imbue(st, f, AURA.CRAFT);
   // the whole process: the base around, the bench's surroundings, the maker, the inputs -> outcome (gear only)
   const pr = processAt(G, p.pos.x, p.pos.y, p.pos.z, p, inputs);
   const P = chainP(pr.s, inputPower(inputs));
   if (P > 0) rollOutcome(st, P, { around: pr.around, field: f, aspects: { ...f.asp, ...(st.ess?.a || {}) } }, craftSeed(inputs, Math.floor((G.ticks | 0) / 6000)));
+  craftEnchant(st, inputs, P, { ...f.asp, ...(st.ess?.a || {}) }, craftSeed(inputs, 77 + Math.floor((G.ticks | 0) / 6000)));
 });
 
 // ---- essence of blocks

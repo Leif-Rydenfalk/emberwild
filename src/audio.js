@@ -765,7 +765,7 @@ export class Audio {
       if (!o?.e || !this.ctx) return;
       this.footEvt.add(o.e);
       const pos = { x: o.x ?? o.e.pos.x, y: o.y ?? o.e.pos.y, z: o.z ?? o.e.pos.z }; if (this.dist(pos) > 20) return;
-      const vo = voiceFor(o.e.type, o.e.def), style = vo.arche.step; if (!style) return;
+      const vo = voiceFor(o.e.type, o.e.def), style = o.style || vo.arche.step; if (!style) return;   // o.style: an ambient animation sound (flap, swish, clank: voices.js mobStep)
       this.mobFoot(game, o.e, vo, style, bodyOf(vo.name, style), o.leg | 0, pos, o.weight ?? weightOf(o.e));
     });
     ev.on('hurt', a => { this.hurtAmt = a; this.combat(); });

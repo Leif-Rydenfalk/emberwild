@@ -1,7 +1,7 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS, TEX } from './blocks.js';
 import { TILE, COLS, ICON_STYLED } from './textures.js';
-import { matchRecipe, SMELT, FUEL, RECIPES, craftResult } from './recipes.js';
+import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid } from './recipes.js';
 import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
@@ -20,7 +20,7 @@ import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_basel
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
 import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
-import { enchantPower, tableLore } from './shelves.js';
+import { enchantPower, tableLore, shelfFromBooks } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS, newlyUnlocked, entryKey } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
 import { ING_SLOTS as POT_ING_SLOTS } from './kitchen/pot.js';
@@ -1352,27 +1352,34 @@ export class UI {
     const outEl = $('div', 'grid out'); const oslot = this.slotEl(null, 'big'); outEl.appendChild(oslot);
     outEl.redraw = () => this.fillSlot(oslot, out[0]);
     const craftOnce = () => {
-      const res = out[0]; if (!res) return null;
-      let used = 0;
+      const res0 = out[0]; if (!res0) return null;
+      const { rawGrid, craftCost, ...res } = res0;
+      // crafting enchanted things costs a few levels (enchant.js craftEnchant); not enough: nothing is made
+      if (craftCost && p.mode !== 'creative') { if ((p.level | 0) < craftCost) { this.toast?.(`Needs ${craftCost} levels of experience`); return null; } p.level -= craftCost; }
+      // one unit from every slot; a book stack or bundle gives its top unit (recipes.js consumeGrid, Leif: stacks in crafting)
+      const taken = consumeGrid(grid, !!rawGrid), used = taken.length;
       // papers that go into a book live on inside it (Leif: "a book made from lore notes contains them")
-      const kept = famOf(res.id) === 'books' ? grid.filter(g => g && famOf(g.id) === 'papers' && (ITEMS[g.id].name !== 'paper' || Object.keys(g).some(k => k !== 'id' && k !== 'n'))).map(g => ({ ...JSON.parse(JSON.stringify(g)), n: 1 })) : [];
-      for (let i = 0; i < grid.length; i++) if (grid[i]) { grid[i].n--; used++; if (!grid[i].n) grid[i] = null; }
+      const kept = famOf(res.id) === 'books' ? taken.filter(g => g && famOf(g.id) === 'papers' && (ITEMS[g.id].name !== 'paper' || Object.keys(g).some(k => k !== 'id' && k !== 'n'))) : [];
+      // a bookshelf keeps the books it was made of when any is more than a plain book (shelves.js placedShelf)
+      const bookUnits = res.id === BY_NAME.bookshelf ? taken.filter(g => g && famOf(g.id) === 'books') : [];
+      const books = bookUnits.some(b => Object.keys(b).some(k => k !== 'id' && k !== 'n')) ? shelfFromBooks(bookUnits) : null;
       this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += res.n;
       this.game.events?.emit('craft', res.id, res.n);
       const maker = ITEMS[res.id].durability && this.game.playerName ? { by: this.game.playerName } : {};   // tools and armour remember who made them
-      return { ...res, ...(kept.length ? { papers: kept } : {}), ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}), ...maker };
+      return { ...res, ...(kept.length ? { papers: kept } : {}), ...(books ? { books } : {}), ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}), ...maker };
     };
     // the result slot: a click takes one craft onto the hand, shift crafts as many as the inventory can hold
     const take = (e) => this.watch('craft' + (e.shiftKey ? '+shift' : ''), () => {
       if (!out[0]) return;
       if (e.shiftKey) {
         let guard = 64;
-        while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { this.giveBack(craftOnce()); recompute(); }
+        while (out[0] && guard-- && this.roomFor(out[0]) >= out[0].n) { const m = craftOnce(); if (!m) break; this.giveBack(m); recompute(); }
       } else {
         const r = out[0];
         if (this.cursor && famOf(r.id) === 'books' && grid.some(g => g && famOf(g.id) === 'papers' && ITEMS[g.id].name !== 'paper')) return;   // a book with papers inside is its own: an empty hand takes it
-        if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, { ...r, ...(ITEMS[r.id].durability ? { dmg: 0 } : {}) }) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
-        const made = craftOnce();
+        const { rawGrid: _rg, craftCost: _cc, ...rr } = r;
+        if (this.cursor && (this.cursor.id !== r.id || !sameExtra(this.cursor, { ...rr, ...(ITEMS[r.id].durability ? { dmg: 0 } : {}) }) || this.cursor.n + r.n > (ITEMS[r.id].maxStack || 64))) return;
+        const made = craftOnce(); if (!made) return;
         if (this.cursor) { mixInto(this.cursor, made, made.n); this.cursor.n += made.n; } else this.cursor = made;
         recompute();
       }

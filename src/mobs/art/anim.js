@@ -14,6 +14,7 @@
 import * as THREE from '../../../vendor/three.module.js';
 import { WOOL_HEX } from '../../animals.js';
 import { applyLook, applyElite } from './individual.js';
+import { AMBIENT_STYLE } from '../../audio/voices.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -64,8 +65,21 @@ export function animate(e, m, t, g, alpha = 1) {
   U.cd = cd; U.aa = e.attackAnim || 0;
   U.atk = Math.max(0, U.atk - dt / 0.35);
   const swing = U.atk > 0 ? Math.sin((1 - U.atk) * Math.PI) : 0;
+  // ---- what the player can hear of this mob (Leif: every step, plus ambient animation sounds; nothing sneaks)
+  const pl = g?.player?.pos, pd = pl ? Math.hypot(pl.x - e.pos.x, pl.y - e.pos.y, pl.z - e.pos.z) : 1e9;
+  const near = !!g?.events && !dead && e.walkPose === undefined && pd < 24;
+  const snd = (style, leg, x, z, w) => g.events.emit('footfall', { e, leg, x, y: e.pos.y, z, weight: w, style });
+  const W0 = (e.w || e.def?.w || 0.6) * (e.h || e.def?.h || 1), S0 = (sp.scale || 1) * (e.ind?.size || 1), weight = W0 * S0 * S0;
+  const armour = sp.armourSound || AMBIENT_STYLE.armour[e.type];
+  // approaching hostiles groan, breathe and rattle (src/audio.js mob(): the recorded or formant voice of the type)
+  if (near && e.def?.hostile && g.audio?.mob) {
+    const closing = U.pd !== undefined && pd < U.pd - 0.01;
+    U.voiceT = (U.voiceT ?? (1 + Math.random() * 2)) - dt;
+    if (U.voiceT <= 0 && (closing || pd < 6) && U.spd > 0.3) { U.voiceT = 2.5 + Math.random() * 3; g.audio.mob(e.type, 'idle', pd); }
+  }
+  U.pd = pd;
   // ---- legs (and footfalls: a foot lands when its swing passes the front of its arc)
-  const pl = g?.player?.pos, hear = !!g?.events && !dead && e.onGround && A > Amax * 0.18 && e.walkPose === undefined && U.climb < 0.5 && !!pl && Math.abs(pl.x - e.pos.x) + Math.abs(pl.z - e.pos.z) < 34 && Math.hypot(pl.x - e.pos.x, pl.y - e.pos.y, pl.z - e.pos.z) < 24;
+  const hear = near && e.onGround && A > Amax * 0.18 && U.climb < 0.5;
   const feet = U.feet || (U.feet = new Float32Array(m.legs.length));
   for (let i = 0; i < m.legs.length; i++) {
     const l = m.legs[i];
@@ -74,9 +88,10 @@ export function animate(e, m, t, g, alpha = 1) {
     if (gallop) p = FRONT_LEG.test(l.name) ? (u.side > 0 ? 0.35 : 0) : (u.side > 0 ? Math.PI + 0.35 : Math.PI);
     const c = Math.cos(ph + p);
     if (hear && feet[i] > 0 && c <= 0) {
-      const lp = u.p0, sy = Math.sin(U.yaw), cy = Math.cos(U.yaw), S = (sp.scale || 1) * (e.ind?.size || 1);
+      const lp = u.p0, sy = Math.sin(U.yaw), cy = Math.cos(U.yaw), S = S0;
       const x = e.pos.x + (lp.x * cy + lp.z * sy) * S, z = e.pos.z + (-lp.x * sy + lp.z * cy) * S;
-      g.events.emit('footfall', { e, leg: i, x, y: e.pos.y, z, weight: (e.w || e.def?.w || 0.6) * (e.h || e.def?.h || 1) * S * S * (m.legs.length > 4 ? 0.35 : 1) });
+      g.events.emit('footfall', { e, leg: i, x, y: e.pos.y, z, weight: weight * (m.legs.length > 4 ? 0.35 : 1) });
+      if (armour && (i & 1)) snd(armour, i, e.pos.x, e.pos.z, weight * 0.6);   // mail and plate ring with every other step; bones rattle
     }
     feet[i] = c;
     const a = Math.sin(ph + p) * A * u.k * (m.limp && l === m.legs[m.legs.length - 1] ? 0.35 : 1);
@@ -163,8 +178,21 @@ export function animate(e, m, t, g, alpha = 1) {
     else if (sp.fly && e.onGround && sp.peck) lift = 0;
     else lift = Math.sin(t * (sp.slowFlap ? 3 : 7) + id) * 0.55 + (e.vel?.y > 0.02 ? 0.2 : 0);
     if (dead) lift = 0.6;
+    // the beat is heard: each downstroke a flap (big wings), a steady buzz for the small (src/audio/voices.js mobStep)
+    if (near && s < 0 && !(sp.fly && e.onGround && sp.peck)) {
+      const fs = sp.flapSound || AMBIENT_STYLE.wing[e.type];
+      U.flapT = (U.flapT || 0) - dt;
+      if (fs && U.flapT <= 0 && ((U.lift ?? lift) > lift ? true : fs === 'buzz')) { U.flapT = fs === 'buzz' ? 0.7 : 0.25; snd(fs, 0, e.pos.x, e.pos.z, weight); }
+      U.lift = lift;
+    }
     w.rotation.z = u.r0.z + s * lift;
     for (const c of w.children) if (c.userData?.role === 'wing2') c.rotation.z = c.userData.r0.z + s * lift * 0.6;
+  }
+  // a tail swish is heard close by when the mob stands (a wagging pet's faster)
+  if (near && m.tails.length && pd < 12 && A < 0.3 && !sp.swim) {
+    const ts = sp.tailSound || AMBIENT_STYLE.tail[e.type];
+    U.tailT = (U.tailT ?? 1) - dt;
+    if (ts && U.tailT <= 0) { U.tailT = (e.tamed && sp.tailWag ? 0.6 : 1.6) + Math.random() * 0.8; snd(ts, 0, e.pos.x, e.pos.z, weight * 0.5); }
   }
   for (const f of m.fins) { const u = f.userData; f.rotation.z = u.r0.z + (u.side || 1) * Math.sin(t * 4 + id) * 0.3; }
   if (m.tents.length) { const s = 0.15 + 0.35 * (0.5 + 0.5 * Math.sin(t * 2.2 + id)); for (const tn of m.tents) { const a = tn.userData.ph; tn.rotation.set(-s * Math.sin(a), 0, s * Math.cos(a)); } }

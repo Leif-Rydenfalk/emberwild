@@ -32,24 +32,26 @@ export function blockTables(BLOCKS, n = 1024) {
 
 class Buf {
   constructor() { this.alloc(1 << 14); }
-  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.v = 0; }
+  alloc(n) { this.cap = n; this.pos = new Float32Array(n * 3); this.uv = new Float32Array(n * 2); this.lt = new Uint8Array(n * 4); this.fx = new Uint8Array(n * 2); this.tile = new Uint16Array(n); this.ct = 65535; this.lvAny = false; this.v = 0; }
   grow() {
     const o = this; const n = this.cap * 2;
     const g = (a, m) => { const b = new a.constructor(n * m); b.set(a); return b; };
-    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.cap = n;
+    this.pos = g(o.pos, 3); this.uv = g(o.uv, 2); this.lt = g(o.lt, 4); this.fx = g(o.fx, 2); this.tile = g(o.tile, 1); this.cap = n;
   }
   vert(x, y, z, u, v, s, r, g, b, sh, an) {
     if (this.v >= this.cap) this.grow();
     const k = this.v++;
     let p = k * 3; this.pos[p] = x; this.pos[p + 1] = y; this.pos[p + 2] = z;
-    p = k * 2; this.uv[p] = u; this.uv[p + 1] = v;
+    p = k * 2; this.uv[p] = u; this.uv[p + 1] = v; this.tile[k] = this.ct;
     this.fx[p] = sh * 255 + 0.5; this.fx[p + 1] = an;
     p = k * 4; this.lt[p] = s * 17 + 0.5; this.lt[p + 1] = r * 17 + 0.5; this.lt[p + 2] = g * 17 + 0.5; this.lt[p + 3] = b * 17 + 0.5;
   }
   out() {
     if (!this.v) return null;
     const v = this.v;
-    return { v, pos: this.pos.slice(0, v * 3), uv: this.uv.slice(0, v * 2), lt: this.lt.slice(0, v * 4), fx: this.fx.slice(0, v * 2) };
+    const o = { v, pos: this.pos.slice(0, v * 3), uv: this.uv.slice(0, v * 2), lt: this.lt.slice(0, v * 4), fx: this.fx.slice(0, v * 2) };
+    if (this.lvAny) o.tile = this.tile.slice(0, v);   // LV faces: tile id per vertex (65535 = atlas uv)
+    return o;
   }
 }
 
@@ -111,6 +113,14 @@ export function createMesher(R, tb) {
       // fancy leaves: leaf-leaf faces are drawn when either cell touches open air
       if (nb === id && (!LEAF[id] || (f & 1) || !(exposed(ri) || exposed(ni)))) continue;   // one double-sided quad per leaf pair
       const tile = faceTile(d, f), tc = tile % COLS, tr = Math.floor(tile / COLS), rot = (f === 2 || f === 3) ? d.frot || 0 : d.frotSide?.[f] || 0;
+      if (R.lv && buf !== bufs.trans) {
+        // volume-lit face, the worker's LV encoding (worker.js emitCube): tile-local uv, tile id, shade 0; light and
+        // AO come from the section's light volume, so an instant edit looks exactly like the worker's mesh
+        buf.ct = tile; buf.lvAny = true;
+        for (let k = 0; k < 4; k++) { const C = F.c[k], [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv]; buf.vert(x + C.px, y + C.py, z + C.pz, fu, fv, 0, 0, 0, 0, 0, anim); }
+        buf.ct = 65535;
+        continue;
+      }
       for (let k = 0; k < 4; k++) {
         corner(ni, F.c[k]);
         const o = k * 5; q4[o] = cl[0]; q4[o + 1] = cl[1]; q4[o + 2] = cl[2]; q4[o + 3] = cl[3]; q4[o + 4] = cl[4];
@@ -183,7 +193,7 @@ export function createMesher(R, tb) {
   return function meshRegion(base, y0 = 0) {
     region = R.region; sky = R.sky; LR = R.LR; LG = R.LG; LB = R.LB;
     const op = bufs.opaque, cu = bufs.cutout, tr = bufs.trans;
-    op.v = cu.v = tr.v = 0;
+    op.v = cu.v = tr.v = 0; op.lvAny = cu.lvAny = tr.lvAny = false;
     for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) {
       let ri = base + z * RX + y * RA;
       for (let x = 0; x < 16; x++, ri++) {

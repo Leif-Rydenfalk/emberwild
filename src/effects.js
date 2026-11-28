@@ -33,6 +33,26 @@ export const EFFECTS = {
   saturation: { glyph: 'ᛠ', color: '#f86a3a', instant: true },
 };
 export const EFFECT_KEYS = Object.keys(EFFECTS);
+// poison kinds and their danger: the level (I, II, III...) sets the rate like classic (one half-heart every
+// 25 >> (level - 1) ticks); the kind sets how far it can take you. Classic poison is 'venom': never below half a
+// heart. 'sour' (spoiled food, mild plants) stops at three hearts; 'blight' (bog brews) bites a third faster;
+// 'deathcap' (rare, the deadliest things) can kill, like wither.
+export const POISON_KINDS = {
+  sour:     { floor: 6, rate: 1,   danger: 1 },
+  venom:    { floor: 1, rate: 1,   danger: 2 },
+  blight:   { floor: 1, rate: 1.5, danger: 3 },
+  deathcap: { floor: 0, rate: 1,   danger: 4 },
+};
+export const poisonEvery = (level, kind = 'venom') => Math.max(1, Math.round((25 >> Math.min(5, Math.max(0, level - 1))) / (POISON_KINDS[kind]?.rate || 1)));
+// classic difficulty scaling of a melee hit's effects (cave spider poison: none on easy, 7 s normal, 15 s hard)
+export function hitFx(target, onHit, diff = 'normal') {
+  if (!onHit || !target?.fx) return;
+  for (const [n, a] of Object.entries(onHit)) {
+    const [l, t, kind] = a;
+    if (n === 'poison') { if (diff === 'easy' || diff === 'peaceful') continue; target.fx.add(n, l, diff === 'hard' ? Math.round(t * 15 / 7) : t, kind); }
+    else target.fx.add(n, l, t);
+  }
+}
 // filled by the alchemy system every tick so mob effects can reach the game (kill, particles)
 export const FX_CTX = { game: null };
 
@@ -44,14 +64,15 @@ export class Effects {
   get mob() { return !!this.p?.def; }
   maxHealth() { return this.p?.maxHealth || this.p?.def?.health || 20; }
   undead() { return this.mob && isUndead(this.p.def); }
-  add(name, level = 1, ticks = 200) {
+  add(name, level = 1, ticks = 200, kind) {
     level = Math.max(1, level | 0);
     const def = EFFECTS[name];
     if (def?.instant) { this.instant(name, level, 1); return; }
     if (name === 'absorption') this.absorb = Math.max(this.absorb, 4 * level);
     for (const f of HOOKS.effectAdd) { const t = f(this.p, name, level, ticks); if (t !== undefined) { ticks = t; break; } }
     const cur = this.on[name];
-    if (!cur || cur.level < level || (cur.level === level && cur.t < ticks)) this.on[name] = { level, t: Math.max(1, ticks | 0) };
+    if (!cur || cur.level < level || (cur.level === level && cur.t < ticks)) { this.on[name] = { level, t: Math.max(1, ticks | 0) }; if (name === 'poison' && kind && POISON_KINDS[kind] && kind !== 'venom') this.on[name].kind = kind; }
+    else if (name === 'poison' && kind && (POISON_KINDS[kind]?.danger || 0) > (POISON_KINDS[cur.kind || 'venom']?.danger || 0)) cur.kind = kind;
   }
   // instant effects; `scale` 0..1 comes from splash distance
   instant(name, level, scale = 1) {
@@ -85,7 +106,11 @@ export class Effects {
       const L = e.level;
       if (n === 'mend' && !this.undead() && p.health < max && t % Math.max(1, 50 >> (L - 1)) === 0) p.health = Math.min(max, p.health + 1);
       if (n === 'decay' && t % Math.max(1, 40 >> (L - 1)) === 0) { if (this.mob) this.tickDamage(1, true); else if (p.health > 1) { p.health = Math.max(0.5, p.health - 1); p.hurtTime = 6; } }
-      if (n === 'poison' && !this.undead() && p.health > 1 && t % Math.max(1, 25 >> (L - 1)) === 0) { this.tickDamage(1, false); if (!this.mob) p.hurtTime = 6; }
+      if (n === 'poison' && !this.undead() && t % poisonEvery(L, e.kind) === 0) {
+        const floor = POISON_KINDS[e.kind || 'venom']?.floor ?? 1;
+        if (floor <= 0) { if (this.mob || !p.hurt) this.tickDamage(1, true); else this.hurt(1, 'poison'); }
+        else if (p.health > floor) { this.tickDamage(Math.min(1, p.health - floor), false); if (!this.mob) p.hurtTime = 6; }
+      }
       if (n === 'hunger' && p.exhaustion !== undefined) p.exhaustion += 0.005 * L;
       if (n === 'water_breath' && p.air !== undefined) p.air = Math.max(p.air, 300);
       if (n === 'slow_fall' && p.vel) { if (p.vel.y < -0.05) p.vel.y = -0.05; if (p.fallStart !== undefined && p.fallStart !== null) p.fallStart = p.pos.y; }

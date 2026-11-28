@@ -129,7 +129,7 @@ export function baseBed(env, room = {}) {
   if (!env.exposed) {                       // a room: its size sets the tone (bigger rooms lower and fuller)
     const size = clamp((room.free ?? 4) / 16), rc = clamp(env.reach ?? 0);
     // a sealed room has no wind at all: only a faint room tone; the wind comes in by the traced openings (reach)
-    if (rc < 0.04) return { key: 'base', sample: null, level: 0.004 + size * 0.003, f: 260 + size * 400, rate: 0.75, synth: 'brown' };
+    if (rc < 0.04) return { key: 'base', sample: null, level: 0.006 + size * 0.003, f: 260 + size * 400, rate: 0.75, synth: 'brown' };
     return { key: 'base', sample: 'loop_wind', level: 0.004 + size * 0.003 + rc * 0.04 * (env.wind ?? 1) * (1 - (env.shelter || 0) * 0.6), f: 260 + size * 300 + rc * 2400, rate: 0.75 + rc * 0.2, synth: 'brown' };
   }
   const lv = (0.01 + alt * 0.05 + (/peak|mountain/.test(env.biome || '') ? 0.02 : 0) + (env.rain || 0) * 0.012 + (env.thunder || 0) * 0.02) * (0.4 + (env.open ?? 1) * 0.6) * w * (1 - (env.shelter || 0) * 0.65);

@@ -11,6 +11,7 @@ import { seedFromString, hash3 } from './noise.js';
 import { World } from './world.js';
 import { Player, SATURATION } from './player.js';
 import { raycast, rayAABB, boxFree, pickBoxes } from './physics.js';
+import { knockExtra, resistOf, KNOCK } from './systems/parity/ai/knock.js';   // classic knockback
 import { Entities, MOBS } from './entities.js';
 import './mobs/hostile.js';   // WP5 hostile roster (registers into MOBS and AI)
 import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
@@ -979,7 +980,9 @@ class Game {
         if (crit) { dmg *= BAL.CRIT_MUL; this.audio.play('crit'); this.particles.crit(ent.pos.x, ent.pos.y + ent.h * 0.8, ent.pos.z); }
         this.lootBonus = s?.ench?.spoils || 0;
         const sprintHit = p.sprint && charge > BAL.CHARGE_FULL;
-        if (this.entities.damage(ent, dmg, p.pos, BAL.meleeKnock(sprintHit, s?.ench?.thrust || 0), s?.ench?.flamebrand ? 80 * s.ench.flamebrand : 0)) {
+        if (this.entities.damage(ent, dmg, p.pos, BAL.KNOCKBACK.base, s?.ench?.flamebrand ? 80 * s.ench.flamebrand : 0)) {
+          // classic: a sprint hit / Knockback adds 0.5 a level along your facing, then you slow to 60% and stop sprinting
+          { const lv = (sprintHit ? 1 : 0) + (s?.ench?.thrust || 0); if (lv > 0 && knockExtra(ent, p.yaw, lv, resistOf(ent.def))) { p.vel.x *= KNOCK.attackerSlow; p.vel.z *= KNOCK.attackerSlow; p.sprint = false; } }
           { const dx = ent.pos.x - p.pos.x, dz = ent.pos.z - p.pos.z, l = Math.hypot(dx, dz) || 1; this.particles.knock?.(ent.pos.x, ent.pos.y + ent.h * 0.6, ent.pos.z, dx / l, dz / l); }
           // a charged, grounded, walking sword swing sweeps the mobs beside the target (Wide Arc adds a share of the hit)
           if (BAL.canSweep({ tool: d?.tool, charge, onGround: p.onGround, sprinting: p.sprint, crit }) && (this.particles.sweep?.(p.pos.x, p.pos.y + p.eye * 0.75, p.pos.z, p.yaw), true)) for (const o of this.entities.list) {

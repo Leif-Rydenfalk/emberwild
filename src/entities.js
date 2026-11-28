@@ -5,6 +5,8 @@ import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { move, rayAABB } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
 import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
+import { hitFx } from './effects.js';
+import { knockFrom, resistOf } from './systems/parity/ai/knock.js';
 import { explode as parityExplode } from './systems/parity/mobworld.js';
 import { Effects, FX_CTX } from './effects.js';
 import { spawnTick } from './spawns.js';
@@ -225,7 +227,7 @@ export class Entities {
     if (from && from === this.game.player?.pos) e.playerHitAt = this.game.ticks ?? 0;   // melee by the player
     e.health -= amount; e.hurt = 10;
     if (fire) e.burn = Math.max(e.burn, fire);
-    if (from) { const dx = e.pos.x - from.x, dz = e.pos.z - from.z, l = Math.hypot(dx, dz) || 1; e.vel.x += dx / l * knock; e.vel.z += dz / l * knock; if (!e.def.fly) e.vel.y = 0.3; }
+    if (from && knock > 0) { const vy = e.vel.y; knockFrom(e, from, knock, resistOf(e.def)); if (e.def.fly) e.vel.y = vy; }   // classic knockback (src/systems/parity/ai/knock.js)
     const dist = this.game.player.pos.distanceTo(e.pos);
     this.game.audio.mob(e.type, 'hurt', dist); this.game.audio.play('hit');
     if (e.def.ai === 'passive') e.ai.flee = 100;
@@ -299,7 +301,7 @@ export class Entities {
           mx = dx; mz = dz;
           for (const h of HOOKS.mobSteer) { const r = h(g, e, p.pos.x, p.pos.y, p.pos.z); if (r) { mx = r.mx; mz = r.mz; break; } }   // paths round walls (parity)
           face(mx, mz);
-          if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage + e.fx.damageAdd(def.damage), def.display, e.pos, e); ai.cd = 20; e.attackAnim = 8; if (def.onHit) for (const [n, [l, t]] of Object.entries(def.onHit)) p.fx?.add(n, l, t); }
+          if (dist < 1.6 + def.w / 2 && ai.cd === 0 && Math.abs(dy) < 2) { p.hurt(def.damage + e.fx.damageAdd(def.damage), def.display, e.pos, e); ai.cd = 20; e.attackAnim = 8; if (def.onHit) hitFx(p, def.onHit, this.game.rules?.difficulty ?? this.game.difficulty ?? 'normal'); }
         } else if (ai.t <= 0) { ai.t = 80 + Math.random() * 100; const a = Math.random() * 6.28; ai.wx = Math.random() < 0.5 ? Math.sin(a) : 0; ai.wz = Math.cos(a) * (ai.wx ? 1 : 0); }
         else { mx = ai.wx; mz = ai.wz; if (mx || mz) face(mx, mz); }
       } else if (def.ai === 'archer' && !AI.archer) {

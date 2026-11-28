@@ -450,3 +450,30 @@ export const AMBIENT_STYLE = {
   tail: { greymaw: 'swish', hearthcat: 'swish', duskfox: 'swish', dunrunner: 'swish', lowhorn: 'swish', ironhorn: 'swish', cinder_boar: 'swish', frostbear: 'swish', hollow_warden: 'swish', fallow_deer: 'swish' },
   armour: { grave_knight: 'clank', warlord: 'clank', sworn: 'clank', bellward: 'clank', reaver_captain: 'clank', cinder_thane: 'clank', bone_rider: 'rattle', bone_archer: 'rattle', frost_archer: 'rattle', bog_archer: 'rattle', cinder_skeleton: 'crackle', tidewalker: 'drip', bog_body: 'drip', bloomer: 'rustle' },
 };
+
+// ---- the Ember Realm's own voices (horror pass): every Nether mob has a sound set, none silent ----
+// the ghast's cry: a long, falling child-like wail (idle), a shriek when it charges, a drawn-out sob on death
+ARCHETYPES.wail = {
+  idle: [[V(0, { f: 420, mid: [640, 0.35], to: 300, dur: 1.4, vo: 'i', voTo: 'o', breath: 0.4, vib: [5, 40], att: 0.15, g: 0.3 })],
+    [V(0, { f: 360, mid: [520, 0.5], to: 240, dur: 1.8, vo: 'e', voTo: 'u', breath: 0.45, vib: [4, 50], att: 0.2, g: 0.28 })]],
+  attack: [[V(0, { f: 700, to: 1100, dur: 0.45, vo: 'i', breath: 0.5, g: 0.34 }), N(0, { type: 'highpass', f: 2800, q: 0, dur: 0.45, g: 0.18 })]],
+  hurt: [[V(0, { f: 900, to: 500, dur: 0.35, vo: 'i', voTo: 'o', breath: 0.5, g: 0.3 })]],
+  death: [[V(0, { f: 520, mid: [700, 0.2], to: 110, dur: 2.2, vo: 'i', voTo: 'u', breath: 0.5, vib: [6, 30], g: 0.3 })]],
+  size: 2.2, step: 'wing',
+};
+// the blaze: a dry rasping breath and crackling
+ARCHETYPES.blazebreath = {
+  idle: [[N(0, { type: 'bandpass', f: 700, to: 1400, q: 1.5, dur: 0.9, buf: 'pink', am: [14, 0.6], g: 0.35 }), N(0.1, { type: 'highpass', f: 3500, q: 0, dur: 0.8, grains: 9, gap: 0.07, g: 0.14 })]],
+  attack: [[N(0, { type: 'bandpass', f: 500, to: 1800, q: 1, dur: 0.4, buf: 'pink', g: 0.4 })]],
+  hurt: [[N(0, { type: 'bandpass', f: 1500, to: 600, q: 2, dur: 0.25, g: 0.4 })]],
+  death: [[N(0, { type: 'bandpass', f: 1200, to: 200, q: 1.2, dur: 1.1, buf: 'pink', g: 0.4 })]],
+  size: 1, step: 'wing',
+};
+Object.assign(MOB_VOICES, {
+  cinder_imp: ['wail', 1], lampwraith: ['blazebreath', 1], cinder_thane: ['haggler', 0.7], greyed_haggler: ['groan', 0.8],
+  greyed_boar: ['boar', 0.75], magma_blob_m: ['magma', 1.3], magma_blob_s: ['magma', 1.6],
+});
+Object.assign(MOB_SAMPLES, {
+  cinder_imp: R_('mob_screech', { rate: 0.55 }), lampwraith: R_('mob_hiss', { rate: 0.6 }), cinder_thane: R_('mob_grunt', { rate: 0.65, attack: 'mob_growl' }),
+  greyed_haggler: R_('mob_groan', { rate: 0.7 }), greyed_boar: R_('town_pig', { rate: 0.65, attack: 'mob_growl' }),
+});

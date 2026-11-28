@@ -245,3 +245,19 @@ test('pot food tooltip shows the first portion, the next one in line, and every 
   const one = d.tipOf({ id, n: 2, food: a }).lines.map(l => l.text);
   assert.match(one[0], /^slush {2}\+4 food/);
 });
+
+test('dynamic dishes: recipes, gold amplifies within caps, home aura lends abilities', () => {
+  const g = (n, c = 1) => ({ id: B[n], n: c });
+  const burger = [g('bun'), g('beef_patty'), g('tomato')];
+  assert.equal(matchRecipe(groupInputs(burger), 0).key, 'hamburger');
+  assert.equal(matchRecipe(groupInputs([g('bread'), g('cooked_bacon')]), 0).key, 'sandwich');
+  const plain = computeProfile(burger, { water: 0, kind: 'metal' }).profile;
+  const gold = computeProfile([...burger, g('gold_ingot')], { water: 0, kind: 'metal' }).profile;
+  const lots = computeProfile([...burger, g('gold_ingot', 9)], { water: 0, kind: 'metal' }).profile;
+  assert.ok(gold.effects.length >= plain.effects.length && gold.gilded > 0 && lots.gilded <= 1);
+  assert.ok(lots.effects.every(e => e.level <= 2 && e.ticks <= 6000));
+  const home = computeProfile(burger, { water: 0, kind: 'metal', home: { mag: 0.6, asp: { might: 0.5 } } }).profile;
+  assert.ok(home.home?.includes('might'));
+  for (const k of ['tomato_soup', 'carbonara', 'cheeseburger', 'shepherds_pie_portion', 'burger_platter_burger_0'.replace('_0', '')]) assert.ok(B[k] >= 1800 && B[k] < 2000, k);
+  assert.ok(B.burger_platter_0 >= 30200 && ITEMS[B.burger_platter_0].isBlock);
+});

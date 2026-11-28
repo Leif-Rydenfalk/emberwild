@@ -10,6 +10,7 @@ import { canMerge, mixInto, tailCopy } from './magic/essence.js';   // similar s
 import { dishJoins, joinDish, freeContainer } from './stacking.js';   // dishes of one kind stack whatever their recipe (one profile per portion)
 import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
+import { knockFrom } from './systems/parity/ai/knock.js';
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
@@ -108,7 +109,7 @@ export class Player {
     }
     dmg = this.fx.absorbDamage(dmg);
     this.health -= dmg; this.hurtTime = 10; this.invuln = 10; this.exhaustion += 0.1;
-    if (from) { const dx = this.pos.x - from.x, dz = this.pos.z - from.z, l = Math.hypot(dx, dz) || 1; const kb = BAL.PLAYER_KNOCKBACK * (1 - this.knockResist()); this.vel.x += dx / l * kb; this.vel.z += dz / l * kb; this.vel.y = 0.36 * (1 - this.knockResist()); }
+    if (from) knockFrom(this, from, BAL.PLAYER_KNOCKBACK, this.knockResist());   // classic knockback (src/systems/parity/ai/knock.js)
     this.game.audio.play('hurt');
     this.game.ui.hurtFlash();
     if (this.health <= 0 && cause !== 'void' && this.useKnot()) return true;
