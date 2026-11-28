@@ -553,11 +553,51 @@ export const SMELT_XP = { iron_ingot: 0.7, copper_ingot: 0.7, gold_ingot: 1, sky
 export function smeltXp(name, n = 1, rnd = Math.random) { const x = (SMELT_XP[name] ?? 0.1) * n, f = Math.floor(x); return f + (rnd() < x - f ? 1 : 0); }
 export const breedXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 7);   // 1-7
 export const fishXp = (rnd = Math.random) => 1 + Math.floor(rnd() * 6);    // 1-6
-// kill: hostile 5 (+1-3 per worn piece), animal 1-3, boss/def.xp wins
+// kill (Java Mob.getExperienceReward): a monster's own reward (default 5) + 1-3 for every piece of gear it carries
+// (armour and held weapon); an animal 1 + rand(3) (the shared animal default xp 2 means 'classic animal');
+// def.xpRange [lo, hi] for mobs with a span (slimes by size, bosses are fixed by def.xp)
 export function killXp(def, worn = 0, rnd = Math.random) {
-  if (def?.xp !== undefined) return def.xp;
-  if (def?.hostile) { let x = 5; for (let i = 0; i < worn; i++) x += 1 + Math.floor(rnd() * 3); return x; }
-  return 1 + Math.floor(rnd() * 3);
+  if (Array.isArray(def?.xpRange)) return def.xpRange[0] + Math.floor(rnd() * (def.xpRange[1] - def.xpRange[0] + 1));
+  if (!def?.hostile && (def?.xp === undefined || (def.xp === 2 && !def.boss))) return 1 + Math.floor(rnd() * 3);
+  let x = def?.xp ?? (def?.hostile ? 5 : 0);
+  if (x > 0) for (let i = 0; i < worn; i++) x += 1 + Math.floor(rnd() * 3);
+  return x;
+}
+// gear pieces a mob carries (mobworld gear: armour slots and the hand)
+export const wornCount = e => !e?.gear ? 0 : (e.gear.armor || []).filter(Boolean).length + (e.gear.hand ? 1 : 0);
+// ---------- Looting and Fortune (Java loot functions) ----------
+// looting_enchant on a drop: + round(L * U(0, 1)) items; a chance drop (random_chance_with_looting): p + 0.01 L
+export const lootingExtra = (L, rnd = Math.random) => L > 0 ? Math.round(L * rnd()) : 0;
+export const lootingChance = (p, L) => p >= 1 ? 1 : p + 0.01 * (L | 0);
+// one mob drop entry [id, lo, hi, chance] -> count (0 = nothing)
+export function mobDropCount(lo, hi, chance, L = 0, rnd = Math.random) {
+  if (!(rnd() < lootingChance(chance, L))) return 0;
+  return Math.max(0, lo + Math.floor(rnd() * (hi - lo + 1)) + lootingExtra(L, rnd));
+}
+// held gear a mob drops: 8.5% + 1% per Looting level (Java equipment drop chance)
+export const gearDropChance = (L = 0) => 0.085 + 0.01 * (L | 0);
+// Fortune: ore_drops count * (max(0, rand(F + 2) - 1) + 1); uniform_bonus_count + rand(0..F); crops binomial(F + 3, 4/7)
+export const fortuneOre = (n, F, rnd = Math.random) => F > 0 ? n * (Math.max(0, Math.floor(rnd() * (F + 2)) - 1) + 1) : n;
+export const fortuneUniform = (n, F, rnd = Math.random) => F > 0 ? n + Math.floor(rnd() * (F + 1)) : n;
+export function fortuneCrop(n, F, rnd = Math.random) { let k = n; for (let i = 0; i < F + 3; i++) if (rnd() < 0.5714286) k++; return k; }
+// ---------- mob equipment (Java Mob.populateDefaultEquipmentSlots and ...Enchantments) ----------
+// regional difficulty: difficulty (1 easy, 2 normal, 3 hard) x (0.75 + day factor + chunk factor); the special
+// multiplier clamps it: < 2 -> 0, > 4 -> 1, else (d - 2) / 2. It scales the armour chance (15%), pick-up (55%) and
+// the enchanting chances (weapon 25%, each armour piece 50%) at level 5 + mult * rand(18).
+export function regionalDifficulty(diff, worldTicks = 0, inhabitedTicks = 0, moon = 0.5) {
+  if (!(diff > 0)) return 0;
+  const day = Math.max(0, Math.min(1, (worldTicks - 72000) / 1440000)) * 0.25;
+  let chunk = Math.max(0, Math.min(1, inhabitedTicks / 3600000)) * (diff === 3 ? 1 : 0.75);
+  chunk += Math.max(0, Math.min(day, moon * 0.25));
+  if (diff === 1) chunk *= 0.5;
+  return diff * (0.75 + day + chunk);
+}
+export const specialMultiplier = d => d < 2 ? 0 : d > 4 ? 1 : (d - 2) / 2;
+export const MOON_BRIGHTNESS = [1, 0.75, 0.5, 0.25, 0, 0.25, 0.5, 0.75];
+export function mobGearEnchant(st, mult, weapon, rnd = Math.random) {
+  if (!st || !(mult > 0) || !(rnd() < (weapon ? 0.25 : 0.5) * mult)) return st;
+  const e = enchantAtLevel(st.id, Math.floor(5 + mult * Math.floor(rnd() * 18)), rnd); if (e) st.ench = e;
+  return st;
 }
 
 // ---------- enchantment effects (pure helpers; shared files call them through hooks) ----------
@@ -603,9 +643,9 @@ export const sweepShare = stack => { const l = lv(stack, 'widearc'); return l ? 
 // rekindle: experience mends 2 durability per point; returns the xp left over for the player
 export function mendWithXp(stack, xp) {
   if (!lv(stack, 'rekindle') || !stack.dmg) return xp;
-  const use = Math.min(xp, Math.ceil(stack.dmg / 2));
-  stack.dmg = Math.max(0, stack.dmg - use * 2);
-  return xp - use;
+  const rep = Math.min(xp * 2, stack.dmg);   // Java ExperienceOrb.repairPlayerItems: 2 durability per point, value -= repaired / 2
+  stack.dmg -= rep;
+  return xp - Math.floor(rep / 2);
 }
 // gentlehand: a block with a remapped drop (ore -> coal etc.) drops itself instead
 export const gentleDrop = (stack, blockDef) => lv(stack, 'gentlehand') && blockDef && blockDef.hardness >= 0 ? blockDef.id : null;

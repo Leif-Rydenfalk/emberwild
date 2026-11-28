@@ -239,6 +239,16 @@ export function consumeGrid(grid, raw = false) {
   }
   return taken;
 }
+// Smelting a stack (Leif: "smelting an ore stack gives a smelted stack, each unit's properties kept"): a kiln input
+// that is a bundle / pouch of ores smelts its top ore, one by one, into one output stack (each product keeps its
+// ore's essence through essence.js addSmelted). -> { st: the stack that is smelted next (live), take(): use one up } | null
+export function smeltSource(inp) {
+  if (!inp) return null;
+  if (!isHolder(inp)) return SMELT[inp.id] !== undefined ? { st: inp, take() { inp.n--; return inp.n > 0; } } : null;
+  const items = inp.items, i = items.map(x => !!x).lastIndexOf(true), top = items[i];
+  if (!top || Array.isArray(top.items) || SMELT[top.id] === undefined) return null;
+  return { st: top, take() { top.n--; if (!(top.n > 0)) items.splice(i, 1); return true; } };   // the bundle itself stays
+}
 export function craftResult(stacks, w) {
   // the grid as the recipe sees it: containers by their top unit; a container itself only when no unit recipe fits
   let units = stacks.map(gridUnit), r = matchRecipe(units.map(s => s?.id || 0), w);

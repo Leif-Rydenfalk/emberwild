@@ -1,8 +1,181 @@
-// Synced from repo:aetherplant/web/js/songs.js (9bc4989); Emberwild-only songs are appended below.
+// Synced from repo:aetherplant/web/js/songs.js (86debce, 2026-11-28: + the five Alpha Dark / Dread songs); Emberwild-only songs are appended below.
 // 18 Built-In Slow Minecraft-Style Felt Piano Pieces, Grand Symphonies, Heavenly Frequency
 // Compositions, Emberwild Biome Soundtracks, and Original Aetherplant Tracks.
 
 export const SONGS = {
+  elegyOfDeath: {
+    name: 'Elegy of the Dead King (Deadly Sad Moll, Subterranean Moog & Endless Hall)',
+    category: 'Alpha Dark',
+    bpm: 48,
+    preset: 'alphaPluck',
+    padPreset: 'darkTapePad',
+    bassPreset: 'moogBass',
+    reverbIR: 0,
+    reverbMix: 0.96,
+    reverbDur: 14.0,
+    hardBass: false,
+    pianoArp: [0, 3, 7, 8], // haunting minor + Phrygian b6 death ache
+    rows: [
+      { name: 'G#5', midi: 80 }, { name: 'F#5', midi: 78 }, { name: 'E5', midi: 76 },
+      { name: 'D5', midi: 74 }, { name: 'C#5', midi: 73 }, { name: 'B4', midi: 71 },
+      { name: 'A4', midi: 69 }, { name: 'G#4', midi: 68 }, { name: 'E4', midi: 64 }, { name: 'C#4', midi: 61 },
+    ],
+    // Slow, deadly, weeping minor-Phrygian plucks
+    lead: [
+      [[9],[],[],[7],[4],[],[],[],[3],[],[],[4],[7],[],[],[]],
+      [[6],[],[],[4],[2],[],[],[],[3],[],[],[4],[5],[],[],[]],
+      [[8],[],[],[7],[5],[],[],[],[3],[],[],[4],[7],[],[],[]],
+      [[7],[],[],[6],[7],[],[],[],[9],[],[],[],[],[],[],[]],
+    ],
+    chords: [
+      [49, 52, 56, 59, 61], // C#m7 (funeral dark moll)
+      [50, 52, 57, 61, 64], // Dmaj7/C# (Phrygian bII deadly ache)
+      [47, 50, 53, 57, 61], // Bm7b5 (half-diminished death chord!)
+      [44, 48, 51, 54, 57], // G#7b9 (haunting dark cadence)
+    ],
+    bassRoots: [37, 38, 35, 32], // C#2, D2, B1, G#1
+    bassPattern: [1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0],
+    drums: [[],[],[],[], [],[],[],[], [],[],[],[], [],[],[],[]],
+  },
+
+  mollAbyss: {
+    name: 'Dark Moll Hall (Sad Minor Chords, Dark Moog & Drenched Pluck)',
+    category: 'Alpha Dark',
+    bpm: 54,
+    preset: 'alphaPluck',
+    padPreset: 'darkTapePad',
+    bassPreset: 'moogBass',
+    reverbIR: 0,
+    reverbMix: 0.96,
+    reverbDur: 14.0,
+    hardBass: false,
+    pianoArp: [0, 3, 7, 10], // pure melancholic minor7 roll
+    rows: [
+      { name: 'G5', midi: 79 }, { name: 'F5', midi: 77 }, { name: 'Eb5', midi: 75 },
+      { name: 'D5', midi: 74 }, { name: 'C5', midi: 72 }, { name: 'Bb4', midi: 70 },
+      { name: 'Ab4', midi: 68 }, { name: 'G4', midi: 67 }, { name: 'F4', midi: 65 }, { name: 'Eb4', midi: 63 },
+    ],
+    // Sparse, aching, sad minor (moll) plucks swimming in 96%-wet 14s dark hall
+    lead: [
+      [[9],[],[],[7],[4],[],[],[],[2],[],[],[3],[4],[],[],[]],
+      [[8],[],[],[6],[4],[],[],[],[1],[],[],[2],[4],[],[],[]],
+      [[6],[],[],[7],[2],[],[],[],[3],[],[],[4],[7],[],[],[]],
+      [[7],[],[],[6],[7],[],[],[],[4],[],[],[],[],[],[],[]],
+    ],
+    chords: [
+      [48, 51, 55, 58, 62], // Cm9 (deep sad moll home)
+      [41, 44, 48, 51, 55], // Fm9 (heartbreaking minor subdominant)
+      [44, 48, 51, 55, 58], // Abmaj9 (dark nostalgic ache)
+      [43, 46, 50, 53, 56], // Gm7(b9) -> dark unresolved moll
+    ],
+    bassRoots: [36, 29, 32, 31], // C2, F1, Ab1, G1 (deep subterranean dark Moog!)
+    bassPattern: [1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0],
+    drums: [[],[],[],[], [],[],[],[], [],[],[],[], [],[],[],[]],
+  },
+
+  moogCityAlpha: {
+    name: 'Ancient Moog City (Mysterious Dark Magical Pluck & Moog Bass)',
+    category: 'Alpha Dark',
+    bpm: 74,
+    preset: 'alphaPluck',
+    padPreset: 'darkTapePad',
+    bassPreset: 'moogBass',
+    reverbIR: 0, // Long Concert Hall (11s Liquid Velvet)
+    reverbMix: 0.86,
+    reverbDur: 11.0,
+    hardBass: false,
+    pianoArp: [0, 7, 10, 14],
+    rows: [
+      { name: 'C#6', midi: 85 }, { name: 'B5', midi: 83 }, { name: 'A5', midi: 81 },
+      { name: 'G#5', midi: 80 }, { name: 'F#5', midi: 78 }, { name: 'E5', midi: 76 },
+      { name: 'D5', midi: 74 }, { name: 'C#5', midi: 73 }, { name: 'A4', midi: 69 }, { name: 'F#4', midi: 66 },
+    ],
+    // Hypnotic, mysterious, dark-magical 2011 C418-style analog pluck sequence
+    lead: [
+      [[9],[],[7],[],[4],[],[5],[],[7],[],[],[4],[2],[],[4],[]],
+      [[6],[],[4],[],[2],[],[3],[],[4],[],[],[2],[1],[],[2],[]],
+      [[8],[],[6],[],[4],[],[5],[],[6],[],[],[4],[3],[],[4],[]],
+      [[7],[],[5],[],[3],[],[4],[],[7],[],[],[],[9],[],[],[]],
+    ],
+    chords: [
+      [42, 49, 54, 57, 61], // F#m9 (dark mysterious home)
+      [50, 57, 61, 66, 68], // Dmaj7#11 (magical Lydian wonder)
+      [47, 54, 57, 61, 66], // Bm9 (lonely nostalgic shadow)
+      [49, 56, 59, 64, 68], // C#m7 (ancient unresolved tension)
+    ],
+    bassRoots: [30, 38, 35, 37], // F#1, D2, B1, C#2 (deep Moog bass!)
+    bassPattern: [1,0,0,0, 0,0,1,0, 1,0,0,0, 0,0,1,0],
+    drums: [[],[],[],[], [],[],[],[], [],[],[],[], [],[],[],[]],
+  },
+
+  oxygeneCave: {
+    name: 'Oxygène Ruins (Mysterious Dark Plucks & Deep Moog Sub)',
+    category: 'Alpha Dark',
+    bpm: 58,
+    preset: 'alphaPluck',
+    padPreset: 'darkTapePad',
+    bassPreset: 'moogBass',
+    reverbIR: 0,
+    reverbMix: 0.88,
+    reverbDur: 12.0,
+    hardBass: false,
+    pianoArp: [0, 7, 14, 15],
+    rows: [
+      { name: 'G5', midi: 79 }, { name: 'F5', midi: 77 }, { name: 'Eb5', midi: 75 },
+      { name: 'D5', midi: 74 }, { name: 'C5', midi: 72 }, { name: 'Bb4', midi: 70 },
+      { name: 'Ab4', midi: 68 }, { name: 'G4', midi: 67 }, { name: 'Eb4', midi: 63 }, { name: 'C4', midi: 60 },
+    ],
+    lead: [
+      [[9],[],[],[],[7],[],[],[],[4],[],[],[],[3],[],[],[]],
+      [[6],[],[],[],[4],[],[],[],[2],[],[],[],[3],[],[],[]],
+      [[5],[],[],[],[4],[],[],[],[1],[],[],[],[2],[],[],[]],
+      [[3],[],[],[],[4],[],[],[],[7],[],[],[],[],[],[],[]],
+    ],
+    chords: [
+      [48, 55, 60, 62, 63], // Cm(add9)
+      [44, 51, 55, 60, 62], // Abmaj7#11
+      [41, 48, 53, 55, 60], // Fm9
+      [43, 50, 55, 58, 60], // Gm11
+    ],
+    bassRoots: [36, 32, 29, 31],
+    bassPattern: [1,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0],
+    drums: [[],[],[],[], [],[],[],[], [],[],[],[], [],[],[],[]],
+  },
+
+  subwooferDark: {
+    name: 'Subwoofer Abyss (Deep Moog Bass & Magical Dark Plucks)',
+    category: 'Alpha Dark',
+    bpm: 62,
+    preset: 'alphaPluck',
+    padPreset: 'darkTapePad',
+    bassPreset: 'moogBass',
+    reverbIR: 0,
+    reverbMix: 0.86,
+    reverbDur: 11.5,
+    hardBass: false,
+    pianoArp: [0, 7, 12, 14],
+    rows: [
+      { name: 'B5', midi: 83 }, { name: 'A5', midi: 81 }, { name: 'G5', midi: 79 },
+      { name: 'F#5', midi: 78 }, { name: 'E5', midi: 76 }, { name: 'D5', midi: 74 },
+      { name: 'C5', midi: 72 }, { name: 'B4', midi: 71 }, { name: 'G4', midi: 67 }, { name: 'E4', midi: 64 },
+    ],
+    lead: [
+      [[9],[],[],[7],[4],[],[],[3],[2],[],[],[],[4],[],[],[]],
+      [[6],[],[],[4],[2],[],[],[1],[0],[],[],[],[2],[],[],[]],
+      [[5],[],[],[4],[3],[],[],[2],[4],[],[],[],[7],[],[],[]],
+      [[7],[],[],[6],[4],[],[],[3],[4],[],[],[],[],[],[],[]],
+    ],
+    chords: [
+      [40, 47, 52, 54, 55], // Em(add9)
+      [48, 55, 59, 62, 66], // Cmaj9#11
+      [45, 52, 55, 59, 64], // Am9
+      [47, 54, 57, 61, 64], // B7sus4
+    ],
+    bassRoots: [28, 36, 33, 35],
+    bassPattern: [1,0,0,0, 0,0,1,0, 1,0,0,0, 0,0,0,0],
+    drums: [[],[],[],[], [],[],[],[], [],[],[],[], [],[],[],[]],
+  },
+
   swedenDream: {
     name: 'Quiet Meadow (Minecraft-Style Slow Felt Piano & Grand Space)',
     category: 'Minecraft',

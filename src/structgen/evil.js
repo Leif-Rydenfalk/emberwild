@@ -10,6 +10,7 @@
 // Castles can also be 'occupied' outright (land.js states): built whole in black stone, then held by the host.
 import { BY_NAME as B } from '../blocks.js';
 import { H, Rand } from './core.js';
+import { evilDress } from './evil_decor.js';
 
 export const RUIN_KINDS = new Set(['castle', 'manor', 'village_ruin', 'tower', 'hall', 'ruined_watchtower', 'trail_ruin', 'empire_outpost']);
 const MOBS_NEAR = ['crawler', 'bones', 'mirewalker'], MOBS_FAR = ['bones', 'mirewalker', 'voidling', 'crawler'];
@@ -81,5 +82,6 @@ function evilHold(plan, site) {
     plan.mark(cx, y + 1, cz + 1, { t: 'spawn', mob: danger > 0.5 ? 'warlord' : 'reaver_captain', boss: true, n: 1 });
     posts.unshift({ x: cx, y: y + 1, z: cz, tag: 'ruler' });
   }
+  evilDress(plan, site, rooms, 0.45 + danger * 0.5);   // bone piles, webs, blood, chains, soul fire, dim light
   plan.occupied = { faction: 'unbelled_host', name: 'the Host', posts, throne, heart: throne, danger: +danger.toFixed(2) };
 }

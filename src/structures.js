@@ -18,6 +18,7 @@ import * as COMPOSE from './terrain/compose/index.js';
 import { worldTerrain } from './structgen/terrain.js';
 import { registerRenderer } from './terrain/compose/registry.js';
 import { buildSanctum } from './structgen/sanctum.js';
+import { evilScatter } from './structgen/evil_decor.js';
 import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
 import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
@@ -365,6 +366,15 @@ export class Structures {
         const s = { type: 'void_city', x: Math.round(is.x), z: Math.round(is.z), y: Math.round(is.y), r: REALM_FOOT.void_city, foot: REALM_FOOT.void_city, isle: is, id: (is.gx * 557 + is.gz * 991 + 5) | 0 };   // structgen/realm_void.js (legacy _build_void_city is the fallback)
         if (s.x + s.r >= x0 && s.x - s.r <= x1 && s.z + s.r >= z0 && s.z - s.r <= z1) out.push(s);
       }
+      for (const is of this.gen.voidIslesNear(x0, z0, x1, z1, 40)) {   // groves, henges and gateways on the isles
+        if (Math.hypot(is.gx, is.gz) <= 1) continue;
+        const pick = this.h(is.gx, 96, is.gz), kind = pick < 0.35 ? 'void_grove' : pick < 0.55 ? 'void_henge' : pick < 0.7 ? 'void_gateway' : null;
+        if (!kind || is.r < 10) continue;
+        const a = this.h(is.gx, 97, is.gz) * 6.283, d = kind === 'void_grove' ? 0 : is.r * 0.3;
+        const s = { type: kind, kind, x: Math.round(is.x + Math.cos(a) * d), z: Math.round(is.z + Math.sin(a) * d), y: Math.round(is.y), isle: is, id: (is.gx * 811 + is.gz * 1303 + 17) | 0 };
+        s.r = REALM_FOOT[kind]; s.foot = s.r;
+        if (s.x + s.r >= x0 && s.x - s.r <= x1 && s.z + s.r >= z0 && s.z - s.r <= z1) out.push(s);
+      }
       for (const r of realmSeatsNear(this, 2, x0, z0, x1, z1)) out.push(r);   // the Shuttered Court of the Isles
     }
     return out;
@@ -388,7 +398,7 @@ export class Structures {
     }
   }
   // the structgen plan of an overworld instance (built once, cached on the site)
-  planOf(s) { if ((s.kind || s.type) === 'void_city' && s.top === undefined) s.top = this.gen._voidTop?.(s.x, s.z) ?? -1; return planFor(s, this.T, this.seed); }
+  planOf(s) { if (/^void_(city|grove|henge|gateway)$/.test(s.kind || s.type) && s.top === undefined) s.top = this.gen._voidTop?.(s.x, s.z) ?? -1; return planFor(s, this.T, this.seed); }
   // generate one 16^3 section's worth of a structure into a sink {set, get} (sections API)
   emitSection(sink, dim, cx, cy, cz) {
     const ox = cx * 16, oy = cy * 16, oz = cz * 16;
@@ -878,6 +888,7 @@ export const CLASSIC_SITES = {
   desert_well: { cell: 1024, p: 0.6, where: 'land', biomes: ['desert'], r: 4 },              // 1 in ~1000 desert chunks
   village: { cell: 448, p: 1, where: 'land', biomes: ['plains', 'meadow', 'desert', 'savanna', 'pine_taiga', 'snowy_tundra', 'forest', 'birch_forest', 'swamp', 'badlands', 'rainforest', 'dark_forest'], r: 60 },   // living villages near everywhere (Leif: "more alive villages"), closer than classic
   dungeon_room: { cell: 48, p: 0.9, where: 'under', r: 6 },                                    // the classic small spawner dungeon
+  war_beast: { cell: 448, p: 0.55, where: 'fossil', r: 46 },   // the warlords' summoned beasts, on the surface or entombed
   fossil: { cell: 128, p: 0.25, where: 'fossil', biomes: ['desert', 'swamp', 'badlands'], r: 14 },   // 1 in 64 chunks in desert and swamp
 };
 const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES);
@@ -1059,6 +1070,7 @@ Object.assign(Structures.prototype, {
       const d = Math.max(Math.abs(x - s.x), Math.abs(z - s.z)); if (d < 5) continue;
       for (let yy = this.gen.col(x, z).h + 1; yy <= to - Math.max(0, d - R); yy++) if (cv.get(x, yy, z) === 0 && !(Math.abs(z - s.z) <= 1 && x > s.x)) cv.set(x, yy, z, B.sand);
     }
+    if (this.h(s.id, 95, 4) < 0.75) for (let yy = y - 2; yy <= y + 9; yy++) evilScatter(cv, s.x, s.z, R, yy, this.seed + s.id, 0.6);   // haunted: bone heaps, webs, blood, soul fire
   },
 
   // ---------- overgrown jungle shrine ----------
@@ -1220,6 +1232,7 @@ Object.assign(Structures.prototype, {
     }
     const fx = s.x - 6, fz = s.z + 5, fyy = this.gen.col(fx, fz).h;
     cv.set(fx, fyy, fz, B.cobblestone); cv.set(fx, fyy + 1, fz, B.torch);
+    for (let yy = y - 1; yy <= y + 6; yy++) evilScatter(cv, s.x, s.z, 13, yy, this.seed + s.id, 0.8);   // the dark leaves its marks: bones, webs, blood, chains
   },
 
   // ---------- keeper sanctum (deep, few per world) ----------

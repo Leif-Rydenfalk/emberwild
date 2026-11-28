@@ -4,6 +4,7 @@
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, HOOKS } from '../../registry.js';
 import * as BAL from '../../balance.js';
+import * as EN from '../../enchant.js';   // classic enchanted mob gear, regional difficulty
 
 // ---------------------------------------------------------------- explosions (the one implementation; entities.explode delegates here)
 // numbers and formulas live in src/balance.js: blastResistance / BLAST_RESISTANCE, explosionRays (1352 surface rays,
@@ -40,16 +41,26 @@ export function explode(E, x, y, z, r, byMob) {
 export const GEAR = BAL.PARITY.GEAR;   // classic numbers live in src/balance.js
 export const GEARED = /^(mirewalker|dune_walker|tidewalker|bone_archer|frost_archer|bog_archer|cinder_skeleton)$/;
 const SLOTS = ['helmet', 'chestplate', 'leggings', 'boots'];
-export function rollGear(e, rnd = Math.random) {
+// mult: the classic special multiplier of the regional difficulty (enchant.js gearMultAt; 1 = the full chances);
+// hard: the harder piece-stop chance (10% instead of 25%) and weapon chance (5% instead of 1%)
+export function rollGear(e, rnd = Math.random, mult = 1, hard = false) {
   if (!GEARED.test(e.type) || e.gear) return e;
   e.gear = { armor: [null, null, null, null], hand: null };
-  if (rnd() < GEAR.armorChance) {
+  if (rnd() < GEAR.armorChance * mult) {
     let t = rnd(), mat = 'leather'; for (const [m, p] of GEAR.tiers) { if (t < p) { mat = m; break; } t -= p; }
-    for (let s = 3; s >= 0; s--) { if (s < 3 && rnd() > GEAR.nextPiece) break; const id = B[mat + '_' + SLOTS[s]]; if (id !== undefined) e.gear.armor[s] = { id, n: 1, dmg: 0 }; }
+    for (let s = 3; s >= 0; s--) { if (s < 3 && rnd() > (hard ? 0.9 : GEAR.nextPiece)) break; const id = B[mat + '_' + SLOTS[s]]; if (id !== undefined) e.gear.armor[s] = { id, n: 1, dmg: 0 }; }
   }
-  if (!/archer/.test(e.type) && rnd() < GEAR.weaponChance) { const id = rnd() < 1 / 3 ? B.iron_sword : B.iron_shovel; if (id !== undefined) e.gear.hand = { id, n: 1, dmg: 0 }; }
+  if (!/archer/.test(e.type) && rnd() < (hard ? 0.05 : GEAR.weaponChance)) { const id = rnd() < 1 / 3 ? B.iron_sword : B.iron_shovel; if (id !== undefined) e.gear.hand = { id, n: 1, dmg: 0 }; }
+  // classic enchanted gear: the weapon 25%, each armour piece 50% (x mult), at level 5 + mult x rand(18)
+  if (e.gear.hand) EN.mobGearEnchant(e.gear.hand, mult, true, rnd);
+  for (const a of e.gear.armor) if (a) EN.mobGearEnchant(a, mult, false, rnd);
   applyGear(e);
   return e;
+}
+// the classic special multiplier where a mob spawns (no inhabited-time tracking yet: chunk time counts as 0)
+export function gearMultAt(g) {
+  const diff = g?.rules?.difficultyLevel ?? 2, moon = EN.MOON_BRIGHTNESS[((g?.weather?.moonPhase ?? 0) % 8 + 8) % 8] ?? 0.5;
+  return EN.specialMultiplier(EN.regionalDifficulty(diff, g?.ticks | 0, g?.inhabited | 0, moon));
 }
 export function gearArmor(e) { let pts = 0, tough = 0; for (const a of e.gear?.armor || []) if (a) { pts += ITEMS[a.id]?.armor?.points || 0; tough += ITEMS[a.id]?.armor?.toughness || 0; } return [pts, tough]; }
 function applyGear(e) {
@@ -145,7 +156,7 @@ system({
     const E = g.entities;
     if (installed !== g && E) {
       installed = g; globalThis.__parityTHREE = g.THREE;
-      if (!E.spawn.parityGear) { const s0 = E.spawn.bind(E); E.spawn = (...a) => { const e = s0(...a); if (e && GEARED.test(e.type)) { rollGear(e); e.canPick = Math.random() < GEAR.pickChance; } return e; }; E.spawn.parityGear = true; }
+      if (!E.spawn.parityGear) { const s0 = E.spawn.bind(E); E.spawn = (...a) => { const e = s0(...a); if (e && GEARED.test(e.type)) { const m = gearMultAt(g); rollGear(e, Math.random, m, g.rules?.difficultyLevel === 3); e.canPick = Math.random() < GEAR.pickChance * m; } return e; }; E.spawn.parityGear = true; }
       if (!E.damage.parityGear) { const d0 = E.damage.bind(E); E.damage = (e, amt, ...r) => { if (e?.gear) { const [pts, t] = gearArmor(e); if (pts) amt = BAL.armorReduce(amt, pts, t); } return d0(e, amt, ...r); }; E.damage.parityGear = true; }
       g.events?.on?.('kill', e => dropGear(g, e, g.lootBonus || 0));
     }

@@ -18,6 +18,7 @@ if (eye && !eye.onUse) eye.onUse = ({ game, hit }) => {
   if (!target) return;
   const f = eyeFlight({ x: p.x, y: p.y + 1.5, z: p.z }, target);
   game.player.consumeHeld();
+  if (game.ambientFx?.flyEye?.(f, B.void_eye)) return;   // the visible flight (src/ambientfx.js EyeFlight): item, trail, hover, drop / shatter
   f.path.forEach((q, i) => setTimeout(() => game.particles?.burst?.(q.x, q.y, q.z, 0x7a5ac0, 4, 0.02), i * 60));
   setTimeout(() => {
     if (Math.random() < 0.2) { game.particles?.burst?.(f.end.x, f.end.y, f.end.z, 0xb090ff, 14); game.audio?.play?.('glass'); }

@@ -10,6 +10,7 @@ import { knockFrom, resistOf } from './systems/parity/ai/knock.js';
 import { explode as parityExplode } from './systems/parity/mobworld.js';
 import { Effects, FX_CTX } from './effects.js';
 import { spawnTick } from './spawns.js';
+import { killXp, wornCount, mobDropCount } from './enchant.js';
 import { balanceMobs, projectileCause, stackModels, PLAYER_KILL_WINDOW, animalXp } from './balance.js';
 import { spawnXp } from './xporbs.js';
 import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
@@ -240,10 +241,10 @@ export class Entities {
     this.game.audio.mob(e.type, 'death', this.game.player.pos.distanceTo(e.pos));
     const loot = this.game.lootBonus || 0;
     if (!(e.age < 0)) {   // babies drop nothing
-      for (const [id, a, b, ch] of e.def.drops || []) if (Math.random() < ch) this.dropItem(id, a + Math.floor(Math.random() * (b - a + 1 + loot)), e.pos.x, e.pos.y + 0.5, e.pos.z);
+      for (const [id, a, b, ch] of e.def.drops || []) { const n = mobDropCount(a, b, ch, loot); if (n > 0) this.dropItem(id, n, e.pos.x, e.pos.y + 0.5, e.pos.z); }   // Java: count + round(Looting x U), chance + 1%/level (enchant.js)
       // classic: experience only for a kill the player took part in (hit within the last 100 ticks), as orbs
       const g = this.game, credit = e.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= PLAYER_KILL_WINDOW;
-      const xp = credit ? (e.def.xp ?? (e.def.hostile ? 5 : animalXp())) : 0;
+      const xp = credit ? killXp(e.def, wornCount(e)) : 0;   // classic reward: monsters 5 + 1-3 per piece of gear, animals 1-3 (enchant.js)
       if (xp > 0) { if (g.scene) spawnXp(g, e.pos.x, e.pos.y + 0.5, e.pos.z, xp); else g.player.addXp(xp); }
     }
     this.game.events.emit('kill', e);
@@ -352,7 +353,9 @@ export class Entities {
         r = move(w, e, e.vel.x, e.vel.y, e.vel.z, 0);
       } else {
         r = move(w, e, e.vel.x, e.vel.y, e.vel.z, 0.6);
-        if (r.hitX || r.hitZ) { if (e.onGround || inW) jump = true; if (def.climbs) e.vel.y = 0.2; }
+        if (e.noClimb > 0) e.noClimb--;
+        if (r.hitX || r.hitZ) { if (e.onGround || inW) jump = true; if (def.climbs && !(e.noClimb > 0)) e.vel.y = 0.2; }
+        if (def.climbs && r.hitY && e.vel.y > 0 && !r.onGround) e.noClimb = 40;   // a climber that meets an overhang lets go (no wedging under eaves)
         if (jump && e.onGround) e.vel.y = 0.42;
         if (inW) { e.vel.y = Math.min(e.vel.y + 0.05, 0.1); }
         e.vel.y = (e.vel.y - 0.08) * 0.98;

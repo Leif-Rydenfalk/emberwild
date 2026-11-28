@@ -78,6 +78,7 @@ export class Creatures {
     this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { time: wu.time, skyLight: wu.skyLight, keyRad: wu.keyRad, keyDir: wu.keyDir, ambient: wu.ambient, exposure: wu.exposure, toneInline: wu.toneInline }, vertexShader: V, fragmentShader: F, side: THREE.DoubleSide }));
     this.mesh.frustumCulled = false; this.mesh.name = 'creatures'; game.scene.add(this.mesh);
     this.flowers = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower/.test(d.name)) this.flowers.add(d.id);
+    this.grass = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cube' && /^(grass|meadow_grass|lush_grass)$/.test(d.name)) this.grass.add(d.id);
   }
   update(dt, env) {
     const g = this.game, w = g.world, cam = g.camera.position, rnd = Math.random;
@@ -87,10 +88,12 @@ export class Creatures {
       this.spawnT = 0.5;
       const top = (x, z) => (w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(cam.y) + 40) : -1e9);
       const ring = (a, b) => { const r = a + rnd() * (b - a), t = rnd() * 6.283; return [cam.x + Math.cos(t) * r, cam.z + Math.sin(t) * r]; };
-      if (w.dim === 0 && env.day > 0.6 && !env.cold && rnd() < 0.5) {   // butterflies: at a flower 6-30 blocks away
-        const [x, z] = ring(6, 30), y = top(x, z);
-        if (y > -1e8 && this.flowers.has(w.get(Math.floor(x), y + 1, Math.floor(z))) && this.count(0) < 10)
-          this.push(0, x, y + 1.5, z, 0.32, (rnd() * 5) | 0, { home: [x, y + 1.5, z], life: 30 });
+      if (w.dim === 0 && env.day > 0.6 && !env.cold && rnd() < 0.7) {   // butterflies: at a flower or over grass 5-30 blocks away (Leif 2026-11-28: more of them)
+        const [x, z] = ring(5, 30), y = top(x, z), cap = g.mobile ? 8 : 18;
+        if (y > -1e8 && this.count(0) < cap) {
+          const above = w.get(Math.floor(x), y + 1, Math.floor(z)), ground = w.get(Math.floor(x), y, Math.floor(z));
+          if (this.flowers.has(above) || (this.grass.has(ground) && rnd() < 0.5)) this.push(0, x, y + 1.3 + rnd() * 0.6, z, 0.3 + rnd() * 0.06, (rnd() * 5) | 0, { home: [x, y + 1.5, z], life: 25 + rnd() * 15, drift: rnd() * 6.283 });
+        }
       }
       if (w.dim === 0 && env.day > 0.45 && rnd() < 0.06 && this.count(1) < 40) {   // a flock crossing the sky far off
         const [x, z] = ring(40, 90), y = Math.max(cam.y + 18, (top(x, z) > -1e8 ? top(x, z) : cam.y) + 25 + rnd() * 25), hd = rnd() * 6.283, dusk = env.day < 0.7;
@@ -119,7 +122,10 @@ export class Creatures {
     this.list = this.list.filter((c) => {
       c.age += dt; if (c.age > c.life) return false;
       const ph = c.phase * 6.283 + this.t;
-      if (c.kind === 0) { c.p[0] = c.home[0] + Math.sin(ph * 0.7) * 2.2 + Math.sin(ph * 2.3) * 0.4; c.p[1] = c.home[1] + Math.sin(ph * 1.9) * 0.6 + Math.abs(Math.sin(ph * 5)) * 0.2; c.p[2] = c.home[2] + Math.cos(ph * 0.6) * 2.2; }
+      if (c.kind === 0) {   // fluttery loops round a home that itself wanders slowly over the meadow
+        if (c.drift !== undefined) { c.drift += (Math.random() - 0.5) * dt * 1.5; c.home[0] += Math.cos(c.drift) * dt * 0.5; c.home[2] += Math.sin(c.drift) * dt * 0.5; }
+        c.p[0] = c.home[0] + Math.sin(ph * 0.7) * 2.2 + Math.sin(ph * 2.3) * 0.4; c.p[1] = c.home[1] + Math.sin(ph * 1.9) * 0.6 + Math.abs(Math.sin(ph * 5)) * 0.2; c.p[2] = c.home[2] + Math.cos(ph * 0.6) * 2.2;
+      }
       else if (c.kind === 1) { const v = c.vel; c.p[0] += v[0] * dt; c.p[2] += v[2] * dt; if (c.flock) { c.p[0] += Math.sin(ph * 0.8) * dt * 3; c.p[1] += Math.sin(ph * 1.3) * dt * 2; c.p[2] += Math.cos(ph * 0.7) * dt * 3; } }
       else if (c.kind === 2) { c.p[0] = c.home[0] + Math.sin(ph * 1.7) * 5 + Math.sin(ph * 6.1) * 0.6; c.p[1] = c.home[1] + Math.sin(ph * 2.9) * 1.5; c.p[2] = c.home[2] + Math.cos(ph * 1.3) * 5; }
       else if (c.kind === 3) { c.vel[1] -= 14 * dt; c.p[0] += c.vel[0] * dt; c.p[1] += c.vel[1] * dt; c.p[2] += c.vel[2] * dt; if (c.p[1] < c.water && c.vel[1] < 0) { g.particles?.burst?.(c.p[0], c.water, c.p[2], 0xb8d4f0, 6, 0.1); return false; } }

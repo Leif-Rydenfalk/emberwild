@@ -31,8 +31,20 @@ test('a stack of individuals: warm and fresh counted per unit (never stale), the
   const S = txt(T.stateLines(st, ITEMS[id], { now }));
   assert.match(S, /4 still steaming · 2 fresh/); assert.ok(!/stale|spoiled|rotten/.test(S), 'food never goes off');
   const R = T.runLines(st, ITEMS[id], { now });
-  assert.match(R[0].text, /First \(×4\)/); assert.match(txt(R), /still steaming/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /alive with green/);
-  assert.match(txt(R), /\+1 more kind below/);
+  assert.match(R[0].text, /First of 3 \(×4\)/); assert.match(txt(R), /still steaming/); assert.match(txt(R), /Next \(×2\)/); assert.match(txt(R), /alive with green/);
+  assert.match(txt(R), /Shift \+ wheel/);
+  // browsed like books (Leif): ctx.look shows the 3rd unit group in full
+  assert.match(T.runLines(st, ITEMS[id], { now, look: 2 })[0].text, /3 of 3 \(×3\)/);
+});
+
+test('lore on everything: remains tell their origin and level in words, crafted enchantments and shelf books are told, no "charged" label', () => {
+  const e = { v: 1, o: 'remains', t: 3, a: { dark: 0.03 }, q: 1, from: 'from a warlord in the deep', w: 'restless, proud' };
+  const L = txt(T.itemLines({ id: B.bone, n: 1, ess: e }, ITEMS[B.bone]));
+  assert.match(L, /From a warlord in the deep; restless, proud/); assert.ok(!/\d/.test(L.replace(/[×]\d+/g, '')), 'no numbers in the lore');
+  assert.ok(!/charged/i.test(txt(T.itemLines({ id: B.bone, n: 1, ess: { v: 1, o: 'charged', t: 1, a: { dark: 0.01 } } }, ITEMS[B.bone]))));
+  assert.match(txt(T.itemLines({ id: B.iron_ingot, n: 1 }, ITEMS[B.iron_ingot])), /Smelted out of ore/);
+  assert.match(txt(T.itemLines({ id: B.stick, n: 1, ench: { keen: 1 }, cench: { keen: 1 } }, ITEMS[B.stick])), /enchanted where it was made/);
+  assert.match(txt(T.itemLines({ id: B.bookshelf, n: 1, books: [{ id: B.enchanted_book, n: 1, ench: { keen: 3 } }] }, ITEMS[B.bookshelf])), /holds 1 book of its own/);
 });
 
 test('a container: take-out order, the first two in full (title, category, rarity, quality, effects), then a count by kind', () => {

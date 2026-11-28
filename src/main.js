@@ -1,5 +1,6 @@
 // Emberwild: game loop, input, interaction (mine/place/use/attack), block entities, portals,
 // random ticks, commands, saving.
+import { endGatewayTick } from './systems/end_gateway.js';
 import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
@@ -52,7 +53,7 @@ import { LORE } from './story.js';
 import { ModHost } from './mods.js';
 import { migrateCheats } from './cheats.js';
 import { installDevkit } from './devkit.js';   // in-game editor (B), devtools (F4), the Mods screen (src/editor, src/devtools)
-import { SMELT, FUEL, registerLogSmelting, finalizeRecipes } from './recipes.js';
+import { SMELT, FUEL, registerLogSmelting, finalizeRecipes, smeltSource } from './recipes.js';
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (tools, weapons, armour)
 import { damageBonus, keepsArrow, arrowKnock, waterDigMul, gentleDrop, mendWithXp, sweepShare, countBookshelves, migrateStack, migrateStacks, smeltXp } from './enchant.js';
 import { PICKUP_HOOKS, spawnXp } from './xporbs.js';
@@ -1380,7 +1381,8 @@ class Game {
       if (be.type !== 'kiln' || !k.startsWith(prefix)) continue;
       const [x, y, z] = k.slice(prefix.length).split(',').map(Number);
       if (!this.world.loadedAt(x, z, y)) continue;
-      const [inp, fuel, out] = be.slots;
+      const [inp0, fuel, out] = be.slots;
+      const src = smeltSource(inp0), inp = src?.st;   // a bundle of ores smelts its top ore (recipes.js smeltSource)
       const res = inp && SMELT[inp.id];
       const canOut = res && (!out || (out.n < 64 && joinsOutput(out, res)));   // essence and the forge's power travel through the kiln (src/magic/essence.js); different ones never merge
       if (be.burn > 0) be.burn--;
@@ -1392,7 +1394,7 @@ class Game {
         if (++be.progress >= 200) {
           be.progress = 0;
           addSmelted(be, 2, res, inp);   // the top input item's own essence goes into its product
-          inp.n--; if (!inp.n) be.slots[0] = null;
+          if (!src.take()) be.slots[0] = null;
           be.made = (be.made || 0) + 1;
           this.events.emit('smelt', res, 1);
           be.xp = (be.xp || 0) + smeltXp(ITEMS[res]?.name);   // classic per-item XP, paid when the output is taken (ui.js kilnScreen)
@@ -1670,6 +1672,7 @@ class Game {
   }
   tickPortal() {
     const p = this.player, w = this.world;
+    if (endGatewayTick(this)) return;   // End gateways (src/systems/end_gateway.js)
     const ids = [w.get(p.pos.x, p.pos.y + 0.2, p.pos.z), w.get(p.pos.x, p.pos.y + 1, p.pos.z)];
     const portal = ids.find(b => b === B.ember_portal || b === B.void_portal);
     if (!portal) { p.portalTime = 0; p.portalCooldown = 0; return; }

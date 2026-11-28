@@ -2,12 +2,17 @@
 // as a main-thread fallback when no worker starts. A tile is a T x T grid of exact worldgen samples
 // (WorldGen.lodSample) packed as RGBA32F texels: r = surface top (h + 1), g = water top or -1,
 // b = colour packed 0xRRGGBB, a = flags (bit 0 ice, a >> 1 = the surface block's light level). The GPU builds all geometry from it (src/lod.js).
+// Instant far view: every queued tile first gets a preview (one sample per PV texels, bilinear between: ~16x
+// cheaper, the whole horizon in well under a second), then the exact tile replaces it (lod.js cross-fades the
+// layers). Finished tiles and structure summaries are kept in IndexedDB (seed + GEN_VERSION), so a world
+// revisited shows its far terrain and castles at once.
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels } from './lod/structures.js';
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
+export const PV = 4;                       // preview: one exact sample per PV texels (17 x 17 of 67 x 67)
 const H = WG.WORLD_H || WG.CH || 128, SEA = WG.SEA ?? 62;
 const SNOW = SEA + (H - SEA) * 0.55;       // snow line (above it flat ground turns white)
 const ROCK = [0.5, 0.52, 0.56], SNOWC = [0.93, 0.96, 1.0];
@@ -144,29 +149,140 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   return { data, minY, maxY, ms: performance.now() - t0 };
 }
 
+// Preview tile: exact samples at every PV-th texel (plus the last), the texels between filled bilinearly in
+// height and colour (water: the nearest sample's water top, the ground never above it), snow / rock from the
+// sampled points. Same texel layout as sampleSteps, so the GPU draws it like any tile; lod.js fades the exact
+// tile in over it when it arrives. ~1/16 of the work of a full tile.
+export function samplePreview(sample, x0, z0, size, box) {
+  const t0 = performance.now();
+  const s = size / N, G = T, off = box ? 0.5 : 0;
+  const P = [];                               // sampled texel indices along one axis: 0, PV, 2PV ... G-1
+  for (let i = 0; i < G - 1; i += PV) P.push(i); P.push(G - 1);
+  const M = P.length, hh = new Float32Array(M * M), ww = new Float32Array(M * M), rgb = new Float32Array(M * M * 3), icy = new Uint8Array(M * M), glw = new Uint8Array(M * M), lift = new Float32Array(M * M);
+  for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) {
+    const q = sample(x0 + (P[a] - 1 + off) * s, z0 + (P[b] - 1 + off) * s), k = b * M + a;
+    let h = q.h;
+    const wet = q.water > q.h;
+    if (wet && h > q.water - 1) h = q.water - 1;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet || s < 8 ? 0 : q.canopy || 0;
+    rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
+  }
+  // colour tweaks as the full tile (slope rock, snow) at the sampled points
+  for (let b = 0; b < M; b++) for (let a = 0; a < M; a++) {
+    const k = b * M + a, ka = a > 0 ? k - 1 : k, kb = a < M - 1 ? k + 1 : k, kc = b > 0 ? k - M : k, kd = b < M - 1 ? k + M : k;
+    const sl = Math.hypot((hh[kb] - hh[ka]) / Math.max(1, (P[Math.min(M - 1, a + 1)] - P[Math.max(0, a - 1)]) * s), (hh[kd] - hh[kc]) / Math.max(1, (P[Math.min(M - 1, b + 1)] - P[Math.max(0, b - 1)]) * s));
+    const rock = Math.min(1, Math.max(0, (sl - 0.9) * 1.2)), snow = Math.min(1, Math.max(0, (hh[k] - SNOW) / 6)) * Math.max(0, 1 - Math.max(0, sl - 1.1) * 1.5), dark = 1 - Math.min(0.25, sl * 0.1);
+    let r = rgb[k * 3], g = rgb[k * 3 + 1], c = rgb[k * 3 + 2];
+    r += (ROCK[0] - r) * rock; g += (ROCK[1] - g) * rock; c += (ROCK[2] - c) * rock;
+    r += (SNOWC[0] - r) * snow; g += (SNOWC[1] - g) * snow; c += (SNOWC[2] - c) * snow;
+    rgb[k * 3] = r * dark; rgb[k * 3 + 1] = g * dark; rgb[k * 3 + 2] = c * dark;
+    lift[k] *= 1 - rock;
+  }
+  const data = new Float32Array(G * G * 4);
+  let minY = 1e9, maxY = -1e9;
+  // bilinear fill: texel i lies between sampled columns P[a] and P[a+1]
+  const seg = new Int16Array(G), fr = new Float32Array(G);
+  for (let i = 0, a = 0; i < G; i++) { while (a < M - 2 && P[a + 1] <= i) a++; seg[i] = a; fr[i] = (i - P[a]) / (P[a + 1] - P[a]); }
+  for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+    const a = seg[i], b = seg[j], u = fr[i], v = fr[j], k00 = b * M + a, k10 = k00 + 1, k01 = k00 + M, k11 = k01 + 1;
+    const w00 = (1 - u) * (1 - v), w10 = u * (1 - v), w01 = (1 - u) * v, w11 = u * v;
+    let h = hh[k00] * w00 + hh[k10] * w10 + hh[k01] * w01 + hh[k11] * w11 + lift[k00] * w00 + lift[k10] * w10 + lift[k01] * w01 + lift[k11] * w11;
+    const r = rgb[k00 * 3] * w00 + rgb[k10 * 3] * w10 + rgb[k01 * 3] * w01 + rgb[k11 * 3] * w11;
+    const g = rgb[k00 * 3 + 1] * w00 + rgb[k10 * 3 + 1] * w10 + rgb[k01 * 3 + 1] * w01 + rgb[k11 * 3 + 1] * w11;
+    const c = rgb[k00 * 3 + 2] * w00 + rgb[k10 * 3 + 2] * w10 + rgb[k01 * 3 + 2] * w01 + rgb[k11 * 3 + 2] * w11;
+    const kn = u < 0.5 ? (v < 0.5 ? k00 : k01) : (v < 0.5 ? k10 : k11);   // nearest sample: water, ice, glow
+    const w = ww[kn];
+    if (w >= 0 && h > w - 0.12) h = w - 0.12;
+    const o = (j * G + i) * 4;
+    data[o] = h; data[o + 1] = w; data[o + 2] = c8(r) * 65536 + c8(g) * 256 + c8(c); data[o + 3] = icy[kn] + 2 * glw[kn];
+    const top = Math.max(h, w);
+    if (h < minY) minY = h; if (top > maxY) maxY = top;
+  }
+  // peaks between samples are missed: a margin so the frustum box still holds them
+  return { data, minY: minY - s * 0.5, maxY: maxY + Math.min(40, s * 2), ms: performance.now() - t0 };
+}
+
+// ---------- tile cache (IndexedDB, worker side) ----------
+// one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
+// { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
+// Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
+const CACHE_V = 2, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
+function openCache() {
+  if (db || dbTried || !cacheOn) return Promise.resolve(db);
+  dbTried = true;
+  return new Promise((res) => {
+    try {
+      const rq = indexedDB.open('ew-lod', 1);
+      rq.onupgradeneeded = () => { const d = rq.result; if (!d.objectStoreNames.contains('tiles')) d.createObjectStore('tiles'); if (!d.objectStoreNames.contains('structs')) d.createObjectStore('structs'); };
+      rq.onsuccess = () => {
+        db = rq.result; db.onversionchange = () => { db.close(); db = null; cacheOn = false; };
+        try {   // bounded: when the store has grown past the cap, start over (the current world refills in seconds)
+          const c = db.transaction('tiles', 'readonly').objectStore('tiles').count();
+          c.onsuccess = () => { if (c.result > CACHE_CAP) for (const s of ['tiles', 'structs']) { try { db.transaction(s, 'readwrite').objectStore(s).clear(); } catch { /* best effort */ } } };
+        } catch { /* best effort */ }
+        res(db);
+      };
+      rq.onerror = rq.onblocked = () => { cacheOn = false; res(null); };
+    } catch { cacheOn = false; res(null); }
+  });
+}
+function cacheGet(store, key) {
+  return openCache().then(d => new Promise((res) => {
+    if (!d) return res(undefined);
+    try { const rq = d.transaction(store, 'readonly').objectStore(store).get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(undefined); } catch { res(undefined); }
+  }));
+}
+function cachePut(store, key, val) {
+  openCache().then(d => { if (!d) return; try { d.transaction(store, 'readwrite').objectStore(store).put(val, key); } catch { /* quota: fine */ } });
+}
+
 // ---------- worker side ----------
 const IS_WORKER = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
 if (IS_WORKER) {
-  // terrain jobs run whole; structure jobs run in ~30 ms slices and give way to any terrain job that arrives
-  // pause: 'all' until the near world is playable, 'struct' while chunk streaming is busy (set by lod.js)
-  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false };
+  // Terrain jobs never wait (Leif saw sky holes while walking: the old pause stopped the tiles under unready
+  // columns exactly when they were needed); within them every preview comes before any exact tile. Structure
+  // jobs run in ~30 ms slices, give way to any terrain job, and pause while chunk streaming is busy or the
+  // near world is not yet playable (pause.all / pause.struct, set by lod.js).
+  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null;
   const post = (m, tr) => self.postMessage(m, tr);
-  const step = () => {
-    busy = false;
-    if (!gen || pause.all) return;
-    const t0 = performance.now();
-    const ti = queue.findIndex(j => !j.struct);
+  const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
+  const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
+  const step = async () => {
+    busy = true;
+    const next = () => { busy = false; kick(); };
+    if (!gen) { busy = false; return; }
+    let ti = queue.findIndex(j => !j.struct && j.pv);
+    if (ti < 0) ti = queue.findIndex(j => !j.struct);
     if (ti >= 0) {
-      const job = queue.splice(ti, 1)[0];
-      try {
-        const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
-        post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
-      } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
-      return kick();
+      const job = queue[ti];
+      const ck = ckey(job);
+      const hit = job.pv && ck ? await cacheGet('tiles', ck) : undefined;   // the cache is asked once per tile, before its preview
+      if (job.epoch !== epoch) { drop(job); return next(); }
+      if (hit && hit.d && hit.d.length === T * T * 4) {
+        drop(job);
+        post({ t: 'tile', key: job.key, epoch: job.epoch, data: hit.d, minY: hit.minY, maxY: hit.maxY, ms: 0, cached: true }, [hit.d.buffer]);
+      } else if (job.pv) {
+        job.pv = false;
+        try { const p = samplePreview(sampler(gen, job.dim), job.x, job.z, job.size, job.box); post({ t: 'tile', key: job.key, epoch: job.epoch, preview: true, ...p }, [p.data.buffer]); }
+        catch (err) { drop(job); post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }
+      } else {
+        drop(job);
+        try {
+          const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
+          if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY });
+          post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
+        } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
+      }
+      return next();
     }
-    if (pause.struct) return;                         // chunk streaming first: structure work waits (mid-job too)
+    if (pause.all || pause.struct) { busy = false; return; }            // chunk streaming first: structure work waits (mid-job too)
+    const t0 = performance.now();
     if (!cur) {
-      const job = queue.shift(); if (!job) return;
+      const job = queue.shift(); if (!job) { busy = false; return; }
+      const ck = ckey(job), hit = ck ? await cacheGet('structs', ck) : undefined;
+      if (job.epoch !== epoch) return next();
+      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: false, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); return next(); }
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
       const s = job.size / N, it = (function* () {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
@@ -180,20 +296,29 @@ if (IS_WORKER) {
         if (tb) { const o = new Float32Array((boxes?.length || 0) + tb.length); if (boxes) o.set(boxes); o.set(tb, boxes?.length || 0); boxes = o; }
         return { boxes, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
       })();
-      cur = { job, it, t0 };
+      cur = { job, it, t0, ck };
     }
     try {
       let r;
       while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
-      if (r.done) { const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null; post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more: !!r.value?.more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null; }
+      if (r.done) {
+        const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
+        if (!more && cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice() });
+        post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null;
+      }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
-    kick();
+    next();
   };
-  const kick = () => { if (!busy && !pause.all && (queue.findIndex(j => !j.struct) >= 0 || (!pause.struct && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
+  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && !pause.struct && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
-    if (m.t === 'init') { cur = null; if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); } epoch = m.epoch; queue = []; }   // far terrain over and round an imported world
+    if (m.t === 'init') {
+      cur = null;
+      if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
+      epoch = m.epoch; queue = [];
+      pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
+    }
     else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };

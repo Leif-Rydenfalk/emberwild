@@ -97,6 +97,15 @@ uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills 
 // quality from the adaptive optimizer (0 phone/low: no contact shadows, stepped light; 1 high; 2 ultra)
 uniform vec3 keyDir, keyRad, skyTop, skyHor;
 uniform float tier;
+// Classic+ (Performance path, sky.js feed): cq = the cheap-lighting tier 0 phone / 1 M1 default / 2 high (texel-smooth
+// sky + block light, 4/8-step contact shadow, cloud shadows); stormHere = the storm front over the camera, so cloud
+// shadows skip the per-pixel front noise. QT = whichever tier gate this compile uses.
+uniform float cq, stormHere;
+#ifdef CLASSIC
+#define QT cq
+#else
+#define QT tier
+#endif
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
 ${CLOUD_FIELD}
 uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable pixel wave normals
@@ -212,6 +221,9 @@ float vibShadow(float myDist){
 }   // > 0: blade plants within this distance are drawn by grass.js; their crossed planes fade in beyond
 ${TONE_GLSL}
 float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// 4x4 ordered (Bayer) dither threshold 0..1 for this pixel: pixel-art fades (leaf far-fill, chunk hand-over)
+const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
 vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, skyTop, pow(t, 0.7)) + fogSun * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35; }
 uniform sampler2D tintMap;   // rows 0..1023 grass/foliage tint, 1024.. biome water tint (worker.js tintGrid)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
@@ -279,7 +291,7 @@ void main() {
   vec2 uv = vUv;
   float an = vAn;
   vec4 lt = vLt; float sh = vSh;
-  float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0; vec2 hg = vec2(0.0);   // hg: texture height gradient (derived normal map)
+  float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0; vec3 blkS = vec3(-1.0); vec2 hg = vec2(0.0);   // hg: texture height gradient (derived normal map); skyS / blkS: texel-smoothed light
 #ifdef LV
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
@@ -321,6 +333,15 @@ void main() {
       for (int i = 0; i < 3; i++) if (i < (k & 3)) f = vec2(1.0 - f.y, f.x);
       if ((k & 4) != 0) f.x = 1.0 - f.x;
     }
+    // portal surfaces (anim 4 ember, 5 void): the painted vortex turns about the tile centre and a second, counter-
+    // turning copy drifts over it, both snapped to the tile's texels (pixel art in motion), with a slow breathing swirl
+    if (an > 3.5 && an < 5.5) {
+      float spd = an < 4.5 ? 0.55 : -0.22, ang = time * spd, cs = cos(ang), sn = sin(ang);
+      vec2 pf = f - 0.5; pf += 0.05 * sin(pf.yx * 9.0 + time * 1.7);                           // swirl distortion
+      vec2 f1 = fract(vec2(pf.x * cs - pf.y * sn, pf.x * sn + pf.y * cs) + 0.5 + time * vec2(0.03, 0.02));
+      vec2 f2 = fract(vec2(pf.x * cs + pf.y * sn, -pf.x * sn + pf.y * cs) * 0.8 + 0.5 - time * vec2(0.02, 0.035));
+      f = (floor(f1 * 16.0) + 0.5) / 16.0; fo = (floor(f2 * 16.0) + 0.5) / 16.0;             // fo: the second layer's texel (sampled below)
+    }
     uv = atlasUV(tile, f);
 #if !defined(MOBILE) && !defined(CLASSIC)
     // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
@@ -347,21 +368,25 @@ void main() {
     float ao = mix(1.0, mix(mix(aoc(F, -T1, -T2), aoc(F, T1, -T2), q), mix(aoc(F, -T1, T2), aoc(F, T1, T2), q), w), aoK);
     float shade = N.y > 0 ? 1.0 : N.y < 0 ? 0.5 : N.x != 0 ? 0.62 : 0.8;
     sh = shade * ao; aoF = ao; Nf = vec3(N);
-#if !defined(MOBILE) && !defined(CLASSIC)
-    if (tier > 0.5 && vFog < 64.0) {   // near terrain only: far pixels are many and the detail is sub-pixel there
-      // smooth sky light across the face: bilinear toward the neighbouring cells' light at atlas-texel steps
-      // (pixel-art gradient instead of hard per-block steps); solid neighbours take the centre value
+#ifndef MOBILE
+    if (QT > 0.5 && vFog < 64.0) {   // near terrain only: far pixels are many and the detail is sub-pixel there (Classic+: cq)
+      // smooth sky AND block light across the face: bilinear toward the neighbouring cells' light at atlas-texel steps
+      // (pixel-art gradient instead of hard per-block steps; a torch's pool falls off smoothly in 1/16-block pixels);
+      // solid neighbours take the centre value
       vec2 d = vec2(q, w) - 0.5;
       ivec3 o1 = d.x < 0.0 ? -T1 : T1, o2 = d.y < 0.0 ? -T2 : T2;
       vec4 va = floor(texelFetch(lightVol, LB + F + o1, 0) * 255.0 + 0.5), vb = floor(texelFetch(lightVol, LB + F + o2, 0) * 255.0 + 0.5), vc = floor(texelFetch(lightVol, LB + F + o1 + o2, 0) * 255.0 + 0.5);
       float s0 = lt.x, sa = va.b > 127.5 ? s0 : floor(va.r / 16.0) / 15.0, sb = vb.b > 127.5 ? s0 : floor(vb.r / 16.0) / 15.0, sc = vc.b > 127.5 ? (sa + sb) * 0.5 : floor(vc.r / 16.0) / 15.0;
       float fx = abs(d.x), fy = abs(d.y);
       skyS = mix(mix(s0, sa, fx), mix(sb, sc, fx), fy);
+      vec3 b0 = lt.yzw, ba = va.b > 127.5 ? b0 : vec3(mod(va.r, 16.0), floor(va.g / 16.0), mod(va.g, 16.0)) / 15.0, bb = vb.b > 127.5 ? b0 : vec3(mod(vb.r, 16.0), floor(vb.g / 16.0), mod(vb.g, 16.0)) / 15.0;
+      vec3 bc = vc.b > 127.5 ? (ba + bb) * 0.5 : vec3(mod(vc.r, 16.0), floor(vc.g / 16.0), mod(vc.g, 16.0)) / 15.0;
+      blkS = mix(mix(b0, ba, fx), mix(bb, bc, fx), fy);
       // voxel contact shadow: march toward the key light through this section's occupancy (the light volume
       // holds the section plus 2 cells around it), from the texel's own position, 4 (high) or 8 (ultra) steps
       if (lt.x > 0.8 && dot(Nf, keyDir) > 0.0 && vFog < 40.0 && vibOn < 0.5) {   // the Vibrant path traces real shadows instead
         vec3 o = floor((vP0 - org) * 16.0) / 16.0 + 1.0 / 32.0 + Nf * 0.02;
-        int steps = tier > 1.5 ? 8 : 4;
+        int steps = QT > 1.5 ? 8 : 4;
         for (int i = 1; i <= 8; i++) {
           if (i > steps) break;
           ivec3 cc = ivec3(floor(o + keyDir * (float(i) * 0.75)));
@@ -377,7 +402,14 @@ void main() {
 #ifdef LV
   // fast leaves far away: canopies keep their mass (the atlas has no mipmaps, so far gaps flicker); holes fill
   // with the darkest leaf tone (tinted below like the leaf). Near: real alpha-tested gaps.
-  if (tiled && (flags & 8) != 0 && t.a < 0.3 && (leafFast > 0.5 || vFog > mix(16.0, 40.0, min(tier, 1.0)))) t = vec4(vec3(0.075, 0.085, 0.06), 1.0);
+  // far-fill ramps in by distance with a 4x4 ordered dither (16 -> 48 blocks; everywhere when leaves are 'fast'), so a
+  // canopy never pops from cutout to solid; the fill is the tile's own darkest tone (two inner texels, darkened)
+  if (tiled && (flags & 8) != 0 && t.a < 0.3) {
+    float fillK = leafFast > 0.5 ? 1.0 : smoothstep(16.0, 48.0, vFog);
+    if (fillK > bayer4(gl_FragCoord.xy)) { vec3 d1 = texture2D(atlas, atlasUV(tile, vec2(0.53, 0.47))).rgb, d2 = texture2D(atlas, atlasUV(tile, vec2(0.28, 0.72))).rgb; t = vec4(min(d1, d2) * 0.42, 1.0); }
+  }
+  // portal: the counter-turning second layer blended over the first (fo set above), a brighter, breathing eye
+  if (an > 3.5 && an < 5.5 && tiled) { vec4 t2 = texture2D(atlas, atlasUV(vTile, fo)); t = mix(t, t2, 0.45); t.a = max(t.a, t2.a) * (0.82 + 0.18 * sin(time * 2.1 + vP0.y * 1.3)); }
 #endif
   if (t.a < 0.08) discard;
 #ifdef DEPTHONLY
@@ -433,7 +465,7 @@ void main() {
   lt = mix(lt, 1.0 - (1.0 - lt) * (1.0 - lt) * (1.0 - lt), bright * 0.55 * softLight);
   float skyL = skyS >= 0.0 ? skyS : lt.x;
   float skyV = skyL * skyL * skyL;                            // sky visibility: occlusion matters (shade and interiors darker)
-  vec3 blk = lt.yzw;
+  vec3 blk = blkS.x >= 0.0 ? blkS : lt.yzw;   // texel-smoothed block light where the smoothing ran (QT > 0, near)
   // the surface point snapped to the texture's texel grid on the face plane: all local light resolves in crisp
   // 1/16-block pixels (no smooth circles)
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
@@ -482,10 +514,15 @@ void main() {
 #endif
   if (vib) sunVis = mix(vibShadow(vFog), sunVis, smoothstep(48.0, 60.0, vFog)) * smoothstep(0.05, 0.35, skyL);
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
-  if (CLASSIC_OFF && cshadow > 0.0 && tier > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
+  if (cshadow > 0.0 && QT > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
     vec2 cc = floor(vec2(cp.x + cdrift, cp.y) / 12.0);
-    if (cellDensity(cmask, cc) > ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42) sunVis *= 1.0 - cshadow;   // the live field (sky.js CLOUD_FIELD)
+#ifdef CLASSIC
+    float ccv = ccover - stormHere * 0.42;   // Classic+: the front over the camera (sky.js), no per-pixel front noise
+#else
+    float ccv = ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42;   // the live field (sky.js CLOUD_FIELD)
+#endif
+    if (cellDensity(cmask, cc) > ccv) sunVis *= 1.0 - cshadow;
   }
 #ifdef LV
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
@@ -557,6 +594,8 @@ void main() {
   if (an > 2.5) {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
     c = t.rgb * (an > 5.5 ? 2.4 : 3.2) * pulse;   // emissive: HDR, a small glow on the flame itself (lava, large and bright, still blooms most)
+    // portals (4 ember, 5 void): the bright filaments and the eye breathe past white so the glow pass picks them up
+    if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (2.5 + 1.5 * sin(time * 2.1 + vWorld.y * 1.3)); }
   }
   float alpha = t.a * alphaMul;
   // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach
@@ -620,7 +659,7 @@ export class World {
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
-    this.viewFirst = /[?&]viewfirst=1/.test(globalThis.location?.search || '') ? true : false;   // opt-in (?viewfirst=1) until its scoring is rebalanced: it fills a turn faster but leaves more holes while walking
+    this.viewFirst = !/[?&]viewfirst=0/.test(globalThis.location?.search || '');   // default since v0.53 (continuous off-screen cost; walkbench m1: ahead 97.8 %, turn fill 0.59 s); ?viewfirst=0 = the v0.51 order
     this._jid = 0; this.out = new Map(); this.deferred = new Set();   // columns with a merged re-mesh waiting (job)   // job id -> { k: column key, w: worker, t } (job)
     this.tileOwner = new Map();         // '4x4 tile' -> worker index (jobWorker)
     this.fluidJobs = new Map();         // column -> sections touched by fluid flow this frame (setMany, flushed in pump)
@@ -697,6 +736,7 @@ export class World {
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      cq: { value: 1 }, stormHere: { value: 0 },   // Classic+ lighting tier and the storm front over the camera (sky.js feed)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
@@ -833,7 +873,10 @@ export class World {
   // imported: { world, cols } for a world imported from a classic save (src/mcimport), else null
   init(seed, extraBlocks, imported = null) {
     this.seed = seed;
-    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    // generation cache (src/gencache.js): seed + GEN_VERSION + build, LRU 300 MB desktop / 100 MB phone; ?gencache=0 off
+    const gcOff = /[?&]gencache=0/.test(globalThis.location?.search || '');
+    const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, genCache, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
     this._replay.clear();
     this.worker.postMessage(this._initMsg);
   }
@@ -994,6 +1037,41 @@ export class World {
       if (held) this.respawnWorker(w); else w._heard = now - 20000;   // idle and quiet: ask again in 10 s
     }
   }
+  // generation statistics (F3 and perf samples): per worker queue / in flight / job ms, the generation split per
+  // generated section (terrain, caves, flora, ores, structures, plan), plan reuse, first visits vs revisits, view fill
+  genStats() {
+    const ws = this.stats.wstat || [], outN = new Map();
+    for (const o of this.out.values()) outN.set(o.w, (outN.get(o.w) || 0) + 1);
+    const per = this.workers.map((w, i) => ({ q: ws[i]?.pending ?? null, out: outN.get(w) || 0, jobMs: ws[i]?.jobMs ?? null, secMs: ws[i]?.secMs ?? null, gens: ws[i]?.gens ?? 0, mb: ws[i]?.mb ?? null }));
+    const split = {}, plan = { calls: 0, fresh: 0 }, visit = { first: 0, firstMs: 0, re: 0, reMs: 0 };
+    let gens = 0;
+    for (const w of ws) if (w) {
+      gens += w.gens || 0;
+      for (const k in w.gpMs || {}) split[k] = (split[k] || 0) + w.gpMs[k];
+      plan.calls += w.plan?.calls || 0; plan.fresh += w.plan?.fresh || 0;
+      const v = w.visit; if (v) { visit.firstMs += v.firstMs * v.first; visit.first += v.first; visit.reMs += v.reMs * v.re; visit.re += v.re; }
+    }
+    for (const k in split) split[k] = gens ? +(split[k] / gens).toFixed(2) : 0;
+    if (visit.first) visit.firstMs = +(visit.firstMs / visit.first).toFixed(1); if (visit.re) visit.reMs = +(visit.reMs / visit.re).toFixed(1);
+    const cache = { hits: 0, miss: 0, bytes: null }; for (const w of ws) if (w?.cache) { cache.hits += w.cache.hits; cache.miss += w.cache.miss; if (w.cache.bytes != null) cache.bytes = w.cache.bytes; cache.on = w.cache.on; }
+    return { per, split, gens, cache, plan: { calls: plan.calls, reuse: plan.calls ? +(1 - plan.fresh / plan.calls).toFixed(3) : null }, visit, fillMs: this.stats.fillMs ?? null, fillMax: this.stats.fillMax ?? null };
+  }
+  // F3 lines (src/ui.js debug overlay)
+  genStatsHTML() {
+    const g = this.genStats(), f = (v) => v == null ? '·' : v;
+    const per = g.per.map((p, i) => `w${i} q${f(p.q)}/${p.out} ${f(p.jobMs)}ms ${f(p.mb)}MB`).join(' &nbsp; ');
+    const split = Object.entries(g.split).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + ' ' + v).join(' · ');
+    return `<br>Gen: ${per}<br>ms/section: ${split || '·'} (${g.gens} in 10 s) &nbsp; plan reuse ${g.plan.reuse == null ? '·' : Math.round(g.plan.reuse * 100) + '%'} &nbsp; cache ${g.cache.on ? g.cache.hits + ' hit / ' + g.cache.miss + ' miss' + (g.cache.bytes != null ? ' ' + Math.round(g.cache.bytes / 1e6) + ' MB' : '') : 'off'}<br>` +
+      `jobs: new ${g.visit.first} (${g.visit.firstMs} ms) revisit ${g.visit.re} (${g.visit.reMs} ms) &nbsp; view fill ${g.fillMs == null ? '·' : (g.fillMs / 1000).toFixed(2) + ' s'} &nbsp; edit ${this.stats.editMs == null ? '·' : Math.round(this.stats.editMs) + ' ms'} instant ${this.stats.instantMs == null ? '·' : this.stats.instantMs.toFixed(2) + ' ms'}`;
+  }
+  // time to fill the view: from the first second with a hole in view until there is none (checked twice a second)
+  fillTick(now) {
+    if (now - (this._fillT || 0) < 500 || !this.game.camera) return; this._fillT = now;
+    if (this.game.player?.frozen) return;
+    const h = this.holes();
+    if (h && !this._holeSince) this._holeSince = now;
+    else if (!h && this._holeSince) { const ms = now - this._holeSince; this._holeSince = 0; this.stats.fillMs = Math.round(ms); this.stats.fillMax = Math.max(this.stats.fillMax || 0, Math.round(ms)); }
+  }
   // engine stats for the perf sample (src/perf.js): main-side map sizes and the workers' last 'wstat'
   perfSample() {
     const s = this.stats, ws = (s.wstat || []).filter(Boolean), sum = (k) => ws.reduce((a, w) => a + (w[k] || 0), 0), max = (k) => ws.reduce((a, w) => Math.max(a, w[k] || 0), 0);
@@ -1003,8 +1081,8 @@ export class World {
       pinned: this.pinned.size, modified: this.modified.size, editMs: s.editMsMax != null ? Math.round(s.editMsMax) : null, expired: s.expired || 0, respawns: s.respawns || 0,
       w: { secs: sum('secs'), meshed: sum('meshed'), mb: sum('mb'), mbMax: max('mb'), heapMB: max('heapMB') || null, pending: sum('pending'), pendingMax: max('pending'), colLists: sum('colLists'), pinned: max('pinned'), evicted: sum('evicted'),
         jobs: sum('jobs'), jobMs: max('jobMs'), secMs: max('secMs'), genMs: max('genMs'), mergeMs: max('mergeMs'), genColsLRU: max('genColsLRU') } };
+    out.gen = this.genStats(); s.fillMax = null;
     s.editMsMax = null;
-    for (const w of this.workers) w.postMessage({ t: 'wstat' });
     return out;
   }
   _noteEditTop(dim, cx, cy, cz, m) {
@@ -1314,7 +1392,7 @@ export class World {
     const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
-    this.watchdog(t0);
+    this.watchdog(t0); this.fillTick(t0);
     this.pinTick();
     for (const f of this.fluidJobs.values()) {   // fluid flow batched per column per frame
       const c = this.chunks.get(this.key(f.cx, f.cz)); if (!c) continue;
@@ -1531,12 +1609,12 @@ export class World {
     if (this.viewFirst === false) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) + (vis ? 0 : 24) - (ready ? 0 : 2) - Math.max(0, Math.min(3, dx * fx + dz * fz)); }   // v0.51 order (A/B: ?viewfirst=0)
     if (d2 <= 4.5) return d2 - 8;                                   // the ground around you, any side
     const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), base = Math.min(d2, ahead) - (ready ? 0 : 1);
-    if (vis) return base * (1.3 - 0.3 * cos);
+    if (vis) return base * (1.15 - 0.15 * cos);
     // off screen: a cost that grows with how far it is outside the view (radians past the frustum's half width), so a
     // near column just past the edge (shown by the next small turn or step) still beats far in-view ones, and behind
     // you comes last. The old buckets (+60 / +300 / +900) left the near sides unloaded while walking (holes).
     const out = Math.max(0, Math.acos(Math.max(-1, Math.min(1, cos))) - (this._hHalf ?? 0.9));
-    return base * (1.3 + 0.7 * out) + 10 + 40 * out;
+    return base * (1.15 + 0.5 * out) + 6 + 30 * out;
   }
   // jobs already queued in the workers follow the view: when the camera turns, their priority is sent again
   // (not cancelled), so what you now face is meshed before what you turned away from

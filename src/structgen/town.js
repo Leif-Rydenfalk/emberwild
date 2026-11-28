@@ -11,6 +11,7 @@ import { planCastle } from './castle.js';
 import { layout2d, M } from './layout2d.js';
 import { CLASS } from './params.js';
 import { buildType, fountain, well, marketStall, STALL_GOODS } from './buildings.js';
+import { plantGardens } from './garden.js';
 
 const CULTURE = { temperate: 'hearth', birch: 'hearth', north: 'reaver', dark: 'hush', desert: 'dune', savanna: 'dune', jungle: 'root', wet: 'mire' };
 // a burg (layout2d's contract) from a structure site; the world plan's burgs pass their own fields
@@ -232,6 +233,7 @@ export function planTown(site, T, seed) {
   // ---- rebuilding: scaffolds against some houses; dead towns: vines ----
   if (story.rebuilding) for (const h of houses) if (H(h.x0, 7, h.z0, P.seed) < 0.3 && h.floors) plan.op(h.x0 - 1, h.y, h.z0 - 1, h.x1 + 1, h.y + 8, h.z1 + 1, c => { for (let x = h.x0 - 1; x <= h.x1 + 1; x += 3) for (let q = 1; q <= 6; q++) c.soft(x, h.y + q, h.z0 - 1, q === 3 || q === 6 ? P.W.slab : P.W.fence); }, 2);
   if (!living && F.overgrow) for (const h of houses) if (H(h.x0, 9, h.z0, P.seed) < 0.4) vines(plan, h.x0 - 1, h.y + (h.fh || 4) - 1, h.z0 + 1, 2 + (H(h.x1, 1, h.z1, 3) < 0.5 ? 1 : 0));
+  plantGardens(plan, houses.filter(h => h.floors !== undefined), P, living, P.seed);
   plan.houses = houses; plan.palette = P;
   // ---- the town record for the economy (README Structures): role, box, door ----
   const buildings = houses.filter(h => h.floors !== undefined).map(h => ({ role: h.role, type: h.type, ward: h.ward, box: [h.x0, h.y, h.z0, h.x1, h.y + Math.max(1, h.floors) * (h.fh || 4) + 4, h.z1], door: [h.door, h.doorAt || null] }));

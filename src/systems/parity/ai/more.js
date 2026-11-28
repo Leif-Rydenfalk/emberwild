@@ -72,13 +72,26 @@ export const BODY = { space: 0.9, push: 0.02, stun: 4, headMax: 1.2 };
 function spacing(E, e) {   // mobs of a group keep a little apart instead of stacking in one spot
   for (const o of E.list) { if (o === e || o.dead || o.def?.fly) continue; const dx = e.pos.x - o.pos.x, dz = e.pos.z - o.pos.z, d = Math.hypot(dx, dz); if (d > 0 && d < BODY.space && Math.abs(e.pos.y - o.pos.y) < 1) { e.vel.x += dx / d * BODY.push; e.vel.z += dz / d * BODY.push; } }
 }
+// hunters outside the brain roles (raiders, bog bodies, the rest of the bestiary: hostile.js hunt() returns its
+// target as r.t) walk real paths to it instead of straight at a wall or fence: the shared nav (smoothed, so open
+// ground is a straight run), with its jump and stuck recovery; a step away (backing off, strafing) is kept
+const BRAIN_ROLES = new Set(['zombie', 'skeleton', 'spider', 'creeper', 'enderman', 'passive', 'folk', 'golem']);
+function chase(g, e, r) {
+  const t = r.t; if (!t?.pos || r.td < 1.5) return r;
+  const toward = (r.mx * (t.pos.x - e.pos.x) + r.mz * (t.pos.z - e.pos.z)) > 0;   // only a step toward the prey is replaced (not a back-off)
+  if (!toward) return r;
+  const n = navigate(g, e, t.pos.x, t.pos.y, t.pos.z);
+  if (n.jump && e.onGround) e.vel.y = 0.42;
+  return Object.assign({}, r, { mx: n.mx, mz: n.mz });
+}
 function wrapAll() {
   for (const [name, f] of Object.entries(AI)) {
     if (f.parityBody) continue;
     const fly = name === 'flyer' || name === 'fish';
     const w = (E, e, c) => {
       if (e.hurt > 10 - BODY.stun && !fly) { e.ai.spd = 1; f(E, e, c); return { mx: 0, mz: 0 }; }   // knocked back: let it fly a moment before steering again
-      const r = f(E, e, c);
+      let r = f(E, e, c);
+      if (r && r.t && !fly && e.def?.hostile && !BRAIN_ROLES.has(name) && !(e.raid || e.emp != null)) r = chase(c.game, e, r);
       if (name === 'fish' && ((c.game.ticks || 0) + (e.id || 0)) % SCHOOL.every === 0) school(E, e);
       if (!fly && ((c.game.ticks || 0) + (e.id || 0)) % 4 === 0) spacing(E, e);
       if (c.dist < 8 && !c.target && !e.def?.hostile) e.look = { x: c.game.player.pos.x, y: c.game.player.pos.y + 1.6, z: c.game.player.pos.z }; else if (c.target) e.look = { x: c.game.player.pos.x, y: c.game.player.pos.y + 1.6, z: c.game.player.pos.z }; else e.look = null;
@@ -91,12 +104,36 @@ function wrapAll() {
   if (pet && !pet.parityPack) {
     const wp = (E, e, c) => {
       if (e.type === 'greymaw' && !e.tamed && e.hurt === 9 && c.game.player) for (const o of E.list) if (o !== e && o.type === 'greymaw' && !o.tamed && !o.dead && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < BRAIN.alert) o.ai.angry = 400;
+      const ox = e.pos.x, oz = e.pos.z;
       const r = pet(E, e, c);
+      if (e.tamed && !e.sit) {
+        const g = c.game, p = g.player, ai = e.ai;
+        // the teleport (owner past 12 blocks): classic picks a free spot 2-3 blocks round the owner, never inside a block or in water
+        if (Math.hypot(e.pos.x - ox, e.pos.z - oz) > 4 && !petSpotOk(g, e, e.pos.x, e.pos.y, e.pos.z)) { const at = petSpot(g, e, p.pos); if (at) { e.pos.x = at[0]; e.pos.y = at[1]; e.pos.z = at[2]; e.prev?.copy?.(e.pos); } else { e.pos.x = ox; e.pos.z = oz; } }
+        // following the owner, or going for its foe: real paths round fences and houses
+        const t = ai.foe && !ai.foe.dead ? ai.foe : ai.follow ? p : null;
+        if (t && (r.mx || r.mz) && Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z) > 1.5) { const n = navigate(g, e, t.pos.x, t.pos.y, t.pos.z); if (n.jump && e.onGround) e.vel.y = 0.42; return { mx: n.mx, mz: n.mz }; }
+      }
       if (e.ai.angry > 0 && !e.tamed) { const p = c.game.player, n = navigate(c.game, e, p.pos.x, p.pos.y, p.pos.z); e.ai.spd = 1; if (n.jump && e.onGround) e.vel.y = 0.42; return { mx: n.mx, mz: n.mz }; }
       return r;
     };
     wp.parityPack = true; wp.parityBody = true; AI.pet = wp;
   }
+}
+// a spot a pet may land on: two free cells (its height), solid ground below, no liquid
+function petSpotOk(g, e, x, y, z) {
+  const get = cachedGet(g.world), prof = e.prof ||= profileOf(e), fx = Math.floor(x), fy = Math.floor(y + 0.01), fz = Math.floor(z);
+  const b = get(fx, fy, fz); if (b > 0 && BLOCKS[b]?.liquid) return false;
+  return standable(get, fx, fy, fz, { ...prof, swim: false, climb: false, wide: false });
+}
+export function petSpot(g, e, o) {
+  for (let k = 0; k < 10; k++) {
+    const dx = Math.floor(Math.random() * 7) - 3, dz = Math.floor(Math.random() * 7) - 3, dy = Math.floor(Math.random() * 3) - 1;
+    if (Math.abs(dx) < 2 && Math.abs(dz) < 2) continue;   // classic: not right on the owner
+    const x = Math.floor(o.x) + dx, y = Math.floor(o.y + 0.01) + dy, z = Math.floor(o.z) + dz;
+    if (petSpotOk(g, e, x + 0.5, y, z + 0.5)) return [x + 0.5, y, z + 0.5];
+  }
+  return null;
 }
 // head look: the head turns toward what the mob watches (within 70 degrees), the body follows slowly
 HOOKS.render.push((g) => {

@@ -38,8 +38,15 @@ export function passable(id, prof) {
 }
 const floorAt = (get, x, y, z) => { const f = tf(get(x, y - 1, z)); return (f & 4) !== 0 && (f & 1) === 0; };
 const climbable = (get, x, y, z) => (tf(get(x, y, z)) & 8) !== 0;
-// a cell the mob can stand in: feet free, head free, and something under it (or water to swim, or a wall to cling)
-export function standable(get, x, y, z, prof) {
+const headroom = (get, x, y, z, prof) => { for (let k = 0; k < prof.h; k++) if (!passAt(get, x, y + k, z, prof)) return false; return true; };
+// a cell the mob can stand in: feet free, head free, and something under it (or water to swim, or a wall to cling).
+// A wide mob (spiders, golems, ironhorns: wider than a block) stands on a 2x2 footprint: node (x, z) covers
+// x..x+1, z..z+1 (classic: the path node box is the entity's width rounded up), so it never aims a 1.4-wide
+// body at a 1-wide gap.
+const FP1 = [[0, 0]], FP2 = [[0, 0], [1, 0], [0, 1], [1, 1]];
+const fpOf = prof => (prof.wide ? FP2 : FP1);
+export const centreOff = prof => (prof?.wide ? 1 : 0.5);
+function standable1(get, x, y, z, prof) {
   for (let k = 0; k < prof.h; k++) if (!passable(get(x, y + k, z), prof)) return false;
   if (floorAt(get, x, y, z)) return true;
   if (prof.swim && liquidWater(get(x, y, z))) return true;
@@ -47,9 +54,17 @@ export function standable(get, x, y, z, prof) {
   if (prof.climb) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (tf(get(x + dx, y, z + dz)) & 64) return true;
   return false;
 }
+export function standable(get, x, y, z, prof) {
+  if (!prof.wide) return standable1(get, x, y, z, prof);
+  let ok = false;
+  for (const [a, b] of FP2) { for (let k = 0; k < prof.h; k++) if (!passable(get(x + a, y + k, z + b), prof)) return false; if (!ok && standable1(get, x + a, y, z + b, prof)) ok = true; }
+  return ok;
+}
+// the whole footprint passable at one height
+const passAt = (get, x, y, z, prof) => { for (const [a, b] of fpOf(prof)) if (!passable(get(x + a, y, z + b), prof)) return false; return true; };
 export function profileOf(e) {
   const d = e.def || {};
-  return { h: Math.max(1, Math.ceil((e.h || d.h || 1.8) - 0.01)), maxFall: d.maxFall ?? (d.fallImmune ? 8 : 3), climb: !!d.climbs, swim: d.swims !== false, doors: d.doors || null, fly: !!d.fly, noGap: !!e.ind?.defects?.includes('limp') };   // a limp: no gap jumps
+  return { h: Math.max(1, Math.ceil((e.h || d.h || 1.8) - 0.01)), maxFall: d.maxFall ?? (d.fallImmune ? 8 : 3), climb: !!d.climbs, swim: d.swims !== false, doors: d.doors || null, fly: !!d.fly, noGap: !!e.ind?.defects?.includes('limp'), wide: (e.w || d.w || 0.6) > 1.01 };   // a limp: no gap jumps
 }
 
 // ---------------------------------------------------------------- a block-id cache for navigation and sight
@@ -100,12 +115,12 @@ export function findPath(get, from, goal, prof, max = NAV.perSearch) {
       const nx = c.x + dx, nz = c.z + dz;
       let ny = null, extra = 0;
       if (standable(get, nx, c.y, nz, prof)) ny = c.y;
-      else if (passable(get(c.x, c.y + prof.h, c.z), prof) && standable(get, nx, c.y + 1, nz, prof)) { ny = c.y + 1; extra = 0.5; }   // step / jump up one
-      else {
+      else if (passAt(get, c.x, c.y + prof.h, c.z, prof) && standable(get, nx, c.y + 1, nz, prof)) { ny = c.y + 1; extra = 0.5; }   // step / jump up one
+      else if (headroom(get, nx, c.y, nz, prof)) {   // the body moves over at its own height before it drops: room for all of it there
         let drop = 0;
-        for (let fy = c.y - 1; fy >= c.y - prof.maxFall - 1; fy--) { drop++; if (!passable(get(nx, fy + 1, nz), prof)) break; if (standable(get, nx, fy, nz, prof)) { if (drop <= prof.maxFall) { ny = fy; extra = drop * 0.3; } break; } }
+        for (let fy = c.y - 1; fy >= c.y - prof.maxFall - 1; fy--) { drop++; if (!passAt(get, nx, fy + 1, nz, prof)) break; if (standable(get, nx, fy, nz, prof)) { if (drop <= prof.maxFall) { ny = fy; extra = drop * 0.3; } break; } }
         // a one-block gap: jump across to the cell beyond at the same height
-        if (ny === null && !dx !== !dz && !prof.noGap) { const jx = nx + dx, jz = nz + dz; if (passable(get(nx, c.y, nz), prof) && passable(get(nx, c.y + 1, nz), prof) && standable(get, jx, c.y, jz, prof)) { const k = key(jx, c.y, jz), gg = c.g + 2.5; if (gg < (seen.get(k) ?? Infinity)) { seen.set(k, gg); push({ x: jx, y: c.y, z: jz, g: gg, f: gg + h(jx, c.y, jz), up: c, jump: true }); } } }
+        if (ny === null && !dx !== !dz && !prof.noGap) { const jx = nx + dx, jz = nz + dz; if (passAt(get, nx, c.y, nz, prof) && passAt(get, nx, c.y + 1, nz, prof) && standable(get, jx, c.y, jz, prof)) { const k = key(jx, c.y, jz), gg = c.g + 2.5; if (gg < (seen.get(k) ?? Infinity)) { seen.set(k, gg); push({ x: jx, y: c.y, z: jz, g: gg, f: gg + h(jx, c.y, jz), up: c, jump: true }); } } }
       }
       if (prof.climb || climbable(get, c.x, c.y, c.z)) {   // straight up a wall or ladder
         if (standable(get, c.x, c.y + 1, c.z, prof) && (climbable(get, c.x, c.y, c.z) || prof.climb)) { const k = key(c.x, c.y + 1, c.z), gg = c.g + 1.2; if (gg < (seen.get(k) ?? Infinity)) { seen.set(k, gg); push({ x: c.x, y: c.y + 1, z: c.z, g: gg, f: gg + h(c.x, c.y + 1, c.z), up: c }); } }
@@ -141,7 +156,7 @@ export function smooth(get, from, path, prof) {
 function clearLine(get, x0, y, z0, x1, z1, prof) {
   const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), n = Math.ceil(l * 2), px = -dz / (l || 1) * 0.3, pz = dx / (l || 1) * 0.3;
   for (let i = 1; i <= n; i++) {
-    const t = i / n, x = x0 + 0.5 + dx * t, z = z0 + 0.5 + dz * t;
+    const t = i / n, x = x0 + 0.5 + dx * t, z = z0 + 0.5 + dz * t;   // (a wide mob's footprint is checked by standable)
     if (!standable(get, Math.floor(x + px), y, Math.floor(z + pz), prof) || !standable(get, Math.floor(x - px), y, Math.floor(z - pz), prof)) return false;   // both shoulders clear
     if (tf(get(Math.floor(x), y, Math.floor(z))) & 16) return false;   // keep door waypoints (opening / breaking happens there)
   }
@@ -154,14 +169,15 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   const get = cachedGet(g.world), prof = e.prof ||= profileOf(e), now = g.ticks || 0;
   resetBudget(now, g);
   const N = e.nav ||= { path: null, i: 0, at: -1e9, next: -1e9, stuck: 0, prog: { x: e.pos.x, z: e.pos.z, t: now } };
-  const goal = [Math.floor(tx), Math.floor(ty), Math.floor(tz)];
+  const off = centreOff(prof), sh = off - 0.5;   // a wide mob's node is its footprint's corner
+  const goal = [Math.floor(tx - sh), Math.floor(ty), Math.floor(tz - sh)];
   const dist = Math.hypot(tx - e.pos.x, tz - e.pos.z);
   if (prof.fly || (dist < 1.2 && Math.abs(ty - e.pos.y) < 1)) { N.path = null; return { mx: tx - e.pos.x, mz: tz - e.pos.z, arrived: dist < 1.2 }; }
   // a new goal (more than 1.5 blocks from the one the path was made for) is planned at once: a mob that changes its mind (flee, a new target) turns now
   const moved = !N.goal || Math.hypot(N.goal[0] - goal[0], N.goal[2] - goal[2]) > 1.5 || Math.abs(N.goal[1] - goal[1]) > 2;
   if (!N.path || moved || (!N.done && now >= N.next) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
     if (BUDGET.left > 40) {
-      const from = [Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)];
+      const from = [Math.floor(e.pos.x - sh), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z - sh)];
       const r = findPath(get, from, goal, prof, opts.max ?? NAV.perSearch);
       N.path = r ? smooth(r.get, from, r.path, prof) : []; N.i = 0; N.at = now; N.next = now + (opts.repath ?? NAV.repath) + ((e.id || 0) % 7); N.goal = goal; N.done = !!r?.done;   // periodic repath staggered per mob
     }
@@ -175,13 +191,13 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   }
   const P = N.path;
   if (!P || !P.length) return { mx: tx - e.pos.x, mz: tz - e.pos.z, nopath: true };
-  while (N.i < P.length && Math.hypot(P[N.i][0] + 0.5 - e.pos.x, P[N.i][2] + 0.5 - e.pos.z) < NAV.reach && Math.abs(P[N.i][1] - e.pos.y) < 1.2) N.i++;
+  while (N.i < P.length && Math.hypot(P[N.i][0] + off - e.pos.x, P[N.i][2] + off - e.pos.z) < NAV.reach && Math.abs(P[N.i][1] - e.pos.y) < 1.2) N.i++;
   if (N.i >= P.length) return { mx: tx - e.pos.x, mz: tz - e.pos.z, arrived: N.done };
   const w0 = P[N.i], w1 = P[N.i + 1];
-  let ax = w0[0] + 0.5, az = w0[2] + 0.5;
+  let ax = w0[0] + off, az = w0[2] + off;
   // look ahead: blend toward the next waypoint once close, so corners are cut smoothly instead of jittered
   const d0 = Math.hypot(ax - e.pos.x, az - e.pos.z);
-  if (w1 && w1[1] === w0[1] && d0 < 1.0) { const t = 1 - d0; ax += (w1[0] + 0.5 - ax) * t * 0.5; az += (w1[2] + 0.5 - az) * t * 0.5; }
+  if (w1 && w1[1] === w0[1] && d0 < 1.0) { const t = 1 - d0; ax += (w1[0] + off - ax) * t * 0.5; az += (w1[2] + off - az) * t * 0.5; }
   const up = w0[1] > Math.floor(e.pos.y + 0.01) || w0[3];
   return { mx: ax - e.pos.x, mz: az - e.pos.z, jump: up && d0 < 1.3, door: BLOCKS[get(w0[0], w0[1], w0[2])]?.door ? w0 : null };
 }

@@ -353,8 +353,8 @@ function cobbleClassic(rp = COBBLE, mortar = COBBLE_M, n = 7) {
   // Leif 2026-11-28 ("cobblestone needs a lot better texture"): fewer, rounder stones, each with one flat base tone,
   // a lit top-left rim and a shaded bottom-right rim, a single glint, 1 px of dark mortar between; cartoony and crisp
   return (img, r) => {
-    const C = cells(r, n, 4.6), base = new Float32Array(n);
-    for (let k = 0; k < n; k++) base[k] = [0.38, 0.5, 0.62, 0.5][(r() * 4) | 0];
+    const C = cells(r, n, 4.6), np = C.pts.length, base = new Float32Array(np);
+    for (let k = 0; k < np; k++) base[k] = [0.38, 0.5, 0.62, 0.5][(r() * 4) | 0];
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
       const i = at(x, y), e = C.d2[i] - C.d1[i], id = C.id[i];
       if (e < 1.0) { px(img, x, y, mortar[(x * 7 + y * 3) % 5 === 0 ? 1 : 0]); continue; }
@@ -365,7 +365,7 @@ function cobbleClassic(rp = COBBLE, mortar = COBBLE_M, n = 7) {
       px(img, x, y, pick(rp, t));
     }
     // one glint per stone near its lit corner
-    for (let k = 0; k < n; k++) { const p = C.pts[k], x = Math.round(p[0] - 1.2), y = Math.round(p[1] - 1.2); const c = get(img, x & 15, y & 15); if (c[0] > mortar[1][0] + 10) pxw(img, x, y, rp[rp.length - 1]); }
+    for (let k = 0; k < np; k++) { const p = C.pts[k], x = Math.round(p[0] - 1.2), y = Math.round(p[1] - 1.2); const c = get(img, x & 15, y & 15); if (c[0] > mortar[1][0] + 10) pxw(img, x, y, rp[rp.length - 1]); }
   };
 }
 // the furnace (kiln): cobble body in a smooth stone frame; crisp front with lintel, sooty mouth, iron grate
@@ -772,13 +772,6 @@ Object.assign(painters, {
     px(i, 7, 8, C[2]); px(i, 8, 8, C[1]); px(i, 7, 9, C[1]); px(i, 8, 9, C[0]);           // cord-bound, tarred head
     px(i, 7, 7, F[2]); px(i, 8, 7, F[3]); px(i, 7, 6, F[1]); px(i, 8, 6, F[2]);           // flame base
     px(i, 7, 5, F[0]); px(i, 8, 5, F[1]); px(i, 7, 4, F[1]); px(i, 8, 3, F[2]);           // tongue of flame
-  },
-  candle: (i) => {
-    clear(i);
-    const X = R('#b8a478', '#e4d8b0', '#f8f2dc');
-    for (let y = 10; y < 16; y++) { px(i, 7, y, X[2]); px(i, 8, y, X[y === 12 || y === 14 ? 1 : 0]); }
-    px(i, 7, 10, X[1]); px(i, 8, 11, X[2]);                        // a drip down the lit side
-    px(i, 7, 9, hex('#3a2a1a')); px(i, 7, 8, [255, 214, 90, 255]); px(i, 7, 7, [255, 246, 200, 255]); px(i, 8, 8, [255, 160, 50, 255]);   // wick and flame (icon)
   },
   tall_grass: plant(N_PLANT, null, 'grass'),
   red_flower: plant(hex('#3f9a2a'), hex('#f0303e'), 'flower'), yellow_flower: plant(hex('#3f9a2a'), hex('#ffd82a'), 'flower'),

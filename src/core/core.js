@@ -255,3 +255,20 @@ export function synthRenderReverbIR(sr, preset, dur, damp, shimmer) {
   const n = X.synth_render_reverb_ir(sr, preset | 0, dur, damp, shimmer);
   return copyStereo(n);
 }
+// aetherplant 86debce: the 10-minute Dread Symphony / DnB Dread track mixers (whole tracks, seconds to render: worker only)
+export function synthRenderDreadTrack(sr, seed = 42, durSec = 60, darkness = 0.82, danger = 0.85) {
+  if (!hasSynth() || !X.synth_render_dread_track) return null;
+  return copyStereo(X.synth_render_dread_track(sr, seed >>> 0, durSec, darkness, danger));
+}
+export function synthRenderDnbDread(sr, seed = 42, durSec = 50, darkness = 0.88, danger = 0.94) {
+  if (!hasSynth() || !X.synth_render_dnb_dread) return null;
+  return copyStereo(X.synth_render_dnb_dread(sr, seed >>> 0, durSec, darkness, danger));
+}
+// the Long Hall FDN reverb applied in place to a stereo pair (14 s modulated Hadamard hall)
+export function synthLongHall(left, right, sr, rt60 = 9.5, wet = 0.82, dampHz = 4200, modDepth = 0.75) {
+  if (!hasSynth() || !X.synth_process_long_hall || !X.synth_alloc_stereo) return null;
+  const n = left.length; X.synth_alloc_stereo(n);
+  new Float32Array(mem.buffer, X.synth_in_left(), n).set(left); new Float32Array(mem.buffer, X.synth_in_right(), n).set(right);
+  return copyStereo(X.synth_process_long_hall(n, sr, rt60, wet, dampHz, modDepth));
+}
+export const hasDread = () => !!(X && X.synth_render_dread_track);

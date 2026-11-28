@@ -12,11 +12,12 @@ import { planBastion } from './realm_bastion.js';
 import { planEmberFortress, planEmberFossil } from './realm_fortress.js';
 import { planVoidCity } from './realm_void.js';
 import { planEmberBoneyard } from './realm_horror.js';
+import { planVoidGrove, planVoidHenge, planVoidGateway } from './realm_end.js';
 
-Object.assign(PLANNERS, { bastion: planBastion, ember_fortress: planEmberFortress, ember_fossil: planEmberFossil, void_city: planVoidCity, ember_boneyard: planEmberBoneyard });
-export const REALM_KINDS = new Set(['bastion', 'ember_fortress', 'ember_fossil', 'void_city', 'ember_boneyard']);
+Object.assign(PLANNERS, { bastion: planBastion, ember_fortress: planEmberFortress, ember_fossil: planEmberFossil, void_city: planVoidCity, ember_boneyard: planEmberBoneyard, void_grove: planVoidGrove, void_henge: planVoidHenge, void_gateway: planVoidGateway });
+export const REALM_KINDS = new Set(['bastion', 'ember_fortress', 'ember_fossil', 'void_city', 'ember_boneyard', 'void_grove', 'void_henge', 'void_gateway']);
 // largest extent (blocks from the site centre) a realm plan writes (test/saga.test.mjs keeps it honest)
-export const REALM_FOOT = { bastion: 40, ember_fortress: 46, ember_fossil: 10, void_city: 64, ember_boneyard: 24 };
+export const REALM_FOOT = { bastion: 40, ember_fortress: 46, ember_fossil: 10, void_city: 64, ember_boneyard: 24, void_grove: 20, void_henge: 12, void_gateway: 7 };
 
 const P = (rolls, entries, empty = 0) => ({ rolls, entries, empty });
 // classic Java 1.20 tables; our names: netherite = embersteel, ancient debris = buried slag, diamond = skycrystal,

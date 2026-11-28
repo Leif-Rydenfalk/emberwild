@@ -13,6 +13,10 @@
 // earth cracks and a shadow hand rises out of the ground, reaches up and sinks back; ghost wisps drift past; a
 // shadow figure stands at the edge of your light and is gone when you look at it. game.events 'creepy'
 // { kind, x, y, z } lets the sound side whisper in sync.
+// 2026-11-28 (Leif: "particles like butterflies too", portals "with glow and particles", the eye "must fly toward the
+// portal room with particles"): pollen and seed motes drifting on the wind over grass by day; portal breath (motes
+// drawn into the gate, sparks off its frame) and the green glimmer of an eyed rift frame; flyEye(): the thrown void
+// eye as a visible item gliding toward the sanctum with a violet trail, hovering, then dropping or shattering.
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
@@ -36,8 +40,11 @@ export class AmbientFX {
   cols() { return this.game.particles?.u?.cols?.value || 32; }
   refresh() {
     this.leafIds.clear(); this.lightIds.clear();
-    this.flowerIds = new Set(); this.waterIds = new Set();
-    for (const d of BLOCKS) { if (!d) continue; if (/leaves|blossom/.test(d.name) && d.shape === 'cube') this.leafIds.add(d.id); if (/torch|campfire|fire|lantern|kiln_lit|forge|brazier/.test(d.name) && d.light) this.lightIds.add(d.id);
+    this.flowerIds = new Set(); this.waterIds = new Set(); this.grassIds = new Set(); this.portalIds = new Map(); this.eyedIds = new Set();
+    for (const d of BLOCKS) { if (!d) continue;
+      if (d.shape === 'cube' && /^(grass|meadow_grass|lush_grass)$/.test(d.name)) this.grassIds.add(d.id);
+      if (d.shape === 'portal') this.portalIds.set(d.id, /void/.test(d.name) ? 0x40ffd0 : 0xb050ff);
+      if (d.eyed && d.riftFrame) this.eyedIds.add(d.id); if (/leaves|blossom/.test(d.name) && d.shape === 'cube') this.leafIds.add(d.id); if (/torch|campfire|fire|lantern|kiln_lit|forge|brazier/.test(d.name) && d.light) this.lightIds.add(d.id);
       if (d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower|blossom/.test(d.name)) this.flowerIds.add(d.id); if (d.liquid && /water/.test(d.name)) this.waterIds.add(d.id); }
   }
   on() { return this.game.settings?.particles !== 'off'; }
@@ -73,6 +80,27 @@ export class AmbientFX {
       const nm = BLOCKS[id].name, blossom = /cherry|blossom|apple/.test(nm);
       const c = blossom ? PETAL[(rnd() * 4) | 0] : rnd() < autumn ? AUTUMN[(rnd() * 4) | 0] : LEAF[Object.keys(LEAF).find(s => nm.includes(s)) || 'oak'];
       this.add(x + rnd(), y - 0.02, z + rnd(), 0, -0.01, 0, c, 6 + rnd() * 4, blossom ? 0.045 : 0.06, 0.02, 2);
+    }
+    // pollen and seed motes: by day, dry, over grass tops 5-20 blocks around, carried by the wind (flag 2), slowly rising
+    if (w.dim === 0 && day > 0.5 && rain < 0.2 && !cold) for (let k = n(1.4); k-- > 0;) {
+      const x = px + (rnd() - 0.5) * 40, z = pz + (rnd() - 0.5) * 40, top = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 20) : -1e9;
+      if (!(top > -1e8) || Math.abs(top - py) > 10 || !this.grassIds.has(w.get(Math.floor(x), top, Math.floor(z)))) continue;
+      const seed = rnd() < 0.3;
+      this.add(x, top + 1.1 + rnd() * 1.6, z, (rnd() - 0.5) * 0.01, 0.003 + rnd() * 0.004, (rnd() - 0.5) * 0.01, seed ? col(0xf4f0e0) : col(0xf8e8a0, 1.1), seed ? 7 : 5, seed ? 0.03 : 0.022, -0.002, 2);
+    }
+    // portals breathe: motes drawn in toward the gate from both sides, sparks off its frame; an eyed rift frame glimmers green
+    for (let k = n(2.5); k-- > 0;) {
+      const x = Math.floor(px + (rnd() - 0.5) * 28), y = Math.floor(py + (rnd() - 0.5) * 12), z = Math.floor(pz + (rnd() - 0.5) * 28), id = w.get(x, y, z);
+      const pc = this.portalIds.get(id);
+      if (pc !== undefined) {
+        const axisX = w.get(x + 1, y, z) === id || w.get(x - 1, y, z) === id;   // the gate's plane runs along x (or z)
+        const side = rnd() < 0.5 ? -1 : 1, off = 0.6 + rnd() * 1.4, cx = x + 0.5 + (axisX ? (rnd() - 0.5) * 0.9 : side * off), cz = z + 0.5 + (axisX ? side * off : (rnd() - 0.5) * 0.9), cy = y + rnd();
+        const sp = 0.02 + rnd() * 0.02;
+        this.add(cx, cy, cz, (x + 0.5 - cx) * sp, (y + 0.5 - cy) * sp * 0.5, (z + 0.5 - cz) * sp, col(pc, 1.6 + rnd()), 1.6, 0.03 + rnd() * 0.02, 0, 1);
+        if (rnd() < 0.15) this.add(x + rnd(), y + 1.02, z + rnd(), (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.02, (rnd() - 0.5) * 0.02, col(0xffffff, 2), 0.6, 0.025, 0.3, 1);   // a spark off the top of the gate
+      } else if (this.eyedIds.has(id)) {
+        this.add(x + 0.3 + rnd() * 0.4, y + 1.05, z + 0.3 + rnd() * 0.4, (rnd() - 0.5) * 0.004, 0.008 + rnd() * 0.006, (rnd() - 0.5) * 0.004, col(0x7ae0b0, 2.2), 1.8, 0.028, -0.004, 1);
+      }
     }
     // weather: snowflakes in cold biomes (from the sky, 6-24 blocks around), rain splashes on the ground
     if (rain > 0.1 && w.dim === 0) {
@@ -139,6 +167,14 @@ export class AmbientFX {
       this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, col(0xd02810, 2.2), 2.5, 0.03, -0.012, 3);
     }
   }
+  // the thrown void eye (structgen/eye.js): a visible item gliding along the flight path with a violet trail; at the end
+  // it hovers a moment, then drops as an item (or shatters). Returns false when nothing can be shown (then the caller
+  // falls back to its own timeline).
+  flyEye(flight, itemId) {
+    if (!this.on() || !this.game.scene?.add) return false;
+    try { this.events.push(new EyeFlight(this.game, flight, itemId)); } catch (e) { return false; }
+    return true;
+  }
   // rare creepy events: night or evil places, one at a time, every 40-120 s (sooner where evil is strong)
   uncanny(dt, R, n, day) {
     const g = this.game, w = g.world, p = g.player, cam = g.camera, rnd = Math.random;
@@ -199,6 +235,34 @@ class Wisp {
     this.t += dt; this.p.addScaledVector(this.v, dt); this.p.y += Math.sin(this.t * 2.3) * dt * 0.4;
     if (Math.random() < 0.8) this.g.particles?.add(this.p.x, this.p.y, this.p.z, 0, 0.002, 0, this.c, 0.9, 0.05, null, -0.005, 1);
     if (this.t > 5) this.done = true;
+  }
+}
+// the thrown eye: the item itself glides up and along the path toward the sanctum (2.6 s), spins slowly, trails violet
+// motes, hovers at the end (0.6 s), then drops as a pickable item or (1 in 5) shatters in a flash
+class EyeFlight {
+  constructor(g, flight, itemId) {
+    this.g = g; this.t = 0; this.done = false; this.f = flight; this.id = itemId; this.c = new THREE.Color(0.55, 0.35, 1.0);
+    const path = flight.path, a = path[0], b = path[path.length - 1];
+    this.a = new THREE.Vector3(a.x, a.y, a.z); this.b = new THREE.Vector3(b.x, Math.max(b.y, a.y + 0.5), b.z); this.p = this.a.clone();
+    this.mesh = g.itemMesh ? g.itemMesh(itemId) : null;
+    if (this.mesh) { this.mesh.scale.setScalar(0.3); this.mesh.position.copy(this.p); g.scene.add(this.mesh); }
+    try { g.audio?.play?.('portal'); } catch (e) { /* no sound */ }
+  }
+  update(dt) {
+    this.t += dt; const T = 2.6, H = 0.6, t = this.t;
+    const g = this.g;
+    if (t < T) {
+      const u = t / T, e = u * u * (3 - 2 * u);                                   // eases out of the hand and into the hover
+      this.p.lerpVectors(this.a, this.b, e); this.p.y += Math.sin(u * Math.PI) * 1.6;
+    } else if (t < T + H) { this.p.y += Math.sin(t * 9) * 0.004; }
+    else {
+      if (this.mesh) { g.scene.remove(this.mesh); }
+      if (Math.random() < 0.2) { g.particles?.burst?.(this.p.x, this.p.y, this.p.z, 0xc8a0ff, 18, 0.08); try { g.audio?.play?.('glass'); } catch (e) { /* no sound */ } }
+      else g.entities?.dropItem?.(this.id, 1, this.p.x, this.p.y, this.p.z);
+      this.done = true; return;
+    }
+    if (this.mesh) { this.mesh.position.copy(this.p); this.mesh.rotation.y += dt * 2.5; this.mesh.rotation.x = Math.sin(t * 3) * 0.3; }
+    for (let k = 0; k < 2; k++) g.particles?.add(this.p.x + (Math.random() - 0.5) * 0.15, this.p.y + (Math.random() - 0.5) * 0.15, this.p.z + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.01, 0.004, (Math.random() - 0.5) * 0.01, this.c, 0.7 + Math.random() * 0.4, 0.035, null, -0.01, 1);
   }
 }
 // a shadow figure: a tall black silhouette at the edge of the light; it is gone the moment you look at it

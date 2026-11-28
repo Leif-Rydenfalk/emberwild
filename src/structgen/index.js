@@ -22,6 +22,7 @@ import { planDungeon } from './dungeon.js';
 import { planRuin } from './ruins.js';
 import { planHomestead, planBattlefield, planSiegeCamp, planPlaguePit } from './sites.js';
 import { hash3 } from '../noise.js';
+import { planWarBeast } from './warbeast.js';
 import { planShrine, planWaystation, planInn, planFishingHut, planLighthouse } from './wayside.js';
 import { planCitadel, planShipwreck } from './sea.js';
 import { planRealmRoads } from './land.js';
@@ -34,6 +35,7 @@ export const PLANNERS = {
   battlefield: planBattlefield, siege_camp: planSiegeCamp, plague_pit: planPlaguePit, ruined_gate: planRuinedGate,
   ocean_ruin: planOceanRuin, buried_treasure: planBuriedTreasure, desert_well: planDesertWell, fossil: planFossil, valley_gate: planValleyGate, dungeon_room: planDungeonRoom, citadel: planCitadel, shipwreck: planShipwreck, realm_roads: planRealmRoads,
   shrine: planShrine, waystation: planWaystation, inn: planInn, fishing_hut: planFishingHut, lighthouse: planLighthouse,
+  war_beast: planWarBeast,
   ...EMPIRE_PLANNERS,
 };
 export const isStructgenKind = k => k in PLANNERS;
@@ -76,6 +78,7 @@ export const ELEMENTS = {
   buried_treasure: { footprint: [1, 4], needs: { beach: true }, relations: ['hidden', 'charted'], joins: {}, living: 0 },
   desert_well: { footprint: [3, 4], needs: { desert: true }, relations: ['near-road'], joins: {}, living: 0 },
   fossil: { footprint: [4, 14], needs: { depth: 9 }, relations: ['below'], joins: {}, living: 0 },
+  war_beast: { footprint: [24, 50], needs: { dry: true }, relations: ['guards'], joins: {}, living: 0 },
   realm_roads: { footprint: [0, 2560], needs: {}, relations: ['leads-to'], joins: { road: true }, living: 0 },
   shipwreck: { footprint: [10, 32], needs: { coast: true }, relations: ['near-shore', 'charted'], joins: { kelp: true }, living: 0 },
   citadel: { footprint: [30, 36], needs: { water: 'deep ocean' }, relations: ['below', 'guards'], joins: { kelp: true }, living: 0 },

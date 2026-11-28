@@ -1,4 +1,4 @@
-// Synced from repo:aetherplant/web/js/presets.js (9bc4989): voice patches, SFX presets and name tables for the Rust DSP in core/src/synth.rs.
+// Synced from repo:aetherplant/web/js/presets.js (86debce, 2026-11-28: + alphaPluck, moogBass, darkTapePad): voice patches, SFX presets and name tables for the Rust DSP in core/src/synth.rs.
 // Universal Procedural Presets: Warm Felt Piano, Concert Grand, Symphonic Strings,
 // Celestial Choir, Sub/Reese/Neuro/Acid Bass, Drums, 14 Bird Species, 24 Game SFX, and 9 Grand Reverb IRs.
 
@@ -9,15 +9,15 @@ export const WAVETABLE_NAMES = [
 ];
 
 export const REVERB_IR_NAMES = [
-  'Endless Cosmic Space (10s Silk + Shimmer)',
-  'Grand Cathedral (7.5s Stone + Choir Halo)',
-  'Symphony Concert Hall (4.8s Warm Wood)',
-  'Minecraft Felt Room (3.6s Nostalgic Warmth)',
-  'Deep Stone Cavern (6.2s Dark Vast)',
-  'Deep Forest Canopy (2.8s Airy Diffused)',
-  'Ember Realm Vault (4.2s Warm Vast)',
-  'Void Spire (8.5s Ethereal Floating)',
-  'Vintage Studio Plate (3.2s Silky Smooth)',
+  'Long Concert Hall (11s Liquid Velvet)',
+  'Endless Cosmic Space (13s Silk + Shimmer)',
+  'Grand Stone Cathedral (9.5s Lush)',
+  'Minecraft Warm Felt Hall (5.5s)',
+  'Deep Stone Cavern (7.5s Dark Vast)',
+  'Deep Northern Forest (48-Trunk Canopy)',
+  'Ember Realm Vault (5.5s Warm Vast)',
+  'Void Spire (10s Ethereal Floating)',
+  'Vintage Studio Plate (4.5s Silky)',
 ];
 
 export const DRUM_NAMES = [
@@ -41,6 +41,42 @@ export const WEATHER_NAMES = [
 ];
 
 export const PRESETS = {
+  alphaPluck: {
+    name: 'Dark Moll Pluck (Shadowy Mysterious 2011)',
+    cat: 'Alpha Dark',
+    harmLevel: 0.72, harmTilt: -0.58, wtLevel: 0.60, wtA: 2, wtB: 8, wtMorph: 0.38,
+    unison: 3, detune: 11, fmDepth: 55, fmRatio: 2.0, fmDecay: 0.14,
+    subLevel: 0.24, noiseLevel: 0.02, pianoHammer: 0.45, shimmer: 0.10, drive: 0.18,
+    filterMode: 0, cutoff: 680, reso: 2.6, filterEnv: 1150,
+    atk: 0.006, dec: 1.05, sus: 0.05, rel: 2.6,
+    lfo1Rate: 0.42, lfo1Cut: 0.12, lfo1Vib: 0.08, lfo2Rate: 0.18, lfo2Morph: 0.28,
+    width: 0.88, distMode: 0, harmOct: 0,
+    harmonics: [1.0, 0.34, 0.42, 0.12, 0.16, 0.06, 0.08, 0.03, 0.04, 0.02, 0.02, 0.01, 0.01, 0, 0, 0],
+  },
+  moogBass: {
+    name: 'Dark Subterranean Moog Bass (Deep Ladder)',
+    cat: 'Alpha Dark',
+    harmLevel: 0.84, harmTilt: -0.68, wtLevel: 0.90, wtA: 1, wtB: 9, wtMorph: 0.24,
+    unison: 3, detune: 12, fmDepth: 18, fmRatio: 1.0, fmDecay: 0.25,
+    subLevel: 0.98, noiseLevel: 0.01, pianoHammer: 0.0, shimmer: 0.0, drive: 0.42,
+    filterMode: 0, cutoff: 195, reso: 3.1, filterEnv: 380,
+    atk: 0.018, dec: 0.75, sus: 0.78, rel: 0.85,
+    lfo1Rate: 0.35, lfo1Cut: 0.12, lfo1Vib: 0.02, lfo2Rate: 0.14, lfo2Morph: 0.15,
+    width: 0.32, distMode: 0, harmOct: -1,
+    harmonics: [1.0, 0.65, 0.42, 0.26, 0.16, 0.10, 0.06, 0.03, 0.02, 0.01, 0, 0, 0, 0, 0, 0],
+  },
+  darkTapePad: {
+    name: 'Mysterious Dark Tape Pad (Alpha Fog)',
+    cat: 'Alpha Dark',
+    harmLevel: 0.48, harmTilt: -0.55, wtLevel: 0.86, wtA: 2, wtB: 6, wtMorph: 0.44,
+    unison: 5, detune: 21, fmDepth: 24, fmRatio: 1.5, fmDecay: 1.4,
+    subLevel: 0.38, noiseLevel: 0.045, pianoHammer: 0.0, shimmer: 0.18, drive: 0.16,
+    filterMode: 0, cutoff: 980, reso: 1.8, filterEnv: 640,
+    atk: 0.95, dec: 1.8, sus: 0.82, rel: 3.4,
+    lfo1Rate: 0.32, lfo1Cut: 0.18, lfo1Vib: 0.11, lfo2Rate: 0.14, lfo2Morph: 0.42,
+    width: 0.96, distMode: 0, harmOct: 0,
+    harmonics: [1.0, 0.52, 0.44, 0.18, 0.22, 0.10, 0.08, 0.05, 0.04, 0.02, 0.02, 0.01, 0.01, 0, 0, 0],
+  },
   feltPiano: {
     name: 'Nostalgic Felt Piano (C418 / Minecraft Style)',
     cat: 'Piano',

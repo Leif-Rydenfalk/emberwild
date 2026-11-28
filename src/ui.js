@@ -1,7 +1,7 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS, TEX } from './blocks.js';
 import { TILE, COLS, ICON_STYLED } from './textures.js';
-import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid } from './recipes.js';
+import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid, smeltSource } from './recipes.js';
 import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
@@ -572,7 +572,7 @@ export class UI {
     // classic numbers only: the thing's own stats without its aura (the mystical part is told in words below)
     h += this.statRows(stack, statDef({ ...stack, ess: undefined, aura: undefined, units: undefined }) || d, knows);
     // state, every effect in words, the unit that comes out first, a container's contents (src/tiplines.js)
-    h += renderLines(itemLines(stack, d, { now: this.game.ticks | 0 }));
+    h += renderLines(itemLines(stack, d, { now: this.game.ticks | 0, look: this.unitLook?.get(stack) || 0 }));
     // flasks and tipped arrows read through the shared lines
     const t = d.potion !== undefined ? null : d.tipOf?.(stack); if (t) h += t.lines ? renderLines(t.lines, t.tint) : `<div style="color:${t.tint}">${esc(t.glyphs)}</div>`;
     if (d.mod) h += `<div class="mod">${esc(d.mod)}</div>`;
@@ -715,7 +715,7 @@ export class UI {
         Facing: ${['south', 'east', 'north', 'west'][((Math.round(-p.yaw / (Math.PI / 2)) % 4) + 4) % 4]} &nbsp; Day ${Math.floor(g.ticks / 24000) + 1}, ${((g.time / 1000 + 6) % 24).toFixed(1)}h<br>
         Mobs: ${g.entities.list.length} &nbsp; Mods: ${g.mods.loaded.size} &nbsp; Seed: ${g.seed}<br>
         Streaming: ring ${g.world.rdCur} / ${g.world.rd} &nbsp; workers ${g.world.workers.length} &nbsp; in flight ${g.world.stats.inflight} &nbsp; upload queue ${g.world.inbox.length}<br>
-        Meshed ${g.world.stats.meshed} chunks &nbsp; ${g.world.stats.meshMs.toFixed(1)} ms/chunk &nbsp; draw calls ${g.renderer.info.render.calls} &nbsp; tris ${(g.renderer.info.render.triangles / 1000) | 0}k`;
+        Meshed ${g.world.stats.meshed} chunks &nbsp; ${g.world.stats.meshMs.toFixed(1)} ms/chunk &nbsp; draw calls ${g.renderer.info.render.calls} &nbsp; tris ${(g.renderer.info.render.triangles / 1000) | 0}k${g.world.genStatsHTML?.() || ''}`;   // generation stats (world.js)
     }
   }
   // colour-blind aids: the glimmer level of the trace under the crosshair as a number (the trace only changes hue)
@@ -1122,6 +1122,8 @@ export class UI {
         const st = arr[i];
         // over a container: scroll its selection (shown in the pinned contents view); nothing moves (Leif)
         if (st && this.isBundle(st) && st.items?.length) { this.cycleSel(st, e.deltaY); if (this.hoverSlot?.arr === arr && this.hoverSlot.i === i) this.showTip(st, el, true); return; }
+        // Shift over a stack of individuals: look through its units like books (tiplines.js runLines ctx.look)
+        if (st && e.shiftKey && Array.isArray(st.units)) { const m = (this.unitLook ||= new WeakMap()); m.set(st, (m.get(st) || 0) + (e.deltaY > 0 ? 1 : -1)); this.showTip(st, el, true); return; }
         this.watch('wheel', () => this.wheelSlot(slot));
       };
       el.oncontextmenu = e => e.preventDefault();
@@ -1706,6 +1708,7 @@ export class UI {
       const s = arr[i]; if (!s) return; let left;
       if (src === slots) { left = this.toInv(s); if (!left) arr[i] = null; if (si === 2) payXp(); return; }
       if (SMELT[s.id] !== undefined) left = this.moveInto(s, slots, 0, 1);
+      else if (Array.isArray(s.items) && smeltSource(s)) { if (slots[0]) return; slots[0] = s; arr[i] = null; return; }   // a bundle of ores smelts whole
       else if (FUEL[s.id] !== undefined) left = this.moveInto(s, slots, 1, 2);
       else return this.invQuickMove(arr, i, src, si, false);   // neither: hotbar <-> main, like classic
       if (!left) arr[i] = null;

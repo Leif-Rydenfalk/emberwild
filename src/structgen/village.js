@@ -15,6 +15,7 @@ import { cistern, complex, connectDown } from './below.js';
 import { planTown } from './town.js';
 import { TYPES, CLASS, derive } from './params.js';
 import { buildType, marketStall, STALL_GOODS } from './buildings.js';
+import { plantGardens } from './garden.js';
 import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
@@ -144,6 +145,8 @@ export function planVillage(site, T, seed) {
       const half = (depth >> 1) + 1;
       const bb = box(hx - half, y0 - 20, hz - half, hx + half, y0 + 30, hz + half);
       if (!occ.test(bb, 1)) { if (roles.length > 1) roles.push(roles.shift()); continue; }   // too big here: try the next building
+      { let wetPlot = false; for (let xx = hx - half; xx <= hx + half && !wetPlot; xx += 2) for (let zz = hz - half; zz <= hz + half; zz += 2) { const w = T.water(xx, zz); if (w >= 0 && w > T.ground(xx, zz)) { wetPlot = true; break; } }
+        if (wetPlot) { if (roles.length > 1) roles.push(roles.shift()); continue; } }   // nature first: no house on a river or lake
       // floor follows the land at the plot: median of five samples
       const hs = [gy(hx, hz), gy(hx - half, hz - half), gy(hx + half, hz - half), gy(hx - half, hz + half), gy(hx + half, hz + half)].sort((a, b) => a - b);
       const fy = hs[2];
@@ -309,6 +312,7 @@ export function planVillage(site, T, seed) {
   }
   // lore: one scratched board, maybe
   if (rng.chance(0.5)) { const lx = cx + pr - 1, lz = cz - pr + 2; plan.put(lx, y0 + 1, lz, B.lore_tablet); plan.mark(lx, y0 + 1, lz, { t: 'lore', kind: plan.kind }); }
+  plantGardens(plan, houses.filter(h => h.floors !== undefined), P, living, P.seed);
   plan.houses = houses; plan.occ = occ; plan.palette = P;
   // the town record the villagers' economy reads (README Structures): buildings with role, box, door
   const ROLE = { cottage: 'house', hut: 'house', townhouse: 'house', longhouse: 'house', farmhouse: 'house', homestead: 'house', smithy: 'smithy', chapel: 'temple', tavern: 'inn', inn: 'inn', granary: 'mill', barn: 'barn', shop: 'market stall',

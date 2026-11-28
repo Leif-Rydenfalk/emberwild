@@ -26,7 +26,9 @@ import { importSource } from './mcimport/blend.js';
 import { applyModgen, hasModgen, loadModgen, unloadModgen, MODGEN_OFF } from './modgen.js';   // mod worldgen features and structures (src/mods.js sends their source)
 import { TP } from './terrain/params.js';
 import { onTownPlan } from './structgen/town.js';
-import { townPieceCells } from './villagers/townpiece.js';   // the folk rebuilding a fallen town ask here (src/villagers/routes.js)
+import { townPieceCells } from './villagers/townpiece.js';
+import { GenCache } from './gencache.js';   // IndexedDB cache of generated sections (seed + GEN_VERSION + build)
+let GC = null;   // the folk rebuilding a fallen town ask here (src/villagers/routes.js)
 // towns this worker planned while generating: the compact record goes to the main thread once (world.js 'town' ->
 // structures.js acceptTownRecord), so the main thread never plans a town itself (villagers, economy, maps)
 const TOWN_SENT = new Set();
@@ -64,10 +66,49 @@ function postStat() {
     edits: ed, pinned: pin, colLists: cl, cols: cols[curDim].size, decoded: decoded.size, genCols: genCols[curDim].size, wlog: wlog[curDim].size,
     genColsLRU: gen?._cols?.size ?? null, surf: gen?._surfCache?.size ?? null, ...WSTAT,
     jobs: JST.jobs, jobMs: JST.jobs ? +(JST.ms / JST.jobs).toFixed(1) : 0, secMs: JST.nsec ? +(JST.secMs / JST.nsec).toFixed(2) : 0, nsec: JST.nsec,
-    genMs: JST.gens ? +(JST.genMs / JST.gens).toFixed(2) : 0, gens: JST.gens, mergeMs: JST.merges ? +(JST.mergeMs / JST.merges).toFixed(2) : 0 } });
-  for (const k in JST) JST[k] = 0; WSTAT.evictions = 0; WSTAT.evicted = 0;
+    genMs: JST.gens ? +(JST.genMs / JST.gens).toFixed(2) : 0, gens: JST.gens, mergeMs: JST.merges ? +(JST.mergeMs / JST.merges).toFixed(2) : 0,
+    // generation split: ms per generated section by category, plan calls / fresh plans, first visits vs revisits
+    gp: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, JST.gens ? +(v.ms / JST.gens).toFixed(2) : +v.ms.toFixed(1)])), gpMs: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, Math.round(v.ms)])),
+    cache: GC ? { on: GC.on && !GC.off, ...GC.stats, fetchMs: GC.stats.fetches ? +(GC.stats.fetchMs / GC.stats.fetches).toFixed(1) : 0 } : null,
+    plan: { ...PLAN }, visit: { first: VISIT.first, firstMs: VISIT.first ? +(VISIT.firstMs / VISIT.first).toFixed(1) : 0, re: VISIT.re, reMs: VISIT.re ? +(VISIT.reMs / VISIT.re).toFixed(1) : 0 } } });
+  for (const k in JST) JST[k] = 0; WSTAT.evictions = 0; WSTAT.evicted = 0; GP = {}; PLAN.calls = 0; PLAN.fresh = 0; for (const k in VISIT) VISIT[k] = 0;
 }
 const st = setInterval(() => { if (gen) postStat(); }, 10000); st.unref?.();
+// generation profile (F3 + perf samples): the generator's own methods wrapped on this worker's instance, self time per
+// category (a nested call's time counts for the callee only). Caves and the underworld run inside _slice (module
+// functions), so _slice's self time is 'caves'. Plan calls slower than 1 ms count as fresh plans, the rest as reuse.
+const GCAT = { genOverworld: 'terrain', _surface: 'terrain', _slope: 'terrain', _column: 'terrain', generateColumn: 'terrain', genEmber: 'terrain', genVoid: 'terrain', _skySection: 'terrain',
+  _slice: 'caves', _deepSection: 'caves', _floraPass: 'flora', _plants: 'flora', _trees: 'flora', _ores: 'ores', _composePass: 'structures', prewarm: 'plan', roadRoute: 'plan' };
+let GP = {}, gpStack = [];
+const PLAN = { calls: 0, fresh: 0 };
+function profWrap(obj, name, cat, plan = false) {
+  const f = obj?.[name]; if (typeof f !== 'function' || f.__ewp) return;
+  const w = function (...a) {
+    const t0 = performance.now(); gpStack.push(0);
+    try { return f.apply(this, a); }
+    finally {
+      const el = performance.now() - t0, ch = gpStack.pop(), c = GP[cat] || (GP[cat] = { ms: 0, n: 0 });
+      c.ms += el - ch; c.n++;
+      if (gpStack.length) gpStack[gpStack.length - 1] += el;
+      if (plan) { PLAN.calls++; if (el > 1) PLAN.fresh++; }
+    }
+  };
+  w.__ewp = true; obj[name] = w;
+}
+function profGen(g) {
+  if (!g) return;
+  for (const k in GCAT) profWrap(g, k, GCAT[k]);
+  if (g.st) profWrap(g.st, 'place', 'structures');
+  // plan tiles (src/plan2d tile cache): a tile already in the cache is reuse, a built one a fresh plan
+  const P = g.plan, tf = P?.tile;
+  if (typeof tf === 'function' && !tf.__ewp) {
+    profWrap(P, 'tile', 'plan');
+    const timed = P.tile;
+    P.tile = function (name, tx, tz) { PLAN.calls++; if (!this.tiles?.get(name)?.has(tx * 65537 + tz)) PLAN.fresh++; return timed.call(this, name, tx, tz); };
+    P.tile.__ewp = true;
+  }
+}
+const VISIT = { first: 0, firstMs: 0, re: 0, reMs: 0 };
 const LEGACY_NS = (W.WORLD_H ?? W.CH ?? 384) >> 4;   // only for slicing a column generator
 let MAX_SECS = 20000;                  // LRU cap of sections kept per worker (data + cached meshes)
 // and a byte cap on what those entries hold (block data, cached meshes, light grids/volumes): the count cap alone
@@ -145,6 +186,10 @@ function genSection(dim, cx, cy, cz) {
   if (pin !== undefined) return Section.fromMsg(typeof pin === 'number' ? pin : { b: pin.b, n: pin.n, pal: pin.pal, d: pin.d.slice() });
   const imp = IMP?.section(dim, cx, cy, cz);
   if (imp) return imp;
+  // the generation cache (generator output only; edits are applied on top by the caller); off while a mod's worldgen
+  // or a debug layer switch changes what the generator makes
+  const useGC = GC && GC.on && !hasModgen() && !GC.off;
+  if (useGC) { const m = GC.take(dim, cx, cy, cz); if (m !== undefined) { PROG.cached = (PROG.cached || 0) + 1; return Section.fromMsg(m); } }
   const t0 = performance.now();
   let sec;
   if (gen.generateSection) {
@@ -159,6 +204,7 @@ function genSection(dim, cx, cy, cz) {
   else if (cy >= LEGACY_NS) sec = new Section(0);
   else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
   if (hasModgen()) applyModgen(sec, dim, cx, cy, cz, gen);
+  else if (useGC) GC.put(dim, cx, cy, cz, sec.toMsg(null));
   timing.genMs += performance.now() - t0; timing.gens++; PROG.gens++; PROG.genMs += performance.now() - t0; PROG.at = cx + ',' + cy + ',' + cz;
   return sec;
 }
@@ -1013,6 +1059,7 @@ function runJobs() {
       const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
       const tm = performance.now();
       const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
+      if (job.gens) { VISIT.first++; VISIT.firstMs += job.ms; } else { VISIT.re++; VISIT.reMs += job.ms; }
       JST.merges++; JST.mergeMs += performance.now() - tm; JST.jobs++; JST.ms += job.ms; JST.secMs += job.secMs; JST.nsec += job.nsec; JST.genMs += job.genMs; JST.gens += job.gens;
       let data = null, bytes = 0;
       if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
@@ -1124,8 +1171,9 @@ onmessage = (e) => {
   const m = e.data;
   if (m.t === 'init') {
     bootMark('init');
-    gen = new W.WorldGen(m.seed); tintCorners.clear(); waterCorners.clear();
+    gen = new W.WorldGen(m.seed); profGen(gen); tintCorners.clear(); waterCorners.clear();
     if (m.imported) gen.setImported?.(importSource(m.imported));   // the importer's edge summary: worldgen blends into it
+    profGen(gen);   // setImported made a new plan
     bootMark('worldgen');
     for (const def of m.extraBlocks || []) registerBlock(def.id, def.name, def.opts);
     registerTextureVariants?.();   // same point as the main thread: after block registration
@@ -1136,6 +1184,7 @@ onmessage = (e) => {
     if (m.maxSecs > 0) { MAX_SECS = m.maxSecs; MAX_BYTES = Math.min(MAX_BYTES, m.maxSecs * 12e3); }   // mobile memory cap (src/mobile.js)
     if (m.maxBytes > 0) MAX_BYTES = m.maxBytes;
     IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
+    GC = m.genCache && !m.imported ? new GenCache(m.genCache.key, m.genCache.cap) : null;
     core.setMode(m.core === 'js' ? 'js' : 'wasm');
     CORE = false; coreSettled = false;
     coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });
@@ -1155,9 +1204,9 @@ onmessage = (e) => {
     else unloadModgen(m.key);
   } else if (m.t === 'gendebug') {
     // devtools: generator layer switches (terrain/params.js TP), mod features off, then a fresh generator
-    if (m.tp) Object.assign(TP, m.tp);
+    if (m.tp) { Object.assign(TP, m.tp); if (GC) GC.off = true; }
     if (m.off) { MODGEN_OFF.clear(); for (const n of m.off) MODGEN_OFF.add(n); }
-    if (gen && m.tp) gen = new W.WorldGen(gen.seed);
+    if (gen && m.tp) { gen = new W.WorldGen(gen.seed); profGen(gen); }
   } else if (m.t === 'regen') {
     // devtools: drop the generated sections of these columns so the next job generates them again (edits stay)
     for (const [cx, cz] of m.cols) {
@@ -1199,6 +1248,9 @@ onmessage = (e) => {
       IMP.prefetch(job.dim, job.cx, job.cz).then(() => { importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }, (err) => {
         postMessage({ t: 'error', msg: 'imported prefetch: ' + (err?.message || err), cx: job.cx, cz: job.cz }); enqueue(job);
       });
+    } else if (GC && GC.on && !GC.ready(job.dim, job.cx, job.cz)) {
+      // generation cache: the 3x3 columns' cached sections into memory first (one IndexedDB read), then queue
+      GC.prefetch(job.dim, job.cx, job.cz).then(() => enqueue(job), () => enqueue(job));
     } else { if (IMP) importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }
   } else if (m.t === 'set') {
     editSeq++;

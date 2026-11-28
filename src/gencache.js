@@ -1,0 +1,115 @@
+// Generation cache (chunk workers, src/worker.js): generated sections kept in IndexedDB so revisits and reloads never
+// generate them again. Keyed by world key (seed + GEN_VERSION + build) and section coords; holds the generator's
+// output only (before player edits: edits, pinned full sections and MP state are applied on top and always win).
+//   prefetch(dim, cx, cz)   loads the 3x3 columns around a job into memory (one transaction), before it runs
+//   take(dim, cx, cy, cz)   the cached section message (Section.toMsg) or undefined; read once
+//   put(dim, cx, cy, cz, m) queued; written in batches every 0.5 s
+// LRU: a small 'lru' store { t, b } per section; one worker at a time (Web Lock) trims the oldest down to the cap at
+// start and every 5 minutes. No IndexedDB (node tests, private mode errors): every call is a no-op miss.
+const DB = 'ew-gencache', VER = 1;
+
+export class GenCache {
+  constructor(key, cap) {
+    this.key = String(key); this.cap = cap || 300e6;
+    this.on = typeof indexedDB !== 'undefined';
+    this.mem = new Map(); this.fetched = new Map(); this.q = []; this.touch = new Map();
+    this.db = null; this.dbP = null; this.timer = 0;
+    this.stats = { hits: 0, miss: 0, puts: 0, fetches: 0, fetchMs: 0, evicted: 0, bytes: null, err: 0 };
+    if (this.on) { this.open().then(() => this.trimLater(2000), () => { this.on = false; }); }
+  }
+  open() {
+    if (this.dbP) return this.dbP;
+    this.dbP = new Promise((res, rej) => {
+      let rq; try { rq = indexedDB.open(DB, VER); } catch (e) { rej(e); return; }
+      rq.onupgradeneeded = () => {
+        const db = rq.result;
+        if (!db.objectStoreNames.contains('sec')) db.createObjectStore('sec').createIndex('c', 'c');
+        if (!db.objectStoreNames.contains('lru')) db.createObjectStore('lru').createIndex('t', 't');
+      };
+      rq.onsuccess = () => { this.db = rq.result; this.db.onversionchange = () => { this.db.close(); this.on = false; }; res(this.db); };
+      rq.onerror = () => rej(rq.error);
+      rq.onblocked = () => rej(new Error('gencache blocked'));
+    });
+    return this.dbP;
+  }
+  col(dim, cx, cz) { return this.key + '|' + dim + '|' + cx + '|' + cz; }
+  ready(dim, cx, cz) {
+    if (!this.on) return true;
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (!this.fetched.has(this.col(dim, cx + dx, cz + dz))) return false;
+    return true;
+  }
+  async prefetch(dim, cx, cz) {
+    if (!this.on) return;
+    const want = [];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = this.col(dim, cx + dx, cz + dz); if (!this.fetched.has(c)) want.push(c); }
+    if (!want.length) return;
+    const t0 = performance.now();
+    try {
+      const db = await this.open();
+      await new Promise((res, rej) => {
+        const tx = db.transaction('sec', 'readonly'), ix = tx.objectStore('sec').index('c');
+        for (const c of want) {
+          const rq = ix.getAll(c);
+          rq.onsuccess = () => { for (const r of rq.result || []) { const k = r.c + '|' + r.y; if (!this.mem.has(k)) this.mem.set(k, r); } };
+        }
+        tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+      });
+    } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+    for (const c of want) this.fetched.set(c, 1);
+    // bounded: forget the oldest fetched columns (and their unread sections) beyond 3000 columns / 60000 sections
+    if (this.fetched.size > 3000) { const it = this.fetched.keys(); for (let i = 0; i < 500; i++) this.fetched.delete(it.next().value); }
+    if (this.mem.size > 60000) { const it = this.mem.keys(); for (let i = 0; i < 15000; i++) this.mem.delete(it.next().value); }
+    this.stats.fetches++; this.stats.fetchMs += performance.now() - t0;
+  }
+  take(dim, cx, cy, cz) {
+    if (!this.on) return undefined;
+    const k = this.col(dim, cx, cz) + '|' + cy, r = this.mem.get(k);
+    if (r === undefined) { this.stats.miss++; return undefined; }
+    this.mem.delete(k); this.stats.hits++;
+    this.touch.set(k, r.b); this.later();
+    return r.m;
+  }
+  put(dim, cx, cy, cz, m) {
+    if (!this.on) return;
+    const b = typeof m === 'number' ? 16 : 64 + (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
+    this.q.push([this.col(dim, cx, cz), cy, m, b]); this.stats.puts++;
+    if (this.q.length > 4000) this.q.splice(0, this.q.length - 4000);
+    this.later();
+  }
+  later() { if (!this.timer) { this.timer = setTimeout(() => { this.timer = 0; this.flush(); }, 500); this.timer.unref?.(); } }
+  async flush() {
+    if (!this.on || (!this.q.length && !this.touch.size)) return;
+    const q = this.q, touch = this.touch; this.q = []; this.touch = new Map();
+    try {
+      const db = await this.open(), now = Date.now();
+      const tx = db.transaction(['sec', 'lru'], 'readwrite'), S = tx.objectStore('sec'), L = tx.objectStore('lru');
+      for (const [c, y, m, b] of q) { const k = c + '|' + y; S.put({ c, y, m, b }, k); L.put({ t: now, b }, k); }
+      for (const [k, b] of touch) L.put({ t: now, b }, k);
+      await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
+    } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+  }
+  trimLater(ms = 300000) { const t = setTimeout(() => this.trim().finally(() => this.trimLater()), ms); t.unref?.(); }
+  // oldest first down to 90 % of the cap; one worker at a time
+  async trim() {
+    if (!this.on) return;
+    const run = async () => {
+      const db = await this.open();
+      const all = await new Promise((res, rej) => {
+        const out = [], tx = db.transaction('lru', 'readonly'), rq = tx.objectStore('lru').index('t').openCursor();
+        rq.onsuccess = () => { const c = rq.result; if (!c) return; out.push([c.primaryKey, c.value.b || 0]); c.continue(); };
+        tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error);
+      });
+      let total = 0; for (const [, b] of all) total += b;
+      this.stats.bytes = total;
+      if (total <= this.cap) return;
+      const tx = db.transaction(['sec', 'lru'], 'readwrite'), S = tx.objectStore('sec'), L = tx.objectStore('lru');
+      for (const [k, b] of all) { if (total <= this.cap * 0.9) break; S.delete(k); L.delete(k); total -= b; this.stats.evicted++; }
+      await new Promise((res) => { tx.oncomplete = res; tx.onerror = res; tx.onabort = res; });
+      this.stats.bytes = total;
+    };
+    try {
+      if (globalThis.navigator?.locks?.request) await navigator.locks.request('ew-gencache-trim', { ifAvailable: true }, (lock) => lock ? run() : null);
+      else await run();
+    } catch (e) { this.stats.err++; }
+  }
+}

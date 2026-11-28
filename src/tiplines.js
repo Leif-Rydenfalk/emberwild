@@ -67,7 +67,7 @@ function essenceLines(ess, prefix = '') {
   if (ess.p > 0) L.push({ text: `${prefix}${strengthGlyph(ess.p / 3)} humming with power${ess.pol ? (ess.pol > 0 ? ', bright' : ', dark') : ''}`, color: NOTE, dim: true, cls: 'mystic' });
   return L;
 }
-const ORIGIN = { haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'shaped by where it was made', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
+const ORIGIN = { remains: 'left by the dead', made: 'made by hand', charged: 'steeped in the place where it was kept', tree: 'from a living tree', cavern: 'from the great caverns', crystal: 'from where the First Dawn fell', holy: 'from a holy place', city: 'from the silent deep city', ember: 'from the Ember Realm', void: 'from the Void', haunted: 'from a haunted place', cave: 'from a cave', deep: 'from the deep', place: 'shaped by where it was made', craft: 'crafted', mixed: 'of mixed origin', sea: 'from the sea', sky: 'from the sky', wild: 'from the wild', ruin: 'from a ruin', trade: 'traded' };
 // freshness of one item (fr) of kind id: only ever good news (Leif: food never goes off): still steaming, warm, fresh
 function freshText(id, fr, now) {
   const span = shelfLife(id); if (!fr || !(span > 0) || span === Infinity) return null;
@@ -89,7 +89,7 @@ export function stateLines(st, d, ctx = {}) {
   const q = itemQuality(st), r = itemRarity(st);
   if (q !== null || r > 0) L.push({ text: [r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · '), color: RARITY_TEXT[r] });
   if (st.mat?.of) L.push({ text: `◇ ${nameOf(BY_NAME[st.mat.of])}`, color: NOTE, dim: true });
-  const o = st.ess?.o; if (o || st.by) L.push({ text: [o ? ORIGIN[o] || o : '', st.by ? `made by ${st.by}` : ''].filter(Boolean).join(', '), color: NOTE, dim: true });
+  const o = st.ess?.from ? null : st.ess?.o; if (o || st.by) L.push({ text: [o ? ORIGIN[o] || '' : '', st.by ? `made by ${st.by}` : ''].filter(Boolean).join(', '), color: NOTE, dim: true });
   if (st.temp !== undefined) L.push({ text: `🌡 ${st.temp > 0.6 ? 'hot' : st.temp > 0.3 ? 'warm' : st.temp < -0.3 ? 'frozen' : 'cool'}`, color: st.temp > 0.3 ? '#ffa050' : '#9ad0f0' });
   if (/^cooked_|^roast|^baked/.test(d.name || '') || st.cooked) L.push({ text: '♨ cooked', color: '#e8b070', dim: true });
   if (st.deeds) { const D = { dig: 'blocks dug', kill: 'foes felled', hit: 'hits', block: 'blows blocked' }; const t = Object.entries(st.deeds).filter(([, v]) => v > 0).map(([k, v]) => `${v} ${D[k] || k}`); if (t.length) L.push({ text: `☉ ${t.join(', ')}`, color: '#ffe08a' }); }
@@ -123,19 +123,50 @@ export function effectLines(st, d) {
   return L;
 }
 
-// a stack of individuals: what comes out first, the next different one, and how many kinds more
+// ---- lore (Leif 2026-11-28: "everything has lore: where it came from, its story, and that decides its effect")
+// One or two quiet lines: where the thing came from and what it went through, in words only (never a number).
+// Remains carry their own record (src/systems/parity/remains.js: ess.from, ess.w); made things their maker and the
+// place; the rest a line from what they are. The stronger the story, the stronger the thing (remainsStrength).
+const KIND_LORE = [
+  [/_ore$|^raw_/, 'Broken from the deep stone.'], [/_ingot$|_nugget$/, 'Smelted out of ore in a hot fire.'],
+  [/^(diamond|emerald|skycrystal|azurite|amethyst|quartz)/, 'A clear stone grown slowly in the dark.'],
+  [/_log$|_planks$|^stick$/, 'Cut from a tree that grew in the open.'], [/^bone/, 'Left behind by something that died.'],
+  [/feather/, 'Shed from a wing.'], [/book/, 'Written by someone who wanted to be remembered.'],
+  [/apple|bread|carrot|potato|berries|melon|wheat/, 'Grown in the soil under the sun.'],
+  [/^golden_|^enchanted_golden/, 'Gold laid over something living.'],
+];
+const TIER_WORDS = ['lesser', 'common', 'mighty', 'legendary'];
+export function loreLines(st, d) {
+  const e = st.ess, L = [];
+  if (e?.from) L.push({ text: `“${e.from[0].toUpperCase()}${e.from.slice(1)}${e.w ? `; ${e.w}` : ''}.”`, color: NOTE, dim: true, cls: 'lore' });
+  else if (st.lore || d.lore) L.push({ text: `“${st.lore || d.lore}”`, color: NOTE, dim: true, cls: 'lore' });
+  else { const k = KIND_LORE.find(([re]) => re.test(d.name || '')); if (k && !d.tool && !d.armor) L.push({ text: `“${k[1]}”`, color: NOTE, dim: true, cls: 'lore' }); }
+  if (st.cench) L.push({ text: '✧ enchanted where it was made', color: '#d8b0ff', dim: true });
+  if (Array.isArray(st.books) && d.name === 'bookshelf') L.push({ text: st.books.length ? `▤ holds ${st.books.length} book${st.books.length > 1 ? 's' : ''} of its own` : '▤ empty', color: NOTE, dim: true });
+  return L;
+}
+// one unit of a stack told in full: its origin, its standing among its kind (level), its rarity
+function unitStory(st, u, label, ctx) {
+  const L = [], e = u.ess, tier = e?.o === 'remains' ? e.t | 0 : -1;
+  const r = e ? itemRarity({ id: st.id, n: 1, ess: e }) : 0;
+  L.push({ text: `${label}${u.n > 1 ? ` (×${u.n})` : ''}${tier >= 0 ? ' · ' + TIER_WORDS[tier] : ''}${r > 0 ? ' · ' + RARITY_NAMES5[r] : ''}`, color: RARITY_TEXT[r] || '#ffe08a' });
+  if (e?.from) L.push({ text: `  “${e.from}${e.w ? `; ${e.w}` : ''}”`, color: NOTE, dim: true, cls: 'lore' });
+  const t = freshText(st.id, u.fr, ctx.now ?? 0); if (t) L.push({ text: `  ❀ ${t.text}`, color: t.color });
+  L.push(...essenceLines(e, '  '));
+  return L;
+}
+// a stack of individuals, browsed like books (Leif: "each bone's origin, level, rarity"): ctx.look picks the unit
+// group shown in full (the ui scrolls it with the wheel while Shift is held); the default is the one that comes out first
 export function runLines(st, d, ctx = {}) {
   if (!Array.isArray(st.units)) return [];
   const runs = unitsOf(st); if (runs.length < 2) return [];
-  const L = [], one = (u, label) => {
-    L.push({ text: `${label} (×${u.n})`, color: '#ffe08a' });
-    const t = freshText(st.id, u.fr, ctx.now ?? 0); if (t) L.push({ text: `  ❀ ${t.text}`, color: t.color });
-    L.push(...essenceLines(u.ess, '  '));
-  };
-  one(runs[runs.length - 1], 'First'); one(runs[runs.length - 2], 'Next');
-  if (runs.length > 2) L.push({ text: `+${runs.length - 2} more kind${runs.length > 3 ? 's' : ''} below`, dim: true });
+  const n = runs.length, look = ((ctx.look ?? 0) % n + n) % n, at = n - 1 - look;
+  const L = unitStory(st, runs[at], look === 0 ? `First of ${n}` : `${look + 1} of ${n}`, ctx);
+  if (look === 0) L.push(...unitStory(st, runs[n - 2], 'Next', ctx));
+  L.push({ text: 'Shift + wheel: look through them', dim: true });
   return L;
 }
+export const remainsTier = TIER_WORDS;
 
 // a container: what comes out first (the top), the first two in full, then a count by kind
 export function contentLines(st, ctx = {}) {
@@ -162,5 +193,5 @@ export function contentLines(st, ctx = {}) {
 
 // everything below the header for one stack, in one order for every kind of thing
 export function itemLines(st, d, ctx = {}) {
-  return [...stateLines(st, d, ctx), ...effectLines(st, d), ...runLines(st, d, ctx), ...(st.items?.length && !ctx.noContents ? contentLines(st, ctx) : [])];
+  return [...loreLines(st, d), ...stateLines(st, d, ctx), ...effectLines(st, d), ...runLines(st, d, ctx), ...(st.items?.length && !ctx.noContents ? contentLines(st, ctx) : [])];
 }
