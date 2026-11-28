@@ -31,7 +31,7 @@ export const POLARITY = {
   TTL: 100,
 };
 // what each origin leans to (remains carry their own ess.pol; the rest by where they have been)
-export const ORIGIN_POL = { haunted: -1, cursed: -1, evil: -1, void: -0.5, ember: -0.4, cave: -0.3, deep: -0.3, city: -0.3, cavern: -0.2, ruin: -0.1, holy: 1, blessed: 1, crystal: 0.6, tree: 0.3, charged: 0, made: 0, place: 0, found: 0, remains: 0, mixed: 0 };
+export const ORIGIN_POL = { haunted: -1, cursed: -1, evil: -1, void: -0.5, ember: -0.4, cave: -0.3, deep: -0.3, city: -0.3, cavern: -0.2, ruin: -0.1, holy: 1, blessed: 1, crystal: 0.6, tree: 0.3, fire: 0.1, frost: -0.1, sea: 0.1, wild: 0.2, charged: 0, made: 0, place: 0, found: 0, remains: 0, mixed: 0 };
 const DARK_ASP = ['dark', 'decay', 'poison', 'frailty', 'chill'], LIGHT_ASP = ['light', 'life', 'mend', 'ward', 'luck', 'lore', 'comfort', 'warmth'];
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const HOLY_SITES = /sanctum|shrine|temple|monastery|chapel/;

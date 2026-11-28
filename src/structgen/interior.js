@@ -18,6 +18,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   if (x1 < x0 || z1 < z0) return;
   const used = new Set(), key = (x, z) => x + ',' + z;
   for (const [dx, dz] of room.doors || []) for (let a = -1; a <= 1; a++) for (let c = -1; c <= 1; c++) used.add(key(dx + a, dz + c));
+  for (const [kx, kz] of room.keep || []) used.add(key(kx, kz));   // stair runs and the holes over them (houses.js) stay clear
   const living = story?.living, ruin = !living, sev = story?.severity ?? 0.5, flags = story?.flags || {};
   const sid = (plan.id * 7 + x0 * 13 + z0 * 31) | 0;
   const looted = (k) => ruin && H(sid, k, 3, 51) < 0.25 + sev * 0.35;
@@ -183,6 +184,9 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     if (type === 'kitchen' && h >= 3) { let k = 0; for (const [x, z] of edge) { if (k >= 4) break; extra.push([x, y + h - 1, z, k & 1 ? (B.oak_leaves ?? P.W.fence) : (B.straw_bale ?? P.W.fence)]); k++; } take(2, (x, z) => put(x, y + 1, z, H(x, 5, z, sid) < 0.5 ? P.W.slab : B.barrel)); }
     // hangings: the house's colours on a wall or two, above the furniture
     if (h >= 4) { let k = 0; for (const [x, z, d] of edge) { if (k >= 2) break; if (H(x, 7, z, sid) > 0.25) continue; extra.push([x, y + 3, z, B[(d < 2 ? 'banner_' + (P.bannerName || 'crimson') + '_z' : 'banner_' + (P.bannerName || 'crimson') + '_x')] ?? P.wool]); k++; } }
+    // paintings (Leif 2026-11-28: "paintings and decoration inside structures"): one or two framed pictures on the walls, hung
+    // above head height where the room is tall enough, else over the furniture; the motif by the room (a king in halls)
+    if (B.painting_vale_x !== undefined && h >= 3) { const motifs = /hall|throne|great_hall|library/.test(type) ? ['king', 'hunt', 'ship', 'vale'] : ['vale', 'ship', 'hunt', 'vale']; let k = 0; for (const [x, z, d] of edge) { if (k >= (W * D > 30 ? 2 : 1)) break; if (H(x, 33, z, sid) > 0.3) continue; const m = motifs[Math.floor(H(x, 34, z, sid) * motifs.length)], id = B['painting_' + m + (d < 2 ? '_z' : '_x')]; if (id === undefined) continue; extra.push([x, y + (h >= 4 ? 3 : 2), z, id]); k++; } }
     if (/cottage|house|bedroom|hall/.test(type) && H(sid, 31, 2, 5) < 0.4) plan.mark((x0 + x1) >> 1, y + 1, (z0 + z1) >> 1, { t: 'spawn', mob: H(sid, 32, 2, 5) < 0.5 ? 'cat' : 'dog', pet: true, n: 1, passive: true });   // a pet (the folk system spawns it)
   }
   // the story's marks: bones, webs, debris

@@ -278,9 +278,19 @@ body.sleeping .hud::after { content: ''; position: absolute; inset: 0; backgroun
 .chat.open .chat-in { display: block; }
 
 /* ---------- advancements ---------- */
-.adv-toasts { position: absolute; right: calc(var(--gui) * 4px); top: calc(var(--gui) * 4px); display: flex; flex-direction: column; gap: calc(var(--gui) * 2px); }
+/* one top-right layout: advancement + recipe toasts, then effect tiles, then pickup text; each block flows under the one above, so nothing overlaps */
+.tr-stack { position: absolute; right: calc(var(--gui) * 4px); top: calc(var(--gui) * 4px); display: flex; flex-direction: column; align-items: flex-end; gap: calc(var(--gui) * 2px); width: min(calc(var(--gui) * 150px), 56vw); max-height: calc(100% - var(--gui) * 60px); overflow: hidden; pointer-events: none; }
+body.touch .tr-stack { top: calc(var(--tb, 44px) + var(--gap, 10px) * 2 + env(safe-area-inset-top, 0px)); right: calc(var(--gap, 10px) + env(safe-area-inset-right, 0px)); }
+.adv-toasts, .fx-slot, .pickups { display: flex; flex-direction: column; align-items: flex-end; gap: calc(var(--gui) * 2px); max-width: 100%; }
+.adv-toasts:empty, .fx-slot:empty, .pickups:empty { display: none; }
+.pk { display: flex; align-items: center; gap: calc(var(--gui) * 2px); padding: var(--px) calc(var(--gui) * 4px) var(--px) calc(var(--gui) * 2px); background: rgba(14, 10, 22, 0.6); border-right: calc(var(--px) * 2) solid var(--accent, #e8b850); text-shadow: var(--outline); white-space: nowrap; animation: pkin 0.2s ease-out; transition: opacity 0.6s, transform 0.6s; }
+.pk img { width: calc(var(--gui) * 10px); height: calc(var(--gui) * 10px); image-rendering: pixelated; }
+.pk .pn { color: #7cf07c; font-weight: 700; } .pk .pt { color: #fff; }
+.pk.bump { transform: scale(1.08); transform-origin: right center; }
+.pk.out { opacity: 0; transform: translateX(calc(var(--gui) * 6px)); }
+@keyframes pkin { from { opacity: 0; transform: translateX(calc(var(--gui) * 8px)); } }
 .adv-toast { display: flex; gap: calc(var(--gui) * 4px); align-items: center; background: #212029; border: var(--px) solid #000; box-shadow: inset var(--px) var(--px) 0 #4a4458, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #121016;
-  padding: calc(var(--gui) * 3px) calc(var(--gui) * 6px) calc(var(--gui) * 3px) calc(var(--gui) * 3px); min-width: calc(var(--gui) * 150px); animation: advin 0.5s ease-out; transition: transform 0.5s, opacity 0.5s; }
+  padding: calc(var(--gui) * 3px) calc(var(--gui) * 6px) calc(var(--gui) * 3px) calc(var(--gui) * 3px); min-width: min(calc(var(--gui) * 150px), 100%); box-sizing: border-box; animation: advin 0.5s ease-out; transition: transform 0.5s, opacity 0.5s; }
 .adv-toast img { width: calc(var(--gui) * 16px); height: calc(var(--gui) * 16px); }
 .adv-toast .ah { color: #ffe08a; text-shadow: var(--px) var(--px) 0 #000; }
 .adv-toast.goal .ah { color: #9ae0ff; } .adv-toast.challenge .ah { color: #e0a0ff; }
@@ -581,7 +591,7 @@ body.cb-deut .tooltip .up, body.cb-prot .tooltip .up { color: #6ab0ff; } body.cb
 /* a container's next thing (used from the hand), small in the slot's corner */
 .slot img.nx { position: absolute; left: var(--px); bottom: var(--px); width: calc(var(--gui) * 7px); height: calc(var(--gui) * 7px); filter: drop-shadow(0 0 var(--px) #000); }
 /* active effects (src/effectsview.js): top-right tiles, gold border good, red bad, level, timer bar and time; blink in the last 10 s */
-.fx-hud { position: absolute; right: calc(var(--gui) * 4px); top: calc(var(--gui) * 34px); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(var(--gui) * 2px); max-width: calc(var(--gui) * 120px); pointer-events: none; }
+.fx-hud { position: static; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: calc(var(--gui) * 2px); max-width: 100%; pointer-events: none; }
 .fxi { position: relative; width: calc(var(--gui) * 18px); height: calc(var(--gui) * 20px); background: rgba(16, 12, 24, 0.75); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) #e8b850; display: flex; flex-direction: column; align-items: center; }
 .fxi.bad { box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) #d03a3a; }
 .fxi .g { font-size: 1.5em; line-height: 1.1; text-shadow: 0 0 calc(var(--gui) * 2px) currentColor, var(--outline); }

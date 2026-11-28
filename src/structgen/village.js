@@ -17,6 +17,7 @@ import { TYPES, CLASS, derive } from './params.js';
 import { buildType, marketStall, STALL_GOODS } from './buildings.js';
 import { plantGardens } from './garden.js';
 import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
+import { settleAround } from './settlement.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
 const STATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
@@ -313,6 +314,8 @@ export function planVillage(site, T, seed) {
   // lore: one scratched board, maybe
   if (rng.chance(0.5)) { const lx = cx + pr - 1, lz = cz - pr + 2; plan.put(lx, y0 + 1, lz, B.lore_tablet); plan.mark(lx, y0 + 1, lz, { t: 'lore', kind: plan.kind }); }
   plantGardens(plan, houses.filter(h => h.floors !== undefined), P, living, P.seed);
+  // a living village keeps its bellward (the classic golem) by the bell: it spawns once, with the chunk
+  if (living) plan.mark(cx + 1, y0 + 1, cz + 1, { t: 'spawn', mob: 'guard', n: 1, home: true });
   plan.houses = houses; plan.occ = occ; plan.palette = P;
   // the town record the villagers' economy reads (README Structures): buildings with role, box, door
   const ROLE = { cottage: 'house', hut: 'house', townhouse: 'house', longhouse: 'house', farmhouse: 'house', homestead: 'house', smithy: 'smithy', chapel: 'temple', tavern: 'inn', inn: 'inn', granary: 'mill', barn: 'barn', shop: 'market stall',
@@ -322,6 +325,9 @@ export function planVillage(site, T, seed) {
   for (const o of occ.list) if (o.tag === 'stall') buildings.push({ role: 'market stall' + (o.kind ? ' ' + o.kind : ''), goods: o.kind, box: [o.x0, o.y0, o.z0, o.x1, o.y1, o.z1], door: null });
   site.town = { size, state: living ? 'thriving' : story.rebuilding ? 'rebuilding' : 'fallen', buildings, centre: [cx, y0, cz] };
   plan.town = site.town;
+  // the edge of the village (settlement.js): farms with animals, pens, a coop, a stable with horses and a wagon, a mine, a park
+  // with a statue or fountain, flower beds, lamps, a graveyard, lanes to the plaza; every village its own style
+  { const outer = (site.foot ?? R + 30) - 3, inner = R + 4; if (outer - inner >= 9) { try { settleAround(plan, site, T, seed, { P, story, cls: 'village', inner, outer, living, gateDir: lanes.length ? (() => { const e = lanes[0].pts[lanes[0].pts.length - 1]; return Math.abs(e[0] - cx) > Math.abs(e[1] - cz) ? (e[0] > cx ? 0 : 1) : (e[1] > cz ? 2 : 3); })() : 0, gate: lanes.length ? lanes[0].pts[lanes[0].pts.length - 1].slice() : [cx + pr + 2, cz], occ, surf, budget: size === 'hamlet' ? 0.6 : 1, wall: false }); } catch (e) { plan.settlementError = String(e && e.message || e); } } }
   return plan;
 }
 

@@ -148,6 +148,14 @@ export const PLACE_SETS = {
   magic: ['shimmer_swell', 'choir_moan', 'strange_glow', 'whisper'],   // no glass harmonics: a high ring
   temple: ['voice_far', 'choir_moan', 'bell_distant', 'steps_far', 'shimmer_swell'],
   ember: ['ember_breath', 'rumble', 'scrape', 'knock_stone', 'drone_under'], void: ['void_air', 'void_smear', 'choir_moan', 'strange_glow'],
+  // the Ember Realm's own biomes (ambience env.embBiome): the ash vale breathes and tolls, the glimmerwood whispers and
+  // creaks, the cinder wastes drum and roar, the bastions ring with far anvils
+  ember_ash: ['ember_breath', 'other_heart', 'death_knell', 'long_moan', 'drone_under'], ember_glimmer: ['whisper', 'leaf_creak', 'strange_glow', 'spore_puff', 'roots_groan'],
+  ember_cinder: ['war_drums', 'rumble_deep', 'ember_breath', 'heat_drone', 'dune_boom'], ember_bastion: ['scrape', 'chains', 'knock_stone', 'war_drums', 'bell_far'],
+  // caves by depth (placeOf: cave_shallow near the surface, cave_deep, abyss at the bottom): wider, stranger, then near silence
+  cave_shallow: ['drip_hall', 'bat_colony', 'moss_drip', 'stone_settle', 'knock_stone'], cave_deep: ['drip_pair', 'big_shift', 'crawler_click', 'rumble', 'tunnel_wind', 'choir_moan'],
+  abyss: ['drone_under', 'breath_deep', 'other_heart', 'whisper_close', 'dead_choir'],
+  holy: ['shimmer_swell', 'choir_deep', 'bell_distant', 'glass_harmonics', 'voice_far'],
 };
 // each place's evolving synth bed (Aetherplant weather kinds: 0 wind, 1 forest breeze, 4 river, 5 waves, 7 lava, 8 cave air, 9 crickets)
 export const PLACE_BED = {
@@ -157,6 +165,8 @@ export const PLACE_BED = {
   town: { kind: 1, i: 0.3, b: 0.4, level: 0.008, f: 4000 }, castle: { kind: 0, i: 0.5, b: 0.3, level: 0.014, f: 2500 }, ruins: { kind: 0, i: 0.5, b: 0.45, level: 0.016, f: 3000 },
   evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.6, level: 0.01, f: 5000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
   ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.6, level: 0.016, f: 5000 },
+  ember_ash: { kind: 7, i: 0.4, b: 0.2, level: 0.014, f: 1500 }, ember_glimmer: { kind: 1, i: 0.4, b: 0.5, level: 0.012, f: 4000 }, ember_cinder: { kind: 7, i: 0.8, b: 0.4, level: 0.02, f: 2500 }, ember_bastion: { kind: 8, i: 0.5, b: 0.3, level: 0.014, f: 2000 },
+  cave_shallow: { kind: 8, i: 0.4, b: 0.6, level: 0.012, f: 4000 }, cave_deep: { kind: 8, i: 0.6, b: 0.35, level: 0.014, f: 2500 }, abyss: { kind: 8, i: 0.5, b: 0.15, level: 0.012, f: 900 }, holy: { kind: 5, i: 0.2, b: 0.7, level: 0.01, f: 6000 },
 };
 export const LIFE_SET = ['bat_colony', 'crawler_click', 'pool_plop', 'big_shift', 'leaf_creak', 'moss_drip', 'spore_puff', 'roots_groan'];
 export const DREAD_SET = ['dead_choir', 'not_your_breath', 'bones', 'chains', 'long_moan', 'death_knell', 'other_heart', 'choir_deep'];
@@ -170,7 +180,11 @@ export function structurePlace(kind = '') {
   return null;
 }
 export function placeOf(env = {}, fx = {}, town = 0, site = null, surface = null) {
-  if (env.dim === 1) return 'ember'; if (env.dim === 2) return 'void';
+  if (env.dim === 1) { const eb = env.embBiome || ''; return /ash/.test(eb) ? 'ember_ash' : /glimmer|emberwood/.test(eb) ? 'ember_glimmer' : /cinder/.test(eb) ? 'ember_cinder' : /bastion|fort/.test(eb) ? 'ember_bastion' : 'ember'; }
+  if (env.dim === 2) return 'void';
+  // caves by depth, when not in a planned site (those have their own sets by tag) and not on the surface
+  if (!site && (env.cave || 0) > 0.3) { const depth = (env.h ?? 64) - (env.y ?? 64); return (env.deep || 0) > 0.15 || depth > 70 ? 'abyss' : depth > 30 ? 'cave_deep' : 'cave_shallow'; }
+  if ((fx.holy || 0) > 0.35) return 'holy';
   const sp = surface && structurePlace(surface.kind || surface.type); if (sp && sp !== 'town') return sp;
   if (sp === 'town') town = Math.max(town, 0.5);
   if ((fx.evil || 0) > 0.35) return 'evil'; if ((fx.magic || 0) > 0.35) return 'magic';
@@ -326,7 +340,8 @@ export class MoodScape {
     const place = placeOf(e, fx, A.town?.beds?.size ? 1 : 0, game.underAmbience, this.surface); this.place = place;
     this.bedStep(place, under);
     const calm = !e.danger && !(A.duckUntil > A.now()), night = e.day < 0.35;
-    if (!under && !e.home) this.bump('place', METERS.PLACE * (night ? 1.4 : 1) * (calm ? 1 : 0.2), PLACE_SETS[place] || PLACE_SETS.plains, game);
+    const cavePlace = /^(cave_|abyss)/.test(place);   // caves by depth have their own place set (half rate: the life meter runs there too)
+    if ((!under || cavePlace) && !e.home) this.bump('place', METERS.PLACE * (night ? 1.4 : 1) * (calm ? 1 : 0.2) * (cavePlace ? 0.5 : 1), PLACE_SETS[place] || PLACE_SETS.plains, game);
     if (under && lifeDue(air) && !e.home) this.bump('life', METERS.LIFE, LIFE_SET, game);
     const dr = dreadRate({ depth, dark: e.dark || e.cave > 0.5, site: game.underAmbience, evil: fx.evil || 0, home: e.home });
     if (dr > 0) this.bump('dread', dr, DREAD_SET, game);

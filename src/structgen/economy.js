@@ -25,7 +25,9 @@ export function typedBuilding(plan, type, x, z, face, ctx, extra = {}) {
   const x0 = x - (fw >> 1) + (ddx ? Math.round(ddx * yd / 2) : 0), z0 = z - (fd >> 1) + (ddz ? Math.round(ddz * yd / 2) : 0);
   const bx = [x0, z0, x0 + fw - 1, z0 + fd - 1];
   const plot = { b: bx, door, x0: Math.min(bx[0], ddx > 0 ? bx[0] - yd : bx[0]), x1: Math.max(bx[2], ddx < 0 ? bx[2] + yd : bx[2]), z0: Math.min(bx[1], ddz > 0 ? bx[1] - yd : bx[1]), z1: Math.max(bx[3], ddz < 0 ? bx[3] + yd : bx[3]) };
-  const HP = makePalette(r2.sub(2), biome, story, { stone: P.stoneK, wood: r2.chance(0.8) ? P.woodK : undefined, roof: r2.chance(0.7) ? P.roofK : undefined });
+  // the core's materials where they are palette families (an empire palette names its own stones: those fall back to the biome's)
+  const STONES = ['grey', 'rubble', 'dusk', 'sand', 'mud', 'brick', 'keeper'], WOODS = ['oak', 'birch', 'pine', 'dusk', 'amber', 'canopy'], ROOFS = ['slate', 'clay', 'thatch', 'shingle', 'stone', 'flat', 'copper'];
+  const HP = makePalette(r2.sub(2), biome, story, { stone: STONES.includes(ctx.stoneK || P.stoneK) ? (ctx.stoneK || P.stoneK) : undefined, wood: r2.chance(0.8) && WOODS.includes(P.woodK) ? P.woodK : undefined, roof: r2.chance(0.7) && ROOFS.includes(P.roofK) ? P.roofK : undefined });
   const hs = [T.ground(bx[0], bx[1]), T.ground(bx[2], bx[1]), T.ground(bx[0], bx[3]), T.ground(bx[2], bx[3]), T.ground(x, z)].sort((a, c) => a - c);
   const rec = buildType(plan, plot, p, { P: HP, biome, story, rng: r2.sub(3), seed: HP.seed, surf, y: hs[2], T, work: living ? (p.work?.[0] ? B[p.work[0]] : null) : null });
   rec.type = type; rec.plot = plot; rec.params = p;
@@ -286,6 +288,7 @@ export function graveyard(plan, x0, z0, x1, z1, S, salt) {
       else c.set(x, g, z + 1, B.coarse_dirt ?? B.dirt);
     } else if (!S.evil && H(x, 177, z, salt) < 0.08) c.soft(x, g + 1, z, pickAt(S.flowers, x, 178, z, salt));
   }), 2);
-  const gx = (x0 + x1) >> 1, gz = (z0 + z1) >> 1;
-  plan.mark(gx - ((gx - x0) % sp) + 1, T.ground(gx, gz) + 1, gz, { t: 'lore', kind: plan.kind, grave: true });
+  // the one grave that tells a story: a row cell near the middle, its stone forced (lore markers must sit on a block)
+  const gx = x0 + 1 + sp * Math.max(0, Math.floor(((x0 + x1) / 2 - x0 - 1) / sp)), gz = z0 + 1 + 3 * Math.max(0, Math.floor(((z0 + z1) / 2 - z0 - 1) / 3));
+  if (!(T.water(gx, gz) > T.ground(gx, gz))) { const gy0 = T.ground(gx, gz) + 1; plan.op(gx, gy0, gz, gx, gy0, gz, c => c.set(gx, gy0, gz, stone), 2); plan.mark(gx, gy0, gz, { t: 'lore', kind: plan.kind, grave: true }); }
 }

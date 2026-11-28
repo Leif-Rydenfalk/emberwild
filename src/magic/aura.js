@@ -38,6 +38,7 @@ import { craftEnchant } from '../enchant.js';
 import { LIFE, KEEP } from './base.js';
 import './polarity.js';   // the one power model (SERVICES.power): light / dark, evil / holy, what a thing carries
 import './dread.js';      // evil places: dread, the shadow carried home, haunted loot (system 'dread')
+import { siteContext, provenanceEss, plainFiller } from './provenance.js';   // where a thing was won shapes it (system 'provenance': the effects in play)
 
 export const AURA = {
   WHISPER_MIN: 0.15,      // a field aspect below this leaves no whisper
@@ -167,6 +168,8 @@ export function blockEssence(game, x, y, z, id) {
     // digging still fills one stack; ores, gems, bones, crystal and everything rarer carry caves and depth too
     if (e && (e.o === 'cave' || e.o === 'deep') && FILLER.has(primaryClass(id))) e = null;
   }
+  // the environment: depth, heat, cold, water, magic, evil, how hard it was to win (ores and coal gain a make with depth)
+  if (!editedAt(w, x, y, z) && !plainFiller(id, e)) { try { e = provenanceEss(siteContext(game, x, y, z, id), id, e, x, y, z, game.seed | 0); } catch { /* keep the natural record */ } }
   const t = chargeTier(chargeAt(game, x, y, z));
   if (t) e = stronger(e, chargedEss(auraOf(game).at(x, y, z), t));
   return e || null;

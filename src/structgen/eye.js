@@ -1,4 +1,4 @@
-// Thrown void eyes lead to the nearest Keeper sanctum (stronghold analogue): use one in the open and it
+// Thrown void eyes lead to the portal room of the nearest Keeper sanctum (stronghold analogue): use one in the open and it
 // flies a few blocks toward the sanctum, rising, then drops (and now and then shatters). Used on a rift
 // frame it is set into the frame as before. No text: the eye shows the way.
 import { BY_NAME as B, ITEMS } from '../blocks.js';
@@ -14,7 +14,8 @@ if (eye && !eye.onUse) eye.onUse = ({ game, hit }) => {
   if (hit && hit.def && hit.def.name === 'rift_frame') { game.setEye?.(hit.x, hit.y, hit.z); game.player.consumeHeld(); return; }
   if (!game.world || game.world.dim !== 0) return;
   const st = game.gen?.st, p = game.player.pos;
-  const target = st?.sanctumNear?.(Math.floor(p.x), Math.floor(p.z));
+  const near = st?.sanctumNear?.(Math.floor(p.x), Math.floor(p.z));
+  const target = near && (near.portal || near);   // the portal room (frame centre), not the stronghold's centre or edge
   if (!target) return;
   const f = eyeFlight({ x: p.x, y: p.y + 1.5, z: p.z }, target);
   game.player.consumeHeld();

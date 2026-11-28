@@ -13,7 +13,7 @@
 // Rigid parts only (no stretching) so the pixels stay honest. Per-mob state lives in e.anim.
 import * as THREE from '../../../vendor/three.module.js';
 import { WOOL_HEX } from '../../animals.js';
-import { applyLook, applyElite } from './individual.js';
+import { applyLook, applyElite, applyEvil } from './individual.js';
 import { AMBIENT_STYLE } from '../../audio/voices.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -32,7 +32,10 @@ export function animate(e, m, t, g, alpha = 1) {
   const U = e.anim || (e.anim = { spd: 0, dist: 0, hy: 0, hp: 0, graze: 0, atk: 0, cd: 0, aa: 0, sit: 0, swim: 0, climb: 0, baby: null, sheared: null, collar: null });
   const dt = U.t === undefined ? 1 / 60 : clamp(t - U.t, 0, 0.1); U.t = t;
   if (e.elite && !U.elite) { U.elite = true; applyElite(e, m); }   // named champions: crown, warm glow, pennant
-  if (e.ind && U.ind !== e.ind) { U.ind = e.ind; applyLook(e, m); U.baby = null; }   // the individual: build, age, scars (individual.js)
+  if (e.ind && U.ind !== e.ind) { U.ind = e.ind; applyLook(e, m); U.baby = null; m.evilS = 1; U.evil = undefined; }   // the individual: build, age, scars (individual.js)
+  // evil places: e.evilK (src/magic/aura.js) -> brighter realm-coloured glow, +15% build, corrupted tint (individual.js)
+  const ek = e.evilK > 0.05 ? e.evilK : 0;
+  if (U.evil === undefined ? ek > 0 : Math.abs(ek - U.evil) > 0.04) { U.evil = ek; applyEvil(e, m, ek, g?.world?.dim || 0); }
   const k = rate => 1 - Math.exp(-dt * rate);   // frame-rate independent easing
   // ---- how far the body really moved on screen this frame
   const P0 = root.position;
@@ -75,7 +78,14 @@ export function animate(e, m, t, g, alpha = 1) {
   if (near && e.def?.hostile && g.audio?.mob) {
     const closing = U.pd !== undefined && pd < U.pd - 0.01;
     U.voiceT = (U.voiceT ?? (1 + Math.random() * 2)) - dt;
-    if (U.voiceT <= 0 && (closing || pd < 6) && U.spd > 0.3) { U.voiceT = 2.5 + Math.random() * 3; g.audio.mob(e.type, 'idle', pd); }
+    if (U.voiceT <= 0 && (closing || pd < 6) && U.spd > 0.3) { U.voiceT = (2.5 + Math.random() * 3) * (1 - 0.4 * ek); g.audio.mob(e.type, 'idle', pd); }
+  }
+  // the dark aura of an evil place: slow black motes drift up off the body (sky.js particles)
+  if (ek > 0.15 && near && g.particles?.add && Math.random() < dt * 4 * ek) {
+    const h = (e.h || 1) * S0, r = (e.w || 0.6) * S0 * 0.6, a = Math.random() * Math.PI * 2;
+    U.auraC ||= new THREE.Color();
+    U.auraC.setRGB(0.05 + 0.1 * (g.world?.dim === 1 ? 1 : 0), 0.02, 0.06 + 0.08 * (g.world?.dim === 2 ? 1 : 0));
+    g.particles.add(e.pos.x + Math.cos(a) * r, e.pos.y + Math.random() * h, e.pos.z + Math.sin(a) * r, 0, 0.012 + Math.random() * 0.01, 0, U.auraC, 1.2 + Math.random() * 0.8, 0.07 + 0.05 * ek, null, -0.02);
   }
   U.pd = pd;
   // ---- legs (and footfalls: a foot lands when its swing passes the front of its arc)

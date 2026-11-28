@@ -355,6 +355,7 @@ export function planEmpireSeat(site, T, seed) {
 }
 // a thin wrapper so the curtain import stays lazy (arch.curtain)
 import { curtain } from './arch.js';
+import { settleAround } from './settlement.js';
 function curtainWall(plan, w) { return curtain(plan, w); }
 
 // ---------- outposts: a watch tower over a palisade yard with cages and a war standard ----------
@@ -404,6 +405,9 @@ export function planEmpireOutpost(site, T, seed) {
   plan.empire.gate = [cx, y + 1, cz + Rr]; plan.empire.y = y;
   site.r = Rr + 6; site.y = y;
   plan.palette = P;
+  // the raiders' camp round the palisade (settlement.js, evil style): blighted ground, cages, stakes and skulls, a stable with
+  // their horses and a wagon, a smithy and fletcher, a mine they work captives in, gallows, black banners, a wall of stakes
+  { const outer = (site.foot ?? 48) - 3, inner = Rr + 3; if (outer - inner >= 9) { try { settleAround(plan, site, T, seed, { P, story, cls: 'outpost', inner, outer, living: true, evil: true, gateDir: 2, gate: [cx, cz + Rr + 2], surf: D.wgrass, budget: 0.8 }); } catch (e) { plan.settlementError = String(e && e.message || e); } } }
   return plan;
 }
 
@@ -467,7 +471,7 @@ Object.assign(TABLES, {
 export const EMPIRE_ELEMENTS = {
   empire_seat: { footprint: [56, 84], needs: { dry: true, flat: 16, far: 2500 }, relations: ['rules', 'overlooks', 'secluded'], joins: { road: 'drive', garden: 'withered', banners: true }, living: 1 },
   realm_seat: { footprint: [56, 84], needs: { realm: 'ember or void' }, relations: ['rules', 'guards'], joins: { plinth: true, banners: true }, living: 1 },
-  empire_outpost: { footprint: [14, 24], needs: { dry: true, flat: 6, far: 1200 }, relations: ['watches', 'faces'], joins: { trampled: true, banners: true }, living: 1 },
+  empire_outpost: { footprint: [14, 48], needs: { dry: true, flat: 6, far: 1200 }, relations: ['watches', 'faces'], joins: { trampled: true, banners: true }, living: 1 },
   war_camp: { footprint: [10, 18], needs: { dry: true }, relations: ['faces', 'near-road'], joins: { trampled: true }, living: 1 },
 };
 // the realm seats near a box (called by structures.js near() for dims 1 and 2). st: the Structures instance.

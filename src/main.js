@@ -983,6 +983,7 @@ class Game {
         this.lootBonus = s?.ench?.spoils || 0;
         const sprintHit = p.sprint && charge > BAL.CHARGE_FULL;
         if (this.entities.damage(ent, dmg, p.pos, BAL.KNOCKBACK.base, s?.ench?.flamebrand ? 80 * s.ench.flamebrand : 0)) {
+          for (const f of HOOKS.melee || []) f(this, ent, s, dmg);   // the weapon's own touch: cold slows, warm sets alight (src/magic/provenance.js)
           // classic: a sprint hit / Knockback adds 0.5 a level along your facing, then you slow to 60% and stop sprinting
           { const lv = (sprintHit ? 1 : 0) + (s?.ench?.thrust || 0); if (lv > 0 && knockExtra(ent, p.yaw, lv, resistOf(ent.def))) { p.vel.x *= KNOCK.attackerSlow; p.vel.z *= KNOCK.attackerSlow; p.sprint = false; } }
           { const dx = ent.pos.x - p.pos.x, dz = ent.pos.z - p.pos.z, l = Math.hypot(dx, dz) || 1; this.particles.knock?.(ent.pos.x, ent.pos.y + ent.h * 0.6, ent.pos.z, dx / l, dz / l); }

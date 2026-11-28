@@ -59,6 +59,7 @@ export function liveGame(w, o = {}) {
   w.blockListeners.push((x, y, z, old, b) => { for (const s of SYSTEMS) try { s.onNeighbor?.(g, x, y, z, old, b); } catch (e) { /* systems that need the full game */ } });
   const names = new Set(['parity_brains', 'parity_ai_more', 'folk', 'home_energy', ...(o.systems || [])]);
   const sys = SYSTEMS.filter(s => names.has(s.name));
+  for (const s of SYSTEMS) if (s.name === 'folk' || s.name === 'villagers') try { s.load?.(undefined); } catch (e) { /* a fresh world */ }   // no settlements carried over from another test
   g.step = (n = 1, each) => { for (let i = 0; i < n; i++) { g.ticks++; g.time = (g.time + 1) % 24000; for (const s of sys) s.tick(g); g.entities.tick(); each?.(i); } };
   return g;
 }

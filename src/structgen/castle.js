@@ -14,6 +14,7 @@ import { house, houseSpec } from './houses.js';
 import { furnish } from './interior.js';
 import { siegeCampInto } from './sites.js';
 import { complex, connectDown, sallyPort } from './below.js';
+import { settleAround } from './settlement.js';
 
 const sideOf = (d) => d;   // 0 east(+x) 1 west 2 south(+z) 3 north
 
@@ -404,6 +405,22 @@ export function planCastle(site, T, seed) {
   if (site.estate) {
     let half = 0; for (const o of occ.list) if (o.y1 > y - 3) half = Math.max(half, o.x1 - cx, cx - o.x0, o.z1 - cz, cz - o.z0);
     buildEstate(plan, site, T, seed, { P, story, gateDir, castleR: Math.round(half * 1.15) + 4, half: half + 2 });
+  }
+  // the life round the walls (settlement.js): farms with animals, stables and wagons, workshops, a market, a mine, a park with
+  // statues, lamps, lanes and bridges, an enclosure by class; evil where the dark holds it. Inside the site's footprint; round an
+  // estate it keeps off the estate's village and places.
+  {
+    const E = plan.estate, L = E?.layout;
+    const blocked = (x, z, r) => {
+      if (E && E.places.some(p => Math.hypot(p.x - x, p.z - z) < r + 10)) return true;
+      if (L) { const { x0, z0, N, mask } = L.grid; for (let b2 = -r; b2 <= r; b2 += 2) for (let a = -r; a <= r; a += 2) { const i = x + a - x0, j = z + b2 - z0; if (i >= 0 && j >= 0 && i < N && j < N && mask[j * N + i] !== 0 && mask[j * N + i] !== 8) return true; } }
+      return false;
+    };
+    const outer = E ? E.r - 2 : (site.foot ?? site.r + 26) - 4, inner = site.r + 2;
+    if (outer - inner >= 10) {
+      const [gdx, gdz] = DIRS[gateDir];
+      try { settleAround(plan, site, T, seed, { P, story, cls: 'castle', inner, outer, living: !!living, gateDir, gate: [cx + gdx * (inner + 2), cz + gdz * (inner + 2)], blocked: E ? blocked : null, occ, evil: dark || site.state === 'occupied', surf, budget: E ? 0.8 : 1 }); } catch (e) { plan.settlementError = String(e && e.message || e); }
+    }
   }
   return plan;
 }

@@ -88,8 +88,8 @@ export function windLoop(ctx, kind, sec = 6) {
     const t = i / sr, w = r() * 2 - 1;
     const gust = 0.55 + 0.45 * Math.sin(t * 0.9 + Math.sin(t * 0.31) * 2.5) * (kind === 'moan' ? 1 : 0.8) + 0.08 * Math.sin(t * 7.3);
     const fc = f0 * (1 + (kind === 'whistle' ? 0.12 * Math.sin(t * 1.7) : kind === 'moan' ? 0.25 * Math.sin(t * 0.5) : 0.4 * (gust - 0.5)));
-    const g = 2 * Math.sin(Math.PI * Math.min(0.45, fc / sr)), rq = 1 / q;   // Chamberlin SVF
-    low += g * band; const hi = w - low - rq * band; band += g * hi;
+    const g = 2 * Math.sin(Math.PI * Math.min(0.11, fc / sr)), rq = 1 / q;   // Chamberlin SVF (g kept under 0.7: stable at any q and sample rate)
+    low += g * band; const hi = w - low - rq * band; band = Math.max(-3, Math.min(3, band + g * hi)); low = Math.max(-3, Math.min(3, low));
     const s = kind === 'open' ? low * 1.4 + band * 0.3 : kind === 'leaves' ? (hi * 0.5 + band * 0.9) : band * (kind === 'whistle' ? 2.6 : 2.2);
     b2 = b2 * 0.995 + s * 0.005;
     d[i] = Math.tanh((s - (kind === 'open' ? 0 : b2 * 0.5)) * gust * 1.1);
@@ -154,6 +154,21 @@ export class WeatherScape {
     const rain = e.dim === 0 && !e.snow && !e.under ? (e.rain || 0) : 0, reach = e.reach ?? (e.exposed ? 1 : 0);
     this.active = rain > 0.03;
     const keep = new Set();
+    // wind by environment: open roar, hiss through leaves, a whistle at a narrow opening, a moan in the cave
+    const PT = e.portal, gust = amb.gust || 1, windStr = Math.min(1.5, game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6), shelter = e.shelter || 0, cave = e.cave || 0;
+    const base = 0.3 + 0.7 * Math.min(1, windStr), leaves = s?.leaves || 0;
+    const outdoors = e.dim === 0 && !e.under && cave < 0.3;
+    // the open wind: full under the sky, leaking in by the traced openings indoors (so a step outside only moves its gain)
+    const wOpen = outdoors ? 0.03 * base * gust * (0.5 + (e.open ?? 1) * 0.5) * (1 - shelter * 0.85) * (1 - leaves * 0.5) * (e.exposed ? 1 : reach < 0.04 ? 0 : 0.3 + reach * 0.6) : 0;   // a sealed room: none; a room with openings: a steady leak, so the bed is there before you step out
+    const wLeaves = outdoors && leaves > 0.04 ? 0.035 * base * gust * Math.min(1, leaves * 2.5) * (e.exposed ? 1 : Math.max(0.1, reach)) : 0;
+    const narrow = e.dim === 0 && !e.exposed && PT && PT.reach > 0.08 && PT.area > 0.3 && PT.area < 4 && PT.dist < 24;
+    const wWhistle = narrow ? 0.03 * base * gust * PT.reach * (1 - shelter * 0.5) : 0;
+    const wMoan = e.dim === 0 && cave > 0.35 && (e.deep || 0) < 0.15 ? 0.022 * cave * (0.4 + 0.6 * (PT?.reach || 0) + 0.3 * base) : 0;
+    const at = (d) => PT ? { x: e.x + PT.dx * Math.min(d, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(d, PT.dist + 1) } : null;
+    amb.bed('wind:open', wOpen, { buf: wOpen > 0 ? this.wind('open') : null, nofilt: true, rate: 0.9 + 0.2 * base }); if (wOpen > 0) keep.add('wind:open');
+    amb.bed('wind:leaves', wLeaves, { buf: wLeaves > 0 ? this.wind('leaves') : null, pos: wLeaves > 0 && s?.leafPos ? s.leafPos : null, nofilt: true }); if (wLeaves > 0) keep.add('wind:leaves');
+    amb.bed('wind:whistle', wWhistle, { buf: wWhistle > 0 ? this.wind('whistle') : null, pos: wWhistle > 0 ? at(6) : null, nofilt: true }); if (wWhistle > 0) keep.add('wind:whistle');
+    amb.bed('wind:moan', wMoan, { buf: wMoan > 0 ? this.wind('moan') : null, pos: wMoan > 0 && PT?.reach > 0.05 ? at(10) : null, nofilt: true }); if (wMoan > 0) keep.add('wind:moan');
     if (this.active) {
       if (amb.ticks - (this.scanAt || -99) >= 10) { this.scanAt = amb.ticks; try { this.scan(w, e); } catch {} }
       const lvl = Math.max(1, Math.min(4, Math.ceil(rain * 4)));
@@ -161,7 +176,7 @@ export class WeatherScape {
       if (this.roof && (e.cave || 0) < 0.3) {
         const C = CLASS[this.roof.cls] || CLASS.stone, roofK = clamp(1 - (e.roof ?? 99) / 5) * (1 - reach * 0.5);
         const level = C.level * rain * roofK * (this.roof.cls === 'stone' || this.roof.cls === 'soil' ? 0.35 : 1.1);
-        amb.bed('rain:roof', level, { buf: this.loop(this.roof.cls, Math.min(4, lvl + 1)), pos: { x: e.x, y: this.roof.y, z: e.z }, f: C.f * 0.6, keep: false }); keep.add('rain:roof');
+        amb.bed('rain:roof', level, { buf: this.loop(this.roof.cls, Math.min(4, lvl + 1)), pos: { x: e.x, y: this.roof.y, z: e.z }, nofilt: true, keep: false }); keep.add('rain:roof');
       }
       // the strongest three classes with any area; the level of each follows its share, the rain and the openings
       let made = 0;
@@ -170,25 +185,10 @@ export class WeatherScape {
         const C = CLASS[m.cls]; if (!C) continue;
         const kind = 'rain:' + m.cls, pos = { x: m.x, y: m.y, z: m.z };
         const open = e.exposed ? 1 : Math.max(0.15, reach);
-        const level = C.level * rain * Math.sqrt(m.share) * open * (1 - (e.cave || 0) * 0.9);
-        amb.bed(kind, level, { buf: this.loop(m.cls, lvl), pos, f: C.f * (0.35 + 0.65 * open), keep: false }); keep.add(kind); made++;
+        const level = C.level * rain * Math.sqrt(m.share) * open * (0.5 + 0.5 * open) * (1 - (e.cave || 0) * 0.9);   // indoors: quieter and duller through the openings
+        amb.bed(kind, level, { buf: this.loop(m.cls, lvl), pos, nofilt: true, keep: false }); keep.add(kind); made++;
       }
     }
-    // wind by environment: open roar, hiss through leaves, a whistle at a narrow opening, a moan in the cave
-    const PT = e.portal, gust = amb.gust || 1, windStr = Math.min(1.5, game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6), shelter = e.shelter || 0, cave = e.cave || 0;
-    const base = 0.3 + 0.7 * Math.min(1, windStr), leaves = s?.leaves || 0;
-    const outdoors = e.dim === 0 && !e.under && cave < 0.3;
-    // the open wind: full under the sky, leaking in by the traced openings indoors (so a step outside only moves its gain)
-    const wOpen = outdoors ? 0.03 * base * gust * (0.5 + (e.open ?? 1) * 0.5) * (1 - shelter * 0.85) * (1 - leaves * 0.5) * (e.exposed ? 1 : reach * 0.6) : 0;
-    const wLeaves = outdoors && leaves > 0.04 ? 0.035 * base * gust * Math.min(1, leaves * 2.5) * (e.exposed ? 1 : Math.max(0.1, reach)) : 0;
-    const narrow = e.dim === 0 && !e.exposed && PT && PT.reach > 0.08 && PT.area > 0.3 && PT.area < 4 && PT.dist < 24;
-    const wWhistle = narrow ? 0.03 * base * gust * PT.reach * (1 - shelter * 0.5) : 0;
-    const wMoan = e.dim === 0 && cave > 0.35 && (e.deep || 0) < 0.15 ? 0.022 * cave * (0.4 + 0.6 * (PT?.reach || 0) + 0.3 * base) : 0;
-    const at = (d) => PT ? { x: e.x + PT.dx * Math.min(d, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(d, PT.dist + 1) } : null;
-    amb.bed('wind:open', wOpen, { buf: wOpen > 0 ? this.wind('open') : null, f: 500 + 1500 * base, rate: 0.9 + 0.2 * base }); if (wOpen > 0) keep.add('wind:open');
-    amb.bed('wind:leaves', wLeaves, { buf: wLeaves > 0 ? this.wind('leaves') : null, pos: wLeaves > 0 && s?.leafPos ? s.leafPos : null, f: 3500 + 3000 * base }); if (wLeaves > 0) keep.add('wind:leaves');
-    amb.bed('wind:whistle', wWhistle, { buf: wWhistle > 0 ? this.wind('whistle') : null, pos: wWhistle > 0 ? at(6) : null, f: 2400 }); if (wWhistle > 0) keep.add('wind:whistle');
-    amb.bed('wind:moan', wMoan, { buf: wMoan > 0 ? this.wind('moan') : null, pos: wMoan > 0 && PT?.reach > 0.05 ? at(10) : null, f: 600 }); if (wMoan > 0) keep.add('wind:moan');
     for (const k in amb.beds) if ((k.startsWith('rain:') || k.startsWith('wind:')) && !keep.has(k)) amb.bed(k, 0, {});
   }
   // every tick while it rains: a few single drops close by, each on its own surface, positional

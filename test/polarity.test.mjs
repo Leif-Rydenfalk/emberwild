@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as S from './aura-scenes.mjs';
-import { fakeGame } from './fakeworld.mjs';
+import { fakeGame, FakeWorld } from './fakeworld.mjs';
 import { ITEMS } from '../src/blocks.js';
 import { Player } from '../src/player.js';
 import * as AU from '../src/magic/aura.js';
@@ -115,4 +115,45 @@ test('home: what is kept (enchanted gear, things of power) and what lives there 
   const faded = m.at(w, 0, Y, 0, 72000 * 6, 1e9).power; assert.ok(faded < p2 && faded >= p0 - 1e-9, 'a lost hoard fades');
   const saved = m.saveKept(0); const m2 = new BaseMap(); m2.loadKept(saved, 0); assert.ok(Math.abs(m2.at(w, 0, Y, 0, 0, 1e9).power - p1) < 0.02, 'saved and loaded');
   assert.equal(AU.keptValue([{ id: 1, n: 5 }]), 0, 'plain things: nothing');
+});
+
+test('provenance: the place shapes the unit (deep ore gains a make, lava warms, the sea breathes, evil darkens), with real bounded effects', async () => {
+  const PV = await import('../src/magic/provenance.js');
+  const { fuelBonus } = await import('../src/magic/essence.js');
+  const ore = B.iron_ore ?? B.coal_ore, coal = B.coal;
+  const shallow = { dim: 0, depth: 5, temp: 0.5, humid: 0.5, magic: 0, ocean: false, lava: 0, fire: 0, water: 0, ice: 0, light: 10, evil: 0, hostiles: 0, hardness: 3, tier: 1 };
+  const deep = { ...shallow, depth: 200, light: 0 }, hot = { ...shallow, lava: 2 }, sea = { ...shallow, ocean: true, water: 3 }, evil = { ...shallow, evil: 0.8 }, cold = { ...shallow, temp: -0.5, ice: 2 };
+  // ore: the bell stays, depth lifts it (never above +2)
+  let d = 0; for (let i = 0; i < 300; i++) { assert.equal(PV.oreQuality(shallow, i, 0, 0, 1), undefined, 'shallow: the ordinary bell (quality.js), classic'); d += PV.oreQuality(deep, i, 0, 0, 1); }
+  console.log('ore make: deep mean', (d / 300).toFixed(2));
+  assert.ok(d / 300 > 1.2 && d / 300 <= 2);
+  const eDeep = PV.provenanceEss(deep, ore, null, 1, 2, 3, 1), eHot = PV.provenanceEss(hot, ore, null, 1, 2, 3, 1), eSea = PV.provenanceEss(sea, ore, null, 1, 2, 3, 1), eEvil = PV.provenanceEss(evil, ore, null, 1, 2, 3, 1), eCold = PV.provenanceEss(cold, ore, null, 1, 2, 3, 1);
+  console.log('deep', JSON.stringify(eDeep), 'hot', JSON.stringify(eHot), 'sea', JSON.stringify(eSea));
+  assert.ok(eDeep.a.binding > 0 && eDeep.a.might > 0 && eDeep.q === 2 && eDeep.o === 'deep');
+  assert.ok(eHot.a.warmth > 0 && eHot.o === 'fire'); assert.ok(eSea.a.breath > 0 && eSea.o === 'sea'); assert.ok(eEvil.a.dark > 0 && eEvil.o === 'evil'); assert.ok(eCold.a.chill > 0 && eCold.o === 'frost');
+  for (const e of [eDeep, eHot, eSea, eEvil]) for (const k in e.a) assert.ok(e.a[k] <= 0.03 + 1e-9, 'a whisper, never a shout');
+  assert.equal(PV.provenanceEss(shallow, B.stone, null, 1, 2, 3, 1), null, 'plain stone in a plain place: classic');
+  assert.equal(PV.provenanceEss(deep, B.stone, null, 1, 2, 3, 1), null, 'plain stone even deep: classic (the natural record decides)');
+  // fuel: deep coal and fire-born fuel burn longer, bounded
+  const coalDeep = { id: coal, n: 1, ess: PV.provenanceEss(deep, coal, null, 1, 2, 3, 1) }, coalHot = { id: coal, n: 1, ess: eHot };
+  assert.equal(fuelBonus({ id: coal, n: 1 }), 1, 'classic coal'); assert.ok(fuelBonus(coalDeep) > 1.1 && fuelBonus(coalDeep) <= 1.3); assert.ok(fuelBonus(coalHot) > 1);
+  // in play: breath, warmth, hunger, the weapon's touch
+  const sword = Object.keys(ITEMS).find(id => ITEMS[id]?.tool === 'sword' && ITEMS[id].durability) | 0;
+  const p = { held: () => ({ id: sword, n: 1, ess: { v: 1, o: 'sea', t: 1, a: { breath: 0.03 } } }), armor: [{ id: 1, n: 1, ess: { v: 1, o: 'sea', t: 1, a: { breath: 0.03, warmth: 0.03 } } }, { id: 2, n: 1, ess: { v: 1, o: 'cursed', t: 2, a: { dark: 0.03 } } }], inWater: true, air: 100, freeze: 5, exhaustion: 0 };
+  const c = PV.carriedAspects(p); assert.ok(c.a.breath > 0.05 && c.cursed === 2);
+  const did = PV.touchStep(p, c); console.log('touch', JSON.stringify(did));
+  assert.ok(p.air > 100 && p.air <= 106 && p.freeze < 5 && p.exhaustion > 0 && p.exhaustion <= PV.PROV.HUNGER);
+  const bare = { held: () => null, armor: [], inWater: true, air: 100, exhaustion: 0 }; assert.deepEqual(PV.touchStep(bare, PV.carriedAspects(bare)), {}, 'nothing carried: classic');
+  const ent = { fx: { add(k, l, t) { this.got = [k, l, t]; } }, def: {}, pos: { x: 0, y: 0, z: 0 }, h: 1 };
+  assert.ok(PV.meleeTouch(ent, { id: sword, n: 1, ess: { v: 1, o: 'frost', t: 1, a: { chill: 0.03 } } }).slow && ent.fx.got[0] === 'slow' && ent.fx.got[2] <= PV.PROV.CHILL_SLOW);
+  assert.ok(PV.meleeTouch(ent, { id: sword, n: 1, ess: { v: 1, o: 'fire', t: 1, a: { warmth: 0.03 } } }).burn && ent.burn > 0 && ent.burn <= PV.PROV.WARM_BURN);
+  assert.equal(PV.meleeTouch(ent, { id: sword, n: 1 }), null, 'a plain sword: classic');
+  // the live path: mining lava-side ore in a game gives the record
+  // natural (not player-edited) blocks: an ore vein beside a lava pocket, as worldgen would lay them
+  AU.resetAura(); PL.clearPolarityCache();
+  const w = new FakeWorld({ fill: (x, y, z) => (x === 2 && y === Y - 2 && z === 0 ? B.lava : x === 1 && y === Y - 2 && z === 0 ? ore : y < S.G0 - 3 ? B.stone : y < S.G0 ? B.dirt : y === S.G0 ? B.grass : 0) });
+  const g = fakeGame(w, { systems: [AU.AuraSystem] }); g.player = new Player(g); g.player.pos.set(0.5, Y, 0.5); g.run(1);
+  const live = AU.blockEssence(g, 1, Y - 2, 0, ore); console.log('live ore by lava', JSON.stringify(live));
+  assert.ok(live && live.a.warmth > 0 && live.o === 'fire');
+  assert.equal(AU.blockEssence(g, -3, Y - 2, 0, B.stone), null, 'plain stone beside it: classic');
 });

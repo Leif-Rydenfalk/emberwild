@@ -13,6 +13,7 @@
 import { BLOCKS } from '../blocks.js';
 import { familyOf, materialSound } from './materials.js';
 import { voiceOf, speak } from './voices.js';
+import { SERVICES } from '../registry.js';
 
 const R = Math.random, range = (a, b) => a + R() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -48,8 +49,12 @@ export class Horror {
   behind(game, d0, d1) { const p = game.player, yaw = p?.yaw || 0, d = range(d0, d1), e = this.A.ambience.env; return { x: e.x + Math.sin(yaw) * d + range(-1.5, 1.5), y: e.y + 0.3, z: e.z + Math.cos(yaw) * d + range(-1.5, 1.5) }; }
   tick(game, dt = 0.05) {
     const A = this.A, e = A.ambience?.env, p = game.player; if (!A.ctx || !e || !p?.pos) return;
-    const now = A.now(), evil = A.moods?.place === 'evil' || (game.ambientFx?.env?.evil || 0) > 0.35;
-    const base = fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day });
+    const now = A.now();
+    // the evil of the place (src/magic/polarity.js SERVICES.power.evilAt) and the player's own dread meter (src/magic/dread.js p.dread)
+    let evilHere = 0; if (now - (this.evilAt || -9) > 1) { this.evilAt = now; try { evilHere = SERVICES.power?.evilAt?.(game, p.pos.x, p.pos.y, p.pos.z)?.evil || 0; } catch { evilHere = 0; } this.evilHere = evilHere; } else evilHere = this.evilHere || 0;
+    const evil = A.moods?.place === 'evil' || (game.ambientFx?.env?.evil || 0) > 0.35 || evilHere > 0.5;
+    const dreadM = clamp(p.dread || 0);
+    const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
     // hunters you cannot see, and how close the nearest is
     let near = 99, unseenN = 0;
     if (base > 0) for (const m of game.entities?.list || []) {
@@ -67,7 +72,7 @@ export class Horror {
     const hushT = now < this.hushUntil ? 1 : f * 0.6;
     A.hush = (A.hush || 0) + (hushT - (A.hush || 0)) * Math.min(1, dt * (hushT > (A.hush || 0) ? 3 : 0.4));
     // the drone, swelling with fear (a bed, so it is budgeted and lifted like the others)
-    const amb = A.ambience; if (amb?.bed) { if (!this.drone) { try { this.drone = droneLoop(A.ctx); this.drone.id = 'horror:drone'; } catch { this.drone = false; } } if (this.drone) amb.bed('horror:drone', f > 0.08 ? 0.03 * f * f : 0, { buf: this.drone, f: 400 }); }
+    const amb = A.ambience; if (amb?.bed) { if (!this.drone) { try { this.drone = droneLoop(A.ctx); this.drone.id = 'horror:drone'; } catch { this.drone = false; } } if (this.drone) amb.bed('horror:drone', f > 0.08 ? 0.03 * f * f : 0, { buf: this.drone, nofilt: true }); }
     if (f < 0.12) { this.follow = null; return; }
     // the heartbeat: with an unseen hunter near, quickening as it closes (after the hush it is all you hear)
     if (near < 12 && f > 0.3) { this.beat -= dt; if (this.beat <= 0) { this.beat = 1.15 - 0.65 * clamp(1 - near / 12); this.heartbeat(0.12 + 0.2 * f * clamp(1 - near / 12)); } } else this.beat = Math.min(this.beat, 0.3);
@@ -78,6 +83,14 @@ export class Horror {
     if (this.due('bones', dt, 100, 260) && f > 0.5 && dark) this.bones(game);
     this.followSteps(game, dt, f);
   }
+  // the dread power's body (src/magic/dread.js): audio.fear('heart' | 'breath', k 0..1)
+  fear_(kind, k = 0.5) {
+    const A = this.A; if (!A.ctx) return false;
+    if (kind === 'breath') { const v = A.voice(1, null, 0, 0.08 + 0.12 * clamp(k), 'amb'); if (!v) return false; A.noise(v, v.t, { type: 'bandpass', f: 600 + 300 * k, to: 350, q: 1.6, dur: 1.4 + 0.8 * (1 - k), att: 0.5, buf: 'pink', g: 0.8, hold: true }); A.noise(v, v.t + 1.5 + 0.6 * (1 - k), { type: 'bandpass', f: 380, to: 520, q: 1.4, dur: 1.1, att: 0.3, buf: 'pink', g: 0.5 }); A.done(v); return true; }
+    this.heartbeat(0.1 + 0.22 * clamp(k)); return true;
+  }
+  // the dread power's whisper moments ('creepy' events): a whisper from where it says, out of view
+  creepy(game, o) { if (!o || o.kind !== 'whisper') return; const pos = { x: o.x, y: o.y, z: o.z }; this.A.ambience?.whisper?.([pos.x - 0.5, pos.y - 1, pos.z - 0.5]); this.tell(game, 'whisper', pos); }
   heartbeat(vol) {
     const A = this.A, v = A.voice(1, null, 0, vol, 'amb'); if (!v) return;
     for (const at of [0, 0.28]) A.osc(v, v.t + at, { f: 48, to: 32, dur: 0.17, w: 'sine', g: at ? 0.65 : 0.9, env: 'perc' });

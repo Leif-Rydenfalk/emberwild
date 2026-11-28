@@ -83,8 +83,16 @@ export function planInn(site, T, seed) {
 export function planFishingHut(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9001, seed), biome = T.biome(site.x, site.z);
   const story = plan.story = storyFor('homestead', rng.sub(1), { biome, living: !!site.living, ruined: !site.living }), P = makePalette(rng.sub(2), biome, story, {});
-  const D = new Decay(P, rng, story), x = site.x + Math.floor(H(site.id, 1, 2, 9) * 7) - 3, z = site.z + Math.floor(H(site.id, 3, 4, 9) * 7) - 3, door = rng.int(0, 3);
+  const D = new Decay(P, rng, story), door = rng.int(0, 3);
   const spec = houseSpec(rng.sub(3), 'hut', P, story); spec.rooms = [['cottage']]; spec.stilts = true;
+  // the hut stands on the shore, never on open water (Leif 2026-11-28: only piers and docks on posts go out over the water): among the
+  // cells round the site, the dry footprint nearest the water; the jetty below reaches out from it
+  let x = site.x + Math.floor(H(site.id, 1, 2, 9) * 7) - 3, z = site.z + Math.floor(H(site.id, 3, 4, 9) * 7) - 3;
+  { const hw = (spec.w >> 1) + 1, hd = (spec.d >> 1) + 1, dry = (a, b) => { for (let i = -hw; i <= hw; i += 2) for (let j = -hd; j <= hd; j += 2) if (T.water(a + i, b + j) > T.ground(a + i, b + j)) return false; return true; };
+    const wetNear = (a, b) => { let best = 99; for (let i = -12; i <= 12; i += 2) for (let j = -12; j <= 12; j += 2) if (T.water(a + i, b + j) > T.ground(a + i, b + j)) best = Math.min(best, Math.abs(i) + Math.abs(j)); return best; };
+    let pick = null, bs = 1e9;
+    for (let i = -10; i <= 10; i += 2) for (let j = -10; j <= 10; j += 2) { const a = x + i, b = z + j; if (!dry(a, b)) continue; const sc = wetNear(a, b) * 2 + Math.abs(i) * 0.3 + Math.abs(j) * 0.3; if (sc < bs) { bs = sc; pick = [a, b]; } }
+    if (pick) { x = pick[0]; z = pick[1]; } }
   // the jetty: its side, length, width, pile spacing, and a drying rack sometimes
   const jSide = rng.pick([1, 2, 3]), jLen = rng.int(7, 15), jW = rng.int(0, 1), pile = rng.int(2, 4), rack = rng.chance(0.5);
   const boatL = rng.int(0, 5), boatA = rng.int(0, 3), boatD = rng.int(5, 8);   // an upturned boat on the shore, sometimes

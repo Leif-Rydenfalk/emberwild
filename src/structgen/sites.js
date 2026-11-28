@@ -10,6 +10,8 @@ import { surfaceFor } from './arch.js';
 import { houseSpec, placeHouse } from './houses.js';
 import { well } from './castle.js';
 import { plaguePit, stationFor } from './village.js';
+import { wagon } from './economy.js';
+import { makeStyle } from './style.js';
 
 export function planHomestead(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7601, seed);
@@ -79,11 +81,14 @@ export function planHomestead(site, T, seed) {
       if (extra === 'shed') { const sp = { w: w * 2 + 1, d: dd * 2 + 1, floors: 1, fh: 4, style: rng.pick(['plank', 'plank', 'stone']), roof: P.R.name === 'flat' ? 'flat' : 'gable', rooms: [['store']], chimney: 0, porch: 0, winEvery: 4, over: rng.pick([0, 1]), axisX: rng.chance(0.5), role: 'shed' }; placeHouse(plan, sp, ex, ez, T.ground(ex, ez), rng.int(0, 3), { P, D, story, rng: rng.sub(60 + t), seed: P.seed + 61 + t, ground: surf, role: 'shed' }); break; }
       plan.op(eb.x0, eb.y0, eb.z0, eb.x1, eb.y1, eb.z1, c => c.cols(eb.x0, eb.z0, eb.x1, eb.z1, (x, z) => {
         const g = c.ground(x, z), edge = x === eb.x0 || x === eb.x1 || z === eb.z0 || z === eb.z1;
-        if (extra === 'pen') { if (edge && !(x === ex && z === eb.z0) && (living || H(x, 1, z, P.seed) > 0.3)) c.soft(x, g + 1, z, P.W.fence); else if (!edge && H(x, 2, z, P.seed) < 0.3) c.set(x, g, z, B.dirt); }
+        if (extra === 'pen') { if (edge && !(x === ex && z === eb.z0) && (living || H(x, 1, z, P.seed) > 0.3)) c.soft(x, g + 1, z, P.W.fence); else if (!edge && H(x, 2, z, P.seed) < 0.3) c.set(x, g, z, B.dirt); else if (!edge && living && x === eb.x0 + 1 && z === eb.z1 - 1) c.soft(x, g + 1, z, B.water_trough ?? B.straw_bale); }
         else if (extra === 'hay') { c.soft(x, g + 1, z, burned ? (B.charred_planks ?? B.straw_bale) : B.straw_bale); if (H(x, 3, z, P.seed) < 0.5) c.soft(x, g + 2, z, burned ? 0 : B.straw_bale); }
         else if (extra === 'scarecrow') { c.soft(x, g + 1, z, P.W.fence); c.soft(x, g + 2, z, P.W.fence); c.soft(x, g + 3, z, burned ? 0 : (B.pumpkin ?? B.straw_bale)); }
-        else if (extra === 'cart') { c.soft(x, g + 1, z, B.barrel); }
+        else if (extra === 'cart') { /* the wagon below */ }
       }), 2);
+      // the homestead's beasts (the parity populate system spawns them in their pen) and its wagon
+      if (extra === 'pen' && living) plan.mark(ex, T.ground(ex, ez) + 1, ez, { t: 'spawn', mob: rng.pick(['sheep', 'cow', 'pig', 'chicken']), n: rng.int(2, 4), passive: true });
+      if (extra === 'cart') wagon(plan, ex, ez, rng.chance(0.5), makeStyle('peasant', P, living), P.seed + 7, { kind: burned ? 'planks' : rng.pick(['hay', 'barrels', 'covered']) });
       break;
     }
   }

@@ -105,6 +105,25 @@ export const TABLES = {
     P([1, 1], [['embersteel_ingot', 5, 1, 1], ['upgrade_template', 6, 1, 1], ['embersteel_scrap', 10, 1, 2], ['gold_block', 10, 1, 1], ['ember_sigil', 5, 1, 1], ['trim_ember', 4, 1, 1]]),
     P([2, 4], [['gold_ingot', 10, 3, 9], ['ember_quartz', 10, 4, 10], ['ember_core', 6, 1, 3], ['golden_carrot', 8, 3, 8], ['ember_wart', 8, 2, 6], ['obsidian', 6, 2, 5], ['golden_apple', 2, 1, 1], ['cinder_pork', 6, 2, 5], ['arrow', 6, 5, 16], ['golden_sword', 4, 1, 1]]),
   ],
+  // the four bastion remnants (realm_bastion.js), each its classic table under our names: the Warrens (bastion_other), the Boar Pens
+  // (hoglin stables), the Gilded Vault (treasure), the Gilded Span (bridge)
+  bastion_other: [
+    P([1, 1], [['embersteel_scrap', 8, 1, 1], ['upgrade_template', 6, 1, 1], ['ember_sigil', 4, 1, 1], ['disc_hush', 5, 1, 1], ['golden_carrot', 10, 6, 17], ['golden_apple', 10, 1, 1], ['enchanted_book', 10, 1, 1], ['golden_sword', 15, 1, 1], ['golden_chestplate', 15, 1, 1], ['golden_helmet', 15, 1, 1], ['golden_leggings', 15, 1, 1], ['golden_boots', 15, 1, 1], ['golden_axe', 15, 1, 1]]),
+    P([2, 4], [['cinder_pork', 8, 2, 5], ['gold_ingot', 8, 1, 6], ['iron_ingot', 8, 1, 6], ['gold_block', 8, 1, 1], ['iron_block', 8, 1, 1], ['ember_core', 8, 1, 3], ['obsidian', 8, 2, 4], ['ember_wart', 8, 2, 6], ['gold_nugget', 8, 2, 8], ['arrow', 8, 5, 17], ['string', 8, 1, 6], ['crossbow', 6, 1, 1], ['iron_sword', 6, 1, 1], ['gilded_ashen_bricks', 8, 1, 5], ['ashen_bricks', 8, 1, 5]]),
+  ],
+  bastion_hoglin_stable: [
+    P([1, 1], [['skycrystal_shovel', 12, 1, 1], ['skycrystal_pickaxe', 12, 1, 1], ['embersteel_scrap', 12, 1, 1], ['upgrade_template', 6, 1, 1], ['saddle', 12, 1, 1], ['gold_block', 12, 2, 4], ['golden_axe', 12, 1, 1], ['golden_helmet', 12, 1, 1], ['golden_leggings', 12, 1, 1], ['golden_boots', 12, 1, 1], ['golden_chestplate', 12, 1, 1], ['golden_sword', 12, 1, 1], ['ember_fungus', 12, 3, 7]]),
+    P([3, 4], [['ember_fungus', 10, 3, 7], ['cinder_pork', 10, 2, 5], ['gold_nugget', 10, 2, 8], ['leather', 10, 1, 3], ['arrow', 10, 5, 17], ['string', 10, 3, 8], ['obsidian', 10, 2, 4], ['gold_ingot', 10, 2, 5], ['gilded_ashen_bricks', 10, 1, 5], ['ashen_bricks', 10, 1, 5], ['soul_silt', 10, 2, 7], ['cinderstone', 10, 2, 7], ['magma_rock', 10, 2, 7]]),
+  ],
+  bastion_treasure: [
+    P([3, 3], [['embersteel_ingot', 15, 1, 1], ['upgrade_template', 10, 1, 1], ['skycrystal_sword', 6, 1, 1], ['skycrystal_chestplate', 6, 1, 1], ['skycrystal_helmet', 6, 1, 1], ['skycrystal_leggings', 6, 1, 1], ['skycrystal_boots', 6, 1, 1], ['skycrystal', 5, 2, 6], ['embersteel_scrap', 8, 1, 2], ['enchanted_golden_apple', 2, 1, 1], ['ember_sigil', 4, 1, 1], ['trim_ember', 3, 1, 1]]),
+    P([3, 4], [['ember_core', 10, 1, 3], ['gold_block', 10, 2, 5], ['gold_ingot', 10, 3, 9], ['gold_nugget', 10, 4, 12], ['iron_block', 10, 1, 3], ['iron_ingot', 10, 3, 9], ['obsidian', 10, 3, 5], ['ember_quartz', 10, 8, 23], ['gilded_ashen_bricks', 10, 5, 15], ['magma_rock', 10, 2, 7]]),
+  ],
+  bastion_bridge: [
+    P([1, 1], [['lodestone', 10, 1, 1], ['upgrade_template', 4, 1, 1], ['embersteel_scrap', 6, 1, 1]]),
+    P([1, 2], [['gold_block', 6, 1, 1], ['golden_carrot', 6, 6, 17], ['golden_apple', 6, 1, 1], ['crossbow', 6, 1, 1], ['golden_sword', 6, 1, 1], ['golden_chestplate', 6, 1, 1], ['golden_helmet', 6, 1, 1], ['golden_leggings', 6, 1, 1], ['golden_boots', 6, 1, 1], ['golden_axe', 6, 1, 1]]),
+    P([2, 4], [['string', 6, 1, 6], ['leather', 6, 1, 3], ['arrow', 6, 5, 17], ['iron_ingot', 6, 1, 6], ['gold_ingot', 6, 1, 6], ['iron_nugget', 6, 2, 6], ['gold_nugget', 6, 2, 6], ['gilded_ashen_bricks', 6, 1, 5], ['obsidian', 6, 2, 4]]),
+  ],
   ember_hall: [P([2, 4], [['ember_sigil', 1, 1, 1], ['gold_ingot', 6, 1, 3], ['ember_quartz', 8, 2, 6], ['obsidian', 3, 1, 2], ['iron_ingot', 5, 1, 4], ['sunshard_dust', 4, 1, 3], ['trim_ember', 1, 1, 1], ['golden_sword', 2, 1, 1], ['saddle', 2, 1, 1], ['ember_wart', 4, 2, 5], ['golden_chestplate', 1, 1, 1]])],
   void_city: [ // end city
     P([2, 6], [['skycrystal', 5, 2, 7], ['iron_ingot', 10, 4, 8], ['gold_ingot', 15, 2, 7], ['old_coin', 5, 2, 8], ['saddle', 3, 1, 1], ['void_eye', 3, 1, 1], ['lens_shard', 4, 1, 2], ['skycrystal_sword', 3, 1, 1], ['skycrystal_helmet', 3, 1, 1], ['iron_chestplate', 3, 1, 1], ['enchanted_book', 3, 1, 1], ['keeper_token', 2, 1, 1]]),
@@ -135,7 +154,7 @@ export const TABLES = {
 export const ROOM_ALIAS = { cottage: 'house', shop: 'house', stable: 'store', ritual: 'crypt', guard: 'barracks', spawner: 'dungeon', 'scene:forge': 'smithy' };
 const fromClassic = (name) => (CLASSIC.loot?.[name] || []).map(p => P(p.rolls, p.e.map(([n, w, lo = 1, hi = 1]) => [n, w, lo, hi]), p.empty || 0));
 // classic-analogue places roll their classic table exactly (no story core, no weathering): exact balancing
-export const CLASSIC_KINDS = new Set(['evil_hoard', 'plundered', 'mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'void_city', 'void_ship', 'citadel', 'ember_gate', 'ocean_ruin', 'buried_treasure', 'dungeon_room']);
+export const CLASSIC_KINDS = new Set(['evil_hoard', 'plundered', 'mine', 'dungeon', 'tomb', 'jungle_shrine', 'shipwreck', 'ruined_gate', 'bastion', 'bastion_other', 'bastion_hoglin_stable', 'bastion_treasure', 'bastion_bridge', 'void_city', 'void_ship', 'citadel', 'ember_gate', 'ocean_ruin', 'buried_treasure', 'dungeon_room']);
 // coins (src/content/coins.js; Leif: copper is common): small change in every lived-in or story chest that holds old
 // coins, gold, food or tools; gold coins where gold is. Classic-analogue places keep their exact classic tables.
 // Missing items are skipped by rollTable, so this is safe before the coins are registered.

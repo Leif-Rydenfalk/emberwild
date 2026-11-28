@@ -11,7 +11,8 @@ import { Rand, H, box } from './core.js';
 import { styleFor, makeStyle } from './style.js';
 import { park, statue, flowerBed, hedge, lampPost, bench, lane, bridge, tree, wellInfinite, fountainAt } from './beauty.js';
 import { typedBuilding, typedHalf, pen, coop, wagon, stable, farm, mineMouth, market, enclosure, graveyard, ANIMALS } from './economy.js';
-import { evilGround } from './evil_decor.js';
+import { evilGround, evilWither } from './evil_decor.js';
+import { secretWays } from './secret.js';
 
 // o: { P, story, cls: castle|manor|ruin|outpost|village|homestead, inner (radius the core already fills), outer (the last radius
 // anything may touch), living, gateDir (0..3, where the way in lies), gate ([x,z] the lanes lead to), blocked(x,z,r) -> true when
@@ -25,7 +26,8 @@ export function settleAround(plan, site, T, seed, o) {
   const gy = (x, z) => T.ground(x, z), wet = (x, z) => T.water(x, z) > T.ground(x, z);
   const gateDir = o.gateDir ?? rng.int(0, 3), gate = o.gate || [cx + [1, -1, 0, 0][gateDir] * inner, cz + [0, 0, 1, -1][gateDir] * inner];
   const band = outer - inner, budget = (o.budget ?? 1) * Math.min(1.6, band / 30);
-  const ctx = { T, P, biome, story, living, seed, surf: o.surf ?? B.grass, cls: cls === 'castle' ? 'village' : 'hamlet', wealth: S.royal ? 0.7 : S.peasant ? 0.25 : 0.5, salt };
+  const ctx = { T, P, biome, story, living, seed, surf: o.surf ?? B.grass, cls: cls === 'castle' ? 'village' : 'hamlet', wealth: S.royal ? 0.7 : S.peasant ? 0.25 : 0.5, salt, stoneK: S.evil ? 'dusk' : undefined };
+  const op0 = plan.ops.length, t0 = (typeof performance !== 'undefined' ? performance.now() : 0);
   // ---- candidate spots: rings of angular samples through the band, dry, not blocked, not too steep ----
   const taken = [];
   const slope = (x, z, r) => { const hs = [gy(x - r, z - r), gy(x + r, z - r), gy(x - r, z + r), gy(x + r, z + r), gy(x, z)]; return Math.max(...hs) - Math.min(...hs); };
@@ -34,7 +36,7 @@ export function settleAround(plan, site, T, seed, o) {
     if (o.blocked && o.blocked(x, z, r)) return false;
     if (taken.some(([a, b2, q]) => Math.hypot(a - x, b2 - z) < q + r + 3)) return false;
     if (o.occ && !o.occ.test(box(x - r, gy(x, z) - 4, z - r, x + r, gy(x, z) + 8, z + r), 1)) return false;
-    for (const [a, b2] of [[-r, -r], [r, -r], [-r, r], [r, r], [0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) if (wet(x + a, z + b2)) return false;
+    for (let a = -r - 1; a <= r + 1; a += 2) for (let b2 = -r - 1; b2 <= r + 1; b2 += 2) if (wet(x + a, z + b2)) return false;   // nature first: no plot over a stream or pond (a 3-wide stream cannot slip between samples)
     return true;
   };
   const cands = [];
@@ -125,8 +127,11 @@ export function settleAround(plan, site, T, seed, o) {
     enclosure(plan, cx, cz, wallR, S, salt + 161, gaps.slice(0, 3), { gapW: 0.1 });
   }
   // ---- the dark shows its power: cages, stakes, bone heaps and soul fires along the lanes ----
-  if (S.evil) evilFurniture(plan, lanePts, S, salt + 171, living);
-  plan.settlement = { style: styleName, cls, inner, outer, gate, places: places.map(p => ({ type: p.type, x: p.x, z: p.z, animal: p.animal, horses: p.horses, adit: p.adit })), lanes: lanePts.length - 1, taken: taken.length };
+  if (S.evil) { evilFurniture(plan, lanePts, S, salt + 171, living); evilWither(plan, cx, cz, outer, salt); }
+  // ---- secret ways between the cellars (secret.js): hidden doors behind paintings, a hidden armoury or hoard, an escape shaft ----
+  if (cls !== 'outpost' && cls !== 'ruin' && (plan.cellars || []).length >= 2) { try { secretWays(plan, P, story || { living, flags: {} }, rng.sub(99), { cx, cz, outer, max: cls === 'castle' ? 2 : 1, living }); } catch (e) { plan.secretError = String(e && e.message || e); } }
+  let reach = 0; for (let i = op0; i < plan.ops.length; i++) { const q = plan.ops[i]; reach = Math.max(reach, Math.abs(q.x0 - cx), Math.abs(q.x1 - cx), Math.abs(q.z0 - cz), Math.abs(q.z1 - cz)); }
+  plan.settlement = { style: styleName, cls, inner, outer, gate, places: places.map(p => ({ type: p.type, x: p.x, z: p.z, animal: p.animal, horses: p.horses, adit: p.adit })), lanes: lanePts.length - 1, taken: taken.length, reach, ops: plan.ops.length - op0, ms: +((typeof performance !== 'undefined' ? performance.now() : 0) - t0).toFixed(1) };
   // the economy record: the town system (src/villagers) reads buildings with role, box and door
   if (site.town && site.town.buildings) for (const p of places) if (p.rec) site.town.buildings.push({ role: p.rec.role || p.type, box: [p.rec.x0, p.rec.y, p.rec.z0, p.rec.x1, p.rec.y + 8, p.rec.z1], door: [p.rec.door, p.rec.doorAt || null] });
   return plan.settlement;

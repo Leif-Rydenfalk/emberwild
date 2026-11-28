@@ -83,3 +83,26 @@ export function applyElite(e, m) {
     for (const o of [pole, flag, trim]) m.parts.body.add(o);
   }
 }
+
+// ---- evil places (src/magic/aura.js bold(): e.evilK 0..1 from the power system). Leif: "the monsters deadly or
+// feel deadly and powerful": the glow layer (eyes, embers, cores) burns brighter in the realm's colour, the build grows
+// up to +15%, the skin darkens toward a corrupted tint, and a faint dark aura drifts off the body (anim.js). Drawn on
+// their own (noBatch) while evil: the batch shares one material.
+const EVIL_GLOW = { 0: '#ff3a24', 1: '#ffb030', 2: '#c070ff' }, EVIL_TINT = { 0: '#2a0a14', 1: '#3a1008', 2: '#140a24' };
+const WHITE = new THREE.Color('#ffffff');
+export function applyEvil(e, m, k, dim = 0) {
+  k = Math.max(0, Math.min(1, k || 0));
+  const glow = new THREE.Color(EVIL_GLOW[dim] || EVIL_GLOW[0]), tint = new THREE.Color(EVIL_TINT[dim] || EVIL_TINT[0]);
+  if (!e.elite) m.noBatch = k > 0;
+  for (const key in m.mats) {
+    const mm = m.mats[key];
+    if (!e.elite) { mm.emissive.copy(WHITE).lerp(glow, k * 0.8); mm.emissiveIntensity = 1 + k * 1.6; }
+    const b0 = mm.userData.base0 || (mm.userData.base0 = (mm.userData.base || mm.color).clone());
+    mm.userData.base = b0.clone().lerp(tint, k * 0.45);
+  }
+  e.shade = -1;   // the light pass (src/entities.js) re-reads the base colour
+  const f = 1 + 0.15 * k, was = m.evilS || 1;
+  if (m.inner && Math.abs(f - was) > 1e-3) { m.inner.scale.multiplyScalar(f / was); m.evilS = f; }
+  m.evilK = k;
+  return k;
+}

@@ -69,7 +69,7 @@ function landmarkBase(st, gx, gz) {
       const type = living ? 'settlement' : 'village_ruin';
       return { type: 'landmark', kind: type, x, z, y: c.h, r: { hamlet: 40, village: 60, town: 90, city: 130 }[size], foot: { hamlet: 48, village: 70, town: 100, city: 140 }[size], size, state, living, id, gx, gz, biome: bn };
     }
-    return { type: 'landmark', kind: 'manor', x, z, y: c.h, r: 45, foot: 50, state, living: state === 'held', id, gx, gz };
+    return { type: 'landmark', kind: 'manor', x, z, y: c.h, r: 45, foot: 72, state, living: state === 'held', id, gx, gz };
   }
   return null;
 }
@@ -94,7 +94,7 @@ export function waysideSite(st, gx, gz) {
     if (kind === 'homestead') { s.vacant = h(71) < 0.04; s.living = !s.vacant && living; s.foot = 34; }
     if (kind === 'castle') { s.size = 'small'; s.state = pickW(h(72), [['fallen', 10], ['occupied', Math.hypot(x, z) > 2500 ? 7 : 2], ['rebuilding', 13], ['held', 70]]); s.living = s.state === 'held'; s.foot = 45; s.r = 30; }
     if (kind === 'inn') s.foot = 30;
-    if (kind === 'tower' || kind === 'hall') s.foot = 26;
+    if (kind === 'tower' || kind === 'hall') s.foot = 40;   // the hamlet or camp round it (settlement.js)
     return s;
   }
   return null;

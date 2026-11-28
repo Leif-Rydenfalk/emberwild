@@ -900,10 +900,10 @@ const biomeOk = (type, list, bn) => { const T = KIND_STRUCT[type] && BIOME_STRUC
 const isOcean = bn => /ocean/.test(bn) || /ocean/.test(parentBiome(bn)), isDeep = bn => /deep/.test(bn) && isOcean(bn), isBeach = bn => /beach|shore/.test(bn) || parentBiome(bn) === 'beach';
 // true footprints (radius in blocks of everything a build writes, measured over 120 instances per kind,
 // test/structgen.test.mjs keeps them honest); legacy builders fit in r + 6
-export const FOOT = { castle: 100, settlement: 70, village_ruin: 70, manor: 45, tower: 26, hall: 26, homestead: 32, burned_farmstead: 32, battlefield: 36, siege_camp: 26, plague_pit: 24, empire_seat: 84, empire_outpost: 24, war_camp: 18, vault: 20, watchtower: 8, waystone: 8 };
+export const FOOT = { castle: 100, settlement: 70, village_ruin: 70, manor: 72, tower: 40, hall: 40, homestead: 32, burned_farmstead: 32, battlefield: 36, siege_camp: 26, plague_pit: 24, empire_seat: 84, empire_outpost: 48, war_camp: 18, vault: 20, watchtower: 8, waystone: 8 };
 const footOf = s => s.foot ?? FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6);
 // largest footprint a cell of each type can hold (search pads)
-const FOOT_MAX = { settlement: 70, ruin: 26, watchtower: 8, vault: 20, landmark: 285, wayside: 32 };   // landmark: a huge castle and its estate
+const FOOT_MAX = { settlement: 80, ruin: 40, watchtower: 8, vault: 20, landmark: 285, wayside: 48 };   // ruin / wayside: towers and halls carry a hamlet (settlement.js)   // landmark: a huge castle and its estate
 for (const t of Object.keys(ALL_SPECS)) FOOT_MAX[t] = Math.max(FOOT[t] ?? 0, ALL_SPECS[t].r + 6);
 // spacing between surface sites (earlier wins); underground kinds (mine, dungeon, sanctum, deep city) are free
 export const SPAWN_CLEAR = 40;
@@ -978,7 +978,7 @@ Object.assign(Structures.prototype, {
       }
       if (type === 'dungeon') s.y = Math.min(c.h - 14, 14 + Math.floor(u * 60));
       if (type === 'dungeon_room') s.y = Math.min(c.h - 10, 10 + Math.floor(u * 70));
-      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.78; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 48 : 70; s.r = s.foot - 10; s.biome = bn; }
+      if (type === 'village') { const lv = this.h(gx, 66, gz, ti) < 0.78; s.kind = lv ? 'settlement' : 'village_ruin'; s.living = lv; s.size = this.h(gx, 67, gz, ti) < 0.35 ? 'hamlet' : 'village'; s.foot = s.size === 'hamlet' ? 56 : 80; s.r = s.foot - 10; s.biome = bn; }   // room for the farms, pens, mine and park at the edge (settlement.js)
       if (type === 'sanctum') s.y = Math.min(c.h - 24, 26 + Math.floor(u * 14));
       if (type === 'deep_city') { s.y = 12 + Math.floor(u * 8); if (c.h < 190 || c.mtn < 0.3) continue; }   // classic: only in the deep dark under mountains
       if (s.y < 8) continue;
@@ -1024,7 +1024,8 @@ Object.assign(Structures.prototype, {
     let best = null, bd = 1e18;
     for (const s of this.sanctums()) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd) { bd = d; best = s; } }
     void cells;
-    return best && { x: best.x, y: best.y, z: best.z };
+    // portal: the hall's frame centre (sanctum.js builds the twelve frames around X,Z at layer A's floor y)
+    return best && { x: best.x, y: best.y, z: best.z, portal: { x: best.x + 0.5, y: best.y + 1, z: best.z + 0.5 } };
   },
   _nearSpecs(out, x0, z0, x1, z1) {
     for (const s of this.sanctums()) if (s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);

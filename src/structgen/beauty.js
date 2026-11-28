@@ -246,9 +246,8 @@ export function bridge(plan, ax, az, bx, bz, S, salt, o = {}) {
         const px = alongX ? x : x + s, pz = alongX ? z + s : z, side = s !== 0;
         if (!side) { c.set(px, y, pz, deck ? deck(px, y, pz) : plank); c.set(px, y + 1, pz, 0); c.set(px, y + 2, pz, 0); c.set(px, y + 3, pz, 0); }
         else if (S.living || H(px, 78, pz, salt) < 0.7) { c.set(px, y, pz, deck ? deck(px, y, pz) : plank); c.set(px, y + 1, pz, rail); c.set(px, y + 2, pz, 0); }
-        // under the deck: the arch fill or a pillar
-        if (wet && (i % 4 === 2 || stone) && !side) for (let q = g + 1; q < y; q++) c.set(px, q, pz, stone && q >= y0 - 1 ? deck(px, q, pz) : S.log);
-        if (wet && stone && side && i % 4 === 2) for (let q = g + 1; q < y; q++) c.set(px, q, pz, deck(px, q, pz));
+        // the deck spans the water from bank to bank (nature first: the stream below stays open water); abutments on the banks only
+        if (!wet && g < y - 1) for (let q = g + 1; q < y; q++) c.set(px, q, pz, stone ? deck(px, q, pz) : S.log);
       }
       if ((i === 1 || i === n - 1) && S.lamp) for (const s of [-1, 1]) { const px = alongX ? x : x + s, pz = alongX ? z + s : z; c.set(px, y + 2, pz, S.lamp); }
     });

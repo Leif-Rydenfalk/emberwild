@@ -55,6 +55,7 @@ export class Lod {
       vibrance: wu.vibrance, time: wu.time, skyTop: su.top, skyHor: su.horizon, sunDir: su.sunDir, sunCol: su.sunCol,
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
       fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
+      evilTex: wu.evilTex, evilOrg: wu.evilOrg, evilSpan: wu.evilSpan, evilOn: wu.evilOn,   // the evil field (sky.js updateEvil, EVIL_GLSL): shared objects too
       lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };

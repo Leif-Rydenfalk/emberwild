@@ -6,7 +6,7 @@
 // Cells under loaded voxel chunks are collapsed in the vertex shader (no fragment discard), fog / sky
 // colour are per vertex, so the fragment shader stays small.
 import { N } from '../lodworker.js';
-import { TONE_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk shader (ewOut finishes on phones)
+import { TONE_GLSL, EVIL_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk shader (ewOut finishes on phones); EVIL_GLSL: the evil field darkens the ground
 
 const COMMON = `
 attribute vec4 tile;                      // x0, z0, cell size, texture layer (per instance)
@@ -198,6 +198,7 @@ varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; 
 flat varying float vDF;
 varying float vEmi;
 ${TONE_GLSL}
+${EVIL_GLSL}
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
 void main() {
 #ifdef STRUCT
@@ -247,7 +248,9 @@ void main() {
     sh *= 1.0 + (tx - 0.5) * 0.16 * (1.0 - smoothstep(120.0, 500.0, vDist));
 #endif
     if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
-    c = alb * (lit * sh + key);
+    vec3 lt2 = lit * sh + key;
+    { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) evilShade(ev, alb, lt2); }   // = world.js: evil ground dark and drained, holy warm (sky.js EVIL_GLSL)
+    c = alb * lt2;
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);

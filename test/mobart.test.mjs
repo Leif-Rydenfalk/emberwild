@@ -223,3 +223,19 @@ test('ambient animation sounds: wing beats, tail swishes and armour ring as foot
   for (const st of ['hoof', 'paw', 'bone', 'claw', 'heavy', 'wing', 'flap', 'buzz', 'swish', 'clank', 'rattle', 'drip', 'crackle', 'rustle']) { made.length = 0; mobStep(A, st, { vol: 0.1 }, materialSound, 'stone'); assert.ok(made.length >= 1, st + ' makes a sound'); }
   for (const k of ['wing', 'tail', 'armour']) assert.ok(Object.keys(AMBIENT_STYLE[k]).length >= 5);
 });
+
+test('evil places: e.evilK brightens the glow in the realm colour, grows the build up to +15%, darkens the skin, sheds a dark aura', () => {
+  const motes = [], game = { player: { pos: new THREE.Vector3(2, 0, -3) }, events: { emit() {} }, world: { dim: 2 }, particles: { add: (...a) => motes.push(a) } };
+  const m = MOBS.mirewalker.model(3), e = { id: 21, type: 'mirewalker', def: MOBS.mirewalker, model: m, mesh: m.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, w: 0.6, h: 1.95 };
+  m.anim(e, 0, game, 1);
+  const s0 = m.inner.scale.x, b0 = m.mats.base.userData.base?.clone() || m.mats.base.color.clone(), i0 = m.mats.base.emissiveIntensity;
+  e.evilK = 1;
+  for (let f = 1; f < 120; f++) m.anim(e, f / 60, game, 1);
+  assert.ok(Math.abs(m.inner.scale.x / s0 - 1.15) < 0.01, 'a fully evil place: +15% build');
+  assert.ok(m.mats.base.emissiveIntensity > i0 + 1, 'the glow burns brighter'); assert.ok(m.mats.base.emissive.b > m.mats.base.emissive.g, 'void realm: a violet glow');
+  const b1 = m.mats.base.userData.base; assert.ok(b1.r + b1.g + b1.b < (b0.r + b0.g + b0.b) * 0.8, 'skin darkens toward the corrupted tint');
+  assert.ok(m.noBatch && e.shade === -1, 'drawn on its own; the light pass refreshes');
+  assert.ok(motes.length > 2 && motes.every(a => a[6].r + a[6].g + a[6].b < 0.5), 'dark motes drift off it: ' + motes.length);
+  e.evilK = 0; for (let f = 120; f < 130; f++) m.anim(e, f / 60, game, 1);
+  assert.ok(Math.abs(m.inner.scale.x - s0) < 1e-6 && !m.noBatch && m.mats.base.emissiveIntensity === 1, 'out of the evil place: back to normal and batched');
+});

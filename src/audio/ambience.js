@@ -194,7 +194,7 @@ export class Ambience {
     // surfaces around you); the roof and leaf recordings only stand in until the procedural beds exist
     const proc = this.wx?.mix?.length > 0, procRoof = !!this.wx?.roof, procLeaves = !!this.wx?.mix?.some(m => m.cls === 'leaves');
     cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) * (proc ? 0.4 : 1) : 0, f: 500 + 5500 * rr, rate: 0.9 });
-    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 && !procRoof ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) * (proc ? 0.5 : 1) : 0, f: 2500 + 2500 * rr });
+    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 && !procRoof && !(proc && e.exposed) ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) * (proc ? 0.5 : 1) : 0, f: 2500 + 2500 * rr });
     cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy && !procLeaves ? 0.07 * e.rain * (0.1 + 0.9 * rr) * (proc ? 0.5 : 1) : 0, f: 1000 + 8000 * rr });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     // wind coming in through the traced opening (door, window, cave mouth): it comes from there, not from everywhere
@@ -261,13 +261,14 @@ export class Ambience {
     if (!buf && CATALOG_FOR_BED[name]) { buf = catalogBuffer(c, CATALOG_FOR_BED[name], 0); synth = !!buf; }   // the procedural weather loop (Aetherplant) while the recording loads
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
     if (!buf) return null;                        // not loaded yet: silence
-    const positional = !!o.pos, n = positional ? 4 : 3;
+    const positional = !!o.pos, n = (positional ? 4 : 3) - (o.nofilt ? 1 : 0);
     if (!A.bedAlloc(n)) return null;
     const gain = A.mk('gain'); gain.gain.value = 0.0001;
     const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = (o.rate || 1) * (0.97 + R() * 0.06);
     if (buf.duration_) { src.loopStart = 0; src.loopEnd = buf.duration_; }     // a loop with a crossfaded tail (weather.js windLoop)
-    const filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0;
-    src.connect(filt); filt.connect(gain);
+    let filt = null;
+    if (o.nofilt) src.connect(gain);                                              // a loop built at its brightness (weather.js, horror.js): no filter node
+    else { filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0; src.connect(filt); filt.connect(gain); }
     const norm = loudnessNorm(buf);         // every loop at the same average level, so a level means the same for all
     let pan = null;
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);

@@ -17,7 +17,7 @@ import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
 import { waterlogged } from './fluids.js';
-import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD } from './sky.js';
+import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD, EVIL_GLSL } from './sky.js';
 import { isBladePlant } from './grass.js';
 import { PROBE_GLSL } from './render/vibrant/probeglsl.js';   // Vibrant voxel GI probe lookup   // plants drawn as pixel blades near the camera (tileInfo flag 16)   // HDR finish (ewOut) shared with sky, clouds, particles, LOD
 import { api, apiBase } from './profile.js';   // /api on this origin or the shared ops-1 server
@@ -65,7 +65,17 @@ void main() {
     float s = sin(time * sp + h1 * 6.2832 + dot(wp.xz, windDir) * 0.4) * amp + sin(time * sp * 2.3 + h2 * 6.2832) * amp * 0.35;
     wp.x += s * windDir.x + s * 0.3; wp.z += s * windDir.y;
   }
-  if (an > 1.5 && an < 2.5) wp.y += sin(time * 1.3 + wp.x * 0.8 + wp.z * 0.6) * 0.03 - 0.03;
+  if (an > 1.5 && an < 2.5) {
+    // waves (water builder): two long swells riding the wind, a function of world xz only (merged sea quads share
+    // corners with their neighbours, so the surface never cracks); amplitude grows with shore distance and depth
+    // (wf: open sea heaves, a pond barely moves) and with the wind; always <= 0 so the top never lifts above the
+    // 0.875 block line into the shore blocks. Wavelengths 11 and 19 blocks: a 16-wide merged quad still reads as a swell
+    float sw = wf.x / 255.0, dp = wf.y / 255.0;
+    float amp = (0.012 + 0.07 * sw * smoothstep(0.05, 0.45, dp)) * (0.55 + 0.9 * windStr);
+    float ph = dot(wp.xz, windDir);
+    float wv = sin(ph * 0.57 + wp.z * 0.11 - time * 1.35) * 0.6 + sin(ph * 0.33 - wp.x * 0.07 - time * 0.9 + 1.7) * 0.4;
+    wp.y += (wv - 1.0) * amp;
+  }
   vWorld = wp.xyz;
   vec4 mv = viewMatrix * wp;
   gl_Position = projectionMatrix * mv;
@@ -108,7 +118,21 @@ uniform float cq, stormHere;
 #endif
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
 ${CLOUD_FIELD}
-uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable pixel wave normals
+${EVIL_GLSL}
+uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable wave normals (linear-filtered here: smooth water)
+uniform vec2 windDir; uniform float windStr;   // the shared wind (waves run with it)
+// water surface detail (water builder): two octaves of the wave normal map, scrolled with the wind (or along the
+// flow of a sloped river), scaled by shore distance (open sea rough, ponds calm). Returns the xz slope.
+vec2 waveSlope(vec2 p, vec2 flow, float rough){
+  vec2 w1 = windDir * (0.35 + 0.55 * windStr) + flow, w2 = vec2(-windDir.y, windDir.x) * 0.22 + flow * 0.6;
+  vec2 n1 = texture2D(waterN, (p + time * w1 * 0.6) / 11.0).rg, n2 = texture2D(waterN, (p * vec2(1.3, 0.9) + time * (w2 - w1 * 0.5)) / 4.5).rg;
+  vec2 s = (n1 - 0.5) * 2.0 * (0.5 + 0.5 * rough) + (n2 - 0.5) * 2.0 * 0.5;
+#ifndef MOBILE
+  vec2 n3 = texture2D(waterN, (p * 2.7 + time * (w1 * 1.8 + flow * 2.0)) / 3.0).rg;   // ripples: a third, fine octave on desktop
+  s += (n3 - 0.5) * 0.7 * (0.4 + 0.6 * rough);
+#endif
+  return s;
+}
 uniform float hfog, hfogH, fogSky, wet;   // wet: 0..1 ground wetness (rain builds it, it dries after; main.js)
 uniform float aoK, reflOn, leafFast, fogK, scatterK;   // Options (settings baseline v3): AO strength, water reflections, fast leaves, fog, volumetric in-scatter
 float hfogAmt(vec3 cam, vec3 p, float dens, float H){
@@ -290,6 +314,15 @@ float variantTile(int v) {
 void main() {
   vec2 uv = vUv;
   float an = vAn;
+  // translucent split (water builder): a group that holds both water and glass/portals draws its translucent buffer
+  // twice - once as water (depth-writing, WATERONLY) and once as the rest (no depth write, NOWATER, after it), so
+  // glass behind water is hidden and glass in front blends over it: no order-dependent artefacts between the two
+#ifdef WATERONLY
+  if (!(an > 1.5 && an < 2.5)) discard;
+#endif
+#ifdef NOWATER
+  if (an > 1.5 && an < 2.5) discard;
+#endif
   vec4 lt = vLt; float sh = vSh;
   float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0; vec3 blkS = vec3(-1.0); vec2 hg = vec2(0.0);   // hg: texture height gradient (derived normal map); skyS / blkS: texel-smoothed light
 #ifdef LV
@@ -470,7 +503,15 @@ void main() {
   // blended over ~32 blocks like the grass tint
   if (an > 1.5 && an < 2.5) t.rgb *= pow(texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), 1024 + int(mod(floor(vWorld.z), 1024.0))), 0).rgb * 2.0, vec3(2.2));   // display ratio -> linear
   // depth colour (engine vWater.y: 0..15+ blocks): turquoise shallows over sand, navy deep water, more opaque
-  if (an > 1.5 && an < 2.5) { float dep = smoothstep(0.02, 0.6, vWater.y); t.rgb *= mix(vec3(1.25, 1.45, 1.15), vec3(0.3, 0.42, 0.75), dep); t.a = mix(t.a * 0.42, min(1.0, t.a * 1.4), dep); }   // see-through shallows (the floor and its caustics show), colour builds with depth
+  if (an > 1.5 && an < 2.5) {
+    // Beer-Lambert absorption through the column below (vWater.y: 0..15+ blocks): red dies first, then green, so
+    // the shallows stay clear turquoise over sand and the colour builds to navy with depth; alpha follows it
+    // (floor and caustics show through a few blocks of water, the deep is near opaque)
+    float dm = vWater.y * 15.0;
+    vec3 absorb = exp(-vec3(0.55, 0.19, 0.08) * dm);
+    t.rgb = mix(t.rgb * vec3(1.3, 1.5, 1.2), vec3(0.05, 0.16, 0.42) * (1.0 - absorb) + t.rgb * absorb, smoothstep(0.0, 0.5, vWater.y));
+    t.a = clamp(0.3 + 0.75 * (1.0 - absorb.g), 0.3, 0.98);
+  }
 #ifdef LV
   if (tiled) {
     // tint: grass/foliage = the tile's tint x the climate ratio of this block; fixed species tint as is;
@@ -584,6 +625,8 @@ void main() {
     puddle = smoothstep(0.72 - wet * 0.25, 0.8 - wet * 0.25, pn) * wet;
     t.rgb *= mix(1.0, 0.62, wet * 0.7) * mix(1.0, 0.75, puddle);
   }
+  // evil zones (sky.js EVIL_GLSL): the ground goes dark, cold and drained; holy ground warms a little
+  { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) { vec3 alb = t.rgb; evilShade(ev, alb, light); t.rgb = alb; } }
   vec3 c = t.rgb * light;
   if (puddle > 0.0) {
     vec3 Vd = normalize(vWorld - cameraPosition), Rr = reflect(Vd, vec3(0.0, 1.0, 0.0));
@@ -614,13 +657,14 @@ void main() {
   }
   // caustics: drifting light lines on the tops of blocks under the sea (sky light dimmed by water above,
   // below sea level), stepped to 1/8 block so they stay pixel-art
-  if (N.y >= 0 && vP0.y < SEA - 0.5 && lt.x > 0.15 && lt.x < 0.97) {
-    // caustics from the same wave normals as the surface above (bright where the refracted light converges),
-    // projected straight down onto floors and, weaker, onto walls; pixel-stepped
-    vec2 q = floor((vP0.xz + vec2(0.0, vP0.y * 0.3)) * 16.0) / 16.0; float ct = floor(time * 8.0) / 8.0;
-    vec2 c1 = texture2D(waterN, (q + ct * vec2(0.55, 0.2)) / 9.0).rg, c2 = texture2D(waterN, (q * vec2(0.8, 1.1) - ct * vec2(0.25, 0.45)) / 6.5).rg;
-    float conv = smoothstep(0.62, 0.9, 1.0 - length(c1 + c2 - 1.0) * 2.2);
-    c += t.rgb * keyRad * conv * lt.x * (N.y > 0 ? 0.9 : 0.45);
+  if (N.y >= 0 && (vP0.y < SEA - 0.5 || uw > 0.2) && lt.x > 0.15 && lt.x < 0.97) {
+    // caustics from the same wave field as the surface above (bright where the refracted light converges), projected
+    // along the sun onto floors and, weaker, onto walls; smooth and drifting with the wind (water builder); when the
+    // camera is under water (uw) they shimmer on everything near, lakes above sea level included
+    vec2 q = vP0.xz + keyDir.xz * 0.6 + vec2(0.0, vP0.y * 0.3);
+    vec2 c1 = texture2D(waterN, (q + time * (windDir * 0.45 + vec2(0.3, 0.1))) / 9.0).rg, c2 = texture2D(waterN, (q * vec2(0.8, 1.1) - time * vec2(0.25, 0.45)) / 6.5).rg;
+    float conv = smoothstep(0.6, 0.92, 1.0 - length(c1 + c2 - 1.0) * 2.2);
+    c += t.rgb * keyRad * conv * lt.x * (N.y > 0 ? 0.9 : 0.45) * (1.0 + 0.8 * uw);
   }
 #endif
 #endif
@@ -631,25 +675,56 @@ void main() {
     if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * sin(time * 0.7 + vWorld.y * 1.3)); }   // restrained: a soft glow, slow
   }
   float alpha = t.a * alphaMul;
-  // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach
-  if (CLASSIC_OFF && an > 1.5 && an < 2.5 && Nf.y > 0.5 && vWater.x < 0.3) {
-    vec2 fq = floor(vWorld.xz * 16.0); float ft = floor(time * 6.0) / 6.0;
-    float band = step(0.55, sin(vWater.x * 40.0 - ft * 2.2 + hash1(floor(vWorld.xz * 2.0)) * 2.0));
-    float foam = (1.0 - smoothstep(0.0, 0.3, vWater.x)) * max(band, step(0.94 - (0.3 - vWater.x), hash1(fq + floor(ft * 2.0))));
-    c = mix(c, (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis + ambient) * 0.85, foam * 0.85); alpha = mix(alpha, 1.0, foam);
-  }
-  // water: Fresnel reflection of the sky and a sun glint on a pixel-stepped wave normal (from above only)
-  if (CLASSIC_OFF && reflOn > 0.5 && an > 1.5 && an < 2.5 && Nf.y > 0.5 && cameraPosition.y > vWorld.y) {
-    vec2 wq = floor(vWorld.xz * 16.0) / 16.0; float wt = floor(time * 8.0) / 8.0;
-    vec2 n1 = texture2D(waterN, (wq + wt * vec2(0.55, 0.2)) / 9.0).rg, n2 = texture2D(waterN, (wq * vec2(0.8, 1.1) - wt * vec2(0.25, 0.45)) / 6.5).rg;
-    vec2 nxz = (n1 + n2 - 1.0) * 0.16;
-    vec3 wn = normalize(vec3(nxz.x, 1.0, nxz.y));
-    vec3 Vd = normalize(vWorld - cameraPosition), R = reflect(Vd, wn);
-    float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, wn), 0.0), 5.0);
-    vec3 refl = (skyAtW(R) + keyRad * pow(max(dot(R, keyDir), 0.0), 400.0) * 60.0) * mix(0.12, 1.0, skyV);
-    // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
-    if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(36.0, 48.0, vFog))); }   // traced at low resolution (shadows.js REFL_F)
-    c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
+  // ---- water surface (water builder): waves, foam, Fresnel sky + sun glint, flow; from below Snell's window ----
+  if (an > 1.5 && an < 2.5 && Nf.y > 0.3) {
+    // flow: a sloped surface runs downhill (its normal leans that way); flat water runs with the wind
+    float slope = 1.0 - smoothstep(0.985, 1.0, Nf.y);
+    vec2 flow = slope > 0.0 ? normalize(Nf.xz + vec2(1e-4)) * 1.6 : vec2(0.0);
+    // roughness: open deep sea is rough (big wind waves), a shallow pond or a river edge calm
+    float rough = clamp(vWater.x * 1.3, 0.0, 1.0) * smoothstep(0.03, 0.4, vWater.y) * (0.45 + 0.55 * windStr);
+    vec2 sl = waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
+    vec3 wn = normalize(mix(vec3(-sl.x, 1.0, -sl.y), Nf, slope * 0.5));
+    vec3 Vd = normalize(vWorld - cameraPosition);
+    // the wave slope shades the surface itself a little (crests toward the sun brighten, troughs darken), which reads as
+    // the refracted floor wobbling under the waves without a scene copy
+    c *= 1.0 + dot(wn.xz, keyDir.xz) * 0.35 * sunVis + (wn.y - 1.0) * 1.2;
+    if (CLASSIC_OFF && (vWater.x < 0.35 || slope > 0.0)) {
+      // shore foam: lines rolling in toward the beach over the wave field, a wet white line at the sand; whitewater
+      // where the surface slopes (rapids, falls); all lit like a white surface
+      vec2 fp = vWorld.xz + sl * 3.0;
+      float lines = sin(vWater.x * 34.0 - time * 2.2 + texture2D(waterN, fp / 7.0).r * 4.0);
+      float band = smoothstep(0.35, 0.8, lines) * (1.0 - smoothstep(0.0, 0.35, vWater.x));
+      float edge = (1.0 - smoothstep(0.0, 0.07, vWater.x)) * 0.8;
+      float white = slope * smoothstep(0.45, 0.9, texture2D(waterN, (vWorld.xz * 1.7 + flow * time * 2.5) / 5.0).g);
+      float foam = clamp(band * 0.7 + edge + white, 0.0, 1.0);
+      vec3 foamC = (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis * 0.8 + ambient) * 0.9;
+      c = mix(c, foamC, foam * 0.85); alpha = mix(alpha, 1.0, foam * 0.9);
+    }
+    if (cameraPosition.y > vWorld.y) {
+      // from above: Fresnel reflection of the dome and a sun glint path whose width follows the roughness
+      // (open sea: a broad glittering path, a pond: a sharp dot); Classic keeps a flat-normal sky Fresnel only
+      vec3 nR = CLASSIC_OFF ? wn : Nf;
+      vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
+      float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
+      vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV);
+      if (CLASSIC_OFF && reflOn > 0.5) {
+        vec3 H = normalize(keyDir - Vd);
+        float spec = pow(max(dot(wn, H), 0.0), mix(900.0, 140.0, rough)) * mix(45.0, 12.0, rough);
+        refl += keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
+        // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
+        if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(36.0, 48.0, vFog))); }   // traced at low resolution (shadows.js REFL_F)
+      }
+      c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
+    } else {
+      // from below: Snell's window - straight up the surface is a clear pane (the sun a shimmering disc through it),
+      // toward the rim it turns into a dark mirror of the water (total internal reflection)
+      float cosT = max(dot(Vd, wn), 0.0);
+      float tir = 1.0 - smoothstep(0.52, 0.74, cosT);
+      vec3 rd = refract(Vd, -wn, 1.33);   // water -> air; zero (no disc) past the critical angle
+      float sunDisc = pow(max(dot(rd, keyDir), 0.0), 48.0) * 2.5 * (1.0 - tir) * smoothstep(0.3, 0.9, lt.x);
+      c = mix(c, fogColor * 1.15, tir * 0.9) + keyRad * sunDisc;
+      alpha = mix(alpha, 1.0, tir * 0.85);
+    }
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
@@ -665,6 +740,17 @@ void main() {
   // in-scattered toward the sun (analytic, no raymarch)
   float hf = hfogAmt(cameraPosition, vWorld, hfog * fogK, hfogH) * smoothstep(0.3, 0.9, lt.x);   // a few ALU: on every path (thin high up, denser in valleys / over water)
   fc += keyRad * pow(max(dot(V, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
+  if (uw > 0.01 && V.y > 0.02 && keyDir.y > 0.02) {
+    // under water (water builder): light shafts - where the view ray meets the surface the wave field converges or
+    // spreads the sun (the same map as the caustics), so the in-scattered sun comes down in bands drifting with the
+    // waves; strongest looking up toward the sun, only where the surface above sees the sky (lt.x)
+    float surfY = cameraPosition.y < SEA ? SEA : cameraPosition.y + 1.5;
+    vec2 sp = cameraPosition.xz + V.xz * max(0.0, (surfY - cameraPosition.y) / V.y) + keyDir.xz * 2.0;
+    vec2 s1 = texture2D(waterN, (sp + time * (windDir * 0.45 + vec2(0.3, 0.1))) / 9.0).rg, s2 = texture2D(waterN, (sp * 0.8 - time * vec2(0.25, 0.45)) / 6.0).rg;
+    float conv = smoothstep(0.5, 0.95, 1.0 - length(s1 + s2 - 1.0) * 2.0);
+    float toSun = pow(max(dot(V, keyDir), 0.0), 5.0) * (0.5 + 0.5 * V.y);
+    fc += keyRad * (0.2 + 1.6 * conv) * toSun * uw * smoothstep(0.3, 0.9, lt.x) * scatterK * 0.45;
+  }
   haze *= fogK;
   float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze) * (1.0 - hf);
   c = mix(c, fc, f);
@@ -768,8 +854,9 @@ export class World {
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
-      waterN: { value: makeWaterNormals() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 },   // linear: smooth waves (water builder) hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
       cq: { value: 1 }, stormHere: { value: 0 },   // Classic+ lighting tier and the storm front over the camera (sky.js feed)
+      evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
@@ -787,7 +874,11 @@ export class World {
     this.mats = {
       opaque: mk(this.lvOn ? { defines: { LV: '' } } : {}),
       cutout: mk(Object.assign({ side: THREE.DoubleSide }, this.lvOn ? { defines: { LV: '' } } : {})),
-      trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }) }, this.lvOn ? { defines: { LV: '' } } : {})),
+      // translucent, split by the water builder: 'water' writes depth (water is a surface: what is behind it is hidden,
+      // what is in front blends over it, in any draw order), 'trans' (glass, portals, ice) blends without depth after it.
+      // A group buffer that holds only water draws with 'water', only glass with 'trans', both with both (meshFor).
+      trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '' }, this.lvOn ? { LV: '' } : {}) })),
+      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ WATERONLY: '' }, this.lvOn ? { LV: '' } : {}) })),
     };
     this.group = new THREE.Group();
     this.scene.add(this.group);

@@ -275,6 +275,14 @@ function planNext(g, s) {
       vx.fields.push({ x, y, z }); break;
     }
   }
+  // a growing village digs another well for every ten folk (at most three), on open ground off the plaza
+  const wells = vx.jobs.filter(j => j.kind === 'well').length;
+  if (wells < (vx.kind === 'hamlet' ? Math.min(3, 1 + Math.floor(ad / 10)) : Math.min(2, Math.floor(ad / 10))) && !vx.jobs.some(j => j.kind === 'well' && !j.done) && g.ticks >= (vx.nextWell || 0)) {
+    vx.nextWell = g.ticks + 2400;
+    const so = { taken: taken(vx).concat([{ x0: s.bell[0] - 4, z0: s.bell[2] - 4, x1: s.bell[0] + 4, z1: s.bell[2] + 4 }]), claims: VS.claims, world: w, ticks: g.ticks, r0: 8, r1: 22, seed: wells * 13 + (g.seed | 0), tries: 8 };
+    const site = findSite(get, s.bell, 5, so);
+    if (site) { const params = { x: site.x, z: site.z, y: site.y, biome: biomeAt(g, site.x, site.z), seed: (g.seed | 0) + wells * 31 }; vx.jobs.push(makeJob(`well:${s.id}:${wells}`, 'well', planWell(params), get, { lazy: true, params })); }
+  }
   const open = vx.jobs.filter(j => !j.done && j.kind === 'house');
   if (open.length >= 1 + Math.floor(ad / 5)) return;
   const homeless = adults(s).filter(v => !v.bed || v.bedroll).length, beds = freeBeds(s);
@@ -380,7 +388,7 @@ function leaveBedrolls(g, s) {
 // a road: a trodden path along a gently bending line, laid a few cells at a time where the land is loaded;
 // toward your home it stops short of your builds
 export function road(from, to, home) { return { from: from.slice(), to: to.slice(), k: 4, n: Math.ceil(dist2(to, from[0], from[2])), home, done: false, laid: 0 }; }
-function layRoad(g, r) {
+export function layRoad(g, r) {
   const w = g.world, get = (x, y, z) => w.get(x, y, z), PATH = B.trodden_path ?? B.gravel;
   for (let c = 0; c < 3 && !r.done; c++) {
     if (r.k >= r.n - 3) { r.done = true; break; }
@@ -392,6 +400,8 @@ function layRoad(g, r) {
     if (r.home && VS.claims.touches(w, x - 2, y - 1, z - 2, x + 2, y + 3, z + 2)) { r.done = true; break; }   // at your door it ends
     r.k++;
     const top = w.get(x, y, z), up = w.get(x, y + 1, z);
+    // water across the way: a plank bridge at the surface (a short span only; the water below stays)
+    if (BLOCKS[up]?.liquid && (BLOCKS[up].fluid || BLOCKS[up].name) === 'water') { bridgeCell(g, r, x, y + 1, z); continue; }
     if (!/^(grass|dirt|snowy_grass|coarse_dirt|podzol)$/.test(BLOCKS[top]?.name || '') || !VS.claims.free(w, x, y, z)) continue;
     if (up > 0 && (BLOCKS[up]?.solid || !VS.claims.free(w, x, y + 1, z))) continue;
     if (up > 0) setOwn(g, x, y + 1, z, 0);              // a tuft of grass in the way
@@ -399,6 +409,14 @@ function layRoad(g, r) {
   }
 }
 
+export const BRIDGE = { span: 14 };
+function bridgeCell(g, r, x, y0, z) {
+  const w = g.world; let y = y0;
+  while (y < y0 + 12 && BLOCKS[w.get(x, y + 1, z)]?.liquid) y++;    // the surface
+  if (w.get(x, y + 1, z) !== 0 || !VS.claims.free(w, x, y, z) || (r.bridged || 0) >= BRIDGE.span) return;
+  const deck = B.oak_planks ?? B.cobblestone; if (deck === undefined) return;
+  setOwn(g, x, y, z, deck); r.bridged = (r.bridged || 0) + 1; r.laid++;
+}
 // ---------- players (one in single player, every session on the server) ----------
 export function playersOf(g) {
   if (g.sessions?.size) { const out = []; for (const ss of g.sessions) if (ss.player && (ss.dim ?? 0) === 0) out.push(ss.player); if (out.length) return out; }

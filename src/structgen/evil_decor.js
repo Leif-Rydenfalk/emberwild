@@ -54,3 +54,44 @@ export function evilScatter(cv, cx, cz, r, y, seed, level = 0.5) {
     else if (u < 0.1 + level * 0.1) { cv.set(x, y + 1, z, k.fence); if (H(x, 3, z, seed) < 0.5) { cv.set(x, y + 2, z, k.chain); } }
   }
 }
+
+// ---- the ground the dark stands on (Leif 2026-11-28: "evil should really show its evil (bones, skeletons, ground getting dark)"):
+// blight spreading from the core out to radius r, densest near it: blighted soil, soul silt and gloomrock in place of grass, dead
+// shrubs for flowers, bone piles and skulls, the odd soul fire, bare dead trees. Layer 0 (before buildings), every write reads
+// only the column it changes. S: a style (style.js) with ground / deadPlants / bones / skull / soulFire; level 0..1 density.
+export function evilGround(plan, cx, cz, r, seed, o = {}) {
+  const S = o.S || {}, inner = o.inner ?? 0, level = o.level ?? 0.6;
+  const ground = (S.ground && S.ground.length ? S.ground : [B.soul_silt, B.coarse_dirt ?? B.dirt].filter(v => v !== undefined)), dead = S.deadPlants || [B.withered_shrub].filter(v => v !== undefined), bones = S.bones || [B.bone_pile].filter(v => v !== undefined);
+  const skull = S.skull ?? B.ancient_bone_block, fire = S.soulFire ?? B.soul_campfire, log = S.log ?? B.duskwood_log ?? B.oak_log;
+  const TURF = () => new Set([B.grass, B.snowy_grass, B.dirt, B.leaf_litter, B.coarse_dirt, B.sand, B.mud, B.podzol].filter(v => v !== undefined));
+  const turf = TURF(), pick = (l, x, z, k) => l.length ? l[Math.floor(H(x, k, z, seed) * l.length)] : 0;
+  plan.op(cx - r, -64, cz - r, cx + r, 400, cz + r, c => c.cols(Math.max(c.x0, cx - r), Math.max(c.z0, cz - r), Math.min(c.x1, cx + r), Math.min(c.z1, cz + r), (x, z) => {
+    const d = Math.hypot(x - cx, z - cz); if (d > r || c.wet(x, z)) return;
+    // blight falls off with distance, in blotches (a coarse noise over the smooth fall-off)
+    // coherent blotches (coarse cells) over a smooth fall-off: dark patches with living ground between, not an even speckle
+    const t = Math.max(0, 1 - Math.max(0, d - inner) / Math.max(1, r - inner)), blot = H(x >> 3, 7, z >> 3, seed + 4401) * 0.5 + H(x >> 4, 8, z >> 4, seed + 4402) * 0.5;
+    const p = level * (0.15 + t * 0.85) * (blot < 0.35 ? 0.15 : 0.4 + blot);
+    const g = c.ground(x, z), top = c.get(x, g, z);
+    if (top === SKIP || !turf.has(top)) return;
+    const u = H(x, 9, z, seed + 4403);
+    if (u < p) c.set(x, g, z, pick(ground, x, z, 10));
+    const v = H(x, 11, z, seed + 4404);
+    if (v < p * 0.08) c.soft(x, g + 1, z, pick(bones, x, z, 12));
+    else if (v < p * 0.1 && skull) { c.soft(x, g + 1, z, pick(bones, x, z, 13)); c.soft(x, g + 2, z, skull); }
+    else if (v < p * 0.115 && fire) c.soft(x, g + 1, z, fire);
+    else if (v < p * 0.2) c.soft(x, g + 1, z, pick(dead, x, z, 14));
+    else if (v < p * 0.21 && log) { const hh = 3 + Math.floor(H(x, 15, z, seed) * 3); for (let q = 1; q <= hh; q++) c.soft(x, g + q, z, log); c.soft(x + 1, g + hh, z, log); c.soft(x, g + hh + 1, z - 1, log); }   // a dead tree
+  }), 0);
+}
+
+// after everything is built (layer 3): no fresh flower or hedge survives within r of the dark; each becomes a withered shrub or dead grass
+export function evilWither(plan, cx, cz, r, seed) {
+  const dead = [B.withered_shrub, B.withered_grass].filter(v => v !== undefined); if (!dead.length) return;
+  const FL = () => new Set(Object.entries(B).filter(([n]) => /flower|^bluebell$|^meadow_daisy$|^wildflowers$|^sunflower|^tall_grass$|^wood_fern$|^flowerbed_/.test(n)).map(([, id]) => id));
+  const fl = FL();
+  plan.op(cx - r, -64, cz - r, cx + r, 400, cz + r, c => c.cols(Math.max(c.x0, cx - r), Math.max(c.z0, cz - r), Math.min(c.x1, cx + r), Math.min(c.z1, cz + r), (x, z) => {
+    if (Math.hypot(x - cx, z - cz) > r) return;
+    const g = c.ground(x, z);
+    for (let q = g; q <= g + 3; q++) { const v = c.get(x, q, z); if (v !== SKIP && v > 0 && fl.has(v)) c.set(x, q, z, q === g ? (B.blighted_soil ?? B.coarse_dirt ?? B.dirt) : dead[Math.floor(H(x, q, z, seed) * dead.length)]); }
+  }), 3);
+}

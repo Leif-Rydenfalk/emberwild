@@ -10,6 +10,8 @@ import { levelSite, tower, rubble, surfaceFor, curtain } from './arch.js';
 import { keep } from './castle.js';
 import { chapel } from './houses.js';
 import { complex, connectDown, ladderShaft, tunnel, under } from './below.js';
+import { settleAround } from './settlement.js';
+import { fateFor } from './evil.js';
 
 export function planRuin(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 8001, seed);
@@ -96,5 +98,7 @@ export function planRuin(site, T, seed) {
     rubble(plan, cx, cz, site.r, 30, [P.S.main[0], P.S.main[1], P.S.rough[0]], P.seed + 6);
   }
   plan.palette = P;
+  // who lived here: the ruined hamlet round the tower (a field gone wild, pens, a well, huts), or the dark's camp where evil holds it
+  { const outer = (site.foot ?? 40) - 3, inner = Math.max(6, site.r - 6); if (outer - inner >= 9) { try { settleAround(plan, site, T, seed, { P, story, cls: 'ruin', inner, outer, living: false, evil: fateFor(site, story) === 'evil', surf, budget: 0.7, wall: false }); } catch (e) { plan.settlementError = String(e && e.message || e); } } }
   return plan;
 }

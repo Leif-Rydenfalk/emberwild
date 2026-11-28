@@ -438,7 +438,7 @@ function weather(g, plot) {
     let prev = y;
     for (let k = 1; k <= plen; k++) {
       const wob = k > 1 ? Math.round((H(k, 6, x0, sd) - 0.5) * 1.2) : 0, x = doorX + dx * k + (dx ? 0 : wob), z = doorZ + dz * k + (dz ? 0 : wob), gg = c.ground(x, z);
-      const want = lane && lane(x, z) !== null ? lane(x, z) : gg, t = Math.max(prev - 1, Math.min(prev + 1, want));
+      const want = lane && lane(x, z) !== null ? lane(x, z) : gg, t = Math.min(k <= 2 ? y : 1e9, Math.max(prev - 1, Math.min(prev + 1, want)));   // the first steps never rise above the sill: the door stays walkable (Leif)
       for (let q = gg + 1; q < t; q++) c.set(x, q, z, B.dirt);
       c.set(x, t, z, H(x, 7, z, sd) < 0.6 ? (B.trodden_path ?? B.gravel) : (B.coarse_dirt ?? B.gravel));
       c.set(x, t + 1, z, 0); c.set(x, t + 2, z, 0);

@@ -306,6 +306,12 @@ export function smeltedEss(inp, be) {
   if (!base) return makeEss('made', 0, {}, undefined, { p });
   return p === (base.p || 0) ? base : { ...base, p };   // the record itself travels (no re-rounding)
 }
+// how long a unit of fuel burns, from what it is (src/magic/provenance.js: coal from the deep, anything born in
+// fire): a factor around 1, never below 0.85 nor above 1.3 (classic coal is exactly 1)
+export function fuelBonus(st) {
+  const e = topEss(st); if (!e) return 1;
+  return Math.max(0.85, Math.min(1.3, 1 + 0.08 * (e.q || 0) + 5 * (e.a?.warmth || 0) - 3 * (e.a?.chill || 0)));
+}
 // the output stack a station makes (one item), and whether it may join the stack already in the output slot
 export const smeltedStack = (res, inp, be) => { const e = smeltedEss(inp, be); return e ? { id: res, n: 1, ess: e } : { id: res, n: 1 }; };
 export const joinsOutput = (out, res) => !out || out.id === res;   // similar things always bundle (the essence is mixed)

@@ -618,6 +618,8 @@ export class Audio {
   // a fight only marks the time (the breath quickens, moods hold off); no bus or bed gain moves
   duckAmb() {}
   combat() { if (this.ctx) this.duckUntil = this.ctx.currentTime + 3; }
+  // the dread power's body sounds (src/magic/dread.js): kind 'heart' | 'breath', k 0..1 (horror.js)
+  fear(kind, k) { return this.ctx ? this.horror.fear_(kind, k) : false; }
   // which Aetherplant impulse suits the place (REVERB_IR_NAMES order)
   irPreset(game, pr, rp) {
     const dim = game.world?.dim | 0, site = game.underAmbience, e = this.ambience.env;
@@ -674,7 +676,7 @@ export class Audio {
       beds, live: this.liveNodes?.() ?? null, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
       acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2) },
       samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
-      music: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
+      score: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
   }
   sendReport(game) {
     try { const s = JSON.stringify(this.report(game)); globalThis.fetch?.('/api/metrics', { method: 'POST', body: s, keepalive: true }).catch(() => {}); } catch {}
@@ -792,6 +794,7 @@ export class Audio {
     ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); this.sfx('raidhorn', {}); } else if (kind === 'won') { this.sfx('victory', {}); this.director.onFlag('raidWon'); } });
     ev.on('flag', (name) => { if (name === 'emberGate' || name === 'voidGate') this.sfx('gate', {}); else if (name === 'boss') { this.music.hold(20); this.sfx('boss_down', {}); } try { this.director.onFlag(name); } catch {} });   // discoveries: a stinger (director.js)
     ev.on('homeClaimed', () => { try { this.director.onFlag('home'); } catch {} });
+    ev.on('creepy', (o) => { try { this.horror.creepy(game, o); } catch {} });    // the dread power's whispers (src/magic/dread.js)
     ev.on('sleep', () => { const t = this.now(); for (let k = 0; k < 4; k++) this.later(t + 0.5 + k * 0.7, () => this.ambience.bird(['thrush', 'warbler', 'tit'])); });
     ev.on('death', () => { this.music.hold(30); this.director.holdFor(30); this.sfx('death', {}); });
     ev.on('bell', (x, y, z) => { this.bellHeard = true; this.sfx('bell', { pos: center(x, y, z) }); });   // wanted from the bell screen

@@ -624,7 +624,7 @@ export class UI {
     const h = this.hud = $('div', 'hud');
     h.innerHTML = `<div class="crosshair"></div><div class="vignette"></div><div class="hurt"></div><div class="portal-fx"></div><div class="water-fx"></div>
       <div class="bossbar"><div class="bname"></div><div class="bbar"><div></div></div></div>
-      <div class="adv-toasts"></div><div class="toasts"></div><div class="chapter-card"><div class="t"></div><div class="s"></div></div>
+      <div class="tr-stack"><div class="adv-toasts"></div><div class="fx-slot"></div><div class="pickups"></div></div><div class="toasts"></div><div class="chapter-card"><div class="t"></div><div class="s"></div></div>
       <div class="debug"></div><div class="chat"><div class="log"></div><input class="chat-in" maxlength="200" spellcheck="false"></div>
       <div class="bottom"><div class="stats"><div class="row left"><div class="armor"></div><div class="hearts"></div></div><div class="row right"><div class="bubbles"></div><div class="foods"></div></div></div>
       <div class="xp"><div class="xpfill"></div><span class="lvl"></span></div><div class="hotbar"></div><div class="held-name"></div></div>`;
@@ -741,12 +741,13 @@ export class UI {
   // classic active effects, top right: a glyph tile per effect (gold border good, red bad), its level, a timer bar and
   // the time left, blinking in the last 10 s; the screen edge darkens under gloom or blindness, greens under poison
   effectsHud(p, h) {
+    this.pickupInit();
     const rows = effectRows(p.fx, (this.fxMax ||= {}));
     for (const k in this.fxMax) if (!p.fx?.on?.[k]) delete this.fxMax[k];   // gone: the next one starts a fresh bar
     const sig = rows.map(r => r.key + r.level + r.time + (r.blink ? '!' : '')).join();
     if (sig !== this.lastFx) {
       this.lastFx = sig;
-      let el = h.querySelector('.fx-hud'); if (!el) { el = $('div', 'fx-hud'); h.appendChild(el); }
+      let el = h.querySelector('.fx-hud'); if (!el) { el = $('div', 'fx-hud'); (h.querySelector('.fx-slot') || h).appendChild(el); }
       el.innerHTML = rows.map(r => `<div class="fxi ${r.bad ? 'bad' : 'good'}${r.blink ? ' blink' : ''}"><span class="g" style="color:${r.color}">${r.glyph}</span><span class="nm">${esc(r.name)}${r.roman ? ' ' + r.roman : ''}</span><em>${r.time}</em><b><u style="width:${Math.round(r.frac * 100)}%"></u></b></div>`).join('');   // the name in English, the glyph only beside it
     }
     const on = p.fx?.on || {}, c = h.classList;
@@ -799,6 +800,27 @@ export class UI {
     c.classList.remove('show'); void c.offsetWidth; c.classList.add('show');
   }
   questUpdate() {}
+  // classic pickup text ('+12 Cobblestone', '+1 Iron Ore'): bottom of the top-right stack; repeated pickups of the same
+  // thing within 2.5 s merge into one line and its timer restarts; at most 4 lines, oldest fade first
+  pickupInit() {
+    if (this._pkOn || !this.game?.events?.on) return; this._pkOn = true;
+    this.game.events.on('pickup', (id, n) => this.pickupText(id, n));
+  }
+  pickupText(id, n) {
+    const box = this.hud?.querySelector?.('.pickups'); const d = ITEMS[id]; if (!box || !d || !(n > 0)) return;
+    const name = d.display || String(d.name || id).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    const lines = (this._pk ||= new Map()); let L = lines.get(id);
+    if (!L || !L.el.parentElement) {
+      const el = $('div', 'pk', `<img src="${this.icon(id)}"><span class="pn"></span><span class="pt">${esc(name)}</span>`); box.appendChild(el);
+      L = { el, n: 0 }; lines.set(id, L);
+      while (box.children.length > 4) { const o = box.firstChild; for (const [k, v] of lines) if (v.el === o) lines.delete(k); o.remove(); }
+    }
+    L.n += n; L.el.querySelector('.pn').textContent = `+${L.n}`; L.el.classList.remove('out'); void L.el.offsetWidth;
+    L.el.classList.add('bump'); setTimeout(() => L.el.classList.remove('bump'), 160);
+    clearTimeout(L.t1); clearTimeout(L.t2);
+    L.t1 = setTimeout(() => L.el.classList.add('out'), 2500);
+    L.t2 = setTimeout(() => { L.el.remove(); if (lines.get(id) === L) lines.delete(id); }, 3100);
+  }
   // a small panel slides in from the top-right corner, like a remembered milestone, then leaves
   advancementToast(a) {
     const id = BY_NAME[a.icon] ?? BY_NAME.grass;

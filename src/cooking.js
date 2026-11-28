@@ -3,7 +3,7 @@
 // or package that adds a smelt recipe gets the fast stations for free. recipes.js is not imported here (it sits
 // in an import cycle with content/); the alchemy content hands its SMELT / FUEL over through useTables().
 import { ITEMS } from './blocks.js';
-import { addSmelted, joinsOutput } from './magic/essence.js';   // essence and the station's power travel through it
+import { addSmelted, joinsOutput, fuelBonus } from './magic/essence.js';   // essence and the station's power travel through it
 
 // info: input id -> { xp, s } from the classic list (s: f furnace, b blast furnace, k smoker, c campfire; src/classic)
 // xp: output name -> classic experience (the furnace's table in src/enchant.js)
@@ -51,7 +51,7 @@ export function kilnTick(be, station, opt = {}) {
   if (be.burn > 0) be.burn--;
   if (be.burn === 0 && canOut && f && fuel[f.id]) {
     // fast stations burn fuel twice as fast, so each item still costs the same fuel
-    be.burn = be.burnMax = Math.max(1, Math.round(fuel[f.id] * total));
+    be.burn = be.burnMax = Math.max(1, Math.round(fuel[f.id] * total * fuelBonus(f)));   // deep coal and fire-born fuel burn longer (src/magic/provenance.js)
     if (ITEMS[f.id]?.name === 'lava_bucket' && opt.bucket) be.slots[1] = { id: opt.bucket, n: 1 };
     else if (--f.n <= 0) be.slots[1] = null;
   }

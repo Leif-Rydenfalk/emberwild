@@ -1,6 +1,7 @@
 // Sky dome with day/night gradient, sun, moon, stars, blocky drifting clouds, realm moods; particles.
 import * as THREE from '../vendor/three.module.js';
 import { Simplex } from './noise.js';
+import { SERVICES } from './registry.js';   // SERVICES.power.evilAt (src/magic/polarity.js): the evil field (updateEvil)
 
 // ---------- HDR look (see post.js): every scene shader writes LINEAR RADIANCE; textures decode sRGB in
 // hardware; the grade exposes, tonemaps (ACES fit) and encodes. When the grade pass is off (phones), the same
@@ -31,6 +32,19 @@ export function makeWaterNormals() {
   return t;
 }
 export const SKYK = 2.1, SUNK = 1.75, AMBK = 1.1;   // wider range (Leif: pop, dark really dark): stronger sun, less ambient fill
+// The evil field (Leif 2026-11-28: "the ground getting dark" in evil zones): Sky.updateEvil keeps a 64 x 64 texture of
+// 4-block cells around the camera (rg = evil, holy 0..1 from SERVICES.power.evilAt), linear filtered; the chunk and LOD
+// shaders darken, cool and desaturate the ground under evil, warm it faintly under holy. One texture read + ~12 ALU.
+export const EVIL_GLSL = `
+uniform sampler2D evilTex; uniform vec2 evilOrg; uniform float evilSpan, evilOn;
+vec2 evilAt(vec2 xz){ if (evilOn < 0.5) return vec2(0.0); vec2 u = (xz - evilOrg) / evilSpan; vec2 e = texture2D(evilTex, u).rg;
+  vec2 b = smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.92, u); return e * b.x * b.y; }   // fades out toward the field's edge
+void evilShade(vec2 ev, inout vec3 alb, inout vec3 light){
+  float l = dot(alb, vec3(0.299, 0.587, 0.114));
+  alb = mix(alb, vec3(l) * vec3(0.86, 0.82, 0.96), ev.x * 0.6);                     // colour drains, a cold cast stays
+  light *= mix(vec3(1.0), vec3(0.34, 0.36, 0.44), ev.x * 0.85);                      // the ground goes dark and cold
+  light *= 1.0 + vec3(0.22, 0.14, 0.04) * ev.y;                                      // holy: a faint warm breath
+}`;
 export const linc = (c) => [Math.pow(Math.max(0, c[0]), 2.2), Math.pow(Math.max(0, c[1]), 2.2), Math.pow(Math.max(0, c[2]), 2.2)];
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
 // Clouds: the classic flat layer of boxes. A 256x256 cell mask (each cell 12 x 12 blocks, 4 thick) wraps over the
@@ -749,6 +763,7 @@ export class Sky {
       wu.cq.value = g?.mobile ? 0 : Math.min(want, shed);
       if (wu.stormHere) { const c = g?.camera?.position; wu.stormHere.value = c ? Math.min(1, this.frontAt(c.x, c.z)) : 0; }
     }
+    if (wu.evilTex) this.updateEvil(wu);
     wu.keyDir?.value.copy(o.keyDir); wu.keyRad?.value.copy(o.keyRad);
     wu.skyTop?.value.copy(u.top.value); wu.skyHor?.value.copy(u.horizon.value); wu.fogSun?.value.copy(u.sunCol.value);
   }
@@ -810,6 +825,38 @@ export class Sky {
     this._boltT -= dt;
     const f = Math.max(0, this._boltT / 0.35), flick = Math.sin(this.u.time.value * 90) > -0.3 ? 1 : 0.35;
     this.boltU.boltK.value = f * f * flick; this.bolt.visible = this._boltT > 0;
+  }
+  // The evil field texture (EVIL_GLSL): 64 x 64 cells of 4 blocks (a 256-block square) around the camera, rg = evil, holy.
+  // One row (64 evilAt calls, cached per 4^3 cell by polarity.js) a frame: a full refresh every ~1 s. When the camera
+  // leaves the middle third the field re-centres by shifting the cells it already has, so nothing jumps; new cells are 0
+  // until their row comes round. Overworld only (realms carry their own mood through sky and ambient).
+  updateEvil(wu) {
+    const g = this.game, cam = g?.camera?.position, N = 64, C = 4;
+    const evilAt = SERVICES.power?.evilAt;
+    if (!g || !cam || !evilAt || (g.world?.dim | 0) !== 0 || g.settings?.evilField === false) { wu.evilOn.value = 0; return; }
+    if (!this.evilTex) {
+      this.evilData = new Uint8Array(N * N * 2);
+      this.evilTex = new THREE.DataTexture(this.evilData, N, N, THREE.RGFormat, THREE.UnsignedByteType);
+      this.evilTex.minFilter = this.evilTex.magFilter = THREE.LinearFilter; this.evilTex.generateMipmaps = false; this.evilTex.needsUpdate = true;
+      this.evilOrg = [1e9, 1e9]; this.evilRow = 0;
+      wu.evilTex.value = this.evilTex; wu.evilSpan.value = N * C;
+    }
+    const d = this.evilData, want = [Math.floor(cam.x / C) * C - N * C / 2, Math.floor(cam.z / C) * C - N * C / 2];
+    if (Math.abs(want[0] - this.evilOrg[0]) > N * C / 6 || Math.abs(want[1] - this.evilOrg[1]) > N * C / 6) {
+      const dx = Math.round((want[0] - this.evilOrg[0]) / C), dz = Math.round((want[1] - this.evilOrg[1]) / C);
+      if (Math.abs(dx) < N && Math.abs(dz) < N) {   // shift what we have
+        const old = d.slice(); d.fill(0);
+        for (let j = 0; j < N; j++) { const sj = j + dz; if (sj < 0 || sj >= N) continue; for (let i = 0; i < N; i++) { const si = i + dx; if (si < 0 || si >= N) continue; d[(j * N + i) * 2] = old[(sj * N + si) * 2]; d[(j * N + i) * 2 + 1] = old[(sj * N + si) * 2 + 1]; } }
+      } else d.fill(0);
+      this.evilOrg = want; wu.evilOrg.value.set(want[0], want[1]);
+    }
+    const j = this.evilRow = (this.evilRow + 1) % N, z = this.evilOrg[1] + (j + 0.5) * C;
+    for (let i = 0; i < N; i++) {
+      let e = 0, h = 0;
+      try { const r = evilAt(g, this.evilOrg[0] + (i + 0.5) * C, cam.y, z); e = r?.evil || 0; h = r?.holy || 0; } catch (err) { /* not ready */ }
+      d[(j * N + i) * 2] = Math.max(0, Math.min(255, Math.round(e * 255))); d[(j * N + i) * 2 + 1] = Math.max(0, Math.min(255, Math.round(h * 255)));
+    }
+    this.evilTex.needsUpdate = true; wu.evilOn.value = 1;
   }
   nightDark() { return this.game?.settings?.nightDark || 'pitch'; }
   // the moon's light by phase (weather.js: 0 full .. 4 new): 1 at full moon, 0 at new moon

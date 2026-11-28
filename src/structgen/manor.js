@@ -11,6 +11,8 @@ import { house, houseSpec, placeHouse } from './houses.js';
 import { furnish } from './interior.js';
 import { path } from './castle.js';
 import { complex, connectDown, under } from './below.js';
+import { settleAround } from './settlement.js';
+import { fateFor } from './evil.js';
 
 export function planManor(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7501, seed);
@@ -128,5 +130,8 @@ export function planManor(site, T, seed) {
   if (!living) for (let k = 0; k < 10; k++) { const b = rng.pick(blocks).r, side = rng.int(0, 3), [dx, dz] = DIRS[side]; const x = dx ? (dx > 0 ? b[2] + 1 : b[0] - 1) : rng.int(b[0] + 1, b[2] - 1), z = dz ? (dz > 0 ? b[3] + 1 : b[1] - 1) : rng.int(b[1] + 1, b[3] - 1); if (F.overgrow || rng.chance(0.4)) vines(plan, x, y + fh * 2 - 1, z, rng.int(2, fh * 2 - 2)); }
   if (rng.chance(0.5)) { const [lx, lz] = toW(2, -2); plan.put(lx, y + 1, lz, B.reading_stand); plan.mark(lx, y + 1, lz, { t: 'lore', kind: 'manor' }); }
   plan.palette = P; plan.occ = occ;
+  // the manor's estate (settlement.js): a home farm with its animals, the stables and coach, a park with statues and a fountain,
+  // tenants' cottages, workshops, a well, lamps and lanes; the dark's version where an evil host took the house
+  { const outer = (site.foot ?? 72) - 4, inner = site.r + 1; if (outer - inner >= 10) { try { settleAround(plan, site, T, seed, { P, story, cls: 'manor', inner, outer, living, gateDir: front, gate: [cx + fx * (inner + 1), cz + fz * (inner + 1)], occ, evil: fateFor(site, story) === 'evil', surf }); } catch (e) { plan.settlementError = String(e && e.message || e); } } }
   return plan;
 }

@@ -100,6 +100,8 @@ export function house(plan, s) {
       for (const t of [1, 2]) c.set(doorX + ddx * t, y + q, doorZ + ddz * t, 0);
       c.set(doorX - ddx, y + q, doorZ - ddz, 0);
     }
+    c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);   // a threshold step where the ground outside lies lower
+    c.set(doorX + ddx, y + 3, doorZ + ddz, c.get(doorX + ddx, y + 3, doorZ + ddz) === P.W.fence ? 0 : -1);
   }, 2);
   // roof
   const gable = (x, yy, z) => (D && D.on && !D.keep(x, yy, z, 1e9)) ? 0 : (s.style === 'stone' ? P.stone(x, yy, z) : (P.plaster && H(x, yy, z, seed) < 0.8 ? P.plaster : P.plank(x, yy, z)));
@@ -124,16 +126,41 @@ export function house(plan, s) {
     // a stone step down to the path
     c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);
   });
-  // rooms
+  // rooms. Floors are joined by a working staircase (Leif 2026-11-28: "WORKING staircases, no block stopping you"): a straight run
+  // of fh steps along a wall, the last step set in the upper floor's plane, two holes in that floor over the top steps for headroom;
+  // a ladder only where the room is too small for a run. Stair cells and the holes are kept clear of furniture (room.keep).
+  let keepNext = [], doorsNext = [];
   for (let f = 0; f < nf; f++) {
     const [a0, b0, a1, b1] = fp(f), fy = y + f * fh;
     const ix0 = a0 + 1, iz0 = b0 + 1, ix1 = a1 - 1, iz1 = b1 - 1;
     const types = (s.rooms && s.rooms[f]) || ['cottage'];
-    const doors = f === 0 ? [[doorX - ddx, doorZ - ddz]] : [];
+    const doors = (f === 0 ? [[doorX - ddx, doorZ - ddz]] : []).concat(doorsNext);
+    const keep = keepNext.slice(); keepNext = []; doorsNext = [];
+    const split = types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6;
     const ladder = [ix0, iz1];
-    if (nf > 1) doors.push(ladder);
+    let run = null;
+    if (f < nf - 1) {
+      // the run: along the cross axis when the floor is split (so it stays in one half), else along the longer side; up the wall
+      // away from the door, ascending away from the door's end
+      const Lx = ix1 - ix0 + 1, Lz = iz1 - iz0 + 1, alongX = split ? !axisX : (Lx >= Lz);
+      const L = alongX ? Lx : Lz;
+      if (L >= fh + 2) {
+        const wallZ = ddz > 0 ? iz0 : iz1, wallX = ddx > 0 ? ix0 : ix1;   // the wall opposite the door (or a side wall)
+        const asc = alongX ? (ddx > 0 ? -1 : 1) : (ddz > 0 ? -1 : 1);
+        // the first step stands one cell in from the end wall, so the foot of the stairs is a room cell a walker can reach
+        const sx = alongX ? (asc > 0 ? ix0 + 1 : ix1 - 1) : wallX, sz = alongX ? wallZ : (asc > 0 ? iz0 + 1 : iz1 - 1);
+        const dir = alongX ? (asc > 0 ? 0 : 1) : (asc > 0 ? 2 : 3);
+        run = { sx, sz, ax: alongX ? asc : 0, az: alongX ? 0 : asc, dir, cells: [] };
+        for (let k = 1; k <= fh; k++) run.cells.push([sx + run.ax * (k - 1), sz + run.az * (k - 1)]);
+        run.landing = [sx + run.ax * fh, sz + run.az * fh];
+        for (const c0 of run.cells) keep.push(c0);
+        const px = run.az !== 0 ? 1 : 0, pz = run.ax !== 0 ? 1 : 0;   // across the run
+        keep.push([sx - run.ax, sz - run.az], [sx - run.ax + px, sz - run.az + pz], [sx - run.ax - px, sz - run.az - pz], [sx + px, sz + pz], [sx - px, sz - pz]);   // the foot of the stairs and its sides stay clear
+        keepNext = run.cells.slice(fh - 3).concat([run.landing]); doorsNext = [run.landing];
+      } else { doors.push(ladder); keepNext = [ladder]; doorsNext = [ladder]; }
+    }
     if (f === 0 && s.cellar && ix1 - ix0 >= 2 && iz1 - iz0 >= 2) doors.push([ix1, iz0]);
-    if (types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6) {
+    if (split) {
       // split along the ridge axis with a plank partition and a doorway
       const mid = axisX ? ((ix0 + ix1) >> 1) + (H(seed, f, 1, 3) < 0.5 ? 0 : 1) : ((iz0 + iz1) >> 1);
       const cross = axisX ? ((iz0 + iz1) >> 1) : ((ix0 + ix1) >> 1);
@@ -142,16 +169,29 @@ export function house(plan, s) {
         return onDoor ? 0 : (D && D.on && !D.keep(x, yy, z, 1e9, y)) ? 0 : P.plank(x, yy, z);
       }));
       const dA = axisX ? [mid - 1, cross] : [cross, mid - 1], dB = axisX ? [mid + 1, cross] : [cross, mid + 1];
-      furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]) }, types[0], story, { work: s.work });
-      furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]) }, types[1], story, { work: f === 0 ? null : s.work, items: s.items, rich: s.rich });
-    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors }, types[0], story, { work: s.work, items: s.items, rich: s.rich });
-    // ladder to the floor above (and a hole in that floor)
-    if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); });
+      furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]), keep }, types[0], story, { work: s.work });
+      furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]), keep }, types[1], story, { work: f === 0 ? null : s.work, items: s.items, rich: s.rich });
+    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors, keep }, types[0], story, { work: s.work, items: s.items, rich: s.rich });
+    // the way up: the stair run (late layer, so no furniture or partition overwrites a step or a hole), else the ladder
+    if (f < nf - 1 && run) {
+      const R = run, st = P.S.stair !== undefined && s.style === 'stone' ? P.S.stair : 100, x0r = Math.min(R.sx, R.landing[0]), x1r = Math.max(R.sx, R.landing[0]), z0r = Math.min(R.sz, R.landing[1]), z1r = Math.max(R.sz, R.landing[1]);
+      plan.op(x0r, fy + 1, z0r, x1r, fy + fh + 2, z1r, c => {
+        R.cells.forEach(([cx2, cz2], i) => {
+          const k = i + 1;
+          c.set(cx2, fy + k, cz2, st + R.dir);                         // the step (the last one set in the upper floor's plane)
+          for (let q = fy + k + 1; q <= fy + fh + 2 && q <= fy + k + 2; q++) c.set(cx2, q, cz2, 0);   // headroom over every step (holes through the floor above)
+          for (let q = fy + 1; q < fy + k; q++) c.set(cx2, q, cz2, k === fh ? P.plank(cx2, q, cz2) : 0);   // open under the run, a post under the top step
+        });
+        c.set(R.landing[0], fy + fh + 1, R.landing[1], 0); c.set(R.landing[0], fy + fh + 2, R.landing[1], 0);
+      }, 2);
+      plan.stairs = (plan.stairs || []).concat([{ x: R.sx, y: fy + 1, z: R.sz, dir: R.dir, n: fh, top: [R.landing[0], fy + fh + 1, R.landing[1]] }]);
+    } else if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh + 2, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); c.set(ladder[0], fy + fh + 1, ladder[1], 0); c.set(ladder[0], fy + fh + 2, ladder[1], 0); }, 2);
   }
   // a cellar under the ground floor, down a ladder through a trapdoor (a crypt under a chapel)
   if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4) {
     plan.cellarAt = cellar(plan, s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1, y, P, story, s.rng.sub(23), { lx: s.x1 - 1, lz: s.z0 + 1, type: s.cellarType });
     s.cellarInfo = plan.cellarAt;
+    (plan.cellars || (plan.cellars = [])).push(Object.assign({ y, ladder: [s.x1 - 1, s.z0 + 1], role: s.role }, plan.cellarAt));   // secret.js joins cellars by hidden tunnels
   }
   // overgrowth: vines on the walls of old houses
   if (!living && (flags.overgrow || D?.a.vines > 0)) for (let k = 0; k < 4; k++) {

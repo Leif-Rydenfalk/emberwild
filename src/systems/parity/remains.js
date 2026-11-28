@@ -10,6 +10,7 @@ import { system } from '../../registry.js';
 import { CAP_EACH } from '../../magic/whisper.js';
 import { soulsFor } from './souls.js';
 import { ANIMAL_HOOKS } from '../../animals.js';
+import { siteContext, provenanceEss } from '../../magic/provenance.js';
 
 export const REMAINS = new Set(['bone', 'feather', 'leather', 'rabbit_hide', 'tide_scale', 'dusk_membrane', 'night_membrane', 'hush_echo', 'gel_ball', 'ink_sac', 'scute', 'wail_tear', 'string', 'ash_skull', 'mirewalker_head', 'bone_archer_skull', 'bloomer_head', 'crawler_head', 'spiral_conch', 'gust_core']);
 const SEA = 120;
@@ -37,14 +38,23 @@ export function markDrops(g, e) {
   const E = g.entities, now = g.ticks || 0; if (!E?.drops) return 0;
   let ctx = { y: e.pos.y, dim: g.world?.dim | 0, cause: e.burn > 0 ? 'burn' : e.playerHitAt !== undefined && now - e.playerHitAt <= 100 ? 'slain' : 'died' };
   try { ctx.biome = g.gen?.column?.(Math.floor(e.pos.x), Math.floor(e.pos.z))?.biome; const st = g.gen?.structureAt?.(ctx.dim, e.pos.x, e.pos.z); ctx.structure = st ? (typeof st === 'string' ? st : st.kind || st.type) : null; } catch { /* no generator in tests */ }
-  let ess = null, n = 0;
+  let ess = null, wild = undefined, n = 0;
   for (let i = E.drops.length - 1; i >= 0 && i >= E.drops.length - 12; i--) {
     const d = E.drops[i]; if (!d || (d.age || 0) > 2 || Math.hypot(d.pos.x - e.pos.x, d.pos.z - e.pos.z) > 1.5) continue;
-    if (!REMAINS.has(ITEMS[d.id]?.name)) continue;
-    ess ||= remainsOf(e, ctx);
-    d.extra = { ...(d.extra || {}), ess }; n++;
+    if (REMAINS.has(ITEMS[d.id]?.name)) { ess ||= remainsOf(e, ctx); d.extra = { ...(d.extra || {}), ess }; n++; continue; }
+    // every other drop (meat, wool, eggs ...) carries the place it came from: the realm, the climate, the dark
+    if (wild === undefined) wild = wildEss(g, e, ctx);
+    if (wild) { d.extra = { ...(d.extra || {}), ess: wild }; n++; }
   }
   return n;
+}
+// what a creature's ordinary drops carry: the environment at its death (src/magic/provenance.js), named for the creature
+export function wildEss(g, e, ctx = {}) {
+  let env = null; try { env = provenanceEss(siteContext(g, Math.floor(e.pos.x), Math.floor(e.pos.y), Math.floor(e.pos.z), 0), 0, null, Math.floor(e.pos.x), Math.floor(e.pos.y), Math.floor(e.pos.z), g.seed | 0); } catch { env = null; }
+  if (!env) return null;
+  const who = (e.tag || e.def?.display || e.type || 'creature').toLowerCase();
+  const where = ctx.dim === 1 ? 'in the Ember Realm' : ctx.dim === 2 ? 'in the Void' : ctx.biome ? `in the ${String(ctx.biome).replace(/_/g, ' ')}` : null;
+  return { ...env, o: env.o && env.o !== 'wild' ? env.o : 'wild', from: `from ${/^[aeiou]/.test(who) ? 'an' : 'a'} ${who}${where ? ' ' + where : ''}` };
 }
 // strong bone meal grows more: one more growth step from tier 2 up, two from tier 3
 let wrapped = false;
