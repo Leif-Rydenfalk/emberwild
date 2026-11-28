@@ -35,6 +35,9 @@ export const DREAD = {
   WHISPER: [300, 1100],           // ticks between whispers at full dread (longer when fainter)
   SHADOW_RISE: 20 / 72000, SHADOW_FALL: 20 / 480000, SHADOW_KILL: 0.01, SHADOW_MAX: 1,
   LOOT_MIN: POLARITY.EVIL_MIN, CURSE: 0.25,
+  FEAR_R: 18, FEAR_RISE: 0.6, CARRY_MAX: 0.35,   // fear: monsters within FEAR_R in the dark; carried cursed things: a floor
+  HEART: [14, 40], BREATH: [120, 400],           // ticks between heartbeats (terror .. unease) and breaths
+  HIT: 0.5,                                       // a monster in a fully evil place hits up to x1.5
 };
 EFFECTS.dread ||= { glyph: 'ᛞ', color: '#4a3a6a', bad: true, noTimer: true };
 EFFECTS.grace ||= { glyph: 'ᛉ', color: '#ffe8a0', good: true, noTimer: true };
@@ -42,11 +45,30 @@ const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 const playersOf = g => g.sessions ? [...g.sessions].map(s => s.player).filter(Boolean) : g.player ? [g.player] : [];
 
 // ---- the meter
-// one step of a player's dread from the place's evil and holy (pure; returns the new value)
-export function dreadStep(d, { evil = 0, holy = 0, home = 0 } = {}) {
+// one step of a player's dread from the place's evil and holy, and from fear (monsters near in the dark; pure)
+export function dreadStep(d, { evil = 0, holy = 0, home = 0, fear = 0 } = {}) {
   d = clamp(d || 0, 0, 1);
-  if (evil >= 0.1) return clamp(d + DREAD.RISE * evil, 0, 1);
+  const rise = Math.max(evil, DREAD.FEAR_RISE * fear);
+  if (rise >= 0.1) return clamp(d + DREAD.RISE * rise, 0, 1);
   return clamp(d - DREAD.FALL - (home > 0.1 || holy > 0.2 ? DREAD.HOME_FALL * Math.max(home, holy) : 0), 0, 1);
+}
+// fear of the unknown: hostiles close by in the dark (pure): -> 0..1 from the nearest and the count
+export function fearOf(hostiles, p, light = 15) {
+  if (!p?.pos || !hostiles?.length) return 0;
+  const darkK = light < 0 ? 0.7 : clamp(1 - light / 10, 0, 1); if (darkK <= 0) return 0;
+  let f = 0;
+  for (const e of hostiles) {
+    if (e.dead || !e.def?.hostile) continue;
+    const d = Math.hypot(e.pos.x - p.pos.x, e.pos.y - p.pos.y, e.pos.z - p.pos.z); if (d > DREAD.FEAR_R) continue;
+    f += (1 - d / DREAD.FEAR_R) * (e.def.boss ? 2 : e.elite ? 1.4 : 1) * (1 + (e.evilK || 0));
+  }
+  return +clamp(f * darkK, 0, 1).toFixed(3);
+}
+// the cursed and haunted things you carry weigh on you: a floor under dread, small
+export function carriedDread(stacks) {
+  let f = 0;
+  for (const s of stacks || []) if (s?.ess && (s.ess.o === 'cursed' || s.ess.o === 'haunted')) f += (s.ess.o === 'cursed' ? 0.12 : 0.04) * (1 + (s.ess.t | 0)) / 2;
+  return clamp(f, 0, DREAD.CARRY_MAX);
 }
 export const dreadLevel = d => d >= 0.85 ? 3 : d >= 0.55 ? 2 : d >= DREAD.MIN ? 1 : 0;
 // the shadow carried: grows while dread is high (the evil seeps in), fades slowly anywhere else
@@ -116,15 +138,32 @@ function hud(on, level) {
   h.classList.toggle('fx-dread', !!on); h.classList.toggle('fx-dread-3', !!on && level >= 3);
 }
 function whisper(g, p, d, rng) {
-  const x = p.pos.x, y = p.pos.y, z = p.pos.z, a = rng() * 6.283, r = 3 + rng() * 5;
-  const at = [x + Math.cos(a) * r, y + 0.5 + rng(), z + Math.sin(a) * r];
+  // behind you, a little to one side (forward is (-sin yaw, -cos yaw)): the unseen is where you are not looking
+  const x = p.pos.x, y = p.pos.y, z = p.pos.z, a = (p.yaw || 0) + (rng() - 0.5) * 1.6, r = 3 + rng() * 5;
+  const at = [x + Math.sin(a) * r, y + 0.5 + rng(), z + Math.cos(a) * r];
   try { if (g.audio?.ambience?.whisper) g.audio.ambience.whisper([at[0] - 0.5, at[1] - 1, at[2] - 0.5]); else g.audio?.play?.('whisper'); } catch { /* no audio */ }
   g.events?.emit?.('creepy', { kind: 'whisper', x: at[0], y: at[1], z: at[2], dread: d });
   if (g.particles?.spark) for (let i = 0, n = 2 + Math.floor(d * 4); i < n; i++) g.particles.spark(at[0] + (rng() - 0.5) * 2, y + rng() * 0.6, at[2] + (rng() - 0.5) * 2, 0x1a0c2a);
 }
 
+// the body: a heartbeat (two low thumps) that quickens with fear, a slow breath now and then; synthesized here so
+// it works today, the ambience builder's samples can take over through audio.fear(kind, k) when it exists
+function heartbeat(g, k) {
+  const au = g.audio; if (!au?.ctx) return;
+  if (typeof au.fear === 'function') { au.fear('heart', k); return; }
+  if (!au.tone) return;
+  const t = au.ctx.currentTime + 0.02, v = 0.03 + 0.05 * k;
+  au.tone(t, 52, 0.12, v, 'sine', -20); au.tone(t + 0.17, 44, 0.16, v * 0.8, 'sine', -16);
+}
+function breath(g, k) {
+  const au = g.audio; if (!au?.ctx) return;
+  if (typeof au.fear === 'function') { au.fear('breath', k); return; }
+  if (au.ambience?.whisper) au.ambience.whisper(null);   // the closest thing to a breath at your ear
+}
+
 // ---- the system
 const timers = new WeakMap();
+const fearTimers = { heart: 0, breath: 0 };
 export const DreadSystem = system({
   name: 'dread',
   tick(g) {
@@ -135,7 +174,10 @@ export const DreadSystem = system({
       if (!p?.pos || p.dead || p.mode === 'creative') { if (p) p.dread = 0; continue; }
       const e = evilAt(g, p.pos.x, p.pos.y, p.pos.z);
       let home = 0; try { home = e.field && e.field.good > 0.2 ? e.field.good * (0.5 + 0.5 * (e.field.enclosure || 0)) : 0; } catch { home = 0; }
-      const d = p.dread = +dreadStep(p.dread, { evil: e.evil, holy: e.holy, home }).toFixed(4);
+      let light = 15; try { const v = g.world.blockLightAt?.(Math.floor(p.pos.x), Math.floor(p.pos.y + 1), Math.floor(p.pos.z)); if (typeof v === 'number') light = v < 0 ? -1 : Math.max(v, g.world.skyExposed?.(p.pos.x, p.pos.y + 1.6, p.pos.z) ? 15 * Math.max(0, Math.min(1, ((g.time ?? 6000) % 24000) < 12500 ? 1 : 0)) : 0); } catch { light = 15; }
+      const fear = p.fear = fearOf(g.entities?.list, p, light);
+      const floor = carriedDread([...(p.inv || []), ...(p.armor || []), ...(p.offhand || [])]);
+      const d = p.dread = +Math.max(floor, dreadStep(p.dread, { evil: e.evil, holy: e.holy, home, fear })).toFixed(4);
       const pot = potOf(p); if (pot) pot.shadow = +shadowStep(pot.shadow, d).toFixed(4);
       const lvl = dreadLevel(d);
       if (lvl) { p.fx?.add?.('dread', lvl, DREAD.EVERY * 2); healDrag(p, d); }
@@ -143,6 +185,15 @@ export const DreadSystem = system({
       if (p === g.player) {
         shown = lvl;
         g.dreadDim = +(DREAD.DIM * Math.max(0, d - 0.15) / 0.85).toFixed(3);   // sky.js reads it (shading only)
+        // fear: the body (heartbeat, breath), the camera (main.js tremble), the grade (post.js colour drains)
+        const terror = clamp(0.6 * fear + 0.4 * Math.max(0, d - DREAD.MIN) / (1 - DREAD.MIN), 0, 1);
+        g.fear = { level: terror, shake: +(fear * (0.4 + 0.6 * d)).toFixed(3), dread: d };
+        if (g.post) g.post.fear = +(0.5 * terror + 0.5 * Math.max(0, d - 0.2)).toFixed(3);
+        if (client && terror > 0.12) {
+          fearTimers.heart -= DREAD.EVERY; fearTimers.breath -= DREAD.EVERY;
+          if (fearTimers.heart <= 0) { heartbeat(g, terror); fearTimers.heart = DREAD.HEART[1] - (DREAD.HEART[1] - DREAD.HEART[0]) * terror; }
+          if (fearTimers.breath <= 0 && d >= DREAD.MIN) { breath(g, terror); fearTimers.breath = DREAD.BREATH[1] - (DREAD.BREATH[1] - DREAD.BREATH[0]) * terror + Math.random() * 100; }
+        }
         if (client && lvl) {
           let tm = timers.get(p); if (tm === undefined) { tm = DREAD.WHISPER[1]; timers.set(p, tm); }
           tm -= DREAD.EVERY;
@@ -153,6 +204,11 @@ export const DreadSystem = system({
     }
     if (client) hud(shown > 0, shown);
   },
+});
+// monsters in evil places hit harder (e.evilK from aura.js bold(); bounded, x1.5 at a fully evil place, never a boss' own scaling twice)
+HOOKS.playerHurt.push((p, amount, cause, from, attacker) => {
+  const k = attacker?.evilK; if (!(k > 0) || !(amount > 0)) return undefined;
+  return amount * (1 + DREAD.HIT * Math.min(1, k));
 });
 // kills in evil places feed the shadow (souls.js multiplies the souls themselves)
 export function onEvilKill(g, p, e) {

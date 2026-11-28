@@ -10,6 +10,9 @@ import { familyOf, familyOfSound, materialSound } from './audio/materials.js';
 import { voiceOf, speak, mobStep, MOB_SAMPLES, mobSample } from './audio/voices.js';
 import { Ambience } from './audio/ambience.js';
 import { Music } from './audio/music.js';
+import { SongPlayer } from './audio/player.js';
+import { MusicDirector } from './audio/director.js';
+import { Horror } from './audio/horror.js';
 import { SFX, SAMPLED, NOTE_INSTRUMENTS, playNote } from './audio/sfx.js';
 import { SampleBank } from './audio/samples.js';
 import { TownScape } from './audio/town.js';
@@ -40,7 +43,7 @@ export const BED_LIFT = 3.5;
 const MAKEUP = 1.4;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
-const FIXED = 23, MUSIC_CAP = 20, BED_CAP = 56;
+const FIXED = 23, MUSIC_CAP = 26, BED_CAP = 56;     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -54,7 +57,8 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank);
+    this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -98,7 +102,7 @@ export class Audio {
       this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
       this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
       startRenderWorker();                                         // synth renders off the main thread (render.js)
-      let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 1, 3.2, 0.65, 0.55); } catch {}
+      let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 2, 3.2, 0.65, 0.55); } catch {}
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
       this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     });
@@ -124,7 +128,7 @@ export class Audio {
       // no prerender (v0.50.0: it put seconds of synth into play); every catalogue sound renders on first use in
       // the synth worker (render.js) while its fallback plays
       step('reverb ir', () => { const put = (ir) => { if (ir && this.convA && !this.irKey) { this.convA.buffer = ir; this.convB.buffer = ir; } };
-        if (!requestRender(this.ctx, { kind: 'ir', args: [1, 3.6, 0.66, 0.65] }, put)) put(renderReverbIRBuffer(this.ctx, 1, 3.6, 0.66, 0.65)); });
+        if (!requestRender(this.ctx, { kind: 'ir', args: [2, 3.6, 0.66, 0.65] }, put)) put(renderReverbIRBuffer(this.ctx, 2, 3.6, 0.66, 0.65)); });
     }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
     step('expose', () => { this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer }; globalThis.__emberwildAudio = this; });
   }
@@ -490,6 +494,7 @@ export class Audio {
     let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
     const baby = e?.age < 0 ? 1.35 : 1;
+    if (e?.def?.hostile && this.horror.fear > 0.2) this.horror.dreadLayer(pos, kind, e ? weightOf(e) : 1);   // fear: a sub growl and a wet breath under the hunters (horror.js)
     if (this.mobRecorded(type, kind, e, pos, vol, baby)) return;
     speak(this, voice, kind, { pos, vol, pitch: baby });
   }
@@ -546,13 +551,16 @@ export class Audio {
     if (++this.probeT % 10 === 0 || (ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.updateReverb(game); }     // stepping through a door re-probes at once
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
     this.town.tick(0.05);
-    // the generative symphonies play only when enabled in Options (settings.musicOn); main.js may also drive it
+    // the music: the player (player.js) under the director (director.js) when switched on in Options (settings.musicOn,
+    // settings.musicMode dynamic|shuffle|off); main.js may also drive it
     const st = game.settings;
     if (st && st.musicOn && !game.musicEnabled) {
       if (this.musicBus && Math.abs(this.musicBus.gain.value - (st.music ?? 0.35)) > 0.01) this.musicBus.gain.value = st.music ?? 0.35;
-      const e = this.ambience.env;
-      this.tickMusic(0.05, e.dim === 1 ? 'ember' : e.dim === 2 ? 'void' : e.cave > 0.3 ? 'cave' : (game.daylight ?? 1) > 0.5 ? 'day' : 'night');
-    } else if (st && !st.musicOn && !game.musicEnabled && this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0;
+      const mode = st.musicMode || 'dynamic'; if (this.director.mode !== mode) this.director.setMode(mode);
+      this.pump();
+      try { this.director.tick(game, 0.05); } catch (e) { if (!this.dirErr) { this.dirErr = true; console.error('audio director', e); } }
+    } else if (st && !st.musicOn && !game.musicEnabled) { if (this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0; if (this.player.playing || this.player.dread) this.player.stop(1); }
+    try { this.horror.tick(game, 0.05); } catch (e) { if (!this.horrorErr) { this.horrorErr = true; console.error('audio horror', e); } }
     watchCoverage(this, game);
     this.watchBreath(game);
     this.caveMood.tick(game);
@@ -561,7 +569,7 @@ export class Audio {
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {
       const el = game.ui.hud?.querySelector?.('.debug');
-      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: cave ${Math.round(this.caveMood.mood * 100)}% place ${this.moods.place || '-'} ${Math.round(this.moods.m.place * 100)}% life ${Math.round(this.moods.m.life * 100)}% dread ${Math.round(this.moods.m.dread * 100)}% &nbsp; sounds ${this.caveMood.n}+${this.moods.n.place}/${this.moods.n.life}/${this.moods.n.dread} &nbsp; emitters ${this.emitters.n} (${this.emitters.beds.size} loops, ${this.emitters.virtual} virtual) &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}`);
+      if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: cave ${Math.round(this.caveMood.mood * 100)}% place ${this.moods.place || '-'} ${Math.round(this.moods.m.place * 100)}% life ${Math.round(this.moods.m.life * 100)}% dread ${Math.round(this.moods.m.dread * 100)}% &nbsp; sounds ${this.caveMood.n}+${this.moods.n.place}/${this.moods.n.life}/${this.moods.n.dread} &nbsp; emitters ${this.emitters.n} (${this.emitters.beds.size} loops, ${this.emitters.virtual} virtual) &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}<br>Music: ${this.director.sit} ${this.player.title || '(silence ' + Math.max(0, this.director.gap).toFixed(0) + ' s)'} int ${Math.round(this.director.intensity * 100)}% &nbsp; fear ${Math.round(this.horror.fear * 100)}% &nbsp; rain ${(this.ambience.wx?.mix || []).slice(0, 3).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%').join(', ') || '-'}`);
     }
     this.watchPlayer(game);
     this.watchMobs(game);
@@ -572,6 +580,7 @@ export class Audio {
     const p = game.player, w = game.world; if (!p?.pos || !w?.get) return;
     if (!this.verbSend) { this.acoustic = { ...probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z) }; return; }
     const pr = probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
+    const fear = this.horror?.fear || 0; if (fear > 0.4 && pr.enclosure > 0.5) { rp.decay = Math.min(6, rp.decay * (1 + 0.7 * fear)); rp.wet = Math.min(0.6, rp.wet * (1 + 0.4 * fear)); }   // haunted: caves grow huge in the dark (horror.js)
     this.acoustic = { ...pr, ...rp };
     const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), preset = this.irPreset(game, pr, rp), key = irKey(b.decay, b.damp) + ':' + preset;
     if (key !== this.irKey) {
@@ -614,10 +623,10 @@ export class Audio {
     const dim = game.world?.dim | 0, site = game.underAmbience, e = this.ambience.env;
     if (dim === 1) return 6;                                                     // Ember Realm Vault
     if (dim === 2) return 7;                                                     // Void Spire
-    if (site && /hall|echo|chant|silence|tomb/.test(site.tag) || (e.deep > 0.15)) return 1;   // Grand Cathedral
+    if (site && /hall|echo|chant|silence|tomb/.test(site.tag) || (e.deep > 0.15) || ((this.horror?.fear || 0) > 0.5 && pr.enclosure > 0.6)) return 2;   // Grand Stone Cathedral (and the haunted dark)
     if (pr.enclosure > 0.8 && pr.free > 7 && pr.absorb < 0.2) return 4;          // Deep Stone Cavern
-    if (pr.enclosure < 0.6 && /forest|wood|taiga|jungle|rainforest/.test(e.biome || '')) return 5;   // Deep Forest Canopy
-    if (pr.enclosure > 0.8 && pr.free > 5) return 2;                             // Symphony Concert Hall
+    if (pr.enclosure < 0.6 && /forest|wood|taiga|jungle|rainforest/.test(e.biome || '')) return 5;   // Deep Northern Forest
+    if (pr.enclosure > 0.8 && pr.free > 5) return 0;                             // Long Concert Hall
     return 3;                                                                    // Minecraft Felt Room (small rooms)
   }
   // the shadow figure breathes at the edge of your light; the breath stops the moment you look at it
@@ -664,7 +673,8 @@ export class Audio {
       master: +(this.master?.gain.value ?? 0).toFixed(2), amb: +(this.ambBus?.gain.value ?? 0).toFixed(2), sfx: +(this.sfxBus?.gain.value ?? 0).toFixed(2), music: +(this.musicBus?.gain.value ?? 0).toFixed(2),
       beds, live: this.liveNodes?.() ?? null, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
       acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2) },
-      samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8) };
+      samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
+      music: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
   }
   sendReport(game) {
     try { const s = JSON.stringify(this.report(game)); globalThis.fetch?.('/api/metrics', { method: 'POST', body: s, keepalive: true }).catch(() => {}); } catch {}
@@ -778,11 +788,12 @@ export class Audio {
       const e = this.findMob('villager', 'idle', 2) || v, pos = e?.pos ? { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z } : null;
       speak(this, voiceOf(e?.type || 'hearthfolk', e?.def || {}), 'yes', { pos, vol: 0.26 }); this.sfx('coins', { pos });
     });
-    ev.on('lore', () => { this.music.hold(12); this.sfx('lore', {}); });
-    ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); this.sfx('raidhorn', {}); } else if (kind === 'won') this.sfx('victory', {}); });
-    ev.on('flag', (name) => { if (name === 'emberGate' || name === 'voidGate') this.sfx('gate', {}); else if (name === 'boss') { this.music.hold(20); this.sfx('boss_down', {}); } });
+    ev.on('lore', () => { this.music.hold(12); this.director.holdFor(12); this.sfx('lore', {}); });
+    ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); this.sfx('raidhorn', {}); } else if (kind === 'won') { this.sfx('victory', {}); this.director.onFlag('raidWon'); } });
+    ev.on('flag', (name) => { if (name === 'emberGate' || name === 'voidGate') this.sfx('gate', {}); else if (name === 'boss') { this.music.hold(20); this.sfx('boss_down', {}); } try { this.director.onFlag(name); } catch {} });   // discoveries: a stinger (director.js)
+    ev.on('homeClaimed', () => { try { this.director.onFlag('home'); } catch {} });
     ev.on('sleep', () => { const t = this.now(); for (let k = 0; k < 4; k++) this.later(t + 0.5 + k * 0.7, () => this.ambience.bird(['thrush', 'warbler', 'tit'])); });
-    ev.on('death', () => { this.music.hold(30); this.sfx('death', {}); });
+    ev.on('death', () => { this.music.hold(30); this.director.holdFor(30); this.sfx('death', {}); });
     ev.on('bell', (x, y, z) => { this.bellHeard = true; this.sfx('bell', { pos: center(x, y, z) }); });   // wanted from the bell screen
     ev.on('grind', () => this.sfx('grind', {}));
     ev.on('note', (x, y, z, inst, pitch) => this.note(inst, pitch, center(x, y, z)));   // for WP2 note blocks

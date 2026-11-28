@@ -335,12 +335,19 @@ void main() {
     }
     // portal surfaces (anim 4 ember, 5 void): the painted vortex turns about the tile centre and a second, counter-
     // turning copy drifts over it, both snapped to the tile's texels (pixel art in motion), with a slow breathing swirl
+    // (Leif 2026-11-28: "never goofy; mysterious, slow") ember: a slow turn with a counter-turning second layer and a faint
+    // breathing swirl; void: no spin at all, the nebula drifts imperceptibly and the stars come from the parallax field below
     if (an > 3.5 && an < 5.5) {
-      float spd = an < 4.5 ? 0.55 : -0.22, ang = time * spd, cs = cos(ang), sn = sin(ang);
-      vec2 pf = f - 0.5; pf += 0.05 * sin(pf.yx * 9.0 + time * 1.7);                           // swirl distortion
-      vec2 f1 = fract(vec2(pf.x * cs - pf.y * sn, pf.x * sn + pf.y * cs) + 0.5 + time * vec2(0.03, 0.02));
-      vec2 f2 = fract(vec2(pf.x * cs + pf.y * sn, -pf.x * sn + pf.y * cs) * 0.8 + 0.5 - time * vec2(0.02, 0.035));
-      f = (floor(f1 * 16.0) + 0.5) / 16.0; fo = (floor(f2 * 16.0) + 0.5) / 16.0;             // fo: the second layer's texel (sampled below)
+      if (an < 4.5) {
+        float ang = time * 0.16, cs = cos(ang), sn = sin(ang);
+        vec2 pf = f - 0.5; pf += 0.025 * sin(pf.yx * 7.0 + time * 0.9);
+        vec2 f1 = fract(vec2(pf.x * cs - pf.y * sn, pf.x * sn + pf.y * cs) + 0.5 + time * vec2(0.012, 0.008));
+        vec2 f2 = fract(vec2(pf.x * cs + pf.y * sn, -pf.x * sn + pf.y * cs) * 0.85 + 0.5 - time * vec2(0.008, 0.014));
+        f = (floor(f1 * 16.0) + 0.5) / 16.0; fo = (floor(f2 * 16.0) + 0.5) / 16.0;             // fo: the second layer's texel (sampled below)
+      } else {
+        vec2 f1 = fract(f + time * vec2(0.004, 0.0025)), f2 = fract(f * 0.5 + 0.25 - time * vec2(0.002, 0.003));
+        f = (floor(f1 * 16.0) + 0.5) / 16.0; fo = (floor(f2 * 16.0) + 0.5) / 16.0;
+      }
     }
     uv = atlasUV(tile, f);
 #if !defined(MOBILE) && !defined(CLASSIC)
@@ -409,7 +416,33 @@ void main() {
     if (fillK > bayer4(gl_FragCoord.xy)) { vec3 d1 = texture2D(atlas, atlasUV(vTile, vec2(0.53, 0.47))).rgb, d2 = texture2D(atlas, atlasUV(vTile, vec2(0.28, 0.72))).rgb; t = vec4(min(d1, d2) * 0.42, 1.0); }
   }
   // portal: the counter-turning second layer blended over the first (fo set above), a brighter, breathing eye
-  if (an > 3.5 && an < 5.5 && tiled) { vec4 t2 = texture2D(atlas, atlasUV(vTile, fo)); t = mix(t, t2, 0.45); t.a = max(t.a, t2.a) * (0.82 + 0.18 * sin(time * 2.1 + vP0.y * 1.3)); }
+  if (an > 3.5 && an < 5.5 && tiled) {
+    vec4 t2 = texture2D(atlas, atlasUV(vTile, fo)); t = mix(t, t2, an < 4.5 ? 0.35 : 0.3);
+    t.a = max(t.a, t2.a) * (0.9 + 0.1 * sin(time * 0.7 + vP0.y * 1.3));   // a slow breath, never a flicker
+    if (an > 4.5) {
+      // the End (void portal, gateway columns too): a window onto deep space. The painted nebula sinks to a near-black
+      // teal; six star layers hang at increasing depths behind the surface, each an endless hashed field (one lit texel
+      // per cell: pixel stars, no tiling) read where the view ray reaches that depth, so the layers slide against each
+      // other as you move (true parallax). Cyan, violet, warm and white specks, deeper layers dimmer, a slow twinkle.
+      vec3 Vd = normalize(vP0 - cameraPosition); float ct = max(abs(dot(Vd, vec3(N))), 0.25);
+      vec3 star = vec3(0.0);
+      for (int i = 0; i < 6; i++) {
+        float fi = float(i), depth = 0.6 + fi * fi * 0.45, cs = 0.35 + fi * 0.22;   // cells grow with depth: sparser far fields
+        vec3 q = vP0 + Vd * (depth / ct);
+        vec2 lp = vec2(dot(q, vec3(T1)), dot(q, vec3(T2))) + vec2(time * (0.01 + fi * 0.004), fi * 7.3);
+        vec2 cell = floor(lp / cs), h = vec2(hash1(cell + fi * 13.1), hash1(cell * 1.7 + fi * 3.3));
+        vec2 tx = floor(lp * 16.0), sx = floor(cell * cs * 16.0 + h * (cs * 16.0 - 1.0));
+        if (tx == sx && hash1(cell + 0.5 + fi) < 0.55) {
+          float b = (0.35 + 0.65 * hash1(cell - fi)) / (1.0 + fi * 0.45);
+          vec3 col = h.x < 0.2 ? vec3(0.5, 1.0, 0.9) : h.x < 0.35 ? vec3(0.75, 0.55, 1.0) : h.x < 0.45 ? vec3(1.0, 0.85, 0.6) : vec3(0.85, 0.95, 1.0);
+          star += col * b * (0.8 + 0.2 * sin(time * 1.3 + h.y * 6.28));
+        }
+      }
+      t.rgb = t.rgb * vec3(0.35, 0.5, 0.5) + vec3(0.004, 0.02, 0.022) + star * 0.9; t.a = max(t.a, 0.96);
+      // gateway beam: the standing column's sides (a void portal pool has only tops) carry sparse motes rising slowly
+      if (N.y == 0) { float yy = floor(vP0.y * 16.0 - time * 5.0); float mote = step(0.9, hash1(vec2(yy, floor(dot(vP0, vec3(T1)) * 16.0)))); t.rgb += vec3(0.55, 0.9, 0.85) * mote * 0.45 + vec3(0.02, 0.06, 0.06); }
+    }
+  }
 #endif
   if (t.a < 0.08) discard;
 #ifdef DEPTHONLY
@@ -595,7 +628,7 @@ void main() {
     float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
     c = t.rgb * (an > 5.5 ? 2.4 : 3.2) * pulse;   // emissive: HDR, a small glow on the flame itself (lava, large and bright, still blooms most)
     // portals (4 ember, 5 void): the bright filaments and the eye breathe past white so the glow pass picks them up
-    if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (2.5 + 1.5 * sin(time * 2.1 + vWorld.y * 1.3)); }
+    if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * sin(time * 0.7 + vWorld.y * 1.3)); }   // restrained: a soft glow, slow
   }
   float alpha = t.a * alphaMul;
   // shore foam (engine vWater.x: 0..4+ blocks to the shore): pixel lines rolling in toward the beach

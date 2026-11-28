@@ -16,6 +16,7 @@ import './companions.js'; // Pets and followers: the war horn (items 28700-29199
 import './pile.js';       // the Pile: things nobody had room for (block 32400, src/pile.js)
 import './coins.js';      // copper and gold coins (items 32500-32501), minted from nuggets
 import './underworld.js'; // the underworld: hold stone, lanterns, nests, mazes, lichen bread, cave fish (blocks 32600-32614, items 32700-32703), src/plan3d
+import './settlement.js'; // Settlements: wagon wheels, blighted soil, gravestones, marble, flower beds, paintings (blocks 32800-32819), src/structgen/settlement.js
 import './enchanting.js';  // enchanting and golden food: the enchanted golden apple (items 33100-33109)
 import { applyStackPolicy } from '../stacking.js';
 applyStackPolicy();   // stack sizes after all content above: dishes, flasks and filled buckets stack to 16 (src/stacking.js)

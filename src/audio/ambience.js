@@ -8,6 +8,7 @@ import { BLOCKS } from '../blocks.js';
 import { BUS, BED_LIFT } from '../audio.js';
 import { Portals } from './portals.js';
 import { Scatter } from './scatter.js';
+import { WeatherScape } from './weather.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -60,7 +61,7 @@ export class Ambience {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
     this.env = { dim: 0, x: 0, y: 64, z: 0, exposed: true, open: 1, cave: 0, biome: 'plains', temp: 0.5, h: 64, coast: 0, river: 0, day: 1, time: 6000, rain: 0, thunder: 0, snow: false, dry: false, under: false, deep: 0, speed: 0 };
     this.src = []; for (let c = 0; c < NCAT; c++) this.src.push({ n: 0, sx: 0, sy: 0, sz: 0, w: 0, x: 0, y: 0, z: 0, pts: [] });
-    this.portals = new Portals(); this.scatter = new Scatter(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
+    this.portals = new Portals(); this.scatter = new Scatter(this); this.wx = new WeatherScape(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
     this.timers = { bird: 3, owl: 20, insect: 4, cicada: 15, frog: 8, rustle: 6, wave: 5, lap: 4, drip: 4, rumble: 45, moan: 70, heart: 8, ember: 20, voidw: 12, crystal: 10, thunder: 25, bubble: 2, whisper: 30 };
   }
   catId(id) {
@@ -81,6 +82,7 @@ export class Ambience {
     if (!now && this.env.dim === 0) { try { const q = p.pos, ex = w.skyExposed ? !!w.skyExposed(q.x, q.y + 1.6, q.z) : true; now = ex !== this.env.exposed; } catch {} }
     if (now) { this.sense(game); this.beds_(game); }
     this.oneShots(game, dt);
+    try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
   }
 
   // ---------- sampling ----------
@@ -188,9 +190,12 @@ export class Ambience {
     const wet = e.rain > 0.02 && !e.snow && e.dim === 0, leafy = (s[CAT.LEAVES].w > 0.1) || /forest|taiga|jungle|wood|grove/.test(e.biome || '');
     const inside = !e.exposed, cav = e.cave;
     const rr = e.reach ?? (inside ? 0 : 1), roofK = clamp(1 - (e.roof ?? 99) / 5) * (1 - rr);   // thin roof overhead drums; rock does not
-    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) : 0, f: 500 + 5500 * rr, rate: 0.9 });
-    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) : 0, f: 2500 + 2500 * rr });
-    cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy ? 0.07 * e.rain * (0.1 + 0.9 * rr) : 0, f: 1000 + 8000 * rr });
+    // the recorded rain beds are the distant hiss under the procedural per-surface rain (weather.js: drops on the real
+    // surfaces around you); the roof and leaf recordings only stand in until the procedural beds exist
+    const proc = this.wx?.mix?.length > 0, procRoof = !!this.wx?.roof, procLeaves = !!this.wx?.mix?.some(m => m.cls === 'leaves');
+    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) * (proc ? 0.4 : 1) : 0, f: 500 + 5500 * rr, rate: 0.9 });
+    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 && !procRoof ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) * (proc ? 0.5 : 1) : 0, f: 2500 + 2500 * rr });
+    cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy && !procLeaves ? 0.07 * e.rain * (0.1 + 0.9 * rr) * (proc ? 0.5 : 1) : 0, f: 1000 + 8000 * rr });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     // wind coming in through the traced opening (door, window, cave mouth): it comes from there, not from everywhere
     const PT = e.portal, inWind = e.dim === 0 && !e.exposed && PT && PT.reach > 0.04 && PT.dist < 90 && !e.under;
@@ -219,7 +224,9 @@ export class Ambience {
     const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => (c.level > 0.002 || c.kind === 'base') && !c.keep), 6).map(c => c.key));
     for (const c of cand) if (c.keep) keep.add(c.kind);
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
-    for (const k in this.beds) if (!cand.some(c => c.kind === k)) this.bed(k, 0, {});
+    for (const k in this.beds) if (!k.includes(':') && !cand.some(c => c.kind === k)) this.bed(k, 0, {});   // 'rain:', 'wind:', 'horror:', 'cave:' beds have their own owners
+    const lv = s[CAT.LEAVES];
+    try { this.wx.beds(game, e, { leaves: lv.w, leafPos: lv.w > 0.02 ? { x: lv.x, y: lv.y, z: lv.z } : null }); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather beds', err); } }
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
@@ -231,15 +238,16 @@ export class Ambience {
     const pos = o.pos && (o.pos.pts ? (o.pos.w > 0.01 ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : null) : o.pos);
     let g = level;
     if (pos) g *= A.att(pos, 40);
-    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null)) && g > 0.003) { this.dropBed(kind); b = null; }
+    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null) || (o.buf && b.bufId && b.bufId !== (o.buf.id || o.buf))) && g > 0.003) { this.dropBed(kind); b = null; }
     if (b && b.synth && o.sample && A.bank?.has(o.sample)) { this.dropBed(kind); b = null; }   // the recording arrived: swap the noise stand-in for it
     if (!b) { if (g <= 0.003 && !o.keep) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
     b.keep = !!o.keep;
     if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
     b.target = g;
     if (!kind.startsWith('cave:')) g *= 1 - 0.92 * (A.silence || 0);         // human silence: the world falls away
-    const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
-    const tc = /^(rain|roofrain|leafrain|snow|rush)$/.test(kind) ? 0.05 : kind === 'ocean' ? 0.6 : 0.25;   // place changes are fast parameter moves (~0.15 s for weather)
+    if (!kind.startsWith('horror:')) g *= 1 - 0.95 * (A.hush || 0);          // fear's hush (horror.js): everything but the drone in your head
+    const busGain = /^(rain|leafrain|roofrain|snow|rush|base|wind|moan|high|cold|voidwind|shaft)$|^(rain|wind):/.test(kind) ? BUS.weather : BUS.amb;   // the mix (audio.js BUS)
+    const tc = /^(rain|roofrain|leafrain|snow|rush)$|^rain:/.test(kind) ? 0.05 : kind === 'ocean' ? 0.6 : 0.25;   // place changes are fast parameter moves (~0.15 s for weather)
     b.gain.gain.setTargetAtTime(g * busGain * BED_LIFT * (b.norm || 1), now, tc);
     const fEff = o.f && o.dist && pos ? o.f / (1 + A.dist(pos) / 14) : o.f;            // further water is darker
     if (b.filt && fEff) b.filt.frequency.setTargetAtTime(Math.max(400, fEff), now, tc);
@@ -248,7 +256,7 @@ export class Ambience {
   }
   makeBed(kind, o) {
     const A = this.A, c = A.ctx, name = o.sample || LOOPS[kind];
-    let buf = o.cat ? catalogBuffer(c, o.cat, o.pick ?? R()) : null, synth = false;   // the synth's own loop first where one is named (water: river, waves)
+    let buf = o.buf || (o.cat ? catalogBuffer(c, o.cat, o.pick ?? R()) : null), synth = false;   // a loop built here (weather.js, horror.js), else the synth's own loop where one is named (water: river, waves)
     if (!buf) buf = name && A.bank?.has(name) ? A.bank.pick(name) : null;
     if (!buf && CATALOG_FOR_BED[name]) { buf = catalogBuffer(c, CATALOG_FOR_BED[name], 0); synth = !!buf; }   // the procedural weather loop (Aetherplant) while the recording loads
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
@@ -257,6 +265,7 @@ export class Ambience {
     if (!A.bedAlloc(n)) return null;
     const gain = A.mk('gain'); gain.gain.value = 0.0001;
     const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = (o.rate || 1) * (0.97 + R() * 0.06);
+    if (buf.duration_) { src.loopStart = 0; src.loopEnd = buf.duration_; }     // a loop with a crossfaded tail (weather.js windLoop)
     const filt = A.mk('filter'); filt.type = 'lowpass'; filt.frequency.value = o.f || 8000; filt.Q.value = 0;
     src.connect(filt); filt.connect(gain);
     const norm = loudnessNorm(buf);         // every loop at the same average level, so a level means the same for all
@@ -264,7 +273,7 @@ export class Ambience {
     if (positional) { pan = A.mk('panner'); A.setupPanner(pan); gain.connect(pan); pan.connect(A.ambBus); } else gain.connect(A.ambBus);
     const t = c.currentTime;
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
-    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null, norm };
+    return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null, norm, bufId: o.buf ? (o.buf.id || o.buf) : null };
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;

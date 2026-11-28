@@ -19,7 +19,7 @@
 //              fields charge over time and what is mined or kept there takes it
 // Registered as the 'aura' system (registry SYSTEMS); pure logic, so it runs on the MP server too.
 import { ITEMS, BLOCKS, BY_NAME as B } from '../blocks.js';
-import { system, HOOKS, BE_TYPES, BE_TICK } from '../registry.js';
+import { system, HOOKS, BE_TYPES, BE_TICK, SERVICES } from '../registry.js';
 import { ASPECTS, ASPECT_OF_EFFECT } from './aspects.js';
 import { AuraField, NEUTRAL } from './field.js';
 import { addWhisper, whisperOf } from './whisper.js';
@@ -489,13 +489,20 @@ export const AuraSystem = system({
   load(o) { life = loadLife(o?.life); pendingDrains = o?.drains || []; essMap.load(o?.ess); charges = new Map(o?.charge || []); natCtx.clear(); baseMap.clear(); baseMap.loadActivity(o?.act, 0); baseMap.loadKept(o?.kept, 0); surrCache.clear(); },
 });
 let pendingDrains = null;
-// dark places embolden hostiles a little (e.bold, read by entities.js)
+// dark places embolden hostiles a little (e.bold, read by entities.js); evil places make them deadly (Leif: "make
+// the monsters deadly or feel deadly and powerful"): e.evilK 0..1 (src/magic/polarity.js evilAt) quickens them
+// (bold), hardens their blows (dread.js playerHurt hook, at most x1.5) and is the mob-art lane's cue for glowing
+// eyes and size
+export const EVIL_MOB = { BOLD: 0.25, HIT: 0.5 };
 function bold(game, a, ps) {
+  const evilAt = SERVICES.power?.evilAt;
   for (const e of game.entities?.list || []) {
     if (!e.def?.hostile || e.dead) continue;
-    if (!ps.some(p => Math.abs(p.pos.x - e.pos.x) < 40 && Math.abs(p.pos.z - e.pos.z) < 40)) { if (e.bold) e.bold = 1; continue; }
+    if (!ps.some(p => Math.abs(p.pos.x - e.pos.x) < 40 && Math.abs(p.pos.z - e.pos.z) < 40)) { if (e.bold) e.bold = 1; if (e.evilK) e.evilK = 0; continue; }
     const f = a.at(e.pos.x, e.pos.y + 0.5, e.pos.z);
-    e.bold = f.dark > 0.1 ? +(1 + AURA.BOLD * f.dark).toFixed(3) : 1;
+    let ev = 0; if (evilAt) { try { ev = evilAt(game, e.pos.x, e.pos.y, e.pos.z).evil; } catch { ev = 0; } }
+    e.evilK = ev >= 0.1 ? +ev.toFixed(3) : 0;
+    e.bold = f.dark > 0.1 || e.evilK ? +(1 + AURA.BOLD * f.dark + EVIL_MOB.BOLD * e.evilK).toFixed(3) : 1;
   }
 }
 // tests and tools: the live life state

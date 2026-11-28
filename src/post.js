@@ -94,7 +94,9 @@ export const LOOKS = {
   cinematic: { hi: [1.07, 1.0, 0.89], lo: [0.86, 0.98, 1.12], sat: 1.38, con: 0.18, mid: 0.84, vig: 0.24 },   // Leif: bookshelves too contrasty -> con 0.18, mid 0.84 (texel steps stay readable)
   vivid: { hi: [1.04, 1.0, 0.93], lo: [0.92, 1.0, 1.07], sat: 1.55, con: 0.4, mid: 1.06, vig: 0.2 },
   natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.14, con: 0.16, mid: 0.92, vig: 0.16 },
-  classic: { hi: [1.01, 1.0, 0.99], lo: [1.0, 1.0, 1.0], sat: 1.0, con: 0.06, mid: 0.82, vig: 0.1 },
+  // the Mac default (baseline v7, Leif 2026-11-28: "absolutely fabulous ... through art and composition"): the classic
+  // palette with a whisper of warm light / cool shade, a touch more saturation and a soft frame; texel steps stay readable
+  classic: { hi: [1.03, 1.0, 0.96], lo: [0.97, 1.0, 1.04], sat: 1.08, con: 0.1, mid: 0.84, vig: 0.12 },
 };
 LOOKS.warm = LOOKS.cinematic; LOOKS.cold = LOOKS.natural;   // older saved settings
 // Biome palettes for the grade (blended by the biome around the player, sky.js biomeAir): white balance,
@@ -126,18 +128,29 @@ const GRADE = {
     vignette: { value: 0.22 }, aspect: { value: 1.7 }, underwater: { value: 0 }, exposure: { value: 0.42 },
     sat: { value: 1.07 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
     tBloom: { value: null }, bloomOn: { value: 0 }, rays: { value: 12 },
+    portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays, exposure;
-uniform float sat, con, mid, lift, gain, gam;
+uniform float sat, con, mid, lift, gain, gam, portalT, time;
 uniform vec3 sunTint, warm, cool, wb;
 varying vec2 vUv;
 float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
-  vec3 c = texture2D(tDiffuse, vUv).rgb;                       // linear radiance, unclamped
-  if (bloomOn > 0.5) c += texture2D(tBloom, vUv).rgb;
+  // portal travel (portalT > 0): the picture twists toward the centre and ripples outward, the colour channels pull
+  // apart a little, and a violet veil closes in from the edges; all of it eases in and out with portalT
+  vec2 suv = vUv; vec3 c;
+  if (portalT > 0.001) {
+    // restrained (Leif: mysterious, never goofy): a slow quarter-turn drift at most, a soft breathing ripple, a hair of colour pull
+    vec2 dd = (vUv - 0.5) * vec2(aspect, 1.0); float r = length(dd), ang = atan(dd.y, dd.x) + portalT * 0.3 * (1.0 - smoothstep(0.0, 0.9, r)) * sin(time * 0.5);
+    vec2 tw = vec2(cos(ang), sin(ang)) * r / vec2(aspect, 1.0) + 0.5;
+    suv = tw + (vUv - 0.5) * sin(r * 9.0 - time * 2.2) * 0.004 * portalT;
+    vec2 ca = (vUv - 0.5) * 0.004 * portalT;
+    c = vec3(texture2D(tDiffuse, suv + ca).r, texture2D(tDiffuse, suv).g, texture2D(tDiffuse, suv - ca).b);
+  } else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
+  if (bloomOn > 0.5) c += texture2D(tBloom, suv).rgb;
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
   // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)
@@ -162,6 +175,7 @@ void main(){
   c = mix(vec3(l), c, 1.0 + amt);
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
   c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
+  if (portalT > 0.001) { float r = length((vUv - 0.5) * vec2(aspect, 1.0)); c = mix(c, c * vec3(0.5, 0.42, 0.7) + vec3(0.02, 0.01, 0.05), portalT * smoothstep(0.3, 1.0, r) * 0.6); }   // a deep, soft veil closing in from the edges
   gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
 }`,
 };
@@ -188,6 +202,7 @@ export class Post {
   // the scene, is skipped); its result is sampled here instead. One full-screen pass fewer.
   constructor(composer, bloom) {
     this.pass = new ShaderPass(GRADE); composer.addPass(this.pass); this.u = this.pass.uniforms;
+    this.setMSAA(composer, 4);   // Leif: "the aliasing is extreme" - the composer path keeps multisampled edges too
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
     this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
     this.biome = { wb: [1, 1, 1], sat: 1, con: 1, exp: 1 };   // eased biome palette (update)
@@ -199,6 +214,16 @@ export class Post {
       this.u.tBloom.value = bloom.renderTargetsHorizontal[0].texture;
     }
   }
+  // The composer's ping-pong targets become multisampled (4x) half-float targets: the scene pass draws into tile memory
+  // with MSAA and three resolves it when the glow pass reads the texture, so the composer path has the same smooth
+  // edges as the straight-to-canvas path (Performance mode with the glow on). Cost on a tiled GPU: the resolve only.
+  setMSAA(composer, samples = 4) {
+    const old = composer.renderTarget1; if (!old || old.samples === samples) return;
+    const w = old.width, h = old.height, mk = () => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: true, stencilBuffer: false });
+    const a = mk(), b = mk(); a.texture.name = 'EffectComposer.rt1'; b.texture.name = 'EffectComposer.rt2';
+    composer.renderTarget1.dispose(); composer.renderTarget2.dispose();
+    composer.renderTarget1 = a; composer.renderTarget2 = b; composer.writeBuffer = a; composer.readBuffer = b;
+  }
   update(cam, sunDir, daylight, dim, underwater, aspect, sunTint, biome) {
     const u = this.u;
     // biome palette, eased over ~3 s so crossing a border fades the grade
@@ -209,7 +234,15 @@ export class Post {
     const LK = LOOKS[this.look] || LOOKS.cinematic, uc = this.userContrast ?? 1, us = this.userSaturation ?? 1;
     u.sat.value = LK.sat * b.sat * us; u.con.value = Math.min(0.6, LK.con * b.con * b.con * uc); u.mid.value = Math.min(1.15, LK.mid * b.con * (0.85 + 0.15 * uc));
     u.vignette.value = this.vignetteOn === false ? 0 : LK.vig;
+    // fear (src/magic/dread.js sets post.fear 0..1): the colour drains and the edges close in; eased
+    const fr = this._fear = (this._fear || 0) + ((this.fear || 0) - (this._fear || 0)) * 0.04;
+    if (fr > 0.005) { u.sat.value *= 1 - 0.55 * fr; u.vignette.value = Math.max(u.vignette.value, 0.22) + 0.3 * fr; u.con.value = Math.min(0.6, u.con.value + 0.08 * fr); }
     u.aspect.value = aspect; u.underwater.value = underwater ? 1 : 0;
+    // portal travel: main.js sets post.portal = 1 while the player stands in a portal (0 otherwise); eased both ways
+    // (or, with post.game set, read straight from the player's portal timer: 0..80 ticks standing in the gate)
+    const pt = this.portal ?? (this.game?.player?.portalTime ? Math.min(1, this.game.player.portalTime / 40) : 0);
+    u.portalT.value += (Math.min(1, Math.max(0, pt || 0)) - u.portalT.value) * 0.08; if (u.portalT.value < 0.002) u.portalT.value = 0;
+    u.time.value = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
     u.bloomOn.value = this.bloom && this.bloom.enabled ? 1 : 0;
     const p = this._p.copy(cam.position).addScaledVector(sunDir, 1000).project(cam);
     const facing = this._f.set(0, 0, -1).applyQuaternion(cam.quaternion).dot(sunDir);

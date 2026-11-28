@@ -16,6 +16,8 @@ import './wonders.js';  // crystal growth, mystery stew, conduit, hush catalyst/
 import './gamepad.js';  // gamepad: sticks, triggers, bumpers, classic console layout
 import './ai/brain.js'; // mob brains: classic goals, sight/hearing/memory, A* paths (ai/nav.js), safety for every walking AI
 import './ai/home.js';  // home energy: good homes keep monsters and raids off, evil homes make monsters your side
+import './ai/danger.js'; // danger with distance and depth: armour, size, strength, abilities, magic (falls off near a good home)
+import './ai/attract.js'; // attraction: a lived-in home draws settlers, wolves wanting a master, wandering animals
 import './ai/more.js';  // fliers' 3D paths, fish schools, wolf packs, head look, spacing, knockback recovery, SERVICES.nav
 import './populate.js'; // chunk-generation herds kept with their chunk, bats in caves
 import './bestiary.js'; // bog bodies, grave knights, bone riders, burrowers, glow crawlers, deep stalker, deer, boar, birds, owls, fireflies, elites

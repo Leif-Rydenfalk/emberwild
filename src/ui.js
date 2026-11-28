@@ -2129,10 +2129,20 @@ export class UI {
     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
-    { // the generative symphonies play only when switched on (settings.musicOn, off by default; audio.js reads it)
-      const x = $('button', 'btn small music-on tog', ''), u = () => (x.textContent = `♪ ${s.musicOn ? 'ON' : 'OFF'}`);
+    { // the music player (audio/player.js under audio/director.js): on/off (settings.musicOn, off by default), the mode
+      // (settings.musicMode: dynamic by the situation / shuffle / off) and a small panel: the track now playing, skip
+      const P = g.audio?.player, D = g.audio?.director;
+      const x = $('button', 'btn small music-on tog', ''), u = () => (x.textContent = `♪ Music ${s.musicOn ? 'ON' : 'OFF'}`);
       x.onclick = () => { s.musicOn = !s.musicOn; if (s.musicOn && !(s.music > 0)) s.music = 0.35; u(); g.applySettings(); g.saveSettings?.(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: s.musicOn }); };
       u(); box.appendChild(x);
+      const MODES = ['dynamic', 'shuffle', 'off'], LABEL = { dynamic: 'Dynamic (by the situation)', shuffle: 'Shuffle', off: 'Off' }, m = $('button', 'btn small tog', ''), um = () => (m.textContent = `Music Mode: ${LABEL[MODES.includes(s.musicMode) ? s.musicMode : 'dynamic']}`);
+      m.onclick = () => { s.musicMode = MODES[(MODES.indexOf(MODES.includes(s.musicMode) ? s.musicMode : 'dynamic') + 1) % MODES.length]; um(); g.saveSettings?.(); this.clickSfx(); };
+      um(); box.appendChild(m);
+      const row = $('div', 'opt music-player'), lab = $('span', '', ''), skip = $('button', 'btn small', '⏭ Skip');
+      const ul = () => { const t = P?.title, st = D?.state?.(); lab.textContent = !s.musicOn ? '♪ (music off)' : t ? `♪ ${t.replace(/\s*\(.*$/, '')}` : st?.next ? `♪ next: ${st.next.replace(/\s*\(.*$/, '')} in ${st.gap}s` : `♪ silence${st ? ' (' + st.situation + ')' : ''}`; };
+      skip.onclick = () => { if (!s.musicOn) return; D?.next?.(); this.clickSfx(); setTimeout(ul, 50); };
+      if (P) { P.onChange = () => ul(); }
+      ul(); row.append(lab, skip); box.appendChild(row);
     }
     // classic brightness steps by name (World.BRIGHTNESS); the engine reads settings.brightness every frame
     if (typeof s.brightness !== 'number') s.brightness = 0.3;

@@ -188,7 +188,10 @@ function tickSurvivors(g) {
     // a modest trickle: the world starts alive (game.arc.light rests at 0.7, src/world/arc.js) and most people already
     // have a home; only light beyond that resting level draws a few more out of the grey
     const chance = Math.min(0.2, survivorChance(hyp(p.pos.x, p.pos.z), near) * 0.6 + 0.1 * Math.max(0, (arcLight(g) - ARC_REST) / (1 - ARC_REST)));
-    if (VS.survivors.length < 2 && survivorRoll(g.seed | 0, day, rx, rz, chance)) {
+    // attraction: a lived-in home (inhabited time round it) draws more settlers to it (bounded)
+    const eng = home && dist2(home, p.pos.x, p.pos.z) < 96 ? (SERVICES.engagementAt?.(g, home[0], home[2]) || 0) : 0;
+    const chance2 = Math.min(0.35, chance + 0.25 * eng);
+    if (VS.survivors.length < 2 + Math.round(eng * 2) && survivorRoll(g.seed | 0, day, rx, rz, chance2)) {
       const a = (g.ticks * 0.618) % 6.283, r = 40 + (day % 3) * 6;
       const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
       const y = groundAt((a, b, c) => g.world.get(a, b, c), x, z, p.pos.y + 24);

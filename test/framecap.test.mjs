@@ -107,7 +107,9 @@ test('Performance ladder keeps full render scale until its last two levels and n
   assert.ok(PERF_LEVELS.slice(0, 6).every(l => l.scaleMul === 1));
   assert.ok(PERF_LEVELS.every(l => l.scaleMul >= 0.85) && PERF_LEVELS.at(-1).scaleMul === 0.85);
   assert.deepEqual(PERF_LEVELS.map(l => l.scaleMul), [...PERF_LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
-  assert.ok(PERF_LEVELS.every(l => l.vib === 0 && l.bloom === false));
+  assert.ok(PERF_LEVELS.every(l => l.vib === 0));
+  // Classic+ (v0.54): the emissive glow stays through the first three levels and goes before render distance does
+  assert.deepEqual(PERF_LEVELS.map(l => l.bloom), [true, true, true, false, false, false, false, false]);
 });
 test('a GPU that cannot hold vsync in Performance mode settles at 0.85, with >= 4 s between steps (chunk reloads)', () => {
   const a = new Adaptive({ levels: PERF_LEVELS });

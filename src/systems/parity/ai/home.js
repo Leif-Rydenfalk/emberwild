@@ -7,7 +7,7 @@
 // The field is read from game.aura (src/magic/field.js: good / dark 0..1). Pure helpers plus one small system.
 import { system, HOOKS } from '../../../registry.js';
 
-export const HOME = { r: 40, maxCut: 0.8, evilMin: 0.35, goodMin: 0.2, every: 20, provoked: 600 };
+export const HOME = { r: 40, maxCut: 0.8, evilMin: 0.35, goodMin: 0.2, every: 10, provoked: 600 };
 // the home's energy: { good, evil } 0..1 from the field at the bed (net of each other)
 export function homeEnergy(f) {
   if (!f) return { good: 0, evil: 0 };
@@ -48,6 +48,7 @@ system({
       if (!on || e.def.boss || e.raid) { if (e.allied) e.allied = 0; continue; }
       const provoked = e.playerHitAt !== undefined && (g.ticks | 0) - e.playerHitAt < HOME.provoked;
       const inHome = Math.hypot(e.pos.x - c.bed[0], e.pos.z - c.bed[2]) < HOME.r;
+      if (provoked && e.allied) e.mem = { x: p.pos.x, y: p.pos.y, z: p.pos.z, t: g.ticks | 0 };   // struck: it turns on you (revenge, classic)
       e.allied = !provoked && (inHome || pNear) ? (g.ticks | 0) + HOME.every * 2 : 0;
     }
   },

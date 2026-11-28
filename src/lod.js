@@ -12,7 +12,7 @@ import * as THREE from '../vendor/three.module.js';
 import { N, T, sampleSteps, sampler } from './lodworker.js';
 import { importSource } from './mcimport/blend.js';
 import { WorldGen, SEA } from './worldgen.js';
-import { BOX_VERT, BOX_FRAG, BOX_FADE_FRAG, FACET_VERT, FACET_FRAG, STRUCT_VERT, STRUCT_FRAG, LIGHT_VERT, LIGHT_FRAG } from './lod/shaders.js';
+import { BOX_VERT, BOX_FRAG, BOX_FADE_FRAG, FACET_VERT, FACET_FRAG, FACET_FADE_FRAG, STRUCT_VERT, STRUCT_FRAG, LIGHT_VERT, LIGHT_FRAG } from './lod/shaders.js';
 import { boxGeometry, facetGeometry, structGeometry, twinGeometry } from './lod/geometry.js';
 import { BOX_F } from './lod/structures.js';
 import { blockColours } from './lod/blockcolors.js';
@@ -69,6 +69,7 @@ export class Lod {
     this.boxF = new THREE.Mesh(twinGeometry(this.box.geometry, 96), mat(BOX_VERT, BOX_FADE_FRAG, THREE.DoubleSide));
     this.boxFarF = new THREE.Mesh(twinGeometry(this.boxFar.geometry, 96), mat(BOX_VERT, BOX_FADE_FRAG, THREE.DoubleSide, { STRIDE: 2 }));
     this.facet = new THREE.Mesh(facetGeometry(LAYERS), mat(FACET_VERT, FACET_FRAG, THREE.FrontSide));
+    this.facetF = new THREE.Mesh(twinGeometry(this.facet.geometry, 64), mat(FACET_VERT, FACET_FADE_FRAG, THREE.FrontSide));   // previews / veils mid cross-fade
     // structures (castles, towns, walls) from the 2D world plan: one instanced draw (src/lod/structures.js)
     this.struct = new THREE.Mesh(structGeometry(game.mobile ? 6000 : MAX_STRUCT), mat(STRUCT_VERT, STRUCT_FRAG, THREE.FrontSide));
     // distant lights of the structures: HDR points, additive, after the LOD terrain (so mountains hide them)
@@ -79,7 +80,7 @@ export class Lod {
     this.lights = new THREE.Points(lg, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: LIGHT_VERT, fragmentShader: LIGHT_FRAG,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: false }));
     this.lights.frustumCulled = false; this.lights.renderOrder = -7.5; this.lights.visible = false; this.group.add(this.lights);
-    for (const m of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet, this.struct]) { m.frustumCulled = false; m.renderOrder = -8; m.visible = false; this.group.add(m); }
+    for (const m of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet, this.facetF, this.struct]) { m.frustumCulled = false; m.renderOrder = -8; m.visible = false; this.group.add(m); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     this.clearer = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     this.clearer.frustumCulled = false; this.clearer.renderOrder = -7;
@@ -508,19 +509,20 @@ export class Lod {
       if (t.ph) { put(this.facet, t, 0); continue; }
       // a stand-in for finer tiles still on their way draws smooth (facet) under the veil: coarse cubes beside
       // the player read as broken terrain, a soft hazy surface reads as 'still loading'
-      // a preview (bilinear between its samples) draws smooth too: soft distant land, the cubes come with the exact tile
-      if ((t.veil || t.preview) && !fade) { const n = cnt.get(this.facet) || 0; put(this.facet, t, 0); this.facet.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
+      // a preview (bilinear between its samples) draws smooth too, fading or steady: soft distant land, the cubes
+      // come with the exact tile
+      if (t.veil || t.preview) { const mesh = fade ? this.facetF : this.facet, n = cnt.get(mesh) || 0; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : (far ? this.boxFar : this.box), t, fade);
     }
     let tris = this.stats.structTris || 0, calls = this.struct.visible ? 1 : 0;
-    for (const mesh of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet]) {
+    for (const mesh of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet, this.facetF]) {
       const n = cnt.get(mesh) || 0, g = mesh.geometry;
       g.instanceCount = n; mesh.visible = n > 0;
       if (n) { for (const k of ['tile', 'tfade']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * at.itemSize); at.needsUpdate = true; } calls++; tris += n * g.userData.tris; }
     }
     Object.assign(this.stats, { tiles: this.tiles.size, drawn: vis.length, boxes: (cnt.get(this.box) || 0) + (cnt.get(this.boxF) || 0), far: (cnt.get(this.boxFar) || 0) + (cnt.get(this.boxFarF) || 0),
-      facets: cnt.get(this.facet) || 0, fading: (cnt.get(this.boxF) || 0) + (cnt.get(this.boxFarF) || 0), calls, tris });
+      facets: (cnt.get(this.facet) || 0) + (cnt.get(this.facetF) || 0), fading: (cnt.get(this.boxF) || 0) + (cnt.get(this.boxFarF) || 0) + (cnt.get(this.facetF) || 0), calls, tris });
   }
 
   evict(force = false) {

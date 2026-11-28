@@ -41,9 +41,9 @@ export const WAVETABLE_NAMES = [
 ];
 
 export const REVERB_IR_NAMES = [
-  // order matches render_reverb_ir in core/src/synth.rs (synced from repo:aetherplant)
-  'Endless Cosmic Space', 'Grand Cathedral', 'Symphony Concert Hall', 'Minecraft Felt Room',
-  'Deep Stone Cavern', 'Deep Forest Canopy', 'Ember Realm Vault', 'Void Spire', 'Vintage Studio Plate',
+  // order matches render_reverb_ir in core/src/synth.rs (synced from repo:aetherplant 86debce: 0 is now the Long Concert Hall, 2 the Cathedral)
+  'Long Concert Hall', 'Endless Cosmic Space', 'Grand Stone Cathedral', 'Minecraft Warm Felt Hall',
+  'Deep Stone Cavern', 'Deep Northern Forest', 'Ember Realm Vault', 'Void Spire', 'Vintage Studio Plate',
 ];
 
 export const AETHER_PRESETS = {

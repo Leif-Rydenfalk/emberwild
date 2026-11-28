@@ -193,7 +193,7 @@ export const isBedFoot = id => id > 0 && BLOCKS[id]?.bed?.part === 0;
 // the villagers package (src/villagers) plugs in here: rep(s, v) -> extra reputation for prices, restock(s, v)
 export const FOLK_HOOKS = { rep: null, restock: null, canTrade: null, trade: null };   // canTrade(s, v, g) -> false: not yet; trade(s, v, g) after each trade
 export const folkEntity = fid => ents.get(fid);
-const def = (name, o) => (MOBS[name] = Object.assign({ display: name, w: 0.6, h: 1.95, health: 20, speed: 0.07, xp: 0, dims: [0], drops: [] }, o));
+const def = (name, o) => (MOBS[name] = Object.assign({ display: name, w: 0.6, h: 1.7, health: 20, speed: 0.07, xp: 0, dims: [0], drops: [] }, o));
 
 // ---------- live state ----------
 const S = { settlements: {}, homeless: [], wayfarer: null, misses: 0, wayT: 0 };

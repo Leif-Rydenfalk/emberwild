@@ -35,7 +35,10 @@ export const LEVELS = [
 // 1 until the last two levels and never goes below 0.85 (main.js floors it there too). Keep those semantics when
 // changing this ladder (dev-05 2026-11-27, v0.45.0): rd = settings.rd - (level - 1) (min 5), LOD 0.5 -> 0.15 of Far View.
 const P = { cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0, shed: true };
-export const PERF_LEVELS = [1, 1, 1, 1, 1, 1, 0.92, 0.85].map(scaleMul => ({ ...P, scaleMul }));
+// Classic+ (v0.54, lighting builder): the emissive glow (settings.bloom, 5 quarter-res passes + the grade pass, MSAA kept
+// by post.js) stays on through the first three levels and goes before render distance does; sky.js feed sheds the
+// contact-shadow steps by level index (cq) on the same ladder
+export const PERF_LEVELS = [1, 1, 1, 1, 1, 1, 0.92, 0.85].map((scaleMul, i) => ({ ...P, scaleMul, bloom: i < 3 }));
 // ms to wait after a change before judging again; an effects step is visible, and a Performance-mode step reloads
 // chunks (render distance), so those wait longer
 const holdFor = (a, b, L = LEVELS) => (L[a].fx !== L[b].fx ? 2500 : L[a].shed ? 4000 : 900);

@@ -88,3 +88,17 @@ test('all 15 symphonies and songs reference valid presets and 4x16 grids', () =>
     for (let b = 0; b < 4; b++) assert.equal(s.lead[b].length, 16, `${k}: bar ${b} has 16 steps`);
   }
 });
+
+// ---------------------------------------------------------------- aetherplant 86debce (2026-11-28 merge)
+test('the merged Alpha Dark presets, the five dark songs, the physical foley and the Dread mixers are in the core', () => {
+  for (const k of ['alphaPluck', 'moogBass', 'darkTapePad']) assert.ok(AETHER_PRESETS[k], 'preset ' + k);
+  for (const k of ['elegyOfDeath', 'mollAbyss', 'moogCityAlpha', 'oxygeneCave', 'subwooferDark']) { const s = AETHER_SONGS[k]; assert.ok(s, 'song ' + k); assert.ok(AETHER_PRESETS[s.preset] && AETHER_PRESETS[s.padPreset] && (!s.bassPreset || AETHER_PRESETS[s.bassPreset]), k + ' presets'); }
+  assert.equal(REVERB_IR_NAMES[0], 'Long Concert Hall'); assert.equal(REVERB_IR_NAMES[2], 'Grand Stone Cathedral');
+  if (!ok) return;
+  assertValidStereo(core.synthRenderMaterial(44100, 2, 2, 1, 1, 7), 'foley: breaking wood');
+  assertValidStereo(core.synthRenderMaterial(44100, 10, 2, 1, 1, 7), 'foley: shattering glass');
+  assert.ok(core.hasDread(), 'dread mixers exported');
+  const t0 = Date.now(), d = core.synthRenderDreadTrack(22050, 3, 4, 0.9, 0.7); assertValidStereo(d, 'dread track 4 s');
+  console.log(`  dread 4 s at 22050 Hz rendered in ${Date.now() - t0} ms (worker only)`);
+  const hall = core.synthLongHall(d.left.subarray(0, 22050), d.right.subarray(0, 22050), 22050, 6, 0.8); assertValidStereo(hall, 'long hall in place');
+});

@@ -114,6 +114,11 @@ function wrapAll() {
         const t = ai.foe && !ai.foe.dead ? ai.foe : ai.follow ? p : null;
         if (t && (r.mx || r.mz) && Math.hypot(t.pos.x - e.pos.x, t.pos.z - e.pos.z) > 1.5) { const n = navigate(g, e, t.pos.x, t.pos.y, t.pos.z); if (n.jump && e.onGround) e.vel.y = 0.42; return { mx: n.mx, mz: n.mz }; }
       }
+      // a wild wolf drawn by a lived-in home (ai/attract.js) comes to the player and waits near, wanting to be tamed
+      if (e.seeksOwner && !e.tamed && !(e.ai.angry > 0) && !e.ai.prey && c.game.player && !c.game.player.dead) {
+        const p = c.game.player, d = Math.hypot(p.pos.x - e.pos.x, p.pos.z - e.pos.z);
+        if (d > 40) e.seeksOwner = false; else if (d > 3) { const n = navigate(c.game, e, p.pos.x, p.pos.y, p.pos.z); if (n.jump && e.onGround) e.vel.y = 0.42; e.ai.spd = 0.8; return { mx: n.mx, mz: n.mz }; } else { c.face?.(p.pos.x - e.pos.x, p.pos.z - e.pos.z); return { mx: 0, mz: 0 }; }
+      }
       if (e.ai.angry > 0 && !e.tamed) { const p = c.game.player, n = navigate(c.game, e, p.pos.x, p.pos.y, p.pos.z); e.ai.spd = 1; if (n.jump && e.onGround) e.vel.y = 0.42; return { mx: n.mx, mz: n.mz }; }
       return r;
     };

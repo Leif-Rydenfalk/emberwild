@@ -126,7 +126,7 @@ class Game {
     // bloom: Glow (src/post.js), 5 tiny passes; UnrealBloomPass took 77-90% of the GPU frame on an M1
     this.bloom = new Glow(0.5, 1.0);
     this.bloom.ewName = 'bloom'; this.composer.addPass(this.bloom);
-    this.post = new Post(this.composer, this.bloom); this.post.pass.ewName = 'grade';
+    this.post = new Post(this.composer, this.bloom); this.post.pass.ewName = 'grade'; this.post.game = this;   // the portal travel effect reads player.portalTime
     this._handPassWanted = true;   // inserted once the hand scene exists (below)
     // hand / held item overlay
     this.handScene = new THREE.Scene(); this.handCam = new THREE.PerspectiveCamera(70, 1, 0.01, 10);
@@ -754,6 +754,7 @@ class Game {
     cam.position.y += bobY;
     cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.12;
     if (p.hurtTime > 0 && this.settings.bob !== false) { const k = p.hurtTime / 10, t = performance.now() * 0.06; cam.rotation.z += Math.sin(t) * 0.035 * k; cam.position.x += Math.sin(t * 1.7) * 0.025 * k; cam.position.y += Math.cos(t * 1.3) * 0.02 * k; }   // a brief shake when hurt
+    if (this.fear?.shake > 0.01 && this.settings.bob !== false) { const k = Math.min(1, this.fear.shake), t = performance.now() * 0.011; cam.rotation.z += Math.sin(t * 2.3) * 0.006 * k; cam.position.x += Math.sin(t * 1.9) * 0.012 * k; cam.position.y += Math.sin(t * 3.1) * 0.008 * k; }   // fear: a slow tremble when monsters are near in the dark (src/magic/dread.js)
     cam.translateX(bobX);
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
@@ -1679,7 +1680,7 @@ class Game {
     if (p.portalCooldown) return;
     if (p.portalTime === 0) this.audio.play('portal');
     p.portalTime += p.mode === 'creative' ? 4 : 1;
-    if (Math.random() < 0.5) this.particles.spark(p.pos.x + (Math.random() - 0.5), p.pos.y + Math.random() * 2, p.pos.z + (Math.random() - 0.5), portal === B.void_portal ? 0x40ffd0 : 0xb040ff);
+    if (Math.random() < 0.15) this.particles.spark(p.pos.x + (Math.random() - 0.5), p.pos.y + Math.random() * 2, p.pos.z + (Math.random() - 0.5), portal === B.void_portal ? 0x2a9e86 : 0x7a34b0);
     if (p.portalTime >= 80) { p.portalTime = 0; this.travel(portal); }
   }
   travel(portal, forceDim) {

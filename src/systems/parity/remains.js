@@ -58,7 +58,7 @@ function wrapBoneMeal(applyBoneMeal) {
 // origin: a dark, heavy-souled bone feeds strength (and a little temper), a wild or light one vitality and speed;
 // tier and quality set how much. Bounded: at most FEED.max over a lifetime per gene, never a number shown (the pet
 // panel's pips move; ess.from is kept as the animal's last meal, in words).
-export const FEED = { each: 0.03, max: 0.25 };
+export const FEED = { each: 0.02, max: 0.25 };
 export function feedRemains(e, stack) {
   const ess = stack?.ess; if (!e || !ess || !(ess.o === 'remains' || ess.o === 'haunted' || ess.o === 'cursed' || ess.o === 'blessed')) return null;
   const t = Math.max(0, Math.min(3, ess.t | 0)), q = Math.max(0, Math.min(1, ess.q || 0)), soul = Math.max(0, ess.soul || 0);
@@ -69,7 +69,7 @@ export function feedRemains(e, stack) {
   const got = pol < 0 ? { strength: give('strength', amount), vitality: give('vitality', amount * 0.3) } : { vitality: give('vitality', amount), speed: give('speed', amount * 0.5) };
   fed.n++; fed.last = ess.from || ess.w || null; fed.pol = pol;
   const genes = e.pet?.genome?.genes;   // a pet: its genome moves (src/pets); a farm animal: its individual stats
-  if (genes) for (const k in got) if (got[k] > 0) genes[k] = +Math.min(1, (genes[k] ?? 0.5) + got[k]).toFixed(4);
+  if (genes) { for (const k in got) if (got[k] > 0) genes[k] = +Math.min(1, (genes[k] ?? 0.5) + got[k]).toFixed(4); }
   else if (e.ind?.stats) { if (got.strength) e.ind.stats.damage = +((e.ind.stats.damage || 1) * (1 + got.strength * 0.4)).toFixed(4); if (got.vitality) e.ind.stats.health = +((e.ind.stats.health || 1) * (1 + got.vitality * 0.4)).toFixed(4); }
   if (got.vitality > 0 && e.tamed && e.maxHealth) { e.maxHealth = +Math.min(e.maxHealth * 1.1, e.maxHealth + got.vitality * 20).toFixed(2); }
   e.persist = true;

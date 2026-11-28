@@ -204,7 +204,7 @@ export class SongPlayer {
   tickDread(now) { const d = this.dread; if (d && !d.pend && d.src && now > d.until) { this.stopDread(6); this.ended?.('dread'); } }
   stopDread(fade = 3) {
     const d = this.dread; if (!d) return; this.dread = null;
-    if (d.src) { const A = this.A, now = A.now(); d.gain.gain.setTargetAtTime(0.0001, now, fade / 3); try { d.src.stop(now + fade + 0.3); } catch {} setTimeout?.(() => { try { d.gain.disconnect(); } catch {} A.bedFree(3); }, (fade + 0.5) * 1000); }
+    if (d.src) { const A = this.A, now = A.now(); d.gain.gain.setTargetAtTime(0.0001, now, fade / 3); try { d.src.stop(now + fade + 0.3); } catch {} const h = setTimeout?.(() => { try { d.gain.disconnect(); } catch {} A.bedFree(3); }, (fade + 0.5) * 1000); h?.unref?.(); }
     this.onChange?.(this);
   }
 }
