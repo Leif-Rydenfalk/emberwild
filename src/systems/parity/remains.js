@@ -9,6 +9,7 @@ import { ITEMS, BY_NAME as B, BLOCKS } from '../../blocks.js';
 import { system } from '../../registry.js';
 import { CAP_EACH } from '../../magic/whisper.js';
 import { soulsFor } from './souls.js';
+import { ANIMAL_HOOKS } from '../../animals.js';
 
 export const REMAINS = new Set(['bone', 'feather', 'leather', 'rabbit_hide', 'tide_scale', 'dusk_membrane', 'night_membrane', 'hush_echo', 'gel_ball', 'ink_sac', 'scute', 'wail_tear', 'string', 'ash_skull', 'mirewalker_head', 'bone_archer_skull', 'bloomer_head', 'crawler_head', 'spiral_conch', 'gust_core']);
 const SEA = 120;
@@ -52,6 +53,31 @@ function wrapBoneMeal(applyBoneMeal) {
   const o = d.onUse;
   d.onUse = (args) => { const st = args.stack, t = st?.ess?.o === 'remains' || st?.ess?.t ? st.ess.t | 0 : 0, hit = args.hit; const r = o(args); if (r && hit && t >= 2) for (let k = 0; k < t - 1; k++) applyBoneMeal(args.game, hit.x, hit.y, hit.z); return r; };
 }
+// ---------------------------------------------------------------- feeding remains to animals
+// Leif: "giving a warlord's bone to your dog makes it stronger". What the remains carried goes into the animal, by
+// origin: a dark, heavy-souled bone feeds strength (and a little temper), a wild or light one vitality and speed;
+// tier and quality set how much. Bounded: at most FEED.max over a lifetime per gene, never a number shown (the pet
+// panel's pips move; ess.from is kept as the animal's last meal, in words).
+export const FEED = { each: 0.03, max: 0.25 };
+export function feedRemains(e, stack) {
+  const ess = stack?.ess; if (!e || !ess || !(ess.o === 'remains' || ess.o === 'haunted' || ess.o === 'cursed' || ess.o === 'blessed')) return null;
+  const t = Math.max(0, Math.min(3, ess.t | 0)), q = Math.max(0, Math.min(1, ess.q || 0)), soul = Math.max(0, ess.soul || 0);
+  const amount = FEED.each * (0.5 + t * 0.5 + q + Math.min(1, soul / 30));
+  const pol = typeof ess.pol === 'number' ? ess.pol : ess.o === 'blessed' ? 1 : -1;
+  const fed = e.fed || (e.fed = { strength: 0, vitality: 0, speed: 0, n: 0 });
+  const give = (k, v) => { const room = Math.max(0, FEED.max - fed[k]); const d = Math.min(room, v); fed[k] = +(fed[k] + d).toFixed(4); return d; };
+  const got = pol < 0 ? { strength: give('strength', amount), vitality: give('vitality', amount * 0.3) } : { vitality: give('vitality', amount), speed: give('speed', amount * 0.5) };
+  fed.n++; fed.last = ess.from || ess.w || null; fed.pol = pol;
+  const genes = e.pet?.genome?.genes;   // a pet: its genome moves (src/pets); a farm animal: its individual stats
+  if (genes) for (const k in got) if (got[k] > 0) genes[k] = +Math.min(1, (genes[k] ?? 0.5) + got[k]).toFixed(4);
+  else if (e.ind?.stats) { if (got.strength) e.ind.stats.damage = +((e.ind.stats.damage || 1) * (1 + got.strength * 0.4)).toFixed(4); if (got.vitality) e.ind.stats.health = +((e.ind.stats.health || 1) * (1 + got.vitality * 0.4)).toFixed(4); }
+  if (got.vitality > 0 && e.tamed && e.maxHealth) { e.maxHealth = +Math.min(e.maxHealth * 1.1, e.maxHealth + got.vitality * 20).toFixed(2); }
+  e.persist = true;
+  return got;
+}
+const fedBefore = ANIMAL_HOOKS.fed;
+ANIMAL_HOOKS.fed = (g, e, r, stack) => { fedBefore?.(g, e, r, stack); if (stack && feedRemains(e, stack)) { g.particles?.burst?.(e.pos.x, e.pos.y + (e.h || 1) * 0.7, e.pos.z, (stack.ess?.pol ?? -1) < 0 ? 0x6a3a9a : 0xf0d890, 6, 0.04); } };
+
 let installed = null;
 system({
   name: 'parity_remains',

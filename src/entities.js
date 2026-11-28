@@ -356,9 +356,12 @@ export class Entities {
         if (e.noClimb > 0) e.noClimb--;
         if (r.hitX || r.hitZ) { if (e.onGround || inW) jump = true; if (def.climbs && !(e.noClimb > 0)) e.vel.y = 0.2; }
         if (def.climbs && r.hitY && e.vel.y > 0 && !r.onGround) e.noClimb = 40;   // a climber that meets an overhang lets go (no wedging under eaves)
-        if (jump && e.onGround) e.vel.y = 0.42;
-        if (inW) { e.vel.y = Math.min(e.vel.y + 0.05, 0.1); }
-        e.vel.y = (e.vel.y - 0.08) * 0.98;
+        // classic jump: 0.42 is the next tick's rise (gravity starts after it), a full 1.25-block jump; taking
+        // gravity off it at once left mobs 0.83 high, under every one-block step
+        const jumped = jump && e.onGround && !inW;
+        if (jumped) e.vel.y = 0.42;
+        if (inW) { if (jump && e.onGround) e.vel.y = 0.42; e.vel.y = Math.min(e.vel.y + 0.05, 0.1); }
+        if (!jumped) e.vel.y = (e.vel.y - 0.08) * 0.98;
         const fr = r.onGround ? 0.546 : 0.91;
         if (def.ai !== 'hopper' || r.onGround) { e.vel.x *= fr; e.vel.z *= fr; }
         if (r.hitY) e.vel.y = Math.max(0, e.vel.y) * 0;

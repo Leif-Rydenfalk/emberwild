@@ -42,7 +42,7 @@ export function comfortRegen(p, st) {
 function warmUp(p) { p.frozenT = 0; p.freeze = 0; p.wet = 0; if (p.fx?.on?.chill) delete p.fx.on.chill; }   // warmth ends cold and dries you
 
 // ---------------------------------------------------------------- souls
-export const SOULS = { perXp: 1, elite: 5, boss: 50, mini: 15, steps: [0, 25, 100, 300, 1000, 3000], scale: 600 };
+export const SOULS = { perXp: 1, elite: 5, boss: 50, mini: 15, steps: [0, 25, 100, 300, 1000, 3000], scale: 600, evil: 1 };   // evil: x2 souls at a full-evil place
 export const soulsFor = e => { const d = e?.def; if (!d || !d.hostile) return 0; let s = Math.max(1, (d.xp || 5) * SOULS.perXp); if (e.elite) s *= SOULS.elite; if (d.boss || e.boss) s *= SOULS.boss; else if (d.mini) s *= SOULS.mini; return Math.round(s); };
 export const soulLuck = souls => 1 - Math.exp(-(souls || 0) / SOULS.scale);   // 0..1, slow at first, never quite full
 export const soulStep = souls => { let k = 0; for (let i = 0; i < SOULS.steps.length; i++) if ((souls || 0) >= SOULS.steps[i]) k = i; return k; };
@@ -86,7 +86,10 @@ system({
         return lootLuck(g, { ...o, field, place: o.evil ? 'evil' : /haunt|plague|battlefield|burned|crypt|grave/.test(String(o.place || '')) || o.haunted ? 'haunted' : o.place }); });
       g.events?.on?.('kill', e => {
         const credit = e?.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= 100; if (!credit) return;
-        const s = soulsFor(e); if (!s) return;
+        let s = soulsFor(e); if (!s) return;
+        // a kill in an evil place frees a heavier soul and leaves its shadow on you (src/magic/dread.js)
+        let ev = 0; try { ev = SERVICES.power?.evilAt?.(g, e.pos.x, e.pos.y, e.pos.z).evil || 0; } catch { ev = 0; }
+        if (ev > 0) { s = Math.round(s * (1 + SOULS.evil * ev)); SERVICES.dread?.onEvilKill?.(g, g.player, e); }
         STATE.souls += s;
         g.particles?.burst?.(e.pos.x, e.pos.y + (e.h || 1.6) * 0.6, e.pos.z, 0xc8d8ff, 6, 0.04);   // a faint wisp
         g.audio?.play?.('whisper');

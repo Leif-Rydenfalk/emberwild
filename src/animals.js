@@ -44,9 +44,11 @@ const rand = () => Math.random();
 
 // ---------- feeding, love, babies ----------
 // Feed `e` one item `id`. Returns 'grow' | 'heal' | 'tame' | 'tame-fail' | 'temper' | 'love' | null (not eaten).
-export function feed(game, e, id, rng = rand) {
+// `stack` (optional) is the stack the item came from: its essence (a warlord's bone, src/systems/parity/remains.js)
+// reaches the pets layer through ANIMAL_HOOKS.fed(game, e, r, stack)
+export function feed(game, e, id, rng = rand, stack = null) {
   const r = feed0(game, e, id, rng);
-  if (r) ANIMAL_HOOKS.fed?.(game, e, r);
+  if (r) ANIMAL_HOOKS.fed?.(game, e, r, stack);
   return r;
 }
 export const maxHealthOf = e => e.maxHealth || e.def?.health || 10;
@@ -222,7 +224,7 @@ export function useOnAnimal(game, e, stack) {
     if (e.def?.fishItem && B[e.type + '_bucket'] !== undefined) { e.dead = 1; game.entities?.remove?.(e); consume(game); game.player?.give?.(B[e.type + '_bucket'], 1); game.audio?.play?.('splash'); return true; }
     return false;
   }
-  const r = feed(game, e, stack.id);
+  const r = feed(game, e, stack.id, rand, stack);
   if (!r) return false;
   consume(game); game.audio?.play?.('eat');
   hearts(game, e, r !== 'tame-fail' && r !== 'temper');

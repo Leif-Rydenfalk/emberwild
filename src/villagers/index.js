@@ -1014,7 +1014,8 @@ function live(E, e, c, g, v) {
   }
   if (act.name === 'wander') return wander(e, c, s.bell, Math.min(20, s.r), 0.45);
   if (!act.goal) { const gl = goalFor(g, s, v, act); if (!gl) { if (act.name === 'sleep' || act.name === 'shelter' || act.name === 'socialize') return null; v.act = { name: 'wander' }; return wander(e, c, s.bell, 16, 0.45); } act.goal = gl[0]; act.r = gl[1]; act.since = g.ticks; }
-  const d = hyp(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z);
+  // arrived only on the goal's own floor (a bed upstairs is not reached from the room below it)
+  const d = hyp(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z) + (Math.abs(act.goal[1] + 0.3 - e.pos.y) > 1.6 ? act.r + 1 : 0);
   if (d > act.r) {
     if (g.ticks - act.since > 2400) { if (act.name === 'work' && v.want && v.work) { (v.skip ||= {})[v.work.join()] = g.ticks + 6000; v.work = null; v.want = null; } v.act = null; return null; }   // cannot get there
     const m = walkTo(g, e, act.goal, tight);
@@ -1048,11 +1049,12 @@ function think(g, s, v, e, E) {
 AI.folk = (E, e, c) => {
   const v = e.folk; if (!v) return base(E, e, c);
   // a player close by: they stop, look at them and now and then greet (a nod, a murmur); not when afraid or asleep
-  if (c.dist < 3.2 && !(v.trading > c.game.ticks) && !e.mesh?.rotation?.x && v.act?.name !== 'flee' && v.act?.name !== 'defend' && !v.fearful && !e.vai?.threat) {
-    c.face(c.dx, c.dz);
+  // (by day, a short pause; at night and on the way to bed or shelter they walk on: no standing and staring)
+  const busy = v.act?.name === 'flee' || v.act?.name === 'defend' || v.act?.name === 'sleep' || v.act?.name === 'shelter' || (c.game.daylight ?? 1) < 0.5;
+  if (c.dist < 3.2 && !(v.trading > c.game.ticks) && !e.mesh?.rotation?.x && !busy && !v.fearful && !e.vai?.threat) {
     const ai = e.vai || (e.vai = {});
-    if (!(ai.greet > c.game.ticks)) { ai.greet = c.game.ticks + 400 + (v.fid % 200); e.attackAnim = 4; c.game.audio?.mob?.('hearthfolk', 'idle', c.dist); c.game.events?.emit?.('folk', 'greet', v); }
-    return { mx: 0, mz: 0 };
+    if (!(ai.greet > c.game.ticks)) { ai.greet = c.game.ticks + 400 + (v.fid % 200); ai.greetEnd = c.game.ticks + 40; e.attackAnim = 4; c.game.audio?.mob?.('hearthfolk', 'idle', c.dist); c.game.events?.emit?.('folk', 'greet', v); }
+    if (ai.greetEnd > c.game.ticks) { c.face(c.dx, c.dz); return { mx: 0, mz: 0 }; }
   }
   const t0 = now();
   let r = null;

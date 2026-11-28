@@ -13,6 +13,7 @@ import '../src/mobs/hostile.js';
 import '../src/mobs/folk.js';
 import '../src/mobs/animals.js';
 import '../src/mobs/raiders.js';
+import '../src/villagers/index.js';
 import '../src/systems/parity/index.js';
 import { PLANNERS } from '../src/structgen/index.js';
 import { fakeTerrain } from '../src/structgen/terrain.js';
@@ -39,13 +40,21 @@ export function flatWorld(y0 = 100, b = B.stone) { const w = FakeWorld.flat(b, y
 // the game shell with the real Entities and the systems AI needs
 export function liveGame(w, o = {}) {
   const h = {}; const events = { on: (e, f) => (h[e] ||= []).push(f), emit: (e, ...a) => (h[e] || []).forEach(f => f(...a)) };
-  const player = { pos: new THREE.Vector3(...(o.at || [0.5, 130, 0.5])), vel: new THREE.Vector3(), mode: 'survival', dead: false, sneak: false, hp: 20, health: 20, maxHealth: 20, hits: 0, yaw: 0, eye: 1.62, h: 1.8, walkDist: 0,
+  const player = { pos: new THREE.Vector3(...(o.at || [0.5, 130, 0.5])), vel: new THREE.Vector3(), mode: 'survival', dead: false, sneak: false, onGround: true, hp: 20, health: 20, maxHealth: 20, hits: 0, yaw: 0, eye: 1.62, h: 1.8, walkDist: 0,
     hurt(n) { this.hits++; this.health -= n; this.hp = this.health; return true; }, held: () => null, addXp() {}, consumeHeld() {}, spawn: o.bed ? { bed: o.bed } : null };
   player.fx = new Effects(player);
   const g = { scene: { add() {}, remove() {} }, world: w, player, events, ticks: 0, time: o.time ?? 6000, daylight: o.daylight ?? 1, seed: 3, rules: { difficulty: o.diff || 'normal' },
     audio: { play() {}, mob() {}, sfx() {} }, particles: { burst() {}, spark() {}, knock() {} }, ui: { tradeScreen() {}, chat() {}, toast() {} },
     gen: { column: () => ({ biome: 'plains' }), structureAt: () => null } };
   g.THREE = THREE;
+  g.doorOpens = 0;
+  g.toggleDoor = (x, y, z, power) => {   // as main.js toggleDoor
+    const id = w.get(x, y, z), d = BLOCKS[id]?.door; if (!d) return;
+    if (BLOCKS[id].powerOnly && !power) return;
+    const fam = id - (d.axis * 4 + d.open * 2 + d.up), by = d.up ? y - 1 : y, base = fam + d.axis * 4 + (1 - d.open) * 2;
+    w.setMany([[x, by, z, base], [x, by + 1, z, base + 1]]); if (!d.open) g.doorOpens++;
+  };
+  if (o.settlement) g.gen.structureAt = (d, x, z) => (d === 0 && Math.hypot(x - o.settlement.x, z - o.settlement.z) < 60 ? o.settlement : null);
   g.entities = new Entities(g); g.entities.spawning = () => {}; g.entities.dropItem = () => {};
   w.blockListeners.push((x, y, z, old, b) => { for (const s of SYSTEMS) try { s.onNeighbor?.(g, x, y, z, old, b); } catch (e) { /* systems that need the full game */ } });
   const names = new Set(['parity_brains', 'parity_ai_more', 'folk', 'home_energy', ...(o.systems || [])]);

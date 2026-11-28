@@ -13,10 +13,14 @@
 import { BLOCKS } from '../blocks.js';
 import { emanationOf } from './emanation.js';
 
-export const BASE = { V: 4000, A: 120, ACT: 0.5, HALF: 4800, REACH: 3, UP: 1, SCAN_BUDGET: 6, RUIN: 150 };
+export const BASE = { V: 4000, A: 120, ACT: 0.5, HALF: 4800, REACH: 3, UP: 1, SCAN_BUDGET: 6, RUIN: 150, KEEP_HALF: 72000, KEEP_MAX: 80 };
+// what lives and works at a base (aura.js census, every ~10 s): a farm of animals, folk at their chores
+export const LIFE = { animal: 0.15, pet: 0.3, folk: 0.3, R: 32 };
+// what is kept at a base (aura.js restStep, per container visit): enchanted gear, things of power, books
+export const KEEP = { ench: 3, power: 1.5, book: 0.5, remains: 0.5 };
 // installation weights (first match): what makes a base capable
 export const INSTALL = [
-  [/^spawner_cage$/, 40], [/^altar_stone$|^arcane_table$/, 25], [/^athanor$/, 30], [/^beacon$/, 40],
+  [/^spawner_cage$/, 40], [/^altar_stone$|^arcane_table$|^hunger_altar$/, 25], [/^athanor$/, 30], [/^beacon$/, 40], [/^conduit$/, 20],
   [/^kiln(_lit)?$|^blast_kiln(_lit)?$|^smoke_oven(_lit)?$/, 15], [/^brewing_stand$|^cauldron$/, 10], [/anvil$|^smithing_table$|^stonecutter$|^grindstone$/, 10],
   [/^bookshelf$|^lectern$/, 3], [/^bed$|^bed_(head|foot)/, 4], [/chest$|^barrel$/, 2], [/^set_elixir_/, 5], [/^campfire$|fireplace/, 6],
   [/^farmland$|^rich_soil$/, 0.6], [/^(wheat|carrots|potatoes|beetroot)_\d/, 0.3], [/_door_|^iron_door/, 1], [/_glass$|^glass$|_pane$/, 0.3],
@@ -32,8 +36,21 @@ export function blockValue(id) {
   vcache.set(id, v); return v;
 }
 export class BaseMap {
-  constructor() { this.reg = new Map(); this.act = new Map(); }
+  constructor() { this.reg = new Map(); this.act = new Map(); this.kept = new Map(); }
   clear() { this.reg.clear(); }
+  // what is kept in a container at (x, y, z): a value refreshed on every visit, fading over hours when the
+  // chest is gone (per container, summed per region when the base is read)
+  keep(dim, x, y, z, value, now) {
+    const k = this.key(dim, Math.floor(x) >> 4, Math.floor(y) >> 4, Math.floor(z) >> 4) + '#' + Math.floor(x) + ',' + Math.floor(y) + ',' + Math.floor(z);
+    if (!(value > 0)) { this.kept.delete(k); return 0; }
+    this.kept.set(k, { v: Math.min(BASE.KEEP_MAX, value), t: now });
+    if (this.kept.size > 20000) { let n = 0; for (const kk of this.kept.keys()) { this.kept.delete(kk); if (++n > 5000) break; } }
+    return value;
+  }
+  keptIn(regionKey, now) {
+    let v = 0; for (const [k, r] of this.kept) if (k.startsWith(regionKey + '#')) v += r.v * Math.pow(0.5, Math.max(0, now - r.t) / BASE.KEEP_HALF);
+    return v;
+  }
   key(dim, rx, ry, rz) { return (dim | 0) + '|' + rx + ',' + ry + ',' + rz; }
   scan(world, dim, rx, ry, rz) {
     let v = 0, partial = false;
@@ -67,7 +84,7 @@ export class BaseMap {
       let r = this.reg.get(k);
       if (!r && scanned < budget) { r = this.scan(world, dim, rx + dx, ry + dy, rz + dz); scanned++; }
       if (!r) { missing++; continue; }
-      value += r.v * fall; activity += this.decayed(this.act.get(k), now) * fall;
+      value += (r.v + (this.kept.size ? this.keptIn(k, now) : 0)) * fall; activity += this.decayed(this.act.get(k), now) * fall;
     }
     if (site && value > 200) value += BASE.RUIN;   // a base built into a ruin or sanctum draws on it
     // what goes on adds at most ACT to the exponent: a busy farm lifts a base, it does not replace one
@@ -85,4 +102,6 @@ export class BaseMap {
   }
   saveActivity(now) { return [...this.act].map(([k, a]) => [k, +this.decayed(a, now).toFixed(3)]).filter(([, v]) => v >= 0.05); }
   loadActivity(list, now) { this.act = new Map((list || []).map(([k, v]) => [k, { a: v, t: now }])); }
+  saveKept(now) { return [...this.kept].map(([k, r]) => [k, +(r.v * Math.pow(0.5, Math.max(0, now - r.t) / BASE.KEEP_HALF)).toFixed(2)]).filter(([, v]) => v >= 0.1); }
+  loadKept(list, now) { this.kept = new Map((list || []).map(([k, v]) => [k, { v, t: now }])); }
 }

@@ -20,9 +20,12 @@ uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;                    // chunk origin x, z, size
 uniform mat4 lodProj;
-uniform float fogNear, fogFar, sea;
-uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
+uniform float fogNear, fogFar, sea, fogSky;
+uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad, fogColor;
 uniform float hfog, hfogH, fogK, scatterK;
+#ifndef FAR_CELL
+#define FAR_CELL 64.0
+#endif
 const float SEA = 120.0;
 float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   // exponential height fog, integrated analytically along the view ray: thick in valleys and over water,
@@ -66,7 +69,9 @@ void finish(vec3 w, bool hide, float wet) {
   float f2 = (1.0 - exp(-d / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
   float hf = hfogAmt(cameraPosition, w, hfog * fogK, hfogH);   // = world.js height fog
   vFog = 1.0 - (1.0 - f1) * (1.0 - f2 * fogK) * (1.0 - hf);
-  vSky = skyAt(vd) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
+  // = world.js: the fog is the sky in this direction (fogSky 1), else the flat fog colour with the sun's glow
+  vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
+  vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
   if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.7;          // loading veil: a stand-in for finer tiles still on their way
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
@@ -85,12 +90,19 @@ ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
 float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
 vec4 cellM(int i, int j) { return cellAt(clamp(i * STRIDE, -1, NC + 1), clamp(j * STRIDE, -1, NC + 1)); }
-int strideOf(float cell) { return cell >= 64.0 ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL
+int strideOf(float cell) { return cell >= FAR_CELL ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL (the FAR_CELL define)
 // mean top of the G x G group of this mesh's columns that one parent column covers
 float groupTop(int i, int j, int G) {
   int i0 = i >= 0 ? (i / G) * G : -G, j0 = j >= 0 ? (j / G) * G : -G;
   float sum = 0.0;
   for (int a = 0; a < 4; a++) { if (a >= G) break; for (int b = 0; b < 4; b++) { if (b >= G) break; sum += topOf(cellM(i0 + a, j0 + b)); } }
+  return sum / float(G * G);
+}
+// mean colour of that group (the parent column's colour), so colours morph with the heights
+vec3 groupCol(int i, int j, int G) {
+  int i0 = i >= 0 ? (i / G) * G : -G, j0 = j >= 0 ? (j / G) * G : -G;
+  vec3 sum = vec3(0.0); float w;
+  for (int a = 0; a < 4; a++) { if (a >= G) break; for (int b = 0; b < 4; b++) { if (b >= G) break; sum += colOf(cellM(i0 + a, j0 + b), w); } }
   return sum / float(G * G);
 }
 void main() {
@@ -126,6 +138,7 @@ void main() {
   C = kind == 0 || ya > yb ? A : B;
   y -= skirt;
   float wet; vCol = colOf(C, wet); vEmi = glowOf(C);
+  if (m > 0.0 && wet < 0.5) { int G = (2 * strideOf(2.0 * s)) / STRIDE; vCol = mix(vCol, groupCol(C == A ? i : bi, C == A ? j : bj, G), m); }   // colour geomorph (land; water keeps its depth colour)
   finish(vec3(xz.x, y, xz.y), hide, wet);
 }`;
 
@@ -179,7 +192,7 @@ void main() {
 }`;
 
 const FRAG_BODY = `
-uniform float daylight, vibrance, time;
+uniform float daylight, vibrance, time, wet;
 uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 flat varying float vDF;
@@ -233,6 +246,7 @@ void main() {
     float tx = float(hsh(ivec3(bp)) & 255u) / 255.0;
     sh *= 1.0 + (tx - 0.5) * 0.16 * (1.0 - smoothstep(120.0, 500.0, vDist));
 #endif
+    if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
     c = alb * (lit * sh + key);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));

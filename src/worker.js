@@ -32,7 +32,7 @@ let GC = null;   // the folk rebuilding a fallen town ask here (src/villagers/ro
 // towns this worker planned while generating: the compact record goes to the main thread once (world.js 'town' ->
 // structures.js acceptTownRecord), so the main thread never plans a town itself (villagers, economy, maps)
 const TOWN_SENT = new Set();
-onTownPlan((site, town, seed) => { const k = seed + ':' + site.id; if (TOWN_SENT.has(k)) return; TOWN_SENT.add(k); postMessage({ t: 'town', id: site.id, seed, town }); });
+onTownPlan((site, town, seed) => { const k = seed + ':' + site.id; if (TOWN_SENT.has(k)) return; TOWN_SENT.add(k); const m = { t: 'town', id: site.id, seed, town }; postMessage(m); GC?.putTown(m); });
 
 // terrain imported from a classic world (src/mcimport): full sections per column from IndexedDB,
 // prefetched for the 3x3 columns around a job before it runs; null for generated worlds
@@ -1185,6 +1185,8 @@ onmessage = (e) => {
     if (m.maxBytes > 0) MAX_BYTES = m.maxBytes;
     IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
     GC = m.genCache && !m.imported ? new GenCache(m.genCache.key, m.genCache.cap) : null;
+    // towns planned in earlier sessions whose sections now come from the cache: their records go to main again
+    GC?.towns().then((list) => { for (const t of list) { const k = t.seed + ':' + t.id; if (TOWN_SENT.has(k)) continue; TOWN_SENT.add(k); postMessage(t); } });
     core.setMode(m.core === 'js' ? 'js' : 'wasm');
     CORE = false; coreSettled = false;
     coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });

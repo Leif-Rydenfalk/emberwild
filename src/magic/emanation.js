@@ -24,6 +24,13 @@ export const SPECIAL = [
   [/^banner_sable_|^black_banner$/, { dark: 0.3, might: 0.08, binding: 0.05 }],      // the empires' black banners: seats grow dark
   [/^banner_(crimson|red)|^red_banner$/, { might: 0.12, warmth: 0.04 }], [/^banner_azure|^blue_banner$/, { ward: 0.1, sight: 0.04 }],
   [/skull/, { dark: 0.5, decay: 0.15 }],
+  [/^hunger_altar$/, { dark: 0.6, might: 0.15, binding: 0.1 }],                        // the evil altar: a room of the Hunger on its own
+  [/_head$/, { dark: 0.35, decay: 0.1, might: 0.05 }],                                 // a slain creature's head on the wall
+  [/^bone_bricks$/, { dark: 0.12, decay: 0.05 }],
+  [/^beacon$/, { light: 0.35, ward: 0.15, luck: 0.1 }],                                // a beacon: the strongest light a home can raise
+  [/^conduit$/, { light: 0.15, breath: 0.2, ward: 0.05 }],
+  [/^verdant_block$|^emerald_block$/, { life: 0.2, luck: 0.15 }],
+  [/^glimmer_block$|^redstone_block$/, { sight: 0.1, haste: 0.08 }],
   [/^ancient_bone_block$|bone_block|^bone_pile$/, { dark: 0.3, decay: 0.12 }],
   [/^rift_frame|void_crystal|^obsidian$|gloom_?lantern/, { dark: 0.3, sight: 0.08 }],
   [/^bookshelf$|chiseled_bookshelf/, { lore: 0.35, sight: 0.04 }],
@@ -53,7 +60,7 @@ export const SPECIAL = [
 // wealth, in blocks"). Rules from the material (rare, crafted, precious = stronger), these overrides on top.
 // The area's summed power (field.power) is what deepens enchanting beyond the bookshelves' classic reach.
 export const WEALTH = [
-  [/^embersteel_block$/, 1.0], [/^skycrystal_block$/, 0.9], [/^gold_block$/, 0.6], [/^(azurite|lumen|copper)_block$/, 0.3], [/^raw_gold_block$/, 0.3],
+  [/^embersteel_block$/, 1.0], [/^skycrystal_block$|^diamond_block$/, 0.9], [/^beacon$/, 0.8], [/^gold_block$/, 0.6], [/^verdant_block$|^emerald_block$/, 0.5], [/^conduit$/, 0.4], [/^hunger_altar$/, 0.35], [/^glimmer_block$/, 0.2], [/_head$/, 0.2], [/^(azurite|lumen|copper)_block$/, 0.3], [/^raw_gold_block$/, 0.3],
   [/^iron_block$/, 0.25], [/^gilded_/, 0.3], [/^quartz_block$|quartz_(pillar|bricks)/, 0.18], [/crystal_cluster|^cave_crystal$|^void_crystal$/, 0.15],
   [/skull/, 0.3], [/^soul_anchor|soul_/, 0.3], [/^ancient_bone_block$|bone_block/, 0.08], [/^bone_pile$/, 0.05], [/^banner_/, 0.1], [/_glazed_tiles$/, 0.1], [/_fired_clay$|^fired_clay$/, 0.04], [/^polished_|^chiseled_|_pillar$/, 0.05],
   [/^candle/, 0.05], [/^bookshelf$|^lectern$/, 0.08], [/^arcane_table$|^altar_stone$/, 0.15], [/^set_elixir_/, 0.12], [/^spawner_cage$/, 0.3],

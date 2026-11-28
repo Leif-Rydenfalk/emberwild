@@ -6,7 +6,7 @@
 //   put(dim, cx, cy, cz, m) queued; written in batches every 0.5 s
 // LRU: a small 'lru' store { t, b } per section; one worker at a time (Web Lock) trims the oldest down to the cap at
 // start and every 5 minutes. No IndexedDB (node tests, private mode errors): every call is a no-op miss.
-const DB = 'ew-gencache', VER = 1;
+const DB = 'ew-gencache', VER = 2;
 
 export class GenCache {
   constructor(key, cap) {
@@ -25,6 +25,7 @@ export class GenCache {
         const db = rq.result;
         if (!db.objectStoreNames.contains('sec')) db.createObjectStore('sec').createIndex('c', 'c');
         if (!db.objectStoreNames.contains('lru')) db.createObjectStore('lru').createIndex('t', 't');
+        if (!db.objectStoreNames.contains('town')) db.createObjectStore('town').createIndex('k', 'k');
       };
       rq.onsuccess = () => { this.db = rq.result; this.db.onversionchange = () => { this.db.close(); this.on = false; }; res(this.db); };
       rq.onerror = () => rej(rq.error);
@@ -87,6 +88,19 @@ export class GenCache {
       for (const [k, b] of touch) L.put({ t: now, b }, k);
       await new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error); });
     } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+  }
+  // town records (structgen/town.js onTownPlan -> main structures.js): planned as a side effect of generating, so a
+  // cached town would never send its record; they are kept here and replayed when a worker starts
+  async putTown(m) {
+    if (!this.on) return;
+    try { const db = await this.open(), tx = db.transaction('town', 'readwrite'); tx.objectStore('town').put({ k: this.key, m }, this.key + '|' + m.seed + ':' + m.id); } catch (e) { this.stats.err++; }
+  }
+  async towns() {
+    if (!this.on) return [];
+    try {
+      const db = await this.open();
+      return await new Promise((res, rej) => { const rq = db.transaction('town', 'readonly').objectStore('town').index('k').getAll(this.key); rq.onsuccess = () => res((rq.result || []).map(r => r.m)); rq.onerror = () => rej(rq.error); });
+    } catch (e) { this.stats.err++; return []; }
   }
   trimLater(ms = 300000) { const t = setTimeout(() => this.trim().finally(() => this.trimLater()), ms); t.unref?.(); }
   // oldest first down to 90 % of the cap; one worker at a time

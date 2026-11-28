@@ -131,3 +131,140 @@ test('golden food gives classic effects', () => {
   assert.deepEqual(ega.eatFx, [['mend', 2, 400, 1], ['absorption', 4, 2400, 1], ['ward', 1, 6000, 1], ['fire_ward', 1, 6000, 1]]);
   assert.equal(ITEMS[B.golden_carrot].food, 6); assert.equal(ITEMS[B.golden_carrot].sat, 1.2);
 });
+
+// ---------------------------------------------------------------- round 2: classic stats and RNG, table-driven
+const seq = (...v) => { let i = 0; return () => v[i++ % v.length]; };   // a scripted random stream
+const rn = (k, n) => (k + 0.5) / n;                                     // a draw that makes rand(n) return k
+
+test('classic enchantability per material (Java ArmorMaterials / Tiers)', () => {
+  const T = { wooden_sword: 15, stone_sword: 5, iron_sword: 14, golden_sword: 22, skycrystal_sword: 10, embersteel_sword: 15,
+    leather_helmet: 15, chain_helmet: 12, iron_helmet: 9, golden_helmet: 25, skycrystal_helmet: 10, embersteel_helmet: 15, book: 1, bow: 1, fishing_rod: 1, shears: 0 };
+  for (const [n, v] of Object.entries(T)) if (B[n] !== undefined) assert.equal(EN.enchantability(ITEMS[B[n]]), v, n);
+});
+
+test('classic bookshelf offer levels: base = rand(8) + 1 + b/2 + rand(b + 1); slots base/3 (min 1), base*2/3 + 1, max(base, 2b)', () => {
+  const rows = [[15, 7, 15, [10, 21, 30]], [15, 0, 0, [2, 6, 30]], [0, 0, 0, [1, 1, 1]], [0, 7, 0, [2, 6, 8]], [8, 3, 4, [4, 9, 16]]];
+  for (const [b, k8, kb, want] of rows) {
+    const got = [0, 1, 2].map(s => EN.offerLevel(seq(rn(k8, 8), rn(kb, b + 1)), s, b));
+    assert.deepEqual(got, want, `b=${b}`);
+  }
+  assert.equal(EN.offerLevel(seq(0.99, 0.99), 2, 40), 30, 'capped at 15 shelves');
+});
+
+test('classic modified level: + 1 + rand(e/4 + 1) twice, then x (1 + (U + U - 1) x 0.15), rounded, at least 1', () => {
+  // iron sword (14): rand(4) twice; level 30 + 1 + 3 + 3 = 37; f = (1 + 1 - 1) * 0.15 -> 37 * 1.15 = 42.55 -> 43
+  const d = ITEMS[B.iron_sword];
+  const r = seq(rn(3, 4), rn(3, 4), 0.999999, 0.999999, 0);
+  const avail = EN.available(d, 43).map(x => x.key);
+  assert.ok(avail.includes('keen'));
+  const pick = EN.selectEnchants(r, d, 30); assert.ok(pick.length >= 1);
+  // the window: Sharpness V needs 45..65, IV 34..54: at 43 the highest fitting level is IV
+  assert.equal(EN.available(d, 43).find(x => x.key === 'keen').lvl, 4);
+  assert.equal(EN.available(d, 45).find(x => x.key === 'keen').lvl, 5);
+});
+
+test('classic weights and level windows (Java Enchantment min/max cost)', () => {
+  const W = { warding: 10, emberward: 5, featherstep: 5, blastward: 2, shaftward: 5, gills: 2, tidehand: 2, bramblehide: 1, tidestride: 2, rimewalk: 2, clinging: 1,
+    keen: 10, gravebane: 5, chitinbane: 5, thrust: 5, flamebrand: 2, spoils: 2, widearc: 2, swiftdig: 10, gentlehand: 1, endurance: 5, bounty: 2,
+    power: 10, recoil: 2, flame: 2, boundless: 1, deepluck: 2, lurecall: 2, homing: 5, harpoon: 2, undertow: 2, stormcall: 1, triadshot: 2, quickdraw: 5, skewer: 10, rekindle: 2, fading: 1 };
+  for (const [k, w] of Object.entries(W)) assert.equal(EN.ENCH_BY_KEY[k].weight, w, k);
+  const M = [['warding', 4, 34, 45], ['keen', 5, 45, 65], ['gravebane', 5, 37, 57], ['swiftdig', 5, 41, 91], ['gentlehand', 1, 15, 61], ['endurance', 3, 21, 81],
+    ['bounty', 3, 33, 81], ['power', 5, 41, 56], ['recoil', 2, 32, 57], ['thrust', 2, 25, 71], ['flamebrand', 2, 30, 71], ['spoils', 3, 33, 81], ['featherstep', 4, 23, 29],
+    ['gills', 3, 30, 60], ['tidestride', 3, 30, 45], ['rekindle', 1, 25, 75], ['homing', 3, 26, 50], ['skewer', 4, 31, 50], ['quickdraw', 3, 52, 50], ['harpoon', 5, 33, 53]];
+  for (const [k, l, mn, mx] of M) { const e = EN.ENCH_BY_KEY[k]; assert.equal(e.min(l), mn, k + ' min'); assert.equal(e.maxc(l), mx, k + ' max'); }
+});
+
+test('classic extra enchantments: another while rand(50) <= level, the level halving each time', () => {
+  const d = ITEMS[B.iron_pickaxe];
+  // modified level: rand(4)=0 twice -> 30 + 1 = 31; f = 0 (U+U-1 = 0) -> 31
+  // first pick, then rand(50) = 31 (<= 31: yes), pick, level 15, rand(50) = 16 (> 15: stop)
+  const r = seq(rn(0, 4), rn(0, 4), 0.5, 0.5, 0.01, rn(31, 50), 0.01, rn(16, 50));
+  assert.equal(EN.selectEnchants(r, d, 30).length, 2);
+  const r2 = seq(rn(0, 4), rn(0, 4), 0.5, 0.5, 0.01, rn(32, 50));
+  assert.equal(EN.selectEnchants(r2, d, 30).length, 1, 'rand(50) = 32 > 31: one only');
+});
+
+test('classic anvil: rename-only is capped at 39, prior work 2^n - 1 from both sides, repair by material a quarter each', () => {
+  const r = EN.anvilCombine({ id: B.iron_sword, n: 1, work: 6 }, null, 'Old Friend');
+  assert.equal(r.cost, 39); assert.equal(r.result.work, 6, 'a rename alone adds no prior work');
+  assert.deepEqual([0, 1, 2, 3, 4, 5].map(EN.workPenalty), [0, 1, 3, 7, 15, 31]);
+  const dur = ITEMS[B.iron_pickaxe].durability, q = Math.floor(dur / 4);
+  const m = EN.anvilCombine({ id: B.iron_pickaxe, n: 1, dmg: 3 * q }, { id: B.iron_ingot, n: 5 });
+  assert.equal(m.use, 3); assert.equal(m.cost, 3); assert.equal(m.result.dmg, 0);
+});
+
+test('classic grindstone: refund ceil(sum of min costs / 2) + rand of that, curses stay, prior work = curse count', () => {
+  const g = EN.grind({ id: B.iron_sword, n: 1, ench: { keen: 5, endurance: 3, clinging: 1 } }, null, () => 0);
+  assert.equal(g.xp, Math.ceil((45 + 21) / 2)); assert.deepEqual(g.result.ench, { clinging: 1 }); assert.equal(g.result.work, 1);
+  assert.equal(EN.grind({ id: B.iron_sword, n: 1, ench: { keen: 5, endurance: 3 } }, null, () => 0.9999).xp, 33 + 32);
+});
+
+test('classic Looting and Fortune', () => {
+  assert.equal(EN.mobDropCount(1, 3, 1, 0, seq(0, 0)), 1); assert.equal(EN.mobDropCount(1, 3, 1, 3, seq(0, 0.99, 0.99)), 3 + 3);
+  assert.equal(EN.lootingExtra(3, () => 0.5), 2); assert.equal(EN.lootingExtra(0, () => 0.9), 0);
+  assert.equal(EN.lootingChance(0.025, 3), 0.055); assert.equal(EN.gearDropChance(3), 0.115);
+  assert.equal(EN.mobDropCount(1, 1, 0.025, 0, seq(0.03)), 0, 'a rare drop misses without Looting');
+  assert.equal(EN.mobDropCount(1, 1, 0.025, 1, seq(0.03, 0, 0)), 1, 'and hits with Looting I (3.5%)');
+  // ore_drops: x (max(0, rand(F + 2) - 1) + 1): Fortune III gives x1 (rand 0 or 1), x2, x3, x4
+  assert.deepEqual([0, 1, 2, 3, 4].map(k => EN.fortuneOre(1, 3, () => rn(k, 5))), [1, 1, 2, 3, 4]);
+  assert.equal(EN.fortuneUniform(4, 3, () => 0.99), 7);
+  assert.equal(EN.fortuneCrop(0, 3, () => 0.1), 6); assert.equal(EN.fortuneCrop(0, 0, () => 0.9), 0);
+});
+
+test('classic mob equipment: regional difficulty, the special multiplier and enchanted gear', () => {
+  assert.equal(EN.regionalDifficulty(2, 0), 1.5); assert.equal(EN.specialMultiplier(1.5), 0, 'a fresh normal world: no armour');
+  assert.equal(EN.specialMultiplier(EN.regionalDifficulty(3, 1e9, 1e9, 1)), 1);
+  assert.equal(EN.specialMultiplier(EN.regionalDifficulty(2, 1e9, 0, 1)), 0.25);
+  assert.equal(EN.regionalDifficulty(0, 1e9), 0);
+  const sw = EN.mobGearEnchant({ id: B.iron_sword, n: 1 }, 1, true, seq(0.1, 0.5, 0.3, 0.5, 0.5, 0.2, 0.9));
+  assert.ok(sw.ench && Object.keys(sw.ench).length >= 1);
+  assert.equal(EN.mobGearEnchant({ id: B.iron_sword, n: 1 }, 1, true, () => 0.3).ench, undefined, 'a weapon: 25%');
+  assert.equal(EN.mobGearEnchant({ id: B.iron_helmet, n: 1 }, 0, false, () => 0).ench, undefined);
+});
+
+test('classic XP: per level, totals, kills, orbs, death drop, smelting', async () => {
+  assert.deepEqual([352, 1507, 2920], [16, 31, 40].map(EN.totalXpFor));
+  for (let l = 0; l < 60; l++) assert.equal(EN.xpNeed(l), l < 16 ? 2 * l + 7 : l < 31 ? 5 * l - 38 : 9 * l - 158);
+  assert.equal(EN.killXp({ hostile: true, xp: 5 }, 2, () => 0), 7); assert.equal(EN.killXp({ hostile: true }, 0), 5);
+  assert.equal(EN.killXp({ hostile: true, xp: 5 }, 1, () => 0.99), 8);
+  for (let k = 0; k < 3; k++) assert.equal(EN.killXp({ xp: 2 }, 0, () => rn(k, 3)), 1 + k, 'animals 1-3');
+  assert.equal(EN.killXp({ hostile: true, xp: 0 }, 3), 0, 'no reward, no gear bonus');
+  assert.equal(EN.killXp({ xpRange: [3, 3] }), 3);
+  assert.equal(EN.breedXp(() => 0.99), 7); assert.equal(EN.fishXp(() => 0.99), 6); assert.equal(EN.fishXp(() => 0), 1);
+  const { splitXp } = await import('../src/xporbs.js'); assert.deepEqual(splitXp(100), [73, 17, 7, 3]); assert.deepEqual(splitXp(2500), [2477, 17, 3, 3]);
+  const { deathOutcome } = await import('../src/rules.js');
+  assert.equal(deathOutcome({ level: 5, inv: [], armor: [] }, { get: () => false }).xp, 35); assert.equal(deathOutcome({ level: 40, inv: [], armor: [] }, { get: () => false }).xp, 100);
+  assert.equal(EN.smeltXp('iron_ingot', 10, () => 0.99), 7); assert.equal(EN.smeltXp('gold_ingot', 3), 3); assert.equal(EN.smeltXp('coal', 1, () => 0.05), 1);
+  // Mending: 2 durability per point, half the repaired amount (rounded down) is used
+  const m = { id: B.iron_pickaxe, dmg: 1, ench: { rekindle: 1 } }; assert.equal(EN.mendWithXp(m, 1), 1); assert.equal(m.dmg, 0);
+});
+
+test('bookshelves look like their books: bare when empty, a few, full from three', () => {
+  assert.ok(B.bookshelf_0 !== undefined && B.bookshelf_1 !== undefined);
+  assert.equal(S.shelfLookId(0), B.bookshelf_0); assert.equal(S.shelfLookId(2), B.bookshelf_1); assert.equal(S.shelfLookId(3), B.bookshelf); assert.equal(S.shelfLookId(6), B.bookshelf);
+  for (const id of [B.bookshelf_0, B.bookshelf_1]) { assert.equal(BLOCKS[id].drop, B.bookshelf); assert.ok(BLOCKS[id].onUse && BLOCKS[id].sneakUse); assert.ok(S.isShelf(id)); }
+  let block = B.bookshelf; const bes = new Map();
+  const game = { world: { get: () => block, set: (x, y, z, id) => { block = id; } }, blockEntities: bes, beKey: (x, y, z) => `0:${x},${y},${z}`,
+    blockEntity(x, y, z) { const k = this.beKey(x, y, z); if (!bes.has(k)) bes.set(k, { type: 'bookshelf', items: [] }); return bes.get(k); } };
+  S.placedShelf(game, 0, 0, 0, { id: B.bookshelf, n: 1, books: [] }); assert.equal(block, B.bookshelf_0);
+  game.blockEntity(0, 0, 0).items = [{ id: B.book, n: 1 }]; S.shelfLook(game, 0, 0, 0); assert.equal(block, B.bookshelf_1);
+  game.blockEntity(0, 0, 0).items = [{ id: B.book, n: 3 }]; S.shelfLook(game, 0, 0, 0); assert.equal(block, B.bookshelf);
+});
+
+test('chunk inhabited time: builds up within 128 blocks of a player, saved, clamped at 3,600,000 like Java, feeds mob gear', async () => {
+  const I = await import('../src/inhabited.js'), { SYSTEMS } = await import('../src/registry.js');
+  I.resetInhabited();
+  const sys = SYSTEMS.find(s => s.name === 'inhabited'), g = { ticks: 0, world: { dim: 0 }, player: { pos: { x: 8, z: 8 } }, rules: { difficultyLevel: 3 } };
+  for (let t = 0; t < 200; t++) { g.ticks = t; sys.tick(g); }
+  assert.equal(I.inhabitedAt(0, 8, 8), 200); assert.equal(I.inhabitedAt(0, 8 + 128, 8), 200, 'the edge of the 8-chunk circle');
+  assert.equal(I.inhabitedAt(0, 8 + 16 * 9, 8), 0); assert.equal(I.inhabitedAt(1, 8, 8), 0, 'per dimension');
+  I.inhabit(0, 8, 8, 1e7); assert.equal(I.inhabitedAt(0, 8, 8), 3600000, 'clamped');
+  const saved = JSON.parse(JSON.stringify(sys.save())); I.resetInhabited(); sys.load(saved); assert.equal(I.inhabitedAt(0, 8, 8), 3600000);
+  // hard, 50 hours lived here, day factor and moon at their full: special multiplier 1; a fresh column far away less
+  g.ticks = 2e6; g.weather = { moonPhase: 0 };
+  assert.equal(I.specialAt(g, 8, 8), 1);
+  assert.ok(I.specialAt(g, 5000, 5000) < 1);
+  const { gearMultAt } = await import('../src/systems/parity/mobworld.js');
+  assert.equal(gearMultAt(g, { pos: { x: 8, z: 8 } }), 1);
+  sys.load(undefined); assert.equal(I.inhabitedAt(0, 8, 8), 0, 'a new world starts at zero');
+});

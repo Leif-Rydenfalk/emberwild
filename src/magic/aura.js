@@ -35,6 +35,9 @@ import { addDeed, potOf, baseline, placeValue, DEEDS, surroundings, processScore
 import { mulberry } from '../noise.js';
 import { EFFECTS } from '../effects.js';
 import { craftEnchant } from '../enchant.js';
+import { LIFE, KEEP } from './base.js';
+import './polarity.js';   // the one power model (SERVICES.power): light / dark, evil / holy, what a thing carries
+import './dread.js';      // evil places: dread, the shadow carried home, haunted loot (system 'dread')
 
 export const AURA = {
   WHISPER_MIN: 0.15,      // a field aspect below this leaves no whisper
@@ -123,9 +126,20 @@ HOOKS.craft.push((st, inputs) => {
   // the whole process: the base around, the bench's surroundings, the maker, the inputs -> outcome (gear only)
   const pr = processAt(G, p.pos.x, p.pos.y, p.pos.z, p, inputs);
   const P = chainP(pr.s, inputPower(inputs));
+  const before = JSON.stringify([st.ess, st.ench]);
   if (P > 0) rollOutcome(st, P, { around: pr.around, field: f, aspects: { ...f.asp, ...(st.ess?.a || {}) } }, craftSeed(inputs, Math.floor((G.ticks | 0) / 6000)));
-  craftEnchant(st, inputs, P, { ...f.asp, ...(st.ess?.a || {}) }, craftSeed(inputs, 77 + Math.floor((G.ticks | 0) / 6000)));
+  craftEnchant(st, inputs, P, { ...f.asp, ...(st.ess?.a || {}) }, craftSeed(inputs, 77 + Math.floor((G.ticks | 0) / 6000)));   // the enchanting builder's: a powerful home enchants crafted things
+  felt(G, p, P, f, JSON.stringify([st.ess, st.ench]) !== before);
 });
+// what the maker feels at the bench (client only): motes in the place's colour when the process is strong, a soft
+// chime only when the thing came out better than classic (rare, never forced; the words come later, in the tooltip)
+function felt(game, p, P, f, changed) {
+  if (typeof document === 'undefined' || !p?.pos || !(P >= 0.2)) return;
+  const col = f?.dominant && ASPECTS[f.dominant]?.color, dark = (f?.dark || 0) > (f?.good || 0);
+  const c = dark ? 0x7a3aa8 : typeof col === 'string' && /^#[0-9a-f]{6}$/i.test(col) ? parseInt(col.slice(1), 16) : 0xf0d890;
+  if (game.particles?.burst) game.particles.burst(p.pos.x, p.pos.y + 1.2, p.pos.z, c, 2 + Math.round(6 * P), 0.03);
+  if (changed && P >= 0.5) game.audio?.play?.('enchant');
+}
 
 // ---- essence of blocks
 const essMap = new EssenceMap(), natCtx = new NaturalContext();
@@ -212,6 +226,8 @@ function restStep(game, budget = 24) {
     if (STATIONS.has(be.type)) refreshStation(game, be, x, y, z, ps);
     const list = [...(be.items || []), ...(be.slots || []), ...(be.item ? [be.item] : [])].filter(Boolean);
     freshStep(game, be, x, y, z, list);
+    if (be.items) baseMap.keep(game.world.dim | 0, x, y, z, keptValue(list), game.ticks | 0);   // a hoard of enchanted gear and things of power lifts the base
+
     const tier = chargeTier(chargeAt(game, x, y, z));
     if (!tier && !list.some(imbuable)) continue;
     const f = a.at(x, y, z), ch = tier ? chargedEss(f, tier) : null;
@@ -221,6 +237,36 @@ function restStep(game, budget = 24) {
     }
   }
   return done;
+}
+
+// what a container's contents are worth to the base (src/magic/base.js KEEP): enchanted gear, things of power,
+// books, remains of the dead (Leif: "enchanted gear stored ... everything contributes")
+export function keptValue(list) {
+  let v = 0;
+  for (const st of list || []) {
+    if (!st) continue;
+    const d = ITEMS[st.id], e = topEss(st), n = Math.min(8, st.n || 1);
+    if (st.ench && Object.keys(st.ench).length) v += KEEP.ench * Math.min(4, Object.keys(st.ench).length) * 0.5 * n;
+    if (e?.p >= 0.3) v += KEEP.power * e.p * n;
+    if (st.book || /book|tome|folio/.test(d?.name || '')) v += KEEP.book * n;
+    if (e?.o === 'remains' || e?.o === 'haunted' || e?.o === 'cursed') v += KEEP.remains * (1 + (e.t | 0)) * n;
+  }
+  return +Math.min(80, v).toFixed(2);
+}
+// who lives and works around each player (every ~10 s): a farm of animals and the folk at their chores keep a base
+// busy (src/magic/base.js LIFE, the activity term; it decays, so an empty barn fades)
+function census(game, ps) {
+  const list = game.entities?.list; if (!list?.length) return 0;
+  const dim = game.world?.dim | 0, now = game.ticks | 0; let n = 0;
+  for (const e of list) {
+    if (e.dead || !e.def || e.def.hostile) continue;
+    const near = ps.some(p => p?.pos && Math.abs(p.pos.x - e.pos.x) < LIFE.R && Math.abs(p.pos.z - e.pos.z) < LIFE.R && Math.abs(p.pos.y - e.pos.y) < 24);
+    if (!near) continue;
+    const w = e.folk ? LIFE.folk : e.pet || e.tamed ? LIFE.pet : e.def.animal || e.def.ai === 'passive' || e.def.breed || e.bred ? LIFE.animal : 0;
+    if (!w) continue;
+    baseMap.bump(dim, e.pos.x, e.pos.y, e.pos.z, w, now); n++;
+  }
+  return n;
 }
 
 // ---- freshness of kept food: stamp what is new, credit the time a cold or closed place kept it (for the whole
@@ -420,6 +466,7 @@ export const AuraSystem = system({
       const warm = () => { for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z); };
       if (typeof game.idle === 'function') game.idle(warm, 'aura-prewarm'); else warm();
     }
+    if (t % 200 === 97) census(game, ps);
     if (t % 200 === 13) {
       restStep(game);
       for (const p of ps) { const h = p.held?.(); if (h && imbuable(h)) imbue(h, a.at(p.pos.x, p.pos.y + 1, p.pos.z), AURA.USE); }
@@ -437,9 +484,9 @@ export const AuraSystem = system({
   },
   save() {
     const a = G?.aura;
-    return { v: 2, life: saveLife(life), drains: a instanceof AuraField ? a.saveDrains() : [], ess: essMap.save(), charge: [...charges].filter(([, c]) => c >= 0.01).map(([k, c]) => [k, +c.toFixed(4)]), act: baseMap.saveActivity(G?.ticks | 0) };
+    return { v: 2, life: saveLife(life), drains: a instanceof AuraField ? a.saveDrains() : [], ess: essMap.save(), charge: [...charges].filter(([, c]) => c >= 0.01).map(([k, c]) => [k, +c.toFixed(4)]), act: baseMap.saveActivity(G?.ticks | 0), kept: baseMap.saveKept(G?.ticks | 0) };
   },
-  load(o) { life = loadLife(o?.life); pendingDrains = o?.drains || []; essMap.load(o?.ess); charges = new Map(o?.charge || []); natCtx.clear(); baseMap.clear(); baseMap.loadActivity(o?.act, 0); surrCache.clear(); },
+  load(o) { life = loadLife(o?.life); pendingDrains = o?.drains || []; essMap.load(o?.ess); charges = new Map(o?.charge || []); natCtx.clear(); baseMap.clear(); baseMap.loadActivity(o?.act, 0); baseMap.loadKept(o?.kept, 0); surrCache.clear(); },
 });
 let pendingDrains = null;
 // dark places embolden hostiles a little (e.bold, read by entities.js)
@@ -453,6 +500,6 @@ function bold(game, a, ps) {
 }
 // tests and tools: the live life state
 export const lifeState = () => life;
-export function resetAura() { life = freshLifeState(); G = null; essMap.load(null); charges = new Map(); natCtx.clear(); pending = null; baseMap.clear(); baseMap.act.clear(); surrCache.clear(); }
+export function resetAura() { life = freshLifeState(); G = null; essMap.load(null); charges = new Map(); natCtx.clear(); pending = null; baseMap.clear(); baseMap.act.clear(); baseMap.kept.clear(); surrCache.clear(); }
 export const essenceMap = () => essMap;
 export const chargeMap = () => charges;

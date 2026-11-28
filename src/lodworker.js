@@ -198,8 +198,9 @@ export function samplePreview(sample, x0, z0, size, box) {
     const top = Math.max(h, w);
     if (h < minY) minY = h; if (top > maxY) maxY = top;
   }
-  // peaks between samples are missed: a margin so the frustum box still holds them
-  return { data, minY: minY - s * 0.5, maxY: maxY + Math.min(40, s * 2), ms: performance.now() - t0 };
+  // peaks between samples are missed (a 64-block cell's samples lie 256 blocks apart): a margin by the cell size
+  // so the frustum box still holds them
+  return { data, minY: minY - Math.min(16, s * 0.5), maxY: maxY + Math.min(130, 8 + s * 1.6), ms: performance.now() - t0 };
 }
 
 // ---------- tile cache (IndexedDB, worker side) ----------

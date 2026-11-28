@@ -17,6 +17,7 @@
 // portal room with particles"): pollen and seed motes drifting on the wind over grass by day; portal breath (motes
 // drawn into the gate, sparks off its frame) and the green glimmer of an eyed rift frame; flyEye(): the thrown void
 // eye as a visible item gliding toward the sanctum with a violet trail, hovering, then dropping or shattering.
+import { SERVICES } from './registry.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
@@ -148,6 +149,8 @@ export class AmbientFX {
       this.env.t = 1.5; let magic = 0, evil = w.dim === 1 ? 0.7 : 0, pol = 0;
       try { const c = g.gen?.col?.(Math.floor(px), Math.floor(pz)); if (c && w.dim === 0) { magic = c.magic || 0; evil = Math.max(evil, c.blight || 0, c.war ? 0.6 : 0); } } catch (e) { /* worldgen not ready */ }
       try { const a = auraAt(w, Math.floor(px), Math.floor(py), Math.floor(pz), 6); magic += Math.min(1, a.power * 0.08); pol = a.polarity; if (a.polarity < 0) evil = Math.max(evil, Math.min(1, -a.polarity * 0.08)); } catch (e) { /* no aura */ }
+      // the one power model (src/magic/polarity.js): evil-held ruins, bone shrines, the realms; the hands, wisps and shadows below follow it
+      try { const pw = SERVICES.power?.evilAt?.(g, px, py, pz); if (pw) { evil = Math.max(evil, pw.evil); if (pw.field) pol = pw.field.good - pw.field.dark; } } catch (e) { /* not ready */ }
       Object.assign(this.env, { magic: Math.min(1, magic), evil: Math.min(1, evil), polarity: pol });
     }
     // motes rise from the magic blocks themselves (magicOf(id).power > 0) within 14 blocks

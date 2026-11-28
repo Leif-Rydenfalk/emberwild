@@ -3,6 +3,8 @@
 // draw as voxel-style stepped columns that blend into the faceted far rings (src/lod/shaders.js).
 // The worker (src/lodworker.js) only samples WorldGen.lodSample into a texel grid per tile; the GPU
 // builds every vertex from a shared instanced mesh, so all LOD terrain is 2 draw calls.
+// Instant: every tile first arrives as a cheap preview (1/16 of the samples, drawn smooth), the exact tile
+// cross-fades over it; finished tiles and structures come back from IndexedDB on a revisit (worker side).
 // Depth: the LOD draws right after the sky with its own near/far projection (full precision to 16 km),
 // then depth is cleared and the voxel world draws over it. Cells under loaded voxel chunks are
 // collapsed in the vertex shader (a per-chunk mask texture), so there is no overlap or z-fight.
@@ -23,14 +25,14 @@ const FADE_S = 0.5;               // tile / structure cross-fade (s); chunk hand
 export const FADE_MS = 600;
 let STRUCT_RANGE = 16384;         // structures (real silhouettes, night lights) out to this distance; phones/tablets less
 const SPLIT = (s) => s <= 512 ? 0.75 : 0.5;   // split a node while player distance < SPLIT * size (~10-20 px cells)
-const FAR_STRIDE_CELL = 64;       // tiles with cells of 64+ blocks draw one column per 2 texels (= shaders.js strideOf)
+let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 192;                 // texture array layers = tiles kept on the GPU (LRU)
 const MASK = 64;                  // chunk mask texture edge (chunks)
 
 export class Lod {
   constructor(game) {
     this.game = game;
-    if (game.mobile) { RANGE = game.mobile.lodRange || RANGE; LAYERS = game.mobile.lodLayers || LAYERS; STRUCT_RANGE = Math.min(STRUCT_RANGE, RANGE / 2); }
+    if (game.mobile) { RANGE = game.mobile.lodRange || RANGE; LAYERS = game.mobile.lodLayers || LAYERS; STRUCT_RANGE = Math.min(STRUCT_RANGE, RANGE / 2); FAR_STRIDE_CELL = 16; }
     const qr = +new URLSearchParams(location.search).get('lodrange'); if (qr >= 2048) RANGE = Math.min(ROOT, qr);   // mobile: nearer far terrain, fewer GPU tiles
     this.baseRange = RANGE;   // Options 'Far View range' scales this (setRange)
     this.enabled = !new URLSearchParams(location.search).has('nolod');
@@ -52,10 +54,11 @@ export class Lod {
       daylight: wu.daylight, skyLight: wu.skyLight, ambient: wu.ambient, fogNear: wu.fogNear, fogFar: wu.fogFar,
       vibrance: wu.vibrance, time: wu.time, skyTop: su.top, skyHor: su.horizon, sunDir: su.sunDir, sunCol: su.sunCol,
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
+      fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
       lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
-    const mat = (v, f, side, def = {}) => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign(game.mobile ? { MOBILE: '' } : {}, def) });
+    const mat = (v, f, side, def = {}) => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0' }, game.mobile ? { MOBILE: '' } : {}, def) });
     this.group = new THREE.Group();
     // opaque draw order (renderOrder): sky dome -10, LOD -8, depth clear -7, world 0
     // cubic terrain at every distance (the look Leif asked for): stepped columns; far tiles at half the column count
@@ -88,7 +91,7 @@ export class Lod {
     this.picked = []; this.fadingOut = []; this.vel = [0, 0]; this.fx = { fades: 0, pops: 0, t0: performance.now() }; this.epoch = 0; this.wgen = -1; this.seed = null; this.frame = 0;
     this.inbox = []; this.fallbackQueue = [];
     this.stats = { tiles: 0, drawn: 0, boxes: 0, facets: 0, tris: 0, calls: 0, built: 0, buildMs: 0, ms: 0, pending: 0,
-      mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null };
+      mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null, previews: 0, cached: 0, tPreview: null };
     this.startWorkers();
   }
 
@@ -131,7 +134,7 @@ export class Lod {
     this.fadingOut = [];
     this.tiles.clear(); this.picked = []; this.inbox.length = 0; this.fallbackQueue = []; this.fallbackJob = null; this.lastSel = null;
     this.loadT = new Map(); this.maskSig0 = false;
-    this.t0 = performance.now(); this.stats.tCover = this.stats.tFull = null;
+    this.t0 = performance.now(); this.stats.tCover = this.stats.tFull = this.stats.tPreview = null;
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours() });
     this.fallbackGen = null;
@@ -166,7 +169,8 @@ export class Lod {
     this.uniforms.pxScale.value = (g.renderer?.domElement?.height || 720) / (2 * Math.tan(cam.fov * Math.PI / 360));
     this.updateMask(px, pz);
     const ls = this.lastSel;
-    // chunk streaming first: all LOD work waits until the near world is playable, structure work while streaming is busy
+    // structure work waits until the near world is playable and while chunk streaming is busy; terrain tiles never
+    // wait (the worker ignores the pause for them): the ground under an unready column must always be there
     const W = this.game.world, pauseAll = !this.game.playing || !!this.game.player?.frozen, pauseStruct = pauseAll || (W?.stats?.inflight | 0) > (W?.workers?.length | 0);
     if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct) {
       this.pausedAll = pauseAll; this.pausedStruct = pauseStruct;
@@ -255,7 +259,8 @@ export class Lod {
       let t = this.tiles.get(k);
       if (!t) { t = { key: k, x: nd.x, z: nd.z, size: nd.s, box: true, layer: -1, ready: false, used: this.sel, minY: 0, maxY: 0 }; this.tiles.set(k, t); }
       t.used = this.sel;
-      if (!t.ready) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pr: predict(nd) / nd.s + (this.covered(t) ? 4 : 0) - (nd.s >= ROOT / 2 ? 10 : 0) });   // the two coarsest levels first: the whole horizon is real terrain within ~1 s
+      // pv: a preview first (nothing shows there yet); a tile showing its preview only needs the exact pass
+      if (!t.ready || t.preview) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pv: !t.ready, pr: predict(nd) / nd.s + (this.covered(t) ? 4 : 0) - (nd.s >= ROOT / 2 ? 10 : 0) });   // the two coarsest levels first: the whole horizon is real terrain within ~1 s
     }
     jobs.sort((a, b) => a.pr - b.pr);
     this.stats.pending = jobs.length;
@@ -306,27 +311,42 @@ export class Lod {
       }
     }
     let made = 0;
+    const T4 = T * T * 4;
     while (this.inbox.length && made < 6 && performance.now() - t0 < 1.5) {
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
-        if (t) { t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = !m.more; if (m.more) this.structMore = true; t.sT = performance.now() / 1000; if (m.roads && t.ready) this.applyRoads(t, m.roads); this.stats.structMs = Math.round(m.ms || 0); if (m.err) this.lastErr = m.err; this.dirty = true; }
+        if (t) {
+          t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = !m.more; if (m.more) this.structMore = true; t.sT = performance.now() / 1000;
+          // roads tint the exact tile; before it (preview or nothing yet) they wait on the tile
+          if (m.roads) { if (t.ready && !t.preview) this.applyRoads(t, m.roads); else t.roads = m.roads; }
+          this.stats.structMs = Math.round(m.ms || 0); if (m.err) this.lastErr = m.err; if (m.cached) this.stats.cached++; this.dirty = true;
+        }
         continue;
       }
-      if (!t || t.ready) continue;
+      if (!t) continue;
       if (m.t === 'fail') {                             // sampling threw: show placeholder ground there, keep going
+        if (t.ready) continue;
         this.stats.tileErr++; this.lastErr = m.err;
         t.layer = this.PH; t.minY = SEA - 2; t.maxY = SEA - 1; t.ready = true; this.dirty = true; continue;
       }
+      const swap = t.ready && t.preview && !m.preview;  // the exact tile over its preview: cross-fade the layers
+      if (t.ready && !swap) continue;                   // already exact (a late preview, a duplicate)
       if (!this.free.length) this.evict(true);
-      if (!this.free.length) { this.inbox.unshift(m); break; }
-      t.layer = this.free.pop();
-      this.hmap.image.data.set(m.data, t.layer * T * T * 4);
-      this.hmap.addLayerUpdate(t.layer); this.hmap.needsUpdate = true;
-      t.minY = m.minY; t.maxY = m.maxY; t.ready = true; made++;
-      this.stats.pending = Math.max(0, this.stats.pending - 1);
-      this.stats.built++; this.stats.buildMs = this.stats.buildMs * 0.9 + m.ms * 0.1;
+      let nl = this.free.length ? this.free.pop() : -1;
+      if (nl < 0) { if (!swap) { this.inbox.unshift(m); break; } nl = t.layer; }   // no spare layer: write the exact tile in place
+      const D = this.hmap.image.data;
+      D.set(m.data, nl * T4);
+      if (!m.preview && t.roads) { this.tintRoads(nl, t.roads); t.roads = null; }
+      this.hmap.addLayerUpdate(nl); this.hmap.needsUpdate = true;
+      const now = performance.now() / 1000;
+      if (swap) {
+        if (nl !== t.layer) { this.fadingOut.push({ t: Object.assign({}, t, { boxes: null }), since: now, freeLayer: t.layer }); t.fadeIn = now; }
+      } else { this.stats.pending = Math.max(0, this.stats.pending - 1); made++; }
+      t.layer = nl; t.minY = m.minY; t.maxY = m.maxY; t.ready = true; t.preview = !!m.preview;
+      if (m.preview) { this.stats.previews++; if (this.stats.tPreview === null) this.stats.tPreview = Math.round(performance.now() - (this.t0 || 0)); }
+      else { this.stats.built++; if (m.cached) this.stats.cached++; else this.stats.buildMs = this.stats.buildMs * 0.9 + m.ms * 0.1; }
       this.dirty = true;
     }
   }
@@ -375,7 +395,17 @@ export class Lod {
   applyRoads(t, roads) {
     const T4 = T * T * 4, D = this.hmap.image.data, old = t.layer, nl = this.free.length > 8 ? this.free.pop() : old;
     if (nl !== old) D.copyWithin(nl * T4, old * T4, old * T4 + T4);
-    // (texel, strength, colour) triples: colour -1 = a road (trodden), else a town street in its block colour
+    this.tintRoads(nl, roads);
+    this.hmap.addLayerUpdate(nl); this.hmap.needsUpdate = true;
+    if (nl !== old) {
+      const now = performance.now() / 1000;
+      this.fadingOut.push({ t: Object.assign({}, t, { layer: old, boxes: null }), since: now, freeLayer: old });
+      t.layer = nl; t.fadeIn = now;
+    }
+  }
+  // (texel, strength, colour) triples into layer nl: colour -1 = a road (trodden), else a town street in its block colour
+  tintRoads(nl, roads) {
+    const T4 = T * T * 4, D = this.hmap.image.data;
     const c8 = v => Math.max(0, Math.min(255, Math.round(v * 255)));
     for (let i = 0; i < roads.length; i += 3) {
       const o = nl * T4 + roads[i] * 4, pc = roads[i + 2], m = roads[i + 1] * (pc < 0 ? 0.6 : 0.85);
@@ -383,12 +413,6 @@ export class Lod {
       const p = D[o + 2], r = Math.floor(p / 65536) / 255, g = Math.floor(p / 256) % 256 / 255, b = (p % 256) / 255;
       const [tr, tg, tb] = pc < 0 ? [0.55, 0.48, 0.38] : [Math.floor(pc / 65536) / 255, Math.floor(pc / 256) % 256 / 255, (pc % 256) / 255];
       D[o + 2] = c8(r + (tr - r) * m) * 65536 + c8(g + (tg - g) * m) * 256 + c8(b + (tb - b) * m);
-    }
-    this.hmap.addLayerUpdate(nl); this.hmap.needsUpdate = true;
-    if (nl !== old) {
-      const now = performance.now() / 1000;
-      this.fadingOut.push({ t: Object.assign({}, t, { layer: old, boxes: null }), since: now, freeLayer: old });
-      t.layer = nl; t.fadeIn = now;
     }
   }
 
@@ -412,7 +436,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tCover: s.tCover, tFull: s.tFull, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, throttled: !!this.throttled, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, throttled: !!this.throttled, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -484,7 +508,8 @@ export class Lod {
       if (t.ph) { put(this.facet, t, 0); continue; }
       // a stand-in for finer tiles still on their way draws smooth (facet) under the veil: coarse cubes beside
       // the player read as broken terrain, a soft hazy surface reads as 'still loading'
-      if (t.veil && !fade) { const n = cnt.get(this.facet) || 0; put(this.facet, t, 0); this.facet.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
+      // a preview (bilinear between its samples) draws smooth too: soft distant land, the cubes come with the exact tile
+      if ((t.veil || t.preview) && !fade) { const n = cnt.get(this.facet) || 0; put(this.facet, t, 0); this.facet.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : (far ? this.boxFar : this.box), t, fade);
     }

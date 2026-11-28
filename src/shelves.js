@@ -31,6 +31,18 @@ export function shelfBooks(game, x, y, z) {
 export function placedShelf(game, x, y, z, stack = null) {
   const be = game.blockEntity(x, y, z, 'bookshelf');
   be.items = Array.isArray(stack?.books) ? JSON.parse(JSON.stringify(stack.books)) : [{ id: B.book, n: 3 }]; be.filled = true;
+  shelfLook(game, x, y, z);
+}
+// the plain shelf shows its books: 3 or more the full shelf, 1-2 the partly filled look, none the bare boards
+// (content/enchanting.js bookshelf_0 / bookshelf_1); chiseled shelves keep their own per-book looks
+export const isPlainShelf = (id) => /^bookshelf(_[01])?$/.test(BLOCKS[id]?.name || '');
+export function shelfLookId(n) { return n <= 0 ? B.bookshelf_0 ?? B.bookshelf : n < 3 ? B.bookshelf_1 ?? B.bookshelf : B.bookshelf; }
+export function shelfLook(game, x, y, z) {
+  const cur = game.world?.get?.(x, y, z); if (!isPlainShelf(cur)) return cur;
+  const be = game.blockEntities?.get?.(game.beKey(x, y, z)); if (!be?.filled) return cur;
+  const want = shelfLookId(leafCount({ items: be.items || [] }));
+  if (want !== cur && want !== undefined && game.world.set) game.world.set(x, y, z, want);
+  return want;
 }
 // the books a crafted bookshelf keeps (recipes: 6 planks + 3 books): every book unit taken from the grid, all data kept
 export function shelfFromBooks(books) {

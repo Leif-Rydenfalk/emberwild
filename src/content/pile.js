@@ -125,7 +125,7 @@ for (const [id, name, holds, cap, look, tint, display] of FAMILY_BOXES) {
 // with its 3 books, a generated one is filled with random books on first open or break; breaking drops its books
 // and the shelf itself. The enchanting table counts the books (ui.js enchantScreen).
 import { BLOCKS as BL } from '../blocks.js';
-import { shelfBooks, placedShelf, SHELF_SLOTS } from '../shelves.js';
+import { shelfBooks, placedShelf, SHELF_SLOTS, shelfLook, isPlainShelf } from '../shelves.js';
 if (BN.bookshelf !== undefined) {
   const d = BL[BN.bookshelf];
   d.drop = BN.bookshelf; delete d.dropN; d.display = 'Bookshelf';
@@ -139,13 +139,13 @@ if (BN.bookshelf !== undefined) {
     if (stack && !game.player?.sneak) return false;
     if (!game.ui?.chestScreen) return false;
     const books = shelfBooks(game, x, y, z), slots = [...books, ...new Array(Math.max(0, SHELF_SLOTS - books.length)).fill(null)];
-    game.ui.chestScreen(slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; } });
+    game.ui.chestScreen(slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; shelfLook(game, x, y, z); } });
     return true;
   };
 }
 // taking a shelf down keeps its books in the shelf item (an emptied shelf comes down empty and places empty)
 HOOKS.blockDrop.unshift((game, x, y, z, id) => {
-  if (id !== BN.bookshelf || !game.blockEntities) return undefined;
+  if (!isPlainShelf(id) || !game.blockEntities) return undefined;
   const be = game.blockEntities.get(game.beKey(x, y, z)); if (!be) return undefined;
   const books = (be.items || []).filter(Boolean); be.items = [];
   return { books };

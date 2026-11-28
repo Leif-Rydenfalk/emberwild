@@ -8,6 +8,7 @@ export const EFFECT_NAMES = {
   decay: 'Withering', glow: 'Glow', night_sight: 'Night Sight', water_breath: 'Water Breathing', fire_ward: 'Fire Ward', invis: 'Unseen',
   poison: 'Poison', weakness: 'Weakness', slow_fall: 'Slow Fall', levitation: 'Levitation', hunger: 'Hunger', blindness: 'Blindness',
   gloom: 'Gloom', absorption: 'Absorption', luck: 'Luck', omen: 'Ill Omen', comfort: 'Comfort', nourishment: 'Nourishment',
+  dread: 'Dread', grace: 'Grace',
 };
 // what each one does, in a few words (the inventory panel and the hover)
 export const EFFECT_WHAT = {
@@ -16,6 +17,7 @@ export const EFFECT_WHAT = {
   water_breath: 'breathe underwater', fire_ward: 'fire and lava do not burn', invis: 'hard to see', poison: 'health drains (never below half a heart)',
   weakness: 'hit weaker', slow_fall: 'fall gently', levitation: 'float upwards', hunger: 'hunger drains faster', blindness: 'sight closes in',
   gloom: 'darkness pulses around you', absorption: 'golden hearts taken first', luck: 'better finds', omen: 'raiders will come',
+  dread: 'the dark presses in: the light fails, wounds close slowly', grace: 'a holy place: the dark cannot follow',
 };
 export const BLINK_TICKS = 200;   // the last 10 s
 const roman = (n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][n] || String(n);

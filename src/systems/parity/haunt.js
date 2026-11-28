@@ -12,7 +12,7 @@ import { ABILITIES } from '../../magic/power.js';
 import { essPower } from '../../magic/essence.js';
 import { auraOf, processAt } from '../../magic/aura.js';
 
-export const HAUNT = { base: 0.02, max: 0.45, curve: 1.2, swing: [0.6, 1.4], carryEach: [0, 0.12, 0.22, 0.35], auraEach: 0.08, carryMax: 0.75, place: { dark: 0.6, power: 0.3, process: 0.4 }, special: 0.25, curse: 0.12, levelPow: 2 };
+export const HAUNT = { base: 0.02, max: 0.45, curve: 1.2, swing: [0.6, 1.4], carryEach: [0, 0.12, 0.22, 0.35], auraEach: 0.08, carryMax: 0.75, place: { dark: 0.6, power: 0.3, process: 0.4 }, special: 0.25, curse: 0.12, levelPow: 2, shadow: 0.5 };
 // what you carry: haunted things by tier, other strong-aura things by their power; 1 - prod(1 - s) with a cap
 export function carryScore(stacks) {
   let keep = 1;
@@ -69,7 +69,10 @@ export function hauntCraft(st) {
   try { proc = processAt(g, p.pos.x, p.pos.y, p.pos.z, p, []).s || 0; } catch { proc = 0; }
   let H = strengthOf(carryScore(carried), placeScore(field, proc));
   for (const f of HOOKS.soulCraft || []) H = f(H);   // souls (souls.js) make making luckier too
-  rollBonus(st, H, hauntedCarry(carried) || (field?.dark || 0) > 0.5);
+  // the shadow brought home from evil places (src/magic/dread.js, in the pot): luckier, stranger, a little cursed
+  const shadow = Math.max(0, Math.min(1, p.pot?.shadow || 0));
+  if (shadow > 0) H = strengthOf(H, HAUNT.shadow * shadow);
+  rollBonus(st, H, hauntedCarry(carried) || (field?.dark || 0) > 0.5 || shadow > 0.6);
 }
 // pushed on the first tick, so it runs after aura.js's own craft hook (which sets the stack's essence)
 system({ name: 'parity_haunt', tick(g) { G = g; if (!HOOKS.craft.includes(hauntCraft)) HOOKS.craft.push(hauntCraft); } });

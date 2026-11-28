@@ -174,14 +174,23 @@ vec3 skyAt(vec3 d){
   return c + sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.6);
 }`;
 const CLOUD_F = `
-uniform vec3 top, horizon, sunDir, sunCol, cloudLit, cloudShade; uniform float cfade, golden, flash;
+uniform vec3 top, horizon, sunDir, sunCol, cloudLit, cloudShade; uniform float cfade, golden, flash, ccell, cdrift;
 varying vec3 vW; flat varying float vFace; flat varying float vStorm;
 ${TONE_GLSL}
+${CLOUD_FIELD}
 ${SKY_AT}
 void main(){
   // top 1.0, x sides 0.86, z sides 0.8, underside 0.62 of the way from the shade colour to the lit colour
   float k = vFace < 0.5 ? 1.0 : vFace < 1.5 ? 0.62 : vFace < 2.5 ? 0.86 : 0.8;
-  vec3 c = mix(cloudShade, cloudLit, k);
+  // fluffy, not flat (Leif: soft, volumetric-looking): half-block-stepped value noise over the deck (drifts with it) and
+  // tops that darken toward the cell edge, so each box reads as a rounded puff; the sun-facing sides catch a silver lining
+  vec2 dp = vec2(vW.x + cdrift, vW.z), cp = floor(dp * 2.0) / 2.0;
+  float puff = cfn(cp * 0.21) * 0.6 + cfn(cp * 0.57 + 3.7) * 0.4;
+  k *= 0.86 + 0.28 * puff;
+  if (vFace < 0.5) { vec2 fe = fract(dp / ccell); float edge = min(min(fe.x, 1.0 - fe.x), min(fe.y, 1.0 - fe.y)); k *= 0.82 + 0.18 * smoothstep(0.0, 0.3, edge); }
+  vec3 c = mix(cloudShade, cloudLit, min(k, 1.0));
+  vec3 fn = normalize(cross(dFdx(vW), dFdy(vW)));
+  c += sunCol * max(dot(fn, sunDir), 0.0) * 0.1 * (1.0 - vStorm);
   // the edges of the day light the undersides and the sun-facing sides in orange and pink; lightning flashes
   if (vFace > 0.5 && vFace < 1.5) c += vec3(1.5, 0.55, 0.3) * golden * 0.9;
   c += sunCol * golden * 0.25;
@@ -298,14 +307,44 @@ void main(){
 // pixels a bake instead of every screen pixel every frame (the dome is drawn first, so it shaded the whole
 // screen: 13.8 ms on Leif's M1 at v0.29).
 // Performance / Classic sky: a plain gradient with the sun's glow and disc, per pixel, no bake, no extras
+// Classic+ (v0.54): the gradient and the sun as before, plus the cheap parts of the full sky per pixel (no bake,
+// no render target): golden-hour bands on the sun's side, the blue hour, a horizon haze band, the Milky Way on clear
+// moonless nights (two hashes) and distant rain shafts under storms (one front sample, rain only). ~30 ALU on sky
+// pixels only; every branch is on a uniform, so a clear noon sky costs what the plain gradient did.
 const SKY_SIMPLE_F = `
-uniform vec3 top, horizon, sunDir, sunCol;
+uniform vec3 top, horizon, sunDir, sunCol; uniform float golden, blueHour, night, milky, rain, time;
+uniform vec3 camPos;
 varying vec3 vDir;
+${CLOUD_FIELD}
 ${TONE_GLSL}
+float hsh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
 void main(){
   vec3 d = normalize(vDir); float t = clamp(d.y * 1.6, 0.0, 1.0);
+  vec3 dq = floor(d * 160.0) / 160.0;   // pixel-art sky: ~0.35 degree steps for the patterns
   vec3 c = mix(horizon, top, pow(t, 0.7)); float s = max(dot(d, sunDir), 0.0);
   c += sunCol * (pow(s, 6.0) * 0.35 + pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
+  c += horizon * 0.1 * exp(-max(d.y, 0.0) * 14.0) * (1.0 - night * 0.85);   // haze band over the horizon (aerial perspective)
+  if (golden > 0.01) {   // golden hour: orange / pink / purple bands stacked over the horizon on the sun's side
+    float side = 0.35 + 0.65 * pow(max(dot(normalize(d.xz + 1e-4), normalize(sunDir.xz + 1e-4)), 0.0), 1.5);
+    float h = max(d.y, -0.02);
+    vec3 band = vec3(1.6, 0.62, 0.22) * exp(-h * 14.0) + vec3(1.1, 0.45, 0.62) * exp(-pow((h - 0.12) * 9.0, 2.0)) * 0.8 + vec3(0.42, 0.28, 0.75) * exp(-pow((h - 0.3) * 6.0, 2.0)) * 0.6;
+    c += band * golden * side * 0.55;
+  }
+  if (blueHour > 0.01) c = mix(c, vec3(0.05, 0.09, 0.32) * (0.6 + 0.8 * t), blueHour * 0.55 * smoothstep(-0.05, 0.4, d.y));
+  if (night > 0.01 && milky > 0.01) {   // the Milky Way: a tilted great circle of grainy pixel dust, clear moonless nights
+    float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.5, 0.79))) / 0.16, 2.0));
+    float dust = vn(dq.xz * 38.0 + dq.y * 21.0) * 0.6 + hsh(floor(dq.xz * 300.0)) * 0.4;
+    c += vec3(0.55, 0.55, 0.75) * band * dust * night * (0.05 + 0.12 * milky) * smoothstep(0.0, 0.25, d.y);
+  }
+  if (rain > 0.01 && d.y < 0.3 && d.y > -0.05) {   // distant rain shafts: grey columns under the storms ~900 blocks out
+    float far = stormAt(camPos.xz + normalize(dq.xz + 1e-4) * 900.0);
+    float a = atan(dq.z, dq.x);
+    float col = step(0.5, vn(vec2(a * 9.0, 0.0) + floor(time * 0.05))) * smoothstep(0.3, 0.05, d.y) * smoothstep(-0.05, 0.03, d.y) * smoothstep(0.45, 0.8, far);
+    float streak = 0.75 + 0.25 * hsh(vec2(floor(a * 400.0), floor(d.y * 200.0 + time * 6.0)));
+    c = mix(c, horizon * 0.55, col * 0.6 * streak);
+  }
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
@@ -390,6 +429,7 @@ export class Sky {
     for (const m of [this.sun, this.moon, this.sunGlow, this.moonGlow]) { m.renderOrder = -9; scene.add(m); }
     this._meteor = { t: 0, next: 20 }; this._rainPeak = 0; this._rainbowT = 0;
     this.buildClouds(scene);
+    this.buildBolt(scene);
     this.out = { fog: new THREE.Color(), skyLight: new THREE.Color(), ambient: new THREE.Color(), daylight: 1, keyDir: new THREE.Vector3(0, 1, 0), keyRad: new THREE.Color(), grade: null };
     // stars: fixed points on a sphere, square pixels, no twinkle; the field turns slowly with the time of night
     // dense pixel star field: a scatter, 14 constellation-like clusters, more stars along the milky band, a few
@@ -506,6 +546,7 @@ export class Sky {
     const out = this.out;
     this.u.time.value = performance.now() / 1000;
     const show = dim === 0;
+    this.tickBolt(Math.min(0.1, this._lastT ? this.u.time.value - this._lastT : 0.016));
     this.sun.visible = this.moon.visible = this.sunGlow.visible = show;
     this.u.camPos.value.copy(cam.position);
     this.u.cloudOn.value = show && this.cloudsEnabled !== false ? 1 : 0;
@@ -605,6 +646,13 @@ export class Sky {
     if (dim === 0) out.skyLight.setRGB(...[0, 1, 2].map(i => (sl[i] * 0.55 + hl[i] * SKYK * 0.25) * dl * AMBK * nk));
     else out.skyLight.setRGB(...sl.map(v => v * 0.8));
     L(out.ambient, dim === 0 ? 0.6 : 1.6);
+    // dread (src/magic/dread.js, game.dreadDim 0..~0.6): evil places are dimmer and colder; shading only, gameplay
+    // light untouched; eased so it creeps in rather than switches
+    const dd = this.game?.dreadDim || 0, cur = this._dread || 0, dr = this._dread = cur + (dd - cur) * 0.05;
+    if (dr > 0.005) {
+      out.skyLight.multiplyScalar(1 - 0.75 * dr); out.ambient.multiplyScalar(1 - 0.5 * dr);
+      for (const c of [u.top.value, u.horizon.value, out.fog]) { c.multiplyScalar(1 - 0.55 * dr); c.b *= 1 + 0.15 * dr; }   // a violet-grey cast
+    }
   }
   // Eye adaptation from the light field (no GPU readback, works on phones): a few cells around the eye and
   // along the view (3, 7, 14 blocks) are metered on the terrain's light scale, plus the sky when you look up;
@@ -628,6 +676,7 @@ export class Sky {
     // pitch nights: the eye adapts only a little (no night vision), so the dark stays dark and torches glow
     const nd = this.nightDark(), nightK = this.u.night ? this.u.night.value : 0;
     let eMax = nd === 'pitch' ? 4 - 2.9 * nightK : nd === 'dark' ? 4 - 1.8 * nightK : 4;
+    if (this._dread > 0.005) eMax *= 1 - 0.5 * this._dread;   // under dread the eye will not open: the dark stays dark (src/magic/dread.js)
     // caves (no sky at the eye): the eye barely adapts, so a torch stays a small pool and the dark stays dark
     { const v = world._light ? world._light(cam.position.x, cam.position.y, cam.position.z) : -1; if (v >= 0 && (v >> 4) < 3) eMax = Math.min(eMax, 0.9); }
     const target = Math.min(eMax, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
@@ -691,6 +740,15 @@ export class Sky {
     }
     if (wu.windOff) { wu.windOff.value.copy(u.windOff.value); wu.stormBias.value = u.stormBias.value; wu.cphase.value = u.cphase.value; }
     if (wu.cmask) { wu.cmask.value = u.cmask.value; wu.cdrift.value = u.cdrift.value; wu.ccover.value = u.ccover.value; wu.cy.value = u.cy.value; wu.cshadow.value = u.cloudOn.value > 0.5 && this.cloudStyle !== 'off' ? 0.55 * (1 - 0.5 * (this.weather.rain || 0)) : 0; }
+    // Classic+ lighting tier for the Performance path (world.js cq): Options 'Shadows' off = texel-smooth sky + block
+    // light only, low = + a 4-step contact shadow, high = 8 steps; the adaptive optimizer (perf.js level) sheds it
+    // step by step before pixels go; phones keep the stepped light. stormHere: the front over the camera (cloud shadows)
+    if (wu.cq) {
+      const g = this.game, s = g?.settings || {}, lvl = g?.perf?.adaptOn ? (g.perf.adaptive?.level ?? 0) : 0;
+      const want = { off: 1, low: 2, high: 3 }[s.shadows] ?? 2, shed = lvl >= 6 ? 0 : lvl >= 4 ? 1 : lvl >= 2 ? 2 : 3;
+      wu.cq.value = g?.mobile ? 0 : Math.min(want, shed);
+      if (wu.stormHere) { const c = g?.camera?.position; wu.stormHere.value = c ? Math.min(1, this.frontAt(c.x, c.z)) : 0; }
+    }
     wu.keyDir?.value.copy(o.keyDir); wu.keyRad?.value.copy(o.keyRad);
     wu.skyTop?.value.copy(u.top.value); wu.skyHor?.value.copy(u.horizon.value); wu.fogSun?.value.copy(u.sunCol.value);
   }
@@ -716,6 +774,42 @@ export class Sky {
       return (h(i, j) * (1 - f) + h(i + 1, j) * f) * (1 - g) + (h(i, j + 1) * (1 - f) + h(i + 1, j + 1) * f) * g; };
     const u = this.u, px = (x + u.windOff.value.x) / 2400, pz = (z + u.windOff.value.y) / 2400;
     return Math.max(0, Math.min(1, n(px, pz) * 0.65 + n(px * 2.3 + 7.1, pz * 2.3 + 7.1) * 0.35 + u.stormBias.value - 0.55)) * 1.8;
+  }
+  // Lightning (weather.js emits 'lightning' x, y, z when a bolt strikes near the player): a jagged HDR line from the
+  // cloud base down to the strike with two short branches, drawn for ~0.35 s with a flicker; depth-tested, so the
+  // land hides its foot behind a hill. The sky flash (weather.flash) lights the clouds and the land at the same time.
+  buildBolt(scene) {
+    const N = 48, pos = new Float32Array(N * 2 * 3);
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.boltU = { boltK: { value: 0 }, exposure: this.u.exposure, toneInline: this.u.toneInline };
+    this.bolt = new THREE.LineSegments(g, new THREE.ShaderMaterial({ uniforms: this.boltU, depthWrite: false, transparent: true,
+      vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform float boltK; ${TONE_GLSL} void main(){ gl_FragColor = vec4(ewOut(vec3(5.0, 5.5, 8.0) * boltK), min(1.0, boltK * 2.0)); }` }));
+    this.bolt.frustumCulled = false; this.bolt.visible = false; this.bolt.renderOrder = 2; this.bolt.name = 'lightning'; scene.add(this.bolt);
+    this._boltT = 0; this._boltN = 0;
+  }
+  strike(x, y, z) {
+    if (!this.bolt) return;
+    const P = this.bolt.geometry.attributes.position.array, top = this.u.cy.value - 2, segs = 22;
+    let n = 0, px = x + 0.5, py = top, pz = z + 0.5;
+    const put = (ax, ay, az, bx, by, bz) => { if (n + 6 > P.length) return; P[n++] = ax; P[n++] = ay; P[n++] = az; P[n++] = bx; P[n++] = by; P[n++] = bz; };
+    const branch = (bx, by, bz, len) => { let cx = bx, cy = by, cz = bz, dx = (Math.random() - 0.5) * 6, dz = (Math.random() - 0.5) * 6; for (let i = 0; i < len; i++) { const nx = cx + dx + (Math.random() - 0.5) * 3, ny = cy - 3 - Math.random() * 4, nz = cz + dz + (Math.random() - 0.5) * 3; put(cx, cy, cz, nx, ny, nz); cx = nx; cy = ny; cz = nz; } };
+    const step = (top - y) / segs;
+    for (let i = 0; i < segs; i++) {
+      const t = (i + 1) / segs, nx = x + 0.5 + (Math.random() - 0.5) * 8 * (1 - t) + (x + 0.5 - px) * 0.0, ny = top - step * (i + 1), nz = z + 0.5 + (Math.random() - 0.5) * 8 * (1 - t);
+      put(px, py, pz, nx, ny, nz);
+      if (i === 7 || i === 13) branch(nx, ny, nz, 5);
+      px = nx; py = ny; pz = nz;
+    }
+    this._boltN = n / 3; this.bolt.geometry.setDrawRange(0, this._boltN); this.bolt.geometry.attributes.position.needsUpdate = true;
+    this._boltT = 0.35; this.bolt.visible = true;
+  }
+  tickBolt(dt) {
+    if (this.game?.events && !this._boltHooked) { this._boltHooked = true; try { this.game.events.on('lightning', (x, y, z) => this.strike(x, y, z)); } catch (e) { /* no event bus */ } }
+    if (!this.bolt || this._boltT <= 0) { if (this.bolt) this.bolt.visible = false; return; }
+    this._boltT -= dt;
+    const f = Math.max(0, this._boltT / 0.35), flick = Math.sin(this.u.time.value * 90) > -0.3 ? 1 : 0.35;
+    this.boltU.boltK.value = f * f * flick; this.bolt.visible = this._boltT > 0;
   }
   nightDark() { return this.game?.settings?.nightDark || 'pitch'; }
   // the moon's light by phase (weather.js: 0 full .. 4 new): 1 at full moon, 0 at new moon

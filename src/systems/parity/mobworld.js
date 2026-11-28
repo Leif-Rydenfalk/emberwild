@@ -5,6 +5,7 @@ import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, HOOKS } from '../../registry.js';
 import * as BAL from '../../balance.js';
 import * as EN from '../../enchant.js';   // classic enchanted mob gear, regional difficulty
+import { specialAt } from '../../inhabited.js';   // chunk inhabited time (saved with the world)
 
 // ---------------------------------------------------------------- explosions (the one implementation; entities.explode delegates here)
 // numbers and formulas live in src/balance.js: blastResistance / BLAST_RESISTANCE, explosionRays (1352 surface rays,
@@ -57,11 +58,8 @@ export function rollGear(e, rnd = Math.random, mult = 1, hard = false) {
   applyGear(e);
   return e;
 }
-// the classic special multiplier where a mob spawns (no inhabited-time tracking yet: chunk time counts as 0)
-export function gearMultAt(g) {
-  const diff = g?.rules?.difficultyLevel ?? 2, moon = EN.MOON_BRIGHTNESS[((g?.weather?.moonPhase ?? 0) % 8 + 8) % 8] ?? 0.5;
-  return EN.specialMultiplier(EN.regionalDifficulty(diff, g?.ticks | 0, g?.inhabited | 0, moon));
-}
+// the classic special multiplier where a mob spawns: regional difficulty with the column's inhabited time (src/inhabited.js)
+export const gearMultAt = (g, e) => specialAt(g, e?.pos?.x ?? g?.player?.pos?.x ?? 0, e?.pos?.z ?? g?.player?.pos?.z ?? 0);
 export function gearArmor(e) { let pts = 0, tough = 0; for (const a of e.gear?.armor || []) if (a) { pts += ITEMS[a.id]?.armor?.points || 0; tough += ITEMS[a.id]?.armor?.toughness || 0; } return [pts, tough]; }
 function applyGear(e) {
   const h = e.gear?.hand, base = e.def?.damage || 1, wd = h ? (ITEMS[h.id]?.damage || 0) : 0;
@@ -156,7 +154,7 @@ system({
     const E = g.entities;
     if (installed !== g && E) {
       installed = g; globalThis.__parityTHREE = g.THREE;
-      if (!E.spawn.parityGear) { const s0 = E.spawn.bind(E); E.spawn = (...a) => { const e = s0(...a); if (e && GEARED.test(e.type)) { const m = gearMultAt(g); rollGear(e, Math.random, m, g.rules?.difficultyLevel === 3); e.canPick = Math.random() < GEAR.pickChance * m; } return e; }; E.spawn.parityGear = true; }
+      if (!E.spawn.parityGear) { const s0 = E.spawn.bind(E); E.spawn = (...a) => { const e = s0(...a); if (e && GEARED.test(e.type)) { const m = gearMultAt(g, e); rollGear(e, Math.random, m, g.rules?.difficultyLevel === 3); e.canPick = Math.random() < GEAR.pickChance * m; } return e; }; E.spawn.parityGear = true; }
       if (!E.damage.parityGear) { const d0 = E.damage.bind(E); E.damage = (e, amt, ...r) => { if (e?.gear) { const [pts, t] = gearArmor(e); if (pts) amt = BAL.armorReduce(amt, pts, t); } return d0(e, amt, ...r); }; E.damage.parityGear = true; }
       g.events?.on?.('kill', e => dropGear(g, e, g.lootBonus || 0));
     }
