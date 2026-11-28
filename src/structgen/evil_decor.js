@@ -71,16 +71,20 @@ export function evilGround(plan, cx, cz, r, seed, o = {}) {
     // coherent blotches (coarse cells) over a smooth fall-off: dark patches with living ground between, not an even speckle
     const t = Math.max(0, 1 - Math.max(0, d - inner) / Math.max(1, r - inner)), blot = H(x >> 3, 7, z >> 3, seed + 4401) * 0.5 + H(x >> 4, 8, z >> 4, seed + 4402) * 0.5;
     const p = level * (0.15 + t * 0.85) * (blot < 0.35 ? 0.15 : 0.4 + blot);
-    const g = c.ground(x, z), top = c.get(x, g, z);
-    if (top === SKIP || !turf.has(top)) return;
+    const g = c.ground(x, z), top = c.get(x, g, z);   // (SKIP when the ground block lies in another section: only that one write is skipped there)
     const u = H(x, 9, z, seed + 4403);
-    if (u < p) c.set(x, g, z, pick(ground, x, z, 10));
+    if (top !== SKIP && turf.has(top) && u < p) c.set(x, g, z, pick(ground, x, z, 10));
+    // (no early return on what the ground holds: that read may be SKIP in a neighbouring vertical section; the growth above is soft, on air only, and lanes and floors clear it)
     const v = H(x, 11, z, seed + 4404);
     if (v < p * 0.08) c.soft(x, g + 1, z, pick(bones, x, z, 12));
     else if (v < p * 0.1 && skull) { c.soft(x, g + 1, z, pick(bones, x, z, 13)); c.soft(x, g + 2, z, skull); }
     else if (v < p * 0.115 && fire) c.soft(x, g + 1, z, fire);
-    else if (v < p * 0.2) c.soft(x, g + 1, z, pick(dead, x, z, 14));
-    else if (v < p * 0.21 && log) { const hh = 3 + Math.floor(H(x, 15, z, seed) * 3); for (let q = 1; q <= hh; q++) c.soft(x, g + q, z, log); c.soft(x + 1, g + hh, z, log); c.soft(x, g + hh + 1, z - 1, log); }   // a dead tree
+    else if (v < p * 0.14) c.soft(x, g + 1, z, pick(dead, x, z, 14));
+    else if (v < p * 0.15 && log) { const hh = 3 + Math.floor(H(x, 15, z, seed) * 3); for (let q = 1; q <= hh; q++) c.soft(x, g + q, z, log); }   // a dead tree's trunk
+    // its bare branches: each written from its own column (the root's test replayed), so any cut of the world agrees
+    for (const [ox, oz] of [[-1, 0], [0, 1]]) { const rx = x + ox, rz = z + oz, rd = Math.hypot(rx - cx, rz - cz); if (rd > r || c.wet(rx, rz)) continue;
+      const rt = Math.max(0, 1 - Math.max(0, rd - inner) / Math.max(1, r - inner)), rb = H(rx >> 3, 7, rz >> 3, seed + 4401) * 0.5 + H(rx >> 4, 8, rz >> 4, seed + 4402) * 0.5, rp = level * (0.15 + rt * 0.85) * (rb < 0.35 ? 0.15 : 0.4 + rb), rv = H(rx, 11, rz, seed + 4404);
+      if (rv >= rp * 0.14 && rv < rp * 0.15 && log) { const rg = c.ground(rx, rz), rh = 3 + Math.floor(H(rx, 15, rz, seed) * 3); c.soft(x, rg + rh + (ox ? 0 : 1), z, log); } }
   }), 0);
 }
 

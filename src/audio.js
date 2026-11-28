@@ -21,7 +21,7 @@ import { CaveScape } from './audio/caves.js';
 import { Footwork, feelOf } from './audio/footwork.js';
 import { FarCalls } from './audio/far.js';
 import { startRenderWorker, asyncRenders, requestRender, pooled } from './audio/render.js';
-import { Emitters } from './audio/emitters.js';
+import { Emitters, LIMITS as EMIT_LIMITS } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
 import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from './audio/gait.js';
 import { FOLK_STATE } from './mobs/folk.js';
@@ -29,6 +29,7 @@ import { attachCoverage, watchCoverage } from './audio/coverage.js';
 import { catalogBuffer, CATALOG_FOR_PLAY, CATALOG_FOR_FLAG, CATALOG_FOR_BED, HEARTH } from './audio/catalog.js';
 import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
+import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
@@ -107,6 +108,10 @@ export class Audio {
       this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     });
     if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
+    // the WASM voice mixer (audio/mixer.js, core/src/mixer.rs): when it comes up every sample voice plays in it
+    // (~1000 heard at once, thousands tracked); until then, and wherever AudioWorklet or wasm is missing, the
+    // node-per-voice path below plays them as before
+    step('mixer', () => this.startMixer());
     step('noise', () => { this.bufs = { white: this.noiseBuf('white'), pink: this.noiseBuf('pink'), brown: this.noiseBuf('brown') }; this.noiseBuffer = this.bufs.white; });
     // Chrome starts a context suspended when it is made without a gesture (the last world loads behind the title):
     // resume it on the very first key, click or touch anywhere
@@ -131,6 +136,20 @@ export class Audio {
         if (!requestRender(this.ctx, { kind: 'ir', args: [2, 3.6, 0.66, 0.65] }, put)) put(renderReverbIRBuffer(this.ctx, 2, 3.6, 0.66, 0.65)); });
     }).catch((e) => { this.initErrors.push('synth: ' + (e?.message || e)); }));
     step('expose', () => { this.aether = { renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, renderReverbIRBuffer }; globalThis.__emberwildAudio = this; });
+  }
+  startMixer() {
+    const c = this.ctx; if (!c || this.mixer || this.mixerStarting || !mixerWanted()) return;
+    this.mixerStarting = true;
+    const m = new WasmMixer(c);
+    m.init().then((ok) => {
+      this.mixerStarting = false;
+      if (!ok || this.ctx !== c) { this.mixerFailed = m.failed || 'off'; if (m.failed && !/no AudioWorklet/.test(m.failed)) console.warn('[audio] wasm mixer unavailable, node voices:', m.failed); return; }
+      // outputs: world, near, ambience, ui, music, send A (the room convolvers straight), send B (the probed room)
+      m.connect([this.sfxBus, this.nearBus || this.sfxBus, this.ambBus, this.uiBus, this.musicBus, this.gA ? [this.gA, this.gB] : null, this.verbSend]);
+      this.mixer = m; this.mixBus = new Map([[this.sfxBus, 0], [this.nearBus, 1], [this.ambBus, 2], [this.uiBus, 3], [this.musicBus, 4]]);
+      // the emitters at the mixer's scale: many more loops and one-shots heard, the rest still virtual
+      Object.assign(EMIT_LIMITS, { LOOPS: 48, SHOTS: 192, STARTS: 12 });
+    }).catch((e) => { this.mixerStarting = false; this.mixerFailed = String(e?.message || e); });
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v * MAKEUP; }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
@@ -182,8 +201,10 @@ export class Audio {
     l.length = j;
   }
   take(v, n, end) {
+    if (v.chainN) n += v.chainN;                     // a mixer voice's chain comes with its first synth part
     if (this.total() + n > CAPS[v.prio]) return false;
     if (v.music && this.musicN + n > MUSIC_CAP) return false;
+    if (v.chainN) n -= v.chainN;                     // (chainOf counts its own nodes)
     this.live.push({ end: end + 0.05, n, m: v.music }); this.liveN += n; if (v.music) this.musicN += n;
     if (end > v.end) v.end = end;
     const t = this.total(); if (t > this.peak) this.peak = t;
@@ -213,6 +234,7 @@ export class Audio {
       l.forwardX.setTargetAtTime(fx, t, 0.02); l.forwardY.setTargetAtTime(fy, t, 0.02); l.forwardZ.setTargetAtTime(fz, t, 0.02);
       l.upX.value = 0; l.upY.value = 1; l.upZ.value = 0;
     } else { l.setPosition?.(L.x, L.y, L.z); l.setOrientation?.(fx, fy, fz, 0, 1, 0); }
+    if (this.mixer?.ready) { const v = p.vel || {}; this.mixer.listener(L.x, L.y, L.z, fx, fy, fz, (v.x || 0) * 20, (v.y || 0) * 20, (v.z || 0) * 20); }   // velocity in blocks/s (Doppler)
   }
   setEnv({ cave = 0, under = false }) {
     if (!this.ctx) return;
@@ -226,12 +248,21 @@ export class Audio {
     if (!this.ctx) return null;
     if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') return null;   // a frozen clock: nothing would play, and nothing would ever be freed
     const now = this.ctx.currentTime; this.prune(now);
-    let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0;
-    if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; g *= this.att(pos, maxD, d); if (g < 0.003) return null; }
+    let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0, att = 1;
+    if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; att = this.att(pos, maxD, d); g *= att; if (g < 0.003) return null; }
     const air = !!(pos && o.air && d > 12), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
-    const music = bus === 'music';
-    if (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP)) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
+    const music = bus === 'music', mix = this.mixer?.ready;
+    // the node budget holds for node voices; with the mixer a voice's samples cost no nodes (its synth parts still
+    // do: take() checks them, chain included, when they are made)
+    if (!mix && (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP))) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
     const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
+    if (mix) {
+      // the node chain (panner, air, room send) only if a synth part asks for v.dest; a caller setting v.dest
+      // (a song's own gain) keeps the voice on nodes
+      const A = this, bus0 = v.dest; Object.assign(v, { mix: true, pos, att, maxD, air: !!(pos && o.air), wet: wet ? o.wet : 0, chainN: chain, bus0, _dest: chain ? null : bus0 });
+      Object.defineProperty(v, 'dest', { configurable: true, enumerable: true, get() { if (!this._dest) A.chainOf(this, o.wet); return this._dest; }, set(x) { this._dest = x; this.custom = true; } });
+      return v;
+    }
     if (chain) {
       v.pe = { end: now + 30, n: chain, m: music }; this.live.push(v.pe); this.liveN += chain; if (music) this.musicN += chain;
       let out = v.dest;
@@ -241,6 +272,32 @@ export class Audio {
       v.dest = out;
     }
     return v;
+  }
+  // a mixer voice's node chain, built when a synth part (osc, noise, ring, seq) first plays into it
+  chainOf(v, wetAmt) {
+    const now = this.ctx.currentTime, d = v.d, air = !!(v.air && d > 12), wet = v.wet > 0.01 && this.gA, n = (v.pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
+    let out = v.bus0;
+    if (n) {
+      v.pe = { end: now + 30, n, m: v.music }; this.live.push(v.pe); this.liveN += n; if (v.music) this.musicN += n;
+      if (v.pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, v.pos); p.connect(out); out = p; }
+      if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.max(400, 16000 / (1 + (d - 12) / 12)); lp.connect(out); out = lp; }
+      if (wet) { const wg = this.mk('gain'); wg.gain.value = wetAmt ?? v.wet; out.connect(wg); wg.connect(this.gA); wg.connect(this.gB); }
+    }
+    v._dest = out; v.chainN = 0;
+  }
+  // a recorded or rendered buffer as a mixer voice: the same gain, rate, filter, place, air and room as the node
+  // path, but the mixer keeps the distance, pan, air and Doppler up to date while it plays
+  mixSample(v, t, buf, s) {
+    const m = this.mixer, bus = this.mixBus.get(v.bus0); if (bus === undefined) return false;
+    const params = [[MP.bus, bus], [MP.gain, (s.g ?? 1) * v.g / (v.att || 1)], [MP.rate, s.rate || 1]];
+    if (s.lp) params.push([MP.lp, s.lp]); else if (s.hp) params.push([MP.hp, s.hp]);          // one filter, as the node path
+    let flags = 0;
+    if (v.pos) { flags |= MF.pos | (v.air ? MF.air : 0); params.push([MP.x, v.pos.x], [MP.y, v.pos.y], [MP.z, v.pos.z], [MP.maxD, v.maxD || 32]); }
+    if (v.wet) params.push([MP.sendA, v.wet]);
+    const vid = m.play(buf, { prio: v.prio, flags, at: t, params }); if (!vid) return false;
+    const end = t + (buf.duration || buf.length / (buf.sampleRate || 48000)) / (s.rate || 1) + 0.02; if (end > v.end) v.end = end;
+    this.mixN = (this.mixN || 0) + 1;
+    return true;
   }
   done(v) { if (v?.pe) v.pe.end = Math.max(v.end, this.ctx.currentTime) + 0.05; }
   env(p, t, att, peak, dur, hold) {
@@ -318,6 +375,7 @@ export class Audio {
   // sample: a recorded buffer through an optional filter (src + gain [+ filter])
   sample(v, t, buf, s = {}) {
     if (!buf) return false;
+    if (v.mix && !v.custom && this.mixer?.ready && this.mixSample(v, t, buf, s)) return true;
     const rate = s.rate || 1, dur = (buf.duration || buf.length / (buf.sampleRate || 48000)) / rate, n = 2 + (s.lp || s.hp ? 1 : 0), end = t + dur + 0.02;
     if (!this.take(v, n, end)) return false;
     const src = this.mk('src'), g = this.mk('gain'); src.buffer = buf; src.playbackRate.value = rate; g.gain.value = (s.g ?? 1) * v.g;
@@ -673,7 +731,7 @@ export class Audio {
     let synth = false; try { synth = hasWasmSynth(); } catch {}
     return { kind: 'audio', t: Date.now(), ver: game?.version, state: c?.state, sr: c?.sampleRate, time: +(c?.currentTime ?? 0).toFixed(1), paused: this.paused,
       master: +(this.master?.gain.value ?? 0).toFixed(2), amb: +(this.ambBus?.gain.value ?? 0).toFixed(2), sfx: +(this.sfxBus?.gain.value ?? 0).toFixed(2), music: +(this.musicBus?.gain.value ?? 0).toFixed(2),
-      beds, live: this.liveNodes?.() ?? null, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
+      beds, live: this.liveNodes?.() ?? null, mixer: this.mixer ? { ...this.mixer.report(), plays: this.mixN || 0 } : { ready: false, failed: this.mixerFailed || null }, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
       acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2) },
       samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
       score: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };

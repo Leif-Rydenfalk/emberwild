@@ -94,7 +94,7 @@ export function house(plan, s) {
   if (boarded) plan.op(doorX + ddx, y + 1, doorZ + ddz, doorX + ddx, y + 2, doorZ + ddz, c => { c.soft(doorX + ddx, y + 2, doorZ + ddz, P.W.fence); });
   // every house keeps a reachable door (Leif): late pass, after fences, wings, yards and vegetation: the door itself, and the
   // two cells outside it (and the cell inside) free and two high, so nothing built later walls it in
-  if (!boarded) plan.op(doorX - 2, y + 1, doorZ - 2, doorX + 2, y + 3, doorZ + 2, c => {
+  if (!boarded) plan.op(doorX - 2, y, doorZ - 2, doorX + 2, y + 3, doorZ + 2, c => {
     for (let q = 1; q <= 2; q++) {
       c.set(doorX, y + q, doorZ, living ? DOOR(ddx ? 1 : 0, q - 1) : 0);
       for (const t of [1, 2]) c.set(doorX + ddx * t, y + q, doorZ + ddz * t, 0);
@@ -156,7 +156,7 @@ export function house(plan, s) {
         for (const c0 of run.cells) keep.push(c0);
         const px = run.az !== 0 ? 1 : 0, pz = run.ax !== 0 ? 1 : 0;   // across the run
         keep.push([sx - run.ax, sz - run.az], [sx - run.ax + px, sz - run.az + pz], [sx - run.ax - px, sz - run.az - pz], [sx + px, sz + pz], [sx - px, sz - pz]);   // the foot of the stairs and its sides stay clear
-        keepNext = run.cells.slice(fh - 3).concat([run.landing]); doorsNext = [run.landing];
+        keepNext = run.cells.slice().concat([run.landing]); doorsNext = [run.landing];   // the floor above opens over the whole run
       } else { doors.push(ladder); keepNext = [ladder]; doorsNext = [ladder]; }
     }
     if (f === 0 && s.cellar && ix1 - ix0 >= 2 && iz1 - iz0 >= 2) doors.push([ix1, iz0]);
@@ -179,7 +179,7 @@ export function house(plan, s) {
         R.cells.forEach(([cx2, cz2], i) => {
           const k = i + 1;
           c.set(cx2, fy + k, cz2, st + R.dir);                         // the step (the last one set in the upper floor's plane)
-          for (let q = fy + k + 1; q <= fy + fh + 2 && q <= fy + k + 2; q++) c.set(cx2, q, cz2, 0);   // headroom over every step (holes through the floor above)
+          for (let q = fy + k + 1; q <= fy + fh + 2 && q <= fy + k + 3; q++) c.set(cx2, q, cz2, 0);   // headroom over every step: a walker 1.8 high climbing half-steps needs three clear above each (holes through the floor above)
           for (let q = fy + 1; q < fy + k; q++) c.set(cx2, q, cz2, k === fh ? P.plank(cx2, q, cz2) : 0);   // open under the run, a post under the top step
         });
         c.set(R.landing[0], fy + fh + 1, R.landing[1], 0); c.set(R.landing[0], fy + fh + 2, R.landing[1], 0);

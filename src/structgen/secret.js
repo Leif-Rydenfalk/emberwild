@@ -75,7 +75,7 @@ export function secretWays(plan, P, story, rng, o = {}) {
         exit = [ex, T.ground(ex, ez) + 1, ez];
       }
     }
-    const targets = [[mid[0], y, mid[1]]]; if (inside(rx, rz, 6)) targets.push([rx, y, rz]); if (exit) targets.push([exit[0], y, exit[2]]);
+    const targets = [[mid[0], y, mid[1]]]; if (inside(rx, rz, 6)) targets.push([rx - side[0] * 2, y, rz - side[1] * 2]); if (exit) targets.push([exit[0], y, exit[2]]);
     under(plan).push({ name: 'secret_way', entry: [da.in[0], a.cy, da.in[1]], targets });
     secrets.push({ from: ca, to: cb, y, armoury: inside(rx, rz, 6) ? (hoard ? 'hoard' : 'armoury') : null, exit });
   }

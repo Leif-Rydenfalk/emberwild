@@ -58,6 +58,10 @@ export const SCREEN_SOUNDS = {
 // kitchen events (game.events.emit('kitchen', kind, [x,y,z])) -> game.audio.sfx names
 export const KITCHEN_SOUNDS = { chop: 'chop', sizzle: 'fuse', stir: 'swim', simmer: 'bubble', pour: 'splash', serve: 'pop', plate: 'place', done: 'pop', burnt: 'fizz', crunch: 'eat', feast: 'ui_confirm', plant: 'place', compost: 'step_leaves' };
 export const DEFAULT_SCREEN = [[['ui_tick', 1, 1]], [['ui_tick', 0.85, 0.8]]];
+// water builder (ambientfx.js dive / surface): the sfx names it plays, mapped onto what exists today. Music/ambience
+// builder: point these at real sounds when they land - dive = a heavy plunge (deep splash + a low thump, bubbles
+// trailing off), surface = a breaking-surface gasp with dripping, bubble = one small bubble popping near the ear
+export const WATER_SOUNDS = { dive: 'splash', surface: 'swim', bubble: 'pop' };
 
 // ---------------------------------------------------------------- events
 // every game event and what it sounds like ('-' with a reason when it is the result of a sound already made)

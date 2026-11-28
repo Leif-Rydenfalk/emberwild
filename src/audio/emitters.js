@@ -128,6 +128,11 @@ export class Emitters {
       let b = this.beds.get(e.key);
       if (!b) {
         let buf = sp.cat ? A.catalogBuffer?.(sp.cat) : null; if (!buf && sp.sample && A.bank?.has(sp.sample)) buf = A.bank.pick(sp.sample); if (!buf) continue;
+        const mb = A.mixer?.ready ? A.mixer.bed(buf, { bus: 'amb', pos: e, rate: (sp.rate || 1) * (0.96 + Math.random() * 0.08), lp: sp.lp || 8000, gain: 0.0001, offset: Math.random() * Math.max(0, (buf.duration || 2) - 0.5) }) : null;
+        if (mb) { b = { src: mb.src, f: mb.filt, g: mb.gain, wg: mb.wg, pan: mb.pan, norm: A.loudnessNorm ? A.loudnessNorm(buf) : 1, mix: true }; this.beds.set(e.key, b); }   // a WASM mixer voice (audio/mixer.js): no nodes
+      }
+      if (!b) {
+        let buf = sp.cat ? A.catalogBuffer?.(sp.cat) : null; if (!buf && sp.sample && A.bank?.has(sp.sample)) buf = A.bank.pick(sp.sample); if (!buf) continue;
         A.prune(t); if (A.total() + 5 > 56) continue;
         A.bedN += 5;
         const src = A.mk('src'), f = A.mk('filter'), g = A.mk('gain'), pan = A.mk('panner'), wg = A.mk('gain');
@@ -143,7 +148,7 @@ export class Emitters {
       b.f.frequency.setTargetAtTime(Math.min(sp.lp || 8000, o.lp / (1 + e.d / 30)), t, 0.4);
       b.wg.gain.setTargetAtTime(e.wet * 0.8, t, 0.6);
     }
-    for (const [k, b] of this.beds) if (!keep.has(k)) { b.g.gain.setTargetAtTime(0.0001, t, 0.5); try { b.src.stop(t + 2.5); } catch {} this.beds.delete(k); A.later(t + 2.6, () => { A.bedN = Math.max(0, A.bedN - 5); }); }
+    for (const [k, b] of this.beds) if (!keep.has(k)) { b.g.gain.setTargetAtTime(0.0001, t, 0.5); try { b.src.stop(t + 2.5); } catch {} this.beds.delete(k); if (!b.mix) A.later(t + 2.6, () => { A.bedN = Math.max(0, A.bedN - 5); }); }
   }
   // one-shots by their rates (gusts for leaves and grass, the field's strength for magic and evil)
   shots(game, list, dt) {

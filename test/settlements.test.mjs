@@ -97,9 +97,10 @@ test('walkable homes: every upper-floor bed is reached from the door without bre
       const reach = walk(sk, [out[0], oy, out[2]], 6000, [h.x0 - 4, h.y - 4, h.z0 - 4, h.x1 + 4, h.y + 20, h.z1 + 4]);
       if (!reach.has(inside.join(','))) { doorsBad++; if (ex.length < 4) ex.push(['door', id, dx, h.y, dz, BLOCKS[sk.get(dx + dd[0], h.y, dz + dd[1])]?.name, BLOCKS[sk.get(dx + dd[0], h.y + 1, dz + dd[1])]?.name]); continue; }
       if (h.floors < 2) continue;
+      const inReach = walk(sk, inside, 20000, [h.x0, h.y - 2, h.z0, h.x1, h.y + 24, h.z1]);   // the house itself, from the cell inside the door
       // every bed block in the house above the ground floor
       for (const [k, v] of sk.m) { if (!(BED[0].includes(v) || BED[1].includes(v) || BLOCKS[v]?.bedPart !== undefined)) continue; const [x, y, z] = dec(k); if (x < h.x0 || x > h.x1 || z < h.z0 || z > h.z1 || y <= h.y + 1 || y > h.y + h.floors * (h.fh || 4) + 1) continue; beds++;
-        let ok = false; for (const [a, c] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (reach.has([x + a, y, z + c].join(',')) || reach.has([x + a, y + 1, z + c].join(','))) ok = true;
+        let ok = false; for (const [a, c] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) if (inReach.has([x + a, y, z + c].join(',')) || inReach.has([x + a, y + 1, z + c].join(','))) ok = true;
         if (!ok) { unreachable++; if (ex.length < 8) ex.push(['bed', id, x, y, z, h.type]); } }
     }
   }

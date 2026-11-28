@@ -262,6 +262,10 @@ export class Ambience {
     if (!buf && o.synth) { buf = A.buf(o.synth); synth = true; }    // the base layer never waits for a download
     if (!buf) return null;                        // not loaded yet: silence
     const positional = !!o.pos, n = (positional ? 4 : 3) - (o.nofilt ? 1 : 0);
+    if (A.mixer?.ready) {     // the WASM mixer (audio/mixer.js): the same chain as one mixer voice, no nodes; the params below drive it
+      const mb = A.mixer.bed(buf, { bus: 'amb', pos: positional ? o.pos : null, rate: (o.rate || 1) * (0.97 + R() * 0.06), lp: o.nofilt ? 0 : (o.f || 8000), gain: 0.0001, offset: R() * Math.max(0, (buf.duration || 2) - 0.5), loopEnd: buf.duration_ || 0 });
+      if (mb) return { kind, n: 0, gain: mb.gain, filt: o.nofilt ? null : mb.filt, pan: mb.pan, srcs: [mb.src], target: 0, zeroAt: c.currentTime, sample: name, synth, cat: o.cat || null, norm: loudnessNorm(buf), bufId: o.buf ? (o.buf.id || o.buf) : null, mix: true };
+    }
     if (!A.bedAlloc(n)) return null;
     const gain = A.mk('gain'); gain.gain.value = 0.0001;
     const src = A.mk('src'); src.buffer = buf; src.loop = true; src.playbackRate.value = (o.rate || 1) * (0.97 + R() * 0.06);

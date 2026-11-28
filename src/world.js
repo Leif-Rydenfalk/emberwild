@@ -676,18 +676,20 @@ void main() {
   }
   float alpha = t.a * alphaMul;
   // ---- water surface (water builder): waves, foam, Fresnel sky + sun glint, flow; from below Snell's window ----
-  if (an > 1.5 && an < 2.5 && Nf.y > 0.3) {
+  if (an > 1.5 && an < 2.5 && abs(Nf.y) > 0.3) {
+    vec3 Nu = Nf.y < 0.0 ? -Nf : Nf;   // Nf faces the camera; the surface normal here always points up
     // flow: a sloped surface runs downhill (its normal leans that way); flat water runs with the wind
-    float slope = 1.0 - smoothstep(0.985, 1.0, Nf.y);
-    vec2 flow = slope > 0.0 ? normalize(Nf.xz + vec2(1e-4)) * 1.6 : vec2(0.0);
+    float slope = 1.0 - smoothstep(0.985, 1.0, Nu.y);
+    vec2 flow = slope > 0.0 ? normalize(Nu.xz + vec2(1e-4)) * 1.6 : vec2(0.0);
     // roughness: open deep sea is rough (big wind waves), a shallow pond or a river edge calm
     float rough = clamp(vWater.x * 1.3, 0.0, 1.0) * smoothstep(0.03, 0.4, vWater.y) * (0.45 + 0.55 * windStr);
-    vec2 sl = waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
-    vec3 wn = normalize(mix(vec3(-sl.x, 1.0, -sl.y), Nf, slope * 0.5));
+    vec2 sl = CLASSIC_OFF ? waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope) : vec2(0.0);   // Classic: flat (no taps)
+    vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
+    vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
     // the wave slope shades the surface itself a little (crests toward the sun brighten, troughs darken), which reads as
     // the refracted floor wobbling under the waves without a scene copy
-    c *= 1.0 + dot(wn.xz, keyDir.xz) * 0.35 * sunVis + (wn.y - 1.0) * 1.2;
+    c *= 1.0 + dot(wv0.xz, keyDir.xz) * 0.35 * sunVis + (wv0.y - 1.0) * 1.2;
     if (CLASSIC_OFF && (vWater.x < 0.35 || slope > 0.0)) {
       // shore foam: lines rolling in toward the beach over the wave field, a wet white line at the sand; whitewater
       // where the surface slopes (rapids, falls); all lit like a white surface
@@ -703,7 +705,7 @@ void main() {
     if (cameraPosition.y > vWorld.y) {
       // from above: Fresnel reflection of the dome and a sun glint path whose width follows the roughness
       // (open sea: a broad glittering path, a pond: a sharp dot); Classic keeps a flat-normal sky Fresnel only
-      vec3 nR = CLASSIC_OFF ? wn : Nf;
+      vec3 nR = CLASSIC_OFF ? wn : Nu;
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
       float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
       vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV);
@@ -1338,10 +1340,10 @@ export class World {
       if (this.lvOn) { g.setAttribute('tile', new THREE.BufferAttribute(p.tile || new Uint16Array(p.v).fill(65535), 1, false)); g.setAttribute('ls', new THREE.BufferAttribute(new Uint16Array(p.v).fill(slot ?? 0), 1, false)); }
       g.setIndex(this.indexFor(p.v / 4)); g.setDrawRange(0, (p.v / 4) * 6);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, 8, 8), 14);
-      const mesh = new THREE.Mesh(g, this.mats[part]);
-      mesh.position.set(cx * 16, cy * 16, cz * 16); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;
-      meshes.push(mesh);
+      for (const mesh of this.meshesFor(g, part, p)) {   // trans: water (depth) and/or glass (blend) meshes on one geometry
+        mesh.position.set(cx * 16, cy * 16, cz * 16); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+        meshes.push(mesh);
+      }
     }
     // swap in the same frame: the new override goes in before the old one (or the group's range) goes out
     for (const m of meshes) this.group.add(m);
@@ -1688,11 +1690,11 @@ export class World {
       g.setIndex(this.indexFor(p.v / 4));
       g.setDrawRange(0, (p.v / 4) * 6);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(16, (m.y0 + m.y1) / 2 - m.baseY, 16), Math.sqrt(512 + hy * hy) + 1);
-      const mesh = new THREE.Mesh(g, this.mats[part]);
-      mesh.position.set(m.gx * 2 * CW, m.baseY, m.gz * 2 * CW);
-      mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-      if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;   // leaves after opaque terrain
-      this.group.add(mesh); grp.meshes.push(mesh);
+      for (const mesh of this.meshesFor(g, part, p)) {   // trans: water (depth) and/or glass (blend) meshes on one geometry
+        mesh.position.set(m.gx * 2 * CW, m.baseY, m.gz * 2 * CW);
+        mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+        this.group.add(mesh); grp.meshes.push(mesh);
+      }
     }
     // section ranges for instant edits; overrides older than this re-mesh go, newer ones stay on top
     grp.secr = {};
@@ -2073,11 +2075,27 @@ export class World {
     }
     return n;
   }
+  // the meshes that draw one part's geometry (water builder): opaque and cutout one each (leaves after the opaque
+  // terrain); the translucent buffer becomes a depth-writing 'water' mesh and/or a blending 'trans' mesh (glass,
+  // portals, ice; drawn after the water) by what it holds - fx.y is the anim id, water = 2 - sharing the geometry
+  meshesFor(g, part, p) {
+    if (part !== 'trans') { const m = new THREE.Mesh(g, this.mats[part]); if (part === 'cutout') m.renderOrder = 1; return [m]; }
+    const fx = p.fx; let water = false, other = false;
+    for (let i = 1; i < fx.length && !(water && other); i += 2) { if (fx[i] === 2) water = true; else other = true; }
+    if (water && !g.attributes.wf) {   // instant-edit meshes (mesh-js.js) carry no shore/depth: calm, 3 deep, far from shore until the worker's mesh lands
+      const wf = new Uint8Array(p.v * 2); for (let i = 0; i < wf.length; i += 2) { wf[i] = 200; wf[i + 1] = 51; }
+      g.setAttribute('wf', new THREE.BufferAttribute(wf, 2, false));
+    }
+    const out = [];
+    if (water) { const m = new THREE.Mesh(g, this.mats.water); m.renderOrder = 2; out.push(m); }
+    if (other || !water) { const m = new THREE.Mesh(g, this.mats.trans); m.renderOrder = 3; out.push(m); }
+    return out;
+  }
   // triangles in the world meshes (all loaded columns, before frustum culling)
   triangles() {
-    const t = { opaque: 0, cutout: 0, trans: 0, meshes: 0 };
+    const t = { opaque: 0, cutout: 0, trans: 0, water: 0, meshes: 0 };
     for (const g of this.groups.values()) for (const m of g.meshes) {
-      const k = m.material === this.mats.opaque ? 'opaque' : m.material === this.mats.cutout ? 'cutout' : 'trans';
+      const k = m.material === this.mats.opaque ? 'opaque' : m.material === this.mats.cutout ? 'cutout' : m.material === this.mats.water ? 'water' : 'trans';
       t[k] += m.geometry.drawRange.count / 3; t.meshes++;
     }
     return t;
@@ -2085,7 +2103,7 @@ export class World {
   // memory actually held by loaded block data (bytes), and what flat 16-bit sections would take
   memory() {
     let b = 0, n = 0; for (const c of this.chunks.values()) for (const s of c.secs.values()) { b += s.bytes(); n++; }
-    let meshes = 0; for (const g of this.groups.values()) for (const m of g.meshes) { const a = m.geometry.attributes; meshes += a.position.array.byteLength + a.uv.array.byteLength + a.lt.array.byteLength + a.fx.array.byteLength; }
+    let meshes = 0; const seenG = new Set(); for (const g of this.groups.values()) for (const m of g.meshes) { if (seenG.has(m.geometry)) continue; seenG.add(m.geometry); const a = m.geometry.attributes; meshes += a.position.array.byteLength + a.uv.array.byteLength + a.lt.array.byteLength + a.fx.array.byteLength; }   // water + glass meshes share one geometry
     return { bytes: b, sections: n, flat: n * 8192, columns: this.chunks.size, meshBytes: meshes };
   }
 }

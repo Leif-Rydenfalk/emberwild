@@ -245,13 +245,13 @@ export function enclosure(plan, cx, cz, R, S, salt, gaps = [], o = {}) {
     for (let k = 0; k < steps; k++) {
       const a = k / steps * 6.283, x = Math.round(cx + Math.cos(a) * R), z = Math.round(cz + Math.sin(a) * R);
       if (last && last[0] === x && last[1] === z) continue; last = [x, z];
-      if (x < c.x0 || x > c.x1 || z < c.z0 || z > c.z1 || gapAt(a) || c.wet(x, z)) continue;
+      if (gapAt(a) || c.wet(x, z)) continue;   // (no clip test here: a point's writes clip themselves, so every cut agrees)
       const g = c.ground(x, z), u = H(x, 161, z, salt), pillar = k % 9 === 0;
       for (let q = g + 1; q <= g + 4; q++) { const v = c.get(x, q, z); if (v > 0 && CLEAR().has(v)) c.set(x, q, z, 0); }
       if (kind === 'palisade') { const hh = 3 + (u < 0.3 ? 1 : 0); for (let q = 1; q <= hh; q++) if (S.living || H(x, q, z, salt) > 0.3) c.set(x, g + q, z, q === hh ? S.fence : S.log); }
       else if (kind === 'lowwall') { c.set(x, g + 1, z, S.wall); if (pillar) { c.set(x, g + 1, z, S.trim(x, g + 1, z)); c.set(x, g + 2, z, S.wall); if (k % 18 === 0) c.set(x, g + 3, z, S.lamp || 0); } else if (u < 0.3 && S.hedge) c.set(x, g + 2, z, S.hedge); }
       else if (kind === 'brick') { for (let q = 1; q <= 3; q++) c.set(x, g + q, z, pillar ? S.trim(x, g + q, z) : (S.living || H(x, q, z, salt) > 0.15) ? S.stone(x, g + q, z) : 0); c.set(x, g + 4, z, pillar ? (k % 18 === 0 && S.lamp ? S.lamp : S.trim(x, g + 4, z)) : (u < 0.5 ? S.wall : 0)); }
-      else { const hh = 2 + (u < 0.5 ? 1 : 0); for (let q = 1; q <= hh; q++) c.set(x, g + q, z, q === hh && u < 0.4 ? (S.cage || S.fence) : S.log); if (pillar) c.set(x, g + hh + 1, z, S.skull || S.fence); else if (u > 0.85 && S.bones.length) c.soft(x + 1, g + 1, z, pickAt(S.bones, x, 1, z, salt)); if (k % 14 === 7) { c.set(x, g + hh + 1, z, S.banner(Math.abs(Math.cos(a)) < 0.7)); } }
+      else { const hh = 2 + (u < 0.5 ? 1 : 0); for (let q = 1; q <= hh; q++) c.set(x, g + q, z, q === hh && u < 0.4 ? (S.cage || S.fence) : S.log); if (pillar) c.set(x, g + hh + 1, z, S.skull || S.fence); else if (u > 0.85 && S.bones.length) c.soft(x, g + hh + 1, z, pickAt(S.bones, x, 1, z, salt)); if (k % 14 === 7) { c.set(x, g + hh + 1, z, S.banner(Math.abs(Math.cos(a)) < 0.7)); } }
     }
   }, 1);
   // gates at the gaps
@@ -282,10 +282,10 @@ export function graveyard(plan, x0, z0, x1, z1, S, salt) {
     for (let q = g + 1; q <= g + 2; q++) { const v = c.get(x, q, z); if (v > 0 && CLEAR().has(v)) c.set(x, q, z, 0); }
     if (edge) { if ((x + z) % 7 === 3) return; c.soft(x, g + 1, z, S.peasant ? S.fence : S.wall); return; }
     if (S.evil && H(x, 172, z, salt) < 0.5) c.set(x, g, z, pickAt(S.ground, x, 173, z, salt) || B.coarse_dirt);
-    if ((x - x0) % sp === 1 && (z - z0) % 3 === 1 && H(x, 174, z, salt) < 0.85) {
-      c.soft(x, g + 1, z, S.evil && H(x, 175, z, salt) < 0.4 ? (S.skull || stone) : stone);
-      if (S.evil && H(x, 176, z, salt) < 0.35) { c.set(x, g, z + 1, 0); c.set(x, g - 1, z + 1, pickAt(S.bones, x, 3, z, salt) || B.dirt); }   // an opened grave
-      else c.set(x, g, z + 1, B.coarse_dirt ?? B.dirt);
+    const stoneAt = (a, b2) => (a - x0) % sp === 1 && (b2 - z0) % 3 === 1 && H(a, 174, b2, salt) < 0.85;
+    if (stoneAt(x, z)) c.soft(x, g + 1, z, S.evil && H(x, 175, z, salt) < 0.4 ? (S.skull || stone) : stone);
+    else if (z > z0 + 1 && stoneAt(x, z - 1)) {   // the mound before the stone (its own column): opened by the dark now and then
+      if (S.evil && H(x, 176, z - 1, salt) < 0.35) { c.set(x, g, z, 0); c.set(x, g - 1, z, pickAt(S.bones, x, 3, z, salt) || B.dirt); } else c.set(x, g, z, B.coarse_dirt ?? B.dirt);
     } else if (!S.evil && H(x, 177, z, salt) < 0.08) c.soft(x, g + 1, z, pickAt(S.flowers, x, 178, z, salt));
   }), 2);
   // the one grave that tells a story: a row cell near the middle, its stone forced (lore markers must sit on a block)

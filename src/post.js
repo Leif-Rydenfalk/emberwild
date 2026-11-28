@@ -134,10 +134,30 @@ const GRADE = {
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays, exposure;
-uniform float sat, con, mid, lift, gain, gam, portalT, time;
+uniform float sat, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed;
 uniform vec3 sunTint, warm, cool, wb;
 varying vec2 vUv;
 float luma(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+float h21(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+// water builder: the picture seen through water sways a little (two slow sines, stronger toward the edges); after
+// surfacing, drops run down the lens: a few columns, each a lens that bends the picture and catches a highlight
+vec2 waterLens(vec2 uv, inout float hl){
+  if (uwT > 0.002) {
+    vec2 e = (uv - 0.5) * vec2(aspect, 1.0); float r = length(e);
+    uv += vec2(sin(uv.y * 9.0 + time * 1.7) * 0.6 + sin(uv.y * 23.0 - time * 2.9) * 0.4, sin(uv.x * 11.0 - time * 2.1) * 0.6 + cos(uv.x * 19.0 + time * 1.3) * 0.4) * 0.0035 * uwT * (0.5 + r);
+  }
+  if (drip > 0.002) {
+    float cols = 14.0, cx = floor(uv.x * cols * aspect), fx = fract(uv.x * cols * aspect) - 0.5;
+    float seed = h21(vec2(cx, dripSeed)), on = step(0.55, seed);
+    float fall = (1.0 - drip) * (1.0 - drip) * (1.4 + seed * 1.2);   // the drop's head slides down as drip decays
+    float head = 1.0 - fall * (0.6 + 0.4 * h21(vec2(cx, dripSeed + 3.0)));
+    float w = 0.16 + 0.1 * seed, dy = uv.y - head;
+    float body = on * (1.0 - smoothstep(0.0, w, abs(fx))) * (smoothstep(-0.03, 0.0, dy) * (1.0 - smoothstep(0.0, 0.45, dy)) * 0.6 + (1.0 - smoothstep(0.0, 0.05, abs(dy))));
+    uv += vec2(fx, dy) * body * 0.06 * drip;
+    hl += body * drip * 0.12;
+  }
+  return uv;
+}
 vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 void main(){
   // portal travel (portalT > 0): the picture twists toward the centre and ripples outward, the colour channels pull
@@ -150,14 +170,15 @@ void main(){
     suv = tw + (vUv - 0.5) * sin(r * 9.0 - time * 2.2) * 0.004 * portalT;
     vec2 ca = (vUv - 0.5) * 0.004 * portalT;
     c = vec3(texture2D(tDiffuse, suv + ca).r, texture2D(tDiffuse, suv).g, texture2D(tDiffuse, suv - ca).b);
-  } else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
+  } else if (uwT > 0.002 || drip > 0.002) { float hl = 0.0; suv = waterLens(vUv, hl); c = texture2D(tDiffuse, suv).rgb * (1.0 + hl); }   // water builder: sway under water, drops after surfacing
+  else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
   if (bloomOn > 0.5) c += texture2D(tBloom, suv).rgb;
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
   // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)
   float L = luma(c);
   c *= mix(cool, warm, smoothstep(0.03, 0.5, L));
-  if (underwater > 0.5) c *= vec3(0.86, 0.97, 1.05);
+  if (uwT > 0.002) { vec2 e = (vUv - 0.5) * vec2(aspect, 1.0); c *= mix(vec3(1.0), vec3(0.8, 0.95, 1.06) * (1.0 - 0.35 * smoothstep(0.45, 1.1, length(e))), uwT); }   // under water: cool cast, the edges of the mask darken (water builder)
   c = pow(aces(c), vec3(1.0 / 2.2));                          // filmic tonemap, then sRGB
   // film grade (display): lift / gamma / gain, a gentle S-curve around mid grey
   c = gain * (c + lift * (1.0 - c));
@@ -239,6 +260,10 @@ export class Post {
     const fr = this._fear = (this._fear || 0) + ((this.fear || 0) - (this._fear || 0)) * 0.04;
     if (fr > 0.005) { u.sat.value *= 1 - 0.55 * fr; u.vignette.value = Math.max(u.vignette.value, 0.22) + 0.3 * fr; u.con.value = Math.min(0.6, u.con.value + 0.08 * fr); }
     u.aspect.value = aspect; u.underwater.value = underwater ? 1 : 0;
+    // water builder: eased under-water amount (the sway fades in over ~0.3 s); surfacing starts the lens drips (ambientfx
+    // sets post.drip = 1 and a new seed), which run out over ~2 s
+    u.uwT.value += ((underwater ? 1 : 0) - u.uwT.value) * 0.12; if (u.uwT.value < 0.002) u.uwT.value = 0;
+    if (this.drip > 0) { u.drip.value = this.drip; u.dripSeed.value = this.dripSeed || 0; this.drip = Math.max(0, this.drip - 1 / 120); } else u.drip.value = 0;
     // portal travel: main.js sets post.portal = 1 while the player stands in a portal (0 otherwise); eased both ways
     // (or, with post.game set, read straight from the player's portal timer: 0..80 ticks standing in the gate)
     const pt = this.portal ?? (this.game?.player?.portalTime ? Math.min(1, this.game.player.portalTime / 40) : 0);

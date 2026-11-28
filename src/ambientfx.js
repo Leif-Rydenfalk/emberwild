@@ -21,6 +21,7 @@ import { SERVICES } from './registry.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
+import { WATER_SOUNDS } from './audio/coverage.js';   // water builder: dive / surface / bubble sfx names
 export const MIN_D = 3, AMBIENT_CAP = 260;   // no ambient particle within 3 blocks of the eye; at most 260 at once (full rate)
 
 const C = (hex) => new THREE.Color(hex);
@@ -32,6 +33,7 @@ const WINGS = { meadow: [0xf0a030, 0xf8e060, 0xffffff, 0xd8603a], forest: [0x4a7
 export class AmbientFX {
   constructor(game) {
     this.game = game; this.t = 0; this.step = 0;
+    this.wasUnder = false; this.bubbleT = 0;   // water builder: head-under-water edge (dive / surface), bubble timer
     this.leafIds = new Set(); this.lightIds = new Set(); this.refresh();
     this._c = new THREE.Color();
     this.env = { magic: 0, evil: 0, polarity: 0, t: 0 }; this.creepyT = 30 + Math.random() * 60; this.events = [];
@@ -140,6 +142,37 @@ export class AmbientFX {
       const inWater = BLOCKS[w.get(Math.floor(px), Math.floor(py + 0.1), Math.floor(pz))]?.liquid;
       if (inWater) P.burst?.(px, py + 0.2, pz, 0xb8d4f0, Math.ceil(4 * R), 0.08);
     }
+    this.diving(dt, R, n);
+  }
+  // diving and surfacing (water builder): when the head goes under, a splash ring at the surface and a plume of
+  // bubbles sinking with you then rising; when it comes up, a smaller splash, drops running down the lens (post.js
+  // drip) and a surface sound; under water a trickle of bubbles rises from the mouth and pops at the surface.
+  // These are not ambient particles (no flag 4): they live right at the eye and are not near-killed.
+  diving(dt, R, n) {
+    const g = this.game, P = g.particles, w = g.world, p = g.player, rnd = Math.random;
+    const under = !!p.headInWater, px = p.pos.x, py = p.pos.y, pz = p.pos.z, hy = py + p.eye;
+    const surfaceAbove = () => { let sy = Math.floor(hy); for (let k = 0; k < 4 && BLOCKS[w.get(Math.floor(px), sy, Math.floor(pz))]?.liquid; k++) sy++; return sy - 0.125; };   // top of the water column over the head
+    const col = (hex, k = 1) => this._c.setHex(hex).multiplyScalar(k).clone();
+    if (under !== this.wasUnder) {
+      this.wasUnder = under;
+      const surf = surfaceAbove(), speed = Math.min(1, Math.abs(p.vel.y) * 2.5);
+      if (under) {
+        P.burst?.(px, surf + 0.04, pz, 0xd8ecff, Math.ceil((10 + speed * 24) * R), 0.1 + speed * 0.2);
+        for (let k = n(14 + speed * 30); k-- > 0;) P.add(px + (rnd() - 0.5) * 0.9, hy - rnd() * 1.4, pz + (rnd() - 0.5) * 0.9, (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.04, (rnd() - 0.5) * 0.02, col(0xe8f6ff, 1.1), 0.7 + rnd() * 1.3, 0.03 + rnd() * 0.04, null, -0.2, 0);
+        g.audio?.sfx?.(WATER_SOUNDS.dive, { size: 1.5 + speed * 2 });
+      } else {
+        P.burst?.(px, surf + 0.04, pz, 0xd8ecff, Math.ceil(8 * R), 0.1);
+        if (g.post) { g.post.drip = 1; g.post.dripSeed = Math.floor(rnd() * 1000); }
+        g.audio?.sfx?.(WATER_SOUNDS.surface, {});
+      }
+    }
+    if (!under) return;
+    if ((this.bubbleT -= dt) > 0) return;
+    this.bubbleT = 0.2 + rnd() * 0.55;
+    const f = g.camera.getWorldDirection(this._dir ||= new THREE.Vector3()), surf = surfaceAbove();
+    const bx = px + f.x * 0.35, by = hy - 0.25, bz = pz + f.z * 0.35, rise = 0.02 + rnd() * 0.03;
+    for (let k = n(1 + rnd() * 2); k-- > 0;) P.add(bx + (rnd() - 0.5) * 0.15, by, bz + (rnd() - 0.5) * 0.15, (rnd() - 0.5) * 0.012, rise, (rnd() - 0.5) * 0.012, col(0xe8f6ff, 1.2), Math.min(2.5, Math.max(0.3, (surf - by) / (rise * 20 + 0.3))), 0.02 + rnd() * 0.025, null, -0.15, 0);   // life: pops at the surface
+    if (rnd() < 0.25) g.audio?.sfx?.(WATER_SOUNDS.bubble, { vol: 0.15 });
   }
   // magic motes at magic blocks (shrines, essence, enchanting); evil embers rising from cursed ground
   life(dt, R, n, day, biome, cold) {
