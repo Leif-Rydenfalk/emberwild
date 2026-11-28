@@ -11,6 +11,7 @@ import { profileOf, applyProfile, computeProfile } from './profile.js';
 import { cutResult, cutsFor, skilletResult, SKILLET_TICKS, FEASTS, POT_RECIPES, craftingList } from './recipes.js';
 import { slushIcon } from './paint.js';
 import { dishRuns } from '../stacking.js';
+import { auraOf } from '../magic/aura.js';
 import { potScreen, stoveScreen } from './screens.js';
 
 export const KSTATE = { eat: null, skillet: null, game: null, smelt: {} };
@@ -129,7 +130,8 @@ export function potUse({ game, x, y, z, stack }) {
 function potTicker(game, be, x, y, z) {
   const kind = potKindAt(game, x, y, z); if (!kind) return;
   const heat = POT.heatBelow(game.world, x, y, z);
-  const { ev, remainders } = POT.potTick(be, heat, kind);
+  let home = null; try { const f = auraOf(game).at(x, y + 1, z); if (f?.asp) home = { mag: f.mag, asp: f.asp }; } catch { /* no aura yet */ }
+  const { ev, remainders } = POT.potTick(be, heat, kind, home);
   for (const r of remainders) drop(game, r.id, r.n, x, y, z);
   POT.autoServe(be);
   const pr = game.particles;
@@ -256,11 +258,12 @@ const potFoodTint = s => profileOf(s)?.color;
 // what one portion does: food, then each effect (name, seconds, chance) and its cure/poison, good green, bad red
 const FX_GOOD = '#8fe07a', FX_BAD = '#ff7a6a';
 function portionLines(prof, label) {
-  const L = [{ text: `${label}${prof.name}  +${prof.nutrition} food, +${prof.saturation} saturation`, color: prof.color }];
+  const L = [{ text: `${label}${prof.gilded ? 'Gilded ' : ''}${prof.name}  +${prof.nutrition} food, +${prof.saturation} saturation`, color: prof.color }];
   for (const e of prof.effects || []) {
     const fx = EFFECTS[e.key], pct = Math.round((e.chance ?? 1) * 100);
     L.push({ text: `  ${fx?.glyph || '•'} ${e.key}${e.level > 1 ? ' ' + e.level : ''} ${Math.round(e.ticks / 20)}s${pct < 100 ? ` (${pct}%)` : ''}`, color: fx?.bad ? FX_BAD : FX_GOOD });
   }
+  if (prof.home) L.push({ text: '  the home lends its strength', color: FX_GOOD });
   if (prof.cures) L.push({ text: `  cures poison (${Math.round(prof.cures * 100)}%)`, color: FX_GOOD });
   if (!(prof.effects || []).length && !prof.cures) L.push({ text: '  no special effects', dim: true });
   return L;
@@ -279,7 +282,7 @@ const potFoodTip = s => {
 function wireItems() {
   for (const d of Object.values(ITEMS)) {
     if (!d) continue;
-    if (d.kitchenFood) Object.assign(d, { onUse: foodOnUse, tintOf: potFoodTint, tipOf: potFoodTip, iconOf: s => slushIcon(profileOf(s)) });
+    if (d.kitchenFood) Object.assign(d, { onUse: foodOnUse, tintOf: d.plated ? undefined : potFoodTint, tipOf: potFoodTip, ...(d.plated ? {} : { iconOf: s => slushIcon(profileOf(s)) }) });
     if (d.kitchenPlants !== undefined && !d.food) d.onUse = ({ game, hit, stack }) => { plantKitchen(game, hit, stack); };
     if (d.kitchenPlants !== undefined && d.food) d.useOnBlock = ({ game, hit, stack }) => plantKitchen(game, hit, stack);
   }

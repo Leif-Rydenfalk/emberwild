@@ -502,7 +502,7 @@ test('the soundscape is never silent: a base bed plays in every environment, wit
   };
   for (const [name, env] of Object.entries(places)) {
     const b = baseBed(env, { free: 6 });
-    assert.ok(b.level >= BASE_MIN && b.synth && MAN[b.sample], name + ': base bed');
+    assert.ok(b.level >= BASE_MIN && b.synth && (b.sample === null || MAN[b.sample]), name + ': base bed');
     const chosen = pickBeds([...ambientLayers(env).beds, b], 5);
     assert.ok(chosen.some(x => x.key === 'base'), name + ': base always kept');
   }
@@ -936,4 +936,15 @@ test('perf: with renders in the synth worker, no audio tick takes more than a fe
     assert.ok(p50 < 2, `median audio tick ${p50.toFixed(1)} ms`); assert.ok(max < 250, `an audio tick took ${max.toFixed(1)} ms (the M1 saw 4169 ms when a render ran inside it)`);
     check('perf');
   } finally { _stubWorker(false); }
+});
+
+test('portals: a sealed rock room hears no outside, an opening lets it in, shelter grows behind trees', async () => {
+  const { tracePortals, windShelter } = await import('../src/audio/portals.js');
+  const S = B.stone;
+  const room = (door) => ({ get: (x, y, z) => { if (y >= 40) return 0; if (x >= 0 && x < 5 && z >= 0 && z < 5 && y >= 10 && y <= 12) return 0; if (door && x === 2 && z >= 5 && z <= 6 && y >= 10 && y <= 39) return 0; return S; } });
+  assert.equal(tracePortals(room(false), 2, 11, 2).reach, 0);
+  assert.ok(tracePortals(room(true), 2, 11, 2).reach > 0.2);
+  assert.equal(tracePortals({ get: () => 0 }, 0, 60, 0).reach, 1);
+  assert.ok(windShelter({ get: (x) => x < 0 && x > -6 ? S : 0 }, 0, 60, 0) > 0.7);
+  assert.ok(windShelter({ get: () => 0 }, 0, 60, 0) < 0.01);
 });

@@ -6,35 +6,57 @@ import { system } from './registry.js';
 import { difficulty, dangerAt } from './spawns.js';
 import { PATROL, patrolSize } from './balance.js';
 
-// rows: wave 1..8 (index 0 unused). Our raider roles: reaver (bow), cleaver (axe), ironhorn (siege beast),
-// bog crone (brews), hexwright (caster with rift wisps).
+// rows: wave 1..7 (index 0 unused), the classic Raid.RaiderType table. Our raider roles: reaver (pillager),
+// cleaver (vindicator), ironhorn (ravager), bog crone (witch), hexwright (evoker, always drops the totem).
+// The bonus wave (omen II+) uses the column of the difficulty's wave count, like classic.
 export const WAVE_TABLE = {
-  reaver:    [0, 4, 3, 3, 4, 4, 4, 2, 4],
-  cleaver:   [0, 0, 2, 0, 1, 4, 2, 5, 3],
-  ironhorn:  [0, 0, 0, 1, 0, 1, 0, 2, 1],
-  bog_crone: [0, 0, 0, 0, 3, 0, 0, 1, 1],
-  hexwright: [0, 0, 0, 0, 0, 1, 1, 2, 2],
+  cleaver:   [0, 0, 2, 0, 1, 4, 2, 5],
+  hexwright: [0, 0, 0, 0, 0, 1, 1, 2],
+  reaver:    [0, 4, 3, 3, 4, 4, 4, 2],
+  bog_crone: [0, 0, 0, 0, 3, 0, 0, 1],
+  ironhorn:  [0, 0, 0, 1, 0, 1, 0, 2],
 };
 export const WAVES = { peaceful: 0, easy: 3, normal: 5, hard: 7 };
 export const OMEN_TICKS = 120000;                        // the omen lasts 100 minutes
-export const RAID_TIMEOUT = 48000;                       // two days, then the raiders give up
-export const PAUSE = 300;                                // 15 s between waves
+export const RAID_TIMEOUT = 48000;                       // two days, then the raiders give up (classic)
+export const PAUSE = 300;                                // 15 s between waves (classic)
+export const RAID_R = 112;                               // a raider further than this from the centre leaves the raid (classic)
+// a village big enough to be raided: classic needs a real village (claimed beds and villagers); a lone house
+// (one bed, no villagers, or a couple) never draws a raid
+export const RAID_VILLAGE = { folk: 3, beds: 3 };
 export function waveCount(diff, omen = 1) { const n = WAVES[diff] ?? 5; return n ? n + (omen > 1 ? 1 : 0) : 0; }
-// exact list of raider types for one wave; the first reaver (or first raider) of each wave is its captain
+const nextInt = (rand, n) => Math.floor(rand() * n);
+// classic getPotentialBonusSpawns
+function bonusSpawns(type, wave, diff, bonus, rand) {
+  let i;
+  if (type === 'bog_crone') { if (diff === 'easy' || wave <= 2 || wave === 4) return 0; i = 1; }
+  else if (type === 'reaver' || type === 'cleaver') i = diff === 'easy' ? nextInt(rand, 2) : diff === 'normal' ? 1 : 2;
+  else if (type === 'ironhorn') i = diff !== 'easy' && bonus ? 1 : 0;
+  else return 0;
+  return i > 0 ? nextInt(rand, i + 1) : 0;
+}
+// exact list of raider types for one wave (classic counts plus classic bonus spawns and ravager riders);
+// the first reaver of each wave is its captain (our banner bearer)
 export function waveComposition(wave, diff = 'normal', rand = Math.random) {
-  const out = [], col = Math.min(8, Math.max(1, wave));
+  const out = [], groups = WAVES[diff] || 5, bonus = wave > groups, col = Math.min(7, Math.max(1, bonus ? groups : wave));
   for (const [type, row] of Object.entries(WAVE_TABLE)) {
-    let n = row[col];
-    if (type === 'reaver' || type === 'cleaver') {
-      if (diff === 'easy') n += rand() < 0.5 && wave > 1 ? 1 : 0;
-      else if (diff === 'normal') n += Math.floor(rand() * 2);
-      else if (diff === 'hard') n += Math.floor(rand() * 3);
-    } else if (type === 'bog_crone' && diff !== 'easy' && wave > 2 && n === 0) n += rand() < 0.25 ? 1 : 0;
-    for (let k = 0; k < n; k++) out.push(type);
+    const n = row[col] + bonusSpawns(type, wave, diff, bonus, rand);
+    for (let k = 0; k < n; k++) {
+      out.push(type);
+      // ravager riders: a pillager on the normal-count wave, an evoker (first) or vindicator from the hard-count wave
+      if (type === 'ironhorn') { if (wave === WAVES.normal) out.push('reaver'); else if (wave >= WAVES.hard) out.push(k === 0 ? 'hexwright' : 'cleaver'); }
+    }
   }
   const ci = out.indexOf('reaver');
   if (ci >= 0) out[ci] = 'reaver_captain';
   return out;
+}
+// is this settlement a village a raid can start in? s: a folk settlement ({ folk, beds })
+export function villageOk(s) {
+  if (!s) return false;
+  const folk = (s.folk || []).filter(v => v.alive !== false && !v.baby && !v.left).length;
+  const beds = Array.isArray(s.beds) ? s.beds.length : 0;
+  return folk >= RAID_VILLAGE.folk && (beds >= RAID_VILLAGE.beds || (!s.scanned && !beds && folk >= RAID_VILLAGE.folk + 2));
 }
 
 // state machine; api: { spawn(type, k) -> id|null, alive(id) -> bool, folkLeft() -> n, playerNear() -> bool }
@@ -42,7 +64,7 @@ export class Raid {
   constructor(o) {
     Object.assign(this, { sid: o.sid, x: o.x, y: o.y, z: o.z, omen: o.omen || 1, diff: o.diff || 'normal' });
     this.waves = waveCount(this.diff, this.omen); this.wave = 0; this.state = this.waves ? 'pause' : 'over';
-    this.timer = PAUSE; this.age = 0; this.ids = []; this.pending = []; this.result = this.waves ? null : 'none'; this.away = 0; this.total = 0;
+    this.timer = PAUSE; this.age = 0; this.ids = []; this.pending = []; this.result = this.waves ? null : 'none'; this.away = 0; this.total = 0; this.fails = 0;
   }
   tick(api, rand = Math.random) {
     if (this.state === 'over') return this.state;
@@ -56,12 +78,15 @@ export class Raid {
       return this.state;
     }
     // spawn what is pending (a few per tick, the spot may not be loaded yet)
+    // (after 10 s of failed spots it tries close to the centre; after 30 s the rest of the wave is dropped, so a
+    // crowded or unloaded village can never leave a wave pending forever)
     for (let k = 0; k < 3 && this.pending.length; k++) {
-      const id = api.spawn(this.pending[0], k);
-      if (id == null) break;
-      this.pending.shift(); this.ids.push(id);
+      const id = api.spawn(this.pending[0], k, this.fails > 200);
+      if (id == null) { if (++this.fails > 600) { this.pending = []; this.fails = 0; } break; }
+      this.fails = 0; this.pending.shift(); this.ids.push(id);
     }
-    this.ids = this.ids.filter(id => api.alive(id));
+    // classic: a raider gone further than RAID_R from the centre is no longer part of the raid
+    this.ids = this.ids.filter(id => api.alive(id) && !(api.far && api.far(id)));
     if (!this.pending.length && !this.ids.length) {
       if (this.wave >= this.waves) return this.end('won');
       this.state = 'pause'; this.timer = PAUSE;
@@ -106,8 +131,19 @@ function surfaceNear(g, x0, y0, z0, rmin, rmax) {
   }
   return null;
 }
+// a good home near the village keeps raids away (its good energy), bounded: at most HOME_GUARD.max of them
+export const HOME_GUARD = { r: 64, max: 0.85 };
+export function homeGuard(g, x, y, z) {
+  try {
+    const bed = g.player?.spawn?.bed; if (!Array.isArray(bed) || Math.hypot(bed[0] - x, bed[2] - z) > HOME_GUARD.r) return 0;
+    const f = g.aura?.at?.(bed[0] + 0.5, bed[1] + 1, bed[2] + 0.5); if (!f) return 0;
+    return Math.max(0, Math.min(HOME_GUARD.max, (f.good || 0) - (f.dark || 0)));
+  } catch (e) { return 0; }
+}
 function startRaid(g, s, omen) {
   if (R.raids.some(r => r.sid === s.id && r.state !== 'over')) return null;
+  if (!villageOk(s)) return null;                        // a lone house or a hamlet of two is never raided
+  if (Math.random() < homeGuard(g, s.bell[0], s.bell[1], s.bell[2])) return null;
   const r = new Raid({ sid: s.id, x: s.bell[0], y: s.bell[1], z: s.bell[2], omen, diff: difficulty(g) });
   if (r.state === 'over') return null;
   R.raids.push(r); g.events.emit('raid', 'start', r); g.audio?.play?.('boss');
@@ -116,12 +152,13 @@ function startRaid(g, s, omen) {
 function raidApi(g, r) {
   const E = g.entities, p = g.player;
   return {
-    spawn(type) {
-      const at = surfaceNear(g, r.x, r.y, r.z, 28, 44); if (!at) return null;
+    spawn(type, k, close) {
+      const at = surfaceNear(g, r.x, r.y, r.z, close ? 8 : 28, close ? 24 : 44) || (close ? surfaceNear(g, r.x, r.y, r.z, 2, 10) : null); if (!at) return null;
       const e = E.spawn(type, ...at); if (!e) return null;
       e.raid = r.sid; e.ai.goal = [r.x, r.z]; return e.id;
     },
     alive: id => E.list.some(e => e.id === id && !e.dead),
+    far: id => { const e = E.list.find(o => o.id === id); if (!e || Math.hypot(e.pos.x - r.x, e.pos.z - r.z) <= RAID_R) return false; e.raid = null; return true; },
     folkLeft: () => g.folk?.count?.(r.sid) ?? 1,
     playerNear: () => g.world.dim === 0 && Math.hypot(p.pos.x - r.x, p.pos.z - r.z) < 96,
   };

@@ -183,7 +183,7 @@ def('voidling', {
 
 // ---------- realm fliers ----------
 def('cinder_imp', {
-  variants: 2, fly: true, wingFlap: true,
+  variants: 2, scale: 2.8, fly: true, wingFlap: true,
   look: v => [{ skin: '#d8602a', dark: '#5a1a10', eye: '#fff0a0', belly: '#ffb050' }, { skin: '#c84a20', dark: '#3a1008', eye: '#ffe080', belly: '#ff9030' }][v],
   parts(L) {
     const skin = (x, $a) => Pa($a, Object.assign({ c: L.skin, kind: 'skin', belly: L.belly }, x));

@@ -43,11 +43,11 @@ export function fly3D(g, e, tx, ty, tz) {
 AI.flyer = (E, e, c) => {
   const g = c.game, p = g.player, ai = e.ai;
   if (c.target) {
-    const d = fly3D(g, e, p.pos.x, p.pos.y + FLY.hover, p.pos.z), l = Math.hypot(d.x, d.y, d.z) || 1, away = c.dist < FLY.keep ? -0.5 : 1;
+    const d = fly3D(g, e, p.pos.x, p.pos.y + (e.def.flyHover ?? FLY.hover), p.pos.z), l = Math.hypot(d.x, d.y, d.z) || 1, away = c.dist < (e.def.flyKeep ?? FLY.keep) ? -0.5 : 1;
     e.vel.x += d.x / l * e.def.speed * 0.5 * away; e.vel.y += d.y / l * e.def.speed * 0.5; e.vel.z += d.z / l * e.def.speed * 0.5 * away;
     e.yaw = Math.atan2(-c.dx, -c.dz);
-    if (ai.cd === 0 && c.dist < 24 && lineOfSight(g, { x: e.pos.x, y: e.pos.y + 0.8, z: e.pos.z }, { x: p.pos.x, y: p.pos.y + 1.5, z: p.pos.z }) && E.shoot) {
-      ai.cd = FLY.shootEvery; const T = g.THREE;
+    if (ai.cd === 0 && c.dist < (e.def.flyRange ?? 24) && lineOfSight(g, { x: e.pos.x, y: e.pos.y + 0.8, z: e.pos.z }, { x: p.pos.x, y: p.pos.y + 1.5, z: p.pos.z }) && E.shoot) {
+      ai.cd = e.def.shootEvery ?? FLY.shootEvery; const T = g.THREE;
       E.shoot('fire', T ? new T.Vector3(e.pos.x, e.pos.y + 0.8, e.pos.z) : { x: e.pos.x, y: e.pos.y + 0.8, z: e.pos.z, clone() { return { ...this }; } }, T ? new T.Vector3(c.dx, c.dy + 1.5, c.dz) : { x: c.dx, y: c.dy + 1.5, z: c.dz }, e);
     }
   } else { e.vel.x += (Math.random() - 0.5) * 0.02; e.vel.y += (Math.random() - 0.5) * 0.02; e.vel.z += (Math.random() - 0.5) * 0.02; }

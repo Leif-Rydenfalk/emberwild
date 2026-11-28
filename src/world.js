@@ -647,11 +647,13 @@ export class World {
     this.wasmModule = null;
     try { compileModule().then(m => { this.wasmModule = m; }, () => {}); } catch (e) { /* no wasm */ }
     this._wT = [];
-    for (let i = 0; i < n; i++) {
-      this._wT.push(Math.round(performance.now()));
+    const mkWorker = () => {
       const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+      w._heard = performance.now();
       w.onerror = (e) => { console.error('EW-worker error', e.message || e); this.lostWorker?.(w); };
       w.onmessage = (e) => {
+        w._heard = performance.now();
+        if (e.data.t === 'wstat') { const i = this.workers.indexOf(w); if (i >= 0) (this.stats.wstat ||= [])[i] = e.data.s; return; }
         if (e.data.t === 'gen') {   // relay a generated section to the other workers (no copy for the sender)
           const m = e.data; m.t = 'genput';
           for (const o of this.workers) if (o !== w) o.postMessage(m);
@@ -671,10 +673,18 @@ export class World {
           return;
         }
         if (e.data.t === 'boot') { (this.stats.boot ||= [])[this.workers.indexOf(w)] = { ...e.data.boot, created: this._wT[this.workers.indexOf(w)] }; return; } if (e.data.t === 'error') { console.error('EW-worker job failed' + (e.data.tries ? ' (try ' + e.data.tries + ')' : ''), e.data.cx, e.data.cy, e.data.cz, e.data.msg); } e.data.at = performance.timeOrigin + performance.now(); if (e.data.urgent) this.inbox.unshift(e.data); else this.inbox.push(e.data); };
-      this.workers.push(w);
-    }
-    // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-column tile
-    this.worker = { postMessage: (m, t) => { for (const w of this.workers) w.postMessage(m); } };
+      return w;
+    };
+    this._mkWorker = mkWorker;
+    for (let i = 0; i < n; i++) { this._wT.push(Math.round(performance.now())); this.workers.push(mkWorker()); }
+    // every edit/state message goes to all workers; a mesh job goes to the worker owning that 4x4-column tile.
+    // Registry/mod/debug messages are kept so a replaced worker (respawnWorker) gets the same state.
+    this._replay = new Map();
+    this.worker = { postMessage: (m, t) => {
+      if (m && (m.t === 'register' || m.t === 'gendebug')) this._replay.set(m.t + ':' + (this._replay.size), m);
+      else if (m && m.t === 'modgen') this._replay.set('modgen:' + m.key, m);
+      for (const w of this.workers) w.postMessage(m);
+    } };
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
@@ -821,7 +831,9 @@ export class World {
   // imported: { world, cols } for a world imported from a classic save (src/mcimport), else null
   init(seed, extraBlocks, imported = null) {
     this.seed = seed;
-    this.worker.postMessage({ t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null });
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    this._replay.clear();
+    this.worker.postMessage(this._initMsg);
   }
 
   // ---------- light volume atlas (LV) ----------
@@ -922,21 +934,76 @@ export class World {
     this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this.deferred.clear();
     this.worker.postMessage({ t: 'dim', dim });
-    const saved = [];
     this.editTops.clear();
+    this.worker.postMessage(this._savedMsg(dim, true));
+    // idle workers plan the region around the player (routes, composed scenes) before their first job
+    const pp = this.game.player?.pos; if (pp) this.worker.postMessage({ t: 'prewarm', dim, x: pp.x, z: pp.z });
+    this.syncWaterlogged();
+  }
+  // the player's edits and stored full sections of one realm, as the workers take them ('saved')
+  _savedMsg(dim, tops = false) {
+    const saved = [];
     for (const [k, m] of this.modified) {
       const [d, sk] = k.split('|');
       if (!(m instanceof Map)) continue;
       const [cx, cy, cz] = sk.split(',').map(Number);
-      this._noteEditTop(+d, cx, cy, cz, m);
+      if (tops) this._noteEditTop(+d, cx, cy, cz, m);
       if (+d === dim) saved.push([sk, Uint16Array.from(m.keys()), Uint16Array.from(m.values())]);
     }
     const pins = [];
     for (const [k, msg] of this.pinned) { const [d, sk] = k.split('|'); if (+d === dim) pins.push([sk, msg]); }
-    this.worker.postMessage({ t: 'saved', dim, chunks: saved, pinned: pins });
-    // idle workers plan the region around the player (routes, composed scenes) before their first job
-    const pp = this.game.player?.pos; if (pp) this.worker.postMessage({ t: 'prewarm', dim, x: pp.x, z: pp.z });
-    this.syncWaterlogged();
+    return { t: 'saved', dim, chunks: saved, pinned: pins };
+  }
+  // A worker that holds jobs but has said nothing for 30 s (killed for memory, wedged) is replaced by a fresh one with
+  // the same state; its unanswered jobs are freed and their columns asked again. Before this, a lost worker kept its
+  // jobs "in flight" for good: the cap filled, nothing streamed (chunks 0, inflight 21 after an hour) until a reload.
+  respawnWorker(w) {
+    const i = this.workers.indexOf(w); if (i < 0 || !this._initMsg) return;
+    this.lostWorker(w);
+    try { w.terminate?.(); } catch (e) { /* gone already */ }
+    const nw = this._mkWorker();
+    this.workers[i] = nw;
+    nw.postMessage(Object.assign({}, this._initMsg, { wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null }));
+    for (const m of this._replay.values()) nw.postMessage(m);
+    nw.postMessage({ t: 'dim', dim: this.dim });
+    nw.postMessage(this._savedMsg(this.dim));
+    const cells = []; for (const k of waterlogged) { const [d, rest] = String(k).split(':'); if (+d === this.dim && rest) cells.push([...rest.split(',').map(Number), true]); }
+    nw.postMessage({ t: 'wl', dim: this.dim, reset: true, cells });
+    // its columns' 2x2 groups are re-merged by the new worker as their columns are asked again
+    for (const c of this.cols.values()) if (this.jobWorker(c.cx, c.cz) === nw) { c.sig = ''; }
+    this.stats.respawns = (this.stats.respawns || 0) + 1;
+    console.warn('EW-worker replaced', i);
+    globalThis.__ewErr?.('worker', 'chunk worker ' + i + ' silent for 30 s: replaced');
+  }
+  // every second: free jobs nobody will answer (worker silent, or a reply lost), replace silent workers
+  watchdog(now = performance.now()) {
+    if (now - (this._wdT || 0) < 1000) return; this._wdT = now;
+    const s = this.stats;
+    for (const [id, o] of this.out) {
+      const age = now - o.t, quiet = now - (o.w._heard || 0) > 15000;
+      if (age < 20000 || (!quiet && age < 60000)) continue;   // a busy worker that still talks gets a minute
+      this.out.delete(id); s.inflight = Math.max(0, s.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
+      const c = this.cols.get(o.k); if (c) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
+      s.expired = (s.expired || 0) + 1;
+    }
+    for (const w of [...this.workers]) {
+      if (now - (w._heard || 0) < 30000) continue;
+      let held = false; for (const o of this.out.values()) if (o.w === w) { held = true; break; }
+      if (held) this.respawnWorker(w); else w._heard = now - 20000;   // idle and quiet: ask again in 10 s
+    }
+  }
+  // engine stats for the perf sample (src/perf.js): main-side map sizes and the workers' last 'wstat'
+  perfSample() {
+    const s = this.stats, ws = (s.wstat || []).filter(Boolean), sum = (k) => ws.reduce((a, w) => a + (w[k] || 0), 0), max = (k) => ws.reduce((a, w) => Math.max(a, w[k] || 0), 0);
+    let maxAge = 0; const now = performance.now(); for (const o of this.out.values()) maxAge = Math.max(maxAge, now - o.t);
+    const out = { out: this.out.size, outAgeMs: Math.round(maxAge), urgentOut: this._urgentOut || 0, deferred: this.deferred.size, inbox: this.inbox.length, swapQ: this.swapQ.size, volQ: this.volQ?.size || 0,
+      overrides: this.overrides.size, groups: this.groups.size, cols: this.cols.size, tiles: this.tileOwner.size, lvCap: this.lv?.cap || 0, lvUsed: this.lv ? this.lv.next - this.lv.free.length : 0,
+      pinned: this.pinned.size, modified: this.modified.size, editMs: s.editMsMax != null ? Math.round(s.editMsMax) : null, expired: s.expired || 0, respawns: s.respawns || 0,
+      w: { secs: sum('secs'), meshed: sum('meshed'), mb: sum('mb'), mbMax: max('mb'), heapMB: max('heapMB') || null, pending: sum('pending'), pendingMax: max('pending'), colLists: sum('colLists'), pinned: max('pinned'), evicted: sum('evicted'),
+        jobs: sum('jobs'), jobMs: max('jobMs'), secMs: max('secMs'), genMs: max('genMs'), mergeMs: max('mergeMs'), genColsLRU: max('genColsLRU') } };
+    s.editMsMax = null;
+    for (const w of this.workers) w.postMessage({ t: 'wstat' });
+    return out;
   }
   _noteEditTop(dim, cx, cy, cz, m) {
     let any = false; for (const id of m.values()) if (id) { any = true; break; }
@@ -1234,6 +1301,7 @@ export class World {
     const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
+    this.watchdog(t0);
     this.pinTick();
     for (const f of this.fluidJobs.values()) {   // fluid flow batched per column per frame
       const c = this.chunks.get(this.key(f.cx, f.cz)); if (!c) continue;
@@ -1316,7 +1384,7 @@ export class World {
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
-      this.stats.editMs = t - c.editT;
+      this.stats.editMs = t - c.editT; this.stats.editMsMax = Math.max(this.stats.editMsMax || 0, this.stats.editMs);
       this.stats.editTrace = { toWorker: m.rt - o - c.editT, inWorker: m.wt - m.rt, toMain: m.at - m.wt, inQueue: t + o - m.at };
       c.editT = 0;
     }
@@ -1342,6 +1410,10 @@ export class World {
         mc.fadeT = this.game.player?.frozen ? performance.now() - 1e4 : performance.now();
       }
     }
+    // the message's own column now draws m.list: drop blocks and light of sections neither wanted nor drawn
+    if (m.list) { const dr = new Set(m.list); for (const cy of [...c.secs.keys()]) if (!c.want.has(cy) && !dr.has(cy)) { c.secs.delete(cy); c.light.delete(cy); this.stats.sections--; } }
+    // a member drawn without its blocks (its own job lost or capped): ask for it again
+    for (const [mx, mz] of (m.members || [])) { const mc = this.cols.get(this.key(mx, mz)); if (mc && !mc.gotData && !mc.jobs) mc.sig = ''; }
     let grp = this.groups.get(gk);
     if (!grp) this.groups.set(gk, grp = { gx: m.gx, gz: m.gz, meshes: [], members: [] });
     this.disposeGroup(grp);
@@ -1507,11 +1579,18 @@ export class World {
     cand.sort((a, b) => a.p - b.p);
     if (cam) this.reprioritise(pcx, pcz, fx, fz);
     let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
+    // and per worker: one worker's backlog (the tiles around spawn all belong to one) must not take every slot while
+    // the others sit idle (holes 60/min with all 32 slots held by one queue)
+    const perW = new Map(), capW = this.game.mobile ? 5 : 7;
+    for (const o of this.out.values()) perW.set(o.w, (perW.get(o.w) || 0) + 1);
     for (const q of cand) {
       if (room <= 0) break;
-      const c = q.c;
-      // drop data of sections leaving the window; ask for blocks of the new ones
-      for (const cy of c.secs.keys()) if (!q.want.has(cy)) { c.secs.delete(cy); c.light.delete(cy); this.stats.sections--; }
+      const c = q.c, qw = this.jobWorker(c.cx, c.cz), nw = perW.get(qw) || 0;
+      if (nw >= capW) continue;
+      perW.set(qw, nw + 1);
+      // ask for blocks of the new sections. Sections leaving the window keep their blocks and light until a mesh
+      // without them is swapped in (doSwap): the old mesh still draws them, and dropping them here made drawn
+      // ground read as unloaded (world.get -1 = an invisible wall) and lit black from an empty fallback volume
       const data = q.list.filter(cy => !c.secs.has(cy));
       c.want = q.want; c.sent = q.list; c.sig = q.sig;
       this._lc = null;

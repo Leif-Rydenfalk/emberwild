@@ -51,8 +51,28 @@ const bootSend = () => postMessage({ t: 'boot', boot: { ...BOOT } });
 const PROG = { gens: 0, genMs: 0, meshes: 0, jobs: 0, at: '' };
 const hb = setInterval(() => { BOOT.prog = { ...PROG, genMs: Math.round(PROG.genMs), t: Math.round(performance.now()) }; bootSend(); if (performance.now() > 90000) clearInterval(hb); }, 2000);
 hb.unref?.();   // node tests: never keeps the process alive
+// session stats, every 10 s to main (world.js perfSample): what a worker holds and how fast it works, so growth over
+// a session shows in the perf samples (secs / bytes / queue sizes stay flat when nothing leaks)
+const JST = { jobs: 0, ms: 0, secMs: 0, nsec: 0, genMs: 0, gens: 0, merges: 0, mergeMs: 0 };
+function postStat() {
+  let sm = 0; for (const d of secs) for (const e of d.values()) if (e.sm) sm++;
+  let ed = 0; for (const d of edits) ed += d.size;
+  let pin = 0; for (const d of pinned) pin += d.size;
+  let cl = 0; for (const d of colLists) cl += d.size;
+  const heap = globalThis.performance?.memory?.usedJSHeapSize;
+  postMessage({ t: 'wstat', s: { secs: secs[curDim].size, meshed: sm, mb: Math.round(memBytes / 1e6), heapMB: heap ? Math.round(heap / 1048576) : null, pending: pending.length,
+    edits: ed, pinned: pin, colLists: cl, cols: cols[curDim].size, decoded: decoded.size, genCols: genCols[curDim].size, wlog: wlog[curDim].size,
+    genColsLRU: gen?._cols?.size ?? null, surf: gen?._surfCache?.size ?? null, ...WSTAT,
+    jobs: JST.jobs, jobMs: JST.jobs ? +(JST.ms / JST.jobs).toFixed(1) : 0, secMs: JST.nsec ? +(JST.secMs / JST.nsec).toFixed(2) : 0, nsec: JST.nsec,
+    genMs: JST.gens ? +(JST.genMs / JST.gens).toFixed(2) : 0, gens: JST.gens, mergeMs: JST.merges ? +(JST.mergeMs / JST.merges).toFixed(2) : 0 } });
+  for (const k in JST) JST[k] = 0; WSTAT.evictions = 0; WSTAT.evicted = 0;
+}
+const st = setInterval(() => { if (gen) postStat(); }, 10000); st.unref?.();
 const LEGACY_NS = (W.WORLD_H ?? W.CH ?? 384) >> 4;   // only for slicing a column generator
 let MAX_SECS = 20000;                  // LRU cap of sections kept per worker (data + cached meshes)
+// and a byte cap on what those entries hold (block data, cached meshes, light grids/volumes): the count cap alone
+// let a long session grow each worker to 300+ MB of cached meshes (GC pauses grew with it; session decay)
+let MAX_BYTES = 160e6, memBytes = 0;
 const MAX_GENCOLS = 600;              // legacy column-generator outputs kept for slicing
 const BEAM_DEPTH = 64;                // sections below a column's sky top that the beam is traced
 
@@ -64,6 +84,8 @@ const genCols = [new Map(), new Map(), new Map()];   // legacy: 'cx,cz' -> Colum
 let OPQ, SHAPE, CUT, TRANS, LIQ, LVL, GRP, T, SPECIAL, LEAF, AQ;
 let BEDROCK = 6, STONE = 1, WATER = 12;
 const wlog = [new Map(), new Map(), new Map()];      // secKey -> Set(localIndex): waterlogged cells (fluids.js)
+const editTops = [new Map(), new Map(), new Map()];  // 'cx,cz' -> highest cy holding a placed block (colInfo)
+function noteEditTop(dim, cx, cy, cz) { const k = cx + ',' + cz, t = editTops[dim].get(k); if (t === undefined || cy > t) editTops[dim].set(k, cy); }
 let useClock = 0;
 
 function tables() {
@@ -169,9 +191,9 @@ let SHARE = false;   // measured: relaying every section costs more than the dup
 function addEntry(dim, k, cx, cy, cz, sec) {
   const ed = edits[dim].get(k);
   if (ed) for (const [i, id] of ed) sec.set(i, id);
-  const e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: ++useClock };
-  secs[dim].set(k, e);
-  if (secs[dim].size > MAX_SECS) evict(secs[dim]);
+  const e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: ++useClock, mb: 0 };
+  secs[dim].set(k, e); account(e);
+  if (secs[dim].size > MAX_SECS || memBytes > MAX_BYTES) evict(secs[dim]);
   return e;
 }
 function getEntry(dim, cx, cy, cz) {
@@ -182,16 +204,29 @@ function getEntry(dim, cx, cy, cz) {
     if (SHARE && dim === curDim) { const tr = []; postMessage({ t: 'gen', dim, k, cx, cy, cz, s: sec.toMsg(tr) }, tr); }
     const ed = edits[dim].get(k);
     if (ed) for (const [i, id] of ed) sec.set(i, id);
-    e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: 0 };
-    m.set(k, e);
-    if (m.size > MAX_SECS) evict(m);
+    e = { cx, cy, cz, sec, sm: undefined, lh: 0, stale: false, used: 0, mb: 0 };
+    m.set(k, e); account(e);
+    if (m.size > MAX_SECS || memBytes > MAX_BYTES) evict(m);
   }
   e.used = ++useClock;
   return e;
 }
+// bytes an entry holds (block data + cached mesh + light grid + pending light volume), kept in memBytes
+function meshBytes(sm) { let b = 0; if (sm) for (const p of [sm.opaque, sm.cutout, sm.trans]) if (p) { for (const k in p) if (p[k]?.byteLength) b += p[k].byteLength; } return b; }
+function account(e) {
+  const b = 96 + e.sec.bytes() + meshBytes(e.sm) + (e.lg && e.lg.byteLength ? e.lg.byteLength : 0) + (e.vol ? e.vol.byteLength : 0);
+  memBytes += b - (e.mb || 0); e.mb = b;
+}
+const WSTAT = { evictions: 0, evicted: 0 };
 function evict(m) {
+  // least recently used first, down to 85 % of both caps (never the entries of the job running now: used is fresh)
   const all = [...m.values()].sort((a, b) => a.used - b.used);
-  for (const e of all.slice(0, all.length - Math.floor(MAX_SECS * 0.85))) { m.delete(secKey(e.cx, e.cy, e.cz)); decoded.delete(e.sec); }
+  const keepN = Math.floor(MAX_SECS * 0.85), keepB = MAX_BYTES * 0.85;
+  let i = 0, n = all.length;
+  while (i < all.length && (n > keepN || memBytes > keepB) && all[i].used < useClock - 64) {
+    const e = all[i++]; m.delete(secKey(e.cx, e.cy, e.cz)); decoded.delete(e.sec); memBytes -= e.mb || 0; n--;
+  }
+  WSTAT.evictions++; WSTAT.evicted += i;
 }
 
 // ---------- biome tint: 16x16 RGBA per column for TINTED textures (grass, leaves, ...) ----------
@@ -285,11 +320,9 @@ function colInfo(dim, cx, cz) {
   const m = cols[dim], k = cx + ',' + cz;
   let c = m.get(k);
   if (!c) {
-    c = { top: genTop(dim, cx, cz), editTop: -1e9, valid: false, beams: null, zeroCy: -1e9, lowCy: 0, tail: null };
-    for (const [sk, ed] of edits[dim]) {
-      const [x, y, z] = sk.split(',').map(Number);
-      if (x === cx && z === cz) for (const id of ed.values()) if (id) { c.editTop = Math.max(c.editTop, y); break; }
-    }
+    // highest edited section of this column from the per-column index (scanning every edit per new column grew
+    // with the session's edits)
+    c = { top: genTop(dim, cx, cz), editTop: editTops[dim].get(k) ?? -1e9, valid: false, beams: null, zeroCy: -1e9, lowCy: 0, tail: null };
     m.set(k, c);
     if (m.size > 6000) { const it = m.keys(); for (let i = 0; i < 1500; i++) m.delete(it.next().value); }
   }
@@ -826,7 +859,8 @@ function uniformAirLight(dim, e) {
   return lit << 4;
 }
 // (re)mesh one section; returns true when its mesh or light changed
-function meshSection(dim, e, force) {
+function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); account(e); return r; }
+function meshSection0(dim, e, force) {
   e.stale = false;
   WX0 = e.cx * 16; WY0 = e.cy * 16; WZ0 = e.cz * 16;
   const air = e.sec.d === null && e.sec.id === 0 && !(wlog[dim].size && wlog[dim].has(secKey(e.cx, e.cy, e.cz)));
@@ -977,7 +1011,9 @@ function runJobs() {
       const t2 = performance.now();
       colLists[dim].set(cx + ',' + cz, job.list);
       const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
+      const tm = performance.now();
       const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
+      JST.merges++; JST.mergeMs += performance.now() - tm; JST.jobs++; JST.ms += job.ms; JST.secMs += job.secMs; JST.nsec += job.nsec; JST.genMs += job.genMs; JST.gens += job.gens;
       let data = null, bytes = 0;
       if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
       // light volumes (LV), keyed 'cx,cz,cy': every section of the merged 2x2 group whose volume main has
@@ -991,7 +1027,7 @@ function runJobs() {
           const e = secs[dim].get(secKey(mx, cy, mz));
           if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !asked)) continue;
           if (!e.vol) { computeLight(dim, fillRegion(dim, mx, cy, mz)); e.vol = lightVolume(); }
-          vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null;
+          vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null; account(e);
         }
       }
       let tint = null;
@@ -1078,7 +1114,7 @@ function invalidate(dim, x0, y0, z0, x1, y1, z1) {
   const gx0 = (x0 - 1) >> 4, gx1 = (x1 + 1) >> 4, gz0 = (z0 - 1) >> 4, gz1 = (z1 + 1) >> 4, gy0 = (y0 - 1) >> 4, gy1 = (y1 + 1) >> 4;
   for (const e of secs[dim].values()) {
     if (e.cx < cx0 || e.cx > cx1 || e.cz < cz0 || e.cz > cz1 || e.cy > cyTop) continue;
-    if (e.cx >= gx0 && e.cx <= gx1 && e.cz >= gz0 && e.cz <= gz1 && e.cy >= gy0 && e.cy <= gy1) e.sm = undefined;
+    if (e.cx >= gx0 && e.cx <= gx1 && e.cz >= gz0 && e.cz <= gz1 && e.cy >= gy0 && e.cy <= gy1) { e.sm = undefined; account(e); }
     else if (e.cy >= cyLow || dim !== 1) e.stale = true;
   }
   for (let cx = x0 >> 4; cx <= x1 >> 4; cx++) for (let cz = z0 >> 4; cz <= z1 >> 4; cz++) { const c = cols[dim].get(cx + ',' + cz); if (c) c.valid = false; }
@@ -1097,14 +1133,15 @@ onmessage = (e) => {
     registerShapes();              // neighbour-dependent box shapes (src/shapes.js), same point as main
     if (m.texNames) mapTiles(m.texNames);
     LV = !!m.lv; SHARE = m.share === true;
-    if (m.maxSecs > 0) MAX_SECS = m.maxSecs;   // mobile memory cap (src/mobile.js)
+    if (m.maxSecs > 0) { MAX_SECS = m.maxSecs; MAX_BYTES = Math.min(MAX_BYTES, m.maxSecs * 12e3); }   // mobile memory cap (src/mobile.js)
+    if (m.maxBytes > 0) MAX_BYTES = m.maxBytes;
     IMP = m.imported ? new ImportedSource(m.imported.world, m.imported.cols) : null; wlSent.clear();
     core.setMode(m.core === 'js' ? 'js' : 'wasm');
     CORE = false; coreSettled = false;
     coreReady = core.ready(m.wasmModule || null).then((ok) => { CORE = !!ok && core.useWasm(); coreSettled = true; tables(); bootMark('core'); postMessage({ t: 'core', wasm: CORE, lv: LV }); bootSend(); });
     tables();
-    for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
-    decoded.clear(); editSeq++;
+    for (let d = 0; d < 3; d++) { secs[d].clear(); edits[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); editTops[d].clear(); }
+    decoded.clear(); editSeq++; memBytes = 0;
     idleWarm();
   } else if (m.t === 'route') {   // a caravan's way along the roads (src/villagers/routes.js): planned here, off the game frame
     let r = null; try { r = gen?.roadRoute?.(m.ax, m.az, m.bx, m.bz) || null; } catch (err) { r = null; }
@@ -1124,7 +1161,7 @@ onmessage = (e) => {
   } else if (m.t === 'regen') {
     // devtools: drop the generated sections of these columns so the next job generates them again (edits stay)
     for (const [cx, cz] of m.cols) {
-      for (const [k, e] of secs[m.dim]) if (e.cx === cx && e.cz === cz) secs[m.dim].delete(k);
+      for (const [k, e] of secs[m.dim]) if (e.cx === cx && e.cz === cz) { secs[m.dim].delete(k); memBytes -= e.mb || 0; }
       genCols[m.dim].delete(cx + ',' + cz);
       invalidate(m.dim, cx * 16, -4096, cz * 16, cx * 16 + 15, 4096, cz * 16 + 15);
     }
@@ -1138,8 +1175,12 @@ onmessage = (e) => {
     // sparse player edits for this realm: [secKey, Uint16Array localIndex, Uint16Array id]
     const ed = edits[m.dim];
     ed.clear(); editSeq++; cols[m.dim].clear();
-    for (const [k, is, ids] of m.chunks) { const mm = new Map(); for (let j = 0; j < is.length; j++) mm.set(is[j], ids[j]); ed.set(k, mm); }
-    if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); secs[m.dim].clear(); }
+    editTops[m.dim].clear();
+    for (const [k, is, ids] of m.chunks) {
+      const mm = new Map(); let any = false; for (let j = 0; j < is.length; j++) { mm.set(is[j], ids[j]); if (ids[j]) any = true; } ed.set(k, mm);
+      if (any) { const [x, y, z] = k.split(',').map(Number); noteEditTop(m.dim, x, y, z); }
+    }
+    if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); dropSecs(m.dim); }
   } else if (m.t === 'prio') {   // the camera turned: queued (not started) streaming jobs take their new priority
     const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
     // streaming jobs only (edits keep theirs)
@@ -1169,8 +1210,8 @@ onmessage = (e) => {
       if (!ed) edits[m.dim].set(k, ed = new Map());
       ed.set(i, b);
       const en = secs[m.dim].get(k);
-      if (en && en.sec.set(i, b)) decoded.delete(en.sec);
-      if (b) { const c = cols[m.dim].get(cx + ',' + cz); if (c && cy > c.editTop) c.editTop = cy; }
+      if (en && en.sec.set(i, b)) { decoded.delete(en.sec); account(en); }
+      if (b) { noteEditTop(m.dim, cx, cy, cz); const c = cols[m.dim].get(cx + ',' + cz); if (c && cy > c.editTop) c.editTop = cy; }
       x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z); x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
     }
     if (m.list.length) invalidate(m.dim, x0, y0, z0, x1, y1, z1);
@@ -1188,14 +1229,15 @@ onmessage = (e) => {
       let st = W2.get(k);
       if (on) { if (!st) W2.set(k, st = new Set()); st.add(i); }
       else if (st) { st.delete(i); if (!st.size) W2.delete(k); }
-      const en = secs[m.dim].get(k); if (en) en.sm = undefined;
+      const en = secs[m.dim].get(k); if (en) { en.sm = undefined; account(en); }
     }
     editSeq++;
   } else if (m.t === 'unload') {
     // sections age out of the LRU; dropped columns leave their 2x2 group (main asks for a re-merge)
     for (const k of m.keys) colLists[m.dim].delete(k);
   } else if (m.t === 'drop') {
-    for (let d = 0; d < 3; d++) { secs[d].clear(); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
+    for (let d = 0; d < 3; d++) { dropSecs(d); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
     decoded.clear();
-  }
+  } else if (m.t === 'wstat') postStat();
 };
+function dropSecs(d) { for (const e of secs[d].values()) memBytes -= e.mb || 0; secs[d].clear(); }

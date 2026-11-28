@@ -6,6 +6,7 @@
 import { pooled } from './render.js';
 import { BLOCKS } from '../blocks.js';
 import { BUS, BED_LIFT } from '../audio.js';
+import { Portals } from './portals.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -58,7 +59,7 @@ export class Ambience {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
     this.env = { dim: 0, x: 0, y: 64, z: 0, exposed: true, open: 1, cave: 0, biome: 'plains', temp: 0.5, h: 64, coast: 0, river: 0, day: 1, time: 6000, rain: 0, thunder: 0, snow: false, dry: false, under: false, deep: 0, speed: 0 };
     this.src = []; for (let c = 0; c < NCAT; c++) this.src.push({ n: 0, sx: 0, sy: 0, sz: 0, w: 0, x: 0, y: 0, z: 0, pts: [] });
-    this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
+    this.portals = new Portals(); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
     this.timers = { bird: 3, owl: 20, insect: 4, cicada: 15, frog: 8, rustle: 6, wave: 5, lap: 4, drip: 4, rumble: 45, moan: 70, heart: 8, ember: 20, voidw: 12, crystal: 10, thunder: 25, bubble: 2, whisper: 30 };
   }
   catId(id) {
@@ -115,6 +116,11 @@ export class Ambience {
     e.dim = typeof w.dim === 'number' ? w.dim : 0; e.x = pos.x; e.y = pos.y; e.z = pos.z;
     const hy = pos.y + 1.6, sky = (x, z) => { try { return w.skyExposed ? !!w.skyExposed(x, hy, z) : true; } catch { return true; } };
     e.exposed = e.dim === 1 ? false : sky(pos.x, pos.z);
+    // ray-traced openings to the outside: every tick, the same tick you step through a door (portals.js)
+    try {
+      const P = e.dim === 0 ? this.portals.update(w, pos.x, hy, pos.z, 0.05, game.wind?.dir) : { reach: 0, open: 0, dist: 99, dx: 0, dy: 1, dz: 0, roof: 99, enclosed: true };
+      e.reach = P.reach; e.portal = P; e.roof = P.roof; e.shelter = e.dim === 0 ? this.portals.shelter : 0;
+    } catch { e.reach = e.exposed ? 1 : 0; }
     let o = e.exposed ? 1 : 0;
     if (this.ticks % 20 === 1) { for (const [dx, dz] of [[6, 0], [-6, 0], [0, 6], [0, -6]]) o += sky(pos.x + dx, pos.z + dz) ? 1 : 0; e.open = e.dim === 1 ? 0 : o / 5; }
     if (e.dim === 0 && game.gen?.column && this.ticks % 40 === 1) {
@@ -159,13 +165,16 @@ export class Ambience {
     const quiet = 1 - e.deep * 0.95, night = e.day < 0.35, surface = e.dim === 0 && e.cave < 0.3 && !e.under;
     // the wind follows the grass: the same gusts roll over the land (grass.js), its strength the weather's
     const ws = game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6, wd = game.wind?.dir;
-    this.gust = 0.55 + 0.9 * gustAt(e.x, e.z, (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000, wd) * Math.min(1.5, ws);
+    const tsec = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
+    // real wind: the rolling gust front, slow swells and lulls over tens of seconds, and quick flutter; weather sets the strength
+    const swell = 0.5 + 0.5 * Math.sin(tsec * 0.11 + Math.sin(tsec * 0.037) * 2.1), flutter = 0.5 + 0.5 * Math.sin(tsec * 1.7 + Math.sin(tsec * 0.53) * 3);
+    this.gust = (0.3 + 0.75 * gustAt(e.x, e.z, tsec, wd) * (0.35 + 0.65 * swell) + 0.12 * flutter * swell) * (0.6 + 0.9 * Math.min(1.5, ws));
     const alt = clamp((e.y - SEA - 10) / 120);
     let wind = 0;
-    if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * (0.2 + e.open * 0.8) * (1 - e.cave);
+    if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * e.reach * (1 - 0.7 * (e.shelter || 0)) * (1 - e.cave);
     else if (e.dim === 2) wind = 0.02;
     wind += (A.town?.eerie || 0) * 0.025;            // a fallen town: the wind through empty streets
-    const envL = { ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null, wind: this.gust * quiet + (A.town?.eerie || 0) };
+    const envL = { ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null, wind: this.gust * quiet + (A.town?.eerie || 0), reach: e.reach, shelter: e.shelter };
     const L = ambientLayers(envL);
     // the base layer is always there, and drifts slowly so it never sounds like a loop
     this.drift = clamp((this.drift ?? 1) + (R() - 0.5) * 0.12, 0.7, 1.3);
@@ -176,10 +185,14 @@ export class Ambience {
     // muffled), so a step outside only opens a filter and moves gains (never a new bed, never a slow fade)
     const wet = e.rain > 0.02 && !e.snow && e.dim === 0, leafy = (s[CAT.LEAVES].w > 0.1) || /forest|taiga|jungle|wood|grove/.test(e.biome || '');
     const inside = !e.exposed, cav = e.cave;
-    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (inside ? (cav > 0.3 ? 0.004 : 0.02) : 0.07) : 0, f: inside ? (cav > 0.3 ? 500 : 900) : 6000, rate: 0.9 });   // lower and fuller: more rumble, less hiss
-    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && inside && cav < 0.3 ? 0.06 * e.rain : 0, f: 5000 });
-    cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy ? 0.07 * e.rain * (inside ? 0.2 : 1) : 0, f: inside ? 1000 : 9000 });
+    const rr = e.reach ?? (inside ? 0 : 1), roofK = clamp(1 - (e.roof ?? 99) / 5) * (1 - rr);   // thin roof overhead drums; rock does not
+    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) : 0, f: 500 + 5500 * rr, rate: 0.9 });
+    cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) : 0, f: 2500 + 2500 * rr });
+    cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy ? 0.07 * e.rain * (0.1 + 0.9 * rr) : 0, f: 1000 + 8000 * rr });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
+    // wind coming in through the traced opening (door, window, cave mouth): it comes from there, not from everywhere
+    const PT = e.portal, inWind = e.dim === 0 && !e.exposed && PT && PT.reach > 0.04 && PT.dist < 90 && !e.under;
+    cand.push({ kind: 'windport', sample: 'loop_wind', level: inWind ? Math.min(0.05, wind * this.gust * quiet * 0.9) : 0, pos: inWind ? { x: e.x + PT.dx * Math.min(8, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(8, PT.dist + 1) } : null, f: 700 + 4000 * (PT?.reach || 0) / (1 + (PT?.dist || 0) / 6), rate: 0.9 });
     // water (Leif: real, soothing water): recordings at the water itself. Up to three emitters along the river or
     // brook (the nearest water points, spread out), falls where water falls, lakes lap at their still water, the
     // shore by how near the coast is (gentle waves, then surf), all with distance low-pass (bed()).

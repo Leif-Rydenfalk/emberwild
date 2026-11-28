@@ -148,8 +148,12 @@ export function bodyOf(family, action) {
 function punch(A, v, family, action) {
   if (action === 'break' || action === 'place') {
     const b = bodyOf(family, action), kick = A.catalogBuffer?.('drum_0');
-    if (kick) A.sample(v, v.t, kick, { rate: (b.f / 95) * (0.95 + Math.random() * 0.1), g: b.g * 1.6, lp: Math.min(220, b.f * 1.8) });
-    else A.noise(v, v.t, { type: 'lowpass', f: b.f * 1.4, q: 0.7, dur: b.dur, buf: 'brown', g: b.g * 1.4, att: 0.002 });
+    // a louder, bassy thud (Leif: a successful break/place must be felt): the kick, a sub sine that sinks, and a brown-noise body by material
+    const k = action === 'break' ? 1 : 0.8, sub = Math.max(45, Math.min(80, b.f * 0.6));
+    if (kick) A.sample(v, v.t, kick, { rate: (b.f / 95) * (0.95 + Math.random() * 0.1), g: b.g * 2.6 * k, lp: Math.min(260, b.f * 2) });
+    else A.noise(v, v.t, { type: 'lowpass', f: b.f * 1.4, q: 0.7, dur: b.dur * 1.4, buf: 'brown', g: b.g * 2.2 * k, att: 0.002 });
+    try { A.osc(v, v.t, { f: sub * 1.5, to: sub * 0.7, dur: 0.22, w: 'sine', g: b.g * 0.55 * k }); } catch {}
+    A.noise(v, v.t + 0.004, { type: 'lowpass', f: 180, q: 0.9, dur: 0.12, buf: 'brown', g: b.g * 0.9 * k, att: 0.003 });
   } else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.018, g: 0.25 });
 }
 // the Aetherplant catalogue's material sounds: first for the bright, ringing families; for every family while

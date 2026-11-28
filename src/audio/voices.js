@@ -160,7 +160,7 @@ export const ARCHETYPES = {
       N(0, { type: 'highpass', f: 3000, q: 0, dur: 0.5, grains: 5, gap: 0.08, g: 0.14 })]],
     hurt: [[V(0, { f: 900, to: 640, dur: 0.2, vo: 'i', breath: 0.5, g: 0.26 })]],
     death: [[V(0, { f: 780, to: 200, dur: 0.9, vo: 'i', voTo: 'u', breath: 0.5, g: 0.22 }), N(0.1, { type: 'highpass', f: 2500, to: 600, q: 0, dur: 0.9, g: 0.14 })]],
-    size: 1.3, step: null,
+    size: 1.3, step: 'wing',
   },
   slime: {
     idle: [[N(0, { type: 'lowpass', f: 650, to: 300, q: 4, dur: 0.14, buf: 'pink', g: 0.45 }), N(0.02, { type: 'bandpass', f: 260, to: 140, q: 6, dur: 0.12, buf: 'brown', g: 0.4 })]],
@@ -319,7 +319,7 @@ export const MOB_VOICES = {
   mirewalker: ['groan', 1], hollowed_folk: ['groan', 1.15], dune_walker: ['husk', 1], tidewalker: ['drowned', 1],
   bone_archer: ['rattle', 1], frost_archer: ['frostbones', 1], bog_archer: ['bogbones', 1], cinder_skeleton: ['charbones', 0.85],
   crawler: ['spider', 1], vein_crawler: ['spider', 0.8], stone_mite: ['mite', 1], bloomer: ['bloomer', 1],
-  cinder_imp: ['imp', 1], magma_blob: ['magma', 1], gel_cube_s: ['slime', 1.45], gel_cube_m: ['slime', 1], gel_cube_l: ['slime', 0.65],
+  cinder_imp: ['imp', 1], magma_blob: ['magma', 1], magma_blob_m: ['magma', 1.3], magma_blob_s: ['magma', 1.6], gel_cube_s: ['slime', 1.45], gel_cube_m: ['slime', 1], gel_cube_l: ['slime', 0.65],
   voidling: ['warp', 1], hollow_warden: ['roar', 1], ashen_triad: ['triad', 1], listener: ['listener', 1],
   bog_crone: ['crone', 1], hushwing: ['screech', 1],
   hearthfolk: ['villager', 1], villager: ['villager', 1], wayfarer: ['villager', 0.88], ember_haggler: ['haggler', 1], bellward: ['golem', 1],
@@ -350,7 +350,7 @@ export const MOB_SAMPLES = {
   cinder_skeleton: R_('dig_wood', { rate: 1.5, burst: 6, gap: 0.05 }), bone_rider: R_('dig_wood', { rate: 1.4, burst: 7, gap: 0.05 }),
   crawler: R_('mob_hiss', { attack: 'mob_chitter' }), vein_crawler: R_('mob_hiss', { rate: 0.85, attack: 'mob_chitter' }), glow_crawler: R_('mob_chitter', { rate: 1.1 }), stone_mite: R_('mob_chitter', { rate: 1.4 }), burrower: R_('mob_chitter', { rate: 0.9 }),
   bloomer: R_('mob_hiss', { rate: 1.3, lp: 4000 }), cinder_imp: R_('mob_screech', { rate: 1.2 }), rift_wisp: R_('mob_screech', { rate: 1.4, lp: 5000 }), hushwing: R_('mob_screech', { rate: 0.8 }), duskbat: R_('mob_squeak', { rate: 1.7 }),
-  magma_blob: R_('slime', { rate: 0.7 }), gel_cube_s: R_('slime', { rate: 1.3 }), gel_cube_m: 'slime', gel_cube_l: R_('slime', { rate: 0.65 }),
+  magma_blob: R_('slime', { rate: 0.7 }), magma_blob_m: R_('slime', { rate: 1 }), magma_blob_s: R_('slime', { rate: 1.3 }), gel_cube_s: R_('slime', { rate: 1.3 }), gel_cube_m: 'slime', gel_cube_l: R_('slime', { rate: 0.65 }),
   voidling: 'mob_ghost', hollow_warden: R_('mob_roar', { rate: 0.7 }), ashen_triad: R_('mob_roar', { rate: 0.85, burst: 3, gap: 0.12 }), listener: R_('mob_growl', { rate: 0.6, attack: 'mob_roar' }),
   ironhorn: R_('mob_roar', { rate: 0.8, attack: 'mob_roar' }), frostbear: R_('mob_growl', { rate: 0.75, attack: 'mob_roar' }), deep_stalker: R_('mob_growl', { rate: 0.65, attack: 'mob_roar' }),
   bog_crone: 'mob_cackle', hearthfolk: 'mob_hum', villager: 'mob_hum', wayfarer: R_('mob_hum', { rate: 0.9 }), sworn: R_('mob_grunt', { rate: 0.95 }),
@@ -404,12 +404,20 @@ export function speak(A, voice, kind, o = {}) {
   A.done(v);
 }
 
-// mob footsteps by style; fam is the material family under the mob (for boots and shuffles)
+// mob footsteps by style; fam is the material family under the mob (for boots and shuffles). Leif: "every step mobs
+// take should make a sound, for all mobs ... they can't sneak around silently": a step is near the player's own step
+// level, scaled by the mob's weight in the caller; a shuffle drags the foot after the fall; styles beyond feet are the
+// ambient animation sounds a mob's rig sends (src/mobs/art/anim.js): flap (wing beat), swish (a tail), clank (armour),
+// rattle (bones), drip (the drowned)
 export function mobStep(A, style, o, materialSound, fam) {
   if (!style) return;
-  const R = Math.random, vol = o.vol ?? 0.1;
-  if (style === 'boot' || style === 'shuffle') return materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 0.7 : 0.6), pitch: style === 'shuffle' ? 0.85 : 1, pos: o.pos, prio: o.prio ?? 0, bus: 'mob' });
-  const v = A.voice(o.prio ?? 0, o.pos, 20, vol, 'mob');
+  const R = Math.random, vol = o.vol ?? 0.1, pos = o.pos, prio = o.prio ?? 0;
+  if (style === 'boot' || style === 'shuffle') {
+    materialSound(A, fam || 'stone', 'step', { vol: vol * (style === 'shuffle' ? 1.3 : 1.25), pitch: style === 'shuffle' ? 0.82 : 0.95, pos, prio, bus: 'mob' });
+    if (style === 'shuffle') A.later(A.now() + 0.06 + R() * 0.04, () => materialSound(A, fam || 'stone', 'step', { vol: vol * 0.7, pitch: 0.6, pos, prio, bus: 'mob' }));   // the drag
+    return;
+  }
+  const v = A.voice(prio, pos, 24, vol * 1.6, 'mob');
   if (!v) return;
   const t = v.t, p = (o.pitch || 1) * (0.9 + R() * 0.2);
   switch (style) {
@@ -418,11 +426,27 @@ export function mobStep(A, style, o, materialSound, fam) {
     case 'tiny': A.noise(v, t, { type: 'bandpass', f: 2400 * p, q: 0.8, dur: 0.03, buf: 'pink', g: 0.3 }); break;
     case 'grassy': A.noise(v, t, { type: 'bandpass', f: 1800 * p, q: 0.7, dur: 0.07, grains: 2, gap: 0.025, buf: 'pink', g: 0.35 }); break;
     case 'soft': A.noise(v, t, { type: 'lowpass', f: 550 * p, q: 0, dur: 0.07, buf: 'pink', g: 0.35 }); break;
-    case 'bone': A.noise(v, t, { type: 'bandpass', f: 2000 * p, q: 3, dur: 0.07, grains: 2, gap: 0.03, buf: 'pink', g: 0.4 }); break;
-    case 'claw': A.noise(v, t, { type: 'bandpass', f: 3800 * p, q: 4, dur: 0.06, grains: 3, gap: 0.018, g: 0.25 }); break;
+    case 'bone': A.noise(v, t, { type: 'bandpass', f: 2000 * p, q: 3, dur: 0.07, grains: 2, gap: 0.03, buf: 'pink', g: 0.4 }); A.noise(v, t, { type: 'lowpass', f: 420 * p, q: 0, dur: 0.05, buf: 'brown', g: 0.35 }); break;
+    case 'claw': A.noise(v, t, { type: 'bandpass', f: 3800 * p, q: 4, dur: 0.06, grains: 3, gap: 0.018, g: 0.3 }); break;
     case 'slime': A.noise(v, t, { type: 'lowpass', f: 600 * p, to: 260 * p, q: 4, dur: 0.11, buf: 'pink', g: 0.45 }); break;
     case 'heavy': A.noise(v, t, { type: 'lowpass', f: 160 * p, q: 0, dur: 0.2, buf: 'brown', g: 0.8 }); A.noise(v, t, { type: 'lowpass', f: 500 * p, q: 0, dur: 0.08, buf: 'pink', g: 0.3 }); break;
     case 'wing': A.noise(v, t, { type: 'lowpass', f: 500 * p, to: 200 * p, q: 0, dur: 0.18, att: 0.05, buf: 'pink', g: 0.4 }); break;
+    // ---- ambient animation sounds
+    case 'flap': A.noise(v, t, { type: 'lowpass', f: 700 * p, to: 180 * p, q: 0, dur: 0.16, att: 0.04, buf: 'pink', g: 0.45 }); A.noise(v, t + 0.02, { type: 'bandpass', f: 1600 * p, q: 1, dur: 0.05, buf: 'pink', g: 0.15 }); break;   // the beat, the feathers snap
+    case 'buzz': A.noise(v, t, { type: 'bandpass', f: 230 * p, q: 8, dur: 0.25, att: 0.05, buf: 'pink', g: 0.3 }); break;
+    case 'swish': A.noise(v, t, { type: 'bandpass', f: 900 * p, to: 2200 * p, q: 0.8, dur: 0.22, att: 0.08, buf: 'pink', g: 0.3 }); break;
+    case 'clank': A.ring?.(v, t, { f: 1900 * p, ratios: [1, 1.42, 2.3], dur: 0.14, g: 0.05 }); A.noise(v, t, { type: 'bandpass', f: 2600 * p, q: 3, dur: 0.05, buf: 'pink', g: 0.35 }); A.noise(v, t, { type: 'lowpass', f: 300 * p, q: 0, dur: 0.06, buf: 'brown', g: 0.3 }); break;
+    case 'rattle': A.noise(v, t, { type: 'bandpass', f: 2200 * p, q: 3, dur: 0.2, grains: 4, gap: 0.04, buf: 'pink', g: 0.3 }); break;
+    case 'drip': A.noise(v, t, { type: 'bandpass', f: 1400 * p, to: 2600 * p, q: 10, dur: 0.05, g: 0.3 }); A.noise(v, t + 0.12, { type: 'bandpass', f: 1200 * p, to: 2200 * p, q: 10, dur: 0.04, g: 0.2 }); break;
+    case 'crackle': A.noise(v, t, { type: 'highpass', f: 3500 * p, q: 0, dur: 0.2, grains: 5, gap: 0.03, g: 0.2 }); break;
+    case 'rustle': A.noise(v, t, { type: 'bandpass', f: 2600 * p, q: 0.7, dur: 0.14, grains: 3, gap: 0.03, buf: 'pink', g: 0.3 }); break;
   }
   A.done(v);
 }
+// ambient animation sounds per mob: which style a rig's 'footfall' events carry for wings, tails and armour
+// (anim.js reads these; a species may also set sp.flapSound / sp.tailSound / sp.armourSound)
+export const AMBIENT_STYLE = {
+  wing: { hushwing: 'flap', barn_owl: 'flap', songbird: 'flap', cinder_imp: 'flap', hollow_warden: 'flap', duskbat: 'flap', bloomwing: 'buzz', gleaner: 'buzz', rift_wisp: 'buzz', firefly: 'buzz' },
+  tail: { greymaw: 'swish', hearthcat: 'swish', duskfox: 'swish', dunrunner: 'swish', lowhorn: 'swish', ironhorn: 'swish', cinder_boar: 'swish', frostbear: 'swish', hollow_warden: 'swish', fallow_deer: 'swish' },
+  armour: { grave_knight: 'clank', warlord: 'clank', sworn: 'clank', bellward: 'clank', reaver_captain: 'clank', cinder_thane: 'clank', bone_rider: 'rattle', bone_archer: 'rattle', frost_archer: 'rattle', bog_archer: 'rattle', cinder_skeleton: 'crackle', tidewalker: 'drip', bog_body: 'drip', bloomer: 'rustle' },
+};

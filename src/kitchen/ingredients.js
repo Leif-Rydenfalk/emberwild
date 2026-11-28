@@ -86,6 +86,15 @@ function flowerVector(d) {
   return v;
 }
 
+// Precious ingredients amplify a dish (Leif: "adding gold to a hamburger gives greater effects, in a balanced way").
+// [test, amp (adds to the dish's strength; summed with diminishing returns and capped in profile.js), side aspects]
+export const PRECIOUS = [
+  [/^gold_ingot$/, 0.5, { luck: 0.05, ward: 0.03 }], [/^gold_nugget$/, 0.18, { luck: 0.02 }], [/^golden_(apple|carrot)$|gilded_slice/, 0.4, { mend: 0.06, luck: 0.02 }],
+  [/skycrystal|sunshard/, 0.35, { light: 0.06 }], [/azurite|emerald|diamond|lumen_gem/, 0.3, { luck: 0.04, sight: 0.03 }], [/honey_bottle|honeycomb/, 0.08, { mend: 0.02 }],
+  [/ancient_|warlord|demon|riftbloom/, 0.25, { might: 0.03, dark: 0.02 }],
+];
+export const ampOf = name => { for (const [re, a, asp] of PRECIOUS) if (re.test(name || '')) return { amp: a, asp }; return null; };
+
 const cache = new Map();
 // the item's own vector (no stack deviation); cached per id
 export function baseVector(id) {
@@ -111,6 +120,8 @@ export function baseVector(id) {
   for (const k in v.asp) v.asp[k] = +(v.asp[k] * (0.85 + r() * 0.3)).toFixed(4);
   const own = SIDE[(r() * SIDE.length) | 0];
   v.asp[own] = +((v.asp[own] || 0) + 0.004 + r() * 0.01).toFixed(4);
+  const pr = ampOf(d?.name);
+  if (pr) { v.amp = pr.amp; for (const k in pr.asp) v.asp[k] = (v.asp[k] || 0) + pr.asp[k]; if (v.cat === 'mineral') { delete v.asp.poison; v.sweet = 0; } }
   // hidden magic of the item itself, as aspects
   const m = magicOf(id);
   v.power = m.power; v.polarity = m.polarity;

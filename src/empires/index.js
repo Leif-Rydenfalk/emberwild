@@ -22,7 +22,7 @@ import { newSettlement } from '../villagers/index.js';
 import '../mobs/empire.js';
 import { HERO } from '../balance.js';
 import { GIFTS } from '../villagers/trade.js';
-import { RAID_STATE } from '../raids.js';
+import { RAID_STATE, villageOk } from '../raids.js';
 
 export const LIVE = { hoursPerCall: 1, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
 const S = { slow: new Map(), perf: { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }, sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
@@ -181,7 +181,7 @@ function targetsOf(g) {
   }
   const st = g.folk?.state?.settlements || {};
   for (const s of Object.values(st)) {
-    const n = (s.folk || []).filter(v => v.alive).length; if (!n || !s.bell) continue;
+    const n = (s.folk || []).filter(v => v.alive).length; if (!n || !s.bell || !villageOk(s)) continue;
     out.push({ id: 'ham:' + s.id, kind: 'hamlet', sid: s.id, x: s.bell[0], y: s.bell[1], z: s.bell[2], worth: 0.4 + 0.15 * Math.min(10, n), danger: safeDanger(g, s.bell[0], s.bell[1], s.bell[2]) });
   }
   return out;
@@ -217,8 +217,9 @@ function strategic(g) {
   // discovery reads the world plan (site selection, castles round the player): off the tick, in idle time
   for (const q of playersOf(g)) { const x = q.p.pos.x, z = q.p.pos.z, d = q.dim; later(g, 'empires.discover.' + q.id, () => { if (d === 0) discover(g, x, z); else discoverRealm(g, d, x, z); }); }
   const sp = g.worldSpawn || [0, 64, 0];
-  const targets = targetsOf(g), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
-  const homes = targets.filter(t => t.kind === 'home');
+  // classic: raids fall on real villages only; a player's lone home is never a raid target (homes stay for safe-spacing)
+  const all = targetsOf(g), targets = all.filter(t => t.kind !== 'home'), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
+  const homes = all.filter(t => t.kind === 'home');
   const diff = difficulty(g), rules = { spawning: g.rules?.doMobSpawning !== false, griefing: griefOn(g) };
   // a long absence: at most 72 hours are simulated (the rest skipped, like a long sleep), two hours per call, so a
   // catch-up is spread over a few seconds instead of one long tick
@@ -317,10 +318,12 @@ function tickLive(g) {
     const e = S.sim.E.get(L.emp), R = e?.raid;
     if (!R || String(R.id) !== rid) { delete S.live[rid]; continue; }
     const t = R.target;
+    if (t.kind === 'home') { delete S.live[rid]; e.raid = null; e.target = null; continue; }   // old saves: homes are no longer raided
     L.age++;
     const here = near0(g, t.x, t.z, LIVE.raidR);
     L.away = here.length ? 0 : L.away + 1;
-    const alive = () => (L.ids = L.ids.filter(id => E.list.some(o => o.id === id && !o.dead))).length;
+    // classic: a raider further than 112 blocks from the centre leaves the raid (no wave waits on a lost raider)
+    const alive = () => (L.ids = L.ids.filter(id => { const o = E.list.find(q => q.id === id && !q.dead); if (!o) return false; if (Math.hypot(o.pos.x - t.x, o.pos.z - t.z) > 112) { o.raid = null; return false; } return true; })).length;
     if (L.age > LIVE.raidTimeout || L.away > LIVE.raidAway) { finish(g, e, rid, 'spoiled', alive()); continue; }
     if (t.kind === 'hamlet' && (g.folk?.count?.(t.sid) ?? 1) <= 0) { finish(g, e, rid, 'lost', alive()); continue; }
     if (!spawningOn(g)) continue;
@@ -331,7 +334,10 @@ function tickLive(g) {
     // the Hoard comes up through a ruined gate near the target when there is one (classic: piglins out of portals)
     if (e.realm === 1 && L.gate === undefined) { L.gate = null; try { const gs = g.gen?.st?.near?.(0, t.x - 300, t.z - 300, t.x + 300, t.z + 300).filter(q => (q.kind || q.type) === 'ruined_gate'); if (gs?.length) { const q = gs.reduce((a, b) => (Math.hypot(a.x - t.x, a.z - t.z) < Math.hypot(b.x - t.x, b.z - t.z) ? a : b)); L.gate = [q.x, q.y ?? t.y ?? 64, q.z]; } } catch (err) { L.gate = null; } }
     for (let k = 0; k < 3 && L.pending.length; k++) {
-      const at = L.gate ? surfaceNear(w, L.gate[0], L.gate[1], L.gate[2], 3, 10) : surfaceNear(w, t.x, t.y ?? 64, t.z, 28, 44); if (!at) break;
+      const close = (L.fails || 0) > 200;
+      const at = L.gate ? surfaceNear(w, L.gate[0], L.gate[1], L.gate[2], 3, 10) : surfaceNear(w, t.x, t.y ?? 64, t.z, close ? 6 : 28, close ? 20 : 44);
+      if (!at) { if ((L.fails = (L.fails || 0) + 1) > 600) { L.pending = []; L.fails = 0; } break; }
+      L.fails = 0;
       const kind = REALM_TROOPS[e.faction] ? troopIn(e.faction, L.pending[0], L.pending[0]) : L.pending[0];
       const m = E.spawn(kind, ...at); if (!m) break;
       L.pending.shift(); L.ids.push(m.id);

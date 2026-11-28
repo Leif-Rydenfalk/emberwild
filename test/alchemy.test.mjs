@@ -128,10 +128,10 @@ test('lingering cloud doses at most every 20 ticks and shrinks', () => {
 });
 
 test('enchant conflicts are rejected; treasure never comes from the table; curses survive the grindstone', () => {
-  assert.ok(conflicts('keen', 'gravebane')); assert.ok(conflicts('gentlehand', 'bounty')); assert.ok(conflicts('rekindle', 'boundless'));
+  assert.ok(!conflicts('keen', 'gravebane')); assert.ok(conflicts('gentlehand', 'bounty')); assert.ok(conflicts('rekindle', 'boundless'));
   assert.ok(conflicts('tidestride', 'rimewalk')); assert.ok(conflicts('homing', 'undertow')); assert.ok(!conflicts('keen', 'keen')); assert.ok(!conflicts('keen', 'spoils'));
   const sword = { id: B.iron_sword, n: 1, ench: { keen: 3 } };
-  assert.ok(!canAdd(sword, 'gravebane')); assert.ok(canAdd(sword, 'spoils'));
+  assert.ok(canAdd(sword, 'gravebane')); assert.ok(canAdd(sword, 'spoils'));
   const book = { id: B.enchanted_book, n: 1, ench: { gravebane: 4 } };
   assert.equal(anvilCombine(sword, book), null, 'a book of only conflicting enchantments is rejected');
   const r = anvilCombine(sword, { id: B.enchanted_book, n: 1, ench: { gravebane: 4, spoils: 2 } });

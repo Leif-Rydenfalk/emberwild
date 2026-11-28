@@ -45,7 +45,7 @@ export function stir(be, ticks = 0) {
 }
 
 // one tick with `heat` from below. Returns { ev: 'done' | 'burnt' | null, remainders: [stacks] }.
-export function potTick(be, heat, kind = 'wood') {
+export function potTick(be, heat, kind = 'wood', home = null) {
   const P = POT[kind]; be.heat = heat; be.kind = kind;
   const res = { ev: null, remainders: [] };
   if (heat <= 0) return res;
@@ -68,7 +68,7 @@ export function potTick(be, heat, kind = 'wood') {
       be.slots[i] = null;
     }
     const recipe = kind === 'metal' ? matchRecipe(groupInputs(items), be.water) : null;
-    let portions = computeProfile(items, { water: be.water, stirs: be.stirs, kind, recipe }).portions;
+    let portions = computeProfile(items, { water: be.water, stirs: be.stirs, kind, recipe, home }).portions;
     if (recipe?.portions) portions = recipe.portions(portions);
     be.cooked = { items, water: be.water, stirs: be.stirs, kind, recipe: recipe?.key || null, portions };
     be.portions = portions;

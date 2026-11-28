@@ -45,7 +45,7 @@ export const SPAWNS = {
   ember: {
     monster: [
       { type: 'cinder_skeleton', w: 15, n: [1, 1], base: true, solid: true },
-      { type: 'cinder_imp', w: 45, n: [1, 1], base: true },
+      { type: 'cinder_imp', w: 8, n: [1, 1], base: true, cap: 2 },
       { type: 'magma_blob', w: 40, n: [1, 1], base: true, solid: true },
       { type: 'ember_haggler', w: 6, n: [2, 3], solid: true, cap: 4 },
       { type: 'ember_haggler', w: 120, n: [2, 4], solid: true, structure: 'bastion', cap: 6 },

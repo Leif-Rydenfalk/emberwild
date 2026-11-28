@@ -98,12 +98,15 @@ test('enchantability follows the classic materials', () => {
 });
 
 test('compatibility: classic exclusions', () => {
-  for (const [a, b] of [['keen', 'gravebane'], ['keen', 'chitinbane'], ['gravebane', 'chitinbane'], ['warding', 'emberward'], ['warding', 'blastward'],
-    ['emberward', 'shaftward'], ['gentlehand', 'bounty'], ['boundless', 'rekindle'], ['tidestride', 'rimewalk'], ['homing', 'undertow'],
+  for (const [a, b] of [['gentlehand', 'bounty'], ['boundless', 'rekindle'], ['tidestride', 'rimewalk'], ['homing', 'undertow'],
     ['undertow', 'stormcall'], ['triadshot', 'skewer']]) { assert.ok(conflicts(a, b), a + ' x ' + b); assert.ok(conflicts(b, a)); }
   for (const [a, b] of [['keen', 'spoils'], ['warding', 'featherstep'], ['homing', 'stormcall'], ['swiftdig', 'bounty'], ['endurance', 'rekindle'], ['keen', 'keen']])
     assert.ok(!conflicts(a, b), a + ' + ' + b);
-  assert.ok(!EN.canAdd({ id: B.iron_sword, ench: { keen: 1 } }, 'gravebane'));
+  // Leif: special enchantments stack ("it's magic, it shouldn't be limited")
+  for (const [a, b] of [['keen', 'gravebane'], ['keen', 'chitinbane'], ['gravebane', 'chitinbane'], ['warding', 'emberward'], ['warding', 'blastward'], ['warding', 'shaftward'], ['emberward', 'shaftward']])
+    assert.ok(!conflicts(a, b), a + ' + ' + b + ' stack');
+  assert.ok(EN.canAdd({ id: B.iron_sword, ench: { keen: 1 } }, 'gravebane'), 'Smite goes on a Sharpness sword');
+  assert.ok(EN.canAdd({ id: B.iron_chestplate, ench: { warding: 4 } }, 'emberward'));
   assert.ok(EN.canAdd({ id: B.iron_sword, ench: { keen: 1 } }, 'spoils'));
   assert.ok(!EN.canAdd({ id: B.iron_sword }, 'featherstep'));
   assert.ok(EN.canAdd({ id: B.iron_axe }, 'keen'), 'axes take damage kinds at the anvil');

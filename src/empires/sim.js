@@ -130,6 +130,7 @@ function raidStep(e, ctx, r, ev) {
     if (e.noRaids || (e.realm && !G.campaign)) return;   // the isles only keep; the Hoard comes up through the gates once the Ember realm is known
     if (ctx.hour - e.lastRaid < EMPIRE.restHours / (G.war ? 2 : 1)) return;
     const t = (ctx.targets || []).find(q => q.id === e.target.id) || e.target;
+    if (t.kind === 'home') { e.target = null; return; }    // classic: no raids on a lone home
     const threat = threatOf(ctx, t, e);
     if (threat < 0.4 && !G.campaign) return;                 // a new, weak player near spawn is left alone
     const omen = omenOf(threat), waves = raidPlan(ctx.diff || 'normal', omen, threat, e.faction, r), need = Math.ceil(raidSoldiers(waves) * EMPIRE.raidArmyMul);
@@ -140,6 +141,7 @@ function raidStep(e, ctx, r, ev) {
     ev.push({ t: 'raid_prepare', id: e.id, raid: e.raid });
     return;
   }
+  if (R.target?.kind === 'home' && R.state !== 'live') { e.army += R.soldiers || 0; e.raid = null; e.target = null; return; }   // old saves: homes are no longer raided
   if (R.state === 'live') return;                           // the live glue runs the waves and reports the end
   if (--R.hours > 0) return;
   if (R.state === 'march') { R.state = 'omen'; R.hours = EMPIRE.omenHours; ev.push({ t: 'omen', id: e.id, raid: R }); return; }

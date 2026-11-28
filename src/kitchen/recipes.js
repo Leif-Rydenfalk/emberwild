@@ -8,7 +8,51 @@ const CHICKEN = ['raw_chicken', 'cooked_chicken', 'chicken_cuts', 'cooked_chicke
 const FISH = ['silverfin', 'rosefin', 'fish_slice', 'cooked_silverfin', 'cooked_rosefin', 'cooked_fish_slice'];
 const CABBAGE = ['cabbage', 'cabbage_leaf'];
 const POTATO = ['potato', 'baked_potato'];
+const VEG_RE = /^(tomato|onion|cabbage|cabbage_leaf|carrot|beetroot|potato|baked_potato|pumpkin_slice|brown_mushroom|red_mushroom|kelp|dried_kelp)$/;
+const MEATY_RE = /^(raw_beef|steak|minced_beef|beef_patty|raw_chicken|cooked_chicken|chicken_cuts|cooked_chicken_cuts|bacon|cooked_bacon|ham|smoked_ham|mutton|cooked_mutton|raw_rabbit|cooked_rabbit|raw_meat|cooked_meat|fried_egg|egg|fish_slice|cooked_fish_slice|cooked_silverfin|cooked_rosefin|cheese)$/;
+const BUNS = ['bun', 'bread'], PATTY = ['beef_patty', 'steak', 'cooked_chicken_cuts', 'cooked_meat'];
+const SALAD = ['tomato', 'cabbage_leaf', 'cabbage', 'onion', 'carrot', 'beetroot'];
+const SWEET = ['sugar', 'honey_bottle', 'honeycomb'];
 const COMFORT = [{ key: 'comfort', ticks: 2400, base: 6 }], NOURISH = [{ key: 'nourishment', ticks: 3600, base: 8 }];
+// Dynamic dishes (Leif 2026-11-28): `dry: true` assembles without water (served by hand, no bowl); the generic
+// ones at the end take any ingredient of a kind (re), so unplanned combinations still make a named dish.
+// need entries: [names] | { any: [names], n } | { re: RegExp, n }
+const GOOD = [{ key: 'comfort', ticks: 2400, base: 6 }], HEARTY = [{ key: 'nourishment', ticks: 3600, base: 8 }];
+const D = { dry: true, container: null };
+const EXTRA_RECIPES = [
+  { key: 'hamburger', needs: [['bun'], PATTY, SALAD], ...D, effects: HEARTY },
+  { key: 'cheeseburger', needs: [['bun'], PATTY, ['cheese'], SALAD], ...D, effects: HEARTY },
+  { key: 'chicken_sandwich', needs: [BUNS, ['cooked_chicken', 'cooked_chicken_cuts'], SALAD], ...D, effects: [] },
+  { key: 'bacon_sandwich', needs: [BUNS, ['cooked_bacon', 'bacon'], ['tomato', 'cabbage_leaf', 'onion']], ...D, effects: [] },
+  { key: 'ham_sandwich', needs: [BUNS, ['smoked_ham', 'ham'], ['cheese', 'tomato']], ...D, effects: [] },
+  { key: 'egg_sandwich', needs: [BUNS, ['fried_egg', 'egg'], SALAD], ...D, effects: [] },
+  { key: 'mutton_wrap', needs: [['bread', 'dough'], ['cooked_mutton', 'mutton'], ['onion', 'cabbage_leaf', 'cabbage']], ...D, effects: HEARTY },
+  { key: 'fish_roll', needs: [['rice'], ['cooked_fish_slice', 'fish_slice', 'cooked_silverfin'], ['kelp', 'dried_kelp']], ...D, effects: HEARTY },
+  { key: 'egg_roll', needs: [['dough'], ['egg', 'fried_egg'], ['cabbage_leaf', 'cabbage', 'carrot']], ...D, effects: [] },
+  { key: 'meat_pie', needs: [['pie_crust'], MEAT_BEEF.concat(CHICKEN, ['mutton']), ['potato', 'baked_potato', 'onion']], ...D, effects: COMFORT },
+  { key: 'fruit_salad', needs: [['apple'], ['melon_slice'], ['bramble_berries', 'glow_berries']], ...D, effects: [] },
+  { key: 'garden_salad', needs: [{ re: VEG_RE, n: 3 }], ...D, effects: [] },
+  { key: 'bacon_and_eggs', needs: [['cooked_bacon'], ['fried_egg']], ...D, effects: HEARTY },
+  { key: 'steak_and_potatoes', needs: [['steak', 'beef_patty'], ['baked_potato']], ...D, effects: HEARTY },
+  { key: 'stuffed_potato', needs: [['baked_potato'], ['cheese', 'minced_beef', 'cooked_bacon'], ['onion']], ...D, effects: COMFORT },
+  { key: 'tomato_soup', needs: [{ any: ['tomato'], n: 2 }, ['onion'], ['milk_bucket']], effects: GOOD },
+  { key: 'onion_soup', needs: [{ any: ['onion'], n: 2 }, ['bread', 'cheese']], effects: GOOD },
+  { key: 'cabbage_soup', needs: [['cabbage', 'cabbage_leaf'], POTATO, ['carrot']], effects: GOOD },
+  { key: 'mutton_stew', needs: [['mutton', 'cooked_mutton'], POTATO, ['onion']], effects: GOOD },
+  { key: 'rabbit_hotpot', needs: [['raw_rabbit', 'cooked_rabbit'], ['carrot'], ['brown_mushroom', 'red_mushroom']], effects: GOOD },
+  { key: 'bone_broth', needs: [['bone'], ['onion'], ['carrot']], effects: GOOD },
+  { key: 'fish_chowder', needs: [FISH, POTATO, ['milk_bucket']], effects: GOOD },
+  { key: 'spaghetti', needs: [['raw_pasta'], ['tomato', 'tomato_sauce']], effects: HEARTY },
+  { key: 'carbonara', needs: [['raw_pasta'], ['bacon', 'cooked_bacon'], ['egg'], ['cheese']], effects: HEARTY },
+  { key: 'veggie_pasta', needs: [['raw_pasta'], ['tomato'], ['onion', 'carrot', 'cabbage_leaf']], effects: HEARTY },
+  { key: 'mac_and_cheese', needs: [['raw_pasta'], ['cheese'], ['milk_bucket']], effects: GOOD },
+  { key: 'rice_pudding', needs: [['rice'], ['milk_bucket'], SWEET], effects: GOOD },
+  { key: 'hot_cocoa', needs: [['cocoa_beans'], ['milk_bucket'], ['sugar']], effects: GOOD },
+  { key: 'spiced_curry', needs: [['rice'], ['onion'], ['tomato'], { re: MEATY_RE, n: 1 }], effects: HEARTY },
+  // generic invention: any bread with a filling, any three vegetables, any pasta with one thing
+  { key: 'sandwich', needs: [BUNS, { re: MEATY_RE, n: 1 }], ...D, effects: [], generic: true },
+  { key: 'pasta_dish', needs: [['raw_pasta'], { re: new RegExp(MEATY_RE.source.slice(0, -2) + '|' + VEG_RE.source.slice(2, -2) + ')$'), n: 1 }], effects: HEARTY, generic: true },
+];
 // needs: each entry is a list of names (one distinct ingredient from it) or { any: [...], n } (n of them)
 export const POT_RECIPES = [
   { key: 'beef_stew', needs: [MEAT_BEEF, ['carrot'], POTATO], effects: COMFORT },
@@ -24,6 +68,7 @@ export const POT_RECIPES = [
   { key: 'wheat_porridge', needs: [{ any: ['wheat', 'rice'], n: 2 }, ['sugar', 'bramble_berries', 'apple', 'milk_bucket']], effects: COMFORT },
   { key: 'cabbage_rolls', needs: [CABBAGE, ['minced_beef', 'raw_beef', 'rice', 'bacon', 'fish_slice', 'chicken_cuts', 'brown_mushroom', 'carrot']], container: null, portions: p => Math.max(2, p), effects: [] },
   { key: 'tomato_sauce', needs: [{ any: ['tomato'], n: 2 }], effects: [] },
+  ...EXTRA_RECIPES,
 ].map(r => ({ mult: 1.2, ...r }));
 export const RECIPE_BY_KEY = Object.fromEntries(POT_RECIPES.map(r => [r.key, r]));
 
@@ -33,6 +78,7 @@ function meets(r, groups) {
   for (const need of r.needs) {
     const names = Array.isArray(need) ? need : need.any, n = Array.isArray(need) ? 1 : need.n;
     let got = 0;
+    if (need.re) { for (const g of groups) { const have = left.get(g.id) || 0; if (!have || !need.re.test(ITEMS[g.id]?.name || '')) continue; const k = Math.min(have, n - got); left.set(g.id, have - k); got += k; if (got >= n) break; } if (got < n) return false; continue; }
     for (const nm of names) { const id = B[nm]; if (id === undefined) continue; const have = left.get(id) || 0; const k = Math.min(have, n - got); if (k > 0) { left.set(id, have - k); got += k; } if (got >= n) break; }
     if (got < n) return false;
   }
@@ -40,9 +86,12 @@ function meets(r, groups) {
 }
 // the most specific recipe the contents satisfy (extra ingredients never block a recipe); needs water
 export function matchRecipe(groups, water = 1) {
-  if (!(water > 0)) return null;
   let best = null;
-  for (const r of POT_RECIPES) if (meets(r, groups) && (!best || r.needs.length > best.needs.length)) best = r;
+  for (const r of POT_RECIPES) {
+    if (!r.dry && !(water > 0)) continue;
+    if (r.dry && water > 0) continue;
+    if (meets(r, groups) && (!best || (best.generic && !r.generic) || (!r.generic === !best.generic && r.needs.length > best.needs.length))) best = r;
+  }
   return best;
 }
 
@@ -84,7 +133,14 @@ export const FEASTS = [
   { name: 'stuffed_pumpkin', portion: 'stuffed_pumpkin_portion', servings: 4, container: 'bowl', ingredients: ['pumpkin', 'rice', 'onion', 'brown_mushroom', 'potato', 'cabbage_leaf'], effects: COMFORT },
   { name: 'apple_pie', portion: 'apple_pie_slice', servings: 4, container: null, ingredients: ['pie_crust', 'apple', 'apple', 'apple', 'sugar', 'sugar'], effects: [] },
   { name: 'berry_pie', portion: 'berry_pie_slice', servings: 4, container: null, ingredients: ['pie_crust', 'bramble_berries', 'bramble_berries', 'bramble_berries', 'milk_bucket', 'sugar'], effects: [] },
+  { name: 'shepherds_pie', portion: 'shepherds_pie_portion', servings: 4, container: 'bowl', ingredients: ['mutton', 'potato', 'carrot', 'onion', 'milk_bucket', 'cheese'], effects: COMFORT, col: ['#d8b070', '#7a4a28'] },
+  { name: 'honey_ham', portion: 'honey_ham_slice', servings: 4, container: null, ingredients: ['smoked_ham', 'honey_bottle', 'honey_bottle', 'baked_potato', 'carrot'], effects: NOURISH, col: ['#c0683a', '#f0b040'] },
+  { name: 'rice_roll_medley', portion: 'rice_roll_piece', servings: 4, container: null, ingredients: ['rice', 'rice', 'cooked_fish_slice', 'cooked_fish_slice', 'kelp', 'kelp', 'carrot'], effects: NOURISH, col: ['#f0ecdc', '#2a4a2a'] },
+  { name: 'burger_platter', portion: 'burger_platter_burger', servings: 4, container: null, ingredients: ['bun', 'bun', 'bun', 'bun', 'beef_patty', 'beef_patty', 'cheese', 'tomato', 'cabbage_leaf'], effects: NOURISH, col: ['#d8963a', '#e8c040'] },
+  { name: 'pumpkin_pie_feast', portion: 'pumpkin_pie_wedge', servings: 4, container: null, ingredients: ['pie_crust', 'pumpkin_slice', 'pumpkin_slice', 'pumpkin_slice', 'milk_bucket', 'sugar', 'egg'], effects: COMFORT, col: ['#e0a050', '#f0c070'] },
 ];
+// feast blocks: the first four in 281-296, later ones in 30200+ (kitchen's second range; 4 stages each)
+export const feastBase = fi => fi < 4 ? 281 + fi * 4 : 30200 + (fi - 4) * 4;
 
 // crafting recipes (applied once recipes.js is loaded): [kind, pattern|list, key|null, out, n]
 export function craftingList() {
@@ -105,6 +161,10 @@ export function craftingList() {
     ['shapeless', [B.wheat, B.wheat, B.wheat, B.egg], null, 'pie_crust', 1],
     ['shapeless', [B.cabbage], null, 'cabbage_seeds', 1],
     ['shapeless', [B.tomato], null, 'tomato_seeds', 1],
+    ['shapeless', [B.dough, B.dough], null, 'bun', 2],
+    ['shapeless', [B.milk_bucket, B.salt], null, 'cheese', 2],
+    ['shaped', ['W', 'W'], { W: B.wheat }, 'wheat_flour', 1],
+    ['shapeless', [B.rice_panicle], null, 'rice', 2],
   ];
   for (const [nm, mat] of KNIVES.map(k => [k[0], k[1]])) L.push(['shaped', [' M', 'S '], { M: B[mat], S: B.stick }, nm, 1]);
   for (const f of FEASTS) L.push(['shapeless', f.ingredients.map(n => B[n]), null, f.name, 1]);

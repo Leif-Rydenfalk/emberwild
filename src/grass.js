@@ -29,44 +29,59 @@ const STRIDE = 20;
 const TSTRIDE = 8;
 const TUFT_V = `
 attribute vec4 tpos;    // x, y (top of the grass block), z, scale
-attribute vec4 tinf;    // phase 0..1, sky 0..1, block 0..1, mirror (0/1)
+attribute vec4 tinf;    // phase 0..1, sky 0..1, block 0..1, variant*2 + mirror (0..7)
 uniform float time, tR, windStr; uniform vec2 windDir;
-varying vec2 vUv; varying vec2 vL; varying float vFade; varying vec3 vW;
+varying vec2 vUv; varying vec2 vL; varying float vFade; varying vec3 vW; varying float vVar;
 void main(){
   float ph = tinf.x * 6.2832, top = position.y;
+  float vmir = mod(tinf.w, 2.0), vvar = floor(tinf.w / 2.0); vVar = tinf.x;
   float gust = 0.55 + 0.45 * sin(dot(tpos.xz, windDir) * 0.05 - time * 1.1 + sin(dot(tpos.xz, vec2(0.021, 0.034)) + time * 0.3) * 1.6);
   float sway = (sin(time * (1.4 + tinf.x * 1.1) + ph) * 0.35 + 0.65 * gust) * windStr * 0.09 * top * tpos.w;
   vec2 toCam = cameraPosition.xz - tpos.xz; float dist = length(toCam); toCam /= max(dist, 1e-3);
   vec3 right = vec3(-toCam.y, 0.0, toCam.x);
   vec3 w = vec3(tpos.x, tpos.y, tpos.z) + right * position.x * 0.5 * tpos.w + vec3(windDir.x * sway, top * 0.5 * tpos.w, windDir.y * sway);
   vW = w; vL = tinf.yz;
-  vUv = vec2(tinf.w > 0.5 ? 1.0 - (position.x + 0.5) : position.x + 0.5, top);
+  float u = vmir > 0.5 ? 1.0 - (position.x + 0.5) : position.x + 0.5;
+  vUv = vec2((vvar + u) * 0.25, top);                                  // 4 tuft variants in one 64x16 strip
   vFade = 1.0 - smoothstep(tR * 0.55, tR, dist);
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
 const TUFT_F = `
 uniform sampler2D tuftTex, tintMap; uniform vec3 tuftBase;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight, fogColor; uniform float fogNear, fogFar;
-varying vec2 vUv; varying vec2 vL; varying float vFade; varying vec3 vW;
+varying vec2 vUv; varying vec2 vL; varying float vFade; varying vec3 vW; varying float vVar;
 ${TONE_GLSL}
 void main(){
   if (fract(sin(dot(floor(gl_FragCoord.xy), vec2(12.9898, 78.233))) * 43758.5453) > vFade) discard;
   vec4 t = texture2D(tuftTex, vUv);
   if (t.a < 0.5) discard;
   vec3 tm = pow(texelFetch(tintMap, ivec2(mod(floor(vW.x), 1024.0), mod(floor(vW.z), 1024.0)), 0).rgb * 2.0, vec3(2.2));
-  vec3 alb = t.rgb * tuftBase * tm;
+  // per-tuft brightness and a slight yellow/blue drift so a field never reads as one flat colour
+  float dv = vVar - 0.5;
+  vec3 alb = t.rgb * tuftBase * tm * (1.0 + dv * 0.3) * vec3(1.0 + dv * 0.12, 1.0, 1.0 - dv * 0.1);
   float sky = vL.x, b = vL.y * vL.y, root = mix(0.55, 1.0, vUv.y);
   vec3 light = (skyLight * sky * sky + keyRad * 0.6 * smoothstep(0.8, 1.0, sky) * max(keyDir.y, 0.15) + torchLight * vec3(1.0, 0.66, 0.42) * b + ambient) * root;
   float f = smoothstep(fogNear, fogFar, distance(vW, cameraPosition));
   gl_FragColor = vec4(ewOut(mix(alb * light, fogColor, f)), 1.0);
 }`;
 function tuftTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
+  // four 16 px tuft sprites side by side: thin blades, a few wide ones, tips lighter than roots; the fragment
+  // shader multiplies by the biome tint, so the sprite is grey
+  const c = document.createElement('canvas'); c.width = 64; c.height = 16; const g = c.getContext('2d');
   let seed = 991; const r = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-  for (let x = 0; x < 16; x++) {
-    if (r() < 0.25) continue;
-    const h = 3 + Math.floor(r() * (x > 3 && x < 12 ? 11 : 7)), lean = r() < 0.5 ? -1 : 1;
-    for (let y = 0; y < h; y++) { const v = 150 + Math.floor((y / h) * 90 + r() * 20); const xx = Math.max(0, Math.min(15, x + (y > h * 0.6 && r() < 0.4 ? lean : 0))); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(xx, 15 - y, 1, 1); }
+  for (let v = 0; v < 4; v++) {
+    const ox = v * 16, tallMax = [12, 9, 14, 10][v], dens = [0.82, 0.9, 0.7, 0.85][v];
+    for (let x = 0; x < 16; x++) {
+      if (r() > dens) continue;
+      const mid = 1 - Math.abs(x - 7.5) / 8, h = 2 + Math.floor(r() * (2 + tallMax * mid * (0.6 + r() * 0.6))), lean = r() < 0.5 ? -1 : 1;
+      const bright = 0.85 + r() * 0.3;
+      for (let y = 0; y < h; y++) {
+        const t = y / h, val = Math.floor((140 + t * 95 + r() * 18) * bright);
+        const xx = Math.max(0, Math.min(15, x + (t > 0.55 && r() < 0.45 ? lean : 0)));
+        const vv = Math.max(60, Math.min(255, val)); g.fillStyle = `rgb(${vv},${vv},${vv})`; g.fillRect(ox + xx, 15 - y, 1, 1);
+        if (y === h - 1 && r() < 0.3) { g.fillStyle = `rgb(${Math.min(255, vv + 30)},${Math.min(255, vv + 30)},${Math.min(255, vv + 30)})`; g.fillRect(ox + xx, 14 - y, 1, 1); }
+      }
+    }
   }
   const t = new THREE.CanvasTexture(c); t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -178,7 +193,7 @@ export class Grass {
     });
     this.mesh = this.sets[0].mesh;   // main.js reads .visible
     // ground tufts on grass block tops
-    this.TR = mob ? 10 : 22; this.tuftsPer = mob ? 2 : 5; this.tmax = mob ? 6000 : 36000;
+    this.TR = mob ? 11 : 24; this.tuftsPer = mob ? 5 : 11; this.tmax = mob ? 12000 : 64000;   // Leif 2026-11-28: many more, smaller, filling the ground
     { const g = new THREE.InstancedBufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
       const data = new Float32Array(this.tmax * TSTRIDE), ib = new THREE.InstancedInterleavedBuffer(data, TSTRIDE); ib.setUsage(THREE.DynamicDrawUsage);
@@ -225,11 +240,16 @@ export class Grass {
         const x = cx * 16 + (i & 15), y = cy * 16 + (i >> 8), z = cz * 16 + ((i >> 4) & 15);
         if (P[id] === 2) {   // a grass block: tufts on its top when the cell above is open (air or a plant)
           const up = i + 256 < 4096 ? s.get(i + 256) : w.get(x, y + 1, z);
-          if (up !== 0 && P[up] !== 1) continue;
+          if (up !== 0 && P[up] !== 1 && BLOCKS[up]?.shape !== 'cross') continue;   // open, or a plant stands on it
           const v = w._light ? w._light(x, y + 1, z) : 0xF0, sky = v < 0 ? 1 : (v >> 4) / 15, blk = v < 0 ? 0 : (v & 15) / 15;
           let hh = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
           const rr = () => { hh = Math.imul(hh ^ (hh >>> 15), 2246822519); hh ^= hh >>> 13; return (hh >>> 0) / 4294967296; };
-          for (let k = 0; k < this.tuftsPer; k++) tufts.push(x + 0.12 + rr() * 0.76, y + 1, z + 0.12 + rr() * 0.76, 0.55 + rr() * 0.5, rr(), sky, blk, rr() < 0.5 ? 1 : 0);
+          // small tufts (0.2..0.4 blocks tall) jittered on a 3x3 (phones 2x2) lattice so no two land on one spot
+          const n = this.tuftsPer, side = n > 6 ? 3 : 2, cell = 1 / side;
+          for (let k = 0; k < n; k++) {
+            const gx = (k % side) * cell, gz = (Math.floor(k / side) % side) * cell;
+            tufts.push(x + 0.04 + gx + rr() * (cell - 0.08), y + 1 - 0.01, z + 0.04 + gz + rr() * (cell - 0.08), 0.42 + rr() * 0.4, rr(), sky, blk, Math.floor(rr() * 4) * 2 + (rr() < 0.5 ? 1 : 0));
+          }
           continue;
         }
         if (!vegInstance(id, x, y, z, inst)) continue;             // top half of a two-block plant: nothing
@@ -246,7 +266,7 @@ export class Grass {
         }
       }
     }
-    return { short, tall };
+    return { short, tall, tufts };
   }
   update(dt) {
     const g = this.game, cam = g.camera, w = g.world;

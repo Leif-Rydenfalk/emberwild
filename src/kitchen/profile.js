@@ -3,7 +3,7 @@
 // Everything effect-like is an aspect (src/magic/aspects.js); eating turns aspects into tiny, chance-based
 // status effects. The profile is stored on the stack as `stack.food` and read through profileOf().
 import { ingredientOf, FOODLIKE } from './ingredients.js';
-import { cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
+import { ASPECTS, cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
 import { seedFromString } from '../noise.js';
 import { KITCHEN } from '../balance.js';
 import { reconcileDish } from '../stacking.js';
@@ -11,6 +11,8 @@ import { reconcileDish } from '../stacking.js';
 export const DIM = 0.75;                                   // each extra unit of the same thing counts 75% of the one before
 export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
 export const MAX_PORTIONS = 12;
+// precious ingredients and a powerful home amplify a dish, within caps so no meal beats a flask-sized dose
+export const AMP = { cap: 0.9, home: 0.45, homeMin: 0.15, maxLevel: 2, maxTicks: 6000 };
 const WATER_COL = [96, 120, 140];
 const CHAR_COL = [34, 26, 20];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -44,11 +46,12 @@ export function computeProfile(stacks, opts = {}) {
   const water = opts.water || 0, stirs = opts.stirs || 0, burn = clamp(opts.burn || 0, 0, 1), kind = opts.kind || 'wood';
   const groups = groupInputs(stacks);
   let budget = 0;   // hunger the ingredients would give cooked one by one (the pot never beats that by much)
-  let nut = 0, satPts = 0, sweet = 0, mass = 0, foodMass = 0, junkMass = 0, power = 0, polW = 0, bulk = 0;
+  let amp = 0, nut = 0, satPts = 0, sweet = 0, mass = 0, foodMass = 0, junkMass = 0, power = 0, polW = 0, bulk = 0;
   const asp = {}, cat = {}, col = [0, 0, 0];
   let colW = 0, foodKinds = 0;
   for (const g of groups) {
     const v = ingredientOf(g), w = effN(g.n);
+    if (v.amp) amp += v.amp * effN(g.n);
     const cooked = v.nut * v.cook;
     budget += cooked * g.n;
     nut += cooked * w; satPts += cooked * v.sat * w; sweet += v.sweet * w; mass += w; bulk += g.n * v.vol;
@@ -75,7 +78,7 @@ export function computeProfile(stacks, opts = {}) {
   if (!foodMass) mult *= 0.6;
   mult *= 0.85 + 0.15 * purity;
   mult *= 1 + 0.03 * Math.min(4, Math.max(0, foodKinds - 2));
-  if (!water) mult *= 0.8;
+  if (!water && !opts.recipe?.dry) mult *= 0.8;
   if (kind === 'metal') mult *= 1.1;
   mult *= 1 + 0.015 * Math.min(6, stirs) - 0.02 * Math.max(0, stirs - 12);
   const balanced = meat && veg || grain && water > 0 && foodMass >= 1.5;
@@ -94,7 +97,9 @@ export function computeProfile(stacks, opts = {}) {
   if (opts.recipe) mult *= opts.recipe.mult || 1.15;
   if (fresh < 1) { mult *= 0.4 + 0.6 * fresh; asp.poison = (asp.poison || 0) + 0.15 * (1 - fresh); }
   const portions = opts.portions || portionsFor(groups, water);
-  const conc = water ? 1 : 1.3;
+  const conc = water || opts.recipe?.dry ? 1 : 1.3;
+  const boost = 1 + Math.min(AMP.cap, amp * (foodMass ? 1 : 0.4));      // gold in a burger: up to +90%, diminishing per unit
+  if (boost > 1) for (const k in asp) if (k !== 'poison' && k !== 'decay' && k !== 'dark' && k !== 'frailty' && asp[k] > 0) asp[k] *= boost;
   const aspPer = {}; for (const k in asp) if (asp[k] > 0) aspPer[k] = asp[k] / portions * conc;
   // classic scale (src/balance.js KITCHEN): a bowl tops at a rabbit stew, the pot as a whole yields at most
   // potYield of what its ingredients give cooked one by one, saturation at the classic stews' modifier
@@ -102,6 +107,12 @@ export function computeProfile(stacks, opts = {}) {
   const nutrition = clamp(Math.round(nutF), 0, KITCHEN.maxNutrition);
   const satMod = nut ? satPts / nut : 0;
   const saturation = +clamp(nutF * satMod * 2 * (balanced ? KITCHEN.balancedSat : 1), 0, nutF * 2 * KITCHEN.satMod * (balanced ? KITCHEN.balancedSat : 1)).toFixed(2);
+  // the powerful home lends the meal its own strongest aspects (src/magic/aura.js field: { mag, asp })
+  let homeKinds = [];
+  if (opts.home?.asp && (opts.home.mag || 0) >= AMP.homeMin) {
+    const top = Object.entries(opts.home.asp).filter(([k, v]) => v >= AMP.homeMin && k !== 'poison').sort((a, b) => b[1] - a[1]).slice(0, 2);
+    for (const [k, v] of top) { aspPer[k] = (aspPer[k] || 0) + Math.min(0.6, v * AMP.home); homeKinds.push(k); }
+  }
   // colour: what went in, the water, and soot when burnt
   let c = colW ? col.map(v => v / colW) : [...WATER_COL];
   if (water) { const ww = water * 0.5 / (water * 0.5 + colW * 0.6 + 0.001); c = c.map((v, i) => v * (1 - ww) + WATER_COL[i] * ww); }
@@ -123,6 +134,7 @@ export function computeProfile(stacks, opts = {}) {
   else name = 'slush';
   // eating: aspects -> tiny effects; poison -> mild poisoning and hunger
   const effects = aspectsToEffects(aspPer, { skip: ['binding', 'cleanse'] });
+  for (const e of effects) { e.level = Math.min(e.level, AMP.maxLevel); e.ticks = Math.min(e.ticks, AMP.maxTicks); if (homeKinds.length && homeKinds.some(k => ASPECTS[k]?.fx?.[0] === e.key)) e.chance = Math.max(e.chance, 0.7); }
   const toxicity = +(aspPer.poison || 0).toFixed(3);
   if (toxicity > 0.08) effects.push({ key: 'hunger', level: 1, ticks: Math.round(200 + toxicity * 600), chance: +Math.min(0.9, toxicity * 1.2).toFixed(3) });
   if (opts.recipe?.effects) for (const e of opts.recipe.effects) effects.push({ key: e.key, level: e.level || 1, ticks: Math.round(e.ticks * clamp(nutF / (e.base || 6), 0.6, 1.3)), chance: 1 });
@@ -133,7 +145,7 @@ export function computeProfile(stacks, opts = {}) {
     v: 1, name, nutrition, saturation, effects, toxicity, cures,
     power: +(power / portions + am.power * 0.1).toFixed(4),
     polarity: +(power ? clamp(polW / power * 0.8 + am.polarity * 0.2, -1, 1) : am.polarity).toFixed(4),
-    aspects: roundAspects(aspPer), color: toHex(c), consistency, burn: +burn.toFixed(3), seed: seedFromString(key) >>> 0,
+    aspects: roundAspects(aspPer), ...(amp >= 0.15 ? { gilded: +Math.min(1, amp).toFixed(2) } : {}), ...(homeKinds.length ? { home: homeKinds } : {}), color: toHex(c), consistency, burn: +burn.toFixed(3), seed: seedFromString(key) >>> 0,
   };
   return { profile, portions };
 }

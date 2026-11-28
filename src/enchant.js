@@ -12,6 +12,10 @@ import { migrateEssence } from './magic/essence.js';
 import { tradeKnowledge } from './magic/books.js';
 
 // ---------- roster ----------
+// Names are the classic Minecraft ones (Leif 2026-11-28); keys stay as saved. Leif: special enchantments stack
+// ("it's magic, it shouldn't be limited"): Smite and Bane of Arthropods go with Sharpness, Fire / Blast / Projectile
+// Protection with Protection. Silk Touch x Fortune, Mending x Infinity, Riptide x Loyalty/Channeling, Multishot x
+// Piercing, Depth Strider x Frost Walker keep their classic exclusions (they are mechanical opposites).
 // weight: classic rarity weight (10 common, 5 uncommon, 2 rare, 1 very rare): table pick odds and anvil price.
 // min(l)/maxc(l): the modified-level window in which level l can be picked at the table.
 // applies: may carry it (anvil, books, commands). table: offered at the table (defaults to applies).
@@ -36,52 +40,52 @@ const E = (key, name, max, weight, cost, o) => ({ key, name, max, weight, ...cos
 
 export const ENCHANTS = [
   // melee
-  E('keen', 'Keen Edge', 5, 10, span(1, 11, 20), { group: 'dmg', applies: melee, table: sword }),                     // sharpness
-  E('gravebane', 'Gravebane', 5, 5, span(5, 8, 20), { group: 'dmg', applies: melee, table: sword }),                   // smite
-  E('chitinbane', 'Chitinbane', 5, 5, span(5, 8, 20), { group: 'dmg', applies: melee, table: sword }),                 // bane of arthropods
-  E('thrust', 'Thrust', 2, 5, std(5, 20), { applies: sword }),                                                        // knockback
-  E('flamebrand', 'Flamebrand', 2, 2, std(10, 20), { applies: sword }),                                               // fire aspect
-  E('spoils', 'Spoils', 3, 2, std(15, 9), { applies: sword }),                                                        // looting
-  E('widearc', 'Wide Arc', 3, 2, span(5, 9, 15), { applies: sword }),                                                 // sweeping edge
+  E('keen', 'Sharpness', 5, 10, span(1, 11, 20), { kind: 'dmg', applies: melee, table: sword }),                     // sharpness
+  E('gravebane', 'Smite', 5, 5, span(5, 8, 20), { kind: 'dmg', applies: melee, table: sword }),                   // smite
+  E('chitinbane', 'Bane of Arthropods', 5, 5, span(5, 8, 20), { kind: 'dmg', applies: melee, table: sword }),                 // bane of arthropods
+  E('thrust', 'Knockback', 2, 5, std(5, 20), { applies: sword }),                                                        // knockback
+  E('flamebrand', 'Fire Aspect', 2, 2, std(10, 20), { applies: sword }),                                               // fire aspect
+  E('spoils', 'Looting', 3, 2, std(15, 9), { applies: sword }),                                                        // looting
+  E('widearc', 'Sweeping Edge', 3, 2, span(5, 9, 15), { applies: sword }),                                                 // sweeping edge
   // tools
-  E('swiftdig', 'Swiftdig', 5, 10, span(1, 10, 50), { applies: d => dig(d) || d?.tool === 'shears', table: dig }),   // efficiency
-  E('gentlehand', 'Gentlehand', 1, 1, fixed(15, 61), { group: 'drop', applies: dig }),                                // silk touch
-  E('bounty', 'Bounty', 3, 2, std(15, 9), { group: 'drop', applies: dig }),                                           // fortune
-  E('endurance', 'Endurance', 3, 5, std(5, 8), { applies: durable }),                                                 // unbreaking
+  E('swiftdig', 'Efficiency', 5, 10, span(1, 10, 50), { applies: d => dig(d) || d?.tool === 'shears', table: dig }),   // efficiency
+  E('gentlehand', 'Silk Touch', 1, 1, fixed(15, 61), { group: 'drop', applies: dig }),                                // silk touch
+  E('bounty', 'Fortune', 3, 2, std(15, 9), { group: 'drop', applies: dig }),                                           // fortune
+  E('endurance', 'Unbreaking', 3, 5, std(5, 8), { applies: durable }),                                                 // unbreaking
   // bow
   E('power', 'Power', 5, 10, span(1, 10, 15), { applies: isBow }),                                                    // power
-  E('recoil', 'Recoil', 2, 2, span(12, 20, 25), { applies: isBow }),                                                  // punch
+  E('recoil', 'Punch', 2, 2, span(12, 20, 25), { applies: isBow }),                                                  // punch
   E('flame', 'Flame', 1, 2, fixed(20, 50), { applies: isBow }),                                                       // flame
-  E('boundless', 'Boundless', 1, 1, fixed(20, 50), { group: 'xpuse', applies: isBow }),                               // infinity
+  E('boundless', 'Infinity', 1, 1, fixed(20, 50), { group: 'xpuse', applies: isBow }),                               // infinity
   // armour
-  E('warding', 'Warding', 4, 10, span(1, 11, 11), { group: 'ward', applies: armor }),                                 // protection
-  E('emberward', 'Emberward', 4, 5, span(10, 8, 8), { group: 'ward', applies: armor }),                               // fire protection
-  E('blastward', 'Blastward', 4, 2, span(5, 8, 8), { group: 'ward', applies: armor }),                                // blast protection
-  E('shaftward', 'Shaftward', 4, 5, span(3, 6, 6), { group: 'ward', applies: armor }),                                // projectile protection
-  E('featherstep', 'Featherstep', 4, 5, span(5, 6, 6), { applies: slot(3) }),                                         // feather falling
-  E('gills', 'Gills', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 30 }, { applies: slot(0) }),                      // respiration
-  E('tidehand', 'Tidehand', 1, 2, fixed(1, 41), { applies: slot(0) }),                                                // aqua affinity
-  E('bramblehide', 'Bramblehide', 3, 1, std(10, 20), { applies: armor, table: slot(1) }),                             // thorns
-  E('tidestride', 'Tidestride', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', applies: slot(3) }),   // depth strider
-  E('rimewalk', 'Rimewalk', 2, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', treasure: true, applies: slot(3) }),   // frost walker
-  E('soulstride', 'Soulstride', 3, 1, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { treasure: true, noTrade: true, applies: slot(3) }), // soul speed
-  E('hushstep', 'Hushstep', 3, 1, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { treasure: true, noTrade: true, applies: slot(2) }),     // swift sneak
+  E('warding', 'Protection', 4, 10, span(1, 11, 11), { kind: 'ward', applies: armor }),                                 // protection
+  E('emberward', 'Fire Protection', 4, 5, span(10, 8, 8), { kind: 'ward', applies: armor }),                               // fire protection
+  E('blastward', 'Blast Protection', 4, 2, span(5, 8, 8), { kind: 'ward', applies: armor }),                                // blast protection
+  E('shaftward', 'Projectile Protection', 4, 5, span(3, 6, 6), { kind: 'ward', applies: armor }),                                // projectile protection
+  E('featherstep', 'Feather Falling', 4, 5, span(5, 6, 6), { applies: slot(3) }),                                         // feather falling
+  E('gills', 'Respiration', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 30 }, { applies: slot(0) }),                      // respiration
+  E('tidehand', 'Aqua Affinity', 1, 2, fixed(1, 41), { applies: slot(0) }),                                                // aqua affinity
+  E('bramblehide', 'Thorns', 3, 1, std(10, 20), { applies: armor, table: slot(1) }),                             // thorns
+  E('tidestride', 'Depth Strider', 3, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', applies: slot(3) }),   // depth strider
+  E('rimewalk', 'Frost Walker', 2, 2, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { group: 'boots', treasure: true, applies: slot(3) }),   // frost walker
+  E('soulstride', 'Soul Speed', 3, 1, { min: l => 10 * l, maxc: l => 10 * l + 15 }, { treasure: true, noTrade: true, applies: slot(3) }), // soul speed
+  E('hushstep', 'Swift Sneak', 3, 1, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { treasure: true, noTrade: true, applies: slot(2) }),     // swift sneak
   // fishing rod
-  E('deepluck', 'Deepluck', 3, 2, std(15, 9), { applies: isRod }),                                                    // luck of the sea
-  E('lurecall', 'Lurecall', 3, 2, std(15, 9), { applies: isRod }),                                                    // lure
+  E('deepluck', 'Luck of the Sea', 3, 2, std(15, 9), { applies: isRod }),                                                    // luck of the sea
+  E('lurecall', 'Lure', 3, 2, std(15, 9), { applies: isRod }),                                                    // lure
   // spear (trident)
-  E('homing', 'Homing', 3, 5, { min: l => 5 + l * 7, maxc: () => 50 }, { group: 'spear', applies: isTrident }),       // loyalty
-  E('undertow', 'Undertow', 3, 2, { min: l => 10 + l * 7, maxc: () => 50 }, { group: 'spear', excl: ['stormcall'], applies: isTrident }), // riptide
-  E('stormcall', 'Stormcall', 1, 1, fixed(25, 50), { applies: isTrident }),                                           // channeling
-  E('harpoon', 'Harpoon', 5, 2, span(1, 8, 20), { applies: isTrident }),                                              // impaling
+  E('homing', 'Loyalty', 3, 5, { min: l => 5 + l * 7, maxc: () => 50 }, { group: 'spear', applies: isTrident }),       // loyalty
+  E('undertow', 'Riptide', 3, 2, { min: l => 10 + l * 7, maxc: () => 50 }, { group: 'spear', excl: ['stormcall'], applies: isTrident }), // riptide
+  E('stormcall', 'Channeling', 1, 1, fixed(25, 50), { applies: isTrident }),                                           // channeling
+  E('harpoon', 'Impaling', 5, 2, span(1, 8, 20), { applies: isTrident }),                                              // impaling
   // crossbow
-  E('triadshot', 'Triad Shot', 1, 2, fixed(20, 50), { excl: ['skewer'], applies: isCrossbow }),                       // multishot
-  E('skewer', 'Skewer', 4, 10, { min: l => 1 + (l - 1) * 10, maxc: () => 50 }, { applies: isCrossbow }),             // piercing
-  E('quickdraw', 'Quickdraw', 3, 5, { min: l => 12 + (l - 1) * 20, maxc: () => 50 }, { applies: isCrossbow }),       // quick charge
+  E('triadshot', 'Multishot', 1, 2, fixed(20, 50), { excl: ['skewer'], applies: isCrossbow }),                       // multishot
+  E('skewer', 'Piercing', 4, 10, { min: l => 1 + (l - 1) * 10, maxc: () => 50 }, { applies: isCrossbow }),             // piercing
+  E('quickdraw', 'Quick Charge', 3, 5, { min: l => 12 + (l - 1) * 20, maxc: () => 50 }, { applies: isCrossbow }),       // quick charge
   // treasure for everything that wears
-  E('rekindle', 'Rekindle', 1, 2, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { group: 'xpuse', treasure: true, applies: durable }),  // mending
-  E('clinging', 'Curse of Clinging', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: d => armor(d) || wings(d) }),       // binding
-  E('fading', 'Curse of Fading', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: durable }),                            // vanishing
+  E('rekindle', 'Mending', 1, 2, { min: l => 25 * l, maxc: l => 25 * l + 50 }, { group: 'xpuse', treasure: true, applies: durable }),  // mending
+  E('clinging', 'Curse of Binding', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: d => armor(d) || wings(d) }),       // binding
+  E('fading', 'Curse of Vanishing', 1, 1, fixed(25, 50), { treasure: true, curse: true, applies: durable }),                            // vanishing
 ];
 for (const e of ENCHANTS) e.table ||= e.applies;
 export const ENCH_BY_KEY = Object.fromEntries(ENCHANTS.map(e => [e.key, e]));
@@ -153,8 +157,8 @@ for (const e of ENCHANTS) {
   for (const k of ASPECT_KEYS) if (ASPECTS[k].ench.includes(e.key)) m.set(k, Math.max(m.get(k) || 0, 0.7));
   ALIGN[e.key] = [...m];
 }
-const DARKISH = e => e.group === 'dmg' || e.aspects.some(a => a === 'might' || a === 'dark' || a === 'poison');
-const KINDLY = e => e.key === 'endurance' || e.group === 'ward' || e.aspects.some(a => a === 'mend' || a === 'ward' || a === 'levity');
+const DARKISH = e => e.kind === 'dmg' || e.aspects.some(a => a === 'might' || a === 'dark' || a === 'poison');
+const KINDLY = e => e.key === 'endurance' || e.kind === 'ward' || e.aspects.some(a => a === 'mend' || a === 'ward' || a === 'levity');
 export const PLACE = { NEUTRAL: 0.05, MAXMUL: 2.5, LEVEL: 6, FLATTEN: 0.4, CURSE: 0.3, TWIN: 0.12 };
 // field -> bias for the table, or null when the place is neutral (classic)
 export function placeBias(field) {
@@ -170,6 +174,40 @@ export function placeBias(field) {
   return { mul, levelAdd: Math.round(PLACE.LEVEL * power), flatten: PLACE.FLATTEN * power,
     curse: dark > 0.3 && dark > good ? +(PLACE.CURSE * (dark - 0.3) / 0.7).toFixed(4) : 0,
     twin: field.twin ? +Math.min(PLACE.TWIN, field.twin * 0.3).toFixed(4) : 0 };
+}
+// ---------- power grows with play (Leif 2026-11-28) ----------
+// "the more you've enchanted, the more enchanted gear, books, bookshelves and magical things near, your experience,
+// haunted / evil / good magic, candles and valuables, the stronger enchants become". The place field (src/magic/field.js
+// and aura.js enchantFieldAt) already carries the haunted / good / dark magic, candles and valuables and the home;
+// growthOf adds what the player has done and the enchanted things gathered near. A new player at a bare table
+// grows nothing (exactly classic); growth below GROW.MIN changes nothing. Never shown as a number (tableLore words).
+export const GROW = { ENCH: 0.3, LEVEL: 0.15, MAGIC: 0.35, POT: 0.2, MIN: 0.05, HOME: 0.6 };
+// enchants: enchantments this player has made; level: XP level; magic: enchantment levels gathered near the table
+// (enchanted books in its shelves, enchanted gear in chests and racks around, what the player carries); pot: power.js baseline
+export function growthOf({ enchants = 0, level = 0, magic = 0, pot = 0 } = {}) {
+  const s = GROW.ENCH * Math.min(1, Math.log10(1 + Math.max(0, enchants)) / 2) + GROW.LEVEL * Math.min(1, Math.max(0, level) / 60)
+    + GROW.MAGIC * Math.min(1, Math.max(0, magic) / 60) + GROW.POT * Math.min(1, Math.max(0, pot));
+  return +Math.min(1, s).toFixed(4);
+}
+// the player's pot (src/magic/power.js baselineOf, same curve; kept here so the table needs no import of power.js)
+export const potLevel = pts => { const L = Math.log(1 + Math.max(0, pts || 0) / 50); return L / (L + 8); };
+// the player's growth at the table
+export const playerGrowth = (p, magic = 0) => growthOf({ enchants: p?.pot?.ench || 0, level: p?.level || 0, magic, pot: potLevel(p?.pot?.pts) });
+// the field the table reads, deepened by growth (power 0..1 adds up to PLACE.LEVEL modified levels, evens rarities)
+export function growField(field, g) {
+  if (!(g >= GROW.MIN)) return field;
+  const f = field || { asp: {}, mag: 0, power: 0 };
+  return { ...f, power: +(1 - (1 - (f.power || 0)) * (1 - GROW.HOME * g)).toFixed(4), mag: Math.max(f.mag || 0, PLACE.NEUTRAL + 0.01), grow: g };
+}
+// enchantment levels a stack (and what it holds) carries: the 'magic' that gathers near a table
+export function magicOf(st) {
+  if (!st || typeof st !== 'object') return 0;
+  let m = 0; for (const k in st.ench || {}) m += st.ench[k] | 0;
+  m *= Math.max(1, st.n | 0);
+  if (Array.isArray(st.units)) { m = 0; for (const u of st.units) for (const k in u?.ench || {}) m += (u.ench[k] | 0) * Math.max(1, u.n | 0); }
+  if (Array.isArray(st.items)) for (const x of st.items) m += magicOf(x);
+  if (Array.isArray(st.books)) for (const x of st.books) m += magicOf(x);
+  return m;
 }
 const biased = (list, bias) => bias ? list.map(a => ({ ...a, weight: a.weight ** (1 - bias.flatten) * (bias.mul[a.key] ?? 1) })) : list;
 
@@ -321,10 +359,24 @@ function placeOffer(list, d, k, bias, pr) {
   return null;
 }
 // enchant a stack with an offer: books become enchanted books
+// Crafting-table enchantments are a separate system (Leif): a crafted item keeps them in ench (so every effect reads
+// them) and lists their keys in stack.cench; the table enchants it once more (stack.tabled marks that).
+// An item can go on the table when it has never been table-enchanted: no enchantments, or only crafted ones.
+export function canTable(st) {
+  const d = ITEMS[st?.id]; if (!d || !enchantability(d)) return false;
+  if (st.tabled) return false;
+  const keys = Object.keys(st.ench || {}); if (!keys.length) return true;
+  return !!st.cench && keys.every(k => k in st.cench);
+}
 export function applyOffer(stack, offer, enchBookId = byName('enchanted_book')) {
   const out = JSON.parse(JSON.stringify(stack));
   if (ITEMS[out.id]?.name === 'book') { out.id = enchBookId; out.n = 1; }
-  out.ench = { ...(out.ench || {}), ...offer.ench };
+  const ench = { ...(out.ench || {}) };
+  for (const k in offer.ench) {   // a crafted enchantment met again at the table grows like an anvil merge
+    const a = ench[k] || 0, b = offer.ench[k], e = ENCH_BY_KEY[k];
+    ench[k] = a && a === b ? Math.min((e?.max || b) + 1, a + 1) : Math.max(a, b);
+  }
+  out.ench = ench; out.tabled = true;
   return out;
 }
 export const nextSeed = seed => ((Math.imul(seed | 0, 1103515245) + 12345) & 0x7fffffff);

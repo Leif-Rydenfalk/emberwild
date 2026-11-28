@@ -91,13 +91,14 @@ export function animate(e, m, t, g, alpha = 1) {
   // ---- arms: swing against the legs; the risen hold theirs out; a strike swings down
   for (const a of m.arms) {
     const u = a.userData;
+    // +x rotation swings a hanging arm forward (-z): the risen hold theirs out at +PI/2, a strike swings up and over
     let x = sp.armsForward ? u.r0.x + Math.sin(t * 2.6 + u.ph) * 0.05 + Math.sin(ph + u.ph) * A * 0.2 : u.r0.x + Math.sin(ph + u.ph) * A * 0.8;
-    x -= swing * (sp.armsForward ? 0.7 : (u.side < 0 ? 1.6 : 0.5));
-    if (U.climb > 0.5) x = u.r0.x - 2.6 + Math.sin(t * 8 + u.ph) * 0.4;
+    x += swing * (sp.armsForward ? 0.7 : (u.side < 0 ? 1.6 : 0.5));
+    if (U.climb > 0.5) x = u.r0.x + 2.6 + Math.sin(t * 8 + u.ph) * 0.4;
     a.rotation.x = x;
     a.rotation.z = u.r0.z + (u.side || 0) * (0.05 + Math.sin(t * 1.3 + id) * 0.03 + swing * 0.15);
   }
-  if (m.bolt?.visible && m.arms[1]) m.arms[1].rotation.x = -Math.PI / 2 + 0.1;
+  if (m.bolt?.visible && m.arms[1]) m.arms[1].rotation.x = Math.PI / 2 - 0.1;   // the crossbow aims forward
   // ---- head: lead the turn, look at the player, glance about, graze; a bite lunges, a charge lowers the head
   const h = m.head;
   if (h && !dead) {

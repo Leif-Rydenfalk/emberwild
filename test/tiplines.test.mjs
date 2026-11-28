@@ -10,8 +10,8 @@ const txt = (L) => L.map(l => l.text).join('\n');
 test('weapons and tools: every enchantment in words with its level, curses in red, essence bonuses with arrows', () => {
   const sword = { id: B.iron_sword, n: 1, dmg: 50, ench: { keen: 3, endurance: 2 }, ess: { v: 1, o: 'cave', t: 1, a: { might: 0.03, haste: 0.02 } } };
   const L = T.effectLines(sword, ITEMS[sword.id]);
-  assert.match(txt(L), /Keen Edge III — \+2 damage/); assert.match(txt(L), /Endurance II — wears 3× slower/);
-  assert.equal(L.find(l => /Keen/.test(l.text)).color, '#d8b0ff');
+  assert.match(txt(L), /Sharpness III — \+2 damage/); assert.match(txt(L), /Unbreaking II — wears 3× slower/);
+  assert.equal(L.find(l => /Sharpness/.test(l.text)).color, '#d8b0ff');
   assert.match(txt(L), /eager to strike/); assert.ok(!L.filter(l => l.cls === 'mystic').some(l => /\d/.test(l.text)), 'the aura in words, never numbers (Leif)');
   const S = T.stateLines(sword, ITEMS[sword.id], {});
   assert.match(txt(S), /⚒ 200\/250/); assert.match(txt(S), /from a cave/);
@@ -42,7 +42,7 @@ test('a container: take-out order, the first two in full (title, category, rarit
   assert.match(L[0].text, /Σ 4 inside/);
   assert.match(L[1].text, /First: The Last Kiln/); assert.equal(L[1].color, T.RARITY_TEXT[4]);
   assert.match(txt(L), /lore · legendary · masterwork/);
-  assert.match(txt(L), /Next: Enchanted Book/); assert.match(txt(L), /Keen Edge II/);
+  assert.match(txt(L), /Next: Enchanted Book/); assert.match(txt(L), /Sharpness II/);
   assert.match(L[L.length - 1].text, /1 Written Book|2 Written Book/, 'the rest counted by kind');
 });
 

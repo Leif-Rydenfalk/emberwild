@@ -23,6 +23,7 @@ import { BLOCKS } from '../blocks.js';
 import { rayAABB } from '../physics.js';
 import { DISPENSE } from '../systems/parity/glimmer.js';
 import { REALM_STATE } from './realm.js';
+import { shapeless } from '../recipes.js';
 import { SERVICES } from '../registry.js';
 import '../systems/parity/ai/more.js';                                    // SERVICES.nav, fly3D (the parity AI package)
 import { fly3D } from '../systems/parity/ai/more.js';
@@ -322,6 +323,14 @@ def('lampwraith', { display: 'Lampwraith', ai: 'wraith', hostile: true, fireproo
   } });
 
 // ---------- classic numbers for the older realm mobs (their defs stay in entities.js) ----------
+// magma cube (classic): large 16 hp / 6, medium 4 hp / 4, small 1 hp / 3; each splits in 2-4 of the next size down; the
+// small ones drop nothing and deal 3; large and medium may drop magma cream (our ember core, 0-1)
+if (MOBS.magma_blob && !MOBS.magma_blob_m) {
+  const big = MOBS.magma_blob, mk = (name, w, hp, dmg, xp, splits, dr) => (MOBS[name] = { ...big, display: 'Magma Blob', w, h: w, health: hp, damage: dmg, xp, splits, drops: dr });
+  Object.assign(big, { w: 2.04, h: 2.04, health: 16, damage: 6, xp: 4, splits: 'magma_blob_m', drops: [[B.ember_core, 0, 1, 0.25]] });
+  mk('magma_blob_m', 1.02, 4, 4, 2, 'magma_blob_s', [[B.ember_core, 0, 1, 0.25]]);
+  mk('magma_blob_s', 0.51, 1, 3, 1, null, []);
+}
 if (MOBS.cinder_imp) Object.assign(MOBS.cinder_imp, { health: REALM.imp.health, xp: REALM.imp.xp, drops: drops(REALM.imp.drops) });
 if (MOBS.cinder_skeleton) {
   const C = REALM.charred;
@@ -505,3 +514,8 @@ system({
 
 export const REALM_BARTER = BARTER;
 export { potionCode };
+
+// easier eyes (Leif: finding eyes should be easier than classic): a rift pearl and one ember core make a void eye
+// (classic: ender pearl + blaze powder), and a voidling now drops its pearl-eye 3 in 4 times instead of 1 in 4
+if (B.rift_pearl !== undefined && B.ember_core !== undefined && B.void_eye !== undefined) shapeless([B.rift_pearl, B.ember_core], B.void_eye);
+if (MOBS.voidling) MOBS.voidling.drops = [[B.void_eye, 0, 1, 0.75], ...(MOBS.voidling.drops || []).filter(d => d[0] !== B.void_eye)];

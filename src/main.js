@@ -1167,7 +1167,7 @@ class Game {
     if (!hit) return;
     const hd = hit.def;
     if (d?.name === 'water_bucket' && canWaterlog(hd) && !p.sneak && this.world.dim !== 1) { setWaterlogged(this, hit.x, hit.y, hit.z, true); this.audio.play('splash'); p.consumeHeld(); if (p.mode !== 'creative') p.give(B.bucket); this.swing = 6; return; }
-    if (hd.onUse && !p.sneak && hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s }) !== false) { this.swing = 6; return; }
+    if (hd.onUse && (!p.sneak || hd.sneakUse) && hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s }) !== false) { this.swing = 6; return; }
     for (const f of this.mods.hooks.use) if (f(hit, s) === false) return;
     if (!p.sneak || !s) {
       if (hd.door) { this.toggleDoor(hit.x, hit.y, hit.z); this.swing = 6; return; }
@@ -1464,13 +1464,14 @@ class Game {
     if (this.world.dim !== 0) { this.entities.explode(x + 0.5, y + 0.5, z + 0.5, 4); return; }
     const def = BLOCKS[this.world.get(x, y, z)];
     if (def?.bed && def.bed.part === 1) { const o = this.bedOther(x, y, z, def); if (o) [x, y, z] = o; }   // the foot is the bed's position
-    if (p.pos.distanceTo(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5)) > 3.5) return;
+    if (p.pos.distanceTo(new THREE.Vector3(x + 0.5, y + 0.5, z + 0.5)) > 3.5) { this.ui.chat('You may not rest now; the bed is too far away', 'sys'); return; }
     this.claimHome(x, y, z);
     // classic: using a bed sets the respawn point at any time of day
     if (!(p.spawn?.bed && p.spawn.bed[0] === x && p.spawn.bed[1] === y && p.spawn.bed[2] === z)) { p.spawn = { bed: [x, y, z] }; this.audio.play('click'); }
     const house = this.isHouse(x, y, z);
-    if (this.daylight > 0.4) { if (house) this.events.emit('flag', 'house'); return; }
-    if (this.entities.list.some(e => e.def.hostile && e.pos.distanceTo(p.pos) < 8 && !e.dead)) { this.ui.toast('Not now.'); return; }
+    // classic: night or a thunderstorm; no monster hostile to you within 8 blocks across and 5 up or down (chat, not a toast)
+    if (this.daylight > 0.4 && !(this.sky?.weather?.thunder > 0.3)) { this.ui.chat('You can sleep only at night or during thunderstorms', 'sys'); if (house) this.events.emit('flag', 'house'); return; }
+    if (this.entities.list.some(e => e.def.hostile && !e.dead && !e.tamed && !e.sworn && !e.friendTo && Math.abs(e.pos.x - (x + 0.5)) < 8 && Math.abs(e.pos.z - (z + 0.5)) < 8 && Math.abs(e.pos.y - y) < 5)) { this.ui.chat('You may not rest now; there are monsters nearby', 'sys'); return; }
     document.body.classList.add('sleeping');
     setTimeout(() => { this.time = 0; document.body.classList.remove('sleeping'); this.events.emit('sleep'); if (house) this.events.emit('flag', 'house'); }, 1800);
   }
@@ -1558,7 +1559,7 @@ class Game {
       const near = this.entities.list.filter(e => !e.dead && Math.abs(e.pos.x - x) < 9 && Math.abs(e.pos.z - z) < 9 && Math.abs(e.pos.y - y) < 5).length;
       if (near >= 6) continue;
       const st = this.gen.structureAt?.(w.dim, x, z), kind = typeof st === 'string' ? st : st?.kind || '';
-      const type = (w.dim === 0 && underCageMob(this.gen, x, y, z)) || cageMob(w.dim, kind) || (w.dim === 1 ? (Math.random() < 0.5 ? 'magma_blob' : 'cinder_imp') : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0]);
+      const type = (w.dim === 0 && underCageMob(this.gen, x, y, z)) || cageMob(w.dim, kind) || (w.dim === 1 ? 'magma_blob' : /city|sanctum/.test(kind) ? 'voidling' : /mine|dungeon/.test(kind) ? (Math.random() < 0.5 ? 'crawler' : 'mirewalker') : /manor|camp/.test(kind) ? 'bone_archer' : ['mirewalker', 'bone_archer', 'crawler'][(Math.random() * 3) | 0]);
       for (let n = 0; n < 1 + ((Math.random() * 3) | 0); n++) {
         const sx = x + 0.5 + (Math.random() - 0.5) * 6, sz = z + 0.5 + (Math.random() - 0.5) * 6;
         if (w.get(sx, y, sz) === 0 && w.get(sx, y + 1, sz) === 0) { this.entities.spawn(type, sx, y, sz); this.particles.burst(sx, y + 1, sz, 0x6a2a8a, 10); }
@@ -1716,9 +1717,10 @@ class Game {
     if (a.to === 1) { y = 0; for (let yy = 90; yy > 33; yy--) if (w.get(x, yy, z) === 0 && w.get(x, yy + 1, z) === 0 && w.get(x, yy + 2, z) === 0 && BLOCKS[w.get(x, yy - 1, z)]?.solid) { y = yy; break; } if (!y) y = 64; }
     else { const t = w.top(x, z); y = t > 0 ? t + 1 : 70; }
     const frame = a.portal === B.ember_portal ? B.obsidian : B.riftstone, list = [];
-    for (let dz = -2; dz <= 2; dz++) for (let dx = -1; dx <= 2; dx++) { list.push([x + dx, y - 1, z + dz, a.to === 1 ? B.obsidian : (w.get(x + dx, y - 1, z + dz) > 0 ? w.get(x + dx, y - 1, z + dz) : B.cobblestone)]); for (let k = 0; k < 5; k++) list.push([x + dx, y + k, z + dz, 0]); }
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -1; dx <= 2; dx++) { { const cur = w.get(x + dx, y - 1, z + dz); list.push([x + dx, y - 1, z + dz, cur > 0 && BLOCKS[cur]?.solid ? cur : (a.to === 1 ? (B.ashsoil || B.cobblestone) : B.cobblestone)]); } for (let k = 0; k < 5; k++) list.push([x + dx, y + k, z + dz, 0]); }
     for (let dx = -1; dx <= 2; dx++) for (let k = -1; k <= 3; k++) {
       const edge = dx === -1 || dx === 2 || k === -1 || k === 3;
+      if (edge && (dx === -1 || dx === 2) && (k === -1 || k === 3)) continue;   // classic frame: 10 obsidian, no corners, no platform
       list.push([x + dx, y + k, z, edge ? frame : a.portal]);
     }
     w.setMany(list);

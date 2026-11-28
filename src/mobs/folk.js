@@ -305,7 +305,7 @@ AI.folk = (E, e, c) => {
   const threat = nearestMob(E, e, 10, o => o.def.hostile && !o.dead);
   if (threat || ai.panic > 0) {
     if (ai.panic > 0) ai.panic--;
-    if (threat) { const dx = e.pos.x - threat.e.pos.x, dz = e.pos.z - threat.e.pos.z; c.face(dx, dz); return { mx: dx, mz: dz }; }
+    if (threat) { v.panicAt = g.ticks; const dx = e.pos.x - threat.e.pos.x, dz = e.pos.z - threat.e.pos.z; c.face(dx, dz); return { mx: dx, mz: dz }; }
   }
   if (v.wayfarer) return wander(e, c, v.home, 10, 0.5);
   const s = S.settlements[v.sid];
@@ -416,6 +416,32 @@ def('bellward', { display: 'Bellward', ai: 'golem', golem: true, w: 1.4, h: 2.7,
     const vine = cube(8.6, 4, 4.8, '#4a7a2a'); vine.position.set(0, 20 / 16, 0); m.root.add(vine);
     return m;
   } });
+// classic golem summoning (Villager.spawnGolemIfNeeded): gossip needs 5 villagers, panic 3, no golem seen for
+// 600 ticks; gossip is tried once a minute (the 1200-tick gossip cooldown). Our balance on top: a settlement keeps
+// at most 1 + adults/10 golems, and one or two frightened villagers call one only rarely (1 in 8 a minute).
+export const GOLEM_RULES = { gossip: 5, panic: 3, seen: 600, every: 1200, perTen: 10, lone: 1 / 8 };
+export function golemWanted(o, rand = Math.random) {
+  const R = GOLEM_RULES;
+  if (o.sinceSeen < R.seen || o.sinceTry < R.every) return false;
+  if (o.golems >= 1 + Math.floor(o.adults / R.perTen)) return false;
+  if (o.panicking >= R.panic) return true;
+  if (o.gossip && o.adults >= R.gossip) return true;
+  return o.panicking >= 1 && rand() < R.lone;
+}
+// ten tries in the classic 16x13x16 box round the bell for a spot a golem fits (solid below, 3 free above)
+function spawnGolemNear(g, s) {
+  const w = g.world;
+  for (let k = 0; k < 10; k++) {
+    const x = Math.floor(s.bell[0] + (Math.random() - 0.5) * 16), z = Math.floor(s.bell[2] + (Math.random() - 0.5) * 16);
+    for (let y = s.bell[1] + 6; y >= s.bell[1] - 6; y--) {
+      const b = w.get(x, y, z); if (b < 0) break;
+      if (b > 0 && w.get(x, y + 1, z) === 0 && w.get(x, y + 2, z) === 0 && w.get(x, y + 3, z) === 0 && !(B.water !== undefined && b === B.water)) {
+        return g.entities.spawn('bellward', x + 0.5, y + 1, z + 0.5);
+      }
+    }
+  }
+  return null;
+}
 // T of four iron blocks with a pumpkin or lantern head on top (head is the block just placed)
 export function golemShape(get, x, y, z) {
   const I = B.iron_block;
@@ -487,12 +513,19 @@ function tickSettlement(g, s) {
       const at = folkPhase(g.time) === 'sleep' && v.bed ? v.bed : openSpot(g, [s.bell[0] + (v.fid % 5) - 2, s.bell[1] - 1, s.bell[2] + ((v.fid >> 2) % 5) - 2]);
       spawnFolk(g, v, at);
     }
-    // a bellward watches settlements of five or more
+    // bellwards (iron golems) by the classic rules: villagers who meet and gossip (five or more) or who panic
+    // (three or more) summon one when none has been seen near them for 30 s; a lone villager rarely calls one
     const adults = s.folk.filter(v => v.alive && !v.baby).length;
-    const gol = s.golem && g.entities.list.find(e => e.id === s.golem && !e.dead);
-    if (!gol && adults >= 5 && Math.random() < 0.02) {
-      const e = g.entities.spawn('bellward', s.bell[0] + 4.5, s.bell[1], s.bell[2] + 0.5);
-      if (e) { e.sid = s.id; s.golem = e.id; }
+    const gols = g.entities.list.filter(e => e.def?.golem && !e.dead && !e.playerBuilt && Math.hypot(e.pos.x - s.bell[0], e.pos.z - s.bell[2]) < (s.r || 32) + 16);
+    if (gols.length) s.golemSeen = g.ticks;
+    const gol = s.golem && gols.find(e => e.id === s.golem);
+    if (!gol) s.golem = gols[0]?.id ?? null;
+    const panicking = s.folk.filter(v => v.alive && !v.baby && g.ticks - (v.panicAt ?? -1e9) < 100).length;
+    const gossip = folkPhase(g.time) === 'gather' || folkPhase(g.time) === 'work';
+    if (golemWanted({ adults, panicking, gossip, sinceSeen: g.ticks - (s.golemSeen ?? -1e9), sinceTry: g.ticks - (s.golemTry ?? -1e9), golems: gols.length }, Math.random)) {
+      s.golemTry = g.ticks;
+      const e = spawnGolemNear(g, s);
+      if (e) { e.sid = s.id; s.golem = e.id; s.golemSeen = g.ticks; }
     }
   }
   // folk breeding: free beds and enough food

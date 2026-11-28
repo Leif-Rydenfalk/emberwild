@@ -104,7 +104,7 @@ export const MOBS = {
   bloomer: { display: 'Bloomer', w: 0.6, h: 1.7, health: 20, speed: 0.09, ai: 'bloomer', hostile: true, dims: [0],
     drops: [[B.spore_sac, 1, 2, 1]], xp: 5,
     model: () => { const m = quadruped({ bw: 8, bh: 16, bl: 6, body: '#6ad04a', head: '#8af06a', face: '#102010|#000|#102010', hw: 8, hh: 8, hd: 8, leg: 6, lw: 4 }); m.head.position.z = 0; m.head.children[0].position.z = 0; return m; } },
-  cinder_imp: { display: 'Cinder Imp', w: 1.0, h: 1.2, health: 14, speed: 0.08, ai: 'flyer', damage: 5, hostile: true, dims: [1], fly: true, fireproof: true,
+  cinder_imp: { display: 'Cinder Imp', w: 4, h: 4, health: 10, speed: 0.08, ai: 'flyer', flyHover: 8, flyKeep: 14, flyRange: 48, shootEvery: 60, damage: 5, hostile: true, dims: [1], fly: true, fireproof: true,
     drops: [[B.ember_core, 1, 1, 0.6], [B.sunshard_dust, 0, 2, 1]], xp: 10,
     model: () => { const m = biped({ skin: '#ff8a20', shirt: '#c03a10', pants: '#802010', face: '#fff0a0|#ff2000|#300', glow: true, s: 0.7 }); return m; } },
   magma_blob: { display: 'Magma Blob', w: 1.0, h: 1.0, health: 12, speed: 0.12, ai: 'hopper', damage: 4, hostile: true, dims: [1], fireproof: true,

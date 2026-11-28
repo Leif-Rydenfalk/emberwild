@@ -542,7 +542,8 @@ export class Audio {
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
-    if (++this.probeT % 10 === 0) this.updateReverb(game);
+    const pp = game.player?.pos, ck = pp ? Math.floor(pp.x) + ',' + Math.floor(pp.y + 1.6) + ',' + Math.floor(pp.z) : null;
+    if (++this.probeT % 10 === 0 || (ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.updateReverb(game); }     // stepping through a door re-probes at once
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
     this.town.tick(0.05);
     // the generative symphonies play only when enabled in Options (settings.musicOn); main.js may also drive it
@@ -600,9 +601,9 @@ export class Audio {
         on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
       }
     }
-    this.verbSend.gain.setTargetAtTime(Math.max(0.05, rp.wet), t, 0.35);     // never bone dry: even open land has a little air
-    this.damp.frequency.setTargetAtTime(rp.damp, t, 0.35);
-    this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.35);
+    this.verbSend.gain.setTargetAtTime(Math.max(0.05, rp.wet), t, 0.1);     // never bone dry: even open land has a little air
+    this.damp.frequency.setTargetAtTime(rp.damp, t, 0.1);
+    this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.1);
   }
   // no ducking anywhere (Leif: "why does the volume of sounds change when other sounds play? That's not realistic"):
   // a fight only marks the time (the breath quickens, moods hold off); no bus or bed gain moves

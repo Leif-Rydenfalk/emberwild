@@ -4,7 +4,8 @@
 import { registerBlock as R, registerItem as I } from '../blocks.js';
 import { addPainter } from '../textures.js';
 import { bowlPainter } from '../kitchen/paint.js';
-import { POT_RECIPES, FEASTS, KNIVES } from '../kitchen/recipes.js';
+import { DISH_ART, BOWL_FILL, FOOD_ART, cropArt } from '../kitchen/dishart.js';
+import { POT_RECIPES, FEASTS, KNIVES, feastBase } from '../kitchen/recipes.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16), 255];
 const shade = (c, f) => [Math.min(255, c[0] * f), Math.min(255, c[1] * f), Math.min(255, c[2] * f), c[3] ?? 255];
@@ -29,15 +30,6 @@ P('rich_soil', (px, r) => { fill(px, r, hex('#3a2416'), 0.2); for (let k = 0; k 
 P('rich_farmland', (px, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(x, y, shade(y % 4 === 0 ? hex('#1a100a') : hex('#3a2416'), 0.85 + r() * 0.25)); });
 P('organic_compost', (px, r) => { fill(px, r, hex('#4a3a24'), 0.2); for (let k = 0; k < 14; k++) px(r() * 16, r() * 16, k % 2 ? hex('#c8b060') : hex('#6a5a30')); });
 P('krope', (px, r) => { for (let y = 0; y < 16; y++) { px(7, y, shade(hex('#c8a870'), (y % 3 === 0 ? 0.75 : 1) + r() * 0.1)); px(8, y, shade(hex('#a88850'), (y % 3 === 1 ? 0.75 : 1))); } });
-const cropArt = (s, leaf, fruit, kind) => (px, r) => {
-  const h = 3 + s * 3;
-  for (let k = 0; k < 4; k++) { const x0 = 2 + k * 4; for (let y = 15; y > 15 - h - (k % 2); y--) px(x0 + ((y + k) % 4 === 0 ? 1 : 0), y, shade(leaf, 0.75 + r() * 0.4)); }
-  if (s < 3) return;
-  if (kind === 'bush') for (let k = 0; k < 6; k++) { const x = 2 + ((r() * 11) | 0), y = 6 + ((r() * 6) | 0); px(x, y, fruit); px(x + 1, y, shade(fruit, 1.2)); px(x, y + 1, shade(fruit, 0.8)); }
-  if (kind === 'bulb') for (let k = 0; k < 3; k++) { const x0 = 3 + k * 4; px(x0, 14, fruit); px(x0 + 1, 14, fruit); px(x0, 15, shade(fruit, 0.85)); px(x0 + 1, 15, shade(fruit, 0.85)); }
-  if (kind === 'head') blob(px, r, fruit, 8, 11, 6, 4.5);
-  if (kind === 'grain') for (let k = 0; k < 4; k++) { const x0 = 2 + k * 4; for (let y = 3; y < 7; y++) px(x0 + 1, y, shade(fruit, 0.9 + r() * 0.2)); }
-};
 export const KITCHEN_CROPS = [
   // [base id, kind name, seed/plant item, mature drop, leaf, fruit, art kind]
   [265, 'tomatoes', 'tomato_seeds', 'tomato', hex('#4a9a3a'), hex('#e03a28'), 'bush'],
@@ -48,7 +40,7 @@ export const KITCHEN_CROPS = [
 for (const [base, name, , , leaf, fruit, kind] of KITCHEN_CROPS) for (let s = 0; s < 4; s++) P(`k${name}_${s}`, cropArt(s, leaf, fruit, kind));
 const FEAST_COL = { roast_feast: ['#b0683a', '#e0c070'], stuffed_pumpkin: ['#e08a20', '#8a6a40'], apple_pie: ['#d0a050', '#c03a30'], berry_pie: ['#f0e8d8', '#c02040'] };
 for (const f of FEASTS) {
-  const [a, b] = FEAST_COL[f.name];
+  const [a, b] = FEAST_COL[f.name] || f.col;
   P('kfeast_' + f.name + '_top', (px, r) => { for (let y = 1; y < 15; y++) for (let x = 1; x < 15; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 6.8) px(x, y, shade(d < 4 ? hex(b) : hex(a), 0.8 + r() * 0.35)); else if (d < 7.5) px(x, y, hex('#e8e4dc')); } });
   P('kfeast_' + f.name + '_side', (px, r) => { for (let y = 10; y < 16; y++) for (let x = 1; x < 15; x++) px(x, y, y > 13 ? hex('#e8e4dc') : shade(hex(a), 0.75 + r() * 0.3)); });
 }
@@ -69,7 +61,7 @@ for (const [base, name, seed, , , , kind] of KITCHEN_CROPS) for (let s = 0; s < 
   R(base + s, `${name}_${s}`, { shape: 'cross', hardness: 0, sound: 'grass', tex: `k${name}_${s}`, crop: s, anim: 1, display: name[0].toUpperCase() + name.slice(1), hidden: s > 0, kitchenCrop: name, kcKind: kind, kcSeed: seed });
 }
 FEASTS.forEach((f, fi) => {
-  for (let s = 0; s < 4; s++) R(281 + fi * 4 + s, `${f.name}_${s}`, { ...noLog, tex: { top: 'kfeast_' + f.name + '_top', side: 'kfeast_' + f.name + '_side', bottom: 'kfeast_' + f.name + '_side' }, shape: 'boxes', boxes: [[1, 0, 1 + s * 3, 15, 8, 15]], hardness: 0.5, sound: 'wool', drop: s === 0 ? 281 + fi * 4 : 0, maxStack: 1, ui: 'kitchen_feast', feast: fi, feastStage: s, display: f.name.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), hidden: s > 0 });
+  for (let s = 0; s < 4; s++) R(feastBase(fi) + s, `${f.name}_${s}`, { ...noLog, tex: { top: 'kfeast_' + f.name + '_top', side: 'kfeast_' + f.name + '_side', bottom: 'kfeast_' + f.name + '_side' }, shape: 'boxes', boxes: [[1, 0, 1 + s * 3, 15, 8, 15]], hardness: 0.5, sound: 'wool', drop: s === 0 ? feastBase(fi) : 0, maxStack: 1, orient: false, ui: 'kitchen_feast', feast: fi, feastStage: s, display: f.name.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), hidden: s > 0 });
 });
 // 297-299 spare
 
@@ -105,11 +97,14 @@ const ART = {
 };
 const KNIFE_COL = { flint_knife: '#4a4a52', iron_knife: '#d8d8e0', gold_knife: '#f0d040', skycrystal_knife: '#60e0f0' };
 for (const [n, c] of Object.entries(KNIFE_COL)) ART[n] = (px) => { for (let k = 0; k < 7; k++) { px(7 + k, 8 - k, hex(c)); px(8 + k, 8 - k, shade(hex(c), 0.8)); } for (let k = 0; k < 5; k++) px(2 + k, 13 - k, hex('#6a4a2a')); };
+Object.assign(ART, FOOD_ART);   // remade, more edible art wins over the first drafts
 for (const [n, f] of Object.entries(ART)) P('item_' + n, f);
 // every pot food shares the rough bowl; the stack's own tint and (with the ui hook) its own icon do the rest
 export const POT_FOODS = ['slush', 'stew', 'soup', 'broth', 'porridge', 'mash', 'char'];
+export const DRY_ART = new Set(Object.keys(DISH_ART));   // dishes with their own plated icon (the stack tint/bowl icon is skipped)
+for (const [n, f] of Object.entries(DISH_ART)) P('item_' + n, f);
 const potFoodNames = [...POT_FOODS.map(n => 'kitchen_' + n), ...POT_RECIPES.map(r => r.key), ...FEASTS.map(f => f.portion)];
-for (const n of potFoodNames) addPainter('item_' + n, bowlPainter());
+for (const n of potFoodNames) if (!DRY_ART.has(n)) addPainter('item_' + n, bowlPainter(BOWL_FILL[n]));
 
 // ---------------------------------------------------------------- items (1800-1999)
 KNIVES.forEach(([n, , dur, dmg, bonus], i) => I(1800 + i, n, { durability: dur, damage: dmg, knife: true, knifeBonus: bonus, tool: 'knife' }));
@@ -138,12 +133,16 @@ I(1825, 'fried_egg', { food: 4, sat: 0.4 });
 I(1826, 'raw_pasta');
 I(1827, 'dough');
 I(1828, 'pie_crust', { food: 2, sat: 0.2 });
+I(1873, 'bun', { food: 4, sat: 0.4 });
+I(1874, 'cheese', { food: 3, sat: 0.5 });
+I(1875, 'wheat_flour', { display: 'Wheat Flour' });
 I(1829, 'wooden_spoon', { durability: 64, display: 'Wooden Spoon' });
 // dynamic pot foods: generic real words; the profile on the stack decides everything else
 const FOOD = { maxStack: 1, kitchenFood: true, servedIn: 'bowl' };
+const PLATED = n => DRY_ART.has(n) ? { plated: true } : {};
 POT_FOODS.forEach((n, i) => I(1840 + i, 'kitchen_' + n, { ...FOOD, display: n[0].toUpperCase() + n.slice(1) }));
-POT_RECIPES.forEach((r, i) => I(1860 + i, r.key, { ...FOOD, servedIn: r.container === null ? null : 'bowl', maxStack: r.container === null ? 1 : 1, kitchenRecipe: r.key }));
-FEASTS.forEach((f, i) => I(1890 + i, f.portion, { ...FOOD, servedIn: f.container ? 'bowl' : null, feastPortion: f.name }));
+POT_RECIPES.forEach((r, i) => I(i < 13 ? 1860 + i : 1900 + i - 13, r.key, { ...FOOD, servedIn: r.container === null ? null : 'bowl', maxStack: r.container === null ? 1 : 1, kitchenRecipe: r.key, ...PLATED(r.key), ...(r.dry ? { dry: true } : {}) }));
+FEASTS.forEach((f, i) => I(i < 4 ? 1890 + i : 1960 + i - 4, f.portion, { ...FOOD, servedIn: f.container ? 'bowl' : null, feastPortion: f.name, ...PLATED(f.portion) }));
 export const KITCHEN_IDS = { blocks: [256, 299], items: [1800, 1999] };
 
 // behaviour (node-safe): handlers, block entities, systems, screens

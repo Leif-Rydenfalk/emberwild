@@ -123,7 +123,7 @@ test('raid waves by difficulty', () => {
   assert.equal(waveCount('peaceful'), 0);
   const zero = () => 0;
   assert.deepEqual(waveComposition(1, 'normal', zero), ['reaver_captain', 'reaver', 'reaver', 'reaver']);
-  assert.deepEqual(waveComposition(3, 'normal', zero).sort(), ['bog_crone', 'ironhorn', 'reaver', 'reaver', 'reaver_captain'].sort());
+  assert.deepEqual(waveComposition(3, 'normal', zero).sort(), ['ironhorn', 'reaver', 'reaver', 'reaver_captain'].sort());
   const w5 = waveComposition(5, 'normal', zero);
   assert.equal(w5.filter(t => t === 'hexwright').length, 1);
   assert.equal(w5.filter(t => t === 'cleaver').length, 4);

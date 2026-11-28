@@ -32,7 +32,8 @@ export function legs4(o) {
   const mk = (n, x, z, ph, pt) => part(n, null, [x, y, z], [lw, lh, ld], [0, -lh / 2, 0], pt || paint, { role: 'leg', ph, side: x < 0 ? -1 : 1 });
   return [mk('legFR', -lx, fz, 0, o.front), mk('legFL', lx, fz, Math.PI, o.front), mk('legBR', -lx, bz, Math.PI, o.back), mk('legBL', lx, bz, 0, o.back)];
 }
-// the standard biped frame (classic proportions, our heads): legs 4x12, body 8x12x4 over them, head 8x8x8, arms at the shoulders
+// the standard biped frame (classic proportions, our heads): legs 4x12, body 8x12x4 over them, head 8x8x8, arms at the shoulders.
+// Rotation about x: positive swings a hanging arm toward -z (the way the mob faces); armsForward = +PI/2 (the risen reach for you)
 export function biped(o = {}) {
   const lw = o.lw ?? 4, lh = o.lh ?? 12, bw = o.bw ?? 8, bh = o.bh ?? 12, bd = o.bd ?? 4, aw = o.aw ?? 4, ah = o.ah ?? 12, hy = lh + bh;
   const out = [
@@ -43,8 +44,8 @@ export function biped(o = {}) {
   ];
   if (!o.noArms) {
     const ax = bw / 2 + aw / 2, ay = hy - 2;
-    out.push(part('armR', null, [-ax, ay, 0], [aw, ah, o.ad ?? aw], [0, -ah / 2 + 2, 0], o.arm, { role: 'arm', ph: Math.PI, side: -1, rot: o.armsForward ? [-Math.PI / 2, 0, 0] : undefined }));
-    out.push(part('armL', null, [ax, ay, 0], [aw, ah, o.ad ?? aw], [0, -ah / 2 + 2, 0], o.arm, { role: 'arm', ph: 0, side: 1, rot: o.armsForward ? [-Math.PI / 2, 0, 0] : undefined }));
+    out.push(part('armR', null, [-ax, ay, 0], [aw, ah, o.ad ?? aw], [0, -ah / 2 + 2, 0], o.arm, { role: 'arm', ph: Math.PI, side: -1, rot: o.armsForward ? [Math.PI / 2, 0, 0] : undefined }));
+    out.push(part('armL', null, [ax, ay, 0], [aw, ah, o.ad ?? aw], [0, -ah / 2 + 2, 0], o.arm, { role: 'arm', ph: 0, side: 1, rot: o.armsForward ? [Math.PI / 2, 0, 0] : undefined }));
   }
   return out;
 }

@@ -129,14 +129,25 @@ import { shelfBooks, placedShelf, SHELF_SLOTS } from '../shelves.js';
 if (BN.bookshelf !== undefined) {
   const d = BL[BN.bookshelf];
   d.drop = BN.bookshelf; delete d.dropN; d.display = 'Bookshelf';
-  d.onPlace = ({ x, y, z, game }) => placedShelf(game, x, y, z);
+  // placing: the shelf item in hand carries its books (stack.books: crafted from them, or taken down with them)
+  d.onPlace = ({ x, y, z, game }) => { const p = game.player, st = p?.inv?.[p.sel]; placedShelf(game, x, y, z, st && st.id === BN.bookshelf ? st : null); };
   d.onBreak = ({ x, y, z, game }) => { try { shelfBooks(game, x, y, z); } catch { /* no block entities here */ } return true; };
+  // Leif: right-click opens a shelf only with an empty hand or while sneaking; with anything else in hand the click
+  // places normally (a bookshelf against a bookshelf builds a wall). sneakUse: main.js lets a sneaking click reach onUse.
+  d.sneakUse = true;
   d.onUse = ({ x, y, z, game, stack }) => {
-    if (stack && BL[stack.id]?.isBlock && !/bookshelf/.test(BL[stack.id].name)) return false;   // a block in hand: place against it
+    if (stack && !game.player?.sneak) return false;
     if (!game.ui?.chestScreen) return false;
     const books = shelfBooks(game, x, y, z), slots = [...books, ...new Array(Math.max(0, SHELF_SLOTS - books.length)).fill(null)];
     game.ui.chestScreen(slots, 'Bookshelf', { accepts: 'books', onClose: () => { const be = game.blockEntity(x, y, z, 'bookshelf'); be.items = slots.filter(Boolean); be.filled = true; } });
     return true;
   };
 }
+// taking a shelf down keeps its books in the shelf item (an emptied shelf comes down empty and places empty)
+HOOKS.blockDrop.unshift((game, x, y, z, id) => {
+  if (id !== BN.bookshelf || !game.blockEntities) return undefined;
+  const be = game.blockEntities.get(game.beKey(x, y, z)); if (!be) return undefined;
+  const books = (be.items || []).filter(Boolean); be.items = [];
+  return { books };
+});
 if (BN.arcane_table !== undefined) BL[BN.arcane_table].display = 'Enchanting Table';

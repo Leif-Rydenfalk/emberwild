@@ -5,7 +5,7 @@ import { matchRecipe, SMELT, FUEL, RECIPES, craftResult } from './recipes.js';
 import { statDef } from './materials.js';
 import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
-import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman } from './enchant.js';
+import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman, playerGrowth, growField, canTable } from './enchant.js';
 import { price } from './trades.js';
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
@@ -20,7 +20,7 @@ import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_basel
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
 import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
-import { enchantPower } from './shelves.js';
+import { enchantPower, tableLore } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS, newlyUnlocked, entryKey } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
 import { ING_SLOTS as POT_ING_SLOTS } from './kitchen/pot.js';
@@ -1713,17 +1713,18 @@ export class UI {
       if (slots[0]) migrateStack(slots[0]);
       // the stack (its material sets enchantability) and the place's aura field (home-aura builder)
       const field = hit && g.aura?.at ? enchantFieldAt(g, hit.x, hit.y + 1, hit.z) : null;   // the field and the base around the table
-      offers = slots[0] && !slots[0].ench ? rollEnchants(slots[0], bookshelves, g.enchantSeed, field) : [];
+      const grow = playerGrowth(p, ep?.magic || 0);   // Leif: power grows with play (what you enchanted, magic near, your level)
+      offers = slots[0] && canTable(slots[0]) ? rollEnchants(slots[0], bookshelves, g.enchantSeed, growField(field, grow)) : [];
       opts.innerHTML = '';
       for (let k = 0; k < 3; k++) {
         const o = offers.find(x => x.slot === k);
         if (!o) { opts.appendChild($('div', 'ench-btn off', '<span class="glyphs">&nbsp;</span>')); continue; }
         const can = p.mode === 'creative' || (p.level >= o.level && (slots[1]?.n || 0) >= o.cost);
         const lap = `<img src="${lapIcon}" style="height:1em;image-rendering:pixelated;vertical-align:middle">`.repeat(o.cost);
-        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="en">${esc(enchantName(o.hint.key, o.hint.lvl))} …</span><span class="lap">${lap}</span><span class="cost">${o.level}</span>`);
+        const b = $('button', 'ench-btn' + (can ? '' : ' off'), `<span class="en">${esc(enchantName(o.hint.key, o.hint.lvl))}</span><span class="lap">${lap}</span><span class="cost">${o.level}</span>`);
         // the classic clue: one of the enchantments that will come, named only if this player has met it
         const h = o.hint, known = p.knownEnch?.has(h.key);
-        const clue = `${esc(enchantName(h.key, h.lvl))} and more`;   // Leif: English names, not runes
+        const clue = `<span class="glyphs">${esc(o.glyphs)}</span>`;   // Leif: no "... and more": the rest stays a mystery (runes on hover)
         const en = b.querySelector('.en');
         if (en) { const plain = en.innerHTML; b.onmouseenter = () => { en.innerHTML = clue; }; b.onmouseleave = () => { en.innerHTML = plain; }; }
         b.onclick = () => {
@@ -1732,6 +1733,7 @@ export class UI {
           if (p.mode !== 'creative') { p.level -= o.cost; slots[1].n -= o.cost; if (!slots[1].n) slots[1] = null; }
           g.enchantSeed = nextSeed(g.enchantSeed);
           for (const ek in slots[0].ench) p.knownEnch?.add(ek);
+          p.pot ||= { v: 1, pts: 0, by: {} }; p.pot.ench = (p.pot.ench || 0) + 1;   // the table remembers your hand (enchant.js growthOf)
           g.audio.play('enchant'); g.events.emit('flag', 'enchanted');
           reroll(); scr.redraw(); this.refresh();
         };
@@ -1761,7 +1763,7 @@ export class UI {
     const bopts = $('div', 'ench-opts book-opts');
     const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
-    const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> Power ${ep ? ep.power : bookshelves} / 15${ep ? ` · ${ep.shelves} shelves${ep.luck > 0 ? ` · luck +${Math.round(ep.luck * 100)}%` : ''}` : ''}`);
+    const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${esc(tableLore(ep ? ep.power : bookshelves, ep?.luck || 0, playerGrowth(p, ep?.magic || 0)))}`);
     const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
     panel.append(shelf, row, this.playerInvSection(redraws));

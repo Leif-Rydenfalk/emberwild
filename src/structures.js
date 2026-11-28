@@ -17,6 +17,7 @@ import { STRUCTURES as BIOME_STRUCTURES } from './terrain/biomes.js';
 import * as COMPOSE from './terrain/compose/index.js';
 import { worldTerrain } from './structgen/terrain.js';
 import { registerRenderer } from './terrain/compose/registry.js';
+import { buildSanctum } from './structgen/sanctum.js';
 import './structgen/eye.js';   // thrown void eyes point to the nearest sanctum
 import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
@@ -990,8 +991,10 @@ Object.assign(Structures.prototype, {
       const a0 = this.h(i, 601, 3) * 6.283, lo = 1280 + 3072 * i, hi = 2816 + 3072 * i;
       for (let j = 0; j < n; j++) {
         const a = a0 + j * 6.283 / n, d = lo + this.h(i, 602 + j, 3) * (hi - lo), x = Math.round(Math.cos(a) * d), z = Math.round(Math.sin(a) * d);
-        const c = g.col(x, z), y = Math.max(10, Math.min(c.h - 24, 26 + Math.floor(this.h(i, 650 + j, 3) * 14)));
-        out.push({ type: 'sanctum', kind: 'sanctum', x, z, y, r: 44, foot: 50, id: ((i * 100 + j) * 7919 + 5) | 0, ring: i });
+        // nature first: shift to the nearest spot where the whole footprint lies under solid ground
+        let px = x, pz = z, r = this._sanctumY(px, pz);
+        for (let k = 1; r.mn < 25 && k <= 12; k++) { const a2 = k * 2.4, d2 = k * 24; px = x + Math.round(Math.cos(a2) * d2); pz = z + Math.round(Math.sin(a2) * d2); r = this._sanctumY(px, pz); }
+        out.push({ type: 'sanctum', kind: 'sanctum', x: px, z: pz, y: r.y, layers: r.layers, r: 44, foot: 50, id: ((i * 100 + j) * 7919 + 5) | 0, ring: i });
       }
     });
     return (this._sanct = out);
@@ -1212,56 +1215,16 @@ Object.assign(Structures.prototype, {
 
   // ---------- keeper sanctum (deep, few per world) ----------
   _build_sanctum(cv, s) {
-    const y = s.y;
-    if (!cv.touches(s.x - 44, s.z - 44, s.x + 44, s.z + 44)) return;
-    const W = (x, yy, z) => { const r = hash3(x, yy, z, this.seed + s.id); return r < 0.2 ? B.mossy_stone_bricks : r < 0.4 ? B.cracked_stone_bricks : yy < 40 && r < 0.6 ? B.duskstone_bricks : B.stone_bricks; };
-    const room = (cx, cz, hx, hz, h, fill) => {
-      if (!cv.touches(cx - hx, cz - hz, cx + hx, cz + hz)) return;
-      cv.box(cx - hx, y - 1, cz - hz, cx + hx, y + h, cz + hz, (x, yy, z) => (Math.abs(x - cx) === hx || Math.abs(z - cz) === hz || yy === y - 1 || yy === y + h) ? W(x, yy, z) : (fill ? fill(x, yy, z) : 0));
-    };
-    const corridor = (dir, len) => {
-      const [dx, dz] = DIRS[dir];
-      for (let t = 5; t <= len; t++) {
-        const cx = s.x + dx * t, cz = s.z + dz * t;
-        for (let o = -2; o <= 2; o++) {
-          const x = cx + (dz ? o : 0), z = cz + (dx ? o : 0);
-          if (!cv.in(x, z)) continue;
-          for (let k = -1; k <= 4; k++) cv.set(x, y + k, z, Math.abs(o) === 2 || k === -1 || k === 4 ? W(x, y + k, z) : 0);
-          if (o === 0 && t % 8 === 0) cv.set(x, y + 3, z, B.old_lantern);
-        }
-      }
-    };
-    const pd = s.id & 3, len = 26;
-    for (let d = 0; d < 4; d++) corridor(d, len);
-    // hub with a fountain
-    room(s.x, s.z, 5, 5, 6, (x, yy, z) => Math.abs(x - s.x) <= 1 && Math.abs(z - s.z) <= 1 && yy === y ? B.water : 0);
-    cv.set(s.x, y + 5, s.z, B.old_lantern);
-    for (let d = 0; d < 4; d++) {
-      const [dx, dz] = DIRS[d], cx = s.x + dx * (len + 8), cz = s.z + dz * (len + 8);
-      if (d === pd) {
-        // the portal room: a ring of twelve frames over fire, the way in sealed
-        room(cx, cz, 8, 8, 9, (x, yy, z) => yy === y && Math.abs(x - cx) <= 1 && Math.abs(z - cz) <= 1 ? B.lava : 0);
-        if (!cv.touches(cx - 9, cz - 9, cx + 9, cz + 9)) continue;
-        for (let a = -1; a <= 1; a++) for (const [px, pz] of [[a, -2], [a, 2], [-2, a], [2, a]]) cv.set(cx + px, y, cz + pz, hash3(px, s.id, pz, this.seed) < 0.12 ? B.rift_frame_eyed : B.rift_frame);
-        cv.set(cx - dx * 6, y, cz - dz * 6, B.spawner_cage);
-        const ex = cx - dx * 8, ez = cz - dz * 8;
-        for (let o = -1; o <= 1; o++) for (let k = 0; k <= 2; k++) cv.set(ex + (dz ? o : 0), y + k, ez + (dx ? o : 0), B.vault_seal);
-        this._tablet(cv, cx + dz * 5, y, cz + dx * 5, s, 1);
-      } else if (d === (pd + 1) % 4) {
-        // library: two storeys of shelves
-        room(cx, cz, 8, 8, 9, (x, yy, z) => ((Math.abs(x - cx) === 7 || Math.abs(z - cz) === 7) && yy <= y + 7 && (x + z) % 5 !== 0) || (yy === y + 4 && (Math.abs(x - cx) >= 5 || Math.abs(z - cz) >= 5)) ? B.bookshelf : 0);
-        if (cv.touches(cx - 2, cz - 2, cx + 2, cz + 2)) { cv.set(cx, y, cz, B.chest); cv.set(cx + 1, y, cz, B.reading_stand); cv.set(cx, y + 7, cz, B.old_lantern); }
-      } else if (d === (pd + 2) % 4) {
-        room(cx, cz, 5, 5, 5);
-        if (cv.touches(cx - 5, cz - 5, cx + 5, cz + 5)) { cv.set(cx - 3, y, cz - 3, B.chest); cv.set(cx + 3, y, cz - 3, B.chest); cv.set(cx, y + 4, cz, B.old_lantern); }
-      } else {
-        room(cx, cz, 5, 5, 5, (x, yy, z) => (x - cx) % 3 === 0 && yy <= y + 3 && Math.abs(z - cz) <= 3 ? B.glass_pane : 0);
-        if (cv.touches(cx - 5, cz - 5, cx + 5, cz + 5)) cv.set(cx, y, cz + 4, B.spawner_cage);
-      }
-    }
+    if (s.layers === undefined) { const r = this._sanctumY(s.x, s.z); s.y = r.y; s.layers = r.layers; }
+    buildSanctum(cv, s, { B, hash3, seed: this.seed, bed: BED, chest: (c, x, y, z, p) => this._chest(c, x, y, z, s, p), tablet: (c, x, y, z, p) => this._tablet(c, x, y, z, s, p), ground: (x, z) => this.gen.col(x, z).h, wet: (x, z) => { const c = this.gen.col(x, z); return c.water > c.h || c.river < 2; } });
   },
-
-  // ---------- the deep city ----------
+  // a sanctum sits wholly below the lowest ground (sea floor included) of its 88-block footprint, so never flooded
+  _sanctumY(x, z) {
+    const g = this.gen; let mn = 1e9;
+    for (let a = -40; a <= 40; a += 10) for (let b = -40; b <= 40; b += 10) mn = Math.min(mn, g.col(x + a, z + b).h);
+    const top = mn - 17, layers = top >= 20 ? 2 : 1;
+    return { y: Math.max(layers > 1 ? 18 : 8, Math.min(top, 54)), layers, mn };
+  },
   _deepPlan(s) {
     if (s.plan) return s.plan;
     const r = mulberry((hash3(s.id, 4414, 0, this.seed) * 4294967296) >>> 0), bl = [];
