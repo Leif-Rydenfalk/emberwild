@@ -339,7 +339,7 @@ export class Entities {
         e.vel.multiplyScalar(0.92);
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
       else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
-      else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; } }
+      else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
       if (!def.fly && def.ai !== 'hopper') {
         const l = Math.hypot(mx, mz);
         if (l > 0.01) {
@@ -354,6 +354,11 @@ export class Entities {
       } else {
         r = move(w, e, e.vel.x, e.vel.y, e.vel.z, 0.6);
         if (e.noClimb > 0) e.noClimb--;
+        // ladders and vines (classic): inside a climbable cell a mob that wants up (its path goes up) or walks into
+        // the wall climbs at 0.2 a tick, never falls faster than 0.15, and creeps sideways
+        { const lb = BLOCKS[w.get(Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z))], lh = BLOCKS[w.get(Math.floor(e.pos.x), Math.floor(e.pos.y + 1), Math.floor(e.pos.z))];
+          if (lb?.climb || lh?.climb) { if (e.wantUp > 0 || r.hitX || r.hitZ) e.vel.y = 0.2 + 0.08; else e.vel.y = Math.max(e.vel.y, -0.15 + 0.08); e.vel.x = Math.max(-0.15, Math.min(0.15, e.vel.x)); e.vel.z = Math.max(-0.15, Math.min(0.15, e.vel.z)); } }
+        if (e.wantUp > 0) e.wantUp--;
         if (r.hitX || r.hitZ) { if (e.onGround || inW) jump = true; if (def.climbs && !(e.noClimb > 0)) e.vel.y = 0.2; }
         if (def.climbs && r.hitY && e.vel.y > 0 && !r.onGround) e.noClimb = 40;   // a climber that meets an overhang lets go (no wedging under eaves)
         // classic jump: 0.42 is the next tick's rise (gravity starts after it), a full 1.25-block jump; taking

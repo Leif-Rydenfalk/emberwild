@@ -33,6 +33,7 @@ export function passable(id, prof) {
   if (f & 1) return false;
   if (f & 16) return !!BLOCKS[id].door.open || prof.doors === 'open' || prof.doors === 'break';
   if (BLOCKS[id]?.trapdoor) return true;   // a trapdoor on the floor or open is walkable through
+  if (f & 8) return true;                  // ladders and vines: a thin panel, the body climbs inside the cell
   if (f & 128) return !!prof.swim;
   return !(f & 64) || !!(f & 32);   // carpets, plates, rails, snow 1
 }

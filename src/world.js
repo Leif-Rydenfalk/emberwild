@@ -406,7 +406,7 @@ void main() {
   // canopy never pops from cutout to solid; the fill is the tile's own darkest tone (two inner texels, darkened)
   if (tiled && (flags & 8) != 0 && t.a < 0.3) {
     float fillK = leafFast > 0.5 ? 1.0 : smoothstep(16.0, 48.0, vFog);
-    if (fillK > bayer4(gl_FragCoord.xy)) { vec3 d1 = texture2D(atlas, atlasUV(tile, vec2(0.53, 0.47))).rgb, d2 = texture2D(atlas, atlasUV(tile, vec2(0.28, 0.72))).rgb; t = vec4(min(d1, d2) * 0.42, 1.0); }
+    if (fillK > bayer4(gl_FragCoord.xy)) { vec3 d1 = texture2D(atlas, atlasUV(vTile, vec2(0.53, 0.47))).rgb, d2 = texture2D(atlas, atlasUV(vTile, vec2(0.28, 0.72))).rgb; t = vec4(min(d1, d2) * 0.42, 1.0); }
   }
   // portal: the counter-turning second layer blended over the first (fo set above), a brighter, breathing eye
   if (an > 3.5 && an < 5.5 && tiled) { vec4 t2 = texture2D(atlas, atlasUV(vTile, fo)); t = mix(t, t2, 0.45); t.a = max(t.a, t2.a) * (0.82 + 0.18 * sin(time * 2.1 + vP0.y * 1.3)); }
