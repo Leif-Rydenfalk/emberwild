@@ -28,13 +28,15 @@ export const SETS = {
   nether: ['emberForge', 'elegyOfDeath', 'subwooferDark'],
   nether_ash: ['elegyOfDeath', 'subwooferDark'], nether_glimmer: ['mollAbyss', 'oxygeneCave'], nether_cinder: ['emberForge', 'darkSiege'],
   end: ['voidIsles', 'aether', 'subwooferSky'],
+  // under water (underwater.js waterPlace): the calm shallows, the vast ocean, the deep dread
+  water_shallow: ['subwooferSky', 'aether', 'glimmerwood'], water_ocean: ['voidIsles', 'aether', 'heavenlySymphony'], water_deep: ['subwooferDark', 'elegyOfDeath', 'mollAbyss'],
 };
 // the base intensity of each situation (the player gates bass and drums by it)
-export const INTENSITY = { day: 0.45, rain: 0.4, night: 0.35, snow: 0.35, forest: 0.45, cave: 0.4, deep: 0.3, village: 0.55, home: 0.3, castle: 0.6, ruins: 0.4, holy: 0.5, evil: 0.5, combat: 0.85, boss: 1, nether: 0.65, nether_ash: 0.5, nether_glimmer: 0.45, nether_cinder: 0.7, end: 0.4 };
+export const INTENSITY = { day: 0.45, rain: 0.4, night: 0.35, snow: 0.35, forest: 0.45, cave: 0.4, deep: 0.3, village: 0.55, home: 0.3, castle: 0.6, ruins: 0.4, holy: 0.5, evil: 0.5, combat: 0.85, boss: 1, nether: 0.65, nether_ash: 0.5, nether_glimmer: 0.45, nether_cinder: 0.7, end: 0.4, water_shallow: 0.3, water_ocean: 0.3, water_deep: 0.35 };
 // these switch the music at once (a crossfade), the rest wait for the song to end
 export const URGENT = new Set(['boss', 'combat', 'nether', 'nether_ash', 'nether_glimmer', 'nether_cinder', 'end', 'evil']);
 // the Dread mixer (Rust) under these, sometimes: evil always, the deep and the Ember Realm by chance
-export const DREAD = { evil: 1, deep: 0.35, nether: 0.4, nether_ash: 0.6, nether_cinder: 0.3, boss: 0.5 };
+export const DREAD = { evil: 1, deep: 0.35, nether: 0.4, nether_ash: 0.6, nether_cinder: 0.3, boss: 0.5, water_deep: 0.5 };
 export const STINGS = {
   discover: { preset: 'heavenlyBell', midis: [72, 79, 84, 88], dur: 3, g: 0.5 },
   holy: { preset: 'celestialChoir', midis: [60, 67, 72, 76], dur: 4.5, g: 0.45 },
@@ -53,6 +55,7 @@ export function situationOf(s) {
   if (s.dim === 1) return /ash/.test(s.embBiome || '') ? 'nether_ash' : /glimmer|emberwood/.test(s.embBiome || '') ? 'nether_glimmer' : /cinder|bastion|forge/.test(s.embBiome || '') ? 'nether_cinder' : 'nether';
   if (s.boss) return 'boss';
   if (s.combat && (s.hostiles || 0) > 0) return 'combat';
+  if (s.under) return s.waterPlace === 'deep' ? 'water_deep' : s.waterPlace === 'shallow' ? 'water_shallow' : 'water_ocean';
   if (s.place === 'evil') return 'evil';
   if ((s.deep || 0) > 0.15) return 'deep';
   if ((s.cave || 0) > 0.3) return 'cave';
@@ -96,7 +99,7 @@ export class MusicDirector {
     this.hostiles = hostiles; this.boss = boss;
     const combat = (A.duckUntil || 0) > now - 6 && hostiles > 0;          // hit or dealt a blow lately, something near
     if (combat) this.combatAt = now;
-    return { dim: e.dim, embBiome: e.embBiome, biome: e.biome, day: game.daylight ?? e.day ?? 1, rain: e.rain, snow: e.snow, cave: e.cave, deep: e.deep, home: e.home, boss, combat, hostiles, place: A.moods?.place || null, town: !!A.town?.beds?.size };
+    return { dim: e.dim, embBiome: e.embBiome, biome: e.biome, day: game.daylight ?? e.day ?? 1, rain: e.rain, snow: e.snow, cave: e.cave, deep: e.deep, home: e.home, boss, combat, hostiles, place: A.moods?.place || null, town: !!A.town?.beds?.size, under: !!e.under, waterPlace: e.waterPlace };
   }
   tick(game, dt = 0.05) {
     const A = this.A, P = this.player; if (!A.ctx || !P) return;

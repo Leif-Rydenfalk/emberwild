@@ -61,7 +61,8 @@ export const DEFAULT_SCREEN = [[['ui_tick', 1, 1]], [['ui_tick', 0.85, 0.8]]];
 // water builder (ambientfx.js dive / surface): the sfx names it plays, mapped onto what exists today. Music/ambience
 // builder: point these at real sounds when they land - dive = a heavy plunge (deep splash + a low thump, bubbles
 // trailing off), surface = a breaking-surface gasp with dripping, bubble = one small bubble popping near the ear
-export const WATER_SOUNDS = { dive: 'splash', surface: 'swim', bubble: 'pop' };
+// the water builder's three (src/ambientfx.js): a heavy plunge sized by the fall, the gasp breaking the surface with drips, one small pop by the ear (sfx.js)
+export const WATER_SOUNDS = { dive: 'dive', surface: 'surface', bubble: 'bubble' };
 
 // ---------------------------------------------------------------- events
 // every game event and what it sounds like ('-' with a reason when it is the result of a sound already made)
@@ -86,7 +87,7 @@ export const FOLK_SOUNDS = {
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
-  audio: 'this engine', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
+  audio: 'this engine', provenance: '- it records where things came from; no sound of its own (the crafts and pickups it watches already sound)', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   inhabited: '- the inhabitants bring their own voices (villagers, towns: town.js) and the place beds (mood.js)', danger_scaling: '- it scales the mobs; their voices follow (voices.js), horror.js adds the sub growl and breath when fear is up', attraction: '- a lure is unheard until something comes (mob voices, footfalls)',
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',

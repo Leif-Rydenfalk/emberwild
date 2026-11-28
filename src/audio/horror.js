@@ -21,6 +21,7 @@ const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 export function fearOf(s) {
   if (s.home) return 0;
   if (s.evil) return 1;
+  if (s.deepWater) return 0.7;          // deep dark water (underwater.js): the eerie swells and groans
   if (s.dim === 1) return 0.55;
   if ((s.deep || 0) > 0.15) return 0.75;
   if ((s.cave || 0) > 0.3) return s.dark ? 0.6 : 0.25;
@@ -54,7 +55,7 @@ export class Horror {
     let evilHere = 0; if (now - (this.evilAt || -9) > 1) { this.evilAt = now; try { evilHere = SERVICES.power?.evilAt?.(game, p.pos.x, p.pos.y, p.pos.z)?.evil || 0; } catch { evilHere = 0; } this.evilHere = evilHere; } else evilHere = this.evilHere || 0;
     const evil = A.moods?.place === 'evil' || (game.ambientFx?.env?.evil || 0) > 0.35 || evilHere > 0.5;
     const dreadM = clamp(p.dread || 0);
-    const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
+    const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day, deepWater: e.under && e.waterPlace === 'deep' }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
     // hunters you cannot see, and how close the nearest is
     let near = 99, unseenN = 0;
     if (base > 0) for (const m of game.entities?.list || []) {

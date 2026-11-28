@@ -29,6 +29,7 @@ import './mobs/individual.js'; // every mob an individual: stats around classic,
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, Particles, litAt, openLight, lightRGBAt } from './sky.js';
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
+import { GrassField, defaultTier as grassFieldDefault } from './grassfield.js';   // GPU grass field: camera-facing pixel blades on every grass top (foliage builder)
 import { AmbientFX } from './ambientfx.js';
 import { Creatures } from './creatures.js';
 import { Rain } from './rain.js';   // instanced rain streaks
@@ -160,7 +161,7 @@ class Game {
     this.particles = new Particles(this.scene);
     this.particles.setAtlas(this.atlas, COLS, ATLAS_ROWS); this.particles.world = this.world;
     this.particles.u.exposure = this.world.uniforms.exposure; this.particles.u.toneInline = this.world.uniforms.toneInline;
-    this.grass = new Grass(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this); this.rain = new Rain(this);
+    this.grass = new Grass(this); this.grassField = new GrassField(this); this.ambientFx = new AmbientFX(this); this.creatures = new Creatures(this); this.rain = new Rain(this);
     { // Vibrant render path: the voxel volume and the low-res shadow pass ahead of the scene (off unless Graphics: Vibrant)
       this.voxels = new VoxelVolume(this);
       this.vibShadow = new VoxelShadowPass(this, this.voxels, this.mobile ? 1 / 3 : 0.5); this.vibShadow.enabled = false;
@@ -365,6 +366,7 @@ class Game {
     if (this.sky) this.sky.cloudStyle = this.vibAutoOff && s.cloudStyle === 'volumetric' ? 'fancy' : s.cloudStyle || (this.mobile ? 'fast' : 'volumetric');
     u.fogK.value = s.fog === false ? 0 : 1; u.scatterK.value = s.fog === false || s.volumetric === false ? 0 : 1;
     if (this.grass) this.grass.enabled = s.grass !== false && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);   // blades off on the lowest effects tier
+    this.grassField?.setTier(s.grassField ?? grassFieldDefault(!!this.mobile));   // the GPU grass field (replaces the ground tufts while on)
     u.leafFast.value = s.leaves === 'fast' ? 1 : 0;
     this.shadowTier = { high: 2, low: 1, off: 0 }[s.shadows] ?? 2;
     u.aoK.value = { high: 1, low: 0.5, off: 0 }[s.ao] ?? 1;
@@ -400,6 +402,7 @@ class Game {
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
     this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
     if (this.grass) this.grass.enabled = this.settings.grass !== false && !this._perfMode && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
+    { const gt = this.settings.grassField ?? grassFieldDefault(!!this.mobile); this.grassField?.setTier(gt === 'full' && lvl >= 5 ? 'some' : gt); }   // the optimizer thins the field before anything is turned off
     this.vibTier = q.vib ?? 3;   // Vibrant effects the adaptive optimizer allows: 3 all, 2 no AO / bounce, 1 shadows only, 0 off
     if (this.vibShadow) this.vibShadow.giOn = this.vibTier >= 3;
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
@@ -793,6 +796,7 @@ class Game {
       if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
+    this.grassField?.update(dt);
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
     this.renderer.toneMappingExposure = u.exposure.value;
     { // open-sky light level and colour (the terrain's top-face light), see post.js

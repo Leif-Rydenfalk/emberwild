@@ -40,21 +40,29 @@ function sprite(rows, pal, scale = 1) {
   rows.forEach((r, y) => [...r].forEach((ch, x) => { if (pal[ch]) { g.fillStyle = pal[ch]; g.fillRect(x, y, 1, 1); } }));
   return c.toDataURL();
 }
-const HEART = ['.##.##.', '#aa#aa#', '#aaaaa#', '#aaaaa#', '.#aaa#.', '..#a#..', '...#...'];
+// the HUD meters (Leif 2026-11-28: "classic meters as stylised pixel icons, no numbers"): 9x9 pixel art with a dark
+// outline, a lit top-left face (h), a shaded bottom-right face (s); half = the right half dimmed (e)
+const HEART = ['.##...##.', '#ha##haa#', '#haaaaaa#', '#aaaaaas#', '.#aaaass#', '..#aass#.', '...#as#..', '....#....', '.........'];
+const half = (rows) => rows.map(r => r.slice(0, 5) + r.slice(5).replace(/[ahs]/g, 'e'));
+const FOOD = ['....###..', '...#hbb#.', '..#hbbbs#', '..#bbbbs#', '..#bbss#.', '...#ss#..', '..#w##...', '.#w#.....', '.##......'];
+const SHIRT = ['##.....##', '#h##.##a#', '#haa#aas#', '#haaaaas#', '.#aaaass#', '.#aaaass#', '.#aasss#.', '..#####..', '.........'];
+const heartPal = (a, h, s, o) => ({ '#': o, a, h, s, e: '#2a0c14' });
 const ICONS = {
-  heart: sprite(HEART, { '#': '#300', a: '#f2203a' }), heartHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#300', a: '#f2203a', e: '#3a1018' }),
-  heartEmpty: sprite(HEART, { '#': '#300', a: '#3a1018' }),
+  heart: sprite(HEART, heartPal('#e8203a', '#ff8a9a', '#a0101e', '#2a0608')), heartHalf: sprite(half(HEART), heartPal('#e8203a', '#ff8a9a', '#a0101e', '#2a0608')),
+  heartEmpty: sprite(HEART, { '#': '#1a0406', a: '#2e0c12', h: '#3a1218', s: '#20080c' }),
   // hearts by state (classic: green while poisoned, black while withering) and green food while hungry
-  heartPoison: sprite(HEART, { '#': '#132', a: '#6ab02a' }), heartPoisonHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#132', a: '#6ab02a', e: '#1a3010' }),
-  heartWither: sprite(HEART, { '#': '#000', a: '#2a2a2a' }), heartWitherHalf: sprite(HEART.map(r => r.slice(0, 4) + r.slice(4).replace(/a/g, 'e')), { '#': '#000', a: '#2a2a2a', e: '#3a1018' }),
-  food: sprite(['...##..', '..#bb#.', '.#bbbb#', '.#bbbb#', '..#bb#.', '..#w#..', '.#w#...'], { '#': '#2a1000', b: '#c8702a', w: '#f0e8d0' }),
-  foodHalf: sprite(['...##..', '..#bb#.', '.#bbee#', '.#bbee#', '..#be#.', '..#w#..', '.#w#...'], { '#': '#2a1000', b: '#c8702a', e: '#3a2010', w: '#f0e8d0' }),
-  foodHunger: sprite(['...##..', '..#bb#.', '.#bbbb#', '.#bbbb#', '..#bb#.', '..#w#..', '.#w#...'], { '#': '#102a00', b: '#7aa02a', w: '#d0e0a0' }),
-  foodHungerHalf: sprite(['...##..', '..#bb#.', '.#bbee#', '.#bbee#', '..#be#.', '..#w#..', '.#w#...'], { '#': '#102a00', b: '#7aa02a', e: '#2a3010', w: '#d0e0a0' }),
-  foodEmpty: sprite(['...##..', '..#ee#.', '.#eeee#', '.#eeee#', '..#ee#.', '..#e#..', '.#e#...'], { '#': '#2a1000', e: '#3a2010' }),
-  armor: sprite(['##...##', '#a###a#', '#aaaaa#', '#aaaaa#', '.#aaa#.', '.#aaa#.', '..###..'], { '#': '#222', a: '#d8dce8' }),
-  armorEmpty: sprite(['##...##', '#.###.#', '#.....#', '#.....#', '.#...#.', '.#...#.', '..###..'], { '#': '#555' }),
-  bubble: sprite(['.###.', '#aa.#', '#a..#', '#...#', '.###.'], { '#': '#2a60ff', a: '#fff' }),
+  heartPoison: sprite(HEART, heartPal('#6ab02a', '#b0e860', '#3a7014', '#0c2008')), heartPoisonHalf: sprite(half(HEART), heartPal('#6ab02a', '#b0e860', '#3a7014', '#0c2008')),
+  heartWither: sprite(HEART, heartPal('#2a2a2e', '#4a4a52', '#141416', '#000')), heartWitherHalf: sprite(half(HEART), heartPal('#2a2a2e', '#4a4a52', '#141416', '#000')),
+  food: sprite(FOOD, { '#': '#2a1000', b: '#c8702a', h: '#f0a858', s: '#8a4414', w: '#f0e8d0' }),
+  foodHalf: sprite(FOOD.map(r => r.slice(0, 5) + r.slice(5).replace(/[bhs]/g, 'e')), { '#': '#2a1000', b: '#c8702a', h: '#f0a858', s: '#8a4414', e: '#3a2010', w: '#f0e8d0' }),
+  foodHunger: sprite(FOOD, { '#': '#102a00', b: '#7aa02a', h: '#b0d060', s: '#4a6a14', w: '#d0e0a0' }),
+  foodHungerHalf: sprite(FOOD.map(r => r.slice(0, 5) + r.slice(5).replace(/[bhs]/g, 'e')), { '#': '#102a00', b: '#7aa02a', h: '#b0d060', s: '#4a6a14', e: '#2a3010', w: '#d0e0a0' }),
+  foodEmpty: sprite(FOOD, { '#': '#1a0a00', b: '#2e1a0c', h: '#3a2410', s: '#20100a', w: '#2e1a0c' }),
+  armor: sprite(SHIRT, { '#': '#141418', a: '#c8ccd8', h: '#f4f6ff', s: '#7a7e90' }),
+  armorHalf: sprite(SHIRT.map(r => r.slice(0, 5) + r.slice(5).replace(/[ahs]/g, 'e')), { '#': '#141418', a: '#c8ccd8', h: '#f4f6ff', s: '#7a7e90', e: '#2a2a32' }),
+  armorEmpty: sprite(SHIRT, { '#': '#2a2a32', a: '#000', h: '#000', s: '#000' }),
+  bubble: sprite(['.#####.', '#ha...#', '#a....#', '#.....#', '#.....#', '#....s#', '.#####.'], { '#': '#2a60ff', a: '#cfe8ff', h: '#fff', s: '#1a3aa0' }),
+  bubblePop: sprite(['#..#..#', '.......', '#.....#', '.......', '#.....#', '.......', '#..#..#'], { '#': '#9ac8ff' }),
   // menu glyphs drawn as pixels (font glyphs like U+26F6 are missing on many systems and showed as boxes)
   full: sprite(['###.###', '#.....#', '#.....#', '.......', '#.....#', '#.....#', '###.###'], { '#': '#f2ecdf' }),
   keys: sprite(['#########', '#.#.#.#.#', '#########', '#.#.#.#.#', '#########', '#..###..#', '#########'], { '#': '#f2ecdf' }),
@@ -106,6 +114,71 @@ function vividIcon(g, size, strength, outline = true) {
   try { const img = g.getImageData(0, 0, size, size); if (!img?.data) return; vividPixels(img.data, size, size, strength, outline); g.putImageData(img, 0, 0); } catch {}
 }
 const glyph = (k) => `<img class="glyph" src="${ICONS[k]}" alt="">`;
+const hash = (n) => { let h = (n | 0) * 2654435761 >>> 0; h ^= h >>> 15; return (h * 2246822519 >>> 0) % 1000; };
+// what kind of life a thing shows in a slot (style.css): eyes blink, sun dials and compasses turn, flasks bubble,
+// soul-touched things smoke, lights pulse
+const ANIMS = ['a-eye', 'a-spin', 'a-bubble', 'a-smoke', 'a-glow'];
+function slotAnim(st) {
+  const d = ITEMS[st.id]; if (!d) return '';
+  const n = String(d.name || '');
+  if (/eye|pearl/.test(n)) return 'a-eye';
+  if (/compass|dial|clock|chart/.test(n)) return 'a-spin';
+  if (d.potion !== undefined || /potion|flask|elixir|brew|splash|lingering/.test(n)) return 'a-bubble';
+  if (/soul|wither|skull|void|wail|rift|cursed|evil|hollow|dread|totem/.test(n)) return 'a-smoke';
+  if ((d.light | 0) >= 8 || /torch|lantern|glow|ember_core|glimmer|lamp|candle|star|beacon/.test(n)) return 'a-glow';
+  return '';
+}
+// the UI frames (Leif 2026-11-28: "a lot more stylised and medieval"): crisp pixel-art 9-slices painted once and handed to
+// style.css as CSS variables (--f-stone carved stone with iron studs, --f-wood planks with brass nails, --f-parch aged
+// parchment, --f-slot an iron-bound recess, --f-gold a gilt frame); 15x15 each, 5px slices, a flat centre that stretches
+function frame(pal, rule) {
+  const rows = [];
+  for (let y = 0; y < 15; y++) { let r = ''; for (let x = 0; x < 15; x++) r += rule(x, y, Math.min(x, y, 14 - x, 14 - y)); rows.push(r); }
+  return sprite(rows, pal);
+}
+const FRAMES = {
+  stone: frame({ o: '#0b0910', h: '#9a95ac', d: '#2a2733', m: '#5a5668', l: '#75708a', g: '#1c1a24', i: '#d8dce8', r: '#33303f', c: '#2f2b3a' }, (x, y, e) => {
+    const stud = [[2, 2], [12, 2], [2, 12], [12, 12]].find(([sx, sy]) => Math.abs(x - sx) <= 1 && Math.abs(y - sy) <= 1);
+    if (stud) return (x === stud[0] && y === stud[1]) || x < stud[0] || y < stud[1] ? 'i' : 'r';   // an iron stud, lit top-left
+    if (e === 0) return 'o';
+    if (e === 1) return x <= y && x < 14 - y || y < x && y < 14 - x ? (y === 1 || x === 1 ? 'h' : 'd') : 'd';
+    if (e === 4) return y === 4 || x === 4 ? 'g' : 'l';
+    if (e >= 5) return 'c';
+    const along = (y <= 3 || y >= 11) ? x : y;   // masonry: alternating stones along each edge
+    return (along % 6 === 0) ? 'd' : (along % 6 < 3) === (e === 2) ? 'm' : 'l';
+  }),
+  wood: frame({ o: '#1a0e06', h: '#c89a5e', d: '#4a2c14', m: '#8a5a2c', l: '#a8703a', g: '#5a3818', n: '#e0b050', s: '#7a4a10', c: '#7a4c22' }, (x, y, e) => {
+    if ([[2, 2], [12, 2], [2, 12], [12, 12]].some(([sx, sy]) => x === sx && y === sy)) return 'n';
+    if ([[3, 3], [13, 3], [3, 13], [13, 13]].some(([sx, sy]) => x === sx && y === sy)) return 's';
+    if (e === 0) return 'o';
+    if (e === 1) return (y === 1 || x === 1) && !(x === 1 && y > 12) && !(y === 1 && x > 12) ? 'h' : 'd';
+    if (e === 4) return 'g';
+    if (e >= 5) return 'c';
+    const along = (y <= 3 || y >= 11) ? x : y;
+    return along % 5 === 2 ? 'm' : 'l';
+  }),
+  parch: frame({ o: '#3a2410', d: '#a88a58', m: '#e8dcc0', l: '#f4ecd8', s: '#d0bc90', c: '#ecdfc4' }, (x, y, e) => {
+    if (e === 0) return (x + y) % 7 === 0 ? 'd' : 'o';
+    if (e === 1) return 'd';
+    if (e >= 5) return 'c';
+    return (x * 3 + y * 5) % 11 === 0 ? 's' : e === 2 ? 'm' : 'l';
+  }),
+  slot: frame({ o: '#000', d: '#07060a', l: '#4a4460', m: '#2a2636', i: '#5a5668', c: '#17141f' }, (x, y, e) => {
+    if (e === 0) return 'o';
+    if (e === 1) return (y === 1 || x === 1) ? 'd' : 'l';
+    if (e === 2) return (y === 2 || x === 2) ? 'm' : 'i';
+    if (e >= 5) return 'c';
+    return 'c';
+  }),
+  gold: frame({ o: '#2a1a04', h: '#fff0a0', d: '#8a5a1a', m: '#e8b850', l: '#ffd870', c: '#00000000' }, (x, y, e) => {
+    if (e === 0) return 'o';
+    if (e === 1) return (y === 1 || x === 1) ? 'h' : 'd';
+    if (e === 2) return (x + y) % 4 === 0 ? 'l' : 'm';
+    if (e === 3) return 'd';
+    return 'c';
+  }),
+};
+const installFrames = () => { const st = globalThis.document?.documentElement?.style; if (!st?.setProperty) return; for (const k in FRAMES) st.setProperty('--f-' + k, `url("${FRAMES[k]}")`); };
 // a fake empty-handed output marker: slots whose array is a preview (anvil, grindstone) are never watched or keyed
 const HOLD_MS = 600;   // hold-over time that ties two things of a family into a bundle
 const PREVIEW = Object.assign(() => false, { preview: true });
@@ -133,6 +206,7 @@ export class UI {
     this.cursor = null;
     this.screen = null;
     this.chatOpen = false;
+    installFrames();   // the pixel-art 9-slice frames for style.css
     this.buildHUD();
     this.cursorEl = $('div', 'cursor-stack'); document.body.appendChild(this.cursorEl);
     document.addEventListener('mousemove', e => { this.cursorEl.style.left = e.clientX - 18 + 'px'; this.cursorEl.style.top = e.clientY - 18 + 'px'; });
@@ -396,6 +470,12 @@ export class UI {
     if (!el._grid) { el.onmouseenter = () => this.showTip(el._stack, el); el.onmouseleave = () => this.hideTip(); }
     if (!stack) return;
     const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || (stack.items?.length && this.isBundle(stack) ? (isBookStack(stack) ? this.bookStackIcon(stack) : this.bundleIcon(stack)) : null) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
+    // living items (Leif 2026-11-28: "animated items inside the inventory, like the eye of ender blinking"): the kind of
+    // life a thing has is a class on the slot (style.css a-*); the glint, smoke and bubbles are an overlay masked by the icon
+    const anim = slotAnim(stack);
+    for (const k of ANIMS) el.classList.toggle(k, anim === k);
+    if (anim || stack.ench) { el.style.setProperty?.('--ico', `url("${img.src}")`); el.style.setProperty?.('--ad', ((hash(stack.id * 7 + (el._animSeed ||= (Math.random() * 97) | 0)) % 37) / 10).toFixed(1) + 's'); }
+    if (stack.ench || anim === 'a-smoke' || anim === 'a-bubble') el.appendChild($('i', 'fx' + (stack.ench ? ' glint' : '') + (anim === 'a-smoke' ? ' smoke' : anim === 'a-bubble' ? ' bubbles' : '')));
     if (stack.n > 1) el.appendChild($('span', 'count', stack.n));
     else if (stack.items) {
       el.appendChild($('span', 'count badge', this.bundleCount(stack)));   // how many things are inside
@@ -412,7 +492,7 @@ export class UI {
       fill.style.width = f * 100 + '%'; fill.style.background = durColor(f, this.game.settings?.cbPalette); bar.appendChild(fill); el.appendChild(bar);
       if (f < 0.25) bar.classList.add('low');   // striped when nearly worn out (colour-blind aids)
     }
-    if (stack.items && this.game.settings?.cbAids) {   // how full a bundle is, as a hatched bar
+    if (stack.items) {   // how full a bundle is: a strap gauge under the sack (hatched under the colour-blind aids)
       const bar = $('div', 'bfill'), fill = $('div'); fill.style.width = Math.min(1, this.bundleCount(stack) / 64) * 100 + '%'; bar.appendChild(fill); el.appendChild(bar);
     }
   }
@@ -689,9 +769,10 @@ export class UI {
       h.querySelector('.hearts').innerHTML = row(Math.ceil(p.health), HT[0], HT[1], ICONS.heartEmpty, 'h' + (p.health <= 4 ? ' low' : '') + (tint.hearts ? ' ' + tint.hearts : ''));
       h.querySelector('.foods').innerHTML = tint.food ? row(p.food, ICONS.foodHunger, ICONS.foodHungerHalf, ICONS.foodEmpty, 'f hunger') : row(p.food, ICONS.food, ICONS.foodHalf, ICONS.foodEmpty, 'f');
       const ap = p.armorPoints();
-      h.querySelector('.armor').innerHTML = ap ? row(ap, ICONS.armor, ICONS.armor, ICONS.armorEmpty, 'a') : '';
-      const b = Math.ceil(p.air / 30);
-      h.querySelector('.bubbles').innerHTML = p.headInWater || p.air < 300 ? Array.from({ length: Math.max(0, b) }, () => `<img src="${ICONS.bubble}">`).join('') : '';
+      h.querySelector('.armor').innerHTML = ap ? row(ap, ICONS.armor, ICONS.armorHalf, ICONS.armorEmpty, 'a') : '';
+      const b = Math.ceil(p.air / 30), pop = (this.lastAir ?? b) > b;   // the bubble that just went bursts for a frame
+      this.lastAir = b;
+      h.querySelector('.bubbles').innerHTML = p.headInWater || p.air < 300 ? Array.from({ length: Math.max(0, b) }, () => `<img src="${ICONS.bubble}">`).join('') + (pop && b < 10 ? `<img class="pop" src="${ICONS.bubblePop}">` : '') : '';
     }
     this.effectsHud(p, h);
     h.querySelector('.xpfill').style.width = (p.xp / p.xpNeed()) * 100 + '%';
@@ -1802,7 +1883,8 @@ export class UI {
     const bopts = $('div', 'ench-opts book-opts');
     const itemG = this.grid(slots, 0, 1, 1, s => enchantability(ITEMS[s.id]) > 0 || ITEMS[s.id].name === 'enchanted_book', reroll);
     const lapG = this.grid(slots, 1, 1, 1, s => s.id === B.azurite, reroll);
-    const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${esc(tableLore(ep ? ep.power : bookshelves, ep?.luck || 0, playerGrowth(p, ep?.magic || 0)))}`);
+    // the table's lore, and your own level on a gilt plaque (the HUD shows no number; here it is what the offers cost against)
+    const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${esc(tableLore(ep ? ep.power : bookshelves, ep?.luck || 0, playerGrowth(p, ep?.magic || 0)))}<span class="plvl" title="your level">${p.level | 0}</span>`);
     const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
     panel.append(shelf, row, this.playerInvSection(redraws));
@@ -2196,7 +2278,7 @@ export class UI {
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
     cyc('Cloud Style', 'cloudStyle', ['volumetric', 'fancy', 'fast'], g.mobile ? 'fast' : 'volumetric', { fancy: 'Blocky', fast: 'Fast', volumetric: 'Volumetric' });
     tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
-    tog('Grass Blades', 'grass', true); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
+    tog('Grass Blades', 'grass', true); cyc('Grass Field', 'grassField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' }); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
     cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');
     tog('Water Reflections', 'reflections', true); tog('Vignette', 'vignette', true);
     cyc('Particles', 'particles', ['all', 'some', 'minimal'], 'all');
@@ -2223,7 +2305,9 @@ export class UI {
   // minimal: the cause, the score, two glyph buttons that wake after a second (no accidental respawn mid-click)
   death(cause, score) {
     const box = $('div', 'death');
-    box.innerHTML = `<div class="dt">You Perished</div><div class="ds">${esc(cause)}</div><div class="ds score">${score | 0}</div>`;
+    // the score as a row of glowing orbs, more the further you got (no number: Leif 2026-11-28)
+    const orbs = Math.min(12, Math.ceil(Math.log2((score | 0) + 1)));
+    box.innerHTML = `<div class="dt">You Perished</div><div class="ds">${esc(cause)}</div><div class="ds score" title="${score | 0}">${'<i class="orb"></i>'.repeat(orbs)}</div>`;
     const r = $('button', 'btn glyph-btn', glyph('again')); r.onclick = () => { this.close(); this.game.respawn(); };
     const q = $('button', 'btn glyph-btn', glyph('home')); q.onclick = () => this.game.quitToTitle();
     r.disabled = q.disabled = true; setTimeout(() => { r.disabled = q.disabled = false; }, 1000);

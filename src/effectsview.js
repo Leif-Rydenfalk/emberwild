@@ -20,6 +20,9 @@ export const EFFECT_WHAT = {
   dread: 'the dark presses in: the light fails, wounds close slowly', grace: 'a holy place: the dark cannot follow',
 };
 export const BLINK_TICKS = 200;   // the last 10 s
+// never shown as a tile (Leif 2026-11-28: "no visible fear meter: keep it internal; the ambience is what lets the player
+// know"); the effects themselves still run (src/magic/dread.js darkens the edge of the screen, the audio leans in)
+export const HIDDEN_EFFECTS = new Set(['dread', 'grace']);
 const roman = (n) => ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][n] || String(n);
 export function timeText(t) {
   if (!(t > 0) || t >= 1e6) return '∞';
@@ -29,6 +32,7 @@ export function timeText(t) {
 export function effectRows(fx, maxSeen = {}) {
   const rows = [];
   for (const [key, e] of Object.entries(fx?.on || {})) {
+    if (HIDDEN_EFFECTS.has(key)) continue;
     const def = EFFECTS[key] || {}, t = e.t | 0;
     maxSeen[key] = Math.max(maxSeen[key] || 0, t);
     rows.push({ key, name: EFFECT_NAMES[key] || key.replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()), glyph: def.glyph || '•', color: def.color || '#fff', bad: !!def.bad,

@@ -657,3 +657,161 @@ html, body { touch-action: none; }
 .recipe-toast .ri { display: flex; gap: var(--px); margin-top: var(--px); } .recipe-toast .ri img { width: calc(var(--gui) * 12px); height: calc(var(--gui) * 12px); } .recipe-toast .rmore { color: #ffe08a; font-size: 0.8em; align-self: center; }
 .rb-list .rb-entry.new::after { content: ''; position: absolute; right: var(--px); top: var(--px); width: calc(var(--gui) * 3px); height: calc(var(--gui) * 3px); background: #ffd060; box-shadow: 0 0 calc(var(--gui) * 2px) #ffb347; border-radius: 50%; }
 .book-btn.pulse { animation: bookpulse 1.2s ease-in-out infinite; } @keyframes bookpulse { 50% { box-shadow: 0 0 calc(var(--gui) * 5px) #ffd060, inset 0 0 0 var(--px) #ffd060; } }
+
+/* ---------- medieval theme (Leif 2026-11-28: "make the whole UI a lot more stylized and medieval and cool looking, like a real game") ----------
+   Carved stone panels with iron studs, plank buttons with brass nails, iron-bound slots, parchment books, gilt trims:
+   crisp pixel-art 9-slices painted by src/ui.js (FRAMES) into --f-stone / --f-wood / --f-parch / --f-slot / --f-gold.
+   Meters are icons only (no numbers), items live in their slots (a-* classes and .fx overlays), fear stays unseen. */
+:root {
+  --stone: #2f2b3a; --stone-lo: #1c1a24; --wood: #7a4c22; --wood-lo: #4a2c14; --parch: #ecdfc4; --ink: #2a1a0c;
+  --gold: #e8b850; --gold-lo: #8a5a1a; --gold-hi: #fff0a0; --iron: #c8ccd8; --blood: #c8202e;
+  --text: #f4ead6; --dim: #b8aa98; --accent: var(--gold);
+  --f5: calc(var(--gui) * 5px); --f3: calc(var(--gui) * 3px);
+}
+.panel, .btn, .slot, input, select { box-shadow: none; }
+/* carved stone panels */
+.panel {
+  border: var(--f5) solid transparent; border-image: var(--f-stone) 5 repeat; image-rendering: pixelated;
+  background:
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.14) 0 var(--px), transparent var(--px) calc(var(--gui) * 8px)),
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.1) 0 var(--px), transparent var(--px) calc(var(--gui) * 16px)),
+    radial-gradient(ellipse at 50% 0%, #3a3548 0%, var(--stone) 60%, #231f2c 100%);
+  background-clip: padding-box; padding: calc(var(--gui) * 6px); color: var(--text);
+  box-shadow: 0 calc(var(--gui) * 5px) calc(var(--gui) * 14px) rgba(0, 0, 0, 0.7);
+}
+.title-screen .title-pop.panel { border-image: var(--f-stone) 5 repeat; }
+.panel.book { border-image: var(--f-parch) 5 repeat; background: var(--parch); color: var(--ink); }
+.panel.book .label { color: #5a2a10; text-shadow: none; }
+/* headings: engraved gold with a chiselled shadow, the centred ones flanked by diamonds */
+.label { color: var(--gold); font-weight: 700; letter-spacing: 0.06em; text-shadow: 0 var(--px) 0 #000, 0 calc(var(--px) * -1) 0 rgba(255, 240, 160, 0.25); }
+.label.center { color: var(--gold-hi); font-size: 1.25em; margin-bottom: calc(var(--gui) * 4px); }
+.label.center::before { content: '◆ '; color: var(--gold-lo); } .label.center::after { content: ' ◆'; color: var(--gold-lo); }
+.dim { color: var(--dim); }
+/* plank buttons with brass nails: lift on hover, press down */
+.btn, .ench-btn, .beacon-fx {
+  border: var(--f3) solid transparent; border-image: var(--f-wood) 3 repeat; image-rendering: pixelated;
+  background: linear-gradient(#8e5c2c, var(--wood) 55%, #5e3a1a); background-clip: padding-box; color: #fff0d0;
+  text-shadow: var(--px) var(--px) 0 #1a0e06; outline: none; transition: none; padding: calc(var(--gui) * 3px) calc(var(--gui) * 5px);
+}
+.btn:hover, .ench-btn:hover, .beacon-fx:hover { background: linear-gradient(#a8703a, #8a5a2c 55%, #6a4420); outline: var(--px) solid var(--gold); outline-offset: calc(var(--px) * -1); color: #fff8e8; filter: none; }
+.btn:active, .ench-btn:active, .sort-btn:active, .ctab:active, .beacon-fx:active { transform: translateY(var(--px)); background: linear-gradient(#5e3a1a, #6a4420); filter: none; }
+.btn:disabled { opacity: 0.45; filter: saturate(0.4); }
+.btn.on, .title-pop-list .btn.on { outline: var(--px) solid var(--gold); }
+.btn.danger:hover { background: linear-gradient(#8a3a2a, #6a2a1a); }
+.ench-btn { background: linear-gradient(#4a3466, #36264c); } .ench-btn:hover { background: linear-gradient(#6a48a0, #4a3270); }
+.ench-btn .cost { color: #9aff6a; }
+/* iron-bound inputs */
+input, select { background: #0c0a12; border: var(--px) solid #000; box-shadow: inset 0 0 0 var(--px) #3a3446, 0 0 0 var(--px) var(--gold-lo); color: var(--text); }
+input:focus { box-shadow: inset 0 0 0 var(--px) #5a5268, 0 0 0 var(--px) var(--gold); border-color: #000; }
+input[type=range] { box-shadow: none; background: transparent; accent-color: var(--gold); }
+/* slots: a dark iron-bound recess; lit from above when hovered */
+.slot { background: linear-gradient(#1a1722, #110e18); box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #3a3446, 0 0 0 var(--px) #4a4458; }
+.grid { gap: var(--px); background: #0b0910; padding: var(--px); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); }
+.grid.hot { margin-top: calc(var(--gui) * 5px); }
+.grid.out, .armor-col, .offhand { box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); }
+.slot:hover { background: linear-gradient(#3a3352, #2a2440); box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #5a5268, 0 0 0 var(--px) var(--gold), 0 0 calc(var(--gui) * 4px) rgba(232, 184, 80, 0.45); }
+.slot.rar2 { box-shadow: inset 0 0 0 var(--px) #4ab0ff, 0 0 0 var(--px) #4a4458, 0 0 calc(var(--gui) * 2px) #4ab0ff66; }
+.slot.rar3 { box-shadow: inset 0 0 0 var(--px) #c878ff, 0 0 0 var(--px) #4a4458, 0 0 calc(var(--gui) * 3px) #c878ff88; }
+.slot.rar4 { box-shadow: inset 0 0 0 var(--px) #ffbf50, 0 0 0 var(--px) #4a4458, 0 0 calc(var(--gui) * 4px) #ffbf50aa; }
+.armor-slot:empty::after { border-color: #4a4458; }
+.avatar { background: radial-gradient(ellipse at 50% 30%, #2a2638, #0b0910); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) var(--gold-lo); }
+/* stack counts on a riveted plate; a bundle's strap gauge */
+.slot .count { font-family: 'Monocraft', monospace; font-weight: 700; font-size: 1em; color: #fff4e0; right: var(--px); bottom: var(--px); line-height: 1.15; padding: 0 calc(var(--px) * 1.5);
+  background: rgba(12, 8, 18, 0.88); box-shadow: 0 0 0 var(--px) #000, inset 0 var(--px) 0 rgba(255, 255, 255, 0.14), inset 0 calc(var(--px) * -1) 0 rgba(0, 0, 0, 0.7); border-radius: 0; text-shadow: var(--px) var(--px) 0 #000; }
+.slot .count.badge { background: rgba(50, 32, 16, 0.92); color: #ffe8b0; box-shadow: 0 0 0 var(--px) #000, inset 0 0 0 var(--px) var(--gold-lo); }
+.slot .bfill { top: auto; bottom: calc(var(--gui) * 1.5px); left: calc(var(--gui) * 2px); right: calc(var(--gui) * 6px); height: calc(var(--gui) * 2px); background: #2a1a0c; box-shadow: 0 0 0 var(--px) #000; }
+.slot .bfill div { background: linear-gradient(#ffd870, var(--gold) 60%, #b8882a); }
+.slot .dur { box-shadow: 0 0 0 var(--px) #000; }
+/* tooltips, toasts and small HUD cards: iron-bound dark glass */
+.tooltip, .toast, .adv-toast, .pk, .fxi, .quest, .area-panel, .fxp, .pile-toast {
+  border: var(--f3) solid transparent; border-image: var(--f-slot) 3 repeat; image-rendering: pixelated;
+  background: linear-gradient(rgba(30, 24, 42, 0.94), rgba(14, 10, 22, 0.94)); background-clip: padding-box; box-shadow: 0 calc(var(--gui) * 2px) calc(var(--gui) * 6px) rgba(0, 0, 0, 0.55);
+}
+.tooltip { padding: calc(var(--gui) * 2px) calc(var(--gui) * 4px); }
+.tooltip .tip-head .rar { font-weight: 700; letter-spacing: 0.03em; }
+.toast { border-image: var(--f-wood) 3 repeat; background: linear-gradient(rgba(70, 44, 20, 0.92), rgba(40, 24, 10, 0.92)); color: #fff0d0; }
+.toast.big { color: var(--gold-hi); } .toast.mod { color: var(--accent2); } .toast.err { color: #ff8a7a; }
+.adv-toast { background: linear-gradient(#2a2538, #1a1624); background-clip: padding-box; }
+.pk { border-right-width: var(--f3); border-image: var(--f-slot) 3 repeat; }
+/* HUD: a wooden hotbar rack with a gilt mark on the held slot; the selected slot's old outline goes */
+.hotbar { border: var(--f3) solid transparent; border-image: var(--f-wood) 3 repeat; image-rendering: pixelated; background: linear-gradient(rgba(74, 44, 20, 0.85), rgba(46, 28, 12, 0.85)); background-clip: padding-box; padding: 0; box-shadow: 0 calc(var(--gui) * 2px) calc(var(--gui) * 6px) rgba(0, 0, 0, 0.6); }
+.hotbar .slot { background: rgba(20, 16, 28, 0.78); box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #3a3446; }
+.hotbar .slot.sel { outline: none; background: rgba(90, 64, 28, 0.85); box-shadow: inset 0 0 0 var(--px) #000, 0 0 calc(var(--gui) * 5px) rgba(255, 210, 120, 0.55); z-index: 2; }
+.hotbar .slot.sel::before { content: ''; position: absolute; inset: calc(var(--gui) * -2px); border: var(--f3) solid transparent; border-image: var(--f-gold) 3 repeat; image-rendering: pixelated; pointer-events: none; z-index: 3; }
+.off-hud { border: var(--f3) solid transparent; border-image: var(--f-wood) 3 repeat; image-rendering: pixelated; background: rgba(46, 28, 12, 0.85); background-clip: padding-box; width: calc(var(--slot) + var(--f3) * 2); height: calc(var(--slot) + var(--f3) * 2); left: calc(var(--slot) * -1.5 - var(--f3)); bottom: 0; }
+/* the meters: 9px pixel icons, overlapping by a pixel like classic, no numbers anywhere on the HUD */
+.stats { width: calc(var(--slot) * 9 + var(--f3) * 2); margin-bottom: calc(var(--gui) * 2px); }
+.hearts, .foods, .armor, .bubbles { height: calc(var(--gui) * 10px); align-items: flex-end; }
+.hearts img, .foods img, .armor img, .bubbles img { width: calc(var(--gui) * 9px); height: calc(var(--gui) * 9px); margin-right: calc(var(--gui) * -1px); filter: drop-shadow(0 var(--px) 0 rgba(0, 0, 0, 0.7)); }
+.hearts img.h { filter: drop-shadow(0 var(--px) 0 rgba(0, 0, 0, 0.7)) drop-shadow(0 0 calc(var(--px) * 1.5) rgba(255, 40, 70, 0.35)); }
+.hearts img.h.poison { filter: drop-shadow(0 var(--px) 0 rgba(0, 0, 0, 0.7)) drop-shadow(0 0 calc(var(--px) * 1.5) rgba(110, 200, 60, 0.5)); }
+.hearts img.h.wither { filter: drop-shadow(0 var(--px) 0 rgba(0, 0, 0, 0.9)); }
+.hearts img.low { animation: shake 0.3s infinite; }
+.bubbles img.pop { animation: bubpop 0.35s steps(2) forwards; }
+@keyframes bubpop { to { opacity: 0; transform: scale(1.4); } }
+.lvl { display: none; }   /* the level is a number: the enchanting table shows it where it matters (.plvl) */
+.xp { height: calc(var(--gui) * 5px); margin-bottom: calc(var(--gui) * 2px); background: repeating-linear-gradient(90deg, #0e120e 0 calc(var(--slot) - var(--px)), #000 calc(var(--slot) - var(--px)) var(--slot)); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); }
+.xpfill { background: linear-gradient(#e0ff8a, #7ad030 45%, #3a9a10); box-shadow: inset 0 var(--px) 0 rgba(255, 255, 255, 0.35); }
+.bossbar { width: calc(var(--gui) * 182px); }
+.bname { color: #ffe0b0; letter-spacing: 0.08em; text-shadow: var(--outline); }
+.bbar { height: calc(var(--gui) * 6px); background: repeating-linear-gradient(90deg, #1a0a26 0 calc(var(--gui) * 17px), #000 calc(var(--gui) * 17px) calc(var(--gui) * 18px)); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); }
+.bbar div { background: linear-gradient(#f090ff, #9030d0 50%, #5a1890); box-shadow: inset 0 var(--px) 0 rgba(255, 255, 255, 0.35); }
+.held-name { color: var(--gold-hi); letter-spacing: 0.04em; text-shadow: var(--outline), 0 0 calc(var(--gui) * 4px) rgba(0, 0, 0, 0.9); }
+.chat .line { background: rgba(10, 8, 16, 0.6); border-left: var(--px) solid var(--gold-lo); }
+.chat .line.sys { color: #ffe0a0; }
+.chat-in { background: rgba(10, 8, 16, 0.85); }
+.crosshair::before, .crosshair::after { background: #f4ead6; }
+/* active effects: icon tiles with a bar, never a timer number on the HUD; the inventory list keeps its words */
+.fxi { padding: var(--px) calc(var(--gui) * 2px); min-width: 0; } .fxi em { display: none; } .fxi .nm { display: none; } .fxi .g { font-size: 1.4em; }
+.fxi b { width: calc(var(--gui) * 12px); height: calc(var(--px) * 1.5); box-shadow: 0 0 0 var(--px) #000; }
+.fxi b u { background: var(--gold); } .fxi.bad { border-image: var(--f-slot) 3 repeat; } .fxi.bad b u { background: #d03a3a; }
+.fxi.good::after, .fxi.bad::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 var(--px) rgba(232, 184, 80, 0.5); } .fxi.bad::after { box-shadow: inset 0 0 0 var(--px) rgba(208, 58, 58, 0.6); }
+.fxp { background: linear-gradient(#2c2838, #1e1a28); background-clip: padding-box; }
+/* ---- living items: eyes blink, dials turn, flasks bubble, soul-things smoke, lights breathe, enchantments glint ---- */
+.slot img { transition: none; }
+.slot.a-eye img { animation: eyeblink 4.6s steps(1, end) infinite; animation-delay: var(--ad, 0s); }
+@keyframes eyeblink { 0%, 86%, 100% { clip-path: inset(0); } 88% { clip-path: inset(22% 0 22% 0); } 89.5% { clip-path: inset(44% 0 44% 0); } 91.5% { clip-path: inset(22% 0 22% 0); } 93% { clip-path: inset(0); } }
+.slot.a-spin img { animation: needle 3.4s ease-in-out infinite alternate; animation-delay: var(--ad, 0s); }
+@keyframes needle { from { transform: rotate(-11deg); } to { transform: rotate(11deg); } }
+.slot.a-glow img { animation: glowpulse 2.4s ease-in-out infinite; animation-delay: var(--ad, 0s); }
+@keyframes glowpulse { 0%, 100% { filter: drop-shadow(0 0 var(--px) rgba(255, 180, 70, 0.4)); } 50% { filter: drop-shadow(0 0 calc(var(--gui) * 3px) rgba(255, 200, 90, 0.95)) brightness(1.18); } }
+.slot.ench img { animation: none; filter: drop-shadow(0 0 calc(var(--gui) * 2px) #c070ff) saturate(1.15); }
+.slot .fx { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.slot .fx.glint { -webkit-mask: var(--ico) center / calc(var(--gui) * 16px) calc(var(--gui) * 16px) no-repeat; mask: var(--ico) center / calc(var(--gui) * 16px) calc(var(--gui) * 16px) no-repeat;
+  background: linear-gradient(115deg, transparent 38%, rgba(220, 170, 255, 0.55) 46%, rgba(255, 255, 255, 0.95) 50%, rgba(220, 170, 255, 0.55) 54%, transparent 62%); background-size: 260% 260%; mix-blend-mode: screen; animation: glintsweep 3s linear infinite; animation-delay: var(--ad, 0s); }
+@keyframes glintsweep { from { background-position: 100% 100%; } to { background-position: 0% 0%; } }
+.slot .fx.smoke::before, .slot .fx.smoke::after { content: ''; position: absolute; left: 50%; top: 55%; width: calc(var(--gui) * 2px); height: calc(var(--gui) * 2px); background: transparent;
+  box-shadow: calc(var(--gui) * -4px) 0 0 rgba(120, 70, 160, 0.85), calc(var(--gui) * 3px) calc(var(--gui) * -3px) 0 rgba(80, 40, 120, 0.85), calc(var(--gui) * -1px) calc(var(--gui) * -6px) 0 rgba(160, 110, 200, 0.6); animation: smoke 2.6s linear infinite; animation-delay: var(--ad, 0s); }
+.slot .fx.smoke::after { animation-delay: calc(var(--ad, 0s) - 1.3s); box-shadow: calc(var(--gui) * 4px) 0 0 rgba(120, 70, 160, 0.85), calc(var(--gui) * -2px) calc(var(--gui) * -4px) 0 rgba(80, 40, 120, 0.85), calc(var(--gui) * 2px) calc(var(--gui) * -7px) 0 rgba(160, 110, 200, 0.6); }
+@keyframes smoke { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(calc(var(--gui) * -11px)); opacity: 0; } }
+.slot .fx.bubbles::before, .slot .fx.bubbles::after { content: ''; position: absolute; left: 50%; top: 70%; width: var(--px); height: var(--px); background: transparent;
+  box-shadow: calc(var(--gui) * -2px) 0 0 rgba(255, 255, 255, 0.9), calc(var(--gui) * 2px) calc(var(--gui) * -3px) 0 rgba(220, 240, 255, 0.8), 0 calc(var(--gui) * -6px) 0 rgba(255, 255, 255, 0.6); animation: bubbles 1.9s linear infinite; animation-delay: var(--ad, 0s); }
+.slot .fx.bubbles::after { animation-delay: calc(var(--ad, 0s) - 1s); box-shadow: calc(var(--gui) * 1px) 0 0 rgba(255, 255, 255, 0.9), calc(var(--gui) * -3px) calc(var(--gui) * -4px) 0 rgba(220, 240, 255, 0.8); }
+@keyframes bubbles { 0% { transform: translateY(0); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(calc(var(--gui) * -8px)); opacity: 0; } }
+/* screens: dark velvet behind, the title untouched; death in blood-red carved letters, the score as orbs */
+.screen-wrap { background: radial-gradient(ellipse at center, rgba(8, 6, 14, 0.35), rgba(4, 3, 8, 0.7)); }
+.screen-wrap.dark { background: radial-gradient(ellipse at center, rgba(8, 6, 14, 0.6), rgba(2, 1, 5, 0.88)); }
+.death .dt { color: var(--blood); text-shadow: calc(var(--px) * 2) calc(var(--px) * 2) 0 #300, 0 0 calc(var(--gui) * 10px) rgba(200, 32, 46, 0.5); letter-spacing: 0.1em; font-family: 'Silkscreen', var(--font); font-size: 2.6em; }
+.death .ds { color: #d8cfc0; }
+.death .score { display: flex; justify-content: center; gap: calc(var(--gui) * 2px); min-height: calc(var(--gui) * 8px); }
+.death .score .orb { display: block; width: calc(var(--gui) * 5px); height: calc(var(--gui) * 5px); background: radial-gradient(circle at 35% 35%, #f0ffb0, #8ae030 55%, #3a8a10); box-shadow: 0 0 calc(var(--gui) * 3px) #9af050aa, inset 0 0 0 var(--px) #2a6a08; animation: orbglow 1.6s ease-in-out infinite; }
+.death .score .orb:nth-child(odd) { animation-delay: -0.8s; }
+@keyframes orbglow { 50% { box-shadow: 0 0 calc(var(--gui) * 6px) #c8ff80dd, inset 0 0 0 var(--px) #2a6a08; transform: translateY(calc(var(--px) * -1)); } }
+.plvl { float: right; margin-left: calc(var(--gui) * 4px); padding: 0 calc(var(--gui) * 3px); color: #1a0e06; background: linear-gradient(var(--gold-hi), var(--gold) 50%, #b8882a); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); font-family: 'Monocraft', monospace; font-weight: 700; text-shadow: none; }
+.anvil-cost { color: #9aff6a; }
+/* lists and rows: dark leather with a gilt edge */
+.trade-row, .world-row, .journal-ch, .adv-node, .mod-row { background: linear-gradient(#2a2230, #1e1824); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) #3a2c20; }
+.trade-row:hover { background: linear-gradient(#3c3048, #2e2436); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) var(--gold); }
+.adv-node.earned { box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) var(--gold-lo); }
+.ctab, .rb-tab { border: var(--f3) solid transparent; border-image: var(--f-wood) 3 repeat; image-rendering: pixelated; background: rgba(46, 28, 12, 0.85); background-clip: padding-box; box-shadow: none; opacity: 0.7; }
+.ctab.on, .rb-tab.on { opacity: 1; background: linear-gradient(#8e5c2c, var(--wood)); outline: var(--px) solid var(--gold); outline-offset: calc(var(--px) * -1); }
+.rbook, .recipe-book { border: var(--f5) solid transparent; border-image: var(--f-stone) 5 repeat; image-rendering: pixelated; background: var(--stone); background-clip: padding-box; box-shadow: 0 calc(var(--gui) * 4px) calc(var(--gui) * 10px) rgba(0, 0, 0, 0.6); }
+.kiln-mid .flame { filter: drop-shadow(0 0 var(--px) #000); }
+.arrow { color: var(--gold-lo); text-shadow: var(--px) var(--px) 0 #000; }
+.sort-btn, .pile-pg, .book-btn, .creative-btn { background: linear-gradient(#5e3a1a, #4a2c14); box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) var(--gold-lo); cursor: pointer; }
+.sort-btn:hover, .pile-pg:hover, .book-btn:hover, .creative-btn:hover { box-shadow: inset 0 0 0 var(--px) #000, 0 0 0 var(--px) var(--gold); }
+.title-screen.classic .title-who { border: var(--f3) solid transparent; border-image: var(--f-wood) 3 repeat; image-rendering: pixelated; background: rgba(46, 28, 12, 0.8); background-clip: padding-box; color: #fff0d0; }
+.title-screen.classic .title-who:hover { color: var(--gold-hi); }
+/* touch buttons follow the theme */
+.t-btn { background: rgba(46, 28, 12, 0.55); box-shadow: inset 2px 2px 0 rgba(255, 220, 160, 0.22), inset -2px -2px 0 rgba(0, 0, 0, 0.5), 0 0 0 2px #1a0e06; }
+.t-btn.down { background: rgba(120, 90, 40, 0.7); }

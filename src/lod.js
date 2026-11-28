@@ -36,7 +36,12 @@ export class Lod {
     const qr = +new URLSearchParams(location.search).get('lodrange'); if (qr >= 2048) RANGE = Math.min(ROOT, qr);   // mobile: nearer far terrain, fewer GPU tiles
     this.baseRange = RANGE;   // Options 'Far View range' scales this (setRange)
     this.enabled = !new URLSearchParams(location.search).has('nolod');
-    const wu = game.world.uniforms, su = game.sky.u;
+    const wu0 = game.world.uniforms, su = game.sky.u;
+    // every chunk uniform the LOD shares, with a stand-in where another builder's edit left one out (a missing
+    // uniform object would throw inside the renderer and take the whole frame down)
+    const need = { daylight: 1, skyLight: new THREE.Color(1, 0.97, 0.9), ambient: new THREE.Color(0.05, 0.05, 0.08), fogNear: 0, fogFar: 32768, vibrance: 1, time: 0, keyDir: new THREE.Vector3(0, 1, 0), keyRad: new THREE.Color(1.9, 1.7, 1.4),
+      exposure: 0.42, toneInline: 1, hfog: 0.0025, hfogH: 35, fogK: 1, scatterK: 1, fogColor: new THREE.Color(0.6, 0.8, 1), fogSky: 1, wet: 0 };
+    const wu = {}; for (const k in need) wu[k] = wu0[k] || (wu0[k] = { value: need[k] });
     this.maskData = new Uint8Array(MASK * MASK);
     this.maskTex = new THREE.DataTexture(this.maskData, MASK, MASK, THREE.RedFormat, THREE.UnsignedByteType);
     this.maskTex.magFilter = this.maskTex.minFilter = THREE.NearestFilter; this.maskTex.needsUpdate = true;   // R8: 0..255 -> 0..1 in the shader

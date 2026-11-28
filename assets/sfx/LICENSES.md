@@ -1,7 +1,7 @@
 # Sound sample licences
 
 Every file in `assets/sfx/` is cut from one of the packs below. All of them are **CC0 1.0 (public domain
-dedication)**, <http://creativecommons.org/publicdomain/zero/1.0/>. Crediting is not required, but we credit
+dedication)** (except the underwater set at the end: public domain, CC0 and one CC BY 4.0 recording, credited there), <http://creativecommons.org/publicdomain/zero/1.0/>. Crediting is not required, but we credit
 the authors anyway. `manifest.json` lists the exact source file of every sample (the `src` field).
 
 Processing (2026-11-26): decoded to 48 kHz mono, leading silence trimmed, length capped with a short fade,
@@ -198,3 +198,30 @@ From OpenGameArt (licence field "CC0"; `dog-barking-mono` was skipped because it
 | Children voices | Yaroslav_Novikov | town_children | <https://opengameart.org/content/children-voices> (License: CC0) |
 | Chain winch sounds | bart | town_well | <https://opengameart.org/content/chain-winch-sounds> (License: CC0) |
 | Horse trotting | EZduzziteh | town_trot | <https://opengameart.org/content/horse-trotting> (License: CC0) |
+
+## Underwater set (`assets/sfx/under`, 2026-11-28)
+
+Leif: "underwater sound effects and bubbles like Subnautica, actual samples you find, with our own effects in our own
+synths." Twelve freely licensed hydrophone and water recordings from Wikimedia Commons, processed by
+`tools/uwsamples.mjs` through our own chain (filters, granular stretch, pitch layers, and the Rust Aetherplant Long
+Hall FDN reverb in `core/src/synth.rs`), then encoded as Ogg Opus. `manifest.json` lists the Commons files behind
+every sample (`src`). CC0 and public-domain sources need no credit; **CC BY 4.0 requires it**: the current loop
+(`uw_current`) is derived from "Underwater sound of a river" by Thomas Bresson, CC BY 4.0
+(<https://creativecommons.org/licenses/by/4.0/>), changed as described above.
+
+| Commons file | author / source | licence | used for |
+|---|---|---|---|
+| [161691 felixblume dolphin-screaming-underwater-in-caribbean-sea-mexico.wav](https://commons.wikimedia.org/wiki/File:161691_felixblume_dolphin-screaming-underwater-in-caribbean-sea-mexico.wav) | Felix Blume (freesound.org/people/felix.blume) | CC0 1.0 | shallow sunlit water bed (uw_shallow) |
+| [Humpbackwhale2.ogg](https://commons.wikimedia.org/wiki/File:Humpbackwhale2.ogg) | Spyrogumas (own work) | CC0 1.0 | ocean bed (uw_ocean), distant calls (uw_call) |
+| [Akhumphi1x.ogg](https://commons.wikimedia.org/wiki/File:Akhumphi1x.ogg) | NOAA PMEL Vents (US government work) | Public domain | distant calls (uw_call) |
+| [Beluga vocalizations.ogg](https://commons.wikimedia.org/wiki/File:Beluga_vocalizations.ogg) | Fisheries Research Agency Japan / NOAA NMFS | Public domain | calls (uw_call), a deep groan (uw_creak) |
+| [Sperm Whale Ordinary Clicks.ogg](https://commons.wikimedia.org/wiki/File:Sperm_Whale_Ordinary_Clicks.ogg) | Kurzon (own work) | CC0 1.0 | fish clicks (uw_click) |
+| [Sperm Whale Slow Clicks.ogg](https://commons.wikimedia.org/wiki/File:Sperm_Whale_Slow_Clicks.ogg) | NOAA SWFSC (US government work) | Public domain | far clicks (uw_click) |
+| [Svalbard Sample for Wiki.ogg](https://commons.wikimedia.org/wiki/File:Svalbard_Sample_for_Wiki.ogg) | Max Eastley (bearded seals and ice, Svalbard) | Public domain (released by the author) | ocean and deep beds (uw_ocean, uw_deep), metallic groans (uw_creak) |
+| [Bloop real.ogg](https://commons.wikimedia.org/wiki/File:Bloop_real.ogg) | NOAA PMEL (US government work) | Public domain | deep bed (uw_deep), eerie swells (uw_swell) |
+| [Upsweep 20×.ogg](https://commons.wikimedia.org/wiki/File:Upsweep_20%C3%97.ogg) | NOAA PMEL (US government work) | Public domain | deep bed (uw_deep), eerie swells (uw_swell) |
+| [Water bubbles chortling.ogg](https://commons.wikimedia.org/wiki/File:Water_bubbles_chortling.ogg) | stephan (pdsounds.org) | Public domain | every bubble (uw_bubble, uw_bubble_burst, uw_pop), kelp rustle, cave drips, the breath out |
+| [Water vaporizing on hot stones.ogg](https://commons.wikimedia.org/wiki/File:Water_vaporizing_on_hot_stones.ogg) | natalie (pdsounds.org) | Public domain | vent hiss (uw_vent), sand shifting (uw_sand), the breath out |
+| [Underwater sound of a river.mp3](https://commons.wikimedia.org/wiki/File:Underwater_sound_of_a_river.mp3) | Thomas Bresson (own work) | **CC BY 4.0** | the current (uw_current) |
+
+Considered and not used: "Killer whale.ogg" (public domain claimed, no author given) and "MH370 Underwater Sound.ogg" (status unclear).

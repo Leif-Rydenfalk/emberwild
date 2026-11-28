@@ -72,6 +72,26 @@ export const SFX = {
     for (let k = 0; k < 3; k++) A.osc(v, v.t + 0.08 + R() * 0.3, { f: 400 + R() * 500, to: 900 + R() * 900, dur: 0.05, w: SIN, g: 0.1 });
     A.done(v);
   },
+  // the water builder's three (coverage.js WATER_SOUNDS, src/ambientfx.js)
+  dive: (A, o) => {       // a heavy plunge: the deep splash, a low body thump, a trail of bubbles; size 1.5..3.5 by fall speed
+    const s = Math.min(3.5, Math.max(1, o.size ?? 2)), v = A.voice(2, o.pos, 40, Math.min(1, 0.5 + 0.14 * s), { loud: s > 2.5 }); if (!v) return;
+    A.osc(v, v.t, { f: 90 + 20 * s, to: 38, dur: 0.22 + 0.05 * s, w: SIN, g: 0.55, env: 'perc' });
+    A.noise(v, v.t, { type: 'lowpass', f: 1800 + 300 * s, to: 260, q: 0.8, dur: 0.55 + 0.12 * s, buf: 'pink', g: 0.75 });
+    A.noise(v, v.t + 0.04, { type: 'highpass', f: 2200, q: 0.6, dur: 0.4, grains: 4 + (s | 0), gap: 0.05, g: 0.22 });
+    for (let k = 0; k < 2 + (s | 0); k++) { const f = 300 + R() * 500; A.osc(v, v.t + 0.3 + k * 0.11 + R() * 0.08, { f, to: f * 1.9, dur: 0.05, w: SIN, g: 0.09 }); }   // the bubble trail
+    A.done(v);
+  },
+  surface: (A, o) => {    // breaking the surface: a gasp of air, water running off, a few drips
+    const v = A.voice(2, o.pos, 24, 0.42); if (!v) return;
+    A.noise(v, v.t, { type: 'bandpass', f: 700, to: 1400, q: 1.2, dur: 0.32, att: 0.03, buf: 'pink', g: 0.45 });   // the gasp
+    A.noise(v, v.t + 0.05, { type: 'lowpass', f: 2200, to: 500, q: 0.6, dur: 0.5, buf: 'pink', g: 0.35 });        // water running off
+    for (let k = 0; k < 3; k++) { const f = 900 + R() * 900; A.osc(v, v.t + 0.3 + k * 0.14 + R() * 0.1, { f: f * 1.4, to: f * 0.7, dur: 0.06, w: SIN, g: 0.1 }); }   // drips
+    A.done(v);
+  },
+  bubble: (A, o) => {     // one small bubble popping by the ear
+    const v = A.voice(1, o.pos, 8, o.vol ?? 0.15); if (!v) return;
+    const f = 450 + R() * 350; A.osc(v, v.t, { f, to: f * 1.9, dur: 0.05, w: SIN, g: 0.5, att: 0.004, env: 'perc' }); A.done(v);
+  },
   swim: (A, o) => {
     if (o.drink) return SFX.gulp(A, o);
     const v = A.voice(1, null, 0, 0.3); if (!v) return;
@@ -269,7 +289,10 @@ export const SAMPLED = {
   hit: () => L([['hit', 1, 1], ['hit_heavy', 0.6, 0.55, 0.003]], 0.32),
   crit: () => L([['hit_heavy', 1.08, 1], ['hit_heavy', 0.55, 0.7, 0.004], ['hit', 1.25, 0.5, 0.012]], 0.38),   // an extra impact, no glassy ping
   splash: (o) => L([['water_splash', 1, 1]], 0.2 + 0.05 * (o.size ?? 1)),
-  swim: () => L([['water_stroke', 1, 1]], 0.07),
+  dive: (o) => { const s = Math.min(3.5, Math.max(1, o.size ?? 2)); return L([['water_splash', 0.72 - 0.06 * s, 1], ['water_splash', 0.5, 0.6, 0.03], ['hit_heavy', 0.45, 0.5 * s / 2, 0.01]], Math.min(0.6, 0.26 + 0.09 * s), { maxD: 40, loud: s > 2.5, lp: 3500 }); },   // the recorded splash slowed and doubled, a low thump under
+  surface: () => L([['water_splash', 1.35, 0.7], ['water_stroke', 1.1, 1, 0.06], ['water_splash', 1.9, 0.35, 0.3]], 0.2, { lp: 6000 }),   // the break, the water running off, a drip
+  bubble: (o) => L([['water_splash', 2.5 + Math.random() * 0.7, 0.5]], o.vol ?? 0.15, { maxD: 8, lp: 3200 }),   // one tiny plip of the recorded splash by the ear
+  swim: (o) => o.under ? L([['water_stroke', 0.8, 1], ['uw_bubble', 1.1, 0.5, 0.08]], 0.09, { lp: 1200 }) : L([['water_stroke', 1, 1]], 0.07),   // under water: the stroke muffled, a bubble off the hand (underwater.js)
   door: (o) => { const d = o.def || {}, open = !!(d.door?.open ?? d.trapdoor?.open ?? d.gate?.open), r = d.trapdoor ? 1.3 : d.gate ? 1.15 : 1;
     return L(open ? [['door_open', r, 1]] : [['door_close', r, 1]], 0.26); },
   arrowhit: () => L([['chop', 1, 1], ['hit_heavy', 0.6, 0.45, 0.003]], 0.3),   // a thunk with body

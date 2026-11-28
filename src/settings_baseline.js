@@ -15,18 +15,20 @@ export const GRAPHICS_PRESETS = {
   // shadows 'high' (8-step contact shadow, ~0.5 ms), far terrain to 'far' (LOD meshes, cheap), a soft 0.12 vignette frame and
   // the tuned classic grade (post.js LOOKS.classic). Measured budget on the M1 (per-pass estimates): ~3 ms over the plain
   // classic path, inside 60 fps; phones take the cheaper variant (modeSettings).
-  classic: { shadows: 'high', ao: 'low', reflections: false, grass: false, leaves: 'fancy', cloudStyle: 'fancy', volumetric: false, bloom: 0.25, particles: 'some', farView: true, farViewRange: 'far', fog: true, vignette: true, vibrantPath: false, look: 'classic' },
-  low: { shadows: 'off', ao: 'low', reflections: false, grass: false, leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
-  medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
-  high: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
-  vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true, vignette: true, vibrantPath: true, look: 'cinematic' },
+  // grassField (foliage builder 2026-11-28): the GPU grass field on every grass top (src/grassfield.js), full / some / off; one
+  // instanced draw (~34k sprites full, ~3.3k some), so it stays on in Classic; phones take 'some' (modeSettings)
+  classic: { shadows: 'high', ao: 'low', reflections: false, grass: false, grassField: 'full', leaves: 'fancy', cloudStyle: 'fancy', volumetric: false, bloom: 0.25, particles: 'some', farView: true, farViewRange: 'far', fog: true, vignette: true, vibrantPath: false, look: 'classic' },
+  low: { shadows: 'off', ao: 'low', reflections: false, grass: false, grassField: 'some', leaves: 'fast', cloudStyle: 'fast', volumetric: false, bloom: 0, particles: 'minimal', farViewRange: 'medium' },
+  medium: { shadows: 'low', ao: 'low', reflections: true, grass: true, grassField: 'full', leaves: 'fancy', cloudStyle: 'fast', volumetric: false, bloom: 0.3, particles: 'some', farViewRange: 'far' },
+  high: { shadows: 'high', ao: 'high', reflections: true, grass: true, grassField: 'full', leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.5, particles: 'all', farViewRange: 'far' },
+  vibrant: { shadows: 'high', ao: 'high', reflections: true, grass: true, grassField: 'full', leaves: 'fancy', cloudStyle: 'volumetric', volumetric: true, bloom: 0.6, particles: 'all', farViewRange: 'max', fog: true, vignette: true, vibrantPath: true, look: 'cinematic' },
 };
 export const GRAPHICS_ORDER = ['classic', 'low', 'medium', 'high', 'vibrant'];
 // the two-way switch: Performance (classic look, cheap) and Looks (everything on)
 export function modeSettings(mode, mobile = false) {
-  if (mode === 'looks') return { ...GRAPHICS_PRESETS[mobile ? 'high' : 'vibrant'], quality: mobile ? 'high' : 'vibrant', vibrantPath: !mobile, look: 'cinematic', rd: mobile ? 8 : 16, fpsCap: mobile ? 30 : 60, mode: 'looks' };
+  if (mode === 'looks') return { ...GRAPHICS_PRESETS[mobile ? 'high' : 'vibrant'], ...(mobile ? { grassField: 'some' } : {}), quality: mobile ? 'high' : 'vibrant', vibrantPath: !mobile, look: 'cinematic', rd: mobile ? 8 : 16, fpsCap: mobile ? 30 : 60, mode: 'looks' };
   // phones: no glow pass (the frame goes straight to the canvas) and the stepped light; the two cloud layers stay
-  return { ...GRAPHICS_PRESETS.classic, ...(mobile ? { bloom: 0, shadows: 'off', farViewRange: 'medium', vignette: false } : {}), quality: 'classic', rd: mobile ? 6 : 10, fpsCap: 0, mode: 'performance' };
+  return { ...GRAPHICS_PRESETS.classic, ...(mobile ? { bloom: 0, shadows: 'off', farViewRange: 'medium', vignette: false, grassField: 'some' } : {}), quality: 'classic', rd: mobile ? 6 : 10, fpsCap: 0, mode: 'performance' };
 }
 // what the engine reads today is marked (*); the rest is the agreed baseline the other renderers pick up
 export function baseline(mobile = false) {

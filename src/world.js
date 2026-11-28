@@ -366,6 +366,9 @@ void main() {
       for (int i = 0; i < 3; i++) if (i < (k & 3)) f = vec2(1.0 - f.y, f.x);
       if ((k & 4) != 0) f.x = 1.0 - f.x;
     }
+    // leaves (foliage builder): every block mirrors its leaf texel grid in u and/or v by its own hash, on every face
+    // (4 looks per tile), so a canopy never reads as one repeated tile
+    if ((flags & 8) != 0) { uint hl = hash32(ci, 0x7f4au); if ((hl & 1u) != 0u) f.x = 1.0 - f.x; if ((hl & 2u) != 0u) f.y = 1.0 - f.y; }
     // portal surfaces (anim 4 ember, 5 void): the painted vortex turns about the tile centre and a second, counter-
     // turning copy drifts over it, both snapped to the tile's texels (pixel art in motion), with a slow breathing swirl
     // (Leif 2026-11-28: "never goofy; mysterious, slow") ember: a slow turn with a counter-turning second layer and a faint
@@ -445,7 +448,7 @@ void main() {
   // far-fill ramps in by distance with a 4x4 ordered dither (16 -> 48 blocks; everywhere when leaves are 'fast'), so a
   // canopy never pops from cutout to solid; the fill is the tile's own darkest tone (two inner texels, darkened)
   if (tiled && (flags & 8) != 0 && t.a < 0.3) {
-    float fillK = leafFast > 0.5 ? 1.0 : smoothstep(16.0, 48.0, vFog);
+    float fillK = leafFast > 0.5 ? 1.0 : 0.7 * smoothstep(20.0, 56.0, vFog);   // fancy leaves keep ~30 % of their gaps even far away (Leif: never opaque)
     if (fillK > bayer4(gl_FragCoord.xy)) { vec3 d1 = texture2D(atlas, atlasUV(vTile, vec2(0.53, 0.47))).rgb, d2 = texture2D(atlas, atlasUV(vTile, vec2(0.28, 0.72))).rgb; t = vec4(min(d1, d2) * 0.42, 1.0); }
   }
   // portal: the counter-turning second layer blended over the first (fo set above), a brighter, breathing eye
@@ -856,7 +859,7 @@ export class World {
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
-      waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 },   // linear: smooth waves (water builder) hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js)
+      waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js); waterN linear: smooth waves (water builder)
       cq: { value: 1 }, stormHere: { value: 0 },   // Classic+ lighting tier and the storm front over the camera (sky.js feed)
       evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)

@@ -238,8 +238,14 @@ export class Audio {
   }
   setEnv({ cave = 0, under = false }) {
     if (!this.ctx) return;
-    const t = this.ctx.currentTime;
-    this.muffle?.frequency.setTargetAtTime(under ? 650 : 20000, t, 0.15);
+    const t = this.ctx.currentTime; this.underWater = under;
+    this.muffle?.frequency.setTargetAtTime(under ? 560 : 20000, t, 0.15);
+  }
+  // under water the muffled world breathes: the lowpass swings slowly (420..700 Hz) with the pressure hum (no extra nodes)
+  underTick() {
+    if (!this.underWater || !this.muffle) return;
+    const t = this.ctx.currentTime; if (t - (this.underAt || 0) < 0.25) return; this.underAt = t;
+    this.muffle.frequency.setTargetAtTime(560 + 140 * Math.sin(t * 0.9) + 40 * Math.sin(t * 2.3), t, 0.3);
   }
 
   // ---------------------------------------------------------------- voices and primitives
@@ -601,7 +607,7 @@ export class Audio {
     this.lastSet = null;
     this.updateListener(game);
     this.pump();
-    this.ambience.tick(game, 0.05);
+    this.ambience.tick(game, 0.05); this.underTick();
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
@@ -762,7 +768,7 @@ export class Audio {
     // swimming: one stroke sound per stroke (the synth's water)
     if (p.inWater && !p.onGround) {
       this.swimDist = (this.swimDist || 0) + Math.hypot(p.vel?.x || 0, p.vel?.y || 0, p.vel?.z || 0);
-      if (this.swimDist > 1.1) { this.swimDist = 0; this.sfx('swim', {}); }   // a stroke per stroke (real recordings)
+      if (this.swimDist > 1.1) { this.swimDist = 0; this.sfx('swim', { under: !!p.headInWater }); }   // a stroke per stroke (real recordings)
     } else this.swimDist = 0;
     // falling into water
     const iw = !!p.inWater; if (iw && !this.inWaterWas && (p.vel?.y || 0) < -0.25) this.sfx('splash', { size: Math.min(2, -p.vel.y * 2) }); this.inWaterWas = iw;

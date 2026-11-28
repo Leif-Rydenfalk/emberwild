@@ -1049,12 +1049,14 @@ Object.assign(painters, {
   item_arrow: itemShape(['', '', '..........hhh', '...........Hh', '..........w.h', '.........w', '........w', '.......w', '......w', '.....w', '..f.w', '..ffw', '..fff', ''],
     { w: hex('#9a6a38'), h: hex('#a8a8b8'), H: hex('#e8e8f0'), f: hex('#f0f0f4') }, { edge: false }),
   item_bow: (i) => {
+    // a recurve stave bowing to the top right, lit along its outer edge, a cord-wrapped grip, horn nocks, a pale string
     clear(i);
-    const B = R('#5a3818', '#8a5a2a', '#b88048');
+    const B = R('#4a2c12', '#7a4c22', '#a8703a', '#cc9a5e');
     const arc = [[3, 1], [4, 1], [5, 1], [6, 2], [7, 2], [8, 3], [9, 4], [10, 5], [11, 6], [12, 7], [12, 8], [13, 9], [13, 10], [14, 11], [14, 12], [14, 13]];
-    arc.forEach(([x, y], k) => { px(i, x, y, B[k % 3 === 0 ? 2 : 1]); px(i, x - 1, y + 1, B[0]); });
-    for (let n = 0; n < 12; n++) px(i, 3 + n, 2 + n, [228, 228, 232, 255]);
-    px(i, 8, 6, B[2]); px(i, 9, 7, B[1]);
+    arc.forEach(([x, y], k) => { px(i, x, y, B[k % 5 === 0 ? 3 : 2]); px(i, x - 1, y + 1, B[k < 3 || k > 12 ? 0 : 1]); });
+    for (let n = 0; n < 12; n++) px(i, 3 + n, 2 + n, [232, 232, 236, 255]);   // the string
+    for (const [x, y] of [[10, 5], [11, 6], [12, 7]]) { px(i, x, y, WRAP[1]); px(i, x - 1, y + 1, WRAP[0]); }   // the grip
+    px(i, 3, 1, [236, 228, 208, 255]); px(i, 14, 13, [236, 228, 208, 255]);   // horn nocks
     finish(i, { edge: false });
   },
   item_bone: itemShape(['', '', '..........#l', '.........#lll', '..........##d', '........##d', '.......##d', '......##d', '.....##d', '....##d', '..##d', '.ll#d', '.l##', '..#'], { '#': [236, 228, 208, 255], l: [252, 250, 240, 255], d: [180, 168, 144, 255] }, { edge: false }),
@@ -1147,61 +1149,70 @@ function crop(img, r, s) {
 // chunky polished tools: bevelled heads from shape fields (bright edge line, light, mid, dark inner edge),
 // a two-tone wooden handle with a leather wrap; same geometry for every tier, tier colours from the ramp
 const HANDLE = R('#5a3818', '#8a5a2c', '#b07c44', '#cc9a5e'), WRAP = R('#4a2c18', '#7a4a2a');
+// ---- tools and armour (Leif 2026-11-28: "pixel art all the way ... swords and armour need a revamp"): classic
+// silhouettes as 16x16 templates, auto-shaded from the material ramp (top-left edge lit, bottom-right edge dark, one
+// specular pixel), a 2-px wrapped haft, brass fittings, and a dark outline from finish().
+const TBRASS = R('#7a4a10', '#d8a030'), V_LEATHER = R('#3e2010', '#7a4424', '#a8663a');
+const TOOL_HEADS = {
+  pickaxe: ['................', '......########..', '.....##########.', '....####...#####', '....###.....####', '....##.......###', '.............###', '..............##', '..............##', '...............#'],
+  axe: ['................', '........####....', '......#######...', '.....########...', '....#########...', '....#########...', '....######.###..', '.....####..###..', '......##........'],
+  shovel: ['...........##...', '..........####..', '.........######.', '.........######.', '........######..', '........#####...', '.........###....'],
+  hoe: ['................', '......#######...', '.....########...', '.....##..###....', '.....##.........', '.....#..........'],
+  sword: ['..............#.', '.............##.', '............###.', '...........###..', '..........###...', '.........###....', '........###.....', '.......###......', '......###.......', '.....##.........'],
+};
+const TOOL_HAFT = { pickaxe: [1, 14, 10], axe: [1, 14, 8], shovel: [2, 13, 7], hoe: [1, 14, 9] };   // base x, base y, steps up-right
+function shadeShape(img, rows, H, extra = {}) {   // '#' cells shaded from the ramp; letters from extra
+  const has = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && rows[y]?.[x] === '#';
+  let glint = null;
+  rows.forEach((row, y) => [...row].forEach((ch, x) => {
+    if (ch === '#') {
+      const lit = !has(x - 1, y) || !has(x, y - 1), dark = !has(x + 1, y) || !has(x, y + 1);
+      px(img, x, y, lit ? H[3] : dark ? H[1] : H[2]);
+      if (!glint && lit && !has(x - 1, y) && !has(x, y - 1)) glint = [x, y];
+    } else if (extra[ch]) px(img, x, y, extra[ch]);
+  }));
+  if (glint) px(img, glint[0], glint[1], H[4]);
+}
 function tool(kind, headCol, ramp5) {
   const H = ramp5 || ramp(headCol, 5, 0.5, 1.35);
   return (img) => {
     clear(img);
-    const P = (x, y, c) => px(img, x, y, c);
-    const handle = (x0, y0, x1, y1) => {   // 2px diagonal handle, lit on the upper-left side
-      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-      for (let k = 0; k <= n; k++) { const x = Math.round(x0 + (x1 - x0) * k / n), y = Math.round(y0 + (y1 - y0) * k / n); P(x, y, HANDLE[k % 4 === 0 ? 3 : 2]); P(x + 1, y, HANDLE[1]); if (k < 3) { P(x, y, WRAP[1]); P(x + 1, y, WRAP[0]); } }
-    };
-    const field = (inside, shadeOf) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) if (inside(x + 0.5, y + 0.5)) P(x, y, H[shadeOf(x + 0.5, y + 0.5)]); };
-    if (kind === 'pickaxe') {
-      handle(3, 13, 10, 6);
-      const cx = 3.5, cy = 13.5;
-      field((x, y) => { const d = Math.hypot(x - cx, y - cy), a = Math.atan2(cy - y, x - cx); return d > 8.3 && d < 11.2 - Math.abs(a - 0.78) * 1.1 && a > 0.05 && a < 1.5; },
-        (x, y) => { const d = Math.hypot(x - cx, y - cy); return d > 10.2 ? 4 : d > 9.6 ? 3 : d > 9 ? 2 : 1; });
-    } else if (kind === 'axe') {
-      handle(3, 13, 11, 5);
-      // half-moon blade facing left from a short neck on the haft
-      const e = (x, y) => ((x - 9.8) / 4.6) ** 2 + ((y - 4.8) / 4.2) ** 2;
-      field((x, y) => (e(x, y) < 1 && x < 9.8) || (x > 9.6 && x < 12 && y > 3.6 && y < 6),
-        (x, y) => x > 9.6 ? 1 : e(x, y) > 0.62 ? 4 : e(x, y) > 0.36 ? 3 : y > 6 ? 1 : 2);
-    } else if (kind === 'shovel') {
-      handle(3, 13, 9, 7);
-      field((x, y) => { const u = (x - 11.6 + (y - 4.4)) / 1.414, v = (x - 11.6 - (y - 4.4)) / 1.414; return (u / 2.6) ** 2 + (v / 3.4) ** 2 < 1; },
-        (x, y) => { const v = (x - 11.6 - (y - 4.4)) / 1.414, u = (x - 11.6 + (y - 4.4)) / 1.414; return v < -2 ? 4 : v < -0.8 ? 3 : u > 1.5 ? 1 : 2; });
-    } else if (kind === 'sword') {
-      field((x, y) => { const t = (x - 5 - (y - 11) * -1) / 2, along = ((x - 5) - (y - 11)) / 2, perp = ((x - 5) + (y - 11)) / 1.414; return along > 0.3 && along < 9.6 && Math.abs(perp) < (along > 8.4 ? 0.6 : 1.25); },
-        (x, y) => { const perp = ((x - 5) + (y - 11)) / 1.414; return perp < -0.55 ? 4 : perp < 0.1 ? 3 : 2; });
-      for (const [x, y] of [[2, 8], [3, 9], [4, 10], [5, 11], [6, 12], [7, 13]]) P(x, y, HANDLE[x < 4 ? 3 : 1]);   // guard
-      for (const [x, y] of [[2, 9], [3, 10], [4, 11], [5, 12], [6, 13]]) if (x > 3 && x < 6) P(x - 1, y, HANDLE[0]);
-      P(3, 12, WRAP[1]); P(2, 13, WRAP[0]); P(4, 11, WRAP[1]); P(1, 14, H[3]); P(1, 15, H[1]); P(0, 14, H[2]);   // grip, pommel
-    } else if (kind === 'hoe') {
-      handle(3, 13, 10, 6);
-      field((x, y) => (y > 1.5 && y < 4.5 && x > 5 && x < 11.5) || (x > 5 && x < 7.5 && y > 4 && y < 6.5),
-        (x, y) => y < 2.6 ? 4 : x < 6.2 ? 3 : y > 3.6 ? 1 : 2);
+    const haft = TOOL_HAFT[kind];
+    if (haft) for (let k = 0; k <= haft[2]; k++) {   // the haft: lit left pixel, mid right pixel, cord-wrapped at the base
+      const x = haft[0] + k, y = haft[1] - k, w = k < 3;
+      px(img, x, y, w ? WRAP[1] : k % 4 === 2 ? HANDLE[3] : HANDLE[2]); px(img, x + 1, y, w ? WRAP[0] : HANDLE[1]);
+    }
+    if (kind === 'shovel') { px(img, 1, 14, HANDLE[1]); px(img, 0, 15, HANDLE[1]); px(img, 1, 15, HANDLE[0]); px(img, 2, 14, HANDLE[0]); }   // the T grip
+    shadeShape(img, TOOL_HEADS[kind] || [], H);
+    if (kind === 'sword') {
+      for (const [x, y] of [[3, 8], [4, 9], [5, 10], [6, 11], [7, 12]]) { px(img, x, y, TBRASS[1]); px(img, x + 1, y, TBRASS[0]); }   // the cross guard
+      px(img, 3, 7, TBRASS[1]); px(img, 8, 13, TBRASS[0]);
+      px(img, 3, 11, WRAP[1]); px(img, 4, 11, WRAP[0]); px(img, 2, 12, WRAP[1]); px(img, 3, 12, WRAP[0]); px(img, 1, 13, WRAP[1]); px(img, 2, 13, WRAP[0]);   // the grip
+      px(img, 0, 14, TBRASS[1]); px(img, 1, 14, TBRASS[1]); px(img, 0, 15, TBRASS[0]); px(img, 1, 15, TBRASS[0]);   // the pommel
     }
     finish(img, { edge: false });
   };
 }
-function armor(slot, col) {
-  const rp = ramp(col, 5, 0.5, 1.3);
+const ARMOR_SHAPES = [
+  // helmet: a domed Norman helm with a nasal bar and a brow band
+  ['................', '......####......', '....########....', '...##########...', '..############..', '..############..', '..############..', '..###..##..###..', '..###..##..###..', '..###..##..###..', '..##...##...##..'],
+  // chestplate: a cuirass with pauldrons and a belt
+  ['................', '.####......####.', '######....######', '################', '################', '####.######.####', '....########....', '....########....', '....########....', '....bbbbbbbb....', '....########....', '.....######.....'],
+  // leggings: a belt and two greaves
+  ['................', '................', '...bbbbbbbbbb...', '...bBBBBBBBBb...', '...##########...', '...####..####...', '...####..####...', '...####..####...', '...####..####...', '...####..####...', '...####..####...', '...####..####...', '...####..####...'],
+  // boots: two strapped sabatons
+  ['................', '................', '................', '................', '................', '................', '...###....###...', '...###....###...', '...bbb....bbb...', '..####...####...', '.#####..#####...', '.#####..#####...'],
+];
+function armor(slot, col, ramp5) {
+  const rp = ramp5 || ramp(col, 5, 0.5, 1.3);
   return (img) => {
     clear(img);
-    const shapes = [
-      ['', '', '', '....########', '...##########', '..############', '..###hhhhhh###', '..###......###', '..###......###', '..##........##', '', ''],
-      ['', '..####....####', '.######..######', '.##############', '.##############', '.###.######.###', '....########', '....####h###', '....########', '....########', '....########', '.....######'],
-      ['', '', '...##########', '...##########', '...hhhhhhhhhh', '...####..####', '...####..####', '...###....###', '...###....###', '...###....###', '...###....###', '...###....###', '...###....###'],
-      ['', '', '', '', '', '', '', '...###....###', '...###....###', '...###....###', '..####....####', '.#####....#####', '.hhhhh....hhhhh'],
-    ][slot];
-    shapes.forEach((row, y) => [...row].forEach((ch, x) => {
-      if (ch === '#') px(img, x, y, rp[2]); else if (ch === 'h') px(img, x, y, rp[1]);
-    }));
-    finish(img, { edge: true });
-    // a sheen stripe on the light side
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const k = (y * 16 + x) * 4; if (img[k + 3] && (x + y) % 7 === 0 && img[k] === rp[2][0] && img[k + 1] === rp[2][1]) px(img, x, y, rp[3]); }
+    shadeShape(img, ARMOR_SHAPES[slot], rp, { b: V_LEATHER[1], B: V_LEATHER[0] });
+    if (slot === 0) { px(img, 4, 6, rp[0]); px(img, 11, 6, rp[0]); px(img, 7, 2, rp[4]); }                  // brow rivets, a crest glint
+    if (slot === 1) { px(img, 7, 9, TBRASS[1]); px(img, 8, 9, TBRASS[0]); px(img, 7, 4, rp[1]); px(img, 8, 4, rp[1]); px(img, 7, 7, rp[1]); px(img, 8, 7, rp[1]); }   // buckle, a centre seam
+    if (slot === 2) { px(img, 7, 2, TBRASS[1]); px(img, 8, 3, TBRASS[0]); }                                   // the buckle
+    if (slot === 3) { px(img, 5, 8, TBRASS[0]); px(img, 12, 8, TBRASS[0]); }                                  // strap buckles
+    finish(img, { edge: false });
   };
 }
 function gem(col) {

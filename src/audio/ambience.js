@@ -9,6 +9,7 @@ import { BUS, BED_LIFT } from '../audio.js';
 import { Portals } from './portals.js';
 import { Scatter } from './scatter.js';
 import { WeatherScape } from './weather.js';
+import { UnderwaterScape } from './underwater.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -61,7 +62,7 @@ export class Ambience {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
     this.env = { dim: 0, x: 0, y: 64, z: 0, exposed: true, open: 1, cave: 0, biome: 'plains', temp: 0.5, h: 64, coast: 0, river: 0, day: 1, time: 6000, rain: 0, thunder: 0, snow: false, dry: false, under: false, deep: 0, speed: 0 };
     this.src = []; for (let c = 0; c < NCAT; c++) this.src.push({ n: 0, sx: 0, sy: 0, sz: 0, w: 0, x: 0, y: 0, z: 0, pts: [] });
-    this.portals = new Portals(); this.scatter = new Scatter(this); this.wx = new WeatherScape(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
+    this.portals = new Portals(); this.scatter = new Scatter(this); this.wx = new WeatherScape(this); this.uw = new UnderwaterScape(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
     this.timers = { bird: 3, owl: 20, insect: 4, cicada: 15, frog: 8, rustle: 6, wave: 5, lap: 4, drip: 4, rumble: 45, moan: 70, heart: 8, ember: 20, voidw: 12, crystal: 10, thunder: 25, bubble: 2, whisper: 30 };
   }
   catId(id) {
@@ -83,6 +84,7 @@ export class Ambience {
     if (now) { this.sense(game); this.beds_(game); }
     this.oneShots(game, dt);
     try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
+    try { this.uw.tick(game, dt); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater', err); } }
   }
 
   // ---------- sampling ----------
@@ -220,6 +222,8 @@ export class Ambience {
     const pb = A.moods?.placeBed;
     for (const sl of ['A', 'B']) cand.push({ kind: 'placebed' + sl, cat: pb && pb.slot === sl ? pb.cat : null, sample: null, level: pb && pb.slot === sl ? pb.level * quiet : 0, f: pb?.f || 5000, pick: 0 });
     cand.push({ kind: 'crickets', sample: 'loop_crickets', level: (surface || e.home) && (night || e.day < 0.55) && e.temp > 0.15 && e.rain < 0.3 && !e.danger ? (e.home ? 0.02 : 0.025 * Math.min(1, (GRASSY[e.biome] || 0.2) + s[CAT.PLANT].w)) * quiet : 0, f: e.home ? 1100 : 7000 });
+    // under water: a pressure hum in the ears (a loop built here: sub beat, slow swell), under the muffled world
+    cand.push({ kind: 'pressure', buf: e.under ? this.pressureHum() : null, nofilt: true, level: e.under ? 0.045 : 0 });
     cand.push({ kind: 'drips', sample: 'loop_drips', level: (e.cave > 0.4 && e.deep < 0.15 ? 0.04 * e.cave : 0), f: 5000 });
     const keep = new Set(pickBeds(cand.map(c => ({ ...c, key: c.kind })).filter(c => (c.level > 0.002 || c.kind === 'base') && !c.keep), 6).map(c => c.key));
     for (const c of cand) if (c.keep) keep.add(c.kind);
@@ -227,6 +231,7 @@ export class Ambience {
     for (const k in this.beds) if (!k.includes(':') && !cand.some(c => c.kind === k)) this.bed(k, 0, {});   // 'rain:', 'wind:', 'horror:', 'cave:' beds have their own owners
     const lv = s[CAT.LEAVES];
     try { this.wx.beds(game, e, { leaves: lv.w, leafPos: lv.w > 0.02 ? { x: lv.x, y: lv.y, z: lv.z } : null }); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather beds', err); } }
+    try { this.uw.beds(game, e); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater beds', err); } }
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
@@ -279,6 +284,12 @@ export class Ambience {
     const t = c.currentTime;
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
     return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null, norm, bufId: o.buf ? (o.buf.id || o.buf) : null };
+  }
+  pressureHum() {
+    if (this.pressureBuf) return this.pressureBuf;
+    const c = this.A.ctx, sr = c.sampleRate, sec = 8, n = Math.floor(sr * sec), b = c.createBuffer(1, n, sr), d = b.getChannelData(0); let br = 0;
+    for (let i = 0; i < n; i++) { const t = i / sr, ph = t / sec * 2 * Math.PI, sw = 0.6 + 0.4 * Math.sin(ph) * Math.sin(ph * 2 + 0.7); br = (br + 0.02 * (R() * 2 - 1)) / 1.02; d[i] = (Math.sin(2 * Math.PI * 46 * t) * 0.45 + Math.sin(2 * Math.PI * 47.3 * t) * 0.3 + br * 0.9) * sw * 0.8; }
+    b.id = 'water:pressure'; return (this.pressureBuf = b);
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;
