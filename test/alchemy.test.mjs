@@ -133,9 +133,10 @@ test('enchant conflicts are rejected; treasure never comes from the table; curse
   const sword = { id: B.iron_sword, n: 1, ench: { keen: 3 } };
   assert.ok(canAdd(sword, 'gravebane')); assert.ok(canAdd(sword, 'spoils'));
   const book = { id: B.enchanted_book, n: 1, ench: { gravebane: 4 } };
-  assert.equal(anvilCombine(sword, book), null, 'a book of only conflicting enchantments is rejected');
+  assert.equal(anvilCombine(sword, book).result.ench.gravebane, 4, 'Leif: Smite goes on a Sharpness sword');
+  assert.equal(anvilCombine({ id: B.iron_pickaxe, n: 1, ench: { gentlehand: 1 } }, { id: B.enchanted_book, n: 1, ench: { bounty: 2 } }), null, 'a book of only conflicting enchantments is rejected');
   const r = anvilCombine(sword, { id: B.enchanted_book, n: 1, ench: { gravebane: 4, spoils: 2 } });
-  assert.equal(r.result.ench.gravebane, undefined, 'conflicting book enchant is not applied');
+  assert.equal(r.result.ench.gravebane, 4, 'Smite stacks with Sharpness');
   assert.equal(r.result.ench.keen, 3); assert.equal(r.result.ench.spoils, 2);
   const pick = { id: B.iron_pickaxe, n: 1, ench: { bounty: 2 } };
   assert.equal(anvilCombine(pick, { id: B.enchanted_book, n: 1, ench: { gentlehand: 1 } }), null, 'nothing changes, so no result');

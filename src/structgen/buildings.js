@@ -289,6 +289,7 @@ function garden(g, r, kind) {
   const crops = kind === 'flowers' || kind === 'cloister' ? ['red_flower', 'yellow_flower', 'bluebell'] : ['wheat_', 'carrots_', 'potatoes_', 'beetroots_'];
   const along = (r.x1 - r.x0) >= (r.z1 - r.z0), mid = along ? (r.z0 + r.z1) >> 1 : (r.x0 + r.x1) >> 1;
   plan.op(r.x0, gy - 2, r.z0, r.x1, gy + 3, r.z1, c => c.cols(r.x0, r.z0, r.x1, r.z1, (x, z) => {
+    if (c.wet(x, z)) return;   // nature first
     const y = c.ground(x, z), edge = x === r.x0 || x === r.x1 || z === r.z0 || z === r.z1;
     for (let q = y + 1; q <= y + 2; q++) c.set(x, q, z, 0);
     if (edge) { if (kind !== 'cloister' && H(x, 1, z, 79) < (living ? 0.95 - g.wear * 0.25 : 0.5)) c.set(x, y + 1, z, HP.W.fence); return; }

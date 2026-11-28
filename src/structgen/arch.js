@@ -31,6 +31,7 @@ export function levelSite(plan, x0, z0, x1, z1, y, o = {}) {
       return;
     }
     if (d > m) return;
+    if (d > 0 && c.wet(x, z)) return;   // never dump the blend bank into a river or lake
     // margin: blend between the platform and the natural ground
     const t = d / (m + 1), want = Math.round(y + (g - y) * t * t * (3 - 2 * t));
     if (g < want) {

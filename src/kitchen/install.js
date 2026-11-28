@@ -199,6 +199,37 @@ export function feastUse({ game, x, y, z, stack }) {
   return true;
 }
 
+// ---------------------------------------------------------------- placed single-serve dishes
+// sneak + use a plated dish on a block puts it down as a plate block; using the plate eats it, breaking it gives it back
+export function placeDish(game, hit, stack) {
+  const d = ITEMS[stack?.id], blk = d && B['placed_' + d.name]; if (blk === undefined || !hit) return false;
+  const n = hit.n || [0, 1, 0], x = hit.x + n[0], y = hit.y + n[1], z = hit.z + n[2], w = game.world;
+  if (w.get(x, y, z) !== 0 || !BLOCKS[w.get(x, y - 1, z)]?.solid) return false;
+  w.set(x, y, z, blk);
+  const be = game.blockEntity(x, y, z, 'kitchen_plate'); const { n: _n, ...rest } = stack; be.stack = { ...rest, n: 1 };
+  if (!creative(game)) game.player.consumeHeld();
+  game.audio?.place?.('wool'); game.events?.emit?.('kitchen', 'plate', [x, y, z]);
+  return true;
+}
+export function plateUse({ game, x, y, z }) {
+  const be = game.blockEntity(x, y, z, 'kitchen_plate'), st = be?.stack, p = game.player; if (!st) { game.world.set(x, y, z, 0); return true; }
+  const prof = profileOf(st);
+  if (prof && p.food >= 20 && !creative(game) && !prof.effects?.length) return true;
+  if (prof) applyProfile(p, prof);
+  p.tried?.eat?.add(st.id); be.stack = null; game.world.set(x, y, z, 0);
+  game.audio?.play?.('eat'); game.events?.emit?.('kitchen', 'crunch', [x, y, z]); game.events?.emit?.('eat', st.id);
+  return true;
+}
+const plateBreak = ({ x, y, z, game }) => { const be = game.blockEntity?.(x, y, z, 'kitchen_plate'), st = be?.stack; if (st && !creative(game)) { const { id, n, ...ex } = st; drop(game, id, 1, x, y, z, Object.keys(ex).length ? ex : null); } };
+
+// ---------------------------------------------------------------- wild crops: the worldgen hook
+// worldgen (another team's files) calls wildCropAt(temp, humid, groundName, nearWater, rng) for a grass/mud column
+// and, when it returns a block name, sets B[name] on top (decoration pass, ~1 in 40 meadow columns).
+export function wildCropAt(temp, humid, ground, nearWater, rng = Math.random) {
+  const ok = WILD_CROPS.filter(c => temp >= c.temp[0] && temp <= c.temp[1] && humid >= c.humid[0] && humid <= c.humid[1] && c.ground.includes(ground) && (!c.nearWater || nearWater));
+  return ok.length ? ok[(rng() * ok.length) | 0].block : null;
+}
+
 // ---------------------------------------------------------------- eating pot food (hold, 32 ticks)
 export function foodOnUse({ game, hit, stack }) {
   const p = game.player;
@@ -284,6 +315,7 @@ function wireItems() {
   for (const d of Object.values(ITEMS)) {
     if (!d) continue;
     if (d.kitchenFood) Object.assign(d, { onUse: foodOnUse, tintOf: d.plated ? undefined : potFoodTint, tipOf: potFoodTip, ...(d.plated ? {} : { iconOf: s => slushIcon(profileOf(s)) }) });
+    if (d.plated) d.useOnBlock = ({ game, hit, stack }) => !!game.player?.sneak && placeDish(game, hit, stack);
     if (d.kitchenPlants !== undefined && !d.food) d.onUse = ({ game, hit, stack }) => { plantKitchen(game, hit, stack); };
     if (d.kitchenPlants !== undefined && d.food) d.useOnBlock = ({ game, hit, stack }) => plantKitchen(game, hit, stack);
   }
@@ -314,6 +346,9 @@ function wireBlocks() {
   BLOCKS[B.rich_soil].onUse = hoe; BLOCKS[B.rich_soil].kitchenUse = hoe;
   const richPlant = ({ game, hit, x, y, z, stack }) => { if (!stack) return false; const h = hit || { x, y, z, id: game.world.get(x, y, z), n: [0, 1, 0] }; return ITEMS[stack.id]?.kitchenPlants !== undefined ? plantKitchen(game, h, stack) : plantOnRich(game, h, stack); };
   BLOCKS[B.rich_farmland].onUse = richPlant; BLOCKS[B.rich_farmland].kitchenUse = richPlant;
+  for (const d of BLOCKS) if (d?.placedDish) Object.assign(d, { onUse: plateUse, kitchenUse: plateUse, onBreak: plateBreak });
+  BE_TYPES.kitchen_plate = () => ({ stack: null });
+  UI_SCREENS.kitchen_plate = (game, be, x, y, z) => plateUse({ game, x, y, z });
   BE_TYPES.kitchen_pot = POT.newPot;
   BE_TYPES.kitchen_stove = newStove;
   BE_TYPES.kitchen_board = () => ({ items: [null] });

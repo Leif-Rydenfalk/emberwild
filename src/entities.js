@@ -284,7 +284,7 @@ export class Entities {
       if (e.fx) for (const k in e.fx.on) { e.fx.tick(g); break; }   // the one place mob effects tick
       if (e.dead) continue;
       let mx = 0, mz = 0, jump = false;
-      const target = def.hostile && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20 * (e.ind?.sight || 1));   // e.ind: the mob's own perception (src/mobs/individual.js)
+      const target = def.hostile && !(e.allied > (g.ticks | 0)) && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20 * (e.ind?.sight || 1));   // e.ind: the mob's own perception (src/mobs/individual.js)
       const face = (tx, tz) => { e.yaw = Math.atan2(-tx, -tz); };
       if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
       // burning in daylight

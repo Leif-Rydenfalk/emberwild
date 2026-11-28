@@ -173,6 +173,7 @@ export function planTown(site, T, seed) {
   // ---- fields round the edge ----
   for (const f of L.fields) {
     plan.op(f.x0, y0 - 30, f.z0, f.x1, y0 + 30, f.z1, c => c.cols(f.x0, f.z0, f.x1, f.z1, (x, z) => {
+      if (c.wet(x, z)) return;   // a field never covers a river or lake
       const g = c.ground(x, z), edge = x === f.x0 || x === f.x1 || z === f.z0 || z === f.z1, ditch = f.alongX ? z === ((f.z0 + f.z1) >> 1) : x === ((f.x0 + f.x1) >> 1);
       for (let q = g + 1; q <= g + 3; q++) c.set(x, q, z, 0);
       if (edge) { c.set(x, g, z, B.trodden_path ?? B.dirt); if (living && (x + z) % 5 === 0) c.set(x, g + 1, z, P.W.fence); return; }

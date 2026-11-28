@@ -11,7 +11,7 @@ import * as TX from './textures.js';
 import { isLeaf, faceTile } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import { compileModule } from './core/core.js';
-import { meshLocal, tablesFor } from './editmesh.js';
+import { meshLocal, meshSections, tablesFor } from './editmesh.js';
 import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
@@ -705,7 +705,9 @@ export class World {
     this.lvOn = q?.get('lv') !== '0';
     this.share = q?.get('share') === '1';
     // kill switch for instant edits (main-thread section re-mesh): ?instant=0, settings.instantEdits = false or world.instantEdits = false
-    this.instantEdits = q?.get('instant') === '1';   // off by default: the main-thread re-mesh stuttered mining on the M1 (Leif); ?instant=1 to try
+    // on by default since v0.53: one ~1 ms section re-mesh (editmesh.js meshSections, volume-lit like the worker's), not
+    // the old every-touched-section path that stuttered mining on the M1; ?instant=0 turns it off
+    this.instantEdits = q?.get('instant') !== '0';
     this.lv = null;
     const mob = this.game.mobile ? { MOBILE: '' } : null;   // mobile: cheaper fragment path (see #ifndef MOBILE in FRAG)
     const mk = (o) => { const m = new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o)); if (mob) m.defines = Object.assign({}, m.defines, mob); return m; };
@@ -1095,42 +1097,53 @@ export class World {
   }
   // re-mesh section cx,cy,cz here and now from the main thread's blocks and last light, show it over the
   // collapsed old geometry; the worker's re-mesh replaces it
-  instantSection(cx, cy, cz) {
+  instantSection(cx, cy, cz, cells = null) {
     const c = this.chunks.get(this.key(cx, cz));
-    if (!c || !c.want.has(cy)) return;
+    if (!c || !c.want.has(cy) || !c.secs.has(cy)) return;
     const t0 = performance.now();
     const tb = tablesFor(BLOCKS, TX.COLS || 32, TX.ATLAS_ROWS || TX.COLS || 32);
-    const getId = (x, y, z) => this.getRaw(x, y, z);
-    // light of a cell that was solid until now is unknown (0): borrow the brightest neighbour, one step less
-    const getLight = (x, y, z) => {
-      const v = this._light(x, y, z);
-      if (v > 0 || (v === 0 && this.getRaw(x, y, z) !== 0)) return v;   // unknown (-1) or a newly opened cell: borrow
-      let s = 0, b = 0;
-      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
-        const n = this._light(x + dx, y + dy, z + dz); if (n <= 0) continue;
-        s = Math.max(s, (n >> 4) - (dy === 1 && (n >> 4) === 15 ? 0 : 1)); b = Math.max(b, (n & 15) - 1);
+    const secAt = (sx, sy, sz) => this.column(sx, sz)?.secs.get(sy);
+    const lightAt = (sx, sy, sz) => this.column(sx, sz)?.light.get(sy);
+    let slot = this.lvOn ? c.slots.get(cy) : undefined;
+    const parts = meshSections(secAt, lightAt, cx, cy, cz, tb, { lv: this.lvOn, vol: this.lvOn && slot === undefined }, B.stone ?? 1);
+    if (!parts) return;
+    if (this.lvOn) {
+      if (slot === undefined) { slot = this.lvAlloc(); c.slots.set(cy, slot); c.needVol.add(cy); if (parts.vol) this.lvUpload(slot, parts.vol); }
+      else if (cells && this.lv && this.game.renderer) {
+        // patch only the edited cells' texels in every volume that holds them (a section's own and the 2-cell shells
+        // of its neighbours): the rest keeps the worker's exact RGB light until its re-mesh lands
+        const L = this.lv, px = new Uint8Array(4);
+        for (const [x, y, z] of cells) {
+          const tx = parts.texel(x, y, z); px[0] = tx[0]; px[1] = tx[1]; px[2] = tx[2]; px[3] = 0;
+          for (let sx = (x - 2) >> 4; sx <= (x + 2) >> 4; sx++) for (let sy = (y - 2) >> 4; sy <= (y + 2) >> 4; sy++) for (let sz = (z - 2) >> 4; sz <= (z + 2) >> 4; sz++) {
+            const nc = sx === cx && sz === cz ? c : this.cols.get(this.key(sx, sz)), sl = nc?.slots.get(sy);
+            if (sl === undefined) continue;
+            const vx = x - sx * 16 + 2, vy = y - sy * 16 + 2, vz = z - sz * 16 + 2;
+            this.texSub(L.tex, true, (sl % L.SX) * 20 + vx, (Math.floor(sl / L.SX) % L.SY) * 20 + vy, Math.floor(sl / (L.SX * L.SY)) * 20 + vz, 1, 1, 1, px);
+          }
+        }
       }
-      return (Math.max(0, s) << 4) | Math.max(0, b);
-    };
-    const parts = meshLocal(getId, getLight, cx, cy, cz, tb, B.stone ?? 1);
+    }
     const key = cx + ',' + cz + ',' + cy, gk = Math.floor(cx / 2) + ',' + Math.floor(cz / 2);
-    this.dropOverride(key);
     const meshes = [];
-    if (parts) for (const part of ['opaque', 'cutout', 'trans']) {
+    for (const part of ['opaque', 'cutout', 'trans']) {
       const p = parts[part]; if (!p || !p.v) continue;
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(p.pos, 3));
       g.setAttribute('uv', new THREE.BufferAttribute(p.uv, 2));
       g.setAttribute('lt', new THREE.BufferAttribute(p.lt, 4, true));
       g.setAttribute('fx', new THREE.BufferAttribute(p.fx, 2, false));
-      if (this.lvOn) { g.setAttribute('tile', new THREE.BufferAttribute(new Uint16Array(p.v).fill(65535), 1, false)); g.setAttribute('ls', new THREE.BufferAttribute(new Uint16Array(p.v), 1, false)); }
+      if (this.lvOn) { g.setAttribute('tile', new THREE.BufferAttribute(p.tile || new Uint16Array(p.v).fill(65535), 1, false)); g.setAttribute('ls', new THREE.BufferAttribute(new Uint16Array(p.v).fill(slot ?? 0), 1, false)); }
       g.setIndex(this.indexFor(p.v / 4)); g.setDrawRange(0, (p.v / 4) * 6);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(8, 8, 8), 14);
       const mesh = new THREE.Mesh(g, this.mats[part]);
       mesh.position.set(cx * 16, cy * 16, cz * 16); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
       if (part === 'trans') mesh.renderOrder = 2; else if (part === 'cutout') mesh.renderOrder = 1;
-      this.group.add(mesh); meshes.push(mesh);
+      meshes.push(mesh);
     }
+    // swap in the same frame: the new override goes in before the old one (or the group's range) goes out
+    for (const m of meshes) this.group.add(m);
+    this.dropOverride(key);
     this.overrides.set(key, { meshes, seq: this.editSeq, gk });
     const grp = this.groups.get(gk); if (grp) this.collapse(grp, key);
     this.stats.instantMs = performance.now() - t0;
@@ -1517,10 +1530,13 @@ export class World {
     const d = Math.sqrt(d2), cos = d ? (dx * fx + dz * fz) / d : 1;
     if (this.viewFirst === false) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) + (vis ? 0 : 24) - (ready ? 0 : 2) - Math.max(0, Math.min(3, dx * fx + dz * fz)); }   // v0.51 order (A/B: ?viewfirst=0)
     if (d2 <= 4.5) return d2 - 8;                                   // the ground around you, any side
-    if (vis) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) * (1.6 - 0.6 * cos) - (ready ? 0 : 1); }
-    if (cos > 0.2) return 60 + d2 * 1.5;                            // just off screen ahead: what a small turn shows next
-    if (cos > -0.3) return 300 + d2 * 2;                            // to the side
-    return 900 + d2 * 3;                                            // behind: last
+    const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), base = Math.min(d2, ahead) - (ready ? 0 : 1);
+    if (vis) return base * (1.3 - 0.3 * cos);
+    // off screen: a cost that grows with how far it is outside the view (radians past the frustum's half width), so a
+    // near column just past the edge (shown by the next small turn or step) still beats far in-view ones, and behind
+    // you comes last. The old buckets (+60 / +300 / +900) left the near sides unloaded while walking (holes).
+    const out = Math.max(0, Math.acos(Math.max(-1, Math.min(1, cos))) - (this._hHalf ?? 0.9));
+    return base * (1.3 + 0.7 * out) + 10 + 40 * out;
   }
   // jobs already queued in the workers follow the view: when the camera turns, their priority is sent again
   // (not cancelled), so what you now face is meshed before what you turned away from
@@ -1544,7 +1560,7 @@ export class World {
     if (this.rdCur > this.rd) this.rdCur = this.rd;
     const rd = this.rdCur;
     const cam = this.game.camera;
-    if (cam) { _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4); }
+    if (cam) { _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4); this._hHalf = Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.78)); }
     const cand = [];
     // predictive streaming: rank columns by distance to where the player will be in ~1.5 s too,
     // and put what the camera sees first
@@ -1742,8 +1758,17 @@ export class World {
     // player-sized edits show this frame: re-mesh the touched sections here (the worker's re-mesh follows)
     this.editSeq++;
     if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false) {
-      const t0 = performance.now();
-      for (const j of jobs.values()) for (const cy of j.geo) this.instantSection(j.cx, cy, j.cz);
+      // the edited sections first; a neighbour section only when the edit sits on its border (its face there opens or
+      // closes) and the frame budget (~2 ms) allows. The old path re-meshed every geo section (up to 27) and stuttered.
+      const t0 = performance.now(), own = new Map(), nb = new Map();
+      for (const [x, y, z] of sent) {
+        const k = (x >> 4) + ',' + (y >> 4) + ',' + (z >> 4); (own.get(k) || own.set(k, []).get(k)).push([x, y, z]);
+        for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+          const n = ((x + dx) >> 4) + ',' + ((y + dy) >> 4) + ',' + ((z + dz) >> 4); if (n !== k) (nb.get(n) || nb.set(n, []).get(n)).push([x, y, z]);
+        }
+      }
+      for (const [k, cells] of own) { const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
+      for (const [k, cells] of nb) { if (own.has(k) || performance.now() - t0 > 1.5) continue; const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
       this.stats.instantEditMs = Math.max(this.stats.instantEditMs || 0, performance.now() - t0);   // perf sample: worst edit cost
     }
     const [fcx, fcz, fsy] = first;

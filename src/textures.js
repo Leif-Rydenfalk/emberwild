@@ -349,19 +349,23 @@ function cobbleP(rp, n = 7, minD = 4.6, mortar) {
 // classic readable cobble: rounded stones domed toward the top-left light, a mid-dark (never black) mortar,
 // stones never near-white, so it survives the screen grade (ACES + S-curve) without turning harsh or muddy
 const COBBLE = R('#62646d', '#73757f', '#84868f', '#93959e', '#a2a4ac'), COBBLE_M = R('#50515a', '#585962');
-function cobbleClassic(rp = COBBLE, mortar = COBBLE_M, n = 8) {
+function cobbleClassic(rp = COBBLE, mortar = COBBLE_M, n = 7) {
+  // Leif 2026-11-28 ("cobblestone needs a lot better texture"): fewer, rounder stones, each with one flat base tone,
+  // a lit top-left rim and a shaded bottom-right rim, a single glint, 1 px of dark mortar between; cartoony and crisp
   return (img, r) => {
-    const C = cells(r, n, 4.4);
+    const C = cells(r, n, 4.6), base = new Float32Array(n);
+    for (let k = 0; k < n; k++) base[k] = [0.38, 0.5, 0.62, 0.5][(r() * 4) | 0];
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const i = at(x, y), e = C.d2[i] - C.d1[i];
-      if (e < 0.95) { px(img, x, y, mortar[(x * 3 + y) % 5 === 0 ? 1 : 0]); continue; }
-      const p = C.pts[C.id[i]]; let dx = x + 0.5 - p[0]; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - p[1]; dy -= Math.round(dy / 16) * 16;
-      const dir = -(dx + dy) / (Math.abs(dx) + Math.abs(dy) + 0.8), rim = e < 1.9;
-      let t = 0.42 + C.tone[C.id[i]] * 0.2 + dir * 0.12 * Math.min(1, C.d1[i] / 2.2);
-      if (rim) t += dir > 0 ? 0.12 : -0.14;
+      const i = at(x, y), e = C.d2[i] - C.d1[i], id = C.id[i];
+      if (e < 1.0) { px(img, x, y, mortar[(x * 7 + y * 3) % 5 === 0 ? 1 : 0]); continue; }
+      const p = C.pts[id]; let dx = x + 0.5 - p[0]; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - p[1]; dy -= Math.round(dy / 16) * 16;
+      const dir = -(dx + dy) / (Math.abs(dx) + Math.abs(dy) + 0.6);   // +1 toward the top-left of the stone
+      let t = base[id] + dir * 0.06;
+      if (e < 2.0) t += dir > 0.25 ? 0.22 : dir < -0.25 ? -0.2 : 0;   // rim: lit above-left, shaded below-right
       px(img, x, y, pick(rp, t));
     }
-    for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0, c = get(img, x, y); if (c[0] > COBBLE_M[1][0] + 8) pxw(img, x, y, rp[1]); }
+    // one glint per stone near its lit corner
+    for (let k = 0; k < n; k++) { const p = C.pts[k], x = Math.round(p[0] - 1.2), y = Math.round(p[1] - 1.2); const c = get(img, x & 15, y & 15); if (c[0] > mortar[1][0] + 10) pxw(img, x, y, rp[rp.length - 1]); }
   };
 }
 // the furnace (kiln): cobble body in a smooth stone frame; crisp front with lintel, sooty mouth, iron grate
@@ -389,20 +393,28 @@ function kilnMouth(img, fire) {
 }
 
 function bricks(col, mortar, bw = 8, bh = 4, o = {}) {
+  // Leif 2026-11-28 ("bricks need a lot better texture"): every brick one flat tone out of four, a lit top row and
+  // left edge, a shaded bottom row and right edge (bevel), faint grain, 1 px light mortar, a small chip now and then
   const rp = Array.isArray(col[0]) ? col : ramp(col, 5, 0.55, 1.3), mp = Array.isArray(mortar[0]) ? mortar : ramp(mortar, 4, 0.7, 1.15);
+  const TONES = [0.4, 0.5, 0.6, 0.72];
   return (img, r) => {
-    const rows = 16 / bh, tones = Array.from({ length: rows * (16 / bw + 1) }, () => r()), N = fbm(r, [[4, 4, 0.5], [8, 8, 0.5]]);
-    const H = new Float32Array(256), M = new Uint8Array(256);
+    const rows = 16 / bh, perRow = 16 / bw + 1, tones = Array.from({ length: rows * perRow }, () => TONES[(r() * 4) | 0]), N = fbm(r, [[4, 4, 0.5], [8, 8, 0.5]]);
+    const M = new Uint8Array(256);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
       const row = Math.floor(y / bh), off = row % 2 ? bw / 2 : 0, bx = (x + off) % bw, by = y % bh;
       const m = by === bh - 1 || bx === bw - 1;
-      const t = tones[row * (16 / bw + 1) + Math.floor(((x + off) % 16) / bw)];
-      M[at(x, y)] = m ? 1 : 0;
-      H[at(x, y)] = m ? 0 : 0.55 + t * 0.25 + (N[at(x, y)] - 0.5) * (o.rough ?? 0.25);
+      const i = at(x, y);
+      if (m) { M[i] = 1; px(img, x, y, pick(mp, 0.5 + (N[i] - 0.5) * 0.35 + ((x * 3 + y * 5) % 11 === 0 ? -0.25 : 0))); continue; }
+      let t = tones[row * perRow + Math.floor(((x + off) % 16) / bw)] + (N[i] - 0.5) * (o.rough ?? 0.14);
+      if (by === 0 || bx === 0) t += 0.16;                              // lit top / left edge
+      if (by === bh - 2 || bx === bw - 2) t -= bh > 3 ? 0.17 : 0.1;    // shaded bottom / right edge (next to the mortar)
+      px(img, x, y, pick(rp, t));
     }
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const i = at(x, y), L = lightOf(H, x, y);
-      px(img, x, y, M[i] ? pick(mp, 0.55 + L * 1.2 + (N[i] - 0.5) * 0.3) : pick(rp, (H[i] - 0.55) * 2 + 0.45 + L * 1.2));
+    // chips: a corner knocked off a brick (dark notch with a light lip below it)
+    for (let k = 0; k < 2; k++) {
+      if (r() < 0.4) continue;
+      const x = (r() * 16) | 0, y = (r() * 16) | 0; if (M[at(x, y)] || M[at(x + 1, y)]) continue;
+      pxw(img, x, y, rp[0]); pxw(img, x + 1, y, rp[1]); pxw(img, x, y + 1, rp[Math.min(rp.length - 1, 4)]);
     }
     if (o.after) o.after(img, r, M);
   };
@@ -752,10 +764,21 @@ Object.assign(painters, {
     px(i, 7, 5, L[0]); px(i, 8, 5, L[0]); px(i, 7, 6, L[0]); px(i, 6, 3, L[3]);
   },
   torch: (i) => {
+    // medieval torch (Leif 2026-11-28): a tar-wrapped head bound with cord, a bright 3-tone flame; the block shows
+    // tile x 7..8 rows 6..15 (boxes [7,0,7,9,10,9]), the icon the whole sprite
     clear(i);
-    for (let y = 6; y < 16; y++) { px(i, 7, y, y > 13 ? hex('#5a3a1c') : hex('#9a6a38')); px(i, 8, y, y > 13 ? hex('#3a2410') : hex('#6a4420')); }
-    px(i, 7, 6, hex('#3a2410')); px(i, 8, 6, hex('#2a1808'));
-    px(i, 7, 5, [255, 200, 60, 255]); px(i, 8, 5, [255, 140, 30, 255]); px(i, 7, 4, [255, 252, 220, 255]); px(i, 8, 4, [255, 220, 90, 255]);
+    const W = R('#4a2c12', '#7a4c22', '#a8703a'), C = R('#5a3818', '#9a6a2a', '#c89a4a'), F = [[255, 252, 224, 255], [255, 220, 90, 255], [255, 150, 40, 255], [220, 70, 20, 255]];
+    for (let y = 10; y < 16; y++) { px(i, 7, y, W[y === 15 ? 0 : 2]); px(i, 8, y, W[y === 15 ? 0 : 1]); }
+    px(i, 7, 8, C[2]); px(i, 8, 8, C[1]); px(i, 7, 9, C[1]); px(i, 8, 9, C[0]);           // cord-bound, tarred head
+    px(i, 7, 7, F[2]); px(i, 8, 7, F[3]); px(i, 7, 6, F[1]); px(i, 8, 6, F[2]);           // flame base
+    px(i, 7, 5, F[0]); px(i, 8, 5, F[1]); px(i, 7, 4, F[1]); px(i, 8, 3, F[2]);           // tongue of flame
+  },
+  candle: (i) => {
+    clear(i);
+    const X = R('#b8a478', '#e4d8b0', '#f8f2dc');
+    for (let y = 10; y < 16; y++) { px(i, 7, y, X[2]); px(i, 8, y, X[y === 12 || y === 14 ? 1 : 0]); }
+    px(i, 7, 10, X[1]); px(i, 8, 11, X[2]);                        // a drip down the lit side
+    px(i, 7, 9, hex('#3a2a1a')); px(i, 7, 8, [255, 214, 90, 255]); px(i, 7, 7, [255, 246, 200, 255]); px(i, 8, 8, [255, 160, 50, 255]);   // wick and flame (icon)
   },
   tall_grass: plant(N_PLANT, null, 'grass'),
   red_flower: plant(hex('#3f9a2a'), hex('#f0303e'), 'flower'), yellow_flower: plant(hex('#3f9a2a'), hex('#ffd82a'), 'flower'),
@@ -781,7 +804,7 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)) | 0; px(i, x, y, d === 7 ? rp[0] : pick(rp, 0.3 + (d % 3 === 0 ? 0.3 : 0) + (x < y ? 0.1 : 0))); }
     for (const [x, y] of [[4, 4], [11, 4], [4, 11], [11, 11], [7, 7]]) px(i, x, y, hex('#f4f0c8'));
   },
-  bricks: bricks(R('#5a1e18', '#7e2c20', '#a43e2a', '#c4583a', '#de7c52'), R('#8a7c74', '#b0a498', '#d2c6b8', '#ece2d2')),
+  bricks: bricks(R('#6a2a1e', '#8e3a28', '#b24c32', '#cc6640', '#e48a5c'), R('#9a8e82', '#b8aca0', '#d0c4b6', '#e4dacc')),
   stone_bricks: bricks(PAL.stone.slice(1), R('#2e303a', '#40424e', '#4e5260'), 8, 8),
   ember_bricks: bricks(R('#1e080e', '#341018', '#4a1820', '#64222a', '#82343a'), R('#120408', '#1e080c', '#2a0c10'), 8, 4, {
     after: (img, r, M) => { for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; if (M[at(x, y)]) pxw(img, x, y, hex(k & 1 ? '#ff6a20' : '#c03a14')); } },
@@ -889,15 +912,28 @@ Object.assign(painters, {
     for (let row = 0; row < 2; row++) for (let k = 0; k < 3; k++) carveRune(i, 3 + k * 4, 3 + row * 5, (k + row * 3), S[0], S[4], hex('#c09a44'));
   },
   ember_portal: (i, r) => {
-    const rp = R('#4a1080', '#7a20c0', '#a848f0', '#d080ff', '#f8d0ff').map(c => alpha(c, 200));
-    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const sw = Math.sin((x - y) * Math.PI / 8 + H[at(x, y)] * 6); px(i, x, y, pick(rp, 0.2 + H[at(x, y)] * 0.4 + (sw > 0.7 ? 0.4 : 0))); }
+    // swirling gate (Leif 2026-11-28): violet vortex arms around an off-centre eye, bright filaments, a few sparks;
+    // the chunk shader may rotate / scroll it (anim 4) - the art already reads as motion when still
+    const rp = R('#1a0636', '#3a0e72', '#6420b4', '#9a48e8', '#cc88ff', '#f4d8ff').map(c => alpha(c, 215));
+    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]), cx = 7.5 + (r() - 0.5) * 3, cy = 7.5 + (r() - 0.5) * 3;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy, d = Math.hypot(dx, dy), a = Math.atan2(dy, dx);
+      const sw = Math.sin(a * 2 + d * 0.9 - H[at(x, y)] * 4.5);                   // two spiral arms
+      let t = 0.28 + H[at(x, y)] * 0.3 + (sw > 0.55 ? 0.3 : sw > 0.2 ? 0.12 : 0) - Math.min(0.25, d * 0.03);
+      if (d < 1.6) t = 0.95;                                                         // the bright eye
+      px(i, x, y, pick(rp, t));
+    }
+    for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, alpha([255, 240, 255], 240)); pxw(i, x + 1, y, rp[4]); }
   },
   void_portal: (i, r) => {
-    const rp = R('#02060c', '#061826', '#0c2a3e', '#164058').map(c => alpha(c, 240));
-    const H = fbm(r, [[2, 2, 0.5], [4, 4, 0.5]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, H[at(x, y)]));
-    for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, k < 2 ? [255, 255, 255, 255] : k < 5 ? [120, 230, 255, 255] : [200, 140, 255, 255]); }
+    // the void: near-black blue depths with a faint nebula and pin-sharp stars (white, cyan, violet) with dim halos
+    const rp = R('#02040a', '#05101e', '#0a1c30', '#123048', '#1c4660').map(c => alpha(c, 244));
+    const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, H[at(x, y)] * 0.8));
+    for (let k = 0; k < 9; k++) {
+      const x = (r() * 16) | 0, y = (r() * 16) | 0, c = k < 3 ? [255, 255, 255, 255] : k < 6 ? [130, 230, 255, 255] : [200, 150, 255, 255];
+      pxw(i, x, y, c); if (k < 4) { const h = alpha(mix(c, rp[2], 0.6), 250); pxw(i, x + 1, y, h); pxw(i, x - 1, y, h); pxw(i, x, y + 1, h); pxw(i, x, y - 1, h); }
+    }
   },
   cinderstone: rock(R('#3a1014', '#5a1c1e', '#7a2a28', '#9a3a34', '#b8564a', '#d4786a'), { cracks: 1 }),
   sunshard: (i, r) => crystalBlock(R('#a86418', '#e09a30', '#ffcc60', '#ffe8a0', '#fffbe8'))(i, r),
@@ -1091,16 +1127,26 @@ function bucket(fill) {
   };
 }
 function crop(img, r, s) {
+  // wheat, four stages (Leif 2026-11-28: crops must look edible): sprouts, blades, green ears forming, golden ears
+  // heavy with grain (2-px heads with alternating bright kernels and pale awns), each stalk its own height
   clear(img);
-  const G = R('#2a6a1e', '#3e9a2a', '#5fcf3a', '#9aea6a'), Y = R('#8a6a1c', '#c89a30', '#e8c45a', '#fff0a0');
-  const h = 4 + s * 3.5;
-  for (const x of [2, 5, 8, 11, 14]) {
-    const hh = Math.round(h - ((x * 7) % 3));
-    for (let k = 0; k < hh; k++) {
-      const y = 15 - k, ripe = s === 3, head = k > hh - 5;
-      const p = ripe ? Y : G;
-      px(img, x, y, ripe && head ? p[(k & 1) ? 3 : 2] : k < 2 ? G[0] : p[k % 3 === 0 ? 3 : 2]);
-      if ((ripe && head) || (k > 2 && k % 3 === 1)) px(img, x - 1, y, ripe && head ? Y[1] : G[1]);
+  const G = R('#2e7a22', '#3f9e2c', '#62c83c', '#9ae868', '#d0ff9a'), Y = R('#8a5a18', '#b8842a', '#dcae3a', '#f2d258', '#ffee9c');
+  const stalks = s === 0 ? [1, 4, 7, 10, 13] : [1, 3, 6, 8, 11, 13];
+  for (let k = 0; k < stalks.length; k++) {
+    const x0 = stalks[k], j = (k * 5 + 3) % 3, h = s === 0 ? 2 + j : s === 1 ? 5 + j : s === 2 ? 9 + j : 12 + j;
+    const lean = k & 1 ? 1 : -1;
+    for (let y = 0; y < h; y++) {
+      const t = y / h, x = x0 + (t > 0.6 ? lean : 0), yy = 15 - y;
+      if (s === 3 && y >= h - 5) {   // golden ear: two columns, alternating kernels, a dark seam between
+        const top = y === h - 1, left = (y & 1) ? Y[4] : Y[3], right = (y & 1) ? Y[2] : Y[3];
+        if (top) { px(img, x, yy, Y[3]); px(img, x + 1, yy - 1, Y[4]); px(img, x - 1, yy - 1, Y[4]); px(img, x, yy - 2, Y[4]); }   // awns
+        else { px(img, x, yy, left); px(img, x + 1, yy, right); if ((y & 1) === 0) px(img, x - 1, yy, Y[1]); }
+        continue;
+      }
+      if (s === 2 && y >= h - 4) { px(img, x, yy, (y & 1) ? G[3] : G[4]); px(img, x + 1, yy, G[2]); continue; }   // green ear forming
+      const p = s === 3 ? Y : G;
+      px(img, x, yy, y < 2 ? p[1] : p[2]);
+      if (s >= 1 && y > 1 && y % 3 === (k & 1) && y < h - 4) { px(img, x - lean, yy, p[3]); px(img, x - lean * 2, yy + 1, p[1]); }   // a blade off the stem
     }
   }
 }
@@ -1274,12 +1320,20 @@ Object.assign(painters, {
   },
   trodden_path_side: turfSide(R('#5a4228', '#74583a', '#8a6c48', '#a08260', '#b89a78'), 2),
   old_lantern: (i, r) => {
-    clear(i); const F = R('#d07818', '#ffb040', '#ffd878', '#fff4c8'), M = R('#1e1c1e', '#3a3634', '#5a5450');
-    for (let y = 4; y < 16; y++) for (let x = 4; x < 12; x++) {
-      const e = x === 4 || x === 11 || y === 4 || y === 15 || y === 5 || y === 14;
-      px(i, x, y, e ? M[x === 4 || y === 4 ? 2 : y === 5 ? 1 : 0] : x === 7 || x === 8 ? M[1] : pick(F, 1 - Math.abs(y - 9.5) / 5 - (x > 8 ? 0.15 : 0)));
+    // medieval cage lantern (Leif 2026-11-28): iron cap with a hanging ring, four bars, a warm candle glow in the
+    // cage, an iron foot. Sides show tile x 5..10 rows 8..15; top and bottom show x 5..10 rows 5..10 (an iron plate).
+    clear(i);
+    const M = R('#16141a', '#2e2a30', '#4a4448', '#6a6468', '#8c8688'), F = R('#c05a10', '#f09020', '#ffc040', '#ffe890', '#fffbe0');
+    for (let y = 5; y < 8; y++) for (let x = 5; x < 11; x++) px(i, x, y, M[x === 5 || y === 5 ? 3 : x === 10 || y === 7 ? 0 : 1]);   // plate (top / bottom faces)
+    px(i, 7, 7, M[2]); px(i, 8, 7, M[2]);                                            // ring stub
+    px(i, 7, 8, M[3]); px(i, 8, 8, M[2]);                                            // ring
+    for (let x = 5; x < 11; x++) { px(i, x, 9, M[x === 5 ? 4 : x === 10 ? 1 : 3]); px(i, x, 10, M[x === 5 ? 2 : 0]); }   // cap, its dark underside
+    for (let y = 11; y < 14; y++) {
+      px(i, 5, y, M[2]); px(i, 10, y, M[0]);                                          // corner bars
+      px(i, 6, y, F[y === 12 ? 2 : 1]); px(i, 7, y, F[y === 12 ? 4 : 3]); px(i, 8, y, F[y === 12 ? 3 : 2]); px(i, 9, y, F[y === 12 ? 1 : 0]);   // the glow, brightest at the heart
     }
-    px(i, 7, 3, M[1]); px(i, 8, 3, M[0]); px(i, 6, 2, M[2]); px(i, 9, 2, M[1]); px(i, 7, 2, M[0]); px(i, 8, 2, M[0]);
+    px(i, 7, 11, M[1]); px(i, 8, 13, M[1]);                                          // the middle bar, seen through the glow
+    for (let x = 5; x < 11; x++) { px(i, x, 14, M[x === 5 ? 3 : x === 10 ? 0 : 1]); px(i, x, 15, M[x === 5 || x === 10 ? 0 : x === 6 ? 3 : 2]); }   // band and foot
   },
   dusk_bell: (i, r) => {
     clear(i); const rp = R('#3a3020', '#5a4a30', '#7a6a4a', '#a8946a', '#d8c89a');
@@ -1486,26 +1540,37 @@ Object.assign(painters, {
     for (let x = 5; x < 11; x += 2) px(i, x, 8, T[4]);
   },
   rift_frame_side: (i, r) => {
-    const rp = R('#1a1e20', '#2a3032', '#3a4244', '#4c5656', '#646e6c');
-    rock(rp, { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
-    for (let x = 0; x < 16; x++) { px(i, x, 0, rp[4]); px(i, x, 1, rp[3]); px(i, x, 2, rp[1]); px(i, x, 3, rp[0]); }
-    for (let k = 0; k < 3; k++) carveRune(i, 1 + k * 5, 6, (k * 2 + 1), hex('#0c1012'), rp[4], hex('#5aa88a'));
+    // the portal frame (Leif 2026-11-28: "must look a lot better"): pale sea-green ancient stone, a raised lit cornice,
+    // a carved groove, three glowing runes in a sunken band, a dark plinth
+    const rp = R('#24352c', '#3a5244', '#51705c', '#6c8e74', '#8aaa8e');
+    rock(rp, { cellW: 0.1, c: 0.5, k: 0.8 })(i, r);
+    for (let x = 0; x < 16; x++) { px(i, x, 0, rp[4]); px(i, x, 1, rp[3]); px(i, x, 2, rp[1]); px(i, x, 3, rp[0]); px(i, x, 4, rp[3]); px(i, x, 13, rp[0]); px(i, x, 14, rp[1]); px(i, x, 15, rp[0]); }
+    for (let y = 5; y < 13; y++) for (let x = 0; x < 16; x++) if (x % 5 === 0) px(i, x, y, y === 5 ? rp[4] : rp[0]);   // pilasters between the rune panels
+    for (let k = 0; k < 3; k++) carveRune(i, 1 + k * 5, 6, (k * 2 + 1), hex('#0c1612'), rp[4], hex('#7ae0b0'));
   },
   rift_frame_top: (i, r) => {
-    const rp = R('#1a1e20', '#2a3032', '#3a4244', '#4c5656', '#646e6c');
-    rock(rp, { cellW: 0.12, c: 0.6, k: 0.9 })(i, r);
-    // sunk basin with a chiselled, slightly uneven rim
-    for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) {
-      const rim = x === 3 || y === 3 || x === 12 || y === 12;
-      px(i, x, y, rim ? (x === 3 || y === 3 ? hex('#0a0c0e') : rp[4]) : pick(rp, 0.1 + ((x * 5 + y * 7) % 9 === 0 ? 0.2 : 0)));
+    const rp = R('#24352c', '#3a5244', '#51705c', '#6c8e74', '#8aaa8e');
+    rock(rp, { cellW: 0.1, c: 0.5, k: 0.8 })(i, r);
+    // a raised ring (lit above-left, dark below-right) around a deep socket with four claws waiting for the eye
+    for (let y = 2; y < 14; y++) for (let x = 2; x < 14; x++) {
+      const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5));
+      if (d > 5.5) px(i, x, y, (x === 2 || y === 2) ? rp[4] : (x === 13 || y === 13) ? rp[0] : rp[3]);
+      else if (d > 4.5) px(i, x, y, (x === 3 || y === 3) ? rp[0] : rp[1]);
+      else px(i, x, y, hex((x + y) & 1 ? '#0a120e' : '#0e1a14'));
     }
-    for (const [x, y, k] of [[6, 0, 0], [0, 6, 2], [13, 6, 4]]) carveRune(i, x, y, k, hex('#0a0c0e'), rp[4], null);
+    for (const [x, y] of [[5, 5], [10, 5], [5, 10], [10, 10]]) { px(i, x, y, rp[2]); px(i, x + (x < 8 ? 1 : -1), y, rp[1]); px(i, x, y + (y < 8 ? 1 : -1), rp[1]); }   // claws
+    for (const [x, y, k] of [[6, 0, 0], [0, 6, 2], [13, 6, 4]]) carveRune(i, x, y, k, hex('#0c1612'), rp[4], null);
   },
   rift_frame_eyed_top: (i, r) => {
     painters.rift_frame_top(i, r);
-    const G = R('#1e4438', '#356e5a', '#5a9c80', '#a8d8bc');
-    for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) { const d = Math.hypot(x - 7.5, y - 7.5); if (d < 2.9) px(i, x, y, d > 2.3 ? G[0] : pick(G, 0.95 - d / 3 - (x + y - 15) * 0.07)); }
-    px(i, 7, 7, hex('#0c1a16')); px(i, 8, 8, hex('#0c1a16')); px(i, 6, 6, G[3]);
+    // the eye set in the socket: a green iris with a bright rim, a black slit pupil, one specular glint
+    const G = R('#0e3a2c', '#1e7a56', '#3ec080', '#9cf0c0', '#e8fff0');
+    for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) {
+      const dx = x - 7.5, dy = y - 7.5, d = Math.hypot(dx * 0.9, dy * 1.15);
+      if (d > 3.6) continue;
+      px(i, x, y, d > 3.0 ? G[0] : d > 2.4 ? G[1] : Math.abs(dx) < 0.8 && Math.abs(dy) < 2.6 ? hex('#040a08') : pick(G, 0.78 - d * 0.1 - (dx + dy) * 0.05));
+    }
+    px(i, 6, 5, G[4]); px(i, 9, 9, G[3]);
   },
   canvas: (i, r) => {
     const rp = R('#a89878', '#c4b494', '#d8ccb0', '#e8dec6');
@@ -2354,41 +2419,56 @@ function leafColour(base, wood) {
   return n ? m.map(v => v / n) : hex('#4a8a3a');
 }
 function leafKit(base) {
+  // Leif 2026-11-28 ("leaves look opaque / repeating; rethink the leaf artwork"): a tile is a few bunches of leaf
+  // sprites, each bunch lit from above (light tones on top, dark below), with two or three real sky-gaps grouped
+  // into clumps rather than scattered pinholes; coverage ~0.62. Every variant (name#k) is another tile.
   const wood = base.replace(/_leaves(_\d+)?$/, ''), style = LEAF_STYLE[wood] || 'broad';
   return (img, r) => {
     const col = leafColour(base, wood);
     const rp = col ? ramp(col, 5, 0.58, 1.22) : (wood === 'birch' ? N_LEAF_LIGHT : wood === 'pine' || wood === 'elder' || wood === 'duskwood' ? N_LEAF_DARK : N_LEAF);
     clear(img);
+    // sky gaps: 2-3 clumps (toroidal), an irregular radius each
+    const gaps = []; for (let k = 0, n = 2 + (r() < 0.5 ? 1 : 0); k < n; k++) gaps.push([r() * 16, r() * 16, 1.3 + r() * 1.1, r() * 6.283]);
+    const open = new Uint8Array(256);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) for (const [gx, gy, gr, ga] of gaps) {
+      let dx = x + 0.5 - gx; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - gy; dy -= Math.round(dy / 16) * 16;
+      if (Math.hypot(dx, dy) < gr + 0.6 * Math.sin(Math.atan2(dy, dx) * 2 + ga)) { open[at(x, y)] = 1; break; }
+    }
     let filled = 0; const cov = () => filled / 256;
-    const put = (x, y, c) => { x &= 15; y &= 15; if (!img[((y << 4) | x) * 4 + 3]) filled++; px(img, x, y, c); };
-    const stamp = (layer) => {
-      const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, tone = layer ? [rp[1], rp[2], rp[3]] : [rp[0], rp[0], rp[1]];
-      if (style === 'needle' || style === 'scale') {   // needle spray: a short twig with paired needles, light tips
-        const dx = r() < 0.5 ? 1 : -1, len = 3 + ((r() * 3) | 0);
-        for (let s = 0; s < len; s++) {
-          const x = x0 + s * dx, y = y0 + (s >> 1);
-          put(x, y, layer ? rp[1] : rp[0]);
-          if (style === 'needle') { if (s % 2 === 0) { put(x, y - 1, tone[2]); put(x + dx, y + 1, tone[1]); } }
-          else { put(x + 1, y, tone[s & 1 ? 1 : 2]); }
-        }
-        if (layer && r() < 0.4) put(x0 + len * dx, y0 + (len >> 1), rp[4]);
-        return;
+    const put = (x, y, c) => { x &= 15; y &= 15; const i = at(x, y); if (open[i]) return; if (!img[i * 4 + 3]) filled++; px(img, x, y, c); };
+    const needle = style === 'needle' || style === 'scale', frond = style === 'frond';
+    const spray = (x0, y0, tone) => {   // needle / scale spray: a short twig with paired needles, light tips
+      const dx = r() < 0.5 ? 1 : -1, len = 3 + ((r() * 3) | 0);
+      for (let q = 0; q < len; q++) {
+        const x = x0 + q * dx, y = y0 + (q >> 1);
+        put(x, y, tone[0]);
+        if (style === 'needle') { if (q % 2 === 0) { put(x, y - 1, tone[2]); put(x + dx, y + 1, tone[1]); } } else put(x + 1, y, tone[q & 1 ? 1 : 2]);
       }
-      if (style === 'frond') {   // arching frond: rib with leaflets on both sides
-        let x = x0, y = y0; const dx = r() < 0.5 ? 1 : -1;
-        for (let s = 0; s < 7; s++) { put(x, y, tone[1]); if (s % 2 === 0) { put(x, y - 1, tone[2]); put(x, y + 1, tone[0]); } x += dx; if (s > 3) y++; }
-        return;
-      }
+      if (r() < 0.4) put(x0 + len * dx, y0 + (len >> 1), rp[4]);
+    };
+    const leaf = (x0, y0, tone) => {   // one leaf sprite, mirrored / transposed at random
       const set = LEAF_SPRITES[style] || LEAF_SPRITES.broad, spr = set[(r() * set.length) | 0], fx = r() < 0.5, tr = r() < 0.5;
       spr.forEach((row, y) => [...row].forEach((ch, x) => {
         if (ch === '.') return;
         let X = fx ? row.length - 1 - x : x, Y = y; if (tr) [X, Y] = [Y, X];
         put(x0 + X, y0 + Y, tone[3 - (+ch)]);
       }));
-      if (layer && r() < 0.35) put(x0, y0, rp[4]);
     };
-    for (let g = 0; cov() < 0.36 && g < 300; g++) stamp(0);
-    for (let g = 0; cov() < 0.66 && g < 600; g++) stamp(1);
+    const frondRib = (x0, y0, tone) => { let x = x0, y = y0; const dx = r() < 0.5 ? 1 : -1; for (let q = 0; q < 7; q++) { put(x, y, tone[1]); if (q % 2 === 0) { put(x, y - 1, tone[2]); put(x, y + 1, tone[0]); } x += dx; if (q > 3) y++; } };
+    // back layer: the shaded depth of the canopy
+    const back = [rp[0], rp[0], rp[1], rp[1]];
+    for (let g = 0; cov() < 0.3 && g < 400; g++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; needle ? spray(x, y, back) : frond ? frondRib(x, y, back) : leaf(x, y, back); }
+    // bunches: 3-5 sprites round a centre; the top of the bunch catches the light, the bottom sits in shade
+    for (let g = 0; cov() < 0.63 && g < 80; g++) {
+      const cx = r() * 16, cy = r() * 16, n = 3 + ((r() * 3) | 0);
+      for (let q = 0; q < n; q++) {
+        const a = r() * 6.283, d = r() * 2.4, x = Math.round(cx + Math.cos(a) * d), y = Math.round(cy + Math.sin(a) * d * 0.8);
+        const up = y < cy - 0.4, down = y > cy + 1.2;
+        const tone = up ? [rp[2], rp[3], rp[4], rp[4]] : down ? [rp[0], rp[1], rp[2], rp[2]] : [rp[1], rp[2], rp[3], rp[3]];
+        needle ? spray(x, y, tone) : frond ? frondRib(x, y, tone) : leaf(x, y, tone);
+      }
+      if (!needle && r() < 0.6) put(Math.round(cx), Math.round(cy - 2), rp[4]);   // a sunlit tip on the crown of the bunch
+    }
     if (style === 'blossom') { const B = BLOSSOM[wood]; for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; put(x, y - 1, B[1]); put(x - 1, y, B[1]); put(x + 1, y, B[0]); put(x, y + 1, B[0]); put(x, y, B[2]); } }
     if (style === 'glow') { const g = mix(rp[4], [255, 255, 255], 0.5); for (let k = 0; k < 6; k++) put((r() * 16) | 0, (r() * 16) | 0, g); }
     if (style === 'shard') for (let k = 0; k < 5; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; put(x, y, [230, 250, 255, 255]); put(x, y + 1, rp[3]); put(x, y + 2, rp[2]); }

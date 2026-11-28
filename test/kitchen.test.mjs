@@ -261,3 +261,15 @@ test('dynamic dishes: recipes, gold amplifies within caps, home aura lends abili
   for (const k of ['tomato_soup', 'carbonara', 'cheeseburger', 'shepherds_pie_portion', 'burger_platter_burger_0'.replace('_0', '')]) assert.ok(B[k] >= 1800 && B[k] < 2000, k);
   assert.ok(B.burger_platter_0 >= 30200 && ITEMS[B.burger_platter_0].isBlock);
 });
+
+test('placed dishes keep their profile; wild crops chooser', () => {
+  assert.ok(B.placed_hamburger >= 30260 && BLOCKS[B.placed_hamburger].placedDish === 'hamburger');
+  const world = new FakeWorld();
+  world.set(0, 5, 0, B.stone);
+  const be = { stack: null }; const game = { world, player: { sneak: true, food: 5, consumeHeld() {}, held() {} }, blockEntity: () => be, audio: {}, events: { emit() {} } };
+  const food = { v: 1, name: 'hamburger', nutrition: 8, saturation: 6, effects: [], toxicity: 0, cures: 0 };
+  assert.ok(K.placeDish(game, { x: 0, y: 5, z: 0, n: [0, 1, 0] }, { id: B.hamburger, n: 1, food }));
+  assert.equal(world.get(0, 6, 0), B.placed_hamburger);
+  assert.ok(K.plateUse({ game, x: 0, y: 6, z: 0 }) && game.player.food >= 13 && world.get(0, 6, 0) === 0);
+  assert.equal(K.wildCropAt(0.8, 0.5, 'grass', false, () => 0), 'tomatoes_3');
+});

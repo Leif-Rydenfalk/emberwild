@@ -7,6 +7,7 @@ import { pooled } from './render.js';
 import { BLOCKS } from '../blocks.js';
 import { BUS, BED_LIFT } from '../audio.js';
 import { Portals } from './portals.js';
+import { Scatter } from './scatter.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -59,7 +60,7 @@ export class Ambience {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
     this.env = { dim: 0, x: 0, y: 64, z: 0, exposed: true, open: 1, cave: 0, biome: 'plains', temp: 0.5, h: 64, coast: 0, river: 0, day: 1, time: 6000, rain: 0, thunder: 0, snow: false, dry: false, under: false, deep: 0, speed: 0 };
     this.src = []; for (let c = 0; c < NCAT; c++) this.src.push({ n: 0, sx: 0, sy: 0, sz: 0, w: 0, x: 0, y: 0, z: 0, pts: [] });
-    this.portals = new Portals(); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
+    this.portals = new Portals(); this.scatter = new Scatter(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
     this.timers = { bird: 3, owl: 20, insect: 4, cicada: 15, frog: 8, rustle: 6, wave: 5, lap: 4, drip: 4, rumble: 45, moan: 70, heart: 8, ember: 20, voidw: 12, crystal: 10, thunder: 25, bubble: 2, whisper: 30 };
   }
   catId(id) {
@@ -136,6 +137,7 @@ export class Ambience {
       } catch { /* the generator may not be ready */ }
     }
     if (e.dim !== 0) { e.biome = e.dim === 1 ? 'ember' : 'void'; e.coast = 0; e.river = 0; }
+    if (e.dim === 1 && this.ticks % 40 === 1) { try { e.embBiome = game.gen?.column?.(Math.floor(pos.x), Math.floor(pos.z))?.biome || null; } catch { e.embBiome = null; } }
     const depth = (e.h ?? SEA) - pos.y;
     e.cave = e.dim === 0 ? (!e.exposed && e.open < 0.4 ? clamp((depth - 3) / 10) : 0) : e.dim === 1 ? 0.35 : 0;
     e.day = game.daylight ?? 1; e.time = game.time ?? 6000;
@@ -285,7 +287,8 @@ export class Ambience {
     const surface = e.dim === 0 && e.cave < 0.3 && !e.under, forest = (FOREST[e.biome] || 0) * (1 + this.src[CAT.LEAVES].w);
     if (this.due('bird', dt, 18, 45) && surface && e.rain < 0.3 && e.day > 0.5 && e.deep < 0.15 && R() < Math.min(1, forest)) this.birdSample();
     if (this.due('thunder', dt, 30, 80) && e.dim === 0 && e.thunder > 0.5) this.thunder(this.around(104, 260), true);
-    for (const s of this.layerShots || []) if (R() < s.rate * dt) this.layerShot(s);
+    try { this.scatter.tick(this.A.game || game, dt, this.gust); } catch (err) { if (!this.scatErr) { this.scatErr = true; console.error('audio scatter', err); } }
+    for (const s of this.layerShots || []) if ((s.outdoor ? (e.reach ?? 1) : 1) > 0.02 && R() < s.rate * dt) this.layerShot(s);
     // flying past terrain or trees: a whoosh, brighter and higher the faster you go
     const ac = this.A.acoustic;
     if (e.speed > 0.5 && ac && ac.near < 3.5 && this.A.now() > (this.whooshAt || 0)) { this.whooshAt = this.A.now() + 0.7; this.layerShot({ sample: 'whoosh', vol: Math.min(0.22, 0.06 + e.speed * 0.06), rateMul: 0.8 + Math.min(1, e.speed * 0.25), dist: [1.5, 3], up: [-1, 1] }); }

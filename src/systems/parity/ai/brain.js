@@ -89,6 +89,7 @@ function wander(c, e, rad = 10, spd = 1) {
 // ---------------------------------------------------------------- shared hostile core
 function targetFor(c, e, range) {
   const g = c.game, p = g.player, now = g.ticks || 0;
+  if (e.allied > now) return null;                       // an evil home's monsters are the owner's side (ai/home.js)
   if (sees(g, e, range)) { remember(e, p.pos.x, p.pos.y, p.pos.z, now); return 'seen'; }
   const s = heard(g, e); if (s) remember(e, s.x, s.y, s.z, now);
   if (e.mem && now - e.mem.t < BRAIN.memory) return 'remembered';
@@ -96,7 +97,7 @@ function targetFor(c, e, range) {
 }
 function melee(c, e, reach = 1.6 + (e.def.w || 0.6) / 2) {
   const p = c.game.player;
-  if (c.dist < reach && e.ai.cd === 0 && Math.abs(c.dy) < 2) { p.hurt(e.def.damage + (e.fx?.damageAdd?.(e.def.damage) || 0), e.def.display, e.pos, e); e.ai.cd = 20; e.attackAnim = 8; /* classic timing for everyone (frenzied only never retreats) */ if (e.def.onHit) hitFx(p, e.def.onHit, (g.rules?.difficulty ?? g.difficulty ?? 'normal')); }
+  if (c.dist < reach && e.ai.cd === 0 && Math.abs(c.dy) < 2) { p.hurt(e.def.damage + (e.fx?.damageAdd?.(e.def.damage) || 0), e.def.display, e.pos, e); e.ai.cd = 20; e.attackAnim = 8; /* classic timing for everyone (frenzied only never retreats) */ if (e.def.onHit) hitFx(p, e.def.onHit, (c.game.rules?.difficulty ?? c.game.difficulty ?? 'normal')); }
 }
 function search(c, e, spd = 1) {
   const m = e.mem; if (!m) return null;

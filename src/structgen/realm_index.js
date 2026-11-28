@@ -11,11 +11,12 @@ import { TABLES, CLASSIC_KINDS } from './loot.js';
 import { planBastion } from './realm_bastion.js';
 import { planEmberFortress, planEmberFossil } from './realm_fortress.js';
 import { planVoidCity } from './realm_void.js';
+import { planEmberBoneyard } from './realm_horror.js';
 
-Object.assign(PLANNERS, { bastion: planBastion, ember_fortress: planEmberFortress, ember_fossil: planEmberFossil, void_city: planVoidCity });
-export const REALM_KINDS = new Set(['bastion', 'ember_fortress', 'ember_fossil', 'void_city']);
+Object.assign(PLANNERS, { bastion: planBastion, ember_fortress: planEmberFortress, ember_fossil: planEmberFossil, void_city: planVoidCity, ember_boneyard: planEmberBoneyard });
+export const REALM_KINDS = new Set(['bastion', 'ember_fortress', 'ember_fossil', 'void_city', 'ember_boneyard']);
 // largest extent (blocks from the site centre) a realm plan writes (test/saga.test.mjs keeps it honest)
-export const REALM_FOOT = { bastion: 40, ember_fortress: 46, ember_fossil: 10, void_city: 64 };
+export const REALM_FOOT = { bastion: 40, ember_fortress: 46, ember_fossil: 10, void_city: 64, ember_boneyard: 24 };
 
 const P = (rolls, entries, empty = 0) => ({ rolls, entries, empty });
 // classic Java 1.20 tables; our names: netherite = embersteel, ancient debris = buried slag, diamond = skycrystal,

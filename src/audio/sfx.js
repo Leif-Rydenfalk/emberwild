@@ -103,6 +103,11 @@ export const SFX = {
     A.noise(v, t + 0.3, { type: 'bandpass', f: 1500, q: 1, dur: 1, grains: 8, gap: 0.1, g: 0.2 });
     A.done(v);
   },
+  // the ghast's charge: a rough, rising shriek over a swelling fire-breath, then the fireball's whoomph
+  ghast_charge: (A, o) => { const v = A.voice(2, o.pos, 60, 0.4); if (!v) return; const t = v.t;
+    A.osc(v, t, { f: 380, mid: [900, 0.7], to: 1250, dur: 0.9, w: SAW, form: [[1100, 5], [2600, 3]], am: [31, 0.5], att: 0.15, g: 0.3 });
+    A.noise(v, t, { type: 'bandpass', f: 1400, q: 0.8, dur: 0.95, att: 0.5, buf: 'pink', g: 0.22 });
+    A.osc(v, t + 0.85, { f: 110, to: 45, dur: 0.4, w: SIN, g: 0.35 }); A.done(v); },
   fuse: (A, o) => { const v = A.voice(1, o.pos, 24, 0.35); if (!v) return; A.noise(v, v.t, { type: 'highpass', f: 3500, q: 0.6, dur: 1.1, att: 0.05, am: [22, 0.4], g: 0.35 }); A.done(v); },
   portal: (A, o) => {
     const v = A.voice(1, o.pos, 32, 0.32); if (!v) return;
@@ -301,6 +306,7 @@ export const SAMPLED = {
   gulp: () => L([['drink_gulp', 0.86, 1], ['eat_swallow', 0.7, 0.4, 0.05]], 0.24, { lp: 5000 }),
   burp: () => L([['eat_swallow', 0.85, 1]], 0.18),
   fuse: () => L([['fx_fuse', 1, 1]], 0.18),
+  ghast_charge: () => L([['whoosh', 0.55, 0.9], ['wolf', 1.7, 0.5, 0.15], ['hit_heavy', 0.45, 0.8, 0.8]], 0.3),
   shoot: () => L([['whoosh', 0.8, 1], ['creak', 0.6, 0.35], ['hit_heavy', 0.5, 0.35]], 0.28),   // a bassy twang: the release, the bow wood, a low body
   boss: () => L([['fx_horn', 0.7, 1]], 0.3, { maxD: 200 }),
   raidhorn: () => L([['fx_horn', 1, 1]], 0.32),

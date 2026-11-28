@@ -40,6 +40,7 @@ export function planHomestead(site, T, seed) {
   if (occ.test(bb)) {
     occ.add(bb, 'field');
     plan.op(bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1, c => c.cols(bb.x0, bb.z0, bb.x1, bb.z1, (x, z) => {
+      if (c.wet(x, z)) return;   // nature first
       const g = c.ground(x, z), edge = x === bb.x0 || x === bb.x1 || z === bb.z0 || z === bb.z1;
       for (let q = g + 1; q <= g + 3; q++) c.set(x, q, z, 0);
       if (edge) { if (((x + z) & 1) === 0 || living) c.set(x, g + 1, z, burned ? 0 : P.W.fence); return; }

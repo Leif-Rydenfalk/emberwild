@@ -53,7 +53,7 @@ export function layout2d(B, env) {
   const set = (x, z, v) => { const k = idx(x, z); if (k >= 0) mask[k] = v; };
   // the land sampled every 4 blocks, bilinear in between (the planner's main cost on real terrain is the samples);
   // water where a sample is wet, refined at 1 block along wet/dry edges
-  const ST = 4, NS = Math.ceil(N / ST) + 1, hs = new Float32Array(NS * NS), ws2 = new Uint8Array(NS * NS);
+  const ST = 2, NS = Math.ceil(N / ST) + 1, hs = new Float32Array(NS * NS), ws2 = new Uint8Array(NS * NS);
   for (let j = 0; j < NS; j++) for (let i = 0; i < NS; i++) { const x = x0 + i * ST, z = z0 + j * ST, g = env.height(x, z), w = env.water ? env.water(x, z) : -1e9; hs[j * NS + i] = g; ws2[j * NS + i] = w > g ? 1 : 0; }
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const fi = i / ST, fj = j / ST, a0 = Math.floor(fi), b0 = Math.floor(fj), u = fi - a0, v = fj - b0, a1 = Math.min(NS - 1, a0 + 1), b1 = Math.min(NS - 1, b0 + 1);

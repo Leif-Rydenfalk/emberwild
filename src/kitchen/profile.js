@@ -12,7 +12,7 @@ export const DIM = 0.75;                                   // each extra unit of
 export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
 export const MAX_PORTIONS = 12;
 // precious ingredients and a powerful home amplify a dish, within caps so no meal beats a flask-sized dose
-export const AMP = { cap: 0.9, home: 0.45, homeMin: 0.15, maxLevel: 2, maxTicks: 6000 };
+export const AMP = { dur: 5, cap: 0.9, home: 0.45, homeMin: 0.15, maxLevel: 2, maxTicks: 6000 };
 const WATER_COL = [96, 120, 140];
 const CHAR_COL = [34, 26, 20];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -134,7 +134,7 @@ export function computeProfile(stacks, opts = {}) {
   else name = 'slush';
   // eating: aspects -> tiny effects; poison -> mild poisoning and hunger
   const effects = aspectsToEffects(aspPer, { skip: ['binding', 'cleanse'] });
-  for (const e of effects) { e.level = Math.min(e.level, AMP.maxLevel); e.ticks = Math.min(e.ticks, AMP.maxTicks); if (homeKinds.length && homeKinds.some(k => ASPECTS[k]?.fx?.[0] === e.key)) e.chance = Math.max(e.chance, 0.7); }
+  for (const e of effects) { e.level = Math.min(e.level, AMP.maxLevel); e.ticks = Math.min(Math.round(e.ticks * AMP.dur), AMP.maxTicks); if (homeKinds.length && homeKinds.some(k => ASPECTS[k]?.fx?.[0] === e.key)) e.chance = Math.max(e.chance, 0.7); }
   const toxicity = +(aspPer.poison || 0).toFixed(3);
   if (toxicity > 0.08) effects.push({ key: 'hunger', level: 1, ticks: Math.round(200 + toxicity * 600), chance: +Math.min(0.9, toxicity * 1.2).toFixed(3) });
   if (opts.recipe?.effects) for (const e of opts.recipe.effects) effects.push({ key: e.key, level: e.level || 1, ticks: Math.round(e.ticks * clamp(nutF / (e.base || 6), 0.6, 1.3)), chance: 1 });

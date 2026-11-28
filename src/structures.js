@@ -345,6 +345,13 @@ export class Structures {
         const s = { type: 'ember_fossil', kind: 'ember_fossil', x: fx, z: fz, y: 34 + Math.floor(this.h(gx, 85, gz) * 24), r: 8, foot: REALM_FOOT.ember_fossil, id: (gx * 2903 + gz * 6007 + 11) | 0 };
         if (s.x + 9 >= x0 && s.x - 9 <= x1 && s.z + 9 >= z0 && s.z - 9 <= z1) out.push(s);
       }
+      const HS = 56;    // the boneyards: fields of the war's dead, denser where the region's evil is higher
+      for (let gx = Math.floor((x0 - 26) / HS); gx <= Math.floor((x1 + 26) / HS); gx++) for (let gz = Math.floor((z0 - 26) / HS); gz <= Math.floor((z1 + 26) / HS); gz++) {
+        const ev = this.h(Math.floor(gx / 5), 91, Math.floor(gz / 5)) * 0.6 + this.h(gx, 92, gz) * 0.4;   // evil level of the district (slow noise + local)
+        if (this.h(gx, 93, gz) > 0.25 + ev * 0.5 || (gx === 0 && gz === 0)) continue;
+        const s = { type: 'ember_boneyard', kind: 'ember_boneyard', x: gx * HS + 12 + Math.floor(this.h(gx, 94, gz) * (HS - 24)), z: gz * HS + 12 + Math.floor(this.h(gx, 95, gz) * (HS - 24)), y: 58, r: 22, foot: 24, evil: ev, id: (gx * 4409 + gz * 3181 + 13) | 0 };
+        if (s.x + 25 >= x0 && s.x - 25 <= x1 && s.z + 25 >= z0 && s.z - 25 <= z1) out.push(s);
+      }
       for (const r of realmSeatsNear(this, 1, x0, z0, x1, z1)) out.push(r);   // the Gilded Hoard and the Ash Vale ossuary
     } else if (dim === 2) {
       const VS = 1100;  // drifting ships
@@ -937,6 +944,7 @@ Object.assign(Structures.prototype, {
       const dry = c.water < 0 && c.h > SEA + 1;
       if (S.where === 'land') {
         if (!dry || c.river < 5 || c.road || c.mtn > 0.4 || g._slope(x, z, c.h) > (S.flat ? 1 : 2) || this.settlementNear(x, z, S.r + 60)) continue;
+        { let wet = false; for (let k = 0; k < 16 && !wet; k++) for (const f of [0.35, 0.7, 1]) { const w = g.col(Math.round(x + Math.cos(k * 0.3927) * S.r * f), Math.round(z + Math.sin(k * 0.3927) * S.r * f)); if (w.water > w.h) { wet = true; break; } } if (wet) continue; }   // nature first: dry footprint only
         if (S.flat) { let mn = 1e9, mx = -1e9; for (const [a, b] of [[-S.r, -S.r], [S.r, -S.r], [-S.r, S.r], [S.r, S.r]]) { const hh = g.col(x + a, z + b).h; mn = Math.min(mn, hh); mx = Math.max(mx, hh); } if (mx - mn > 10) continue; }
       } else if (S.where === 'under') { if (!dry || c.h < SEA + 6) continue; }
       else if (S.where === 'coast') { if (!(isBeach(bn) || (isOcean(bn) && !isDeep(bn) && c.h > SEA - 22))) continue; }
@@ -976,6 +984,7 @@ Object.assign(Structures.prototype, {
     const g = this.gen;
     let mn = 1e9, mx = -1e9, ring = 0;
     for (const [a, b] of [[-26, -26], [26, -26], [-26, 26], [26, 26], [0, 0], [0, 26], [26, 0], [0, -26], [-26, 0], [-13, -13], [13, 13], [13, -13], [-13, 13]]) { const h = g.col(x + a, z + b).h; mn = Math.min(mn, h); mx = Math.max(mx, h); if (g.col(x + a, z + b).water >= 0) return null; }
+    for (let k = 0; k < 24; k++) { const w = g.col(Math.round(x + Math.cos(k * 0.2618) * 40), Math.round(z + Math.sin(k * 0.2618) * 40)); if (w.water > w.h) return null; }
     if (mx - mn > 12) return null;
     for (let k = 0; k < 8; k++) { const a = k / 8 * 6.283; ring += g.col(Math.round(x + Math.cos(a) * 60), Math.round(z + Math.sin(a) * 60)).h; }
     const prom = c.h - ring / 8;

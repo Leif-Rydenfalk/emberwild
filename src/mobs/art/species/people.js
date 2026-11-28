@@ -1,6 +1,6 @@
 // People: hearthfolk (profession outfits), the wayfarer, the sworn, the bellward, the raider bands, the empire
 // casters, the hagglers of the Ember Realm. Our own faces: brows, a soft nose, eyes with a glint.
-import { part, pivot, P, Pa, biped, eyes, edge, tone, band, hex, mix, shade, feet, all } from '../kit.js';
+import { part, pivot, P, Pa, biped, eyes, edge, tone, band, hex, mix, shade, feet, all, faceLit } from '../kit.js';
 
 const S = {};
 const def = (id, o) => (S[id] = Object.assign({ id }, o));
@@ -18,20 +18,33 @@ function hair(net, c, style = 0) {
   net.rect('nz', 0, 0, net.W, 1, c);
   if (style === 3) net.rect('pz', 3, 4, 2, 2, dk);
 }
-// a person's face on an 8x8 head: brows, eyes with a glint, cheeks, mouth (and a beard)
+// a person's face on an 8x8 head (classic read: a brow line, eyes with a glint, a big nose as its own part, a mouth).
+// L.grim (raider bands): a heavy unibrow, a frown, hollow cheeks. Every face gets a lit floor (faceLit) so it is never
+// a black box with two eyes at night; the grim keep theirs low (L.faceLit).
 function personFace(L) {
   return net => {
     hair(net, L.hair, L.hairStyle);
-    eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 2, white: '#f4f0ea', iris: L.eye || '#3a5a2a', pupil: null, glow: L.glowEye, brow: L.brow || shade(hex(L.hair || '#3a2a1a'), 0.7) });
-    net.mirror('nz', 3, 5, 1, 1, mix(hex(L.skin), hex('#e07a6a'), 0.35));
-    net.crect('nz', 0, 6, 2, 1, shade(hex(L.skin), 0.62));
+    const skin = hex(L.skin), dk = shade(skin, 0.6), browC = hex(L.brow || shade(hex(L.hair || '#3a2a1a'), 0.7));
+    if (L.grim) {
+      net.rect('nz', 1, 2, 6, 1, browC); net.fp('nz', 3, 3, browC); net.fp('nz', 4, 3, browC);   // one heavy brow, knotted over the nose
+      eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 2, white: L.eyeWhite || '#d8d0c8', iris: L.eye || '#1a1a1a', pupil: null, glow: L.glowEye });
+      net.fp('nz', 1, 4, dk); net.fp('nz', 6, 4, dk);   // hollow cheeks
+      net.crect('nz', 0, 6, 2, 1, dk); net.mirror('nz', 1.5, 7, 1, 1, dk);   // a frown: the corners hang lower than the middle
+    } else {
+      net.rect('nz', 1, 2, 6, 1, mix(skin, browC, 0.55));   // the soft brow line of the classic villager
+      eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 2, white: '#f4f0ea', iris: L.eye || '#3a5a2a', pupil: null, glow: L.glowEye });
+      net.mirror('nz', 3, 5, 1, 1, mix(skin, hex('#e07a6a'), 0.25));
+      net.crect('nz', 0, 6, 2, 1, dk);
+    }
     if (L.beard) { net.rect('nz', 1, 5, 6, 3, hex(L.beard)); net.crect('nz', 0, 6, 2, 1, shade(hex(L.beard), 0.6)); for (const f of ['px', 'nx']) net.rect(f, f === 'px' ? net.f[f].w - 3 : 0, 4, 3, 4, hex(L.beard)); }
     if (L.specs) { net.mirror('nz', 2, 3, 3, 1, hex('#3a2a1a')); }
     if (L.patch) net.rect('nz', 1, 2, 3, 2, hex('#1a1414'));
-    if (L.scar) net.rect('nz', 5, 2, 1, 3, mix(hex(L.skin), hex('#e8d8c8'), 0.6));
+    if (L.scar) net.rect('nz', 5, 2, 1, 3, mix(skin, hex('#e8d8c8'), 0.6));
+    faceLit(net, L.faceLit ?? 0.22);
   };
 }
-const nose = (skin, h = 3) => part('nose', 'head', [0, 3, -4], [2, h, 2], [0, -0.5, -1], P({ c: skin, kind: 'skin' }, net => { net.crect('nz', 0, h - 1, 2, 1, shade(hex(skin), 0.85)); }));
+// the big nose: h tall, d deep, hanging from between the eyes to the mouth (classic 2x4x2; the raiders' longer)
+const nose = (skin, h = 4, d = 2, lit = 0.22) => part('nose', 'head', [0, 3, -4], [2, h, d], [0, -0.5, -d / 2], P({ c: skin, kind: 'skin' }, net => { net.crect('nz', 0, h - 1, 2, 1, shade(hex(skin), 0.85)); faceLit(net, lit); }));
 
 // ---------- hearthfolk: one body, sixteen outfits ----------
 const SKIN = ['#f0c8a8', '#d8a07a', '#b07850', '#8a5a3a', '#5e3e2a', '#e8b890'];
@@ -66,15 +79,17 @@ function folkParts(L) {
   const skirt = P({ c: O.robe, kind: 'cloth' }, net => { band(net, -1, 1, O.trim); if (O.apron) net.crect('nz', 0, 0, 6, net.H - 1, hex(O.apron)); });
   const sleeve = P({ c: O.robe, kind: 'cloth' }, net => { for (const f of ['px', 'nx']) net.rect(f, 0, 0, 4, 4, hex(L.skin)); });
   const Lf = Object.assign({}, L, { specs: O.specs || L.specs, patch: O.patch });
-  const ps = biped({ bd: 6, noArms: true,
+  // shorter than the classic 32 px (Leif: "make villagers shorter and less creepy"): legs 10, body 11, head 8
+  const LH = 10, BH = 11;
+  const ps = biped({ bd: 6, noArms: true, lh: LH, bh: BH,
     leg: P({ c: L.pants, kind: 'cloth' }, feet('#2a1e14', 2)),
     body: tunic,
     head: P({ c: L.skin, kind: 'skin' }, personFace(Lf)) });
   const hat = (n, at, box, off, c, { paint, kind } = {}) => part(n, 'hat', at, box, off, P({ c, kind: 'cloth' }, paint), { show: L2 => (OUTFIT[L2.outfit] || {}).hat === kind });
   ps.push(
-    part('robe', null, [0, 12, 0], [8.6, 7, 6.6], [0, -3.5, 0], skirt),
-    part('folded', null, [0, 20, -3], [12, 4, 4], [0, -2, -1], sleeve, { rot: [-0.25, 0, 0] }),
-    nose(L.skin, 3),
+    part('robe', null, [0, LH, 0], [8.6, 7, 6.6], [0, -3.5, 0], skirt),
+    part('folded', null, [0, LH + BH - 3, -3], [12, 4, 4], [0, -2, -1], sleeve, { rot: [-0.25, 0, 0] }),
+    nose(L.skin, 4),
     pivot('hat', 'head', [0, 8, 0]),
     hat('brim', [0, 0, 0], [12, 1, 12], [0, 0, 0], O.hatC || '#d8c060', { kind: 'brim' }),
     hat('crown', [0, 0, 0], [8, 3, 8], [0, 1.5, 0], O.hatC || '#d8c060', { kind: 'brim', paint: net => O.band && band(net, -1, 1, O.band) }),
@@ -88,19 +103,19 @@ function folkParts(L) {
 }
 const PROFS = Object.keys(OUTFIT);
 def('hearthfolk', {
-  variants: 12, outfits: PROFS, folk: true,
+  variants: 12, outfits: PROFS, folk: true, scale: 0.92,
   look: (v, r, outfit) => ({ shirt: ['#e0d4bc', '#d8cfc0', '#e8dcc4'][v % 3], pants: ['#3a3a4a', '#4a3a2a', '#2e3a2e', '#3a2e2a'][v % 4], skin: SKIN[v % 6], hair: HAIR[(v * 5 + 1) % 6], hairStyle: [0, 1, 0, 3, 2, 0][Math.floor(v / 2) % 6], eye: ['#3a6a2a', '#5a3a1a', '#3a5a8a', '#2a2a2a'][v % 4], beard: v % 5 === 4 ? HAIR[(v * 5 + 1) % 6] : null, outfit }),
   parts: folkParts,
 });
 def('wayfarer', {   // the wandering trader: a blue hooded cloak, a pack
-  variants: 6,
+  variants: 6, scale: 0.92,
   look: v => ({ shirt: '#e0d4bc', pants: '#2a2a3a', skin: SKIN[(v + 2) % 6], hair: HAIR[v % 6], eye: '#3a6a2a', outfit: '' }),
   parts(L) {
     const cloak = P({ c: '#2a4a8a', kind: 'cloth' }, net => { band(net, 0, 1, '#d8c060'); net.crect('nz', 0, 0, 2, net.H, hex('#d8c060')); });
     const ps = folkParts(L).filter(p => !['hat', 'brim', 'crown', 'bucket', 'bucketBrim', 'cap', 'mitre', 'feather'].includes(p.n));
     for (const p of ps) if (p.n === 'body' || p.n === 'robe' || p.n === 'folded') p.paint = cloak;
     ps.push(part('hood', 'head', [0, 0, 0.5], [9, 9, 9], [0, 4.5, 0], P({ c: '#2a4a8a', kind: 'cloth' }, net => { net.rect('nz', 1, 1, 7, 8, T); band(net, -1, 1, '#d8c060'); })),
-      part('pack', null, [0, 18, 3], [7, 8, 3], [0, 0, 1.5], P({ c: '#7a5228', kind: 'hide' }, net => band(net, 2, 1, '#4a2e14'))));
+      part('pack', null, [0, 16, 3], [7, 8, 3], [0, 0, 1.5], P({ c: '#7a5228', kind: 'hide' }, net => band(net, 2, 1, '#4a2e14'))));
     return ps;
   },
 });
@@ -112,7 +127,7 @@ def('sworn', {   // a follower: tabard over mail, a gold band, a blade
     const ps = biped({ leg: P({ c: '#3a3028', kind: 'cloth' }, feet('#2a1e14', 3)), arm: P({ c: '#4a5a6a', kind: 'cloth' }, net => band(net, -2, 2, L.skin)),
       body: P({ c: '#8a8a94', kind: 'metal' }, net => { net.crect('nz', 0, 0, 6, 10, hex('#8a2a2a')); net.crect('nz', 0, 2, 2, 4, hex('#d8c060')); net.crect('pz', 0, 0, 6, 10, hex('#8a2a2a')); band(net, 9, 1, '#4a2e14'); }),
       head: P({ c: L.skin, kind: 'skin' }, all(personFace(L), net => band(net, 1, 1, '#d8c060'))) });
-    ps.push(nose(L.skin, 2), part('blade', 'armL', [0, -8, -1], [1, 1.5, 12], [0, 0, -5], P({ c: '#c8ccd4', kind: 'metal' })), part('hilt', 'blade', [0, 0, 0], [3, 1, 1], [0, 0, 0], P({ c: '#d8c060', kind: 'metal' })));
+    ps.push(nose(L.skin, 3), part('blade', 'armL', [0, -8, -1], [1, 1.5, 12], [0, 0, -5], P({ c: '#c8ccd4', kind: 'metal' })), part('hilt', 'blade', [0, 0, 0], [3, 1, 1], [0, 0, 0], P({ c: '#d8c060', kind: 'metal' })));
     void mail;
     return ps;
   },
@@ -136,12 +151,12 @@ const GREY = '#7a8a8a';
 function raider(id, o) {
   def(id, {
     variants: 3,
-    look: v => Object.assign({ skin: [GREY, '#6a7a7a', '#8a9494'][v], hair: ['#1a1a1a', '#2a2420', '#3a3a3a'][v], eye: o.eye || '#2a2a2a', brow: '#1a1a1a', glowEye: o.glowEye, scar: v === 1 }, o),
+    look: v => Object.assign({ skin: [GREY, '#6a7a7a', '#8a9494'][v], hair: ['#1a1a1a', '#2a2420', '#3a3a3a'][v], eye: o.eye || '#2a2a2a', brow: '#141414', glowEye: o.glowEye, scar: v === 1, grim: true, faceLit: 0.1 }, o),
     parts(L) {
       const coat = P({ c: L.shirt, kind: o.mail ? 'metal' : 'hide' }, net => { band(net, 8, 1, '#2a1e14'); net.crect('nz', 0, 8, 2, 1, hex('#a89060')); if (L.sash) { for (let k = 0; k < 8; k++) net.fp('nz', k, k + 1, hex(L.sash)); } });
       const ps = biped({ noArms: o.folded, leg: P({ c: L.pants, kind: 'cloth' }, feet('#1a1410', 3)), arm: P({ c: L.armc || L.shirt, kind: 'hide' }, net => band(net, -2, 2, L.skin)), body: coat,
         head: P({ c: L.skin, kind: 'skin' }, personFace(Object.assign({}, L, { hair: L.hood ? null : L.hair }))) });
-      ps.push(nose(L.skin, 4));
+      ps.push(nose(L.skin, 5, 3, 0.1));   // the long raider nose
       if (o.robe) ps.push(part('robe', null, [0, 12, 0], [8.6, 10, 4.6], [0, -4, 0], P({ c: L.shirt, kind: 'cloth' }, net => { band(net, -1, 1, L.trim || '#d8c070'); net.crect('nz', 0, 0, 2, net.H, hex(L.trim || '#d8c070')); })));
       if (o.folded) ps.push(part('folded', null, [0, 20, -2.5], [12, 4, 4], [0, -2, -1], P({ c: L.armc || L.shirt, kind: 'cloth' }, net => { for (const f of ['px', 'nx']) net.rect(f, 0, 0, 4, 4, hex(L.skin)); }), { rot: [-0.2, 0, 0] }));
       if (L.hood) ps.push(part('hood', 'head', [0, 0, 0.5], [9, 9, 9], [0, 4.5, 0], P({ c: L.hood, kind: 'cloth' }, net => { net.rect('nz', 1, 2, 7, 7, T); })));
@@ -176,7 +191,7 @@ def('bog_crone', {
   parts(L) {
     const robe = P({ c: L.robe, kind: 'cloth' }, net => { band(net, -1, 1, L.trim); band(net, 7, 1, L.trim); net.crect('nz', 0, 0, 2, net.H, shade(hex(L.robe), 0.75)); });
     const ps = biped({ noArms: true, bd: 5, leg: P({ c: L.robe, kind: 'cloth' }, feet('#1a1410', 2)), body: robe,
-      head: P({ c: L.skin, kind: 'skin' }, all(personFace(Object.assign({}, L, { hairStyle: 1 })), net => { net.fp('nz', 2, 6, shade(hex(L.skin), 0.7)); })) });
+      head: P({ c: L.skin, kind: 'skin' }, all(personFace(Object.assign({}, L, { hairStyle: 1, grim: true, faceLit: 0.12, eyeWhite: '#c8c8a8', glowEye: true })), net => { net.fp('nz', 2, 6, shade(hex(L.skin), 0.7)); })) });
     ps.push(
       part('robe', null, [0, 12, 0], [8.6, 10, 5.6], [0, -4, 0], robe),
       part('folded', null, [0, 20, -2.5], [12, 4, 4], [0, -2, -1], P({ c: L.robe, kind: 'cloth' }, net => { for (const f of ['px', 'nx']) net.rect(f, 0, 0, 4, 4, hex(L.skin)); }), { rot: [-0.2, 0, 0] }),
@@ -223,7 +238,7 @@ function haggler(id, o) {
       const skin = (x, $a) => Pa($a, Object.assign({ c: L.skin, kind: o.rot ? 'rot' : 'skin', patches: L.rot ? { c: L.rot, n: 3, size: 1.5 } : null }, x));
       const ps = biped({ leg: P({ c: L.pants, kind: 'hide' }, feet('#2a1a10', 2)), arm: skin({}),
         body: P({ c: L.shirt, kind: o.armor ? 'metal' : 'hide' }, net => { band(net, 9, 1, L.trim); if (L.trim) net.crect('nz', 0, 2, 2, 2, hex(L.trim)); }),
-        head: skin({}, net => { eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 4, white: L.eyeWhite || '#f0e8d8', iris: L.eye, glow: !!o.glowEye }); net.crect('nz', 0, 7, 6, 1, shade(hex(L.skin), 0.6)); }) }).map(p => p.n === 'head' ? Object.assign(p, { box: [10, 8, 8] }) : p);
+        head: skin({}, net => { const dk = shade(hex(L.skin), 0.5); if (o.armor || o.rot) { net.rect('nz', 1, 2, 8, 1, dk); net.mirror('nz', 1, 3, 1, 1, dk); } eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 4, white: L.eyeWhite || '#f0e8d8', iris: L.eye, glow: !!o.glowEye }); if (o.armor || o.rot) { net.crect('nz', 0, 6, 4, 1, dk); net.mirror('nz', 2.5, 7, 1, 1, dk); } else net.crect('nz', 0, 7, 6, 1, shade(hex(L.skin), 0.6)); }) }).map(p => p.n === 'head' ? Object.assign(p, { box: [10, 8, 8] }) : p);
       ps.push(
         part('snout', 'head', [0, 3, -4], [4, 3, 1.5], [0, 0, -0.75], skin({}, net => net.mirror('nz', 0.5, 1, 1, 1, hex('#3a1a10')))),
         part('tuskR', 'head', [-2.5, 1, -4], [1, 2, 1], [0, 1, -0.5], P({ c: '#f0e0c0', kind: 'bone' })),

@@ -158,3 +158,68 @@ test('elites: crown, warm glow, pennant; drawn on their own', () => {
   for (let f = 0; f < 60; f++) w.anim(we, f / 60, null, 1);
   assert.ok(w.crown, 'a crowned wolf'); assert.ok(w.inner.rotation.x > 0.3, 'sitting tips the body up');
 });
+
+test('arms: the risen reach forward (-z), a strike swings forward, a crossbow aims forward (Leif: "zombie arms are the wrong way")', () => {
+  const hand = (m, i) => { m.root.updateMatrixWorld(true); return new THREE.Vector3(0, -0.6, 0).applyMatrix4(m.arms[i].matrixWorld); };
+  for (const id of ['mirewalker', 'dune_walker', 'grave_knight', 'hollowed_folk']) {
+    const m = MOBS[id].model(1), e = { id: 1, type: id, def: MOBS[id], model: m, mesh: m.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, onGround: true };
+    m.anim(e, 1, null, 1);
+    const h = hand(m, 0); assert.ok(h.z < -0.4 && h.y > 1, `${id} holds its arms out in front: ${h.toArray().map(v => v.toFixed(2))}`);
+  }
+  const c = MOBS.cleaver.model(1), ce = { id: 2, type: 'cleaver', def: MOBS.cleaver, model: c, mesh: c.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, onGround: true, attackAnim: 3 };
+  c.anim(ce, 1, null, 1); c.anim(ce, 1.12, null, 1);
+  assert.ok(hand(c, 0).z < -0.3, 'a strike swings the arm forward and up');
+  const r = MOBS.reaver.model(1), re = { id: 3, type: 'reaver', def: MOBS.reaver, model: r, mesh: r.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, onGround: true };
+  r.bolt.visible = true; r.anim(re, 1, null, 1);
+  assert.ok(hand(r, 1).z < -0.4, 'the crossbow arm points forward');
+});
+
+test('faces: people and villagers carry a lit floor (never a black box at night); villagers are shorter and big-nosed', async () => {
+  const { Net } = await import('../src/mobs/art/paint.js');
+  const sp = ART.SPECIES.hearthfolk, bp = blueprint(sp, 0, 'farmer');
+  const head = bp.parts.find(p => p.n === 'head'), net = new Net(...head.box);
+  head.paint(net, () => 0.5, bp.L);
+  assert.ok(net.glow, 'the head net has a glow layer');
+  const F = net.f.nz; let lit = 0, tot = 0;
+  for (let v = 0; v < F.h; v++) for (let u = 0; u < F.w; u++) { tot++; const i = ((F.y + v) * net.w + F.x + u) * 4; if (net.glow[i] + net.glow[i + 1] + net.glow[i + 2] > 30) lit++; }
+  assert.ok(lit > tot * 0.9, `the face floor covers the face: ${lit}/${tot}`);
+  const nose = bp.parts.find(p => p.n === 'nose'); assert.ok(nose && nose.box[1] >= 4, 'a classic big nose');
+  // the top of the visible parts (hidden hats do not count)
+  const topOf = m => { m.root.updateMatrixWorld(true); let y = -9; m.root.traverse(o => { if (o.isMesh && o.geometry.attributes.position && o.parent?.visible !== false) { let vis = true; for (let p = o; p; p = p.parent) if (p.visible === false) vis = false; if (vis) { o.geometry.computeBoundingBox(); const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld); y = Math.max(y, b.max.y); } } }); return y; };
+  const top = topOf(MOBS.hearthfolk.model(1));
+  assert.ok(top < 1.8 && top > 1.5, 'villagers stand about 1.7 blocks, not 2: ' + top.toFixed(2));
+  assert.ok(topOf(MOBS.mirewalker.model(1)) > top, 'the risen tower over the folk');
+  // the risen have no smile: the mouth row is dark with corners dragged down
+  const rb = blueprint(ART.SPECIES.mirewalker, 0, ''), rh = rb.parts.find(p => p.n === 'head'), rn = new Net(...rh.box); rh.paint(rn, () => 0.5, rb.L);
+  const lum = (u, v) => { const c = rn.fget('nz', u, v); return c[0] + c[1] + c[2]; };
+  assert.ok(lum(1, 7) < lum(3, 7) && lum(6, 7) < lum(4, 7), 'mouth corners hang lower than the middle (a scowl, not a grin)');
+});
+
+test('ambient animation sounds: wing beats, tail swishes and armour ring as footfall events with a style; approaching hostiles call for a groan', async () => {
+  const { AMBIENT_STYLE, mobStep } = await import('../src/audio/voices.js');
+  const ev = [], game = { player: { pos: new THREE.Vector3(3, 0, 0) }, events: { emit: (n, o) => n === 'footfall' && ev.push(o) } };
+  const owl = MOBS.barn_owl.model(1), oe = { id: 5, type: 'barn_owl', def: MOBS.barn_owl, model: owl, mesh: owl.root, pos: new THREE.Vector3(0, 3, 0), vel: new THREE.Vector3(0, 0.1, 0), onGround: false, w: 0.4, h: 0.5 };
+  for (let f = 0; f < 120; f++) owl.anim(oe, f / 60, game, 1);
+  const flaps = ev.filter(o => o.style === 'flap'); assert.ok(flaps.length >= 3 && flaps.length <= 10, 'an owl in the air beats its wings audibly: ' + flaps.length);
+  ev.length = 0;
+  const wolf = MOBS.greymaw.model(1), we = { id: 6, type: 'greymaw', def: MOBS.greymaw, model: wolf, mesh: wolf.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, tamed: true };
+  for (let f = 0; f < 300; f++) wolf.anim(we, f / 60, game, 1);
+  assert.ok(ev.some(o => o.style === 'swish'), 'a standing wolf swishes its tail');
+  ev.length = 0;
+  const kn = MOBS.grave_knight.model(1), ke = { id: 7, type: 'grave_knight', def: MOBS.grave_knight, model: kn, mesh: kn.root, pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, w: 0.6, h: 1.95 };
+  for (let f = 0; f < 240; f++) { kn.root.position.x = f * 0.03; ke.pos.x = kn.root.position.x; kn.anim(ke, f / 60, game, 1); }
+  const steps = ev.filter(o => !o.style), clanks = ev.filter(o => o.style === 'clank');
+  assert.ok(steps.length >= 4 && clanks.length >= 2 && clanks.length <= steps.length, `plate rings with the steps: ${steps.length} steps, ${clanks.length} clanks`);
+  // approaching hostile: the groan call reaches game.audio.mob
+  const calls = [], g2 = { player: { pos: new THREE.Vector3(0, 0, -6) }, events: { emit() {} }, audio: { mob: (t, k, d) => calls.push([t, k, d]) } };
+  const z = MOBS.mirewalker.model(1), ze = { id: 8, type: 'mirewalker', def: MOBS.mirewalker, model: z, mesh: z.root, pos: new THREE.Vector3(0, 0, 8), vel: new THREE.Vector3(), onGround: true };
+  for (let f = 0; f < 600; f++) { z.root.position.z = 8 - f * 0.02; ze.pos.z = z.root.position.z; z.anim(ze, f / 60, g2, 1); }
+  assert.ok(calls.length >= 1 && calls.length <= 5 && calls.every(c => c[0] === 'mirewalker' && c[1] === 'idle'), 'a zombie closing in over 10 s groans a few times: ' + calls.length);
+  // every step style and every ambient style makes sound through the synth
+  const made = []; const A = { voice: () => ({ t: 0 }), noise: () => made.push('n'), ring: () => made.push('r'), done() {}, later: (t, fn) => fn(), now: () => 0 };
+  const mats = []; const materialSound = (a, fam, act, o) => mats.push([fam, act, o.vol]);
+  for (const st of ['shuffle', 'boot']) mobStep(A, st, { vol: 0.1, pos: null }, materialSound, 'grass');
+  assert.ok(mats.length === 3 && mats.every(x => x[2] > 0.06), 'boots and shuffles step on the ground material, a shuffle drags: ' + JSON.stringify(mats));
+  for (const st of ['hoof', 'paw', 'bone', 'claw', 'heavy', 'wing', 'flap', 'buzz', 'swish', 'clank', 'rattle', 'drip', 'crackle', 'rustle']) { made.length = 0; mobStep(A, st, { vol: 0.1 }, materialSound, 'stone'); assert.ok(made.length >= 1, st + ' makes a sound'); }
+  for (const k of ['wing', 'tail', 'armour']) assert.ok(Object.keys(AMBIENT_STYLE[k]).length >= 5);
+});

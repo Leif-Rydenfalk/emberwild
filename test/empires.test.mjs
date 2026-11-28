@@ -104,7 +104,8 @@ test('outposts and war camps: a tower with the war standard, cages, banners; liv
 });
 
 // ---------- the strategic simulation ----------
-const homeAt = (x, z, worth = 1.4) => ({ id: 'home:' + x, kind: 'home', x, z, y: 70, worth, danger: 0 });
+// classic: raids fall on villages, never on a lone home (Leif 2026-11-28); the strategy tests aim at a village
+const homeAt = (x, z, worth = 1.4) => ({ id: 'ham:' + x, kind: 'hamlet', sid: 'v' + x, x, z, y: 70, worth, danger: 0 });
 function run(sim, days, ctx) { const ev = []; const h0 = sim.hour; for (let h = h0 + 1; h <= h0 + days * 24; h++) for (const v of sim.advance(h, () => ctx(h), 1)) ev.push(Object.assign({ h }, v)); return ev; }
 
 test('strategy: armies grow over days, the home is noticed, camps step toward it, a raid is prepared, warned, then spoils an empty home', () => {
@@ -113,7 +114,7 @@ test('strategy: armies grow over days, the home is noticed, camps step toward it
   const ev = run(sim, 16, h => { if (h % 24 === 0) armies.push(e.army + (e.raid?.soldiers || 0)); return { diff: 'normal', gates: { wake: true, raids: true }, targets: [homeAt(80, 40)], power: 0.4, shadow: 0.1, spawn: { x: 0, z: 0 }, homes: [{ x: 80, z: 40 }] }; });
   const t = k => ev.filter(v => v.t === k);
   assert.ok(armies[5] > armies[0] && armies[10] > armies[5] - 30, 'the army grows: ' + armies.join(','));
-  assert.ok(t('notice').length >= 1 && t('notice')[0].target.kind === 'home');
+  assert.ok(t('notice').length >= 1 && t('notice')[0].target.kind === 'hamlet');
   assert.ok(t('camp').length >= 2, 'camps');
   for (const c of e.camps) { assert.ok(Math.hypot(c.x, c.z) > EMPIRE.safeSpawn, 'no camp near spawn'); assert.ok(Math.hypot(c.x - 80, c.z - 40) > EMPIRE.safeHome, 'no camp on the home'); }
   assert.ok(e.camps.every((c, i) => i === 0 || Math.hypot(c.x - 80, c.z - 40) < Math.hypot(e.camps[i - 1].x - 80, e.camps[i - 1].z - 40)), 'each camp closer than the last');
@@ -226,12 +227,19 @@ test('corruption darkens the field; bone meal and light elixirs cleanse it; play
 });
 
 // ---------- the live glue ----------
+// a real village (4 adults, 4 beds) round the bell at (x, z): the only kind of place a raid falls on
+function village(g, x, z) {
+  const s = { id: 'v', bell: [x, GROUND + 1, z], folk: [0, 1, 2, 3].map(i => ({ fid: i, alive: true })), beds: [[1], [2], [3], [4]], scanned: true };
+  g.folk = { settlementNear: () => null, state: { settlements: { v: s } }, count: () => 4, gossip() {} };
+  return s;
+}
 const sys = () => SYSTEMS.find(s => s.name === 'empires');
 function drive(g, ticks, step = 1, each) { for (let k = 0; k < ticks; k += step) { g.ticks += step; sys().tick(g); each?.(); } }
 
-test('live: raid waves spawn near the home, killing them wins (hero, elixirs, banners down) and costs the empire', () => {
+test('live: raid waves spawn near the village (never a lone home), killing them wins (hero, elixirs, banners down) and costs the empire', () => {
   const p = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
   const { g, E } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4242 }], players: [p] });
+  village(g, 20, 20);
   sys().load(undefined);
   let started = false;
   for (let t = 0; t < 24000 * 30 && !started; t += 1) { g.ticks = t; sys().tick(g); started = Object.keys(EMP.EMPIRES.live).length > 0; }
@@ -254,6 +262,15 @@ test('live: raid waves spawn near the home, killing them wins (hero, elixirs, ba
   assert.ok(e.morale < moraleBefore && e.raids.lost === 1, 'the empire is set back');
   assert.ok(EMP.EMPIRES.arc.counts.raidsWon === 1 && EMP.EMPIRES.arc.light > 0);
   console.log('empire live raid:', JSON.stringify({ waves, types: [...types], maxAlive, day: +(g.ticks / 24000).toFixed(1) }));
+});
+
+test('live: a lone home (a bed, no village) never draws an empire raid in 30 days', () => {
+  const p = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
+  const { g } = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4243 }], players: [p] });
+  sys().load(undefined);
+  for (let t = 0; t < 24000 * 30; t += 1) { g.ticks = t; sys().tick(g); if (Object.keys(EMP.EMPIRES.live).length) break; }
+  assert.equal(Object.keys(EMP.EMPIRES.live).length, 0, 'no live raid on a lone home');
+  assert.ok(![...EMP.EMPIRES.sim.E.values()].some(e => e.raid), 'no raid even planned');
 });
 
 test('live: peaceful and doMobSpawning off spawn nothing; mobGriefing off places no banners and corrupts nothing', () => {
@@ -538,7 +555,7 @@ test('realm seats: Ember (the Gilded Hoard, the Ash Vale ossuary) and Void (the 
   const { hourTick, EmpireSim } = await import('../src/empires/sim.js');
   const sim = new EmpireSim(), isle = sim.ensure({ id: 9, x: 0, z: 0, faction: 'shuttered_court_isles', realm: 2, noRaids: true }), h2 = sim.ensure({ id: 10, x: 800, z: 0, faction: 'gilded_hoard', realm: 1 });
   isle.army = h2.army = 300;
-  const tg = [{ id: 'home:1', kind: 'home', x: 100, z: 0, y: 70, worth: 2, danger: 1 }];
+  const tg = [{ id: 'ham:1', kind: 'hamlet', sid: 'v1', x: 100, z: 0, y: 70, worth: 2, danger: 1 }];
   let raids = { 9: 0, 10: 0 };
   for (let h = 1; h < 24 * 10; h++) for (const v of sim.advance(h, () => ({ diff: 'normal', gates: { wake: true, raids: true }, targets: tg, power: 1 }), 1)) if (v.t === 'raid_prepare') raids[v.id]++;
   assert.deepEqual(raids, { 9: 0, 10: 0 }, 'no realm raids before the Ember realm campaign');
@@ -558,6 +575,7 @@ test('squads: raid bands move as one squad (shared src/army/squad.js); a player 
   // a live raid: its members carry squad intents (the leader leads, the rest take slots or go for foes)
   const q = fakePlayer(20, 20, { bed: [20, GROUND + 1, 20], inv: [{ id: B.iron_ingot, n: 4 }] });
   const W = fakeGame({ sites: [{ kind: 'empire_seat', x: 3000, z: 100, id: 4401 }], players: [q] });
+  village(W.g, 20, 20);
   sys().load(undefined);
   for (let t = 0; t < 24000 * 30 && !Object.keys(EMP.EMPIRES.live).length; t += 1) { W.g.ticks = t; sys().tick(W.g); }
   let seen = 0;

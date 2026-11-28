@@ -202,6 +202,7 @@ export function planVillage(site, T, seed) {
     occ.add(bb, 'field');
     const crop = rng.pick([['wheat_', 4], ['carrots_', 4], ['potatoes_', 4], ['beetroots_', 4]]);
     plan.op(bb.x0, y0 - 20, bb.z0, bb.x1, y0 + 20, bb.z1, c => c.cols(bb.x0, bb.z0, bb.x1, bb.z1, (x, z) => {
+      if (c.wet(x, z)) return;   // nature first: no field over a river or lake
       const g = c.ground(x, z), edge = x === bb.x0 || x === bb.x1 || z === bb.z0 || z === bb.z1;
       for (let q = g + 1; q <= g + 4; q++) c.set(x, q, z, 0);
       if (edge) { c.set(x, g, z, P.W.log); if (living && (x + z) % 4 === 0) c.set(x, g + 1, z, P.W.fence); return; }

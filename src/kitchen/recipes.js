@@ -101,7 +101,7 @@ export const CUTS = {
   raw_chicken: [['chicken_cuts', 2]], cooked_chicken: [['cooked_chicken_cuts', 2]],
   silverfin: [['fish_slice', 2]], rosefin: [['fish_slice', 2]], cooked_silverfin: [['cooked_fish_slice', 2]], cooked_rosefin: [['cooked_fish_slice', 2]],
   pumpkin: [['pumpkin_slice', 4]], melon: [['melon_slice', 9]], tall_grass: [['straw', 1]], wheat: [['straw', 1], ['wheat_seeds', 1]],
-  rice_panicle: [['rice', 1], ['straw', 1]], dough: [['raw_pasta', 2]], cake_0: [['cookie', 3]], tomato: [['tomato_seeds', 2]],
+  rice_panicle: [['rice', 1], ['straw', 1]], mutton: [['minced_beef', 2]], cooked_mutton: [['cooked_chicken_cuts', 2]], bone: [['bone_meal', 2]], beetroot: [['sugar', 1]], dough: [['raw_pasta', 2]], cake_0: [['cookie', 3]], tomato: [['tomato_seeds', 2]],
 };
 export const CUT_PATTERNS = [[/^tuft_|_grass$|hay|^straw_bale$/, [['straw', 1]]]];
 export function cutsFor(id) {

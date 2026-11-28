@@ -14,8 +14,13 @@ function risen(id, o) {
       const skin = (x, $a) => Pa($a, Object.assign({ c: L.skin, kind: 'rot', patches: L.moss ? { c: L.moss, n: 3, size: 1.6 } : null }, x));
       const cloth = (x, $a) => Pa($a, Object.assign({ c: L.shirt, kind: 'cloth' }, x), net => { if (o.wrap) { band(net, 1, 1, L.wrap); band(net, 5, 1, L.wrap); band(net, 9, 1, L.wrap); } else { net.each((f, u, v, F) => (f !== 'py' && f !== 'ny' && v === F.h - 1 && (u * 7) % 3 === 0) ? T : null); } });
       const head = skin({ cap: L.hair }, net => {
-        eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 2, style: 'socket', white: '#1a1814', iris: L.eye, glow: true });
-        net.crect('nz', 0, 6, 4, 1, shade(hex(L.skin), 0.45)); net.crect('nz', -1, 6, 1, 1, hex('#d8d0b8')); net.crect('nz', 1, 6, 1, 1, hex('#d8d0b8'));
+        // no smile (Leif): a heavy brow knotted over the sockets, pins of light low in black sockets, hollow cheeks,
+        // a torn gash of a mouth whose corners drag down, broken teeth
+        const dk = shade(hex(L.skin), 0.42), bone = hex('#d8d0b8');
+        net.rect('nz', 1, 2, 2, 1, dk); net.rect('nz', 5, 2, 2, 1, dk); net.fp('nz', 3, 3, dk); net.fp('nz', 4, 3, dk);
+        eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 2, style: 'socket', white: '#120f0c', iris: L.eye, glow: true });
+        net.fp('nz', 1, 5, dk); net.fp('nz', 6, 5, dk);
+        net.rect('nz', 1, 6, 6, 1, dk); net.fp('nz', 1, 7, dk); net.fp('nz', 6, 7, dk); net.fp('nz', 2, 6, bone); net.fp('nz', 5, 6, bone);
         if (L.hair) { net.rect('nz', 0, 0, net.W, 1, hex(L.hair)); for (const f of ['px', 'nx', 'pz']) net.rect(f, 0, 0, net.f[f].w, f === 'pz' ? 3 : 2, hex(L.hair)); }
         if (L.weed) { net.rect('nz', 1, 0, 1, 4, hex(L.weed)); net.rect('px', 2, 0, 1, 5, hex(L.weed)); }
       });
@@ -57,9 +62,12 @@ function bony(id, o) {
       const ps = biped({ aw: 2, lw: 2,
         leg: bone({}), arm: bone({}), body: all(bone({}), ribs),
         head: all(bone({ cap: L.hat ? null : null }), net => {
+          const dk = hex('#14110e');
+          net.rect('nz', 1, 2, 2, 1, shade(hex(L.bone), 0.7)); net.rect('nz', 5, 2, 2, 1, shade(hex(L.bone), 0.7));   // the brow ridge
           eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 2, style: 'socket', white: '#14110e', iris: L.eye, glow: !!L.glowEye });
-          net.crect('nz', 0, 5, 2, 1, hex('#14110e'));
-          for (let u = 1; u < 7; u++) net.fp('nz', u, 7, u % 2 ? hex('#14110e') : shade(hex(L.bone), 1.1));
+          net.crect('nz', 0, 5, 2, 1, dk);
+          net.rect('nz', 1, 6, 6, 1, dk);   // the jaw hangs open: black behind the teeth
+          for (let u = 1; u < 7; u++) net.fp('nz', u, 7, u % 2 ? dk : shade(hex(L.bone), 1.1));
           if (L.hood) { for (const f of ['px', 'nx', 'pz']) net.rect(f, 0, 0, net.f[f].w, 6, hex(L.hood)); net.rect('py', 0, 0, 8, 8, hex(L.hood)); net.rect('nz', 0, 0, 8, 2, hex(L.hood)); }
         }) });
       // a bow in the left hand, a blade in the right for the charred
@@ -143,13 +151,13 @@ for (const [id, px] of [['gel_cube_s', 8], ['gel_cube_m', 16], ['gel_cube_l', 32
   parts(L) {
     return [
       part('body', null, [0, 8, 0], [16, 16, 16], [0, 0, 0], P({ c: L.c, kind: 'gel', alpha: 130 }, net => { for (const f of ['px', 'nx', 'nz', 'pz', 'py']) { const F = net.f[f]; net.rect(f, 1, 1, 2, 1, [220, 255, 220, 190]); net.rect(f, 1, 2, 1, 1, [220, 255, 220, 190]); } }), { role: 'body', mat: 'glass' }),
-      part('core', null, [0, 8, 0], [10, 10, 10], [0, 0, 0], P({ c: L.core, kind: 'gel' }, net => { net.mirror('nz', 2, 3, 2, 2, hex('#103a10')); net.crect('nz', 1, 7, 2, 1, hex('#103a10')); })),
+      part('core', null, [0, 8, 0], [10, 10, 10], [0, 0, 0], P({ c: L.core, kind: 'gel' }, net => { net.mirror('nz', 2, 2, 2, 1, hex('#1a4a1a')); net.mirror('nz', 2, 3, 2, 2, hex('#103a10')); net.crect('nz', 0, 7, 4, 1, hex('#103a10')); })),
       pivot('head', null, [0, 8, 0], { role: 'head' }),
     ];
   },
 });
-def('magma_blob', {
-  variants: 1, blob: true,
+for (const [id, px] of [['magma_blob', 16], ['magma_blob_m', 8], ['magma_blob_s', 4]]) def(id, {
+  variants: 1, scale: px / 16, blob: true,
   look: () => ({}),
   parts() {
     return [part('body', null, [0, 8, 0], [16, 16, 16], [0, 0, 0], P({ c: '#3a2420', kind: 'stone' }, net => {
@@ -162,7 +170,8 @@ def('magma_blob', {
         const c = jx === 0 && jy === 0 ? hex('#ffd060') : H(x, y) > 0.5 ? hex('#ff8a20') : hex('#e05a10');
         net.lit(x, y, c); return c;
       });
-      net.mirror('nz', 3, 6, 3, 2, hex('#ffe060'), true); net.mirror('nz', 2.5, 7, 1, 1, hex('#ff4a10'), true);
+      net.mirror('nz', 3, 5, 3, 1, hex('#2a1410')); net.mirror('nz', 3, 6, 3, 2, hex('#ffe060'), true); net.mirror('nz', 2.5, 7, 1, 1, hex('#ff4a10'), true);
+      for (let u = 4; u < 12; u++) net.fp('nz', u, 10 + (u % 3 === 0 ? 1 : 0), u % 2 ? hex('#ffb040') : hex('#2a1410'), u % 2 ? hex('#ffb040') : null);   // a molten grimace with dark cinder teeth
     }), { role: 'body' }), pivot('head', null, [0, 8, 0], { role: 'head' })];
   },
 });
@@ -175,7 +184,7 @@ def('voidling', {
     const dark = (x, $a) => Pa($a, Object.assign({ c: L.c, kind: 'void' }, x), net => net.each((f, u, v, F, x, y) => { const c = net.get(x, y); if (c[0] + c[1] + c[2] > 300) net.lit(x, y, c); return null; }));
     return [
       ...biped({ lw: 2, lh: 30, aw: 2, ah: 30, leg: dark({}), arm: dark({}), body: dark({}),
-        head: dark({}, net => { eyes(net, 'nz', { y: 4, w: 3, h: 1, sep: 0, style: 'glow', iris: L.eye }); net.crect('nz', 0, 6, 6, 1, hex('#05030a')); }) }).map(p => p.n === 'head' ? Object.assign(p, { box: [8, 7, 8], off: [0, 3.5, 0] }) : p),
+        head: dark({}, net => { net.crect('nz', 0, 3, 6, 1, hex('#05030a')); eyes(net, 'nz', { y: 4, w: 3, h: 1, sep: 0, style: 'glow', iris: L.eye }); net.crect('nz', 0, 6, 2, 1, hex('#05030a')); }) }).map(p => p.n === 'head' ? Object.assign(p, { box: [8, 7, 8], off: [0, 3.5, 0] }) : p),
       ...[0, 1, 2].map(i => part('shard' + i, 'head', [(i - 1) * 3.5, 10 + (i % 2), 0], [1, 3, 1], [0, 1.5, 0], P({ c: L.shard, kind: 'smooth', glow: true }), { role: 'float', ph: i * 2 })),
     ];
   },
@@ -190,8 +199,9 @@ def('cinder_imp', {
     return [
       part('body', null, [0, 8, 0], [6, 7, 4], [0, 3.5, 0], skin({}, net => net.each((f, u, v, F, x, y) => f === 'nz' && v > 2 ? (net.lit(x, y, hex(L.belly)), hex(L.belly)) : null)), { role: 'body' }),
       part('head', null, [0, 15, 0], [8, 8, 8], [0, 4, 0], skin({ belly: null }, net => {
+        net.rect('nz', 1, 2, 2, 1, hex(L.dark)); net.rect('nz', 5, 2, 2, 1, hex(L.dark)); net.fp('nz', 3, 3, hex(L.dark)); net.fp('nz', 4, 3, hex(L.dark));   // a knotted brow
         eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 2, style: 'glow', iris: L.eye, pupil: '#ff2000' });
-        for (let u = 2; u < 6; u++) net.fp('nz', u, 6, u % 2 ? hex('#ffe060') : hex('#3a0a04'), u % 2 ? hex('#ffe060') : null);
+        net.rect('nz', 2, 6, 4, 1, hex('#3a0a04')); net.fp('nz', 2, 7, hex('#f0e0b0')); net.fp('nz', 5, 7, hex('#f0e0b0'));   // a sneer: a dark mouth, two fangs down
       }), { role: 'head' }),
       part('hornR', 'head', [-3, 8, -1], [1.5, 4, 1.5], [0, 2, 0], P({ c: L.dark, kind: 'bone' }), { rot: [0.3, 0, 0.35] }),
       part('hornL', 'head', [3, 8, -1], [1.5, 4, 1.5], [0, 2, 0], P({ c: L.dark, kind: 'bone' }), { rot: [0.3, 0, -0.35] }),
@@ -259,7 +269,7 @@ def('ash_strider', {
     const ps = [
       part('legR', null, [-3.5, 14, 0], [3, 14, 3], [0, -7, 0], P({ c: '#5a2a2a', kind: 'skin' }, feet('#2a1010', 1)), { role: 'leg', ph: 0 }),
       part('legL', null, [3.5, 14, 0], [3, 14, 3], [0, -7, 0], P({ c: '#5a2a2a', kind: 'skin' }, feet('#2a1010', 1)), { role: 'leg', ph: Math.PI }),
-      part('body', null, [0, 19, 0], [14, 10, 14], [0, 0, 0], P({ c: L.c, kind: 'rot' }, net => { eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 4, white: '#e8d8c0', iris: '#2a0a08' }); net.crect('nz', 0, 7, 8, 1, hex('#3a0a08')); }), { role: 'body' }),
+      part('body', null, [0, 19, 0], [14, 10, 14], [0, 0, 0], P({ c: L.c, kind: 'rot' }, net => { net.crect('nz', 0, 2, 8, 1, hex('#5a1a10')); eyes(net, 'nz', { y: 3, w: 2, h: 2, sep: 4, white: '#e8d8c0', iris: '#2a0a08' }); net.crect('nz', 0, 7, 4, 1, hex('#3a0a08')); net.mirror('nz', 2.5, 8, 1, 1, hex('#3a0a08')); }), { role: 'body' }),
       pivot('head', null, [0, 19, -7], { role: 'head' }),
     ];
     for (let k = 0; k < 6; k++) ps.push(part('hair' + k, 'body', [-5 + k * 2, 5, (k % 2) * 3 - 1.5], [1, 6, 1], [0, 3, 0], P({ c: L.hair, kind: 'shag' }), { role: 'hair', ph: k }));
@@ -498,7 +508,7 @@ def('hollow_warden', {
     return [
       part('body', null, [0, 32, 0], [16, 24, 10], [0, 0, 0], hide, { role: 'body' }),
       part('core', 'body', [0, 0, -5.5], [6, 6, 1], [0, 0, 0], P({ c: '#ffb040', kind: 'fire', glow: true })),
-      part('head', null, [0, 51, 0], [14, 14, 14], [0, 6.4, 0], P({ c: '#2a2038', kind: 'scale' }, net => { eyes(net, 'nz', { y: 5, w: 3, h: 2, sep: 4, style: 'glow', iris: L.eye, pupil: '#ffffff' }); net.crect('nz', 0, 10, 8, 1, hex('#0a0614')); }), { role: 'head' }),
+      part('head', null, [0, 51, 0], [14, 14, 14], [0, 6.4, 0], P({ c: '#2a2038', kind: 'scale' }, net => { net.rect('nz', 1, 4, 5, 1, hex('#0a0614')); net.rect('nz', 8, 4, 5, 1, hex('#0a0614')); eyes(net, 'nz', { y: 5, w: 3, h: 2, sep: 4, style: 'glow', iris: L.eye, pupil: '#ffffff' }); net.crect('nz', 0, 10, 10, 1, hex('#0a0614')); for (let u = 3; u < 11; u += 2) net.fp('nz', u, 11, hex('#c8c0d8')); }), { role: 'head' }),
       part('wingR', null, [-8, 48, 6], [40, 2, 18], [-20, 0, 0], mem, { role: 'wing', side: -1 }),
       part('wingL', null, [8, 48, 6], [40, 2, 18], [20, 0, 0], mem, { role: 'wing', side: 1 }),
       part('tail', null, [0, 22, 4], [6, 6, 14], [0, 0, 7], hide, { role: 'tail', rot: [0.4, 0, 0] }),

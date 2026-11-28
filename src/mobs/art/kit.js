@@ -58,6 +58,9 @@ export function face(o) {
     if (o.mask) net.rect('nz', 0, o.mask.y, net.W, o.mask.h, hex(o.mask.c));
   };
 }
+// a lit floor under a face: a fraction of its own colour in the glow layer, so a head never reads as a black box
+// with two eyes at night (Leif) while it still darkens with the light around it
+export const faceLit = (net, k = 0.22) => { net.each((f, u, v, F, x, y) => { const c = net.get(x, y); if (c[3] > 40) net.lit(x, y, shade(c, k)); return null; }); };
 // chain painters
 export const all = (...fs) => (net, r, L) => { for (const f of fs) f && f(net, r, L); };
 // random pick from a list by the look's rng

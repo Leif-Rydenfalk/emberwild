@@ -143,6 +143,8 @@ export class Ctx {
     for (let z = az; z <= bz; z++) for (let x = ax; x <= bx; x++) f(x, z);
   }
   ground(x, z) { return this.T.ground(x, z); }
+  // natural water (river, lake, sea) over this column: nature comes first, so builders leave it alone
+  wet(x, z) { const w = this.T.water(x, z); return w >= 0 && w > this.T.ground(x, z); }
 }
 // replaceable cover: plants, snow layers (resolved lazily so late-registered blocks count)
 let SOFT = null;

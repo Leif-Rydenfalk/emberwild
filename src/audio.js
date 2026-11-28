@@ -708,6 +708,7 @@ export class Audio {
       let s = this.mobSeen.get(e);
       if (!s) { s = { a: e.attackAnim || 0, w: e.walk || 0 }; this.mobSeen.set(e, s); continue; }
       const a = e.attackAnim || 0;
+      if (a > s.a && e.type === 'cinder_imp') this.sfx('ghast_charge', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } });
       if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
       s.a = a;
       // footfalls per leg from the walk cycle (unless the mob's animation sends them as 'footfall' events)

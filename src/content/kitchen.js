@@ -63,8 +63,6 @@ for (const [base, name, seed, , , , kind] of KITCHEN_CROPS) for (let s = 0; s < 
 FEASTS.forEach((f, fi) => {
   for (let s = 0; s < 4; s++) R(feastBase(fi) + s, `${f.name}_${s}`, { ...noLog, tex: { top: 'kfeast_' + f.name + '_top', side: 'kfeast_' + f.name + '_side', bottom: 'kfeast_' + f.name + '_side' }, shape: 'boxes', boxes: [[1, 0, 1 + s * 3, 15, 8, 15]], hardness: 0.5, sound: 'wool', drop: s === 0 ? feastBase(fi) : 0, maxStack: 1, orient: false, ui: 'kitchen_feast', feast: fi, feastStage: s, display: f.name.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' '), hidden: s > 0 });
 });
-// 297-299 spare
-
 // ---------------------------------------------------------------- item painters
 const ART = {
   straw: (px, r) => { for (let k = 0; k < 9; k++) for (let y = 3; y < 14; y++) if (r() > 0.15) px(4 + k + (y > 8 ? 1 : 0), y, shade(hex('#e0c870'), 0.8 + r() * 0.3)); for (let x = 4; x < 13; x++) px(x, 9, hex('#a08040')); },
@@ -105,6 +103,10 @@ export const DRY_ART = new Set(Object.keys(DISH_ART));   // dishes with their ow
 for (const [n, f] of Object.entries(DISH_ART)) P('item_' + n, f);
 const potFoodNames = [...POT_FOODS.map(n => 'kitchen_' + n), ...POT_RECIPES.map(r => r.key), ...FEASTS.map(f => f.portion)];
 for (const n of potFoodNames) if (!DRY_ART.has(n)) addPainter('item_' + n, bowlPainter(BOWL_FILL[n]));
+
+// placed single-serve dishes (30260+): one plate block per plated dish; a block entity keeps the stack (profile included)
+export const PLATED_DISHES = [...POT_RECIPES.filter(r => DRY_ART.has(r.key)).map(r => r.key), ...FEASTS.filter(f => DRY_ART.has(f.portion)).map(f => f.portion)];
+PLATED_DISHES.forEach((n, i) => R(30260 + i, 'placed_' + n, { ...noLog, orient: false, tex: { top: 'item_' + n, side: 'kboard_side', bottom: 'kboard_side' }, shape: 'boxes', boxes: [[2, 0, 2, 14, 3, 14]], hardness: 0.3, sound: 'wool', drop: 0, ui: 'kitchen_plate', placedDish: n, hidden: true, display: 'Served ' + n.replace(/_/g, ' ') }));
 
 // ---------------------------------------------------------------- items (1800-1999)
 KNIVES.forEach(([n, , dur, dmg, bonus], i) => I(1800 + i, n, { durability: dur, damage: dmg, knife: true, knifeBonus: bonus, tool: 'knife' }));

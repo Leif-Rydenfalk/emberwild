@@ -69,6 +69,22 @@ export class Player {
     for (let i = 35; i >= 0 && n > 0; i--) { const s = this.inv[i]; if (s && Array.isArray(s.items)) { from(s); if (!s.items.length && freeContainer(s)) this.inv[i] = null; } }
     this.game.ui?.refresh();
   }
+  // one unit of `id` out of the inventory with all its data (essence, freshness, lore), loose stacks first, then
+  // out of bundles, pouches, baskets and book stacks (the recipe book fills the grid with it); null when there is none.
+  // Enchanted stacks are never taken (they are kept for their owner to place by hand).
+  takeOne(id) {
+    for (let i = 35; i >= 0; i--) { const s = this.inv[i]; if (s && s.id === id && !s.items && !s.ench) { const u = tailCopy(s, 1); s.n--; if (!s.n) this.inv[i] = null; return u; } }
+    const from = (box) => {
+      for (let j = box.items.length - 1; j >= 0; j--) {
+        const x = box.items[j]; if (!x) continue;
+        if (Array.isArray(x.items)) { const u = from(x); if (u) { if (!x.items.length && freeContainer(x)) box.items.splice(j, 1); return u; } }
+        else if (x.id === id && !x.ench) { const u = tailCopy(x, 1); x.n--; if (!x.n) box.items.splice(j, 1); return u; }
+      }
+      return null;
+    };
+    for (let i = 35; i >= 0; i--) { const s = this.inv[i]; if (s && Array.isArray(s.items)) { const u = from(s); if (u) { if (!s.items.length && freeContainer(s)) this.inv[i] = null; return u; } } }
+    return null;
+  }
   consumeHeld(n = 1) {
     if (this.mode === 'creative') return;
     const s = this.held(); if (!s) return;
@@ -135,6 +151,8 @@ export class Player {
     while (this.xp >= need) { this.xp -= need; this.level++; need = this.xpNeed(); this.game.audio.play('level'); }
     this.game.audio.play('xp');
   }
+  // classic: spending levels (enchanting, anvil, crafting enchanted things) keeps the bar's progress as a share
+  spendLevels(n) { n = Math.max(0, Math.min(this.level, n | 0)); if (!n) return; const f = this.xp / this.xpNeed(); this.level -= n; this.xp = Math.floor(f * this.xpNeed()); }
   xpNeed() { return this.level < 16 ? 2 * this.level + 7 : this.level < 31 ? 5 * this.level - 38 : 9 * this.level - 158; }
 
   blockAt(dx, dy, dz) { return this.game.world.get(this.pos.x + dx, this.pos.y + dy, this.pos.z + dz); }

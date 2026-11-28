@@ -52,7 +52,7 @@ export const SCREEN_SOUNDS = {
   loom: [[['cloth', 1, 1]], [['cloth', 0.9, 0.8]]], cartography: [[['paper', 1, 1]], [['paper', 0.9, 0.8]]], composter: [[['step_leaves', 1, 1]], [['step_leaves', 0.9, 0.8]]],
   beacon: [[['ui_glass', 0.8, 1]], [['ui_glass', 0.7, 0.6]]], enchant: [[['book', 1, 1], ['ui_glass', 1.3, 0.2]], [['book', 0.9, 0.8]]], bell: [[], []],
   kitchen_pot: [[['metal_gear', 1, 0.8]], [['metal_gear', 0.9, 0.6]]], kitchen_stove: [[['latch', 0.9, 1], ['metal_gear', 1.1, 0.4]], [['latch', 0.8, 0.8]]],
-  kitchen_board: [[['chop', 1, 1]], [['chop', 0.9, 0.7]]], kitchen_feast: [[['ui_confirm', 0.9, 0.8], ['metal_gear', 1.3, 0.3]], [['cloth', 0.9, 0.6]]],
+  kitchen_plate: [[['cloth', 1, 0.8]], [['cloth', 0.9, 0.6]]], kitchen_board: [[['chop', 1, 1]], [['chop', 0.9, 0.7]]], kitchen_feast: [[['ui_confirm', 0.9, 0.8], ['metal_gear', 1.3, 0.3]], [['cloth', 0.9, 0.6]]],
   inventory: [[['cloth', 1.1, 0.6]], [['cloth', 0.95, 0.5]]],
 };
 // kitchen events (game.events.emit('kitchen', kind, [x,y,z])) -> game.audio.sfx names
@@ -67,7 +67,7 @@ export const EVENT_SOUNDS = {
   trade: 'villager yes + coins', anvil: 'anvil clang', xp: 'orb chime by size', hurt: 'hurt + combat duck', dealt: 'combat duck', death: 'death thud',
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
-  funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  kitchen: 'chop, sizzle, stir, simmer, pour, serve, burnt, crunch, feast by kind (KITCHEN_SOUNDS)', funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
   creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
 };
 export const FLAG_SOUNDS = {
@@ -81,7 +81,7 @@ export const FOLK_SOUNDS = {
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
-  audio: 'this engine', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
+  audio: 'this engine', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   parity_gamepad: '- input only', raider_doors: 'break, door_bang', spawns: '- mobs bring their voices',
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',
@@ -132,7 +132,10 @@ export function attachCoverage(A, game) {
   ev.on('creepy', (o) => {
     if (!o || !Number.isFinite(o.x) || !A.ctx) return;
     const pos = { x: o.x, y: o.y + 0.5, z: o.z };
-    if (o.kind === 'hand') {
+    if (o.kind === 'hand' && (o.soul || o.biome === 'ash_vale')) {       // the soul sand valley: wet grasping sand, a cry from the wail archetype
+      A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.1, rateMul: 0.4, burst: 5, gap: 0.2, dist: [0, 0.1], at: pos, lp: 900 });
+      A.later(A.now() + 0.9, () => speak(A, voiceOf('cinder_imp', {}), 'idle', { pos, vol: 0.12, pitch: 0.6 }));
+    } else if (o.kind === 'hand') {
       if (!A.playCatalog?.(['break_5', 'break_0'], { pos, vol: 0.22, prio: 1, maxD: 32, rate: 0.8 })) A.sfx('break', { pos });
       A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.12, rateMul: 0.5, burst: 4, gap: 0.22, dist: [0, 0.1], at: pos });
       A.later(A.now() + 1.2, () => A.mob('mirewalker', 'idle', A.dist(pos)));          // the low groan as it reaches

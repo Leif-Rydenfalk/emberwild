@@ -30,6 +30,9 @@ export function ambientLayers(env) {
     bed('lava', 'bed_lava', 0.05, 2500);
     shot('roar', 'explosion_far', 0.02, 0.18, { rateMul: 0.55, lp: 600, far: true });
     shot('quake', 'rumble', 0.015, 0.2, { lp: 400, far: true });
+    if (env.embBiome === 'ash_vale') shot('heartbeat', 'hit_heavy', 0.16, 0.09, { rateMul: 0.4, lp: 170, burst: 2, gap: 0.5, dist: [0.5, 2], up: [-1, 0] });   // a low breathing heartbeat in the ash vale
+    if (env.embBiome === 'ash_vale') shot('breath', 'bed_highwind', 0.05, 0.03, { rateMul: 0.5, lp: 500, dist: [3, 9], up: [0, 2] });
+    if (/cinder_wastes|emberwood|glimmerwood|ash_vale/.test(env.embBiome || '')) shot('bell', 'bell', 0.012, 0.1, { rateMul: 0.5, lp: 1400, far: true, dist: [60, 110], up: [6, 25] });   // a distant toll over the bastions
     return { beds, shots };
   }
   if (env.dim === 2) { bed('void', 'bed_void', 0.045, 5000); bed('voidwind', 'bed_highwind', 0.02, 2500, 0.8); return { beds, shots }; }

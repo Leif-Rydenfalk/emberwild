@@ -162,9 +162,12 @@ test('anvil: classic cost math', () => {
   r = EN.anvilCombine({ id: B.iron_pickaxe, n: 1, dmg: 200 }, { id: B.iron_pickaxe, n: 1, dmg: 200 });
   assert.equal(r.result.dmg, Math.max(0, dur - ((dur - 200) * 2 + Math.floor(dur * 12 / 100)))); assert.equal(r.cost, 2);
   // incompatible enchantments: +1 each and dropped; all incompatible -> no result
+  r = EN.anvilCombine({ id: B.iron_pickaxe, n: 1, ench: { gentlehand: 1 } }, book({ bounty: 2, endurance: 2 }));
+  assert.equal(r.result.ench.bounty, undefined); assert.equal(r.cost, 1 + 1 * 2);
+  assert.equal(EN.anvilCombine({ id: B.iron_pickaxe, n: 1, ench: { gentlehand: 1 } }, book({ bounty: 2 })), null);
+  // Leif: special enchantments stack: Smite from a book onto a Sharpness sword (uncommon x2 halved = 1 per level)
   r = EN.anvilCombine({ id: B.iron_sword, n: 1, ench: { keen: 3 } }, book({ gravebane: 4, spoils: 2 }));
-  assert.equal(r.result.ench.gravebane, undefined); assert.equal(r.cost, 1 + 2 * 2);
-  assert.equal(EN.anvilCombine({ id: B.iron_sword, n: 1, ench: { keen: 3 } }, book({ gravebane: 4 })), null);
+  assert.equal(r.result.ench.gravebane, 4); assert.equal(r.result.ench.keen, 3); assert.equal(r.cost, 4 + 2 * 2);
   // books merge into books at book rates
   r = EN.anvilCombine(book({ warding: 3 }), book({ warding: 3, featherstep: 1 }));
   assert.deepEqual(r.result.ench, { warding: 4, featherstep: 1 });

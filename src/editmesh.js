@@ -63,7 +63,6 @@ export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1) {
 //   layout) with the light of newly opened cells borrowed from their neighbours
 // A cell that is open now but had no light (it was solid until this edit) borrows the brightest open neighbour,
 // one step less (sky straight down keeps 15), like the light flood would give it.
-const OPQ_CACHE = { tb: null, OPQ: null };
 export function meshSections(secAt, lightAt, cx, cy, cz, tb, opts = {}, stoneId = 1) {
   if (mesherTb !== tb) { mesher = createMesher(R, tb); mesherTb = tb; }
   const OPQ = tb.OPQ, reg = R.region, sky = R.sky, LR = R.LR;
@@ -110,6 +109,9 @@ export function meshSections(secAt, lightAt, cx, cy, cz, tb, opts = {}, stoneId 
   R.lv = !!opts.lv;
   const out = mesher(BASE, 0) || { opaque: null, cutout: null, trans: null };
   R.lv = false;
+  // light-volume texel of a world cell inside the region (after the borrow pass): [R, G, B, A] as lightVolume writes it
+  const ox = cx * 16 - M, oy = cy * 16 - M, oz = cz * 16 - M;
+  out.texel = (wx, wy, wz) => { const i = (wx - ox) + (wz - oz) * RX + (wy - oy) * RA; return [(sky[i] << 4) | LR[i], (LR[i] << 4) | LR[i], OPQ[reg[i]] ? 255 : 0, 0]; };
   if (opts.vol) {
     // 20^3 RGBA8, x fastest then y then z (worker.js lightVolume): R = sky << 4 | red, G = green << 4 | blue, B = opaque
     const v = new Uint8Array(8000 * 4); let o = 0;

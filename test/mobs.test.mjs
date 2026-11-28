@@ -130,10 +130,39 @@ test('raid waves by difficulty', () => {
   for (let wv = 1; wv <= 7; wv++) {
     const c = waveComposition(wv, 'hard', mulberry(wv));
     assert.equal(c.filter(t => t === 'reaver_captain').length, 1, 'one captain a wave');
-    assert.ok(c.length >= waveComposition(wv, 'normal', zero).length);
+    assert.ok(c.length >= waveComposition(wv, 'hard', zero).length);
   }
   const easy = waveComposition(1, 'easy', () => 0.9), hard = waveComposition(1, 'hard', () => 0.9);
   assert.ok(hard.length > easy.length);
+});
+
+test('raids: only real villages; stuck waves end; golems by classic rules', async () => {
+  const { villageOk } = await import('../src/raids.js');
+  const { golemWanted } = await import('../src/mobs/folk.js');
+  const folk = n => Array.from({ length: n }, () => ({ alive: true }));
+  assert.equal(villageOk({ folk: [], beds: [[1]] }), false, 'a lone house');
+  assert.equal(villageOk({ folk: folk(2), beds: [[1], [2]], scanned: true }), false, 'a hamlet of two');
+  assert.equal(villageOk({ folk: folk(3), beds: [[1], [2], [3]], scanned: true }), true, 'a village');
+  // a wave that can never spawn (crowded village, unloaded land) does not hang the raid
+  const r = new Raid({ sid: 's', x: 0, y: 0, z: 0, diff: 'normal' });
+  const api = { spawn: () => null, alive: () => false, folkLeft: () => 5, playerNear: () => true };
+  let t = 0; for (; t < 20000 && r.state !== 'over'; t++) r.tick(api);
+  assert.equal(r.state, 'over'); assert.ok(t < 6000, 'ends in ' + t);
+  // raiders that wander off leave the raid (classic 112 blocks)
+  const r2 = new Raid({ sid: 's', x: 0, y: 0, z: 0, diff: 'easy' }); let id = 0;
+  const api2 = { spawn: () => ++id, alive: () => true, far: () => true, folkLeft: () => 5, playerNear: () => true };
+  for (t = 0; t < 20000 && r2.state !== 'over'; t++) r2.tick(api2);
+  assert.equal(r2.result, 'won');
+  // every normal raid brings an evoker (hexwright, the totem) in wave 5
+  assert.ok(waveComposition(5, 'normal', () => 0).includes('hexwright'));
+  const base = { sinceSeen: 1e9, sinceTry: 1e9, golems: 0, gossip: false, panicking: 0 };
+  assert.equal(golemWanted({ ...base, adults: 5, gossip: true }), true, 'five gossiping');
+  assert.equal(golemWanted({ ...base, adults: 4, gossip: true }), false, 'four are not enough to gossip one up');
+  assert.equal(golemWanted({ ...base, adults: 3, panicking: 3 }), true, 'three panicking');
+  assert.equal(golemWanted({ ...base, adults: 8, gossip: true, sinceSeen: 100 }), false, 'a golem seen in the last 30 s');
+  assert.equal(golemWanted({ ...base, adults: 8, gossip: true, golems: 1 }), false, 'cap: one golem a ten villagers');
+  assert.equal(golemWanted({ ...base, adults: 1, panicking: 1 }, () => 0), true, 'a lone frightened villager sometimes');
+  assert.equal(golemWanted({ ...base, adults: 1, panicking: 1 }, () => 0.9), false);
 });
 
 test('raid state machine: waves, pauses, victory and defeat', () => {

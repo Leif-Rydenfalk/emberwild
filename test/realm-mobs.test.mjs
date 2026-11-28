@@ -17,9 +17,9 @@ test('ghast: 10 hp, 4x4 hitbox (hittable), a fireball every 3 s, rare and capped
   const g = MOBS.cinder_imp;
   assert.equal(g.health, 10); assert.equal(g.w, 4); assert.equal(g.h, 4); assert.equal(g.shootEvery, 60);
   const rows = SPAWNS.ember.monster.filter(e => e.type === 'cinder_imp');
-  assert.ok(rows.length && rows.every(e => e.cap && e.cap <= 2 && e.w <= 10 && e.n[1] === 1), 'ghast: groups of 1, cap 2 within 48 blocks');
-  const total = SPAWNS.ember.monster.filter(e => !e.structure).reduce((a, e) => a + e.w, 0);
-  assert.ok(rows[0].w / total < 0.2, 'ghast is a small share of the realm table');
+  assert.ok(rows.length && rows.every(e => e.cap && e.cap <= 2 && e.w <= 50 && e.n[1] === 1), 'ghast: groups of 1, cap 2 within 48 blocks');
+  const wastes = SPAWNS.ember.monster.filter(e => !e.structure && e.biomes?.includes('cinder_wastes')), tot = wastes.reduce((a, e) => a + e.w, 0);
+  assert.ok(wastes.find(e => e.type === 'cinder_imp').w / tot < 0.35, 'ghast is a minor share of the wastes table (classic 50 of 168)');
 });
 test('stats: blaze, wither skeleton, brute, piglin, hoglin, zoglin, zombified piglin, strider, enderman', () => {
   assert.equal(MOBS.lampwraith.health, 20); assert.equal(MOBS.cinder_skeleton.health, 20); assert.equal(MOBS.cinder_skeleton.damage, 8);

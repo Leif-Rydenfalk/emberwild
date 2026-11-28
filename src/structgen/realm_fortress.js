@@ -10,6 +10,7 @@
 import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, H, SKIP } from './core.js';
 import { storyFor } from './story.js';
+import { makeoverFortress } from './realm_horror.js';
 import { sagaLines, MURALS } from '../lore/saga.js';
 
 const id = (n, f) => B[n] ?? (f !== undefined ? B[f] ?? f : 0);
@@ -99,6 +100,7 @@ export function planEmberFortress(site, T, seed) {
   const [kx, ky, kz] = at(0, ARM + 4, 0, 3);
   plan.op(kx, ky, kz, kx, ky, kz, c => c.set(kx, ky, kz, B.spawner_cage), 2); plan.mark(kx, ky, kz, { t: 'cage', mob: 'lampwraith' });
   for (const [x, y, z] of [[cx + 3, y0 + 1, cz + 3], at(1, ARM + 4, -4, 1)]) { plan.op(x, y, z, x, y, z, c => c.set(x, y, z, B.lore_tablet), 2); plan.mark(x, y, z, { t: 'lore', altar: true }); }
+  makeoverFortress(plan, cx, cz, y0, { R, HH, ARM, pid });
   plan.residents = { cinder_skeleton: 3, lampwraith: 2 };
   plan.piece({ x0: X0, y0, z0: Z0, x1: X1, y1: y0 + HH, z1: Z1 }, 'ember_fortress');
   return plan;

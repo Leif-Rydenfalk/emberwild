@@ -1355,7 +1355,7 @@ export class UI {
       const res0 = out[0]; if (!res0) return null;
       const { rawGrid, craftCost, ...res } = res0;
       // crafting enchanted things costs a few levels (enchant.js craftEnchant); not enough: nothing is made
-      if (craftCost && p.mode !== 'creative') { if ((p.level | 0) < craftCost) { this.toast?.(`Needs ${craftCost} levels of experience`); return null; } p.level -= craftCost; }
+      if (craftCost && p.mode !== 'creative') { if ((p.level | 0) < craftCost) { this.toast?.(`Needs ${craftCost} levels of experience`); return null; } p.spendLevels ? p.spendLevels(craftCost) : (p.level -= craftCost); }
       // one unit from every slot; a book stack or bundle gives its top unit (recipes.js consumeGrid, Leif: stacks in crafting)
       const taken = consumeGrid(grid, !!rawGrid), used = taken.length;
       // papers that go into a book live on inside it (Leif: "a book made from lore notes contains them")
@@ -1430,7 +1430,9 @@ export class UI {
   // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
   recipePlan(r, w) {
     const inv = this.game.player.inv, have = {};
-    for (const s of inv) if (s && !s.ench) have[s.id] = (have[s.id] || 0) + s.n;
+    // loose stacks and what lies in bundles, pouches, baskets and book stacks (Leif: the book pulls from them)
+    const walk = (s) => { if (!s || s.ench) return; if (Array.isArray(s.items)) s.items.forEach(walk); else have[s.id] = (have[s.id] || 0) + s.n; };
+    for (const s of inv) walk(s);
     const need = [];
     if (r.shapeless) r.shapeless.forEach((k, i) => need.push([i % w, Math.floor(i / w), k]));
     else r.pattern.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== ' ') need.push([x, y, r.key[ch]]); }));
@@ -1448,7 +1450,11 @@ export class UI {
     const p = this.game.player;
     for (let i = 0; i < grid.length; i++) if (grid[i]) { const st = grid[i]; grid[i] = null; this.giveBack(st); }
     const plan = this.recipePlan(r, w); if (!plan) return;
-    for (const [x, y, id] of plan) { p.take(id, 1); const i = y * w + x; if (grid[i]) grid[i].n++; else grid[i] = { id, n: 1 }; }
+    for (const [x, y, id] of plan) {
+      const i = y * w + x, u = p.takeOne ? p.takeOne(id) : (p.take(id, 1), { id, n: 1 }); if (!u) continue;   // each unit keeps its data
+      if (grid[i] && sameExtra(grid[i], u)) grid[i].n++; else if (grid[i]) this.giveBack(u); else grid[i] = u;
+    }
+    this.game.ui?.refresh?.();
   }
 
   // ---------- the recipe book (src/recipebook.js): tabs, search, 'can make now', click to fill, missing in red ----------
@@ -1536,7 +1542,8 @@ export class UI {
           let i = -1; for (let k = from; k < to; k++) if (slots[k] && slots[k].id === id && slots[k].n < (ITEMS[id].maxStack || 64)) { i = k; break; }
           if (i < 0) for (let k = from; k < to; k++) if (!slots[k]) { i = k; break; }
           if (i < 0) return;
-          p.take(id, 1); if (slots[i]) slots[i].n++; else slots[i] = { id, n: 1 }; need--;
+          const u = p.takeOne ? p.takeOne(id) : (p.take(id, 1), { id, n: 1 }); if (!u) break;   // out of bundles too, with its data
+          if (slots[i]) { mixInto(slots[i], u, 1); slots[i].n++; } else slots[i] = u; need--;
         }
         if (need <= 0) break;
       }
@@ -1737,7 +1744,7 @@ export class UI {
         b.onclick = () => {
           if (!can || !slots[0]) return;
           slots[0] = applyOffer(slots[0], o, BY_NAME.enchanted_book);
-          if (p.mode !== 'creative') { p.level -= o.cost; slots[1].n -= o.cost; if (!slots[1].n) slots[1] = null; }
+          if (p.mode !== 'creative') { p.spendLevels ? p.spendLevels(o.cost) : (p.level -= o.cost); slots[1].n -= o.cost; if (!slots[1].n) slots[1] = null; }
           g.enchantSeed = nextSeed(g.enchantSeed);
           for (const ek in slots[0].ench) p.knownEnch?.add(ek);
           p.pot ||= { v: 1, pts: 0, by: {} }; p.pot.ench = (p.pot.ench || 0) + 1;   // the table remembers your hand (enchant.js growthOf)
@@ -1758,7 +1765,7 @@ export class UI {
         const b = $('button', 'ench-btn book-offer' + (can ? '' : ' off'), `<span class="en" style="color:${col}">${esc(BOOK_KINDS[o.cat]?.display || o.cat)} · ${['common', 'uncommon', 'rare', 'legendary'][bk.r | 0]} · ${['worn', 'fair', 'fine', 'masterwork'][bk.q | 0]}</span><span class="lap">${lap}</span><span class="cost">${o.levels}</span>`);
         b.onclick = () => {
           if (!can || !slots[0]) return;
-          if (p.mode !== 'creative') { p.level -= o.levels; slots[1].n -= o.lapis; if (!slots[1].n) slots[1] = null; }
+          if (p.mode !== 'creative') { p.spendLevels ? p.spendLevels(o.levels) : (p.level -= o.levels); slots[1].n -= o.lapis; if (!slots[1].n) slots[1] = null; }
           if (slots[0].n > 1) { slots[0].n--; this.giveBack(o.result); } else slots[0] = o.result;   // one book of a stack is written
           g.enchantSeed = nextSeed(g.enchantSeed);
           g.audio.play('enchant'); g.events.emit('flag', 'book_written');
@@ -1813,7 +1820,7 @@ export class UI {
       this.watch('anvil', () => {
         const r = out[0], mended = (r.dmg ?? 0) < (slots[0]?.dmg ?? 0), used = (slots[0]?.n || 0) + (slots[1] ? Math.min(slots[1].n, res.use || 0) : 0);
         this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += r.n;
-        if (p.mode !== 'creative') p.level -= res.cost;
+        if (p.mode !== 'creative') { if (p.spendLevels) p.spendLevels(res.cost); else p.level -= res.cost; }
         slots[0] = null;
         if (slots[1]) { slots[1].n -= res.use; if (slots[1].n <= 0) slots[1] = null; }
         out[0] = null;
