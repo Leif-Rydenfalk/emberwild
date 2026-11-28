@@ -68,6 +68,52 @@ This README is the single source for features, plan and architecture. Update it 
 
 What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
 
+**Leif's play notes, 2026-11-28 (queued; do in this order of groups)**
+
+*Raids, AI and villagers (biggest pain)*
+- Raids: exact classic raid balance; only villages big enough (classic rules, bed/villager counts) get raids; a lone house you shelter in must never get a 30-raider raid that never ends; raids end after their waves; totems of undying drop from evokers like classic (none dropped in a whole raid).
+- Iron golems: villages spawn them by classic rules (and a lone villager can still get protection with proper balance).
+- Enemy AI, pet AI, villager AI and raid AI are all still very bad: test them in real generated villages full of blocks (fences, doors, slabs, stairs, crops), not empty arenas, and measure real progress. Add a test that NPCs can climb 1-block steps and wedges (they get stuck now).
+- Villagers open doors (they jump next to doors now); shorter villagers; less creepy: no spawning right behind the player and staring; faces must not read as black boxes with two eyes at night (lit faces, classic big-nose look).
+- Every mob's steps make sounds (per foot), plus ambient animation sounds and action sounds; mobs can't sneak up silently.
+- Knockback must act exactly like classic (currently "hilariously bad").
+- Poison with levels and kinds and danger levels; it must not always take you to 1 heart (classic: poison never kills, levels set the rate).
+- Sleeping: no "not now" tooltip; chat message like classic ("You may not rest now; there are monsters nearby", etc.).
+- Home energy: a good house rarely attracts raids or monsters (its good energy fights them off); an evil house makes the monsters your side.
+
+*Names and classic numbers*
+- Call enchantments, items and Nether things by their Minecraft names (Sharpness, Smite, Protection...; our own art).
+- Experience levels work exactly like classic (XP per level, costs).
+- Golden food (golden apples etc.) gives classic effects.
+- Ores: iron more common, copper a bit less, lapis and diamond found across a wide depth range (not only deep), diamond still rare with classic per-chunk values.
+
+*Enchanting and crafting magic*
+- Enchanting: no stacking limits for special enchants (Fire/Blast/Projectile Protection stack with Protection; Smite/Bane with Sharpness: "it's magic, it shouldn't be limited"); Smite (ex Gravebane) goes on a Sharpness sword.
+- Crafting-table effects are a separate system from the enchanting table: a freshly crafted (even crafted-enchanted) item can still be enchanted at the table.
+- Power grows with play: the more you have enchanted, the more enchanted gear and books and bookshelves and magical items are placed near, the stronger enchants become; crafting in a powerful home can enchant even a stick, and things crafted from it inherit its enchants; crafting enchanted things costs a few levels; cooking in a high-power home gives meals abilities. Personal power and experience, haunted/evil/good magic, candles and valuables all feed it.
+- No numbers anywhere about power (enchanting table, tooltips): only lore and the feeling that it gives power; no "... and more" in the enchanting table: make it mysterious.
+- Lore on everything: every item has where it came from and its story, and that decides what it does (a warlord's bone given to your dog makes it stronger; intuitive: a warlord's bone beats a demon's feather); browse units in a stack like books (level, rarity, origin per bone); no nonsense stat labels like "charged bone".
+- Stacks in crafting: craft an enchanting table from book stacks (consumes them naturally), same for every stack; smelting an ore stack gives a smelted stack (many ores at once, each unit's properties kept).
+- Bookshelves: crafting one from enchanted books keeps those books and their stats; you can take them out and insert new ones; empty when all are removed; right-click opens only with an empty hand or sneak, and placing a bookshelf must work normally (now a menu opens instead of placing).
+- Double chests must render joined in the world.
+
+*Cooking (Farmer's Delight scope)*
+- Dynamic cooking: invent recipes from ingredients and their abilities (gold in a burger gives stronger effects, balanced), eat many more things; every feature of Farmer's Delight (cutting board, cooking pot, skillet, stove, placeable meals, rich crops, feasts) on top of vanilla and our dynamic system; new textures and sounds for all of it; crops and food remade to look edible and delicious.
+
+*Structures and worlds*
+- Procedural buildings: much more thought and decoration; nicer surroundings (flowers, bone-mealed gardens), active farms.
+- Stronghold: complete makeover: multi-layer gigantic ancient civilisation (throne rooms, kitchens, libraries, war rooms, halls), fully decorated; new end frame and portal textures and effects; medieval lanterns and lighting (the current lantern looks bad).
+- Nether fortress ("nether stronghold") complete makeover too.
+- The End: much more polish, every Minecraft End structure (cities, ships, gateways, pillars, the dragon fight) and many more biomes.
+
+*Sound*
+- Room transitions remastered with ray tracing: map whole rooms, decide by traced paths how much rain and outside you hear; every block matters.
+- Water: many more sounds and much more ambience.
+
+*Look*
+- Grass fully covering the ground: many small camera-facing tufts (like John Lin's voxel engine), even on bare grass blocks; butterflies and similar particles.
+- Leaves: still several opaque leaf types; rethink tree and leaf artwork so leaves look natural and non-repeating.
+
 **Bugs (fix first)**
 - Session decay (Leif: reloading fixes the block ghosting and the chunk delay): something accumulates over a session and slows edits and streaming until a reload. Suspects: worker heaps growing (pinned sections copied into every worker, region caches never trimmed, ~300 MB per worker), the merged re-mesh map / job-id map / out map growing, the 2x2 group re-merge cost growing with uploads, light-volume slot queue, MP section-hash work, audio buffers. Find it for good: record per-minute worker heap, queue/merged/out map sizes, edit-to-visible latency and section job time in perf samples over a 30-60 min session; add a soak test (long scripted walk + digs) asserting these stay flat; then fix the leak/growth.
 - Player-built end portals (Leif): in creative, placing 12 end portal frames in the classic ring (facing inward) and filling them with eyes must open the portal, exactly like classic; frames must be placeable with the right facing, and an eye inserted into any complete ring lights it.
