@@ -118,8 +118,18 @@ uniform float tier;
 uniform float snowK;   // 0..1 the camera is in a cold biome (sky.js feed): snow gets its soft wrap light, blue shade and sparkle
 #define QT tier
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
+// texture units (Leif's M1, 2026-11-29: "texture image units count exceeds MAX_TEXTURE_IMAGE_UNITS(16)" - the water
+// variant failed to compile and water drew nothing; Apple GPUs and phones allow 16 per stage, tools/glcheck.mjs counts):
+// one weather map (ONE_WMAP: the CPU path's cross-fade partner is dropped here), and the water variant leaves out the
+// evil field, the voxel GI probes and the plant / leaf field masks it never uses
+#define ONE_WMAP
 ${CLOUD_FIELD}
+#ifdef WATERONLY
+vec2 evilAt(vec2 xz){ return vec2(0.0); }
+void evilShade(vec2 ev, inout vec3 alb, inout vec3 light){}
+#else
 ${EVIL_GLSL}
+#endif
 uniform sampler2D waterN;   // sky.js makeWaterNormals: tileable wave normals (linear-filtered here: smooth water)
 uniform vec2 windDir; uniform float windStr;   // the shared wind (waves run with it)
 // water surface detail (water builder): two octaves of the wave normal map, scrolled with the wind (or along the
@@ -152,7 +162,11 @@ uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform 
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
 uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN;
 uniform float probeOn, voxOn;
+#ifdef WATERONLY
+uniform vec3 probeMin; vec3 probeFetch(ivec3 w){ return vec3(0.0); }
+#else
 ${PROBE_GLSL}
+#endif
 // voxel GI: irradiance from the 8 probes around the texel-snapped point, weighted trilinearly, by facing (probes
 // behind the surface count little) and by occupancy (probes inside blocks or behind a wall count ~nothing)
 vec3 probeIrr(vec3 p, vec3 n){
@@ -170,6 +184,9 @@ vec3 probeIrr(vec3 p, vec3 n){
 }
 uniform sampler2D lightTex, reflTex; uniform float lightOn, reflOnV;
 // traced water reflections at low resolution: rgb, a = +dist where the ray hit a block, -dist where it saw sky
+#ifndef WATERONLY
+vec4 vibRefl(float myDist){ return vec4(0.0); }   // only water reads the traced reflections (one texture unit saved elsewhere)
+#else
 vec4 vibRefl(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   vec3 acc = vec3(0.0); float hit = 0.0, wsum = 0.0;
@@ -180,7 +197,9 @@ vec4 vibRefl(float myDist){
     acc += s.rgb * w; hit += (s.a > 0.0 ? 1.0 : 0.0) * w; wsum += w;
   }
   return wsum > 1e-4 ? vec4(acc / max(hit, 1e-4), hit / wsum) : vec4(0.0);
-}   // traced local light at low resolution (shadows.js LIGHT_F)
+}
+#endif
+// traced local light at low resolution (shadows.js LIGHT_F)
 vec3 vibLights(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   vec3 acc = vec3(0.0); float wsum = 0.0;
@@ -223,6 +242,9 @@ vec4 traceReflN(vec3 from, vec3 rd, int n){
 }
 vec4 traceRefl(vec3 from, vec3 rd){ return traceReflN(from, rd, 14); }
 // voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
+#ifdef WATERONLY
+vec3 vibGI(float myDist){ return vec3(1.0); }
+#else
 vec3 vibGI(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   vec3 acc = vec3(0.0); float wsum = 0.0;
@@ -234,6 +256,7 @@ vec3 vibGI(float myDist){
   }
   return wsum > 1e-4 ? acc / wsum : vec3(1.0);
 }
+#endif
 float vibShadow(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
   float acc = 0.0, wsum = 0.0;
@@ -258,7 +281,7 @@ vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, sk
 // refracts the real floor through the waves, absorbs along the real path length (Beer-Lambert), foams where anything
 // meets it, and mirrors what is on screen (screen-space reflections); the voxel ray covers what is off screen and the
 // baked sky (skyPr: sky.js skyRT, equirect radiance, clouds) everything beyond
-uniform sampler2D sceneCol, skyPr; uniform highp sampler2D sceneDep; uniform float sceneOn, skyPrOn; uniform vec2 sceneRes;
+uniform sampler2D sceneCol; uniform highp sampler2D sceneDep; uniform float sceneOn; uniform vec2 sceneRes;
 uniform mat4 projectionMatrix;
 // depth -> view distance along -z. sceneZ = the depth row (P[2][2], P[3][2]) of the projection that drew the floor this
 // water sees: the camera's for chunk water, the LOD's (near 2) for the surface ring's water (lod/fardraw.js)
@@ -266,10 +289,16 @@ uniform vec2 sceneZ;
 float eyeZ(float d){ return sceneZ.y / ((d * 2.0 - 1.0) + sceneZ.x); }
 vec2 toUV(vec3 v){ vec4 c = projectionMatrix * vec4(v, 1.0); return c.xy / c.w * 0.5 + 0.5; }
 bool offUV(vec2 u){ return any(lessThan(u, vec2(0.0))) || any(greaterThan(u, vec2(1.0))); }
+#ifdef WATERONLY
+// the baked sky (clouds) in water reflections: fits the water variant's unit budget (14 of 16 with skyPr)
+uniform sampler2D skyPr; uniform float skyPrOn;
 vec3 skyProbe(vec3 d){
   if (skyPrOn < 0.5) return skyAtW(d);
   return texture2D(skyPr, vec2(atan(d.z, d.x) / 6.2832 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.1416 + 0.5)).rgb;
 }
+#else
+vec3 skyProbe(vec3 d){ return skyAtW(d); }
+#endif
 // screen-space reflection: march the reflected ray (view space) in growing steps against the copied depth, refine the
 // crossing by bisection; rgb = the copied colour there (already lit, fogged, in output space), a = hit x edge fade
 vec4 ssrTrace(vec3 pv, vec3 rv, float t0, int n){
@@ -582,6 +611,7 @@ void main() {
 #ifdef LV
   // swaying cross plants the particle plant field (grassfield.js) draws in this column are not drawn here (foliage
   // builder): the field's per-column plant texels say which cells it covers; its far edge cross-fades by the same dither
+#ifndef WATERONLY
   if (plantR > 0.0 && !tiled && an < 1.5 && vFog < plantR) {
     ivec2 pc = ivec2(mod(floor(vP0.xz), plantS)) * ivec2(4, 1);
     vec4 q0 = floor(texelFetch(plantTex, pc, 0) * 255.0 + 0.5), q1 = floor(texelFetch(plantTex, pc + ivec2(1, 0), 0) * 255.0 + 0.5);
@@ -599,6 +629,7 @@ void main() {
   if (leafFR > 0.0 && tiled && (flags & 8) != 0) {
     if (texelFetch(leafCov, ivec2(mod(floor(cellB.xz / 16.0), 128.0)), 0).r > 0.5) discard;
   }
+#endif   // WATERONLY
 #endif
 #endif
 #ifdef DEPTHONLY
@@ -2508,14 +2539,20 @@ export class World {
       if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
       // wanted sections: vertical window around the player + the surface band
       const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
-      const want = new Set();
       const b = this.band(c);
       // standing above this column's ground: only one section below the player, so the caves
       // underneath stay unloaded (and undrawn) until you go down
       const below = b && pcy > b[0] + 1 ? 1 : vw;
-      for (let cy = pcy - below; cy <= pcy + vw; cy++) want.add(cy);
-      if (b) for (let cy = b[0]; cy <= b[1]; cy++) want.add(cy);
-      const list = [...want].sort((a, b2) => a - b2), sig = list.join();
+      // the window depends only on (pcy, below, vw, band): cached per column, so the ~450 columns of the ring no longer
+      // build a Set, a sorted list and a joined string every tick (world.update was 2-3.8 ms a tick on Leif's M1)
+      const wk = ((((pcy + 64) * 128 + (b ? b[0] + 64 : 0)) * 128 + (b ? b[1] + 64 : 127)) * 32 + below) * 32 + vw;
+      if (c._wk !== wk) {
+        const ws = new Set();
+        for (let cy = pcy - below; cy <= pcy + vw; cy++) ws.add(cy);
+        if (b) for (let cy = b[0]; cy <= b[1]; cy++) ws.add(cy);
+        c._wk = wk; c._ww = ws; c._wl = [...ws].sort((a, b2) => a - b2); c._ws = c._wl.join();
+      }
+      const want = c._ww, list = c._wl, sig = c._ws;
       if (c.retryAt && performance.now() < c.retryAt) continue;
       if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.volAsk(c, d2 + 1); continue; }   // volumes still owed
       // stuck: asked, nothing out or queued for it, yet a section it shows has no geometry or no blocks (a reply lost,

@@ -571,9 +571,11 @@ export class Lod {
     const far = this.far?.grid.size ? this.far : null, surf = this.surf?.patches.size ? this.surf : null;
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;
+      // the per-box checks only where a ring patch / far site can be (they cost a lookup per box, 40 k boxes a refill)
+      const fa = far && !(t.d > 3400) ? far : null, su = surf && !(t.d > 600) ? surf : null;
       for (let o = 0; o < b.length && n < max; o += BOX_F) {
-        if (far && far.covers(b[o], b[o + 1])) continue;   // its site stands as real blocks (farstruct.js)
-        if (surf && surf.covers(b[o], b[o + 1])) continue; // the surface ring has the real blocks there (farsurf.js)
+        if (fa && fa.covers(b[o], b[o + 1])) continue;   // its site stands as real blocks (farstruct.js)
+        if (su && su.covers(b[o], b[o + 1])) continue; // the surface ring has the real blocks there (farsurf.js)
         A[n * 4] = b[o]; A[n * 4 + 1] = b[o + 1]; A[n * 4 + 2] = b[o + 2]; A[n * 4 + 3] = b[o + 3];
         Bb[n * 4] = b[o + 4]; Bb[n * 4 + 1] = b[o + 5]; Bb[n * 4 + 2] = b[o + 6]; Bb[n * 4 + 3] = b[o + 7];
         C[n * 4] = b[o + 8]; C[n * 4 + 1] = b[o + 9]; C[n * 4 + 2] = fade; C[n * 4 + 3] = b[o + 10] || 0;   // glow

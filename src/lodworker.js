@@ -340,7 +340,10 @@ if (IS_WORKER) {
     }
     const c = curSurf, job = c.job, t1 = performance.now();
     try {
-      // 1. the shells: the patch itself, then (meshing only) the neighbours that are wanted too
+      // 1. the shells: the patch itself, then (meshing only) the neighbours that are wanted too, but only those already
+      // generated (memory, run-length cache, IndexedDB): generating 8 neighbours first (~130 chunk generations) kept the
+      // first patch from showing for a minute or more on a busy worker (Leif's M1: 0 of 281 patches). A missing
+      // neighbour lights from its 2D height (patchLight), so only a lamp right across a patch border is missed
       if (!c.todo) {
         c.todo = [[job.px, job.pz]];
         if (job.f > 0) { const W = surfWanted(); for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && W.has(shellKey(job.px + dx, job.pz + dz))) c.todo.push([job.px + dx, job.pz + dz]); }
@@ -357,7 +360,7 @@ if (IS_WORKER) {
         const P = await getShell(qx, qz);
         if (job.epoch !== epoch) { curSurf = null; return true; }
         c.todo.shift();
-        if (P === undefined) { c.gen = patchSteps(gen, qx, qz); c.gk = [qx, qz]; return true; }
+        if (P === undefined) { if (qx !== job.px || qz !== job.pz) continue; c.gen = patchSteps(gen, qx, qz); c.gk = [qx, qz]; return true; }
         if (qx === job.px && qz === job.pz && !P) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null }); curSurf = null; return true; }
         if (performance.now() - t1 > 30) return true;
       }

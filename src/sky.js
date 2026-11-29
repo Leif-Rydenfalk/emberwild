@@ -74,12 +74,19 @@ const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Po
 // (windOff); the storm fronts (weather.js rain / thunder -> stormBias, a ~2.4 km noise) close the sky, lower and tower the clouds.
 export const CLOUD_FIELD = `
 uniform vec2 windOff; uniform float stormBias, cphase;
-uniform sampler2D wmapA, wmapB; uniform float wphase, wspan;
+uniform sampler2D wmapA; uniform float wphase, wspan;
+#ifndef ONE_WMAP
+uniform sampler2D wmapB;   // the CPU rows path's cross-fade partner; ONE_WMAP (the chunk shader: Apple's 16 texture units) reads wmapA only
+#endif
 float cfh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float cfn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(cfh(i), cfh(i + vec2(1.0, 0.0)), f.x), mix(cfh(i + vec2(0.0, 1.0)), cfh(i + vec2(1.0, 1.0)), f.x), f.y); }
 float stormAt(vec2 wp){ vec2 p = (wp + windOff) / 2400.0; return clamp((cfn(p) * 0.65 + cfn(p * 2.3 + 7.1) * 0.35) + stormBias - 0.55, 0.0, 1.0) * 1.8; }
-vec4 weatherAt(vec2 wp){ vec2 uv = (wp + windOff) / wspan; vec4 a = texture2D(wmapA, uv); return wphase > 0.001 ? mix(a, texture2D(wmapB, uv), wphase) : a; }   // the GPU map evolves in place (wphase 0): one read
+#ifdef ONE_WMAP
+vec4 weatherAt(vec2 wp){ return texture2D(wmapA, (wp + windOff) / wspan); }
+#else
+vec4 weatherAt(vec2 wp){ vec2 uv = (wp + windOff) / wspan; vec4 a = texture2D(wmapA, uv); return wphase > 0.001 ? mix(a, texture2D(wmapB, uv), wphase) : a; }
+#endif   // the GPU map evolves in place (wphase 0): one read
 // coverage 0..1 of the low deck: the regional field x the cumulus cells (G), opened by fair weather (cover ~0.6: a third
 // of the sky), closed by the storm fronts; the volumetric deck (VOL_F dens) carves its shapes inside this, the chunk and
 // grass shaders shade under it (cloud shadows)

@@ -659,18 +659,25 @@ export class Audio {
     if (!this.ctx) return;
     if (this.paused) { this.paused = false; this.duckOn = null; this.ambBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.5); }
     this.lastSet = null;
+    // per-step cost into game.tickBy ('audio.<step>' ms per tick in the perf samples): the audio tick was 3.6 ms of
+    // every 50 ms tick on Leif's M1 with no breakdown
+    const TB = game.tickBy, now = () => performance.now(); let tq = now();
+    const lap = TB ? (k) => { const t = now(); TB['audio.' + k] = (TB['audio.' + k] || 0) + t - tq; tq = t; } : () => {};
     this.updateListener(game);
     this.pump();
-    this.prop.tick();
-    this.ambience.tick(game, 0.05); this.underTick(); this.duckTick();
+    this.prop.tick(); lap('listen+prop');
+    this.ambience.tick(game, 0.05); this.underTick(); this.duckTick(); lap('ambience');
     try { this.folk.tick(game, 0.05); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
+    lap('folk');
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
+    lap('emitters');
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
+    lap('far+caves');
     const pp = game.player?.pos, ck = pp ? Math.floor(pp.x) + ',' + Math.floor(pp.y + 1.6) + ',' + Math.floor(pp.z) : null;
     if (++this.probeT % 10 === 0 || (ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.updateReverb(game); }     // stepping through a door re-probes at once
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
-    this.town.tick(0.05);
+    this.town.tick(0.05); lap('reverb+town');
     // the music: the player (player.js) under the director (director.js) when switched on in Options (settings.musicOn,
     // settings.musicMode dynamic|shuffle|off); main.js may also drive it
     const st = game.settings;
@@ -680,11 +687,13 @@ export class Audio {
       this.pump();
       try { this.director.tick(game, 0.05); } catch (e) { if (!this.dirErr) { this.dirErr = true; console.error('audio director', e); } }
     } else if (st && !st.musicOn && !game.musicEnabled) { if (this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0; if (this.player.playing || this.player.dread) this.player.stop(1); }
+    lap('music');
     try { this.horror.tick(game, 0.05); } catch (e) { if (!this.horrorErr) { this.horrorErr = true; console.error('audio horror', e); } }
     watchCoverage(this, game);
     this.watchBreath(game);
     this.caveMood.tick(game);
     try { this.moods.tick(game); } catch (e) { if (!this.moodErr) { this.moodErr = true; console.error('audio moods', e); } }
+    lap('horror+moods');
     if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {
@@ -692,7 +701,7 @@ export class Audio {
       if (el && !el.innerHTML.includes('Mood:')) el.insertAdjacentHTML('beforeend', `<br>Mood: cave ${Math.round(this.caveMood.mood * 100)}% place ${this.moods.place || '-'} ${Math.round(this.moods.m.place * 100)}% life ${Math.round(this.moods.m.life * 100)}% dread ${Math.round(this.moods.m.dread * 100)}% &nbsp; sounds ${this.caveMood.n}+${this.moods.n.place}/${this.moods.n.life}/${this.moods.n.dread} &nbsp; emitters ${this.emitters.n} (${this.emitters.beds.size} loops, ${this.emitters.virtual} virtual) &nbsp; reverb ${this.acoustic?.decay ? this.acoustic.decay.toFixed(1) + ' s' : '-'}<br>Music: ${this.director.sit} ${this.player.title || '(silence ' + Math.max(0, this.director.gap).toFixed(0) + ' s)'} int ${Math.round(this.director.intensity * 100)}% &nbsp; fear ${Math.round(this.horror.fear * 100)}% &nbsp; rain ${(this.ambience.wx?.mix || []).slice(0, 3).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%').join(', ') || '-'}`);
     }
     this.watchPlayer(game);
-    this.watchMobs(game);
+    this.watchMobs(game); lap('watch');
   }
   // acoustics: probe the room around the head, then steer the reverb (smoothly; the impulse response swaps
   // into the idle convolver and crossfades)

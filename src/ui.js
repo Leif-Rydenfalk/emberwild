@@ -2277,6 +2277,7 @@ export class UI {
       x.onclick = () => { s.fpsCap = C[(C.indexOf(cur()) + 1) % C.length]; u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x);
     }
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
+    tog('Send Screenshots', 'shots', true);   // src/shots.js: what you see goes to the builders with the frame data (dev build: on)
     // renderer options (settings baseline v3; main.js applyGraphics applies them live)
     const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
     { // graphics tiers (src/settings_baseline.js): one click sets the cost knobs below (each can still be changed after); the look never changes

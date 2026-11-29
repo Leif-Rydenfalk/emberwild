@@ -87,14 +87,29 @@ export async function structureSpawns(g, cx, cz) {
   let sites = []; try { sites = st.near(dim, x0, z0, x0 + 15, z0 + 15) || []; } catch { return 0; }
   for (const s of sites) {
     let plan; try { plan = st.planOf(s); } catch { continue; }
-    for (const [k, m] of plan?.markers || []) {
-      if (m.t !== 'cart' && m.t !== 'spawn') continue;
-      const [x, y, z] = k.split(',').map(Number); if (x < x0 || x > x0 + 15 || z < z0 || z > z0 + 15) continue;
+    for (const [k, m, x, y, z] of markersIn(plan, cx, cz)) {
       const key = dim + ':' + k; if (MARKED.has(key)) continue; MARKED.add(key);
       n += spawnMarker(g, x, y, z, m);
     }
   }
   return n;
+}
+// a plan's cart / spawn markers by chunk, built once per plan (frame-rate builder 2026-11-29: every chunk of a big site
+// walked all of its markers and split every key, ~1 s of tick:parity_markers per 10 s sample on Leif's M1)
+const MIDX = new WeakMap(), NONE = [];
+function markersIn(plan, cx, cz) {
+  if (!plan?.markers) return NONE;
+  let idx = MIDX.get(plan);
+  if (!idx) {
+    idx = new Map();
+    for (const [k, m] of plan.markers) {
+      if (m.t !== 'cart' && m.t !== 'spawn') continue;
+      const [x, y, z] = k.split(',').map(Number), ck2 = Math.floor(x / 16) + ',' + Math.floor(z / 16);
+      let a = idx.get(ck2); if (!a) idx.set(ck2, a = []); a.push([k, m, x, y, z]);
+    }
+    MIDX.set(plan, idx);
+  }
+  return idx.get(cx + ',' + cz) || NONE;
 }
 export function spawnMarker(g, x, y, z, m) {
   const E = g.entities;

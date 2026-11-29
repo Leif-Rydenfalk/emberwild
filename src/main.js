@@ -78,6 +78,7 @@ import { furnishChestAt } from './magic/chestlore.js';   // no two chests alike
 import './magic/objectlore.js';   // altars, graves, bells, books, statues and wells answer a rite (HOOKS.click)
 import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
+import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
 // boot phases (ms since navigation start) for the perf samples: module evaluation done, then constructor steps
@@ -222,6 +223,7 @@ class Game {
     this.last = performance.now(); this.acc = 0;
     if (!this.mobile) this.pacer = new FramePacer(this.frameCap());
     this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
+    this.shots = new Shots(this);
     this.perf.phases([[this.sky.dome, 'sky'], [this.lod.box, 'lod'], [this.lod.facet, 'lod'], [this.lod.clearer, 'world'], [this.world.mats?.trans, 'trans']]); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
@@ -607,6 +609,7 @@ class Game {
       if (k === 'KeyT' || k === 'Enter') { e.preventDefault(); this.ui.openChat(); }
       if (k === 'Slash') { this.ui.openChat('/'); }
       if (k === 'F3') this.ui.setDebug(!this.ui.debugOn);
+      if (k === 'F8') { e.preventDefault(); this.ui.chat(this.shots?.request('f8') ? 'Screenshot sent' : 'Screenshots are off (Options: Send Screenshots)', 'sys'); }
       if (k === 'F11') { e.preventDefault(); this.toggleFullscreen(); }
       if (k === 'KeyL') this.ui.advancementsScreen();
       if (k === 'KeyB') this.ui.toggleArea?.();   // the Area panel: numbers for this spot
@@ -874,6 +877,7 @@ class Game {
     this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
     try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
     catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
+    try { this.shots?.afterRender(); } catch {}   // same task as the draw: the drawing buffer still holds this frame (src/shots.js)
   }
   // A material uniform entry left undefined (`{ k: wu.k }` after k was renamed) throws inside three's upload on every frame and the
   // world never draws (v0.53.35 and v0.53.38 shipped that way while builders edited shared shader chunks). Give each

@@ -118,6 +118,7 @@ export class Adaptive {
 // top 3 causes: frame segments (pump, sky, lod, ents, fx, render), tick time split by system (from the game's
 // tickBy), 'gc' when the heap dropped sharply, and 'outside' (time between frames: worker messages, timers,
 // GC, other tabs). Allocation-free on normal frames; a spike costs one small object.
+const SUBKEY = /^(ent[:.]|audio\.|wu\.)/;
 export class SpikeTracker {
   constructor() { this.seg = {}; this.tb = {}; this.reset(); this.heap = 0; }
   reset() { this.n = 0; this.worst = []; this.causes = {}; this.lt = { n: 0, ms: 0, outside: 0 }; }
@@ -133,7 +134,7 @@ export class SpikeTracker {
     const causes = [];
     for (const k in this.seg) { const v = this.seg[k]; if (k !== 'tick' && v > 0.5) causes.push([k, v]); }
     let ticked = 0;
-    if (tickBy) for (const k in tickBy) { if (k === 'n' || k === 'queued') continue; const d = tickBy[k] - (this.tb[k] || 0); if (d > 0.5) { causes.push(['tick:' + k, d]); ticked += d; } }
+    if (tickBy) for (const k in tickBy) { if (k === 'n' || k === 'queued') continue; const d = tickBy[k] - (this.tb[k] || 0); if (d > 0.5) { causes.push(['tick:' + k, d]); if (!SUBKEY.test(k)) ticked += d; } }   // sub-steps (ent:type, audio.step, wu.step) are inside a total
     const rest = (this.seg.tick || 0) - ticked; if (rest > 0.5) causes.push(['tick:other', rest]);
     const outside = frameMs - work - budgetMs; if (outside > 4) causes.push(['outside', outside]);
     if (gc) causes.push(['gc', 0]);
@@ -217,7 +218,9 @@ export class Perf {
     // three calls this instead of logging when a program fails to link; keep the log for the console too
     renderer.debug.onShaderError = (gl, program, vs, fs) => {
       const log = (sh) => { const l = gl.getShaderInfoLog(sh); return l ? l.trim().slice(0, 300) : ''; };
-      const msg = (gl.getProgramInfoLog(program) || '').trim().slice(0, 200) + ' | vs: ' + log(vs) + ' | fs: ' + log(fs);
+      // which variant: the #defines three put at the top of the fragment source (link errors carry no shader log)
+      let defs = ''; try { defs = (gl.getShaderSource(fs) || '').match(/^#define \w+/gm)?.map(d => d.slice(8)).filter(d => !/^(SHADER_|HIGH_PRECISION|GAMMA|USE_|DITHERING|TONE|PHYSICAL|STANDARD|SHADOWMAP|LEGACY|DEPTH_PACKING|FLIP_SIDED|DOUBLE_SIDED|NUM_|UNION|MAX_|PI|RECIPROCAL|LOG2|EPSILON|saturate|whiteComplement|linearTosRGB|OPAQUE_)/.test(d)).slice(0, 12).join(',') || ''; } catch {}
+      const msg = (gl.getProgramInfoLog(program) || '').trim().slice(0, 200) + ' | defs: ' + defs + ' | vs: ' + log(vs) + ' | fs: ' + log(fs);
       console.error('EW shader error', msg);
       report('shader', msg);
     };
