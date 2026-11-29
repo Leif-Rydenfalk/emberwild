@@ -173,9 +173,43 @@ Credits and licences: [CREDITS.md](CREDITS.md).
 
 This README is the single source for features, plan and architecture. Update it in place and do not add parallel plan files. [docs/MODDING.md](docs/MODDING.md) is the modder's reference.
 
+## Rendering status (RENDERING-STATUS, one owner; updated in place)
+
+One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, post-processing, LOD or 1:1 detail for frame rate. Remove only wasted work, and prove each optimisation with A/B shots at the same pose.
+
+**Fixed (in the tree, 2026-11-29):**
+
+- **Water on Apple GPUs.** The water shader variant used more than 16 texture units, so it failed to compile on the M1 and water was invisible. Every chunk, ring and structure variant now uses 16 or fewer: water uses 14, the others 15. Water no longer declares samplers it never reads; it keeps the baked-sky reflection.
+- **Shader checks.** `tools/glcheck.mjs` counts samplers per variant: more than 16 fails, more than 14 warns.
+- **Shader error reports** now name the variant's #defines.
+- **Quality ladder.** It has a single level, so nothing visible ever steps down. The 1:1 ring is no longer narrowed by projected size.
+- **LOD terrain.**
+  - Tiles fully under the shown 1:1 ring are no longer drawn. Like tiles under chunks, the vertex shader only collapsed them.
+  - Tiles wholly beyond the smooth distance (321 blocks) are drawn on a geometry without the inner sides, which have zero area there. At one pose this took LOD triangles from 1.37 M to 0.65 M.
+- **Structure markers.** Carts, pens and guards are now planned in the worker, so the main thread never builds a castle plan (up to 1.8 s in one tick before).
+- **skyExposed** no longer allocates.
+- **Leaf-field twig strips** also find logs in neighbouring chunks, and are drawn only along cells that are leaf or log. No strip floats or crosses open air.
+
+**Measured (debian, seed 7, standing on the surface):**
+
+- Triangles in view, about 5.3 M: LOD terrain 1.2-1.4 M (before the fixes above), 1:1 ring and structures about 1.6 M, chunks about 1.0 M, grass about 0.75 M, leaves about 0.35 M.
+- Sections deeper than 8 below the surface: 13 generated, and 96 of about 2,800 held on the main thread. Cave generation at the surface is mostly not the cost; surface sections and the base column are.
+- Perf samples carry `engine.depth`, which counts sections by depth.
+
+**Next:**
+
+- Horizon occlusion for ring patches and LOD tiles behind hills, built from exact ground heights.
+- Do not draw sealed deep sections.
+- Ring and castle overdraw: front-to-back order.
+- Grass and leaf sprites below one pixel.
+- A soak gate run after each step (`node tools/soak.mjs`).
+
 ## Backlog (paused 2026-11-27, v0.48.2 live)
 
 What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
+
+**Endgame and story (Leif, 2026-11-29, for later; rendering and playability come first):** "In Minecraft you win by killing a dragon. In our game, which starts off 1:1 like Minecraft, that is only a small step. In our game you create a kingdom and economy and take over the world, and have 1000 magic power and netherite blocks and emerald and gold, and create 10 beacons and a huge empire, and defeat all evil in the world by creating magical beacons and spells to ban all evil for good, together with an army of a million wizards and workers. It starts off slow at first and quiet: you don't notice anything different from Minecraft as you play, but the lore is there; and the more kingdoms you find, the more people look up to you for help, feel your power and give you emeralds and gifts so you help them against the more and more dangerous evil, and you raise armies and protect kingdoms, using Minecraft-vanilla-like systems."
+- Design notes for when this starts: the dragon is a milestone, not the end; win condition = the rising tide of evil (armies, cursed places, empires) banished for good through 10 magical beacons and great spells powered by the home power system (1000 magic power, netherite/emerald/gold blocks, beacons), a kingdom economy and an army of wizards and workers raised from allied villages and kingdoms; kingdoms seek you out as your power grows, send emeralds and gifts, ask for protection; evil escalates over time and distance; everything presented through vanilla-like systems and quiet lore, never tutorials.
 
 **Paused 2026-11-29 15:xx (Leif: "stop all foliage and fixing and everything... figure out the huge issues first... put everything on the backlog")**: only bugs, chunk loading/rendering, water visibility and performance are being worked on. Paused, to resume later in this order unless Leif reorders:
 - Foliage: every plant/flower/crop/cane/fern/bush/mushroom as flat pixel sprites in the grass style (no 3D models); grass on all dirt types (sparse and short on paths, never bare); grass density back to the earlier dense carpet; ground cover (clover, weeds, pebbles, fallen leaves).
