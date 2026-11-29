@@ -28,7 +28,7 @@ const CHROME = process.env.EWR_CHROME || '/usr/bin/google-chrome';
 const FREEZE_MS = +(process.env.EWR_FREEZE_MS || 20000);
 const T0 = Date.now();
 const NEAR = +(process.env.EWR_NEAR || 4), DEF_W = 1600, DEF_H = 900;   // full size and quality; the spec's settings as given (Leif: no lighter shots)
-const MIN_AVAIL_MB = +(process.env.EWR_MIN_AVAIL_MB || 2048), QUEUE_MAX = +(process.env.EWR_QUEUE_MAX || 4);
+const MIN_AVAIL_MB = +(process.env.EWR_MIN_AVAIL_MB || 1600), QUEUE_MAX = +(process.env.EWR_QUEUE_MAX || 4);
 const IDLE_CLOSE_MS = +(process.env.EWR_IDLE_CLOSE_MS || 900000), PREWARM = process.env.EWR_PREWARM === '1';
 const KEEP_DBS = ['ew-gencache', 'ew-lod'];   // caches kept across boots (everything else is deleted per boot)
 const availMB = () => { try { return Math.round(+fs.readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s+(\d+)/)[1] / 1024); } catch { return 99999; } };
@@ -37,6 +37,18 @@ const availMB = () => { try { return Math.round(+fs.readFileSync('/proc/meminfo'
 const fmtOf = (spec, s = {}) => { const f = String(s.format || spec.format || 'jpeg').toLowerCase().replace('jpg', 'jpeg'); const type = ['png', 'webp', 'jpeg'].includes(f) ? f : 'jpeg';
   return { type, ext: type === 'jpeg' ? 'jpg' : type, quality: type === 'png' ? undefined : +(s.quality || spec.quality || (type === 'webp' ? 95 : 92)) }; };
 const shotOpts = (f) => ({ type: f.type, encoding: 'base64', optimizeForSpeed: false, ...(f.quality ? { quality: f.quality } : {}) });
+// RSS of this Chrome's processes by type (MB), from /proc
+function chromeRSS(browser) {
+  const root = browser?.process()?.pid; if (!root) return null; const by = {};
+  try {
+    const kids = (pid) => { try { return fs.readFileSync(`/proc/${pid}/task/${pid}/children`, 'utf8').trim().split(/\s+/).filter(Boolean).map(Number); } catch { return []; } };
+    const walk = (pid) => { let cmd = ''; try { cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return; }
+      const t = (cmd.match(/--type=([a-z-]+)/) || [, 'browser'])[1]; let rss = 0; try { rss = +fs.readFileSync(`/proc/${pid}/status`, 'utf8').match(/VmRSS:\s+(\d+)/)[1] / 1024; } catch {}
+      by[t] = Math.round((by[t] || 0) + rss); for (const k of kids(pid)) walk(k); };
+    walk(root);
+  } catch {}
+  return by;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 fs.mkdirSync(BUILDS, { recursive: true }); fs.mkdirSync(MIRROR, { recursive: true });
@@ -102,7 +114,11 @@ function serveStatic(req, res, u) {
 
 // ---------- slots ----------
 const ARGS = ['--no-sandbox', '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=gl-egl', '--enable-webgl', '--window-size=1600,900',
-  '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--mute-audio'];
+  '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--mute-audio',
+  // memory diet, same picture: one renderer process for all tabs, a capped JS heap, no browser features a shot never uses
+  '--renderer-process-limit=1', '--js-flags=--max-old-space-size=1536', '--disable-extensions', '--disable-component-update', '--disable-sync',
+  '--disable-background-networking', '--disable-default-apps', '--no-first-run', '--disable-breakpad', '--disable-dev-shm-usage',
+  '--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions,CalculateNativeWinOcclusion,BackForwardCache,DialMediaRouteProvider,GlobalMediaControls,HardwareMediaKeyHandling,SpareRendererForSitePerProcess'];
 class Slot {
   constructor(id) { this.id = id; this.browser = null; this.ctx = null; this.page = null; this.key = null; this.busy = false; this.frozen = false; this.lastUsed = 0; this.jobs = 0; this.boots = 0; this.sink = null; this.bootLog = []; this.freezeT = null; this.vp = null; }
   note(k, text) {   // each distinct error / warning once per job, with a count (a shader error repeats every frame)
@@ -117,7 +133,7 @@ class Slot {
     const dir = path.join(HERE, `profile-${this.id}`); for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) fs.rmSync(path.join(dir, f), { force: true });
     if (!this.permit) { this.permit = await sem.acquire({ label: 'ew-render slot ' + this.id, only: this.id }); log('slot', this.id, 'chrome permit', this.permit.slot); }
     this.browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', protocolTimeout: 120000, userDataDir: dir, args: ARGS });
-    this.browser.on('disconnected', () => { if (this.browser) log('slot', this.id, 'chrome disconnected'); this.browser = null; this.page = null; this.key = null; this.permit?.release(); this.permit = null; });
+    this.browser.on('disconnected', () => { if (this.browser) { stats.crashes++; log('slot', this.id, 'chrome disconnected'); } this.browser = null; this.page = null; this.key = null; this.permit?.release(); this.permit = null; });
     log('slot', this.id, 'chrome up pid', this.browser.process()?.pid);
   }
   async kill() {
@@ -153,7 +169,8 @@ class Slot {
   async boot(job, out, bg = false) {
     if (!this.browser?.connected) await this.launch();
     const t0 = Date.now(), tm = {};
-    if (!bg) { if (this.page) await Promise.race([this.page.close().catch(() => {}), sleep(5000)]); if (this.pending) { this.pending.page.close().catch(() => {}); this.pending = null; } this.page = null; this.key = null; this.frozen = false; }
+    if (!bg) { if (this.page) await Promise.race([this.page.close().catch(() => {}), sleep(5000)]); if (this.pending) { await this.pending.page.close().catch(() => {}); this.pending = null; } this.page = null; this.key = null; this.frozen = false; await sleep(300); }
+    { const avail = availMB(); if (avail < MIN_AVAIL_MB) { const e = new Error(`busy: debian has ${avail} MB available (< ${MIN_AVAIL_MB} MB), not booting the game`); e.busy = true; throw e; } }
     const p = await this.browser.newPage();
     const ev = (js) => p.evaluate(`(async function(){ ${js} })()`);
     try {
@@ -168,10 +185,9 @@ class Slot {
     const W = job.spec.w || DEF_W, H = job.spec.h || DEF_H; await p.setViewport({ width: W, height: H });
     const bgLog = [], note = (k, t) => { if (this.page === p) this.note(k, t); else if (bgLog.length < 40) bgLog.push(k + ': ' + t.slice(0, 1200)); };
     p.on('pageerror', (e) => note('PAGEERROR', e.stack || e.message));
-    p.on('error', (e) => { log('slot', this.id, 'page crashed:', e.message); note('PAGECRASH', e.message); if (this.page === p) { this.key = null; this.crashed = true; } if (this.pending?.page === p) this.pending = null; });
+    p.on('error', (e) => { stats.crashes++; log('slot', this.id, 'page crashed:', e.message, 'available', availMB(), 'MB'); note('PAGECRASH', e.message); if (this.page === p) { this.key = null; this.crashed = true; } if (this.pending?.page === p) this.pending = null; });
     p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') note(m.type(), m.text()); });
     await p.evaluateOnNewDocument(() => { addEventListener('error', (e) => console.error('UNCAUGHT', e.error?.stack || e.message)); addEventListener('unhandledrejection', (e) => console.error('UNHANDLED', e.reason?.stack || String(e.reason))); });
-    await p.evaluateOnNewDocument((s) => { try { const o = JSON.parse(localStorage.getItem('ew-settings') || '{}'); localStorage.setItem('ew-settings', JSON.stringify(Object.assign(o, s))); } catch {} }, job.spec.settings || {});
     const q = `?autoplay&seed=${job.spec.seed ?? 7}&mode=${job.spec.mode || 'creative'}${job.spec.query || ''}`;
     await p.goto(job.base.replace(/\/?$/, '/') + q, { waitUntil: 'domcontentloaded', timeout: 300000 });
     const navT = Date.now(); tm.dcl = navT - t0;
@@ -191,6 +207,11 @@ class Slot {
     if (!ok) { if (bg) p.close().catch(() => {}); throw new Error('game did not reach play'); }
     out.log.push('boot: ' + await ev('return JSON.stringify({ main: window.__ewBoot, perf: game.perf?.boot, workers: game.world?.stats?.boot, lod: (() => { const l = game.lod?.perfSample?.(); return l && { tCover: l.tCover, tFull: l.tFull }; })(), ttfr: game.world?.stats?.ttfr })').catch((e) => 'n/a ' + e.message));
     const gpu = await ev('const gl = game.renderer.getContext(); const d = gl.getExtension("WEBGL_debug_renderer_info"); return d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : "?"').catch(() => '?');
+    try { const c = await p.createCDPSession(); await c.send('HeapProfiler.collectGarbage'); await c.detach(); } catch {}
+    const mem = await ev(`const m = performance.memory, i = game.renderer.info; let tex = 0, texMB = 0; try { game.scene?.traverse?.(() => {}); } catch {}
+      return { heapMB: m ? Math.round(m.usedJSHeapSize / 1048576) : null, heapTotalMB: m ? Math.round(m.totalJSHeapSize / 1048576) : null, geometries: i.memory.geometries, textures: i.memory.textures, programs: i.programs?.length, chunks: game.world.chunks.size, cols: game.world.cols?.size, sections: game.world.stats?.sections }`).catch((e) => ({ err: e.message }));
+    mem.chromeMB = chromeRSS(this.browser); this.mem = mem;
+    out.log.push('memory at boot: ' + JSON.stringify(mem)); log('slot', this.id, 'memory at boot', JSON.stringify(mem));
     // what the reset between jobs returns to: spawn pose, time, settings
     await ev('const p = game.player; window.__ewr = { pos: p.pos.toArray(), yaw: p.yaw, pitch: p.pitch, flying: p.flying, time: game.time, settings: JSON.stringify(game.settings) }; return 1');
     const bootLog = [...bgLog, ...out.log.filter((l) => /^(PAGEERROR|error|warning|UNCAUGHT|UNHANDLED)/.test(l))];
@@ -217,7 +238,7 @@ class Slot {
     if (this.vp !== W + 'x' + H) { await this.page.setViewport({ width: W, height: H }); this.vp = W + 'x' + H; }
     await this.ev(`const r = window.__ewr, p = game.player; if (!r) return 0;
       try { while (game.ui?.screen && !game.ui.screen.titleScreen) { const s = game.ui.screen; game.ui.close(); if (game.ui.screen === s) break; } } catch {}
-      try { const now = JSON.stringify(game.settings); if (now !== r.settings) { Object.assign(game.settings, JSON.parse(r.settings)); game.applyQuality?.(); } } catch {}
+      try { const want = Object.assign(JSON.parse(r.settings), ${JSON.stringify(job.spec.settings || {})}); if (JSON.stringify(game.settings) !== JSON.stringify(Object.assign({}, game.settings, want)) || ${!!job.spec.settings}) { Object.assign(game.settings, JSON.parse(r.settings), want); (game.applySettings || game.applyQuality)?.call(game); } } catch {}
       p.pos.fromArray(r.pos); p.prev?.copy?.(p.pos); p.vel?.set?.(0, 0, 0); p.yaw = r.yaw; p.pitch = r.pitch; p.flying = r.flying; game.time = r.time;
       if (game.sky?.weather) Object.assign(game.sky.weather, { rain: 0, thunder: 0, flash: 0 }); return 1`);
   }
@@ -240,6 +261,7 @@ class Slot {
       if (fresh) {
         { const k = JSON.parse(job.key); if (k.target === 'tree:any' && current) { k.target = 'tree:' + current.hash; job.key = JSON.stringify(k); job.base = baseOf(k.target); } }
         await this.boot(job, out); out.ms.boot = Date.now() - t0; out.booted = true;
+        if (job.spec.settings) await this.reset(job);
       }
       else { if (this.frozen) await this.lifecycle('active'); await this.reset(job); if (this.bootLog.length) out.log.push(...this.bootLog.map((l) => '(boot) ' + l)); }
       out.log.push('gpu: ' + this.gpu);
@@ -350,15 +372,28 @@ function bgPrewarm() {
     if (!s.browser?.connected || !s.key || s.prewarming) continue;
     const k = JSON.parse(s.key); if (!k.target.startsWith('tree:') || k.target === 'tree:' + current.hash) continue;
     if (s.pending && JSON.parse(s.pending.key).target === 'tree:' + current.hash) continue;
-    const avail = availMB(); if (avail < MIN_AVAIL_MB + 1500) { log('slot', s.id, 'no prewarm: only', avail, 'MB available; the next fresh job reloads in place'); continue; }
+    const avail = availMB(); if (avail < PREWARM_MIN_MB) { log('slot', s.id, 'no prewarm: only', avail, 'MB available; the next fresh job reloads in place'); continue; }
     const spec = { ...(lastSpecFor.get(s.key) || { seed: k.seed, mode: k.mode, query: k.query, settings: k.settings }), shots: [], bootShots: [] };
     const tgt = 'tree:' + current.hash, key = JSON.stringify({ ...k, target: tgt });
     s.prewarming = true;
     s.boot({ spec, base: baseOf(tgt), key }, { log: [], shots: [] }, true).then(() => lastSpecFor.set(key, spec), (e) => log('slot', s.id, 'prewarm failed:', e.message)).finally(() => { s.prewarming = false; });
   }
 }
-const REBUILD_MS = +(process.env.EWR_REBUILD_MS || 90000); let lastBuildAt = 0;
-const keyOf = (spec, target) => JSON.stringify({ target, seed: spec.seed ?? 7, mode: spec.mode || 'creative', query: spec.query || '', settings: spec.settings || null });
+const PREWARM_MIN_MB = +(process.env.EWR_PREWARM_MIN_MB || 2560);   // the old page closes right after the swap
+// keep the 3 newest uploaded builds plus whatever a page is on
+function pruneBuilds() {
+  try {
+    const keep = new Set([current?.hash, ...slots.flatMap((x) => [x.key, x.pending?.key]).filter(Boolean).map((k) => JSON.parse(k).target.slice(5))]);
+    const all = fs.readdirSync(BUILDS).filter((d) => /^[0-9a-f]{12}$/.test(d) && !fs.lstatSync(path.join(BUILDS, d)).isSymbolicLink()).map((d) => [d, fs.statSync(path.join(BUILDS, d)).mtimeMs]).sort((a, b) => b[1] - a[1]);
+    for (const [d] of all.slice(3)) if (!keep.has(d)) fs.rmSync(path.join(BUILDS, d), { recursive: true, force: true });
+    for (const d of fs.readdirSync(BUILDS)) { const f = path.join(BUILDS, d); if ((d.startsWith('.up-') || d.includes('.tmp-')) && Date.now() - fs.statSync(f).mtimeMs > 30 * 60e3) fs.rmSync(f, { recursive: true, force: true }); else if (fs.lstatSync(f).isSymbolicLink() && !fs.existsSync(f)) fs.rmSync(f); }
+  } catch (e) { log('prune', e.message); }
+}
+const REBUILD_MS = +(process.env.EWR_REBUILD_MS || 240000); let lastBuildAt = 0;   // build epoch: 4 min
+// spec.settings are not part of the key: they are applied live per job (game.applySettings, as the options screen does)
+const stats = { jobs: 0, boots: 0, waits: [], crashes: 0 };
+const pct = (a, p) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(b.length * p))]; }, med = (a) => pct(a, 0.5);
+const keyOf = (spec, target) => JSON.stringify({ target, seed: spec.seed ?? 7, mode: spec.mode || 'creative', query: spec.query || '', settings: null });
 const baseOf = (target) => target === 'tree:any' ? `http://127.0.0.1:${PORT}/b/${current?.hash}/` : target.startsWith('tree:') ? `http://127.0.0.1:${PORT}/b/${target.slice(5)}/` : target;
 
 // ---------- API ----------
@@ -375,11 +410,14 @@ async function handle(req, res) {
   const local = req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::ffff:127.0.0.1';
   if (u.pathname.startsWith('/b/')) { if (local) return serveStatic(req, res, u); return json(res, 403, { error: 'pages are served on loopback only' }); }
   if (u.pathname.startsWith('/api/')) { res.writeHead(204).end(); return; }   // the game's error reports / backups: dropped
-  if (req.method === 'GET' && u.pathname === '/health') return json(res, 200, { ok: true, up: Math.round((Date.now() - T0) / 1000), build: current?.hash || null, queue: queue.length,
+  if (req.method === 'GET' && u.pathname === '/health') return json(res, 200, { ok: true, jobsPerBoot: stats.boots ? +(stats.jobs / stats.boots).toFixed(2) : null, crashes: stats.crashes, availMB: availMB(), memAtBoot: slots[0]?.mem || null, jobs: stats.jobs, boots: stats.boots, waitP50: med(stats.waits), waitP90: pct(stats.waits, 0.9), up: Math.round((Date.now() - T0) / 1000), build: current?.hash || null, queue: queue.length,
     slots: slots.map((s) => ({ id: s.id, busy: s.busy, frozen: s.frozen, chrome: !!s.browser?.connected, key: s.key, jobs: s.jobs, boots: s.boots, bootMs: s.bootMs })), rssMB: Math.round(process.memoryUsage().rss / 1048576), load: os.loadavg() });
   // GET /eval?slot=0&js=... : run read-only js in a slot's page right now, even mid-job (diagnostics: world stream state)
   if (req.method === 'GET' && u.pathname === '/eval') { const sl = slots[+(u.searchParams.get('slot') || 0)]; if (!sl?.page) return json(res, 200, { error: 'no page' });
     try { return json(res, 200, { r: await Promise.race([sl.ev(u.searchParams.get('js') || 'return 1'), sleep(10000).then(() => 'timeout')]) }); } catch (e) { return json(res, 200, { error: e.message }); } }
+  // GET /epoch: is a rebuild due (4-min epoch, or nobody waiting)? Clients build on ops-1 and upload only then.
+  if (req.method === 'GET' && u.pathname === '/epoch') { const alone = queue.length === 0 && slots.every((x) => !x.busy);
+    return json(res, 200, { due: !current || Date.now() - lastBuildAt >= REBUILD_MS, alone, current: current?.hash || null, ageS: current ? Math.round((Date.now() - lastBuildAt) / 1000) : null }); }
   if (req.method === 'GET' && u.pathname === '/stats') return json(res, 200, { slots: await Promise.all(slots.map((s) => s.stats())), load: os.loadavg(), freeMB: Math.round(os.freemem() / 1048576) });
   if (req.method === 'POST' && (u.pathname === '/shot' || u.pathname === '/reload')) {
     const t0 = Date.now(); let spec;
@@ -387,15 +425,33 @@ async function handle(req, res) {
     const caller = String(spec.caller || req.socket.remoteAddress).slice(0, 200);
     if (u.pathname === '/shot') { const why = admit(caller); if (why) { log('refused', caller, why); return json(res, 429, { ok: false, busy: true, error: why, queue: queue.length }); } }
     const target = spec.target || 'tree'; let tgt = target, bms = 0, bcached = true;
-    if (target === 'tree') {
-      // coalesced: the mirror is rebuilt at most once per 90 s (spec.fresh forces it, and then waits for that build);
+    // "fresh" jumps the epoch / forces a reload only when the requester is alone; otherwise it shares the live page
+    const alone = queue.length === 0 && slots.every((x) => !x.busy);
+    let freshNote = false; if (spec.fresh === true && !alone) { spec.fresh = false; freshNote = true; }
+    const fresh = spec.fresh === true;
+    if (/^build:[0-9a-f]{12}$/.test(target)) {   // built on ops-1 and rsynced into builds/.up-<hash> (or already there)
+      const h = target.slice(6), dir = path.join(BUILDS, h), up = path.join(BUILDS, '.up-' + h);
+      try { if (!fs.existsSync(path.join(dir, 'index.html')) && fs.existsSync(path.join(up, 'index.html'))) fs.renameSync(up, dir); } catch {}
+      if (!fs.existsSync(path.join(dir, 'index.html'))) return json(res, 400, { error: 'build ' + h + ' not uploaded' });
+      const prev = current?.hash; setCurrent(h); lastBuildAt = Date.now(); pruneBuilds();
+      tgt = 'tree:' + h; bcached = h === prev;
+      if (!(alone || fresh)) { if (h !== prev) bgPrewarm(); tgt = 'tree:any'; }
+    } else if (target === 'tree:any') { if (!current) return json(res, 400, { error: 'no build yet: upload one (build:<hash>)' }); tgt = 'tree:any';
+    } else if (target === 'tree') {
       // otherwise the job takes whatever tree page is live, and a newer build boots beside it in the background
-      const due = spec.fresh === true || !current || Date.now() - lastBuildAt >= REBUILD_MS || u.pathname === '/reload';
+      // build epochs: rebuild at most every 4 min, or at once when nobody is waiting and the tree changed; "fresh" jumps
+      // the epoch only when the requester would be alone in the queue
+      let due = fresh || !current || Date.now() - lastBuildAt >= REBUILD_MS || u.pathname === '/reload';
+      if (!due && alone) { try { const src = treeHash(); const real = fs.existsSync(path.join(BUILDS, src)) ? path.basename(fs.realpathSync(path.join(BUILDS, src))) : null; due = real !== current.hash; } catch {} }
       if (due) {
-        try { const prev = current?.hash; const b = await build(); lastBuildAt = Date.now(); tgt = 'tree:' + b.hash; bms = b.ms; bcached = b.cached; if (b.hash !== prev) bgPrewarm(); }
-        catch (e) { return json(res, 200, { ok: false, error: e.message, log: ['error ' + e.message], shots: [] }); }
-      } else tgt = 'tree:' + current.hash;
-      if (spec.fresh !== true) tgt = 'tree:any';
+        try {
+          const prev = current?.hash; const b = await build(); lastBuildAt = Date.now(); tgt = 'tree:' + b.hash; bms = b.ms; bcached = b.cached;
+          // alone: this job takes the new build itself (one reload, nobody else waits); otherwise the new epoch boots in
+          // the background beside the live page and the jobs keep going on the current one
+          if (b.hash !== prev && !(alone || fresh)) bgPrewarm();
+          if (!(alone || fresh)) tgt = 'tree:any';
+        } catch (e) { return json(res, 200, { ok: false, error: e.message, log: ['error ' + e.message], shots: [] }); }
+      } else tgt = 'tree:any';
     } else if (!/^https?:\/\//.test(target)) return json(res, 400, { error: 'target must be "tree" or an http(s) url' });
     if (u.pathname === '/reload') { bgPrewarm(); return json(res, 200, { ok: true, build: current?.hash, buildMs: bms, cached: bcached }); }
     const key = keyOf(spec, tgt); lastSpecFor.set(key, { seed: spec.seed, mode: spec.mode, query: spec.query, settings: spec.settings, w: spec.w, h: spec.h });
@@ -412,8 +468,10 @@ async function handle(req, res) {
     }
     const out = await submit(spec, baseOf(tgt), key, caller, emit);
     out.ms.build = bms; out.build ||= tgt; out.buildCached = bcached; out.ms.total = Date.now() - t0;
+    if (freshNote) out.log.push('note: "fresh" ignored: other jobs are waiting, so this one shares the live page (build epoch)');
     if (current && out.build && out.build !== 'tree:' + current.hash && out.build.startsWith('tree:')) out.log.push(`note: shot on build ${out.build.slice(5)}; the newest tree build ${current.hash} is booting beside it ("fresh": true waits for it)`);
-    log('shot', (spec.shots || []).length, 'shots', tgt.slice(0, 60), 'slot', out.slot, out.ok ? 'ok' : 'FAIL', JSON.stringify(out.ms));
+    if (!out.busy) { stats.jobs++; if (out.booted) stats.boots++; stats.waits.push((out.ms.queue || 0) + (out.ms.boot || 0)); if (stats.waits.length > 500) stats.waits.shift(); }
+    log('shot', (spec.shots || []).length, 'shots', tgt.slice(0, 60), 'slot', out.slot, out.ok ? 'ok' : 'FAIL', JSON.stringify(out.ms), out.booted ? 'BOOT' : '', `jobs/boot ${stats.boots ? (stats.jobs / stats.boots).toFixed(2) : '-'}`);
     if (emit) { emit({ t: 'done', ...out, shots: undefined }); (z || res).end(); return; }
     return json(res, out.busy ? 503 : 200, out);
   }

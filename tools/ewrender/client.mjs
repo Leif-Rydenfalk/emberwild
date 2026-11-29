@@ -10,7 +10,7 @@ const PORT = 47390;
 const ROUTES = process.env.DEBSHOT_RENDER ? [[process.env.DEBSHOT_RENDER, process.env.DEBSHOT_HOST || 'debian-ts']]
   : [[`http://127.0.0.1:${PORT}`, 'debian-ts'], [`http://127.0.0.1:${PORT}`, 'debian']];
 const SSH = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ControlMaster=auto', '-o', `ControlPath=${process.env.HOME}/.ssh/cm-ewr-%r@%h`, '-o', 'ControlPersist=900'];
-const SYNC = ['index.html', 'style.css', 'aetherplant.html', 'src', 'vendor', 'mods', 'assets'];
+const SYNC = ['index.html', 'style.css', 'aetherplant.html', 'vendor', 'mods', 'assets'];   // what the page loads besides the bundle (src is bundled here on ops-1)
 
 // always settles: one ref'd overall timer (a socket-only timeout let the event loop drain with the await pending),
 // and a response or socket that closes without 'end' rejects
@@ -66,18 +66,50 @@ export function sync(host) {
     { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], timeout: 900000 });
   return Date.now() - t;
 }
+// Bundle on ops-1 (debian took 80 s at load 110): tools/ewrender/build.mjs on the working tree, niced, under a flock so
+// builders share one build; cached by source hash in _iter/ewr-builds (an unchanged tree costs one directory walk).
+export function buildLocal() {
+  const out = path.join(ROOT, '_iter', 'ewr-builds'); fs.mkdirSync(out, { recursive: true });
+  const r = execFileSync('nice', ['-n', '10', 'flock', path.join(out, '.lock'), process.execPath, path.join(ROOT, 'tools/ewrender/build.mjs'), ROOT, out], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'], timeout: 600000 }).toString();
+  return JSON.parse(r.trim().split('\n').pop());
+}
+// upload a build: only files that differ from the build the service runs now (hard links for the rest), then the assets
+export function upload(host, b, current) {
+  const t = Date.now(), rs = ['-a', '-z', '--compress-level=6', '-e', 'ssh ' + SSH.join(' ')];
+  execFileSync('nice', ['-n', '10', 'rsync', ...rs, ...(current ? [`--link-dest=~/ewrender/builds/${current}`] : []), b.dir + '/', `${host}:ewrender/builds/.up-${b.hash}/`], { stdio: ['ignore', 'ignore', 'inherit'], timeout: 900000 });
+  const have = SYNC.filter((f) => fs.existsSync(path.join(ROOT, f)));
+  execFileSync('nice', ['-n', '10', 'rsync', ...rs, '--delete', '--relative', '--rsync-path=flock ewrender/mirror.lock rsync', ...have, `${host}:ewrender/mirror/`], { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], timeout: 900000 });
+  return Date.now() - t;
+}
 // returns the exit code: 0 the service ran the spec (PNGs written, log printed), 75 busy (try again later), 1 failed
 export async function warm(specPath, outDir, url) {
   const t0 = Date.now();
   const svc = await pick(); if (!svc) { console.error('debshot: ew-render not reachable on debian (tailnet or mesh); try again in a minute'); return 1; }
   const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
   let syncMs = 0;
-  if (url === 'local') { try { syncMs = sync(svc.host); } catch (e) { console.error('debshot: rsync to the render mirror failed:', e.message.slice(0, 200)); return 1; } }
+  // build epochs: the service says whether a new build is due (every 4 min, or when nobody waits); only then build + upload
+  let target = url, buildMs = 0;
+  if (url === 'local') {
+    target = 'tree:any';
+    try {
+      const ep = (await req(svc.base, 'GET', '/epoch', null, 15000)).body;
+      if (ep.due || ep.alone || !ep.current) {
+        const tb = Date.now(); const b = buildLocal(); buildMs = Date.now() - tb;
+        if (b.hash !== ep.current) { syncMs = upload(svc.host, b, ep.current); target = 'build:' + b.hash; console.log(`build ${b.hash} on ops-1 in ${buildMs} ms${b.cached ? ' (cached)' : ''}, uploaded in ${syncMs} ms`); }
+      }
+    } catch (e) {
+      // the shared tree does not bundle right now (often someone else's half-done edit): the esbuild error is printed
+      // above; shoot the service's current build so other builders keep moving, and say so loudly
+      console.error('debshot: BUILD FAILED on ops-1 (' + e.message.split('\n')[0].slice(0, 200) + ')');
+      if (!svc.health?.build) return 1;
+      console.error('debshot: WARNING: these shots come from the previous build ' + svc.health.build + ', not your working tree');
+    }
+  }
   const n = (spec.shots || []).length;
   let r;
   // one job per caller: the foreman lane name, else the spec's directory (each builder shoots from its own scratch dir)
   const caller = process.env.FOREMAN_NAME || process.env.DEBSHOT_CALLER || path.dirname(path.resolve(specPath));
-  const body = { ...spec, caller, target: url === 'local' ? 'tree' : url }, tmo = spec.timeout || (420000 + n * 60000);
+  const body = { ...spec, caller, target }, tmo = spec.timeout || (420000 + n * 60000);
   fs.mkdirSync(outDir, { recursive: true });
   let nShots = 0;
   const onLine = (o) => {   // each shot is written the moment it arrives
@@ -100,7 +132,7 @@ export async function warm(specPath, outDir, url) {
   for (const sh of o.shots || []) onLine({ t: 'shot', ...sh, ext: sh.ext || 'png', data: sh.data || sh.png });
   // the service's own trouble (watchdog, dead Chrome) -> cold run; the game's trouble (did not reach play, page errors) is the answer
   if (!o.ok) console.error('debshot: ew-render job failed (' + o.error + ')');
-  console.log(`warm: ${nShots} shots in ${Date.now() - t0} ms (sync ${syncMs}, build ${o.ms?.build ?? 0}${o.buildCached === false ? ' new bundle' : ''}, queue ${o.ms?.queue ?? 0}, boot ${o.ms?.boot ?? 0}, slot ${o.ms?.slot ?? 0}) on ${svc.host} slot ${o.slot}`);
+  console.log(`warm: ${nShots} shots in ${Date.now() - t0} ms (ops-1 build ${buildMs}, upload ${syncMs}, debian build ${o.ms?.build ?? 0}${o.buildCached === false ? ' new bundle' : ''}, queue ${o.ms?.queue ?? 0}, boot ${o.ms?.boot ?? 0}, slot ${o.ms?.slot ?? 0}) on ${svc.host} slot ${o.slot}`);
   console.log('shots in', path.resolve(outDir));
   return o.ok ? 0 : 1;
 }

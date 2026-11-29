@@ -10,10 +10,12 @@ import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
 import { setupBlocks, meshSteps, siteSource, packPart } from './lod/farmesh.js';
+import { treeSprites, setTreeColours } from './lod/treesprites.js';   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
 import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
 
 export const N = 64;                       // cells per tile edge
+export const TREE_CELL = 4;                // tiles with cells up to this many blocks carry their trees as sprites (lod/treesprites.js), coarser ones the canopy layer
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
 export const PV = 4;                       // preview: one exact sample per PV texels (17 x 17 of 67 x 67)
 const H = WG.WORLD_H || WG.CH || 128, SEA = WG.SEA ?? 62;
@@ -85,7 +87,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
       if (qm) { const w = 0.7 * Math.min(1, (hm - h) / (s * 0.2)); h += (hm - h) * 0.7; r += (qm.r - r) * w; g += (qm.g - g) * w; b += (qm.b - b) * w; }
     }
     if (wet && h > q.water - 1) h = q.water - 1;
-    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet || s <= TREE_CELL ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
     rgb[k * 3] = r; rgb[k * 3 + 1] = g; rgb[k * 3 + 2] = b;
     if ((k & 3) === 3) yield;
   }
@@ -130,7 +132,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const roads = gen ? roadMask(gen, x0, z0, size, s, G, off) : null;
   if (roads) yield;
   // colour: slope -> rock and a little darker, high + flat -> snow
-  const data = new Float32Array(G * G * 4), liftK = 1;   // the forest as one canopy layer at every cell size (Leif 2026-11-29: "the huge LOD trees need to stop": no tree boxes; pixel-art impostors of the real trees come next)
+  const data = new Float32Array(G * G * 4), liftK = s > TREE_CELL ? 1 : 0;   // tiles with tree sprites (lod/fartrees.js) draw no canopy layer: the real trees stand there instead   // the forest as one canopy layer at every cell size (Leif 2026-11-29: "the huge LOD trees need to stop": no tree boxes; pixel-art impostors of the real trees come next)
   let minY = 1e9, maxY = -1e9;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const k = j * G + i, h = hh[k];
@@ -226,7 +228,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 7, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 8, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);
@@ -277,6 +279,13 @@ if (IS_WORKER) {
   // gives way to any terrain job, and pauses while chunk streaming is busy or the near world is not yet playable
   // (pause.all / pause.struct, set by lod.js).
   let hzAt = null, hzGen = null;
+  const treeSent = new Set();   // tree sprite keys this worker sent in this epoch (lod/treesprites.js)
+  // a near tile's trees (cells <= TREE_CELL blocks: out to ~770 blocks) as sprite instances; coarser tiles keep the canopy layer
+  const postTrees = (job) => {
+    const s = job.size / N; if (s > TREE_CELL || !gen?.flora?.treesIn) return;
+    const r = treeSprites(gen, job.x, job.z, job.size, treeSent, gen.flora.treesIn);
+    if (r) post({ t: 'trees', key: job.key, epoch: job.epoch, inst: r.inst, sprites: r.sprites }, [r.inst.buffer, ...r.sprites.map(q => q.data.buffer)]);
+  };
   let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0;
   // far sites: the latest want (player position, view direction, range) from lod.js; each site goes out once per
   // level it needs (sent: key -> level, -1 = nothing to show)
@@ -441,7 +450,7 @@ if (IS_WORKER) {
       if (job.epoch !== epoch) return true;
       // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
       // job goes on below to finish it
-      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) return true; }
+      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) { try { postTrees(job); } catch {} return true; } }
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
       const s = job.size / N, it = (function* () {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
@@ -463,7 +472,9 @@ if (IS_WORKER) {
       if (r.done) {
         const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
         if (cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice(), m: more ? 1 : 0 });   // m 1: coarse so far, a revisit shows it at once and finishes it
-        post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null;
+        post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer));
+        if (!more) try { postTrees(cur.job); } catch {}
+        cur = null;
       }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     return true;
@@ -523,12 +534,12 @@ if (IS_WORKER) {
   const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
-    if (m.t === 'init' && m.colours) setBlockColours(m.colours);
+    if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); }
     if (m.t === 'init') {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
+      epoch = m.epoch; treeSent.clear(); queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)

@@ -218,7 +218,7 @@ One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, p
 
 **Round 2 (in the tree, 2026-11-29 evening):**
 
-- **GPU memory: one composer target.** Only one of the composer's two full-size 4x MSAA half-float targets was ever needed: the scene draws into it, the glow reads it, the grade draws to the canvas. The second target only alternated with the first because of a pointless swap after the grade. It is now a 1 x 1 stand-in, which saves about 215 MB at Leif's 2880 x 1556 for the same image. Leif's M1 broke in the near world at about 1.2-1.4 GB of GPU buffers (flat colours, white noise, black shards: buffers that failed to allocate). The far ring alone still holds 500-700 MB there.
+- **GPU memory: one composer target.** Only one of the composer's two full-size 4x MSAA half-float targets was ever needed: the scene draws into it, the glow reads it, the grade draws to the canvas. The second target only alternated with the first because of a pointless swap after the grade. It is now a 1 x 1 stand-in, which saves about 55 MB at Leif's 1440 x 778 buffer (pixel ratio 1, the browser scales it to his retina) for the same image. Leif's M1 broke in the near world at about 1.2-1.4 GB of GPU buffers (flat colours, white noise, black shards: buffers that failed to allocate). The far ring alone still holds 500-700 MB there.
 - **Far ring vertices are compact again.** The LOD worker calls farmesh.js `packPart` (Int16 positions, half-float uvs) before transferring a mesh: about 22 bytes a vertex instead of about 31, roughly 30 % less of the ring's 500-700 MB. The call was lost when lodworker.js was overwritten with an older copy in v0.53.54; fardraw.js already handled the format.
 - **Chunk workers on a loaded machine.** On Leif's M1, jobs took 1-36 s and 4 workers were replaced in 5 minutes. A job now expires after 45 s while its worker is quiet, or 2 minutes while it still talks (was 20 s). A worker is replaced only after 90 s of silence (was 30 s). Before, expired jobs were asked again on top of queues that were already late, and replacements threw away busy workers' work and caches.
 - **Light contrast** (Leif: "more contrast between light; light must have a greater effect", then "even more light and dark contrast and saturation and popping colours"). The changes are in the light terms:
@@ -254,7 +254,18 @@ One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, p
 - **Bloom: subtle HDR** (Leif: "bloom looks bad; make it HDR and less noticeable"). Only light more than 2.2x white after exposure glows (was 1.0), at 0.35 strength (was 0.5). The tight levels that put a halo on every lit edge weigh 0.22 / 0.38 (was 0.7 / 0.65), and the wide soft ones carry the glow.
 - **Draw order.** Opaque meshes are already drawn front to back within each material: three sorts by material, then by the depth of the bounding-sphere centre, and the ring and region pools share a few materials.
 
-**Measured on Leif's M1 (v0.53.59, 17:46-17:53).** 3-6.8 M triangles, 1-5.5 fps. Streaming is healthy again: 400-500 chunk columns shown at rd 12, against about 190 while the workers were starving. With the full ring of 3.2 M quads, the M1 is GPU-bound at 2880 x 1556 with 4x MSAA. Horizon occlusion, the enclosed-cave skip and the compact ring vertices reach Leif with the publish after v0.53.60 (or with it, if they were in the tree at about 17:45); their effect on his numbers is not measured yet.
+**Round 3 (in the tree, 2026-11-29 night; Leif: "instead of normal anti-aliasing we can simply render noisy details and features and terrain as pixel art like the sky"):**
+
+- **The far view is a half-resolution pixel-art pass.** LOD terrain, the 1:1 ring, far castles and far lights draw in their own scene into a target at half the canvas, with no MSAA. That target is composited over the sky with nearest upscaling: each far pixel is a crisp 2 x 2 block, and the far view costs a quarter of the fragments. The near voxel world draws over it at full resolution. The depth clear between the two passes, a mid-pass flush on tile GPUs, is gone. `?farpx=1` draws the far pass at full resolution (lod.js renderFar).
+- **No MSAA.** The scene target is single-sampled: pixel art is the anti-aliasing. This frees 4 samples a pixel, the resolve and the MSAA blit in the water's screen copy.
+- **No giant blocks.**
+  - The LOD terrain is always the smooth surface, shaded as pixel art; it used to draw cubes of 2-16-block cells out to 320 blocks.
+  - The surface ring ends where real blocks 1:1 end (cr + 208). The band of 2-block cells beyond it is gone; the pixel-art LOD terrain carries on from there.
+  - The LOD tree boxes are gone. Forests beyond the ring are one canopy layer at every cell size until real-size pixel-art impostors replace them. LOD cache version 7.
+- **No flat plane under floating castles.** Placeholder ground (a root square whose tile has not arrived) is drawn as pure haze instead of a flat land-coloured plane at sea level.
+- **lodworker.js audit.** In v0.53.54 the Distant Horizons section system (secgen / secmesh, about 900 lines over lod.js and lodworker.js) was swapped wholesale for the older heightfield tiles. The lost `packPart` call is restored. The DH sections are not: they draw coarse voxel boxes, which is exactly the "huge version of the same block" Leif now rejects. Real-size pixel-art impostors take their place in the plan.
+
+**Measured on Leif's M1 (v0.53.59, 17:46-17:53).** 3-6.8 M triangles, 1-5.5 fps. Streaming is healthy again: 400-500 chunk columns shown at rd 12, against about 190 while the workers were starving. With the full ring of 3.2 M quads, the M1 is GPU-bound at a 1440 x 778 buffer with 4x MSAA: GPU time grows with the triangle count (about 136 ms at 3 M, 247 ms at 4 M, 332 ms at 5 M), so the cost is the geometry. Horizon occlusion, the enclosed-cave skip and the compact ring vertices reach Leif with the publish after v0.53.60 (or with it, if they were in the tree at about 17:45); their effect on his numbers is not measured yet.
 
 **Measured (debian, seed 7, standing on the surface):**
 
@@ -264,6 +275,8 @@ One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, p
 
 **Next:**
 
+- **Impostors** (next, Leif: the core of the far view). Distant castles, villages, trees and lights are rendered once from their real mesh and textures, at their real size and pixel resolution, into a sprite atlas. The sprite is drawn instead of the geometry and swapped for the geometry up close. It is re-rendered only when the view-angle bucket, the light bucket (time of day) or the site itself changes. First use: far sites beyond 400 blocks, which today still use 2 / 4 / 8-block cells.
+- Hand and held items as pixel art (Leif 17:36).
 - Far ring GPU memory: still the biggest single holder after the compact format; see whether patches deep under loaded chunks can be dropped instead of only hidden.
 - Measure the horizon occlusion on the M1 (lod stats `hzQuads`, `hzTiles`); stretch the eye radius while flying fast.
 - Leaf crowns past a few hundred blocks drawn as one textured shell (an impostor with the same colour model and silhouette).

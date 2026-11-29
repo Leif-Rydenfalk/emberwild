@@ -23,7 +23,7 @@ function fill(tpl, extra = {}) {
   const c = { ...ctx, ...extra };
   return tpl.replace(/\\\$\{/g, '${').replace(/\$\{([^}]+)\}/g, (_, e) => { try { return String(new Function(...Object.keys(c), 'return (' + e + ')')(...Object.values(c))); } catch (err) { return '/*UNFILLED ' + e + '*/'; } });
 }
-const BUILTIN_VARS = new Set(['gl_FragColor', 'gl_FragCoord', 'gl_Position', 'gl_PointSize', 'gl_PointCoord', 'gl_FragDepth', 'cameraPosition', 'projectionMatrix', 'modelViewMatrix', 'viewMatrix', 'modelMatrix', 'normalMatrix', 'position', 'normal', 'uv', 'color', 'pc_fragColor']);
+const BUILTIN_VARS = new Set(['gl_FragColor', 'gl_FragCoord', 'gl_Position', 'gl_PointSize', 'gl_PointCoord', 'gl_FragDepth', 'gl_VertexID', 'gl_InstanceID', 'cameraPosition', 'projectionMatrix', 'modelViewMatrix', 'viewMatrix', 'modelMatrix', 'normalMatrix', 'position', 'normal', 'uv', 'color', 'pc_fragColor']);
 const PRELUDE_F = `precision highp float; precision highp int; precision highp sampler3D;
 uniform mat4 projectionMatrix, modelViewMatrix, viewMatrix, modelMatrix; uniform vec3 cameraPosition;
 out vec4 gl_FragColor; vec4 gl_FragCoord; vec2 gl_PointCoord;
@@ -36,6 +36,12 @@ in mat4 instanceMatrix; in vec3 instanceColor;   // three.js declares these for 
 const THREE_F = ['#define varying in', '#define texture2D texture', '#define attribute in'].join('\n') + '\n';
 const THREE_V = ['#define attribute in', '#define varying out', '#define texture2D texture'].join('\n') + '\n';
 let bad = 0;
+function samplerCount(pre) {
+  const names = [], re = /uniform\s+(?:(?:highp|mediump|lowp)\s+)?(?:sampler|isampler|usampler)\w*\s+([^;]+);/g; let m;
+  const body = pre.replace(re, '');
+  while ((m = re.exec(pre))) for (const n of m[1].split(',')) { const k = n.trim().replace(/\[.*$/, ''); if (k && new RegExp('\\b' + k + '\\b').test(body)) names.push(k); }
+  return { n: names.length, names };
+}
 function check(name, src, stage, defines = {}) {
   const defs = Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n') + '\n';
   const full = (stage === 'f' ? THREE_F + PRELUDE_F : THREE_V + PRELUDE_V) + defs + src;
@@ -53,7 +59,13 @@ function check(name, src, stage, defines = {}) {
   const quirk = new Set([...dup].filter(n => undef.has(n)));
   const real = warns.filter(w => { const m = /variable( declaration)?: "([^"]+)"/.exec(w); return !(m && (BUILTIN_VARS.has(m[2]) || quirk.has(m[2]))); });
   if (real.length) { bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}]`); for (const w of [...new Set(real)]) console.log('   ' + w); }
-  else console.log(`ok  ${name} ${stage} ${JSON.stringify(defines)}`);
+  else console.log(`ok  ${name} ${stage} ${JSON.stringify(defines)}${stage === 'f' ? ' samplers ' + samplerCount(pre).n + (process.env.GL_NAMES ? ' ' + samplerCount(pre).names.join(' ') : '') : ''}`);
+  // texture units (water builder, 2026-11-29: Leif's M1 failed the WATERONLY chunk shader with "texture image units count
+  // exceeds MAX_TEXTURE_IMAGE_UNITS(16)" - water drew nothing; debian's GTX allows 32): Apple GPUs and phones allow 16
+  // per stage. Count the samplers a variant declares AND uses (what the compiler keeps): > 16 fails, > 14 warns.
+  const sc = samplerCount(pre);
+  if (sc.n > 16) { bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}] SAMPLERS ${sc.n} > 16 (Apple / phone limit): ${sc.names.join(' ')}`); }
+  else if (sc.n > 14) console.log(`   warn ${name} ${stage} ${JSON.stringify(defines)}: ${sc.n} samplers (limit 16): ${sc.names.join(' ')}`);
 }
 const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
 const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
@@ -67,8 +79,9 @@ check('rain.V', fill(R.V), 'v'); check('rain.F', fill(R.F), 'f');
 const Wd = literals(fs.readFileSync(path.join(root, 'src/world.js'), 'utf8'));
 check('world.VERT', fill(Wd.VERT), 'v'); check('world.VERT LV', fill(Wd.VERT), 'v', { LV: '' });
 { const { farVertex, farFragment } = await import(path.join(root, 'src/lod/farvert.js')); const fv = farVertex(fill(Wd.VERT)); if (fv) { check('world.VERT far detail (lod/farvert.js)', fv, 'v', { OPAQUE: '' }); check('world.VERT far detail under ring', fv, 'v', { FADE: '', FAR_UNDER_SURF: '' }); check('world.VERT far detail tiles (LV)', fv, 'v', { LV: '', FADE: '' }); } else console.log('FAIL world.VERT far structures: chunk shader lines changed (src/lod/farvert.js)');
-  const ff = farFragment(fill(Wd.FRAG)); if (ff) { check('world.FRAG far detail fade (lod/farvert.js)', ff, 'f', { FADE: '' }); check('world.FRAG far detail tiles fade (LV)', ff, 'f', { FADE: '', LV: '' }); } else console.log('FAIL world.FRAG far detail: chunk dither block changed (src/lod/farvert.js)'); }
-for (const d of [{}, { LV: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
+  const ff = farFragment(fill(Wd.FRAG)); if (ff) { check('world.FRAG far detail fade (lod/farvert.js)', ff, 'f', { FADE: '' }); check('world.FRAG far detail tiles fade (LV)', ff, 'f', { FADE: '', LV: '' });
+    for (const d of [{ WATERONLY: '', FADE: '', LV: '' }, { WATERONLY: '', FADE: '', LV: '', FAR_UNDER_SURF: '' }, { WATERONLY: '', FADE: '' }, { NOWATER: '', FADE: '', LV: '', FAR_UNDER_SURF: '' }, { LV: '', EW_SOLID: '' }]) check('world.FRAG far detail (ring/struct mats)', ff, 'f', d); } else console.log('FAIL world.FRAG far detail: chunk dither block changed (src/lod/farvert.js)'); }
+for (const d of [{}, { LV: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }, { LV: '', OPAQUE: '' }, { LV: '', FADE: '' }, { LV: '', WATERONLY: '', FADE: '' }, { LV: '', WATERONLY: '', FADE: '', MOBILE: '' }, { LV: '', NOWATER: '', FADE: '' }, { WATERONLY: '', FADE: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
 { const G = literals(fs.readFileSync(path.join(root, 'src/grassfield.js'), 'utf8'));   // the GPU grass field (foliage builder)
   check('grassfield.VERT', fill(G.VERT), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f');
   check('grassfield.LEAF_V', fill(G.LEAF_V), 'v'); check('grassfield.LEAF_F', fill(G.LEAF_F), 'f'); }
@@ -84,11 +97,24 @@ try {
   const lod = await import(path.join(root, 'src/lod/shaders.js'));
   for (const [k, v] of Object.entries(lod)) if (typeof v === 'string' && v.includes('void main')) check('lod.' + k, v, v.includes('gl_FragColor') ? 'f' : 'v');
 } catch (e) { console.log('lod shaders not importable here:', e.message.split('\n')[0]); }
-for (const f of ['src/grassfield.js', 'src/leaffield.js', 'src/grass.js', 'src/creatures.js', 'src/birds.js', 'src/particles.js', 'src/render/vibrant/halos.js', 'src/forestlife.js']) {
+// far-site impostors (src/lod/impostors.js): the bake resolve and the sprite
+try {
+  const im = await import(path.join(root, 'src/lod/impostors.js'));
+  check('impostors.RESOLVE_V', im.IMP_RESOLVE_VERT, 'v'); check('impostors.RESOLVE_F', im.IMP_RESOLVE_FRAG, 'f', { SS_N: '2' });
+  check('impostors.VERT', im.IMP_VERT, 'v'); check('impostors.FRAG', im.IMP_FRAG, 'f');
+} catch (e) { bad++; console.log('impostor shaders:', e.message.split('\n')[0]); }
+for (const f of ['src/grassfield.js', 'src/leaffield.js', 'src/grass.js', 'src/creatures.js', 'src/birds.js', 'src/particles.js', 'src/render/vibrant/halos.js', 'src/forestlife.js', 'src/plantmodels.js', 'src/groundcover.js']) {
   let src = ''; try { src = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
   const L = literals(src);
   for (const [k, v] of Object.entries(L)) if (v.includes('void main')) check(f.replace('src/', '') + '.' + k, fill(v), v.includes('gl_FragColor') ? 'f' : 'v');
 }
+// the GPU bird flocks (src/gpuflock.js): GLSL3 compute passes (names ending in _V are vertex shaders) and the draw
+try {
+  const gf = await import(path.join(root, 'src/gpuflock.js'));
+  for (const [k, v] of Object.entries(gf.SHADERS)) check('gpuflock.' + k, v, k.endsWith('_V') ? 'v' : 'f');
+  const BV = literals(fs.readFileSync(path.join(root, 'src/birds.js'), 'utf8')).V;
+  if (BV) check('gpuflock.draw (birds.js V on state textures)', gf.gpuBirdVertex(fill(BV)), 'v');
+} catch (e) { bad++; console.log('gpuflock shaders:', e.message.split('\n')[0]); }
 // self-test: an undefined identifier must be caught
 { const b0 = bad; check('selftest(must fail)', 'void main(){ gl_FragColor = vec4(nope); }', 'f'); if (bad === b0) { console.log('SELFTEST FAILED: undefined identifier not caught'); process.exit(2); } bad = b0; }
 { const b0 = bad; check('selftest2(must fail)', 'uniform float e; uniform float e; void main(){ gl_FragColor = vec4(e); }', 'f'); if (bad === b0) { console.log('SELFTEST FAILED: redefinition not caught'); process.exit(2); } bad = b0; }
