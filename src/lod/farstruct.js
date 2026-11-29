@@ -48,11 +48,13 @@ export class FarStructs {
     const t0 = performance.now();
     let s = this.sites.get(m.key);
     if (!s) { s = { key: m.key, x0: m.x0, z0: m.z0, x1: m.x1, z1: m.z1, f: 0, meshes: [], quads: 0, lights: null, staged: null }; this.sites.set(m.key, s); }
+    if (m.y1 != null) { s.y0 = m.y0; s.y1 = m.y1; }   // the box's height (impostors.js crops its bake to it)
     if (m.lights && m.lights.length) s.lights = m.lights;
     if (!m.parts) { if (!s.meshes.length && !s.staged) this.lod.structDirty = true; return; }
     if (this.quads + (m.quads || 0) - s.quads > MAX_QUADS && m.f <= s.f) return;   // over budget: a finer level waits
     const meshes = this.draw.build(m.parts, m.ox, m.oz, { x0: m.x0, y0: m.y0, z0: m.z0, x1: m.x1 + 1, y1: m.y1 + 1, z1: m.z1 + 1 }, 'struct');
     if (!meshes.length) { this.stats.err = this.draw.err; return; }
+    for (const me of meshes) me.userData.site = s;   // impostors.js: which site a mesh (or a fading old one) belongs to
     if (s.staged) this.draw.cancel(s.staged.meshes);                 // a newer level overtakes one still uploading
     const staged = s.staged = { meshes, f: m.f, quads: m.quads };
     this.draw.show(meshes, s.meshes, () => {

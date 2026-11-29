@@ -46,12 +46,14 @@ export function warmShaders(game) {
     x.position.copy(at); x.frustumCulled = false; warm.add(x);
   };
   try { scene.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) for (const m of [].concat(o.material || [])) proxy(m, o); }); } catch (e) { console.warn('EW-warmup scene', e); }
+  try { game.lod?.farScene?.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) for (const m of [].concat(o.material || [])) proxy(m, o); }); } catch (e) { console.warn('EW-warmup far scene', e); }   // the far pass's own scene (lod.js renderFar)
   try { const M = game.lod?.fdraw?.mats?.(); if (M) for (const set of Object.values(M)) for (const m of Object.values(set)) proxy(m, null); } catch (e) { console.warn('EW-warmup far', e); }
   const prev = renderer.getRenderTarget();
   let n = 0;
   try {
     const targets = [null];
     const rt = game.composer?.readBuffer || game.composer?.renderTarget1; if (rt) targets.push(rt);
+    if (game.lod?.farRT) targets.push(game.lod.farRT);
     for (const t of targets) {
       renderer.setRenderTarget(t);
       n += renderer.compile(warm, camera, scene).size || 0;   // the real scene's lights and fog

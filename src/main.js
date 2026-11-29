@@ -887,6 +887,7 @@ class Game {
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
     this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
+    try { this.lod?.renderFar?.(this.renderer, cam); } catch (e) { console.error('far pass', e); }   // the far view as pixel art, into its own low-res target (lod.js)
     try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
     catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
     try { this.shots?.afterRender(); } catch {}   // same task as the draw: the drawing buffer still holds this frame (src/shots.js)

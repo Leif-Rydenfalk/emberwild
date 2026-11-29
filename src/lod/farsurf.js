@@ -62,7 +62,8 @@ export class FarSurface {
   r1For(cr) { void cr; return this.r1; }
   levelFor(d, cr, cur) {
     const r1 = this.r1For(cr);
-    const at = (x) => x < cr + NEAR_BAND ? 0.5 : x < cr + r1 ? 1 : 2;
+    const at = (x) => x < cr + NEAR_BAND ? 0.5 : 1;   // no 2-block cells (Leif 2026-11-29: "render them at their correct size but as pixel art, not a huge version of the same block"): the ring ends where 1:1 ends (update: RO), the pixel-art LOD terrain carries on; void r1
+    void r1;
     const f = at(d);
     if (cur && cur !== f && (at(d * 1.1) === cur || at(d * 0.9) === cur)) return cur;
     return f;
@@ -82,7 +83,8 @@ export class FarSurface {
     if (L && Math.hypot(px - L.x, pz - L.z) < 16 && fx * L.fx + fz * L.fz > 0.9 && L.cr === cr && now - L.t < 3) return;
     this.last = { x: px, z: pz, fx, fz, cr, t: now };
     const cam = this.lod.game.camera, half = cam ? Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.6)) + 0.12 : 1;
-    const qx = px + vx * LEAD, qz = pz + vz * LEAD, GEN = RING_OUT + PRE;
+    const RO = Math.min(RING_OUT, cr + this.r1For(cr));   // the ring's outer edge: where the real blocks 1:1 end
+    const qx = px + vx * LEAD, qz = pz + vz * LEAD, GEN = RO + PRE;
     const want = [], seen = new Set(), tNow = performance.now();
     const nearOf = (x0, z0, ax, az) => Math.hypot(Math.max(x0 - ax, 0, ax - x0 - PATCH), Math.max(z0 - az, 0, az - z0 - PATCH));
     const reach = GEN + Math.min(PRE, Math.hypot(vx, vz) * LEAD * 2);
@@ -98,7 +100,7 @@ export class FarSurface {
       const ang = d < 1 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d)));
       const face = d < 96 ? 1 : 1 + 0.45 * Math.max(0, ang - half) / Math.max(0.5, Math.PI - half);
       const base = Math.min(near, nearP) * face;
-      if (near > RING_OUT) {                                         // the pre-generation band: the shell only
+      if (near > RO) {                                               // the pre-generation band: the shell only
         if (p || this.gened.has(key)) continue;
         seen.add(key);
         want.push({ key, px: ix, pz: iz, f: 0, pr: base + 48 });
@@ -120,7 +122,7 @@ export class FarSurface {
     for (const p of [...this.patches.values()]) {
       const x0 = p.px * PATCH, z0 = p.pz * PATCH, near = nearOf(x0, z0, px, pz);
       const far = Math.hypot(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
-      if (near > RING_OUT + 48 || far < cr - 96) this.drop(p);
+      if (near > RO + 48 || far < cr - 96) this.drop(p);
     }
     for (const k of this.tWant.keys()) if (!seen.has(k) && !this.patches.has(k)) this.tWant.delete(k);
     if (this.gened.size > 4000) this.gened.clear();

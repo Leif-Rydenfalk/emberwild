@@ -20,6 +20,7 @@ export { registerFarProvider };   // other systems feed far entities (villagers,
 import { blockColours } from './lod/blockcolors.js';
 import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages as their real blocks out to 3 km
 import { FarSurface } from './lod/farsurf.js';
+import { Impostors } from './lod/impostors.js';   // far sites as pixel-art sprites baked from their real meshes
 import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
@@ -73,7 +74,7 @@ export class Lod {
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
       fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
       evilTex: wu.evilTex, evilOrg: wu.evilOrg, evilSpan: wu.evilSpan, evilOn: wu.evilOn,   // the evil field (sky.js updateEvil, EVIL_GLSL): shared objects too
-      lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
+      lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
     // every uniform the LOD shader sources declare (including blocks pulled in from sky.js: TONE_GLSL, EVIL_GLSL ...)
@@ -121,8 +122,24 @@ export class Lod {
     this.clearer = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     this.clearer.frustumCulled = false; this.clearer.renderOrder = -7;
     this.clearer.onBeforeRender = (r) => { r.state.buffers.depth.setMask(true); r.clearDepth(); };
-    this.group.add(this.clearer);
-    game.scene.add(this.group);
+    // THE FAR PASS AS PIXEL ART (Leif 2026-11-29: "instead of normal anti-aliasing we can simply render noisy details and
+    // features and terrain as pixel art like the sky"; "far and noisy terrain pixelated to reduce noise and improve
+    // performance while stylized"). Everything beyond the chunks (LOD terrain, the 1:1 surface ring, far castles, far lights)
+    // draws in its own scene into a target at FAR_SCALE of the canvas, no MSAA, and is composited over the sky with nearest
+    // upscaling (farQuad, renderOrder -8): every far pixel a crisp FAR_SCALE^-1 square block, a quarter of the fragments.
+    // The voxel world then draws over it at full resolution; the far pass never wrote the main target's depth, so the old
+    // depth clear between the two (a mid-pass flush on tile GPUs) is gone. ?farpx=1: the far pass at full resolution
+    this.farScene = new THREE.Scene(); this.farScene.name = 'far'; this.farScene.add(this.group);
+    this.farScale = +(new URLSearchParams(globalThis.location?.search || '').get('farpx') || 0) ? 1 / +(new URLSearchParams(globalThis.location?.search || '').get('farpx')) : 0.5;
+    this.farRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
+    const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture } },
+      vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+      // covered pixels (alpha > 0) replace the sky; uncovered ones keep it and take any additive far lights on top
+      fragmentShader: 'uniform sampler2D farTex; varying vec2 vUv; void main(){ vec4 s = texture2D(farTex, vUv); gl_FragColor = vec4(s.rgb, s.a > 1e-4 ? 1.0 : 0.0); }',
+      depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
+    this.farQuad.frustumCulled = false; this.farQuad.renderOrder = -8; this.farQuad.name = 'farQuad';
+    game.scene.add(this.farQuad);
     this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.box3 = new THREE.Box3(); this._dir = new THREE.Vector3();
     this.tiles = new Map();           // key -> { key, x, z, size, box, layer, ready, used, minY, maxY }
     this.picked = []; this.fadingOut = []; this.vel = [0, 0]; this.fx = { fades: 0, pops: 0, t0: performance.now() }; this.epoch = 0; this.wgen = -1; this.seed = null; this.frame = 0;
@@ -131,6 +148,7 @@ export class Lod {
       mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null, previews: 0, cached: 0, tPreview: null };
     this.far = new FarStructs(this);
     this.surf = new FarSurface(this);
+    this.imp = new Impostors(this);
     this.startWorkers();
   }
 
@@ -180,7 +198,7 @@ export class Lod {
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage(this.initMsg());
     this.fallbackGen = null;
-    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset();
+    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset(); this.imp?.reset();
   }
   // the worker's init: seed, epoch, imported world, block colours, and the block registrations and atlas tile names
   // of the chunk workers (world.js _initMsg), so the far detail it meshes has the main thread's block ids and tiles
@@ -230,7 +248,7 @@ export class Lod {
     const P = this.uniforms.lodProj.value.copy(cam.projectionMatrix), e = P.elements, n0 = 2;
     e[10] = -(far + n0) / (far - n0); e[14] = -2 * far * n0 / (far - n0);
     const px = cam.position.x, pz = cam.position.z;
-    this.uniforms.pxScale.value = (g.renderer?.domElement?.height || 720) / (2 * Math.tan(cam.fov * Math.PI / 360));
+    this.uniforms.pxScale.value = (g.renderer?.domElement?.height || 720) * this.farScale / (2 * Math.tan(cam.fov * Math.PI / 360));   // the far pass's own pixels
     this.updateMask(px, pz);
     if (performance.now() - (this.hideT || 0) > 500) this.hideUnder();
     const ls = this.lastSel;
@@ -267,6 +285,7 @@ export class Lod {
       this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures)
     }
     if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
+    if (this.imp) { try { this.imp.update(cam, g.renderer); } catch (e) { this.imp.stats.err = String(e.message || e); } }   // far sites beyond ~400 blocks: sprites baked from their real meshes
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.horizon(cam);
     this.draw(cam);
@@ -312,8 +331,8 @@ export class Lod {
       return true;
     };
     let hid = 0;
-    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz; if (u) hid += m.userData.quads || 0; } }
-    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz; if (u) hid += m.userData.quads || 0; } }
+    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; } }
+    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; } }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
   }
   // a tile entirely under loaded voxel chunks is skipped (memoised per mask state: it ran for every tile every frame)
@@ -558,7 +577,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -637,6 +656,17 @@ export class Lod {
   // exact heights; ring patches, 1:1 far sites and LOD tiles whose whole box is under it are not drawn. The table holds for
   // any eye within R_EYE blocks of where it was made (conservative by construction); outside that, nothing is hidden until
   // the next table lands. A new one is asked when the eye has moved 3 blocks (one in flight, at most 2 a second; ~140 ms of worker 0). ?horizon=0: off
+  // the far pass (see the constructor): called by main.js right before the composer renders the frame
+  renderFar(renderer, cam) {
+    this.farQuad.visible = this.group.visible;
+    if (!this.group.visible) return;
+    const db = renderer.getDrawingBufferSize(this._dbs ||= new THREE.Vector2()), w = Math.max(1, Math.round(db.x * this.farScale)), h = Math.max(1, Math.round(db.y * this.farScale));
+    if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
+    const prev = renderer.getRenderTarget(), pc = renderer.getClearColor(this._cc ||= new THREE.Color()), pa = renderer.getClearAlpha(), ac = renderer.autoClear;
+    renderer.setRenderTarget(this.farRT); renderer.setClearColor(0x000000, 0); renderer.autoClear = true;
+    renderer.render(this.farScene, cam);
+    renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
+  }
   horizon(cam) {
     const p = cam.position, hz = this.hz, now = performance.now();
     const off = this.noHorizon ??= /[?&]horizon=0(&|$)/.test(globalThis.location?.search || '');
@@ -654,7 +684,7 @@ export class Lod {
     for (const m of this.group.children) {
       const b = m.userData && m.userData.box; if (!b) continue;
       const h = ok && boxHidden(hz.H, hz.x, hz.y, hz.z, b[0], b[1], b[2], b[3], b[4]);
-      m.userData.hz = h; m.visible = !h && !m.userData.under;
+      m.userData.hz = h; m.visible = !h && !m.userData.under && !m.userData.off;   // off: drawn as an impostor (lod/impostors.js), or an impostor not in use
       if (h) hid += m.userData.quads || 0;
     }
     this.stats.hzQuads = hid;

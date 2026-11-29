@@ -283,7 +283,10 @@ export class Post {
   // the scene, is skipped); its result is sampled here instead. One full-screen pass fewer.
   constructor(composer, bloom) {
     this.pass = new ShaderPass(GRADE); this.pass.needsSwap = false; composer.addPass(this.pass); this.u = this.pass.uniforms;   // the grade draws to the canvas: no swap (the composer keeps one scene target, setMSAA)
-    this.setMSAA(composer, 4);   // Leif: "the aliasing is extreme" - the composer path keeps multisampled edges too
+    // no MSAA (Leif 2026-11-29: "instead of normal anti-aliasing we can simply render noisy details and features and terrain as
+    // pixel art like the sky"): the scene target is single-sampled; the far view is pixel art at half resolution (lod.js
+    // renderFar). 4x MSAA cost 4 colour + depth samples a pixel, a resolve, and the water copy's MSAA blit every frame
+    this.setMSAA(composer, 0);
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
     this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
     this.biome = { wb: [1, 1, 1], sat: 1, con: 1, exp: 1 };   // eased biome palette (update)
@@ -299,7 +302,7 @@ export class Post {
   // with MSAA and three resolves it when the glow pass reads the texture, so the composer path has the same smooth
   // edges as the straight-to-canvas path (Performance mode with the glow on). Cost on a tiled GPU: the resolve only.
   setMSAA(composer, samples = 4) {
-    const old = composer.renderTarget1; if (!old || old.samples === samples) return;
+    const old = composer.renderTarget1; if (!old || (composer._ewMSAA === samples)) return; composer._ewMSAA = samples;
     const w = old.width, h = old.height, mk = () => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: true, stencilBuffer: false });
     // GPU memory (Leif's M1 2026-11-29: GPU out of memory showed as flat / white / black garbage in the near world): only ONE
     // target is ever drawn into. The scene pass renders into readBuffer, the glow reads it and keeps its own targets, the

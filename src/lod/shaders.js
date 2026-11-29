@@ -13,6 +13,7 @@ const COMMON = `
 attribute vec4 tile;                      // x0, z0, cell size, texture layer (per instance)
 attribute float tfade;                    // 0 steady, +t fading in since t, -t fading out since t (lodTime, s)
 uniform float lodTime;
+uniform float phLayer;                    // lod.js PH: the placeholder layer
 flat varying float vDF;                   // dither: >= 0 show where hash < vDF; < 0 show where hash >= -vDF
 varying float vEmi;                       // emissive ground (texel flags >> 1: its light level / 15)
 float glowOf(vec4 t) { return t.g > 0.0 ? 0.0 : floor(t.a * 0.5) / 15.0; }
@@ -89,6 +90,7 @@ void finish(vec3 w, bool hide, float wet) {
   vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
   vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
   if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.7;          // loading veil: a stand-in for finer tiles still on their way
+  if (abs(abs(tile.w) - phLayer) < 0.5) vFog = 1.0;           // placeholder ground (no tile yet): pure haze, never a flat plane under floating castles (Leif 2026-11-29: "what's up with the terrain")
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -174,7 +176,10 @@ void main() {
   // by distance only, the same for a tile and its parent, so a tile swap never changes the surface style (a
   // per-cell-size term made every swap pop: Leif 2026-11-29 "LOD terrain flickers ... when it moves around")
   float cd = max(distance(cameraPosition, vec3(xz.x, cy, xz.y)), 1.0);
-  float sm = smoothstep(160.0, 320.0, cd);
+  // no giant blocks at all (Leif 2026-11-29: "render them at their correct size but as pixel art, not a huge version of the same
+  // block"): the far terrain is always the smooth surface, drawn as pixel art (the texel-grid shading below and lod.js's
+  // half-resolution far pass); real-size blocks are the chunks' and the 1:1 ring's job
+  float sm = 1.0 + 0.0 * cd;
   vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
   vSm = sm;
   { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));

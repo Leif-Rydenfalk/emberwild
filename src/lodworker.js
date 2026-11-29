@@ -130,7 +130,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const roads = gen ? roadMask(gen, x0, z0, size, s, G, off) : null;
   if (roads) yield;
   // colour: slope -> rock and a little darker, high + flat -> snow
-  const data = new Float32Array(G * G * 4), liftK = s >= 8 ? 1 : 0;   // cells <= 4: real trees as boxes instead
+  const data = new Float32Array(G * G * 4), liftK = 1;   // the forest as one canopy layer at every cell size (Leif 2026-11-29: "the huge LOD trees need to stop": no tree boxes; pixel-art impostors of the real trees come next)
   let minY = 1e9, maxY = -1e9;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const k = j * G + i, h = hh[k];
@@ -183,7 +183,7 @@ export function samplePreview(sample, x0, z0, size, box) {
     let h = q.h;
     const wet = q.water > q.h;
     if (wet && h > q.water - 1) h = q.water - 1;
-    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet || s < 8 ? 0 : q.canopy || 0;
+    hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet ? 0 : q.canopy || 0;
     rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
   }
   // colour tweaks as the full tile (slope rock, snow) at the sampled points
@@ -226,7 +226,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 6, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 7, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);
@@ -449,7 +449,7 @@ if (IS_WORKER) {
         yield;
         const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2, () => !pause.struct);   // at most 2 new plans and one block emission per job
         yield;
-        const tb = s <= 4 ? treeBoxes(gen, job.x, job.z, job.size) : null;     // near rings: the real trees
+        const tb = null;   // no tree boxes (Leif 2026-11-29: "the huge tree LODs destroy the entire look and vibe"); treeBoxes stays for the impostors
         if (s <= 16) roads.push(...streetTexels(job.x, job.z, job.size, s, T, 0.5));   // town streets in their block colours
         let boxes = st?.boxes || null;
         if (tb) { const o = new Float32Array((boxes?.length || 0) + tb.length); if (boxes) o.set(boxes); o.set(tb, boxes?.length || 0); boxes = o; }
