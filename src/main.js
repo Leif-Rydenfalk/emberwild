@@ -54,7 +54,8 @@ import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobi
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
-import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
+import { playerArm } from './mobs/art/index.js';
+import { FirstPersonHand, gripOf, fpDepth } from './fphand.js';   // the first-person hand: a pixel-art real hand that grips what it holds         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
@@ -117,8 +118,16 @@ class Game {
     const canvas = document.getElementById('c');
     // antialias: MSAA on the default framebuffer: Performance mode renders straight to the canvas, so its edges are
     // multisampled there (Leif: "the aliasing is extreme"); the composer path renders into its own targets
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    // desktop: the frame is drawn in the composer's own (MSAA) targets and only the grade's full-screen pass reaches the
+    // canvas, so a multisampled canvas (+ its depth) bought nothing visible and cost ~32 B a pixel of GPU memory (Leif's
+    // M1 lost WebGL after GPU process crashes, 2026-11-29). Phones without the grade pass draw the scene to the canvas: MSAA
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !!MOBILE, depth: !!MOBILE, stencil: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
+    // GPU context lost (the GPU process crashed or reset): stop drawing at once (no GL calls into a dead context), save,
+    // and when the browser gives the context back rebuild every GPU resource by restarting from the save (the far ring
+    // and pools free their CPU copies after upload, so they cannot be re-uploaded in place)
+    canvas.addEventListener('webglcontextlost', () => { this.glLost = true; try { this.saveWorld(); } catch {} });
+    canvas.addEventListener('webglcontextrestored', () => { const go = () => location.reload(); Promise.resolve(this.saveWorld?.()).then(go, go); });
     // HDR (post.js): scene shaders write linear radiance into the composer's half-float target; the grade
     // tonemaps and encodes. three's own tone mapping + sRGB output only act on what renders straight to the
     // screen with built-in materials: the hand overlay, and on phones without the grade pass, mobs and items.
@@ -634,6 +643,7 @@ class Game {
   // ---------- frame / tick ----------
   frame(t) {
     requestAnimationFrame(t2 => this.frame(t2));
+    if (this.glLost) return;   // the GPU context is gone until 'webglcontextrestored' (constructor)
     // the sim clock advances on every vsync, rendered or not (ticks are 50 ms of game time each)
     const simDt = Math.min(0.25, Math.max(0, (t - (this.lastSim ?? t)) / 1000)); this.lastSim = t;
     if (this.playing) this.acc += simDt;
@@ -952,30 +962,18 @@ class Game {
     if (key !== this.handKey) {
       this.handKey = key;
       this.hand.clear();
-      // the rig: its origin is the wrist, lower right of the view (classic); the player's own painted arm (sleeve,
-      // bracer cuff, hand: src/mobs/art playerArm) comes up into it from off-screen, the held item sits by the fist
-      // the rig origin is the fingertips; the fist lies 0.1 down the arm from it (camera fov 70: at z -0.6 the frame
-      // reaches y -0.42, so the whole hand stays in view and the forearm runs out of the lower right corner)
-      const m = new THREE.Group(); m.position.set(0.36, -0.3, -0.6);
-      const arm = playerArm(0);
-      if (arm) {
-        // the arm runs from the wrist (origin) along +y; aim +y down-right-back toward the shoulder, then roll it so
-        // the back of the hand (the model's -z face) turns toward the eye
-        const dir = new THREE.Vector3(0.58, -0.72, 0.52).normalize(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
-        const v = new THREE.Vector3(0, 0, -1).applyQuaternion(q), c = new THREE.Vector3(0, 0, 1), dv = dir.dot(v), dc = dir.dot(c);
-        const th = Math.atan2(new THREE.Vector3().crossVectors(dir, v).dot(c), v.dot(c) - dv * dc);
-        arm.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(dir, th).multiply(q));
-        arm.scale.setScalar(0.9);
-        m.add(arm);
-      }
+      // the first-person hand (src/fphand.js): a voxel right hand painted as pixel art of a real one; its fingers wrap
+      // what it holds (grip per item type), the item sits in the fist at classic first-person angles
+      const fp = (this.fpHand ||= new FirstPersonHand());
+      let it = null, g = { type: 'empty' };
       if (s) {
-        const it = this.itemMesh(s.id, s); const d = ITEMS[s.id];
-        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.22); it.position.set(0.04, -0.02, 0.01); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
-        else { it.scale.setScalar(0.45); it.position.set(0.0, 0.09, 0.02); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                     // a tool's handle through the grip, the head up and left
-        m.add(it);
+        it = this.itemMesh(s.id, s); const d = ITEMS[s.id], gt = it.geometry.type;
+        let alpha = null;
+        try { const t = d.icon, px = this.atlasCanvas.getContext('2d').getImageData((t % COLS) * 16, Math.floor(t / COLS) * 16, 16, 16).data; alpha = (x, y) => px[((15 - y) * 16 + x) * 4 + 3] > 25; } catch { alpha = null; }
+        g = gt === 'PlaneGeometry' ? { type: 'flat' } : gripOf(d, gt === 'BoxGeometry', alpha);
       }
-      this.handBase = m.position.clone(); this.handRot = m.rotation.clone();
-      this.hand.add(m);
+      fp.setItem(it, g);
+      this.hand.add(fp.root);
       this.equip = 1;
     }
     const oh = p.offhand?.[0], okey = oh ? 'o' + oh.id : '';
@@ -986,18 +984,10 @@ class Game {
       if (oh) { const om = this.itemMesh(oh.id); const isCube = om.geometry.type === 'BoxGeometry'; om.scale.setScalar(isCube ? 0.28 : 0.55); om.position.set(-0.5, -0.38, -0.7); om.rotation.set(0, isCube ? Math.PI / 4 : Math.PI / 2 - 0.3, isCube ? 0 : -Math.PI / 8); this.handRoot.add(om); this.offMesh = om; }
     }
     if (this.offMesh) this.offMesh.position.y = -0.38 + (this.settings.bob ? Math.abs(Math.sin(p.walkDist * Math.PI)) * 0.02 : 0);
-    const m = this.hand.children[0]; if (!m) return;
+    if (!this.fpHand || !this.hand.children[0]) return;
     this.equip = Math.max(0, (this.equip || 0) - dt * 5);
-    const sw = this.swing > 0 ? Math.sin((1 - this.swing / 6) * Math.PI) : 0;
-    const walk = this.settings.bob ? Math.sin(p.walkDist * Math.PI) * 0.02 : 0;
-    const tt = performance.now() / 1000, sway = Math.sin(tt * 1.3) * 0.006, sway2 = Math.cos(tt * 0.9) * 0.004;   // idle: the arm breathes
-    m.position.copy(this.handBase);
-    m.position.y += -this.equip * 0.4 - sw * 0.15 + Math.abs(walk) + sway;
-    m.position.x += walk - sw * 0.15 + sway2;
-    m.position.z += -sw * 0.2;
-    m.rotation.copy(this.handRot); m.rotation.x += -sw * 0.8 + sway * 0.6; m.rotation.z += sw * 0.35 + sway2;   // a strike: down and across
-    if (this.eating > 0) { m.position.y += 0.15 + Math.sin(this.eating * 1.6) * 0.03; m.position.x -= 0.25; }
-    if (this.bowPull > 0) { m.position.x -= 0.3; m.position.z += Math.min(1, this.bowPull / 20) * 0.1; }
+    const walk = this.settings.bob ? Math.sin(p.walkDist * Math.PI) * 0.02 : 0, tt = performance.now() / 1000;
+    this.fpHand.update({ dt, t: tt, swing: this.swing, eating: this.eating > 0, pull: this.bowPull > 0 ? Math.min(1, this.bowPull / 20) : 0, walkX: walk, walkY: Math.abs(walk), equip: this.equip });
     const c = this.world.uniforms.daylight.value;
     // the hand, particles and held item take the light where you stand (dark at night, warm near torches)
     // (Lambert divides by pi: ambient 0.72 + key 0.34 x cos gives top 1.0, front 0.86, side 0.72 at full light)
@@ -1010,14 +1000,16 @@ class Game {
     const hl = (this._handC ||= new THREE.Color()).setRGB(Math.max(L[0] + uwF, floor), Math.max(L[1] + uwF, floor), Math.max(L[2] + uwF, floor));
     const bright = (hl.r + hl.g + hl.b) / 3;
     // the scene lights carry open-sky light (hemi + sun); the hand's colour scales by its own light over that, per
-    // channel (warm by your torch, dark in a cave); its own materials draw on top without depth test
+    // channel (warm by your torch, dark in a cave); its materials depth-test among themselves in the nearest 1% of
+    // the depth range (fphand.js fpDepth): always over the world, fingers over the handle
     const G = Math.max(0.02, this.lightG || openLight(this.world));
+    this.fpHand?.light(hl, G, performance.now() / 1000);
     this.handRoot.traverse(o => {
       if (!o.isMesh) return;
       const m0 = o.material;
       if (!m0.userData.handOwn) {
         const mm = m0.clone(); mm.userData = { handOwn: true, base: (m0.color || new THREE.Color(1, 1, 1)).clone() };
-        mm.depthTest = false; mm.depthWrite = false; mm.transparent = true; o.material = mm; o.renderOrder = 1000; o.frustumCulled = false;
+        fpDepth(mm); o.material = mm; o.renderOrder = 1000; o.frustumCulled = false;
       }
       const b = o.material.userData.base; o.material.color?.setRGB(b.r * hl.r / G, b.g * hl.g / G, b.b * hl.b / G);
     });

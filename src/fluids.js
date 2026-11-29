@@ -23,6 +23,11 @@ export function idFor(fluid, level) {
   return IDS[fluid][level];
 }
 export const fluidOf = (id) => (id > 0 && BLOCKS[id]?.fluid) || null;
+// aquatic plants (kelp, seagrass, reef fans / sprigs, sea pickles) stand in water: the worker draws water around them
+// (worker.js AQ) and the player swims in it (Leif 2026-11-29: "sometimes water turns into air while swimming" - the
+// head in a seagrass cell counted as air: no swimming, no under-water view)
+export const AQUATIC = /^(kelp|seagrass|tall_seagrass(_top)?|sea_pickle|\w+_reef_(fan|sprig))$/;
+export const isAquatic = (d) => !!d && !!(d.aquatic || AQUATIC.test(d.name || ''));
 export const levelOf = (id) => BLOCKS[id]?.flow ?? 0;
 export const isSource = (id) => !!fluidOf(id) && levelOf(id) === 0;
 

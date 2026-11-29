@@ -67,7 +67,13 @@ export const GL = (() => {
   if (!document.exitPointerLock) document.exitPointerLock = () => {};   // iOS Safari: no Pointer Lock API at all
   const c = document.createElement('canvas');
   let gl = null; try { gl = c.getContext('webgl2'); } catch {}
-  if (!gl) { fatal('&#9888;', 'WebGL 2 is not available in this browser'); throw new Error('EW: no WebGL2'); }
+  // Chrome turns WebGL off after its GPU process crashed a few times; a full quit (Cmd+Q / close all windows) brings it back
+  if (!gl) {
+    fatal('&#9888;', 'WebGL 2 is not available in this browser');
+    const b = document.getElementById('boot');
+    if (b) b.insertAdjacentHTML('beforeend', '<div class="b-fatal-help" style="max-width:34em;margin:1em auto;font:15px/1.5 system-ui;color:#ddd;text-align:center">The browser has switched its 3D graphics off, usually after the graphics process crashed.<br>Quit the browser completely (Cmd+Q on a Mac, or close every window) and open the game again.<br>If it still fails, open <b>chrome://gpu</b> and check that WebGL2 is hardware accelerated.<br><button onclick="location.reload()" style="margin-top:.8em;padding:.4em 1.2em">Try again</button></div>');
+    throw new Error('EW: no WebGL2');
+  }
   const info = {
     colorFloat: !!gl.getExtension('EXT_color_buffer_float'), colorHalf: !!gl.getExtension('EXT_color_buffer_half_float') || !!gl.getExtension('EXT_color_buffer_float'),
     timer: !!gl.getExtension('EXT_disjoint_timer_query_webgl2'),

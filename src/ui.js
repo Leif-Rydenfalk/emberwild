@@ -7,6 +7,7 @@ import { ADV, BY_ID } from './advancements.js';
 import { BY_NAME } from './blocks.js';
 import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, countBookshelves, migrateStack, applyOffer, nextSeed, enchantability, sigil, roman, playerGrowth, growField, canTable } from './enchant.js';
 import { price } from './trades.js';
+import { stampBought } from './magic/identity.js';   // bought gear: the villager's own make, one of a kind per sale
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
 import { SERVICES } from './registry.js';   // SERVICES.playerPreview: the inventory's player model (src/mobs/art/preview.js)
@@ -1999,7 +2000,7 @@ export class UI {
           if (out || p.count(o.give.id) < cost || (o.give2 && p.count(o.give2.id) < o.give2.n)) { g.audio.play('click'); return; }
           p.take(o.give.id, cost); if (o.give2) p.take(o.give2.id, o.give2.n);
           const ench = o.take.ench ?? o.ench;   // offers keep the enchantment on the item (or on the offer, older saves)
-          this.giveBack(migrateStack({ ...o.take, ...(ench ? { ench: { ...ench } } : {}) }));
+          this.giveBack(stampBought(migrateStack({ ...o.take, ...(ench ? { ench: { ...ench } } : {}) }), v, o));
           o.uses++; v.xp = (v.xp || 0) + o.xp; v.rep = (v.rep || 0) + 1; { const tx = 3 + Math.floor(Math.random() * 4); this.game.xpOrbs ? this.game.xpOrbs(tx) : p.addXp(tx); }   // classic: 3-6 XP per trade
           g.events.emit('trade', v, o);
           g.entities.villagerLevel?.(v);

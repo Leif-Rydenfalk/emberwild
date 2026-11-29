@@ -195,6 +195,8 @@ export function gazebo(plan, x, z, S, salt) {
 // blighted ground, bones, cages, soul fires, gallows, black banners. ----
 export function park(plan, cx, cz, rx, rz, S, salt, o = {}) {
   const T = plan.T, x0 = cx - rx, z0 = cz - rz, x1 = cx + rx, z1 = cz + rz, ring = H(cx, 61, cz, salt) < 0.4;
+  // a royal garden walk (ref 07): worn flagstone walks inside a stone balustrade on capped posts, posts flanking the gaps
+  const bal = !!S.royal && !S.evil && B.stone_balustrade !== undefined;
   const walk = (x, z) => { const dx = x - cx, dz = z - cz; if (ring) { const e = (dx / rx) ** 2 + (dz / rz) ** 2; return (e > 0.3 && e < 0.5) || Math.abs(dx) <= 1 || Math.abs(dz) <= 1; } return Math.abs(dx) <= 1 || Math.abs(dz) <= 1; };
   // ground: walks, lawn, blight
   plan.op(x0, -64, z0, x1, 400, z1, c => c.cols(x0, z0, x1, z1, (x, z) => {
@@ -202,8 +204,8 @@ export function park(plan, cx, cz, rx, rz, S, salt, o = {}) {
     const g = c.ground(x, z), edge = x === x0 || x === x1 || z === z0 || z === z1, dx = x - cx, dz = z - cz;
     for (let q = g + 1; q <= g + 3; q++) { const v = c.get(x, q, z); if (v > 0 && CLEAR().has(v)) c.set(x, q, z, 0); }
     if (S.evil) { if (H(x >> 1, 62, z >> 1, salt) < 0.8) c.set(x, g, z, pickAt(S.ground, x, 63, z, salt) || B.coarse_dirt); }
-    if (edge) { const gap = Math.abs(dx) <= 1 && Math.abs(dz) === rz || Math.abs(dz) <= 1 && Math.abs(dx) === rx; if (!gap) c.soft(x, g + 1, z, S.evil ? (H(x, 64, z, salt) < 0.5 ? S.fence : (S.cage || S.fence)) : S.hedge || S.fence); return; }
-    if (walk(x, z)) { c.set(x, g, z, H(x, 65, z, salt) < S.pathMix[0] ? S.path[0] : H(x, 66, z, salt) < S.pathMix[1] ? S.path[1] : S.path[2]); return; }
+    if (edge) { const gap = Math.abs(dx) <= 1 && Math.abs(dz) === rz || Math.abs(dz) <= 1 && Math.abs(dx) === rx; if (!gap) c.soft(x, g + 1, z, S.evil ? (H(x, 64, z, salt) < 0.5 ? S.fence : (S.cage || S.fence)) : bal ? ((dx + dz) % 4 === 0 || (Math.abs(dx) === rx && Math.abs(dz) === rz) || Math.abs(dx) === 2 && Math.abs(dz) === rz || Math.abs(dz) === 2 && Math.abs(dx) === rx ? B.balustrade_post : B.stone_balustrade) : S.hedge || S.fence); return; }
+    if (walk(x, z)) { if (bal && H(x, 65, z, salt) < 0.8) { c.set(x, g, z, B.flagstone); return; } c.set(x, g, z, H(x, 65, z, salt) < S.pathMix[0] ? S.path[0] : H(x, 66, z, salt) < S.pathMix[1] ? S.path[1] : S.path[2]); return; }
     if (S.evil) { const u = H(x, 67, z, salt); if (u < 0.05) c.soft(x, g + 1, z, pickAt(S.bones, x, 68, z, salt)); else if (u < 0.09 && S.soulFire) c.soft(x, g + 1, z, S.soulFire); else if (u < 0.3) c.soft(x, g + 1, z, pickAt(S.deadPlants, x, 69, z, salt)); else if (u < 0.33) { c.soft(x, g + 1, z, S.post); c.soft(x, g + 2, z, S.post); c.soft(x, g + 3, z, S.skull || S.post); } return; }   // stakes with skulls
     if (!S.living && H(x, 70, z, salt) < 0.3) c.soft(x, g + 1, z, pickAt(S.plants.concat(S.flowers), x, 71, z, salt));
   }), 1);
@@ -237,7 +239,9 @@ export function bridge(plan, ax, az, bx, bz, S, salt, o = {}) {
   let wl = -1, wetN = 0;
   for (let t = 0; t <= n; t++) { const x = Math.round(ax + (bx - ax) * t / n), z = Math.round(az + (bz - az) * t / n), w = T.water(x, z); pts.push([x, z]); if (w > T.ground(x, z)) { wetN++; wl = Math.max(wl, w); } }
   if (wetN < 2 || wl < 0) return null;
-  const stone = S.royal || S.evil || o.stone, deck = stone ? (S.evil ? S.stone : S.trim) : null, plank = S.planks, rail = stone ? S.wall : S.fence, alongX = Math.abs(bx - ax) >= Math.abs(bz - az);
+  // stone bridges: a deck of worn flags (the dark's in its black stone), stone balustrades between capped posts (ref 07)
+  const flag = B.flagstone, stone = S.royal || S.evil || o.stone, deck = stone ? (S.evil || flag === undefined ? (S.evil ? S.stone : S.trim) : () => flag) : null, plank = S.planks
+  const railAt = (i) => !stone ? S.fence : B.stone_balustrade === undefined ? S.wall : (i <= 1 || i >= n - 1 || i % 4 === 0 ? B.balustrade_post : B.stone_balustrade), alongX = Math.abs(bx - ax) >= Math.abs(bz - az);
   const rise = stone ? Math.min(2, Math.max(1, n >> 3)) : 1, y0 = wl + 1;
   const x0 = Math.min(ax, bx) - 1, x1 = Math.max(ax, bx) + 1, z0 = Math.min(az, bz) - 1, z1 = Math.max(az, bz) + 1;
   plan.op(x0, wl - 30, z0, x1, y0 + rise + 4, z1, c => {
@@ -247,7 +251,7 @@ export function bridge(plan, ax, az, bx, bz, S, salt, o = {}) {
       for (const s of [-1, 0, 1]) {
         const px = alongX ? x : x + s, pz = alongX ? z + s : z, side = s !== 0;
         if (!side) { c.set(px, y, pz, deck ? deck(px, y, pz) : plank); c.set(px, y + 1, pz, 0); c.set(px, y + 2, pz, 0); c.set(px, y + 3, pz, 0); }
-        else if (S.living || H(px, 78, pz, salt) < 0.7) { c.set(px, y, pz, deck ? deck(px, y, pz) : plank); c.set(px, y + 1, pz, rail); c.set(px, y + 2, pz, 0); }
+        else if (S.living || H(px, 78, pz, salt) < 0.7) { c.set(px, y, pz, deck ? deck(px, y, pz) : plank); c.set(px, y + 1, pz, railAt(i)); c.set(px, y + 2, pz, 0); }
         // the deck spans the water from bank to bank (nature first: the stream below stays open water); abutments on the banks only
         if (!wet && g < y - 1) for (let q = g + 1; q < y; q++) c.set(px, q, pz, stone ? deck(px, q, pz) : S.log);
       }

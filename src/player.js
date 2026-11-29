@@ -8,7 +8,8 @@ import * as BAL from './balance.js';   // armour formula, damage causes armour i
 import { statDef, migrateMaterial } from './materials.js';   // per-stack material stats (durability, armour toughness)
 import { canMerge, mixInto, tailCopy } from './magic/essence.js';   // similar stacks always bundle, each item keeps its essence
 import { dishJoins, joinDish, freeContainer } from './stacking.js';   // dishes of one kind stack whatever their recipe (one profile per portion)
-import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
+import { HOOKS } from './registry.js';
+import { isAquatic, isWaterlogged } from './fluids.js';   // water cells: aquatic plants and waterlogged blocks hold water too   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 import { knockFrom } from './systems/parity/ai/knock.js';
 import { strideAdvance } from './audio/gait.js';   // the step cadence by speed (pure)
@@ -168,9 +169,10 @@ export class Player {
     const creative = this.mode === 'creative';
     const feet = BLOCKS[Math.max(0, this.blockAt(0, 0.1, 0))], body = BLOCKS[Math.max(0, this.blockAt(0, 0.9, 0))];
     const head = BLOCKS[Math.max(0, this.blockAt(0, this.eye, 0))];
-    this.inWater = fluidOf(feet) === 'water' || fluidOf(body) === 'water';
+    const wet = (d, dy) => fluidOf(d) === 'water' || isAquatic(d) || (!d?.liquid && isWaterlogged(this.game, Math.floor(this.pos.x), Math.floor(this.pos.y + dy), Math.floor(this.pos.z)));
+    this.inWater = wet(feet, 0.1) || wet(body, 0.9);
     this.inLava = fluidOf(feet) === 'lava' || fluidOf(body) === 'lava';
-    this.headInWater = fluidOf(head) === 'water';
+    this.headInWater = wet(head, this.eye);
     const climbing = feet.climb || body.climb;
     for (const h of HOOKS.playerMove) if (h(this, input) === true) { this.survival(); return; }   // riding, gliding (src/systems/parity)
 

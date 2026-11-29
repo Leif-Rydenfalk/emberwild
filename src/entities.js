@@ -2,6 +2,7 @@
 // and the Hollow Warden boss.
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
+import { stampIdentity, identSeed } from './magic/identity.js';   // unique drops are one of a kind
 import { move, rayAABB, boxFree } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
 import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
@@ -258,7 +259,7 @@ export class Entities {
     this.game.audio.mob(e.type, 'death', this.game.player.pos.distanceTo(e.pos));
     const loot = this.game.lootBonus || 0;
     if (!(e.age < 0)) {   // babies drop nothing
-      for (const [id, a, b, ch] of e.def.drops || []) { const n = mobDropCount(a, b, ch, loot); if (n > 0) this.dropItem(id, n, e.pos.x, e.pos.y + 0.5, e.pos.z); }   // Java: count + round(Looting x U), chance + 1%/level (enchant.js)
+      for (const [id, a, b, ch] of e.def.drops || []) { const n = mobDropCount(a, b, ch, loot); if (n > 0) { const u = (ITEMS[id]?.maxStack || 64) <= 1 ? stampIdentity({ id, n: 1 }, identSeed(this.game.seed | 0, e.pos.x, e.pos.y, e.pos.z, ((this.game.ticks | 0) ^ (e.id | 0)) & 0xffff, id), { place: `on the body of ${/^[aeiou]/i.test(e.type || '') ? 'an' : 'a'} ${String(e.def.display || e.type || 'beast').replace(/_/g, ' ').toLowerCase()}`, origin: e.def.undead || e.def.boss ? 'evil' : null, strong: !!e.def.boss }) : null; this.dropItem(id, n, e.pos.x, e.pos.y + 0.5, e.pos.z, u?.ess ? { ess: u.ess } : undefined); } }   // a unique drop is one of a kind (src/magic/identity.js)   // Java: count + round(Looting x U), chance + 1%/level (enchant.js)
       // classic: experience only for a kill the player took part in (hit within the last 100 ticks), as orbs
       const g = this.game, credit = e.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= PLAYER_KILL_WINDOW;
       const xp = credit ? killXp(e.def, wornCount(e)) : 0;   // classic reward: monsters 5 + 1-3 per piece of gear, animals 1-3 (enchant.js)

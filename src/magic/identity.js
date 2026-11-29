@@ -96,6 +96,7 @@ const SAW = {
   flooded: ['the water came up to the latch and stayed'],
   haunted: ['nobody would go near it after dark'],
   living: ['it is still in use', 'someone will miss it tonight'],
+  new: ['it is still warm from the making', 'it has not yet been used in anger', 'it smells of the workshop', 'the maker would not say who it was meant for'],
   none: ['nobody has touched it since', 'dust lay on it like a cloth', 'it waited', 'its owner did not come back for it', 'it outlasted the hand that made it'],
 };
 export const WEAR_WORDS = ['', 'used', 'worn', 'battered'];
@@ -143,7 +144,7 @@ function rollMake(s) { const u = roll(s, 4); return u < 0.06 ? -2 : u < 0.27 ? -
 export function makeIdentity(s, id, ctx = {}) {
   s = s >>> 0;
   const d = ITEMS[id] || {}, unique = ctx.unique ?? ((d.maxStack || 64) <= 1);
-  const k = craftOf(id), mk = makerName(s), ag = rollAge(s), mq = rollMake(s);
+  const k = craftOf(id), mk = ctx.maker || makerName(s), ag = ctx.age ?? rollAge(s), mq = rollMake(s);
   const or = ctx.origin && ORIGIN_ASP[ctx.origin] ? ctx.origin : null;
   const i = { s, k, mk, ag, mq, w: 0 };
   if (or) i.or = or;
@@ -155,7 +156,7 @@ export function makeIdentity(s, id, ctx = {}) {
 export function storyLine(i, ctx = {}) {
   const s = i.s, made = pick(s, 31, MADE[i.k] || MADE.hand).replace('{mk}', i.mk), age = AGES[i.ag] || AGES[6];
   const first = `${made[0].toUpperCase()}${made.slice(1)} in the ${age}`;
-  const sawKey = i.or && SAW[i.or] && roll(s, 32) < 0.7 ? i.or : ctx.fate && SAW[ctx.fate] && roll(s, 33) < 0.6 ? ctx.fate : 'none';
+  const sawKey = ctx.saw && SAW[ctx.saw] ? ctx.saw : i.or && SAW[i.or] && roll(s, 32) < 0.7 ? i.or : ctx.fate && SAW[ctx.fate] && roll(s, 33) < 0.6 ? ctx.fate : 'none';
   const where = [ctx.site, sawKey === ctx.fate ? '' : ctx.after].filter(Boolean).join(' ');   // the fate is told once
   const lay = ctx.place ? `it lay ${ctx.place}${where ? ' ' + where : ''}` : '';
   const saw = pick(s, 34, SAW[sawKey]);
@@ -175,7 +176,7 @@ export function stampIdentity(st, s, ctx = {}) {
     // wear: what the loot already says (st.dmg), else at most light use
     const dur = d.durability || 0;
     if (dur && st.dmg > 0) i.w = st.dmg >= dur * 0.55 ? 3 : st.dmg >= dur * 0.3 ? 2 : 1;
-    else if (dur && roll(i.s, 41) < 0.35) { i.w = 1; st.dmg = Math.max(1, Math.floor(dur * (0.04 + 0.08 * roll(i.s, 42)))); }
+    else if (dur && !ctx.fresh && roll(i.s, 41) < 0.35) { i.w = 1; st.dmg = Math.max(1, Math.floor(dur * (0.04 + 0.08 * roll(i.s, 42)))); }
     // the place's aspect as half a whisper
     if (i.or) { const a = { ...(e.a || {}) }, P = ORIGIN_ASP[i.or]; for (const k of Object.keys(P).sort()) a[k] = Math.max(a[k] || 0, +(IDENT.ORIGIN_MAX * P[k] * (0.5 + 0.5 * roll(i.s, 43))).toFixed(5)); e.a = a; if (!e.o) e.o = i.or; }
     const T = i.tr && TRAITS[i.tr]; if (T?.k && !e.k) e.k = T.k;
@@ -184,6 +185,17 @@ export function stampIdentity(st, s, ctx = {}) {
   e.i = i;
   st.ess = e;
   return st;
+}
+
+// a thing bought from one of the folk (ui.js tradeScreen): made by that villager (a name from its seed, the same hand
+// on everything it sells), new (no wear), of this age; every sale its own roll (the villager's trade xp and the
+// offer's use count make the seed). Only unique gear: bought commons stay plain so they bundle with their kind.
+export function stampBought(st, v, o) {
+  if (!st || ITEMS[st.id] === undefined || (ITEMS[st.id].maxStack || 64) > 1) return st;
+  const vs = (v?.seed >>> 0) || 1, k = ((v?.xp | 0) * 64 + (o?.uses | 0)) | 0;
+  const s = Math.floor(hash3(vs | 0, ((o?.tier | 0) * 4099 + (st.id | 0)) | 0, k, 0x7a1e) * 4294967296) >>> 0;
+  const prof = String(v?.prof || 'trader').replace(/_/g, ' ');
+  return stampIdentity(st, s, { place: `on ${/^[aeiou]/i.test(prof) ? 'an' : 'a'} ${prof}'s bench`, maker: makerName(vs), age: 7, fresh: true, saw: 'new' });
 }
 
 // ---- effects: factors around 1 for statDef (src/matstats.js); null when the record changes nothing

@@ -16,6 +16,8 @@ import { siegeCampInto } from './sites.js';
 import { complex, connectDown, sallyPort } from './below.js';
 import { settleAround } from './settlement.js';
 import { gothicMats, cragRock, spire, pinnacle, roseWindow, flyers, crag, ramp, needleRock, pines } from './gothic.js';
+// a pointed-arch opening (as structgen/arcane.js archOpen): s across (0 the centre), q up from the sill, w half width, h jamb height
+const archOpen = (s, q, w, h) => { const as = Math.abs(s); return q < h ? as <= w : as <= w - (q - h + 1); };
 
 const sideOf = (d) => d;
 // gothic: four pinnacles on a roofed tower's parapet ring at the diagonals (spikes round the needle's foot)
@@ -254,13 +256,16 @@ export function planCastle(site, T, seed) {
       for (let k = 0; k <= gh + 2; k++) {
         const q = yy + k;
         let b = 0;
-        const passage = Math.abs(along - gate) <= 1 && k >= 1 && k <= 4;
+        // the passage: 3 wide, 4 high; a gothic gate is a pointed arch (ref 07), its head closing to a point
+        const passage = Math.abs(along - gate) <= 1 && k >= 1 && k <= 4 && (!gothic || archOpen(along - gate, k - 1, 1, 3));
         if (k === 0) b = Math.abs(along - gate) <= 1 ? P.rough(x, q, z) : P.trim(x, q, z);
         else if (passage) b = 0;
         else if (edgeA || edgeO) b = k === 5 || k === gh ? P.trim(x, q, z) : P.stone(x, q, z);
         else if (k === 5) b = (Math.abs(along - gate) <= 1 && (out & 1) === 0 && out < 0) ? 0 : P.plank(x, q, z);   // guard-room floor with murder holes
         else if (k === gh) b = P.trim(x, q, z);
-        if (k > gh) b = (edgeA || edgeO) && (k === gh + 1 || ((along + out) & 1) === 0) ? P.stone(x, q, z) : 0;
+        if (k > gh) b = (edgeA || edgeO) && (k === gh + 1 || ((along + out) & 1) === 0) ? (gothic && k === gh + 2 && B.spiked_merlon !== undefined ? B.spiked_merlon : P.stone(x, q, z)) : 0;
+        // a gothic gate: a crowned finial over the arch on the outer face (ref 07)
+        if (gothic && out === o1 && along === gate && k >= gh + 1) b = k === gh + 1 ? P.trim(x, q, z) : (B.crowned_finial ?? b);
         // windows / slits in the guard room
         if (k === 7 && edgeO && Math.abs(along - gate) === 1) b = 0;
         if (D.on && !D.keep(x, q, z, yy + gh + 2, yy)) b = 0;

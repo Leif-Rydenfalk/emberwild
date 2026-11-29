@@ -803,3 +803,15 @@ test('funnel and spout transfers emit a funnel event (for sounds)', async () => 
   const sp = O.orientedId(B.dropper, 2); w.set(5, Y1, 5, sp); w.set(4, Y1, 5, B.stone_lever); g.blockEntity(5, Y1, 5, 'chest').items[0] = { id: B.arrow, n: 1 };
   use(4, Y1, 5); g.run(6); assert.ok(got.some(e => e[0] === 5 && e[3] === B.arrow), 'spout emits');
 });
+
+// Leif 2026-11-29: "sometimes water turns into air while swimming": a head (or body) in a seagrass / kelp cell counted as
+// air, so the player stopped swimming and the under-water view switched off. Aquatic plants stand in water
+test('swimming through seagrass and kelp stays in water (head, body, feet)', () => {
+  const g = parityGame(FakeWorld.flat(B.sand, Y));
+  for (let y = Y + 1; y <= Y + 6; y++) for (let x = -2; x <= 2; x++) for (let z = -2; z <= 2; z++) g.world.set(x, y, z, B.water);
+  for (const plant of ['seagrass', 'tall_seagrass', 'kelp'].filter(n => B[n] !== undefined)) {
+    g.world.set(0, Y + 2, 0, B[plant]); g.world.set(0, Y + 3, 0, B[plant]);
+    const p = g.player; p.pos.set(0.5, Y + 1.5, 0.5); p.tick({ forward: 0, strafe: 0, jump: false, sneak: false, sprint: false });
+    assert.ok(p.inWater, plant + ': body in water'); assert.ok(p.headInWater, plant + ': head in water (under-water view stays on)');
+  }
+});

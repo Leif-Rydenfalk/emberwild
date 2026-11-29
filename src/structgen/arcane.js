@@ -11,6 +11,8 @@
 //   arcane_portal     a ruined pointed-arch portal of rune stone on a flagstone dais, its shards floating in the arch
 //   gothic_gate       a long gothic curtain wall across the land (spiked merlons, buttress pinnacles) with a pointed-arch
 //                     gate under a crowned finial; a flagstone road through it lined with balustrades and soul braziers
+//   crag_stair        the pilgrim stair (ref 07 itself): a broad flagstone stair between balustrades up a sheer crag, landings
+//                     with soul braziers, a balustraded brink terrace, a gothic curtain wall and gate across the top, a chapel
 // Shared pieces: balRail (balustrade with posts), archGate (a pointed-arch opening), used by gothic.js ramps and the
 // relic chasm bridge too. Blocks: src/content/arcane.js. Everything is a pure function of position (Vox per 16 x 16
 // column, or plan ops), so chunk sections, columns and the far renderer see the same blocks.
@@ -18,11 +20,11 @@ import { BY_NAME as B } from '../blocks.js';
 import { Plan, Rand, H, DIRS } from './core.js';
 import { Vox, frame } from './relics.js';
 import { makePalette } from './palette.js';
-import { gothicMats, spire, roseWindow } from './gothic.js';
+import { gothicMats, spire, roseWindow, crag } from './gothic.js';
 
-export const ARCANE_KINDS = ['sky_castle', 'levitating_rings', 'arcane_obelisk', 'arcane_portal', 'gothic_gate'];
+export const ARCANE_KINDS = ['sky_castle', 'levitating_rings', 'arcane_obelisk', 'arcane_portal', 'gothic_gate', 'crag_stair'];
 // radius of everything each kind writes (tested), used by the siting table in structures.js
-export const ARCANE_R = { sky_castle: 58, levitating_rings: 12, arcane_obelisk: 10, arcane_portal: 12, gothic_gate: 34 };
+export const ARCANE_R = { sky_castle: 58, levitating_rings: 12, arcane_obelisk: 10, arcane_portal: 12, gothic_gate: 34, crag_stair: 40 };
 const b = (n, f = 0) => (B[n] !== undefined ? B[n] : f);
 const STORY = {
   sky_castle: ['it rose the night the Heart went dark', 'they would not come down', 'the stair is the only way, and it is long'],
@@ -30,6 +32,7 @@ const STORY = {
   arcane_obelisk: ['the needle that holds the sky', 'read it from the top', 'the stones go round, and round'],
   arcane_portal: ['it opened once', 'what came through is still here', 'the arch is waiting for its keystone'],
   gothic_gate: ['the march wall', 'none pass after dark', 'the crown on the gate was a king'],
+  crag_stair: ['the pilgrim stair', 'count the steps on the way down', 'the braziers were lit for someone'],
 };
 const story = (kind, rng) => { const L = STORY[kind]; const a = rng.int(0, L.length - 1); return { kind, title: null, lines: [L[a], L[(a + 1) % L.length]], flags: {}, living: false, lootHints: [], state: 'ruined', severity: 0.4 }; };
 
@@ -277,13 +280,12 @@ export function planArcanePortal(site, T, seed) {
   return plan;
 }
 
-// ---- gothic_gate: the march wall ----
-export function planGothicGate(site, T, seed) {
-  const plan = new Plan(site, T), rng = new Rand(site.id, 9741, seed), sd = (seed + site.id * 23) | 0, cx = site.x, cz = site.z;
-  plan.story = story('gothic_gate', rng);
-  const v = new Vox(plan, ARCANE_R.gothic_gate), g = T.ground(cx, cz), d = rng.int(0, 3), at = frame(cx, cz, d);
-  const P = makePalette(rng.sub(2), T.biome(cx, cz), { living: false, age: 'weathered' }, { roof: 'slate', stone: rng.chance(0.65) ? 'dusk' : 'grey' });
-  const L = rng.int(20, 30), wh = rng.int(8, 10), top = g + wh;
+// a gothic curtain wall across the frame `at` at a = a0, a0 + 1 (two thick), s from -L to L, its foot at g and its top at
+// g + wh: footing into the ground, a string course, spiked merlons, crumbling ends, buttress piers with spikes, a pointed-
+// arch gate (3 wide) at s = 0 under a raised gable with tracery and a crowned finial (ref 07). Used by gothic_gate and
+// crag_stair.
+function gothicWall(v, T, at0, a0, L, g, wh, P, sd) {
+  const at = (a, s2) => at0(a0 + a, s2), top = g + wh;
   // the wall: two thick along s, its top level, footing into the ground; a string course; spiked merlons on the outer row
   for (let s = -L; s <= L; s++) {
     const end = L - Math.abs(s), ruin = end < 4 ? Math.round((4 - end) * 2 + H(s, 1, 0, sd) * 3) : 0;   // the ends crumble
@@ -311,6 +313,16 @@ export function planGothicGate(site, T, seed) {
     if (Math.abs(s) === 3) { v.set(x, top + 1, z, P.trim(x, top + 1, z)); v.set(x, top + 2, z, P.trim(x, top + 2, z)); v.set(x, top + 3, z, b('iron_bars', 0)); }
   }
   { const [x, z] = at(0, 0); v.set(x, top + 5, z, B.crowned_finial); v.set(x, g + 7, z, B.gothic_tracery); const [x2, z2] = at(1, 0); v.set(x2, g + 7, z2, B.gothic_tracery); }
+}
+
+// ---- gothic_gate: the march wall ----
+export function planGothicGate(site, T, seed) {
+  const plan = new Plan(site, T), rng = new Rand(site.id, 9741, seed), sd = (seed + site.id * 23) | 0, cx = site.x, cz = site.z;
+  plan.story = story('gothic_gate', rng);
+  const v = new Vox(plan, ARCANE_R.gothic_gate), g = T.ground(cx, cz), d = rng.int(0, 3), at = frame(cx, cz, d);
+  const P = makePalette(rng.sub(2), T.biome(cx, cz), { living: false, age: 'weathered' }, { roof: 'slate', stone: rng.chance(0.65) ? 'dusk' : 'grey' });
+  const L = rng.int(20, 30), wh = rng.int(8, 10), top = g + wh;
+  gothicWall(v, T, at, 0, L, g, wh, P, sd);
   // the road through the gate: flagstone, lined by balustrades, soul braziers at the gate
   const Lr = rng.int(14, 22);
   for (let a = -Lr; a <= Lr + 1; a++) {
@@ -328,5 +340,59 @@ export function planGothicGate(site, T, seed) {
   return plan;
 }
 
-export const ARCANE_PLANNERS = { sky_castle: planSkyCastle, levitating_rings: planLevitatingRings, arcane_obelisk: planArcaneObelisk, arcane_portal: planArcanePortal, gothic_gate: planGothicGate };
+// ---- crag_stair: the pilgrim stair (ref 07 itself) ----
+// a sheer crag rising out of the land, a broad stair of worn flagstone climbing its face between stone balustrades on
+// capped posts, landings every few flights with soul braziers on their posts, a balustraded terrace along the brink, and
+// across the crag top a gothic curtain wall with a pointed-arch gate under a crowned finial; beyond it a flagstone court
+// and a slim chapel spire. The frame: a along the climb (a < 0 the stair, 0 the brink), s across.
+export function planCragStair(site, T, seed) {
+  const plan = new Plan(site, T), rng = new Rand(site.id, 9751, seed), sd = (seed + site.id * 29) | 0, cx = site.x, cz = site.z;
+  plan.story = story('crag_stair', rng);
+  const d = rng.int(0, 3), at = frame(cx, cz, d), g = T.ground(cx, cz), rise = rng.int(12, 18), top = g + rise;
+  const P = makePalette(rng.sub(2), T.biome(cx, cz), { living: false, age: 'weathered' }, { roof: 'slate', stone: rng.chance(0.6) ? 'dusk' : 'grey' });
+  const M = gothicMats(P, true), Pd = rng.int(12, 15), L = rng.int(10, 13), wa = rng.int(4, 6), wh = rng.int(7, 9);
+  // the crag: a rectangle a 0..Pd, s -L..L, its brink at `top` (crag() lays it on layer 0, so the stair cuts through it)
+  { const [ax, az] = at(0, -L), [bx, bz] = at(Pd, L);
+    crag(plan, { x0: Math.min(ax, bx), z0: Math.min(az, bz), x1: Math.max(ax, bx), z1: Math.max(az, bz), y: top, pad: 1, M, seed: sd + 5, surf: B.grass, flare: 5 }); }
+  const v = new Vox(plan, ARCANE_R.crag_stair);
+  // the terrace along the brink: flags, a balustrade on the edge (open where the stair arrives), braziers at the stair head
+  for (let s2 = -L; s2 <= L; s2++) for (let a = 0; a < wa; a++) {
+    const [x, z] = at(a, s2);
+    v.set(x, top, z, Math.abs(s2) <= 2 || H(x, 3, z, sd) < 0.8 ? B.flagstone : B.mossy_cobblestone);
+    for (let q = 1; q <= 4; q++) v.set(x, top + q, z, 0);
+    if (a === 0 && Math.abs(s2) > 2) v.set(x, top + 1, z, Math.abs(s2) === 3 || Math.abs(s2) === L || (s2 + L) % 4 === 0 ? B.balustrade_post : B.stone_balustrade);
+  }
+  for (const s2 of [-3, 3]) { const [x, z] = at(0, s2); v.set(x, top + 2, z, B.soul_brazier); }
+  // the stair: 5 wide, down from the brink one step per cell, a two-cell landing after every `fl` steps, a stone body under
+  // it to the ground, side walls carrying the balustrades; it ends where it meets the land
+  const fl = rng.int(5, 7), stair = B['flagstone_stairs_' + d] ?? B.flagstone_slab;   // high side toward the climb (+a)
+  let y = top, k = 0, run = 0, steps = 0, foot = null;
+  const cell = (a, yy, landing, post) => {
+    for (let s2 = -3; s2 <= 3; s2++) {
+      const [x, z] = at(a, s2), gg = T.ground(x, z), side = Math.abs(s2) === 3;
+      for (let q = Math.min(gg, yy) - 1; q < yy; q++) v.set(x, q, z, side ? P.stone(x, q, z) : P.rough(x, q, z));
+      if (side) { v.set(x, yy, z, P.trim(x, yy, z)); v.set(x, yy + 1, z, post ? B.balustrade_post : B.stone_balustrade); if (post && landing) v.set(x, yy + 2, z, B.soul_brazier); }
+      else v.set(x, yy, z, landing ? (H(x, 7, z, sd) < 0.85 ? B.flagstone : B.mossy_cobblestone) : stair);
+      for (let q = yy + (side ? 2 + (post && landing ? 1 : 0) : 1); q <= yy + 5; q++) v.set(x, q, z, 0);
+    }
+  };
+  while (k < 30) {
+    k++;
+    const a = -k, [x, z] = at(a, 0), gg = T.ground(x, z);
+    if (y <= gg + 1) { cell(a, Math.max(gg, y), true, true); foot = gg; break; }   // the foot: a landing on the land, posts with braziers
+    if (run === fl) { cell(a, y, true, true); k++; cell(-k, y, true, false); run = 0; continue; }
+    cell(a, y, false, k % 4 === 0); y--; run++; steps++;
+  }
+  // the wall across the crag top with its gate on the stair's line, a flag road through it to the court
+  gothicWall(v, T, at, wa, L, top, wh, P, sd);
+  for (let a = wa + 2; a <= Pd - 1; a++) for (let s2 = -2; s2 <= 2; s2++) { const [x, z] = at(a, s2); v.set(x, top, z, Math.abs(s2) <= 1 ? B.flagstone_path : B.flagstone); for (let q = 1; q <= 3; q++) v.soft(x, top + q, z, 0); }
+  for (let s2 = -1; s2 <= 1; s2++) for (const a of [wa, wa + 1]) { const [x, z] = at(a, s2); v.set(x, top, z, B.flagstone_path); }
+  v.flush();
+  const [chx, chz] = at(Pd - 3, rng.chance(0.5) ? 5 : -5);
+  spire(plan, { cx: chx, cz: chz, y: top + 1, h: rng.int(9, 13), r: 1, P, M, lit: true, seed: sd + 9, roofH: 10, footing: false });
+  site.r = ARCANE_R.crag_stair; plan.stair = { top, steps, k, rise, foot };
+  return plan;
+}
+
+export const ARCANE_PLANNERS = { sky_castle: planSkyCastle, levitating_rings: planLevitatingRings, arcane_obelisk: planArcaneObelisk, arcane_portal: planArcanePortal, gothic_gate: planGothicGate, crag_stair: planCragStair };
 export const ARCANE_ELEMENTS = Object.fromEntries(ARCANE_KINDS.map(k => [k, { footprint: [Math.round(ARCANE_R[k] * 0.5), ARCANE_R[k]], needs: { dry: true }, relations: ['marks', 'overlooks'], joins: {}, living: 0 }]));

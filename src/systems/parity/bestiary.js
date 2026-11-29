@@ -2,7 +2,8 @@
 // undead by place (bog bodies in swamps, grave knights by battlefields and castles, bone riders on the plains at
 // night), cave dwellers (burrowers out of gravel and dirt, glow crawlers, the deep stalker that hunts by sound),
 // wildlife (deer, wild boar, birds by day, owls by night, fireflies), and rare named elites with loot.
-import { BY_NAME as B, BLOCKS } from '../../blocks.js';
+import { BY_NAME as B, BLOCKS, ITEMS } from '../../blocks.js';
+import { stampIdentity, identSeed } from '../../magic/identity.js';   // a champion's spoils are one of a kind
 import { system, AI } from '../../registry.js';
 import { MOBS } from '../../entities.js';
 import { biped, quad, cube } from '../../mobs/hostile.js';
@@ -103,6 +104,6 @@ system({
     if (installed === g || !g.entities) return; installed = g; globalThis.__parityTHREE ||= g.THREE;
     const E = g.entities, s0 = E.spawn.bind(E);
     E.spawn = (...a) => { const e = s0(...a); if (e?.def?.hostile && !e.def.boss && !e.def.mini && Math.random() < ELITE.chance) makeElite(e); return e; };
-    g.events?.on?.('kill', e => { if (e?.elite) for (const [id, a, b] of e.eliteLoot || []) E.dropItem(id, a + Math.floor(Math.random() * (b - a + 1)), e.pos.x, e.pos.y + 0.5, e.pos.z); });
+    g.events?.on?.('kill', e => { if (e?.elite) (e.eliteLoot || []).forEach(([id, a, b], j) => { const st = (ITEMS[id]?.maxStack || 64) <= 1 ? stampIdentity({ id, n: 1 }, identSeed(g.seed | 0, e.pos.x, e.pos.y, e.pos.z, ((g.ticks | 0) + j) & 0xffff, id), { place: 'on the body of a champion of the dark', origin: 'evil', strong: true }) : null; E.dropItem(id, a + Math.floor(Math.random() * (b - a + 1)), e.pos.x, e.pos.y + 0.5, e.pos.z, st?.ess ? { ess: st.ess } : null); }); });   // a champion's spoils are one of a kind (src/magic/identity.js)
   },
 });

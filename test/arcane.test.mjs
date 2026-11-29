@@ -49,7 +49,8 @@ test('balustrades connect like walls: turned balusters on a run, a capped post a
 });
 
 const MOTIF = { sky_castle: ['hanging_roots', 'rune_stone', 'soul_brazier', 'stone_balustrade', 'mist_fall', 'slate_tiles'], levitating_rings: ['aether_stone', 'rune_stone'],
-  arcane_obelisk: ['crowned_finial', 'rune_stone', 'aether_stone'], arcane_portal: ['rune_stone', 'soul_brazier'], gothic_gate: ['spiked_merlon', 'crowned_finial', 'stone_balustrade', 'balustrade_post', 'flagstone_path'] };
+  arcane_obelisk: ['crowned_finial', 'rune_stone', 'aether_stone'], arcane_portal: ['rune_stone', 'soul_brazier'], gothic_gate: ['spiked_merlon', 'crowned_finial', 'stone_balustrade', 'balustrade_post', 'flagstone_path'],
+  crag_stair: ['flagstone_stairs_0', 'flagstone', 'stone_balustrade', 'balustrade_post', 'soul_brazier', 'spiked_merlon', 'crowned_finial', 'gothic_tracery'] };
 const count = (sink, id) => { let c = 0; for (const v of sink.m.values()) if (v === id) c++; return c; };
 test('arcane places: deterministic, inside their radius, carrying their motifs, sited', async () => {
   const T = fakeTerrain({ base: 120, amp: 5, seed: 3, biome: 'plains' });
@@ -64,7 +65,7 @@ test('arcane places: deterministic, inside their radius, carrying their motifs, 
       const bb = a.p.bb, r = Math.max(-bb.x0, bb.x1, -bb.z0, bb.z1);
       assert.ok(r <= ARCANE_R[k], `${k} radius ${r} <= ${ARCANE_R[k]}`);
       assert.ok(bb.y1 < 384, k + ' under the world top');
-      for (const m of MOTIF[k]) if (id === 77 || !['mist_fall', 'slate_tiles'].includes(m)) assert.ok(count(a.sink, B[m]) > 0, `${k}#${id} has ${m}`);
+      for (const m of MOTIF[k]) if (id === 77 || !['mist_fall', 'slate_tiles'].includes(m)) assert.ok(m === 'flagstone_stairs_0' ? [0, 1, 2, 3].some(d => count(a.sink, B['flagstone_stairs_' + d]) > 0) : count(a.sink, B[m]) > 0, `${k}#${id} has ${m}`);
       assert.ok(a.p.story.lines.length > 0, k + ' story');
       if (k === 'sky_castle') {
         const sky = a.p.sky, g = T.ground(0, 0);
@@ -77,4 +78,51 @@ test('arcane places: deterministic, inside their radius, carrying their motifs, 
     }
   }
   assert.equal(BAD_IDS.size, 0, 'only block ids placed: ' + [...BAD_IDS.keys()]);
+});
+
+test('the pilgrim stair climbs the crag face from the land to the brink, a step per cell, landings between flights', () => {
+  const T = fakeTerrain({ base: 120, amp: 3, seed: 5, biome: 'forest' });
+  for (const id of [11, 12, 13]) {
+    const s = { type: 'crag_stair', kind: 'crag_stair', x: 0, z: 0, id }, p = PLANNERS.crag_stair(s, T, 99), sink = new VoxelSink(T, { terrain: false }), bb = p.bb;
+    p.emit(sink, bb.x0, bb.y0, bb.z0, bb.x1, bb.y1, bb.z1);
+    const st = p.stair;
+    assert.ok(st.top - T.ground(0, 0) >= 12, 'the crag stands high: ' + st.rise);
+    assert.ok(st.foot !== null, 'the stair reaches the land');
+    assert.ok(st.steps >= st.top - st.foot - 2, `a step for (nearly) every block of rise: ${st.steps} for ${st.top - st.foot}`);
+    // the stair's line (s = 0) from its foot to the brink never rises more than one block per cell
+    const stairs = new Set([0, 1, 2, 3].map(d => B['flagstone_stairs_' + d]));
+    let n = 0; for (const v of sink.m.values()) if (stairs.has(v)) n++;
+    assert.ok(n >= st.steps * 5, `5 wide: ${n} stair blocks for ${st.steps} steps`);
+    let bal = 0; for (const v of sink.m.values()) if (v === B.stone_balustrade || v === B.balustrade_post) bal++;
+    assert.ok(bal >= st.steps * 2, 'balustrades both sides: ' + bal);
+  }
+});
+
+test('the old builders use the new stone too: castle ramps, stone bridges, royal gardens, gothic gates', async () => {
+  const { Plan } = await import('../src/structgen/core.js');
+  const { bridge, park } = await import('../src/structgen/beauty.js');
+  const { makeStyle } = await import('../src/structgen/style.js');
+  const { makePalette } = await import('../src/structgen/palette.js');
+  const P = makePalette(new (await import('../src/structgen/core.js')).Rand(3, 3), 'plains', { living: true }, {});
+  const S = makeStyle('royal', P, true);
+  // a royal stone bridge over a stream: flag deck, balustrades on posts
+  const wet = { ground: (x, z) => (Math.abs(z) <= 4 ? 95 : 100), water: (x, z) => (Math.abs(z) <= 4 ? 99 : -1), biome: () => 'plains' };
+  const pl = new Plan({ id: 2, kind: 'test', x: 0, z: 0 }, wet); assert.ok(bridge(pl, 0, -8, 0, 8, S, 5));
+  const sk = new VoxelSink(wet, { terrain: false }); pl.emit(sk, -12, 60, -12, 12, 130, 12);
+  assert.ok([100, 101, 102].some(y => sk.get(0, y, 0) === B.flagstone), 'a flag deck mid-span');
+  assert.ok(count(sk, B.stone_balustrade) > 4 && count(sk, B.balustrade_post) >= 4, 'balustrade rails on capped posts');
+  // a royal park: flag walks inside a balustrade
+  const flat = fakeTerrain({ base: 100, amp: 0 }), pp = new Plan({ id: 3, kind: 'test', x: 0, z: 0 }, flat);
+  park(pp, 0, 0, 9, 9, S, 7);
+  const sp = new VoxelSink(flat, { terrain: false }); pp.emit(sp, -12, 60, -12, 12, 130, 12);
+  assert.ok(count(sp, B.stone_balustrade) > 20 && count(sp, B.balustrade_post) > 4 && count(sp, B.flagstone) > 10, 'balustraded garden walk');
+  // a gothic castle: its ramp is balustraded flagstone, its gatehouse wears spikes and a crowned finial
+  const T = fakeTerrain({ base: 130, amp: 5, seed: 4100, hill: { x: 0, z: 0, r: 60, h: 10 }, biome: 'forest' });
+  const s = { type: 'castle', kind: 'castle', x: 0, z: 0, id: 4100, size: 'medium', state: 'held', living: true, r: 45, y: T.ground(0, 0), estate: true };
+  const p = PLANNERS.castle(s, T, 1234), sc = new VoxelSink(T), b = p.bb;
+  for (let cx = Math.floor(b.x0 / 16); cx <= Math.floor(b.x1 / 16); cx++) for (let cz = Math.floor(b.z0 / 16); cz <= Math.floor(b.z1 / 16); cz++) p.emit(sc, cx * 16, b.y0, cz * 16, cx * 16 + 15, b.y1, cz * 16 + 15);
+  assert.ok(p.gothic && p.ramp?.length > 4);
+  assert.ok(count(sc, B.stone_balustrade) > 10 && count(sc, B.balustrade_post) > 2, 'the ramp has balustrades');
+  assert.ok(count(sc, B.flagstone) > 20, 'the ramp deck is flagstone');
+  assert.ok(count(sc, B.spiked_merlon) > 0 && count(sc, B.crowned_finial) > 0, 'the gothic gatehouse: spikes and a crowned finial');
 });

@@ -936,6 +936,7 @@ export const ARCANE_SITES = {
   arcane_obelisk: { cell: 950, p: 0.6, where: 'land', r: ARCANE_R.arcane_obelisk, minDist: 120 },
   arcane_portal: { cell: 1050, p: 0.6, where: 'land', r: ARCANE_R.arcane_portal, minDist: 150 },
   gothic_gate: { cell: 1300, p: 0.65, where: 'land', r: ARCANE_R.gothic_gate, minDist: 220 },
+  crag_stair: { cell: 1700, p: 0.6, where: 'land', biomes: FORESTED, r: ARCANE_R.crag_stair, minDist: 260 },
 };
 const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES, RELIC_SITES, ARCANE_SITES);
 // which biomes each classic kind may stand in comes from the biome table (src/terrain/biomes.js STRUCTURES);

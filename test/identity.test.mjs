@@ -8,7 +8,7 @@ import { BY_NAME as B, ITEMS } from '../src/blocks.js';
 import '../src/gameplay_blocks.js';
 import { mulberry } from '../src/noise.js';
 import { TABLES, tableFor, rollTable } from '../src/structgen/loot.js';
-import { makeIdentity, stampIdentity, identityFactors, identityLines, identSeed, TRAITS, IDENT } from '../src/magic/identity.js';
+import { makeIdentity, stampIdentity, stampBought, identityFactors, identityLines, identSeed, TRAITS, IDENT } from '../src/magic/identity.js';
 import { furnishChest, chestPrint, CHARACTERS, characterFor } from '../src/magic/chestlore.js';
 import { answer, riteOf, mayRite, remember, useObject, RITES, kindOfBlock } from '../src/magic/objectlore.js';
 import { migrateEssence, canMerge, mixInto, unitsOf } from '../src/magic/essence.js';
@@ -138,4 +138,20 @@ test('world objects: a seeded story, a bounded answer, once a day each and once 
   for (let k = 0; k < 200; k++) remember(p, 'x' + k, 'altar', k);
   assert.ok(Object.keys(p.pot.rites).length <= RITES.MAX_MEM + 8, 'bounded memory');
   assert.equal(mayRite({ pot: null }, 'a', 'altar', 0), null);
+});
+
+test('bought gear: the villager\'s own hand, new, one of a kind per sale; bought commons stay plain', () => {
+  const v = { seed: 991, prof: 'armorer', xp: 0 }, o = { tier: 1, uses: 0 }, id = B.iron_sword ?? B.iron_chestplate;
+  const seen = new Set(); let bench = 0;
+  for (let k = 0; k < 40; k++) {
+    o.uses = k % 12; v.xp = Math.floor(k / 12) * 10;
+    const st = stampBought({ id, n: 1 }, v, o), i = st.ess.i;
+    assert.equal(i.w, 0, 'new, not worn'); assert.ok(!st.dmg); assert.equal(i.ag, 7);
+    if (/an armorer's bench/.test(i.ln)) bench++;
+    seen.add(i.s);
+    assert.equal(i.mk, stampBought({ id, n: 1 }, v, o).ess.i.mk, 'one maker per villager');
+    assert.deepEqual(stampBought({ id, n: 1 }, v, o).ess.i, i, 'deterministic');
+  }
+  assert.equal(seen.size, 40, 'every sale its own thing'); assert.ok(bench >= 20, `most say where they were bought (${bench})`);
+  const bread = stampBought({ id: B.bread, n: 6 }, v, o); assert.ok(!bread.ess, 'commons stay plain');
 });

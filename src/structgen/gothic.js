@@ -8,7 +8,8 @@
 //   roseWindow   a round window of stained glass in a vertical wall (the gate face of the keep, the chapel gable)
 //   crag         the sheer rock the castle crowns: a jagged cliff round the wards, striated dark stone, moss on the
 //                ledges, a talus flare at its foot (the ward floor sits on top; levelSite then only levels it)
-//   ramp         the approach: a narrow arched causeway that leaves the gate and descends round the crag face
+//   ramp         the approach: a narrow arched causeway of worn flagstone that leaves the gate and descends round the crag
+//                face between stone balustrades on capped posts (ref 07), crowned finials or lanterns on the piers
 //   needleRock   a lone rock needle with a watch spire on it, out on the outlying ground
 //   pines        tall dark conifers (or dead gnarled trees round a dark castle) round the crag foot
 // Every piece is a pure function of position (plan ops), so chunk sections and the far 1:1 renderer see the same blocks.
@@ -213,7 +214,8 @@ export function ramp(plan, o) {
   }
   if (pts.length < 2) return pts;
   let mx0 = 1e9, mx1 = -1e9, mz0 = 1e9, mz1 = -1e9; for (const [px, pz] of pts) { mx0 = Math.min(mx0, px); mx1 = Math.max(mx1, px); mz0 = Math.min(mz0, pz); mz1 = Math.max(mz1, pz); }
-  const lane = [B.cobblestone, P.S.main[0], P.S.main[1]];
+  // the deck: worn flagstone with a little of the castle's stone (ref 07); balustrades on posts along the parapet
+  const flag = B.flagstone ?? B.cobblestone, lane = [flag, flag, P.S.main[0]];
   plan.op(mx0 - 2, y - 90, mz0 - 2, mx1 + 2, y + 4, mz1 + 2, c => {
     pts.forEach(([px, pz, py, dir], i) => {
       const prev = pts[i - 1], fwd = dir ?? gateDir;
@@ -234,8 +236,8 @@ export function ramp(plan, o) {
         const g = c.ground(qx, qz);
         if (g >= py) continue;
         for (let q = Math.max(g + 1, py - 2); q <= py; q++) c.set(qx, q, qz, P.stone(qx, q, qz));
-        c.set(qx, py + 1, qz, M.wall);
-        if (i % 6 === 0) { c.set(qx, py + 2, qz, living ? (P.lantern ?? 0) : M.spike); }
+        c.set(qx, py + 1, qz, i % 6 === 0 ? (B.balustrade_post ?? M.wall) : (B.stone_balustrade ?? M.wall));
+        if (i % 6 === 0) { c.set(qx, py + 2, qz, living ? (P.lantern ?? 0) : i % 12 === 0 ? (B.crowned_finial ?? M.spike) : M.spike); }
       }
     });
   });
