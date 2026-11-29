@@ -146,7 +146,7 @@ function params(shape, r, size, mt, prof) {
       const tall = r() < 0.6;
       T.h = giant ? H(rint(r, 30, 34), rint(r, 36, 42)) : tall ? H(rint(r, 17, 20), rint(r, 22, 27)) : H(rint(r, 10, 12), rint(r, 13, 16)); T.thick = giant || (tall && size > 1.1) ? 2 : 1; T.roots = giant ? 'flare' : 'none';
       B.start = rnd(r, 0.12, 0.38);
-      Object.assign(C, { rx: (giant ? rnd(r, 4.2, 5.8) : rnd(r, 2.2, 3.8)), pow: rnd(r, 0.85, 1.2), tiers: r() < 0.45 ? 1 : 0, droop: rnd(r, 0, 0.5), density: rnd(r, 0.85, 0.97), spike: r() < 0.75 });
+      Object.assign(C, { rx: (giant ? rnd(r, 4.2, 5.8) : rnd(r, 2.2, 3.8)), pow: rnd(r, 0.85, 1.2), tiers: r() < 0.3 ? 1 : 0, droop: rnd(r, 0, 0.5), density: rnd(r, 0.85, 0.97), spike: r() < 0.75 });
       break;
     }
     case 'columnar':

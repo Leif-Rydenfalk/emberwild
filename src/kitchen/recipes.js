@@ -2,6 +2,7 @@
 // which shift the profile a little), cutting-board cuts, skillet results, feasts and crafting recipes.
 // Names are registry names; ids are resolved lazily through BY_NAME so this module loads before content.
 import { BY_NAME as B, ITEMS } from '../blocks.js';
+import { MENU_RECIPES, MENU_SKILLET, MENU_CUTS, MENU_FEASTS } from './menu.js';
 
 const MEAT_BEEF = ['raw_beef', 'steak', 'minced_beef', 'beef_patty'];
 const CHICKEN = ['raw_chicken', 'cooked_chicken', 'chicken_cuts', 'cooked_chicken_cuts'];
@@ -69,6 +70,7 @@ export const POT_RECIPES = [
   { key: 'cabbage_rolls', needs: [CABBAGE, ['minced_beef', 'raw_beef', 'rice', 'bacon', 'fish_slice', 'chicken_cuts', 'brown_mushroom', 'carrot']], container: null, portions: p => Math.max(2, p), effects: [] },
   { key: 'tomato_sauce', needs: [{ any: ['tomato'], n: 2 }], effects: [] },
   ...EXTRA_RECIPES,
+  ...MENU_RECIPES,   // the new menu (src/kitchen/menu.js): appended, so the older dishes keep their ids
 ].map(r => ({ mult: 1.2, ...r }));
 export const RECIPE_BY_KEY = Object.fromEntries(POT_RECIPES.map(r => [r.key, r]));
 
@@ -103,6 +105,7 @@ export const CUTS = {
   pumpkin: [['pumpkin_slice', 4]], melon: [['melon_slice', 9]], tall_grass: [['straw', 1]], wheat: [['straw', 1], ['wheat_seeds', 1]],
   rice_panicle: [['rice', 1], ['straw', 1]], mutton: [['minced_beef', 2]], cooked_mutton: [['cooked_chicken_cuts', 2]], bone: [['bone_meal', 2]], beetroot: [['sugar', 1]], dough: [['raw_pasta', 2]], cake_0: [['cookie', 3]], tomato: [['tomato_seeds', 2]],
 };
+for (const [k, v] of Object.entries(MENU_CUTS)) CUTS[k] ??= v;
 export const CUT_PATTERNS = [[/^tuft_|_grass$|hay|^straw_bale$/, [['straw', 1]]]];
 export function cutsFor(id) {
   const n = ITEMS[id]?.name; if (!n) return null;
@@ -118,7 +121,7 @@ export function cutResult(id, knifeBonus = 0, rng = Math.random) {
 }
 
 // skillet: fast single-item cooking over heat. Falls back to the smelting table for food.
-export const SKILLET = { minced_beef: 'beef_patty', bacon: 'cooked_bacon', ham: 'smoked_ham', chicken_cuts: 'cooked_chicken_cuts', fish_slice: 'cooked_fish_slice', egg: 'fried_egg' };
+export const SKILLET = { minced_beef: 'beef_patty', bacon: 'cooked_bacon', ham: 'smoked_ham', chicken_cuts: 'cooked_chicken_cuts', fish_slice: 'cooked_fish_slice', egg: 'fried_egg', ...MENU_SKILLET };
 export const SKILLET_TICKS = 40;
 export function skilletResult(id, smelt = {}) {
   const n = ITEMS[id]?.name; if (!n) return null;
@@ -138,9 +141,11 @@ export const FEASTS = [
   { name: 'rice_roll_medley', portion: 'rice_roll_piece', servings: 4, container: null, ingredients: ['rice', 'rice', 'cooked_fish_slice', 'cooked_fish_slice', 'kelp', 'kelp', 'carrot'], effects: NOURISH, col: ['#f0ecdc', '#2a4a2a'] },
   { name: 'burger_platter', portion: 'burger_platter_burger', servings: 4, container: null, ingredients: ['bun', 'bun', 'bun', 'bun', 'beef_patty', 'beef_patty', 'cheese', 'tomato', 'cabbage_leaf'], effects: NOURISH, col: ['#d8963a', '#e8c040'] },
   { name: 'pumpkin_pie_feast', portion: 'pumpkin_pie_wedge', servings: 4, container: null, ingredients: ['pie_crust', 'pumpkin_slice', 'pumpkin_slice', 'pumpkin_slice', 'milk_bucket', 'sugar', 'egg'], effects: COMFORT, col: ['#e0a050', '#f0c070'] },
+  ...MENU_FEASTS,   // the new feasts (src/kitchen/menu.js), blocks 36120+
 ];
 // feast blocks: the first four in 281-296, later ones in 30200+ (kitchen's second range; 4 stages each)
-export const feastBase = fi => fi < 4 ? 281 + fi * 4 : 30200 + (fi - 4) * 4;
+export const OLD_FEASTS = 9;
+export const feastBase = fi => fi < 4 ? 281 + fi * 4 : fi < OLD_FEASTS ? 30200 + (fi - 4) * 4 : 36120 + (fi - OLD_FEASTS) * 4;
 
 // crafting recipes (applied once recipes.js is loaded): [kind, pattern|list, key|null, out, n]
 export function craftingList() {

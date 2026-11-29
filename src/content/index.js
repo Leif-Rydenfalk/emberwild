@@ -7,7 +7,7 @@ import './farming.js';     // WP3 farming, food, animals, fishing (blocks 760-81
 import './fluids.js';       // WP1 fluids, fire, weather and sky (blocks 650-679, items 1450-1469)
 import './medieval.js';      // Structures medieval blocks (TENTATIVE 227-252 and 112-114, see medieval.js)
 import './worldgen_extra.js'; // worldgen v6 painters (withered lands)
-import './kitchen.js';      // Kitchen: pots, slush, cutting board, crops, feasts (blocks 256-299, items 1800-1999)
+import './kitchen.js';      // Kitchen: pots, slush, cutting board, crops, feasts (blocks 256-299, items 1800-1999); pantry and menu (blocks 36000-36259, items 36400-36839, src/kitchen/menureg.js)
 import './imported.js';   // World import: blocks for imported saves (blocks 2100-3999, items counted down from 3999)
 import './parity.js';     // Parity: classic mechanics content (blocks 300-399, items 1680-1729 and 1470-1499)
 import './athanor.js';    // Home aura: the Athanor and its elixirs (blocks 880-888, items 2020-2027), src/magic/aura.js
@@ -24,3 +24,6 @@ import './books.js';      // Knowledge books by category (items 2028-2035), src/
 import './larder.js';     // Freshness: salt and rotten food (items 2036-2037), src/magic/freshness.js
 import './arcane.js';     // magical architecture: balustrades, flagstones, gothic wall pieces, runes, soul braziers (blocks 33400-33416), src/structgen/arcane.js
 import './relics.js';     // dark-fantasy motifs and relics (blocks 33200-33212, items 33300-33304), src/structgen/relics.js, src/systems/parity/relics.js
+import './deep.js';       // the Deep: dread masonry, cursed lanterns, deep rock (blocks 33500-33506), src/deep
+import './kingdom.js';    // the kingdom: the sigil, sealed writs and scrolls, the book of law (items 34000-34049), src/realm
+import './forge.js';      // Great furnaces: forge bricks (block 34200), src/magic/forge.js, src/magic/forgesys.js

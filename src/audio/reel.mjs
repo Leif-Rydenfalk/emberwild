@@ -2,7 +2,7 @@
 // assets/sfx are decoded with ffmpeg): footsteps and block sounds per material, mob voices, UI and items,
 // explosions near and far, then the same steps in an open field, a stone cave, a wooden room and a wool room
 // so the acoustic reverb can be heard. Music is off (Leif). Prints peak and loudness per section.
-// Run: node src/audio/reel.mjs [--town] [out.wav]   (default dist/audio-reel.wav, or dist/audio-reel-town.wav with --town:
+// Run: node src/audio/reel.mjs [--town|--world|--water|--callers] [out.wav]   (default dist/audio-reel.wav, or dist/audio-reel-town.wav with --town:
 // walking up to a town from outside, its market at noon, the tavern at night, a raid, then a fallen town)
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -22,10 +22,11 @@ if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // mea
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
-const WATER = process.argv.includes('--water');
+const WATER = process.argv.includes('--water'), CALLERS = process.argv.includes('--callers');   // --callers: a sky castle's choir from 450 blocks to arrival (audio/callers.js)
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
-const out = resolve(args[0] || resolve(HERE, TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
+const out = resolve(args[0] || resolve(HERE, CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
+const { siteCaller } = await import('./callers.js');
 const a = new Audio(); a.start();
 const ctx = a.ctx;
 // the recorded samples, decoded by ffmpeg into the offline context
@@ -60,7 +61,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
+if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -86,7 +87,7 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
 }
-const END = 60;
+const END = CALLERS ? 66 : 60;
 
 function waterReel() {
   // brook -> river -> lake -> sea shore -> surf -> under water
@@ -122,6 +123,20 @@ function worldReel() {
   section('cave, the Hush'); add(0, set('plains', 5000, { room: 'cave', y: 40 })); walk(8, 'stone'); add(0, set('plains', 5000, { room: 'cave', y: 20, site: { kind: 'hush', tag: 'silence', size: 30, depth: 3, lit: false } })); walk(8, 'duskstone');
   section('ember realm'); add(0, set('ember', 5000, { room: 'cave', dim: 1 })); walk(10, 'cinder');
 }
+function callersReel() {
+  // a sky castle at the origin; you stand 450 blocks out, then behind a hill, walk up, arrive, fight, and come back later
+  const site = { kind: 'sky_castle', x: 0, z: 0, y: 61, r: 58 };
+  rooms.hill = { get: (x, y) => (Math.floor(y) < 60 || (x > 100 && x < 170 && y < 150) ? B.stone : 0), sky: true };
+  game.gen.st = { near: () => [site], find: () => null }; game.meta = {};
+  const S = a.callerSys, c = siteCaller(site); S.buffer(game, c); while (S.stepJob(1e4));   // the loop ready before the reel starts
+  const walk = (x0, x1, dur) => { const n = Math.round(dur / 0.5); for (let k = 0; k < n; k++) add(0.5, () => { player.pos.x = x0 + (x1 - x0) * (k / n); }); };
+  section('far whisper, 450'); add(0, () => { room = 'open'; player.pos.x = 450; player.yaw = Math.PI / 2; }); walk(450, 445, 8);
+  section('behind a hill, 400'); add(0, () => { room = 'hill'; }); walk(400, 395, 8);
+  section('approach 300 -> 70'); add(0, () => { room = 'open'; }); walk(300, 70, 16);
+  section('arrival, bloom'); walk(70, 10, 6); walk(10, 0, 10);
+  section('combat'); for (let k = 0; k < 6; k++) add(1, () => a.combat());
+  section('visited, later'); add(0, () => { S.bloom.set(c.id, a.now() - 100); player.pos.x = 120; }); walk(120, 110, 10);
+}
 function townReel() {
   const bld = (role, x, z) => ({ role, box: { x0: x, y0: 60, z0: z, x1: x + 6, y1: 66, z1: z + 6 }, ruined: false });
   const roles = [bld('smithy', 8, -4), bld('market', -6, -6), bld('tavern', 4, 14), bld('windmill', 24, 18), bld('chapel', -22, 2), bld('barn', 30, -12), bld('weaver', 6, -20), bld('guard_tower', -38, 0), bld('well', 2, 2)];
@@ -142,7 +157,7 @@ const [L, R] = ctx.render(END, (now) => {
   while (ti < T.length && T[ti][0] <= now) T[ti++][1]();
   sys.tick(game);
   a.flush();
-  if (process.env.REEL_DEBUG && Math.abs(now % 3) < 0.05) console.log(now.toFixed(1), Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.002).map(([k, b]) => k + ':' + b.target.toFixed(3)).join(' '), '| town', [...a.town.beds.keys()].join(' '));
+  if (process.env.REEL_DEBUG && Math.abs(now % 3) < 0.05) console.log(now.toFixed(1), Object.entries(a.ambience.beds).filter(([, b]) => b.target > 0.002).map(([k, b]) => k + ':' + b.target.toFixed(3)).join(' '), '| town', [...a.town.beds.keys()].join(' '), '| callers', [...a.callerSys.voices.values()].map(v => v.c.kind + ' g' + (v.g || 0).toFixed(3) + ' lp' + Math.round(v.lp || 0)).join(' '));
 });
 mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, wav(L, R, SR));

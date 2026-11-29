@@ -42,10 +42,10 @@ function axisIds(log) {
 // bole (clear trunk fraction), gnarl, heavy (limb droop), angle (branch angle scale), emergent (flat crown)
 const FAM = {
   // temperate broadleaves: taller, narrower, mostly a central leader (Leif 2026-11-29: "even when it's oak we can do a sharper and taller shape")
-  oak: { spread: 0.95, decurrent: 0.45, bole: 0.36, gnarl: 0.2, heavy: 0.05, angle: 1.05, tall: 1.2 },
-  beech: { spread: 0.85, decurrent: 0.3, bole: 0.4, gnarl: 0.1, heavy: 0.02, angle: 0.95, tall: 1.25 },
-  maple: { spread: 0.88, decurrent: 0.4, bole: 0.36, gnarl: 0.12, heavy: 0.02, angle: 0.95, tall: 1.2 },
-  linden: { spread: 0.78, decurrent: 0.2, bole: 0.34, gnarl: 0.1, heavy: 0.02, angle: 0.85, tall: 1.35 },
+  oak: { spread: 0.95, decurrent: 0.45, bole: 0.26, gnarl: 0.2, heavy: 0.05, angle: 1.05, tall: 1.2 },
+  beech: { spread: 0.88, decurrent: 0.3, bole: 0.28, gnarl: 0.1, heavy: 0.02, angle: 0.95, tall: 1.25 },
+  maple: { spread: 0.9, decurrent: 0.4, bole: 0.27, gnarl: 0.12, heavy: 0.02, angle: 0.95, tall: 1.2 },
+  linden: { spread: 0.8, decurrent: 0.2, bole: 0.25, gnarl: 0.1, heavy: 0.02, angle: 0.85, tall: 1.35 },
   cherry: { spread: 1.3, decurrent: 1, bole: 0.28, gnarl: 0.18, heavy: 0.04, angle: 1.15, flat: 0.8 },
   jacaranda: { spread: 1.35, decurrent: 1, bole: 0.34, gnarl: 0.16, heavy: 0.03, angle: 1.2, flat: 0.7 },
   aspen: { spread: 0.65, decurrent: 0.05, bole: 0.4, gnarl: 0.08, heavy: 0, angle: 0.75, tall: 1.2 },
@@ -268,10 +268,10 @@ const ARCH = {
   round(G, S, r, H, base, thick, age) {
     const F = G.F, giant = !!S.giant, ext = G.ext;
     const order = age < 0.45 ? 1 : age < 0.8 ? 2 : giant ? 3 : 2 + (r() < 0.35 ? 1 : 0);
-    const cR = (giant ? rnd(r, 3.0, 3.8) : rnd(r, 2.2, 2.8));
+    const cR = (giant ? rnd(r, 3.0, 3.8) : rnd(r, 2.5, 3.1));
     const bole = clamp(F.bole * rnd(r, 0.85, 1.2) * (giant ? 1.1 : 1), 0.18, 0.75);
     const Hb = Math.max(1, Math.round(H * bole));
-    const W = Math.min(ext - cR * 0.7, H * F.spread * (F.emergent || F.flat ? rnd(r, 0.4, 0.52) : rnd(r, 0.3, 0.38)) * (giant ? 0.95 : 1));
+    const W = Math.min(ext - cR * 0.7, H * F.spread * (F.emergent || F.flat ? rnd(r, 0.4, 0.52) : rnd(r, 0.34, 0.42)) * (giant ? 0.95 : 1));
     const flat = F.flat ?? 1, cy = Hb + (H - Hb) * (F.emergent ? 0.62 : 0.5), ry = Math.max(F.emergent ? 3.5 : 2, (H - Hb) * 0.55 * flat + 1);
     const tall = F.tall ?? 1, sharp = F.emergent || F.flat ? 0 : 0.5;   // ovoid crowns narrowing to a point above the middle
     const env = (x, y, z) => { const dx = x - base.off, dz = z - base.off, up = Math.max(0, (y - cy) / (ry * tall)), w = W * (1 - sharp * up); return (dx * dx + dz * dz) / (w * w) + ((y - cy) / (ry * tall)) ** 2 <= 1.05 && y > Hb - 1; };
@@ -299,10 +299,10 @@ const ARCH = {
         const L = G.fit(p, d, W * rnd(r, 0.9, 1.2), env);
         if (L >= 1.5) G.limb(p, d, L, Math.max(0.5, (giant ? 0.8 : 0.5) * (1 - t * 0.4)), order - 1, cfg);
       }
-      G.tips.push({ p: path[Ht], d: [0, 1, 0], level: 0, L: 2 });
+      G.tips.push({ p: path[Ht], d: [0, 1, 0], level: 0, L: 2 }); G.leader = path[Ht];
     }
     leafTips(G, cR, cR * (F.flat || F.emergent ? 0.72 : 0.95), rnd(r, 0.88, 0.95), { holes: rnd(r, 0.03, 0.07), bottom: 1.4, along: 0.75 });
-    if (!F.flat && !F.emergent && G.path) { const tp = G.path[G.path.length - 1]; G.cluster([tp[0], G.top - 0.5, tp[2]], cR * 0.7, cR * 0.9, 0.95, { holes: 0, bottom: 1.2 }); }   // a leader tip that closes the crown at the top
+    if (G.leader && !F.flat && !F.emergent) { const tp = G.leader; G.wood(tp, [tp[0], tp[1] + 1.6, tp[2]], 0.5, 0.5); G.cluster([tp[0], tp[1] + 2.2, tp[2]], cR * 0.62, cR * 0.95, 0.95, { holes: 0, bottom: 1.2 }); }   // the leader's tip closes the crown in a point
     if ((F.stilts || G.wet) && age >= 0.55) stilts(G, base, rint(r, 2, 4) + (giant ? 2 : 0) + G.wet);
   },
   // wild fruit tree: low bole, decurrent, wide rounded crown (fruit / blossom added by grow.js)
@@ -366,19 +366,19 @@ const ARCH = {
     const bole = scots ? rnd(r, 0.45, 0.6) : pine ? rnd(r, 0.14, 0.28) : giant ? rnd(r, 0.12, 0.22) : rnd(r, 0.06, 0.18);
     const Hb = Math.max(1, Math.round(H * bole));
     const W = Math.min(ext - 1.2, H * (pine ? 0.2 : larch ? 0.19 : 0.215) * rnd(r, 0.85, 1.12) * (giant ? 0.85 : 1) * G.F.spread + 0.7);   // narrow, sharp spires
-    const pow = C.pow || 1, gap = C.tiers ? rint(r, 2, 3) : 1;
+    const pow = C.pow || 1, gap = C.tiers ? 2 : 1;
     const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.5, wobble: pine ? 0.3 : 0.1, rt: 0.5, profile: flare(base.rb, 0.5, H, giant) }));
     const fir = !pine && !larch;
     const cfg = limbCfg(G, { angle: 1.0, every: 1, start: 0.35, lenK: 0.38, photo: pine ? 0.08 : 0.02, gravi: fir ? 0.12 : 0.03, gnarl: G.F.gnarl, dead: 0, minLen: 0.9 });
     let phyl = r() * TAU;
-    const padR = giant ? 2.1 : 1.6;
-    for (let y = Hb; y <= H - 1; y += gap + (r() < 0.2 ? 1 : 0)) {
+    const padR = giant ? 2.1 : 1.75;
+    for (let y = Hb; y <= H - 1; y += gap + (gap === 1 && r() < 0.12 ? 1 : 0)) {
       const t = (y - Hb) / Math.max(1, H - Hb), p = path[y];
       const Rt = scots ? W * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.75 + 0.25)), 0.7) + 0.4 : W * Math.pow(1 - t, pow) * (0.88 + 0.12 * Math.sin(y * 2.1)) + 0.6;
       const m = Rt < 1.6 ? 2 : rint(r, 3, giant ? 6 : 5);
       phyl += GOLD;
       for (let k = 0; k < m; k++) {
-        const a = phyl + k * TAU / m + (r() - 0.5) * 0.5, el = pine ? rnd(r, 1.0, 1.3) : rnd(r, 1.4, 1.75);
+        const a = phyl + k * TAU / m + (r() - 0.5) * 0.5, el = scots ? rnd(r, 1.0, 1.3) : pine ? rnd(r, 1.2, 1.55) : rnd(r, 1.4, 1.75);
         const d = polar(el, a), L = Rt * rnd(r, 0.8, 1.05);
         if (L < 1) continue;
         const n0 = G.nodes.length, t0 = G.tips.length;
@@ -390,7 +390,7 @@ const ARCH = {
         for (let i = t0; i < G.tips.length; i++) { const q = G.tips[i].p; G.cluster([q[0], q[1] - (fir ? 0.5 : 0), q[2]], pine ? padR * 1.2 : padR * 1.15, pine ? 1.1 : 1, 0.9, { holes: 0.08, bottom: fir ? 0.9 : 1.3 }); }
         G.nodes.length = n0; G.tips.length = t0;
       }
-      if (!pine || t > 0.2) G.cluster([p[0], y + 0.3, p[2]], 1.5, 1, 1, { holes: 0 });   // dense core around the stem
+      if (!scots || t > 0.2) G.cluster([p[0], y + 0.3, p[2]], 1.5, 1, 1, { holes: 0 });   // dense core around the stem
     }
     const tp = path[H];
     G.cluster([tp[0], H + 0.6, tp[2]], scots ? 1.6 : 1.05, scots ? 1.2 : 1.6, 1, { holes: 0, bottom: 1 });

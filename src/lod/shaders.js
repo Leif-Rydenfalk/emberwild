@@ -90,7 +90,7 @@ void finish(vec3 w, bool hide, float wet) {
   vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
   vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
   if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.7;          // loading veil: a stand-in for finer tiles still on their way
-  if (abs(abs(tile.w) - phLayer) < 0.5) vFog = 1.0;           // placeholder ground (no tile yet): pure haze, never a flat plane under floating castles (Leif 2026-11-29: "what's up with the terrain")
+  if (abs(abs(tile.w) - phLayer) < 0.5) vFog = max(vFog, 0.7);   // placeholder ground (no tile yet): hazy land, not a sharp flat plane ("what's up with the terrain") and not the pure-haze grey sheet with caves seen through it (Leif 195333 "grey mess")
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -401,6 +401,9 @@ void main() {
 #endif
     if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
     vec3 lt2 = lit * sh + key;
+    // night: the same blue-violet fill and moonlit rim as the chunk shader (world.js), so far mountains never go black
+    { float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
+      if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(n.y)));   // edges and slopes only: flat ground seen at a grazing angle is not a rim (it lit whole far meadows) lt2 += (vec3(0.035, 0.04, 0.09) * (0.55 + 0.45 * sh) + keyRad * rimV * 0.35) * nightK; } }
 #ifdef AOV
     lt2 *= aoS;   // valleys and hollows darker (corner concavity, BOX_VERT)
 #endif
@@ -422,10 +425,12 @@ void main() {
   if (vGlow > 0.0) {
     float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
     vec3 bp2 = floor((vWorld - n * 0.02) * 0.5);
-    float lit = float(hsh(ivec3(bp2) + ivec3(9, 0, 3)) & 255u) / 255.0 < vGlow * 0.55 ? 1.0 : 0.0;
+    // sparse (Leif 2026-11-29 195054: "what are these light blocks, they just look bad"): a wall of evenly lit cells read as a
+    // lit grid; now a few windows per wall, the far light points (LIGHT_VERT) carry the rest
+    float lit = float(hsh(ivec3(bp2) + ivec3(9, 0, 3)) & 255u) / 255.0 < vGlow * 0.12 ? 1.0 : 0.0;
     // far away a whole village is a few pixels: let the cell glow softly as well as by specks
     float far = smoothstep(800.0, 4000.0, vDist);
-    c += vec3(1.0, 0.62, 0.28) * night * (lit * 2.2 * (1.0 - far) + vGlow * far * 1.6) * (1.0 - vFog * 0.6);
+    c += vec3(1.0, 0.62, 0.28) * night * (lit * 1.6 * (1.0 - far) + vGlow * far * 0.6) * (1.0 - vFog * 0.6);
   }
 #endif
   gl_FragColor = vec4(ewOut(c), 1.0);
@@ -481,7 +486,7 @@ void main() {
   vec2 q = gl_PointCoord - 0.5;
   float a = exp(-dot(q, q) * 12.0);
   if (vI * a < 0.004) discard;
-  gl_FragColor = vec4(ewOut(vC * vI * a * 4.0), 1.0);
+  gl_FragColor = vec4(ewOut(vC * vI * a * 6.0), 1.0);   // 1.5x (Leif: "too few lights from the castle", "too little light and contrast far away")
 }`;
 
 // ---------- far sections (src/lod/secgen.js + secmesh.js: Distant Horizons style voxel LOD) ----------

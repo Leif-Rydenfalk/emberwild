@@ -101,7 +101,7 @@ void main() {
 const FRAG = `
 const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
-uniform float pxAvgOn;   // atlasPx on (1) / off (0: A/B shots, ?pxavg=0)
+uniform float pxAvgOn;   // atlasPx: off by default (Leif 2026-11-29 201520: "slap a pixelation filter on the actual already-drawn image, not pixelate the texture": lod.js renderFar does that); ?pxavg=1 for A/B
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
 uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts dark levels, raises the cave floor
@@ -826,6 +826,11 @@ void main() {
   float gIn = probeOn > 0.5 && vib ? (1.0 - smoothstep(24.0, 30.0, max(pw.x, pw.z))) * (1.0 - smoothstep(10.0, 14.0, pw.y)) : 0.0;
   if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
   vec3 light = ambL + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
+  // night (art-reference gap list, Leif 192303-988 "why is the mountain black"): open ground keeps a blue-violet sky fill
+  // and a moonlit rim on edges seen side-on, so silhouettes read at night instead of crushing to black; caves stay dark
+  { float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0) * skyV;
+    if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(Nf, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(Nf.y)));   // edges and slopes only: flat ground seen at a grazing angle is not a rim (it lit whole far meadows)
+      light += (vec3(0.035, 0.04, 0.09) * (0.55 + 0.45 * sh) + keyRad * rimV * 0.35) * nightK * aoF; } }
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
   light = max(light, skyLight * 0.5 * uw);   // under water by day the reef reads 20-30 blocks out
@@ -848,8 +853,11 @@ void main() {
   vec3 c = t.rgb * light;
   if (snowy > 0.001 && Nf.y > 0.5 && sunVis > 0.2) {   // snow sparkle: a few texels glint toward the sun, twinkling with the step
     vec3 Rv = reflect(normalize(vWorld - cameraPosition), Nf); float sp = pow(max(dot(Rv, keyDir), 0.0), 18.0);
-    vec3 tp = floor(vWorld * 16.0); float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719)) + floor(time * 2.0 + fract(dot(tp, vec3(0.31, 0.17, 0.23))) * 2.0)) * 43758.5453);
-    c += keyRad * sunVis * snowy * (step(0.975, tw) * (0.6 + 2.4 * sp) + sp * 0.12);
+    // stable (Leif 2026-11-29: "these white dots are so noisy, they should be stable effects ... good while you're moving
+    // but not when you're stationary"; "this glimmer effect is just weird"): no time term, a glint only lights where the
+    // sun's mirror direction meets it, so it moves with you and holds still when you stand; by day, near, and softer
+    vec3 tp = floor(vWorld * 16.0); float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
+    c += keyRad * sunVis * snowy * clamp(daylight * 2.0 - 0.6, 0.0, 1.0) * (1.0 - smoothstep(16.0, 32.0, vFog)) * (step(0.985, tw) * sp * 1.1 + sp * 0.08);
   }
   if (puddle > 0.0) {
     vec3 Vd = normalize(vWorld - cameraPosition), Rr = reflect(Vd, vec3(0.0, 1.0, 0.0));
@@ -1222,7 +1230,7 @@ export class World {
       for (const w of this.workers) w.postMessage(m);
     } };
     this.uniforms = {
-      atlas: { value: null }, pxAvgOn: { value: /[?&]pxavg=0(&|$)/.test(globalThis.location?.search || '') ? 0 : 1 }, daylight: { value: 1 }, time: { value: 0 },
+      atlas: { value: null }, pxAvgOn: { value: /[?&]pxavg=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(3.0, 2.8, 2.5) },   // HDR: emitter radiance at the source (contrast pass 2026-11-29: 2.2 -> 3.0, a touch warmer; the pool's hue stays light.js's); near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },

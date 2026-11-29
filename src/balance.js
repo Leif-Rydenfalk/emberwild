@@ -504,7 +504,7 @@ export const cropGrowChance = points => 1 / (Math.floor(25 / points) + 1);
 // The tests check the live modules against these, so a package that drifts from the classic number shows up.
 export const CLASSIC = {
   animals: { LOVE_TICKS: 600, BREED_COOLDOWN: 6000, BABY_TICKS: 24000, EGG_MIN: 6000, EGG_MAX: 12000 },
-  fishing: { biteMin: 100, biteMax: 600, lurePerLevel: 100, junk: 10, treasure: 5, junkPerLuck: -1.95, treasurePerLuck: 2.1, fish: { silverfin: 60, rosefin: 25, glassfish: 2, spinepuff: 13 } },
+  fishing: { biteMin: 100, biteMax: 600, lurePerLevel: 100, approach: [20, 80], nibble: [20, 40], junk: 10, treasure: 5, fishQuality: -1, junkQuality: -2, treasureQuality: 2, fish: { silverfin: 60, rosefin: 25, glassfish: 2, spinepuff: 13 } },
   brewing: { BREW_TICKS: 400, FUEL_CHARGES: 20, swift: [3600, 9600, 1800], might: [3600, 9600, 1800], mend: [900, 1800, 450], poison: [900, 1800, 432], leap: [3600, 9600, 1800] },
   trades: { TIER_XP: [0, 10, 70, 150, 250], tradePlayerXp: [3, 6], priceMultCommon: 0.05, priceMultGear: 0.2 },
   enchant: { xpNeed: [[0, 7], [15, 37], [16, 42], [30, 112], [31, 121]], maxShelves: 15, workPenalty: [0, 1, 3, 7, 15] },

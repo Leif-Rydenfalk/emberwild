@@ -26,6 +26,7 @@ import { cageMob, markGlimmer } from './mobs/realm_folk.js';
 import { underCageMob } from './plan3d/living.js';   // cages in underworld sites spawn what their site keeps   // Lore & realms: classic piglin/hoglin/blaze roles, cage mobs
 import './raids.js';          // WP5 omen and raid waves
 import './empires/index.js';  // active empires and the world arc: seats, raids, the shadow, revival (src/empires, src/world/arc.js)
+import './realm/index.js';    // the one world simulation: living settlements, caravans, warlords and their hosts, standing, laws, the beacons (src/realm)
 import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
 import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)

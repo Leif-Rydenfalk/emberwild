@@ -44,6 +44,7 @@ export function potEntries() {
     kind: 'pot', out: B[r.key], n: 1, name: nameOf(B[r.key]), cat: 'Food',
     groups: r.needs.map(nd => Array.isArray(nd) ? { ids: ids(nd), n: 1 } : { ids: ids(nd.any), n: nd.n || 1 }).filter(g => g.ids.length),
     effects: (r.effects || []).map(e => `${EFFECT_NAMES[e.key] || e.key} (${Math.round((e.ticks || 0) / 20)}s)`),
+    ...(r.secret ? { secret: true } : {}),   // a cook's secret: only once taught (src/kitchen/worldfood.js cook's notes)
   }));
 }
 // what the player has: counts of every thing they carry (inside containers too) plus the station's own slots
@@ -61,7 +62,7 @@ export function check(entry, have) {
 // a fresh world knows only the basics (planks from logs, the crafting table, sticks); the rest unlocks as you collect
 export const BASICS = new Set(['oak_planks', 'birch_planks', 'pine_planks', 'crafting_table', 'stick'].map(n => B[n]).filter(v => v !== undefined));
 export const entryKey = (e) => `${e.kind}:${e.out}`;
-export const unlocked = (entry, seenIds, known) => BASICS.has(entry.out) || !!known?.has?.(entry.out) || entry.groups.some(g => g.ids.some(id => seenIds?.has?.(id)));
+export const unlocked = (entry, seenIds, known) => BASICS.has(entry.out) || !!known?.has?.(entry.out) || (!entry.secret && entry.groups.some(g => g.ids.some(id => seenIds?.has?.(id))));
 // every station's entries (for the unlock toast: what a new thing opened up anywhere)
 let ALL = null;
 export const allEntries = () => (ALL ||= [...craftEntries(3), ...smeltEntries(), ...potEntries()]);

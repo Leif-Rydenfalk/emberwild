@@ -281,10 +281,22 @@ if (IS_WORKER) {
   let hzAt = null, hzGen = null;
   const treeSent = new Set();   // tree sprite keys this worker sent in this epoch (lod/treesprites.js)
   // a near tile's trees (cells <= TREE_CELL blocks: out to ~770 blocks) as sprite instances; coarser tiles keep the canopy layer
-  const postTrees = (job) => {
-    const s = job.size / N; if (s > TREE_CELL || !gen?.flora?.treesIn) return;
-    const r = treeSprites(gen, job.x, job.z, job.size, treeSent, gen.flora.treesIn);
-    if (r) post({ t: 'trees', key: job.key, epoch: job.epoch, inst: r.inst, sprites: r.sprites }, [r.inst.buffer, ...r.sprites.map(q => q.data.buffer)]);
+  // sliced: one 64 x 64 block of the tile per turn (flora treesIn builds new tree models: up to seconds for a fresh tile),
+  // so terrain, the ring and the sites never wait on it
+  let treeJobs = [], curTree = null;
+  const postTrees = (job) => { if (job.size / N <= TREE_CELL && gen?.flora?.treesIn) treeJobs.push(job); };
+  const runTrees = async () => {
+    if (!curTree) { const job = treeJobs.shift(); if (!job) return false; curTree = { job, i: 0, inst: [], sprites: [] }; }
+    const c = curTree, j = c.job, B = 64, n = Math.ceil(j.size / B);
+    if (j.epoch !== epoch) { curTree = null; return true; }
+    const bx = c.i % n, bz = Math.floor(c.i / n);
+    try { const r = treeSprites(gen, j.x + bx * B, j.z + bz * B, B, treeSent, gen.flora.treesIn); if (r) { c.inst.push(r.inst); c.sprites.push(...r.sprites); } } catch { /* a block that fails shows no trees */ }
+    if (++c.i < n * n) return true;
+    curTree = null;
+    const len = c.inst.reduce((a, b) => a + b.length, 0); if (!len) return true;
+    const inst = new Float32Array(len); let o = 0; for (const a of c.inst) { inst.set(a, o); o += a.length; }
+    post({ t: 'trees', key: j.key, epoch: j.epoch, inst, sprites: c.sprites }, [inst.buffer, ...c.sprites.map(q => q.data.buffer)]);
+    return true;
   };
   let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0;
   // far sites: the latest want (player position, view direction, range) from lod.js; each site goes out once per
@@ -450,7 +462,7 @@ if (IS_WORKER) {
       if (job.epoch !== epoch) return true;
       // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
       // job goes on below to finish it
-      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) { try { postTrees(job); } catch {} return true; } }
+      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) { postTrees(job); return true; } }
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
       const s = job.size / N, it = (function* () {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
@@ -473,7 +485,7 @@ if (IS_WORKER) {
         const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
         if (cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice(), m: more ? 1 : 0 });   // m 1: coarse so far, a revisit shows it at once and finishes it
         post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer));
-        if (!more) try { postTrees(cur.job); } catch {}
+        if (!more) postTrees(cur.job);
         cur = null;
       }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
@@ -511,8 +523,8 @@ if (IS_WORKER) {
   // the player moves, so the ring and the castles never came. Now previews (milliseconds each: the whole horizon) go
   // first, everything else takes fair turns: the surface ring (the near view) the most, exact tiles next, then the
   // far sites, the plan's structures. While chunk streaming is busy the block-heavy far sites get fewer turns, never none.
-  const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact];
-  const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite];
+  const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact, runTrees];
+  const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite, runTrees];
   const step = async () => {
     busy = true;
     const next = () => { busy = false; kick(); };
@@ -539,7 +551,7 @@ if (IS_WORKER) {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; treeSent.clear(); queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
+      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)

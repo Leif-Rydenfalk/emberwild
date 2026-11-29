@@ -10,14 +10,17 @@
 // `demand` field (trades.js price: base + floor(base * demand * mult)), raised within the range heavy classic use
 // reaches (ECON_DEMAND_MAX) and never lowered below what classic restock left.
 
+import { festivalDay } from './townlife.js';   // festival days are feast days
+
 // goods and what one unit is worth as food (food points) and at market (coin)
 export const GOODS = {
   wheat: { food: 1, coin: 1 }, flour: { coin: 2 }, bread: { food: 5, coin: 4 }, fish: { food: 3, coin: 3 }, meat: { food: 4, coin: 3 },
   log: { coin: 1 }, planks: { coin: 0.5 }, stone: { coin: 0.3 }, ore: { coin: 2 }, coal: { coin: 1 }, ingot: { coin: 6 },
+  meal: { food: 8, coin: 6 },   // cooked dishes from the tavern and inn kitchens (src/kitchen: soups, stews, pies)
   tools: { coin: 20 }, torch: { coin: 0.5 }, lichen: { food: 1, coin: 0.6 }, mushroom: { food: 2, coin: 1 }, glow: { coin: 3 }, wool: { coin: 2 }, cloth: { coin: 5 }, hide: { coin: 2 }, leather: { coin: 4 }, books: { coin: 12 },
 };
 // the item a good is in the classic trade tables
-export const ITEM = { torch: 'torch', lichen: 'lichen_tuft', glow: 'glow_lichen', mushroom: 'brown_mushroom', wheat: 'wheat', bread: 'bread', fish: 'raw_fish', meat: 'raw_meat', log: 'oak_log', planks: 'oak_planks', stone: 'cobblestone', ore: 'iron_ore', coal: 'coal', ingot: 'iron_ingot', tools: 'iron_pickaxe', wool: 'white_wool', cloth: 'white_wool', hide: 'leather', leather: 'leather', books: 'book' };
+export const ITEM = { meal: 'sausage', torch: 'torch', lichen: 'lichen_tuft', glow: 'glow_lichen', mushroom: 'brown_mushroom', wheat: 'wheat', bread: 'bread', fish: 'raw_fish', meat: 'raw_meat', log: 'oak_log', planks: 'oak_planks', stone: 'cobblestone', ore: 'iron_ore', coal: 'coal', ingot: 'iron_ingot', tools: 'iron_pickaxe', wool: 'white_wool', cloth: 'white_wool', hide: 'leather', leather: 'leather', books: 'book' };
 // jobs: which buildings hold them (by role tag), the classic trade the worker wears, slots per building, recipe per
 // worker-hour (inputs consumed, outputs made); `sell` = a market job, `serve` = a service that only adds prosperity
 export const JOBS = {
@@ -31,6 +34,7 @@ export const JOBS = {
   // windmills and markets are central); a bakery with no mill in town grinds its own, slowly
   miller: { at: /\bmill\b|windmill|watermill/, prof: 'farmer', slots: 1, in: { wheat: 3 }, out: { flour: 2 } },
   baker: { at: /bake|oven|kitchen|tavern|\binn\b|butch|brew/, prof: 'butcher', slots: 1, in: { flour: 2 }, out: { bread: 1 }, alt: { in: { wheat: 4 }, out: { bread: 1 } } },
+  cook: { at: /tavern|\binn\b|kitchen|hall|feast/, prof: 'butcher', slots: 1, in: { meat: 0.5, wheat: 1 }, out: { meal: 1.5 }, alt: { in: { fish: 0.5, wheat: 1 }, out: { meal: 1.2 } } },   // the tavern cook
   smelter: { at: /smith|forge|foundry/, prof: 'armorer', slots: 1, in: { ore: 1, coal: 1 }, out: { ingot: 1 } },
   smith: { at: /smith|forge/, prof: 'toolsmith', slots: 1, in: { ingot: 2, planks: 1 }, out: { tools: 0.5 } },
   weaver: { at: /weav|loom|tailor|cloth/, prof: 'shepherd', slots: 1, in: { wool: 2 }, out: { cloth: 1 } },
@@ -42,7 +46,7 @@ export const JOBS = {
   guard: { at: /barrack|gate|tower|keep|watch/, prof: 'weaponsmith', slots: 2, serve: 0.03 },
 };
 // the order people are put to work: food first, then what feeds the trades
-export const JOB_ORDER = ['farmer', 'fisher', 'miller', 'baker', 'herder', 'woodcutter', 'miner', 'carpenter', 'smelter', 'smith', 'chandler', 'merchant', 'guard', 'weaver', 'tanner', 'cleric', 'scribe'];
+export const JOB_ORDER = ['farmer', 'fisher', 'miller', 'baker', 'cook', 'herder', 'woodcutter', 'miner', 'carpenter', 'smelter', 'smith', 'chandler', 'merchant', 'guard', 'weaver', 'tanner', 'cleric', 'scribe'];
 // stalls sell what their trade sells (merchants rotate over these classic trades)
 export const STALL_PROFS = ['farmer', 'butcher', 'fisherman', 'shepherd', 'leatherworker', 'cartographer', 'mason'];
 export const EAT = 0.12;                                   // food points per person per hour (about three a day)
@@ -55,6 +59,7 @@ export const UNDER = {
   wear: { torch: 0.01, wool: 0.004, ingot: 0.003, glow: 0 },
   eat: ['bread', 'fish', 'mushroom', 'lichen'],
 };
+export const EAT_ORDER = ['meal', 'bread', 'fish', 'meat', 'wheat'];
 export const HOUSE_ROOM = 4;                               // people per house
 export const ECON_DEMAND_MAX = 6;
 
@@ -73,7 +78,7 @@ export function newEconomy(buildings, state = 'thriving', seed = 1, under = fals
   const stock = {}; for (const g in GOODS) stock[g] = 0;
   stock.wheat = pop * 4; stock.bread = pop; stock.planks = 20; stock.stone = 20;
   if (under) { stock.wheat = 0; stock.lichen = pop * 4; stock.torch = pop * 2; stock.glow = pop; }
-  return { under: !!under, state, b, pop, stock, coin: pop * 10, hours: 0, made: {}, sold: 0, bought: 0, hunger: 0, employed: 0, prosperity: state === 'thriving' ? 0.55 : 0.25, price: {}, caravans: 0, grew: 0, shrank: 0 };
+  return { seed: seed | 0, under: !!under, state, b, pop, stock, coin: pop * 10, hours: 0, made: {}, sold: 0, bought: 0, hunger: 0, employed: 0, prosperity: state === 'thriving' ? 0.55 : 0.25, price: {}, caravans: 0, grew: 0, shrank: 0 };
 }
 export const room = b => b.filter(x => x.house && !x.ruined).length * HOUSE_ROOM + b.filter(x => !x.house && !x.ruined).length;
 // workers per job this hour: every standing building's slots, filled in JOB_ORDER from the people (a few rest)
@@ -115,9 +120,9 @@ export function economyHour(E, day = true) {
     if (J.alt && done < w[k]) run(J.alt, (w[k] - done) * 0.6);   // short of the processed input: the slow way
     if (k === 'miller') E.milling = done;
   }
-  // the people eat: bread, fish, meat, then grain
+  // the people eat: a cooked meal first, then bread, fish, meat, then grain
   let want = EAT * E.pop;
-  for (const g of E.under ? UNDER.eat : ['bread', 'fish', 'meat', 'wheat']) { if (want <= 0) break; const f = GOODS[g].food, take = Math.min(st[g] || 0, want / f); st[g] -= take; want -= take * f; }
+  for (const g of E.under ? UNDER.eat : EAT_ORDER) { if (want <= 0) break; const f = GOODS[g].food, take = Math.min(st[g] || 0, want / f); st[g] -= take; want -= take * f; }
   E.hunger = E.pop ? Math.min(1, want / (EAT * E.pop)) : 0;
   E.famine = E.hunger > 0.35;                             // empty stalls, hungry folk (towns.js / index.js show it)
   for (const [g, n] of Object.entries(E.under ? { ...WEAR, ...UNDER.wear } : WEAR)) st[g] = Math.max(0, (st[g] || 0) - n * E.pop);
@@ -155,12 +160,23 @@ export function economyDay(E) {
   const tools = Math.min(1, (E.stock.tools || 0) / Math.max(1, E.pop * 0.05));
   const p = 0.4 * (1 - E.hunger) + 0.2 * Math.min(1, E.employed) + 0.15 * Math.min(1, E.coin / (40 + E.pop * 5)) + 0.1 * tools + 0.1 * Math.min(1, room(E.b) / Math.max(1, E.pop)) + Math.min(0.15, serve);
   E.prosperity = E.prosperity * 0.6 + Math.max(0, Math.min(1, p)) * 0.4;
+  festivalFeast(E);
   const r = room(E.b);
   if (E.prosperity > 0.6 && E.pop < r && E.hunger < 0.1) { E.pop++; E.grew++; }
   else if ((E.prosperity < 0.3 || E.hunger > 0.5) && E.pop > 0) { E.pop--; E.shrank++; }
   else if (E.pop > r) { E.pop--; E.shrank++; }
   if (E.pop === 0 && E.state !== 'fallen') E.state = 'fallen';
   return E;
+}
+// a festival day (src/villagers/townlife.js festivalDay) is a feast: the town lays out meals for everyone, and a
+// feast well laid lifts the town (joy); without meals the festival is thin. Returns the meals eaten or 0.
+export const FEAST = { perHead: 0.5, joy: 0.04 };
+export function festivalFeast(E, day = Math.floor((E.hours || 0) / 24)) {
+  if (!E || !festivalDay(E.seed | 0, day, E.prosperity)) return 0;
+  const want = E.pop * FEAST.perHead, have = E.stock.meal || 0, n = Math.min(want, have);
+  E.stock.meal = have - n; E.feasts = (E.feasts || 0) + 1;
+  if (want > 0) E.prosperity = Math.min(1, E.prosperity + FEAST.joy * (n / want));
+  return n;
 }
 // what the town's shortages do to a classic offer's demand: only ever raised, at most ECON_DEMAND_MAX.
 // The player buying a scarce good (take) or selling a glutted one (give) meets the classic "heavy use" price.
@@ -195,7 +211,7 @@ export function deliver(A, B, load) {
 // a stall shows what the town has of the goods it sells (its role names them: 'market stall food', ... or by turn),
 // as blocks on its counter: none when the town has none of it (a famine empties the food stalls)
 export const STALL_SHOW = {
-  food: [['bread', 'straw_bale'], ['wheat', 'straw_bale'], ['flour', 'straw_bale'], ['fish', 'barrel'], ['meat', 'barrel']],
+  food: [['meal', 'cheese_wheel_0'], ['bread', 'straw_bale'], ['wheat', 'straw_bale'], ['flour', 'straw_bale'], ['fish', 'barrel'], ['meat', 'barrel']],
   produce: [['wheat', 'straw_bale'], ['bread', 'pumpkin'], ['fish', 'melon']],
   cloth: [['cloth', 'white_wool'], ['wool', 'white_wool'], ['leather', 'barrel']],
   tools: [['tools', 'anvil'], ['ingot', 'iron_bars']],

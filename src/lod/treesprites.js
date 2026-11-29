@@ -5,26 +5,22 @@
 // there when the chunk loads. Each distinct model is drawn once into a 64 x 64 sprite, one texel per block (two for a
 // tree over 64 blocks), seen from the side: the front-most block of each texel in its average texture colour (blockcolors.js,
 // tint included), its top colour where the sky is open above it, a face shade (tops 1, sides 0.82) and darker toward
-// the back of the crown, so the sprite keeps the crown's volume and holes. The sprite is keyed by a hash of the model's
-// blocks (the same model in any worker gets the same key) and sent once per worker and epoch.
+// the back of the crown, so the sprite keeps the crown's volume and holes. The sprite is keyed by the tree's look (leaves, log,
+// shape, size class: the same key in any worker) and sent once per worker and epoch.
 // -> { inst: Float32Array [x, y, z, key, mir]* , sprites: [{ key, w, h, x0, sc, data: Uint8Array(64*64*4) }] }
 export const SPR = 64;
 let COL = null;
 export function setTreeColours(c) { COL = c; }
-const keyOf = new WeakMap();
-function modelKey(cols) {
-  let k = keyOf.get(cols);
-  if (k !== undefined) return k;
+function lookKey(t, list) {
   let h = 2166136261 >>> 0;
-  for (const [ck, a] of cols) { h = Math.imul(h ^ ck, 16777619) >>> 0; for (let i = 0; i < a.length; i++) h = Math.imul(h ^ a[i], 16777619) >>> 0; }
-  k = (h & 0x7fffff) + 1;   // a float-safe integer key (23 bits), never 0
-  keyOf.set(cols, k);
-  return k;
+  for (const v of [t.leaves | 0, t.log | 0, t.conifer ? 1 : 0, Math.round((t.top - t.y) / 4), Math.round((t.r || 0) / 3), t.giant ? 1 : 0]) h = Math.imul(h ^ v, 16777619) >>> 0;
+  void list; return (h & 0x7fffff) + 1;
 }
-function raster(cols) {
+function* entries(list) { for (const M of list) if (M) yield* M; }
+function raster(list) {
   let dx0 = 99, dx1 = -99, y0 = 999, y1 = -999, dz0 = 99, dz1 = -99;
   const occ = new Set();
-  for (const [ck, a] of cols) {
+  for (const [ck, a] of entries(list)) {
     const dx = (ck >> 6) - 32, dz = (ck & 63) - 32;
     for (let i = 0; i < a.length; i += 3) {
       const y = a[i], id = a[i + 1]; if (!id) continue;
@@ -36,7 +32,7 @@ function raster(cols) {
   const W = dx1 - dx0 + 1, H = y1 - y0 + 1, sc = Math.max(1, Math.ceil(Math.max(W, H) / SPR));
   const w = Math.ceil(W / sc), h = Math.ceil(H / sc), data = new Uint8Array(SPR * SPR * 4);
   const front = new Float32Array(SPR * SPR).fill(1e9), span = Math.max(1, dz1 - dz0);
-  for (const [ck, a] of cols) {
+  for (const [ck, a] of entries(list)) {
     const dx = (ck >> 6) - 32, dz = (ck & 63) - 32;
     for (let i = 0; i < a.length; i += 3) {
       const y = a[i], id = a[i + 1]; if (!id || !COL || COL[id * 6] === undefined) continue;
@@ -59,8 +55,11 @@ export function treeSprites(gen, x0, z0, size, sent, treesIn) {
   const inst = new Float32Array(trees.length * 5), sprites = [], meta = new Map();
   let n = 0;
   for (const t of trees) {
-    const cols = t.m?.cols; if (!cols) continue;
-    const key = modelKey(cols);
+    const cols = t.m?.cols; if (!cols || !cols.length || !cols[0]) continue;
+    // one sprite per look (leaves, log, conifer or broadleaf, height in 4-block and reach in 3-block steps), drawn from the first real
+    // model of that look: most pooled models differ only in details under a pixel at 400+ blocks, and a sprite per model
+    // filled the 512 layers with one tile
+    const key = lookKey(t, cols);
     let m = meta.get(key);
     if (!m) {
       if (!sent.has(key)) { const r = raster(cols); if (!r) { meta.set(key, false); continue; } sent.add(key); sprites.push(Object.assign({ key }, r)); }

@@ -13,6 +13,7 @@ import { magicOf } from '../magic.js';
 import { seedFromString, mulberry } from '../noise.js';
 import { FLOWERS } from '../flora/plants.js';
 import { magicToAspects } from '../magic/aspects.js';
+import { PANTRY_RULES } from './pantry.js';
 
 const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 export function hslToRgb(h, s, l) {
@@ -24,6 +25,7 @@ export function hslToRgb(h, s, l) {
 // [test, category, vector]. First match wins. Names are the registry names (ITEMS[id].name).
 const V = (cat, o) => ({ cat, nut: 0, sat: 0.3, cook: 1, raw: 0, sweet: 0, vol: 1, asp: {}, ...o, col: o.col ? hex(o.col) : [120, 110, 90] });
 export const RULES = [
+  ...PANTRY_RULES.map(([re, cat, o]) => [re, cat, V(cat, o)]),   // the new pantry first (src/kitchen/pantry.js)
   [/poisonous_potato|spinepuff|rotten|spoiled/, 'veg', V('veg', { nut: 1, sat: 0.2, asp: { poison: 0.55 }, col: '#a8b060', sweet: -0.4 })],
   [/^(raw_)?(beef|minced_beef)$/, 'meat', V('meat', { nut: 3, sat: 0.4, cook: 2.2, raw: 0.12, asp: { might: 0.05, warmth: 0.04, binding: 0.1 }, col: '#b04030' })],
   [/^raw_chicken$|chicken_cuts$/, 'meat', V('meat', { nut: 2, sat: 0.35, cook: 2.6, raw: 0.3, asp: { mend: 0.03, binding: 0.08 }, col: '#e8b0a0' })],

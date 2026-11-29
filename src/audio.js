@@ -20,6 +20,7 @@ import { CaveMood, MoodScape, setMoodBank } from './audio/mood.js';
 import { CaveScape } from './audio/caves.js';
 import { Footwork, feelOf } from './audio/footwork.js';
 import { FarCalls } from './audio/far.js';
+import { Callers, callers as CALLERS } from './audio/callers.js';
 import { startRenderWorker, asyncRenders, requestRender, pooled } from './audio/render.js';
 import { Emitters, LIMITS as EMIT_LIMITS } from './audio/emitters.js';
 import { loudnessNorm } from './audio/ambience.js';
@@ -82,7 +83,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.tapeOn = true; this.tapeAmt = TAPE.AMT; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.callerSys = new Callers(this); this.callers = CALLERS; this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
     this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
@@ -672,6 +673,7 @@ export class Audio {
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     lap('emitters');
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
+    try { this.callerSys.tick(game); } catch (e) { if (!this.callErr) { this.callErr = true; console.error('audio callers', e); } }   // sacred places sing (audio/callers.js)
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
     lap('far+caves');
     const pp = game.player?.pos, ck = pp ? Math.floor(pp.x) + ',' + Math.floor(pp.y + 1.6) + ',' + Math.floor(pp.z) : null;
@@ -940,6 +942,8 @@ export class Audio {
     import('./systems/parity/vehicles.js').then(m => { this.VEH = m.VEH; }).catch(() => {});   // carts on rails
     const ev = game.events; if (!ev?.on) return;
     attachCoverage(this, game);
+    // dev: /caller [far|near|here|next|list] jumps near the nearest calling place (audio/callers.js; needs cheats)
+    if (game.mods?.commands) game.mods.commands.caller = { fn: (a, g) => g.ui?.chat?.('♪ ' + this.callerSys.jump(g, a[0] || 'far'), 'sys'), cheat: true, help: '/caller [far|near|here|next|list]' };
     const center = (x, y, z) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });
     ev.on('neighbor', (x, y, z, old, b) => {
       this.lastSet = { x, y, z, old, b };

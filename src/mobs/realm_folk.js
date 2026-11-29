@@ -61,7 +61,7 @@ export function angerNear(E, x, y, z, range = H.angerRange) {
 // ---------- greying: a realm-born creature out of its realm turns after 15 s ----------
 function greyOut(E, e, into, ticks) {
   const g = E.game;
-  if (g.world.dim === 1) { e.ai.away = 0; return false; }
+  if (g.world.dim === 1 || e.deep) { e.ai.away = 0; return false; }   // e.deep: born in the Deep (src/deep/living.js), the dark below is their realm
   if ((e.ai.away = (e.ai.away || 0) + 1) < ticks) return false;
   const n = E.spawn(into, e.pos.x, e.pos.y, e.pos.z);
   if (n) { n.yaw = e.yaw; if (e.age < 0) { n.age = e.age; n.w *= 0.5; n.h *= 0.5; n.mesh?.scale?.multiplyScalar?.(0.5); } n.persist = e.persist; }

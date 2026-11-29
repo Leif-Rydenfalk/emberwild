@@ -20,7 +20,7 @@ export const FAMILY_DEFS = [
   { name: 'palm', temp: [0.45, 1], humid: [-0.6, 1], bark: { c: [35, 0.38, 0.5], pattern: 'ringed' }, heart: [40, 0.45, 0.68], leaf: { c: [100, 0.5, 0.3], style: 'frond' } },
   { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.38, 0.34], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [100, 0.42, 0.24], style: 'broad', jitter: 6 } },
   { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [40, 0.15, 0.3], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.38, 0.33], style: 'frond' } },
-  { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [24, 0.42, 0.42], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [80, 0.38, 0.29], style: 'broad', jitter: 6 } },
+  { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [22, 0.28, 0.34], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [80, 0.38, 0.29], style: 'broad', jitter: 6 } },
   { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [96, 0.4, 0.29], style: 'broad' } },
   { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
   { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.42, 0.5], style: 'blossom', blossom: [276, 0.42, 0.66], base: [118, 0.4, 0.27] } },

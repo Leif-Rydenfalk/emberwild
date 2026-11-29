@@ -16,6 +16,18 @@ export function pickBoxes(d) {
   return FULL;
 }
 
+// the generator's ground height for an unloaded column (memoised per column for a moment): air above it
+const GH = new Map();
+function unloadedAir(world, x, y, z) {
+  const g = world.game?.gen; if (!g?.lodSample || world.dim !== 0) return false;
+  const k = x * 73856093 ^ z * 19349663;
+  let h = GH.get(k);
+  if (h === undefined || h[1] !== x || h[2] !== z) {
+    let top = 1e9; try { const q = g.lodSample(0, x, z); top = Math.max(q.h, q.water || 0); } catch { /* unknown: solid */ }
+    h = [top, x, z]; if (GH.size > 4096) GH.clear(); GH.set(k, h);
+  }
+  return y > h[0] + 1;
+}
 // Gathers world-space boxes [x0,y0,z0,x1,y1,z1] overlapping the given aabb.
 function gather(world, bb, out) {
   out.length = 0;
@@ -24,6 +36,9 @@ function gather(world, bb, out) {
   for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
     const b = world.getRaw ? world.getRaw(x, y, z) : world.get(x, y, z);   // raw: facing variants carry rotated boxes
     if (b === 0) continue;
+    // an unloaded cell (its section not streamed in yet): never a wall in the air (Leif 2026-11-29 195650 / 195432: "why
+    // can't I fly into it; loading must never stop me moving"). Above the generator's ground there it is air, below it rock
+    if (b < 0 && unloadedAir(world, x, y, z)) continue;
     const d = b < 0 ? BLOCKS[1] : BLOCKS[b];
     const boxes = d.solid && connectKind(d) ? (collideFor(d, (dx, dy, dz) => world.get(x + dx, y + dy, z + dz)) || collideBoxes(d)) : collideBoxes(d);
     if (!boxes) continue;

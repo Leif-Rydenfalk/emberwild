@@ -12,7 +12,7 @@ import { COMMON_GLSL } from './shaders.js';
 import { TONE_GLSL } from '../sky.js';
 import { SPR } from './treesprites.js';
 
-const LAYERS = 512, MAX = 120000;
+const LAYERS = 768, MAX = 120000;   // 768 sprites (12 MB + mips)
 export const TREE_VERT = `
 attribute vec4 ta;                         // x, y (base + sprite y0), z, layer
 attribute vec4 tb;                         // width, height (blocks), x offset of the sprite's left edge, uv width / 64 (negative: mirrored)
@@ -42,7 +42,8 @@ void main() {
   vec3 alb = pow(s.rgb / s.a, vec3(2.2)) * 0.75;
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 n = normalize(vec3(V.x, 0.0, V.z) * 0.8 + vec3(0.0, 0.6, 0.0));
-  vec3 c = alb * ((skyLight + ambient) * 0.9 + keyRad * max(dot(n, keyDir), 0.0) * 0.9);
+  float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0);   // the night fill of the terrain (world.js, lod/shaders.js)
+  vec3 c = alb * ((skyLight + ambient) * 0.9 + keyRad * max(dot(n, keyDir), 0.0) * 0.9 + vec3(0.035, 0.04, 0.09) * 0.8 * nightK);
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
   c = mix(c, vSky, vFog);

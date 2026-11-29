@@ -251,7 +251,9 @@ test('classic reference: animals, fishing, brewing, trades, enchanting, smelting
   assert.equal(F.biteDelay(() => 0), C.fishing.biteMin); assert.equal(F.biteDelay(() => 0.9999), C.fishing.biteMax);
   assert.equal(F.biteDelay(() => 0.5, 1), F.biteDelay(() => 0.5) - C.fishing.lurePerLevel);
   const o0 = F.categoryOdds(0), o3 = F.categoryOdds(3);
-  near(o0.junk, C.fishing.junk); near(o0.treasure, C.fishing.treasure); near(o3.junk, 10 - 3 * 1.95); near(o3.treasure, 5 + 3 * 2.1);
+  near(o0.junk, C.fishing.junk); near(o0.treasure, C.fishing.treasure);
+  const w3 = [85 + 3 * C.fishing.fishQuality, C.fishing.junk + 3 * C.fishing.junkQuality, C.fishing.treasure + 3 * C.fishing.treasureQuality], t3 = w3[0] + w3[1] + w3[2];   // weight + quality x luck
+  near(o3.junk, w3[1] / t3 * 100); near(o3.treasure, w3[2] / t3 * 100); assert.deepEqual(F.FISH.approach, C.fishing.approach); assert.deepEqual(F.FISH.nibble, C.fishing.nibble);
   for (const [n, w] of F.LOOT.fish) assert.equal(C.fishing.fish[n], w, n);
   assert.equal(BR.BREW_TICKS, C.brewing.BREW_TICKS); assert.equal(BR.FUEL_CHARGES, C.brewing.FUEL_CHARGES);
   assert.deepEqual(T.TIER_XP, C.trades.TIER_XP);

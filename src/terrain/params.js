@@ -17,6 +17,7 @@ export const TP = {
   caves: true,
   valley: true,          // the guarded valley near spawn (compose/valley.js)
   details: true,         // detail layer: roads, waterfalls, decals, story details (compose/detail.js)           // caves v7 (terrain/caves.js)         // the Lumen Growth crystal networks         // composition layer: scenes, story elements, transition belts
+  deep: true,            // src/deep: the bedrock floor at y -1025 and the endless Deep below (levels, caverns, abysses, cities, roads, shafts)
   underworld: true,      // plan3d: underground sites (holds, villages, lost cities, mazes, fortresses) and their route network
   vegetation: true,      // debug: false renders bare terrain + features        // 3D natural-feature registry (arches, spires, geodes, ...)
 };

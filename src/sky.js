@@ -498,7 +498,7 @@ ${TONE_GLSL}
 float mh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mh(i), mh(i + vec2(1, 0)), f.x), mix(mh(i + vec2(0, 1)), mh(i + vec2(1, 1)), f.x), f.y); }
 void main(){
-  vec2 px = (floor(vUv * 40.0) + 0.5) / 40.0 * 2.0 - 1.0; float r = length(px);   // a fixed 40-px grid: hard pixel edges
+  vec2 px = (floor(vUv * 12.0) + 0.5) / 12.0 * 2.0 - 1.0; float r = length(px);   // a fixed 12-cell grid (Leif 2026-11-29 183532 "should be more pixelated", 202101 "the moon needs fewer pixels"; was 40, then 20)
   if (r > 0.97) discard;
   vec2 p = px / 0.97; float z = sqrt(max(0.0, 1.0 - dot(p, p))); vec3 n = vec3(p, z);
   float wob = (mn(p * 7.0) - 0.5) * 0.12, mar = 0.0;
@@ -519,7 +519,7 @@ void main(){
   float limb = floor((0.72 + 0.28 * pow(z, 0.6)) * 4.0 + 0.5) / 4.0;
   vec3 col = tint * clamp(alb, 0.25, 1.0) * (lit * limb * bright + 0.03) * moonK;
   float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0;
-  gl_FragColor = vec4(ewOut(col), (1.0 - smoothstep(0.93, 0.97, r) * 0.6) * (1.0 - smoothstep(0.25, 0.9, cl) * 0.88));   // thin veils let the disc shine through, thick cloud hides it
+  gl_FragColor = vec4(ewOut(col), 1.0 - smoothstep(0.25, 0.9, cl) * 0.88);   // a hard pixel edge (no soft rim); thin veils let the disc shine through, thick cloud hides it   // thin veils let the disc shine through, thick cloud hides it
 }`;
 // the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, the aureole of thin cloud in front
 // (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil)

@@ -21,7 +21,7 @@
 import * as THREE from '../../vendor/three.module.js';
 
 export const IMP_IN = 380, IMP_OUT = 420;   // blocks to the site's box: impostor beyond IMP_OUT, geometry again inside IMP_IN
-const SS = 4;                               // bake samples per far pixel per axis: 4 x 4 averaged by the resolve (Leif: "render many pixels as one pixel, simulating bigger anti-aliasing"), paid once per bake
+const SS = 2;                               // bake samples per screen pixel per axis (2 x 2, averaged by the resolve); the far pass's image filter then averages 2 x 2 of those: 4 x 4 real samples per big pixel (Leif: "render many pixels as one pixel, simulating bigger anti-aliasing")
 const BAKE = 1536;                          // the bake target's edge (samples; 28 MB with its depth, made at the first bake): sprites up to 384 far pixels, bigger ones at a coarser scale
 const ERR_PX = 0.75;                        // re-render when the parallax error would reach this many far pixels
 const BAKE_TRIS = 120000;                   // triangles baked per frame (~5 ms on Leif's M1 at ~45 ns a triangle); at least one mesh

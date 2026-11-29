@@ -5,6 +5,7 @@ import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { freshFactor } from '../magic/freshness.js';
 import { computeProfile, groupInputs } from './profile.js';
 import { matchRecipe, RECIPE_BY_KEY } from './recipes.js';
+import { sanctify } from './powers.js';
 
 export const ING_SLOTS = 9, BOWL_SLOT = 9, OUT_SLOT = 10;
 export const POT = {
@@ -81,11 +82,13 @@ export function potTick(be, heat, kind = 'wood', home = null) {
 // the profile one portion has right now (burn included)
 export function currentProfile(be) {
   const c = be.cooked; if (!c) return null;
-  return computeProfile(c.items, { water: c.water, stirs: c.stirs, kind: c.kind, burn: be.burn, recipe: c.recipe ? RECIPE_BY_KEY[c.recipe] : null, portions: c.portions }).profile;
+  const prof = computeProfile(c.items, { water: c.water, stirs: c.stirs, kind: c.kind, burn: be.burn, recipe: c.recipe ? RECIPE_BY_KEY[c.recipe] : null, portions: c.portions }).profile;
+  return c.place ? sanctify(prof, c.place) : prof;   // cooked at a shrine: blessed; in an evil place: tainted
 }
 // item id for a profile name: content.js fills FOOD_ITEM (name -> id)
 export const FOOD_ITEM = {};
-export const containerFor = be => { const r = be.cooked?.recipe && RECIPE_BY_KEY[be.cooked.recipe]; return r && r.container === null ? null : B.bowl; };
+// a recipe's container: null (served by hand), a name (drinks: a glass flask) or the bowl
+export const containerFor = be => { const r = be.cooked?.recipe && RECIPE_BY_KEY[be.cooked.recipe]; return r && r.container === null ? null : r && typeof r.container === 'string' && B[r.container] !== undefined ? B[r.container] : B.bowl; };
 // serve one portion; `container` is the stack offered (a bowl), or null. Returns the food stack or null.
 export function serve(be, container) {
   if (!be.cooked || be.portions <= 0) return null;

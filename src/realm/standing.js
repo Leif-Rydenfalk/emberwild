@@ -6,7 +6,7 @@
 // Leif 2026-11-29 (correction): there is no one final boss; the Hollow Warden is one great deed among many.
 // The end is an army of a million wizards and ten beacons, and standing grows from all you do and your power.
 //
-// CONTRACT (stable; builders A and C import these; pure logic, no DOM, no three.js):
+// API (used by src/realm/index.js, law.js through ctx.willing, talk.js; pure logic, no DOM, no three.js):
 //   standing(g, who, pkey?) -> { respect, trust, fear, known } each 0..1
 //       who: 'f:<fid>' a person (folk record id), 's:<settlement id>', 'k:<kingdom id>', 'world' (your fame),
 //            a folk entity (e.folk), a folk record ({ fid, sid }), a settlement ({ id, bell }), or a bare
@@ -16,6 +16,7 @@
 //   willing(g, who, order, pkey?) -> 0..1, the chance this person (or place) takes up the order
 //       order: { verb, authority?: 0..1 (the sigil's power on a written order, builder C), from?: 'word' |
 //       'paper' | 'scroll' | 'book' | 'law', settlement?: id it is meant for, target? }
+//       (authority: the sigil's power on a sealed writ or law, src/realm/items.js)
 //   deed(g, kind, amount = 1, where?, pkey?) -> the change at `where` ({ before, after } of the place/person)
 //       kind: a key of DEEDS (warden, boss, warlord_slain, defend, raid_won, protect, gift, trade, heal,
 //       promise_kept, promise_broken, cruelty, murder, theft, built, met, answered, ignored ...); unknown kinds
@@ -28,10 +29,16 @@
 //       'kingdom'  { pkey, pledged }                     enough have pledged: a kingdom exists (never announced)
 //   pledged(g, sid, pkey?) -> bool;  pledges(g, pkey?) -> [sid];  kingdomOf(g, pkey?) -> null | { at, pledged }
 //   realmDev(g, pkey?) -> a plain snapshot of everything (tests, devtools)
-// State lives in RS and is saved by the realm system (src/realm/index.js) in meta.systems.realm.
+// State lives in RS and is saved by the realm system (src/realm/index.js) in meta.systems.realm. Settlement keys are
+// 's:<i>', i the settlement's index in the world model (src/realm/model.js); a villagers settlement id ('set:..') maps
+// to it through HOOK.simOf.
 import { hash3 } from '../noise.js';
 
 export const RS_VERSION = 1;
+// Links to the one world model (src/realm/index.js binds them): simOf(folk settlement id) -> the model's settlement
+// index (or null), placeOf(id) -> { x, z }, placesNear(x, z, r) -> [id], neighbours(id) -> [id] (by road).
+// Without them (tests, a world without the model) RS.places serves as before.
+export const HOOK = { simOf: null, placeOf: null, placesNear: null, neighbours: null };
 export const RS = { v: RS_VERSION, by: {}, places: {}, rumours: [], ticks: 0 };
 export function resetStanding() { RS.v = RS_VERSION; RS.by = {}; RS.places = {}; RS.rumours = []; RS.ticks = 0; }
 
@@ -75,7 +82,7 @@ export const DEEDS = {
 // what each order asks of a person: the standing it needs (0..1 on the score below)
 export const VERBS = {
   greet: 0, news: 0.02, trade: 0.02, come: 0.22, follow: 0.28, help: 0.3, gather: 0.3, build: 0.35, defend: 0.35,
-  guard: 0.4, scout: 0.4, fight: 0.5, march: 0.55, swear: 0.55, tribute: 0.6, settle: 0.45,
+  guard: 0.4, scout: 0.4, fight: 0.5, march: 0.55, swear: 0.55, tribute: 0.6, settle: 0.45, law: 0.45,
 };
 export const MEDIUM = { word: 0.4, paper: 0.7, scroll: 0.85, book: 1, law: 1.1 };
 export const WILL = { r: 0.55, t: 0.35, f: 0.12, soft: 0.07, authority: 0.3, pledged: 0.12, kingdom: 0.05, sworn: 0.4, home: 0.12, max: 0.98 };
@@ -114,7 +121,9 @@ function findFolk(g, fid) {
 export function keyOf(g, who) {
   if (who == null) return null;
   if (typeof who === 'string') {
-    if (who === 'world' || /^[fsk]:/.test(who)) return who;
+    if (who === 'world' || /^[fk]:/.test(who)) return who;
+    if (who.startsWith('s:')) { const inner = who.slice(2); if (HOOK.simOf && !/^\d+$/.test(inner)) { const i = HOOK.simOf(inner); if (i != null) return 's:' + i; } return who; }
+    if (HOOK.simOf && !/^\d+$/.test(who)) { const i = HOOK.simOf(who); if (i != null) return 's:' + i; }
     return 's:' + who;
   }
   if (typeof who === 'number') return 'f:' + who;
@@ -122,14 +131,17 @@ export function keyOf(g, who) {
   if (who.fol?.folk?.fid !== undefined) return 'f:' + who.fol.folk.fid;       // a sworn follower remembers as the folk it was
   if (who.fid !== undefined) return 'f:' + who.fid;
   if (who.kingdom !== undefined) return 'k:' + who.kingdom;
-  if (who.id !== undefined && (who.bell || who.folk || RS.places['s:' + who.id])) return 's:' + who.id;
-  if (who.id !== undefined) return 's:' + who.id;
+  if (who.id !== undefined) return keyOf(g, String(who.id));
   return null;
 }
 function sidOfPerson(g, key, B) {
-  const rec = B.recs[key]; if (rec?.sid) return rec.sid;
-  const v = findFolk(g, +key.slice(2)); return v?.sid ?? null;
+  const rec = B.recs[key]; if (rec?.sid != null) return rec.sid;
+  const v = findFolk(g, +key.slice(2)); if (v?.sid == null) return null;
+  const i = HOOK.simOf ? HOOK.simOf(v.sid) : null;
+  return i != null ? String(i) : v.sid;
 }
+const placeAt2 = id => (HOOK.placeOf ? HOOK.placeOf(id) : null) || RS.places[id] || null;
+const placesNear = (x, z, r) => HOOK.placesNear ? HOOK.placesNear(x, z, r) : Object.keys(RS.places).filter(id => id.startsWith('s:') && Math.hypot(RS.places[id].x - x, RS.places[id].z - z) <= r);
 // a fresh record: a stranger, coloured by your fame (word reaches places before you do)
 function fresh(B) {
   const w = B.recs.world, s = ST.stranger, a = ST.fameShare;
@@ -221,22 +233,28 @@ export function deed(g, kind, amount = 1, where = null, pkey = pkeyOf(g)) {
   } else g?.events?.emit?.('standing', 'change', out = { who: 'world', deed: kind, before: null, after: view(W), pkey });
   B.last = { kind, at: now, where: key };
   // word travels: to every known place (world deeds), or the near ones, weaker with distance, later with distance
-  const from = key && key.startsWith('s:') ? RS.places[key] : key?.startsWith('f:') ? RS.places['s:' + B.recs[key]?.sid] : null;
+  const from = key && key.startsWith('s:') ? placeAt2(key) : key?.startsWith('f:') ? placeAt2('s:' + B.recs[key]?.sid) : null;
   const at = from || (g?.player?.pos ? { x: g.player.pos.x, z: g.player.pos.z } : null);
-  if (D.rumour > 0 && at) for (const [pid, p] of Object.entries(RS.places)) {
-    if (pid === key || (key?.startsWith('f:') && pid === 's:' + B.recs[key]?.sid)) continue;
-    const d = Math.hypot(p.x - at.x, p.z - at.z);
-    const w = D.scope === 'world' ? 0.85 * D.rumour : d > ST.rumourRange ? 0 : D.rumour * Math.exp(-d / ST.rumourFall);
-    if (w < 0.03) continue;
-    const jit = hash3(Math.floor(p.x), Math.floor(p.z), now & 0xffff, 4111);
-    RS.rumours.push({ to: pid, kind, amt: amount, w: r4(w), due: now + Math.round(d * ST.rumourTicksPerBlock * (0.7 + 0.6 * jit)), pkey });
+  if (D.rumour > 0 && at) {
+    // a world deed is heard everywhere known (and the near places); a local one only within its range
+    const ids = new Set(placesNear(at.x, at.z, ST.rumourRange));
+    if (D.scope === 'world') for (const k of Object.keys(B.recs)) if (k.startsWith('s:')) ids.add(k);
+    for (const pid of ids) {
+      if (pid === key || (key?.startsWith('f:') && pid === 's:' + B.recs[key]?.sid)) continue;
+      const p = placeAt2(pid); if (!p) continue;
+      const d = Math.hypot(p.x - at.x, p.z - at.z);
+      const w = D.scope === 'world' ? 0.85 * D.rumour : d > ST.rumourRange ? 0 : D.rumour * Math.exp(-d / ST.rumourFall);
+      if (w < 0.03) continue;
+      const jit = hash3(Math.floor(p.x), Math.floor(p.z), now & 0xffff, 4111);
+      RS.rumours.push({ to: pid, kind, amt: amount, w: r4(w), due: now + Math.round(d * ST.rumourTicksPerBlock * (0.7 + 0.6 * jit)), pkey });
+    }
   }
   if (RS.rumours.length > ST.rumourMax) { RS.rumours.sort((a, b) => b.w - a.w); RS.rumours.length = ST.rumourMax; }
   return out;
 }
 export function nearestPlace(x, z, r = Infinity) {
   let best = null, bd = r;
-  for (const [id, p] of Object.entries(RS.places)) { if (!id.startsWith('s:')) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = id; } }
+  for (const id of placesNear(x, z, Number.isFinite(r) ? r : 1e9)) { const p = placeAt2(id); if (!p) continue; const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; best = id; } }
   return best;
 }
 
@@ -259,18 +277,16 @@ export function tickStanding(g, now = g?.ticks ?? RS.ticks) {
 }
 // travellers: each place hears from its nearest neighbours what they think of you
 export function spread(g) {
-  const ids = Object.keys(RS.places).filter(k => k.startsWith('s:'));
-  if (ids.length < 2) return;
-  const near = {};
-  for (const a of ids) {
-    const pa = RS.places[a];
-    near[a] = ids.filter(b => b !== a).map(b => [b, Math.hypot(RS.places[b].x - pa.x, RS.places[b].z - pa.z)]).filter(x => x[1] < ST.spreadRange).sort((x, y) => x[1] - y[1]).slice(0, ST.spreadNear);
-  }
   for (const B of Object.values(RS.by)) {
     const told = [];
-    for (const a of ids) {
-      const ra = B.recs[a]; if (!ra || ra.k < 0.05) continue;
-      for (const [b, d] of near[a]) {
+    for (const [a, ra] of Object.entries(B.recs)) {
+      if (!a.startsWith('s:') || ra.k < 0.05) continue;
+      const pa = placeAt2(a); if (!pa) continue;
+      let near;
+      if (HOOK.neighbours) near = HOOK.neighbours(a).map(b => { const pb = placeAt2(b); return pb ? [b, Math.hypot(pb.x - pa.x, pb.z - pa.z)] : null; }).filter(Boolean);
+      else near = placesNear(pa.x, pa.z, ST.spreadRange).filter(b => b !== a).map(b => [b, Math.hypot(RS.places[b].x - pa.x, RS.places[b].z - pa.z)]).sort((x, y) => x[1] - y[1]).slice(0, ST.spreadNear);
+      for (const [b, d] of near) {
+        if (d >= ST.spreadRange) continue;
         const w = ST.spreadRate * ra.k * (1 - d / ST.spreadRange);
         if (w > 0.002) told.push([b, ra, w]);
       }

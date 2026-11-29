@@ -7,6 +7,8 @@ import { ASPECTS, cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects 
 import { seedFromString } from '../noise.js';
 import { KITCHEN } from '../balance.js';
 import { reconcileDish } from '../stacking.js';
+import { soulOfItems, scaledEffects, applySoul } from './powers.js';   // good and evil food (src/kitchen/powers.js)
+import { shadowOf } from '../magic/dread.js';
 
 export const DIM = 0.75;                                   // each extra unit of the same thing counts 75% of the one before
 export const effN = n => (1 - DIM ** n) / (1 - DIM);      // 1, 1.75, 2.31, 2.73 ... never above 4
@@ -138,14 +140,15 @@ export function computeProfile(stacks, opts = {}) {
   const toxicity = +(aspPer.poison || 0).toFixed(3);
   if (toxicity > 0.08) effects.push({ key: 'hunger', level: 1, ticks: Math.round(200 + toxicity * 600), chance: +Math.min(0.9, toxicity * 1.2).toFixed(3) });
   if (opts.recipe?.effects) for (const e of opts.recipe.effects) effects.push({ key: e.key, level: e.level || 1, ticks: Math.round(e.ticks * clamp(nutF / (e.base || 6), 0.6, 1.3)), chance: 1 });
-  const cures = (aspPer.cleanse || 0) > 0.08 ? +Math.min(0.9, aspPer.cleanse * 2).toFixed(3) : 0;
+  const cures = Math.max(opts.recipe?.cures || 0, (aspPer.cleanse || 0) > 0.08 ? +Math.min(0.9, aspPer.cleanse * 2).toFixed(3) : 0);
+  const soul = burn >= 0.999 ? null : soulOfItems(groups, opts.recipe?.soul || null);   // holy or cursed: what it does to the eater's soul
   const am = magicOfAspects(aspPer);
   const key = groups.map(g => g.id + 'x' + g.n).join('.') + `|w${water}|s${Math.min(stirs, 30)}|${kind}|b${burn.toFixed(2)}|${opts.recipe?.key || ''}`;
   const profile = {
     v: 1, name, nutrition, saturation, effects, toxicity, cures,
     power: +(power / portions + am.power * 0.1).toFixed(4),
     polarity: +(power ? clamp(polW / power * 0.8 + am.polarity * 0.2, -1, 1) : am.polarity).toFixed(4),
-    aspects: roundAspects(aspPer), ...(amp >= 0.15 ? { gilded: +Math.min(1, amp).toFixed(2) } : {}), ...(homeKinds.length ? { home: homeKinds } : {}), color: toHex(c), consistency, burn: +burn.toFixed(3), seed: seedFromString(key) >>> 0,
+    aspects: roundAspects(aspPer), ...(amp >= 0.15 ? { gilded: +Math.min(1, amp).toFixed(2) } : {}), ...(homeKinds.length ? { home: homeKinds } : {}), color: toHex(c), consistency, burn: +burn.toFixed(3), seed: seedFromString(key) >>> 0, ...(soul ? { soul } : {}),
   };
   return { profile, portions };
 }
@@ -159,7 +162,8 @@ export function applyProfile(p, prof, rng = Math.random) {
   p.food = Math.min(20, (p.food || 0) + prof.nutrition);
   p.saturation = Math.min(p.food, (p.saturation || 0) + prof.saturation);
   const got = [];
-  for (const e of prof.effects || []) if (rng() < e.chance && p.fx?.add) { p.fx.add(e.key, e.level, e.ticks); got.push(e.key); }
+  for (const e of scaledEffects(prof.effects, prof.soul, shadowOf(p))) if (rng() < e.chance && p.fx?.add) { p.fx.add(e.key, e.level, e.ticks); got.push(e.key); }
   if (prof.cures && rng() < prof.cures && p.fx?.on) { delete p.fx.on.poison; delete p.fx.on.hunger; }
+  if (prof.soul) applySoul(p, prof.soul, p.game || null);   // the dark asks its price, the light lifts it
   return got;
 }

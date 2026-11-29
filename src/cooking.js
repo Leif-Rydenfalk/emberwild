@@ -3,7 +3,7 @@
 // or package that adds a smelt recipe gets the fast stations for free. recipes.js is not imported here (it sits
 // in an import cycle with content/); the alchemy content hands its SMELT / FUEL over through useTables().
 import { ITEMS } from './blocks.js';
-import { addSmelted, joinsOutput, fuelBonus } from './magic/essence.js';   // essence and the station's power travel through it
+import { joinsOutput, fuelBonus, smeltedStack, mixInto } from './magic/essence.js';   // essence and the station's power travel through it
 
 // info: input id -> { xp, s } from the classic list (s: f furnace, b blast furnace, k smoker, c campfire; src/classic)
 // xp: output name -> classic experience (the furnace's table in src/enchant.js)
@@ -39,33 +39,52 @@ export function xpFor(out) {
 }
 
 // ---- kiln-style stations: slots [input, fuel, output], burn / burnMax, progress, xp stored until taken ----
+// One tick for every kiln (the kiln, the fast ore kiln, the food oven), classic first: fuel lights only when the
+// input smelts and the output has room; coal burns 8 items' time, a lava bucket 100 and leaves the bucket; the
+// progress falls back 2 a tick while unlit and drops to 0 when the input is taken out of a burning kiln; experience
+// is stored and paid when the output is taken. A great furnace (src/magic/forge.js; opt.forge) only adds: faster
+// (be.need), more items per fuel, a chance of one more ingot, more experience, recipes a kiln cannot do, and
+// empowered metal. opt.forge null = exactly classic.
+//   opt: { smelt, fuel, bucket, source(inp) -> { st, take() } (bundles), xpOf(out), forge, roll() 0..1, great(inId, tier) -> { out, n } }
 export const newKiln = () => ({ slots: [null, null, null], burn: 0, burnMax: 0, progress: 0, xp: 0 });
-// one tick; returns { lit, done } (done = id produced this tick or 0). `fuel` maps id -> smelts per item.
+// returns { lit, done, n } (done = id produced this tick or 0, n = how many)
 export function kilnTick(be, station, opt = {}) {
-  const fuel = opt.fuel || TABLES.fuel, total = station === 'kiln' ? KILN_TICKS : FAST_TICKS;
-  const [inp, f, out] = be.slots;
-  const res = inp ? recipeFor(station, inp.id, opt.smelt) : null;
-  // essence travels through the station (src/magic/essence.js); different essences never share the output slot
-  const canOut = res !== null && (!out || (out.n < (ITEMS[res]?.maxStack || 64) && joinsOutput(out, res)));
-  let done = 0;
+  const fuel = opt.fuel || TABLES.fuel, base = station === 'kiln' ? KILN_TICKS : FAST_TICKS, F = opt.forge && opt.forge.tier > 0 ? opt.forge : null;
+  const need = F ? opt.need?.(F, base) ?? base : base;
+  if (F) be.need = need; else delete be.need;
+  const [inp0, f, out] = be.slots;
+  const src = inp0 ? (opt.source ? opt.source(inp0) : { st: inp0, take() { inp0.n--; return inp0.n > 0; } }) : null, inp = src?.st || null;
+  let res = inp ? recipeFor(station, inp.id, opt.smelt) : null, count = 1;
+  if (res === null && inp && F && opt.great) { const g = opt.great(inp.id, F.tier); if (g) { res = g.out; count = g.n; } }
+  // essence travels through the station (src/magic/essence.js); similar things always bundle in the output slot
+  const max = ITEMS[res]?.maxStack || 64;
+  const canOut = res !== null && res !== undefined && (!out || (out.n + count <= max && joinsOutput(out, res)));
+  let done = 0, n = 0;
   if (be.burn > 0) be.burn--;
   if (be.burn === 0 && canOut && f && fuel[f.id]) {
-    // fast stations burn fuel twice as fast, so each item still costs the same fuel
-    be.burn = be.burnMax = Math.max(1, Math.round(fuel[f.id] * total * fuelBonus(f)));   // deep coal and fire-born fuel burn longer (src/magic/provenance.js)
-    if (ITEMS[f.id]?.name === 'lava_bucket' && opt.bucket) be.slots[1] = { id: opt.bucket, n: 1 };
+    // fast stations burn fuel twice as fast, so each item still costs the same fuel; a hot forge wastes less
+    be.burn = be.burnMax = Math.max(1, Math.round(fuel[f.id] * need * fuelBonus(f) * (F ? opt.burnMul?.(F) ?? 1 : 1)));   // deep coal and fire-born fuel burn longer (src/magic/provenance.js)
+    if (ITEMS[f.id]?.name === 'lava_bucket' && opt.bucket !== undefined) be.slots[1] = { id: opt.bucket, n: 1 };
     else if (--f.n <= 0) be.slots[1] = null;
   }
   if (be.burn > 0 && canOut) {
-    if (++be.progress >= total) {
+    if (++be.progress >= need) {
       be.progress = 0;
-      addSmelted(be, 2, res, inp);   // the top input item's own essence goes into its product
-      if (--inp.n <= 0) be.slots[0] = null;
+      const roll = opt.roll || Math.random;
+      // one more ingot from ore in a hot forge (never past the stack)
+      if (F && count === 1 && isOreRecipe(inp.id, res) && roll() < (opt.yieldOf?.(F) || 0) && (!out || out.n + 2 <= max)) count = 2;
+      for (let i = 0; i < count; i++) {   // the top input item's own essence goes into its product; a forge may empower it
+        const st = smeltedStack(res, inp, be); if (F && opt.empower) opt.empower(st, inp, F, roll());
+        const o = be.slots[2]; if (!o) be.slots[2] = st; else { mixInto(o, st, 1); o.n++; }
+      }
+      if (!src.take()) be.slots[0] = null;
       be.made = (be.made || 0) + 1;
-      be.xp = (be.xp || 0) + xpFor(res);
-      done = res;
+      be.xp = (be.xp || 0) + (opt.xpOf ? opt.xpOf(res) : xpFor(res)) * (F ? opt.xpMul?.(F) ?? 1 : 1);
+      done = res; n = count;
     }
-  } else be.progress = Math.max(0, be.progress - 2);
-  return { lit: be.burn > 0, done };
+  } else if (be.burn > 0 || (f && inp && !canOut)) be.progress = 0;   // classic: a kiln that could burn but has nothing to do loses its progress
+  else be.progress = Math.max(0, be.progress - 2);
+  return { lit: be.burn > 0, done, n };
 }
 // taking the output pays the stored experience: whole points, the fraction by chance
 export function takeXp(be, rnd = Math.random) {

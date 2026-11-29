@@ -299,8 +299,8 @@ const LUSH = [0.40, 0.68, 0.24], DRY = [0.70, 0.66, 0.34], COLD = [0.40, 0.58, 0
 // artist painted): plains a warm medium green, forests deeper, swamp olive, savanna/desert yellow-olive,
 // taiga blue-green, snow desaturated. Water/beach biomes take the climate colour so shores never jump.
 const BIOME_TINT = {
-  plains: [0.47, 0.67, 0.26], meadow: [0.46, 0.69, 0.28], oasis: [0.42, 0.66, 0.24], mushroom_isles: [0.40, 0.62, 0.30],
-  forest: [0.34, 0.58, 0.21], birch_forest: [0.43, 0.64, 0.27], dark_forest: [0.28, 0.50, 0.19], riparian_forest: [0.35, 0.60, 0.23],
+  plains: [0.38, 0.58, 0.24], meadow: [0.37, 0.60, 0.25], oasis: [0.42, 0.66, 0.24], mushroom_isles: [0.40, 0.62, 0.30],
+  forest: [0.26, 0.47, 0.19], birch_forest: [0.34, 0.54, 0.24], dark_forest: [0.28, 0.50, 0.19], riparian_forest: [0.35, 0.60, 0.23],
   rainforest: [0.33, 0.64, 0.18], elderwood: [0.30, 0.52, 0.22], gloamwood: [0.31, 0.50, 0.34], veilwood: [0.33, 0.55, 0.44],
   swamp: [0.42, 0.47, 0.23], savanna: [0.64, 0.62, 0.30], desert: [0.66, 0.62, 0.32], badlands: [0.62, 0.56, 0.32],
   pine_taiga: [0.35, 0.55, 0.42], snowy_tundra: [0.52, 0.58, 0.52], snowy_peaks: [0.52, 0.58, 0.52], stony_peaks: [0.44, 0.57, 0.42],
@@ -317,7 +317,7 @@ function pointTint(x, z) {
   if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);       // a hint of teal where magic runs, not mint fields
   if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
   // stronger biome contrast (HDR look): push every biome 35 % further from the temperate green
-  return [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (col[i] - LUSH[i]) * 1.15));
+  return [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (col[i] - LUSH[i]) * 1.05));   // 1.05 (was 1.15): the push made foliage lime; plains / meadow / forest / birch are deeper greens above (Leif 2026-11-29: deep natural greens)
 }
 // smooth blending: biome colours averaged over a 3x3 (+-16 block) neighbourhood at every 16-block lattice
 // corner (cached, shared by the four columns around it), bilinear between corners: ~32-block transitions,

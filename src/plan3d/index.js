@@ -27,6 +27,7 @@ import { planRoute } from './routes.js';
 import { chambersNear } from '../terrain/caves.js';
 
 export const CX = 256, CY = 128;
+const DEEP_FLOOR_GY = -8;   // cell gy -8 spans y -1024..-897: the last layer above the bedrock floor of the world
 const SEA = 120;
 // sizes per kind: [rmin, rmax, hmin, hmax, below]
 const SIZE = {
@@ -50,6 +51,7 @@ export function nodeAt(g, gx, gy, gz) {
   return lru(C.nodes, k, makeNode(g, gx, gy, gz), 20000);
 }
 function makeNode(g, gx, gy, gz) {
+  if (gy < DEEP_FLOOR_GY) return null;   // below the bedrock floor of the world (y -1025) the Deep takes over (src/deep)
   const seed = g.seed, rng = new Rand((hash3(gx, gy, gz, seed + 32601) * 2147483647) | 0, 3, seed);
   const x0 = Math.round(gx * CX + 64 + rng.f() * 128), z0 = Math.round(gz * CX + 64 + rng.f() * 128);
   const base = gy * CY, ground = Math.min(groundAt(g, x0, z0), groundAt(g, x0 + 40, z0), groundAt(g, x0 - 40, z0), groundAt(g, x0, z0 + 40), groundAt(g, x0, z0 - 40));

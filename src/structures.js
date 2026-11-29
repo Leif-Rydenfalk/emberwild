@@ -26,6 +26,7 @@ import './structgen/written.js';   // letters from chests can be read
 import { inscription } from './structgen/story.js';
 import { SCENE_LOOT } from './structgen/teach.js';
 import { makeEss } from './magic/essence.js';
+import { deepLootAt } from './deep/living.js';   // chests below the floor of the world (src/deep)
 import { underLootAt, underLoreAt } from './plan3d/living.js';   // chests and tablets of the underworld (plan3d)
 import { libraryBooks } from './magic/books.js';
 import { familyOf } from './stacking.js';
@@ -668,6 +669,7 @@ const SCENE_TABLE = { dungeon: 'dungeon', vault: 'vault', ruin_hall: 'ruin', lon
   frozen_crypt: 'crypt', sealed_circle: 'vault', collapsed_hall: 'ruin', grey_farm: 'house', grave_field: 'crypt', battle_scar: 'battlefield', growth_heart: 'vault', castle: 'castle', watchtower: 'watchtower',
   waystone: 'waystone', hermit_hut: 'hermit_hut', sunken: 'sunken', raider_camp: 'siege_camp', tower: 'ruin', mine: 'mine', tomb: 'tomb', shipwreck: 'shipwreck' };
 export function resolveLoot(x, y, z, dim = 0) {
+  if (dim === 0 && ACTIVE && y < -1024) { const u = deepLootAt(ACTIVE.gen, x, y, z); if (u) return u; }   // the Deep's own chests (depth sets the tier)
   if (dim === 0 && ACTIVE) { const u = underLootAt(ACTIVE.gen, x, y, z); if (u) return u; }   // an underworld site's own chest (depth sets the tier)
   let s = ACTIVE ? ACTIVE.find(dim, x, z) : null, plan = null, m = null, source = 'kind';
   if (!s && ACTIVE && dim === 0) {

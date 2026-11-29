@@ -41,7 +41,9 @@ export class FarCalls {
     }
     if (t < this.next || !this.sites.length) return;
     this.next = t + 50 + Math.random() * 70;
-    const s = this.sites[(Math.random() * this.sites.length) | 0], d = Math.hypot(s.x - p.pos.x, s.z - p.pos.z), c = callAt(d);
+    // a holy place whose own choir already sings (audio/callers.js) does not also call with a recording
+    const pool = this.sites.filter(s => !(s.c === 'holy' && A.callerSys?.isSinging?.(s.x, s.z))); if (!pool.length) return;
+    const s = pool[(Math.random() * pool.length) | 0], d = Math.hypot(s.x - p.pos.x, s.z - p.pos.z), c = callAt(d);
     // the direction of the site, the source set 40 blocks out so the panner points at it
     const pos = { x: p.pos.x + (s.x - p.pos.x) / d * 40, y: p.pos.y + 6, z: p.pos.z + (s.z - p.pos.z) / d * 40 };
     A.playCatalog(/belfry/.test(s.kind) ? BELL : CALLS[s.c], { pos, maxD: 80, vol: c.vol, prio: 0, bus: 'amb', lp: c.lp, rate: c.rate * (s.c === 'dread' ? 0.7 : 1), wet: 0.5 });

@@ -1,4 +1,8 @@
-// Temporal averaging of the half-resolution far pass (Leif 2026-11-29: "the pixelation system is a stylized version of
+// The far view's pixel-art filter (Leif 2026-11-29 201520: "render the triangles normally, then slap a pixelation filter on the
+// actual already-drawn image, not pixelate the texture"). The far pass draws at full resolution; DOWN_FRAG averages each
+// 2 x 2 block of the real rendered pixels (an area filter: the anti-aliasing), the temporal pass below stabilises it, and
+// COMPOSE_FRAG upscales it nearest as crisp 2 x 2 blocks, 4 x 4 beyond PX4_D blocks (the farther, the more pixelated).
+// Temporal averaging of the pixelated far pass (Leif 2026-11-29: "the pixelation system is a stylized version of
 // anti-aliasing: render many pixels as one pixel, simulating bigger anti-aliasing, with faster rendering, better look and
 // more detail"). Each frame the far pass (lod.js renderFar) is drawn with its pixel grid shifted by a sub-pixel offset
 // (an 8-step Halton pattern, +-half a far pixel); this pass reprojects last frame's result to where each far pixel's
@@ -23,17 +27,16 @@ uniform float histOk;
 varying vec2 vUv;
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), sz = textureSize(curC, 0);
-  vec4 c = texelFetch(curC, p, 0);
-  c.a = c.a > 1e-4 ? 1.0 : 0.0;   // covered pixels are opaque (rgb is then premultiplied as is); sky pixels keep only additive light
+  vec4 c = texelFetch(curC, p, 0);                      // premultiplied block average (DOWN_FRAG)
   vec4 lo = c, hi = c;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     if (i == 0 && j == 0) continue;
-    vec4 q = texelFetch(curC, clamp(p + ivec2(i, j), ivec2(0), sz - 1), 0); q.a = q.a > 1e-4 ? 1.0 : 0.0;
+    vec4 q = texelFetch(curC, clamp(p + ivec2(i, j), ivec2(0), sz - 1), 0);
     lo = min(lo, q); hi = max(hi, q);
   }
   if (histOk < 0.5) { gl_FragColor = c; return; }
   // where this pixel's surface was last frame (sky: depth 1, a direction only)
-  float z = texelFetch(curD, p, 0).r;
+  float z = min(min(texelFetch(curD, p * 2, 0).r, texelFetch(curD, p * 2 + ivec2(1, 0), 0).r), min(texelFetch(curD, p * 2 + ivec2(0, 1), 0).r, texelFetch(curD, p * 2 + ivec2(1, 1), 0).r));   // the block's nearest surface (full-resolution depth)
   vec2 ndc = (vec2(p) + 0.5) / vec2(sz) * 2.0 - 1.0;
   vec4 w = invCur * vec4(ndc, z * 2.0 - 1.0, 1.0);
   vec4 pc = prevVP * vec4(w.xyz / w.w, 1.0);
@@ -42,12 +45,27 @@ void main() {
   vec4 h = clamp(texture2D(hist, puv), lo, hi);
   gl_FragColor = mix(h, c, 0.125);
 }`;
+export const DOWN_FRAG = `
+uniform sampler2D src;
+void main() {
+  ivec2 b = ivec2(gl_FragCoord.xy) * 2;
+  vec4 acc = vec4(0.0);
+  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { vec4 q = texelFetch(src, b + ivec2(i, j), 0); acc += vec4(q.rgb, q.a > 1e-4 ? 1.0 : 0.0); }
+  gl_FragColor = acc * 0.25;                            // premultiplied: rgb summed (covered colour or additive light), coverage
+}`;
 export const COMPOSE_FRAG = `
 uniform sampler2D farTex;
+uniform highp sampler2D farDep;
+uniform vec3 pxInfo;         // near, far of the far pass, PX4 distance
 varying vec2 vUv;
 void main() {
-  ivec2 sz = textureSize(farTex, 0);
-  vec4 s = texelFetch(farTex, clamp(ivec2(vUv * vec2(sz)), ivec2(0), sz - 1), 0);   // nearest: crisp big pixels
+  ivec2 hs = textureSize(farTex, 0), ds = textureSize(farDep, 0);
+  ivec2 fc = ivec2(gl_FragCoord.xy), b4 = (fc / 4) * 4;
+  float z = texelFetch(farDep, clamp(b4, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;   // the 4 x 4 block's corner decides its size
+  float d = 2.0 * pxInfo.x * pxInfo.y / (pxInfo.y + pxInfo.x - z * (pxInfo.y - pxInfo.x));
+  vec4 s;
+  if (d > pxInfo.z) s = texture2D(farTex, (vec2(b4 / 2) + 1.0) / vec2(hs));   // 4 x 4 block: the bilinear mean of its 2 x 2 averaged texels
+  else s = texelFetch(farTex, clamp(fc / 2, ivec2(0), hs - 1), 0);            // 2 x 2 block: nearest, crisp
   gl_FragColor = s;                                     // premultiplied: rgb + sky x (1 - coverage)
 }`;
 const HALTON = [[0.5, 0.333], [0.25, 0.667], [0.75, 0.111], [0.125, 0.444], [0.625, 0.778], [0.375, 0.222], [0.875, 0.556], [0.0625, 0.889]];
@@ -65,6 +83,8 @@ export class FarTAA {
     this.scene = new THREE.Scene(); this.scene.add(this.quad);
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.prevVP = new THREE.Matrix4(); this.vp = new THREE.Matrix4();
+    this.down = mk(); this.downMat = new THREE.ShaderMaterial({ uniforms: { src: { value: null } }, vertexShader: TAA_VERT, fragmentShader: DOWN_FRAG, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
+    this.downQuad = new THREE.Mesh(g, this.downMat); this.downQuad.frustumCulled = false; this.downScene = new THREE.Scene(); this.downScene.add(this.downQuad);
   }
   get output() { return this.h[this.i].texture; }
   reset() { this.ok = false; }
@@ -76,11 +96,19 @@ export class FarTAA {
     return [jx, jy];
   }
   // after the far pass drew into rt (with its depthTexture): accumulate. P: the unjittered projection, V: the view matrix
+  // the 2 x 2 area average of the full-resolution far pass (always), then the temporal pass on it (when on)
+  pixelate(renderer, rt) {
+    const w = Math.max(1, rt.width >> 1), h = Math.max(1, rt.height >> 1);
+    if (this.down.width !== w || this.down.height !== h) this.down.setSize(w, h);
+    this.downMat.uniforms.src.value = rt.texture;
+    renderer.setRenderTarget(this.down); renderer.render(this.downScene, this.cam);
+    return this.down;
+  }
   resolve(renderer, rt, P, V, Pj) {
-    const w = rt.width, h = rt.height;
+    const src0 = this.pixelate(renderer, rt), w = src0.width, h = src0.height;
     for (const t of this.h) if (t.width !== w || t.height !== h) { t.setSize(w, h); this.ok = false; }
     const src = this.h[this.i], dst = this.h[this.i ^ 1], U = this.mat.uniforms;
-    U.curC.value = rt.texture; U.curD.value = rt.depthTexture; U.hist.value = src.texture; U.histOk.value = this.ok ? 1 : 0;
+    U.curC.value = src0.texture; U.curD.value = rt.depthTexture; U.hist.value = src.texture; U.histOk.value = this.ok ? 1 : 0;
     U.invCur.value.multiplyMatrices(Pj, V).invert();
     U.prevVP.value.copy(this.prevVP);
     renderer.setRenderTarget(dst); renderer.render(this.scene, this.cam);

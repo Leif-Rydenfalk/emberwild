@@ -75,11 +75,13 @@ export const EVENT_SOUNDS = {
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
   kitchen: 'chop, sizzle, stir, simmer, pour, serve, burnt, crunch, feast by kind (KITCHEN_SOUNDS)', funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  standing: '- silent: what people think of you is heard in how they answer (folk voices, glyph motes; src/realm/standing.js)',
+  realm: 'the living world near you (src/realm/signs.js plays its own: war drums and horns of a marching host, bells of a besieged town, hooves and cart wheels of caravans, a far choir for a lit beacon)',
   creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
 };
 export const FLAG_SOUNDS = {
   boss: 'boss_down', brewed: 'bubble', brushed: 'brush', crystals: 'crystal', cured: 'enchant', disc: 'click', enchanted: 'enchant', home: 'level', house: 'level',
-  raidWon: 'victory', read: 'page', book_written: 'page', smithed: 'anvil', undying: 'level', visited: 'chapter', voidGate: 'gate', emberGate: 'gate',
+  raidWon: 'victory', beacon: 'level', read: 'page', book_written: 'page', smithed: 'anvil', undying: 'level', visited: 'chapter', voidGate: 'gate', emberGate: 'gate',
 };
 export const FOLK_SOUNDS = {
   settled: ['villager', 'yes'], founded: 'bell', built: 'hammer', revived: 'bell', stage: 'level', mill: 'mill', festival: 'cheer', haggle: 'coins',
@@ -88,6 +90,7 @@ export const FOLK_SOUNDS = {
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
+  world_sim: 'the world simulation (src/realm): its signs play war drums, horns, bells, hooves (src/realm/signs.js); beacon sites call through audio/callers.js',
   relics: 'bells for the mourning bell (low toll + bell_toll), a whisper for the eclipse lens and at relic places, a bright bell for pilgrim\'s ash',
   audio: 'this engine', provenance: '- it records where things came from; no sound of its own (the crafts and pickups it watches already sound)', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   inhabited: '- the inhabitants bring their own voices (villagers, towns: town.js) and the place beds (mood.js)', danger_scaling: '- it scales the mobs; their voices follow (voices.js), horror.js adds the sub growl and breath when fear is up', attraction: '- a lure is unheard until something comes (mob voices, footfalls)',

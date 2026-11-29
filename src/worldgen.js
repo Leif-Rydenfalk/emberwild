@@ -20,6 +20,7 @@ import { roadAt, roadClearPass, roadLore, profileOf } from './terrain/compose/ro
 import { roadRoute, roadNet } from './plan2d/routes.js';
 import { WorldPlan, burgContract, envOf, LAYERS as PLAN_LAYERS } from './plan2d/index.js';
 import { underSection, plansIn as under3dIn } from './plan3d/index.js';   // the underworld: sites, mazes, cities and their routes (plan3d)
+import { deepSection, deepPass, DEEP_TOP_CY } from './deep/index.js';   // the Deep: below the bedrock floor of the world (y -1025), endless (src/deep)
 import { importBlend, ditherBelow, nearestImported } from './plan2d/imported.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
@@ -27,10 +28,12 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 14;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 16;
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
 // GEN_VERSION 14 (2026-11-29): magical architecture: pilgrim stairs (crag_stair), balustraded flagstone castle ramps, stone bridges and royal garden walks, gothic pointed-arch gatehouses with spikes and crowned finials
+// GEN_VERSION 16 (2026-11-29): the Deep (src/deep): bedrock floor of the world at y -1025, the endless evil civilization below it, crypt stairs down from rare surface places
+// GEN_VERSION 15 (Leif 2026-11-29: "a lot of pine trees ... a lot deeper greens ... oak sharper and taller"): conifers lead most forests (flora/species.js profiles), taller narrower spires and broadleaves (flora/arbor.js), coherent crowns
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
@@ -547,6 +550,7 @@ export class WorldGen {
       surf.col = null;
     }
     if (TP.underworld) for (let cy = 0; cy < WORLD_H >> 4; cy++) underSection(this, d, cy << 12, cx * 16, cy * 16, cz * 16);
+    if (TP.deep) for (let cy = 0; cy < WORLD_H >> 4; cy++) deepPass(this, d, cy << 12, cx * 16, cy * 16, cz * 16);   // the crypt stairs down to the Deep
     return d;
   }
   // surface info of a chunk (terrain height, cave roof cap, wet, cold), from the base column pass
@@ -1303,6 +1307,7 @@ Object.assign(WorldGen.prototype, {
       if (cy < 0 || cy >= WORLD_H >> 4) return null;
       return this._slice(2, cx, cy, cz);
     }
+    if (cy <= DEEP_TOP_CY && TP.deep) return this._finish(deepSection(this, cx, cy, cz));   // the bedrock floor of the world and the Deep below it
     if (cy < 0) return this._deepSection(cx, cy, cz);
     if (cy < WORLD_H >> 4) {
       if (cy * 16 > this._chunkTop(cx, cz) + 64) return null;
@@ -1371,6 +1376,7 @@ Object.assign(WorldGen.prototype, {
     const sec = d.slice(cy << 12, (cy + 1) << 12);
     if (dim === 0 && TP.caves) { const surf = this._surfOf(cx, cz); if (cy * 16 <= surf.maxTop) { surf.col = d; surf.colBase = cy << 12; carveSection(this, sec, 0, cx * 16, cy * 16, cz * 16, surf); surf.col = null; const sp = this._spawnXZ(); exposeCopper(this, sec, 0, cx * 16, cy * 16, cz * 16, sp[0], sp[1]); } }
     if (dim === 0 && TP.underworld) underSection(this, sec, 0, cx * 16, cy * 16, cz * 16);
+    if (dim === 0 && TP.deep) deepPass(this, sec, 0, cx * 16, cy * 16, cz * 16);
     return this._finish(sec);
   },
 
@@ -1459,6 +1465,7 @@ Object.assign(WorldGen.prototype, {
     }
     if (TP.caves) carveSection(this, d, 0, ox, oy, oz, null);
     if (TP.underworld) underSection(this, d, 0, ox, oy, oz);
+    if (TP.deep) deepPass(this, d, 0, ox, oy, oz);
     return this._finish(d);
   },
   _giantFungus(d, lx, ly, lz, r) {

@@ -42,6 +42,7 @@ const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
 const SMOOTH_D = 321;             // horizontal distance (blocks) beyond which BOX_VERT's smoothstep(160, 320, d) is 1 at every vertex
+const PX4_D = 700;                // blocks: beyond this the far view's pixels are 4 x 4 screen pixels (2 x 2 nearer; lod/fartaa.js COMPOSE_FRAG)
 const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
 export class Lod {
@@ -134,12 +135,12 @@ export class Lod {
     // The voxel world then draws over it at full resolution; the far pass never wrote the main target's depth, so the old
     // depth clear between the two (a mid-pass flush on tile GPUs) is gone. ?farpx=1: the far pass at full resolution
     this.farScene = new THREE.Scene(); this.farScene.name = 'far'; this.farScene.add(this.group);
-    this.farScale = +(new URLSearchParams(globalThis.location?.search || '').get('farpx') || 0) ? 1 / +(new URLSearchParams(globalThis.location?.search || '').get('farpx')) : 0.5;
+    this.farScale = 1;   // drawn at full resolution, then pixelated as an image (lod/fartaa.js: 2 x 2 area average, 4 x 4 far away)
     this.farRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
     const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.farRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);   // the temporal pass reprojects by it (lod/fartaa.js)
     this.taa = new FarTAA();
-    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture } },
+    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture }, farDep: { value: this.farRT.depthTexture }, pxInfo: { value: new THREE.Vector3(2, 1000, PX4_D) } },
       vertexShader: TAA_VERT,
       // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
       // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
@@ -239,7 +240,9 @@ export class Lod {
   // call every frame after main.js has set the fog uniforms; ok = not underwater / in lava / blinded
   update(ok = true) {
     const t0 = performance.now(), g = this.game, w = g.world, cam = g.camera;
-    const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0;
+    const deep = cam.position.y < -1025;   // below the world floor (The Deep): no surface terrain or sky up a shaft
+    if (g.sky?.dome && g.sky.dome.userData.deepHid !== deep) { g.sky.dome.userData.deepHid = deep; g.sky.dome.visible = !deep; }
+    const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0 && !deep;
     this.group.visible = active && !(g.world?.cullOn && g.world.vis?.enclosed);   // in a sealed cave nothing far can be seen (world.js cull: enclosed)
     if (!active) { if (cam.far !== 1000) { cam.far = 1000; cam.updateProjectionMatrix(); } return; }
     if (w.gen !== this.wgen || g.seed !== this.seed) this.reset();
@@ -669,16 +672,17 @@ export class Lod {
   // the far pass (see the constructor): called by main.js right before the composer renders the frame
   renderFar(renderer, cam) {
     this.farQuad.visible = this.group.visible;
-    if (!this.group.visible) return;
+    if (!this.group.visible) { this.taa?.reset(); return; }   // stale history never comes back after a cave or a menu
     const db = renderer.getDrawingBufferSize(this._dbs ||= new THREE.Vector2()), w = Math.max(1, Math.round(db.x * this.farScale)), h = Math.max(1, Math.round(db.y * this.farScale));
     if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
     const prev = renderer.getRenderTarget(), pc = renderer.getClearColor(this._cc ||= new THREE.Color()), pa = renderer.getClearAlpha(), ac = renderer.autoClear;
     renderer.setRenderTarget(this.farRT); renderer.setClearColor(0x000000, 0); renderer.autoClear = true;
     const LP = this.uniforms.lodProj.value, P0 = (this._p0 ||= new THREE.Matrix4()).copy(LP);
-    if (this.taa.on) this.taa.jitter(LP, w, h);   // this frame's sub-pixel offset of the big-pixel grid
+    if (this.taa.on) this.taa.jitter(LP, w / 2, h / 2);   // this frame's sub-pixel offset of the big-pixel grid (in big pixels)
     try { renderer.render(this.farScene, cam); }
     finally { if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
-    this.farQuad.material.uniforms.farTex.value = this.taa.on ? this.taa.output : this.farRT.texture;
+    const FU = this.farQuad.material.uniforms;
+    FU.farTex.value = this.taa.on ? this.taa.output : this.taa.pixelate(renderer, this.farRT).texture; FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }
   horizon(cam) {

@@ -267,26 +267,11 @@ test('shearing, regrowth from grazing, dyeing, milking, eggs, leads, name tags',
   const g2 = mkGame(w); const back = A.restore(g2, snap.find(o => o.tag === 'Bess')); assert.equal(back.tag, 'Bess');
 });
 
-test('fishing: loot over 10k rolls is 85/10/5 and luck shifts it; bite timing 5-30 s', () => {
-  const N = 10000;
-  for (const [luck, want] of [[0, { fish: 85, junk: 10, treasure: 5 }], [3, { fish: 84.5, junk: 4.15, treasure: 11.3 }]]) {
-    const R = rng(100 + luck), c = { fish: 0, junk: 0, treasure: 0 };
-    for (let i = 0; i < N; i++) { const r = Fi.rollCatch(R, luck); assert.ok(r.id !== undefined, 'loot resolves to a real item'); c[r.cat]++; }
-    for (const k of Object.keys(c)) assert.ok(Math.abs(c[k] / N * 100 - want[k]) < 1.2, `${k} luck ${luck}: ${c[k] / N * 100}`);
-  }
-  const odds = Fi.categoryOdds(1); assert.ok(Math.abs(odds.junk - 8.05) < 0.1 && Math.abs(odds.treasure - 7.1) < 0.01);
-  const R = rng(2); let lo = 1e9, hi = 0;
-  for (let i = 0; i < 5000; i++) { const d = Fi.biteDelay(R); lo = Math.min(lo, d); hi = Math.max(hi, d); }
-  assert.ok(lo >= 100 && hi <= 600 && lo < 110 && hi > 590);
-  assert.ok(Fi.biteDelay(() => 0, 3) < Fi.biteDelay(() => 0, 0), 'lure shortens the wait');
-  // a bobber cast over water floats, then bites within the delay, then the bite window closes
+// fishing (timing, loot weights, enchants, open water, durability, hooking): test/fishing.test.mjs
+test('fishing: the bobber floats on water and lies on land', () => {
   const w = new FakeWorld({ fill: (x, y) => (y < -3 ? B.sand : y <= 0 ? B.water : 0) });
   const b = new Fi.Bobber(0, 3, 0, 0.2, 0.1, 0, { rng: () => 0.5 });
   let t = 0; while (b.state === 'fly' && t++ < 100) b.step(w);
-  assert.equal(b.state, 'float'); const wait = b.wait; assert.equal(wait, 350);
-  for (let i = 0; i < wait; i++) b.step(w);
-  assert.equal(b.state, 'bite');
-  for (let i = 0; i < 40; i++) b.step(w);
   assert.equal(b.state, 'float');
   const land = new Fi.Bobber(0, 3, 0, 0, 0, 0); const dry = FakeWorld.flat(B.grass, 0);
   for (let i = 0; i < 60; i++) land.step(dry); assert.equal(land.state, 'ground');

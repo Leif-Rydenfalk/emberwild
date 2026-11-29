@@ -13,6 +13,11 @@ import { slushIcon } from './paint.js';
 import { dishRuns } from '../stacking.js';
 import { auraOf } from '../magic/aura.js';
 import { potScreen, stoveScreen } from './screens.js';
+import { CROPS } from './pantry.js';
+import { tickPowers, installPowers, onEatItem, shareFeast } from './powers.js';
+import { wirePreserves } from './preserve.js';
+import { installWorldFood, addMenuRecipes } from './worldfood.js';
+import { evilAt, POLARITY } from '../magic/polarity.js';
 
 export const KSTATE = { eat: null, skillet: null, game: null, smelt: {} };
 const FUEL_FALLBACK = { coal: 8, stick: 0.5, oak_planks: 1.5, oak_log: 1.5, bamboo: 0.25 };
@@ -28,6 +33,7 @@ export function tickFoodEffects(p) {
   if (!p?.fx) return;
   if (p.fx.level('nourishment') && !(p.health < 20 && p.food >= 18)) p.exhaustion = 0;
   if (p.fx.level('comfort')) { if (p.fx.on.slow) p.fx.remove('slow'); if (p.freeze) p.freeze = 0; if (p.cold) p.cold = 0; }
+  tickPowers(KSTATE.game, p);   // well fed, craving, blessed (src/kitchen/powers.js)
 }
 
 // ---------------------------------------------------------------- crops
@@ -40,7 +46,43 @@ export const WILD_CROPS = [
   { crop: 'rice', block: 'rice_3', temp: [0.2, 1], humid: [0.4, 1], ground: ['mud', 'grass'], nearWater: true },
 ];
 export const RICH_SOIL = { points: 4, extraStage: 0.15, mult: 1.25 };
+// the pantry's crops (src/kitchen/pantry.js): soil, light window, harvest by hand for bushes and fruit trees
+export const SOILS = { farmland: () => FARMLANDS(), shroom: () => new Set([B.dirt, B.grass, B.rich_soil, B.rich_farmland, B.farmland, B.farmland_wet, B.podzol, B.moss_block, B.mycelium].filter(v => v !== undefined)), orchard: () => new Set([B.grass, B.dirt, B.farmland, B.farmland_wet, B.rich_soil, B.rich_farmland, B.podzol].filter(v => v !== undefined)) };
+function addMenuCrops() {
+  for (const c of CROPS) {
+    const base = B[c.name + '_0']; if (base === undefined) continue;
+    CROP_KINDS[c.name] = { soil: c.soil, scale: c.soil === 'orchard' ? 0.35 : 0.5, light: c.light[0], maxLight: c.light[1], bm: 'ages8', pick: c.pick, holy: c.soul?.pol > 0, menu: true };
+    for (let s = 0; s < 4; s++) {
+      CROP[base + s] = { kind: c.name, stage: s, stages: 4, base, rule: CROP_KINDS[c.name] };
+      const d = BLOCKS[base + s], mature = s === 3;
+      Object.assign(d, mature ? { drop: B[c.crop], dropN: c.n } : { drop: c.pick && s > 0 ? B[c.plant] : B[c.plant] });
+      if (mature && c.extra) d.onBreak = ({ x, y, z, game }) => { if (!creative(game) && Math.random() < c.extra[1]) drop(game, B[c.extra[0]], 1, x, y, z); };
+      if (c.pick) { const pick = ({ game, x, y, z }) => pickCrop(game, x, y, z); d.onUse = pick; d.kitchenUse = pick; }
+    }
+  }
+}
+// bushes and fruit trees: the ripe crop is picked by hand and grows back
+export function pickCrop(game, x, y, z, rng = Math.random) {
+  const id = game.world.get(x, y, z), c = CROP[id]; if (!c?.rule?.pick || c.stage < 3) return false;
+  const pc = CROPS.find(q => q.name === c.kind); if (!pc) return false;
+  drop(game, B[pc.crop], pc.n[0] + Math.floor(rng() * (pc.n[1] - pc.n[0] + 1)), x, y, z);
+  game.world.set(x, y, z, c.base + 1); game.audio?.play?.('pop');
+  return true;
+}
+// growth: the crop's light window (mandrake and nightshade only in the dark, angelica only in full light, faster
+// in holy places), its soil, rich soil helps
+export function menuCropTick(game, x, y, z, id, rng = Math.random) {
+  const w = game.world, c = CROP[id], r = c.rule; if (c.stage >= c.stages - 1) return true;
+  const below = w.get(x, y - 1, z); if (!SOILS[r.soil]?.().has(below)) return true;
+  const L = lightAt(w, x, y, z); if (L < r.light || L > r.maxLight) return true;
+  const rich = below === B.rich_farmland || below === B.rich_soil;
+  let p = growChance(below === B.farmland_wet ? 6 : rich ? 7 : r.soil === 'farmland' ? 2 : 4, r.scale) * (rich ? RICH_SOIL.mult : 1);
+  if (r.holy) { try { if (evilAt(game, x, y, z).holy >= POLARITY.HOLY_MIN) p *= 2; } catch { /* no field */ } }
+  if (rng() < p) w.set(x, y, z, id + 1);
+  return true;
+}
 function addCrops() {
+  addMenuCrops();
   CROP_KINDS.tomatoes = { soil: 'farmland', scale: 0.5, light: 9, bm: 'ages8' };
   CROP_KINDS.onions = { soil: 'farmland', scale: 0.5, light: 9, bm: 'ages8' };
   CROP_KINDS.cabbages = { soil: 'farmland', scale: 0.5, light: 9, bm: 'ages8' };
@@ -62,7 +104,9 @@ const PADDY_GROUND = () => new Set([B.dirt, B.grass, B.farmland, B.farmland_wet,
 export function plantKitchen(game, hit, stack) {
   const d = ITEMS[stack.id], base = d?.kitchenPlants, w = game.world; if (base === undefined || !hit || hit.n?.[1] !== 1) return false;
   const above = w.get(hit.x, hit.y + 1, hit.z);
+  const soil = CROP[base]?.rule?.soil;
   if (CROP[base]?.kind === 'rice') { if (!PADDY_GROUND().has(hit.id) || !(isWater(above) || above === 0 && waterNear(w, hit.x, hit.y + 1, hit.z))) return false; }
+  else if (soil && soil !== 'farmland' && SOILS[soil]) { if (!SOILS[soil]().has(hit.id) || above !== 0) return false; }
   else if (!FARMLANDS().has(hit.id) || above !== 0) return false;
   w.set(hit.x, hit.y + 1, hit.z, base);
   game.audio?.place?.('grass');
@@ -119,7 +163,7 @@ export function potUse({ game, x, y, z, stack }) {
     game.swing = 6; return true;
   }
   const need = POT.containerFor(be);
-  if (be.cooked && ((d?.name === 'bowl' && need === B.bowl) || (!stack && need === null))) {
+  if (be.cooked && ((need !== null && stack?.id === need) || (!stack && need === null))) {
     const out = POT.serve(be, stack ? { id: stack.id, n: 1 } : null);
     if (out) { if (stack && !creative(game)) p.consumeHeld(); giveOrDrop(game, out); game.audio?.play?.('pop'); }
     return true;
@@ -185,7 +229,7 @@ const feastCache = new Map();
 export function feastProfile(fi) {
   if (feastCache.has(fi)) return feastCache.get(fi);
   const f = FEASTS[fi], items = f.ingredients.map(n => ({ id: B[n], n: 1 })).filter(s => s.id !== undefined);
-  const prof = computeProfile(items, { water: f.container ? 1 : 0.0001, kind: 'metal', portions: f.servings, recipe: { key: f.portion, mult: 1.3, effects: f.effects } }).profile;
+  const prof = computeProfile(items, { water: f.container ? 1 : 0.0001, kind: 'metal', portions: f.servings, recipe: { key: f.portion, mult: 1.3, effects: f.effects, soul: f.soul || null } }).profile;
   feastCache.set(fi, prof); return prof;
 }
 export function feastUse({ game, x, y, z, stack }) {
@@ -193,7 +237,9 @@ export function feastUse({ game, x, y, z, stack }) {
   const f = FEASTS[d.feast], p = game.player;
   if (f.container && stack?.id !== B[f.container]) return true;
   if (f.container && !creative(game)) p.consumeHeld();
-  giveOrDrop(game, { id: B[f.portion], n: 1, food: feastProfile(d.feast) });
+  const prof = feastProfile(d.feast);
+  giveOrDrop(game, { id: B[f.portion], n: 1, food: prof });
+  if (f.group) shareFeast(game, x, y, z, prof, f);   // the table shares: pets, followers and folk around it
   w.set(x, y, z, d.feastStage >= f.servings - 1 ? 0 : id + 1);
   game.audio?.play?.('eat');
   return true;
@@ -256,7 +302,8 @@ export function eatStack(game, i, rng = Math.random) {
   const p = game.player, s = p.inv[i], d = s && ITEMS[s.id], prof = profileOf(s); if (!prof) return null;
   const got = applyProfile(p, prof, rng);
   p.tried?.eat?.add(s.id);
-  if (!creative(game)) { if (d.servedIn === 'bowl' && B.bowl !== undefined && s.n <= 1) p.inv[i] = { id: B.bowl, n: 1 }; else if (--s.n <= 0) p.inv[i] = null; if (d.servedIn === 'bowl' && s.n > 1) p.give(B.bowl, 1); }
+  const cont = d.servedIn ? B[d.servedIn] : undefined;   // the bowl, or the flask of a drink
+  if (!creative(game)) { if (cont !== undefined && s.n <= 1) p.inv[i] = { id: cont, n: 1 }; else if (--s.n <= 0) p.inv[i] = null; if (cont !== undefined && s.n > 1) p.give(cont, 1); }
   game.audio?.play?.('burp'); if (game.ui) game.ui.lastStats = null; game.ui?.refresh?.();
   game.events?.emit?.('eat', s.id);
   return got;
@@ -314,7 +361,7 @@ const potFoodTip = s => {
 function wireItems() {
   for (const d of Object.values(ITEMS)) {
     if (!d) continue;
-    if (d.kitchenFood) Object.assign(d, { onUse: foodOnUse, tintOf: d.plated ? undefined : potFoodTint, tipOf: potFoodTip, ...(d.plated ? {} : { iconOf: s => slushIcon(profileOf(s)) }) });
+    if (d.kitchenFood) Object.assign(d, { onUse: foodOnUse, tintOf: d.plated || d.ownIcon ? undefined : potFoodTint, tipOf: potFoodTip, ...(d.plated || d.ownIcon ? {} : { iconOf: s => slushIcon(profileOf(s)) }) });
     if (d.plated) d.useOnBlock = ({ game, hit, stack }) => !!game.player?.sneak && placeDish(game, hit, stack);
     if (d.kitchenPlants !== undefined && !d.food) d.onUse = ({ game, hit, stack }) => { plantKitchen(game, hit, stack); };
     if (d.kitchenPlants !== undefined && d.food) d.useOnBlock = ({ game, hit, stack }) => plantKitchen(game, hit, stack);
@@ -375,6 +422,7 @@ export function addKitchenRecipes(m) {
   const S = { minced_beef: 'beef_patty', bacon: 'cooked_bacon', ham: 'smoked_ham', chicken_cuts: 'cooked_chicken_cuts', fish_slice: 'cooked_fish_slice', egg: 'fried_egg' };
   for (const [a, b] of Object.entries(S)) if (B[a] !== undefined && m.SMELT[B[a]] === undefined) m.SMELT[B[a]] = B[b];
   if (m.FUEL) { m.FUEL[B.straw] ??= 0.25; m.FUEL[B.rope] ??= 0.25; m.FUEL[B.cutting_board] ??= 1; }
+  addMenuRecipes(m);   // breads, sausages, stations, blessings, the oven and campfire for the new foods
   return true;
 }
 export const loadKitchenRecipes = () => import('../recipes.js').then(m => { addKitchenRecipes(m); return m; });
@@ -386,13 +434,14 @@ export const kitchenSystem = {
     if (id === B.organic_compost) return compostTick(game, x, y, z);
     const c = CROP[id]; if (!c) return false;
     if (c.kind === 'rice') return riceTick(game, x, y, z, id);
+    if (c.rule?.menu) return menuCropTick(game, x, y, z, id);
     if (game.world.get(x, y - 1, z) === B.rich_farmland) return richGrow(game, x, y, z, id);
     if (KITCHEN_CROP_KINDS.includes(c.kind)) return cropTick(game, x, y, z, id);
     return false;
   },
   tick(game) {
     KSTATE.game = game;
-    if (!game._kitchenWrapped) { game._kitchenWrapped = true; wrapForeignItems(); }
+    if (!game._kitchenWrapped) { game._kitchenWrapped = true; wrapForeignItems(); game.events?.on?.('eat', id => { if (!ITEMS[id]?.kitchenFood) onEatItem(game, id); }); }
     tickFoodEffects(game.player);
     tickEat(game);
     tickSkillet(game);
@@ -401,7 +450,7 @@ export const kitchenSystem = {
 let installed = false;
 export function install() {
   if (installed) return; installed = true;
-  addCrops(); wireItems(); wireBlocks();
+  addCrops(); wireItems(); wireBlocks(); wirePreserves(); installPowers(); installWorldFood();
   const i = SYSTEMS.findIndex(s => s.name === 'kitchen'); if (i >= 0) SYSTEMS.splice(i, 1);
   SYSTEMS.unshift(kitchenSystem);
   for (const r of POT_RECIPES) POT.FOOD_ITEM[r.key] = B[r.key];

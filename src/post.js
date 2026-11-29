@@ -237,7 +237,10 @@ void main(){
     // skin and wood (warm oranges: r > g > b, g about 0.45-0.85 of r) keep a gentler saturation: deep greens, golds, blues
     // and reds pop, the arm and the planks never turn orange
     float og = mx > 1e-4 ? c.g / mx : 0.0, orangeK = step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.35, 0.5, og) * (1.0 - smoothstep(0.78, 0.9, og)) * smoothstep(0.15, 0.35, s0);
-    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0)) * (1.0 - 0.22 * orangeK)), 0.0, 1.0);   // (night: no extra saturation on top of the cinematic 1.36 / vib 0.85 - leaves went neon; the chroma keep and the night S carry it) (AgX's toe greys them)
+    // foliage greens (green the strongest, red over blue: grass, leaves) keep a gentler saturation too: the boost turned the
+    // new deep greens lime (tree builder / Leif 2026-11-29: "deep natural greens")
+    float rg = mx > 1e-4 ? c.r / mx : 0.0, limeK = step(c.r, c.g) * step(c.b, c.g) * step(c.b, c.r) * smoothstep(0.3, 0.5, rg) * smoothstep(0.15, 0.35, s0);
+    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0)) * (1.0 - 0.22 * orangeK) * (1.0 - 0.2 * limeK)), 0.0, 1.0);   // (night: no extra saturation on top of the cinematic 1.36 / vib 0.85 - leaves went neon; the chroma keep and the night S carry it) (AgX's toe greys them)
     c = (c + lift * (1.0 - c)) * gain;
     c += nightG * vec3(0.0007, 0.0006, 0.0019) * (1.0 - c); }   // night blacks: deep, with a hint of blue-violet (~sRGB 9, 8, 15)
   // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
@@ -264,7 +267,8 @@ export function gradeJS(c, u) {
   const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, mx = Math.max(...c), s0 = mx > 1e-4 ? (mx - Math.min(...c)) / mx : 0;
   const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, og = mx > 1e-4 ? c[1] / mx : 0;
   const orangeK = (c[2] <= c[1] && c[1] <= c[0] ? 1 : 0) * sm(0.35, 0.5, og) * (1 - sm(0.78, 0.9, og)) * sm(0.15, 0.35, s0);
-  const kv = v('sat') * (1 + ((u.vib ? v('vib') : 0)) * (1 - s0) * (1 - s0)) * (1 - 0.22 * orangeK), nb = [0.0007, 0.0006, 0.0019];
+  const rg = mx > 1e-4 ? c[0] / mx : 0, limeK = (c[0] <= c[1] && c[2] <= c[1] && c[2] <= c[0] ? 1 : 0) * sm(0.3, 0.5, rg) * sm(0.15, 0.35, s0);
+  const kv = v('sat') * (1 + ((u.vib ? v('vib') : 0)) * (1 - s0) * (1 - s0)) * (1 - 0.22 * orangeK) * (1 - 0.2 * limeK), nb = [0.0007, 0.0006, 0.0019];
   c = c.map((x, i) => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)), z = (y + v('lift') * (1 - y)) * v('gain'); return z + ng * nb[i] * (1 - z); });
   return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
 }

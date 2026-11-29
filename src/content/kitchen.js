@@ -101,11 +101,11 @@ for (const [n, f] of Object.entries(ART)) P('item_' + n, f);
 export const POT_FOODS = ['slush', 'stew', 'soup', 'broth', 'porridge', 'mash', 'char'];
 export const DRY_ART = new Set(Object.keys(DISH_ART));   // dishes with their own plated icon (the stack tint/bowl icon is skipped)
 for (const [n, f] of Object.entries(DISH_ART)) P('item_' + n, f);
-const potFoodNames = [...POT_FOODS.map(n => 'kitchen_' + n), ...POT_RECIPES.map(r => r.key), ...FEASTS.map(f => f.portion)];
+const potFoodNames = [...POT_FOODS.map(n => 'kitchen_' + n), ...POT_RECIPES.filter(r => !r.menu).map(r => r.key), ...FEASTS.filter(f => !f.menu).map(f => f.portion)];   // the menu paints its own (src/kitchen/menureg.js)
 for (const n of potFoodNames) if (!DRY_ART.has(n)) addPainter('item_' + n, bowlPainter(BOWL_FILL[n]));
 
 // placed single-serve dishes (30260+): one plate block per plated dish; a block entity keeps the stack (profile included)
-export const PLATED_DISHES = [...POT_RECIPES.filter(r => DRY_ART.has(r.key)).map(r => r.key), ...FEASTS.filter(f => DRY_ART.has(f.portion)).map(f => f.portion)];
+export const PLATED_DISHES = [...POT_RECIPES.filter(r => !r.menu && DRY_ART.has(r.key)).map(r => r.key), ...FEASTS.filter(f => !f.menu && DRY_ART.has(f.portion)).map(f => f.portion)];
 PLATED_DISHES.forEach((n, i) => R(30260 + i, 'placed_' + n, { ...noLog, orient: false, tex: { top: 'item_' + n, side: 'kboard_side', bottom: 'kboard_side' }, shape: 'boxes', boxes: [[2, 0, 2, 14, 3, 14]], hardness: 0.3, sound: 'wool', drop: 0, ui: 'kitchen_plate', placedDish: n, hidden: true, display: 'Served ' + n.replace(/_/g, ' ') }));
 
 // ---------------------------------------------------------------- items (1800-1999)
@@ -143,10 +143,12 @@ I(1829, 'wooden_spoon', { durability: 64, display: 'Wooden Spoon' });
 const FOOD = { maxStack: 1, kitchenFood: true, servedIn: 'bowl' };
 const PLATED = n => DRY_ART.has(n) ? { plated: true } : {};
 POT_FOODS.forEach((n, i) => I(1840 + i, 'kitchen_' + n, { ...FOOD, display: n[0].toUpperCase() + n.slice(1) }));
-POT_RECIPES.forEach((r, i) => I(i < 13 ? 1860 + i : 1900 + i - 13, r.key, { ...FOOD, servedIn: r.container === null ? null : 'bowl', maxStack: r.container === null ? 1 : 1, kitchenRecipe: r.key, ...PLATED(r.key), ...(r.dry ? { dry: true } : {}) }));
-FEASTS.forEach((f, i) => I(i < 4 ? 1890 + i : 1960 + i - 4, f.portion, { ...FOOD, servedIn: f.container ? 'bowl' : null, feastPortion: f.name, ...PLATED(f.portion) }));
+POT_RECIPES.forEach((r, i) => r.menu || I(i < 13 ? 1860 + i : 1900 + i - 13, r.key, { ...FOOD, servedIn: r.container === null ? null : 'bowl', maxStack: r.container === null ? 1 : 1, kitchenRecipe: r.key, ...PLATED(r.key), ...(r.dry ? { dry: true } : {}) }));
+FEASTS.forEach((f, i) => f.menu || I(i < 4 ? 1890 + i : 1960 + i - 4, f.portion, { ...FOOD, servedIn: f.container ? 'bowl' : null, feastPortion: f.name, ...PLATED(f.portion) }));
 export const KITCHEN_IDS = { blocks: [256, 299], items: [1800, 1999] };
 
 // behaviour (node-safe): handlers, block entities, systems, screens
 import { install } from '../kitchen/install.js';
+import { registerMenu } from '../kitchen/menureg.js';
+registerMenu();   // the pantry and the menu (blocks 36000-36259, items 36400-36839)
 install();
