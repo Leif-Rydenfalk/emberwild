@@ -17,16 +17,17 @@ const REMOTE = process.env.DEBSHOT_REMOTE === '1';
 const ARGV = process.argv.slice(2);
 if (!REMOTE && ARGV[0] === '--install') { await (await import('./ewrender/client.mjs')).install(); process.exit(0); }
 let [specPath, outDir, url = 'local'] = ARGV.filter((a) => a !== '--cold');
-if (!specPath || !outDir) { console.error('usage: node tools/debshot.mjs [--cold] <spec.json> <outDir> [url]   |   node tools/debshot.mjs --install'); process.exit(2); }
+if (!specPath || !outDir) { console.error('usage: node tools/debshot.mjs <spec.json> <outDir> [url]   |   node tools/debshot.mjs --install'); process.exit(2); }
 
-// Warm path (default): the ew-render service on debian (tools/ewrender/daemon.mjs) keeps the game booted in a GPU
-// Chrome; this rsyncs the tree's changed files and POSTs the spec: ~0.5 s for a shot where the page already is.
-// --cold, DEBSHOT_COLD=1 or a DEBSHOT_LOCK lane (the publisher's boot gate shoots a release URL from a cold boot)
-// take the old path below; so does any run the service cannot take (unreachable, watchdog, dead Chrome).
-const COLD = ARGV.includes('--cold') || process.env.DEBSHOT_COLD === '1' || !!process.env.DEBSHOT_LOCK;
+// Builders always go warm: the ew-render service on debian (tools/ewrender/daemon.mjs) keeps the game booted in a GPU
+// Chrome; this rsyncs the tree's changed files into its mirror and POSTs the spec. Only a DEBSHOT_LOCK lane (the
+// publisher's boot gate, shooting a release URL from a cold boot) takes the cold path below. --cold and DEBSHOT_COLD are
+// ignored (lead 2026-11-29: cold runs from every builder at once overloaded debian). No fallback: when the service is
+// busy, low on memory or unreachable the run says so and exits non-zero (try again in a minute).
+const COLD = !!process.env.DEBSHOT_LOCK;
 if (!REMOTE && !COLD) {
-  if (await (await import('./ewrender/client.mjs')).warm(specPath, outDir, url)) process.exit(0);
-  console.error('debshot: falling back to a cold run');
+  if (ARGV.includes('--cold') || process.env.DEBSHOT_COLD === '1') console.error('debshot: --cold is gate-only now; running warm');
+  process.exit(await (await import('./ewrender/client.mjs')).warm(specPath, outDir, url));
 }
 
 if (!REMOTE) {
@@ -38,16 +39,18 @@ if (!REMOTE) {
   const ssh = (cmd, opts = {}) => execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', HOST, cmd], { stdio: ['ignore', 'pipe', 'inherit'], timeout: 1800000, ...opts }).toString();
   ssh(`mkdir -p ~/${run} ~/ewshot/tree`);
   if (url === 'local') {   // a production bundle of the working tree (one main.js instead of ~500 modules: boots in seconds)
-    const root = path.resolve(new URL('..', import.meta.url).pathname), tag = `shot-${process.pid}`;
-    execFileSync('npm', ['run', 'iter'], { cwd: root, env: { ...process.env, V: tag }, stdio: ['ignore', 'ignore', 'inherit'], timeout: 600000 });
-    try {
-      execFileSync('rsync', ['-azL', '--delete', path.join(root, '_iter', tag) + '/', `${HOST}:${run}/tree/`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
-      execFileSync('rsync', ['-az', '--delete', path.join(root, 'assets') + '/', `${HOST}:${run}/tree/assets/`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
-    } finally { fs.rmSync(path.join(root, '_iter', tag), { recursive: true, force: true }); }
+    // one shared bundle for every builder, rebuilt at most every 3 min under a lock: seven runs each building their own
+    // bundle at once helped drive ops-1 into swap thrash (2026-11-29, load 228). DEBSHOT_FRESH=1 forces a rebuild.
+    const root = path.resolve(new URL('..', import.meta.url).pathname), shared = path.join(root, '_iter', 'shot-shared');
+    execFileSync('flock', [path.join(root, '_iter', '.shot-build.lock'), 'sh', '-c',
+      `s=${shared}/version.txt; if [ "$DEBSHOT_FRESH" = 1 ] || [ ! -f "$s" ] || [ $(( $(date +%s) - $(stat -c %Y "$s") )) -gt 180 ]; then rm -rf ${shared} && V=shot-shared nice -n 19 npm run iter >/dev/null && date > "$s"; fi`],
+      { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], timeout: 900000 });
+    execFileSync('rsync', ['-azL', '--delete', shared + '/', `${HOST}:${run}/tree/`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
+    execFileSync('rsync', ['-az', '--delete', path.join(root, 'assets') + '/', `${HOST}:${run}/tree/assets/`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
   }
   execFileSync('scp', ['-q', new URL(import.meta.url).pathname, specPath, `${HOST}:${run}/`]);
   // the remote run streams straight to this terminal (a page error repeated every frame once overflowed execFileSync's buffer)
-  execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', HOST, `cd ~/ewshot && find ~/ewshot -maxdepth 1 -name 'run-*' -mmin +120 -exec rm -rf {} + 2>/dev/null; L1=${process.env.DEBSHOT_LOCK || "$HOME/ewshot/.lock"}; RUN() { env DEBSHOT_REMOTE=1 DEBSHOT_TREE=$HOME/${run}/tree nice -n 10 node ~/${run}/debshot.mjs ~/${run}/${path.basename(specPath)} ~/${run}/out '${url}'; }; flock -n -E 75 $L1 bash -c "$(declare -f RUN); RUN"; r=$?; if [ $r = 75 ]; then flock -n -E 75 $L1.2 bash -c "$(declare -f RUN); RUN"; r=$?; [ $r = 75 ] && flock $L1 bash -c "$(declare -f RUN); RUN"; fi`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
+  execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=15', HOST, `cd ~/ewshot && find ~/ewshot -maxdepth 1 -name 'run-*' -mmin +30 -exec rm -rf {} + 2>/dev/null; L1=${process.env.DEBSHOT_LOCK || "$HOME/ewshot/.lock"}; RUN() { env DEBSHOT_REMOTE=1 DEBSHOT_TREE=$HOME/${run}/tree nice -n 10 node ~/${run}/debshot.mjs ~/${run}/${path.basename(specPath)} ~/${run}/out '${url}'; }; flock -n -E 75 $L1 bash -c "$(declare -f RUN); RUN"; r=$?; if [ $r = 75 ]; then flock -n -E 75 $L1.2 bash -c "$(declare -f RUN); RUN"; r=$?; [ $r = 75 ] && flock $L1 bash -c "$(declare -f RUN); RUN"; fi`], { stdio: ['ignore', 'inherit', 'inherit'], timeout: 1800000 });
   fs.mkdirSync(outDir, { recursive: true });
   execFileSync('scp', ['-q', '-r', `${HOST}:${run}/out/.`, outDir]);
   ssh(`rm -rf ~/${run}`);

@@ -25,6 +25,7 @@ export class FarStructs {
   }
   get pending() { return this.draw.stage; }
   reset() {
+    for (const s of this.sites.values()) this.draw.dispose(s.meshes);
     this.sites.clear(); this.quads = 0; this.grid.clear(); this.lastWant = null;
   }
   // what the worker should preload: sent when the player moved a good way or turned (worker 0 does structure work)

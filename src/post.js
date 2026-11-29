@@ -150,7 +150,7 @@ const GRADE = {
     tDiffuse: { value: null }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, sunOn: { value: 0 }, sunTint: { value: new THREE.Color(1, 0.85, 0.6) },
     shafts: { value: 0.25 }, warm: { value: new THREE.Color(1, 1, 1) }, cool: { value: new THREE.Color(1, 1, 1) }, wb: { value: new THREE.Color(1, 1, 1) },
     vignette: { value: 0.22 }, aspect: { value: 1.7 }, underwater: { value: 0 }, exposure: { value: 0.42 },
-    sat: { value: 1.07 }, vib: { value: 0.0 }, film: { value: 0.5 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
+    sat: { value: 1.07 }, vib: { value: 0.0 }, nightG: { value: 0 }, chromaK: { value: 0 }, film: { value: 0.5 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
     tBloom: { value: null }, bloomOn: { value: 0 }, bloomTs: { value: new THREE.Vector2(1, 1) }, rays: { value: 12 },   // bloomTs: the glow's texel size (Glow.texel)
     portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
     uwT: { value: 0 }, drip: { value: 0 }, dripSeed: { value: 0 },   // water builder: eased under-water amount; drops running down the lens after surfacing (0..1, decays)
@@ -158,7 +158,7 @@ const GRADE = {
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 bloomTs; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
-uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed;
+uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK;
 uniform vec3 sunTint, warm, cool, wb;
 ${BICUBIC_GLSL}
 varying vec2 vUv;
@@ -214,11 +214,24 @@ void main(){
   // display-linear light: contrast about middle grey, saturation, lift (the look preset x the player's sliders)
   // vibrance (art direction, README "Look"): muted colours gain more saturation than already vivid ones, so greys and
   // stone pick up colour depth while lime grass and orange sunsets do not go neon
-  c = ewGradeP(ewTone(c), 1.0, con, 0.0);
+  // night builder (Leif 2026-11-29: "lighting things at night ... look very bad because of low contrast and badly saturated
+  // colors"). Chroma keep: AgX greys saturated light (a torch pool at radiance 1.5 came out (219, 188, 139), orange-grey);
+  // blend toward a ratio-preserving tone of the brightest channel, fading out in the shoulder so light cores still roll to
+  // white. chromaK: a little by day, most at night (Post.update)
+  vec3 tm = ewTone(c);
+  if (chromaK > 0.001) { float m = max(c.r, max(c.g, c.b)), tmm = ewTone(vec3(m)).g;
+    tm = mix(tm, c / max(m, 1e-6) * tmm, chromaK * (1.0 - smoothstep(0.55, 0.92, tmm))); }
+  c = ewGradeP(tm, 1.0, con, 0.0);
+  // night curve: a bounded S on the encoded luminance about a low pivot (sRGB ~0.13, under moonlit tops): moonlit tops and edges lift out of
+  // the dark, shade sinks, highlights never clip; the colour rides along (ratio), so hue and chroma hold
+  if (nightG > 0.001) { float l0 = max(dot(c, vec3(0.2126, 0.7152, 0.0722)), 1e-6), e = pow(l0, 1.0 / 2.2), pv = 0.13, a = 1.0 + 0.32 * nightG;
+    float e2 = e < pv ? pv * pow(e / pv, 1.0 + 0.45 * (a - 1.0)) : 1.0 - (1.0 - pv) * pow((1.0 - e) / (1.0 - pv), a);   // gentler below the pivot: AgX's toe already sinks the shade
+    c *= pow(e2, 2.2) / l0; c = min(c, vec3(1.0)); }
   { float mx = max(c.r, max(c.g, c.b)), s0 = mx > 1e-4 ? (mx - min(c.r, min(c.g, c.b))) / mx : 0.0;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);
-    c = (c + lift * (1.0 - c)) * gain; }
+    c = clamp(mix(vec3(l), c, sat * (1.0 + 0.16 * nightG) * (1.0 + (vib + 0.45 * nightG) * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // night: richer colour in the moonlit and torch-lit parts (AgX's toe greys them)
+    c = (c + lift * (1.0 - c)) * gain;
+    c += nightG * vec3(0.0007, 0.0006, 0.0019) * (1.0 - c); }   // night blacks: deep, with a hint of blue-violet (~sRGB 9, 8, 15)
   // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
   if (film > 0.001) { float fl = dot(c, vec3(0.2126, 0.7152, 0.0722)); c *= mix(vec3(1.0), mix(vec3(0.96, 1.0, 1.04), vec3(1.04, 1.0, 0.93), smoothstep(0.04, 0.55, fl)), film * 0.7); }
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
@@ -233,11 +246,16 @@ export function gradeJS(c, u) {
   c = [c[0] * e * wb.r, c[1] * e * wb.g, c[2] * e * wb.b];
   const L = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, t = Math.min(1, Math.max(0, (L - 0.03) / 0.47)), k = t * t * (3 - 2 * t);
   c = [c[0] * (o.r + (w.r - o.r) * k), c[1] * (o.g + (w.g - o.g) * k), c[2] * (o.b + (w.b - o.b) * k)];
-  c = agxJS(c);
-  c = c.map(x => Math.min(1, 0.18 * Math.pow(Math.max(0, x) / 0.18, v('con'))));
+  const ck = u.chromaK ? v('chromaK') : 0, ng = u.nightG ? v('nightG') : 0;
+  let tm = agxJS(c);
+  if (ck > 0.001) { const m = Math.max(...c, 1e-6), tmm = agxJS([m, m, m])[1], q = Math.min(1, Math.max(0, (tmm - 0.55) / 0.37)), w = ck * (1 - q * q * (3 - 2 * q));
+    tm = tm.map((x, i) => x + (c[i] / m * tmm - x) * w); }
+  c = tm.map(x => Math.min(1, 0.18 * Math.pow(Math.max(0, x) / 0.18, v('con'))));
+  if (ng > 0.001) { const l0 = Math.max(1e-6, c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722), e = Math.pow(l0, 1 / 2.2), pv = 0.13, a = 1 + 0.32 * ng;
+    const e2 = e < pv ? pv * Math.pow(e / pv, 1 + 0.45 * (a - 1)) : 1 - (1 - pv) * Math.pow((1 - e) / (1 - pv), a); c = c.map(x => Math.min(1, x * Math.pow(e2, 2.2) / l0)); }
   const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, mx = Math.max(...c), s0 = mx > 1e-4 ? (mx - Math.min(...c)) / mx : 0;
-  const kv = v('sat') * (1 + (u.vib ? v('vib') : 0) * (1 - s0) * (1 - s0));
-  c = c.map(x => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)); return (y + v('lift') * (1 - y)) * v('gain'); });
+  const kv = v('sat') * (1 + 0.16 * ng) * (1 + ((u.vib ? v('vib') : 0) + 0.45 * ng) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
+  c = c.map((x, i) => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)), z = (y + v('lift') * (1 - y)) * v('gain'); return z + ng * nb[i] * (1 - z); });
   return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
 }
 // JS mirror of TONE_GLSL ewTone (AgX): exposed linear radiance -> display-linear
@@ -308,10 +326,14 @@ export class Post {
     if (sunTint) u.sunTint.value.copy(sunTint);
     // realms keep their own mood through sky, fog and ambient light; the grade stays neutral there
     const dusk = dim === 0 && sunDir.y > -0.3 ? Math.max(0, 1 - Math.abs(sunDir.y) * 4) : 0;
-    const night = dim === 0 ? Math.max(0, Math.min(1, (0.5 - daylight) / 0.3)) : 0;
+    const night = dim === 0 ? Math.max(0, Math.min(1, (0.5 - daylight) / 0.25)) : 0;   // daylight floors at 0.25 (sky.js): full night there
     const L = LOOKS[this.look] || LOOKS.cinematic;
-    u.warm.value.setRGB(L.hi[0] * (1 + 0.03 * dusk), L.hi[1], L.hi[2] * (1 - 0.04 * dusk));   // art director: the sky already paints dusk gold; the grade only nudges it
-    u.cool.value.setRGB(L.lo[0] * (1 - 0.02 * night), L.lo[1], L.lo[2] * (1 + 0.03 * night));
+    u.warm.value.setRGB(L.hi[0] * (1 + 0.03 * dusk + 0.03 * night), L.hi[1], L.hi[2] * (1 - 0.04 * dusk - 0.05 * night));   // art director: the sky already paints dusk gold; the grade only nudges it. Night: torch pools a touch warmer (complementary to the cool dark)
+    u.cool.value.setRGB(L.lo[0] * (1 - 0.04 * night), L.lo[1] * (1 - 0.03 * night), L.lo[2] * (1 + 0.08 * night));   // night shade: deep blue-violet
+    // night builder: the per-hour grade. nightG eases in through dusk (smoothstep of the night amount: no step at the
+    // blue hour), chromaK keeps colour in saturated light (a little by day, most at night)
+    const ng = night * night * (3 - 2 * night);
+    u.nightG.value = this.nightGrade === false ? 0 : ng; u.chromaK.value = this.nightGrade === false ? 0 : 0.12 + 0.43 * ng;
   }
 }
 

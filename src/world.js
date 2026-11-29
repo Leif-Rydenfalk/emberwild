@@ -137,6 +137,7 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
 }   // cloud shadows: the sky.js cloud mask projected along the key light
 uniform float grassR;
 uniform sampler2D plantTex; uniform float plantS, plantR;   // the particle plant field (grassfield.js): its columns' cross plants are drawn there
+uniform sampler2D leafCov; uniform float leafFR;   // the particle leaf field (leaffield.js): leaf faces in its covered chunk columns are drawn there
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
 // with a depth-aware 2x2 lookup so block edges stay crisp
 uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
@@ -244,6 +245,57 @@ float hash1(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.545
 const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
 vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, skyTop, pow(t, 0.7)) + fogSun * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35; }
+#ifdef WATERONLY
+// screen copy (water builder, Leif 2026-11-29: "water reflection and a lot better texture and transparency"): World.grabScene
+// copies the opaque scene's colour + depth once a frame right before the first water draw (one blit). Water then
+// refracts the real floor through the waves, absorbs along the real path length (Beer-Lambert), foams where anything
+// meets it, and mirrors what is on screen (screen-space reflections); the voxel ray covers what is off screen and the
+// baked sky (skyPr: sky.js skyRT, equirect radiance, clouds) everything beyond
+uniform sampler2D sceneCol, skyPr; uniform highp sampler2D sceneDep; uniform float sceneOn, skyPrOn; uniform vec2 sceneRes;
+uniform mat4 projectionMatrix;
+float eyeZ(float d){ return projectionMatrix[3][2] / ((d * 2.0 - 1.0) + projectionMatrix[2][2]); }   // depth -> view distance along -z
+vec2 toUV(vec3 v){ vec4 c = projectionMatrix * vec4(v, 1.0); return c.xy / c.w * 0.5 + 0.5; }
+bool offUV(vec2 u){ return any(lessThan(u, vec2(0.0))) || any(greaterThan(u, vec2(1.0))); }
+vec3 skyProbe(vec3 d){
+  if (skyPrOn < 0.5) return skyAtW(d);
+  return texture2D(skyPr, vec2(atan(d.z, d.x) / 6.2832 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.1416 + 0.5)).rgb;
+}
+// screen-space reflection: march the reflected ray (view space) in growing steps against the copied depth, refine the
+// crossing by bisection; rgb = the copied colour there (already lit, fogged, in output space), a = hit x edge fade
+vec4 ssrTrace(vec3 pv, vec3 rv, float t0, int n){
+  float t = t0, tp = 0.0;
+  for (int i = 0; i < 22; i++) {
+    if (i >= n) break;
+    vec3 q = pv + rv * t;
+    if (q.z > -0.1) break;
+    vec2 u = toUV(q);
+    if (offUV(u)) break;
+    float d = texture2D(sceneDep, u).r;
+    float sz = eyeZ(d), rz = -q.z;
+    if (d < 0.99999 && rz > sz) {
+      if (rz - sz < (t - tp) * 1.2 + 0.35) {
+        float a = tp, b = t;
+        for (int k = 0; k < 4; k++) { float m = (a + b) * 0.5; vec3 qm = pv + rv * m; if (-qm.z > eyeZ(texture2D(sceneDep, toUV(qm)).r)) b = m; else a = m; }
+        u = toUV(pv + rv * b);
+        vec2 e = smoothstep(0.0, 0.05, u) * smoothstep(1.0, 0.95, u);
+        return vec4(texture2D(sceneCol, u).rgb, e.x * e.y);
+      }
+    }
+    tp = t; t *= 1.3;
+  }
+  return vec4(0.0);
+}
+// the sky as the camera sees it in direction rv (view space): sky pixels on screen carry the clouds, sun and moon
+vec4 screenSky(vec3 rv){
+  if (rv.z > -0.02) return vec4(0.0);
+  vec2 u = toUV(rv * 1000.0);
+  if (offUV(u) || texture2D(sceneDep, u).r < 0.99999) return vec4(0.0);
+  vec2 e = smoothstep(0.0, 0.08, u) * smoothstep(1.0, 0.92, u);
+  return vec4(texture2D(sceneCol, u).rgb, e.x * e.y);
+}
+// vibrance + fog + output for one water layer (the copy path composes its layers itself, alpha 1)
+vec3 wFin(vec3 x, vec3 fc, float f){ float l = dot(x, vec3(0.299, 0.587, 0.114)); return ewOut(mix(mix(vec3(l), x, vibrance), fc, f)); }
+#endif
 uniform sampler2D tintMap;   // rows 0..1023 grass/foliage tint, 1024.. biome water tint (worker.js tintGrid)
 varying vec2 vUv; varying vec4 vLt; varying float vFog; varying vec3 vWorld; varying float vSh; varying float vAn; varying vec2 vWater;
 #ifdef LV
@@ -513,6 +565,11 @@ void main() {
     bool cov = (q0.r + q0.g > 0.0 && cyP >= sb && cyP < sb + mod(q0.b, 16.0)) || (q2.r + q2.g > 0.0 && cyP <= ha && cyP > ha - q2.b);
     if (cov && bayer4(gl_FragCoord.xy) > smoothstep(plantR * 0.8, plantR, vFog)) discard;
   }
+  // leaf blocks the particle leaf field (leaffield.js) draws: their cube faces are not drawn here within leafFR in the chunk
+  // columns it covers (leafCov, 8 x 8 toroidal chunk slots); the outer 20% of the range cross-fades by the same dither
+  if (leafFR > 0.0 && tiled && (flags & 8) != 0 && vFog < leafFR) {
+    if (texelFetch(leafCov, ivec2(mod(floor(cellB.xz / 16.0), 8.0)), 0).r > 0.5 && bayer4(gl_FragCoord.xy) > smoothstep(leafFR * 0.8, leafFR, vFog)) discard;
+  }
 #endif
 #endif
 #ifdef DEPTHONLY
@@ -769,6 +826,10 @@ void main() {
     if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * ewN1(time * 0.22 + vWorld.y * 0.45, fs)); }   // restrained: a soft glow, slow
   }
   float alpha = t.a * alphaMul;
+  // the screen-copy water layers (WATERONLY + World.grabScene; composed at the end): back = the refracted floor,
+  // wT = its transmittance through the water, body / foam / reflection on top; wS = screen-space hit (output space)
+  bool wCP = false; vec3 wBack = vec3(0.0), wT = vec3(1.0), wBody = vec3(0.0), wFoamC = vec3(0.0), wRefl = vec3(0.0), wGlint = vec3(0.0);
+  float wFoam = 0.0, wW = 0.0; vec4 wS = vec4(0.0);
   // ---- water surface (water builder): waves, foam, Fresnel sky + sun glint, flow; from below Snell's window ----
   if (an > 1.5 && an < 2.5 && abs(Nf.y) > 0.3) {
     vec3 Nu = Nf.y < 0.0 ? -Nf : Nf;   // Nf faces the camera; the surface normal here always points up
@@ -780,13 +841,46 @@ void main() {
     // pixel water (Leif: "all rendering needs to be pixelated and look voxel"): the wave field is read at the 1/16-block
     // texel centre, so ripples, glints, foam and reflections break into texels like the blocks around them
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0 + 1.0 / 32.0;
-    vec2 sl = waveSlope(wq, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
+    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope);
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
     // the wave slope shades the surface itself a little (crests toward the sun brighten, troughs darken), which reads as
     // the refracted floor wobbling under the waves without a scene copy
     c *= 1.0 + dot(wv0.xz, keyDir.xz) * 0.35 * sunVis + (wv0.y - 1.0) * 1.2;
+    // pixel-art surface texture: the wave crests pass as lighter texel streaks (they catch the sky), the troughs a
+    // shade darker - the classic two-tone water tile, but moving with the real wave field
+    float crest = dot(ws, vec2(0.8, 0.6)) + (hash1(floor(vWorld.xz * 16.0)) - 0.5) * 0.35;
+    float ripA = step(0.95, crest) * 0.16 + step(1.35, crest) * 0.12;
+    c *= 1.0 - step(crest, -1.0) * 0.12;
+    float thick = 0.0;
+#ifdef WATERONLY
+    wCP = sceneOn > 0.5 && cameraPosition.y > vWorld.y && Nu.y > 0.9;
+    if (wCP) {
+      // the floor through the water (screen copy): depth at the texel centre, so the path length - and with it the
+      // colour, the clarity and the foam ring - steps in 1/16 texels like the blocks around it
+      vec3 sv = (viewMatrix * vec4(vWorld, 1.0)).xyz; float sEye = -sv.z;
+      vec2 suv = gl_FragCoord.xy / sceneRes;
+      vec3 tv = (viewMatrix * vec4(wq.x, vWorld.y, wq.y, 1.0)).xyz; vec2 tuv = toUV(tv);
+      float bz = offUV(tuv) ? 0.0 : eyeZ(texture2D(sceneDep, tuv).r);
+      if (bz < -tv.z - 0.02) { bz = eyeZ(texture2D(sceneDep, suv).r); tv = sv; }   // the texel centre lands on something in front
+      thick = clamp(bz + tv.z, 0.0, 400.0) * length(tv) / max(-tv.z, 1e-3);      // path length through the water
+      // refraction: the floor shifts with this texel's wave normal (texel-blocky, pixel water), more through thicker water;
+      // a shifted sample that lands on something above the surface keeps the straight view (no leaking shore into the water)
+      vec2 off = (mat3(viewMatrix) * vec3(wn.x, 0.0, wn.z)).xy * min(thick, 3.0) * 0.55 * projectionMatrix[1][1] / max(sEye, 1.0);
+      vec2 ruv = clamp(suv + off, vec2(0.0), vec2(1.0));
+      if (eyeZ(texture2D(sceneDep, ruv).r) < sEye) ruv = suv;
+      wBack = texture2D(sceneCol, ruv).rgb;
+      // Beer-Lambert along the real path: red dies first, then green; a block of water is clear, five are teal, fifteen navy
+      wT = exp(-vec3(0.46, 0.15, 0.085) * thick);
+      wBody = c;
+      // foam where anything meets the water - the shore, a post, a boat, a leg - as a breathing ring of texels
+      float vd = thick * abs(Vd.y), th = hash1(floor(vWorld.xz * 16.0) + 0.5);
+      float ring = 1.0 - smoothstep(0.03, 0.16 + 0.07 * sin(time * 1.4 + th * 6.2832), vd);
+      wFoam = step(th * 0.8 + 0.1, ring) * 0.85;
+      wFoamC = (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis * 0.8 + ambient) * 0.9;
+    }
+#endif
     if ((vWater.x < 0.35 || slope > 0.0)) {
       // shore foam: lines rolling in toward the beach over the wave field, a wet white line at the sand; whitewater
       // where the surface slopes (rapids, falls); all lit like a white surface
@@ -798,6 +892,7 @@ void main() {
       float foam = clamp(band * 0.7 + edge + white, 0.0, 1.0);
       vec3 foamC = (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis * 0.8 + ambient) * 0.9;
       c = mix(c, foamC, foam * 0.85); alpha = mix(alpha, 1.0, foam * 0.9);
+      wFoam = max(wFoam, foam * 0.85); wFoamC = foamC;
     }
     if (cameraPosition.y > vWorld.y) {
       // from above: Fresnel reflection of the dome and a sun glint path whose width follows the roughness
@@ -805,20 +900,41 @@ void main() {
       vec3 nR = wn;
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
       float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
+      fr = min(1.0, fr + ripA);   // the crest texels catch the sky
+#ifdef WATERONLY
+      vec3 refl = skyProbe(R) * mix(0.12, 1.0, skyV);   // the baked sky (clouds) beyond everything
+      vec3 rv = mat3(viewMatrix) * R;
+      // screen-space reflection first: shores, trees, houses and castles exactly as on screen, broken by the ripples
+      if (wCP && reflOn > 0.5) wS = ssrTrace((viewMatrix * vec4(wq.x, vWorld.y + 0.02, wq.y, 1.0)).xyz, rv, 0.12 + vFog * 0.012, QT > 0.5 ? (vFog < 64.0 ? 20 : 14) : 10);
+#else
       vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV);
+#endif
       if (reflOn > 0.5) {
         vec3 H = normalize(keyDir - Vd);
         float spec = pow(max(dot(wn, H), 0.0), mix(900.0, 140.0, rough)) * mix(45.0, 12.0, rough);
-        refl += keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
+        // sparkles: single texels in the sun's path flash and die (5 a second, each texel its own phase)
+        vec2 tid = floor(vWorld.xz * 16.0);
+        float tw = hash1(tid * 0.731 + floor(time * 5.0 + hash1(tid) * 5.0) * 0.137);
+        spec += step(0.975, tw) * pow(max(dot(R, keyDir), 0.0), 24.0) * 9.0;
+        vec3 gl = keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
+        refl += gl; wGlint = gl;
+        float trA = 0.0;
         // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
-        if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(36.0, 48.0, vFog))); }   // traced at low resolution (shadows.js REFL_F)
-        else if (voxOn > 0.5 && QT > 0.5 && vFog < 56.0) {
+        if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); trA = tr.a * (1.0 - smoothstep(36.0, 48.0, vFog)); refl = mix(refl, tr.rgb, trA); }   // traced at low resolution (shadows.js REFL_F)
+        else if (voxOn > 0.5 && QT > 0.5 && vFog < 56.0 && wS.a < 0.98) {
           // the one look: the reflected ray marched through the voxel volume per pixel from the texel-snapped surface
-          // point: shores, trees and houses mirror as blocks (pixel, voxel-true), sky where it escapes
+          // point: shores, trees and houses mirror as blocks (pixel, voxel-true), sky where it escapes (off-screen fallback
+          // of the screen-space reflection)
           vec4 tr = traceReflN(vec3(wq.x, vWorld.y + 0.06, wq.y), R, vFog < 24.0 ? 24 : 14);
-          refl = mix(refl, tr.rgb * mix(0.35, 1.0, skyV), tr.a * (1.0 - smoothstep(40.0, 56.0, vFog)));
+          trA = tr.a * (1.0 - smoothstep(40.0, 56.0, vFog));
+          refl = mix(refl, tr.rgb * mix(0.35, 1.0, skyV), trA);
         }
+#ifdef WATERONLY
+        // what escapes: the sky exactly as the camera sees it that way (clouds, sun, moon on screen), else the baked dome
+        if (wCP && wS.a < 0.99) { vec4 sk = screenSky(rv); float ka = sk.a * (1.0 - trA) * (1.0 - wS.a) * mix(0.12, 1.0, skyV); float A = wS.a + ka; if (A > 1e-3) wS = vec4((wS.rgb * wS.a + sk.rgb * ka) / A, A); }
+#endif
       }
+      wRefl = refl - wGlint; wW = fr * 0.92 * (1.0 - wFoam * 0.6);
       c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
     } else {
       // from below: Snell's window - straight up the surface is a clear pane (the sun a shimmering disc through it),
@@ -888,6 +1004,17 @@ void main() {
   haze *= fogK;
   float f = 1.0 - (1.0 - smoothstep(fogNear, fogFar, vFog)) * (1.0 - haze) * (1.0 - hf);
   c = mix(c, fc, f);
+#ifdef WATERONLY
+  if (wCP) {
+    // compose the water from the screen copy (alpha 1): the floor through Beer-Lambert absorption, the scattered body
+    // colour, foam, then the reflection (screen-space hit / screen sky in output space over the traced / baked one)
+    vec3 L = wBack * wT + wFin(wBody, fc, f) * (1.0 - wT);
+    L = mix(L, wFin(wFoamC, fc, f), wFoam);
+    vec3 r0 = wFin(wRefl, fc, f);
+    vec3 rO = mix(r0, wS.rgb, wS.a * (1.0 - f)) + max(wFin(wRefl + wGlint, fc, f) - r0, vec3(0.0));
+    gl_FragColor = vec4(mix(L, rO, wW), 1.0); return;
+  }
+#endif
   gl_FragColor = vec4(ewOut(c), alpha);
 }`;
 
@@ -1000,7 +1127,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, plantTex: { value: null }, plantS: { value: 1 }, plantR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, plantTex: { value: null }, plantS: { value: 1 }, plantR: { value: 0 }, leafCov: { value: null }, leafFR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js); waterN linear: smooth waves (water builder)
       evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
       wmapA: { value: null }, wmapB: { value: null }, wphase: { value: 0 }, wspan: { value: 3072 },   // the weather field (sky.js feed): cloud shadows
@@ -1013,6 +1140,7 @@ export class World {
     this.coreMode = q?.get('core') === 'js' ? 'js' : 'wasm';
     this.lvOn = q?.get('lv') !== '0';
     this.share = q?.get('share') === '1';
+    this.grabOff = q?.get('ssr') === '0';   // ?ssr=0: no water screen copy (grabScene), for A/B GPU timing
     // kill switch for instant edits (main-thread section re-mesh): ?instant=0, settings.instantEdits = false or world.instantEdits = false
     // on by default since v0.53: one ~1 ms section re-mesh (editmesh.js meshSections, volume-lit like the worker's), not
     // the old every-touched-section path that stuttered mining on the M1; ?instant=0 turns it off
@@ -1038,8 +1166,10 @@ export class World {
       // what is in front blends over it, in any draw order), 'trans' (glass, portals, ice) blends without depth after it.
       // A group buffer that holds only water draws with 'water', only glass with 'trans', both with both (meshFor).
       trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
-      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
+      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 }, sceneCol: { value: null }, sceneDep: { value: null }, sceneOn: { value: 0 }, sceneRes: { value: new THREE.Vector2(1, 1) }, skyPr: { value: null }, skyPrOn: { value: 0 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
     };
+    // screen copy for the water (grabScene): once per render, right before the first water draw
+    this.mats.water.onBeforeRender = (r) => { try { this.grabScene(r); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
     // groups drawn with opaqueFade until their columns' dither-in is over (grp.fadeUntil, ms); pump swaps them to opaque.
     // Keyed by the group, its deadline on the group: a group re-swapped mid-fade keeps fading to its newest deadline (an
     // older entry used to swap the new buffer to opaque early: a column popped in half-dithered)
@@ -2527,6 +2657,37 @@ export class World {
       if (_frustum.intersectsBox(_box)) n++;
     }
     return n;
+  }
+  // Water screen copy (water builder, Leif 2026-11-29: "water reflection and a lot better texture and transparency"):
+  // when the first water mesh of a render draws into the composer's scene target, blit that target's colour + depth
+  // (resolving the MSAA) into this.copy - one blit a frame, before any water or glass - and point the water material at
+  // it: refraction, real-depth absorption, contact foam and screen-space reflections (world.js FRAG, WATERONLY). Any
+  // other target (shadow / probe / preview renders), the camera under water or ?ssr=0 / world.grabOff: no copy, the
+  // water blends as before.
+  grabScene(r) {
+    const u = this.mats.water.uniforms, f = r.info.render.frame;
+    if (this._grabF === f) return;
+    this._grabF = f; u.sceneOn.value = 0;
+    const comp = this.game?.composer, rt = r.getRenderTarget();
+    if (this.grabOff || !comp || !rt || (rt !== comp.renderTarget1 && rt !== comp.renderTarget2) || this.uniforms.uw.value > 0.5) return;
+    const sky = this.game.sky?.skyRT; u.skyPr.value = sky ? sky.texture : null; u.skyPrOn.value = sky ? 1 : 0;
+    const w = rt.width, h = rt.height, props = r.properties;
+    let cp = this.copy;
+    if (!cp) {
+      cp = this.copy = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
+      cp.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);   // DEPTH_COMPONENT24, the format of the composer's depth buffer (blit needs a match)
+    } else if (cp.width !== w || cp.height !== h) cp.setSize(w, h);
+    let dst = props.get(cp).__webglFramebuffer;
+    if (!dst) { r.initRenderTarget(cp); dst = props.get(cp).__webglFramebuffer; }
+    const sp = props.get(rt), src = sp.__webglMultisampledFramebuffer || sp.__webglFramebuffer;
+    if (!src || !dst) return;
+    const gl = r.getContext(), st = r.state, sc = r.getScissorTest();
+    if (sc) st.setScissorTest(false);
+    st.bindFramebuffer(gl.READ_FRAMEBUFFER, src); st.bindFramebuffer(gl.DRAW_FRAMEBUFFER, dst);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    st.bindFramebuffer(gl.FRAMEBUFFER, src);   // back to the scene target (three's cache stays true: READ and DRAW = src)
+    if (sc) st.setScissorTest(true);
+    u.sceneCol.value = cp.texture; u.sceneDep.value = cp.depthTexture; u.sceneRes.value.set(w, h); u.sceneOn.value = 1;
   }
   // the meshes that draw one part's geometry (water builder): opaque and cutout one each (leaves after the opaque
   // terrain); the translucent buffer becomes a depth-writing 'water' mesh and/or a blending 'trans' mesh (glass,

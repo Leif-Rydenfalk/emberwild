@@ -14,14 +14,17 @@ RestartSec=3
 Nice=0
 CPUWeight=1000
 IOWeight=1000
-MemoryHigh=5G
-MemoryMax=6G
+MemoryHigh=3500M
+MemoryMax=4G
 TasksMax=2000
 KillMode=control-group
+# the kernel OOM killer taking one renderer must not stop the whole service (the slot relaunches its Chrome)
+OOMPolicy=continue
 TimeoutStopSec=15
 Environment=NODE_ENV=production
-# two warm pages (~1.4 GB each): one slot queued builders behind each other for minutes
-Environment=EWR_SLOTS=2
+# one warm page: debian allows 2 headless Chromes in all (chrome-sem.cjs); the other permit is for the publisher's
+# cold boot gate and cold fallbacks
+Environment=EWR_SLOTS=1
 
 [Install]
 WantedBy=default.target

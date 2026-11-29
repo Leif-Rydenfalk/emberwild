@@ -2289,7 +2289,7 @@ export class UI {
     }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
     tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
-    tog('Grass Blades', 'grass', true); cyc('Grass Field', 'grassField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' }); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
+    tog('Grass Blades', 'grass', true); cyc('Grass Field', 'grassField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' }); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy'); cyc('Leaf Field', 'leafField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' });
     cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');
     tog('Water Reflections', 'reflections', true); tog('Vignette', 'vignette', true);
     cyc('Particles', 'particles', ['all', 'some', 'minimal'], 'all');

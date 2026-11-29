@@ -34,9 +34,9 @@ import { TONE_GLSL, CLOUD_FIELD } from './sky.js';
 // ground types (surface texel B & 15): [block names, density multiplier, tint multiplier (over the biome tint), flowers allowed]
 export const GROUND = [
   null,
-  { names: ['grass', 'meadow_grass', 'lush_grass'], dens: 1, tint: [0.40, 0.70, 0.25], flowers: true, tall: true },
+  { names: ['grass', 'meadow_grass', 'lush_grass'], dens: 1, tint: [0.30, 0.56, 0.22], flowers: true, tall: true },
   { names: ['moss_block', 'moss_carpet', 'glow_moss', 'deep_moss', 'glowmoss_block'], dens: 0.7, tint: [0.30, 0.62, 0.30], flowers: false, tall: false, short: true },
-  { names: ['podzol', 'coarse_dirt'], dens: 0.45, tint: [0.52, 0.56, 0.22], flowers: true, tall: true },
+  { names: ['podzol', 'coarse_dirt'], dens: 0.45, tint: [0.42, 0.50, 0.22], flowers: true, tall: true },
   { names: ['dirt', 'ashsoil'], dens: 0.12, tint: [0.50, 0.58, 0.26], flowers: false, tall: false },
   { names: ['mud', 'farmland'], dens: 0.22, tint: [0.44, 0.60, 0.30], flowers: false, tall: true },
   { names: ['snowy_grass'], dens: 0.10, tint: [0.62, 0.64, 0.50], flowers: false, tall: false, short: true },
@@ -158,13 +158,13 @@ void main(){
   // colour: biome tint x ground type x the blade's own brightness and hue; flower heads keep their own colour
   vec3 tm = pow(texelFetch(tintMap, ivec2(mod(floor(wp.x), 1024.0), mod(floor(wp.y), 1024.0)), 0).rgb * 2.0, vec3(2.2));
   float dv = B.z - 0.5;
-  vec3 col = typeTint[int(type)] * tm * (0.84 + 0.26 * B.y) * vec3(1.0 + dv * 0.28, 1.0, 1.0 - dv * 0.22);
+  vec3 col = typeTint[int(type)] * tm * (0.84 + 0.26 * B.y) * vec3(1.0 + dv * 0.14, 1.0, 1.0 - dv * 0.1);
   // the meadow's own soft patches (value noise over 4-6 blocks): warmer and cooler, lighter and darker swathes, no per-blade speckle
   float pt = cfn(wp / 6.0 + 7.7) * 2.0 - 1.0;
-  col *= vec3(1.0 + 0.1 * pt, 1.0 + 0.03 * pt, 1.0 - 0.1 * pt) * (0.9 + 0.2 * cfn(wp / 4.0 + 2.2));
+  col *= vec3(1.0 + 0.05 * pt, 1.0 + 0.03 * pt, 1.0 - 0.05 * pt) * (0.9 + 0.2 * cfn(wp / 4.0 + 2.2));
   if (kind == 3.0) col *= vec3(0.75, 0.85, 0.8);
   col *= mix(0.62, 1.0, smoothstep(0.0, 0.85, hb));   // the short blades stand in the shade of the tall ones: depth in the sward from above
-  if (kind == 1.0) col *= vec3(1.08, 1.0, 0.9);
+  if (kind == 1.0) col *= vec3(1.03, 1.0, 0.95);
   float dry = (C.x > 0.93 && kind == 0.0) ? 1.0 : 0.0;
   vCol = col; vB = vec4(xt, yt, H, kind + dry * 0.5); vS = vec4(leanR, curve, windR, W); vFk = flowerKind;
   // light, once per blade at its root (a blade is a few pixels: per-pixel light would only cost): sky light^2, the key
@@ -176,7 +176,7 @@ void main(){
   if (cshadow > 0.0 && keyDir.y > 0.05 && ty < cy && d3 < 160.0) sunVis *= 1.0 - cshadow * cloudCover(wp + keyDir.xz / keyDir.y * (cy - ty), ccover);
   vLight = skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * sunVis + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient;
   // the key light through a translucent blade toward the sun: a warm rim (x t in the fragment, strongest at the tip)
-  float rim = 0.3 * sunVis * pow(max(dot(normalize(vec3(wp.x, ty, wp.y) - cameraPosition), keyDir), 0.0), 4.0);
+  float rim = 0.12 * sunVis * pow(max(dot(normalize(vec3(wp.x, ty, wp.y) - cameraPosition), keyDir), 0.0), 4.0);
   vF = vec3(smoothstep(fogNear, fogFar, d3), 1.0 - smoothstep(gR * 0.85, gR, d), rim);
   gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
 }`;

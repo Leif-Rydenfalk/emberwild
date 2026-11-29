@@ -28,7 +28,7 @@ export const POLARITY = {
   LAND: 0.5,                          // blighted or war-torn land (worldgen columns)
   EVIL_MIN: 0.35, HOLY_MIN: 0.35,     // below this a place is just a place
   SHADOW_IN_CRAFT: 0.5, SOULS_IN_CRAFT: 0.5,
-  TTL: 100,
+  TTL: 600,                           // ticks (30 s): the evil field in sky.js revisits its 4096 cells on a slow cycle
 };
 // what each origin leans to (remains carry their own ess.pol; the rest by where they have been)
 export const ORIGIN_POL = { haunted: -1, cursed: -1, evil: -1, void: -0.5, ember: -0.4, cave: -0.3, deep: -0.3, city: -0.3, cavern: -0.2, ruin: -0.1, holy: 1, blessed: 1, crystal: 0.6, tree: 0.3, fire: 0.1, frost: -0.1, sea: 0.1, wild: 0.2, charged: 0, made: 0, place: 0, found: 0, remains: 0, mixed: 0 };
@@ -62,7 +62,7 @@ export function evilAt(game, x, y, z) {
   try { const c = dim === 0 ? game.gen?.col?.(Math.floor(x), Math.floor(z)) : null; if (c) evil = Math.max(evil, POLARITY.LAND * Math.max(c.blight || 0, c.war ? 1 : 0)); } catch { /* not ready */ }
   if (holy > 0 && evil > 0) { const d = Math.min(holy, evil); holy -= d * 0.5; evil -= d * 0.5; }   // a desecrated shrine is neither
   const v = { evil: +clamp(evil, 0, 1).toFixed(4), holy: +clamp(holy, 0, 1).toFixed(4), field };
-  if (cache.size > 2048) cache.clear();
+  if (cache.size > 16384) { let n = 4096; for (const key of cache.keys()) { cache.delete(key); if (--n <= 0) break; } }   // drop the oldest quarter (it was cleared whole at 2048, below the sky field's 4096 cells: every call missed)
   cache.set(k, { t: now, v });
   return v;
 }

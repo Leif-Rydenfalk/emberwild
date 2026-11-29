@@ -129,6 +129,16 @@ export function reduce2(src) {
     } : null,
     outside: (X, Y, Z) => { const o = src.outside(X * 2 + 1, Y * 2, Z * 2 + 1); return o > 0 && !OPEN(K, o) ? o : 0; },
     sky: src.sky ? (X, Y, Z) => src.sky(X * 2 + 1, Y * 2 + 1, Z * 2 + 1) : null,
+    // packed real light (sky << 12 | r << 8 | g << 4 | b): per channel the brightest of the cell's blocks (an open
+    // cell is lit like its open blocks, never by the dark inside of a solid one)
+    lt: src.lt ? (X, Y, Z) => {
+      let s = 0, r = 0, g = 0, b = 0;
+      for (let y = 0; y < 2; y++) for (let z = 0; z < 2; z++) for (let x = 0; x < 2; x++) {
+        const v = src.lt(X * 2 + x, Y * 2 + y, Z * 2 + z);
+        if ((v >> 12) > s) s = v >> 12; if (((v >> 8) & 15) > r) r = (v >> 8) & 15; if (((v >> 4) & 15) > g) g = (v >> 4) & 15; if ((v & 15) > b) b = v & 15;
+      }
+      return (s << 12) | (r << 8) | (g << 4) | b;
+    } : null,
   };
   return out;
 }
@@ -141,15 +151,17 @@ export function meshSource(src, f, ox, oz) {
   return r.value;
 }
 // the same as a generator: yields after every section (the LOD worker slices it between terrain jobs)
-export function* meshSteps(src0, f, ox, oz) {
+// near (f 1 only): the chunk's own tables (leaf faces as a loaded chunk has them: the hand-over is pixel-identical)
+export function* meshSteps(src0, f, ox, oz, near = false) {
   let src = src0;
   for (let k = 1; k < f; k *= 2) src = reduce2(src);
-  const tb = tables(true);   // far detail is always beyond the chunks: one shell per crown
+  const tb = tables(!(near && f === 1));   // else one shell per crown
   const cx0 = src.bx0, cy0 = src.by0, cz0 = src.bz0, cx1 = src.bx1, cy1 = src.by1, cz1 = src.bz1;
   const inB = (x, y, z) => x >= cx0 && x <= cx1 && y >= cy0 && y <= cy1 && z >= cz0 && z <= cz1;
   const getC = (x, y, z) => inB(x, y, z) ? src.get(x, y, z) : src.outside(x, y, z);
   const lightW = src.light, skyW = src.sky;
-  const getL = (x, y, z) => ((skyW ? skyW(x, y, z) : 15) << 4) | (lightW && inB(x, y, z) ? lightW(x, y, z) : 0);
+  const ltW = src.lt;   // real light (packed RGB: editmesh.js meshLocal reads the 65536 flag)
+  const getL = ltW ? (x, y, z) => 65536 | ltW(x, y, z) : (x, y, z) => ((skyW ? skyW(x, y, z) : 15) << 4) | (lightW && inB(x, y, z) ? lightW(x, y, z) : 0);
   // the sections to mesh: every one holding blocks (in cell coordinates)
   const todo = [];
   for (let i = 0; i < src.secs.length; i += 3) todo.push(src.secs[i] + ',' + src.secs[i + 1] + ',' + src.secs[i + 2]);

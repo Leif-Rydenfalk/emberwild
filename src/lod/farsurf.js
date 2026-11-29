@@ -13,8 +13,27 @@
 // special case: they are in the ground. Cached in IndexedDB (worker side), so revisits never generate again.
 import { PATCH } from './surfgen.js';
 import { FarDraw, FADE_S } from './fardraw.js';
+import { BLOCKS } from '../blocks.js';
+import { flickerKind } from '../flicker.js';
+
+// a patch's light sources from the worker (x, y, z, level, block id) -> the light points' (x, y, z, lv) with the
+// flicker kind of the block (lv + 16 * (kind + 1): lod/shaders.js LIGHT_VERT decodes it)
+function lightsOf(a) {
+  if (!a || !a.length) return null;
+  const n = a.length / 5, out = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    out[i * 4] = a[i * 5]; out[i * 4 + 1] = a[i * 5 + 1]; out[i * 4 + 2] = a[i * 5 + 2];
+    let k = 0; try { k = flickerKind(BLOCKS[a[i * 5 + 4]]); } catch { k = 0; }
+    out[i * 4 + 3] = a[i * 5 + 3] + 16 * (k + 1);
+  }
+  return out;
+}
 
 const RING_OUT = 480;                       // blocks: outer edge of the ring (lod.js MASK covers +-768)
+const PRE = 96;                             // blocks of pre-generated (generated, cached, not yet meshed) shells beyond it
+const LEAD = 4;                             // s: the ring is ordered from where the player will be this soon
+const NEAR_BAND = 48;                       // blocks beyond the chunks meshed with the chunk's own leaf faces
+const R1_DEFAULT = 208;                     // blocks beyond the chunks shown as real blocks 1:1 (?surf1=N)
 
 export class FarSurface {
   constructor(lod) {
@@ -25,58 +44,116 @@ export class FarSurface {
     this.patches = new Map();              // key -> { key, px, pz, f, meshes, quads, staged, shownT, want }
     this.asked = new Map();                // key -> level asked of the worker (not yet arrived)
     this.last = null; this.ver = 0;        // ver: bumps when the shown set changes (lod.js remakes its mask)
-    this.stats = { patches: 0, quads: 0, asked: 0, got: 0, err: null, levels: null };
+    this.stats = { patches: 0, quads: 0, asked: 0, got: 0, err: null, levels: null, ready: null, lights: 0, work: null };
+    this.r1 = +(q.get('surf1') || R1_DEFAULT);
+    this.gened = new Set();                // pre-generated shells (worker cached them)
+    this.tWant = new Map();                // key -> when it was first wanted (performance.now)
+    this.late = new Set();                 // patches seen in view before they had anything to show
+    this.times = { shown: [], gen: [] };
+    this.work = { gen: 0, light: 0, mesh: 0, n: 0 };
   }
-  reset() { this.patches.clear(); this.asked.clear(); this.last = null; this.ver++; }
-  // the level a patch needs at distance d (from its centre) beyond chunk radius cr; 10 % hysteresis against flapping
+  reset() { for (const p of this.patches.values()) this.draw.dispose(p.meshes); this.patches.clear(); this.asked.clear(); this.last = null; this.ver++; this.gened.clear(); this.tWant.clear(); this.late.clear(); }
+  // the level a patch needs at distance d (from its centre) beyond chunk radius cr (Leif 2026-11-29: "the surface
+  // on the surface 1:1 before real chunks load, just like we did for castles"): the real blocks 1:1 out to
+  // cr + R1 (the first band, where the chunks take over, with the chunk's own leaf faces: L 0.5, pixel-identical),
+  // 2-block cells only beyond that to the ring's edge; 10 % hysteresis against flapping
   levelFor(d, cr, cur) {
-    const r1 = cr + 80, r2 = cr + 240;
-    const at = (x) => x < r1 ? 1 : x < r2 ? 2 : 4;
+    const at = (x) => x < cr + NEAR_BAND ? 0.5 : x < cr + this.r1 ? 1 : 2;
     const f = at(d);
     if (cur && cur !== f && (at(d * 1.1) === cur || at(d * 0.9) === cur)) return cur;
     return f;
   }
-  // per frame (cheap): every 24 blocks moved or a turn, the wanted patches and their levels; asks the worker for
-  // what is missing (nearest and faced first), drops what left the ring
+  // per frame (cheap): every 16 blocks moved, a turn or 3 s, the wanted patches and their levels, asked of the
+  // worker in the order they will be needed. Outside the view too (Leif 2026-11-29: "trees and light should
+  // generate outside the view"): every patch of the ring all round, plus a pre-generation band beyond the ring
+  // (PRE blocks all round, more along the way the player moves) whose shells are generated and cached but not yet
+  // meshed (f 0), so a patch entering the ring only needs its mesh. Order: distance from where the player will be
+  // in LEAD s (or is, the nearer), weighted mildly by how far the camera must turn to see it (in view 1, behind
+  // ~1.45): everything round the player is done soon, what is about to show first
   update(px, pz, fx, fz, worker, epoch) {
     if (!this.enabled || !worker) return;
     const W = this.lod.game.world, cr = (W.rd || 8) * 16, L = this.last, now = performance.now() / 1000;
-    if (L && Math.hypot(px - L.x, pz - L.z) < 24 && fx * L.fx + fz * L.fz > 0.8 && L.cr === cr && now - L.t < 4) return;
+    const v = this.lod.vel || [0, 0], vx = Math.abs(v[0]) < 60 ? v[0] : 0, vz = Math.abs(v[1]) < 60 ? v[1] : 0;
+    this.seenCheck();
+    if (L && Math.hypot(px - L.x, pz - L.z) < 16 && fx * L.fx + fz * L.fz > 0.9 && L.cr === cr && now - L.t < 3) return;
     this.last = { x: px, z: pz, fx, fz, cr, t: now };
-    const want = [], seen = new Set();
-    const p0x = Math.floor((px - RING_OUT) / PATCH), p1x = Math.floor((px + RING_OUT) / PATCH), p0z = Math.floor((pz - RING_OUT) / PATCH), p1z = Math.floor((pz + RING_OUT) / PATCH);
-    for (let qz = p0z; qz <= p1z; qz++) for (let qx = p0x; qx <= p1x; qx++) {
-      const x0 = qx * PATCH, z0 = qz * PATCH;
-      const near = Math.hypot(Math.max(x0 - px, 0, px - x0 - PATCH), Math.max(z0 - pz, 0, pz - z0 - PATCH));
-      if (near > RING_OUT) continue;
+    const cam = this.lod.game.camera, half = cam ? Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.6)) + 0.12 : 1;
+    const qx = px + vx * LEAD, qz = pz + vz * LEAD, GEN = RING_OUT + PRE;
+    const want = [], seen = new Set(), tNow = performance.now();
+    const nearOf = (x0, z0, ax, az) => Math.hypot(Math.max(x0 - ax, 0, ax - x0 - PATCH), Math.max(z0 - az, 0, az - z0 - PATCH));
+    const reach = GEN + Math.min(PRE, Math.hypot(vx, vz) * LEAD * 2);
+    const p0x = Math.floor((px - reach) / PATCH), p1x = Math.floor((px + reach) / PATCH), p0z = Math.floor((pz - reach) / PATCH), p1z = Math.floor((pz + reach) / PATCH);
+    for (let iz = p0z; iz <= p1z; iz++) for (let ix = p0x; ix <= p1x; ix++) {
+      const x0 = ix * PATCH, z0 = iz * PATCH;
+      const near = nearOf(x0, z0, px, pz), nearP = nearOf(x0, z0, qx, qz), nearA = nearOf(x0, z0, px + vx * LEAD * 2, pz + vz * LEAD * 2);
+      if (near > GEN && nearA > GEN) continue;
       const far = Math.hypot(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
       if (far < cr - 24) continue;                                   // inside the loaded chunks
-      const key = qx + ':' + qz, p = this.patches.get(key);
-      seen.add(key);
+      const key = ix + ':' + iz, p = this.patches.get(key);
       const dx = x0 + PATCH / 2 - px, dz = z0 + PATCH / 2 - pz, d = Math.hypot(dx, dz);
+      const ang = d < 1 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d)));
+      const face = d < 96 ? 1 : 1 + 0.45 * Math.max(0, ang - half) / Math.max(0.5, Math.PI - half);
+      const base = Math.min(near, nearP) * face;
+      if (near > RING_OUT) {                                         // the pre-generation band: the shell only
+        if (p || this.gened.has(key)) continue;
+        seen.add(key);
+        want.push({ key, px: ix, pz: iz, f: 0, pr: base + 48 });
+        if (!this.tWant.has(key)) this.tWant.set(key, tNow);
+        continue;
+      }
+      seen.add(key);
+      if (!this.tWant.has(key)) this.tWant.set(key, tNow);
       const f = this.levelFor(d, cr, p?.f || this.asked.get(key));
       if (p) p.want = f;
       if (p && (p.f === f || p.staged?.f === f)) continue;
-      const face = d < 96 ? 1 : 1 + 0.9 * (1 - (dx * fx + dz * fz) / d);
-      want.push({ key, px: qx, pz: qz, f, pr: near * face + (p ? 64 : 0) });   // a patch with nothing yet before a level change
+      want.push({ key, px: ix, pz: iz, f, pr: base + (p ? 64 : 0) });   // a patch with nothing yet before a level change
     }
     want.sort((a, b) => a.pr - b.pr);
     // the worker's list is replaced by this one (everything still missing, in order)
     this.asked = new Map(want.map(j => [j.key, j.f]));
-    worker.postMessage({ t: 'surf', epoch, jobs: want.map(j => ({ key: j.key, px: j.px, pz: j.pz, f: j.f })) });
+    worker.postMessage({ t: 'surf', epoch, jobs: want.map(j => ({ key: j.key, px: j.px, pz: j.pz, f: j.f === 0.5 ? 1 : j.f, near: j.f === 0.5 })) });
     // left the ring (a margin against flapping): dithered out
     for (const p of [...this.patches.values()]) {
-      const x0 = p.px * PATCH, z0 = p.pz * PATCH, near = Math.hypot(Math.max(x0 - px, 0, px - x0 - PATCH), Math.max(z0 - pz, 0, pz - z0 - PATCH));
+      const x0 = p.px * PATCH, z0 = p.pz * PATCH, near = nearOf(x0, z0, px, pz);
       const far = Math.hypot(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
       if (near > RING_OUT + 48 || far < cr - 96) this.drop(p);
     }
+    for (const k of this.tWant.keys()) if (!seen.has(k) && !this.patches.has(k)) this.tWant.delete(k);
+    if (this.gened.size > 4000) this.gened.clear();
     this.stats.asked = this.asked.size;
+  }
+  // measurement: a ring patch the camera sees while it has nothing to show yet is a late one (the LOD terrain shows
+  // there until it comes: what Leif would see appear). Checked a few times a second against the view frustum
+  seenCheck() {
+    const now = performance.now();
+    if (now - (this.seenT || 0) < 250 || !this.lod.frustum) return;
+    this.seenT = now;
+    const fr = this.lod.frustum;
+    const box = this._b3 || (this._b3 = new (this.lod.box3.constructor)());
+    for (const [key, f] of this.asked) {
+      if (f === 0 || this.late.has(key)) continue;
+      const p = this.patches.get(key); if (p && p.meshes.length) continue;
+      const [ix, iz] = key.split(':').map(Number);
+      box.min.set(ix * PATCH, 0, iz * PATCH); box.max.set(ix * PATCH + PATCH, 400, iz * PATCH + PATCH);
+      if (fr.intersectsBox(box)) this.late.add(key);
+    }
+  }
+  // time from a patch entering the wanted area to its being shown (or, f 0, pre-generated), ms
+  stamp(key, kind) {
+    const t0 = this.tWant.get(key); if (t0 === undefined) return;
+    const a = this.times[kind]; a.push(performance.now() - t0); if (a.length > 400) a.splice(0, a.length - 400);
+    const q = (arr, f) => { if (!arr.length) return null; const s = [...arr].sort((x, y) => x - y); return Math.round(s[Math.min(s.length - 1, Math.floor(s.length * f))]); };
+    this.stats.ready = { shown: this.times.shown.length, p50: q(this.times.shown, 0.5), p95: q(this.times.shown, 0.95), late: this.stats.ready?.late || 0, pregen: this.times.gen.length, genP50: q(this.times.gen, 0.5), genP95: q(this.times.gen, 0.95) };
   }
   receive(m) {
     if (!this.enabled) return;
     this.stats.got++;
+    if (m.t === 'surfgen') { this.gened.add(m.key); if (this.asked.get(m.key) === 0) this.asked.delete(m.key); this.stamp(m.key, 'gen'); return; }
+    if (m.near) m.f = 0.5;                 // level 0.5: 1:1 with the chunk's own leaf faces
     if (this.asked.get(m.key) === m.f) this.asked.delete(m.key);
     if (m.err) this.stats.err = m.err;
+    this.gened.add(m.key);
+    if (m.ms) { const w = this.work; w.gen += m.ms.gen; w.light += m.ms.light; w.mesh += m.ms.mesh; w.n++; this.stats.work = { n: w.n, genMs: Math.round(w.gen / w.n), lightMs: Math.round(w.light / w.n), meshMs: Math.round(w.mesh / w.n) }; }
     const [qx, qz] = m.key.split(':').map(Number);
     let p = this.patches.get(m.key);
     if (!m.parts) { if (!p) this.patches.set(m.key, { key: m.key, px: qx, pz: qz, f: m.f, meshes: [], quads: 0, staged: null, shownT: 0, want: m.f }); return; }
@@ -85,11 +162,16 @@ export class FarSurface {
     const meshes = this.draw.build(m.parts, m.ox, m.oz, { x0, y0: m.y0, z0, x1: x0 + PATCH, y1: m.y1 + 1, z1: z0 + PATCH }, 'surf');
     if (!meshes.length) { this.stats.err = this.draw.err; return; }
     if (p.staged) this.draw.cancel(p.staged.meshes);
-    const staged = p.staged = { meshes, f: m.f, quads: m.quads };
+    const staged = p.staged = { meshes, f: m.f, quads: m.quads, lights: lightsOf(m.lights) };
     this.draw.show(meshes, p.meshes, () => {
       if (p.staged !== staged) return;
-      p.meshes = meshes; p.quads = staged.quads; p.f = staged.f; p.staged = null;
-      if (!p.shownT) { p.shownT = performance.now(); this.ver++; }   // the LOD terrain under it folds away once it is in
+      p.meshes = meshes; p.quads = staged.quads; p.f = staged.f; p.lights = staged.lights; p.staged = null;
+      this.lod.structDirty = true;                                   // its lamps join the night light points
+      if (!p.shownT) {
+        p.shownT = performance.now(); this.ver++; setTimeout(() => { this.lod.structDirty = true; }, FADE_S * 1000 + 120);   // the LOD terrain and boxes under it fold away once it is in
+        this.stamp(p.key, 'shown');
+        if (this.late.has(p.key)) { this.late.delete(p.key); if (this.stats.ready) this.stats.ready.late++; }
+      }
       this.count();
     });
   }
@@ -102,8 +184,16 @@ export class FarSurface {
   }
   count() {
     let q = 0; const lv = {};
-    for (const p of this.patches.values()) if (p.meshes.length) { q += p.quads; lv[p.f] = (lv[p.f] || 0) + 1; }
-    this.stats.patches = this.patches.size; this.stats.quads = q; this.stats.levels = lv;
+    let nl = 0;
+    for (const p of this.patches.values()) if (p.meshes.length) { q += p.quads; lv[p.f] = (lv[p.f] || 0) + 1; nl += p.lights ? p.lights.length / 4 : 0; }
+    this.stats.patches = this.patches.size; this.stats.quads = q; this.stats.levels = lv; this.stats.lights = nl;
+  }
+  // a structure / tree box at (x, z) stands inside a patch that is fully shown: skip it (lod.js fillStructs; the
+  // patch has the real one). Boxes of patches still dithering in stay (their shader dithers them out)
+  covers(x, z) {
+    if (!this.enabled || !this.patches.size) return false;
+    const p = this.patches.get(Math.floor(x / PATCH) + ':' + Math.floor(z / PATCH));
+    return !!p && p.meshes.length > 0 && p.shownT > 0 && performance.now() - p.shownT > FADE_S * 1000 + 50;
   }
   // the surface ring's part of the LOD chunk mask (green): per chunk of every shown patch, 1..255 over the fade
   // (the LOD terrain under a patch stays until the patch has dithered in) -> true while a ramp is running

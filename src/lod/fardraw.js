@@ -119,6 +119,7 @@ export class FarDraw {
     for (const s of this.stage) if (s.meshes === meshes) { s.meshes = []; s.old = []; s.done = null; }
     for (const m of meshes) { this.lod.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
   }
+  dispose(meshes) { for (const m of meshes) { this.lod.group.remove(m); m.geometry.index = null; m.geometry.dispose(); } }
   reset() {
     for (const s of this.stage) this.cancel(s.meshes);
     for (const f of this.fades) for (const m of [...f.out, ...f.inn]) { this.lod.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }

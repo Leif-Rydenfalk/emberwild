@@ -18,7 +18,7 @@ pub const EG: usize = 11;
 pub const EB: usize = 12;
 pub const EMIT: usize = 13;   // def.light
 pub const ANIM: usize = 14;   // def.anim
-pub const ANIMC: usize = 15;  // def.anim || (EMIT >= 12 ? 6 : 0)  (cubes and boxes)
+pub const ANIMC: usize = 15;  // def.anim || (EMIT >= 12 ? 6 : EMIT > 0 ? 7 : 0)  (cubes and boxes; filled in JS, core.js)
 pub const ROT: usize = 17;    // quarter turns of top/bottom textures (orientable blocks)
 pub const ROTS: usize = 18;   // quarter turns of the side faces, 2 bits each: +x, -x, +z, -z (lying logs' bark grain)
 pub const LEAF: usize = 16;   // leaves: 'fancy' see-through rendering (inner faces near the canopy surface drawn)

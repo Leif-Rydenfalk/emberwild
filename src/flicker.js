@@ -80,6 +80,7 @@ float ewFlick(uint s, float t, vec4 a, float rate){
 }
 const vec4 FL_TORCH = vec4(${PROFILES[3].slice(0, 4).join(', ')}), FL_LANTERN = vec4(${PROFILES[1].slice(0, 4).join(', ')});
 const vec4 FL_LAVA = vec4(${PROFILES[6].slice(0, 4).join(', ')}), FL_MAGIC = vec4(${PROFILES[7].slice(0, 4).join(', ')});
+const vec4 FL_CANDLE = vec4(${PROFILES[2].slice(0, 4).join(', ')}), FL_FIRE = vec4(${PROFILES[4].slice(0, 4).join(', ')}), FL_COALS = vec4(${PROFILES[5].slice(0, 4).join(', ')});
 `;
 
 // The light grid's flicker: an 8-block lattice on xz around the camera in a 16x16 wrapped texture, r = a flame

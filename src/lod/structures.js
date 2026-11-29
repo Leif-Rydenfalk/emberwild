@@ -289,24 +289,39 @@ export function* structureSteps(gen, x0, z0, size, s, maxNew = Infinity, exactOK
   return { boxes: cat(parts), lights: cat(lights), more };
 }
 
-// trees for the near rings (cells of 2..4 blocks): every tree at its exact place (flora.treesIn, the placement chunk
-// generation uses) as a trunk box and a crown box in its leaf and log colours, so the voxel tree that later
-// replaces it stands in the same spot with the same silhouette
+// trees for the near rings beyond the real-block surface ring (cells of 2..4 blocks, ~480-768 blocks out): every tree
+// at its exact place (flora.treesIn, the placement chunk generation uses) in its leaf and log colours, built as the
+// tree's real shape at a few blocks' resolution, never a blob or a column (Leif 2026-11-29: "the LOD trees look
+// horrible still"): a trunk; a broadleaf crown as a wide lower mass with a narrower rounded top turned 45 degrees
+// (an octagonal, domed outline); a conifer as three tiers narrowing upward to a point
 export function treeBoxes(gen, x0, z0, size) {
   if (typeof gen.flora?.treesIn !== 'function' || !COL) return null;
   let trees;
   try { trees = gen.flora.treesIn(gen, x0, z0, x0 + size, z0 + size); } catch { return null; }
   if (!trees.length) return null;
-  const out = new Float32Array(trees.length * 2 * BOX_F), col = (id, side) => COL ? pack(COL[id * 6 + (side ? 3 : 0)], COL[id * 6 + (side ? 4 : 1)], COL[id * 6 + (side ? 5 : 2)]) : pack(0.3, 0.5, 0.2);
+  const out = new Float32Array(trees.length * 4 * BOX_F), col = (id, side) => COL ? pack(COL[id * 6 + (side ? 3 : 0)], COL[id * 6 + (side ? 4 : 1)], COL[id * 6 + (side ? 5 : 2)]) : pack(0.3, 0.5, 0.2);
   let o = 0;
+  const put = (a) => { out.set(a, o); o += BOX_F; };
   for (const t of trees) {
-    // crown half-width: a square with about the area of the real round, ragged crown (Leif: LOD trees looked far too big)
-    const h = t.top - t.y, cb = t.y + h * (t.conifer ? 0.25 : 0.4), r = Math.max(1, t.r * (t.conifer ? 0.6 : 0.75)), tw = t.giant ? 1.2 : 0.5;
+    const h = t.top - t.y, r = Math.max(1, t.r * (t.conifer ? 0.62 : 0.78)), tw = t.giant ? 1.2 : 0.5;
     const leaf = col(t.leaves, false), leafS = col(t.leaves, true), logC = t.log ? col(t.log, true) : pack(0.4, 0.3, 0.2);
-    out.set([t.x, t.z, tw, tw, t.y - 1, cb, logC, logC, 0, 0, 0, 0], o); o += BOX_F;
-    out.set([t.x, t.z, r, r, cb, t.top, leafS, leaf, t.conifer ? r * 0.8 : 0, 0, 0, 0], o); o += BOX_F;   // conifers get a pointed crown
+    // per tree: a turn and a little shade so a wood never reads as a grid of equal shapes
+    const turn = ((t.x * 73.13 + t.z * 41.7) % 1.57 + 1.57) % 1.57;
+    if (t.conifer) {
+      const cb = t.y + h * 0.22, ch = t.top - cb;
+      put([t.x, t.z, tw, tw, t.y - 1, cb + ch * 0.2, logC, logC, 0, 0, 0, 0]);
+      put([t.x, t.z, r, r, cb, cb + ch * 0.42, leafS, leaf, 0, turn, 0, 0]);
+      put([t.x, t.z, r * 0.68, r * 0.68, cb + ch * 0.36, cb + ch * 0.7, leafS, leaf, 0, turn + 0.785, 0, 0]);
+      put([t.x, t.z, r * 0.4, r * 0.4, cb + ch * 0.64, t.top - r * 0.5, leafS, leaf, r * 0.9, turn, 0, 0]);   // the point
+    } else {
+      const cb = t.y + h * 0.38, ch = t.top - cb;
+      put([t.x, t.z, tw, tw, t.y - 1, cb + ch * 0.3, logC, logC, 0, 0, 0, 0]);
+      put([t.x, t.z, r, r * 0.92, cb, cb + ch * 0.62, leafS, leaf, 0, turn, 0, 0]);
+      put([t.x, t.z, r * 0.7, r * 0.7, cb + ch * 0.45, t.top, leafS, leaf, 0, turn + 0.785, 0, 0]);   // the dome, turned: an octagonal outline
+      put([t.x, t.z, r * 0.82, r * 0.82, cb + ch * 0.18, cb + ch * 0.5, leafS, leaf, 0, turn + 0.785, 0, 0]);   // fills the lower corners round
+    }
   }
-  return out;
+  return out.subarray(0, o);
 }
 
 // town streets, squares and paths of every summarised structure touching the tile, as (texel, strength, colour)

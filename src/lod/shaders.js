@@ -390,8 +390,13 @@ void main() {
   float d = length(mv.xyz), h = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
   float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
   // flicker.js noise, each light its own seed: warm windows and lanterns barely breathe, open torches a little more
-  float flick = ewFlick(ewFlickSeed(ivec3(floor(position))), lodTime, h > 0.6 ? FL_TORCH : FL_LANTERN, 1.0);
-  vI = night * (1.0 - step(0.999, maskAt(position.xz))) * flick * (lv / 15.0);
+  // lv: level, or level + 16 * (flicker kind + 1) where the source block is known (the surface ring's lamps)
+  float kd = floor(lv / 16.0), lvl = lv - kd * 16.0;
+  vec4 amp = h > 0.6 ? FL_TORCH : FL_LANTERN; float rate = 1.0;
+  if (kd > 0.5) { int k = int(kd + 0.5) - 1; amp = k == 0 ? vec4(0.0) : k == 1 ? FL_LANTERN : k == 2 ? FL_CANDLE : k == 3 ? FL_TORCH : k == 4 ? FL_FIRE : k == 5 ? FL_COALS : k == 6 ? FL_LAVA : FL_MAGIC;
+    rate = k == 5 ? 0.6 : k == 6 ? 0.4 : k == 7 ? 0.35 : 1.0; }
+  float flick = ewFlick(ewFlickSeed(ivec3(floor(position))), lodTime, amp, rate);
+  vI = night * (1.0 - step(0.999, maskAt(position.xz))) * flick * (lvl / 15.0);
   vI *= 1.0 - smoothstep(fogNear, fogFar, d) * 0.75;          // they pierce the haze, fading only at the horizon
   // far away a window is under a pixel: it keeps a 3-4 px soft disc and a little more energy, so a village 2-3 km
   // out is a warm cluster on the dark hillside (Leif: "lights in the far distance at night"), not lost specks

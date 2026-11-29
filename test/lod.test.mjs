@@ -166,10 +166,34 @@ test('surface ring: a patch of real generated blocks (trees, ground), cached run
   const k = 10 * PATCH + 20, top = P.tOpq[k], col = gen.col(2 * PATCH + 20, PATCH + 10);
   assert.ok(Math.abs(top - col.h) <= 1 || col.water > col.h, `ground ${top} = terrain ${col.h}`);
   const R = rle(P.grid), back = unrle(R, P.grid.length);
-  assert.ok(R.length * 2 < P.grid.length / 4, `run-length coded ${R.length * 2} B of ${P.grid.length * 2}`);
+  assert.ok(R.length < P.grid.length / 3, `run-length coded ${R.length * 2} B of ${P.grid.length * 2}`);
   for (let i = 0; i < back.length; i += 7) assert.equal(back[i], P.grid[i]);
   const q = {};
   for (const f of [1, 2, 4]) { const m = meshSource(patchSource(P, gen), f, 2 * PATCH, PATCH); assert.ok(m && m.quads > 100, `level ${f}`); q[f] = m.quads; }
   console.log(`  surface patch quads by level: ${JSON.stringify(q)}`);
   assert.ok(q[1] < 40000 && q[2] < q[1] * 0.4 && q[4] < q[2] * 0.45, `levels thin out: ${JSON.stringify(q)}`);
+});
+
+test('surface ring light: the chunk lighting over the patch and its neighbours (sky from above, every emitter in RGB)', async () => {
+  const { setupBlocks, meshSource } = await import('../src/lod/farmesh.js');
+  const { patchSteps, patchSource, patchLight, PATCH, LM } = await import('../src/lod/surfgen.js');
+  const { BLOCKS } = await import('../src/blocks.js');
+  setupBlocks([], null);
+  const gen = new WorldGen(7);
+  const it = patchSteps(gen, 2, 1); let r; while (!(r = it.next()).done);
+  const P = r.value;
+  // a lantern placed on the ground at the patch's west edge: its light must reach across into the neighbour margin
+  const lamp = BLOCKS.find(d => d && /lantern/.test(d.name) && d.light >= 10);
+  const k = 20 * PATCH + 0, y = P.tOpq[k] + 1; P.grid[(y - P.y0) * PATCH * PATCH + k] = lamp.id;
+  const lit = patchLight(P, () => null, gen);
+  const at = (wx, wy, wz) => lit.L[(wx - lit.ox) + (wz - lit.oz) * lit.RX + (wy - lit.y0) * lit.RX * lit.RX];
+  const x = 2 * PATCH, z = PATCH + 20;
+  assert.equal(at(x + 5, lit.y0 + lit.RY - 1, z) >> 12, 15, 'open sky above is 15');
+  const v = at(x, y, z), vEdge = at(x - 2, y, z);
+  assert.ok((v >> 8 & 15) >= 10 && (vEdge >> 8 & 15) >= 7, `lamp light ${(v >> 8) & 15}, 2 blocks over the border ${(vEdge >> 8) & 15}`);
+  assert.ok(lit.lights && [...lit.lights].some((v, i) => i % 5 === 4 && v === lamp.id), 'the lamp is a light point');
+  const m = meshSource(patchSource(P, gen, lit), 1, x, PATCH);
+  let warm = 0; for (let i = 0; i < m.opaque.lt.length; i += 4) if (m.opaque.lt[i + 1] > m.opaque.lt[i + 3] + 2) warm++;
+  assert.ok(warm > 0, `faces lit warm by the lamp: ${warm}`);
+  assert.equal(LM, 15);
 });

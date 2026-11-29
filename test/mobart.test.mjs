@@ -12,7 +12,7 @@ globalThis.document ||= { createElement: () => ({ width: 0, height: 0, getContex
 globalThis.ImageData ||= class { constructor(data, w, h) { this.data = data; this.width = w; this.height = h; } };
 
 const { MOBS } = await import('../src/entities.js');
-for (const m of ['hostile', 'folk', 'raiders', 'realm', 'realm_folk', 'empire', 'animals', 'companions']) await import(`../src/mobs/${m}.js`);
+for (const m of ['hostile', 'forest', 'folk', 'raiders', 'realm', 'realm_folk', 'empire', 'animals', 'companions']) await import(`../src/mobs/${m}.js`);
 await import('../src/systems/parity/fauna.js');
 await import('../src/systems/parity/bestiary.js');
 const ART = await import('../src/mobs/art/index.js');

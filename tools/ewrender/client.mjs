@@ -2,7 +2,7 @@
 // falls back to its cold run only when the service does not answer. Nothing is built on ops-1: the working tree is
 // rsynced (deltas only, one shared ssh master connection, niced) into debian:~/ewrender/mirror under the same flock
 // the daemon's bundle step takes, then POST /shot. The daemon bundles on debian only when the tree hash changed.
-import fs from 'fs'; import path from 'path'; import http from 'http'; import { execFileSync } from 'child_process';
+import fs from 'fs'; import path from 'path'; import http from 'http'; import zlib from 'zlib'; import { execFileSync } from 'child_process';
 
 const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const PORT = 47390;
@@ -12,18 +12,28 @@ const ROUTES = process.env.DEBSHOT_RENDER ? [[process.env.DEBSHOT_RENDER, proces
 const SSH = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ControlMaster=auto', '-o', `ControlPath=${process.env.HOME}/.ssh/cm-ewr-%r@%h`, '-o', 'ControlPersist=900'];
 const SYNC = ['index.html', 'style.css', 'aetherplant.html', 'src', 'vendor', 'mods', 'assets'];
 
+// always settles: one ref'd overall timer (a socket-only timeout let the event loop drain with the await pending),
+// and a response or socket that closes without 'end' rejects
 function req(base, method, p, body, timeoutMs) {
   return new Promise((res, rej) => {
+    let done = false; const fin = (f, v) => { if (done) return; done = true; clearTimeout(t); f(v); };
+    const t = setTimeout(() => { fin(rej, new Error('timeout after ' + timeoutMs + ' ms')); try { r.destroy(); } catch {} }, timeoutMs);
     const u = new URL(p, base), data = body ? Buffer.from(JSON.stringify(body)) : null;
-    const r = http.request(u, { method, headers: data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {} }, (rs) => {
-      const chunks = []; rs.on('data', (c) => chunks.push(c)); rs.on('end', () => { try { res({ status: rs.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }); } catch (e) { rej(e); } });
+    const r = http.request(u, { method, headers: { 'Accept-Encoding': 'gzip', ...(data ? { 'Content-Type': 'application/json', 'Content-Length': data.length } : {}) } }, (rs) => {
+      const chunks = []; rs.on('data', (c) => chunks.push(c));
+      rs.on('end', () => { try { let b = Buffer.concat(chunks); if (rs.headers['content-encoding'] === 'gzip') b = zlib.gunzipSync(b); fin(res, { status: rs.statusCode, body: JSON.parse(b.toString()) }); } catch (e) { fin(rej, e); } });
+      rs.on('aborted', () => fin(rej, new Error('response aborted'))); rs.on('error', (e) => fin(rej, e));
+      rs.on('close', () => fin(rej, new Error('response closed before end')));
     });
-    r.setTimeout(timeoutMs, () => r.destroy(new Error('timeout after ' + timeoutMs + ' ms'))); r.on('error', rej); if (data) r.write(data); r.end();
+    r.on('error', (e) => fin(rej, e)); r.on('close', () => setImmediate(() => fin(rej, new Error('connection closed'))));
+    if (data) r.write(data); r.end();
   });
 }
 export async function pick() {
   const tries = ROUTES.map(([base, host]) => req(base, 'GET', '/health', null, 4000).then((r) => { if (r.status !== 200 || !r.body.ok) throw new Error('unhealthy'); return { base, host, health: r.body }; }));
-  try { return await Promise.any(tries); } catch { return null; }
+  const got = await Promise.allSettled(tries);   // the mesh route first when it answers: it carried 2 MB in 49 s, Tailscale > 120 s
+  const ok = got.filter((g) => g.status === 'fulfilled').map((g) => g.value);
+  return ok.find((o) => o.host === 'debian') || ok[0] || null;
 }
 export function sync(host) {
   const t = Date.now();
@@ -32,37 +42,43 @@ export function sync(host) {
     { cwd: ROOT, stdio: ['ignore', 'ignore', 'inherit'], timeout: 900000 });
   return Date.now() - t;
 }
-// returns true when the service ran the spec (PNGs written, log printed), false to fall back to the cold run
+// returns the exit code: 0 the service ran the spec (PNGs written, log printed), 75 busy (try again later), 1 failed
 export async function warm(specPath, outDir, url) {
   const t0 = Date.now();
-  const svc = await pick(); if (!svc) { console.error('debshot: ew-render not reachable'); return false; }
+  const svc = await pick(); if (!svc) { console.error('debshot: ew-render not reachable on debian (tailnet or mesh); try again in a minute'); return 1; }
   const spec = JSON.parse(fs.readFileSync(specPath, 'utf8'));
   let syncMs = 0;
-  if (url === 'local') { try { syncMs = sync(svc.host); } catch (e) { console.error('debshot: rsync to the render mirror failed:', e.message.slice(0, 200)); return false; } }
+  if (url === 'local') { try { syncMs = sync(svc.host); } catch (e) { console.error('debshot: rsync to the render mirror failed:', e.message.slice(0, 200)); return 1; } }
   const n = (spec.shots || []).length;
   let r;
-  const body = { ...spec, target: url === 'local' ? 'tree' : url }, tmo = spec.timeout || (420000 + n * 100000);
+  // one job per caller: the foreman lane name, else the spec's directory (each builder shoots from its own scratch dir)
+  const caller = process.env.FOREMAN_NAME || process.env.DEBSHOT_CALLER || path.dirname(path.resolve(specPath));
+  const body = { ...spec, caller, target: url === 'local' ? 'tree' : url }, tmo = spec.timeout || (420000 + n * 60000);
   try { r = await req(svc.base, 'POST', '/shot', body, tmo); }
   catch (e) {   // the service restarting (an update) drops the connection: wait for it once instead of a 3-minute cold run
     console.error('debshot: ew-render request failed:', e.message, '- retrying once');
     let up = null; for (let i = 0; i < 30 && !up; i++) { await new Promise((z) => setTimeout(z, 2000)); up = await pick(); }
-    if (!up) return false;
-    try { r = await req(up.base, 'POST', '/shot', body, tmo); } catch (e2) { console.error('debshot: ew-render request failed again:', e2.message); return false; }
+    if (!up) return 1;
+    try { r = await req(up.base, 'POST', '/shot', body, tmo); } catch (e2) { console.error('debshot: ew-render request failed again:', e2.message); return 1; }
   }
   const o = r.body;
-  if (r.status !== 200) { console.error('debshot: ew-render', r.status, JSON.stringify(o).slice(0, 300)); return false; }
+  if (o?.busy) { console.error('debshot: BUSY -', o.error, '- try again in a minute'); return 75; }
+  if (r.status !== 200) { console.error('debshot: ew-render', r.status, JSON.stringify(o).slice(0, 300)); return 1; }
   for (const l of o.log || []) console.log(l);
   fs.mkdirSync(outDir, { recursive: true });
   for (const s of o.shots || []) fs.writeFileSync(path.join(outDir, `${s.name}.png`), Buffer.from(s.png, 'base64'));
   // the service's own trouble (watchdog, dead Chrome) -> cold run; the game's trouble (did not reach play, page errors) is the answer
-  if (!o.ok && /job timeout|Target closed|Session closed|disconnected|Protocol error|Navigation timeout|net::ERR/.test(o.error || '')) { console.error('debshot: ew-render failed (' + o.error + ')'); return false; }
+  if (!o.ok) console.error('debshot: ew-render job failed (' + o.error + ')');
   console.log(`warm: ${(o.shots || []).length} shots in ${Date.now() - t0} ms (sync ${syncMs}, build ${o.ms?.build ?? 0}${o.buildCached === false ? ' new bundle' : ''}, queue ${o.ms?.queue ?? 0}, boot ${o.ms?.boot ?? 0}, slot ${o.ms?.slot ?? 0}) on ${svc.host} slot ${o.slot}`);
   console.log('shots in', path.resolve(outDir));
-  return true;
+  return o.ok ? 0 : 1;
 }
 // node tools/debshot.mjs --install: copy tools/ewrender to debian:~/ewrender, (re)install the unit, restart it
 export async function install() {
   const host = process.env.DEBSHOT_HOST || (await pick())?.host || 'debian-ts', dir = path.join(ROOT, 'tools/ewrender');
   execFileSync('rsync', ['-a', '-e', 'ssh ' + SSH.join(' '), ...['daemon.mjs', 'build.mjs', 'ew-render.service'].map((f) => path.join(dir, f)), `${host}:ewrender/`], { stdio: 'inherit' });
+  // the debian-wide Chrome cap: chrome-sem.cjs next to the cold path's puppeteer, hooked into its launch()
+  execFileSync('rsync', ['-a', '-e', 'ssh ' + SSH.join(' '), path.join(dir, 'chrome-sem.cjs'), path.join(dir, 'puppeteer-hook.cjs'), `${host}:ewshot/`], { stdio: 'inherit' });
+  execFileSync('ssh', [...SSH, host, `f=~/ewshot/node_modules/puppeteer-core/lib/cjs/puppeteer/puppeteer-core.js; [ -f $f.orig ] || cp $f $f.orig; cat $f.orig ~/ewshot/puppeteer-hook.cjs > $f.new && mv $f.new $f`], { stdio: 'inherit' });
   execFileSync('ssh', [...SSH, host, `cd ~/ewrender && ( [ -d node_modules/esbuild ] && [ -d node_modules/puppeteer-core ] || ( [ -f package.json ] || echo '{"name":"ewrender","private":true,"type":"module"}' > package.json; npm i --no-audit --no-fund esbuild@0.24.0 puppeteer-core@23.11.1 ) ) && mkdir -p ~/ewrender/mirror ~/ewrender/builds ~/.config/systemd/user && touch ~/ewrender/mirror.lock && cp ew-render.service ~/.config/systemd/user/ && export XDG_RUNTIME_DIR=/run/user/$(id -u) && systemctl --user daemon-reload && systemctl --user enable ew-render >/dev/null 2>&1; systemctl --user restart ew-render && sleep 2 && systemctl --user is-active ew-render`], { stdio: 'inherit' });
 }

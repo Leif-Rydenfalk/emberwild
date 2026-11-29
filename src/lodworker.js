@@ -10,7 +10,7 @@ import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
 import { setupBlocks, meshSteps, siteSource } from './lod/farmesh.js';     // far detail meshed here, with the chunk mesher
-import { patchSteps, patchSource, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
+import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
@@ -280,7 +280,9 @@ if (IS_WORKER) {
   const siteMem = new Map(), SITE_KEEP = 4;                       // recent sites' blocks (a level change re-meshes without IndexedDB)
   // the surface ring: lod.js's wanted patches (key, px, pz, f) in priority order; decoded shells kept for level changes
   let surfJobs = [], curSurf = null;
-  const surfMem = new Map(), SURF_KEEP = 24;
+  const surfMem = new Map(), SURF_KEEP = 40;                      // decoded shells (~0.3-0.6 MB each)
+  const rleMem = new Map(), RLE_KEEP = 500;                       // run-length coded shells (~30-80 KB): the pre-generated ring without IndexedDB
+  const litMem = new Map(), LIT_KEEP = 6;                         // recent patches' light (a level change re-meshes without re-lighting)
   const keep = (m, k, v, n) => { m.delete(k); m.set(k, v); while (m.size > n) m.delete(m.keys().next().value); };
   const nextSite = () => {
     const w = siteWant; if (!w || !gen) return null;
@@ -303,39 +305,81 @@ if (IS_WORKER) {
   const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout']) { const p = m[k]; if (p) tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); } return tr; };
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
-  // ---- background: the surface ring (one patch at a time: generate or read its shell, then mesh it at its level)
+  // ---- background: the surface ring (src/lod/farsurf.js; may run on its own LOD worker). One patch at a time:
+  // its shell and the shells of its 8 neighbours (the light crosses patch borders: patchLight), each from memory,
+  // the run-length cache, IndexedDB or the generator; then its light, then its mesh at the level asked. f 0: shell
+  // only (pre-generation outside the view: the patch is ready before it is needed, posted as 'surfgen')
+  const shellKey = (px, pz) => px + ':' + pz;
+  const getShell = async (px, pz) => {
+    const k = shellKey(px, pz);
+    let P = surfMem.get(k);
+    if (P) return P;
+    let rec = rleMem.get(k);
+    if (!rec && pre) { rec = await cacheGet('structs', pre + 'surf2|' + k); if (rec) keep(rleMem, k, rec, RLE_KEEP); }
+    if (!rec) return undefined;                                 // never generated
+    if (rec.none) return null;                                  // nothing there (out of the world)
+    P = { px, pz, y0: rec.y0, H: rec.H, grid: unrle(rec.r, PATCH * PATCH * rec.H), tAny: rec.ta, tOpq: rec.to };
+    keep(surfMem, k, P, SURF_KEEP);
+    return P;
+  };
+  const putShell = (px, pz, P) => {
+    const k = shellKey(px, pz), ck = pre ? pre + 'surf2|' + k : null;
+    let rec = { none: 1 };
+    if (P) { keep(surfMem, k, P, SURF_KEEP); const R = rle(P.grid); if (R) rec = { r: R, y0: P.y0, H: P.H, ta: P.tAny, to: P.tOpq }; }
+    keep(rleMem, k, rec, RLE_KEEP);
+    if (ck) cachePut('structs', ck, rec);
+  };
+  const surfWanted = () => { if (!surfWant || surfWant.jobs !== surfJobs) surfWant = { jobs: surfJobs, set: new Set(surfJobs.map(j => j.key)) }; return surfWant.set; };
+  let surfWant = null;
   const runSurf = async () => {
     if (!curSurf) {
       const job = surfJobs.shift(); if (!job) return false;
-      let P = surfMem.get(job.key) || null;
-      if (!P && pre) {
-        const hit = await cacheGet('structs', pre + 'surf|' + job.key);
-        if (job.epoch !== epoch) return true;
-        if (hit && hit.none) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null }); return true; }
-        if (hit && hit.r) P = { px: job.px, pz: job.pz, y0: hit.y0, H: hit.H, grid: unrle(hit.r, PATCH * PATCH * hit.H), tAny: hit.ta, tOpq: hit.to };
-      }
-      curSurf = { job, P, gen: P ? null : patchSteps(gen, job.px, job.pz), it: null };
+      curSurf = { job, t0: performance.now(), todo: null, gen: null, gk: null, it: null, lit: null, ms: { gen: 0, light: 0, mesh: 0 } };
     }
-    const c = curSurf, t1 = performance.now();
+    const c = curSurf, job = c.job, t1 = performance.now();
     try {
-      if (c.gen) {
-        let r; while (!(r = c.gen.next()).done) if (performance.now() - t1 > 30) break;
-        if (!r.done) return true;
-        c.gen = null; c.P = r.value;
-        const ck = pre ? pre + 'surf|' + c.job.key : null;
-        if (!c.P) { if (ck) cachePut('structs', ck, { none: 1 }); post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, parts: null }); curSurf = null; return true; }
-        keep(surfMem, c.job.key, c.P, SURF_KEEP);
-        if (ck) { const R = rle(c.P.grid); if (R) cachePut('structs', ck, { r: R, y0: c.P.y0, H: c.P.H, ta: c.P.tAny, to: c.P.tOpq }); }
+      // 1. the shells: the patch itself, then (meshing only) the neighbours that are wanted too
+      if (!c.todo) {
+        c.todo = [[job.px, job.pz]];
+        if (job.f > 0) { const W = surfWanted(); for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz) && W.has(shellKey(job.px + dx, job.pz + dz))) c.todo.push([job.px + dx, job.pz + dz]); }
+      }
+      while (c.todo.length || c.gen) {
+        if (c.gen) {
+          let r; while (!(r = c.gen.next()).done) if (performance.now() - t1 > 30) break;
+          c.ms.gen += performance.now() - t1;
+          if (!r.done) return true;
+          putShell(c.gk[0], c.gk[1], r.value); c.gen = null;
+          return true;
+        }
+        const [qx, qz] = c.todo[0];
+        const P = await getShell(qx, qz);
+        if (job.epoch !== epoch) { curSurf = null; return true; }
+        c.todo.shift();
+        if (P === undefined) { c.gen = patchSteps(gen, qx, qz); c.gk = [qx, qz]; return true; }
+        if (qx === job.px && qz === job.pz && !P) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null }); curSurf = null; return true; }
+        if (performance.now() - t1 > 30) return true;
+      }
+      if (job.f === 0) { post({ t: 'surfgen', key: job.key, epoch, ms: c.ms.gen }); curSurf = null; return true; }
+      const P = surfMem.get(job.key) || await getShell(job.px, job.pz);
+      if (!P) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null }); curSurf = null; return true; }
+      // 2. the light (the chunk lighting over the patch and its neighbours' edges)
+      if (!c.lit) {
+        const t = performance.now(), nb = new Map();
+        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (dx || dz) nb.set(dx + ',' + dz, surfMem.get(shellKey(job.px + dx, job.pz + dz)) || null);
+        c.lit = litMem.get(job.key) || patchLight(P, (dx, dz) => nb.get(dx + ',' + dz), gen);
+        keep(litMem, job.key, c.lit, LIT_KEEP);
+        c.ms.light += performance.now() - t;
         return true;
       }
-      keep(surfMem, c.job.key, c.P, SURF_KEEP);
-      const ox = c.job.px * PATCH, oz = c.job.pz * PATCH;
-      if (!c.it) c.it = meshSteps(patchSource(c.P, gen), c.job.f, ox, oz);
+      // 3. the mesh (the chunk mesher with the chunk atlas, at the level asked)
+      const ox = job.px * PATCH, oz = job.pz * PATCH, t2 = performance.now();
+      if (!c.it) c.it = meshSteps(patchSource(P, gen, c.lit), job.f, ox, oz, !!job.near);
       let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
+      c.ms.mesh += performance.now() - t2;
       if (!r.done) return true;
-      const m = r.value;
-      post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, ox, oz, y0: c.P.y0, y1: c.P.y0 + c.P.H - 1, parts: m, quads: m?.quads || 0 }, partsOf(m));
-    } catch (err) { post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
+      const m = r.value, L = c.lit.lights;
+      post({ t: 'surfmesh', key: job.key, epoch, f: job.f, near: !!job.near, ox, oz, y0: P.y0, y1: P.y0 + P.H - 1, parts: m, quads: m?.quads || 0, lights: L ? L.slice() : null, ms: c.ms, wall: performance.now() - c.t0 }, partsOf(m));
+    } catch (err) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
     curSurf = null;
     return true;
   };
@@ -462,12 +506,12 @@ if (IS_WORKER) {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear();
+      epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
-    else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => j.key !== curSurf.job.key) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
+    else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => !(j.key === curSurf.job.key && j.f === curSurf.job.f)) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
     else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };

@@ -294,7 +294,7 @@ impl Mesher {
                             }
                             2 => self.emit_cross(r, t, x, wy, z, ri, id, anim_t[id]),
                             3 => {
-                                let bi = if cut[id] != 0 || dop[id] == 0 { 1 } else { 0 };
+                                let bi = if trans[id] != 0 { 2 } else if cut[id] != 0 || dop[id] == 0 { 1 } else { 0 };   // translucent boxes (stained glass panes) blend
                                 // a neighbour-dependent shape (fences, walls, stair corners...) replaces the block's own boxes
                                 let si = r.shape[ri] as usize;
                                 let (src, s0, s1) = if si != 0 && si + 1 < t.sbox_start.len() { (&t.sboxes, t.sbox_start[si] as usize, t.sbox_start[si + 1] as usize) }

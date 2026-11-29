@@ -61,3 +61,13 @@ test('the storm fronts JS mirror follows the bias', () => {
   sky.u.stormBias.value = 1; const storm = sky.frontAt(100, 200);
   assert.ok(storm > calm && storm > 0.5, `${calm} -> ${storm}`);
 });
+
+test('night light: full moon in a clear sky is readable, new moon under overcast is near black', () => {
+  const { sky, cam } = make();
+  const night = (moon, storm) => { sky.setWeather({ rain: 0, thunder: 0, flash: 0, moon }); let out;
+    for (let i = 0; i < 200; i++) { sky.u.stormBias.value = storm; out = sky.update(16000, 0, cam, true); sky._nl.t = sky.u.time.value - 0.25; }
+    return out.skyLight.r + out.skyLight.g + out.skyLight.b + (out.keyRad.r + out.keyRad.g + out.keyRad.b) * Math.max(0, out.keyDir.y); };
+  const clearFull = night(0, 0), darkOvercast = night(4, 1);
+  assert.ok(clearFull > 0.02, 'full moon light ' + clearFull);
+  assert.ok(darkOvercast < clearFull * 0.12, `overcast new moon ${darkOvercast} vs clear full ${clearFull}`);
+});

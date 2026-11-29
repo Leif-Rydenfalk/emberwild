@@ -5,7 +5,8 @@
 //
 // meshLocal(getId, getLight, cx, cy, cz, tb) -> { opaque, cutout, trans } | null
 //   getId(x, y, z)    block id at world cell (-1 = unloaded: drawn as solid stone)
-//   getLight(x, y, z) packed light (sky << 4 | block) from the last lighting pass, or -1 if unknown
+//   getLight(x, y, z) packed light (sky << 4 | block) from the last lighting pass, or -1 if unknown; or
+//                     65536 | sky << 12 | r << 8 | g << 4 | b (coloured block light, the far detail meshes)
 //   tb                mesher tables ({ BLOCKS, T, COLS, ROWS, SHAPES, ...blockTables }); see tablesFor()
 // Vertex positions are section-local (0..16), like the worker's section meshes.
 import { createMesher, blockTables } from './core/mesh-js.js';
@@ -39,6 +40,7 @@ export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1) {
       R.region[i] = id;
       if (id) any = true;
       const l = getLight(x0 + x, y0 + y, z0 + z);
+      if (l >= 65536) { R.sky[i] = (l >> 12) & 15; R.LR[i] = (l >> 8) & 15; R.LG[i] = (l >> 4) & 15; R.LB[i] = l & 15; continue; }   // packed RGB (far detail, src/lod/farmesh.js)
       const s = l < 0 ? 0 : l >> 4, b = l < 0 ? 0 : l & 15;   // unknown light: dark, never full bright
       R.sky[i] = s; R.LR[i] = b; R.LG[i] = b; R.LB[i] = b;
     }

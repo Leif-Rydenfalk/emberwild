@@ -10,7 +10,9 @@ const { preprocess } = require('@shaderfrog/glsl-parser/preprocessor');
 const root = path.resolve(process.argv[2] || '.');
 const sky = await import(path.join(root, 'src/sky.js'));
 const probe = await import(path.join(root, 'src/render/vibrant/probeglsl.js'));
-const ctx = { TONE_GLSL: sky.TONE_GLSL, CLOUD_FIELD: sky.CLOUD_FIELD, EVIL_GLSL: sky.EVIL_GLSL, PROBE_GLSL: probe.PROBE_GLSL, W: { SEA: 64 }, HM: 96, FAR_R: 4200 };
+const flick = await import(path.join(root, 'src/flicker.js'));   // FLICKER_GLSL: light flicker noise (world.js, lod/shaders.js)
+const postBicubic = /const BICUBIC_GLSL = `([\s\S]*?)`;/.exec(fs.readFileSync(path.join(root, 'src/post.js'), 'utf8'))?.[1] || '';   // BICUBIC_GLSL (glow upsampling; post.js imports three's jsm, read as text)
+const ctx = { FLICKER_GLSL: flick.FLICKER_GLSL, BICUBIC_GLSL: postBicubic, TONE_GLSL: sky.TONE_GLSL, CLOUD_FIELD: sky.CLOUD_FIELD, EVIL_GLSL: sky.EVIL_GLSL, PROBE_GLSL: probe.PROBE_GLSL, W: { SEA: 64 }, HM: 96, FAR_R: 4200, MAX_LIGHTS: 32 };
 // template literals: const NAME = `...`;  (non-greedy over backticks; literals here contain no nested backticks)
 function literals(src) {
   const out = {}, re = /const ([A-Z_0-9]+) = (?:\(\) => )?`([\s\S]*?)`;/g; let m;
@@ -29,6 +31,7 @@ out vec4 gl_FragColor; vec4 gl_FragCoord; vec2 gl_PointCoord;
 const PRELUDE_V = `precision highp float; precision highp int;
 uniform mat4 projectionMatrix, modelViewMatrix, viewMatrix, modelMatrix; uniform mat3 normalMatrix; uniform vec3 cameraPosition;
 in vec3 position, normal, color; in vec2 uv; vec4 gl_Position; float gl_PointSize;
+in mat4 instanceMatrix; in vec3 instanceColor;   // three.js declares these for an InstancedMesh (forestlife.js)
 `;
 const THREE_F = ['#define varying in', '#define texture2D texture', '#define attribute in'].join('\n') + '\n';
 const THREE_V = ['#define attribute in', '#define varying out', '#define texture2D texture'].join('\n') + '\n';
@@ -56,12 +59,15 @@ const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
 const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
 check('sky.SKY_V', fill(S.SKY_V), 'v');
 skyF('SKY_DOME_F'); skyF('VOL_F'); skyF('WX_F'); skyF('NOISE_F');   // the GPU weather bake (clouds builder)
+if (S.MOON_F) { skyF('MOON_F'); skyF('HALO_F'); check('sky.MOON_V', fill(S.MOON_V), 'v'); }   // the moon disc and corona
 check('sky.SKY_F', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f'); check('sky.SKY_F bake', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f', { BAKE: '' });
 check('sky.VOL_V', fill(S.VOL_V), 'v');
 const R = literals(fs.readFileSync(path.join(root, 'src/rain.js'), 'utf8'));
 check('rain.V', fill(R.V), 'v'); check('rain.F', fill(R.F), 'f');
 const Wd = literals(fs.readFileSync(path.join(root, 'src/world.js'), 'utf8'));
 check('world.VERT', fill(Wd.VERT), 'v'); check('world.VERT LV', fill(Wd.VERT), 'v', { LV: '' });
+{ const { farVertex, farFragment } = await import(path.join(root, 'src/lod/farvert.js')); const fv = farVertex(fill(Wd.VERT)); if (fv) { check('world.VERT far detail (lod/farvert.js)', fv, 'v', { OPAQUE: '' }); check('world.VERT far detail under ring', fv, 'v', { FADE: '', FAR_UNDER_SURF: '' }); } else console.log('FAIL world.VERT far structures: chunk shader lines changed (src/lod/farvert.js)');
+  const ff = farFragment(fill(Wd.FRAG)); if (ff) check('world.FRAG far detail fade (lod/farvert.js)', ff, 'f', { FADE: '' }); else console.log('FAIL world.FRAG far detail: chunk dither block changed (src/lod/farvert.js)'); }
 for (const d of [{}, { LV: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
 { const G = literals(fs.readFileSync(path.join(root, 'src/grassfield.js'), 'utf8'));   // the GPU grass field (foliage builder)
   check('grassfield.VERT', fill(G.VERT), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f');
@@ -78,7 +84,7 @@ try {
   const lod = await import(path.join(root, 'src/lod/shaders.js'));
   for (const [k, v] of Object.entries(lod)) if (typeof v === 'string' && v.includes('void main')) check('lod.' + k, v, v.includes('gl_FragColor') ? 'f' : 'v');
 } catch (e) { console.log('lod shaders not importable here:', e.message.split('\n')[0]); }
-for (const f of ['src/grassfield.js', 'src/grass.js', 'src/creatures.js', 'src/birds.js', 'src/particles.js']) {
+for (const f of ['src/grassfield.js', 'src/leaffield.js', 'src/grass.js', 'src/creatures.js', 'src/birds.js', 'src/particles.js', 'src/render/vibrant/halos.js', 'src/forestlife.js']) {
   let src = ''; try { src = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
   const L = literals(src);
   for (const [k, v] of Object.entries(L)) if (v.includes('void main')) check(f.replace('src/', '') + '.' + k, fill(v), v.includes('gl_FragColor') ? 'f' : 'v');

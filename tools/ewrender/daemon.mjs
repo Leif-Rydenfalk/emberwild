@@ -18,6 +18,8 @@ import crypto from 'crypto'; import { createRequire } from 'module';
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const require = createRequire(path.join(HERE, 'package.json'));
 const puppeteer = require('puppeteer-core');
+// the debian-wide Chrome cap (chrome-sem.cjs, installed next to the cold path's puppeteer in ~/ewshot): every slot holds a permit
+const sem = createRequire(path.join(os.homedir(), 'ewshot', 'package.json'))('./chrome-sem.cjs');
 const PORT = +(process.env.EWR_PORT || 47390);
 const BINDS = (process.env.EWR_BIND || '127.0.0.1,127.0.0.1,127.0.0.1').split(',');
 const SLOTS = +(process.env.EWR_SLOTS || 2);   // the unit sets 1 while debian has < 1 GB free (a game page is ~1.4 GB)
@@ -25,8 +27,11 @@ const MIRROR = path.join(HERE, 'mirror'), BUILDS = path.join(HERE, 'builds');
 const CHROME = process.env.EWR_CHROME || '/usr/bin/google-chrome';
 const FREEZE_MS = +(process.env.EWR_FREEZE_MS || 20000);
 const T0 = Date.now();
-const IDLE_CLOSE_MS = +(process.env.EWR_IDLE_CLOSE_MS || 300000), PREWARM = process.env.EWR_PREWARM === '1';
+const NEAR = +(process.env.EWR_NEAR || 4), DEF_W = 1600, DEF_H = 900;   // full size and quality; the spec's settings as given (Leif: no lighter shots)
+const MIN_AVAIL_MB = +(process.env.EWR_MIN_AVAIL_MB || 2560), QUEUE_MAX = +(process.env.EWR_QUEUE_MAX || 4);
+const IDLE_CLOSE_MS = +(process.env.EWR_IDLE_CLOSE_MS || 900000), PREWARM = process.env.EWR_PREWARM === '1';
 const KEEP_DBS = ['ew-gencache', 'ew-lod'];   // caches kept across boots (everything else is deleted per boot)
+const availMB = () => { try { return Math.round(+fs.readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s+(\d+)/)[1] / 1024); } catch { return 99999; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (...a) => console.log(new Date().toISOString().slice(11, 23), ...a);
 fs.mkdirSync(BUILDS, { recursive: true }); fs.mkdirSync(MIRROR, { recursive: true });
@@ -55,7 +60,7 @@ function treeHash() {   // the same walk as build.mjs; in-process so an unchange
 function build() {
   const p = buildChain.then(async () => {
     const t0 = Date.now();
-    try { const hash = treeHash(); if (fs.existsSync(path.join(BUILDS, hash, 'index.html'))) { setCurrent(hash); return { ...current, ms: Date.now() - t0, cached: true }; } } catch {}
+    try { const src = treeHash(); if (fs.existsSync(path.join(BUILDS, src, 'index.html'))) { const hash = path.basename(fs.realpathSync(path.join(BUILDS, src))); setCurrent(hash); return { ...current, ms: Date.now() - t0, cached: true }; } } catch {}
     const out = await new Promise((res, rej) => {
       const c = spawn('flock', [MIRROR + '.lock', process.execPath, path.join(HERE, 'build.mjs'), MIRROR, BUILDS], { stdio: ['ignore', 'pipe', 'pipe'] });
       let o = '', e = ''; c.stdout.on('data', (d) => (o += d)); c.stderr.on('data', (d) => (e += d));
@@ -99,11 +104,14 @@ class Slot {
   }
   async launch() {
     await this.kill();
+    const avail = availMB();
+    if (avail < MIN_AVAIL_MB) { const e = new Error(`busy: debian has ${avail} MB available (< ${MIN_AVAIL_MB} MB), not starting Chrome`); e.busy = true; throw e; }
     // the profile persists across relaunches: the game's IndexedDB generation and LOD caches (ew-gencache, ew-lod) live
     // there, so a pose shot once before streams from cache instead of generating again; saves are wiped per boot
     const dir = path.join(HERE, `profile-${this.id}`); for (const f of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) fs.rmSync(path.join(dir, f), { force: true });
+    if (!this.permit) { this.permit = await sem.acquire({ label: 'ew-render slot ' + this.id, only: this.id }); log('slot', this.id, 'chrome permit', this.permit.slot); }
     this.browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', protocolTimeout: 120000, userDataDir: dir, args: ARGS });
-    this.browser.on('disconnected', () => { if (this.browser) log('slot', this.id, 'chrome disconnected'); this.browser = null; this.page = null; this.key = null; });
+    this.browser.on('disconnected', () => { if (this.browser) log('slot', this.id, 'chrome disconnected'); this.browser = null; this.page = null; this.key = null; this.permit?.release(); this.permit = null; });
     log('slot', this.id, 'chrome up pid', this.browser.process()?.pid);
   }
   async kill() {
@@ -112,6 +120,7 @@ class Slot {
     const pid = b.process()?.pid;
     await Promise.race([b.close().catch(() => {}), sleep(5000)]);
     try { if (pid) process.kill(pid, 'SIGKILL'); } catch {}
+    this.permit?.release(); this.permit = null;
   }
   async lifecycle(state) {
     if (!this.page) return;
@@ -123,8 +132,8 @@ class Slot {
     const idle = await this.ev('const w = game.world; return w.inbox.length === 0 && !(w.stats.inflight > 0)').catch(() => true);
     if (this.busy) return; if (idle) this.lifecycle('frozen'); else this.scheduleFreeze();
   }, FREEZE_MS);
-  // slots past the first give their ~1.4 GB back after a few idle minutes (debian runs out of memory otherwise)
-  clearTimeout(this.closeT); if (this.id > 0) this.closeT = setTimeout(() => { if (!this.busy && this.browser) { log('slot', this.id, 'idle: closing chrome'); this.kill(); } }, IDLE_CLOSE_MS); }
+  // Chrome gives its 1.4-2.8 GB back after 15 idle minutes; the next request boots it again (warm profile: caches survive)
+  clearTimeout(this.closeT); this.closeT = setTimeout(() => { if (!this.busy && this.browser) { log('slot', this.id, 'idle: closing chrome'); this.kill(); } }, IDLE_CLOSE_MS); }
   ev(js) { return this.page.evaluate(`(async function(){ ${js} })()`); }
 
   // boot the game for `job` in a new tab; every store but the caches is wiped first, so no save, setting or mod
@@ -142,19 +151,20 @@ class Slot {
       for (const db of KEEP_DBS === null ? [] : ['emberwild', 'ew-mods', 'ew-packs', 'emberwild-imported', 'ew-structures']) await c.send('IndexedDB.deleteDatabase', { securityOrigin: origin, databaseName: db }).catch(() => {});
       await c.detach();
     } catch (e) { log('slot', this.id, 'clear storage', e.message); }
-    this.page = p;
-    const W = job.spec.w || 1600, H = job.spec.h || 900; await p.setViewport({ width: W, height: H }); this.vp = W + 'x' + H;
+    this.page = p; this.crashed = false;
+    const W = job.spec.w || DEF_W, H = job.spec.h || DEF_H; await p.setViewport({ width: W, height: H }); this.vp = W + 'x' + H;
     p.on('pageerror', (e) => this.note('PAGEERROR', e.stack || e.message));
+    p.on('error', (e) => { log('slot', this.id, 'page crashed:', e.message); this.note('PAGECRASH', e.message); if (this.page === p) { this.key = null; this.crashed = true; } });
     p.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') this.note(m.type(), m.text()); });
     await p.evaluateOnNewDocument(() => { addEventListener('error', (e) => console.error('UNCAUGHT', e.error?.stack || e.message)); addEventListener('unhandledrejection', (e) => console.error('UNHANDLED', e.reason?.stack || String(e.reason))); });
-    if (job.spec.settings) await p.evaluateOnNewDocument((s) => { try { const o = JSON.parse(localStorage.getItem('ew-settings') || '{}'); localStorage.setItem('ew-settings', JSON.stringify(Object.assign(o, s))); } catch {} }, job.spec.settings);
+    await p.evaluateOnNewDocument((s) => { try { const o = JSON.parse(localStorage.getItem('ew-settings') || '{}'); localStorage.setItem('ew-settings', JSON.stringify(Object.assign(o, s))); } catch {} }, job.spec.settings || {});
     const q = `?autoplay&seed=${job.spec.seed ?? 7}&mode=${job.spec.mode || 'creative'}${job.spec.query || ''}`;
     await p.goto(job.base.replace(/\/?$/, '/') + q, { waitUntil: 'domcontentloaded', timeout: 300000 });
     const navT = Date.now();
     const bootShots = (job.spec.bootShots || []).map((e) => (async () => {
       const [ms, js, nm] = Array.isArray(e) ? e : [e]; const d = navT + ms - Date.now(); if (d > 0) await sleep(d);
       try { if (js) out.log.push('bootjs ' + ms + ' ' + String(await this.ev(js).catch((x) => 'ERR ' + x.message)).slice(0, 2000));
-        out.shots.push({ name: `boot-${String(ms).padStart(5, '0')}${nm ? '-' + nm : ''}`, png: (await p.screenshot({ type: 'png', encoding: 'base64', optimizeForSpeed: true })) }); out.log.push('bootshot ' + ms);
+        out.shots.push({ name: `boot-${String(ms).padStart(5, '0')}${nm ? '-' + nm : ''}`, png: (await p.screenshot({ type: 'png', encoding: 'base64', optimizeForSpeed: false })) }); out.log.push('bootshot ' + ms);
       } catch (x) { out.log.push('bootshot fail ' + ms + ' ' + x.message.slice(0, 80)); }
     })());
     let ok = false;
@@ -171,7 +181,7 @@ class Slot {
     return true;
   }
   async reset(job) {
-    const W = job.spec.w || 1600, H = job.spec.h || 900;
+    const W = job.spec.w || DEF_W, H = job.spec.h || DEF_H;
     if (this.vp !== W + 'x' + H) { await this.page.setViewport({ width: W, height: H }); this.vp = W + 'x' + H; }
     await this.ev(`const r = window.__ewr, p = game.player; if (!r) return 0;
       try { while (game.ui?.screen && !game.ui.screen.titleScreen) { const s = game.ui.screen; game.ui.close(); if (game.ui.screen === s) break; } } catch {}
@@ -179,9 +189,15 @@ class Slot {
       p.pos.fromArray(r.pos); p.prev?.copy?.(p.pos); p.vel?.set?.(0, 0, 0); p.yaw = r.yaw; p.pitch = r.pitch; p.flying = r.flying; game.time = r.time;
       if (game.sky?.weather) Object.assign(game.sky.weather, { rain: 0, thunder: 0, flash: 0 }); return 1`);
   }
-  async settle(maxMs = +(process.env.EWR_SETTLE_MAX_MS || 30000)) {   // the world has nothing in flight for 4 polls in a row (~300 ms)
+  // settle on the near ring only: every column within NEAR (4) columns of the camera is ready and no finished mesh waits
+  // for upload, two polls in a row; hard cap 3 s. Far streaming (render distance 8-12 at a few fps on a loaded box) never
+  // settles, so waiting on the whole world cost the full cap on every shot.
+  async settle(maxMs = +(process.env.EWR_SETTLE_MAX_MS || 3000)) {
     const t0 = Date.now(); let n = 0;
-    while (n < 4 && Date.now() - t0 < maxMs) { await sleep(80); n = (await this.ev('const w = game.world; return (w.inbox.length === 0 && !(w.stats.inflight > 0)) ? 1 : 0').catch(() => 0)) ? n + 1 : 0; }
+    const js = `const w = game.world, p = game.player.pos, cx = Math.floor(p.x) >> 4, cz = Math.floor(p.z) >> 4, R = ${NEAR};
+      for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) if (dx * dx + dz * dz <= R * R && !w.chunks.has(w.key(cx + dx, cz + dz))) return 0;
+      return w.inbox.length === 0 ? 1 : 0`;
+    while (n < 2 && Date.now() - t0 < maxMs && !this.crashed) { await sleep(50); n = (await this.ev(js).catch(() => 0)) ? n + 1 : 0; }
     return Date.now() - t0;
   }
   async run(job) {
@@ -192,8 +208,9 @@ class Slot {
       if (fresh) { await this.boot(job, out); out.ms.boot = Date.now() - t0; out.booted = true; }
       else { if (this.frozen) await this.lifecycle('active'); await this.reset(job); if (this.bootLog.length) out.log.push(...this.bootLog.map((l) => '(boot) ' + l)); }
       out.log.push('gpu: ' + this.gpu);
-      const W = job.spec.w || 1600, H = job.spec.h || 900;
+      const W = job.spec.w || DEF_W, H = job.spec.h || DEF_H;
       for (const s of job.spec.shots || []) {
+        if (this.crashed) throw new Error('page crashed (renderer killed, likely out of memory)');
         const ts = Date.now();
         try {
           if (s.x != null) await this.ev(`const p = game.player, y = game.world.top ? game.world.top(${+s.x}, ${+s.z}) : 80; game.command('/tp ${+s.x} ' + (y + ${s.h ?? 20}) + ' ${+s.z}'); p.flying = true; return 1`);
@@ -207,15 +224,15 @@ class Slot {
           const tr = Date.now();
           let png;
           if (s.canvas) { const d = await this.ev('game.render(0.016, 1); return game.renderer.domElement.toDataURL("image/png")'); png = d.split(',')[1]; }
-          else png = await this.page.screenshot({ type: 'png', encoding: 'base64', optimizeForSpeed: true, clip: { x: 0, y: 0, width: W, height: H } });
+          else png = await this.page.screenshot({ type: 'png', encoding: 'base64', optimizeForSpeed: false, clip: { x: 0, y: 0, width: W, height: H } });
           out.shots.push({ name: s.name, png });
           const fps = await this.ev('return Math.round(game.perf?.fps || game.fps || 0)').catch(() => '?');
           out.log.push(`shot ${s.name} fps ${fps} (settle ${st} ms, capture ${Date.now() - tr} ms, total ${Date.now() - ts} ms)`);
-        } catch (e) { out.log.push('fail ' + s.name + ' ' + e.message.slice(0, 200)); if (/Target closed|Session closed|detached|Protocol error/.test(e.message)) throw e; }
+        } catch (e) { out.log.push('fail ' + s.name + ' ' + e.message.slice(0, 200)); if (this.crashed || /Target closed|Session closed|detached|Protocol error|crashed/.test(e.message)) throw e; }
       }
       for (const [k, n] of this.sink.seen) if (n > 1) out.log.push(`(x${n}) ${k.slice(0, 120)}`);
       out.ok = true;
-    } catch (e) { out.ok = false; out.error = e.message.slice(0, 500); out.log.push('error ' + out.error); this.key = null; }
+    } catch (e) { out.ok = false; out.error = e.message.slice(0, 500); if (e.busy) out.busy = true; out.log.push('error ' + out.error); this.key = null; }
     finally { this.sink = null; }
     out.ms.slot = Date.now() - t0; out.slot = this.id; try { out.build = JSON.parse(this.key || job.key).target; } catch {} this.jobs++; this.lastUsed = Date.now();
     return out;
@@ -232,7 +249,14 @@ class Slot {
     return { id: this.id, key: this.key, renderer: this.gpu, boots: this.boots, jobs: this.jobs, bootMs: this.bootMs, ...s };
   }
 }
-const slots = Array.from({ length: SLOTS }, (_, i) => new Slot(i));
+// one daemon per host (a second copy would take the cold path's Chrome permit): hold ~/.cache/ew-chrome-sem/daemon.lock
+{ const { spawnSync } = await import('child_process'); fs.mkdirSync(sem.DIR, { recursive: true });
+  const c = spawn('flock', ['-n', '-E', '75', path.join(sem.DIR, 'daemon.lock'), 'sh', '-c', 'echo ok; exec cat >/dev/null'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const ok = await new Promise((r) => { c.stdout.once('data', () => r(true)); c.on('exit', () => r(false)); });
+  if (!ok) { log('another ew-render daemon holds', path.join(sem.DIR, 'daemon.lock'), '- exiting'); process.exit(0); }
+  c.unref(); c.stdout.destroy(); globalThis.__ewrLock = c; }
+// the daemon holds at most MAX-1 permits (one stays free for the publisher's gate and cold runs)
+const slots = Array.from({ length: Math.max(1, Math.min(SLOTS, sem.MAX - 1)) }, (_, i) => new Slot(i));
 
 // ---------- queue ----------
 const queue = [];
@@ -248,18 +272,26 @@ function dispatch() {
       if (k.target.startsWith('tree:') && current && k.target !== 'tree:' + current.hash) { k.target = 'tree:' + current.hash; job.key = JSON.stringify(k); job.base = baseOf(k.target); }
       s = idle.sort((a, b) => a.lastUsed - b.lastUsed)[0];
     }
-    queue.splice(i--, 1); s.busy = true;
+    queue.splice(i--, 1); s.busy = true; running.set(job.caller, (running.get(job.caller) || 0) + 1);
     const tq = Date.now() - job.t;
     let timer; const tmo = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('job timeout ' + job.timeout + ' ms')), job.timeout); });
     Promise.race([s.run(job), tmo]).then((out) => { out.ms.queue = tq; job.resolve(out); }, async (e) => {
       log('slot', s.id, 'watchdog:', e.message, '- relaunching chrome'); job.resolve({ ok: false, error: e.message, log: ['error ' + e.message], shots: [], ms: { queue: tq } });
       await s.kill();
-    }).finally(() => { clearTimeout(timer); s.busy = false; s.scheduleFreeze(); dispatch(); prewarm(); });
+    }).finally(() => { clearTimeout(timer); const r = (running.get(job.caller) || 1) - 1; if (r > 0) running.set(job.caller, r); else running.delete(job.caller); s.busy = false; s.scheduleFreeze(); dispatch(); prewarm(); });
   }
 }
-function submit(spec, base, key) {
+// bounded: at most QUEUE_MAX (4) jobs waiting in all and 1 per caller (waiting or running); beyond that 'busy' at once
+const running = new Map();   // caller -> jobs running
+function admit(caller) {
+  if (queue.length >= QUEUE_MAX) return `busy: ${queue.length} jobs already waiting (max ${QUEUE_MAX})`;
+  if (queue.some((j) => j.caller === caller) || running.get(caller)) return `busy: caller ${caller} already has a job queued or running (max 1)`;
+  return null;
+}
+function submit(spec, base, key, caller = '?') {
   const n = (spec.shots || []).length;
-  return new Promise((resolve) => { queue.push({ spec, base, key, t: Date.now(), resolve, timeout: spec.timeout || (330000 + n * 90000) }); dispatch(); });
+  // per shot: settle <= 3 s + waits + capture; a job never holds the page for long
+  return new Promise((resolve) => { queue.push({ spec, base, key, caller, t: Date.now(), resolve, timeout: spec.timeout || (150000 + n * 30000) }); dispatch(); });
 }
 // a new tree build: idle slots still on an older tree build boot onto it now, so the next request finds it warm
 let lastSpecFor = new Map();   // slot key -> spec that booted it (for re-booting with the same seed/mode/settings)
@@ -281,7 +313,13 @@ const baseOf = (target) => target.startsWith('tree:') ? `http://127.0.0.1:${PORT
 
 // ---------- API ----------
 const body = (req) => new Promise((res, rej) => { let b = ''; req.on('data', (d) => { b += d; if (b.length > 4e6) req.destroy(); }); req.on('end', () => { try { res(b ? JSON.parse(b) : {}); } catch (e) { rej(e); } }); });
-const json = (res, code, o) => { const s = JSON.stringify(o); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(s) }); res.end(s); };
+import zlib from 'zlib';
+let gzipOK = false;
+const json = (res, code, o) => {
+  const s = JSON.stringify(o);
+  if (res.req?.headers['accept-encoding']?.includes('gzip') && s.length > 4096) { const z = zlib.gzipSync(s, { level: 6 }); res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Content-Length': z.length }); return res.end(z); }
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(s) }); res.end(s);
+};
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x');
   const local = req.socket.remoteAddress === '127.0.0.1' || req.socket.remoteAddress === '::ffff:127.0.0.1';
@@ -289,20 +327,25 @@ async function handle(req, res) {
   if (u.pathname.startsWith('/api/')) { res.writeHead(204).end(); return; }   // the game's error reports / backups: dropped
   if (req.method === 'GET' && u.pathname === '/health') return json(res, 200, { ok: true, up: Math.round((Date.now() - T0) / 1000), build: current?.hash || null, queue: queue.length,
     slots: slots.map((s) => ({ id: s.id, busy: s.busy, frozen: s.frozen, chrome: !!s.browser?.connected, key: s.key, jobs: s.jobs, boots: s.boots, bootMs: s.bootMs })), rssMB: Math.round(process.memoryUsage().rss / 1048576), load: os.loadavg() });
+  // GET /eval?slot=0&js=... : run read-only js in a slot's page right now, even mid-job (diagnostics: world stream state)
+  if (req.method === 'GET' && u.pathname === '/eval') { const sl = slots[+(u.searchParams.get('slot') || 0)]; if (!sl?.page) return json(res, 200, { error: 'no page' });
+    try { return json(res, 200, { r: await Promise.race([sl.ev(u.searchParams.get('js') || 'return 1'), sleep(10000).then(() => 'timeout')]) }); } catch (e) { return json(res, 200, { error: e.message }); } }
   if (req.method === 'GET' && u.pathname === '/stats') return json(res, 200, { slots: await Promise.all(slots.map((s) => s.stats())), load: os.loadavg(), freeMB: Math.round(os.freemem() / 1048576) });
   if (req.method === 'POST' && (u.pathname === '/shot' || u.pathname === '/reload')) {
     const t0 = Date.now(); let spec;
     try { spec = await body(req); } catch (e) { return json(res, 400, { error: 'bad json: ' + e.message }); }
+    const caller = String(spec.caller || req.socket.remoteAddress).slice(0, 200);
+    if (u.pathname === '/shot') { const why = admit(caller); if (why) { log('refused', caller, why); return json(res, 429, { ok: false, busy: true, error: why, queue: queue.length }); } }
     const target = spec.target || 'tree'; let tgt = target, bms = 0, bcached = true;
     if (target === 'tree') {
       try { const b = await build(); tgt = 'tree:' + b.hash; bms = b.ms; bcached = b.cached; } catch (e) { return json(res, 200, { ok: false, error: e.message, log: ['error ' + e.message], shots: [] }); }
     } else if (!/^https?:\/\//.test(target)) return json(res, 400, { error: 'target must be "tree" or an http(s) url' });
     if (u.pathname === '/reload') { prewarm(); return json(res, 200, { ok: true, build: current?.hash, buildMs: bms, cached: bcached }); }
     const key = keyOf(spec, tgt); lastSpecFor.set(key, { seed: spec.seed, mode: spec.mode, query: spec.query, settings: spec.settings, w: spec.w, h: spec.h });
-    const out = await submit(spec, baseOf(tgt), key);
+    const out = await submit(spec, baseOf(tgt), key, caller);
     out.ms.build = bms; out.build ||= tgt; out.buildCached = bcached; out.ms.total = Date.now() - t0;
     log('shot', (spec.shots || []).length, 'shots', tgt.slice(0, 60), 'slot', out.slot, out.ok ? 'ok' : 'FAIL', JSON.stringify(out.ms));
-    return json(res, 200, out);
+    return json(res, out.busy ? 503 : 200, out);
   }
   json(res, 404, { error: 'POST /shot, POST /reload, GET /health, GET /stats' });
 }
@@ -321,6 +364,13 @@ function bindAll() {
 }
 bindAll(); setInterval(bindAll, 30000).unref();
 
+// ---------- reaper: per-run dirs of the cold path (only the gate lane makes them now) older than 30 min ----------
+setInterval(() => {
+  const d = path.join(os.homedir(), 'ewshot'); try {
+    for (const f of fs.readdirSync(d)) { if (!/^run-/.test(f)) continue; const p = path.join(d, f); try { if (Date.now() - fs.statSync(p).mtimeMs > 30 * 60e3) { fs.rmSync(p, { recursive: true, force: true }); log('reaped', p); } } catch {} }
+  } catch {}
+}, 5 * 60e3).unref();
+
 // ---------- watchdog ----------
 setInterval(async () => {
   for (const s of slots) {
@@ -331,10 +381,5 @@ setInterval(async () => {
     if (!ok && !s.busy) { log('slot', s.id, 'page hung - relaunching chrome'); await s.kill(); }
   }
 }, 15000).unref();
-// warm up: build the mirror if there is one and boot slot 0 on it (default spec), so the first request is warm
-(async () => {
-  try {
-    if (fs.existsSync(path.join(MIRROR, 'index.html'))) { const b = await build(); const spec = { shots: [] }; const key = keyOf(spec, 'tree:' + b.hash); lastSpecFor.set(key, spec); await submit(spec, baseOf('tree:' + b.hash), key); }
-  } catch (e) { log('warmup', e.message); }
-})();
+// (no warm-up boot at start: Chrome starts on the first request and closes after 5 idle minutes)
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { log('stopping'); await Promise.all(slots.map((s) => s.kill())); process.exit(0); });

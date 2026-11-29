@@ -16,7 +16,7 @@ const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })
 } };
 for (const top of ['index.html', 'style.css', 'aetherplant.html', 'src', 'vendor', 'mods']) { const f = path.join(mirror, top); if (!fs.existsSync(f)) continue; if (fs.statSync(f).isDirectory()) walk(f); else { const s = fs.statSync(f); h.update(`${top}\0${s.size}\0${Math.floor(s.mtimeMs)}\n`); } }
 const hash = h.digest('hex').slice(0, 12), dir = path.join(builds, hash);
-const done = (cached) => { console.log(JSON.stringify({ hash, dir, ms: Math.round(performance.now() - t0), cached })); process.exit(0); };
+const done = (cached) => { const real = fs.realpathSync(dir); console.log(JSON.stringify({ hash: path.basename(real), dir: real, ms: Math.round(performance.now() - t0), cached })); process.exit(0); };
 if (fs.existsSync(path.join(dir, 'index.html'))) done(true);
 
 const require = createRequire(path.join(path.dirname(new URL(import.meta.url).pathname), 'package.json'));
@@ -42,9 +42,21 @@ const html = fs.readFileSync(path.join(mirror, 'index.html'), 'utf8')
   .replace('content="dev"', `content="render-g${gen}"`).replace('href="style.css"', `href="style.css?v=${hash}"`).replace('</title>', '</title>\n' + pre);
 fs.writeFileSync(path.join(tmp, 'index.html'), html);
 fs.copyFileSync(path.join(mirror, 'style.css'), path.join(tmp, 'style.css'));
+// the bundle really changed? An edit outside the bundle's graph (a test, a doc, a comment esbuild drops) gives the same
+// output: point this source hash at the existing build, so the warm page keeps running instead of reloading
+const oh = crypto.createHash('sha1');
+const owalk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) { const f = path.join(d, e.name); if (e.isDirectory()) owalk(f); else oh.update(path.relative(tmp, f) + '\0').update(fs.readFileSync(f)); } };
+owalk(path.join(tmp, 'dist')); oh.update(fs.readFileSync(path.join(mirror, 'index.html'))).update(fs.readFileSync(path.join(mirror, 'style.css')));
+const outHash = oh.digest('hex');
+for (const d of fs.readdirSync(builds)) {
+  if (!/^[0-9a-f]{12}$/.test(d) || fs.lstatSync(path.join(builds, d)).isSymbolicLink()) continue;
+  try { if (fs.readFileSync(path.join(builds, d, 'out.hash'), 'utf8') === outHash) { fs.rmSync(tmp, { recursive: true, force: true }); fs.symlinkSync(d, dir); fs.utimesSync(path.join(builds, d), new Date(), new Date()); console.log(JSON.stringify({ hash: d, dir: path.join(builds, d), ms: Math.round(performance.now() - t0), cached: true, sameOutput: hash })); process.exit(0); } } catch {}
+}
+fs.writeFileSync(path.join(tmp, 'out.hash'), outHash);
 fs.renameSync(tmp, dir);
-// keep the 4 newest builds (the pages may still be on the one before)
-const all = fs.readdirSync(builds).filter((d) => /^[0-9a-f]{12}$/.test(d)).map((d) => [d, fs.statSync(path.join(builds, d)).mtimeMs]).sort((a, b) => b[1] - a[1]);
-for (const [d] of all.slice(4)) fs.rmSync(path.join(builds, d), { recursive: true, force: true });
+// keep the 2 newest builds (the page may still be on the one before)
+const all = fs.readdirSync(builds).filter((d) => /^[0-9a-f]{12}$/.test(d) && !fs.lstatSync(path.join(builds, d)).isSymbolicLink()).map((d) => [d, fs.statSync(path.join(builds, d)).mtimeMs]).sort((a, b) => b[1] - a[1]);
+for (const [d] of all.slice(2)) fs.rmSync(path.join(builds, d), { recursive: true, force: true });
+for (const d of fs.readdirSync(builds)) { const f = path.join(builds, d); try { if (fs.lstatSync(f).isSymbolicLink() && !fs.existsSync(f)) fs.rmSync(f); } catch {} }   // aliases of removed builds
 for (const d of fs.readdirSync(builds)) if (d.includes('.tmp-') && Date.now() - fs.statSync(path.join(builds, d)).mtimeMs > 600e3) fs.rmSync(path.join(builds, d), { recursive: true, force: true });
 done(false);

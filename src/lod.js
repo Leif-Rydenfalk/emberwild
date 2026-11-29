@@ -251,7 +251,7 @@ export class Lod {
     if (this.workers.length && this.game.playing) {
       const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = Math.hypot(cd.x, cd.z) || 1;
       this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
-      this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
+      this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures)
     }
     this.fdraw?.pump();
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
@@ -386,6 +386,7 @@ export class Lod {
       if (m.epoch !== this.epoch) continue;
       if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
+      if (m.t === 'surfgen') { this.surf.receive(m); continue; }         // a pre-generated surface shell (cached in the worker)
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
@@ -535,11 +536,12 @@ export class Lod {
     // a tile's replaced box set (coarse -> exact) dithers out over FADE_S with the complementary pattern
     for (const [t, f0] of [...withBoxes]) if (t.oldBoxes) { if (now - t.oldT > FADE_S || f0 <= 0) t.oldBoxes = null; else withBoxes.push([{ boxes: t.oldBoxes, d: t.d }, -t.oldT]); }
     let n = 0;
-    const far = this.far?.grid.size ? this.far : null;
+    const far = this.far?.grid.size ? this.far : null, surf = this.surf?.patches.size ? this.surf : null;
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;
       for (let o = 0; o < b.length && n < max; o += BOX_F) {
         if (far && far.covers(b[o], b[o + 1])) continue;   // its site stands as real blocks (farstruct.js)
+        if (surf && surf.covers(b[o], b[o + 1])) continue; // the surface ring has the real blocks there (farsurf.js)
         A[n * 4] = b[o]; A[n * 4 + 1] = b[o + 1]; A[n * 4 + 2] = b[o + 2]; A[n * 4 + 3] = b[o + 3];
         Bb[n * 4] = b[o + 4]; Bb[n * 4 + 1] = b[o + 5]; Bb[n * 4 + 2] = b[o + 6]; Bb[n * 4 + 3] = b[o + 7];
         C[n * 4] = b[o + 8]; C[n * 4 + 1] = b[o + 9]; C[n * 4 + 2] = fade; C[n * 4 + 3] = b[o + 10] || 0;   // glow
@@ -564,11 +566,17 @@ export class Lod {
       const L = s.lights; if (!L || !s.meshes.length) continue;
       for (let o = 0; o < L.length && nl < ML; o += 4, nl++) { P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; }
     }
+    // surface ring patches show their own lamps, torches, campfires and lava (farsurf.js: every emitter where it is)
+    if (this.surf) for (const p of this.surf.patches.values()) {
+      const L = p.lights; if (!L || !p.meshes.length) continue;
+      for (let o = 0; o < L.length && nl < ML; o += 4, nl++) { P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; }
+    }
     for (const [t, fade] of list) {
       if (fade < 0 || !t.lights) continue;
       const L = t.lights;
       for (let o = 0; o < L.length && nl < ML; o += 4) {
         if (far && far.covers(L[o], L[o + 2])) continue;
+        if (surf && surf.covers(L[o], L[o + 2])) continue;   // the patch has the real ones
         P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; nl++;
       }
     }
