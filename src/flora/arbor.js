@@ -41,10 +41,11 @@ function axisIds(log) {
 // ---- wood family character: spread (crown width), decurrent (chance the trunk splits into leaders),
 // bole (clear trunk fraction), gnarl, heavy (limb droop), angle (branch angle scale), emergent (flat crown)
 const FAM = {
-  oak: { spread: 1.25, decurrent: 0.9, bole: 0.3, gnarl: 0.24, heavy: 0.07, angle: 1.2 },
-  beech: { spread: 1.05, decurrent: 0.55, bole: 0.38, gnarl: 0.1, heavy: 0.03, angle: 1 },
-  maple: { spread: 1.05, decurrent: 0.7, bole: 0.34, gnarl: 0.14, heavy: 0.03, angle: 1 },
-  linden: { spread: 0.9, decurrent: 0.35, bole: 0.32, gnarl: 0.1, heavy: 0.02, angle: 0.9, tall: 1.15 },
+  // temperate broadleaves: taller, narrower, mostly a central leader (Leif 2026-11-29: "even when it's oak we can do a sharper and taller shape")
+  oak: { spread: 0.95, decurrent: 0.45, bole: 0.36, gnarl: 0.2, heavy: 0.05, angle: 1.05, tall: 1.2 },
+  beech: { spread: 0.85, decurrent: 0.3, bole: 0.4, gnarl: 0.1, heavy: 0.02, angle: 0.95, tall: 1.25 },
+  maple: { spread: 0.88, decurrent: 0.4, bole: 0.36, gnarl: 0.12, heavy: 0.02, angle: 0.95, tall: 1.2 },
+  linden: { spread: 0.78, decurrent: 0.2, bole: 0.34, gnarl: 0.1, heavy: 0.02, angle: 0.85, tall: 1.35 },
   cherry: { spread: 1.3, decurrent: 1, bole: 0.28, gnarl: 0.18, heavy: 0.04, angle: 1.15, flat: 0.8 },
   jacaranda: { spread: 1.35, decurrent: 1, bole: 0.34, gnarl: 0.16, heavy: 0.03, angle: 1.2, flat: 0.7 },
   aspen: { spread: 0.65, decurrent: 0.05, bole: 0.4, gnarl: 0.08, heavy: 0, angle: 0.75, tall: 1.2 },
@@ -146,7 +147,7 @@ class Grower {
   }
   // leaf cluster: ellipsoid with falloff, flatter underside, 2x2x2 holes
   cluster(c, R, Ry, dens, o = {}) {
-    const M = this.M, r = this.r, bottom = o.bottom ?? 1.5, holes = o.holes ?? 0.14, id = o.id || this.leafFor(c[1]);
+    const M = this.M, r = this.r, bottom = o.bottom ?? 1.5, holes = o.holes ?? 0.08, id = o.id || this.leafFor(c[1]);
     R = Math.min(R, this.ext - 0.2); const e = this.ext;
     const cx = clamp(c[0], -e + R * 0.6, e - R * 0.6), cz = clamp(c[2], -e + R * 0.6, e - R * 0.6), cy = c[1];
     const x0 = Math.floor(cx - R), x1 = Math.ceil(cx + R), z0 = Math.floor(cz - R), z1 = Math.ceil(cz + R);
@@ -163,7 +164,8 @@ class Grower {
       const dx = x - cx;
       const d = (dx * dx + dz2) / RR + ty;
       if (d > 1) continue;
-      if (d > 0.4) { const k = (d - 0.4) / 0.6; if (r() > dens * (1 - 0.65 * k * k)) continue; }
+      // ragged rim in 2x2x2 lumps (coherent leaf masses, no single-voxel speckle; Leif 2026-11-29: "so noisy trees")
+      if (d > 0.45) { const k = (d - 0.45) / 0.55; if (hash3(x >> 1, (y + 1) >> 1, z >> 1, s + 7) * 0.75 + r() * 0.25 > dens * (1 - 0.6 * k * k)) continue; }
       if (holes && d > 0.12 && hash3(x >> 1, y >> 1, z >> 1, s) < holes) continue;
       M.put(x, y, z, id, P_LEAF);
         }
@@ -266,13 +268,13 @@ const ARCH = {
   round(G, S, r, H, base, thick, age) {
     const F = G.F, giant = !!S.giant, ext = G.ext;
     const order = age < 0.45 ? 1 : age < 0.8 ? 2 : giant ? 3 : 2 + (r() < 0.35 ? 1 : 0);
-    const cR = (giant ? rnd(r, 3.2, 4.1) : rnd(r, 2.4, 3.1));
+    const cR = (giant ? rnd(r, 3.0, 3.8) : rnd(r, 2.2, 2.8));
     const bole = clamp(F.bole * rnd(r, 0.85, 1.2) * (giant ? 1.1 : 1), 0.18, 0.75);
     const Hb = Math.max(1, Math.round(H * bole));
-    const W = Math.min(ext - cR * 0.7, H * F.spread * rnd(r, 0.4, 0.52) * (giant ? 0.95 : 1));
-    const flat = F.flat ?? 1, cy = Hb + (H - Hb) * (F.emergent ? 0.62 : 0.55), ry = Math.max(F.emergent ? 3.5 : 2, (H - Hb) * 0.55 * flat + 1);
-    const tall = F.tall ?? 1;
-    const env = (x, y, z) => { const dx = x - base.off, dz = z - base.off; return (dx * dx + dz * dz) / (W * W) + ((y - cy) / (ry * tall)) ** 2 <= 1.05 && y > Hb - 1; };
+    const W = Math.min(ext - cR * 0.7, H * F.spread * (F.emergent || F.flat ? rnd(r, 0.4, 0.52) : rnd(r, 0.3, 0.38)) * (giant ? 0.95 : 1));
+    const flat = F.flat ?? 1, cy = Hb + (H - Hb) * (F.emergent ? 0.62 : 0.5), ry = Math.max(F.emergent ? 3.5 : 2, (H - Hb) * 0.55 * flat + 1);
+    const tall = F.tall ?? 1, sharp = F.emergent || F.flat ? 0 : 0.5;   // ovoid crowns narrowing to a point above the middle
+    const env = (x, y, z) => { const dx = x - base.off, dz = z - base.off, up = Math.max(0, (y - cy) / (ry * tall)), w = W * (1 - sharp * up); return (dx * dx + dz * dz) / (w * w) + ((y - cy) / (ry * tall)) ** 2 <= 1.05 && y > Hb - 1; };
     const rbT = base.rb, rLead = giant ? (thick === 3 ? 1.1 : 0.9) : thick > 1 ? 0.75 : 0.5;
     const decurrent = r() < F.decurrent;
     const cfg = limbCfg(G, { env, angle: rnd(r, 0.55, 0.85) * F.angle, every: giant ? 1.8 : 1.4, lenK: rnd(r, 0.55, 0.7), photo: F.emergent ? 0.04 : 0.09 });
@@ -299,7 +301,8 @@ const ARCH = {
       }
       G.tips.push({ p: path[Ht], d: [0, 1, 0], level: 0, L: 2 });
     }
-    leafTips(G, cR, cR * 0.72 * (F.flat ? 0.85 : 1), rnd(r, 0.82, 0.92), { holes: rnd(r, 0.1, 0.18), bottom: 1.5, along: 0.6 });
+    leafTips(G, cR, cR * (F.flat || F.emergent ? 0.72 : 0.95), rnd(r, 0.88, 0.95), { holes: rnd(r, 0.03, 0.07), bottom: 1.4, along: 0.75 });
+    if (!F.flat && !F.emergent && G.path) { const tp = G.path[G.path.length - 1]; G.cluster([tp[0], G.top - 0.5, tp[2]], cR * 0.7, cR * 0.9, 0.95, { holes: 0, bottom: 1.2 }); }   // a leader tip that closes the crown at the top
     if ((F.stilts || G.wet) && age >= 0.55) stilts(G, base, rint(r, 2, 4) + (giant ? 2 : 0) + G.wet);
   },
   // wild fruit tree: low bole, decurrent, wide rounded crown (fruit / blossom added by grow.js)
@@ -359,9 +362,10 @@ const ARCH = {
   conical(G, S, r, H, base, thick, age) {
     const fam = S.family, giant = !!S.giant, pine = fam === 'pine' || fam === 'juniper', larch = fam === 'larch', C = S.crown;
     const ext = G.ext;
-    const bole = pine ? (age >= 0.9 ? rnd(r, 0.45, 0.62) : rnd(r, 0.15, 0.3)) : giant ? rnd(r, 0.12, 0.25) : rnd(r, 0.06, 0.2);
+    const scots = pine && age >= 1.2 && r() < 0.35;   // a few old pines lift their crown on a long red bole; the rest are tall cones
+    const bole = scots ? rnd(r, 0.45, 0.6) : pine ? rnd(r, 0.14, 0.28) : giant ? rnd(r, 0.12, 0.22) : rnd(r, 0.06, 0.18);
     const Hb = Math.max(1, Math.round(H * bole));
-    const W = Math.min(ext - 1.2, H * (pine ? 0.24 : larch ? 0.23 : 0.27) * rnd(r, 0.85, 1.15) * (giant ? 0.85 : 1) * G.F.spread + 0.8);
+    const W = Math.min(ext - 1.2, H * (pine ? 0.2 : larch ? 0.19 : 0.215) * rnd(r, 0.85, 1.12) * (giant ? 0.85 : 1) * G.F.spread + 0.7);   // narrow, sharp spires
     const pow = C.pow || 1, gap = C.tiers ? rint(r, 2, 3) : 1;
     const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.5, wobble: pine ? 0.3 : 0.1, rt: 0.5, profile: flare(base.rb, 0.5, H, giant) }));
     const fir = !pine && !larch;
@@ -370,7 +374,7 @@ const ARCH = {
     const padR = giant ? 2.1 : 1.6;
     for (let y = Hb; y <= H - 1; y += gap + (r() < 0.2 ? 1 : 0)) {
       const t = (y - Hb) / Math.max(1, H - Hb), p = path[y];
-      const Rt = pine ? W * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.75 + 0.25)), 0.7) + 0.4 : W * Math.pow(1 - t, pow) + 0.6;
+      const Rt = scots ? W * Math.pow(Math.sin(Math.PI * Math.min(1, t * 0.75 + 0.25)), 0.7) + 0.4 : W * Math.pow(1 - t, pow) * (0.88 + 0.12 * Math.sin(y * 2.1)) + 0.6;
       const m = Rt < 1.6 ? 2 : rint(r, 3, giant ? 6 : 5);
       phyl += GOLD;
       for (let k = 0; k < m; k++) {
@@ -389,8 +393,8 @@ const ARCH = {
       if (!pine || t > 0.2) G.cluster([p[0], y + 0.3, p[2]], 1.5, 1, 1, { holes: 0 });   // dense core around the stem
     }
     const tp = path[H];
-    G.cluster([tp[0], H + 0.6, tp[2]], pine ? 1.6 : 1.05, pine ? 1.2 : 1.6, 1, { holes: 0, bottom: 1 });
-    if (!pine) { G.M.put(Math.round(tp[0]), H + 2, Math.round(tp[2]), G.leafFor(H), P_LEAF); if (C.spike || giant) G.M.put(Math.round(tp[0]), H + 3, Math.round(tp[2]), G.leafFor(H), P_LEAF); }
+    G.cluster([tp[0], H + 0.6, tp[2]], scots ? 1.6 : 1.05, scots ? 1.2 : 1.6, 1, { holes: 0, bottom: 1 });
+    if (!scots) { G.M.put(Math.round(tp[0]), H + 2, Math.round(tp[2]), G.leafFor(H), P_LEAF); if (C.spike || giant) G.M.put(Math.round(tp[0]), H + 3, Math.round(tp[2]), G.leafFor(H), P_LEAF); }
   },
   // ---- fastigiate / poplar: steep short branches along the whole stem, spindle crown
   columnar(G, S, r, H, base, thick, age) {

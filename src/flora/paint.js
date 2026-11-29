@@ -147,6 +147,125 @@ export function barkPlates(base, moss) {
   };
 }
 
+// ---- bark kit (2026-11-29, Leif: "still hate this shitty log texture ... it could look 10x better with natural procedural
+// generation and different"): one procedural painter per real bark type, every variant (name#k) a different seamless tile.
+// Fields live on the 16x16 torus (wrap in x and y, so a trunk's grain runs unbroken up the column); light comes from the
+// top-left (the right wall of a fissure catches it, the left wall falls into shadow); tones are a close 7-step ramp of
+// the wood's own colour, cool in the shadows, warm in the lights. No orange knot eyes, no repeating stamps.
+//   furrow  oak / maple / linden / willow / mahogany: thick corky ridges split by deep fissures that wander, fork and
+//           rejoin into long diamonds; a few cross-checks; grey lichen in clumps
+//   plated  pine / larch: irregular vertical plates (stretched cells) parted by black fissures, each plate its own
+//           tone with a lit, flaking upper rim; the odd plate shed to the warm inner bark
+//   scaly   spruce / fir: small rounded scales, each lit at its top-left, thin dark seams, a resin bead now and then
+//   smooth  beech / kapok / cherry / bottlewood: smooth skin with soft mottling, faint ring wrinkles and lenticels
+//           (horizontal on cherry), a pale lichen patch, rarely a branch-scar chevron
+//   birch   birch / aspen / frostbirch: chalky white with soft grey shading, horizontal lenticel dashes, papery curls
+//           with a warm underside, black fissured diamonds (aspen: dark 'eyes'), darker rough base patches
+function torusNoise(r, g, gy = g) {   // smooth value noise with period 16 on both axes, g x gy lattice (gy < g: vertical streaks)
+  const v = Float32Array.from({ length: g * gy }, () => r()), sm = t => t * t * (3 - 2 * t);
+  return (x, y) => {
+    const fx = (((x % 16) + 16) % 16) * g / 16, fy = (((y % 16) + 16) % 16) * gy / 16, ix = Math.floor(fx), iy = Math.floor(fy), tx = sm(fx - ix), ty = sm(fy - iy);
+    const a = v[(iy % gy) * g + ix % g], b = v[(iy % gy) * g + (ix + 1) % g], c = v[((iy + 1) % gy) * g + ix % g], d = v[((iy + 1) % gy) * g + (ix + 1) % g];
+    return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+  };
+}
+function barkTones(b, n = 7, lo = 0.36, hi = 1.22, cool = [26, 24, 36], warm = [236, 214, 176]) {
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const t = k / (n - 1), f = lo + (hi - lo) * Math.pow(t, 0.9);
+    let c = shade(b, f);
+    if (t < 0.5) c = mix(c, cool, (0.5 - t) * 0.35); else c = mix(c, warm, (t - 0.5) * 0.12);
+    out.push(c.map(v => Math.round(clamp(v))));
+  }
+  return out;
+}
+const wrapD = d => { d = Math.abs(d) % 16; return Math.min(d, 16 - d); };
+export function barkKit(style, base, o = {}) {
+  let TN = null;
+  return (img, r) => {
+    TN = TN || barkTones(base, 7, o.lo ?? 0.36, o.hi ?? 1.22);
+    const T = new Float32Array(256);   // tone index (0..6, fractional) per pixel
+    const at = (x, y) => (y & 15) * 16 + (x & 15);
+    const low = torusNoise(r, 4), mid = torusNoise(r, 8), fib = torusNoise(r, 16, 2);   // fib: long vertical fibres
+    const lichen = o.lichen ?? 0.5, put = (i, c) => px(img, i & 15, i >> 4, c);
+    if (style === 'furrow') {
+      // fissures: n wandering strands x_i(y) = c + a1 sin(2pi y/16 + p1) + a2 sin(4pi y/16 + p2); neighbours lean toward each
+      // other so strands meet and part (long diamonds). Distance to the nearest strand gives the ridge profile.
+      const n = 3 + (r() < 0.55 ? 1 : 0), S = [];
+      for (let k = 0; k < n; k++) S.push([k * 16 / n + (r() - 0.5) * 2.2, (0.55 + r() * 1.05) * (k & 1 ? 1 : -1), r() * 6.283, 0.15 + r() * 0.45, r() * 6.283, 0.5 + r() * 0.55]);
+      const fx = (s, y) => s[0] + s[1] * Math.sin(y / 16 * 6.283 + s[2]) + s[3] * Math.sin(y / 16 * 12.566 + s[4]);
+      const checks = []; for (let k = 0, m = (r() * 3) | 0; k < m; k++) checks.push([(r() * 16) | 0, (r() * 16) | 0, 2 + ((r() * 3) | 0)]);
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        let d = 9, side = 0, w = 0.6;
+        for (const s of S) { const dx = x + 0.5 - fx(s, y + 0.5); const dd = wrapD(dx); if (dd < d) { d = dd; w = s[5]; side = ((dx % 16) + 24) % 16 - 8 > 0 ? 1 : -1; } }
+        const ridge = Math.min(1, Math.max(0, (d - w) / 2.6));         // 0 in the fissure, 1 on the ridge crown
+        let t = d < w ? 0.3 : 1.6 + ridge * 3.1 + (side > 0 && d < w + 1.2 ? 0.9 : 0) - (side < 0 && d < w + 1.2 ? 0.8 : 0);
+        t += (fib(x, y) - 0.5) * 1.4 + (mid(x, y) - 0.5) * 0.5 + (low(x, y) - 0.5) * 0.9;
+        T[at(x, y)] = t;
+      }
+      for (const [cx, cy, l] of checks) for (let q = 0; q < l; q++) { const i = at(cx + q, cy); if (T[i] > 2) { T[i] = 0.9; const j = at(cx + q, cy - 1); T[j] = Math.min(6, T[j] + 0.7); } }
+    } else if (style === 'plated' || style === 'scaly') {
+      const scaly = style === 'scaly', N = scaly ? 14 + ((r() * 6) | 0) : 6 + ((r() * 4) | 0), ax = scaly ? 1.15 : 1.9, ay = scaly ? 0.85 : 0.42;
+      const P = []; for (let k = 0; k < N; k++) P.push([r() * 16, r() * 16, (r() - 0.5) * 1.6, r() < (o.shed ?? (scaly ? 0 : 0.12))]);
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        let a = 99, b = 99, ia = 0, ox = 0, oy = 0;
+        for (let k = 0; k < N; k++) {
+          const p = P[k]; let dx = x + 0.5 - p[0]; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - p[1]; dy -= Math.round(dy / 16) * 16;
+          const dd = Math.sqrt(dx * dx * ax + dy * dy * ay);
+          if (dd < a) { b = a; a = dd; ia = k; ox = dx; oy = dy; } else if (dd < b) b = dd;
+        }
+        const e = b - a, p = P[ia];
+        let t;
+        if (scaly ? e < 0.6 && oy > -0.4 : e < 0.7) t = scaly ? 0.9 : 0.15;     // fissure; scales: a dark crescent under each (shingles)
+        else {
+          t = 3.2 + p[2] + (scaly ? (-ox - oy) * 0.5 : -oy * 0.22 - ox * 0.12);  // lit toward the top-left of each plate / scale
+          if (e < 1.5) t += scaly ? -0.5 : (oy < 0 ? 1.0 : -0.7);                   // plate rims: lit upper edge, shadowed lower
+          if (p[3]) t += 1.2;                                                        // shed plate: pale inner bark
+          t += (fib(x, y) - 0.5) * (scaly ? 0.5 : 1.0) + (mid(x, y) - 0.5) * 0.4;
+        }
+        T[at(x, y)] = t;
+      }
+      if (o.inner) for (let k = 0; k < 256; k++) if (T[k] > 4.6 && low(k & 15, k >> 4) > 0.62) T[k] = 7;   // warm flakes (7 = inner colour)
+      if (scaly && r() < 0.35) { const i = at((r() * 16) | 0, (r() * 16) | 0); T[i] = 8; }                       // resin bead (8)
+    } else if (style === 'birch') {
+      const aspen = !!o.aspen;
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) T[at(x, y)] = 4.7 + (low(x, y) - 0.5) * 1.8 + (fib(x, y) - 0.5) * 0.5;
+      // lenticels: thin horizontal dashes, dark with a lit lip underneath
+      const nl = 6 + ((r() * 5) | 0);
+      for (let k = 0; k < nl; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 2 + ((r() * (aspen ? 2 : 5)) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] = q === 0 || q === l - 1 ? 2.2 : 1.2; T[at(x0 + q, y0 + 1)] = Math.max(T[at(x0 + q, y0 + 1)], 5.4); } }
+      // papery curls: a lighter strip with a warm shadow line (inner bark) below
+      for (let k = 0, m = 1 + ((r() * 2) | 0); k < m; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 3 + ((r() * 4) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] = 6; T[at(x0 + q, y0 + 1)] = 7; } }
+      // black fissured diamonds / eyes
+      for (let k = 0, m = aspen ? 1 + ((r() * 2) | 0) : (r() < 0.6 ? 1 : 0) + (r() < 0.3 ? 1 : 0); k < m; k++) {
+        const cx = (r() * 16) | 0, cy = (r() * 16) | 0, hw = aspen ? 2 : 1 + ((r() * 2) | 0), hh = aspen ? 1 : 2 + ((r() * 2) | 0);
+        for (let dy = -hh; dy <= hh; dy++) { const w = Math.round(hw * (1 - Math.abs(dy) / (hh + 1)) + (aspen && dy === 0 ? 1 : 0)); for (let dx = -w; dx <= w; dx++) T[at(cx + dx, cy + dy)] = Math.abs(dx) === w || Math.abs(dy) === hh ? 1.1 : (dy === 0 || r() < 0.3 ? 0 : 0.5); }
+      }
+    } else {   // smooth
+      const lent = o.lenticels ?? 0;
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) T[at(x, y)] = 3.4 + (low(x, y) - 0.5) * 2.2 + (mid(x, y) - 0.5) * 0.8 + (fib(x, y) - 0.5) * 0.5;
+      for (let k = 0, m = 2 + ((r() * 3) | 0); k < m; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 3 + ((r() * 5) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] -= 0.7; T[at(x0 + q, y0 + 1)] += 0.35; } }   // ring wrinkles
+      for (let k = 0; k < lent; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 2 + ((r() * 3) | 0); for (let q = 0; q < l; q++) T[at(x0 + q, y0)] = 1.3; }
+      if (r() < 0.22) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; for (let q = -3; q <= 3; q++) { T[at(cx + q, cy + (Math.abs(q) >> 1))] = 1.1; T[at(cx + q, cy + (Math.abs(q) >> 1) + 1)] += 0.5; } }   // branch scar chevron
+    }
+    // paint: tone ramp, then lichen / moss clumps on the ridges (2x2 cells, coherent)
+    const inner = o.innerCol || mix(TN[4], [190, 110, 60], 0.45).map(Math.round), resin = [214, 160, 70, 255];
+    for (let i = 0; i < 256; i++) {
+      const t = T[i];
+      if (t === 7) { put(i, inner); continue; }
+      if (t === 8) { put(i, resin); continue; }
+      const k = Math.max(0, Math.min(6, t)), k0 = Math.floor(k), f = k - k0;
+      put(i, f < 0.5 || k0 === 6 ? TN[k0] : TN[k0 + 1]);
+    }
+    if (lichen > 0) {
+      const L = torusNoise(r, 4), M = torusNoise(r, 8), thr = 1 - 0.22 * lichen, lc = o.lichenCol || [124, 134, 112];
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const v = L(x, y) * 0.7 + M(x & 14, y & 14) * 0.3, i = at(x, y);
+        if (v > thr && T[i] > 2.2) put(i, mix(lc, [img[i * 4], img[i * 4 + 1], img[i * 4 + 2]], (v - thr) < 0.04 ? 0.55 : 0.25).map(Math.round));
+        else if (o.moss && T[i] < 1.2 && v > thr - 0.12) put(i, (y & 1) ? [52, 74, 38] : [62, 88, 44]);
+      }
+    }
+  };
+}
 // ---- wood kit (2026-11-29, Leif: "the wood texture and look is bad"): rich, dark, aged wood ----------------------
 // woodPlanks: four boards (seams at rows 3, 7, 11, 15 so every block lines up) with a deep seam shadow and a lit top
 // arris, per-board tone (some boards weathered darker), long horizontal grain runs in 3 close tones (no speckle), a

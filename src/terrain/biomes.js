@@ -652,9 +652,9 @@ export function airAt(g, dim, x, z) {
 // ---------------------------------------------------------------- flora profiles for the new kinds
 const P = PROFILES;
 Object.assign(P, {
-  flower_forest: { density: 0.42, glade: 0.35, giant: 0.06, trees: [[4, 'round', ['oak', 'beech', 'linden']], [2, 'columnar', ['birch', 'aspen']], [0.6, 'shrub', ['linden']]], giants: [[1, 'giant', ['oak', 'beech']]],
+  flower_forest: { density: 0.42, glade: 0.35, giant: 0.06, trees: [[4, 'round', ['oak', 'beech', 'linden']], [2.5, 'conical', ['pine', 'fir']], [2, 'columnar', ['birch', 'aspen']], [0.6, 'shrub', ['linden']]], giants: [[1, 'giant', ['oak', 'beech']]],
     ground: { grass: 0.35, tall: 0.04, flowers: 0.06, patch: 0.4, patchDens: 0.8, mixed: 0.5, fern: 0.02 } },
-  old_birch: { density: 0.78, glade: 0.22, giant: 0.18, trees: [[6, 'columnar', ['birch']], [2, 'columnar', ['frostbirch', 'aspen']], [0.6, 'round', ['birch']]], giants: [[1, 'giant', ['birch', 'aspen']]],
+  old_birch: { density: 0.78, glade: 0.22, giant: 0.18, trees: [[6, 'columnar', ['birch']], [2, 'columnar', ['frostbirch', 'aspen']], [2.5, 'conical', ['pine', 'fir']], [0.6, 'round', ['birch']]], giants: [[1, 'giant', ['birch', 'aspen']], [1, 'conical_giant', ['pine']]],
     ground: { grass: 0.4, tall: 0.04, flowers: 0.015, patch: 0.15, patchDens: 0.35, fern: 0.05, bracken: 0.02 } },
   old_taiga: { density: 0.8, glade: 0.2, giant: 0.62, trees: [[6, 'conical', ['fir', 'pine', 'larch']], [1.5, 'columnar', ['fir', 'pine']], [0.5, 'dead', ['pine']]], giants: [[3, 'conical_giant', ['fir', 'pine']]],
     ground: { grass: 0.2, fern: 0.16, bracken: 0.07, mush: 0.04, moss: 0.08, flowers: 0.003, bush: 0.012 }, deco: { moss: 0.08 } },
@@ -668,9 +668,9 @@ Object.assign(P, {
     ground: { grass: 0.2, reeds: 0.12, lily: 0.14, moss: 0.08, fern: 0.03 }, deco: { vines: 0.14, moss: 0.06 } },
   cherry: { density: 0.3, glade: 0.4, giant: 0.06, trees: [[4, 'round', ['cherry']], [2, 'weeping', ['cherry']], [1, 'layered', ['cherry']]], giants: [[1, 'giant', ['cherry']]],
     ground: { grass: 0.5, tall: 0.04, flowers: 0.04, patch: 0.3, patchDens: 0.6, mixed: 0.3 } },
-  windswept: { density: 0.05, glade: 0.6, giant: 0, trees: [[3, 'conical', ['fir', 'pine']], [2, 'round', ['oak']], [1, 'shrub', ['fir']]], giants: [], ground: { grass: 0.3, flowers: 0.004 } },
-  windswept_forest: { density: 0.5, glade: 0.3, giant: 0.05, trees: [[4, 'conical', ['fir', 'pine']], [3, 'round', ['oak', 'beech']]], giants: [[1, 'conical_giant', ['fir']]], ground: { grass: 0.3, fern: 0.06, moss: 0.03 } },
-  wooded_badlands: { density: 0.28, glade: 0.45, giant: 0, trees: [[4, 'round', ['oak']], [2, 'shrub', ['oak']]], giants: [], ground: { grass: 0.25, desert: 0.01 } },
+  windswept: { density: 0.07, glade: 0.6, giant: 0, trees: [[4, 'conical', ['fir', 'pine']], [1.5, 'round', ['oak']], [1, 'shrub', ['fir']]], giants: [], ground: { grass: 0.3, flowers: 0.004 } },
+  windswept_forest: { density: 0.6, glade: 0.28, giant: 0.08, trees: [[6, 'conical', ['fir', 'pine']], [2.5, 'round', ['oak', 'beech']]], giants: [[1, 'conical_giant', ['fir']]], ground: { grass: 0.3, fern: 0.06, moss: 0.03 } },
+  wooded_badlands: { density: 0.28, glade: 0.45, giant: 0, trees: [[3, 'conical', ['pine', 'juniper']], [2.5, 'round', ['oak']], [2, 'shrub', ['oak', 'juniper']]], giants: [], ground: { grass: 0.25, desert: 0.01 } },
 });
 // rules are tried newest first, so the most specific go last here
 for (const [re, k] of [

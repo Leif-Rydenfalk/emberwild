@@ -95,6 +95,7 @@ void finish(vec3 w, bool hide, float wet) {
 }
 `;
 
+export const COMMON_GLSL = COMMON;   // the LOD fog / mask / finish() block, for other far drawers (lod/fartrees.js)
 // position = (i, j, code); code = kind * 4 + corner
 // STRIDE (define): 1 = one column per texel (cells of 2..32 blocks), 2 = one per 2 texels (far tiles, a quarter
 // of the vertices). Cubic at every distance; as the camera nears the distance where the parent tile takes over,

@@ -20,7 +20,9 @@ export { registerFarProvider };   // other systems feed far entities (villagers,
 import { blockColours } from './lod/blockcolors.js';
 import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages as their real blocks out to 3 km
 import { FarSurface } from './lod/farsurf.js';
-import { Impostors } from './lod/impostors.js';   // far sites as pixel-art sprites baked from their real meshes
+import { Impostors } from './lod/impostors.js';
+import { FarTrees } from './lod/fartrees.js';
+import { FarTAA, TAA_VERT, COMPOSE_FRAG } from './lod/fartaa.js';   // temporal averaging of the far pass (big pixels = the mean of the detail under them)   // near-LOD trees as pixel-art sprites of their real models   // far sites as pixel-art sprites baked from their real meshes
 import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
@@ -90,6 +92,8 @@ export class Lod {
         if (!wu0[n] && !su[n]) (this.stats.standIn ||= []).push(n);
       }
     };
+    this.bindDeclared = bindDeclared;   // other far drawers bind their declared uniforms too (lod/fartrees.js)
+
     const mat = (v, f, side, def = {}) => { bindDeclared(v); bindDeclared(f); return new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0', SPLIT_N: SPLIT_N.toFixed(2) }, game.mobile ? { MOBILE: '' } : {}, def) }); };
     this.group = new THREE.Group();
     // opaque draw order (renderOrder): sky dome -10, LOD -8, depth clear -7, world 0
@@ -133,10 +137,13 @@ export class Lod {
     this.farScale = +(new URLSearchParams(globalThis.location?.search || '').get('farpx') || 0) ? 1 / +(new URLSearchParams(globalThis.location?.search || '').get('farpx')) : 0.5;
     this.farRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
     const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    this.farRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);   // the temporal pass reprojects by it (lod/fartaa.js)
+    this.taa = new FarTAA();
     this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture } },
-      vertexShader: 'varying vec2 vUv; void main(){ vUv = position.xy * 0.5 + 0.5; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      // covered pixels (alpha > 0) replace the sky; uncovered ones keep it and take any additive far lights on top
-      fragmentShader: 'uniform sampler2D farTex; varying vec2 vUv; void main(){ vec4 s = texture2D(farTex, vUv); gl_FragColor = vec4(s.rgb, s.a > 1e-4 ? 1.0 : 0.0); }',
+      vertexShader: TAA_VERT,
+      // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
+      // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
+      fragmentShader: COMPOSE_FRAG,
       depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
     this.farQuad.frustumCulled = false; this.farQuad.renderOrder = -8; this.farQuad.name = 'farQuad';
     game.scene.add(this.farQuad);
@@ -149,6 +156,7 @@ export class Lod {
     this.far = new FarStructs(this);
     this.surf = new FarSurface(this);
     this.imp = new Impostors(this);
+    this.trees = new FarTrees(this);
     this.startWorkers();
   }
 
@@ -198,7 +206,7 @@ export class Lod {
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage(this.initMsg());
     this.fallbackGen = null;
-    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset(); this.imp?.reset();
+    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset(); this.imp?.reset(); this.trees?.reset(); this.taa?.reset();
   }
   // the worker's init: seed, epoch, imported world, block colours, and the block registrations and atlas tile names
   // of the chunk workers (world.js _initMsg), so the far detail it meshes has the main thread's block ids and tiles
@@ -273,6 +281,7 @@ export class Lod {
       this.fadingOut = this.fadingOut.filter(f => nowS - f.since <= FADE_S); this.structDirty = true;
     }
     if (this.dirty) { const prev = this.picked; this.picked = this.pickTiles(); this.dirty = false; this.transitions(prev, nowS); this.structDirty = true; }
+    if (this.trees) { if (this.picked !== this._treePick) { this._treePick = this.picked; this.trees.dirty = true; } this.trees.fill(this.picked); }
     // far entities (empire patrols, camps, musters): refreshed once a second, drawn with the structure boxes
     if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
     // the structure instance buffer (up to 40k boxes, ~2 MB) is refilled at most 5x a second: a box set appearing up to
@@ -451,6 +460,7 @@ export class Lod {
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
       if (m.t === 'surfgen') { this.surf.receive(m); continue; }         // a pre-generated surface shell (cached in the worker)
       const t = this.tiles.get(m.key);
+      if (m.t === 'trees') { this.trees?.receive(m, t); continue; }   // a near tile's trees as sprite instances (lod/fartrees.js)
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
           const now = performance.now() / 1000;
@@ -577,7 +587,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -664,7 +674,11 @@ export class Lod {
     if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
     const prev = renderer.getRenderTarget(), pc = renderer.getClearColor(this._cc ||= new THREE.Color()), pa = renderer.getClearAlpha(), ac = renderer.autoClear;
     renderer.setRenderTarget(this.farRT); renderer.setClearColor(0x000000, 0); renderer.autoClear = true;
-    renderer.render(this.farScene, cam);
+    const LP = this.uniforms.lodProj.value, P0 = (this._p0 ||= new THREE.Matrix4()).copy(LP);
+    if (this.taa.on) this.taa.jitter(LP, w, h);   // this frame's sub-pixel offset of the big-pixel grid
+    try { renderer.render(this.farScene, cam); }
+    finally { if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
+    this.farQuad.material.uniforms.farTex.value = this.taa.on ? this.taa.output : this.farRT.texture;
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }
   horizon(cam) {

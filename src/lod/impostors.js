@@ -4,7 +4,7 @@
 // not a huge version of the same block").
 // A castle, tower or village farther than IMP_IN blocks (src/lod/farstruct.js sites) is not drawn as geometry every frame.
 // Its real mesh (the chunk material, the real lighting and textures) is rendered once from the eye, in the eye's exact
-// perspective, into an off-screen target at SS x SS samples per far-pass pixel; a resolve pass averages the covered
+// perspective, into an off-screen target at SS x SS (4 x 4) samples per far-pass pixel; a resolve pass averages the covered
 // samples of each pixel (pixel art: the true colours of the detail averaged, a crisp silhouette, no aliasing noise) and
 // stores the depth of the nearest sample. The sprite is a quad on the plane through the site's centre facing the bake
 // eye: from the bake eye the quad shows exactly what the geometry showed (a plane seen from the projection centre), and
@@ -21,8 +21,8 @@
 import * as THREE from '../../vendor/three.module.js';
 
 export const IMP_IN = 380, IMP_OUT = 420;   // blocks to the site's box: impostor beyond IMP_OUT, geometry again inside IMP_IN
-const SS = 2;                               // bake samples per far pixel per axis (averaged by the resolve)
-const BAKE = 1024;                          // the bake target's edge (samples)
+const SS = 4;                               // bake samples per far pixel per axis: 4 x 4 averaged by the resolve (Leif: "render many pixels as one pixel, simulating bigger anti-aliasing"), paid once per bake
+const BAKE = 1536;                          // the bake target's edge (samples; 28 MB with its depth, made at the first bake): sprites up to 384 far pixels, bigger ones at a coarser scale
 const ERR_PX = 0.75;                        // re-render when the parallax error would reach this many far pixels
 const BAKE_TRIS = 120000;                   // triangles baked per frame (~5 ms on Leif's M1 at ~45 ns a triangle); at least one mesh
 const BAKE_LAYER = 5;                      // the bake camera sees only the meshes being baked (enabled on this layer for the call)

@@ -775,7 +775,7 @@ export function plantColumn(ctx) {
 
 // ---- LOD canopy tint
 const avgCache = new Map();
-const VANILLA = { oak: [0.25, 0.68, 0.16], birch: [0.5, 0.81, 0.29], pine: [0.18, 0.48, 0.29] };
+const VANILLA = { oak: [0.2, 0.44, 0.14], birch: [0.31, 0.53, 0.21], pine: [0.13, 0.33, 0.23] };   // = textures.js TINT_PLAN (deep greens)
 function leafColour(name) {
   let c = avgCache.get(name);
   if (c) return c;
@@ -830,7 +830,7 @@ export function lodLog(biome) {
 // ---- LOD canopy: typical crown-top height above ground and canopy cover of a biome's forest, matching
 // the tree system (mature heights per crown shape, giants weighted in). For far terrain (lodSample):
 // lift forest tiles by h * cover and tint with lodTint so far forests have the height of near ones.
-const SHAPE_H = { round: 14, giant: 34, weeping: 12, spiral: 16, dead: 9, conical: 18, columnar: 17, layered: 16, umbrella: 12, bottle: 10, palm: 14, mushroom: 10, shrub: 2, conical_giant: 37, spiral_giant: 33, bottle_giant: 17 };
+const SHAPE_H = { round: 16, giant: 34, weeping: 12, spiral: 16, dead: 9, conical: 21, columnar: 18, layered: 16, umbrella: 12, bottle: 10, palm: 14, mushroom: 10, shrub: 2, conical_giant: 39, spiral_giant: 33, bottle_giant: 17 };
 const canopyCache = new Map();
 export function lodCanopy(biome) {
   const kind = biomeKind(biome);

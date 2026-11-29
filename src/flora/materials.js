@@ -1,40 +1,48 @@
 // Wood families: log + leaves + planks per family, textures painted from parameters (bark pattern,
 // colours, leaf style / hue / blossoms). Registered once at module load in a fixed order.
 import { floraBlock } from './ids.js';
-import { paint, px, clear, shade, mix, hsl, hs, barkPlates, woodPlanks, woodRings } from './paint.js';
+import { paint, px, clear, shade, mix, hsl, hs, barkPlates, barkKit, woodPlanks, woodRings } from './paint.js';
 
 // climate: temp/humid in roughly [-1,1]; magic in [0,1]
 // bark.pattern: furrow | plates | smooth | papery | ringed | twist | crystal | veins | runes
 // leaf.style:   broad | needle | frond | scale | blossom | glow | shard
 export const FAMILY_DEFS = [
-  { name: 'fir', temp: [-1, -0.1], humid: [-0.6, 1], bark: { c: [15, 0.35, 0.27], pattern: 'plates' }, heart: [28, 0.45, 0.55], leaf: { c: [165, 0.45, 0.24], style: 'needle' } },
-  { name: 'larch', temp: [-0.9, 0], humid: [-0.4, 0.8], bark: { c: [22, 0.28, 0.33], pattern: 'furrow' }, heart: [32, 0.5, 0.6], leaf: { c: [44, 0.8, 0.5], style: 'needle' } },
-  { name: 'frostbirch', temp: [-1, -0.2], humid: [-0.3, 1], bark: { c: [200, 0.14, 0.88], pattern: 'papery' }, heart: [45, 0.35, 0.78], leaf: { c: [158, 0.45, 0.62], style: 'broad' } },
-  { name: 'beech', temp: [-0.3, 0.45], humid: [-0.1, 1], bark: { c: [210, 0.08, 0.55], pattern: 'smooth' }, heart: [30, 0.45, 0.65], leaf: { c: [105, 0.62, 0.42], style: 'broad' } },
-  { name: 'maple', temp: [-0.35, 0.35], humid: [-0.2, 0.9], bark: { c: [22, 0.3, 0.3], pattern: 'furrow' }, heart: [24, 0.5, 0.62], leaf: { c: [10, 0.82, 0.48], style: 'broad', jitter: 22 } },
-  { name: 'linden', temp: [-0.2, 0.5], humid: [-0.3, 0.8], bark: { c: [32, 0.22, 0.36], pattern: 'furrow' }, heart: [40, 0.45, 0.7], leaf: { c: [82, 0.66, 0.45], style: 'broad' } },
-  { name: 'cherry', temp: [-0.1, 0.6], humid: [-0.3, 0.7], bark: { c: [350, 0.3, 0.24], pattern: 'smooth' }, heart: [8, 0.45, 0.55], leaf: { c: [110, 0.5, 0.42], style: 'blossom', blossom: [330, 0.78, 0.8] } },
-  { name: 'aspen', temp: [-0.6, 0.3], humid: [-0.4, 0.6], bark: { c: [75, 0.16, 0.8], pattern: 'papery' }, heart: [48, 0.4, 0.75], leaf: { c: [50, 0.88, 0.54], style: 'broad' } },
-  { name: 'mahogany', temp: [0.35, 1], humid: [0.3, 1], bark: { c: [8, 0.45, 0.27], pattern: 'furrow' }, heart: [6, 0.55, 0.38], leaf: { c: [132, 0.62, 0.27], style: 'broad' } },
-  { name: 'kapok', temp: [0.4, 1], humid: [0.4, 1], bark: { c: [90, 0.1, 0.6], pattern: 'smooth' }, heart: [50, 0.35, 0.7], leaf: { c: [112, 0.72, 0.37], style: 'broad' } },
-  { name: 'palm', temp: [0.45, 1], humid: [-0.6, 1], bark: { c: [35, 0.38, 0.5], pattern: 'ringed' }, heart: [40, 0.45, 0.68], leaf: { c: [100, 0.66, 0.42], style: 'frond' } },
-  { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.38, 0.34], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [86, 0.48, 0.34], style: 'broad' } },
-  { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [40, 0.15, 0.3], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.52, 0.55], style: 'frond' } },
-  { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [24, 0.42, 0.42], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [72, 0.52, 0.4], style: 'broad' } },
-  { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [100, 0.5, 0.4], style: 'broad' } },
-  { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [175, 0.3, 0.4], style: 'scale', blossom: [232, 0.55, 0.5] } },
-  { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.62, 0.6], style: 'blossom', blossom: [282, 0.72, 0.72], base: [120, 0.4, 0.38] } },
+  { name: 'fir', temp: [-1, -0.1], humid: [-0.6, 1], bark: { c: [20, 0.22, 0.3], pattern: 'plates' }, heart: [28, 0.45, 0.55], leaf: { c: [150, 0.42, 0.22], style: 'needle', jitter: 6 } },
+  { name: 'larch', temp: [-0.9, 0], humid: [-0.4, 0.8], bark: { c: [14, 0.36, 0.34], pattern: 'furrow' }, heart: [32, 0.5, 0.6], leaf: { c: [108, 0.42, 0.26], style: 'needle', jitter: 6 } },
+  { name: 'frostbirch', temp: [-1, -0.2], humid: [-0.3, 1], bark: { c: [200, 0.14, 0.88], pattern: 'papery' }, heart: [45, 0.35, 0.78], leaf: { c: [140, 0.3, 0.3], style: 'broad', jitter: 6 } },
+  { name: 'beech', temp: [-0.3, 0.45], humid: [-0.1, 1], bark: { c: [210, 0.06, 0.5], pattern: 'smooth' }, heart: [30, 0.45, 0.65], leaf: { c: [112, 0.5, 0.24], style: 'broad', jitter: 6 } },
+  { name: 'maple', temp: [-0.35, 0.35], humid: [-0.2, 0.9], bark: { c: [28, 0.16, 0.32], pattern: 'furrow' }, heart: [24, 0.5, 0.62], leaf: { c: [104, 0.48, 0.23], style: 'broad', jitter: 8 } },
+  { name: 'linden', temp: [-0.2, 0.5], humid: [-0.3, 0.8], bark: { c: [30, 0.14, 0.34], pattern: 'furrow' }, heart: [40, 0.45, 0.7], leaf: { c: [98, 0.5, 0.26], style: 'broad', jitter: 6 } },
+  { name: 'cherry', temp: [-0.1, 0.6], humid: [-0.3, 0.7], bark: { c: [6, 0.26, 0.27], pattern: 'smooth' }, heart: [8, 0.45, 0.55], leaf: { c: [116, 0.42, 0.27], style: 'blossom', blossom: [335, 0.45, 0.8] } },
+  { name: 'aspen', temp: [-0.6, 0.3], humid: [-0.4, 0.6], bark: { c: [80, 0.1, 0.78], pattern: 'papery' }, heart: [48, 0.4, 0.75], leaf: { c: [96, 0.42, 0.25], style: 'broad', jitter: 6 } },
+  { name: 'mahogany', temp: [0.35, 1], humid: [0.3, 1], bark: { c: [16, 0.3, 0.26], pattern: 'furrow' }, heart: [6, 0.55, 0.38], leaf: { c: [132, 0.5, 0.2], style: 'broad', jitter: 6 } },
+  { name: 'kapok', temp: [0.4, 1], humid: [0.4, 1], bark: { c: [90, 0.1, 0.6], pattern: 'smooth' }, heart: [50, 0.35, 0.7], leaf: { c: [118, 0.52, 0.25], style: 'broad', jitter: 6 } },
+  { name: 'palm', temp: [0.45, 1], humid: [-0.6, 1], bark: { c: [35, 0.38, 0.5], pattern: 'ringed' }, heart: [40, 0.45, 0.68], leaf: { c: [100, 0.5, 0.3], style: 'frond' } },
+  { name: 'mangrove', temp: [0.2, 1], humid: [0.4, 1], bark: { c: [14, 0.38, 0.34], pattern: 'twist' }, heart: [10, 0.5, 0.45], leaf: { c: [100, 0.42, 0.24], style: 'broad', jitter: 6 } },
+  { name: 'willow', temp: [-0.2, 0.8], humid: [0.3, 1], bark: { c: [40, 0.15, 0.3], pattern: 'furrow' }, heart: [55, 0.3, 0.62], leaf: { c: [92, 0.38, 0.33], style: 'frond' } },
+  { name: 'acacia', temp: [0.35, 1], humid: [-0.8, 0.2], bark: { c: [24, 0.42, 0.42], pattern: 'plates' }, heart: [18, 0.65, 0.55], leaf: { c: [80, 0.38, 0.29], style: 'broad', jitter: 6 } },
+  { name: 'bottlewood', temp: [0.4, 1], humid: [-1, 0.1], bark: { c: [20, 0.3, 0.6], pattern: 'smooth' }, heart: [35, 0.4, 0.72], leaf: { c: [96, 0.4, 0.29], style: 'broad' } },
+  { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
+  { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.42, 0.5], style: 'blossom', blossom: [276, 0.42, 0.66], base: [118, 0.4, 0.27] } },
   // ---- magical families: rare huge magical forests ----
   { name: 'glimmerwood', magic: true, bark: { c: [212, 0.12, 0.7], pattern: 'veins', glow: [174, 0.55, 0.6] }, heart: [205, 0.18, 0.78], leaf: { c: [176, 0.92, 0.52], style: 'glow' }, light: 7 },
-  { name: 'crystalbark', magic: true, bark: { c: [278, 0.5, 0.68], pattern: 'crystal' }, heart: [290, 0.5, 0.78], leaf: { c: [318, 0.85, 0.68], style: 'shard' }, light: 6, logLight: 5 },
+  { name: 'crystalbark', magic: true, bark: { c: [278, 0.5, 0.68], pattern: 'crystal' }, heart: [290, 0.5, 0.78], leaf: { c: [286, 0.42, 0.55], style: 'shard' }, light: 6, logLight: 5 },
   { name: 'prism', magic: true, bark: { c: [262, 0.15, 0.86], pattern: 'smooth', irid: true }, heart: [250, 0.25, 0.85], leaf: { c: [300, 0.8, 0.62], style: 'glow' }, light: 4, alts: [[205, 0.85, 0.6], [110, 0.8, 0.55], [45, 0.95, 0.6]] },
-  { name: 'emberheart', magic: true, bark: { c: [10, 0.15, 0.13], pattern: 'veins', glow: [22, 1, 0.55] }, heart: [12, 0.6, 0.35], leaf: { c: [356, 0.86, 0.45], style: 'glow', jitter: 14 }, light: 6, logLight: 4 },
+  { name: 'emberheart', magic: true, bark: { c: [10, 0.15, 0.13], pattern: 'veins', glow: [22, 1, 0.55] }, heart: [12, 0.6, 0.35], leaf: { c: [34, 0.42, 0.3], style: 'glow', jitter: 6 }, light: 6, logLight: 4 },
   { name: 'moonpetal', magic: true, bark: { c: [220, 0.1, 0.7], pattern: 'smooth' }, heart: [210, 0.2, 0.82], leaf: { c: [205, 0.45, 0.62], style: 'blossom', blossom: [208, 0.9, 0.88], glowBlossom: true }, light: 8 },
 ];
 
 // ------------------------------------------------------------ bark
+// bark kit (paint.js barkKit, 2026-11-29): the real bark type of every natural wood; several procedural variants each
+export const BARK_KIT = {
+  fir: ['scaly'], larch: ['plated', { inner: 1 }], frostbirch: ['birch', { innerCol: [150, 128, 108, 255] }], beech: ['smooth', { lichen: 1 }],
+  maple: ['furrow'], linden: ['furrow'], cherry: ['smooth', { lenticels: 7, lichen: 0.3 }], aspen: ['birch', { aspen: 1, innerCol: [140, 124, 100, 255] }],
+  mahogany: ['furrow', { moss: 1 }], kapok: ['smooth', { lichen: 0.8 }], mangrove: ['furrow', { moss: 1 }], willow: ['furrow', { moss: 1 }],
+  acacia: ['plated', { shed: 0.05 }], bottlewood: ['smooth', { lichen: 0.4 }], juniper: ['furrow', { lichen: 0.2 }], jacaranda: ['furrow'],
+};
 function barkSide(f) {
   const B = f.bark.c;
+  if (BARK_KIT[f.name] && !f.magic) { const [st, o] = BARK_KIT[f.name]; let bk = null; return (img, r) => { bk = bk || barkKit(st, hsl(...B), o || {}); bk(img, r); }; }
   // art direction 2026-11-29 (README "Look"): furrowed and plated barks use the shared hand-painted plates (lit rims,
   // deep cool crevices) instead of per-pixel noise
   if (f.bark.pattern === 'furrow' || f.bark.pattern === 'plates') { let bp = null; return (img, r) => { bp = bp || barkPlates(hsl(...B), !f.magic && (f.humid?.[1] ?? 0) >= 0.6 ? hsl(100, 0.45, 0.3) : null); bp(img, r); }; }
@@ -116,7 +124,8 @@ function barkSide(f) {
 function barkFinish(paintBase, f, mossy) {
   return (img, r) => {
     paintBase(img, r);
-    const p = f.bark.pattern, relief = p !== 'furrow' && p !== 'plates';   // plates are lit already
+    const kit = !!BARK_KIT[f.name] && !f.magic;   // the bark kit is lit and finished already: no relief pass, no knot eyes
+    const p = kit ? 'plates' : f.bark.pattern, relief = p !== 'furrow' && p !== 'plates';   // plates are lit already
     const blk = new Float32Array(64); for (let q = 0; q < 64; q++) blk[q] = r();   // 2x2-pixel random blocks: moss grows in clumps, not speckle
     if (p !== 'crystal' && p !== 'veins' && p !== 'runes') {
       const L = new Float32Array(256);
@@ -126,7 +135,7 @@ function barkFinish(paintBase, f, mossy) {
         const k = relief ? 1 + e * 0.55 : 1;
         img[i] = Math.min(255, img[i] * k); img[i + 1] = Math.min(255, img[i + 1] * k); img[i + 2] = Math.min(255, img[i + 2] * k);
       }
-      if (p !== 'ringed' && p !== 'papery') {
+      if (!kit && p !== 'ringed' && p !== 'papery') {
         const n = relief ? (r() < 0.6 ? 1 : 2) : (r() < 0.55 ? 0 : 1);
         if (!relief) for (let k = 0; k < n; k++) {   // fibrous bark: a small, low-contrast knot in the bark's own tones (no heartwood eye)
           const kx = (r() * 16) | 0, ky = (r() * 16) | 0;
@@ -153,7 +162,7 @@ function barkFinish(paintBase, f, mossy) {
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const i = (y * 16 + x) * 4, lum = img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11;
         const want = (y / 15) * 0.85 + (lum < 70 ? 0.25 : 0) + Math.sin(x * 1.7 + y * 0.3) * 0.15 - 0.35;
-        if (blk[(y >> 1) * 8 + (x >> 1)] < want) { const top = !(blk[(((y - 1) & 15) >> 1) * 8 + (x >> 1)] < want - (1 / 15) * 0.85); px(img, x, y, hsl(100, 0.5, top ? 0.42 : lum < 70 ? 0.24 : 0.32)); }   // 2x2 clumps, lit top edge
+        if (blk[(y >> 1) * 8 + (x >> 1)] < want) { const top = !(blk[(((y - 1) & 15) >> 1) * 8 + (x >> 1)] < want - (1 / 15) * 0.85); px(img, x, y, hsl(95, 0.3, top ? 0.31 : lum < 70 ? 0.17 : 0.23)); }   // 2x2 clumps, lit top edge; muted deep moss (no lime)
       }
     }
   };

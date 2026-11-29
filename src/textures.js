@@ -6,7 +6,7 @@
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
 import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
-import { calm, barkPlates as barkPlatesRGB, woodPlanks, woodRings } from './flora/paint.js';
+import { calm, barkPlates as barkPlatesRGB, barkKit, woodPlanks, woodRings } from './flora/paint.js';
 import { ruggedFor, RUGGED_VARIANT } from './rugged_set.js';   // rugged masonry (cobble, bricks, roof slates): darker, damaged, 8 variants   // shared low-contrast post-process (hoisted fn, cycle-safe)
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
@@ -470,18 +470,13 @@ function planksOld(col, o = {}) {
     }
   };
 }
-function logSide(bark, dark, birch) {
-  if (birch) {
-    const rp = ramp(bark, 5, 0.86, 1.04), dk = ramp(dark, 3, 1.25, 1.6);
-    return (img, r) => {
-      const H = vnoise(r, 2, 8), c1 = (r() * 8) | 0, c2 = c1 + 6 + ((r() * 4) | 0);
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(img, x, y, pick(rp, 0.35 + H[at(x, y)] * 0.5 + (x === c1 || x === (c2 & 15) ? -0.2 : 0)));
-      for (let k = 0; k < 7; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0, l = 2 + ((r() * 3) | 0); for (let s = 0; s < l; s++) pxw(img, x + s, y, dk[s === 0 || s === l - 1 ? 1 : 0]); pxw(img, x + 1, y + 1, rp[1]); }
-      for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, dk[0]); pxw(img, x + 1, y, dk[0]); pxw(img, x, y + 1, dk[1]); pxw(img, x + 1, y + 1, dk[0]); pxw(img, x - 1, y, dk[2]); }
-    };
-  }
+// bark (2026-11-29, Leif: "still hate this shitty log texture ... natural procedural generation and different"): every
+// log side is the procedural bark kit (src/flora/paint.js barkKit): furrowed by default, plated pine, chalky birch; dark =
+// moss colour (moss in the fissures). The old hand-painted plates stay as barkPlatesRGB for anything that asks for them.
+function logSide(bark, dark, birch, style, o = {}) {
+  if (birch) { const b = hex8(bark); return barkKit('birch', [b[0] * 0.95, b[1] * 0.95, b[2] * 0.95], Object.assign({ innerCol: mix(b, [120, 96, 76], 0.6).map(Math.round) }, o)); }
   const rp = Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14);
-  return barkPlatesRGB(rp[Math.floor(rp.length / 2)], dark ? hex8(dark) : null);
+  return barkKit(style || 'furrow', rp[Math.floor(rp.length / 2)].slice(0, 3), Object.assign({ moss: !!dark }, o));
 }
 // barkPlates (src/flora/paint.js): the hand-painted bark shared by every wood family
 const hex8 = c => (typeof c === 'string' ? hex(c) : c);
@@ -720,9 +715,9 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const L = lightOf(H, x, y); px(i, x, y, pick(rp, 0.12 + H[at(x, y)] * 0.5 + (L > 0.12 ? 0.45 : L * 1.2))); }
   },
   oak_planks: planks(WOOD.oak), birch_planks: planks(WOOD.birch), pine_planks: planks(WOOD.pine),
-  oak_log: logSide(PAL.oakBark), oak_log_top: logTop(C.oak, hex('#6b4a2b')),
+  oak_log: logSide(hex('#5e5044')), oak_log_top: logTop(C.oak, hex('#6b4a2b')),
   birch_log: logSide(hex('#ece8dc'), hex('#3a3632'), true), birch_log_top: logTop(C.birch, hex('#e4e0d4')),
-  pine_log: logSide(ramp('#4a3020', 5, 0.8, 1.14)), pine_log_top: logTop(C.pine, hex('#4a3020')),
+  pine_log: logSide(hex('#5e3a28'), null, false, 'plated', { inner: 1 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
   oak_leaves: leaves(null, { ramp: N_LEAF }), birch_leaves: leaves(null, { ramp: N_LEAF_LIGHT }), pine_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   glass: (i) => {
     clear(i);
@@ -1753,9 +1748,9 @@ const tintOf = (target, neutral) => { const t = hex8(target); return [0, 1, 2].m
 const TINT_PLAN = {
   grass_top: [1, tintOf('#5ea83c', N_GRASS[2])], grass_side_overlay: [1, tintOf('#5ea83c', N_GRASS[2])],
   tall_grass: [1, tintOf(ramp('#5fcf3a', 4, 0.55, 1.25)[2], N_PLANT[2])], wood_fern: [1, tintOf('#46a03c', N_PLANT[2])],
-  oak_leaves: [2, tintOf(ramp('#3fae2a', 5, 0.42, 1.32)[2], N_LEAF[2])], canopy_leaves: [2, tintOf(ramp('#2f9a26', 5, 0.42, 1.32)[2], N_LEAF[2])],
-  elder_leaves: [2, tintOf(ramp('#22702a', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])], duskwood_leaves: [2, tintOf(ramp('#2a6a24', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])],
-  birch_leaves: [3, tintOf(ramp('#80c84a', 5, 0.42, 1.32)[2], N_LEAF_LIGHT[2])], pine_leaves: [3, tintOf(ramp('#2c7048', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])],
+  oak_leaves: [2, tintOf(ramp('#336f24', 5, 0.42, 1.32)[2], N_LEAF[2])], canopy_leaves: [2, tintOf(ramp('#2c6a22', 5, 0.42, 1.32)[2], N_LEAF[2])],   // deep greens (Leif 2026-11-29: "a lot deeper greens")
+  elder_leaves: [2, tintOf(ramp('#1f5c27', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])], duskwood_leaves: [2, tintOf(ramp('#245a22', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])],
+  birch_leaves: [3, tintOf(ramp('#4f8836', 5, 0.42, 1.32)[2], N_LEAF_LIGHT[2])], pine_leaves: [3, tintOf(ramp('#21543a', 5, 0.42, 1.32)[2], N_LEAF_DARK[2])],
 };
 export const TINT_DEFAULTS = Object.fromEntries(Object.entries(TINT_PLAN).map(([k, v]) => [k, { kind: v[0], rgb: v[1] }]));
 
@@ -2489,7 +2484,7 @@ function leafKit(base) {
     const rp = col ? ramp(col, 5, 0.58, 1.22) : (wood === 'birch' ? N_LEAF_LIGHT : wood === 'pine' || wood === 'elder' || wood === 'duskwood' ? N_LEAF_DARK : N_LEAF);
     clear(img);
     // sky gaps: 2-3 clumps (toroidal), an irregular radius each
-    const gaps = []; for (let k = 0, n = 2 + (r() < 0.5 ? 1 : 0); k < n; k++) gaps.push([r() * 16, r() * 16, 1.3 + r() * 1.1, r() * 6.283]);
+    const gaps = []; for (let k = 0, n = 1 + (r() < 0.6 ? 1 : 0); k < n; k++) gaps.push([r() * 16, r() * 16, 1.1 + r() * 1.0, r() * 6.283]);   // fewer, smaller sky gaps: coherent leaf masses (Leif 2026-11-29: "so noisy trees")
     const open = new Uint8Array(256);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) for (const [gx, gy, gr, ga] of gaps) {
       let dx = x + 0.5 - gx; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - gy; dy -= Math.round(dy / 16) * 16;
@@ -2521,7 +2516,7 @@ function leafKit(base) {
     // scalloped leafy edge and a dark seam where clumps overlap: readable masses with clear light / dark clusters, not
     // confetti. Small-leaf woods (birch, aspen) get smaller clumps; needles and fronds keep their sprays below.
     if (!needle && !frond) {
-      const small = style === 'small', nb = small ? 9 : 6, R0 = small ? 2.4 : 3.4, R1 = small ? 3.2 : 4.6;
+      const small = style === 'small', nb = small ? 11 : 8, R0 = small ? 2.6 : 3.6, R1 = small ? 3.4 : 4.8;
       const bl = []; for (let k = 0; k < nb; k++) bl.push([r() * 16, r() * 16, R0 + r() * (R1 - R0), r() * 6.283, 4 + ((r() * 3) | 0)]);
       bl.sort((a, b) => a[1] - b[1]);                           // lower clumps in front
       const own = new Int8Array(256).fill(-1), sh = new Float32Array(256);
@@ -2549,9 +2544,9 @@ function leafKit(base) {
     }
     // back layer: the shaded depth of the canopy
     const back = [rp[0], rp[0], rp[1], rp[1]];
-    if (needle || frond) for (let g = 0; cov() < 0.3 && g < 400; g++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; needle ? spray(x, y, back) : frond ? frondRib(x, y, back) : leaf(x, y, back); }
+    if (needle || frond) for (let g = 0; cov() < 0.38 && g < 400; g++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; needle ? spray(x, y, back) : frond ? frondRib(x, y, back) : leaf(x, y, back); }
     // bunches: 3-5 sprites round a centre; the top of the bunch catches the light, the bottom sits in shade
-    if (needle || frond) for (let g = 0; cov() < 0.63 && g < 80; g++) {
+    if (needle || frond) for (let g = 0; cov() < 0.72 && g < 100; g++) {
       const cx = r() * 16, cy = r() * 16, n = 3 + ((r() * 3) | 0);
       for (let q = 0; q < n; q++) {
         const a = r() * 6.283, d = r() * 2.4, x = Math.round(cx + Math.cos(a) * d), y = Math.round(cy + Math.sin(a) * d * 0.8);

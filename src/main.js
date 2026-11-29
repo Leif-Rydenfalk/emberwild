@@ -165,7 +165,7 @@ class Game {
     finalizeRecipes(true);       // after every block exists (orientations too): material tags, building and stone sets, the classic recipe list (src/classic)
     this.atlasCanvas = buildAtlas();
     this.atlas = new THREE.CanvasTexture(this.atlasCanvas); this.atlas.colorSpace = THREE.SRGBColorSpace;   // decoded to linear in hardware (HDR lighting)
-    this.atlas.magFilter = this.atlas.minFilter = THREE.NearestFilter; this.atlas.generateMipmaps = false; this.atlas.flipY = true;
+    this.atlas.magFilter = THREE.NearestFilter; this.atlas.minFilter = THREE.NearestMipmapNearestFilter; this.atlas.generateMipmaps = true; this.atlas.flipY = true;   // mipmaps: the prefiltered per-tile means the chunk shader's pixel-art averaging reads (world.js atlasPx; levels <= 4 stay inside a 16 px tile)
     pack.then(() => { if (repaintPack(this.atlasCanvas)) { this.atlas.needsUpdate = true; this.ui?.clearIcons?.(); this.itemMeshCache = {}; try { if (this.player) this.ui?.refresh?.(); } catch {} } })
       .catch(e => console.log('EW-pack', e));   // pack tiles redrawn in place: the atlas a build with the pack gives
     bootMark('atlas');

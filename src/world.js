@@ -394,19 +394,19 @@ vec2 atlasUV(float tile, vec2 f) {
 }
 // PIXEL-ART TEXTURE AVERAGING (Leif 2026-11-29: "where heavy detail turns into noise and aliasing, pixelate and average
 // instead of anti-aliasing; the farther, the more pixelated"; "the ground is too busy to read"; "so noisy trees"). The atlas
-// has no mipmaps, so a block face farther than ~40 blocks picked one random texel of its 16 x 16 per screen pixel: shimmering
-// noise. Here the tile is read as cells of 2^L texels (L from the screen footprint: about one cell per pixel), each cell
-// the mean of 4 of its texels (exact for 2 x 2 cells, stratified beyond), weighted by alpha. Cells are anchored to the
-// texture, so the colour of a pixel only changes where a cell edge crosses it: stable pixel art, no swimming noise.
+// was sampled without mipmaps, so a block face farther than ~40 blocks picked one random texel of its 16 x 16 per screen
+// pixel: shimmering noise. Here the tile is read as cells of 2^L texels (L from the screen footprint: about one cell per
+// pixel), each cell the exact mean of the texels under it (the atlas mip level L, prefiltered once at load: one fetch).
+// Cells are anchored to the texture, so a pixel's colour only changes where a cell edge crosses it: stable pixel art.
 vec4 atlasPx(float tile, vec2 f, float L) {
-  if (L < 0.5) return texture2D(atlas, atlasUV(tile, f));
-  float c = exp2(L), a = floor(c * 0.25) + 0.5, b = floor(c * 0.75) + 0.5;
-  vec2 o = floor(f * 16.0 / c) * c;
-  vec4 s0 = texture2D(atlas, atlasUV(tile, (o + vec2(a, a)) / 16.0)), s1 = texture2D(atlas, atlasUV(tile, (o + vec2(b, a)) / 16.0));
-  vec4 s2 = texture2D(atlas, atlasUV(tile, (o + vec2(a, b)) / 16.0)), s3 = texture2D(atlas, atlasUV(tile, (o + vec2(b, b)) / 16.0));
-  float wa = s0.a + s1.a + s2.a + s3.a;
-  vec3 rgb = wa > 1e-3 ? (s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a) / wa : (s0.rgb + s1.rgb + s2.rgb + s3.rgb) * 0.25;
-  return vec4(rgb, wa * 0.25);
+  if (L < 0.5) return textureLod(atlas, atlasUV(tile, f), 0.0);
+  // the atlas carries mipmaps (main.js); a level-L texel is the exact box mean of a 2^L x 2^L cell of one tile (tiles are
+  // 16-aligned, levels <= 4 never mix tiles; fetched at the cell centre with nearest filtering). Transparent texels are
+  // stored black, so the mean of the opaque ones (alpha-weighted) is rgb / a
+  float c = exp2(L);
+  vec2 cc = (floor(f * 16.0 / c) + 0.5) * c / 16.0;
+  vec4 s = textureLod(atlas, atlasUV(tile, cc), L);
+  return vec4(s.a > 1e-3 ? s.rgb / s.a : s.rgb, s.a);
 }
 float variantTile(int v) {
   vec4 t = floor(texelFetch(tileInfo, TI + ivec2(0, 1 + v / 2), 0) * 255.0 + 0.5);
@@ -511,9 +511,9 @@ void main() {
     // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
     // tile), so faces catch the light at grazing angles; near terrain on the high tiers only
     if (tier > 0.5 && vFog < 48.0) {
-      float h0 = dot(texture2D(atlas, uv).rgb, vec3(0.3, 0.59, 0.11));
-      float hu = dot(texture2D(atlas, atlasUV(tile, vec2(min(f.x + 1.0 / 16.0, 0.999), f.y))).rgb, vec3(0.3, 0.59, 0.11));
-      float hv = dot(texture2D(atlas, atlasUV(tile, vec2(f.x, min(f.y + 1.0 / 16.0, 0.999)))).rgb, vec3(0.3, 0.59, 0.11));
+      float h0 = dot(textureLod(atlas, uv, 0.0).rgb, vec3(0.3, 0.59, 0.11));
+      float hu = dot(textureLod(atlas, atlasUV(tile, vec2(min(f.x + 1.0 / 16.0, 0.999), f.y)), 0.0).rgb, vec3(0.3, 0.59, 0.11));
+      float hv = dot(textureLod(atlas, atlasUV(tile, vec2(f.x, min(f.y + 1.0 / 16.0, 0.999))), 0.0).rgb, vec3(0.3, 0.59, 0.11));
       hg = vec2(hu - h0, hv - h0);
     }
 #endif
@@ -563,11 +563,11 @@ void main() {
   }
 #endif
 #ifdef LV
-  vec4 t = tiled && !(an > 3.5 && an < 5.5) ? atlasPx(tile_, f_, pxL) : texture2D(atlas, uv);
+  vec4 t = tiled && !(an > 3.5 && an < 5.5) ? atlasPx(tile_, f_, pxL) : textureLod(atlas, uv, 0.0);
   if (tiled && pxL > 0.5 && (flags & 8) != 0) t.a = t.a >= 0.5 ? 1.0 : 0.0;   // leaves: a cell is leaf or gap (majority), never a half-transparent smear
   if (barkT) t.rgb *= barkMul;
 #else
-  vec4 t = texture2D(atlas, uv);
+  vec4 t = textureLod(atlas, uv, 0.0);
 #endif
 #if defined(LV) && !defined(EW_SOLID)
   // leaves (foliage builder): ragged silhouettes. About half of a canopy's block corners are chipped (the corner is shared by
@@ -591,14 +591,14 @@ void main() {
     // the fill only closes far gaps, and it is a mid leaf tone (never near-black); an empty sample never fills
     float fillK = (leafFast > 0.5 ? 0.85 : 0.6) * smoothstep(24.0, 64.0, vFog);
     if (fillK > bayer4(gl_FragCoord.xy)) {
-      vec4 d1 = texture2D(atlas, atlasUV(vTile, vec2(0.53, 0.47))), d2 = texture2D(atlas, atlasUV(vTile, vec2(0.28, 0.72))), d3 = texture2D(atlas, atlasUV(vTile, vec2(0.72, 0.22)));
+      vec4 d1 = textureLod(atlas, atlasUV(vTile, vec2(0.53, 0.47)), 0.0), d2 = textureLod(atlas, atlasUV(vTile, vec2(0.28, 0.72)), 0.0), d3 = textureLod(atlas, atlasUV(vTile, vec2(0.72, 0.22)), 0.0);
       float wa = step(0.3, d1.a) + step(0.3, d2.a) + step(0.3, d3.a);
       if (wa > 0.5) t = vec4((d1.rgb * step(0.3, d1.a) + d2.rgb * step(0.3, d2.a) + d3.rgb * step(0.3, d3.a)) / wa * 0.72, 1.0);
     }
   }
   // portal: the counter-turning second layer blended over the first (fo set above), a brighter, breathing eye
   if (an > 3.5 && an < 5.5 && tiled) {
-    vec4 t2 = texture2D(atlas, atlasUV(vTile, fo)); t = mix(t, t2, an < 4.5 ? 0.35 : 0.3);
+    vec4 t2 = textureLod(atlas, atlasUV(vTile, fo), 0.0); t = mix(t, t2, an < 4.5 ? 0.35 : 0.3);
     t.a = max(t.a, t2.a) * (0.9 + 0.1 * sin(time * 0.7 + vP0.y * 1.3));   // a slow breath, never a flicker
     if (an > 4.5) {
       // the End (void portal, gateway columns too): a window onto deep space. The painted nebula sinks to a near-black
@@ -706,7 +706,7 @@ void main() {
     }
     if (ovTile > 0.5) {
       // overlay over the (untinted) base: alpha > 200 = tinted grass, 44..96 = untinted shadow lip
-      vec4 o = texture2D(atlas, atlasUV(ovTile, fo));
+      vec4 o = textureLod(atlas, atlasUV(ovTile, fo), 0.0);
       if (pxL > 0.5) o.rgb = atlasPx(ovTile, fo, pxL).rgb;   // far: the cell's mean colour; the alpha keeps its meaning (the overlay kind) from the texel itself
       float oa = o.a * 255.0;
       if (oa > 200.0) t.rgb = o.rgb * tm;
