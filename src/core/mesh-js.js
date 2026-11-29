@@ -126,6 +126,18 @@ export function createMesher(R, tb) {
         const o = k * 5; q4[o] = cl[0]; q4[o + 1] = cl[1]; q4[o + 2] = cl[2]; q4[o + 3] = cl[3]; q4[o + 4] = cl[4];
       }
       const flip = q4[4] + q4[14] < q4[9] + q4[19];
+      if (R.flv && buf !== bufs.trans) {
+        // far detail (src/lod/farmesh.js): the LV encoding (tile id, tile-local uv: the chunk shader's per-block
+        // variants, turns and tints, greedy-mergeable) with this vertex light and shade x AO (non-zero: no volume)
+        buf.ct = tile; buf.lvAny = true;
+        for (let kk = 0; kk < 4; kk++) {
+          const k = flip ? (kk + 1) & 3 : kk, C = F.c[k], o = k * 5;
+          const [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv];
+          buf.vert(x + C.px, y + C.py, z + C.pz, fu, fv, q4[o], q4[o + 1] > er ? q4[o + 1] : er, q4[o + 2] > eg ? q4[o + 2] : eg, q4[o + 3] > eb ? q4[o + 3] : eb, F.sh * q4[o + 4], anim);
+        }
+        buf.ct = 65535;
+        continue;
+      }
       for (let kk = 0; kk < 4; kk++) {
         const k = flip ? (kk + 1) & 3 : kk, C = F.c[k], o = k * 5;
         const [fu, fv] = rot ? rotuv(C.fu, C.fv, rot) : [C.fu, C.fv];

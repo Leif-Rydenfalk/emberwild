@@ -24,6 +24,8 @@ function indexFor(quads) {
   return INDEX;
 }
 
+function freeArray() { this.array = null; }
+
 export class FarDraw {
   constructor(lod) { this.lod = lod; this._mats = undefined; this.stage = []; this.fades = []; this.err = null; }
   // { opaque, cutout } x { steady, fade } for structures (hidden under the surface ring too: under = true) and for
@@ -35,8 +37,8 @@ export class FarDraw {
       const mk = (src, under, fade) => {
         const vs = farVertex(src.vertexShader), fs = fade ? farFragment(src.fragmentShader) : src.fragmentShader;
         if (!vs || !fs) throw new Error('chunk shader changed');
-        const defines = Object.assign({}, src.defines); delete defines.LV; delete defines.DEPTHONLY;
-        if (fade) { delete defines.OPAQUE; defines.FADE = ''; }
+        const defines = Object.assign({}, src.defines); if (!this.lod.farTiles) delete defines.LV; delete defines.DEPTHONLY;   // LV kept: tile-encoded faces (farmesh.js), vertex-lit (vSh > 0 skips the volume)
+        if (fade) { delete defines.EW_SOLID; defines.FADE = ''; }
         if (under) defines.FAR_UNDER_SURF = '';
         const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 } }),
           vertexShader: vs, fragmentShader: fs, defines, side: src.side });
@@ -66,6 +68,8 @@ export class FarDraw {
         g.setAttribute('lt', new THREE.BufferAttribute(p.lt.subarray(v0 * 4, v1 * 4), 4, true));
         g.setAttribute('fx', new THREE.BufferAttribute(p.fx.subarray(v0 * 2, v1 * 2), 2, false));
         g.setAttribute('fc', new THREE.BufferAttribute(p.fc.subarray(v0 * 2, v1 * 2), 2, false));
+        if (p.tile) g.setAttribute('tile', new THREE.BufferAttribute(p.tile.subarray(v0, v1), 1, false));
+        for (const a of Object.values(g.attributes)) a.onUpload(freeArray);   // the GPU has it: no second copy in the JS heap
         g.setIndex(indexFor(n)); g.setDrawRange(0, 0);
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
         const mesh = new THREE.Mesh(g, set[k + 'F']);

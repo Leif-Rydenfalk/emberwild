@@ -220,7 +220,8 @@ void main(){
   // white. chromaK: a little by day, most at night (Post.update)
   vec3 tm = ewTone(c);
   if (chromaK > 0.001) { float m = max(c.r, max(c.g, c.b)), tmm = ewTone(vec3(m)).g;
-    tm = mix(tm, c / max(m, 1e-6) * tmm, chromaK * (1.0 - smoothstep(0.55, 0.92, tmm))); }
+    float warmth = smoothstep(0.15, 0.55, (c.r - c.b) / max(m, 1e-6));   // warm light only (torches, lanterns, fire, dusk): greens and moonlit blues keep AgX's natural roll (a full keep went neon on leaves)
+    tm = mix(tm, c / max(m, 1e-6) * tmm, chromaK * warmth * (1.0 - smoothstep(0.55, 0.92, tmm))); }
   c = ewGradeP(tm, 1.0, con, 0.0);
   // night curve: a bounded S on the encoded luminance about a low pivot (sRGB ~0.13, under moonlit tops): moonlit tops and edges lift out of
   // the dark, shade sinks, highlights never clip; the colour rides along (ratio), so hue and chroma hold
@@ -229,7 +230,7 @@ void main(){
     c *= pow(e2, 2.2) / l0; c = min(c, vec3(1.0)); }
   { float mx = max(c.r, max(c.g, c.b)), s0 = mx > 1e-4 ? (mx - min(c.r, min(c.g, c.b))) / mx : 0.0;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(l), c, sat * (1.0 + 0.16 * nightG) * (1.0 + (vib + 0.45 * nightG) * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // night: richer colour in the moonlit and torch-lit parts (AgX's toe greys them)
+    c = clamp(mix(vec3(l), c, sat * (1.0 + 0.06 * nightG) * (1.0 + (vib + 0.15 * nightG) * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // night: richer colour in the moonlit and torch-lit parts (AgX's toe greys them)
     c = (c + lift * (1.0 - c)) * gain;
     c += nightG * vec3(0.0007, 0.0006, 0.0019) * (1.0 - c); }   // night blacks: deep, with a hint of blue-violet (~sRGB 9, 8, 15)
   // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
@@ -248,13 +249,13 @@ export function gradeJS(c, u) {
   c = [c[0] * (o.r + (w.r - o.r) * k), c[1] * (o.g + (w.g - o.g) * k), c[2] * (o.b + (w.b - o.b) * k)];
   const ck = u.chromaK ? v('chromaK') : 0, ng = u.nightG ? v('nightG') : 0;
   let tm = agxJS(c);
-  if (ck > 0.001) { const m = Math.max(...c, 1e-6), tmm = agxJS([m, m, m])[1], q = Math.min(1, Math.max(0, (tmm - 0.55) / 0.37)), w = ck * (1 - q * q * (3 - 2 * q));
+  if (ck > 0.001) { const m = Math.max(...c, 1e-6), tmm = agxJS([m, m, m])[1], q = Math.min(1, Math.max(0, (tmm - 0.55) / 0.37)), wq = Math.min(1, Math.max(0, ((c[0] - c[2]) / m - 0.15) / 0.4)), w = ck * wq * wq * (3 - 2 * wq) * (1 - q * q * (3 - 2 * q));
     tm = tm.map((x, i) => x + (c[i] / m * tmm - x) * w); }
   c = tm.map(x => Math.min(1, 0.18 * Math.pow(Math.max(0, x) / 0.18, v('con'))));
   if (ng > 0.001) { const l0 = Math.max(1e-6, c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722), e = Math.pow(l0, 1 / 2.2), pv = 0.13, a = 1 + 0.32 * ng;
     const e2 = e < pv ? pv * Math.pow(e / pv, 1 + 0.45 * (a - 1)) : 1 - (1 - pv) * Math.pow((1 - e) / (1 - pv), a); c = c.map(x => Math.min(1, x * Math.pow(e2, 2.2) / l0)); }
   const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, mx = Math.max(...c), s0 = mx > 1e-4 ? (mx - Math.min(...c)) / mx : 0;
-  const kv = v('sat') * (1 + 0.16 * ng) * (1 + ((u.vib ? v('vib') : 0) + 0.45 * ng) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
+  const kv = v('sat') * (1 + 0.06 * ng) * (1 + ((u.vib ? v('vib') : 0) + 0.15 * ng) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
   c = c.map((x, i) => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)), z = (y + v('lift') * (1 - y)) * v('gain'); return z + ng * nb[i] * (1 - z); });
   return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
 }

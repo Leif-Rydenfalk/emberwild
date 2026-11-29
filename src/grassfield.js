@@ -269,7 +269,7 @@ void main(){
 // tall grass, ferns, saplings, crops, shrubs, reeds / cattails / cane stacks, hanging vines) within plantR is drawn here
 // from its own block tile as two crossed pixel quads, bending with the same gust field (a stack bends from its base, a
 // hanging strand swings from its anchor), pushed by you and mobs, and each texel column of the tile (a stem) sways on its
-// own phase: hard pixels, smooth motion. The block stays for collision and interaction; the chunk shader skips its cross
+// own phase (stems only; heads move whole): hard pixels, smooth motion. The block stays for collision and interaction; the chunk shader skips its cross
 // quads in the columns this field covers (world.js plantTex). Per column 4 texels in plantTex: [standing bottom tile,
 // count, light] [top tile, base y] [hanging tile, length, light] [anchor y, tip tile]. Instances: column x level (0-3
 // standing, 4-11 hanging), rejected in the vertex shader when the column has nothing at that level.
@@ -304,6 +304,7 @@ void main(){
   float along = dot(ctr, windDir);
   float gust = 0.45 + 0.45 * sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(ctr, vec2(0.11, 0.07)) + time * 0.4)) + 0.2 * sin(along * 1.1 - time * 3.7 + H.y * 2.0);
   float reach = hang ? 0.12 + 0.07 * n : 0.1 + 0.12 * n;
+  // stacks (cane, reeds) and strands bend as one stalk: no per-column sway, so the segments always meet (Leif: "sugarcane must be fixed")
   float sw = windStr * gust * reach + sin(time * (1.3 + H.z) + H.w * 6.28) * (0.03 + 0.05 * windStr) * (hang ? n * 0.6 : 1.0);
   vec2 off = (windDir * sw + vec2(-windDir.y, windDir.x) * sin(time * (0.9 + H.x) + H.y * 6.28) * 0.04 * windStr * n) * t * t;
   float squash = 1.0;
@@ -327,7 +328,7 @@ void main(){
   float A = P0.a, sky = floor(A / 16.0) / 15.0, blkL = mod(A, 16.0) / 15.0;
   vLight = (skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * smoothstep(0.8, 1.0, sky) + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient) * (hang ? 1.0 : mix(0.62, 1.0, min(t * 1.6, 1.0)));
   float d3 = distance(pw, cameraPosition);
-  vX = vec4(smoothstep(fogNear, fogFar, d3), smoothstep(plantR * 0.8, plantR, distance(vec3(ctr.x, y0 + 0.5, ctr.y), cameraPosition)), windStr * (hang ? 1.0 - yv : yv) * (0.6 + 0.4 * gust), H.y * 37.0);
+  vX = vec4(smoothstep(fogNear, fogFar, d3), smoothstep(plantR * 0.8, plantR, distance(vec3(ctr.x, y0 + 0.5, ctr.y), cameraPosition)), (n > 1.5 || hang ? 0.0 : windStr * yv * (0.6 + 0.4 * gust)), H.y * 37.0);
   gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
 }`;
 const PLANT_F = `
@@ -342,7 +343,10 @@ void main(){
   // each texel column of the tile is a stem with its own phase: it slides sideways smoothly, its pixels stay hard
   vec2 f = vF2; float colI = floor(f.x * 16.0);
   float ph = fract(sin(colI * 12.9898 + vX.w) * 43758.5453) * 6.2832;
-  f.x += sin(time * (1.7 + ph * 0.12) + ph) * 0.05 * vX.z;
+  // only the stems (the lower part of the tile) sway per column; the upper part (a flower head, a fern frond's top) moves as
+  // one sprite, so a head never splits into drifting columns (the "barcode" flowers, lead 2026-11-29)
+  float own = sin(time * (1.7 + ph * 0.12) + ph), whole = sin(time * 1.9 + vX.w);
+  f.x += mix(own, whole, smoothstep(0.3, 0.5, f.y)) * 0.035 * vX.z;
   if (f.x < 0.0 || f.x > 1.0) discard;
   float tc = mod(vTileP, cols), tr = floor(vTileP / cols), e = 0.0005;
   vec4 t = texture2D(atlas, vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / rows));
@@ -552,6 +556,13 @@ export class GrassField {
       }
     }
     return true;
+  }
+  // JS mirror of the chunk shader's plant test (world.js plantTex): does the plant layer draw the cross plant in cell (x, y, z)?
+  plantCovers(x, y, z) {
+    if (!this.plantData || !this.plantR) return false;
+    const S = this.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 16, d = this.plantData;
+    const sb = (d[o + 6] << 8 | d[o + 7]) - 32768, ha = (d[o + 12] << 8 | d[o + 13]) - 32768;
+    return (d[o] + d[o + 1] > 0 && y >= sb && y < sb + (d[o + 2] & 15)) || (d[o + 8] + d[o + 9] > 0 && y <= ha && y > ha - d[o + 10]);
   }
   clearSlot(cx, cz) {
     const S = this.S, D = this.surfData, C = this.canoData;

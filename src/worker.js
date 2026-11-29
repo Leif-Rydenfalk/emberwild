@@ -993,48 +993,44 @@ function meshSection0(dim, e, force) {
   return true;
 }
 
-// concatenate the cached meshes of the listed sections into one mesh per material; vertex y is
-// relative to baseY (the lowest listed section) so any height keeps full float precision
-// Column meshes are merged in 2x2 column groups (draw calls / 4). A group's columns are owned by the same
-// worker (job tiles are 4x4), which keeps each column's last shown section list.
-const G = 2;
-const colLists = [new Map(), new Map(), new Map()];   // 'cx,cz' -> section list last shown
-// concatenate the cached meshes of the listed sections of every column of group gx,gz into one mesh per
-// material; positions relative to the group origin (x, z) and baseY (the lowest listed section)
-function merge(dim, gx, gz) {
-  const out = {}, tr = [], ents = [], members = [];
+// Cubic chunks: every 16^3 section is its own unit on main (its own range in main's pooled region buffers, drawn,
+// culled and evicted on its own). A job's reply carries only the sections whose geometry changed or that main asked
+// for (need), packed into one transferable mesh per material; vertex positions are relative to the column origin
+// (cx * 16, baseY, cz * 16), baseY = 16 * the lowest packed section. secs lists every packed section: a listed section
+// with no range in a part is empty in that part. Long jobs post their finished sections after every slice (partial),
+// so the nearest sections of a column show while its deep ones are still being generated.
+// colLists: kept only for wstat (main owns what is drawn since cubic chunks)
+const colLists = [new Map(), new Map(), new Map()];
+function pack(dim, cx, cz, cys) {
+  const out = {}, tr = [], ents = [];
   let lo = Infinity;
-  for (let a = 0; a < G; a++) for (let b = 0; b < G; b++) {
-    const cx = gx * G + a, cz = gz * G + b, list = colLists[dim].get(cx + ',' + cz);
-    if (!list || !list.length) continue;
-    members.push([cx, cz]);
-    for (const cy of list) {
-      let e = secs[dim].get(secKey(cx, cy, cz));
-      if (!e || e.sm === undefined) { e = getEntry(dim, cx, cy, cz); meshSection(dim, e, true); }   // evicted: mesh again
-      ents.push([e, a * 16, b * 16]); lo = Math.min(lo, cy);
-    }
+  for (const cy of cys) {
+    let e = secs[dim].get(secKey(cx, cy, cz));
+    if (!e || e.sm === undefined) { e = getEntry(dim, cx, cy, cz); meshSection(dim, e, true); }   // evicted: mesh again
+    ents.push(e); lo = Math.min(lo, cy);
   }
   const baseY = (lo === Infinity ? 0 : lo) * 16;
   let y0 = Infinity, y1 = -Infinity;
   for (const part of ['opaque', 'cutout', 'trans']) {
     let v = 0;
-    for (const [e] of ents) { const m = e?.sm?.[part]; if (m) { v += m.v; y0 = Math.min(y0, e.cy * 16); y1 = Math.max(y1, e.cy * 16 + 16); } }
+    for (const e of ents) { const m = e.sm?.[part]; if (m) { v += m.v; y0 = Math.min(y0, e.cy * 16); y1 = Math.max(y1, e.cy * 16 + 16); } }
+    if (!v) { out[part] = null; continue; }
     const p = { v, pos: new Float32Array(v * 3), uv: new Float32Array(v * 2), lt: new Uint8Array(v * 4), fx: new Uint8Array(v * 2) };
     const lvp = LV && part !== 'trans';
     if (LV) p.tile = new Uint16Array(v);
     if (lvp) p.ranges = [];
     if (part === 'trans') p.wf = new Uint8Array(v * 2);
-    p.secr = [];   // [cx, cz, cy, start, count] per section (main collapses one for an instant edit)
+    p.secr = [];   // [cx, cz, cy, start, count] per section
     let o = 0;
-    for (const [e, ox, oz] of ents) {
-      const m = e?.sm?.[part]; if (!m) continue;
+    for (const e of ents) {
+      const m = e.sm?.[part]; if (!m) continue;
       if (p.tile) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); }
       if (lvp) p.ranges.push([e.cx, e.cz, e.cy, o, m.v]);
       p.secr.push([e.cx, e.cz, e.cy, o, m.v]);
       if (p.wf && m.wf) p.wf.set(m.wf, o * 2);
       const dy = e.cy * 16 - baseY, pos = p.pos, b = o * 3;
       pos.set(m.pos, b);
-      if (dy || ox || oz) for (let k = b, end = b + m.v * 3; k < end; k += 3) { pos[k] += ox; pos[k + 1] += dy; pos[k + 2] += oz; }
+      if (dy) for (let k = b + 1, end = b + m.v * 3; k < end; k += 3) pos[k] += dy;
       p.uv.set(m.uv, o * 2); p.lt.set(m.lt, o * 4); p.fx.set(m.fx, o * 2); o += m.v;
     }
     out[part] = p;
@@ -1043,9 +1039,43 @@ function merge(dim, gx, gz) {
     if (p.wf) tr.push(p.wf.buffer);
   }
   if (y1 < y0) { y0 = baseY; y1 = baseY + 16; }
-  // visibility: every listed section's face connectivity (main's flood walks air sections too, so they are listed as well)
-  const conn = ents.map(([e]) => [e.cx, e.cz, e.cy, e.conn ?? (e.conn = sectionConn(e.sec))]);
-  return { mesh: out, tr, baseY, y0, y1, members, conn };
+  return { mesh: out, tr, baseY, y0, y1 };
+}
+// post the sections job finished since its last post (cys: geometry; job.data / job.lit / job.vol of the batch ride along)
+function postBatch(job, cys, done, final) {
+  const { dim, cx, cz } = job, tm = performance.now();
+  const geo = [...new Set(cys)];
+  const { mesh: m, tr, baseY, y0, y1 } = pack(dim, cx, cz, geo);
+  JST.merges++; JST.mergeMs += performance.now() - tm;
+  let data = null, bytes = 0, nd = 0;
+  for (const cy of done) if (job.data.has(cy) && !job.sentData.has(cy)) { job.sentData.add(cy); (data ||= {})[cy] = getEntry(dim, cx, cy, cz).sec.toMsg(tr); bytes += secs[dim].get(secKey(cx, cy, cz))?.sec.bytes() || 0; nd++; }
+  // light volumes (LV), keyed 'cx,cz,cy': each packed or asked section whose volume main has not had since it was last
+  // meshed (e.vol pending), plus those main asked for. They travel with the geometry that uses them (never drawn black)
+  let vols = null;
+  if (LV) {
+    vols = {};
+    for (const cy of new Set([...geo, ...done.filter(cy => job.vol.has(cy))])) {
+      const e = secs[dim].get(secKey(cx, cy, cz));
+      if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !job.vol.has(cy))) continue;
+      if (!e.vol) { computeLight(dim, fillRegion(dim, cx, cy, cz)); e.vol = lightVolume(); }
+      vols[cx + ',' + cz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null; account(e);
+    }
+  }
+  let tint = null;
+  if (job.tint) { tint = tintGrid(dim, cx, cz); tr.push(tint.buffer); job.tint = false; }
+  // light grids for gameplay: every section whose light was recomputed, plus newly sent sections
+  const light = {};
+  for (const cy of new Set([...done.filter(cy => job.lit.has(cy)), ...(data ? Object.keys(data).map(Number) : [])])) {
+    const lg = secs[dim].get(secKey(cx, cy, cz))?.lg;
+    if (lg === undefined) continue;
+    if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
+  }
+  // visibility: face connectivity of every section of the batch (main's flood walks air sections too)
+  const conn = done.map(cy => { const e = secs[dim].get(secKey(cx, cy, cz)); return e ? [cx, cz, cy, e.conn ?? (e.conn = sectionConn(e.sec))] : null; }).filter(Boolean);
+  if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
+  postMessage({ t: 'mesh', id: job.id, partial: !final, dim, cx, cz, members: [[cx, cz]], secs: geo, ox: cx * 16, oz: cz * 16, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen,
+    urgent: job.p <= -2, rt: job.rt, st: job.st, wt: performance.timeOrigin + performance.now(), ms: job.ms, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
+    bytes, nbytes: nd }, tr);
 }
 
 // ---------- messages ----------
@@ -1057,6 +1087,7 @@ function merge(dim, gx, gz) {
 const SLICE_MS = 8;
 const pending = [];
 let scheduled = false;
+const jobPrio = (j) => j.p + (j.vp ? (j.vp[j.k || 0] ?? 0) : 0);
 function schedule() {
   if (scheduled) return;
   scheduled = true;
@@ -1082,67 +1113,47 @@ function runJobs() {
   const t0 = performance.now();
   while (pending.length && performance.now() - t0 < SLICE_MS) {
     let bi = 0;
-    for (let i = 1; i < pending.length; i++) if (pending[i].p < pending[bi].p) bi = i;
+    // per-section priority: a streaming job ranks by its next section (main's vertical / visibility offsets, vp), so a
+    // column's near sections go before another column's, and its sealed deep caves wait behind the next column's surface
+    let bp = jobPrio(pending[0]);
+    for (let i = 1; i < pending.length; i++) { const q = jobPrio(pending[i]); if (q < bp) { bp = q; bi = i; } }
     const job = pending[bi];
     const { dim, cx, cz } = job;
     if (!job.started) {
       bootMark('firstJob');
       if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
-      job.started = true; job.st = performance.timeOrigin + performance.now(); job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
+      job.started = true; job.st = performance.timeOrigin + performance.now(); job.k = 0; job.posted = 0; job.out = []; job.sentData = new Set(); job.sentAny = false; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
     // any failure (generator, mesher, merge) retries the job instead of leaving a hole; it never stops the queue
     try {
       const t1 = performance.now();
       timing.genMs = 0; timing.gens = 0; secTiming.ms = 0; secTiming.n = 0;
+      const done0 = job.k;
       while (job.k < job.list.length) {
         const cy = job.list[job.k++];
         const e = getEntry(dim, cx, cy, cz);
-        if (e.sm === undefined || e.stale || job.remesh.has(cy) || job.geo.has(cy)) {
-          if (meshSection(dim, e, e.sm === undefined || job.geo.has(cy))) { job.changed = true; job.lit.add(cy); }
-        }
+        let ch = false;
+        if (e.sm === undefined || e.stale || job.remesh.has(cy) || job.geo.has(cy)) ch = meshSection(dim, e, e.sm === undefined || job.geo.has(cy));
+        if (ch) { job.changed = true; job.lit.add(cy); }
+        // geometry goes to main when it changed, main has none (need), or the job refreshes everything (force)
+        if (ch || job.need.has(cy) || job.force) job.out.push(cy);
         if (performance.now() - t0 >= SLICE_MS) break;
       }
       job.ms += performance.now() - t1; job.secMs += secTiming.ms; job.nsec += secTiming.n; job.genMs += timing.genMs; job.gens += timing.gens;
-      if (job.k < job.list.length) continue;
+      if (job.k < job.list.length) {
+        // a slice ended inside the job: what is finished shows now (the job keeps its id until its last batch)
+        const done = job.list.slice(done0, job.k);
+        if (job.stream && (job.out.length || done.some(cy => job.data.has(cy)))) { postBatch(job, job.out, job.list.slice(job.posted, job.k), false); job.out = []; job.posted = job.k; job.sentAny = true; }
+        continue;
+      }
       pending.splice(pending.indexOf(job), 1);
-      const want = [...job.data].filter(cy => job.list.includes(cy));
-      if (!job.changed && !want.length && !job.force && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
-      const t2 = performance.now();
+      const rest = job.list.slice(job.posted);
+      const want = rest.filter(cy => job.data.has(cy) && !job.sentData.has(cy));
       colLists[dim].set(cx + ',' + cz, job.list);
-      const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
-      const tm = performance.now();
-      const { mesh: m, tr, baseY, y0, y1, members, conn } = merge(dim, gx, gz);
       if (job.gens) { VISIT.first++; VISIT.firstMs += job.ms; } else { VISIT.re++; VISIT.reMs += job.ms; }
-      JST.merges++; JST.mergeMs += performance.now() - tm; JST.jobs++; JST.ms += job.ms; JST.secMs += job.secMs; JST.nsec += job.nsec; JST.genMs += job.genMs; JST.gens += job.gens;
-      let data = null, bytes = 0;
-      if (want.length) { data = {}; for (const cy of want) { const sec = getEntry(dim, cx, cy, cz).sec; data[cy] = sec.toMsg(tr); bytes += sec.bytes(); } }
-      // light volumes (LV), keyed 'cx,cz,cy': every section of the merged 2x2 group whose volume main has
-      // not had since it was last meshed (e.vol pending), plus those main asked for. They travel with the
-      // mesh that uses them, so nothing is ever drawn with an empty (black) volume.
-      let vols = null;
-      if (LV) {
-        vols = {};
-        for (const [mx, mz] of members) for (const cy of colLists[dim].get(mx + ',' + mz) || []) {
-          const asked = mx === cx && mz === cz && job.vol.has(cy);
-          const e = secs[dim].get(secKey(mx, cy, mz));
-          if (!e || !e.sm || !(e.sm.opaque || e.sm.cutout) || (!e.vol && !asked)) continue;
-          if (!e.vol) { computeLight(dim, fillRegion(dim, mx, cy, mz)); e.vol = lightVolume(); }
-          vols[mx + ',' + mz + ',' + cy] = e.vol; tr.push(e.vol.buffer); e.vol = null; account(e);
-        }
-      }
-      let tint = null;
-      if (job.tint) { tint = tintGrid(dim, cx, cz); tr.push(tint.buffer); }
-      // light grids for gameplay: every section whose light was recomputed, plus newly sent sections
-      const light = {};
-      for (const cy of new Set([...job.lit, ...want])) {
-        const lg = secs[dim].get(secKey(cx, cy, cz))?.lg;
-        if (lg === undefined) continue;
-        if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
-      }
-      if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, st: job.st, wt: performance.timeOrigin + performance.now(),
-        ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
-        bytes, nbytes: want.length }, tr);
+      JST.jobs++; JST.ms += job.ms; JST.secMs += job.secMs; JST.nsec += job.nsec; JST.genMs += job.genMs; JST.gens += job.gens;
+      if (!job.out.length && !want.length && !(LV && job.vol.size) && !job.tint) { postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
+      postBatch(job, job.out, rest, true);
     } catch (err) { failJob(job, err); }
   }
   if (pending.length) schedule();
@@ -1213,7 +1224,8 @@ function importedWaterlog(dim, cx, cz) {
 }
 function mergeJob(ex, job) {
   ex.p = Math.min(ex.p, job.p); ex.gen = job.gen; ex.force = ex.force || job.force; ex.rt = job.rt;
-  ex.list = job.list;                                  // the newest request reflects what main shows now
+  ex.list = job.list; ex.vp = job.vp; ex.stream = ex.stream || job.stream;   // the newest request reflects what main shows now
+  for (const s of job.need) ex.need.add(s);
   for (const s of job.remesh) ex.remesh.add(s);
   for (const s of job.geo) ex.geo.add(s);
   for (const s of job.data) ex.data.add(s);
@@ -1303,7 +1315,7 @@ onmessage = (e) => {
   } else if (m.t === 'prio') {   // the camera turned: queued (not started) streaming jobs take their new priority
     const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
     // streaming jobs only (edits keep theirs)
-    for (const j of pending) if (!j.started && !j.urgent && j.force && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
+    for (const j of pending) if (!j.started && !j.urgent && (j.force || j.stream) && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
   } else if (m.t === 'pregen') {
     // the newest list replaces the old one (the player turned or moved on); at most 48 columns
     pregenQ.length = 0;
@@ -1316,7 +1328,10 @@ onmessage = (e) => {
     for (let d = 0; d < 3; d++) colLists[d].clear();   // main reloads everything after a realm change
     pending.length = 0;
   } else if (m.t === 'load') {
-    const job = { id: m.id, rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force,
+    // list: the sections main shows of this column, in main's priority order (vp: per-section priority offsets);
+    // need: sections main holds no geometry for (always sent); force: send every listed section
+    const job = { id: m.id, rt: performance.timeOrigin + performance.now(), dim: m.dim, cx: m.cx, cz: m.cz, p: m.p, gen: m.gen, list: m.list || [], force: !!m.force, stream: !!m.stream,
+      vp: m.vp || null, need: new Set(m.need || []), started: false,
       remesh: new Set(m.remesh || []), geo: new Set(m.geo || []), data: new Set(m.data || []), vol: new Set(m.vol || []), tint: !!m.tint, es: m.es || 0, urgent: m.p <= -3 };
     // imported worlds: fetch the 3x3 imported columns from IndexedDB first (async), then queue
     if (IMP && !IMP.ready(job.dim, job.cx, job.cz)) {

@@ -1,7 +1,8 @@
 // Section visibility culling (src/world.js cull / applyCull) with fabricated columns: a flood from the camera's section
 // through faces the workers found joined by air (worker.js sectionConn). Caves sealed under solid rock are not drawn from
 // the surface, the surface is not drawn from inside a sealed cave, a fresh group buffer takes the last verdict at once,
-// and anything unknown counts as open (a mistake may only draw too much, never a hole).
+// and anything unknown counts as open (a mistake may only draw too much, never a hole). Fresh region buffers take the last
+// verdict at once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
@@ -54,23 +55,26 @@ function reply(members) {
   return { t: 'mesh', dim: world.dim, cx: 0, cz: 0, gx: 0, gz: 0, members, es: 0, list: SENT, mesh: { opaque, cutout: null, trans: null }, data: null, light: {}, vols: {}, gen: world.gen, baseY: 0, y0: 0, y1: 96, ms: 1 };
 }
 
-test('a fresh group buffer draws only its visible sections from the first frame (draw groups over the visible runs)', () => {
+test('fresh region buffers draw only their visible sections from the first frame (draw groups over the visible runs)', () => {
   look(8, 4 * 16 + 8, 8, 60, 20, 8);
   const members = [[0, 0], [1, 0], [0, 1], [1, 1]];
   world.doSwap({ m: reply(members), c: world.cols.get(world.key(0, 0)), vols: {} });
-  const grp = world.groups.get('0,0'), mesh = grp.meshes.find(m => m.userData.part === 'opaque');
-  assert.ok(Array.isArray(mesh.material), 'material array while some sections are hidden');
-  assert.equal(mesh.material[0], world.mats.opaque);
-  // per member: sections 2..5 drawn (4 quads = 24 indices), 0..1 not; the members' runs are not contiguous
-  const drawn = mesh.geometry.groups.reduce((a, g) => a + g.count, 0);
-  assert.equal(drawn, members.length * 4 * 6, 'only the visible sections\' indices');
-  for (const g of mesh.geometry.groups) assert.equal(g.start % 36, 12, 'each run starts at section 2 of a member');
-  // the camera drops into the cave: the flood flips, the same buffer now draws only the cave sections
+  // sections 0-3 of the four columns share region 0,0,0; 4-5 sit in region 0,1,0 (REG_Y 4)
+  const low = world.groups.get(world.regKey(0, 0, 0)), high = world.groups.get(world.regKey(0, 4, 0));
+  const op = (g) => g.meshes.find(m => m.userData.part === 'opaque');
+  const drawn = (g) => { const geo = op(g).geometry; return geo.groups.length ? geo.groups.reduce((a, x) => a + x.count, 0) : geo.drawRange.count; };
+  assert.ok(Array.isArray(op(low).material), 'material array while some of its sections are hidden');
+  assert.ok([world.mats.opaque, world.mats.opaqueFade].includes(op(low).material[0]), 'the opaque material (dithering in: new sections of a shown column)');
+  assert.ok(!Array.isArray(op(high).material), 'all visible: one plain draw over the whole buffer');
+  // per member: sections 2..5 drawn (4 quads = 24 indices), 0..1 not
+  assert.equal(drawn(low) + drawn(high), members.length * 4 * 6, 'only the visible sections\' indices');
+  for (const g of op(low).geometry.groups) assert.equal(g.start % 24, 12, 'each run starts at section 2 of a member');
+  // the camera drops into the cave: the flood flips, the same buffers now draw only the cave sections
   look(8, 8, 8, 60, 70, 8);
-  const drawn2 = mesh.geometry.groups.reduce((a, g) => a + g.count, 0);
-  assert.equal(drawn2, members.length * 3 * 6, 'cave 0-1 and the rock 2 (its underside)');
-  // cull off: plain material, no groups
-  world.cullOn = false; grp.cullSig = null; world.applyCull(grp);
+  assert.equal(drawn(low) + drawn(high), members.length * 3 * 6, 'cave 0-1 and the rock 2 (its underside)');
+  assert.equal(drawn(high), 0, 'the air above: nothing');
+  // cull off: plain materials, no groups
+  world.cullOn = false; for (const g of [low, high]) { g.cullSig = null; world.applyCull(g); assert.ok(!Array.isArray(op(g).material) && !op(g).geometry.groups.length); }
   world.cullOn = true;
 });
 

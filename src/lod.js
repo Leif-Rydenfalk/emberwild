@@ -175,9 +175,12 @@ export class Lod {
   }
   // the worker's init: seed, epoch, imported world, block colours, and the block registrations and atlas tile names
   // of the chunk workers (world.js _initMsg), so the far detail it meshes has the main thread's block ids and tiles
+  // far detail in the chunk material's tile encoding (greedy-merged, per-block variants as the chunks): when the chunk
+  // material is volume-lit (world.js lvOn); ?nofartile turns it off
+  get farTiles() { let q = null; try { q = new URLSearchParams(location.search); } catch { q = null; } return !!this.game.world?.lvOn && !q?.has('nofartile'); }
   initMsg() {
     const im = this.game.world?._initMsg;
-    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null };
+    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {
@@ -253,7 +256,7 @@ export class Lod {
       this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
       this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures)
     }
-    this.fdraw?.pump();
+    if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;

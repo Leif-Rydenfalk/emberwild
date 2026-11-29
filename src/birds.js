@@ -16,7 +16,7 @@
 //   phone: a fifth of the birds (cap 700, murmurations ~160-400, rarely up to 700), the same look
 // Draw: an 8-float instance per bird (position, species + wing phase, velocity, flock slot + perched); the vertex
 // shader extrapolates position by velocity since the snapshot, shapes the species (wing length, chord, neck, tail),
-// flaps / glides / folds the wings, keeps every bird at least ~2 px across so far flocks read as specks, and lights
+// flaps / glides / folds the wings by the sim's gait and phase, rolls it into its turns, pitches a landing flare, keeps every bird at least ~2 px across so far flocks read as specks, and lights
 // it with its flock's light (one lightRGBAt per flock, not per bird).
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
@@ -76,19 +76,26 @@ vec3 wingCol(float s){
   return bodyCol(s);
 }
 void main(){
-  float s = floor(bA.w), ph = fract(bA.w) / 0.99, slot = mod(bB.w, 32.0), perched = step(31.5, bB.w);
+  // bB.w packs slot, perched, gait (0 flap, 1 glide, 2 wings shut, 3 landing flare), bank, effort (flocksim FRAME_W)
+  float s = floor(bA.w), ph = fract(bA.w) / 0.99, slot = mod(bB.w, 32.0), perched = mod(floor(bB.w / 32.0), 2.0);
+  float gait = mod(floor(bB.w / 64.0), 4.0), bank = (mod(floor(bB.w / 256.0), 64.0) / 63.0 * 2.0 - 1.0) * 1.3, eff = 0.5 + floor(bB.w / 16384.0) / 15.0;
+  float flap = step(gait, 0.5), shut = step(1.5, gait) * step(gait, 2.5), flare = step(2.5, gait);
   vec4 F = fly(s), S = shape(s);
   vec3 vel = bB.xyz;
   vec3 c = bA.xyz + vel * simAge * (1.0 - perched);
   // voxels: a box body, a head box (the neck stretches it forward), a tail box, two wings of two boxes each
-  vec3 P = position; float side = sign(P.x), fold = 1.0 - 0.75 * perched;
+  vec3 P = position; float side = sign(P.x), fold = 1.0 - 0.75 * max(perched, shut);
   if (part > 0.5 && part < 2.5) { P.x = side * (0.06 + (abs(P.x) - 0.06) * S.x * fold); P.z *= S.y; }
   else if (part > 2.5) { P.z = -0.2 - (-P.z - 0.2) * max(S.w, 0.0); P *= step(0.0, S.w); }
   else if (P.z > 0.2) P.z = 0.2 + (P.z - 0.2) * S.z * 1.6;
-  // wings beat through four held poses (up, level, down, level), glide held level, fold when perched
-  float t = time + ph * 37.0, pose = floor(fract(t * F.y) * 4.0);
+  // wings beat through four held poses (up, level, down, level) at the bird's own phase (the sim runs it: species
+  // rate x own speed x effort), carried on between snapshots; a glide holds them out (soarers in a shallow V),
+  // a bounding songbird shuts them, a landing bird holds them high and back-beats; perched: folded
+  float pose = floor(fract(ph + simAge * F.y * eff * flap) * 4.0);
   float a = F.z * (pose < 0.5 ? 1.0 : pose > 1.5 && pose < 2.5 ? -0.75 : 0.15);
-  if (F.w > 0.0 && sin(t * 0.55 + ph * 6.283) > 1.0 - 2.0 * F.w) a = 0.15;
+  if (gait > 0.5 && gait < 1.5) a = s > 6.5 || (s > 3.5 && s < 4.5) ? 0.16 : s > 4.5 && s < 5.5 ? -0.04 : 0.06;
+  if (shut > 0.5) a = 0.0;
+  if (flare > 0.5) a = F.z * (pose < 1.5 ? 1.15 : 0.55);
   a *= 1.0 - perched;
   if (part > 0.5 && part < 2.5) {   // rigid: the inner box turns at the shoulder, the outer box a further step at the elbow
     float rm = 0.06 + 0.22 * S.x * fold;
@@ -102,6 +109,10 @@ void main(){
   vec3 f = normalize(vel + vec3(0.0, 0.0, 1e-6));
   if (perched > 0.5) f = normalize(vec3(vel.x, 0.0, vel.z) + vec3(0.0, 0.0, 1e-9));
   vec3 rt = normalize(vec3(-f.z, 0.0, f.x) + vec3(1e-6, 0.0, 0.0)), up = cross(rt, f);
+  // a landing flare pitches the body up; every flying bird rolls into its turn (bank from the sim)
+  if (flare > 0.5) { vec3 f2 = normalize(f * 0.5 + up * 0.85); up = normalize(cross(rt, f2)); f = f2; }
+  float cb = cos(bank * (1.0 - perched)), sb = sin(bank * (1.0 - perched));
+  vec3 rt2 = rt * cb - up * sb; up = up * cb + rt * sb; rt = rt2;
   float dist = length(cameraPosition - c);
   float sc = max(F.x, 2.2 * pxK * dist);   // never smaller than ~2 px across
   vec3 w = c + (rt * P.x + up * P.y + f * P.z) * sc + vec3(0.0, perched * 0.12 * sc, 0.0);
@@ -187,7 +198,7 @@ export class Birds {
     if (!G.next && (Math.abs(cam.x - G.cx) > 48 || Math.abs(cam.z - G.cz) > 48)) { G.next = new Float32Array(GN * GN); G.row = 0; G.nx = Math.floor(cam.x / GSTEP) * GSTEP - (GN / 2) * GSTEP; G.nz = Math.floor(cam.z / GSTEP) * GSTEP - (GN / 2) * GSTEP; G.ncx = cam.x; G.ncz = cam.z; }
     if (!G.next) return;
     const tEnd = performance.now() + 0.25, N = GN * GN;   // a time budget: worldgen columns not yet cached cost µs each
-    for (let k = 0; G.row < N && (k < 16 || (k & 15) || performance.now() < tEnd) && k < 1024; k++, G.row++) {
+    for (let k = 0; G.row < N && (k < 2 || (k & 3) || performance.now() < tEnd) && k < 1024; k++, G.row++) {
       const i = G.row % GN, j = (G.row / GN) | 0, x = G.nx + i * GSTEP + 2, z = G.nz + j * GSTEP + 2;
       let h = -1;
       try { const c = gen?.col?.(x, z); if (c) h = Math.max(c.h, c.water || 0); } catch (e) { /* worldgen not ready */ }

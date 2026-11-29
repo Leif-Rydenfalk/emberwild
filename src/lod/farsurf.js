@@ -9,7 +9,7 @@
 // Hand-overs, none visible: a patch dithers in over the LOD terrain (which stays under it until the patch is fully
 // in, then folds away: lod.js mask, green), a level change cross-fades the two versions, a loaded chunk dithers in
 // over the patch and the patch hides there (mask, red), a patch leaving the ring dithers out over the LOD terrain.
-// Nearest patches first, what the camera faces before what lies behind, landmarks (paths, settlements) need no
+// Order and pre-generation: see update(). Real light: surfgen.js patchLight (the chunk lighting). Landmarks (paths, settlements) need no
 // special case: they are in the ground. Cached in IndexedDB (worker side), so revisits never generate again.
 import { PATCH } from './surfgen.js';
 import { FarDraw, FADE_S } from './fardraw.js';

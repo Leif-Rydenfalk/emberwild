@@ -14,6 +14,7 @@
 import { isStructgenKind, PLANNERS } from '../structgen/index.js';
 import { RUIN_KINDS, fateFor, applyFate } from '../structgen/evil.js';
 import { BLOCKS } from '../blocks.js';
+import { lightTables } from '../light.js';
 
 export const BOX_F = 12;
 const STRUCT_BUDGET = 4000;               // boxes per structure before it steps to coarser cells (castles now carry farms, stables, lanes)
@@ -416,35 +417,47 @@ export function* siteSections(gen, site) {
 }
 // The site's own lights (Leif 2026-11-29: "lights in the distance have to be the actual settlement lights"): every
 // light-emitting block (torches, lanterns, braziers, lit windows, forges) floods its block light through the open
-// cells of the site as the chunk lighting does (level - 1 per step, stopped by opaque blocks), so the far mesh is lit
-// by its own lamps exactly where they stand; the brighter ones (level >= 8) also go out as the night light points.
-// -> lit: Uint8Array n x 4096 (block light 0..15 per cell, section layout), lights: Float32Array (x, y, z, level) x m
+// cells of the site as the chunk lighting does (light.js: per RGB channel from the emitter's colour, level - 1 - the
+// block's filter per step, stopped by full cubes), so the far mesh is lit by its own lamps exactly where and in the
+// colour the chunk will be; the brighter ones (level >= 8) also go out as the night light points.
+// -> lit: Uint16Array n x 4096 (packed r << 8 | g << 4 | b per cell, section layout), lights: Float32Array (x, y, z, level) x m
+let LTB = null, LTBn = 0;
 function siteLight(secs, ids) {
-  const n = secs.length / 3, lit = new Uint8Array(n * 4096), at = new Map(), out = [];
+  if (!LTB || LTBn !== BLOCKS.length) { LTB = lightTables(BLOCKS, Math.max(1024, BLOCKS.length)); LTBn = BLOCKS.length; }
+  const n = secs.length / 3, lit = new Uint16Array(n * 4096), at = new Map(), out = [];
   for (let i = 0; i < n; i++) at.set((secs[i * 3] * 4096 + secs[i * 3 + 2]) * 64 + secs[i * 3 + 1], i * 4096);
   const off = (x, y, z) => { const o = at.get(((x >> 4) * 4096 + (z >> 4)) * 64 + (y >> 4)); return o === undefined ? -1 : o + (x & 15) + ((z & 15) << 4) + ((y & 15) << 8); };
-  if (!OPQ) { OPQ = new Uint8Array(Math.max(1024, BLOCKS.length)); for (const d of BLOCKS) if (d) OPQ[d.id] = d.opaque && d.shape === 'cube' ? 1 : 0; }
-  let q = new Int32Array(4096 * 4), qn = 0;
-  const push = (x, y, z, l) => { if (qn + 4 > q.length) { const g = new Int32Array(q.length * 2); g.set(q); q = g; } q[qn++] = x; q[qn++] = y; q[qn++] = z; q[qn++] = l; };
+  const seeds = [];
   for (let i = 0; i < n; i++) {
     const bx = secs[i * 3] * 16, by = secs[i * 3 + 1] * 16, bz = secs[i * 3 + 2] * 16, o = i * 4096;
     for (let k = 0; k < 4096; k++) {
-      const b = ids[o + k]; if (!b) continue;
-      const lv = lightOf(b); if (!lv) continue;
+      const b = ids[o + k]; if (!b || !LTB.EMIT[b]) continue;
       const x = bx + (k & 15), z = bz + ((k >> 4) & 15), y = by + (k >> 8);
-      if (lv > lit[o + k]) { lit[o + k] = lv; push(x, y, z, lv); }
-      if (lv >= 8) out.push(x + 0.5, y + 0.5, z + 0.5, lv);
+      seeds.push(x, y, z, b);
+      if (LTB.EMIT[b] >= 8) out.push(x + 0.5, y + 0.5, z + 0.5, LTB.EMIT[b]);
     }
   }
-  const D = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
-  for (let h = 0; h < qn; h += 4) {
-    const x = q[h], y = q[h + 1], z = q[h + 2], l = q[h + 3] - 1;
-    if (l <= 0) continue;
-    for (let d = 0; d < 18; d += 3) {
-      const nx = x + D[d], ny = y + D[d + 1], nz = z + D[d + 2], k = off(nx, ny, nz);
-      if (k < 0 || lit[k] >= l || OPQ[ids[k]]) continue;
-      lit[k] = l; push(nx, ny, nz, l);
+  if (!seeds.length) return { lit: null, lights: null };
+  const L = new Uint8Array(n * 4096), D = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
+  let q = new Int32Array(4096 * 4);
+  for (let ch = 0; ch < 3; ch++) {
+    const E = ch === 0 ? LTB.ER : ch === 1 ? LTB.EG : LTB.EB, F = ch === 0 ? LTB.FR : ch === 1 ? LTB.FG : LTB.FB, sh = 8 - ch * 4;
+    L.fill(0);
+    let qn = 0;
+    const push = (x, y, z) => { if (qn + 3 > q.length) { const g = new Int32Array(q.length * 2); g.set(q); q = g; } q[qn++] = x; q[qn++] = y; q[qn++] = z; };
+    for (let s = 0; s < seeds.length; s += 4) { const e = E[seeds[s + 3]], k = off(seeds[s], seeds[s + 1], seeds[s + 2]); if (e > L[k]) { L[k] = e; push(seeds[s], seeds[s + 1], seeds[s + 2]); } }
+    for (let h = 0; h < qn; h += 3) {
+      const x = q[h], y = q[h + 1], z = q[h + 2], l = L[off(x, y, z)];
+      if (l <= 1) continue;
+      for (let d = 0; d < 18; d += 3) {
+        const nx = x + D[d], ny = y + D[d + 1], nz = z + D[d + 2], k = off(nx, ny, nz);
+        if (k < 0) continue;
+        const f = F[ids[k]]; if (f >= 15) continue;
+        const nl = l - 1 - f;
+        if (nl > L[k]) { L[k] = nl; push(nx, ny, nz); }
+      }
     }
+    for (let i = 0; i < L.length; i++) if (L[i]) lit[i] |= L[i] << sh;
   }
   return { lit, lights: new Float32Array(out) };
 }

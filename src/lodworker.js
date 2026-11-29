@@ -302,7 +302,7 @@ if (IS_WORKER) {
     return null;
   };
   const post = (m, tr) => self.postMessage(m, tr);
-  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout']) { const p = m[k]; if (p) tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); } return tr; };
+  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout']) { const p = m[k]; if (p) { tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); if (p.tile) tr.push(p.tile.buffer); } } return tr; };
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
   // ---- background: the surface ring (src/lod/farsurf.js; may run on its own LOD worker). One patch at a time:
@@ -504,7 +504,7 @@ if (IS_WORKER) {
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
     if (m.t === 'init') {
       cur = null;
-      setupBlocks(m.extraBlocks, m.texNames);                         // block ids and atlas tiles as the main thread has them
+      setupBlocks(m.extraBlocks, m.texNames, !!m.lv);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
       epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';

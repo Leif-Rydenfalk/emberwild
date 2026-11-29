@@ -1,7 +1,9 @@
 // Flock sounds: what the bird flocks (src/birds.js, src/flocksim.js) sound like, heard from where each flock is.
 //   starlings   a murmuration's wingbeat whoosh as it sweeps past (louder the more birds), a twittering chatter,
 //               the roar of hundreds taking off at once
-//   geese       honks from the V, two or three birds answering each other, heard far (150 blocks)
+//               and a rushing sweep when a turn or an agitation wave runs through it (frame ev bit 2)
+//   geese       honks from the V in rhythm with the wingbeat (2.6 Hz): two or three birds trading calls on the
+//               beat, a louder exchange when the lead goose changes (ev bit 1), heard far (160 blocks)
 //   crows       caws (ravens: deeper, slower), gulls their cries over the coast, swifts screaming trills
 //   songbirds   song from the branches they sit on (a dawn chorus at first light), a flutter when they take off
 // Every call is positional (the flock's centre), goes through Audio.voice (node budget, propagation, the 'amb'
@@ -21,11 +23,13 @@ export class FlockSounds {
     const A = game.audio; if (!A?.ctx || A.ctx.state !== 'running') return;
     const L = A.L, now = A.now();
     for (const f of flocks) {
-      const [, id, sp, n, cx, cy, cz, speed, perched, takeoffs] = f, c = CALL[sp];
+      const [, id, sp, n, cx, cy, cz, speed, perched, takeoffs, , , ev] = f, c = CALL[sp];
       if (!c) continue;
       const pos = { x: cx, y: cy, z: cz }, d = Math.hypot(cx - L.x, cy - L.y, cz - L.z);
       if (takeoffs >= 6 && d < 50) this.takeoff(A, pos, sp, takeoffs);   // a flutter or roar when they lift off together
       if (d > c[0]) continue;
+      if (ev & 1 && sp === 1 && (this.kindNext.lead ?? 0) <= now) { this.kindNext.lead = now + 4; this.honk(A, pos, n, true); this.next.set(id, now + range(2.5, 4)); continue; }
+      if (ev & 2 && sp === 0 && n >= 60 && d < 70 && perched < n * 0.5 && (this.kindNext.sweep ?? 0) <= now) { this.kindNext.sweep = now + range(1.2, 2.2); this.whoosh(A, pos, n, speed * 1.25, d); continue; }
       const due = this.next.get(id) ?? 0;
       if (now < due) continue;
       if ((this.kindNext[sp] ?? 0) > now) continue;   // one call of a kind at a time across flocks
@@ -62,15 +66,21 @@ export class FlockSounds {
     A.noise(v, v.t, { buf: 'pink', type: 'bandpass', f: big ? 500 : 1400, q: 0.8, grains: Math.min(40, 6 + k), gap: big ? 0.09 : 0.035, g: 0.4 });
     A.done(v);
   }
-  // geese: nasal honks (a sawtooth through a formant), a few birds answering each other
-  honk(A, pos, n) {
-    const v = A.voice(0, pos, 160, 0.34, 'amb', { air: true }); if (!v) return;
-    const calls = 1 + Math.min(3, (R() * (1 + n / 6)) | 0);
-    for (let c = 0; c < calls; c++) {
-      const f = range(290, 400), t = c * range(0.25, 0.45), notes = [];
-      const m = 1 + (R() * 2.2 | 0); for (let k = 0; k < m; k++) notes.push([k * 0.2, f, f * 0.82, 0.14, 1]);
-      A.seq(v, v.t + t, { w: 'sawtooth', notes, form: [range(850, 1100), 2.5], g: 0.12 });
+  // geese: nasal honks (a sawtooth through a formant) on the wingbeat (2.6 Hz, a call every one or two beats), two or
+  // three birds of their own pitch trading calls, a bit loose; a lead change sets off a longer, louder exchange
+  honk(A, pos, n, lead) {
+    const v = A.voice(0, pos, 160, lead ? 0.42 : 0.34, 'amb', { air: true }); if (!v) return;
+    const beat = 1 / 2.6, birds = 1 + Math.min(2, (n / 6) | 0), pitch = [], notes = [];
+    for (let b = 0; b < birds; b++) pitch.push(range(280, 410));
+    const calls = (lead ? 6 : 2) + ((R() * Math.min(lead ? 6 : 4, 1 + n / 6)) | 0);
+    let t = 0;
+    for (let k = 0; k < calls; k++) {
+      const f = pitch[k % birds] * range(0.97, 1.03);
+      notes.push([t, f, f * 0.82, 0.13, 0.8 + R() * 0.2]);
+      if (R() < 0.35) notes.push([t + 0.16, f * 1.04, f * 0.86, 0.1, 0.6]);   // the "ah-honk" double
+      t += beat * (R() < 0.7 ? 1 : 2) + range(-0.03, 0.03);
     }
+    A.seq(v, v.t, { w: 'sawtooth', notes, form: [range(850, 1100), 2.5], g: 0.12 });
     A.done(v);
   }
   caw(A, pos, raven) {

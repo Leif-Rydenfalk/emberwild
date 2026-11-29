@@ -10,6 +10,7 @@ import { Portals } from './portals.js';
 import { Scatter } from './scatter.js';
 import { WeatherScape } from './weather.js';
 import { UnderwaterScape } from './underwater.js';
+import { WaterScape } from './waterscape.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -62,7 +63,7 @@ export class Ambience {
     this.A = A; this.cat = null; this.catMap = new Map(); this.beds = {};
     this.env = { dim: 0, x: 0, y: 64, z: 0, exposed: true, open: 1, cave: 0, biome: 'plains', temp: 0.5, h: 64, coast: 0, river: 0, day: 1, time: 6000, rain: 0, thunder: 0, snow: false, dry: false, under: false, deep: 0, speed: 0 };
     this.src = []; for (let c = 0; c < NCAT; c++) this.src.push({ n: 0, sx: 0, sy: 0, sz: 0, w: 0, x: 0, y: 0, z: 0, pts: [] });
-    this.portals = new Portals(); this.scatter = new Scatter(this); this.wx = new WeatherScape(this); this.uw = new UnderwaterScape(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
+    this.portals = new Portals(); this.scatter = new Scatter(this); this.wx = new WeatherScape(this); this.uw = new UnderwaterScape(this); this.water = new WaterScape(this); this.samples = 0; this.ticks = 0; this.gust = 1; this.wave = 0;
     this.timers = { bird: 3, owl: 20, insect: 4, cicada: 15, frog: 8, rustle: 6, wave: 5, lap: 4, drip: 4, rumble: 45, moan: 70, heart: 8, ember: 20, voidw: 12, crystal: 10, thunder: 25, bubble: 2, whisper: 30 };
   }
   catId(id) {
@@ -85,6 +86,7 @@ export class Ambience {
     this.oneShots(game, dt);
     try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
     try { this.uw.tick(game, dt); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater', err); } }
+    try { this.water.tick(game, dt); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water', err); } }
   }
 
   // ---------- sampling ----------
@@ -217,7 +219,7 @@ export class Ambience {
     const lake = !riverHere && e.coast < 0.3 && !e.under ? near(st.pts)[0] : null;
     cand.push({ kind: 'lake', sample: 'water_lake', level: lake && st.w > 0.04 ? 0.03 * Math.min(1, 0.4 + st.w * 2) : 0, pos: lake ? { x: lake.q[0] + 0.5, y: lake.q[1] + 0.8, z: lake.q[2] + 0.5 } : null, f: 6000, dist: true });
     const shoreAt = near(st.pts)[0];
-    cand.push({ kind: 'ocean', sample: e.coast > 0.7 ? 'water_surf' : 'water_shore', level: e.coast * 0.05 * (1 - e.cave * 0.9) * (e.under ? 0.3 : 1), pos: shoreAt && e.coast > 0.2 ? { x: shoreAt.q[0] + 0.5, y: shoreAt.q[1] + 0.8, z: shoreAt.q[2] + 0.5 } : null, f: 6500, dist: true });
+    cand.push({ kind: 'ocean', sample: e.coast > 0.7 ? 'water_surf' : 'water_shore', level: e.coast * 0.05 * (1 - e.cave * 0.9) * (e.under ? 0.3 : 1) * (this.water?.src?.some(q => q.kind === 'surf') ? 0.45 : 1), pos: shoreAt && e.coast > 0.2 ? { x: shoreAt.q[0] + 0.5, y: shoreAt.q[1] + 0.8, z: shoreAt.q[2] + 0.5 } : null, f: 6500, dist: true });
     // the place's evolving synth bed (mood.js), two slots so a new take crossfades in
     const pb = A.moods?.placeBed;
     for (const sl of ['A', 'B']) cand.push({ kind: 'placebed' + sl, cat: pb && pb.slot === sl ? pb.cat : null, sample: null, level: pb && pb.slot === sl ? pb.level * quiet : 0, f: pb?.f || 5000, pick: 0 });
@@ -232,22 +234,24 @@ export class Ambience {
     const lv = s[CAT.LEAVES];
     try { this.wx.beds(game, e, { leaves: lv.w, leafPos: lv.w > 0.02 ? { x: lv.x, y: lv.y, z: lv.z } : null }); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather beds', err); } }
     try { this.uw.beds(game, e); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater beds', err); } }
+    try { this.water.beds(game, e); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water beds', err); } }   // long-range water (waterscape.js)
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
-    for (const k in this.beds) { const b = this.beds[k]; if (!b.keep && b.target <= 0.002 && A.now() - b.zeroAt > 5) this.dropBed(k); }
+    for (const k in this.beds) { const b = this.beds[k]; if (!b.keep && b.target <= (b.lo ?? 0.002) && A.now() - b.zeroAt > 5) this.dropBed(k); }
   }
   bed(kind, level, o) {
     const A = this.A, now = A.now();
     let b = this.beds[kind];
     const pos = o.pos && (o.pos.pts ? (o.pos.w > 0.01 ? { x: o.pos.x, y: o.pos.y, z: o.pos.z } : null) : o.pos);
     let g = level;
-    if (pos) g *= A.att(pos, 40);
-    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null) || (o.buf && b.bufId && b.bufId !== (o.buf.id || o.buf))) && g > 0.003) { this.dropBed(kind); b = null; }
+    if (pos && !o.raw) g *= A.att(pos, 40);          // raw: the caller's own distance law (waterscape.js: water carries hundreds of blocks)
+    if (b && (!!b.pan !== !!pos || (o.sample && b.sample && b.sample !== o.sample && !b.synth) || (b.cat || null) !== (o.cat || null) || (o.buf && b.bufId && b.bufId !== (o.buf.id || o.buf))) && g > (o.raw ? 0.0006 : 0.003)) { this.dropBed(kind); b = null; }
     if (b && b.synth && o.sample && A.bank?.has(o.sample)) { this.dropBed(kind); b = null; }   // the recording arrived: swap the noise stand-in for it
-    if (!b) { if (g <= 0.003 && !o.keep) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
-    b.keep = !!o.keep;
-    if (g <= 0.002 && b.target > 0.002) b.zeroAt = now;
+    const lo = o.raw ? 0.0004 : 0.002;           // far water is quiet but there: its beds live down to -68 dB (bed units)
+    if (!b) { if (g <= lo * 1.5 && !o.keep) return; b = this.beds[kind] = this.makeBed(kind, { ...o, pos }); if (!b) { delete this.beds[kind]; return; } }
+    b.keep = !!o.keep; b.lo = lo;
+    if (g <= lo && b.target > lo) b.zeroAt = now;
     b.target = g;
     if (!kind.startsWith('cave:')) g *= 1 - 0.92 * (A.silence || 0);         // human silence: the world falls away
     if (!kind.startsWith('horror:')) g *= 1 - 0.95 * (A.hush || 0);          // fear's hush (horror.js): everything but the drone in your head

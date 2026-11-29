@@ -197,3 +197,21 @@ test('surface ring light: the chunk lighting over the patch and its neighbours (
   assert.ok(warm > 0, `faces lit warm by the lamp: ${warm}`);
   assert.equal(LM, 15);
 });
+
+test('far tile encoding: flat-lit coplanar faces merge into one rectangle whose tile-local uv repeats the tile', async () => {
+  const { mergeQuads } = await import('../src/lod/farmesh.js');
+  // a 3 x 2 patch of +y faces at y 5 (tile 7, sky 15), plus one face with an AO gradient that must stay single
+  const quads = [];
+  for (let z = 0; z < 2; z++) for (let x = 0; x < 3; x++) quads.push([x, z, 255]);
+  quads.push([5, 5, 200]);
+  const n = quads.length, pos = new Float32Array(n * 12), uv = new Float32Array(n * 8), lt = new Uint8Array(n * 16).fill(0), fx = new Uint8Array(n * 8), tile = new Uint16Array(n * 4).fill(7);
+  quads.forEach(([x, z, sh], q) => {
+    const C = [[0, 1, 0, 0], [1, 1, 1, 0], [1, 0, 1, 1], [0, 0, 0, 1]];
+    C.forEach(([dx, dz, u, v], j) => { const k = q * 4 + j; pos.set([x + dx, 5, z + dz], k * 3); uv.set([u, v], k * 2); lt[k * 4] = 255; fx[k * 2] = q === n - 1 && j === 0 ? 120 : sh; });
+  });
+  const m = mergeQuads({ v: n * 4, pos, uv, lt, fx, tile }, 0, 0, 1);
+  assert.equal(m.v / 4, 2, 'six faces -> one rectangle, the shaded one stays');
+  const xs = [], us = [];
+  for (let k = 0; k < m.v; k++) if (m.fx[k * 2] === 255) { xs.push(m.pos[k * 3]); us.push(m.uv[k * 2]); }
+  assert.equal(Math.max(...xs) - Math.min(...xs), 3); assert.equal(Math.max(...us) - Math.min(...us), 3, 'uv spans 3 tiles');
+});

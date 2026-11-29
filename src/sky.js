@@ -504,7 +504,7 @@ void main(){
   vec2 d = vUv * 2.0 - 1.0; float r = length(d); if (r > 1.0) discard;
   float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0, veil = smoothstep(0.1, 0.5, cl) * (1.0 - smoothstep(0.7, 1.0, cl));
   float rd = r * hr;                                                  // in disc radii (halo quad / disc)
-  float glow = 0.9 * exp(-(rd - 1.0) * 2.0) * step(1.0, rd) + 0.16 * exp(-rd * 0.5) + veil * 0.6 * exp(-rd * 0.8);
+  float glow = 0.55 * exp(-(rd - 1.0) * 2.4) * step(1.0, rd) + 0.1 * exp(-rd * 0.6) + veil * 0.5 * exp(-rd * 0.8);
   float ring = (ringK + veil * 0.6) * 0.05 * exp(-pow((rd / 4.4 - 0.86) * 22.0, 2.0));
   vec3 col = tint * (glow + ring) * moonK * (1.0 - smoothstep(0.75, 1.0, r)) * (1.0 - cl * 0.55);
   vec2 g = (floor(d * hr * 20.0) + 0.5) / (hr * 20.0);                // the disc's pixel grid (40 px per diameter)

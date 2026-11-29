@@ -1,7 +1,7 @@
 // Section lifecycle races on the main thread (src/world.js), reproduced deterministically with fake workers: the test
 // fabricates the workers' replies (mesh / skip messages) and checks the state machine - stale replies after a world
 // reload or an eviction, block data arriving after an edit, volume re-asks, the watchdog across a hidden tab, the
-// fade-in material swap, override light slots across an older swap, and members of a swap whose column left the ring.
+// fade-in material swap, override light slots across an older swap, and replies for sections that left the window.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
@@ -27,10 +27,10 @@ const col = (cx, cz) => world.cols.get(world.key(cx, cz));
 const P = () => game.player.pos;
 
 // a worker 'mesh' reply for column c: one opaque quad per listed section of every member, like worker.js merge()
-function reply(c, id, { list = c.sent, es = 0, gen = world.gen, data = null, members = [[c.cx, c.cz]], vols = null, urgent = false } = {}) {
+function reply(c, id, { list = c.sent, es = 0, gen = world.gen, data = null, members = [[c.cx, c.cz]], vols = null, urgent = false, quads = 1 } = {}) {
   const gx = Math.floor(c.cx / 2), gz = Math.floor(c.cz / 2), secr = [], ranges = [];
   let v = 0;
-  for (const [mx, mz] of members) for (const cy of list) { secr.push([mx, mz, cy, v, 4]); ranges.push([mx, mz, cy, v, 4]); v += 4; }
+  if (quads) for (const [mx, mz] of members) for (const cy of list) { secr.push([mx, mz, cy, v, 4 * quads]); ranges.push([mx, mz, cy, v, 4 * quads]); v += 4 * quads; }
   const opaque = { v, pos: new Float32Array(v * 3).fill(1), uv: new Float32Array(v * 2), lt: new Uint8Array(v * 4), fx: new Uint8Array(v * 2), tile: new Uint16Array(v), secr, ranges };
   return { t: 'mesh', id, dim: world.dim, cx: c.cx, cz: c.cz, gx, gz, members, es, list, mesh: { opaque, cutout: null, trans: null }, data, light: {}, vols, tint: null, gen, urgent,
     baseY: list[0] * 16, y0: list[0] * 16, y1: (list[list.length - 1] + 1) * 16, ms: 1 };
@@ -116,69 +116,70 @@ test('watchdog: time the frame loop was away (hidden tab) does not expire the jo
   world.stats.inflight = Math.max(0, world.stats.inflight - 0); c.sig = 'keep';
 });
 
-test('a group dithering in draws its opaque buffer with the fade material, then swaps back with no new geometry', () => {
+test('a column dithering in draws its regions\' opaque buffers with the fade material, then swaps back with no new geometry', () => {
   const c = col(pcx, pcz);
   c.fadeT = null; c.ready = false; world.chunks.delete(world.key(c.cx, c.cz));
   game.player.frozen = false; world.fading.clear();
-  const e = { m: reply(c, undefined, {}), c, vols: {} };
-  world.doSwap(e);
-  const grp = world.groups.get(Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2));
-  const op = grp.meshes.find(m => m.userData.part === 'opaque');
-  assert.ok(op && op.material === world.mats.opaqueFade, 'fading: the discard dither material');
-  assert.equal(world.fading.size, 1);
-  const geo = op.geometry;
-  world.pump(4);
-  assert.equal(op.material, world.mats.opaqueFade, 'still fading');
-  // the group is re-swapped mid-fade (an edit, a member joining): the new buffer keeps dithering to its own deadline, never
-  // cut short by an older one (a half-dithered column used to pop to solid)
   world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
-  const op2 = grp.meshes.find(m => m.userData.part === 'opaque'), geo2 = op2.geometry;
-  assert.equal(op2.material, world.mats.opaqueFade);
-  assert.equal(world.fading.size, 1, 'one entry per group');
-  assert.ok(grp.fadeUntil > performance.now(), 'deadline on the group');
+  assert.ok(c.ready && c.fadeT > performance.now() - 1000, 'ready with its band in: the fade clock starts');
+  const fading = [...world.fading];
+  assert.ok(fading.length >= 1, 'its band\'s regions fade');
+  const ops = fading.map(g => g.meshes.find(m => m.userData.part === 'opaque')), geos = ops.map(m => m.geometry);
+  for (const op of ops) assert.equal(op.material, world.mats.opaqueFade, 'fading: the discard dither material');
   world.pump(4);
-  assert.equal(op2.material, world.mats.opaqueFade, 'still fading');
-  grp.fadeUntil = performance.now() - 1;
+  for (const op of ops) assert.equal(op.material, world.mats.opaqueFade, 'still fading');
+  // re-swapped mid-fade (an edit, a re-mesh): the sections keep dithering on their own clock, never cut short
+  const until = fading.map(g => g.fadeUntil);
+  world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
+  assert.equal(world.fading.size, fading.length, 'one entry per region');
+  fading.forEach((g, i) => assert.ok(g.fadeUntil >= until[i] && g.fadeUntil > performance.now(), 'deadline kept on the region'));
+  for (const op of ops) assert.equal(op.material, world.mats.opaqueFade);
+  for (const g of fading) g.fadeUntil = performance.now() - 1;
   world.pump(4);
-  assert.equal(op2.material, world.mats.opaque, 'swapped to the discard-free material');
-  assert.equal(op2.geometry, geo2, 'same geometry: no upload');
+  ops.forEach((op, i) => { assert.equal(op.material, world.mats.opaque, 'swapped to the discard-free material'); assert.equal(op.geometry, geos[i], 'same pooled geometry: no upload'); });
   assert.equal(world.fading.size, 0);
-  assert.notEqual(geo, geo2);
-  // a column shown while the world was loading (frozen) fades nothing: plain opaque from the start
-  c.fadeT = performance.now() - FADE_MS - 1;
+  // a column shown while the world is loading (frozen) fades nothing: plain opaque from the start
+  game.player.frozen = true; c.ready = false; world.chunks.delete(world.key(c.cx, c.cz)); c.sb.clear();
   world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
-  assert.ok(grp.meshes.find(m => m.userData.part === 'opaque').material === world.mats.opaque);
-  assert.equal(world.mats.opaque.defines.OPAQUE, '', 'the opaque material compiles without discard');
+  game.player.frozen = false;
+  assert.ok(c.ready); assert.equal(world.fading.size, 0);
+  for (const op of ops) assert.ok(op.material === world.mats.opaque);
+  assert.equal(world.mats.opaque.defines.EW_SOLID, '', 'the opaque material compiles without discard');
   assert.equal(world.mats.opaqueFade.defines.FADE, '');
 });
 
-test('an instant-edit override newer than an arriving mesh keeps its light slot; an older one is dropped', () => {
-  const c = col(pcx, pcz), gk = Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2);
-  const cy = c.sent[0] - 3;   // a section the mesh does not draw
-  const slot = world.lvAlloc(); c.slots.set(cy, slot);
-  const key = c.cx + ',' + c.cz + ',' + cy;
-  world.overrides.set(key, { meshes: [], seq: 10, gk, key });
+test('an instant-edit override newer than an arriving mesh stays on top (the older mesh under it collapsed) and keeps its light slot', () => {
+  const c = col(pcx, pcz), cy = c.sent[0], key = c.cx + ',' + c.cz + ',' + cy;
+  world.overrides.set(key, { meshes: [], seq: 10, gk: world.regKey(c.cx, cy, c.cz), key });
   world.doSwap({ m: reply(c, undefined, { es: 9 }), c, vols: {} });   // meshed before the edit
   assert.ok(world.overrides.has(key), 'override stays on top');
+  const g = world.region(c.cx, cy, c.cz, false), r = g.secr[key].opaque, pos = g.pools.opaque.geo.attributes.position.array;
+  assert.ok(pos.subarray(r[0] * 3, (r[0] + r[1]) * 3).every(v => v === 0), 'the older section mesh under it draws nothing');
+  const slot = c.slots.get(cy); assert.ok(slot !== undefined);
+  // the same section, now without lit geometry, still before the edit: the override keeps the slot it draws with
+  world.doSwap({ m: reply(c, undefined, { es: 9, list: [cy], quads: 0 }), c, vols: {} });
   assert.equal(c.slots.get(cy), slot, 'its slot is kept');
   assert.ok(!world.lv.free.includes(slot));
   world.doSwap({ m: reply(c, undefined, { es: 10 }), c, vols: {} });   // the edit's own re-mesh
   assert.ok(!world.overrides.has(key), 'override replaced');
-  assert.equal(c.slots.get(cy), undefined, 'slot freed with it');
+  const r2 = world.region(c.cx, cy, c.cz, false).secr[key].opaque;
+  assert.ok(g.pools.opaque.geo.attributes.position.array.subarray(r2[0] * 3, (r2[0] + r2[1]) * 3).some(v => v !== 0), 'the worker\'s mesh draws');
+  world.doSwap({ m: reply(c, undefined, { es: 10, list: [cy], quads: 0 }), c, vols: {} });
+  assert.equal(c.slots.get(cy), undefined, 'no lit geometry and no override: the slot goes back');
 });
 
-test('a swap whose column left the ring re-asks the group members that have blocks but no mesh', () => {
-  const gone = { cx: pcx + 40, cz: pcz + 40, sent: [4, 5] };
-  const k = world.key(pcx + 41, pcz + 40);
-  const mc = { cx: pcx + 41, cz: pcz + 40, fadeT: null, secs: new Map(), light: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [4, 5], sig: 'x', want: new Set([4, 5]), jobs: 0, ready: false, gotData: true, band: null };
-  world.cols.set(k, mc);
-  world.doSwap({ m: reply(gone, undefined, { members: [[gone.cx, gone.cz], [mc.cx, mc.cz]] }), c: gone, vols: {} });
-  assert.equal(mc.sig, '', 'member asked again');
-  world.cols.delete(k);
+test('replies for a column that left the ring, or for sections that left the window, draw nothing', () => {
+  const gone = { cx: pcx + 40, cz: pcz + 40, sent: [4, 5] }, n0 = world.groups.size;
+  world.doSwap({ m: reply(gone, undefined, {}), c: gone, vols: {} });
+  assert.equal(world.groups.size, n0, 'no region for a column not held');
+  const c = col(pcx, pcz), out = Math.min(...c.sent) - 20, key = c.cx + ',' + c.cz + ',' + out;
+  world.doSwap({ m: reply(c, undefined, { list: [out] }), c, vols: {} });
+  assert.ok(!world.region(c.cx, out, c.cz, false)?.secr[key], 'a section outside the window is not drawn');
+  assert.ok(!c.has.has(out));
 });
 
 test('a queued swap puts its new light volumes up over frames before its geometry; the old mesh draws meanwhile', () => {
-  const c = col(pcx, pcz), gk = Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2);
+  const c = col(pcx, pcz);
   world.swapQ.clear();
   const ups = []; const lvUpload0 = world.lvUpload; world.lvUpload = function (slot, vol) { ups.push(slot); (this.lv.filled ||= new Set()).add(slot); };
   game.renderer = {};   // stageVols only paces with a renderer (uploads are stubbed above)
@@ -186,18 +187,17 @@ test('a queued swap puts its new light volumes up over frames before its geometr
     const list = [c.sent[0] - 12, c.sent[0] - 11, c.sent[0] - 10, c.sent[0] - 9, c.sent[0] - 8, c.sent[0] - 7];   // sections with no slot yet
     for (const cy of list) { c.want.add(cy); c.slots.delete(cy); }
     const vols = Object.fromEntries(list.map(cy => [c.cx + ',' + c.cz + ',' + cy, new Uint8Array(32000)]));
-    const before = world.groups.get(gk).meshes[0];
     const t0 = performance.now(), slow = () => performance.now() > t0 - 1;   // every deadline already passed: 2 uploads a call
     const e = { m: reply(c, undefined, { list }), c, vols };
     assert.equal(world.stageVols(e, t0 - 1), false, 'not all in yet');
     assert.equal(ups.length, 2, 'two volumes this frame');
-    assert.equal(world.groups.get(gk).meshes[0], before, 'the old mesh still draws');
+    assert.ok(list.every(cy => !c.has.has(cy)), 'the new sections are not drawn yet');
     while (!world.stageVols(e, t0 - 1)) assert.ok(slow());
     assert.equal(ups.length, list.length);
     world.doSwap(e);
     assert.equal(ups.length, list.length, 'the swap uploads none of them again');
     for (const cy of list) assert.ok(world.lv.filled.has(c.slots.get(cy)), 'every drawn section has its volume');
-    assert.notEqual(world.groups.get(gk).meshes[0], before);
+    assert.ok(list.every(cy => c.has.has(cy)), 'drawn now');
     // a newer reply for the same group supersedes a staging one: a section it brings a new volume for is uploaded again
     const k0 = c.cx + ',' + c.cz + ',' + list[0];
     const e1 = { m: reply(c, undefined, { list }), c, vols: { [k0]: new Uint8Array(32000) } };

@@ -2239,7 +2239,7 @@ export class UI {
     slider('Music', 'music', 0, 1, 0.05, v => Math.round(v * 100) + '%');
     { // the tape character (audio/tape.js, Leif 2026-11-29): close, loud like the ear hears, a whisper of old VHS tape;
       // on by default (settings.tape), the amount (settings.tapeAmt, 0..1, 0.5 = the composed default) glides, never jumps
-      if (typeof s.tapeAmt !== 'number') s.tapeAmt = 0.5;
+      if (typeof s.tapeAmt !== 'number') s.tapeAmt = 0.85;
       const x = $('button', 'btn small tape-on tog', ''), u = () => (x.textContent = `Tape Character: ${s.tape !== false ? 'ON' : 'OFF'}`);
       x.onclick = () => { s.tape = s.tape === false; u(); g.applySettings(); g.saveSettings?.(); this.clickSfx('ui_toggle', { on: s.tape }); };
       u(); box.appendChild(x);
@@ -2265,7 +2265,7 @@ export class UI {
     const BR = g.world?.constructor?.BRIGHTNESS || [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
     slider('Brightness', 'brightness', 0, 1, 0.05, v => BR.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0]);
     slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
-    s.oldFilm ??= 0.5; slider('Old Film', 'oldFilm', 0, 1, 0.05, v => (v < 0.01 ? 'OFF' : Math.round(v * 100) + '%'));   // the old-reel look over game and screens (src/oldfilm.js)
+    s.oldFilm ??= 0.9; slider('Old Film', 'oldFilm', 0, 1, 0.05, v => (v < 0.01 ? 'OFF' : Math.round(v * 100) + '%'));   // the old-reel look over game and screens (src/oldfilm.js)
     { const looks = ['cinematic', 'vivid', 'natural', 'classic'], cur = () => (looks.includes(s.look) ? s.look : 'cinematic'), x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${cur()[0].toUpperCase() + cur().slice(1)}`);
       x.onclick = () => { s.look = looks[(looks.indexOf(cur()) + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
     slider('Contrast', 'contrast', 0.5, 1.6, 0.05, v => Math.round(v * 100) + '%');

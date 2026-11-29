@@ -6,7 +6,7 @@
 // picture (halation round highlights, a hair of chromatic fringe at the extreme edges, the warm-sepia / teal bias) lives
 // in the grade pass (post.js, uniform film). Settings: oldFilm 0..1 (Options "Old Film", 0 = off), default 0.5.
 // Cost: one extra composited layer (well under 0.3 ms on the M1).
-export const FILM_DEFAULT = 0.5;
+export const FILM_DEFAULT = 0.9;   // Leif 2026-11-29: very clear retro look until he says less
 let root = null;
 
 function grainTile(n = 192) {

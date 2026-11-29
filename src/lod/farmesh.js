@@ -22,8 +22,12 @@ import { TEX } from '../blocks.js';
 
 // ---- the worker's block and tile tables, made to match the main thread's (same registration order as
 // worker.js init; tile indices mapped by name to main's atlas, as worker.js mapTiles) ----
-let ready = false, TB = null, TBF = null;
-export function setupBlocks(extraBlocks, texNames) {
+let ready = false, TB = null, TBF = null, FLV = false;
+// lv: the main thread's chunk material is volume-lit (world.js lvOn): far meshes then come in its tile encoding
+// (tile id + tile-local uv per cube face, vertex light), greedy-merged (mergeQuads)
+export function setFarTiles(on) { FLV = !!on; }
+export function setupBlocks(extraBlocks, texNames, lv) {
+  if (lv !== undefined) FLV = !!lv;
   if (ready) return;
   ready = true;
   try { for (const def of extraBlocks || []) registerBlock(def.id, def.name, def.opts); } catch { /* mods: best effort */ }
@@ -169,8 +173,9 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
   for (const key of todo) {
     const [X, Y, Z] = key.split(',').map(Number);
     let r = null;
-    try { r = meshLocal(getC, getL, X, Y, Z, tb, 1); } catch { r = null; }
+    try { r = meshLocal(getC, getL, X, Y, Z, tb, 1, FLV); } catch { r = null; }
     if (!r) { yield; continue; }
+    if (FLV) { if (r.opaque?.tile) r.opaque = mergeQuads(r.opaque, X * 16, Z * 16, f); if (r.cutout?.tile) r.cutout = mergeQuads(r.cutout, X * 16, Z * 16, f); }
     if (r.opaque?.v) parts.opaque.push([r.opaque, X, Y, Z]);
     if (r.cutout?.v) parts.cutout.push([r.cutout, X, Y, Z]);
     yield;
@@ -180,7 +185,7 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
   for (const k of ['opaque', 'cutout']) {
     const list = parts[k]; if (!list.length) continue;
     const v = list.reduce((a, [p]) => a + p.v, 0);
-    const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), fc = new Int16Array(v * 2);
+    const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), fc = new Int16Array(v * 2), tile = new Uint16Array(v).fill(65535);
     let o = 0;
     for (const [p, X, Y, Z] of list) {
       const bx = X * 16 * f - ox, by = Y * 16 * f, bz = Z * 16 * f - oz;
@@ -195,13 +200,96 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
           fc[w * 2] = ccx; fc[w * 2 + 1] = ccz;
         }
       }
-      uv.set(p.uv, o * 2); lt.set(p.lt, o * 4); fx.set(p.fx, o * 2);
+      uv.set(p.uv, o * 2); lt.set(p.lt, o * 4); fx.set(p.fx, o * 2); if (p.tile) tile.set(p.tile, o);
       o += p.v;
     }
-    out[k] = { v, pos, uv, lt, fx, fc };
+    out[k] = { v, pos, uv, lt, fx, fc, tile };
     quads += v / 4;
   }
   return quads ? Object.assign(out, { quads }) : null;
+}
+
+// Greedy merge (the tile encoding only): coplanar unit cube faces of one section with the same tile, uv turn, light
+// on all four corners, shade x AO and animation, in one chunk, become one rectangle whose tile-local uv runs 0..w,
+// 0..h (the chunk shader repeats the tile with fract and still varies it per block from the position). Faces with
+// a light or AO gradient stay single (their corners differ). Positions in section-local cell units (0..16); X0, Z0
+// the section's first cell, f blocks per cell (a merged face never crosses a chunk border: the LOD mask hides per
+// chunk). -> a part like the input
+const mg = new Map();
+export function mergeQuads(p, X0, Z0, f) {
+  const n = p.v / 4, P = p.pos, U = p.uv, L = p.lt, F = p.fx, T = p.tile, keepQ = [];
+  mg.clear();
+  const cpc = Math.max(1, 16 / f);   // cells per chunk
+  for (let q = 0; q < n; q++) {
+    const v0 = q * 4;
+    if (T[v0] === 65535) { keepQ.push(q); continue; }
+    let same = true;
+    for (let j = 1; j < 4 && same; j++) { const a = (v0 + j) * 4, b = v0 * 4; if (L[a] !== L[b] || L[a + 1] !== L[b + 1] || L[a + 2] !== L[b + 2] || L[a + 3] !== L[b + 3] || F[(v0 + j) * 2] !== F[v0 * 2]) same = false; }
+    if (!same) { keepQ.push(q); continue; }
+    // the constant axis (the face normal's)
+    let ax = -1;
+    for (let a = 0; a < 3; a++) { const c = P[v0 * 3 + a]; if (P[(v0 + 1) * 3 + a] === c && P[(v0 + 2) * 3 + a] === c && P[(v0 + 3) * 3 + a] === c) { ax = a; break; } }
+    if (ax < 0) { keepQ.push(q); continue; }
+    const ia = ax === 0 ? 2 : 0, ib = ax === 1 ? 2 : 1;   // in-plane axes
+    let amin = 1e9, bmin = 1e9, amax = -1e9, bmax = -1e9;
+    for (let j = 0; j < 4; j++) { const a = P[(v0 + j) * 3 + ia], b = P[(v0 + j) * 3 + ib]; if (a < amin) amin = a; if (a > amax) amax = a; if (b < bmin) bmin = b; if (b > bmax) bmax = b; }
+    if (amax - amin !== 1 || bmax - bmin !== 1 || amin !== Math.floor(amin) || bmin !== Math.floor(bmin)) { keepQ.push(q); continue; }
+    // corner pattern: per vertex its (da, db) and (u, v) bits; the winding (normal sign) from the order
+    let sig = 0;
+    for (let j = 0; j < 4; j++) {
+      const da = P[(v0 + j) * 3 + ia] - amin, db = P[(v0 + j) * 3 + ib] - bmin;
+      sig = sig * 16 + da * 8 + db * 4 + (U[(v0 + j) * 2] > 0.5 ? 2 : 0) + (U[(v0 + j) * 2 + 1] > 0.5 ? 1 : 0);
+    }
+    const ca = ia === 1 ? 0 : Math.floor(amin / cpc), cb = ib === 1 ? 0 : Math.floor(bmin / cpc);
+    const key = ax + '|' + P[v0 * 3 + ax] + '|' + T[v0] + '|' + sig + '|' + L[v0 * 4] + ',' + L[v0 * 4 + 1] + ',' + L[v0 * 4 + 2] + ',' + L[v0 * 4 + 3] + '|' + F[v0 * 2] + ',' + F[v0 * 2 + 1] + '|' + ca + ',' + cb;
+    let g = mg.get(key);
+    if (!g) { g = { q0: q, ax, ia, ib, cells: new Map() }; mg.set(key, g); }
+    g.cells.set((amin + 1) * 64 + (bmin + 1), q);
+  }
+  // rectangles per group
+  const rects = [];
+  for (const g of mg.values()) {
+    const left = g.cells;
+    if (left.size === 1) { for (const q of left.values()) keepQ.push(q); continue; }
+    const ks = [...left.keys()].sort((x, y) => (x % 64) - (y % 64) || x - y);   // b rows, then a
+    for (const k of ks) {
+      if (!left.has(k)) continue;
+      const a0 = Math.floor(k / 64), b0 = k % 64;
+      let w = 1; while (left.has((a0 + w) * 64 + b0)) w++;
+      let h = 1;
+      grow: for (;;) { for (let i = 0; i < w; i++) if (!left.has((a0 + i) * 64 + b0 + h)) break grow; h++; }
+      if (w === 1 && h === 1) { keepQ.push(left.get(k)); left.delete(k); continue; }
+      for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) left.delete((a0 + i) * 64 + b0 + j);
+      rects.push(g, a0 - 1, b0 - 1, w, h);
+    }
+  }
+  const nq = keepQ.length + rects.length / 5, v = nq * 4;
+  const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), tile = new Uint16Array(v);
+  let o = 0;
+  for (const q of keepQ) {
+    pos.set(P.subarray(q * 12, q * 12 + 12), o * 3); uv.set(U.subarray(q * 8, q * 8 + 8), o * 2); lt.set(L.subarray(q * 16, q * 16 + 16), o * 4); fx.set(F.subarray(q * 8, q * 8 + 8), o * 2); tile.set(T.subarray(q * 4, q * 4 + 4), o);
+    o += 4;
+  }
+  for (let r = 0; r < rects.length; r += 5) {
+    const g = rects[r], a0 = rects[r + 1], b0 = rects[r + 2], w = rects[r + 3], h = rects[r + 4], t = g.q0 * 4;
+    // the template quad's corner pattern, stretched: a corner at da = 1 moves to w, its uv bit 1 becomes the span
+    // along the axis the uv follows (a turned tile: u may follow b)
+    let amin = 1e9, bmin = 1e9;
+    for (let j = 0; j < 4; j++) { amin = Math.min(amin, P[(t + j) * 3 + g.ia]); bmin = Math.min(bmin, P[(t + j) * 3 + g.ib]); }
+    const c = [];   // per template vertex: da, db, u, v
+    for (let j = 0; j < 4; j++) c.push([P[(t + j) * 3 + g.ia] - amin, P[(t + j) * 3 + g.ib] - bmin, U[(t + j) * 2], U[(t + j) * 2 + 1]]);
+    const at = (da, db) => c.find(e => e[0] === da && e[1] === db);
+    const c00 = at(0, 0), c10 = at(1, 0), c01 = at(0, 1);
+    for (let j = 0; j < 4; j++) {
+      const [da, db] = c[j], k = (o + j);
+      pos[k * 3 + g.ax] = P[t * 3 + g.ax]; pos[k * 3 + g.ia] = a0 + da * w; pos[k * 3 + g.ib] = b0 + db * h;
+      uv[k * 2] = c00[2] + (c10[2] - c00[2]) * da * w + (c01[2] - c00[2]) * db * h;
+      uv[k * 2 + 1] = c00[3] + (c10[3] - c00[3]) * da * w + (c01[3] - c00[3]) * db * h;
+      lt.set(L.subarray(t * 4, t * 4 + 4), k * 4); fx[k * 2] = F[t * 2]; fx[k * 2 + 1] = F[t * 2 + 1]; tile[k] = T[t];
+    }
+    o += 4;
+  }
+  return { v, pos, uv, lt, fx, tile };
 }
 
 // a structure site (structures.js siteSections: sparse 16^3 sections, its own block light) as a source; outside: air
@@ -219,7 +307,10 @@ export function siteSource(d) {
     bx0: x0, by0: y0, bz0: z0, bx1: x1, by1: y1, bz1: z1, secs: d.secs,
     hasSec: (sx, sy, sz) => look.has((sx * 4096 + sz) * 64 + sy),
     get: (x, y, z) => { const k = off(x, y, z); return k < 0 ? 0 : ids[k]; },
-    light: lit ? (x, y, z) => { const k = off(x, y, z); return k < 0 ? 0 : lit[k]; } : null,
+    // RGB (structures.js siteLight, Uint16 packed r g b: the chunk's light colours) or the old white levels (Uint8,
+    // sites cached before); open sky over the site
+    light: lit && !(lit instanceof Uint16Array) ? (x, y, z) => { const k = off(x, y, z); return k < 0 ? 0 : lit[k]; } : null,
+    lt: lit instanceof Uint16Array ? (x, y, z) => { const k = off(x, y, z); return (15 << 12) | (k < 0 ? 0 : lit[k]); } : null,
     outside: () => 0,
   };
 }

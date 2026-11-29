@@ -1,7 +1,7 @@
 // The real streaming path (src/world.js + src/worker.js in worker threads, wasm core): a 3x3 ring around spawn
-// loads, block data reaches the main thread for every column the 2x2 group meshes draw (world.get never -1 for
-// a drawn column), walking and raycasting cross column borders, a dug block never lights up brighter than its
-// surroundings, and re-meshed groups never reference an empty light volume.
+// loads, block data reaches the main thread for every section the region buffers draw (world.get never -1 for
+// a drawn section), walking and raycasting cross column borders, a dug block never lights up brighter than its
+// surroundings, and re-meshed sections never reference an empty light volume.
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Worker as WT } from 'node:worker_threads';
@@ -52,8 +52,10 @@ test('3x3 ring: every column that is drawn has its block data (no invisible wall
     assert.ok(y > -1, `column ${cx},${cz} surface found`);
     assert.ok(world.get(cx * 16 + 8, y, cz * 16 + 8) > 0, `world.get on column ${cx},${cz}`);
   }
-  // every column of a drawn 2x2 group that has data is ready
-  for (const g of world.groups.values()) for (const [mx, mz] of g.members) { const c = world.cols.get(world.key(mx, mz)); if (c?.gotData) assert.ok(c.ready, `group member ${mx},${mz} ready`); }
+  // every drawn section has its blocks on main (cubic chunks: sections land one by one)
+  let drawn = 0;
+  for (const g of world.groups.values()) for (const sk in g.secr) { const [x, z, y] = sk.split(',').map(Number), c = world.cols.get(world.key(x, z)); drawn++; assert.ok(c?.secs.has(y), `drawn section ${sk} has its blocks`); }
+  assert.ok(drawn > 9, 'sections drawn: ' + drawn);
 });
 
 test('walking and raycasting across a column border', async () => {
@@ -82,14 +84,14 @@ test('digging: the instant section mesh never lights up brighter than its surrou
   assert.ok(mx <= around * 17 + 1, `override light ${mx / 17} <= surroundings ${around}`);
 });
 
-test('re-meshed groups never reference an empty light volume', async () => {
+test('re-meshed sections never reference an empty light volume', async () => {
   for (let k = 0; k < 3; k++) { world.remeshAll(); await settle(60000, () => !world.stats.inflight && !world.swapQ.size); }
   const filled = world.lv?.filled || new Set();
   let n = 0;
-  for (const g of world.groups.values()) for (const m of g.meshes) {
-    const ls = m.geometry.attributes.ls?.array, fx = m.geometry.attributes.fx.array;
+  for (const g of world.groups.values()) for (const part in g.pools) {
+    const a = g.pools[part].geo.attributes, ls = a.ls?.array, fx = a.fx.array;
     if (!ls) continue;
-    for (let v = 0; v < ls.length; v++) if (fx[v * 2] === 0) { n++; assert.ok(filled.has(ls[v]), `volume-lit vertex uses slot ${ls[v]} with no volume`); }
+    for (const sk in g.secr) { const r = g.secr[sk][part]; if (!r) continue; for (let v = r[0]; v < r[0] + r[1]; v++) if (fx[v * 2] === 0) { n++; assert.ok(filled.has(ls[v]), `volume-lit vertex of ${sk} uses slot ${ls[v]} with no volume`); } }
   }
   assert.ok(n > 0, 'volume-lit faces checked');
 });
@@ -109,7 +111,7 @@ test('digging a block moves no other geometry; the instant mesh sits where the f
     return out;
   };
   const x = pcx * 16 + 3, z = pcz * 16 + 3, y = world.top(x, z);
-  const gkEdit = Math.floor(Math.floor(x / 16) / 2) + ',' + Math.floor(Math.floor(z / 16) / 2);
+  const gkEdit = world.regKey(Math.floor(x / 16), Math.floor(y / 16), Math.floor(z / 16));   // the edited section's region
   const before = snap();
   world.setMany([[x, y, z, 0]]);
   // instant mesh: its quads must lie inside the edited section, in world space

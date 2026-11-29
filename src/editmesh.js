@@ -28,8 +28,10 @@ export function tablesFor(BLOCKS, COLS, ROWS) {
   return tb;
 }
 
-export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1) {
+// flv: far detail's encoding (cube faces with tile id + tile-local uv and vertex light; core/mesh-js.js R.flv)
+export function meshLocal(getId, getLight, cx, cy, cz, tb, stoneId = 1, flv = false) {
   if (mesherTb !== tb) { mesher = createMesher(R, tb); mesherTb = tb; }
+  R.flv = flv;
   const x0 = cx * 16 - M, y0 = cy * 16 - M, z0 = cz * 16 - M;
   let any = false;
   for (let y = 0; y < RY; y++) for (let z = 0; z < RZ; z++) {
@@ -108,7 +110,7 @@ export function meshSections(secAt, lightAt, cx, cy, cz, tb, opts = {}, stoneId 
       R.shape[ri] = IS_CONNECT[id] ? resolveShape(id, (ddx, ddy, ddz) => reg[ri + ddx + ddz * RX + ddy * RA]) : 0;
     }
   }
-  R.lv = !!opts.lv;
+  R.lv = !!opts.lv; R.flv = false;
   const out = mesher(BASE, 0) || { opaque: null, cutout: null, trans: null };
   R.lv = false;
   // light-volume texel of a world cell inside the region (after the borrow pass): [R, G, B, A] as lightVolume writes it

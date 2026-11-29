@@ -14,7 +14,8 @@ const out = []; globalThis.onmessage = null; globalThis.postMessage = (m) => out
 await import('../src/worker.js');
 const send = (m) => globalThis.onmessage({ data: m });
 const meshes = () => out.filter(m => m.t === 'mesh');
-const wait = (n) => new Promise(r => { const iv = setInterval(() => { if (meshes().length >= n) { clearInterval(iv); r(); } }, 2); });
+// a job's sections may come in several batches (partial) before its last one
+const wait = (n) => new Promise(r => { const iv = setInterval(() => { if (meshes().filter(m => !m.partial).length >= n) { clearInterval(iv); r(); } }, 2); });
 
 test('a house and chest in stored full sections survive a generator change; untouched land follows the generator', async () => {
   const gen = new W.WorldGen(42), sp = gen.spawnPoint(0);
@@ -33,7 +34,7 @@ test('a house and chest in stored full sections survive a generator change; unto
     out.length = 0;
     send({ t: 'load', dim: 0, cx, cz, p: 0, list: [cy, cy + 1], data: [cy, cy + 1], gen: 1, force: true });
     await wait(1);
-    const m = meshes()[0];
+    const m = { data: Object.assign({}, ...meshes().map(x => x.data || {})) };
     const got = new Uint16Array(4096); Section.fromMsg(m.data[cy]).decode(got, 0);
     assert.deepEqual(got, want, 'house section identical to what was stored');
     const above = Section.fromMsg(m.data[cy + 1]);

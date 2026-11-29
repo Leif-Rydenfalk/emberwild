@@ -21,6 +21,8 @@ import { vegSpec, vegBlades, vegInstance, BLADE_STRIDE, I_SWAY, I_STIFF, I_PHASE
 
 // a plant drawn as blades (its crossed planes fade out near the camera): any block with a VEGF species,
 // including the draw-nothing top halves of two-block plants
+// the particle plant layer (grassfield.js) owns the swaying plants while it is on: the blades step aside (one renderer per plant)
+export const bladesYield = (g) => !!(g?.grassField?.active && g.grassField.plantR > 0);
 export const isBladePlant = (d) => { if (!d || d.shape !== 'cross') return false; try { return !!vegSpec(d.id); } catch (e) { return false; } };
 const STRIDE = 20;
 // Ground tufts (Leif: "the ground should be absolutely covered"): every grass block top near you carries several
@@ -270,7 +272,9 @@ export class Grass {
   }
   update(dt) {
     const g = this.game, cam = g.camera, w = g.world;
-    const on = this.enabled && g.playing && !g._perfMode, onT = g.playing && g.settings?.grass !== false && !g._perfMode && !g.grassField?.active;   // tufts stay on every tier (the GPU grass field replaces them while it is on)
+    // one renderer per plant (Leif 2026-11-29: "there are some duplicates of foliage"): while the grass field's particle plant
+    // layer is on it owns every swaying cross plant, so these blades step aside (grassR 0: the chunk keeps the planes of the rest)
+    const on = this.enabled && g.playing && !g._perfMode && !bladesYield(g), onT = g.playing && g.settings?.grass !== false && !g._perfMode && !g.grassField?.active;   // tufts stay on every tier (the GPU grass field replaces them while it is on)
     for (const st of this.sets) st.mesh.visible = on;
     if (this.tufts) this.tufts.mesh.visible = onT;
     if (!on && !onT) return;
