@@ -289,6 +289,15 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Weather: render thunder and clouds, more weather, fog, lightning streaks in the background (`180158-585`; backlog).
 - Village placement: built in a forest ravine, "the worst possible location"; villages should pick open ground or clear the forest (`175925-552`; backlog, world generation).
 
+*Gap list against the art references (docs/art/reference 01-07, scene builder 2026-11-29; scenes in tools/scenes.json, 44 of 49 still to render with `node tools/scenes.mjs --gap 200 https://play.ce-net.com/emberwild/`):*
+- Night is crushed near-black so silhouettes don't read: needs a moonlit rim on terrain edges, a blue/violet fill, lit mist and a brighter, saturated night sky near the horizon.
+- Moon: much bigger disc near the horizon for the references; a red sky and cloud glow under the blood moon; `game.weather.setMoon()` hook so scenes can set the phase.
+- Mist pooled in chasms and valleys, and a red sea of clouds below peaks; depth haze on distant castles.
+- Terrain: sheer crag needles and deep narrow chasms with bridges between them; lava or ember glow in cliff cracks; mossy cliff faces, glowing waterfalls.
+- Structures: cathedral spire clusters (steep pointed roofs, pinnacles, buttresses, lit pointed windows) on crag tops; long gothic curtain walls with a pointed-arch gate; stone balustrades along paths, flagstone stairs.
+- Mood props: gnarled dead trees, bats against the moon, bone-strewn valleys, violet dusk grade; a lone knight figure for compositions.
+- The render service's own settle times out at 3 s on every shot; tools/scenes.mjs waits in the page for the near chunks instead.
+
 *Sky and style:*
 - Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
 - Apply the same pixelation to distant terrain (`173711-716`) and to the hand and held items (`173613-973`; the normal Minecraft hand holding the pickaxe was missing).
