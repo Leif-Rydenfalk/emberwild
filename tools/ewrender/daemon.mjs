@@ -31,6 +31,7 @@ const NEAR = +(process.env.EWR_NEAR || 4), DEF_W = 1600, DEF_H = 900;   // full 
 const MIN_AVAIL_MB = +(process.env.EWR_MIN_AVAIL_MB || 1600), QUEUE_MAX = +(process.env.EWR_QUEUE_MAX || 4);
 const IDLE_CLOSE_MS = +(process.env.EWR_IDLE_CLOSE_MS || 900000), PREWARM = process.env.EWR_PREWARM === '1';
 const KEEP_DBS = ['ew-gencache', 'ew-lod'];   // caches kept across boots (everything else is deleted per boot)
+const RECYCLE_MB = +(process.env.EW_RECYCLE_MB || 1400);
 const availMB = () => { try { return Math.round(+fs.readFileSync('/proc/meminfo', 'utf8').match(/MemAvailable:\s+(\d+)/)[1] / 1024); } catch { return 99999; } };
 // image format: JPEG q92 by default at the full spec size (5-8x fewer bytes than PNG over the slow debian -> ops-1 link);
 // "format": "png" (spec or shot) when exact pixels matter (diff tests), "webp" (q95) also works
@@ -292,6 +293,9 @@ class Slot {
     } catch (e) { out.ok = false; out.error = e.message.slice(0, 500); if (e.busy) out.busy = true; out.log.push('error ' + out.error); this.key = null; }
     finally { this.sink = null; }
     out.ms.slot = Date.now() - t0; out.slot = this.id; try { out.build = JSON.parse(this.key || job.key).target; } catch {} this.jobs++; this.lastUsed = Date.now();
+    // memory recycle: a warm page grew to 2.2-2.9 GB on 2026-11-29 and thrashed debian (load 230+); past the cap the
+    // slot's Chrome is closed after the job and the next job boots fresh
+    { const by = chromeRSS(this.browser), tot = Object.values(by).reduce((a, b) => a + b, 0); if ((by.renderer || 0) > RECYCLE_MB || availMB() < MIN_AVAIL_MB) { log('slot', this.id, 'recycling chrome: renderer', by.renderer, 'MB, total', tot, 'MB, available', availMB(), 'MB'); setTimeout(() => this.kill().catch(() => {}), 0); } }
     return out;
   }
   async stats() {
