@@ -15,7 +15,7 @@ import * as BAL from '../../balance.js';
 import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, UI_SCREENS, BE_TYPES } from '../../registry.js';
-import { shaped, shapeless, craftResult } from '../../recipes.js';
+import { shaped, shapeless, craftResult, FUEL } from '../../recipes.js';
 import { orientedId, facingOf, baseOf, DIRS } from '../../orient.js';
 import { trapToggle, gateToggle } from '../../building.js';
 import { shear } from '../../animals.js';
@@ -371,8 +371,10 @@ export function containerSignal(g, x, y, z) {
   return any ? Math.floor(1 + fill / arr.length * 14) : 0;
 }
 // put one item of a stack into a container (from: 'top' | 'side' for kilns); true when it went in
+const KILNS = new Set(['kiln', 'blast_kiln', 'smoke_oven']);
 export function insertOne(be, st, from = 'top') {
   const arr = be.items || be.slots, one = tailCopy(st, 1), max = ITEMS[st.id]?.maxStack || 64;
+  if (be.slots && from !== 'top' && KILNS.has(be.type) && !FUEL[st.id]) return false;   // the fuel slot takes only fuel (classic)
   const idx = be.slots ? [from === 'top' ? 0 : 1] : arr.map((_, i) => i);
   for (const i of idx) { const s = arr[i]; if (s && s.id === st.id && s.n < max && !s.ench && !st.ench && !s.map && !st.map && !s.dmg && !st.dmg && canMerge(s, one)) { mixInto(s, one, 1); s.n++; return true; } }
   for (const i of idx) if (!arr[i]) { arr[i] = one; return true; }
@@ -502,8 +504,9 @@ export function tickFunnels(g, S) {
     if (S.lock.has(k)) continue;
     const me = g.blockEntity?.(x, y, z, 'chest'); if (!me?.items) continue;
     // push first (classic order), then pull; the spout feeds the container under it, else the one beside it
-    const below = containerAt(g, x, y - 1, z) || [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => kindOf(g.world.get(x + dx, y, z + dz)) === 'funnel' ? null : containerAt(g, x + dx, y, z + dz)).find(Boolean);
-    if (below) for (const s of me.items) if (s) { if (insertOne(below, s, 'top')) { const sid = s.id; s.n--; if (s.n <= 0) me.items[me.items.indexOf(s)] = null; g.events?.emit?.('funnel', x, y, z, sid); } break; }   // 'funnel': a transfer (sound)
+    const under = containerAt(g, x, y - 1, z), below = under || [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dz]) => kindOf(g.world.get(x + dx, y, z + dz)) === 'funnel' ? null : containerAt(g, x + dx, y, z + dz)).find(Boolean);
+    // classic: a funnel above a kiln fills its input, one beside it its fuel; the first item that fits goes
+    if (below) for (const s of me.items) if (s) { if (insertOne(below, s, under ? 'top' : 'side')) { const sid = s.id; s.n--; if (s.n <= 0) me.items[me.items.indexOf(s)] = null; g.events?.emit?.('funnel', x, y, z, sid); break; } }   // 'funnel': a transfer (sound)
     const above = containerAt(g, x, y + 1, z);
     if (above) { const one = takeOne(above); if (one) { if (insertOne(me, one)) g.events?.emit?.('funnel', x, y, z, one.id); else insertOne(above, one); } }
     else for (const d of [...(g.entities?.drops || [])]) {

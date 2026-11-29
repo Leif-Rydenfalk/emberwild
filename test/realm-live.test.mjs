@@ -4,6 +4,8 @@ import './dom-stub.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../src/gameplay_blocks.js';
+import '../src/mobs/raiders.js';
+import '../src/mobs/empire.js';
 import { BY_NAME as B, ITEMS, BLOCKS } from '../src/blocks.js';
 import { HOOKS, SYSTEMS } from '../src/registry.js';
 import { R, resetRealm, linkFolk } from '../src/realm/index.js';
@@ -117,4 +119,21 @@ test('a place of power: its chests are not yours; the first time a warning, then
   for (let k = 0; k < 10; k++) deed(g, 'defend', 1, 's:' + i);
   g.ticks += 5000;
   assert.equal(alarm(g, x, 64, z, 'chest'), null, 'revered, you are welcome');
+});
+
+test('near you a host stands in as real soldiers (capped); each one slain costs its regiment', () => {
+  const { g } = game(); const sys = realm();
+  let id = 1; g.world = { dim: 0, loadedAt: () => true, get: (x, y) => (y <= 64 ? 1 : 0), top: () => 64 };
+  g.entities = { list: [], spawn(type, x, y, z) { const e = { id: id++, type, pos: { x, y, z }, ai: {} }; this.list.push(e); return e; }, remove(e) { e.dead = 1; }, dropItem() {} };
+  g.ticks = 1; sys.tick(g);
+  g.realm.advance(24 * 6);
+  const W = R.W, l = W.lords[0]; assert.ok(l, 'a warlord has risen');
+  g.player.pos.x = l.seat.x + 40; g.player.pos.z = l.seat.z + 40;
+  for (let t = 0; t < 60; t++) { g.ticks++; sys.tick(g); }
+  const soldiers = g.entities.list.filter(e => e.realmReg !== undefined);
+  assert.ok(soldiers.length >= 1 && soldiers.length <= 18, 'soldiers ' + soldiers.length);
+  assert.ok(g.entities.list.some(e => e.realmLord === 0), 'the warlord holds his seat in person');
+  const e = soldiers[0], a = e.realmReg, before = W.A.count[a];
+  e.dead = 1; g.events.emit('kill', e);
+  assert.ok(W.A.count[a] < before || !W.A.alive[a], 'the regiment is the poorer');
 });

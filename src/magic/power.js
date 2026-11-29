@@ -123,4 +123,4 @@ export function rollOutcome(st, P, ctx = {}, seed = 0) {
 }
 export const craftSeed = (inputs, salt = 0) => seedFromString(JSON.stringify((inputs || []).map(s => { const e = s && topEss(s); return s ? [s.id, e?.p || 0, e?.o || 0] : 0; })) + ':' + salt) >>> 0;
 export { powerFactors } from './whisper.js';   // statDef reads it (dependency-free there)
-export const hasAbility = (st, k) => st?.ess?.k === k;
+export const hasAbility = (st, k) => st?.ess?.k === k || st?.ess?.k2 === k;   // k2: the forge chain's stacked ability (src/magic/forge.js)

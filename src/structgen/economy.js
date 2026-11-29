@@ -274,8 +274,9 @@ export function gate(plan, gx, gz, alongX, S, salt, kind = 'lowwall') {
 }
 
 // ---- a graveyard: rows of gravestones (one with a lore marker), mounds, a yew, a wall or fence; the dark's: open graves, bones ----
-export function graveyard(plan, x0, z0, x1, z1, S, salt) {
-  const T = plan.T, sp = 2 + Math.floor(H(x0, 171, z0, salt) * 2), stone = b('gravestone', S.wall);
+// o.dense: stones every second column (round a gothic castle the dead lie close)
+export function graveyard(plan, x0, z0, x1, z1, S, salt, o = {}) {
+  const T = plan.T, sp = o.dense ? 2 : 2 + Math.floor(H(x0, 171, z0, salt) * 2), stone = b('gravestone', S.wall);
   plan.op(x0, -64, z0, x1, 400, z1, c => c.cols(x0, z0, x1, z1, (x, z) => {
     if (c.wet(x, z)) return;
     const g = c.ground(x, z), edge = x === x0 || x === x1 || z === z0 || z === z1;

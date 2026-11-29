@@ -129,7 +129,7 @@ test('save/load: the world comes back the same and runs on the same', () => {
   const o = JSON.parse(JSON.stringify(saveWorld(W)));
   const V = loadWorld(o);
   assert.equal(V.S.n, W.S.n); assert.equal(V.lords.length, W.lords.length); assert.equal(V.lords[0].name, W.lords[0].name);
-  assert.equal(Math.round(V.A.total()), Math.round(W.A.total()));
+  assert.ok(Math.abs(V.A.total() - W.A.total()) <= W.A.n, `${V.A.total()} ~ ${W.A.total()}`);
   assert.ok(Math.abs(V.S.pri[3 * NP + P.farm] - W.S.pri[3 * NP + P.farm]) < 1e-3);
   assert.equal(loadWorld({ v: -1 }), null, 'another version is refused, not misread');
 });

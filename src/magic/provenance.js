@@ -25,6 +25,7 @@ import { makeEss, topEss } from './essence.js';
 import { CAP_EACH } from './whisper.js';
 import { materialOf, primaryClass } from '../materials.js';
 import { evilAt } from './polarity.js';
+import { forgePrice } from './forge.js';
 
 export const PROV = {
   STEP: 0.0025,                 // aspects are rounded to this so same-place drops still stack
@@ -132,6 +133,7 @@ export function carriedAspects(p) {
     const e = st && topEss(st); if (!e) continue;
     for (const k in e.a || {}) out[k] = (out[k] || 0) + e.a[k];
     if (e.o === 'cursed') cursed += 2; else if (e.o === 'haunted') cursed += 1;
+    cursed += forgePrice(e);   // dark forged power has its price (src/magic/forge.js)
   }
   return { a: out, cursed };
 }

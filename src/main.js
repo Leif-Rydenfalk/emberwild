@@ -54,6 +54,7 @@ import { Perf, FramePacer } from './perf.js';
 import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobile.js';   // mobile hook
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
+import './magic/forgesys.js';       // great furnaces: every kiln's tick, forge structures, empowered metal (src/magic/forge.js)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
 import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
 import { FirstPersonHand, itemKind, fpDepth } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
@@ -1455,32 +1456,7 @@ class Game {
     const prefix = this.world.dim + ':';
     for (const [k, be] of this.blockEntities) {
       if (BE_TICK[be.type] && k.startsWith(prefix)) { const [x, y, z] = k.slice(prefix.length).split(',').map(Number); if (this.world.loadedAt(x, z)) try { BE_TICK[be.type](this, be, x, y, z); } catch (e) { console.error(e); } continue; }
-      if (be.type !== 'kiln' || !k.startsWith(prefix)) continue;
-      const [x, y, z] = k.slice(prefix.length).split(',').map(Number);
-      if (!this.world.loadedAt(x, z, y)) continue;
-      const [inp0, fuel, out] = be.slots;
-      const src = smeltSource(inp0), inp = src?.st;   // a bundle of ores smelts its top ore (recipes.js smeltSource)
-      const res = inp && SMELT[inp.id];
-      const canOut = res && (!out || (out.n < 64 && joinsOutput(out, res)));   // essence and the forge's power travel through the kiln (src/magic/essence.js); different ones never merge
-      if (be.burn > 0) be.burn--;
-      if (be.burn === 0 && canOut && fuel && FUEL[fuel.id]) {
-        be.burn = be.burnMax = Math.round(FUEL[fuel.id] * 200);
-        if (fuel.id === B.lava_bucket) be.slots[1] = { id: B.bucket, n: 1 }; else { fuel.n--; if (!fuel.n) be.slots[1] = null; }
-      }
-      if (be.burn > 0 && canOut) {
-        if (++be.progress >= 200) {
-          be.progress = 0;
-          addSmelted(be, 2, res, inp);   // the top input item's own essence goes into its product
-          if (!src.take()) be.slots[0] = null;
-          be.made = (be.made || 0) + 1;
-          this.events.emit('smelt', res, 1);
-          be.xp = (be.xp || 0) + smeltXp(ITEMS[res]?.name);   // classic per-item XP, paid when the output is taken (ui.js kilnScreen)
-        }
-      } else be.progress = Math.max(0, be.progress - 2);
-      const lit = be.burn > 0, id = this.world.get(x, y, z);
-      if (lit && id === B.kiln) this.world.set(x, y, z, B.kiln_lit);
-      if (!lit && id === B.kiln_lit) this.world.set(x, y, z, B.kiln);
-      if (lit && Math.random() < 0.1) this.particles.spark(x + 0.5, y + 1, z + 0.5, 0x888888);
+      // kilns tick through BE_TICK.kiln (src/magic/forgesys.js: classic smelting, great furnaces)
     }
   }
 

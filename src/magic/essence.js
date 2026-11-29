@@ -208,12 +208,15 @@ export const essAspects = st => st?.ess?.a || st?.aura?.a || null;
 export function craftedEss(inputs, individual) {
   const xs = (inputs || []).filter(Boolean); if (!xs.length) return null;
   const es = xs.map(s => topEss(s));   // the item each input gives (its top)
-  if (!individual) { const f = es[0]; return f && es.every(e => sameEss(e, f)) ? makeEss(f.o, f.t, f.a, undefined, f) : null; }
+  if (!individual) { const f = es[0]; if (!(f && es.every(e => sameEss(e, f)))) return null; const e = makeEss(f.o, f.t, f.a, undefined, f); return f.fg || f.ch ? withForge(e || { v: ESS_V, o: f.o || 'made', t: f.t | 0, a: {} }, f) : e; }
   const a = {}; let any = null;
   for (const e of es) if (e?.a) { any = any ? stronger(any, e) : e; for (const k in e.a) a[k] = (a[k] || 0) + e.a[k] / es.length; }
   let p = 0; for (const e of es) p += (e?.p || 0) / es.length;
   return any || p > 0 ? makeEss(any?.o || 'made', any?.t || 0, a, undefined, { p }) : null;
 }
+
+// the forge record (src/magic/forge.js: grade fg, polarity pol, the chain ch) rides along where a record is rebuilt
+function withForge(e, f) { if (f.fg) e.fg = f.fg; if (typeof f.pol === 'number') e.pol = f.pol; if (Array.isArray(f.ch)) e.ch = f.ch; return e; }
 
 // ---- natural blocks: where they lie
 // ctx(game, x, y, z) -> { dim, surf, site, crystal, colossal }: cached per 16^3 region by NaturalContext

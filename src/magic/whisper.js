@@ -46,8 +46,11 @@ export function whisperOf(st) {
 // the power factors a stack's essence adds (ess.f from a strong process, src/magic/power.js; ess.k ability):
 // each >= 1 (never worse than classic) and <= 1 + POWER_MAX
 export const POWER_MAX = 0.25;
+// ess.L: the forge chain's stacked legend 0..1 (src/magic/forge.js), its own cap LEGEND_MAX on top
+export const LEGEND_MAX = 0.6;
 export function powerFactors(e) {
-  if (!e?.f && e?.k !== 'keen_sight') return null;
-  const c = v => Math.max(1, Math.min(1 + POWER_MAX, v || 1));
-  return { dur: c(e.f?.dur), spd: c((e.f?.spd || 1) * (e.k === 'keen_sight' ? 1.05 : 1)), dmg: c(e.f?.dmg) };
+  const ks = e?.k === 'keen_sight' || e?.k2 === 'keen_sight', L = Math.max(0, Math.min(1, e?.L || 0));
+  if (!e?.f && !ks && !(L > 0)) return null;
+  const c = v => Math.max(1, Math.min(1 + POWER_MAX, v || 1)), lx = 1 + LEGEND_MAX * L, ls = 1 + 0.6 * LEGEND_MAX * L;
+  return { dur: c(e.f?.dur) * lx, spd: c((e.f?.spd || 1) * (ks ? 1.05 : 1)) * ls, dmg: c(e.f?.dmg) * lx, tgh: +(3 * L).toFixed(2) };
 }

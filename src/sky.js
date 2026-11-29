@@ -442,12 +442,19 @@ float bay4(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
 void main(){
   vec3 d = normalize(vDir);
   float ca = 2.0 / (projectionMatrix[1][1] * SKY_PX);                 // cell angle: screen height / SKY_PX
-  float el = asin(clamp(d.y, -1.0, 1.0)), az = atan(d.z, d.x);
-  float ie = floor(el / ca), ec = (ie + 0.5) * ca;
-  float caz = 6.2832 / max(floor(6.2832 * max(cos(ec), 0.02) / ca), 1.0);   // a whole number of cells round each row: no seam
-  float ia = floor(az / caz), ac = (ia + 0.5) * caz;
-  vec3 dc = vec3(cos(ec) * cos(ac), sin(ec), cos(ec) * sin(ac));
-  ivec2 cell = ivec2(int(ia), int(ie));
+  // the grid: an equi-angular cube map anchored to the world (Leif 201805: "I like the pixelation but not the distortion",
+  // "spherical looking and circular pattern"). The old elevation rows x azimuth cells drew rings round the zenith; on a cube
+  // face every grid line (u or v constant) is a great circle, so it projects to a STRAIGHT line on screen. The spacing is
+  // equal in angle (atan of the face coordinate), an even number of cells per face, so the cells meet along the face edges.
+  vec3 a3 = abs(d); int fc; vec2 fu;
+  if (a3.y >= a3.x && a3.y >= a3.z) { fc = d.y > 0.0 ? 0 : 1; fu = d.xz / a3.y; }
+  else if (a3.x >= a3.z) { fc = d.x > 0.0 ? 2 : 3; fu = d.zy / a3.x; }
+  else { fc = d.z > 0.0 ? 4 : 5; fu = d.xy / a3.z; }
+  float cq = 1.5708 / (2.0 * max(floor(0.7854 / ca), 1.0));
+  vec2 ic = floor(atan(fu) / cq), uc = tan((ic + 0.5) * cq);
+  vec3 dc = normalize(fc == 0 ? vec3(uc.x, 1.0, uc.y) : fc == 1 ? vec3(uc.x, -1.0, uc.y) : fc == 2 ? vec3(1.0, uc.y, uc.x) : fc == 3 ? vec3(-1.0, uc.y, uc.x) : fc == 4 ? vec3(uc.x, uc.y, 1.0) : vec3(uc.x, uc.y, -1.0));
+  float ec = asin(clamp(dc.y, -1.0, 1.0)), ac = atan(dc.z, dc.x);
+  ivec2 cell = ivec2(ic) + ivec2(fc * 7, fc * 3);
   float th = bay4(cell);
   vec2 uv = vec2(ac / 6.2832 + 0.5, ec / 3.1416 + 0.5);
   vec3 c = texture2D(skyTex, uv).rgb;

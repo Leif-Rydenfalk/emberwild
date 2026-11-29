@@ -27,7 +27,7 @@ export function statDef(stack) {
   if (d.damage) v.damage = +(d.damage * (f.dmg ?? 1) * wf.dmg * (pf?.dmg ?? 1) * (idf?.dmg ?? 1)).toFixed(2);
   const base = d.enchantability ?? CLASSIC_ENCH(d);
   if (base) v.enchantability = Math.max(1, Math.round(inBand(base, (f.ench ?? 1) * wf.ench) * (idf?.ench ?? 1)));
-  if (d.armor) v.armor = Object.assign({}, d.armor, { toughness: +((d.armor.toughness || 0) + (f.tough || 0)).toFixed(2) });
+  if (d.armor) v.armor = Object.assign({}, d.armor, { toughness: +((d.armor.toughness || 0) + (f.tough || 0) + (pf?.tgh || 0)).toFixed(2) });   // forge legend: toughness
   v.matAspects = m?.asp || {};
   if (wa) v.placeAspects = wa;
   views.set(stack, { m, wa, es, v });

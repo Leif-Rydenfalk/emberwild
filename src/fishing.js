@@ -282,7 +282,7 @@ function makeMesh(game) {
   return { g, line };
 }
 function dropMesh(game, b) { if (b?.mesh) { game.scene.remove(b.mesh.g); game.scene.remove(b.mesh.line); b.mesh.line.geometry.dispose?.(); } }
-function discard(game, b) { dropMesh(game, b); if (bob === b) bob = null; }
+function discard(game, b) { dropMesh(game, b); if (bob === b) bob = null; if (game.bobber === b) game.bobber = null; }
 const jungleAt = (game, x, z) => { try { return /rainforest|bamboo|jungle/.test(climateAt(game, x, z).biome || ''); } catch { return false; } };
 
 export function cast(game, stack) {
@@ -291,7 +291,7 @@ export function cast(game, stack) {
   const b = new Bobber(t.x, t.y, t.z, t.vx, t.vy, t.vz, { lure: stack?.ench?.lurecall || stack?.ench?.lure || 0 });
   b.luck = (stack?.ench?.deepluck || stack?.ench?.luck || 0) + (p.fx?.luck?.() || 0); b.dim = game.world.dim;
   try { b.mesh = makeMesh(game); } catch { b.mesh = null; }
-  bob = b; game.audio?.play?.('whoosh');   // the throw
+  bob = b; game.bobber = b; game.audio?.play?.('whoosh');   // the throw (game.bobber: the live hook, for tools and shots)
   return b;
 }
 function wearRod(p, n) {

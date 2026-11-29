@@ -103,7 +103,7 @@ export function saveWorld(W) {
   return {
     v: WORLD_VERSION, mv: MODEL_VERSION, seed: W.seed, spawn: W.spawn, hour: W.hour,
     S: W.S.save(), R: W.R.save(), C: W.C.save(), A: W.A.save(),
-    lords: W.lords.map(l => ({ id: l.id, risen: l.risen, fallen: l.fallen, banished: l.banished, fell: l.fell, wrath: l.wrath, deeds: l.deeds, muster: Math.round(l.muster), war: l.war, rest: l.rest, won: l.won, lost: l.lost, sid: l.sid, lieutenants: l.lieutenants.map(x => x.alive) })),
+    lords: W.lords.map(l => ({ id: l.id, seat: { x: l.seat.x, z: l.seat.z, site: l.seat.site || null }, risen: l.risen, fallen: l.fallen, banished: l.banished, fell: l.fell, wrath: l.wrath, deeds: l.deeds, muster: Math.round(l.muster), war: l.war, rest: l.rest, won: l.won, lost: l.lost, sid: l.sid, lieutenants: l.lieutenants.map(x => x.alive) })),
     nextLordAt: W.nextLordAt, beacons: W.beacons, banished: W.banished,
     laws: W.laws, jobs: W.jobs, posts: W.posts, scouts: W.scouts, nextJob: W.nextJob || 0, nextCaravan: W.nextCaravan || 0,
   };
@@ -119,7 +119,7 @@ export function loadWorld(o) {
   return finishLoad(W, o);
 }
 function finishLoad(W, o) {
-  W.lords = (o.lords || []).map(s => { const l = makeWarlord(W.seed, s.id, W.spawn); Object.assign(l, { risen: s.risen, fallen: s.fallen, banished: s.banished, fell: s.fell, wrath: s.wrath || 0, deeds: s.deeds || [], muster: s.muster || 0, war: s.war || null, rest: s.rest || 0, won: s.won || 0, lost: s.lost || 0, sid: s.sid }); (s.lieutenants || []).forEach((a, k) => { if (l.lieutenants[k]) l.lieutenants[k].alive = a; }); return l; });
+  W.lords = (o.lords || []).map(s => { const l = makeWarlord(W.seed, s.id, W.spawn); if (s.seat) Object.assign(l.seat, s.seat); Object.assign(l, { risen: s.risen, fallen: s.fallen, banished: s.banished, fell: s.fell, wrath: s.wrath || 0, deeds: s.deeds || [], muster: s.muster || 0, war: s.war || null, rest: s.rest || 0, won: s.won || 0, lost: s.lost || 0, sid: s.sid }); (s.lieutenants || []).forEach((a, k) => { if (l.lieutenants[k]) l.lieutenants[k].alive = a; }); return l; });
   W.beacons = Array.isArray(o.beacons) && o.beacons.length ? o.beacons : makeBeacons(W.seed, W.spawn);
   W.G = Grid.of(W.S);
   W.wardAt = (x, z) => wardAt(W, x, z);

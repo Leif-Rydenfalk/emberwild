@@ -53,7 +53,7 @@ export function kilnTick(be, station, opt = {}) {
   const need = F ? opt.need?.(F, base) ?? base : base;
   if (F) be.need = need; else delete be.need;
   const [inp0, f, out] = be.slots;
-  const src = inp0 ? (opt.source ? opt.source(inp0) : { st: inp0, take() { inp0.n--; return inp0.n > 0; } }) : null, inp = src?.st || null;
+  const src = inp0 ? (opt.source?.(inp0) || (Array.isArray(inp0.items) ? null : { st: inp0, take() { inp0.n--; return inp0.n > 0; } })) : null, inp = src?.st || null;   // a bundle smelts its top ore
   let res = inp ? recipeFor(station, inp.id, opt.smelt) : null, count = 1;
   if (res === null && inp && F && opt.great) { const g = opt.great(inp.id, F.tier); if (g) { res = g.out; count = g.n; } }
   // essence travels through the station (src/magic/essence.js); similar things always bundle in the output slot

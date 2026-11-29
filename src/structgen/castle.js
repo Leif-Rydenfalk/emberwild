@@ -496,27 +496,32 @@ export function planCastle(site, T, seed) {
     const outer = E ? E.r - 2 : (site.foot ?? site.r + 26) - 4, inner = site.r + 2;
     if (outer - inner >= 10) {
       const [gdx, gdz] = DIRS[gateDir];
-      if (gothic) try { gothicSurrounds(plan, site, T, { P, GM, rng: rng.sub(91), OUT, cragPad, living, dark, blocked: E ? blocked : () => false, occ, sev }); } catch (e) { plan.gothicError = String(e && e.message || e); }
       try { settleAround(plan, site, T, seed, { P, story, cls: 'castle', inner, outer, living: !!living, gateDir, gate: [cx + gdx * (inner + 2), cz + gdz * (inner + 2)], blocked: E ? blocked : null, occ, evil: dark || site.state === 'occupied', surf, budget: E ? 0.8 : 1, gothic }); } catch (e) { plan.settlementError = String(e && e.message || e); }
+      if (gothic) try { gothicSurrounds(plan, site, T, { P, GM, rng: rng.sub(91), OUT, cragPad, living, dark, blocked: E ? blocked : () => false, occ, sev }); } catch (e) { plan.gothicError = String(e && e.message || e); }
     }
   }
   return plan;
 }
 
 // gothic surroundings (gothic.js): lone watch spires on rock needles out on the ground round the crag, and a dark wood of
-// tall pines (dead gnarled trees round a dark castle) on the slopes below it. Planned before the settlement ring so the
-// farms and lanes keep off them (their boxes go into occ); never on the ramp, the estate's places or its plots.
+// tall pines (dead gnarled trees round a dark castle) on the slopes below it. Planned after the settlement ring, filling
+// what it left: never on its places (plan.settlement.spots), its lanes or its wall, the ramp, the estate's places or plots.
+// (Planned first, the wood took the ring's room and a castle could lose its stable: test/settlements.test.mjs, castle 503.)
 function gothicSurrounds(plan, site, T, o) {
   const { P, GM, rng, OUT, cragPad, living, dark, blocked, occ } = o, cx = site.x, cz = site.z;
   const half = Math.max(OUT.x1 - cx, cx - OUT.x0, OUT.z1 - cz, cz - OUT.z0), ramp = new Set((plan.ramp || []).map(([x, z]) => (x >> 2) + ',' + (z >> 2)));
   const nearRamp = (x, z) => { for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) if (ramp.has(((x >> 2) + a) + ',' + ((z >> 2) + b2))) return true; return false; };
   const wet = (x, z) => T.water(x, z) > T.ground(x, z);
+  // the settlement ring's room: its places (circle + 3), its lanes (3 either side) and its wall ring
+  const St = plan.settlement || {}, spots = St.spots || [], segs = St.laneSegs || [], wallR = St.wallR || 0;
+  const segD = (x, z, [ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, L = dx * dx + dz * dz, t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / L)) : 0; return Math.hypot(x - ax - dx * t, z - az - dz * t); };
+  const settled = (x, z, r) => spots.some(([a, b2, q]) => Math.hypot(a - x, b2 - z) < q + r + 3) || segs.some(g => segD(x, z, g) < r + 3) || (wallR && Math.abs(Math.hypot(x - cx, z - cz) - wallR) < r + 3);
   // watch spires: 1-3, each on its own needle of rock 10-24 out from the crag's foot
   const nW = rng.int(1, 3), a0 = rng.f() * 6.283;
   for (let k = 0; k < nW; k++) {
     const a = a0 + k * 6.283 / nW + rng.range(-0.4, 0.4), d = half + cragPad + rng.int(16, 30), x = Math.round(cx + Math.cos(a) * d), z = Math.round(cz + Math.sin(a) * d);
     const bb = box(x - 6, T.ground(x, z) - 4, z - 6, x + 6, T.ground(x, z) + 60, z + 6);
-    if (wet(x, z) || nearRamp(x, z) || blocked(x, z, 6) || !occ.test(bb)) continue;
+    if (wet(x, z) || nearRamp(x, z) || blocked(x, z, 6) || settled(x, z, 6) || !occ.test(bb)) continue;
     occ.add(bb, 'watch_spire');
     needleRock(plan, { x, z, rr: rng.int(2, 3), rh: rng.int(8, 18), h: rng.int(12, 20), P, M: GM, seed: P.seed + 900 + k, T, lit: living || dark, banner: living ? P.banner(true) : 0 });
   }
@@ -525,7 +530,7 @@ function gothicSurrounds(plan, site, T, o) {
   for (let i = 0; i < 900 && list.length < 120; i++) {
     const a = rng.f() * 6.283, d = r0 + Math.pow(rng.f(), 1.4) * (r1 - r0), x = Math.round(cx + Math.cos(a) * d), z = Math.round(cz + Math.sin(a) * d);
     if (H(x >> 4, 1, z >> 4, P.seed + 5) < 0.35) continue;              // glades between the clumps
-    if (wet(x, z) || nearRamp(x, z) || blocked(x, z, 3)) continue;
+    if (wet(x, z) || nearRamp(x, z) || blocked(x, z, 3) || settled(x, z, 2)) continue;
     const tb = box(x - 2, T.ground(x, z), z - 2, x + 2, T.ground(x, z) + 20, z + 2);
     if (!occ.test(tb, 1)) continue;
     if (list.some(([px, pz]) => Math.abs(px - x) < 4 && Math.abs(pz - z) < 4)) continue;

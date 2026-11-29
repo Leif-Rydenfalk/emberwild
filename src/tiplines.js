@@ -13,6 +13,7 @@ import { itemLore } from './lore/voice.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
 import { identityLines } from './magic/identity.js';
+import { forgeLines } from './magic/forge.js';
 import { stageOf, shelfLife, STAGES, STAGE_TINT } from './magic/freshness.js';
 import { ASPECTS } from './magic/aspects.js';
 import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
@@ -150,6 +151,7 @@ export function loreLines(st, d) {
     if (v) L.push({ text: `“${v}”`, color: NOTE, dim: true, cls: 'lore' });
     else if (k && !d.tool && !d.armor) L.push({ text: `“${k[1]}”`, color: NOTE, dim: true, cls: 'lore' });
   }
+  L.push(...forgeLines(st.ess));   // where each step of a forged thing happened (src/magic/forge.js)
   if (st.cench) L.push({ text: '✧ enchanted where it was made', color: '#d8b0ff', dim: true });
   if (Array.isArray(st.books) && d.name === 'bookshelf') L.push({ text: st.books.length ? `▤ holds ${st.books.length} book${st.books.length > 1 ? 's' : ''} of its own` : '▤ empty', color: NOTE, dim: true });
   return L;

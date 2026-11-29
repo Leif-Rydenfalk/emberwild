@@ -158,11 +158,12 @@ const GRADE = {
     tBloom: { value: null }, bloomOn: { value: 0 }, bloomTs: { value: new THREE.Vector2(1, 1) }, rays: { value: 12 },   // bloomTs: the glow's texel size (Glow.texel)
     portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
     uwT: { value: 0 }, drip: { value: 0 }, dripSeed: { value: 0 },   // water builder: eased under-water amount; drops running down the lens after surfacing (0..1, decays)
+    pxOn: { value: 1 },   // the shared pixel-art filter (pxArt below); ?pxpost=0 turns it off
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 bloomTs; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
-uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK;
+uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK, pxOn;
 uniform vec3 sunTint, warm, cool, wb;
 ${BICUBIC_GLSL}
 varying vec2 vUv;
@@ -188,6 +189,34 @@ vec2 waterLens(vec2 uv, inout float hl){
   return uv;
 }
 ${TONE_GLSL}
+// THE SHARED PIXEL-ART FILTER (Leif 2026-11-29 ~20:45: "all LOD stuff and mountains should be rendered with a similar or the
+// same pixel-art filter effect as the sky is. And the water too. And particles. It makes it look like vibrant visuals").
+// A screen-space filter on the already rendered image, never on textures. The scene target's ALPHA is the mask: 1 = crisp
+// (near solid blocks, entities, the hand, the sky, which has its own grid), 0 = pixel art. Opaque and cutout chunk faces,
+// grass, leaves and the sky write 1; the far view's composite (lod.js farQuad), the water (world.js mats.water), the
+// particles (particles.js) and rain (rain.js) multiply it by (1 - their coverage), so a pixel is masked by how much of it
+// they cover. Each masked pixel takes the average of the masked real pixels of its 2 x 2 block (an area filter: the
+// anti-aliasing; the far view arrives already averaged and temporally stabilised, 4 x 4 beyond 700 blocks, lod/fartaa.js),
+// then the sky's character (sky.js SKY_DOME_F): light in quarter-stop bands of the exposed image with a 4 x 4 ordered dither
+// keyed to the big pixel, and a little extra colour. Crisp edges, one flat colour per big pixel.
+float pxBay(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
+  return (float(i == 0 ? 0 : i == 1 ? 8 : i == 2 ? 2 : i == 3 ? 10 : i == 4 ? 12 : i == 5 ? 4 : i == 6 ? 14 : i == 7 ? 6 : i == 8 ? 3 : i == 9 ? 11 : i == 10 ? 1 : i == 11 ? 9 : i == 12 ? 15 : i == 13 ? 7 : i == 14 ? 13 : 5) + 0.5) / 16.0; }
+vec3 pxArt(vec3 c, vec2 uv){
+  ivec2 sz = textureSize(tDiffuse, 0), p = clamp(ivec2(uv * vec2(sz)), ivec2(0), sz - 1);
+  float m = 1.0 - clamp(texelFetch(tDiffuse, p, 0).a, 0.0, 1.0);
+  if (m < 0.004) return c;
+  ivec2 b = (p / 2) * 2; vec3 acc = vec3(0.0); float ws = 0.0;
+  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+    vec4 q = texelFetch(tDiffuse, min(b + ivec2(i, j), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
+    acc += max(q.rgb, vec3(0.0)) * w; ws += w;
+  }
+  vec3 a = acc / max(ws, 1e-4);
+  float l = dot(a, vec3(0.299, 0.587, 0.114));
+  a = max(mix(vec3(l), a, 1.1), vec3(0.0));                                           // vibrant: a little more colour
+  float L = log2(max(l * exposure, 1e-6));
+  a *= exp2(floor(L * 4.0 + pxBay(b / 2)) * 0.25 - L);                                  // quarter-stop bands, dithered (= the sky)
+  return mix(c, a, m);
+}
 void main(){
   // portal travel (portalT > 0): the picture twists toward the centre and ripples outward, the colour channels pull
   // apart a little, and a violet veil closes in from the edges; all of it eases in and out with portalT
@@ -207,6 +236,7 @@ void main(){
     c = fr > 1e-5 ? vec3(texture2D(tDiffuse, vUv - e * fr).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv + e * fr).b) : texture2D(tDiffuse, vUv).rgb;
   }
   else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
+  if (pxOn > 0.5) c = pxArt(c, suv);                       // far view, water, particles as pixel art (alpha mask)
   if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, suv, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
@@ -291,6 +321,7 @@ export class Post {
     // pixel art like the sky"): the scene target is single-sampled; the far view is pixel art at half resolution (lod.js
     // renderFar). 4x MSAA cost 4 colour + depth samples a pixel, a resolve, and the water copy's MSAA blit every frame
     this.setMSAA(composer, 0);
+    this.u.pxOn.value = /[?&]pxpost=0(&|$)/.test(globalThis.location?.search || '') ? 0 : 1;
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
     this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
     this.biome = { wb: [1, 1, 1], sat: 1, con: 1, exp: 1 };   // eased biome palette (update)

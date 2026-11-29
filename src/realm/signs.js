@@ -16,7 +16,7 @@
 // Entities made here carry e.realm* fields and are never saved (persist false); the model holds the truth.
 import { AI } from '../registry.js';
 import { MOBS } from '../entities.js';
-import { BY_NAME as B } from '../blocks.js';
+import { BY_NAME as B, BLOCKS } from '../blocks.js';
 import { R, onRealm, nameOf, pledgedSet } from './state.js';
 import { FLAG } from './model.js';
 import { ST, KINDS, materializePlan } from './armies.js';
@@ -48,7 +48,8 @@ function ground(w, x, z, y0 = 80) {
   x = Math.floor(x); z = Math.floor(z);
   if (!w?.loadedAt?.(x, z)) return null;
   const y = w.top(x, z, Math.min(255, (y0 | 0) + 40));
-  if (!(y > 0) || w.get(x, y + 1, z) !== 0 || w.get(x, y + 2, z) !== 0) return null;
+  const open = b => b === 0 || (b > 0 && !BLOCKS[b]?.solid && !BLOCKS[b]?.liquid);     // grass, flowers, snow: room to stand
+  if (!(y > 0) || !open(w.get(x, y + 1, z)) || !open(w.get(x, y + 2, z))) return null;
   return [x + 0.5, y + 1, z + 0.5];
 }
 function spotNear(w, x, z, y0, rmin, rmax, rand = Math.random) {

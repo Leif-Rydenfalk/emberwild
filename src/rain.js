@@ -55,7 +55,8 @@ export class Rain {
     const wu = game.world.uniforms;
     this.u = { time: wu.time, windX: { value: 0.5 }, windZ: { value: 0.3 }, top: { value: 0 }, camC: { value: new THREE.Vector3() }, hmap: { value: this.htex }, hmOrigin: { value: new THREE.Vector2() },
       skyLight: wu.skyLight, ambient: wu.ambient, alpha: { value: 0.35 }, exposure: wu.exposure, toneInline: wu.toneInline };
-    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: V, fragmentShader: F, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    this.mesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: V, fragmentShader: F, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));   // rain is pixel art too (post.js pxArt mask)
     this.mesh.frustumCulled = false; this.mesh.renderOrder = 3; this.mesh.name = 'rain'; game.scene.add(this.mesh);
     this.row = 0; this.org = [1e9, 1e9];
   }

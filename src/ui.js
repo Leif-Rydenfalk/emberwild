@@ -1805,12 +1805,12 @@ export class UI {
     // fuel left as a flame that burns down, cooking as an arrow that fills; both glow while the kiln works
     const gauges = () => {
       if ((slots[2]?.n || 0) > had) had = slots[2].n;
-      const f = k.burnMax ? Math.max(0, Math.min(1, k.burn / k.burnMax)) : 0, pr = Math.max(0, Math.min(1, k.progress / 200));
+      const f = k.burnMax ? Math.max(0, Math.min(1, k.burn / k.burnMax)) : 0, pr = Math.max(0, Math.min(1, k.progress / (k.need || 200)));   // a great furnace needs less (src/magic/forge.js)
       flame.style.setProperty('--f', f); prog.style.setProperty('--p', pr);
       flame.classList.toggle('lit', f > 0); prog.classList.toggle('lit', pr > 0);
     };
     redraws.push(inG.redraw, fuelG.redraw, outG.redraw, gauges);
-    panel.append($('div', 'label', 'Kiln'), mid, this.playerInvSection(redraws));
+    panel.append($('div', 'label', k.forge?.nm || 'Kiln'), mid, this.playerInvSection(redraws));   // a forge names itself (Forge, Great furnace, Hellforge ...)
     const scr = this.show(panel);
     this.attachRecipeBook(scr, smeltEntries(), { station: () => slots, apply: (e) => { this.fillFrom(e, slots, 0, 1); scr.redraw?.(); } });   // smelting: click puts the input in
     scr.redraw = () => redraws.forEach(f => f());
@@ -1860,6 +1860,8 @@ export class UI {
         b.onclick = () => {
           if (!can || !slots[0]) return;
           slots[0] = applyOffer(slots[0], o, BY_NAME.enchanted_book);
+          // the last step of the forge chain: a strong thing enchanted in a place of power (src/magic/forge.js)
+          if (hit && SERVICES.forge?.enchantStep) try { const pl = SERVICES.power?.at?.(g, hit.x + 0.5, hit.y + 1, hit.z + 0.5, p), fp = enchantFieldAt(g, hit.x, hit.y + 1, hit.z)?.power || 0; SERVICES.forge.enchantStep(slots[0], fp, pl, k2 => ENCH_BY_KEY[k2]?.max || 1, g.enchantSeed); } catch (e) { console.error(e); }
           if (p.mode !== 'creative') { p.spendLevels ? p.spendLevels(o.cost) : (p.level -= o.cost); slots[1].n -= o.cost; if (!slots[1].n) slots[1] = null; }
           g.enchantSeed = nextSeed(g.enchantSeed);
           for (const ek in slots[0].ench) p.knownEnch?.add(ek);

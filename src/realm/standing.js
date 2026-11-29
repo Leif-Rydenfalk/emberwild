@@ -29,7 +29,7 @@
 //       'kingdom'  { pkey, pledged }                     enough have pledged: a kingdom exists (never announced)
 //   pledged(g, sid, pkey?) -> bool;  pledges(g, pkey?) -> [sid];  kingdomOf(g, pkey?) -> null | { at, pledged }
 //   realmDev(g, pkey?) -> a plain snapshot of everything (tests, devtools)
-// State lives in RS and is saved by the realm system (src/realm/index.js) in meta.systems.realm. Settlement keys are
+// State lives in RS and is saved by the world_sim system (src/realm/index.js) in meta.systems.world_sim. Settlement keys are
 // 's:<i>', i the settlement's index in the world model (src/realm/model.js); a villagers settlement id ('set:..') maps
 // to it through HOOK.simOf.
 import { hash3 } from '../noise.js';

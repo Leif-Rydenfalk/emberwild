@@ -439,7 +439,7 @@ function kilnScreen(station, glyph) {
     const flame = bar('alc-bar', '#ff8a30'), prog = bar('alc-hbar', '#e8e8e8');
     const col = el('div', 'alc-col'); col.append(inG, flame, fuelG);
     const body = el('div', 'alc-row'); body.append(col, prog, outG);
-    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, () => { flame.set(be.burnMax ? be.burn / be.burnMax : 0); prog.set(be.progress / CK.FAST_TICKS); });
+    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, () => { flame.set(be.burnMax ? be.burn / be.burnMax : 0); prog.set(be.progress / (be.need || CK.FAST_TICKS)); });
     const scr = screenShell(ui, glyph, body, redraws, (arr, i) => {
       const st = arr[i]; let l;
       if (arr === s) { l = ui.moveInto(st, p.inv, 0, 36); if (i === 2 && !l) { const xp = CK.takeXp(be); if (xp) (game.xpOrbs ? game.xpOrbs(xp) : p.addXp(xp)); } }

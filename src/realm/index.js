@@ -65,6 +65,7 @@ function ensure(g) {
   bind(W);
   listen(g);
   if (!W.deep) deepCities(g, W);
+  W.lords.forEach((l, k) => { if (!l.seat.site) seatOnCastle(g, W, k); });
   R.ready = true;
   return W;
 }
@@ -128,6 +129,32 @@ export function refineNear(g, x, z, budget = 1) {
   return done;
 }
 
+// a risen warlord takes a real stronghold near where the model put him: a castle of the generator's landmark grid
+// (an occupied or fallen one first), so his seat is a place you can find, see and storm
+export function seatOnCastle(g, W, k, cells = 2) {
+  const l = W.lords[k], st = g.gen?.st; if (!l || l.seat.site || !st?._cell) return false;
+  const gx0 = Math.floor(l.seat.x / GEN.cell), gz0 = Math.floor(l.seat.z / GEN.cell), list = [];
+  for (let dx = -cells; dx <= cells; dx++) for (let dz = -cells; dz <= cells; dz++) list.push([gx0 + dx, gz0 + dz]);
+  let best = null, bs = -Infinity;
+  const step = () => {
+    for (let n = 0; n < 2 && list.length; n++) {
+      const [gx, gz] = list.shift(); let s = null; try { s = st._cell('landmark', gx, gz); } catch { s = null; }
+      if (!s || s.kind !== 'castle') continue;
+      const sc = (s.state === 'occupied' ? 3 : s.state === 'fallen' ? 2 : 0) + (s.size === 'huge' ? 1 : s.size === 'large' ? 0.5 : 0) - Math.hypot(s.x - l.seat.x, s.z - l.seat.z) / 1500;
+      if (sc > bs) { bs = sc; best = s; }
+    }
+    if (list.length) { if (g.idle) g.idle(step, 'realm-seat-' + k); else step(); return; }
+    if (!best || R.W !== W) return;
+    const dx = best.x - l.seat.x, dz = best.z - l.seat.z;
+    l.seat.x = best.x; l.seat.z = best.z; l.seat.site = best.id ?? true; l.domain.x = best.x; l.domain.z = best.z;
+    if (l.sid >= 0) { W.S.x[l.sid] = best.x; W.S.z[l.sid] = best.z; W.S.y[l.sid] = best.y || 0; W.S.flags[l.sid] |= FLAG.real; }
+    const A = W.A; for (let a = 0; a < A.n; a++) if (A.alive[a] && A.owner[a] === k && A.camp[a] === l.sid && A.state[a] === 6) { A.x[a] += dx; A.z[a] += dz; }
+    rebuildGrid(W); R.dirty = true;
+  };
+  if (g.idle) g.idle(step, 'realm-seat-' + k); else step();
+  return true;
+}
+
 // ---------- deeds from the game ----------
 function listen(g) {
   if (!g.events?.on || R.listeners.has(g.events)) return;
@@ -156,6 +183,7 @@ function onHour(g) {
     if (REALM_LIVE.quiet.has(e.t) && !(p && e.i !== undefined && Math.hypot(W.S.x[e.i] - p.x, W.S.z[e.i] - p.z) < 600)) continue;
     g.events?.emit?.('realm', e.t, e);
   }
+  for (const e of ev) if (e.t === 'rise') seatOnCastle(g, W, e.lord);
   emitRealm('hour', ev);
   if (ev.some(e => e.t === 'fall' || e.t === 'beacon' || e.t === 'dawn' || e.t === 'levy' || e.t === 'rise')) R.dirty = true;
   // the realm's own answers: obedience feeds power back; pleas from the threatened; tribute to the realm
@@ -190,6 +218,7 @@ export const realmSystem = system({
     R.game = g;
     const W = ensure(g); if (!W) return;
     if (!g.realm) g.realm = realmApi(g);
+    listen(g);
     const t = g.ticks | 0;
     if (R.base === null) R.base = W.hour - gameHour(g);
     // after a long absence (or a sleep) the model catches up coarsely; then one phase a tick

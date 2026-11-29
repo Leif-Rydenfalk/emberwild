@@ -97,13 +97,14 @@ export function settleAround(plan, site, T, seed, o) {
   // statues at the way in (royal and good castles, the dark's monoliths at the outpost gate)
   if ((S.royal || S.evil || cls === 'castle') && budget > 0.4) { for (const s of [-1, 1]) { const px = gate[0] + (gateDir < 2 ? 0 : s * 4) + (gateDir < 2 ? [1, -1][gateDir] * 5 : 0), pz = gate[1] + (gateDir < 2 ? s * 4 : [1, 1, 1, -1][gateDir] * 5); if (!wet(px, pz) && (!o.blocked || !o.blocked(px, pz, 2))) { statue(plan, px, pz, S, S.evil ? (s < 0 ? 'monolith' : 'gargoyle') : S.royal ? (s < 0 ? 'king' : 'knight') : 'knight', gateDir, salt + 81 + s); taken.push([px, pz, 2]); } } }
   // ---- the graveyard beyond the fields (nearly always round a gothic castle: they keep their dead close) ----
-  if (budget > 0.5 && rng.chance(S.evil || o.gothic ? 0.92 : 0.6)) { const at = pick(5, c => c.d * 0.3 - slope(c.x, c.z, 4) * 3); if (at) { graveyard(plan, at.x - 4, at.z - 3, at.x + 4, at.z + 3, S, salt + 91); add('graveyard', at); } }
+  if (budget > 0.5 && rng.chance(S.evil || o.gothic ? 0.92 : 0.6)) { const at = pick(5, c => c.d * 0.3 - slope(c.x, c.z, 4) * 3); if (at) { graveyard(plan, at.x - 4, at.z - 3, at.x + 4, at.z + 3, S, salt + 91, { dense: !!o.gothic }); add('graveyard', at); } }
   // ---- a well on the way, an orchard of trees, hedgerows along the fields ----
   if (!marketAt) { const at = pick(2, c => -Math.abs(c.d - (inner + band * 0.4))); if (at) { wellInfinite(plan, at.x, at.z, gy(at.x, at.z), S, salt + 101); add('well', at); } }
   if (!S.evil && budget > 0.5) { const at = pick(6, c => c.d * 0.2 - slope(c.x, c.z, 5) * 2); if (at) { for (let a = -4; a <= 4; a += 4) for (let b2 = -4; b2 <= 4; b2 += 4) if (H(a, 2, b2, salt + at.x) < 0.85) tree(plan, at.x + a, at.z + b2, S, salt + 111, 'fruit'); add('orchard', at); } }
   for (const p of places) if (p.type === 'farm' && S.hedge && rng.chance(0.6)) { const [x0, z0, x1, z1] = p.box; hedge(plan, [[x0 - 2, z0 - 2], [x1 + 2, z0 - 2], [x1 + 2, z1 + 2]], S, salt + 121 + p.x, { gapEvery: 9 }); }
   // ---- lanes: every place to the gate (or to the nearest earlier lane point), lamps along the way in; a bridge where the way crosses water ----
   const lanePts = [gate.slice()];
+  const laneSegs = [];   // the lanes as segments (plan.settlement.laneSegs: the gothic wood, castle.js, keeps off them)
   const sorted = taken.slice().sort((p, q) => Math.hypot(p[0] - gate[0], p[1] - gate[1]) - Math.hypot(q[0] - gate[0], q[1] - gate[1]));
   for (const [px, pz, pr] of sorted) {
     let best = gate, bd = 1e9; for (const q of lanePts) { const d = Math.hypot(q[0] - px, q[1] - pz); if (d < bd) { bd = d; best = q; } }
@@ -112,6 +113,7 @@ export function settleAround(plan, site, T, seed, o) {
     // water between? a bridge spans it, the lane meets the bridge at both banks
     let wetOn = 0; const n = Math.ceil(bd); for (let t = 0; t <= n; t++) { const x = Math.round(a[0] + (b2[0] - a[0]) * t / n), z = Math.round(a[1] + (b2[1] - a[1]) * t / n); if (wet(x, z)) wetOn++; }
     if (wetOn >= 2 && wetOn <= 14) bridge(plan, a[0], a[1], b2[0], b2[1], S, salt + 131);
+    laneSegs.push([a[0], a[1], b2[0], b2[1]]);
     lane(plan, a, b2, S, salt + 141 + px, { lampEvery: S.lamp && (S.royal || cls === 'castle') ? 9 : 0, wide: S.royal ? 2 : 1 });
     lanePts.push(a);
     void pr;
@@ -120,8 +122,9 @@ export function settleAround(plan, site, T, seed, o) {
   if (S.lamp) for (const s of [-1, 1]) lampPost(plan, gate[0] + (gateDir < 2 ? 0 : s * 3), gate[1] + (gateDir < 2 ? s * 3 : 0), S, salt + 151, { variant: S.royal ? 2 : 1, dir: gateDir });
   if (!S.evil && !S.peasant) bench(plan, gate[0] + (gateDir < 2 ? [2, -2][gateDir] : 2), gate[1] + (gateDir < 2 ? 2 : [0, 0, 2, -2][gateDir]), gateDir ^ 1, S, salt);
   // ---- the enclosure (by class and chance) with gates where the lanes leave ----
-  const wallR = outer - 3;
+  const wallR = outer - 3; let walled = false;
   if (o.wall ?? (cls === 'outpost' || (cls === 'castle' && rng.chance(0.5)) || (cls === 'manor' && rng.chance(0.6)) || (cls === 'village' && rng.chance(0.3)))) {
+    walled = true;
     const gaps = [Math.atan2(gate[1] - cz, gate[0] - cx) + Math.PI];   // the far side opens toward the land beyond
     for (const p of places) if (p.type === 'farm' || p.type === 'mine') gaps.push(Math.atan2(p.z - cz, p.x - cx));
     enclosure(plan, cx, cz, wallR, S, salt + 161, gaps.slice(0, 3), { gapW: 0.1 });
@@ -131,7 +134,7 @@ export function settleAround(plan, site, T, seed, o) {
   // ---- secret ways between the cellars (secret.js): hidden doors behind paintings, a hidden armoury or hoard, an escape shaft ----
   if (cls !== 'outpost' && cls !== 'ruin' && (plan.cellars || []).length >= 2) { try { secretWays(plan, P, story || { living, flags: {} }, rng.sub(99), { cx, cz, outer, max: cls === 'castle' ? 2 : 1, living }); } catch (e) { plan.secretError = String(e && e.message || e); } }
   let reach = 0; for (let i = op0; i < plan.ops.length; i++) { const q = plan.ops[i]; reach = Math.max(reach, Math.abs(q.x0 - cx), Math.abs(q.x1 - cx), Math.abs(q.z0 - cz), Math.abs(q.z1 - cz)); }
-  plan.settlement = { style: styleName, cls, inner, outer, gate, places: places.map(p => ({ type: p.type, x: p.x, z: p.z, animal: p.animal, horses: p.horses, adit: p.adit })), lanes: lanePts.length - 1, taken: taken.length, reach, ops: plan.ops.length - op0, ms: +((typeof performance !== 'undefined' ? performance.now() : 0) - t0).toFixed(1) };
+  plan.settlement = { style: styleName, cls, inner, outer, gate, places: places.map(p => ({ type: p.type, x: p.x, z: p.z, animal: p.animal, horses: p.horses, adit: p.adit })), lanes: lanePts.length - 1, taken: taken.length, spots: taken.map(t => t.slice()), laneSegs, wallR: walled ? wallR : 0, reach, ops: plan.ops.length - op0, ms: +((typeof performance !== 'undefined' ? performance.now() : 0) - t0).toFixed(1) };
   // the economy record: the town system (src/villagers) reads buildings with role, box and door
   if (site.town && site.town.buildings) for (const p of places) if (p.rec) site.town.buildings.push({ role: p.rec.role || p.type, box: [p.rec.x0, p.rec.y, p.rec.z0, p.rec.x1, p.rec.y + 8, p.rec.z1], door: [p.rec.door, p.rec.doorAt || null] });
   return plan.settlement;

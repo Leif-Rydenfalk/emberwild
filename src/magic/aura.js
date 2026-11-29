@@ -129,6 +129,7 @@ HOOKS.craft.push((st, inputs) => {
   const P = chainP(pr.s, inputPower(inputs));
   const before = JSON.stringify([st.ess, st.ench]);
   if (P > 0) rollOutcome(st, P, { around: pr.around, field: f, aspects: { ...f.asp, ...(st.ess?.a || {}) } }, craftSeed(inputs, Math.floor((G.ticks | 0) / 6000)));
+  try { SERVICES.forge?.craftStep?.(st, inputs, P, SERVICES.power?.at?.(G, p.pos.x, p.pos.y, p.pos.z, p), craftSeed(inputs, 91)); } catch (e) { console.error(e); }   // forge metal and a place of power stack (src/magic/forge.js)
   craftEnchant(st, inputs, P, { ...f.asp, ...(st.ess?.a || {}) }, craftSeed(inputs, 77 + Math.floor((G.ticks | 0) / 6000)));   // the enchanting builder's: a powerful home enchants crafted things
   felt(G, p, P, f, JSON.stringify([st.ess, st.ench]) !== before);
 });

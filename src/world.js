@@ -827,9 +827,10 @@ void main() {
   if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
   vec3 light = ambL + keyRad * kd * sunVis * aoF + bl * aoF + ambient * sh;
   // night (art-reference gap list, Leif 192303-988 "why is the mountain black"): open ground keeps a blue-violet sky fill
-  // and a moonlit rim on edges seen side-on, so silhouettes read at night instead of crushing to black; caves stay dark
+  // and a moonlit rim on edges and slopes seen side-on (never flat ground at a grazing angle), so silhouettes read at night
+  // instead of crushing to black; caves stay dark
   { float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0) * skyV;
-    if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(Nf, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(Nf.y)));   // edges and slopes only: flat ground seen at a grazing angle is not a rim (it lit whole far meadows)
+    if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(Nf, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(Nf.y)));
       light += (vec3(0.035, 0.04, 0.09) * (0.55 + 0.45 * sh) + keyRad * rimV * 0.35) * nightK * aoF; } }
   // cave floor: never pitch black - a faint cool light so rock shapes still read
   light = max(light, vec3(0.6, 0.7, 1.0) * mix(0.004, 0.02, bright) * softLight);
@@ -1128,7 +1129,11 @@ void main() {
     gl_FragColor = vec4(mix(L, rO, wW), 1.0); return;
   }
 #endif
+#if defined(NOWATER) || defined(WATERONLY)
   gl_FragColor = vec4(ewOut(c), alpha);
+#else
+  gl_FragColor = vec4(ewOut(c), 1.0);   // opaque and cutout: alpha 1 = crisp (alpha is the pixel-art mask, post.js pxArt)
+#endif
 }`;
 
 const lightKey = (d) => {
@@ -1281,6 +1286,9 @@ export class World {
       trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
       water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 }, sceneCol: { value: null }, sceneDep: { value: null }, sceneOn: { value: 0 }, sceneRes: { value: new THREE.Vector2(1, 1) }, sceneZ: { value: new THREE.Vector2(-1, -0.1) }, skyPr: { value: null }, skyPrOn: { value: 0 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
     };
+    // the water is pixel art (post.js pxArt): its colour blends as before, the target's alpha (the mask) is multiplied by
+    // (1 - its alpha), so composed water (alpha 1) is fully masked
+    Object.assign(this.mats.water, { blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor });
     // screen copy for the water (grabScene): once per render, right before the first water draw
     this.mats.water.onBeforeRender = (r, s, cam) => { try { this.grabScene(r); const e = cam.projectionMatrix.elements; this.mats.water.uniforms.sceneZ.value.set(e[10], e[14]); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
     // groups drawn with opaqueFade until their columns' dither-in is over (grp.fadeUntil, ms); pump swaps them to opaque.

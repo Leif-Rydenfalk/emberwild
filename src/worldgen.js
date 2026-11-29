@@ -28,10 +28,11 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 16;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 17;
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
 // GEN_VERSION 14 (2026-11-29): magical architecture: pilgrim stairs (crag_stair), balustraded flagstone castle ramps, stone bridges and royal garden walks, gothic pointed-arch gatehouses with spikes and crowned finials
+// GEN_VERSION 17 (2026-11-29): a gothic castle's wood (castle.js gothicSurrounds) is planned after its settlement ring and keeps off its places, lanes and wall (it had taken the stable's room); its graveyard is dense
 // GEN_VERSION 16 (2026-11-29): the Deep (src/deep): bedrock floor of the world at y -1025, the endless evil civilization below it, crypt stairs down from rare surface places
 // GEN_VERSION 15 (Leif 2026-11-29: "a lot of pine trees ... a lot deeper greens ... oak sharper and taller"): conifers lead most forests (flora/species.js profiles), taller narrower spires and broadleaves (flora/arbor.js), coherent crowns
 export const EMBER_H = 256;

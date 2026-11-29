@@ -30,10 +30,10 @@ export const FORGE = {
     SHELL: 0.006, SHELL_MAX: 100, CHIMNEY: 0.05, CHIMNEY_MAX: 6, ANVIL: 0.06, ANVIL_MAX: 2, FURNACE: 0.08, FURNACE_MAX: 4, MOAT: 0.2, MOAT_MIN: 10, POWER: 0.6 },
   TIERS: [
     null,
-    { heat: 0.12 },
+    { heat: 0.12, hot: 1 },   // something burning by it: lava, magma, soul fire or fire
     { heat: 0.6, shell: 20, lava: 2 },
     { heat: 1.3, shell: 45, lava: 6, chimney: 3, anvil: 1 },
-    { heat: 2.0, shell: 70, lava: 10, chimney: 5, anvil: 1, moat: true, furnaces: 1, power: 0.3 },
+    { heat: 2.0, shell: 70, lava: 10, chimney: 5, anvil: 1, moat: true, furnaces: 1, power: 0.45 },   // a forge alone lights its field to ~0.4: T4 wants a real place of power
   ],
   NEED_MIN: 0.2,                    // never faster than a fifth of the classic time
   YIELD: [0, 0, 0.08, 0.2, 0.33],   // chance of one more ingot from ore
@@ -111,6 +111,7 @@ export function tierOf(s, heat, power = 0) {
   for (let i = 1; i < FORGE.TIERS.length; i++) {
     const q = FORGE.TIERS[i];
     if (heat < q.heat) break;
+    if (q.hot && (s.lava || 0) + (s.magma || 0) + (s.soul || 0) + (s.fire || 0) < q.hot) break;
     if (q.shell && s.shell < q.shell) break;
     if (q.lava && s.lava < q.lava) break;
     if (q.chimney && s.chimney < q.chimney) break;
@@ -122,17 +123,27 @@ export function tierOf(s, heat, power = 0) {
   }
   return t;
 }
+// evil and holy ground: what the land is (a sanctum, a held ruin, the Ember Realm, blight) counts in full; what only
+// the area field says (the forge's own bricks and fire light it) counts half
+export function groundOf(place) {
+  const ev = place?.evil || 0, ho = place?.holy || 0;
+  if (place?.light === undefined) return { ev, ho };
+  const net = Math.max(0, (place.light || 0) - (place.dark || 0)), netD = Math.max(0, (place.dark || 0) - (place.light || 0));
+  return { ev: ev > netD + 0.01 ? ev : 0.5 * ev, ho: ho > net + 0.01 ? ho : 0.5 * ho };
+}
 // the place's lean: -1 dark .. 1 bright (lava and soul fire pull dark a little, evil ground a lot; holy ground and
 // holy things bright)
 export function leanOf(s, place = null) {
-  const ev = place?.evil || 0, ho = place?.holy || 0, pol = place?.pol || 0;
-  const things = 0.08 * Math.min(5, s.holy || 0) - 0.08 * Math.min(5, s.dark || 0) - 0.06 * Math.min(4, s.soul || 0) - 0.01 * Math.min(10, s.lava || 0);
-  return +clamp(ho - ev + 0.3 * pol + things, -1, 1).toFixed(3);
+  // (a forge's own bricks, fire and anvil light the area field a little: lava and magma pull back the other way, so
+  // a great furnace in an ordinary place is neither)
+  const { ev, ho } = groundOf(place);
+  const things = 0.08 * Math.min(5, s.holy || 0) - 0.08 * Math.min(5, s.dark || 0) - 0.06 * Math.min(4, s.soul || 0) - 0.01 * Math.min(16, s.lava || 0) - 0.015 * Math.min(6, s.magma || 0);
+  return +clamp(ho - ev + things, -1, 1).toFixed(3);
 }
 // everything about one forge: { tier, heat, lean, power, s }
 export function forgeOf(get, x, y, z, place = null) {
   const s = scanForge(get, x, y, z);
-  const power = clamp(Math.max(place?.mag || 0, place?.home || 0, place?.evil || 0, place?.holy || 0), 0, 1);
+  const g = groundOf(place), power = clamp(Math.max(0.5 * (place?.mag || 0), place?.home || 0, g.ev, g.ho), 0, 1);
   const heat = heatOf(s, power), tier = tierOf(s, heat, power);
   return { tier, heat: tier ? heat : 0, rawHeat: heat, lean: leanOf(s, place), power, s };
 }
@@ -145,18 +156,14 @@ export class ForgeCache {
   get(dim, x, y, z, now, make) {
     const k = this.key(dim, x, y, z), c = this.m.get(k);
     if (c && now - c.t < FORGE.SCAN_TTL && !c.dirty) return c.f;
-    const f = make(); this.m.set(k, { t: now, f });
+    const f = make(); this.m.set(k, { t: now, f, d: dim | 0, x, y, z });
     if (this.m.size > 4096) this.m.delete(this.m.keys().next().value);
     return f;
   }
   // a block changed: every kiln whose scan covers it rescans next tick
   touch(dim, x, y, z) {
     const R = FORGE.BOX + 1;
-    for (const [k, c] of this.m) {
-      const [d, rest] = k.split('|'); if ((d | 0) !== (dim | 0)) continue;
-      const [kx, ky, kz] = rest.split(',').map(Number);
-      if (Math.abs(kx - x) <= R && Math.abs(kz - z) <= R && y >= ky + FORGE.DY0 - 1 && y <= ky + FORGE.CHIMNEY + 1) c.dirty = true;
-    }
+    for (const c of this.m.values()) if (c.d === (dim | 0) && Math.abs(c.x - x) <= R && Math.abs(c.z - z) <= R && y >= c.y + FORGE.DY0 - 1 && y <= c.y + FORGE.CHIMNEY + 1) c.dirty = true;
   }
   clear() { this.m.clear(); }
 }
@@ -282,7 +289,7 @@ function pickAbility(d, pol, have, seed) {
 // the enchanting step: after the table enchanted st (ench set), in a place of power. -> true when changed.
 // A strong chain lifts one enchantment a level, past its classic top only at the very top (L >= 0.6).
 export function enchantStep(st, P, place, maxOf = () => 5, seed = 0) {
-  const d = ITEMS[st?.id]; if (!d || !st.ench) return false;
+  const d = ITEMS[st?.id]; if (!d || !st.ench || !(d.durability || d.armor)) return false;   // gear only (books stay classic)
   const e0 = st.ess, g = placeGrade(P, place);
   if (!e0?.ch && g < 2) return false;
   const e = e0 ? { ...e0 } : { v: 1, o: 'made', t: 0, a: {} };

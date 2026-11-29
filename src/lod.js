@@ -77,7 +77,7 @@ export class Lod {
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
       fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
       evilTex: wu.evilTex, evilOrg: wu.evilOrg, evilSpan: wu.evilSpan, evilOn: wu.evilOn,   // the evil field (sky.js updateEvil, EVIL_GLSL): shared objects too
-      lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
+      lodProj: { value: new THREE.Matrix4() }, lodGrid: { value: /[?&]lodpx=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
     // every uniform the LOD shader sources declare (including blocks pulled in from sky.js: TONE_GLSL, EVIL_GLSL ...)
@@ -145,7 +145,7 @@ export class Lod {
       // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
       // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
       fragmentShader: COMPOSE_FRAG,
-      depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
+      depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));   // alpha: the pixel-art mask (post.js pxArt), times (1 - coverage)
     this.farQuad.frustumCulled = false; this.farQuad.renderOrder = -8; this.farQuad.name = 'farQuad';
     game.scene.add(this.farQuad);
     this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.box3 = new THREE.Box3(); this._dir = new THREE.Vector3();
@@ -673,6 +673,7 @@ export class Lod {
   renderFar(renderer, cam) {
     this.farQuad.visible = this.group.visible;
     if (!this.group.visible) { this.taa?.reset(); return; }   // stale history never comes back after a cave or a menu
+    const tNow = performance.now(); if (tNow - (this._farT || 0) > 250) this.taa?.reset(); this._farT = tNow;   // a menu, a hidden tab or a stall: start the history fresh (Leif 203542: "it flickers a lot when you open menus or switch tabs")
     const db = renderer.getDrawingBufferSize(this._dbs ||= new THREE.Vector2()), w = Math.max(1, Math.round(db.x * this.farScale)), h = Math.max(1, Math.round(db.y * this.farScale));
     if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
     const prev = renderer.getRenderTarget(), pc = renderer.getClearColor(this._cc ||= new THREE.Color()), pa = renderer.getClearAlpha(), ac = renderer.autoClear;

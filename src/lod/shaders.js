@@ -247,6 +247,7 @@ void main() {
 
 const FRAG_BODY = `
 uniform float daylight, vibrance, time, wet;
+uniform float lodGrid;                    // 1: the old world-space texel grid + half-stop bands (?lodpx=1, A/B only); the pixel art is now the image filter (post.js pxArt)
 uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 flat varying float vDF;
@@ -336,7 +337,7 @@ void main() {
 #ifdef AOV
     float dAx = dFdx(vAO), dAy = dFdy(vAO);
 #endif
-    if (vWet < 0.99) {
+    if (vWet < 0.99 && lodGrid > 0.5) {
       vec3 a3 = abs(n);
       int ax = a3.y >= a3.x && a3.y >= a3.z ? 1 : a3.x >= a3.z ? 0 : 2;
       vec2 q = ax == 1 ? vWorld.xz : ax == 0 ? vWorld.zy : vWorld.xy;
@@ -401,9 +402,10 @@ void main() {
 #endif
     if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
     vec3 lt2 = lit * sh + key;
-    // night: the same blue-violet fill and moonlit rim as the chunk shader (world.js), so far mountains never go black
+    // night: the same blue-violet fill and moonlit rim as the chunk shader (world.js), so far mountains never go black; the rim
+    // on edges and slopes only (flat ground seen at a grazing angle lit whole far meadows)
     { float nightK = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
-      if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(n.y)));   // edges and slopes only: flat ground seen at a grazing angle is not a rim (it lit whole far meadows) lt2 += (vec3(0.035, 0.04, 0.09) * (0.55 + 0.45 * sh) + keyRad * rimV * 0.35) * nightK; } }
+      if (nightK > 0.0) { float rimV = pow(1.0 - abs(dot(n, normalize(cameraPosition - vWorld))), 3.0) * (1.0 - smoothstep(0.4, 0.8, abs(n.y))); lt2 += (vec3(0.035, 0.04, 0.09) * (0.55 + 0.45 * sh) + keyRad * rimV * 0.35) * nightK; } }
 #ifdef AOV
     lt2 *= aoS;   // valleys and hollows darker (corner concavity, BOX_VERT)
 #endif

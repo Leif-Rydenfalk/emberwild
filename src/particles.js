@@ -118,7 +118,7 @@ void main(){
   }
   if (vFade < 1.0 && phash(tex + vUvw.w) > vFade) discard;   // dissolve texel by texel at the end of the life
   bool em = kind > 3.5 || (kind > 1.5 && kind < 2.5);
-  gl_FragColor = vec4(ewOut(em ? c : c * vLit), 1.0);        // lit by the light field where it is; emissive ones glow
+  gl_FragColor = vec4(ewOut(em ? c : c * vLit), 0.0);        // alpha 0: pixel art (the mask of post.js pxArt; opaque, no blending)        // lit by the light field where it is; emissive ones glow
 }`;
 
 // flags: 1 emissive, 2 wind drift + flutter, 4 ambient (ambientfx.js: near-killed at the eye, counted against its
