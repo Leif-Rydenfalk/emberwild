@@ -357,7 +357,10 @@ export class Lod {
       // terrain round-robin; structure jobs all to worker 0 (one structure worker at most)
       const per = this.workers.map(() => []);
       let r = 0;
-      for (const j of jobs) (j.struct ? per[0] : per[r++ % per.length]).push(j);
+      // the last worker runs the surface ring (farsurf.js) when there are two or more: it takes previews (the horizon
+      // in a second) but no exact tiles, so the ring round the player is never queued behind the far terrain
+      const nx = per.length >= 2 ? per.length - 1 : per.length;
+      for (const j of jobs) (j.struct ? per[0] : j.pv ? per[r++ % per.length] : per[r++ % nx]).push(j);
       this.workers.forEach((wk, i) => wk.postMessage({ t: 'queue', epoch: this.epoch, jobs: per[i] }));
     } else this.fallbackQueue = jobs;
     this.evict();

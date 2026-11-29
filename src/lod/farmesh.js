@@ -157,6 +157,8 @@ export function meshSource(src, f, ox, oz) {
 // the same as a generator: yields after every section (the LOD worker slices it between terrain jobs)
 // near (f 1 only): the chunk's own tables (leaf faces as a loaded chunk has them: the hand-over is pixel-identical)
 export function* meshSteps(src0, f, ox, oz, near = false) {
+  const f0 = f;
+  if (WATER_ID < 0) WATER_ID = BLOCKS.find(d => d && d.name === 'water')?.id ?? -1;
   let src = src0;
   for (let k = 1; k < f; k *= 2) src = reduce2(src);
   const tb = tables(!(near && f === 1));   // else one shell per crown
@@ -169,7 +171,7 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
   // the sections to mesh: every one holding blocks (in cell coordinates)
   const todo = [];
   for (let i = 0; i < src.secs.length; i += 3) todo.push(src.secs[i] + ',' + src.secs[i + 1] + ',' + src.secs[i + 2]);
-  const parts = { opaque: [], cutout: [] };
+  const parts = { opaque: [], cutout: [], water: [] };
   for (const key of todo) {
     const [X, Y, Z] = key.split(',').map(Number);
     let r = null;
@@ -178,16 +180,42 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
     if (FLV) { if (r.opaque?.tile) r.opaque = mergeQuads(r.opaque, X * 16, Z * 16, f); if (r.cutout?.tile) r.cutout = mergeQuads(r.cutout, X * 16, Z * 16, f); }
     if (r.opaque?.v) parts.opaque.push([r.opaque, X, Y, Z]);
     if (r.cutout?.v) parts.cutout.push([r.cutout, X, Y, Z]);
+    if (f === 1 && r.trans?.v) { const w = waterOf(r.trans, false); if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z]); }
     yield;
+  }
+  // water (Leif 2026-11-29 on v0.53.48: "a river is not being rendered at all now; no water is shown"): the surface ring
+  // used to leave water to the LOD water surface, which only exists where a coarse LOD cell lands on water - a river
+  // narrower than the cell vanished. The ring now carries the real water surface itself: at f 1 the mesher's own water
+  // faces, at coarser levels the water tops of the full-resolution source (the reduction drops water), merged.
+  if (f > 1 && WATER_ID >= 0) {
+    const bx0 = src0.bx0, by0 = src0.by0, bz0 = src0.bz0, bx1 = src0.bx1, by1 = src0.by1, bz1 = src0.bz1;
+    const in0 = (x, y, z) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1 && z >= bz0 && z <= bz1;
+    const isW = (x, y, z) => (in0(x, y, z) ? src0.get(x, y, z) : src0.outside(x, y, z)) === WATER_ID;
+    const getW = (x, y, z) => isW(x, y, z) ? WATER_ID : 0;   // water alone: its tops against air (bottoms dropped below)
+    const l0 = src0.lt, s0 = src0.sky, b0 = src0.light;
+    const getL0 = l0 ? (x, y, z) => 65536 | l0(x, y, z) : (x, y, z) => ((s0 ? s0(x, y, z) : 15) << 4) | (b0 && in0(x, y, z) ? b0(x, y, z) : 0);
+    const tb1 = tables(true);
+    for (let i = 0; i < src0.secs.length; i += 3) {
+      const X = src0.secs[i], Y = src0.secs[i + 1], Z = src0.secs[i + 2];
+      let any = false;   // a section without water costs one scan, no mesher run
+      for (let y = Y * 16 + 15; y >= Y * 16 && !any; y--) for (let z = Z * 16; z < Z * 16 + 16 && !any; z += 1) for (let x = X * 16; x < X * 16 + 16; x++) if (isW(x, y, z)) { any = true; break; }
+      if (!any) continue;
+      let r = null;
+      try { r = meshLocal(getW, getL0, X, Y, Z, tb1, 1, FLV); } catch { r = null; }
+      const w = r?.trans?.v ? waterOf(r.trans, true) : null;
+      if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z, 1]);
+      yield;
+    }
   }
   const out = {};
   let quads = 0;
-  for (const k of ['opaque', 'cutout']) {
+  for (const k of ['opaque', 'cutout', 'water']) {
     const list = parts[k]; if (!list.length) continue;
     const v = list.reduce((a, [p]) => a + p.v, 0);
     const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), fc = new Int16Array(v * 2), tile = new Uint16Array(v).fill(65535);
     let o = 0;
     for (const [p, X, Y, Z] of list) {
+      const f = k === 'water' ? 1 : f0;   // water is always meshed at full resolution
       const bx = X * 16 * f - ox, by = Y * 16 * f, bz = Z * 16 * f - oz;
       for (let q = 0; q < p.v; q += 4) {
         // the quad's chunk: from its centre (a quad on a section edge belongs to the block it covers)
@@ -215,6 +243,33 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
 // a light or AO gradient stay single (their corners differ). Positions in section-local cell units (0..16); X0, Z0
 // the section's first cell, f blocks per cell (a merged face never crosses a chunk border: the LOD mask hides per
 // chunk). -> a part like the input
+// the water quads of a translucent part (fx anim 2): all of them, or (tops) only the faces not on a whole block line
+// (the surface lies at 0.875 or lower; a water-only mesh also has bottoms on the riverbed, at whole y)
+let WATER_ID = -1;
+function waterOf(p, tops) {
+  if (WATER_ID < 0) WATER_ID = BLOCKS.find(d => d && d.name === 'water')?.id ?? -1;
+  const n = p.v / 4, keep = [];
+  for (let q = 0; q < n; q++) {
+    const v0 = q * 4;
+    if (p.fx[v0 * 2 + 1] !== 2) continue;
+    if (tops) {
+      const y = p.pos[v0 * 3 + 1]; let flat = true;
+      for (let j = 1; j < 4; j++) if (p.pos[(v0 + j) * 3 + 1] !== y) flat = false;
+      if (!flat || y === Math.floor(y)) continue;
+    }
+    keep.push(q);
+  }
+  if (!keep.length) return null;
+  const v = keep.length * 4, out = { v, pos: new Float32Array(v * 3), uv: new Float32Array(v * 2), lt: new Uint8Array(v * 4), fx: new Uint8Array(v * 2) };
+  if (p.tile) out.tile = new Uint16Array(v);
+  keep.forEach((q, i) => {
+    const a = q * 4, b = i * 4;
+    out.pos.set(p.pos.subarray(a * 3, a * 3 + 12), b * 3); out.uv.set(p.uv.subarray(a * 2, a * 2 + 8), b * 2);
+    out.lt.set(p.lt.subarray(a * 4, a * 4 + 16), b * 4); out.fx.set(p.fx.subarray(a * 2, a * 2 + 8), b * 2);
+    if (p.tile) out.tile.set(p.tile.subarray(a, a + 4), b);
+  });
+  return out;
+}
 const mg = new Map();
 export function mergeQuads(p, X0, Z0, f) {
   const n = p.v / 4, P = p.pos, U = p.uv, L = p.lt, F = p.fx, T = p.tile, keepQ = [];

@@ -41,11 +41,17 @@ export class FarDraw {
         if (fade) { delete defines.EW_SOLID; defines.FADE = ''; }
         if (under) defines.FAR_UNDER_SURF = '';
         const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 } }),
-          vertexShader: vs, fragmentShader: fs, defines, side: src.side });
+          vertexShader: vs, fragmentShader: fs, defines, side: src.side, transparent: src.transparent, depthWrite: src.depthWrite });
+        if (src === W.mats.water) {
+          // the ring's water (farmesh.js): the same screen copy as the chunk water (World.grabScene, once a frame), its
+          // floor's depth decoded with the LOD projection (near 2) that drew it
+          m.uniforms.sceneZ = { value: new THREE.Vector2() };
+          m.onBeforeRender = (r) => { try { W.grabScene(r); } catch { /* copy off: the water blends */ } const e = L.lodProj.value.elements; m.uniforms.sceneZ.value.set(e[10], e[14]); };
+        }
         if (fade) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -4; }
         return m;
       };
-      const set = (under) => ({ opaque: mk(W.mats.opaque, under, false), cutout: mk(W.mats.cutout, under, false), opaqueF: mk(W.mats.opaqueFade || W.mats.opaque, under, true), cutoutF: mk(W.mats.cutout, under, true) });
+      const set = (under) => ({ opaque: mk(W.mats.opaque, under, false), cutout: mk(W.mats.cutout, under, false), opaqueF: mk(W.mats.opaqueFade || W.mats.opaque, under, true), cutoutF: mk(W.mats.cutout, under, true), water: mk(W.mats.water, under, false), waterF: mk(W.mats.water, under, true) });
       this._mats = { struct: set(true), surf: set(false) };
     } catch (e) { this._mats = null; this.err = String(e.message || e); }
     return this._mats;
@@ -57,7 +63,7 @@ export class FarDraw {
     const set = M[kind], out = [];
     const cx = (bounds.x0 + bounds.x1) / 2 - ox, cz = (bounds.z0 + bounds.z1) / 2 - oz, cy = (bounds.y0 + bounds.y1) / 2;
     const r = Math.hypot(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, bounds.z1 - bounds.z0) / 2 + 4;
-    for (const k of ['opaque', 'cutout']) {
+    for (const k of ['opaque', 'cutout', 'water']) {
       const p = parts[k]; if (!p || !p.v) continue;
       const quads = p.v / 4;
       for (let q0 = 0; q0 < quads; q0 += SPLIT_Q) {
@@ -69,6 +75,7 @@ export class FarDraw {
         g.setAttribute('fx', new THREE.BufferAttribute(p.fx.subarray(v0 * 2, v1 * 2), 2, false));
         g.setAttribute('fc', new THREE.BufferAttribute(p.fc.subarray(v0 * 2, v1 * 2), 2, false));
         if (p.tile) g.setAttribute('tile', new THREE.BufferAttribute(p.tile.subarray(v0, v1), 1, false));
+        if (k === 'water') g.setAttribute('wf', new THREE.BufferAttribute(new Uint8Array((v1 - v0) * 2).map((_, i) => (i & 1 ? 51 : 200)), 2, false));   // calm, 3 deep, off shore (no shore data out here)
         for (const a of Object.values(g.attributes)) a.onUpload(freeArray);   // the GPU has it: no second copy in the JS heap
         g.setIndex(indexFor(n)); g.setDrawRange(0, 0);
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);

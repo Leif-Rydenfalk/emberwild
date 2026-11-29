@@ -117,12 +117,11 @@ export const LOOKS = {
   // Art direction 2026-11-29 (README "Look"; Leif: "like the Minecraft movie ... dark fantasy ... a dream"): golden
   // highlights, deep blue-violet shadows, vibrance (vib: extra saturation for muted colours only) on a moderate
   // saturation so colour depth is rich without neon greens, a firm S about middle grey, true blacks, a soft vignette.
-  cinematic: { hi: [1.07, 1.0, 0.88], lo: [0.86, 0.93, 1.16], sat: 1.14, vib: 0.5, con: 1.2, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
-  vivid: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.97, 1.1], sat: 1.22, vib: 0.4, con: 1.16, lift: 0.0, vig: 0.18 },
-  natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, vib: 0.2, con: 1.06, lift: 0.002, vig: 0.14 },
+  // Leif 2026-11-29 14:0x: "the terrain and landscape colour correction looks like zero saturation... raw dark fantasy with amazing, deep colours": sat 1.14 -> 1.36, vibrance 0.5 -> 0.85, contrast 1.2 -> 1.24
+  cinematic: { hi: [1.07, 1.0, 0.88], lo: [0.86, 0.93, 1.16], sat: 1.36, vib: 0.85, con: 1.24, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
 };
-LOOKS.classic = LOOKS.cinematic;
-LOOKS.warm = LOOKS.cinematic; LOOKS.cold = LOOKS.natural;   // older saved settings
+// ONE look (Leif 2026-11-29: "one look which is how the game looks, the one we work on"): every old name maps to it
+LOOKS.classic = LOOKS.vivid = LOOKS.natural = LOOKS.warm = LOOKS.cold = LOOKS.cinematic;
 // Biome palettes for the grade (blended by the biome around the player, sky.js biomeAir): white balance,
 // saturation, contrast. Desert hot and bright, jungle saturated and humid, taiga cool and blue, swamp murky
 // green, badlands orange-red, cherry soft pink, frozen crisp cyan. Unlisted biomes: neutral.
@@ -230,7 +229,7 @@ void main(){
     c *= pow(e2, 2.2) / l0; c = min(c, vec3(1.0)); }
   { float mx = max(c.r, max(c.g, c.b)), s0 = mx > 1e-4 ? (mx - min(c.r, min(c.g, c.b))) / mx : 0.0;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(l), c, sat * (1.0 + 0.06 * nightG) * (1.0 + (vib + 0.15 * nightG) * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // night: richer colour in the moonlit and torch-lit parts (AgX's toe greys them)
+    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // (night: no extra saturation on top of the cinematic 1.36 / vib 0.85 - leaves went neon; the chroma keep and the night S carry it) (AgX's toe greys them)
     c = (c + lift * (1.0 - c)) * gain;
     c += nightG * vec3(0.0007, 0.0006, 0.0019) * (1.0 - c); }   // night blacks: deep, with a hint of blue-violet (~sRGB 9, 8, 15)
   // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
@@ -255,7 +254,7 @@ export function gradeJS(c, u) {
   if (ng > 0.001) { const l0 = Math.max(1e-6, c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722), e = Math.pow(l0, 1 / 2.2), pv = 0.13, a = 1 + 0.32 * ng;
     const e2 = e < pv ? pv * Math.pow(e / pv, 1 + 0.45 * (a - 1)) : 1 - (1 - pv) * Math.pow((1 - e) / (1 - pv), a); c = c.map(x => Math.min(1, x * Math.pow(e2, 2.2) / l0)); }
   const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, mx = Math.max(...c), s0 = mx > 1e-4 ? (mx - Math.min(...c)) / mx : 0;
-  const kv = v('sat') * (1 + 0.06 * ng) * (1 + ((u.vib ? v('vib') : 0) + 0.15 * ng) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
+  const kv = v('sat') * (1 + ((u.vib ? v('vib') : 0)) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
   c = c.map((x, i) => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)), z = (y + v('lift') * (1 - y)) * v('gain'); return z + ng * nb[i] * (1 - z); });
   return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
 }
@@ -334,7 +333,7 @@ export class Post {
     // night builder: the per-hour grade. nightG eases in through dusk (smoothstep of the night amount: no step at the
     // blue hour), chromaK keeps colour in saturated light (a little by day, most at night)
     const ng = night * night * (3 - 2 * night);
-    u.nightG.value = this.nightGrade === false ? 0 : ng; u.chromaK.value = this.nightGrade === false ? 0 : 0.12 + 0.43 * ng;
+    u.nightG.value = this.nightGrade === false ? 0 : ng; u.chromaK.value = this.nightGrade === false ? 0 : 0.3 + 0.25 * ng;   // by day too: golds, sunsets and lamp light keep their depth (Leif: "amazing colours and deep colours")
   }
 }
 

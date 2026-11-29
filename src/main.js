@@ -336,7 +336,7 @@ class Game {
     this.applyQuality();
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
-    this.post.look = s.look || 'cinematic'; this.post.userContrast = s.contrast ?? 1; this.post.userSaturation = s.saturation ?? 1;
+    this.post.look = 'cinematic'; this.post.userContrast = 1; this.post.userSaturation = 1;   // one look: no presets or user grade sliders (Leif 2026-11-29)
     this.bloom.strength = s.bloom;   // on/off: applyQuality (the effects tier can switch it off)
     this.audio.setVolume(s.vol); this.audio.setMusic(this.musicEnabled ? s.music : 0);
     // Leif 2026-11-29: "the VHS and retro look and feel and sound need to be more clear; make it very clear, I will tell

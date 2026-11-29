@@ -9,6 +9,7 @@
 //                then a count by kind
 import { ITEMS, BY_NAME } from './blocks.js';
 import { EFFECTS } from './effects.js';
+import { itemLore } from './lore/voice.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
 import { stageOf, shelfLife, STAGES, STAGE_TINT } from './magic/freshness.js';
@@ -140,7 +141,12 @@ export function loreLines(st, d) {
   const e = st.ess, L = [];
   if (e?.from) L.push({ text: `“${e.from[0].toUpperCase()}${e.from.slice(1)}${e.w ? `; ${e.w}` : ''}.”`, color: NOTE, dim: true, cls: 'lore' });
   else if (st.lore || d.lore) L.push({ text: `“${st.lore || d.lore}”`, color: NOTE, dim: true, cls: 'lore' });
-  else { const k = KIND_LORE.find(([re]) => re.test(d.name || '')); if (k && !d.tool && !d.armor) L.push({ text: `“${k[1]}”`, color: NOTE, dim: true, cls: 'lore' }); }
+  else {
+    // the world's voice first (src/lore/voice.js: weapons, armour, tools, relics, remains), then the plain kind lines
+    const v = itemLore(d.name || '', st.id), k = !v && KIND_LORE.find(([re]) => re.test(d.name || ''));
+    if (v) L.push({ text: `“${v}”`, color: NOTE, dim: true, cls: 'lore' });
+    else if (k && !d.tool && !d.armor) L.push({ text: `“${k[1]}”`, color: NOTE, dim: true, cls: 'lore' });
+  }
   if (st.cench) L.push({ text: '✧ enchanted where it was made', color: '#d8b0ff', dim: true });
   if (Array.isArray(st.books) && d.name === 'bookshelf') L.push({ text: st.books.length ? `▤ holds ${st.books.length} book${st.books.length > 1 ? 's' : ''} of its own` : '▤ empty', color: NOTE, dim: true });
   return L;

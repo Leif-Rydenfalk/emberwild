@@ -308,7 +308,7 @@ void main(){
     c = mix(c, sc, dayK);
     // the moon: a soft cold Mie halo and a faint lightening of the sky round it by phase
     vec3 md = -sunDir; float sm = max(dot(d, md), 0.0);
-    c += vec3(0.5, 0.6, 0.9) * moonK * (0.02 / pow(1.64 - 1.6 * sm, 1.5) + 0.06 * pow(sm, 4.0)) * (1.0 + haze);
+    c += vec3(0.5, 0.6, 0.9) * moonK * (0.006 / pow(1.64 - 1.6 * sm, 1.5) + 0.05 * pow(sm, 4.0)) * (1.0 + haze);   // night builder: 0.02 made the sky round the moon ~2.5 (as bright as the disc: the disc vanished in a white blot); the disc + corona carry the brilliance now
   }
   // sun: the wide warm glow here; the sharp halo and disc are added per pixel by the dome (SKY_DOME_F)
   c += sunCol * pow(s, 6.0) * 0.35;
@@ -453,7 +453,7 @@ const MOODS = {
 // added to its direction (opposite the sun) before normalising, halo = the corona quad's width (also carries the small
 // companion moon), bright = the lit disc's radiance (over the glow threshold at night exposure: the disc blooms, the AgX
 // shoulder keeps its seas readable).
-export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 2.7 };
+export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 1.5 };   // 2.7 blew the disc to a cream blob under the night exposure + bloom (seas gone)
 // The disc: 40 x 40 pixel-art of an invented moon (not ours): two dark seas (the long Drowned Sea in the south, the round
 // Eye in the north-west) and three small ones, a pale ring scar of a great old impact, a few rimmed craters, a few grey
 // tones, stepped limb darkening, the phase lit by a terminator on the sphere (weather.moon 0 full .. 4 new), the dark side
@@ -477,7 +477,7 @@ void main(){
   MARE(0.5, 0.42, 0.11, 0.15, 0.8)
   MARE(-0.1, 0.66, 0.14, 0.08, 0.75)
   MARE(-0.7, -0.3, 0.1, 0.12, 0.8)
-  float alb = 0.95 - 0.5 * mar + (mn(p * 12.0) - 0.5) * 0.12 * (1.0 - mar);   // bright highlands, dark smooth seas
+  float alb = 0.95 - 0.55 * mar + (mn(p * 12.0) - 0.5) * 0.12 * (1.0 - mar);   // bright highlands, dark smooth seas
   float rr = length((p - vec2(0.12, 0.16)) / vec2(1.0, 0.86));
   alb += 0.24 * (1.0 - smoothstep(0.02, 0.07, abs(rr - 0.4)));            // the pale ring scar
   for (int k = 0; k < 4; k++) { vec2 c = k == 0 ? vec2(0.62, -0.05) : k == 1 ? vec2(-0.2, -0.05) : k == 2 ? vec2(0.3, 0.72) : vec2(-0.55, -0.62);
@@ -492,7 +492,7 @@ void main(){
   vec3 col = tint * clamp(alb, 0.25, 1.15) * (lit * limb * bright + 0.03) * moonK;
   col += vec3(0.3, 0.85, 1.0) * fis * (0.35 + 0.12 * sin(time * 0.7)) * max(moonK, 0.35) * (lit > 0.5 ? 1.4 : 1.0);   // the cold glow of the fissure
   float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0;
-  gl_FragColor = vec4(ewOut(col), (1.0 - smoothstep(0.93, 0.97, r) * 0.6) * (1.0 - cl * 0.9));
+  gl_FragColor = vec4(ewOut(col), (1.0 - smoothstep(0.93, 0.97, r) * 0.6) * (1.0 - smoothstep(0.25, 0.9, cl) * 0.88));   // thin veils let the disc shine through, thick cloud hides it
 }`;
 // the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, the aureole of thin cloud in front
 // (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil), and the companion: a small
@@ -862,7 +862,7 @@ export class Sky {
     // -0.06 where both are 0: no jump)
     const ys = sunDir.y + 0.035, am = ys > 0 ? 1 / (ys + 0.15 * Math.pow(93.885 - Math.asin(Math.min(1, ys)) * 57.2958, -1.253)) : 40;
     const sunT = [0.045, 0.085, 0.19].map((tau) => Math.exp(-tau * (Math.min(am, 40) - 1)) * THREE.MathUtils.smoothstep(ys, -0.02, 0.04));
-    const moonlit = (0.25 + 0.75 * this.moonLight()) * THREE.MathUtils.smoothstep(-sunDir.y, 0.06, 0.22), nightLit = [0.15 * moonlit, 0.17 * moonlit, 0.26 * moonlit];   // moonlit clouds: bright under a full moon, near-black at new moon
+    const moonlit = (0.25 + 0.75 * this.moonLight()) * THREE.MathUtils.smoothstep(-sunDir.y, 0.06, 0.22), nightLit = [0.095 * moonlit, 0.115 * moonlit, 0.2 * moonlit];   // night builder: under the brighter full-moon exposure (1.5) the old 0.15 / 0.17 / 0.26 made a moonlit sky of cirrus look like day   // moonlit clouds: bright under a full moon, near-black at new moon
     const sunLit = [0.96 * sunT[0], 0.955 * sunT[1], 0.94 * sunT[2]];
     this.u.cloudLit.value.setRGB(sunLit[0] + nightLit[0], sunLit[1] + nightLit[1], sunLit[2] + nightLit[2]);
     const nm = 0.25 + 0.75 * this.moonLight();

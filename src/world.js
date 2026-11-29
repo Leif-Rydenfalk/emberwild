@@ -260,7 +260,10 @@ vec3 skyAtW(vec3 d){ float t = clamp(d.y * 1.6, 0.0, 1.0); return mix(skyHor, sk
 // baked sky (skyPr: sky.js skyRT, equirect radiance, clouds) everything beyond
 uniform sampler2D sceneCol, skyPr; uniform highp sampler2D sceneDep; uniform float sceneOn, skyPrOn; uniform vec2 sceneRes;
 uniform mat4 projectionMatrix;
-float eyeZ(float d){ return projectionMatrix[3][2] / ((d * 2.0 - 1.0) + projectionMatrix[2][2]); }   // depth -> view distance along -z
+// depth -> view distance along -z. sceneZ = the depth row (P[2][2], P[3][2]) of the projection that drew the floor this
+// water sees: the camera's for chunk water, the LOD's (near 2) for the surface ring's water (lod/fardraw.js)
+uniform vec2 sceneZ;
+float eyeZ(float d){ return sceneZ.y / ((d * 2.0 - 1.0) + sceneZ.x); }
 vec2 toUV(vec3 v){ vec4 c = projectionMatrix * vec4(v, 1.0); return c.xy / c.w * 0.5 + 0.5; }
 bool offUV(vec2 u){ return any(lessThan(u, vec2(0.0))) || any(greaterThan(u, vec2(1.0))); }
 vec3 skyProbe(vec3 d){
@@ -280,7 +283,9 @@ vec4 ssrTrace(vec3 pv, vec3 rv, float t0, int n){
     float d = texture2D(sceneDep, u).r;
     float sz = eyeZ(d), rz = -q.z;
     if (d < 0.99999 && rz > sz) {
-      if (rz - sz < (t - tp) * 1.2 + 0.35) {
+      // tolerance = the ray's own depth advance this step (+ a quarter block): a thin wall is not a solid slab behind it,
+      // and the LOD's depth (near 2, decoded here as if near 0.05: far hills read ~40x closer) rarely passes as a hit
+      if (rz - sz < (t - tp) * max(-rv.z, 0.05) + 0.25) {
         float a = tp, b = t;
         for (int k = 0; k < 4; k++) { float m = (a + b) * 0.5; vec3 qm = pv + rv * m; if (-qm.z > eyeZ(texture2D(sceneDep, toUV(qm)).r)) b = m; else a = m; }
         u = toUV(pv + rv * b);
@@ -849,7 +854,9 @@ void main() {
     // pixel water (Leif: "all rendering needs to be pixelated and look voxel"): the wave field is read at the 1/16-block
     // texel centre, so ripples, glints, foam and reflections break into texels like the blocks around them
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0 + 1.0 / 32.0;
-    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope);
+    // far out the texel-snapped wave field aliases into moire rings (a texel is a fraction of a pixel): it calms to the
+    // mean surface with distance
+    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope) * (1.0 - 0.85 * smoothstep(48.0, 150.0, vFog));
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
@@ -859,8 +866,9 @@ void main() {
     // pixel-art surface texture: the wave crests pass as lighter texel streaks (they catch the sky), the troughs a
     // shade darker - the classic two-tone water tile, but moving with the real wave field
     float crest = dot(ws, vec2(0.8, 0.6)) + (hash1(floor(vWorld.xz * 16.0)) - 0.5) * 0.35;
-    float ripA = step(0.95, crest) * 0.16 + step(1.35, crest) * 0.12;
-    c *= 1.0 - step(crest, -1.0) * 0.12;
+    float nearT = 1.0 - smoothstep(20.0, 56.0, vFog);   // texel detail fades before the texels go sub-pixel (no moire far out)
+    float ripA = (step(0.95, crest) * 0.16 + step(1.35, crest) * 0.12) * nearT;
+    c *= 1.0 - step(crest, -1.0) * 0.12 * nearT;
     float thick = 0.0;
 #ifdef WATERONLY
     wCP = sceneOn > 0.5 && cameraPosition.y > vWorld.y && Nu.y > 0.9;
@@ -873,10 +881,10 @@ void main() {
       float bz = offUV(tuv) ? 0.0 : eyeZ(texture2D(sceneDep, tuv).r);
       if (bz < -tv.z - 0.02) { bz = eyeZ(texture2D(sceneDep, suv).r); tv = sv; }   // the texel centre lands on something in front
       thick = clamp(bz + tv.z, 0.0, 400.0) * length(tv) / max(-tv.z, 1e-3);      // path length through the water
-      // a copy without usable depth (a driver that resolves MSAA depth to 0, Leif 2026-11-29: "a river is not being
-      // rendered at all") would read every floor at the near plane: thickness 0, the water fully clear - invisible. Then
-      // fall back to the mesher's column depth (vWater.y) along the view ray
-      if (bz < 0.5 && sEye > 1.0) thick = vWater.y * 15.0 / max(abs(Vd.y), 0.08);
+      // a floor that reads in front of the surface is not this water's floor: a copy without usable depth (a driver that
+      // resolves MSAA depth to 0; Leif 2026-11-29: "a river is not being rendered at all") or another projection's depth
+      // (the LOD) would give thickness 0 - fully clear, invisible water. Then the mesher's column depth along the view ray
+      if (bz < -tv.z - 0.02) thick = vWater.y * 15.0 / max(abs(Vd.y), 0.08);
       // refraction: the floor shifts with this texel's wave normal (texel-blocky, pixel water), more through thicker water;
       // a shifted sample that lands on something above the surface keeps the straight view (no leaking shore into the water)
       vec2 off = (mat3(viewMatrix) * vec3(wn.x, 0.0, wn.z)).xy * min(thick, 3.0) * 0.55 * projectionMatrix[1][1] / max(sEye, 1.0);
@@ -928,7 +936,7 @@ void main() {
         // sparkles: single texels in the sun's path flash and die (5 a second, each texel its own phase)
         vec2 tid = floor(vWorld.xz * 16.0);
         float tw = hash1(tid * 0.731 + floor(time * 5.0 + hash1(tid) * 5.0) * 0.137);
-        spec += step(0.975, tw) * pow(max(dot(R, keyDir), 0.0), 24.0) * 9.0;
+        spec += step(0.975, tw) * pow(max(dot(R, keyDir), 0.0), 24.0) * 9.0 * nearT;
         vec3 gl = keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
         refl += gl; wGlint = gl;
         float trA = 0.0;
@@ -1179,10 +1187,10 @@ export class World {
       // what is in front blends over it, in any draw order), 'trans' (glass, portals, ice) blends without depth after it.
       // A group buffer that holds only water draws with 'water', only glass with 'trans', both with both (meshFor).
       trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
-      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 }, sceneCol: { value: null }, sceneDep: { value: null }, sceneOn: { value: 0 }, sceneRes: { value: new THREE.Vector2(1, 1) }, skyPr: { value: null }, skyPrOn: { value: 0 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
+      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 }, sceneCol: { value: null }, sceneDep: { value: null }, sceneOn: { value: 0 }, sceneRes: { value: new THREE.Vector2(1, 1) }, sceneZ: { value: new THREE.Vector2(-1, -0.1) }, skyPr: { value: null }, skyPrOn: { value: 0 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
     };
     // screen copy for the water (grabScene): once per render, right before the first water draw
-    this.mats.water.onBeforeRender = (r) => { try { this.grabScene(r); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
+    this.mats.water.onBeforeRender = (r, s, cam) => { try { this.grabScene(r); const e = cam.projectionMatrix.elements; this.mats.water.uniforms.sceneZ.value.set(e[10], e[14]); } catch (e) { this.mats.water.uniforms.sceneOn.value = 0; this.grabOff = true; console.warn('water screen copy off', e); } };
     // groups drawn with opaqueFade until their columns' dither-in is over (grp.fadeUntil, ms); pump swaps them to opaque.
     // Keyed by the group, its deadline on the group: a group re-swapped mid-fade keeps fading to its newest deadline (an
     // older entry used to swap the new buffer to opaque early: a column popped in half-dithered)

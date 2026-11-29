@@ -280,11 +280,13 @@ export class Birds {
     if (w.dim !== this.dim) { this.dim = w.dim; this.sim.post({ t: 'clear' }); this.flocks = []; this.geo.instanceCount = 0; }
     if (w.dim !== 0) { this.geo.instanceCount = 0; return; }
     const tg = performance.now(); this.gridTick(cam); this.stats.gridMs = (this.stats.gridMs || 0) * 0.95 + (performance.now() - tg) * 0.05;
-    if ((this.spawnT -= dt) <= 0) { this.spawnT = 2; if (this.grid.h) this.spawnTick(env, cam); }
+    const tsp = performance.now(); if ((this.spawnT -= dt) <= 0) { this.spawnT = 2; if (this.grid.h) this.spawnTick(env, cam); } this.stats.spawnMs = (this.stats.spawnMs || 0) * 0.95 + (performance.now() - tsp) * 0.05;
     this.acc += dt;
-    if (!this.busy && this.acc > 0) {
+    // the sim steps at up to ~40 Hz (every other frame at 60 fps): the shader carries positions, wing phase and roll
+    // on between snapshots, and each step's postMessage costs the main thread more the busier the CPU is
+    if (!this.busy && this.acc >= 0.022) {
       this.busy = true; const d = this.acc; this.acc = 0;
-      this.sim.post({ t: 'step', dt: d, cam: [cam.x, cam.y, cam.z], rain: env.rain || 0, buf: this.spare }, [this.spare]);
+      const tp = performance.now(); this.sim.post({ t: 'step', dt: d, cam: [cam.x, cam.y, cam.z], rain: env.rain || 0, buf: this.spare }, [this.spare]); this.stats.postMs = (this.stats.postMs || 0) * 0.95 + (performance.now() - tp) * 0.05;
     }
     this.u.simAge.value = Math.min(0.25, (performance.now() - this.snapAt) / 1000);
     const cm = g.camera, H = g.renderer?.domElement?.height || 900;

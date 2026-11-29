@@ -2266,10 +2266,7 @@ export class UI {
     slider('Brightness', 'brightness', 0, 1, 0.05, v => BR.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0]);
     slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
     s.oldFilm ??= 0.9; slider('Old Film', 'oldFilm', 0, 1, 0.05, v => (v < 0.01 ? 'OFF' : Math.round(v * 100) + '%'));   // the old-reel look over game and screens (src/oldfilm.js)
-    { const looks = ['cinematic', 'vivid', 'natural', 'classic'], cur = () => (looks.includes(s.look) ? s.look : 'cinematic'), x = $('button', 'btn', ''); const u = () => (x.textContent = `Look: ${cur()[0].toUpperCase() + cur().slice(1)}`);
-      x.onclick = () => { s.look = looks[(looks.indexOf(cur()) + 1) % looks.length]; u(); g.applySettings(); }; u(); box.appendChild(x); }   // colour grade preset (post.js LOOKS)
-    slider('Contrast', 'contrast', 0.5, 1.6, 0.05, v => Math.round(v * 100) + '%');
-    slider('Saturation', 'saturation', 0.4, 1.6, 0.05, v => Math.round(v * 100) + '%');
+    // one look (Leif 2026-11-29: "one style which is the main game"): no Look presets or extra contrast/saturation sliders
     slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
     // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');

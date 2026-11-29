@@ -51,7 +51,31 @@ test('chunk shader water paths stay visible (split filter, copy-path body floor 
   assert.match(src, /#ifdef WATERONLY\n\s*if \(!\(an > 1\.5 && an < 2\.5\)\) discard;/);
   assert.match(src, /#ifdef NOWATER\n\s*if \(an > 1\.5 && an < 2\.5\) discard;/);
   assert.match(src, /wT = exp\([^;]*\) \* 0\.8\d/, 'transmittance keeps a body-colour floor');
-  assert.match(src, /if \(bz < 0\.5 && sEye > 1\.0\) thick = vWater\.y/, 'depth-less copy falls back to the column depth');
+  assert.match(src, /if \(bz < -tv\.z - 0\.02\) thick = vWater\.y/, 'depth-less copy falls back to the column depth');
   assert.match(src, /gl\.getError\(\); if \(e !== gl\.NO_ERROR\) \{ this\.grabOff = true;/, 'a failed blit turns the copy off');
   assert.match(src, /this\.mats\.water, 2\)/, 'region pools draw water with the water material');
+  const fd = readFileSync(new URL('../src/lod/fardraw.js', import.meta.url), 'utf8');
+  assert.match(fd, /'opaque', 'cutout', 'water'/, 'the surface ring draws its water part');
+});
+
+test('surface ring patches over a river carry the real water surface at every level (not left to the LOD cells)', async () => {
+  const { setupBlocks, meshSource } = await import('../src/lod/farmesh.js');
+  const { patchSteps, patchSource, PATCH } = await import('../src/lod/surfgen.js');
+  setupBlocks([], null);
+  const g = new WorldGen(7);
+  let R = null;
+  for (let r = 16; r < 4000 && !R; r += 24) for (let a = 0; a < 6.283 && !R; a += 20 / r) {
+    const x = Math.floor(Math.cos(a) * r), z = Math.floor(Math.sin(a) * r), c = g._compute(x, z);
+    if (c.river < 0.6 && c.water > c.hf + 1) R = { x, z };
+  }
+  const px = Math.floor(R.x / PATCH), pz = Math.floor(R.z / PATCH);
+  const it = patchSteps(g, px, pz); let r; while (!(r = it.next()).done);
+  const P = r.value;
+  for (const f of [1, 2, 4]) {
+    const m = meshSource(patchSource(P, g), f, px * PATCH, pz * PATCH);
+    assert.ok(m?.water?.v >= 4, `level ${f}: water quads ${m?.water?.v / 4}`);
+    let anim = 0; for (let i = 1; i < m.water.fx.length; i += 2) if (m.water.fx[i] === 2) anim++;
+    assert.equal(anim, m.water.v, 'every ring water vertex has the water shading id');
+    assert.ok(m.water.v / 4 < 3000, `merged: ${m.water.v / 4} quads`);
+  }
 });

@@ -273,7 +273,7 @@ if (IS_WORKER) {
   // (the real-block surface ring, the far structures, the tile structure jobs) runs in ~30 ms slices, takes turns,
   // gives way to any terrain job, and pauses while chunk streaming is busy or the near world is not yet playable
   // (pause.all / pause.struct, set by lod.js).
-  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0;
+  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0, lastExact = false;
   // far sites: the latest want (player position, view direction, range) from lod.js; each site goes out once per
   // level it needs (sent: key -> level, -1 = nothing to show)
   let siteWant = null, sent = new Map(), curSite = null, siteCands = null;
@@ -302,7 +302,7 @@ if (IS_WORKER) {
     return null;
   };
   const post = (m, tr) => self.postMessage(m, tr);
-  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout']) { const p = m[k]; if (p) { tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); if (p.tile) tr.push(p.tile.buffer); } } return tr; };
+  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout', 'water']) { const p = m[k]; if (p) { tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); if (p.tile) tr.push(p.tile.buffer); } } return tr; };
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
   // ---- background: the surface ring (src/lod/farsurf.js; may run on its own LOD worker). One patch at a time:
@@ -426,7 +426,8 @@ if (IS_WORKER) {
   const runStruct = async () => {
     const t0 = performance.now();
     if (!cur) {
-      const job = queue.shift(); if (!job) return false;
+      const qi = queue.findIndex(j => j.struct); if (qi < 0) return false;   // terrain jobs may still wait (they take turns with background)
+      const job = queue.splice(qi, 1)[0];
       const ck = ckey(job), hit = ck ? await cacheGet('structs', ck) : undefined;
       if (job.epoch !== epoch) return true;
       // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
@@ -463,7 +464,10 @@ if (IS_WORKER) {
     const next = () => { busy = false; kick(); };
     if (!gen) { busy = false; return; }
     let ti = queue.findIndex(j => !j.struct && j.pv);
-    if (ti < 0) ti = queue.findIndex(j => !j.struct);
+    // previews always first; exact tiles take turns with one background slice (~30 ms) when the near world is
+    // playable, so the surface ring and the structures are never starved behind hundreds of exact far tiles
+    if (ti < 0) { ti = queue.findIndex(j => !j.struct); if (ti >= 0 && !pause.all && !pause.struct && lastExact && bgWork()) { ti = -2; } }
+    lastExact = ti >= 0 && !queue[ti].pv;
     if (ti >= 0) {
       const job = queue[ti];
       const ck = ckey(job);
@@ -487,17 +491,26 @@ if (IS_WORKER) {
       return next();
     }
     if (pause.all) { busy = false; return; }                            // the near world is not playable yet: background work waits (mid-job too)
+    lastExact = false;
     // block generation and emission (surface ring, far structures) wait while chunk streaming is busy; the tile
     // structure jobs' coarse pass still runs then
+    // the surface ring keeps going at a quarter duty (one ~30 ms slice, then ~90 ms idle): the ring round the player
+    // must be ready before it is seen, and the chunk workers keep three quarters of this core
+    if (pause.struct && (curSurf || surfJobs.length)) {
+      let did = false; try { did = await runSurf(); } catch { did = false; }
+      if (did) { busy = false; setTimeout(() => { if (!busy) { busy = true; step(); } }, 90); return; }
+    }
     const runs = pause.struct ? [runStruct] : [runSurf, runSite, runStruct];
     turn = (turn + 1) % runs.length;
     // the surface ring is near and what the eye reads first: it gets every other turn
     const order = runs.length === 3 ? (turn === 1 ? [runSite, runSurf, runStruct] : turn === 2 ? [runStruct, runSurf, runSite] : [runSurf, runSite, runStruct]) : runs;
     for (const run of order) { let did = false; try { did = await run(); } catch { did = false; } if (did) return next(); }
     busy = false;
+    if (queue.some(j => !j.struct)) kick();                            // terrain still waiting (its turn was given to background)
   };
   const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || !!nextSite()));
   const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0;
+  const bgWork = () => !!cur || queue.some(j => j.struct) || sitesLeft() || !!curSurf || surfJobs.length > 0;   // background only (no terrain)
   const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;

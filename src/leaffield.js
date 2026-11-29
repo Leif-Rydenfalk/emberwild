@@ -30,10 +30,11 @@ import { BLOCKS } from './blocks.js';
 import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL } from './sky.js';
 
-// N: leaves per block at the feet, at knee 2 (16), at R, from 2R on; bands: [max chunk distance, leaves per block]
+// N: leaves per block at the feet, at knee 2 (16), at R, from 2R on (plus the core, plus a branch slot); bands: [max chunk
+// distance, sprites per block = 1 core + leaves]
 export const LEAF_TIERS = {
-  full: { R: 32, N: [14, 7, 3.5, 1.5], knees: [6, 16], bands: [[1, 14], [2, 7], [4, 4], [1e9, 2]], maxBlocks: 200000 },
-  some: { R: 20, N: [8, 4, 2, 1], knees: [5, 12], bands: [[1, 8], [2, 4], [4, 2], [1e9, 1]], maxBlocks: 50000 },
+  full: { R: 32, N: [18, 8, 3.5, 1], knees: [6, 16], bands: [[1, 19], [2, 9], [4, 5], [1e9, 2]], maxBlocks: 200000 },
+  some: { R: 20, N: [8, 4, 2, 0], knees: [5, 12], bands: [[1, 9], [2, 5], [4, 3], [1e9, 1]], maxBlocks: 50000 },
   off: null,
 };
 export const CONIFER = /pine|spruce|fir\b|fir_|larch|cedar|hemlock|yew|cypress|conifer|juniper/;
@@ -61,15 +62,16 @@ void main(){
   float d = distance(bc, cameraPosition);
   int m = int(lc.y + 0.5);
   bool inner = m == 0;
-  bool br = mod(floor(lc.w / 2.0), 2.0) > 0.5 && k < 0.5 && d < leafFR * 2.0;
+  // index 0: the block's core (a dark, full cluster: the block's whole volume reads as leaves); 1: its branch (if any); then leaves
+  bool core = k < 0.5, br = mod(floor(lc.w / 2.0), 2.0) > 0.5 && k > 0.5 && k < 1.5 && d < leafFR * 2.0;
   // density at this distance (leaves per block), a third for closed blocks (none far away); a leaf grows in as it arrives
   float n = d < knees.x ? cnt.x : d < knees.y ? mix(cnt.x, cnt.y, (d - knees.x) / (knees.y - knees.x))
           : d < leafFR ? mix(cnt.y, cnt.z, (d - knees.y) / max(leafFR - knees.y, 1.0)) : mix(cnt.z, cnt.w, clamp((d - leafFR) / leafFR, 0.0, 1.0));
-  if (inner) n = d < leafFR ? max(1.0, n * 0.34) : 0.0;
-  float grow = br ? 1.0 : clamp(n - k, 0.0, 1.0);
+  if (inner) { if (d > leafFR) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } n = max(1.0, n * 0.34); }
+  float grow = core || br ? 1.0 : clamp(n - (k - 1.0), 0.0, 1.0);
   if (grow <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 c0 = projectionMatrix * viewMatrix * vec4(bc, 1.0);
-  float rr = br ? 6.0 : 1.4, mx = rr * projectionMatrix[0][0], my = rr * projectionMatrix[1][1];
+  float rr = br ? 6.0 : 1.6, mx = rr * projectionMatrix[0][0], my = rr * projectionMatrix[1][1];
   if (c0.w < -rr || abs(c0.x) > c0.w + mx || abs(c0.y) > c0.w + my) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 hb = vec4(mod(bp, 4096.0), k);
   vec4 A = hash44(hb + 0.37), B = hash44(hb * 1.13 + 17.1), C = hash44(hb * 0.71 + 51.7);
@@ -87,7 +89,8 @@ void main(){
   float e = inner ? 0.0 : clamp(max(ex.x, max(ex.y, ex.z)), 0.0, 1.0);
   vec3 outD = vec3(oP - oN) + sign(q) * side * 0.6 + vec3(0.0, 0.15, 0.0);
   outD = dot(outD, outD) > 1e-4 ? normalize(outD) : vec3(0.0, 1.0, 0.0);
-  float shade = (inner ? 0.42 : mix(0.5, 1.0, e)) * (1.0 - 0.1 * lc.z) * (oP.y > 0.5 && q.y > 0.1 ? 1.08 : 1.0);
+  if (core) e = 0.3;
+  float shade = (core ? 0.66 : inner ? 0.45 : mix(0.62, 1.08, e)) * (1.0 - 0.1 * lc.z) * (oP.y > 0.5 && q.y > 0.1 ? 1.08 : 1.0);
   // wind: crown patches move together with the travelling gusts and a slow ~5-block lean; each leaf flutters on its own
   float along = dot(bc.xz, windDir);
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(bc.xz, vec2(0.11, 0.07)) + time * 0.4));
@@ -102,7 +105,7 @@ void main(){
   vec3 disp = sway + vec3(sin(time * fr + ph), 0.6 * sin(time * fr * 1.3 + ph * 2.0), cos(time * fr * 0.9 + ph)) * fl;
   vec3 pc = bc + q + disp;
   float dist = max(distance(pc, cameraPosition), 1e-3);
-  if (dist < 0.7 && !br) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // inside a crown: no screen-filling sprites at the lens
+  if (dist < (core ? 1.2 : 0.7) && !br) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // inside a crown: no screen-filling sprites at the lens
   vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   float tile = br ? ld.w : lb.w;
   vec3 pw;
@@ -116,12 +119,18 @@ void main(){
     pw = mix(a, b, t) + sd * position.x * W;
     vQ = vec2(position.x + 0.5, t * length(b - a) * 16.0);
     pc = mix(a, b, 0.5);
+  } else if (core) {
+    // the core: one camera-facing tile-textured cluster a little over the block, ragged round edge (fragment), crown sway only
+    pc = bc + sway * 0.7;
+    pw = pc + (right * position.x + up * position.y) * (18.0 / 16.0);
+    vQ = position.xy * 18.0;
+    vS = vec4(18.0, 4.0, 0.0, 0.0);
   } else {
     // the sprite: nT texels across, a texel never under one screen pixel; far leaves grow to keep the mass (fewer of them)
     bool con = mod(lc.w, 2.0) > 0.5;
     float shape = con ? 2.0 : (B.w < 0.22 ? 1.0 : 0.0);
     float nT = shape == 2.0 ? 6.0 + floor(C.z * 3.0) : shape == 1.0 ? 5.0 + floor(C.z * 2.0) : 5.0 + floor(C.z * 3.0);
-    float sc = clamp(sqrt(16.0 / max(n, 1.0)), 1.15, 3.5) * (0.9 + 0.25 * C.w);
+    float sc = clamp(sqrt(20.0 / max(n, 1.0)), 1.3, 3.5) * (0.9 + 0.25 * C.w);
     float tex = max(sc / 16.0, dist * pxW), S = tex * nT * grow;
     pw = pc + (right * position.x + up * position.y) * S;
     vQ = position.xy * nT;
@@ -156,9 +165,9 @@ void main(){
   } else vTint = tm * 0.7;
   // light once per leaf: sky light^2, the sun through the canopy (sky mask x the sun side), torch light, ambient
   float sunSide = br ? 0.6 : 0.55 + 0.7 * max(dot(outD, keyDir), 0.0);
-  float sunVis = smoothstep(0.35, 1.0, sky) * (inner ? 0.3 : mix(0.45, 1.0, e));
+  float sunVis = smoothstep(0.35, 1.0, sky) * (inner ? 0.3 : core ? 0.45 : mix(0.45, 1.0, e));
   vLight = skyLight * sky * sky + keyRad * 0.6 * sunVis * sunSide + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient;
-  float rim = br ? 0.0 : 0.18 * sunVis * pow(max(dot(normalize(pc - cameraPosition), keyDir), 0.0), 4.0);
+  float rim = br || core ? 0.0 : 0.34 * sunVis * e * pow(max(dot(normalize(pc - cameraPosition), keyDir), 0.0), 4.0);
   float flip = smoothstep(0.82, 1.0, sin(time * fr * 0.37 + ph * 3.0)) * smoothstep(0.3, 0.9, windStr * gust) * e;
   if (br) vS = vec4(0.0, 3.0, 0.0, tile); else vS.w = tile;
   vO = vec4(floor(C.zw * 16.0), flip, vS.x >= 6.0 ? 0.86 : 1.0);
@@ -174,6 +183,14 @@ vec2 tileUV(float tile, vec2 f){ float tc = mod(tile, cols), tr = floor(tile / c
 float seg(vec2 p, vec2 b){ float h = clamp(dot(p, b) / dot(b, b), 0.0, 1.0); return length(p - b * h); }
 void main(){
   float nT = vS.x, shape = vS.y, h = nT * 0.5;
+  if (shape > 3.5) {             // a block's core: the tile's texels, holes filled darker, a ragged round edge
+    vec2 tx = floor(vQ + h), p = tx + 0.5 - h;
+    float rd = length(p) * 0.55 + max(abs(p.x), abs(p.y)) * 0.45, hh = fract(sin(dot(tx + vO.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    if (rd > 7.6 + (hh - 0.5) * 2.2) discard;
+    vec4 t = texture2D(atlas, tileUV(vS.w, (mod(vO.xy + tx, 16.0) + 0.5) / 16.0));
+    vec3 alb = (t.a > 0.5 ? t.rgb : vBase * 0.7) * vTint * (0.9 + 0.2 * hh);
+    gl_FragColor = vec4(ewOut(mix(alb * vLight, fogColor, vF.x)), 1.0); return;
+  }
   if (shape > 2.5) {             // a branch: bark texels along the strip
     vec4 b = texture2D(atlas, tileUV(vS.w, vec2(0.3 + 0.4 * vQ.x, fract(floor(vQ.y) / 16.0 + 0.03))));
     vec3 alb = (b.a > 0.5 ? b.rgb : vBase) * vTint * (vQ.x > 0.6 ? 0.8 : 1.0);

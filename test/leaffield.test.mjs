@@ -6,15 +6,15 @@ import assert from 'node:assert/strict';
 const { LeafField, LEAF_TIERS, STRIDE, COV, CONIFER, NB } = await import('../src/leaffield.js');
 const { BY_NAME, BLOCKS } = await import('../src/blocks.js');
 
-test('tiers: densities fall with distance, each band holds the density at its nearest distance, phones fewer', () => {
+test('tiers: densities fall with distance, each band holds the core + the density at its nearest distance, phones fewer', () => {
   for (const name of ['full', 'some']) {
     const T = LEAF_TIERS[name];
     assert.equal(T.N.length, 4); for (let i = 1; i < 4; i++) assert.ok(T.N[i] <= T.N[i - 1]);
     assert.equal(T.bands.length, NB);
     // band i starts at chunk distance bands[i-1][0] + 1, i.e. at least 16 * bands[i-1][0] blocks away
     const dens = (d) => d < T.knees[0] ? T.N[0] : d < T.knees[1] ? T.N[0] + (T.N[1] - T.N[0]) * (d - T.knees[0]) / (T.knees[1] - T.knees[0]) : d < T.R ? T.N[1] + (T.N[2] - T.N[1]) * (d - T.knees[1]) / (T.R - T.knees[1]) : T.N[2] + (T.N[3] - T.N[2]) * Math.min(1, (d - T.R) / T.R);
-    assert.equal(T.bands[0][1], T.N[0]);
-    for (let i = 1; i < NB; i++) assert.ok(T.bands[i][1] >= dens(16 * T.bands[i - 1][0]) - 1e-9, `${name} band ${i} fits its density`);
+    assert.equal(T.bands[0][1], T.N[0] + 1, 'the core + the leaves at the feet');
+    for (let i = 1; i < NB; i++) assert.ok(T.bands[i][1] >= 1 + dens(16 * T.bands[i - 1][0]) - 1e-9, `${name} band ${i} fits its density`);
   }
   assert.ok(COV >= 2 * 40 + 1, 'the coverage map holds a 40-chunk view radius');
   assert.ok(LEAF_TIERS.some.maxBlocks < LEAF_TIERS.full.maxBlocks && LEAF_TIERS.some.N[0] < LEAF_TIERS.full.N[0], 'phones: fewer leaves');
