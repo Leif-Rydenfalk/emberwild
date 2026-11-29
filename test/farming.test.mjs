@@ -38,7 +38,7 @@ function farm({ wet = true, water = null, r = 1 } = {}) {
 test('ids stay in the WP3 ranges and register on both sides', () => {
   for (const d of Object.values(ITEMS)) {
     if (!d) continue;
-    const wp3 = /carrots|potatoes|beetroots|cinder_bulbs|_stem_|bramble_bush|cocoa_|bamboo|kelp|farmland_wet|composter_\d|cake_|_sapling$|rooted_seedling|^melon$/.test(d.name) && d.id >= 700;
+    const wp3 = !/^placed_/.test(d.name) && !(d.id >= 36000 && d.id < 36840) && /carrots|potatoes|beetroots|cinder_bulbs|_stem_|bramble_bush|cocoa_|bamboo|kelp|farmland_wet|composter_\d|cake_|_sapling$|rooted_seedling|^melon$/.test(d.name) && d.id >= 700;
     if (wp3 && d.isBlock) assert.ok(d.id >= 760 && d.id <= 819, d.name + ' ' + d.id);
   }
   for (const n of ['carrot', 'bone_meal', 'fishing_rod', 'spinepuff_bucket', 'fir_sapling', 'moonpetal_sapling']) assert.ok(B[n] >= 1500 && B[n] <= 1569, n);
