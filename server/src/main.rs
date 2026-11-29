@@ -26,6 +26,8 @@ fn content_type(p: &Path) -> &'static str {
         "ttf" => "font/ttf",
         "wasm" => "application/wasm",
         "ogg" => "audio/ogg",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
         "webm" => "audio/webm",
         "md" => "text/markdown; charset=utf-8",
         "webp" => "image/webp",
