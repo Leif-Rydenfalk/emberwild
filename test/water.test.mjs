@@ -73,7 +73,7 @@ test('surface ring patches over a river carry the real water surface at every le
   const it = patchSteps(g, px, pz); let r; while (!(r = it.next()).done);
   const P = r.value;
   for (const f of [1, 2, 4]) {
-    const m = meshSource(patchSource(P, g), f, px * PATCH, pz * PATCH);
+    const m = meshSource(patchSource(P, g), f, px * PATCH, pz * PATCH, true);
     assert.ok(m?.water?.v >= 4, `level ${f}: water quads ${m?.water?.v / 4}`);
     let anim = 0; for (let i = 1; i < m.water.fx.length; i += 2) if (m.water.fx[i] === 2) anim++;
     assert.equal(anim, m.water.v, 'every ring water vertex has the water shading id');

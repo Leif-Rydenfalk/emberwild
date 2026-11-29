@@ -29,3 +29,15 @@ export function blockColours(img) {      // img: { width, height, data } of the 
   }
   return out;
 }
+
+// the tint kind of every block's top and side tile (TINT_DEFAULTS: 1 grass, 2 foliage, 3 fixed species tint), so the far
+// sections multiply the climate tint where the chunk shader does. Uint8Array(ids * 2): top, side
+export function blockTintKinds() {
+  const n = BLOCKS.length, out = new Uint8Array(n * 2);
+  for (let id = 0; id < n; id++) {
+    const d = BLOCKS[id]; if (!d?.tiles) continue;
+    out[id * 2] = TINT_DEFAULTS?.[TEX.names[d.tiles.top]]?.kind || 0;
+    out[id * 2 + 1] = TINT_DEFAULTS?.[TEX.names[d.tiles.side]]?.kind || 0;
+  }
+  return out;
+}

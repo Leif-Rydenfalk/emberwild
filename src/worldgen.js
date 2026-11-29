@@ -8,7 +8,7 @@
 import { Simplex, hash3, mulberry } from './noise.js';
 import { BY_NAME as B, BLOCKS as BLOCK_DEFS } from './blocks.js';
 import { layoutSublayer } from './structgen/town.js';
-import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt } from './structures.js';
+import { Structures, setActiveStructures, loreAt as _loreAt, lootAt as _lootAt, stateAt as _stateAt, chestStoryAt as _chestStoryAt, objectNear as _objectNear } from './structures.js';
 import { TP } from './terrain/params.js';
 import { placeFeatures, featuresNear, Canvas as FCanvas } from './terrain/features.js';
 import * as COMPOSE from './terrain/compose/index.js';
@@ -27,8 +27,9 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 12;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 13;
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
+// GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);
 export const DIMS = ['overworld', 'ember', 'void'];
@@ -982,6 +983,8 @@ export class WorldGen {
   shrineAt(rx, rz) { return { x: rx * 160 + 80, z: rz * 160 + 80, y: 0, chapter: Math.abs((rx * 31 + rz * 17) | 0) }; }
   loreAt(x, y, z, dim = 0) { if (dim === 0 && TP.details) { const t = roadLore(this, x, y, z); if (t) return t; } return _loreAt(x, y, z, dim); }
   lootAt(x, y, z, dim = 0) { return _lootAt(x, y, z, dim); }
+  chestStoryAt(x, y, z, dim = 0) { return _chestStoryAt(x, y, z, dim); }
+  objectNear(x, y, z, dim = 0) { return _objectNear(x, y, z, dim); }   // a statue or well with a story (src/magic/objectlore.js)   // a chest's place and story (src/magic/chestlore.js)
   stateAt(x, y, z, dim = 0) { return _stateAt(x, y, z, dim); }   // pre-set block-entity state (teaching scenes: a cold kiln with ore)
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
   biomeAt(dim, x, z) { return BG.biomeAt(this, dim, x, z); }          // biome name in any realm

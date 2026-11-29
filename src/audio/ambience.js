@@ -482,7 +482,7 @@ export class Ambience {
   thunder(pos, distant) {
     const A = this.A, d = A.dist(pos);
     if (A.bank?.has('explosion_far')) { A.sfx('thunder', { pos, dist: d, delay: Math.min(4, d / 110) }); return; }
-    const v = A.voice(1, pos, 400, distant ? 0.5 : 0.9, 'amb', { air: true, delay: Math.min(4, d / 110), loud: !distant }); if (!v) return;
+    const v = A.voice(1, pos, 400, distant ? 0.5 : 0.9, 'amb', { air: true, delay: Math.min(4, d / 110), loud: !distant, big: 0.9 }); if (!v) return;
     if (d < 60 && !distant) A.noise(v, v.t, { type: 'lowpass', f: 7000, to: 1500, q: 0.6, dur: 0.45, g: 0.8 });
     A.noise(v, v.t + 0.05, { type: 'lowpass', f: 320, to: 70, q: 0.7, dur: range(4, 6), buf: 'brown', grains: 4, gap: 0.9, g: 1 });
     A.done(v);

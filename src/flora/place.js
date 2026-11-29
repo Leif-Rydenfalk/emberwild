@@ -814,6 +814,19 @@ export function lodTint(biome, x, z) {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
+// LOD sections (src/lod/secgen.js): the leaves / log blocks of a biome's forest families, [[weight, block id]] / id
+export function lodLeaves(biome) {
+  const P = PROFILES[biomeKind(biome)] || PROFILES.default, out = [];
+  for (const [w, , list] of P.trees) for (const f of list) { const id = BY_NAME[f + '_leaves']; if (id !== undefined) out.push([w / list.length, id]); }
+  return out;
+}
+export function lodLog(biome) {
+  const P = PROFILES[biomeKind(biome)] || PROFILES.default;
+  let best = 0, bw = -1;
+  for (const [w, , list] of P.trees) for (const f of list) { const id = BY_NAME[f + '_log']; if (id !== undefined && w / list.length > bw) { bw = w / list.length; best = id; } }
+  return best;
+}
+
 // ---- LOD canopy: typical crown-top height above ground and canopy cover of a biome's forest, matching
 // the tree system (mature heights per crown shape, giants weighted in). For far terrain (lodSample):
 // lift forest tiles by h * cover and tint with lodTint so far forests have the height of near ones.

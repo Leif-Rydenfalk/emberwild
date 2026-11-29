@@ -87,6 +87,7 @@ export class Plan {
     for (const [k, m] of src.markers) if (!this.markers.has(k)) this.markers.set(k, m);
     for (const p of src.pieces) this.pieces.push(p);
     if (src.under) (this.under || (this.under = [])).push(...src.under);
+    if (src.objects) (this.objects || (this.objects = [])).push(...src.objects);   // statues, wells, fountains (beauty.js; src/magic/objectlore.js)
     return this;
   }
   // markers: chests (loot table), tablets (lore), cages (spawner kind); also placed as blocks

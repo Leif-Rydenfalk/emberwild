@@ -2,7 +2,7 @@
 // first, so these win over the older flat painters (and over content addPainter calls) without touching them.
 // Hand-tuned materials below; every other *_bricks / *_tiles / cobble tile is derived automatically from its old
 // painter's colours (identity kept: same hue family, darker, older, broken).
-import { masonry, family, ramp, hex, MOSS } from './rugged.js';
+import { masonry, family, ramp, hex, MOSS, age } from './rugged.js';
 import { mulberry } from './noise.js';
 
 const R = (...h) => h.map(hex);
@@ -14,8 +14,8 @@ const ASHLAR = { type: 'brick', bw: 8, courses: [5, 5, 6], jit: 2, split: 0.5, m
 const STONE = ramp('#5a5c6a', 7, 0.3, 1.32), STONE_ALTS = [ramp('#5e564e', 7, 0.3, 1.3), ramp('#4f5850', 7, 0.3, 1.3), ramp('#4c5268', 7, 0.3, 1.32)];
 const STONE_M = R('#09080e', '#15141c', '#25242e');
 const stoneBricks = family({ key: 'stone_bricks', pal: STONE, alts: STONE_ALTS, altP: 0.35, mortar: STONE_M, layout: B88, soot: 0.8, salt: 0.2, lichen: 0.7, grime: 0.7 });
-const cobble = family({ key: 'cobblestone', pal: ramp('#585a64', 7, 0.3, 1.34), alts: [ramp('#5c544a', 7, 0.3, 1.3), ramp('#4a4f5e', 7, 0.3, 1.34), ramp('#4f564c', 7, 0.3, 1.3)], altP: 0.45,
-  mortar: R('#0a090c', '#181514', '#28231f'), layout: { type: 'cobble', n: [7, 10], minD: 3.6, gap: 0.55 }, tones: [0.36, 0.46, 0.54, 0.62], rough: 0.2, soot: 0.25, lichen: 0.9, grime: 0.8, crack: 0.8 });
+const cobble = family({ key: 'cobblestone', pal: ramp('#585a64', 7, 0.3, 1.34), alts: [ramp('#5c544a', 7, 0.3, 1.3), ramp('#4a4f5e', 7, 0.3, 1.34), ramp('#4f564c', 7, 0.3, 1.3)], altP: 0.35,
+  mortar: R('#0a090c', '#181514', '#28231f'), layout: { type: 'cobble', n: [6, 9], minD: 4, gap: 0.6 }, tones: [0.4, 0.47, 0.54], rough: 0.12, rim: 0.65, soot: 0.25, lichen: 0.45, grime: 0.6, crack: 0.6, pits: 0.5 });
 const clay = family({ key: 'bricks', pal: ramp('#7a3022', 7, 0.3, 1.3, 0.45, 0.25), alts: [ramp('#6a3a2a', 7, 0.3, 1.28), ramp('#8a3a26', 7, 0.3, 1.3), ramp('#4a2420', 7, 0.32, 1.3)], altP: 0.4,
   mortar: R('#120e10', '#2a2422', '#4a423c'), layout: B84, salt: 0.35, saltCol: [150, 138, 124, 255], soot: 0.9, lichen: 0.4, grime: 0.7 });
 const ember = family({ key: 'ember_bricks', pal: ramp('#4a1a22', 7, 0.3, 1.35, 0.35, 0.22), alts: [ramp('#3a1420', 7, 0.3, 1.3), ramp('#58201c', 7, 0.3, 1.32)], altP: 0.35,
@@ -69,12 +69,31 @@ function auto(name, orig) {
   };
   return family(spec)[kind];
 }
+// natural / metal tiles: the original painter (the art director's stone, the dirt, sand ...) aged: darker with a
+// gentle S, cooler shadows, grime zones, a few cracks and pits; same identity, older world
+const AGED = {
+  stone: { dark: 0.78, crack: 0.5, cool: 0.45 }, cobbled_duskstone: { dark: 0.85 },
+  granite: { dark: 0.84 }, diorite: { dark: 0.8 }, andesite: { dark: 0.84 }, tuff: { dark: 0.85 }, calcite: { dark: 0.8, crack: 0.3 },
+  gloomrock: { dark: 0.86 }, duskstone: { dark: 0.86 }, umbral_stone: { dark: 0.88 }, soot_stone: { dark: 0.9 }, abyssal_basalt: { dark: 0.86 }, abyssal_basalt_top: { dark: 0.86 },
+  primeval_stone: { dark: 0.86 }, cinderstone: { dark: 0.86 }, palestone: { dark: 0.8 }, bedrock: { dark: 0.9 },
+  dirt: { dark: 0.86, crack: 0, pits: 0.3, grime: 0.4, cool: 0.2 }, mud: { dark: 0.86, crack: 0, pits: 0.2 }, ashsoil: { dark: 0.88, crack: 0 },
+  gravel: { dark: 0.82, crack: 0, pits: 0.2, grime: 0.5 }, sand: { dark: 0.8, crack: 0, pits: 0, grime: 0.35, cool: 0.15, sat: 0.9 }, red_sand: { dark: 0.88, crack: 0, pits: 0, grime: 0.35 },
+  clay: { dark: 0.86, crack: 0.2 }, smooth_stone: { dark: 0.8, crack: 0.4 },
+  // wooden furniture: frames and books sink into the dark-wood palette (no variants: one look per block type)
+  bookshelf: { dark: 0.76, sat: 0.78, crack: 0, pits: 0.2, nv: 1 }, bookshelf_few: { dark: 0.76, sat: 0.78, crack: 0, nv: 1 }, bookshelf_bare: { dark: 0.8, crack: 0, nv: 1 },
+  crafting_top: { dark: 0.86, crack: 0, pits: 0.3, nv: 1 }, crafting_side: { dark: 0.86, crack: 0, pits: 0.3, nv: 1 }, crafting_front: { dark: 0.86, crack: 0, pits: 0.3, nv: 1 },
+  birch_log: { dark: 0.8, crack: 0, pits: 0.3, grime: 0.6, cool: 0.25, nv: 1 },   // pale bark, aged (its 8 variants come from the log rule)
+  glass: { dark: 0.7, crack: 0, pits: 0, grime: 0.5, cool: 0.2, nv: 1 },   // an old, darkened frame; the pane stays clear
+  chest_top: { dark: 0.84, crack: 0, nv: 1 }, chest_side: { dark: 0.84, crack: 0, nv: 1 }, chest_front: { dark: 0.84, crack: 0, nv: 1 },
+};
+const agedCache = new Map();
 export function ruggedFor(name, orig) {
   if (explicit[name]) return explicit[name];
+  if (AGED[name] && orig) { let p = agedCache.get(name); if (!p) { p = age(orig, AGED[name]); agedCache.set(name, p); } return p; }
   if (!AUTO.test(name) || SKIP.test(name) || !orig) return null;
   let p = cache.get(name); if (p === undefined) { try { p = auto(name, orig); } catch (e) { p = null; } cache.set(name, p); }
   return p;
 }
 // names that get 8 variants (rugged masonry): the shader picks one per block position, so walls never repeat
-export const RUGGED_VARIANT = n => !!explicit[n] || (AUTO.test(n) && !SKIP.test(n));
+export const RUGGED_VARIANT = n => !!explicit[n] || (!!AGED[n] && !AGED[n].nv) || (AUTO.test(n) && !SKIP.test(n));
 export { MOSS };

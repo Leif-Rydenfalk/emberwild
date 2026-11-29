@@ -11,6 +11,7 @@ import { dishJoins, joinDish, freeContainer } from './stacking.js';   // dishes 
 import { HOOKS } from './registry.js';   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 import { knockFrom } from './systems/parity/ai/knock.js';
+import { strideAdvance } from './audio/gait.js';   // the step cadence by speed (pure)
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
@@ -33,7 +34,7 @@ export class Player {
     // seen: every thing ever held (the recipe book unlocks by it)
     this.inv = new Array(36).fill(null); this.armor = new Array(4).fill(null); this.offhand = [null]; this.known = new Set(); this.seen = new Set(); this.recipesDone = null; this.recipesNew = new Set(); this.tried = { eat: new Set(), hit: new Set(), wear: new Set(), dig: new Set() }; this.knownEnch = new Set();       // recipes learned by crafting them once
     this.sel = 0; this.mode = 'survival';
-    this.walkDist = 0; this.prevWalk = 0; this.bob = 0;
+    this.walkDist = 0; this.prevWalk = 0; this.stepPhase = 0; this.prevStep = 0; this.bob = 0;
     this.jumpCd = 0; this.lastSpace = -1; this.regenTimer = 0; this.starveTimer = 0;
     this.spawn = null; this.portalTime = 0; this.portalCooldown = 0; this.dead = false;
     this.fx = new Effects(this);
@@ -159,7 +160,7 @@ export class Player {
 
   tick(input) {
     const world = this.game.world;
-    this.prev.copy(this.pos); this.prevWalk = this.walkDist;
+    this.prev.copy(this.pos); this.prevWalk = this.walkDist; this.prevStep = this.stepPhase || 0;
     if (this.dead) return;
     if (this.hurtTime > 0) this.hurtTime--;
     if (this.invuln > 0) this.invuln--;
@@ -261,9 +262,12 @@ export class Player {
     }
     const moved = Math.hypot(this.pos.x - this.prev.x, this.pos.z - this.prev.z);
     if (this.onGround || this.inWater) {
-      const before = Math.floor(this.walkDist / 1.6);
+      // a step on every whole stride (audio/gait.js cadenceOf: walk ~2.1 steps/s, sprint 3.6; the camera bob rides
+      // stepPhase); walkDist stays the distance walked (the hand sway)
       this.walkDist += moved;
-      if (Math.floor(this.walkDist / 1.6) !== before && !this.sneak) this.game.stepSound(false);
+      const before = Math.floor(this.stepPhase || 0);
+      this.stepPhase = (this.stepPhase || 0) + strideAdvance(moved);
+      if (Math.floor(this.stepPhase) !== before && !this.sneak) this.game.stepSound(false);
     }
     this.exhaustion += moved * (this.sprint ? 0.1 : this.inWater ? 0.01 : 0);
     this.survival();

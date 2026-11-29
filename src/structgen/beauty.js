@@ -74,6 +74,7 @@ export function hedge(plan, pts, S, salt, o = {}) {
 export const STATUE_KINDS = ['knight', 'king', 'horse', 'beast', 'gargoyle', 'obelisk', 'bust', 'monolith'];
 export function statue(plan, x, z, S, kind, facing, salt, o = {}) {
   const T = plan.T, y = o.y ?? T.ground(x, z), M = S.statue, [fx, fz] = DIRS[facing], sx = fz !== 0 ? 1 : 0, sz = fx !== 0 ? 1 : 0;   // s: sideways
+  (plan.objects || (plan.objects = [])).push({ kind: 'statue', sub: kind, x, y, z, r: kind === 'horse' || kind === 'beast' ? 3 : 2, evil: !!(o.dark || S.evil) });   // a notable object with a story (src/magic/objectlore.js)
   const main = o.dark || S.evil ? M.dark || M.main : M.main, trim = M.trim, plinth = M.plinth ?? trim, gold = M.gold || trim, eye = M.eye;
   const R = kind === 'horse' || kind === 'beast' ? 2 : 1, bh = kind === 'obelisk' || kind === 'monolith' ? 1 : 2;
   const cells = [];   // [dx, dy, dz, block] relative to (x, y, z), dy from the plinth top
@@ -135,6 +136,7 @@ export function statue(plan, x, z, S, kind, facing, salt, o = {}) {
 // bowl above it, tiered in royal places; the dark's fountain is dry, with soul fire in the bowl and bones in the basin ----
 export function fountainAt(plan, x, z, r, S, salt, o = {}) {
   const T = plan.T, y = o.y ?? T.ground(x, z), M = S.statue, rim = M.plinth ?? S.wall, inner = M.trim, shape = Math.floor(H(x, 53, z, salt) * 3), tiers = S.royal ? 2 : 1;
+  (plan.objects || (plan.objects = [])).push({ kind: 'well', sub: 'fountain', x, y, z, r: r + 1, evil: !!S.evil });
   const inside = (a, b2, rr) => shape === 0 ? a * a + b2 * b2 <= (rr + 0.4) ** 2 : shape === 1 ? Math.max(Math.abs(a), Math.abs(b2)) <= rr : Math.abs(a) + Math.abs(b2) <= rr * 1.4 && Math.max(Math.abs(a), Math.abs(b2)) <= rr;
   const water = S.evil ? 0 : (S.living ? B.water : (H(x, 54, z, salt) < 0.5 ? B.water : 0));
   plan.op(x - r - 1, y - 40, z - r - 1, x + r + 1, y + tiers * 2 + 4, z + r + 1, c => {
@@ -289,6 +291,7 @@ export function lane(plan, a, b, S, salt, o = {}) {
 // a kerb, and one of several heads (slab roof on posts, winch beam, stone cap, open with a bucket chain). The dark's wells are
 // rimmed in black stone with bones on the kerb; peasant wells are a plank frame. ----
 export function wellInfinite(plan, x, z, y, S, salt, o = {}) {
+  (plan.objects || (plan.objects = [])).push({ kind: 'well', sub: 'well', x, y, z, r: 2, evil: !!S.evil });   // a notable object with a story (src/magic/objectlore.js)
   const deep = o.deep ?? 4 + Math.floor(H(x, 81, z, salt) * 5), head = o.head ?? Math.floor(H(x, 82, z, salt) * 4), postH = 2 + (H(x, 83, z, salt) < 0.5 ? 1 : 0);
   const kerb = S.evil ? S.trim : S.peasant ? S.planks : S.statue.plinth ?? S.trim, rough = S.rough, post = S.post, water = S.water;
   plan.op(x - 1, y - deep - 2, z - 1, x + 1, y + postH + 3, z + 1, c => {

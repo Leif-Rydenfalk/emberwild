@@ -391,7 +391,9 @@ export function speak(A, voice, kind, o = {}) {
   const jit = 0.95 + Math.random() * 0.1, p = voice.pitch * (o.pitch || 1) * pm * jit;
   const fs = (ar.size || 1) * Math.pow(voice.pitch * (o.pitch || 1), 0.5) * (0.97 + Math.random() * 0.06), nf = Math.sqrt(p);
   const big = voice.name === 'roar' || voice.name === 'triad' || voice.name === 'listener' || voice.name === 'ravager';
-  const v = A.voice(o.prio ?? (kind === 'idle' ? 0 : 1), o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob');
+  // the far field by size (echoes.js): a roar or a golem's slam carries off the cliffs, a hen's cluck stays put
+  const far = kind === 'idle' ? (big ? 0.25 : 0) : big ? 0.55 : voice.name === 'golem' ? 0.45 : 0;   // the rest ride the bus send (audio.js FAR_BUS)
+  const v = A.voice(o.prio ?? (kind === 'idle' ? 0 : 1), o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob', { big: far });
   if (!v) return;
   for (const q of pick(parts)) {
     const t = v.t + q.at * dm, dur = q.dur * dm;

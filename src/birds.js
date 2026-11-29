@@ -133,14 +133,14 @@ void main(){
 // the bird in voxels (Leif 2026-11-29: "all rendering needs to be pixelated and look voxel; the birds"): boxes with
 // one flat shade per face, so a bird is a few hard-edged blocks, readable as a 2-4 px speck far off
 function birdGeometry() {
-  const pos = [], part = [], shade = [];
+  const pos = [], part = [], shade = [], index = [];   // indexed: 4 vertices a face, not 6 (a third fewer vertex runs per bird)
   const box = (x0, x1, y0, y1, z0, z1, p) => {
     const F = [   // [shade, 4 corners]
       [1, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], [0.55, [x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
       [0.8, [x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], [0.8, [x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
       [0.7, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [x1, y0, z1]], [0.7, [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z0]],
     ];
-    for (const [sh, a, b, c, d] of F) for (const v of [a, b, c, a, c, d]) { pos.push(...v); part.push(p); shade.push(sh); }
+    for (const [sh, a, b, c, d] of F) { const o = pos.length / 3; for (const v of [a, b, c, d]) { pos.push(...v); part.push(p); shade.push(sh); } index.push(o, o + 1, o + 2, o, o + 2, o + 3); }
   };
   box(-0.06, 0.06, -0.05, 0.05, -0.2, 0.2, 0);      // body
   box(-0.045, 0.045, -0.03, 0.07, 0.2, 0.3, 0);     // head
@@ -150,7 +150,7 @@ function birdGeometry() {
     box(...lo(0.06, 0.28), -0.02, 0.02, -0.08, 0.1, 1);    // inner wing
     box(...lo(0.28, 0.5), -0.02, 0.02, -0.08, 0.04, 2);    // outer wing
   }
-  return { pos, part, shade };
+  return { pos, part, shade, index };
 }
 
 export class Birds {
@@ -159,7 +159,7 @@ export class Birds {
     this.MAX = this.mobile ? 700 : 3200;
     const qs = typeof location === 'object' ? new URLSearchParams(location.search) : null;
     const g = new THREE.InstancedBufferGeometry(), b = birdGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('part', new THREE.Float32BufferAttribute(b.part, 1)); g.setAttribute('shade', new THREE.Float32BufferAttribute(b.shade, 1));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('part', new THREE.Float32BufferAttribute(b.part, 1)); g.setAttribute('shade', new THREE.Float32BufferAttribute(b.shade, 1)); g.setIndex(b.index);
     this.inst = new Float32Array(this.MAX * FRAME);
     this.ib = new THREE.InstancedInterleavedBuffer(this.inst, FRAME); this.ib.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('bA', new THREE.InterleavedBufferAttribute(this.ib, 4, 0)); g.setAttribute('bB', new THREE.InterleavedBufferAttribute(this.ib, 4, 4));

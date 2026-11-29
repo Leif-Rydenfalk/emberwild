@@ -416,3 +416,137 @@ void main() {
   if (vI * a < 0.004) discard;
   gl_FragColor = vec4(ewOut(vC * vI * a * 4.0), 1.0);
 }`;
+
+// ---------- far sections (src/lod/secgen.js + secmesh.js: Distant Horizons style voxel LOD) ----------
+// One indexed mesh per section: voxel faces at cell width and real block height, coloured from the blocks' atlas
+// means and tints (worker), lit like the chunk shader (sky light per face: skyV = sky^3 ambient, the key light where
+// the sky is open, face shades 1 / 0.8 / 0.62 / 0.5, leaves' canopy floor), the chunk's macro variation and simulated
+// block texture by world position, its fog / height fog / sky in the fog. A quad is hidden (collapsed, no discard)
+// where its chunk is loaded or the surface ring shows it: the point half a block inside the quad from its corner
+// (inf.x corner bits) is looked up in the chunk mask. SEC_FADE: the dither cross-fade between levels / at the ring.
+const SEC_COMMON = `
+attribute vec4 col;                       // rgb display colour, a = sky light / 15
+attribute vec4 inf;                       // x: normal | corner u << 3 | corner v << 4 | kind << 5; y: emission level; z: water depth
+uniform float tfade, lodTime;             // tfade: 0 steady, +t fading in since t, -t fading out since t (lodTime, s)
+uniform highp sampler2D mask;
+uniform vec3 maskInfo;
+uniform mat4 lodProj;
+uniform float fogNear, fogFar, sea, fogSky;
+uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad, fogColor;
+uniform float hfog, hfogH, fogK, scatterK;
+const float SEA = 120.0;
+float hfogAmt(vec3 cam, vec3 p, float dens, float H){
+  float d = distance(p, cam), dy = p.y - cam.y, b = 1.0 / H;
+  float e0 = min(exp(-(cam.y - SEA) * b), 1.6);
+  float k = abs(dy * b) > 0.001 ? (1.0 - exp(-dy * b)) / (dy * b) : 1.0;
+  return 1.0 - exp(-dens * d * e0 * clamp(k, 0.0, 1e4));
+}
+vec3 skyAt(vec3 d) {
+  float t = clamp(d.y * 1.6, 0.0, 1.0);
+  return mix(skyHor, skyTop, pow(t, 0.7)) + sunCol * pow(max(dot(d, sunDir), 0.0), 6.0) * 0.35;
+}
+vec2 maskRG(vec2 xz) {
+  ivec2 c = ivec2(floor(xz / 16.0)) - ivec2(maskInfo.xy);
+  int n = int(maskInfo.z);
+  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return vec2(0.0);
+  return texelFetch(mask, c, 0).rg;
+}
+varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vDist;
+varying vec3 vCol; varying float vSkyL; varying float vEmi; varying float vDepth;
+flat varying float vNrm; flat varying float vKind; flat varying float vDF;
+void main() {
+  vec3 w = (modelMatrix * vec4(position, 1.0)).xyz;
+  int f = int(inf.x + 0.5), nrm = f & 7, kind = f >> 5;
+  float cu = float((f >> 3) & 1), cv = float((f >> 4) & 1);
+  vec3 N = nrm == 0 ? vec3(1.0, 0.0, 0.0) : nrm == 1 ? vec3(-1.0, 0.0, 0.0) : nrm == 2 ? vec3(0.0, 1.0, 0.0) : nrm == 3 ? vec3(0.0, -1.0, 0.0) : nrm == 4 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
+  vec3 U = nrm < 2 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), V = nrm < 2 || nrm > 3 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+  vec3 ip = w - (cu * 2.0 - 1.0) * 0.5 * U - (cv * 2.0 - 1.0) * 0.5 * V - N * 0.5;   // inside the quad, inside its column
+  vec2 m = maskRG(ip.xz);
+  bool hide = m.r > 0.999 || m.g > 0.999;   // the chunk (after its fade-in) or the surface ring shows it
+  vWorld = w;
+  vec3 Vd = w - cameraPosition; float d = length(Vd); vec3 vd = Vd / max(d, 1e-3);
+  float f1 = smoothstep(fogNear, fogFar, d);
+  float f2 = (1.0 - exp(-d / 1000.0)) * 0.55 * mix(1.0, 0.55, clamp((w.y - sea) / 220.0, 0.0, 1.0));   // = world.js haze
+  float hf = hfogAmt(cameraPosition, w, hfog * fogK, hfogH);
+  vFog = 1.0 - (1.0 - f1) * (1.0 - f2 * fogK) * (1.0 - hf);
+  vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
+  vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
+  vDist = d; vCol = col.rgb; vSkyL = col.a; vEmi = inf.y / 15.0; vDepth = inf.z / 255.0; vNrm = float(nrm); vKind = float(kind);
+  float fd = tfade == 0.0 ? 1.0 : clamp((lodTime - abs(tfade)) / 0.5, 0.0, 1.0); vDF = tfade >= 0.0 ? fd : -fd;
+  gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
+}`;
+const SEC_FRAG_BODY = `
+uniform float daylight, vibrance, time, wet;
+uniform vec3 skyLight, ambient, skyTop, skyHor, sunDir, sunCol, keyDir, keyRad;
+varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vDist;
+varying vec3 vCol; varying float vSkyL; varying float vEmi; varying float vDepth;
+flat varying float vNrm; flat varying float vKind; flat varying float vDF;
+${TONE_GLSL}
+${EVIL_GLSL}
+uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
+float h01(ivec3 p) { return float(hsh(p) & 1023u) / 1023.0; }
+float vnoise(vec2 q, int salt) {
+  vec2 i = floor(q), f = q - i; f = f * f * (3.0 - 2.0 * f);
+  ivec2 c = ivec2(i);
+  float a = h01(ivec3(c, salt)), b = h01(ivec3(c + ivec2(1, 0), salt)), d = h01(ivec3(c + ivec2(0, 1), salt)), e = h01(ivec3(c + ivec2(1, 1), salt));
+  return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+void main() {
+#ifdef SEC_FADE
+  float hd = float(hsh(ivec3(ivec2(gl_FragCoord.xy), 3)) & 1023u) / 1023.0;
+  if (vDF >= 0.0 ? hd >= vDF : hd < -vDF) discard;
+#endif
+  int nrm = int(vNrm + 0.5), kind = int(vKind + 0.5);
+  vec3 n = nrm == 0 ? vec3(1.0, 0.0, 0.0) : nrm == 1 ? vec3(-1.0, 0.0, 0.0) : nrm == 2 ? vec3(0.0, 1.0, 0.0) : nrm == 3 ? vec3(0.0, -1.0, 0.0) : nrm == 4 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
+  vec3 alb = pow(vCol, vec3(2.2));
+  float fw = max(max(fwidth(vWorld.x), fwidth(vWorld.z)), fwidth(vWorld.y));   // world metres per pixel
+  vec3 c;
+  if (kind == 2) {
+    // water (= the LOD sea before): depth colour, world-space swell fading at the pixel footprint, sky reflection, glint
+    vec3 body = mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp(vDepth * 2.0, 0.0, 1.0)) * vCol * 2.0;
+    vec3 V = normalize(vWorld - cameraPosition);
+    vec2 q = vWorld.xz, g = vec2(0.0);
+    for (int o = 0; o < 3; o++) {
+      float L = o == 0 ? 7.0 : o == 1 ? 45.0 : 300.0, a = 1.0 - smoothstep(L * 0.12, L * 0.45, fw);
+      if (a <= 0.0) continue;
+      float kk = 6.2832 / L, sp = time * sqrt(9.8 * kk) * 0.5;
+      vec2 d1 = vec2(0.8, 0.6), d2 = vec2(-0.45, 0.89);
+      g += a * 0.07 * (d1 * cos(dot(d1, q) * kk + sp) + d2 * cos(dot(d2, q) * kk * 1.37 - sp * 1.2 + float(o) * 2.1));
+    }
+    vec3 wn = normalize(vec3(-g.x, 1.0, -g.y));
+    vec3 r = reflect(V, wn); r.y = abs(r.y);
+    vec3 refl = mix(skyHor, skyTop, pow(clamp(r.y * 1.6, 0.0, 1.0), 0.7));
+    float fres = 0.06 + 0.5 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
+    float glint = pow(max(dot(r, sunDir), 0.0), 220.0) * 2.2 + pow(max(dot(r, sunDir), 0.0), 24.0) * 0.12;
+    c = mix(pow(body, vec3(2.2)) * 0.75 * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9), refl, fres * 0.7) + keyRad * glint * 6.0;
+  } else {
+    // the chunk's macro variation (two octaves at ~11 and ~37 blocks) and simulated block texture, fading at the footprint
+    vec3 bp = floor(vWorld - n * 0.02);
+    float mv = (vnoise(bp.xz / 11.0 + bp.y * 0.13, 11) - 0.5) * 0.10 + (vnoise(bp.xz / 37.0, 37) - 0.5) * 0.16;
+    alb *= vec3(1.0 + mv * 1.3, 1.0 + mv, 1.0 + mv * 0.7);
+    vec2 tq = abs(n.y) > 0.5 ? vWorld.xz : abs(n.x) > 0.5 ? vWorld.zy : vWorld.xy;
+    float kB = 1.0 - smoothstep(0.2, 0.4, fw), kT = 1.0 - smoothstep(0.012, 0.025, fw);
+    if (kB > 0.0) alb *= 1.0 + (h01(ivec3(bp)) - 0.5) * 0.16 * kB;
+#ifndef MOBILE
+    if (kT > 0.0) alb *= 1.0 + (h01(ivec3(ivec2(floor(tq * 16.0)), 11)) - 0.5) * 0.22 * kT;
+#endif
+    float sh = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.62 : 0.8;
+    float skyL = vSkyL, skyV = skyL * skyL * skyL;
+    float sunVis = kind == 1 ? smoothstep(0.35, 1.0, skyL) : smoothstep(0.8, 1.0, skyL);
+    float kd = max(dot(n, keyDir), 0.0);
+    if (kind == 1) alb *= mix(0.8, 1.0, smoothstep(0.15, 0.95, skyL));
+    vec3 light = skyLight * skyV * sh + keyRad * kd * sunVis + ambient * sh;
+    if (kind == 1) light = max(light, skyLight * 0.45 + keyRad * 0.14 * max(keyDir.y, 0.0));
+    if (wet > 0.01 && n.y > 0.5 && skyL > 0.93) alb *= mix(1.0, 0.62, wet * 0.7);
+    { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) evilShade(ev, alb, light); }
+    c = alb * light;
+  }
+  float l = dot(c, vec3(0.299, 0.587, 0.114));
+  c = mix(vec3(l), c, vibrance);
+  c = mix(c, vSky, vFog);
+  if (vEmi > 0.0) c += alb * vEmi * clamp(1.0 - daylight * 1.6, 0.0, 1.0) * 2.5 * (1.0 - vFog * 0.5);   // lava, magma, glow moss at night
+  gl_FragColor = vec4(ewOut(c), 1.0);
+}`;
+export const SEC_VERT = SEC_COMMON;
+export const SEC_FRAG = SEC_FRAG_BODY;
+export const SEC_FADE_FRAG = '#define SEC_FADE\n' + SEC_FRAG_BODY;

@@ -55,3 +55,19 @@ export function footPos(e, leg, body) {
 }
 // how heavy a foot falls: size (e.ind.size when the mob has individual traits) times its body
 export function weightOf(e) { return (e.ind?.size ?? 1) * Math.max(0.15, (e.w || 0.6) * (e.h || 1)); }
+
+// The player's cadence (Leif 2026-11-29: "I have too few footsteps when running; it needs to be more of them, like
+// I'm really running at a fast pace"): steps per second by ground speed (blocks/s): a walk (4.3 b/s) about 2.1, a
+// sprint (5.6 b/s) about 3.4, a sprint-jump or a speed potion up to 4.2; slower than a walk the steps get shorter and
+// a little slower (never under 1/s). The stride is speed / cadence; player.js steps on every whole stride and the
+// camera bob (main.js) dips on the same beat.
+// Leif asked for clearly more steps when running: sprint 3.6 -> 4.6 steps/s (a fast run), walk 2.1 -> 2.3
+export const CADENCE = { walk: 4.317, sprint: 5.612, atWalk: 2.3, atSprint: 4.6, max: 5.4, min: 1.0 };
+export function cadenceOf(bps) {
+  const C = CADENCE;
+  if (!(bps > 0.05)) return C.min;
+  if (bps <= C.walk) return Math.max(C.min, C.atWalk * Math.sqrt(bps / C.walk));
+  return Math.min(C.max, C.atWalk + (bps - C.walk) * (C.atSprint - C.atWalk) / (C.sprint - C.walk));
+}
+// the phase advance for one tick that moved `moved` blocks (20 ticks a second): steps happen on whole numbers
+export function strideAdvance(moved, tps = 20) { const bps = moved * tps; return bps > 0.05 ? moved / (bps / cadenceOf(bps)) : 0; }

@@ -229,7 +229,7 @@ export const SFX = {
     else A.noise(v, v.t, { type: 'lowpass', f: 1300, q: 0.7, dur: 0.22, grains: 3, gap: 0.06, buf: 'pink', g: 0.4 });
     A.done(v);
   },
-  bell: (A, o) => { const v = A.voice(2, o.pos, 96, 0.6); if (!v) return; bellRing(A, v, v.t, 233 * (o.pitch || 1), 5.5, 0.16); A.noise(v, v.t, { type: 'bandpass', f: 1500, q: 2, dur: 0.03, g: 0.25 }); A.done(v); },
+  bell: (A, o) => { const v = A.voice(2, o.pos, 96, 0.6, 'sfx', { big: 0.65 }); if (!v) return; bellRing(A, v, v.t, 233 * (o.pitch || 1), 5.5, 0.16); A.noise(v, v.t, { type: 'bandpass', f: 1500, q: 2, dur: 0.03, g: 0.25 }); A.done(v); },
   beacon_on: (A, o) => {
     const v = A.voice(2, o.pos, 48, 0.4); if (!v) return;
     A.osc(v, v.t, { f: 220, to: 440, dur: 1.6, w: SIN, att: 0.5, g: 0.25 }); A.osc(v, v.t, { f: 330, to: 660, dur: 1.6, w: TRI, att: 0.6, g: 0.1 });
@@ -300,7 +300,7 @@ export const SAMPLED = {
   // rumble rolling out behind it, a distant one only the far rumble
   explode: (o) => (o.dist ?? 6) > 24 ? L([['explosion_far', 1, 1]], 0.75, { maxD: 160, loud: true, air: true })
     : L((o.size ?? 3) >= 3 ? [['explosion', 0.94, 1], ['explosion_far', 0.8, 0.55, 0.08], ['rumble', 0.85, 0.5, 0.05]] : [['explosion', 1.0, 1], ['rumble', 0.9, 0.35, 0.04]], 0.9, { maxD: 160, loud: true, air: true }),
-  thunder: (o) => L([['explosion_far', 0.7, 1]], (o.dist ?? 100) < 60 ? 0.6 : 0.35, { maxD: 400, loud: true, air: true, bus: 'amb' }),
+  thunder: (o) => L([['explosion_far', 0.7, 1], ['rumble', 0.6, 0.6, 0.12]], (o.dist ?? 100) < 60 ? 0.75 : 0.42, { maxD: 400, loud: true, air: true, bus: 'amb', big: 0.9 }),   // rolls off the land (echoes.js)
   chest: (o) => /barrel/.test(o.def?.name || '') ? L([['box_open', 1, 1]], 0.24) : L([['creak', 1.15, 1], ['latch', 1, 0.7, 0.05]], 0.2),
   chestclose: (o) => L([['door_close', /barrel/.test(o.def?.name || '') ? 1.5 : 1.4, 1]], 0.2),
   anvil: () => L([['anvil', 1, 1]], 0.26),
@@ -373,3 +373,29 @@ export const SAMPLED = {
   bundle_in: () => L([['cloth', 1.2, 1]], 0.14, { bus: 'ui' }), bundle_out: () => L([['cloth', 0.9, 1]], 0.14, { bus: 'ui' }),
   sort: () => L([['ui_drop', 0.9, 1], ['ui_drop', 1.1, 0.7, 0.06]], 0.12, { bus: 'ui' }),
 };
+
+// The blast (Leif 2026-11-29: "make the creeper explosion louder; explosions and loud sounds need more reverb"): one
+// creeper, TNT or fireball explosion as layers on one loud voice that sends fully into the far field (echoes.js), so it
+// blooms into the place (open land: a long low rumble; valleys and mountains: the echoes off the faces; caves: the huge
+// cavern tail). A sharp crack (near only: the air takes it from far blasts), a deep sub boom, the body, the debris
+// rattling down, a ringing rumble rolling off; the recordings under it once they load. The rest of the world dips
+// for a moment (A.slam). Heard to 256 blocks, later (343 m/s) and darker (air) the farther it is.
+// o: { pos, size (blast radius: creeper 3, TNT 4, charged 6), dist }
+export const BLAST = { maxD: 256, vol: 1.7, loud: 1.7 };   // vs 0.9 before: +5.5 dB, the limiter (-1 dBFS) holds the peak, the duck and the layers carry the rest
+export function blast(A, o = {}) {
+  const d = o.dist ?? (o.pos ? A.dist(o.pos) : 4), r = o.size ?? 3, sz = Math.min(2, Math.max(0.7, r / 3)), near = Math.max(0, 1 - d / 48);
+  const v = A.voice(2, o.pos, BLAST.maxD, BLAST.vol * (0.85 + 0.15 * sz), 'sfx', { air: true, loud: BLAST.loud, big: 1, delay: Math.min(0.8, d / 343) }); if (!v) return null;
+  const t = v.t, b = A.bank;
+  if (b) b.layers(v, d > 40 ? [['explosion_far', 0.9, 1], ['rumble', 0.75, 0.7, 0.05]]
+    : [['explosion', 0.94 / Math.sqrt(sz), 1], ['explosion_far', 0.78, 0.7, 0.06], ['rumble', 0.82, 0.65, 0.04]]);
+  A.osc(v, t, { f: 62 / Math.sqrt(sz), to: 22, dur: 1.5 * sz, w: SIN, g: 0.75, att: 0.004, env: 'perc' });                       // the sub boom
+  A.noise(v, t, { type: 'lowpass', f: 1400, to: 90, q: 0.7, dur: 2.2 * sz, buf: 'brown', g: 0.95, att: 0.003 });                    // the body
+  if (near > 0) A.noise(v, t, { type: 'highpass', f: 2400, q: 0.7, dur: 0.07, g: 0.9 * near, att: 0.001 });                          // the crack
+  if (d < 60) A.noise(v, t + 0.16, { type: 'bandpass', f: 2300, q: 1.1, dur: 1.4 * sz, grains: 16, gap: 0.085, g: 0.28 * Math.max(0.3, near) });   // debris
+  A.noise(v, t + 0.12, { type: 'lowpass', f: 300, to: 55, q: 0.6, dur: 3.6 * sz, att: 0.35, buf: 'brown', g: 0.42 });               // the ringing roll
+  A.done(v);
+  A.slam?.(sz * Math.max(0, 1 - d / 90));
+  // the ears ring a little after a blast right by you (Options: A.earRing; off by default, never a tinnitus whine)
+  if (A.earRing && d < 7) { const e = A.voice(1, null, 0, 0.06, 'ui'); if (e) { A.osc(e, t + 0.15, { f: 2900 + R() * 400, dur: 2.2, w: SIN, g: 0.12 * (1 - d / 7), att: 0.08, env: 'perc' }); A.done(e); } }
+  return v;
+}

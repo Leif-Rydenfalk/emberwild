@@ -3,11 +3,15 @@
 // A section's new mesh is written into its range in place (bufferSubData of just that range at render time, three
 // r170 updateRanges); a freed range is zeroed (degenerate quads draw nothing) and reused first-fit. The region draws
 // with one draw call per material, or one per visible run when the visibility flood hides some of its sections
-// (world.js applyCull). Vertex layout = the worker's section meshes: position 3f, uv 2f, lt 4u8n, fx 2u8, tile u16,
+// (world.js applyCull). Vertex layout = the worker's section meshes: position 3 x Int16 (1/PS blocks), uv 2f, lt 4u8n, fx 2u8, tile u16,
 // ls u16 (light volume slot), born f32 (dither-in clock), wf 2u8 (water shore/depth, translucent part only).
 import * as THREE from '../vendor/three.module.js';
 
-const SPEC = { position: [3, Float32Array, false], uv: [2, Float32Array, false], lt: [4, Uint8Array, true], fx: [2, Uint8Array, false],
+// position is Int16 in 1/PS blocks (memory builder 2026-11-29: 12 -> 6 bytes a vertex in the CPU mirror and on the GPU):
+// region-local coordinates stay within +-127 blocks, model shapes sit on the 1/16 grid (exact), anything finer moves
+// < 1/512 block; world.js scales the region's meshes by 1/PS, so the shaders see the same positions
+export const PS = 256;
+const SPEC = { position: [3, Int16Array, false], uv: [2, Float32Array, false], lt: [4, Uint8Array, true], fx: [2, Uint8Array, false],
   tile: [1, Uint16Array, false], ls: [1, Uint16Array, false], born: [1, Float32Array, false], wf: [2, Uint8Array, false] };
 
 export class SecPool {
@@ -68,7 +72,7 @@ export class SecPool {
   write(s, src, sv, n, off, ls, born) {
     const A = this.geo.attributes;
     const P = A.position.array, sp = src.pos, b = s * 3, e = b + n * 3, so = sv * 3 - b;
-    for (let k = b; k < e; k += 3) { P[k] = sp[k + so] + off[0]; P[k + 1] = sp[k + so + 1] + off[1]; P[k + 2] = sp[k + so + 2] + off[2]; }
+    for (let k = b; k < e; k += 3) { P[k] = Math.round((sp[k + so] + off[0]) * PS); P[k + 1] = Math.round((sp[k + so + 1] + off[1]) * PS); P[k + 2] = Math.round((sp[k + so + 2] + off[2]) * PS); }
     const put = (name, arr, k) => { const at = A[name]; if (!at) return; at.array.set(arr.subarray(sv * k, (sv + n) * k), s * k); at.addUpdateRange(s * k, n * k); at.needsUpdate = true; };
     A.position.addUpdateRange(b, n * 3); A.position.needsUpdate = true;
     put('uv', src.uv, 2); put('lt', src.lt, 4); put('fx', src.fx, 2);

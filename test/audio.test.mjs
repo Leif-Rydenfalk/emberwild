@@ -1020,3 +1020,53 @@ test('a village scene: eight villagers eating, talking, hauling and working make
   assert.ok(a.folk.hushed >= 1, 'random hm grunts were hushed');
   assert.ok(a.prop.traces > 0 && a.prop.hits > 0 && a.prop.traces <= mobBus + 8, 'the propagation engine traced the people (at most once per sound, the cache the rest)');
 });
+
+// Leif 2026-11-29: "we need echo against mountains and realistic sounds and reverb in environments where that is
+// suiting" (audio/echoes.js): an echo comes back 2d/343 s after the sound from a face d blocks away, darker the
+// farther; two facing walls flutter; open plains have no echo at all; the tail suits the place.
+test('echoes: delay by distance to a cliff, flutter in a canyon, none on the plains, a tail that suits the place', async () => {
+  const E = await import('../src/audio/echoes.js');
+  const head = 62.6, cliff = (dx) => ({ dim: 0, get: (x, y) => (y < 61 || (x >= dx && y < 140)) ? B.stone : 0 });
+  const plan = (w, yaw = 0) => E.echoPlan(E.farProbe(E.sampler(w, null), 0.5, head, 0.5), yaw);
+  const seen = [];
+  for (const d of [30, 60, 120, 250]) {
+    const ec = plan(cliff(d)), first = ec[0], want = 2 * (d - 0.5) / E.SPEED;
+    assert.ok(first, `a cliff ${d} blocks away echoes`);
+    assert.ok(Math.abs(first.delay - want) < 0.006, `cliff at ${d}: echo after ${first.delay.toFixed(3)} s, want ${want.toFixed(3)} s`);
+    assert.ok(first.pan > 0.9, 'the echo comes from the side the cliff is on');
+    seen.push(first);
+  }
+  for (let i = 1; i < seen.length; i++) {
+    assert.ok(seen[i].level < seen[i - 1].level, 'a farther face echoes softer');
+    assert.ok(seen[i].lp < seen[i - 1].lp, 'and darker (air absorption)');
+  }
+  // turned around, the same cliff is behind-left... the pan follows the listener
+  assert.ok(plan(cliff(60), Math.PI)[0].pan < -0.9, 'facing the other way the echo pans to the other ear');
+  // a canyon: walls 20 blocks to one side and 30 to the other -> flutter repeats every 2W/343 s
+  const canyon = { dim: 0, get: (x, y) => (y < 61 || x >= 20.5 || x <= -29.5) ? B.stone : 0 };
+  const ce = plan(canyon), fl = ce.filter(e => e.flutter);
+  assert.ok(fl.length >= 1, 'two facing walls flutter');
+  const W = 20 + 30;
+  assert.ok(fl.some(e => Math.abs(e.delay - (2 * 20 + 2 * W) / E.SPEED) < 0.01), 'the first flutter repeat after (2 near + 2W)/343 s');
+  // the open plains: nothing to echo off
+  assert.equal(plan({ dim: 0, get: (x, y) => (y < 61 ? B.stone : 0) }).length, 0, 'no echoes on flat open land');
+  // past the loaded world the generator's heightmap stands in: a mountain 200 blocks off still echoes
+  const unloaded = { dim: 0, get: (x, y, z) => (Math.abs(x) > 100 || Math.abs(z) > 100 ? -1 : y < 61 ? B.stone : 0) };
+  const far = E.echoPlan(E.farProbe(E.sampler(unloaded, { column: (x) => ({ h: x > 199 ? 200 : 60 }) }), 0.5, head, 0.5), 0);
+  assert.ok(far.length && Math.abs(far[0].delay - 2 * 199.5 / E.SPEED) < 0.03, 'a far mountain past the loaded world echoes');
+  // tails by place
+  const T = (room, o) => E.tailParams(room, o);
+  const open = T({ enclosure: 0.1, open: 1, free: 24, absorb: 0.6 }, {}), cave = T({ enclosure: 0.95, open: 0, free: 12, absorb: 0.1 }, {});
+  const hall = T({ enclosure: 0.95, open: 0, free: 12, absorb: 0.1 }, { hall: true }), forest = T({ enclosure: 0.3, open: 0.8 }, { leaf: 12 }), water = T({}, { under: true });
+  const mtn = T({ enclosure: 0.1, open: 1 }, { echoes: seen });
+  assert.equal(open.kind, 'open'); assert.equal(cave.kind, 'cave'); assert.equal(hall.kind, 'hall'); assert.equal(forest.kind, 'forest'); assert.equal(water.kind, 'water'); assert.equal(mtn.kind, 'mountains');
+  assert.ok(cave.decay > forest.decay && hall.decay > forest.decay && cave.damp < hall.damp, 'caves long and dark, halls long and bright, forests short');
+  assert.ok(forest.decay < 2 && water.damp < 1000, 'forest short and diffuse, under water muffled');
+  // the impulse: an echo lands where its delay says, the tail is as long as the place rings
+  const ctx = new Ctx(); ctx.sampleRate = 8000;
+  const ir = E.renderFar(ctx, seen.slice(0, 1), open), Ld = ir.getChannelData(0), Rd = ir.getChannelData(1), i0 = Math.floor(seen[0].delay * 8000);
+  let pre = 0, at = 0; for (let i = i0 - 40; i < i0 - 8; i++) pre = Math.max(pre, Math.abs(Rd[i])); for (let i = i0; i < i0 + 40; i++) at = Math.max(at, Math.abs(Rd[i]));
+  assert.ok(at > pre * 3, 'the echo is a distinct arrival in the impulse');
+  assert.ok(ir.far.len >= open.decay, 'the impulse holds the whole tail');
+  assert.ok(Math.abs(Ld[i0 + 2]) < Math.abs(Rd[i0 + 2]) + 1e-9, 'a cliff on the right echoes in the right ear');
+});

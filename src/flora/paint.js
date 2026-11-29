@@ -88,11 +88,11 @@ export function calm(fn, { k = 0.45, wrap = true, step = 0.05 } = {}) {
 // Hoisted: textures.js imports it through the textures <-> paint cycle (consts are read at paint time only).
 function barkRamp(b) {
   const SH = [30, 20, 40], LI = [236, 200, 150], out = [];
-  { const L0 = b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11; if (L0 > 80) b = shade(b, 80 / L0); }   // dark, aged wood: light barks sink (never flat orange)
-  const f = [0.4, 0.58, 0.72, 0.84, 0.95, 1.06];   // close tones: the grain reads by value steps of ~12%, no harsh light cells
+  { const L0 = b[0] * 0.3 + b[1] * 0.59 + b[2] * 0.11; if (L0 > 90) b = shade(b, 90 / L0); }   // dark, aged wood: light barks sink (never flat orange)
+  const f = [0.44, 0.62, 0.76, 0.88, 0.99, 1.1];   // close tones: the grain reads by value steps of ~12%, no harsh light cells
   for (let k = 0; k < 6; k++) {
     let c = shade(b, f[k]);
-    if (k < 3) c = mix(c, SH, (3 - k) * 0.1); else if (k > 3) c = mix(c, LI, (k - 3) * 0.05);
+    if (k < 3) c = mix(c, SH, (3 - k) * 0.07); else if (k > 3) c = mix(c, LI, (k - 3) * 0.05);
     const L = (c[0] + c[1] + c[2]) / 3; c = c.map((v, i) => i < 3 ? clamp(L + (v - L) * 1.1) : v);
     out.push(c.map(Math.round));
   }

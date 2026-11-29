@@ -450,16 +450,14 @@ const MOODS = {
 // "the moon must be smaller, and make it not look exactly like our moon: it should be a fantasy moon"). Size and placement
 // are constants the scene / vista builders may tune: size = the disc's width at MOON.dist (37 at 300 = ~7 degrees high in
 // the sky), horizonScale = how much bigger it looks rising / setting (the moon illusion, ~9.5 degrees), offset = a nudge
-// added to its direction (opposite the sun) before normalising, halo = the corona quad's width (also carries the small
-// companion moon), bright = the lit disc's radiance (over the glow threshold at night exposure: the disc blooms, the AgX
+// added to its direction (opposite the sun) before normalising, halo = the corona quad's width, bright = the lit disc's radiance (over the glow threshold at night exposure: the disc blooms, the AgX
 // shoulder keeps its seas readable).
 export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 1.5 };   // 2.7 blew the disc to a cream blob under the night exposure + bloom (seas gone)
-// The disc: 40 x 40 pixel-art of an invented moon (not ours): two dark seas (the long Drowned Sea in the south, the round
-// Eye in the north-west) and three small ones, a pale ring scar of a great old impact, a few rimmed craters, a few grey
-// tones, stepped limb darkening, the phase lit by a terminator on the sphere (weather.moon 0 full .. 4 new), the dark side
-// in faint cold earthshine, and a thin fissure across the Drowned Sea that glows a faint cold teal, slowly breathing, even
-// on the dark side. Silver-blue high in the sky, amber and larger near the horizon. Clouds in front veil it (volTex alpha)
-// and scatter its light (the halo brightens).
+// The disc (Leif 2026-11-29: "keep the colours simple like the real moon, just dark spots and bigger dark spots ... just
+// don't make it look like our moon"): 40 x 40 pixel-art in real-moon greys, a pale grey-white disc with a few large dark
+// grey seas and smaller dark crater spots in our own layout, stepped limb darkening, the phase lit by a terminator on the
+// sphere (weather.moon 0 full .. 4 new), the dark side in faint earthshine. Neutral high in the sky, a little amber low
+// (blood-red over cursed ground). Clouds in front veil it (volTex alpha) and scatter its light (the halo brightens).
 const MOON_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.99995; }`;
 const MOON_F = `
 uniform float phase, moonK, volOn, time, bright; uniform vec3 tint; uniform sampler2D volTex; uniform vec2 volRes; varying vec2 vUv;
@@ -472,31 +470,26 @@ void main(){
   vec2 p = px / 0.97; float z = sqrt(max(0.0, 1.0 - dot(p, p))); vec3 n = vec3(p, z);
   float wob = (mn(p * 7.0) - 0.5) * 0.12, mar = 0.0;
   #define MARE(cx, cy, rx, ry, k) mar = max(mar, k * (1.0 - smoothstep(0.85, 1.0, length((p - vec2(cx, cy)) / vec2(rx, ry)) + wob)));
-  MARE(0.22, -0.36, 0.42, 0.2, 1.0)     // the Drowned Sea, a long low basin across the south
-  MARE(-0.42, 0.3, 0.2, 0.22, 1.0)      // the Eye
-  MARE(0.5, 0.42, 0.11, 0.15, 0.8)
-  MARE(-0.1, 0.66, 0.14, 0.08, 0.75)
-  MARE(-0.7, -0.3, 0.1, 0.12, 0.8)
-  float alb = 0.95 - 0.55 * mar + (mn(p * 12.0) - 0.5) * 0.12 * (1.0 - mar);   // bright highlands, dark smooth seas
-  float rr = length((p - vec2(0.12, 0.16)) / vec2(1.0, 0.86));
-  alb += 0.24 * (1.0 - smoothstep(0.02, 0.07, abs(rr - 0.4)));            // the pale ring scar
-  for (int k = 0; k < 4; k++) { vec2 c = k == 0 ? vec2(0.62, -0.05) : k == 1 ? vec2(-0.2, -0.05) : k == 2 ? vec2(0.3, 0.72) : vec2(-0.55, -0.62);
-    float d = length(p - c), cr = k == 1 ? 0.09 : 0.06;
-    alb += 0.25 * (1.0 - smoothstep(0.0, 0.03, abs(d - cr))) - 0.18 * (1.0 - smoothstep(cr * 0.5, cr, d)); }   // bright rim, dark floor
-  alb = floor(clamp(alb, 0.3, 1.2) * 6.0 + 0.5) / 6.0;                     // a few grey tones, pixel-art
-  float fx = p.y + 0.36 - 0.12 * sin(p.x * 6.0 + 1.0) - 0.05 * sin(p.x * 15.0);
-  float fis = (1.0 - step(0.05, abs(fx))) * (1.0 - smoothstep(0.4, 0.56, abs(p.x - 0.2)));   // the fissure, pixel-thin
+  MARE(0.3, -0.3, 0.36, 0.24, 1.0)      // big dark seas
+  MARE(-0.38, 0.28, 0.26, 0.2, 0.95)
+  MARE(0.42, 0.45, 0.14, 0.12, 0.85)
+  MARE(-0.6, -0.36, 0.14, 0.17, 0.8)
+  MARE(-0.05, 0.7, 0.16, 0.08, 0.7)
+  float alb = 0.95 - 0.45 * mar + (mn(p * 12.0) - 0.5) * 0.1 * (1.0 - mar);   // pale grey highlands, dark grey seas
+  for (int k = 0; k < 7; k++) {   // smaller dark spots (craters)
+    vec2 c = k == 0 ? vec2(0.66, 0.02) : k == 1 ? vec2(-0.12, -0.12) : k == 2 ? vec2(0.12, 0.3) : k == 3 ? vec2(-0.5, -0.66) : k == 4 ? vec2(0.05, -0.72) : k == 5 ? vec2(-0.78, 0.12) : vec2(0.52, -0.62);
+    float cr = k == 1 ? 0.1 : k == 4 ? 0.08 : 0.055;
+    alb -= 0.3 * (1.0 - smoothstep(cr * 0.6, cr, length(p - c))); }
+  alb = floor(clamp(alb, 0.3, 1.0) * 6.0 + 0.5) / 6.0;                     // a few grey tones, pixel-art
   float ph = phase * 0.7853982; vec3 L = vec3(-sin(ph), 0.08 * sin(ph), cos(ph));
   float lit = step(0.0, dot(n, L));                                    // a crisp terminator, pixel by pixel
   float limb = floor((0.72 + 0.28 * pow(z, 0.6)) * 4.0 + 0.5) / 4.0;
-  vec3 col = tint * clamp(alb, 0.25, 1.15) * (lit * limb * bright + 0.03) * moonK;
-  col += vec3(0.3, 0.85, 1.0) * fis * (0.35 + 0.12 * sin(time * 0.7)) * max(moonK, 0.35) * (lit > 0.5 ? 1.4 : 1.0);   // the cold glow of the fissure
+  vec3 col = tint * clamp(alb, 0.25, 1.0) * (lit * limb * bright + 0.03) * moonK;
   float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0;
   gl_FragColor = vec4(ewOut(col), (1.0 - smoothstep(0.93, 0.97, r) * 0.6) * (1.0 - smoothstep(0.25, 0.9, cl) * 0.88));   // thin veils let the disc shine through, thick cloud hides it
 }`;
 // the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, the aureole of thin cloud in front
-// (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil), and the companion: a small
-// dim violet-grey moon a few discs away, in the same phase, pixel-snapped to the disc's grid
+// (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil)
 const HALO_F = `
 uniform float moonK, volOn, ringK, phase, hr; uniform vec3 tint; uniform sampler2D volTex; uniform vec2 volRes; varying vec2 vUv;
 ${TONE_GLSL}
@@ -507,11 +500,6 @@ void main(){
   float glow = 0.55 * exp(-(rd - 1.0) * 2.4) * step(1.0, rd) + 0.1 * exp(-rd * 0.6) + veil * 0.5 * exp(-rd * 0.8);
   float ring = (ringK + veil * 0.6) * 0.05 * exp(-pow((rd / 4.4 - 0.86) * 22.0, 2.0));
   vec3 col = tint * (glow + ring) * moonK * (1.0 - smoothstep(0.75, 1.0, r)) * (1.0 - cl * 0.55);
-  vec2 g = (floor(d * hr * 20.0) + 0.5) / (hr * 20.0);                // the disc's pixel grid (40 px per diameter)
-  vec2 q = (g - vec2(0.46, 0.3) * 4.4 / hr) * hr / 0.2;               // the companion: 0.2 disc radii, ~3 disc radii out
-  float qq = dot(q, q);
-  if (qq < 1.0) { float ph = phase * 0.7853982; vec3 n = vec3(q, sqrt(1.0 - qq)), L = vec3(-sin(ph), 0.08 * sin(ph), cos(ph));
-    col += vec3(0.78, 0.72, 0.98) * (step(0.0, dot(n, L)) * 1.3 + 0.04) * max(moonK, 0.2) * (1.0 - cl * 0.9); }
   gl_FragColor = vec4(ewOut(col), clamp(dot(col, vec3(0.3, 0.5, 0.2)) * 2.0, 0.0, 1.0));
 }`;
 
@@ -564,7 +552,7 @@ export class Sky {
     grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.35, 'rgba(255,255,255,0.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
     gg.fillStyle = grad; gg.fillRect(0, 0, 64, 64);
     this.sunGlow.material.map = new THREE.CanvasTexture(gc);
-    // the moon (MOON, MOON_F / HALO_F): a 40 px procedural fantasy disc with phases, a corona and a small companion, both hidden / veiled by clouds
+    // the moon (MOON, MOON_F / HALO_F): a 40 px procedural disc in moon greys with phases and a corona, both hidden / veiled by clouds
     this.moonU = { phase: { value: 0 }, moonK: { value: 1 }, ringK: { value: 0 }, tint: { value: new THREE.Color(0.82, 0.9, 1.12) }, time: this.u.time, bright: { value: MOON.bright }, hr: { value: MOON.halo / MOON.size },
       volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn, exposure: this.u.exposure, toneInline: this.u.toneInline };
     this.moon = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: this.moonU, vertexShader: MOON_V, fragmentShader: MOON_F, fog: false, ...SKYOBJ }));
@@ -1126,7 +1114,7 @@ export class Sky {
     for (const [m, w, d] of [[this.moon, MOON.size * sc, MOON.dist], [this.moonGlow, MOON.halo * sc, MOON.dist + 5]]) {
       m.position.copy(cam.position).addScaledVector(md, d); m.lookAt(cam.position); m.scale.set(w, w, 1); }
     this.moonU.bright.value = MOON.bright; this.moonU.hr.value = MOON.halo / MOON.size;
-    this.moonU.tint.value.setRGB(0.84 + 0.43 * low, 0.92 - 0.14 * low, 1.12 - 0.62 * low);   // cold silver high, amber low
+    this.moonU.tint.value.setRGB(0.96 + 0.3 * low, 0.97 - 0.12 * low, 1.0 - 0.45 * low);   // neutral moon-grey high, a little amber low
     const ev = Math.min(1, (this._dread || 0) * 2.5); if (ev > 0.01) this.moonU.tint.value.lerp(this._bloodMoon ||= new THREE.Color(1.5, 0.32, 0.18), ev);   // evil nights (art reference 01 / 02): a blood-red moon over cursed ground (dread, src/magic/dread.js)
     this.moon.visible = this.sun.visible && md.y > -0.2;
   }

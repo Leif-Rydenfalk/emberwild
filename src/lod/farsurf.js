@@ -33,6 +33,7 @@ const RING_OUT = 480;                       // blocks: outer edge of the ring (l
 const PRE = 96;                             // blocks of pre-generated (generated, cached, not yet meshed) shells beyond it
 const LEAD = 4;                             // s: the ring is ordered from where the player will be this soon
 const NEAR_BAND = 48;                       // blocks beyond the chunks meshed with the chunk's own leaf faces
+const PX1 = 2;                              // screen pixels a block must cover for the 1:1 level (r1For)
 const R1_DEFAULT = 208;                     // blocks beyond the chunks shown as real blocks 1:1 (?surf1=N)
 
 export class FarSurface {
@@ -57,8 +58,18 @@ export class FarSurface {
   // on the surface 1:1 before real chunks load, just like we did for castles"): the real blocks 1:1 out to
   // cr + R1 (the first band, where the chunks take over, with the chunk's own leaf faces: L 0.5, pixel-identical),
   // 2-block cells only beyond that to the ring's edge; 10 % hysteresis against flapping
+  // LOD by projected size (frame-rate builder 2026-11-29; on Leif's M1 the 1:1 band was ~4.4 M quads, ~40 ms of GPU a
+  // frame): 1:1 only while a block still covers PX1 screen pixels (at 778 px and fov 70 that is ~280 blocks; a retina
+  // drawing buffer keeps the whole cr + R1 band 1:1), beyond it 2-block cells, each still >= 2 * PX1 / 2 px wide
+  r1For(cr) {
+    const g = this.lod.game, h = g.renderer?.domElement?.height || 1080;
+    const k = h / (2 * Math.tan((g.settings?.fov || 70) * Math.PI / 360));   // pixels per block at distance 1 (the set fov: sprint / zoom never change levels)
+    let px = PX1; try { px = Math.max(PX1, g.perf?.quality?.()?.px1 || PX1); } catch {}   // the frame-budget ladder (perf.js LEVELS px1)
+    return Math.max(NEAR_BAND + 16, Math.min(this.r1, k / px - cr));
+  }
   levelFor(d, cr, cur) {
-    const at = (x) => x < cr + NEAR_BAND ? 0.5 : x < cr + this.r1 ? 1 : 2;
+    const r1 = this.r1For(cr);
+    const at = (x) => x < cr + NEAR_BAND ? 0.5 : x < cr + r1 ? 1 : 2;
     const f = at(d);
     if (cur && cur !== f && (at(d * 1.1) === cur || at(d * 0.9) === cur)) return cur;
     return f;

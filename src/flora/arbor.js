@@ -10,7 +10,7 @@
 // growArbor(M, S, r, env) writes into a grow.js Model (put/del/has, ext = horizontal limit) and returns
 // { height, top, base, rb }. Everything depends only on (S, r): pooled models are deterministic.
 import { hash3, seedFromString, mulberry } from '../noise.js';
-import { orientedId } from '../orient.js';
+import { orientedId, baseOf, facingOf, pillar } from '../orient.js';
 
 export const P_DECO = 1, P_LEAF = 2, P_LOG = 4;
 const GOLD = 2.39996, TAU = 6.28318;
@@ -219,7 +219,34 @@ export function growArbor(M, S, r, env = {}) {
   G.wet = env.wet || 0;
   const fn = ARCH[sh] || ARCH.round;
   fn(G, S, r, H, base, thick, age);
+  settleAxes(M);
   return { height: H, top: G.top, path: G.path, rb: rb0, off, thick };
+}
+
+// Log axes from the finished wood, not from the segment that laid each voxel. wood() gives every voxel of a segment
+// the segment's axis, but its 6-connected staircase steps, the sphere sweep of thick limbs and short steep segments of
+// a level limb leave voxels whose own axis has no wood on either side: a lying log then shows its ring (end) tile on
+// what reads as the long side of a branch, an upright one rings along the top of a level limb. Each pillar voxel takes
+// the axis whose open ends cost least, an open end weighted by how much it is seen (tops 0.25, inside the crown; sides and
+// undersides 1), keeping its own axis on a tie: runs keep their axis and rings stay on real ends.
+// Model keys: x = 64, y = 4096, z = 1 apart.
+const STEP = [64, 4096, 1], DIR_OF_AXIS = [2, 0, 1], AXIS_OF_DIR = [1, 2, 0];   // pillar dir 0 upright, 1 along z, 2 along x
+const END_W = [[1, 1], [0.25, 1], [1, 1]];   // per axis: [+ end, - end]
+function settleAxes(M) {
+  const m = M.m;
+  if (!m || !m.keys32) return;
+  const keys = m.keys32(), isWood = (k) => { const v = m.get(k); return v !== undefined && (v & 7) >= P_LOG && pillar(v >> 3); };
+  const cost = (k, a) => (isWood(k + STEP[a]) ? 0 : END_W[a][0]) + (isWood(k - STEP[a]) ? 0 : END_W[a][1]);
+  const out = [];
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], v = m.get(k), id = v >> 3;
+    if ((v & 7) < P_LOG || !pillar(id)) continue;
+    const cur = AXIS_OF_DIR[facingOf(id)] ?? 1;
+    let best = cur, bc = cost(k, cur);
+    for (let a = 0; a < 3; a++) { if (a === cur) continue; const c = cost(k, a); if (c < bc - 1e-6) { best = a; bc = c; } }
+    if (best !== cur) { const nid = orientedId(baseOf(id), DIR_OF_AXIS[best]); if (nid !== id) out.push(k, nid << 3 | (v & 7)); }
+  }
+  for (let i = 0; i < out.length; i += 2) m.set(out[i], out[i + 1]);   // after the scan: every decision reads the wood as grown
 }
 
 // crown leaves at all tips (+ smaller ones along the last twigs)

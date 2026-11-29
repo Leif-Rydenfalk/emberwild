@@ -703,6 +703,28 @@ export function resolveLoot(x, y, z, dim = 0) {
 // (setLootLuck); the classic and story tables stay the base, luck only adds on top (luckLayer)
 let LUCK_FN = null;
 export function setLootLuck(fn) { LUCK_FN = typeof fn === 'function' ? fn : null; }
+// A notable object built into a site near (x,y,z) (statues, wells, fountains: structgen/beauty.js plan.objects), with
+// the site's story, for src/magic/objectlore.js; null when there is none
+export function objectNear(x, y, z, dim = 0) {
+  const s = ACTIVE ? ACTIVE.find(dim, x, z) : null, kind = s ? (s.kind || s.type) : null;
+  if (!s || !(dim === 0 || isRealmPlan(kind)) || !isStructgenKind(kind)) return null;
+  let P; try { P = ACTIVE.planOf(s); } catch { return null; }
+  let best = null, bd = 1e9;
+  for (const o of P?.objects || []) { const d = Math.max(Math.abs(o.x - x), Math.abs(o.z - z)); if (d <= o.r && y >= o.y - 8 && y <= o.y + 8 && d < bd) { best = o; bd = d; } }
+  if (!best) return null;
+  const st = P.story || null;
+  return { ...best, site: kind, siteId: s.id | 0, story: st ? { names: st.names || null, who: st.who || null, event: st.event || null, ruin: st.ruin || null, living: !!st.living } : null };
+}
+// What a generated chest at (x,y,z) is part of, for its character and its things' stories (src/magic/chestlore.js):
+// { table, kind, classic, group, depth, story: { names, who, event, state, ruin, age, living } | null }
+export function chestStoryAt(x, y, z, dim = 0) {
+  let R; try { R = resolveLoot(x, y, z, dim); } catch { return null; }
+  const st = (R.plan || R.pseudo)?.story || null, g = ACTIVE ? ACTIVE.T.ground(x, z) : y;
+  return {
+    table: R.table, kind: R.kind, classic: CLASSIC_KINDS.has(R.kind) || CLASSIC_KINDS.has(R.table), group: R.ctx?.group || 'temperate', depth: Math.max(0, g - y),
+    story: st ? { names: st.names || null, who: st.who || null, event: st.event || null, state: st.state || null, ruin: st.ruin || null, age: st.age || null, living: !!st.living } : null,
+  };
+}
 export function lootAt(x, y, z, dim = 0) {
   const out = lootBase(x, y, z, dim);
   if (!LUCK_FN) return out;

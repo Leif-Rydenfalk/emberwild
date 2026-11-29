@@ -69,8 +69,9 @@ export class FarDraw {
       for (let q0 = 0; q0 < quads; q0 += SPLIT_Q) {
         const n = Math.min(SPLIT_Q, quads - q0), v0 = q0 * 4, v1 = v0 + n * 4;
         const g = new THREE.BufferGeometry();
+        // compact formats (farmesh.js packPart): Int16 positions in 1/ps blocks (the mesh scales by 1/ps), half-float uvs
         g.setAttribute('position', new THREE.BufferAttribute(p.pos.subarray(v0 * 3, v1 * 3), 3));
-        g.setAttribute('uv', new THREE.BufferAttribute(p.uv.subarray(v0 * 2, v1 * 2), 2));
+        g.setAttribute('uv', p.uvh ? new THREE.Float16BufferAttribute(p.uv.subarray(v0 * 2, v1 * 2), 2) : new THREE.BufferAttribute(p.uv.subarray(v0 * 2, v1 * 2), 2));
         g.setAttribute('lt', new THREE.BufferAttribute(p.lt.subarray(v0 * 4, v1 * 4), 4, true));
         g.setAttribute('fx', new THREE.BufferAttribute(p.fx.subarray(v0 * 2, v1 * 2), 2, false));
         g.setAttribute('fc', new THREE.BufferAttribute(p.fc.subarray(v0 * 2, v1 * 2), 2, false));
@@ -78,10 +79,12 @@ export class FarDraw {
         if (k === 'water') g.setAttribute('wf', new THREE.BufferAttribute(new Uint8Array((v1 - v0) * 2).map((_, i) => (i & 1 ? 51 : 200)), 2, false));   // calm, 3 deep, off shore (no shore data out here)
         for (const a of Object.values(g.attributes)) a.onUpload(freeArray);   // the GPU has it: no second copy in the JS heap
         g.setIndex(indexFor(n)); g.setDrawRange(0, 0);
-        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+        const ps = p.ps || 1;
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx * ps, cy * ps, cz * ps), r * ps);
         const mesh = new THREE.Mesh(g, set[k + 'F']);
         mesh.userData = { part: k, set, quads: n, fade: 0 };
-        mesh.position.set(ox, 0, oz); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+        mesh.position.set(ox, 0, oz); if (ps !== 1) mesh.scale.setScalar(1 / ps); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+        mesh.userData.bytes = (v1 - v0) * ((ps !== 1 ? 6 : 12) + (p.uvh ? 4 : 8) + 4 + 2 + 4 + (p.tile ? 2 : 0) + (k === 'water' ? 2 : 0));
         mesh.renderOrder = -8; mesh.frustumCulled = false;
         mesh.onBeforeRender = onFade;
         out.push(mesh);

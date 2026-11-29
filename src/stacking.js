@@ -9,6 +9,7 @@
 import { ITEMS, BY_NAME as BY_NAME_REF } from './blocks.js';
 import { CATEGORIES as BOOK_CATEGORIES } from './magic/books.js';
 import { statDef } from './matstats.js';
+import { identityRarity } from './magic/identity.js';
 import { stageOf, CLOCK } from './magic/freshness.js';   // how warm and fresh food is (baskets keep the warmest on top)
 import { unitsOf } from './magic/essence.js';   // what a stack really plays (material variance, essence power): quality reads this   // the aura builder's book kinds (stack.book = { cat, r, q, pages })
 
@@ -206,6 +207,7 @@ export function itemRarity(st) {
   if (st.ench) { const lv = Object.values(st.ench).reduce((a, v) => a + (v | 0), 0); r = lv >= 8 ? 4 : lv >= 5 ? 3 : lv >= 3 ? 2 : 1; }
   const q = itemQuality(st); if (q === 3) r = Math.max(r, 1);
   if ((st.ess?.p || 0) >= 0.5) r = Math.max(r, 2); else if ((st.ess?.p || 0) >= 0.25) r = Math.max(r, 1);
+  if (st.ess?.i) r = Math.max(r, identityRarity(st.ess.i));   // a found thing's trait (src/magic/identity.js)
   return r;
 }
 // null when the stack carries nothing that says how good it is

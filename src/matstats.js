@@ -2,6 +2,7 @@
 // enchant.js, player.js and any worker can use it. stack.mat.f holds factors around the classic tier values.
 import { ITEMS } from './blocks.js';
 import { whisperFactors, powerFactors } from './magic/whisper.js';   // the stack's essence aspects (stack.ess, src/magic/essence.js)
+import { identityFactors } from './magic/identity.js';   // a found thing's own make, age and trait (ess.i)
 
 const BAND = 0.1;
 // Leif: build the exact classic game first, then the advanced systems. While `variance` is off (the default) every
@@ -17,15 +18,15 @@ const views = new WeakMap();
 export function statDef(stack) {
   if (!stack) return undefined;
   const d = ITEMS[stack.id]; if (!d) return d;
-  const m = MATERIAL_FLAGS.variance ? stack.mat : null, es = stack.ess, wa = es?.a || stack.aura?.a, pf = powerFactors(es); if ((!m || !m.f) && !wa && !pf) return d;   // the stack's own essence (src/magic/essence.js)
+  const m = MATERIAL_FLAGS.variance ? stack.mat : null, es = stack.ess, wa = es?.a || stack.aura?.a, pf = powerFactors(es), idf = identityFactors(es?.i); if ((!m || !m.f) && !wa && !pf && !idf) return d;   // the stack's own essence (src/magic/essence.js)
   const c = views.get(stack); if (c && c.m === m && c.wa === wa && c.es === es) return c.v;
   const f = m?.f || {}, v = Object.create(d), wf = whisperFactors(wa) || { dur: 1, spd: 1, dmg: 1, ench: 1 };   // the whisper multiplies inside the band
   const inBand = (base, x) => clamp(Math.round(base * x), Math.ceil(base * (1 - BAND)), Math.floor(base * (1 + BAND)));   // integers never round out of the band
-  if (d.durability) v.durability = Math.max(1, Math.round(inBand(d.durability, (f.dur ?? 1) * wf.dur) * (pf?.dur ?? 1)));   // process power on top of the band (<= +25%)
-  if (d.speed) v.speed = +(d.speed * (f.spd ?? 1) * wf.spd * (pf?.spd ?? 1)).toFixed(3);
-  if (d.damage) v.damage = +(d.damage * (f.dmg ?? 1) * wf.dmg * (pf?.dmg ?? 1)).toFixed(2);
+  if (d.durability) v.durability = Math.max(1, Math.round(inBand(d.durability, (f.dur ?? 1) * wf.dur) * (pf?.dur ?? 1) * (idf?.dur ?? 1)));   // process power on top of the band (<= +25%), the thing's own identity (0.88..1.15)
+  if (d.speed) v.speed = +(d.speed * (f.spd ?? 1) * wf.spd * (pf?.spd ?? 1) * (idf?.spd ?? 1)).toFixed(3);
+  if (d.damage) v.damage = +(d.damage * (f.dmg ?? 1) * wf.dmg * (pf?.dmg ?? 1) * (idf?.dmg ?? 1)).toFixed(2);
   const base = d.enchantability ?? CLASSIC_ENCH(d);
-  if (base) v.enchantability = Math.max(1, inBand(base, (f.ench ?? 1) * wf.ench));
+  if (base) v.enchantability = Math.max(1, Math.round(inBand(base, (f.ench ?? 1) * wf.ench) * (idf?.ench ?? 1)));
   if (d.armor) v.armor = Object.assign({}, d.armor, { toughness: +((d.armor.toughness || 0) + (f.tough || 0)).toFixed(2) });
   v.matAspects = m?.asp || {};
   if (wa) v.placeAspects = wa;

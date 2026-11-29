@@ -17,7 +17,7 @@ import { meshLocal, meshSections, tablesFor } from './editmesh.js';
 import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
-import { SecPool } from './secpool.js';
+import { SecPool, PS as POOL_PS } from './secpool.js';
 import { filterRGB, lightColor } from './light.js';
 import { FLICKER_GLSL, FlickerField } from './flicker.js';   // light flicker: band-limited noise per source, never a sine
 import { waterlogged } from './fluids.js';
@@ -582,12 +582,15 @@ void main() {
 #ifdef LV
   // swaying cross plants the particle plant field (grassfield.js) draws in this column are not drawn here (foliage
   // builder): the field's per-column plant texels say which cells it covers; its far edge cross-fades by the same dither
-  if (plantR > 0.0 && !tiled && an > 0.5 && an < 1.5 && vFog < plantR) {
+  if (plantR > 0.0 && !tiled && an < 1.5 && vFog < plantR) {
     ivec2 pc = ivec2(mod(floor(vP0.xz), plantS)) * ivec2(4, 1);
     vec4 q0 = floor(texelFetch(plantTex, pc, 0) * 255.0 + 0.5), q1 = floor(texelFetch(plantTex, pc + ivec2(1, 0), 0) * 255.0 + 0.5);
     vec4 q2 = floor(texelFetch(plantTex, pc + ivec2(2, 0), 0) * 255.0 + 0.5), q3 = floor(texelFetch(plantTex, pc + ivec2(3, 0), 0) * 255.0 + 0.5);
     float cyP = floor(vP0.y - 0.002), sb = q1.b * 256.0 + q1.a - 32768.0, ha = q3.r * 256.0 + q3.g - 32768.0;
     bool cov = (q0.r + q0.g > 0.0 && cyP >= sb && cyP < sb + mod(q0.b, 16.0)) || (q2.r + q2.g > 0.0 && cyP <= ha && cyP > ha - q2.b);
+    // a still cross plant (mushrooms) has no sway flag: only a modelled stack's cells (plantmodels.js, flag 16) and only
+    // fragments strictly inside the cell (a neighbour's cube face lies on the cell boundary)
+    if (an < 0.5) { vec3 fp = fract(vP0); cov = cov && q0.b > 15.5 && min(min(fp.x, fp.z), min(1.0 - max(fp.x, fp.z), min(fp.y, 1.0 - fp.y))) > 0.004; }
     if (cov && bayer4(gl_FragCoord.xy) > smoothstep(plantR * 0.8, plantR, vFog)) discard;
   }
   // leaf blocks are drawn by the particle leaf field (leaffield.js, Leif 2026-11-29: "no block leaves should be rendered"):
@@ -1756,7 +1759,7 @@ export class World {
           u /= 4; v /= 4; if (u < 0 || u > 1 || v < 0 || v > 1) continue;
           t = Math.floor(u * C) + Math.floor((1 - v) * R) * C;
         }
-        const v = (k) => [P[(q * 4 + k) * 3] + o.x, P[(q * 4 + k) * 3 + 1] + o.y, P[(q * 4 + k) * 3 + 2] + o.z];
+        const v = (k) => [P[(q * 4 + k) * 3] / POOL_PS + o.x, P[(q * 4 + k) * 3 + 1] / POOL_PS + o.y, P[(q * 4 + k) * 3 + 2] / POOL_PS + o.z];   // Int16 in 1/POOL_PS blocks
         const a = v(0), b = v(1), c = v(2), d = v(3);
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], ax = axisOf(n);
@@ -2205,13 +2208,13 @@ export class World {
     if (part === 'trans') names.push('wf');
     p = g.pools[part] = new SecPool(names, (q) => this.indexFor(q), part === 'opaque' ? 1024 : 256);
     const hx = REG_XZ * 8, hy = REG_Y * 8;
-    p.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(hx, hy, hx), Math.sqrt(2 * hx * hx + hy * hy) + 1);
+    p.geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(hx, hy, hx).multiplyScalar(POOL_PS), (Math.sqrt(2 * hx * hx + hy * hy) + 1) * POOL_PS);   // Int16 positions in 1/POOL_PS blocks (secpool.js)
     if (part !== 'trans') this.poolMesh(g, p, part, part === 'opaque' && g.fadeUntil > performance.now() ? this.mats.opaqueFade : this.mats[part], part === 'cutout' ? 1 : 0);
     return p;
   }
   poolMesh(g, p, part, mat, order) {
     const m = new THREE.Mesh(p.geo, mat); m.userData.part = part; m.renderOrder = order;
-    m.position.set(g.ox, g.oy, g.oz); m.matrixAutoUpdate = false; m.updateMatrix();
+    m.position.set(g.ox, g.oy, g.oz); m.scale.setScalar(1 / POOL_PS); m.matrixAutoUpdate = false; m.updateMatrix();
     p.meshes.push(m); g.meshes.push(m); this.group.add(m); g.cullSig = null;
     return m;
   }

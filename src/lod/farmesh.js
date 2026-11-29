@@ -149,14 +149,16 @@ export function reduce2(src) {
 
 // mesh a source at f (1, 2, 4, 8) blocks per cell -> { opaque, cutout, quads } with parts { v, pos, uv, lt, fx, fc }
 // relative to (ox, oz), or null. src.sky(x, y, z) -> sky light 0..15 of a world cell (default 15)
-export function meshSource(src, f, ox, oz) {
-  const it = meshSteps(src, f, ox, oz);
+export function meshSource(src, f, ox, oz, water = false) {
+  const it = meshSteps(src, f, ox, oz, false, water);
   let r; while (!(r = it.next()).done);
   return r.value;
 }
 // the same as a generator: yields after every section (the LOD worker slices it between terrain jobs)
 // near (f 1 only): the chunk's own tables (leaf faces as a loaded chunk has them: the hand-over is pixel-identical)
-export function* meshSteps(src0, f, ox, oz, near = false) {
+// water: mesh the water surface too (surface ring patches only; a structure site's water - fountains, moats - stays
+// with its patch: a site cut out of its terrain meshed open water into tilted sheets in mid-air)
+export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
   const f0 = f;
   if (WATER_ID < 0) WATER_ID = BLOCKS.find(d => d && d.name === 'water')?.id ?? -1;
   let src = src0;
@@ -180,14 +182,14 @@ export function* meshSteps(src0, f, ox, oz, near = false) {
     if (FLV) { if (r.opaque?.tile) r.opaque = mergeQuads(r.opaque, X * 16, Z * 16, f); if (r.cutout?.tile) r.cutout = mergeQuads(r.cutout, X * 16, Z * 16, f); }
     if (r.opaque?.v) parts.opaque.push([r.opaque, X, Y, Z]);
     if (r.cutout?.v) parts.cutout.push([r.cutout, X, Y, Z]);
-    if (f === 1 && r.trans?.v) { const w = waterOf(r.trans, false); if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z]); }
+    if (water && f === 1 && r.trans?.v) { const w = waterOf(r.trans, false); if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z]); }
     yield;
   }
   // water (Leif 2026-11-29 on v0.53.48: "a river is not being rendered at all now; no water is shown"): the surface ring
   // used to leave water to the LOD water surface, which only exists where a coarse LOD cell lands on water - a river
   // narrower than the cell vanished. The ring now carries the real water surface itself: at f 1 the mesher's own water
   // faces, at coarser levels the water tops of the full-resolution source (the reduction drops water), merged.
-  if (f > 1 && WATER_ID >= 0) {
+  if (water && f > 1 && WATER_ID >= 0) {
     const bx0 = src0.bx0, by0 = src0.by0, bz0 = src0.bz0, bx1 = src0.bx1, by1 = src0.by1, bz1 = src0.bz1;
     const in0 = (x, y, z) => x >= bx0 && x <= bx1 && y >= by0 && y <= by1 && z >= bz0 && z <= bz1;
     const isW = (x, y, z) => (in0(x, y, z) ? src0.get(x, y, z) : src0.outside(x, y, z)) === WATER_ID;
@@ -368,4 +370,28 @@ export function siteSource(d) {
     lt: lit instanceof Uint16Array ? (x, y, z) => { const k = off(x, y, z); return (15 << 12) | (k < 0 ? 0 : lit[k]); } : null,
     outside: () => 0,
   };
+}
+
+// Compact vertex formats for the GPU (memory builder, 2026-11-29: the 1:1 far ring held ~5 M quads at 32 B a vertex,
+// ~700 MB of GPU memory on Leif's M1): position Float32 x3 -> Int16 x3 in 1/ps block units (ps a power of two, 64 down
+// to 8, the finest that holds the part's extent; fardraw.js scales the mesh by 1/ps, so the shaders see the same
+// positions; model shapes sit on the 1/16 grid, exact for ps >= 16), uv Float32 x2 -> half floats (atlas uvs and
+// tile-local uvs 0..16 keep < 1/8 texel). 32 -> 22 B a vertex. In place on the part: p.ps, p.uvh. Pure.
+const F2H = new Float32Array(1), F2HI = new Uint32Array(F2H.buffer);
+function toHalf(v) {
+  F2H[0] = v; const x = F2HI[0], s = (x >>> 16) & 0x8000, e = ((x >>> 23) & 0xff) - 112, m = x & 0x7fffff;
+  if (e <= 0) { if (e < -10) return s; const mm = (m | 0x800000) >> (1 - e); return s | ((mm + 0x1000) >> 13); }
+  if (e >= 31) return s | 0x7c00;
+  return s | ((e << 10) + ((m + 0x1000) >> 13));   // round half up; a carry into the exponent is still correct
+}
+export function packPart(p) {
+  if (!p || !p.v || p.ps || !(p.pos instanceof Float32Array)) return p;
+  const P = p.pos; let mx = 0;
+  for (let i = 0; i < P.length; i++) { const a = Math.abs(P[i]); if (a > mx) mx = a; }
+  let ps = 64; while (ps > 8 && mx * ps > 32000) ps >>= 1;
+  if (mx * ps <= 32000) { const q = new Int16Array(P.length); for (let i = 0; i < P.length; i++) q[i] = Math.round(P[i] * ps); p.pos = q; p.ps = ps; }
+  const U = p.uv; let ok = U instanceof Float32Array;
+  if (ok) for (let i = 0; i < U.length; i++) if (!(Math.abs(U[i]) < 2048)) { ok = false; break; }
+  if (ok) { const h = new Uint16Array(U.length); for (let i = 0; i < U.length; i++) h[i] = toHalf(U[i]); p.uv = h; p.uvh = true; }
+  return p;
 }

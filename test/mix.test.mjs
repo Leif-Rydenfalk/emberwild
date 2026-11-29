@@ -182,3 +182,46 @@ test('the city: crowd and activity are clearly heard under the player steps, ene
     assert.ok(cityDb < -16, 'the city is a bed, not a wall of sound');
   } finally { FOLK_STATE.settlements = old; }
 });
+
+// Leif 2026-11-29: "add a lot of reverb and make the creeper explosion louder; explosions and loud sounds need more
+// reverb, like standard convolution laws. I have too few footsteps when running". The blast against a step: its loudest
+// layer well over the step's, its own full send into the far field, the beds dipped under it, and a long tail in the
+// open and a longer one in a cave; the cadence at a walk and a sprint.
+test('the blast: much louder than a step, a full far-field send, the world dips, long tails (open < cave)', async () => {
+  const { blast, BLAST } = await import('../src/audio/sfx.js');
+  const { cadenceOf, strideAdvance, CADENCE } = await import('../src/audio/gait.js');
+  const run = (under) => {
+    const a = new Audio(); a.start(); const ctx = a.ctx;
+    for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+    const world = { dim: 0, get: (x, y) => (Math.floor(y) < (under ? 30 : 61) ? B.stone : under && Math.floor(y) >= 40 ? B.stone : 0), skyExposed: () => !under, blockLightAt: () => 15, skyLightAt: () => (under ? 0 : 15) };
+    const player = { pos: { x: 0.5, y: under ? 31 : 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true, walkDist: 0 };
+    const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: under ? 64 : 60 }) }, daylight: 1, time: 6000, weather: { rain: 0, thunder: 0 }, settings: {} };
+    a.attach(game);
+    for (let k = 0; k < 60; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
+    let top = 0, stepTop = 0, bus = null; const grab = (s, v) => { const g = (s.g ?? 1) * v.g; if (v.bus === 'player') stepTop = Math.max(stepTop, g); else top = Math.max(top, g); };
+    const smp = a.sample.bind(a), osc = a.osc.bind(a), noi = a.noise.bind(a);
+    a.sample = (v, t, b, s) => { grab(s, v); return smp(v, t, b, s); }; a.osc = (v, t, s) => { grab(s, v); return osc(v, t, s); }; a.noise = (v, t, s) => { grab(s, v); return noi(v, t, s); };
+    for (let k = 0; k < 3; k++) { ctx.currentTime += 1; a.step('stone'); }
+    const ambBefore = a.ambBus.gain.target ?? a.ambBus.gain.value;
+    const v = blast(a, { pos: { x: 8.5, y: player.pos.y + 1, z: 0.5 }, size: 3 }); a.duckTick(); bus = v;
+    return { a, v, top, stepTop, amb: a.ambBus.gain.target, ambBefore, far: a.farIR?.far, tail: a.farState?.tail };
+  };
+  const open = run(false), cave = run(true);
+  for (const [k, r] of Object.entries({ open, cave })) {
+    const over = 20 * Math.log10(r.top / r.stepTop);
+    console.log(`  blast ${k}: loudest layer ${dB(r.top)} vs step ${dB(r.stepTop)} (+${over.toFixed(1)} dB), far send ${r.v.big}, beds ${dB(r.ambBefore)} -> ${dB(r.amb)} dB, far tail ${r.tail?.kind} ${r.tail?.decay.toFixed(1)} s (impulse ${r.far?.len.toFixed(2)} s)`);
+    assert.ok(over >= 12, k + ': the blast is at least 12 dB over a step');
+    assert.ok(r.v.big >= 1, k + ': the blast sends fully into the far field');
+    assert.ok(r.amb < r.ambBefore * 0.6, k + ': the beds dip under the blast');
+    assert.ok(r.far && r.far.len >= 2, k + ': a far-field impulse of at least 2 s');
+  }
+  assert.ok(open.tail.decay >= 2 && open.tail.damp < 1000, 'open land: a long low rumble');
+  assert.ok(cave.tail.kind === 'cave' && cave.tail.decay > open.tail.decay, 'a cave rings longer than open land');
+  assert.ok(BLAST.maxD >= 200, 'a blast is heard from far');
+  // the steps: count them over 10 s at a walk and a sprint (20 ticks a second)
+  const steps = (bps) => { let ph = 0, n = 0; for (let i = 0; i < 200; i++) { const b = Math.floor(ph); ph += strideAdvance(bps / 20); if (Math.floor(ph) !== b) n++; } return n / 10; };
+  const walk = steps(CADENCE.walk), sprint = steps(CADENCE.sprint);
+  console.log(`  steps: walk ${walk}/s, sprint ${sprint}/s (cadence ${cadenceOf(CADENCE.walk).toFixed(2)}, ${cadenceOf(CADENCE.sprint).toFixed(2)})`);
+  assert.ok(walk >= 2.0 && walk <= 2.6, 'a walk is about 2.3 steps a second');
+  assert.ok(sprint >= 4.2 && sprint <= 5.0, 'a sprint is a fast run, about 4.6 steps a second (Leif: more steps when running)');
+});

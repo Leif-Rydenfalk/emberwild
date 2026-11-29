@@ -8,9 +8,10 @@
 //   state      4 RGBA32F textures, ping-ponged (MRT): S0 pos + (state 0 dead / 1 flying / 2 perched + 4 * species),
 //              S1 vel + (flock slot + 32 * rank), S2 wing phase, bank, excitation, effort, S3 gait, gait timer, perch timer
 //   grid       sort-free spatial hash (3-block cells, 256 x 128 table): NS = 4 point-scatter passes, each keeps the bird
-//              with the lowest per-step random key above the previous pass's (depth test LESS), then one combine pass
-//              into an RGBA32F table of up to 4 birds per cell; random keys each step, so a crowded cell shows a
-//              different 4 each step (no bias); a bird takes its K nearest of the up-to-108 it sees (topological)
+//              with the lowest per-step random key above the previous pass's (depth test LESS) and writes the bird itself
+//              (position, index + species) into its RGBA32F table: up to 4 birds per cell read without a dependent
+//              fetch; random keys each step, so a crowded cell shows a different 4 each step (no bias); a bird takes
+//              its K nearest of the up-to-108 it sees (topological)
 //   flocks     FP 8 x 32 params per flock slot (species, mode, texel range, goal, home, roost, turn / wave triggers,
 //              leader, perches), PER perches, STAT per-flock centre / count / rms radius / speed reduced on the GPU
 //              (two passes, 128 chunks then 1), read back by the sim the next step and never by the CPU
@@ -86,29 +87,27 @@ ivec3 cellOf(vec3 p){ return ivec3(floor(p / ${CS}.0)); }
 // the grid scatter: pass 0 keeps the lowest key in each cell, pass k the lowest above pass k-1's
 const GRID_V = `${COMMON}
 uniform sampler2D S0, PREV; uniform int pass;
-flat out float vIdx;
+flat out vec4 vD;
 float keyOf(int i){ return float(hsh(uint(i) ^ (uint(uSeed) * 0x27d4eb2du)) >> 8) / 16777216.0; }
 void main(){
   int i = gl_VertexID; vec4 s0 = texelFetch(S0, tcOf(i), 0);
-  gl_PointSize = 1.0; vIdx = float(i + 1);
+  gl_PointSize = 1.0;
   float st = mod(s0.w, 4.0);
+  vD = vec4(s0.xyz, float(i + 1) + 65536.0 * floor(s0.w / 4.0 + 0.01));   // the bird itself: position, index + 1, species
   if (st < 0.5 || st > 1.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   ivec2 c = cellPixC(cellOf(s0.xyz)); float k = keyOf(i);
-  if (pass > 0) { float pj = texelFetch(PREV, c, 0).r; if (pj < 0.5 || k <= keyOf(int(pj + 0.5) - 1)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
+  if (pass > 0) { float pj = texelFetch(PREV, c, 0).w; if (pj < 0.5 || k <= keyOf(int(mod(pj, 65536.0) + 0.5) - 1)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } }
   gl_Position = vec4((vec2(c) + 0.5) / vec2(${GW}.0, ${GH}.0) * 2.0 - 1.0, k * 2.0 - 1.0, 1.0);
 }`;
 const GRID_F = `precision highp float;
-flat in float vIdx; layout(location = 0) out vec4 o0;
-void main(){ o0 = vec4(vIdx, 0.0, 0.0, 1.0); }`;
+flat in vec4 vD; layout(location = 0) out vec4 o0;
+void main(){ o0 = vD; }`;
 const QUAD_V = `uniform float uRows, uH;
 void main(){ gl_Position = vec4(position.x, -1.0 + (position.y * 0.5 + 0.5) * 2.0 * uRows / uH, 0.0, 1.0); }`;
-const COMB_F = `precision highp float; precision highp sampler2D;
-uniform sampler2D G0, G1, G2, G3; layout(location = 0) out vec4 o0;
-void main(){ ivec2 c = ivec2(gl_FragCoord.xy); o0 = vec4(texelFetch(G0, c, 0).r, texelFetch(G1, c, 0).r, texelFetch(G2, c, 0).r, texelFetch(G3, c, 0).r); }`;
 
 // one boids step per bird texel (flocksim.js stepBirds, line for line where it can be)
 const SIM_F = `${COMMON}
-uniform sampler2D S0, S1, S2, S3, FP, PER, STAT, GRID, HM;
+uniform sampler2D S0, S1, S2, S3, FP, PER, STAT, G0, G1, G2, G3, HM;
 uniform float dt, rain; uniform vec3 cam;
 uniform ivec4 spawnU; uniform vec4 spawnP, spawnQ;   // slot, start, count, on | x, y, z, spread | heading, perched, nA (geese), n
 uniform ivec4 splitU; uniform vec4 splitD;           // from, to, on | dx, dz, share
@@ -207,18 +206,21 @@ void main(){
   float nbD[8]; int nbJ[8]; vec3 nbP[8];
   vec3 sep = vec3(0.0);
   ivec3 bc = cellOf(p); vec3 l = p - vec3(bc) * ${CS}.0;
-  for (int a1 = -1; a1 <= 1; a1++) for (int a2 = -1; a2 <= 1; a2++) for (int a3 = -1; a3 <= 1; a3++) {
+  for (int b1 = 0; b1 < 3; b1++) for (int b2 = 0; b2 < 3; b2++) for (int b3 = 0; b3 < 3; b3++) {   // own cell first
+    int a1 = b1 == 2 ? 1 : -b1, a2 = b2 == 2 ? 1 : -b2, a3 = b3 == 2 ? 1 : -b3;
     float fx = a1 < 0 ? l.x : a1 > 0 ? ${CS}.0 - l.x : 0.0, fy = a2 < 0 ? l.y : a2 > 0 ? ${CS}.0 - l.y : 0.0, fz = a3 < 0 ? l.z : a3 > 0 ? ${CS}.0 - l.z : 0.0;
     float fd = fx * fx + fy * fy + fz * fz;
     if (fd > aliR2 || (nk == K && fd > nbD[K - 1] && fd > sepR2)) continue;
-    vec4 g = texelFetch(GRID, cellPixC(bc + ivec3(a1, a2, a3)), 0);
-    for (int q = 0; q < 4; q++) {
-      float gi = g[q]; if (gi < 0.5) break;
-      int j = int(gi + 0.5) - 1; if (j == i) continue;
-      vec4 t0 = texelFetch(S0, tcOf(j), 0); vec3 d = t0.xyz - p; float d2 = dot(d, d);
+    ivec2 cp = cellPixC(bc + ivec3(a1, a2, a3));
+    vec4 t0 = texelFetch(G0, cp, 0); if (t0.w < 0.5) continue;
+    for (int q = 0; q < ${NS}; q++) {   // the grid holds the birds themselves: no dependent fetch per candidate
+      if (q == 1) t0 = texelFetch(G1, cp, 0); else if (q == 2) t0 = texelFetch(G2, cp, 0); else if (q == 3) t0 = texelFetch(G3, cp, 0);
+      if (t0.w < 0.5) break;
+      int j = int(mod(t0.w, 65536.0) + 0.5) - 1; if (j == i) continue;
+      vec3 d = t0.xyz - p; float d2 = dot(d, d);
       if (d2 > aliR2) continue;
       if (d2 < sepR2 && d2 > 1e-6) sep -= d / d2;
-      if (int(t0.w / 4.0 + 0.01) != s) continue;
+      if (int(t0.w / 65536.0) != s) continue;
       if (nk < K || d2 < nbD[K - 1]) {
         int m = nk < K ? nk : K - 1; if (nk < K) nk++;
         for (int z = 7; z > 0; z--) { if (z > m) continue; if (nbD[z - 1] <= d2) break; nbD[z] = nbD[z - 1]; nbJ[z] = nbJ[z - 1]; nbP[z] = nbP[z - 1]; m = z - 1; }
@@ -409,22 +411,20 @@ export class GpuFlocks {
     this.MAX = opts.max; this.TH = Math.ceil(this.MAX / TW); this.alloc = new RangeAlloc(this.TH * TW);
     const rt = (w, h, o = {}) => new THREE.WebGLRenderTarget(w, h, { type: THREE.FloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, generateMipmaps: false, ...o });
     this.st = [rt(TW, this.TH, { count: 4 }), rt(TW, this.TH, { count: 4 })]; this.cur = 0;
-    this.gridRT = Array.from({ length: NS }, () => rt(GW, GH, { format: THREE.RedFormat, depthBuffer: true }));
-    this.gridC = rt(GW, GH); this.red1 = rt(CH, GSLOTS, { count: 2 }); this.stat = rt(2, GSLOTS);
+    this.gridRT = Array.from({ length: NS }, () => rt(GW, GH, { depthBuffer: true }));
+    this.red1 = rt(CH, GSLOTS, { count: 2 }); this.stat = rt(2, GSLOTS);
     const dtex = (w, h) => { const t = new THREE.DataTexture(new Float32Array(w * h * 4), w, h, THREE.RGBAFormat, THREE.FloatType); t.minFilter = t.magFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true; return t; };
     this.fp = dtex(8, GSLOTS); this.per = dtex(NPER, GSLOTS); this.hm = dtex(HMN, HMN);
     for (let s = 0; s < GSLOTS; s++) this.fp.image.data[s * 32 + 1] = MODE.free;
     this.hmKey = new Int32Array(HMN * HMN * 2).fill(0x7fffffff); this.hmDirty = new Uint8Array(HMN); this.hmAny = false;
     const common = { texW: { value: TW }, uSeed: { value: 1 } };
     const mat = (o) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false, blending: THREE.NoBlending, ...o });
-    this.uSim = { ...common, S0: { value: null }, S1: { value: null }, S2: { value: null }, S3: { value: null }, FP: { value: this.fp }, PER: { value: this.per }, STAT: { value: this.stat.texture }, GRID: { value: this.gridC.texture }, HM: { value: this.hm },
+    this.uSim = { ...common, S0: { value: null }, S1: { value: null }, S2: { value: null }, S3: { value: null }, FP: { value: this.fp }, PER: { value: this.per }, STAT: { value: this.stat.texture }, G0: { value: this.gridRT[0].texture }, G1: { value: this.gridRT[1].texture }, G2: { value: this.gridRT[2].texture }, G3: { value: this.gridRT[3].texture }, HM: { value: this.hm },
       dt: { value: 0 }, rain: { value: 0 }, cam: { value: new THREE.Vector3() }, spawnU: { value: new THREE.Vector4() }, spawnP: { value: new THREE.Vector4() }, spawnQ: { value: new THREE.Vector4() },
       splitU: { value: new THREE.Vector4() }, splitD: { value: new THREE.Vector4() }, mergeU: { value: new THREE.Vector4() }, rotU: { value: new THREE.Vector4() }, hawkI: { value: new THREE.Vector4(-1, -1, -1, -1) }, uRows: { value: 1 }, uH: { value: this.TH } };
     this.mSim = mat({ uniforms: this.uSim, vertexShader: QUAD_V, fragmentShader: SIM_F });
     this.uGrid = { ...common, S0: { value: null }, PREV: { value: null }, pass: { value: 0 } };
     this.mGrid = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, uniforms: this.uGrid, vertexShader: GRID_V, fragmentShader: GRID_F, depthTest: true, depthWrite: true, depthFunc: THREE.LessDepth, blending: THREE.NoBlending });
-    this.uComb = { G0: { value: this.gridRT[0].texture }, G1: { value: this.gridRT[1].texture }, G2: { value: this.gridRT[2].texture }, G3: { value: this.gridRT[3].texture }, uRows: { value: GH }, uH: { value: GH } };
-    this.mComb = mat({ uniforms: this.uComb, vertexShader: QUAD_V, fragmentShader: COMB_F });
     this.uRed1 = { ...common, S0: { value: null }, S1: { value: null }, FP: { value: this.fp }, uRows: { value: GSLOTS }, uH: { value: GSLOTS } };
     this.mRed1 = mat({ uniforms: this.uRed1, vertexShader: QUAD_V, fragmentShader: RED1_F });
     this.uRed2 = { R0: { value: this.red1.textures[0] }, R1: { value: this.red1.textures[1] }, FP: { value: this.fp }, uRows: { value: GSLOTS }, uH: { value: GSLOTS } };
@@ -437,7 +437,7 @@ export class GpuFlocks {
     this.pScene = new THREE.Scene(); this.pScene.name = 'birds-gpu'; this.pScene.add(this.pts);
     // the draw
     const g = new THREE.InstancedBufferGeometry();
-    for (const k of ['position', 'part', 'shade']) g.setAttribute(k, opts.geo.attributes[k]);
+    for (const k of ['position', 'part', 'shade']) g.setAttribute(k, opts.geo.attributes[k]); if (opts.geo.index) g.setIndex(opts.geo.index);
     g.instanceCount = 0; this.geo = g;
     this.lit = Array.from({ length: GSLOTS }, () => new THREE.Vector3(1, 1, 1));
     this.uDraw = { ...opts.uniforms, simAge: { value: 0 }, flockLit: { value: this.lit }, S0: { value: null }, S1: { value: null }, S2: { value: null }, S3: { value: null }, texW: { value: TW }, cullD: { value: 400 } };
@@ -471,7 +471,7 @@ export class GpuFlocks {
   }
   pass(rt, material, rows, H) {
     this.quad.material = material; material.uniforms.uRows.value = rows; material.uniforms.uH.value = H;
-    this.renderer.setRenderTarget(rt); this.renderer.render(this.qScene, this.cam);
+    this.renderer.setRenderTarget(rt); this.renderer.renderBufferDirect(this.cam, this.qScene, this.quad.geometry, material, this.quad, null);   // no scene walk
   }
   // --- terrain: near cells first, one 2 KB row per changed texture row ---
   heightTick(cam, colH, budgetMs = 0.25) {
@@ -659,9 +659,8 @@ export class GpuFlocks {
       this.uGrid.S0.value = src.textures[0]; this.pts.geometry.setDrawRange(0, hi);
       for (let k = 0; k < NS; k++) {
         this.uGrid.pass.value = k; this.uGrid.PREV.value = this.gridRT[k === 0 ? NS - 1 : k - 1].texture;   // pass 0 never reads it (and must not sample its own target)
-        r.setRenderTarget(this.gridRT[k]); r.clear(true, true, false); r.render(this.pScene, this.cam);
+        r.setRenderTarget(this.gridRT[k]); r.clear(true, true, false); r.renderBufferDirect(this.cam, this.pScene, this.pts.geometry, this.mGrid, this.pts, null);
       }
-      this.pass(this.gridC, this.mComb, GH, GH);
       this.qEnd();
     }
     // sim (with this step's events)
@@ -688,20 +687,27 @@ export class GpuFlocks {
     this.prof.mainMs = this.prof.mainMs * 0.95 + (performance.now() - t0) * 0.05;
   }
   // a page probe: n starlings in one murmuration in front of the camera; returns after `ms` with the averages
-  async bench(n, ms = 4000) {
+  async bench(n, ms = 4000, keep = false) {
     const g = this.game, cam = g.camera.position, dir = g.camera.getWorldDirection(new THREE.Vector3()), D = 50 + Math.cbrt(n) * 2;
     const x = cam.x + dir.x * D, z = cam.z + dir.z * D, y = (this.ground(x, z) ?? cam.y - 20) + 30;
     this.profOn = true;
-    this.spawn({ sp: SP.starling, n, x, y: Math.max(y, cam.y + 10), z, spread: 2.2 * Math.cbrt(n) + 6, mode: 'murmur', swirl: 30 + Math.cbrt(n), life: 9999 });
+    const f = this.spawn({ sp: SP.starling, n, x, y: Math.max(y, cam.y + 10), z, spread: 2.2 * Math.cbrt(n) + 6, mode: 'murmur', swirl: 30 + Math.cbrt(n), life: 90 });   // short-lived: the warm render page is shared
     await new Promise((res) => setTimeout(res, 1200));
     for (const k of ['gridMs', 'simMs', 'redMs', 'drawMs']) this.prof[k] = 0;
     const s0 = this.prof.steps, m0 = performance.now(); let main = 0, fr = 0;
     const tick = () => new Promise((res) => requestAnimationFrame(res));
     while (performance.now() - m0 < ms) { await tick(); fr++; main += this.prof.mainMs; }
-    const out = { n, birds: this.birds(), steps: this.prof.steps - s0, fps: Math.round(fr / ((performance.now() - m0) / 1000)), mainMs: +(main / fr).toFixed(3), gridMs: +this.prof.gridMs.toFixed(3), simMs: +this.prof.simMs.toFixed(3), redMs: +this.prof.redMs.toFixed(3), drawMs: +this.prof.drawMs.toFixed(3), timer: !!this.tq, memMB: +this.memMB().toFixed(1) };
+    const out = { n, birds: this.birds(), steps: this.prof.steps - s0, fps: Math.round(fr / ((performance.now() - m0) / 1000)), frameMs: +((performance.now() - m0) / fr).toFixed(2), mainMs: +(main / fr).toFixed(3), gridMs: +this.prof.gridMs.toFixed(3), simMs: +this.prof.simMs.toFixed(3), redMs: +this.prof.redMs.toFixed(3), drawMs: +this.prof.drawMs.toFixed(3), timer: !!this.tq, memMB: +this.memMB().toFixed(1) };
+    if (!keep && f && this.slots[f.slot] === f) this.release(f);
     return out;
   }
-  memMB() { const st = 2 * 4 * TW * this.TH * 16, grid = NS * GW * GH * (4 + 4) + GW * GH * 16, small = (CH * 2 + 2) * GSLOTS * 16 + (8 + NPER) * GSLOTS * 16 + HMN * HMN * 16, pts = TW * this.TH * 12; return (st + grid + small + pts) / 1048576; }
+  // frame time and fps over ms (the page as it is), for the bench's baseline
+  async frames(ms = 2000) {
+    const tick = () => new Promise((res) => requestAnimationFrame(res)), m0 = performance.now(); let fr = 0, main = 0;
+    while (performance.now() - m0 < ms) { await tick(); fr++; main += this.prof.mainMs; }
+    const s = (performance.now() - m0) / 1000; return { fps: Math.round(fr / s), frameMs: +(s * 1000 / fr).toFixed(2), mainMs: +(main / fr).toFixed(3) };
+  }
+  memMB() { const st = 2 * 4 * TW * this.TH * 16, grid = NS * GW * GH * (16 + 4), small = (CH * 2 + 2) * GSLOTS * 16 + (8 + NPER) * GSLOTS * 16 + HMN * HMN * 16, pts = TW * this.TH * 12; return (st + grid + small + pts) / 1048576; }
   // test / debug only (never in the frame loop): the live birds' state, read back
   readBack() {
     const r = this.renderer, gl = this.gl, rt = this.st[this.cur], n = this.alloc.hi, rows = Math.max(1, Math.ceil(n / TW)), out = [], prev = r.getRenderTarget();
@@ -713,4 +719,4 @@ export class GpuFlocks {
   modeName(m) { return MODE_NAME[m]; }
 }
 // every shader, for tools/glcheck.mjs
-export const SHADERS = { GRID_V, GRID_F, QUAD_V, COMB_F, SIM_F, RED1_F, RED2_F };
+export const SHADERS = { GRID_V, GRID_F, QUAD_V, SIM_F, RED1_F, RED2_F };

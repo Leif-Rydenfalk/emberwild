@@ -143,6 +143,8 @@ export function masonry(spec) {
     // ---- erosion (mask) ----
     const cut = (x, y, v = -2) => { const i = at(x, y); if (id[i] >= 0) id[i] = v; };
     const solid = (x, y) => id[at(x, y)] >= 0;
+    // roof shingles: every slate hangs with rounded lower corners over the course below
+    if (L.type === 'shingle') for (const s of st) if (s.w >= 3) { const y1 = s.y0 + s.h - 1; cut(s.x0, y1, -1); cut(s.x0 + s.w - 1, y1, -1); }
     if (L.type !== 'cobble') {
       const pc = Math.min(0.55, (spec.chip ?? 1) * (0.15 + 0.35 * dmg));
       for (const s of st) {
@@ -185,8 +187,10 @@ export function masonry(spec) {
         let t = s.t + blot * rough * 0.5 + s.tilt * (L.type === 'cobble' ? 0 : 1);
         if (L.type === 'cobble') { let dx = x + 0.5 - s.cx; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - s.cy; dy -= Math.round(dy / 16) * 16; t += -(dx + dy) * 0.022; }
         const up = solid(x, y - 1), lf = solid(x - 1, y), dn = solid(x, y + 1), rt = solid(x + 1, y);
-        if (!up && !lf) t += 0.26; else if (!up || !lf) t += 0.17;
-        if (!dn || !rt) t -= (!dn && !rt) ? 0.24 : 0.15;
+        const rim = spec.rim ?? 1;
+        if (L.type === 'shingle' && y === s.y0) t -= 0.2;   // overlap shadow: the course above hangs over this slate's head
+        if (!up && !lf) t += 0.26 * rim; else if (!up || !lf) t += 0.17 * rim;
+        if (!dn || !rt) t -= ((!dn && !rt) ? 0.24 : 0.15) * rim;
         else if (!solid(x + 1, y + 1)) t -= 0.08;
         c = pick(s.rp, t);
       } else {

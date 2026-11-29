@@ -95,9 +95,13 @@ export function footPlan(fam0, feel, move, o = {}) {
     } else if (o.dir === 'back') {                  // backpedalling: toe first, then the heel
       hit({ vol: SV * 0.75, lp: lp || 3200, layers: [...scale(step, 1.08, 0.5), ...scale(step, 0.98, 0.8, 0.045 * slow), ...scale(tex, 1, 0.25)] });
     } else {
-      const v = SV * (sprint ? 1.25 : 1), r = sprint ? 1.04 : 1, gap = (sprint ? 0.026 : 0.038) * slow;
-      if (hard) hit({ vol: v, rate: r * pr(), layers: [...scale(step, 1, 1), ...scale(step, 1.1, 0.42, gap), ...scale(tex, 1, sprint ? 0.6 : 0.35, gap)] });   // heel, then toe
-      else hit({ vol: v, rate: r * pr(), layers: [...scale(step, 1, 1), ...scale(tex, 1, sprint ? 0.7 : 0.45, 0.01)] });
+      // left and right are not the same foot: the leading leg lands a touch heavier and lower (Leif: "really running")
+      const lr = sprint ? (foot < 0 ? 1.06 : 0.94) : foot < 0 ? 1.015 : 0.985, lrr = foot < 0 ? 0.985 : 1.015;
+      const v = SV * (sprint ? 1.32 * (0.94 + rnd() * 0.12) : 1) * lr, r = (sprint ? 0.99 : 1) * lrr, gap = (sprint ? 0.024 : 0.038) * slow;
+      // a sprint: the whole weight comes down (a low knock under the step) and the push-off scuffs the ground
+      const weight = sprint ? scale(knock, 0.72, 0.32, 0.004) : [], scuff = sprint ? slide(fam, 0.07, 0.22).map(n => ({ ...n, at: gap + 0.03 })) : [];
+      if (hard) hit({ vol: v, rate: r * pr(), layers: [...scale(step, 1, 1), ...scale(step, 1.1, 0.42, gap), ...scale(tex, 1, sprint ? 0.6 : 0.35, gap), ...weight], noise: scuff });   // heel, then toe
+      else hit({ vol: v, rate: r * pr(), layers: [...scale(step, 1, 1), ...scale(tex, 1, sprint ? 0.8 : 0.45, 0.01), ...weight], noise: scuff });
     }
   } else if (move === 'jump') {                     // both feet push off the block
     const v = SV * (sprint ? 1.5 : 1.25);
@@ -157,7 +161,7 @@ export class Footwork {
     }
     const v = A.voice(2, this.pos(side), 24, h.vol, 'player'); if (!v) return;
     bank.layers(v, h.layers, { rate: pitch, lp: h.lp || 0 });
-    for (const n of h.noise) A.noise(v, v.t, { att: 0.006, buf: 'pink', ...n });
+    for (const n of h.noise) A.noise(v, v.t + (n.at || 0), { att: 0.006, buf: 'pink', ...n });
     A.done(v);
   }
   move(fam, feel, move, o = {}) {
@@ -189,6 +193,18 @@ export class Footwork {
     if (dt && /carpet|snow_layer|powder_snow/.test(dt.name)) return { def: dt, fam: familyOf(dt), feel: feelOf(dt, du) };
     return du ? { def: du, fam: familyOf(du), feel: feelOf(du) } : null;
   }
+  // a long sprint winds you: after ~5 s the breath comes in under the steps (in, out, one cycle per ~2 strides), and it
+  // eases off over a few seconds once you stop. Soft and close (the player bus, no position), never over the steps.
+  breath(p, g, hs, dt, t) {
+    const run = !!(p.sprint && g && hs > 0.12 && !p.inWater);
+    this.runT = run ? (this.runT || 0) + dt : Math.max(0, (this.runT || 0) - dt * 2.5);
+    const k = Math.min(1, Math.max(0, (this.runT - 5) / 10)); if (k <= 0 || t < (this.breathAt || 0)) return;
+    const out = this.breathIn = !this.breathIn, A = this.A;
+    this.breathAt = t + (out ? 0.62 : 0.5) * (run ? 1 : 1.25);
+    const v = A.voice(1, null, 0, 0.045 + 0.05 * k, 'player'); if (!v) return;
+    A.noise(v, v.t, { type: 'bandpass', f: out ? 1050 : 1550, to: out ? 800 : 1800, q: 0.9, dur: out ? 0.34 : 0.26, att: out ? 0.05 : 0.09, buf: 'pink', g: out ? 0.5 : 0.35, hold: true });
+    A.done(v);
+  }
   watch(game, BLOCKS) {
     const A = this.A, p = game.player; if (!p?.pos || !A.ctx) return;
     const t = A.now(), dt = Math.min(0.25, Math.max(0, t - this.t)); this.t = t;
@@ -218,6 +234,7 @@ export class Footwork {
       if (this.turn > 1.3 && t - this.pivotAt > 0.4 && this.under0) { this.pivotAt = t; this.turn = 0; this.move(this.under0.fam, this.under0.feel, 'pivot', {}); }
     } else this.turn = 0;
     this.yaw = p.yaw || 0;
+    this.breath(p, g, hs, dt, t);
     // climbing: a hand and a foot every half block
     if (climbDef && !g && Math.abs(dy) > 0.005) {
       this.climbD += Math.abs(dy);

@@ -103,14 +103,14 @@ export function markLoot(items, { evil = 0, holy = 0 }, seed = 0) {
       const t = Math.max(e.t | 0, evil >= 0.75 ? 3 : evil >= 0.5 ? 2 : 1), s = CAP_EACH * (0.4 + 0.6 * evil);
       const a = { ...(e.a || {}) }; a.dark = Math.max(a.dark || 0, s); a.decay = Math.max(a.decay || 0, s * 0.5); if (cursed) a.frailty = Math.max(a.frailty || 0, s * 0.3);
       const p = gear ? Math.max(e.p || 0, Math.round(Math.min(1, 0.2 + 0.6 * evil) * 20) / 20) : e.p;
-      st.ess = { ...makeEss(cursed ? 'cursed' : 'haunted', t, a, e.q, { p }), ...(e.f ? { f: e.f } : {}), ...(e.d ? { d: e.d } : {}), ...(e.k ? { k: e.k } : {}), pol: -1, ...(e.w ? { w: e.w } : {}), ...(e.from ? { from: e.from } : {}) };
+      st.ess = { ...makeEss(cursed ? 'cursed' : 'haunted', t, a, e.q, { p }), ...(e.f ? { f: e.f } : {}), ...(e.d ? { d: e.d } : {}), ...(e.k ? { k: e.k } : {}), ...(e.i ? { i: e.i } : {}), pol: -1, ...(e.w ? { w: e.w } : {}), ...(e.from ? { from: e.from } : {}) };
       if (gear && !st.ess.d?.includes('shadow_tempered') && u(1) < 0.5 * evil) st.ess.d = [...(st.ess.d || []), 'shadow_tempered'].slice(0, 3);
       n++;
     } else if (holy >= POLARITY.HOLY_MIN) {
       const t = Math.max(e.t | 0, holy >= 0.75 ? 3 : holy >= 0.5 ? 2 : 1), s = CAP_EACH * (0.4 + 0.6 * holy);
       const a = { ...(e.a || {}) }; a.light = Math.max(a.light || 0, s); a.ward = Math.max(a.ward || 0, s * 0.5);
       const p = gear ? Math.max(e.p || 0, Math.round(Math.min(1, 0.15 + 0.5 * holy) * 20) / 20) : e.p;
-      st.ess = { ...makeEss('blessed', t, a, e.q, { p }), ...(e.f ? { f: e.f } : {}), ...(e.d ? { d: e.d } : {}), ...(e.k ? { k: e.k } : {}), pol: 1 };
+      st.ess = { ...makeEss('blessed', t, a, e.q, { p }), ...(e.f ? { f: e.f } : {}), ...(e.d ? { d: e.d } : {}), ...(e.k ? { k: e.k } : {}), ...(e.i ? { i: e.i } : {}), pol: 1 };
       if (gear && !st.ess.d?.includes('hearth_made') && u(1) < 0.4 * holy) st.ess.d = [...(st.ess.d || []), 'hearth_made'].slice(0, 3);
       n++;
     }

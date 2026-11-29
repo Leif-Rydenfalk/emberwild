@@ -22,12 +22,17 @@ export const LEVELS = [
   { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 1, fx: 1, rays: 6, bloom: true, vib: 0 },
   { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 1, rays: 6, bloom: true, vib: 0 },
   { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: false, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: true, vib: 0, px1: 3 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: true, vib: 0, px1: 4 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: false, vib: 0, px1: 4 },
 ];
+// px1 (frame-rate builder 2026-11-29): the far surface ring keeps blocks 1:1 only while a block covers px1 screen pixels
+// (src/lod/farsurf.js r1For; 2 when absent); a step re-meshes patches at the new level with the ring's cross-fade, so the
+// far ground coarsens where it is a few pixels wide, never pops, and nothing is removed
 export const PERF_LEVELS = LEVELS;   // the Performance mode and its own ladder are gone (one look); older importers
 // ms to wait after a change before judging again; an effects step is visible, and a Performance-mode step reloads
 // chunks (render distance), so those wait longer
-const holdFor = (a, b, L = LEVELS) => (L[a].fx !== L[b].fx || L[a].bloom !== L[b].bloom ? 2500 : 900);
+const holdFor = (a, b, L = LEVELS) => ((L[a].px1 || 2) !== (L[b].px1 || 2) ? 5000 : L[a].fx !== L[b].fx || L[a].bloom !== L[b].bloom ? 2500 : 900);   // a far-ring step re-meshes over seconds
 const VSYNC60 = 1000 / 60;
 
 // Steady frame cap. Called once per requestAnimationFrame with its timestamp; true = render this one.

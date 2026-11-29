@@ -42,6 +42,10 @@ export const LOG = /(^|_)(log|wood|stem|trunk)$/;
 export const STRIDE = 12;  // floats per block record: x, y, z, tile | light, open mask, leaves above, flags (1 conifer, 2 branch) | log dx, dy, dz, bark tile
 export const COV = 128;    // the coverage map: COV x COV chunk slots (toroidal, 2048 blocks)
 export const NB = 4;
+// frame-rate builder 2026-11-29: bands past the camera's 3 x 3 chunks are split into NS angular sectors round the camera
+// chunk, one draw each, and a sector outside the view frustum is not drawn (~60 % of the far leaves are behind or beside
+// you at a 70 degree fov; the vertex work of a sprite field is its main cost on the M1). Same leaves, same density.
+export const NS = 8;
 
 const VERT = `
 uniform sampler2D atlas, tileInfo, tintMap; uniform float cols, rows, time, windStr, pxW, leafFR, lpb;
@@ -249,11 +253,17 @@ export class LeafField {
     share('fogColor', new THREE.Color(0.6, 0.8, 1)); share('fogNear', 200); share('fogFar', 400); share('exposure', 0.42); share('toneInline', 0);
     this.bands = Array.from({ length: NB }, (_, i) => {
       const lpb = { value: 1 };
-      const mesh = new THREE.Mesh(quad(), new THREE.ShaderMaterial({ uniforms: Object.assign({}, this.u, { lpb }), vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide }));
-      mesh.material.name = 'leaffield'; mesh.frustumCulled = false; mesh.renderOrder = 0.5; mesh.name = 'leaffield-' + i; mesh.visible = false;
-      game.scene?.add(mesh);
-      return { mesh, lpb, maxCh: 0, cap: 0, n: 0, buf: null, data: null, members: [], lists: [] };
+      const mat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, this.u, { lpb }), vertexShader: VERT, fragmentShader: FRAG, side: THREE.DoubleSide });
+      mat.name = 'leaffield';
+      const secs = Array.from({ length: i === 0 ? 1 : NS }, (_, j) => {
+        const mesh = new THREE.Mesh(quad(), mat);
+        mesh.frustumCulled = false; mesh.renderOrder = 0.5; mesh.name = 'leaffield-' + i + (j ? '.' + j : ''); mesh.visible = false;
+        game.scene?.add(mesh);
+        return { mesh, cap: 0, n: 0, buf: null, data: null, members: [], lists: [], box: new THREE.Box3() };
+      });
+      return { mesh: secs[0].mesh, secs, lpb, maxCh: 0, n: 0, members: [], lists: [] };
     });
+    this._fr = new THREE.Frustum(); this._pm = new THREE.Matrix4();
     this.lists = new Map();   // chunk key -> { ref, data: Float32Array, n, branches }
     this._key = ''; this.queue = []; this.dirty = new Set(); this._assembleT = 0; this._farT = 0; this._refreshT = 0; this._ri = 0; this._nChunks = -1;
     this._nBlocks = -1; this.refreshIds();
@@ -276,9 +286,9 @@ export class LeafField {
     const T = this.failed ? null : LEAF_TIERS[tier] || null;
     if (T === this.T) return;
     this.T = T; this.tier = T ? tier : 'off'; this.active = !!T;
-    if (!T) { for (const b of this.bands) { b.mesh.visible = false; b.mesh.geometry.instanceCount = 0; b.members = []; } this.game.world.uniforms.leafFR.value = 0; this.lists.clear(); this.covData.fill(0); this.cov.needsUpdate = true; return; }
+    if (!T) { for (const b of this.bands) { for (const c of b.secs) { c.mesh.visible = false; c.mesh.geometry.instanceCount = 0; c.members = []; c.lists = []; } b.members = []; b.lists = []; } this.game.world.uniforms.leafFR.value = 0; this.lists.clear(); this.covData.fill(0); this.cov.needsUpdate = true; return; }
     this.u.leafFR.value = T.R; this.u.cnt.value.set(...T.N); this.u.knees.value.set(...T.knees);
-    this.bands.forEach((b, i) => { b.maxCh = T.bands[i][0]; b.lpb.value = T.bands[i][1]; b.cap = 0; b.buf = null; b.members = []; });   // a new divisor: fresh buffers
+    this.bands.forEach((b, i) => { b.maxCh = T.bands[i][0]; b.lpb.value = T.bands[i][1]; b.members = []; b.lists = []; for (const c of b.secs) { c.cap = 0; c.buf = null; c.members = []; c.lists = []; } });   // a new divisor: fresh buffers
     this._key = ''; this.lists.clear();
   }
   onBlock(x, y, z) {
@@ -339,7 +349,8 @@ export class LeafField {
       }
       out.push(x0 + lx, y, z0 + lz, TL[id], sky * 16 + blk, mask, above, flags, bx, by, bz, bt);
     }
-    return Object.assign(meta, { data: new Float32Array(out), n: out.length / STRIDE, branches });
+    let ya = Infinity, yb = -Infinity; for (let i = 1; i < out.length; i += STRIDE) { if (out[i] < ya) ya = out[i]; if (out[i] > yb) yb = out[i]; }
+    return Object.assign(meta, { data: new Float32Array(out), n: out.length / STRIDE, branches, ya, yb });
   }
   // JS mirror of the chunk shader's leaf test (world.js leafCov): are the leaf blocks of column (x, z) drawn here (not as faces)?
   covers(x, z) { const cx = Math.floor(x / 16), cz = Math.floor(z / 16); return this.covData[((((cz % COV) + COV) % COV) * COV + (((cx % COV) + COV) % COV)) * 4] > 0; }
@@ -353,20 +364,38 @@ export class LeafField {
     for (const [k, , , ch] of keys) { const L = this.lists.get(k); if (total + L.n > T.maxBlocks) continue; total += L.n; parts[this.bandOf(ch)].push(k); }
     let up = 0, covChanged = false, deferred = false;
     this.bands.forEach((b, i) => {
-      const ks = parts[i], same = ks.length === b.members.length && ks.every((k, j) => k === b.members[j] && this.lists.get(k) === b.lists[j]);
-      if (same && b.buf) return;
-      if (i === NB - 1 && !force && this._farT < 0.5) { deferred = true; return; }   // the far band refreshes twice a second (big buffer)
-      const Ls = ks.map((k) => this.lists.get(k)), n = Ls.reduce((s, L) => s + L.n, 0);
-      if (n > b.cap || !b.buf) {
-        const cap = Math.max(1024, 1 << Math.ceil(Math.log2(n + 1)));
-        b.data = new Float32Array(cap * STRIDE); b.buf = new THREE.InstancedInterleavedBuffer(b.data, STRIDE, b.lpb.value); b.buf.setUsage(THREE.DynamicDrawUsage);
-        const g = quad(); g.setAttribute('lb', new THREE.InterleavedBufferAttribute(b.buf, 4, 0)); g.setAttribute('lc', new THREE.InterleavedBufferAttribute(b.buf, 4, 4)); g.setAttribute('ld', new THREE.InterleavedBufferAttribute(b.buf, 4, 8));
-        b.mesh.geometry.dispose(); b.mesh.geometry = g; b.cap = cap;
+      // the band's columns by sector round the camera chunk (band 0, the 3 x 3 round you, is one)
+      const NSb = b.secs.length, sk = b.secs.map(() => []);
+      for (const k of parts[i]) {
+        if (NSb === 1) { sk[0].push(k); continue; }
+        const j = k.indexOf(','), x = +k.slice(0, j) - pcx, z = +k.slice(j + 1) - pcz;
+        sk[Math.min(NSb - 1, Math.floor((Math.atan2(z, x) + Math.PI) / (2 * Math.PI) * NSb))].push(k);
       }
-      let o = 0; for (const L of Ls) { b.data.set(L.data, o); o += L.data.length; }
-      b.buf.clearUpdateRanges?.(); b.buf.addUpdateRange?.(0, Math.max(o, STRIDE)); b.buf.needsUpdate = true; up += o * 4;
-      b.n = n; b.mesh.geometry.instanceCount = n * b.lpb.value; b.members = ks; b.lists = Ls; covChanged = true;
-      if (i === NB - 1) this._farT = 0;
+      let bandChanged = false;
+      b.secs.forEach((c, si) => {
+        const ks = sk[si], same = ks.length === c.members.length && ks.every((k, j) => k === c.members[j] && this.lists.get(k) === c.lists[j]);
+        if (same && (c.buf || !ks.length)) return;
+        if (i === NB - 1 && !force && this._farT < 0.5) { deferred = true; return; }   // the far band refreshes twice a second (big buffers)
+        const Ls = ks.map((k) => this.lists.get(k)), n = Ls.reduce((s, L) => s + L.n, 0);
+        if (n > c.cap || !c.buf) {
+          const cap = Math.max(256, 1 << Math.ceil(Math.log2(n + 1)));
+          c.data = new Float32Array(cap * STRIDE); c.buf = new THREE.InstancedInterleavedBuffer(c.data, STRIDE, b.lpb.value); c.buf.setUsage(THREE.DynamicDrawUsage);
+          const g = quad(); g.setAttribute('lb', new THREE.InterleavedBufferAttribute(c.buf, 4, 0)); g.setAttribute('lc', new THREE.InterleavedBufferAttribute(c.buf, 4, 4)); g.setAttribute('ld', new THREE.InterleavedBufferAttribute(c.buf, 4, 8));
+          c.mesh.geometry.dispose(); c.mesh.geometry = g; c.cap = cap;
+        }
+        let o = 0; for (const L of Ls) { c.data.set(L.data, o); o += L.data.length; }
+        c.buf.clearUpdateRanges?.(); c.buf.addUpdateRange?.(0, Math.max(o, STRIDE)); c.buf.needsUpdate = true; up += o * 4;
+        c.n = n; c.mesh.geometry.instanceCount = n * b.lpb.value; c.members = ks; c.lists = Ls; bandChanged = true;
+        // the sector's bounds for the view test (the sway and sprite reach: 3 blocks)
+        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        ks.forEach((k, j) => { const q = k.indexOf(','), x = +k.slice(0, q), z = +k.slice(q + 1), L = Ls[j]; if (!L.n) return;
+          x0 = Math.min(x0, x * 16); x1 = Math.max(x1, x * 16 + 16); z0 = Math.min(z0, z * 16); z1 = Math.max(z1, z * 16 + 16); y0 = Math.min(y0, L.ya ?? -64); y1 = Math.max(y1, (L.yb ?? 600) + 1); });
+        if (x0 <= x1) c.box.min.set(x0 - 3, y0 - 3, z0 - 3), c.box.max.set(x1 + 3, y1 + 3, z1 + 3); else c.box.makeEmpty();
+      });
+      if (bandChanged) {
+        b.members = b.secs.flatMap((c) => c.members); b.lists = b.secs.flatMap((c) => c.lists); b.n = b.secs.reduce((t, c) => t + c.n, 0); covChanged = true;
+      }
+      if (i === NB - 1 && bandChanged) this._farT = 0;
     });
     if (covChanged) {
       this.covData.fill(0);
@@ -375,14 +404,19 @@ export class LeafField {
     }
     this.stats.blocks = this.bands.reduce((s, b) => s + b.n, 0); this.stats.bands = this.bands.map((b) => b.n); this.stats.chunks = keys.length;
     this.stats.branches = this.bands.reduce((s, b) => s + (b.lists || []).reduce((t, L) => t + L.branches, 0), 0);
-    this.stats.instances = this.bands.reduce((s, b) => s + b.mesh.geometry.instanceCount, 0);
+    this.stats.instances = this.bands.reduce((s, b) => s + b.secs.reduce((t, c) => t + c.mesh.geometry.instanceCount, 0), 0);
     this.stats.uploadKB = this.stats.uploadKB * 0.8 + up / 1024 * 0.2;
     return deferred;
   }
   update(dt) {
     const g = this.game, cam = g.camera, w = g.world;
     const on = this.active && g.playing && !g.player?.headInWater;
-    for (const b of this.bands) b.mesh.visible = on && b.mesh.geometry.instanceCount > 0;
+    // a sector out of the view is not drawn (the camera's matrices are this frame's: rotation is set before the fields update)
+    const cull = on && typeof cam.updateMatrixWorld === 'function' && !!cam.projectionMatrix;
+    if (cull) { cam.updateMatrixWorld(); this._fr.setFromProjectionMatrix(this._pm.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)); }
+    let drawn = 0;
+    for (const b of this.bands) for (const c of b.secs) { c.mesh.visible = on && c.mesh.geometry.instanceCount > 0 && (!cull || b.secs.length === 1 || this._fr.intersectsBox(c.box)); if (c.mesh.visible) drawn += c.mesh.geometry.instanceCount; }
+    this.stats.drawn = drawn;
     w.uniforms.leafFR.value = on ? this.T.R : 0;   // the chunk shader hides the covered leaf faces only while the field draws
     if (!on) return;
     // a shader that fails to compile on this GPU must not leave the trees bare (the chunk faces are hidden while on)

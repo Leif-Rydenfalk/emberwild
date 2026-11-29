@@ -12,6 +12,7 @@ import { EFFECTS } from './effects.js';
 import { itemLore } from './lore/voice.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
+import { identityLines } from './magic/identity.js';
 import { stageOf, shelfLife, STAGES, STAGE_TINT } from './magic/freshness.js';
 import { ASPECTS } from './magic/aspects.js';
 import { kindOf, variantOf, effectsOf, FORM_DUR, formOf } from './brewing.js';
@@ -117,6 +118,7 @@ export function effectLines(st, d) {
   if (d.potion !== undefined) L.push(...potionLines(st, d));
   L.push(...charmLines(st, d));
   for (const k in st.ench || {}) L.push(enchantLine(k, st.ench[k] | 0));
+  for (const l of identityLines(st.ess?.i, d)) if (l.kind === 'good' || l.kind === 'bad' || l.kind === 'rare') L.push({ text: `${l.kind === 'bad' ? '▾' : '▴'} ${l.text}`, color: l.kind === 'bad' ? BAD : l.kind === 'rare' ? RARITY_TEXT[3] : GOOD });   // a found thing's own make and trait (src/magic/identity.js)
   if (!st.units) L.push(...essenceLines(st.ess));
   else if (st.aura) L.push(...essenceLines({ a: st.aura.a || st.aura }));
   for (const e of d.eatFx || []) { const [key, level, ticks, chance] = Array.isArray(e) ? e : [e.key, e.level, e.ticks, e.chance]; L.push(effectLine(key, level, ticks, chance)); }
@@ -140,6 +142,7 @@ const TIER_WORDS = ['lesser', 'common', 'mighty', 'legendary'];
 export function loreLines(st, d) {
   const e = st.ess, L = [];
   if (e?.from) L.push({ text: `“${e.from[0].toUpperCase()}${e.from.slice(1)}${e.w ? `; ${e.w}` : ''}.”`, color: NOTE, dim: true, cls: 'lore' });
+  else if (e?.i?.ln) for (const l of identityLines(e.i, d)) { if (l.kind === 'lore') L.push({ text: l.text, color: NOTE, dim: true, cls: 'lore' }); else if (l.kind === 'note') L.push({ text: l.text, color: NOTE, dim: true }); }   // its own story (src/magic/identity.js)
   else if (st.lore || d.lore) L.push({ text: `“${st.lore || d.lore}”`, color: NOTE, dim: true, cls: 'lore' });
   else {
     // the world's voice first (src/lore/voice.js: weapons, armour, tools, relics, remains), then the plain kind lines
@@ -157,6 +160,7 @@ function unitStory(st, u, label, ctx) {
   const r = e ? itemRarity({ id: st.id, n: 1, ess: e }) : 0;
   L.push({ text: `${label}${u.n > 1 ? ` (×${u.n})` : ''}${tier >= 0 ? ' · ' + TIER_WORDS[tier] : ''}${r > 0 ? ' · ' + RARITY_NAMES5[r] : ''}`, color: RARITY_TEXT[r] || '#ffe08a' });
   if (e?.from) L.push({ text: `  “${e.from}${e.w ? `; ${e.w}` : ''}”`, color: NOTE, dim: true, cls: 'lore' });
+  else if (e?.i?.ln) L.push({ text: `  “${e.i.ln}”`, color: NOTE, dim: true, cls: 'lore' });
   const t = freshText(st.id, u.fr, ctx.now ?? 0); if (t) L.push({ text: `  ❀ ${t.text}`, color: t.color });
   L.push(...essenceLines(e, '  '));
   return L;

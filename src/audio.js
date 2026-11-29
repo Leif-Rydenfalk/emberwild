@@ -33,6 +33,8 @@ import { FolkLife } from './audio/folk.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 import { buildTape, TAPE } from './audio/tape.js';
+import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
+import { blast } from './audio/sfx.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
@@ -52,6 +54,9 @@ export const BUDGET = 63;
 export const BUS = { player: 1.4, sfx: 1.45, mob: 1.7, amb: 2.2, weather: 2.0, music: 1, ui: 0.85 };
 // looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-26..-20 dBFS)
 export const BED_LIFT = 3.0;
+// the far field (audio/echoes.js): echoes off mountains, cliffs and walls plus a tail that suits the place. Every world
+// sound sends this much from its bus (footsteps by the ear only faintly); loud sounds add their own send by size (BIG)
+export const FAR_BUS = { sfx: 0.08, near: 0.025 };
 export const DUCK_DB = 3;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
 // make-up gain after the limiter (0.7 x 1.5 keeps the -1 dBFS ceiling under full scale with the glue's ~1-2 dB of reduction)
 const MAKEUP = 1.5;
@@ -130,6 +135,17 @@ export class Audio {
       let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 2, 3.2, 0.65, 0.55); } catch {}
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
       this.musicSend = g(0.45); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
+    });
+    // the far field: two convolvers crossfaded as the place changes (audio/echoes.js renders the impulse), into the
+    // muffle so under water it is muffled too
+    step('far', () => {
+      this.farIn = g(1); this.sfxFar = g(FAR_BUS.sfx); this.sfxBus.connect(this.sfxFar); this.sfxFar.connect(this.farIn);
+      this.nearFar = g(FAR_BUS.near); this.nearBus.connect(this.nearFar); this.nearFar.connect(this.farIn);
+      this.fA = g(1); this.fB = g(0); this.farA = this.mk('convolver'); this.farB = this.mk('convolver');
+      for (const cv of [this.farA, this.farB]) { try { cv.normalize = false; } catch {} }
+      this.farIn.connect(this.fA); this.farIn.connect(this.fB); this.fA.connect(this.farA); this.fB.connect(this.farB);
+      this.farOut = g(1); this.farA.connect(this.farOut); this.farB.connect(this.farOut); this.farOut.connect(this.muffle);
+      this.farHits = new Array(FAR_RAYS.length).fill(null); this.farRay = 0; this.farKey = null; this.farSlot = false; this.farAt = -9;
     });
     if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
     // the WASM voice mixer (audio/mixer.js, core/src/mixer.rs): when it comes up every sample voice plays in it
@@ -280,7 +296,7 @@ export class Audio {
     if (!this.ctx) return null;
     if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') return null;   // a frozen clock: nothing would play, and nothing would ever be freed
     const now = this.ctx.currentTime; this.prune(now);
-    let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0, att = 1;
+    let g = Math.min(vol, o.loud === true ? 1 : o.loud > 0 ? o.loud : 0.6) * (BUS[bus] ?? 1), d = 0, att = 1;   // loud: true (up to 1) or a ceiling (an explosion)
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; att = this.att(pos, maxD, d); g *= att; if (g < 0.003) return null; }
     // the propagation engine (audio/propagation.js): walls hide and darken the sound, a door lets it round (the voice
     // is then heard from the door); the player's own sounds and the UI never go through walls
@@ -289,14 +305,14 @@ export class Audio {
       const pr = this.prop.at(pos, d);
       if (pr) { g *= pr.gain; if (g < 0.003) return null; if (pr.lp < 15000) occLp = pr.lp; if (pr.via) pos = pr.via; }
     }
-    const air = !!(pos && ((o.air && d > 12) || occLp)), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
+    const air = !!(pos && ((o.air && d > 12) || occLp)), wet = !!(o.wet > 0.01 && this.gA), big = o.big > 0.05 && this.farIn ? o.big : 0, chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0) + (big ? 1 : 0);
     const music = bus === 'music', mix = this.mixer?.ready;
     // the node budget holds for node voices; with the mixer a voice's samples cost no nodes (its synth parts still
     // do: take() checks them, chain included, when they are made)
     if (!mix && (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP))) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
     if ((bus === 'player' || bus === 'sfx' || bus === 'mob') && (!pos || d < 10) && prio >= 1) this.duck(now + 0.45);   // the beds dip under the foreground (duckTick)
     const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus, occLp };
-    if (mix) {
+    if (mix && !big) {             // a big sound keeps its node chain: its own send into the far field
       // the node chain (panner, air, room send) only if a synth part asks for v.dest; a caller setting v.dest
       // (a song's own gain) keeps the voice on nodes
       const A = this, bus0 = v.dest; Object.assign(v, { mix: true, pos, att, maxD, air: !!(pos && o.air), wet: wet ? o.wet : 0, chainN: chain, bus0, _dest: chain ? null : bus0 });
@@ -309,6 +325,7 @@ export class Audio {
       if (pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, pos); p.connect(out); out = p; }
       if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.min(occLp || 20000, Math.max(400, d > 12 ? 16000 / (1 + (d - 12) / 12) : 20000)); lp.connect(out); out = lp; }
       if (wet) { const wg = this.mk('gain'); wg.gain.value = o.wet; out.connect(wg); wg.connect(this.gA); wg.connect(this.gB); }   // the emitter's own room
+      if (big) { const bg = this.mk('gain'); bg.gain.value = big; out.connect(bg); bg.connect(this.farIn); v.big = big; }   // a loud sound blooms into the place (echoes.js)
       v.dest = out;
     }
     return v;
@@ -539,12 +556,12 @@ export class Audio {
     if (!this.ctx) return false;
     const list = Array.isArray(ids) ? ids : [ids], id = list[(Math.random() * list.length) | 0];
     const buf = catalogBuffer(this.ctx, id); if (!buf) return false;
-    const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air, wet: o.wet }); if (!v) return true;
+    const v = this.voice(o.prio ?? 2, o.pos, o.maxD || 48, o.vol ?? 0.3, o.bus || 'sfx', { air: o.air, wet: o.wet, big: o.pos ? o.big : 0 }); if (!v) return true;
     const lp = o.lp || (/^heav_|chime|celesta|beacon/.test(id) ? 3200 : 0);    // bells and chimes: no high partials (they read as a laser whine)
     this.sample(v, v.t, buf, { rate: (o.rate || 1) * (0.97 + Math.random() * 0.06), g: 1, lp }); this.done(v);
     return true;
   }
-  catalogSfx(name, o) { const ids = CATALOG_FOR_PLAY[name]; return !!ids && this.playCatalog(ids, { pos: o.pos, vol: /^(bow|bowdraw|arrowhit|shield|crit)$/.test(name) ? 0.26 : 0.3 }); }
+  catalogSfx(name, o) { const ids = CATALOG_FOR_PLAY[name]; return !!ids && this.playCatalog(ids, { pos: o.pos, big: BIG[name], vol: /^(bow|bowdraw|arrowhit|shield|crit)$/.test(name) ? 0.26 : 0.3 }); }
   // a few rendered variants per Aetherplant effect, cached; false when the WASM synth is not there
   aetherSfx(name, o) {
     const key = AETHER_SFX[name]; if (!key) return false;
@@ -559,7 +576,7 @@ export class Audio {
     const f = SAMPLED[name]; if (!f) return false;
     const e = f(o); if (!e.l.every(([n]) => this.bank.has(n))) return false;
     const pos = e.bus === 'ui' ? null : o.pos;
-    const v = this.voice(2, pos, e.maxD || 32, e.v, e.bus || (name === 'thunder' ? 'amb' : 'sfx'), { loud: e.loud, air: e.air, delay: o.delay || (e.air && o.pos ? Math.min(3, this.dist(o.pos) / 220) : 0) });
+    const v = this.voice(2, pos, e.maxD || 32, e.v, e.bus || (name === 'thunder' ? 'amb' : 'sfx'), { loud: e.loud, air: e.air, big: pos ? (e.big ?? BIG[name] ?? 0) : 0, delay: o.delay || (e.air && o.pos ? Math.min(3, this.dist(o.pos) / 343) : 0) });
     if (v) { this.bank.layers(v, e.l, { lp: e.lp }); this.done(v); }
     return true;
   }
@@ -581,7 +598,7 @@ export class Audio {
       else if (name === 'explode') {
         const a = this.brkAcc;
         o.pos = o.pos || this.explodeAt || (a && a.n ? { x: a.sx / a.n, y: a.sy / a.n, z: a.sz / a.n } : null);
-        o.size = this.explodeR || 3; o.dist = o.pos ? this.dist(o.pos) : 4; this.sfx('explode', o);
+        o.size = this.explodeR || 3; o.dist = o.pos ? this.dist(o.pos) : 4; blast(this, o);   // the layered blast (sfx.js), TNT and creepers alike
       }
     }
     this.hurtAmt = null; this.anvilJust = false; this.explodeAt = null; this.explodeR = null; this.brkAcc = null;
@@ -718,16 +735,49 @@ export class Audio {
     if (this.mixer?.ready) { try { this.mixer.er(erTaps(pr, { level: 0.32 * (1 - fear * 0.3) })); } catch {} }
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.1);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.1);
+    try { this.updateFar(game, pr, this.irPreset(game, pr, rp)); } catch (e) { if (!this.farErr2) { this.farErr2 = true; console.error('audio far field', e); } }
   }
   // Leif 2026-11-26: "why does the volume of sounds change when other sounds play?" -> no sound ducks another sound.
   // Leif 2026-11-29: "hear everything ... even over the howling wind" -> only the bed bus (wind, rain, ambience loops)
   // dips DUCK_DB while a foreground sound plays (80 ms in, 600 ms out); one-shots never move. DUCK_DB = 0 turns it off.
+  // the far field (audio/echoes.js): a quarter of the 32 far rays per room probe (the whole land every 2 s), then the
+  // impulse for what they found, rebuilt only when the echoes or the place change enough to hear, and crossfaded in
+  updateFar(game, pr, preset) {
+    if (!this.farIn) return;
+    const p = game.player, w = game.world, n = FAR_RAYS.length / 4;
+    const smp = farSampler(w, game.gen, { budget: 96 });
+    farProbe(smp, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z, this.farHits, this.farRay, n); this.farRay = (this.farRay + n) % FAR_RAYS.length;
+    const leaf = this.farHits.reduce((s, h) => s + (h?.leaf || 0), 0) / 4, echoes = echoPlan(this.farHits, p.yaw || 0);
+    const tail = tailParams(pr, { echoes, leaf, under: !!this.underWater, hall: preset === 2 || preset === 0 || (game.world?.dim | 0) !== 0 });
+    this.farState = { echoes, tail, leaf };
+    const t = this.ctx.currentTime, key = farKey(echoes, tail);
+    this.farOut.gain.setTargetAtTime(this.underWater ? 0.35 : 1, t, 0.2);
+    if (key === this.farKey || t - this.farAt < 0.6) return;
+    const swap = () => {
+      if (!this.ctx) return;
+      const ir = renderFar(this.ctx, echoes, tail), tt = this.ctx.currentTime;
+      const [conv, on, off] = this.farSlot ? [this.farA, this.fA, this.fB] : [this.farB, this.fB, this.fA];
+      conv.buffer = ir; this.farSlot = !this.farSlot; this.farKey = key; this.farIR = ir;
+      on.gain.setTargetAtTime(1, tt + 0.03, 0.25); off.gain.setTargetAtTime(0.0001, tt + 0.03, 0.25);   // a smooth walk from one place into the next
+    };
+    this.farAt = t; this.farKey = key;
+    if (typeof game.idle === 'function' && !this._farSync) game.idle(() => { this._farSync = true; try { swap(); } finally { this._farSync = false; } }, 'audio-far'); else swap();
+  }
+  // a blast pushes the world back for a moment (Leif: "make the creeper explosion louder"): the beds and the music dip
+  // by k (0..1: how near and how big), the blast itself is not ducked; back over ~1.5 s
+  slam(k, dur = 0.9) {
+    if (!this.ctx || !(k > 0.02)) return;
+    const now = this.ctx.currentTime; this.slamEnd = Math.max(this.slamEnd || 0, now + dur); this.slamG = Math.min(this.slamG ?? 1, Math.pow(10, -10 * Math.min(1, k) / 20));
+    this.slamOn = null; this.duckTick();
+    if (this.musicFade) { const mg = this.musicFade.gain; mg.cancelScheduledValues?.(now); mg.setTargetAtTime(Math.pow(10, -8 * Math.min(1, k) / 20), now, 0.02); mg.setTargetAtTime(1, now + dur, 0.5); }
+  }
   duckAmb() {}
   duck(end) { this.duckEnd = Math.max(this.duckEnd || 0, end); }
   duckTick() {
     if (!this.ambBus || this.paused || !DUCK_DB) return;
-    const now = this.ctx.currentTime, on = now < (this.duckEnd || 0), target = on ? Math.pow(10, -DUCK_DB / 20) : 1;
-    if (on !== this.duckOn) { this.duckOn = on; this.ambBus.gain.setTargetAtTime(target, now, on ? 0.08 : 0.25); }
+    const now = this.ctx.currentTime, on = now < (this.duckEnd || 0), slam = now < (this.slamEnd || 0), target = (on ? Math.pow(10, -DUCK_DB / 20) : 1) * (slam ? this.slamG : 1);
+    if (!slam) this.slamG = 1;
+    if (on !== this.duckOn || slam !== this.slamOn) { const was = this.slamOn; this.duckOn = on; this.slamOn = slam; this.ambBus.gain.setTargetAtTime(target, now, slam ? 0.02 : on ? 0.08 : was ? 0.5 : 0.25); }
   }
   combat() { if (this.ctx) this.duckUntil = this.ctx.currentTime + 3; }
   // the dread power's body sounds (src/magic/dread.js): kind 'heart' | 'breath', k 0..1 (horror.js)
