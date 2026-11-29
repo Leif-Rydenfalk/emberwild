@@ -2233,8 +2233,9 @@ export class UI {
       upd(); row.append(lab, inp); box.appendChild(row);
     };
     // (the Performance / Looks switch is gone: one look, Leif 2026-11-29; Graphics below only scales cost)
-    slider('Resolution', 'scale', 0.5, 2, 0.25, v => Math.round(v * 100) + '%');
-    slider('Render Distance', 'rd', 3, 16, 1, v => v + ' chunks');
+    // NO GRAPHICS SETTINGS (Leif 2026-11-29: "I want one graphic setting and that's nothing ... it must be set automatically
+    // for me"): resolution, render distance, brightness, bloom, film, clouds, tiers, far view, fog, grass, leaves, shadows,
+    // AO, reflections, vignette, particles, night and frame cap are all set per device (settings_baseline.js autoGraphics)
     slider('FOV', 'fov', 50, 110, 1);
     slider('Mouse Sensitivity', 'sens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
     slider('Sound', 'vol', 0, 1, 0.05, v => Math.round(v * 100) + '%');
@@ -2262,38 +2263,11 @@ export class UI {
       if (P) { P.onChange = () => ul(); }
       ul(); row.append(lab, skip); box.appendChild(row);
     }
-    // classic brightness steps by name (World.BRIGHTNESS); the engine reads settings.brightness every frame
-    if (typeof s.brightness !== 'number') s.brightness = 0.3;
-    const BR = g.world?.constructor?.BRIGHTNESS || [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
-    slider('Brightness', 'brightness', 0, 1, 0.05, v => BR.reduce((a, b) => (Math.abs(b[1] - v) < Math.abs(a[1] - v) ? b : a))[0]);
-    slider('Vibrance', 'vibrance', 0.8, 1.8, 0.05, v => Math.round(v * 100) + '%');
-    s.oldFilm ??= 0.9; slider('Old Film', 'oldFilm', 0, 1, 0.05, v => (v < 0.01 ? 'OFF' : Math.round(v * 100) + '%'));   // the old-reel look over game and screens (src/oldfilm.js)
-    // one look (Leif 2026-11-29: "one style which is the main game"): no Look presets or extra contrast/saturation sliders
-    slider('Bloom (glow)', 'bloom', 0, 1.5, 0.05, v => Math.round(v * 100) + '%');
     // classic steps: Auto (0: the largest whole scale that fits the window) and 1..the largest that fits
     slider('GUI Scale', 'gui', 0, g.touch ? 4 : this.maxGui(), g.touch ? 0.5 : 1, v => v || '~');
     const tog = (label, key, def = false) => { const x = $('button', 'btn tog', ''); const on = () => (s[key] ?? def); const u = () => (x.textContent = `${label}: ${on() ? 'ON' : 'OFF'}`); x.onclick = () => { s[key] = !on(); u(); g.applySettings(); this.applyAccess(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: on() }); }; u(); box.appendChild(x); };
-    if (!g.mobile) {   // desktop frame cap (main.js frameCap / perf.js FramePacer); mobile has its own slider
-      const C = [30, 45, 60, 0], x = $('button', 'btn', ''), cur = () => s.fpsCap ?? 0;
-      const u = () => (x.textContent = `Frame Cap: ${cur() ? cur() + ' fps' : 'OFF'}`);
-      x.onclick = () => { s.fpsCap = C[(C.indexOf(cur()) + 1) % C.length]; u(); g.applySettings(); this.clickSfx(); }; u(); box.appendChild(x);
-    }
-    tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
+    tog('View Bobbing', 'bob');
     tog('Send Screenshots', 'shots', true);   // src/shots.js: what you see goes to the builders with the frame data (dev build: on)
-    // renderer options (settings baseline v3; main.js applyGraphics applies them live)
-    const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
-    { // graphics tiers (src/settings_baseline.js): one click sets the cost knobs below (each can still be changed after); the look never changes
-      const Q = GRAPHICS_PRESETS, names = GRAPHICS_ORDER, cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'high'), x = $('button', 'btn', '');
-      const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
-      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
-    }
-    tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
-    tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
-    tog('Grass Blades', 'grass', true); cyc('Grass Field', 'grassField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' }); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy'); cyc('Leaf Field', 'leafField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' });
-    cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');
-    tog('Water Reflections', 'reflections', true); tog('Vignette', 'vignette', true);
-    cyc('Particles', 'particles', ['all', 'some', 'minimal'], 'all');
-    cyc('Night', 'nightDark', ['pitch', 'dark', 'classic'], 'pitch');   // pitch: only lights light the night (sky.js)
     tog('Hotbar Refill', 'refill', false);      // classic has none: off unless chosen
     tog('Auto Bundles', 'autoBundle', true);    // picked-up small things go into a bundle of their family
     tog('Sort Hotbar', 'sortHotbar', false);    // the sort button leaves the hotbar alone unless chosen

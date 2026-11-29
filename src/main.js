@@ -54,8 +54,8 @@ import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobi
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
-import { playerArm } from './mobs/art/index.js';
-import { FirstPersonHand, gripOf, fpDepth } from './fphand.js';   // the first-person hand: a pixel-art real hand that grips what it holds         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
+import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
+import { FirstPersonHand, itemKind, fpDepth } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
@@ -962,16 +962,10 @@ class Game {
     if (key !== this.handKey) {
       this.handKey = key;
       this.hand.clear();
-      // the first-person hand (src/fphand.js): a voxel right hand painted as pixel art of a real one; its fingers wrap
-      // what it holds (grip per item type), the item sits in the fist at classic first-person angles
-      const fp = (this.fpHand ||= new FirstPersonHand());
-      let it = null, g = { type: 'empty' };
-      if (s) {
-        it = this.itemMesh(s.id, s); const d = ITEMS[s.id], gt = it.geometry.type;
-        let alpha = null;
-        try { const t = d.icon, px = this.atlasCanvas.getContext('2d').getImageData((t % COLS) * 16, Math.floor(t / COLS) * 16, 16, 16).data; alpha = (x, y) => px[((15 - y) * 16 + x) * 4 + 3] > 25; } catch { alpha = null; }
-        g = gt === 'PlaneGeometry' ? { type: 'flat' } : gripOf(d, gt === 'BoxGeometry', alpha);
-      }
+      // the classic first-person hand (src/fphand.js): the player's blocky arm when empty, the item alone when held
+      const fp = (this.fpHand ||= new FirstPersonHand(playerArm(0)));
+      let it = null, g = 'empty';
+      if (s) { it = this.itemMesh(s.id, s); g = itemKind(ITEMS[s.id], it.geometry.type === 'BoxGeometry'); }
       fp.setItem(it, g);
       this.hand.add(fp.root);
       this.equip = 1;
@@ -987,7 +981,8 @@ class Game {
     if (!this.fpHand || !this.hand.children[0]) return;
     this.equip = Math.max(0, (this.equip || 0) - dt * 5);
     const walk = this.settings.bob ? Math.sin(p.walkDist * Math.PI) * 0.02 : 0, tt = performance.now() / 1000;
-    this.fpHand.update({ dt, t: tt, swing: this.swing, eating: this.eating > 0, pull: this.bowPull > 0 ? Math.min(1, this.bowPull / 20) : 0, walkX: walk, walkY: Math.abs(walk), equip: this.equip });
+    const ed = this.eating > 0 ? ITEMS[(this.eatFrom ? (this.ui.nextOf?.(this.eatFrom)?.item || this.eatFrom) : s0)?.id] : null;
+    this.fpHand.update({ dt, t: tt, swing: this.swing, eating: this.eating, eatMax: ed?.eatTicks ?? 32, bow: this.bowPull, yaw: p.yaw, pitch: p.pitch, walkX: walk, walkY: Math.abs(walk), equip: this.equip });
     const c = this.world.uniforms.daylight.value;
     // the hand, particles and held item take the light where you stand (dark at night, warm near torches)
     // (Lambert divides by pi: ambient 0.72 + key 0.34 x cos gives top 1.0, front 0.86, side 0.72 at full light)
@@ -1001,9 +996,8 @@ class Game {
     const bright = (hl.r + hl.g + hl.b) / 3;
     // the scene lights carry open-sky light (hemi + sun); the hand's colour scales by its own light over that, per
     // channel (warm by your torch, dark in a cave); its materials depth-test among themselves in the nearest 1% of
-    // the depth range (fphand.js fpDepth): always over the world, fingers over the handle
+    // the depth range (fphand.js fpDepth): always over the world, an item's own faces in order
     const G = Math.max(0.02, this.lightG || openLight(this.world));
-    this.fpHand?.light(hl, G, performance.now() / 1000);
     this.handRoot.traverse(o => {
       if (!o.isMesh) return;
       const m0 = o.material;
@@ -1504,7 +1498,7 @@ class Game {
       let yy = y - 1;
       // no world floor: a falling block stops on ground or at an unloaded section
       while (yy > y - 512) { const b = w.get(x, yy, z); if (b > 0 && (BLOCKS[b].solid && !BLOCKS[b].liquid)) break; if (b < 0) break; yy--; }
-      if (yy + 1 < y) { w.setMany([[x, y, z, 0], [x, yy + 1, z, id]]); this.audio.place(BLOCKS[id].sound); }
+      if (yy + 1 < y) { w.setMany([[x, y, z, 0], [x, yy + 1, z, id]]); this.audio.place(BLOCKS[id].sound); this.ambientFx?.splashes?.fallInto?.(x, y, yy + 1, z); }   // through water: a splash where it went in (splashes.js)
     }
     this.fallQueue = keep;
   }

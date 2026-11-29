@@ -169,7 +169,7 @@ export class Particles {
     else if (o.spr !== undefined && o.spr !== null && this.sprites) { this.uv[k] = o.spr % 16; this.uv[k + 1] = Math.floor(o.spr / 16); this.uv[k + 2] = em ? 4 : 3; }
     else { this.uv[k] = 0; this.uv[k + 1] = 0; this.uv[k + 2] = em ? 2 : 0; }
     this.uv[k + 3] = Math.random() * 64; this.base[i] = this.uv[k];
-    if (this.world?.uniforms) { lightRGBAt(this.world, o.x, o.y, o.z, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; } else { this.lit[j] = this.lit[j + 1] = this.lit[j + 2] = 1; }
+    if (this.world?.uniforms) { lightRGBAt(this.world, o.x, o.litY ?? o.y, o.z, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; } else { this.lit[j] = this.lit[j + 1] = this.lit[j + 2] = 1; }
     this.life[i] = this.life0[i] = o.life || 1; this.size0[i] = o.size || 0.06; this.grav[i] = o.grav ?? 0.4; this.drag[i] = o.drag || 0;
     this.misc[j] = this.size0[i]; this.misc[j + 1] = o.rot || 0; this.misc[j + 2] = 1; this.spin[i] = o.spin || 0;
     this.org[i * 2] = o.ox ?? o.x; this.org[i * 2 + 1] = o.oz ?? o.z; this.swirl[i] = o.swirl || 0; this.anim[i] = o.frames || 0;
@@ -310,6 +310,38 @@ export class Particles {
     this.emit({ x, y: y + 0.01, z, c: this._c.setRGB(0.8, 0.88, 1.0), life: 0.4, size: 0.2 + speed, spr: SPR.RING, grav: 0, grow: true });
   }
   bubble(x, y, z, vy = 0.03, life = 1) { this.emit({ x, y, z, vx: (Math.random() - 0.5) * 0.012, vy, vz: (Math.random() - 0.5) * 0.012, c: this._c.setRGB(0.85, 0.95, 1.0), life, size: 0.04 + Math.random() * 0.03, spr: SPR.BUBBLE, grav: -0.15, drag: 2 }); }
+  // the classic water splash (src/splashes.js sizes it): little blue-white drops thrown up and out round the entry
+  // ring that fall back and vanish into the water, foam flecks and a ring on the surface, bubbles under it.
+  // k = { drops, foam, bubbles, rings } (splashes.js counts()), o.r the radius of the thing that went in
+  waterSplash(x, y, z, size = 0.5, k = null, o = {}) {
+    const R = Math.random, r0 = o.r ?? 0.3, s = Math.min(1.5, Math.max(0.05, size)); k ||= { drops: Math.round(3 + 15 * s), foam: Math.round(2 + 5 * s), bubbles: s >= 0.3 ? Math.round(2 + 6 * s) : 0, rings: s > 0.7 ? 2 : 1 };
+    for (let i = 0; i < k.drops; i++) {
+      const a = R() * 6.283, cx = Math.cos(a), cz = Math.sin(a), rr = r0 * (0.4 + 0.7 * R()), out = 0.02 + 0.07 * s * (0.4 + R());
+      const vy = (0.07 + 0.2 * Math.min(1, s)) * (0.5 + 0.7 * R()), grav = 1.0, w = R();
+      this.emit({ x: x + cx * rr, y: y + 0.02, z: z + cz * rr, litY: y + 0.6, vx: cx * out, vy, vz: cz * out, c: this._c.setRGB(0.78 + 0.22 * w, 0.88 + 0.12 * w, 1.0), life: 2 * vy / grav + 0.06, size: 0.06 + 0.04 * R() * (0.6 + s * 0.5), spr: R() < 0.7 ? SPR.DROP : SPR.SPARK, grav, nofade: true, shrink: true });
+    }
+    for (let i = 0; i < k.foam; i++) {
+      const a = R() * 6.283, rr = r0 * (0.5 + 0.6 * R()), out = 0.006 + 0.018 * s * R();
+      this.emit({ x: x + Math.cos(a) * rr, y: y + 0.13, z: z + Math.sin(a) * rr, litY: y + 0.6, vx: Math.cos(a) * out, vz: Math.sin(a) * out, c: this._c.setRGB(0.95, 0.98, 1.0), life: 0.45 + 0.45 * R(), size: 0.06 + 0.04 * R(), spr: SPR.DUST, grav: 0, drag: 3, rot: R() * 6.283 });
+    }
+    for (let i = 0; i < (k.rings || 0); i++) this.emit({ x, y: y + 0.13, z, litY: y + 0.6, c: this._c.setRGB(0.92, 0.96, 1.0), life: 0.3 + 0.15 * i, size: (r0 * 1.1 + 0.12 * s) * (1 + 0.45 * i), spr: SPR.RING, grav: 0, grow: true });
+    if (o.under !== false) for (let i = 0; i < (k.bubbles || 0); i++) {
+      const d = 0.25 + R() * (0.4 + 0.8 * s), vy = 0.02 + R() * 0.03;
+      this.bubble(x + (R() - 0.5) * r0 * 2, y - d, z + (R() - 0.5) * r0 * 2, vy, Math.max(0.2, d / (vy * 20)));
+    }
+  }
+  // a rain drop on open water: a tiny ring and one or two pips jumping up
+  waterPip(x, y, z) {
+    const R = Math.random;
+    this.emit({ x, y: y + 0.13, z, litY: y + 0.6, c: this._c.setRGB(0.85, 0.92, 1.0), life: 0.28, size: 0.09, spr: SPR.RING, grav: 0, grow: true });
+    for (let i = R() < 0.5 ? 1 : 2; i-- > 0;) { const vy = 0.03 + R() * 0.03; this.emit({ x, y: y + 0.02, z, vx: (R() - 0.5) * 0.03, vy, vz: (R() - 0.5) * 0.03, litY: y + 0.6, c: this._c.setRGB(0.85, 0.92, 1.0), life: 2 * vy + 0.04, size: 0.03, spr: SPR.SPARK, grav: 1.0, nofade: true }); }
+  }
+  // swimming fast at the surface: drips flicked up behind you
+  waterDrip(x, y, z, vx = 0, vz = 0, n = 2) {
+    const R = Math.random;
+    for (let i = 0; i < n; i++) { const vy = 0.04 + R() * 0.05; this.emit({ x: x + (R() - 0.5) * 0.5, y, z: z + (R() - 0.5) * 0.5, vx: vx + (R() - 0.5) * 0.03, vy, vz: vz + (R() - 0.5) * 0.03, litY: y + 0.6, c: this._c.setRGB(0.82, 0.9, 1.0), life: 2 * vy + 0.05, size: 0.035 + R() * 0.02, spr: SPR.DROP, grav: 1.0, nofade: true, shrink: true }); }
+    if (R() < 0.35) this.emit({ x, y: y + 0.13, z, litY: y + 0.6, c: this._c.setRGB(0.88, 0.94, 1.0), life: 0.5, size: 0.07, spr: SPR.DUST, grav: 0, drag: 3 });
+  }
   drop(x, y, z, c = 0x9ab8e0, life = 1.4) { this.emit({ x, y, z, vy: -0.02, c, life, size: 0.05, spr: SPR.DROP, grav: 0.9, nofade: true }); }
   // ---- the step
   update(dt) {

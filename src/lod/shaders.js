@@ -104,6 +104,7 @@ export const BOX_VERT = `
 varying vec3 vCol;
 varying vec3 vNrm;                                    // smooth normal of the blended surface (corner gradient)
 varying float vSm;                                    // 0 cubes, 1 smooth surface
+varying float vAO;                                    // valley darkening: the corner below the ring of cells round it
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
 float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
@@ -176,6 +177,8 @@ void main() {
   float sm = smoothstep(160.0, 320.0, cd);
   vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
   vSm = sm;
+  { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));
+    vAO = 1.0 - 0.38 * smoothstep(0.0, 1.0, (hr - cy) / (cs * 1.5 + 3.0)); }
   if (sm > 0.0) {
     float w0, w1, w2, w3;
     vec3 cc = 0.25 * (colOf(n00, w0) + colOf(n10, w1) + colOf(n01, w2) + colOf(n11, w3));
@@ -304,15 +307,64 @@ void main() {
   // normalize(0) is NaN: those were the black specks over the far view by day (bloom spreads a NaN pixel)
   vec3 nx = cross(dFdx(vWorld), dFdy(vWorld)); float nl = length(nx);
   vec3 n = nl > 1e-10 ? nx / nl : vec3(0.0, 1.0, 0.0);
+  float fw = max(max(fwidth(vWorld.x), fwidth(vWorld.z)), fwidth(vWorld.y));   // world metres per pixel (outside the branch; y too: steep faces)
+  // ---- distant pixel art (Leif 2026-11-29: "triangle terrain IF we apply a heavy pixelation filter to make it look like
+  // distant pixel art + proper lighting"). The land is shaded on a world-space texel grid on the facet plane (the dominant
+  // axis' projection), a power-of-two cell of ~2 screen pixels: every input to the shading (colour, normal, smooth blend,
+  // valley AO, fog) is taken at the cell's centre by extrapolating the varyings along their screen derivatives, so a cell is
+  // one flat colour, never a gradient; light is then quantised in half-stop bands with a world-anchored 4x4 ordered dither.
+  vec3 colS = vCol; float fogS = vFog; vec3 pxD = vec3(0.0); vec2 pxC = vec2(0.0); float pxS = 0.0;
 #ifdef SMOOTHN
-  if (vSm > 0.0) n = normalize(mix(n, normalize(vNrm), vSm));   // the blended surface shades smoothly, not per facet
+  vec3 nrmS = vNrm; float smS = vSm;
+#endif
+#ifdef AOV
+  float aoS = vAO;
+#endif
+#ifndef STRUCT
+  {
+    vec3 dWx = dFdx(vWorld), dWy = dFdy(vWorld), dCx = dFdx(vCol), dCy = dFdy(vCol);
+    float dFx = dFdx(vFog), dFy = dFdy(vFog);
+#ifdef SMOOTHN
+    vec3 dNx = dFdx(vNrm), dNy = dFdy(vNrm); float dSx = dFdx(vSm), dSy = dFdy(vSm);
+#endif
+#ifdef AOV
+    float dAx = dFdx(vAO), dAy = dFdy(vAO);
+#endif
+    if (vWet < 0.99) {
+      vec3 a3 = abs(n);
+      int ax = a3.y >= a3.x && a3.y >= a3.z ? 1 : a3.x >= a3.z ? 0 : 2;
+      vec2 q = ax == 1 ? vWorld.xz : ax == 0 ? vWorld.zy : vWorld.xy;
+      pxS = exp2(ceil(log2(max(fw * 2.0, 0.0625))));
+      pxC = floor(q / pxS);
+      vec2 dq = (pxC + 0.5) * pxS - q;
+      vec3 d = ax == 1 ? vec3(dq.x, 0.0, dq.y) : ax == 0 ? vec3(0.0, dq.y, dq.x) : vec3(dq.x, dq.y, 0.0);
+      float nd = ax == 1 ? n.y : ax == 0 ? n.x : n.z, corr = -dot(n, d) / nd;   // back onto the facet plane
+      if (ax == 1) d.y += corr; else if (ax == 0) d.x += corr; else d.z += corr;
+      pxD = d;
+      float m11 = dot(dWx, dWx), m12 = dot(dWx, dWy), m22 = dot(dWy, dWy), det = m11 * m22 - m12 * m12;
+      if (abs(det) > 1e-14) {
+        float r1 = dot(dWx, d), r2 = dot(dWy, d);
+        float sa = clamp((m22 * r1 - m12 * r2) / det, -8.0, 8.0), sb = clamp((m11 * r2 - m12 * r1) / det, -8.0, 8.0);
+        colS = max(vCol + dCx * sa + dCy * sb, vec3(0.0)); fogS = clamp(vFog + dFx * sa + dFy * sb, 0.0, 1.0);
+#ifdef SMOOTHN
+        nrmS = vNrm + dNx * sa + dNy * sb; smS = clamp(vSm + dSx * sa + dSy * sb, 0.0, 1.0);
+#endif
+#ifdef AOV
+        aoS = clamp(vAO + dAx * sa + dAy * sb, 0.0, 1.0);
+#endif
+      }
+    }
+  }
+#endif
+#ifdef SMOOTHN
+  if (smS > 0.0 && dot(nrmS, nrmS) > 1e-8) n = normalize(mix(n, normalize(nrmS), smS));   // the blended surface shades smoothly, not per facet
 #endif
   if (dot(n, cameraPosition - vWorld) < 0.0) n = -n;
   // HDR, as the chunk shader: sky ambient (radiance) with face shading + the key light by the facet normal
-  vec3 alb = pow(vCol, vec3(2.2)) * 0.75;                     // worldgen colours are display values
+  vec3 alb = pow(colS, vec3(2.2)) * 0.75;                     // worldgen colours are display values
+  if (pxS > 0.0) alb *= 1.0 + (h01(ivec3(ivec2(pxC), int(log2(pxS)) + 40)) - 0.5) * 0.12;   // per-texel value jitter (pixel-art grain)
   vec3 lit = skyLight + ambient, key = keyRad * max(dot(n, keyDir), 0.0) * 0.9;
   vec3 c;
-  float fw = max(max(fwidth(vWorld.x), fwidth(vWorld.z)), fwidth(vWorld.y));   // world metres per pixel (outside the branch; y too: steep faces)
   if (vWet > 0.99) {
     // water: world-space swell in three wavelengths (7, 45, 300 m); each fades out once its wavelength nears
     // the pixel footprint, so far sea keeps visible swell, a bluer-than-horizon reflection and sun glitter
@@ -339,16 +391,25 @@ void main() {
     // smooth far facets shade like the blocks they stand for
     float sh = max(n.y, 0.0) * n.y * 1.0 + n.z * n.z * 0.8 + n.x * n.x * 0.62 + min(n.y, 0.0) * n.y * 0.5;
 #ifdef BOX
-    alb *= simTex(vWorld - n * 0.02, n, vCol, fw);
+    alb *= simTex(vWorld + pxD - n * 0.02, n, colS, fw);
 #endif
     if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
     vec3 lt2 = lit * sh + key;
+#ifdef AOV
+    lt2 *= aoS;   // valleys and hollows darker (corner concavity, BOX_VERT)
+#endif
+    if (pxS > 0.0) {   // half-stop light bands, ordered dither on the texel grid (world-anchored: steady while moving)
+      ivec2 bq = ivec2(pxC) & 3; int bi4 = bq.x + bq.y * 4;
+      float th = (float(bi4 == 0 ? 0 : bi4 == 1 ? 8 : bi4 == 2 ? 2 : bi4 == 3 ? 10 : bi4 == 4 ? 12 : bi4 == 5 ? 4 : bi4 == 6 ? 14 : bi4 == 7 ? 6 : bi4 == 8 ? 3 : bi4 == 9 ? 11 : bi4 == 10 ? 1 : bi4 == 11 ? 9 : bi4 == 12 ? 15 : bi4 == 13 ? 7 : bi4 == 14 ? 13 : 5) + 0.5) / 16.0;
+      float Ll = log2(max(dot(lt2, vec3(0.299, 0.587, 0.114)), 1e-5));
+      lt2 *= exp2(floor(Ll * 2.0 + th) * 0.5 - Ll);
+    }
     { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) evilShade(ev, alb, lt2); }   // = world.js: evil ground dark and drained, holy warm (sky.js EVIL_GLSL)
     c = alb * lt2;
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
-  c = mix(c, vSky, vFog);
+  c = mix(c, vSky, fogS);
   // emissive ground (glow moss, magma): its own colour, at night, through most of the haze
   if (vEmi > 0.0) c += alb * vEmi * clamp(1.0 - daylight * 1.6, 0.0, 1.0) * 2.5 * (1.0 - vFog * 0.5);
 #ifdef STRUCT
@@ -363,10 +424,10 @@ void main() {
 #endif
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
-export const BOX_FRAG = `#define BOX\n#define SMOOTHN\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;
+export const BOX_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FADE_FRAG = `#define FADE\nvarying vec3 vCol;\n` + FRAG_BODY;   // previews / veils mid cross-fade (smooth throughout: no cube-to-smooth pop)
-export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
+export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
 export const STRUCT_FRAG = `#define BOX\n#define STRUCT\n#define FADE\nflat varying vec3 vCol;\nflat varying float vFade;\nflat varying float vGlow;\n` + FRAG_BODY;
 
 // distant lights: every light source of the structure plans (windows, torches, lanterns, hearths, forges, beacons)
@@ -531,7 +592,7 @@ void main() {
     if (kT > 0.0) alb *= 1.0 + (h01(ivec3(ivec2(floor(tq * 16.0)), 11)) - 0.5) * 0.22 * kT;
 #endif
     float sh = n.y > 0.5 ? 1.0 : n.y < -0.5 ? 0.5 : abs(n.x) > 0.5 ? 0.62 : 0.8;
-    float skyL = vSkyL, skyV = skyL * skyL * skyL;
+    float skyL = vSkyL, skyV = skyL * skyL * skyL * skyL;   // ^4 as the chunk shader (world.js, contrast pass)
     float sunVis = kind == 1 ? smoothstep(0.35, 1.0, skyL) : smoothstep(0.8, 1.0, skyL);
     float kd = max(dot(n, keyDir), 0.0);
     if (kind == 1) alb *= mix(0.8, 1.0, smoothstep(0.15, 0.95, skyL));

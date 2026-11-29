@@ -8,7 +8,12 @@
 // default, so what you see is the same as what I see". There is one renderer look: the HDR path with the AgX film
 // grade (post.js), the baked sky and the volumetric clouds (sky.js). Graphics tiers only scale COST (steps, ranges,
 // counts, glow on/off); they never change the style. Phones get the same look cheaper (low).
-export const SETTINGS_V = 8;   // v8: one look (the Performance / Classic path and the Looks switch are gone)
+// NO GRAPHICS SETTINGS (Leif 2026-11-29, decisive: "I want one graphic setting and that's nothing: no graphic settings; it
+// must be set automatically for me, so that you know what I'm talking about and features are general"). Options shows no
+// graphics knob at all; every graphics value (GRAPHICS_KEYS) comes from the device class on EVERY load (desktop = the full
+// look, phones = the same look with cheaper internals), so an old save, an old tab or a console tweak can never leave a
+// machine on a different look. v9 rebuilt every save once (graphics reset; controls, audio and accessibility kept).
+export const SETTINGS_V = 9;   // v9: no graphics settings (v8: one look, the Performance / Classic path gone)
 const LOOK = { look: 'cinematic', cloudStyle: 'volumetric', volumetric: true, leaves: 'fancy', fog: true, vignette: true, farView: true, vibrantPath: false, mode: 'looks' };
 export const GRAPHICS_PRESETS = {
   // cost knobs only: contact-shadow steps, AO strength, water reflections, grass blades, cloud quality (cloudQ 0 cheap
@@ -43,15 +48,29 @@ export function baseline(mobile = false) {
     ...(mobile ? {} : { scale: 1 }),   // phones and tablets keep their profile's render scale (mobile.js)
   };
 }
-// the player's own choices that survive a refresh
-export const KEEP = ['wp7', 'vol', 'gui', 'sens', 'tsens', 'tinvert', 'taim', 'cbAids', 'cbPalette', 'iconPop', 'refill', 'sortHotbar', 'mprof'];
+// the player's own choices that survive a refresh (controls, audio, interface, accessibility: never graphics)
+export const KEEP = ['wp7', 'vol', 'gui', 'sens', 'tsens', 'tinvert', 'taim', 'cbAids', 'cbPalette', 'iconPop', 'refill', 'sortHotbar', 'mprof',
+  'fov', 'bob', 'bobAmt', 'music', 'musicOn', 'musicMode', 'tape', 'tapeAmt', 'ambience', 'autoBundle', 'shots'];
+// graphics values: always the device's automatic configuration (applied on every load, see autoGraphics)
+export const GRAPHICS_KEYS = ['look', 'cloudStyle', 'volumetric', 'leaves', 'fog', 'vignette', 'farView', 'vibrantPath', 'mode', 'shadows', 'ao', 'reflections',
+  'grass', 'grassField', 'leafField', 'cloudQ', 'bloom', 'particles', 'farViewRange', 'rd', 'quality', 'fpsCap', 'fcap', 'post', 'brightness', 'clouds', 'nightDark',
+  'adaptive', 'vibrance', 'contrast', 'saturation', 'oldFilm', 'scale'];
+// the automatic graphics configuration of this device class over saved settings s (in place): desktop the full look,
+// phones the same look cheaper; phones keep the render scale their device profile picked (mobile.js mprof)
+const MOBILE_OWN = ['scale', 'rd', 'bloom', 'clouds', 'post', 'fcap'];   // phones: mobile.js applyMobileProfile sets these from the device profile on every load
+export function autoGraphics(s, mobile = false) {
+  const b = baseline(mobile);
+  for (const k of GRAPHICS_KEYS) { if (mobile && MOBILE_OWN.includes(k)) continue; if (k in b) s[k] = b[k]; else delete s[k]; }
+  return s;
+}
 // -> { settings, refreshed }
 export function migrateSettings(saved, { mobile = false } = {}) {
   const s = saved || {};
-  if ((s.settingsV | 0) >= SETTINGS_V) return { settings: s, refreshed: false };
+  if ((s.settingsV | 0) >= SETTINGS_V) return { settings: autoGraphics(s, mobile), refreshed: false };
   const out = Object.assign({}, s, baseline(mobile));
   for (const k of KEEP) if (s[k] !== undefined) out[k] = s[k];
   delete out.performance;   // the old Performance flag: gone with the mode
+  autoGraphics(out, mobile);
   out.settingsV = SETTINGS_V; out.lookV = Math.max(2, s.lookV | 0);
   return { settings: out, refreshed: true };
 }

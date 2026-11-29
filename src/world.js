@@ -717,7 +717,7 @@ void main() {
   // brightness option: classic-style lift of the dark end of the light levels
   lt = mix(lt, 1.0 - (1.0 - lt) * (1.0 - lt) * (1.0 - lt), bright * 0.55 * softLight);
   float skyL = skyS >= 0.0 ? skyS : lt.x;
-  float skyV = skyL * skyL * skyL;                            // sky visibility: occlusion matters (shade and interiors darker)
+  float skyV = skyL * skyL; skyV *= skyV;                     // sky visibility: occlusion matters (shade and interiors darker; ^4 since the contrast pass: a room lit by its door reads dark)
   vec3 blk = blkS.x >= 0.0 ? blkS : lt.yzw;   // texel-smoothed block light where the smoothing ran (QT > 0, near)
   // the surface point snapped to the texture's texel grid on the face plane: all local light resolves in crisp
   // 1/16-block pixels (no smooth circles)
@@ -1196,7 +1196,7 @@ export class World {
     this.uniforms = {
       atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
-      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.2, 2.15, 2.1) },   // HDR: emitter radiance at the source; near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
+      skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(3.0, 2.8, 2.5) },   // HDR: emitter radiance at the source (contrast pass 2026-11-29: 2.2 -> 3.0, a touch warmer; the pool's hue stays light.js's); near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
       flickTex: { value: (this.flickField = new FlickerField()).tex },   // main.js updates it per frame
@@ -1528,7 +1528,7 @@ export class World {
     for (const c of this.cols.values()) if (this.jobWorker(c.cx, c.cz) === nw) { c.sig = ''; }
     this.stats.respawns = (this.stats.respawns || 0) + 1;
     console.warn('EW-worker replaced', i);
-    globalThis.__ewErr?.('worker', 'chunk worker ' + i + ' silent for 30 s: replaced');
+    globalThis.__ewErr?.('worker', 'chunk worker ' + i + ' silent for 90 s: replaced');
   }
   // every second: free jobs nobody will answer (worker silent, or a reply lost), replace silent workers
   watchdog(now = performance.now()) {
@@ -1541,16 +1541,19 @@ export class World {
     this._wdT = now;
     const s = this.stats;
     for (const [id, o] of this.out) {
+      // Leif's M1 2026-11-29 (jobs 1-36 s, 4 workers replaced in 5 min, holes everywhere): a loaded machine's workers are
+      // slow, not lost. Expiring a job at 20 s asked the column again on top of the queue that was already late, and the
+      // queues snowballed; a job now waits 45 s when its worker is quiet, 2 minutes while the worker still talks
       const age = now - o.t, quiet = now - (o.w._heard || 0) > 15000;
-      if (age < 20000 || (!quiet && age < 60000)) continue;   // a busy worker that still talks gets a minute
+      if (age < 45000 || (!quiet && age < 120000)) continue;
       this.out.delete(id); s.inflight = Math.max(0, s.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
       const c = this.cols.get(o.k); if (c && (!o.c || o.c === c)) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
       s.expired = (s.expired || 0) + 1;
     }
     for (const w of [...this.workers]) {
-      if (now - (w._heard || 0) < 30000) continue;
+      if (now - (w._heard || 0) < 90000) continue;   // replaced only after 90 s of silence (30 s replaced busy workers, losing their work and caches)
       let held = false; for (const o of this.out.values()) if (o.w === w) { held = true; break; }
-      if (held) this.respawnWorker(w); else w._heard = now - 20000;   // idle and quiet: ask again in 10 s
+      if (held) this.respawnWorker(w); else w._heard = now - 80000;   // idle and quiet: ask again in 10 s
     }
   }
   // generation statistics (F3 and perf samples): per worker queue / in flight / job ms, the generation split per
@@ -2095,13 +2098,17 @@ export class World {
       for (const [sy, bits] of c.conn) { const by = sy - y0; if (by >= 0 && by < YN) conn[base + by] = bits; }
     }
     const DX = [YN * D, -YN * D, 1, -1, YN, -YN];   // face 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z in node index steps
-    const start = ((R * D) + R) * YN + (cy - y0);
+    const start = ((R * D) + R) * YN + (cy - y0), cby = cy - y0;
     let qh = 0, qt = 0; q[qt++] = start; q[qt++] = 6; visA[start] = stamp; seen[start * 7 + 6] = stamp;
     while (qh < qt) {
       const n = q[qh++], ef = q[qh++], bits = conn[n];
       const by = n % YN, bz = ((n - by) / YN) % D, bx = ((n - by) / YN - bz) / D;
       for (let f = 0; f < 6; f++) {
         if (ef !== 6 && (f === ef || !(bits & (1 << CULL_PAIR[ef * 6 + f])))) continue;
+        // a straight line of sight never turns back along an axis: from the camera's section it only steps away from it
+        // (+x only at or beyond the camera's x, -x only at or before it, the same for y and z). Position-only, so turning
+        // still never changes what is hidden; it stops the flood from walking down a cave mouth and back up under the hill
+        if (f === 0 ? bx < R : f === 1 ? bx > R : f === 2 ? by < cby : f === 3 ? by > cby : f === 4 ? bz < R : bz > R) continue;
         if ((f === 0 && bx === D - 1) || (f === 1 && bx === 0) || (f === 2 && by === YN - 1) || (f === 3 && by === 0) || (f === 4 && bz === D - 1) || (f === 5 && bz === 0)) continue;
         const nn = n + DX[f], nf = f ^ 1, sk = nn * 7 + nf;
         if (seen[sk] === stamp) continue; seen[sk] = stamp;

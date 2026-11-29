@@ -527,8 +527,13 @@ export class Entities {
           d.n += k; o.n -= k; if (o.age > d.age) d.age = o.age;
         }
       }
+      // a drop lying still on the ground moves one tick in ten (performance owner 2026-11-29: piles of drops cost up to
+      // 107 ms a tick on Leif's M1); a dug block under it is found within half a second, then it falls as before
+      if (d.rest > 0 && d.age % 10 !== 0) { /* resting */ } else {
       const r = move(w, d, d.vel.x, d.vel.y, d.vel.z, 0);
       d.vel.y = (d.vel.y - 0.04) * 0.98; if (r.onGround) { d.vel.x *= 0.6; d.vel.z *= 0.6; d.vel.y = 0; }
+      d.rest = r.onGround && Math.abs(d.vel.x) + Math.abs(d.vel.z) < 0.003 ? (d.rest || 1) : 0;
+      }
       if (w.get(d.pos.x, d.pos.y, d.pos.z) > 0 && BLOCKS[w.get(d.pos.x, d.pos.y, d.pos.z)].solid) d.pos.y += 0.1;
       const dist = d.pos.distanceTo(new THREE.Vector3(p.pos.x, p.pos.y + 0.6, p.pos.z));
       if (d.age > (d.delay ?? 10) && dist < 1.25 && !p.dead) {

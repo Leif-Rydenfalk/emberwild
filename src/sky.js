@@ -50,7 +50,10 @@ export function makeWaterNormals() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
   return t;
 }
-export const SKYK = 2.1, SUNK = 2.2, AMBK = 1.0;   // scene-referred range (Leif 2026-11-29: bright sun, deep but readable shadows; AgX rolls the highlights)
+// contrast (Leif 2026-11-29: "we need more contrast between light; light must have a greater effect"): the sun is the
+// light and the sky only fills the shade, so a sunlit face sits ~3 stops over the same face in shade (was ~2: flat);
+// the eye meters both (adapt), so a sunny field keeps its exposure and the shade alone goes deeper
+export const SKYK = 2.1, SUNK = 2.6, AMBK = 0.62;   // scene-referred range (Leif 2026-11-29: bright sun, deep but readable shadows; AgX rolls the highlights)
 // The evil field (Leif 2026-11-28: "the ground getting dark" in evil zones): Sky.updateEvil keeps a 64 x 64 texture of
 // 4-block cells around the camera (rg = evil, holy 0..1 from SERVICES.power.evilAt), linear filtered; the chunk and LOD
 // shaders darken, cool and desaturate the ground under evil, warm it faintly under holy. One texture read + ~12 ALU.
@@ -424,19 +427,42 @@ void main(){
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
 uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes, volTexel;
+uniform mat4 projectionMatrix;
 varying vec3 vDir;
 ${TONE_GLSL}
+// procedural pixel art (Leif 2026-11-29: "apply a pixelation effect on the clouds and stuff to make it into procedural pixel
+// art"): the dome is shaded on a grid anchored to the sky direction (elevation rows, azimuth cells kept square), ~SKY_PX
+// cells over the screen height, so the pixels never crawl as the camera turns; each cell takes the sky, the sun and the
+// clouds at its centre direction (the cloud target is read where that direction lands on screen), then light and cloud
+// cover are quantised into bands with a 4x4 ordered dither keyed by the cell. Crisp pixel edges, the same shapes,
+// lighting and evolution.
+const float SKY_PX = 220.0;
+float bay4(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
+  return (float(i == 0 ? 0 : i == 1 ? 8 : i == 2 ? 2 : i == 3 ? 10 : i == 4 ? 12 : i == 5 ? 4 : i == 6 ? 14 : i == 7 ? 6 : i == 8 ? 3 : i == 9 ? 11 : i == 10 ? 1 : i == 11 ? 9 : i == 12 ? 15 : i == 13 ? 7 : i == 14 ? 13 : 5) + 0.5) / 16.0; }
 void main(){
   vec3 d = normalize(vDir);
-  vec2 uv = vec2(atan(d.z, d.x) / 6.2832 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.1416 + 0.5);
+  float ca = 2.0 / (projectionMatrix[1][1] * SKY_PX);                 // cell angle: screen height / SKY_PX
+  float el = asin(clamp(d.y, -1.0, 1.0)), az = atan(d.z, d.x);
+  float ie = floor(el / ca), ec = (ie + 0.5) * ca;
+  float caz = 6.2832 / max(floor(6.2832 * max(cos(ec), 0.02) / ca), 1.0);   // a whole number of cells round each row: no seam
+  float ia = floor(az / caz), ac = (ia + 0.5) * caz;
+  vec3 dc = vec3(cos(ec) * cos(ac), sin(ec), cos(ec) * sin(ac));
+  ivec2 cell = ivec2(int(ia), int(ie));
+  float th = bay4(cell);
+  vec2 uv = vec2(ac / 6.2832 + 0.5, ec / 3.1416 + 0.5);
   vec3 c = texture2D(skyTex, uv).rgb;
-  float s = max(dot(d, sunDir), 0.0);
+  float s = max(dot(dc, sunDir), 0.0);
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
-  // the quarter-res clouds, upsampled through four bilinear taps half a cloud texel apart (a tent over 3 x 3 cloud
-  // texels): the per-pixel jitter pattern averages out spatially as well as in time (no grain at the cloud edges)
-  if (volOn > 0.5) { vec2 cu = gl_FragCoord.xy * volRes, e = volTexel * 0.3;
-    vec4 v = (texture2D(volTex, cu + vec2(-e.x, -e.y)) + texture2D(volTex, cu + vec2(e.x, -e.y)) + texture2D(volTex, cu + vec2(-e.x, e.y)) + texture2D(volTex, cu + vec2(e.x, e.y))) * 0.25;
-    c = c * (1.0 - v.a) + v.rgb; }
+  // light bands: quarter stops, dithered (the gradient steps like a painted sky)
+  { float L = log2(max(dot(c, vec3(0.299, 0.587, 0.114)), 1e-6)); c *= exp2(floor(L * 4.0 + th) * 0.25 - L); }
+  if (volOn > 0.5) {
+    vec4 cl = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0);   // the cell centre's screen point in the cloud target
+    vec2 cu = cl.w > 1e-4 ? clamp(cl.xy / cl.w * 0.5 + 0.5, volTexel * 0.5, 1.0 - volTexel * 0.5) : gl_FragCoord.xy * volRes;
+    vec4 v = texture2D(volTex, cu);
+    float a = clamp(floor(v.a * 6.0 + th) / 6.0, 0.0, 1.0);          // cover in six steps: crisp, dithered edges
+    vec3 vc = v.a > 1e-3 ? v.rgb / v.a : vec3(0.0);                   // the cloud's own colour (premultiplied in the target)
+    { float L = log2(max(dot(vc, vec3(0.299, 0.587, 0.114)), 1e-6)); vc *= exp2(floor(L * 3.0 + fract(th + 0.5)) / 3.0 - L); }   // third-stop light bands
+    c = c * (1.0 - a) + vc * a; }
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
 
@@ -872,7 +898,7 @@ export class Sky {
     if (sunUp > 0.001) { out.keyDir.copy(sunDir); out.keyRad.setRGB(...linc(lerp([1.0, 0.93, 0.82], [1.0, 0.82, 0.6], dusk))).multiplyScalar(SUNK * sunUp * rainDim); }
     else {   // moonlight (nightLight): phase x elevation x the cloud between you and the moon; silver, from the moon's direction
       const nl = this._nl, classic = this.nightDark() === 'classic';
-      out.keyDir.copy(this._moonDir); out.keyRad.setRGB(0.6, 0.76, 1.0).multiplyScalar(classic ? 0.11 * moonUp * rainDim : 0.32 * nl.moon * rainDim); }   // night builder (Leif: "the moon must shine bright"): a full moon in a clear sky is a crisp silver key you can explore by, ~2.5-3 stops over its shade
+      out.keyDir.copy(this._moonDir); out.keyRad.setRGB(0.6, 0.76, 1.0).multiplyScalar(classic ? 0.11 * moonUp * rainDim : 0.42 * nl.moon * rainDim); }   // night builder (Leif: "the moon must shine bright"): a full moon in a clear sky is a crisp silver key you can explore by, ~2.5-3 stops over its shade
     this.toRadiance(out, dim, day, dusk);
     return out;
   }
@@ -892,7 +918,7 @@ export class Sky {
     const nd = this.nightDark(), night = dim === 0 ? Math.max(0, Math.min(1, 1 - day)) : 0;
     // night sky light, physically driven (Leif: "pitch dark on moonless nights with clouds"): starlight + airglow as a tiny
     // floor and the moon's light scattered by the sky, both blocked by the cloud overhead (nightLight); 'dark' lifts it a little
-    const nl = this._nl || { moon: this.moonLight(), sky: 1 }, phys = 0.012 * nl.sky + 0.3 * nl.moon * (0.35 + 0.65 * nl.sky);   // night builder: the moonlit sky fills the shade a little more (0.16 sank it into AgX's toe: pure black), the brighter key (0.32) keeps the moon shadows crisp
+    const nl = this._nl || { moon: this.moonLight(), sky: 1 }, phys = 0.012 * nl.sky + 0.2 * nl.moon * (0.35 + 0.65 * nl.sky);   // contrast pass: the moon's fill 0.3 -> 0.2, its key 0.32 -> 0.42 (lit tops silver, shade dark)   // night builder: the moonlit sky fills the shade a little more (0.16 sank it into AgX's toe: pure black), the brighter key (0.32) keeps the moon shadows crisp
     const nightK = nd === 'pitch' ? phys : nd === 'dark' ? 0.08 + 1.6 * phys : 1;
     const nk = 1 - night * (1 - nightK);
     if (night > 0 && nd !== 'classic') { for (const c of [u.top.value, u.horizon.value, out.fog, u.cloudLit.value, u.cloudShade.value]) c.multiplyScalar(0.25 + 0.75 * nk); }
@@ -922,16 +948,16 @@ export class Sky {
       const v = world._light ? world._light(x, y, z) : -1;
       if (v < 0) continue;
       const s = (v >> 4) / 15, b = (v & 15) / 15;
-      sum += amb * s * s + key * 0.55 * (s > 0.9 ? 1 : 0) + 2.6 * b * b * 0.5 + floor; n++;
+      sum += amb * s * s + key * 0.55 * (s > 0.9 ? 1 : 0) + 1.4 * b * b * 0.5 + floor; n++;   // block light weighs less (contrast pass: a torch pool stays brighter than the dark round it)
     }
     let R = n ? sum / n : amb + key * 0.55;
     if (d.y > 0) R = R * (1 - d.y * 0.5) + L(this.out.fog) * 0.6 * d.y * 0.5;    // looking at the sky
     // pitch nights: the eye adapts only a little (no night vision), so the dark stays dark and torches glow
     const nd = this.nightDark(), nightK = this.u.night ? this.u.night.value : 0;
-    let eMax = nd === 'pitch' ? 4 - (2.9 - 0.4 * (this._nl?.moon || 0)) * nightK : nd === 'dark' ? 4 - 1.8 * nightK : 4;   // a clear full moon lets the eye open a little more (1.5 vs 1.1): a silver land you can explore by
+    let eMax = nd === 'pitch' ? 4 - (3.2 - 0.3 * (this._nl?.moon || 0)) * nightK : nd === 'dark' ? 4 - 2.2 * nightK : 4;   // contrast pass: full moon 1.1, moonless 0.8 (was 1.5 / 1.1)   // a clear full moon lets the eye open a little more (1.5 vs 1.1): a silver land you can explore by
     if (this._dread > 0.005) eMax *= 1 - 0.5 * this._dread;   // under dread the eye will not open: the dark stays dark (src/magic/dread.js)
     // caves (no sky at the eye): the eye barely adapts, so a torch stays a small pool and the dark stays dark
-    { const v = world._light ? world._light(cam.position.x, cam.position.y, cam.position.z) : -1; if (v >= 0 && (v >> 4) < 3) eMax = Math.min(eMax, 0.9); }
+    { const v = world._light ? world._light(cam.position.x, cam.position.y, cam.position.z) : -1; if (v >= 0 && (v >> 4) < 3) eMax = Math.min(eMax, 0.62); }   // contrast pass: 0.9 -> 0.62 (day 0.42): unlit caves stay dark, torch pools carry them
     const target = Math.min(eMax, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
     if (!this._eInit) { e.value = target; this._eInit = true; }
     // steady: a deadband (metering jitter of a few % as you turn or bob does not move the exposure), a slower

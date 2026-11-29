@@ -390,7 +390,7 @@ export function planCragStair(site, T, seed) {
   v.flush();
   const [chx, chz] = at(Pd - 3, rng.chance(0.5) ? 5 : -5);
   spire(plan, { cx: chx, cz: chz, y: top + 1, h: rng.int(9, 13), r: 1, P, M, lit: true, seed: sd + 9, roofH: 10, footing: false });
-  site.r = ARCANE_R.crag_stair; plan.stair = { top, steps, k, rise, foot };
+  site.r = ARCANE_R.crag_stair; plan.stair = { top, steps, k, rise, foot, d };
   return plan;
 }
 

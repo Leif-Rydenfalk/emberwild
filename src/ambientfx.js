@@ -21,7 +21,8 @@ import { SERVICES } from './registry.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
-import { WATER_SOUNDS } from './audio/coverage.js';   // water builder: dive / surface / bubble sfx names
+import { WATER_SOUNDS } from './audio/coverage.js';
+import { Splashes, isWater, surfaceY } from './splashes.js';   // classic water splashes: bodies, items, arrows, blocks, swim drips, rain pips   // water builder: dive / surface / bubble sfx names
 import { SPR, SMOKE_FRAMES, MOTH_FRAMES, MOTE_FRAMES, mute } from './particles.js';   // pixel sprites (2026-11-29): leaves, flakes, drops, runes, motes, gloom
 export const MIN_D = 3, AMBIENT_CAP = 260;   // no ambient particle within 3 blocks of the eye; at most 260 at once (full rate)
 
@@ -34,6 +35,7 @@ const WINGS = { meadow: [0xf0a030, 0xf8e060, 0xffffff, 0xd8603a], forest: [0x4a7
 export class AmbientFX {
   constructor(game) {
     this.game = game; this.t = 0; this.step = 0;
+    this.splashes = new Splashes(game);
     this.wasUnder = false; this.bubbleT = 0;   // water builder: head-under-water edge (dive / surface), bubble timer
     this.leafIds = new Set(); this.lightIds = new Set(); this.refresh();
     this._c = new THREE.Color();
@@ -69,6 +71,7 @@ export class AmbientFX {
   cap() { return Math.round(AMBIENT_CAP * this.rate()); }
   update(dt) {
     const g = this.game, P = g.particles, w = g.world, p = g.player;
+    try { this.splashes.update(dt); } catch (e) { if (!this._splErr) { this._splErr = true; console.error('splashes', e); } }
     if (!P || !w || !p || !g.playing || !this.on()) return;
     P.nearKill = g.camera.position; P.nearKillD = MIN_D * 0.8;   // ambient particles that drift close to the eye vanish (sky.js)
     const R = this.rate(), rnd = Math.random;
@@ -116,6 +119,7 @@ export class AmbientFX {
       else for (let k = n(5 * rain); k-- > 0;) {   // many tiny splash droplets
         const x = px + (rnd() - 0.5) * 30, z = pz + (rnd() - 0.5) * 30, top = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 20) : -1e9;
         if (!(top > -1e8) || Math.abs(top - py) > 14) continue;
+        if (isWater(w.get(Math.floor(x), top + 1, Math.floor(z)))) { const s = surfaceY(w, x, top + 1, z); if (Math.abs(s - py) < 14 && rnd() < 0.6) this.splashes.pip(x, s + 0.01, z); continue; }   // open water: a pip on the surface, not a splash on the lake bed
         if (rnd() < 0.2) this.add(x, top + 1.02, z, 0, 0, 0, col(0xb8c8e0), 0.3, 0.1, 0, 0, { spr: SPR.RING, grow: true });   // a ring where a drop lands
         else this.add(x, top + 1.02, z, (rnd() - 0.5) * 0.04, 0.04, (rnd() - 0.5) * 0.04, col(0xb8c8e0), 0.3, 0.035, 0.9, 0, { spr: SPR.DROP, nofade: true, shrink: true });
       }
@@ -166,7 +170,7 @@ export class AmbientFX {
       this.wasUnder = under;
       const surf = surfaceAbove(), speed = Math.min(1, Math.abs(p.vel.y) * 2.5);
       if (under) {
-        P.splash?.(px, surf + 0.04, pz, Math.ceil((8 + speed * 16) * R), 0.1 + speed * 0.2);
+        if (this.splashes.t - this.splashes.lastAt > 0.6) P.splash?.(px, surf + 0.04, pz, Math.ceil((8 + speed * 16) * R), 0.1 + speed * 0.2);   // the feet already splashed (splashes.js): only the bubbles and the plunge
         for (let k = n(10 + speed * 20); k-- > 0;) P.bubble?.(px + (rnd() - 0.5) * 0.9, hy - rnd() * 1.4, pz + (rnd() - 0.5) * 0.9, 0.02 + rnd() * 0.04, 0.7 + rnd() * 1.3);
         g.audio?.sfx?.(WATER_SOUNDS.dive, { size: 1.5 + speed * 2 });
       } else {

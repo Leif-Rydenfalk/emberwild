@@ -46,8 +46,10 @@ export function mobileProfile(dev) {
 // player's own choices stand
 export function applyMobileProfile(settings, prof) {
   if (!prof) return settings;
+  // graphics: the device profile on every load (no graphics settings: Leif 2026-11-29); controls only on a first run
+  Object.assign(settings, { scale: prof.scale, rd: prof.rd, bloom: prof.bloom, clouds: prof.clouds, post: prof.post, fcap: 0 });
   if (settings.mprof !== PROFILE_VERSION) {
-    Object.assign(settings, { scale: prof.scale, rd: prof.rd, bloom: prof.bloom, clouds: prof.clouds, post: prof.post, gui: 0, fcap: 0, tsens: 1, taim: false, mprof: PROFILE_VERSION });
+    Object.assign(settings, { gui: 0, tsens: 1, taim: false, mprof: PROFILE_VERSION });
   }
   settings.rd = Math.min(settings.rd, 8);
   return settings;
@@ -209,6 +211,6 @@ function homeIcons(game) {
 export function mobileOptions(game, slider, tog) {
   if (!game.mobile) return;
   slider('Touch Look', 'tsens', 0.2, 3, 0.05, v => Math.round(v * 100) + '%');
-  slider('Frame Cap', 'fcap', 0, 60, 30, v => (v ? v + ' fps' : '~'));
-  tog('Post FX', 'post'); tog('Aim Under Finger', 'taim'); tog('Invert Look', 'tinvert');
+  // (no Frame Cap / Post FX: no graphics settings, Leif 2026-11-29; the device profile sets them)
+  tog('Aim Under Finger', 'taim'); tog('Invert Look', 'tinvert');
 }

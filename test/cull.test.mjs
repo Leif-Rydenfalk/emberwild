@@ -47,6 +47,14 @@ test('unknown connectivity counts as open: a column with no conn data lets the f
   c.conn = saved;
 });
 
+test('a line of sight never turns back: a cave reached only down a shaft 5 columns away is hidden under the camera', () => {
+  const c = world.cols.get(world.key(5, 0)); const saved = c.conn; c.conn = new Map(SENT.map(cy => [cy, ALL]));   // an open shaft through the rock
+  look(8, 4 * 16 + 8, 8, 60, 20, 8);
+  assert.ok(world.vis.has('5,0,1') && world.vis.has('6,0,1') && world.vis.has('6,2,0'), 'the cave down the shaft and beyond it (away from the camera)');
+  for (const sk of ['2,0,1', '0,0,0', '-3,1,1', '4,0,1']) assert.ok(!world.vis.has(sk), 'cave back under the camera hidden: ' + sk);
+  c.conn = saved;
+});
+
 // a 'mesh' reply for the group of column (0,0): one opaque quad per section of each member
 function reply(members) {
   const secr = [], ranges = []; let v = 0;

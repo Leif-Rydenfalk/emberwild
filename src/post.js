@@ -118,7 +118,10 @@ export const LOOKS = {
   // highlights, deep blue-violet shadows, vibrance (vib: extra saturation for muted colours only) on a moderate
   // saturation so colour depth is rich without neon greens, a firm S about middle grey, true blacks, a soft vignette.
   // Leif 2026-11-29 14:0x: "the terrain and landscape colour correction looks like zero saturation... raw dark fantasy with amazing, deep colours": sat 1.14 -> 1.36, vibrance 0.5 -> 0.85, contrast 1.2 -> 1.24
-  cinematic: { hi: [1.07, 1.0, 0.88], lo: [0.86, 0.93, 1.16], sat: 1.36, vib: 0.85, con: 1.24, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
+  // Leif 2026-11-29 17:xx: "the colours and world need even more light and dark contrast and saturation and popping colours"
+  // (and the arm looked too orange by day): con 1.24 -> 1.34, vibrance 0.85 -> 1.2 (muted colours gain, vivid ones do not),
+  // plain saturation held at 1.36 and eased on skin / wood oranges in the grade (orangeK) so they never go orange
+  cinematic: { hi: [1.07, 1.0, 0.88], lo: [0.84, 0.92, 1.18], sat: 1.36, vib: 1.2, con: 1.34, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
 };
 // ONE look (Leif 2026-11-29: "one look which is how the game looks, the one we work on"): every old name maps to it
 LOOKS.classic = LOOKS.vivid = LOOKS.natural = LOOKS.warm = LOOKS.cold = LOOKS.cinematic;
@@ -229,7 +232,10 @@ void main(){
     c *= pow(e2, 2.2) / l0; c = min(c, vec3(1.0)); }
   { float mx = max(c.r, max(c.g, c.b)), s0 = mx > 1e-4 ? (mx - min(c.r, min(c.g, c.b))) / mx : 0.0;
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);   // (night: no extra saturation on top of the cinematic 1.36 / vib 0.85 - leaves went neon; the chroma keep and the night S carry it) (AgX's toe greys them)
+    // skin and wood (warm oranges: r > g > b, g about 0.45-0.85 of r) keep a gentler saturation: deep greens, golds, blues
+    // and reds pop, the arm and the planks never turn orange
+    float og = mx > 1e-4 ? c.g / mx : 0.0, orangeK = step(c.b, c.g) * step(c.g, c.r) * smoothstep(0.35, 0.5, og) * (1.0 - smoothstep(0.78, 0.9, og)) * smoothstep(0.15, 0.35, s0);
+    c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0)) * (1.0 - 0.22 * orangeK)), 0.0, 1.0);   // (night: no extra saturation on top of the cinematic 1.36 / vib 0.85 - leaves went neon; the chroma keep and the night S carry it) (AgX's toe greys them)
     c = (c + lift * (1.0 - c)) * gain;
     c += nightG * vec3(0.0007, 0.0006, 0.0019) * (1.0 - c); }   // night blacks: deep, with a hint of blue-violet (~sRGB 9, 8, 15)
   // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
@@ -254,7 +260,9 @@ export function gradeJS(c, u) {
   if (ng > 0.001) { const l0 = Math.max(1e-6, c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722), e = Math.pow(l0, 1 / 2.2), pv = 0.13, a = 1 + 0.32 * ng;
     const e2 = e < pv ? pv * Math.pow(e / pv, 1 + 0.45 * (a - 1)) : 1 - (1 - pv) * Math.pow((1 - e) / (1 - pv), a); c = c.map(x => Math.min(1, x * Math.pow(e2, 2.2) / l0)); }
   const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, mx = Math.max(...c), s0 = mx > 1e-4 ? (mx - Math.min(...c)) / mx : 0;
-  const kv = v('sat') * (1 + ((u.vib ? v('vib') : 0)) * (1 - s0) * (1 - s0)), nb = [0.0007, 0.0006, 0.0019];
+  const sm = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }, og = mx > 1e-4 ? c[1] / mx : 0;
+  const orangeK = (c[2] <= c[1] && c[1] <= c[0] ? 1 : 0) * sm(0.35, 0.5, og) * (1 - sm(0.78, 0.9, og)) * sm(0.15, 0.35, s0);
+  const kv = v('sat') * (1 + ((u.vib ? v('vib') : 0)) * (1 - s0) * (1 - s0)) * (1 - 0.22 * orangeK), nb = [0.0007, 0.0006, 0.0019];
   c = c.map((x, i) => { const y = Math.min(1, Math.max(0, l + (x - l) * kv)), z = (y + v('lift') * (1 - y)) * v('gain'); return z + ng * nb[i] * (1 - z); });
   return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
 }
@@ -272,7 +280,7 @@ export class Post {
   // bloom: the glow pass ahead of this one (Glow, or an UnrealBloomPass whose last step, the additive blend onto
   // the scene, is skipped); its result is sampled here instead. One full-screen pass fewer.
   constructor(composer, bloom) {
-    this.pass = new ShaderPass(GRADE); composer.addPass(this.pass); this.u = this.pass.uniforms;
+    this.pass = new ShaderPass(GRADE); this.pass.needsSwap = false; composer.addPass(this.pass); this.u = this.pass.uniforms;   // the grade draws to the canvas: no swap (the composer keeps one scene target, setMSAA)
     this.setMSAA(composer, 4);   // Leif: "the aliasing is extreme" - the composer path keeps multisampled edges too
     this.bloom = bloom; this._p = new THREE.Vector3(); this._f = new THREE.Vector3();
     this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
@@ -291,7 +299,14 @@ export class Post {
   setMSAA(composer, samples = 4) {
     const old = composer.renderTarget1; if (!old || old.samples === samples) return;
     const w = old.width, h = old.height, mk = () => new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples, depthBuffer: true, stencilBuffer: false });
-    const a = mk(), b = mk(); a.texture.name = 'EffectComposer.rt1'; b.texture.name = 'EffectComposer.rt2';
+    // GPU memory (Leif's M1 2026-11-29: GPU out of memory showed as flat / white / black garbage in the near world): only ONE
+    // target is ever drawn into. The scene pass renders into readBuffer, the glow reads it and keeps its own targets, the
+    // grade (needsSwap off below) reads it and draws to the canvas, so the composer never swaps and writeBuffer is never
+    // touched. It was a second full-size 4x MSAA half-float colour + depth pair (~215 MB at 2880 x 1556) that the old swap
+    // after the grade alternated with the first, frame by frame. Now a 1 x 1 stand-in that never grows: the identical image.
+    const b = mk(), a = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    a.setSize = () => {};
+    a.texture.name = 'EffectComposer.rt1 (unused)'; b.texture.name = 'EffectComposer.rt2';
     composer.renderTarget1.dispose(); composer.renderTarget2.dispose();
     composer.renderTarget1 = a; composer.renderTarget2 = b; composer.writeBuffer = a; composer.readBuffer = b;
   }

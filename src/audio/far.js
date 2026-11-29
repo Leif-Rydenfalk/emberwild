@@ -30,9 +30,14 @@ export class FarCalls {
   constructor(A) { this.A = A; this.sites = []; this.scanAt = -99; this.next = 20 + Math.random() * 40; }
   tick(game) {
     const A = this.A, p = game.player, t = A.now(); if (!p?.pos || !A.ctx || (game.world?.dim | 0) !== 0) return;
-    if (t - this.scanAt > 45) {
-      this.scanAt = t;
-      try { const x = p.pos.x, z = p.pos.z; this.sites = farSites(game.gen?.st?.near?.(0, x - REACH, z - REACH, x + REACH, z + REACH), x, z); } catch { this.sites = []; }
+    // the 6 km box is scanned a sixteenth per tick (performance owner 2026-11-29: the whole box in one tick planned every new
+    // structure cell at once, a 221 ms spike on Leif's M1); the sites in use stay until the new scan is complete
+    if (!this.scan && t - this.scanAt > 45) { this.scanAt = t; this.scan = { x: p.pos.x, z: p.pos.z, i: 0, got: new Map() }; }
+    if (this.scan) {
+      const S = this.scan, N = 4, step = 2 * REACH / N, gx = S.i % N, gz = (S.i / N) | 0;
+      const x0 = S.x - REACH + gx * step, z0 = S.z - REACH + gz * step;
+      try { for (const r of game.gen?.st?.near?.(0, x0, z0, x0 + step, z0 + step) || []) S.got.set((r.type || r.kind) + ':' + r.id + ':' + r.x + ':' + r.z, r); } catch { /* skip the tile */ }
+      if (++S.i >= N * N) { try { this.sites = farSites([...S.got.values()], S.x, S.z); } catch { this.sites = []; } this.scan = null; }
     }
     if (t < this.next || !this.sites.length) return;
     this.next = t + 50 + Math.random() * 70;

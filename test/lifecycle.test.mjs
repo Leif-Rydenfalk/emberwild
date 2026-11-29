@@ -110,8 +110,8 @@ test('watchdog: time the frame loop was away (hidden tab) does not expire the jo
   assert.equal(c.sig, 'keep');
   world.watchdog(now + 1000);
   assert.ok(world.out.has(777), 'still fine a second later');
-  world.out.get(777).t = now - 61000; world._wdT = now + 1000; world.watchdog(now + 2000);   // (_wdT pinned: a pump elsewhere may have moved it)
-  assert.ok(!world.out.has(777), 'a job truly 60 s old expires');
+  world.out.get(777).t = now - 121000; world._wdT = now + 1000; world.watchdog(now + 2000);   // (_wdT pinned: a pump elsewhere may have moved it)
+  assert.ok(!world.out.has(777), 'a job truly 2 minutes old expires (its worker still talking)');
   assert.equal(c.sig, '', 'and its column is asked again');
   world.stats.inflight = Math.max(0, world.stats.inflight - 0); c.sig = 'keep';
 });

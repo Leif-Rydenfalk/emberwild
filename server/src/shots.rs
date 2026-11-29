@@ -3,8 +3,11 @@
 //!                         -> saves/shots/YYYY-MM-DD/<HHMMSS-mmm>-<ver>-<ua>.<webp|jpg> + .json sidecar, and one line in
 //!                            saves/shots/index.jsonl (rolls over to index.1.jsonl at 8 MB)
 //!   GET  /api/shots?n=N   the newest N index lines (text, one JSON object per line, newest first; at most 500)
-//!   POST /api/report      the same body from the Report panel (Ctrl+B): meta carries text, tags and the full state,
-//!                         the image may be empty -> saves/reports/ (same layout, its own index.jsonl)
+//!   POST /api/report      the same body from the Report panel (Ctrl+B): meta carries text, tags and the state, the
+//!                         image may be empty -> saves/reports/ (same layout, its own index.jsonl); at most 4 MB. A meta
+//!                         line that starts {"dumpBytes":N, has the last N bytes of the body be the full repro dump
+//!                         (gzip JSON, or plain JSON where the browser has no CompressionStream), stored beside the
+//!                         picture as <name>.dump.json.gz / .dump.json; the index line names it ("dump")
 //!   GET  /api/reports?n=N the newest reports, like /api/shots
 //!   GET  /shots-live/     the gallery page (shots and reports, newest first, with the metadata and the report text);
 //!                         images load from /saves/shots/... and /saves/reports/...
@@ -17,6 +20,15 @@ use std::path::Path;
 use crate::{allow, json_str, query_param, Req, Who};
 
 pub const CAP: usize = 600 * 1024;
+/// reports carry the repro dump (src/shots.js dump(): blocks around the player, sections, console, frame times)
+pub const REPORT_CAP: usize = 4 * 1024 * 1024;
+
+/// a report's dump size: the meta line must start {"dumpBytes":N (the client puts it first)
+fn dump_bytes(meta: &str) -> Option<usize> {
+    let r = meta.strip_prefix("{\"dumpBytes\":")?;
+    let d: String = r.chars().take_while(|c| c.is_ascii_digit()).take(9).collect();
+    d.parse().ok()
+}
 
 /// (y, m, d, hh, mm, ss, ms) for unix ms, UTC (Hinnant's civil_from_days)
 pub fn civil(ms: u128) -> (i64, u32, u32, u32, u32, u32, u32) {
@@ -65,12 +77,19 @@ fn dir_mb(dir: &Path, now: u128) -> u64 {
 /// store one shot (or report: `report` allows a bigger meta line and no image); returns (status, json body).
 /// `ua` is the request's User-Agent header.
 pub fn store(shots: &Path, body: &[u8], ua: &str, trusted: bool, now: u128, report: bool) -> (&'static str, Vec<u8>) {
-    if body.len() > CAP { return ("413 Payload Too Large", b"{}".to_vec()); }
+    if body.len() > if report { REPORT_CAP } else { CAP } { return ("413 Payload Too Large", b"{}".to_vec()); }
     let Some(nl) = body.iter().take(if report { 131_072 } else { 16_384 }).position(|b| *b == b'\n') else { return ("400 Bad Request", b"{\"error\":\"meta line\"}".to_vec()) };
-    let (meta, img) = (&body[..nl], &body[nl + 1..]);
+    let (meta, mut img) = (&body[..nl], &body[nl + 1..]);
     let Ok(meta) = std::str::from_utf8(meta) else { return ("400 Bad Request", b"{\"error\":\"meta utf8\"}".to_vec()) };
     let meta = meta.trim();
     if !meta.starts_with('{') || !meta.ends_with('}') || meta.chars().any(|c| (c as u32) < 0x20) { return ("400 Bad Request", b"{\"error\":\"meta json\"}".to_vec()); }
+    // the repro dump rides at the end of a report's body
+    let mut dump: &[u8] = &[];
+    if report { if let Some(n) = dump_bytes(meta) {
+        if n > img.len() { return ("400 Bad Request", b"{\"error\":\"dump size\"}".to_vec()); }
+        (img, dump) = img.split_at(img.len() - n);
+        if !dump.is_empty() && !(dump.len() > 2 && dump[..2] == [0x1f, 0x8b]) && dump[0] != b'{' { return ("415 Unsupported Media Type", b"{\"error\":\"dump gzip or json\"}".to_vec()); }
+    } }
     let ext = if report && img.is_empty() { "" } else if img.len() > 12 && &img[..4] == b"RIFF" && &img[8..12] == b"WEBP" { "webp" } else if img.len() > 3 && img[..3] == [0xff, 0xd8, 0xff] { "jpg" } else { return ("415 Unsupported Media Type", b"{\"error\":\"webp or jpeg\"}".to_vec()) };
     // keep the folder bounded: drop the oldest day while over the budget
     let max_mb: u64 = std::env::var("EW_SHOTS_MAX_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
@@ -88,13 +107,16 @@ pub fn store(shots: &Path, body: &[u8], ua: &str, trusted: bool, now: u128, repo
     if fs::create_dir_all(&ddir).is_err() { return ("500 Internal Server Error", b"{}".to_vec()); }
     let file = if ext.is_empty() { String::new() } else { format!("{day}/{name}.{ext}") };
     if !file.is_empty() && fs::write(shots.join(&file), img).is_err() { return ("500 Internal Server Error", b"{}".to_vec()); }
+    let dfile = if dump.is_empty() { String::new() } else { format!("{day}/{name}.dump.json{}", if dump[0] == 0x1f { ".gz" } else { "" }) };
+    if !dfile.is_empty() && fs::write(shots.join(&dfile), dump).is_err() { return ("500 Internal Server Error", b"{}".to_vec()); }
     let kind = if report { "reports" } else { "shots" };
-    let line = format!("{{\"st\":{now},\"dir\":\"{kind}\",\"file\":{},\"bytes\":{},\"uas\":{},\"tailnet\":{trusted},\"m\":{meta}}}", json_str(&file), img.len(), json_str(&uas));
+    let dline = if dfile.is_empty() { String::new() } else { format!(",\"dump\":{},\"dumpBytes\":{}", json_str(&dfile), dump.len()) };
+    let line = format!("{{\"st\":{now},\"dir\":\"{kind}\",\"file\":{},\"bytes\":{},\"uas\":{},\"tailnet\":{trusted}{dline},\"m\":{meta}}}", json_str(&file), img.len(), json_str(&uas));
     let _ = fs::write(ddir.join(format!("{name}.json")), format!("{line}\n"));
     let idx = shots.join("index.jsonl");
     if fs::metadata(&idx).map(|m| m.len() > 8_000_000).unwrap_or(false) { let _ = fs::rename(&idx, shots.join("index.1.jsonl")); }
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&idx) { let _ = f.write_all(format!("{line}\n").as_bytes()); }
-    ("200 OK", format!("{{\"ok\":true,\"file\":{}}}", json_str(&file)).into_bytes())
+    ("200 OK", format!("{{\"ok\":true,\"file\":{},\"dump\":{}}}", json_str(&file), json_str(&dfile)).into_bytes())
 }
 
 /// the newest n index lines, newest first (the current index, then the rolled-over one)
@@ -163,7 +185,7 @@ async function load(){try{const [a,b]=await Promise.all(['shots','reports'].map(
 function draw(){const q=f.value.trim().toLowerCase();g.textContent='';let k=0;
 for(const r of rows){const m=r.m||{};const hay=(r.file+' '+r.uas+' '+(m.ver||'')+' '+(m.reason||'')+' '+(m.text||'')+' '+(m.tags||[]).join(' ')).toLowerCase();if(q&&!hay.includes(q))continue;k++;
 const fig=$('figure');if(r.file){const a=$('a');a.href='../saves/'+(r.dir||'shots')+'/'+r.file;a.target='_blank';const im=$('img');im.loading='lazy';im.src=a.href;im.alt=r.file;a.append(im);fig.append(a)}
-if(m.reason==='report'){const q=$('div','rep');q.append($('div','tags',(m.tags||[]).join(' · ')||'report'),$('div','txt',m.text||'(no text)'));fig.append(q)}
+if(m.reason==='report'){const q=$('div','rep');q.append($('div','tags',(m.tags||[]).join(' · ')||'report'),$('div','txt',m.text||'(no text)'));if(r.dump){const a=$('a',null,'repro dump ('+Math.round(r.dumpBytes/1024)+' KB): node tools/replay-report.mjs');a.href='../saves/reports/'+r.dump;a.style.color='var(--acc)';a.style.fontSize='12px';q.append(a)}fig.append(q)}
 const c=$('figcaption'),h=$('div');h.append($('span','r '+(m.reason||''),m.reason||'?'),$('b',null,new Date(r.st).toLocaleString()+'  '),document.createTextNode((m.ver||'')+'  '+r.uas+'  '+Math.round(r.bytes/1024)+' KB'));c.append(h);
 const line=(s)=>c.append($('div',null,s));
 line(`fps ${m.fps??'?'}  p50 ${m.p50??'?'} p95 ${m.p95??'?'} p99 ${m.p99??'?'} ms  miss ${m.miss??'?'}  gpu ${m.gpuP50??'?'} ms  calls ${m.calls??'?'}`);
@@ -223,6 +245,20 @@ mod tests {
         let top = newest(&r, 5); assert_eq!(top.len(), 2);
         assert!(top[0].contains("\"dir\":\"reports\"") && top[0].contains("trees float") && top[0].contains(".webp"), "{}", top[0]);
         assert!(top[1].contains("\"file\":\"\""), "{}", top[1]);
+        // the repro dump: the last dumpBytes bytes, gzip or json, stored beside the picture; reports may be up to 4 MB
+        let gz = { let mut v = vec![0x1f, 0x8b, 8, 0]; v.resize(2_000_000, 1); v };
+        let mut db = format!("{{\"dumpBytes\":{},\"ver\":\"v2\",\"reason\":\"report\"}}\n", gz.len()).into_bytes(); db.extend(webp(700)); db.extend(&gz);
+        let (st, b) = store(&r, &db, "", false, t + 9, true); assert_eq!(st, "200 OK", "{}", String::from_utf8_lossy(&b));
+        let top = newest(&r, 1); assert!(top[0].contains(".dump.json.gz\"") && top[0].contains("\"dumpBytes\":2000000") && top[0].contains("\"bytes\":700"), "{}", top[0]);
+        let df = top[0].split("\"dump\":\"").nth(1).unwrap().split('"').next().unwrap();
+        assert_eq!(fs::read(r.join(df)).unwrap(), gz);
+        let img = top[0].split("\"file\":\"").nth(1).unwrap().split('"').next().unwrap(); assert_eq!(fs::read(r.join(img)).unwrap().len(), 700);
+        let mut js = br#"{"dumpBytes":9,"reason":"report"}"#.to_vec(); js.push(b'\n'); js.extend(b"{\"a\":[1]}"); assert_eq!(store(&r, &js, "", false, t + 11, true).0, "200 OK", "plain json dump, no picture");
+        assert!(newest(&r, 1)[0].contains(".dump.json\"") && newest(&r, 1)[0].contains("\"file\":\"\""));
+        let mut bad = br#"{"dumpBytes":99999,"reason":"report"}"#.to_vec(); bad.push(b'\n'); bad.extend(webp(50)); assert_eq!(store(&r, &bad, "", false, t, true).0, "400 Bad Request");
+        let mut big = b"{\"reason\":\"report\"}\n".to_vec(); big.extend(webp(REPORT_CAP)); assert_eq!(store(&r, &big, "", false, t, true).0, "413 Payload Too Large");
+        let mut ok3 = b"{\"reason\":\"report\"}\n".to_vec(); ok3.extend(webp(3_000_000)); assert_eq!(store(&r, &ok3, "", false, t + 13, true).0, "200 OK", "3 MB report");
+        let mut sh = b"{}\n".to_vec(); sh.extend(webp(CAP)); assert_eq!(store(&d, &sh, "", false, t, false).0, "413 Payload Too Large", "shots keep 600 KB");
         let _ = fs::remove_dir_all(&d); let _ = fs::remove_dir_all(&r);
     }
 }

@@ -72,6 +72,15 @@ void main(){
   float n = d < knees.x ? cnt.x : d < knees.y ? mix(cnt.x, cnt.y, (d - knees.x) / (knees.y - knees.x))
           : d < leafFR ? mix(cnt.y, cnt.z, (d - knees.y) / max(leafFR - knees.y, 1.0)) : mix(cnt.z, cnt.w, clamp((d - leafFR) / leafFR, 0.0, 1.0));
   if (inner) { if (d > leafFR) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; } n = max(1.0, n * 0.34); }
+  // leaves behind the leaves you see (Leif 2026-11-29: "don't render the leaves behind the leaves you see, since the
+  // individual leaf blocks are basically fully opaque"): a closed block more than 12 blocks off keeps only its dark core (the
+  // crown round it hides the rest), and a block whose open faces all look away from the camera (with a 1.5-block margin
+  // past each face plane, so silhouettes seen edge-on keep their leaves) keeps only its core beyond 6 blocks
+  if (!core && !br && d > 6.0) {
+    vec3 cr = cameraPosition - bc;
+    int vm = (cr.x > -1.0 ? 1 : 0) | (cr.x < 1.0 ? 2 : 0) | (cr.y > -1.0 ? 4 : 0) | (cr.y < 1.0 ? 8 : 0) | (cr.z > -1.0 ? 16 : 0) | (cr.z < 1.0 ? 32 : 0);
+    if ((inner && d > 12.0) || (!inner && (m & vm) == 0)) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  }
   float grow = core || br ? 1.0 : clamp(n - (k - 1.0), 0.0, 1.0);
   if (grow <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec4 c0 = projectionMatrix * viewMatrix * vec4(bc, 1.0);
