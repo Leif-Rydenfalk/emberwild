@@ -24,12 +24,15 @@ import { BLOCKS } from './blocks.js';
 import { TONE_GLSL } from './sky.js';
 
 export const PARTS = 24;
-export const FAM = { mushroom: 1, flower: 2, fern: 3, bush: 4, crop: 5, reed: 6, dead: 7 };
+export const FAM = { mushroom: 1, flower: 2, fern: 3, bush: 4, crop: 5, reed: 6, dead: 7, tuft: 8 };
 
 // family + variant per block (by name: the 274+ cross plants come from many content packs)
 export function classify(b) {
   if (!b || b.shape !== 'cross') return null;
   const n = b.name || '', glow0 = (b.light || 0) > 0 ? 1 : 0;
+  // grass plants as 3D blades (Leif: "grass too needs 3D leaves"): tall grass, tufts, two-block tall grass, plume grass
+  const tuft = /^(tall_grass|ashen_tuft|tuft_(lush|meadow|dry|frost)_(short|mid|tall)|tallgrass_(lush|golden)|tall_plumegrass|tall_plumegrass_in_grass)$/.exec(n);
+  if (tuft) return { fam: FAM.tuft, v: (/dry|golden|ashen/.test(n) ? 1 : /frost/.test(n) ? 2 : 0) | (/plume/.test(n) ? 4 : 0) | ((/short/.test(n) ? 0 : /mid|^tall_grass$|ashen/.test(n) ? 1 : 2) << 3), glow: glow0 };
   if (/^(fern|bracken|glowfern)_and_/.test(n)) return { fam: FAM.fern, v: (/bracken/.test(n) ? 1 : 0) | (/glow/.test(n) ? 2 : 0), glow: glow0 };
   if (/fire|flame|web|crystal|reef|kelp|seagrass|bubble|dripstone|vine|tendril|_roots$|lichen|thorn|wall_|sapling|seedling|tuft|tall_grass|tallgrass|plumegrass|prickly|cactus|stem_\d|sprout|^rooted/.test(n) && !/_with_/.test(n)) return null;
   const glow = (b.light || 0) > 0 ? 1 : 0;
@@ -58,38 +61,67 @@ uniform vec4 push[8]; uniform float pushN;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
 attribute vec4 i0, i1, i2;      // i0: cell x, base y, cell z, stack height; i1: family, variant, seed, light byte; i2: colours A, B, C (24-bit), tile
 varying vec3 vCol, vLight, vAcc; varying vec2 vT; varying vec4 vX;   // vX: fog, model fade, pattern, emissive
-flat varying float vSeed;
+varying vec3 vL;                 // the fragment in the box's own coordinates (-1..1 per axis): round clipping, gills, rims
+flat varying float vSeed, vRound, vSp;
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
 vec3 unpack(float v){ return pow(vec3(floor(v / 65536.0), mod(floor(v / 256.0), 256.0), mod(v, 256.0)) / 255.0, vec3(2.2)); }
 const float T = 0.0625;
 // a part: centre (cell-local, y up from the ground), half size, yaw, pitch, albedo, pattern, emissive, LOD rank, the
 // sub-plant's height (for the shear) and lean
-struct Part { vec3 c; vec3 h; float yaw, pitch; vec3 col; float pat, emis, rank, H; vec2 lean; bool ok; };
+struct Part { vec3 c; vec3 h; float yaw, pitch; vec3 col; float pat, emis, rank, H; vec2 lean, tilt; float round, sp, layer; bool ok; };
 vec3 upOf(float yaw, float p){ return vec3(sin(p) * sin(yaw), cos(p), sin(p) * cos(yaw)); }
-void mushroom(inout Part P, int m, int k, float v, float seed, float scl, vec3 A, vec3 B, vec3 C, float glow){
-  vec4 R = hash42(vec2(seed, float(m) + 40.0));
-  float cnt = 1.0 + step(0.4, fract(seed * 7.31)) + step(0.75, fract(seed * 3.17));
+// a mushroom (Leif 2026-11-29: "must look a lot more like mushrooms ... it can't just look like a block"): sub-block voxels
+// clipped round (each box is cut to a circle around its axis in the fragment shader: octagon-to-round silhouettes), a
+// tapered stem (a bulb at the foot for the stout kinds), a ring on the stem, a cap of three or four stacked round layers
+// (dome, bell, funnel, flat umbrella, cone), gills on the underside, a lighter or darker rim, spots / streaks per species,
+// a lean of its own. role: 0 stem (lower / whole), 1 stem upper, 2 ring, 3 cap rim (gills under it), 4 cap middle, 5 cap
+// top, 6 crown. sp: 0 dome, 1 ink-cap bell, 2 chanterelle funnel, 3 flat brown / tan, 4 red spotted, 5 glowing cone,
+// 6 button cluster, 7 pale ghost umbrella
+void mushroom(inout Part P, int m, int role, float sp, float seed, float scl, float cnt, vec3 A, vec3 B, vec3 C, float glow){
   if (float(m) >= cnt) return;
-  vec2 at = m == 0 ? (R.xy - 0.5) * 0.12 : vec2(cos(R.x * 6.283), sin(R.x * 6.283)) * (0.17 + 0.12 * R.y);
-  float s = (m == 0 ? 1.0 : 0.5 + 0.25 * R.z) * scl * (0.85 + 0.3 * R.w);
-  float sh = (v == 1.0 ? 7.0 : v == 2.0 ? 4.0 : v == 3.0 ? 3.5 : 4.5) * s, cw = (v == 1.0 ? 4.0 : v == 2.0 ? 6.0 : v == 3.0 ? 7.0 : 6.0) * s;
-  float ch = (v == 1.0 ? 4.5 : v == 2.0 ? 1.2 : v == 3.0 ? 1.2 : 2.2) * s, sw = max(0.75, 0.9 * s);
-  P.yaw = R.z * 6.283; P.H = (sh + ch + 1.0) * T; P.lean = (R.yw - 0.5) * 0.06 * s; P.ok = true; P.rank = m == 0 ? 0.0 : 1.0;
-  P.emis = glow * (k == 0 ? 0.25 : 0.9);
-  if (k == 0) { P.c = vec3(at.x, sh * 0.5 * T, at.y); P.h = vec3(sw, sh * 0.5, sw) * T; P.col = B; }
-  else if (k == 1) { P.c = vec3(at.x, (sh + ch * 0.5) * T, at.y); P.h = vec3(cw * 0.5, ch * 0.5, cw * 0.5) * T; P.col = A; P.pat = v == 4.0 ? 1.0 : 0.0; }
+  vec4 R = hash42(vec2(seed, float(m) + 40.0)), Q = hash42(vec2(seed, float(m) + 47.0));
+  float ga = float(m) * 2.399 + R.x * 1.2;
+  vec2 at = m == 0 ? (R.xy - 0.5) * 0.1 : vec2(cos(ga), sin(ga)) * (0.12 + 0.06 * float(m) + 0.06 * R.y);
+  float s = (m == 0 ? 1.0 : 0.45 + 0.4 * R.z) * scl * (0.8 + 0.4 * R.w) * (sp == 6.0 ? 0.55 : 1.0);
+  // per species (texels at s = 1): stem height / width, cap layers (width, height) rim..crown, ring
+  float sh = 5.0, sw = 1.5, bulb = 1.0; vec4 cw = vec4(7.0, 6.2, 4.6, 2.6), ch = vec4(0.8, 1.2, 1.0, 0.6); float ring = 1.0, capY = 0.0;
+  if (sp == 1.0) { sh = 7.0; sw = 1.2; cw = vec4(4.4, 4.0, 3.2, 2.0); ch = vec4(1.6, 2.0, 1.6, 1.0); capY = -2.4; ring = 0.0; }
+  else if (sp == 2.0) { sh = 3.0; sw = 1.7; bulb = 0.8; cw = vec4(3.2, 5.0, 6.6, 0.0); ch = vec4(1.0, 1.0, 0.8, 0.0); ring = 0.0; }
+  else if (sp == 3.0) { sh = 4.0; sw = 1.4; cw = vec4(8.0, 7.0, 5.0, 0.0); ch = vec4(0.7, 0.8, 0.5, 0.0); ring = 0.0; }
+  else if (sp == 4.0) { sh = 5.5; sw = 2.0; bulb = 1.35; cw = vec4(8.2, 7.2, 5.6, 3.2); ch = vec4(1.0, 1.5, 1.2, 0.8); }
+  else if (sp == 5.0) { sh = 6.0; sw = 1.0; cw = vec4(5.0, 4.0, 2.8, 1.4); ch = vec4(0.7, 1.0, 1.0, 0.9); ring = 0.0; }
+  else if (sp == 6.0) { sh = 3.5; sw = 1.6; cw = vec4(5.0, 4.4, 3.0, 0.0); ch = vec4(1.0, 1.3, 1.0, 0.0); ring = 0.0; }
+  else if (sp == 7.0) { sh = 7.5; sw = 1.0; cw = vec4(6.4, 5.2, 3.2, 0.0); ch = vec4(0.6, 0.6, 0.6, 0.0); }
+  sh *= 0.85 + 0.3 * Q.x;
+  P.ok = true; P.rank = m == 0 ? 0.0 : 1.0; P.round = 1.0; P.sp = sp;
+  P.yaw = Q.y * 6.283 + float(role) * 0.393;                               // each layer turned a little: rounder from every side
+  P.H = (sh + ch.x + ch.y + ch.z) * s * T;
+  P.tilt = (Q.zw - 0.5) * (m == 0 ? 0.25 : 0.6);                           // leaning out of the cluster, the small ones more
+  if (m > 0) P.tilt += normalize(at + 1e-4) * 0.25;
+  float y = (sh + capY) * s;                                               // the cap's underside
+  if (role == 0) { float hh = m == 0 ? sh * 0.45 : sh; P.c = vec3(at.x, hh * 0.5 * s * T, at.y); P.h = vec3(sw * (m == 0 ? bulb : 1.0) * s, hh * 0.5 * s, sw * (m == 0 ? bulb : 1.0) * s) * T * 0.5 + vec3(0.25 * T, 0.0, 0.25 * T); P.col = B; P.pat = 8.0; }
+  else if (role == 1) { float y0 = sh * 0.45 * s, y1 = sh * s; P.c = vec3(at.x, (y0 + y1) * 0.5 * T, at.y); P.h = vec3(sw * 0.4 * s + 0.2, (y1 - y0) * 0.5, sw * 0.4 * s + 0.2) * T; P.col = B * 1.05; P.pat = 8.0; P.rank = 0.0; }
+  else if (role == 2) { if (ring < 0.5) { P.ok = false; return; } P.c = vec3(at.x, sh * 0.72 * s * T, at.y); P.h = vec3((sw * 0.5 + 0.9) * s, 0.35 * s, (sw * 0.5 + 0.9) * s) * T; P.col = B * 1.15; P.pat = 9.0; P.rank = 1.0; }
   else {
-    P.rank = m == 0 ? 1.0 : 2.0; P.col = A * 1.08; P.pat = v == 4.0 ? 1.0 : 0.0;
-    if (v == 2.0) { P.c = vec3(at.x, (sh - 0.6 * s) * T, at.y); P.h = vec3(cw * 0.3, 0.6 * s, cw * 0.3) * T; P.col = A * 0.8; }       // the funnel under a chanterelle
-    else if (v == 1.0) { P.c = vec3(at.x, (sh + ch + 0.8 * s) * T, at.y); P.h = vec3(cw * 0.28, 0.8 * s, cw * 0.28) * T; }            // an ink cap's tip
-    else { P.c = vec3(at.x, (sh + ch + 0.5 * s) * T, at.y); P.h = vec3(cw * 0.5 - s, 0.5 * s, cw * 0.5 - s) * T; }                 // the dome
+    int li = role - 3; float w = cw[li], hh = ch[li];
+    if (w <= 0.0) { P.ok = false; return; }
+    for (int j = 0; j < 3; j++) if (j < li) y += ch[j] * s;
+    w *= s * (0.9 + 0.2 * R.z); hh *= s;
+    P.c = vec3(at.x, (y + hh * 0.5) * T, at.y); P.h = vec3(w * 0.5, hh * 0.5, w * 0.5) * T;
+    P.col = A * (li == 0 ? 0.92 : 1.0 + 0.05 * float(li)); P.pat = 7.0 + float(li) * 0.01; P.layer = float(li);
+    P.emis = glow * (sp == 5.0 ? 1.0 : 0.7);
+    if (li >= 2) P.rank = m == 0 ? 1.0 : 2.0;
   }
+  if (role <= 2) P.emis = glow * 0.15;
 }
 Part part(int i, float fam, float v, float seed, float n, vec3 A, vec3 B, vec3 C, float glow){
-  Part P; P.c = vec3(0.0); P.h = vec3(0.0); P.yaw = 0.0; P.pitch = 0.0; P.col = A; P.pat = 0.0; P.emis = 0.0; P.rank = 0.0; P.H = 1.0; P.lean = vec2(0.0); P.ok = false;
+  Part P; P.c = vec3(0.0); P.h = vec3(0.0); P.yaw = 0.0; P.pitch = 0.0; P.col = A; P.pat = 0.0; P.emis = 0.0; P.rank = 0.0; P.H = 1.0; P.lean = vec2(0.0); P.tilt = vec2(0.0); P.round = 0.0; P.sp = 0.0; P.layer = 0.0; P.ok = false;
   vec4 S = hash42(vec2(seed, 1.7));
   if (fam == 1.0) {   // mushrooms: 1-3 of stem / cap / top
-    if (i < 9) mushroom(P, i / 3, i - (i / 3) * 3, v, seed, 1.0, A, B, C, glow);
+    // the first mushroom 7 parts (two-part stem, ring, four cap layers), up to four more of 4 (stem, three cap layers)
+    float cnt = v == 6.0 ? 3.0 + floor(S.x * 2.99) : 1.0 + step(0.35, S.x) + step(0.7, S.z) + step(0.88, S.w);
+    if (i < 7) mushroom(P, 0, i, v, seed, 1.0, cnt, A, B, C, glow);
+    else if (i < 23) { int m = 1 + (i - 7) / 4, k = (i - 7) - (m - 1) * 4; mushroom(P, m, k == 0 ? 0 : k + 2, v, seed, 1.0, cnt, A, B, C, glow); }
   } else if (fam == 2.0) {   // flowers: stem, two leaves, a head of four boxes; clumps three
     int f = i / 7, k = i - f * 7;
     float nf = v >= 8.0 ? 3.0 : 1.0, hv = mod(v, 8.0);
@@ -127,7 +159,7 @@ Part part(int i, float fam, float v, float seed, float n, vec3 A, vec3 B, vec3 C
       }
     }
   } else if (fam == 3.0) {   // ferns: fronds of three bent flat segments with leaflets
-    if (i >= 21) { if (v >= 4.0) mushroom(P, 0, i - 21, 0.0, seed + 0.37, 0.7, C, vec3(0.8, 0.75, 0.62), vec3(0.9), glow); return P; }
+    if (i >= 21) { if (v >= 4.0) mushroom(P, 0, i == 21 ? 0 : i + 2 - 20, 0.0, seed + 0.37, 0.7, 1.0, C, vec3(0.8, 0.75, 0.62), vec3(0.9), glow); P.rank = max(P.rank, 1.0); return P; }
     int f = i / 3, k = i - f * 3;
     bool br = mod(v, 2.0) == 1.0;
     float F = (br ? 5.0 : 6.0) + step(0.5, S.x);
@@ -197,6 +229,29 @@ Part part(int i, float fam, float v, float seed, float n, vec3 A, vec3 B, vec3 C
       if (mod(float(i), 2.0) == 0.0) { P.c = vec3(at.x, hh * 0.5 * T, at.y); P.h = vec3(0.9, hh * 0.5, 0.9) * T; P.col = A * 0.8; }
       else { P.c = vec3(at.x, (hh + 1.0) * T, at.y); P.h = vec3(1.4, 1.0, 1.4) * T; P.col = A; P.emis = glow * 0.8; P.rank = 1.0; }
     }
+  } else if (fam == 8.0) {   // grass tufts: ten 3D blades of two bent segments; plume grass carries plumes
+    int b = i / 2, k = i - b * 2;
+    float sz = floor(v / 8.0), dry = mod(v, 2.0), frost = mod(floor(v / 2.0), 2.0), plume = mod(floor(v / 4.0), 2.0);
+    if (b >= 10) {
+      if (plume < 0.5 || i >= 22) return P;
+      vec4 R = hash42(vec2(seed, float(i) + 151.0)); vec2 at = (R.xy - 0.5) * 0.3;
+      P.ok = true; P.H = n; P.lean = (R.zw - 0.5) * 0.1 * n;
+      float hy = n - 0.15 - 0.2 * R.z;
+      if (i == 20 || i == 21) { P.c = vec3(at.x, hy - 0.45, at.y); P.h = vec3(0.4 * T, 0.45, 0.4 * T); P.col = B; P.rank = 1.0; if (i == 21) { P.c.y = hy + 0.02; P.h = vec3(1.4 * T, 0.12, 1.4 * T); P.col = C; P.pat = 6.0; P.rank = 0.0; } }
+      return P;
+    }
+    vec4 R = hash42(vec2(seed, float(b) + 141.0));
+    float yaw = (float(b) + 0.4 * R.x) * 2.399 + S.y * 6.283;                       // golden-angle fan
+    float a0 = 0.08 + 0.3 * R.y, da = 0.25 + 0.3 * R.z;
+    float L = (0.16 + 0.12 * R.w) * (sz == 0.0 ? 0.55 : sz == 1.0 ? 0.85 : 1.15) * (n > 1.5 ? 2.0 : 1.0) * (plume > 0.5 ? 1.3 : 1.0);
+    vec3 p = vec3(0.0); p.xz = (S.zw - 0.5) * 0.2 + (hash42(vec2(seed, float(b) + 171.0)).xy - 0.5) * 0.22;
+    if (k == 1) p += upOf(yaw, a0) * L;
+    float a = a0 + float(k) * da, w = (k == 0 ? 1.0 : 0.6) * T;
+    P.ok = true; P.yaw = yaw; P.pitch = a; P.c = p + upOf(yaw, a) * L * 0.5; P.h = vec3(w, L * 0.5, 0.2 * T);
+    P.H = L * 1.8; P.pat = 5.0; P.rank = b >= 7 ? 1.0 : 0.0;
+    P.col = A * (0.75 + 0.3 * R.x) * (k == 1 ? 1.12 : 0.92);
+    if (dry > 0.5 && R.y > 0.5) P.col = mix(P.col, C, 0.6);
+    if (frost > 0.5 && k == 1) P.col = mix(P.col, vec3(0.8, 0.85, 0.9), 0.5);
   } else if (fam == 6.0) {   // reeds / cane / rush / cattails: segmented stalks through the stack
     int s = i / 6, k = i - s * 6;
     float ns = v == 2.0 ? 4.0 : v == 1.0 ? 2.0 + step(0.5, S.x) : 3.0;
@@ -247,12 +302,13 @@ void main(){
   float u = (cn == 1 || cn == 2) ? 1.0 : -1.0, w = cn >= 2 ? 1.0 : -1.0;
   vec3 pw = cw + n * hs[fk] + ax[a1] * u * hs[a1] + ax[a2] * w * hs[a2];
   vT = vec2(u * hs[a1], w * hs[a2]) * 16.0; vT.x += float(fk) * 31.0;
+  vec3 lc = vec3(0.0); lc[fk] = sg; lc[a1] = u; lc[a2] = w; vL = lc; vRound = P.round; vSp = P.sp + P.layer * 10.0;
   // wind and pushers shear by height (the root fixed): chained boxes stay joined
   float yl = max(pw.y - base.y, 0.0), t = clamp(yl / max(P.H, 0.05), 0.0, 1.3);
   vec4 H = hash42(i0.xz * 1.37 + 3.1);
   float along = dot(base.xz, windDir);
   float gust = 0.45 + 0.45 * sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(base.xz, vec2(0.11, 0.07)) + time * 0.4)) + 0.2 * sin(along * 1.1 - time * 3.7 + H.y * 2.0);
-  float stiff = i1.x == 1.0 ? 0.0 : i1.x == 6.0 ? 0.11 + 0.06 * i0.w : i1.x == 4.0 ? 0.05 : 0.12;
+  float stiff = i1.x == 1.0 ? 0.025 : i1.x == 6.0 ? 0.11 + 0.06 * i0.w : i1.x == 4.0 ? 0.05 : i1.x == 8.0 ? 0.2 : 0.12;
   float sw = windStr * gust * stiff + sin(time * (1.3 + H.z) + H.w * 6.28) * stiff * 0.3 * (0.3 + windStr);
   vec2 off = (windDir * sw + vec2(-windDir.y, windDir.x) * sin(time * (0.9 + H.x) + H.y * 6.28) * stiff * 0.25 * windStr + P.lean) * t * t;
   for (int q = 0; q < 4; q++) {
@@ -260,31 +316,57 @@ void main(){
     vec4 Q = push[q]; vec2 dp = base.xz - Q.xz; float L = length(dp);
     if (L < Q.w + 0.3 && abs(base.y - Q.y) < 2.0) { float f = 1.0 - L / (Q.w + 0.3); off += dp / max(L, 0.05) * f * (i1.x == 1.0 ? 0.03 : 0.35) * t * t * max(P.H, 0.3); }
   }
-  pw.xz += off;
+  pw.xz += off + P.tilt * yl;                                        // + a straight lean of its own (mushrooms)
   vCol = P.col; vAcc = C; vSeed = float(pi) * 7.13 + i1.z * 31.0;
   // light: the cell's sky / block light, the key light on this face (open sky only), torch light, ambient
   float L8 = i1.w, sky = floor(L8 / 16.0) / 15.0, blkL = mod(L8, 16.0) / 15.0;
   float sunVis = smoothstep(0.8, 1.0, sky);
   float ao = mix(0.55, 1.0, clamp(yl / max(P.H * 0.7, 0.1), 0.0, 1.0));   // darker near the root: the plant shades itself
   vLight = (skyLight * sky * sky * (0.78 + 0.22 * n.y) + keyRad * 0.75 * max(dot(n, keyDir), 0.0) * sunVis + keyRad * 0.12 * max(keyDir.y, 0.1) * sunVis + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient) * ao;
-  vX = vec4(smoothstep(fogNear, fogFar, distance(pw, cameraPosition)), fade, P.pat + (fk == 2 ? 10.0 : fk == 1 ? 20.0 : 0.0), P.emis);
+  vX = vec4(smoothstep(fogNear, fogFar, distance(pw, cameraPosition)), fade, P.pat + float(fk) * 10.0, P.emis);
   gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
 }`;
 
 const FRAG = `
 uniform vec3 fogColor;
 varying vec3 vCol, vLight, vAcc; varying vec2 vT; varying vec4 vX;
-flat varying float vSeed;
+varying vec3 vL;
+flat varying float vSeed, vRound, vSp;
 ${TONE_GLSL}
 const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
 float h21(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
 void main(){
   if (bayer4(gl_FragCoord.xy) < vX.y) discard;                 // the far edge hands over to the plant layer's crosses
+  // round voxels: the box cut to a circle around its own vertical axis (octagonal to round silhouettes, no square blocks)
+  float rr = length(vL.xz);
+  if (vRound > 0.5 && rr > 1.1) discard;
   vec2 tx = floor(vT + 64.0);                                    // this face's texel (pixel art: 1/16 block)
-  float r = h21(tx + vSeed), pat = mod(vX.z, 10.0), face = floor(vX.z / 10.0);
+  float r = h21(tx + vSeed), pat = mod(vX.z + 0.5, 10.0) - 0.5, face = floor((vX.z + 0.5) / 10.0);   // face: the box axis (1 = the top for an upright box)
+  float ay = face == 0.0 ? vT.x : vT.y;                          // texels along the box's local y on a side face
   vec3 alb = vCol * (0.9 + 0.2 * r);
-  if (pat == 1.0 && face == 1.0 && r > 0.82) alb = vAcc;                   // a toadstool's spots on the cap
+  if (pat >= 6.99 && pat < 7.5) {                                         // a mushroom cap layer: species textures, rim, gills
+    float sp = mod(vSp, 10.0), layer = floor(vSp / 10.0 + 0.01), ang = atan(vL.z, vL.x);
+    vec2 cp = vL.xz * 8.0;                                                  // ~texel cells across the cap
+    float cr = h21(floor(cp + 16.0) + vSeed * 0.37);
+    if (face == 1.0 && vL.y < 0.0) {                                        // the underside: gills radiating from the stem
+      alb = mix(vAcc, vCol, 0.25) * (sp == 4.0 || sp == 7.0 ? 1.1 : 0.7) * vec3(1.0, 0.92, 0.88);
+      if (mod(floor(ang * 7.64 + 0.5), 2.0) > 0.5) alb *= 0.62;
+      if (rr < 0.3) alb *= 0.6;
+    } else {
+      if (rr > 0.82 || face != 1.0) alb *= sp == 3.0 || sp == 2.0 ? 0.82 : 1.1;        // the rim: a lighter (or darker) edge
+      if ((sp == 4.0 || sp == 0.0 && vSeed > 60.0) && cr > (sp == 4.0 ? 0.8 : 0.9) && layer > 0.5) alb = vAcc * 1.05;   // pale spots
+      if (sp == 3.0 || sp == 2.0 || sp == 7.0) alb *= 0.9 + 0.2 * sin(ang * 13.0 + cr * 2.0);                     // radial streaks
+      if (sp == 1.0) alb *= mix(1.0, 0.55, smoothstep(0.0, -1.0, vL.y) * step(layer, 0.5));                      // an ink cap's dark dripping edge
+      if (sp == 5.0) alb *= 0.85 + 0.3 * h21(floor(vL.xy * 4.0 + 9.0) + vSeed);
+      if (layer > 2.5) alb *= 1.08;
+    }
+  } else if (pat >= 7.99 && pat < 8.5) {                                  // a stem: fibres along it
+    alb *= 0.9 + 0.18 * h21(vec2(floor(atan(vL.z, vL.x) * 2.5), floor(vL.y * 3.0)) + vSeed);
+  } else if (pat >= 8.99 && pat < 9.5) {                                  // the ring: a ragged skirt
+    if (face != 1.0 && vL.y < -0.2 && r < 0.3) discard;
+  }
+  else if (pat == 1.0 && face == 1.0 && r > 0.82) alb = vAcc;              // a toadstool's spots on the cap
   else if (pat == 1.0 && face != 1.0 && r > 0.9) alb = vAcc * 0.9;
   else if (pat == 2.0 && face == 2.0) {                                    // a frond: midrib and a comb of leaflets
     float ac = abs(vT.x - 62.0), ln = vT.y;
@@ -294,11 +376,11 @@ void main(){
     if (r < 0.14) discard;
     alb *= r > 0.7 ? 1.15 : r < 0.3 ? 0.8 : 1.0;
   } else if (pat == 4.0 && face != 1.0) {                                  // a cane segment: node rings
-    if (abs(vT.y) > 7.0) alb *= 1.25;
+    if (abs(ay) > 7.0) alb *= 1.25;
   } else if (pat == 5.0 && face == 2.0) {                                  // a leaf: a darker midrib, a lighter edge
     if (abs(vT.x - 62.0) < 0.5) alb *= 0.8;
   } else if (pat == 6.0) {                                                 // an ear of grain: kernels
-    alb *= mod(tx.y, 2.0) > 0.5 ? 1.12 : 0.85;
+    alb *= mod(floor(ay + 64.0), 2.0) > 0.5 ? 1.12 : 0.85;
   }
   vec3 col = alb * vLight + alb * vX.w * 2.2;
   gl_FragColor = vec4(ewOut(mix(col, fogColor, vX.x)), 1.0);
@@ -317,7 +399,7 @@ function templateGeometry() {
   return g;
 }
 
-const FALLBACK = { 1: [[0.62, 0.2, 0.12], [0.85, 0.8, 0.7], [0.95, 0.92, 0.85]], 2: [[0.8, 0.25, 0.3], [0.25, 0.5, 0.15], [0.95, 0.8, 0.2]], 3: [[0.3, 0.55, 0.2], [0.25, 0.45, 0.15], [0.6, 0.9, 0.5]],
+const FALLBACK = { 8: [[0.3, 0.55, 0.2], [0.25, 0.45, 0.15], [0.6, 0.5, 0.3]], 1: [[0.62, 0.2, 0.12], [0.85, 0.8, 0.7], [0.95, 0.92, 0.85]], 2: [[0.8, 0.25, 0.3], [0.25, 0.5, 0.15], [0.95, 0.8, 0.2]], 3: [[0.3, 0.55, 0.2], [0.25, 0.45, 0.15], [0.6, 0.9, 0.5]],
   4: [[0.25, 0.48, 0.18], [0.3, 0.22, 0.12], [0.7, 0.1, 0.12]], 5: [[0.35, 0.6, 0.2], [0.3, 0.55, 0.18], [0.85, 0.7, 0.3]], 6: [[0.4, 0.6, 0.25], [0.45, 0.65, 0.3], [0.4, 0.25, 0.12]], 7: [[0.5, 0.38, 0.22], [0.45, 0.33, 0.2], [0.6, 0.5, 0.3]] };
 const pack = (c) => (Math.round(Math.max(0, Math.min(1, c[0])) * 255) * 65536) + (Math.round(Math.max(0, Math.min(1, c[1])) * 255) * 256) + Math.round(Math.max(0, Math.min(1, c[2])) * 255);
 

@@ -36,7 +36,7 @@ void main(){
   bool tree = texelFetch(cano, ti, 0).b > 0.002;
   vec4 H = hash42(cell * 1.91 + k * 17.3 + 5.0), G = hash42(cell * 0.73 + k * 7.9 + 91.0);
   // pieces per column by family (+ leaves under a tree); petals where the meadow's flower patches are (grassfield.js pat1)
-  const float NB[10] = float[10](0.0, 0.35, 0.6, 2.6, 0.9, 0.55, 0.7, 1.7, 1.9, 1.6);
+  const float NB[11] = float[11](0.0, 0.35, 0.6, 2.6, 0.9, 0.55, 0.7, 1.7, 1.9, 1.6, 0.8);
   bool petals = type == 1.0 && h21(floor(cell / 7.0) + 5.1) > 0.6;
   float n = NB[int(type)] + (tree ? 2.6 : 0.0) + (petals ? 1.2 : 0.0);
   if (k + H.x > n) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }

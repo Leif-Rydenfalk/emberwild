@@ -4,6 +4,8 @@
 // The whole simulation is FLOCK_SIM below, one self-contained function (no outer references): it runs in a Blob
 // worker made from its source text (no build entry needed, it survives minification), or inline on the main thread
 // when there are no workers (node tests). src/birds.js owns it: spawns flocks, feeds the height grid, renders.
+// Where WebGL2 has float render targets the same model runs on the GPU instead (src/gpuflock.js); this is the fallback
+// and the reference its tables are tested against.
 //   per bird (structure of arrays): position, velocity, species, flock, state (fly / perched), timer, wing phase,
 //           rank, bank, excitation, gait (flap / glide / fold / flare) and its timer, effort, own speed factor
 //   neighbours: TOPOLOGICAL, as in real starlings (Ballerini 2008): each bird follows its K nearest (7 for

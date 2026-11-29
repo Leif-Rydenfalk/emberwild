@@ -75,6 +75,7 @@ import { migrateSettings } from './settings_baseline.js';
 import { stashAt, pileEmpty, tidyPile } from './pile.js';
 import { addSmelted, joinsOutput, tailCopy } from './magic/essence.js';
 import { furnishChestAt } from './magic/chestlore.js';   // no two chests alike
+import './magic/objectlore.js';   // altars, graves, bells, books, statues and wells answer a rite (HOOKS.click)
 import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
@@ -409,7 +410,7 @@ class Game {
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;
     this.world.uniforms.tier.value = Math.min(this.shadowTier ?? 2, this.mobile ? 0 : q.fx === 2 ? 0 : q.fx === 1 ? 1 : 2);   // HDR effects tier: smooth light + contact shadows, capped by Options 'Shadows'
     if (this.grass) this.grass.enabled = this.settings.grass !== false && !this._perfMode && (this.world.uniforms.tier.value > 0.5 || !!this.mobile);
-    { const gt = this.settings.grassField ?? grassFieldDefault(!!this.mobile); this.grassField?.setTier(gt === 'full' && lvl >= 5 ? 'some' : gt); } { const lt = this.settings.leafField ?? this.settings.grassField ?? grassFieldDefault(!!this.mobile); this.leafField?.setTier(lt === 'full' && lvl >= 5 ? 'some' : lt); }   // the optimizer thins the field before anything is turned off
+    { const gt = this.settings.grassField ?? grassFieldDefault(!!this.mobile); this.grassField?.setTier(gt); } { const lt = this.settings.leafField ?? this.settings.grassField ?? grassFieldDefault(!!this.mobile); this.leafField?.setTier(lt); }   // never thinned by the optimizer (Leif 2026-11-29 loves the dense grass: it showed 'some' density whenever the adaptive ladder sat at its bottom levels on the M1)
     this.vibTier = q.vib ?? 3;   // Vibrant effects the adaptive optimizer allows: 3 all, 2 no AO / bounce, 1 shadows only, 0 off
     if (this.vibShadow) this.vibShadow.giOn = this.vibTier >= 3;
     if (this.post?.u?.rays) this.post.u.rays.value = q.rays || 12;
@@ -1525,7 +1526,15 @@ class Game {
       else if (id === B.cactus && w.get(x, y + 1, z) === 0 && w.get(x, y - 2, z) !== B.cactus && R() < BAL.GROWTH.cactusPerTick) w.set(x, y + 1, z, B.cactus);
     };
     // 3 random voxels per non-uniform 16^3 section (uniform air/stone sections hold nothing that ticks)
-    for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) w.randomBlocks(pcx + dx, pcz + dz, 3, tick);
+    // a 2.5 ms budget a tick (frame-rate builder 2026-11-29: 113 ms randomTicks frames on the M1, a growth cascading into
+    // remesh + light): the 81 columns go round robin from where the last tick stopped, so every column still gets its
+    // turns; only a slow machine sees growth a little later
+    const t0 = performance.now(), N = 81; let i = this._rtI || 0, k = 0;
+    for (; k < N; k++, i = (i + 1) % N) {
+      w.randomBlocks(pcx + (i % 9) - 4, pcz + Math.floor(i / 9) - 4, 3, tick);
+      if (performance.now() - t0 > 2.5) { k++; i = (i + 1) % N; break; }
+    }
+    this._rtI = k >= N ? 0 : i;
   }
   growTree(x, y, z) {
     const w = this.world, h = 4 + ((Math.random() * 3) | 0), list = [];

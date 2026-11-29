@@ -28,7 +28,8 @@ import { planCitadel, planShipwreck } from './sea.js';
 import { planRealmRoads } from './land.js';
 import { planRuinedGate, planOceanRuin, planBuriedTreasure, planDesertWell, planFossil, planValleyGate, planDungeonRoom } from './classic.js';
 import { EMPIRE_PLANNERS, EMPIRE_ELEMENTS, EMPIRE_SCENE } from './empire.js';   // empire seats, outposts, war camps (empires builder)
-import { RELIC_PLANNERS, RELIC_ELEMENTS } from './relics.js';   // dark-fantasy set pieces: colossi, god bones, spires, belfries, ossuaries, crags, chasms
+import { RELIC_PLANNERS, RELIC_ELEMENTS } from './relics.js';
+import { ARCANE_PLANNERS, ARCANE_ELEMENTS } from './arcane.js';   // magical architecture: flying castles, levitating rings, obelisks, portals, gothic march gates   // dark-fantasy set pieces: colossi, god bones, spires, belfries, ossuaries, crags, chasms
 
 export const PLANNERS = {
   castle: planCastle, settlement: planVillage, village_ruin: planVillage, manor: planManor, mine: planMine, dungeon: planDungeon,
@@ -39,6 +40,7 @@ export const PLANNERS = {
   war_beast: planWarBeast,
   ...EMPIRE_PLANNERS,
   ...RELIC_PLANNERS,
+  ...ARCANE_PLANNERS,
 };
 export const isStructgenKind = k => k in PLANNERS;
 
@@ -94,6 +96,7 @@ export const ELEMENTS = {
   ruined_gate: { footprint: [8, 16], needs: { any: 'land or shallow sea' }, relations: ['marks', 'near-road'], joins: { scorch: true }, living: 0 },
   ...EMPIRE_ELEMENTS,
   ...RELIC_ELEMENTS,
+  ...ARCANE_ELEMENTS,
   plague_pit: { footprint: [8, 24], needs: { dry: true }, relations: ['outside', 'near-road'], joins: { fence: true }, living: 0 },
 };
 // place an element chosen by a scene planner: element { kind, x, z, y?, id?, living?, biome? }, ctx { terrain, seed }

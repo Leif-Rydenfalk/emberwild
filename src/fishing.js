@@ -6,6 +6,7 @@ import { ITEMS, BLOCKS, BY_NAME as B } from './blocks.js';
 import { system } from './registry.js';
 import { enchantAtLevel, fishXp } from './enchant.js';
 import { spawnXp } from './xporbs.js';
+import { stampIdentity } from './magic/identity.js';
 
 // weighted entries by item name (resolved lazily so ids from every package are known)
 export const LOOT = {
@@ -30,7 +31,8 @@ export function rollCatch(rng = Math.random, luck = 0) {
   const o = categoryOdds(luck), r = rng() * 100;
   const cat = r < o.treasure ? 'treasure' : r < o.treasure + o.junk ? 'junk' : 'fish';
   const e = pickW(LOOT[cat], rng);
-  const extra = e[2]?.ench ? { ench: treasureEnch(e[0], rng) } : undefined;
+  let extra = e[2]?.ench ? { ench: treasureEnch(e[0], rng) } : undefined;
+  if (cat === 'treasure' && (ITEMS[B[e[0]]]?.maxStack || 64) <= 1) { const st = stampIdentity({ id: B[e[0]], n: 1, ...(extra || {}) }, Math.floor(rng() * 4294967296) >>> 0, { place: 'at the bottom of the water', origin: 'sea' }); extra = { ...(extra || {}), ess: st.ess, ...(st.dmg ? { dmg: st.dmg } : {}) }; }   // treasure from the deep water is one of a kind (src/magic/identity.js)
   return { cat, id: B[e[0]], n: 1, extra };
 }
 // treasure gear and books come enchanted at level 30, treasure enchantments allowed (classic)

@@ -2058,6 +2058,12 @@ export class World {
         visA[nn] = stamp; q[qt++] = nn; q[qt++] = nf;
       }
     }
+    // the 26 sections round the camera's always count as reached: on a section edge or corner (or with the eye inside a
+    // block, a solid section's conn = 0) the near plane can see into a diagonal neighbour the face flood never enters
+    for (let a = -1; a <= 1; a++) for (let b2 = -1; b2 <= 1; b2++) for (let c2 = -1; c2 <= 1; c2++) {
+      const by = cy - y0 + c2; if (by < 0 || by >= YN) continue;
+      visA[((R + a) * D + (R + b2)) * YN + by] = stamp;
+    }
     // the verdict: visible = reached, or outside the box (never hide what the flood could not judge)
     const vis = this.vis = { cx, cz, y0, YN, D, R, stamp, has: (k) => { const [x, z, y] = k.split(',').map(Number); return this.visAt(x, z, y); } };
     void vis;
@@ -2218,11 +2224,20 @@ export class World {
     p.meshes.push(m); g.meshes.push(m); this.group.add(m); g.cullSig = null;
     return m;
   }
-  // the column's band sections are held (not drawn) until the column is ready
+  // the column's band sections are held (not drawn) until the column is ready - except round the player: the column they
+  // are in and its 8 neighbours draw every section as it lands. The play gate (main.js: loadedAt) lets the player walk
+  // and stand wherever the section's BLOCKS are in, ready column or not, so holding the band there drew the ground they
+  // stood on as nothing until the last band section landed (Leif 2026-11-29: "sometimes it decides to make the chunk I'm
+  // in invisible"). Those columns skip the hand-over dither (checkReady): they are on screen already
   held(c, cy) {
-    if (!c || c.ready) return false;
+    if (!c || c.ready || c.early) return false;
+    if (this.nearPlayer(c)) { c.early = true; return false; }   // sticky: never hidden again once shown
     const b = this.band(c);
     return !b || (cy >= b[0] && cy <= b[1]);
+  }
+  nearPlayer(c) {
+    const p = this.game.player?.pos; if (!p) return false;
+    return Math.abs(c.cx - Math.floor(p.x / 16)) <= 1 && Math.abs(c.cz - Math.floor(p.z / 16)) <= 1;
   }
   // write section cy of column mc from part arrays P[part] (+ the range of it in that part: [start, count] or none);
   // org: the world position the arrays are relative to. Returns the region
@@ -2317,7 +2332,7 @@ export class World {
     for (const cy of c.sent) if ((!b || (cy >= b[0] && cy <= b[1])) && (!c.has.has(cy) || !c.secs.has(cy))) return false;
     c.ready = true; c.gotData = true; this.chunks.set(this.key(c.cx, c.cz), c); this._lc = null; this.game.onChunkLoaded?.(c);
     // meshed and lit: dither in from now (lod.js hands over on this clock); instant while the world loads
-    const now = performance.now(), frozen = this.game.player?.frozen;
+    const now = performance.now(), frozen = this.game.player?.frozen || c.early || this.nearPlayer(c);   // round the player: shown already (held)
     c.fadeT = frozen ? now - 1e4 : now;
     for (const cy of c.has) {
       if (b && (cy < b[0] || cy > b[1])) continue;
@@ -2456,6 +2471,14 @@ export class World {
   }
   update(px, pz, py = this.game.player?.pos.y ?? 64) {
     const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW), pcy = Math.floor(py / 16);
+    // the player entered another column: the band sections already in of the not-ready columns round them show now (held)
+    if (pcx !== this._heldX || pcz !== this._heldZ) {
+      this._heldX = pcx; this._heldZ = pcz; this._cullTouch ||= new Set();
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const c = this.cols.get(this.key(pcx + dx, pcz + dz)); if (!c || c.ready || c.early || !c.has?.size) continue;
+        for (const cy of c.has) { const g = this.region(c.cx, cy, c.cz, false); if (g) this._cullTouch.add(g); }
+      }
+    }
     if (this.rdCur > this.rd) this.rdCur = this.rd;
     const rd = this.rdCur;
     const cam = this.game.camera;

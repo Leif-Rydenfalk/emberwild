@@ -452,7 +452,7 @@ const MOODS = {
 // the sky), horizonScale = how much bigger it looks rising / setting (the moon illusion, ~9.5 degrees), offset = a nudge
 // added to its direction (opposite the sun) before normalising, halo = the corona quad's width, bright = the lit disc's radiance (over the glow threshold at night exposure: the disc blooms, the AgX
 // shoulder keeps its seas readable).
-export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 1.5 };   // 2.7 blew the disc to a cream blob under the night exposure + bloom (seas gone)
+export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 0.95 };   // 2.7 and 1.5 washed the disc to a cream blob under the night exposure + bloom + halation (seas gone); the corona carries the glow
 // The disc (Leif 2026-11-29: "keep the colours simple like the real moon, just dark spots and bigger dark spots ... just
 // don't make it look like our moon"): 40 x 40 pixel-art in real-moon greys, a pale grey-white disc with a few large dark
 // grey seas and smaller dark crater spots in our own layout, stepped limb darkening, the phase lit by a terminator on the
@@ -475,11 +475,11 @@ void main(){
   MARE(0.42, 0.45, 0.14, 0.12, 0.85)
   MARE(-0.6, -0.36, 0.14, 0.17, 0.8)
   MARE(-0.05, 0.7, 0.16, 0.08, 0.7)
-  float alb = 0.95 - 0.45 * mar + (mn(p * 12.0) - 0.5) * 0.1 * (1.0 - mar);   // pale grey highlands, dark grey seas
+  float alb = 0.95 - 0.52 * mar + (mn(p * 12.0) - 0.5) * 0.1 * (1.0 - mar);   // pale grey highlands, dark grey seas
   for (int k = 0; k < 7; k++) {   // smaller dark spots (craters)
     vec2 c = k == 0 ? vec2(0.66, 0.02) : k == 1 ? vec2(-0.12, -0.12) : k == 2 ? vec2(0.12, 0.3) : k == 3 ? vec2(-0.5, -0.66) : k == 4 ? vec2(0.05, -0.72) : k == 5 ? vec2(-0.78, 0.12) : vec2(0.52, -0.62);
     float cr = k == 1 ? 0.1 : k == 4 ? 0.08 : 0.055;
-    alb -= 0.3 * (1.0 - smoothstep(cr * 0.6, cr, length(p - c))); }
+    alb -= 0.36 * (1.0 - smoothstep(cr * 0.6, cr, length(p - c))); }
   alb = floor(clamp(alb, 0.3, 1.0) * 6.0 + 0.5) / 6.0;                     // a few grey tones, pixel-art
   float ph = phase * 0.7853982; vec3 L = vec3(-sin(ph), 0.08 * sin(ph), cos(ph));
   float lit = step(0.0, dot(n, L));                                    // a crisp terminator, pixel by pixel

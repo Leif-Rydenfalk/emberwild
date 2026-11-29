@@ -34,7 +34,7 @@ function stairInfo(d) {
 // every box set block d can show, via synthetic neighbours (stairs and doors) or all connect masks
 function enumerate(d, reps) {
   const k = connectKind(d);
-  if (k === 'fence' || k === 'pane' || k === 'trace') for (let m = 0; m < 16; m++) add(connectBoxes(k, m));
+  if (k === 'fence' || k === 'pane' || k === 'trace' || k === 'balustrade') for (let m = 0; m < 16; m++) add(connectBoxes(k, m));
   else if (k === 'wall') for (let m = 0; m < 32; m++) add(connectBoxes(k, m));
   else if (k === 'stairs') {
     const s = stairInfo(d);

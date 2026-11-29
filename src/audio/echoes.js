@@ -153,7 +153,11 @@ export function farKey(echoes, tail) {
 // the far field as an impulse response: echoes as short smeared bursts (a real face is not a mirror), then the tail;
 // energy-normalised so each echo carries level^2 and the tail tail.level^2. ctx: { sampleRate, createBuffer }
 const TAILS = new Map();
-export function renderFar(ctx, echoes, tail) {
+// time-sliced (frame-rate builder 2026-11-29: one tail build was 40-75 ms on ops-1, a 200-350 ms tick:audio spike on
+// Leif's M1): renderFarSteps yields every ~24k samples of tail work, its return value is the buffer; audio.js steps it
+// a few ms at a time in idle time. renderFar runs it to the end (tests, fallback)
+export function renderFar(ctx, echoes, tail) { const it = renderFarSteps(ctx, echoes, tail); for (;;) { const r = it.next(); if (r.done) return r.value; } }
+export function* renderFarSteps(ctx, echoes, tail) {
   const sr = ctx.sampleRate, last = echoes.reduce((m, e) => Math.max(m, e.delay + 0.25), 0);
   const len = Math.min(7, Math.max(last, tail.pre + tail.decay * 1.05 + 0.05)), n = Math.max(1, Math.floor(sr * len)), b = ctx.createBuffer(2, n, sr);
   const L = b.getChannelData(0), Rr = b.getChannelData(1);
@@ -171,9 +175,11 @@ export function renderFar(ctx, echoes, tail) {
         if (((i - p0) & 63) === 0) { const t = (i - p0) / sr, cut = tail.damp * Math.exp(-t * 1.6 / Math.max(0.3, tail.decay)); a = Math.min(1, 2 * Math.PI * Math.max(120, cut) / sr); }
         lp += a * (rnd() - lp); lp2 += a * (lp - lp2); amp *= k;
         const j = i - p0, v = lp2 * amp * (j < sr * 0.03 ? j / (sr * 0.03) : 1); d[i] = v; e += v * v;
+        if ((j & 32767) === 32767) yield;
       }
       const s = e > 0 ? tail.level / Math.sqrt(e) : 0;
       for (let i = p0; i < n; i++) d[i] *= s;
+      yield;
     }
     TAILS.set(tk, tl); if (TAILS.size > 8) TAILS.delete(TAILS.keys().next().value);
   }

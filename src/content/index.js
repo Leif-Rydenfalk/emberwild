@@ -22,4 +22,5 @@ import { applyStackPolicy } from '../stacking.js';
 applyStackPolicy();   // stack sizes after all content above: dishes, flasks and filled buckets stack to 16 (src/stacking.js)
 import './books.js';      // Knowledge books by category (items 2028-2035), src/magic/books.js
 import './larder.js';     // Freshness: salt and rotten food (items 2036-2037), src/magic/freshness.js
+import './arcane.js';     // magical architecture: balustrades, flagstones, gothic wall pieces, runes, soul braziers (blocks 33400-33416), src/structgen/arcane.js
 import './relics.js';     // dark-fantasy motifs and relics (blocks 33200-33212, items 33300-33304), src/structgen/relics.js, src/systems/parity/relics.js

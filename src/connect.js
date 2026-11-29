@@ -4,7 +4,7 @@
 // meshed by the JS mesher (worker.js SPECIAL), since the wasm mesher (core/) only knows static boxes.
 //
 // CONTRACT (for core/ to take over later): connectKind(def) -> 'fence' | 'wall' | 'pane' | 'stairs' | 'door' |
-// 'trace' | null. mask = connect bits from the neighbours: 1 +x, 2 -x, 4 +z, 8 -z (16: block above, walls).
+// 'trace' | 'balustrade' | null. mask = connect bits from the neighbours: 1 +x, 2 -x, 4 +z, 8 -z (16: block above, walls).
 // boxes are 1/16-unit [x0,y0,z0,x1,y1,z1] like def.boxes. nb(dx, dy, dz) returns the neighbour block id.
 import { BLOCKS } from './blocks.js';
 
@@ -15,6 +15,7 @@ export function connectKind(d) {
   const n = d.name || '';
   k = d.orientBase !== undefined ? null
     : /_fence$/.test(n) ? 'fence'
+    : /_balustrade$/.test(n) && d.shape === 'boxes' ? 'balustrade'
     : /_wall$/.test(n) && d.shape === 'boxes' ? 'wall'
     : (/_pane$/.test(n) || /^iron_bars$/.test(n)) && d.shape === 'boxes' ? 'pane'
     : (d.stairs || /_stairs_(top_)?[0-3]$/.test(n)) && d.shape === 'boxes' ? 'stairs'
@@ -33,6 +34,7 @@ export function connectMask(kind, nb) {
     let ok = false;
     if (kind === 'fence') ok = k === 'fence' || full(id) || (!!d?.gate && (d.gate.axis === 0 ? dz === 0 : dx === 0));   // classic: fences, full blocks, gates in line
     else if (kind === 'wall') ok = k === 'wall' || full(id) || (!!d?.gate && (d.gate.axis === 0 ? dz === 0 : dx === 0));
+    else if (kind === 'balustrade') ok = k === 'balustrade' || !!d?.balPost || full(id) || (!!d?.gate && (d.gate.axis === 0 ? dz === 0 : dx === 0));   // balustrades, their posts, full blocks
     else if (kind === 'pane') ok = k === 'pane' || full(id) || k === 'wall';
     else if (kind === 'trace') ok = k === 'trace' || TRACE_TAKES(d) || (!full(nb(0, 1, 0)) && connectKind(BLOCKS[nb(dx, 1, dz)]) === 'trace') || (!full(id) && connectKind(BLOCKS[nb(dx, -1, dz)]) === 'trace');
     if (ok) m |= 1 << i;
@@ -48,8 +50,9 @@ const ARM = {   // per direction bit: [visual boxes], built for +x and turned
   wall: [[5, 0, 8, 11, 14, 16]],
   pane: [[7, 0, 9, 9, 16, 16]],
   trace: [[6, 0, 10, 10, 1, 16]],
+  balustrade: [[4, 0, 13, 12, 3, 16], [3, 13, 13, 13, 16, 16]],
 };
-const POST = { fence: [6, 0, 6, 10, 16, 10], wall: [4, 0, 4, 12, 16, 12], pane: [7, 0, 7, 9, 16, 9], trace: [5, 0, 5, 11, 1, 11] };
+const POST = { balustrade: [3, 0, 3, 13, 13, 13], fence: [6, 0, 6, 10, 16, 10], wall: [4, 0, 4, 12, 16, 12], pane: [7, 0, 7, 9, 16, 9], trace: [5, 0, 5, 11, 1, 11] };
 // turn a box made for the +z side to the side of bit i (1 +x, 2 -x, 4 +z, 8 -z)
 function turn(b, i) {
   if (i === 2) return b;                                                 // +z (made that way)
@@ -57,12 +60,18 @@ function turn(b, i) {
   if (i === 0) return [b[2], b[1], b[0], b[5], b[4], b[3]];             // +x
   return [16 - b[5], b[1], b[0], 16 - b[2], b[4], b[3]];               // -x
 }
+// stone balustrade (src/content/arcane.js): a straight run is a plinth, a top rail and two turned balusters (foot, neck,
+// belly, neck) per block; an end, corner or tee stands a square capped post with short plinth-and-rail arms
+const BALUSTERS = c => [[c - 2, 3, 6, c + 2, 5, 10], [c - 1, 5, 7, c + 1, 7, 9], [c - 2, 7, 6, c + 2, 11, 10], [c - 1, 11, 7, c + 1, 13, 9]];
+const BAL_RUN = [[4, 0, 0, 12, 3, 16], [3, 13, 0, 13, 16, 16], ...BALUSTERS(4).map(b => [b[2], b[1], b[0], b[5], b[4], b[3]]), ...BALUSTERS(12).map(b => [b[2], b[1], b[0], b[5], b[4], b[3]])];   // along z
 export function connectBoxes(kind, mask) {
   const out = [], arms = ARM[kind];
   const straight = (mask & 15) === 3 || (mask & 15) === 12;
+  if (kind === 'balustrade' && straight) return (mask & 15) === 12 ? BAL_RUN.map(b => b.slice()) : BAL_RUN.map(b => [b[2], b[1], b[0], b[5], b[4], b[3]]);
   if (kind === 'wall' && straight && !(mask & 16)) { const a = (mask & 15) === 3 ? [0, 0, 5, 16, 14, 11] : [5, 0, 0, 11, 14, 16]; return [a]; }   // a straight run without a post
   if (kind === 'trace' && (mask & 15) && ((mask & 15) === 1 || (mask & 15) === 2 || (mask & 15) === 4 || (mask & 15) === 8)) mask |= (mask & 3) ? 3 : 12;   // one link runs as a line
   if (!(kind === 'pane' && mask & 15 && straight)) out.push(POST[kind]);
+  if (kind === 'balustrade') out.push([2, 13, 2, 14, 16, 14]);   // the post's cap
   for (let i = 0; i < 4; i++) if (mask & (1 << i)) for (const a of arms) out.push(turn(a, i));
   return out;
 }
@@ -108,5 +117,5 @@ export function collideFor(d, nb) {
   const k = connectKind(d); if (!k || k === 'trace') return null;
   if (k === 'stairs' || k === 'door') return shapeBoxes(d, nb);
   const b = connectBoxes(k, connectMask(k, nb));
-  return k === 'fence' || k === 'wall' ? b.map(q => [q[0], 0, q[2], q[3], 24, q[5]]) : b;
+  return k === 'fence' || k === 'wall' || k === 'balustrade' ? b.map(q => [q[0], 0, q[2], q[3], 24, q[5]]) : b;
 }

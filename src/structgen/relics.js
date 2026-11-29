@@ -23,7 +23,7 @@ export const RELIC_KINDS = ['fallen_colossus', 'god_bones', 'black_spire', 'lone
 export const RELIC_R = { fallen_colossus: 34, god_bones: 34, black_spire: 22, lone_belfry: 18, candle_ossuary: 12, pilgrim_graves: 20, hollow_god_shrine: 20, thorn_crown: 16, crag_needles: 30, chasm_bridge: 40 };
 
 // a voxel buffer: cells keyed by position, flushed into plan ops per 16 x 16 column (hard sets layer 1, soft decor layer 2)
-class Vox {
+export class Vox {
   constructor(plan, r) { this.plan = plan; this.cx = plan.site.x; this.cz = plan.site.z; this.r = r; this.m = new Map(); }
   set(x, y, z, b, soft = false) {
     if (b === undefined || b === null || Math.abs(x - this.cx) > this.r || Math.abs(z - this.cz) > this.r) return;
@@ -44,7 +44,7 @@ class Vox {
   }
 }
 // a local frame facing one of the four directions: a along, s to the side
-const frame = (cx, cz, d) => { const [fx, fz] = DIRS[d]; return (a, s) => [cx + a * fx - s * fz, cz + a * fz + s * fx]; };
+export const frame = (cx, cz, d) => { const [fx, fz] = DIRS[d]; return (a, s) => [cx + a * fx - s * fz, cz + a * fz + s * fx]; };
 const pick = (arr, h) => arr[Math.floor(h * arr.length) % arr.length];
 const story = (kind, rng, extra = []) => {
   const lines = INSCRIPTIONS[kind] || [];
@@ -425,7 +425,7 @@ export function planChasmBridge(site, T, seed) {
       const [x, z] = at(a, s), y = g + arch - 3;
       v.set(x, y, z, H(x, y, z, sd) < 0.25 ? B.mossy_stone_bricks : B.stone_bricks);
       v.set(x, y - 1, z, B.stone_bricks);
-      if (Math.abs(a) === 1 && H(x, s, z, sd) < 0.8) v.set(x, y + 1, z, B.stone_brick_wall ?? B.cobblestone);
+      if (Math.abs(a) === 1 && H(x, s, z, sd) < 0.8) v.set(x, y + 1, z, (s % 4 === 0 ? B.balustrade_post : B.stone_balustrade) ?? B.stone_brick_wall);   // a balustrade (src/content/arcane.js)
     }
   }
   for (const s of [-span - 3, span + 3]) { const [x, z] = at(2, s), gy = T.ground(x, z); wickPost(v, x, gy, z, d, sd); }

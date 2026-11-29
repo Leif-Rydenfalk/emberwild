@@ -86,7 +86,8 @@ export function useObject(game, p, hit) {
   if (!game || !p || !hit) return null;
   const id = hit.id ?? game.world?.get?.(hit.x, hit.y, hit.z), name = BLOCKS[id]?.name || '';
   let kind = kindOfBlock(name), o = null;
-  if (!kind) { try { o = game.gen?.objectNear?.(hit.x, hit.y, hit.z, game.world?.dim | 0) || null; } catch { o = null; } kind = o?.kind || null; }
+  const held0 = p.held?.(), bare = !held0 || /coin|nugget|gold_ingot/.test(ITEMS[held0.id]?.name || '');   // statues and wells: an empty hand (or a coin for the well)
+  if (!kind && bare) { try { o = game.gen?.objectNear?.(hit.x, hit.y, hit.z, game.world?.dim | 0) || null; } catch { o = null; } kind = o?.kind || null; }
   if (!kind) return null;
   const held = p.held?.(), rite = riteOf(kind, held); if (!rite) return null;
   const ax = o ? o.x : hit.x, ay = o ? o.y : hit.y, az = o ? o.z : hit.z, dim = game.world?.dim | 0;

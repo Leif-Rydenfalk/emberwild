@@ -6,6 +6,7 @@ import { system, HOOKS } from '../../registry.js';
 import * as BAL from '../../balance.js';
 import * as EN from '../../enchant.js';   // classic enchanted mob gear, regional difficulty
 import { specialAt } from '../../inhabited.js';   // chunk inhabited time (saved with the world)
+import { stampIdentity, identSeed } from '../../magic/identity.js';   // dropped gear is one of a kind
 
 // ---------------------------------------------------------------- explosions (the one implementation; entities.explode delegates here)
 // numbers and formulas live in src/balance.js: blastResistance / BLAST_RESISTANCE, explosionRays (1352 surface rays,
@@ -94,7 +95,7 @@ export function dropGear(g, e, spoils = 0, rnd = Math.random) {
   for (const st of [...e.gear.armor, e.gear.hand]) {
     if (!st) continue;
     if (st.picked || rnd() < GEAR.dropChance + GEAR.perSpoils * spoils) {
-      if (!st.picked) { const dur = ITEMS[st.id]?.durability || 0; if (dur) st.dmg = Math.floor(dur * (0.5 + rnd() * 0.45)); }
+      if (!st.picked) { const dur = ITEMS[st.id]?.durability || 0; if (dur) st.dmg = Math.floor(dur * (0.5 + rnd() * 0.45)); stampIdentity(st, identSeed(g.seed | 0, e.pos.x, e.pos.y, e.pos.z, (e.id | 0) & 1023, st.id), { place: `on the body of ${/^[aeiou]/i.test(e.def?.name || e.type || '') ? 'an' : 'a'} ${String(e.def?.display || e.def?.name || e.type || 'creature').replace(/_/g, ' ').toLowerCase()}`, origin: (g.world?.dim | 0) === 1 ? 'fire' : null }); }   // its own maker and story (src/magic/identity.js)
       drop(g, e, st); out.push(st.id);
     }
   }

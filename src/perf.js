@@ -142,8 +142,16 @@ export class SpikeTracker {
     this.n++;
     for (const [k, v] of causes) this.causes[k] = (this.causes[k] || 0) + v;
     const spike = { ms: +frameMs.toFixed(1), work: +work.toFixed(1), top };
+    (this.recent ||= []).push(Object.assign({ t: performance.now() }, spike)); if (this.recent.length > 6) this.recent.shift();   // F3 spike log (ui.js)
     this.worst.push(spike); this.worst.sort((a, b) => Math.max(b.ms, b.work) - Math.max(a.ms, a.work)); if (this.worst.length > 5) this.worst.length = 5;
     return spike;
+  }
+  // F3: this sample's spike causes (ms summed since the last 10 s sample) and the last few spikes, newest first
+  html() {
+    const esc = (x) => String(x).replace(/[<>&]/g, '');
+    const c = Object.entries(this.causes).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => esc(k) + ' ' + Math.round(v)).join(', ');
+    const now = performance.now(), r = (this.recent || []).slice().reverse().map((s) => `${Math.round(s.ms)} ms (${s.top.map(([k, v]) => esc(k) + ' ' + Math.round(v)).join(', ')}) ${((now - s.t) / 1000).toFixed(0)} s ago`).join('<br>&nbsp; ');
+    return `<br>Spikes: ${this.n} &nbsp; long tasks ${this.lt.n} (${Math.round(this.lt.ms)} ms)${c ? '<br>&nbsp; causes: ' + c : ''}${r ? '<br>&nbsp; ' + r : ''}`;
   }
   longTask(ms, inFrame) { this.lt.n++; this.lt.ms += ms; if (!inFrame) this.lt.outside++; }
   sample() {
@@ -151,6 +159,25 @@ export class SpikeTracker {
     const out = { n: this.n, causes, worst: this.worst, lt: { n: this.lt.n, ms: Math.round(this.lt.ms), outside: this.lt.outside } };
     this.reset(); return out;
   }
+}
+
+// memory by owner, MB (memory builder 2026-11-29: the page needed ~2 GB): block data, the chunk region pools (CPU mirror =
+// GPU size, used vs capacity), the far ring and castles (GPU, from fardraw.js userData.bytes), leaf field instance buffers
+// (CPU + GPU), three's programs / geometries / textures, and the JS heap
+export function memSample(g) {
+  const MB = (b) => +(b / 1048576).toFixed(1);
+  try {
+    const out = {};
+    const wm = g.world?.memory?.(); if (wm) { out.blocks = MB(wm.bytes); out.pools = MB(wm.meshBytes); }
+    let used = 0; for (const gr of g.world?.groups?.values?.() || []) for (const k in gr.pools || {}) { const pl = gr.pools[k]; let b = 0; for (const n of pl.names) { const a = pl.geo.attributes[n]; b += a.array.byteLength / Math.max(1, pl.cap) ; } used += b * pl.hi; }
+    out.poolsUsed = MB(used);
+    let far = 0, farS = 0; for (const m of g.lod?.group?.children || []) { const b = m.userData?.bytes || 0; if (m.userData?.set && g.lod?.fdraw?._mats && m.userData.set === g.lod.fdraw._mats.surf) far += b; else farS += b; }
+    out.farSurf = MB(far); out.farStruct = MB(farS);
+    let lf = 0; for (const b of g.leafField?.bands || []) for (const c of b.secs || [b]) lf += c.data?.byteLength || 0; out.leaf = MB(lf);
+    const im = g.renderer?.info; out.programs = im?.programs?.length ?? null; out.geos = im?.memory?.geometries ?? null; out.tex = im?.memory?.textures ?? null;
+    if (performance.memory) out.heap = MB(performance.memory.usedJSHeapSize);
+    return out;
+  } catch (e) { return { err: String(e.message || e).slice(0, 80) }; }
 }
 
 export class Perf {
@@ -299,7 +326,7 @@ export class Perf {
     const s = { t: Date.now(), ver: g.version, ua: navigator.userAgent.slice(0, 120), cores: navigator.hardwareConcurrency, dpr: devicePixelRatio, ratio: g.renderer.getPixelRatio(),
       w: g.renderer.domElement.width, h: g.renderer.domElement.height, fps: +(n / ((performance.now() - this.t0) / 1000)).toFixed(1),
       p50: pct(0.5), p95: pct(0.95), p99: pct(0.99), miss: +(miss / n).toFixed(3), long, cpu, gpuP50: gs.length ? +gs[gs.length >> 1].toFixed(2) : null,
-      calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
+      mem: memSample(g), calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
       aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, mboot: this.boot,

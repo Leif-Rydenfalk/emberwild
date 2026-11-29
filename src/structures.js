@@ -6,6 +6,7 @@ import { hash3, mulberry } from './noise.js';
 import { BY_NAME as B, ITEMS, BED } from './blocks.js';
 import './gameplay_blocks.js';
 import { RELIC_R, RELIC_KINDS } from './structgen/relics.js';
+import { ARCANE_R, ARCANE_KINDS } from './structgen/arcane.js';
 import { landmarkSite, waysideSite, realmRoadSite, REALM } from './structgen/land.js';
 import { planFor, isStructgenKind, sceneRenderer, placeFromScene, SCENE_KIND } from './structgen/index.js';
 import { realmSeatsNear } from './structgen/empire.js';
@@ -928,7 +929,15 @@ export const RELIC_SITES = {
   crag_needles: { cell: 640, p: 0.8, where: 'land', biomes: FORESTED, r: RELIC_R.crag_needles, minDist: 200 },
   chasm_bridge: { cell: 1300, p: 0.6, where: 'land', biomes: FORESTED, r: RELIC_R.chasm_bridge, minDist: 300 },
 };
-const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES, RELIC_SITES);
+// magical architecture (structgen/arcane.js): flying castles rare and seen from far, the smaller pieces scattered wider
+export const ARCANE_SITES = {
+  sky_castle: { cell: 2400, p: 0.75, where: 'land', r: ARCANE_R.sky_castle, minDist: 350 },
+  levitating_rings: { cell: 1100, p: 0.6, where: 'land', r: ARCANE_R.levitating_rings, minDist: 150 },
+  arcane_obelisk: { cell: 950, p: 0.6, where: 'land', r: ARCANE_R.arcane_obelisk, minDist: 120 },
+  arcane_portal: { cell: 1050, p: 0.6, where: 'land', r: ARCANE_R.arcane_portal, minDist: 150 },
+  gothic_gate: { cell: 1300, p: 0.65, where: 'land', r: ARCANE_R.gothic_gate, minDist: 220 },
+};
+const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES, RELIC_SITES, ARCANE_SITES);
 // which biomes each classic kind may stand in comes from the biome table (src/terrain/biomes.js STRUCTURES);
 // other kinds keep their own lists, matched through the biome's parent family
 const KIND_STRUCT = { village: 'village', raider_camp: 'outpost', tomb: 'desert_temple', jungle_shrine: 'jungle_temple', hermit_hut: 'witch_hut', snow_dome: 'igloo', manor: 'mansion',
@@ -960,7 +969,7 @@ export function orePotential(seed, x, z) {
 export const IMPORT_BAND = 48;   // no structure within 48 blocks of an imported world (gen.importDist; plan2d/imported.js)
 const SITE_CACHE = 150000;   // site cells kept (a clear mid-query re-derives cells in another order; keep it rare)
 export const SPACING = 6;   // overlap prevention only (Leif: many structures, seen several at once)
-const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', ...RELIC_KINDS, 'homestead', 'wayside'];   // relic set pieces are rare: they win over the dense homesteads and wayside places
+const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', ...RELIC_KINDS, ...ARCANE_KINDS, 'homestead', 'wayside'];   // relic set pieces are rare: they win over the dense homesteads and wayside places
 const PRIO = Object.fromEntries(SURFACE.map((t, i) => [t, i]));
 const cellOf = t => (RARITY[t] && RARITY[t].cell) || ALL_SPECS[t].cell;
 const SPEC_TYPES = Object.keys(ALL_SPECS);

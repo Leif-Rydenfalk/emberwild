@@ -29,6 +29,23 @@ const slateRoof = family({ key: 'slate_tiles', pal: ramp('#434a5e', 7, 0.3, 1.34
 const clayRoof = family({ key: 'clay_tiles', pal: ramp('#7e3220', 7, 0.3, 1.3, 0.4, 0.25), alts: [ramp('#6a2e22', 7, 0.3, 1.3), ramp('#8a4428', 7, 0.3, 1.3)], altP: 0.4,
   mortar: R('#100a0a', '#1e1414', '#2e2220'), layout: { type: 'shingle', bw: 6, bh: 4, jit: 1, split: 0 }, soot: 0.6, lichen: 0.8, salt: 0, grime: 0.6, chip: 0.45, spall: 0.35, pits: 0.4 });
 
+// magical architecture (src/content/arcane.js): pale balustrade ashlar, worn uneven flags, floating-island rock, rune-cut stone
+const BAL_STONE = masonry({ key: 'balustrade_stone', pal: ramp('#8a8a90', 7, 0.3, 1.28), alts: [ramp('#8a8276', 7, 0.3, 1.26), ramp('#7c8478', 7, 0.3, 1.26)], altP: 0.3,
+  mortar: R('#1a191e', '#2c2a30', '#46444a'), layout: { type: 'brick', bw: 16, courses: [5, 6, 5], jit: 1, split: 0.25, drift: true }, tones: [0.46, 0.52, 0.58], soot: 0.5, salt: 0.3, lichen: 0.9, grime: 0.8, crack: 0.8, chip: 0.6 });
+const FLAGSTONE = masonry({ key: 'flagstone', pal: ramp('#6e6c70', 7, 0.3, 1.3), alts: [ramp('#706658', 7, 0.3, 1.28), ramp('#5e6660', 7, 0.3, 1.28), ramp('#646a7a', 7, 0.3, 1.3)], altP: 0.45,
+  mortar: R('#0c0b0c', '#1c1a18', '#302c28'), layout: { type: 'cobble', n: [3, 5], minD: 6, gap: 0.45 }, tones: [0.4, 0.48, 0.56, 0.62], rough: 0.08, rim: 0.5, moss: 0.35, lichen: 0.7, grime: 0.9, crack: 1.1, pits: 0.8, chip: 0.7 });
+const AETHER = masonry({ key: 'aether_stone', pal: ramp('#7c7a8c', 7, 0.3, 1.32, 0.55, 0.2), alts: [ramp('#6e6a82', 7, 0.3, 1.3), ramp('#848494', 7, 0.3, 1.3)], altP: 0.4,
+  mortar: R('#0e0a18', '#1c1630', '#2e2648'), layout: { type: 'cobble', n: [5, 8], minD: 4, gap: 0.5 }, tones: [0.42, 0.5, 0.58], rough: 0.14, lichen: 0.3, grime: 0.5, crack: 0.8, glow: { cols: R('#6a3ac8', '#9a6af0', '#c8a8ff'), n: 3 } });
+const RUNE_GLYPHS = [[[0, 0], [0, 1], [0, 2], [0, 3], [1, 1], [2, 0]], [[0, 0], [1, 1], [2, 2], [2, 0], [0, 2]], [[1, 0], [1, 1], [1, 2], [1, 3], [0, 1], [2, 2]], [[0, 0], [1, 0], [2, 0], [1, 1], [1, 2], [0, 3], [2, 3]], [[0, 3], [0, 2], [1, 1], [2, 0], [2, 1], [2, 2]]];
+const RUNE = masonry({ key: 'rune_stone', pal: ramp('#3e3c4c', 7, 0.3, 1.3), alts: [ramp('#3a3446', 7, 0.3, 1.3)], altP: 0.3, mortar: R('#06050a', '#0e0c14', '#1a1824'),
+  layout: { type: 'brick', bw: 16, courses: [8, 8], jit: 0, split: 0 }, soot: 0.6, lichen: 0.2, grime: 0.6,
+  after: (img, r, k, { put }) => {   // two glowing glyphs cut into the faces, a dim halo round each stroke
+    const G = R('#4a1e8a', '#8a4ae8', '#d0b0ff');
+    for (const [ox, oy] of [[2 + (k & 1) * 6, 2], [8 - (k & 1) * 5, 10]]) {
+      const g = RUNE_GLYPHS[(k * 3 + ox) % RUNE_GLYPHS.length];
+      for (const [gx, gy] of g) { put(ox + gx, oy + gy, G[r() < 0.75 ? 2 : 1]); put(ox + gx + 1, oy + gy + 1, G[0]); }
+    }
+  } });
 const MUD_M = R('#140e0a', '#261c16', '#3c2e24');
 const explicit = {
   cobblestone: cobble.plain, mossy_cobblestone: cobble.mossy,
@@ -37,6 +54,7 @@ const explicit = {
   ember_bricks: ember.plain, cracked_ember_bricks: ember.cracked,
   blood_ember_bricks: bloodEmber.plain,
   slate_tiles: slateRoof.plain, clay_tiles: clayRoof.plain,
+  balustrade_stone: BAL_STONE, flagstone: FLAGSTONE, aether_stone: AETHER, rune_stone: RUNE,
   mud_bricks: masonry({ key: 'mud_bricks', pal: ramp('#6e4a32', 7, 0.32, 1.3), alts: [ramp('#5e4230', 7, 0.32, 1.3), ramp('#7a5236', 7, 0.32, 1.28)], altP: 0.4, mortar: MUD_M, layout: B84, salt: 0.3, lichen: 0.5, crack: 1.3 }),
 };
 

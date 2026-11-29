@@ -38,16 +38,18 @@ export const GROUND = [
   null,
   { names: ['grass', 'meadow_grass', 'lush_grass'], dens: 1, tint: [0.30, 0.56, 0.22], flowers: true, tall: true },
   { names: ['moss_block', 'moss_carpet', 'glow_moss', 'deep_moss', 'glowmoss_block'], dens: 0.7, tint: [0.30, 0.62, 0.30], flowers: false, tall: false, short: true },
-  { names: ['podzol', 'coarse_dirt'], dens: 0.45, tint: [0.42, 0.50, 0.22], flowers: true, tall: true },
-  { names: ['dirt', 'ashsoil'], dens: 0.12, tint: [0.50, 0.58, 0.26], flowers: false, tall: false },
-  { names: ['mud', 'farmland'], dens: 0.22, tint: [0.44, 0.60, 0.30], flowers: false, tall: true },
-  { names: ['snowy_grass'], dens: 0.10, tint: [0.62, 0.64, 0.50], flowers: false, tall: false, short: true },
+  { names: ['podzol', 'rooted_dirt'], dens: 0.45, tint: [0.42, 0.50, 0.22], flowers: true, tall: true },
+  { names: ['dirt', 'ashsoil', 'coarse_dirt', 'packed_mud'], dens: 0.3, tint: [0.50, 0.58, 0.26], flowers: false, tall: false },
+  { names: ['mud', 'farmland'], dens: 0.3, tint: [0.44, 0.60, 0.30], flowers: false, tall: true },
+  { names: ['snowy_grass'], dens: 0.2, tint: [0.62, 0.64, 0.50], flowers: false, tall: false, short: true },
   // the grass-block families (foliage builder, Leif 2026-11-29: "all grass blocks and variations need designs"): their own
   // colours (not the biome tint), blades and ground cover (groundcover.js); `alt` names take the family's second palette
   // (surface texel bit 7)
   { names: ['spore_turf', 'fungal_turf', 'violet_turf'], alt: ['violet_turf'], dens: 0.5, tint: [0.56, 0.5, 0.58], abs: true, short: true },   // 7 mycelium-likes: lilac-grey fuzz, glowing spore stalks
   { names: ['ember_turf', 'glimmer_turf'], alt: ['glimmer_turf'], dens: 0.6, tint: [0.62, 0.16, 0.1], abs: true, short: true },              // 8 nylium-likes (the Ember realm): wiry crimson / teal, ember tips
   { names: ['withered_grass', 'blighted_soil'], dens: 0.5, tint: [0.55, 0.5, 0.3], abs: true },                                              // 9 withered: straw and grey
+  // 10 paths (Leif 2026-11-29: "all types of dirt need this grass, even paths, but a smaller amount of grass and shorter")
+  { names: ['trodden_path', 'dirt_path', 'grass_path'], dens: 0.12, tint: [0.46, 0.54, 0.26], short: true },
 ];
 
 // ---------- shaders ----------
@@ -56,7 +58,7 @@ uniform sampler2D surf, tintMap; uniform float surfS, sFine, dens0, gR, time, wi
 uniform vec4 ring;                                       // this draw's lattice: spacing, half side (cells), chebyshev radius, inner radius
 uniform vec2 ringR;                                      // the first two rings' radii (density knees)
 uniform vec2 windDir; uniform vec4 push[8]; uniform float pushN;
-uniform vec3 typeTint[10];
+uniform vec3 typeTint[11];
 uniform sampler2D shadowTex;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar, vibOn, shadowK; uniform vec2 shadowSize;
 uniform float cshadow, cy, stormHere, ccover;
@@ -109,7 +111,7 @@ void main(){
   float th = rank + A.z * 0.5;
   // density per 4x4 fine block by distance: dens0 at the feet, 4 at the first knee, 1 at the second, then the far ring complete
   float dens = d < ringR.x ? mix(dens0, 4.0, smoothstep(2.0, ringR.x, d)) : mix(4.0, 1.0, smoothstep(ringR.x, ringR.y, d));
-  const float DM[10] = float[10](0.0, 1.0, 0.7, 0.45, 0.12, 0.22, 0.10, 0.5, 0.6, 0.5);
+  const float DM[11] = float[11](0.0, 1.0, 0.7, 0.45, 0.3, 0.3, 0.2, 0.5, 0.6, 0.5, 0.12);
   float alt = T.b > 127.5 ? 1.0 : 0.0;
   float dm = DM[int(type)] * (mod(floor(T.b / 64.0), 2.0) > 0.5 ? 0.6 : 1.0);    // fewer blades where a plant block already stands
   float grow = clamp((dens * dm - th) * 2.0, 0.0, 1.0);     // grows out of the ground as the density reaches this blade
@@ -133,16 +135,8 @@ void main(){
   // whole texels (a stair-stepped pixel spine, moving texel by texel), flat colour steps per row. One camera-facing quad per
   // blade spans the spine's reach; the fragment shader keeps only the blade's own texels (hard pixel edges, no thin tris).
   float hb = B.y, tuft = 0.8 + 0.4 * cfn(wp / 3.5 + 1.3);
-  float hgt = kind == 0.0 ? (0.19 + 0.32 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : type == 7.0 ? 0.4 : type == 8.0 ? 0.7 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : kind == 4.0 ? (type == 2.0 ? 0.12 : 0.2) + 0.12 * hb : 0.14 + 0.06 * hb;
+  float hgt = kind == 0.0 ? (0.19 + 0.32 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : type == 7.0 ? 0.4 : type == 8.0 ? 0.7 : type == 4.0 || type == 5.0 ? 0.6 : type == 10.0 ? 0.45 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : kind == 4.0 ? (type == 2.0 ? 0.12 : 0.2) + 0.12 * hb : 0.14 + 0.06 * hb;
   float leanA = B.w * 6.2832, leanL = (0.04 + 0.32 * C.x * C.x) * hgt, curve = 1.3 + 1.4 * C.y;
-  // clumps of varied 3D shapes (half-block cells): fans leaning out from the clump's heart, domes falling off to the rim,
-  // upright tufts; every blade keeps its own hash inside its clump
-  if (kind == 0.0) {
-    vec2 cl = floor(wp * 2.0); vec4 CL = hash42(cl + 401.3); vec2 rd = wp - (cl + 0.25 + 0.5 * CL.xy) * 0.5; float rl = length(rd);
-    if (CL.z < 0.35) { leanA = atan(rd.y, rd.x) + (B.w - 0.5) * 0.9; leanL = (0.12 + 0.3 * C.x) * hgt * (0.6 + 2.0 * rl); }
-    else if (CL.z < 0.7) hgt *= clamp(1.2 - 1.3 * rl, 0.45, 1.2);
-    else leanL *= 0.45;
-  }
   float stiff = 0.25 + 0.75 * C.z, freq = 1.1 + 1.7 * C.w, phase = A.z * 6.2832;
   hgt *= grow * far;
   // wind: travelling gusts along the wind (18 and 6 block waves, drifting), flutter at the blade's own frequency and phase
@@ -388,8 +382,8 @@ void main(){
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
 // (full: 16 = 256 pixel blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window; one quad per blade
 export const TIERS = {
-  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20, plantR: 24, modelR: 16, coverR: 14 },
-  some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12, plantR: 12, modelR: 8, coverR: 8 },
+  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20, plantR: 24, modelR: 0, coverR: 14 },   // modelR 0: no 3D plant models (Leif 2026-11-29: "I love the stylized pixelated foliage ... I don't like the 3D stuff")
+  some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12, plantR: 12, modelR: 0, coverR: 8 },
   off: null,
 };
 export const defaultTier = (mobile) => (mobile ? 'some' : 'full');
@@ -459,6 +453,7 @@ export class GrassField {
     this.plantMesh.frustumCulled = false; this.plantMesh.renderOrder = 0.5; this.plantMesh.name = 'grassfield-plants'; this.plantMesh.visible = false;
     game.scene.add(this.plantMesh);
     this.plantR = 0;
+    this.byName = BY_NAME;   // the game's block table (probes / dioramas: tools and specs look plants up by name)
     this.models = new PlantModels(game, this.u); this.cover = new GroundCover(game, this.u); this._mKey = ''; this._mDirty = true;
     this.type = new Uint8Array(65536); this.alt = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.sway = new Uint8Array(65536); this.refreshIds();
     this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';

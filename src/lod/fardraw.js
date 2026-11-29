@@ -11,8 +11,8 @@ import * as THREE from '../../vendor/three.module.js';
 import { farVertex, farFragment } from './farvert.js';
 
 export const FADE_S = 0.6;
-const SPLIT_Q = 32768;                      // quads per mesh (a castle 1:1 is ~10 meshes: one uploads per frame slice)
-const STAGE_Q = 48000;                      // quads uploaded per frame (~6 MB)
+const SPLIT_Q = 16384;                      // quads per mesh (one uploads per frame slice: ~1.4 MB at 22 B a vertex, ~1-2 ms on the M1)
+const STAGE_Q = 16384;                      // quads uploaded per frame (frame-rate builder 2026-11-29: was 48000, ~6 MB, a 5+ ms frame on the M1)
 let INDEX = null;
 function indexFor(quads) {
   if (!INDEX || INDEX.count < quads * 6) {

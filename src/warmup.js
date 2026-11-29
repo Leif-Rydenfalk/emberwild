@@ -36,6 +36,17 @@ export function warmShaders(game) {
   const sm = new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true }), sp = new THREE.Sprite(sm); sp.position.copy(at); warm.add(sp);
   const pm = new THREE.PointsMaterial({ size: 1, vertexColors: true, transparent: true }), pts = new THREE.Points(geo, pm); pts.position.copy(at); warm.add(pts);
   const lm = new THREE.LineBasicMaterial({ transparent: true }), ln = new THREE.LineSegments(geo, lm); ln.position.copy(at); warm.add(ln);
+  // every material already in the scene, visible or not (three's compile only walks visible objects, and the leaf /
+  // grass fields, birds, rain, halos and far-ring stand-ins start hidden), plus the far ring / castle variants
+  // (src/lod/fardraw.js, made lazily): their first use was a 1-3 s frame on Leif's M1 (v0.53.52 render spikes)
+  const proxied = new Set();
+  const proxy = (m, o) => {
+    if (!m || proxied.has(m) || !(m.isShaderMaterial || m.isMaterial)) return; proxied.add(m);
+    const x = o?.isInstancedMesh ? new THREE.InstancedMesh(geo, m, 1) : o?.isPoints ? new THREE.Points(geo, m) : o?.isLine ? new THREE.LineSegments(geo, m) : o?.isSprite ? new THREE.Sprite(m) : new THREE.Mesh(geo, m);
+    x.position.copy(at); x.frustumCulled = false; warm.add(x);
+  };
+  try { scene.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) for (const m of [].concat(o.material || [])) proxy(m, o); }); } catch (e) { console.warn('EW-warmup scene', e); }
+  try { const M = game.lod?.fdraw?.mats?.(); if (M) for (const set of Object.values(M)) for (const m of Object.values(set)) proxy(m, null); } catch (e) { console.warn('EW-warmup far', e); }
   const prev = renderer.getRenderTarget();
   let n = 0;
   try {
@@ -51,6 +62,7 @@ export function warmShaders(game) {
   // kept alive on purpose: three frees a program when its last material is disposed, and the real ones come later
   KEEP.push(warm, geo, mats, sm, pm, lm, tex);
   const ms = performance.now() - t0;
-  console.log('EW-warmup', mats.length + 3, 'materials,', n, 'compiled,', Math.round(ms), 'ms');
+  console.log('EW-warmup', mats.length + 3 + proxied.size, 'materials,', n, 'compiled,', Math.round(ms), 'ms');
+  game.stats_warm = { materials: mats.length + 3 + proxied.size, programs: n, ms: Math.round(ms) };
   return ms;
 }

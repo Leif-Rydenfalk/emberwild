@@ -1,5 +1,5 @@
-// Bird flocks: hundreds, sometimes thousands of birds (Leif 2026-11-29), simulated as boids in a worker
-// (src/flocksim.js) and drawn in one instanced draw. Owned by src/creatures.js (its mesh is a child of the
+// Bird flocks: hundreds, sometimes thousands of birds (Leif 2026-11-29), simulated as boids on the GPU (src/gpuflock.js:
+// tens of thousands, nothing read back) or, without float render targets, in a worker (src/flocksim.js), and drawn in one instanced draw. Owned by src/creatures.js (its mesh is a child of the
 // creatures mesh, so it shows and hides with it).
 //   ecology (here, every 2 s): which flocks appear where, by biome, time of day, weather and the place's mood
 //     starlings   murmurations of 300-1000 (rarely 1500-3000) swirling at dusk over open land and water, a hawk

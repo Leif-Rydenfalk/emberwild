@@ -33,7 +33,7 @@ import { FolkLife } from './audio/folk.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 import { buildTape, TAPE } from './audio/tape.js';
-import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
+import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, renderFarSteps, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
 import { blast } from './audio/sfx.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
@@ -753,15 +753,25 @@ export class Audio {
     const t = this.ctx.currentTime, key = farKey(echoes, tail);
     this.farOut.gain.setTargetAtTime(this.underWater ? 0.35 : 1, t, 0.2);
     if (key === this.farKey || t - this.farAt < 0.6) return;
-    const swap = () => {
+    const swap = (ready) => {
       if (!this.ctx) return;
-      const ir = renderFar(this.ctx, echoes, tail), tt = this.ctx.currentTime;
+      const ir = ready || renderFar(this.ctx, echoes, tail), tt = this.ctx.currentTime;
       const [conv, on, off] = this.farSlot ? [this.farA, this.fA, this.fB] : [this.farB, this.fB, this.fA];
       conv.buffer = ir; this.farSlot = !this.farSlot; this.farKey = key; this.farIR = ir;
       on.gain.setTargetAtTime(1, tt + 0.03, 0.25); off.gain.setTargetAtTime(0.0001, tt + 0.03, 0.25);   // a smooth walk from one place into the next
     };
     this.farAt = t; this.farKey = key;
-    if (typeof game.idle === 'function' && !this._farSync) game.idle(() => { this._farSync = true; try { swap(); } finally { this._farSync = false; } }, 'audio-far'); else swap();
+    // built in idle time, ~3 ms a step (renderFarSteps), never in one piece on the tick; a newer place abandons it
+    if (typeof game.idle === 'function') {
+      const it = renderFarSteps(this.ctx, echoes, tail), tok = this._farTok = (this._farTok || 0) + 1;
+      const step = () => {
+        if (tok !== this._farTok || !this.ctx) return;
+        const t0 = performance.now();
+        for (;;) { const r = it.next(); if (r.done) { swap(r.value); return; } if (performance.now() - t0 > 3) break; }
+        game.idle(step, 'audio-far');
+      };
+      game.idle(step, 'audio-far');
+    } else swap();
   }
   // a blast pushes the world back for a moment (Leif: "make the creeper explosion louder"): the beds and the music dip
   // by k (0..1: how near and how big), the blast itself is not ducked; back over ~1.5 s

@@ -106,3 +106,48 @@ test('the flood is cheap (typed arrays): under 15 ms for the whole box even on a
   for (let i = 0; i < 5; i++) { const t = performance.now(); look(8, 4 * 16 + 8 + (i % 2) * 16, 8, 60, 20, 8); worst = Math.max(worst, performance.now() - t); }
   assert.ok(worst < 15, 'flood ' + worst.toFixed(1) + ' ms');
 });
+
+// Leif 2026-11-29: "sometimes it decides to make the chunk I'm in invisible". Whatever the connectivity says, the camera's
+// own section and its 26 neighbours are drawn (on a section edge or corner, or with the eye inside a block, the face flood
+// alone never entered the diagonal ones), and the region buffer holding the camera is never frustum-culled.
+test('camera on section / region boundaries or inside solid rock: its section and all 26 neighbours stay visible', () => {
+  const spots = [[8, 2 * 16 + 8, 8], [16, 32, 16], [64, 64, 64], [63.999, 47.999, 0], [0, 32, 0], [-0.001, 2 * 16 + 0.5, 15.999]];
+  // the eye buried in rock: every section round it solid (no face pairs) - the face flood alone reaches only the 6 faces
+  const saved = new Map();
+  for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const c = world.cols.get(world.key(a, b)); saved.set(c, c.conn); c.conn = new Map(SENT.map(cy => [cy, 0])); }
+  try { check([[8, 2 * 16 + 8, 8], [16, 32, 16], [0.001, 47.999, 15.999]]); } finally { for (const [c, m] of saved) c.conn = m; }
+  check(spots);
+});
+function check(spots) {
+  for (const [x, y, z] of spots) for (const dir of [[1, 0, 0], [-1, 0, 0], [0, 1, 0.01], [0, -1, 0.01], [0, 0, 1], [0.3, -0.5, -1]]) {
+    look(x, y, z, x + dir[0] * 50, y + dir[1] * 50, z + dir[2] * 50);
+    const cx = Math.floor(x / 16), cy = Math.floor(y / 16), cz = Math.floor(z / 16);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) {
+      const y2 = cy + c; if (y2 < 0 || y2 > 5) continue;
+      assert.ok(world.visAt(cx + a, cz + b, y2), `section ${cx + a},${cz + b},${y2} visible from ${x},${y},${z}`);
+    }
+  }
+}
+
+test('a region buffer always holds its vertices inside its bounding sphere: the region the camera is in is never frustum-culled', () => {
+  look(8, 4 * 16 + 8, 8, 60, 20, 8);
+  const members = [[0, 0], [1, 0], [0, 1], [1, 1], [3, 3]];
+  const r = reply(members);
+  // vertices spread to the far corners of every section (0..16 on each axis): the worst case for the bounds
+  const P = r.mesh.opaque.pos; for (let i = 0; i < P.length; i += 3) { const k = i / 3; P[i] = (k & 1) * 16; P[i + 1] = ((k >> 1) & 1) * 16 + Math.floor(k / 4) % 6 * 16; P[i + 2] = ((k >> 2) & 1) * 16; }
+  world.doSwap({ m: r, c: world.cols.get(world.key(0, 0)), vols: {} });
+  const fr = new THREE.Frustum(), m4 = new THREE.Matrix4();
+  for (const g of world.groups.values()) for (const part in g.pools) {
+    const geo = g.pools[part].geo, s = geo.boundingSphere, A = geo.attributes.position.array, v = new THREE.Vector3();
+    for (let i = 0; i < g.pools[part].hi * 3; i += 3) { v.set(A[i], A[i + 1], A[i + 2]); assert.ok(s.containsPoint(v), 'vertex inside the bounds'); }
+    const mesh = g.meshes.find(m => m.geometry === geo); if (!mesh) continue;
+    mesh.updateMatrixWorld(true);
+    // the camera anywhere inside the region (corners and faces included), looking any way: the mesh passes the frustum test
+    for (const f of [[0.001, 0.001, 0.001], [0.5, 0.5, 0.5], [0.999, 0.999, 0.999], [0, 0.5, 1]]) for (const d of [[1, 0, 0], [-1, 0, 0], [0, 1, 0.01], [0, -1, 0.01], [0, 0, -1]]) {
+      const p = [g.ox + f[0] * 64, g.oy + f[1] * 64, g.oz + f[2] * 64];
+      camera.position.set(...p); camera.lookAt(p[0] + d[0], p[1] + d[1], p[2] + d[2]); camera.updateMatrixWorld(true);
+      fr.setFromProjectionMatrix(m4.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      assert.ok(fr.intersectsObject(mesh), `region ${g.key} drawn with the camera inside it at ${p}`);
+    }
+  }
+});

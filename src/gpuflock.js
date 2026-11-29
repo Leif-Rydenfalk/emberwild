@@ -23,7 +23,7 @@
 // Profile: gpu.prof (GPU ms per pass by EXT_disjoint_timer_query_webgl2, main-thread ms), gpu.bench(n) in a page.
 // Fallback: no float render targets (or no WebGL2) -> src/flocksim.js in a worker, as before.
 import * as THREE from '../vendor/three.module.js';
-import { SP } from './flocksim.js';
+import { SP, FLOCK_SIM, FRAME, unpackW } from './flocksim.js';
 
 export const GSLOTS = 32, TW = 256, CS = 3, GW = 256, GH = 128, NS = 4, HMN = 128, HMS = 4, CH = 128, NPER = 16;
 export const MODE = { wander: 0, murmur: 1, circle: 2, bat: 3, perch: 4, flit: 5, leave: 6, cross: 7, free: 8 };
@@ -674,7 +674,7 @@ export class GpuFlocks {
     if (e.rot) U.rotU.value.set(e.rot[0], e.rot[1], e.rot[2], 1); else U.rotU.value.set(0, 0, 0, 0);
     const hk = [-1, -1, -1, -1]; let nh = 0; for (const f of this.slots) if (f && f.sp === SP.hawk && nh < 4) hk[nh++] = f.grp.start;
     U.hawkI.value.set(...hk);
-    U.dt.value = Math.min(0.05, dt); U.rain.value = rain; U.cam.value.set(cam.x, cam.y, cam.z);
+    U.dt.value = Math.min(0.1, dt);   // as the worker U.rain.value = rain; U.cam.value.set(cam.x, cam.y, cam.z);
     U.S0.value = src.textures[0]; U.S1.value = src.textures[1]; U.S2.value = src.textures[2]; U.S3.value = src.textures[3];
     if (hi > 0 || sp) {
       this.qBegin('sim'); this.pass(dst, this.mSim, rows, this.TH); this.qEnd();
@@ -708,6 +708,38 @@ export class GpuFlocks {
     const s = (performance.now() - m0) / 1000; return { fps: Math.round(fr / s), frameMs: +(s * 1000 / fr).toFixed(2), mainMs: +(main / fr).toFixed(3) };
   }
   memMB() { const st = 2 * 4 * TW * this.TH * 16, grid = NS * GW * GH * (16 + 4), small = (CH * 2 + 2) * GSLOTS * 16 + (8 + NPER) * GSLOTS * 16 + HMN * HMN * 16, pts = TW * this.TH * 12; return (st + grid + small + pts) / 1048576; }
+  // the same murmuration stepped on the GPU and in the worker sim (inline), high above the ground, compared by the
+  // flock's shape over time: alive, rms radius, aspect range (shape change), banked and gliding shares, speed.
+  // Test / debug only: it reads the GPU state back (never done in the frame loop) and pauses the ecology meanwhile.
+  parity(n = 1500, steps = 300, dt = 1 / 30) {
+    const cam = this.game.camera.position.clone(), o = { sp: SP.starling, n, x: cam.x, y: cam.y + 150, z: cam.z, spread: 14, mode: 'murmur', swirl: 25, life: 900, hd: 0 };
+    const B = this.game.creatures?.birds, keepT = B ? B.spawnT : 0; if (B) B.spawnT = 1e9;
+    const saved = this.slots.map((f) => f); for (const f of saved) if (f) this.release(f);
+    for (let k = 0; k < 5; k++) this.step(dt, cam, 0);   // the released flocks die, their slots cool down
+    const f = this.spawn(o); const stats = (P, V, W, m) => {   // P, V: xyz arrays; W: [bank, gait] per bird
+      let cx = 0, cz = 0, sp = 0; for (let i = 0; i < m; i++) { cx += P[i * 3]; cz += P[i * 3 + 2]; sp += Math.hypot(V[i * 3], V[i * 3 + 1], V[i * 3 + 2]); } cx /= m; cz /= m;
+      let xx = 0, zz = 0, xz = 0, rr = 0, bank = 0, glide = 0;
+      for (let i = 0; i < m; i++) { const dx = P[i * 3] - cx, dz = P[i * 3 + 2] - cz; xx += dx * dx; zz += dz * dz; xz += dx * dz; rr += dx * dx + dz * dz; if (Math.abs(W[i * 2]) > 0.5) bank++; if (W[i * 2 + 1] === 1) glide++; }
+      const tr = (xx + zz) / m, det = (xx * zz - xz * xz) / m / m, e = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+      return { n: m, rr: Math.sqrt(rr / m), aspect: Math.sqrt((tr / 2 + e) / Math.max(1e-3, tr / 2 - e)), bank: bank / m, glide: glide / m, speed: sp / m };
+    };
+    const gpuS = () => { const r = this.readBack(), P = [], V = [], W = []; for (let i = 0; i < r.n; i++) { if (r.s0[i * 4 + 3] % 4 < 0.5) continue; P.push(r.s0[i * 4], r.s0[i * 4 + 1], r.s0[i * 4 + 2]); V.push(r.s1[i * 4], r.s1[i * 4 + 1], r.s1[i * 4 + 2]); W.push(r.s2[i * 4 + 1], r.s3[i * 4]); } return stats(P, V, W, P.length / 3); };
+    let last = null; const port = { onmessage: null, postMessage: (m) => { last = m; } }; FLOCK_SIM(port);
+    const post = (m) => port.onmessage({ data: m }); post({ t: 'init', max: n + 16 }); post({ t: 'spawn', f: o });
+    let buf = new ArrayBuffer((n + 16) * FRAME * 4);
+    const cpuS = () => { const a = new Float32Array(buf), P = [], V = [], W = []; for (let i = 0; i < last.n; i++) { const b = i * 8, w = unpackW(a[b + 7]); P.push(a[b], a[b + 1], a[b + 2]); V.push(a[b + 4], a[b + 5], a[b + 6]); W.push(w.bank, w.gait); } return stats(P, V, W, last.n); };
+    const rows = [];
+    for (let k = 1; k <= steps; k++) {
+      this.step(dt, cam, 0); post({ t: 'step', dt, cam: [cam.x, cam.y, cam.z], rain: 0, buf }); buf = last.buf;
+      if (k % 30 === 0) rows.push({ t: +(k * dt).toFixed(1), gpu: gpuS(), cpu: cpuS() });
+    }
+    if (f && this.slots[f.slot] === f) this.release(f);
+    if (B) B.spawnT = keepT;
+    const agg = (side, key) => rows.map((r) => r[side][key]);
+    const sum = {};
+    for (const side of ['gpu', 'cpu']) { const a = agg(side, 'aspect'); sum[side] = { n: rows.at(-1)[side].n, rr: +(agg(side, 'rr').reduce((x, y) => x + y) / rows.length).toFixed(1), aspectRange: +(Math.max(...a) / Math.min(...a)).toFixed(2), bank: +(agg(side, 'bank').reduce((x, y) => x + y) / rows.length).toFixed(3), glide: +(agg(side, 'glide').reduce((x, y) => x + y) / rows.length).toFixed(3), speed: +(agg(side, 'speed').reduce((x, y) => x + y) / rows.length).toFixed(2) }; }
+    return { sum, rows };
+  }
   // test / debug only (never in the frame loop): the live birds' state, read back
   readBack() {
     const r = this.renderer, gl = this.gl, rt = this.st[this.cur], n = this.alloc.hi, rows = Math.max(1, Math.ceil(n / TW)), out = [], prev = r.getRenderTarget();

@@ -52,8 +52,12 @@ const BIOME_TINT = {
   ash_field: [0.52, 0.50, 0.42], blighted_woods: [0.50, 0.48, 0.34],
 };
 const cl01 = v => v < 0 ? 0 : v > 1 ? 1 : v, mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
-function pointTint(gen, x, z) {
-  const c = gen.col(x, z), bd = BIOMES[c.biome], b = bd?.name;
+function pointTint(gen, x, z) { return tintOfCol(gen.col(x, z)); }
+const tintMemo = new Map();
+function tintOfCol(c) {
+  const bd = BIOMES[c.biome], b = bd?.name;
+  const plain = !(c.magic > 0) && !(c.blight > 0) && BIOME_TINT[b];
+  if (plain) { let t = tintMemo.get(c.biome); if (!t) { t = [0, 1, 2].map(i => Math.max(0.05, LUSH[i] + (BIOME_TINT[b][i] - LUSH[i]) * 1.15) / LUSH[i]); tintMemo.set(c.biome, t); } return t; }
   let col = BIOME_TINT[b] || bd?.grass || (() => { const t = cl01(((c.T ?? 0) + 0.6) / 1.2), h = cl01(((c.Hm ?? 0) + 0.5) / 1.0); return mixc(mixc(COLD, LUSH, cl01(t * 1.6)), DRY, (1 - h) * cl01((t - 0.5) * 2) * 0.85); })();
   if (c.magic > 0) col = mixc(col, MAGIC, cl01(c.magic) * 0.12);
   if (c.blight > 0) col = mixc(col, c.war ? ASH : BLIGHT, cl01(c.blight) * 0.8);
@@ -102,9 +106,8 @@ function ids() {
   IDS = { n: BLOCKS.length, leafy, log, skip, emit, water: B.water ?? -1 };
   return IDS;
 }
-function sampleCol(gen, x, z, slopeOf) {
-  const c = gen.col(x, z), h = c.h, bio = BG.PARENT[c.biome];
-  const slope = slopeOf(c);
+function sampleCol(gen, x, z, c, slope) {
+  const h = c.h, bio = BG.PARENT[c.biome];
   let top = c.imp >= 0.5 && c.impTop ? c.impTop : gen._surface(c, Math.round(slope));
   if (TP.aspectSnow && c.water < 0 && top !== B.stone && top !== B.snow_block && h > 212 + c.T * 45) {
     const gz = gen.col(x, z + 1).h - gen.col(x, z - 1).h;
@@ -129,22 +132,30 @@ export function* sectionSteps(gen, x0, z0, size, opts = {}) {
   const t0 = performance.now(), I = ids();
   const c = size / SN, L = levelOf(size), GG = G * G;
   const realTrees = !!opts.trees && c <= 8 && typeof gen.flora?.treesIn === 'function';
-  // 1. the ground: per cell its sub-samples (all 4 block columns at c = 2, the 2 x 2 sub-cell centres beyond)
-  const H = new Int16Array(GG), W = new Int16Array(GG), WI = new Uint8Array(GG), rep = new Array(GG), rgbT = new Float32Array(GG * 3);
-  const subs = c === 2 ? [[0, 0], [1, 0], [0, 1], [1, 1]] : [[c / 4, c / 4], [3 * c / 4, c / 4], [c / 4, 3 * c / 4], [3 * c / 4, 3 * c / 4]];
-  const sp = c === 2 ? 1 : c / 2;
+  // 1. the ground: per cell its sub-samples (all 4 block columns at c = 2, the 2 x 2 sub-cell centres beyond), one
+  // grid of generator columns for the whole section (each column computed once; slopes from the grid neighbours)
+  const H = new Int16Array(GG), W = new Int16Array(GG), WI = new Uint8Array(GG), rep = new Array(GG), rgbT = new Float32Array(GG * 3), tintC = new Float32Array(GG * 3);
+  const SG = 2 * G, sp = c / 2, so = c === 2 ? 0 : c / 4, sx0 = x0 - SA * c + so, sz0 = z0 - SA * c + so;
+  const cols = new Array(SG * SG);
+  for (let sj = 0; sj < SG; sj++) { for (let si = 0; si < SG; si++) cols[sj * SG + si] = gen.col(Math.floor(sx0 + si * sp), Math.floor(sz0 + sj * sp)); if ((sj & 7) === 7) yield; }
+  const slopeAt = (si, sj) => {
+    const q = cols[sj * SG + si];
+    if (c === 2) return gen._slope(q.x, q.z, q.h);
+    const a = cols[sj * SG + (si < SG - 1 ? si + 1 : si - 1)].h, b = cols[(sj < SG - 1 ? sj + 1 : sj - 1) * SG + si].h;
+    return Math.max(Math.abs(a - q.h), Math.abs(b - q.h)) / sp;
+  };
   const peakK = L >= 5 ? Math.min(0.75, (L - 4) * 0.22) : 0;
   const tmp = [0, 0, 0], q4 = new Array(4);
   for (let j = 0; j < G; j++) {
     for (let i = 0; i < G; i++) {
-      const cx = x0 + (i - SA) * c, cz = z0 + (j - SA) * c, k = j * G + i;
-      // slope at a sub-sample: the generator's own at c = 2 (its 4 neighbours), else the sub-sample spacing's gradient
-      for (let s = 0; s < 4; s++) {
-        const sx = Math.floor(cx + subs[s][0]), sz = Math.floor(cz + subs[s][1]);
-        q4[s] = sampleCol(gen, sx, sz, c === 2 ? (q) => gen._slope(sx, sz, q.h) : (q) => {
-          const a = gen.col(sx + sp, sz).h, b = gen.col(sx, sz + sp).h; return Math.max(Math.abs(a - q.h), Math.abs(b - q.h)) / sp;
-        });
+      const k = j * G + i;
+      let tr = 0, tg = 0, tb = 0;
+      for (let s2 = 0; s2 < 4; s2++) {
+        const si = 2 * i + (s2 & 1), sj = 2 * j + (s2 >> 1), col = cols[sj * SG + si];
+        q4[s2] = sampleCol(gen, col.x, col.z, col, slopeAt(si, sj));
+        if (c >= 8) { const t = tintOfCol(col); tr += t[0]; tg += t[1]; tb += t[2]; }
       }
+      if (c >= 8) { tintC[k * 3] = tr / 4; tintC[k * 3 + 1] = tg / 4; tintC[k * 3 + 2] = tb / 4; }
       let hs = 0, hm = -1e9, nw = 0, wl = 0, ice = 0, wh = 0;
       for (const q of q4) { hs += q.h; if (q.h > hm) hm = q.h; if (q.wet) { nw++; wl += q.water; wh += q.h; if (q.ice) ice++; } }
       let h = hs / 4;
@@ -162,7 +173,7 @@ export function* sectionSteps(gen, x0, z0, size, opts = {}) {
       }
       rep[k] = best; if (n) { rgbT[k * 3] = r / n; rgbT[k * 3 + 1] = g / n; rgbT[k * 3 + 2] = b / n; } else tileCol(best.top, false, tmp), rgbT.set(tmp, k * 3);
     }
-    if ((j & 3) === 3) yield;
+    if ((j & 7) === 7) yield;
   }
   // cells of 4+ blocks: a dry cell with 3-4 wet neighbours is a sub-cell feature (a sea stack, an islet, a pier of
   // rock); at cell size it would be a fat pillar out of the water, so it turns to water like its surroundings
@@ -223,11 +234,11 @@ export function* sectionSteps(gen, x0, z0, size, opts = {}) {
       off[k] = sy0.length;
       // lowest visible block: the lowest neighbour top (every cliff face exists), skirts at the section border
       let lo = h;
-      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const ni = i + a, nj = j + b; if (ni >= 0 && nj >= 0 && ni < G && nj < G) lo = Math.min(lo, H[nj * G + ni]); }
+      if (i > 0) lo = Math.min(lo, H[k - 1]); if (i < G - 1) lo = Math.min(lo, H[k + 1]); if (j > 0) lo = Math.min(lo, H[k - G]); if (j < G - 1) lo = Math.min(lo, H[k + G]);
       const border = i <= SA || j <= SA || i >= G - 1 - SA || j >= G - 1 - SA;
       if (border) lo -= 2 * c + 4;
       lo = Math.max(0, Math.min(lo, h) - 1);
-      const tint = tintAt(gen, cx, cz, c);
+      const tint = c >= 8 ? [tintC[k * 3], tintC[k * 3 + 1], tintC[k * 3 + 2]] : tintAt(gen, cx, cz, c);   // up to 4-block cells the chunk's own 16-block lattice blend (seamless against the ring)
       const shade = () => {};   // the macro variation is the shader's (world position, as the chunk shader): equal blocks merge
       const tinted = (id, side, o, base) => { if (base) { o[0] = base[0]; o[1] = base[1]; o[2] = base[2]; } else tileCol(id, side, o); const tk = tintKind(id, side); if (tk === 1 || tk === 2) { o[0] *= tint[0]; o[1] *= tint[1]; o[2] *= tint[2]; } shade(o); return o; };
       const emi = (id) => I.emit[id] || 0;
@@ -259,7 +270,8 @@ export function* sectionSteps(gen, x0, z0, size, opts = {}) {
       if (W[k] >= 0) {
         if (WI[k]) { const ic = tileCol(B.ice ?? B.packed_ice, false, [0, 0, 0]); add(yTop + 1, W[k], pack(ic[0], ic[1], ic[2]), pack(ic[0], ic[1], ic[2]), K_SOLID, 0); }
         else {
-          let wt = [1, 1, 1]; try { const a = gen.biomeAirAt?.(0, Math.floor(cx), Math.floor(cz))?.water; if (a) wt = [0.3 + 0.7 * a[0] / 0.247, 0.3 + 0.7 * a[1] / 0.463, 0.3 + 0.7 * a[2] / 0.894]; } catch { /* default water */ }
+          let wt = waterMemo.get(q.c.biome);
+          if (!wt) { wt = [1, 1, 1]; try { const a = gen.biomeAirAt?.(0, Math.floor(cx), Math.floor(cz))?.water; if (a) wt = [0.3 + 0.7 * a[0] / 0.247, 0.3 + 0.7 * a[1] / 0.463, 0.3 + 0.7 * a[2] / 0.894]; } catch { /* default water */ } waterMemo.set(q.c.biome, wt); }
           add(yTop + 1, W[k], pack(wt[0] * 0.5, wt[1] * 0.5, wt[2] * 0.5), pack(Math.min(1, (W[k] - yTop) / 40), 0, 0), K_WATER, 0);
         }
       } else if (realTrees) {
@@ -345,7 +357,7 @@ export function sectionData(gen, x0, z0, size, opts) { const it = sectionSteps(g
 export const sectionBuffers = (s) => [s.cnt, s.off, s.y0, s.y1, s.ct, s.cs, s.kd, s.em].map(a => a.buffer).concat(s.lights ? [s.lights.buffer] : []);
 
 // a biome's dominant leaves / log block (the families its forest profile draws from), for the canopy layer
-const leafMemo = new Map(), logMemo = new Map();
+const leafMemo = new Map(), logMemo = new Map(), waterMemo = new Map();
 function leavesOf(gen, kind, x, z) {
   let v = leafMemo.get(kind);
   if (v === undefined) {

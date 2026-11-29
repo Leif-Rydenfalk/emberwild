@@ -288,7 +288,12 @@ export class Entities {
     const g = this.game, p = g.player, w = g.world;
     const day = g.daylight > 0.5;
     FX_CTX.game = g;
+    // per-type cost (frame-rate builder 2026-11-29): each entity's time goes to tickBy 'ent:<type>' (perf samples, the F3
+    // spike log), so a spiking kind of entity shows by name
+    const TB = g.tickBy ||= { n: 0 }; let lastE = null, lastT = performance.now();
+    const charge = (now) => { if (lastE) { const k = 'ent:' + (lastE.type || '?'); TB[k] = (TB[k] || 0) + now - lastT; } };
     for (const e of [...this.list]) {
+      { const now = performance.now(); charge(now); lastE = e; lastT = now; }
       e.prev.copy(e.pos);
       if (e.dead) { if (++e.dead > 20) this.remove(e); continue; }
       if (e.hurt > 0) e.hurt--;
@@ -398,8 +403,14 @@ export class Entities {
       e.inW = inW; e.climb = def.climbs && (r.hitX || r.hitZ) && !r.onGround ? 4 : Math.max(0, (e.climb || 0) - 1);
       if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
     }
+    charge(performance.now()); lastE = null;
+    let tq = performance.now();
     for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }
-    this.tickProjectiles(); this.tickDrops(); this.spawning();
+    { const t = performance.now(); TB['ent.vehicles'] = (TB['ent.vehicles'] || 0) + t - tq; tq = t; }
+    this.tickProjectiles(); this.tickDrops();
+    { const t = performance.now(); TB['ent.drops'] = (TB['ent.drops'] || 0) + t - tq; tq = t; }
+    this.spawning();
+    TB['ent.spawning'] = (TB['ent.spawning'] || 0) + performance.now() - tq;
   }
   inWater(e) { return fluidOf(BLOCKS[this.game.world.get(e.pos.x, e.pos.y + 0.4, e.pos.z)]) === 'water'; }
 
