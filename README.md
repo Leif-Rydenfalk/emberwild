@@ -55,10 +55,11 @@ A fixed, reusable set of named scenes for comparing renderer versions (Leif 2026
 
 What players actually see, from their own machine, with the frame data (Leif 2026-11-29: "yes send screenshots, of course; always approve").
 - Automatic: one 960 px WebP (JPEG on Safari) per perf sample (every 10 s) and per frame spike over 100 ms (at most once a minute), grabbed right after the draw and encoded asynchronously; Options "Send Screenshots" (on in the dev build) turns them off; automated browsers (debshot) never send them on their own.
-- F8: one screenshot. Ctrl+B (or Ctrl+Shift+B), or Report in the pause menu (touch): the Report panel: thumbnail, what's wrong, tags (bug, rendering, performance, sound, gameplay, idea), Send (screenshot + text + tags + settings, last perf sample, recent spikes and console errors) or Screenshot only.
-- Server: `POST /api/shot` and `POST /api/report` (meta JSON line + "\n" + image, 600 KB cap, 12 shots / 6 reports a minute per client) store into `saves/shots/` and `saves/reports/` (`YYYY-MM-DD/<HHMMSS-ms>-<ver>-<browser>.webp` + `.json`, `index.jsonl`); `GET /api/shots?n=`, `GET /api/reports?n=`.
+- F8: one screenshot. Ctrl+B (or Ctrl+Shift+B), or Report in the pause menu (touch): the Report panel: thumbnail, what's wrong, tags (bug, rendering, performance, sound, gameplay, idea), Send (screenshot + text + tags + settings, last perf sample, recent spikes and console errors, plus the repro dump) or Screenshot only.
+- Repro dump (src/shots.js `dump()`, taken in the same task as the reported frame, gzip): seed, world, mode, GEN_VERSION, build, settings version, weather (state, shown amounts, clock), exact pose and camera, GPU string + WebGL limits + extensions, memory (JS heap, renderer.info, block data, pools), every column/section within 3 columns (held / sent / meshed / visible / culled / fading, light slot, pool ranges, stand-ins, overrides), LOD tiles within 384 blocks, a 64^3 block snapshot (RLE) + the player's edits within 4 columns, block entities, mobs and drops near, inventory, effects, systems' saves, the full perf sample, 30 s of frame times, the spike log, the last 200 console lines. Typical size 10-100 KB gzip. Automatic shots carry `ctx` (seed, build, GPU, memory, section summary).
+- Server: `POST /api/shot` and `POST /api/report` (meta JSON line + "\n" + image, 600 KB cap for shots, 4 MB for reports, whose meta starts `{"dumpBytes":N` with the dump in the last N bytes -> `<name>.dump.json.gz`; 12 shots / 6 reports a minute per client) store into `saves/shots/` and `saves/reports/` (`YYYY-MM-DD/<HHMMSS-ms>-<ver>-<browser>.webp` + `.json`, `index.jsonl`); `GET /api/shots?n=`, `GET /api/reports?n=`.
 - Gallery: https://play.ce-net.com/shots-live/ and https://play.ce-net.com:8443/shots-live/ (newest first, report text on top).
-- Builders: `node tools/lastshots.mjs [n]` copies the newest shots to `$TMPDIR/ew-lastshots`; `node tools/lastshots.mjs --reports` lists new reports (text, tags, errors, spikes) and copies them to `$TMPDIR/ew-reports`.
+- Builders: `node tools/lastshots.mjs [n]` copies the newest shots to `$TMPDIR/ew-lastshots`; `node tools/lastshots.mjs --reports` lists new reports (text, tags, errors, spikes, and a compact dump summary) and copies them with their dumps to `$TMPDIR/ew-reports`; `node tools/replay-report.mjs <report.json|latest> [--shot]` rebuilds the report on debian (same seed, mode, realm, pose, time, weather, settings, canvas size, the snapshot blocks, edits, inventory, mobs; GEN_VERSION checked) and writes `compare.jpg` (player | replay).
 
 ## Look (art direction, 2026-11-29)
 
@@ -244,7 +245,16 @@ One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, p
 - **Tick spikes:**
   - The far calls (audio/far.js) scan their 6 km structure box a sixteenth per tick; the whole box in one tick was a 221 ms spike on Leif's M1.
   - Drops lying still on the ground move one tick in ten; piles of drops cost up to 107 ms a tick.
+  - The settling pass over freshly loaded sections (systems/parity/support.js) handles 4 rows at a time and resumes on the next tick. A whole section full of unsupported blocks to pop was a 133 ms tick.
+- **Horizon occlusion** (src/lod/horizon.js, test/horizon.test.mjs). LOD worker 0 builds a table of the ground's horizon around the eye from the generator's exact heights: 512 azimuth bins x 91 distances to 2.4 km, each 8-block cell taken at its lowest corner minus 3 blocks. It takes about 140 ms of that worker, at most twice a second, and only after the eye has moved 3 blocks. Ring patches, 1:1 far sites and LOD tiles whose whole box lies under it are not drawn.
+  - The test is conservative for any eye within 6 blocks of where the table was made, and the brute-force sight-line test checks that. Beyond that radius nothing is hidden until the next table lands.
+  - It is never used with the eye under the ground. A tunnel or arch right through a ridge could show a sliver of what the ridge hides.
+  - `?horizon=0` turns it off.
+- **Sealed caves draw nothing far.** When the visibility flood reaches neither the top nor the sides of the loaded box, the eye is in a sealed cave or room. The LOD pass is then skipped entirely: terrain, ring, far castles. Leif, in a cave: "how is this basically empty and laggy?" at 4.6 M triangles and 10 fps. Any opening counts as open (test/cull.test.mjs).
+- **Bloom: subtle HDR** (Leif: "bloom looks bad; make it HDR and less noticeable"). Only light more than 2.2x white after exposure glows (was 1.0), at 0.35 strength (was 0.5). The tight levels that put a halo on every lit edge weigh 0.22 / 0.38 (was 0.7 / 0.65), and the wide soft ones carry the glow.
 - **Draw order.** Opaque meshes are already drawn front to back within each material: three sorts by material, then by the depth of the bounding-sphere centre, and the ring and region pools share a few materials.
+
+**Measured on Leif's M1 (v0.53.59, 17:46-17:53).** 3-6.8 M triangles, 1-5.5 fps. Streaming is healthy again: 400-500 chunk columns shown at rd 12, against about 190 while the workers were starving. With the full ring of 3.2 M quads, the M1 is GPU-bound at 2880 x 1556 with 4x MSAA. Horizon occlusion, the enclosed-cave skip and the compact ring vertices reach Leif with the publish after v0.53.60 (or with it, if they were in the tree at about 17:45); their effect on his numbers is not measured yet.
 
 **Measured (debian, seed 7, standing on the surface):**
 
@@ -255,23 +265,52 @@ One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, p
 **Next:**
 
 - Far ring GPU memory: still the biggest single holder after the compact format; see whether patches deep under loaded chunks can be dropped instead of only hidden.
-- Horizon occlusion for ring patches, castles and LOD tiles behind hills, built from exact ground heights (on Apple GPUs this saves vertex work; hidden fragments are removed in the tile).
+- Measure the horizon occlusion on the M1 (lod stats `hzQuads`, `hzTiles`); stretch the eye radius while flying fast.
 - Leaf crowns past a few hundred blocks drawn as one textured shell (an impostor with the same colour model and silhouette).
 - The moon's glow, the halo and the stars still read the cloud cover per screen pixel, not on the sky's pixel grid.
-- Spikes still open: tick:aura (up to 112 ms), main.randomTicks (105 ms), the LOD pump.
+- Spikes still open: tick:aura (up to 112 ms), main.randomTicks (105 ms), the LOD pump (up to 491 ms in one report).
 - A soak gate run after each step (`node tools/soak.mjs`).
 
 ## Backlog (paused 2026-11-27, v0.48.2 live)
 
 What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here while playing; nothing is being worked on until he says so.
 
-**Leif's Ctrl+B reports, 2026-11-29 (saves/reports/; reports sent before ~17:00 were lost to a 502 that is now fixed):**
-- 17:04-17:07, v0.53.58, around -560..-622,146,-543..-571 (5 reports, tagged rendering): near terrain broken: flat untextured green planes, white rectangles and static noise on the ground, black shards near the player, flat green cubes; 5.5-9.4 fps; worker 1 went silent and was replaced. With the rendering owner (suspect: atlas grown to 128 rows).
-- 17:19, v0.53.58, -826.9,157,-692.6 (rendering): screenshot only.
-- 17:20, v0.53.58, -816.8,143,-701.1: "bloom looks bad; make it HDR and less noticeable and distracting."
-- 17:20, v0.53.58, -822.5,142,-699.3: "how is this basically empty and laggy?" (10 fps in an almost empty view).
+**Leif's Ctrl+B reports, 2026-11-29.** Every report is a screenshot plus JSON with position, version and full state, on ops-1 under `saves/reports/2026-11-29/` (gallery: https://play.ce-net.com/shots-live/, list: `node tools/lastshots.mjs --reports --all`, replay: `node tools/replay-report.mjs <json>`). Reports sent before about 17:00 were lost to a 502, now fixed. Quotes are his words; the file is the stamp.
 
-**Leif's chat requests still open (2026-11-29), besides the paused feature list below:** one rendering owner; no graphics settings at all (automatic); pixel-art far terrain and pixelated clouds; more light/dark contrast, saturation and popping colours; leaves hidden behind leaves not drawn and far crowns simplified invisibly; ice rendering glitches; tree branches; Minecraft-style water splashes (in progress); classic Minecraft hand (done; arm looks orange in daylight); full-state bug reports with replay (in progress); scene template and reference recreation (in progress); README gallery incl. Ember Realm and Void Isles (in progress).
+*Performance direction (Leif's own design, top priority for the rendering owner):*
+- Render at lower resolution and present it as pixel art: where heavy detail turns into noise and aliasing, pixelate and average instead of anti-aliasing; the farther, the more pixelated (`173819-649`, `175302-496`).
+- Impostors: render distant castles, trees, mountains, paths and lights once from the real mesh and textures at real size into a sprite, run the pixel-art filter, draw the sprite and swap to geometry up close; re-render only when something changes, like the time of day (`174916-469`, `175009-488`, chat 2026-11-29).
+- Unplayably laggy everywhere: 5-9 fps on v0.53.58/59 (`170511-702` "so laggy", `171346-874`, `174806-830`).
+
+*Sky and style:*
+- Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
+- Apply the same pixelation to distant terrain (`173711-716`) and to the hand and held items (`173613-973`; the normal Minecraft hand holding the pickaxe was missing).
+- The ground is too busy to read ("my eyes can't comprehend what is going on"); night sky a little weird; too few lights from the castle; too little light contrast; the held apple glows with no light near (`175204-736`).
+- Bloom: make it HDR, less noticeable and distracting (`172011-122`).
+- Far castles: far too little LOD detail, too little light and contrast far away (`174806-830`, `174916-469`); castles don't look very good (`171346-874`).
+
+*Rendering bugs:*
+- Near terrain broken: flat green planes, white noise, black shards (`170406-395`, `170439-638`, `170511-702`, `170613-357`, `170700-095`).
+- Weird black spots (`174732-855`); an "ant war" of black and white specks in the distance (`173524-401`).
+- Water: white lines and incoherent waves; waves should be coherent and pixelated; the water should be transparent so you see the floor (`173950-601`, `174022-051`).
+- Paths sit on top of the ground instead of in it (`171521-994`).
+- Heavy aliasing and noise on red trees (`171422-003`) and from heavy detail (`173819-649`).
+- An empty view (a sealed cave) still laggy (`172039-870`; fixed: far pass skipped in sealed caves).
+- Unidentifiable burning material: wrong colours, not animated, no light, horrible texture (`174635-824`).
+
+*Foliage and nature (backlog after performance):*
+- Trees ugly near (`173308-800`), LOD trees very ugly (`173334-727`), ugly tree texture (`173922-239`).
+- Foliage grass is almost neon green; it should match the grass block and read as one thing (`174153-855`); it double-renders and collides with itself (`174228-905`); a grid "plantation" pattern, too coherent and the wrong colour; use leaves or something there (`174420-523`).
+- Grass should be everywhere, even on sand, especially next to water (`173922-239`); grass on roads more refined (`171346-874`).
+- Sugarcane far more detailed and realistic; flowers ugly (`173922-239`); more beautiful flower variations, all flowers in the foliage system (`174315-740`); vines more natural (`174500-580`).
+
+*Items and feel:*
+- The bucket in the inventory should animate and spill some water when you move and stop quickly; the inventory should feel alive and move with you (`173650-480`).
+
+*Lore (backlog):*
+- One bad ending: the evil forcing the moon down onto the earth, destroying it; that is what you fight against. The moon sometimes a cartoon half-moon shape, switching; in the lore: why, how, and which magic controls it. Different nights and many scenarios for the mood of this weird dark-fantasy world (`171346-874`).
+
+**Leif's chat requests still open (2026-11-29), besides the paused feature list below:** performance through pixel-art resolution and impostor sprites for distant structures, re-rendered only on change (see above); one rendering owner; no graphics settings at all (automatic); pixel-art far terrain and pixelated clouds; more light/dark contrast, saturation and popping colours; leaves hidden behind leaves not drawn and far crowns simplified invisibly; ice rendering glitches; tree branches; Minecraft-style water splashes (in progress); classic Minecraft hand (done; arm looks orange in daylight); full-state bug reports with replay (in progress); scene template and reference recreation (in progress); README gallery incl. Ember Realm and Void Isles (in progress).
 
 **Endgame and story (Leif, 2026-11-29, for later; rendering and playability come first):** "In Minecraft you win by killing a dragon. In our game, which starts off 1:1 like Minecraft, that is only a small step. In our game you create a kingdom and economy and take over the world, and have 1000 magic power and netherite blocks and emerald and gold, and create 10 beacons and a huge empire, and defeat all evil in the world by creating magical beacons and spells to ban all evil for good, together with an army of a million wizards and workers. It starts off slow at first and quiet: you don't notice anything different from Minecraft as you play, but the lore is there; and the more kingdoms you find, the more people look up to you for help, feel your power and give you emeralds and gifts so you help them against the more and more dangerous evil, and you raise armies and protect kingdoms, using Minecraft-vanilla-like systems."
 - Leif adds (2026-11-29): "I meant it when I said a million-wizard army; that should be easy with modern computers, across the kingdoms; your own scouts and maps and Minecraft-vanilla-like features to let you control the huge kingdoms and so many economies." So: armies and populations simulated at scale (GPU/worker simulation, aggregated far away, individuals near the player), scouts that explore and report, maps of your realm and kingdoms, vanilla-like control tools (banners, horns, maps, lecterns/war tables) to direct kingdoms and their economies.
