@@ -464,19 +464,29 @@ export const AuraSystem = system({
     if (!mobPool && typeof document !== 'undefined' || !mobPool && game.sessions) { mobPool = true; import('../entities.js').then(m => setPool('bestiary', () => Object.keys(m.MOBS || {}))).catch(() => {}); }   // the creatures a bestiary can describe
     if (game.events?.on && !slept.has(game.events)) { slept.add(game.events); game.events.on('sleep', () => onSleep(game)); onDeeds(game); }
     const ps = playersOf(game);
+    // its steps in the tick's budget telemetry (src/budget.js: 'aura.<step>' max per report)
+    const BG = game.budget; let tq = BG ? performance.now() : 0;
+    const lap = BG ? (k) => { const n = performance.now(); if (n - tq > 0.05) BG.rec('aura.' + k, n - tq, true); tq = n; } : () => {};
+    lap('setup');
     if (t % 10 === 0) for (const p of ps) if (p?.pos && p.onGround !== false) tread(life, p.pos.x, p.pos.z);
     if (t % 100 === 0) a.recover();
+    lap('recover');
     const rng = mulberry(((game.seed | 0) * 31 + t) >>> 0);
     if (t % 20 === 0) for (const p of ps) if (p?.pos && game.world?.dim !== 1) lifeStep(game.world, a, p.pos.x, p.pos.y, p.pos.z, rng, life, t, game.seed | 0);
+    lap('life');
     if (t % 40 === 7) bold(game, a, ps);
+    lap('bold');
     if (t % 200 === 113) chargeStep(game, a, ps);
     if (t % 200 === 157) mendStep(ps);
+    lap('charge+mend');
     if (t % 200 === 61) for (const p of ps) for (const st of [...(p.inv || []), ...(p.offhand || [])]) if (st && perishable(st.id)) { stamp(st, t); rotAway(st, t); }   // food in hand ages at the normal rate
     if (t % 10 === 0) {   // know the base before anyone crafts; a first scan of a new area is heavy, so it runs in idle time
       const warm = () => { for (const p of ps) if (p?.pos) baseMap.prewarm(game.world, p.pos.x, p.pos.y, p.pos.z); };
       if (typeof game.idle === 'function') game.idle(warm, 'aura-prewarm'); else warm();
     }
+    lap('rot+prewarm');
     if (t % 200 === 97) census(game, ps);
+    lap('census');
     if (t % 200 === 13) {
       restStep(game);
       for (const p of ps) { const h = p.held?.(); if (h && imbuable(h)) imbue(h, a.at(p.pos.x, p.pos.y + 1, p.pos.z), AURA.USE); }
@@ -485,6 +495,7 @@ export const AuraSystem = system({
       if (t % 40 === 21) notice(game, rng);
       if (t % 600 === 300) roomTone(game, rng);
     }
+    lap('rest+notice');
   },
   onNeighbor(game, x, y, z, old, b, isNb) {
     if (isNb) return;

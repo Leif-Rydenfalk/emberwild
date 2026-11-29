@@ -55,9 +55,11 @@ export function occluded(occ) { return { gain: Math.max(0.06, Math.pow(0.35, occ
 // one answer: { gain 0..1 (on top of the distance law), lp Hz, occ, delay s, via {x,y,z} | null (the opening the
 // sound is heard from), path (blocks the sound travelled) }
 // portal: the listener's opening (portals.js state: open, dist, dx dy dz, enclosed) or null when outdoors
-export function propagate(world, L, S, { portal = null, wet = 0, maxOcc = 4 } = {}) {
+// occ: an occlusionOf(ax, ay, az, bx, by, bz, cap) of its own (the acoustics worker's Rust kernel), else the JS one over world
+export function propagate(world, L, S, { portal = null, wet = 0, maxOcc = 4, occ: occFn = null } = {}) {
   const dx = S.x - L.x, dy = S.y - L.y, dz = S.z - L.z, d = Math.hypot(dx, dy, dz);
-  const occ = world?.get ? occlusionOf(world, L.x, L.y, L.z, S.x, S.y, S.z, maxOcc) : 0;
+  const OCC = occFn || (world?.get ? (ax, ay, az, bx, by, bz, cap) => occlusionOf(world, ax, ay, az, bx, by, bz, cap) : null);
+  const occ = OCC ? OCC(L.x, L.y, L.z, S.x, S.y, S.z, maxOcc) : 0;
   const o = occluded(occ), air = airLowpass(d, wet);
   let gain = o.gain, lp = Math.min(air, o.lp), via = null, path = d;
   // round through the door or window: only when the wall takes more than the detour would
@@ -65,7 +67,7 @@ export function propagate(world, L, S, { portal = null, wet = 0, maxOcc = 4 } = 
     const pd = Math.max(0.5, portal.dist), px = L.x + portal.dx * pd, py = L.y + portal.dy * pd, pz = L.z + portal.dz * pd;
     const leg = Math.hypot(S.x - px, S.y - py, S.z - pz), len = pd + leg;
     // the opening's own occlusion from the source side (a courtyard door still hides what is behind the next house)
-    const occ2 = world?.get ? occlusionOf(world, px, py, pz, S.x, S.y, S.z, maxOcc) : 0;
+    const occ2 = OCC ? OCC(px, py, pz, S.x, S.y, S.z, maxOcc) : 0;
     const g2 = Math.min(1, portal.open) * 0.7 * Math.pow(0.5, occ2) * (d / Math.max(d, len));   // the detour is longer than the straight line: the distance law already used d
     if (g2 > gain) { gain = g2; lp = Math.min(airLowpass(len, wet), 7000 / (1 + occ2 * 2)); via = { x: px, y: py, z: pz }; path = len; }
   }
@@ -89,6 +91,9 @@ export class Propagation {
     const L = A.L, k = `${Math.floor(pos.x)},${Math.floor(pos.y)},${Math.floor(pos.z)}|${Math.floor(L.x)},${Math.floor(L.y)},${Math.floor(L.z)}`;
     const now = A.now(); let e = this.cache.get(k);
     if (e && now - e.t < TTL) { this.hits++; return e.r; }
+    // the acoustics worker traces it (audio/acousticsbridge.js): asked now, cached when it lands (next tick); the stale
+    // answer plays meanwhile, a brand-new source by distance alone
+    if (A.ax?.ready) { A.ax.occAsk(k, pos); return e ? e.r : null; }
     if (this.budget <= 0) return e ? e.r : null;        // stale is better than nothing; a new source waits for the next tick
     this.budget--; this.traces++;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;

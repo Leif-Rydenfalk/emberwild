@@ -46,6 +46,7 @@ import { POT, newPot, potTick, serve, containerFor, hasIngredients, addWater, st
 import { POT_RECIPES, FEASTS, feastBase } from '../kitchen/recipes.js';
 import { groupInputs } from '../kitchen/profile.js';
 import { cropStage } from '../villagers/work.js';
+import { dishJoins, joinDish } from '../stacking.js';
 
 export const ORD = {
   every: 20, nearR: 96, hireR: 40, chestR: 10, fieldR: 4, farR: 24,
@@ -110,7 +111,11 @@ const sameExtras = (a, b) => { const { n: _a, ...x } = a, { n: _b, ...y } = b; r
 // put a stack into the chests, as much as fits -> how many went in
 export function putInto(chests, st) {
   const max = ITEMS[st.id]?.maxStack || BLOCKS[st.id]?.maxStack || 64; let left = st.n;
-  for (const ch of chests) for (const s of ch.items) { if (!left) break; if (s && s.id === st.id && s.n < max && sameExtras(s, st)) { const k = Math.min(max - s.n, left); s.n += k; left -= k; } }
+  for (const ch of chests) for (const s of ch.items) {
+    if (!left) break; if (!s || s.id !== st.id || s.n >= max) continue;
+    if (dishJoins(s, st)) { const src = { ...st, n: left }, k = joinDish(s, src, Math.min(max - s.n, left)); left -= k; continue; }   // dishes stack as the kitchen stacks them (stacking.js)
+    if (sameExtras(s, st)) { const k = Math.min(max - s.n, left); s.n += k; left -= k; }
+  }
   for (const ch of chests) for (let i = 0; i < ch.items.length && left > 0; i++) if (!ch.items[i]) { const k = Math.min(max, left); const { n: _n, ...x } = st; ch.items[i] = { ...x, n: k }; left -= k; }
   return st.n - left;
 }

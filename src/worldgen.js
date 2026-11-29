@@ -82,9 +82,9 @@ export const BIOMES = [
   { name: 'mushroom_isles', col: [0.55, 0.45, 0.55], dens: 0.01, tree: 'mushroom' },
   { name: 'river', col: [0.55, 0.55, 0.50] }, { name: 'stony_peaks', col: [0.56, 0.57, 0.60] },
   // magical forests: rare, huge
-  { name: 'gloamwood', col: [0.20, 0.45, 0.50], canopy: [0.25, 0.62, 0.70], dens: 0.10, tree: 'gloam', magic: true, air: { fog: [0.35, 0.55, 0.75], motes: [0.5, 1.0, 0.9] } },
+  { name: 'gloamwood', col: [0.18, 0.34, 0.33], canopy: [0.14, 0.34, 0.34], dens: 0.10, tree: 'gloam', magic: true, air: { fog: [0.35, 0.55, 0.75], motes: [0.5, 1.0, 0.9] } },
   { name: 'elderwood', col: [0.22, 0.40, 0.18], canopy: [0.10, 0.34, 0.12], dens: 0.025, tree: 'elder', magic: true, air: { fog: [0.55, 0.65, 0.45], motes: [1.0, 0.9, 0.5] } },
-  { name: 'veilwood', col: [0.50, 0.36, 0.58], canopy: [0.62, 0.42, 0.74], dens: 0.09, tree: 'veil', magic: true, air: { fog: [0.65, 0.50, 0.75], motes: [1.0, 0.7, 1.0] } },
+  { name: 'veilwood', col: [0.32, 0.28, 0.36], canopy: [0.30, 0.24, 0.38], dens: 0.09, tree: 'veil', magic: true, air: { fog: [0.65, 0.50, 0.75], motes: [1.0, 0.7, 1.0] } },
   // v6: river woods, desert oases and the withered lands left by the war and the plague
   { name: 'riparian_forest', col: [0.34, 0.60, 0.22], canopy: [0.22, 0.52, 0.18], dens: 0.09, tree: 'oak' },
   { name: 'oasis', col: [0.40, 0.66, 0.26], canopy: [0.30, 0.58, 0.20], dens: 0.03, tree: 'canopy' },

@@ -68,3 +68,18 @@ test('callers: with the synth worker the choir loop is rendered there, the tick 
     assert.equal(C.buffer(game, { seed: 5, family: 'sacred' }), null, 'still waiting, no second job');
   } finally { RD._stubWorker(false); }
 });
+
+// the world simulation's snapshot is written to its own record only when the realm hands back a new one (save.js)
+test('save: big system blobs go to their own record, written again only when they change', async () => {
+  const { splitMeta, sysKey } = await import('../src/save.js');
+  const blob = { world: { S: new Uint8Array(10) } }, written = new Map();
+  const meta = { name: 'w', systems: { world_sim: blob, other: { a: 1 } } };
+  const a = splitMeta(meta, written);
+  assert.deepEqual(a.rec.systems.world_sim, { $sys: sysKey('w', 'world_sim') });
+  assert.equal(a.rec.systems.other, meta.systems.other); assert.equal(meta.systems.world_sim, blob, 'the live meta is untouched');
+  assert.equal(a.out.length, 1); written.set(a.out[0][0], a.out[0][1]);
+  assert.equal(splitMeta(meta, written).out.length, 0, 'the same snapshot object: nothing to write');
+  meta.systems.world_sim = { world: { S: new Uint8Array(10) } };
+  assert.equal(splitMeta(meta, written).out.length, 1, 'a new snapshot is written');
+  assert.ok(!sysKey('w', 'world_sim').startsWith('w|'), 'outside the world’s section key range');
+});

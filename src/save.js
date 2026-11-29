@@ -15,16 +15,55 @@ function db() {
 }
 const tx = async (store, mode, fn) => { const d = await db(); return new Promise((res, rej) => { const t = d.transaction(store, mode); const out = fn(t.objectStore(store)); t.oncomplete = () => res(out?.result ?? out); t.onerror = () => rej(t.error); }); };
 
+// Big system blobs (SPLIT: the world simulation's ~450 KB snapshot) live in their own record, '<world>#sys#<name>' in
+// the chunks store (outside the '<world>|' section range), written only when the system hands back a new object: the
+// realm keeps one snapshot for minutes (realm/index.js SAVE_EVERY) while the game saves every 30 s, and each save used
+// to structured-clone all of it into IndexedDB again. The meta record holds { $sys: key } in its place; listWorlds
+// puts the blob back, so every reader of a meta sees what it always saw. Old saves (inline blobs) load as before.
+export const SPLIT = new Set(['world_sim']);
+export const sysKey = (world, name) => world + '#sys#' + name;
+const sysWritten = new Map();       // record key -> the blob object last written there
 export async function listWorlds() {
   const d = await db();
-  return new Promise(res => { const r = d.transaction('worlds').objectStore('worlds').getAll(); r.onsuccess = () => res(r.result.sort((a, b) => (b.played || 0) - (a.played || 0))); });
+  const ws = await new Promise(res => { const r = d.transaction('worlds').objectStore('worlds').getAll(); r.onsuccess = () => res(r.result.sort((a, b) => (b.played || 0) - (a.played || 0))); });
+  const refs = [];
+  for (const w of ws) for (const k in w.systems || {}) { const v = w.systems[k]; if (v && typeof v === 'object' && typeof v.$sys === 'string') refs.push([w, k, v.$sys]); }
+  if (refs.length) await new Promise(res => {
+    const t = d.transaction('chunks'), s = t.objectStore('chunks');
+    for (const [w, k, key] of refs) { const r = s.get(key); r.onsuccess = () => { w.systems[k] = r.result ?? null; if (r.result) sysWritten.set(key, r.result); }; }
+    t.oncomplete = res; t.onerror = res; t.onabort = res;
+  });
+  return ws;
 }
-export const saveWorld = (meta) => tx('worlds', 'readwrite', s => s.put(meta));
+export function splitMeta(meta, written = sysWritten) {
+  const out = [], sys = meta.systems;
+  if (!sys || !meta.name) return { rec: meta, out };
+  let copy = null;
+  for (const k of SPLIT) {
+    const v = sys[k]; if (!v || typeof v !== 'object' || v.$sys) continue;
+    const key = sysKey(meta.name, k);
+    copy ||= { ...sys }; copy[k] = { $sys: key };
+    if (written.get(key) !== v) out.push([key, v]);
+  }
+  return { rec: copy ? { ...meta, systems: copy } : meta, out };
+}
+export async function saveWorld(meta) {
+  const { rec, out } = splitMeta(meta);
+  const d = await db();
+  return new Promise((res, rej) => {
+    const t = d.transaction(out.length ? ['worlds', 'chunks'] : 'worlds', 'readwrite');
+    t.objectStore('worlds').put(rec);
+    for (const [key, v] of out) t.objectStore('chunks').put(v, key);
+    t.oncomplete = () => { for (const [key, v] of out) sysWritten.set(key, v); res(); };
+    t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  });
+}
 export async function deleteWorld(name) {
   forgetSaved(name);
   await tx('worlds', 'readwrite', s => s.delete(name));
   await deleteImported(name).catch(() => {});   // imported terrain lives in its own database
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|￿')));
+  await tx('chunks', 'readwrite', s => { for (const k of SPLIT) { s.delete(sysKey(name, k)); sysWritten.delete(sysKey(name, k)); } });
 }
 // Chunks: only sparse player edits are stored, one record per 16^3 section (cubic chunks, any y):
 //   key 'world|dim|cx,cy,cz' -> { v: 5, gen: GEN_VERSION, i: Uint16Array(local index), b: Uint16Array(block id) }

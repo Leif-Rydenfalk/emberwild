@@ -1733,8 +1733,13 @@ export class World {
         if (!this._bkw) { try { this._bkw = new Worker(new URL('./backupworker.js', import.meta.url), { type: 'module' }); this._bkw.onmessage = (e) => { this.stats.backup = e.data; }; } catch { this._bkw = false; } }
         if (this._bkw) {
           if (this._bkPinned !== this.pinned) { this._bkPinned = this.pinned; this._bkw.postMessage({ t: 'reset', pinned: [...this.pinned] }); }
-          const mods = []; for (const [k, m] of this.modified) if (m instanceof Map) mods.push([k, Uint16Array.from(m.keys()), Uint16Array.from(m.values())]);
-          apiBase().then(b => this._bkw.postMessage({ t: 'backup', url: b + path, meta, mods }));
+          // the worker keeps every section's edits; only those changed since the last backup cross over (it copied every
+          // edited section every 2 minutes, and saves grow with play). A replaced map (a load, a realm reset) sends all once
+          const full = this._bkMods !== this.modified || this._bkSize > this.modified.size; this._bkMods = this.modified; this._bkSize = this.modified.size;
+          const keys = full ? this.modified.keys() : (this._modDirty || []), mods = [];
+          for (const k of keys) { const m = this.modified.get(k); mods.push(m instanceof Map ? [k, Uint16Array.from(m.keys()), Uint16Array.from(m.values())] : [k, null, null]); }
+          this._modDirty = new Set();
+          apiBase().then(b => this._bkw.postMessage({ t: 'backup', url: b + path, meta, mods, full }));
           return;
         }
       }
@@ -2006,7 +2011,7 @@ export class World {
     const br = this.game.settings?.brightness; if (typeof br === 'number') this.uniforms.bright.value = Math.max(0, Math.min(1, br));
     const dt = this._pumpT ? t0 - this._pumpT : 16; this._pumpT = t0;
     const loading = budgetMs > 4;
-    this.watchdog(t0); this.fillTick(t0);
+    this.watchdog(t0); this.fillTick(t0); this._instBudget = 3;
     this.pinTick();
     for (const f of this.fluidJobs.values()) {   // fluid flow batched per column per frame
       const c = this.chunks.get(this.key(f.cx, f.cz)); if (!c) continue;
@@ -2713,10 +2718,12 @@ export class World {
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     if (!cand.length) this.pregenTick(pcx, pcz, fx, fz);   // only with the whole ring in (it must never take CPU from it)
-    const drop = [];
+    const drop = [], tDrop = performance.now();
     for (const [k, c] of this.cols) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
-      if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3)) {
+      // eviction is time-sliced (~3 ms a call, the rest next call): a fast flight or a teleport left hundreds of
+      // columns at once, every section freed in one frame (world.update 0.2-0.55 s on Leif's M1)
+      if (dx * dx + dz * dz > (this.rd + 3) * (this.rd + 3) && (drop.length < 2 || performance.now() - tDrop < 3)) {
         // every section goes on its own (its range in the region buffers, its light slot, its blocks)
         for (const cy of new Set([...(c.has || []), ...c.secs.keys()])) this.dropSec(c, cy);
         { const pre = c.cx + ',' + c.cz + ','; for (const ok of [...this.overrides.keys()]) if (ok.startsWith(pre)) this.dropOverride(ok); }   // its instant-edit meshes too
@@ -2849,8 +2856,8 @@ export class World {
       sec.set(i, b);
       const mk = this.dim + '|' + secKey(cx, cy, cz);
       let mm = this.modified.get(mk);
-      if (!(mm instanceof Map)) this.modified.set(mk, mm = new Map());
-      mm.set(i, b);
+      if (!(mm instanceof Map) && !opts.generated) this.modified.set(mk, mm = new Map());
+      if (!opts.generated) { mm.set(i, b); (this._modDirty ||= new Set()).add(mk); }   // generated: a fix the generator reproduces on every load (support settling), not a player's change: not saved   // the backup sends only the sections changed since the last one
       if (b) { const ek = this.dim + '|' + cx + ',' + cz; if (!(this.editTops.get(ek) >= cy)) this.editTops.set(ek, cy); }
       sent.push([x, y, z, b]);
       if (!first) first = [cx, cz, cy];
@@ -2885,7 +2892,10 @@ export class World {
     }
     // player-sized edits show this frame: re-mesh the touched sections here (the worker's re-mesh follows)
     this.editSeq++;
-    if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false) {
+    // a frame's budget for instant meshes (pump resets it): a player's edit always meshes now; ticks, growth, fire and
+    // support settling share ~3 ms a frame and otherwise wait for the worker's re-mesh a frame or two later (each instant
+    // section is ~1-5 ms of main-thread meshing: the parity_support / aura / fluids spikes, r5 perf builder)
+    if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false && (opts.player || (this._instBudget ?? 3) > 0)) {
       // the edited sections first; a neighbour section only when the edit sits on its border (its face there opens or
       // closes) and the frame budget (~2 ms) allows. The old path re-meshed every geo section (up to 27) and stuttered.
       const t0 = performance.now(), own = new Map(), nb = new Map();
@@ -2898,6 +2908,7 @@ export class World {
       for (const [k, cells] of own) { const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
       for (const [k, cells] of nb) { if (own.has(k) || performance.now() - t0 > 1.5) continue; const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
       this.stats.instantEditMs = Math.max(this.stats.instantEditMs || 0, performance.now() - t0);   // perf sample: worst edit cost
+      if (!opts.player) this._instBudget = (this._instBudget ?? 3) - (performance.now() - t0);
     }
     const [fcx, fcz, fsy] = first;
     // the edited section goes first, on its own, so the change shows within a frame or two

@@ -133,7 +133,7 @@ export const Support = system({
     // goes a row at a time against the deadline (performance owner 2026-11-29: a whole section with many blocks to pop
     // was a 133 ms tick on Leif's M1, and a 4-row slice still spiked tick:parity_support); an unfinished one resumes
     // first next time. The queue is read by index (pending.shift() on thousands of queued sections was O(n) a call).
-    const t0 = performance.now(), deadline = t0 + 1.5;
+    const t0 = performance.now(), deadline = g.budget?.deadline ? g.budget.deadline(1.5) : t0 + 1.5;   // never past the tick's shared budget (src/budget.js)
     for (let k = 0; k < SETTLE_PER_TICK * 16 && Q.head < pending.length && (k === 0 || performance.now() < deadline); k++) {
       const e = pending[Q.head], [cx, cy, cz, dim] = e, ly = e[4] || 0;
       if (dim !== w.dim) { Q.head++; continue; }

@@ -45,6 +45,7 @@ import { PointLights } from './render/vibrant/lights.js';   // the nearest light
 import { LightHalos } from './render/vibrant/halos.js';   // halos round the traced lights (night air, cave dust)
 import { ProbeGrid } from './render/vibrant/probes.js';   // voxel GI probe grid   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
+import { Budget } from './budget.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
@@ -680,7 +681,7 @@ class Game {
     this.perf?.end(dt * 1000);
   }
   // tick timing for the perf samples and spike tracker (tickBy): adds the ms since t0 under name, returns now
-  tb(name, t0) { const t = performance.now(), TB = this.tickBy ||= { n: 0 }; TB['main.' + name] = (TB['main.' + name] || 0) + t - t0; return t; }
+  tb(name, t0) { const t = performance.now(), TB = this.tickBy ||= { n: 0 }; TB['main.' + name] = (TB['main.' + name] || 0) + t - t0; this.budget?.rec('main.' + name, t - t0); return t; }
   // Idle work queue for anything that need not happen in this frame (rebuilding a field, planning a structure,
   // refreshing records, painting a tooltip): game.idle(fn, key) queues fn once per key; queued work runs in
   // the spare time of rendered frames (at most ~3 ms), on vsyncs the frame cap skips (~6 ms) and when the
@@ -728,12 +729,26 @@ class Game {
       let have = 0;
       for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (w.chunks.has(w.key(cx + dx, cz + dz))) have++;
       const behind = this.ui.screen?.titleScreen;
-      if (!behind) this.boot('', (have + (w.loadedAt(p.pos.x, p.pos.z, p.pos.y) ? 1 : 0)) / 10);
+      // after the first boot nothing ever waits behind a loading screen (Leif 2026-11-29 ~22:20: "never have the
+      // fullscreen 'shaping the world' popup; it must be fast and seamless and never stop movement or gameplay"): a
+      // teleport, respawn, portal or fast travel lets go at once. The far view shows the place at once, physics treats
+      // unloaded cells as the generator's ground (physics.js), and an arrival that needs real blocks (a surface drop, a
+      // portal platform) stands on the generator's height now and is settled when its ground lands (tickPlay)
+      if (this._playedOnce && !behind) {
+        const pend = !!(this.arrival || this.surfaceDrop);
+        if (pend) { try { const s = this.gen?.lodSample?.(w.dim, Math.floor(p.pos.x), Math.floor(p.pos.z)); if (this.surfaceDrop && s && s.h > -1e8 && w.dim === 0) { p.pos.y = Math.max(s.h, 62) + 1.01; p.prev.copy(p.pos); } } catch {} }
+        p.frozen = false; p.vel.set(0, 0, 0); this.boot('', 1, true);
+        if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) this.onArrive(); else if (pend) this._arrivePending = true;
+        w.update(p.pos.x, p.pos.z); this.tb('arrive', tq); return;
+      }
+      if (!behind) this.boot('', have / 9);
       // the ground under you and the ring around it is enough; the rest streams in while you move
-      if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
+      // the 3 x 3 columns are enough (the section at the eye may be air nobody asked for: a spawn or a shot high in the
+      // air hung at 'shaping the world... 90%'); unloaded cells are the generator's ground in physics.js
+      if (have >= 9) {
         tq = this.tb('frozen', tq);
         if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } tq = this.tb('warmup', tq); }   // first-use shader stalls happen here, not in play
-        p.frozen = false; bootMark('playable'); this.boot('', 1, true); this.onArrive(); tq = this.tb('arrive', tq);
+        p.frozen = false; this._playedOnce = true; bootMark('playable'); this.boot('', 1, true); this.onArrive(); tq = this.tb('arrive', tq);
       }
       w.update(p.pos.x, p.pos.z);
       this.tb('frozen', tq);
@@ -743,18 +758,27 @@ class Game {
     // hard guarantee (Leif 2026-11-29): never walk, fall or fly into ground that is not there yet. When the section
     // around the player has not landed for 0.4 s (streaming fell behind), hold them in place behind the loading veil
     // until the ring around them is in (the frozen path above lets go again, as at world start)
+    // (r5) no hold any more: unloaded cells are the generator's ground in physics.js, so the player never falls through
+    // and is never stopped; the count stays as a measure of how often streaming fell behind the player
     if (p.mode !== 'spectator' && !w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
       const now = performance.now(); this._voidT ||= now;
-      if (now - this._voidT > 400) { this._voidT = 0; p.frozen = true; p.vel.set(0, 0, 0); this.stats_voidHolds = (this.stats_voidHolds || 0) + 1; w.update(p.pos.x, p.pos.z); this.tb('voidHold', now); return; }
+      if (now - this._voidT > 400) { this._voidT = 0; this.stats_voidHolds = (this.stats_voidHolds || 0) + 1; }
     } else this._voidT = 0;
+    // an arrival that needed real ground (tickFrozen) settles once the 3 x 3 around the player is in
+    if (this._arrivePending && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
+      const cx = Math.floor(p.pos.x / 16), cz = Math.floor(p.pos.z / 16); let have = 0;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (w.chunks.has(w.key(cx + dx, cz + dz))) have++;
+      if (have >= 9) { this._arrivePending = false; this.onArrive(); }
+    }
     this.time = (this.time + 1) % 24000;
+    this.budget ||= new Budget();     // the tick's non-rendering budget (src/budget.js): every step below is timed into it
     let tq = performance.now();
     const inp = this.input();
     p.tick(inp); this._hitWall = inp.hitWall;
     tq = this.tb('player', tq);
     w.update(p.pos.x, p.pos.z);
     tq = this.tb('world.update', tq);
-    { const t0 = performance.now(); this.entities.tick(); const TB = this.tickBy ||= { n: 0 }; TB.entities = (TB.entities || 0) + performance.now() - t0; TB.n++; }
+    { const t0 = performance.now(); this.entities.tick(); const TB = this.tickBy ||= { n: 0 }, d = performance.now() - t0; TB.entities = (TB.entities || 0) + d; TB.n++; this.budget.rec('entities', d); }
     tq = performance.now();
     if (this.mouse.left && this.locked) this.attackOrMine(false);
     if (this.mouse.right && this.locked) this.use(false);
@@ -785,7 +809,7 @@ class Game {
     if (this.ticks % 40 === 7) this.tickCages();
     tq = this.tb('adv+cages', tq);
     { const t0 = performance.now(); this.tickSchedule(); const TB = this.tickBy ||= { n: 0 }; TB.schedule = (TB.schedule || 0) + performance.now() - t0; TB.queued = this.sched.length; }
-    { const TB = this.tickBy ||= { n: 0 }; for (const s of this.systems) if (s.tick) { const t0 = performance.now(); try { s.tick(this); } catch (e) { console.error(e); } TB[s.name] = (TB[s.name] || 0) + performance.now() - t0; } }   // tickBy: ms per system (perf samples)
+    { const TB = this.tickBy ||= { n: 0 }; this.budget.begin(); for (const s of this.systems) if (s.tick) { const t0 = performance.now(); try { s.tick(this); } catch (e) { console.error(e); } const d = performance.now() - t0; TB[s.name] = (TB[s.name] || 0) + d; this.budget.rec(s.name, d); } this.budget.run(); }   // tickBy: ms per system (perf samples)
     tq = performance.now();
     if (this.ticks % 80 === 3) this.tickBeacons();
     this.tickTraps();

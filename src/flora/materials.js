@@ -25,11 +25,11 @@ export const FAMILY_DEFS = [
   { name: 'juniper', temp: [0, 1], humid: [-1, 0], bark: { c: [30, 0.12, 0.45], pattern: 'twist' }, heart: [345, 0.35, 0.55], leaf: { c: [165, 0.3, 0.25], style: 'scale', blossom: [228, 0.3, 0.42] } },
   { name: 'jacaranda', temp: [0.2, 1], humid: [-0.4, 0.6], bark: { c: [20, 0.2, 0.25], pattern: 'furrow' }, heart: [28, 0.4, 0.5], leaf: { c: [272, 0.42, 0.5], style: 'blossom', blossom: [276, 0.42, 0.66], base: [118, 0.4, 0.27] } },
   // ---- magical families: rare huge magical forests ----
-  { name: 'glimmerwood', magic: true, bark: { c: [212, 0.12, 0.7], pattern: 'veins', glow: [174, 0.55, 0.6] }, heart: [205, 0.18, 0.78], leaf: { c: [178, 0.78, 0.44], style: 'glow' }, light: 7 },
-  { name: 'crystalbark', magic: true, bark: { c: [278, 0.5, 0.68], pattern: 'crystal' }, heart: [290, 0.5, 0.78], leaf: { c: [286, 0.42, 0.55], style: 'shard' }, light: 6, logLight: 5 },
-  { name: 'prism', magic: true, bark: { c: [262, 0.15, 0.86], pattern: 'smooth', irid: true }, heart: [250, 0.25, 0.85], leaf: { c: [300, 0.62, 0.5], style: 'glow' }, light: 4, alts: [[212, 0.7, 0.5], [158, 0.6, 0.4], [40, 0.8, 0.5]] },   // deeper jewel tones, one per tree (Leif: "deeper colours")
-  { name: 'emberheart', magic: true, bark: { c: [10, 0.15, 0.13], pattern: 'veins', glow: [22, 1, 0.55] }, heart: [12, 0.6, 0.35], leaf: { c: [34, 0.42, 0.3], style: 'glow', jitter: 6 }, light: 6, logLight: 4 },
-  { name: 'moonpetal', magic: true, bark: { c: [220, 0.1, 0.7], pattern: 'smooth' }, heart: [210, 0.2, 0.82], leaf: { c: [205, 0.45, 0.62], style: 'blossom', blossom: [208, 0.9, 0.88], glowBlossom: true }, light: 8 },
+  { name: 'glimmerwood', magic: true, bark: { c: [212, 0.1, 0.5], pattern: 'veins', glow: [174, 0.45, 0.5] }, heart: [205, 0.15, 0.62], leaf: { c: [168, 0.4, 0.26], style: 'glow' }, light: 3 },   // deep dark teal-green, a faint glow (Leif: deeper dark-fantasy colours, no neon)
+  { name: 'crystalbark', magic: true, bark: { c: [272, 0.22, 0.5], pattern: 'crystal' }, heart: [285, 0.3, 0.64], leaf: { c: [280, 0.22, 0.32], style: 'shard' }, light: 3, logLight: 3 },   // dusky violet
+  { name: 'prism', magic: true, bark: { c: [262, 0.15, 0.86], pattern: 'smooth', irid: true }, heart: [250, 0.25, 0.85], leaf: { c: [305, 0.3, 0.3], style: 'glow' }, light: 2, alts: [[214, 0.32, 0.32], [150, 0.32, 0.25], [36, 0.45, 0.32]] },   // dark plum / slate / deep green / bronze, one per tree (Leif: "deeper colours", no neon patchwork)
+  { name: 'emberheart', magic: true, bark: { c: [10, 0.15, 0.13], pattern: 'veins', glow: [22, 1, 0.55] }, heart: [12, 0.6, 0.35], leaf: { c: [28, 0.38, 0.24], style: 'glow', jitter: 6 }, light: 4, logLight: 4 },
+  { name: 'moonpetal', magic: true, bark: { c: [220, 0.1, 0.7], pattern: 'smooth' }, heart: [210, 0.2, 0.82], leaf: { c: [200, 0.22, 0.36], style: 'blossom', blossom: [210, 0.4, 0.74], glowBlossom: true }, light: 4 },   // dark blue-green with pale silver blossom
 ];
 
 // ------------------------------------------------------------ bark

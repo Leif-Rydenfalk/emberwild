@@ -25,6 +25,7 @@ function info(id) {
   }
   cellInfo.set(id, r); return r;
 }
+export { info as portalInfo };      // the acoustics worker's per-id tables (audio/acousticcore.js)
 // how much of the sky a cell sees: product of the transmission of the blocks above, up to 24 blocks
 export function skyAt(world, x, y, z, max = 24) {
   let t = 1;
@@ -108,6 +109,8 @@ export class Portals {
   constructor() { this.s = { ...EMPTY }; this.key = null; this.t = 0; this.shelter = 0; this.lastMs = 0; }
   update(world, x, y, z, dt, dir) {
     this.t += dt;
+    // the acoustics worker's answer for this cell (audio/acousticsbridge.js; traced with this wind), else traced here
+    const ax = this.ax; if (ax?.ready) { const sc = ax.scene; if (sc?.portals) { this.s = sc.portals; this.shelter = sc.shelter; } return this.s; }
     const k = Math.floor(x) + ',' + Math.floor(y) + ',' + Math.floor(z);
     if (k !== this.key || this.t > 0.4) {
       const t0 = typeof performance !== 'undefined' ? performance.now() : 0;

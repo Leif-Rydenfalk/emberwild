@@ -994,14 +994,31 @@ function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); if 
 // field draws, where the chunk shader discarded every one of their fragments anyway (world.js applyCull; the same pixels,
 // without the vertex and fragment work). LEAFT: main's tile flags (tileInfo flag 8), sent as 'leaftiles'
 let LEAFT = null;
+// A snow layer lying on a leaf block goes with the leaves (Leif 220610 "snow on dynamic particle leaves": where the leaf
+// field draws the crown, the layer floated as a flat white slab; the field whitens those leaves instead, leaffield.js flag 4)
+let SNOWB = null, LEAFB = null;
+function snowOnLeaf(p, q) {
+  if (!SNOWB) { SNOWB = new Uint8Array(Math.max(65536, BLOCKS.length)); LEAFB = new Uint8Array(SNOWB.length); BLOCKS.forEach((d, i) => { if (!d) return; if (d.snowLayer) SNOWB[i] = 1; if (/leaves|leaf/.test(d.name || '') && d.cutout) LEAFB[i] = 1; }); }
+  const P = p.pos; let mx = 0, my = 1e9, mz = 0;
+  for (let j = q * 4; j < q * 4 + 4; j++) { mx += P[j * 3]; my = Math.min(my, P[j * 3 + 1]); mz += P[j * 3 + 2]; }
+  mx /= 4; mz /= 4; const y = Math.floor(my + 0.001);
+  if (y < 0 || y > 15) return false;
+  for (const x of [Math.floor(mx - 0.001), Math.floor(mx + 0.001)]) for (const z of [Math.floor(mz - 0.001), Math.floor(mz + 0.001)]) {
+    if (x < 0 || x > 15 || z < 0 || z > 15) continue;
+    const ri = BASE + x + z * RX + y * RA;
+    if (SNOWB[region[ri]] && LEAFB[region[ri - RA]]) return true;
+  }
+  return false;
+}
 function leafFirst(p) {
   if (p.lq !== undefined || !LEAFT || !p.tile || !p.v) return;
   const Q = p.v >> 2, T = p.tile; let nl = 0, sorted = true;
-  for (let q = 0; q < Q; q++) { const t = T[q * 4]; if (t < LEAFT.length && LEAFT[t]) { if (nl !== q) sorted = false; nl++; } }
+  const isL = new Uint8Array(Q);
+  for (let q = 0; q < Q; q++) { const t = T[q * 4]; if ((t < LEAFT.length && LEAFT[t]) || snowOnLeaf(p, q)) { isL[q] = 1; if (nl !== q) sorted = false; nl++; } }
   p.lq = nl * 4;
   if (!nl || nl === Q || sorted) return;
   const order = new Int32Array(Q); let a = 0, b = nl;
-  for (let q = 0; q < Q; q++) { const t = T[q * 4]; order[t < LEAFT.length && LEAFT[t] ? a++ : b++] = q; }
+  for (let q = 0; q < Q; q++) order[isL[q] ? a++ : b++] = q;
   for (const k in p) {
     const A = p[k]; if (!A || !ArrayBuffer.isView(A) || A.length % p.v) continue;
     const w = (A.length / p.v) * 4, B = new A.constructor(A.length);

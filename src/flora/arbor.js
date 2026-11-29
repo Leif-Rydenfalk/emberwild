@@ -423,7 +423,7 @@ const ARCH = {
     const bole = scots ? rnd(r, 0.45, 0.6) : pine ? rnd(r, 0.14, 0.28) : giant ? rnd(r, 0.12, 0.22) : rnd(r, 0.06, 0.18);
     const Hb = Math.max(1, Math.round(H * bole));
     const W = Math.min(ext - 1.2, H * (pine ? 0.2 : larch ? 0.19 : 0.215) * rnd(r, 0.85, 1.12) * (giant ? 0.85 : 1) * G.F.spread + 0.7);   // narrow, sharp spires
-    const pow = C.pow || 1, gap = C.tiers ? 2 : 1;
+    const pow = C.pow || 1, gap = C.tiers || (!pine && !larch && r() < 0.6) ? 2 : 1;   // spruce / fir: distinct drooping tiers with shade between them
     const path = G.trunk(H, Object.assign({}, base, { lean: base.lean * 0.5, wobble: pine ? 0.3 : 0.1, rt: 0.5, profile: flare(base.rb, 0.5, H, giant) }));
     const fir = !pine && !larch;
     const cfg = limbCfg(G, { angle: 1.0, every: 1, start: 0.35, lenK: 0.38, photo: pine ? 0.08 : 0.02, gravi: fir ? 0.12 : 0.03, gnarl: G.F.gnarl, dead: 0, minLen: 0.9 });

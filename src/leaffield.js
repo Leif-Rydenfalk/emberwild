@@ -39,7 +39,7 @@ export const LEAF_TIERS = {
 };
 export const CONIFER = /pine|spruce|fir\b|fir_|larch|cedar|hemlock|yew|cypress|conifer|juniper/;
 export const LOG = /(^|_)(log|wood|stem|trunk)$/;
-export const STRIDE = 12;  // floats per block record: x, y, z, tile | light, open mask, leaves above, flags (1 conifer, 2 branch) | log dx, dy, dz, bark tile
+export const STRIDE = 12;  // floats per block record: x, y, z, tile | light, open mask, leaves above, flags (1 conifer, 2 branch, 4 snow on top) | log dx, dy, dz, bark tile
 export const COV = 128;    // the coverage map: COV x COV chunk slots (toroidal, 2048 blocks)
 export const NB = 4;
 // frame-rate builder 2026-11-29: bands past the camera's 3 x 3 chunks are split into NS angular sectors round the camera
@@ -176,6 +176,9 @@ void main(){
     tm *= vec3(1.0 + 0.16 * hv, 1.0 + 0.04 * hv, 1.0 - 0.14 * hv) * (0.9 + 0.18 * lfn(bp.xz / 3.7 + bp.y * 0.1 + 4.0));
     vTint = tm * shade * (0.9 + 0.2 * A.w) * mix(0.8, 1.0, smoothstep(0.15, 0.95, sky)) * (mod(lc.w, 2.0) > 0.5 ? vec3(0.72, 0.8, 0.86) : vec3(1.0));   // conifers: deep, cool, dark (art reference 05)
   } else vTint = tm * 0.7;
+  // snow on the crown (flag 4: a snow layer lies on this leaf block; the chunk mesh leaves that layer out where this field
+  // draws, worker.js leafFirst): the leaves facing up carry it, white (Leif 220610 "snow on dynamic particle leaves")
+  if (!br && mod(floor(lc.w / 4.0), 2.0) > 0.5 && outD.y > 0.1) { vBase = vec3(0.92, 0.94, 0.98); vTint = vec3(shade * (0.9 + 0.2 * A.w)); }
   // light once per leaf: sky light^2, the sun through the canopy (sky mask x the sun side), torch light, ambient
   float sunSide = br ? 0.6 : 0.55 + 0.7 * max(dot(outD, keyDir), 0.0);
   float sunVis = smoothstep(0.35, 1.0, sky) * (inner ? 0.3 : core ? 0.45 : mix(0.45, 1.0, e));
@@ -241,6 +244,7 @@ function quad() {
 }
 const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 const LORD = [2, 0, 1, 4, 5, 3];   // the light probe order: top first
+let SNOW = new Uint8Array(0);       // snow layer block ids (flag 4: snow on the crown)
 const h3 = (x, y, z) => { let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 export class LeafField {
@@ -314,6 +318,7 @@ export class LeafField {
     const w = this.game.world, c = w.chunks?.get?.(w.key(cx, cz)); if (!c || !c.secs) return null;
     if (BLOCKS.length !== this._nBlocks) this.refreshIds();
     const LF = this.LF, TL = this.TILE, CL = this.CLOSED, LG = this.LOGT;
+    if (SNOW.length < BLOCKS.length) { SNOW = new Uint8Array(Math.max(65536, BLOCKS.length)); BLOCKS.forEach((b, i) => { if (b?.snowLayer) SNOW[i] = 1; }); }
     const secs = c.secs, light = c.light, x0 = cx * 16, z0 = cz * 16;
     const has = (s, T) => s.d === null ? T[s.id] > 0 : (s.pal && s.bits !== 16 ? s.pal.subarray(0, s.n).some((id) => T[id] > 0) : true);
     // the sections that hold leaves or logs, one above and below them decoded into one flat column (fast neighbour reads)
@@ -374,7 +379,7 @@ export class LeafField {
       if (sky < 0) { sky = 15; blk = 0; }
       let above = 0; for (let k = 1; k <= 3; k++) { if (LF[y + k < y0 + ny ? F[fi + k * 256] : at(lx, y + k, lz)]) above++; else break; }
       // a branch for ~40% of the blocks 1.8..5 from the tree's nearest log (the twigs that hold the crown)
-      let bx = 0, by = 0, bz = 0, bt = 0, flags = LF[id] === 2 ? 1 : 0;
+      let bx = 0, by = 0, bz = 0, bt = 0, flags = (LF[id] === 2 ? 1 : 0) | (SNOW[y + 1 < y0 + ny ? F[fi + 256] : at(lx, y + 1, lz)] ? 4 : 0);
       if (logs.size && h3(x0 + lx, y, z0 + lz) < 0.4) {
         let best = 26;
         for (let gy = (y >> 2) - 1; gy <= (y >> 2) + 1; gy++) for (let gz = (lz >> 2) - 1; gz <= (lz >> 2) + 1; gz++) for (let gx = (lx >> 2) - 1; gx <= (lx >> 2) + 1; gx++) {

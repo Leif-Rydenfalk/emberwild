@@ -89,8 +89,8 @@ void finish(vec3 w, bool hide, float wet) {
   // = world.js: the fog is the sky in this direction (fogSky 1), else the flat fog colour with the sun's glow
   vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
   vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK; vDist = d; vWet = wet; vDF = fadeOf(tfade);
-  if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.7;          // loading veil: a stand-in for finer tiles still on their way
-  if (abs(abs(tile.w) - phLayer) < 0.5) vFog = max(vFog, 0.7);   // placeholder ground (no tile yet): hazy land, not a sharp flat plane ("what's up with the terrain") and not the pure-haze grey sheet with caves seen through it (Leif 195333 "grey mess")
+  if (tile.z < 0.0) vFog = 1.0 - (1.0 - vFog) * 0.9;          // loading veil: a stand-in for finer tiles still on their way (a light veil: at 0.7 a whole view of preview tiles read as one blue haze plane, Leif 221337 "terrain is blue")
+  if (abs(abs(tile.w) - phLayer) < 0.5) vFog = max(vFog, 0.45);   // placeholder ground (no tile yet): hazy land, not a sharp flat plane ("what's up with the terrain") and not the pure-haze grey sheet with caves seen through it (Leif 195333 "grey mess")
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }
 `;
@@ -301,9 +301,20 @@ float simTex(vec3 p, vec3 n, vec3 col, float fw) {
   m += (vnoise(q / 64.0, 15) - 0.5) * 0.12 * (0.4 + grass) * (1.0 - smoothstep(12.0, 24.0, fw));
   return max(m, 0.2);
 }
+#ifndef BOX
+uniform highp sampler2D mask; uniform vec3 maskInfo;
+#endif
 void main() {
 #ifdef STRUCT
   if (vFade > 0.0 && float(hsh(ivec3(ivec2(gl_FragCoord.xy), 7)) & 255u) / 255.0 < vFade) discard;
+#endif
+#ifndef BOX
+  // facet tiles (previews, veils, coarse fallbacks) collapse loaded chunks per VERTEX (y - 600), so a triangle with one
+  // vertex in a loaded chunk became a long dark spike down through the ground, seen wherever the near ring still had a
+  // hole (Leif 221541 "glitch and weird": black shards over the purple preview terrain after a teleport): every fragment
+  // over a shown chunk is dropped here
+  { ivec2 mc = ivec2(floor(vWorld.xz / 16.0)) - ivec2(maskInfo.xy); int mn = int(maskInfo.z);
+    if (mc.x >= 0 && mc.y >= 0 && mc.x < mn && mc.y < mn && texelFetch(mask, mc, 0).r > 0.999) discard; }
 #endif
 #ifdef FADE
   // tile cross-fade: the same screen-space hash for the new and the old tile, so each pixel shows exactly one

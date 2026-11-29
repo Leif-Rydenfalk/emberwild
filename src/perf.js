@@ -113,6 +113,9 @@ export class Adaptive {
 // tickBy), 'gc' when the heap dropped sharply, and 'outside' (time between frames: worker messages, timers,
 // GC, other tabs). Allocation-free on normal frames; a spike costs one small object.
 const SUBKEY = /^(ent[:.]|audio\.|wu\.)/;
+// a sub-step is inside a total already: the known families above, or any 'name.step' / 'name:step' whose 'name' is a key
+// of its own (aura.scan inside aura, ...), so no step is counted twice
+const isSub = (k, tb) => { if (SUBKEY.test(k)) return true; const m = /^([^.:]+)[.:]/.exec(k); return !!m && tb[m[1]] !== undefined; };
 export class SpikeTracker {
   constructor() { this.seg = {}; this.tb = {}; this.reset(); this.heap = 0; }
   reset() { this.n = 0; this.worst = []; this.causes = {}; this.lt = { n: 0, ms: 0, outside: 0 }; }
@@ -128,7 +131,7 @@ export class SpikeTracker {
     const causes = [];
     for (const k in this.seg) { const v = this.seg[k]; if (k !== 'tick' && v > 0.5) causes.push([k, v]); }
     let ticked = 0;
-    if (tickBy) for (const k in tickBy) { if (k === 'n' || k === 'queued') continue; const d = tickBy[k] - (this.tb[k] || 0); if (d > 0.5) { causes.push(['tick:' + k, d]); if (!SUBKEY.test(k)) ticked += d; } }   // sub-steps (ent:type, audio.step, wu.step) are inside a total
+    if (tickBy) for (const k in tickBy) { if (k === 'n' || k === 'queued') continue; const d = tickBy[k] - (this.tb[k] || 0); if (d > 0.5) { causes.push(['tick:' + k, d]); if (!isSub(k, tickBy)) ticked += d; } }   // sub-steps (ent:type, audio.step, wu.step) are inside a total
     const rest = (this.seg.tick || 0) - ticked; if (rest > 0.5) causes.push(['tick:other', rest]);
     const outside = frameMs - work - budgetMs; if (outside > 4) causes.push(['outside', outside]);
     if (gc) causes.push(['gc', 0]);

@@ -71,8 +71,9 @@ export const PROFILES = {
     ground: { grass: 0.3, reeds: 0.15, lily: 0.12, fern: 0.04, mush: 0.04, moss: 0.06, flowers: 0.006 }, deco: { vines: 0.12, moss: 0.06, fungi: 0.03 } },
   rainforest: { density: 0.88, glade: 0.15, giant: 0.55, trees: [[4, 'round', ['mahogany', 'kapok']], [2, 'palm', ['palm']], [2, 'columnar', ['mahogany']], [1.5, 'shrub', ['kapok', 'mahogany']], [1, 'umbrella', ['kapok']]], giants: [[4, 'giant', ['kapok', 'mahogany']]],
     ground: { grass: 0.35, fern: 0.18, flowers: 0.02, patch: 0.08, patchDens: 0.3, bush: 0.03, moss: 0.05 }, deco: { vines: 0.16, fungi: 0.03, moss: 0.05 } },
-  magical: { density: 0.82, glade: 0.2, giant: 0.6, magic: true, trees: [[3, 'round', MAG], [2, 'weeping', ['moonpetal', 'glimmerwood', 'prism']], [2.5, 'spiral', MAG], [1.2, 'layered', ['prism', 'crystalbark']], [1, 'columnar', ['crystalbark', 'glimmerwood']], [1, 'mushroom', ['cap_glow']], [0.8, 'shrub', MAG]],
-    giants: [[4, 'giant', MAG], [1.5, 'mushroom', ['cap_glow', 'cap_red']], [1, 'spiral_giant', MAG]],
+  // natural dark woods carry the magical forest; the magical woods are its accents (2026-11-29: garish neon patches)
+  magical: { density: 0.82, glade: 0.2, giant: 0.6, magic: true, trees: [[4, 'round', ['oak', 'beech']], [3, 'conical', ['fir', 'pine']], [3, 'round', MAG], [2, 'weeping', ['moonpetal', 'glimmerwood', 'prism']], [2.5, 'spiral', MAG], [1.2, 'layered', ['prism', 'crystalbark']], [1, 'columnar', ['crystalbark', 'glimmerwood']], [1, 'mushroom', ['cap_glow']], [0.8, 'shrub', MAG]],
+    giants: [[3, 'giant', ['oak', 'beech']], [4, 'giant', MAG], [1.5, 'mushroom', ['cap_glow', 'cap_red']], [1, 'spiral_giant', MAG]],
     ground: { grass: 0.3, flowers: 0.05, patch: 0.3, patchDens: 0.45, mixed: 0.5, fern: 0.05, glow: 0.08, mush: 0.02, moss: 0.05 }, deco: { vines: 0.035, fruit: 0.05, moss: 0.04 } },
   riparian: { density: 0.6, glade: 0.32, giant: 0.14, trees: [[3.5, 'weeping', ['willow']], [2, 'round', ['linden', 'beech', 'oak']], [2.5, 'conical', ['fir', 'pine']], [1.5, 'columnar', ['aspen', 'birch']], [0.8, 'shrub', ['willow', 'linden']]], giants: [[2, 'giant', ['willow', 'oak']]],
     ground: { grass: 0.5, tall: 0.1, reeds: 0.2, lily: 0.1, fern: 0.07, flowers: 0.02, patch: 0.2, patchDens: 0.45, moss: 0.03, bush: 0.01 }, deco: { vines: 0.05, moss: 0.05 } },

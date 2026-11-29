@@ -128,15 +128,25 @@ export class CaveScape {
   tick(game, env) {
     const A = this.A, p = game.player, w = game.world; if (!p?.pos || !w?.get || !A.ctx) return;
     const x = p.pos.x, y = p.pos.y + (p.eye || 1.6), z = p.pos.z;
+    // the acoustics worker (audio/acousticsbridge.js) traces all 48 rays, the air flood and the mouths for this cell
+    const sc = A.ax?.ready ? A.ax.scene : null;
+    if (A.ax?.ready) {
+      if (sc && A.probeT % 10 === 3) {
+        this.rays = sc.rays; this.sum = summarize(this.rays);
+        this.mouths = env.exposed && (w.dim | 0) === 0 ? sc.mouths.concat(this.mouths.filter(m => Math.hypot(m.x - x, m.z - z) < 48)).slice(0, 3) : [];
+      }
+      if (sc?.flood) this.air = sc.flood;
+    }
     // amortised: 6 rays every 10 ticks, all 48 in 4 s
-    if (A.probeT % 10 === 3) {
+    else if (A.probeT % 10 === 3) {
       for (let k = 0; k < 6; k++) { const i = this.k++ % DIRS.length; try { this.rays[i] = castRay(w, x, y, z, DIRS[i]); } catch { this.rays[i] = null; } }
       this.sum = summarize(this.rays);
       if (env.exposed && (w.dim | 0) === 0) { try { this.mouths = findMouths(w, x, y, z, DIRS.slice((this.mk++ % 4) * 12, (this.mk % 4) * 12 + 12)).concat(this.mouths.filter(m => Math.hypot(m.x - x, m.z - z) < 48)).slice(0, 3); } catch {} }
       else this.mouths = [];
     }
     // the air flood: a fresh one every 2 s, 600 cells a tick
-    if (this.flood.done) { if (this.flood.result) this.air = this.flood.result; if (!this.floodAt || A.probeT - this.floodAt >= 40) { this.floodAt = A.probeT; this.flood.start(x, y, z); } }
+    if (A.ax?.ready) { /* the worker's flood */ }
+    else if (this.flood.done) { if (this.flood.result) this.air = this.flood.result; if (!this.floodAt || A.probeT - this.floodAt >= 40) { this.floodAt = A.probeT; this.flood.start(x, y, z); } }
     else { try { this.flood.step(w, 600); } catch { this.flood.done = true; } }
     // effort: sprinting, being hurt, fighting raise the breath; it settles over ~20 s
     const sp = Math.hypot(p.vel?.x || 0, p.vel?.z || 0);

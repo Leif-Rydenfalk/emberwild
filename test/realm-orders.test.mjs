@@ -141,6 +141,7 @@ test('live cook: a villager carries the pantry to the pot, the fire cooks it, th
   run(g, 60, () => { for (let k = 0; k < 20; k++) OR_POT.potTick(pot, OR_POT.heatBelow(w, 0, 65, 0), 'metal'); });
   assert.ok(inChest(be, 'beef_stew') >= 2, 'stew in the chest: ' + inChest(be, 'beef_stew'));
   assert.ok(inChest(be, 'raw_beef') < 3);
+  assert.equal(be.items.filter(q => q && q.id === B.beef_stew).length, 1, 'the stews stack as the kitchen stacks dishes');
   const o = OR.O.list[0]; assert.ok(o.cycles >= 1 && o.cyc > 0, 'a measured pace');
   // the fire goes out: the cook waits (motes), nothing burns
   w.set(0, 64, 0, B.stone); const n = inChest(be, 'beef_stew');

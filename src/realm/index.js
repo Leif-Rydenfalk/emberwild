@@ -24,6 +24,7 @@ import { createWorld, worldPhase, hourPhases, saveWorld, loadWorld, registerSett
 import { FLAG, KIND, KIND_NAMES, nameOfSettlement, nearest, GEN } from './model.js';
 import { HOOK, standing, willing, deed, tickStanding, reviewPledges, pledges, saveStanding, loadStanding, resetStanding, bucket, pkeyOf, kingdomOf } from './standing.js';
 import { baseline } from '../magic/power.js';
+import { BY_NAME } from '../blocks.js';
 import { lordAlive } from './war.js';
 import { tickHome, resetHome, HS, baseOf, fameNow, attraction, homeRec, xpEarned } from './home.js';
 
@@ -295,6 +296,8 @@ export function realmApi(g) {
     // your own village and how it fares: { count, gate, awake, path, share, power, fame, perDay, pending, talent }
     home: () => { const H = homeRec(g), a = attraction({ ...HS.power, fame: fameNow(g), share: HS.share, path: HS.path, count: HS.count });
       return { base: HS.base, count: HS.count, gate: 50, awake: R.W?.awakeAt ?? null, path: HS.path, share: +HS.share.toFixed(3), power: HS.power, fame: +fameNow(g).toFixed(3), xp: Math.round(xpEarned(g)), perDay: a.perDay, talent: a.talent, pending: H.pending, arrived: H.arrived, talents: H.talent }; },
+    // standing orders (src/realm/orders.js): post one at a block as a sealed order would, list them; id(name) for dev tools
+    orders: { post: (o, hit) => postOrder(g, o, hit), list: () => O.list, id: n => BY_NAME[n] },
     lords: () => (R.W ? R.W.lords.filter(lordAlive).map(l => ({ id: l.id, name: l.name, styled: l.styled, temper: l.temper, seat: l.seat, host: Math.round(l.hostSize || 0) })) : []),
   };
 }
@@ -304,5 +307,5 @@ import './signs.js';
 import './talk.js';
 import './items.js';
 import './endgame.js';
-import './orders.js';
+import { postOrder, O } from './orders.js';
 import './colonies.js';

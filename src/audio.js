@@ -30,6 +30,7 @@ import { attachCoverage, watchCoverage } from './audio/coverage.js';
 import { catalogBuffer, CATALOG_FOR_PLAY, CATALOG_FOR_FLAG, CATALOG_FOR_BED, HEARTH } from './audio/catalog.js';
 import { probe, reverbParams, bucketed, irKey, makeIR, erTaps } from './audio/acoustics.js';
 import { Propagation } from './audio/propagation.js';
+import { AcousticBridge } from './audio/acousticsbridge.js';   // the ray tracing in a worker, in Rust (core/src/acoustics.rs)
 import { FolkLife } from './audio/folk.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
@@ -85,7 +86,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.tapeOn = true; this.tapeAmt = TAPE.AMT; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.callerSys = new Callers(this); this.callers = CALLERS; this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.callerSys = new Callers(this); this.callers = CALLERS; this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.ax = new AcousticBridge(this); this.ambience.portals.ax = this.ax; this.folk = new FolkLife(this);
     this.moments = new Moments(this); this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
@@ -669,6 +670,7 @@ export class Audio {
     const lap = TB ? (k) => { const t = now(); TB['audio.' + k] = (TB['audio.' + k] || 0) + t - tq; tq = t; } : () => {};
     this.updateListener(game);
     this.pump();
+    try { this.ax.tick(game); } catch (e) { if (!this.axErr) { this.axErr = true; console.error('audio acoustics bridge', e); } this.ax.fail(); }
     this.prop.tick(); lap('listen+prop');
     this.ambience.tick(game, 0.05); this.underTick(); this.duckTick(); lap('ambience');
     try { this.folk.tick(game, 0.05); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
@@ -683,7 +685,8 @@ export class Audio {
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
     lap('caves');
     const pp = game.player?.pos, ck = pp ? Math.floor(pp.x) + ',' + Math.floor(pp.y + 1.6) + ',' + Math.floor(pp.z) : null;
-    if (++this.probeT % 10 === 0 || (ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.updateReverb(game); }     // stepping through a door re-probes at once
+    // with the acoustics worker a new cell's scene lands a tick after it is asked for (ax.fresh): the reverb follows then
+    if (++this.probeT % 10 === 0 || (this.ax.ready && this.ax.fresh) || (!this.ax.ready && ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.ax.fresh = false; this.updateReverb(game); }     // stepping through a door re-probes at once
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here
     this.town.tick(0.05); lap('reverb+town');
     // the music: the player (player.js) under the director (director.js) when switched on in Options (settings.musicOn,
@@ -715,8 +718,12 @@ export class Audio {
   // into the idle convolver and crossfades)
   updateReverb(game) {
     const p = game.player, w = game.world; if (!p?.pos || !w?.get) return;
-    if (!this.verbSend) { this.acoustic = { ...probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z) }; return; }
-    const pr = probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
+    // the room probe: the acoustics worker's answer for this cell (cached), else traced here (no worker)
+    const sc = this.ax.ready ? this.ax.scene : null;
+    if (this.ax.ready && !sc?.probe) return;                  // the first scene is a tick away
+    const probeHere = () => sc?.probe || probe(w, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z);
+    if (!this.verbSend) { this.acoustic = { ...probeHere() }; return; }
+    const pr = probeHere(), rp = reverbParams(pr, { deep: this.ambience.env.deep || 0 });
     const fear = this.horror?.fear || 0; if (fear > 0.4 && pr.enclosure > 0.5) { rp.decay = Math.min(6, rp.decay * (1 + 0.7 * fear)); rp.wet = Math.min(0.6, rp.wet * (1 + 0.4 * fear)); }   // haunted: caves grow huge in the dark (horror.js)
     this.acoustic = { ...pr, ...rp };
     const t = this.ctx.currentTime, b = bucketed(rp.decay, rp.damp), preset = this.irPreset(game, pr, rp), key = irKey(b.decay, b.damp) + ':' + preset;
@@ -782,8 +789,12 @@ export class Audio {
   updateFar(game, pr, preset) {
     if (!this.farIn) return;
     const p = game.player, w = game.world, n = FAR_RAYS.length / 4;
-    const smp = farSampler(w, game.gen, { budget: 96 });
-    farProbe(smp, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z, this.farHits, this.farRay, n); this.farRay = (this.farRay + n) % FAR_RAYS.length;
+    const far = this.ax.ready ? this.ax.scene?.far : null;
+    if (far) this.farHits = far;                               // all 32 rays, traced in the acoustics worker
+    else if (!this.ax.ready) {
+      const smp = farSampler(w, game.gen, { budget: 96 });
+      farProbe(smp, p.pos.x, p.pos.y + (p.eye || 1.6), p.pos.z, this.farHits, this.farRay, n); this.farRay = (this.farRay + n) % FAR_RAYS.length;
+    }
     const leaf = this.farHits.reduce((s, h) => s + (h?.leaf || 0), 0) / 4, echoes = echoPlan(this.farHits, p.yaw || 0);
     const tail = tailParams(pr, { echoes, leaf, under: !!this.underWater, hall: preset === 2 || preset === 0 || (game.world?.dim | 0) !== 0 });
     this.farState = { echoes, tail, leaf };
@@ -885,7 +896,7 @@ export class Audio {
       beds, live: this.liveNodes?.() ?? null, mixer: this.mixer ? { ...this.mixer.report(), plays: this.mixN || 0 } : { ready: false, failed: this.mixerFailed || null }, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
       acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2), predelay: +(this.acoustic.predelay ?? 0).toFixed(3) },
       water: { cells: this.ambience.water?.map.cells.size ?? 0, queue: this.ambience.water?.map.queue.length ?? 0, src: (this.ambience.water?.src || []).map(q => `${q.kind}@${q.d | 0}`), ms: +(this.ambience.water?.stats.ms ?? 0).toFixed(2) },
-      prop: { traces: this.prop.traces, hits: this.prop.hits, cache: this.prop.cache.size, ms: +this.prop.lastMs.toFixed(2) }, folk: { near: this.folk.n, crowd: this.folk.crowd.n, talk: this.folk.crowd.talk, hushed: this.folk.hushed },
+      prop: { traces: this.prop.traces, hits: this.prop.hits, cache: this.prop.cache.size, ms: +this.prop.lastMs.toFixed(2) }, ax: { ready: this.ax.ready, dead: this.ax.dead, ...this.ax.stats, ...this.ax.census() }, folk: { near: this.folk.n, crowd: this.folk.crowd.n, talk: this.folk.crowd.talk, hushed: this.folk.hushed },
       samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
       score: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
   }

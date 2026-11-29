@@ -219,7 +219,7 @@ vec3 pxArt(vec3 c, vec2 uv, inout vec2 bu){
   float l = dot(a, vec3(0.299, 0.587, 0.114));
   a = max(mix(vec3(l), a, 1.1), vec3(0.0));                                           // vibrant: a little more colour
   float L = log2(max(l * exposure, 1e-6));
-  a *= exp2(floor(L * 4.0 + pxBay((p - o + 8) / 8)) * 0.25 - L);                                  // quarter-stop bands, dithered (= the sky)
+  a *= exp2(floor(L * 4.0 + 0.5) * 0.25 - L);   // quarter-stop bands, flat (r5: the ordered dither drew a 4 px checkerboard over the far sea and slopes; flat bands are the pixel-art palette look)
   bu = (vec2(b) + 2.0) / vec2(sz);
   return a;
 }

@@ -67,7 +67,12 @@ system({
       const prev = g.onChunkLoaded;
       g.onChunkLoaded = (c) => { try { prev?.call(g, c); } catch (err) { console.error(err); } if (c?.cx === undefined) return; const n = restore(g, c.cx, c.cz); if (!n) pendingPop.push([c.cx, c.cz]); queueMarkers(c.cx, c.cz); };
     }
-    if (pendingPop.length && g.player && !g.player.frozen) for (let k = 0; k < 2 && pendingPop.length; k++) { const [cx, cz] = pendingPop.shift(); populate(g, cx, cz); }
+    // one chunk's animals a tick, a second only while the tick's shared budget allows (src/budget.js): two chunks of
+    // spawns (models, spot context) in one tick were up to 115 ms (performance owner 2026-11-29)
+    if (pendingPop.length && g.player && !g.player.frozen) {
+      const dl = g.budget?.deadline ? g.budget.deadline(1) : Infinity;
+      for (let k = 0; k < 2 && pendingPop.length && (k === 0 || performance.now() < dl); k++) { const [cx, cz] = pendingPop.shift(); populate(g, cx, cz); }
+    }
   },
   save() { return { pop: [...POP], stash: [...STASH] }; },
   load(o) { POP.clear(); STASH.clear(); for (const k of o?.pop || []) POP.add(k); for (const [k, v] of o?.stash || []) STASH.set(k, v); pendingPop.length = 0; },
@@ -125,7 +130,8 @@ system({
     if (g.onColumnMarkers !== noteColumnMarkers) g.onColumnMarkers = noteColumnMarkers;
     // markers not here yet (the column's mesh message is on its way): retried a few times, then dropped (the chunk loading
     // again queues it again)
-    if (markQueue.length && g.player && !g.player.frozen && SPAWNERS.vehicles) for (let i = 0; i < 4 && markQueue.length; i++) { const q = markQueue.shift(); structureSpawns(g, q[0], q[1]).then((n) => { if (n === null && (q[2] = (q[2] || 0) + 1) < 20) markQueue.push(q); }); }
+    if (markQueue.length && g.player && !g.player.frozen && SPAWNERS.vehicles) for (let i = 0, dl = g.budget?.deadline ? g.budget.deadline(1) : Infinity; i < 4 && markQueue.length && (i === 0 || performance.now() < dl); i++) {   // the rest wait while the tick's budget is spent (src/budget.js)
+       const q = markQueue.shift(); structureSpawns(g, q[0], q[1]).then((n) => { if (n === null && (q[2] = (q[2] || 0) + 1) < 20) markQueue.push(q); }); }
   },
   save() { return { marked: [...MARKED] }; },
   load(o) { MARKED.clear(); for (const k of o?.marked || []) MARKED.add(k); markQueue.length = 0; },

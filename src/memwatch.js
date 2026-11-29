@@ -28,6 +28,7 @@ export function memCensus(g) {
   put('mixMB', () => (A?.mixer?.bytes != null ? Math.round(A.mixer.bytes / 1048576) : null));
   put('realmN', () => g.realm?.W?.S?.n ?? null); put('realmEv', () => sz(g.realm?.W?.ev)); put('realmPosts', () => sz(g.realm?.W?.posts));
   put('aura', () => sz(g.aura?.cells));
+  put('ax', () => A?.ax?.census?.() ?? null);            // the acoustics worker's window and caches (audio/acousticsbridge.js)
   put('scan', () => ({ ...sites.stats, jobs: sites.jobs.size }));
   return out;
 }

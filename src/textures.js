@@ -808,9 +808,31 @@ Object.assign(painters, {
   red_flower: plant(hex('#3f9a2a'), hex('#f0303e'), 'flower'), yellow_flower: plant(hex('#3f9a2a'), hex('#ffd82a'), 'flower'),
   red_mushroom: plant(hex('#3f9a2a'), hex('#e0302e'), 'mushroom'), brown_mushroom: plant(hex('#3f9a2a'), hex('#a8784e'), 'mushroom'),
   reeds: (i, r) => {
-    clear(i); const rp = R('#3e7a26', '#5ea03a', '#86c850', '#b8e478');
-    for (const x of [3, 8, 12]) for (let y = 0; y < 16; y++) { const node = (y + x) % 5 === 0; px(i, x, y, node ? rp[3] : rp[2]); px(i, x + 1, y, node ? rp[1] : rp[0 + (y & 1)]); }
-    px(i, 2, 5, rp[2]); px(i, 10, 9, rp[2]); px(i, 14, 3, rp[1]);
+    // sugar cane (Leif 2026-11-29 214312: "a lot more detail ... like actual grass at the base"): three jointed stalks
+    // (yellow-green, a pale waxy node ring and a dark band under it every five texels), long arching blade leaves from the
+    // upper nodes, a tuft of grass blades and a few dry straw sheaths at the foot. The 3D model (plantmodels.js) takes its
+    // colours from here: leaves = the green texels, stalk = the lower rows, accent = the straw.
+    clear(i);
+    const st = R('#5e7a24', '#84a238', '#a8c454', '#d4e48c'), lf = R('#24581c', '#2f7224', '#3e8a2c', '#5aa83a'), dry = R('#8a7440', '#b89a58', '#d8c080');
+    const stalks = [[3, 1, 0], [8, 0, 2], [12, 3, 4]];
+    for (const [x, top, ph] of stalks) for (let y = top; y < 16; y++) {
+      const k = (y + ph) % 5, ring = k === 0, band = k === 1;
+      px(i, x, y, ring ? st[3] : band ? st[0] : st[2]); px(i, x + 1, y, ring ? st[2] : band ? st[0] : st[1]);
+    }
+    const blade = (pts, c) => { for (let j = 0; j < pts.length; j += 2) px(i, pts[j], pts[j + 1], c[j / 2 % c.length]); };
+    blade([2, 3, 1, 4, 0, 5, 0, 6], [lf[3], lf[2], lf[1], lf[0]]);          // arching leaves off the upper nodes
+    blade([5, 2, 6, 1, 7, 1], [lf[3], lf[2], lf[2]]);
+    blade([10, 1, 11, 0], [lf[2], lf[3]]);
+    blade([10, 5, 11, 6, 12, 7], [lf[3], lf[2], lf[1]]);
+    blade([14, 2, 15, 3, 15, 4, 15, 5], [lf[3], lf[2], lf[1], lf[0]]);
+    blade([7, 6, 6, 7, 5, 8], [lf[2], lf[1], lf[0]]);
+    blade([1, 9, 0, 10], [lf[2], lf[1]]);
+    blade([14, 8, 15, 9], [lf[2], lf[1]]);
+    blade([0, 13, 1, 12, 1, 14, 2, 15], [lf[1], lf[2], lf[0], lf[1]]);    // grass round the foot
+    blade([6, 12, 6, 13, 7, 14, 5, 15], [lf[2], lf[1], lf[2], lf[0]]);
+    blade([10, 11, 10, 12, 11, 15], [lf[3], lf[2], lf[1]]);
+    blade([14, 12, 15, 11, 14, 13, 15, 15], [lf[2], lf[3], lf[1], lf[0]]);
+    blade([2, 11, 2, 12, 9, 13, 13, 14], [dry[1], dry[2], dry[0], dry[1]]); // dry sheaths
   },
   oak_sapling: (i, r) => {
     clear(i); const lp = ramp('#3fae2a', 4, 0.5, 1.3);
