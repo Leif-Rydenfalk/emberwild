@@ -81,35 +81,19 @@ const pendingPop = [];
 export const MARKED = new Set();   // 'dim:x,y,z' of markers already spawned
 export const MOB_ALIAS = { sheep: 'woolback', cow: 'lowhorn', pig: 'snoutling', chicken: 'cluckling', horse: 'dunrunner', guard: 'bellward', goat: 'craghorn', rabbit: 'burrowkit' };
 export const BOSS = { health: 5, damage: 2, guards: 4, guard: 'reaver' };
+// the column's cart / spawn markers come from the worker that meshed it (worker.js columnMarkers: the plan is built
+// there): planning a castle here cost up to 1.8 s in one tick (soak 2026-11-29, tick:parity_markers). null = not yet known
+export const COL_MARKS = new Map();   // 'dim:cx,cz' -> [[key, marker, x, y, z]]
+export function noteColumnMarkers(dim, cx, cz, marks) { COL_MARKS.set(dim + ':' + cx + ',' + cz, marks); if (COL_MARKS.size > 30000) COL_MARKS.delete(COL_MARKS.keys().next().value); }
 export async function structureSpawns(g, cx, cz) {
-  const st = g.gen?.st, dim = g.world.dim; if (!st?.near || !st.planOf) return 0;
-  const x0 = cx * 16, z0 = cz * 16; let n = 0;
-  let sites = []; try { sites = st.near(dim, x0, z0, x0 + 15, z0 + 15) || []; } catch { return 0; }
-  for (const s of sites) {
-    let plan; try { plan = st.planOf(s); } catch { continue; }
-    for (const [k, m, x, y, z] of markersIn(plan, cx, cz)) {
-      const key = dim + ':' + k; if (MARKED.has(key)) continue; MARKED.add(key);
-      n += spawnMarker(g, x, y, z, m);
-    }
+  const dim = g.world.dim, list = COL_MARKS.get(dim + ':' + cx + ',' + cz);
+  if (list === undefined) return null;
+  let n = 0;
+  for (const [k, m, x, y, z] of list) {
+    const key = dim + ':' + k; if (MARKED.has(key)) continue; MARKED.add(key);
+    n += spawnMarker(g, x, y, z, m);
   }
   return n;
-}
-// a plan's cart / spawn markers by chunk, built once per plan (frame-rate builder 2026-11-29: every chunk of a big site
-// walked all of its markers and split every key, ~1 s of tick:parity_markers per 10 s sample on Leif's M1)
-const MIDX = new WeakMap(), NONE = [];
-function markersIn(plan, cx, cz) {
-  if (!plan?.markers) return NONE;
-  let idx = MIDX.get(plan);
-  if (!idx) {
-    idx = new Map();
-    for (const [k, m] of plan.markers) {
-      if (m.t !== 'cart' && m.t !== 'spawn') continue;
-      const [x, y, z] = k.split(',').map(Number), ck2 = Math.floor(x / 16) + ',' + Math.floor(z / 16);
-      let a = idx.get(ck2); if (!a) idx.set(ck2, a = []); a.push([k, m, x, y, z]);
-    }
-    MIDX.set(plan, idx);
-  }
-  return idx.get(cx + ',' + cz) || NONE;
 }
 export function spawnMarker(g, x, y, z, m) {
   const E = g.entities;
@@ -138,7 +122,10 @@ system({
   name: 'parity_markers',
   tick(g) {
     if (!SPAWNERS.ready) { SPAWNERS.ready = true; import('./vehicles.js').then(m => { SPAWNERS.vehicles = m; }).catch(() => {}); import('./bestiary.js').then(m => { SPAWNERS.makeElite = m.makeElite; }).catch(() => {}); }
-    if (markQueue.length && g.player && !g.player.frozen && SPAWNERS.vehicles) { const [cx, cz] = markQueue.shift(); structureSpawns(g, cx, cz); }
+    if (g.onColumnMarkers !== noteColumnMarkers) g.onColumnMarkers = noteColumnMarkers;
+    // markers not here yet (the column's mesh message is on its way): retried a few times, then dropped (the chunk loading
+    // again queues it again)
+    if (markQueue.length && g.player && !g.player.frozen && SPAWNERS.vehicles) for (let i = 0; i < 4 && markQueue.length; i++) { const q = markQueue.shift(); structureSpawns(g, q[0], q[1]).then((n) => { if (n === null && (q[2] = (q[2] || 0) + 1) < 20) markQueue.push(q); }); }
   },
   save() { return { marked: [...MARKED] }; },
   load(o) { MARKED.clear(); for (const k of o?.marked || []) MARKED.add(k); markQueue.length = 0; },

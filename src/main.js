@@ -591,6 +591,8 @@ class Game {
     addEventListener('keydown', (e) => {
       if (this.ui.chatOpen) return;
       const k = e.code;
+      // Report (src/shots.js): Ctrl+B or Ctrl+Shift+B on Mac and PC, anywhere in the game (the Area panel stays plain B)
+      if (k === 'KeyB' && e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (this.ui.screen?.el?.querySelector?.('.ew-report')) this.ui.close(); else this.shots?.openReport(); return; }
       if (['F1', 'F3', 'F5', 'F11', 'Tab', 'Slash'].includes(k)) e.preventDefault();
       if (!this.playing) return;
       if (k === 'Escape') { if (this.ui.open) this.ui.escape(); return; }   // one step back (options -> pause), else close
@@ -609,7 +611,7 @@ class Game {
       if (k === 'KeyT' || k === 'Enter') { e.preventDefault(); this.ui.openChat(); }
       if (k === 'Slash') { this.ui.openChat('/'); }
       if (k === 'F3') this.ui.setDebug(!this.ui.debugOn);
-      if (k === 'F8') { e.preventDefault(); this.ui.chat(this.shots?.request('f8') ? 'Screenshot sent' : 'Screenshots are off (Options: Send Screenshots)', 'sys'); }
+      if (k === 'F8') { e.preventDefault(); this.shots?.request('f8', null, true); this.ui.chat('Screenshot sent to the builders', 'sys'); }
       if (k === 'F11') { e.preventDefault(); this.toggleFullscreen(); }
       if (k === 'KeyL') this.ui.advancementsScreen();
       if (k === 'KeyB') this.ui.toggleArea?.();   // the Area panel: numbers for this spot

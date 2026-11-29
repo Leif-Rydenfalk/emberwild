@@ -2200,6 +2200,7 @@ export class UI {
     b('Return', () => this.close());
     b('Options', () => this.settings(() => this.pause()));
     b(glyph('full'), () => { this.game.toggleFullscreen(); }, 'glyph-btn');
+    b('Report', () => this.game.shots?.openReport());   // src/shots.js: screenshot + what's wrong to the builders (Ctrl+B; touch players use this)
     b('Leave', () => this.game.quitToTitle());
     this.show(box, { dark: true, pause: true });
   }

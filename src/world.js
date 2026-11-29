@@ -1616,10 +1616,24 @@ export class World {
     // what is held (eviction must keep these flat while exploring): columns, ready columns, light slots in use / capacity,
     // drawn sections, columns stuck with blocks but no mesh that were asked again; section-ready latency
     out.held = { cols: this.cols.size, chunks: this.chunks.size, slots: this.lv ? this.lv.next - this.lv.free.length : 0, slotCap: this.lv?.cap || 0, sections: s.sections, stuck: s.stuck || 0, culled: s.culled || 0 };
+    out.depth = this.depthStats(ws);
     out.ready = this.readyLat();
     out.gen = this.genStats(); s.fillMax = null;
     s.editMsMax = null;
     return out;
+  }
+  // sections by depth below their column's 2D surface section: [above, surface, -1..-3, -4..-8, deeper]. held = main's block
+  // data, sent = in the column's wanted list, drawn = visible to the cull flood; workers: kept, meshed, generated (n, ms
+  // per 10 s) summed. Answers Leif 2026-11-29 "why are we generating caves 200 blocks underground while at the surface?"
+  depthStats(ws = (this.stats.wstat || []).filter(Boolean)) {
+    const g = this.game.gen, B = (cx, cy, cz) => { if (this.dim !== 0 || !g?._chunkTop) return 1; const d = (g._chunkTop(cx, cz) >> 4) - cy; return d < 0 ? 0 : d === 0 ? 1 : d <= 3 ? 2 : d <= 8 ? 3 : 4; };
+    const held = [0, 0, 0, 0, 0], sent = [0, 0, 0, 0, 0], drawn = [0, 0, 0, 0, 0];
+    for (const c of this.cols.values()) {
+      for (const cy of c.secs.keys()) held[B(c.cx, cy, c.cz)]++;
+      for (const cy of c.sent) { const b = B(c.cx, cy, c.cz); sent[b]++; if (this.visAt(c.cx, c.cz, cy)) drawn[b]++; }
+    }
+    const add = (k1, k2) => { const a = [0, 0, 0, 0, 0]; for (const w of ws) { const v = w.depth?.[k2 || k1]; if (v) for (let i = 0; i < 5; i++) a[i] += v[i] || 0; } return a; };
+    return { held, sent, drawn, wHeld: add('held'), wMeshed: add('meshed'), wGen: add('gen'), wGenMs: add('genMs') };
   }
   _noteEditTop(dim, cx, cy, cz, m) {
     let any = false; for (const id of m.values()) if (id) { any = true; break; }
@@ -2158,6 +2172,7 @@ export class World {
   onMsg(m) {
     if (m.t !== 'mesh' || m.dim !== this.dim) return;
     this.stats.uploads++;
+    if (m.marks) this.game.onColumnMarkers?.(m.dim ?? this.dim, m.cx, m.cz, m.marks);   // structure markers (worker-planned)
     const k = this.key(m.cx, m.cz);
     const c = this.cols.get(k);
     if (!c) return;
@@ -2838,9 +2853,12 @@ export class World {
     const c = this.column(x >> 4, z >> 4);
     if (!c) return true;
     const lx = x & 15, lz = z & 15;
-    const cys = [...c.secs.keys()].filter(cy => cy * 16 + 15 > y).sort((a, b) => a - b);
-    for (const cy of cys) {
-      const s = c.secs.get(cy);
+    // any opaque block above answers it, so the sections are walked in map order without building / sorting a list
+    // (29 callers, the cave-audio mouth search calls it ~500 times a probe)
+    let n = 0, top = -1e9;
+    for (const [cy, s] of c.secs) {
+      if (cy * 16 + 15 <= y) continue;
+      n++; if (cy > top) top = cy;
       if (s.d === null) { if (s.id > 0 && blockOf(s.id).opaque) return false; continue; }
       for (let yy = Math.max(cy * 16, Math.floor(y) + 1); yy < cy * 16 + 16; yy++) {
         const b = s.get(lx + (lz << 4) + ((yy & 15) << 8));
@@ -2849,7 +2867,7 @@ export class World {
     }
     // above the loaded sections: open if we are above the generated surface band
     const b = this.band(c);
-    return !b || cys.length === 0 || cys[cys.length - 1] >= b[1] || y > b[1] * 16;
+    return !b || n === 0 || top >= b[1] || y > b[1] * 16;
   }
   lightNear(x, y, z, r = 7) {
     for (let dy = -r; dy <= r; dy++) for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {

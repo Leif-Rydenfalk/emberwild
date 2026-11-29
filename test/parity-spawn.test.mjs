@@ -69,7 +69,9 @@ test('structure markers: carts on mine rails (chest carts with loot), pen livest
   const { g, E, list } = setup(); g.entities = E; g.world.blockListeners = [];
   g.world.set(3, 65, 3, B.mine_track);
   const markers = new Map([['3,65,3', { t: 'cart', cart: 'chest_cart', table: 'mine' }], ['5,65,5', { t: 'spawn', mob: 'sheep', n: 3, passive: true }], ['8,65,8', { t: 'spawn', mob: 'warlord', boss: true, n: 1 }]]);
-  g.gen.st = { near: () => [{ kind: 'test' }], planOf: () => ({ markers }) }; g.gen.lootAt = () => [{ id: B.iron_ingot, n: 3 }];
+  g.gen.lootAt = () => [{ id: B.iron_ingot, n: 3 }];
+  assert.equal(await Pp.structureSpawns(g, 0, 0), null, 'not known before the worker sends the column markers');
+  Pp.noteColumnMarkers(g.world.dim, 0, 0, [...markers].map(([k, m]) => [k, m, ...k.split(',').map(Number)]));   // what worker.js columnMarkers posts
   for (const m of ['../src/mobs/raiders.js', '../src/mobs/empire.js']) { try { await import(m); } catch { /* optional roster */ } }
   const n = await Pp.structureSpawns(g, 0, 0);
   assert.ok(n >= 4, 'spawned: ' + n);

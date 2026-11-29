@@ -58,12 +58,15 @@ hb.unref?.();   // node tests: never keeps the process alive
 const JST = { jobs: 0, ms: 0, secMs: 0, nsec: 0, genMs: 0, gens: 0, merges: 0, mergeMs: 0 };
 function postStat() {
   let sm = 0; for (const d of secs) for (const e of d.values()) if (e.sm) sm++;
+  const held = [0, 0, 0, 0, 0], meshedBy = [0, 0, 0, 0, 0];
+  if (gen) for (const e of secs[curDim].values()) { const b = depthBucket(curDim, e.cx, e.cy, e.cz); held[b]++; if (e.sm) meshedBy[b]++; }
   let ed = 0; for (const d of edits) ed += d.size;
   let pin = 0; for (const d of pinned) pin += d.size;
   let cl = 0; for (const d of colLists) cl += d.size;
   const heap = globalThis.performance?.memory?.usedJSHeapSize;
   postMessage({ t: 'wstat', s: { secs: secs[curDim].size, meshed: sm, mb: Math.round(memBytes / 1e6), heapMB: heap ? Math.round(heap / 1048576) : null, pending: pending.length,
     edits: ed, pinned: pin, colLists: cl, cols: cols[curDim].size, decoded: decoded.size, genCols: genCols[curDim].size, wlog: wlog[curDim].size,
+    depth: { held, meshed: meshedBy, gen: GEN_DEPTH.n.slice(), genMs: GEN_DEPTH.ms.map(Math.round) },   // [above, surface, -1..-3, -4..-8, deeper] sections
     genColsLRU: gen?._cols?.size ?? null, surf: gen?._surfCache?.size ?? null, ...WSTAT,
     jobs: JST.jobs, jobMs: JST.jobs ? +(JST.ms / JST.jobs).toFixed(1) : 0, secMs: JST.nsec ? +(JST.secMs / JST.nsec).toFixed(2) : 0, nsec: JST.nsec,
     genMs: JST.gens ? +(JST.genMs / JST.gens).toFixed(2) : 0, gens: JST.gens, mergeMs: JST.merges ? +(JST.mergeMs / JST.merges).toFixed(2) : 0,
@@ -157,6 +160,15 @@ function tables() {
 
 // ---------- generation ----------
 const timing = { genMs: 0, gens: 0 };
+// depth of a section below its column's 2D surface (Leif 2026-11-29: "why are we generating caves 200 blocks underground
+// while we're at the surface?"): bucket 0 above the surface section, 1 the surface section, 2 one to three below, 3 four to
+// eight below, 4 deeper. GEN_DEPTH counts what this worker generated (n, ms) per bucket since it started
+function depthBucket(dim, cx, cy, cz) {
+  if (dim !== 0 || !gen?._chunkTop) return 1;
+  const s = gen._chunkTop(cx, cz) >> 4, d = s - cy;
+  return d < 0 ? 0 : d === 0 ? 1 : d <= 3 ? 2 : d <= 8 ? 3 : 4;
+}
+const GEN_DEPTH = { n: [0, 0, 0, 0, 0], ms: [0, 0, 0, 0, 0] };
 function legacyColumn(dim, cx, cz) {
   const m = genCols[dim], k = cx + ',' + cz;
   let c = m.get(k);
@@ -206,6 +218,7 @@ function genSection(dim, cx, cy, cz) {
   else sec = Section.fromMsg(legacyColumn(dim, cx, cz).secs[cy].toMsg(null));   // private copy: edits mutate it
   if (hasModgen()) applyModgen(sec, dim, cx, cy, cz, gen);
   else if (useGC) GC.put(dim, cx, cy, cz, sec.toMsg(null));
+  { const b = depthBucket(dim, cx, cy, cz); GEN_DEPTH.n[b]++; GEN_DEPTH.ms[b] += performance.now() - t0; }
   timing.genMs += performance.now() - t0; timing.gens++; PROG.gens++; PROG.genMs += performance.now() - t0; PROG.at = cx + ',' + cy + ',' + cz;
   return sec;
 }
@@ -1072,10 +1085,32 @@ function postBatch(job, cys, done, final) {
   }
   // visibility: face connectivity of every section of the batch (main's flood walks air sections too)
   const conn = done.map(cy => { const e = secs[dim].get(secKey(cx, cy, cz)); return e ? [cx, cz, cy, e.conn ?? (e.conn = sectionConn(e.sec))] : null; }).filter(Boolean);
+  // structure markers (carts, pens, guards: systems/parity/populate.js) of this column, once per worker: the plan is built
+  // here, where the generator needs it anyway; on main the castle plan cost up to 1.8 s in one tick (soak 2026-11-29)
+  let marks;
+  if (final && dim === curDim && !markSent.has(dim + ':' + cx + ',' + cz)) { markSent.add(dim + ':' + cx + ',' + cz); if (markSent.size > 20000) markSent.clear(); marks = columnMarkers(dim, cx, cz); }
   if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
   postMessage({ t: 'mesh', id: job.id, partial: !final, dim, cx, cz, members: [[cx, cz]], secs: geo, ox: cx * 16, oz: cz * 16, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen,
     urgent: job.p <= -2, rt: job.rt, st: job.st, wt: performance.timeOrigin + performance.now(), ms: job.ms, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
-    bytes, nbytes: nd }, tr);
+    bytes, nbytes: nd, marks }, tr);
+}
+const markSent = new Set();
+function columnMarkers(dim, cx, cz) {
+  const st = gen?.st, out = [];
+  if (!st?.near || !st.planOf) return out;
+  const x0 = cx * 16, z0 = cz * 16;
+  let sites = []; try { sites = st.near(dim, x0, z0, x0 + 15, z0 + 15) || []; } catch { return out; }
+  for (const s of sites) {
+    let plan; try { plan = st.planOf(s); } catch { continue; }
+    if (!plan?.markers) continue;
+    for (const [k, m] of plan.markers) {
+      if (m.t !== 'cart' && m.t !== 'spawn') continue;
+      const [x, y, z] = k.split(',').map(Number);
+      if (x < x0 || x > x0 + 15 || z < z0 || z > z0 + 15) continue;
+      try { out.push([k, JSON.parse(JSON.stringify(m)), x, y, z]); } catch { /* not plain data: skipped */ }
+    }
+  }
+  return out;
 }
 
 // ---------- messages ----------

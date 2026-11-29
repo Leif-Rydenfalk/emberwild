@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+mod shots;   // player screenshots: POST /api/shot, GET /api/shots, the /shots-live/ gallery (src/shots.js)
+
 fn content_type(p: &Path) -> &'static str {
     match p.extension().and_then(|e| e.to_str()).unwrap_or("") {
         "html" => "text/html; charset=utf-8",
@@ -26,6 +28,8 @@ fn content_type(p: &Path) -> &'static str {
         "ogg" => "audio/ogg",
         "webm" => "audio/webm",
         "md" => "text/markdown; charset=utf-8",
+        "webp" => "image/webp",
+        "jpg" | "jpeg" => "image/jpeg",
         _ => "application/octet-stream",
     }
 }
@@ -519,8 +523,9 @@ fn serve(stream: TcpStream, root: Arc<PathBuf>) {
             if w.write_all(head.as_bytes()).is_err() || !req.keep_alive { return; }
             continue;
         }
-        let api = errors_api(&root, &req, &me.ip).or_else(|| snapshot_api(&root, &req, &me));
-        let (status, body, enc, ctype) = if let Some((st, b)) = api { (st, b, false, "application/json") } else { match file {
+        let shot = shots::api(&root, &req, &me);
+        let api = if shot.is_some() { None } else { errors_api(&root, &req, &me.ip).or_else(|| snapshot_api(&root, &req, &me)) };
+        let (status, body, enc, ctype) = if let Some((st, b, ct)) = shot { (st, b, false, ct) } else if let Some((st, b)) = api { (st, b, false, "application/json") } else { match file {
             Some(f) if f.is_file() => {
                 let gz = PathBuf::from(format!("{}.gz", f.display()));
                 let gz_fresh = req.gzip && gz.is_file() && {

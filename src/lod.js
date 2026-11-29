@@ -319,7 +319,11 @@ export class Lod {
     if (t.size > 512) return false;
     const x0 = t.x / 16 - this.maskX, z0 = t.z / 16 - this.maskZ, n = t.size / 16;
     if (x0 < 0 || z0 < 0 || x0 + n > MASK || z0 + n > MASK) return false;
-    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) if (this.maskData[(z * MASK + x) * 2] < 255) return false;
+    // fully shown chunks (red) or fully shown surface-ring patches (green): the vertex shader collapses every cell of such
+    // a tile (loadedAt / ringAt), so submitting it only cost vertex work (~1 M triangles of the 1.2-1.4 M LOD terrain
+    // triangles in view at the surface on debian, 2026-11-29)
+    const d = this.maskData;
+    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) { const i = (z * MASK + x) * 2; if (d[i] < 255 && d[i + 1] < 255) return false; }
     return true;
   }
 
