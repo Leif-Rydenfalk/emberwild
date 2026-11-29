@@ -68,7 +68,7 @@ for (let i = 0; i < cells.length; i++) {
   const rad = Math.max(size.x, size.y, size.z, 0.3) * 0.62;
   const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 200);
   const dist = rad / Math.tan(15 * Math.PI / 180) * 1.05;
-  cam.position.set(ctr.x + dist * 0.25, ctr.y + dist * 0.28, ctr.z + dist * 0.93); cam.lookAt(ctr);
+  cam.position.set(ctr.x + dist * 0.25, ctr.y + dist * +(Q.get('camy') ?? 0.28), ctr.z + dist * 0.93); cam.lookAt(ctr);   // ?camy=-0.1: a low shot, looking up as a player does at a tall mob
   const cx = (i % cols) * cell, cy = Math.floor(i / cols) * (cell + 14);
   R.setViewport(cx, H - cy - cell - 14, cell, cell); R.setScissor(cx, H - cy - cell - 14, cell, cell + 14);
   R.render(scene, cam);

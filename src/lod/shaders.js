@@ -57,7 +57,16 @@ float maskAt(vec2 xz) {
   if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return 0.0;
   return texelFetch(mask, c, 0).r;
 }
+// green: the real-block surface ring (src/lod/farsurf.js) shows this chunk, ramped like red over its dither-in
+float surfAt(vec2 xz) {
+  ivec2 c = ivec2(floor(xz / 16.0)) - ivec2(maskInfo.xy);
+  int n = int(maskInfo.z);
+  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return 0.0;
+  return texelFetch(mask, c, 0).g;
+}
 bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chunk until its fade-in is done
+// under the surface ring only the LOD water stays (the ring leaves water out: this is its surface)
+bool ringAt(vec2 xz, vec4 t) { return t.g <= 0.0 && surfAt(xz) > 0.999; }
 const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
@@ -124,7 +133,8 @@ void main() {
   if (kind == 0) {                                   // top face of column (i, j)
     gi = i + c0; gj = j + c1;
     ya = topOf(A);
-    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * cs);
+    vec2 ca = tile.xy + (vec2(i, j) + 0.5) * cs;
+    hide = loadedAt(ca) || ringAt(ca, A);
   } else {                                           // side between A and B (+x for kind 1, +z for kind 2)
     bi = kind == 1 ? i + 1 : i; bj = kind == 1 ? j : j + 1;
     B = cellM(bi, bj);
@@ -132,7 +142,8 @@ void main() {
     ya = topOf(A); yb = topOf(B);
     bool border = kind == 1 ? (i < 0 || i >= NM - 1) : (j < 0 || j >= NM - 1);
     if (border && c1 == 0) skirt = cs * 2.0 + 4.0;   // skirt toward a coarser neighbour tile
-    hide = loadedAt(tile.xy + (vec2(i, j) + 0.5) * cs) && loadedAt(tile.xy + (vec2(bi, bj) + 0.5) * cs);
+    vec2 ca = tile.xy + (vec2(i, j) + 0.5) * cs, cb = tile.xy + (vec2(bi, bj) + 0.5) * cs;
+    hide = (loadedAt(ca) && loadedAt(cb)) || ringAt(ca, A) || ringAt(cb, B);   // a side next to ring ground: the ring has the real cliff
   }
   vec2 xz = tile.xy + vec2(gi, gj) * cs;
   // geomorph toward the parent's columns: parent tile size 2S takes over at Dp (lod.js SPLIT)
@@ -217,7 +228,7 @@ void main() {
   if (part > 2.5) { r = vec2(0.0); y = sb.y + sc.x; }
   if (part > 1.5 && sc.x < 0.1) { r = vec2(0.0); y = sb.y; }      // flat roof: the pyramid collapses to a point
   vCol = unpackCol(part > 0.5 ? sb.w : sb.z);
-  vFade = maskAt(sa.xy);                                          // dithers out while its chunk fades in
+  vFade = max(maskAt(sa.xy), surfAt(sa.xy));                     // dithers out while its chunk or the surface ring fades in
   finish(vec3(sa.x + r.x, y, sa.y + r.y), vFade > 0.995, 0.0);
   vDF = fadeOf(sc.z);                                             // its tile cross-fades with the tile it replaces
   vEmi = 0.0;

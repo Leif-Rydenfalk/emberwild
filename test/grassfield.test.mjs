@@ -1,8 +1,8 @@
 // GPU grass field (src/grassfield.js): the sprite sheet, the tiers and the ground table are pure and checked here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-const { TIERS, GROUND, defaultTier, ringInstances } = await import('../src/grassfield.js');
-const { BY_NAME } = await import('../src/blocks.js');
+const { TIERS, GROUND, defaultTier, ringInstances, PLANT_LEVELS } = await import('../src/grassfield.js');
+const { BY_NAME, BLOCKS } = await import('../src/blocks.js');
 
 test('tiers: nested lattices (each coarser spacing a multiple of the finest), segments per ring, instance counts, device defaults', () => {
   for (const name of ['full', 'some']) {
@@ -37,6 +37,9 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   put(8, 101, 8, T);
   // a tree crown over (9, 9): leaves at 104..106 (the ground stays grass under it; the canopy texel says 104, a 4 block fall)
   for (let y = 104; y <= 106; y++) put(9, y, 9, BY_NAME.oak_leaves);
+  // plants for the particle plant layer: a reed stack of 3 at (6, 101..103, 10), vines hanging 2 under a leaf at (10, 106) -> 105, 104
+  for (let y = 101; y <= 103; y++) put(6, y, 10, BY_NAME.reeds);
+  put(10, 106, 10, BY_NAME.oak_leaves); put(10, 105, 10, BY_NAME.hanging_vines); put(10, 104, 10, BY_NAME.hanging_vines);
   const chunk = { secs, light: new Map() };
   const chunks = new Map([['0,0', chunk]]);
   const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: k === 'keyDir' ? new THREE.Vector3(0.3, 0.9, 0.3).normalize() : 0 };
@@ -59,6 +62,14 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   assert.deepEqual([cano(9, 9).ly, cano(9, 9).fall], [104, 4], 'the canopy texel: lowest leaf and the fall to the ground');
   assert.equal(cano(6, 6).fall, 0, 'no canopy in the open');
   assert.equal(gf.leafMesh.geometry.instanceCount, 25 * 25);
+  // plant texels: [bottom tile, count, light] [top tile, base y] [hang tile, length, light] [anchor y, tip tile]
+  const pl = (x, z) => { const S = gf.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 16, d = gf.plantData; return { tb: d[o] | d[o + 1] << 8, n: d[o + 2] & 15, tt: d[o + 4] | d[o + 5] << 8, by: (d[o + 6] << 8 | d[o + 7]) - 32768, th: d[o + 8] | d[o + 9] << 8, hn: d[o + 10], hy: (d[o + 12] << 8 | d[o + 13]) - 32768 }; };
+  const tileOf = (n) => BLOCKS[BY_NAME[n]].tiles.side;
+  assert.deepEqual([pl(8, 8).tb, pl(8, 8).n, pl(8, 8).by], [tileOf('tall_grass'), 1, 101], 'a tall grass plant stands on the grass');
+  assert.deepEqual([pl(6, 10).tb, pl(6, 10).tt, pl(6, 10).n, pl(6, 10).by], [tileOf('reeds'), tileOf('reeds'), 3, 101], 'a reed stack of 3 from its base');
+  assert.deepEqual([pl(10, 10).th, pl(10, 10).hn, pl(10, 10).hy, pl(10, 10).n], [tileOf('hanging_vines'), 2, 105, 0], 'vines hang 2 from under the leaf');
+  assert.equal(pl(5, 5).n + pl(5, 5).hn, 0, 'no plant in the open');
+  assert.ok(gf.plantMesh.geometry.instanceCount === 24 * 24 * PLANT_LEVELS);
   // block edits rescan that column at once (the same frame): breaking the grass block leaves the dirt below (sparse), a
   // block set on the grass grows nothing, water flowing over drowns it, restoring brings the grass back; other columns untouched
   gf.owner.set(gf.slotKey(0, 0), '0,0'); gf.surf.needsUpdate = false;
@@ -69,6 +80,8 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   edit(7, 101, 7, 0); assert.equal(texel(7, 7).type, 1, 'water gone: blades back');
   edit(6, 100, 6, G); assert.equal(texel(6, 6).type, 1); assert.equal(texel(6, 6).y, 100);
   assert.equal(texel(6, 7).type, 1, 'neighbours untouched');
+  edit(6, 103, 10, 0); assert.equal(pl(6, 10).n, 2, 'cutting the top of the reed stack: 2 left, the same frame');
+  edit(8, 101, 8, 0); assert.equal(pl(8, 8).n, 0, 'a broken plant is gone from the field at once');
   assert.equal(gf.scanColumn(3, 3, 102), false);
 });
 

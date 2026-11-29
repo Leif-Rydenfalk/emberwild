@@ -65,6 +65,11 @@ void main() {
     float sp = 1.1 + h2 * 1.3, amp = (0.025 + 0.03 * h1) * (0.4 + windStr * gust);
     float s = sin(time * sp + h1 * 6.2832 + dot(wp.xz, windDir) * 0.4) * amp + sin(time * sp * 2.3 + h2 * 6.2832) * amp * 0.35;
     wp.x += s * windDir.x + s * 0.3; wp.z += s * windDir.y;
+    // crowns breathe together (living forest, Leif 2026-11-29): a slow lean shared by a ~5-block patch (a continuous
+    // field of world xz, so a crown moves as one, its neighbours out of step, and shared corners never crack), swelling with the gusts
+    float cph = sin(wp.x * 0.23 + 1.7) * 2.1 + cos(wp.z * 0.19) * 2.3 + sin((wp.x + wp.z) * 0.11) * 1.4;
+    float lean = sin(time * 0.7 + cph) * 0.035 * gust * (0.3 + windStr);
+    wp.x += lean * windDir.x; wp.z += lean * windDir.y;
   }
   if (an > 1.5 && an < 2.5) {
     // waves (water builder): two long swells riding the wind, a function of world xz only (merged sea quads share
@@ -131,6 +136,7 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   return 1.0 - exp(-dens * d * e0 * max(k, 0.0));
 }   // cloud shadows: the sky.js cloud mask projected along the key light
 uniform float grassR;
+uniform sampler2D plantTex; uniform float plantS, plantR;   // the particle plant field (grassfield.js): its columns' cross plants are drawn there
 // Vibrant path (src/render/vibrant): sun shadows ray-marched through the voxel volume at low resolution; read
 // with a depth-aware 2x2 lookup so block edges stay crisp
 uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform vec2 shadowSize;
@@ -496,6 +502,18 @@ void main() {
   // alpha below 1, and a shader that can discard disables early hidden-surface removal on tile GPUs (Apple M1), so every
   // overdrawn layer ran this whole shader. Columns dithering in use the FADE twin (opaqueFade) for FADE_MS, then swap back.
   if (t.a < 0.08) discard;
+#ifdef LV
+  // swaying cross plants the particle plant field (grassfield.js) draws in this column are not drawn here (foliage
+  // builder): the field's per-column plant texels say which cells it covers; its far edge cross-fades by the same dither
+  if (plantR > 0.0 && !tiled && an > 0.5 && an < 1.5 && vFog < plantR) {
+    ivec2 pc = ivec2(mod(floor(vP0.xz), plantS)) * ivec2(4, 1);
+    vec4 q0 = floor(texelFetch(plantTex, pc, 0) * 255.0 + 0.5), q1 = floor(texelFetch(plantTex, pc + ivec2(1, 0), 0) * 255.0 + 0.5);
+    vec4 q2 = floor(texelFetch(plantTex, pc + ivec2(2, 0), 0) * 255.0 + 0.5), q3 = floor(texelFetch(plantTex, pc + ivec2(3, 0), 0) * 255.0 + 0.5);
+    float cyP = floor(vP0.y - 0.002), sb = q1.b * 256.0 + q1.a - 32768.0, ha = q3.r * 256.0 + q3.g - 32768.0;
+    bool cov = (q0.r + q0.g > 0.0 && cyP >= sb && cyP < sb + mod(q0.b, 16.0)) || (q2.r + q2.g > 0.0 && cyP <= ha && cyP > ha - q2.b);
+    if (cov && bayer4(gl_FragCoord.xy) > smoothstep(plantR * 0.8, plantR, vFog)) discard;
+  }
+#endif
 #endif
 #ifdef DEPTHONLY
   gl_FragColor = vec4((an > 1.5 && an < 2.5) ? 1.0 : 0.0, 0.0, 0.0, 1.0); return;   // Vibrant prepass: depth (real sway, leaf cutouts) + a water mask in R
@@ -982,7 +1000,7 @@ export class World {
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
-      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
+      tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, plantTex: { value: null }, plantS: { value: 1 }, plantR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js); waterN linear: smooth waves (water builder)
       evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
       wmapA: { value: null }, wmapB: { value: null }, wphase: { value: 0 }, wspan: { value: 3072 },   // the weather field (sky.js feed): cloud shadows

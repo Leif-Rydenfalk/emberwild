@@ -124,3 +124,52 @@ test('1:1 far structures: a castle comes out as its real blocks in sections, and
   assert.ok(m && m.opaque && m.opaque.v >= 4 * 50, `opaque quads ${m?.opaque?.v / 4}`);
   console.log(`  castle: ${n} sections, ${solid} blocks, emitted in ${Math.round(ms)} ms; densest section ${m.opaque.v / 4} quads`);
 });
+
+test('far detail levels: the real castle at 1, 2, 4, 8 blocks per cell, far fewer faces each step, chunk tags in its sections', async () => {
+  const { siteSections } = await import('../src/lod/structures.js');
+  const { setupBlocks, meshSource, siteSource } = await import('../src/lod/farmesh.js');
+  const { siteLevel } = await import('../src/lodworker.js');
+  setupBlocks([], null);
+  const gen = new WorldGen(7), site = aCastle(gen);
+  const it = siteSections(gen, site); let r; while (!(r = it.next()).done);
+  const S = r.value, q = {};
+  for (const f of [1, 2, 4, 8]) {
+    const m = meshSource(siteSource(S), f, S.x0, S.z0);
+    assert.ok(m && m.quads > 0, `level ${f} has faces`);
+    q[f] = m.quads;
+    const p = m.opaque;
+    for (let v = 0; v < p.v; v += 97) {
+      const cx = p.fc[v * 2], cz = p.fc[v * 2 + 1], x = p.pos[v * 3] + S.x0, z = p.pos[v * 3 + 2] + S.z0;
+      assert.ok(Math.abs(cx * 16 + 8 - x) <= 8 + f && Math.abs(cz * 16 + 8 - z) <= 8 + f, `vertex ${v} at ${x},${z} tagged chunk ${cx},${cz}`);
+    }
+  }
+  console.log(`  castle quads by level: ${JSON.stringify(q)}`);
+  assert.ok(q[2] < q[1] * 0.4 && q[4] < q[2] * 0.4 && q[8] < q[4] * 0.5, `levels thin out: ${JSON.stringify(q)}`);
+  assert.ok(q[4] * 2 < 60000, `beyond 1 km under 60 k triangles: ${q[4] * 2}`);
+  // levels by distance with hysteresis
+  assert.equal(siteLevel(100), 1); assert.equal(siteLevel(700), 2); assert.equal(siteLevel(1500), 4); assert.equal(siteLevel(5000), 8);
+  assert.equal(siteLevel(420, 1), 1, 'just past the edge keeps its level'); assert.equal(siteLevel(470, 1), 2);
+});
+
+test('surface ring: a patch of real generated blocks (trees, ground), cached run-length coded, meshed at 1, 2, 4 blocks per cell', async () => {
+  const { setupBlocks, meshSource } = await import('../src/lod/farmesh.js');
+  const { patchSteps, patchSource, rle, unrle, PATCH } = await import('../src/lod/surfgen.js');
+  const { BLOCKS } = await import('../src/blocks.js');
+  setupBlocks([], null);
+  const gen = new WorldGen(7);
+  const it = patchSteps(gen, 2, 1); let r, y = 0; while (!(r = it.next()).done) y++;
+  const P = r.value;
+  assert.ok(P && P.H > 4 && P.grid.length === PATCH * PATCH * P.H && y >= 16, `patch ${P?.H} high, ${y} slices`);
+  // what chunk generation makes is there: the ground's top block and, in this forest, logs and leaves
+  const names = new Set(); for (const b of P.grid) if (b) names.add(BLOCKS[b]?.name);
+  assert.ok([...names].some(n => /log/.test(n)) && [...names].some(n => /leaves/.test(n)), `trees in the patch: ${[...names].slice(0, 12)}`);
+  const k = 10 * PATCH + 20, top = P.tOpq[k], col = gen.col(2 * PATCH + 20, PATCH + 10);
+  assert.ok(Math.abs(top - col.h) <= 1 || col.water > col.h, `ground ${top} = terrain ${col.h}`);
+  const R = rle(P.grid), back = unrle(R, P.grid.length);
+  assert.ok(R.length * 2 < P.grid.length / 4, `run-length coded ${R.length * 2} B of ${P.grid.length * 2}`);
+  for (let i = 0; i < back.length; i += 7) assert.equal(back[i], P.grid[i]);
+  const q = {};
+  for (const f of [1, 2, 4]) { const m = meshSource(patchSource(P, gen), f, 2 * PATCH, PATCH); assert.ok(m && m.quads > 100, `level ${f}`); q[f] = m.quads; }
+  console.log(`  surface patch quads by level: ${JSON.stringify(q)}`);
+  assert.ok(q[1] < 40000 && q[2] < q[1] * 0.4 && q[4] < q[2] * 0.45, `levels thin out: ${JSON.stringify(q)}`);
+});

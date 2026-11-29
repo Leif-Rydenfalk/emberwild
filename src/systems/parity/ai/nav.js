@@ -205,7 +205,8 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   // stuck: no progress for a while -> repath, then sidestep and hop
   if (now - N.prog.t >= NAV.stuckTicks) {
     const d = Math.hypot(e.pos.x - N.prog.x, e.pos.z - N.prog.z);
-    N.stuck = d < 0.4 && N.path ? N.stuck + 1 : 0;
+    const wd = N.path?.[N.i], atDoor = wd && BLOCKS[get(wd[0], wd[1], wd[2])]?.door && Math.hypot(wd[0] + off - e.pos.x, wd[2] + off - e.pos.z) < 1.6;   // waiting at a door (to open or break it) is not stuck
+    N.stuck = d < 0.4 && N.path && !atDoor ? N.stuck + 1 : 0;
     N.prog = { x: e.pos.x, z: e.pos.z, t: now };
     if (N.stuck) {
       N.at = -1e9;   // repath now

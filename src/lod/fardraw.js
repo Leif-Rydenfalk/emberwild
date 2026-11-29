@@ -1,0 +1,131 @@
+// Drawing far detail (main thread): meshes the LOD worker built from real blocks (src/lod/farmesh.js) for the 1:1 far
+// structures (farstruct.js) and the surface ring (farsurf.js). Shared here:
+// - materials: the chunk material patched for the LOD pass (farvert.js), steady (no dither) and fading variants
+//   (dither in / out by a per-mesh farFade, drawn with a small depth bias so a fading-in mesh wins over the one it
+//   replaces and over the LOD terrain under it: no z-fighting while two versions overlap)
+// - upload staging: a new version's buffers go to the GPU a slice per frame (drawn with an empty range once, which
+//   uploads them), so a big castle never stalls a frame; it shows only when all of it is on the GPU
+// - hand-over: the old version stays until the new one is uploaded, then the two cross-fade (complementary dither)
+//   over FADE_S and the old one is freed. Nothing ever disappears before its replacement is there.
+import * as THREE from '../../vendor/three.module.js';
+import { farVertex, farFragment } from './farvert.js';
+
+export const FADE_S = 0.6;
+const SPLIT_Q = 32768;                      // quads per mesh (a castle 1:1 is ~10 meshes: one uploads per frame slice)
+const STAGE_Q = 48000;                      // quads uploaded per frame (~6 MB)
+let INDEX = null;
+function indexFor(quads) {
+  if (!INDEX || INDEX.count < quads * 6) {
+    let n = 1 << 14; while (n < quads) n <<= 1;
+    const a = new Uint32Array(n * 6);
+    for (let k = 0; k < n; k++) { const o = k * 4, j = k * 6; a[j] = o; a[j + 1] = o + 1; a[j + 2] = o + 2; a[j + 3] = o; a[j + 4] = o + 2; a[j + 5] = o + 3; }
+    INDEX = new THREE.BufferAttribute(a, 1);
+  }
+  return INDEX;
+}
+
+export class FarDraw {
+  constructor(lod) { this.lod = lod; this._mats = undefined; this.stage = []; this.fades = []; this.err = null; }
+  // { opaque, cutout } x { steady, fade } for structures (hidden under the surface ring too: under = true) and for
+  // the ring itself; null when the chunk shader no longer has the lines farvert.js relies on
+  mats() {
+    if (this._mats !== undefined) return this._mats;
+    const W = this.lod.game.world, L = this.lod.uniforms;
+    try {
+      const mk = (src, under, fade) => {
+        const vs = farVertex(src.vertexShader), fs = fade ? farFragment(src.fragmentShader) : src.fragmentShader;
+        if (!vs || !fs) throw new Error('chunk shader changed');
+        const defines = Object.assign({}, src.defines); delete defines.LV; delete defines.DEPTHONLY;
+        if (fade) { delete defines.OPAQUE; defines.FADE = ''; }
+        if (under) defines.FAR_UNDER_SURF = '';
+        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 } }),
+          vertexShader: vs, fragmentShader: fs, defines, side: src.side });
+        if (fade) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -4; }
+        return m;
+      };
+      const set = (under) => ({ opaque: mk(W.mats.opaque, under, false), cutout: mk(W.mats.cutout, under, false), opaqueF: mk(W.mats.opaqueFade || W.mats.opaque, under, true), cutoutF: mk(W.mats.cutout, under, true) });
+      this._mats = { struct: set(true), surf: set(false) };
+    } catch (e) { this._mats = null; this.err = String(e.message || e); }
+    return this._mats;
+  }
+  // meshes (not yet in the scene) of a worker result: parts { opaque, cutout } with { v, pos, uv, lt, fx, fc }, at
+  // (ox, 0, oz); bounds { x0, y0, z0, x1, y1, z1 } for culling; kind 'struct' | 'surf'
+  build(parts, ox, oz, bounds, kind) {
+    const M = this.mats(); if (!M || !parts) return [];
+    const set = M[kind], out = [];
+    const cx = (bounds.x0 + bounds.x1) / 2 - ox, cz = (bounds.z0 + bounds.z1) / 2 - oz, cy = (bounds.y0 + bounds.y1) / 2;
+    const r = Math.hypot(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, bounds.z1 - bounds.z0) / 2 + 4;
+    for (const k of ['opaque', 'cutout']) {
+      const p = parts[k]; if (!p || !p.v) continue;
+      const quads = p.v / 4;
+      for (let q0 = 0; q0 < quads; q0 += SPLIT_Q) {
+        const n = Math.min(SPLIT_Q, quads - q0), v0 = q0 * 4, v1 = v0 + n * 4;
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(p.pos.subarray(v0 * 3, v1 * 3), 3));
+        g.setAttribute('uv', new THREE.BufferAttribute(p.uv.subarray(v0 * 2, v1 * 2), 2));
+        g.setAttribute('lt', new THREE.BufferAttribute(p.lt.subarray(v0 * 4, v1 * 4), 4, true));
+        g.setAttribute('fx', new THREE.BufferAttribute(p.fx.subarray(v0 * 2, v1 * 2), 2, false));
+        g.setAttribute('fc', new THREE.BufferAttribute(p.fc.subarray(v0 * 2, v1 * 2), 2, false));
+        g.setIndex(indexFor(n)); g.setDrawRange(0, 0);
+        g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+        const mesh = new THREE.Mesh(g, set[k + 'F']);
+        mesh.userData = { part: k, set, quads: n, fade: 0 };
+        mesh.position.set(ox, 0, oz); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
+        mesh.renderOrder = -8; mesh.frustumCulled = false;
+        mesh.onBeforeRender = onFade;
+        out.push(mesh);
+      }
+    }
+    return out;
+  }
+  // a new version: staged (uploaded a slice per frame), then cross-faded with old (meshes it replaces, may be empty);
+  // done(meshes) runs when the new version starts showing
+  show(meshes, old, done) { this.stage.push({ meshes, old: old || [], done, i: 0, up: [] }); }
+  // drop meshes: dithered out, then freed
+  hide(meshes, now = performance.now() / 1000) {
+    if (!meshes.length) return;
+    for (const m of meshes) { const s = m.userData.set; m.material = s[m.userData.part + 'F']; m.userData.fade = -now; m.renderOrder = -8; }
+    this.fades.push({ out: meshes, inn: [], t: now });
+  }
+  // per frame: upload budget, fades
+  pump(now = performance.now() / 1000) {
+    const group = this.lod.group;
+    let budget = STAGE_Q;
+    while (this.stage.length && budget > 0) {
+      const s = this.stage[0];
+      // meshes uploaded last frame are on the GPU now
+      if (s.i >= s.meshes.length && !s.pending) {
+        this.stage.shift();
+        for (const m of s.meshes) { m.geometry.setDrawRange(0, m.userData.quads * 6); m.frustumCulled = true; m.userData.fade = now; m.renderOrder = -7.95; }
+        for (const m of s.old) { const st = m.userData.set; m.material = st[m.userData.part + 'F']; m.userData.fade = -now; m.renderOrder = -8; }
+        this.fades.push({ out: s.old, inn: s.meshes, t: now });
+        s.done?.(s.meshes);
+        continue;
+      }
+      if (s.pending) { s.pending = false; break; }                  // one frame for the upload to happen
+      while (s.i < s.meshes.length && budget > 0) { const m = s.meshes[s.i++]; group.add(m); budget -= m.userData.quads; }
+      s.pending = true;
+      break;
+    }
+    if (this.fades.length) this.fades = this.fades.filter(f => {
+      if (now - f.t < FADE_S) return true;
+      for (const m of f.out) { group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+      for (const m of f.inn) { if (!m.parent || m.userData.fade < 0) continue; m.material = m.userData.set[m.userData.part]; m.userData.fade = 0; m.renderOrder = -8; }
+      return false;
+    });
+  }
+  // a staged version that is no longer wanted (its site or patch dropped before it showed)
+  cancel(meshes) {
+    for (const s of this.stage) if (s.meshes === meshes) { s.meshes = []; s.old = []; s.done = null; }
+    for (const m of meshes) { this.lod.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+  }
+  reset() {
+    for (const s of this.stage) this.cancel(s.meshes);
+    for (const f of this.fades) for (const m of [...f.out, ...f.inn]) { this.lod.group.remove(m); m.geometry.index = null; m.geometry.dispose(); }
+    this.stage = []; this.fades = [];
+  }
+}
+function onFade(r, s, c, g, mat) {
+  const u = mat.uniforms.farFade;
+  if (u && u.value !== this.userData.fade) { u.value = this.userData.fade; mat.uniformsNeedUpdate = true; }
+}

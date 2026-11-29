@@ -1084,7 +1084,7 @@ AI.folk = (E, e, c) => {
     if (PV.t !== g.ticks) { PV.t = g.ticks; PV.v = p && PV.x !== undefined ? Math.hypot(p.x - PV.x, p.z - PV.z) : 0; PV.x = p?.x; PV.z = p?.z; }
     gz = gazeTick(e, { now: g.ticks, p, pv: PV.v, others: e.vai?.others || 0, busy: busy || v.baby });
     if (gz.greet) { e.attackAnim = 4; g.audio?.mob?.('hearthfolk', 'idle', c.dist); g.events?.emit?.('folk', 'greet', v); }
-    if (gz.whisper) { g.audio?.mob?.('hearthfolk', 'idle', c.dist + 8); g.events?.emit?.('folk', 'whisper', v); }   // a murmur to a neighbour, hushed
+    if (gz.whisper) g.events?.emit?.('folk', 'whisper', v, e);   // a murmur to a neighbour, hushed (audio/folk.js whisper)
     if (gz.facing) { c.face(c.dx, c.dz); return { mx: 0, mz: 0 }; }
     if (gz.back) { if (e.ai) e.ai.spd = 0.45; return { mx: gz.back[0], mz: gz.back[1] }; }   // a half step back, still facing their way
     if (gz.stop && !busy) return { mx: 0, mz: 0 };

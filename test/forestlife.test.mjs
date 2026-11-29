@@ -65,3 +65,24 @@ test('a frame of the sim is cheap', () => {
   const ms = (performance.now() - t0) / 300;
   assert.ok(ms < 1.5, `${ms.toFixed(3)} ms per frame with ${f.list.length} creatures`);
 });
+
+test('forest predators: no gloomwolf or hollowstag near spawn; the stalker freezes when watched and closes in from behind', async () => {
+  const { SPAWNS, weightOf } = await import('../src/spawns.js');
+  await import('../src/mobs/forest.js');
+  const { MOBS } = await import('../src/entities.js'), { AI } = await import('../src/registry.js');
+  const row = (t) => SPAWNS.overworld.monster.find((e) => e.type === t);
+  const ctx = (biome, danger) => ({ cat: 'monster', biome, dark: true, night: true, cave: false, danger });
+  assert.equal(weightOf(row('gloomwolf'), ctx('forest', 0)), 0, 'none round spawn');
+  assert.ok(weightOf(row('gloomwolf'), ctx('old_pine_taiga', 0.5)) > 0, 'packs further out');
+  assert.equal(weightOf(row('gloomwolf'), ctx('plains', 1)), 0, 'only in the woods');
+  assert.equal(weightOf(row('hollowstag'), ctx('dark_forest', 0.4)), 0);
+  assert.ok(weightOf(row('hollowstag'), ctx('dark_forest', 1)) > 0, 'the old woods far out');
+  assert.ok(MOBS.gloomwolf.hostile && MOBS.hollowstag.model && AI.stalker);
+  // the wolf 12 blocks north (-z) of the player; the player looks north (yaw 0) = sees it
+  const game = { daylight: 0.05, player: { yaw: 0, health: 20, pos: { x: 0, y: 64, z: 0 } } };
+  const e = { def: MOBS.gloomwolf, health: 14, ai: { t: 0, cd: 1 }, pos: { x: 0, y: 64, z: -12 } };
+  const c = { game, target: true, dist: 12, dx: 0, dy: 0, dz: 12, face() {} };
+  let r = AI.stalker({}, e, c); assert.deepEqual([r.mx, r.mz], [0, 0], 'watched: holds still');
+  game.player.yaw = Math.PI;   // back turned
+  r = AI.stalker({}, e, c); assert.ok(r.mz > 0, 'unseen: closes in');
+});

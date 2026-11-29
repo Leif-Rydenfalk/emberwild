@@ -24,59 +24,57 @@ const ALL = ['px', 'nx', 'pz', 'nz', 'py', 'ny'];
 // core's light leak through the cracks (torso), o.pitch the plate height, o.moss the share of moss on top faces
 function iron(L, o = {}) {
   return (net, r) => {
-    coat(net, { c: L.c, kind: 'smooth', seed: (r() * 1e9) | 0, patches: { c: L.rust, n: o.rustN ?? 3, size: o.rustS ?? 2.2 } }, r);
-    const rust = hex(L.rust), rustHi = hex(L.rustHi), rustDk = hex(L.rustDk), vine = hex(L.vine), leaf = hex(L.leaf), moss = hex(L.moss);
-    const glow = hex(L.glow), pitch = o.pitch ?? 5;
+    coat(net, { c: L.c, kind: 'smooth', seed: (r() * 1e9) | 0, patches: { c: L.rust, n: o.rustN ?? 2, size: o.rustS ?? 2 } }, r);
+    const base = hex(L.c), rust = hex(L.rust), rustHi = hex(L.rustHi), rustDk = hex(L.rustDk), vine = hex(L.vine), leaf = hex(L.leaf), moss = hex(L.moss);
+    const glow = hex(L.glow), pitch = o.pitch ?? 6, crackC = mix(hex(L.cav), base, 0.22);
     for (const f of ALL) {
       const F = net.f[f], side = SIDE.includes(f);
       if (side && F.h >= 4) {
-        const off = (r() * pitch) | 0;
-        for (let v = off; v < F.h - 1; v += pitch) {
-          if (v < 1) continue;
-          const vs = ((r() * 5) | 0) + 2;   // a vertical seam in this plate row
-          for (let u = 0; u < F.w; u++) {
-            const c0 = net.fget(f, u, v);
-            net.fp(f, u, v, shade(c0, 0.52));                                // the seam line
-            if (v + 1 < F.h) net.fp(f, u, v + 1, shade(net.fget(f, u, v + 1), 1.12));   // the lit lip of the plate below
-            if (u % 3 === 1 && v > 1) {                                         // a rivet: bright head, dark under
-              net.fp(f, u, v - 1, shade(c0, 1.38));
-              if (r() < 0.3) { const n = 1 + ((r() * 4) | 0); for (let k = 1; k <= n; k++) net.fp(f, u, v + k, mix(net.fget(f, u, v + k), k === 1 ? rustDk : rust, 0.75 - k * 0.12)); }   // a rust tear
+        // plates: each row its own tone (a patchwork of castings), a lit bevel under every seam, a shadow over it,
+        // rivets at the plate corners (and every 4 on a wide plate), a vertical joint offset row to row
+        const off = 1 + ((r() * (pitch - 1)) | 0);
+        let top = 0;
+        for (let v = off; v <= F.h; v += pitch) {
+          const k = 0.93 + r() * 0.14, vs = 2 + ((r() * Math.max(1, F.w - 4)) | 0);
+          for (let y = top; y < Math.min(v, F.h); y++) for (let u = 0; u < F.w; u++) net.fp(f, u, y, shade(net.fget(f, u, y), k * (y === top && top > 0 ? 1.14 : y === v - 1 ? 0.86 : 1)));
+          if (F.w >= 7 && v - top >= 3) for (let y = top + 1; y < Math.min(v, F.h); y++) net.fp(f, vs, y, shade(net.fget(f, vs, y), 0.7));
+          if (v < F.h) {
+            for (let u = 0; u < F.w; u++) net.fp(f, u, v, shade(net.fget(f, u, v), 0.55));
+            for (let u = 1; u < F.w - 1; u++) if (u === 1 || u === F.w - 2 || (F.w > 9 && u % 4 === 1)) {
+              net.fp(f, u, v + 1, shade(base, 1.42)); net.fp(f, u, v + 2, shade(net.fget(f, u, v + 2), 0.78));   // a rivet head, its shadow
+              if (r() < 0.22) for (let q = 3, n = 3 + ((r() * 3) | 0); q < n + 2; q++) net.fp(f, u, v + q, mix(net.fget(f, u, v + q), q === 3 ? rustDk : rust, 0.7 - (q - 3) * 0.15));   // a rust tear
             }
           }
-          for (let k = v - pitch + 1; k < v; k++) if (k >= 0 && F.w > vs + 1) net.fp(f, vs, k, shade(net.fget(f, vs, k), 0.6));
+          top = v + 1;
         }
       }
       const area = F.w * F.h;
-      // scraped scars: short bright diagonals
-      for (let s = 0, n = Math.round(area / 60 * (o.scars ?? 1)); s < n; s++) {
-        let u = r() * F.w, v = r() * F.h; const du = r() < 0.5 ? 1 : -1, len = 2 + ((r() * 4) | 0);
-        for (let k = 0; k < len; k++, u += du, v += 1) net.fp(f, u, v, shade(net.fget(f, u, v), 1.4));
+      for (let s = 0, n = Math.round(area / 140 * (o.scars ?? 1)); s < n; s++) {   // scraped scars: short bright diagonals
+        let u = r() * F.w, v = r() * F.h; const du = r() < 0.5 ? 1 : -1, len = 2 + ((r() * 3) | 0);
+        for (let k = 0; k < len; k++, u += du, v += 1) net.fp(f, u, v, shade(net.fget(f, u, v), 1.32));
       }
-      // dents
-      for (let s = 0, n = Math.round(area / 90); s < n; s++) { const u = r() * F.w, v = r() * (F.h - 1); net.fp(f, u, v, shade(net.fget(f, u, v), 0.6)); net.fp(f, u, v + 1, shade(net.fget(f, u, v + 1), 1.25)); }
-      // rust blooms with a bright crust
-      for (let s = 0, n = Math.round(area / 70); s < n; s++) { const u = r() * F.w, v = r() * F.h; net.fp(f, u, v, rustHi); net.fp(f, u + 1, v, rust); net.fp(f, u, v + 1, rustDk); }
-      // cracks: jagged dark walks, roots and moss in them, the core's light through some
-      for (let s = 0, n = Math.round(area / 110 * (o.cracks ?? 1)); s < n; s++) {
-        let u = r() * F.w, v = r() * F.h * 0.6; const len = 3 + ((r() * 6) | 0), lit = o.glowCracks && r() < 0.6;
+      for (let s = 0, n = Math.round(area / 220); s < n; s++) { const u = r() * F.w, v = r() * (F.h - 1); net.fp(f, u, v, shade(net.fget(f, u, v), 0.74)); net.fp(f, u, v + 1, shade(net.fget(f, u, v + 1), 1.2)); }   // dents
+      for (let s = 0, n = Math.round(area / 160); s < n; s++) { const u = r() * F.w, v = r() * F.h; net.fp(f, u, v, rustHi); net.fp(f, u + 1, v, rust); net.fp(f, u, v + 1, rustDk); }   // rust blooms
+      // cracks: jagged walks, roots and moss in them, the core's light through some (torso)
+      for (let s = 0, n = Math.round(area / 300 * (o.cracks ?? 1)); s < n; s++) {
+        let u = r() * F.w, v = r() * F.h * 0.6; const len = 3 + ((r() * 5) | 0), lit = o.glowCracks && r() < 0.7;
         for (let k = 0; k < len; k++) {
-          net.fp(f, u, v, hex(L.cav), lit ? shade(glow, 0.32 + 0.25 * (k % 2)) : null);
-          if (r() < 0.45) net.fp(f, u + 1, v, r() < 0.5 ? vine : moss);
-          if (r() < 0.12) net.fp(f, u - 1, v, leaf);
+          net.fp(f, u, v, lit ? mix(crackC, glow, 0.35) : crackC, lit ? shade(glow, 0.3 + 0.3 * (k % 2)) : null);
+          if (!lit && r() < 0.35) net.fp(f, u + 1, v, r() < 0.5 ? vine : moss);
           u += r() < 0.5 ? -1 : 1; v += r() < 0.8 ? 1 : 0;
         }
       }
-      // roots and vines creeping down a face
-      for (let s = 0, n = side ? Math.round(F.w / 8 * (o.vines ?? 1)) : 0; s < n; s++) {
-        let u = r() * F.w, v = r() < 0.6 ? 0 : r() * F.h * 0.5; const len = 4 + ((r() * F.h * 0.6) | 0);
+      // roots and vines creeping down a side
+      for (let s = 0, n = side ? Math.round(F.w / 16 * (o.vines ?? 1) + (r() < 0.3 ? 1 : 0)) : 0; s < n; s++) {
+        let u = r() * F.w, v = r() < 0.6 ? 0 : r() * F.h * 0.4; const len = 4 + ((r() * F.h * 0.6) | 0);
         for (let k = 0; k < len && v < F.h; k++) {
-          net.fp(f, u, v, (k + s) % 4 === 0 ? shade(vine, 0.8) : vine);
-          if (r() < 0.22) net.fp(f, u + (r() < 0.5 ? -1 : 1), v, leaf);
+          net.fp(f, u, v, (k + s) % 4 === 0 ? shade(vine, 0.75) : vine);
+          if (r() < 0.2) net.fp(f, u + (r() < 0.5 ? -1 : 1), v, leaf);
           if (r() < 0.02 && L.flower) net.fp(f, u + 1, v, hex(L.flower));
           v += 1; if (r() < 0.3) u += r() < 0.5 ? -1 : 1;
         }
       }
-      if (f === 'py' && (o.moss ?? 0.25) > 0) net.rect('py', 0, 0, F.w, F.h, (x, y) => (((x * 7 + y * 13) % 11) / 11 < (o.moss ?? 0.25) ? mix(moss, leaf, ((x + y) % 3) / 4) : null));
+      if (f === 'py' && (o.moss ?? 0.15) > 0) net.rect('py', 0, 0, F.w, F.h, (x, y) => (((x * 7 + y * 13 + ((x * y) % 5)) % 11) / 11 < (o.moss ?? 0.15) ? mix(moss, leaf, ((x + y) % 3) / 4) : null));
     }
     o.after?.(net, r, L);
   };
@@ -88,28 +86,29 @@ function faceOf(L) {
     const F = net.f.nz, cav = hex(L.cav), glow = hex(L.glow), hi = hex(L.glowHi);
     net.rect('nz', 1, 0, F.w - 2, F.h - 2, (x, y) => shade(mix(cav, hex(L.c), 0.06 + 0.05 * (y > 4 ? 1 : 0)), 1));
     net.rect('nz', 1, 0, F.w - 2, 1, shade(hex(L.c), 0.32));
+    faceLit(net, 0.06);   // a floor of light for the whole head first, so the eyes' glow below is not overwritten
     // eyes: 2 x 1 each, set wide and deep, a white-hot pixel to the inside and a dim halo round them
     for (const [u, inner] of [[1, 2], [F.w - 3, F.w - 3]]) {
-      net.fp('nz', u - 1, 2, shade(glow, 0.12), shade(glow, 0.18)); net.fp('nz', u + 2, 2, shade(glow, 0.12), shade(glow, 0.18));
-      net.rect('nz', u, 1, 2, 1, shade(glow, 0.1), shade(glow, 0.14)); net.rect('nz', u, 3, 2, 1, shade(glow, 0.1), shade(glow, 0.14));
-      net.rect('nz', u, 2, 2, 1, glow, glow); net.fp('nz', inner, 2, hi, hi);
+      const dim = shade(glow, 0.16);
+      net.fp('nz', u - 1, 3, dim, dim); net.fp('nz', u + 2, 3, dim, dim); net.rect('nz', u, 4, 2, 1, dim, dim);
+      net.rect('nz', u, 2, 2, 2, glow, glow); net.fp('nz', inner, 2, hi, hi); net.fp('nz', inner, 3, hi, hi);
     }
     // a split down the face, a seam where a nose was
-    net.fp('nz', F.w / 2, 3, shade(hex(L.c), 0.45)); net.fp('nz', F.w / 2, 4, shade(hex(L.c), 0.4)); net.fp('nz', F.w / 2 - 1, 5, cav);
-    faceLit(net, 0.06);
+    net.fp('nz', F.w / 2, 4, shade(hex(L.c), 0.45)); net.fp('nz', F.w / 2, 5, shade(hex(L.c), 0.4)); net.fp('nz', F.w / 2 - 1, 6, cav);
   };
 }
 // the chest: a cage of ribs over a dark cavity, a banked core glowing in it
 function chestOf(L) {
   return net => {
     const F = net.f.nz, cav = hex(L.cav), glow = hex(L.glow), hi = hex(L.glowHi);
-    const u0 = 4, u1 = F.w - 4, v0 = 2, v1 = F.h - 3, cu = F.w / 2 - 0.5, cv = (v0 + v1) / 2 + 0.5;
+    const u0 = 3, u1 = F.w - 3, v0 = 2, v1 = F.h - 3, cu = F.w / 2 - 0.5, cv = (v0 + v1) / 2 + 0.5;
     for (let v = v0; v < v1; v++) for (let u = u0; u < u1; u++) {
       const d = Math.hypot((u - cu) / 3.2, (v - cv) / 2.6), k = Math.max(0, 1 - d);
       const c = mix(cav, glow, k * k * 0.85);
       net.fp('nz', u, v, c, k > 0.05 ? shade(glow, 0.08 + k * k * 0.95) : null);
     }
-    net.fp('nz', cu, cv, hi, hi); net.fp('nz', cu + 1, cv, hi, hi); net.fp('nz', cu, cv - 1, mix(hi, glow, 0.5), mix(hi, glow, 0.5));
+    const mid = Math.floor(F.w / 2) - (F.w % 2 ? 0 : 1);   // one hot seam down the middle (two side by side would read as a second pair of eyes)
+    for (let v = Math.round(cv) - 2; v <= Math.round(cv) + 1; v++) net.fp('nz', mid + (v % 2), v, v === Math.round(cv) ? hi : mix(hi, glow, 0.5), v === Math.round(cv) ? hi : mix(hi, glow, 0.5));
     // the rims of the opening: a dark inner lip, a bright torn edge
     for (let u = u0 - 1; u <= u1; u++) { net.fp('nz', u, v0 - 1, shade(hex(L.c), 1.25)); net.fp('nz', u, v1, shade(hex(L.c), 0.5)); }
     for (let v = v0; v < v1; v++) { net.fp('nz', u0 - 1, v, shade(hex(L.c), 0.55)); net.fp('nz', u1, v, shade(hex(L.c), 1.2)); }
@@ -124,39 +123,40 @@ S.bellward = {
     const bar = P({ c: L.c, kind: 'metal' }, net => { net.each((f, u, v) => (u + v) % 5 === 0 ? hex(L.rust) : null); });
     const vinePaint = P({ c: L.vine, kind: 'leaf' }, net => net.each((f, u, v) => (v % 3 === 1 ? hex(L.leaf) : (u + v) % 7 === 0 && L.flower ? hex(L.flower) : null)));
     const chain = P({ c: '#5a5650', kind: 'metal' }, net => net.each((f, u, v) => (v % 2 ? hex('#2a2622') : (v % 4 === 0 ? hex(L.rust) : null))));
-    const LH = 13;
+    const LH = 14, BY = 18, ARM = [11, 30, -2.5];
+    const fist = plate({ pitch: 3, scars: 2 }, net => { for (let u = 1; u < 9; u += 2) { net.fp('nz', u, 1, shade(hex(L.c), 1.35)); net.fp('nz', u, 2, shade(hex(L.c), 0.7)); } for (let u = 0; u < 9; u++) net.fp('ny', u, 1 + (u % 3), shade(hex(L.c), 0.6)); });
+    const shackle = net => { for (const f of SIDE) net.rect(f, 0, 6, net.f[f].w, 2, (x, y) => shade(hex('#4a4640'), y ? 0.8 : 1.15)); };
     return [
-      // legs: short, thick pillars on wide iron feet
-      part('legR', null, [-5, LH, 0], [7, LH, 7], [0, -LH / 2, 0], plate({ pitch: 4, vines: 1.5 }), { role: 'leg', ph: 0, side: -1 }),
-      part('legL', null, [5, LH, 0], [7, LH, 7], [0, -LH / 2, 0], plate({ pitch: 4 }), { role: 'leg', ph: Math.PI, side: 1 }),
-      part('footR', 'legR', [0, -LH, -0.5], [8.4, 3, 9.4], [0, 1.5, -0.6], plate({ pitch: 9, moss: 0.4 })),
-      part('footL', 'legL', [0, -LH, -0.5], [8.4, 3, 9.4], [0, 1.5, -0.6], plate({ pitch: 9, moss: 0.4 })),
-      part('waist', null, [0, LH, 0.5], [13, 5, 9], [0, 2, 0], plate({ pitch: 3 })),
+      // legs: thick pillars on wide iron feet
+      part('legR', null, [-4.5, LH, 0], [7, LH, 7], [0, -LH / 2, 0], plate({ vines: 1.5 }), { role: 'leg', ph: 0, side: -1 }),
+      part('legL', null, [4.5, LH, 0], [7, LH, 7], [0, -LH / 2, 0], plate({}), { role: 'leg', ph: Math.PI, side: 1 }),
+      part('footR', 'legR', [0, -LH, -0.5], [8.4, 3, 9.4], [0, 1.5, -0.6], plate({ pitch: 9, moss: 0.3 })),
+      part('footL', 'legL', [0, -LH, -0.5], [8.4, 3, 9.4], [0, 1.5, -0.6], plate({ pitch: 9, moss: 0.3 })),
+      part('waist', null, [0, LH, 0.5], [12, 5, 8], [0, 2, 0], plate({ pitch: 3 })),
       // the torso leans forward from the pelvis (the hunch); head, pauldrons, ribs and hump ride on it
-      part('body', null, [0, 17, 1], [20, 15, 11], [0, 7.5, 0], plate({ glowCracks: true, cracks: 1.6, vines: 1.2 }, chestOf(L)), { role: 'body', rot: [-0.32, 0, 0] }),
-      part('hump', 'body', [0, 11, 4.5], [15, 7, 5], [0, 0, 1], plate({ pitch: 3, moss: 0.6, vines: 2 })),
-      part('shoulderR', 'body', [-11, 13.5, 0.5], [10, 7, 12], [0, 0, 0], plate({ pitch: 3, moss: 0.5 }), { rot: [0, 0, 0.18] }),
-      part('shoulderL', 'body', [11, 13.5, 0.5], [10, 7, 12], [0, 0, 0], plate({ pitch: 3, moss: 0.5 }), { rot: [0, 0, -0.18] }),
-      part('rib0', 'body', [0, 11, -5.9], [13, 1.2, 1.4], [0, 0, 0], bar),
-      part('rib1', 'body', [0, 8, -5.9], [12, 1.2, 1.4], [0, 0, 0], bar),
-      part('rib2', 'body', [0, 5, -5.9], [11, 1.2, 1.4], [0, 0, 0], bar),
-      part('sternum', 'body', [0, 8, -6.0], [2, 9, 1.6], [0, 0, 0], bar),
+      part('body', null, [0, BY, 1], [16, 16, 10], [0, 8, 0], plate({ glowCracks: true, cracks: 2, vines: 1.2 }, chestOf(L)), { role: 'body', rot: [-0.28, 0, 0] }),
+      part('hump', 'body', [0, 12, 4], [13, 7, 5], [0, 0, 1], plate({ pitch: 4, moss: 0.45, vines: 2 })),
+      part('shoulderR', 'body', [-9.5, 12.5, 0.5], [9, 6, 11], [0, 0, 0], plate({ pitch: 3, moss: 0.35 }), { rot: [0, 0, 0.2] }),
+      part('shoulderL', 'body', [9.5, 12.5, 0.5], [9, 6, 11], [0, 0, 0], plate({ pitch: 3, moss: 0.35 }), { rot: [0, 0, -0.2] }),
+      part('rib0', 'body', [0, 12, -5.4], [11, 1.2, 1.4], [0, 0, 0], bar),
+      part('rib1', 'body', [0, 9, -5.4], [10, 1.2, 1.4], [0, 0, 0], bar),
+      part('rib2', 'body', [0, 6, -5.4], [9, 1.2, 1.4], [0, 0, 0], bar),
       // the small head sunk between the pauldrons, tipped back up against the hunch so it glares forward
-      part('head', 'body', [0, 12.5, -4.5], [8, 8, 8], [0, 3.5, -1], plate({ pitch: 9, scars: 2, moss: 0.35 }, faceOf(L)), { role: 'head', rot: [0.22, 0, 0] }),
-      part('brow', 'head', [0, 6.6, -5], [9, 2.4, 3], [0, 0, -0.4], plate({ pitch: 9, moss: 0.7 })),
+      part('head', 'body', [0, 14.5, -4], [8, 8, 8], [0, 3.5, -1], plate({ pitch: 9, scars: 2, moss: 0.3 }, faceOf(L)), { role: 'head', rot: [0.2, 0, 0] }),
+      part('brow', 'head', [0, 6.6, -5], [9, 2.4, 3], [0, 0, -0.4], plate({ pitch: 9, moss: 0.6 })),
       part('jaw', 'head', [0, 1.2, -4], [7, 3, 5], [0, -0.6, -0.6], plate({ pitch: 9 }, net => { const F = net.f.nz; for (let u = 0; u < F.w; u++) net.fp('nz', u, 0, u % 2 ? hex(L.cav) : shade(hex(L.c), 1.2)); })),
       // arms: upper arm, a heavier forearm with a broken shackle, a fist big as a block, nearly on the ground
-      part('armR', null, [-13.5, 29.5, -3], [7, 12, 7], [0, -5, 0], plate({ pitch: 4 }), { role: 'arm', ph: Math.PI, side: -1, rot: [0.06, 0, 0.04] }),
-      part('armL', null, [13.5, 29.5, -3], [7, 12, 7], [0, -5, 0], plate({ pitch: 4, vines: 1.6 }), { role: 'arm', ph: 0, side: 1, rot: [0.06, 0, -0.04] }),
-      part('foreR', 'armR', [0, -10, 0], [9, 11, 9], [0, -5, 0], plate({ pitch: 4, glowCracks: true }, net => { net.rect('px', 0, 7, 9, 2, hex('#3a3632')); net.rect('nx', 0, 7, 9, 2, hex('#3a3632')); net.rect('nz', 0, 7, 9, 2, hex('#4a4640')); net.rect('pz', 0, 7, 9, 2, hex('#3a3632')); }), { rot: [0.14, 0, 0] }),
-      part('foreL', 'armL', [0, -10, 0], [9, 11, 9], [0, -5, 0], plate({ pitch: 4, vines: 1.5 }), { rot: [0.14, 0, 0] }),
-      part('fistR', 'foreR', [0, -11, -0.5], [10, 6, 10], [0, -2.5, 0], plate({ pitch: 2, scars: 2 }, net => { for (let u = 1; u < 10; u += 2) net.fp('nz', u, 1, shade(hex(L.c), 1.35)); })),
-      part('fistL', 'foreL', [0, -11, -0.5], [10, 6, 10], [0, -2.5, 0], plate({ pitch: 2, scars: 2 }, net => { for (let u = 1; u < 10; u += 2) net.fp('nz', u, 1, shade(hex(L.c), 1.35)); })),
-      part('chain', 'foreR', [3, -8, 4.6], [1.4, 9, 1.4], [0, -4.5, 0], chain, { role: 'hair', ph: 1.3 }),
-      // vines hanging off the left pauldron and across the chest
-      part('vine1', 'body', [-6.5, 14.5, -5.8], [2, 13, 1], [0, -6.5, 0], vinePaint, { role: 'hair', ph: 0.4, rot: [0, 0, 0.08] }),
-      part('vine2', 'shoulderL', [3.5, -3.5, -6], [1.5, 10, 1.5], [0, -5, 0], vinePaint, { role: 'hair', ph: 2.1 }),
-      part('vine3', 'shoulderR', [-4, -3.5, 5], [1.5, 7, 1.5], [0, -3.5, 0], vinePaint, { role: 'hair', ph: 3.3 }),
+      part('armR', null, [-ARM[0], ARM[1], ARM[2]], [6, 12, 6], [0, -5, 0], plate({}), { role: 'arm', ph: Math.PI, side: -1, rot: [0.06, 0, 0.05] }),
+      part('armL', null, [ARM[0], ARM[1], ARM[2]], [6, 12, 6], [0, -5, 0], plate({ vines: 1.6 }), { role: 'arm', ph: 0, side: 1, rot: [0.06, 0, -0.05] }),
+      part('foreR', 'armR', [0, -10, 0], [8, 11, 8], [0, -5, 0], plate({ glowCracks: true, cracks: 1.5 }, shackle), { rot: [0.14, 0, 0] }),
+      part('foreL', 'armL', [0, -10, 0], [8, 11, 8], [0, -5, 0], plate({ vines: 1.5 }), { rot: [0.14, 0, 0] }),
+      part('fistR', 'foreR', [0, -11, -0.5], [9, 6, 9], [0, -2.5, 0], fist),
+      part('fistL', 'foreL', [0, -11, -0.5], [9, 6, 9], [0, -2.5, 0], fist),
+      part('chain', 'foreR', [2.5, -4.5, 4.1], [1.4, 9, 1.4], [0, -4.5, 0], chain, { role: 'hair', ph: 1.3 }),
+      // vines hanging off the pauldrons and across the chest
+      part('vine1', 'body', [-5.5, 15.5, -5.4], [2, 13, 1], [0, -6.5, 0], vinePaint, { role: 'hair', ph: 0.4, rot: [0, 0, 0.08] }),
+      part('vine2', 'shoulderL', [3, -3, -5.5], [1.5, 10, 1.5], [0, -5, 0], vinePaint, { role: 'hair', ph: 2.1 }),
+      part('vine3', 'shoulderR', [-3.5, -3, 5], [1.5, 7, 1.5], [0, -3.5, 0], vinePaint, { role: 'hair', ph: 3.3 }),
     ];
   },
   anim: golemAnim,

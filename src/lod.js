@@ -19,6 +19,7 @@ import { farEntityBoxes, registerFarProvider } from './lod/farents.js';
 export { registerFarProvider };   // other systems feed far entities (villagers, animals, raids): see src/lod/farents.js
 import { blockColours } from './lod/blockcolors.js';
 import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages as their real blocks out to 3 km
+import { FarSurface } from './lod/farsurf.js';     // the real-block surface ring beyond the chunks (terrain, trees, paths)
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
@@ -36,7 +37,7 @@ let SPLIT_N = 1.5;
 const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.667) : s <= 2048 ? Math.max(0.5, SPLIT_N * 0.5) : 0.5;
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
-const MASK = 64;                  // chunk mask texture edge (chunks)
+const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
 export class Lod {
   constructor(game) {
@@ -51,9 +52,9 @@ export class Lod {
     const need = { daylight: 1, skyLight: new THREE.Color(1, 0.97, 0.9), ambient: new THREE.Color(0.05, 0.05, 0.08), fogNear: 0, fogFar: 32768, vibrance: 1, time: 0, keyDir: new THREE.Vector3(0, 1, 0), keyRad: new THREE.Color(1.9, 1.7, 1.4),
       exposure: 0.42, toneInline: 1, hfog: 0.0025, hfogH: 35, fogK: 1, scatterK: 1, fogColor: new THREE.Color(0.6, 0.8, 1), fogSky: 1, wet: 0 };
     const wu = {}; for (const k in need) wu[k] = wu0[k] || (wu0[k] = { value: need[k] });
-    this.maskData = new Uint8Array(MASK * MASK);
-    this.maskTex = new THREE.DataTexture(this.maskData, MASK, MASK, THREE.RedFormat, THREE.UnsignedByteType);
-    this.maskTex.magFilter = this.maskTex.minFilter = THREE.NearestFilter; this.maskTex.needsUpdate = true;   // R8: 0..255 -> 0..1 in the shader
+    this.maskData = new Uint8Array(MASK * MASK * 2);
+    this.maskTex = new THREE.DataTexture(this.maskData, MASK, MASK, THREE.RGFormat, THREE.UnsignedByteType);
+    this.maskTex.magFilter = this.maskTex.minFilter = THREE.NearestFilter; this.maskTex.unpackAlignment = 2; this.maskTex.needsUpdate = true;   // RG8: 0..255 -> 0..1 in the shader
     this.hmap = new THREE.DataArrayTexture(new Float32Array(T * T * 4 * LAYERS), T, T, LAYERS);
     this.hmap.format = THREE.RGBAFormat; this.hmap.type = THREE.FloatType;
     this.hmap.magFilter = this.hmap.minFilter = THREE.NearestFilter; this.hmap.generateMipmaps = false;
@@ -123,6 +124,7 @@ export class Lod {
     this.stats = { tiles: 0, drawn: 0, boxes: 0, facets: 0, tris: 0, calls: 0, built: 0, buildMs: 0, ms: 0, pending: 0,
       mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null, previews: 0, cached: 0, tPreview: null };
     this.far = new FarStructs(this);
+    this.surf = new FarSurface(this);
     this.startWorkers();
   }
 
@@ -143,7 +145,7 @@ export class Lod {
       setTimeout(() => {
         this.startWorkers(again ? urls : urls.slice(1), again ? tries + 1 : 0);
         this.pausedAll = this.pausedStruct = undefined;          // new workers: send the pause state again
-        for (const nw of this.workers) nw.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours() });
+        for (const nw of this.workers) nw.postMessage(this.initMsg());
         this.resend = true;
       }, again ? 1500 * (tries + 1) : 0);
     };
@@ -167,9 +169,15 @@ export class Lod {
     this.loadT = new Map(); this.maskSig0 = false;
     this.t0 = performance.now(); this.stats.tCover = this.stats.tFull = this.stats.tPreview = null;
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
-    for (const w of this.workers) w.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours() });
+    for (const w of this.workers) w.postMessage(this.initMsg());
     this.fallbackGen = null;
-    this.far?.reset();
+    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset();
+  }
+  // the worker's init: seed, epoch, imported world, block colours, and the block registrations and atlas tile names
+  // of the chunk workers (world.js _initMsg), so the far detail it meshes has the main thread's block ids and tiles
+  initMsg() {
+    const im = this.game.world?._initMsg;
+    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {
@@ -243,8 +251,9 @@ export class Lod {
     if (this.workers.length && this.game.playing) {
       const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = Math.hypot(cd.x, cd.z) || 1;
       this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
+      this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
     }
-    this.far.pump(2, px, pz);
+    this.fdraw?.pump();
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
@@ -256,7 +265,7 @@ export class Lod {
   // structures dither out over the ramp; LOD terrain stays under the chunk until the ramp completes.
   updateMask(px, pz) {
     const w = this.game.world, cx = Math.floor(px / 16) - MASK / 2, cz = Math.floor(pz / 16) - MASK / 2, FADE = FADE_MS;
-    const sig = w.chunks.size * 7 + w.stats.uploads;
+    const sig = w.chunks.size * 7 + w.stats.uploads + (this.surf?.ver || 0) * 131;
     if (sig === this.maskSig && cx === this.maskX && cz === this.maskZ && !this.ramping) return;
     this.maskSig = sig; this.maskX = cx; this.maskZ = cz;
     const d = this.maskData, now = performance.now(), seen = this.loadT || (this.loadT = new Map()), keep = new Set();
@@ -269,8 +278,9 @@ export class Lod {
       let t = c.fadeT ?? seen.get(k); if (t === undefined) seen.set(k, t = this.maskSig0 ? now : now - FADE);   // the first fill (world start) is instant
       const v = Math.min(255, 1 + Math.round((now - t) / FADE * 254));
       if (v < 255) this.ramping = true;
-      d[z * MASK + x] = v;
+      d[(z * MASK + x) * 2] = v;
     }
+    if (this.surf?.mask(d, cx, cz, MASK)) this.ramping = true;   // green: the surface ring's patches
     this.maskSig0 = true;
     if (seen.size > keep.size * 2 + 64) for (const k of [...seen.keys()]) if (!keep.has(k)) seen.delete(k);
     this.maskTex.needsUpdate = true;
@@ -281,7 +291,7 @@ export class Lod {
     if (t.size > 512) return false;
     const x0 = t.x / 16 - this.maskX, z0 = t.z / 16 - this.maskZ, n = t.size / 16;
     if (x0 < 0 || z0 < 0 || x0 + n > MASK || z0 + n > MASK) return false;
-    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) if (this.maskData[z * MASK + x] < 255) return false;
+    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) if (this.maskData[(z * MASK + x) * 2] < 255) return false;
     return true;
   }
 
@@ -374,7 +384,8 @@ export class Lod {
     while (this.inbox.length && made < 4 && performance.now() - t0 < 1.2) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
-      if (m.t === 'site') { this.far.receive(m); continue; }   // a structure's real blocks (src/lod/farstruct.js)
+      if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)
+      if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
@@ -502,7 +513,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };

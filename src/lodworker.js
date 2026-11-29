@@ -9,6 +9,8 @@
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
+import { setupBlocks, meshSteps, siteSource } from './lod/farmesh.js';     // far detail meshed here, with the chunk mesher
+import { patchSteps, patchSource, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
@@ -223,7 +225,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 5, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 6, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);
@@ -256,14 +258,30 @@ function cachePut(store, key, val) {
 
 // ---------- worker side ----------
 const IS_WORKER = typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope;
+// 1:1 far structures at a voxel resolution by distance (src/lod/farmesh.js): the real blocks to 400 m, then 2, 4
+// and 8 blocks per cell (a castle and its town: ~300 k quads 1:1, ~75 k at 2, ~15 k at 4, ~3 k at 8); 10 % hysteresis
+export const SITE_LEVELS = [[400, 1], [1000, 2], [2000, 4], [Infinity, 8]];
+const levelAt = (d) => { for (const [r, f] of SITE_LEVELS) if (d < r) return f; return 8; };
+export function siteLevel(d, cur) {
+  const f = levelAt(d);
+  if (cur > 0 && cur !== f && (levelAt(d * 1.1) === cur || levelAt(d * 0.9) === cur)) return cur;
+  return f;
+}
 if (IS_WORKER) {
   // Terrain jobs never wait (Leif saw sky holes while walking: the old pause stopped the tiles under unready
-  // columns exactly when they were needed); within them every preview comes before any exact tile. Structure
-  // jobs run in ~30 ms slices, give way to any terrain job, and pause while chunk streaming is busy or the
-  // near world is not yet playable (pause.all / pause.struct, set by lod.js).
-  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null;
-  // far sites: the latest want (player position, view direction, range) from lod.js; every site goes out once per epoch
-  let siteWant = null, sentSites = new Set(), curSite = null, siteTurn = false, siteCands = null;
+  // columns exactly when they were needed); within them every preview comes before any exact tile. Background work
+  // (the real-block surface ring, the far structures, the tile structure jobs) runs in ~30 ms slices, takes turns,
+  // gives way to any terrain job, and pauses while chunk streaming is busy or the near world is not yet playable
+  // (pause.all / pause.struct, set by lod.js).
+  let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0;
+  // far sites: the latest want (player position, view direction, range) from lod.js; each site goes out once per
+  // level it needs (sent: key -> level, -1 = nothing to show)
+  let siteWant = null, sent = new Map(), curSite = null, siteCands = null;
+  const siteMem = new Map(), SITE_KEEP = 4;                       // recent sites' blocks (a level change re-meshes without IndexedDB)
+  // the surface ring: lod.js's wanted patches (key, px, pz, f) in priority order; decoded shells kept for level changes
+  let surfJobs = [], curSurf = null;
+  const surfMem = new Map(), SURF_KEEP = 24;
+  const keep = (m, k, v, n) => { m.delete(k); m.set(k, v); while (m.size > n) m.delete(m.keys().next().value); };
   const nextSite = () => {
     const w = siteWant; if (!w || !gen) return null;
     if (!siteCands || siteCands.w !== w) {
@@ -273,12 +291,129 @@ if (IS_WORKER) {
       const pr = (st) => { const dx = st.x - w.x, dz = st.z - w.z, d = Math.hypot(dx, dz) + 1, foot = st.foot || st.r || 16; const face = d < 64 ? 1 : 1 + 0.8 * (1 - (dx * w.fx + dz * w.fz) / d); return d * face / Math.sqrt(foot); };
       siteCands = { w, list: list.filter(st => Math.hypot(st.x - w.x, st.z - w.z) <= w.r).sort((a, b) => pr(a) - pr(b)) };
     }
-    while (siteCands.list.length) { const st = siteCands.list.shift(); if (!sentSites.has(siteKey(st))) return st; }
+    for (const st of siteCands.list) {
+      const key = siteKey(st), c = sent.get(key);
+      if (c === -1) continue;
+      const f = siteLevel(Math.max(0, Math.hypot(st.x - w.x, st.z - w.z) - (st.foot || st.r || 16) / 2), c);
+      if (f !== c) return { st, key, f };
+    }
     return null;
   };
   const post = (m, tr) => self.postMessage(m, tr);
+  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout']) { const p = m[k]; if (p) tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); } return tr; };
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
+  // ---- background: the surface ring (one patch at a time: generate or read its shell, then mesh it at its level)
+  const runSurf = async () => {
+    if (!curSurf) {
+      const job = surfJobs.shift(); if (!job) return false;
+      let P = surfMem.get(job.key) || null;
+      if (!P && pre) {
+        const hit = await cacheGet('structs', pre + 'surf|' + job.key);
+        if (job.epoch !== epoch) return true;
+        if (hit && hit.none) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null }); return true; }
+        if (hit && hit.r) P = { px: job.px, pz: job.pz, y0: hit.y0, H: hit.H, grid: unrle(hit.r, PATCH * PATCH * hit.H), tAny: hit.ta, tOpq: hit.to };
+      }
+      curSurf = { job, P, gen: P ? null : patchSteps(gen, job.px, job.pz), it: null };
+    }
+    const c = curSurf, t1 = performance.now();
+    try {
+      if (c.gen) {
+        let r; while (!(r = c.gen.next()).done) if (performance.now() - t1 > 30) break;
+        if (!r.done) return true;
+        c.gen = null; c.P = r.value;
+        const ck = pre ? pre + 'surf|' + c.job.key : null;
+        if (!c.P) { if (ck) cachePut('structs', ck, { none: 1 }); post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, parts: null }); curSurf = null; return true; }
+        keep(surfMem, c.job.key, c.P, SURF_KEEP);
+        if (ck) { const R = rle(c.P.grid); if (R) cachePut('structs', ck, { r: R, y0: c.P.y0, H: c.P.H, ta: c.P.tAny, to: c.P.tOpq }); }
+        return true;
+      }
+      keep(surfMem, c.job.key, c.P, SURF_KEEP);
+      const ox = c.job.px * PATCH, oz = c.job.pz * PATCH;
+      if (!c.it) c.it = meshSteps(patchSource(c.P, gen), c.job.f, ox, oz);
+      let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
+      if (!r.done) return true;
+      const m = r.value;
+      post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, ox, oz, y0: c.P.y0, y1: c.P.y0 + c.P.H - 1, parts: m, quads: m?.quads || 0 }, partsOf(m));
+    } catch (err) { post({ t: 'surfmesh', key: c.job.key, epoch, f: c.job.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
+    curSurf = null;
+    return true;
+  };
+  // ---- background: 1:1 far structures (src/lod/farstruct.js): nearest landmark first; a site's blocks come from
+  // memory, IndexedDB or block emission, then they are meshed at the level its distance asks for
+  const runSite = async () => {
+    if (!curSite) {
+      const nx = nextSite(); if (!nx) return false;
+      const { st, key, f } = nx, ck = pre ? pre + 'site|' + key : null, ep = epoch;
+      sent.set(key, f);
+      let d = siteMem.get(key) || null;
+      if (!d && ck) {
+        const hit = await cacheGet('structs', ck);
+        if (ep !== epoch) return true;
+        if (hit && hit.none) { sent.set(key, -1); return true; }
+        if (hit && hit.ids) d = Object.assign({}, hit.v, { secs: hit.secs, ids: hit.ids, lit: hit.lit, lights: hit.lights });
+      }
+      curSite = { key, f, ck, d, emit: d ? null : siteSections(gen, st), it: null };
+    }
+    const c = curSite, t1 = performance.now();
+    try {
+      if (c.emit) {
+        let r; while (!(r = c.emit.next()).done) if (performance.now() - t1 > 30) break;
+        if (!r.done) return true;
+        c.emit = null; c.d = r.value;
+        if (!c.d) { if (c.ck) cachePut('structs', c.ck, { none: 1 }); sent.set(c.key, -1); curSite = null; return true; }
+        if (c.ck) { const d = c.d; cachePut('structs', c.ck, { v: { x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1 }, secs: d.secs, ids: d.ids, lit: d.lit, lights: d.lights }); }
+        return true;
+      }
+      const d = c.d;
+      keep(siteMem, c.key, d, SITE_KEEP);
+      if (!c.it) c.it = meshSteps(siteSource(d), c.f, d.x0, d.z0);
+      let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
+      if (!r.done) return true;
+      const m = r.value;
+      post({ t: 'site', key: c.key, epoch, f: c.f, x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1, ox: d.x0, oz: d.z0, parts: m, quads: m?.quads || 0, lights: d.lights ? d.lights.slice() : null }, partsOf(m));
+    } catch (err) { post({ t: 'site', key: c.key, epoch, f: c.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
+    curSite = null;
+    return true;
+  };
+  // ---- background: the tile structure jobs (coarse / exact boxes, roads, near tree boxes)
+  // pause.struct (chunk streaming busy): only the coarse pass runs (a plan + milliseconds per site), the block
+  // emission waits for calm; structureSteps asks exactOK() per site
+  const runStruct = async () => {
+    const t0 = performance.now();
+    if (!cur) {
+      const job = queue.shift(); if (!job) return false;
+      const ck = ckey(job), hit = ck ? await cacheGet('structs', ck) : undefined;
+      if (job.epoch !== epoch) return true;
+      // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
+      // job goes on below to finish it
+      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) return true; }
+      // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
+      const s = job.size / N, it = (function* () {
+        const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
+        if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k], -1);   // (texel, strength, colour or -1 = road)
+        yield;
+        const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2, () => !pause.struct);   // at most 2 new plans and one block emission per job
+        yield;
+        const tb = s <= 4 ? treeBoxes(gen, job.x, job.z, job.size) : null;     // near rings: the real trees
+        if (s <= 16) roads.push(...streetTexels(job.x, job.z, job.size, s, T, 0.5));   // town streets in their block colours
+        let boxes = st?.boxes || null;
+        if (tb) { const o = new Float32Array((boxes?.length || 0) + tb.length); if (boxes) o.set(boxes); o.set(tb, boxes?.length || 0); boxes = o; }
+        return { boxes, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
+      })();
+      cur = { job, it, t0, ck };
+    }
+    try {
+      let r;
+      while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
+      if (r.done) {
+        const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
+        if (cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice(), m: more ? 1 : 0 });   // m 1: coarse so far, a revisit shows it at once and finishes it
+        post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null;
+      }
+    } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
+    return true;
+  };
   const step = async () => {
     busy = true;
     const next = () => { busy = false; kick(); };
@@ -307,83 +442,32 @@ if (IS_WORKER) {
       }
       return next();
     }
-    if (pause.all) { busy = false; return; }                            // the near world is not playable yet: structure work waits (mid-job too)
-    // 1:1 far structures (src/lod/farstruct.js): preloaded nearest-landmark-first, one site at a time in ~30 ms slices,
-    // alternating with the tile structure jobs; a cached site goes out at once
-    if (siteWant && !pause.struct && (!cur || (siteTurn = !siteTurn))) {   // block emission waits while chunk streaming is busy (as the exact pass)
-      if (!curSite) {
-        const site = nextSite();
-        if (site) {
-          const key = siteKey(site), ck = pre ? pre + 'site|' + key : null;
-          sentSites.add(key);
-          const hit = ck ? await cacheGet('structs', ck) : undefined;
-          if (hit && hit.ids) { post({ t: 'site', key, epoch, ...hit.v, secs: hit.secs, ids: hit.ids, lit: hit.lit, lights: hit.lights }, [hit.secs.buffer, hit.ids.buffer, hit.lit?.buffer, hit.lights?.buffer].filter(Boolean)); return next(); }
-          if (hit && hit.none) return next();
-          curSite = { key, ck, it: siteSections(gen, site) };
-        }
-      }
-      if (curSite) {
-        const t1 = performance.now();
-        try {
-          let r; while (!(r = curSite.it.next()).done) if (performance.now() - t1 > 30) break;
-          if (r.done) {
-            const d = r.value;
-            if (d) { if (curSite.ck) cachePut('structs', curSite.ck, { v: { x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1 }, secs: d.secs.slice(), ids: d.ids.slice(), lit: d.lit.slice(), lights: d.lights.slice() }); post({ t: 'site', key: curSite.key, epoch, ...d }, [d.secs.buffer, d.ids.buffer, d.lit.buffer, d.lights.buffer]); }
-            else if (curSite.ck) cachePut('structs', curSite.ck, { none: 1 });
-            curSite = null;
-          }
-        } catch (err) { post({ t: 'site', key: curSite.key, epoch, err: String(err && err.message || err).slice(0, 200) }); curSite = null; }
-        return next();
-      }
-    }
-    // pause.struct (chunk streaming busy): only the coarse pass runs (a plan + milliseconds per site), the block
-    // emission waits for calm; structureSteps asks exactOK() per site
-    const t0 = performance.now();
-    if (!cur) {
-      const job = queue.shift(); if (!job) { busy = false; return; }
-      const ck = ckey(job), hit = ck ? await cacheGet('structs', ck) : undefined;
-      if (job.epoch !== epoch) return next();
-      // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
-      // job goes on below to finish it
-      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) return next(); }
-      // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
-      const s = job.size / N, it = (function* () {
-        const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
-        if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k], -1);   // (texel, strength, colour or -1 = road)
-        yield;
-        const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2, () => !pause.struct);   // at most 2 new plans and one block emission per job
-        yield;
-        const tb = s <= 4 ? treeBoxes(gen, job.x, job.z, job.size) : null;     // near rings: the real trees
-        if (s <= 16) roads.push(...streetTexels(job.x, job.z, job.size, s, T, 0.5));   // town streets in their block colours
-        let boxes = st?.boxes || null;
-        if (tb) { const o = new Float32Array((boxes?.length || 0) + tb.length); if (boxes) o.set(boxes); o.set(tb, boxes?.length || 0); boxes = o; }
-        return { boxes, lights: st?.lights || null, more: !!st?.more, roads: roads.length ? new Float32Array(roads) : null };
-      })();
-      cur = { job, it, t0, ck };
-    }
-    try {
-      let r;
-      while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
-      if (r.done) {
-        const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
-        if (cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice(), m: more ? 1 : 0 });   // m 1: coarse so far, a revisit shows it at once and finishes it
-        post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null;
-      }
-    } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
-    next();
+    if (pause.all) { busy = false; return; }                            // the near world is not playable yet: background work waits (mid-job too)
+    // block generation and emission (surface ring, far structures) wait while chunk streaming is busy; the tile
+    // structure jobs' coarse pass still runs then
+    const runs = pause.struct ? [runStruct] : [runSurf, runSite, runStruct];
+    turn = (turn + 1) % runs.length;
+    // the surface ring is near and what the eye reads first: it gets every other turn
+    const order = runs.length === 3 ? (turn === 1 ? [runSite, runSurf, runStruct] : turn === 2 ? [runStruct, runSurf, runSite] : [runSurf, runSite, runStruct]) : runs;
+    for (const run of order) { let did = false; try { did = await run(); } catch { did = false; } if (did) return next(); }
+    busy = false;
   };
-  const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || siteCands.list.length > 0));
-  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && (queue.length || cur || sitesLeft())))) { busy = true; setTimeout(step, 0); } };
+  const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || !!nextSite()));
+  const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0;
+  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
     if (m.t === 'init') {
       cur = null;
+      setupBlocks(m.extraBlocks, m.texNames);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; queue = []; sentSites = new Set(); curSite = null; siteCands = null; siteWant = null;
+      epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
-    else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; if (m.have) for (const k of m.have) sentSites.add(k); kick(); } }
+    else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
+    else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
+    else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => j.key !== curSurf.job.key) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
     else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };

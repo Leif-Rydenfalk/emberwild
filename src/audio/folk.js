@@ -199,6 +199,8 @@ export class FolkLife {
     if (C.n) { C.x /= C.n; C.y /= C.n; C.z /= C.n; }
     this.crowd = C;
   }
+  // a hushed word to a neighbour as a stranger goes by (src/villagers/gaze.js): the murmur, quiet and short-reached
+  whisper(e) { if (!e?.pos || !this.A.ctx) return; this.fire({ x: e.pos.x, y: e.pos.y + 1.5, z: e.pos.z }, { synth: 'murmur', vol: 0.05 }, 0, this.folkVoice(e.folk) * 1.04); }
   // a villager's register from its seed: two in five higher voices
   folkVoice(v) { const s = (v?.seed ?? 0) >>> 0; return ((s % 5) < 2 ? 1.22 : 0.92) * (0.94 + ((s >> 3) % 13) / 100); }
   activity(e, v, act, d, dt, now) {

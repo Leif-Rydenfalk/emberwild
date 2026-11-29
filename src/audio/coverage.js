@@ -82,7 +82,7 @@ export const FLAG_SOUNDS = {
 };
 export const FOLK_SOUNDS = {
   settled: ['villager', 'yes'], founded: 'bell', built: 'hammer', revived: 'bell', stage: 'level', mill: 'mill', festival: 'cheer', haggle: 'coins',
-  caravan: 'rail', caravanRoad: '-', caravanIn: 'rail', daughter: 'bell', left: 'door', job: ['villager', 'idle'], greet: ['villager', 'idle'],
+  caravan: 'rail', caravanRoad: '-', caravanIn: 'rail', daughter: 'bell', left: 'door', job: ['villager', 'idle'], greet: ['villager', 'idle'], whisper: 'murmur, hushed (audio/folk.js whisper)',
 };
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
@@ -114,6 +114,7 @@ export function attachCoverage(A, game) {
   ev.on('flag', (name) => { if (CATALOG_FOR_FLAG[name] && A.playCatalog?.(CATALOG_FOR_FLAG[name], { vol: 0.26 })) return; const n = FLAG_SOUNDS[name]; if (n && !/^(gate|boss_down)$/.test(n)) sfx(n === 'crystal' ? 'chapter' : n === 'bubble' ? 'swim' : n, {}); });
   ev.on('folk', (kind, a, b, c) => {
     const n = FOLK_SOUNDS[kind]; if (!n || n === '-') return;
+    if (kind === 'whisper') { A.folk?.whisper?.(b); return; }   // b: the villager (a: its record)
     const pos = kind === 'haggle' ? at(b) : kind === 'mill' ? at(b) : kind === 'settled' || kind === 'job' ? at(a) : setPos(a);
     if (Array.isArray(n)) { const e = a?.e || a; if (e?.pos) A.mob(e.type || 'villager', n[1], A.dist(e.pos)); return; }
     if (kind === 'mill' && !b) return;

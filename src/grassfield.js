@@ -265,11 +265,96 @@ void main(){
   gl_FragColor = vec4(ewOut(mix(vCol * vLight * (q.y > 0.05 ? 1.0 : 0.8), fogColor, vFog)), 1.0);
 }`;
 
+// Plants (Leif 2026-11-29: "use the new grass system for all plants and foliage"): every swaying cross plant (flowers,
+// tall grass, ferns, saplings, crops, shrubs, reeds / cattails / cane stacks, hanging vines) within plantR is drawn here
+// from its own block tile as two crossed pixel quads, bending with the same gust field (a stack bends from its base, a
+// hanging strand swings from its anchor), pushed by you and mobs, and each texel column of the tile (a stem) sways on its
+// own phase: hard pixels, smooth motion. The block stays for collision and interaction; the chunk shader skips its cross
+// quads in the columns this field covers (world.js plantTex). Per column 4 texels in plantTex: [standing bottom tile,
+// count, light] [top tile, base y] [hanging tile, length, light] [anchor y, tip tile]. Instances: column x level (0-3
+// standing, 4-11 hanging), rejected in the vertex shader when the column has nothing at that level.
+const PLANT_V = `
+uniform sampler2D plantTex, tintMap, tileInfo; uniform float surfS, time, windStr, plantR, cols, rows; uniform vec2 windDir;
+uniform vec4 push[8]; uniform float pushN;
+uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar;
+varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;   // vF2: tile uv; vX: fog, edge fade, sway amount, stem seed
+flat varying float vTileP;
+vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
+void main(){
+  float id = float(gl_InstanceID), side = plantR * 2.0, per = side * side;
+  float lv = floor(id / per), ci = id - lv * per;
+  vec2 cell = floor(cameraPosition.xz) + vec2(mod(ci, side), floor(ci / side)) - plantR;
+  ivec2 pc = ivec2(mod(cell, surfS)) * ivec2(4, 1);
+  bool hang = lv > 3.5; float k = hang ? lv - 4.0 : lv;
+  vec4 P0 = floor(texelFetch(plantTex, pc + ivec2(hang ? 2 : 0, 0), 0) * 255.0 + 0.5);
+  float n = hang ? P0.b : mod(P0.b, 16.0);
+  if (P0.r + P0.g < 0.5 || k >= n) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec2 ctr = cell + 0.5; float d = length(ctr - cameraPosition.xz);
+  if (d > plantR) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 P1 = floor(texelFetch(plantTex, pc + ivec2(hang ? 3 : 1, 0), 0) * 255.0 + 0.5);
+  float y0 = hang ? P1.r * 256.0 + P1.g - 32768.0 - k : P1.b * 256.0 + P1.a - 32768.0 + k;   // this level's cell
+  vec4 c0 = projectionMatrix * viewMatrix * vec4(ctr.x, y0 + 0.5, ctr.y, 1.0);
+  float mx = 1.6 * projectionMatrix[0][0], my = 1.6 * projectionMatrix[1][1];
+  if (abs(c0.x) > c0.w + mx || abs(c0.y) > c0.w + my || c0.w < -1.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float tile = hang ? (k >= n - 1.0 && P1.b + P1.a > 0.0 ? P1.b + P1.a * 256.0 : P0.r + P0.g * 256.0) : (k >= n - 1.0 ? P1.r + P1.g * 256.0 : P0.r + P0.g * 256.0);
+  vec4 H = hash42(cell * 1.37 + 3.1);
+  float yv = position.y;
+  // bend: a stack from its base (t along the whole stack), a strand from its anchor
+  float t = hang ? (k + 1.0 - yv) / n : (k + yv) / n;
+  float along = dot(ctr, windDir);
+  float gust = 0.45 + 0.45 * sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(ctr, vec2(0.11, 0.07)) + time * 0.4)) + 0.2 * sin(along * 1.1 - time * 3.7 + H.y * 2.0);
+  float reach = hang ? 0.12 + 0.07 * n : 0.1 + 0.12 * n;
+  float sw = windStr * gust * reach + sin(time * (1.3 + H.z) + H.w * 6.28) * (0.03 + 0.05 * windStr) * (hang ? n * 0.6 : 1.0);
+  vec2 off = (windDir * sw + vec2(-windDir.y, windDir.x) * sin(time * (0.9 + H.x) + H.y * 6.28) * 0.04 * windStr * n) * t * t;
+  float squash = 1.0;
+  if (!hang) for (int q = 0; q < 4; q++) {
+    if (float(q) >= pushN) break;
+    vec4 P = push[q]; vec2 dp = ctr - P.xz; float L = length(dp);
+    if (L < P.w + 0.3 && abs(y0 - P.y) < 2.0) { float f = 1.0 - L / (P.w + 0.3); off += dp / max(L, 0.05) * f * 0.45 * t * t * n; squash *= 1.0 - 0.25 * f; }
+  }
+  // two crossed planes through the cell (the block's own look), turned a little and nudged per plant
+  float ang = (position.z > 0.5 ? 2.356 : 0.785) + (H.x - 0.5) * 0.5;
+  vec2 dir = vec2(cos(ang), sin(ang));
+  vec2 base = ctr + (H.zw - 0.5) * (n > 1.0 || hang ? 0.0 : 0.25);
+  vec3 pw = vec3(base.x + dir.x * position.x * 1.2 + off.x, y0 + yv * squash - (hang ? 0.0 : 0.01), base.y + dir.y * position.x * 1.2 + off.y);
+  vF2 = vec2(position.x + 0.5, yv);
+  vTileP = tile;
+  // tint (grass, ferns ...) like the terrain: the tile's kind and tint from tileInfo x the biome tint map
+  ivec2 TI = ivec2(int(mod(tile, 1024.0)), int(floor(tile / 1024.0)) * 8);
+  float kind = mod(floor(texelFetch(tileInfo, TI, 0).b * 255.0 + 0.5), 128.0);
+  vec3 tintDef = texelFetch(tileInfo, TI + ivec2(0, 7), 0).rgb * 2.55;
+  vTint = kind > 0.5 && kind < 2.5 ? pow(tintDef * texelFetch(tintMap, ivec2(mod(cell, 1024.0)), 0).rgb * 2.0, vec3(2.2)) : vec3(1.0);
+  float A = P0.a, sky = floor(A / 16.0) / 15.0, blkL = mod(A, 16.0) / 15.0;
+  vLight = (skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * smoothstep(0.8, 1.0, sky) + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient) * (hang ? 1.0 : mix(0.62, 1.0, min(t * 1.6, 1.0)));
+  float d3 = distance(pw, cameraPosition);
+  vX = vec4(smoothstep(fogNear, fogFar, d3), smoothstep(plantR * 0.8, plantR, distance(vec3(ctr.x, y0 + 0.5, ctr.y), cameraPosition)), windStr * (hang ? 1.0 - yv : yv) * (0.6 + 0.4 * gust), H.y * 37.0);
+  gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
+}`;
+const PLANT_F = `
+uniform sampler2D atlas; uniform float cols, rows, time; uniform vec3 fogColor;
+varying vec2 vF2; varying vec3 vLight, vTint; varying vec4 vX;
+flat varying float vTileP;
+${TONE_GLSL}
+const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
+void main(){
+  if (bayer4(gl_FragCoord.xy) <= vX.y) discard;                 // the far edge hands over to the chunk's own quads (same dither)
+  // each texel column of the tile is a stem with its own phase: it slides sideways smoothly, its pixels stay hard
+  vec2 f = vF2; float colI = floor(f.x * 16.0);
+  float ph = fract(sin(colI * 12.9898 + vX.w) * 43758.5453) * 6.2832;
+  f.x += sin(time * (1.7 + ph * 0.12) + ph) * 0.05 * vX.z;
+  if (f.x < 0.0 || f.x > 1.0) discard;
+  float tc = mod(vTileP, cols), tr = floor(vTileP / cols), e = 0.0005;
+  vec4 t = texture2D(atlas, vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / rows));
+  if (t.a < 0.5) discard;
+  gl_FragColor = vec4(ewOut(mix(t.rgb * vTint * vLight, fogColor, vX.x)), 1.0);
+}`;
+
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
 // (full: 16 = 256 pixel blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window; one quad per blade
 export const TIERS = {
-  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20 },
-  some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12 },
+  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20, plantR: 24 },
+  some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12, plantR: 12 },
   off: null,
 };
 export const defaultTier = (mobile) => (mobile ? 'some' : 'full');
@@ -284,6 +369,16 @@ function stripGeometry(K) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.instanceCount = 0;
   return g;
 }
+
+// two crossed planes (position.z = plane), 4 rows each so a plant bends smoothly along its height
+function plantGeometry() {
+  const pos = [], idx = [];
+  for (let p = 0; p < 2; p++) { const b0 = pos.length / 3; for (let j = 0; j <= 4; j++) pos.push(-0.5, j / 4, p, 0.5, j / 4, p); for (let j = 0; j < 4; j++) { const b = b0 + j * 2; idx.push(b, b + 1, b + 3, b, b + 3, b + 2); } }
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.instanceCount = 0;
+  return g;
+}
+export const PLANT_LEVELS = 12;   // 0-3 a standing stack, 4-11 a hanging strand
 
 export class GrassField {
   constructor(game) {
@@ -321,7 +416,15 @@ export class GrassField {
       this.leafMesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: LEAF_V, fragmentShader: LEAF_F, side: THREE.DoubleSide }));
       this.leafMesh.frustumCulled = false; this.leafMesh.renderOrder = 0.5; this.leafMesh.name = 'grassfield-leaves'; this.leafMesh.visible = false;
       game.scene.add(this.leafMesh); }
-    this.type = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.refreshIds();
+    // plants: the shared plant texels / radius also tell the chunk shader which cross quads to skip (world.js plantTex)
+    for (const k of ['plantTex', 'plantS', 'plantR']) if (!wu[k]) wu[k] = { value: k === 'plantTex' ? null : k === 'plantS' ? 1 : 0 };
+    Object.assign(this.u, { plantTex: wu.plantTex, plantR: wu.plantR });
+    share('atlas', null); share('tileInfo', null); share('cols', 32); share('rows', 64);
+    this.plantMesh = new THREE.Mesh(plantGeometry(), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: PLANT_V, fragmentShader: PLANT_F, side: THREE.DoubleSide }));
+    this.plantMesh.frustumCulled = false; this.plantMesh.renderOrder = 0.5; this.plantMesh.name = 'grassfield-plants'; this.plantMesh.visible = false;
+    game.scene.add(this.plantMesh);
+    this.plantR = 0;
+    this.type = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.sway = new Uint8Array(65536); this.refreshIds();
     this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
     this.sunGen = 0; this._sunDir = new THREE.Vector3(0, 1, 0); this.stamp = new Map();
     // a block edit (break, place, a block set on the grass, water flowing over) rescans that one world column at once, so
@@ -332,13 +435,13 @@ export class GrassField {
     if (!this.active || !this.S) return;
     const cx = Math.floor(x / 16), cz = Math.floor(z / 16), k = cx + ',' + cz;
     if (this.owner.get(this.slotKey(cx, cz)) !== k) return;   // not in the window (a later scan picks it up)
-    if (this.scanColumn(cx, cz, this._py ?? this.game.camera?.position.y ?? y, x - cx * 16, z - cz * 16)) this.surf.needsUpdate = this.cano.needsUpdate = true;
+    if (this.scanColumn(cx, cz, this._py ?? this.game.camera?.position.y ?? y, x - cx * 16, z - cz * 16)) this.surf.needsUpdate = this.cano.needsUpdate = this.plantT.needsUpdate = true;
   }
-  refreshIds() { this.type.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) this.type[BY_NAME[n]] = i; }); this.leaf.fill(0); BLOCKS.forEach((b, i) => { if (isLeaf(b)) this.leaf[i] = 1; }); }
+  refreshIds() { this.type.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) this.type[BY_NAME[n]] = i; }); this.leaf.fill(0); this.sway.fill(0); BLOCKS.forEach((b, i) => { if (isLeaf(b)) this.leaf[i] = 1; if (b && b.shape === 'cross' && b.anim === 1 && b.tiles) this.sway[i] = 1; }); }
   setTier(tier) {
     if (tier === this.tier) return;
     const T = TIERS[tier] || null; this.tier = T ? tier : 'off'; this.active = !!T;
-    if (!T) { for (const r of this.rings) { r.mesh.visible = false; r.mesh.geometry.instanceCount = 0; } this.leafMesh.visible = false; this.leafMesh.geometry.instanceCount = 0; this.stats.instances = 0; return; }
+    if (!T) { for (const r of this.rings) { r.mesh.visible = false; r.mesh.geometry.instanceCount = 0; } this.leafMesh.visible = false; this.leafMesh.geometry.instanceCount = 0; this.plantMesh.visible = false; this.plantMesh.geometry.instanceCount = 0; this.u.plantR.value = 0; this.plantR = 0; this.stats.instances = 0; return; }
     let total = 0, inner = 0;
     this.rings.forEach((r, i) => {
       const def = T.rings[i];
@@ -351,6 +454,7 @@ export class GrassField {
     this.u.sFine.value = T.rings[0][0]; this.u.dens0.value = T.D0; this.u.gR.value = T.R;
     this.stats.instances = total; this.R = T.R;
     this.u.leafR.value = T.leafR; this.leafMesh.geometry.instanceCount = (T.leafR * 2 + 1) ** 2;
+    this.plantR = T.plantR; this.plantMesh.geometry.instanceCount = (T.plantR * 2) ** 2 * PLANT_LEVELS;
     if (this.S !== T.S) {
       this.S = T.S; this.surfData = new Uint8Array(T.S * T.S * 4); this.canoData = new Uint8Array(T.S * T.S * 4);
       this.surf?.dispose?.(); this.cano?.dispose?.();
@@ -359,6 +463,10 @@ export class GrassField {
       this.surf = new THREE.DataTexture(this.surfData, T.S, T.S, THREE.RGBAFormat, THREE.UnsignedByteType);
       this.surf.magFilter = this.surf.minFilter = THREE.NearestFilter; this.surf.generateMipmaps = false; this.surf.needsUpdate = true;
       this.u.surf.value = this.surf; this.u.surfS.value = T.S;
+      this.plantData = new Uint8Array(T.S * 4 * T.S * 4); this.plantT?.dispose?.();
+      this.plantT = new THREE.DataTexture(this.plantData, T.S * 4, T.S, THREE.RGBAFormat, THREE.UnsignedByteType);
+      this.plantT.magFilter = this.plantT.minFilter = THREE.NearestFilter; this.plantT.generateMipmaps = false; this.plantT.needsUpdate = true;
+      this.u.plantTex.value = this.plantT; this.game.world.uniforms.plantS && (this.game.world.uniforms.plantS.value = T.S);
       this.owner.clear(); this.stamp.clear(); this._key = '';
     }
   }
@@ -368,15 +476,24 @@ export class GrassField {
     const S = this.S, D = this.surfData, C = this.canoData, TY = this.type, LF = this.leaf, kd = this.game.world.uniforms.keyDir.value;
     const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40;
     const cys = [...c.secs.keys()].filter((cy) => cy * 16 <= yTop && cy * 16 + 15 >= yBot).sort((a, b) => b - a);
+    const SW = this.sway; let rN = 0, rTop = 0, rBot = 0, rTopY = 0, stand = null, hang = null;
+    // plant runs on the way down: a run of swaying cross plants closed by a block below it stands on that block (a flower,
+    // a crop on farmland, a cane stack); closed by air it hangs (vines under leaves, cave vines); the first of each is kept
+    const step = (id, y) => {
+      if (SW[id] === 1) { if (rN === 0) { rTop = id; rTopY = y; } rBot = id; rN++; return; }
+      if (rN) { if (id === 0) { if (!hang) hang = [rTop, rN, rTopY, rBot]; } else if (!stand && id > 0) stand = [rBot, rN, y + 1, rTop]; rN = 0; }
+    };
     const col = (lx, lz) => {
       // from the top down: the first solid cube with an open cell above it; leaf blocks are passed through (grass grows under
       // a tree) and the lowest one is remembered as the canopy over this column
       let above = -2, leafY = -1;   // the cell above the one being looked at: -2 unknown (the band starts here)
+      rN = 0; stand = null; hang = null;
       const open = (a) => a === 0 || (a > 0 && (BLOCKS[a]?.shape === 'cross' || LF[a] === 1));
       for (const cy of cys) {
         const s = c.secs.get(cy);
         if (s.d === null) {   // a uniform section
           const id = s.id, def = BLOCKS[id];
+          step(id, Math.min(cy * 16 + 15, yTop));
           if (LF[id] === 1) leafY = cy * 16;
           else if (id > 0 && def?.solid && def.shape === 'cube' && open(above) && cy * 16 + 15 <= yTop) return [cy * 16 + 15, id, above, leafY];
           above = id; continue;
@@ -384,6 +501,7 @@ export class GrassField {
         const y0 = Math.min(cy * 16 + 15, yTop), y1 = Math.max(cy * 16, yBot);
         for (let y = y0; y >= y1; y--) {
           const id = s.get(lx + (lz << 4) + ((y & 15) << 8));
+          step(id, y);
           if (LF[id] === 1) leafY = y;
           else if (id > 0 && open(above)) { const def = BLOCKS[id]; if (def?.solid && def.shape === 'cube') return [y, id, above, leafY]; }
           above = id;
@@ -391,6 +509,7 @@ export class GrassField {
       }
       return null;
     };
+    const P = this.plantData, tileOf = (id) => BLOCKS[id]?.tiles?.side ?? 0;
     for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
       if (onlyX >= 0 && (lx !== onlyX || lz !== onlyZ)) continue;
       const x = cx * 16 + lx, z = cz * 16 + lz, o = (((z % S) + S) % S * S + ((x % S) + S) % S) * 4;
@@ -413,12 +532,30 @@ export class GrassField {
       }
       if (!ty) { D[o] = 0; D[o + 1] = 0; D[o + 2] = 0; D[o + 3] = 0; }
       if (!fall) { C[o] = 0; C[o + 1] = 0; C[o + 2] = 0; C[o + 3] = 0; }
+      // plant texels (4 per column; see PLANT_V): at most 4 standing / 8 hanging cells, the rest stays with the chunk
+      const q = o * 4; for (let i = 0; i < 16; i++) P[q + i] = 0;
+      if (stand) {
+        const [bot, n0, by, top] = stand, n = Math.min(n0, 4), tb = tileOf(bot), tt = n0 > 4 ? tb : tileOf(top);
+        if (tb > 0 && tt > 0) {
+          const v = w._light ? w._light(x, by, z) : 0xF0, yy = by + 32768;
+          P[q] = tb & 255; P[q + 1] = tb >> 8; P[q + 2] = n; P[q + 3] = v < 0 ? 0xF0 : v;
+          P[q + 4] = tt & 255; P[q + 5] = tt >> 8; P[q + 6] = (yy >> 8) & 255; P[q + 7] = yy & 255;
+        }
+      }
+      if (hang) {
+        const [top, n0, ty0, tip] = hang, n = Math.min(n0, 8), th = tileOf(top), tp = n0 > 8 ? 0 : tileOf(tip);
+        if (th > 0) {
+          const v = w._light ? w._light(x, ty0 - n + 1, z) : 0xF0, yy = ty0 + 32768;
+          P[q + 8] = th & 255; P[q + 9] = th >> 8; P[q + 10] = n; P[q + 11] = v < 0 ? 0xF0 : v;
+          P[q + 12] = (yy >> 8) & 255; P[q + 13] = yy & 255; P[q + 14] = tp & 255; P[q + 15] = tp >> 8;
+        }
+      }
     }
     return true;
   }
   clearSlot(cx, cz) {
     const S = this.S, D = this.surfData, C = this.canoData;
-    for (let lz = 0; lz < 16; lz++) { const z = cz * 16 + lz, row = ((z % S) + S) % S * S; for (let lx = 0; lx < 16; lx++) { const o = (row + (((cx * 16 + lx) % S) + S) % S) * 4; D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 0; C[o] = C[o + 1] = C[o + 2] = C[o + 3] = 0; } }
+    for (let lz = 0; lz < 16; lz++) { const z = cz * 16 + lz, row = ((z % S) + S) % S * S; for (let lx = 0; lx < 16; lx++) { const o = (row + (((cx * 16 + lx) % S) + S) % S) * 4; D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 0; C[o] = C[o + 1] = C[o + 2] = C[o + 3] = 0; this.plantData.fill(0, o * 4, o * 4 + 16); } }
   }
   slotKey(cx, cz) { const n = this.S >> 4; return (((cx % n) + n) % n) + ',' + (((cz % n) + n) % n); }
   // pushers: the player and the nearest mobs bend the blades away
@@ -436,7 +573,8 @@ export class GrassField {
     const g = this.game, cam = g.camera, w = g.world;
     const on = this.active && g.playing && !g.player?.headInWater;
     for (const r of this.rings) r.mesh.visible = on && r.mesh.geometry.instanceCount > 0;
-    this.leafMesh.visible = on;
+    this.leafMesh.visible = on; this.plantMesh.visible = on && this.plantR > 0;
+    this.u.plantR.value = on ? this.plantR : 0;   // the chunk shader skips the covered cross quads only while the field draws them
     if (!on) return;
     const t0 = performance.now();
     this.updatePushers();
@@ -454,7 +592,7 @@ export class GrassField {
       // slots in range that still hold another chunk: cleared now (no grass from far away), scanned below
       let cleared = false;
       for (const [cx, cz] of this.queue) { const sk = this.slotKey(cx, cz), k = cx + ',' + cz; if (this.owner.get(sk) !== k && this.owner.has(sk)) { this.clearSlot(cx, cz); this.owner.delete(sk); cleared = true; } }
-      if (cleared) this.surf.needsUpdate = this.cano.needsUpdate = true;
+      if (cleared) this.surf.needsUpdate = this.cano.needsUpdate = this.plantT.needsUpdate = true;
       { const keep = new Set(this.owner.values()); for (const k of this.stamp.keys()) if (!keep.has(k)) this.stamp.delete(k); }
       this._py = cam.position.y;
     }
@@ -473,7 +611,7 @@ export class GrassField {
     if (done < per) {   // the sun moved since this column's scan: refresh one, nearest first
       for (const [cx, cz] of this.queue) { const k = cx + ',' + cz; if (this.owner.get(this.slotKey(cx, cz)) === k && (this.stamp.get(k) ?? -1) !== this.sunGen) { if (this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; } break; } }
     }
-    if (changed) this.surf.needsUpdate = this.cano.needsUpdate = true;
+    if (changed) this.surf.needsUpdate = this.cano.needsUpdate = this.plantT.needsUpdate = true;
     this.stats.cols = this.owner.size;
     this.stats.scanMs = this.stats.scanMs * 0.9 + (performance.now() - t0) * 0.1;
   }

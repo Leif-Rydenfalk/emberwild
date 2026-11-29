@@ -59,6 +59,8 @@ const MAKEUP = 1.5;
 // wide knee with a slow release, so a busy city sums without the limiter working and nothing pumps (Leif 2026-11-26:
 // levels must not change when other sounds play; at this ratio a loud step moves the rest by well under 1 dB)
 export const GLUE = { threshold: -16, knee: 14, ratio: 1.5, attack: 0.03, release: 0.4 };
+// before the glue the close leveler, after it the tape colour (audio/tape.js, Options "Tape Character"): a scene comes
+// up +4.6..+7.2 dB (quiet ones most), the foreground lands at -20..-16 dBFS nominal RMS, a step moves the beds <= 0.25 dB
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 24, MUSIC_CAP = 26, BED_CAP = 56;    // FIXED: the core graph incl. the beds' low-mid cut     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)

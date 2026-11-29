@@ -97,7 +97,7 @@ export function buildTape(A, mk, out) {
   T.shelf = mk('filter'); T.shelf.type = 'lowshelf'; T.shelf.frequency.value = TAPE.shelf.f; T.shelf.gain.value = 0;
   T.pres = mk('filter'); T.pres.type = 'peaking'; T.pres.frequency.value = TAPE.presence.f; T.pres.Q.value = TAPE.presence.q; T.pres.gain.value = 0;
   T.wow = mk('delay'); T.wow.delayTime.value = TAPE.base;
-  T.drive = g(1); T.shaper = mk('shaper'); T.shaper.curve = satCurve(); T.shaper.oversample = '4x'; T.undrive = g(1);
+  const n0 = tapeParams(false, 0, sr); T.drive = g(n0.drive / 4); T.shaper = mk('shaper'); T.shaper.curve = satCurve(); T.shaper.oversample = '4x'; T.undrive = g(n0.trim / n0.drive);   // born neutral (unity), set() glides to the state
   T.lp = mk('filter'); T.lp.type = 'lowpass'; T.lp.frequency.value = sr / 2; T.lp.Q.value = TAPE.lp.q;
   T.out = g(1);
   T.shelf.connect(T.pres); T.pres.connect(T.wow); T.wow.connect(T.drive); T.drive.connect(T.shaper); T.shaper.connect(T.undrive); T.undrive.connect(T.lp); T.lp.connect(T.out); T.out.connect(out);

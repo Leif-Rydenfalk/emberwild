@@ -117,7 +117,7 @@ export const LOOKS = {
   // Art direction 2026-11-29 (README "Look"; Leif: "like the Minecraft movie ... dark fantasy ... a dream"): golden
   // highlights, deep blue-violet shadows, vibrance (vib: extra saturation for muted colours only) on a moderate
   // saturation so colour depth is rich without neon greens, a firm S about middle grey, true blacks, a soft vignette.
-  cinematic: { hi: [1.1, 1.0, 0.84], lo: [0.86, 0.93, 1.16], sat: 1.14, vib: 0.5, con: 1.2, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
+  cinematic: { hi: [1.07, 1.0, 0.88], lo: [0.86, 0.93, 1.16], sat: 1.14, vib: 0.5, con: 1.2, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
   vivid: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.97, 1.1], sat: 1.22, vib: 0.4, con: 1.16, lift: 0.0, vig: 0.18 },
   natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, vib: 0.2, con: 1.06, lift: 0.002, vig: 0.14 },
 };

@@ -17,7 +17,7 @@ export const GAZE = {
   pitch: 0.35,
   close: 2.6,           // nearer than this the first glance comes with a pause and a half step back
   pause: 12, back: 9,   // ticks
-  greetStill: 25,       // the player must stand within greetR this long before a greeting
+  greetStill: 12,       // the player must stand within greetR this long before a greeting
   greetR: 3.2, greetFor: 40, greetEvery: [400, 600],
   whisper: 0.4,         // chance of a murmur to a neighbour as they glance
 };

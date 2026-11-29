@@ -15,7 +15,7 @@ import '../src/gameplay_blocks.js';
 import '../src/entities.js';
 import { Audio, BUDGET, BUS, BED_LIFT, DUCK_DB } from '../src/audio.js';
 import { Param } from './fakeaudio.mjs';
-import { TAPE, leveler, sat, hissData, tapeParams, wowWave } from '../src/audio/tape.js';
+import { TAPE, leveler, sat, hissData, tapeParams, wowWave, buildTape } from '../src/audio/tape.js';
 
 const MAN = JSON.parse(readFileSync(new URL('../assets/sfx/manifest.json', import.meta.url)));
 const dB = (x) => (x > 0 ? 20 * Math.log10(x) : -99).toFixed(1);
@@ -113,6 +113,9 @@ test('the tape stage: a whisper of VHS, felt rather than heard (Leif 2026-11-29:
 
 test('the tape toggle glides: no jump, the clean chain when off, UI skips it', () => {
   const a = new Audio(); a.start(); const t = a.tape;
+  { const c = new a.ctx.constructor(), fresh = buildTape({ ctx: c }, (k) => ({ gain: () => c.createGain(), filter: () => c.createBiquadFilter(), osc: () => c.createOscillator(), src: () => c.createBufferSource(), delay: () => c.createDelay(), shaper: () => c.createWaveShaper() })[k](), c.destination);
+    assert.ok(Math.abs(4 * fresh.drive.gain.value * fresh.undrive.gain.value - 1) < 1e-9, 'the saturator is born at unity gain: no level bump at start');
+    assert.equal(c.created, 12, 'the tape colour is 12 static nodes (+ the leveler: 13)'); }
   assert.ok(t && a.close && a.close.attack.value >= 0.9 && a.close.release.value >= 0.9, 'the leveler is slow: it rides scenes, not steps');
   let jumps = 0; for (const prm of [a.close.ratio, t.shelf.gain, t.pres.gain, t.lp.frequency, t.lfoDepth.gain, t.hissG.gain]) { prm.setValueAtTime = () => { jumps++; return prm; }; }
   // the saturator's drive in and out: anchored where they are, then exponential ramps over the same span, so the

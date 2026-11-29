@@ -949,8 +949,9 @@ test('a resident of a planned village opens the classic trade screen; nitwits an
   screen = null; if (fool) { fool.def.onInteract({ game: g, ent: fool, stack: null }); assert.equal(screen, null, 'a nitwit shakes his head'); }
   screen = null; if (child) { child.def.onInteract({ game: g, ent: child, stack: null }); assert.equal(screen, null, 'children do not trade'); }
   assert.ok(fool || child, 'nitwits or children are about');
-  // a folk next to the player stops and looks at them
+  // a folk next to a player who stands there a moment stops and greets them (Leif 2026-11-29: passing by, only a
+  // discreet glance; src/villagers/gaze.js)
   const near = trader; near.pos.set(player.pos.x + 1.5, Y + 1, player.pos.z); near.folk.trading = 0; greets.length = 0;
-  step(5);
+  step(20);
   assert.ok(greets.length >= 1 || Math.abs(Math.atan2(-(player.pos.x - near.pos.x), -(player.pos.z - near.pos.z)) - near.yaw) < 0.3, 'they greet and look at the player');
 });
