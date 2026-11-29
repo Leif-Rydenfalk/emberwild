@@ -344,6 +344,22 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Many worlds on one server later (world id in the join); one shared world now. Public URL via Tailscale Funnel on :10000 (needs Funnel enabled in the tailnet admin).
 - A 1,000-player test needs a dedicated host (money: Leif's call); 10k needs cross-host region servers and multiple gateways.
 
+## Art reference (the look we build toward)
+
+Leif, 2026-11-29: "these images are perfect inspiration... make the game look like these: sharp spire roofs and dark catholic vibe. This is the art style of the environment and look we're going for." The reference images live in `docs/art/reference/`:
+
+| | | |
+|---|---|---|
+| ![Black spired fortress under a blood-red moon](docs/art/reference/01-red-moon-spires.jpg) | ![A knight on a crag facing a lone tower and red moon](docs/art/reference/02-knight-red-moon.jpg) | ![Spired castle on a cliff above a misty chasm](docs/art/reference/03-misty-chasm-castle.jpg) |
+| ![Tower on a mossy crag under a violet starry sky](docs/art/reference/04-violet-night-tower.jpg) | ![Spired castle beyond a dark pine forest at night](docs/art/reference/05-forest-spires-night.jpg) | ![Gothic spires, dead trees, bats and a violet sky over a haunted valley](docs/art/reference/06-gothic-spires.jpg) |
+
+What to take from them (our own world and art, never copies):
+- **Architecture:** gothic, cathedral-like castles: clusters of needle-sharp spires and pinnacles, steep pointed roofs, tall pointed windows with warm light, buttresses; black silhouettes crowning sheer crags and cliff edges, reached by narrow bridges and roads.
+- **Landscape:** sheer rock faces, chasms filled with mist, lonely cliff-top vantage points, dark green pine forests, gnarled dead trees around cursed places, bone-strewn valleys.
+- **Sky:** a large moon (blood-red or amber on evil nights, pale otherwise), violet and deep-blue starry skies, glowing mist near the horizon, bats against the moon.
+- **Colour:** deep and saturated: dark greens, blacks and slate, violet and crimson skies, warm ember and window light as the only warm accents; never grey or washed out.
+- **Mood:** solemn, sacred-and-cursed ("dark catholic"), vast scale with a small lone figure, mystery over explanation.
+
 ## Play
 
 Click to capture the mouse. WASD moves, Space jumps, Shift sneaks (it keeps you from walking off edges), and Ctrl or double-tapping W sprints. Left mouse mines or attacks, right mouse places or uses, and middle mouse picks a block. 1-9 or the mouse wheel selects a hotbar slot. E opens the inventory, F swaps the held item with the offhand, Q drops an item (Ctrl+Q drops the stack), T opens chat, / starts a command, L opens the advancements, F3 shows debug info, F1 hides the HUD and Esc opens the menu. In creative mode, double-tap Space to fly.
