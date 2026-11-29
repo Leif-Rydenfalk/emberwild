@@ -26,7 +26,7 @@ export class FarStructs {
   get pending() { return this.draw.stage; }
   reset() {
     for (const s of this.sites.values()) this.draw.dispose(s.meshes);
-    this.sites.clear(); this.quads = 0; this.grid.clear(); this.lastWant = null;
+    this.sites.clear(); this.secTop = null; this.topVer = (this.topVer || 0) + 1; this.quads = 0; this.grid.clear(); this.lastWant = null;
   }
   // what the worker should preload: sent when the player moved a good way or turned (worker 0 does structure work)
   want(px, pz, fx, fz, worker, epoch) {
@@ -37,7 +37,7 @@ export class FarStructs {
     worker.postMessage({ t: 'sites', epoch, want: { x: px, z: pz, r: FAR_R, fx, fz } });
     // out of range: dropped (the worker sends them again when they come back into range on a later want)
     const gone = [];
-    for (const s of [...this.sites.values()]) if (Math.hypot((s.x0 + s.x1) / 2 - px, (s.z0 + s.z1) / 2 - pz) > FAR_R * 1.3) { this.drop(s); this.sites.delete(s.key); gone.push(s.key); this.lod.structDirty = true; }
+    for (const s of [...this.sites.values()]) if (Math.hypot((s.x0 + s.x1) / 2 - px, (s.z0 + s.z1) / 2 - pz) > FAR_R * 1.3) { this.drop(s); this.addTops(s, 0); s.tops = null; this.sites.delete(s.key); gone.push(s.key); this.lod.structDirty = true; }
     if (gone.length) worker.postMessage({ t: 'sitedrop', epoch, keys: gone });
   }
   // a site's mesh at a level arrived: upload it, then cross-fade it with the level it replaces
@@ -51,6 +51,7 @@ export class FarStructs {
     if (m.y1 != null) { s.y0 = m.y0; s.y1 = m.y1; }   // the box's height (impostors.js crops its bake to it)
     if (m.parts) { let a = 1e9, b = -1e9; for (const k of ['opaque', 'cutout', 'water']) { const p = m.parts[k]; if (p && p.y1 != null) { a = Math.min(a, p.y0); b = Math.max(b, p.y1); } } if (b >= a) { s.y0 = Math.floor(a); s.y1 = Math.ceil(b) - 1; } }   // the mesh's real height range (the plan box is 0..400)
     if (m.lights && m.lights.length) s.lights = m.lights;
+    if (m.tops && !s.tops) { s.tops = m.tops; this.addTops(s, 1); }
     if (!m.parts) { if (!s.meshes.length && !s.staged) this.lod.structDirty = true; return; }
     if (this.quads + (m.quads || 0) - s.quads > MAX_QUADS && m.f <= s.f) return;   // over budget: a finer level waits
     const meshes = this.draw.build(m.parts, m.ox, m.oz, { x0: m.x0, y0: s.y0 ?? m.y0, z0: m.z0, x1: m.x1 + 1, y1: (s.y1 ?? m.y1) + 1, z1: m.z1 + 1 }, 'struct');
@@ -73,6 +74,18 @@ export class FarStructs {
     const lv = {};
     for (const s of this.sites.values()) if (s.meshes.length) lv[s.f] = (lv[s.f] || 0) + 1;
     this.stats.shown = this.sites.size; this.stats.quads = this.quads; this.stats.levels = lv;
+  }
+  // per chunk column the highest section any known site writes ('cx,cz' -> sy): world.js band() extends a column's
+  // surface band up to it, so the column hands over from the far mesh only when its real tower tops are in
+  addTops(s, on) {
+    const t = s.tops; if (!t) return;
+    const T = this.secTop || (this.secTop = new Map());
+    for (let i = 0; i < t.length; i += 3) {
+      const k = t[i] + ',' + t[i + 1];
+      if (on) { const v = T.get(k); if (v === undefined || t[i + 2] > v) T.set(k, t[i + 2]); continue; }
+      T.delete(k);   // dropped sites are far out of range (FAR_R x 1.3), and so is any site overlapping them
+    }
+    this.topVer = (this.topVer || 0) + 1;
   }
   drop(s) {
     if (s.staged) { this.draw.cancel(s.staged.meshes); s.staged = null; }

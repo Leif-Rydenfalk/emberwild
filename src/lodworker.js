@@ -445,7 +445,11 @@ if (IS_WORKER) {
       let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
       if (!r.done) return true;
       const m = r.value;
-      post({ t: 'site', key: c.key, epoch, f: c.f, x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1, ox: d.x0, oz: d.z0, parts: m, quads: m?.quads || 0, lights: d.lights ? d.lights.slice() : null }, partsOf(m));
+      // per chunk the highest section the site writes (triples cx, cz, sy): world.js band() holds a column's hand-over
+      // until its structure sections are in, so a castle never vanishes between its far mesh and its real tower tops
+      const tm = new Map(); for (let i = 0; i < d.secs.length; i += 3) { const k = d.secs[i] * 65536 + d.secs[i + 2], v = tm.get(k); if (v === undefined || d.secs[i + 1] > v) tm.set(k, d.secs[i + 1]); }
+      const tops = new Int32Array(tm.size * 3); let ti = 0; for (const [k, v] of tm) { const cz = ((k % 65536) + 65536 + 32768) % 65536 - 32768; tops[ti++] = (k - cz) / 65536; tops[ti++] = cz; tops[ti++] = v; }
+      post({ t: 'site', key: c.key, epoch, f: c.f, x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1, ox: d.x0, oz: d.z0, parts: m, quads: m?.quads || 0, lights: d.lights ? d.lights.slice() : null, tops }, partsOf(m));
     } catch (err) { post({ t: 'site', key: c.key, epoch, f: c.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
     curSite = null;
     return true;

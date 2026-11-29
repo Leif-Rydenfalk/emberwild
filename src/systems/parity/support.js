@@ -56,14 +56,17 @@ export function popDrops(d, rnd = Math.random) {
   if (drop) out.push([baseOf(drop), d.dropN ? d.dropN[0] + Math.floor(rnd() * (d.dropN[1] - d.dropN[0] + 1)) : 1]);
   return out;
 }
-export function pop(g, x, y, z, id = g.world.get(x, y, z)) {
+// opts: world.set options; the settle pass passes GEN ({ generated: true }): a fix of what generation left is not a
+// player edit, so world.modified (saves, backups) does not grow with exploration
+export const GEN = Object.freeze({ generated: true });
+export function pop(g, x, y, z, id = g.world.get(x, y, z), opts = undefined) {
   const d = BLOCKS[id]; if (!d) return;
   // water plants leave their water behind (never an air pocket in a lake or the sea)
   const w = g.world, wet = id => id > 0 && !!BLOCKS[id]?.liquid && (BLOCKS[id].fluid || BLOCKS[id].name) === 'water';
   const under = d.aquatic || /seagrass|kelp|_reef_|coral|lily/.test(d.name) || wet(w.get(x, y + 1, z)) || [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => wet(w.get(x + dx, y, z + dz))).length >= 2;
-  w.set(x, y, z, under && !/lily/.test(d.name) && B.water !== undefined ? B.water : 0);
+  w.set(x, y, z, under && !/lily/.test(d.name) && B.water !== undefined ? B.water : 0, opts);
   for (const [di, k] of popDrops(d)) g.entities?.dropItem?.(di, k, x + 0.5, y + 0.3, z + 0.5);
-  if (d.tall === 'bottom' && BLOCKS[g.world.get(x, y + 1, z)]?.tall === 'top') g.world.set(x, y + 1, z, 0);   // the pair goes together, one drop
+  if (d.tall === 'bottom' && BLOCKS[g.world.get(x, y + 1, z)]?.tall === 'top') g.world.set(x, y + 1, z, 0, opts);   // the pair goes together, one drop
 }
 export function check(g, x, y, z) {
   const id = g.world.get(x, y, z); if (!(id > 0)) return false;
@@ -76,11 +79,12 @@ const FLUID = id => id > 0 && !!BLOCKS[id]?.fluid;
 const pending = [], settled = new Set(), Q = { head: 0 };
 export const SETTLE_FLUID_MAX = 64;   // fluid updates one section may ask for (generation leftovers are a few cells, never a sea)
 export const SETTLE_PER_TICK = 4;
-// generated blocks that need a one-time touch when their section first arrives (id -> fn(g, x, y, z, id, edited))
+// generated blocks that need a one-time touch when their section first arrives (id -> fn(g, x, y, z, id, edited, opts));
+// opts (GEN) goes on to their world.set calls
 export const SETTLE = new Map();
 // the biomes builder's bubble column marker (31226, a plant shape) becomes real water, and fluids.js turns that into
 // the rising or sinking column its floor calls for (bubble_rise / bubble_sink, push, drag and air)
-for (const d of BLOCKS) if (d?.bubbles && !d.liquid) SETTLE.set(d.id, (g, x, y, z) => { if (B.water !== undefined) g.world.set(x, y, z, B.water); });
+for (const d of BLOCKS) if (d?.bubbles && !d.liquid) SETTLE.set(d.id, (g, x, y, z, id, ed, opts) => { if (B.water !== undefined) g.world.set(x, y, z, B.water, opts); });
 const edited = (g, x, y, z) => { const m = g.world.modified?.get?.(`${g.world.dim}|${x >> 4},${y >> 4},${z >> 4}`); return !!m && m.has?.((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)); };
 // lyA..lyB: a slice of rows (the tick resumes a section over several ticks); deadline (performance.now() ms): stop after
 // the row that passes it, next = the row to resume at (lyB when the slice is done)
@@ -97,7 +101,7 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
     const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(c) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
-    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z)); if (g.world.get(x, y, z) !== id) { if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 }; continue; } }
+    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z), GEN); if (g.world.get(x, y, z) !== id) { if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 }; continue; } }
     if (d.fluid) {
       // only cells generation truly left unsupported: a fluid with air right under it (floating), or a flowing cell
       // with no fluid beside or above it (an orphan). Water beside water, stone, beach or plants is a body: left alone.
@@ -107,7 +111,7 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
       if (!bad && d.flow && d.flow !== 0) { bad = !FLUID(get(x, y + 1, z)) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))); }
       if (bad) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
     } else if (supportOf(d) && !supported(g.world, x, y, z, id)) {
-      pop(g, x, y, z, id); fixed++;
+      pop(g, x, y, z, id, GEN); fixed++;
       if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 };   // a pop is a world.set (light, remesh): the deadline is checked after each
     }
   }

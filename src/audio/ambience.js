@@ -10,7 +10,8 @@ import { Portals } from './portals.js';
 import { Scatter } from './scatter.js';
 import { WeatherScape } from './weather.js';
 import { UnderwaterScape } from './underwater.js';
-import { WaterScape } from './waterscape.js';
+import { WaterScape, pressureLoop } from './waterscape.js';
+import { loopBuffer } from './loopjobs.js';
 import { ambientLayers, pickBeds, gustAt, baseBed } from './layers.js';
 import { voiceOf, speak } from './voices.js';
 import { catalogBuffer, CATALOG_FOR_BED, HEARTH } from './catalog.js';
@@ -87,7 +88,7 @@ export class Ambience {
     // kick in as you walk outside, not 2 s later)
     let now = this.ticks % 10 === 1;
     if (!now && this.env.dim === 0) { try { const q = p.pos, ex = w.skyExposed ? !!w.skyExposed(q.x, q.y + 1.6, q.z) : true; now = ex !== this.env.exposed; } catch {} }
-    if (now) { this.sense(game); lap('sense'); this.beds_(game); lap('beds'); }
+    if (now) { this.sense(game); lap('sense'); this.beds_(game, lap); lap('beds'); }
     this.oneShots(game, dt); lap('oneShots');
     try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
     lap('weather');
@@ -176,7 +177,7 @@ export class Ambience {
   // ---------- beds ----------
   // beds are recorded CC0 loops (assets/sfx/amb, assets/sfx/biome) at very low levels, chosen from the place
   // (layers.js) plus the base weather and water beds; the strongest few play, the rest fade out
-  beds_(game) {
+  beds_(game, lap = () => {}) {     // lap: sub-steps into tickBy (audio.amb.beds.*; the bed pass was 2.3 ms on debian)
     const e = this.env, s = this.src, A = this.A;
     const quiet = 1 - e.deep * 0.95, night = e.day < 0.35, surface = e.dim === 0 && e.cave < 0.3 && !e.under;
     // the wind follows the grass: the same gusts roll over the land (grass.js), its strength the weather's
@@ -239,10 +240,14 @@ export class Ambience {
     for (const c of cand) if (c.keep) keep.add(c.kind);
     for (const c of cand) this.bed(c.kind, keep.has(c.kind) ? c.level : 0, c);
     for (const k in this.beds) if (!k.includes(':') && !cand.some(c => c.kind === k)) this.bed(k, 0, {});   // 'rain:', 'wind:', 'horror:', 'cave:' beds have their own owners
+    lap('beds.mine');
     const lv = s[CAT.LEAVES];
     try { this.wx.beds(game, e, { leaves: lv.w, leafPos: lv.w > 0.02 ? { x: lv.x, y: lv.y, z: lv.z } : null }); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather beds', err); } }
+    lap('beds.weather');
     try { this.uw.beds(game, e); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater beds', err); } }
+    lap('beds.under');
     try { this.water.beds(game, e); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water beds', err); } }   // long-range water (waterscape.js)
+    lap('beds.water');
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
@@ -297,11 +302,8 @@ export class Ambience {
     src.start(t, R() * Math.max(0, (buf.duration || 2) - 0.5));
     return { kind, n, gain, filt, pan, srcs: [src], target: 0, zeroAt: t, sample: name, synth, cat: o.cat || null, norm, bufId: o.buf ? (o.buf.id || o.buf) : null };
   }
-  pressureHum() {
-    if (this.pressureBuf) return this.pressureBuf;
-    const c = this.A.ctx, sr = c.sampleRate, sec = 8, n = Math.floor(sr * sec), b = c.createBuffer(1, n, sr), d = b.getChannelData(0); let br = 0;
-    for (let i = 0; i < n; i++) { const t = i / sr, ph = t / sec * 2 * Math.PI, sw = 0.6 + 0.4 * Math.sin(ph) * Math.sin(ph * 2 + 0.7); br = (br + 0.02 * (R() * 2 - 1)) / 1.02; d[i] = (Math.sin(2 * Math.PI * 46 * t) * 0.45 + Math.sin(2 * Math.PI * 47.3 * t) * 0.3 + br * 0.9) * sw * 0.8; }
-    b.id = 'water:pressure'; return (this.pressureBuf = b);
+  pressureHum() {     // waterscape.js pressureLoop, built in the synth worker (audio/loopjobs.js); null for the bed pass it takes
+    return this.pressureBuf || (this.pressureBuf = loopBuffer(this.A.ctx, 'water:pressure', { fn: 'pressure' }, () => pressureLoop(this.A.ctx), (b) => { b.id = 'water:pressure'; }));
   }
   dropBed(k) {
     const b = this.beds[k]; if (!b) return;

@@ -8,6 +8,7 @@ import { renderReverbIRBuffer, renderBirdBuffer, renderSfxBuffer, renderVoiceBuf
 import { renderChordBuffer, renderDrumBuffer, renderDreadBuffer } from './audio/player.js';
 import { chordSpec, renderChoir } from './audio/choir.js';
 import { momentBuffer } from './audio/moments.js';
+import { loopJob } from './audio/loopsynth.js';   // the ambience's procedural loops (audio/loopjobs.js)
 const ctxOf = (sr) => ({ sampleRate: sr, createBuffer(n, len, r = sr) { const d = Array.from({ length: n }, () => new Float32Array(len)); return { numberOfChannels: n, length: len, sampleRate: r, duration: len / r, getChannelData: (c) => d[c] }; } });
 const ready = core.ready().catch(() => false);
 self.onmessage = async (e) => {
@@ -25,6 +26,7 @@ self.onmessage = async (e) => {
     else if (job.kind === 'drum') b = renderDrumBuffer(ctx, job.drum, job.pitch ?? 1, job.dur ?? 0.5, job.punch ?? 0.6, job.seed ?? 1);
     else if (job.kind === 'dread') b = renderDreadBuffer(ctx, job);
     else if (job.kind === 'choir') b = renderChoir(ctx, chordSpec(job.seed, job.family));   // a caller's chord loop (audio/callers.js, ~300 ms)
+    else if (job.kind === 'loop') b = loopJob(ctx, job);   // wind, rain patter, far water, the drone, the pressure hum (audio/loopjobs.js, 10-90 ms)
     else if (job.kind === 'moment') b = momentBuffer(ctx, job);   // the UI and moment sounds (audio/moments.js, 5-300 ms)
   } catch { b = null; }
   const ch = b ? Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i)) : null;

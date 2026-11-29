@@ -133,22 +133,36 @@ export function findSpot(g, x, z, rand = Math.random) {
   return { y, cave, solid: true, ground: BLOCKS[ground]?.name };
 }
 
-export function spotContext(g, x, z, spot) {
+export function spotContext(g, x, z, spot) { return spotPlace(g, x, z, spotLight(g, x, z, spot)); }
+// the cheap part of a spot's context: time, light, the spot itself (spawnTick decides the category from it first and
+// asks for the place only for attempts that can still spawn: at day nearly every attempt was a creature turned away
+// by its cap after a cold structureAt, 4 ms on ops-1; performance round 3). The light is read only where darkness counts
+export function spotLight(g, x, z, spot) {
   const w = g.world, dim = w.dim;
-  const col = dim === 0 ? g.gen?.column?.(x, z) : null;
-  const st = g.gen?.structureAt?.(dim, x, z);
   const night = (g.daylight ?? 1) < 0.35;
   const ctx = {
-    dim, biome: col?.biome ?? g.gen?.biomeAt?.(dim, x, z), structure: st ? (typeof st === 'string' ? st : st.kind || st.type) : null, cave: !!spot.cave,
-    deep: spot.y < SEA - 80, slimeChunk: slimeChunk(x, z, g.seed), solid: !!spot.solid, ground: spot.ground,
+    dim, biome: undefined, structure: undefined, cave: !!spot.cave,
+    deep: spot.y < SEA - 80, slimeChunk: undefined, solid: !!spot.solid, ground: spot.ground,
     night, moon: moonPhase(g), difficulty: difficulty(g), dark: true,
   };
   // classic (1.18+): monsters only where block light is 0; the light engine's value when it has one, else torches nearby
   if (dim === 0) {
-    const bl = w.blockLightAt ? w.blockLightAt(x, spot.y + 1, z) : -1;
-    const lit = bl >= 0 ? bl > SPAWN_MAX_BLOCK_LIGHT : !!(w.lightNear?.(x, spot.y + 1, z, 6));
-    ctx.dark = (spot.cave || night || spot.water) && !lit;
+    if (!(spot.cave || night || spot.water)) ctx.dark = false;
+    else {
+      const bl = w.blockLightAt ? w.blockLightAt(x, spot.y + 1, z) : -1;
+      const lit = bl >= 0 ? bl > SPAWN_MAX_BLOCK_LIGHT : !!(w.lightNear?.(x, spot.y + 1, z, 6));
+      ctx.dark = !lit;
+    }
   }
+  return ctx;
+}
+// the place part: biome, structure, slime chunk (generator lookups; done once per context)
+export function spotPlace(g, x, z, ctx) {
+  if (ctx.structure !== undefined) return ctx;
+  const dim = ctx.dim, col = dim === 0 ? g.gen?.column?.(x, z) : null;
+  const st = g.gen?.structureAt?.(dim, x, z);
+  ctx.biome = col?.biome ?? g.gen?.biomeAt?.(dim, x, z); ctx.structure = st ? (typeof st === 'string' ? st : st.kind || st.type) : null;
+  ctx.slimeChunk = slimeChunk(x, z, g.seed);
   return ctx;
 }
 
@@ -189,28 +203,32 @@ export function spawnTick(E, opts = {}) {
   // nothing to do when every category is full: no spot searches, no biome lookups (the cost at sea and in caves)
   const full = c => (c === 'monster' ? hostile >= hostCap : c === 'creature' ? passive >= CAPS.creature * area : c === 'water' ? count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area : count.ambient >= CAPS.ambient * area);
   if (!onlyNew && ['monster', 'creature', 'water', 'ambient'].every(full)) return 0;
+  // the attempts' cost by part into tickBy (ent.sp.spot / ctx / make; performance round 3): ent.spawning was 3.5 ms a tick on debian
+  const TB = g.tickBy, lapT = TB ? (k, t0) => { const t = performance.now(); TB['ent.sp.' + k] = (TB['ent.sp.' + k] || 0) + t - t0; return t; } : (k, t0) => t0;
   for (let attempt = 0; attempt < (onlyNew ? 1 : CAPS.attempts(chunks)); attempt++) {
     const a = rand() * 6.283, r = 24 + rand() * 32;
     const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
     if (!w.loadedAt(x, z)) continue;
     if (E.list.filter(e => Math.abs(e.pos.x - x) < 24 && Math.abs(e.pos.z - z) < 24 && Math.abs(e.pos.y - p.pos.y) < 32).length >= 6) continue;
-    const spot = findSpot(g, x, z, rand); if (!spot) continue;
+    let tq = TB ? performance.now() : 0;
+    const spot = findSpot(g, x, z, rand); tq = lapT('spot', tq); if (!spot) continue;
     if (dim === 0 && !w.loadedAt(x, z, spot.y + 1)) continue;
-    const ctx = spotContext(g, x, z, spot);
+    const ctx = spotLight(g, x, z, spot); tq = lapT('ctx', tq);   // the place (biome, structure) only once the attempt can still spawn
     let cat = spot.water ? 'water' : spot.lava ? 'lava' : ctx.dark ? 'monster' : 'creature';
     if (!spot.water && !spot.lava && cat && T.ambient && rand() < CAPS.ambientShare) cat = 'ambient';   // bats under ground, birds by day, owls and fireflies by night (rows choose by cave / biome)
     const danger = dangerAt(g, x, spot.y + 1, z);
     // monsters thin out toward spawn: none at danger 0, all at danger >= 1 (cages and bosses spawn elsewhere)
     // a home's good field keeps monsters off a little beyond its light, a dark field draws them (src/magic/aura.js)
     if (cat === 'monster' && rand() > Math.min(1, danger * spawnMul(g, x, spot.y + 1, z))) cat = null;
-    if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = ctx.structure ? 'monster' : null;
+    if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = spotPlace(g, x, z, ctx).structure ? 'monster' : null;
     if (!cat || !T[cat]) continue;
     if (cat === 'monster' && hostile + made >= hostCap) continue;
     if (cat === 'creature' && (passive >= CAPS.creature * area || (g.ticks || 0) % CAPS.creatureEvery > CAPS.every)) continue;   // classic: animals mostly come with new land (chunk spawns), a top-up every 400 ticks
     if (cat === 'water' && count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area) continue;
     if (cat === 'ambient' && count.ambient >= CAPS.ambient * area) continue;
     ctx.cat = cat; ctx.danger = danger;
-    const pick = pickSpawn(T[cat], ctx, rand);
+    spotPlace(g, x, z, ctx);
+    const pick = pickSpawn(T[cat], ctx, rand); tq = lapT('ctx', tq);
     if (!pick || (onlyNew && pick.base)) continue;
     if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;
     let px = x, pz = z;
@@ -221,12 +239,14 @@ export function spawnTick(E, opts = {}) {
       if (k && !(under > 0 && BLOCKS[under]?.solid && !BLOCKS[under].liquid && (a0 === 0 || (a0 > 0 && !BLOCKS[a0].solid && !BLOCKS[a0].liquid)) && (a1 === 0 || (a1 > 0 && !BLOCKS[a1].solid)))) continue;
       if (k && pick.entry && !pick.entry.anyLight && cat === 'monster' && w.blockLightAt?.(px, fy + 1, pz) > SPAWN_MAX_BLOCK_LIGHT) continue;
       const sx = px + 0.5, sz = pz + 0.5;
+      const tm = TB ? performance.now() : 0;
       const e = E.spawn(pick.type, sx, spot.y + 1, sz);
       if (e) {
         made++; e.def.onSpawn?.(E, e, ctx);
         // past normal danger, hostiles come tougher: more health, harder hits, a chance of armour-like ward
         if (e.def.hostile && danger > 1) { const m = dangerMul(danger); e.health = Math.round(e.health * m); e.dmgMul = m; if (rand() < (danger - 1) * DANGER.wardChance) e.fx?.add('ward', 1, 1e9); }
       }
+      lapT('make', tm);
     }
   }
   return made;

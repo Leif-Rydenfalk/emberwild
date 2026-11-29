@@ -203,7 +203,7 @@ if (B.dripstone_spike !== undefined) Object.assign(BLOCKS[B.dripstone_spike], { 
 const hash = (x, y, z) => { let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 for (const d of BLOCKS) if (d?.hive) SETTLE.set(d.id, (g, x, y, z, id, ed) => { if (!ed && !g.blockEntities?.has(g.beKey(x, y, z))) { const be = g.blockEntity(x, y, z, 'hive'); be.natural = true; be.bees = 3; } });
 if (B.trial_cage !== undefined) SETTLE.set(B.trial_cage, (g, x, y, z) => g.blockEntity?.(x, y, z, 'trial'));
-if (B.cave_crystal !== undefined && B.budding_crystal !== undefined) SETTLE.set(B.cave_crystal, (g, x, y, z, id, ed) => { if (!ed && hash(x, y, z) < 0.083) g.world.set(x, y, z, B.budding_crystal); });
+if (B.cave_crystal !== undefined && B.budding_crystal !== undefined) SETTLE.set(B.cave_crystal, (g, x, y, z, id, ed, opts) => { if (!ed && hash(x, y, z) < 0.083) g.world.set(x, y, z, B.budding_crystal, opts); });   // opts: support.js GEN (generated content)
 // heads: placed by clicking a block (worn from the inventory's helmet slot)
 function placeHead({ game: g, hit, stack }) {
   if (!hit) return false;

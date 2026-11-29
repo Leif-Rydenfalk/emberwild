@@ -303,7 +303,7 @@ export class Entities {
       if (!e.def.boss && !e.persist && !e.tamed && !e.leash && !e.tag && !e.rider && (dist > 128 || (def0(e).hostile && dist > 32 && (e.idle = (e.idle || 0) + 1) > 600 && Math.random() < 1 / 800))) { e.onDespawn?.(e); this.remove(e); continue; }   // onDespawn: chunk animals are kept with their chunk (parity populate.js)
       if (dist <= 32) e.idle = 0;
       if (!w.loadedAt(e.pos.x, e.pos.z, e.pos.y) || Math.abs(dy) > 64) continue;   // only simulated in loaded sections near the player
-      const def = e.def, ai = e.ai;
+      const def = e.def, ai = e.ai, tAi = performance.now();   // tAi: the brain's share of the entity's time (TB 'ent.think'; the rest is 'ent.move')
       ai.t--; if (ai.cd > 0) ai.cd--;
       if (e.fx) for (const k in e.fx.on) { e.fx.tick(g); break; }   // the one place mob effects tick
       if (e.dead) continue;
@@ -364,6 +364,7 @@ export class Entities {
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
       else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
       else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
+      { const t = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + t - tAi; }
       e.yaw = turnToward(e, yaw0, e.yaw);
       const l = Math.hypot(mx, mz);
       if (!def.fly && def.ai !== 'hopper') {

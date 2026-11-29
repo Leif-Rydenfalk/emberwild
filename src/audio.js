@@ -669,9 +669,10 @@ export class Audio {
     const TB = game.tickBy, now = () => performance.now(); let tq = now();
     const lap = TB ? (k) => { const t = now(); TB['audio.' + k] = (TB['audio.' + k] || 0) + t - tq; tq = t; } : () => {};
     this.updateListener(game);
-    this.pump();
+    this.pump(); lap('listen');
     try { this.ax.tick(game); } catch (e) { if (!this.axErr) { this.axErr = true; console.error('audio acoustics bridge', e); } this.ax.fail(); }
-    this.prop.tick(); lap('listen+prop');
+    lap('ax');
+    this.prop.tick(); lap('prop');   // (listen, ax and prop were one 'listen+prop' bucket: 1.9 ms a tick on debian)
     this.ambience.tick(game, 0.05); this.underTick(); this.duckTick(); lap('ambience');
     try { this.folk.tick(game, 0.05); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
     lap('folk');

@@ -8,6 +8,7 @@ let worker = null, seq = 1, dead = false;
 const waiting = new Map();          // request id -> done(channels, sr)
 // true in the browser: never render synchronously there (a broken worker means no synth renders, not a freeze)
 export function asyncRenders() { return !!worker || dead; }
+export function renderWorkerDead() { return dead; }      // the worker failed: callers that must not go silent build here (audio/loopjobs.js)
 export function startRenderWorker() {
   if (worker || typeof Worker === 'undefined' || typeof window === 'undefined') return !!worker;
   try {

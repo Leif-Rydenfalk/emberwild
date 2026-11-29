@@ -33,10 +33,15 @@ export function mainTableFns() {
 const secK = (cx, cy, cz) => cx + ',' + cy + ',' + cz;
 export const cellKey = (x, y, z) => Math.floor(x) + ',' + Math.floor(y) + ',' + Math.floor(z);
 // the window's sections nearest first
+let OFFS = null;     // the window's offsets, nearest first (sorted once)
 export function windowList(cx, cy, cz, R = WIN) {
-  const out = [];
-  for (let dy = -R.Y; dy <= R.Y; dy++) for (let dz = -R.XZ; dz <= R.XZ; dz++) for (let dx = -R.XZ; dx <= R.XZ; dx++) out.push([cx + dx, cy + dy, cz + dz, dx * dx + dz * dz + dy * dy * 1.5]);
-  return out.sort((a, b) => a[3] - b[3]);
+  if (!OFFS || R !== WIN) {
+    const o = [];
+    for (let dy = -R.Y; dy <= R.Y; dy++) for (let dz = -R.XZ; dz <= R.XZ; dz++) for (let dx = -R.XZ; dx <= R.XZ; dx++) o.push([dx, dy, dz, dx * dx + dz * dz + dy * dy * 1.5]);
+    o.sort((a, b) => a[3] - b[3]); if (R !== WIN) return o.map(([dx, dy, dz, d]) => [cx + dx, cy + dy, cz + dz, d]);
+    OFFS = o;
+  }
+  return OFFS.map(([dx, dy, dz, d]) => [cx + dx, cy + dy, cz + dz, d]);
 }
 
 export class AcousticBridge {
@@ -116,7 +121,7 @@ export class AcousticBridge {
   }
   dropOutside(cx, cy, cz) {
     const gone = [];
-    for (const k of this.sent.keys()) { const [a, b, c] = k.split(',').map(Number); if (Math.abs(a - cx) > WIN.XZ + 1 || Math.abs(c - cz) > WIN.XZ + 1 || Math.abs(b - cy) > WIN.Y + 1) { gone.push(a, b, c); this.sent.delete(k); } }
+    for (const [k, e] of this.sent) { const a = e.cx, b = e.cy, c = e.cz; if (Math.abs(a - cx) > WIN.XZ + 1 || Math.abs(c - cz) > WIN.XZ + 1 || Math.abs(b - cy) > WIN.Y + 1) { gone.push(a, b, c); this.sent.delete(k); } }
     if (gone.length) this.w.postMessage({ t: 'drop', list: gone });
   }
   // walk the window from where the last tick stopped: send what is new or replaced, drop what has gone
@@ -133,7 +138,7 @@ export class AcousticBridge {
       tr ||= []; const m = { cx, cy, cz };
       if (!e || e.s !== s) m.s = s.toMsg(tr);
       if (!e || e.l !== l) m.l = l == null ? null : typeof l === 'number' ? l : (() => { const c = l.slice(); tr.push(c.buffer); return c; })();
-      (out ||= []).push(m); this.sent.set(k, { s, l }); n++; this.stats.secs++;
+      (out ||= []).push(m); this.sent.set(k, { s, l, cx, cy, cz }); n++; this.stats.secs++;
       if (!e || e.s !== s) this.invalidate(cx * 16 + 8, cy * 16 + 8, cz * 16 + 8, INVAL_R, !!e);
       if ((checks & 7) === 0 && performance.now() > dl) break;
     }

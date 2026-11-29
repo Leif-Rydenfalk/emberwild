@@ -14,6 +14,7 @@ import { BLOCKS } from '../blocks.js';
 import { familyOf, materialSound } from './materials.js';
 import { voiceOf, speak } from './voices.js';
 import { SERVICES } from '../registry.js';
+import { loopBuffer } from './loopjobs.js';
 
 const R = Math.random, range = (a, b) => a + R() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -73,7 +74,7 @@ export class Horror {
     const hushT = now < this.hushUntil ? 1 : f * 0.6;
     A.hush = (A.hush || 0) + (hushT - (A.hush || 0)) * Math.min(1, dt * (hushT > (A.hush || 0) ? 3 : 0.4));
     // the drone, swelling with fear (a bed, so it is budgeted and lifted like the others)
-    const amb = A.ambience; if (amb?.bed) { if (!this.drone) { try { this.drone = droneLoop(A.ctx); this.drone.id = 'horror:drone'; } catch { this.drone = false; } } if (this.drone) amb.bed('horror:drone', f > 0.08 ? 0.03 * f * f : 0, { buf: this.drone, nofilt: true }); }
+    const amb = A.ambience; if (amb?.bed) { if (!this.drone && this.drone !== false) { try { this.drone = loopBuffer(A.ctx, 'horror:drone', { fn: 'drone' }, () => droneLoop(A.ctx), (b) => { b.id = 'horror:drone'; }); } catch { this.drone = false; } } if (this.drone) amb.bed('horror:drone', f > 0.08 ? 0.03 * f * f : 0, { buf: this.drone, nofilt: true }); }   // the drone: built in the synth worker (audio/loopjobs.js, 90 ms here)
     if (f < 0.12) { this.follow = null; return; }
     // the heartbeat: with an unseen hunter near, quickening as it closes (after the hush it is all you hear)
     if (near < 12 && f > 0.3) { this.beat -= dt; if (this.beat <= 0) { this.beat = 1.15 - 0.65 * clamp(1 - near / 12); this.heartbeat(0.12 + 0.2 * f * clamp(1 - near / 12)); } } else this.beat = Math.min(this.beat, 0.3);

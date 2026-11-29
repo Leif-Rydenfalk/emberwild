@@ -213,6 +213,12 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
   let quads = 0;
   for (const k of ['opaque', 'cutout', 'water']) {
     const list = parts[k]; if (!list.length) continue;
+    // at real resolution every section lies in one chunk: sorted by chunk, each chunk's quads are one run (runs: cx, cz,
+    // first quad, quads), so lod.js hideUnder draws only the runs of chunks not yet shown (the hand-over ring's patches
+    // straddle the chunk edge: about half their quads stood under shown chunks, collapsed per vertex)
+    const R1 = f0 === 1 && k !== 'water';
+    if (R1) list.sort((a, b) => a[3] - b[3] || a[1] - b[1]);
+    const runs = R1 ? [] : null;
     const v = list.reduce((a, [p]) => a + p.v, 0);
     const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), fc = new Int16Array(v * 2), tile = new Uint16Array(v).fill(65535);
     let o = 0;
@@ -224,6 +230,7 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
         let mx = 0, mz = 0;
         for (let j = q; j < q + 4; j++) { mx += p.pos[j * 3]; mz += p.pos[j * 3 + 2]; }
         const ccx = Math.floor((bx + ox + mx / 4 * f) / 16), ccz = Math.floor((bz + oz + mz / 4 * f) / 16);
+        if (runs) { const n = runs.length, qi = (o + q) / 4; if (n && runs[n - 4] === ccx && runs[n - 3] === ccz && runs[n - 2] + runs[n - 1] === qi) runs[n - 1]++; else runs.push(ccx, ccz, qi, 1); }
         for (let j = q; j < q + 4; j++) {
           const w = o + j;
           pos[w * 3] = bx + p.pos[j * 3] * f; pos[w * 3 + 1] = by + p.pos[j * 3 + 1] * f; pos[w * 3 + 2] = bz + p.pos[j * 3 + 2] * f;
@@ -234,6 +241,7 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
       o += p.v;
     }
     out[k] = { v, pos, uv, lt, fx, fc, tile };
+    if (runs) out[k].runs = Int32Array.from(runs);
     quads += v / 4;
   }
   return quads ? Object.assign(out, { quads }) : null;

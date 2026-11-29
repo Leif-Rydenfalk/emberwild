@@ -26,6 +26,7 @@ const BAKE = 1536;                          // the bake target's edge (samples; 
 const ERR_PX = 0.75;                        // re-render when the parallax error would reach this many far pixels
 const BAKE_TRIS = 120000;                   // triangles baked per frame (~5 ms on Leif's M1 at ~45 ns a triangle); at least one mesh
 const BAKE_LAYER = 5;                      // the bake camera sees only the meshes being baked (enabled on this layer for the call)
+const BAKE_N = 3, BAKE_MS = 2.5;            // new bakes a frame, main-thread ms a frame for bakes (v0.53.69 ran ~60-100 bakes a second on the M1)
 const REFRESH_S = 30;                       // and anyway this often (cloud shadows, flicker, slow light drift)
 
 export const IMP_RESOLVE_VERT = `
@@ -164,11 +165,14 @@ export class Impostors {
     // hand-over fades of impostor sites (a level change while far): the old meshes never draw over the sprite
     for (const f of this.lod.fdraw?.fades || []) for (const m of f.out) if (m.userData.site && this.map.get(m.userData.site.key)?.on) { m.userData.off = true; m.visible = false; }
     // bake: continue the job, else start the most urgent
-    let tris = 0;
+    let tris = 0, started = 0;
+    const tb = performance.now();
     try {
-      while (tris < BAKE_TRIS) {
+      // budgeted: triangles, at most BAKE_N new bakes and BAKE_MS of main thread a frame (the rest waits, most urgent first)
+      while (tris < BAKE_TRIS && (tris === 0 || performance.now() - tb < BAKE_MS)) {
         if (!this.job) {
-          if (!cands.length) break;
+          if (!cands.length || started >= BAKE_N) break;
+          started++;
           cands.sort((a, b) => b[0] - a[0]);
           const [, im] = cands.shift();
           if (!this.start(im, cam, sig, pxS)) continue;
@@ -230,12 +234,14 @@ export class Impostors {
     const batch = [];
     while (j.i < j.meshes.length && (tris === 0 || tris < BAKE_TRIS)) { const m = j.meshes[j.i++]; if (!m.parent) continue; batch.push(m); tris += (m.userData.quads || 0) * 2; }
     const keep = batch.map(m => [m.visible, m.material, m.userData.fade]);
-    const grp = this.lod.group, gv = grp.visible;
-    for (const m of batch) { m.visible = true; m.layers.enable(BAKE_LAYER); m.material = m.userData.set[m.userData.part]; m.userData.fade = 0; }
-    grp.visible = true;
-    try { renderer.render(this.lod.farScene, bc); }
+    // the batch alone in a scene of its own: rendering the whole far scene on the bake layer walked, sorted and
+    // matrix-updated its ~2,500 objects per bake (Leif's M1, v0.53.69: lod 150 ms of main thread a frame)
+    const bs = this.bakeScene || (this.bakeScene = new THREE.Scene());
+    bs.matrixWorldAutoUpdate = false;
+    for (const m of batch) { m.visible = true; m.layers.enable(BAKE_LAYER); m.material = m.userData.set[m.userData.part]; m.userData.fade = 0; bs.children.push(m); }
+    try { renderer.render(bs, bc); }
     finally {
-      grp.visible = gv;
+      bs.children.length = 0;
       batch.forEach((m, i) => { m.layers.disable(BAKE_LAYER); [m.visible, m.material, m.userData.fade] = keep[i]; });
       L.value.copy(keepP);
     }

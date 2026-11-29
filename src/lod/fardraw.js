@@ -83,6 +83,11 @@ export class FarDraw {
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx * ps, cy * ps, cz * ps), r * ps);
         const mesh = new THREE.Mesh(g, set[k + 'F']);
         mesh.userData = { part: k, set, quads: n, fade: 0, box: [bounds.x0, bounds.z0, bounds.x1, bounds.z1, bounds.y1] };   // box: world bounds for horizon occlusion (lod.js horizon)
+        if (p.runs) {   // the chunk runs inside this mesh (farmesh.js; quads local to it): lod.js hideUnder skips shown chunks
+          const R = p.runs, rr = [];
+          for (let i = 0; i < R.length; i += 4) { const a0 = Math.max(R[i + 2], q0), a1 = Math.min(R[i + 2] + R[i + 3], q0 + n); if (a1 > a0) rr.push(R[i], R[i + 1], a0 - q0, a1 - a0); }
+          mesh.userData.runs = rr;
+        }
         mesh.position.set(ox, 0, oz); if (ps !== 1) mesh.scale.setScalar(1 / ps); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         mesh.userData.bytes = (v1 - v0) * ((ps !== 1 ? 6 : 12) + (p.uvh ? 4 : 8) + 4 + 2 + 4 + (p.tile ? 2 : 0) + (k === 'water' ? 2 : 0));
         mesh.renderOrder = -8; mesh.frustumCulled = false;

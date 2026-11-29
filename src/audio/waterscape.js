@@ -19,6 +19,7 @@
 //   4. the mix: the beds are 'water:*' ambience beds on the amb bus (ducked, lifted, normalised like every bed),
 //      their sum kept under -31 dBFS so a step is always 8+ dB over it (test/water.test.mjs, test/mix.test.mjs).
 // Pure parts (gainOf, lpOf, hillOcclusion, channelOf, sources) are tested on a fake generator.
+import { loopBuffer } from './loopjobs.js';
 const R = Math.random, clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 export const STEP = 16, REACH = 480, BUDGET = 24, SEA = 120;
 // per kind: base level (bed units, as ambience.js beds), reach (blocks), law (line 0.5 / point 1), source brightness,
@@ -192,6 +193,12 @@ export function bodyLoop(ctx, kind = 'river') {
   b.duration_ = sec - 0.5; b.id = 'water:body:' + kind; return b;
 }
 
+// the pressure hum in the ears under water (8 s: a sub beat, a slow swell); ambience.js plays it as a bed
+export function pressureLoop(ctx) {
+  const sr = ctx.sampleRate, sec = 8, n = Math.floor(sr * sec), b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0); let br = 0;
+  for (let i = 0; i < n; i++) { const t = i / sr, ph = t / sec * 2 * Math.PI, sw = 0.6 + 0.4 * Math.sin(ph) * Math.sin(ph * 2 + 0.7); br = (br + 0.02 * (R() * 2 - 1)) / 1.02; d[i] = (Math.sin(2 * Math.PI * 46 * t) * 0.45 + Math.sin(2 * Math.PI * 47.3 * t) * 0.3 + br * 0.9) * sw * 0.8; }
+  b.id = 'water:pressure'; return b;
+}
 // ---------------------------------------------------------------- the engine in the game
 export class WaterScape {
   constructor(amb) { this.amb = amb; this.map = new WaterMap(); this.src = []; this.occ = new Map(); this.t = 0; this.bodies = {}; this.live = new Set(); this.babbleT = 2; this.stats = { n: 0, ms: 0 }; }
@@ -237,7 +244,8 @@ export class WaterScape {
     this.live = new Set(want.keys());
     for (const k in amb.beds) if (k.startsWith('water:') && !this.live.has(k)) { const b = amb.beds[k]; if (b.target <= 0.0004 && A.now() - b.zeroAt > 5) amb.dropBed(k); }
   }
-  body(A, kind) { return this.bodies[kind] || (this.bodies[kind] = bodyLoop(A.ctx, kind)); }
+  // built in the synth worker (audio/loopjobs.js): null for the one bed pass it takes
+  body(A, kind) { return this.bodies[kind] || (this.bodies[kind] = loopBuffer(A.ctx, 'water:body:' + kind, { fn: 'body', k: kind }, () => bodyLoop(A.ctx, kind), (b) => { b.duration_ = 5.5; b.id = 'water:body:' + kind; }) || undefined); }
   occlusion(s, L) {
     const k = `${s.id}|${Math.round(s.x / 8)},${Math.round(s.z / 8)}|${Math.round(L.x / 8)},${Math.round(L.y / 4)},${Math.round(L.z / 8)}`, now = this.amb.A.now();
     let c = this.occ.get(k);

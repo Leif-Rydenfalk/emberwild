@@ -69,6 +69,35 @@ test('callers: with the synth worker the choir loop is rendered there, the tick 
   } finally { RD._stubWorker(false); }
 });
 
+// the ambience's procedural loops (wind, rain patter, far water, the drone, the pressure hum) render in the synth worker:
+// the bed pass synthesizes nothing (they were 66-394 ms audio.amb.beds ticks on Leif's M1), and the worker's job gives
+// the very same loop as the builder here
+test('ambience loops: with the synth worker the bed pass builds no loop; the worker job is the same loop', async () => {
+  const RD = await import('../src/audio/render.js');
+  const { WeatherScape, windLoop, patterLoop, grain } = await import('../src/audio/weather.js');
+  const { WaterScape } = await import('../src/audio/waterscape.js');
+  const { loopJob } = await import('../src/audio/loopsynth.js');
+  const { _clearLoops } = await import('../src/audio/loopjobs.js');
+  const mk = () => ({ sampleRate: 48000, createBuffer(c, n, sr) { const d = Array.from({ length: c }, () => new Float32Array(n)); return { length: n, numberOfChannels: c, sampleRate: sr, duration: n / sr, getChannelData: (i) => d[i] }; } });
+  _clearLoops(); RD._stubWorker(true);
+  try {
+    const ctx = { sampleRate: 48000, createBuffer() { throw new Error('no synthesis on the main thread'); } };
+    const amb = { A: { ctx } }, W = new WeatherScape(amb), WS = new WaterScape(amb);
+    const t0 = performance.now();
+    for (let k = 0; k < 3; k++) { assert.equal(W.wind('air'), null); assert.equal(W.wind('howl'), null); assert.equal(W.loop('leaves', 3), null); assert.equal(WS.body(amb.A, 'river'), undefined); }
+    assert.ok(performance.now() - t0 < 20, 'no synthesis in the bed pass');
+  } finally { RD._stubWorker(false); _clearLoops(); }
+  const ctx = mk(), a = loopJob(ctx, { fn: 'wind', k: 'air' }).getChannelData(0), b = windLoop(ctx, 'air').getChannelData(0);
+  assert.equal(a.length, b.length); assert.ok(a.every((x, i) => x === b[i]), 'the worker wind loop is the same loop');
+  const v = []; for (let i = 0; i < 5; i++) v.push(grain('leaves', 48000, 11 + i * 37));
+  const p = loopJob(ctx, { fn: 'patter', cls: 'leaves', density: 25.5 }).getChannelData(0), q = patterLoop(ctx, 'leaves', 25.5, v).getChannelData(0);
+  assert.ok(p.length === q.length && p.every((x, i) => x === q[i]), 'the worker patter loop is the same loop');
+  for (const fn of ['body', 'drone', 'pressure']) { const r = loopJob(ctx, { fn, k: 'river' }); assert.ok(r?.length > 48000 && r.getChannelData(0).every(Number.isFinite), fn); }
+  // node (no worker): built here at once, with its loop length and id
+  const W2 = new WeatherScape({ A: { ctx: mk() } }), w = W2.wind('leaves'); assert.ok(w && w.duration_ > 5 && w.id === 'wind:leaves:48000');
+  _clearLoops();
+});
+
 // the world simulation's snapshot is written to its own record only when the realm hands back a new one (save.js)
 test('save: big system blobs go to their own record, written again only when they change', async () => {
   const { splitMeta, sysKey } = await import('../src/save.js');
@@ -82,4 +111,17 @@ test('save: big system blobs go to their own record, written again only when the
   meta.systems.world_sim = { world: { S: new Uint8Array(10) } };
   assert.equal(splitMeta(meta, written).out.length, 1, 'a new snapshot is written');
   assert.ok(!sysKey('w', 'world_sim').startsWith('w|'), 'outside the world’s section key range');
+});
+
+// the settle pass fixes generated content: its world.set calls say { generated: true } (world.modified stays small)
+test('parity_support: settle-pass pops are marked generated, a pop after a player edit is not', async () => {
+  const S = await import('../src/systems/parity/support.js');
+  const Y = 64, w = FakeWorld.flat(B.stone, Y), g = fakeGame(w), seen = [];
+  const set0 = w.set.bind(w); w.set = (x, y, z, b, o) => { seen.push(o); return set0(x, y, z, b); };
+  w.m.set(w.key(3, Y + 6, 3), B.torch);                        // a torch floating in the air: generation left it unsupported
+  const r = S.settleSection(g, 0, Math.floor((Y + 6) / 16), 0);
+  assert.ok(r.fixed >= 1, 'the floating flower popped');
+  assert.ok(seen.length && seen.every(o => o?.generated === true), 'every settle write is generated');
+  seen.length = 0; w.m.set(w.key(4, Y + 6, 4), B.torch); S.pop(g, 4, Y + 6, 4);
+  assert.ok(seen.every(o => !o?.generated), 'a plain pop (after a player edit) is recorded');
 });

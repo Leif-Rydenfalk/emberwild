@@ -16,6 +16,7 @@
 import { BLOCKS } from '../blocks.js';
 import { familyOf } from './materials.js';
 import { skyAt } from './portals.js';
+import { loopBuffer } from './loopjobs.js';
 
 const R = Math.random, range = (a, b) => a + R() * (b - a);
 const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
@@ -123,6 +124,8 @@ export function windLoop(ctx, kind, sec = 6) {
   if (peak > 0) { const g = 0.9 / peak; for (let i = 0; i < n; i++) d[i] *= g; }
   b.duration_ = (n - x) / sr; return b;
 }
+// the looped length of a 6 s wind loop (its crossfaded tail cut off): set on a loop that comes back from the worker
+export const windTail = (sr, sec = 6) => (Math.floor(sr * sec) - Math.floor(sr * 0.4)) / sr;
 
 // ---------------------------------------------------------------- the surfaces around the listener
 // one scan: `cols` random columns within r blocks; each column's exposed top face -> { cls, x, y, z, sky, w }
@@ -155,12 +158,26 @@ export function surfaceMix(samples) {
 export class WeatherScape {
   constructor(amb) { this.amb = amb; this.gustEnv = 0.6; this.gustTarget = 0.6; this.gustT = 0; this.grains = new Map(); this.loops = new Map(); this.winds = new Map(); this.samples = []; this.mix = []; this.t = 0; this.active = false; this.drops = 0; this.lastMs = 0; this.roof = null; this.pending = 0; }
   variants(cls) { const sr = this.amb.A.ctx.sampleRate, k = cls + ':' + sr; let v = this.grains.get(k); if (!v) { v = []; for (let i = 0; i < 5; i++) v.push(grain(cls, sr, 11 + i * 37)); this.grains.set(k, v); } return v; }
+  variantsSoft(cls) {
+    const sr = this.amb.A.ctx.sampleRate, k = cls + ':' + sr, v = this.grains.get(k); if (v) return v;
+    const p = (this.grainsPart ||= new Map()), part = p.get(k) || []; part.push(grain(cls, sr, 11 + part.length * 37));
+    if (part.length < 5) { p.set(k, part); return null; }
+    p.delete(k); this.grains.set(k, part); return part;
+  }
   loop(cls, level) {   // level 1..4 quantised rain
     const A = this.amb.A, k = `${cls}:${level}:${A.ctx.sampleRate}`; let b = this.loops.get(k);
-    if (!b) { b = patterLoop(A.ctx, cls, (CLASS[cls]?.rate || 20) * level / 4, this.variants(cls)); b.id = 'rain:' + k; this.loops.set(k, b); }
+    if (!b) {       // built in the synth worker (audio/loopjobs.js; the same grains and seed): null for the bed pass it takes
+      const density = (CLASS[cls]?.rate || 20) * level / 4;
+      b = loopBuffer(A.ctx, 'rain:' + k, { fn: 'patter', cls, density }, () => patterLoop(A.ctx, cls, density, this.variants(cls)), (x) => { x.id = 'rain:' + k; });
+      if (b) this.loops.set(k, b);
+    }
     return b;
   }
-  wind(kind) { const A = this.amb.A, k = kind + ':' + A.ctx.sampleRate; let b = this.winds.get(k); if (!b) { b = windLoop(A.ctx, kind); b.id = 'wind:' + k; this.winds.set(k, b); } return b; }
+  wind(kind) {      // built in the synth worker (audio/loopjobs.js): null for the bed pass it takes
+    const A = this.amb.A, k = kind + ':' + A.ctx.sampleRate; let b = this.winds.get(k);
+    if (!b) { b = loopBuffer(A.ctx, 'wind:' + k, { fn: 'wind', k: kind }, () => windLoop(A.ctx, kind), (x) => { x.id = 'wind:' + k; x.duration_ ??= windTail(A.ctx.sampleRate); }); if (b) this.winds.set(k, b); }
+    return b;
+  }
   // every half second: sample the surfaces; keep a sliding window so the mix moves smoothly as you walk
   scan(world, e) {
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -227,8 +244,9 @@ export class WeatherScape {
     const rain = e.rain || 0, near = this.samples.filter(s => Math.hypot(s.x - e.x, s.z - e.z) < 5);
     if (!near.length || R() > rain * dt * 6 * (e.exposed ? 1 : Math.max(0.1, e.reach || 0))) return;
     if (A.total() > 52) return;
-    const s = near[(R() * near.length) | 0], v = A.voice(0, { x: s.x + range(-0.4, 0.4), y: s.y, z: s.z + range(-0.4, 0.4) }, 10, 0.08 * (CLASS[s.cls]?.g || 0.8), 'amb'); if (!v) return;
-    const g = this.variants(s.cls)[(R() * 5) | 0], buf = this.gbuf(s.cls, g);
+    const s = near[(R() * near.length) | 0], vs = this.variantsSoft(s.cls); if (!vs) return;      // the drop grains, one built a tick (2 ms each), not five at once
+    const v = A.voice(0, { x: s.x + range(-0.4, 0.4), y: s.y, z: s.z + range(-0.4, 0.4) }, 10, 0.08 * (CLASS[s.cls]?.g || 0.8), 'amb'); if (!v) return;
+    const g = vs[(R() * 5) | 0], buf = this.gbuf(s.cls, g);
     A.sample(v, v.t, buf, { rate: range(0.85, 1.25), g: 1 }); A.done(v); this.drops++;
   }
   gbuf(cls, g) { const A = this.amb.A, k = cls + ':' + g.length; let m = this.gb ||= new Map(), b = m.get(k); if (!b) { b = A.ctx.createBuffer(1, g.length, A.ctx.sampleRate); b.getChannelData(0).set(g); m.set(k, b); } return b; }

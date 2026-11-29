@@ -190,13 +190,18 @@ function blockChanged(game, x, y, z, old, b) {
 }
 // regions near players in strong fields gain charge (bounded); sampled at the centre and two corners
 function chargeStep(game, a, ps, dt = 200) {
-  const dim = game.world?.dim | 0;
+  let cold = 0;   // a few cold cells a round are computed anyway, so every section warms up and charges in time
+  const dim = game.world?.dim | 0, at = a.soft ? (x, y, z) => a.soft(x, y, z) ?? (cold++ < 3 ? a.at(x, y, z) : null) : (x, y, z) => a.at(x, y, z);
   for (const p of ps) {
     if (!p?.pos) continue;
     const rx = Math.floor(p.pos.x) >> 4, ry = Math.floor(p.pos.y) >> 4, rz = Math.floor(p.pos.z) >> 4;
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const X = (rx + dx) * 16, Y = (ry + dy) * 16, Z = (rz + dz) * 16;
-      const mag = Math.max(a.at(X + 8, Y + 8, Z + 8).mag, a.at(X + 3, Y + 3, Z + 3).mag, a.at(X + 12, Y + 12, Z + 12).mag);
+      // within the tick's field budget (field.js soft: cold cells past ~2 ms answer null): 81 cold field cells in one
+      // tick were a 75 ms aura spike (debian probe, performance owner 2026-11-29); a cold section charges next round
+      const f1 = at(X + 8, Y + 8, Z + 8), f2 = f1 && at(X + 3, Y + 3, Z + 3), f3 = f2 && at(X + 12, Y + 12, Z + 12);
+      if (!f3) continue;
+      const mag = Math.max(f1.mag, f2.mag, f3.mag);
       if (mag < ESSENCE.CHARGE_MIN) continue;
       const k = dim + '|' + (rx + dx) + ',' + (ry + dy) + ',' + (rz + dz);
       charges.set(k, Math.min(1, (charges.get(k) || 0) + (mag - 0.2) * dt / ESSENCE.CHARGE_TICKS));

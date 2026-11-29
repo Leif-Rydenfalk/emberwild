@@ -310,19 +310,25 @@ export class Lod {
   // structures dither out over the ramp; LOD terrain stays under the chunk until the ramp completes.
   updateMask(px, pz) {
     const w = this.game.world, cx = Math.floor(px / 16) - MASK / 2, cz = Math.floor(pz / 16) - MASK / 2, FADE = FADE_MS;
-    const sig = w.chunks.size * 7 + w.stats.uploads + (this.surf?.ver || 0) * 131;
+    const sig = w.chunks.size * 7 + w.stats.uploads + (this.surf?.ver || 0) * 131 + (this.far?.topVer || 0) * 977;
     if (sig === this.maskSig && cx === this.maskX && cz === this.maskZ && !this.ramping) return;
     this.maskSig = sig; this.maskX = cx; this.maskZ = cz;
     const d = this.maskData, now = performance.now(), seen = this.loadT || (this.loadT = new Map()), keep = new Set();
     d.fill(0); this.ramping = false;
+    const top = this.far?.secTop?.size ? this.far.secTop : null;
     for (const c of w.chunks.values()) {
       const x = c.cx - cx, z = c.cz - cz;
       if (!(x >= 0 && z >= 0 && x < MASK && z < MASK && c.meshes)) continue;
       if (c.fadeT === null) { this.ramping = true; continue; }          // meshed but not shown yet (engine)
       const k = c.cx + ',' + c.cz; keep.add(k);
       let t = c.fadeT ?? seen.get(k); if (t === undefined) seen.set(k, t = this.maskSig0 ? now : now - FADE);   // the first fill (world start) is instant
-      const v = Math.min(255, 1 + Math.round((now - t) / FADE * 254));
+      let v = Math.min(255, 1 + Math.round((now - t) / FADE * 254));
       if (v < 255) this.ramping = true;
+      // a far structure stands in this column higher than the chunk's sections that have landed (a tower above the
+      // surface band and above the streaming window): the column counts as not quite shown (254), so the far castle
+      // mesh keeps drawing there (behind the real chunk, which draws over it) until the real tower top is in (Leif
+      // 222905: "sometimes goes away completely and then comes back a couple seconds later")
+      else if (top) { const st = top.get(c.cx + ',' + c.cz); if (st !== undefined && !c.has?.has(st)) v = 254; }
       d[(z * MASK + x) * 2] = v;
     }
     if (this.surf?.mask(d, cx, cz, MASK)) this.ramping = true;   // green: the surface ring's patches
@@ -343,8 +349,27 @@ export class Lod {
       return true;
     };
     let hid = 0;
-    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; } }
-    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; } }
+    // a mesh partly under shown chunks draws only the runs of the chunks still to come (farmesh.js runs, real-resolution
+    // meshes): geometry groups over the visible runs, adjacent ones merged; none left = under
+    const shown = (cx, cz) => { const x = cx - this.maskX, z = cz - this.maskZ; return x >= 0 && z >= 0 && x < MASK && z < MASK && d[(z * MASK + x) * 2] >= 255; };
+    const runs = (m) => {
+      const R = m.userData.runs, g = m.geometry, base = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (!R) return false;
+      const out = []; let skip = 0;
+      for (let i = 0; i < R.length; i += 4) {
+        if (shown(R[i], R[i + 1])) { skip += R[i + 3]; continue; }
+        const s0 = R[i + 2] * 6, c = R[i + 3] * 6, l = out[out.length - 1];
+        if (l && l.start + l.count === s0) l.count += c; else out.push({ start: s0, count: c, materialIndex: 0 });
+      }
+      if (!out.length) return true;
+      if (!skip) { if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base; return false; }
+      g.groups = out; if (!Array.isArray(m.material)) m.material = [base];
+      hid += skip;
+      return false;
+    };
+    const apply = (m, u) => { if (!u) u = runs(m); else if (m.userData.runs && m.geometry.groups.length) { m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
+    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u); }
+    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) apply(m, u); }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
   }
   // a tile entirely under loaded voxel chunks is skipped (memoised per mask state: it ran for every tile every frame)

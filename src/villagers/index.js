@@ -1156,12 +1156,17 @@ export const villagersSystem = system({
     if (VS.caravans.length && g.ticks >= (VS.caravanAt || 0)) { VS.caravanAt = g.ticks + 20; tickCaravans(g); }
     const players = playersOf(g);
     if (g.ticks % 1200 === 600) tickRealms(g);
+    // the hourly work and the catch-ups of far settlements share the tick's budget (src/budget.js): at a load every
+    // settlement wanted its hour and its offline catch-up in the same tick (214 ms on debian, performance owner
+    // 2026-11-29); one of each always runs, the rest while the budget lasts, the others on the next ticks (their clocks
+    // stay where they were, so nothing is lost or run twice)
+    const dl = g.budget?.deadline ? g.budget.deadline(1.5) : Infinity; let hours = 0, ups = 0;
     for (const s of settlements()) {
       const vx = vxOf(s, g.ticks);
       const near = players.some(q => hyp(s.bell[0] - q.pos.x, s.bell[2] - q.pos.z) < NEAR && Math.abs(s.bell[1] - q.pos.y) < 48);
-      if (g.ticks >= (vx.hourAt || 0)) { vx.hourAt = g.ticks + HOUR; shadowHour(g, s, near); if (vx.econ) townHourly(g, s); }
+      if (g.ticks >= (vx.hourAt || 0) && (near || hours++ === 0 || performance.now() < dl)) { vx.hourAt = g.ticks + HOUR; shadowHour(g, s, near); if (vx.econ) townHourly(g, s); }
       if (VS.offline && vx.offAt !== VS.loadStamp) { vx.offAt = VS.loadStamp; vx.last -= VS.offline; }
-      if (!near) { const h = Math.floor((g.ticks - vx.last) / HOUR); if (h >= 1) { catchUp(s, vx.last, g.ticks); vx.last += h * HOUR; } continue; }
+      if (!near) { const h = Math.floor((g.ticks - vx.last) / HOUR); if (h >= 1 && (ups++ === 0 || performance.now() < dl)) { catchUp(s, vx.last, g.ticks); vx.last += h * HOUR; } continue; }
       if (g.ticks - vx.last > 2 * HOUR) catchUp(s, vx.last, g.ticks);
       vx.last = g.ticks;
       if (g.world.get(s.bell[0], s.bell[1], s.bell[2]) < 0) continue;

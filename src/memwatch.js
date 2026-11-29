@@ -20,6 +20,10 @@ export function memCensus(g) {
   put('genCache', () => sz(g.gen?.lakeCache));
   put('cols', () => sz(w?.cols)); put('chunks', () => sz(w?.chunks)); put('inbox', () => sz(w?.inbox));
   put('modified', () => sz(w?.modified)); put('pinned', () => sz(w?.pinned)); put('editTops', () => sz(w?.editTops));
+  // bytes of the pinned terrain register (world.js pinAround: 125 sections round every edit, chest, bed; 4.5-5k sections
+  // and growing on Leif's M1 at a 900 MB heap, v0.53.69)
+  put('pinnedMB', () => { if (!w?.pinned) return null; let b = 0; for (const m of w.pinned.values()) b += typeof m === 'number' ? 2 : (m?.d?.byteLength || 0) + (m?.pal?.byteLength || 0); return +(b / 1048576).toFixed(1); });
+  put('modifiedCells', () => { if (!w?.modified) return null; let n = 0; for (const m of w.modified.values()) n += m?.size || 0; return n; });
   put('overrides', () => sz(w?.overrides)); put('swapQ', () => sz(w?.swapQ)); put('deferred', () => sz(w?.deferred));
   put('idleQ', () => sz(g.idleQ)); put('sched', () => sz(g.sched)); put('ents', () => sz(g.entities?.list)); put('be', () => sz(g.blockEntities));
   put('lodPend', () => g.lod?.perfSample?.()?.pending ?? null);
