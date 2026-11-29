@@ -1,0 +1,75 @@
+{
+  "about": "Fixed scene set for comparing renderer versions (node tools/scenes.mjs). Seed, poses, times and setup are deterministic; birds and mobs are spawned by the setup js, so their exact shapes vary a little. Coordinates are seed 7. Camera: 'at' [x, z] = camera column, or 'target' [x, z] + 'dist' = camera 'dist' blocks behind the target along yaw (yaw 0 looks toward -z). Height: 'y' absolute, else 'aboveCam' blocks over the ground at the camera only, else 'above' blocks over the higher of the ground at the camera and at the target (sea level 120; in the Ember Realm the floor under the camera). 'setup' runs in the page after the pose is set (p = player, fx/fz forward, rx/rz right, spawn(type, dist, lateral), flock({...}), set(x, y, z, blockName)). 'moon' = moon phase 0 full .. 4 new .. 7 (default 0). 'dread' (0..1) darkens the night and turns the moon blood red (the evil-night look). 'ref' = the art reference the scene recreates (shown beside it on compare.html). 'ui': true shoots the whole page (HUD and screens) instead of the canvas.",
+  "seed": 7,
+  "mode": "creative",
+  "w": 1600,
+  "h": 900,
+  "settings": {},
+  "groups": ["Reference", "Overworld", "Ember Realm", "Void Isles", "Structures", "Night", "Water", "Birds", "Creatures", "UI"],
+  "scenes": [
+    { "name": "ref-01", "group": "Reference", "ref": "docs/art/reference/01-red-moon-spires.jpg", "caption": "Black fortress on the badlands crag under a blood moon (castle -384 2102, 100 blocks above the floor)", "target": [-384, 2102], "dist": 260, "aboveCam": 25, "yaw": 4.986, "pitch": 0.3, "t": 13800, "dread": 1 },
+    { "name": "ref-02", "group": "Reference", "ref": "docs/art/reference/02-knight-red-moon.jpg", "caption": "Lone watchtower on a jagged peak, blood moon behind (watchtower -3656 -646)", "target": [-3656, -646], "dist": 160, "y": 272, "yaw": 4.986, "pitch": 0.25, "t": 13800, "dread": 1 },
+    { "name": "ref-03", "group": "Reference", "ref": "docs/art/reference/03-misty-chasm-castle.jpg", "caption": "Castle on the stony peaks against the sunset (castle -1061 3633)", "target": [-1061, 3633], "dist": 150, "y": 225, "yaw": 1.571, "pitch": -0.02, "t": 12100 },
+    { "name": "ref-04", "group": "Reference", "ref": "docs/art/reference/04-violet-night-tower.jpg", "caption": "Watchtower on a crag under the night sky (watchtower -2524 3205)", "target": [-2524, 3205], "dist": 80, "y": 240, "yaw": 2.25, "pitch": 0.25, "t": 18000 },
+    { "name": "ref-05", "group": "Reference", "ref": "docs/art/reference/05-forest-spires-night.jpg", "caption": "Castle beyond the windswept forest at moonrise (castle -4647 315)", "target": [-4647, 315], "dist": 130, "aboveCam": 14, "yaw": 4.986, "pitch": 0.08, "t": 13800 },
+    { "name": "ref-06", "group": "Reference", "ref": "docs/art/reference/06-gothic-spires.jpg", "caption": "Castle over the blighted woods at dusk, an evil night coming (castle -3642 -2795)", "target": [-3642, -2795], "dist": 110, "aboveCam": 3, "yaw": 4.965, "pitch": 0.15, "t": 13000, "dread": 0.6 },
+    { "name": "ref-07", "group": "Reference", "ref": "docs/art/reference/07-fences-bridges-flying.jpg", "caption": "A gothic gate under the moon (gothic_gate -181 -744)", "target": [-181, -744], "dist": 30, "aboveCam": 2, "yaw": 5.018, "pitch": 0.3, "t": 14500 },
+
+    { "name": "spawn-meadow-noon", "group": "Overworld", "caption": "Meadow by the spawn at noon", "at": [-5, 215], "above": 3, "yaw": 0.4, "pitch": -0.06, "t": 6000 },
+    { "name": "forest-close", "group": "Overworld", "caption": "Inside a forest, falling particle leaves", "at": [1531, 23], "above": 3, "yaw": 0.5, "pitch": -0.02, "t": 5000 },
+    { "name": "old-dark-forest", "group": "Overworld", "caption": "Dark forest", "at": [2299, 119], "above": 4, "yaw": 0.9, "pitch": -0.04, "t": 5000 },
+    { "name": "cherry-grove", "group": "Overworld", "caption": "Cherry grove", "at": [1243, 119], "above": 30, "yaw": 0.6, "pitch": -0.32, "t": 4000 },
+    { "name": "frost-spires", "group": "Overworld", "caption": "Frost spires", "at": [187, -169], "above": 55, "yaw": 5.5, "pitch": -0.3, "t": 4000 },
+    { "name": "blighted-woods", "group": "Overworld", "caption": "Blighted woods", "at": [-197, 503], "above": 30, "yaw": 1.2, "pitch": -0.3, "t": 4000 },
+    { "name": "shadow-vale", "group": "Overworld", "caption": "Shadow vale", "at": [475, 983], "above": 35, "yaw": 3.6, "pitch": -0.3, "t": 4000 },
+    { "name": "ash-field", "group": "Overworld", "caption": "Ash field", "at": [-197, 695], "above": 30, "yaw": 5.0, "pitch": -0.3, "t": 4000 },
+    { "name": "badlands", "group": "Overworld", "caption": "Eroded badlands", "at": [-5, 1559], "above": 70, "yaw": 3.4, "pitch": -0.3, "t": 4000 },
+    { "name": "mangrove-swamp", "group": "Overworld", "caption": "Mangrove swamp", "at": [-389, 2519], "above": 20, "yaw": 1.0, "pitch": -0.25, "t": 4500 },
+    { "name": "rainforest", "group": "Overworld", "caption": "Rainforest", "at": [2683, 1079], "above": 45, "yaw": 2.0, "pitch": -0.3, "t": 4500 },
+    { "name": "desert-oasis", "group": "Overworld", "caption": "Oasis in the desert", "at": [-485, 887], "above": 25, "yaw": 0.0, "pitch": -0.3, "t": 4500 },
+    { "name": "snowy-peaks", "group": "Overworld", "caption": "Snowy peaks", "at": [91, -73], "above": 45, "yaw": 3.8, "pitch": -0.2, "t": 4000 },
+
+    { "name": "ember-realm-fortress", "group": "Ember Realm", "caption": "An ember fortress", "dim": 1, "target": [142, -239], "dist": 45, "above": 14, "yaw": 0.5, "pitch": -0.22, "t": 6000 },
+    { "name": "ember-bastion", "group": "Ember Realm", "caption": "A bastion", "dim": 1, "target": [-240, -242], "dist": 45, "above": 14, "yaw": 2.5, "pitch": -0.22, "t": 6000 },
+    { "name": "ember-glimmerwood", "group": "Ember Realm", "caption": "Glimmerwood", "dim": 1, "at": [183, 19], "above": 6, "yaw": 1.0, "pitch": -0.05, "t": 6000 },
+    { "name": "ember-emberwood", "group": "Ember Realm", "caption": "Emberwood", "dim": 1, "at": [119, -45], "above": 6, "yaw": 2.0, "pitch": -0.05, "t": 6000 },
+
+    { "name": "void-isles-gateway", "group": "Void Isles", "caption": "A void gateway", "dim": 2, "target": [-141, -55], "dist": 40, "above": 20, "yaw": 2.6, "pitch": -0.2, "t": 6000 },
+    { "name": "void-city", "group": "Void Isles", "caption": "A void city", "dim": 2, "target": [122, 327], "dist": 70, "above": 30, "yaw": 0.7, "pitch": -0.25, "t": 6000 },
+    { "name": "void-grove", "group": "Void Isles", "caption": "A void grove", "dim": 2, "target": [51, 216], "dist": 30, "above": 10, "yaw": 0.3, "pitch": -0.1, "t": 6000 },
+    { "name": "void-ship", "group": "Void Isles", "caption": "A void ship", "dim": 2, "target": [317, -88], "dist": 55, "above": 25, "yaw": 1.8, "pitch": -0.2, "t": 6000 },
+
+    { "name": "castle-day", "group": "Structures", "caption": "A castle with gothic spires", "target": [820, 256], "dist": 180, "above": 50, "yaw": 0.8, "pitch": -0.2, "t": 4500 },
+    { "name": "castle-1km-dusk", "group": "Structures", "caption": "The castle from a kilometre away at dusk", "target": [820, 256], "dist": 1000, "above": 60, "yaw": 0.8, "pitch": -0.06, "t": 12300 },
+    { "name": "village-day", "group": "Structures", "caption": "A settlement", "target": [-122, 219], "dist": 60, "above": 30, "yaw": 2.0, "pitch": -0.3, "t": 4500 },
+    { "name": "fallen-colossus", "group": "Structures", "caption": "A fallen colossus", "target": [1085, -1800], "dist": 60, "above": 30, "yaw": 0.4, "pitch": -0.3, "t": 4500 },
+    { "name": "black-spire", "group": "Structures", "caption": "The black spire", "target": [1612, -682], "dist": 70, "above": 20, "yaw": 3.0, "pitch": -0.05, "t": 4500 },
+    { "name": "lone-belfry", "group": "Structures", "caption": "A lone belfry", "target": [420, -809], "dist": 45, "above": 15, "yaw": 1.5, "pitch": -0.15, "t": 4500 },
+    { "name": "levitating-rings", "group": "Structures", "caption": "Levitating rings", "target": [482, 676], "dist": 50, "above": 20, "yaw": 0.0, "pitch": -0.1, "t": 4500 },
+    { "name": "gothic-gate", "group": "Structures", "caption": "A gothic gate", "target": [-181, -744], "dist": 35, "above": 8, "yaw": 1.0, "pitch": -0.05, "t": 4500 },
+    { "name": "cave-torch", "group": "Structures", "caption": "Torchlight in the deep city", "at": [205, -116], "y": 17, "yaw": 0.0, "pitch": -0.1, "t": 6000 },
+
+    { "name": "castle-gate-night", "group": "Night", "caption": "The castle at night", "target": [820, 256], "dist": 80, "aboveCam": 4, "yaw": 0.8, "pitch": 0.15, "t": 18000 },
+    { "name": "village-night", "group": "Night", "caption": "Settlement lights at night", "target": [-122, 219], "dist": 60, "above": 30, "yaw": 2.0, "pitch": -0.3, "t": 18000 },
+    { "name": "night-moon-aurora", "group": "Night", "caption": "Moon and stars over the frost spires", "at": [187, -169], "above": 25, "yaw": 2.4, "pitch": 0.35, "t": 18000 },
+
+    { "name": "river-water-noon", "group": "Water", "caption": "A river at noon", "at": [-5, 23], "above": 4, "yaw": 1.0, "pitch": -0.12, "t": 6000 },
+    { "name": "lake-reflection-sunset", "group": "Water", "caption": "Sunset over the water", "at": [-197, -73], "y": 126, "yaw": 1.6, "pitch": -0.04, "t": 12000 },
+    { "name": "underwater", "group": "Water", "caption": "Under a warm sea", "at": [-389, 23], "y": 112, "yaw": 1.0, "pitch": -0.2, "t": 6000 },
+
+    { "name": "murmuration-dusk", "group": "Birds", "caption": "A starling murmuration at dusk", "at": [-5, -73], "above": 6, "yaw": 0.3, "pitch": 0.15, "t": 12300, "after": 5000,
+      "setup": "return flock({ sp: 0, n: 4000, x: p.pos.x + fx * 70, y: p.pos.y + 28, z: p.pos.z + fz * 70, spread: 40, mode: 'murmur', swirl: 40, life: 400 })" },
+    { "name": "geese-v", "group": "Birds", "caption": "Geese flying in a V", "at": [-5, 215], "above": 4, "yaw": 0.4, "pitch": 0.3, "t": 5000, "after": 4000,
+      "setup": "const hd = Math.atan2(rz, rx); return flock({ sp: 1, n: 19, x: p.pos.x + fx * 45 - rx * 40, y: p.pos.y + 30, z: p.pos.z + fz * 45 - rz * 40, hd, mode: 'cross', gx: p.pos.x + fx * 45 + rx * 700, gy: p.pos.y + 30, gz: p.pos.z + fz * 45 + rz * 700, life: 200 })" },
+
+    { "name": "creatures-day", "group": "Creatures", "caption": "A bellward golem and gloomwolves", "at": [-5, -73], "above": 2.6, "yaw": 0.3, "pitch": -0.12, "t": 5000, "after": 1200,
+      "setup": "game.entities.clear(); return [spawn('bellward', 7, -1.5), spawn('gloomwolf', 5, 1.8), spawn('gloomwolf', 6, 3)].join(',')" },
+    { "name": "hollowstag-night", "group": "Creatures", "caption": "A hollowstag in the dark forest", "at": [2299, 119], "above": 2.6, "yaw": 0.9, "pitch": -0.05, "t": 18000, "after": 1500,
+      "setup": "game.entities.clear(); return spawn('hollowstag', 7, 0)" },
+
+    { "name": "ui-inventory", "group": "UI", "caption": "Creative inventory", "ui": true, "at": [-5, 215], "above": 3, "yaw": 0.4, "pitch": -0.06, "t": 6000, "after": 1200,
+      "setup": "game.hand.visible = true; game.ui.inventory(); return game.ui.screen ? 'open' : 'closed'" },
+    { "name": "ui-report-panel", "group": "UI", "caption": "The report panel (Ctrl+B)", "ui": true, "at": [-5, 215], "above": 3, "yaw": 0.4, "pitch": -0.06, "t": 6000, "after": 1500,
+      "setup": "game.hand.visible = true; await game.shots.openReport(); return 'report'" }
+  ]
+}

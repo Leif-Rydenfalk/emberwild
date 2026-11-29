@@ -16,19 +16,40 @@ find its depth by exploring.
 
 ## Screenshots
 
-Latest, rendered on a GTX 1060 from the development build (2026-11-29):
+Rendered on a GTX 1060 from the development build (v0.53.59, 2026-11-29), seed 7. Every shot comes from the fixed scene set in `tools/scenes.json` (below), so the same views can be retaken on every renderer version.
+
+**Night and the art reference** (camera, time and moon set to match `docs/art/reference/`):
 
 | | | |
 |---|---|---|
-| ![A starling murmuration at dusk over the savanna](docs/img/dusk-murmuration.jpg) | ![Mountain valley in the far view](docs/img/far-valley.jpg) | ![Mossy ruins in a forest clearing](docs/img/forest-ruins.jpg) |
-| ![Pixel-grass meadow (v0.53.48)](docs/img/meadow-v0.53.48.jpg) | ![A forest at night under the stars](docs/img/night-forest.jpg) | ![Settlement lights across a valley at night](docs/img/far-lights-night.jpg) |
+| ![A lone watchtower on a jagged peak under a blood moon](docs/img/blood-moon-watchtower.jpg) | ![A watchtower with lit windows on a crag under the aurora and the Milky Way](docs/img/aurora-crag-tower.jpg) | ![A castle among the stony peaks against the sunset](docs/img/stony-peaks-sunset.jpg) |
+| Blood moon over a watchtower on a jagged peak (ref 02) | A crag tower under the aurora and the Milky Way (ref 04) | Stony peaks at sunset (ref 03) |
+| ![A forest at night under the stars](docs/img/night-forest.jpg) | ![Settlement lights across a valley at night](docs/img/far-lights-night.jpg) | ![A starling murmuration at dusk over the savanna](docs/img/dusk-murmuration.jpg) |
+| A forest under the stars | Settlement lights across a valley | A starling murmuration at dusk |
 
-Earlier:
+**Overworld biomes:**
 
 | | | |
 |---|---|---|
+| ![Cherry grove on a mountainside above a lake](docs/img/cherry-grove.jpg) | ![Shadow vale: coloured trees and pink valley floor](docs/img/shadow-vale.jpg) | ![Blighted woods on a coast with sea stacks](docs/img/blighted-woods.jpg) |
+| Cherry grove | Shadow vale | Blighted woods on the coast |
+| ![Mangrove swamp](docs/img/mangrove-swamp.jpg) | ![A desert fort among acacias](docs/img/desert-oasis.jpg) | ![A valley seen from the snowy peaks](docs/img/snowy-peaks.jpg) |
+| Mangrove swamp | Desert fort by an oasis | A valley from the snowy peaks |
+| ![Mountain valley in the far view](docs/img/far-valley.jpg) | ![Mossy ruins in a forest clearing](docs/img/forest-ruins.jpg) | ![Pixel-grass meadow](docs/img/meadow-v0.53.48.jpg) |
+| Far view over a mountain valley | Mossy ruins in a forest clearing | Pixel-grass meadow |
+
+**Ember Realm and earlier shots:**
+
+| | | |
+|---|---|---|
+| ![The Ember Realm](docs/img/ember-realm.jpg) | ![Glimmerwood](docs/img/glimmerwood.jpg) | ![Frost spires](docs/img/frost-spires.jpg) |
 | ![Sunflower plains by a lake](docs/img/plains.jpg) | ![Jagged peaks](docs/img/peaks.jpg) | ![An old forest on the plateau](docs/img/old-forest.jpg) |
-| ![Frost spires](docs/img/frost-spires.jpg) | ![The Ember Realm](docs/img/ember-realm.jpg) | ![Glimmerwood](docs/img/glimmerwood.jpg) |
+
+### Scene set (tools/scenes.json, tools/scenes.mjs)
+
+A fixed, reusable set of named scenes for comparing renderer versions (Leif 2026-11-29: "have a template of scenes we can reuse throughout different renderer versions"): seed 7, exact camera (position or target + distance, yaw, pitch), time of day, moon phase, weather, and setup js per scene (spawn mobs, a murmuration or a V of geese, open the inventory or the report panel, a blood moon). Groups: Reference (ref-01..ref-07, recreating `docs/art/reference/01-07`), Overworld biomes, Ember Realm, Void Isles, Structures (castles, settlements, relics), Night, Water, Birds, Creatures, UI.
+- `node tools/scenes.mjs [--only a,b] [--group Birds] [--version V] [--against V] [url]` renders the set through `tools/debshot.mjs` in batches of at most 6 shots (a realm-travel shot first in the Ember Realm / Void Isles, a restore shot last that leaves the shared warm page as it was), one batch every 3 minutes, waiting in-page until the near ring has streamed in. Pass `https://play.ce-net.com/emberwild/` to shoot the live build.
+- Output: `docs/scenes/<version>/` (JPEG q85, 1600 px) with `manifest.json`, `index.html` (contact sheet by group) and `compare.html` (side by side with the previous version, and the art reference beside each ref scene); `docs/scenes/index.html` lists every version.
 
 ### Player screenshots and reports (src/shots.js, server/src/shots.rs)
 
