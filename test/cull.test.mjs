@@ -40,6 +40,17 @@ test('from inside the sealed cave: the surface is not visible', () => {
   for (const sk of ['3,0,3', '3,0,4', '4,1,5']) assert.ok(!world.vis.has(sk), 'surface hidden: ' + sk);
 });
 
+test('enclosed: from the sealed cave nothing beyond the loaded box can be seen; from the surface it can', () => {
+  // a pocket: section 1 of the camera's column is open, everything round it (section 0 below, the rock above, section 1 of
+  // every other column) is solid
+  const saved = [];
+  for (const c of world.cols.values()) { saved.push([c, c.conn]); c.conn = new Map(c.conn); c.conn.set(0, 0); if (c.cx || c.cz) c.conn.set(1, 0); }
+  try { look(8, 24, 8, 60, 70, 8); assert.equal(world.vis.enclosed, true, 'in the sealed pocket'); }
+  finally { for (const [c, m] of saved) c.conn = m; }
+  look(8, 8, 8, 60, 70, 8); assert.equal(world.vis.enclosed, false, 'a cave layer running out of the loaded box counts as open');
+  look(8, 4 * 16 + 8, 8, 60, 20, 8); assert.equal(world.vis.enclosed, false, 'on the surface');
+});
+
 test('unknown connectivity counts as open: a column with no conn data lets the flood through', () => {
   const c = world.cols.get(world.key(2, 0)); const saved = c.conn; c.conn = new Map();
   look(8, 4 * 16 + 8, 8, 60, 20, 8);

@@ -82,7 +82,7 @@ export class FarDraw {
         const ps = p.ps || 1;
         g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx * ps, cy * ps, cz * ps), r * ps);
         const mesh = new THREE.Mesh(g, set[k + 'F']);
-        mesh.userData = { part: k, set, quads: n, fade: 0 };
+        mesh.userData = { part: k, set, quads: n, fade: 0, box: [bounds.x0, bounds.z0, bounds.x1, bounds.z1, bounds.y1] };   // box: world bounds for horizon occlusion (lod.js horizon)
         mesh.position.set(ox, 0, oz); if (ps !== 1) mesh.scale.setScalar(1 / ps); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         mesh.userData.bytes = (v1 - v0) * ((ps !== 1 ? 6 : 12) + (p.uvh ? 4 : 8) + 4 + 2 + 4 + (p.tile ? 2 : 0) + (k === 'water' ? 2 : 0));
         mesh.renderOrder = -8; mesh.frustumCulled = false;

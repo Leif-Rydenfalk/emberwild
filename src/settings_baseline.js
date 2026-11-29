@@ -19,9 +19,9 @@ export const GRAPHICS_PRESETS = {
   // cost knobs only: contact-shadow steps, AO strength, water reflections, grass blades, cloud quality (cloudQ 0 cheap
   // raymarch .. 2 full), glow pass, particle count, far-terrain range, render distance
   low: { ...LOOK, shadows: 'off', ao: 'low', reflections: false, grass: false, cloudQ: 0, bloom: 0, particles: 'minimal', farViewRange: 'medium', rd: 7 },
-  medium: { ...LOOK, shadows: 'low', ao: 'high', reflections: true, grass: true, cloudQ: 1, bloom: 0.4, particles: 'some', farViewRange: 'far', rd: 10 },
-  high: { ...LOOK, shadows: 'high', ao: 'high', reflections: true, grass: true, cloudQ: 2, bloom: 0.5, particles: 'all', farViewRange: 'far', rd: 12 },
-  ultra: { ...LOOK, shadows: 'high', ao: 'high', reflections: true, grass: true, cloudQ: 2, bloom: 0.5, particles: 'all', farViewRange: 'max', rd: 14 },
+  medium: { ...LOOK, shadows: 'low', ao: 'high', reflections: true, grass: true, cloudQ: 1, bloom: 0.3, particles: 'some', farViewRange: 'far', rd: 10 },
+  high: { ...LOOK, shadows: 'high', ao: 'high', reflections: true, grass: true, cloudQ: 2, bloom: 0.35, particles: 'all', farViewRange: 'far', rd: 12 },
+  ultra: { ...LOOK, shadows: 'high', ao: 'high', reflections: true, grass: true, cloudQ: 2, bloom: 0.35, particles: 'all', farViewRange: 'max', rd: 14 },
 };
 export const GRAPHICS_ORDER = ['low', 'medium', 'high', 'ultra'];
 // the tier a machine starts on: high on desktops (the Mac), low on phones and tablets

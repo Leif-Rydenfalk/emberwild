@@ -82,11 +82,11 @@ export const SETTLE = new Map();
 // the rising or sinking column its floor calls for (bubble_rise / bubble_sink, push, drag and air)
 for (const d of BLOCKS) if (d?.bubbles && !d.liquid) SETTLE.set(d.id, (g, x, y, z) => { if (B.water !== undefined) g.world.set(x, y, z, B.water); });
 const edited = (g, x, y, z) => { const m = g.world.modified?.get?.(`${g.world.dim}|${x >> 4},${y >> 4},${z >> 4}`); return !!m && m.has?.((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)); };
-export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y, z)) {
+export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y, z), lyA = 0, lyB = 16) {   // lyA..lyB: a slice of rows (the tick resumes a section over several ticks)
   const x0 = cx * 16, y0 = cy * 16, z0 = cz * 16; let fixed = 0, fluids = 0;
   const sec = g.world.column?.(cx, cz)?.secs?.get?.(cy);
   if (sec && sec.d === null && !(supportOf(BLOCKS[sec.id]) || FLUID(sec.id) || SETTLE.has(sec.id))) return { fixed, fluids };   // one id, nothing to settle
-  for (let ly = 0; ly < 16; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+  for (let ly = lyA; ly < lyB; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
     const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(lx + (lz << 4) + (ly << 8)) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
@@ -121,7 +121,14 @@ export const Support = system({
     if (!pending.length || g.player?.frozen) return;
     // up to SETTLE_PER_TICK sections, but stop once ~1.5 ms is spent (exploring delivers sections in bursts)
     const t0 = performance.now();
-    for (let k = 0; k < SETTLE_PER_TICK && pending.length && (k === 0 || performance.now() - t0 < 1.5); k++) { const [cx, cy, cz, dim] = pending.shift(); if (dim === w.dim) settleSection(g, cx, cy, cz); }
+    // a section goes 4 rows at a time (performance owner 2026-11-29: one whole section with many unsupported blocks to pop
+    // was a 133 ms tick on Leif's M1); an unfinished one is resumed first next time
+    for (let k = 0; k < SETTLE_PER_TICK * 4 && pending.length && (k === 0 || performance.now() - t0 < 1.5); k++) {
+      const e = pending.shift(), [cx, cy, cz, dim] = e, ly = e[4] || 0;
+      if (dim !== w.dim) continue;
+      settleSection(g, cx, cy, cz, undefined, ly, ly + 4);
+      if (ly + 4 < 16) pending.unshift([cx, cy, cz, dim, ly + 4]);
+    }
   },
 });
 export { ITEMS, B };

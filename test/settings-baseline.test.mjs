@@ -9,7 +9,7 @@ test('v8: every save lands on the one look (high tier) once; key bindings, volum
   const { settings: s, refreshed } = migrateSettings(old);
   assert.ok(refreshed); assert.equal(s.settingsV, SETTINGS_V); assert.equal(SETTINGS_V, 9);
   assert.equal(s.quality, 'high'); assert.equal(s.look, 'cinematic'); assert.equal(s.cloudStyle, 'volumetric'); assert.equal(s.vibrantPath, false); assert.equal(s.performance, undefined);
-  assert.equal(s.rd, 12); assert.equal(s.farView, true); assert.equal(s.farViewRange, 'far'); assert.equal(s.cloudQ, 2); assert.equal(s.bloom, 0.5);
+  assert.equal(s.rd, 12); assert.equal(s.farView, true); assert.equal(s.farViewRange, 'far'); assert.equal(s.cloudQ, 2); assert.equal(s.bloom, 0.35);
   assert.equal(s.shadows, 'high'); assert.equal(s.ao, 'high'); assert.equal(s.reflections, true); assert.equal(s.grass, true); assert.equal(s.particles, 'all');
   assert.equal(s.leaves, 'fancy'); assert.equal(s.vignette, true); assert.equal(s.fpsCap, 0, 'no frame cap: every vsync'); assert.equal(s.adaptive, true);
   assert.equal(s.music, 0.8, 'audio is the player\'s own'); assert.equal(s.fov, 95, 'FOV is a control, kept'); assert.equal(s.clouds, true);
@@ -17,7 +17,7 @@ test('v8: every save lands on the one look (high tier) once; key bindings, volum
   assert.deepEqual(s.wp7, { keymap: { jump: 'KeyK' }, reducedMotion: true }, 'key bindings and accessibility options untouched');
   // v9, no graphics settings (Leif 2026-11-29): every load puts the graphics back on the device's automatic configuration
   const again = migrateSettings({ ...s, rd: 9, bloom: 0, leafField: 'off', quality: 'low', oldFilm: 0, vol: 0.2 }); assert.equal(again.refreshed, false);
-  assert.equal(again.settings.rd, 12); assert.equal(again.settings.bloom, 0.5); assert.equal(again.settings.quality, 'high');
+  assert.equal(again.settings.rd, 12); assert.equal(again.settings.bloom, 0.35); assert.equal(again.settings.quality, 'high');
   assert.equal(again.settings.leafField, undefined, 'unknown graphics keys fall back to the engine default'); assert.equal(again.settings.oldFilm, undefined);
   assert.equal(again.settings.vol, 0.2, 'audio stays the player\'s own');
 });

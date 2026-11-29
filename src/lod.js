@@ -19,7 +19,8 @@ import { farEntityBoxes, registerFarProvider } from './lod/farents.js';
 export { registerFarProvider };   // other systems feed far entities (villagers, animals, raids): see src/lod/farents.js
 import { blockColours } from './lod/blockcolors.js';
 import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages as their real blocks out to 3 km
-import { FarSurface } from './lod/farsurf.js';     // the real-block surface ring beyond the chunks (terrain, trees, paths)
+import { FarSurface } from './lod/farsurf.js';
+import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
@@ -213,7 +214,7 @@ export class Lod {
   update(ok = true) {
     const t0 = performance.now(), g = this.game, w = g.world, cam = g.camera;
     const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0;
-    this.group.visible = active;
+    this.group.visible = active && !(g.world?.cullOn && g.world.vis?.enclosed);   // in a sealed cave nothing far can be seen (world.js cull: enclosed)
     if (!active) { if (cam.far !== 1000) { cam.far = 1000; cam.updateProjectionMatrix(); } return; }
     if (w.gen !== this.wgen || g.seed !== this.seed) this.reset();
     this.frame++;
@@ -267,6 +268,7 @@ export class Lod {
     }
     if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
+    this.horizon(cam);
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
   }
@@ -310,8 +312,8 @@ export class Lod {
       return true;
     };
     let hid = 0;
-    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) { m.visible = !u; if (u) hid += m.userData.quads || 0; } }
-    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) { m.visible = !u; if (u) hid += m.userData.quads || 0; } }
+    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz; if (u) hid += m.userData.quads || 0; } }
+    if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) { m.userData.under = u; m.visible = !u && !m.userData.hz; if (u) hid += m.userData.quads || 0; } }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
   }
   // a tile entirely under loaded voxel chunks is skipped (memoised per mask state: it ran for every tile every frame)
@@ -425,6 +427,7 @@ export class Lod {
     while (this.inbox.length && made < 4 && (performance.now() - t0 < 1.2 || seen++ < 1)) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame; at least one message a frame (a slow frame never starves the inbox)
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
+      if (m.t === 'horizon') { this.hz = m; this.hzOut = false; continue; }   // a horizon table (src/lod/horizon.js)
       if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
       if (m.t === 'surfgen') { this.surf.receive(m); continue; }         // a pre-generated surface shell (cached in the worker)
@@ -555,7 +558,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -630,6 +633,32 @@ export class Lod {
 
 
   // per frame: frustum-cull the picked tiles, order near-first, write the two instance buffers
+  // Horizon occlusion (src/lod/horizon.js): worker 0 makes a table of the ground's horizon round the eye from the generator's
+  // exact heights; ring patches, 1:1 far sites and LOD tiles whose whole box is under it are not drawn. The table holds for
+  // any eye within R_EYE blocks of where it was made (conservative by construction); outside that, nothing is hidden until
+  // the next table lands. A new one is asked when the eye has moved 3 blocks (one in flight, at most 2 a second; ~140 ms of worker 0). ?horizon=0: off
+  horizon(cam) {
+    const p = cam.position, hz = this.hz, now = performance.now();
+    const off = this.noHorizon ??= /[?&]horizon=0(&|$)/.test(globalThis.location?.search || '');
+    const dz = hz ? Math.hypot(p.x - hz.x, p.y - hz.y, p.z - hz.z) : 1e9;
+    if (this.hzOut && now - this.hzT > 3000) this.hzOut = false;   // a lost reply never blocks the next ask
+    if (!off && dz > 3 && !this.hzOut && now - (this.hzT || 0) > 500 && this.workers.length && this.game.playing) {
+      this.hzOut = true; this.hzT = now; this.workers[0].postMessage({ t: 'horizon', epoch: this.epoch, x: p.x, y: p.y, z: p.z });
+    }
+    // under the ground (a cave, a cellar): sight lines run through hollow rock, the ground-is-solid assumption does not hold
+    const ok = !off && !!hz && hz.epoch === this.epoch && !hz.under && dz <= R_EYE - 0.5;
+    this.stats.hzTiles = 0;
+    if (ok === this.hzOk && hz === this._hzLast && this.frame % 6 !== 0) return;   // re-test meshes when the table or validity changes, else every 6th frame (new meshes)
+    this.hzOk = ok; this._hzLast = hz;
+    let hid = 0;
+    for (const m of this.group.children) {
+      const b = m.userData && m.userData.box; if (!b) continue;
+      const h = ok && boxHidden(hz.H, hz.x, hz.y, hz.z, b[0], b[1], b[2], b[3], b[4]);
+      m.userData.hz = h; m.visible = !h && !m.userData.under;
+      if (h) hid += m.userData.quads || 0;
+    }
+    this.stats.hzQuads = hid;
+  }
   draw(cam) {
     this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
@@ -638,6 +667,7 @@ export class Lod {
       if (!t.ready || this.covered(t)) return;
       this.box3.min.set(t.x, t.minY - 8, t.z); this.box3.max.set(t.x + t.size, t.maxY + 1, t.z + t.size);
       if (!this.frustum.intersectsBox(this.box3)) return;
+      if (this.hzOk && boxHidden(this.hz.H, this.hz.x, this.hz.y, this.hz.z, t.x, t.z, t.x + t.size, t.z + t.size, t.maxY + 1)) { this.stats.hzTiles = (this.stats.hzTiles || 0) + 1; return; }
       t.d = t.ph ? 1e9 : Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));   // placeholders last
       vis.push([t, fade]);
     };

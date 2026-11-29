@@ -976,13 +976,18 @@ void main() {
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
       float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
       fr = min(1.0, fr + ripA);   // the crest texels catch the sky
+      // grazing views (Leif: water at a low angle read as a pale white mirror): a wavy surface never mirrors fully - the
+      // facets tilted toward you show the water's body between the reflecting ones, more so the rougher it is - so the
+      // reflection tops out at ~0.72 (calm) .. 0.58 (open sea) and the hazy horizon it mirrors comes back a little deeper
+      float graze = smoothstep(0.35, 0.9, 1.0 - max(-Vd.y, 0.0));
+      fr = min(fr, mix(0.72, 0.58, rough) + ripA * 0.25);
 #ifdef WATERONLY
-      vec3 refl = skyProbe(R) * mix(0.12, 1.0, skyV);   // the baked sky (clouds) beyond everything
+      vec3 refl = skyProbe(R) * mix(0.12, 1.0, skyV) * mix(1.0, 0.82, graze);   // the baked sky (clouds) beyond everything; the pale horizon a little deeper at grazing views
       vec3 rv = mat3(viewMatrix) * R;
       // screen-space reflection first: shores, trees, houses and castles exactly as on screen, broken by the ripples
       if (wCP && reflOn > 0.5) wS = ssrTrace((viewMatrix * vec4(wq.x, vWorld.y + 0.02, wq.y, 1.0)).xyz, rv, 0.12 + vFog * 0.012, QT > 0.5 ? (vFog < 64.0 ? 20 : 14) : 10);
 #else
-      vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV);
+      vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV) * mix(1.0, 0.82, graze);
 #endif
       if (reflOn > 0.5) {
         vec3 H = normalize(keyDir - Vd);
@@ -2122,7 +2127,17 @@ export class World {
       visA[((R + a) * D + (R + b2)) * YN + by] = stamp;
     }
     // the verdict: visible = reached, or outside the box (never hide what the flood could not judge)
-    const vis = this.vis = { cx, cz, y0, YN, D, R, stamp, has: (k) => { const [x, z, y] = k.split(',').map(Number); return this.visAt(x, z, y); } };
+    // enclosed: the flood never reached the top of the box (the open air over everything loaded) nor its sides - the eye is
+    // in a sealed cave or room, so nothing beyond the loaded box (LOD terrain, the surface ring, far castles, the sky) can be
+    // seen at all (lod.js skips its whole pass then; Leif 2026-11-29 in a cave: "how is this basically empty and laggy?" at
+    // 4.6 M triangles). Conservative like the flood: unknown connectivity is open, so any opening counts
+    let enclosed = true;
+    for (let bx = 0; bx < D && enclosed; bx++) for (let bz = 0; bz < D; bz++) {
+      const base = (bx * D + bz) * YN;
+      if (visA[base + YN - 1] === stamp) { enclosed = false; break; }
+      if (bx === 0 || bz === 0 || bx === D - 1 || bz === D - 1) { for (let by = 0; by < YN; by++) if (visA[base + by] === stamp) { enclosed = false; break; } if (!enclosed) break; }
+    }
+    const vis = this.vis = { cx, cz, y0, YN, D, R, stamp, enclosed, has: (k) => { const [x, z, y] = k.split(',').map(Number); return this.visAt(x, z, y); } };
     void vis;
     let hidden = 0;
     for (const grp of this.groups.values()) hidden += this.applyCull(grp);

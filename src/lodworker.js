@@ -9,7 +9,8 @@
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
-import { setupBlocks, meshSteps, siteSource } from './lod/farmesh.js';     // far detail meshed here, with the chunk mesher
+import { setupBlocks, meshSteps, siteSource, packPart } from './lod/farmesh.js';
+import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
 
 export const N = 64;                       // cells per tile edge
@@ -275,6 +276,7 @@ if (IS_WORKER) {
   // (the real-block surface ring, the far structures, the tile structure jobs) runs in ~30 ms slices, takes turns,
   // gives way to any terrain job, and pauses while chunk streaming is busy or the near world is not yet playable
   // (pause.all / pause.struct, set by lod.js).
+  let hzAt = null, hzGen = null;
   let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null, turn = 0;
   // far sites: the latest want (player position, view direction, range) from lod.js; each site goes out once per
   // level it needs (sent: key -> level, -1 = nothing to show)
@@ -304,7 +306,9 @@ if (IS_WORKER) {
     return null;
   };
   const post = (m, tr) => self.postMessage(m, tr);
-  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout', 'water']) { const p = m[k]; if (p) { tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); if (p.tile) tr.push(p.tile.buffer); } } return tr; };
+  // compact formats before the transfer (farmesh.js packPart: Int16 positions, half-float uvs: ~31 -> ~22 bytes a vertex of
+  // GPU memory; the call was lost when this file was overwritten in v0.53.54 and the far ring grew to 500-700 MB on the M1)
+  const partsOf = (m) => { const tr = []; if (m) for (const k of ['opaque', 'cutout', 'water']) { const p = m[k] && packPart(m[k]); if (p) { tr.push(p.pos.buffer, p.uv.buffer, p.lt.buffer, p.fx.buffer, p.fc.buffer); if (p.tile) tr.push(p.tile.buffer); } } return tr; };
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
   // ---- background: the surface ring (src/lod/farsurf.js; may run on its own LOD worker). One patch at a time:
@@ -526,6 +530,10 @@ if (IS_WORKER) {
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
       epoch = m.epoch; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
+    }
+    else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)
+      if (gen && m.epoch === epoch) { if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }
+        try { const H = computeHorizon(hzAt, m.x, m.y, m.z), under = m.y < gen.col(Math.floor(m.x), Math.floor(m.z)).h + 1.5; post({ t: 'horizon', epoch, x: m.x, y: m.y, z: m.z, H, under }, [H.buffer]); } catch (err) { /* no table: nothing hidden */ } }
     }
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }

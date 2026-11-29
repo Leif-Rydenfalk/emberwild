@@ -51,7 +51,9 @@ ${BICUBIC_GLSL}
 void main(){
   // the coarse levels upsample with a cubic B-spline (4 bilinear taps, C2 smooth): magnified 2-8x a tent showed
   // diamond-shaped steps around torches and lava at night; now every halo is a round, filmic falloff
-  vec3 c = strength * (texture2D(a0, vUv).rgb * 0.7 + bicubic(a1, vUv, t1) * 0.65 + bicubic(a2, vUv, t2) * 0.6 + bicubic(a3, vUv, t3) * 1.0);
+  // subtle and wide (Leif 2026-11-29: "less noticeable and distracting"): the tight levels that put a halo on every lit edge
+  // weigh little, the soft wide ones carry the glow
+  vec3 c = strength * (texture2D(a0, vUv).rgb * 0.22 + bicubic(a1, vUv, t1) * 0.38 + bicubic(a2, vUv, t2) * 0.6 + bicubic(a3, vUv, t3) * 0.9);
   if (sunOn > 0.01) {
     vec2 dir = (sunUV - vUv) / rays, p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
     for (int i = 0; i < 12; i++) {

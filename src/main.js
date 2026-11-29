@@ -144,7 +144,7 @@ class Game {
     this.composer = new EffectComposer(this.renderer);
     { const rp = new RenderPass(this.scene, this.camera); rp.ewName = 'scene'; this.composer.addPass(rp); }
     // bloom: Glow (src/post.js), 5 tiny passes; UnrealBloomPass took 77-90% of the GPU frame on an M1
-    this.bloom = new Glow(0.5, 1.0);
+    this.bloom = new Glow(0.35, 2.2);   // HDR glow (Leif 2026-11-29: "bloom looks bad; make it HDR and less noticeable"): only light over 2.2x white after exposure
     this.bloom.ewName = 'bloom'; this.composer.addPass(this.bloom);
     this.post = new Post(this.composer, this.bloom); this.post.pass.ewName = 'grade'; this.post.game = this;   // the portal travel effect reads player.portalTime
     this._handPassWanted = true;   // inserted once the hand scene exists (below)
