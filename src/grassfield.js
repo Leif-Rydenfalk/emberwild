@@ -18,11 +18,17 @@
 // flowers (a coloured head on a stem, one kind per patch), herbs (short wide dark leaves), in patches by hash.
 // Colour: the biome grass tint (tintMap, like the terrain) x the ground type x the blade's own brightness / hue, dark at the
 // root, light at the tip, some tips dry; lit like the terrain (sky light^2, the key light where the sky is open x the contact
-// shade x cloud shadows x Vibrant screen shadows when on, torch light, the same fog).
+// shade x the cloud deck's shadow x Vibrant screen shadows when on, torch light, the same fog). All light is computed ONCE
+// PER BLADE in the vertex shader at the root (a blade is a few pixels wide: per-pixel light would only cost); the fragment
+// shader is albedo x light, fog, tone, dither.
+// Cost: the vertex shader rejects an instance as early as it can (outside the ring band -> no grass ground / height band ->
+// outside the view frustum, the root projected with 2.5 blocks of room for the blade's reach), so only the blades on screen
+// pay for the hashes, the wind and the light; the far rings keep 1-2 segments per blade.
 // Tiers (Options "Grass Field"): full = 3 lattices to 32 blocks (~150k instances, 256 blades/block at the feet, three draws),
 // some = 2 lattices to 16 blocks (~26k, 40/block). Phones default to some, desktops to full.
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME } from './blocks.js';
+import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL, CLOUD_FIELD } from './sky.js';
 
 // ground types (surface texel B & 15): [block names, density multiplier, tint multiplier (over the biome tint), flowers allowed]
@@ -43,18 +49,48 @@ uniform vec4 ring;                                       // this draw's lattice:
 uniform vec2 ringR;                                      // the first two rings' radii (density knees)
 uniform vec2 windDir; uniform vec4 push[8]; uniform float pushN;
 uniform vec3 typeTint[7];
-varying vec3 vCol; varying vec4 vL; varying vec3 vW; varying float vT; varying vec2 vKind;
+uniform sampler2D shadowTex;
+uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar, vibOn, shadowK; uniform vec2 shadowSize;
+uniform float cshadow, cy, stormHere, ccover;
+varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying float vT; varying vec2 vKind;
+${CLOUD_FIELD}
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
 float h21(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
+// the Vibrant screen-space shadow (shared with the terrain) read once per blade at its root's screen position
+float vibShadow(vec2 ndc, float myDist){
+  vec2 lp = (ndc * 0.5 + 0.5) * shadowSize - 0.5, b = floor(lp), f = lp - b;
+  float acc = 0.0, wsum = 0.0;
+  for (int k = 0; k < 4; k++) {
+    vec2 o = vec2(float(k & 1), float(k >> 1));
+    vec4 s = texelFetch(shadowTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
+    float d = (s.g + s.b / 255.0) * 1024.0;
+    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(d - myDist) * 4.0 / max(myDist * 0.02, 0.15));
+    acc += s.r * w; wsum += w;
+  }
+  return wsum > 1e-4 ? acc / wsum : 1.0;
+}
 void main(){
   float id = float(gl_InstanceID);
   float s = ring.x, side = ring.y * 2.0;
   vec2 cc = floor(cameraPosition.xz / s) + vec2(mod(id, side), floor(id / side)) - ring.y;   // lattice cell
   vec2 ctr = (cc + 0.5) * s, dxz = ctr - cameraPosition.xz;
   float cheb = max(abs(dxz.x), abs(dxz.y));
+  // the cheap rejections first (most instances of the outer rings end here): outside this ring's band, no grass ground,
+  // out of the height band, outside the view frustum (the root projected, with room for the blade's reach)
+  if (cheb < ring.w || cheb >= ring.z) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   vec2 fine = floor(cc * (s / sFine) + 0.5);             // the fine-lattice cell this blade belongs to (the same blade from every ring)
   vec2 hp = mod(fine, 4096.0);
-  vec4 A = hash42(hp), B = hash42(hp + 57.31), C = hash42(hp + 113.7);
+  vec4 A = hash42(hp);
+  vec2 wp = (fine + vec2(A.x, A.y) * 0.9 + 0.05) * sFine;    // the root, jittered inside its fine cell
+  ivec2 ti = ivec2(mod(floor(wp), surfS));
+  vec4 T = floor(texelFetch(surf, ti, 0) * 255.0 + 0.5);
+  float type = mod(T.b, 16.0);
+  float ty = T.r * 256.0 + T.g - 32768.0 + 1.0;             // the ground: the top face of the surface block
+  if (type < 0.5 || abs(ty - cameraPosition.y) > 48.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 c0 = projectionMatrix * viewMatrix * vec4(wp.x, ty, wp.y, 1.0);
+  float mx = 2.5 * projectionMatrix[0][0], my = 2.5 * projectionMatrix[1][1];   // room for a tall blade leaning toward the camera at the screen edge
+  if (abs(c0.x) > c0.w + mx || c0.y > c0.w + my || c0.y < -c0.w - my) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float d = length(wp - cameraPosition.xz);
   // rank inside the 4x4 fine block: 0 = the coarsest lattice, 1..3 the middle one, 4..16 the rest; a blade exists where
   // rank + h < density (per 4x4 block), so each coarser ring draws exactly the finer ring's survivors
   vec2 m4 = mod(fine, 4.0), m2 = mod(fine, 2.0);
@@ -63,20 +99,14 @@ void main(){
   else if (m2 == vec2(0.0)) rank = (m4.x > 1.5 ? 1.0 : 0.0) + (m4.y > 1.5 ? 2.0 : 0.0);
   else rank = 4.0 + A.w * 12.0;
   float th = rank + A.z * 0.5;
-  vec2 wp = (fine + vec2(A.x, A.y) * 0.9 + 0.05) * sFine;    // the root, jittered inside its fine cell
-  ivec2 ti = ivec2(mod(floor(wp), surfS));
-  vec4 T = floor(texelFetch(surf, ti, 0) * 255.0 + 0.5);
-  float type = mod(T.b, 16.0);
-  float d = length(wp - cameraPosition.xz);
   // density per 4x4 fine block by distance: dens0 at the feet, 4 at the first knee, 1 at the second, then the far ring complete
   float dens = d < ringR.x ? mix(dens0, 4.0, smoothstep(2.0, ringR.x, d)) : mix(4.0, 1.0, smoothstep(ringR.x, ringR.y, d));
   const float DM[7] = float[7](0.0, 1.0, 0.7, 0.45, 0.12, 0.22, 0.10);
   float dm = DM[int(type)] * (T.b > 63.5 ? 0.6 : 1.0);     // fewer blades where a plant block already stands
   float grow = clamp((dens * dm - th) * 2.0, 0.0, 1.0);     // grows out of the ground as the density reaches this blade
   float far = 1.0 - smoothstep(gR * 0.75, gR, d);           // the far edge shrinks into the ground
-  if (cheb < ring.w || cheb >= ring.z || type < 0.5 || grow <= 0.0 || far <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
-  float ty = T.r * 256.0 + T.g - 32768.0 + 1.0;             // the ground: the top face of the surface block
-  if (abs(ty - cameraPosition.y) > 48.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  if (grow <= 0.0 || far <= 0.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  vec4 B = hash42(hp + 57.31), C = hash42(hp + 113.7);
   // kind: 0 grass, 1 tall grass, 2 flower (one colour per patch), 3 herb; patches by block hash, flowers and tall grass on the
   // stable ranks so they never pop with distance; moss / snow / dirt keep short grass only
   vec2 blk = floor(wp);
@@ -87,10 +117,11 @@ void main(){
   else if (rich && rank < 3.5 && pat2 > 0.68 && B.x < 0.35) kind = 1.0;
   else if (type != 6.0 && rank < 3.5 && pat3 > 0.74 && B.x < 0.3) kind = 3.0;
   float flowerKind = floor(h21(floor(blk / 7.0) + 2.2) * 5.99);
-  // the blade: height, width, taper, lean, curve; short grass dominates, a few tall straws
-  float hb = B.y;
-  float hgt = kind == 0.0 ? 0.14 + 0.46 * hb * hb * (type == 2.0 || type == 6.0 ? 0.5 : 1.0) : kind == 1.0 ? 0.7 + 0.5 * hb : kind == 2.0 ? 0.32 + 0.28 * hb : 0.1 + 0.1 * hb;
-  float wid = kind == 0.0 ? 0.04 + 0.035 * B.z : kind == 1.0 ? 0.06 + 0.03 * B.z : kind == 2.0 ? 0.045 : 0.11 + 0.05 * B.z;
+  // the blade: height, width, taper, lean, curve; short grass dominates, a few tall straws; a little taller in the
+  // patches' own undulation so a meadow has soft hills of grass rather than a mown lawn
+  float hb = B.y, tuft = 0.75 + 0.5 * cfn(wp / 3.5 + 1.3);
+  float hgt = kind == 0.0 ? (0.14 + 0.46 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.5 : 1.0) : kind == 1.0 ? 0.7 + 0.5 * hb : kind == 2.0 ? 0.32 + 0.28 * hb : 0.1 + 0.1 * hb;
+  float wid = kind == 0.0 ? 0.012 + 0.018 * B.z : kind == 1.0 ? 0.02 + 0.02 * B.z : kind == 2.0 ? 0.018 : 0.08 + 0.04 * B.z;   // real blades are a few mm: 1-3 px at a step or two, never fur
   float leanA = B.w * 6.2832, leanL = (0.08 + 0.5 * C.x * C.x) * hgt, curve = 1.2 + 1.6 * C.y;
   float stiff = 0.25 + 0.75 * C.z, freq = 1.1 + 1.7 * C.w, phase = A.z * 6.2832;
   hgt *= grow * far;
@@ -99,9 +130,9 @@ void main(){
   float along = dot(wp, windDir);
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(wp, vec2(0.11, 0.07)) + time * 0.4));
   float g2 = sin(along * 1.1 - time * 3.7 + A.y * 2.0);
-  float gust = 0.5 + 0.35 * g1 + 0.15 * g2;
+  float gust = 0.45 + 0.45 * g1 + 0.2 * g2;      // visible waves rolling over the meadow, not a uniform lean
   float flutter = sin(time * freq * 6.2832 + phase) * 0.12 * windStr;
-  float amp = windStr * (0.6 * gust) * (1.0 - 0.65 * stiff) * hgt;
+  float amp = windStr * (0.85 * gust) * (1.0 - 0.65 * stiff) * hgt;
   vec2 wind = windDir * (amp + flutter * hgt) + vec2(-windDir.y, windDir.x) * (flutter * 0.4 * hgt);
   // pushers bend the blade away and flatten it
   vec2 pushOff = vec2(0.0); float squash = 1.0;
@@ -118,74 +149,112 @@ void main(){
   vec2 toCam = cameraPosition.xz - wp; float dist = max(length(toCam), 1e-3); toCam /= dist;
   vec3 right = vec3(-toCam.y, 0.0, toCam.x);
   float wk = wid * (1.0 - 0.85 * pow(t, 1.4));
-  if (kind == 2.0) wk = t > 0.78 ? 0.16 * (1.0 - (t - 0.78) * 2.0) : wid;         // the flower head
+  if (kind == 2.0) wk = t > 0.78 ? 0.11 * (1.0 - (t - 0.78) * 2.0) : wid;         // the flower head
   if (kind == 3.0) wk = wid * (1.0 - pow(t, 3.0));                                  // a rounded leaf
   wk = max(wk, dist * pxW * 0.9);
   vec3 pw = p + right * (position.x * wk);
-  vW = pw; vT = t;
+  vT = t;
   // colour: biome tint x ground type x the blade's own brightness and hue; flower heads keep their own colour
   vec3 tm = pow(texelFetch(tintMap, ivec2(mod(floor(wp.x), 1024.0), mod(floor(wp.y), 1024.0)), 0).rgb * 2.0, vec3(2.2));
   float dv = B.z - 0.5;
   vec3 col = typeTint[int(type)] * tm * (0.78 + 0.5 * B.y) * vec3(1.0 + dv * 0.28, 1.0, 1.0 - dv * 0.22);
+  // the meadow's own soft patches (value noise over 4-6 blocks): warmer and cooler, lighter and darker swathes, no per-blade speckle
+  float pt = cfn(wp / 6.0 + 7.7) * 2.0 - 1.0;
+  col *= vec3(1.0 + 0.1 * pt, 1.0 + 0.03 * pt, 1.0 - 0.1 * pt) * (0.9 + 0.2 * cfn(wp / 4.0 + 2.2));
   if (kind == 3.0) col *= vec3(0.75, 0.85, 0.8);
+  col *= mix(0.62, 1.0, smoothstep(0.0, 0.85, hb));   // the short blades stand in the shade of the tall ones: depth in the sward from above
   if (kind == 1.0) col *= vec3(1.08, 1.0, 0.9);
   float dry = (C.x > 0.82 && kind == 0.0) ? 1.0 : 0.0;
   vCol = col; vKind = vec2(kind + dry * 0.5, flowerKind);
+  // light, once per blade at its root (a blade is a few pixels: per-pixel light would only cost): sky light^2, the key
+  // light where the sky is open x the ground's contact shade x the Vibrant screen shadow x the cloud deck, torch light
   float sky = floor(T.a / 16.0) / 15.0, blkL = mod(T.a, 16.0) / 15.0, shade = floor(mod(T.b, 64.0) / 16.0) / 3.0;
-  vL = vec4(sky, blkL, shade, 1.0 - smoothstep(gR * 0.85, gR, d));
+  float d3 = distance(vec3(wp.x, ty, wp.y), cameraPosition);
+  float sunVis = smoothstep(0.8, 1.0, sky) * shade;
+  if (vibOn > 0.5 && d3 < 60.0) sunVis = mix(vibShadow(c0.xy / c0.w, d3), sunVis, smoothstep(48.0, 60.0, d3)) * smoothstep(0.05, 0.35, sky);
+  if (cshadow > 0.0 && keyDir.y > 0.05 && ty < cy && d3 < 160.0) sunVis *= 1.0 - cshadow * cloudCover(wp + keyDir.xz / keyDir.y * (cy - ty), ccover);
+  vLight = skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * sunVis + torchLight * vec3(1.0, 0.48, 0.15) * blkL * blkL + ambient;
+  // the key light through a translucent blade toward the sun: a warm rim (x t in the fragment, strongest at the tip)
+  float rim = 0.3 * sunVis * pow(max(dot(normalize(vec3(wp.x, ty, wp.y) - cameraPosition), keyDir), 0.0), 4.0);
+  vF = vec3(smoothstep(fogNear, fogFar, d3), 1.0 - smoothstep(gR * 0.85, gR, d), rim);
   gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
 }`;
 const FRAG = `
-uniform sampler2D cmask, shadowTex;
-uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight, fogColor; uniform float fogNear, fogFar, vibOn, shadowK; uniform vec2 shadowSize;
-uniform float cshadow, cdrift, ccover, cy, stormHere;
-varying vec3 vCol; varying vec4 vL; varying vec3 vW; varying float vT; varying vec2 vKind;
+uniform vec3 keyRad, fogColor;
+varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying float vT; varying vec2 vKind;
 ${TONE_GLSL}
-${CLOUD_FIELD}
 const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
-float vibShadow(float myDist){
-  vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
-  float acc = 0.0, wsum = 0.0;
-  for (int k = 0; k < 4; k++) {
-    vec2 o = vec2(float(k & 1), float(k >> 1));
-    vec4 s = texelFetch(shadowTex, ivec2(clamp(b + o, vec2(0.0), shadowSize - 1.0)), 0);
-    float d = (s.g + s.b / 255.0) * 1024.0;
-    float w = (o.x > 0.5 ? f.x : 1.0 - f.x) * (o.y > 0.5 ? f.y : 1.0 - f.y) * exp(-abs(d - myDist) * 4.0 / max(myDist * 0.02, 0.15));
-    acc += s.r * w; wsum += w;
-  }
-  return wsum > 1e-4 ? acc / wsum : 1.0;
-}
 const vec3 PETAL[6] = vec3[6](vec3(0.85, 0.85, 0.7), vec3(0.65, 0.05, 0.04), vec3(0.06, 0.15, 0.7), vec3(0.9, 0.62, 0.04), vec3(0.75, 0.15, 0.5), vec3(0.3, 0.1, 0.65));
 void main(){
-  if (bayer4(gl_FragCoord.xy) > vL.w) discard;                 // dithered far edge (pixel art)
+  if (bayer4(gl_FragCoord.xy) > vF.y) discard;                 // dithered far edge (pixel art)
   float kind = floor(vKind.x + 0.01), dry = fract(vKind.x) > 0.25 ? 1.0 : 0.0;
   // dark root, light tip; dry tips go straw; the flower head takes its petal colour
-  vec3 alb = vCol * mix(0.42, 1.18, vT);
+  vec3 alb = vCol * mix(0.34, 1.18, vT);
   if (dry > 0.5) alb = mix(alb, vec3(0.45, 0.38, 0.16) * 0.6, smoothstep(0.55, 1.0, vT));
   bool head = kind == 2.0 && vT > 0.78;
   if (head) alb = PETAL[int(vKind.y)] * (0.8 + 0.3 * vT);
-  float sky = vL.x, b = vL.y * vL.y;
-  float dist = distance(vW, cameraPosition);
-  float sunVis = smoothstep(0.8, 1.0, sky) * vL.z;
-  if (vibOn > 0.5 && dist < 60.0) sunVis = mix(vibShadow(dist), sunVis, smoothstep(48.0, 60.0, dist)) * smoothstep(0.05, 0.35, sky);
-  if (cshadow > 0.0 && keyDir.y > 0.05 && vW.y < cy && dist < 160.0) {   // the cloud cell above this blade along the sun
-    vec2 cp = vW.xz + keyDir.xz / keyDir.y * (cy - vW.y);
-    sunVis *= 1.0 - cshadow * cloudCover(cp, ccover);   // = world.js: soft shadows of the volumetric deck (sky.js CLOUD_FIELD cloudCover)
-  }
-  vec3 light = skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * sunVis + torchLight * vec3(1.0, 0.66, 0.42) * b + ambient;
-  // the key light through a translucent blade toward the sun: a warm rim
-  if (!head) light += keyRad * 0.3 * sunVis * pow(max(dot(normalize(vW - cameraPosition), keyDir), 0.0), 4.0) * vT;
-  vec3 c = alb * light;
-  float f = smoothstep(fogNear, fogFar, dist);
-  gl_FragColor = vec4(ewOut(mix(c, fogColor, f)), 1.0);
+  vec3 light = vLight;
+  if (!head) light += keyRad * vF.z * vT;
+  gl_FragColor = vec4(ewOut(mix(alb * light, fogColor, vF.x)), 1.0);
+}`;
+
+
+// Falling leaves (same particle approach: no CPU per leaf). One instance per world column within leafR of the camera; the
+// column's canopy texel (the lowest leaf block above its ground, the fall height, the light there) says whether a tree
+// stands over it. Each column drops a leaf on its own period (20-70 s, shorter in wind), falling ~1 block/s with the
+// wind's drift and a spiral flutter, tumbling as it falls, then lying on the ground for a moment and shrinking away.
+const LEAF_V = `
+uniform sampler2D cano, tintMap; uniform float surfS, time, windStr, leafR; uniform vec2 windDir;
+uniform vec3 skyLight, keyDir, keyRad, ambient; uniform float fogNear, fogFar;
+varying vec3 vCol; varying vec3 vLight; varying vec2 vQ; varying float vFog;
+vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
+void main(){
+  float id = float(gl_InstanceID), side = leafR * 2.0 + 1.0;
+  vec2 cell = floor(cameraPosition.xz) + vec2(mod(id, side), floor(id / side)) - leafR;
+  vec4 K = floor(texelFetch(cano, ivec2(mod(cell, surfS)), 0) * 255.0 + 0.5);
+  if (K.b < 0.5) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float ly = K.r * 256.0 + K.g - 32768.0, fall = K.b;
+  vec4 H = hash42(cell * 0.731 + 11.3), H2 = hash42(cell * 1.317 + 71.9);
+  float P = (20.0 + 50.0 * H.x) * (1.0 - 0.6 * clamp(windStr, 0.0, 1.0));
+  float D = max(1.5, fall * (0.8 + 0.4 * H2.x)), L = 2.5;
+  float tt = mod(time + H.y * P, P);
+  if (tt > D + L) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float f = min(tt / D, 1.0), ta = min(tt, D);
+  vec2 drift = windDir * windStr * 1.2 * ta * (0.5 + 0.5 * H.z) + vec2(sin(ta * 2.1 + H.w * 6.28), cos(ta * 1.7 + H.w * 4.0)) * 0.25 * f;
+  vec2 xz = cell + 0.5 + (H.zw - 0.5) * 0.8 + drift;
+  float y = ly - 0.05 - f * (fall - 0.06);
+  float size = (0.14 + 0.08 * H2.y) * (1.0 - smoothstep(D + L - 0.8, D + L, tt));
+  // tumbling while it falls (in the screen plane: it faces the camera), flat on the ground once landed
+  float a = ta * (2.0 + 2.0 * H2.z) * (H2.w > 0.5 ? 1.0 : -1.0);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]), up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  float lie = smoothstep(0.9, 1.0, f);
+  right = normalize(mix(right, vec3(1.0, 0.0, 0.0), lie)); up = normalize(mix(up, vec3(0.0, 0.0, 1.0), lie));
+  float cs = cos(a), sn = sin(a);
+  vec3 pw = vec3(xz.x, y, xz.y) + (right * cs - up * sn) * (position.x * size) + (right * sn + up * cs) * (position.y * size * 0.7);
+  vQ = position.xy;
+  vec3 tm = pow(texelFetch(tintMap, ivec2(mod(cell, 1024.0)), 0).rgb * 2.0, vec3(2.2));
+  vec3 leaf = mix(vec3(0.42, 0.56, 0.18), vec3(0.58, 0.34, 0.1), H2.x * H2.x) * (0.8 + 0.4 * H.y);
+  vCol = tm * leaf;
+  float sky = floor(K.a / 16.0) / 15.0;
+  vLight = skyLight * sky * sky + keyRad * 0.5 * max(keyDir.y, 0.15) * smoothstep(0.6, 1.0, sky) + ambient;
+  vFog = smoothstep(fogNear, fogFar, distance(pw, cameraPosition));
+  gl_Position = projectionMatrix * viewMatrix * vec4(pw, 1.0);
+}`;
+const LEAF_F = `
+uniform vec3 fogColor;
+varying vec3 vCol; varying vec3 vLight; varying vec2 vQ; varying float vFog;
+${TONE_GLSL}
+void main(){
+  if (length(vQ * vec2(1.0, 1.4)) > 0.5) discard;   // a leaf: an ellipse, a few pixels
+  gl_FragColor = vec4(ewOut(mix(vCol * vLight * (0.85 + 0.3 * (vQ.y + 0.5)), fogColor, vFog)), 1.0);
 }`;
 
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
 // (full: 16 = 256 blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window
 export const TIERS = {
-  full: { rings: [[1 / 16, 6, 3], [1 / 8, 14, 2], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192 },
-  some: { rings: [[1 / 8, 6, 3], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128 },
+  full: { rings: [[1 / 16, 6, 3], [1 / 8, 14, 2], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20 },
+  some: { rings: [[1 / 8, 6, 3], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12 },
   off: null,
 };
 export const defaultTier = (mobile) => (mobile ? 'some' : 'full');
@@ -230,16 +299,23 @@ export class GrassField {
       return { mesh, ring, K: 4 };
     });
     this.mesh = this.rings[0].mesh;   // visibility probe (grass.js, tests)
-    this.type = new Uint8Array(65536); this.refreshIds();
+    // falling leaves: one quad per column around the camera (see LEAF_V)
+    { const g = new THREE.InstancedBufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = 0;
+      this.u.cano = { value: null }; this.u.leafR = { value: 20 };
+      this.leafMesh = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: LEAF_V, fragmentShader: LEAF_F, side: THREE.DoubleSide }));
+      this.leafMesh.frustumCulled = false; this.leafMesh.renderOrder = 0.5; this.leafMesh.name = 'grassfield-leaves'; this.leafMesh.visible = false;
+      game.scene.add(this.leafMesh); }
+    this.type = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.refreshIds();
     this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
     this.sunGen = 0; this._sunDir = new THREE.Vector3(0, 1, 0); this.stamp = new Map();
     game.world.blockListeners?.push((x, y, z) => { const k = (x >> 4) + ',' + (z >> 4); if (this.owner.has(k)) this.dirty.add(k); });
   }
-  refreshIds() { this.type.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) this.type[BY_NAME[n]] = i; }); }
+  refreshIds() { this.type.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) this.type[BY_NAME[n]] = i; }); this.leaf.fill(0); BLOCKS.forEach((b, i) => { if (isLeaf(b)) this.leaf[i] = 1; }); }
   setTier(tier) {
     if (tier === this.tier) return;
     const T = TIERS[tier] || null; this.tier = T ? tier : 'off'; this.active = !!T;
-    if (!T) { for (const r of this.rings) { r.mesh.visible = false; r.mesh.geometry.instanceCount = 0; } this.stats.instances = 0; return; }
+    if (!T) { for (const r of this.rings) { r.mesh.visible = false; r.mesh.geometry.instanceCount = 0; } this.leafMesh.visible = false; this.leafMesh.geometry.instanceCount = 0; this.stats.instances = 0; return; }
     let total = 0, inner = 0;
     this.rings.forEach((r, i) => {
       const def = T.rings[i];
@@ -251,9 +327,12 @@ export class GrassField {
     this.u.ringR.value.set(T.rings[0][1], T.rings.length > 2 ? T.rings[1][1] : T.rings[0][1] + 8);
     this.u.sFine.value = T.rings[0][0]; this.u.dens0.value = T.D0; this.u.gR.value = T.R;
     this.stats.instances = total; this.R = T.R;
+    this.u.leafR.value = T.leafR; this.leafMesh.geometry.instanceCount = (T.leafR * 2 + 1) ** 2;
     if (this.S !== T.S) {
-      this.S = T.S; this.surfData = new Uint8Array(T.S * T.S * 4);
-      this.surf?.dispose?.();
+      this.S = T.S; this.surfData = new Uint8Array(T.S * T.S * 4); this.canoData = new Uint8Array(T.S * T.S * 4);
+      this.surf?.dispose?.(); this.cano?.dispose?.();
+      this.cano = new THREE.DataTexture(this.canoData, T.S, T.S, THREE.RGBAFormat, THREE.UnsignedByteType);
+      this.cano.magFilter = this.cano.minFilter = THREE.NearestFilter; this.cano.generateMipmaps = false; this.cano.needsUpdate = true; this.u.cano.value = this.cano;
       this.surf = new THREE.DataTexture(this.surfData, T.S, T.S, THREE.RGBAFormat, THREE.UnsignedByteType);
       this.surf.magFilter = this.surf.minFilter = THREE.NearestFilter; this.surf.generateMipmaps = false; this.surf.needsUpdate = true;
       this.u.surf.value = this.surf; this.u.surfS.value = T.S;
@@ -263,24 +342,27 @@ export class GrassField {
   // one chunk column into the surface window: the top ground block per (x, z) in the camera's height band
   scanColumn(cx, cz, py) {
     const w = this.game.world, c = w.chunks?.get?.(w.key(cx, cz)); if (!c || !c.secs) return false;
-    const S = this.S, D = this.surfData, TY = this.type, kd = this.game.world.uniforms.keyDir.value;
+    const S = this.S, D = this.surfData, C = this.canoData, TY = this.type, LF = this.leaf, kd = this.game.world.uniforms.keyDir.value;
     const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40;
     const cys = [...c.secs.keys()].filter((cy) => cy * 16 <= yTop && cy * 16 + 15 >= yBot).sort((a, b) => b - a);
     const col = (lx, lz) => {
-      // from the top down: the first solid cube with an open cell above it
-      let above = -2;   // the cell above the one being looked at: -2 unknown (the band starts here)
-      const open = (a) => a === 0 || (a > 0 && BLOCKS[a]?.shape === 'cross');
+      // from the top down: the first solid cube with an open cell above it; leaf blocks are passed through (grass grows under
+      // a tree) and the lowest one is remembered as the canopy over this column
+      let above = -2, leafY = -1;   // the cell above the one being looked at: -2 unknown (the band starts here)
+      const open = (a) => a === 0 || (a > 0 && (BLOCKS[a]?.shape === 'cross' || LF[a] === 1));
       for (const cy of cys) {
         const s = c.secs.get(cy);
         if (s.d === null) {   // a uniform section
           const id = s.id, def = BLOCKS[id];
-          if (id > 0 && def?.solid && def.shape === 'cube' && open(above) && cy * 16 + 15 <= yTop) return [cy * 16 + 15, id, above];
+          if (LF[id] === 1) leafY = cy * 16;
+          else if (id > 0 && def?.solid && def.shape === 'cube' && open(above) && cy * 16 + 15 <= yTop) return [cy * 16 + 15, id, above, leafY];
           above = id; continue;
         }
         const y0 = Math.min(cy * 16 + 15, yTop), y1 = Math.max(cy * 16, yBot);
         for (let y = y0; y >= y1; y--) {
           const id = s.get(lx + (lz << 4) + ((y & 15) << 8));
-          if (id > 0 && open(above)) { const def = BLOCKS[id]; if (def?.solid && def.shape === 'cube') return [y, id, above]; }
+          if (LF[id] === 1) leafY = y;
+          else if (id > 0 && open(above)) { const def = BLOCKS[id]; if (def?.solid && def.shape === 'cube') return [y, id, above, leafY]; }
           above = id;
         }
       }
@@ -289,11 +371,12 @@ export class GrassField {
     for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
       const x = cx * 16 + lx, z = cz * 16 + lz, o = (((z % S) + S) % S * S + ((x % S) + S) % S) * 4;
       const hit = col(lx, lz);
-      let ty = 0;
+      let ty = 0, fall = 0;
       if (hit) {
-        const [y, id, above] = hit; ty = TY[id];
+        const [y, id, above, leafY] = hit; ty = TY[id]; fall = leafY > y ? Math.min(255, leafY - y) : 0;
+        const v = (ty || fall) && w._light ? w._light(x, y + 1, z) : 0xF0, lit = v < 0 ? 0xF0 : v;
+        if (fall) { const ly = leafY + 32768; C[o] = (ly >> 8) & 255; C[o + 1] = ly & 255; C[o + 2] = fall; C[o + 3] = lit; }
         if (ty) {
-          const v = w._light ? w._light(x, y + 1, z) : 0xF0, lit = v < 0 ? 0xF0 : v;
           // contact shade: march 6 steps of 0.75 blocks toward the sun from just above the ground
           let shade = 3;
           if (kd.y > 0.05) for (let i = 1; i <= 6; i++) {
@@ -305,12 +388,13 @@ export class GrassField {
         }
       }
       if (!ty) { D[o] = 0; D[o + 1] = 0; D[o + 2] = 0; D[o + 3] = 0; }
+      if (!fall) { C[o] = 0; C[o + 1] = 0; C[o + 2] = 0; C[o + 3] = 0; }
     }
     return true;
   }
   clearSlot(cx, cz) {
-    const S = this.S, D = this.surfData;
-    for (let lz = 0; lz < 16; lz++) { const z = cz * 16 + lz, row = ((z % S) + S) % S * S; for (let lx = 0; lx < 16; lx++) { const o = (row + (((cx * 16 + lx) % S) + S) % S) * 4; D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 0; } }
+    const S = this.S, D = this.surfData, C = this.canoData;
+    for (let lz = 0; lz < 16; lz++) { const z = cz * 16 + lz, row = ((z % S) + S) % S * S; for (let lx = 0; lx < 16; lx++) { const o = (row + (((cx * 16 + lx) % S) + S) % S) * 4; D[o] = D[o + 1] = D[o + 2] = D[o + 3] = 0; C[o] = C[o + 1] = C[o + 2] = C[o + 3] = 0; } }
   }
   slotKey(cx, cz) { const n = this.S >> 4; return (((cx % n) + n) % n) + ',' + (((cz % n) + n) % n); }
   // pushers: the player and the nearest mobs bend the blades away
@@ -328,6 +412,7 @@ export class GrassField {
     const g = this.game, cam = g.camera, w = g.world;
     const on = this.active && g.playing && !g.player?.headInWater;
     for (const r of this.rings) r.mesh.visible = on && r.mesh.geometry.instanceCount > 0;
+    this.leafMesh.visible = on;
     if (!on) return;
     const t0 = performance.now();
     this.updatePushers();
@@ -345,7 +430,7 @@ export class GrassField {
       // slots in range that still hold another chunk: cleared now (no grass from far away), scanned below
       let cleared = false;
       for (const [cx, cz] of this.queue) { const sk = this.slotKey(cx, cz), k = cx + ',' + cz; if (this.owner.get(sk) !== k && this.owner.has(sk)) { this.clearSlot(cx, cz); this.owner.delete(sk); cleared = true; } }
-      if (cleared) this.surf.needsUpdate = true;
+      if (cleared) this.surf.needsUpdate = this.cano.needsUpdate = true;
       { const keep = new Set(this.owner.values()); for (const k of this.stamp.keys()) if (!keep.has(k)) this.stamp.delete(k); }
       this._py = cam.position.y;
     }
@@ -364,7 +449,7 @@ export class GrassField {
     if (done < per) {   // the sun moved since this column's scan: refresh one, nearest first
       for (const [cx, cz] of this.queue) { const k = cx + ',' + cz; if (this.owner.get(this.slotKey(cx, cz)) === k && (this.stamp.get(k) ?? -1) !== this.sunGen) { if (this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; } break; } }
     }
-    if (changed) this.surf.needsUpdate = true;
+    if (changed) this.surf.needsUpdate = this.cano.needsUpdate = true;
     this.stats.cols = this.owner.size;
     this.stats.scanMs = this.stats.scanMs * 0.9 + (performance.now() - t0) * 0.1;
   }

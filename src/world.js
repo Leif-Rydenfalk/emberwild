@@ -430,7 +430,19 @@ void main() {
   }
 #endif
   vec4 t = texture2D(atlas, uv);
-#ifdef LV
+#if defined(LV) && !defined(OPAQUE)
+  // leaves (foliage builder): ragged silhouettes. About half of a canopy's block corners are chipped (the corner is shared by
+  // its blocks, so every face meeting there loses the same Manhattan notch of 2..6 texels): a crown's outline is never a
+  // stack of cubes. Near, the notch is a real gap; far away the far-fill below closes it again (the mass stays).
+  if (tiled && (flags & 8) != 0 && t.a >= 0.3) {
+    vec2 fp = vec2(fract(dot(vP0, vec3(T1))), fract(dot(vP0, vec3(T2))));
+    ivec3 cw = ivec3(cellB) + ivec3(greaterThan(N, ivec3(0))) + (fp.x > 0.5 ? T1 : ivec3(0)) + (fp.y > 0.5 ? T2 : ivec3(0));
+    float ch = hf(cw, 0x51a7u);
+    if (ch < 0.5) {
+      vec2 tx = floor(fp * 16.0), dc = vec2(fp.x > 0.5 ? 15.0 - tx.x : tx.x, fp.y > 0.5 ? 15.0 - tx.y : tx.y);
+      if (dc.x + dc.y < 2.0 + ch * 9.0) t.a = 0.0;
+    }
+  }
   // fast leaves far away: canopies keep their mass (the atlas has no mipmaps, so far gaps flicker); holes fill
   // with the darkest leaf tone (tinted below like the leaf). Near: real alpha-tested gaps.
   // far-fill ramps in by distance with a 4x4 ordered dither (16 -> 48 blocks; everywhere when leaves are 'fast'), so a
@@ -468,11 +480,17 @@ void main() {
     }
   }
 #endif
+#ifndef OPAQUE
+  // The opaque material (define OPAQUE) compiles with no discard at all: its faces (cubes, solid boxes, lava) never have
+  // alpha below 1, and a shader that can discard disables early hidden-surface removal on tile GPUs (Apple M1), so every
+  // overdrawn layer ran this whole shader. Columns dithering in use the FADE twin (opaqueFade) for FADE_MS, then swap back.
   if (t.a < 0.08) discard;
+#endif
 #ifdef DEPTHONLY
   gl_FragColor = vec4((an > 1.5 && an < 2.5) ? 1.0 : 0.0, 0.0, 0.0, 1.0); return;   // Vibrant prepass: depth (real sway, leaf cutouts) + a water mask in R
 #endif
   // chunk hand-over from the LOD: a new column dithers in over fadeS (4x4 ordered dither, pixel-art)
+#ifdef FADE
   if (vBorn > 0.0) {
     float fa = (time - vBorn) / fadeS;
     if (fa < 1.0) {
@@ -482,7 +500,8 @@ void main() {
       if (fa < th) discard;
     }
   }
-#ifdef LV
+#endif
+#if defined(LV) && !defined(OPAQUE)
   if (grassR > 0.0 && !tiled && an > 0.001 && an < 1.5) {
     float tl = floor(vUv.x * cols) + floor((1.0 - vUv.y) * rows - 0.001) * cols;
     ivec2 TB = ivec2(int(mod(tl, 1024.0)), int(floor(tl / 1024.0)) * 8);
@@ -511,6 +530,12 @@ void main() {
     if (keep) t.a = 1.0;
     vec3 tm = kind == 1 || kind == 2 ? tintDef * texelFetch(tintMap, ivec2(mod(cellB.x, 1024.0), mod(cellB.z, 1024.0)), 0).rgb * 2.0 : kind == 3 ? tintDef : vec3(1.0);
     tm = pow(tm, vec3(2.2));   // tints are display-space ratios; the texture is linear here
+    // leaves (foliage builder): every tree its own tone. Value noise over ~5 blocks (a crown stays one tone, the next tree
+    // differs): warmer / yellower against cooler / bluer, a little lighter or darker; never a per-block speckle
+    if ((flags & 8) != 0) {
+      float hv = cfn(cellB.xz / 5.3 + cellB.y * 0.07 + 11.0) * 2.0 - 1.0;
+      tm *= vec3(1.0 + 0.16 * hv, 1.0 + 0.04 * hv, 1.0 - 0.14 * hv) * (0.9 + 0.18 * cfn(cellB.xz / 3.7 + cellB.y * 0.1 + 4.0));
+    }
     if (ovTile > 0.5) {
       // overlay over the (untinted) base: alpha > 200 = tinted grass, 44..96 = untinted shadow lip
       vec4 o = texture2D(atlas, atlasUV(ovTile, fo));
@@ -547,12 +572,18 @@ void main() {
     for (int i = 0; i < 32; i++) { if (float(i) >= pLightN) break; if (distance(pT, pLights[i].xyz) < pLights[i].w) { anyL = true; break; } }
     if (anyL) traced = vibLights(vFog);
   }
-  blk = mix(vec3(max(blk.r, max(blk.g, blk.b))), blk, 0.75);   // coloured light keeps its colour (lichen cyan, lava orange, torches warm)
+  // colour by temperature (light.js: torches ~1900 K amber, lanterns ~2500 K, lava deep orange), never by a
+  // per-channel curve: the grid carries perceptual (sRGB-like) levels, and the flood takes one level per step from
+  // every channel alike, so a torch's tail would starve to pure red. Every channel lost the same amount, so add it
+  // back toward a warm dim neutral (dim light desaturates in the eye), decode the chroma to linear (2.2), and put the
+  // falloff curve on the intensity only (a 3.4 power on the channels pushed every warm light to red: Leif 2026-11-29)
   float bmax = max(blk.r, max(blk.g, blk.b));
+  vec3 chroma = blk + (1.0 - bmax) * 0.6 * vec3(1.0, 0.9, 0.78);
+  chroma = pow(chroma / max(chroma.r, max(chroma.g, chroma.b)), vec3(2.2));
   // inverse-square-like falloff; faint levels (glowing plants, a torch's far tail) keep a soft tinted pool
   // ominous caves (Leif): small warm pools that fall off fast - bright within ~5-7 blocks of a torch, near-black by
   // ~10 (light levels for spawning are untouched; this is only the shading curve); faint glowing plants keep a pool
-  blk = mix(pow(blk, vec3(3.4)), blk * 0.3, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight * 0.5);
+  blk = chroma * mix(pow(bmax, 3.4), bmax * 0.3, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight * 0.5);
 #ifdef MOBILE
   vec3 bl = torchLight * blk;
 #else
@@ -576,7 +607,10 @@ void main() {
     sunVis *= 1.0 - cshadow * cloudCover(cp, ccover);   // the live weather field (sky.js CLOUD_FIELD): soft-edged shadows of the volumetric deck
   }
 #ifdef LV
-  if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
+  if ((flags & 8) != 0) {   // leaves: sun filters through the canopy, no solid shadow; crown shading: the covered inside and underside of a crown go darker (foliage builder)
+    if (!vib) sunVis = smoothstep(0.35, 1.0, skyL);
+    t.rgb *= mix(0.66, 1.0, smoothstep(0.15, 0.95, skyL));
+  }
 #endif
   vec3 giM = vib && giOn > 0.5 && !(an > 1.5 && an < 2.5) ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
@@ -757,7 +791,14 @@ const OVERLAY_BASE = { grass_side: 'dirt' };
 // backup encoding lives in src/backupcodec.js (shared with src/backupworker.js)
 export { encodeBackup, decodeBackup } from './backupcodec.js';
 import { encodeBackup } from './backupcodec.js';
-const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3();
+const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3(), _v3 = new THREE.Vector3();
+// a chunk mesh's material: a plain material, or a one-element array while the cull hides some of its sections (three draws
+// geometry.groups only for a material array)
+const matOf = (mesh) => Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+const setMat = (mesh, mat) => { if (Array.isArray(mesh.material)) mesh.material[0] = mat; else mesh.material = mat; };
+// section faces (worker.js FACES order) and the 15 face-pair bits of the worker's connectivity (sectionConn)
+const CULL_DIR = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], CULL_PAIR = new Int8Array(36);
+{ let k = 0; for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) { CULL_PAIR[a * 6 + b] = k; CULL_PAIR[b * 6 + a] = k; k++; } }
 
 export class World {
   constructor(game) {
@@ -790,9 +831,11 @@ export class World {
     // 12+: 6; fewer: cores - 2. Each worker holds 230-300 MB, so fewer workers also cut memory (Leif's M1:
     // 23 ms per section under contention vs 2 ms alone). ?workers=N overrides.
     const cores = navigator.hardwareConcurrency || 4, qw = +(globalThis.location?.search?.match?.(/[?&]workers=(\d+)/)?.[1] || 0);
-    // Leif 2026-11-29: chunk generation must keep up: every core but one (8-core M1: 7), at most 8; the workers' byte caps
-    // shrink with their number so all of them together stay near 1 GB (init maxBytes)
-    const n = qw || game.mobile?.workers || Math.max(1, Math.min(8, cores - 1));   // mobile: 2-3
+    // more workers where there are cores to spare (8-core M1: 5, was 4; 12+: up to 8). Not cores - 1: oversubscribed
+    // workers got slower in total (fly bench, same load: 7 workers meshed 24 sections/s, 4 workers 48) because every
+    // worker plans the same regions and they fight the main thread; revisit once worldgen shares region planning.
+    // The workers' byte caps shrink with their number so together they stay near 1 GB (init maxBytes)
+    const n = qw || game.mobile?.workers || (cores >= 12 ? Math.min(8, cores - 2) : cores >= 8 ? cores - 3 : Math.max(1, cores - 2));   // mobile: 2-3
     this.workers = [];
     // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
     this.wasmModule = null;
@@ -842,7 +885,7 @@ export class World {
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.3, 2.05, 1.7) },   // HDR: torch radiance at the source (warm from the light colours)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
-      heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.68, 0.38) },
+      heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.61, 0.2) },   // = light.js K_TORCH (perceptual; the shader decodes it with the grid light)
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
@@ -862,18 +905,24 @@ export class World {
     // on by default since v0.53: one ~1 ms section re-mesh (editmesh.js meshSections, volume-lit like the worker's), not
     // the old every-touched-section path that stuttered mining on the M1; ?instant=0 turns it off
     this.instantEdits = q?.get('instant') !== '0';
+    // visibility culling (cull()): sections no line of sight can reach through air are not drawn; ?cull=0 turns it off
+    this.cullOn = q?.get('cull') !== '0';
     this.lv = null;
     const mob = this.game.mobile ? { MOBILE: '' } : null;   // mobile: cheaper fragment path (see #ifndef MOBILE in FRAG)
     const mk = (o) => { const m = new THREE.ShaderMaterial(Object.assign({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG }, o)); if (mob) m.defines = Object.assign({}, m.defines, mob); return m; };
     this.mats = {
-      opaque: mk(this.lvOn ? { defines: { LV: '' } } : {}),
-      cutout: mk(Object.assign({ side: THREE.DoubleSide }, this.lvOn ? { defines: { LV: '' } } : {})),
+      // opaque: no discard in the shader (OPAQUE), so tile GPUs resolve visibility before shading. A group whose columns
+      // are still dithering in draws its opaque buffer with opaqueFade (FADE: the dither discard) and swaps back after FADE_MS
+      opaque: mk({ defines: Object.assign({ OPAQUE: '' }, this.lvOn ? { LV: '' } : {}) }),
+      opaqueFade: mk({ defines: Object.assign({ FADE: '' }, this.lvOn ? { LV: '' } : {}) }),
+      cutout: mk(Object.assign({ side: THREE.DoubleSide, defines: Object.assign({ FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
       // translucent, split by the water builder: 'water' writes depth (water is a surface: what is behind it is hidden,
       // what is in front blends over it, in any draw order), 'trans' (glass, portals, ice) blends without depth after it.
       // A group buffer that holds only water draws with 'water', only glass with 'trans', both with both (meshFor).
-      trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '' }, this.lvOn ? { LV: '' } : {}) })),
-      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ WATERONLY: '' }, this.lvOn ? { LV: '' } : {}) })),
+      trans: mk(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ NOWATER: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
+      water: mk(Object.assign({ transparent: true, depthWrite: true, side: THREE.DoubleSide, uniforms: Object.assign({}, this.uniforms, { alphaMul: { value: 1 } }), defines: Object.assign({ WATERONLY: '', FADE: '' }, this.lvOn ? { LV: '' } : {}) })),
     };
+    this.fading = [];   // [{ grp, until }]: groups drawn with opaqueFade until their columns' dither-in is over (pump swaps them to opaque)
     this.group = new THREE.Group();
     this.scene.add(this.group);
     this.blockListeners = [];
@@ -990,7 +1039,7 @@ export class World {
     const gcOff = /[?&]gencache=0/.test(globalThis.location?.search || '');
     // keyed by build too: worldgen changes ship without a GEN_VERSION bump, and a stale cache would hide them
     const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
-    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: /[?&]gencore=1(&|$)/.test(globalThis.location?.search || '') || this.game.settings?.gencore === true, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
     this._replay.clear();
     this.worker.postMessage(this._initMsg);
   }
@@ -1000,10 +1049,12 @@ export class World {
   // owns a slot while it is shown. Grows (doubling D) when full; then every column re-sends volumes.
   lvAtlas(depth) {
     const SX = 32, SY = 16, W = SX * 20, H = SY * 20, D = depth * 20;
-    const tex = new THREE.Data3DTexture(new Uint8Array(W * H * D * 4), W, H, D);
+    // allocated on the GPU only (texStorage3D, zero-initialised by WebGL): no CPU zero buffer and no upload. Growing the atlas
+    // 1024 -> 2048 slots used to build and upload a 64 MB array in the frame (swapVolMs 131 ms on Leif's M1)
+    const tex = new THREE.Data3DTexture(null, W, H, D);
     tex.format = THREE.RGBAFormat; tex.type = THREE.UnsignedByteType;
     tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.unpackAlignment = 1; tex.generateMipmaps = false;
-    tex.onUpdate = () => { tex.image.data = null; };   // the GPU holds it; drop the zero-filled CPU copy
+    tex.source.dataReady = false;   // three r170: texStorage3D only, no texSubImage3D of image.data
     tex.needsUpdate = true;
     const old = this.lv;
     const staging = old?.staging || new THREE.Data3DTexture(new Uint8Array(8000 * 4), 20, 20, 20);
@@ -1014,8 +1065,11 @@ export class World {
       this.stats.lvGrow = (this.stats.lvGrow || 0) + 1;
       // grow in place: copy every slot to the new (deeper) texture on the GPU, so slots stay valid and
       // nothing flashes black while volumes would otherwise be re-sent
-      if (!this.lvCopy(old.tex, tex, W, H, old.depth * 20)) {
+      if (this.lvCopy(old.tex, tex, W, H, old.depth * 20)) {
+        if (this.volQ) for (const e of this.volQ.values()) e.lv = this.lv;   // slots survived the copy: paced volumes still land (they were dropped: stale light after a growth)
+      } else {
         this.stats.lvCopyFail = (this.stats.lvCopyFail || 0) + 1;
+        this.volQ?.clear(); this.standIn.clear(); if (this.lv.filled) this.lv.filled.clear();
         for (const c of this.cols.values()) { c.slots.clear(); c.needVol.clear(); }
         this.lv.next = 0; this.lv.free = [];
         for (const c of this.chunks.values()) if (c.sent.length) this.job(c, 0, { force: true, vol: c.sent });
@@ -1096,7 +1150,7 @@ export class World {
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
-    this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.standIn.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.fading.length = 0; this.standIn.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this.deferred.clear();
     this.worker.postMessage({ t: 'dim', dim });
     this.editTops.clear();
@@ -1142,13 +1196,19 @@ export class World {
   }
   // every second: free jobs nobody will answer (worker silent, or a reply lost), replace silent workers
   watchdog(now = performance.now()) {
-    if (now - (this._wdT || 0) < 1000) return; this._wdT = now;
+    if (now - (this._wdT || 0) < 1000) return;
+    // the frame loop was away (tab hidden, the page frozen, a long stall): that time does not count against the jobs out,
+    // or every one of them "expired" on resume and the whole near ring was asked for again (a burst of re-merges and
+    // geometry swaps right when the player comes back, on top of the replies that were waiting in the inbox)
+    const gap = this._wdT ? now - this._wdT : 0;
+    if (gap > 5000) { for (const o of this.out.values()) o.t += gap - 1000; this.stats.wdGaps = (this.stats.wdGaps || 0) + 1; }
+    this._wdT = now;
     const s = this.stats;
     for (const [id, o] of this.out) {
       const age = now - o.t, quiet = now - (o.w._heard || 0) > 15000;
       if (age < 20000 || (!quiet && age < 60000)) continue;   // a busy worker that still talks gets a minute
       this.out.delete(id); s.inflight = Math.max(0, s.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
-      const c = this.cols.get(o.k); if (c) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
+      const c = this.cols.get(o.k); if (c && (!o.c || o.c === c)) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
       s.expired = (s.expired || 0) + 1;
     }
     for (const w of [...this.workers]) {
@@ -1299,7 +1359,7 @@ export class World {
   collapse(grp, key) {
     const r = grp.secr?.[key]; if (!r) return;
     for (const mesh of grp.meshes) {
-      const part = mesh.material === this.mats.opaque ? 'opaque' : mesh.material === this.mats.cutout ? 'cutout' : 'trans', rr = r[part];
+      const part = mesh.userData.part || 'trans', rr = r[part];
       if (!rr) continue;
       const a = mesh.geometry.attributes.position;
       a.array.fill(0, rr[0] * 3, (rr[0] + rr[1]) * 3);
@@ -1360,7 +1420,7 @@ export class World {
     // swap in the same frame: the new override goes in before the old one (or the group's range) goes out
     for (const m of meshes) this.group.add(m);
     this.dropOverride(key);
-    this.overrides.set(key, { meshes, seq: this.editSeq, gk });
+    this.overrides.set(key, { meshes, seq: this.editSeq, gk, key });
     const grp = this.groups.get(gk); if (grp) this.collapse(grp, key);
     this.stats.instantMs = performance.now() - t0;
   }
@@ -1469,7 +1529,7 @@ export class World {
   lostWorker(w) {
     for (const [id, o] of this.out) if (o.w === w) {
       this.out.delete(id); this.stats.inflight = Math.max(0, this.stats.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
-      const c = this.cols.get(o.k); if (c) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
+      const c = this.cols.get(o.k); if (c && (!o.c || o.c === c)) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
     }
   }
   freeSlots(c) { for (const s of c.slots.values()) this.lvFree(s); c.slots.clear(); c.needVol.clear(); }
@@ -1522,11 +1582,18 @@ export class World {
     if (!urgent && full) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
     if (c.defer) { for (const s of c.defer.remesh) remesh = [...remesh, s]; for (const s of c.defer.geo) geo = [...geo, s]; c.defer = null; this.deferred.delete(c); }
     const id = ++this._jid, w = this.jobWorker(c.cx, c.cz);
-    this.out.set(id, { k: this.key(c.cx, c.cz), w, t: performance.now(), u: urgent });
+    this.out.set(id, { k: this.key(c.cx, c.cz), c, w, t: performance.now(), u: urgent });
     if (urgent) this._urgentOut = (this._urgentOut || 0) + 1;
     this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
     w.postMessage({ t: 'load', id, dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, data, remesh, geo, force, vol, tint, es: this.editSeq });
+  }
+  // a volume-only request for a ready column (sections drawn with a stand-in light volume), at most one every 2 s per column
+  volAsk(c, p) {
+    const now = performance.now();
+    if (c.volAskT && now - c.volAskT < 2000) return false;
+    c.volAskT = now;
+    return this.job(c, p, {});
   }
   // upload finished meshes until the frame budget is spent (keeps frames smooth while the world streams in)
   // While loading (frozen) the caller passes a big budget; in play the budget is at most 2 ms, 1 ms
@@ -1566,11 +1633,21 @@ export class World {
       const s = this.stats;
       if (m.t === 'skip' || m.t === 'mesh') {
         const c = m.dim === this.dim && this.cols.get(this.key(m.cx, m.cz));
-        // only an outstanding id frees a slot (a reply from before a realm change or a lost worker counts once)
+        // only an outstanding id frees a slot (a reply from before a realm change or a lost worker counts once); the job's
+        // own column object is the one whose count drops: a column evicted and asked for again meanwhile is a new object,
+        // and its reply used to zero the new column's count while its real job was still out (a second job, more churn)
         const o = m.id !== undefined ? this.out.get(m.id) : null;
-        if (m.id === undefined || this.out.delete(m.id)) { s.inflight = Math.max(0, s.inflight - 1); if (c) c.jobs = Math.max(0, c.jobs - 1); if (o?.u) this._urgentOut = Math.max(0, this._urgentOut - 1); }
+        if (m.id === undefined || this.out.delete(m.id)) {
+          s.inflight = Math.max(0, s.inflight - 1); if (o?.u) this._urgentOut = Math.max(0, this._urgentOut - 1);
+          if (o?.c) { if (o.c === c) o.c.jobs = Math.max(0, o.c.jobs - 1); else if (c) s.staleCol = (s.staleCol || 0) + 1; }
+          else if (c) c.jobs = Math.max(0, c.jobs - 1);
+        }
         if (m.failed && c) { c.sig = ''; c.retryAt = performance.now() + 5000; }   // the worker gave up after its retries: ask again later
-        if (m.t === 'skip' && c && c.ready && !c.jobs && c.needVol.size) this.job(c, 1, {});
+        // a skip for a column still owed volumes: ask once more, but not for a skip that merged into a pending job (that job
+        // carries the request; re-asking on every such skip ping-ponged a message per frame) and at most every 2 s per column
+        if (m.t === 'skip' && !m.merged && c && c.ready && !c.jobs && c.needVol.size) this.volAsk(c, 1);
+        // a reply from before a realm change or world reload (gen): its geometry belongs to another world; the id was freed above
+        if (m.gen !== undefined && m.gen !== this.gen) { s.staleGen = (s.staleGen || 0) + 1; continue; }
       }
       if (m.t !== 'mesh') continue;
       s.meshed++;
@@ -1582,10 +1659,18 @@ export class World {
     }
     // geometry swaps: at most one 2x2 group per frame in play (each is a GPU upload at render time);
     // everything while loading. Urgent edits were swapped at once in onMsg.
+    // the nearest group first, and the groups right around the player always (the near ring never lags behind far ones)
+    // columns done dithering in: their group's opaque buffer goes back to the discard-free material (same geometry, no upload)
+    while (this.fading.length && this.fading[0].until <= t0) { const { grp } = this.fading.shift(); for (const mesh of grp.meshes) if (matOf(mesh) === this.mats.opaqueFade) setMat(mesh, this.mats.opaque); }
     let swaps = 0;
-    for (const [gk, e] of this.swapQ) {
-      if (!loading && (swaps >= 1 || performance.now() - t0 > budget)) break;
-      this.swapQ.delete(gk); this.doSwap(e); swaps++;
+    if (loading) { for (const [gk, e] of this.swapQ) { this.swapQ.delete(gk); this.doSwap(e); swaps++; } }
+    else if (this.swapQ.size) {
+      const pp = this.game.player?.pos, pgx = pp ? Math.floor(pp.x / 32) : 0, pgz = pp ? Math.floor(pp.z / 32) : 0;
+      const order = [...this.swapQ].map(([gk, e]) => [gk, e, (e.m.gx - pgx) ** 2 + (e.m.gz - pgz) ** 2]).sort((a, b) => a[2] - b[2]);
+      for (const [gk, e, d2] of order) {
+        if (d2 > 2 && (swaps >= 1 || performance.now() - t0 > budget)) break;
+        this.swapQ.delete(gk); this.doSwap(e); swaps++;
+      }
     }
     // paced light-volume updates (doSwap queues them): up to ~1.5 ms or 16 slots a frame, all while loading
     if (this.volQ?.size) {
@@ -1596,9 +1681,79 @@ export class World {
       }
       s0.volQ = this.volQ.size;
     }
+    this.cull(performance.now());
     const ms = performance.now() - t0;
     s0.pumpMs = ms; s0.pumpBytes = this._bytes;
     if (!loading) { (this.pumpLog ||= []).push(ms); if (this.pumpLog.length > 1200) this.pumpLog.splice(0, 600); }
+  }
+  // ---------- visibility culling ----------
+  // Which sections can be seen at all: a flood from the camera's section through section faces that the workers found
+  // joined by air (sectionConn), inside the frustum and the loaded ring. Sections the flood never reaches (caves under
+  // the ground you stand on, the surface over the cave you are in) are left out of their group's draw groups: fewer
+  // fragments and vertices, nothing visible changes. Unknown connectivity (a section not meshed yet) counts as open,
+  // so a mistake can only draw too much, never a hole. Runs when the camera changes section or turns, else 4x a second.
+  cull(now = performance.now()) {
+    const cam = this.game.camera;
+    if (!this.cullOn || !cam || this.game.player?.frozen) return;
+    cam.getWorldPosition(_v3);
+    const cx = Math.floor(_v3.x / 16), cy = Math.floor(_v3.y / 16), cz = Math.floor(_v3.z / 16);
+    const key = cx + ',' + cy + ',' + cz + '|' + Math.round((this.game.player?.yaw || 0) * 20) + ',' + Math.round((this.game.player?.pitch || 0) * 20);
+    if (key === this._cullKey && now - (this._cullT || 0) < 250) return;
+    if (now - (this._cullT || 0) < 60) return;   // never more than ~16 times a second even while turning
+    this._cullKey = key; this._cullT = now;
+    const t0 = now;
+    _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4);
+    // the drawn vertical range over all columns (the flood walks air sections above the ground too, but not the whole sky)
+    let y0 = Infinity, y1 = -Infinity; const R = Math.min(31, this.rd + 3);
+    for (const c of this.cols.values()) if (c.sent.length) { y0 = Math.min(y0, c.sent[0]); y1 = Math.max(y1, c.sent[c.sent.length - 1]); }
+    if (y0 === Infinity) return;
+    y0 = Math.max(cy - 120, Math.min(y0, cy) - 1); y1 = Math.min(y0 + 254, Math.max(y1, cy) + 1);
+    const vis = new Set(), seen = new Uint8Array(64 * 64 * 256 * 7);   // vis: 'cx,cz,cy' reached; seen: node (relative to the camera) + face it was entered through
+    const nodeKey = (x, y, z, f) => (((x - cx + 32) * 64 + (z - cz + 32)) * 256 + (y - y0)) * 7 + f;
+    const q = [cx, cy, cz, 6]; let qi = 0;   // flat queue: x, y, z, entered face (6 = the start: every exit open)
+    vis.add(cx + ',' + cz + ',' + cy); seen[nodeKey(cx, cy, cz, 6)] = 1;
+    while (qi < q.length) {
+      const x = q[qi++], y = q[qi++], z = q[qi++], ef = q[qi++];
+      const c = this.cols.get(x + ',' + z), conn = c?.conn?.get(y) ?? 0x7fff;
+      for (let f = 0; f < 6; f++) {
+        if (ef !== 6 && (f === ef || !(conn & (1 << CULL_PAIR[ef * 6 + f])))) continue;
+        const d = CULL_DIR[f], nx = x + d[0], ny = y + d[1], nz = z + d[2];
+        if (ny < y0 || ny > y1 || Math.abs(nx - cx) > R || Math.abs(nz - cz) > R) continue;
+        const nf = f ^ 1, sk = nodeKey(nx, ny, nz, nf);   // entered through the opposite face
+        if (seen[sk]) continue; seen[sk] = 1;
+        if (Math.abs(nx - cx) > 1 || Math.abs(ny - cy) > 1 || Math.abs(nz - cz) > 1) {   // the 27 around the camera are always in
+          _box.min.set(nx * 16, ny * 16, nz * 16); _box.max.set(nx * 16 + 16, ny * 16 + 16, nz * 16 + 16);
+          if (!_frustum.intersectsBox(_box)) continue;
+        }
+        vis.add(nx + ',' + nz + ',' + ny); q.push(nx, ny, nz, nf);
+      }
+    }
+    this.vis = vis;
+    // apply: per group buffer, draw groups over the visible section runs (one run = the whole buffer: plain material, no groups)
+    let hidden = 0;
+    for (const grp of this.groups.values()) {
+      if (!grp.ranges) continue;
+      let sig = '';
+      for (const sk in grp.secr) if (!vis.has(sk)) { sig += sk + ';'; hidden++; }
+      if (sig === grp.cullSig) continue;
+      grp.cullSig = sig;
+      for (const mesh of grp.meshes) {
+        const part = mesh.userData.part, ranges = grp.ranges[part] || [], g = mesh.geometry;
+        g.clearGroups();
+        if (!sig) { if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
+        let runStart = -1, runEnd = 0, any = false;
+        for (const [sk, start, count] of ranges) {
+          if (!vis.has(sk)) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
+          if (runStart < 0) runStart = start; else if (start !== runEnd) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = start; }
+          runEnd = start + count; any = true;
+        }
+        if (runStart >= 0) g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0);
+        if (!any) g.addGroup(0, 0, 0);   // nothing of this buffer is visible: an empty group (the mesh stays, no draw)
+        if (!Array.isArray(mesh.material)) mesh.material = [mesh.material];
+      }
+    }
+    for (const ov of this.overrides.values()) { const v = vis.has(ov.key); for (const m of ov.meshes) m.visible = v; }
+    this.stats.culled = hidden; this.stats.cullMs = Math.max(this.stats.cullMs || 0, performance.now() - t0); this.stats.cullNodes = vis.size;
   }
   indexFor(quads) {
     if (!this.quadIndex || this.quadIndex.count < quads * 6) {
@@ -1615,10 +1770,21 @@ export class World {
     const k = this.key(m.cx, m.cz);
     const c = this.cols.get(k);
     if (!c) return;
-    // block data always lands, whatever happens to this message's geometry (a newer group message may replace it)
-    if (m.data) { for (const cy in m.data) if (c.want.has(+cy)) { c.secs.set(+cy, Section.fromMsg(m.data[cy])); this.stats.sections++; } c.gotData = true; }
+    // block data always lands, whatever happens to this message's geometry (a newer group message may replace it).
+    // The player's edits go on top again: the worker may have built this data before it received an edit made after
+    // the request went out (the dug block came back as a solid in main's copy: physics and raycasts against a phantom)
+    if (m.data) {
+      for (const cy in m.data) if (c.want.has(+cy)) {
+        const sec = Section.fromMsg(m.data[cy]), ed = this.modified.get(this.dim + '|' + secKey(m.cx, +cy, m.cz));
+        if (ed instanceof Map) for (const [i, id] of ed) sec.set(i, id);
+        if (!c.secs.has(+cy)) this.stats.sections++;
+        c.secs.set(+cy, sec);
+      }
+      c.gotData = true;
+    }
     if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
+    if (m.conn) for (const [vx, vz, cy, bits] of m.conn) { const mc = vx === m.cx && vz === m.cz ? c : this.cols.get(this.key(vx, vz)); mc?.conn?.set(cy, bits); }   // face connectivity (cull)
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
       this.stats.editMs = t - c.editT; this.stats.editMsMax = Math.max(this.stats.editMsMax || 0, this.stats.editMs);
@@ -1633,7 +1799,12 @@ export class World {
     if (m.urgent) this.doSwap(e); else this.swapQ.set(gk, e);
   }
   doSwap({ m, c, vols }) {
-    if (m.dim !== this.dim || !this.cols.has(this.key(m.cx, m.cz))) return;
+    if (m.dim !== this.dim || !this.cols.has(this.key(m.cx, m.cz))) {
+      // the message's column left the ring while its swap waited: its group members that have blocks but no mesh yet would
+      // otherwise sit unready with a matching sig and no job (a hole until the player moves): ask for them again
+      if (m.dim === this.dim) for (const [mx, mz] of (m.members || [])) { const mc = this.cols.get(this.key(mx, mz)); if (mc && !mc.ready && !mc.jobs) mc.sig = ''; }
+      return;
+    }
     const t0 = performance.now();
     const gk = m.gx + ',' + m.gz;
     // a column becomes ready (LOD hides its tile) in the same frame its geometry appears: no holes
@@ -1673,6 +1844,9 @@ export class World {
           a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
+      // an instant-edit override newer than this mesh stays on top (below) and keeps its slot: freeing it here let another
+      // section take the slot and the override drew with that section's light until the edit's own re-mesh landed
+      for (const ov of this.overrides.values()) if (ov.gk === gk && ov.seq > (m.es ?? -1)) { const [ox, oz, oy] = ov.key.split(',').map(Number); const mc = this.cols.get(this.key(ox, oz)); if (mc && keep.has(mc)) keep.get(mc).add(oy); }
       for (const [mc, cys] of keep) for (const [cy, slot] of [...mc.slots]) if (!cys.has(cy)) { this.lvFree(slot); mc.slots.delete(cy); mc.needVol.delete(cy); }
     }
     for (const k in vols) {   // 'cx,cz,cy' (any column of the group)
@@ -1706,20 +1880,22 @@ export class World {
       if (p.wf) g.setAttribute('wf', new THREE.BufferAttribute(p.wf, 2, false));
       // dither-in clock per column (seconds); columns that finished fading draw plainly
       const born = new Float32Array(p.v), now = performance.now();
-      for (const [rx, rz, , start, count] of p.secr || []) { const fc = this.cols.get(this.key(rx, rz)); if (fc?.fadeT && now - fc.fadeT < 2000) born.fill(fc.fadeT / 1000, start, start + count); }
+      let fadeEnd = 0;   // ms: when the last dithering column of this buffer is fully in (0 = none fading)
+      for (const [rx, rz, , start, count] of p.secr || []) { const fc = this.cols.get(this.key(rx, rz)); if (fc?.fadeT && now - fc.fadeT < FADE_MS) { born.fill(fc.fadeT / 1000, start, start + count); fadeEnd = Math.max(fadeEnd, fc.fadeT + FADE_MS); } }
       g.setAttribute('born', new THREE.BufferAttribute(born, 1));
       g.setIndex(this.indexFor(p.v / 4));
       g.setDrawRange(0, (p.v / 4) * 6);
       g.boundingSphere = new THREE.Sphere(new THREE.Vector3(16, (m.y0 + m.y1) / 2 - m.baseY, 16), Math.sqrt(512 + hy * hy) + 1);
-      for (const mesh of this.meshesFor(g, part, p)) {   // trans: water (depth) and/or glass (blend) meshes on one geometry
+      if (fadeEnd && part === 'opaque') this.fading.push({ grp, until: fadeEnd + 100 });
+      for (const mesh of this.meshesFor(g, part, p, fadeEnd > 0)) {   // trans: water (depth) and/or glass (blend) meshes on one geometry
         mesh.position.set(m.gx * 2 * CW, m.baseY, m.gz * 2 * CW);
         mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         this.group.add(mesh); grp.meshes.push(mesh);
       }
     }
     // section ranges for instant edits; overrides older than this re-mesh go, newer ones stay on top
-    grp.secr = {};
-    for (const part of ['opaque', 'cutout', 'trans']) for (const [rx, rz, cy, start, count] of m.mesh[part]?.secr || []) (grp.secr[rx + ',' + rz + ',' + cy] ||= {})[part] = [start, count];
+    grp.secr = {}; grp.ranges = {}; grp.cullSig = null;   // ranges: per part, in buffer order (cull builds draw groups from them)
+    for (const part of ['opaque', 'cutout', 'trans']) for (const [rx, rz, cy, start, count] of m.mesh[part]?.secr || []) { const sk = rx + ',' + rz + ',' + cy; (grp.secr[sk] ||= {})[part] = [start, count]; (grp.ranges[part] ||= []).push([sk, start, count]); }
     for (const [k, ov] of [...this.overrides]) {
       if (ov.gk !== gk) continue;
       if (ov.seq <= (m.es ?? -1)) this.dropOverride(k); else this.collapse(grp, k);
@@ -1806,7 +1982,7 @@ export class World {
       if (d2 > rd * rd + 1) continue;
       const cx = pcx + dx, cz = pcz + dz, k = this.key(cx, cz);
       let c = this.cols.get(k);
-      if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
       // wanted sections: vertical window around the player + the surface band
       const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
       const want = new Set();
@@ -1818,7 +1994,7 @@ export class World {
       if (b) for (let cy = b[0]; cy <= b[1]; cy++) want.add(cy);
       const list = [...want].sort((a, b2) => a - b2), sig = list.join();
       if (c.retryAt && performance.now() < c.retryAt) continue;
-      if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.job(c, d2 + 1, {}); continue; }   // volumes still owed
+      if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.volAsk(c, d2 + 1); continue; }   // volumes still owed
       if (sig === c.sig || c.jobs) continue;
       let vis = true;
       if (cam) { _box.min.set(cx * 16, list[0] * 16, cz * 16); _box.max.set(cx * 16 + 16, list[list.length - 1] * 16 + 16, cz * 16 + 16); vis = _frustum.intersectsBox(_box); }
@@ -1850,6 +2026,7 @@ export class World {
     }
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
+    if (!cand.length) this.pregenTick(pcx, pcz, fx, fz);   // only with the whole ring in (it must never take CPU from it)
     const drop = [];
     for (const [k, c] of this.cols) {
       const dx = c.cx - pcx, dz = c.cz - pcz;
@@ -1874,6 +2051,40 @@ export class World {
         else this.job(rest[0], 2, { force: true });
       }
     }
+  }
+
+  // Generation ahead (Leif: never wait for chunks): while the near ring is calm, idle workers generate the columns just
+  // beyond the ring in the direction you move (or face), and around your bed when you are far from it, into their
+  // sections and the generation cache; arriving there only costs light and a mesh. Lowest priority in the worker
+  // (only when its queue is empty), at most 48 columns per worker, the newest list replaces the last.
+  pregenTick(pcx, pcz, fx, fz) {
+    const now = performance.now(); if (now - (this._pgT || 0) < 500) return; this._pgT = now;
+    // fly bench (ops-1, capped CPU): run while the ring still streamed, it took CPU from the ring (nothing ready ahead
+    // 50 % vs 20 % without); now only when the ring is complete and almost nothing is in flight
+    // OFF by default (?pregen=1): one generated section in a new region can plan that region for seconds in one call, so
+    // a pregen column blocked its worker just as the next real job came (walk bench: nothing ready ahead 29 % with it,
+    // 1 % without, 3 of 3 A/B pairs). Turn on once worldgen plans regions once and shared (agent-e8).
+    if (!/[?&]pregen=1/.test(globalThis.location?.search || '') || this.game.player?.frozen || this.stats.inflight > Math.max(1, this.workers.length >> 1)) return;
+    const mv = this._speed > 1 && this._mv ? this._mv : [fx, fz], ml = Math.hypot(mv[0], mv[1]); if (!ml) return;
+    const hx = mv[0] / ml, hz = mv[1] / ml, rd = this.rd, want = [];
+    const key = pcx + ',' + pcz + ',' + Math.round(Math.atan2(hx, hz) * 4); if (key === this._pgKey) return; this._pgKey = key;
+    for (let d = rd + 1; d <= rd + 5; d++) for (let l = -3; l <= 3; l++) {   // the line of travel, not the whole front
+      const cx = Math.round(pcx + hx * d - hz * l), cz = Math.round(pcz + hz * d + hx * l);
+      if (!this.cols.has(this.key(cx, cz))) want.push([cx, cz, d * d + l * l]);
+    }
+    const bed = this.game.player?.spawn?.bed;
+    if (bed) { const bx = Math.floor(bed[0] / 16), bz = Math.floor(bed[2] / 16); if ((bx - pcx) ** 2 + (bz - pcz) ** 2 > (rd + 6) ** 2) for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) want.push([bx + dx, bz + dz, 1e6]); }
+    want.sort((a, b) => a[2] - b[2]);
+    const bands = this._pgBand ||= new Map(), per = new Map();
+    for (const [cx, cz] of want) {
+      const k = cx + ',' + cz; let b = bands.get(k);
+      if (b === undefined) { b = this.band({ cx, cz, band: undefined }) || null; bands.set(k, b); if (bands.size > 4000) bands.delete(bands.keys().next().value); }
+      if (!b) continue;
+      const w = this.jobWorker(cx, cz); let l = per.get(w); if (!l) per.set(w, l = []);
+      if (l.length < 48) l.push([cx, cz, b[0], b[1]]);
+    }
+    for (const [w, list] of per) w.postMessage({ t: 'pregen', dim: this.dim, list });
+    this.stats.pregenSent = (this.stats.pregenSent || 0) + want.length;
   }
 
   // x,z (column ready) or x,y,z (that section's blocks are loaded)
@@ -2108,8 +2319,10 @@ export class World {
   // the meshes that draw one part's geometry (water builder): opaque and cutout one each (leaves after the opaque
   // terrain); the translucent buffer becomes a depth-writing 'water' mesh and/or a blending 'trans' mesh (glass,
   // portals, ice; drawn after the water) by what it holds - fx.y is the anim id, water = 2 - sharing the geometry
-  meshesFor(g, part, p) {
-    if (part !== 'trans') { const m = new THREE.Mesh(g, this.mats[part]); if (part === 'cutout') m.renderOrder = 1; return [m]; }
+  meshesFor(g, part, p, fade = false) {
+    // every chunk mesh carries its part (collapse, triangles, audits): the material alone no longer says (opaque / opaqueFade)
+    const tag = (m) => { m.userData.part = part; return m; };
+    if (part !== 'trans') { const m = tag(new THREE.Mesh(g, part === 'opaque' && fade ? this.mats.opaqueFade : this.mats[part])); if (part === 'cutout') m.renderOrder = 1; return [m]; }
     const fx = p.fx; let water = false, other = false;
     for (let i = 1; i < fx.length && !(water && other); i += 2) { if (fx[i] === 2) water = true; else other = true; }
     if (water && !g.attributes.wf) {   // instant-edit meshes (mesh-js.js) carry no shore/depth: calm, 3 deep, far from shore until the worker's mesh lands
@@ -2117,16 +2330,16 @@ export class World {
       g.setAttribute('wf', new THREE.BufferAttribute(wf, 2, false));
     }
     const out = [];
-    if (water) { const m = new THREE.Mesh(g, this.mats.water); m.renderOrder = 2; out.push(m); }
-    if (other || !water) { const m = new THREE.Mesh(g, this.mats.trans); m.renderOrder = 3; out.push(m); }
+    if (water) { const m = tag(new THREE.Mesh(g, this.mats.water)); m.renderOrder = 2; out.push(m); }
+    if (other || !water) { const m = tag(new THREE.Mesh(g, this.mats.trans)); m.renderOrder = 3; out.push(m); }
     return out;
   }
   // triangles in the world meshes (all loaded columns, before frustum culling)
   triangles() {
     const t = { opaque: 0, cutout: 0, trans: 0, water: 0, meshes: 0 };
     for (const g of this.groups.values()) for (const m of g.meshes) {
-      const k = m.material === this.mats.opaque ? 'opaque' : m.material === this.mats.cutout ? 'cutout' : m.material === this.mats.water ? 'water' : 'trans';
-      t[k] += m.geometry.drawRange.count / 3; t.meshes++;
+      const k = matOf(m) === this.mats.water ? 'water' : m.userData.part || 'trans';
+      const gs = m.geometry.groups; t[k] += (gs.length ? gs.reduce((a, g) => a + g.count, 0) : m.geometry.drawRange.count) / 3; t.meshes++;
     }
     return t;
   }

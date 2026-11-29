@@ -60,3 +60,24 @@ test('far entities: provider groups become soldier boxes on the ground, banner f
   for (let o = 0; o < b.length; o += BOX_F) { assert.ok(b[o + 4] >= 131 && b[o + 5] > b[o + 4], `box ${o / BOX_F} stands on the ground: ${b[o + 4]}..${b[o + 5]}`); assert.ok(Math.hypot(b[o] - 1000, b[o + 1] - 2000) < 12 || Math.hypot(b[o] - 1200, b[o + 1] - 2000) < 6); }
   assert.equal(farEntityBoxes(game, 0, 0, 10), null, 'nothing in range -> null');
 });
+
+test('far structures: the coarse pass gives a castle its towers, walls and lights from the plan alone, the exact pass follows', async () => {
+  const { structureSteps, coarseSteps, setBlockColours, BOX_F } = await import('../src/lod/structures.js');
+  const { BLOCKS } = await import('../src/blocks.js');
+  setBlockColours(new Float32Array(BLOCKS.length * 6).fill(0.6));
+  const gen = new WorldGen(7), site = gen.st.find(0, 445, 937);   // seed 7: a large castle with its settlement
+  assert.ok(site && (site.kind || site.type) === 'castle', 'the test castle exists');
+  let it = coarseSteps(gen, site, 8), r, yields = 0; while (!(r = it.next()).done) yields++;
+  const C = r.value;
+  assert.ok(C && C.boxes.length % BOX_F === 0 && C.boxes.length / BOX_F > 100, `coarse boxes ${C?.boxes?.length / BOX_F}`);
+  assert.ok(C.lights && C.lights.length >= 4 * 20, `coarse lights ${C.lights?.length / 4}`);
+  assert.ok(yields >= 2, 'the coarse pass yields between its steps (worker slices)');
+  let hi = 0; for (let o = 0; o < C.boxes.length; o += BOX_F) { assert.ok(C.boxes[o + 5] > C.boxes[o + 4], 'box has height'); hi = Math.max(hi, C.boxes[o + 5]); }
+  assert.ok(hi > 250, `towers rise above the hill (top ${hi})`);   // the castle stands at ~y 233
+  // the tile's first structure job: coarse boxes now, more work to come; a later job brings the exact emission
+  it = structureSteps(gen, 0, 512, 512, 8, 2); while (!(r = it.next()).done);
+  assert.ok(r.value.boxes && r.value.more, 'first job: coarse silhouette, exact pass pending');
+  const n0 = r.value.boxes.length;
+  it = structureSteps(gen, 0, 512, 512, 8, 2); while (!(r = it.next()).done);
+  assert.ok(r.value.boxes.length > n0, `the exact pass has more boxes (${r.value.boxes.length / BOX_F} vs ${n0 / BOX_F})`);
+});

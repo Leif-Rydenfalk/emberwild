@@ -376,7 +376,7 @@ export function voiceOf(type, def = {}) {
 
 // ---------------------------------------------------------------- synth
 const pick = l => l[(Math.random() * l.length) | 0];
-const vowel = (k, fs) => { const w = VOWELS[k] || VOWELS.er; return [[w[0] * fs, 6], [w[1] * fs, 9]]; };
+export const vowel = (k, fs) => { const w = VOWELS[k] || VOWELS.er; return [[w[0] * fs, 6], [w[1] * fs, 9]]; };
 // kind: idle | hurt | death | attack | yes | no; o: { vol, pos, pitch }
 export function speak(A, voice, kind, o = {}) {
   const ar = voice.arche;
@@ -391,7 +391,7 @@ export function speak(A, voice, kind, o = {}) {
   const jit = 0.95 + Math.random() * 0.1, p = voice.pitch * (o.pitch || 1) * pm * jit;
   const fs = (ar.size || 1) * Math.pow(voice.pitch * (o.pitch || 1), 0.5) * (0.97 + Math.random() * 0.06), nf = Math.sqrt(p);
   const big = voice.name === 'roar' || voice.name === 'triad' || voice.name === 'listener' || voice.name === 'ravager';
-  const v = A.voice(kind === 'idle' ? 0 : 1, o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob');
+  const v = A.voice(o.prio ?? (kind === 'idle' ? 0 : 1), o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob');
   if (!v) return;
   for (const q of pick(parts)) {
     const t = v.t + q.at * dm, dur = q.dur * dm;

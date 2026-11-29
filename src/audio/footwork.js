@@ -32,7 +32,7 @@ export const TEX = {
   grass:      [[['step_grass', 1.25, 0.3]], ['bandpass', 3200, 0.8, 1800]],
   plant:      [[['step_leaves', 1.3, 0.25]], ['bandpass', 3600, 0.8, 2000]],
   dirt:       [[['step_dirt', 1.15, 0.3]], ['lowpass', 1500, 0, 700]],
-  gravel:     [[['step_gravel', 1.1, 0.5]], ['bandpass', 2200, 0.9, 1200]],
+  gravel:     [[['step_gravel', 1.1, 0.36]], ['bandpass', 2200, 0.9, 1200]],   // Leif 2026-11-29: the gravel steps were all you heard
   sand:       [[['step_sand', 1.2, 0.45, 0.025]], ['highpass', 2400, 0.6, 1400]],         // the spray trails the foot
   snow:       [[['step_snow', 1.3, 0.4]], ['bandpass', 1900, 3, 1500]],                   // the squeak
   ice:        [[['dig_glass', 0.8, 0.08]], ['bandpass', 2600, 1.5, 1600]],

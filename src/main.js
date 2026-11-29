@@ -27,7 +27,8 @@ import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
 import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
-import { Sky, Particles, litAt, openLight, lightRGBAt } from './sky.js';
+import { Sky, litAt, openLight, lightRGBAt } from './sky.js';
+import { Particles } from './particles.js';   // pixel-sprite particles (2026-11-29): one instanced, alpha-tested renderer
 import { Grass } from './grass.js';   // pixel-blade plants with wind (look pass)
 import { GrassField, defaultTier as grassFieldDefault } from './grassfield.js';   // GPU grass field: camera-facing pixel blades on every grass top (foliage builder)
 import { AmbientFX } from './ambientfx.js';
@@ -821,7 +822,7 @@ class Game {
       // the held flame flickers: its light point jitters a little (10 Hz), so traced shadows move
       const fj = Math.floor(performance.now() / 100), jx = Math.sin(fj * 12.9898) * 0.05, jz = Math.cos(fj * 78.233) * 0.05;
       u.heldLight.value.set(ip.x + jx, ip.y + 1.2 + jx * 0.5, ip.z + jz, lv ? lv * 0.75 : 0);
-      u.heldLightColor?.value.setRGB(1.0, 0.72, 0.42);
+      u.heldLightColor?.value.setRGB(1.0, 0.61, 0.2);   // = light.js K_TORCH: a torch in hand, ~1900 K amber
     }
     this.perf?.lap('lod');
     this.entities.render(alpha, u.time.value);
@@ -924,12 +925,13 @@ class Game {
         const v = new THREE.Vector3(0, 0, -1).applyQuaternion(q), c = new THREE.Vector3(0, 0, 1), dv = dir.dot(v), dc = dir.dot(c);
         const th = Math.atan2(new THREE.Vector3().crossVectors(dir, v).dot(c), v.dot(c) - dv * dc);
         arm.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(dir, th).multiply(q));
+        arm.scale.setScalar(0.9);
         m.add(arm);
       }
       if (s) {
         const it = this.itemMesh(s.id, s); const d = ITEMS[s.id];
-        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.3); it.position.set(0.05, 0.08, -0.02); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
-        else { it.scale.setScalar(0.6); it.position.set(0.06, 0.02, -0.01); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                   // a tool's handle through the grip
+        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.22); it.position.set(0.04, -0.02, 0.01); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
+        else { it.scale.setScalar(0.45); it.position.set(0.0, 0.09, 0.02); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                     // a tool's handle through the grip, the head up and left
         m.add(it);
       }
       this.handBase = m.position.clone(); this.handRot = m.rotation.clone();
@@ -963,7 +965,7 @@ class Game {
     // plus the torch you hold (the terrain's dynamic held light), never below a readable floor (exposure-relative,
     // classic: items stay readable); a glowing held item lights itself (emissive, itemMesh)
     const wu = this.world.uniforms, L = this.world.brightnessAt ? lightRGBAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z, this._handL ||= [0, 0, 0]) : [1, 1, 1];
-    if (wu.heldLight && wu.heldLight.value.w > 0) { const hc = wu.heldLightColor.value; L[0] += 2.6 * hc.r; L[1] += 2.6 * hc.g; L[2] += 2.6 * hc.b; }
+    if (wu.heldLight && wu.heldLight.value.w > 0) { const hc = wu.heldLightColor.value; L[0] += 2.6 * Math.pow(hc.r, 2.2); L[1] += 2.6 * Math.pow(hc.g, 2.2); L[2] += 2.6 * Math.pow(hc.b, 2.2); }   // hc is perceptual (light.js)
     const uwF = 0.5 * (wu.uw?.value || 0), floor = 0.35 / Math.max(0.05, wu.exposure.value);
     const hl = (this._handC ||= new THREE.Color()).setRGB(Math.max(L[0] + uwF, floor), Math.max(L[1] + uwF, floor), Math.max(L[2] + uwF, floor));
     const bright = (hl.r + hl.g + hl.b) / 3;
@@ -1201,7 +1203,7 @@ class Game {
     if (!click && this.useCd > 0) return;
     this.useCd = 4;
     if (ent && ent.def.onInteract) { ent.def.onInteract({ game: this, ent, stack: s }); this.swing = 6; return; }
-    if (ent && d?.name === 'wheat' && ent.def.ai === 'passive') { this.particles.burst(ent.pos.x, ent.pos.y + 1, ent.pos.z, 0xff6080, 8); p.consumeHeld(); this.entities.spawn(ent.type, ent.pos.x, ent.pos.y, ent.pos.z); this.swing = 6; return; }
+    if (ent && d?.name === 'wheat' && ent.def.ai === 'passive') { this.particles.hearts?.(ent.pos.x, ent.pos.y + 1, ent.pos.z, 5); p.consumeHeld(); this.entities.spawn(ent.type, ent.pos.x, ent.pos.y, ent.pos.z); this.swing = 6; return; }
     if (d?.onUse) { d.onUse({ game: this, hit, stack: s }); this.swing = 6; return; }
     // liquids for buckets
     if (d && (d.name === 'bucket')) {
@@ -1721,7 +1723,7 @@ class Game {
     if (p.portalCooldown) return;
     if (p.portalTime === 0) this.audio.play('portal');
     p.portalTime += p.mode === 'creative' ? 4 : 1;
-    if (Math.random() < 0.15) this.particles.spark(p.pos.x + (Math.random() - 0.5), p.pos.y + Math.random() * 2, p.pos.z + (Math.random() - 0.5), portal === B.void_portal ? 0x2a9e86 : 0x7a34b0);
+    if (Math.random() < 0.15) this.particles.motes?.(p.pos.x, p.pos.y + Math.random() * 2, p.pos.z, portal === B.void_portal ? 0x40ffd0 : 0xb050ff, 1, 0.6, 1.2);
     if (p.portalTime >= 80) { p.portalTime = 0; this.travel(portal); }
   }
   travel(portal, forceDim) {

@@ -36,7 +36,9 @@ export const hourOf = (time) => ((time / 1000 + 6) % 24 + 24) % 24;
 // what a town sounds like from where the listener stands:
 //   beds  [{ key, sample, level, pos, lp }]       looping, positional
 //   shots [{ key, sample, rate (per s), pos, vol, burst, maxD }]
-// ctx: { x, y, z, hour, raid }
+// ctx: { x, y, z, hour, raid, crowd } - crowd: the people actually near the listener and what they do (audio/folk.js:
+// { n, talk, eat, work, haul, x, y, z }), so the murmur sits where the people are and grows with them (Leif 2026-11-29:
+// "the whole sprawling city around you ... a lot more ambience and city noises")
 export function townSources(T, ctx) {
   const [cx, cy, cz] = T.centre, d = Math.hypot(ctx.x - cx, ctx.z - cz), h = ctx.hour;
   const near = d < T.r + 40, inside = d < T.r + 8;
@@ -63,9 +65,21 @@ export function townSources(T, ctx) {
     shots.push({ key: 'dog', sample: 'town_dog', rate: 0.4, pos: centre, vol: 0.18, maxD: 70, spread: T.r });
     return { beds, shots, eerie: 0 };
   }
-  // the murmur of the people: grows with population and wealth, carries beyond the walls, darker with distance
-  beds.push({ key: 'crowd', sample: 'town_crowd', level: 0.06 * size * wealth * busy * (T.state === 'rebuilding' ? 0.6 : 1), pos: centre, lp: inside ? 7000 : Math.max(500, 4000 - d * 25), maxD: T.r + 140 });
+  // the murmur of the people: grows with population and wealth, carries beyond the walls, darker with distance; near
+  // the listener it follows the real crowd: its level by how many are about, its place their middle
+  const C = ctx.crowd && ctx.crowd.n ? ctx.crowd : null, cn = C ? C.n : 0;
+  const crowdLv = Math.max(0.06 * size * wealth * busy * (T.state === 'rebuilding' ? 0.6 : 1), cn ? 0.016 + 0.013 * Math.sqrt(cn) : 0);
+  beds.push({ key: 'crowd', sample: 'town_crowd', level: Math.min(0.12, crowdLv), pos: C && cn >= 3 ? [C.x, C.y + 1.2, C.z] : centre, lp: inside ? 7000 : Math.max(500, 4000 - d * 25), maxD: T.r + 140 });
   if (!near) return { beds, shots, eerie: 0 };          // a distant town is its murmur alone
+  // the people talking and trading where they stand: a babble bed at their middle, and the market's small sounds there
+  if (C && C.talk >= 2) {
+    const at = [C.x, C.y + 1.2, C.z];
+    beds.push({ key: 'babble', sample: 'town_market', level: Math.min(0.06, 0.015 + 0.009 * C.talk), pos: at, lp: 5500, maxD: 40 });
+    shots.push({ key: 'ropes', sample: 'creak', rate: 0.04, pos: at, vol: 0.07, maxD: 26, spread: 5, rateMul: 0.8 });
+    shots.push({ key: 'barrels', sample: 'place_wood', rate: 0.03, pos: at, vol: 0.09, maxD: 26, spread: 6, rateMul: 0.7 });
+  }
+  if (C && C.haul >= 1 && day) shots.push({ key: 'wagon', sample: 'town_trot', rate: 0.03 * C.haul, pos: [C.x, C.y, C.z], vol: 0.1, maxD: 40, spread: 8 });
+  if (C && C.work >= 2 && day) shots.push({ key: 'farhammer', sample: 'anvil', rate: 0.05, pos: [C.x + 6, C.y + 1, C.z - 4], vol: 0.07, maxD: 60, spread: 10, rateMul: 0.9 });
   const per = (act) => at(act);
   for (const b of per('market')) if (day) {
     beds.push({ key: 'market', sample: 'town_market', level: 0.035 * wealth, pos: b.pos, lp: 8000, maxD: 60 });
@@ -88,6 +102,8 @@ export function townSources(T, ctx) {
   shots.push({ key: 'dog', sample: 'town_dog', rate: 0.012 + size * 0.02 * (night ? 1.4 : 1), pos: centre, vol: 0.13, maxD: 70, spread: T.r });
   if (day && T.pop >= 5) shots.push({ key: 'cart', sample: 'town_trot', rate: 0.02 * size * wealth, pos: (per('market')[0]?.pos) || centre, vol: 0.12, maxD: 45, spread: T.r * 0.5 });
   for (const b of per('well')) if (day) shots.push({ key: 'well', sample: 'town_well', rate: 0.02, pos: b.pos, vol: 0.12, maxD: 30 });
+  for (const b of per('church')) shots.push({ key: 'bellstir', sample: 'bell', rate: 0.004, pos: b.pos, vol: 0.07, maxD: 60, rateMul: 1.1 });   // the bell stirs in the wind
+  if (day && T.pop >= 3) shots.push({ key: 'carts', sample: 'town_trot', rate: 0.015 * size, pos: centre, vol: 0.1, maxD: 50, spread: T.r * 0.6 });
   if (night) for (const b of per('guard')) shots.push({ key: 'guard', sample: 'step_stone', rate: 0.25, burst: 4, gap: 0.55, pos: b.pos, vol: 0.12, maxD: 30, spread: 4 });
   if (h >= 4.6 && h < 6.2) shots.push({ key: 'rooster', sample: 'town_rooster', rate: 0.05, pos: (per('hens')[0] || per('livestock')[0])?.pos || centre, vol: 0.16, maxD: 80, spread: T.r * 0.4 });
   return { beds, shots, eerie: 0 };
@@ -96,7 +112,7 @@ export function townSources(T, ctx) {
 export function bellDue(prevHour, hour) { for (const b of [6, 12, 18]) if (prevHour < b && hour >= b && hour - prevHour < 2) return true; return false; }
 
 // ---------------------------------------------------------------- rendering
-const MAX_BEDS = 3, MAX_TOWNS = 2;
+const MAX_BEDS = 4, MAX_TOWNS = 2;
 export class TownScape {
   constructor(A) { this.A = A; this.beds = new Map(); this.shots = []; this.prevHour = null; this.bursts = []; this.eerie = 0; this.towns = []; }
   // every half second: pick the nearest towns, choose their sources, keep the strongest few beds
@@ -108,7 +124,7 @@ export class TownScape {
     const want = [], shots = []; let eerie = 0;
     for (const { T } of list) {
       const raid = !!game.raids?.active?.(T.id);
-      const src = townSources(T, { x: p.x, y: p.y, z: p.z, hour, raid });
+      const src = townSources(T, { x: p.x, y: p.y, z: p.z, hour, raid, crowd: A.folk?.crowd });
       for (const b of src.beds) want.push({ ...b, id: T.id + ':' + b.key, score: b.level * A.att({ x: b.pos[0], y: b.pos[1], z: b.pos[2] }, b.maxD || 60) });
       for (const s of src.shots) shots.push({ ...s, town: T });
       eerie = Math.max(eerie, src.eerie);

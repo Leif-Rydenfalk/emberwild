@@ -1,4 +1,7 @@
-// LOD structures (runs in the LOD worker), taken from the real structure plans: each structgen site is
+// LOD structures (runs in the LOD worker), taken from the real structure plans, in two passes per site:
+// 1. coarse (coarseSteps, milliseconds after the plan): the plan's pieces (towers, keep, gatehouse, every house and
+//    barn) and its curtain walls painted into cells, so a castle or village shows its true layout 1-3 km out within
+//    a second of its plan; 2. exact (columnsOf, seconds per castle, only for tiles within ~2 km): each site is
 // emitted block by block (plan.emit, exactly what chunk generation writes) into a 16x16 column buffer that
 // starts filled with the terrain, and every column keeps its top structure block. Columns raised above the
 // original ground are the structure (paths and levelled yards stay terrain). The columns are then reduced to
@@ -23,9 +26,100 @@ const emits = new Map();                   // block id -> its light level (torch
 const lightOf = (b) => { let v = emits.get(b); if (v === undefined) { v = BLOCKS[b]?.light || 0; emits.set(b, v); } return v; };
 const isSurface = (b) => { let v = skip.get(b); if (v === undefined) { const d = BLOCKS[b]; v = !!d && d.shape !== 'cross' && !d.liquid && d.name !== 'air'; skip.set(b, v); } return v; };
 
+// ---- plans: the planner itself, not gen.st.planOf (the shared plan cache would keep ~190 full plans alive in each
+// LOD worker, 1+ GB). A few plans stay in a small LRU so the coarse pass and the exact pass of one site share the
+// ~0.3-1.5 s of planning (same planner and fate as planFor).
+const plans = new Map(), PLAN_KEEP = 6;
+const siteKey = (site) => (site.kind || site.type) + ':' + site.id + ':' + site.x + ':' + site.z;
+function planOf(gen, site) {
+  const key = siteKey(site);
+  if (plans.has(key)) { const v = plans.get(key); plans.delete(key); plans.set(key, v); return v; }
+  let plan = null;
+  try {
+    const kind = site.kind || site.type;
+    plan = PLANNERS[kind](Object.assign({}, site, { plan: undefined }), gen.st.T, gen.st.seed);
+    if (RUIN_KINDS.has(kind) && !plan.story?.ruin) applyFate(plan, site, fateFor(site, plan.story));
+    if (!(plan.bb.x1 >= plan.bb.x0 && plan.bb.x1 - plan.bb.x0 < 1200 && plan.bb.z1 - plan.bb.z0 < 1200)) plan = null;
+  } catch { plan = null; }
+  plans.set(key, plan);
+  if (plans.size > PLAN_KEEP) plans.delete(plans.keys().next().value);
+  return plan;
+}
+
+// ---- coarse pass (milliseconds after the plan): the silhouette straight from the plan, no block emission ----
+// The plan's pieces (every tower, keep, gatehouse, house, barn, inn: footprint + height) and its curtain walls (the
+// thin, long, tall layer-1 ops) painted into cells of c blocks; a piece's top is its highest contained op (the
+// roof), walls their op top. Colours from the plan's palette (stone for walls and towers, the roof block on
+// buildings). This is what a castle 1-3 km out shows within a second of its plan; the exact pass (columnsOf) swaps
+// in later where the tile is near enough to read the difference. Cached per site and c.
+const coarse = new Map(), COARSE_KEEP = 400;
+const hasCoarse = (site, c) => coarse.has(siteKey(site) + '|' + c);
+const TOWERISH = new Set(['tower', 'keep', 'gatehouse', 'cells', 'citadel', 'lighthouse', 'watchtower']);
+const colOf = (id, side) => COL && id != null && COL[id * 6] !== undefined ? pack(COL[id * 6 + (side ? 3 : 0)], COL[id * 6 + (side ? 4 : 1)], COL[id * 6 + (side ? 5 : 2)]) : pack(0.55, 0.53, 0.5);
+export function* coarseSteps(gen, site, c) {
+  const key = siteKey(site) + '|' + c;
+  if (coarse.has(key)) { const v = coarse.get(key); coarse.delete(key); coarse.set(key, v); return v; }
+  let res = null;
+  try {
+    const plan = planOf(gen, site);
+    yield;
+    if (plan) {
+      const bb = plan.bb, T = plan.T, g0x = Math.floor(bb.x0 / c) * c, g0z = Math.floor(bb.z0 / c) * c;
+      const nx = Math.ceil((bb.x1 + 1 - g0x) / c), nz = Math.ceil((bb.z1 + 1 - g0z) / c);
+      if (nx * nz <= 90000) {
+        const top = new Float32Array(nx * nz).fill(-1e9), cov = new Float32Array(nx * nz), kc = new Uint8Array(nx * nz), gr = new Float32Array(nx * nz);
+        for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) gr[j * nx + i] = T.ground(g0x + i * c + c / 2, g0z + j * c + c / 2);
+        yield;
+        const paint = (b, y1, k) => {
+          for (let j = Math.max(0, Math.floor((b.z0 - g0z) / c)); j <= Math.min(nz - 1, Math.floor((b.z1 - g0z) / c)); j++) for (let i = Math.max(0, Math.floor((b.x0 - g0x) / c)); i <= Math.min(nx - 1, Math.floor((b.x1 - g0x) / c)); i++) {
+            const cx0 = g0x + i * c, cz0 = g0z + j * c, ox = Math.min(b.x1 + 1, cx0 + c) - Math.max(b.x0, cx0), oz = Math.min(b.z1 + 1, cz0 + c) - Math.max(b.z0, cz0);
+            const f = ox * oz / (c * c); if (f < 0.15) continue;
+            const q = j * nx + i; if (y1 < gr[q] + 3) continue;
+            if (y1 > top[q]) { top[q] = y1; kc[q] = k; } cov[q] += f;
+          }
+        };
+        const ops = plan.ops, L1 = ops.filter(o => Math.floor(o.k / 1e7) === 1);
+        for (const o of L1) { const w = o.x1 - o.x0 + 1, d = o.z1 - o.z0 + 1, h = o.y1 - o.y0; if (Math.min(w, d) <= 9 && Math.max(w, d) >= 12 && h >= 8 && h <= 150) paint(o, o.y1 - 3, 1); }   // curtain walls
+        const lights = [];
+        for (const p of plan.pieces) {
+          let y1 = -1e9;
+          for (const o of L1) if (o.y1 - o.y0 <= 60 && o.x0 >= p.x0 - 2 && o.x1 <= p.x1 + 2 && o.z0 >= p.z0 - 2 && o.z1 <= p.z1 + 2 && o.y1 <= p.y1 && o.y1 > y1) y1 = o.y1;
+          if (y1 < -1e8) y1 = p.y1 - 6;
+          const tw = TOWERISH.has(String(p.tag).split(':')[0]);
+          paint(p, y1, tw ? 2 : 3);
+          // a window light or two per building (the exact pass brings every real one), a brazier atop a tower
+          const mx = (p.x0 + p.x1) / 2, mz = (p.z0 + p.z1) / 2, gy = T.ground(Math.round(mx), Math.round(mz));
+          if (tw) lights.push(mx, y1 + 1, mz, 10);
+          else { const w = p.x1 - p.x0 + 1, d = p.z1 - p.z0 + 1, side = w >= d; lights.push(side ? mx : p.x0 - 0.5, gy + 3, side ? p.z1 + 1.5 : mz, 12); if (w + d > 14) lights.push(side ? mx : p.x1 + 1.5, gy + 3, side ? p.z0 - 0.5 : mz, 12); }
+        }
+        yield;
+        const pal = plan.palette, stone = pal?.S?.main?.[0] ?? 4, roofB = pal?.R?.full ?? 5, wood = pal?.W?.planks ?? 5;
+        const stoneC = colOf(stone, true), stoneT = colOf(stone, false), roofC = colOf(roofB, false), woodC = colOf(wood, true);
+        const out = [];
+        for (let j = 0; j < nz; j++) {
+          let run = null;
+          const flush = () => { if (run) out.push(run.x0 + run.n * c / 2, g0z + j * c + c / 2, run.n * c / 2, c / 2, run.y0, run.y1, run.wall, run.top, 0, 0, run.glow, 0); run = null; };
+          for (let i = 0; i < nx; i++) {
+            const q = j * nx + i;
+            if (top[q] < -1e8 || cov[q] < 0.25) { flush(); continue; }
+            const k = kc[q], y1 = Math.round(top[q]) + 1, y0 = gr[q] - 2, wall = k === 3 ? woodC : stoneC, tc = k === 3 ? roofC : stoneT, glow = k === 3 ? 0.5 : k === 2 ? 0.2 : 0;
+            if (run && run.y1 === y1 && run.top === tc && run.wall === wall && run.n < 16) { run.n++; run.y0 = Math.min(run.y0, y0); continue; }
+            flush();
+            run = { x0: g0x + i * c, n: 1, y0, y1, wall, top: tc, glow };
+          }
+          flush();
+        }
+        if (out.length) res = { boxes: new Float32Array(out), lights: lights.length ? new Float32Array(lights.slice(0, 1600)) : null };
+      }
+    }
+  } catch { res = null; }
+  coarse.set(key, res);
+  if (coarse.size > COARSE_KEEP) coarse.delete(coarse.keys().next().value);
+  return res;
+}
+
 // ---- per structure: the real top surface, 1 block resolution (cached) ----
 const columns = new Map();
-const siteKey = (site) => (site.kind || site.type) + ':' + site.id + ':' + site.x + ':' + site.z;
 const hasColumns = (site) => columns.has(siteKey(site));
 // a generator (yields after every 16x16 column chunk, so the worker can slice the work); returns the columns
 function* columnsOf(gen, site) {
@@ -33,10 +127,8 @@ function* columnsOf(gen, site) {
   if (columns.has(key)) { const v = columns.get(key); columns.delete(key); columns.set(key, v); return v; }
   let res = null;
   try {
-    // the planner itself, not gen.st.planOf: the shared plan cache would keep ~190 full plans alive in each LOD
-    // worker (1+ GB); here a plan is garbage once its columns are taken (same planner and fate as planFor)
-    const kind = site.kind || site.type, plan = PLANNERS[kind](Object.assign({}, site, { plan: undefined }), gen.st.T, gen.st.seed);
-    if (RUIN_KINDS.has(kind) && !plan.story?.ruin) applyFate(plan, site, fateFor(site, plan.story));
+    const plan = planOf(gen, site);
+    if (!plan) throw new Error('no plan');
     const bb = plan.bb, T = plan.T;
     if (bb.x1 >= bb.x0 && bb.x1 - bb.x0 < 1200 && bb.z1 - bb.z0 < 1200) {
       const X0 = bb.x0, Z0 = bb.z0, W = bb.x1 - bb.x0 + 1, D = bb.z1 - bb.z0 + 1, Y0 = Math.max(0, bb.y0 - 1), Y1 = bb.y1, HH = Y1 - Y0 + 1;
@@ -151,26 +243,47 @@ export function structureBoxes(gen, x0, z0, size, s) {   // -> boxes (Float32Arr
   let r; while (!(r = it.next()).done);
   return r.value?.boxes || null;
 }
-// maxNew: at most this many sites not yet summarised per call (each costs a plan + emission); more = true if some wait
-export function* structureSteps(gen, x0, z0, size, s, maxNew = Infinity) {   // -> { boxes, lights: (x, y, z, level) x n, more } or null
+// Two passes per site. First the coarse pass (plan + milliseconds): every tower, wall and roof as cells from the
+// plan itself, so a castle or village shows its real layout within a second of its plan, 1-3 km out. Then, for
+// tiles near enough to read the difference (cells <= 32 blocks: structures at 2-8 block cells), the exact pass
+// (block emission, seconds per castle) replaces it; farther out the coarse silhouette is the final one.
+// maxNew: at most this many new plans per call, and one exact emission; more = true when work remains for this
+// tile (lod.js queues it again). A site whose plan cannot be built shows nothing (never a guessed shape).
+// exactOK(): false while chunk streaming is busy (the worker's pause.struct): the cheap coarse pass still runs, the
+// block emission waits, so castles show up while flying and the chunk workers keep their cores
+export function* structureSteps(gen, x0, z0, size, s, maxNew = Infinity, exactOK = () => true) {   // -> { boxes, lights: (x, y, z, level) x n, more } or null
   if (!gen.st?.near || !gen.plan || !COL) return null;
   let sites;
   try { sites = sitesOf(gen, x0, z0, size, s); } catch { return null; }
   // structures render two levels finer than their ring (a town 1 km out at 2-block cells, not 8), capped per
   // structure: a structure over budget steps back up a level
   const parts = [], lights = [];
-  let n = 0, fresh = 0, more = false;
+  let n = 0, fresh = 0, exact = 0, more = false;
+  const take = (b, l) => { if (b) { parts.push(b); n += b.length; } if (l && l.length) lights.push(l); };
   for (const site of sites) {
     const foot = site.foot || site.r || 16, c0 = Math.max(2, Math.min(16, s / 4));
     if (foot * 2 < c0 * 3 || (s >= 64 && foot < 40)) continue;              // too small to read at this distance
-    if (!hasColumns(site)) { if (fresh >= maxNew) { more = true; continue; } fresh++; }
+    const wantExact = c0 <= 8, cc = Math.max(4, c0);
+    if (!hasColumns(site)) {
+      if (!hasCoarse(site, cc)) {
+        if (fresh >= maxNew) { more = true; continue; }                     // plan budget for this call: the rest next time
+        fresh++;
+        yield;
+        const C = yield* coarseSteps(gen, site, cc);
+        take(C?.boxes, C?.lights);
+        if (wantExact && C) more = true;                                    // the exact pass follows in a later call
+        continue;
+      }
+      const C = coarse.get(siteKey(site) + '|' + cc);
+      if (!wantExact || !C || exact >= 1 || !exactOK()) { take(C?.boxes, C?.lights); if (wantExact && C) more = true; continue; }
+      exact++;                                                              // one block emission per call (seconds for a castle)
+    }
     yield;
     const S = yield* columnsOf(gen, site);
-    if (!S) continue;                                                       // no plan: nothing, never a guess
+    if (!S) { const C = coarse.get(siteKey(site) + '|' + cc); take(C?.boxes, C?.lights); continue; }   // emission failed: the coarse silhouette stays
     let c = c0, b = cellsOf(S, c);
     while (b && b.length / BOX_F > STRUCT_BUDGET && c < 16) { c *= 2; b = cellsOf(S, c); }
-    if (b) { parts.push(b); n += b.length; }
-    if (S.lights.length) lights.push(S.lights);
+    take(b, S.lights);
   }
   const cat = (list) => { const len = list.reduce((a, b) => a + b.length, 0); if (!len) return null; const o = new Float32Array(len); let i = 0; for (const b of list) { o.set(b, i); i += b.length; } return o; };
   return { boxes: cat(parts), lights: cat(lights), more };

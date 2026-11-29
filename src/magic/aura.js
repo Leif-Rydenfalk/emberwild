@@ -138,7 +138,8 @@ function felt(game, p, P, f, changed) {
   if (typeof document === 'undefined' || !p?.pos || !(P >= 0.2)) return;
   const col = f?.dominant && ASPECTS[f.dominant]?.color, dark = (f?.dark || 0) > (f?.good || 0);
   const c = dark ? 0x7a3aa8 : typeof col === 'string' && /^#[0-9a-f]{6}$/i.test(col) ? parseInt(col.slice(1), 16) : 0xf0d890;
-  if (game.particles?.burst) game.particles.burst(p.pos.x, p.pos.y + 1.2, p.pos.z, c, 2 + Math.round(6 * P), 0.03);
+  if (game.particles?.runes) game.particles.runes(p.pos.x, p.pos.y + 1.0, p.pos.z, c, 1 + Math.round(3 * P), 0.7, 1.0);   // particles.js: faint runes drifting round the maker (never confetti)
+  else if (game.particles?.burst) game.particles.burst(p.pos.x, p.pos.y + 1.2, p.pos.z, c, 2 + Math.round(6 * P), 0.03);
   if (changed && P >= 0.5) game.audio?.play?.('enchant');
 }
 
@@ -309,7 +310,8 @@ export function athanorStep(field, be, x, y, z) {
 BE_TICK.athanor = (game, be, x, y, z) => {
   if (((game.ticks | 0) + x * 7 + z * 13) % 100) return;
   const k = athanorStep(auraOf(game), be, x, y, z);
-  if (k && game.particles?.spark) game.particles.spark(x + 0.5, y + 1.1, z + 0.5, ELIXIR_BY_KIND[k].color);
+  if (k && game.particles?.motes) game.particles.motes(x + 0.5, y + 1.1, z + 0.5, parseInt(ELIXIR_BY_KIND[k].color.slice(1), 16), 2, 0.3);
+  else if (k && game.particles?.spark) game.particles.spark(x + 0.5, y + 1.1, z + 0.5, ELIXIR_BY_KIND[k].color);
 };
 // right click: a glass flask goes in; a finished elixir comes out
 export function athanorUse({ game, x, y, z, stack }) {
@@ -343,8 +345,11 @@ function notice(game, rng) {
   const p = game.player; if (!p?.pos) return;
   const f = auraOf(game).at(p.pos.x, p.pos.y + 1, p.pos.z);
   if (game.particles?.spark && f.mag >= AURA.MOTE && f.dominant && rng() < 0.35 * f.mag) {
-    const c = ASPECTS[f.dominant].color, n = 1 + (rng() < 0.3 ? 1 : 0);
-    for (let i = 0; i < n; i++) game.particles.spark(p.pos.x + (rng() - 0.5) * 8, p.pos.y + 0.5 + rng() * 2, p.pos.z + (rng() - 0.5) * 8, c);
+    const c = ASPECTS[f.dominant].color, n = 1 + (rng() < 0.3 ? 1 : 0), hex = typeof c === 'string' ? parseInt(c.slice(1), 16) : c;
+    for (let i = 0; i < n; i++) {
+      const x = p.pos.x + (rng() - 0.5) * 8, y = p.pos.y + 0.5 + rng() * 2, z = p.pos.z + (rng() - 0.5) * 8;
+      if (game.particles.runes && rng() < 0.3) game.particles.runes(x, y, z, hex, 1, 0.2, 0.9); else if (game.particles.motes) game.particles.motes(x, y, z, hex, 1, 0.2, 1.2); else game.particles.spark(x, y, z, c);
+    }
   }
   return f;
 }

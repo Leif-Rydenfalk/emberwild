@@ -6,45 +6,64 @@
 
 // Emitter colours by block name (normalised so the brightest channel is 1). A block def may
 // override with `lightColor: [r,g,b]` or `lightColor: 0xRRGGBB`.
+// The values are PERCEPTUAL (sRGB-like): the light grid carries them as 0-15 levels per channel and the
+// chunk shader (world.js) decodes the chroma to linear radiance with a 2.2 power, applying its falloff
+// curve to the intensity only, never per channel (a per-channel power pushed every warm light to red:
+// Leif 2026-11-29 "some lights are too red. Make the colors more natural, like real lights in the dark").
+// Flames and lamps are given by colour temperature (kelvin): candles, torches and campfires burn at
+// ~1800-2000 K (amber-orange), oil lanterns ~2500 K, incandescent lamps ~2700 K; `sat` pulls the pure
+// blackbody colour toward white the way the eye white-balances to the scene (1 = the raw blackbody).
+export function kelvin(k, sat = 0.8) {   // Tanner Helland's fit of the blackbody locus (sRGB, D65), 1000-40000 K
+  const t = k / 100;
+  const r = t <= 66 ? 255 : 329.698727446 * Math.pow(t - 60, -0.1332047592);
+  const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+  const b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  const c = [r, g, b].map(v => Math.min(255, Math.max(0, v)) / 255), m = Math.max(c[0], c[1], c[2]);
+  return c.map(v => Math.round((1 - sat * (1 - v / m)) * 100) / 100);
+}
+export const K_CAMPFIRE = kelvin(1800, 0.85), K_TORCH = kelvin(1900, 0.8), K_CANDLE = kelvin(1950, 0.75), K_COALS = kelvin(1700, 0.85);
+export const K_LANTERN = kelvin(2500, 0.8), K_LAMP = kelvin(2700, 0.8), K_WARM_WHITE = kelvin(3400, 0.7);
+export const K_LAVA = kelvin(1600, 0.9), K_MAGMA = kelvin(1500, 0.9), K_EMBER = kelvin(1500, 0.85);
 export const LIGHT_COLORS = {
-  torch: [1.0, 0.68, 0.38],
-  kiln_lit: [1.0, 0.6, 0.28],
-  jack_lantern: [1.0, 0.66, 0.26],
-  glow_lamp: [1.0, 0.9, 0.6],
-  sunshard: [1.0, 0.92, 0.55],
-  lava: [1.0, 0.42, 0.12],
-  magma_rock: [1.0, 0.28, 0.1],
-  ember_portal: [0.78, 0.32, 1.0],
-  void_portal: [0.25, 0.95, 0.9],
-  void_crystal: [0.72, 0.38, 1.0],
-  riftstone: [0.6, 0.4, 1.0],
-  arcane_table: [0.7, 0.5, 1.0],
-  lore_tablet: [0.65, 0.88, 1.0],
-  brown_mushroom: [0.9, 0.75, 0.55],
+  torch: K_TORCH,
+  kiln_lit: K_COALS,
+  jack_lantern: K_CANDLE,                 // a candle inside
+  glow_lamp: K_LAMP,
+  sunshard: K_WARM_WHITE,
+  lava: K_LAVA,                           // deep orange, never blood red
+  magma_rock: K_MAGMA,
+  ember_portal: [0.85, 0.52, 1.0],        // violet, subtle
+  void_portal: [0.4, 0.95, 0.9],
+  void_crystal: [0.8, 0.58, 1.0],
+  riftstone: [0.72, 0.58, 1.0],
+  arcane_table: [0.78, 0.62, 1.0],
+  lore_tablet: [0.72, 0.9, 1.0],
+  brown_mushroom: kelvin(3000, 0.6),      // faint warm white
 };
-export const DEFAULT_LIGHT = [1.0, 0.86, 0.66];
+export const DEFAULT_LIGHT = kelvin(2700, 0.75);   // unnamed emitters: a warm lamp
 // name patterns for families of emitters (checked in order after the exact table)
 export const LIGHT_RULES = [
-  [/^lava/, [1.0, 0.42, 0.12]],                         // flowing lava levels, lava_fall
-  [/^pale_flame/, [0.42, 0.72, 1.0]],                   // soul-ish blue fire
-  [/^fire_|^campfire/, [1.0, 0.56, 0.2]],               // fire ages, campfire
-  [/_lit$|^kiln|oven|furnace/, [1.0, 0.6, 0.28]],       // lit kilns and ovens
-  [/candle/, [1.0, 0.78, 0.45]],
-  [/^beacon/, [0.72, 1.0, 1.0]],                        // cyan-white
-  [/tide_lantern/, [0.5, 0.9, 1.0]],
-  [/lantern/, [1.0, 0.7, 0.35]],
-  [/glow_fungus|glowshroom|glowcap|cap_glow|fungus_cap/, [0.45, 0.95, 0.85]],
-  [/violet/, [0.75, 0.45, 1.0]],
-  [/^hush/, [0.55, 0.6, 1.0]],
-  [/crystal|prism/, [0.62, 0.85, 1.0]],
-  [/glowmoss|glow_moss|glowfern|glow_vine/, [0.55, 1.0, 0.6]],
-  [/glow_fruit|lumen|sunshard/, [1.0, 0.9, 0.55]],
-  [/^gloam|moonpetal|moonlit|starl|wisp/, [0.68, 0.78, 1.0]],
-  [/emberheart|ember_puffball|heartstone|spawner/, [1.0, 0.4, 0.25]],
-  [/glimmerwood|verdant|aurora/, [0.6, 1.0, 0.75]],
-  [/fae_orchid/, [1.0, 0.6, 0.9]],
-  [/rift|vault_seal/, [0.62, 0.42, 1.0]],
-  [/hearth_bell|brewing/, [1.0, 0.78, 0.45]],
+  [/^lava/, K_LAVA],                                    // flowing lava levels, lava_fall
+  [/^pale_flame/, [0.55, 0.8, 1.0]],                    // soul fire: cool cyan-blue, soft
+  [/^fire_|^campfire/, K_CAMPFIRE],                     // fire ages, campfire
+  [/_lit$|^kiln|oven|furnace/, K_COALS],                // lit kilns and ovens: glowing coals
+  [/candle|chandelier/, K_CANDLE],
+  [/^beacon/, [0.8, 1.0, 1.0]],                         // cyan-white
+  [/tide_lantern/, [0.6, 0.9, 1.0]],
+  [/lantern/, K_LANTERN],
+  [/glow_fungus|glowshroom|glowcap|cap_glow|fungus_cap/, [0.5, 0.95, 0.85]],
+  [/violet/, [0.8, 0.58, 1.0]],
+  [/^hush/, [0.65, 0.7, 1.0]],
+  [/crystal|prism/, [0.78, 0.9, 1.0]],                  // crystal lights: near-neutral, a touch cool
+  [/glowmoss|glow_moss|glowfern|glow_vine/, [0.6, 1.0, 0.65]],
+  [/glow_fruit|lumen|sunshard/, K_WARM_WHITE],
+  [/^gloam|moonpetal|moonlit|starl|wisp/, [0.72, 0.8, 1.0]],
+  [/emberheart|ember_puffball|heartstone/, K_EMBER],    // embers: deep orange coals
+  [/spawner/, [1.0, 0.55, 0.45]],                       // the one truly red light, dim rose-red
+  [/glimmerwood|verdant|aurora/, [0.65, 1.0, 0.78]],
+  [/fae_orchid/, [1.0, 0.68, 0.9]],
+  [/rift|vault_seal/, [0.72, 0.58, 1.0]],
+  [/hearth_bell|brewing/, K_CANDLE],
 ];
 
 // Per-channel extra attenuation for light filters (water soaks up red first, ice is bluish).

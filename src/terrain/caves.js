@@ -14,6 +14,7 @@
 // ore veins are placed in the same pass.
 import { Simplex, hash3, mulberry } from '../noise.js';
 import { BY_NAME as B, BLOCKS } from '../blocks.js';
+import { genCore } from './gencore.js';   // Rust/WASM kernels (core/src/gen_caves.rs)
 
 const SEA = 120;
 const sstep = (e0, e1, x) => { let t = (x - e0) / (e1 - e0); t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
@@ -633,6 +634,113 @@ function stonesPass(g, d, base, ox, oy, oz, G, F, I) {
   return changed;
 }
 const CELL_L = new Array(64).fill(null);
+// which 4^3 cells can hold cave (noise part linear between corners; detail adds at most ~2.4; objects by bbox), and
+// the objects that reach each (CELL_L); returns whether any cell is active
+function activeCells(objs, G, act, ox, oy, oz) {
+  const cellL = CELL_L;
+  let anyAct = false;
+  const hasObj = objs.chambers.length || objs.worms.length || objs.mouths.length || objs.colossal.length || objs.shafts.length || objs.ravines.length;
+  for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
+    let mn = 99;
+    for (let k = 0; k < 8; k++) { const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12; if (G[o] < mn) mn = G[o]; }
+    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = hasObj ? cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4, ci) : null;
+    cellL[ci] = L;
+    const a = mn <= 2.4 || L !== null;
+    act[ci] = a ? 1 : 0; if (a) anyAct = true;
+  }
+  return anyAct;
+}
+// ---- the wasm passes: the section and everything the JS passes read, in the flat layout core/src/gen_caves.rs reads ----
+let OBS = new Float64Array(4096);
+function obPut(n, k) { if (k + n > OBS.length) { const b = new Float64Array(Math.max(OBS.length * 2, k + n + 1024)); b.set(OBS); OBS = b; } return OBS; }
+function tubesPut(list, k) {
+  let o = obPut(1, k); o[k++] = list.length;
+  for (let j = 0; j < list.length; j++) {
+    const t = list[j], segs = t.segs, S = t.sd;
+    o = obPut(8 + segs.length * 8, k);
+    o[k] = t.n1; o[k + 1] = t.r0; o[k + 2] = t.vary; o[k + 3] = t.i97; o[k + 4] = t.i13; o[k + 5] = t.mouth ? 1 : 0; o[k + 6] = t.river ? 1 : 0; o[k + 7] = segs.length; k += 8;
+    for (let q = 0; q < segs.length; q++) { const i = segs[q], b = i * 7; o[k] = i; o[k + 1] = S[b]; o[k + 2] = S[b + 1]; o[k + 3] = S[b + 2]; o[k + 4] = S[b + 3]; o[k + 5] = S[b + 4]; o[k + 6] = S[b + 5]; o[k + 7] = S[b + 6]; k += 8; }
+  }
+  return k;
+}
+function cellPut(L, k) {
+  let o = obPut(1, k); o[k++] = L.chambers.length;
+  for (const c of L.chambers) {
+    const pl = c.pillars; o = obPut(10 + pl.length * 3, k);
+    o[k] = c.x; o[k + 1] = c.y; o[k + 2] = c.z; o[k + 3] = c.rx; o[k + 4] = c.ry; o[k + 5] = c.rz; o[k + 6] = c.rough; o[k + 7] = c.floorK; o[k + 8] = c.spiral ? 1 : 0; o[k + 9] = pl.length; k += 10;
+    for (const p of pl) { o[k] = p.x; o[k + 1] = p.z; o[k + 2] = p.r; k += 3; }
+  }
+  k = tubesPut(L.worms, k); k = tubesPut(L.mouths, k);
+  o = obPut(1, k); o[k++] = L.colossal.length;
+  for (const c of L.colossal) {
+    const pl = c.pillars, is = c.islands; o = obPut(10 + pl.length * 3 + is.length * 5, k);
+    o[k] = c.x; o[k + 1] = c.y; o[k + 2] = c.z; o[k + 3] = c.rx; o[k + 4] = c.ry; o[k + 5] = c.rz; o[k + 6] = c.floor; o[k + 7] = c.id % 7; o[k + 8] = pl.length; k += 9;
+    for (const p of pl) { o[k] = p.x; o[k + 1] = p.z; o[k + 2] = p.r; k += 3; }
+    o[k++] = is.length;
+    for (const v of is) { o[k] = v.x; o[k + 1] = v.z; o[k + 2] = v.r; o[k + 3] = v.y; o[k + 4] = v.t; k += 5; }
+  }
+  o = obPut(1 + L.shafts.length * 12, k); o[k++] = L.shafts.length;
+  for (const s0 of L.shafts) {
+    o[k] = s0.x; o[k + 1] = s0.z; o[k + 2] = s0.top; o[k + 3] = s0.bottom; o[k + 4] = s0.r; o[k + 5] = s0.id % 71; o[k + 6] = s0.id % 37; o[k + 7] = s0.id % 31;
+    o[k + 8] = s0.tx !== undefined ? 1 : 0; o[k + 9] = s0.tx !== undefined ? s0.tx : 0; o[k + 10] = s0.tz !== undefined ? 1 : 0; o[k + 11] = s0.tz !== undefined ? s0.tz : 0; k += 12;
+  }
+  return k;
+}
+// stonesPass + densityPass in wasm. Returns 0 / 1 (changed, nothing carved: done) or -1 (carved: the fluid passes follow)
+function carveWasm(W, g, d, base, ox, oy, oz, surf, objs, G, I, P, mark, WB, DOB) {
+  W.view();
+  if (W.nat !== I.natural) {
+    W.pnat.set(I.natural);
+    const id = (k) => (I[k] === undefined ? -1 : I[k]);
+    W.pids.set([id('stone'), id('duskstone'), id('gloomrock'), id('water'), id('lava'), id('granite'), id('diorite'), id('andesite'), id('tuff'), id('copper_ore'), id('raw_copper_block'), id('raw_iron_block'), id('deep_iron_ore'), id('iron_ore'), -1, -1]);
+    W.nat = I.natural;
+  }
+  W.pd.set(d.subarray(base, base + 4096));
+  const act = g._cvA || (g._cvA = new Uint8Array(64));
+  const anyAct = activeCells(objs, G, act, ox, oy, oz);
+  let opts = (P.stones || P.veins ? 4 : 0) | (anyAct ? 8 : 0), k = 0;
+  if (anyAct) {
+    W.pact.set(act);
+    const co = W.pco;
+    for (let ci = 0; ci < 64; ci++) { const L = CELL_L[ci]; if (!act[ci] || L === null || L === EMPTY) { co[ci] = 0xffffffff; continue; } co[ci] = k; k = cellPut(L, k); }
+    const rav = objs.ravines;
+    let rk = 0;
+    if (rav.length) {
+      // the ravines go to their own buffer (written after the cell lists in OBS, copied apart)
+      rk = k; let o = obPut(1, rk); o[rk++] = rav.length;
+      for (const v of rav) {
+        const pts = v.pts; o = obPut(10 + pts.length * 2, rk);
+        o[rk] = v.x0; o[rk + 1] = v.x1; o[rk + 2] = v.z0; o[rk + 3] = v.z1; o[rk + 4] = v.w; o[rk + 5] = v.depth; o[rk + 6] = v.id & 31; o[rk + 7] = v.id % 50; o[rk + 8] = v.ledge; o[rk + 9] = pts.length; rk += 10;
+        for (const p of pts) { o[rk] = p[0]; o[rk + 1] = p[1]; rk += 2; }
+      }
+    }
+    if (k) W.ob(k).set(OBS.subarray(0, k));
+    if (rav.length) W.rv(rk - k).set(OBS.subarray(k, rk)); else W.rv(0);
+    W.view();
+    if (surf) {
+      opts |= 1;
+      W.psh.set(surf.h); W.pcap.set(surf.cap); W.pwet.set(surf.wet);
+      if (surf.hard) W.phard.set(surf.hard); else W.phard.fill(0);
+      if (surf.sea) W.psea.set(surf.sea); else W.psea.fill(0);
+      const c = surf.col, cb = surf.colBase;
+      if (c) {
+        opts |= 2;
+        for (let i = 0; i < 256; i++) { W.pup[i] = c[cb + 4096 + i] ?? 0; W.pbelow[i] = cb >= 4096 ? c[cb - 4096 + i + 3840] : 1; }
+      } else W.pbelow.fill(1);
+    }
+  }
+  const wc = W.wc; wc[0] = WCX; wc[1] = WCY; wc[2] = WCZ; wc[3] = WR;
+  const flags = (P.noise ? 1 : 0) | (P.stones ? 2 : 0) | (P.veins ? 4 : 0) | (P.ledges ? 8 : 0);
+  const r = W.pass(ox, oy, oz, flags, opts);
+  W.view();
+  WCX = W.wc[0]; WCY = W.wc[1]; WCZ = W.wc[2]; WR = W.wc[3];
+  d.set(W.pd, base);
+  mark.set(W.pmark);
+  const carved = r >>> 1;
+  if (!carved) return r & 1;
+  WB.set(W.pwb); DOB.set(W.pdob);
+  return -1;
+}
 // cave density: carve every voxel where the blended field is below zero. Returns the number of carved voxels.
 function densityPass(g, d, base, ox, oy, oz, surf, objs, G, F, act, mark, WB, DOB, I) {
   const WATER = I.water, LAVA = I.lava, NAT = I.natural, cellL = CELL_L;
@@ -725,29 +833,31 @@ export function carveSection(g, d, base, ox, oy, oz, surf) {
   objs.mouths = narrowTubes(objs.mouths, sx0, sy0, sz0, sx1, sy1, sz1);
   // coarse grid (4 blocks): warp displacement, noise-cave density, biome selectors, stone and vein fields
   const G = g._cvG || (g._cvG = new Float32Array(125 * 12));
-  coarseGrid(g, n, G, ox, oy, oz);
-  slowGrid(g, n, G, ox, oy, oz);
   const F = g._cvF || (g._cvF = new Float32Array(729));
-  detailGrid(F, ox, oy, oz, g.seed + 74001);
-  let changed = (P.stones || P.veins) ? stonesPass(g, d, base, ox, oy, oz, G, F, I) : false;
-  // cave density
   const mark = g._cvM || (g._cvM = new Uint8Array(4096));   // 1 = carved air, 2 = fluid placed
   const WB = g._cvWB || (g._cvWB = new Float32Array(4096 * 3));   // warp at carved voxels (organic fluid boundaries)
   const DOB = g._cvDO || (g._cvDO = new Float32Array(4096));   // planned-object distances at carved voxels
+  // Rust/WASM (src/terrain/gencore.js, core/src/gen_caves.rs): the grids, stonesPass and densityPass in one call,
+  // the very same numbers; the JS below otherwise (and for a section without surface data that a ravine reaches:
+  // its per-column ground height is asked of the generator, which wasm cannot do)
+  const GC = genCore(g);
+  if (GC !== null) {
+    GC.caveGrids(ox, oy, oz, P, G, F);
+    if ((surf || !objs.ravines.length) && objs.ravines.length <= 64) {
+      const r = carveWasm(GC, g, d, base, ox, oy, oz, surf, objs, G, I, P, mark, WB, DOB);
+      if (r >= 0) return r === 1;   // nothing carved
+      if (P.aquifers) fluids(g, d, base, ox, oy, oz, mark, objs, surf, WB, DOB);
+      sealFluids(d, base, oy, mark, I);
+      if (P.biomes) decorate(g, d, base, ox, oy, oz, mark, G, objs, surf);
+      return true;
+    }
+  } else { coarseGrid(g, n, G, ox, oy, oz); slowGrid(g, n, G, ox, oy, oz); detailGrid(F, ox, oy, oz, g.seed + 74001); }
+  let changed = (P.stones || P.veins) ? stonesPass(g, d, base, ox, oy, oz, G, F, I) : false;
+  // cave density
   mark.fill(0);
   // which 4^3 cells can hold cave? (noise part linear between corners; detail adds at most ~2.4; objects checked by bbox)
-  const act = g._cvA || (g._cvA = new Uint8Array(64)), cellL = CELL_L;
-  let anyAct = false;
-  const hasObj = objs.chambers.length || objs.worms.length || objs.mouths.length || objs.colossal.length || objs.shafts.length || objs.ravines.length;
-  for (let cz2 = 0; cz2 < 4; cz2++) for (let cx2 = 0; cx2 < 4; cx2++) for (let cy2 = 0; cy2 < 4; cy2++) {
-    let mn = 99;
-    for (let k = 0; k < 8; k++) { const o = (((cz2 + (k >> 2)) * 5 + cx2 + ((k >> 1) & 1)) * 5 + cy2 + (k & 1)) * 12; if (G[o] < mn) mn = G[o]; }
-    const ci = (cz2 * 4 + cx2) * 4 + cy2, L = hasObj ? cellObjs(objs, ox + cx2 * 4, oy + cy2 * 4, oz + cz2 * 4, ci) : null;
-    cellL[ci] = L;
-    const a = mn <= 2.4 || L !== null;
-    act[ci] = a ? 1 : 0; if (a) anyAct = true;
-  }
-  if (!anyAct) return changed;
+  const act = g._cvA || (g._cvA = new Uint8Array(64));
+  if (!activeCells(objs, G, act, ox, oy, oz)) return changed;
   const carved = densityPass(g, d, base, ox, oy, oz, surf, objs, G, F, act, mark, WB, DOB, I);
   if (!carved) return changed;
   // ---- fluids: aquifers (sealed water tables), lava below, cavern seas and island waterfalls ----

@@ -18,6 +18,11 @@ const RULES = [
   [/crystal_cluster|cave_crystal|budding_crystal|crystal_bud/, 'crystal'], [/^(lumen_block|lumen_pillar|glow_lamp|sunshard|glowmoss_block|glowcap|glow_lichen|pale_glowcap)$/, 'magic'],
   [/^(hush_\w+|vault_seal|soul_anchor|blighted_soil|ash_skull|bone_archer_skull|bone_pile|ancient_bone_block)$/, 'evil'],
   [/^hive$/, 'hive'], [/^(brewing_stand|cauldron)$/, 'brew'], [/^composter/, 'compost'], [/^grindstone$/, 'grind'], [/^loom$/, 'loom'],
+  // the city's furniture (Leif 2026-11-29: "ropes and books and paper and all kinds of things from the blocks"):
+  // lecterns and bookshelves rustle, barrels, chests and crates creak, ropes and wheels creak, bells stir, banners flap
+  [/^(lectern|bookshelf|chiseled_bookshelf|book_stack|quill_book|written_book|cartography_table)/, 'paper'],
+  [/^(hearth_bell|dusk_bell)$/, 'bell'], [/^(barrel|chest|old_chest|basket|provision_crate|pantry_shelf|trapped_chest|\w+_travel_chest)$/, 'crate'],
+  [/^rope$|wagon_wheel|broken_wheel|_cart$/, 'rope'], [/banner/, 'cloth'], [/^(cooking_pot|wooden_pot)$/, 'brew'], [/^smithing_table$|^anvil$|_anvil$/, 'anvilrest'],
   [/leaves$/, 'leaves'], [/^(tall_grass|wood_fern|reeds|bamboo)$/, 'grass'],
 ];
 const kindCache = new Map();
@@ -47,8 +52,14 @@ export const EMIT = {
   loom:    { shot: { sample: 'dig_wood', rate: 0.02, vol: 0.06, rateMul: 1.3, burst: 3 } },
   leaves:  { shot: { sample: 'step_leaves', rate: 0.05, vol: 0.06, gust: true, lp: 6000 } },
   grass:   { shot: { sample: 'step_grass', rate: 0.04, vol: 0.05, gust: true, lp: 5000, rateMul: 1.2 } },
+  paper:   { shot: { sample: 'paper', rate: 0.03, vol: 0.07, rateMul: 1.0 } },
+  bell:    { shot: { sample: 'bell', rate: 0.004, vol: 0.07, lp: 3200, gust: true, rateMul: 1.15 } },
+  crate:   { shot: { sample: 'creak', rate: 0.012, vol: 0.06, rateMul: 1.25, lp: 3500 } },
+  rope:    { shot: { sample: 'creak', rate: 0.03, vol: 0.06, rateMul: 0.8, lp: 2500, gust: true } },
+  cloth:   { shot: { sample: 'cloth', rate: 0.04, vol: 0.06, gust: true, rateMul: 0.9 } },
+  anvilrest: { shot: { sample: 'metal_gear', rate: 0.006, vol: 0.05, rateMul: 0.7, lp: 4000 } },
 };
-const PER_SECTION = { leaves: 2, grass: 2 };      // dense kinds: a couple of voices per section is enough
+const PER_SECTION = { leaves: 2, grass: 2, paper: 3, crate: 3, cloth: 2 };      // dense kinds: a few voices per section is enough
 export const LIMITS = { LOOPS: 5, SHOTS: 24, STARTS: 3, REACH: 40 };
 
 // how much a path through the voxels hides a sound: solid opaque blocks count 1, glass, doors and leaves less
@@ -174,7 +185,7 @@ export class Emitters {
     if (sp.cat) buf = A.catalogBuffer?.(sp.cat);
     if (!buf && sp.sample && A.bank?.has(sp.sample)) buf = A.bank.pick(sp.sample);
     if (!buf) return;
-    const v = A.voice(0, e, LIMITS.REACH, vol, 'amb', { wet: e.wet }); if (!v) return;
+    const v = A.voice(0, e, LIMITS.REACH, vol, 'amb', { wet: e.wet, trace: false }); if (!v) return;   // its occlusion is already in vol and lp (not traced twice)
     const n = sp.burst || 1, r = (sp.rateMul || 1) * (0.95 + Math.random() * 0.1);
     for (let k = 0; k < n; k++) A.sample(v, v.t + k * 0.32, buf, { rate: r, g: k ? 0.7 : 1, lp });
     if (delay) A.sample(v, v.t + delay, buf, { rate: r, g: 0.3 * (ac.enclosure || 0), lp: Math.min(lp, 2500) });   // the slap-back

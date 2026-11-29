@@ -325,13 +325,13 @@ AI.folk = (E, e, c) => {
   const near = phase === 'gather' && !seek ? 3 + (v.fid % 3) : v.work && goal === v.work ? 1.9 : 1.4;
   if (d > near) return steer(g, e, c, goal);
   if (goal === v.work && v.want) {                                          // the station is reached: the job is taken
-    if (takeJob(v)) { dress(e, v.prof); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x4af0a0, 10, 0.1); g.events.emit('folk', 'job', v); }
+    if (takeJob(v)) { dress(e, v.prof); g.particles.glints?.(e.pos.x, e.pos.y + 2.1, e.pos.z, 0xa0f0c0, 5, 0.4); g.events.emit('folk', 'job', v); }
   }
   // arrived
   if (phase === 'sleep' && v.bed) { e.mesh.rotation.x = -Math.PI / 2; e.vel.x *= 0.5; e.vel.z *= 0.5; return { mx: 0, mz: 0 }; }
   if (phase === 'work' && v.work) {
     const day = Math.floor(g.ticks / 24000);
-    if (v.prof && !v.want && restockDue(v, g.time, day) && needsRestock(v)) { restock(v); FOLK_HOOKS.restock?.(s, v); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x4af0a0, 6, 0.1); }
+    if (v.prof && !v.want && restockDue(v, g.time, day) && needsRestock(v)) { restock(v); FOLK_HOOKS.restock?.(s, v); g.particles.glints?.(e.pos.x, e.pos.y + 2.1, e.pos.z, 0xa0f0c0, 3, 0.4); }
     if (v.prof === 'farmer' && v.fed !== day) { v.fed = day; s.food = Math.min(48, s.food + 3); }
     c.face(dx, dz);
     return { mx: 0, mz: 0 };
@@ -339,10 +339,10 @@ AI.folk = (E, e, c) => {
   return wander(e, c, goal, near + 2, 0.3);
 };
 function interact({ game: g, ent: e, stack }) {
-  const v = e.folk; if (!v || v.baby) { g.particles.burst(e.pos.x, e.pos.y + 1.2, e.pos.z, 0xff6080, 4); return; }
+  const v = e.folk; if (!v || v.baby) { g.particles.hearts?.(e.pos.x, e.pos.y + 1.2, e.pos.z, 3); return; }
   const s = S.settlements[v.sid];
   const food = stack && FOOD_VALUE[BLOCKS[stack.id]?.name];
-  if (food && s) { g.player.consumeHeld(); s.food = Math.min(48, s.food + food); g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0xff6080, 8); return; }
+  if (food && s) { g.player.consumeHeld(); s.food = Math.min(48, s.food + food); g.particles.hearts?.(e.pos.x, e.pos.y + 2, e.pos.z, 4); return; }
   if (!v.offers?.length || v.simple || v.want) { g.audio.play('click'); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x606060, 4); return; }
   if (!v.wayfarer && FOLK_HOOKS.canTrade && !FOLK_HOOKS.canTrade(s, v, g)) { g.audio.play('click'); g.particles.burst(e.pos.x, e.pos.y + 2.1, e.pos.z, 0x606060, 4); return; }   // a fearful survivor will not trade yet
   v.rep = v.wayfarer ? 0 : tradeRep(s, v, pidOf(g)) + (FOLK_HOOKS.rep?.(s, v) || 0);
@@ -389,7 +389,7 @@ function cureFolk(g, e) {
   gossipV(v, pid).add('major_positive', 20); gossipV(v, pid).add('minor_positive', 25);   // the cured one remembers: a deep discount
   g.entities.remove(e);
   const n = spawnFolk(g, v, [Math.floor(e.pos.x), Math.floor(e.pos.y) - 1, Math.floor(e.pos.z)]);
-  if (n) g.particles.burst(n.pos.x, n.pos.y + 1, n.pos.z, 0xffd050, 20);
+  if (n) g.particles.glints?.(n.pos.x, n.pos.y + 1, n.pos.z, 0xffd050, 8, 0.5);
   g.events.emit('flag', 'cured');
 }
 // the chance a slain folk rises again, by difficulty
@@ -455,7 +455,7 @@ export function golemShape(get, x, y, z) {
 UI_SCREENS.bell = (g, be, x, y, z) => {
   g.events.emit('bell', x, y, z);
   g.audio.play('chapter');
-  g.particles.burst(x + 0.5, y + 0.8, z + 0.5, 0xffd870, 14, 0.2);
+  g.particles.glints?.(x + 0.5, y + 0.8, z + 0.5, 0xffd870, 6, 0.4);
   const s = settlementNear(x, z, 48) || addSettlement(g, `bell:${x},${y},${z}`, [x, y, z], 32);
   s.rungAt = g.ticks;
   for (const e of g.entities.list) if (e.def.raider && !e.dead && Math.hypot(e.pos.x - x, e.pos.z - z) < 48) { e.fx?.add('glow', 1, 60); e.glowUntil = g.ticks + 60; }
@@ -470,7 +470,7 @@ function hook(g) {
     if (!v.wayfarer) { v.locked = true; gossipV(v, pid).add('trading', 2); }       // traded with once: the trade is for life
     if (s) { gossipOf(s, pid).add('trading', 2); v.rep = tradeRep(s, v, pid) + (FOLK_HOOKS.rep?.(s, v) || 0); FOLK_HOOKS.trade?.(s, v, g); }
     const e = ents.get(v.fid);
-    if (villagerLevel(v) && e) { g.particles.burst(e.pos.x, e.pos.y + 2, e.pos.z, 0x4af0a0, 16); g.audio.play('level'); }
+    if (villagerLevel(v) && e) { g.particles.glints?.(e.pos.x, e.pos.y + 2, e.pos.z, 0xa0f0c0, 8, 0.5); g.audio.play('level'); }
   };
   g.folk = { settlementNear, count: countFolk, gossip: gossipAdd, state: S, leave: leaveSettlement, rejoin: rejoinSettlement };
   g.events.on('kill', (e) => {

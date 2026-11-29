@@ -35,6 +35,8 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   const put = (x, y, z, id) => sec(y >> 4).set((x & 15) + ((z & 15) << 4) + ((y & 15) << 8), id);
   for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) { for (let y = 96; y < 100; y++) put(x, y, z, D); put(x, 100, z, G); if (x < 4) put(x, 101, z, W); if (x >= 12) for (let y = 102; y <= 104; y++) put(x, y, z, ST); }
   put(8, 101, 8, T);
+  // a tree crown over (9, 9): leaves at 104..106 (the ground stays grass under it; the canopy texel says 104, a 4 block fall)
+  for (let y = 104; y <= 106; y++) put(9, y, 9, BY_NAME.oak_leaves);
   const chunk = { secs, light: new Map() };
   const chunks = new Map([['0,0', chunk]]);
   const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: k === 'keyDir' ? new THREE.Vector3(0.3, 0.9, 0.3).normalize() : 0 };
@@ -52,6 +54,11 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   const plant = texel(8, 8); assert.equal(plant.type, 1); assert.ok(plant.plant, 'plant bit where tall grass stands');
   assert.equal(texel(13, 2).type, 0, 'a stone ledge grows nothing');
   const beside = texel(11, 2); assert.equal(beside.type, 1); assert.ok(beside.shade < 3, 'contact shade beside the ledge toward the sun');
+  const cano = (x, z) => { const S = gf.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 4; const d = gf.canoData; return { ly: (d[o] << 8 | d[o + 1]) - 32768, fall: d[o + 2], lit: d[o + 3] }; };
+  const under = texel(9, 9); assert.equal(under.type, 1, 'grass grows under a tree'); assert.equal(under.y, 100);
+  assert.deepEqual([cano(9, 9).ly, cano(9, 9).fall], [104, 4], 'the canopy texel: lowest leaf and the fall to the ground');
+  assert.equal(cano(6, 6).fall, 0, 'no canopy in the open');
+  assert.equal(gf.leafMesh.geometry.instanceCount, 25 * 25);
   // a block change marks the column dirty; a missing chunk returns false
   world.blockListeners[0](5, 100, 5); gf.owner.set(gf.slotKey(0, 0), '0,0'); world.blockListeners[0](5, 100, 5); assert.ok(gf.dirty.has('0,0'));
   assert.equal(gf.scanColumn(3, 3, 102), false);

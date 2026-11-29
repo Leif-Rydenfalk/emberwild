@@ -109,7 +109,7 @@ export class Lod {
     this.clearer.onBeforeRender = (r) => { r.state.buffers.depth.setMask(true); r.clearDepth(); };
     this.group.add(this.clearer);
     game.scene.add(this.group);
-    this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.box3 = new THREE.Box3();
+    this.frustum = new THREE.Frustum(); this.pv = new THREE.Matrix4(); this.box3 = new THREE.Box3(); this._dir = new THREE.Vector3();
     this.tiles = new Map();           // key -> { key, x, z, size, box, layer, ready, used, minY, maxY }
     this.picked = []; this.fadingOut = []; this.vel = [0, 0]; this.fx = { fades: 0, pops: 0, t0: performance.now() }; this.epoch = 0; this.wgen = -1; this.seed = null; this.frame = 0;
     this.inbox = []; this.fallbackQueue = [];
@@ -229,6 +229,7 @@ export class Lod {
     if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
     // the structure instance buffer (up to 40k boxes, ~2 MB) is refilled at most 5x a second: a box set appearing up to
     // 200 ms into its tile's 500 ms fade is invisible, a refill on every arriving tile was a stutter
+    if (this.oldBoxesUntil && nowS > this.oldBoxesUntil) { this.oldBoxesUntil = 0; this.structDirty = true; }   // replaced box sets have faded out: drop them from the buffer
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
@@ -292,6 +293,10 @@ export class Lod {
     // jobs: biggest on screen first (distance / size, from where the player will be in ~2 s); tiles under loaded voxels last
     const qx = px + (this.vel?.[0] || 0) * 2, qz = pz + (this.vel?.[1] || 0) * 2;
     const predict = nd => Math.hypot(Math.max(nd.x - qx, 0, qx - nd.x - nd.s), Math.max(nd.z - qz, 0, qz - nd.z - nd.s));
+    // view direction: what the camera faces builds first (a tile straight behind counts as ~2.6x as far)
+    const cam = this.game.camera, cd = cam ? this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion) : null, cl = cd ? Math.hypot(cd.x, cd.z) : 0;
+    const fx = cl > 0.1 ? cd.x / cl : 0, fz = cl > 0.1 ? cd.z / cl : 0;
+    const ahead = nd => { const cx = nd.x + nd.s / 2 - px, cz = nd.z + nd.s / 2 - pz, d = Math.hypot(cx, cz); return d < nd.s ? 1 : 1 + 0.8 * (1 - (cx * fx + cz * fz) / d); };
     const jobs = [];
     for (const nd of nodes) {
       const k = this.key(nd.x, nd.z, nd.s);
@@ -299,23 +304,23 @@ export class Lod {
       if (!t) { t = { key: k, x: nd.x, z: nd.z, size: nd.s, box: true, layer: -1, ready: false, used: this.sel, minY: 0, maxY: 0 }; this.tiles.set(k, t); }
       t.used = this.sel;
       // pv: a preview first (nothing shows there yet); a tile showing its preview only needs the exact pass
-      if (!t.ready || t.preview) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pv: !t.ready, pr: predict(nd) / nd.s + (this.covered(t) ? 4 : 0) - (nd.s >= ROOT / 2 ? 10 : 0) });   // the two coarsest levels first: the whole horizon is real terrain within ~1 s
+      if (!t.ready || t.preview) jobs.push({ key: k, x: nd.x, z: nd.z, size: nd.s, box: t.box, dim: this.dim, epoch: this.epoch, pv: !t.ready, pr: predict(nd) / nd.s * ahead(nd) + (this.covered(t) ? 4 : 0) - (nd.s >= ROOT / 2 ? 10 : 0) });   // the two coarsest levels first: the whole horizon is real terrain within ~1 s
     }
     jobs.sort((a, b) => a.pr - b.pr);
     this.stats.pending = jobs.length;
     // no throttling: LOD workers are their own threads; a throttle starved the fine tiles and every structure job
     // on slower machines (chunk streaming always 'busy'). The order (coarse first, then nearest) is what matters.
     this.throttled = false;
-    // structures (real block silhouettes, lights) are background jobs after all terrain, nearest first
-    // ...but only once the near world is playable and chunk streaming is light: structure jobs re-plan whole towns
-    // and castles, and on an 8-core laptop they starved the chunk workers (Leif: 'why can't I enter another chunk')
-    const W = this.game.world, busy = !this.game.playing || (W?.stats?.inflight | 0) > (W?.workers?.length | 0) * 2;
-    if (this.dim === 0 && this.workers.length && !busy) {
+    // structures (real block silhouettes, lights) are background jobs after all terrain, nearest first, once the near
+    // world is playable. While chunk streaming is busy the worker runs only their coarse pass (a plan + milliseconds
+    // per site: castles still show up while flying); the block emission that starved the chunk workers on an 8-core
+    // laptop (Leif: 'why can't I enter another chunk') waits for calm (pause.struct, sent in update())
+    if (this.dim === 0 && this.workers.length && this.game.playing) {
       const sj = [];
       for (const nd of nodes) {
         if (nd.d > STRUCT_RANGE || nd.s / N > 64) continue;   // coarser tiles: whole regions of plans per job (minutes, 0.5 GB+)
         const t = this.tiles.get(this.key(nd.x, nd.z, nd.s));
-        if (t && !t.sDone && !this.covered(t)) sj.push({ key: t.key, x: nd.x, z: nd.z, size: nd.s, struct: true, dim: 0, epoch: this.epoch, pr: nd.d });
+        if (t && !t.sDone && !this.covered(t)) sj.push({ key: t.key, x: nd.x, z: nd.z, size: nd.s, struct: true, dim: 0, epoch: this.epoch, pr: nd.d * ahead(nd) });   // nearest first, what the camera faces before what lies behind
       }
       sj.sort((a, b) => a.pr - b.pr);
       jobs.push(...sj);
@@ -357,7 +362,12 @@ export class Lod {
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
-          t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = !m.more; if (m.more) this.structMore = true; t.sT = performance.now() / 1000;
+          const now = performance.now() / 1000;
+          // a replacement set (the exact pass over the coarse one, a cached summary finished): the boxes it replaces
+          // stay and dither out while the new ones dither in (Leif: never "obviously reloading and flickering")
+          if (m.err && !m.boxes) { if (!m.more) t.sDone = true; this.lastErr = m.err; continue; }   // a failed pass: whatever shows stays
+          if (t.boxes && m.boxes !== t.boxes) { t.oldBoxes = t.boxes; t.oldT = now; this.oldBoxesUntil = now + FADE_S + 0.05; }
+          t.boxes = m.boxes || null; t.lights = m.lights || null; t.sDone = !m.more; if (m.more) this.structMore = true; t.sT = now;
           // roads tint the exact tile; before it (preview or nothing yet) they wait on the tile
           if (m.roads) { if (t.ready && !t.preview) this.applyRoads(t, m.roads); else t.roads = m.roads; }
           this.stats.structMs = Math.round(m.ms || 0); if (m.err) this.lastErr = m.err; if (m.cached) this.stats.cached++; this.dirty = true;
@@ -495,6 +505,8 @@ export class Lod {
     for (const [t] of list) t.d = Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));
     list.sort((a, b) => a[0].d - b[0].d);
     const withBoxes = list.filter(([t]) => t.boxes);
+    // a tile's replaced box set (coarse -> exact) dithers out over FADE_S with the complementary pattern
+    for (const [t, f0] of [...withBoxes]) if (t.oldBoxes) { if (now - t.oldT > FADE_S || f0 <= 0) t.oldBoxes = null; else withBoxes.push([{ boxes: t.oldBoxes, d: t.d }, -t.oldT]); }
     let n = 0;
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;

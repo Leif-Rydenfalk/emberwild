@@ -290,7 +290,7 @@ export class Entities {
       if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
       // burning in daylight
       if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e)) e.burn = Math.max(e.burn, 40);
-      if (e.burn > 0) { e.burn--; if (e.burn % 20 === 0 && !def.fireproof) this.damage(e, 1, null, 0); if (Math.random() < 0.3) g.particles.spark(e.pos.x, e.pos.y + Math.random() * e.h, e.pos.z, 0xff8020); }
+      if (e.burn > 0) { e.burn--; if (e.burn % 20 === 0 && !def.fireproof) this.damage(e, 1, null, 0); if (Math.random() < 0.3) { if (g.particles.flame) g.particles.flame(e.pos.x + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, e.pos.y + Math.random() * (e.h || 1), e.pos.z + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, 1, 0.8); else g.particles.spark(e.pos.x, e.pos.y + Math.random() * e.h, e.pos.z, 0xff8020); } }
       if (def.ai === 'passive' && !AI.passive) {   // AI.passive (src/systems/parity/ai/brain.js) takes over when present
         if (ai.flee > 0) { ai.flee--; mx = -dx; mz = -dz; face(mx, mz); }
         else if (ai.t <= 0) { ai.t = 60 + Math.random() * 120; const a = Math.random() * 6.28; const go = Math.random() < 0.6; ai.wx = go ? Math.sin(a) : 0; ai.wz = go ? Math.cos(a) : 0; }

@@ -87,9 +87,9 @@ export function animate(e, m, t, g, alpha = 1) {
   // the dark aura of an evil place: slow black motes drift up off the body (sky.js particles)
   if (ek > 0.15 && near && g.particles?.add && Math.random() < dt * 4 * ek) {
     const h = (e.h || 1) * S0, r = (e.w || 0.6) * S0 * 0.6, a = Math.random() * Math.PI * 2;
-    U.auraC ||= new THREE.Color();
-    U.auraC.setRGB(0.05 + 0.1 * (g.world?.dim === 1 ? 1 : 0), 0.02, 0.06 + 0.08 * (g.world?.dim === 2 ? 1 : 0));
-    g.particles.add(e.pos.x + Math.cos(a) * r, e.pos.y + Math.random() * h, e.pos.z + Math.sin(a) * r, 0, 0.012 + Math.random() * 0.01, 0, U.auraC, 1.2 + Math.random() * 0.8, 0.07 + 0.05 * ek, null, -0.02);
+    if (g.particles.gloom) g.particles.gloom(e.pos.x + Math.cos(a) * r, e.pos.y + Math.random() * h, e.pos.z + Math.sin(a) * r, 1, 0.08 + 0.05 * ek);   // particles.js: dark smoke, lit (black in the dark)
+    else { U.auraC ||= new THREE.Color(); U.auraC.setRGB(0.05 + 0.1 * (g.world?.dim === 1 ? 1 : 0), 0.02, 0.06 + 0.08 * (g.world?.dim === 2 ? 1 : 0));
+      g.particles.add(e.pos.x + Math.cos(a) * r, e.pos.y + Math.random() * h, e.pos.z + Math.sin(a) * r, 0, 0.012 + Math.random() * 0.01, 0, U.auraC, 1.2 + Math.random() * 0.8, 0.07 + 0.05 * ek, null, -0.02); }
   }
   U.pd = pd;
   // ---- legs (and footfalls: a foot lands when its swing passes the front of its arc)

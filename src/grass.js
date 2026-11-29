@@ -60,7 +60,7 @@ void main(){
   float dv = vVar - 0.5;
   vec3 alb = t.rgb * tuftBase * tm * (1.0 + dv * 0.3) * vec3(1.0 + dv * 0.12, 1.0, 1.0 - dv * 0.1);
   float sky = vL.x, b = vL.y * vL.y, root = mix(0.55, 1.0, vUv.y);
-  vec3 light = (skyLight * sky * sky + keyRad * 0.6 * smoothstep(0.8, 1.0, sky) * max(keyDir.y, 0.15) + torchLight * vec3(1.0, 0.66, 0.42) * b + ambient) * root;
+  vec3 light = (skyLight * sky * sky + keyRad * 0.6 * smoothstep(0.8, 1.0, sky) * max(keyDir.y, 0.15) + torchLight * vec3(1.0, 0.48, 0.15) * b + ambient) * root;
   float f = smoothstep(fogNear, fogFar, distance(vW, cameraPosition));
   gl_FragColor = vec4(ewOut(mix(alb * light, fogColor, f)), 1.0);
 }`;
@@ -149,7 +149,7 @@ void main(){
   // toward the root (self-shadow of the tuft)
   float sky = vL.x, b = vL.y * vL.y;
   float root = mix(0.5, 1.0, vT);
-  vec3 light = (skyLight * sky * sky + keyRad * 0.6 * smoothstep(0.8, 1.0, sky) * max(keyDir.y, 0.15) + torchLight * vec3(1.0, 0.66, 0.42) * b + ambient) * root;
+  vec3 light = (skyLight * sky * sky + keyRad * 0.6 * smoothstep(0.8, 1.0, sky) * max(keyDir.y, 0.15) + torchLight * vec3(1.0, 0.48, 0.15) * b + ambient) * root;
   vec3 c = t.rgb * light;
   float f = smoothstep(fogNear, fogFar, distance(vW, cameraPosition));
   gl_FragColor = vec4(ewOut(mix(c, fogColor, f)), 1.0);

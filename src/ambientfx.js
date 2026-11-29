@@ -22,6 +22,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
 import { WATER_SOUNDS } from './audio/coverage.js';   // water builder: dive / surface / bubble sfx names
+import { SPR, SMOKE_FRAMES, MOTH_FRAMES } from './particles.js';   // pixel sprites (2026-11-29): leaves, flakes, drops, runes, motes, gloom
 export const MIN_D = 3, AMBIENT_CAP = 260;   // no ambient particle within 3 blocks of the eye; at most 260 at once (full rate)
 
 const C = (hex) => new THREE.Color(hex);
@@ -54,11 +55,14 @@ export class AmbientFX {
   rate() { const s = this.game.settings?.particles; return (s === 'minimal' ? 0.15 : s === 'some' ? 0.5 : 1) * (this.game.mobile ? 0.5 : 1) * (this.game._perfMode ? 0.3 : 1); }   // Performance mode: few
   // every ambient particle has a source that makes sense and spawns at least MIN_D blocks from the eye
   // (Leif: "random black squares covering the screen is just annoying"); never black, never in open air
-  add(x, y, z, vx, vy, vz, c, life, size, grav, flags) {
+  // o: sprite options for particles.js emit() (spr, frames, spin, drag, swirl, grow...); without it the legacy shard / mote
+  add(x, y, z, vx, vy, vz, c, life, size, grav, flags, o) {
     const cam = this.game.camera.position, dx = x - cam.x, dy = y - cam.y, dz = z - cam.z;
     if (dx * dx + dy * dy + dz * dz < MIN_D * MIN_D) return false;
     if (this.live() >= this.cap()) return false;
-    this.game.particles.add(x, y, z, vx, vy, vz, c, life, size, null, grav, flags | 4);
+    const P = this.game.particles;
+    if (o && P.emit) P.emit({ x, y, z, vx, vy, vz, c, life, size, grav, flags: (flags | 4) >>> 0, ...o });
+    else P.add(x, y, z, vx, vy, vz, c, life, size, null, grav, flags | 4);
     return true;
   }
   live() { const P = this.game.particles, F = P.flag; if (!F) return 0; let n = 0; for (let i = 0; i < P.n; i++) if (F[i] & 4) n++; return n; }
@@ -82,14 +86,14 @@ export class AmbientFX {
       if (!this.leafIds.has(id) || w.get(x, y - 1, z) !== 0 || rnd() > 0.5 * gust) continue;
       const nm = BLOCKS[id].name, blossom = /cherry|blossom|apple/.test(nm);
       const c = blossom ? PETAL[(rnd() * 4) | 0] : rnd() < autumn ? AUTUMN[(rnd() * 4) | 0] : LEAF[Object.keys(LEAF).find(s => nm.includes(s)) || 'oak'];
-      this.add(x + rnd(), y - 0.02, z + rnd(), 0, -0.01, 0, c, 6 + rnd() * 4, blossom ? 0.045 : 0.06, 0.02, 2);
+      this.add(x + rnd(), y - 0.02, z + rnd(), 0, -0.01, 0, c, 6 + rnd() * 4, blossom ? 0.08 : 0.11, 0.02, 2, { spr: blossom ? SPR.PETAL : SPR.LEAF, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 3 });
     }
     // pollen and seed motes: by day, dry, over grass tops 5-20 blocks around, carried by the wind (flag 2), slowly rising
     if (w.dim === 0 && day > 0.5 && rain < 0.2 && !cold) for (let k = n(1.4); k-- > 0;) {
       const x = px + (rnd() - 0.5) * 40, z = pz + (rnd() - 0.5) * 40, top = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 20) : -1e9;
       if (!(top > -1e8) || Math.abs(top - py) > 10 || !this.grassIds.has(w.get(Math.floor(x), top, Math.floor(z)))) continue;
       const seed = rnd() < 0.3;
-      this.add(x, top + 1.1 + rnd() * 1.6, z, (rnd() - 0.5) * 0.01, 0.003 + rnd() * 0.004, (rnd() - 0.5) * 0.01, seed ? col(0xf4f0e0) : col(0xf8e8a0, 1.1), seed ? 7 : 5, seed ? 0.03 : 0.022, -0.002, 2);
+      this.add(x, top + 1.1 + rnd() * 1.6, z, (rnd() - 0.5) * 0.01, 0.003 + rnd() * 0.004, (rnd() - 0.5) * 0.01, seed ? col(0xf4f0e0) : col(0xf8e8a0, 1.1), seed ? 7 : 5, seed ? 0.07 : 0.045, -0.002, 2, { spr: seed ? SPR.FEATHER : SPR.MOTE, rot: rnd() * 6.283, spin: seed ? (rnd() - 0.5) * 2 : 0 });
     }
     // portals breathe: motes drawn in toward the gate from both sides, sparks off its frame; an eyed rift frame glimmers green
     for (let k = n(2.5); k-- > 0;) {
@@ -99,38 +103,42 @@ export class AmbientFX {
         const axisX = w.get(x + 1, y, z) === id || w.get(x - 1, y, z) === id;   // the gate's plane runs along x (or z)
         const side = rnd() < 0.5 ? -1 : 1, off = 0.6 + rnd() * 1.4, cx = x + 0.5 + (axisX ? (rnd() - 0.5) * 0.9 : side * off), cz = z + 0.5 + (axisX ? side * off : (rnd() - 0.5) * 0.9), cy = y + rnd();
         const sp = 0.02 + rnd() * 0.02;
-        this.add(cx, cy, cz, (x + 0.5 - cx) * sp, (y + 0.5 - cy) * sp * 0.5, (z + 0.5 - cz) * sp, col(pc, 1.6 + rnd()), 1.6, 0.03 + rnd() * 0.02, 0, 1);
-        if (rnd() < 0.15) this.add(x + rnd(), y + 1.02, z + rnd(), (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.02, (rnd() - 0.5) * 0.02, col(0xffffff, 2), 0.6, 0.025, 0.3, 1);   // a spark off the top of the gate
+        this.add(cx, cy, cz, (x + 0.5 - cx) * sp, (y + 0.5 - cy) * sp * 0.5, (z + 0.5 - cz) * sp, col(pc, 1.2 + rnd() * 0.3), 1.8, 0.045, 0, 1, { spr: SPR.MOTE, ox: x + 0.5, oz: z + 0.5, swirl: 0.6 });
+        if (rnd() < 0.12) this.add(x + rnd(), y + 1.02, z + rnd(), (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.02, (rnd() - 0.5) * 0.02, col(pc, 1.5), 0.5, 0.035, 0.3, 1, { spr: SPR.SPARK });   // a spark off the top of the gate
       } else if (this.eyedIds.has(id)) {
-        this.add(x + 0.3 + rnd() * 0.4, y + 1.05, z + 0.3 + rnd() * 0.4, (rnd() - 0.5) * 0.004, 0.008 + rnd() * 0.006, (rnd() - 0.5) * 0.004, col(0x7ae0b0, 2.2), 1.8, 0.028, -0.004, 1);
+        this.add(x + 0.3 + rnd() * 0.4, y + 1.05, z + 0.3 + rnd() * 0.4, (rnd() - 0.5) * 0.004, 0.008 + rnd() * 0.006, (rnd() - 0.5) * 0.004, col(0x7ae0b0, 1.3), 1.8, 0.045, -0.004, 1, { spr: SPR.MOTE });
       }
     }
     // weather: snowflakes in cold biomes (from the sky, 6-24 blocks around), rain splashes on the ground
     if (rain > 0.1 && w.dim === 0) {
-      if (cold) for (let k = n(3 * rain); k-- > 0;) this.add(px + (rnd() - 0.5) * 40, py + 6 + rnd() * 10, pz + (rnd() - 0.5) * 40, 0, -0.02, 0, col(0xf2f4ff), 7, 0.04, 0.06, 2);
+      if (cold) for (let k = n(3 * rain); k-- > 0;) this.add(px + (rnd() - 0.5) * 40, py + 6 + rnd() * 10, pz + (rnd() - 0.5) * 40, 0, -0.02, 0, col(0xf2f4ff), 7, 0.08, 0.06, 2, { spr: SPR.FLAKE, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 1.5 });
       else for (let k = n(5 * rain); k-- > 0;) {   // many tiny splash droplets
         const x = px + (rnd() - 0.5) * 30, z = pz + (rnd() - 0.5) * 30, top = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 20) : -1e9;
         if (!(top > -1e8) || Math.abs(top - py) > 14) continue;
-        this.add(x, top + 1.02, z, (rnd() - 0.5) * 0.04, 0.04, (rnd() - 0.5) * 0.04, col(0xb8c8e0), 0.3, 0.014, 0.9, 0);
+        if (rnd() < 0.2) this.add(x, top + 1.02, z, 0, 0, 0, col(0xb8c8e0), 0.3, 0.1, 0, 0, { spr: SPR.RING, grow: true });   // a ring where a drop lands
+        else this.add(x, top + 1.02, z, (rnd() - 0.5) * 0.04, 0.04, (rnd() - 0.5) * 0.04, col(0xb8c8e0), 0.3, 0.035, 0.9, 0, { spr: SPR.DROP, nofade: true, shrink: true });
       }
     }
     // embers above fires, torches, forges; moths at lights at night
     for (let k = n(3); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 24), y = Math.floor(py + (rnd() - 0.5) * 10), z = Math.floor(pz + (rnd() - 0.5) * 24);
-      if (!this.lightIds.has(w.get(x, y, z))) continue;
-      if (rnd() < 0.5) this.add(x + 0.5 + (rnd() - 0.5) * 0.2, y + 0.75, z + 0.5 + (rnd() - 0.5) * 0.2, (rnd() - 0.5) * 0.01, 0.03, (rnd() - 0.5) * 0.01, col(0xff8030, 3.2), 0.9, 0.03, -0.02, 1);
-      else if (day < 0.45) this.add(x + 0.5 + (rnd() - 0.5) * 1.2, y + 0.6 + rnd(), z + 0.5 + (rnd() - 0.5) * 1.2, (rnd() - 0.5) * 0.03, 0.003, (rnd() - 0.5) * 0.03, col(0xe0d8c8), 3, 0.035, -0.001, 2);
+      const lid = w.get(x, y, z); if (!this.lightIds.has(lid)) continue;
+      const open = /campfire|^fire|brazier|forge/.test(BLOCKS[lid]?.name || ''), r = rnd();
+      if (r < 0.4) this.add(x + 0.5 + (rnd() - 0.5) * 0.2, y + 0.75, z + 0.5 + (rnd() - 0.5) * 0.2, (rnd() - 0.5) * 0.012, 0.025 + rnd() * 0.012, (rnd() - 0.5) * 0.012, col(0xff7a28, 1.9), 0.9 + rnd() * 0.6, 0.035, -0.012, 3, { spr: SPR.SPARK, drag: 0.6 });   // an ember, fluttering up and slowing
+      else if (r < 0.65 && open) this.add(x + 0.5 + (rnd() - 0.5) * 0.3, y + 0.55, z + 0.5 + (rnd() - 0.5) * 0.3, 0, 0.03, 0, col(0xffb040, 1.7), 0.35 + rnd() * 0.25, 0.1, -0.02, 1, { spr: SPR.FLAME, frames: 3, drag: 2, shrink: true });   // a flame lick
+      else if (r < 0.8 && open) { const v = 0.3 + rnd() * 0.2; this.add(x + 0.5 + (rnd() - 0.5) * 0.2, y + 1.1, z + 0.5 + (rnd() - 0.5) * 0.2, 0, 0.02 + rnd() * 0.01, 0, this._c.setRGB(v, v, v * 1.05).clone(), 2 + rnd(), 0.14, -0.03, 2, { spr: SPR.SMOKE, frames: SMOKE_FRAMES, drag: 1.2, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 }); }   // smoke
+      else if (day < 0.45) this.add(x + 0.5 + (rnd() - 0.5) * 1.2, y + 0.6 + rnd(), z + 0.5 + (rnd() - 0.5) * 1.2, (rnd() - 0.5) * 0.03, 0.003, (rnd() - 0.5) * 0.03, col(0xe0d8c8), 3, 0.07, -0.001, 2, { spr: SPR.MOTH, frames: MOTH_FRAMES });   // a moth round the light
     }
     // the Ember Realm: ash and cinders falling from the dark (it is the realm itself that burns)
     if (w.dim === 1) for (let k = n(1.5); k-- > 0;) {
       const ember = rnd() < 0.25;
-      this.add(px + (rnd() - 0.5) * 40, py + 6 + rnd() * 10, pz + (rnd() - 0.5) * 40, 0, -0.01, 0, ember ? col(0xff6020, 2.6) : col(0x8a8480), 7, ember ? 0.03 : 0.04, 0.02, ember ? 3 : 2);
+      this.add(px + (rnd() - 0.5) * 40, py + 6 + rnd() * 10, pz + (rnd() - 0.5) * 40, 0, -0.01, 0, ember ? col(0xff6020, 1.8) : col(0x8a8480), 7, ember ? 0.035 : 0.07, 0.02, ember ? 3 : 2, { spr: ember ? SPR.SPARK : SPR.ASH, rot: rnd() * 6.283, spin: ember ? 0 : (rnd() - 0.5) * 2 });
     }
     // cave drips: from a ceiling cell with air below, in caves
     if (w.skyExposed && !w.skyExposed(px, py + 1.6, pz)) for (let k = n(0.6); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 18), y = Math.floor(py + 2 + rnd() * 8), z = Math.floor(pz + (rnd() - 0.5) * 18);
       if (w.get(x, y, z) <= 0 || w.get(x, y - 1, z) !== 0 || rnd() > 0.1) continue;
-      this.add(x + 0.3 + rnd() * 0.4, y - 0.02, z + 0.3 + rnd() * 0.4, 0, -0.02, 0, col(0x9ab8e0), 1.4, 0.03, 0.9, 0);
+      this.add(x + 0.3 + rnd() * 0.4, y - 0.02, z + 0.3 + rnd() * 0.4, 0, -0.02, 0, col(0x9ab8e0), 1.4, 0.05, 0.9, 0, { spr: SPR.DROP, nofade: true });
     }
     this.life(dt, R, n, day, biome, cold);
     this.uncanny(dt, R, n, day);
@@ -140,7 +148,7 @@ export class AmbientFX {
     if (p.onGround && this.step > 1.6) {
       this.step = 0;
       const inWater = BLOCKS[w.get(Math.floor(px), Math.floor(py + 0.1), Math.floor(pz))]?.liquid;
-      if (inWater) P.burst?.(px, py + 0.2, pz, 0xb8d4f0, Math.ceil(4 * R), 0.08);
+      if (inWater) P.splash?.(px, py + 0.2, pz, Math.ceil(4 * R), 0.06);
     }
     this.diving(dt, R, n);
   }
@@ -157,11 +165,11 @@ export class AmbientFX {
       this.wasUnder = under;
       const surf = surfaceAbove(), speed = Math.min(1, Math.abs(p.vel.y) * 2.5);
       if (under) {
-        P.burst?.(px, surf + 0.04, pz, 0xd8ecff, Math.ceil((10 + speed * 24) * R), 0.1 + speed * 0.2);
-        for (let k = n(14 + speed * 30); k-- > 0;) P.add(px + (rnd() - 0.5) * 0.9, hy - rnd() * 1.4, pz + (rnd() - 0.5) * 0.9, (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.04, (rnd() - 0.5) * 0.02, col(0xe8f6ff, 1.1), 0.7 + rnd() * 1.3, 0.03 + rnd() * 0.04, null, -0.2, 0);
+        P.splash?.(px, surf + 0.04, pz, Math.ceil((8 + speed * 16) * R), 0.1 + speed * 0.2);
+        for (let k = n(10 + speed * 20); k-- > 0;) P.bubble?.(px + (rnd() - 0.5) * 0.9, hy - rnd() * 1.4, pz + (rnd() - 0.5) * 0.9, 0.02 + rnd() * 0.04, 0.7 + rnd() * 1.3);
         g.audio?.sfx?.(WATER_SOUNDS.dive, { size: 1.5 + speed * 2 });
       } else {
-        P.burst?.(px, surf + 0.04, pz, 0xd8ecff, Math.ceil(8 * R), 0.1);
+        P.splash?.(px, surf + 0.04, pz, Math.ceil(6 * R), 0.1);
         if (g.post) { g.post.drip = 1; g.post.dripSeed = Math.floor(rnd() * 1000); }
         g.audio?.sfx?.(WATER_SOUNDS.surface, {});
       }
@@ -171,7 +179,7 @@ export class AmbientFX {
     this.bubbleT = 0.2 + rnd() * 0.55;
     const f = g.camera.getWorldDirection(this._dir ||= new THREE.Vector3()), surf = surfaceAbove();
     const bx = px + f.x * 0.35, by = hy - 0.25, bz = pz + f.z * 0.35, rise = 0.02 + rnd() * 0.03;
-    for (let k = n(1 + rnd() * 2); k-- > 0;) P.add(bx + (rnd() - 0.5) * 0.15, by, bz + (rnd() - 0.5) * 0.15, (rnd() - 0.5) * 0.012, rise, (rnd() - 0.5) * 0.012, col(0xe8f6ff, 1.2), Math.min(2.5, Math.max(0.3, (surf - by) / (rise * 20 + 0.3))), 0.02 + rnd() * 0.025, null, -0.15, 0);   // life: pops at the surface
+    for (let k = n(1 + rnd() * 2); k-- > 0;) P.bubble?.(bx + (rnd() - 0.5) * 0.15, by, bz + (rnd() - 0.5) * 0.15, rise, Math.min(2.5, Math.max(0.3, (surf - by) / (rise * 20 + 0.3))));   // life: pops at the surface
     if (rnd() < 0.25) g.audio?.sfx?.(WATER_SOUNDS.bubble, { vol: 0.15 });
   }
   // magic motes at magic blocks (shrines, essence, enchanting); evil embers rising from cursed ground
@@ -187,20 +195,23 @@ export class AmbientFX {
       Object.assign(this.env, { magic: Math.min(1, magic), evil: Math.min(1, evil), polarity: pol });
     }
     // motes rise from the magic blocks themselves (magicOf(id).power > 0) within 14 blocks
-    for (let k = n(2); k-- > 0;) {
+    // (2026-11-29: faint runes turning slowly round the block and small slow motes, dim, few: mysterious, never confetti)
+    for (let k = n(1.2); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 28), y = Math.floor(py + (rnd() - 0.5) * 10), z = Math.floor(pz + (rnd() - 0.5) * 28), id = w.get(x, y, z);
       if (id <= 0) continue;
       let m = null; try { m = magicOf(id); } catch (e) { m = null; }
-      if (!m || !(m.power > 0) || rnd() > 0.6) continue;
-      const c = m.polarity < 0 ? 0x9a40e0 : rnd() < 0.5 ? 0x60e0f0 : 0xf0d070;
-      this.add(x + 0.5 + (rnd() - 0.5) * 0.8, y + 1.1, z + 0.5 + (rnd() - 0.5) * 0.8, 0, 0.012, 0, col(c, 2.2), 3, 0.03, -0.01, 3);
+      if (!m || !(m.power > 0) || rnd() > 0.5) continue;
+      const c = m.polarity < 0 ? 0x8a40c8 : rnd() < 0.5 ? 0x60d0e0 : 0xe0c870, rune = rnd() < 0.4;
+      this.add(x + 0.5 + (rnd() - 0.5) * 0.9, y + 1.05 + rnd() * 0.3, z + 0.5 + (rnd() - 0.5) * 0.9, 0, 0.006 + rnd() * 0.005, 0, col(c, rune ? 1.0 : 1.3), rune ? 3.5 + rnd() * 2 : 2.5, rune ? 0.1 : 0.045, 0, 3,
+        { spr: rune ? SPR.RUNE + ((rnd() * 8) | 0) : SPR.MOTE, ox: x + 0.5, oz: z + 0.5, swirl: 0.5 + rnd() * 0.5, drag: 0.4, rot: rune ? (rnd() - 0.5) * 0.4 : 0, spin: rune ? (rnd() - 0.5) * 0.3 : 0 });
     }
     // cursed ground: embers rising from it, 8-24 blocks away, only where evil is high
     if (this.env.evil > 0.35) for (let k = n(this.env.evil * 0.8); k-- > 0;) {
       const a = rnd() * 6.283, d = 8 + rnd() * 16, x = px + Math.cos(a) * d, z = pz + Math.sin(a) * d;
       const y = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 10) : py - 1;
       if (!(y > -1e8) || Math.abs(y - py) > 12) continue;
-      this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, col(0xd02810, 2.2), 2.5, 0.03, -0.012, 3);
+      if (rnd() < 0.25) this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, col(0xb02010, 1.4), 2.5, 0.04, -0.012, 3, { spr: SPR.MOTE, drag: 0.3 });   // a dim ember
+      else this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.006, 0.012 + rnd() * 0.008, (rnd() - 0.5) * 0.006, this._c.setRGB(0.07, 0.04, 0.09).clone(), 2 + rnd(), 0.13, -0.015, 2, { spr: SPR.GLOOM, drag: 1, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 });   // dark smoke off the cursed ground
     }
   }
   // the thrown void eye (structgen/eye.js): a visible item gliding along the flight path with a violet trail; at the end
@@ -266,10 +277,10 @@ class RisingHand {
 }
 // a ghost wisp: a pale glowing streak gliding across, leaving a short trail
 class Wisp {
-  constructor(g, x, y, z, dx, dz) { this.g = g; this.t = 0; this.done = false; this.p = new THREE.Vector3(x, y, z); this.v = new THREE.Vector3(dx, 0, dz).multiplyScalar(2.2); this.c = new THREE.Color(0.55, 0.9, 1.1); }
+  constructor(g, x, y, z, dx, dz) { this.g = g; this.t = 0; this.done = false; this.p = new THREE.Vector3(x, y, z); this.v = new THREE.Vector3(dx, 0, dz).multiplyScalar(2.2); this.c = new THREE.Color(0.5, 0.8, 0.95); }
   update(dt) {
     this.t += dt; this.p.addScaledVector(this.v, dt); this.p.y += Math.sin(this.t * 2.3) * dt * 0.4;
-    if (Math.random() < 0.8) this.g.particles?.add(this.p.x, this.p.y, this.p.z, 0, 0.002, 0, this.c, 0.9, 0.05, null, -0.005, 1);
+    if (Math.random() < 0.8) this.g.particles?.wisp?.(this.p.x, this.p.y, this.p.z, 0, 0.002, 0, this.c, 0.9, 0.11);
     if (this.t > 5) this.done = true;
   }
 }
@@ -298,7 +309,7 @@ class EyeFlight {
       this.done = true; return;
     }
     if (this.mesh) { this.mesh.position.copy(this.p); this.mesh.rotation.y += dt * 2.5; this.mesh.rotation.x = Math.sin(t * 3) * 0.3; }
-    for (let k = 0; k < 2; k++) g.particles?.add(this.p.x + (Math.random() - 0.5) * 0.15, this.p.y + (Math.random() - 0.5) * 0.15, this.p.z + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.01, 0.004, (Math.random() - 0.5) * 0.01, this.c, 0.7 + Math.random() * 0.4, 0.035, null, -0.01, 1);
+    g.particles?.add(this.p.x + (Math.random() - 0.5) * 0.15, this.p.y + (Math.random() - 0.5) * 0.15, this.p.z + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.01, 0.004, (Math.random() - 0.5) * 0.01, this.c, 0.7 + Math.random() * 0.4, 0.045, null, -0.01, 1);
   }
 }
 // a shadow figure: a tall black silhouette at the edge of the light; it is gone the moment you look at it

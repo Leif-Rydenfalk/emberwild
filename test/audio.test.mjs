@@ -211,7 +211,8 @@ test('the acoustic probe tells an open field, a stone cave, a wooden room and a 
   console.log('  ' + Object.entries(r).map(([k, v]) => `${k}: enc ${v.enclosure.toFixed(2)} free ${v.free.toFixed(1)} sky ${v.open.toFixed(2)} abs ${v.absorb.toFixed(2)} -> decay ${v.decay.toFixed(2)}s wet ${v.wet.toFixed(2)} pre ${(v.predelay * 1000).toFixed(0)}ms damp ${v.damp.toFixed(0)}Hz`).join('\n  '));
   assert.ok(r.open.wet < 0.05 && r.open.open > 0.9, 'outdoors is almost dry');
   assert.ok(r.cave.enclosure === 1 && r.wood.enclosure === 1 && r.wool.enclosure === 1);
-  assert.ok(r.cave.decay > 2 && r.cave.decay > r.wood.decay * 3, 'a big stone cavern rings long');
+  assert.ok(r.cave.decay > 1.2 && r.cave.decay > r.wood.decay * 2.5, 'a big stone cavern rings long (Leif 2026-11-29: short decays everywhere else)');
+  assert.ok(r.open.decay < 0.6 && r.wood.decay >= 0.3 && r.wood.decay <= 1.2, 'outdoors ~0.3 s, a room 0.4..1.2 s');
   assert.ok(r.wood.decay > r.wool.decay && r.wood.decay < 1, 'a small wooden room is short');
   assert.ok(r.wool.wet < r.wood.wet && r.wool.damp < r.wood.damp, 'soft rooms are drier and darker');
   assert.ok(r.cave.damp < 6000 && r.wood.damp < 6000, 'caverns are dark, wooden rooms warm');
@@ -303,7 +304,7 @@ test('the town soundscape stays inside the node budget and keeps only a few beds
     ctx.currentTime += 0.05; game.time = (6000 + t * 20) % 24000;
     if (t % 10 === 0) ts.update(game, towns);
     ts.tick(0.05); a.pump();
-    assert.ok(ts.beds.size <= 3, 'beds ' + ts.beds.size);
+    assert.ok(ts.beds.size <= 4, 'beds ' + ts.beds.size);
     check('town tick ' + t);
   }
   assert.ok(a.peak <= BUDGET);
@@ -819,10 +820,12 @@ test('footwork: every block maps to jump, land, step, strafe, pivot, settle, ste
 });
 
 // ---------------------------------------------------------------- a static mix: nothing ducks, nothing pumps
-test('a loud one-shot changes no bed or bus gain: no ducking, no glue compressor, only a -1 dBFS brickwall', () => {
+test('a loud one-shot changes no bed or bus gain: no ducking, a gentle glue (1.5:1, wide knee, slow), a -1 dBFS brickwall', () => {
   let comps = 0; const cc = Ctx.prototype.createDynamicsCompressor; Ctx.prototype.createDynamicsCompressor = function () { comps++; return cc.call(this); };
   const { a, ctx, check } = started(); Ctx.prototype.createDynamicsCompressor = cc;
-  assert.equal(comps, 1, 'one dynamics node: the limiter'); assert.equal(a.limiter.threshold.value, -1); assert.ok(a.limiter.release.value <= 0.06);
+  assert.equal(comps, 2, 'two dynamics nodes: the glue and the limiter'); assert.equal(a.limiter.threshold.value, -1); assert.ok(a.limiter.release.value <= 0.06);
+  // the glue (Leif 2026-11-29 "use a compressor or something") must not pump (Leif 2026-11-26): a low ratio over a wide knee, slow release
+  assert.ok(a.comp.ratio.value <= 2 && a.comp.knee.value >= 10 && a.comp.release.value >= 0.25 && a.comp.threshold.value <= -12, 'gentle glue');
   for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
   const events = { h: {}, on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { for (const f of this.h[e] || []) f(...x); } };
   const world = { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : 0), skyExposed: () => true };
@@ -832,7 +835,7 @@ test('a loud one-shot changes no bed or bus gain: no ducking, no glue compressor
   for (let k = 0; k < 60; k++) { ctx.currentTime += 0.05; a.tickSystem(game); }
   const beds = Object.values(a.ambience.beds).filter(b => b.gain || b.g);
   assert.ok(beds.length >= 1, 'beds playing');
-  const params = [a.ambBus, a.sfxBus, a.musicBus, a.musicFade, a.comp, a.master, a.uiBus, ...beds.map(b => b.gain || b.g)].map(n => n.gain);
+  const params = [a.ambBus, a.sfxBus, a.musicBus, a.musicFade, a.master, a.uiBus, ...beds.map(b => b.gain || b.g)].map(n => n.gain);
   let moved = 0; for (const p of params) for (const m of ['setTargetAtTime', 'setValueAtTime', 'linearRampToValueAtTime', 'exponentialRampToValueAtTime']) { const f = p[m]; p[m] = function (...x) { moved++; return f.apply(this, x); }; }
   const vals = params.map(p => p.value), targets = Object.values(a.ambience.beds).map(b => b.target);
   a.sfx('explosion', { pos: { x: 3, y: 61, z: 0 } }); a.brk('stone'); events.emit('hurt', 6); events.emit('dealt', 4); a.sfx('thunder', {});
@@ -918,3 +921,102 @@ test('portals: a sealed rock room hears no outside, an opening lets it in, shelt
   assert.ok(windShelter({ get: () => 0 }, 0, 60, 0) < 0.01);
 });
 
+
+// ---------------------------------------------------------------- propagation, early reflections, the people (2026-11-29)
+import { propagate, occlusionOf, airLowpass } from '../src/audio/propagation.js';
+import { erTaps, probe as probeRoom } from '../src/audio/acoustics.js';
+import { actSounds, folkMood, animalMood, ACTS, WORK, MOOD_VOICES, ANIMAL_VOICES, EMOTE_KINDS } from '../src/audio/folk.js';
+
+test('propagation: a wall darkens and hides a sound, a door lets it round and the voice is heard from the door, air takes the highs', () => {
+  // a stone room x -4..4, z -4..4, floor 60, ceiling 65, with a doorway at x = 4, z = 0 (y 61..62)
+  const room = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+    if (y <= 60) return B.stone; if (y >= 65) return B.stone;
+    if (x === 4 && z === 0 && y <= 62) return 0;                 // the doorway
+    if (Math.abs(x) === 4 || Math.abs(z) === 4) return B.stone; return 0; } };
+  const L = { x: 0.5, y: 62.6, z: 0.5 }, behind = { x: 0.5, y: 62, z: -9.5 }, outside = { x: 9.5, y: 62, z: 3.5 };   // outside: the straight line crosses the wall beside the door
+  const open = { get: () => 0 };
+  const free = propagate(open, L, behind), wall = propagate(room, L, behind);
+  assert.equal(free.occ, 0); assert.ok(free.gain === 1 && free.via === null, 'open air: nothing in the way');
+  assert.ok(wall.occ >= 1 && wall.gain < 0.6 && wall.lp < 7000, `through a wall: ${wall.occ} blocks, gain ${wall.gain.toFixed(2)}, lp ${wall.lp | 0}`);
+  const portal = { open: 0.8, dist: 4, dx: 1, dy: 0, dz: 0, enclosed: false };
+  const door = propagate(room, L, outside, { portal }), nodoor = propagate(room, L, outside);
+  assert.ok(nodoor.occ >= 1, 'the straight line crosses the wall');
+  assert.ok(door.via && Math.abs(door.via.x - 4.5) < 0.01, 'heard from the doorway');
+  assert.ok(door.gain > nodoor.gain && door.path > door.d, 'the detour is heard, and is longer');
+  assert.ok(airLowpass(0) > 19000 && airLowpass(30) < 7000 && airLowpass(300) >= 1200, 'air absorption with distance');
+  assert.ok(occlusionOf(room, 0.5, 62.6, 0.5, 0.5, 62.6, 2.5) === 0, 'inside the room: clear');
+  console.log(`  wall: occ ${wall.occ} gain ${wall.gain.toFixed(2)} lp ${wall.lp | 0} Hz | door: gain ${door.gain.toFixed(2)} lp ${door.lp | 0} Hz path ${door.path.toFixed(1)} (straight ${door.d.toFixed(1)}) via ${door.via.x},${door.via.z} | no door: gain ${nodoor.gain.toFixed(2)}`);
+});
+
+test('early reflections: a stone room gives six taps inside the mixer window, scaled by its walls; open land next to none', () => {
+  const cave = box(B.stone, 12, 14, 12), wool = box(B.white_wool, 3, 4, 3), open = { get: (x, y) => (Math.floor(y) <= 60 ? B.grass : 0), skyExposed: () => true };
+  const tc = erTaps(probeRoom(cave, 0.5, 62.6, 0.5)), tw = erTaps(probeRoom(wool, 0.5, 62.6, 0.5)), to = erTaps(probeRoom(open, 0.5, 62.6, 0.5));
+  const gains = (t) => [1, 3, 5, 7, 9, 11].map(i => t[i]), delays = (t) => [0, 2, 4, 6, 8, 10].map(i => t[i]);
+  assert.equal(tc.length, 12);
+  assert.ok(gains(tc).filter(g => g > 0).length >= 4, 'a cavern: several taps');
+  assert.ok(delays(tc).every(d => d <= 0.12) && delays(tc).filter(Boolean).every(d => d >= 2 * 0.75 / 343), 'taps inside the 120 ms window, none closer than a block');
+  assert.ok(Math.max(...gains(tw)) < Math.max(...gains(tc)), 'wool reflects less than stone');
+  assert.ok(gains(to).reduce((a, b) => a + b, 0) < 0.1 && gains(to).reduce((a, b) => a + b, 0) < gains(tc).reduce((a, b) => a + b, 0) * 0.4, 'open land: almost no reflections (a little ground bounce)');
+  for (let i = 1; i < 12; i += 2) assert.ok(tc[i] <= 0.4, 'no tap louder than the direct sound');
+  console.log(`  cavern ER: ${delays(tc).map(d => (d * 1000).toFixed(0) + 'ms').join(' ')} gains ${gains(tc).map(g => g.toFixed(2)).join(' ')}`);
+});
+
+test('the people: activity sounds by act and job, moods from their real state, animals by kind and state', () => {
+  assert.ok(ACTS.eat.some(r => r.synth === 'cutlery') && ACTS.eat.some(r => r.k === 'chew') && ACTS.eat.some(r => r.k === 'chair'), 'eating: forks, plates, chewing, chairs');
+  assert.ok(ACTS.haul.some(r => r.k === 'rope') && ACTS.haul.some(r => r.synth === 'barrel') && ACTS.haul.some(r => r.synth === 'cartwheel') && ACTS.haul.some(r => r.k === 'hooves'), 'hauling: ropes, barrels, carts, hooves');
+  assert.ok(ACTS.socialize.some(r => r.synth === 'murmur') && ACTS.trade.some(r => r.k === 'coins'), 'talk is a wordless murmur, trade has coins');
+  assert.equal(actSounds('work', 'toolsmith', null), WORK.smith); assert.equal(actSounds('work', null, 'carpenter'), WORK.carpenter);
+  assert.equal(actSounds('work', 'librarian', null), WORK.scribe); assert.ok(WORK.scribe.some(r => r.synth === 'quill') && WORK.scribe.some(r => r.sample === 'paper') && WORK.scribe.some(r => r.sample === 'book'));
+  assert.equal(actSounds('work', 'unknown_prof', null), WORK.generic); assert.equal(actSounds('wander'), null); assert.equal(actSounds('eat'), ACTS.eat);
+  for (const list of [...Object.values(ACTS), ...Object.values(WORK)]) for (const r of list) { assert.ok(r.rate > 0 && r.rate <= 0.6 && r.vol > 0 && r.vol <= 0.15, `${r.k}: soft and not too often`); if (r.synth) assert.ok(EMOTE_KINDS.includes(r.synth), r.synth + ' renders'); }
+  // every recorded sample named exists in the manifest
+  const man = JSON.parse(readFileSync(new URL('../assets/sfx/manifest.json', import.meta.url)));
+  for (const list of [...Object.values(ACTS), ...Object.values(WORK)]) for (const r of list) if (r.sample) for (const n of [].concat(r.sample)) assert.ok(man[n], 'sample ' + n);
+  for (const kind of Object.values(ANIMAL_VOICES)) for (const vs of Object.values(kind)) for (const [what] of vs) assert.ok(what === 'call' || man[what] || EMOTE_KINDS.includes(what), 'animal voice ' + what);
+  // moods
+  const fine = { act: { name: 'eat' }, n: { food: 0.8, rest: 0.8, safety: 0.9, company: 0.5 } };
+  assert.equal(folkMood(fine).mood, 'content');
+  assert.equal(folkMood(fine, { threat: 0.3 }).mood, 'afraid'); assert.equal(folkMood(fine, { threat: 0.9 }).mood, 'panic'); assert.equal(folkMood(fine, { raid: true }).mood, 'panic'); assert.equal(folkMood(fine, { fire: true }).mood, 'panic');
+  assert.equal(folkMood({ act: { name: 'flee' }, n: fine.n }).mood, 'afraid');
+  assert.equal(folkMood({ ...fine, survivor: true }).mood, 'sad');
+  assert.equal(folkMood({ act: { name: 'wander' }, n: { ...fine.n, food: 0.1 } }).mood, 'tired');
+  assert.equal(folkMood({ act: { name: 'socialize' }, n: fine.n }).mood, 'happy'); assert.equal(folkMood({ act: { name: 'trade' }, n: fine.n }).mood, 'happy');
+  assert.equal(folkMood({ act: { name: 'wander' }, n: fine.n }), null, 'nothing to say while walking about');
+  for (const [m, vs] of Object.entries(MOOD_VOICES)) for (const [k] of vs) assert.ok(EMOTE_KINDS.includes(k), m + ': ' + k);
+  assert.ok(MOOD_VOICES.panic.some(([k]) => k === 'scream') && MOOD_VOICES.sad.some(([k]) => k === 'sob') && MOOD_VOICES.happy.some(([k]) => k === 'laugh'));
+  // animals
+  const cat = { type: 'hearthcat', tamed: true, sit: true }, dog = { type: 'greymaw', tamed: true }, cow = { type: 'lowhorn' };
+  assert.equal(animalMood(cat).mood, 'content'); assert.equal(animalMood({ type: 'hearthcat', tamed: true }, { owner: 3 }).mood, 'wanting'); assert.equal(animalMood(cat, { threat: 0.6 }).mood, 'afraid');
+  assert.equal(animalMood(dog, { owner: 2 }).mood, 'happy'); assert.equal(animalMood(dog, { threat: 0.5 }).mood, 'guard'); assert.equal(animalMood({ ...dog, hurt: 5 }).mood, 'hurt'); assert.equal(animalMood({ type: 'greymaw' }), null, 'a wild wolf says nothing extra');
+  assert.equal(animalMood(cow), null); assert.equal(animalMood(cow, { threat: 0.5 }).mood, 'afraid'); assert.equal(animalMood({ ...cow, love: 100 }).mood, 'happy'); assert.equal(animalMood(cow, { raid: true }).mood, 'panic'); assert.equal(animalMood({ ...cow, burn: 20 }).mood, 'panic');
+  assert.ok(ANIMAL_VOICES.cat.content[0][0] === 'mob_purr' && ANIMAL_VOICES.cat.afraid[0][0] === 'mob_hiss' && ANIMAL_VOICES.dog.guard[0][0] === 'mob_growl', 'purr, hiss, growl are the recordings');
+  // the 'hm' gate: random idles never, greetings with a cooldown and a shared gap
+  const { a, ctx } = started(); const F = a.folk; const e1 = { def: { folk: true }, attackAnim: 0 }, e2 = { def: { folk: true }, attackAnim: 4 }, e3 = { def: { folk: true }, attackAnim: 4 };
+  assert.equal(F.idleAllowed(e1, 10), false, 'a random idle grunt is hushed');
+  assert.equal(F.idleAllowed(e2, 10), true, 'a greeting passes'); assert.equal(F.idleAllowed(e2, 11), false, 'not again at once');
+  assert.equal(F.idleAllowed(e3, 11), false, 'the shared gap'); assert.equal(F.idleAllowed(e3, 14), true); assert.equal(F.idleAllowed({ def: {} }, 14), true, 'other mobs are not gated');
+  assert.ok(a.mob !== undefined && ctx);
+  // furniture emitters
+  assert.equal(emitterOf(B.lectern), 'paper'); assert.equal(emitterOf(B.bookshelf), 'paper'); assert.equal(emitterOf(B.barrel), 'crate'); assert.equal(emitterOf(B.chest), 'crate'); assert.equal(emitterOf(B.rope), 'rope'); assert.equal(emitterOf(B.hearth_bell), 'bell'); assert.equal(emitterOf(B.loom), 'loom');
+  for (const k of ['paper', 'bell', 'crate', 'rope', 'cloth', 'anvilrest']) assert.ok(EMIT[k]?.shot && man[EMIT[k].shot.sample], k);
+});
+
+test('a village scene: eight villagers eating, talking, hauling and working make positional activity sounds and emotional voices, few hm grunts', () => {
+  const { a, ctx, check } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const acts = ['eat', 'eat', 'socialize', 'socialize', 'trade', 'haul', 'work', 'work'], profs = [null, null, null, null, 'cartographer', null, 'toolsmith', 'librarian'];
+  const folk = acts.map((act, i) => ({ type: 'hearthfolk', def: { folk: true }, pos: { x: 3 + (i % 4) * 2, y: 61, z: -3 + Math.floor(i / 4) * 3 }, h: 1.8, attackAnim: 0, folk: { seed: i * 977, act: { name: act }, prof: profs[i], n: { food: 0.8, rest: 0.8, safety: 0.9, company: 0.6 } } }));
+  const cat = { type: 'hearthcat', def: {}, pos: { x: 1, y: 61, z: 1 }, h: 0.6, tamed: true, sit: true }, cow = { type: 'lowhorn', def: {}, pos: { x: -6, y: 61, z: 2 }, h: 1.4 };
+  const world = { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : 0), skyExposed: () => true };
+  const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  const game = { player, world, events: { on() {}, emit() {} }, entities: { list: [...folk, cat, cow] }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60 }) }, daylight: 1, time: 3000, weather: { rain: 0, thunder: 0 }, wind: { strength: 0.3, dir: [1, 0] }, settings: { musicOn: false } };
+  a.attach(game);
+  let voices = 0, mobBus = 0, pos = 0; const vo = a.voice.bind(a); a.voice = (prio, p, maxD, vol, bus, o) => { const v = vo(prio, p, maxD, vol, bus, o); if (v) { voices++; if (bus === 'mob') mobBus++; if (p) pos++; } return v; };
+  for (let k = 0; k < 400; k++) { ctx.currentTime += 0.05; a.tickSystem(game); for (const e of folk) if (Math.random() < 0.004) a.mob('hearthfolk', 'idle', 4); check('village ' + k); }   // 20 s, the entities' own idle rolls
+  console.log(`  village 20 s: ${voices} voices (${mobBus} on the mob bus, ${pos} positional), crowd ${JSON.stringify(a.folk.crowd)}, hm hushed ${a.folk.hushed}, propagation traces ${a.prop.traces} cache hits ${a.prop.hits}`);
+  assert.ok(mobBus >= 25, 'the people are heard: ' + mobBus);
+  assert.ok(pos >= mobBus * 0.9, 'all of it positional');
+  assert.ok(a.folk.crowd.n === 8 && a.folk.crowd.talk === 3 && a.folk.crowd.eat === 2 && a.folk.crowd.haul === 1 && a.folk.crowd.work === 2, 'the crowd summary');
+  assert.ok(a.folk.hushed >= 1, 'random hm grunts were hushed');
+  assert.ok(a.prop.traces > 0 && a.prop.hits > 0 && a.prop.traces <= mobBus + 8, 'the propagation engine traced the people (at most once per sound, the cache the rest)');
+});

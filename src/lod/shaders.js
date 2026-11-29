@@ -298,7 +298,11 @@ void main() {
   float flick = 0.8 + 0.2 * sin(lodTime * (6.0 + h * 5.0) + h * 40.0) * sin(lodTime * 2.3 + h * 17.0);
   vI = night * (1.0 - step(0.999, maskAt(position.xz))) * flick * (lv / 15.0);
   vI *= 1.0 - smoothstep(fogNear, fogFar, d) * 0.75;          // they pierce the haze, fading only at the horizon
-  gl_PointSize = vI > 0.01 ? clamp(0.9 * pxScale / max(d, 1.0), 1.5, 12.0) : 0.0;
+  // far away a window is under a pixel: it keeps a 3-4 px soft disc and a little more energy, so a village 2-3 km
+  // out is a warm cluster on the dark hillside (Leif: "lights in the far distance at night"), not lost specks
+  float far = smoothstep(400.0, 3000.0, d);
+  vI *= 1.0 + far * 1.2;
+  gl_PointSize = vI > 0.01 ? clamp(1.1 * pxScale / max(d, 1.0), 2.5 + 1.5 * far, 14.0) : 0.0;
   gl_Position = lodProj * mv;
   vC = mix(vec3(1.0, 0.52, 0.2), vec3(1.0, 0.76, 0.42), h);
 }`;

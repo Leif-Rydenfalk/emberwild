@@ -39,7 +39,8 @@ export class PointLights {
     this.n = Math.min(MAX_LIGHTS, found.length);
     for (let k = 0; k < this.n; k++) {
       const [, x, y, z, lv, id] = found[k], c = lightColor(BLOCKS[id]);
-      this.pos[k].set(x, y, z, lv); this.col[k].set(c[0], c[1], c[2], 1);
+      // lightColor is perceptual (sRGB-like, light.js); the traced lights add linear radiance, so decode (2.2) here
+      this.pos[k].set(x, y, z, lv); this.col[k].set(Math.pow(c[0], 2.2), Math.pow(c[1], 2.2), Math.pow(c[2], 2.2), 1);
     }
     const u = w.uniforms; if (u.pLightN) u.pLightN.value = this.n;
   }

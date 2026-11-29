@@ -66,11 +66,12 @@ void evilShade(vec2 ev, inout vec3 alb, inout vec3 light){
 }`;
 export const linc = (c) => [Math.pow(Math.max(0, c[0]), 2.2), Math.pow(Math.max(0, c[1]), 2.2), Math.pow(Math.max(0, c[2]), 2.2)];
 const SKY_V = `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); gl_Position.z = gl_Position.w; }`;
-// Live weather field (shared by the volumetric clouds, the sky's cirrus and the chunk shader's cloud shadows; JS mirror:
-// frontAt / coverAt). Two 256 x 256 weather maps (Sky.makeWeather: large-scale fbm coverage, worley cumulus clusters,
-// a cloud-type / height channel, a stretched cirrus channel) tile over 3 km and blend by wphase, so clouds form and
-// dissolve in place over minutes instead of only scrolling; the wind advects the whole field (windOff); the storm
-// fronts (weather.js rain / thunder -> stormBias, a ~2.4 km noise) close the sky, lower and tower the clouds.
+// Live weather field (shared by the volumetric clouds, the sky's cirrus and the chunk shader's cloud shadows; JS mirror of
+// the fronts: frontAt). One 256 x 256 weather map (Sky.bakeWeather, WX_F on the GPU every 4th frame: large-scale fbm
+// coverage, worley cumulus clusters, a cloud-type / height channel, a stretched cirrus channel) tiles over 3 km and
+// evolves in time as the noise's third axis, so clouds form and dissolve in place over minutes instead of only
+// scrolling (wmapB / wphase remain for the CPU rows path, Sky.startCpuWeather); the wind advects the whole field
+// (windOff); the storm fronts (weather.js rain / thunder -> stormBias, a ~2.4 km noise) close the sky, lower and tower the clouds.
 export const CLOUD_FIELD = `
 uniform vec2 windOff; uniform float stormBias, cphase;
 uniform sampler2D wmapA, wmapB; uniform float wphase, wspan;
@@ -85,6 +86,50 @@ float cloudCover(vec2 wp, float cover){ vec4 W = weatherAt(wp); float st = min(s
   float th = cover - st * 0.5; return smoothstep(th, th + 0.35, W.r * 0.6 + W.g * 0.6 + st * 0.2); }
 float cellDensity(sampler2D mk, vec2 c){ return 0.0; }   // the box-cloud mask is gone (one look: volumetric clouds); older callers
 `;
+// The weather map, baked on the GPU (Sky.bakeWeather: a 256 x 256 pass every 4th frame, ~0.05 ms) from periodic noise that
+// evolves in TIME as its third axis: coverage cells grow, merge and dissolve where they stand over minutes (Leif: "evolving",
+// not scrolling), the cumulus clusters breathe, the cloud type drifts. Replaces the CPU rows (makeWeatherRows, kept as the
+// mirror / fallback) that cost 1-3 ms a frame on the M1. Channels as the CPU map: R coverage (~rank-equalised), G cumulus
+// clusters (inverted worley x fbm x streets), B type / height, A cirrus (streaks 4:1 along x). Tiles over wspan.
+const WX_F = `
+uniform float wtime; varying vec2 vUv;
+float wh2(vec2 p, vec2 per){ p = mod(p, per); return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float wh3(vec3 p, vec2 per){ p.xy = mod(p.xy, per); p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float wn3(vec3 x, vec2 per){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(wh3(i, per), wh3(i + vec3(1,0,0), per), f.x), mix(wh3(i + vec3(0,1,0), per), wh3(i + vec3(1,1,0), per), f.x), f.y),
+             mix(mix(wh3(i + vec3(0,0,1), per), wh3(i + vec3(1,0,1), per), f.x), mix(wh3(i + vec3(0,1,1), per), wh3(i + vec3(1,1,1), per), f.x), f.y), f.z); }
+float wfbm(vec3 x, vec2 per, int oct){ float v = 0.0, a = 0.5, w = 0.0; for (int o = 0; o < 3; o++) { if (o >= oct) break; v += a * wn3(x, per); w += a; x.xy *= 2.0; x.z = x.z * 1.7 + 3.1; per *= 2.0; a *= 0.55; } return v / w; }
+void main(){
+  vec2 p = vUv; float z = wtime;
+  float cov = smoothstep(0.2, 0.68, wfbm(vec3(p * 4.0, z * 0.0055), vec2(4.0), 3));              // structures of ~400-900 blocks, a lattice step every ~3 min; the window flattens the fbm's histogram (~10 % a decile, measured) as the CPU map's rank-equalisation did
+  vec2 g = p * 10.0, ci = floor(g); float f1 = 9.0;                                                  // cumulus clusters: 10 cells (~300 blocks), their seeds breathe
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = ci + vec2(float(i), float(j)); float h1 = wh2(c, vec2(10.0)), h2 = wh2(c + 31.0, vec2(10.0));
+    vec2 pt = c + vec2(h1, h2) + 0.18 * vec2(sin(z * 0.07 + h1 * 6.2832), cos(z * 0.06 + h2 * 6.2832)); f1 = min(f1, length(g - pt)); }
+  float clump = max(0.0, 1.0 - f1 * 1.25) * (0.55 + 0.45 * wfbm(vec3(p * 14.0, z * 0.01 + 7.0), vec2(14.0), 2));
+  float type = wfbm(vec3(p * 3.0, z * 0.004 + 3.0), vec2(3.0), 2);
+  float street = 0.5 + 0.5 * sin(6.2832 * (p.x * 19.0 + p.y * 14.0) + wfbm(vec3(p * 9.0, z * 0.01 + 5.0), vec2(9.0), 2) * 3.0);   // wind-aligned rows ~130 blocks apart
+  float cir = wfbm(vec3(p * vec2(6.0, 24.0), z * 0.006 + 9.0), vec2(6.0, 24.0), 3);
+  gl_FragColor = vec4(cov, clamp(clump * (0.8 + 0.2 * street), 0.0, 1.0), type, cir);
+}`;
+// The cloud shape noise, baked once on the GPU (Sky.bakeNoise, first frame; the CPU twin makeNoise3 is the mirror / fallback):
+// the 32^3 field VOL_F tex3 reads, as 32 padded 33 x 33 slices in a 1056 x 33 target. Periodic value fbm (R from 4 cells, B
+// from 8), inverted worley billows (G 8 cells, A 16 cells).
+const NOISE_F = `
+float nh(vec3 p, float per){ p = mod(p, per); p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float nval(vec3 x, float f){ x = x * f / 32.0; vec3 i = floor(x), q = fract(x); q = q * q * (3.0 - 2.0 * q);
+  return mix(mix(mix(nh(i, f), nh(i + vec3(1,0,0), f), q.x), mix(nh(i + vec3(0,1,0), f), nh(i + vec3(1,1,0), f), q.x), q.y),
+             mix(mix(nh(i + vec3(0,0,1), f), nh(i + vec3(1,0,1), f), q.x), mix(nh(i + vec3(0,1,1), f), nh(i + vec3(1,1,1), f), q.x), q.y), q.z); }
+float nworley(vec3 x, float cells, float k){ float s = 32.0 / cells; vec3 c0 = floor(x / s); float f1 = 9.0;
+  for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) { vec3 c = c0 + vec3(float(dx), float(dy), float(dz));
+    vec3 pt = (c + vec3(nh(c + k, cells), nh(c + k + 7.0, cells), nh(c + k + 13.0, cells))) * s; f1 = min(f1, length(x - pt) / s); }
+  return max(0.0, 1.0 - f1); }
+void main(){
+  vec2 fc = floor(gl_FragCoord.xy); float slice = floor(fc.x / 33.0);
+  vec3 p = vec3(mod(mod(fc.x, 33.0), 32.0), mod(fc.y, 32.0), slice);   // the 33rd row / column repeat the first (bilinear wrap)
+  float r = nval(p, 4.0) * 0.55 + nval(p + 11.0, 8.0) * 0.3 + nval(p + 23.0, 16.0) * 0.15;
+  float b = nval(p + 5.0, 8.0) * 0.55 + nval(p + 17.0, 16.0) * 0.3 + nval(p + 29.0, 32.0) * 0.15;
+  gl_FragColor = vec4(r, nworley(p + 0.5, 8.0, 3.0), b, nworley(p + 0.5, 16.0, 9.0));
+}`;
 // Volumetric clouds (the one look; Leif 2026-11-29: "real cloud fields ... form or move like real clouds ... the volumetric
 // ones were better: optimize them"). A raymarch through the low deck at a quarter of the screen (a sixth on phones),
 // every frame, with TEMPORAL REPROJECTION: each pixel finds the world point of its cloud, projects it with last frame's
@@ -96,64 +141,79 @@ float cellDensity(sampler2D mk, vec2 c){ return 0.0; }   // the box-cloud mask i
 // darker toward the base (dark bellies). The dome composites the result behind the terrain (no clouds over land).
 const VOL_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const VOL_F = `
-uniform mat4 cloudMat, prevVP; uniform sampler2D volPrev; uniform float volReproj, volSteps;
-uniform vec3 camPos, sunDir, sunCol, cloudLit, cloudShade; uniform float time, ccover, cy, frame; uniform vec2 cwind;
+uniform mat4 cloudMat, prevVP; uniform sampler2D volPrev, noiseTex; uniform float volReproj, volSteps;
+uniform vec3 camPos, sunDir, litDir, sunCol, cloudLit, cloudShade, horizon, boltPos; uniform float time, ccover, cy, frame, flash; uniform vec2 cwind;
 varying vec2 vNdc;
 ${CLOUD_FIELD}
-float h3(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
-float vn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
-// the deck: base cy, thickness by cloud type (flat 70 .. tall 230) and the storm front (towers to ~500)
+// 32^3 tileable noise (Sky.makeNoise3: value fbm, inverted worley billows, a finer fbm, fine worley) packed as 32 padded
+// 33 x 33 slices in one 1056 x 33 texture: two bilinear reads + one mix = a trilinear 4-channel sample (the hashed lattice
+// noise it replaces cost ~24 hashes a sample and let the march afford only 2 octaves)
+vec4 tex3(vec3 p){ p = fract(p); float zf = p.z * 32.0, z0 = floor(zf), z1 = mod(z0 + 1.0, 32.0);
+  vec2 uv = vec2((0.5 + p.x * 32.0) / 1056.0, (0.5 + p.y * 32.0) / 33.0);
+  return mix(texture2D(noiseTex, uv + vec2(z0 * 33.0 / 1056.0, 0.0)), texture2D(noiseTex, uv + vec2(z1 * 33.0 / 1056.0, 0.0)), zf - z0); }
+// the deck: base cy, thickness by cloud type (flat 70 .. tall 230) and the storm front (towers to ~400)
 float thick(vec4 W, float st){ return 70.0 + W.b * 160.0 + st * 170.0; }
-float dens(vec3 p, bool detail){
-  vec4 W = weatherAt(p.xz); float st = min(stormAt(p.xz), 1.0);
+// density at p given the weather there (W) and the storm front (st); det = detail octave weight (0 for the light taps,
+// fades with distance so far clouds are not sampled below their detail: no shimmer)
+float dens(vec3 p, vec4 W, float st, float det){
   float th = thick(W, st), h = (p.y - cy) / th;
-  if (h < 0.0 || h > 1.0) return 0.0;
+  if (h <= 0.0 || h >= 1.0) return 0.0;
   float cov = smoothstep(ccover - st * 0.5, ccover - st * 0.5 + 0.35, W.r * 0.6 + W.g * 0.6 + st * 0.2);
+  cov += st * st * smoothstep(0.65, 0.95, h) * 0.35;                         // cumulonimbus: the top spreads into an anvil
   if (cov < 0.01) return 0.0;
-  // flat base, rounded top; denser cover and taller types carry the shape higher; the wind shears the tops downwind
+  // flat base, rounded top; denser cover and taller types carry the shape higher; storm tops flatten under the anvil
   float topK = 0.45 + 0.55 * cov;
   float prof = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(topK * 0.55, topK, h));
-  vec3 q = p + vec3(cwind.x, 0.0, cwind.y) * (h * 18.0 + time * 1.5);
-  float n = vn3(q * 0.014) * 0.65 + vn3(q * 0.041 + 3.7) * 0.35;         // billows
-  if (detail) n = n * 0.8 + vn3(q * 0.11 - 1.3) * 0.2;                      // cauliflower detail (march samples only)
-  float d = cov * prof - (1.0 - n) * (0.3 + 0.5 * h) ;                      // erosion grows toward the top
-  return clamp(d * 2.2, 0.0, 1.0) * (0.35 + 0.65 * cov);
+  prof = max(prof, st * smoothstep(0.6, 0.8, h) * (1.0 - smoothstep(0.9, 1.0, h)) * 0.6);
+  vec3 q = p + vec3(cwind.x, 0.0, cwind.y) * (h * 18.0 + time * 1.5);       // the wind shears the tops downwind
+  vec4 n1 = tex3(q / 420.0);
+  float n = n1.r * 0.55 + n1.g * 0.45;                                       // billows
+  if (det > 0.0) { vec4 n2 = tex3(q / 110.0 + 0.37); n = mix(n, n * 0.8 + (n2.b * 0.6 + n2.a * 0.4) * 0.2, det); }   // cauliflower detail
+  float dd = cov * prof - (1.0 - n) * (0.3 + 0.5 * h);                       // erosion grows toward the top
+  return clamp(dd * 2.2, 0.0, 1.0) * (0.35 + 0.65 * cov);
 }
 float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / (4.0 * 3.1416 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
 void main(){
   vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
   vec4 o = vec4(0.0); float tMean = 0.0;
-  float B1 = cy + 520.0;
+  float B1 = cy + 300.0 + 100.0 * clamp(stormBias * 2.0, 0.0, 1.0);          // the slab holds the tallest deck of the hour
   if (abs(d.y) > 0.004) {
     float ta = (cy - camPos.y) / d.y, tb = (B1 - camPos.y) / d.y;
     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
-    if (t1 > 0.0 && d.y > -0.3 || camPos.y > cy) {
-      t1 = min(t1, t0 + 1600.0);
+    if ((t1 > 0.0 && d.y > -0.3) || camPos.y > cy) {
+      t1 = min(t1, t0 + 1400.0);
       int N = int(volSteps); float dt = (t1 - t0) / float(N);
-      float j = fract(sin(dot(gl_FragCoord.xy + frame * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
+      // interleaved-gradient jitter (fixed per pixel) stepped by the golden ratio each frame: neighbours and successive
+      // frames take different offsets through the step, so the history and the bilinear upsample average them out
+      // (the old per-frame white noise re-rolled every pixel every frame: the flicker Leif saw on v0.53.36)
+      float j = fract(fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y)) + frame * 0.618034);
       vec3 acc = vec3(0.0); float tr = 1.0, wsum = 0.0;
-      float cosT = dot(d, sunDir), phase = 0.55 * hg(cosT, 0.65) * 12.57 + 0.45;   // forward lobe + isotropic share
+      float cosT = dot(d, litDir), phase = 0.55 * hg(cosT, 0.65) * 12.57 + 0.45;   // forward lobe (silver lining) + isotropic share
+      float phase2 = 0.55 * hg(cosT, 0.32) * 12.57 + 0.45;
       vec3 sunRad = cloudLit * 1.15, amb = cloudShade * 0.9;
+      float low = smoothstep(0.35, 0.0, litDir.y) * smoothstep(-0.12, 0.02, litDir.y);   // a low sun / moon lights the bellies from the side
+      vec2 e0 = (camPos + d * t0).xz, e1 = (camPos + d * t1).xz; float st0 = min(stormAt(e0), 1.0), st1 = min(stormAt(e1), 1.0);
       for (int i = 0; i < 32; i++) {
         if (i >= N || tr < 0.02) break;
         float t = t0 + (float(i) + j) * dt; vec3 p = camPos + d * t;
-        float den = dens(p, true);
+        float fi = float(i) / float(N), st = mix(st0, st1, fi), det = smoothstep(1400.0, 350.0, t);
+        vec4 W = weatherAt(p.xz);
+        float den = dens(p, W, st, det);
         if (den > 0.004) {
-          float st = min(stormAt(p.xz), 1.0), h = clamp((p.y - cy) / thick(weatherAt(p.xz), st), 0.0, 1.0);
-          // optical depth toward the sun: 3 taps (near, mid, far), coarser density
-          float tau = dens(p + sunDir * 9.0, false) * 9.0 + dens(p + sunDir * 28.0, false) * 19.0 + dens(p + sunDir * 70.0, false) * 42.0;
-          tau *= 0.1;
-          float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.5) * (0.55 * hg(cosT, 0.32) * 12.57 + 0.45) + 0.25 * exp(-tau * 0.25);   // multiple scattering octaves
+          float h = clamp((p.y - cy) / thick(W, st), 0.0, 1.0);
+          // optical depth toward the light: 3 taps (near, mid, far), no detail octave
+          float tau = (dens(p + litDir * 9.0, W, st, 0.0) * 9.0 + dens(p + litDir * 28.0, W, st, 0.0) * 19.0 + dens(p + litDir * 70.0, weatherAt(p.xz + litDir.xz * 70.0), st, 0.0) * 42.0) * 0.1;
+          float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.5) * phase2 + 0.25 * exp(-tau * 0.25);   // multiple-scattering octaves
           float powder = 1.0 - exp(-den * 6.0) * 0.6;
           vec3 col = sunRad * ms * powder * (1.0 - 0.7 * st) + amb * (0.25 + 0.75 * h) * (1.0 - 0.6 * st);   // storm cells: grey, heavy
+          col += sunRad * low * (1.0 - h) * exp(-tau * 0.4) * 0.9;                                           // golden undersides at sunrise / sunset
+          if (flash > 0.01) col += vec3(0.75, 0.8, 1.0) * 7.0 * flash * (0.35 + 0.65 * exp(-length(p.xz - boltPos.xz) / 350.0)) * (0.4 + 0.6 * st) * (1.2 - h);   // lightning inside the storm
           float a = 1.0 - exp(-den * dt * 0.06);
           acc += col * a * tr; tMean += t * a * tr; wsum += a * tr; tr *= 1.0 - a;
         }
       }
-      float fade = exp(-t0 * 0.00022);   // aerial perspective: distant decks melt into the sky
-      o = vec4(acc, 1.0 - tr) * fade; tMean = wsum > 1e-4 ? tMean / wsum : t0;
+      float hz = 1.0 - exp(-t0 * 0.0005), al = 1.0 - tr;   // aerial perspective: distant decks take the horizon's haze and thin out
+      o = vec4(mix(acc, horizon * al, hz * 0.85), al * (1.0 - 0.45 * hz)); tMean = wsum > 1e-4 ? tMean / wsum : t0;
     }
   }
   // temporal reprojection: the cloud's world point through last frame's camera; blend where it lands on screen
@@ -179,7 +239,7 @@ vec3 skyAt(vec3 d){
 // - realms: Ember Realm smouldering glow and ash drift below, Void nebula veils
 const SKY_F = `
 uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, time, rain;
-uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus, milky;
+uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus, milky, moonK, haze;
 uniform vec3 meteorA, meteorB; uniform float meteorP;
 uniform vec3 camPos;
 varying vec3 vDir;
@@ -188,6 +248,22 @@ ${TONE_GLSL}
 float hsh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(hsh(i), hsh(i + vec2(1.0, 0.0)), f.x), mix(hsh(i + vec2(0.0, 1.0)), hsh(i + vec2(1.0, 1.0)), f.x), f.y); }
+// Single-scattering atmosphere (Rayleigh + Mie), analytic: Kasten-Young air mass for the view and the sun, zenith optical
+// depths of a clear 8 km atmosphere (Rayleigh 0.046 / 0.108 / 0.265) plus an aerosol load (haze: humid biomes, rain),
+// in-scatter = sun x (beta_R phi_R + beta_M phi_M) / beta x (1 - T_view) x T_sun, with T_sun taken at the mean height
+// of the scattering along the view (high when looking up, so the zenith stays blue while the horizon reddens). Cheap:
+// the bake runs it on 131k texels every 3rd frame, never per screen pixel. Gives the blue hour's gradient, the golden
+// hour's orange horizon on the sun's side, pale humid horizons, and a sun that reddens as it sets.
+float airMass(float y){ y = max(y, 0.0); return 1.0 / (y + 0.15 * pow(93.885 - degrees(asin(y)), -1.253)); }
+vec3 atmos(vec3 d, vec3 sd, float hz, float rainK){
+  vec3 tR = vec3(0.0464, 0.108, 0.265), tM = vec3(0.018 + 0.09 * hz), tau = tR + tM;
+  float mu = max(d.y, 0.0), mv = airMass(mu), ms = airMass(sd.y) * mix(0.3, 1.0, pow(1.0 - mu, 2.0));
+  vec3 Tv = exp(-tau * mv), Ts = exp(-tau * ms) * smoothstep(-0.14, 0.02, sd.y);   // the sun fades out below the horizon
+  float c = dot(d, sd), g = 0.76 - 0.1 * hz, phR = 0.75 * (1.0 + c * c), phM = 0.5 * (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5);
+  vec3 S = (tR * phR + tM * phM) / tau * (1.0 - Tv) * Ts * 7.0;
+  float l = dot(S, vec3(0.2126, 0.7152, 0.0722));
+  return mix(S, vec3(l) * 0.8, rainK * 0.75);   // rain: the sky greys and loses its colour
+}
 void main(){
 #ifdef BAKE
   // baked: this texel's direction on the equirect sky texture (longitude x latitude)
@@ -201,10 +277,20 @@ void main(){
   float t = clamp(d.y * 1.6, 0.0, 1.0);
   vec3 c = mix(horizon, top, pow(t, 0.7));
   float s = max(dot(d, sunDir), 0.0);
+  if (realm < 0.5) {
+    // the overworld sky: the authored mood gradient (biome tint, weather grey, fog colour) meets the scattered sky; the
+    // scattering carries the day's colour (55 % while the sun is up), the gradient keeps the biome and the night
+    float dayK = smoothstep(-0.12, 0.1, sunDir.y) * 0.55;
+    vec3 sc = atmos(d, sunDir, haze, rain);
+    c = mix(c, sc, dayK);
+    // the moon: a soft cold Mie halo and a faint lightening of the sky round it by phase
+    vec3 md = -sunDir; float sm = max(dot(d, md), 0.0);
+    c += vec3(0.5, 0.6, 0.9) * moonK * (0.02 / pow(1.64 - 1.6 * sm, 1.5) + 0.06 * pow(sm, 4.0)) * (1.0 + haze);
+  }
   // sun: the wide warm glow here; the sharp halo and disc are added per pixel by the dome (SKY_DOME_F)
   c += sunCol * pow(s, 6.0) * 0.35;
   // aerosol (Mie) forward scattering: a Henyey-Greenstein lobe (g 0.8) round the sun, stronger in humid / rainy air
-  c += sunCol * (0.36 / pow(1.64 - 1.6 * s, 1.5)) * 0.012 * (1.0 + 2.0 * rain);
+  c += sunCol * (0.36 / pow(1.64 - 1.6 * s, 1.5)) * 0.012 * (1.0 + 2.0 * rain + haze);
   // golden hour: bands over the horizon, strongest toward the sun, fading round the sky
   if (golden > 0.01) {
     float side = 0.35 + 0.65 * pow(max(dot(normalize(d.xz + 1e-4), normalize(sunDir.xz + 1e-4)), 0.0), 1.5);
@@ -245,9 +331,13 @@ void main(){
   }
   // night: milky band (a great circle tilted across the sky, grainy pixel dust), auroras, shooting stars
   if (night > 0.01) {
-    float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.5, 0.79))) / 0.16, 2.0));
+    // the Milky Way on clear moonless nights: a broad band, a brighter warm core toward one end (the bulge), dark dust
+    // lanes cut through it, grainy pixel dust over all of it; the moon washes it out (milky)
+    vec3 gN = normalize(vec3(0.35, 0.5, 0.79)), gB = normalize(cross(gN, vec3(0.0, 1.0, 0.0)));
+    float gz = dot(d, gN), band = exp(-pow(gz / 0.16, 2.0)), core = exp(-pow(gz / 0.07, 2.0)) * smoothstep(-0.3, 0.7, dot(d, gB));
     float dust = vn(dq.xz * 38.0 + dq.y * 21.0) * 0.6 + hsh(floor(dq.xz * 300.0)) * 0.4;
-    c += vec3(0.55, 0.55, 0.75) * band * dust * night * (0.05 + 0.12 * milky) * smoothstep(0.0, 0.25, d.y);   // the Milky Way on clear moonless nights
+    float lane = 1.0 - 0.7 * smoothstep(0.52, 0.72, vn(dq.xz * 7.0 + dq.y * 4.0 + 3.1)) * band;
+    c += (vec3(0.5, 0.55, 0.8) * band + vec3(0.9, 0.75, 0.6) * core * 0.8) * lane * dust * night * (0.06 + 0.2 * milky) * smoothstep(0.0, 0.25, d.y);
     if (aurora > 0.01 && d.y > 0.08) {
       float a = atan(dq.z, dq.x);
       float wave = sin(a * 5.0 + time * 0.25 + sin(a * 11.0 - time * 0.4) * 0.8);
@@ -321,6 +411,8 @@ export class Sky {
       cy: { value: 330 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
       volTex: { value: null }, volOn: { value: 0 }, volRes: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
+      noiseTex: { value: null }, litDir: { value: new THREE.Vector3(0, 1, 0) }, boltPos: { value: new THREE.Vector3(0, 0, 0) },   // the cloud noise (makeNoise3), the light that shapes the clouds (sun by day, moon by night), the last bolt
+      moonK: { value: 0 }, haze: { value: 0.3 },   // the moon's light by phase x night (sky halo, moonlit clouds); aerosol load (humid biomes, rain)
       exposure: { value: 0.42 }, toneInline: { value: 0 },
       golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
       meteorA: { value: new THREE.Vector3(1, 0.5, 0) }, meteorB: { value: new THREE.Vector3(0, 0.4, 1) }, meteorP: { value: -1 } };   // main.js points these at world.uniforms' objects
@@ -328,7 +420,7 @@ export class Sky {
     this.u2 = this.u;   // the second box-cloud layer's uniform set is gone (one look); main.js still points u2.exposure at the shared object
     this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
     // morning/evening light (warm, gold not orange) and the clouds at those hours
-    this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.7, 0.5); this._duskShade = new THREE.Color(0.42, 0.31, 0.4);
+    this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.56, 0.3); this._duskShade = new THREE.Color(0.36, 0.26, 0.4);   // clouds at the edges of the day: deep gold / rose tops, violet shade
     this.weather = { rain: 0, thunder: 0, flash: 0, moon: 0 };
     // baked sky texture (radiance) and the pass that draws it
     this.skyRT = new THREE.WebGLRenderTarget(512, 256, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping });
@@ -385,10 +477,12 @@ export class Sky {
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('px', new THREE.BufferAttribute(ss, 1));
-    this.starU = { fade: { value: 0 }, ratio: { value: 1 }, exposure: this.u.exposure, toneInline: this.u.toneInline };
+    this.starU = { fade: { value: 0 }, ratio: { value: 1 }, time: this.u.time, exposure: this.u.exposure, toneInline: this.u.toneInline };
     this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
       uniforms: this.starU, vertexColors: true, ...SKYOBJ,
-      vertexShader: `attribute float px; uniform float ratio; varying vec3 vC; void main(){ vC = color; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
+      // twinkle (Leif: "stars with twinkle"): a slow 0.4-1 Hz breath of +-18 % on the small stars from their own phase; the
+      // big ones hold steady (no per-frame noise anywhere: the sky must not flicker)
+      vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC; void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.18 * sin(time * (2.5 + 3.5 * ph) + ph * 6.2832) : 1.0; vC = color * tw; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
       fragmentShader: `uniform float fade; varying vec3 vC; ${TONE_GLSL} void main(){ gl_FragColor = vec4(ewOut(vC * vC * 2.6), fade); }`,   // HDR stars: crisp, the brightest bloom a little
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
@@ -422,11 +516,76 @@ export class Sky {
   }
   buildClouds(scene) {
     const N = 256, mk = () => { const t = new THREE.DataTexture(new Uint8Array(N * N * 4), N, N, THREE.RGBAFormat, THREE.UnsignedByteType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; return t; };
-    this.wmaps = [mk(), mk()]; this.wseed = 4242;
-    // map A at boot (~0.3 s on the M1, 0.56 s measured on ops-1 under load); map B row by row over the first seconds of play
+    this.wmaps = [mk(), mk()]; this.wseed = 4242; this.wphase = 0; this.wtime = 0;
+    // the cloud shape noise: baked once on the GPU on the first frame (bakeNoise, NOISE_F); makeNoise3 is the CPU twin
+    this.noiseRT = new THREE.WebGLRenderTarget(1056, 33, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, generateMipmaps: false });
+    this.u.noiseTex.value = this.noiseRT.texture;
+    // the weather map is baked on the GPU (bakeWeather, WX_F) into one target that both map slots point at (wphase 0): the
+    // field evolves in place every 4th frame. cpuWeather = true (no renderer, tests) takes the CPU rows path instead
+    // (makeWeatherRows / tickWeather: map A at boot ~0.3 s on the M1, map B a row every 3rd frame, blended over 240 s).
+    this.wxRT = new THREE.WebGLRenderTarget(N, N, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, generateMipmaps: false });
+    this.u.wmapA.value = this.u.wmapB.value = this.wxRT.texture; this.u.wphase.value = 0;
+    { const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+      this.wxU = { wtime: { value: 0 } };
+      this.wxQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: this.wxU, vertexShader: SKY_BAKE_V, fragmentShader: WX_F, depthTest: false, depthWrite: false })); this.wxQuad.frustumCulled = false;
+      this.wxScene = new THREE.Scene(); this.wxScene.add(this.wxQuad); this.wxN = 0; }
+  }
+  // the CPU weather path (cpuWeather): map A now, map B row by row (tickWeather)
+  startCpuWeather() {
+    const N = 256; this.cpuWeather = true;
     this.makeWeatherRows(this.wmaps[0].image.data, this.wseed, 0, N); this.equalise(this.wmaps[0].image.data); this.wmaps[0].needsUpdate = true;
     this.u.wmapA.value = this.wmaps[0]; this.u.wmapB.value = this.wmaps[1]; this.wphase = 0;
     this.wgen = { seed: this.wseed + 1, row: 0 };   // rank-equalised when its last row lands (tickWeather)
+  }
+  // the cloud shape noise, once (first frame): 1056 x 33 texels of NOISE_F into noiseRT (VOL_F tex3)
+  bakeNoise(renderer) {
+    if (this._noiseBaked || !this.noiseRT) return; this._noiseBaked = true;
+    const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    const q = new THREE.Mesh(tri, new THREE.ShaderMaterial({ vertexShader: SKY_BAKE_V, fragmentShader: NOISE_F, depthTest: false, depthWrite: false })); q.frustumCulled = false;
+    const sc = new THREE.Scene(); sc.add(q);
+    const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.noiseRT); renderer.render(sc, this.bakeCam); renderer.setRenderTarget(prev);
+    q.material.dispose(); tri.dispose();
+  }
+  // GPU weather bake: every 4th frame, 256 x 256 texels of WX_F; wtime advances in update (tickWeather), x wspeed for time-lapses
+  bakeWeather(renderer) {
+    this.bakeNoise(renderer);
+    if (this.cpuWeather || !this.wxRT) return;
+    if ((this.wxN = (this.wxN + 1) & 3) !== 1 && this._wxInit) return;
+    this.wxU.wtime.value = this.wtime; this._wxInit = true;
+    const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.wxRT); renderer.render(this.wxScene, this.bakeCam); renderer.setRenderTarget(prev);
+  }
+  // The cloud shape noise (VOL_F tex3): a 32^3 tileable RGBA field, R value fbm (3 octaves from 4 cells), G inverted worley
+  // (8 cells: the billows), B a finer fbm (from 8 cells), A fine inverted worley (16 cells: cauliflower). Packed as 32
+  // slices of 33 x 33 (the 33rd row / column repeats the first so bilinear reads wrap) into one 1056 x 33 texture; the
+  // shader does the z blend. ~15 ms once at boot.
+  makeNoise3() {
+    const N = 32, P = N + 1, W = P * N, d = new Uint8Array(W * P * 4);
+    const h = (x, y, z, k) => { const v = Math.sin((((x % N) + N) % N) * 127.1 + (((y % N) + N) % N) * 311.7 + (((z % N) + N) % N) * 74.7 + k * 19.19) * 43758.5453; return v - Math.floor(v); };
+    const sm = (t) => t * t * (3 - 2 * t);
+    const val = (x, y, z, f, k) => {   // value noise on an f-cell lattice over the tile (tiles since f divides N)
+      const s = N / f, gx = x / s, gy = y / s, gz = z / s, ix = Math.floor(gx), iy = Math.floor(gy), iz = Math.floor(gz), fx = sm(gx - ix), fy = sm(gy - iy), fz = sm(gz - iz);
+      const L = (a, b, c) => h(a * s, b * s, c * s, k + f);
+      const l = (a, b, t) => a + (b - a) * t;
+      return l(l(l(L(ix, iy, iz), L(ix + 1, iy, iz), fx), l(L(ix, iy + 1, iz), L(ix + 1, iy + 1, iz), fx), fy), l(l(L(ix, iy, iz + 1), L(ix + 1, iy, iz + 1), fx), l(L(ix, iy + 1, iz + 1), L(ix + 1, iy + 1, iz + 1), fx), fy), fz);
+    };
+    const worley = (x, y, z, cells, k) => {   // inverted F1 on a jittered grid
+      const s = N / cells, cx = Math.floor(x / s), cy = Math.floor(y / s), cz = Math.floor(z / s); let f1 = 9;
+      for (let dz = -1; dz <= 1; dz++) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const ax = cx + dx, ay = cy + dy, az = cz + dz, px = (ax + h(ax * s, ay * s, az * s, k)) * s, py = (ay + h(ax * s, ay * s, az * s, k + 1)) * s, pz = (az + h(ax * s, ay * s, az * s, k + 2)) * s;
+        const dd = Math.hypot(x - px, y - py, z - pz) / s; if (dd < f1) f1 = dd;
+      }
+      return Math.max(0, 1 - f1);
+    };
+    for (let z = 0; z < N; z++) for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
+      const px = x % N, py = y % N, o = ((y * W) + z * P + x) * 4;
+      const r = val(px, py, z, 4, 1) * 0.55 + val(px, py, z, 8, 2) * 0.3 + val(px, py, z, 16, 3) * 0.15;
+      const b = val(px, py, z, 8, 4) * 0.55 + val(px, py, z, 16, 5) * 0.3 + val(px, py, z, 32, 6) * 0.15;
+      d[o] = Math.round(r * 255); d[o + 1] = Math.round(worley(px + 0.5, py + 0.5, z + 0.5, 8, 7) * 255);
+      d[o + 2] = Math.round(b * 255); d[o + 3] = Math.round(worley(px + 0.5, py + 0.5, z + 0.5, 16, 11) * 255);
+    }
+    const t = new THREE.DataTexture(d, W, P, THREE.RGBAFormat, THREE.UnsignedByteType);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    return t;
   }
   equalise(d) {
     const N2 = d.length / 4, hist = new Uint32Array(257); for (let i = 0; i < N2; i++) hist[d[i * 4] + 1]++;
@@ -435,9 +594,12 @@ export class Sky {
   }
   // weather evolution: the blend A -> B advances over WBLEND seconds; done, B becomes A and a new B is built a row a frame
   tickWeather(dt) {
-    const WBLEND = 240;
+    const WBLEND = 240; dt *= this.wspeed || 1;   // wspeed: time-lapse factor (debshot sequences)
+    this.wtime += dt;                                // the GPU bake's evolution axis (bakeWeather)
+    if (!this.cpuWeather) return;
     if (this.wgen) {
-      const N = 256, t = this.wmaps[1], y0 = this.wgen.row, y1 = Math.min(N, y0 + 1);   // one row (~1 ms on the M1) a frame
+      if (((this._wtick = (this._wtick || 0) + 1) % 3) !== 0) return;   // one row every 3rd frame (~1 ms each): a map in ~13 s, no stutter
+      const N = 256, t = this.wmaps[1], y0 = this.wgen.row, y1 = Math.min(N, y0 + 1);
       this.makeWeatherRows(t.image.data, this.wgen.seed, y0, y1); this.wgen.row = y1;
       if (y1 >= N) { this.equalise(t.image.data); t.needsUpdate = true; this.wgen = null; this.wphase = 0; }
       return;   // the old A stays fully shown while B is being drawn (wphase 0)
@@ -468,11 +630,13 @@ export class Sky {
     const db = renderer.getDrawingBufferSize(this._db), k = mobile ? 1 / 6 : q >= 2 ? 0.25 : q === 1 ? 0.22 : 0.18;
     const w = Math.max(1, Math.round(db.x * k)), h = Math.max(1, Math.round(db.y * k));
     const cur = this.volRT[this.volI], prev = this.volRT[this.volI ^ 1];
-    let fresh = false; for (const r of this.volRT) if (r.width !== w || r.height !== h) { r.setSize(w, h); fresh = true; }
+    // a quality / window change resizes only the target drawn now; the history keeps its old size (it is read by
+    // normalised uv) so the picture never restarts from one noisy frame (a flicker on every adaptive-quality step before)
+    if (cur.width !== w || cur.height !== h) cur.setSize(w, h);
     u.volRes.value.set(1 / db.x, 1 / db.y); u.frame.value = (u.frame.value + 1) % 64;
     u.volSteps.value = mobile ? 12 : q >= 2 ? 24 : q === 1 ? 16 : 12;
     cam.updateMatrixWorld(); u.cloudMat.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
-    u.volPrev.value = prev.texture; u.prevVP.value.copy(this._prevVP); u.volReproj.value = fresh || !this._vpInit ? 0 : 1;
+    u.volPrev.value = prev.texture; u.prevVP.value.copy(this._prevVP); u.volReproj.value = this._vpInit ? 1 : 0;
     const prevT = renderer.getRenderTarget(); renderer.setRenderTarget(cur); renderer.render(this.volScene, this.bakeCam); renderer.setRenderTarget(prevT);
     u.volTex.value = cur.texture; this.volI ^= 1;
     this._prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this._vpInit = true;
@@ -480,6 +644,7 @@ export class Sky {
   // (main.js calls this before the frame) bake the sky texture every 3rd frame
   renderClouds(renderer, cam) {
     if (!this.dome.visible || !renderer) return;
+    this.bakeWeather(renderer);
     this.renderVolume(renderer, cam);
     if (this.bakeN-- > 0) return;
     this.bakeN = 2;
@@ -550,16 +715,21 @@ export class Sky {
     this.skyDrama(sunDir, day, cam);
     {   // the weather field: fronts and wind (liveWeather), the slow A -> B evolution, the deck sinking under a storm
       const u = this.u;
-      u.ccover.value = 0.62;   // fair weather: ~40 % cloud; the storm fronts close the sky locally (CLOUD_FIELD)
+      // the sky's cover wanders over the hours (clear ~0.72 .. ~50 % cloud at 0.5) and closes as rain builds (stormBias,
+      // eased over ~a minute in liveWeather): clear -> building -> overcast -> rain -> clearing, with the fronts on top
+      u.ccover.value = 0.62 + 0.1 * Math.sin(u.time.value * 0.0011 + 1.3) - 0.22 * Math.min(1, u.stormBias.value * 1.6);
       this.liveWeather(cam);
-      this.tickWeather(Math.min(0.1, this._lastT ? u.time.value - this._lastT : 0.016));
+      this.tickWeather(this._dt ?? 0.016);
       u.cy.value += ((330 - Math.min(1, this.frontAt(cam.position.x, cam.position.z)) * 45) - u.cy.value) * 0.01;   // the deck sinks under a storm
       if (this.game?.wind) u.cwind.value.set(this.game.wind.dir[0], this.game.wind.dir[1]);
     }
     // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
     // (lit cloud tops stay at or under 1.0 so they never trip the glow; the silver lining near the sun may)
-    this.u.cloudLit.value.setRGB(...lerp([0.15, 0.17, 0.26], [0.96, 0.955, 0.94], day)).lerp(this._duskLit, dusk * 0.8);
-    this.u.cloudShade.value.setRGB(...lerp([0.05, 0.06, 0.1], [0.6, 0.64, 0.74], day)).lerp(this._duskShade, dusk * 0.6);
+    const moonlit = 0.25 + 0.75 * this.moonLight(), nightLit = [0.15 * moonlit, 0.17 * moonlit, 0.26 * moonlit];   // moonlit clouds: bright under a full moon, near-black at new moon
+    this.u.cloudLit.value.setRGB(...lerp(nightLit, [0.96, 0.955, 0.94], day)).lerp(this._duskLit, dusk * 0.85);
+    this.u.cloudShade.value.setRGB(...lerp([0.05 * moonlit, 0.06 * moonlit, 0.1 * moonlit], [0.6, 0.64, 0.74], day)).lerp(this._duskShade, dusk * 0.6);
+    // the light that shapes the clouds (phase lobe, light taps, silver lining): the sun while it is up, the moon by night
+    this.u.litDir.value.copy(sunDir.y > -0.06 ? sunDir : this._moonDir.copy(sunDir).negate());
     this.shadeWeather(out);
     // key light: the sun by day (warm, gold at the edges of the day), the moon by night (cool, faint)
     const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.04, 0.18), moonUp = THREE.MathUtils.smoothstep(-sunDir.y, -0.04, 0.18);
@@ -624,11 +794,17 @@ export class Sky {
     { const v = world._light ? world._light(cam.position.x, cam.position.y, cam.position.z) : -1; if (v >= 0 && (v >> 4) < 3) eMax = Math.min(eMax, 0.9); }
     const target = Math.min(eMax, Math.max(0.12, 0.42 * Math.pow(1.4 / Math.max(R, 0.004), 0.72)));
     if (!this._eInit) { e.value = target; this._eInit = true; }
-    e.value += (target - e.value) * (1 - Math.exp(-Math.min(0.25, dt) / 0.9));
+    // steady: a deadband (metering jitter of a few % as you turn or bob does not move the exposure), a slower
+    // adaptation when looking up (the sky must not pump), and at most 0.7 stop / s either way
+    const sm = this._eSm = (this._eSm ?? target) + (target - (this._eSm ?? target)) * (1 - Math.exp(-Math.min(0.25, dt) / 0.35));
+    const want = Math.abs(Math.log2(sm / e.value)) < 0.06 ? e.value : sm, tc = d.y > 0.2 ? 1.6 : 0.9;
+    let nv = e.value + (want - e.value) * (1 - Math.exp(-Math.min(0.25, dt) / tc));
+    const lim = Math.pow(2, 0.7 * Math.min(0.25, dt)); nv = Math.min(e.value * lim, Math.max(e.value / lim, nv));
+    e.value = nv;
   }
   // golden hour, blue hour, night, aurora (cold biomes), rainbow after rain, shooting stars, cirrus, moon halo
   skyDrama(sunDir, day, cam) {
-    const u = this.u, y = sunDir.y, dt = Math.min(0.1, this._lastT ? u.time.value - this._lastT : 0.016); this._lastT = u.time.value;
+    const u = this.u, y = sunDir.y, dt = Math.min(0.1, this._lastT ? u.time.value - this._lastT : 0.016); this._lastT = u.time.value; this._dt = dt;   // _dt: this frame's step for the blocks after skyDrama (tickWeather read 0 from _lastT before)
     const sm = THREE.MathUtils.smoothstep;
     u.golden.value = y > -0.12 ? Math.max(0, 1 - Math.abs(y - 0.06) / 0.24) : 0;      // a long golden hour around sunrise / sunset
     u.blueHour.value = y < -0.02 ? Math.max(0, 1 - Math.abs(y + 0.14) / 0.12) : 0;    // the blue hour just after / before
@@ -637,6 +813,9 @@ export class Sky {
     u.cirrus.value = (0.45 + 0.3 * Math.sin(u.time.value * 0.004)) * (1 - Math.min(1, r * 1.5));
     u.flash.value = this.weather.flash || 0;
     u.milky.value = (1 - this.moonLight()) * (1 - Math.min(1, r * 2));
+    u.moonK.value = this.moonLight() * night * (1 - Math.min(1, r * 1.5));   // the moon's halo and its light on the sky
+    const humid = /swamp|mangrove|river|jungle|rainforest|bamboo|lake|ocean|beach/.test(this._air?.name || '') ? 0.55 : /desert|badlands|savanna|mesa/.test(this._air?.name || '') ? 0.45 : 0.25;   // aerosol: humid air and dust haze
+    u.haze.value += (humid + r * 0.6 - u.haze.value) * Math.min(1, dt * 0.2);
     // aurora: cold biomes at night, eased
     const cold = /snow|frozen|ice|frost|taiga|tundra|fir|glacier|peaks/.test(this._air?.name || '') ? 1 : 0;
     u.aurora.value += (cold * night - u.aurora.value) * Math.min(1, dt * 0.3);
@@ -694,7 +873,8 @@ export class Sky {
   liveWeather(cam) {
     const u = this.u, w = this.weather, t = u.time.value;
     const ang = 0.6 + t * 0.004 + Math.sin(t * 0.0007) * 0.8, storm = (w.rain || 0) * 0.55 + (w.thunder || 0) * 0.3;
-    u.stormBias.value += (storm - u.stormBias.value) * 0.01;
+    const dte = Math.min(0.1, this._woT ? t - this._woT : 0.016);
+    u.stormBias.value += (storm - u.stormBias.value) * Math.min(1, dte / (storm > u.stormBias.value ? 45 : 90));   // fronts build over ~45 s, clear over ~90 s (Leif: evolving, not switching)
     const sp = 1.2 + storm * 3;   // front speed (blocks / s)
     this._wo = this._wo || [0, 0]; const dt = Math.min(0.1, this._woT ? t - this._woT : 0); this._woT = t;
     this._wo[0] -= Math.cos(ang) * sp * dt; this._wo[1] -= Math.sin(ang) * sp * dt;
@@ -740,6 +920,7 @@ export class Sky {
     }
     this._boltN = n / 3; this.bolt.geometry.setDrawRange(0, this._boltN); this.bolt.geometry.attributes.position.needsUpdate = true;
     this._boltT = 0.35; this.bolt.visible = true;
+    this.u.boltPos.value.set(x, top, z);   // the storm cloud glows from inside around the bolt (VOL_F flash)
   }
   tickBolt(dt) {
     if (this.game?.events && !this._boltHooked) { this._boltHooked = true; try { this.game.events.on('lightning', (x, y, z) => this.strike(x, y, z)); } catch (e) { /* no event bus */ } }
@@ -772,8 +953,10 @@ export class Sky {
       } else d.fill(0);
       this.evilOrg = want; wu.evilOrg.value.set(want[0], want[1]);
     }
-    const j = this.evilRow = (this.evilRow + 1) % N, z = this.evilOrg[1] + (j + 0.5) * C;
-    for (let i = 0; i < N; i++) {
+    // 16 cells a frame (a full refresh every ~4 s; evilAt walks structures and auras, so a whole row a frame cost ~3 ms)
+    this.evilCol = (this.evilCol || 0) + 16; if (this.evilCol >= N) { this.evilCol = 0; this.evilRow = (this.evilRow + 1) % N; }
+    const j = this.evilRow, z = this.evilOrg[1] + (j + 0.5) * C;
+    for (let i = this.evilCol; i < this.evilCol + 16; i++) {
       let e = 0, h = 0;
       try { const r = evilAt(g, this.evilOrg[0] + (i + 0.5) * C, cam.y, z); e = r?.evil || 0; h = r?.holy || 0; } catch (err) { /* not ready */ }
       d[(j * N + i) * 2] = Math.max(0, Math.min(255, Math.round(e * 255))); d[(j * N + i) * 2 + 1] = Math.max(0, Math.min(255, Math.round(h * 255)));
@@ -792,15 +975,17 @@ export class Sky {
     if (!this.airAt) return null;
     const b = this._air || (this._air = { sky: null, fog: null, water: null, dim: -1, n: 0, t: {} });
     if (b.dim !== dim) { b.dim = dim; b.sky = b.fog = b.water = null; b.n = 0; }
+    // one sample every other frame (airAt may compute a worldgen column: ~ms); the five of a ring land over 10 frames,
+    // never five in one frame (the "sky" phase spiked on the M1)
     if (b.n-- <= 0) {
-      b.n = 10; const acc = { sky: [0, 0, 0, 0], fog: [0, 0, 0, 0], water: [0, 0, 0, 0] };
-      for (const [dx, dz] of [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32]]) {
-        let a = null; try { a = this.airAt(dim, cam.position.x + dx, cam.position.z + dz); } catch (e) { /* worldgen not ready */ }
-        if (!a) continue;
+      b.n = 1; const acc = b.acc || (b.acc = { sky: [0, 0, 0, 0], fog: [0, 0, 0, 0], water: [0, 0, 0, 0] }), k5 = b.k = ((b.k || 0) + 1) % 5;
+      const [dx, dz] = [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32]][k5];
+      let a = null; try { a = this.airAt(dim, cam.position.x + dx, cam.position.z + dz); } catch (e) { /* worldgen not ready */ }
+      if (a) {
         if (!dx && !dz) b.name = a.biome;   // the biome you stand in (post.js BIOME_GRADE)
         for (const k of ['sky', 'fog', 'water']) if (a[k]) { const v = acc[k]; v[0] += a[k][0]; v[1] += a[k][1]; v[2] += a[k][2]; v[3]++; }
       }
-      for (const k of ['sky', 'fog', 'water']) b.t[k] = acc[k][3] ? acc[k].slice(0, 3).map(v => v / acc[k][3]) : null;
+      if (k5 === 4) { for (const k of ['sky', 'fog', 'water']) { const v = acc[k]; b.t[k] = v[3] ? [v[0] / v[3], v[1] / v[3], v[2] / v[3]] : null; v[0] = v[1] = v[2] = v[3] = 0; } }
     }
     for (const k of ['sky', 'fog', 'water']) {
       const t = b.t[k]; if (!t) { b[k] = null; continue; }
@@ -852,21 +1037,22 @@ export function lightRGBAt(world, x, y, z, out) {
   const s = v < 0 ? 1 : (v >> 4) / 15, b = v < 0 ? 0 : (v & 15) / 15, s3 = s * s * s;
   const kr = u.keyRad?.value, kd = u.keyDir?.value, sl = u.skyLight.value, am = u.ambient.value, key = kr && s > 0.9 ? Math.max(kd.y, 0.2) * 0.7 : 0;
   const tb = Math.pow(b, 3.4);   // = world.js block-light curve (small pools)
+  // block light here is one scalar level: tint it like the terrain's typical lamp (linear ~2300 K, light.js kelvin)
   out[0] = sl.r * s3 + (kr ? kr.r * key : 0) + 2.3 * tb + am.r;
-  out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.55 * tb + am.g;
-  out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 0.95 * tb + am.b;
+  out[1] = sl.g * s3 + (kr ? kr.g * key : 0) + 1.1 * tb + am.g;
+  out[2] = sl.b * s3 + (kr ? kr.b * key : 0) + 0.35 * tb + am.b;
   // the torch in hand (world.js heldLight): particles, chips and items near you light up like the terrain does
   const hl = u.heldLight?.value;
   if (hl && hl.w > 0) {
-    const h = Math.max(0, 1 - Math.hypot(x - hl.x, y - hl.y, z - hl.z) / hl.w), hc = u.heldLightColor.value, k = Math.pow(h, 3.4) * 2.3 / 1.0;
-    out[0] = Math.max(out[0], sl.r * s3 + am.r + hc.r * k); out[1] = Math.max(out[1], sl.g * s3 + am.g + hc.g * k); out[2] = Math.max(out[2], sl.b * s3 + am.b + hc.b * k);
+    const h = Math.max(0, 1 - Math.hypot(x - hl.x, y - hl.y, z - hl.z) / hl.w), hc = u.heldLightColor.value, k = Math.pow(h, 3.4) * 2.3 / 1.0;   // hc is perceptual: decode (2.2) to linear
+    out[0] = Math.max(out[0], sl.r * s3 + am.r + Math.pow(hc.r, 2.2) * k); out[1] = Math.max(out[1], sl.g * s3 + am.g + Math.pow(hc.g, 2.2) * k); out[2] = Math.max(out[2], sl.b * s3 + am.b + Math.pow(hc.b, 2.2) * k);
   }
   // Vibrant: the traced light list (every light block within ~24 blocks) lights mobs, items and particles too,
   // with the same small-pool curve as the surfaces (no occlusion here)
   if (u.vibOn?.value > 0.5 && u.pLightN?.value > 0) {
     const P = u.pLights.value, Cc = u.pLightCol.value; let r = 0, g = 0, b2 = 0;
     for (let i = 0; i < u.pLightN.value; i++) { const l = P[i], d = Math.hypot(x - l.x, y - l.y, z - l.z), f = Math.max(0, 1 - d / (l.w * 0.75)), k = f * f * f * 2.3; r += Cc[i].x * k; g += Cc[i].y * k; b2 += Cc[i].z * k; }
-    out[0] = Math.max(out[0], out[0] - 2.3 * tb + r); out[1] = Math.max(out[1], out[1] - 1.55 * tb + g); out[2] = Math.max(out[2], out[2] - 0.95 * tb + b2);
+    out[0] = Math.max(out[0], out[0] - 2.3 * tb + r); out[1] = Math.max(out[1], out[1] - 1.1 * tb + g); out[2] = Math.max(out[2], out[2] - 0.35 * tb + b2);
   }
   return out;
 }
@@ -883,147 +1069,5 @@ export function openLight(world) {
   return Math.max(0.02, (world.dim === 1 ? 0 : lum(u.skyLight.value)) + key + lum(u.ambient.value));
 }
 
-// Particles: square chips. "Chip" particles carry a 4x4-texel window of a block's own texture (like breaking
-// debris in the classic games); plain ones are flat-coloured squares (sparks, dust, crits). Points sprites,
-// gravity, ground bounce, fade by shrinking, lit by the time of day.
-export class Particles {
-  constructor(scene) {
-    this.max = 4000; this.n = 0;
-    this.pos = new Float32Array(this.max * 3); this.col = new Float32Array(this.max * 3); this.uv = new Float32Array(this.max * 3);
-    this.vel = new Float32Array(this.max * 3); this.life = new Float32Array(this.max); this.life0 = new Float32Array(this.max);
-    this.size = new Float32Array(this.max); this.size0 = new Float32Array(this.max); this.grav = new Float32Array(this.max);
-    this.lit = new Float32Array(this.max * 3).fill(1); this._lc = [0, 0, 0]; this._turn = 0;   // per-particle light (lightRGBAt), refreshed in turns
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(this.col, 3));
-    g.setAttribute('size', new THREE.BufferAttribute(this.size, 1)); g.setAttribute('uvw', new THREE.BufferAttribute(this.uv, 3)); g.setAttribute('plit', new THREE.BufferAttribute(this.lit, 3));
-    this.geo = g;
-    this.u = { atlas: { value: null }, light: { value: 1 }, cols: { value: 32 }, rows: { value: 32 }, exposure: { value: 0.42 }, toneInline: { value: 0 } };   // main.js shares exposure / toneInline
-    const mat = new THREE.ShaderMaterial({
-      uniforms: this.u, vertexColors: true, transparent: false, depthWrite: true,
-      vertexShader: `attribute float size; attribute vec3 uvw; attribute vec3 plit; varying vec3 vC; varying vec3 vUv; varying vec3 vLit;
-        void main(){ vC = color; vUv = uvw; vLit = plit; vec4 mv = modelViewMatrix * vec4(position,1.0); gl_PointSize = size * 520.0 / -mv.z; gl_Position = projectionMatrix * mv; }`,
-      fragmentShader: `uniform sampler2D atlas; uniform float light, cols, rows; varying vec3 vC; varying vec3 vUv; varying vec3 vLit; ${TONE_GLSL}
-        void main(){
-          vec3 c = vC;
-          if (vUv.z > 1.5) { gl_FragColor = vec4(ewOut(vC), 1.0); return; }   // emissive (fireflies, embers, sparks)
-          if (vUv.z > 0.5) {                                   // a chip of the block's texture: 4x4 texels
-            vec2 t = (vUv.xy + floor(gl_PointCoord * 4.0) / 16.0 + vec2(0.0, 0.0)) ;
-            vec4 tx = texture2D(atlas, vec2(t.x / cols, 1.0 - t.y / rows));
-            if (tx.a < 0.3) discard;
-            c = tx.rgb * vC;
-          }
-          gl_FragColor = vec4(ewOut(c * vLit), 1.0);   // the light field where the particle is (warm by a torch, dark in the dark)
-        }`,
-    });
-    this.points = new THREE.Points(g, mat); this.points.frustumCulled = false;
-    scene.add(this.points);
-    this.world = null;
-  }
-  setAtlas(tex, cols, rows = cols) { this.u.atlas.value = tex; this.u.cols.value = cols; this.u.rows.value = rows; }
-  // flags: 1 = emissive (own light, HDR colour), 2 = drifts with the wind and flutters (leaves, petals, snow, ash),
-  // 4 = ambient (ambientfx.js: kept out of reach of the eye, counted against the ambient cap)
-  add(x, y, z, vx, vy, vz, c, life, size, chip, grav = 0.4, flags = 0) {
-    if (this.n >= this.max) return;
-    const i = this.n++, j = i * 3;
-    (this.flag ||= new Uint8Array(this.max))[i] = flags;
-    this.pos[j] = x; this.pos[j + 1] = y; this.pos[j + 2] = z;
-    this.vel[j] = vx; this.vel[j + 1] = vy; this.vel[j + 2] = vz;
-    this.col[j] = c.r; this.col[j + 1] = c.g; this.col[j + 2] = c.b;
-    if (chip) { this.uv[j] = chip[0]; this.uv[j + 1] = chip[1]; this.uv[j + 2] = 1; } else this.uv[j + 2] = flags & 1 ? 2 : 0;
-    if (this.world?.uniforms) { lightRGBAt(this.world, x, y, z, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }
-    this.life[i] = this.life0[i] = life; this.size[i] = this.size0[i] = size; this.grav[i] = grav;
-  }
-  // tile = atlas tile index of the block's face; chips fly from the whole block (break) or from the hit face (dig)
-  chips(x, y, z, tile, cols, n, face, tint = 1) {
-    const tc = tile % cols, tr = Math.floor(tile / cols), c = new THREE.Color(tint, tint, tint);
-    for (let k = 0; k < n; k++) {
-      const chip = [tc + ((Math.random() * 12) | 0) / 16, tr + ((Math.random() * 12) | 0) / 16];
-      let px = x + Math.random(), py = y + Math.random(), pz = z + Math.random();
-      if (face) { px = x + 0.5 + face[0] * 0.55 + (face[0] ? 0 : Math.random() - 0.5); py = y + 0.5 + face[1] * 0.55 + (face[1] ? 0 : Math.random() - 0.5); pz = z + 0.5 + face[2] * 0.55 + (face[2] ? 0 : Math.random() - 0.5); }
-      const sp = face ? 0.05 : 0.12;
-      this.add(px, py, pz, (Math.random() - 0.5) * sp * 2 + (face ? face[0] * 0.04 : 0), Math.random() * sp * 1.6 + 0.04, (Math.random() - 0.5) * sp * 2 + (face ? face[2] * 0.04 : 0),
-        c, 0.5 + Math.random() * 0.6, 0.11 + Math.random() * 0.06, chip, 0.9);
-    }
-  }
-  blockBreak(x, y, z, colors) {   // legacy: flat colours
-    for (let k = 0; k < 24; k++) {
-      const c = colors[(Math.random() * colors.length) | 0];
-      this.add(x + Math.random(), y + Math.random(), z + Math.random(), (Math.random() - 0.5) * 0.12, Math.random() * 0.15, (Math.random() - 0.5) * 0.12, c, 0.5 + Math.random() * 0.5, 0.09, null, 0.9);
-    }
-  }
-  burst(x, y, z, color, n = 12, speed = 0.15) {
-    const c = new THREE.Color(color);
-    for (let k = 0; k < n; k++) {
-      const v = c.clone().multiplyScalar(0.7 + Math.random() * 0.5);
-      this.add(x + (Math.random() - 0.5) * 0.6, y + (Math.random() - 0.5) * 0.6, z + (Math.random() - 0.5) * 0.6,
-        (Math.random() - 0.5) * speed * 2, Math.random() * speed * 2, (Math.random() - 0.5) * speed * 2, v, 0.6 + Math.random() * 0.6, 0.07 + Math.random() * 0.05);
-    }
-  }
-  dust(x, y, z, tile, cols, n = 6) { this.chips(x - 0.5, y - 0.5, z - 0.5, tile, cols, n, null, 0.85); }
-  crit(x, y, z) { const c = new THREE.Color(2, 1.8, 1.1); for (let k = 0; k < 16; k++) this.add(x, y, z, (Math.random() - 0.5) * 0.3, Math.random() * 0.24, (Math.random() - 0.5) * 0.3, c, 0.5, 0.07, null, 0.25, 1); }   // crit stars: bright, emissive
-  // soft blocks (dirt, sand, gravel, leaves, wool): a small dust puff in the block's own colour
-  puff(x, y, z, tile, cols, n = 8) {
-    const tc = tile % cols, tr = Math.floor(tile / cols), c = new THREE.Color(0.8, 0.8, 0.8);
-    for (let k = 0; k < n; k++) this.add(x + 0.5 + (Math.random() - 0.5) * 0.9, y + 0.3 + Math.random() * 0.5, z + 0.5 + (Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 0.04, 0.01 + Math.random() * 0.02, (Math.random() - 0.5) * 0.04, c, 0.7 + Math.random() * 0.5, 0.16 + Math.random() * 0.08, [tc + 0.4, tr + 0.4], -0.02);
-  }
-  // pickaxe on stone or metal: a few hot sparks off the hit face (emissive, gravity, short)
-  sparks(x, y, z, face, n = 5) {
-    const c = new THREE.Color(2.2, 1.3, 0.5);
-    for (let k = 0; k < n; k++) this.add(x, y, z, (Math.random() - 0.5) * 0.14 + (face?.[0] || 0) * 0.08, Math.random() * 0.12 + 0.04, (Math.random() - 0.5) * 0.14 + (face?.[2] || 0) * 0.08, c, 0.25 + Math.random() * 0.2, 0.03, null, 0.9, 1);
-  }
-  // melee: small knockback chips off the mob, away from the hitter
-  knock(x, y, z, dx, dz, n = 6) {
-    const c = new THREE.Color(0.75, 0.12, 0.1);
-    for (let k = 0; k < n; k++) this.add(x + (Math.random() - 0.5) * 0.3, y + (Math.random() - 0.5) * 0.3, z + (Math.random() - 0.5) * 0.3, dx * 0.08 + (Math.random() - 0.5) * 0.06, Math.random() * 0.1, dz * 0.08 + (Math.random() - 0.5) * 0.06, c, 0.35 + Math.random() * 0.2, 0.05, null, 0.9);
-  }
-  // sword sweep: a pale arc of motes in front of the player
-  sweep(x, y, z, yaw) {
-    const c = new THREE.Color(1.6, 1.6, 1.5);
-    for (let k = 0; k < 16; k++) { const a = yaw + (k / 15 - 0.5) * 1.8, fx = -Math.sin(a), fz = -Math.cos(a); this.add(x + fx * 1.6, y, z + fz * 1.6, fx * 0.02, 0, fz * 0.02, c, 0.22, 0.07, null, 0, 1); }
-  }
-  smoke(x, y, z) { const v = 0.25 + Math.random() * 0.2; this.add(x, y, z, (Math.random() - 0.5) * 0.01, 0.025, (Math.random() - 0.5) * 0.01, new THREE.Color(v, v, v), 1.4, 0.08, null, -0.05); }
-  spark(x, y, z, color) {
-    this.add(x, y, z, (Math.random() - 0.5) * 0.03, 0.04 + Math.random() * 0.03, (Math.random() - 0.5) * 0.03, new THREE.Color(color), 0.6, 0.05, null, 0.1);
-  }
-  update(dt) {
-    if (!this.n && !this._n) return;
-    const w = this.world, step = dt * 20;
-    for (let i = 0; i < this.n; i++) {
-      this.life[i] -= dt;
-      if (this.life[i] <= 0) {
-        const last = --this.n;
-        for (const arr of [this.pos, this.vel, this.col, this.uv, this.lit]) { arr[i * 3] = arr[last * 3]; arr[i * 3 + 1] = arr[last * 3 + 1]; arr[i * 3 + 2] = arr[last * 3 + 2]; }
-        if (this.flag) this.flag[i] = this.flag[last];
-        this.life[i] = this.life[last]; this.life0[i] = this.life0[last]; this.size[i] = this.size[last]; this.size0[i] = this.size0[last]; this.grav[i] = this.grav[last]; i--; continue;
-      }
-      const j = i * 3;
-      this.vel[j + 1] -= dt * this.grav[i];
-      if (this.flag && this.flag[i] & 4 && this.nearKill) {   // ambient (flag 4): gone once it drifts within reach of the eye
-        const K = this.nearKill, ex = this.pos[j] - K.x, ey = this.pos[j + 1] - K.y, ez = this.pos[j + 2] - K.z, D = this.nearKillD || 2.4;
-        if (ex * ex + ey * ey + ez * ez < D * D) this.life[i] = Math.min(this.life[i], 0.001);
-      }
-      if (this.flag && this.flag[i] & 2) {   // wind drift + flutter (the grass wind field, grass.js)
-        const W = this.wind, ph = i * 1.7 + this.life[i] * 3.1;
-        this.vel[j] += ((W ? W.x * W.s : 0.02) * 0.05 + Math.sin(ph) * 0.012 - this.vel[j]) * Math.min(1, dt * 2);
-        this.vel[j + 2] += ((W ? W.z * W.s : 0.01) * 0.05 + Math.cos(ph * 1.3) * 0.012 - this.vel[j + 2]) * Math.min(1, dt * 2);
-        this.vel[j + 1] = Math.max(this.vel[j + 1], -0.035);   // terminal speed: they float down
-      }
-      let nx = this.pos[j] + this.vel[j] * step, ny = this.pos[j + 1] + this.vel[j + 1] * step, nz = this.pos[j + 2] + this.vel[j + 2] * step;
-      // chips land on blocks and slide to a stop instead of falling through the world
-      if (w && this.grav[i] > 0.5) {
-        const b = w.get(nx, ny, nz);
-        if (b > 0 && w.def(nx, ny, nz).solid) { ny = this.pos[j + 1]; this.vel[j + 1] = this.vel[j + 1] < -0.05 ? -this.vel[j + 1] * 0.3 : 0; this.vel[j] *= 0.6; this.vel[j + 2] *= 0.6; if (w.get(nx, this.pos[j + 1], nz) > 0 && w.def(nx, this.pos[j + 1], nz).solid) { nx = this.pos[j]; nz = this.pos[j + 2]; } }
-      }
-      this.pos[j] = nx; this.pos[j + 1] = ny; this.pos[j + 2] = nz;
-      if (w?.uniforms && ((i + this._turn) & 7) === 0) { lightRGBAt(w, nx, ny, nz, this._lc); this.lit[j] = this._lc[0]; this.lit[j + 1] = this._lc[1]; this.lit[j + 2] = this._lc[2]; }   // 1/8 per frame
-      const f = this.life[i] / this.life0[i];
-      this.size[i] = this.size0[i] * (f < 0.3 ? f / 0.3 : 1);    // shrink away at the end, like the classic chips
-    }
-    // upload only the live particles (the buffers hold 4000; re-sending all of them every frame cost ~160 KB/frame)
-    const n = this.n; if (!n && !this._n) return;
-    this.geo.setDrawRange(0, n); this._n = n;
-    if (!n) return;
-    this._turn = (this._turn + 1) & 7;
-    for (const k of ['position', 'color', 'size', 'uvw', 'plit']) { const a = this.geo.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, n * a.itemSize); a.needsUpdate = true; }
-  }
-}
+// Particles moved to src/particles.js (2026-11-29): one instanced, alpha-tested pixel-sprite renderer (block chips,
+// smoke, flames, runes, motes, wisps, drops). lightRGBAt above still lights them.

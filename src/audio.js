@@ -27,7 +27,9 @@ import { PATTERNS, bodyOf, gaitOf, cycleOf, contacts, footPos, weightOf } from '
 import { FOLK_STATE } from './mobs/folk.js';
 import { attachCoverage, watchCoverage } from './audio/coverage.js';
 import { catalogBuffer, CATALOG_FOR_PLAY, CATALOG_FOR_FLAG, CATALOG_FOR_BED, HEARTH } from './audio/catalog.js';
-import { probe, reverbParams, bucketed, irKey, makeIR } from './audio/acoustics.js';
+import { probe, reverbParams, bucketed, irKey, makeIR, erTaps } from './audio/acoustics.js';
+import { Propagation } from './audio/propagation.js';
+import { FolkLife } from './audio/folk.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
@@ -42,12 +44,20 @@ export const BUDGET = 63;
 // and with less low-mid, and a gentle duck of the bed bus only while foreground sounds play (DUCK_DB; 0 disables).
 // Target levels (test/mix.test.mjs measures them per scene): foreground one-shot about -14 dBFS RMS, the sum of all
 // beds -26..-20 dBFS (storm at the top), at least 6 dB under a step or a bite in every scene.
-export const BUS = { player: 2.0, sfx: 1.45, mob: 1.3, amb: 2.2, weather: 2.0, music: 1, ui: 0.85 };
+// Leif 2026-11-29 (later): "the sound of the player should be a tiny bit quieter ... you only hear your footsteps on
+// gravel, not the zombie and enemies or the whole sprawling city around you": the player bus -3 dB, mobs (enemies,
+// villagers' activity, animals) +2.3 dB, the beds as they were; the city and the people get their own sources
+// (audio/folk.js, town.js) rather than a louder bed bus, and the duck under the foreground is gentler.
+export const BUS = { player: 1.4, sfx: 1.45, mob: 1.7, amb: 2.2, weather: 2.0, music: 1, ui: 0.85 };
 // looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-26..-20 dBFS)
 export const BED_LIFT = 3.0;
-export const DUCK_DB = 4;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
-// a static make-up gain after the limiter (it replaced the glue compressor's loudness; 0.7 x 1.4 keeps the -1 dBFS ceiling under full scale)
-const MAKEUP = 1.4;
+export const DUCK_DB = 3;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
+// make-up gain after the limiter (0.7 x 1.5 keeps the -1 dBFS ceiling under full scale with the glue's ~1-2 dB of reduction)
+const MAKEUP = 1.5;
+// the glue (Leif 2026-11-29: "use a compressor or something"): a gentle bus compressor on the whole mix, 1.5:1 over a
+// wide knee with a slow release, so a busy city sums without the limiter working and nothing pumps (Leif 2026-11-26:
+// levels must not change when other sounds play; at this ratio a loud step moves the rest by well under 1 dB)
+export const GLUE = { threshold: -16, knee: 14, ratio: 1.5, attack: 0.03, release: 0.4 };
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
 const FIXED = 24, MUSIC_CAP = 26, BED_CAP = 56;    // FIXED: the core graph incl. the beds' low-mid cut     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
@@ -64,7 +74,7 @@ export class Audio {
     this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
-    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank);
+    this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
     this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
@@ -85,7 +95,7 @@ export class Audio {
       // a soft clip after the limiter: nothing ever goes past full scale, it rounds instead of cracking
       this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1, m = Math.abs(x); cv[i] = m <= 0.85 ? x : Math.sign(x) * (0.85 + 0.15 * Math.tanh((m - 0.85) / 0.15)); }   // linear (transparent) up to -1.4 dBFS, then a soft knee this.clip.curve = cv; this.clip.oversample = '2x';
       this.limiter.connect(this.clip); this.clip.connect(this.master);
-      this.comp = this.mk('gain');                                       // the mix sum: no glue compression (Leif: levels must not pump when other sounds play)
+      this.comp = this.mk('comp'); this.comp.threshold.value = GLUE.threshold; this.comp.knee.value = GLUE.knee; this.comp.ratio.value = GLUE.ratio; this.comp.attack.value = GLUE.attack; this.comp.release.value = GLUE.release;   // the mix sum through the glue (GLUE)
       this.comp.connect(this.limiter);
       this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
       // world sounds: player actions, world SFX, mobs; a gentle low shelf (+2.5 dB under 150 Hz) for weight (Leif: more bassy)
@@ -103,7 +113,7 @@ export class Audio {
     if (!core) return;
     // reverb on world sounds: two convolvers crossfaded when the room changes, damping, pre-delay (optional)
     const verbOk = step('reverb', () => {
-      this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.nearSend = g(0.4); this.nearBus.connect(this.nearSend); this.nearSend.connect(this.verbSend); this.ambBus.connect(this.verbSend);
+      this.verbSend = g(0.02); this.sfxBus.connect(this.verbSend); this.nearSend = g(0.3); this.nearBus.connect(this.nearSend); this.nearSend.connect(this.verbSend); this.ambBus.connect(this.verbSend);
       this.gA = g(1); this.gB = g(0); this.convA = this.mk('convolver'); this.convB = this.mk('convolver');
       this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
       this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
@@ -112,7 +122,7 @@ export class Audio {
       startRenderWorker();                                         // synth renders off the main thread (render.js)
       let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 2, 3.2, 0.65, 0.55); } catch {}
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
-      this.musicSend = g(0.62); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
+      this.musicSend = g(0.45); this.musicFade.connect(this.musicSend); this.musicSend.connect(this.verbSend);
     });
     if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
     // the WASM voice mixer (audio/mixer.js, core/src/mixer.rs): when it comes up every sample voice plays in it
@@ -263,13 +273,20 @@ export class Audio {
     const now = this.ctx.currentTime; this.prune(now);
     let g = Math.min(vol, o.loud ? 1 : 0.6) * (BUS[bus] ?? 1), d = 0, att = 1;
     if (pos) { d = this.dist(pos); if (!(d <= maxD)) return null; att = this.att(pos, maxD, d); g *= att; if (g < 0.003) return null; }
-    const air = !!(pos && o.air && d > 12), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
+    // the propagation engine (audio/propagation.js): walls hide and darken the sound, a door lets it round (the voice
+    // is then heard from the door); the player's own sounds and the UI never go through walls
+    let occLp = 0;
+    if (pos && bus !== 'player' && bus !== 'ui' && o.trace !== false && d > 1.5) {
+      const pr = this.prop.at(pos, d);
+      if (pr) { g *= pr.gain; if (g < 0.003) return null; if (pr.lp < 15000) occLp = pr.lp; if (pr.via) pos = pr.via; }
+    }
+    const air = !!(pos && ((o.air && d > 12) || occLp)), wet = !!(o.wet > 0.01 && this.gA), chain = (pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
     const music = bus === 'music', mix = this.mixer?.ready;
     // the node budget holds for node voices; with the mixer a voice's samples cost no nodes (its synth parts still
     // do: take() checks them, chain included, when they are made)
     if (!mix && (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP))) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
     if ((bus === 'player' || bus === 'sfx' || bus === 'mob') && (!pos || d < 10) && prio >= 1) this.duck(now + 0.45);   // the beds dip under the foreground (duckTick)
-    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
+    const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus, occLp };
     if (mix) {
       // the node chain (panner, air, room send) only if a synth part asks for v.dest; a caller setting v.dest
       // (a song's own gain) keeps the voice on nodes
@@ -281,7 +298,7 @@ export class Audio {
       v.pe = { end: now + 30, n: chain, m: music }; this.live.push(v.pe); this.liveN += chain; if (music) this.musicN += chain;
       let out = v.dest;
       if (pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, pos); p.connect(out); out = p; }
-      if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.max(400, 16000 / (1 + (d - 12) / 12)); lp.connect(out); out = lp; }
+      if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.min(occLp || 20000, Math.max(400, d > 12 ? 16000 / (1 + (d - 12) / 12) : 20000)); lp.connect(out); out = lp; }
       if (wet) { const wg = this.mk('gain'); wg.gain.value = o.wet; out.connect(wg); wg.connect(this.gA); wg.connect(this.gB); }   // the emitter's own room
       v.dest = out;
     }
@@ -289,12 +306,12 @@ export class Audio {
   }
   // a mixer voice's node chain, built when a synth part (osc, noise, ring, seq) first plays into it
   chainOf(v, wetAmt) {
-    const now = this.ctx.currentTime, d = v.d, air = !!(v.air && d > 12), wet = v.wet > 0.01 && this.gA, n = (v.pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
+    const now = this.ctx.currentTime, d = v.d, air = !!((v.air && d > 12) || v.occLp), wet = v.wet > 0.01 && this.gA, n = (v.pos ? 1 : 0) + (air ? 1 : 0) + (wet ? 1 : 0);
     let out = v.bus0;
     if (n) {
       v.pe = { end: now + 30, n, m: v.music }; this.live.push(v.pe); this.liveN += n; if (v.music) this.musicN += n;
       if (v.pos) { const p = this.mk('panner'); this.setupPanner(p); this.setPos(p, v.pos); p.connect(out); out = p; }
-      if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.max(400, 16000 / (1 + (d - 12) / 12)); lp.connect(out); out = lp; }
+      if (air) { const lp = this.mk('filter'); lp.type = 'lowpass'; lp.frequency.value = Math.min(v.occLp || 20000, Math.max(400, d > 12 ? 16000 / (1 + (d - 12) / 12) : 20000)); lp.connect(out); out = lp; }
       if (wet) { const wg = this.mk('gain'); wg.gain.value = wetAmt ?? v.wet; out.connect(wg); wg.connect(this.gA); wg.connect(this.gB); }
     }
     v._dest = out; v.chainN = 0;
@@ -304,7 +321,8 @@ export class Audio {
   mixSample(v, t, buf, s) {
     const m = this.mixer, bus = this.mixBus.get(v.bus0); if (bus === undefined) return false;
     const params = [[MP.bus, bus], [MP.gain, (s.g ?? 1) * v.g / (v.att || 1)], [MP.rate, s.rate || 1]];
-    if (s.lp) params.push([MP.lp, s.lp]); else if (s.hp) params.push([MP.hp, s.hp]);          // one filter, as the node path
+    const lp = v.occLp ? Math.min(v.occLp, s.lp || 20000) : s.lp;                             // the wall's low-pass (propagation.js) and the caller's, as one
+    if (lp) params.push([MP.lp, lp]); else if (s.hp) params.push([MP.hp, s.hp]);              // one filter, as the node path
     let flags = 0;
     if (v.pos) { flags |= MF.pos | (v.air ? MF.air : 0); params.push([MP.x, v.pos.x], [MP.y, v.pos.y], [MP.z, v.pos.z], [MP.maxD, v.maxD || 32]); }
     if (v.wet) params.push([MP.sendA, v.wet]);
@@ -562,13 +580,14 @@ export class Audio {
   mob(type, kind = 'idle', dist = 4) {
     if (!this.ctx) return;
     const e = this.findMob(type, kind, dist), def = e?.def || {};
+    if (kind === 'idle' && (def.folk || /folk|villager|wayfarer/.test(type)) && !this.folk.idleAllowed(e, this.now())) return;   // far fewer 'hm's (audio/folk.js)
     const voice = voiceFor(type, e?.def), pos = e ? { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } : null;
     let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
     const baby = e?.age < 0 ? 1.35 : 1;
     if (e?.def?.hostile && this.horror.fear > 0.2) this.horror.dreadLayer(pos, kind, e ? weightOf(e) : 1);   // fear: a sub growl and a wet breath under the hunters (horror.js)
     if (this.mobRecorded(type, kind, e, pos, vol, baby)) return;
-    speak(this, voice, kind, { pos, vol, pitch: baby });
+    speak(this, voice, kind, { pos, vol, pitch: baby, prio: kind === 'attack' && def.hostile ? 2 : undefined });
   }
   // a mob's recorded voice: its recording family, pitched and darkened by size; hurt higher, death lower and
   // slower, an attack its growl or hiss; false until the recordings have loaded (the formant synthesis plays then)
@@ -577,7 +596,8 @@ export class Audio {
     const name = kind === 'attack' && r.attack ? r.attack : kind === 'idle' && r.idle2 && Math.random() < 0.3 ? r.idle2 : r.s;
     if (!this.bank.has(name)) return false;
     const wt = e ? weightOf(e) : 1, size = Math.pow(Math.max(0.2, wt), -0.12), rate = (r.rate || 1) * size * baby * (kind === 'hurt' ? 1.18 : kind === 'death' ? 0.8 : kind === 'attack' ? 1.05 : 1);
-    const v = this.voice(kind === 'idle' ? 0 : 1, pos, 40, vol * 1.25, 'mob'); if (!v) return true;
+    // an enemy's attack has the top priority, like the player's own steps: never dropped for a bed (Leif 2026-11-29: the enemies must be heard over everything)
+    const v = this.voice(kind === 'idle' ? 0 : kind === 'attack' && e?.def?.hostile ? 2 : 1, pos, 40, vol * 1.25, 'mob'); if (!v) return true;
     const n = r.burst || 1, lp = Math.min(r.lp || 16000, kind === 'death' ? 2500 : 16000, wt > 2 ? 5000 : 16000);
     this.bank.layers(v, Array.from({ length: n }, (_, k) => [name, rate * (0.97 + Math.random() * 0.06), k ? 0.75 : 1, k * (r.gap || 0.06)]), { lp: lp < 16000 ? lp : 0 });
     // fuller and deeper (Leif): the voice itself an octave down, under it, for attacks, hurts, deaths and growls; a
@@ -615,7 +635,9 @@ export class Audio {
     this.lastSet = null;
     this.updateListener(game);
     this.pump();
+    this.prop.tick();
     this.ambience.tick(game, 0.05); this.underTick(); this.duckTick();
+    try { this.folk.tick(game, 0.05); } catch (e) { if (!this.folkErr) { this.folkErr = true; console.error('audio folk', e); } }
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
@@ -682,7 +704,9 @@ export class Audio {
         on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
       }
     }
-    this.verbSend.gain.setTargetAtTime(Math.max(0.05, rp.wet), t, 0.1);     // never bone dry: even open land has a little air
+    this.verbSend.gain.setTargetAtTime(Math.max(0.025, rp.wet), t, 0.1);    // never bone dry: even open land has a little air
+    // the hybrid's early reflections: the room's walls as six taps in the mixer (core/src/mixer.rs), from the probe
+    if (this.mixer?.ready) { try { this.mixer.er(erTaps(pr, { level: 0.32 * (1 - fear * 0.3) })); } catch {} }
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.1);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.1);
   }
@@ -753,7 +777,8 @@ export class Audio {
     return { kind: 'audio', t: Date.now(), ver: game?.version, state: c?.state, sr: c?.sampleRate, time: +(c?.currentTime ?? 0).toFixed(1), paused: this.paused,
       master: +(this.master?.gain.value ?? 0).toFixed(2), amb: +(this.ambBus?.gain.value ?? 0).toFixed(2), sfx: +(this.sfxBus?.gain.value ?? 0).toFixed(2), music: +(this.musicBus?.gain.value ?? 0).toFixed(2),
       beds, live: this.liveNodes?.() ?? null, mixer: this.mixer ? { ...this.mixer.report(), plays: this.mixN || 0 } : { ready: false, failed: this.mixerFailed || null }, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
-      acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2) },
+      acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2), predelay: +(this.acoustic.predelay ?? 0).toFixed(3) },
+      prop: { traces: this.prop.traces, hits: this.prop.hits, cache: this.prop.cache.size, ms: +this.prop.lastMs.toFixed(2) }, folk: { near: this.folk.n, crowd: this.folk.crowd.n, talk: this.folk.crowd.talk, hushed: this.folk.hushed },
       samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
       score: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
   }
@@ -800,7 +825,7 @@ export class Audio {
       if (!s) { s = { a: e.attackAnim || 0, w: e.walk || 0 }; this.mobSeen.set(e, s); continue; }
       const a = e.attackAnim || 0;
       if (a > s.a && e.type === 'cinder_imp') this.sfx('ghast_charge', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } });
-      if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1 });
+      if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1, prio: e.def?.hostile ? 2 : 1 });
       s.a = a;
       // footfalls per leg from the walk cycle (unless the mob's animation sends them as 'footfall' events)
       const w = e.walk || 0, dw = w - s.w; s.w = w;

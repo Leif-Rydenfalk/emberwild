@@ -17,14 +17,15 @@ import { carveSection, chambersNear, entrancesNear, caveBiomeAt, CAVE_PARAMS, ex
 import { valleyPlan, valleyShape, valleyPass, valleyCaveMouths } from './terrain/compose/valley.js';
 import { detailPass, roadsNear, waterfallsNear } from './terrain/compose/detail.js';
 import { roadAt, roadClearPass, roadLore, profileOf } from './terrain/compose/roads.js';
-import { roadRoute } from './plan2d/routes.js';
-import { WorldPlan, burgContract, envOf } from './plan2d/index.js';
-import { underSection } from './plan3d/index.js';   // the underworld: sites, mazes, cities and their routes (plan3d)
+import { roadRoute, roadNet } from './plan2d/routes.js';
+import { WorldPlan, burgContract, envOf, LAYERS as PLAN_LAYERS } from './plan2d/index.js';
+import { underSection, plansIn as under3dIn } from './plan3d/index.js';   // the underworld: sites, mazes, cities and their routes (plan3d)
 import { importBlend, ditherBelow, nearestImported } from './plan2d/imported.js';
 // Vegetation comes from flora.js (procedural species per biome); the built-in trees below are the fallback.
 import * as flora from './flora.js';
 // v9 biomes: the classic biome set, climate tables, shaping, surface rules and decoration (terrain/biomes.js)
 import * as BG from './terrain/biomes.js';
+import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
 export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 10;
 export const EMBER_H = 256;
@@ -98,6 +99,21 @@ bc('cobblestone', .5, .5, .52); bc('mossy_cobblestone', .42, .52, .40);
 
 const CLAY_BANDS = ['fired_clay', 'rust_clay', 'fired_clay', 'cream_clay', 'umber_clay', 'fired_clay', 'rose_clay', 'rust_clay', 'cream_clay', 'fired_clay', 'umber_clay', 'rose_clay'];
 
+// plain data a region plan may carry across threads: primitives, arrays, plain objects, Map, Set, typed arrays
+function plainData(v, seen = new Set()) {
+  if (v === null || typeof v !== 'object') return typeof v !== 'function' && typeof v !== 'symbol';
+  if (seen.has(v)) return true;
+  seen.add(v);
+  if (ArrayBuffer.isView(v)) return true;
+  if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) if (!plainData(v[i], seen)) return false; for (const k in v) if (!(k >>> 0 === +k && +k < v.length) && !plainData(v[k], seen)) return false; return true; }   // extra named props too (structured clone copies them)
+  if (v instanceof Map) { for (const [k, x] of v) if (!plainData(k, seen) || !plainData(x, seen)) return false; return true; }
+  if (v instanceof Set) { for (const x of v) if (!plainData(x, seen)) return false; return true; }
+  const p = Object.getPrototypeOf(v);
+  if (p !== Object.prototype && p !== null) return false;
+  for (const k in v) if (!plainData(v[k], seen)) return false;
+  return true;
+}
+
 export class WorldGen {
   constructor(seed) {
     this.seed = seed | 0;
@@ -127,7 +143,9 @@ export class WorldGen {
 
   // ======================= overworld 2D terrain =======================
   // _base: everything up to rivers and biome shaping (used by structure site selection), no lakes/settlements.
-  _baseRaw(x, z) {
+  // Rust/WASM once loaded (src/terrain/gencore.js: the same numbers, bit for bit), else the JS below
+  _baseRaw(x, z) { const R = genCore(this); return R !== null ? R.baseRaw(x, z) : this._baseRawJS(x, z); }
+  _baseRawJS(x, z) {
     const wx = x + this.nw1.fbm2(x / 1400, z / 1400, 3) * 170 + this.nw3.n2(x / 210, z / 210) * 22;
     const wz = z + this.nw2.fbm2(x / 1400, z / 1400, 3) * 170 + this.nw4.n2(x / 210, z / 210) * 22;
     const C = this.nC.fbm2(wx / 5600, wz / 5600, 5) * 1.9 + 0.22;
@@ -997,6 +1015,87 @@ export class WorldGen {
       else { const m = this._scenePlans; if (m && m.has(a * 65537 + b)) continue; COMPOSE.planRegion(this, a, b); }
     }
     return false;
+  }
+  // ---- region plans: one worker plans a region, the others take its plan instead of planning it again ----
+  // EXPERIMENTAL, not wired (nothing calls it yet). Proven inert: plans accepted from another process give the
+  // live generator's blocks (2620 sections, 3 seeds, 0 differ). Not ready to ship as is: a region plan is ~12 MB
+  // structured-cloned and takes ~5 s (plan3d over the full depth and roadNet dominate), and on seed 42 accepting
+  // 3 regions made the next generation slower (cache churn). Trim plan3d / u3d.* and measure before wiring.
+  // A region is one road tile: 512 blocks on the grid that starts at 256 (the road net's own tiles), key 'rx,rz'.
+  //   planKey(x, z)    -> ['rx,rz', ...] the region of (x, z), and the neighbours within 64 blocks (their plans
+  //                       reach over the edge: road pads, site footprints)
+  //   needsPlan(x, z)  -> those of planKey(x, z) not planned or accepted here yet
+  //   planRegion(key)  -> plan: { v: 1, seed, key, maps: { name: [[k, v], ...] } }, structured-clone-able (plain
+  //                       objects, arrays, Map, Set, typed arrays only). Planning the region (its road tiles and road
+  //                       net, pois, burgs, atlas and lake tiles, structure sites, scene plans, town layouts, the
+  //                       valley) runs with every regional cache recording what it read and built; the plan is those
+  //                       entries, so it holds whatever the region's columns would otherwise plan themselves:
+  //                         tiles:<layer>  plan2d tiles (routes, pois, burgs, atlas, water, trunk, valley, imported)
+  //                         sub            plan2d sub-layers (structgen town layouts per burg)
+  //                         roadNets       routes.js road graph per tile (roads with profiles, nodes)
+  //                         scenes         compose scene plans per 2048 region
+  //                         sites, clr     structures.js sites per cell, cleared discs per chunk
+  //                         u3d.*          plan3d nodes, plans, tops, edges
+  //                         cv.*, net, feat, springs, cc.*   cave cells, crystal networks, features, springs, landmarks
+  //                       entries that are not plain data (class instances, functions) stay out: they are re-made.
+  //   acceptPlan(plan) -> installs the entries not already here (never overwrites: everything is a pure function of
+  //                       (seed, position), so a local copy is the same), and marks the region planned
+  // Accepting a plan never changes a block: generation is order-free, so a planned entry equals the one made here.
+  planKey(x, z) {
+    const tx = Math.floor((x - 256) / 512), tz = Math.floor((z - 256) / 512), fx = x - 256 - tx * 512, fz = z - 256 - tz * 512, out = [tx + ',' + tz];
+    const ex = fx < 64 ? -1 : fx >= 448 ? 1 : 0, ez = fz < 64 ? -1 : fz >= 448 ? 1 : 0;
+    if (ex) out.push((tx + ex) + ',' + tz);
+    if (ez) out.push(tx + ',' + (tz + ez));
+    if (ex && ez) out.push((tx + ex) + ',' + (tz + ez));
+    return out;
+  }
+  needsPlan(x, z) { const P = this._plannedRegions; return this.planKey(x, z).filter(k => !P || !P.has(k)); }
+  _planMaps() {
+    const g = this, out = [];
+    for (const L of PLAN_LAYERS) { if (!g.plan.tiles.has(L.name)) g.plan.tiles.set(L.name, new Map()); out.push(['tiles:' + L.name, g.plan.tiles.get(L.name)]); }
+    out.push(['sub', g.plan.subCache], ['sites', g.st.sites], ['clr', g.st._clr ||= new Map()]);
+    const u = g._u3d ||= { nodes: new Map(), plans: new Map(), tops: new Map(), edges: new Map() };
+    for (const k of ['nodes', 'plans', 'tops', 'edges']) out.push(['u3d.' + k, u[k]]);
+    for (const [name, prop] of [['roadNets', '_roadNets'], ['scenes', '_scenePlans'], ['net', '_netCache'], ['feat', '_featCache'], ['springs', '_springs'],
+      ['cc.lm', '_cc_lm'], ['cc.st', '_cc_st'], ['cc.cr', '_cc_cr'], ...['ch', 'wm', 'co', 'rv', 'sh', 'mo', 'ob', 'aq'].map(n => ['cv.' + n, '_cv_' + n])]) out.push([name, g[prop] ||= new Map()]);
+    return out;
+  }
+  planRegion(key) {
+    const [rx, rz] = String(key).split(',').map(Number), x0 = rx * 512 + 256, z0 = rz * 512 + 256, x1 = x0 + 511, z1 = z0 + 511;
+    const maps = this._planMaps(), seen = maps.map(() => new Set());
+    maps.forEach(([, m], i) => { const S = seen[i]; m.get = k => (S.add(k), Map.prototype.get.call(m, k)); m.has = k => (S.add(k), Map.prototype.has.call(m, k)); m.set = (k, v) => (S.add(k), Map.prototype.set.call(m, k, v)); });
+    try {
+      // in order of dependence; planStats: ms per step (the first step pays for what later ones share)
+      const T = this.planStats ||= {}, step = (name, f) => { const t = performance.now(); try { f(); } catch (e) { /* planning never breaks a plan */ } T[name] = (T[name] || 0) + performance.now() - t; };
+      step('burgs', () => { this.plan.query('burgs', x0, z0, x1, z1); this.plan.atlas(x0 + 256, z0 + 256); });
+      step('water', () => this.plan.query('water', x0, z0, x1, z1));
+      step('valley', () => valleyPlan(this));
+      step('sites', () => this.st.near(0, x0 - 24, z0 - 24, x1 + 24, z1 + 24));
+      step('scenes', () => COMPOSE.scenesIn(this, x0, z0, x1, z1));
+      step('pois', () => this.plan.query('pois', x0, z0, x1, z1));
+      step('roads', () => { roadNet(this, rx, rz); this.plan.query('routes', x0, z0, x1, z1); });
+      step('plan3d', () => under3dIn(this, x0, -1024, z0, x1, WORLD_H, z1));   // underworld nodes and links (their emitters are re-made)
+      step('layouts', () => { for (const b of this.plan.query('burgs', x0, z0, x1, z1)) this.plan.sub('layout', b); });
+    } finally { for (const [, m] of maps) { delete m.get; delete m.has; delete m.set; } }
+    const out = {};
+    maps.forEach(([name, m], i) => {
+      const ents = [];
+      for (const k of seen[i]) if (Map.prototype.has.call(m, k)) { const v = Map.prototype.get.call(m, k); if (plainData(v)) { try { ents.push([k, structuredClone(v)]); } catch { /* not clonable after all: re-made where needed */ } } }   // a snapshot: lazy fields added later (a site's .plan) stay out
+      if (ents.length) out[name] = ents;
+    });
+    (this._plannedRegions ||= new Set()).add(key);
+    return { v: 1, seed: this.seed, key, maps: out };
+  }
+  acceptPlan(plan) {
+    if (!plan || plan.v !== 1 || plan.seed !== this.seed) return false;
+    const byName = new Map(this._planMaps());
+    for (const name in plan.maps) {
+      const m = byName.get(name); if (!m) continue;
+      const tiles = name.startsWith('tiles:');
+      for (const [k, v] of plan.maps[name]) if (!m.has(k)) { m.set(k, v); if (tiles) for (const e of v) this.plan.byId.set(e.id, e); }
+    }
+    (this._plannedRegions ||= new Set()).add(plan.key);
+    return true;
   }
   // the way along the planned, graded roads between two points (caravans, travellers): { pts: [[x, y, z]...], len, roads }
   roadRoute(ax, az, bx, bz) { return roadRoute(this, ax, az, bx, bz, profileOf); }

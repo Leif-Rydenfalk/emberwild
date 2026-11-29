@@ -70,6 +70,7 @@ function postStat() {
     // generation split: ms per generated section by category, plan calls / fresh plans, first visits vs revisits
     gp: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, JST.gens ? +(v.ms / JST.gens).toFixed(2) : +v.ms.toFixed(1)])), gpMs: Object.fromEntries(Object.entries(GP).map(([k, v]) => [k, Math.round(v.ms)])),
     cache: GC ? { on: GC.on && !GC.off, ...GC.stats, fetchMs: GC.stats.fetches ? +(GC.stats.fetchMs / GC.stats.fetches).toFixed(1) : 0 } : null,
+    pregen: { ...PREGEN, queued: pregenQ.length },
     plan: { ...PLAN }, visit: { first: VISIT.first, firstMs: VISIT.first ? +(VISIT.firstMs / VISIT.first).toFixed(1) : 0, re: VISIT.re, reMs: VISIT.re ? +(VISIT.reMs / VISIT.re).toFixed(1) : 0 } } });
   for (const k in JST) JST[k] = 0; WSTAT.evictions = 0; WSTAT.evicted = 0; GP = {}; PLAN.calls = 0; PLAN.fresh = 0; for (const k in VISIT) VISIT[k] = 0;
 }
@@ -852,6 +853,35 @@ function lightVolume() {
 }
 
 // ---------- section culling ----------
+// face-to-face air connectivity of a section, for the main thread's visibility flood (world.js cull): bit PAIR[a][b] is set
+// when faces a and b (0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z) are joined by a run of non-opaque cells. A section nothing can
+// be seen through (solid, or an enclosed cave) has no bits; uniform air has all 15. Flood fill over the 16^3 cells once
+// per (re)mesh; a component touching faces {a, b, c} connects every pair of them.
+const CONN_ALL = 0x7fff, PAIR = new Int8Array(36);
+{ let k = 0; for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) { PAIR[a * 6 + b] = k; PAIR[b * 6 + a] = k; k++; } }
+const connSeen = new Uint8Array(4096), connStack = new Int16Array(4096);
+function sectionConn(sec) {
+  if (sec.d === null) return OPQ[sec.id] ? 0 : CONN_ALL;
+  const flat = decodedOf(sec);
+  connSeen.fill(0);
+  let bits = 0;
+  for (let i0 = 0; i0 < 4096 && bits !== CONN_ALL; i0++) {
+    if (connSeen[i0] || OPQ[flat[i0]]) continue;
+    let sp = 0, faces = 0; connStack[sp++] = i0; connSeen[i0] = 1;
+    while (sp) {
+      const i = connStack[--sp], x = i & 15, z = (i >> 4) & 15, y = i >> 8;
+      if (x === 15) faces |= 1; if (x === 0) faces |= 2; if (y === 15) faces |= 4; if (y === 0) faces |= 8; if (z === 15) faces |= 16; if (z === 0) faces |= 32;
+      if (x < 15 && !connSeen[i + 1] && !OPQ[flat[i + 1]]) { connSeen[i + 1] = 1; connStack[sp++] = i + 1; }
+      if (x > 0 && !connSeen[i - 1] && !OPQ[flat[i - 1]]) { connSeen[i - 1] = 1; connStack[sp++] = i - 1; }
+      if (z < 15 && !connSeen[i + 16] && !OPQ[flat[i + 16]]) { connSeen[i + 16] = 1; connStack[sp++] = i + 16; }
+      if (z > 0 && !connSeen[i - 16] && !OPQ[flat[i - 16]]) { connSeen[i - 16] = 1; connStack[sp++] = i - 16; }
+      if (y < 15 && !connSeen[i + 256] && !OPQ[flat[i + 256]]) { connSeen[i + 256] = 1; connStack[sp++] = i + 256; }
+      if (y > 0 && !connSeen[i - 256] && !OPQ[flat[i - 256]]) { connSeen[i - 256] = 1; connStack[sp++] = i - 256; }
+    }
+    for (let a = 0; a < 6; a++) if (faces & (1 << a)) for (let b = a + 1; b < 6; b++) if (faces & (1 << b)) bits |= 1 << PAIR[a * 6 + b];
+  }
+  return bits;
+}
 function secOpaque(sec) {
   if (sec.d === null) return OPQ[sec.id] === 1;
   if (sec.bits === 16) return false;
@@ -905,7 +935,7 @@ function uniformAirLight(dim, e) {
   return lit << 4;
 }
 // (re)mesh one section; returns true when its mesh or light changed
-function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); account(e); return r; }
+function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); e.conn = sectionConn(e.sec); account(e); return r; }
 function meshSection0(dim, e, force) {
   e.stale = false;
   WX0 = e.cx * 16; WY0 = e.cy * 16; WZ0 = e.cz * 16;
@@ -992,7 +1022,9 @@ function merge(dim, gx, gz) {
     if (p.wf) tr.push(p.wf.buffer);
   }
   if (y1 < y0) { y0 = baseY; y1 = baseY + 16; }
-  return { mesh: out, tr, baseY, y0, y1, members };
+  // visibility: every listed section's face connectivity (main's flood walks air sections too, so they are listed as well)
+  const conn = ents.map(([e]) => [e.cx, e.cz, e.cy, e.conn ?? (e.conn = sectionConn(e.sec))]);
+  return { mesh: out, tr, baseY, y0, y1, members, conn };
 }
 
 // ---------- messages ----------
@@ -1058,7 +1090,7 @@ function runJobs() {
       colLists[dim].set(cx + ',' + cz, job.list);
       const gx = Math.floor(cx / G), gz = Math.floor(cz / G);
       const tm = performance.now();
-      const { mesh: m, tr, baseY, y0, y1, members } = merge(dim, gx, gz);
+      const { mesh: m, tr, baseY, y0, y1, members, conn } = merge(dim, gx, gz);
       if (job.gens) { VISIT.first++; VISIT.firstMs += job.ms; } else { VISIT.re++; VISIT.reMs += job.ms; }
       JST.merges++; JST.mergeMs += performance.now() - tm; JST.jobs++; JST.ms += job.ms; JST.secMs += job.secMs; JST.nsec += job.nsec; JST.genMs += job.genMs; JST.gens += job.gens;
       let data = null, bytes = 0;
@@ -1087,7 +1119,7 @@ function runJobs() {
         if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
       }
       if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
         ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
         bytes, nbytes: want.length }, tr);
     } catch (err) { failJob(job, err); }
@@ -1101,11 +1133,25 @@ let warmTimer = 0;
 let warmAt = null;   // { x, z }: plan the region around the player while idle ('prewarm' from main)
 function idleWarm() {
   if (warmTimer || !gen) return;
-  if (!warmAt && !gen.flora?.prewarmFlora) return;
+  if (!warmAt && !gen.flora?.prewarmFlora && !pregenQ.length) return;
   warmTimer = setTimeout(() => {
     warmTimer = 0;
     if (pending.length) return;   // run() calls back when the queue drains
     let more = false;
+    // generation ahead (main 'pregen'): columns the player is heading for, generated now into this worker's sections
+    // and the generation cache, so they only need light and a mesh when asked for. One column per idle slice, never
+    // while a job waits.
+    if (pregenQ.length && BOOT.firstMesh !== undefined) {
+      const t0 = performance.now();
+      while (pregenQ.length && performance.now() - t0 < 6 && !pending.length) {
+        const q = pregenQ[0];
+        if (q.dim !== curDim) { pregenQ.shift(); continue; }
+        try { getEntry(q.dim, q.cx, q.cys[q.k], q.cz); } catch (e) { q.k = q.cys.length; }
+        if (++q.k >= q.cys.length) { pregenQ.shift(); PREGEN.cols++; }
+        PREGEN.secs++;
+      }
+      idleWarm(); return;
+    }
     // the region plan around the player, only after this worker's first mesh: one plan item can take seconds
     // (a town or capital), and it must never sit in front of the first ring (v0.51.1: first mesh 24 s on an M1)
     if (warmAt && gen.prewarm && BOOT.firstMesh !== undefined) { try { more = gen.prewarm(warmAt.x, warmAt.z, 4, 1); } catch (e) { more = false; } if (!more) warmAt = null; more = true; }
@@ -1114,6 +1160,7 @@ function idleWarm() {
   }, 2);
 }
 let curDim = 0;
+const pregenQ = [], PREGEN = { cols: 0, secs: 0 };   // generation ahead: [{ dim, cx, cz, cys, k }] (main 'pregen', newest list wins)
 
 function enqueue(job) {
   // an urgent edit job is never folded into a bigger one, so it comes back first
@@ -1236,6 +1283,11 @@ onmessage = (e) => {
     const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
     // streaming jobs only (edits keep theirs)
     for (const j of pending) if (!j.started && !j.urgent && j.force && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
+  } else if (m.t === 'pregen') {
+    // the newest list replaces the old one (the player turned or moved on); at most 48 columns
+    pregenQ.length = 0;
+    for (const [cx, cz, lo, hi] of m.list.slice(0, 48)) { const cys = []; for (let cy = lo; cy <= hi; cy++) if (!secs[m.dim].has(secKey(cx, cy, cz))) cys.push(cy); if (cys.length) pregenQ.push({ dim: m.dim, cx, cz, cys, k: 0 }); }
+    if (!pending.length) idleWarm();
   } else if (m.t === 'prewarm') {
     if (m.dim === 0) warmAt = { x: m.x, z: m.z };   // planned once this worker has meshed its first job and its queue is empty (idleWarm)
   } else if (m.t === 'dim') {

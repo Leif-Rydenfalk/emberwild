@@ -65,13 +65,25 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const t0 = performance.now();
   const s = size / N, G = T, off = box ? 0.5 : 0;
   const hh = new Float32Array(G * G), ww = new Float32Array(G * G), rgb = new Float32Array(G * G * 3), icy = new Uint8Array(G * G), lift = new Float32Array(G * G), canH = new Float32Array(G * G), cov = new Float32Array(G * G), glw = new Uint8Array(G * G);
+  // the horizon rings (cells of 128+ blocks): a cell's centre sample misses the peaks and ridges inside it, so the
+  // skyline there sagged into rounded humps. Four more samples a quarter cell out pull the cell most of the way up
+  // to the highest of them (its colour too: snow caps and rock faces on the ridge), so the true mountain
+  // silhouettes stand against the sky at 8-16 km
+  const peaks = s >= 128 && box, po = s * 0.25;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
-    const q = sample(x0 + (i - 1 + off) * s, z0 + (j - 1 + off) * s), k = j * G + i;
-    let h = q.h;
+    const sx = x0 + (i - 1 + off) * s, sz = z0 + (j - 1 + off) * s;
+    let q = sample(sx, sz);
+    const k = j * G + i;
+    let h = q.h, r = q.r, g = q.g, b = q.b;
     const wet = q.water > q.h;
+    if (peaks && !wet) {
+      let hm = h, qm = null;
+      for (const [dx, dz] of [[-po, -po], [po, -po], [-po, po], [po, po]]) { const p = sample(sx + dx, sz + dz); if (p.h > hm && !(p.water > p.h)) { hm = p.h; qm = p; } }
+      if (qm) { const w = 0.7 * Math.min(1, (hm - h) / (s * 0.2)); h += (hm - h) * 0.7; r += (qm.r - r) * w; g += (qm.g - g) * w; b += (qm.b - b) * w; }
+    }
     if (wet && h > q.water - 1) h = q.water - 1;
     hh[k] = h + 1; ww[k] = wet ? q.water + 0.88 : -1; icy[k] = wet && q.ice ? 1 : 0; glw[k] = wet ? 0 : q.glow || 0; lift[k] = wet ? 0 : q.canopy || 0; canH[k] = wet ? 0 : q.canopyH || 0; cov[k] = q.cover || 0;
-    rgb[k * 3] = q.r; rgb[k * 3 + 1] = q.g; rgb[k * 3 + 2] = q.b;
+    rgb[k * 3] = r; rgb[k * 3 + 1] = g; rgb[k * 3 + 2] = b;
     if ((k & 3) === 3) yield;
   }
   // cells of 8..64 blocks: rivers are narrower than a cell, so dry valley-floor samples probe 4 nearby
@@ -134,10 +146,16 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
     // None at 2-block cells (beside the real voxel trees) and none on rock
     let lf = 0;
     if (ww[k] < 0 && liftK > 0 && !(roads && roads[k] > 0)) {
+      const treeLine = Math.max(0, Math.min(1, (SNOW - 20 - h) / 30));   // forests thin out and stop below the snow line
       if (s >= 8 && s <= 16 && canH[k] > 0) {   // cells <= 4: the real trees come as boxes (treeBoxes)
         const wxc = Math.floor((x0 + (i - 1 + off) * s) / s), wzc = Math.floor((z0 + (j - 1 + off) * s) / s);
-        if (hash(wxc, wzc) < cov[k] * 1.1) { lf = canH[k] * (0.65 + 0.55 * hash(wzc + 77, wxc - 31)) * (1 - rock); r *= 0.82; g *= 0.86; b *= 0.82; }
-      } else lf = lift[k] * (1 - rock) * liftK;
+        if (hash(wxc, wzc) < cov[k] * 1.1 * treeLine) { lf = canH[k] * (0.65 + 0.55 * hash(wzc + 77, wxc - 31)) * (1 - rock); r *= 0.82; g *= 0.86; b *= 0.82; }
+      } else {
+        lf = lift[k] * (1 - rock) * liftK * treeLine;
+        // coarser cells carry the forest as one layer: a per-cell canopy texture (clumps lighter and darker, a
+        // little height variation) so a forested valley reads as woodland from 3-10 km, not a flat green sheet
+        if (lf > 0.5 && cov[k] > 0.2) { const tx = hash(wx >> 4, wz >> 4) - 0.5, m = 1 + tx * 0.28 * Math.min(1, cov[k] * 1.5); r *= m; g *= m; b *= m; lf *= 1 + tx * 0.5; }
+      }
     }
     data[k * 4] = h + lf; data[k * 4 + 1] = ww[k];
     data[k * 4 + 2] = c8(r * dark) * 65536 + c8(g * dark) * 256 + c8(b * dark);
@@ -277,19 +295,23 @@ if (IS_WORKER) {
       }
       return next();
     }
-    if (pause.all || pause.struct) { busy = false; return; }            // chunk streaming first: structure work waits (mid-job too)
+    if (pause.all) { busy = false; return; }                            // the near world is not playable yet: structure work waits (mid-job too)
+    // pause.struct (chunk streaming busy): only the coarse pass runs (a plan + milliseconds per site), the block
+    // emission waits for calm; structureSteps asks exactOK() per site
     const t0 = performance.now();
     if (!cur) {
       const job = queue.shift(); if (!job) { busy = false; return; }
       const ck = ckey(job), hit = ck ? await cacheGet('structs', ck) : undefined;
       if (job.epoch !== epoch) return next();
-      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: false, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); return next(); }
+      // a finished summary (m 0) ends the job; a coarse one (m 1: the exact pass never ran) shows at once and the
+      // job goes on below to finish it
+      if (hit && (hit.b || hit.l || hit.r)) { post({ t: 'boxes', key: job.key, epoch: job.epoch, boxes: hit.b || null, lights: hit.l || null, roads: hit.r || null, more: !!hit.m, ms: 0, cached: true }, [hit.b, hit.r, hit.l].filter(Boolean).map(a => a.buffer)); if (!hit.m) return next(); }
       // roads first (a sparse list of texel index, strength for cells up to 16 blocks), then the structures
       const s = job.size / N, it = (function* () {
         const m = s <= 16 ? roadMask(gen, job.x, job.z, job.size, s, T, 0.5) : null, roads = [];
         if (m) for (let k = 0; k < m.length; k++) if (m[k] > 0) roads.push(k, m[k], -1);   // (texel, strength, colour or -1 = road)
         yield;
-        const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2);   // at most 2 new site summaries per job
+        const st = yield* structureSteps(gen, job.x, job.z, job.size, s, 2, () => !pause.struct);   // at most 2 new plans and one block emission per job
         yield;
         const tb = s <= 4 ? treeBoxes(gen, job.x, job.z, job.size) : null;     // near rings: the real trees
         if (s <= 16) roads.push(...streetTexels(job.x, job.z, job.size, s, T, 0.5));   // town streets in their block colours
@@ -304,13 +326,13 @@ if (IS_WORKER) {
       while (!(r = cur.it.next()).done) if (performance.now() - t0 > 30) break;
       if (r.done) {
         const b = r.value?.boxes || null, rd = r.value?.roads || null, li = r.value?.lights || null, more = !!r.value?.more;
-        if (!more && cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice() });
+        if (cur.ck && (b || rd || li)) cachePut('structs', cur.ck, { b: b && b.slice(), l: li && li.slice(), r: rd && rd.slice(), m: more ? 1 : 0 });   // m 1: coarse so far, a revisit shows it at once and finishes it
         post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: b, lights: li, roads: rd, more, ms: performance.now() - cur.t0 }, [b, rd, li].filter(Boolean).map(a => a.buffer)); cur = null;
       }
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     next();
   };
-  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && !pause.struct && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
+  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
