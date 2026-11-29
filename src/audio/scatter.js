@@ -29,7 +29,7 @@ export class Scatter {
     const surf = e.cave < 0.3;
     // ---- gusts: the wind's own strength decides how often; sweeps from upwind to downwind past the listener
     const wd = game.wind?.dir || [0.8, 0.6], wl = Math.hypot(wd[0], wd[1]) || 1, ux = wd[0] / wl, uz = wd[1] / wl;
-    const windy = (gust || 0.6) * (1 - shelter * 0.75) * reach;
+    const ws = Math.min(1.5, game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6), windy = (gust || 0.6) * (1 - shelter * 0.75) * reach * Math.max(0, ws - 0.35) / 0.65;   // sweeps only when the weather's wind is up (Leif 2026-11-29)
     if (surf && windy > 0.1 && this.due('gust', dt, 1.5 / windy, 5 / windy) && bank?.has('whoosh')) {
       const lat = range(-14, 14), up = range(14, 26), len = range(10, 22);
       for (let k = 0; k < 3; k++) {          // three staggered voices moving downwind: a gust sweeping by

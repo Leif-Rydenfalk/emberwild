@@ -1,33 +1,20 @@
 // GPU grass field (src/grassfield.js): the sprite sheet, the tiers and the ground table are pure and checked here.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-const { bladeSheet, TIERS, GROUND, defaultTier } = await import('../src/grassfield.js');
+const { TIERS, GROUND, defaultTier, ringInstances } = await import('../src/grassfield.js');
 const { BY_NAME } = await import('../src/blocks.js');
 
-test('blade sheet: 16 pixel sprites, deterministic, flowers keep painted colours (alpha 254)', () => {
-  const a = bladeSheet(), b = bladeSheet();
-  assert.equal(a.w, 256); assert.equal(a.h, 32); assert.equal(a.ht.length, 16);
-  assert.deepEqual(Array.from(a.data), Array.from(b.data));
-  for (let s = 0; s < 16; s++) {
-    assert.ok(a.ht[s] >= 6 && a.ht[s] <= 32, `sprite ${s} height ${a.ht[s]}`);
-    let px = 0, painted = 0;
-    for (let y = 0; y < 32; y++) for (let x = 0; x < 16; x++) { const al = a.data[((y * 256) + s * 16 + x) * 4 + 3]; if (al > 0) px++; if (al === 254) painted++; }
-    assert.ok(px >= 12, `sprite ${s} has ${px} texels`);
-    if (s >= 10) assert.ok(painted >= 4, `flower ${s} has a painted head`); else assert.equal(painted, 0, `grass ${s} is all tinted`);
-    assert.ok(a.data[((0 * 256) + s * 16) * 4 + 3] === 0 || true);
-  }
-  // row 0 is the ground: every sprite touches it
-  for (let s = 0; s < 16; s++) { let any = false; for (let x = 0; x < 16; x++) if (a.data[(s * 16 + x) * 4 + 3] > 0) any = true; assert.ok(any, `sprite ${s} rooted`); }
-});
-
-test('tiers: nested lattices, instance counts, device defaults', () => {
+test('tiers: nested lattices (each coarser spacing a multiple of the finest), segments per ring, instance counts, device defaults', () => {
   for (const name of ['full', 'some']) {
-    const T = TIERS[name]; let n = 0, prev = 0;
-    for (const [s, r] of T.rings) { assert.ok(r > prev, 'rings grow'); prev = r; const half = Math.ceil(r / s); n += (half * 2) ** 2; if (T.rings.indexOf([s, r]) > 0) assert.equal(s / T.rings[0][0] % 1, 0); }
+    const T = TIERS[name]; let prev = 0;
+    for (const [s, r, K] of T.rings) { assert.ok(r > prev, 'rings grow'); prev = r; assert.equal((s / T.rings[0][0]) % 1, 0); assert.ok(K >= 1 && K <= 4); }
     assert.equal(T.rings[T.rings.length - 1][1], T.R);
     assert.ok(T.S >= T.R * 2 + 32, 'surface window holds the field');
-    if (name === 'full') assert.ok(n > 30000 && n < 40000, `full ${n}`); else assert.ok(n < 4000, `some ${n}`);
+    const n = ringInstances(T);
+    if (name === 'full') assert.ok(n > 250000 && n < 400000, `full ${n}`); else assert.ok(n < 40000, `some ${n}`);
   }
+  assert.equal(ringInstances(TIERS.some), 9216 + 16384);
+  assert.equal(TIERS.full.D0, 16);   // 256 blades per block at the feet
   assert.equal(TIERS.off, null);
   assert.equal(defaultTier(true), 'some'); assert.equal(defaultTier(false), 'full');
 });
@@ -56,7 +43,7 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
     _light(x, y, z) { return y > 100 ? 0xF3 : 0x05; } };
   const game = { world, scene: { add() {} }, grass: null, mobile: false };
   const gf = new GrassField(game); gf.setTier('some');
-  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 1024 + 2304);
+  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 9216 + 16384); assert.equal(gf.rings[0].K, 3); assert.equal(gf.rings[1].K, 1); assert.equal(gf.rings[2].mesh.geometry.instanceCount, 0);
   assert.ok(gf.scanColumn(0, 0, 102));
   const texel = (x, z) => { const S = gf.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 4; const d = gf.surfData; return { y: (d[o] << 8 | d[o + 1]) - 32768, type: d[o + 2] & 15, shade: (d[o + 2] >> 4) & 3, plant: !!(d[o + 2] & 64), sky: d[o + 3] >> 4, blk: d[o + 3] & 15 }; };
   const open = texel(6, 6);
@@ -78,10 +65,10 @@ test('update: scans nearest chunks first, retries the ones still streaming in, u
   const chunks = new Map([['0,0', mk()]]);
   const u = {}; for (const k of 'time windStr windDir tintMap skyLight ambient keyDir keyRad torchLight fogColor fogNear fogFar exposure toneInline vibOn shadowK shadowTex shadowSize cmask cshadow cdrift ccover cy stormHere cphase windOff stormBias'.split(' ')) u[k] = { value: k === 'keyDir' ? new THREE.Vector3(0, 1, 0) : 0 };
   const world = { chunks, uniforms: u, key: (cx, cz) => cx + ',' + cz, blockListeners: [], dim: 0, get: () => 0, _light: () => 0xF0 };
-  const game = { world, scene: { add() {} }, grass: null, mobile: false, playing: true, camera: { position: new THREE.Vector3(8, 102, 8) }, player: { pos: new THREE.Vector3(8, 100, 8) }, entities: { list: [{ pos: { x: 10, y: 100, z: 10 } }] } };
+  const game = { world, scene: { add() {} }, grass: null, mobile: false, playing: true, camera: { position: new THREE.Vector3(8, 102, 8), fov: 75 }, renderer: { domElement: { height: 1080 } }, player: { pos: new THREE.Vector3(8, 100, 8) }, entities: { list: [{ pos: { x: 10, y: 100, z: 10 } }] } };
   const gf = new GrassField(game); gf.setTier('some');
   for (let i = 0; i < 4; i++) gf.update(1 / 60);
-  assert.ok(gf.mesh.visible); assert.equal(gf.owner.get(gf.slotKey(0, 0)), '0,0', 'the camera chunk is scanned first');
+  assert.ok(gf.mesh.visible); assert.ok(gf.u.pxW.value > 0.001 && gf.u.pxW.value < 0.002); assert.equal(gf.owner.get(gf.slotKey(0, 0)), '0,0', 'the camera chunk is scanned first');
   assert.equal(gf.u.pushN.value, 2, 'player + one mob push the blades');
   for (let i = 0; i < 60; i++) gf.update(1 / 60);
   assert.ok(gf.qi >= gf.queue.length || gf._missing !== undefined);

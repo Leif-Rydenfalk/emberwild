@@ -146,6 +146,40 @@ def('bellward', {   // the settlement's guardian: plated stone and iron, vines, 
   },
 });
 
+// ---------- the player: a medieval adventurer (our own skin; drawn in the inventory preview, in the first-person
+// arm (src/mobs/art/index.js playerArm) and, one day, in third person). Forest-green tunic with leather shoulders
+// and a belted waist, a satchel strap, bracers, brown trousers, boots; a warm face with a brow line and a nose shade.
+const PLAYER_LOOKS = [
+  { skin: '#e2b48c', hair: '#4a2e1a', eye: '#3a5a8a', tunic: '#3f6b35', trim: '#2c4a26', leather: '#6b4423', belt: '#4a2e14', pants: '#5a4634', boot: '#3a2616', shirt: '#e8dcc4' },
+  { skin: '#c98e66', hair: '#2a1a10', eye: '#3a2a1a', tunic: '#7a3a2a', trim: '#5a2a1e', leather: '#5a3a1e', belt: '#3a2210', pants: '#3a3a4a', boot: '#2a1c12', shirt: '#e0d4bc' },
+  { skin: '#f0cfae', hair: '#a87a3a', eye: '#4a7a3a', tunic: '#34568a', trim: '#24406a', leather: '#6b4423', belt: '#4a2e14', pants: '#4a3a2a', boot: '#3a2616', shirt: '#ece4d0' },
+];
+def('player', {
+  variants: PLAYER_LOOKS.length, player: true,
+  look: v => Object.assign({ hairStyle: 0, faceLit: 0.22 }, PLAYER_LOOKS[v]),
+  parts(L) {
+    const skin = hex(L.skin), leather = hex(L.leather), tunic = hex(L.tunic), dk = shade(tunic, 0.8);
+    const body = P({ c: L.tunic, kind: 'cloth' }, net => {
+      band(net, 0, 2, L.leather);                                   // leather shoulders
+      net.crect('nz', 0, 0, 4, 2, hex(L.shirt)); net.crect('nz', 0, 2, 2, 1, hex(L.shirt)); net.fp('nz', 3, 3, dk); net.fp('nz', 4, 3, dk);   // the open collar, laces
+      for (let k = 0; k < 8; k++) net.fp('nz', 7 - k, k + 1, shade(leather, 0.9));   // the satchel strap
+      net.rect('pz', 0, 1, net.W, 7, (x, y) => (x === 1 + y ? shade(leather, 0.9) : null));
+      band(net, 8, 1, L.belt); net.crect('nz', 0, 8, 2, 1, hex('#c8a050')); band(net, 9, 1, L.trim);   // belt, buckle, hem
+      net.rect('px', 0, 9, 4, 3, leather); net.fp('px', 1, 10, shade(leather, 1.15));                   // the satchel on the hip
+    });
+    const arm = P({ c: L.tunic, kind: 'cloth' }, net => {
+      band(net, 6, 1, L.leather); band(net, 7, 1, shade(leather, 0.85));   // the bracer cuff
+      band(net, 8, 4, L.skin);
+      for (const f of ['nz', 'pz', 'px', 'nx']) { net.rect(f, 0, 11, net.f[f].w, 1, shade(skin, 0.86)); }   // the fingers' fold
+      net.rect('nz', 0, 9, 4, 1, (x) => (x % 2 ? shade(skin, 1.08) : shade(skin, 0.94)));                 // knuckles on the back of the hand
+      net.rect('nx', 0, 8, 1, 2, shade(skin, 1.06));                                                     // the thumb
+    });
+    const leg = P({ c: L.pants, kind: 'cloth' }, net => { feet(L.boot, 3)(net); band(net, 9, 1, shade(hex(L.boot), 1.25)); band(net, 11, 1, shade(hex(L.boot), 0.7)); });
+    const head = P({ c: L.skin, kind: 'skin' }, all(personFace(L), net => { net.crect('nz', 0, 4, 2, 2, shade(skin, 0.88)); net.crect('nz', 0, 5, 2, 1, shade(skin, 0.8)); }));   // a soft nose, not a box
+    return biped({ leg, body, head, arm });
+  },
+});
+
 // ---------- raider bands: grey skin, leather, a long nose and heavy brows ----------
 const GREY = '#7a8a8a';
 function raider(id, o) {

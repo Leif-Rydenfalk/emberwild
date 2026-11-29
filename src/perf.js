@@ -10,38 +10,24 @@
 // - FramePacer: the steady frame cap (default 45 on desktop) that keeps a laptop GPU cool
 const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra); } catch {} };
 
-// Quality ladder, cheapest change first. Each level is applied on top of the player's settings.
-// scaleMul multiplies settings.scale (floored at 0.75 of it); cloudScale is the cloud target size per axis.
-// fx is the effects tier, only reached once the render scale is at its floor and frames are still slow
-// (a hot M1 slows every pass at once): 0 full, 1 god rays 12 -> 6 taps, 2 also bloom off. The grade does not
-// change with any level (src/post.js), so colours stay put; only glow and shafts get cheaper.
+// Quality ladder, cheapest change first. Each level is applied on top of the player's settings. ONE LOOK (Leif
+// 2026-11-29: "Performance mode feels more laggy ... never change resolution mid-play visibly"): the ladder only trades
+// effect cost, never the render scale (scaleMul stays 1) and never the render distance, so nothing pops or reloads while
+// playing. cloudQ caps the volumetric cloud quality (sky.js: 2 full, 1 fewer steps, 0 cheap); fx is the effects tier
+// (0 full, 1 contact shadows 4 steps + 6 shaft taps, 2 no contact shadows / smooth light); bloom false = the glow pass
+// off (the grade stays, colours never change). vib is the traced Vibrant path, off everywhere now (kept for ?vibrant=1).
 export const LEVELS = [
-  // Vibrant first (2026-11-27): the traced effects step down before pixels do. vib 3 = sun shadows + voxel AO /
-  // bounce + 8 traced lights, 2 = no AO / bounce, 4 traced lights, 1 = sun shadows only, 0 = the Vibrant path off.
-  // Then render scale and the effects tier together, down to 0.5 of the player's scale; fx 1 = contact shadows 4
-  // steps + 6 shaft taps, fx 2 = no contact shadows / smooth light
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 3 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 2 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, fx: 0, rays: 12, bloom: true, vib: 1 },
-  { scaleMul: 0.9, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true, vib: 1 },
-  { scaleMul: 0.8, cloudScale: 0.5, cloudSteps: 28, fx: 1, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 0.7, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 0.6, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 0.5, cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 2, fx: 0, rays: 12, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 1, fx: 0, rays: 12, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 1, fx: 1, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 1, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: false, vib: 0 },
 ];
-// Performance mode (Leif 2026-11-27: "ultra high performance ... classic look"; then "the aliasing is extreme" at
-// scale 0.5): its own ladder, scale last. main.js applyQuality sheds by level index in Performance mode: render
-// distance from level 2, far-terrain range from 2, fast leaves from 3, fewer particles from 4. Render scale stays at
-// 1 until the last two levels and never goes below 0.85 (main.js floors it there too). Keep those semantics when
-// changing this ladder (dev-05 2026-11-27, v0.45.0): rd = settings.rd - (level - 1) (min 5), LOD 0.5 -> 0.15 of Far View.
-const P = { cloudScale: 0.5, cloudSteps: 28, fx: 2, rays: 6, bloom: false, vib: 0, shed: true };
-// Classic+ (v0.54, lighting builder): the emissive glow (settings.bloom, 5 quarter-res passes + the grade pass, MSAA kept
-// by post.js) stays on through the first three levels and goes before render distance does; sky.js feed sheds the
-// contact-shadow steps by level index (cq) on the same ladder
-export const PERF_LEVELS = [1, 1, 1, 1, 1, 1, 0.92, 0.85].map((scaleMul, i) => ({ ...P, scaleMul, bloom: i < 3 }));
+export const PERF_LEVELS = LEVELS;   // the Performance mode and its own ladder are gone (one look); older importers
 // ms to wait after a change before judging again; an effects step is visible, and a Performance-mode step reloads
 // chunks (render distance), so those wait longer
-const holdFor = (a, b, L = LEVELS) => (L[a].fx !== L[b].fx ? 2500 : L[a].shed ? 4000 : 900);
+const holdFor = (a, b, L = LEVELS) => (L[a].fx !== L[b].fx || L[a].bloom !== L[b].bloom ? 2500 : 900);
 const VSYNC60 = 1000 / 60;
 
 // Steady frame cap. Called once per requestAnimationFrame with its timestamp; true = render this one.
@@ -256,8 +242,10 @@ export class Perf {
       if (b.playable == null) b.playable = Math.round(performance.now());
       if (b.ring == null && w.rdCur >= g.settings.rd) b.ring = Math.round(performance.now());
     }
-    if (g.playing && st?.dimT && g.player?.frozen && !this.stallSent && performance.now() - st.dimT > 60000) {
-      this.stallSent = true; report('stall', 'world not playable after 60 s', { chunks: w.chunks.size, inflight: st.inflight, workers: w.workers?.length });
+    // stuck-boot watchdog: at 20 s and again at 60 s frozen, report why (world.js bootReason: the stage that stalled)
+    if (g.playing && st?.dimT && g.player?.frozen && (this.stallSent || 0) < 2 && performance.now() - st.dimT > (this.stallSent ? 60000 : 20000)) {
+      const s2 = this.stallSent = (this.stallSent || 0) + 1;
+      report('stall', 'world not playable after ' + (s2 > 1 ? 60 : 20) + ' s: ' + (w.bootReason?.() || '?'), { chunks: w.chunks.size, inflight: st.inflight, workers: w.workers?.length, wboot: st.boot || null, mboot: this.boot });
     }
     this.frameCalls = this.calls - this.fc; this.frameTris = this.tris - this.ft;
     const work = performance.now() - this.start;
@@ -309,7 +297,7 @@ export class Perf {
       calls: this.frameCalls, tris: this.frameTris, gpuBy: Object.fromEntries(Object.entries(this.gpuBy || {}).map(([k, v]) => [k, +(v / Math.max(1, this.gpu.length)).toFixed(2)])), lod: g.lod?.perfSample?.(), /* LOD hook: fill progress */ chunks: g.world.chunks.size, ring: g.world.rdCur, inflight: g.world.stats.inflight, meshMs: +(g.world.stats.meshMs || 0).toFixed(1),
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
-      aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, boot: this.boot,
+      aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, mboot: this.boot,
       spikes: this.spikes.sample(), offMs: +(this.off / n).toFixed(2) };   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns

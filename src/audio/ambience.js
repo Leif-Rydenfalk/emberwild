@@ -200,7 +200,7 @@ export class Ambience {
     cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy && !procLeaves ? 0.07 * e.rain * (0.1 + 0.9 * rr) * (proc ? 0.5 : 1) : 0, f: 1000 + 8000 * rr });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
     // wind coming in through the traced opening (door, window, cave mouth): it comes from there, not from everywhere
-    const PT = e.portal, inWind = e.dim === 0 && !e.exposed && PT && PT.reach > 0.04 && PT.dist < 90 && !e.under;
+    const PT = e.portal, inWind = e.dim === 0 && !e.exposed && PT && PT.reach > 0.04 && PT.dist < 90 && !e.under && e.cave < 0.3;   // a door or window; a cave mouth gets weather.js's faint draught instead
     cand.push({ kind: 'windport', sample: 'loop_wind', level: inWind ? Math.min(0.05, wind * this.gust * quiet * 0.9) : 0, pos: inWind ? { x: e.x + PT.dx * Math.min(8, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(8, PT.dist + 1) } : null, f: 700 + 4000 * (PT?.reach || 0) / (1 + (PT?.dist || 0) / 6), rate: 0.9 });
     // water (Leif: real, soothing water): recordings at the water itself. Up to three emitters along the river or
     // brook (the nearest water points, spread out), falls where water falls, lakes lap at their still water, the

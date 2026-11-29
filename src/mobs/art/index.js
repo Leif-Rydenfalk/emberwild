@@ -6,8 +6,12 @@
 // Variants: def.model(seed) picks a look from the seed (src/entities.js spawn passes one and keeps it as e.skin;
 // e.skin persists with the animal), m.reskin(seed, outfit) changes it in place (folk professions: src/mobs/folk.js).
 import { MOBS, RENDER_HOOKS } from '../../entities.js';
+import { SERVICES } from '../../registry.js';
+import { PlayerPreview } from './preview.js';
 import { MobBatch } from './batch.js';
-import { instance, warm, variantOf } from './rig.js';
+import { instance, warm, variantOf, blueprint } from './rig.js';
+import { atlas } from './atlas.js';
+import * as THREE from '../../../vendor/three.module.js';
 import { animate } from './anim.js';
 import { stats } from './atlas.js';
 import ANIMALS from './species/animals.js';
@@ -49,3 +53,20 @@ if (!noart) install();
 // instanced drawing of the art mobs (batch.js); ?nobatch draws each mob on its own
 let nobatch = false; try { nobatch = new URLSearchParams(globalThis.location?.search || '').has('nobatch'); } catch {}
 if (!noart && !nobatch) RENDER_HOOKS.mobBatch = group => new MobBatch(group);
+
+// ---- the player (species 'player', people.js): the model for the inventory preview and the first-person arm
+export const playerModel = (seed = 0) => artModel('player', seed);
+export { PlayerPreview };
+SERVICES.playerPreview = PlayerPreview;   // ui.js builds the inventory preview through the registry (no import of the art from the UI)
+// the first-person arm: the player's right arm (its painted sleeve, bracer cuff and hand) as a group whose origin is
+// the wrist and whose +y runs up the arm to the shoulder; main.js places it so the arm comes up from the lower right
+// (classic) and hangs the held item beside the fist. Lit by main.js handLight like everything in the hand.
+export function playerArm(seed = 0) {
+  const sp = SPECIES.player; if (!sp) return null;
+  const bp = blueprint(sp, variantOf(sp, seed), ''), geo = bp.geo.armR; if (!geo) return null;
+  const a = atlas();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: a.tex, emissiveMap: a.glowTex, emissive: 0xffffff, alphaTest: 0.5 }));
+  mesh.position.y = 12 / 32;   // the 4 x 12 x 4 px arm: the hand (bottom rows) at the wrist, the shoulder up +y
+  const g = new THREE.Group(); g.name = 'playerArm'; g.add(mesh);
+  return g;
+}

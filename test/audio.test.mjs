@@ -320,7 +320,8 @@ test('ambience layers follow biome, time of day, weather, depth, realm and fligh
   assert.deepEqual(bk({ time: 6000 }), ['forest']);
   assert.deepEqual(bk({ time: 23500 }), ['dawn'], 'the dawn chorus');
   assert.ok(['owl', 'wolf'].every(k => sk({ time: 18000, day: 0.1 }).includes(k)), 'owls and wolves at night in the woods');
-  assert.deepEqual(bk({ biome: 'swamp', time: 18000 }), ['bubbles', 'frogs', 'moan']);
+  assert.deepEqual(bk({ biome: 'swamp', time: 18000 }), ['bubbles', 'frogs'], 'a calm night: no moaning wind (Leif 2026-11-29: the howl only in the right moments)');
+  assert.ok(bk({ biome: 'swamp', time: 18000, rain: 0.8 }).includes('moan'), 'a stormy night moans');
   assert.ok(ambientLayers(ENV({ biome: 'swamp', time: 18000 })).beds.find(b => b.key === 'frogs').level > ambientLayers(ENV({ biome: 'swamp', time: 6000 })).beds.find(b => b.key === 'frogs').level, 'frogs louder at night');
   assert.deepEqual(bk({ biome: 'desert', leaves: 0, temp: 0.9 }), ['cicadas', 'desert']);
   assert.deepEqual(bk({ biome: 'rainforest' }), ['cicadas', 'jungle']);
@@ -500,7 +501,7 @@ test('nights are stranger: far calls, twigs behind you, insects hush near a hunt
   const N = (o) => ambientLayers(ENV({ time: 18000, day: 0.1, ...o }));
   const night = N({}), ks = night.shots.map(s => s.key), kb = night.beds.map(b => b.key);
   for (const k of ['farhowl', 'fargroan', 'farscream', 'behind']) assert.ok(ks.includes(k), 'night: ' + k);
-  assert.ok(kb.includes('moan'), 'the wind moans');
+  assert.ok(!kb.includes('moan') && N({ rain: 0.8 }).beds.map(b => b.key).includes('moan'), 'the wind moans only in a storm');
   for (const s of night.shots.filter(s => /^far|behind/.test(s.key))) assert.ok(s.rate <= 0.005, s.key + ' is rare: ' + s.rate);
   assert.ok(!N({ biome: 'plains', leaves: 0 }).shots.some(s => s.key === 'behind'), 'twigs only in the woods');
   assert.ok(!ambientLayers(ENV({ time: 6000 })).shots.some(s => /^far|behind/.test(s.key)), 'not by day');

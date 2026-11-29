@@ -8,6 +8,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
+import { TONE_GLSL } from './sky.js';   // the AgX tonemap shared with the scene shaders
 
 // three.js colour management stays ON: hex colours on materials, lights and particles are sRGB and become
 // linear, like the textures (the atlas decodes sRGB in hardware, main.js).
@@ -91,13 +92,15 @@ export class Glow extends Pass {
 // midtone contrast only, black and white points stay), vignette. Cinematic is the default (Leif 2026-11-27:
 // "vibrant, high contrast and saturation, HDR all the way"; v0.26.0 values).
 export const LOOKS = {
-  cinematic: { hi: [1.07, 1.0, 0.89], lo: [0.86, 0.98, 1.12], sat: 1.38, con: 0.18, mid: 0.84, vig: 0.24 },   // Leif: bookshelves too contrasty -> con 0.18, mid 0.84 (texel steps stay readable)
-  vivid: { hi: [1.04, 1.0, 0.93], lo: [0.92, 1.0, 1.07], sat: 1.55, con: 0.4, mid: 1.06, vig: 0.2 },
-  natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.14, con: 0.16, mid: 0.92, vig: 0.16 },
-  // the Mac default (baseline v7, Leif 2026-11-28: "absolutely fabulous ... through art and composition"): the classic
-  // palette with a whisper of warm light / cool shade, a touch more saturation and a soft frame; texel steps stay readable
-  classic: { hi: [1.03, 1.0, 0.96], lo: [0.97, 1.0, 1.04], sat: 1.08, con: 0.1, mid: 0.84, vig: 0.12 },
+  // ONE LOOK (Leif 2026-11-29): the film grade. hi / lo = split tone (warm highlights, teal shadows, linear, subtle), sat =
+  // plain saturation, con = contrast exponent about middle grey (1 = neutral), lift = filmic black floor, vig = vignette.
+  // The AgX tonemap (sky.js TONE_GLSL) does the highlight roll-off; the grade only shapes mood. Vivid / natural are
+  // taste variants of the same chain; 'classic' (older saves) is the one look.
+  cinematic: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.98, 1.1], sat: 1.14, con: 1.1, lift: 0.004, vig: 0.2 },
+  vivid: { hi: [1.05, 1.0, 0.92], lo: [0.92, 0.99, 1.08], sat: 1.28, con: 1.16, lift: 0.003, vig: 0.18 },
+  natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, con: 1.03, lift: 0.005, vig: 0.14 },
 };
+LOOKS.classic = LOOKS.cinematic;
 LOOKS.warm = LOOKS.cinematic; LOOKS.cold = LOOKS.natural;   // older saved settings
 // Biome palettes for the grade (blended by the biome around the player, sky.js biomeAir): white balance,
 // saturation, contrast. Desert hot and bright, jungle saturated and humid, taiga cool and blue, swamp murky
@@ -158,7 +161,7 @@ vec2 waterLens(vec2 uv, inout float hl){
   }
   return uv;
 }
-vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+${TONE_GLSL}
 void main(){
   // portal travel (portalT > 0): the picture twists toward the centre and ripples outward, the colour channels pull
   // apart a little, and a violet veil closes in from the edges; all of it eases in and out with portalT
@@ -179,44 +182,35 @@ void main(){
   float L = luma(c);
   c *= mix(cool, warm, smoothstep(0.03, 0.5, L));
   if (uwT > 0.002) { vec2 e = (vUv - 0.5) * vec2(aspect, 1.0); c *= mix(vec3(1.0), vec3(0.8, 0.95, 1.06) * (1.0 - 0.35 * smoothstep(0.45, 1.1, length(e))), uwT); }   // under water: cool cast, the edges of the mask darken (water builder)
-  c = pow(aces(c), vec3(1.0 / 2.2));                          // filmic tonemap, then sRGB
-  // film grade (display): lift / gamma / gain, a gentle S-curve around mid grey
-  c = gain * (c + lift * (1.0 - c));
-  c = pow(max(c, vec3(0.0)), vec3(1.0 / gam));
-  c = mix(c, c * c * (3.0 - 2.0 * c), con);
-  // texture-detail guard: the linear-light + ACES chain steepens the midtones (~1.35x on high-contrast tiles:
-  // near-white stones, near-black mortar); pull midtone contrast back toward the painted texel steps
-  c = mix(c, 0.5 + (c - 0.5) * mid, 4.0 * c * (1.0 - c));   // midtones only: black and white points stay put
-  // saturation with vibrance: muted colours gain more than already-saturated ones; skin / wood / sand-like
-  // hues (orange, 20-50 deg) are protected so faces and planks never go orange
-  float l = luma(c), mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), s0 = mx - mn;
-  float warmHue = smoothstep(0.02, 0.12, c.r - c.g) * smoothstep(0.0, 0.08, c.g - c.b);
-  // foliage greens get less of the boost than flowers and sky (Leif: vibrant but natural, no neon grass)
-  float greenHue = smoothstep(0.03, 0.18, c.g - max(c.r, c.b));
-  float amt = (sat - 1.0) * (1.2 - s0) * (1.0 - 0.6 * warmHue) * (1.0 - 0.65 * greenHue) - 0.22 * greenHue;   // greens slightly below neutral: never neon grass
-  c = mix(vec3(l), c, 1.0 + amt);
+  // AgX filmic tonemap (sky.js TONE_GLSL: hue-preserving highlights, no per-channel clip), then the film grade in
+  // display-linear light: contrast about middle grey, saturation, lift (the look preset x the player's sliders)
+  c = ewGradeP(ewTone(c), sat, con, lift) * gain;
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
   c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
   if (portalT > 0.001) { float r = length((vUv - 0.5) * vec2(aspect, 1.0)); c = mix(c, c * vec3(0.5, 0.42, 0.7) + vec3(0.02, 0.01, 0.05), portalT * smoothstep(0.3, 1.0, r) * 0.6); }   // a deep, soft veil closing in from the edges
-  gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
+  gl_FragColor = vec4(pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);   // sRGB encode, the only clamp in the chain
 }`,
 };
 // JS mirror of the grade's colour part (no shafts / bloom / vignette) for node checks: radiance in, display out
 export function gradeJS(c, u) {
-  const v = (k) => u[k].value, aces = x => Math.min(1, Math.max(0, (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14)));
-  const wb = v('wb'), w = v('warm'), o = v('cool'), e = v('exposure');
+  const v = (k) => u[k].value, wb = v('wb'), w = v('warm'), o = v('cool'), e = v('exposure');
   c = [c[0] * e * wb.r, c[1] * e * wb.g, c[2] * e * wb.b];
   const L = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, t = Math.min(1, Math.max(0, (L - 0.03) / 0.47)), k = t * t * (3 - 2 * t);
   c = [c[0] * (o.r + (w.r - o.r) * k), c[1] * (o.g + (w.g - o.g) * k), c[2] * (o.b + (w.b - o.b) * k)];
-  c = c.map(x => Math.pow(aces(x), 1 / 2.2));
-  c = c.map(x => v('gain') * (x + v('lift') * (1 - x))).map(x => Math.pow(Math.max(0, x), 1 / v('gam')));
-  c = c.map(x => x + (x * x * (3 - 2 * x) - x) * v('con')).map(x => x + (0.5 + (x - 0.5) * v('mid') - x) * 4 * x * (1 - x));
-  const l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, s0 = Math.max(...c) - Math.min(...c);
-  const sm = (a, b, x) => { const q = Math.min(1, Math.max(0, (x - a) / (b - a))); return q * q * (3 - 2 * q); };
-  const warmHue = sm(0.02, 0.12, c[0] - c[1]) * sm(0, 0.08, c[1] - c[2]);
-  const greenHue = sm(0.03, 0.18, c[1] - Math.max(c[0], c[2]));
-  const amt = (v('sat') - 1) * (1.2 - s0) * (1 - 0.6 * warmHue) * (1 - 0.65 * greenHue) - 0.22 * greenHue;
-  return c.map(x => Math.min(1, Math.max(0, l + (x - l) * (1 + amt))));
+  c = agxJS(c);
+  c = c.map(x => 0.18 * Math.pow(Math.max(0, x) / 0.18, v('con')));
+  const l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+  c = c.map(x => Math.min(1, Math.max(0, (l + (x - l) * v('sat')) + v('lift') * (1 - (l + (x - l) * v('sat'))))) * v('gain'));
+  return c.map(x => Math.pow(Math.min(1, Math.max(0, x)), 1 / 2.2));
+}
+// JS mirror of TONE_GLSL ewTone (AgX): exposed linear radiance -> display-linear
+export function agxJS(c) {
+  const M = [0.842479062253094, 0.0784335999999992, 0.0792237451477643, 0.0423282422610123, 0.878468636469772, 0.0791661274605434, 0.0423756549057051, 0.0784336, 0.879142973793104];
+  const I = [1.19687900512017, -0.0980208811401368, -0.0990297440797205, -0.0528968517574562, 1.15190312990417, -0.0989611768448433, -0.0529716355144438, -0.0980434501171241, 1.15107367264116];
+  const mul = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+  const sig = (x) => { const x2 = x * x, x4 = x2 * x2; return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232; };
+  let x = mul(M, c.map(a => Math.max(a, 1e-6))).map(a => Math.min(1, Math.max(0, (Math.log2(a) + 12.47393) / 16.5))).map(sig);
+  return mul(I, x).map(a => Math.pow(Math.min(1, Math.max(0, a)), 2.2));
 }
 
 export class Post {
@@ -254,11 +248,11 @@ export class Post {
     b.sat += ((g.sat ?? 1) - b.sat) * k; b.con += ((g.con ?? 1) - b.con) * k; b.exp += ((g.exp ?? 1) - b.exp) * k;
     u.wb.value.setRGB(b.wb[0] * b.exp, b.wb[1] * b.exp, b.wb[2] * b.exp);
     const LK = LOOKS[this.look] || LOOKS.cinematic, uc = this.userContrast ?? 1, us = this.userSaturation ?? 1;
-    u.sat.value = LK.sat * b.sat * us; u.con.value = Math.min(0.6, LK.con * b.con * b.con * uc); u.mid.value = Math.min(1.15, LK.mid * b.con * (0.85 + 0.15 * uc));
+    u.sat.value = LK.sat * b.sat * us; u.con.value = 1 + (LK.con * b.con - 1) * uc; u.lift.value = LK.lift ?? 0.004;   // contrast is an exponent about middle grey (1 = neutral)
     u.vignette.value = this.vignetteOn === false ? 0 : LK.vig;
     // fear (src/magic/dread.js sets post.fear 0..1): the colour drains and the edges close in; eased
     const fr = this._fear = (this._fear || 0) + ((this.fear || 0) - (this._fear || 0)) * 0.04;
-    if (fr > 0.005) { u.sat.value *= 1 - 0.55 * fr; u.vignette.value = Math.max(u.vignette.value, 0.22) + 0.3 * fr; u.con.value = Math.min(0.6, u.con.value + 0.08 * fr); }
+    if (fr > 0.005) { u.sat.value *= 1 - 0.55 * fr; u.vignette.value = Math.max(u.vignette.value, 0.22) + 0.3 * fr; u.con.value += 0.08 * fr; }
     u.aspect.value = aspect; u.underwater.value = underwater ? 1 : 0;
     // water builder: eased under-water amount (the sway fades in over ~0.3 s); surfacing starts the lens drips (ambientfx
     // sets post.drip = 1 and a new seed), which run out over ~2 s

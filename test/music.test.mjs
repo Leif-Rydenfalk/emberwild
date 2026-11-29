@@ -24,7 +24,7 @@ function started() {
 import { SongPlayer, barEvents, jobOf } from '../src/audio/player.js';
 import { MusicDirector, situationOf, setFor, pickFrom, SETS } from '../src/audio/director.js';
 import { SONGS } from '../src/audio/aetherplant-songs.js';
-import { scanSurfaces, surfaceMix, grain, patterLoop, windLoop, SURFACES } from '../src/audio/weather.js';
+import { scanSurfaces, surfaceMix, grain, patterLoop, windLoop, windModel, SURFACES } from '../src/audio/weather.js';
 import { initAetherWasm } from '../src/audio/aetherplant.js';
 
 test('every song in every music set exists and plays all its parts', () => {
@@ -122,11 +122,11 @@ test('rain is assembled from the surfaces around the listener: planks porch, lea
   assert.ok(a.ambience.beds['rain:roof'], 'the plank roof drums overhead: ' + beds.join(','));
   assert.ok(a.ambience.wx.lastMs < 20, 'a scan is cheap: ' + a.ambience.wx.lastMs.toFixed(1) + ' ms');
   const pl = patterLoop(ctx, 'leaves', 30, [grain('leaves', ctx.sampleRate, 1)], 2); assert.equal(pl.length, ctx.sampleRate * 2);
-  for (const k of ['open', 'leaves', 'whistle', 'moan']) { const w = windLoop(ctx, k, 2); assert.ok(w.duration_ > 1 && w.getChannelData(0).every(Number.isFinite), 'wind ' + k); }
+  for (const k of ['open', 'air', 'howl', 'leaves', 'whistle', 'moan']) { const w = windLoop(ctx, k, 2); assert.ok(w.duration_ > 1 && w.getChannelData(0).every(Number.isFinite), 'wind ' + k); }
   // outdoors under the open sky: the open wind and the drops around; nothing above the budget
   player.pos.x = 8; player.pos.z = 8;
   for (let k = 0; k < 150; k++) { ctx.currentTime += 0.05; a.tickSystem(game); check('outdoors ' + k); }   // the indoor beds expire (5 s) and free the bed budget
-  assert.ok(a.ambience.beds['wind:open'], 'open wind outdoors: ' + Object.keys(a.ambience.beds).join(','));
+  assert.ok(a.ambience.beds['wind:air'], 'gusty air outdoors: ' + Object.keys(a.ambience.beds).join(','));
   console.log(`  rain surfaces: ${mix.map(m => `${m.cls} ${Math.round(m.share * 100)}%`).join(', ')}; beds ${Object.keys(a.ambience.beds).join(',')}; drops ${a.ambience.wx.drops}`);
 });
 
@@ -148,3 +148,18 @@ test('water: the plunge sized by the fall, the gasp at the surface, one bubble b
   assert.ok(fr.some(v => v === 20000), 'the muffle opens again at the surface');
 });
 
+
+test('wind: the howl only in storms, on high exposed ground and at a narrow opening in a gale; soft air on calm days; a faint draught at a cave mouth, nothing deep inside', () => {
+  const calm = windModel({ strength: 0.5 }); assert.equal(calm.howl, 0); assert.ok(calm.air > 0.3, 'calm open land: soft air ' + calm.air.toFixed(2));
+  const woods = windModel({ strength: 0.5, leaves: 0.4 }); assert.ok(woods.leaves > woods.air, 'in the woods the leaves carry the wind');
+  const storm = windModel({ strength: 1.2, storm: true }); assert.ok(storm.howl > 0.8, 'a storm howls: ' + storm.howl.toFixed(2));
+  const peak = windModel({ strength: 1.1, peaks: true, above: 40 }); assert.ok(peak.howl > 0.5, 'a gale on the peaks howls: ' + peak.howl.toFixed(2));
+  assert.equal(windModel({ strength: 0.5, peaks: true, above: 40 }).howl, 0, 'a calm day on the peaks does not howl');
+  const gap = windModel({ strength: 1.2, exposed: false, narrow: true, reach: 0.6 }); assert.ok(gap.whistle > 0.3 && gap.howl > 0, 'a narrow opening in a gale whistles and howls');
+  const mouth = windModel({ strength: 1.2, storm: true, exposed: false, cave: 0.6, reach: 0.5, depth: 8 }); assert.equal(mouth.howl, 0); assert.equal(mouth.air, 0); assert.ok(mouth.draught > 0.1 && mouth.draught < 0.4, 'a cave mouth: a faint draught, no howl even in a storm: ' + mouth.draught.toFixed(2));
+  const deep = windModel({ strength: 1.2, storm: true, exposed: false, cave: 1, reach: 0, depth: 40 }); assert.deepEqual([deep.howl, deep.air, deep.leaves, deep.whistle, deep.draught], [0, 0, 0, 0, 0], 'deep inside: no wind at all');
+  // the gust envelope moves between lulls and gusts and never sits still
+  const { a, ctx } = started(); const wx = a.ambience.wx; const seen = new Set(); for (let k = 0; k < 200; k++) seen.add(+wx.gusts(1).toFixed(2));
+  assert.ok(seen.size > 20 && Math.min(...seen) < 0.4 && Math.max(...seen) > 0.6, 'gusts and lulls: ' + seen.size + ' levels');
+  void ctx;
+});

@@ -24,10 +24,11 @@ export const SURFACE_OF = { stone: 'stone', duskstone: 'stone', cinder: 'stone',
 export const SURFACES = ['stone', 'wood', 'planks', 'leaves', 'soil', 'sand', 'snow', 'glass', 'metal', 'wool', 'water', 'lava'];
 // per class: drops per second at full rain over the whole patch, the bed's level and lowpass, the grain's loudness
 const CLASS = {
-  stone: { rate: 26, level: 0.05, f: 7000, g: 0.7 }, wood: { rate: 18, level: 0.07, f: 3500, g: 1 }, planks: { rate: 20, level: 0.08, f: 4500, g: 1 },
-  leaves: { rate: 34, level: 0.07, f: 6000, g: 0.8 }, soil: { rate: 22, level: 0.045, f: 2500, g: 0.8 }, sand: { rate: 26, level: 0.035, f: 5000, g: 0.6 },
-  snow: { rate: 14, level: 0.02, f: 1200, g: 0.5 }, glass: { rate: 22, level: 0.055, f: 9000, g: 0.7 }, metal: { rate: 18, level: 0.07, f: 8000, g: 0.9 },
-  wool: { rate: 12, level: 0.02, f: 900, g: 0.5 }, water: { rate: 24, level: 0.06, f: 6500, g: 0.9 }, lava: { rate: 6, level: 0.05, f: 4000, g: 0.8 },
+  // levels tuned 2026-11-29 (the mix test: a storm's beds stay 6 dB under a step)
+  stone: { rate: 26, level: 0.032, f: 7000, g: 0.7 }, wood: { rate: 18, level: 0.045, f: 3500, g: 1 }, planks: { rate: 20, level: 0.05, f: 4500, g: 1 },
+  leaves: { rate: 34, level: 0.045, f: 6000, g: 0.8 }, soil: { rate: 22, level: 0.03, f: 2500, g: 0.8 }, sand: { rate: 26, level: 0.024, f: 5000, g: 0.6 },
+  snow: { rate: 14, level: 0.014, f: 1200, g: 0.5 }, glass: { rate: 22, level: 0.036, f: 9000, g: 0.7 }, metal: { rate: 18, level: 0.045, f: 8000, g: 0.9 },
+  wool: { rate: 12, level: 0.014, f: 900, g: 0.5 }, water: { rate: 24, level: 0.04, f: 6500, g: 0.9 }, lava: { rate: 6, level: 0.032, f: 4000, g: 0.8 },
 };
 const fam = new Map();
 const familyId = (id) => { let f = fam.get(id); if (f === undefined) { const d = id > 0 ? BLOCKS[id] : null; f = d ? familyOf(d) : null; fam.set(id, f); } return f; };
@@ -80,17 +81,40 @@ export function patterLoop(ctx, cls, density, variants, sec = 3) {
   return b;
 }
 // a wind loop of a kind: coloured noise with gusts and flutter baked in (6 s, seamless by a crossfaded tail)
+// the wind model (Leif 2026-11-29: "the howling is perfect for a storm but inside caves it gets too much ... play wind
+// howling in the right moments"): from the weather's wind strength and the place, how much of each kind there is.
+//  howl   only in storms, on high exposed ground, and at a narrow opening in strong wind; never in caves
+//  air    soft broadband gusty air over open land on calm days (the leaves carry most of it where there are leaves)
+//  leaves the hiss through foliage
+//  whistle a narrow opening in strong wind
+//  draught a faint distant draught near a cave mouth, nothing deep inside (caves get drips, rumble and air tone instead)
+export function windModel({ strength = 0.6, storm = false, exposed = true, open = 1, above = 0, peaks = false, shelter = 0, leaves = 0, cave = 0, reach = 1, narrow = false, deep = 0, depth = 0 }) {
+  const st = clamp(strength, 0, 1.5), gale = clamp((st - 0.55) / 0.6), inCave = cave > 0.3;
+  const high = peaks || above > 25;
+  let howl = 0;
+  if (!inCave) {
+    if (storm) howl = 0.55 + 0.45 * clamp(st);
+    else if (high && exposed) howl = gale * clamp(0.5 + above / 60);
+    else if (narrow) howl = gale * 0.6 * reach;
+    howl *= exposed ? 1 : clamp(reach) * 0.7;
+  }
+  const air = inCave ? 0 : clamp(st) * (0.4 + 0.6 * clamp(open)) * (1 - shelter * 0.85) * (1 - clamp(leaves) * 0.6) * (exposed ? 1 : reach < 0.04 ? 0 : 0.3 + reach * 0.6);
+  const leaf = inCave ? 0 : clamp(leaves * 2.5) * clamp(st) * (exposed ? 1 : Math.max(0.1, reach));
+  const whistle = narrow && !inCave ? clamp(st) * clamp(reach) * (1 - shelter * 0.5) * (0.4 + 0.6 * gale) : 0;
+  const draught = inCave && deep < 0.15 ? clamp(reach) * clamp(st) * 0.5 * clamp(1 - depth / 30) : 0;
+  return { howl: clamp(howl), air: clamp(air), leaves: clamp(leaf), whistle: clamp(whistle), draught: clamp(draught), gale };
+}
 export function windLoop(ctx, kind, sec = 6) {
   const sr = ctx.sampleRate, n = Math.floor(sr * sec), b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0), r = rng(kind.length * 131 + 7);
-  const f0 = { open: 180, leaves: 2800, whistle: 820, moan: 110 }[kind] || 300, q = { open: 0.6, leaves: 1.2, whistle: 18, moan: 9 }[kind] || 1;
+  const f0 = { open: 180, air: 900, howl: 420, leaves: 2800, whistle: 820, moan: 110 }[kind] || 300, q = { open: 0.6, air: 0.5, howl: 6, leaves: 1.2, whistle: 18, moan: 9 }[kind] || 1;
   let low = 0, band = 0, b2 = 0;
   for (let i = 0; i < n; i++) {
     const t = i / sr, w = r() * 2 - 1;
     const gust = 0.55 + 0.45 * Math.sin(t * 0.9 + Math.sin(t * 0.31) * 2.5) * (kind === 'moan' ? 1 : 0.8) + 0.08 * Math.sin(t * 7.3);
-    const fc = f0 * (1 + (kind === 'whistle' ? 0.12 * Math.sin(t * 1.7) : kind === 'moan' ? 0.25 * Math.sin(t * 0.5) : 0.4 * (gust - 0.5)));
+    const fc = f0 * (1 + (kind === 'whistle' ? 0.12 * Math.sin(t * 1.7) : kind === 'moan' ? 0.25 * Math.sin(t * 0.5) : kind === 'howl' ? 0.35 * Math.sin(t * 0.6 + Math.sin(t * 0.17) * 2) : 0.4 * (gust - 0.5)));
     const g = 2 * Math.sin(Math.PI * Math.min(0.11, fc / sr)), rq = 1 / q;   // Chamberlin SVF (g kept under 0.7: stable at any q and sample rate)
     low += g * band; const hi = w - low - rq * band; band = Math.max(-3, Math.min(3, band + g * hi)); low = Math.max(-3, Math.min(3, low));
-    const s = kind === 'open' ? low * 1.4 + band * 0.3 : kind === 'leaves' ? (hi * 0.5 + band * 0.9) : band * (kind === 'whistle' ? 2.6 : 2.2);
+    const s = kind === 'open' ? low * 1.4 + band * 0.3 : kind === 'air' ? (low * 0.5 + band * 0.9 + hi * 0.15) : kind === 'howl' ? (band * 2.0 + low * 0.5) : kind === 'leaves' ? (hi * 0.5 + band * 0.9) : band * (kind === 'whistle' ? 2.6 : 2.2);
     b2 = b2 * 0.995 + s * 0.005;
     d[i] = Math.tanh((s - (kind === 'open' ? 0 : b2 * 0.5)) * gust * 1.1);
   }
@@ -129,7 +153,7 @@ export function surfaceMix(samples) {
 }
 
 export class WeatherScape {
-  constructor(amb) { this.amb = amb; this.grains = new Map(); this.loops = new Map(); this.winds = new Map(); this.samples = []; this.mix = []; this.t = 0; this.active = false; this.drops = 0; this.lastMs = 0; this.roof = null; this.pending = 0; }
+  constructor(amb) { this.amb = amb; this.gustEnv = 0.6; this.gustTarget = 0.6; this.gustT = 0; this.grains = new Map(); this.loops = new Map(); this.winds = new Map(); this.samples = []; this.mix = []; this.t = 0; this.active = false; this.drops = 0; this.lastMs = 0; this.roof = null; this.pending = 0; }
   variants(cls) { const sr = this.amb.A.ctx.sampleRate, k = cls + ':' + sr; let v = this.grains.get(k); if (!v) { v = []; for (let i = 0; i < 5; i++) v.push(grain(cls, sr, 11 + i * 37)); this.grains.set(k, v); } return v; }
   loop(cls, level) {   // level 1..4 quantised rain
     const A = this.amb.A, k = `${cls}:${level}:${A.ctx.sampleRate}`; let b = this.loops.get(k);
@@ -148,27 +172,33 @@ export class WeatherScape {
     this.roof = roof;
     this.lastMs = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
   }
+  // the gust envelope (every bed pass, 0.5 s): a new target every 3-9 s between a lull and the full strength, eased
+  gusts(strength) {
+    this.gustT -= 0.5;
+    if (this.gustT <= 0) { this.gustT = range(3, 9); const lull = R() < 0.3; this.gustTarget = lull ? range(0.05, 0.25) : range(0.45, 1) * (0.6 + 0.4 * clamp(strength)); }
+    this.gustEnv += (this.gustTarget - this.gustEnv) * 0.3;
+    return this.gustEnv;
+  }
   // called from the ambience bed pass (every 10 ticks): the patter beds, the roof drum, the wind kinds
   beds(game, e, s) {
     const amb = this.amb, A = amb.A, w = game.world; if (!A.ctx || !w?.get) return;
     const rain = e.dim === 0 && !e.snow && !e.under ? (e.rain || 0) : 0, reach = e.reach ?? (e.exposed ? 1 : 0);
     this.active = rain > 0.03;
     const keep = new Set();
-    // wind by environment: open roar, hiss through leaves, a whistle at a narrow opening, a moan in the cave
-    const PT = e.portal, gust = amb.gust || 1, windStr = Math.min(1.5, game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6), shelter = e.shelter || 0, cave = e.cave || 0;
-    const base = 0.3 + 0.7 * Math.min(1, windStr), leaves = s?.leaves || 0;
-    const outdoors = e.dim === 0 && !e.under && cave < 0.3;
-    // the open wind: full under the sky, leaking in by the traced openings indoors (so a step outside only moves its gain)
-    const wOpen = outdoors ? 0.03 * base * gust * (0.5 + (e.open ?? 1) * 0.5) * (1 - shelter * 0.85) * (1 - leaves * 0.5) * (e.exposed ? 1 : reach < 0.04 ? 0 : 0.3 + reach * 0.6) : 0;   // a sealed room: none; a room with openings: a steady leak, so the bed is there before you step out
-    const wLeaves = outdoors && leaves > 0.04 ? 0.035 * base * gust * Math.min(1, leaves * 2.5) * (e.exposed ? 1 : Math.max(0.1, reach)) : 0;
+    // wind by environment (windModel): the howl only where it belongs, soft gusty air on calm open land, the hiss in the
+    // leaves, a whistle at a narrow opening in a gale, a faint draught at a cave mouth and nothing deep inside
+    const PT = e.portal, windStr = Math.min(1.5, game.grass?.u?.windStr?.value ?? game.wind?.strength ?? 0.6), gust = this.gusts(windStr), cave = e.cave || 0;
     const narrow = e.dim === 0 && !e.exposed && PT && PT.reach > 0.08 && PT.area > 0.3 && PT.area < 4 && PT.dist < 24;
-    const wWhistle = narrow ? 0.03 * base * gust * PT.reach * (1 - shelter * 0.5) : 0;
-    const wMoan = e.dim === 0 && cave > 0.35 && (e.deep || 0) < 0.15 ? 0.022 * cave * (0.4 + 0.6 * (PT?.reach || 0) + 0.3 * base) : 0;
+    const above = Math.max(0, (e.y ?? 64) - (e.h ?? 64)), storm = e.dim === 0 && ((e.rain || 0) > 0.5 || (e.thunder || 0) > 0.2);
+    const W = e.dim === 0 && !e.under ? windModel({ strength: windStr, storm, exposed: !!e.exposed, open: e.open ?? 1, above, peaks: /peak|mountain|alp/.test(e.biome || ''), shelter: e.shelter || 0, leaves: s?.leaves || 0, cave, reach, narrow, deep: e.deep || 0, depth: Math.max(0, (e.h ?? 64) - (e.y ?? 64)) }) : { howl: 0, air: 0, leaves: 0, whistle: 0, draught: 0 };
+    this.windNow = W;
     const at = (d) => PT ? { x: e.x + PT.dx * Math.min(d, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(d, PT.dist + 1) } : null;
-    amb.bed('wind:open', wOpen, { buf: wOpen > 0 ? this.wind('open') : null, nofilt: true, rate: 0.9 + 0.2 * base }); if (wOpen > 0) keep.add('wind:open');
-    amb.bed('wind:leaves', wLeaves, { buf: wLeaves > 0 ? this.wind('leaves') : null, pos: wLeaves > 0 && s?.leafPos ? s.leafPos : null, nofilt: true }); if (wLeaves > 0) keep.add('wind:leaves');
-    amb.bed('wind:whistle', wWhistle, { buf: wWhistle > 0 ? this.wind('whistle') : null, pos: wWhistle > 0 ? at(6) : null, nofilt: true }); if (wWhistle > 0) keep.add('wind:whistle');
-    amb.bed('wind:moan', wMoan, { buf: wMoan > 0 ? this.wind('moan') : null, pos: wMoan > 0 && PT?.reach > 0.05 ? at(10) : null, nofilt: true }); if (wMoan > 0) keep.add('wind:moan');
+    const put = (k, lv, o) => { amb.bed('wind:' + k, lv, lv > 0 ? o : {}); if (lv > 0) keep.add('wind:' + k); };
+    put('air', 0.028 * W.air * gust, { buf: W.air > 0 ? this.wind('air') : null, nofilt: true, rate: 0.9 + 0.2 * clamp(windStr), keep: W.air > 0 });   // kept through lulls and indoors: a step outside only moves its gain
+    put('howl', 0.04 * W.howl * (0.5 + 0.5 * gust), { buf: W.howl > 0 ? this.wind('howl') : null, nofilt: true, rate: 0.85 + 0.3 * clamp(windStr), pos: narrow && !e.exposed ? at(6) : null });
+    put('leaves', 0.035 * W.leaves * gust, { buf: W.leaves > 0 ? this.wind('leaves') : null, pos: s?.leafPos || null, nofilt: true });
+    put('whistle', 0.03 * W.whistle * gust, { buf: W.whistle > 0 ? this.wind('whistle') : null, pos: at(6), nofilt: true });
+    put('draught', 0.014 * W.draught * (0.6 + 0.4 * gust), { buf: W.draught > 0 ? this.wind('air') : null, pos: PT?.reach > 0.05 ? at(12) : null, nofilt: true, rate: 0.7 });
     if (this.active) {
       if (amb.ticks - (this.scanAt || -99) >= 10) { this.scanAt = amb.ticks; try { this.scan(w, e); } catch {} }
       const lvl = Math.max(1, Math.min(4, Math.ceil(rain * 4)));

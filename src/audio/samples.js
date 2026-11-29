@@ -62,6 +62,14 @@ export class SampleBank {
     return await this.A.ctx.decodeAudioData(await r.arrayBuffer());
   }
   set(name, buffers) { this.buf[name] = buffers; }
+  // every recorded one-shot at the same loudness (Leif 2026-11-29: nothing jumps): the active part's RMS to -15 dBFS, capped 0.5..2.2
+  static norm(buf) {
+    if (!buf) return 1; if (buf._shot) return buf._shot;
+    let sum = 0, n = 0; const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i += 4) { const x = d[i] * d[i]; if (x > 1e-4) { sum += x; n++; } }   // only the sounding part (above -40 dBFS)
+    const rms = n > d.length / 40 ? Math.sqrt(sum / n) : 0;
+    return (buf._shot = rms > 1e-4 ? Math.min(2.2, Math.max(0.5, 0.178 / rms)) : 1);
+  }
   has(name) {
     if (this.buf[name]?.length) return true;
     const e = this.man?.[name]; if (e) this.load(e.cat);
@@ -77,7 +85,7 @@ export class SampleBank {
   layers(v, list, o = {}) {
     for (const [n] of list) if (!this.has(n)) return false;
     const vr = 1 + (Math.random() * 2 - 1) * 0.04, vg = Math.pow(10, (Math.random() * 2 - 1) * 2 / 20);
-    for (const [n, rate, g, at = 0] of list) this.A.sample(v, v.t + at, this.pick(n), { rate: rate * vr * (o.rate || 1), g: g * vg, lp: o.lp, hp: o.hp });
+    for (const [n, rate, g, at = 0] of list) { const b = this.pick(n); this.A.sample(v, v.t + at, b, { rate: rate * vr * (o.rate || 1), g: g * vg * (this.man?.[n]?.kind === 'loop' ? 1 : SampleBank.norm(b)), lp: o.lp, hp: o.hp }); }
     return true;
   }
 }

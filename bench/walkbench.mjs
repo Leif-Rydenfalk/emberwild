@@ -15,6 +15,8 @@ const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ?
 const TICKS = !process.argv.includes('--no-ticks');
 const OLDPRIO = process.argv.includes('--old-prio');
 const CLASS = arg('class', 'desktop'), SECS = +arg('seconds', 120), JSON_OUT = process.argv.includes('--json');
+// --speed B: blocks/s (6 walk, 5.6 sprint-ish 7, creative fly 11, elytra 30-40); --straight: no turning (a flight line)
+const SPEED = +arg('speed', 6), STRAIGHT = process.argv.includes('--straight');
 const PROFILES = { desktop: null, phone: { kind: 'phone', workers: 2, lodWorkers: 1, maxSecs: 2500 } };
 const RD = { desktop: 8, m1: 8, phone: 4 }[CLASS] ?? 8;
 // m1: the 8-core rule of src/world.js (4 chunk workers); --workers N overrides any class
@@ -44,6 +46,7 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   const cap = world.workers.length * (game.mobile ? 6 : 8);
   const frames = [], sleep = (ms) => new Promise(r => setTimeout(r, ms));
   let lastHole = 0, holeN = 0, holeSec = 0;
+  const aheadCols = [];
   let maxIn = 0, walkFrames = 0, aheadOk = 0, digs = 0, fluids = 0, ticks = 0;
   const frame = () => {
     const p = game.player.pos; msgMs = 0; const t0 = performance.now();
@@ -64,10 +67,12 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   let last = Date.now(), lastDig = 0; const w0 = Date.now();
   while (Date.now() - w0 < seconds * 1000) {
     const now = Date.now(), dt = (now - last) / 1000, el = (now - w0) / 1000; last = now;
-    const yaw = -Math.PI / 2 + (el / 20) * Math.PI * 2 * 0.25, p = game.player.pos;   // a slow quarter turn per 20 s
+    const yaw = STRAIGHT ? -Math.PI / 2 : -Math.PI / 2 + (el / 20) * Math.PI * 2 * 0.25, p = game.player.pos;   // a slow quarter turn per 20 s
     game.player.yaw = yaw; const dx = -Math.sin(yaw), dz = -Math.cos(yaw);
-    game.player.vel.set(dx * 6, 0, dz * 6);
-    p.x += dx * 6 * dt; p.z += dz * 6 * dt;
+    game.player.vel.set(dx * SPEED / 20, 0, dz * SPEED / 20);   // the game's vel is blocks per tick
+    p.x += dx * SPEED * dt; p.z += dz * SPEED * dt;
+    // columns ready straight ahead (consecutive from the player): how far streaming is ahead of you
+    { let n = 0; for (let k = 1; k <= rd; k++) { if (!world.chunks.has(world.key(Math.floor((p.x + dx * 16 * k) / 16), Math.floor((p.z + dz * 16 * k) / 16)))) break; n++; } aheadCols.push(n); }
     const top = world.top(Math.floor(p.x), Math.floor(p.z)); if (top > 0) p.y = top + 1;
     if (now - lastDig > 2000) { lastDig = now; const x = Math.floor(p.x + dx * 2), z = Math.floor(p.z + dz * 2), y = world.top(x, z); if (y > 0) { world.setMany([[x, y, z, 0]]); digs++; } }
     if (TICKS) {
@@ -98,6 +103,7 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   let pinBytes = 0; for (const m of world.pinned.values()) pinBytes += typeof m === 'number' ? 8 : (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
   const s = [...frames].sort((a, b) => a - b), q = (f) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2);
   const out = { class: cls, workers: world.workers.length, rd, seconds, bootS, frames: frames.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1),
+    speed: SPEED, aheadColsP10: [...aheadCols].sort((a, b) => a - b)[Math.floor(aheadCols.length * 0.1)] ?? null, aheadColsMed: [...aheadCols].sort((a, b) => a - b)[aheadCols.length >> 1] ?? null, aheadCols0: +(aheadCols.filter(n => n === 0).length / Math.max(1, aheadCols.length)).toFixed(3),
     msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, arriveFillS: arriveS, holesPerMin: +(holeSec * 60 / Math.max(1, holeN)).toFixed(1), turnFillS: fillS, fluids, ticks, deferred: world.stats.deferred || 0, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), end: world.stats.inflight };
   await Promise.all(world.workers.map(w => w.terminate()));
   return out;
@@ -105,6 +111,6 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const r = await bench();
-  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; boot ${r.bootS} s; holes/min ${r.holesPerMin}, new place: view filled in ${r.arriveFillS} s, ${r.turnFillS} s after a 180° turn; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB; main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
+  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; at ${r.speed} b/s ready ahead median ${r.aheadColsMed} cols, p10 ${r.aheadColsP10}, at the edge ${(r.aheadCols0 * 100).toFixed(1)}%; boot ${r.bootS} s; holes/min ${r.holesPerMin}, new place: view filled in ${r.arriveFillS} s, ${r.turnFillS} s after a 180° turn; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB; main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
   process.exit(0);
 }

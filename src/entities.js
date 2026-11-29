@@ -319,7 +319,7 @@ export class Entities {
       } else if (def.ai === 'bloomer' && !AI.bloomer) {
         if (target) {
           face(dx, dz);
-          if (dist < 3) { ai.fuse++; if (ai.fuse === 1) g.audio.play('fuse'); if (ai.fuse > 30) { this.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, e.charged ? 6 : 3, true); e.dead = 1; e.health = 0; this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); continue; } }
+          if (dist < 3) { ai.fuse++; if (ai.fuse === 1) g.audio.play('fuse', e.pos); if (ai.fuse > 30) { this.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, e.charged ? 6 : 3, true); e.dead = 1; e.health = 0; this.group.remove(e.mesh); this.list.splice(this.list.indexOf(e), 1); continue; } }
           else { ai.fuse = Math.max(0, ai.fuse - 1); mx = dx; mz = dz; }
         }
         const s = 1 + Math.max(0, ai.fuse) / 60 + (ai.fuse > 0 ? Math.sin(ai.fuse) * 0.05 : 0);

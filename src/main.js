@@ -47,7 +47,7 @@ import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobi
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
-import './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages)
+import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
 import { applyNames } from './names.js';
 import * as WGNS from './worldgen.js';
 import { LORE } from './story.js';
@@ -248,10 +248,14 @@ class Game {
   }
 
   // boot / loading overlay: visible from the first byte of HTML until the spawn area has streamed in
+  // the loading screen: shown while the world is not playable (never the player floating in an empty sky); it goes
+  // only after two frames have been drawn with the ground in (the first frame compiles shaders)
   boot(msg, frac, done) {
     const el = document.getElementById('boot'); if (!el) return;
-    el.classList.toggle('done', !!done);
-    el.querySelector('.b-msg').textContent = 'loading engine...';
+    const tok = this._bootTok = (this._bootTok || 0) + 1;
+    if (done) { if (!el.classList.contains('done')) requestAnimationFrame(() => requestAnimationFrame(() => { if (this._bootTok === tok) el.classList.add('done'); })); return; }
+    el.classList.remove('done');
+    el.querySelector('.b-msg').textContent = msg || (frac != null ? 'shaping the world... ' + Math.round(Math.min(1, frac) * 100) + '%' : 'loading engine...');
   }
 
   toggleFullscreen() {
@@ -334,15 +338,12 @@ class Game {
   // Performance / Classic mode (Leif: "performance mode instead of looks mode"): Graphics Low / Performance, or
   // settings.performance. Everything extra off: no Vibrant passes, CLASSIC shader variants, plain sky, no blades,
   // few particles; and when glow is off the frame renders straight to the canvas (no composer passes at all)
-  perfMode() { const s = this.settings, q = s.quality; return s.performance === true || q === 'low' || q === 'performance' || q === 'classic'; }
+  perfMode() { return false; }   // the Performance / Classic path is gone (Leif 2026-11-29: one look); kept for older callers
   // the Vibrant render path is on with Graphics: Vibrant (?vibrant=1 / =0 overrides for testing)
   vibrantOn() {
     if (this._vibQ === undefined) { let q = null; try { q = new URLSearchParams(location.search).get('vibrant'); } catch (e) { /* no location */ } this._vibQ = q; }
     if (this._vibQ === '1') return !this.vibAutoOff; if (this._vibQ === '0') return false;
-    if (this.vibAutoOff || this.perfMode()) return false;   // switched off: Performance mode, or frames ran long this session (vibrantWatch)
-    // opt-in (?vibrant=1) until it has been seen running on Leif's M1; then back to Graphics: Vibrant
-    return this.settings.vibrantPath === true &&   // Performance mode (baseline v5) keeps it off; the Looks switch turns it on
-      (this.settings.quality ?? (this.mobile ? 'low' : 'vibrant')) === 'vibrant' && this.world.dim !== 1;
+    return false;   // the traced Vibrant path is off in the one look (too slow on the M1); ?vibrant=1 above still tests it
   }
   // Vibrant safety (lead.emberwild + Leif's M1 at 19 fps): if frames run over 20 ms for 2 s while the path is
   // on, or the optimizer reaches the lowest effects tier, the path turns off for the rest of the session
@@ -374,28 +375,19 @@ class Game {
     if (this.vibShadow) this.vibShadow.reflOn = s.reflections !== false;
     if (this.post) this.post.vignetteOn = s.vignette !== false;
     if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, { all: 4000, some: 1500, minimal: 400 }[s.particles] ?? 4000);
-    { const pm = this.perfMode();
-      this.world.setClassic?.(pm); this.sky?.setClassic?.(pm);
-      if (pm) { if (this.grass) this.grass.enabled = false; if (this.sky) this.sky.cloudStyle = 'fast'; if (this.particles) this.particles.max = Math.min(this.particles.max, 800); }
-      if (this.creatures) this.creatures.mesh.visible = !pm;
-      this._perfMode = pm; }
+    if (this.creatures) this.creatures.mesh.visible = true;
+    this._perfMode = false;   // one look: no Performance path
   }
   // render scale and effect quality: the player's settings, lowered by the adaptive optimizer (src/perf.js)
   // while frames run long. Scale never drops below 0.75 of the player's own scale.
   applyQuality() {
     const s = this.settings, q = this.perf?.quality() || { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28 };
-    // Performance mode: device pixels (DPR, capped at 1.5) and never below 0.85 of that; the optimizer sheds render
-    // distance, far-terrain range, leaves and particles first (below). Looks modes: down to half when behind.
-    const pm = this._perfMode, lvl = this.perf?.adaptOn ? (this.perf?.adaptive?.level ?? 0) : 0;
-    const dpr = pm ? Math.min(1.5, (typeof window !== 'undefined' && window.devicePixelRatio) || 1) : 1;
-    const scale = +(s.scale * dpr * Math.max(pm ? 0.85 : 0.5, q.scaleMul)).toFixed(3);
-    if (pm) {
-      const shed = Math.max(0, lvl - 1);
-      this.world.rd = Math.max(5, s.rd - shed);                                   // nearer chunks first
-      this.lod?.setRange?.([0.5, 0.5, 0.4, 0.35, 0.3, 0.25, 0.2, 0.15][Math.min(7, lvl)] * ({ max: 1, far: 0.5, medium: 0.25, near: 0.12 }[s.farViewRange] ?? 1));
-      this.world.uniforms.leafFast.value = s.leaves === 'fast' ? 1 : 0;   // leaves stay see-through under load (Leif); only the setting makes them fast
-      if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, lvl >= 4 ? 300 : 800);
-    } else this.world.rd = s.rd;
+    // one look (Leif 2026-11-29): the optimizer never touches the render scale or the render distance (nothing pops or
+    // reloads mid-play); it steps cloud quality, then the effects tier, then the glow pass (perf.js LEVELS)
+    const lvl = this.perf?.adaptOn ? (this.perf?.adaptive?.level ?? 0) : 0;
+    const scale = +(s.scale * (q.scaleMul ?? 1)).toFixed(3);
+    this.world.rd = s.rd;
+    if (this.sky) this.sky.cloudQ = Math.min(s.cloudQ ?? 2, q.cloudQ ?? 2);
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
@@ -429,6 +421,7 @@ class Game {
     if (worlds[0]) this.startWorld(worlds[0], true);
   }
   async startWorld(w, behindTitle) {
+    bootMark('start');
     this.audio.start();
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
@@ -462,7 +455,9 @@ class Game {
     this.world.modified = w.isNew ? new Map() : await Save.loadChunks(this.meta.name, imp ? inImported : null);
     this.world.pinned = w.isNew ? new Map() : await Save.loadFull(this.meta.name).catch(() => new Map()); this.world.pinWant.clear(); this.world.pinNew.clear();
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
+    bootMark('saves');
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
+    bootMark('worldInit');
     const profP = this.myProfile();   // never awaited before the world starts (a slow link must not delay the first frame)
     this.player = new Player(this);
     this.player.mode = this.meta.mode;
@@ -685,11 +680,11 @@ class Game {
       let have = 0;
       for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (w.chunks.has(w.key(cx + dx, cz + dz))) have++;
       const behind = this.ui.screen?.titleScreen;
-      if (!behind) this.boot('', have / 25);
+      if (!behind) this.boot('', (have + (w.loadedAt(p.pos.x, p.pos.z, p.pos.y) ? 1 : 0)) / 10);
       // the ground under you and the ring around it is enough; the rest streams in while you move
       if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
         if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } }   // first-use shader stalls happen here, not in play
-        p.frozen = false; this.boot('', 1, true); this.onArrive();
+        p.frozen = false; bootMark('playable'); this.boot('', 1, true); this.onArrive();
       }
       w.update(p.pos.x, p.pos.z);
       return;
@@ -831,11 +826,7 @@ class Game {
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
-    if (this._perfMode && !(this.bloom?.enabled)) {
-      // Performance: straight to the canvas; the scene shaders tonemap themselves (toneInline), three's ACES covers
-      // the built-in materials; no composer render targets, no grade pass
-      this.world.uniforms.toneInline.value = 1; this.renderer.setRenderTarget(null); this.renderer.render(this.scene, this.camera);
-    } else this.composer.render();
+    this.composer.render();   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
   }
 
   // ---------- selection / cracks / hand ----------
@@ -890,12 +881,24 @@ class Game {
     if (key !== this.handKey) {
       this.handKey = key;
       this.hand.clear();
-      let m;
-      if (!s) { m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 0.6), new THREE.MeshLambertMaterial({ color: 0xd8a27a })); m.position.set(0.5, -0.5, -0.6); m.rotation.set(0.25, -0.25, 0.1); }
-      else {
-        m = this.itemMesh(s.id, s); const d = ITEMS[s.id];
-        if (d.isBlock && m.geometry.type === 'BoxGeometry') { m.scale.setScalar(0.32); m.position.set(0.45, -0.38, -0.7); m.rotation.set(0, Math.PI / 4, 0); }
-        else { m.scale.setScalar(0.6); m.position.set(0.5, -0.35, -0.7); m.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }
+      // the rig: its origin is the wrist, lower right of the view (classic); the player's own painted arm (sleeve,
+      // bracer cuff, hand: src/mobs/art playerArm) comes up into it from off-screen, the held item sits by the fist
+      const m = new THREE.Group(); m.position.set(0.44, -0.47, -0.64);
+      const arm = playerArm(0);
+      if (arm) {
+        // the arm runs from the wrist (origin) along +y; aim +y down-right-back toward the shoulder, then roll it so
+        // the back of the hand (the model's -z face) turns toward the eye
+        const dir = new THREE.Vector3(0.58, -0.72, 0.52).normalize(), q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+        const v = new THREE.Vector3(0, 0, -1).applyQuaternion(q), c = new THREE.Vector3(0, 0, 1), dv = dir.dot(v), dc = dir.dot(c);
+        const th = Math.atan2(new THREE.Vector3().crossVectors(dir, v).dot(c), v.dot(c) - dv * dc);
+        arm.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(dir, th).multiply(q));
+        m.add(arm);
+      }
+      if (s) {
+        const it = this.itemMesh(s.id, s); const d = ITEMS[s.id];
+        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.3); it.position.set(0.02, 0.16, -0.08); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
+        else { it.scale.setScalar(0.6); it.position.set(0.04, 0.2, -0.06); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                   // a tool's handle in the grip
+        m.add(it);
       }
       this.handBase = m.position.clone(); this.handRot = m.rotation.clone();
       this.hand.add(m);
@@ -913,11 +916,12 @@ class Game {
     this.equip = Math.max(0, (this.equip || 0) - dt * 5);
     const sw = this.swing > 0 ? Math.sin((1 - this.swing / 6) * Math.PI) : 0;
     const walk = this.settings.bob ? Math.sin(p.walkDist * Math.PI) * 0.02 : 0;
+    const tt = performance.now() / 1000, sway = Math.sin(tt * 1.3) * 0.006, sway2 = Math.cos(tt * 0.9) * 0.004;   // idle: the arm breathes
     m.position.copy(this.handBase);
-    m.position.y += -this.equip * 0.4 - sw * 0.15 + Math.abs(walk);
-    m.position.x += walk - sw * 0.15;
+    m.position.y += -this.equip * 0.4 - sw * 0.15 + Math.abs(walk) + sway;
+    m.position.x += walk - sw * 0.15 + sway2;
     m.position.z += -sw * 0.2;
-    m.rotation.copy(this.handRot); m.rotation.x += -sw * 0.8;
+    m.rotation.copy(this.handRot); m.rotation.x += -sw * 0.8 + sway * 0.6; m.rotation.z += sw * 0.35 + sway2;   // a strike: down and across
     if (this.eating > 0) { m.position.y += 0.15 + Math.sin(this.eating * 1.6) * 0.03; m.position.x -= 0.25; }
     if (this.bowPull > 0) { m.position.x -= 0.3; m.position.z += Math.min(1, this.bowPull / 20) * 0.1; }
     const c = this.world.uniforms.daylight.value;

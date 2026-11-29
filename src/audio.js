@@ -37,14 +37,20 @@ export const BUDGET = 63;
 // the mix: a gain per bus (software buses on the two world nodes, so the node budget stays the same). Player
 // actions and the world are punchy, mobs a little under them, ambience and weather beds well up (Leif: the
 // ambience was far too quiet), UI dry and light. solo() in the reel measures each bus alone.
-export const BUS = { player: 1.7, sfx: 1.25, mob: 1.0, amb: 3.2, weather: 3.2, music: 1, ui: 0.85 };
-// looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-24..-20 dBFS)
-export const BED_LIFT = 3.5;
+// Leif 2026-11-29: "I want to hear everything like eating and steps and breaking and animals moving around even over
+// the howling wind, or it must be more nicely balanced": the foreground (player, world sfx, mobs) up, the beds down
+// and with less low-mid, and a gentle duck of the bed bus only while foreground sounds play (DUCK_DB; 0 disables).
+// Target levels (test/mix.test.mjs measures them per scene): foreground one-shot about -14 dBFS RMS, the sum of all
+// beds -26..-20 dBFS (storm at the top), at least 6 dB under a step or a bite in every scene.
+export const BUS = { player: 2.0, sfx: 1.45, mob: 1.3, amb: 2.2, weather: 2.0, music: 1, ui: 0.85 };
+// looping beds sit under the one-shots: lifted on top of their bus so the world is always heard (-26..-20 dBFS)
+export const BED_LIFT = 3.0;
+export const DUCK_DB = 4;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
 // a static make-up gain after the limiter (it replaced the glue compressor's loudness; 0.7 x 1.4 keeps the -1 dBFS ceiling under full scale)
 const MAKEUP = 1.4;
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
-const FIXED = 23, MUSIC_CAP = 26, BED_CAP = 56;     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
+const FIXED = 24, MUSIC_CAP = 26, BED_CAP = 56;    // FIXED: the core graph incl. the beds' low-mid cut     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -87,8 +93,9 @@ export class Audio {
       this.sfxBus = g(1); this.sfxBus.connect(this.sfxShelf);
       // close sounds (within ~4 blocks): proximity bass (+3.5 dB under 120 Hz) and less room (40 % of the reverb send)
       this.nearBus = this.mk('filter'); this.nearBus.type = 'lowshelf'; this.nearBus.frequency.value = 120; this.nearBus.gain.value = 3.5; this.nearBus.connect(this.sfxShelf);
-      this.ambShelf = this.mk('filter'); this.ambShelf.type = 'lowshelf'; this.ambShelf.frequency.value = 160; this.ambShelf.gain.value = 3; this.ambShelf.connect(this.muffle);   // ambience lower and fuller (Leif)
-      this.ambBus = g(1); this.ambBus.connect(this.ambShelf);           // ambience and weather (static: never ducked)
+      this.ambShelf = this.mk('filter'); this.ambShelf.type = 'lowshelf'; this.ambShelf.frequency.value = 140; this.ambShelf.gain.value = 2; this.ambShelf.connect(this.muffle);   // ambience with weight under 140 Hz (Leif: bassy)
+      this.ambCut = this.mk('filter'); this.ambCut.type = 'peaking'; this.ambCut.frequency.value = 320; this.ambCut.Q.value = 0.8; this.ambCut.gain.value = -3.5; this.ambCut.connect(this.ambShelf);   // less low-mid mud in the beds (Leif 2026-11-29)
+      this.ambBus = g(1); this.ambBus.connect(this.ambCut);             // ambience and weather; ducked gently under the foreground (duck())
       this.musicFade = g(1); this.musicFade.connect(this.comp);
       this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
       this.uiBus = g(1); this.uiBus.connect(this.comp);                // UI: dry and unmuffled
@@ -261,6 +268,7 @@ export class Audio {
     // the node budget holds for node voices; with the mixer a voice's samples cost no nodes (its synth parts still
     // do: take() checks them, chain included, when they are made)
     if (!mix && (this.total() + chain + 2 > CAPS[prio] - (bus === 'amb' ? 4 : 0) || (music && this.musicN + chain + 2 > MUSIC_CAP))) { this.drops++; (this.dropBy ||= {})[bus + prio] = ((this.dropBy ||= {})[bus + prio] || 0) + 1; return null; }
+    if ((bus === 'player' || bus === 'sfx' || bus === 'mob') && (!pos || d < 10) && prio >= 1) this.duck(now + 0.45);   // the beds dip under the foreground (duckTick)
     const v = { t: Math.max(now + 0.005, o.at || 0) + (o.delay || 0), g, prio, music, end: now, dest: (BUS_NODE[bus] || 'sfxBus') === 'sfxBus' && (!pos || d < 4) && this.nearBus ? this.nearBus : this[BUS_NODE[bus] || 'sfxBus'], pe: null, d, bus };
     if (mix) {
       // the node chain (panner, air, room send) only if a synth part asks for v.dest; a caller setting v.dest
@@ -603,11 +611,11 @@ export class Audio {
     if (this.game !== game) this.attach(game);
     this.lastTick = Date.now();
     if (!this.ctx) return;
-    if (this.paused) { this.paused = false; this.ambBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.5); }
+    if (this.paused) { this.paused = false; this.duckOn = null; this.ambBus.gain.setTargetAtTime(1, this.ctx.currentTime, 0.5); }
     this.lastSet = null;
     this.updateListener(game);
     this.pump();
-    this.ambience.tick(game, 0.05); this.underTick();
+    this.ambience.tick(game, 0.05); this.underTick(); this.duckTick();
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
@@ -678,9 +686,16 @@ export class Audio {
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.1);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.1);
   }
-  // no ducking anywhere (Leif: "why does the volume of sounds change when other sounds play? That's not realistic"):
-  // a fight only marks the time (the breath quickens, moods hold off); no bus or bed gain moves
+  // Leif 2026-11-26: "why does the volume of sounds change when other sounds play?" -> no sound ducks another sound.
+  // Leif 2026-11-29: "hear everything ... even over the howling wind" -> only the bed bus (wind, rain, ambience loops)
+  // dips DUCK_DB while a foreground sound plays (80 ms in, 600 ms out); one-shots never move. DUCK_DB = 0 turns it off.
   duckAmb() {}
+  duck(end) { this.duckEnd = Math.max(this.duckEnd || 0, end); }
+  duckTick() {
+    if (!this.ambBus || this.paused || !DUCK_DB) return;
+    const now = this.ctx.currentTime, on = now < (this.duckEnd || 0), target = on ? Math.pow(10, -DUCK_DB / 20) : 1;
+    if (on !== this.duckOn) { this.duckOn = on; this.ambBus.gain.setTargetAtTime(target, now, on ? 0.08 : 0.25); }
+  }
   combat() { if (this.ctx) this.duckUntil = this.ctx.currentTime + 3; }
   // the dread power's body sounds (src/magic/dread.js): kind 'heart' | 'breath', k 0..1 (horror.js)
   fear(kind, k) { return this.ctx ? this.horror.fear_(kind, k) : false; }

@@ -9,6 +9,7 @@ import { ENCHANTS, ENCH_BY_KEY, rollEnchants, enchantName, anvilCombine, grind, 
 import { price } from './trades.js';
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
+import { SERVICES } from './registry.js';   // SERVICES.playerPreview: the inventory's player model (src/mobs/art/preview.js)
 import { auraTip, imbue, enchantFieldAt, bookOffersAt } from './magic/aura.js';
 import { CATEGORIES as BOOK_KINDS, QUALITY_GLYPH, RARITY_GLYPH, readBook } from './magic/books.js';
 import { canMerge, mixInto, tailCopy } from './magic/essence.js';
@@ -16,7 +17,7 @@ import { freshTip } from './magic/freshness.js';   // similar things bundle; eac
 import { PILE_PAGE, tidyPile, pileEmpty } from './pile.js';
 import { itemRarity, itemQuality, qualitySummary, QUALITY_NAMES, RARITY_NAMES5 } from './stacking.js';
 import { itemLines } from './tiplines.js';
-import { GRAPHICS_PRESETS, GRAPHICS_ORDER, modeSettings } from './settings_baseline.js';
+import { GRAPHICS_PRESETS, GRAPHICS_ORDER } from './settings_baseline.js';
 import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
 import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
@@ -1523,13 +1524,21 @@ export class UI {
       scr.recipeBook = bk; }
     if (fxp) { scr.fxPanel = fxp.draw; fxp.draw(effectRows(p.fx, (this.fxMax ||= {}))); }
     scr.redraw = () => redraws.forEach(f => f());
+    // the player preview: the player model in the avatar box turning to follow the pointer (src/mobs/art/preview.js;
+    // loaded on demand so the mob art installs after the mob packages, not when the UI loads)
+    if (armorSec) {
+      const pv = head.querySelector('.avatar');
+      const PlayerPreview = SERVICES.playerPreview;
+      if (PlayerPreview && pv) { try { scr.preview = new PlayerPreview(pv, { seed: p.skinSeed || 0 }); } catch (err) { console.warn('player preview', err); } }
+      const tick0 = scr.tick; scr.tick = () => { tick0?.(); scr.preview?.draw(this.mx, this.my); };
+    }
     scr.quickMove = (arr, i, src = arr, si = i) => {
       const s = arr[i]; if (!s) return;
       if (src === p.inv) this.invQuickMove(arr, i, src, si, size === 2);
       else { const left = this.toInv(s); if (!left) arr[i] = null; if (src === grid) recompute(); if (src === p.armor) this.lastStats = null; }
     };
     scr.own = size === 2;   // the player's own inventory (bundle shortcuts)
-    scr.onClose = () => { for (let i = 0; i < grid.length; i++) { const s = grid[i]; grid[i] = null; this.giveBack(s); } };
+    scr.onClose = () => { scr.preview?.dispose(); scr.preview = null; for (let i = 0; i < grid.length; i++) { const s = grid[i]; grid[i] = null; this.giveBack(s); } };
   }
   inventory() { if (this.game.player.mode === 'creative') this.creativeScreen(); else this.craftingScreen(2, 'Crafting'); }
   // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
@@ -2221,12 +2230,7 @@ export class UI {
       inp.oninput = () => { s[key] = +inp.value; upd(); g.applySettings(); };
       upd(); row.append(lab, inp); box.appendChild(row);
     };
-    { // Leif: "performance mode instead of looks mode ... so he can switch back": the two-way switch, first in Video
-      const mode = () => (s.mode === 'looks' || (!s.mode && s.quality === 'vibrant') ? 'looks' : 'performance');
-      const x = $('button', 'btn mode-switch', ''), u = () => (x.innerHTML = mode() === 'looks' ? '✦ Looks <span class="dim">(switch to Performance)</span>' : '⚡ Performance <span class="dim">(switch to Looks)</span>');
-      x.onclick = () => { Object.assign(s, modeSettings(mode() === 'looks' ? 'performance' : 'looks', !!g.mobile)); if (s.mode === 'looks') g.vibAutoOff = false; g.applySettings(); g.saveSettings?.(); this.clickSfx('ui_toggle', { on: s.mode === 'looks' }); this.settings(back); };
-      u(); box.appendChild(x);
-    }
+    // (the Performance / Looks switch is gone: one look, Leif 2026-11-29; Graphics below only scales cost)
     slider('Resolution', 'scale', 0.5, 2, 0.25, v => Math.round(v * 100) + '%');
     slider('Render Distance', 'rd', 3, 16, 1, v => v + ' chunks');
     slider('FOV', 'fov', 50, 110, 1);
@@ -2269,14 +2273,12 @@ export class UI {
     tog('View Bobbing', 'bob'); tog('Clouds', 'clouds');
     // renderer options (settings baseline v3; main.js applyGraphics applies them live)
     const cyc = (label, key, vals, def, names = {}) => { const x = $('button', 'btn', ''); const cur = () => (vals.includes(s[key]) ? s[key] : def); const u = () => (x.textContent = `${label}: ${names[cur()] || cur()[0].toUpperCase() + cur().slice(1)}`); x.onclick = () => { s[key] = vals[(vals.indexOf(cur()) + 1) % vals.length]; u(); g.applySettings(); this.clickSfx?.(); }; u(); box.appendChild(x); };
-    { // quality presets: one click sets the whole renderer bundle below (each can still be changed after)
-      const Q = GRAPHICS_PRESETS;   // src/settings_baseline.js (shared with the Performance / Looks switch)
-      const names = GRAPHICS_ORDER, cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'vibrant'), x = $('button', 'btn', '');
-      const u = () => (x.textContent = `Graphics: ${cur() === 'classic' ? 'Classic (Performance)' : cur()[0].toUpperCase() + cur().slice(1)}`);
-      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); s.mode = s.quality === 'vibrant' || s.quality === 'high' ? 'looks' : 'performance'; if (s.quality === 'vibrant') g.vibAutoOff = false; /* picking Vibrant again re-arms it */ u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
+    { // graphics tiers (src/settings_baseline.js): one click sets the cost knobs below (each can still be changed after); the look never changes
+      const Q = GRAPHICS_PRESETS, names = GRAPHICS_ORDER, cur = () => (names.includes(s.quality) ? s.quality : g.mobile ? 'low' : 'high'), x = $('button', 'btn', '');
+      const u = () => (x.textContent = `Graphics: ${cur()[0].toUpperCase() + cur().slice(1)}`);
+      x.onclick = () => { s.quality = names[(names.indexOf(cur()) + 1) % names.length]; Object.assign(s, Q[s.quality]); u(); g.applySettings(); this.clickSfx?.(); if (this.screen?.rebuild) this.screen.rebuild(); }; u(); box.appendChild(x);
     }
     tog('Far View', 'farView', true); cyc('Far View Range', 'farViewRange', ['max', 'far', 'medium', 'near'], 'max');
-    cyc('Cloud Style', 'cloudStyle', ['volumetric', 'fancy', 'fast'], g.mobile ? 'fast' : 'volumetric', { fancy: 'Blocky', fast: 'Fast', volumetric: 'Volumetric' });
     tog('Fog', 'fog', true); tog('Volumetric Light', 'volumetric', true);
     tog('Grass Blades', 'grass', true); cyc('Grass Field', 'grassField', ['full', 'some', 'off'], g.mobile ? 'some' : 'full', { full: 'Full', some: 'Some', off: 'Off' }); cyc('Leaves', 'leaves', ['fancy', 'fast'], 'fancy');
     cyc('Shadows', 'shadows', ['high', 'low', 'off'], g.mobile ? 'low' : 'high'); cyc('Ambient Occlusion', 'ao', ['high', 'low', 'off'], g.mobile ? 'low' : 'high');

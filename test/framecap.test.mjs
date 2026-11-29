@@ -46,20 +46,15 @@ const feed = (a, ms, frames, workMs = 5) => { let changed = 0, t = 0; while (t <
 const AT_45 = [33.33, 16.67, 16.67];              // a GPU that holds 45 on a 60 Hz display
 const AT_30 = [33.33];                             // a hot M1: 30 fps under a 45 cap
 
-test('quality ladder: render scale and effects tier step down together, rays then bloom, floor 0.5', () => {
-  // HDR round (2026-11-27): the effects tier (contact shadows / smooth light) is as costly as pixels, so it
-  // steps down alongside the render scale instead of only after its floor; the scale floor is 0.5
-  const firstFx = LEVELS.findIndex(l => l.fx > 0);
-  assert.ok(firstFx > 0);
-  // the traced Vibrant effects step down first, before any pixels are given up
-  assert.deepEqual(LEVELS.map(l => l.vib), [...LEVELS.map(l => l.vib)].sort((a, b) => b - a));
-  assert.ok(LEVELS.findIndex(l => l.scaleMul < 1) > LEVELS.findIndex(l => l.vib < 3));
-  assert.deepEqual(LEVELS.map(l => l.scaleMul), [...LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
-  assert.ok(LEVELS.every(l => l.scaleMul >= 0.5) && LEVELS.at(-1).scaleMul === 0.5);
+test('quality ladder (one look): never the render scale, clouds first, then effects, glow last', () => {
+  // Leif 2026-11-29: "never change resolution mid-play visibly"; the ladder only trades effect cost
+  assert.ok(LEVELS.every(l => l.scaleMul === 1 && l.vib === 0));
+  assert.deepEqual(LEVELS.map(l => l.cloudQ), [...LEVELS.map(l => l.cloudQ)].sort((a, b) => b - a));
+  assert.ok(LEVELS.findIndex(l => l.cloudQ < 2) <= LEVELS.findIndex(l => l.fx > 0), 'clouds step down before the effects tier');
   assert.deepEqual(LEVELS.map(l => l.fx), [...LEVELS.map(l => l.fx)].sort((a, b) => a - b));
   const t1 = LEVELS.find(l => l.fx === 1), t2 = LEVELS.at(-1);
   assert.equal(t1.rays, 6); assert.equal(t1.bloom, true); assert.equal(t2.rays, 6); assert.equal(t2.bloom, false);
-  assert.equal(LEVELS[0].rays, 12); assert.equal(LEVELS[0].bloom, true);
+  assert.equal(LEVELS[0].rays, 12); assert.equal(LEVELS[0].bloom, true); assert.equal(LEVELS[0].cloudQ, 2);
 });
 test('a GPU holding the 45 cap stays at full quality (uneven 60 Hz cadence is not slowness)', () => {
   const a = new Adaptive(); a.setBudget(1000 / 45); feed(a, 60000, AT_45); assert.equal(a.level, 0); assert.equal(a.fx, 0);
@@ -101,26 +96,11 @@ test('changing the budget restarts the judging window', () => {
   a.setBudget(0); assert.equal(a.budget, 1000 / 60);
 });
 
-// Performance mode (Leif 2026-11-27 "the aliasing is extreme" at scale 0.5): render scale last, never below 0.85
-test('Performance ladder keeps full render scale until its last two levels and never goes below 0.85', () => {
-  assert.equal(PERF_LEVELS.length, 8);
-  assert.ok(PERF_LEVELS.slice(0, 6).every(l => l.scaleMul === 1));
-  assert.ok(PERF_LEVELS.every(l => l.scaleMul >= 0.85) && PERF_LEVELS.at(-1).scaleMul === 0.85);
-  assert.deepEqual(PERF_LEVELS.map(l => l.scaleMul), [...PERF_LEVELS.map(l => l.scaleMul)].sort((a, b) => b - a));
-  assert.ok(PERF_LEVELS.every(l => l.vib === 0));
-  // Classic+ (v0.54): the emissive glow stays through the first three levels and goes before render distance does
-  assert.deepEqual(PERF_LEVELS.map(l => l.bloom), [true, true, true, false, false, false, false, false]);
-});
-test('a GPU that cannot hold vsync in Performance mode settles at 0.85, with >= 4 s between steps (chunk reloads)', () => {
-  const a = new Adaptive({ levels: PERF_LEVELS });
-  let t = 0; const at = [];
-  while (t < 120000) { t += 20; if (a.push(20, 5)) at.push(t); }    // 50 fps against a 60 Hz budget
-  assert.equal(a.level, PERF_LEVELS.length - 1); assert.equal(PERF_LEVELS[a.level].scaleMul, 0.85);
-  for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 4000, `steps ${at[i - 1]} -> ${at[i]}`);
-});
-test('switching Looks <-> Performance starts at the top of the new ladder', () => {
-  const a = new Adaptive({ level: LEVELS.length - 1 });
-  assert.equal(a.setLevels(PERF_LEVELS), true); assert.equal(a.level, 0); assert.equal(a.max, PERF_LEVELS.length - 1);
-  assert.equal(a.setLevels(PERF_LEVELS), false);
-  const b = new Adaptive({ levels: PERF_LEVELS, level: 99 }); assert.equal(b.level, PERF_LEVELS.length - 1);
+// the Performance mode and its own ladder are gone (one look, 2026-11-29); PERF_LEVELS is the one ladder
+test('PERF_LEVELS is the one ladder', () => { assert.equal(PERF_LEVELS, LEVELS); });
+test('a new ladder starts at its top; the same ladder again is a no-op', () => {
+  const other = LEVELS.slice(0, 3), a = new Adaptive({ level: LEVELS.length - 1 });
+  assert.equal(a.setLevels(other), true); assert.equal(a.level, 0); assert.equal(a.max, other.length - 1);
+  assert.equal(a.setLevels(other), false);
+  const b = new Adaptive({ levels: other, level: 99 }); assert.equal(b.level, other.length - 1);
 });

@@ -338,6 +338,8 @@ export const MOB_VOICES = {
 // pitch and darkness follow the mob's size in the engine; the formant synthesis only plays until they load
 const R_ = (s, o = {}) => ({ s, ...o });
 export const MOB_SAMPLES = {
+  // the night swooper, the rift's wisp and the dusk bat (other lanes' mobs, 2026-11-29): a screech, a ghost's breath, a small screech
+  hushwing: R_('mob_screech', { rate: 0.9, attack: 'mob_hiss' }), rift_wisp: R_('mob_ghost', { rate: 1.2 }), duskbat: R_('mob_screech', { rate: 1.3 }),
   woolback: 'sheep', lowhorn: 'town_cow', cluckling: 'town_chicken', snoutling: 'town_pig', dunrunner: 'town_horse', longear: R_('town_horse', { rate: 0.8 }), muleling: R_('town_horse', { rate: 0.88 }),
   greymaw: R_('wolf', { attack: 'mob_growl' }), barn_owl: 'owl', songbird: 'bird', wild_boar: 'town_pig', cinder_boar: R_('town_pig', { rate: 0.8, attack: 'mob_growl' }), ember_haggler: R_('mob_grunt', { rate: 0.9 }),
   craghorn: 'mob_goat', packhorn: R_('mob_goat', { rate: 0.8 }), fallow_deer: R_('mob_goat', { rate: 1.15 }), burrowkit: 'mob_squeak', mireling: R_('mob_squeak', { rate: 0.8 }),
@@ -349,7 +351,7 @@ export const MOB_SAMPLES = {
   bone_archer: R_('dig_wood', { rate: 1.9, burst: 5, gap: 0.05 }), frost_archer: R_('dig_wood', { rate: 2.1, burst: 5, gap: 0.05 }), bog_archer: R_('dig_wood', { rate: 1.6, burst: 5, gap: 0.06, lp: 2500 }),
   cinder_skeleton: R_('dig_wood', { rate: 1.5, burst: 6, gap: 0.05 }), bone_rider: R_('dig_wood', { rate: 1.4, burst: 7, gap: 0.05 }),
   crawler: R_('mob_hiss', { attack: 'mob_chitter' }), vein_crawler: R_('mob_hiss', { rate: 0.85, attack: 'mob_chitter' }), glow_crawler: R_('mob_chitter', { rate: 1.1 }), stone_mite: R_('mob_chitter', { rate: 1.4 }), burrower: R_('mob_chitter', { rate: 0.9 }),
-  bloomer: R_('mob_hiss', { rate: 1.3, lp: 4000 }), cinder_imp: R_('mob_screech', { rate: 1.2 }), rift_wisp: R_('mob_screech', { rate: 1.4, lp: 5000 }), hushwing: R_('mob_screech', { rate: 0.8 }), duskbat: R_('mob_squeak', { rate: 1.7 }),
+  bloomer: R_('step_leaves', { rate: 0.8, burst: 2, gap: 0.09, lp: 5000 }),   // a plant: it rustles; the hiss is the fuse alone (classic: silent but for steps) cinder_imp: R_('mob_screech', { rate: 1.2 }), rift_wisp: R_('mob_screech', { rate: 1.4, lp: 5000 }), hushwing: R_('mob_screech', { rate: 0.8 }), duskbat: R_('mob_squeak', { rate: 1.7 }),
   magma_blob: R_('slime', { rate: 0.7 }), magma_blob_m: R_('slime', { rate: 1 }), magma_blob_s: R_('slime', { rate: 1.3 }), gel_cube_s: R_('slime', { rate: 1.3 }), gel_cube_m: 'slime', gel_cube_l: R_('slime', { rate: 0.65 }),
   voidling: 'mob_ghost', hollow_warden: R_('mob_roar', { rate: 0.7 }), ashen_triad: R_('mob_roar', { rate: 0.85, burst: 3, gap: 0.12 }), listener: R_('mob_growl', { rate: 0.6, attack: 'mob_roar' }),
   ironhorn: R_('mob_roar', { rate: 0.8, attack: 'mob_roar' }), frostbear: R_('mob_growl', { rate: 0.75, attack: 'mob_roar' }), deep_stalker: R_('mob_growl', { rate: 0.65, attack: 'mob_roar' }),

@@ -75,7 +75,11 @@ export function animate(e, m, t, g, alpha = 1) {
   const W0 = (e.w || e.def?.w || 0.6) * (e.h || e.def?.h || 1), S0 = (sp.scale || 1) * (e.ind?.size || 1), weight = W0 * S0 * S0;
   const armour = sp.armourSound || AMBIENT_STYLE.armour[e.type];
   // approaching hostiles groan, breathe and rattle (src/audio.js mob(): the recorded or formant voice of the type)
-  if (near && e.def?.hostile && g.audio?.mob) {
+  // the creeper's fuse (e.ai.fuse counts up while it swells): a clear hiss from where it stands, kept up until it goes off
+  const fuse = e.ai?.fuse || 0;
+  if (fuse > 0 && near && g.audio?.sfx) { if (!U.fuse || t - (U.fuseT || 0) > 1.05) { U.fuseT = t; if (U.fuse) g.audio.sfx('fuse', { pos: { x: e.pos.x, y: e.pos.y + 0.9, z: e.pos.z } }); } }
+  U.fuse = fuse;
+  if (near && e.def?.hostile && g.audio?.mob && !sp.quiet) {
     const closing = U.pd !== undefined && pd < U.pd - 0.01;
     U.voiceT = (U.voiceT ?? (1 + Math.random() * 2)) - dt;
     if (U.voiceT <= 0 && (closing || pd < 6) && U.spd > 0.3) { U.voiceT = (2.5 + Math.random() * 3) * (1 - 0.4 * ek); g.audio.mob(e.type, 'idle', pd); }

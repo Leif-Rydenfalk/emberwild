@@ -171,7 +171,7 @@ AI.creeper = (E, e, c) => {
   if (cat) { ai.fuse = 0; scale(e, 1); const dx = e.pos.x - cat.pos.x, dz = e.pos.z - cat.pos.z, l = Math.hypot(dx, dz) || 1; return go(c, e, e.pos.x + dx / l * 8, e.pos.y, e.pos.z + dz / l * 8, 1.2); }   // classic AvoidEntityGoal(cat, 6, 1.0, 1.2)
   const t = targetFor(c, e, BRAIN.follow.creeper);
   if (t === 'seen' && c.dist < C.swell || (ai.fuse > 0 && (c.dist < C.cancel || has(e, 'frenzied')) && t === 'seen')) {
-    if (!ai.fuse) g.audio?.play?.('fuse');
+    if (!ai.fuse) g.audio?.play?.('fuse', e.pos);   // positional: you hear which way it hisses from
     ai.fuse = (ai.fuse || 0) + 1; scale(e, 1 + ai.fuse / 60 + Math.sin(ai.fuse) * 0.05);
     if (ai.fuse >= C.fuse) { E.explode(e.pos.x, e.pos.y + 0.8, e.pos.z, e.charged ? 6 : 3, true); e.dead = 1; e.health = 0; E.remove?.(e); }
     lookAt(e, g.player.pos.x, g.player.pos.z); return stay(e);

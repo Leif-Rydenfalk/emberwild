@@ -328,7 +328,7 @@ export const SAMPLED = {
     : L([[{ crunchy: 'eat_crunch', soft: 'eat_soft', meat: 'eat_meat', soup: 'eat_slurp' }[o.food] || 'eat_crunch', 0.92, 1], ['hit', 0.5, 0.3]], 0.24, { lp: 5500 }),
   gulp: () => L([['drink_gulp', 0.86, 1], ['eat_swallow', 0.7, 0.4, 0.05]], 0.24, { lp: 5000 }),
   burp: () => L([['eat_swallow', 0.85, 1]], 0.18),
-  fuse: () => L([['fx_fuse', 1, 1]], 0.18),
+  fuse: () => L([['fx_fuse', 1, 1]], 0.46, { maxD: 28 }),   // Leif: the creeper's hiss must be clear and positional
   ghast_charge: () => L([['whoosh', 0.55, 0.9], ['wolf', 1.7, 0.5, 0.15], ['hit_heavy', 0.45, 0.8, 0.8]], 0.3),
   shoot: () => L([['whoosh', 0.8, 1], ['creak', 0.6, 0.35], ['hit_heavy', 0.5, 0.35]], 0.28),   // a bassy twang: the release, the bow wood, a low body
   boss: () => L([['fx_horn', 0.7, 1]], 0.3, { maxD: 200 }),

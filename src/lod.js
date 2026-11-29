@@ -170,8 +170,15 @@ export class Lod {
   }
   // the imported world's summary (src/mcimport/blend.js importSource) so far terrain blends into it like near terrain
   importedMeta() { const m = this.game.meta?.imported; return m ? { cols: m.cols, edges: m.edges || [], coarse: m.coarse || null } : null; }
-  // Options: Far View range ('max' 1, 'far' 0.5, 'medium' 0.25 of the full range); retiles on change
-  setRange(mul = 1) { const r = Math.max(2048, Math.round(this.baseRange * mul)); if (r !== RANGE) { RANGE = r; this.reset?.(); } }
+  // Options: Far View range ('max' 1, 'far' 0.5, 'medium' 0.25 of the full range); perf.js's adaptive level also
+  // calls this under load. A range change never drops a tile (Leif 2026-11-29: "obviously reloading and flickering"):
+  // the next select() keeps every built tile inside the new range and only plans the ring that changed; changes
+  // under 15 % are ignored (hysteresis against the adaptive level flapping)
+  setRange(mul = 1) {
+    const r = Math.max(2048, Math.min(ROOT, Math.round(this.baseRange * mul)));
+    if (r === RANGE || Math.abs(r - RANGE) < RANGE * 0.15) return;
+    RANGE = r; this.resend = true; this.dirty = true;
+  }
   release(t) { if (t.layer >= 0 && t.layer !== this.PH) this.free.push(t.layer); t.layer = -1; t.ready = false; }
 
   // call every frame after main.js has set the fog uniforms; ok = not underwater / in lava / blinded
@@ -183,8 +190,13 @@ export class Lod {
     if (w.gen !== this.wgen || g.seed !== this.seed) this.reset();
     this.frame++;
     const u = w.uniforms;
-    u.fogNear.value = 0; u.fogFar.value = RANGE;
-    const far = RANGE * 1.5;
+    // the working range eases toward RANGE (~1 s): fog, camera far plane and the tile selection move together, so a
+    // range change (options, adaptive level) slides the horizon instead of snapping it
+    const nowMs = performance.now(), dtR = Math.min(0.1, (nowMs - (this.rangeT || nowMs)) / 1000); this.rangeT = nowMs;
+    if (!this.range || Math.abs(this.range - RANGE) < 8) this.range = RANGE; else this.range += (RANGE - this.range) * Math.min(1, dtR * 2.5);
+    const R = Math.round(this.range);
+    u.fogNear.value = 0; u.fogFar.value = R;
+    const far = R * 1.5;
     if (cam.far !== far) { cam.far = far; cam.updateProjectionMatrix(); }
     const P = this.uniforms.lodProj.value.copy(cam.projectionMatrix), e = P.elements, n0 = 2;
     e[10] = -(far + n0) / (far - n0); e[14] = -2 * far * n0 / (far - n0);
@@ -201,7 +213,7 @@ export class Lod {
       if (!pauseStruct) this.resend = true;                    // streaming calmed: queue the structure jobs now
     }
     if (this.structMore && !pauseStruct && this.frame % 120 === 0) { this.structMore = false; this.resend = true; }
-    if (!ls || Math.abs(px - ls[0]) > MIN / 4 || Math.abs(pz - ls[1]) > MIN / 4 || this.resend) { this.select(px, pz); this.resend = false; }
+    if (!ls || Math.abs(px - ls[0]) > MIN / 4 || Math.abs(pz - ls[1]) > MIN / 4 || this.resend || Math.abs(R - (this.selR || 0)) > 256) { this.select(px, pz, R); this.resend = false; }
     this.receive(t0);
     const nowS = performance.now() / 1000;
     this.uniforms.lodTime.value = nowS;
@@ -215,7 +227,9 @@ export class Lod {
     if (this.dirty) { const prev = this.picked; this.picked = this.pickTiles(); this.dirty = false; this.transitions(prev, nowS); this.structDirty = true; }
     // far entities (empire patrols, camps, musters): refreshed once a second, drawn with the structure boxes
     if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
-    if (this.structDirty) { this.structDirty = false; this.fillStructs(px, pz, nowS); }
+    // the structure instance buffer (up to 40k boxes, ~2 MB) is refilled at most 5x a second: a box set appearing up to
+    // 200 ms into its tile's 500 ms fade is invisible, a refill on every arriving tile was a stutter
+    if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
   }
@@ -256,13 +270,13 @@ export class Lod {
   }
 
   // quadtree around the player: desired leaves + their ancestors (ancestors are the fallback while leaves build)
-  select(px, pz) {
-    this.lastSel = [px, pz]; this.sel = (this.sel || 0) + 1;
+  select(px, pz, R = RANGE) {
+    this.lastSel = [px, pz]; this.selR = R; this.sel = (this.sel || 0) + 1;
     const nodes = [];
     const dist = (x, z, s) => Math.hypot(Math.max(x - px, 0, px - x - s), Math.max(z - pz, 0, pz - z - s));
     const walk = (x, z, s) => {
       const d = dist(x, z, s);
-      if (d > RANGE) return null;
+      if (d > R) return null;
       const node = { x, z, s, d, kids: null };
       nodes.push(node);
       if (s > MIN && d < s * SPLIT(s)) {
@@ -272,8 +286,8 @@ export class Lod {
       return node;
     };
     const roots = [];
-    for (let z = Math.floor((pz - RANGE) / ROOT); z <= Math.floor((pz + RANGE) / ROOT); z++)
-      for (let x = Math.floor((px - RANGE) / ROOT); x <= Math.floor((px + RANGE) / ROOT); x++) { const r = walk(x * ROOT, z * ROOT, ROOT); if (r) roots.push(r); }
+    for (let z = Math.floor((pz - R) / ROOT); z <= Math.floor((pz + R) / ROOT); z++)
+      for (let x = Math.floor((px - R) / ROOT); x <= Math.floor((px + R) / ROOT); x++) { const r = walk(x * ROOT, z * ROOT, ROOT); if (r) roots.push(r); }
     this.roots = roots;
     // jobs: biggest on screen first (distance / size, from where the player will be in ~2 s); tiles under loaded voxels last
     const qx = px + (this.vel?.[0] || 0) * 2, qz = pz + (this.vel?.[1] || 0) * 2;
@@ -337,7 +351,7 @@ export class Lod {
     }
     let made = 0;
     const T4 = T * T * 4;
-    while (this.inbox.length && made < 6 && performance.now() - t0 < 1.5) {
+    while (this.inbox.length && made < 4 && performance.now() - t0 < 1.2) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
       const t = this.tiles.get(m.key);
@@ -366,9 +380,10 @@ export class Lod {
       if (!m.preview && t.roads) { this.tintRoads(nl, t.roads); t.roads = null; }
       this.hmap.addLayerUpdate(nl); this.hmap.needsUpdate = true;
       const now = performance.now() / 1000;
+      made++;                                           // one layer upload (72 KB) per unit of the per-frame budget, swaps included
       if (swap) {
         if (nl !== t.layer) { this.fadingOut.push({ t: Object.assign({}, t, { boxes: null }), since: now, freeLayer: t.layer }); t.fadeIn = now; }
-      } else { this.stats.pending = Math.max(0, this.stats.pending - 1); made++; }
+      } else this.stats.pending = Math.max(0, this.stats.pending - 1);
       t.layer = nl; t.minY = m.minY; t.maxY = m.maxY; t.ready = true; t.preview = !!m.preview;
       if (m.preview) { this.stats.previews++; if (this.stats.tPreview === null) this.stats.tPreview = Math.round(performance.now() - (this.t0 || 0)); }
       else { this.stats.built++; if (m.cached) this.stats.cached++; else this.stats.buildMs = this.stats.buildMs * 0.9 + m.ms * 0.1; }

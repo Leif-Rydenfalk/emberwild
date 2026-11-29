@@ -123,7 +123,7 @@ crawler('vein_crawler', { scale: 0.7, looks: [{ c: '#1a3a4a', eye: '#40f0ff', le
 
 // ---------- the bloomer: a walking flower bud on root legs (bursts when close) ----------
 def('bloomer', {
-  variants: 3,
+  variants: 3, quiet: true,   // the creeper role: no voice while it closes in; the fuse hiss (anim.js) is the warning
   look: v => [{ leaf: '#4a8a3a', bud: '#5a9a3a', petal: '#d8405a', tip: '#ff8aa0' }, { leaf: '#6a7a2a', bud: '#7a8a3a', petal: '#e0b030', tip: '#fff090' }, { leaf: '#3a6a4a', bud: '#4a6a5a', petal: '#8a4ac8', tip: '#d0a0ff' }][v],
   parts(L) {
     const stalk = P({ c: L.leaf, kind: 'bark', stripes: { c: shade(hex(L.leaf), 0.75), every: 3, w: 1 } });

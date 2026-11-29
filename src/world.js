@@ -86,11 +86,6 @@ void main() {
 #endif
 }`;
 const FRAG = `
-#ifdef CLASSIC
-#define CLASSIC_OFF false   // Performance / Classic: the costly effects are compiled out
-#else
-#define CLASSIC_OFF true
-#endif
 const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
@@ -107,15 +102,8 @@ uniform float uw;   // 0..1 camera under water: the diffuse daylight that fills 
 // quality from the adaptive optimizer (0 phone/low: no contact shadows, stepped light; 1 high; 2 ultra)
 uniform vec3 keyDir, keyRad, skyTop, skyHor;
 uniform float tier;
-// Classic+ (Performance path, sky.js feed): cq = the cheap-lighting tier 0 phone / 1 M1 default / 2 high (texel-smooth
-// sky + block light, 4/8-step contact shadow, cloud shadows); stormHere = the storm front over the camera, so cloud
-// shadows skip the per-pixel front noise. QT = whichever tier gate this compile uses.
-uniform float cq, stormHere;
-#ifdef CLASSIC
-#define QT cq
-#else
+uniform float snowK;   // 0..1 the camera is in a cold biome (sky.js feed): snow gets its soft wrap light, blue shade and sparkle
 #define QT tier
-#endif
 uniform sampler2D cmask; uniform float cdrift, ccover, cy, cshadow;
 ${CLOUD_FIELD}
 ${EVIL_GLSL}
@@ -386,7 +374,7 @@ void main() {
       }
     }
     uv = atlasUV(tile, f);
-#if !defined(MOBILE) && !defined(CLASSIC)
+#ifndef MOBILE
     // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
     // tile), so faces catch the light at grazing angles; near terrain on the high tiers only
     if (tier > 0.5 && vFog < 48.0) {
@@ -548,11 +536,7 @@ void main() {
   if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
-#ifdef CLASSIC
-  bool vibL = false;   // Performance / Classic: no traced lights compiled in
-#else
   bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);
-#endif   // traced lights (low-res pass): opaque surfaces within 40 blocks
   vec3 traced = vec3(0.0); bool anyL = false;
   if (heldLight.w > 0.0) {
     float hd = distance(pT, heldLight.xyz), h = clamp(1.0 - hd / heldLight.w, 0.0, 1.0);
@@ -584,22 +568,12 @@ void main() {
   float kd = (an > 0.5 && an < 1.5) ? 0.6 : max(dot(Nl, keyDir), 0.0);   // swaying plants: soft wrap light
   float sunVis = smoothstep(0.8, 1.0, skyL) * contact;                   // open sky = in the sun; covered = shade
   // Vibrant: real shadows from the voxel ray march within the volume (64 blocks); the sky-light mask beyond
-#ifdef CLASSIC
-  bool vib = false;
-#else
   bool vib = vibOn > 0.5 && vFog < 60.0;
-#endif
   if (vib) sunVis = mix(vibShadow(vFog), sunVis, smoothstep(48.0, 60.0, vFog)) * smoothstep(0.05, 0.35, skyL);
   // cloud shadows drifting over the land: the cloud cell above this point along the sun, hard pixel edges
   if (cshadow > 0.0 && QT > 0.5 && vFog < 160.0 && keyDir.y > 0.05 && vWorld.y < cy && !(an > 1.5 && an < 2.5)) {   // high tiers, near only   // not on water (cost at sea)
     vec2 cp = vWorld.xz + keyDir.xz / keyDir.y * (cy - vWorld.y);
-    vec2 cc = floor(vec2(cp.x + cdrift, cp.y) / 12.0);
-#ifdef CLASSIC
-    float ccv = ccover - stormHere * 0.42;   // Classic+: the front over the camera (sky.js), no per-pixel front noise
-#else
-    float ccv = ccover - stormAt(vec2((cc.x + 0.5) * 12.0 - cdrift, (cc.y + 0.5) * 12.0)) * 0.42;   // the live field (sky.js CLOUD_FIELD)
-#endif
-    if (cellDensity(cmask, cc) > ccv) sunVis *= 1.0 - cshadow;
+    sunVis *= 1.0 - cshadow * cloudCover(cp, ccover);   // the live weather field (sky.js CLOUD_FIELD): soft-edged shadows of the volumetric deck
   }
 #ifdef LV
   if ((flags & 8) != 0 && !vib) sunVis = smoothstep(0.35, 1.0, skyL);   // leaves: sun filters through the canopy, no solid shadow
@@ -611,7 +585,13 @@ void main() {
   // Vibrant GI: inside the probe window the classic light grid is gone from the picture: ambient = the probes'
   // irradiance (sky, sun bounce, emitters' bounce, multi-bounce), direct = the sun (voxel shadows) and the traced
   // lights (every light block within ~24 blocks, shadowed); the grid stays for gameplay only
-  vec3 ambL = skyLight * skyV * sh * giM;
+  // snow (Leif 2026-11-29: "better snow"): bright, unsaturated surfaces in cold biomes read as snow - soft wrap lighting
+  // (drifts never go flat black on the shade side), a cool blue cast in the shade, and sparkle on the sunlit tops below
+  float snowy = 0.0;
+  { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)), sat0 = max(t.rgb.r, max(t.rgb.g, t.rgb.b)) - min(t.rgb.r, min(t.rgb.g, t.rgb.b));
+    snowy = snowK * smoothstep(0.62, 0.8, lum) * (1.0 - smoothstep(0.05, 0.14, sat0)) * (an < 0.5 || an > 2.5 ? 1.0 : 0.0); }
+  if (snowy > 0.001) { kd = mix(kd, 0.45 + 0.55 * max(dot(Nl, keyDir), 0.0), snowy * 0.7); }
+  vec3 ambL = skyLight * skyV * sh * giM * mix(vec3(1.0), vec3(0.86, 0.93, 1.12), snowy);
   vec3 pw = abs(pT - (probeMin + vec3(16.0, 8.0, 16.0)) * 2.0);
   float gIn = probeOn > 0.5 && vib ? (1.0 - smoothstep(24.0, 30.0, max(pw.x, pw.z))) * (1.0 - smoothstep(10.0, 14.0, pw.y)) : 0.0;
   if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
@@ -631,6 +611,11 @@ void main() {
   // evil zones (sky.js EVIL_GLSL): the ground goes dark, cold and drained; holy ground warms a little
   { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) { vec3 alb = t.rgb; evilShade(ev, alb, light); t.rgb = alb; } }
   vec3 c = t.rgb * light;
+  if (snowy > 0.001 && Nf.y > 0.5 && sunVis > 0.2) {   // snow sparkle: a few texels glint toward the sun, twinkling with the step
+    vec3 Rv = reflect(normalize(vWorld - cameraPosition), Nf); float sp = pow(max(dot(Rv, keyDir), 0.0), 18.0);
+    vec3 tp = floor(vWorld * 16.0); float tw = fract(sin(dot(tp, vec3(12.9898, 78.233, 37.719)) + floor(time * 2.0 + fract(dot(tp, vec3(0.31, 0.17, 0.23))) * 2.0)) * 43758.5453);
+    c += keyRad * sunVis * snowy * (step(0.975, tw) * (0.6 + 2.4 * sp) + sp * 0.12);
+  }
   if (puddle > 0.0) {
     vec3 Vd = normalize(vWorld - cameraPosition), Rr = reflect(Vd, vec3(0.0, 1.0, 0.0));
     float fr = 0.04 + 0.96 * pow(1.0 - max(-Vd.y, 0.0), 5.0);
@@ -639,7 +624,7 @@ void main() {
     c = mix(c, skyAtW(Rr), fr * puddle * 0.8) + vec3(ring * 0.15) * skyLight;
   }
 #ifdef LV
-#if !defined(MOBILE) && !defined(CLASSIC)
+#ifndef MOBILE
   // leaves: sunlight through the canopy when looking toward the sun
   if ((flags & 8) != 0) {
     float back = pow(max(dot(normalize(vP0 - cameraPosition), keyDir), 0.0), 6.0) * skyL;
@@ -686,14 +671,14 @@ void main() {
     vec2 flow = slope > 0.0 ? normalize(Nu.xz + vec2(1e-4)) * 1.6 : vec2(0.0);
     // roughness: open deep sea is rough (big wind waves), a shallow pond or a river edge calm
     float rough = clamp(vWater.x * 1.3, 0.0, 1.0) * smoothstep(0.03, 0.4, vWater.y) * (0.45 + 0.55 * windStr);
-    vec2 sl = CLASSIC_OFF ? waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope) : vec2(0.0);   // Classic: flat (no taps)
+    vec2 sl = waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
     // the wave slope shades the surface itself a little (crests toward the sun brighten, troughs darken), which reads as
     // the refracted floor wobbling under the waves without a scene copy
     c *= 1.0 + dot(wv0.xz, keyDir.xz) * 0.35 * sunVis + (wv0.y - 1.0) * 1.2;
-    if (CLASSIC_OFF && (vWater.x < 0.35 || slope > 0.0)) {
+    if ((vWater.x < 0.35 || slope > 0.0)) {
       // shore foam: lines rolling in toward the beach over the wave field, a wet white line at the sand; whitewater
       // where the surface slopes (rapids, falls); all lit like a white surface
       vec2 fp = vWorld.xz + sl * 3.0;
@@ -708,11 +693,11 @@ void main() {
     if (cameraPosition.y > vWorld.y) {
       // from above: Fresnel reflection of the dome and a sun glint path whose width follows the roughness
       // (open sea: a broad glittering path, a pond: a sharp dot); Classic keeps a flat-normal sky Fresnel only
-      vec3 nR = CLASSIC_OFF ? wn : Nu;
+      vec3 nR = wn;
       vec3 R = reflect(Vd, nR); R.y = abs(R.y);   // waves never mirror below the horizon
       float fr = 0.02 + 0.98 * pow(1.0 - max(dot(-Vd, nR), 0.0), 5.0);
       vec3 refl = skyAtW(R) * mix(0.12, 1.0, skyV);
-      if (CLASSIC_OFF && reflOn > 0.5) {
+      if (reflOn > 0.5) {
         vec3 H = normalize(keyDir - Vd);
         float spec = pow(max(dot(wn, H), 0.0), mix(900.0, 140.0, rough)) * mix(45.0, 12.0, rough);
         refl += keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
@@ -860,8 +845,9 @@ export class World {
       keyDir: { value: new THREE.Vector3(0, 1, 0) }, keyRad: { value: new THREE.Color(1.9, 1.7, 1.4) }, skyTop: { value: new THREE.Color() }, skyHor: { value: new THREE.Color() },
       tier: { value: 2 }, exposure: { value: 0.42 }, toneInline: { value: 0 }, grassR: { value: 0 }, vibOn: { value: 0 }, giOn: { value: 1 }, shadowK: { value: 0.5 }, shadowTex: { value: null }, giTex: { value: null }, lightTex: { value: null }, lightOn: { value: 0 }, reflTex: { value: null }, reflOnV: { value: 0 }, vox: { value: null }, volMin: { value: new THREE.Vector3() }, pLights: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightCol: { value: Array.from({ length: 32 }, () => new THREE.Vector4()) }, pLightN: { value: 0 }, probeTex: { value: null }, probeMin: { value: new THREE.Vector3() }, probeOn: { value: 0 }, shadowSize: { value: new THREE.Vector2(1, 1) }, windDir: { value: new THREE.Vector2(0.8, 0.6) }, windStr: { value: 0.6 },
       waterN: { value: (() => { const t = makeWaterNormals(); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t; })() }, hfog: { value: 0.0025 }, hfogH: { value: 35 }, fogSky: { value: 1 }, wet: { value: 0 }, aoK: { value: 1 }, reflOn: { value: 1 }, leafFast: { value: 0 }, fogK: { value: 1 }, scatterK: { value: 1 }, cmask: { value: null }, windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 }, cdrift: { value: 0 }, ccover: { value: 0.6 }, cy: { value: 330 }, cshadow: { value: 0 },   // cloud shadows (sky.js feed); HDR (sky.js feed / adapt, main.js); waterN linear: smooth waves (water builder)
-      cq: { value: 1 }, stormHere: { value: 0 },   // Classic+ lighting tier and the storm front over the camera (sky.js feed)
       evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
+      wmapA: { value: null }, wmapB: { value: null }, wphase: { value: 0 }, wspan: { value: 3072 },   // the weather field (sky.js feed): cloud shadows
+      snowK: { value: 0 },   // cold biome around the camera (sky.js feed): snow shading
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
@@ -916,11 +902,6 @@ export class World {
   setBrightness(v) { this.uniforms.bright.value = Math.max(0, Math.min(1, +v || 0)); }
   static BRIGHTNESS = [['Moody', 0], ['Dim', 0.3], ['Normal', 0.55], ['Bright', 1]];
   setAtlas(tex) { this.uniforms.atlas.value = tex; this.buildTileInfo(); }
-  // Performance / Classic path: the chunk materials recompile without the costly effects (CLASSIC define)
-  setClassic(on) {
-    if (this._classic === !!on) return; this._classic = !!on;
-    for (const m of Object.values(this.mats)) { m.defines = Object.assign({}, m.defines); if (on) m.defines.CLASSIC = ''; else delete m.defines.CLASSIC; m.needsUpdate = true; }
-  }
   // depth-only twin of the chunk material (Vibrant shadow prepass): the same vertex sway and alpha cutouts
   depthMaterial() {
     return this._depthMat ||= new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG,
@@ -1200,6 +1181,24 @@ export class World {
     const h = this.holes();
     if (h && !this._holeSince) this._holeSince = now;
     else if (!h && this._holeSince) { const ms = now - this._holeSince; this._holeSince = 0; this.stats.fillMs = Math.round(ms); this.stats.fillMax = Math.max(this.stats.fillMax || 0, Math.round(ms)); }
+  }
+  // why the world is not playable yet (perf.js stuck-boot watchdog): the first stage that has not happened
+  bootReason() {
+    const now = performance.now(), b = this.stats.boot || [], p = this.game.player?.pos;
+    if (!this._initMsg) return 'world.init never called (start of the world did not get that far)';
+    const bad = [];
+    this.workers.forEach((w, i) => {
+      const r = b[i];
+      if (!r) bad.push(`w${i}: no boot message (worker script did not load)`);
+      else if (r.init == null) bad.push(`w${i}: modules at ${r.modules} ms but no init`);
+      else if (r.core == null) bad.push(`w${i}: wasm core not ready`);
+      else if (now - (w._heard || 0) > 15000) bad.push(`w${i}: silent ${Math.round((now - w._heard) / 1000)} s`);
+    });
+    let have = 0, data = 0, meshed = 0;
+    if (p) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = this.cols.get(this.key((Math.floor(p.x) >> 4) + dx, (Math.floor(p.z) >> 4) + dz)); if (c?.ready) have++; if (c?.gotData) data++; if (c?.jobs) meshed++; }
+    let age = 0; for (const o of this.out.values()) age = Math.max(age, now - o.t);
+    const st = `ring ${have}/9 ready, ${data}/9 with data, ${meshed} with jobs out; jobs sent ${this._jid}, in flight ${this.stats.inflight} (oldest ${Math.round(age / 1000)} s), inbox ${this.inbox.length}, swapQ ${this.swapQ.size}, under the player ${p ? this.loadedAt(p.x, p.z, p.y) : '?'}`;
+    return (bad.length ? bad.join('; ') + '; ' : '') + st + (this.stats.expired ? `, ${this.stats.expired} jobs expired` : '') + (this.stats.respawns ? `, ${this.stats.respawns} workers replaced` : '');
   }
   // engine stats for the perf sample (src/perf.js): main-side map sizes and the workers' last 'wstat'
   perfSample() {
@@ -1737,7 +1736,12 @@ export class World {
     const d = Math.sqrt(d2), cos = d ? (dx * fx + dz * fz) / d : 1;
     if (this.viewFirst === false) { const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az); return Math.min(d2, ahead) + (vis ? 0 : 24) - (ready ? 0 : 2) - Math.max(0, Math.min(3, dx * fx + dz * fz)); }   // v0.51 order (A/B: ?viewfirst=0)
     if (d2 <= 4.5) return d2 - 8;                                   // the ground around you, any side
-    const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), base = Math.min(d2, ahead) - (ready ? 0 : 1);
+    const ahead = (dx - ax) * (dx - ax) + (dz - az) * (dz - az), base0 = Math.min(d2, ahead) - (ready ? 0 : 1);
+    // moving fast (sprint, flying, elytra): streaming cannot fill the whole ring in time, so what lies along the way
+    // comes first and the sides and back wait (up to 3x their cost at 16+ b/s); the movement direction, not the camera
+    const sp = this._speed || 0, mv = this._mv;
+    const mcos = sp > 2 && mv && d2 > 0 ? (dx * mv[0] + dz * mv[1]) / Math.sqrt(d2) : 1;
+    const base = base0 * (1 + Math.min(2, sp / 8) * (1 - mcos) * 0.5);
     if (vis) return base * (1.15 - 0.15 * cos);
     // off screen: a cost that grows with how far it is outside the view (radians past the frustum's half width), so a
     // near column just past the edge (shown by the next small turn or step) still beats far in-view ones, and behind
@@ -1771,8 +1775,12 @@ export class World {
     const cand = [];
     // predictive streaming: rank columns by distance to where the player will be in ~1.5 s too,
     // and put what the camera sees first
-    const v = this.game.player?.vel;
-    const ax = v ? (px + v.x * 30) / CW - pcx : 0, az = v ? (pz + v.z * 30) / CW - pcz : 0;
+    // vel is blocks per tick (20 ticks/s). Look further ahead the faster you go: walking ~1.5 s, sprinting ~2 s, flying
+    // and elytra up to 4 s (capped at the ring), so the columns you are heading into are queued before you see them
+    const v = this.game.player?.vel, sp = v ? Math.hypot(v.x, v.z) * 20 : 0, la = Math.min(4, 1.5 + sp / 12) * 20;
+    let ax = v ? (px + v.x * la) / CW - pcx : 0, az = v ? (pz + v.z * la) / CW - pcz : 0;
+    { const al = Math.hypot(ax, az), lim = Math.max(1, rd - 1); if (al > lim) { ax *= lim / al; az *= lim / al; } }
+    this._speed = sp; this._mv = sp > 0.5 ? [v.x * 20 / sp, v.z * 20 / sp] : null;
     const fx = cam ? -Math.sin(this.game.player?.yaw || 0) : 0, fz = cam ? -Math.cos(this.game.player?.yaw || 0) : 0;
     for (let dz = -rd; dz <= rd; dz++) for (let dx = -rd; dx <= rd; dx++) {
       const d2 = dx * dx + dz * dz;

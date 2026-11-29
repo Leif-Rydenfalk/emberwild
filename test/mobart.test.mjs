@@ -239,3 +239,17 @@ test('evil places: e.evilK brightens the glow in the realm colour, grows the bui
   e.evilK = 0; for (let f = 120; f < 130; f++) m.anim(e, f / 60, game, 1);
   assert.ok(Math.abs(m.inner.scale.x - s0) < 1e-6 && !m.noBatch && m.mats.base.emissiveIntensity === 1, 'out of the evil place: back to normal and batched');
 });
+
+test('the player: a painted adventurer skin, the first-person arm from its right arm, the creeper stays quiet but for its fuse', async () => {
+  const sp = ART.SPECIES.player; assert.ok(sp && sp.variants >= 3, 'player looks');
+  const m = ART.playerModel(0); assert.ok(m.head && m.arms.length === 2 && m.legs.length === 2 && m.meshes.body);
+  const arm = ART.playerArm(0); assert.ok(arm && arm.children[0]?.isMesh && arm.children[0].material.map, 'the arm is a textured mesh');
+  assert.equal(arm.children[0].geometry, m.meshes.armR.geometry, 'the same painted arm as the model');
+  // the creeper role: no approach voice; a sustained positional fuse hiss while e.ai.fuse counts
+  const calls = [], fx = [], g = { player: { pos: new THREE.Vector3(0, 0, -4) }, events: { emit() {} }, audio: { mob: (...a) => calls.push(a), sfx: (n, o) => fx.push([n, o]) } };
+  const b = MOBS.bloomer.model(1), e = { id: 31, type: 'bloomer', def: MOBS.bloomer, model: b, mesh: b.root, pos: new THREE.Vector3(0, 0, 6), vel: new THREE.Vector3(), onGround: true, ai: { fuse: 0 } };
+  for (let f = 0; f < 400; f++) { b.root.position.z = 6 - f * 0.01; e.pos.z = b.root.position.z; b.anim(e, f / 60, g, 1); }
+  assert.equal(calls.length, 0, 'a creeper closing in says nothing');
+  for (let f = 400; f < 520; f++) { e.ai.fuse = f - 399; b.anim(e, f / 60, g, 1); }
+  assert.ok(fx.length >= 1 && fx.every(x => x[0] === 'fuse' && x[1].pos && Math.abs(x[1].pos.z - e.pos.z) < 0.01), 'the fuse keeps hissing from where it stands: ' + fx.length);
+});

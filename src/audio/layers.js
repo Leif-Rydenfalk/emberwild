@@ -64,19 +64,19 @@ export function ambientLayers(env) {
   if (/rainforest|jungle/.test(b)) { bed('jungle', 'bed_jungle', (nightish ? 0.035 : 0.055) * quiet, 9000); if (!nightish) bed('cicadas', 'bed_cicadas', 0.012 * quiet, 9000); }
   else if (/swamp|marsh|bog|mangrove/.test(b)) { bed('frogs', 'bed_frogs', (nightish ? 0.06 : 0.02) * quiet, 8000); bed('bubbles', 'bed_bubbles', 0.02 * quiet, 4000); }
   else if (/desert|badlands|dune|mesa/.test(b)) { bed('desert', 'bed_desert', 0.045 * thin, 6000); if (!nightish && env.temp > 0.6) bed('cicadas', 'bed_cicadas', 0.008 * quiet, 9000); }
-  else if (/taiga|snowy|tundra|frozen|ice/.test(b)) { bed('cold', 'bed_highwind', 0.025 * thin, 3500, 0.9); }
+  else if (/taiga|snowy|tundra|frozen|ice/.test(b)) { if ((env.wind ?? 1) > 0.7 || env.rain > 0.3) bed('cold', 'bed_highwind', 0.02 * thin * clamp((env.wind ?? 1) - 0.3), 2500, 0.85); }   // the cold wind only when the weather blows
   else if (FORESTS.test(b)) {
     if (ph === 'dawn') bed('dawn', 'bed_dawn', 0.06 * quiet, 9000);
     else if (ph === 'day') bed('forest', 'bed_forest', 0.045 * quiet, 9000);
   } else if (/savanna/.test(b)) { if (!nightish) bed('cicadas', 'bed_cicadas', 0.018 * quiet, 9000); }
   if (ph === 'dawn' && !FORESTS.test(b) && /plains|meadow|river|savanna/.test(b)) bed('dawn', 'bed_dawn', 0.03 * quiet, 9000);
   // mountains and heights: a high wind
-  if (/peak|mountain|stony|alp/.test(b) || above > 30 || (env.y ?? 64) > 200) bed('high', 'bed_highwind', clamp(0.015 + above * 0.0006 + ((env.y ?? 64) - 160) * 0.0003, 0, 0.06), 4000);
+  if ((/peak|mountain|stony|alp/.test(b) || above > 30 || (env.y ?? 64) > 200) && env.exposed !== false) bed('high', 'bed_highwind', clamp(0.015 + above * 0.0006 + ((env.y ?? 64) - 160) * 0.0003, 0, 0.06) * clamp(0.3 + (env.wind ?? 1) * 0.7), 4000);   // the howl on high exposed ground, with the wind's strength
   // the night is darker and stranger (rare and far, never a jump-scare): a moaning wind, far howls, groans and
   // screams at the edge of hearing, a twig snapping behind you in the woods; when something hunts close in
   // the dark a slow pulse; inside a lit home only the muffled crickets and the hearth
   if (nightish && !env.home) {
-    bed('moan', 'bed_highwind', 0.012 * thin, 900, 0.7);
+    if (env.rain > 0.5 || (env.thunder || 0) > 0.2 || /peak|mountain/.test(b)) bed('moan', 'bed_highwind', 0.012 * thin, 900, 0.7);   // the moaning wind: storms and heights only (Leif 2026-11-29: the howl must come in the right moments)
     shot('farhowl', 'wolf', 0.004, 0.07, { dist: [70, 120], up: [0, 10], far: true, lp: 1800 });
     shot('fargroan', null, 0.003, 0.08, { voice: 'groan', kind: 'idle', dist: [55, 90], far: true });
     shot('farscream', null, 0.0012, 0.06, { voice: 'warp', kind: 'hurt', dist: [70, 110], far: true });
@@ -106,7 +106,7 @@ export function siteLayers(site, env, bed, shot, beds, shots) {
     case 'water': bed('water', 'water_river', 0.045, 5000); tone(0.01); break;
     case 'drip': bed('drips', 'loop_drips', 0.06, 6000); tone(0.012); break;     // dripping catacombs
     case 'lava': bed('lava', 'bed_lava', 0.06, 2500); shot('quake', 'rumble', 0.01, 0.15, { lp: 500, far: true }); break;
-    case 'wind': bed('shaft', 'bed_highwind', 0.035, 2000, 0.8); break;
+    case 'wind': bed('shaft', 'bed_highwind', 0.018, 1200, 0.75); break;   // a windy shaft: a draught, not a howl
     case 'chant': bed('chant', 'town_crowd', 0.02, 600, 0.62); tone(0.012); shot('organ', null, 0.02, 0.07, { cat: 'heav_cathedral', dist: [16, 30], lp: 2500 }); break;   // a shrine: a murmur too low to be words, an organ far off
     case 'chains': shot('chains', 'town_well', 0.06, 0.1, { dist: [6, 18], up: [0, 4] }); tone(0.015); break;
     case 'drums': shot('drums', 'hit_heavy', 0.2, 0.12, { dist: [14, 30], lp: 400, rateMul: 0.6, burst: 4, gap: 0.42, far: true }); tone(0.012); break;
@@ -137,7 +137,9 @@ export function baseBed(env, room = {}) {
   }
   const lv = (0.01 + alt * 0.05 + (/peak|mountain/.test(env.biome || '') ? 0.02 : 0) + (env.rain || 0) * 0.012 + (env.thunder || 0) * 0.02) * (0.4 + (env.open ?? 1) * 0.6) * w * (1 - (env.shelter || 0) * 0.65);
   const cat = null;      // the recorded wind first (the synth's winds stay the fallback while it loads: catalog.js CATALOG_FOR_BED)
-  return { key: 'base', cat, sample: 'loop_wind', level: Math.max(BASE_MIN, lv), f: 1400 + alt * 3000, rate: 1, synth: 'pink' };
+  // calm days: the recorded wind sits low and dark under the gusty air (weather.js); storms and heights open it up
+  const stormy = (env.rain || 0) > 0.5 || (env.thunder || 0) > 0.2 || /peak|mountain/.test(env.biome || '');
+  return { key: 'base', cat, sample: 'loop_wind', level: Math.max(BASE_MIN, lv * (stormy ? 1 : 0.6)), f: (stormy ? 1400 : 700) + alt * 3000, rate: 1, synth: 'pink' };
 }
 // the strongest few beds, always keeping flight's rush (it is the listener's own)
 export function pickBeds(list, max = BEDS_MAX) {
