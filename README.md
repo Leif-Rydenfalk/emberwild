@@ -282,6 +282,13 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Impostors: render distant castles, trees, mountains, paths and lights once from the real mesh and textures at real size into a sprite, run the pixel-art filter, draw the sprite and swap to geometry up close; re-render only when something changes, like the time of day (`174916-469`, `175009-488`, chat 2026-11-29).
 - Unplayably laggy everywhere: 5-9 fps on v0.53.58/59 (`170511-702` "so laggy", `171346-874`, `174806-830`).
 
+*Reports 17:57-18:03 (v0.53.59):*
+- Far terrain shows as a huge flat plane to the horizon with castle pieces floating above it ("what's up with the terrain", `175954-912`).
+- Far terrain and trees drawn as giant blocks: "render them at their correct size but as pixel art, not a huge version of the same block" (`180040-384`); "the huge LOD trees need to stop; do proper pixel-art versions of the real generated meshes" (`175744-140`); "the huge tree LODs destroy the entire look and vibe, and a lot of structures are not rendered" (`180349-058`).
+- "Distant terrain should be pixelated" (`175759-452`); "so noisy trees" (`175849-509`); "the forest is so noisy and can be switched to pixel-art rendering for the leaves, would also save huge performance" (`180308-477`).
+- Weather: render thunder and clouds, more weather, fog, lightning streaks in the background (`180158-585`; backlog).
+- Village placement: built in a forest ravine, "the worst possible location"; villages should pick open ground or clear the forest (`175925-552`; backlog, world generation).
+
 *Sky and style:*
 - Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
 - Apply the same pixelation to distant terrain (`173711-716`) and to the hand and held items (`173613-973`; the normal Minecraft hand holding the pickaxe was missing).
