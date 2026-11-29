@@ -18,7 +18,9 @@ for (let i = 0; i < args.length; i++) { const a = args[i]; if (a.startsWith('--'
 const url = rest[0];
 const SET = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools/scenes.json'), 'utf8'));
 const sh = (c, a) => { try { return execFileSync(c, a, { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { return ''; } };
-const version = opt.version || (sh('git', ['log', '-1', '--format=%s']).match(/v\d+\.\d+(\.\d+)?/) || [])[0] || new Date().toISOString().slice(0, 10);
+let liveVer = null;
+if (!opt.version && url) { try { const r = await fetch(url.replace(/\/?$/, '/') + 'version.txt', { signal: AbortSignal.timeout(15000) }); if (r.ok) liveVer = (await r.text()).trim().split(/\s/)[0] || null; } catch {} }
+const version = opt.version || (liveVer && (liveVer.startsWith('v') ? liveVer : 'v' + liveVer)) || (sh('git', ['log', '-1', '--format=%s']).match(/v\d+\.\d+(\.\d+)?/) || [])[0] || new Date().toISOString().slice(0, 10);
 const BASE = path.join(ROOT, 'docs/scenes'), OUT = opt.out ? path.resolve(opt.out) : path.join(BASE, version);
 const TMP = path.join(process.env.TMPDIR || '/tmp', 'ew-scenes-' + process.pid);
 const gap = (opt.gap != null ? +opt.gap : 180) * 1000;
@@ -73,8 +75,8 @@ async function runBatch(b, k, n) {
     console.log(`batch ${k + 1}/${n}: ${b.scenes.map((s) => s.name).join(', ')}${tries ? ' (retry ' + tries + ')' : ''}`);
     const r = spawnSync('node', ['tools/debshot.mjs', specPath, dir, ...(url ? [url] : [])], { cwd: ROOT, encoding: 'utf8', timeout: 8 * 60e3 });
     log = (r.stdout || '') + (r.stderr || '') + (r.error ? '\nerror ' + r.error.message : '');
-    if (!/not reachable|busy/.test(log)) break;
-    console.log('  render service busy or unreachable; waiting 70 s'); await sleep(70e3);
+    if (!/not reachable|busy|BUSY|ETIMEDOUT/.test(log)) break;
+    console.log('  render service busy or unreachable; waiting 150 s'); await sleep(150e3);
   }
   fs.writeFileSync(path.join(dir, 'debshot.log'), log);
   const lines = log.split('\n').map((l) => l.replace(/^\s+/, ''));

@@ -1,0 +1,49 @@
+{
+ "version": "v0.53.60",
+ "updated": "2026-11-29T17:51:03.733Z",
+ "seed": 7,
+ "url": "https://play.ce-net.com/emberwild/",
+ "commit": "b67f859",
+ "scenes": [
+  {
+   "name": "ref-01",
+   "ok": true,
+   "log": [
+    "js ref-01 {\"streamMs\":7964,\"y\":175,\"ground\":150,\"top\":149,\"near\":23,\"chunks\":27,\"r\":null}",
+    "shot ref-01 fps 19 (settle 3009 ms, capture 2792 ms, total 18282 ms)"
+   ]
+  },
+  {
+   "name": "ref-02",
+   "ok": true,
+   "log": [
+    "js ref-02 {\"streamMs\":11398,\"y\":272,\"ground\":159,\"top\":207,\"near\":23,\"chunks\":59,\"r\":null}",
+    "shot ref-02 fps 14 (settle 3062 ms, capture 622 ms, total 19689 ms)"
+   ]
+  },
+  {
+   "name": "ref-03",
+   "ok": true,
+   "log": [
+    "js ref-03 {\"streamMs\":3040,\"y\":225,\"ground\":160,\"top\":160,\"near\":23,\"chunks\":35,\"r\":null}",
+    "shot ref-03 fps 19 (settle 3032 ms, capture 514 ms, total 10303 ms)"
+   ]
+  },
+  {
+   "name": "ref-04",
+   "ok": true,
+   "log": [
+    "js ref-04 {\"streamMs\":4503,\"y\":240,\"ground\":210,\"top\":209,\"near\":22,\"chunks\":62,\"r\":null}",
+    "shot ref-04 fps 28 (settle 3151 ms, capture 191 ms, total 11356 ms)"
+   ]
+  },
+  {
+   "name": "ref-05",
+   "ok": true,
+   "log": [
+    "js ref-05 {\"streamMs\":7127,\"y\":197,\"ground\":183,\"top\":191,\"near\":22,\"chunks\":60,\"r\":null}",
+    "shot ref-05 fps 10 (settle 3033 ms, capture 403 ms, total 14178 ms)"
+   ]
+  }
+ ]
+}
