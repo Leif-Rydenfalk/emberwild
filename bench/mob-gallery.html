@@ -25,6 +25,8 @@ for (const m of ['../src/mobs/hostile.js', '../src/mobs/folk.js', '../src/mobs/r
   try { await import(m); } catch (e) { if (!/art\/index/.test(m)) console.warn(m, e); }
 }
 const only = Q.get('only')?.split(',');
+// species without a mob def (the player) are shown through the art directly
+try { const A = await import('../src/mobs/art/index.js'); for (const k of only || []) if (!MOBS[k] && A.SPECIES[k]) MOBS[k] = { display: k, h: 1.8, w: 0.6, model: (seed, outfit) => A.artModel(k, seed, outfit) }; } catch {}
 const ids = Object.keys(MOBS).filter(k => !only || only.includes(k)).filter(k => { try { return typeof MOBS[k].model === 'function'; } catch { return false; } });
 const seeds = +(Q.get('seeds') || 1), cols = +(Q.get('cols') || Math.max(seeds, Math.ceil(Math.sqrt(ids.length * seeds) * 1.25))), cell = +(Q.get('cell') || 150);
 const pose = Q.get('pose') || 'idle', T = +(Q.get('t') || 0.6), night = Q.get('bg') === 'night';

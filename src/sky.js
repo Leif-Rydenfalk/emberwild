@@ -105,7 +105,7 @@ float vn3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y),
              mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }
 // the deck: base cy, thickness by cloud type (flat 70 .. tall 230) and the storm front (towers to ~500)
-float thick(vec4 W, float st){ return 70.0 + W.b * 160.0 + st * 270.0; }
+float thick(vec4 W, float st){ return 70.0 + W.b * 160.0 + st * 170.0; }
 float dens(vec3 p, bool detail){
   vec4 W = weatherAt(p.xz); float st = min(stormAt(p.xz), 1.0);
   float th = thick(W, st), h = (p.y - cy) / th;
@@ -135,7 +135,7 @@ void main(){
       float j = fract(sin(dot(gl_FragCoord.xy + frame * 7.13, vec2(12.9898, 78.233))) * 43758.5453);
       vec3 acc = vec3(0.0); float tr = 1.0, wsum = 0.0;
       float cosT = dot(d, sunDir), phase = 0.55 * hg(cosT, 0.65) * 12.57 + 0.45;   // forward lobe + isotropic share
-      vec3 sunRad = cloudLit * 1.7, amb = cloudShade;
+      vec3 sunRad = cloudLit * 1.15, amb = cloudShade * 0.9;
       for (int i = 0; i < 32; i++) {
         if (i >= N || tr < 0.02) break;
         float t = t0 + (float(i) + j) * dt; vec3 p = camPos + d * t;
@@ -144,10 +144,10 @@ void main(){
           float st = min(stormAt(p.xz), 1.0), h = clamp((p.y - cy) / thick(weatherAt(p.xz), st), 0.0, 1.0);
           // optical depth toward the sun: 3 taps (near, mid, far), coarser density
           float tau = dens(p + sunDir * 9.0, false) * 9.0 + dens(p + sunDir * 28.0, false) * 19.0 + dens(p + sunDir * 70.0, false) * 42.0;
-          tau *= 0.07;
+          tau *= 0.1;
           float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.5) * (0.55 * hg(cosT, 0.32) * 12.57 + 0.45) + 0.25 * exp(-tau * 0.25);   // multiple scattering octaves
           float powder = 1.0 - exp(-den * 6.0) * 0.6;
-          vec3 col = sunRad * ms * powder * (1.0 - 0.45 * st) + amb * (0.25 + 0.75 * h) * (1.0 - 0.55 * st);
+          vec3 col = sunRad * ms * powder * (1.0 - 0.7 * st) + amb * (0.25 + 0.75 * h) * (1.0 - 0.6 * st);   // storm cells: grey, heavy
           float a = 1.0 - exp(-den * dt * 0.06);
           acc += col * a * tr; tMean += t * a * tr; wsum += a * tr; tr *= 1.0 - a;
         }
@@ -160,7 +160,7 @@ void main(){
   if (volReproj > 0.5 && tMean > 0.0) {
     vec4 pc = prevVP * vec4(camPos + d * tMean, 1.0);
     if (pc.w > 0.0) { vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
-      if (all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) { vec4 pv = texture2D(volPrev, puv); float k = 0.82 * (1.0 - min(1.0, abs(pv.a - o.a) * 2.0) * 0.5); o = mix(o, pv, k); } }
+      if (all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) { vec4 pv = texture2D(volPrev, puv); float k = (pv.a < 0.02 && o.a > 0.1) ? 0.5 : 0.9; o = mix(o, pv, k); } }   // 90 % history: the jittered steps converge in ~20 frames; fresh disocclusions take half
   }
   gl_FragColor = o;
 }`;
@@ -325,6 +325,7 @@ export class Sky {
       golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
       meteorA: { value: new THREE.Vector3(1, 0.5, 0) }, meteorB: { value: new THREE.Vector3(0, 0.4, 1) }, meteorP: { value: -1 } };   // main.js points these at world.uniforms' objects
     this.cloudScale = 0;   // unused since the box clouds (no render target any more)
+    this.u2 = this.u;   // the second box-cloud layer's uniform set is gone (one look); main.js still points u2.exposure at the shared object
     this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
     // morning/evening light (warm, gold not orange) and the clouds at those hours
     this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.7, 0.5); this._duskShade = new THREE.Color(0.42, 0.31, 0.4);
@@ -399,7 +400,7 @@ export class Sky {
   //   B type / height: slow fbm (0 flat stratocumulus .. 1 tall cumulus), a hint of wind-aligned streets
   //   A cirrus: fbm stretched 4:1 along the wind, thresholded in the sky shader
   // Two maps blend by wphase over WBLEND seconds; when the blend completes the next map is built row by row
-  // (2 rows a frame), so clouds grow and dissolve where they stand and the CPU never hitches.
+  // (one row a frame), so clouds grow and dissolve where they stand and the CPU never hitches.
   makeWeatherRows(d, seed, y0, y1) {
     const N = 256, n = this._wnoise ||= {}, S = n[seed] ||= new Simplex(seed);
     const cs = 24, cells = N / cs, hp = (cx, cy, k) => { const v = Math.sin(((cx % cells + cells) % cells) * 127.1 + ((cy % cells + cells) % cells) * 311.7 + k * 74.7 + seed) * 43758.5453; return v - Math.floor(v); };
@@ -422,22 +423,21 @@ export class Sky {
   buildClouds(scene) {
     const N = 256, mk = () => { const t = new THREE.DataTexture(new Uint8Array(N * N * 4), N, N, THREE.RGBAFormat, THREE.UnsignedByteType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; return t; };
     this.wmaps = [mk(), mk()]; this.wseed = 4242;
-    this.makeWeatherRows(this.wmaps[0].image.data, this.wseed, 0, N); this.wmaps[0].needsUpdate = true;
-    this.makeWeatherRows(this.wmaps[1].image.data, this.wseed + 1, 0, N); this.wmaps[1].needsUpdate = true;
-    this.u.wmapA.value = this.wmaps[0]; this.u.wmapB.value = this.wmaps[1]; this.wgen = null; this.wphase = 0;
-    // rank-equalise the coverage channel so 'cover' reads as a sky fraction
-    for (const t of this.wmaps) this.equalise(t.image.data);
+    // map A at boot (~0.3 s on the M1, 0.56 s measured on ops-1 under load); map B row by row over the first seconds of play
+    this.makeWeatherRows(this.wmaps[0].image.data, this.wseed, 0, N); this.equalise(this.wmaps[0].image.data); this.wmaps[0].needsUpdate = true;
+    this.u.wmapA.value = this.wmaps[0]; this.u.wmapB.value = this.wmaps[1]; this.wphase = 0;
+    this.wgen = { seed: this.wseed + 1, row: 0 };   // rank-equalised when its last row lands (tickWeather)
   }
   equalise(d) {
     const N2 = d.length / 4, hist = new Uint32Array(257); for (let i = 0; i < N2; i++) hist[d[i * 4] + 1]++;
     for (let k = 1; k <= 256; k++) hist[k] += hist[k - 1];
     for (let i = 0; i < N2; i++) d[i * 4] = Math.min(255, Math.round(hist[d[i * 4]] / N2 * 255));
   }
-  // weather evolution: the blend A -> B advances over WBLEND seconds; done, B becomes A and a new B is built 2 rows a frame
+  // weather evolution: the blend A -> B advances over WBLEND seconds; done, B becomes A and a new B is built a row a frame
   tickWeather(dt) {
     const WBLEND = 240;
     if (this.wgen) {
-      const N = 256, t = this.wmaps[1], y0 = this.wgen.row, y1 = Math.min(N, y0 + 2);
+      const N = 256, t = this.wmaps[1], y0 = this.wgen.row, y1 = Math.min(N, y0 + 1);   // one row (~1 ms on the M1) a frame
       this.makeWeatherRows(t.image.data, this.wgen.seed, y0, y1); this.wgen.row = y1;
       if (y1 >= N) { this.equalise(t.image.data); t.needsUpdate = true; this.wgen = null; this.wphase = 0; }
       return;   // the old A stays fully shown while B is being drawn (wphase 0)
@@ -460,6 +460,8 @@ export class Sky {
       const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
       this.volQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: u, vertexShader: VOL_V, fragmentShader: VOL_F, depthTest: false, depthWrite: false }));
       this.volQuad.frustumCulled = false; this.volScene = new THREE.Scene(); this.volScene.add(this.volQuad); this._db = new THREE.Vector2(); this._prevVP = new THREE.Matrix4();
+      // both history targets exist on the GPU before the first frame samples one (an unallocated target bound as a sampler raises GL errors)
+      { const prevT = renderer.getRenderTarget(); for (const r of this.volRT) { r.setSize(4, 4); renderer.setRenderTarget(r); renderer.clear(); } renderer.setRenderTarget(prevT); }
     }
     const mobile = !!this.game?.mobile, q = this.cloudQ ?? 2;
     if (mobile && ((this._volN = (this._volN || 0) + 1) & 1)) return;

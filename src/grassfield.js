@@ -19,7 +19,7 @@
 // Colour: the biome grass tint (tintMap, like the terrain) x the ground type x the blade's own brightness / hue, dark at the
 // root, light at the tip, some tips dry; lit like the terrain (sky light^2, the key light where the sky is open x the contact
 // shade x cloud shadows x Vibrant screen shadows when on, torch light, the same fog).
-// Tiers (Options "Grass Field"): full = 3 lattices to 48 blocks (~315k instances, 256 blades/block at the feet, three draws),
+// Tiers (Options "Grass Field"): full = 3 lattices to 32 blocks (~150k instances, 256 blades/block at the feet, three draws),
 // some = 2 lattices to 16 blocks (~26k, 40/block). Phones default to some, desktops to full.
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME } from './blocks.js';
@@ -105,7 +105,7 @@ void main(){
   vec2 wind = windDir * (amp + flutter * hgt) + vec2(-windDir.y, windDir.x) * (flutter * 0.4 * hgt);
   // pushers bend the blade away and flatten it
   vec2 pushOff = vec2(0.0); float squash = 1.0;
-  for (int k = 0; k < 8; k++) {
+  for (int k = 0; k < 4; k++) {
     if (float(k) >= pushN) break;
     vec4 P = push[k]; vec2 dp = wp - P.xz; float L = length(dp);
     if (L < P.w && abs(ty - P.y) < 1.6) { float f = 1.0 - L / P.w; pushOff += dp / max(L, 0.05) * f * 0.7 * hgt; squash *= 1.0 - f * 0.45; }
@@ -171,7 +171,7 @@ void main(){
   if (vibOn > 0.5 && dist < 60.0) sunVis = mix(vibShadow(dist), sunVis, smoothstep(48.0, 60.0, dist)) * smoothstep(0.05, 0.35, sky);
   if (cshadow > 0.0 && keyDir.y > 0.05 && vW.y < cy && dist < 160.0) {   // the cloud cell above this blade along the sun
     vec2 cp = vW.xz + keyDir.xz / keyDir.y * (cy - vW.y);
-    if (cellDensity(cmask, floor(vec2(cp.x + cdrift, cp.y) / 12.0)) > ccover - stormHere * 0.42) sunVis *= 1.0 - cshadow;
+    sunVis *= 1.0 - cshadow * cloudCover(cp, ccover);   // = world.js: soft shadows of the volumetric deck (sky.js CLOUD_FIELD cloudCover)
   }
   vec3 light = skyLight * sky * sky + keyRad * 0.6 * max(keyDir.y, 0.15) * sunVis + torchLight * vec3(1.0, 0.66, 0.42) * b + ambient;
   // the key light through a translucent blade toward the sun: a warm rim
@@ -182,9 +182,9 @@ void main(){
 }`;
 
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
-// (full: 16 = 256 blades per block at your feet, 64 at 8 blocks, 16 beyond 20), the surface window
+// (full: 16 = 256 blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window
 export const TIERS = {
-  full: { rings: [[1 / 16, 8, 4], [1 / 8, 20, 2], [1 / 4, 48, 1]], R: 48, D0: 16, S: 256 },
+  full: { rings: [[1 / 16, 6, 3], [1 / 8, 14, 2], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192 },
   some: { rings: [[1 / 8, 6, 3], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128 },
   off: null,
 };
@@ -211,12 +211,16 @@ export class GrassField {
       ringR: { value: new THREE.Vector2(8, 20) },
       push: { value: Array.from({ length: 8 }, () => new THREE.Vector4()) }, pushN: { value: 0 },
       typeTint: { value: GROUND.map((g) => new THREE.Color(...(g ? g.tint : [1, 1, 1])).convertSRGBToLinear()) },
-      time: wu.time, windStr: gu?.windStr || wu.windStr, windDir: gu?.windDir || wu.windDir,
-      tintMap: wu.tintMap, skyLight: wu.skyLight, ambient: wu.ambient, keyDir: wu.keyDir, keyRad: wu.keyRad, torchLight: wu.torchLight,
-      fogColor: wu.fogColor, fogNear: wu.fogNear, fogFar: wu.fogFar, exposure: wu.exposure, toneInline: wu.toneInline,
-      vibOn: wu.vibOn, shadowK: wu.shadowK, shadowTex: wu.shadowTex, shadowSize: wu.shadowSize,
-      cmask: wu.cmask, cshadow: wu.cshadow, cdrift: wu.cdrift, ccover: wu.ccover, cy: wu.cy, stormHere: wu.stormHere, cphase: wu.cphase, windOff: wu.windOff, stormBias: wu.stormBias,
+      time: wu.time, windStr: gu?.windStr || wu.windStr || { value: 0.6 }, windDir: gu?.windDir || wu.windDir || { value: new THREE.Vector2(0.8, 0.6) },
     };
+    // the terrain's shared light / fog / shadow / cloud uniforms (the same objects, so they follow the sky feed); any the
+    // chunk shader no longer carries (the lighting builder is collapsing the look modes) falls back to a neutral value
+    const share = (k, def) => { this.u[k] = wu[k] || { value: def }; };
+    share('tintMap', null); share('skyLight', new THREE.Color(1, 0.97, 0.9)); share('ambient', new THREE.Color(0.05, 0.05, 0.08)); share('keyDir', new THREE.Vector3(0.3, 0.9, 0.3)); share('keyRad', new THREE.Color(1.5, 1.3, 1.0)); share('torchLight', new THREE.Color(2.3, 2.05, 1.7));
+    share('fogColor', new THREE.Color(0.6, 0.8, 1)); share('fogNear', 200); share('fogFar', 400); share('exposure', 0.42); share('toneInline', 0);
+    share('vibOn', 0); share('shadowK', 0.5); share('shadowTex', null); share('shadowSize', new THREE.Vector2(1, 1));
+    share('cmask', null); share('cshadow', 0); share('cdrift', 0); share('ccover', 0.6); share('cy', 330); share('stormHere', 0); share('cphase', 0); share('windOff', new THREE.Vector2()); share('stormBias', 0);
+    share('wmapA', null); share('wmapB', null); share('wphase', 0); share('wspan', 3072);   // the weather field (sky.js CLOUD_FIELD, one look): every uniform the chunk declares must exist here or three throws on upload
     // one draw per ring (its own lattice and segment count); the uniforms are shared, `ring` is per draw
     this.rings = [0, 1, 2].map((i) => {
       const ring = { value: new THREE.Vector4(1, 1, 0, 0) };
@@ -312,12 +316,12 @@ export class GrassField {
   // pushers: the player and the nearest mobs bend the blades away
   updatePushers() {
     const g = this.game, P = this.u.push.value, cam = g.camera.position; let n = 0;
-    const add = (x, y, z, r) => { if (n < 8) P[n++].set(x, y, z, r); };
+    const add = (x, y, z, r) => { if (n < 4) P[n++].set(x, y, z, r); };
     const pp = g.player?.pos; if (pp) add(pp.x, pp.y, pp.z, 0.9);
     const cand = [];
     for (const list of [g.entities?.list, g.creatures?.list, g.animals?.list]) if (list) for (const e of list) { const p = e.pos; if (!p || e.dead) continue; const d = Math.hypot(p.x - cam.x, p.z - cam.z); if (d < 24) cand.push([d, p, e.w || e.r || 0.6]); }
     cand.sort((a, b) => a[0] - b[0]);
-    for (const [, p, r] of cand) { if (n >= 8) break; add(p.x, p.y, p.z, Math.max(0.6, r + 0.3)); }
+    for (const [, p, r] of cand) { if (n >= 4) break; add(p.x, p.y, p.z, Math.max(0.6, r + 0.3)); }
     this.u.pushN.value = n;
   }
   update(dt) {

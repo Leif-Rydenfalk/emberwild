@@ -155,7 +155,7 @@ class Game {
     this.sky.airAt = (dim, x, z) => this.gen?.biomeAirAt?.(dim, x, z);   // biome sky / fog / water colours
     this.sky.game = this;   // the live cloud field publishes game.wind (sky.js liveWeather)
     { const wu = this.world.uniforms;   // one exposure / inline-tone switch for every HDR shader
-      this.sky.u.exposure = this.sky.starU.exposure = this.sky.u2.exposure = wu.exposure; this.sky.u.toneInline = this.sky.starU.toneInline = this.sky.u2.toneInline = wu.toneInline;
+      for (const u of [this.sky.u, this.sky.starU, this.sky.u2]) if (u) { u.exposure = wu.exposure; u.toneInline = wu.toneInline; }   // sky.u2 may be gone (sky.js rewrite): never crash the boot on it
       this.post.u.exposure = this.bloom.extract.uniforms.exposure = this.bloom.combine.uniforms.exposure = wu.exposure; }
     this.lod = new Lod(this); // LOD hook: far terrain; resets itself on world start / dimension change (world.gen)
     this.particles = new Particles(this.scene);
@@ -423,7 +423,9 @@ class Game {
   async startWorld(w, behindTitle) {
     bootMark('start');
     this.audio.start();
+    bootMark('audio');
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
+    bootMark('list');
     if (w.isNew && existing) { w.name += ' ' + ((Math.random() * 1000) | 0); }
     this.meta = w.isNew ? { name: w.name, seed: w.seed, mode: w.mode, created: Date.now(), cheats: !!w.cheats } : existing;
     migrateCheats(this.meta, w.isNew);   // Allow Cheats (src/cheats.js): older worlds get it on
@@ -448,12 +450,14 @@ class Game {
     }
     this.seed = seedFromString(String(this.meta.seed));
     this.gen = new WorldGen(this.seed);
+    bootMark('gen');
     this.entities.clear();
     // imported worlds (src/mcimport): edits, block entities inside imported columns survive generator bumps
     const imp = this.meta.imported, impCols = [0, 1, 2].map(d => { const s = new Set(), a = imp?.cols?.[d] || []; for (let i = 0; i + 1 < a.length; i += 2) s.add(a[i] + ',' + a[i + 1]); return s; });
     const inImported = (d, cx, cz) => !!imp && impCols[d]?.has(cx + ',' + cz);
-    this.world.modified = w.isNew ? new Map() : await Save.loadChunks(this.meta.name, imp ? inImported : null);
-    this.world.pinned = w.isNew ? new Map() : await Save.loadFull(this.meta.name).catch(() => new Map()); this.world.pinWant.clear(); this.world.pinNew.clear();
+    // edits and stored full sections load together (two IndexedDB reads in parallel, not one after the other)
+    [this.world.modified, this.world.pinned] = w.isNew ? [new Map(), new Map()] : await Promise.all([Save.loadChunks(this.meta.name, imp ? inImported : null), Save.loadFull(this.meta.name).catch(() => new Map())]);
+    this.world.pinWant.clear(); this.world.pinNew.clear();
     if (imp) this.gen.setImported?.(importSource(imp));   // worldgen blends its terrain into the imported edge (src/plan2d/imported.js)
     bootMark('saves');
     this.world.init(this.seed, [...this.modBlocks.values()], imp ? { world: this.meta.name, cols: imp.cols, edges: imp.edges || [] } : null);
@@ -690,6 +694,13 @@ class Game {
       return;
     }
     if (this.ui.screen?.titleScreen) { w.update(p.pos.x, p.pos.z); return; }   // the world waits behind the name
+    // hard guarantee (Leif 2026-11-29): never walk, fall or fly into ground that is not there yet. When the section
+    // around the player has not landed for 0.4 s (streaming fell behind), hold them in place behind the loading veil
+    // until the ring around them is in (the frozen path above lets go again, as at world start)
+    if (p.mode !== 'spectator' && !w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
+      const now = performance.now(); this._voidT ||= now;
+      if (now - this._voidT > 400) { this._voidT = 0; p.frozen = true; p.vel.set(0, 0, 0); this.stats_voidHolds = (this.stats_voidHolds || 0) + 1; w.update(p.pos.x, p.pos.z); return; }
+    } else this._voidT = 0;
     this.time = (this.time + 1) % 24000;
     let tq = performance.now();
     const inp = this.input();
@@ -826,7 +837,26 @@ class Game {
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
-    this.composer.render();   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
+    try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
+    catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
+  }
+  // A material uniform entry left undefined (`{ k: wu.k }` after k was renamed) throws inside three's upload on every frame and the
+  // world never draws (v0.53.35 and v0.53.38 shipped that way while builders edited shared shader chunks). Give each
+  // missing uniform a neutral value once, report which, and keep drawing.
+  fillMissingUniforms(e) {
+    if (!/needsUpdate/.test(e?.message || '')) return false;
+    const fixed = [];
+    this.scene.traverse((o) => { for (const m of [].concat(o.material || [])) {
+      if (!m.uniforms) continue;
+      const prog = this.renderer.properties.get(m)?.currentProgram; if (!prog) continue;
+      for (const u of prog.getUniforms().seq) if (u.id in m.uniforms && m.uniforms[u.id] === undefined) { m.uniforms[u.id] = { value: this.world?.uniforms?.[u.id]?.value ?? null }; fixed.push(u.id); }
+    } });
+    for (const p of this.composer?.passes || []) { const m = p.material || p.fsQuad?.material; if (!m?.uniforms) continue;
+      const prog = this.renderer.properties.get(m)?.currentProgram; if (!prog) continue;
+      for (const u of prog.getUniforms().seq) if (u.id in m.uniforms && m.uniforms[u.id] === undefined) { m.uniforms[u.id] = { value: null }; fixed.push(u.id); } }
+    if (!fixed.length) return false;
+    console.error('missing shader uniforms filled: ' + [...new Set(fixed)].join(', '));
+    return true;
   }
 
   // ---------- selection / cracks / hand ----------
@@ -883,7 +913,9 @@ class Game {
       this.hand.clear();
       // the rig: its origin is the wrist, lower right of the view (classic); the player's own painted arm (sleeve,
       // bracer cuff, hand: src/mobs/art playerArm) comes up into it from off-screen, the held item sits by the fist
-      const m = new THREE.Group(); m.position.set(0.44, -0.47, -0.64);
+      // the rig origin is the fingertips; the fist lies 0.1 down the arm from it (camera fov 70: at z -0.6 the frame
+      // reaches y -0.42, so the whole hand stays in view and the forearm runs out of the lower right corner)
+      const m = new THREE.Group(); m.position.set(0.36, -0.3, -0.6);
       const arm = playerArm(0);
       if (arm) {
         // the arm runs from the wrist (origin) along +y; aim +y down-right-back toward the shoulder, then roll it so
@@ -896,8 +928,8 @@ class Game {
       }
       if (s) {
         const it = this.itemMesh(s.id, s); const d = ITEMS[s.id];
-        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.3); it.position.set(0.02, 0.16, -0.08); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
-        else { it.scale.setScalar(0.6); it.position.set(0.04, 0.2, -0.06); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                   // a tool's handle in the grip
+        if (d.isBlock && it.geometry.type === 'BoxGeometry') { it.scale.setScalar(0.3); it.position.set(0.05, 0.08, -0.02); it.rotation.set(0, Math.PI / 4, 0); }   // a block rests on the fist
+        else { it.scale.setScalar(0.6); it.position.set(0.06, 0.02, -0.01); it.rotation.set(0, -Math.PI / 2 + 0.3, Math.PI / 8); }                                   // a tool's handle through the grip
         m.add(it);
       }
       this.handBase = m.position.clone(); this.handRot = m.rotation.clone();

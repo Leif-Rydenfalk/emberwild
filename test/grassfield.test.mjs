@@ -11,7 +11,7 @@ test('tiers: nested lattices (each coarser spacing a multiple of the finest), se
     assert.equal(T.rings[T.rings.length - 1][1], T.R);
     assert.ok(T.S >= T.R * 2 + 32, 'surface window holds the field');
     const n = ringInstances(T);
-    if (name === 'full') assert.ok(n > 250000 && n < 400000, `full ${n}`); else assert.ok(n < 40000, `some ${n}`);
+    if (name === 'full') assert.ok(n > 120000 && n < 200000, `full ${n}`); else assert.ok(n < 40000, `some ${n}`);
   }
   assert.equal(ringInstances(TIERS.some), 9216 + 16384);
   assert.equal(TIERS.full.D0, 16);   // 256 blades per block at the feet

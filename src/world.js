@@ -767,6 +767,7 @@ export class World {
     this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
     this.groups = new Map();            // 'gx,gz' -> 2x2 column group: { meshes, members } (one mesh per material per group)
     this.swapQ = new Map();             // 'gx,gz' -> pending mesh message (one group geometry swap per frame)
+    this.standIn = new Map();           // volume slot -> [cx, cz, cy, since]: drawn with a stand-in volume (lvFallback) until its own arrives
     this.overrides = new Map();         // 'cx,cz,cy' -> instant-edit section mesh { meshes, seq, gk } until the worker's re-mesh lands
     this.viewFirst = !/[?&]viewfirst=0/.test(globalThis.location?.search || '');   // default since v0.53 (continuous off-screen cost; walkbench m1: ahead 97.8 %, turn fill 0.59 s); ?viewfirst=0 = the v0.51 order
     this._jid = 0; this.out = new Map(); this.deferred = new Set();   // columns with a merged re-mesh waiting (job)   // job id -> { k: column key, w: worker, t } (job)
@@ -789,7 +790,9 @@ export class World {
     // 12+: 6; fewer: cores - 2. Each worker holds 230-300 MB, so fewer workers also cut memory (Leif's M1:
     // 23 ms per section under contention vs 2 ms alone). ?workers=N overrides.
     const cores = navigator.hardwareConcurrency || 4, qw = +(globalThis.location?.search?.match?.(/[?&]workers=(\d+)/)?.[1] || 0);
-    const n = qw || game.mobile?.workers || (cores >= 12 ? 6 : cores >= 8 ? Math.min(4, cores - 4) : Math.max(1, Math.min(6, cores - 2)));   // mobile: 2-3
+    // Leif 2026-11-29: chunk generation must keep up: every core but one (8-core M1: 7), at most 8; the workers' byte caps
+    // shrink with their number so all of them together stay near 1 GB (init maxBytes)
+    const n = qw || game.mobile?.workers || Math.max(1, Math.min(8, cores - 1));   // mobile: 2-3
     this.workers = [];
     // compile the wasm core once here; every worker instantiates the same Module (no per-worker fetch)
     this.wasmModule = null;
@@ -985,8 +988,9 @@ export class World {
     this.seed = seed;
     // generation cache (src/gencache.js): seed + GEN_VERSION + build, LRU 300 MB desktop / 100 MB phone; ?gencache=0 off
     const gcOff = /[?&]gencache=0/.test(globalThis.location?.search || '');
+    // keyed by build too: worldgen changes ship without a GEN_VERSION bump, and a stale cache would hide them
     const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
-    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, imported, genCache, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
     this._replay.clear();
     this.worker.postMessage(this._initMsg);
   }
@@ -1007,9 +1011,11 @@ export class World {
     this.lv = { tex, SX, SY, depth, cap: SX * SY * depth, next: old ? old.next : 0, free: old ? old.free : [], staging, pos: new THREE.Vector3() };
     this.uniforms.lightVol.value = tex; this.uniforms.lvSlots.value.set(SX, SY);
     if (old) {
+      this.stats.lvGrow = (this.stats.lvGrow || 0) + 1;
       // grow in place: copy every slot to the new (deeper) texture on the GPU, so slots stay valid and
       // nothing flashes black while volumes would otherwise be re-sent
       if (!this.lvCopy(old.tex, tex, W, H, old.depth * 20)) {
+        this.stats.lvCopyFail = (this.stats.lvCopyFail || 0) + 1;
         for (const c of this.cols.values()) { c.slots.clear(); c.needVol.clear(); }
         this.lv.next = 0; this.lv.free = [];
         for (const c of this.chunks.values()) if (c.sent.length) this.job(c, 0, { force: true, vol: c.sent });
@@ -1047,8 +1053,12 @@ export class World {
   // stand-in volume for a slot whose real one is still on its way: the section's last light grid (a freed
   // slot still holds another section's light - a sunlit one showed as a white flash), dark where unknown
   lvFallback(c, cy) {
-    const v = new Uint8Array(20 * 20 * 20 * 4), g = c.light.get(cy);
-    if (g === undefined) return v;
+    const v = new Uint8Array(20 * 20 * 20 * 4);
+    let g = c.light.get(cy);
+    // its own light not here yet: the nearest known section of the column (above first), else open sky above the
+    // surface band and dark below it. An all-zero volume drew whole sections pitch black (tree canopies as black cubes).
+    for (let k = 1; g === undefined && k <= 3; k++) g = c.light.get(cy + k) ?? c.light.get(cy - k);
+    if (g === undefined) { const b = this.band(c); g = b && cy > b[0] + 1 ? 15 << 4 : 0; this.stats.lvGuess = (this.stats.lvGuess || 0) + 1; }
     let o = 0;
     for (let z = -2; z < 18; z++) for (let y = -2; y < 18; y++) for (let x = -2; x < 18; x++, o += 4) {
       const lx = x < 0 ? 0 : x > 15 ? 15 : x, ly = y < 0 ? 0 : y > 15 ? 15 : y, lz = z < 0 ? 0 : z > 15 ? 15 : z;
@@ -1057,7 +1067,7 @@ export class World {
     }
     return v;
   }
-  lvFree(slot) { this.volQ?.delete(slot); if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
+  lvFree(slot) { this.standIn.delete(slot); this.volQ?.delete(slot); if (this.lv && slot < this.lv.cap) { this.lv.free.push(slot); this.lv.filled?.delete(slot); } }
   lvUpload(slot, vol) {
     const L = this.lv, r = this.game.renderer;
     if (!L) return;
@@ -1086,7 +1096,7 @@ export class World {
     for (const c of this.cols.values()) { this.disposeChunk(c); this.freeSlots(c); }
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
-    this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
+    this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.standIn.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
     this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this.deferred.clear();
     this.worker.postMessage({ t: 'dim', dim });
     this.editTops.clear();
@@ -1205,8 +1215,8 @@ export class World {
     const s = this.stats, ws = (s.wstat || []).filter(Boolean), sum = (k) => ws.reduce((a, w) => a + (w[k] || 0), 0), max = (k) => ws.reduce((a, w) => Math.max(a, w[k] || 0), 0);
     let maxAge = 0; const now = performance.now(); for (const o of this.out.values()) maxAge = Math.max(maxAge, now - o.t);
     const out = { out: this.out.size, outAgeMs: Math.round(maxAge), urgentOut: this._urgentOut || 0, deferred: this.deferred.size, inbox: this.inbox.length, swapQ: this.swapQ.size, volQ: this.volQ?.size || 0,
-      overrides: this.overrides.size, groups: this.groups.size, cols: this.cols.size, tiles: this.tileOwner.size, lvCap: this.lv?.cap || 0, lvUsed: this.lv ? this.lv.next - this.lv.free.length : 0,
-      pinned: this.pinned.size, modified: this.modified.size, editMs: s.editMsMax != null ? Math.round(s.editMsMax) : null, expired: s.expired || 0, respawns: s.respawns || 0,
+      overrides: this.overrides.size, standIn: this.standIn.size, standInAgeMs: (() => { let a = 0; const t = performance.now(); for (const v of this.standIn.values()) a = Math.max(a, t - v[3]); return Math.round(a); })(), groups: this.groups.size, cols: this.cols.size, tiles: this.tileOwner.size, lvCap: this.lv?.cap || 0, lvUsed: this.lv ? this.lv.next - this.lv.free.length : 0,
+      pinned: this.pinned.size, modified: this.modified.size, voidHolds: this.game.stats_voidHolds || 0, editMs: s.editMsMax != null ? Math.round(s.editMsMax) : null, expired: s.expired || 0, respawns: s.respawns || 0,
       w: { secs: sum('secs'), meshed: sum('meshed'), mb: sum('mb'), mbMax: max('mb'), heapMB: max('heapMB') || null, pending: sum('pending'), pendingMax: max('pending'), colLists: sum('colLists'), pinned: max('pinned'), evicted: sum('evicted'),
         jobs: sum('jobs'), jobMs: max('jobMs'), secMs: max('secMs'), genMs: max('genMs'), mergeMs: max('mergeMs'), genColsLRU: max('genColsLRU') } };
     out.gen = this.genStats(); s.fillMax = null;
@@ -1466,18 +1476,23 @@ export class World {
 
   // Each 8x8-column tile belongs to one worker for good (4x4 had neighbours generated again in several
   // workers: a 6-worker walk generated 570 columns for 262 jobs) (it keeps that tile's section meshes and 2x2 group
-  // lists). Tiles first asked for while the player waits (world start, teleport, realm change) all go to one
-  // worker: the generator plans a region (towns, castles, routes) once instead of once per worker, which made
-  // the first ring at a capital take 12 s with six workers planning the same city in parallel.
+  // lists). (Until v0.53 the spawn ring went to one worker so a region was planned once; serial building cost far
+  // more than duplicate planning, and shared region planning is coming from worldgen.)
   jobWorker(cx, cz) {
     const T = this.tileShift ??= +(globalThis.location?.search?.match?.(/[?&]tile=(\d)/)?.[1] || 3);   // ?tile=2: the old 4x4 (A/B)
+    // while the player waits for the ground (world start, teleport, realm change) the 2x2 groups around them are dealt
+    // to the workers in turn, so every worker builds part of the spawn ring (one worker used to build it all: 23 s of
+    // a 36 s boot on debian, the other workers idle). A group never splits (its merged mesh lives in one worker).
+    const gk = 'g' + (cx >> 1) + ',' + (cz >> 1);
+    let i = this.tileOwner.get(gk);
+    if (i !== undefined) return this.workers[i];
     const k = (cx >> T) + ',' + (cz >> T);
-    let i = this.tileOwner.get(k);
+    i = this.tileOwner.get(k);
     if (i === undefined) {
-      const n = this.workers.length;
-      // (only the tiles right around the player: a slow start must not hand the whole ring to worker 0 for good)
-      const pp = this.game.player?.pos, near = pp && Math.abs(cx - Math.floor(pp.x / 16)) <= 6 && Math.abs(cz - Math.floor(pp.z / 16)) <= 6;
-      i = this.game.player?.frozen && near ? 0 : ((((cx >> T) * 7 + (cz >> T) * 13) % n) + n) % n;
+      const n = this.workers.length, pp = this.game.player?.pos;
+      const gx = (cx >> 1) * 2 + 1, gz = (cz >> 1) * 2 + 1, near = pp && Math.abs(gx - pp.x / 16) <= 3.5 && Math.abs(gz - pp.z / 16) <= 3.5;
+      if (this.game.player?.frozen && near) { i = (this._deal = ((this._deal ?? -1) + 1) % n); this.tileOwner.set(gk, i); return this.workers[i]; }
+      i = ((((cx >> T) * 7 + (cz >> T) * 13) % n) + n) % n;
       this.tileOwner.set(k, i);
     }
     return this.workers[i];
@@ -1493,7 +1508,10 @@ export class World {
   // Leif's M1: 470-580 jobs in flight from flowing water and ticks).
   capOf() { return this.workers.length * (this.game.mobile ? 6 : 8); }
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol] } = {}) {
-    const full = this.stats.inflight >= this.capOf(), urgent = p === -3 && (this._urgentOut || 0) < 16;
+    // a volume-only request (a section drawn with a stand-in light volume) is cheap and visible: it goes past the
+    // cap like an edit instead of waiting behind the streaming queue
+    const volOnly = vol.length > 0 && !data.length && !remesh.length && !geo.length && !force && !c.jobs;
+    const full = this.stats.inflight >= this.capOf(), urgent = (p === -3 || volOnly) && (this._urgentOut || 0) < 16;
     const remeshOnly = !data.length && !force;
     if (!urgent && remeshOnly && (c.jobs > 0 || full)) {
       const d = c.defer || (c.defer = { p, remesh: new Set(), geo: new Set() });
@@ -1651,7 +1669,7 @@ export class World {
           const mc = rx === m.cx && rz === m.cz ? c : this.cols.get(this.key(rx, rz));
           if (!mc) continue;
           let slot = mc.slots.get(cy);
-          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!vols[rx + ',' + rz + ',' + cy]) { mc.needVol.add(cy); this.lvUpload(slot, this.lvFallback(mc, cy)); } }
+          if (slot === undefined) { slot = this.lvAlloc(); mc.slots.set(cy, slot); if (!vols[rx + ',' + rz + ',' + cy]) { mc.needVol.add(cy); this.lvUpload(slot, this.lvFallback(mc, cy)); this.standIn.set(slot, [rx, rz, cy, performance.now()]); } }
           a.fill(slot, start, start + count); (keep.get(mc) || keep.set(mc, new Set()).get(mc)).add(cy);
         }
       }
@@ -1664,6 +1682,7 @@ export class World {
       mc.needVol.delete(cy);
       // a slot that already holds a volume keeps showing it until the paced queue (pump) uploads the new one:
       // a 2x2 group swap used to push every section's 32 KB volume at once (swapVolMs 40 ms when exploring)
+      this.standIn.delete(slot);   // the real volume is here (stand-ins: slots drawn with a guessed volume, perfSample)
       if (this.lv?.filled?.has(slot)) (this.volQ ||= new Map()).set(slot, { vol: vols[k], lv: this.lv });
       else { this.volQ?.delete(slot); this.lvUpload(slot, vols[k]); }
     }

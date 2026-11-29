@@ -96,7 +96,7 @@ export const LOOKS = {
   // plain saturation, con = contrast exponent about middle grey (1 = neutral), lift = filmic black floor, vig = vignette.
   // The AgX tonemap (sky.js TONE_GLSL) does the highlight roll-off; the grade only shapes mood. Vivid / natural are
   // taste variants of the same chain; 'classic' (older saves) is the one look.
-  cinematic: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.98, 1.1], sat: 1.14, con: 1.1, lift: 0.004, vig: 0.2 },
+  cinematic: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.98, 1.1], sat: 1.06, con: 1.08, lift: 0.004, vig: 0.2 },
   vivid: { hi: [1.05, 1.0, 0.92], lo: [0.92, 0.99, 1.08], sat: 1.28, con: 1.16, lift: 0.003, vig: 0.18 },
   natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, con: 1.03, lift: 0.005, vig: 0.14 },
 };
@@ -136,7 +136,7 @@ const GRADE = {
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
-uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays, exposure;
+uniform sampler2D tDiffuse, tBloom; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
 uniform float sat, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed;
 uniform vec3 sunTint, warm, cool, wb;
 varying vec2 vUv;
