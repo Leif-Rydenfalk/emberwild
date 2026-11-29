@@ -384,7 +384,8 @@ export class Lod {
     }
     let made = 0;
     const T4 = T * T * 4;
-    while (this.inbox.length && made < 4 && performance.now() - t0 < 1.2) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame
+    let seen = 0;
+    while (this.inbox.length && made < 4 && (performance.now() - t0 < 1.2 || seen++ < 1)) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame; at least one message a frame (a slow frame never starves the inbox)
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
       if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)

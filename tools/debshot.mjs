@@ -11,6 +11,7 @@
 // "settle": false skips the wait for the world to finish streaming before the shot (fly scripts: shoot mid-stream);
 // a shot's js return value is printed (js NAME ...), so a probe can report game.world stats or renderer.info.
 // Runs itself on debian over ssh (Host debian), copies the PNGs back to outDir and prints console errors.
+// Warm runs (all builders) write NAME.jpg (JPEG q92) unless the spec or shot says "format": "png" (exact pixels) or "webp".
 import fs from 'fs'; import path from 'path'; import { execFileSync } from 'child_process'; import { createRequire } from 'module';
 
 const REMOTE = process.env.DEBSHOT_REMOTE === '1';

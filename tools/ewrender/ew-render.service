@@ -7,7 +7,8 @@ After=network-online.target tailscaled.service
 [Service]
 WorkingDirectory=%h/ewrender
 ExecStart=/usr/bin/node %h/ewrender/daemon.mjs
-Restart=on-failure
+# always: an OOM kill of the daemon itself (or anything else) restarts it in 3 s; Chrome starts lazily on the next request
+Restart=always
 RestartSec=3
 # chunk generation is CPU-bound and debian runs at load 20-36: 10x the default CPU/IO share under contention
 # (takes nothing from anyone while they are idle), normal nice

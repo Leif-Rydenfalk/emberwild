@@ -29,6 +29,30 @@ function req(base, method, p, body, timeoutMs) {
     if (data) r.write(data); r.end();
   });
 }
+// POST /shot as an NDJSON stream: onLine(obj) for every line as it arrives (each shot the moment it is captured).
+// Resolves { status, body } where body is the final 'done' line, or the plain JSON body of a refusal (busy, bad spec).
+function shotStream(base, body, timeoutMs, onLine) {
+  return new Promise((res, rej) => {
+    let done = false, got = 0, responded = false; const fin = (f, v) => { if (done) return; done = true; clearTimeout(t); f(v); };
+    const t = setTimeout(() => { fin(rej, Object.assign(new Error('timeout after ' + timeoutMs + ' ms'), { got })); try { r.destroy(); } catch {} }, timeoutMs);
+    const data = Buffer.from(JSON.stringify(body));
+    const r = http.request(new URL('/shot', base), { method: 'POST', headers: { Accept: 'application/x-ndjson', 'Accept-Encoding': 'gzip', 'Content-Type': 'application/json', 'Content-Length': data.length } }, (rs) => {
+      responded = true;
+      // the request's own 'close' fires while a streamed response is still arriving: only the response decides from here
+      rs.on('close', () => setTimeout(() => fin(rej, Object.assign(new Error('response closed before done'), { got })), 5000));
+      const src = rs.headers['content-encoding'] === 'gzip' ? rs.pipe(zlib.createGunzip()) : rs;
+      if (!/ndjson/.test(rs.headers['content-type'] || '')) {   // a refusal or error: one JSON body
+        const ch = []; src.on('data', (c) => ch.push(c)); src.on('end', () => { try { fin(res, { status: rs.statusCode, body: JSON.parse(Buffer.concat(ch).toString()) }); } catch (e) { fin(rej, e); } }); src.on('error', (e) => fin(rej, e)); return;
+      }
+      let buf = '', last = null;
+      src.on('data', (c) => { buf += c; let i; while ((i = buf.indexOf('\n')) >= 0) { const line = buf.slice(0, i); buf = buf.slice(i + 1); if (!line) continue; let o; try { o = JSON.parse(line); } catch { continue; } got++; if (o.t === 'done') last = o; else onLine(o); } });
+      src.on('end', () => last ? fin(res, { status: rs.statusCode, body: last }) : fin(rej, Object.assign(new Error('stream ended before done'), { got })));
+      src.on('error', (e) => fin(rej, Object.assign(e, { got }))); rs.on('aborted', () => fin(rej, Object.assign(new Error('response aborted'), { got })));
+    });
+    r.on('error', (e) => fin(rej, Object.assign(e, { got }))); r.on('close', () => { if (!responded) setImmediate(() => fin(rej, Object.assign(new Error('connection closed'), { got }))); });
+    r.write(data); r.end();
+  });
+}
 export async function pick() {
   const tries = ROUTES.map(([base, host]) => req(base, 'GET', '/health', null, 4000).then((r) => { if (r.status !== 200 || !r.body.ok) throw new Error('unhealthy'); return { base, host, health: r.body }; }));
   const got = await Promise.allSettled(tries);   // the mesh route first when it answers: it carried 2 MB in 49 s, Tailscale > 120 s
@@ -54,22 +78,29 @@ export async function warm(specPath, outDir, url) {
   // one job per caller: the foreman lane name, else the spec's directory (each builder shoots from its own scratch dir)
   const caller = process.env.FOREMAN_NAME || process.env.DEBSHOT_CALLER || path.dirname(path.resolve(specPath));
   const body = { ...spec, caller, target: url === 'local' ? 'tree' : url }, tmo = spec.timeout || (420000 + n * 60000);
-  try { r = await req(svc.base, 'POST', '/shot', body, tmo); }
-  catch (e) {   // the service restarting (an update) drops the connection: wait for it once instead of a 3-minute cold run
+  fs.mkdirSync(outDir, { recursive: true });
+  let nShots = 0;
+  const onLine = (o) => {   // each shot is written the moment it arrives
+    if (o.t !== 'shot') return;
+    const f = path.join(outDir, `${o.name}.${o.ext || 'png'}`), b = Buffer.from(o.data, 'base64'); fs.writeFileSync(f, b); nShots++;
+    console.log(`got ${path.basename(f)} (${Math.round(b.length / 1024)} KB) at ${Date.now() - t0} ms`);
+  };
+  try { r = await shotStream(svc.base, body, tmo, onLine); }
+  catch (e) {   // the service restarting (an update) drops the connection before anything came back: wait for it, retry once
+    if (e.got) { console.error('debshot: ew-render stream broke after', e.got, 'lines:', e.message); return 1; }
     console.error('debshot: ew-render request failed:', e.message, '- retrying once');
     let up = null; for (let i = 0; i < 30 && !up; i++) { await new Promise((z) => setTimeout(z, 2000)); up = await pick(); }
     if (!up) return 1;
-    try { r = await req(up.base, 'POST', '/shot', body, tmo); } catch (e2) { console.error('debshot: ew-render request failed again:', e2.message); return 1; }
+    try { r = await shotStream(up.base, body, tmo, onLine); } catch (e2) { console.error('debshot: ew-render request failed again:', e2.message); return 1; }
   }
   const o = r.body;
   if (o?.busy) { console.error('debshot: BUSY -', o.error, '- try again in a minute'); return 75; }
   if (r.status !== 200) { console.error('debshot: ew-render', r.status, JSON.stringify(o).slice(0, 300)); return 1; }
   for (const l of o.log || []) console.log(l);
-  fs.mkdirSync(outDir, { recursive: true });
-  for (const s of o.shots || []) fs.writeFileSync(path.join(outDir, `${s.name}.png`), Buffer.from(s.png, 'base64'));
+  for (const sh of o.shots || []) onLine({ t: 'shot', ...sh, ext: sh.ext || 'png', data: sh.data || sh.png });
   // the service's own trouble (watchdog, dead Chrome) -> cold run; the game's trouble (did not reach play, page errors) is the answer
   if (!o.ok) console.error('debshot: ew-render job failed (' + o.error + ')');
-  console.log(`warm: ${(o.shots || []).length} shots in ${Date.now() - t0} ms (sync ${syncMs}, build ${o.ms?.build ?? 0}${o.buildCached === false ? ' new bundle' : ''}, queue ${o.ms?.queue ?? 0}, boot ${o.ms?.boot ?? 0}, slot ${o.ms?.slot ?? 0}) on ${svc.host} slot ${o.slot}`);
+  console.log(`warm: ${nShots} shots in ${Date.now() - t0} ms (sync ${syncMs}, build ${o.ms?.build ?? 0}${o.buildCached === false ? ' new bundle' : ''}, queue ${o.ms?.queue ?? 0}, boot ${o.ms?.boot ?? 0}, slot ${o.ms?.slot ?? 0}) on ${svc.host} slot ${o.slot}`);
   console.log('shots in', path.resolve(outDir));
   return o.ok ? 0 : 1;
 }

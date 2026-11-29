@@ -66,8 +66,8 @@ const R = literals(fs.readFileSync(path.join(root, 'src/rain.js'), 'utf8'));
 check('rain.V', fill(R.V), 'v'); check('rain.F', fill(R.F), 'f');
 const Wd = literals(fs.readFileSync(path.join(root, 'src/world.js'), 'utf8'));
 check('world.VERT', fill(Wd.VERT), 'v'); check('world.VERT LV', fill(Wd.VERT), 'v', { LV: '' });
-{ const { farVertex, farFragment } = await import(path.join(root, 'src/lod/farvert.js')); const fv = farVertex(fill(Wd.VERT)); if (fv) { check('world.VERT far detail (lod/farvert.js)', fv, 'v', { OPAQUE: '' }); check('world.VERT far detail under ring', fv, 'v', { FADE: '', FAR_UNDER_SURF: '' }); } else console.log('FAIL world.VERT far structures: chunk shader lines changed (src/lod/farvert.js)');
-  const ff = farFragment(fill(Wd.FRAG)); if (ff) check('world.FRAG far detail fade (lod/farvert.js)', ff, 'f', { FADE: '' }); else console.log('FAIL world.FRAG far detail: chunk dither block changed (src/lod/farvert.js)'); }
+{ const { farVertex, farFragment } = await import(path.join(root, 'src/lod/farvert.js')); const fv = farVertex(fill(Wd.VERT)); if (fv) { check('world.VERT far detail (lod/farvert.js)', fv, 'v', { OPAQUE: '' }); check('world.VERT far detail under ring', fv, 'v', { FADE: '', FAR_UNDER_SURF: '' }); check('world.VERT far detail tiles (LV)', fv, 'v', { LV: '', FADE: '' }); } else console.log('FAIL world.VERT far structures: chunk shader lines changed (src/lod/farvert.js)');
+  const ff = farFragment(fill(Wd.FRAG)); if (ff) { check('world.FRAG far detail fade (lod/farvert.js)', ff, 'f', { FADE: '' }); check('world.FRAG far detail tiles fade (LV)', ff, 'f', { FADE: '', LV: '' }); } else console.log('FAIL world.FRAG far detail: chunk dither block changed (src/lod/farvert.js)'); }
 for (const d of [{}, { LV: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
 { const G = literals(fs.readFileSync(path.join(root, 'src/grassfield.js'), 'utf8'));   // the GPU grass field (foliage builder)
   check('grassfield.VERT', fill(G.VERT), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f');
