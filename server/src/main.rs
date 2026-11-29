@@ -85,7 +85,7 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
     }
     let http10 = it.next().map(|v| v == "HTTP/1.0").unwrap_or(false);
     let (mut gzip, mut keep_alive, mut len, mut inm) = (false, !http10, 0usize, None);
-    let (mut xff, mut token, mut ts_user, mut upgrade) = (None, None, false, false);
+    let (mut xff, mut token, mut ts_user, mut upgrade, mut chunked) = (None, None, false, false, false);
     let mut head = vec![line.trim_end().to_string()];
     loop {
         let mut h = String::new();
@@ -108,6 +108,9 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
         if let Some(v) = lower.strip_prefix("content-length:") {
             len = v.trim().parse().unwrap_or(0);
         }
+        // Cloudflare's tunnel forwards some POST bodies (reports, world saves) as Transfer-Encoding: chunked with no
+        // Content-Length; reading none of it and answering early made cloudflared hit a reset and return 502
+        if lower.starts_with("transfer-encoding:") && lower.contains("chunked") { chunked = true; }
         if lower.starts_with("if-none-match:") {
             inm = Some(h["if-none-match:".len()..].trim().to_string());
         }
@@ -119,7 +122,19 @@ fn read_req(r: &mut BufReader<TcpStream>) -> Option<Req> {
         return None;
     }
     let mut body = vec![0u8; len];
-    if len > 0 {
+    if chunked {
+        body.clear();
+        loop {
+            let mut line = String::new();
+            if r.read_line(&mut line).ok()? == 0 { return None; }
+            let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or("0"), 16).ok()?;
+            if size == 0 { let mut end = String::new(); let _ = r.read_line(&mut end); break; }   // last chunk, then the trailing CRLF
+            if body.len() + size > 16_000_000 { return None; }
+            let at = body.len(); body.resize(at + size, 0);
+            r.read_exact(&mut body[at..]).ok()?;
+            let mut crlf = [0u8; 2]; r.read_exact(&mut crlf).ok()?;
+        }
+    } else if len > 0 {
         r.read_exact(&mut body).ok()?;
     }
     let (path, query) = match target.split_once('?') {
