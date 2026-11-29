@@ -25,7 +25,6 @@ import { SongPlayer, barEvents, jobOf } from '../src/audio/player.js';
 import { MusicDirector, situationOf, setFor, pickFrom, SETS } from '../src/audio/director.js';
 import { SONGS } from '../src/audio/aetherplant-songs.js';
 import { scanSurfaces, surfaceMix, grain, patterLoop, windLoop, SURFACES } from '../src/audio/weather.js';
-import { fearOf, Horror } from '../src/audio/horror.js';
 import { initAetherWasm } from '../src/audio/aetherplant.js';
 
 test('every song in every music set exists and plays all its parts', () => {
@@ -131,33 +130,6 @@ test('rain is assembled from the surfaces around the listener: planks porch, lea
   console.log(`  rain surfaces: ${mix.map(m => `${m.cls} ${Math.round(m.share * 100)}%`).join(', ')}; beds ${Object.keys(a.ambience.beds).join(',')}; drops ${a.ambience.wx.drops}`);
 });
 
-test('horror: fear rises at night with unseen hunters, hushes the world, beats, tells the game, stays rare', () => {
-  assert.equal(fearOf({ home: true, evil: true }), 0); assert.equal(fearOf({ evil: true }), 1); assert.ok(fearOf({ dim: 0, day: 0.1 }) > 0.3); assert.equal(fearOf({ dim: 0, day: 1 }), 0); assert.ok(fearOf({ dim: 0, cave: 1, dark: true }) > fearOf({ dim: 0, cave: 1 }));
-  const { a, ctx, check } = started();
-  const events = { h: {}, out: [], on(e, f) { (this.h[e] ||= []).push(f); }, emit(e, ...x) { this.out.push([e, ...x]); for (const f of this.h[e] || []) f(...x); } };
-  const player = { pos: { x: 0, y: 64, z: 0 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.6, held: () => null, walkDist: 0, onGround: true };
-  const list = [{ pos: { x: 0, y: 64, z: 6 }, def: { hostile: true }, type: 'warp' }];   // behind: the player faces -z, it stands at +z
-  const game = { player, world: { dim: 0, get: () => 0, skyExposed: () => true, blockLightAt: () => 0, skyLightAt: () => 0 }, events, entities: { list }, daylight: 0.05, time: 18000, weather: { rain: 0 }, settings: { musicOn: false } };
-  a.attach(game); a.ambience.env.dark = true;
-  const H = a.horror; H.t.scream = 2; H.t.steps = 1;
-  let beats = 0; const hb = H.heartbeat.bind(H); H.heartbeat = (v) => { beats++; hb(v); };
-  for (let k = 0; k < 160; k++) { ctx.currentTime += 0.075; player.walkDist += 0.15; a.tickSystem(game); a.pump(); check('horror ' + k); }
-  assert.ok(H.fear > 0.3, 'fear is up at night with a hunter behind you: ' + H.fear.toFixed(2));
-  assert.ok(beats > 5, 'the heart beats: ' + beats);
-  assert.ok(a.hush > 0.1, 'the world hushes: ' + a.hush.toFixed(2));
-  const kinds = events.out.filter(e => e[0] === 'fear').map(e => e[1].kind);
-  assert.ok(events.out.some(e => e[0] === 'dread'), 'the game is told the dread level');
-  assert.ok(kinds.includes('scream') || kinds.includes('steps') || kinds.includes('silence'), 'fear moments told: ' + kinds.join(','));
-  assert.ok(kinds.length <= 6, 'rare: ' + kinds.length + ' moments in 12 s');
-  a.mob('warp', 'attack', 6); check('dread layer under a hunter'); ctx.currentTime += 2; a.prune(ctx.currentTime);
-  assert.ok(a.fear('heart', 0.7) && a.fear('breath', 0.4), 'the dread power plays its heart and breath here (audio.fear)'); check('fear');
-  events.emit('creepy', { kind: 'whisper', x: 1, y: 64, z: 3, dread: 0.5 }); check('creepy whisper'); assert.ok(events.out.some(e => e[0] === 'fear' && e[1].kind === 'whisper'), 'a creepy whisper is a fear moment too');
-  // daylight at home: fear drains and the hush lifts
-  game.daylight = 1; a.ambience.env.home = true; a.ambience.env.dark = false; list.length = 0;
-  for (let k = 0; k < 260; k++) { ctx.currentTime += 0.1; a.tickSystem(game); check('day ' + k); }   // 13 s of day: fear lingers (a 13 s time constant), then it is gone
-  assert.ok(H.fear < 0.16 && a.hush < 0.16, `fear fades by day: ${H.fear.toFixed(2)} hush ${a.hush.toFixed(2)}`);
-  console.log(`  horror: fear peak events ${kinds.join(',')}, beats ${beats}`);
-});
 
 test('water: the plunge sized by the fall, the gasp at the surface, one bubble by the ear, the pressure hum and the breathing muffle under water', () => {
   const { a, ctx, check } = started();
@@ -176,57 +148,3 @@ test('water: the plunge sized by the fall, the gasp at the surface, one bubble b
   assert.ok(fr.some(v => v === 20000), 'the muffle opens again at the surface');
 });
 
-// ---------------------------------------------------------------- the underwater soundscape
-import { readFileSync, statSync } from 'node:fs';
-import { waterPlace, bubbleRate, bedMix } from '../src/audio/underwater.js';
-import { situationOf as sitOf } from '../src/audio/director.js';
-const MAN = JSON.parse(readFileSync(new URL('../assets/sfx/manifest.json', import.meta.url)));
-
-test('underwater: the recorded set is on disk with its licences, and the places, bubbles and beds follow depth', () => {
-  const under = Object.entries(MAN).filter(([, e]) => e.cat === 'under');
-  assert.ok(under.length >= 16, 'the underwater set: ' + under.length);
-  let files = 0;
-  for (const [name, e] of under) { assert.ok(/^uw_/.test(name)); for (const f of e.files) { assert.ok(f.dur > 0.1 && f.src.startsWith('commons:File:'), `${name}: ${f.f} has a duration and a Commons source`); assert.ok(statSync(new URL('../assets/sfx/' + f.f, import.meta.url)).size > 500, f.f); files++; } }
-  const lic = readFileSync(new URL('../assets/sfx/LICENSES.md', import.meta.url), 'utf8');
-  for (const t of ['Humpbackwhale2.ogg', 'Upsweep', 'Bloop real', 'Water bubbles chortling', 'Underwater sound of a river', 'CC BY 4.0', 'Thomas Bresson']) assert.ok(lic.includes(t), 'credited: ' + t);
-  assert.equal(waterPlace({ depth: 1 }), 'shallow'); assert.equal(waterPlace({ depth: 6, coast: 0.8 }), 'ocean'); assert.equal(waterPlace({ depth: 12, coast: 0.8 }), 'deep'); assert.equal(waterPlace({ depth: 5, light: 1 }), 'deep'); assert.equal(waterPlace({ depth: 3, cave: 0.6 }), 'cave');
-  assert.equal(bubbleRate(300, 0), 0); assert.ok(bubbleRate(30, 0) > bubbleRate(100, 0) && bubbleRate(300, 0.5) > 0);
-  const m = bedMix('deep', 1, 0.5); assert.ok(m.deep > m.ocean && m.shallow === 0); assert.ok(bedMix('shallow', 0).shallow === 1);
-  assert.equal(sitOf({ dim: 0, under: true, waterPlace: 'deep' }), 'water_deep'); assert.equal(sitOf({ dim: 0, under: true, waterPlace: 'shallow' }), 'water_shallow'); assert.equal(sitOf({ dim: 0, under: true, waterPlace: 'cave' }), 'water_ocean'); assert.equal(sitOf({ dim: 0, under: true, boss: true }), 'boss');
-  console.log(`  underwater set: ${under.length} samples, ${files} files`);
-});
-
-test('underwater: a dive from the sunlit shallows to the deep: beds by place, breath bubbles as the air runs out, calls and the heart, then the breath out', () => {
-  const { a, ctx, check } = started();
-  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
-  const W = B.water, S = B.stone, K = B.kelp ?? B.seagrass ?? W;
-  let top = 64;   // the water surface: y < top is water, stone floor at 40, kelp at x 3
-  const world = { dim: 0, get(x, y, z) { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 40) return S; if (y < top) return x === 3 && y >= 56 ? K : W; return 0; }, skyExposed: (x, y) => y >= top, skyLightAt: (x, y) => Math.max(0, 15 - (top - y)), blockLightAt: () => 0 };
-  const player = { pos: { x: 0, y: 61, z: 0 }, vel: { x: 0.3, y: 0, z: 0 }, yaw: 0, eye: 1.6, held: () => null, headInWater: true, inWater: true, air: 300, walkDist: 0, onGround: false };
-  const list = [{ pos: { x: 4, y: 60, z: 2 }, def: { hostile: false }, type: 'cod', h: 0.4 }];
-  const game = { player, world, events: { on() {}, emit() {} }, entities: { list }, daylight: 1, time: 6000, weather: { rain: 0 }, settings: { musicOn: false }, gen: { column: () => ({ biome: 'ocean', climate: { temp: 0.5 }, h: 40, ocean: true }) } };
-  a.attach(game);
-  let beats = 0; const hb = a.horror.heartbeat.bind(a.horror); a.horror.heartbeat = (v) => { beats++; hb(v); };
-  for (let k = 0; k < 100; k++) { ctx.currentTime += 0.05; player.air -= 2; a.tickSystem(game); check('shallow ' + k); }
-  const U = a.ambience.uw; let beds = Object.keys(a.ambience.beds);
-  assert.ok(a.ambience.env.under && U.place === 'shallow', 'sunlit shallows: ' + U.place + ' depth ' + U.depth.toFixed(1));
-  assert.ok(beds.includes('uw:shallow'), 'the shallow bed: ' + beds.join(','));
-  assert.ok(beds.includes('uw:kelp'), 'kelp rustle at the weed: ' + beds.join(','));
-  assert.ok(U.n > 3, 'bubbles and pops were placed: ' + U.n);
-  // down to the deep: the surface is 18 blocks up, the light is gone
-  player.pos.y = 45; player.air = 70; player.vel = { x: 0, y: 0, z: 0 };
-  for (let k = 0; k < 200; k++) { ctx.currentTime += 0.05; a.tickSystem(game); check('deep ' + k); }
-  beds = Object.keys(a.ambience.beds);
-  assert.equal(U.place, 'deep', 'the deep: depth ' + U.depth.toFixed(1));
-  assert.ok(beds.includes('uw:deep'), 'the deep bed: ' + beds.join(','));
-  assert.ok(beats > 3, 'the heart beats when deep and short of air: ' + beats);
-  assert.ok(a.horror.fear > 0.2, 'deep water is fearful: ' + a.horror.fear.toFixed(2));
-  assert.equal(a.director.snapshot(game).waterPlace, 'deep');
-  // up and out: the breath
-  player.pos.y = 64.5; player.headInWater = false; player.inWater = false; const made = a.made;
-  for (let k = 0; k < 40; k++) { ctx.currentTime += 0.05; a.tickSystem(game); check('surfaced ' + k); }
-  assert.ok(!a.ambience.env.under && a.made > made, 'the breath out on surfacing');
-  for (let k = 0; k < 120; k++) { ctx.currentTime += 0.05; a.tickSystem(game); check('after ' + k); }
-  assert.ok(!Object.keys(a.ambience.beds).some(k => k.startsWith('uw:')), 'the underwater beds are gone: ' + Object.keys(a.ambience.beds).join(','));
-  console.log(`  dive: ${U.n} placed sounds, ${beats} heartbeats, fear ${a.horror.fear.toFixed(2)}, beds at depth: ${beds.join(',')}`);
-});

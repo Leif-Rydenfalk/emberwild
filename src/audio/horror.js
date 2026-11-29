@@ -63,7 +63,7 @@ export class Horror {
       const d = Math.hypot(m.pos.x - p.pos.x, m.pos.y - p.pos.y, m.pos.z - p.pos.z); if (d > 18) continue;
       if (this.unseen(game, m.pos) || e.dark) { unseenN++; if (d < near) near = d; }
     }
-    const target = base * (0.35 + 0.65 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.6);
+    const target = base * (0.5 + 0.5 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.75);   // the place alone carries dread (evil, the deep water); unseen hunters take it to the full
     this.fear += (target - this.fear) * Math.min(1, dt * (target > this.fear ? 0.5 : 0.15));
     if (Math.abs(this.fear - this.told) >= 0.1) { this.told = this.fear; try { game.events?.emit?.('dread', +this.fear.toFixed(2)); } catch {} }
     const f = this.fear;

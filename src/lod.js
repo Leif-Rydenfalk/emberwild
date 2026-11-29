@@ -15,12 +15,14 @@ import { WorldGen, SEA } from './worldgen.js';
 import { BOX_VERT, BOX_FRAG, BOX_FADE_FRAG, FACET_VERT, FACET_FRAG, FACET_FADE_FRAG, STRUCT_VERT, STRUCT_FRAG, LIGHT_VERT, LIGHT_FRAG } from './lod/shaders.js';
 import { boxGeometry, facetGeometry, structGeometry, twinGeometry } from './lod/geometry.js';
 import { BOX_F } from './lod/structures.js';
+import { farEntityBoxes, registerFarProvider } from './lod/farents.js';
+export { registerFarProvider };   // other systems feed far entities (villagers, animals, raids): see src/lod/farents.js
 import { blockColours } from './lod/blockcolors.js';
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
 let RANGE = 32768;                // view distance of far terrain (blocks; fog-limited; ?lodrange=N, phones/tablets less)
-const MAX_STRUCT = 32000;         // structure boxes drawn (near tiles first)
+const MAX_STRUCT = 40000;         // structure boxes drawn (near tiles first); the far entities (farents.js) share the buffer
 const FADE_S = 0.5;               // tile / structure cross-fade (s); chunk hand-over ramps over FADE_MS
 export const FADE_MS = 600;
 let STRUCT_RANGE = 16384;         // structures (real silhouettes, night lights) out to this distance; phones/tablets less
@@ -197,6 +199,8 @@ export class Lod {
       this.fadingOut = this.fadingOut.filter(f => nowS - f.since <= FADE_S); this.structDirty = true;
     }
     if (this.dirty) { const prev = this.picked; this.picked = this.pickTiles(); this.dirty = false; this.transitions(prev, nowS); this.structDirty = true; }
+    // far entities (empire patrols, camps, musters): refreshed once a second, drawn with the structure boxes
+    if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
     if (this.structDirty) { this.structDirty = false; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
@@ -443,7 +447,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, throttled: !!this.throttled, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -471,6 +475,13 @@ export class Lod {
         C[n * 4] = b[o + 8]; C[n * 4 + 1] = b[o + 9]; C[n * 4 + 2] = fade; C[n * 4 + 3] = b[o + 10] || 0;   // glow
       }
     }
+    const fb = this.farBoxes;
+    if (fb) for (let o = 0; o < fb.length && n < max; o += BOX_F, n++) {   // far entities: steady (no tile fade), hidden inside loaded chunks by the shader
+      A[n * 4] = fb[o]; A[n * 4 + 1] = fb[o + 1]; A[n * 4 + 2] = fb[o + 2]; A[n * 4 + 3] = fb[o + 3];
+      Bb[n * 4] = fb[o + 4]; Bb[n * 4 + 1] = fb[o + 5]; Bb[n * 4 + 2] = fb[o + 6]; Bb[n * 4 + 3] = fb[o + 7];
+      C[n * 4] = fb[o + 8]; C[n * 4 + 1] = fb[o + 9]; C[n * 4 + 2] = 0; C[n * 4 + 3] = 0;
+    }
+    this.stats.farEnts = fb ? fb.length / BOX_F : 0;
     g.instanceCount = n; this.struct.visible = n > 0;
     for (const k of ['sa', 'sb', 'sc']) { const a = g.attributes[k]; a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, n) * 4); a.needsUpdate = true; }
     this.stats.structs = n; this.stats.structTris = n * g.userData.tris;

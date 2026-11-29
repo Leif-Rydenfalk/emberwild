@@ -13,7 +13,7 @@ import { RUIN_KINDS, fateFor, applyFate } from '../structgen/evil.js';
 import { BLOCKS } from '../blocks.js';
 
 export const BOX_F = 12;
-const STRUCT_BUDGET = 2500;               // boxes per structure before it steps to coarser cells
+const STRUCT_BUDGET = 4000;               // boxes per structure before it steps to coarser cells (castles now carry farms, stables, lanes)
 const TERR = 65535;                        // the terrain fill of the column buffer (never a real block id)
 let COL = null;                            // block colours (blockcolors.js), set by the worker's init
 export function setBlockColours(c) { COL = c; }

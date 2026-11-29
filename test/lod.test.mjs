@@ -47,3 +47,16 @@ test('real worldgen: a preview of a 4 km tile is many times cheaper than the exa
   assert.ok(p.maxY >= f.maxY - 2, `preview maxY ${p.maxY} must hold the exact tile's peaks ${f.maxY}`);
   assert.equal(N, 64);
 });
+
+test('far entities: provider groups become soldier boxes on the ground, banner for big groups, record layout holds', async () => {
+  const { farEntityBoxes, registerFarProvider } = await import('../src/lod/farents.js');
+  const { BOX_F } = await import('../src/lod/structures.js');
+  registerFarProvider((game, px, pz, range, out) => { out.push({ x: 1000, z: 2000, n: 9, kind: 'patrol', col: [0.5, 0.4, 0.2], colB: [1, 0.8, 0.2], dir: 0.5 }); out.push({ x: 1200, z: 2000, n: 2, kind: 'camp', col: [0.3, 0.3, 0.3], colB: [0.6, 0.1, 0.1] }); out.push({ x: 50, z: 50, n: 4, col: [0.3, 0.3, 0.3], colB: [0.6, 0.1, 0.1] }); });
+  const game = { gen: { lodSample: (dim, x, z) => ({ h: x < 100 ? 90 : 130, water: x < 100 ? 120 : -1 }) }, world: { dim: 0 } };   // the group at (50, 50) stands in water: skipped
+  const b = farEntityBoxes(game, 0, 0, 5000);
+  assert.ok(b && b.length % BOX_F === 0, 'records');
+  const n = b.length / BOX_F;
+  assert.equal(n, 9 + 2 + 2, `9 soldiers + banner pole + cloth + 2 camp guards, got ${n}`);
+  for (let o = 0; o < b.length; o += BOX_F) { assert.ok(b[o + 4] >= 131 && b[o + 5] > b[o + 4], `box ${o / BOX_F} stands on the ground: ${b[o + 4]}..${b[o + 5]}`); assert.ok(Math.hypot(b[o] - 1000, b[o + 1] - 2000) < 12 || Math.hypot(b[o] - 1200, b[o + 1] - 2000) < 6); }
+  assert.equal(farEntityBoxes(game, 0, 0, 10), null, 'nothing in range -> null');
+});

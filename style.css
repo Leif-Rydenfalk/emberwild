@@ -756,14 +756,14 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .bname { color: #ffe0b0; letter-spacing: 0.08em; text-shadow: var(--outline); }
 .bbar { height: calc(var(--gui) * 6px); background: repeating-linear-gradient(90deg, #1a0a26 0 calc(var(--gui) * 17px), #000 calc(var(--gui) * 17px) calc(var(--gui) * 18px)); box-shadow: 0 0 0 var(--px) #000, 0 0 0 calc(var(--px) * 2) var(--gold-lo); }
 .bbar div { background: linear-gradient(#f090ff, #9030d0 50%, #5a1890); box-shadow: inset 0 var(--px) 0 rgba(255, 255, 255, 0.35); }
-.held-name { color: var(--gold-hi); letter-spacing: 0.04em; text-shadow: var(--outline), 0 0 calc(var(--gui) * 4px) rgba(0, 0, 0, 0.9); }
+.held-name { bottom: calc(var(--slot) + var(--gui) * 38px); color: var(--gold-hi); letter-spacing: 0.04em; text-shadow: var(--outline), 0 0 calc(var(--gui) * 4px) rgba(0, 0, 0, 0.9); }
 .chat .line { background: rgba(10, 8, 16, 0.6); border-left: var(--px) solid var(--gold-lo); }
 .chat .line.sys { color: #ffe0a0; }
 .chat-in { background: rgba(10, 8, 16, 0.85); }
 .crosshair::before, .crosshair::after { background: #f4ead6; }
 /* active effects: icon tiles with a bar, never a timer number on the HUD; the inventory list keeps its words */
-.fxi { padding: var(--px) calc(var(--gui) * 2px); min-width: 0; } .fxi em { display: none; } .fxi .nm { display: none; } .fxi .g { font-size: 1.4em; }
-.fxi b { width: calc(var(--gui) * 12px); height: calc(var(--px) * 1.5); box-shadow: 0 0 0 var(--px) #000; }
+.fxi { padding: var(--px) calc(var(--gui) * 2px); min-width: 0; flex-direction: column; gap: var(--px); } .fxi em { display: none; } .fxi .nm { display: none; } .fxi .g { font-size: 1.4em; }
+.fxi b { width: calc(var(--gui) * 10px); height: calc(var(--px) * 1.5); box-shadow: 0 0 0 var(--px) #000; }
 .fxi b u { background: var(--gold); } .fxi.bad { border-image: var(--f-slot) 3 repeat; } .fxi.bad b u { background: #d03a3a; }
 .fxi.good::after, .fxi.bad::after { content: ''; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 var(--px) rgba(232, 184, 80, 0.5); } .fxi.bad::after { box-shadow: inset 0 0 0 var(--px) rgba(208, 58, 58, 0.6); }
 .fxp { background: linear-gradient(#2c2838, #1e1a28); background-clip: padding-box; }
@@ -815,3 +815,7 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 /* touch buttons follow the theme */
 .t-btn { background: rgba(46, 28, 12, 0.55); box-shadow: inset 2px 2px 0 rgba(255, 220, 160, 0.22), inset -2px -2px 0 rgba(0, 0, 0, 0.5), 0 0 0 2px #1a0e06; }
 .t-btn.down { background: rgba(120, 90, 40, 0.7); }
+/* toasts and the top-right stack float above any open screen (a panel never hides a message); the held name sits
+   above the meter rows, clear of armour and air, and fades as before */
+.toasts, .tr-stack { z-index: 70; }
+.held-name { bottom: calc(var(--slot) + var(--gui) * 40px); }

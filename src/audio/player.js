@@ -190,7 +190,7 @@ export class SongPlayer {
     const c = this.cache.get(key);
     if (c && c !== PENDING) start(c);
     else if (asyncRenders()) { if (c !== PENDING) { this.cache.set(key, PENDING); if (!requestRender(A.ctx, { kind: 'dread', dnb, darkness, danger, seed: seed % 4 + 11, dur: 40 }, (b) => { if (b) this.cache.set(key, b); else this.cache.delete(key); start(b); })) start(null); } }
-    else { let b = null; try { b = renderDreadBuffer(A.ctx, { dnb, darkness, danger, seed: seed % 4 + 11, dur: 8 }); } catch {} if (b) this.cache.set(key, b); start(b); }
+    else { let b = null; try { b = renderDreadBuffer(A.ctx, { dnb, darkness, danger, seed: seed % 4 + 11, dur: 4 }); } catch {} if (b) this.cache.set(key, b); start(b); }   // node (tests, the reel): a short stretch, rendered now
     return true;
   }
   startDread() {

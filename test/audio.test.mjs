@@ -165,7 +165,7 @@ import { probe, reverbParams, makeIR, ABSORB } from '../src/audio/acoustics.js';
 const SFXDIR = new URL('../assets/sfx/', import.meta.url);
 const MAN = JSON.parse(readFileSync(new URL('manifest.json', SFXDIR)));
 
-test('every material family and sampled sound maps to CC0 files that exist, under 3 MB in total', () => {
+test('every material family and sampled sound maps to CC0 files that exist, within the sample budget', () => {
   for (const fam of Object.keys(FAMILIES)) for (const act of ['step', 'dig', 'break', 'place']) {
     const l = MATERIAL_SAMPLES[fam]?.[act]; assert.ok(l?.length, `${fam} ${act}`);
     for (const [n] of l) assert.ok(MAN[n], `${fam} ${act}: ${n} in the manifest`);
@@ -173,15 +173,16 @@ test('every material family and sampled sound maps to CC0 files that exist, unde
   for (const [name, f] of Object.entries(SAMPLED)) for (const [n] of f({ size: 3, dist: 5, def: {} }).l) assert.ok(MAN[n], `${name}: ${n}`);
   let bytes = 0, files = 0;
   for (const e of Object.values(MAN)) for (const f of e.files) { bytes += statSync(new URL(f.f, SFXDIR)).size; files++; assert.ok(f.dur > 0.01, f.f); }
-  assert.ok(bytes < 4 * 1024 * 1024, `${bytes} bytes`);   // 4 MiB: eating and creature recordings (2026-11-27)
+  assert.ok(bytes < 5 * 1024 * 1024, `${bytes} bytes`);   // 4 MiB: eating and creature recordings (2026-11-27); 5 MiB: the underwater set, 0.7 MB in the lazy 'under' category, fetched only under water (2026-11-28)
   const lic = readFileSync(new URL('LICENSES.md', SFXDIR), 'utf8');
   const packs = { 'impact-sounds': 'Impact Sounds', 'rpg-audio': 'RPG Audio', 'interface-sounds': 'Interface Sounds', cc0sfx: '100 CC0 SFX', steps: 'Different steps' };
   for (const e of Object.values(MAN)) for (const f of e.files) {
     const fsid = /^\.\.\/fs\/[^/]+\/(\d+)\.ogg$/.exec(f.src);
     if (fsid) { assert.ok(lic.includes(`/sounds/${fsid[1]}/`), `licence row for Freesound ${fsid[1]}`); continue; }
+    if (f.src.startsWith('commons:')) { for (const t of f.src.split(' + ')) { const title = t.replace(/^commons:File:/, ''); assert.ok(lic.includes(title), `licence row for Commons ${title}`); } continue; }   // the underwater set: every Commons file credited by title
     const top = f.src.split('/')[0], name = packs[top] || top.replace(/^oga-/, ''); assert.ok(lic.includes(name), `licence listed for ${top}`);
   }
-  for (const d of ['steps', 'blocks', 'items', 'ui', 'mobs', 'amb', 'town', 'biome']) assert.ok(readdirSync(new URL(d + '/', SFXDIR)).length, d);
+  for (const d of ['steps', 'blocks', 'items', 'ui', 'mobs', 'amb', 'town', 'biome', 'under']) assert.ok(readdirSync(new URL(d + '/', SFXDIR)).length, d);
   console.log(`  ${Object.keys(MAN).length} sample sets, ${files} files, ${(bytes / 1024).toFixed(0)} KB`);
 });
 
