@@ -28,7 +28,8 @@ const GN = 64, GSTEP = 4;
 const V = `
 attribute vec4 bA;   // x, y, z, species + phase * 0.99
 attribute vec4 bB;   // vx, vy, vz, slot + 32 * state
-attribute float part;   // 0 body, 1 wing (inner), 2 wing tip, 3 tail, 4 tail notch
+attribute float part;   // 0 body / head, 1 wing (inner box), 2 wing (outer box), 3 tail
+attribute float shade;  // per face: 1 top, 0.8 sides, 0.7 ends, 0.55 belly
 uniform float time, simAge, pxK, fadeA, fadeB;
 uniform vec3 flockLit[${SLOTS}];
 varying vec3 vCol; varying float vFade;
@@ -79,18 +80,23 @@ void main(){
   vec4 F = fly(s), S = shape(s);
   vec3 vel = bB.xyz;
   vec3 c = bA.xyz + vel * simAge * (1.0 - perched);
-  vec3 P = position; float side = sign(P.x);
-  if (part > 0.5 && part < 2.5) { P.x = side * (0.05 + (abs(P.x) - 0.05) * S.x * (1.0 - 0.7 * perched)); P.z *= S.y; }
-  else if (part > 2.5) { P.z = -0.16 - (-P.z - 0.16) * max(S.w, 0.0); if (part > 3.5) P.z += (S.w > 1.2 ? 0.12 : 0.0); P.x *= step(0.0, S.w); }
-  else if (P.z > 0.0) P.z *= S.z;
-  // wings: flap (bursts and glides by species), folded when perched
-  float t = time + ph * 37.0, glide = F.w * smoothstep(-0.1, 0.5, sin(t * 0.55 + ph * 6.283));
-  float a = mix(F.z * sin(t * F.y * 6.283), 0.12 + 0.04 * sin(t * 1.7), glide);
-  a = mix(a, 0.25, perched);
-  if (part > 0.5 && part < 2.5) {
-    float r = abs(P.x), rm = 0.05 + 0.23 * S.x * (1.0 - 0.7 * perched);
-    if (part < 1.5) P = vec3(side * r * cos(a), r * sin(a), P.z);
-    else { float a2 = a * 1.5; vec2 m = vec2(rm * cos(a), rm * sin(a)); P = vec3(side * (m.x + (r - rm) * cos(a2)), m.y + (r - rm) * sin(a2), P.z); }
+  // voxels: a box body, a head box (the neck stretches it forward), a tail box, two wings of two boxes each
+  vec3 P = position; float side = sign(P.x), fold = 1.0 - 0.75 * perched;
+  if (part > 0.5 && part < 2.5) { P.x = side * (0.06 + (abs(P.x) - 0.06) * S.x * fold); P.z *= S.y; }
+  else if (part > 2.5) { P.z = -0.2 - (-P.z - 0.2) * max(S.w, 0.0); P *= step(0.0, S.w); }
+  else if (P.z > 0.2) P.z = 0.2 + (P.z - 0.2) * S.z * 1.6;
+  // wings beat through four held poses (up, level, down, level), glide held level, fold when perched
+  float t = time + ph * 37.0, pose = floor(fract(t * F.y) * 4.0);
+  float a = F.z * (pose < 0.5 ? 1.0 : pose > 1.5 && pose < 2.5 ? -0.75 : 0.15);
+  if (F.w > 0.0 && sin(t * 0.55 + ph * 6.283) > 1.0 - 2.0 * F.w) a = 0.15;
+  a *= 1.0 - perched;
+  if (part > 0.5 && part < 2.5) {   // rigid: the inner box turns at the shoulder, the outer box a further step at the elbow
+    float rm = 0.06 + 0.22 * S.x * fold;
+    vec2 q = vec2(abs(P.x) - 0.06, P.y), cs = vec2(cos(a), sin(a));
+    vec2 r;
+    if (part < 1.5) r = vec2(q.x * cs.x - q.y * cs.y, q.x * cs.y + q.y * cs.x);
+    else { float a2 = a * 1.5; vec2 c2 = vec2(cos(a2), sin(a2)), e = vec2(rm - 0.06, 0.0), qe = q - e; r = vec2(e.x * cs.x, e.x * cs.y) + vec2(qe.x * c2.x - qe.y * c2.y, qe.x * c2.y + qe.y * c2.x); }
+    P = vec3(side * (0.06 + r.x), r.y, P.z);
   }
   // orientation from velocity (perched birds keep the heading they landed with)
   vec3 f = normalize(vel + vec3(0.0, 0.0, 1e-6));
@@ -100,7 +106,7 @@ void main(){
   float sc = max(F.x, 2.2 * pxK * dist);   // never smaller than ~2 px across
   vec3 w = c + (rt * P.x + up * P.y + f * P.z) * sc + vec3(0.0, perched * 0.12 * sc, 0.0);
   vec3 lit = flockLit[int(slot + 0.5)];
-  vCol = (part > 0.5 && part < 2.5 ? wingCol(s) : bodyCol(s)) * lit;
+  vCol = (part > 0.5 && part < 2.5 ? wingCol(s) : bodyCol(s)) * lit * shade;   // flat steps: top, sides, ends, belly
   vFade = 1.0 - smoothstep(fadeA, fadeB, dist);
   gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
 }`;
@@ -112,19 +118,27 @@ void main(){
   gl_FragColor = vec4(ewOut(vCol), 1.0);
 }`;
 
-// the bird: a flat body, a thin vertical keel (so it reads edge-on), two jointed wings, a forkable tail
+// the bird in voxels (Leif 2026-11-29: "all rendering needs to be pixelated and look voxel; the birds"): boxes with
+// one flat shade per face, so a bird is a few hard-edged blocks, readable as a 2-4 px speck far off
 function birdGeometry() {
-  const pos = [], part = [];
-  const tri = (a, b, c, p) => { pos.push(...a, ...b, ...c); part.push(...p); };
-  const H = [0, 0, 0.32], BR = [0.06, 0, 0.1], BL = [-0.06, 0, 0.1], T0 = [0, 0, -0.2];
-  tri(H, BR, T0, [0, 0, 0]); tri(H, T0, BL, [0, 0, 0]);
-  tri([0, 0.045, 0.24], [0, -0.04, 0.18], [0, 0.035, -0.2], [0, 0, 0]); tri([0, -0.04, 0.18], [0, -0.03, -0.2], [0, 0.035, -0.2], [0, 0, 0]);
-  tri([0, 0, -0.16], [0.1, 0, -0.44], [0, 0, -0.34], [3, 3, 4]); tri([0, 0, -0.16], [0, 0, -0.34], [-0.1, 0, -0.44], [3, 4, 3]);
+  const pos = [], part = [], shade = [];
+  const box = (x0, x1, y0, y1, z0, z1, p) => {
+    const F = [   // [shade, 4 corners]
+      [1, [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], [0.55, [x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
+      [0.8, [x1, y0, z0], [x1, y0, z1], [x1, y1, z1], [x1, y1, z0]], [0.8, [x0, y0, z1], [x0, y0, z0], [x0, y1, z0], [x0, y1, z1]],
+      [0.7, [x0, y0, z1], [x0, y1, z1], [x1, y1, z1], [x1, y0, z1]], [0.7, [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z0]],
+    ];
+    for (const [sh, a, b, c, d] of F) for (const v of [a, b, c, a, c, d]) { pos.push(...v); part.push(p); shade.push(sh); }
+  };
+  box(-0.06, 0.06, -0.05, 0.05, -0.2, 0.2, 0);      // body
+  box(-0.045, 0.045, -0.03, 0.07, 0.2, 0.3, 0);     // head
+  box(-0.07, 0.07, -0.02, 0.02, -0.38, -0.2, 3);    // tail
   for (const s of [1, -1]) {
-    const R1 = [s * 0.05, 0, 0.12], R2 = [s * 0.05, 0, -0.06], M1 = [s * 0.28, 0, 0.1], M2 = [s * 0.28, 0, -0.1], TP = [s * 0.5, 0, -0.07];
-    tri(R1, R2, M2, [1, 1, 1]); tri(R1, M2, M1, [1, 1, 1]); tri(M1, M2, TP, [1, 1, 2]);
+    const lo = (a, b) => (s > 0 ? [a, b] : [-b, -a]);
+    box(...lo(0.06, 0.28), -0.02, 0.02, -0.08, 0.1, 1);    // inner wing
+    box(...lo(0.28, 0.5), -0.02, 0.02, -0.08, 0.04, 2);    // outer wing
   }
-  return { pos, part };
+  return { pos, part, shade };
 }
 
 export class Birds {
@@ -132,7 +146,7 @@ export class Birds {
     this.game = game; this.mobile = !!game.mobile;
     this.MAX = this.mobile ? 700 : 3200;
     const g = new THREE.InstancedBufferGeometry(), b = birdGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('part', new THREE.Float32BufferAttribute(b.part, 1));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('part', new THREE.Float32BufferAttribute(b.part, 1)); g.setAttribute('shade', new THREE.Float32BufferAttribute(b.shade, 1));
     this.inst = new Float32Array(this.MAX * FRAME);
     this.ib = new THREE.InstancedInterleavedBuffer(this.inst, FRAME); this.ib.setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('bA', new THREE.InterleavedBufferAttribute(this.ib, 4, 0)); g.setAttribute('bB', new THREE.InterleavedBufferAttribute(this.ib, 4, 4));

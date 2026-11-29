@@ -37,6 +37,25 @@ export function passable(id, prof) {
   if (f & 128) return !!prof.swim;
   return !(f & 64) || !!(f & 32);   // carpets, plates, rails, snow 1
 }
+// the height a body really stands at in node (x, y, z): the top of what is under it (a slab 0.5, a path block
+// 15/16) or of a low block in the cell itself (a carpet). Jumps compare this with the feet, not cell numbers, so a
+// mob on a slab walking to the next slab does not hop (Leif 2026-11-29: "NPCs ... jump constantly")
+let TOP = null;
+function topOf(id) {
+  if (!TOP || TOP.length < BLOCKS.length + 1) TOP = new Float32Array(BLOCKS.length + 1).fill(-1);
+  if (TOP[id] >= 0) return TOP[id];
+  const d = BLOCKS[id]; let t = 0;
+  if (d?.solid) { if (/fence|_wall$/.test(d.name)) t = 1.5; else { const bx = d.collide || (d.shape === 'boxes' ? d.boxes : null); t = 1; if (bx?.length) { t = 0; for (const q of bx) t = Math.max(t, q[4] / 16); } } }
+  return (TOP[id] = t);
+}
+export function floorTop(get, x, y, z) {
+  const own = get(x, y, z);
+  if (own > 0 && (tf(own) & 32)) return y + topOf(own);
+  const b = get(x, y - 1, z);
+  return b > 0 ? y - 1 + topOf(b) : y;
+}
+// the node a body stands in: its feet cell, or the one above when the feet are inside a partial block (a slab, farmland)
+export function nodeY(get, x, y, z, prof) { const fy = Math.floor(y + 0.01), id = get(Math.floor(x), fy, Math.floor(z)); return id > 0 && !passable(id, prof) && y - fy > 0.05 ? fy + 1 : fy; }
 const floorAt = (get, x, y, z) => { const f = tf(get(x, y - 1, z)); return (f & 4) !== 0 && (f & 1) === 0; };
 const climbable = (get, x, y, z) => (tf(get(x, y, z)) & 8) !== 0;
 const headroom = (get, x, y, z, prof) => { for (let k = 0; k < prof.h; k++) if (!passAt(get, x, y + k, z, prof)) return false; return true; };
@@ -178,7 +197,7 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   const moved = !N.goal || Math.hypot(N.goal[0] - goal[0], N.goal[2] - goal[2]) > 1.5 || Math.abs(N.goal[1] - goal[1]) > 2;
   if (!N.path || moved || (!N.done && now >= N.next) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
     if (BUDGET.left > 40) {
-      const from = [Math.floor(e.pos.x - sh), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z - sh)];
+      const from = [Math.floor(e.pos.x - sh), nodeY(get, e.pos.x, e.pos.y, e.pos.z, prof), Math.floor(e.pos.z - sh)];
       const r = findPath(get, from, goal, prof, opts.max ?? NAV.perSearch);
       N.path = r ? smooth(r.get, from, r.path, prof) : []; N.i = 0; N.at = now; N.next = now + (opts.repath ?? NAV.repath) + ((e.id || 0) % 7); N.goal = goal; N.done = !!r?.done;   // periodic repath staggered per mob
     }
@@ -188,8 +207,15 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
     const d = Math.hypot(e.pos.x - N.prog.x, e.pos.z - N.prog.z);
     N.stuck = d < 0.4 && N.path ? N.stuck + 1 : 0;
     N.prog = { x: e.pos.x, z: e.pos.z, t: now };
-    if (N.stuck) { N.at = -1e9; if (N.stuck > 1) return { mx: Math.cos(now + (e.id || 0)), mz: Math.sin(now + (e.id || 0)), jump: true, stuck: N.stuck }; }
+    if (N.stuck) {
+      N.at = -1e9;   // repath now
+      // recovery, calm: a sidestep across the way it was going (one side, then the other), then a pause; one
+      // direction held for the whole step (a fresh random heading every tick spun the body round on the spot)
+      if (N.stuck > 1) { const ph = (N.stuck - 2) % 3, w = N.path?.[N.i], fx = w ? w[0] + off - e.pos.x : tx - e.pos.x, fz = w ? w[2] + off - e.pos.z : tz - e.pos.z, l = Math.hypot(fx, fz) || 1, sd = ph === 0 ? 1 : -1;
+        N.side = ph === 2 ? { x: 0, z: 0, t: now + 20 } : { x: -fz / l * sd, z: fx / l * sd, t: now + 14 }; }
+    }
   }
+  if (N.side && N.side.t > now) return { mx: N.side.x, mz: N.side.z, stuck: N.stuck };
   const P = N.path;
   if (!P || !P.length) return { mx: tx - e.pos.x, mz: tz - e.pos.z, nopath: true };
   while (N.i < P.length && Math.hypot(P[N.i][0] + off - e.pos.x, P[N.i][2] + off - e.pos.z) < NAV.reach && Math.abs(P[N.i][1] - e.pos.y) < 1.2) N.i++;
@@ -199,7 +225,7 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   // look ahead: blend toward the next waypoint once close, so corners are cut smoothly instead of jittered
   const d0 = Math.hypot(ax - e.pos.x, az - e.pos.z);
   if (w1 && w1[1] === w0[1] && d0 < 1.0) { const t = 1 - d0; ax += (w1[0] + off - ax) * t * 0.5; az += (w1[2] + off - az) * t * 0.5; }
-  const up = w0[1] > Math.floor(e.pos.y + 0.01) || w0[3];
+  const up = floorTop(get, w0[0], w0[1], w0[2]) - e.pos.y > 0.6 || w0[3];   // a real rise past the 0.6 step-up, or a gap to clear
   return { mx: ax - e.pos.x, mz: az - e.pos.z, jump: up && d0 < 1.3, door: BLOCKS[get(w0[0], w0[1], w0[2])]?.door ? w0 : null };
 }
 // does walking one step along (mx, mz) put the mob over a drop it should not take, or into a hazard?

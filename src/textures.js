@@ -196,6 +196,32 @@ function rock(rp, o = {}) {
     if (o.cracks) crack(img, r, rp[0], rp[Math.min(rp.length - 1, 3)], o.cracks, 5);
   };
 }
+// Stone (art direction 2026-11-29, Leif: "like Minecraft but more realistic; our own art"): broad soft tonal zones in
+// three steps (no per-pixel noise), embossed from the top-left; then believable material detail inside the grid: pores
+// (a dark pit with a lit lower-right wall), chipped facets (a lit 2x2 face with a dark lower lip), a faint stratum line
+// and one hairline crack. rp: 6 tones dark .. light (cool shadows, warm lights).
+function stoneP(rp) {
+  return (img, r) => {
+    const H = fbm(r, [[2, 2, 0.45], [4, 4, 0.4], [8, 8, 0.15]]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const h = H[at(x, y)], L = lightOf(H, x, y);
+      let t = h < 0.33 ? 2 : h < 0.68 ? 3 : 4;                 // three broad zones
+      if (L > 0.1) t++; else if (L < -0.1) t--;                  // embossed rims of the zones
+      px(img, x, y, rp[Math.max(2, Math.min(5, t))]);
+    }
+    // a faint stratum: a wavy 1 px darker line across the face (wraps)
+    { const y0 = (r() * 16) | 0, ph = r() * 6.283; for (let x = 0; x < 16; x++) { const y = y0 + Math.round(Math.sin(x / 16 * 6.283 + ph)); const c = get(img, x, y); if (r() < 0.8) pxw(img, x, y, mix(c, rp[1], 0.55).map(Math.round)); } }
+    // pores
+    for (let k = 0, n = 4 + ((r() * 3) | 0); k < n; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, rp[1]); pxw(img, x + 1, y + 1, rp[4]); }
+    // chipped facets
+    for (let k = 0, n = 2 + ((r() * 2) | 0); k < n; k++) {
+      const x = (r() * 16) | 0, y = (r() * 16) | 0;
+      pxw(img, x, y, rp[5]); pxw(img, x + 1, y, rp[4]); pxw(img, x, y + 1, rp[4]); pxw(img, x + 1, y + 1, rp[3]);
+      pxw(img, x + 2, y + 1, rp[1]); pxw(img, x + 1, y + 2, rp[1]); pxw(img, x + 2, y + 2, rp[0]);
+    }
+    crack(img, r, rp[0], rp[4], 1, 5);
+  };
+}
 function flecks(img, r, rp, n, size = 2) { // deliberate 2-3 px flecks with a lit corner
   for (let k = 0; k < n; k++) {
     const x = (r() * 16) | 0, y = (r() * 16) | 0;
@@ -622,7 +648,7 @@ const SKY = R('#0e5a6e', '#1a94a8', '#38cce0', '#6ff0ff', '#c4fcff');
 const AZURE = R('#0c1a6a', '#1a34b0', '#2a5cff', '#5a8cff', '#a8c4ff');
 
 Object.assign(painters, {
-  stone: rock(PAL.stone.slice(1), { cracks: 1, c: 0.9, k: 1.2, cellW: 0.22, o: 0.02 }),
+  stone: stoneP(PAL.stone),
   cobblestone: cobbleClassic(),
   mossy_cobblestone: (i, r) => mossy(painters.cobblestone)(i, r),
   dirt: dirtP(),
@@ -635,10 +661,17 @@ Object.assign(painters, {
     for (let k = 0; k < 4; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [255, 255, 255, 255]);
   },
   ice: (i, r) => {
-    const rp = R('#6c9ee8', '#8cb8f4', '#a8ccfa', '#cce2ff', '#f0f8ff').map(c => alpha(c, 205));
+    // clear ice (Leif 2026-11-29: "ice looks like shit"): a see-through blue body (alpha ~0.55, deeper toward the
+    // bottom-left), two diagonal sheen streaks, crisp white fracture lines and a few frost pixels; the shader adds the
+    // blue depth, Fresnel mirror and the glints on the bright texels
+    const rp = R('#4f86da', '#6c9ee8', '#8cb8f4', '#b4d4fc', '#e4f2ff');
     const H = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.15 + H[at(x, y)] * 0.6 + (((x - y) & 15) < 2 ? 0.25 : 0)));
-    crack(i, r, alpha(hex('#f4faff'), 230), null, 2, 6);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const st = ((x - y + 20) % 16), streak = st < 1 ? 0.35 : st === 9 ? 0.2 : 0;
+      px(i, x, y, alpha(pick(rp, 0.12 + H[at(x, y)] * 0.45 + streak), Math.round(128 + H[at(x, y)] * 30 + streak * 90)));
+    }
+    crack(i, r, alpha(hex('#f4faff'), 236), alpha(hex('#9cc4f4'), 190), 2, 6);
+    for (let k = 0; k < 5; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [250, 253, 255, 240]);
   },
   sand: sandP(PAL.sand),
   gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
@@ -1657,7 +1690,8 @@ void DEEP; void DUSK; void TIDE; void ASH; void mix;
 // ---- shared calm pass (Leif: low contrast, soft clusters, rare accents), same as flora ----
 // Art direction 2026-11-29 (Leif: "the tree textures are horrible ... depressing"): logs and log tops are hand-painted
 // with clear light / dark clusters (barkPlates) and skip the calm pass, which flattened them to mud.
-for (const [n, k] of [['grass_top', 0.5], ['grass_side', 0.5], ['dirt', 0.5], ['stone', 0.55], ['oak_leaves', 0.42], ['birch_leaves', 0.42],
+// stone (stoneP), dirt and the grass side keep their painted pebbles / pores / chips too (Leif: "more realistic")
+for (const [n, k] of [['grass_top', 0.5], ['oak_leaves', 0.42], ['birch_leaves', 0.42],
   ['pine_leaves', 0.42]]) {
   painters[n] = calm(painters[n], { k });
 }

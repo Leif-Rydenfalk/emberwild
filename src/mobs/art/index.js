@@ -17,8 +17,9 @@ import { stats } from './atlas.js';
 import ANIMALS from './species/animals.js';
 import MONSTERS from './species/monsters.js';
 import PEOPLE, { OUTFIT } from './species/people.js';
+import GOLEM from './species/golem.js';
 
-export const SPECIES = Object.assign({}, ANIMALS, MONSTERS, PEOPLE);
+export const SPECIES = Object.assign({}, ANIMALS, MONSTERS, PEOPLE, GOLEM);
 export { OUTFIT, stats as atlasStats, variantOf };
 export const outfitOf = prof => (prof && OUTFIT[prof] ? prof : '');
 

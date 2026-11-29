@@ -135,8 +135,11 @@ export function animate(e, m, t, g, alpha = 1) {
     const p = g?.player, ridden = !!(e.rider || (g && g.mount === e));
     if (p?.pos && !ridden && !sitting) {
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y + 1.6 - (e.pos.y + (e.h || 1) * 0.85), d = Math.hypot(dx, dz);
-      interested = e.def?.hostile ? d < 16 : d < 7 && ((t * 0.07 + id * 0.37) % 1) < 0.65;
-      if (interested) { ty = wrap(Math.atan2(-dx, -dz) - U.yaw); tp = Math.atan2(dy, d || 1); }
+      // a monster watches you; the folk glance when their gaze says so (e.look, src/villagers/gaze.js); an animal now and then
+      interested = e.def?.hostile ? d < 16 : e.folk ? !!e.look : d < 7 && ((t * 0.07 + id * 0.37) % 1) < 0.3;
+      if (interested) { const L = e.folk && e.look ? e.look : null, lx = L ? L.x - e.pos.x : dx, lz = L ? L.z - e.pos.z : dz, ly = L ? L.y - (e.pos.y + (e.h || 1) * 0.85) : dy;
+        ty = wrap(Math.atan2(-lx, -lz) - U.yaw); tp = Math.atan2(ly, Math.hypot(lx, lz) || 1);
+        if (e.folk) { const lim = e.lookMax ?? 0.6; ty = clamp(ty, -lim, lim); tp = clamp(tp, -0.35, 0.35); } }
     }
     if (!interested) { ty = ridden ? 0 : Math.sin(t * 0.37 + id * 1.3) * 0.4 * (U.spd < 0.5 ? 1 : 0.15); tp = Math.sin(t * 0.23 + id) * 0.08; }
     ty += wrap(want - U.yaw) * 0.6;   // the head leads a turn
@@ -254,4 +257,6 @@ export function animate(e, m, t, g, alpha = 1) {
     }
     inner.rotation.x = sr; inner.position.y = iy + (m.legOff || 0) + sy; inner.position.z = sz;
   }
+  // a species' own motion on top of the shared rig (the bellward's weight, slow head and slam: species/golem.js)
+  sp.anim?.(e, m, { U, t, dt, ph, A, Amax, swing, pd, near, g, dead });
 }

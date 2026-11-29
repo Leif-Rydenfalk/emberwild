@@ -17,6 +17,7 @@ import { raycast, rayAABB, boxFree, pickBoxes } from './physics.js';
 import { knockExtra, resistOf, KNOCK } from './systems/parity/ai/knock.js';   // classic knockback
 import { Entities, MOBS } from './entities.js';
 import './mobs/hostile.js';   // WP5 hostile roster (registers into MOBS and AI)
+import './mobs/forest.js';    // forest predators: gloomwolf packs, the hollowstag (stalker AI, spawn rows with minDanger)
 import './mobs/folk.js';      // WP5 Hearthfolk, golems, wayfarer
 import './villagers/index.js'; // autonomous villagers: needs, chores, survivors settling, building (src/villagers)
 import './mobs/raiders.js';   // WP5 raiders and patrols
@@ -46,6 +47,7 @@ import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
 import { Post, Glow } from './post.js';
+import { setFilm, FILM_DEFAULT } from './oldfilm.js';   // the old-reel overlay over game + UI (art direction)
 import { Perf, FramePacer } from './perf.js';
 import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobile.js';   // mobile hook
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
@@ -336,6 +338,7 @@ class Game {
     this.post.look = s.look || 'cinematic'; this.post.userContrast = s.contrast ?? 1; this.post.userSaturation = s.saturation ?? 1;
     this.bloom.strength = s.bloom;   // on/off: applyQuality (the effects tier can switch it off)
     this.audio.setVolume(s.vol); this.audio.setMusic(this.musicEnabled ? s.music : 0);
+    this.audio.setTape?.(s.tape !== false, s.tapeAmt ?? 0.5);   // Options: Tape character (audio/tape.js), on by default
     document.documentElement.style.setProperty('--gui', this.touch ? s.gui : this.ui.guiScale(s.gui));   // 0 = auto; never larger than fits
     this.sky.cloudsEnabled = !!s.clouds;
     this.camera.updateProjectionMatrix();
@@ -379,6 +382,7 @@ class Game {
     u.reflOn.value = s.reflections === false ? 0 : 1;
     if (this.vibShadow) this.vibShadow.reflOn = s.reflections !== false;
     if (this.post) this.post.vignetteOn = s.vignette !== false;
+    { const fk = s.oldFilm ?? FILM_DEFAULT; if (this.post) this.post.film = fk; setFilm(fk); }   // Options "Old Film" (0 = off)
     if (this.particles) this.particles.max = Math.min(this.particles.pos.length / 3, { all: 4000, some: 1500, minimal: 400 }[s.particles] ?? 4000);
     if (this.creatures) this.creatures.mesh.visible = true;
     this._perfMode = false;   // one look: no Performance path
@@ -769,6 +773,10 @@ class Game {
     cam.rotation.set(0, 0, 0); cam.rotation.order = 'YXZ'; cam.rotation.y = p.yaw; cam.rotation.x = p.pitch; cam.rotation.z = bobX * 0.12;
     if (p.hurtTime > 0 && this.settings.bob !== false) { const k = p.hurtTime / 10, t = performance.now() * 0.06; cam.rotation.z += Math.sin(t) * 0.035 * k; cam.position.x += Math.sin(t * 1.7) * 0.025 * k; cam.position.y += Math.cos(t * 1.3) * 0.02 * k; }   // a brief shake when hurt
     if (this.fear?.shake > 0.01 && this.settings.bob !== false) { const k = Math.min(1, this.fear.shake), t = performance.now() * 0.011; cam.rotation.z += Math.sin(t * 2.3) * 0.006 * k; cam.position.x += Math.sin(t * 1.9) * 0.012 * k; cam.position.y += Math.sin(t * 3.1) * 0.008 * k; }   // fear: a slow tremble when monsters are near in the dark (src/magic/dread.js)
+    if (this.quake > 0.004) {   // the ground shaking under something heavy close by (a bellward's footfall or slam: src/mobs/art/species/golem.js)
+      if (this.settings.bob !== false) { const k = Math.min(1, this.quake), t = performance.now() * 0.045; cam.rotation.x += Math.sin(t * 2.7) * 0.007 * k; cam.rotation.z += Math.sin(t * 1.9) * 0.005 * k; cam.position.y += Math.sin(t * 3.3) * 0.035 * k; cam.position.x += Math.sin(t * 2.3) * 0.012 * k; }
+      this.quake *= Math.exp(-dt * 10);
+    }
     cam.translateX(bobX);
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
@@ -808,6 +816,11 @@ class Game {
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
       this.vibrantWatch(dt);
+      // water / ice reflections in the one look (water builder): the voxel volume also stays filled (fewer slots a frame)
+      // while reflections are on, so water mirrors shores, trees and houses as voxels without the Vibrant passes
+      const vr = !on && u.reflOn.value > 0.5 && this.world.dim === 0;
+      if (u.voxOn) u.voxOn.value = on || vr ? 1 : 0;
+      if (vr) { this.voxels.update(this.mobile ? 2 : 3); u.volMin.value.copy(this.voxels.min); }
       if (on) { this.voxels.update(this.mobile ? 3 : 6); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
     this.halos?.update(dt, this.bloom?.enabled !== false);   // a halo is part of the glow: off with it

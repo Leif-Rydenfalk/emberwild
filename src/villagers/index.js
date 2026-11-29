@@ -51,6 +51,7 @@ import { WORKSTATIONS } from '../gameplay_blocks.js';
 import { biomeGroup as biomeGroupOf } from '../structgen/palette.js';
 import { TIER_XP, profOf } from '../trades.js';
 import { villagerLevel, pidOf, isLocked, setProfession } from '../mobs/folk.js';
+import { gazeTick } from './gaze.js';   // the discreet glance at a stranger
 
 // the clock the budget is kept by: wall time in the game; a test can count only this thread's CPU time
 const wall = () => (globalThis.performance?.now?.() ?? Date.now());
@@ -889,6 +890,7 @@ function openDoor(g, e, at) {
 
 // ---------- the autonomous folk ----------
 const base = AI.folk;
+const PV = { t: -1, x: undefined, z: undefined, v: 0 };   // how far the player moved this tick (passing by, or standing)
 // folk near a point, from a grid of every folk entity rebuilt once a tick (8-block cells): no scan of all entities
 const GRID = { t: -1, m: new Map() };
 function folkNear(E, g, x, z) {
@@ -993,6 +995,7 @@ import { matOf as matOfStep } from './build.js';
 function wait(act, g, n) { if (act.w0 === undefined) act.w0 = g.ticks; return g.ticks - act.w0 < n; }
 function restocked(s, v) { const b = restockBonus(s.vx?.prosperity ?? 0); if (b) for (const o of v.offers) o.uses = -b; if (s.vx?.econ) applyEconDemand(s.vx.econ, v); }
 
+const REACH_ACTS = new Set(['build', 'repair', 'light', 'chop', 'mine', 'farm']);
 function live(E, e, c, g, v) {
   if (e.vai?.door) closeBehind(g, e);
   if (v.caravan && !(v.trading > g.ticks)) { const cv = VS.caravans.find(x => x.id === v.caravan); if (cv) { const t = routeStep(cv, e.pos.x, e.pos.z).target; const m = walkTo(g, e, t, false); c.face(m.mx, m.mz); return m; } }   // a caravan walks its road
@@ -1036,10 +1039,13 @@ function live(E, e, c, g, v) {
   if (act.name === 'wander') return wander(e, c, s.bell, Math.min(20, s.r), 0.45);
   if (!act.goal) { const gl = goalFor(g, s, v, act); if (!gl) { if (act.name === 'sleep' || act.name === 'shelter' || act.name === 'socialize') return null; v.act = { name: 'wander' }; return wander(e, c, s.bell, 16, 0.45); } act.goal = gl[0]; act.r = gl[1]; act.since = g.ticks; }
   // arrived only on the goal's own floor (a bed upstairs is not reached from the room below it)
-  const d = hyp(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z) + (Math.abs(act.goal[1] + 0.3 - e.pos.y) > 1.6 ? act.r + 1 : 0);
+  // (a chore on a block, a wall step, a tree or a torch spot, is done from beside or below it, within reach)
+  const reachUp = REACH_ACTS.has(act.name) ? 5 : 1.6;
+  const d = hyp(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z) + (Math.abs(act.goal[1] + 0.3 - e.pos.y) > reachUp ? act.r + 1 : 0);
   if (d > act.r) {
     if (g.ticks - act.since > 2400) { if (act.name === 'work' && v.want && v.work) { (v.skip ||= {})[v.work.join()] = g.ticks + 6000; v.work = null; v.want = null; } v.act = null; return null; }   // cannot get there
     const m = walkTo(g, e, act.goal, tight);
+    if (m.stuck >= 3) { v.act = null; return { mx: 0, mz: 0 }; }   // a wall between them and it: think again rather than shove at it
     c.face(m.mx, m.mz); return m;
   }
   if (late && act.name !== 'sleep') { c.face(act.goal[0] + 0.5 - e.pos.x, act.goal[2] + 0.5 - e.pos.z); return { mx: 0, mz: 0 }; }   // the chore waits a tick
@@ -1069,14 +1075,20 @@ function think(g, s, v, e, E) {
 }
 AI.folk = (E, e, c) => {
   const v = e.folk; if (!v) return base(E, e, c);
-  // a player close by: they stop, look at them and now and then greet (a nod, a murmur); not when afraid or asleep
-  // (by day, a short pause; at night and on the way to bed or shelter they walk on: no standing and staring)
-  const busy = v.act?.name === 'flee' || v.act?.name === 'defend' || v.act?.name === 'sleep' || v.act?.name === 'shelter' || (c.game.daylight ?? 1) < 0.5;
-  if (c.dist < 3.2 && !(v.trading > c.game.ticks) && !e.mesh?.rotation?.x && !busy && !v.fearful && !e.vai?.threat) {
-    const ai = e.vai || (e.vai = {});
-    if (!(ai.greet > c.game.ticks)) { ai.greet = c.game.ticks + 400 + (v.fid % 200); ai.greetEnd = c.game.ticks + 40; e.attackAnim = 4; c.game.audio?.mob?.('hearthfolk', 'idle', c.dist); c.game.events?.emit?.('folk', 'greet', v); }
-    if (ai.greetEnd > c.game.ticks) { c.face(c.dx, c.dz); return { mx: 0, mz: 0 }; }
-  }
+  // a stranger passing: a discreet glance, not a turn of the body (gaze.js); a greeting (they face you, nod, murmur)
+  // only when you stop beside them a while; never when afraid, asleep, at night or on the way to bed
+  const g = c.game, busy = v.act?.name === 'flee' || v.act?.name === 'defend' || v.act?.name === 'sleep' || v.act?.name === 'shelter' || (g.daylight ?? 1) < 0.5 || !!e.mesh?.rotation?.x || !!v.fearful || !!e.vai?.threat;
+  let gz = null;
+  if (!(v.trading > g.ticks)) {
+    const p = g.player?.dead ? null : g.player?.pos;
+    if (PV.t !== g.ticks) { PV.t = g.ticks; PV.v = p && PV.x !== undefined ? Math.hypot(p.x - PV.x, p.z - PV.z) : 0; PV.x = p?.x; PV.z = p?.z; }
+    gz = gazeTick(e, { now: g.ticks, p, pv: PV.v, others: e.vai?.others || 0, busy: busy || v.baby });
+    if (gz.greet) { e.attackAnim = 4; g.audio?.mob?.('hearthfolk', 'idle', c.dist); g.events?.emit?.('folk', 'greet', v); }
+    if (gz.whisper) { g.audio?.mob?.('hearthfolk', 'idle', c.dist + 8); g.events?.emit?.('folk', 'whisper', v); }   // a murmur to a neighbour, hushed
+    if (gz.facing) { c.face(c.dx, c.dz); return { mx: 0, mz: 0 }; }
+    if (gz.back) { if (e.ai) e.ai.spd = 0.45; return { mx: gz.back[0], mz: gz.back[1] }; }   // a half step back, still facing their way
+    if (gz.stop && !busy) return { mx: 0, mz: 0 };
+  } else e.look = null;
   const t0 = now();
   let r = null;
   try { r = live(E, e, c, c.game, v); } finally { const dt = now() - t0, P = meter(c.game); P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs; }

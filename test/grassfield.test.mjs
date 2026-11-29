@@ -14,7 +14,7 @@ test('tiers: nested lattices (each coarser spacing a multiple of the finest), se
     if (name === 'full') assert.ok(n > 120000 && n < 200000, `full ${n}`); else assert.ok(n < 40000, `some ${n}`);
   }
   assert.equal(ringInstances(TIERS.some), 9216 + 16384);
-  assert.equal(TIERS.full.D0, 12);   // 192 pixel blades per block at the feet
+  assert.equal(TIERS.full.D0, 16);   // 256 pixel blades per block at the feet
   assert.equal(TIERS.off, null);
   assert.equal(defaultTier(true), 'some'); assert.equal(defaultTier(false), 'full');
 });
@@ -45,7 +45,7 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
     _light(x, y, z) { return y > 100 ? 0xF3 : 0x05; } };
   const game = { world, scene: { add() {} }, grass: null, mobile: false };
   const gf = new GrassField(game); gf.setTier('some');
-  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 9216 + 16384); assert.equal(gf.rings[0].K, 1); assert.equal(gf.rings[1].K, 1);   // one quad per pixel blade assert.equal(gf.rings[2].mesh.geometry.instanceCount, 0);
+  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 9216 + 16384); assert.equal(gf.rings[0].K, 1); assert.equal(gf.rings[1].K, 1); assert.equal(gf.rings[2].mesh.geometry.instanceCount, 0);   // one quad per pixel blade
   assert.ok(gf.scanColumn(0, 0, 102));
   const texel = (x, z) => { const S = gf.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 4; const d = gf.surfData; return { y: (d[o] << 8 | d[o + 1]) - 32768, type: d[o + 2] & 15, shade: (d[o + 2] >> 4) & 3, plant: !!(d[o + 2] & 64), sky: d[o + 3] >> 4, blk: d[o + 3] & 15 }; };
   const open = texel(6, 6);
@@ -59,8 +59,16 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
   assert.deepEqual([cano(9, 9).ly, cano(9, 9).fall], [104, 4], 'the canopy texel: lowest leaf and the fall to the ground');
   assert.equal(cano(6, 6).fall, 0, 'no canopy in the open');
   assert.equal(gf.leafMesh.geometry.instanceCount, 25 * 25);
-  // a block change marks the column dirty; a missing chunk returns false
-  world.blockListeners[0](5, 100, 5); gf.owner.set(gf.slotKey(0, 0), '0,0'); world.blockListeners[0](5, 100, 5); assert.ok(gf.dirty.has('0,0'));
+  // block edits rescan that column at once (the same frame): breaking the grass block leaves the dirt below (sparse), a
+  // block set on the grass grows nothing, water flowing over drowns it, restoring brings the grass back; other columns untouched
+  gf.owner.set(gf.slotKey(0, 0), '0,0'); gf.surf.needsUpdate = false;
+  const L = world.blockListeners[0], edit = (x, y, z, id) => { put(x, y, z, id); L(x, y, z, 0, id); };
+  edit(6, 100, 6, 0); assert.equal(texel(6, 6).type, 4, 'broken grass block: dirt below'); assert.equal(texel(6, 6).y, 99); assert.ok(gf.surf.version > 0 || gf.surf.needsUpdate !== false);
+  edit(5, 101, 5, ST); assert.equal(texel(5, 5).type, 0, 'a block on the grass: no blades');
+  edit(7, 101, 7, W); assert.equal(texel(7, 7).type, 0, 'water flowed over: no blades');
+  edit(7, 101, 7, 0); assert.equal(texel(7, 7).type, 1, 'water gone: blades back');
+  edit(6, 100, 6, G); assert.equal(texel(6, 6).type, 1); assert.equal(texel(6, 6).y, 100);
+  assert.equal(texel(6, 7).type, 1, 'neighbours untouched');
   assert.equal(gf.scanColumn(3, 3, 102), false);
 });
 

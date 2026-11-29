@@ -15,6 +15,7 @@ import '../src/gameplay_blocks.js';
 import '../src/entities.js';
 import { Audio, BUDGET, BUS, BED_LIFT, DUCK_DB } from '../src/audio.js';
 import { Param } from './fakeaudio.mjs';
+import { TAPE, leveler, sat, hissData, tapeParams, wowWave } from '../src/audio/tape.js';
 
 const MAN = JSON.parse(readFileSync(new URL('../assets/sfx/manifest.json', import.meta.url)));
 const dB = (x) => (x > 0 ? 20 * Math.log10(x) : -99).toFixed(1);
@@ -41,8 +42,11 @@ function scene(name, o) {
   a.duckTick();
   const fgRms = fg * 0.178, stepRms = stepG * 0.178, duck = Math.pow(10, -DUCK_DB / 20);
   const sep = 20 * Math.log10(fgRms / Math.max(1e-6, beds)), sepDuck = 20 * Math.log10(fgRms / Math.max(1e-6, beds * duck));
-  console.log(`  ${name.padEnd(10)} beds ${dB(beds)} dBFS (${rows.join(', ')}) | foreground ${dB(fgRms)} dBFS (step ${dB(stepRms)}) | apart ${sep.toFixed(1)} dB, ${sepDuck.toFixed(1)} dB under the duck`);
-  return { beds, fgRms, stepRms, sep, sepDuck, ducked: a.duckOn };
+  // the close leveler (audio/tape.js) rides the scene (1 s attack): its gain is set by the beds' peaks (RMS + CREST),
+  // the step on top of them gets the same gain, so the separation holds and the whole scene comes nearer
+  const lift = leveler(+dB(beds) + TAPE.CREST), out = (x) => (+dB(x) + lift + TAPE.trim).toFixed(1);
+  console.log(`  ${name.padEnd(10)} beds ${dB(beds)} dBFS (${rows.join(', ')}) | foreground ${dB(fgRms)} dBFS (step ${dB(stepRms)}) | apart ${sep.toFixed(1)} dB, ${sepDuck.toFixed(1)} dB under the duck | tape: +${lift.toFixed(1)} dB -> beds ${out(beds)}, foreground ${out(fgRms)} dBFS`);
+  return { beds, fgRms, stepRms, sep, sepDuck, ducked: a.duckOn, lift, tape: a.tape };
 }
 
 test('the mix: steps, bites and creatures sit at least 6 dB over the beds in calm, storm, cave and home scenes', () => {
@@ -64,6 +68,67 @@ test('the mix: steps, bites and creatures sit at least 6 dB over the beds in cal
   assert.ok(BUS.player <= 1.45 && BUS.player >= 1.3, 'the player bus sits ~3 dB under its old 2.0 (Leif 2026-11-29)');
   assert.ok(BUS.mob > BUS.player, 'mobs (enemies, people, animals) over the player');
   console.log(`  BUS ${JSON.stringify(BUS)} lift ${BED_LIFT} duck -${DUCK_DB} dB`);
+  // the tape character (Leif 2026-11-29: "close and personal ... every sound is loud"): quiet scenes come up most,
+  // the storm and the cave least, never more than the leveler's +7.2 dB (less the 1 dB trim); after it the
+  // foreground sits about -17 dBFS RMS before the master volume, the beds under it by the same margin as above
+  for (const [k, r] of Object.entries(R)) {
+    const bedsOut = +dB(r.beds) + r.lift + TAPE.trim, fgOut = +dB(r.fgRms) + r.lift + TAPE.trim;
+    assert.ok(r.lift > 3 && r.lift <= 7.5, `${k}: the scene comes nearer by ${r.lift.toFixed(1)} dB`);
+    assert.ok(bedsOut <= -18, `${k}: beds after the tape ${bedsOut.toFixed(1)} dBFS`);
+    assert.ok(fgOut <= -12 && fgOut >= -22, `${k}: the foreground near and loud, under the glue and the limiter: ${fgOut.toFixed(1)} dBFS`);
+    assert.equal(r.tape.on, true, 'the tape is on by default');
+  }
+  assert.ok(R.calm.lift >= R.storm.lift + 1.5, 'a calm day comes up more than a storm (the ear adapts to the quiet)');
+  assert.ok(+dB(R.storm.beds) + R.storm.lift > +dB(R.calm.beds) + R.calm.lift, 'and the storm is still the louder scene');
+});
+
+test('the tape stage: a whisper of VHS, felt rather than heard (Leif 2026-11-29: "discreet, composed well")', () => {
+  const sr = 48000, p = tapeParams(true, TAPE.AMT, sr), off = tapeParams(false, TAPE.AMT, sr);
+  // off is the clean chain: every node neutral
+  assert.deepEqual([off.ratio, off.shelf, off.presence, off.lp, off.wow, off.hiss, off.trim, off.dropPerMin], [1, 0, 0, sr / 2, 0, 0, 1, 0]);
+  // the default: 2:1 leveler, +1.2 dB warmth, +1 dB presence, a soft 12.5 kHz low-pass, no dropouts
+  assert.equal(p.ratio, 2); assert.ok(Math.abs(p.lp - 12500) < 1 && p.shelf <= 1.5 && p.presence <= 1.5 && p.dropPerMin === 0);
+  // the hiss at the edge of audibility: -70 dBFS RMS at the default, never over -60
+  const hissDb = 20 * Math.log10(p.hiss); assert.ok(hissDb <= -68 && hissDb >= -72, 'hiss ' + hissDb.toFixed(1));
+  assert.ok(20 * Math.log10(tapeParams(true, 1).hiss) <= -60);
+  // wow + flutter: the peak pitch deviation of the wave at the default amount (slope of the delay line)
+  const w = wowWave(); let dev = 0; for (let i = 0; i < 20000; i++) { const t = i / 2000; let d = 0; for (let h = 1; h < w.im.length; h++) d += w.im[h] * 2 * Math.PI * 0.1 * h * Math.cos(2 * Math.PI * 0.1 * h * t); dev = Math.max(dev, Math.abs(d) * p.wow); }
+  assert.ok(dev <= 0.0012 && dev >= 0.0004, 'wow+flutter peak ' + (dev * 100).toFixed(3) + ' %');
+  let swing = 0; for (let h = 1; h < w.im.length; h++) swing += w.im[h]; assert.ok(swing < TAPE.base, 'the delay never goes under zero');
+  // the saturator: unit slope at rest, gain-neutral for quiet sounds, a touch of 2nd harmonic on loud ones
+  assert.ok(Math.abs(sat(1e-4) / 1e-4 - 1) < 1e-3 && Math.abs(sat(0)) < 1e-9);
+  const harm = (amp, d) => { const N = 4800; let h1r = 0, h1i = 0, h2r = 0, h2i = 0, h3r = 0, h3i = 0; for (let i = 0; i < N; i++) { const ph = 2 * Math.PI * 10 * i / N, y = sat(d * amp * Math.sin(ph)) / d; h1r += y * Math.cos(ph); h1i += y * Math.sin(ph); h2r += y * Math.cos(2 * ph); h2i += y * Math.sin(2 * ph); h3r += y * Math.cos(3 * ph); h3i += y * Math.sin(3 * ph); } const m = (r, i) => 20 * Math.log10(Math.hypot(r, i) * 2 / N); return { g: m(h1r, h1i) - 20 * Math.log10(amp), h2: m(h2r, h2i) - m(h1r, h1i), h3: m(h3r, h3i) - m(h1r, h1i) }; };
+  const quiet = harm(0.2, p.drive), loud = harm(0.6, p.drive);
+  assert.ok(Math.abs(quiet.g) < 0.3, 'a -14 dBFS sound keeps its level: ' + quiet.g.toFixed(2) + ' dB');
+  assert.ok(quiet.h2 < -40 && loud.h2 < -25 && loud.h2 > -50, `2nd harmonic: ${quiet.h2.toFixed(1)} dB at -14 dBFS, ${loud.h2.toFixed(1)} dB at -4.4 dBFS`);
+  // the hiss loop: RMS 1 and no seam (the last sample runs into the first like any other pair)
+  const [h] = hissData(sr, 1, (() => { let x = 7; return () => ((x = (x * 16807) % 2147483647) / 2147483647); })());
+  let jump = 0; for (let i = 1; i < h.length; i++) jump = Math.max(jump, Math.abs(h[i] - h[i - 1])); assert.ok(Math.abs(h[0] - h[h.length - 1]) <= jump, 'seamless');
+  // the leveler: quiet up ~7 dB, a fight barely touched, never a boost over +7.5
+  const L = [-50, -36, -28, -24, -20, -14, -8].map(x => [x, +leveler(x).toFixed(1)]);
+  for (let i = 1; i < L.length; i++) assert.ok(L[i][1] <= L[i - 1][1] + 1e-9, 'monotone');
+  assert.ok(L[0][1] <= 7.5 && L[6][1] <= 0.5);
+  console.log(`  tape default: leveler ${L.map(([x, g]) => `${x}:${g >= 0 ? '+' : ''}${g}`).join(' ')} dB | lp ${p.lp} Hz, warmth +${p.shelf} dB, presence +${p.presence} dB | drive ${p.drive} (h2 ${quiet.h2.toFixed(0)} / ${loud.h2.toFixed(0)} dB, h3 ${loud.h3.toFixed(0)} dB) | wow+flutter ${(dev * 100).toFixed(3)} % | hiss ${hissDb.toFixed(0)} dBFS | dropouts off`);
+});
+
+test('the tape toggle glides: no jump, the clean chain when off, UI skips it', () => {
+  const a = new Audio(); a.start(); const t = a.tape;
+  assert.ok(t && a.close && a.close.attack.value >= 0.9 && a.close.release.value >= 0.9, 'the leveler is slow: it rides scenes, not steps');
+  let jumps = 0; for (const prm of [a.close.ratio, t.shelf.gain, t.pres.gain, t.lp.frequency, t.lfoDepth.gain, t.hissG.gain]) { prm.setValueAtTime = () => { jumps++; return prm; }; }
+  // the saturator's drive in and out: anchored where they are, then exponential ramps over the same span, so the
+  // stage's gain (their product) glides monotonically (no overshoot) from one state to the next
+  const rampTo = new Map(); for (const prm of [t.drive.gain, t.undrive.gain]) { const f = prm.exponentialRampToValueAtTime; prm.exponentialRampToValueAtTime = function (v, at) { rampTo.set(prm, [this.value, v, at]); return f.call(this, v, at); }; }
+  const off = a.setTape(false);
+  assert.equal(jumps, 0, 'every change is a setTargetAtTime glide');
+  const [d0, d1, td] = rampTo.get(t.drive.gain), [u0, u1, tu] = rampTo.get(t.undrive.gain); assert.equal(td, tu, 'one span');
+  let last = d0 * u0, mono = true; for (let k = 1; k <= 20; k++) { const f = k / 20, gk = d0 * (d1 / d0) ** f * u0 * (u1 / u0) ** f; if ((d1 * u1 - d0 * u0) * (gk - last) < -1e-12) mono = false; last = gk; }
+  assert.ok(mono && Math.abs(4 * d1 * u1 - 1) < 1e-9, 'off: unity gain, reached monotonically');
+  const on = a.setTape(true, 0.8);
+  assert.equal(off.ratio, 1); assert.ok(on.ratio > 2 && on.dropPerMin > 0);
+  assert.equal(a.close.ratio.target, on.ratio);
+  let drops = 0; for (let i = 0; i < 6000; i++) if (t.tick()) drops++;   // 100 minutes of once-a-second ticks at amount 0.8
+  assert.ok(drops > 5 && drops < 80, 'dropouts are rare: ' + drops + ' in 100 min');
+  a.setTape(true, 0.5); let dz = 0; for (let i = 0; i < 6000; i++) if (t.tick()) dz++; assert.equal(dz, 0, 'none at the default');
 });
 
 // the city: a market square of villagers eating, talking, trading, hauling and working, a settlement around them, a

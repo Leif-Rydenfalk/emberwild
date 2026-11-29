@@ -32,6 +32,7 @@ import { Propagation } from './audio/propagation.js';
 import { FolkLife } from './audio/folk.js';
 import { initAetherWasm, renderReverbIRBuffer, renderVoiceBuffer, renderBirdBuffer, renderSfxBuffer, hasWasmSynth } from './audio/aetherplant.js';
 import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
+import { buildTape, TAPE } from './audio/tape.js';
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
@@ -71,7 +72,7 @@ export { NOTE_INSTRUMENTS };
 
 export class Audio {
   constructor() {
-    this.ctx = null; this.vol = 0.7; this.musicVol = 0.35; this.musicNext = 4;
+    this.ctx = null; this.vol = 0.7; this.tapeOn = true; this.tapeAmt = TAPE.AMT; this.musicVol = 0.35; this.musicNext = 4;
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
     this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
@@ -88,16 +89,20 @@ export class Audio {
     const step = (name, f) => { try { f(); return true; } catch (e) { this.initErrors.push(name + ': ' + (e?.message || e)); try { globalThis.window?.__ewErr?.('audio', 'init ' + name + ': ' + (e?.message || e)); } catch {} console.error('audio init', name, e); return false; } };
     try { this.ctx = new AC(); } catch (e) { this.initErrors.push('context: ' + e.message); try { globalThis.window?.__ewErr?.('audio', 'init context: ' + e.message); } catch {} return; }
     const c = this.ctx, g = (v) => { const n = this.mk('gain'); n.gain.value = v; return n; };
-    // the core graph: master <- soft clip <- brickwall limiter <- mix sum (no compression) <- muffle (under water) <- buses
+    // the core graph: master <- soft clip <- brickwall limiter <- tape colour <- glue <- close leveler <- muffle (under water) <- buses
     const core = step('master', () => {
       this.master = g(this.vol * MAKEUP); this.master.connect(c.destination);
       this.limiter = this.mk('comp'); this.limiter.threshold.value = -1; this.limiter.knee.value = 0; this.limiter.ratio.value = 20; this.limiter.attack.value = 0.001; this.limiter.release.value = 0.05;   // a transparent brickwall: only rare peaks
       // a soft clip after the limiter: nothing ever goes past full scale, it rounds instead of cracking
-      this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1, m = Math.abs(x); cv[i] = m <= 0.85 ? x : Math.sign(x) * (0.85 + 0.15 * Math.tanh((m - 0.85) / 0.15)); }   // linear (transparent) up to -1.4 dBFS, then a soft knee this.clip.curve = cv; this.clip.oversample = '2x';
+      this.clip = this.mk('shaper'); const cv = new Float32Array(1025); for (let i = 0; i < 1025; i++) { const x = i / 512 - 1, m = Math.abs(x); cv[i] = m <= 0.85 ? x : Math.sign(x) * (0.85 + 0.15 * Math.tanh((m - 0.85) / 0.15)); }   // linear (transparent) up to -1.4 dBFS, then a soft knee
+      this.clip.curve = cv; this.clip.oversample = '2x';   // (until 2026-11-29 this line sat inside the comment above: the clip had no curve)
       this.limiter.connect(this.clip); this.clip.connect(this.master);
       this.comp = this.mk('comp'); this.comp.threshold.value = GLUE.threshold; this.comp.knee.value = GLUE.knee; this.comp.ratio.value = GLUE.ratio; this.comp.attack.value = GLUE.attack; this.comp.release.value = GLUE.release;   // the mix sum through the glue (GLUE)
-      this.comp.connect(this.limiter);
-      this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.comp);
+      // the tape character (audio/tape.js): the close leveler before the glue, the tape colour after it; UI skips both
+      this.tape = buildTape(this, (k) => this.mk(k), this.limiter); this.comp.connect(this.tape.in);
+      const C = TAPE.close; this.close = this.mk('comp'); this.close.threshold.value = C.threshold; this.close.knee.value = C.knee; this.close.ratio.value = 1; this.close.attack.value = C.attack; this.close.release.value = C.release;
+      this.close.connect(this.comp); this.tape.set(this.tapeOn, this.tapeAmt, this.close);
+      this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.close);
       // world sounds: player actions, world SFX, mobs; a gentle low shelf (+2.5 dB under 150 Hz) for weight (Leif: more bassy)
       this.sfxShelf = this.mk('filter'); this.sfxShelf.type = 'lowshelf'; this.sfxShelf.frequency.value = 150; this.sfxShelf.gain.value = 2.5; this.sfxShelf.connect(this.muffle);
       this.sfxBus = g(1); this.sfxBus.connect(this.sfxShelf);
@@ -106,9 +111,9 @@ export class Audio {
       this.ambShelf = this.mk('filter'); this.ambShelf.type = 'lowshelf'; this.ambShelf.frequency.value = 140; this.ambShelf.gain.value = 2; this.ambShelf.connect(this.muffle);   // ambience with weight under 140 Hz (Leif: bassy)
       this.ambCut = this.mk('filter'); this.ambCut.type = 'peaking'; this.ambCut.frequency.value = 320; this.ambCut.Q.value = 0.8; this.ambCut.gain.value = -3.5; this.ambCut.connect(this.ambShelf);   // less low-mid mud in the beds (Leif 2026-11-29)
       this.ambBus = g(1); this.ambBus.connect(this.ambCut);             // ambience and weather; ducked gently under the foreground (duck())
-      this.musicFade = g(1); this.musicFade.connect(this.comp);
+      this.musicFade = g(1); this.musicFade.connect(this.close);
       this.musicBus = g(this.musicVol); this.musicBus.connect(this.musicFade);
-      this.uiBus = g(1); this.uiBus.connect(this.comp);                // UI: dry and unmuffled
+      this.uiBus = g(1); this.uiBus.connect(this.limiter);             // UI: dry, unmuffled, no tape
     });
     if (!core) return;
     // reverb on world sounds: two convolvers crossfaded when the room changes, damping, pre-delay (optional)
@@ -118,7 +123,7 @@ export class Audio {
       this.verbSend.connect(this.gA); this.verbSend.connect(this.gB); this.gA.connect(this.convA); this.gB.connect(this.convB);
       this.damp = this.mk('filter'); this.damp.type = 'lowpass'; this.damp.frequency.value = 8000; this.damp.Q.value = 0;
       this.predelay = this.mk('delay'); this.predelay.delayTime.value = 0.01;
-      this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.comp);
+      this.wet = g(1); this.convA.connect(this.damp); this.convB.connect(this.damp); this.damp.connect(this.predelay); this.predelay.connect(this.wet); this.wet.connect(this.close);
       startRenderWorker();                                         // synth renders off the main thread (render.js)
       let ir = null; if (!asyncRenders()) try { ir = renderReverbIRBuffer(c, 2, 3.2, 0.65, 0.55); } catch {}
       this.convA.buffer = ir || makeIR(c, 0.5, 6000); this.convB.buffer = this.convA.buffer;
@@ -169,6 +174,8 @@ export class Audio {
     }).catch((e) => { this.mixerStarting = false; this.mixerFailed = String(e?.message || e); });
   }
   setVolume(v) { this.vol = v; if (this.master) this.master.gain.value = v * MAKEUP; }
+  // Options "Tape character" (settings.tape, on by default) and its amount (settings.tapeAmt, 0..1): audio/tape.js
+  setTape(on, amt) { this.tapeOn = on !== false; if (typeof amt === 'number') this.tapeAmt = amt; return this.tape?.set(this.tapeOn, this.tapeAmt, this.close); }
   setMusic(v) { this.musicVol = v; if (this.musicBus) this.musicBus.gain.value = v; }
   now() { return this.ctx ? this.ctx.currentTime : 0; }
   buf(k) { return this.bufs[k] || this.bufs.white; }
@@ -786,6 +793,7 @@ export class Audio {
     try { const s = JSON.stringify(this.report(game)); globalThis.fetch?.('/api/metrics', { method: 'POST', body: s, keepalive: true }).catch(() => {}); } catch {}
   }
   watchdog() {
+    try { this.tape?.tick(); } catch {}            // the tape's rare dropout (only at a high amount)
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;
     this.paused = true; this.ambBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.4);     // the game is paused: the world goes quiet
   }

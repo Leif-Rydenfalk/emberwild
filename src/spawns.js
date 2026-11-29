@@ -16,7 +16,7 @@ const WATERS = ['ocean', 'deep_ocean', 'river'];
 
 // entry: { type, w, n:[min,max], base (old built-in roster), biomes, notBiomes, structure, cave (true only caves,
 //   false only surface), deep, slimeChunk, moon (weight x moon fullness), night (surface only at night), anyLight,
-//   ground: [block names], cap (max of this type within 48), swap: { biome: [type, chance] } }
+//   ground: [block names], cap (max of this type within 48), swap: { biome: [type, chance] }, minDanger (dangerAt at the spot) }
 export const SPAWNS = {
   overworld: {
     monster: [
@@ -79,6 +79,7 @@ export function weightOf(en, ctx) {
   if (en.slimeChunk && !ctx.slimeChunk) return 0;
   if (en.solid && !ctx.solid) return 0;
   if (en.ground && !en.ground.includes(ctx.ground)) return 0;
+  if (en.minDanger && !((ctx.danger ?? 1) >= en.minDanger)) return 0;   // forest predators (mobs/forest.js): none in the gentle land round spawn
   if (!en.anyLight && ctx.dark === false && ctx.cat !== 'creature') return 0;
   let w = en.w;
   if (en.moon) w *= ctx.night === false ? 0 : MOON_FULL[((ctx.moon | 0) % 8 + 8) % 8];
@@ -208,7 +209,7 @@ export function spawnTick(E, opts = {}) {
     if (cat === 'creature' && (passive >= CAPS.creature * area || (g.ticks || 0) % CAPS.creatureEvery > CAPS.every)) continue;   // classic: animals mostly come with new land (chunk spawns), a top-up every 400 ticks
     if (cat === 'water' && count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area) continue;
     if (cat === 'ambient' && count.ambient >= CAPS.ambient * area) continue;
-    ctx.cat = cat;
+    ctx.cat = cat; ctx.danger = danger;
     const pick = pickSpawn(T[cat], ctx, rand);
     if (!pick || (onlyNew && pick.base)) continue;
     if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;

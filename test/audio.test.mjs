@@ -820,10 +820,10 @@ test('footwork: every block maps to jump, land, step, strafe, pivot, settle, ste
 });
 
 // ---------------------------------------------------------------- a static mix: nothing ducks, nothing pumps
-test('a loud one-shot changes no bed or bus gain: no ducking, a gentle glue (1.5:1, wide knee, slow), a -1 dBFS brickwall', () => {
+test('a loud one-shot changes no bed or bus gain: no ducking, a slow leveler, a gentle glue (1.5:1, wide knee, slow), a -1 dBFS brickwall', () => {
   let comps = 0; const cc = Ctx.prototype.createDynamicsCompressor; Ctx.prototype.createDynamicsCompressor = function () { comps++; return cc.call(this); };
   const { a, ctx, check } = started(); Ctx.prototype.createDynamicsCompressor = cc;
-  assert.equal(comps, 2, 'two dynamics nodes: the glue and the limiter'); assert.equal(a.limiter.threshold.value, -1); assert.ok(a.limiter.release.value <= 0.06);
+  assert.equal(comps, 3, 'three dynamics nodes: the close leveler (audio/tape.js, slow: it rides scenes), the glue and the limiter'); assert.ok(a.close.attack.value >= 0.9 && a.close.release.value >= 0.9); assert.equal(a.limiter.threshold.value, -1); assert.ok(a.limiter.release.value <= 0.06);
   // the glue (Leif 2026-11-29 "use a compressor or something") must not pump (Leif 2026-11-26): a low ratio over a wide knee, slow release
   assert.ok(a.comp.ratio.value <= 2 && a.comp.knee.value >= 10 && a.comp.release.value >= 0.25 && a.comp.threshold.value <= -12, 'gentle glue');
   for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));

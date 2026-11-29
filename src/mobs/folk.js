@@ -409,7 +409,7 @@ AI.golem = (E, e, c) => {
   if (h) { if (h.td < 2.5 && ai.cd === 24) h.t.vel && (h.t.vel.y = 0.5); return h; }
   return wander(e, c, s ? s.bell : null, 16, 0.25);
 };
-def('bellward', { display: 'Bellward', ai: 'golem', golem: true, w: 1.4, h: 2.7, health: 100, damage: 15, knock: 1.2, speed: 0.06, xp: 0,
+def('bellward', { display: 'Bellward', ai: 'golem', golem: true, w: 1.4, h: 2.98, health: 100, damage: 15, knock: 1.2, speed: 0.06, xp: 0,
   drops: [[B.iron_ingot, 3, 5, 1], [B.red_flower, 0, 2, 1]],
   model: () => {
     const m = biped({ skin: '#c8c4b8', shirt: '#b8b4a8', pants: '#a8a498', eye: '#802010', arm: 5, nose: true, s: 1.35 });

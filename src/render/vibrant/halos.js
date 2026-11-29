@@ -29,7 +29,7 @@ void main() {
   float lv = L.w / 15.0, R = 0.55 + 1.5 * lv;                         // world radius in blocks: a candle ~0.8, a torch ~2
   float k = vis * gain * (0.35 + 0.65 * lv) * smoothstep(1.2, 3.5, d) * (1.0 - smoothstep(fogNear, fogFar, d)) * dayK;
   if (k < 0.002) return;
-  vC = pC[int(idx)].rgb * k;
+  vC = pC[int(idx)].rgb * k * pC[int(idx)].w;   // w: the halo weight by kind (lights.js HALO_W)
   gl_PointSize = clamp(2.0 * R * projectionMatrix[1][1] * 0.5 * pxH / cp.w, 2.0, 220.0);
   gl_Position = cp;
 }`;
@@ -54,7 +54,7 @@ export class LightHalos {
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e9);
     const wu = game.world.uniforms;
     this.u = { pL: { value: lights.pos }, pC: { value: lights.col }, pV: { value: this.vis }, n: { value: 0 }, pxH: { value: 1000 },
-      fogNear: wu.fogNear, fogFar: wu.fogFar, dayK: { value: 1 }, gain: { value: 0.3 }, exposure: wu.exposure, toneInline: wu.toneInline };
+      fogNear: wu.fogNear, fogFar: wu.fogFar, dayK: { value: 1 }, gain: { value: 0.5 }, exposure: wu.exposure, toneInline: wu.toneInline };
     this.mat = new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
     this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 900; this.points.name = 'light-halos';
     game.scene.add(this.points);

@@ -12,23 +12,12 @@ import * as THREE from '../../vendor/three.module.js';
 import { meshLocal, tablesFor } from '../editmesh.js';
 import { BLOCKS } from '../blocks.js';
 import * as TX from '../textures.js';
+import { farVertex } from './farvert.js';
 
 export const FAR_R = 3072;                 // blocks: sites preloaded and shown out to here (a block is ~0.2 px there)
 const MAX_QUADS = 1500000;                 // over all shown far structures (~3 M triangles)
 const GRID = 64;                           // cover grid cell (blocks) for the box skip test
 
-const FAR_DECL = `
-attribute vec2 fc;                        // chunk x, z of the vertex's section
-uniform mat4 lodProj;
-uniform highp sampler2D farMask;
-uniform vec3 farMaskInfo;
-bool farHidden() {
-  ivec2 c = ivec2(fc) - ivec2(farMaskInfo.xy);
-  int n = int(farMaskInfo.z);
-  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) return false;
-  return texelFetch(farMask, c, 0).r > 0.999;
-}
-`;
 
 export class FarStructs {
   constructor(lod) {
@@ -48,10 +37,8 @@ export class FarStructs {
     const W = this.lod.game.world, L = this.lod.uniforms;
     try {
       const mk = (src) => {
-        const A = 'gl_Position = projectionMatrix * mv;';
-        let vs = src.vertexShader;
-        if (!vs.includes(A) || !vs.includes('void main() {')) throw new Error('chunk shader changed');
-        vs = vs.replace('void main() {', FAR_DECL + 'void main() {').replace(A, 'gl_Position = farHidden() ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;');
+        const vs = farVertex(src.vertexShader);
+        if (!vs) throw new Error('chunk shader changed');
         const defines = Object.assign({}, src.defines); delete defines.LV; delete defines.DEPTHONLY;
         return new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo }),
           vertexShader: vs, fragmentShader: src.fragmentShader, defines, side: src.side });

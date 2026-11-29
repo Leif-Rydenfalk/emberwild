@@ -11,7 +11,7 @@ import { hitFx } from '../../../effects.js';
 
 export const BRAIN = { follow: { zombie: 35, skeleton: 16, spider: 16, creeper: 16, enderman: 64 }, hear: { step: 8, mine: 16 }, memory: 200, turn: 0.35, far: 48, farEvery: 4, alert: 16,
   skeleton: { range: 15, shootEvery: 40, strafeEvery: 20, strafeChance: 0.3 }, creeper: { swell: 3, cancel: 7, fuse: 30, cat: 6 }, spider: { leapMin: 2, leapMax: 4, leap: 0.4 },
-  panic: [60, 100], wanderEvery: 120, tempt: 10, herd: 8, doorBreak: 240 };
+  panic: [60, 100], wanderEvery: 120, dwell: [40, 160], tempt: 10, herd: 8, doorBreak: 240 };
 
 // ---------------------------------------------------------------- perception
 export function lineOfSight(g, a, b) {
@@ -70,19 +70,29 @@ function breakDoor(c, e, w0) {
   if (e.ai.door % 20 === 0) g.audio?.play?.('door_bang');
   if (e.ai.door >= BRAIN.doorBreak) { e.ai.door = 0; const oy = d.up ? y - 1 : y + 1; g.world.setMany([[x, y, z, 0], [x, oy, z, 0]]); g.entities?.dropItem?.(BLOCKS[id].drop, 1, x + 0.5, y + 0.5, z + 0.5); }
 }
+function rest(e, now) { e.ai.wt = null; e.ai.dwell = now + BRAIN.dwell[0] + Math.floor(Math.random() * (BRAIN.dwell[1] - BRAIN.dwell[0])); return stay(e); }
 function wander(c, e, rad = 10, spd = 1) {
   const ai = e.ai, now = c.game.ticks || 0;
   if (ai.home && Math.hypot(ai.home[0] - e.pos.x, ai.home[2] - e.pos.z) > 24) { const r = go(c, e, ai.home[0], ai.home[1], ai.home[2], 1); if (!r.arrived) return r; }   // gave up the chase: back where it came from
+  // a stroll, then a rest (classic RandomStrollGoal): after each walk it stands a few seconds (dwell), and a spot it
+  // cannot reach is cut to where the path does get to, so it never paces to and fro at a fence (Leif 2026-11-29: "spin around")
+  if (ai.dwell > now) return stay(e);
   if (!ai.wt || (ai.wt.until < now)) {
     if (Math.random() < 1 / BRAIN.wanderEvery * 4 || !ai.wt) {
       const a = Math.random() * 6.283, r = 3 + Math.random() * rad, h = ai.home;
       let x = e.pos.x + Math.sin(a) * r, z = e.pos.z + Math.cos(a) * r;
       if (h && Math.hypot(h[0] - x, h[2] - z) > rad * 2) { x = h[0]; z = h[2]; }
-      ai.wt = { x, z, until: now + 200 };
+      const f = ai.flock; if (f && Math.hypot(f.x - x, f.z - z) > BRAIN.herd) { x = (x + f.x) / 2; z = (z + f.z) / 2; }   // a herd animal strolls within its herd (no stroll out, herd back, stroll out)
+      ai.wt = { x, z, until: now + 200, fresh: true };
     } else return stay(e);
   }
   const r = go(c, e, ai.wt.x, e.pos.y, ai.wt.z, spd);
-  if (r.arrived || unsafeStep(c.game, e, r.mx, r.mz)) { ai.wt.until = 0; return stay(e); }
+  const N = e.nav;
+  if (ai.wt.fresh && N?.at === now) {   // the first plan: an unreachable spot becomes the end of the partial path
+    ai.wt.fresh = false;
+    if (!N.done) { const q = N.path?.[N.path.length - 1]; if (q && Math.hypot(q[0] + 0.5 - e.pos.x, q[2] + 0.5 - e.pos.z) > 1.5) { ai.wt.x = q[0] + 0.5; ai.wt.z = q[2] + 0.5; } else return rest(e, now); }
+  }
+  if (r.arrived || r.nopath || r.stuck || unsafeStep(c.game, e, r.mx, r.mz)) return rest(e, now);
   return r;
 }
 
@@ -209,8 +219,8 @@ AI.passive = (E, e, c) => {
   if (food && c.dist < BRAIN.tempt && !p.sneak) { lookAt(e, p.pos.x, p.pos.z); if (c.dist < 2.5) return stay(e); return go(c, e, p.pos.x, p.pos.y, p.pos.z, 1.1); }
   if (e.age < 0) { const par = (g.entities?.list || []).find(o => o !== e && o.type === e.type && !(o.age < 0) && !o.dead); if (par && Math.hypot(par.pos.x - e.pos.x, par.pos.z - e.pos.z) > 3) return go(c, e, par.pos.x, par.pos.y, par.pos.z, 1.1); }
   // herding: wandered off from its kind? drift back
-  if (now % 40 === (e.id || 0) % 40) { let n = 0, sx = 0, sz = 0, near = 1e9; for (const o of g.entities?.list || []) if (o !== e && o.type === e.type && !o.dead) { const d = Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z); if (d < 32) { n++; sx += o.pos.x; sz += o.pos.z; near = Math.min(near, d); } } ai.herd = n && near > BRAIN.herd ? { x: sx / n, z: sz / n } : null; }
-  if (ai.herd) { const r = go(c, e, ai.herd.x, e.pos.y, ai.herd.z, 1); if (Math.hypot(ai.herd.x - e.pos.x, ai.herd.z - e.pos.z) < 4) ai.herd = null; return r; }
+  if (now % 40 === (e.id || 0) % 40) { let n = 0, sx = 0, sz = 0, near = 1e9; for (const o of g.entities?.list || []) if (o !== e && o.type === e.type && !o.dead) { const d = Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z); if (d < 32) { n++; sx += o.pos.x; sz += o.pos.z; near = Math.min(near, d); } } ai.flock = n ? { x: sx / n, z: sz / n } : null; const was = ai.herd; ai.herd = n && near > BRAIN.herd && !(ai.herdT > now) ? ai.flock : null; if (ai.herd && !was) ai.wt = null; }   // herdT: just rejoined (or could not): not again at once
+  if (ai.herd) { const r = go(c, e, ai.herd.x, e.pos.y, ai.herd.z, 1); if (Math.hypot(ai.herd.x - e.pos.x, ai.herd.z - e.pos.z) < 4 || r.nopath || r.stuck) { ai.herd = null; ai.herdT = now + 400; return rest(e, now); } return r; }
   if (c.dist < 6 && Math.random() < 0.02) lookAt(e, p.pos.x, p.pos.z);
   return wander(c, e, 8);
 };

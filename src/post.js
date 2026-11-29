@@ -117,7 +117,7 @@ export const LOOKS = {
   // Art direction 2026-11-29 (README "Look"; Leif: "like the Minecraft movie ... dark fantasy ... a dream"): golden
   // highlights, deep blue-violet shadows, vibrance (vib: extra saturation for muted colours only) on a moderate
   // saturation so colour depth is rich without neon greens, a firm S about middle grey, true blacks, a soft vignette.
-  cinematic: { hi: [1.1, 1.0, 0.84], lo: [0.86, 0.93, 1.16], sat: 1.14, vib: 0.5, con: 1.2, lift: 0.0, vig: 0.26 },
+  cinematic: { hi: [1.1, 1.0, 0.84], lo: [0.86, 0.93, 1.16], sat: 1.14, vib: 0.5, con: 1.2, lift: 0.0, vig: 0.18 },   // vig: the old-reel overlay (oldfilm.js) adds its own gentle vignette
   vivid: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.97, 1.1], sat: 1.22, vib: 0.4, con: 1.16, lift: 0.0, vig: 0.18 },
   natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, vib: 0.2, con: 1.06, lift: 0.002, vig: 0.14 },
 };
@@ -150,7 +150,7 @@ const GRADE = {
     tDiffuse: { value: null }, sunUV: { value: new THREE.Vector2(0.5, 0.5) }, sunOn: { value: 0 }, sunTint: { value: new THREE.Color(1, 0.85, 0.6) },
     shafts: { value: 0.25 }, warm: { value: new THREE.Color(1, 1, 1) }, cool: { value: new THREE.Color(1, 1, 1) }, wb: { value: new THREE.Color(1, 1, 1) },
     vignette: { value: 0.22 }, aspect: { value: 1.7 }, underwater: { value: 0 }, exposure: { value: 0.42 },
-    sat: { value: 1.07 }, vib: { value: 0.0 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
+    sat: { value: 1.07 }, vib: { value: 0.0 }, film: { value: 0.5 }, con: { value: 0.05 }, mid: { value: 0.8 }, lift: { value: 0.012 }, gain: { value: 1.0 }, gam: { value: 1.0 },
     tBloom: { value: null }, bloomOn: { value: 0 }, bloomTs: { value: new THREE.Vector2(1, 1) }, rays: { value: 12 },   // bloomTs: the glow's texel size (Glow.texel)
     portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
     uwT: { value: 0 }, drip: { value: 0 }, dripSeed: { value: 0 },   // water builder: eased under-water amount; drops running down the lens after surfacing (0..1, decays)
@@ -158,7 +158,7 @@ const GRADE = {
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 bloomTs; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
-uniform float sat, vib, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed;
+uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed;
 uniform vec3 sunTint, warm, cool, wb;
 ${BICUBIC_GLSL}
 varying vec2 vUv;
@@ -196,8 +196,14 @@ void main(){
     vec2 ca = (vUv - 0.5) * 0.004 * portalT;
     c = vec3(texture2D(tDiffuse, suv + ca).r, texture2D(tDiffuse, suv).g, texture2D(tDiffuse, suv - ca).b);
   } else if (uwT > 0.002 || drip > 0.002) { float hl = 0.0; suv = waterLens(vUv, hl); c = texture2D(tDiffuse, suv).rgb * (1.0 + hl); }   // water builder: sway under water, drops after surfacing
+  else if (film > 0.001) {
+    // old reel (src/oldfilm.js): a hair of lateral chromatic fringe, only toward the extreme edges (none in the centre:
+    // the voxel picture stays crisp where you look)
+    vec2 e = vUv - 0.5; float fr = film * 0.0028 * smoothstep(0.5, 0.75, length(e * vec2(aspect, 1.0)) / aspect * 1.2);
+    c = fr > 1e-5 ? vec3(texture2D(tDiffuse, vUv - e * fr).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv + e * fr).b) : texture2D(tDiffuse, vUv).rgb;
+  }
   else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
-  if (bloomOn > 0.5) c += bicubic(tBloom, suv, bloomTs);   // the quarter-res glow, B-spline magnified: no square steps
+  if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, suv, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
   // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)
@@ -213,6 +219,8 @@ void main(){
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
     c = clamp(mix(vec3(l), c, sat * (1.0 + vib * (1.0 - s0) * (1.0 - s0))), 0.0, 1.0);
     c = (c + lift * (1.0 - c)) * gain; }
+  // old reel bias (dark fantasy): shadows lean teal, highlights lean warm sepia; subtle, scaled by the Old Film amount
+  if (film > 0.001) { float fl = dot(c, vec3(0.2126, 0.7152, 0.0722)); c *= mix(vec3(1.0), mix(vec3(0.96, 1.0, 1.04), vec3(1.04, 1.0, 0.93), smoothstep(0.04, 0.55, fl)), film * 0.7); }
   vec2 v = (vUv - 0.5) * vec2(aspect, 1.0);
   c *= 1.0 - vignette * smoothstep(0.4, 1.15, length(v));
   if (portalT > 0.001) { float r = length((vUv - 0.5) * vec2(aspect, 1.0)); c = mix(c, c * vec3(0.5, 0.42, 0.7) + vec3(0.02, 0.01, 0.05), portalT * smoothstep(0.3, 1.0, r) * 0.6); }   // a deep, soft veil closing in from the edges
@@ -278,7 +286,7 @@ export class Post {
     u.wb.value.setRGB(b.wb[0] * b.exp, b.wb[1] * b.exp, b.wb[2] * b.exp);
     const LK = LOOKS[this.look] || LOOKS.cinematic, uc = this.userContrast ?? 1, us = this.userSaturation ?? 1;
     u.sat.value = LK.sat * b.sat * us; u.vib.value = LK.vib ?? 0; u.con.value = 1 + (LK.con * b.con - 1) * uc; u.lift.value = LK.lift ?? 0.004;   // contrast is an exponent about middle grey (1 = neutral)
-    u.vignette.value = this.vignetteOn === false ? 0 : LK.vig;
+    u.vignette.value = this.vignetteOn === false ? 0 : LK.vig; u.film.value = this.film ?? 0.5;   // film: Options "Old Film" (main.js applyGraphics)
     // fear (src/magic/dread.js sets post.fear 0..1): the colour drains and the edges close in; eased
     const fr = this._fear = (this._fear || 0) + ((this.fear || 0) - (this._fear || 0)) * 0.04;
     if (fr > 0.005) { u.sat.value *= 1 - 0.55 * fr; u.vignette.value = Math.max(u.vignette.value, 0.22) + 0.3 * fr; u.con.value += 0.08 * fr; }

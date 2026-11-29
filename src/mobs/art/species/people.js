@@ -132,19 +132,7 @@ def('sworn', {   // a follower: tabard over mail, a gold band, a blade
     return ps;
   },
 });
-def('bellward', {   // the settlement's guardian: plated stone and iron, vines, a long face
-  variants: 2, scale: 1.2, heavyArms: true,
-  look: v => [{ c: '#c8c4b8', vine: '#4a7a2a', flower: '#d84a3a' }, { c: '#b8b4ac', vine: '#3a6a2a', flower: '#e8c040' }][v],
-  parts(L) {
-    const plate = (x, $a) => Pa($a, Object.assign({ c: L.c, kind: 'metal', patches: { c: '#a8a49a', n: 3, size: 2 } }, x), net => net.each((f, u, v, F, x, y) => ((x * 13 + y * 7) % 23 === 0) ? hex(L.vine) : null));
-    const ps = biped({ lw: 6, lh: 11, bw: 18, bh: 12, bd: 8, aw: 4, ah: 30, ad: 6, hw: 8, hh: 10, hd: 8, leg: plate({}), arm: plate({}, null),
-      body: plate({}, net => { net.crect('nz', 3, 2, 3, 8, hex(L.vine)); net.fp('nz', 10, 4, hex(L.flower)); }),
-      head: plate({ patches: null }, net => { eyes(net, 'nz', { y: 3, w: 2, h: 1, sep: 2, style: 'glow', iris: '#c83020' }); net.crect('nz', 0, 1, 6, 1, shade(hex(L.c), 0.7)); }) });
-    for (const p of ps) if (p.role === 'arm') { p.at[0] = Math.sign(p.at[0]) * 11; p.at[1] = 21; p.off = [0, -13, 0]; }
-    ps.push(part('nose', 'head', [0, 4, -4], [2, 5, 2], [0, -1, -1], plate({ patches: null })), part('waist', null, [0, 11, 0], [10, 4, 6], [0, 1, 0], plate({})));
-    return ps;
-  },
-});
+// the bellward (our iron golem) has its own file: species/golem.js
 
 // ---------- the player: a medieval adventurer (our own skin; drawn in the inventory preview, in the first-person
 // arm (src/mobs/art/index.js playerArm) and, one day, in third person). Forest-green tunic with leather shoulders

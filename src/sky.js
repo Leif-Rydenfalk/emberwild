@@ -852,7 +852,7 @@ export class Sky {
     const sunUp = THREE.MathUtils.smoothstep(sunDir.y, -0.04, 0.18), moonUp = THREE.MathUtils.smoothstep(-sunDir.y, -0.04, 0.18);
     const rainDim = 1 - Math.min(0.85, this.weather.rain * 0.85);
     if (sunUp > 0.001) { out.keyDir.copy(sunDir); out.keyRad.setRGB(...linc(lerp([1.0, 0.93, 0.82], [1.0, 0.7, 0.42], dusk))).multiplyScalar(SUNK * sunUp * rainDim); }
-    else { out.keyDir.copy(this._moonDir.copy(sunDir).negate()); out.keyRad.setRGB(0.6, 0.68, 0.85).multiplyScalar(0.11 * moonUp * rainDim * (this.nightDark() === 'pitch' ? 0.35 * this.moonLight() : this.nightDark() === 'dark' ? 0.6 + 0.4 * this.moonLight() : 1)); }
+    else { out.keyDir.copy(this._moonDir); out.keyRad.setRGB(0.56, 0.7, 1.0).multiplyScalar(0.11 * moonUp * rainDim * (this.nightDark() === 'pitch' ? 0.35 * this.moonLight() : this.nightDark() === 'dark' ? 0.6 + 0.4 * this.moonLight() : 1)); }
     this.toRadiance(out, dim, day, dusk);
     return out;
   }

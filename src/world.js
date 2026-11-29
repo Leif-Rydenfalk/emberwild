@@ -137,7 +137,7 @@ uniform float vibOn, shadowK, giOn; uniform sampler2D shadowTex, giTex; uniform 
 // traced point lights (render/vibrant/lights.js: the nearest light blocks) and the held light: visibility by a
 // short DDA through the voxel volume, evaluated at the texel-snapped surface point (crisp 1/16-block light)
 uniform highp sampler3D vox; uniform vec3 volMin; uniform vec4 pLights[32]; uniform vec4 pLightCol[32]; uniform float pLightN;
-uniform float probeOn;
+uniform float probeOn, voxOn;
 ${PROBE_GLSL}
 // voxel GI: irradiance from the 8 probes around the texel-snapped point, weighted trilinearly, by facing (probes
 // behind the surface count little) and by occupancy (probes inside blocks or behind a wall count ~nothing)
@@ -194,11 +194,12 @@ float visTo(vec3 from, vec3 to){
 }
 // a reflected ray through the voxel volume (up to 24 cells): the first solid block's colour, lit roughly by the
 // sky and the sun (rgb, a = 1 when it hit), else a = 0 and the caller uses the sky
-vec4 traceRefl(vec3 from, vec3 rd){
+vec4 traceReflN(vec3 from, vec3 rd, int n){
   vec3 ro = from - volMin; ivec3 cell = ivec3(floor(ro)), stp = ivec3(sign(rd));
   vec3 inv = 1.0 / max(abs(rd), vec3(1e-5)), tMax = (vec3(cell) + max(vec3(stp), 0.0) - ro) * sign(rd) * inv;
   tMax = mix(tMax, vec3(1e9), step(abs(rd), vec3(1e-5)));
-  for (int i = 0; i < 14; i++) {
+  for (int i = 0; i < 28; i++) {
+    if (i >= n) break;
     if (tMax.x < tMax.y && tMax.x < tMax.z) { cell.x += stp.x; tMax.x += inv.x; } else if (tMax.y < tMax.z) { cell.y += stp.y; tMax.y += inv.y; } else { cell.z += stp.z; tMax.z += inv.z; }
     if (any(lessThan(cell, ivec3(0))) || any(greaterThanEqual(cell, ivec3(128, 64, 128)))) break;
     vec4 v = texelFetch(vox, ivec3(mod(vec3(cell + ivec3(volMin)), vec3(128.0, 64.0, 128.0))), 0);
@@ -206,6 +207,7 @@ vec4 traceRefl(vec3 from, vec3 rd){
   }
   return vec4(0.0);
 }
+vec4 traceRefl(vec3 from, vec3 rd){ return traceReflN(from, rd, 14); }
 // voxel AO / one bounce (rgb multiplier of the sky ambient), depth-aware 2x2 like the shadows
 vec3 vibGI(float myDist){
   vec2 lp = gl_FragCoord.xy * shadowK - 0.5, b = floor(lp), f = lp - b;
@@ -313,12 +315,14 @@ void main() {
   if (an > 1.5 && an < 2.5) discard;
 #endif
   vec4 lt = vLt; float sh = vSh;
+  // cold-biome share at this column (worker.js tintGrid alpha: 128 + 127 x cold): snow on tops, snow shading; snowC = this texel is snow
+  float cold = clamp((texelFetch(tintMap, ivec2(int(mod(floor(vWorld.x), 1024.0)), int(mod(floor(vWorld.z), 1024.0))), 0).a * 255.0 - 128.0) / 127.0, 0.0, 1.0), snowC = 0.0;
   float aoF = 1.0; vec3 Nf = vec3(0.0); float contact = 1.0; float skyS = -1.0; vec3 blkS = vec3(-1.0); vec2 hg = vec2(0.0);   // hg: texture height gradient (derived normal map); skyS / blkS: texel-smoothed light
 #ifdef LV
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
   bool tiled = vTile < 65534.5;
-  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0);
+  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false;   // iceT: packed / blue ice (tileInfo kind bit 128)
   float ovTile = 0.0; vec2 fo = vec2(0.0);
   if (tiled || vSh < 0.001) {
     vec3 nc = cross(dFdx(vP0), dFdy(vP0)), n = dot(nc, nc) > 1e-30 ? normalize(nc) : gN;
@@ -332,7 +336,7 @@ void main() {
     float tile = vTile;
     TI = ivec2(int(mod(vTile, 1024.0)), int(floor(vTile / 1024.0)) * 8);
     vec4 info = floor(texelFetch(tileInfo, TI, 0) * 255.0 + 0.5);
-    CNT = int(info.r); flags = int(info.g); kind = int(info.b);
+    CNT = int(info.r); flags = int(info.g); kind = int(info.b) & 127; iceT = (int(info.b) & 128) != 0;
     vec4 r7 = texelFetch(tileInfo, TI + ivec2(0, 7), 0);
     tintDef = r7.rgb * 2.55;
     ovTile = info.a + floor(r7.a * 255.0 + 0.5) * 256.0;   // overlay tile (grass side over dirt), 0 = none
@@ -553,6 +557,25 @@ void main() {
     // macro variation: two octaves of block-stepped value noise at 11 and 37 blocks (no common period with 16)
     float m = (vn(cellB.xz / 11.0 + cellB.y * 0.13, 11u) - 0.5) * 0.10 + (vn(cellB.xz / 37.0, 37u) - 0.5) * 0.16;
     t.rgb *= vec3(1.0 + m * 1.3, 1.0 + m, 1.0 + m * 0.7);
+    if ((flags & 128) != 0) {
+      // snow (Leif 2026-11-29: "snow looks like shit"): a crisp near-white albedo that keeps the painted texel pattern as
+      // soft blue-grey ripples (never a flat grey), the macro noise only whispers on it
+      float sl = dot(t.rgb, vec3(0.3, 0.59, 0.11));
+      t.rgb = mix(vec3(0.70, 0.78, 0.92), vec3(0.93, 0.95, 0.99), smoothstep(0.35, 0.85, sl));
+      snowC = 1.0;
+    } else if (cold > 0.25 && N.y > 0 && !(an > 1.5 && an < 2.5)) {
+      // snow settles on leaves, roofs and every open top in cold biomes (tint-map alpha: the worker's cold-biome share):
+      // whole texels, a ragged pixel edge where the cover thins, open sky only
+      float cov = smoothstep(0.25, 0.8, cold) * smoothstep(0.82, 0.97, lt.x) * ((flags & 8) != 0 ? 0.9 : 1.0);
+      vec2 tq = floor(vec2(dot(vP0, vec3(T1)), dot(vP0, vec3(T2))) * 16.0);
+      float h = hf(ivec3(int(tq.x), int(tq.y), int(cellB.y)), 0x5a0fu);
+      if (h < cov * 1.15 - 0.1) { float v = hf(ivec3(int(tq.x), int(tq.y), 7), 0x2b1du); t.rgb = mix(vec3(0.74, 0.81, 0.93), vec3(0.93, 0.95, 0.99), step(0.25, v) * (0.6 + 0.4 * v)); snowC = 1.0; }
+    } else if (cold > 0.25 && N.y == 0 && (flags & 8) != 0 && lt.x > 0.8) {
+      // a crown's sides: a ragged rim of snow along the top texel rows
+      float fy = fract(vP0.y), tx = floor(dot(vP0, vec3(T1)) * 16.0);
+      float lip = 1.0 - (1.0 + floor(hf(ivec3(int(tx), int(cellB.y), int(cellB.x + cellB.z)), 0x77e1u) * 3.0)) / 16.0;
+      if (fy > lip && smoothstep(0.25, 0.8, cold) > 0.4) { t.rgb = vec3(0.86, 0.9, 0.97); snowC = 1.0; }
+    }
   }
 #endif
   // ---- HDR light, linear radiance (textures decode sRGB in hardware) ----
@@ -591,7 +614,7 @@ void main() {
   blk = chroma * mix(pow(bmax, 3.4), bmax * 0.3, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight * 0.5);
   // flames flicker (flicker.js): band-limited noise, each 8-block cell its own phase (neighbouring lights never pulse
   // in sync), flames by warmth, cool magic light only breathes
-  vec2 fq = texture2D(flickTex, (vWorld.xz * 0.125 + 0.5) / 32.0).rg * 0.8 + 0.6;
+  vec2 fq = texture2D(flickTex, (vWorld.xz * 0.125 + 0.5) / 16.0).rg * 0.8 + 0.6;   // flicker.js FIELD_CELL 8, FIELD_N 16
   vec3 bl = torchLight * blk * mix(fq.g, fq.r, smoothstep(0.15, 0.6, chroma.r - chroma.b));
   // face normal: from the light volume path, else the geometry
   if (Nf == vec3(0.0)) { Nf = gN; if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
@@ -615,6 +638,15 @@ void main() {
     if (!vib) sunVis = smoothstep(0.35, 1.0, skyL);
     t.rgb *= mix(0.8, 1.0, smoothstep(0.15, 0.95, skyL));   // a crown's covered inside a little darker, never black
   }
+  // canopy dapples (living forest, Leif 2026-11-29 "alive and breathing"): without Vibrant's traced leaf shadows a floor
+  // under a crown is flat shade; give it drifting sun flecks: value noise on a 1/8-block grid that sways with the gusts
+  if (!vib && (flags & 8) == 0 && N.y > 0 && vFog < 56.0 && keyDir.y > 0.08 && skyL > 0.45 && skyL < 0.97 && an < 0.5) {
+    vec2 q = floor(vP0.xz * 8.0) / 8.0;
+    vec2 sw = windDir * (sin(time * 0.9 + dot(q, vec2(0.11, 0.17))) * 0.35 + sin(time * 2.3 + q.x * 0.3) * 0.08) * (0.5 + windStr);
+    float fl = vn(q * 0.9 + sw + vec2(time * 0.03, 0.0), 0x51u) * 0.65 + vn(q * 2.1 - sw * 1.6, 0x93u) * 0.35;
+    float k = 1.0 - smoothstep(48.0, 56.0, vFog);
+    sunVis = mix(sunVis, sunVis * 0.45 + smoothstep(0.6, 0.68, fl) * 0.8 * contact, k);
+  }
 #endif
   vec3 giM = vib && giOn > 0.5 && !(an > 1.5 && an < 2.5) ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
@@ -627,9 +659,11 @@ void main() {
   // (drifts never go flat black on the shade side), a cool blue cast in the shade, and sparkle on the sunlit tops below
   float snowy = 0.0;
   { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)), sat0 = max(t.rgb.r, max(t.rgb.g, t.rgb.b)) - min(t.rgb.r, min(t.rgb.g, t.rgb.b));
-    snowy = snowK * smoothstep(0.62, 0.8, lum) * (1.0 - smoothstep(0.05, 0.14, sat0)) * (an < 0.5 || an > 2.5 ? 1.0 : 0.0); }
-  if (snowy > 0.001) { kd = mix(kd, 0.45 + 0.55 * max(dot(Nl, keyDir), 0.0), snowy * 0.7); }
-  vec3 ambL = skyLight * skyV * sh * giM * mix(vec3(1.0), vec3(0.86, 0.93, 1.12), snowy);
+    snowy = max(snowC, max(snowK, cold) * smoothstep(0.62, 0.8, lum) * (1.0 - smoothstep(0.05, 0.14, sat0)) * (an < 0.5 || (an > 2.5 && an < 7.5) ? 1.0 : 0.0)); }
+  // snow scatters: soft wrap light (drifts never go flat on the shade side), side faces lifted toward the top's level,
+  // and the shade side takes the sky's cool blue (blue shadows), never a neutral grey
+  if (snowy > 0.001) { kd = mix(kd, 0.4 + 0.6 * max(dot(Nl, keyDir), 0.0), snowy * 0.75); sh = mix(sh, 0.55 + 0.45 * sh, snowy * 0.6); }
+  vec3 ambL = skyLight * skyV * sh * giM * mix(vec3(1.0), vec3(0.74, 0.88, 1.28), snowy);
   vec3 pw = abs(pT - (probeMin + vec3(16.0, 8.0, 16.0)) * 2.0);
   float gIn = probeOn > 0.5 && vib ? (1.0 - smoothstep(24.0, 30.0, max(pw.x, pw.z))) * (1.0 - smoothstep(10.0, 14.0, pw.y)) : 0.0;
   if (gIn > 0.0) { ambL = mix(ambL, probeIrr(pT, Nf) * (0.8 + 0.2 * sh) * giM, gIn); bl = mix(bl, anyL ? traced : vec3(0.0), gIn); }
@@ -697,18 +731,22 @@ void main() {
     c += t.rgb * keyRad * conv * lt.x * (N.y > 0 ? 0.9 : 0.45) * (1.0 + 0.8 * uw);
   }
 #endif
-  if (an > 6.5) {
+  if (an > 6.5 && an < 7.5) {
     // a dim emitter (candles, glowing ores, crystals, glow moss; worker anim 7): only its bright, saturated texels
     // glow (the flame, the gems), the wax and the stone stay lit surfaces; breathing / flickering per block
     float mx = max(t.r, max(t.g, t.b)), gm = smoothstep(0.35, 0.8, mx) * smoothstep(0.12, 0.4, mx - min(t.r, min(t.g, t.b)));
     if (gm > 0.0) { uint fs = ewFlickSeed(ivec3(floor(vWorld - Nf * 0.01))); bool hot = t.r > t.b * 1.4;
-      c += t.rgb * gm * 1.5 * ewFlick(fs, time, hot ? FL_LANTERN : FL_MAGIC, hot ? 1.0 : 0.35); }
-  } else if (an > 2.5) {
+      c += t.rgb * gm * 3.0 * ewFlick(fs, time, hot ? FL_LANTERN : FL_MAGIC, hot ? 1.0 : 0.35); }
+  } else if (an > 2.5 && an < 6.5) {
     // the flame's own glow: the same per-block noise as the light it throws (flicker.js, lights.js), never a sine;
     // lava churns slowly, warm emitters flicker like a torch, cool ones (crystals, portals) breathe
     uint fs = ewFlickSeed(ivec3(floor(vWorld - Nf * 0.01)));
     float pulse = an < 3.5 ? ewFlick(fs, time, FL_LAVA, 0.4) : ewFlick(fs, time, t.r > t.b * 1.4 ? FL_TORCH : FL_MAGIC, t.r > t.b * 1.4 ? 1.0 : 0.35);
-    c = t.rgb * (an > 5.5 ? 2.4 : 3.2) * pulse;   // emissive: HDR, a small glow on the flame itself (lava, large and bright, still blooms most)
+    // emissive, HDR: the body of the emitter (torch stick, lantern iron, dark lava crust) at 2.4-3.2x, its hot texels
+    // (the flame, the lantern glass, lava's bright veins) far brighter, like a real flame against a lit wall, so they
+    // pass the glow threshold (post.js Glow) at any exposure and bloom softly; lava's hot share is smaller (it is big)
+    float hotT = smoothstep(0.5, 0.95, max(t.r, max(t.g, t.b))) * smoothstep(0.1, 0.35, max(t.r, max(t.g, t.b)) - min(t.r, min(t.g, t.b)));
+    c = t.rgb * ((an > 5.5 ? 2.4 : 3.2) + hotT * (an > 5.5 ? 7.0 : 2.8)) * pulse;
     // portals (4 ember, 5 void): the bright filaments and the eye breathe past white so the glow pass picks them up
     if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * ewN1(time * 0.22 + vWorld.y * 0.45, fs)); }   // restrained: a soft glow, slow
   }
@@ -721,7 +759,10 @@ void main() {
     vec2 flow = slope > 0.0 ? normalize(Nu.xz + vec2(1e-4)) * 1.6 : vec2(0.0);
     // roughness: open deep sea is rough (big wind waves), a shallow pond or a river edge calm
     float rough = clamp(vWater.x * 1.3, 0.0, 1.0) * smoothstep(0.03, 0.4, vWater.y) * (0.45 + 0.55 * windStr);
-    vec2 sl = waveSlope(vWorld.xz, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
+    // pixel water (Leif: "all rendering needs to be pixelated and look voxel"): the wave field is read at the 1/16-block
+    // texel centre, so ripples, glints, foam and reflections break into texels like the blocks around them
+    vec2 wq = floor(vWorld.xz * 16.0) / 16.0 + 1.0 / 32.0;
+    vec2 sl = waveSlope(wq, flow, rough) * (0.09 + 0.24 * rough + 0.3 * slope);
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
@@ -731,11 +772,11 @@ void main() {
     if ((vWater.x < 0.35 || slope > 0.0)) {
       // shore foam: lines rolling in toward the beach over the wave field, a wet white line at the sand; whitewater
       // where the surface slopes (rapids, falls); all lit like a white surface
-      vec2 fp = vWorld.xz + sl * 3.0;
+      vec2 fp = wq + sl * 3.0;
       float lines = sin(vWater.x * 34.0 - time * 2.2 + texture2D(waterN, fp / 7.0).r * 4.0);
       float band = smoothstep(0.35, 0.8, lines) * (1.0 - smoothstep(0.0, 0.35, vWater.x));
       float edge = (1.0 - smoothstep(0.0, 0.07, vWater.x)) * 0.8;
-      float white = slope * smoothstep(0.45, 0.9, texture2D(waterN, (vWorld.xz * 1.7 + flow * time * 2.5) / 5.0).g);
+      float white = slope * smoothstep(0.45, 0.9, texture2D(waterN, (wq * 1.7 + flow * time * 2.5) / 5.0).g);
       float foam = clamp(band * 0.7 + edge + white, 0.0, 1.0);
       vec3 foamC = (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis * 0.8 + ambient) * 0.9;
       c = mix(c, foamC, foam * 0.85); alpha = mix(alpha, 1.0, foam * 0.9);
@@ -753,6 +794,12 @@ void main() {
         refl += keyRad * spec * sunVis * (0.3 + 0.7 * skyV);
         // Vibrant: shores, trees and houses mirrored in the water (traced through the voxel volume, sky where it misses)
         if (vibOn > 0.5 && giOn > 0.5 && reflOnV > 0.5 && vFog < 48.0) { vec4 tr = vibRefl(vFog); refl = mix(refl, tr.rgb, tr.a * (1.0 - smoothstep(36.0, 48.0, vFog))); }   // traced at low resolution (shadows.js REFL_F)
+        else if (voxOn > 0.5 && QT > 0.5 && vFog < 56.0) {
+          // the one look: the reflected ray marched through the voxel volume per pixel from the texel-snapped surface
+          // point: shores, trees and houses mirror as blocks (pixel, voxel-true), sky where it escapes
+          vec4 tr = traceReflN(vec3(wq.x, vWorld.y + 0.06, wq.y), R, vFog < 24.0 ? 24 : 14);
+          refl = mix(refl, tr.rgb * mix(0.35, 1.0, skyV), tr.a * (1.0 - smoothstep(40.0, 56.0, vFog)));
+        }
       }
       c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
     } else {
@@ -765,6 +812,35 @@ void main() {
       c = mix(c, fogColor * 1.15, tir * 0.9) + keyRad * sunDisc;
       alpha = mix(alpha, 1.0, tir * 0.85);
     }
+  }
+  // ---- ice and glass (water/snow builder; Leif 2026-11-29: "snow and ice look like shit"): anim 8 stained / clear glass,
+  // 9 ice (translucent), packed / blue ice by tile (iceT). Fresnel mirror of the sky (and, Vibrant, of the scene traced
+  // through the voxel volume), a crisp sun glint broken into texel facets (pixel, never a smooth blob), ice deepening
+  // to blue along the path through the block, and its bright cracks twinkling like frost
+  bool iceS = an > 8.5 && an < 9.5;
+#ifdef LV
+  iceS = iceS || iceT;
+#endif
+  if ((an > 7.5 && an < 9.5) || iceS) {
+    vec3 Vd = normalize(vWorld - cameraPosition), Ng = dot(Nf, Vd) > 0.0 ? -Nf : Nf;
+    vec3 tq = floor(vWorld * 16.0 - Ng * 0.01);
+    vec3 jit = (vec3(hash1(tq.xy + tq.z * 0.37), hash1(tq.yz + 3.1), hash1(tq.zx + 7.7)) - 0.5) * (iceS ? 0.16 : 0.05);
+    vec3 Nm = normalize(Ng + jit * (1.0 - abs(Ng)));
+    float cv = max(dot(-Vd, Nm), 0.0), fr = 0.03 + 0.97 * pow(1.0 - cv, 5.0);
+    vec3 R = reflect(Vd, Nm);
+    vec3 refl = skyAtW(vec3(R.x, abs(R.y), R.z)) * mix(0.1, 1.0, skyV);
+    if (voxOn > 0.5 && QT > 0.5 && vFog < 28.0) { vec4 tr = traceRefl(vWorld + Ng * 0.03, R); refl = mix(refl, tr.rgb * mix(0.4, 1.0, skyV), tr.a * (1.0 - smoothstep(20.0, 28.0, vFog))); }
+    vec3 H = normalize(keyDir - Vd);
+    float spec = pow(max(dot(Nm, H), 0.0), iceS ? 500.0 : 900.0) * (iceS ? 30.0 : 40.0) + pow(max(dot(Ng, H), 0.0), 48.0) * 0.25;
+    if (iceS) {
+      float lum = dot(t.rgb, vec3(0.3, 0.59, 0.11));
+      c *= mix(vec3(1.0), vec3(0.5, 0.72, 1.05), (1.0 - cv) * 0.55);   // blue depth: thicker at grazing views
+      float tw = fract(sin(dot(tq, vec3(12.9898, 78.233, 37.719)) + floor(time * 1.5 + hash1(tq.xz) * 3.0)) * 43758.5453);
+      c += keyRad * sunVis * smoothstep(0.7, 0.85, lum) * (step(0.93, tw) * 1.6 + pow(max(dot(R, keyDir), 0.0), 12.0) * 0.5);
+      if (an > 8.5) alpha = mix(alpha, 0.97, (1.0 - cv) * 0.35);
+    }
+    c = mix(c, refl, fr * 0.9) + keyRad * spec * sunVis;
+    alpha = mix(alpha, 1.0, fr * 0.85);
   }
   float l = dot(c, vec3(0.299, 0.587, 0.114));
   c = mix(vec3(l), c, vibrance);
@@ -911,6 +987,7 @@ export class World {
       evilTex: { value: null }, evilOrg: { value: new THREE.Vector2() }, evilSpan: { value: 256 }, evilOn: { value: 0 },   // the evil field (sky.js updateEvil, EVIL_GLSL)
       wmapA: { value: null }, wmapB: { value: null }, wphase: { value: 0 }, wspan: { value: 3072 },   // the weather field (sky.js feed): cloud shadows
       snowK: { value: 0 },   // cold biome around the camera (sky.js feed): snow shading
+      voxOn: { value: 0 },   // the voxel volume (vox, volMin) is filled: Vibrant, or water reflections in the one look (main.js)
       bright: { value: 0.3 }, softLight: { value: 1 }, fadeS: { value: FADE_MS / 1000 },   // cave light: brightness option and soft faint-light pools (these were stuck inside a comment)
     };
     // ?core=js|wasm picks the worker kernels (default wasm); ?lv=0 turns the light volume off
@@ -1021,8 +1098,12 @@ export class World {
       const kind = ov ? (TK[ov] || 1) : TK[t] || (has(TXo.TINTED, t) ? 1 : 0);
       const base = idOf(String(TEX.names[t] || '').split('#')[0]);
       const flags = (kind ? 1 : 0) | (orient === 2 ? 2 : orient === 1 ? 4 : 0) | (leafTiles.has(t) || leafTiles.has(base) ? 8 : 0) | (bladeTiles.has(t) || bladeTiles.has(base) ? 16 : 0) | (/gold|azurite|skycrystal|diamond|emerald|ruby|amethyst|sunshard|iron_block|silver|quartz|crystal/.test(nm || '') && !/ore|raw_/.test(nm || '') ? 32 : 0) | (/polished|smooth|glazed|_block$|tiles|bricks_glazed|quartz|marble|copper|iron_door|anvil/.test(nm || '') && !/ore|raw_|wool|dirt|sand|grass|snow|hay|clay$/.test(nm || '') ? 64 : 0);
+      // 128: snow (water/snow builder: crisp white, cool blue shade, pixel sparkle in every biome); kind bit 128: packed /
+      // blue ice (glassy sheen, sky reflection, glinting cracks). The base name carries them to every variant
+      const bn = String(nm || '').split('#')[0];
+      const snowF = /^(snow_block|drift_snow|powder_snow|snow)(_\d+)?$/.test(bn) ? 128 : 0, iceK = /^(packed_ice|blue_ice)$/.test(bn) ? 128 : 0;
       const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
-      let o = at(0); d[o] = cnt; d[o + 1] = flags; d[o + 2] = kind; d[o + 3] = ov & 255;
+      let o = at(0); d[o] = cnt; d[o + 1] = flags | snowF; d[o + 2] = kind | iceK; d[o + 3] = ov & 255;
       for (let v = 0; v < cnt; v++) { o = at(1 + (v >> 1)) + (v & 1) * 2; d[o] = vs[v] & 255; d[o + 1] = vs[v] >> 8; }
       for (let v = 0; v < cnt; v++) { o = at(5 + (v >> 2)) + (v & 3); d[o] = Math.max(1, Math.min(255, VW[vs[v]] || (test?.weights?.[v] ?? 8))); }
       o = at(7);
@@ -1656,8 +1737,12 @@ export class World {
     }
     // phones: half the time and a third of the bytes per frame in play (smooth beats fast; Leif 2026-11-27)
     const mob = !!this.game.mobile;
-    const budget = loading ? budgetMs : Math.min(budgetMs, mob ? (dt > 20 ? 0.5 : 1) : dt > 20 ? 1 : 2);
-    const cap = loading ? Infinity : mob ? (dt > 20 ? 0.25e6 : 0.5e6) : dt > 20 ? 0.75e6 : 1.5e6;
+    // Not less after a slow frame: a slow frame is GPU-bound (Leif's M1: GPU 125 ms, 8-18 fps) and the old 1 ms / 0.75 MB
+    // after a long frame starved the arrivals: sections meshed in ~150 ms waited 5.6 s here (ready.main p50, v0.53.43).
+    // Twice the time while the near ring has holes (columns within 2 of the player not shown yet)
+    const pc = this.game.player?.pos, near = pc && this.nearHoles(Math.floor(pc.x / 16), Math.floor(pc.z / 16));
+    const budget = loading ? budgetMs : (mob ? 2 : 4) * (near ? 2 : 1);
+    const cap = loading ? Infinity : (mob ? 1e6 : 3e6) * (near ? 2 : 1);
     this._bytes = 0;
     while (this.inbox.length && performance.now() - t0 < budget && this._bytes < cap) {
       const m = this.inbox.shift();
@@ -1705,7 +1790,7 @@ export class World {
       // in a frame while it is under 6 ms
       // more than one swap a frame while the frame's time and upload bytes allow (one a frame left a fast flight's queue
       // seconds behind: section-ready latency p50 5.7 s on debian, 4.3 s of it waiting here)
-      const swapMs = mob ? 1.5 : 3;
+      const swapMs = budget;
       for (const [gk, e, d2] of order) {
         const spent = performance.now() - t0;
         if (swaps >= 1 && (d2 > 2 ? spent > swapMs || this._bytes >= cap : spent > 6)) break;
@@ -1718,7 +1803,7 @@ export class World {
     if (this.volQ?.size) {
       const tv = performance.now(); let n = 0;
       for (const [slot, e] of this.volQ) {
-        if (!loading && (n >= 16 || performance.now() - tv > 1.5)) break;
+        if (!loading && (n >= 32 || performance.now() - tv > 2)) break;
         this.volQ.delete(slot); if (e.lv === this.lv) { this.lvUpload(slot, e.vol); n++; }
       }
       s0.volQ = this.volQ.size;
@@ -1866,6 +1951,14 @@ export class World {
     keys.forEach((k, i) => { const s = L.map(r => r[i]).sort((a, b) => a - b), q = (p) => s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(p * s.length))]) : 0; out[k] = { p50: q(0.5), p95: q(0.95), max: q(1) }; });
     if (reset) this.readyLog = [];
     return out;
+  }
+  // columns within 2 of the player that are not shown yet (checked at most 4x a second)
+  nearHoles(pcx, pcz) {
+    const now = performance.now();
+    if (this._nhT && now - this._nhT < 250 && this._nhK === pcx + ',' + pcz) return this._nh;
+    this._nhT = now; this._nhK = pcx + ',' + pcz; let n = 0;
+    for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const c = this.cols.get(this.key(pcx + dx, pcz + dz)); if (!c || !c.ready) n++; }
+    return (this._nh = n);
   }
   // upload a queued swap's volumes for sections with no slot yet into fresh slots, until the deadline (at least 2 a call);
   // true once all are in. Existing slots are left to doSwap's paced queue (they still hold the old light, which the

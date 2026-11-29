@@ -344,7 +344,28 @@ function waterOf(dim, x, z) {
   const gx = Math.floor(x / 16), gz = Math.floor(z / 16), fx = (x - gx * 16) / 16, fz = (z - gz * 16) / 16;
   return mixc(mixc(cornerWater(gx, gz), cornerWater(gx + 1, gz), fx), mixc(cornerWater(gx, gz + 1), cornerWater(gx + 1, gz + 1), fx), fz);
 }
-// two 16x16 RGBA blocks: grass/foliage tint, then the water tint (world.js tintUpload puts the second one in
+// cold (snow / ice) biome share around a 16-block lattice corner (water builder: snow settles on leaves and roofs in
+// cold biomes, world.js reads it from the grass tint's alpha), the same 3x3 corner blend as the water colour
+const COLD_RE = /snow|frozen|ice|frost|tundra|glacier|grove|jagged|peaks/;
+const coldCorners = new Map();
+function cornerCold(gx, gz) {
+  const k = gx + ',' + gz; let v = coldCorners.get(k);
+  if (v !== undefined) return v;
+  v = 0;
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+    let b = gen.biomeAt?.(0, (gx + dx) * 16, (gz + dz) * 16); b = typeof b === 'string' ? b : b?.name || '';
+    v += (COLD_RE.test(b) && !/stony/.test(b) ? 1 : 0) * ((dx || dz) ? 1 / 12 : 1 / 3);
+  }
+  if (coldCorners.size > 20000) coldCorners.clear();
+  coldCorners.set(k, v); return v;
+}
+function coldOf(dim, x, z) {
+  if (dim !== 0 || !gen.biomeAt) return 0;
+  const gx = Math.floor(x / 16), gz = Math.floor(z / 16), fx = (x - gx * 16) / 16, fz = (z - gz * 16) / 16;
+  const a = cornerCold(gx, gz) * (1 - fx) + cornerCold(gx + 1, gz) * fx, b = cornerCold(gx, gz + 1) * (1 - fx) + cornerCold(gx + 1, gz + 1) * fx;
+  return a * (1 - fz) + b * fz;
+}
+// two 16x16 RGBA blocks: grass/foliage tint (alpha: 128 + 127 x cold-biome share), then the water tint (world.js tintUpload puts the second one in
 // the lower half of the tint map)
 function tintGrid(dim, cx, cz) {
   const g = new Uint8Array(512 * 4);
@@ -353,7 +374,7 @@ function tintGrid(dim, cx, cz) {
     // what the artist painted for temperate grass; climate shifts it from there
     const t = tintOf(dim, cx * 16 + x, cz * 16 + z), o = (x + z * 16) * 4;
     for (let c = 0; c < 3; c++) g[o + c] = Math.min(255, (t[c] / LUSH[c]) * 127.5 + 0.5);
-    g[o + 3] = 255;
+    g[o + 3] = 128 + Math.round(Math.min(1, coldOf(dim, cx * 16 + x, cz * 16 + z)) * 127);
     const wt = waterOf(dim, cx * 16 + x, cz * 16 + z), q = o + 1024;
     for (let c = 0; c < 3; c++) g[q + c] = Math.min(255, Math.max(0, wt[c]) * 127.5 + 0.5);
     g[q + 3] = 255;
@@ -797,7 +818,7 @@ function meshRegion(y0) {
       const wy = y0 + y;
       if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : T.EMIT[id] > 0 ? 7 : 0));
       else if (sh === 2) emitCross(cu, x, wy, z, ri, d, id, d.anim);
-      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : T.EMIT[id] > 0 ? 7 : 0), si = shp[ri], bx = si ? SHAPES[si] : d.boxes; for (const b of bx) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // shp: src/shapes.js index per cell
+      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : T.EMIT[id] > 0 ? 7 : 0), si = shp[ri], bx = si ? SHAPES[si] : d.boxes; for (const b of bx) emitBox(TRANS[id] ? tr : CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // shp: src/shapes.js index per cell
       else if (sh === 4) emitLiquid(TRANS[id] ? tr : op, x, wy, z, ri, d, id, d.anim, GRP[id] || 1);
       else if (sh === 5) emitBox(tr, x, wy, z, ri, FULL, d, id, d.anim);
       if (wl && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }
@@ -1218,7 +1239,7 @@ onmessage = (e) => {
   const m = e.data;
   if (m.t === 'init') {
     bootMark('init');
-    gen = new W.WorldGen(m.seed); profGen(gen); tintCorners.clear(); waterCorners.clear();
+    gen = new W.WorldGen(m.seed); profGen(gen); tintCorners.clear(); waterCorners.clear(); coldCorners.clear();
     if (m.imported) gen.setImported?.(importSource(m.imported));   // the importer's edge summary: worldgen blends into it
     profGen(gen);   // setImported made a new plan
     bootMark('worldgen');

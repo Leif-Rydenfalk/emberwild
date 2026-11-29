@@ -94,7 +94,9 @@ function wrapAll() {
       if (r && r.t && !fly && e.def?.hostile && !BRAIN_ROLES.has(name) && !(e.raid || e.emp != null)) r = chase(c.game, e, r);
       if (name === 'fish' && ((c.game.ticks || 0) + (e.id || 0)) % SCHOOL.every === 0) school(E, e);
       if (!fly && ((c.game.ticks || 0) + (e.id || 0)) % 4 === 0) spacing(E, e);
-      if (c.dist < 8 && !c.target && !e.def?.hostile) e.look = { x: c.game.player.pos.x, y: c.game.player.pos.y + 1.6, z: c.game.player.pos.z }; else if (c.target) e.look = { x: c.game.player.pos.x, y: c.game.player.pos.y + 1.6, z: c.game.player.pos.z }; else e.look = null;
+      // what the head watches: a monster its target; an animal glances at you now and then (classic LookAtPlayer,
+      // not a stare); the folk keep their own discreet glance (src/villagers/gaze.js)
+      if (!e.folk) { const pp = c.game.player.pos, now = c.game.ticks || 0; e.look = c.target || (c.dist < 8 && !e.def?.hostile && ((now * 0.0035 + (e.id || 0) * 0.37) % 1) < 0.25) ? { x: pp.x, y: pp.y + 1.6, z: pp.z } : null; }
       return r;
     };
     w.parityBody = true; w.paritySafe = f.paritySafe; AI[name] = w;
@@ -144,6 +146,7 @@ export function petSpot(g, e, o) {
 HOOKS.render.push((g) => {
   for (const e of g.entities?.list || []) {
     const head = e.model?.head; if (!head) continue;
+    if (e.folk && e.model?.anim) continue;   // the art animator turns a villager's head (within its glance limit)
     let yaw = 0, pitch = 0;
     if (e.look) { const dx = e.look.x - e.pos.x, dy = e.look.y - (e.pos.y + (e.h || 1.6) * 0.85), dz = e.look.z - e.pos.z; let a = Math.atan2(-dx, -dz) - (e.ryaw ?? e.yaw ?? 0); a = Math.atan2(Math.sin(a), Math.cos(a)); yaw = Math.max(-BODY.headMax, Math.min(BODY.headMax, a)); pitch = Math.max(-0.8, Math.min(0.8, Math.atan2(dy, Math.hypot(dx, dz)))); }
     head.rotation.y += (yaw - head.rotation.y) * 0.3; head.rotation.x += (pitch - head.rotation.x) * 0.3;

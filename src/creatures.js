@@ -10,6 +10,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { TONE_GLSL, lightRGBAt } from './sky.js';
 import { Birds } from './birds.js';
+import { ForestLife } from './forestlife.js';   // the living forest: voxel wildlife and the woods' menace (one instanced draw)
 
 export const KIND = { butterfly: 0, bird: 1, bat: 2, fish: 3, firefly: 4 };
 const MAX = 160, MIN_D = 4;
@@ -80,11 +81,13 @@ export class Creatures {
     this.flowers = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower/.test(d.name)) this.flowers.add(d.id);
     this.grass = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cube' && /^(grass|meadow_grass|lush_grass)$/.test(d.name)) this.grass.add(d.id);
     try { this.birds = new Birds(game, this.mesh); } catch (e) { console.warn('birds', e); this.birds = null; }
+    try { this.forest = new ForestLife(game); } catch (e) { console.warn('forestlife', e); this.forest = null; }
   }
   update(dt, env) {
     const g = this.game, w = g.world, cam = g.camera.position, rnd = Math.random;
     this.t += dt;
     if (this.birds) this.birds.update(dt, { ...env, rain: g.sky?.localRain ?? (g.sky?.weather?.rain || 0) });
+    if (this.forest) try { this.forest.update(dt, { ...env, rain: g.sky?.localRain ?? (g.sky?.weather?.rain || 0) }); } catch (e) { if (!this._fErr) { this._fErr = true; console.error('forestlife', e); } }
     // spawn a little now and then, each kind only where it belongs; few, mostly far
     if ((this.spawnT -= dt) <= 0 && this.list.length < MAX * Math.min(1, env.R)) {
       this.spawnT = 0.5;

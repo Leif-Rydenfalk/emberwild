@@ -131,7 +131,7 @@ void main(){
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(wp, vec2(0.11, 0.07)) + time * 0.4));
   float g2 = sin(along * 1.1 - time * 3.7 + A.y * 2.0);
   float gust = 0.45 + 0.45 * g1 + 0.2 * g2;      // visible waves rolling over the meadow, not a uniform lean
-  float flutter = sin(time * freq * 6.2832 + phase) * 0.15 * windStr;
+  float flutter = sin(time * freq * 6.2832 + phase) * 0.08 * windStr;   // small: the meadow moves together in the gusts
   float amp = windStr * (0.9 * gust) * (1.0 - 0.6 * stiff) * hgt;
   vec2 wind = windDir * (amp + flutter * hgt) + vec2(-windDir.y, windDir.x) * (flutter * 0.5 * hgt);
   // pushers bend the blade away and flatten it
@@ -191,8 +191,11 @@ void main(){
   if (bayer4(gl_FragCoord.xy) > vF.y) discard;                 // dithered far edge (pixel art)
   // which texel of the blade's pixel grid this is: row from the ground, column from the stair-stepped spine
   float H = vB.z, row = min(floor(vB.y), H - 1.0), t = (row + 0.5) / H;
-  float sp = floor(vS.x * pow(t, vS.y) + vS.z * t * t + 0.5);
-  float c = floor(vB.x + 0.5) - sp;
+  // the lean is the blade's pixel shape (whole texels); wind and pushers slide each row smoothly (Leif: "move and sway
+  // smoothly together with the pixel animation"): hard-edged texel rows, continuous motion
+  float sp = floor(vS.x * pow(t, vS.y) + 0.5) + vS.z * t * t;
+  float cf = vB.x - sp;
+  float c = floor(cf + 0.5);
   float kind = floor(vB.w + 0.01), dry = fract(vB.w) > 0.25 ? 1.0 : 0.0, W = vS.w;
   bool head = kind == 2.0 && row >= H - 2.0 && H >= 4.0;
   bool on;
@@ -263,9 +266,9 @@ void main(){
 }`;
 
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
-// (full: 12 = 192 pixel blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window; one quad per blade
+// (full: 16 = 256 pixel blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window; one quad per blade
 export const TIERS = {
-  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 12, S: 192, leafR: 20 },
+  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20 },
   some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12 },
   off: null,
 };
@@ -321,7 +324,15 @@ export class GrassField {
     this.type = new Uint8Array(65536); this.leaf = new Uint8Array(65536); this.refreshIds();
     this.owner = new Map(); this.dirty = new Set(); this.queue = []; this.qi = 0; this._key = '';
     this.sunGen = 0; this._sunDir = new THREE.Vector3(0, 1, 0); this.stamp = new Map();
-    game.world.blockListeners?.push((x, y, z) => { const k = (x >> 4) + ',' + (z >> 4); if (this.owner.has(k)) this.dirty.add(k); });
+    // a block edit (break, place, a block set on the grass, water flowing over) rescans that one world column at once, so
+    // its blades vanish / appear the same frame (Leif 2026-11-29: "the pixel grass doesn't get destroyed")
+    game.world.blockListeners?.push((x, y, z) => this.onBlock(x, y, z));
+  }
+  onBlock(x, y, z) {
+    if (!this.active || !this.S) return;
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16), k = cx + ',' + cz;
+    if (this.owner.get(this.slotKey(cx, cz)) !== k) return;   // not in the window (a later scan picks it up)
+    if (this.scanColumn(cx, cz, this._py ?? this.game.camera?.position.y ?? y, x - cx * 16, z - cz * 16)) this.surf.needsUpdate = this.cano.needsUpdate = true;
   }
   refreshIds() { this.type.fill(0); GROUND.forEach((g, i) => { if (g) for (const n of g.names) if (BY_NAME[n] !== undefined) this.type[BY_NAME[n]] = i; }); this.leaf.fill(0); BLOCKS.forEach((b, i) => { if (isLeaf(b)) this.leaf[i] = 1; }); }
   setTier(tier) {
@@ -352,7 +363,7 @@ export class GrassField {
     }
   }
   // one chunk column into the surface window: the top ground block per (x, z) in the camera's height band
-  scanColumn(cx, cz, py) {
+  scanColumn(cx, cz, py, onlyX = -1, onlyZ = -1) {
     const w = this.game.world, c = w.chunks?.get?.(w.key(cx, cz)); if (!c || !c.secs) return false;
     const S = this.S, D = this.surfData, C = this.canoData, TY = this.type, LF = this.leaf, kd = this.game.world.uniforms.keyDir.value;
     const yTop = Math.floor(py) + 40, yBot = Math.floor(py) - 40;
@@ -381,6 +392,7 @@ export class GrassField {
       return null;
     };
     for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+      if (onlyX >= 0 && (lx !== onlyX || lz !== onlyZ)) continue;
       const x = cx * 16 + lx, z = cz * 16 + lz, o = (((z % S) + S) % S * S + ((x % S) + S) % S) * 4;
       const hit = col(lx, lz);
       let ty = 0, fall = 0;

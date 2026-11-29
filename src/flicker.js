@@ -9,7 +9,8 @@
 // campfires / fire strongest, coals and lava a slow churn, magic / crystal a slow breathing, lamps steady.
 // Amplitudes stay small (about +-5-12 %) and the fastest layer is tiny: it reads as a living flame, never a strobe.
 // The light grid (flood light, no source position) gets the same signal on an 8-block lattice: FlickerField
-// fills a 32x32 wrapped texture per frame (1 bilinear fetch per fragment in the chunk shader).
+// fills a 16x16 wrapped texture per frame (1 bilinear fetch per fragment in the chunk shader; the pattern repeats
+// every 128 blocks, far past where a flicker is visible; 256 cells: ~0.1 ms of JS a frame on a phone).
 import * as THREE from '../vendor/three.module.js';
 
 // kinds and their amplitudes [drift, flutter, crackle, gust], time rate
@@ -81,10 +82,10 @@ const vec4 FL_TORCH = vec4(${PROFILES[3].slice(0, 4).join(', ')}), FL_LANTERN = 
 const vec4 FL_LAVA = vec4(${PROFILES[6].slice(0, 4).join(', ')}), FL_MAGIC = vec4(${PROFILES[7].slice(0, 4).join(', ')});
 `;
 
-// The light grid's flicker: an 8-block lattice on xz around the camera in a 32x32 wrapped texture, r = a flame
+// The light grid's flicker: an 8-block lattice on xz around the camera in a 16x16 wrapped texture, r = a flame
 // (between lantern and torch: the grid cannot tell which emitter lit a texel), g = magic breathing; the chunk
 // shader mixes them by the light's warmth. Encoded v in [0.6, 1.4] as bytes.
-export const FIELD_N = 32, FIELD_CELL = 8;
+export const FIELD_N = 16, FIELD_CELL = 8;   // world.js samples (xz / FIELD_CELL + 0.5) / FIELD_N
 export class FlickerField {
   constructor() {
     this.data = new Uint8Array(FIELD_N * FIELD_N * 4).fill(128);

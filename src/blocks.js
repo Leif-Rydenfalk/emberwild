@@ -25,6 +25,12 @@ export function registerBlock(id, name, o = {}) {
   if (d.shape === 'cross') Object.assign(d, { solid: o.solid ?? false, opaque: false, cutout: true, filter: 0 });
   if (d.shape === 'boxes' && o.opaque === undefined) { d.opaque = false; d.filter = o.filter ?? 0; }
   if (!d.opaque && o.filter === undefined && !d.liquid && d.shape === 'cube') d.filter = d.cutout ? 1 : 0;
+  // glassy shading (world.js, water/snow builder): anim 9 = clear ice (blue depth, glinting cracks), 8 = glass and stained
+  // glass (Fresnel sky / scene mirror, a crisp texel glint). Only for blocks with no animation or light of their own
+  if (!d.anim && !d.light && !d.opaque && !d.liquid) {
+    if (d.translucent && /(^|_)ice$/.test(name)) d.anim = 9;
+    else if (/glass/.test(name) && !/flask|bottle|item_/.test(name)) d.anim = 8;
+  }
   const t = o.tex || name;
   const faces = typeof t === 'string' ? { top: t, bottom: t, side: t } : { top: t.top || t.side, bottom: t.bottom || t.top || t.side, side: t.side, front: t.front };
   d.tiles = {

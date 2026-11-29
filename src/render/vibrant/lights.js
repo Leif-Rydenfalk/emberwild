@@ -5,8 +5,11 @@
 import * as THREE from '../../../vendor/three.module.js';
 import { BLOCKS } from '../../blocks.js';
 import { lightColor } from '../../light.js';
-import { flicker, flickerKind, flickerSeed } from '../../flicker.js';   // per-light noise flicker (never a sine)
+import { flicker, flickerKind, flickerSeed, FK } from '../../flicker.js';   // per-light noise flicker (never a sine)
 
+// w of each colour: the halo weight by flicker kind (halos.js; the traced shaders read rgb only): open flames full,
+// a pool of lava next to nothing (12 cells of it would be one hot blob: it blooms by itself), magic soft
+const HALO_W = [0.8, 1.0, 0.9, 1.0, 1.15, 0.5, 0.08, 0.55];
 export const MAX_LIGHTS = 32;   // every light block within ~24 blocks in practice (GI milestone 1)
 
 export class PointLights {
@@ -18,12 +21,12 @@ export class PointLights {
     this.emit = new Uint8Array(65536); this.refresh();
     game.world.blockListeners?.push(() => { this.t = 0; });
   }
-  refresh() { this.emit.fill(0); for (const d of BLOCKS) if (d && d.light > 0) this.emit[d.id] = d.light; }
+  refresh() { this.emit.fill(0); this.kindOf = new Uint8Array(65536); for (const d of BLOCKS) if (d && d.light > 0) { this.emit[d.id] = d.light; this.kindOf[d.id] = flickerKind(d); } }
   // every frame: each light's colour = its base colour x its own flicker (flicker.js; the same signal the chunk
   // shader gives that block's flame, so the flame and its light pulse together)
   animate() {
     const t = this.game.world.uniforms.time.value, B = this.base;
-    for (let k = 0; k < this.n; k++) { const f = flicker(this.kind[k], this.seed[k], t); this.col[k].set(B[k * 3] * f, B[k * 3 + 1] * f, B[k * 3 + 2] * f, 1); }
+    for (let k = 0; k < this.n; k++) { const f = flicker(this.kind[k], this.seed[k], t); this.col[k].set(B[k * 3] * f, B[k * 3 + 1] * f, B[k * 3 + 2] * f, HALO_W[this.kind[k]]); }
   }
   update() {
     if (this.t-- > 0) { this.animate(); return; }
@@ -44,12 +47,17 @@ export class PointLights {
       }
     }
     found.sort((a, b) => a[0] - b[0]);
+    // a lava lake or a portal sheet is dozens of light cells: keep its nearest 6 (the light grid and its glow do the
+    // rest), so the torches and lanterns around still get their traced light and halo
+    { let lava = 0, magic = 0; const keep = [];
+      for (const f of found) { const k = this.kindOf[f[5]]; if (k === FK.LAVA ? ++lava > 6 : k === FK.MAGIC ? ++magic > 12 : false) continue; keep.push(f); if (keep.length >= MAX_LIGHTS) break; }
+      found.length = 0; found.push(...keep); }
     this.n = Math.min(MAX_LIGHTS, found.length);
     for (let k = 0; k < this.n; k++) {
       const [, x, y, z, lv, id] = found[k], c = lightColor(BLOCKS[id]);
       // lightColor is perceptual (sRGB-like, light.js); the traced lights add linear radiance, so decode (2.2) here
       this.pos[k].set(x, y, z, lv); this.base[k * 3] = Math.pow(c[0], 2.2); this.base[k * 3 + 1] = Math.pow(c[1], 2.2); this.base[k * 3 + 2] = Math.pow(c[2], 2.2);
-      this.kind[k] = flickerKind(BLOCKS[id]); this.seed[k] = flickerSeed(Math.floor(x), Math.floor(y), Math.floor(z));
+      this.kind[k] = this.kindOf[id]; this.seed[k] = flickerSeed(Math.floor(x), Math.floor(y), Math.floor(z));
     }
     this.animate();
     const u = w.uniforms; if (u.pLightN) u.pLightN.value = this.n;

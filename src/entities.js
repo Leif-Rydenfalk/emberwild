@@ -2,7 +2,7 @@
 // and the Hollow Warden boss.
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
-import { move, rayAABB } from './physics.js';
+import { move, rayAABB, boxFree } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
 import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
 import { hitFx } from './effects.js';
@@ -152,6 +152,23 @@ export const MOBS = {
 
 let nextId = 1;
 const def0 = e => e.def || {};
+// body turning (Leif 2026-11-29: "NPCs spin around"): whatever heading the AI set this tick, the body turns toward it
+// at a bounded rate (calm folk and animals slower than a fighting monster) and ignores a change under ~2 degrees
+// (steering noise), so a heading that flips about never spins the body; bosses and their set pieces turn freely
+export const TURN = { calm: 0.16, fight: 0.45, dead: 0.035 };
+function turnToward(e, from, want) {
+  if (from === undefined || want === from || e.def.boss || e.def.ai === 'triad' || e.def.fly) return want;
+  let d = want - from; d = Math.atan2(Math.sin(d), Math.cos(d));
+  if (Math.abs(d) < TURN.dead) return from;
+  const lim = e.def.hostile || e.ai?.angry > 0 || e.tamed ? TURN.fight : TURN.calm;
+  return from + Math.max(-lim, Math.min(lim, d));
+}
+// is there a one-block rise just ahead (dirx, dirz unit) that a 1.25 jump clears, with the body's room above it?
+function riseAhead(w, e, dx, dz) {
+  const hw = (e.w || 0.6) / 2 - 0.02, x = e.pos.x + dx * 0.3, z = e.pos.z + dz * 0.3, y = e.pos.y, h = e.h || 1.8;
+  if (boxFree(w, x - hw, y + 0.05, z - hw, x + hw, y + 1, z + hw)) return false;          // nothing in the way at the feet
+  return boxFree(w, x - hw, y + 1.25, z - hw, x + hw, y + 1.25 + h, z + hw) && boxFree(w, e.pos.x - hw, y + h, e.pos.z - hw, e.pos.x + hw, y + h + 1.25, e.pos.z + hw);   // clear over it, and headroom to rise
+}
 export class Entities {
   constructor(game) {
     this.game = game; this.list = []; this.projectiles = []; this.drops = []; this.vehicles = []; this.primed = [];
@@ -286,7 +303,8 @@ export class Entities {
       if (e.dead) continue;
       let mx = 0, mz = 0, jump = false;
       const target = def.hostile && !(e.allied > (g.ticks | 0)) && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20 * (e.ind?.sight || 1));   // e.ind: the mob's own perception (src/mobs/individual.js)
-      const face = (tx, tz) => { e.yaw = Math.atan2(-tx, -tz); };
+      const face = (tx, tz) => { if (tx * tx + tz * tz > 0.0025) e.yaw = Math.atan2(-tx, -tz); };   // a near-zero heading (arrived, nudged) keeps the facing
+      const yaw0 = e.yaw;
       if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
       // burning in daylight
       if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e)) e.burn = Math.max(e.burn, 40);
@@ -340,8 +358,9 @@ export class Entities {
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
       else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
       else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
+      e.yaw = turnToward(e, yaw0, e.yaw);
+      const l = Math.hypot(mx, mz);
       if (!def.fly && def.ai !== 'hopper') {
-        const l = Math.hypot(mx, mz);
         if (l > 0.01) {
           const sp = def.speed * (ai.spd || (ai.flee ? 1.6 : 1)) * e.fx.speedMul() * (e.bold || 1) * (e.ind?.speed || 1);   // ai.spd: the brain's pace (walk 1, chase 1.2, panic 1.25..)   // e.bold: a dark place emboldens (src/magic/aura.js)
           e.vel.x += mx / l * sp * 0.3; e.vel.z += mz / l * sp * 0.3;
@@ -359,7 +378,9 @@ export class Entities {
         { const lb = BLOCKS[w.get(Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z))], lh = BLOCKS[w.get(Math.floor(e.pos.x), Math.floor(e.pos.y + 1), Math.floor(e.pos.z))];
           if (lb?.climb || lh?.climb) { if (e.wantUp > 0 || r.hitX || r.hitZ) e.vel.y = 0.2 + 0.08; else e.vel.y = Math.max(e.vel.y, -0.15 + 0.08); e.vel.x = Math.max(-0.15, Math.min(0.15, e.vel.x)); e.vel.z = Math.max(-0.15, Math.min(0.15, e.vel.z)); } }
         if (e.wantUp > 0) e.wantUp--;
-        if (r.hitX || r.hitZ) { if (e.onGround || inW) jump = true; if (def.climbs && !(e.noClimb > 0)) e.vel.y = 0.2; }
+        // a wall bump jumps only where a jump gets over it: a one-block rise straight ahead with room above (not a
+        // 1.5 fence, a two-high wall, a neighbour's push sideways or a nudge with no intent to walk there)
+        if (r.hitX || r.hitZ) { if (inW || (e.onGround && l > 0.01 && riseAhead(w, e, mx / l, mz / l))) jump = true; if (def.climbs && !(e.noClimb > 0)) e.vel.y = 0.2; }
         if (def.climbs && r.hitY && e.vel.y > 0 && !r.onGround) e.noClimb = 40;   // a climber that meets an overhang lets go (no wedging under eaves)
         // classic jump: 0.42 is the next tick's rise (gravity starts after it), a full 1.25-block jump; taking
         // gravity off it at once left mobs 0.83 high, under every one-block step

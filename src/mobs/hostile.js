@@ -103,6 +103,10 @@ export function wander(e, c, home, rad = 12, chance = 0.6) {
     if (home && Math.hypot(home[0] - e.pos.x, home[2] - e.pos.z) > rad) a = Math.atan2(home[0] - e.pos.x, home[2] - e.pos.z);
     const go = Math.random() < chance; ai.wx = go ? Math.sin(a) : 0; ai.wz = go ? Math.cos(a) : 0;
   }
+  // walked into a wall or fence: the stroll ends there and it stands a while (no shoving at it, no hopping)
+  const mv = ai.wlx === undefined ? 1 : Math.hypot(e.pos.x - ai.wlx, e.pos.z - ai.wlz); ai.wlx = e.pos.x; ai.wlz = e.pos.z;
+  ai.wblk = (ai.wx || ai.wz) && mv < 0.015 ? (ai.wblk || 0) + 1 : 0;
+  if (ai.wblk > 8) { ai.wx = ai.wz = 0; ai.wblk = 0; ai.t = 40 + Math.random() * 80; }
   if (ai.wx || ai.wz) c.face(ai.wx, ai.wz);
   return { mx: ai.wx, mz: ai.wz };
 }

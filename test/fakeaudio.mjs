@@ -26,7 +26,8 @@ class Ctx {
   createBuffer(ch, n, sr = 4000) { const d = Array.from({ length: ch }, () => new Float32Array(n)); return { length: n, sampleRate: sr, duration: n / sr, getChannelData: (c) => d[c] }; }
   createGain() { const n = new Node(this); n.gain = new Param(1); return n; }
   createBiquadFilter() { const n = new Node(this); n.type = 'lowpass'; n.frequency = new Param(350); n.Q = new Param(1); n.gain = new Param(0); return n; }
-  createOscillator() { const n = new Src(this); n.type = 'sine'; n.frequency = new Param(440); n.detune = new Param(0); return n; }
+  createOscillator() { const n = new Src(this); n.type = 'sine'; n.frequency = new Param(440); n.detune = new Param(0); n.setPeriodicWave = (w) => { if (!w) throw new Error('no wave'); n.type = 'custom'; n.wave = w; }; return n; }
+  createPeriodicWave(re, im, o) { if (re.length !== im.length) throw new Error('wave lengths'); return { re, im, o }; }
   createBufferSource() { const n = new Src(this); n.buffer = null; n.loop = false; n.playbackRate = new Param(1); return n; }
   createPanner() { const n = new Node(this); for (const k of ['positionX', 'positionY', 'positionZ']) n[k] = new Param(); return n; }
   createDynamicsCompressor() { const n = new Node(this); for (const k of ['threshold', 'knee', 'ratio', 'attack', 'release']) n[k] = new Param(); return n; }
