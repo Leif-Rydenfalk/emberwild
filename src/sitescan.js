@@ -41,7 +41,7 @@ export class SiteScan {
     if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; return false; }
     try {
       this.w = new Worker(new URL('./sitesworker.js', import.meta.url), { type: 'module' });
-      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries); } };
+      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries, m.rec); } };
       this.w.onerror = (e) => { console.warn('[sitescan] worker failed; scans run here in slices', e?.message || ''); this.w = null; this.dead = true; const fs = [...this.wait.values()]; this.wait.clear(); for (const f of fs) f(null); };
     } catch { this.w = null; this.dead = true; }
     return !!this.w;
@@ -87,6 +87,17 @@ export class SiteScan {
     const meta = game.meta?.imported;
     try { this.w.postMessage({ id, warm: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, dim: 0, x0: x - r, z0: z - r, x1: x + r, z1: z + r }); }
     catch { this.wait.delete(id); this.warmBusy = false; return false; }
+    return true;
+  }
+  // an underworld site's living record (plan3d siteRecord: its whole plan, 100-350 ms cold on debian) from the worker:
+  // done({ residents, town, sounds } | null); false when there is no worker (the caller plans it here, as before)
+  under(game, n, done) {
+    if (!this.start()) return false;
+    const id = this.seq++; this.stats.under = (this.stats.under || 0) + 1;
+    this.wait.set(id, (list, entries, rec) => { try { done(rec || null); } catch (e) { console.error('sitescan under', e); } });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, under: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, gx: n.gx, gy: n.gy, gz: n.gz }); }
+    catch { this.wait.delete(id); return false; }
     return true;
   }
   local(game, dim, x0, z0, x1, z1, filter) { return { game, dim, filter, t: tiles(x0, z0, x1, z1), i: 0, got: new Map() }; }

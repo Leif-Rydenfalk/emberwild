@@ -18,14 +18,16 @@ await import('../gameplay_blocks.js');
 const { MOBS } = await import('../entities.js');
 for (const m of ['hostile', 'folk', 'raiders', 'realm', 'animals']) await import(`../mobs/${m}.js`);
 const { Audio, BUS } = await import('../audio.js');
+if (process.argv.includes('--magic')) { const core = await import('../core/core.js'); await core.ready().catch(() => {}); }   // the Aetherplant synth (catalogue sounds, birds, moods) in node
 if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // measure one bus alone
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
 const WATER = process.argv.includes('--water'), CALLERS = process.argv.includes('--callers');   // --callers: a sky castle's choir from 450 blocks to arrival (audio/callers.js)
 const UI = process.argv.includes('--ui');   // --ui: the interface and moment sounds (audio/moments.js), the title ambience first
+const MAGIC = process.argv.includes('--magic');   // --magic: a magic grove (glow lichen, glowcaps, lumen stones, a strong magic field) at dawn, day and night; REEL_TRACE=1 logs every sound start
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
-const out = resolve(args[0] || resolve(HERE, UI ? '../../dist/audio-reel-ui.wav' : CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
+const out = resolve(args[0] || resolve(HERE, UI ? '../../dist/audio-reel-ui.wav' : CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : MAGIC ? '../../dist/audio-reel-magic.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
 const { siteCaller } = await import('./callers.js');
 const a = new Audio(); a.start();
@@ -62,7 +64,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
+if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -149,6 +151,20 @@ function worldReel() {
   section('cave, the Hush'); add(0, set('plains', 5000, { room: 'cave', y: 40 })); walk(8, 'stone'); add(0, set('plains', 5000, { room: 'cave', y: 20, site: { kind: 'hush', tag: 'silence', size: 30, depth: 3, lit: false } })); walk(8, 'duskstone');
   section('ember realm'); add(0, set('ember', 5000, { room: 'cave', dim: 1 })); walk(10, 'cinder');
 }
+function magicReel() {
+  // a magic grove: grass with glow lichen, glowcaps and lumen stones scattered round you, a strong magic field
+  const glow = [B.glow_lichen, B.glowcap, B.lumen_block, B.glowmoss_block].filter(Boolean);
+  rooms.grove = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 60) return B.stone; if (y === 60) return B.grass;
+    if (y === 61 && ((x * 7 + z * 13) & 7) === 0 && Math.hypot(x, z) > 2) return glow[((x * 3 + z) & 3) % glow.length]; return 0; }, sky: true };
+  let biome = 'veilwood';
+  game.gen.column = () => ({ biome, climate: { temp: 0.6 }, h: 60, ocean: false, river: false });
+  game.ambientFx = { env: { magic: 0.85 } };
+  const set = (b, time) => () => { biome = b; game.time = time; room = 'grove'; };
+  const walk = (n) => { for (let k = 0; k < n; k++) add(0.5, () => { player.pos.x += 0.15; }); };
+  section('magic grove dawn'); add(0, set('veilwood', 23200)); walk(40);
+  section('magic grove day'); add(0, set('gloamwood', 5000)); walk(40);
+  section('magic grove night'); add(0, set('veilwood', 17000)); walk(39);
+}
 function callersReel() {
   // a sky castle at the origin; you stand 450 blocks out, then behind a hill, walk up, arrive, fight, and come back later
   const site = { kind: 'sky_castle', x: 0, z: 0, y: 61, r: 58 };
@@ -177,6 +193,10 @@ function townReel() {
   section('fallen town'); add(0, () => { raiding = false; town.vx.econ.state = 'fallen'; town.vx.econ.pop = 0; for (const b of roles) b.ruined = true; }); walk(0, 0, 10, 6, 13);
 }
 // ---------------------------------------------------------------- render
+if (process.env.REEL_TRACE) {   // every voice start with who started it (the caller two frames up), for finding a sound by its timing
+  const who = () => (new Error().stack.split('\n').slice(3, 6).map(l => (l.match(/at (\S+) .*?([\w-]+\.m?js):(\d+)/) || []).slice(1).join('@')).join(' < '));
+  for (const fn of ['voice', 'playCatalog', 'sfx', 'play', 'speakAt']) { const o = a[fn]?.bind(a); if (!o) continue; a[fn] = (...x) => { const r = o(...x); console.log('TRACE', ctx.currentTime.toFixed(2), fn, typeof x[0] === 'string' ? x[0] : '', who()); return r; }; }
+}
 T.sort((x, y) => x[0] - y[0]);
 let ti = 0;
 const [L, R] = ctx.render(END, (now) => {

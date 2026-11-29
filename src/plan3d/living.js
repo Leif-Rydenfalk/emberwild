@@ -14,6 +14,7 @@ import { Rand } from '../structgen/core.js';
 import { storyFor } from '../structgen/story.js';
 import { system } from '../registry.js';
 import { siteAt, sitePlan, sitesNear, siteRecord, ambienceAt } from './index.js';
+import { sites } from '../sitescan.js';   // the site's record planned in the sites worker (performance round 3)
 
 // ---------- loot ----------
 const DEEP_FINDS = [[], ['gold_ingot', 'azurite'], ['skycrystal', 'gold_ingot', 'azurite'], ['skycrystal', 'heartstone', 'embersteel_scrap'], ['heartstone', 'embersteel_ingot', 'skycrystal']];
@@ -89,8 +90,8 @@ function floorSpot(w, n, rand) {
   }
   return null;
 }
-export function placeUnderResidents(g, n, rand = Math.random) {
-  const rec = siteRecord(g.gen, n), want = rec.residents; if (!want) return 0;
+export function placeUnderResidents(g, n, rand = Math.random, rec = siteRecord(g.gen, n)) {   // rec: the sites worker's record, else planned here
+  const want = rec?.residents; if (!want) return 0;
   if (rec.town) return 0;   // a town's people come from the villagers' town life (src/villagers); here only garrisons, nests, tombs
   let placed = 0;
   for (const [spec, count] of Object.entries(want)) for (let k = 0; k < count; k++) {
@@ -118,6 +119,21 @@ function raidTick(g) {
     }
   }
 }
+// ambienceAt with the site's sounds from the sites worker (its plan is not made here): null until they are back
+const SOUNDS = new Map();
+function underAmbience(g, x, y, z) {
+  const n = siteAt(g.gen, x, y, z); if (!n || n.kind === 'junction') return null;
+  const k = g.gen.seed + ':' + n.id; let s = SOUNDS.get(k);
+  if (s === undefined) {
+    SOUNDS.set(k, s = null); if (SOUNDS.size > 64) SOUNDS.delete(SOUNDS.keys().next().value);
+    if (!sites.under(g, n, (rec) => { SOUNDS.set(k, rec ? rec.sounds || [] : false); })) { SOUNDS.delete(k); return ambienceAt(g.gen, x, y, z); }
+  }
+  if (s === false) { SOUNDS.delete(k); return null; }      // the worker could not: asked again next time
+  if (!s) return null;
+  let best = null, bd = 1e9;
+  for (const q of s) { const dd = Math.hypot(q.x - x, q.y - y, q.z - z); if (dd < q.r && dd < bd) { bd = dd; best = q; } }
+  return { kind: n.kind, tag: best ? best.tag : 'still', size: Math.max(n.rx, n.rz, n.h), depth: n.depth, lit: n.role === 'folk' };
+}
 system({
   name: 'underworld',
   tick(g) {
@@ -127,10 +143,13 @@ system({
       const k = g.gen.seed + ':' + n.id, kept = g.meta ? (g.meta.underDone ||= {}) : null; if (DONE.has(k) || kept?.[n.id] || Math.abs(n.y - p.y) > 40 || Math.hypot(n.x - p.x, n.z - p.z) > Math.max(n.rx, n.rz) + 24) continue;
       if (g.world.loadedAt && !g.world.loadedAt(n.x, n.z, n.y)) continue;
       DONE.add(k); if (kept) kept[n.id] = 1;   // once per world (saved with the world's meta)
-      try { placeUnderResidents(g, n); } catch (e) { console.error('underworld residents', e); }
+      // the site's plan (100-350 ms cold: a 346 ms underworld tick at a load on debian) is made in the sites worker; the
+      // residents are set down when its record comes back (a tick or two later); without a worker it is planned here
+      const put = (rec) => { try { placeUnderResidents(g, n, Math.random, rec || siteRecord(g.gen, n)); } catch (e) { console.error('underworld residents', e); } };
+      if (!sites.under(g, n, (rec) => { if (g.world?.dim === 0) put(rec); })) put(null);
     }
     try { raidTick(g); } catch (e) { console.error('underworld raid', e); }
     // the sound builder reads g.underAmbience (tag, size, depth, lit) for echoing halls, forges, water, silence
-    g.underAmbience = p.y < g.gen.col(Math.floor(p.x), Math.floor(p.z)).h - 8 ? ambienceAt(g.gen, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) : null;
+    g.underAmbience = p.y < g.gen.col(Math.floor(p.x), Math.floor(p.z)).h - 8 ? underAmbience(g, Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) : null;
   },
 });

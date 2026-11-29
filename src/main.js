@@ -100,6 +100,7 @@ class Events {
 
 const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 0, musicOn: false };   // fpsCap: 30/45/60, 0 = every vsync (the default since Leif's performance mode; older saves have none: vsync)
 
+const RT_MS = 1.5;   // randomTicks' share of a tick (the columns go round robin, so every column still gets its turns)
 class Game {
   constructor() {
     this.THREE = THREE;
@@ -1520,10 +1521,10 @@ class Game {
     }
     this.fallQueue = keep;
   }
-  randomTicks() {
+  randomTicks() {     // RT_MS a tick (1.5 ms since performance round 3: 3 ms a tick on Leif's M1 at 2.5, every tick over)
     const w = this.world, p = this.player, pcx = Math.floor(p.pos.x / 16), pcz = Math.floor(p.pos.z / 16);
     const R = Math.random;
-    const rt = this.systems.filter(s => s.randomTick);
+    const rt = (this._rtSys && this._rtN === this.systems.length) ? this._rtSys : (this._rtN = this.systems.length, this._rtSys = this.systems.filter(s => s.randomTick));   // (cached: the list changes only when a package loads)
     const tick = (x, y, z, id) => {
       const d = BLOCKS[id];
       for (const s of rt) if (s.randomTick(this, x, y, z, id) === true) return;   // a package handled it
@@ -1542,7 +1543,7 @@ class Game {
     const t0 = performance.now(), N = 81; let i = this._rtI || 0, k = 0;
     for (; k < N; k++, i = (i + 1) % N) {
       w.randomBlocks(pcx + (i % 9) - 4, pcz + Math.floor(i / 9) - 4, 3, tick);
-      if (performance.now() - t0 > 2.5) { k++; i = (i + 1) % N; break; }
+      if (performance.now() - t0 > RT_MS) { k++; i = (i + 1) % N; break; }
     }
     this._rtI = k >= N ? 0 : i;
   }

@@ -28,13 +28,28 @@ function unloadedAir(world, x, y, z) {
   }
   return y > h[0] + 1;
 }
+// world.getRaw for a run of nearby integer cells: the column is looked up again only when the cell's column changes
+// (getRaw builds a string key per call; a mob's move reads ~80 cells, ~50 mobs a tick: performance round 3). The same
+// answer as world.getRaw: the ready column, else a column whose sections landed first, else -1; -1 for a missing section
+export function rawReader(world) {
+  if (typeof world.column !== 'function' || !world.cols?.get || !world.getRaw) return world.getRaw ? (x, y, z) => world.getRaw(x, y, z) : (x, y, z) => world.get(x, y, z);
+  let lcx = NaN, lcz = NaN, lc = null;
+  return (x, y, z) => {
+    const cx = x >> 4, cz = z >> 4;
+    if (cx !== lcx || cz !== lcz) { lcx = cx; lcz = cz; lc = world.column(cx, cz) || world.cols.get(cx + ',' + cz) || null; }
+    if (!lc) return -1;
+    const sec = lc.secs.get(y >> 4);
+    return sec ? sec.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1;
+  };
+}
 // Gathers world-space boxes [x0,y0,z0,x1,y1,z1] overlapping the given aabb.
 function gather(world, bb, out) {
   out.length = 0;
+  const raw = rawReader(world);
   const x0 = Math.floor(bb[0]) - 1, y0 = Math.floor(bb[1]) - 1, z0 = Math.floor(bb[2]) - 1;
   const x1 = Math.floor(bb[3]) + 1, y1 = Math.floor(bb[4]) + 1, z1 = Math.floor(bb[5]) + 1;
   for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
-    const b = world.getRaw ? world.getRaw(x, y, z) : world.get(x, y, z);   // raw: facing variants carry rotated boxes
+    const b = raw(x, y, z);   // raw: facing variants carry rotated boxes
     if (b === 0) continue;
     // an unloaded cell (its section not streamed in yet): never a wall in the air (Leif 2026-11-29 195650 / 195432: "why
     // can't I fly into it; loading must never stop me moving"). Above the generator's ground there it is air, below it rock

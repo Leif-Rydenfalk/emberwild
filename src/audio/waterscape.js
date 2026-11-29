@@ -96,13 +96,14 @@ export class WaterMap {
     for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const dd = dx * dx + dz * dz; if (dd > r * r) continue; const k = this.key(cx + dx, cz + dz); if (!this.cells.has(k)) q.push([dd, cx + dx, cz + dz]); }
     q.sort((a, b) => a[0] - b[0]); this.queue = q;
     const keep = (r + 4) * (r + 4);
-    for (const [k, c] of this.cells) { const ddx = c.x / STEP - cx, ddz = c.z / STEP - cz; if (ddx * ddx + ddz * ddz > keep) this.cells.delete(k); }
+    for (const [k, c] of this.cells) { const ddx = c.x / STEP - cx, ddz = c.z / STEP - cz; if (ddx * ddx + ddz * ddz > keep) { this.cells.delete(k); this.touch(c.x / STEP, c.z / STEP); } }
   }
   fill(gen, n = BUDGET, ms = 2) {         // at most n cells and about ms milliseconds a call
     let done = 0; const now = () => (typeof performance !== 'undefined' ? performance.now() : 0), t0 = now();
     while (done < n && this.queue.length && (done < 2 || now() - t0 < ms)) {
       const [, gx, gz] = this.queue.shift(), k = this.key(gx, gz); if (this.cells.has(k)) continue;
       try { this.cells.set(k, cellOf(gen, gx * STEP, gz * STEP)); } catch { this.cells.set(k, { x: gx * STEP, z: gz * STEP, h: SEA, ground: SEA, k: 0 }); }
+      this.touch(gx, gz);
       done++; this.filled++;
     }
     return done;
@@ -122,14 +123,22 @@ export class WaterMap {
     for (const [k, l] of ft) { const kx = Math.round(k / 65536), kz = k - kx * 65536; if (Math.abs(kx - tx) > r + 1 || Math.abs(kz - tz) > r + 1) ft.delete(k); }
     this.falls = [].concat(...ft.values());
   }
-  // the lists the sources come from
+  // a cell came or went: the shore counts of the wet cells within 2 are stale (lists() recounts only those)
+  touch(gx, gz) { for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const n = this.cells.get(this.key(gx + dx, gz + dz)); if (n && n.k >= 2) n.nb = (n.nb | 0) + 1; } }
+  // the lists the sources come from (every bed pass: a wet cell's shore count is kept until a neighbour comes or goes;
+  // recounting 25 neighbours of every wet cell was 1-3 ms a pass by the sea; performance round 3)
   lists() {
     const river = [], lake = [], sea = [];
     for (const c of this.cells.values()) {
       if (c.ch) river.push(c.ch);
       if (c.k === 2 || c.k === 3) {
-        const gx = c.x / STEP, gz = c.z / STEP; let dry = 0, open = 0;
-        for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const n = this.cells.get(this.key(gx + dx, gz + dz)); if (!n) continue; if (n.k === c.k) open++; else if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && !n.k) dry++; }
+        let dry, open;
+        if (c.sh !== undefined && c.shv === (c.nb | 0)) { dry = c.sh; open = c.so; }
+        else {
+          const gx = c.x / STEP, gz = c.z / STEP; dry = 0; open = 0;
+          for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const n = this.cells.get(this.key(gx + dx, gz + dz)); if (!n) continue; if (n.k === c.k) open++; else if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && !n.k) dry++; }
+          c.sh = dry; c.so = open; c.shv = c.nb | 0;
+        }
         if (dry) (c.k === 2 ? lake : sea).push({ x: c.x, z: c.z, y: c.h, expo: clamp((open - 4) / 14) });
       }
     }
@@ -144,7 +153,16 @@ export function sources(L, { river = [], lake = [], sea = [], falls = [] }, o = 
   const snap = (list, x, z, r) => { let b = null, bd = r; for (const p of list) { const d = Math.hypot(p.x - x, p.z - z); if (d < bd) { bd = d; b = p; } } return b; };
   // rivers: a line source of three along the course
   const same = new Set();          // the channel points of the rivers already placed (flood-connected within 28 blocks)
-  const connect = (P) => { const st = [P]; same.add(P); while (st.length) { const a = st.pop(); for (const b of river) if (!same.has(b) && Math.abs(b.x - a.x) < 28 && Math.abs(b.z - a.z) < 28) { same.add(b); st.push(b); } } };
+  // (the channel points in 28-block buckets: a flood looks at the 3 x 3 buckets round a point, not every point; the same
+  // component as the all-pairs walk, which was O(n^2) on a map with a big river)
+  let grid = null; const bk = (x, z) => Math.floor(x / 28) * 1048576 + Math.floor(z / 28);
+  const near28 = (a) => {
+    if (!grid) { grid = new Map(); for (const b of river) { const k = bk(b.x, b.z); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(b); } }
+    const out = [], gx = Math.floor(a.x / 28), gz = Math.floor(a.z / 28);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const l = grid.get((gx + dx) * 1048576 + gz + dz); if (l) for (const b of l) out.push(b); }
+    return out;
+  };
+  const connect = (P) => { const st = [P]; same.add(P); while (st.length) { const a = st.pop(); for (const b of near28(a)) if (!same.has(b) && Math.abs(b.x - a.x) < 28 && Math.abs(b.z - a.z) < 28) { same.add(b); st.push(b); } } };
   for (let r = 0; r < 2; r++) {
     const P = nearestOf(river, (p) => same.has(p)); if (!P) break;
     connect(P);

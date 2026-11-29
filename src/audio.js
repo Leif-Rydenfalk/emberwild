@@ -667,7 +667,8 @@ export class Audio {
     // per-step cost into game.tickBy ('audio.<step>' ms per tick in the perf samples): the audio tick was 3.6 ms of
     // every 50 ms tick on Leif's M1 with no breakdown
     const TB = game.tickBy, now = () => performance.now(); let tq = now();
-    const lap = TB ? (k) => { const t = now(); TB['audio.' + k] = (TB['audio.' + k] || 0) + t - tq; tq = t; } : () => {};
+    const BG = game.budget;   // and into the budget's report as parts (sub: already counted under 'audio'): a spike's step by name in ctx.budget
+    const lap = TB ? (k) => { const t = now(); TB['audio.' + k] = (TB['audio.' + k] || 0) + t - tq; BG?.rec('audio.' + k, t - tq, true); tq = t; } : () => {};
     this.updateListener(game);
     this.pump(); lap('listen');
     try { this.ax.tick(game); } catch (e) { if (!this.axErr) { this.axErr = true; console.error('audio acoustics bridge', e); } this.ax.fail(); }

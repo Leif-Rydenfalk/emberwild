@@ -3,7 +3,7 @@
 // against a live Entities. Mobs stay rare and bound to their biome, as animals and monsters are in real life.
 // entities.js spawning() delegates here once its hook lands (`spawning() { return spawnTick(this); }`); until
 // then the 'spawns' system adds only the new roster, at a low rate, next to the old built-in spawner.
-import { BLOCKS, BY_NAME as B } from './blocks.js';
+import { BLOCKS, BY_NAME as B, blockOf } from './blocks.js';
 import { hash3 } from './noise.js';
 import { system, HOOKS } from './registry.js';
 import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD, MOB_CAPS as CAPS } from './balance.js';
@@ -105,6 +105,22 @@ export function pickSpawn(list, ctx, rand = Math.random) {
 
 const solidAt = (w, x, y, z) => { const b = w.get(x, y, z); return b > 0 && BLOCKS[b]?.solid; };
 // find where a mob could stand near column x,z (relative to the player's height; never a fixed world height)
+// world.top(x, z, from) for a spot search that only takes a top within [low, from]: the sections below low are not
+// walked (flying high, every attempt walked the column to the ground to be turned away: ent.sp.spot up to 7 ms a tick on
+// Leif's M1). Any answer below low (or none) is -1e9; the caller turns both away, as it did world.top's
+export function topWithin(w, x, z, from, low) {
+  if (!(low > -1) || typeof w.column !== 'function') return w.top(x, z, from);
+  x = Math.floor(x); z = Math.floor(z);
+  const c = w.column(x >> 4, z >> 4); if (!c) return -1;
+  const lx = x & 15, lz = z & 15, f = Math.floor(from);
+  for (let cy = Math.floor(f / 16), c0 = Math.floor(low / 16); cy >= c0; cy--) {
+    const sec = c.secs.get(cy); if (!sec) continue;
+    const yTop = Math.min(cy * 16 + 15, f);
+    if (sec.d === null) { if (sec.id > 0 && blockOf(sec.id).solid) return yTop; continue; }
+    for (let y = yTop, y0 = Math.max(cy * 16, Math.floor(low)); y >= y0; y--) { const b = sec.get(lx + (lz << 4) + ((y & 15) << 8)); if (b > 0 && blockOf(b).solid) return y; }
+  }
+  return -1e9;
+}
 export function findSpot(g, x, z, rand = Math.random) {
   const w = g.world, p = g.player, dim = w.dim;
   if (dim === 1) {
@@ -114,7 +130,7 @@ export function findSpot(g, x, z, rand = Math.random) {
     if (below === B.lava) return { y: yy - 1, lava: true, cave: false };
     return { y: yy - 1, solid: below > 0 && !!BLOCKS[below]?.solid, cave: false, ground: BLOCKS[below]?.name };
   }
-  let y = w.top(x, z, p.pos.y + 40);
+  let y = topWithin(w, x, z, p.pos.y + 40, p.pos.y - 40);
   if (!(y > -Infinity) || Math.abs(y - p.pos.y) > 40) return null;
   if (dim === 2) return w.get(x, y + 1, z) === 0 ? { y, ground: BLOCKS[w.get(x, y, z)]?.name, solid: true, cave: false } : null;
   let cave = false;
@@ -192,6 +208,7 @@ export function spawnTick(E, opts = {}) {
   E._spT = (E._spT || 0) + 1;
   if (E._spT < (onlyNew ? 40 : CAPS.every)) return 0;
   E._spT = 0;
+  const t00 = g.tickBy ? performance.now() : 0;
   const dim = w.dim, key = DIM_KEY[dim] || 'overworld', T = SPAWNS[key] || {};
   // classic per-player caps, scaled by the loaded area (classic: cap x chunks / 289); danger still thins hostiles near spawn
   const rd = Math.max(2, Math.min(16, g.settings?.rd ?? 8)), chunks = (2 * rd + 1) ** 2, area = Math.min(1, chunks / 289);
@@ -205,12 +222,14 @@ export function spawnTick(E, opts = {}) {
   if (!onlyNew && ['monster', 'creature', 'water', 'ambient'].every(full)) return 0;
   // the attempts' cost by part into tickBy (ent.sp.spot / ctx / make; performance round 3): ent.spawning was 3.5 ms a tick on debian
   const TB = g.tickBy, lapT = TB ? (k, t0) => { const t = performance.now(); TB['ent.sp.' + k] = (TB['ent.sp.' + k] || 0) + t - t0; return t; } : (k, t0) => t0;
+  if (TB) lapT('head', t00);
   for (let attempt = 0; attempt < (onlyNew ? 1 : CAPS.attempts(chunks)); attempt++) {
     const a = rand() * 6.283, r = 24 + rand() * 32;
     const x = Math.floor(p.pos.x + Math.cos(a) * r), z = Math.floor(p.pos.z + Math.sin(a) * r);
-    if (!w.loadedAt(x, z)) continue;
-    if (E.list.filter(e => Math.abs(e.pos.x - x) < 24 && Math.abs(e.pos.z - z) < 24 && Math.abs(e.pos.y - p.pos.y) < 32).length >= 6) continue;
     let tq = TB ? performance.now() : 0;
+    if (!w.loadedAt(x, z)) { lapT('pre', tq); continue; }
+    if (E.list.filter(e => Math.abs(e.pos.x - x) < 24 && Math.abs(e.pos.z - z) < 24 && Math.abs(e.pos.y - p.pos.y) < 32).length >= 6) { lapT('pre', tq); continue; }
+    tq = lapT('pre', tq);
     const spot = findSpot(g, x, z, rand); tq = lapT('spot', tq); if (!spot) continue;
     if (dim === 0 && !w.loadedAt(x, z, spot.y + 1)) continue;
     const ctx = spotLight(g, x, z, spot); tq = lapT('ctx', tq);   // the place (biome, structure) only once the attempt can still spawn

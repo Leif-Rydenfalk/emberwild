@@ -311,7 +311,7 @@ export class Entities {
       const target = def.hostile && !(e.allied > (g.ticks | 0)) && !p.dead && p.mode !== 'creative' && p.mode !== 'spectator' && !(p.fx?.hidden() && dist > 2.5) && dist < (def.boss ? 120 : 20 * (e.ind?.sight || 1));   // e.ind: the mob's own perception (src/mobs/individual.js)
       const face = (tx, tz) => { if (tx * tx + tz * tz > 0.0025) e.yaw = Math.atan2(-tx, -tz); };   // a near-zero heading (arrived, nudged) keeps the facing
       const yaw0 = e.yaw;
-      if (Math.random() < 0.004) g.audio.mob(e.type, 'idle', dist);
+      if (Math.random() < 0.004) { const ts = performance.now(); g.audio.mob(e.type, 'idle', dist); TB['ent.sound'] = (TB['ent.sound'] || 0) + performance.now() - ts; }   // (its own bucket: a voice may be synthesized)
       // burning in daylight
       if (def.burns && day && g.world.dim === 0 && w.skyExposed(e.pos.x, e.pos.y + 1.8, e.pos.z) && !this.inWater(e)) e.burn = Math.max(e.burn, 40);
       if (e.burn > 0) { e.burn--; if (e.burn % 20 === 0 && !def.fireproof) this.damage(e, 1, null, 0); if (Math.random() < 0.3) { if (g.particles.flame) g.particles.flame(e.pos.x + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, e.pos.y + Math.random() * (e.h || 1), e.pos.z + (Math.random() - 0.5) * (e.w || 0.6) * 0.6, 1, 0.8); else g.particles.spark(e.pos.x, e.pos.y + Math.random() * e.h, e.pos.z, 0xff8020); } }
@@ -364,7 +364,7 @@ export class Entities {
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
       else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
       else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
-      { const t = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + t - tAi; }
+      const tMv = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + tMv - tAi;
       e.yaw = turnToward(e, yaw0, e.yaw);
       const l = Math.hypot(mx, mz);
       if (!def.fly && def.ai !== 'hopper') {
@@ -404,15 +404,16 @@ export class Entities {
       e.walk0 = e.walk; e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);   // walk0: the animator interpolates the stride between ticks
       e.inW = inW; e.climb = def.climbs && (r.hitX || r.hitZ) && !r.onGround ? 4 : Math.max(0, (e.climb || 0) - 1);
       if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
+      TB['ent.move'] = (TB['ent.move'] || 0) + performance.now() - tMv;
     }
     charge(performance.now()); lastE = null;
     let tq = performance.now();
     for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }
     { const t = performance.now(); TB['ent.vehicles'] = (TB['ent.vehicles'] || 0) + t - tq; tq = t; }
     this.tickProjectiles(); this.tickDrops();
-    { const t = performance.now(); TB['ent.drops'] = (TB['ent.drops'] || 0) + t - tq; tq = t; }
+    { const t = performance.now(); TB['ent.drops'] = (TB['ent.drops'] || 0) + t - tq; g.budget?.rec('ent.drops', t - tq, true); tq = t; }
     this.spawning();
-    TB['ent.spawning'] = (TB['ent.spawning'] || 0) + performance.now() - tq;
+    { const d = performance.now() - tq; TB['ent.spawning'] = (TB['ent.spawning'] || 0) + d; g.budget?.rec('ent.spawning', d, true); }   // (parts of 'entities' in the budget report)
   }
   inWater(e) { return fluidOf(BLOCKS[this.game.world.get(e.pos.x, e.pos.y + 0.4, e.pos.z)]) === 'water'; }
 
@@ -514,14 +515,24 @@ export class Entities {
   }
   tickDrops() {
     const g = this.game, w = g.world, p = g.player;
+    // the merge candidates from a 4-block grid of this tick's drops (the 3 x 3 cells round a drop hold every drop within
+    // reach even after this tick's moves; checked in list order as before): the all-pairs walk was O(n^2) on a pile
+    // (ent.drops 3-13 ms a tick on Leif's M1, v0.53.72; performance round 3)
+    let grid = null; const gk = (x, z) => Math.floor(x / 4) * 65536 + Math.floor(z / 4);
+    const near = (d) => {
+      if (!grid) { grid = new Map(); this.drops.forEach((o, i) => { o._i = i; const k = gk(o.pos.x, o.pos.z); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(o); }); }
+      const out = [], cx = Math.floor(d.pos.x / 4), cz = Math.floor(d.pos.z / 4);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = grid.get((cx + a) * 65536 + cz + b); if (l) for (const o of l) out.push(o); }
+      return out.length > 1 ? out.sort((u, v) => u._i - v._i) : out;
+    };
     for (const d of [...this.drops]) {
       d.age++;
-      if (d.age > 6000 || d.n <= 0) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
+      if (d.age > 6000 || d.n <= 0) { d._gone = true; this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); continue; }
       // like items lying close together merge into one stack (classic item merging), checked every 10 ticks
       if (d.age % 10 === 0 && !d.extra?.ench) {   // drops with the same extras (essence) merge too, others never
         const max = ITEMS[d.id]?.maxStack || 64;
-        for (const o of this.drops) {
-          if (o === d || o.n <= 0 || o.id !== d.id || d.n >= max || (o.extra || d.extra) && !canMerge({ id: d.id, ...(d.extra || {}) }, { id: o.id, ...(o.extra || {}) })) continue;
+        for (const o of near(d)) {
+          if (o === d || o._gone || o.n <= 0 || o.id !== d.id || d.n >= max || (o.extra || d.extra) && !canMerge({ id: d.id, ...(d.extra || {}) }, { id: o.id, ...(o.extra || {}) })) continue;
           if (Math.abs(o.pos.x - d.pos.x) > 1.25 || Math.abs(o.pos.z - d.pos.z) > 1.25 || Math.abs(o.pos.y - d.pos.y) > 0.75) continue;
           const k = Math.min(o.n, max - d.n);
           if (o.extra?.ess || d.extra?.ess || o.extra?.units || d.extra?.units) { const x = { ...(d.extra || {}), n: d.n }; mixInto(x, { ...(o.extra || {}), n: o.n }, k); delete x.n; d.extra = Object.keys(x).length ? x : undefined; }   // each item keeps its essence (units)
@@ -536,12 +547,12 @@ export class Entities {
       d.rest = r.onGround && Math.abs(d.vel.x) + Math.abs(d.vel.z) < 0.003 ? (d.rest || 1) : 0;
       }
       if (w.get(d.pos.x, d.pos.y, d.pos.z) > 0 && BLOCKS[w.get(d.pos.x, d.pos.y, d.pos.z)].solid) d.pos.y += 0.1;
-      const dist = d.pos.distanceTo(new THREE.Vector3(p.pos.x, p.pos.y + 0.6, p.pos.z));
+      const ex = d.pos.x - p.pos.x, ey = d.pos.y - (p.pos.y + 0.6), ez = d.pos.z - p.pos.z, dist = Math.sqrt(ex * ex + ey * ey + ez * ez);   // (no Vector3 a drop a tick)
       if (d.age > (d.delay ?? 10) && dist < 1.25 && !p.dead) {
         const left = g.ui?.pickup ? g.ui.pickup(d.id, d.n, d.extra) : p.give(d.id, d.n, d.extra);   // small things group into bundles (ui.js pickup)
         if (left < d.n) { g.audio.play('pop'); g.events.emit('pickup', d.id, d.n - left); }
         d.n = left;
-        if (!d.n) { this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
+        if (!d.n) { d._gone = true; this.group.remove(d.mesh); this.drops.splice(this.drops.indexOf(d), 1); }
       }   // classic: items don't drift toward you; only XP orbs are pulled in
     }
   }

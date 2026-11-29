@@ -7,6 +7,7 @@ import './gameplay_blocks.js';
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { match, plainSite } from './sitescan.js';
+import { nodeAt, siteRecord } from './plan3d/index.js';
 
 let gen = null, key = null;
 // warm requests: the site-cache entries (structures.js st.sites: raw candidates, spaced cells, land.js records) that a
@@ -26,6 +27,12 @@ self.onmessage = (e) => {
   try {
     const k = m.seed + '|' + (m.imported ? JSON.stringify(m.imported).length : 0);
     if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; }
+    if (m.under) {        // an underworld site's living record (src/plan3d/living.js): plain data, no plan
+      const n = nodeAt(gen, m.gx, m.gy, m.gz), r = n ? siteRecord(gen, n) : null;
+      const rec = r ? { residents: r.residents || null, town: !!r.town, sounds: (r.sounds || []).map(s => ({ x: s.x, y: s.y, z: s.z, r: s.r, tag: s.tag })) } : null;
+      self.postMessage({ id: m.id, sites: null, rec, err: null });
+      return;
+    }
     if (m.warm) {
       watch(gen.st); rec = new Set();
       try { gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); }

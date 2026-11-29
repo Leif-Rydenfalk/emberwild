@@ -1142,13 +1142,16 @@ export const villagersSystem = system({
     if ((g.world.dim | 0) !== 0 || !g.player) return;
     const t0 = now(), P = meter(g);
     P.ticks++; VS.sysT0 = t0;
-    const p = g.player;
+    const p = g.player, TB = g.tickBy; let tq = TB ? performance.now() : 0;
+    const lap = TB ? (k) => { const t = performance.now(); TB['villagers.' + k] = (TB['villagers.' + k] || 0) + t - tq; g.budget?.rec('villagers.' + k, t - tq, true); tq = t; } : () => {};   // the parts into tickBy (a 430 ms villagers tick at a load on debian had no breakdown)
     // ruins near any player become dormant settlements (every player's tick looks around that player)
     if (g.ticks % 40 === 11) { const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z)); const kd = st && (st.kind || st.type); const tr = st && !st.town && isTown(st) ? townRecordOf(g.gen?.st?.seed ?? g.gen?.seed ?? g.seed, st.id) : null;   // the worker's compact town record (structures.js)
     if (isTown(st) && (st.town || tr) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 160) townSettlement(g, tr ? { ...st, town: tr } : st);
     else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
+    lap('found');
     if (g.ticks % 40 === 13) underTowns(g, p);              // and towns below (src/plan3d)
     if (g.ticks % 40 === 15) homestead(g, p);              // and a lived-in homestead: its people, one to a bed
+    lap('under+home');
     // on the server this system ticks once per player: the settlements are shared and run once a game tick
     if (VS.lastTick === g.ticks) { VS.sysT0 = 0; const dt0 = now() - t0; P.ms += dt0; P.tickMs += dt0; return; }
     VS.lastTick = g.ticks;
@@ -1156,6 +1159,7 @@ export const villagersSystem = system({
     if (VS.caravans.length && g.ticks >= (VS.caravanAt || 0)) { VS.caravanAt = g.ticks + 20; tickCaravans(g); }
     const players = playersOf(g);
     if (g.ticks % 1200 === 600) tickRealms(g);
+    lap('survivors+caravans');
     // the hourly work and the catch-ups of far settlements share the tick's budget (src/budget.js): at a load every
     // settlement wanted its hour and its offline catch-up in the same tick (214 ms on debian, performance owner
     // 2026-11-29); one of each always runs, the rest while the budget lasts, the others on the next ticks (their clocks
@@ -1172,6 +1176,7 @@ export const villagersSystem = system({
       if (g.world.get(s.bell[0], s.bell[1], s.bell[2]) < 0) continue;
       upkeep(g, s);
     }
+    lap('settlements');
     VS.sysT0 = 0;
     const dt = now() - t0; P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs;
   },

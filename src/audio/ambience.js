@@ -80,7 +80,8 @@ export class Ambience {
     // per-step cost into game.tickBy ('audio.amb.<step>', sub-steps of audio.ambience: 400+ ms ambience spikes on
     // Leif's M1 had no breakdown)
     const TB = game.tickBy; let tq = TB ? performance.now() : 0;
-    const lap = TB ? (k) => { const t = performance.now(); TB['audio.amb.' + k] = (TB['audio.amb.' + k] || 0) + t - tq; tq = t; } : () => {};
+    const BG = game.budget;   // and into the budget's report as parts (sub: already counted under 'audio'), so a report says which step spiked
+    const lap = TB ? (k) => { const t = performance.now(); TB['audio.amb.' + k] = (TB['audio.amb.' + k] || 0) + t - tq; BG?.rec('audio.amb.' + k, t - tq, true); tq = t; } : () => {};
     this.scan(game, 12);
     if (this.ticks % 20 === 0) this.settle(game);
     lap('scan');

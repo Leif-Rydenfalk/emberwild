@@ -30,7 +30,8 @@ export function mainTableFns() {
     base: (id) => (id >= OR.ORIENT_FIRST && id <= OR.ORIENT_LAST ? (OR.BASE[id] ?? id) : id),
   };
 }
-const secK = (cx, cy, cz) => cx + ',' + cy + ',' + cz;
+// numeric keys (the window sweep checks up to 567 sections a tick: no string per check; performance round 3)
+const secK = (cx, cy, cz) => ((cx & 0xfff) * 4096 + (cz & 0xfff)) * 256 + (cy & 0xff), colK = (cx, cz) => (cx & 0xfff) * 4096 + (cz & 0xfff);
 export const cellKey = (x, y, z) => Math.floor(x) + ',' + Math.floor(y) + ',' + Math.floor(z);
 // the window's sections nearest first
 let OFFS = null;     // the window's offsets, nearest first (sorted once)
@@ -48,7 +49,7 @@ export class AcousticBridge {
   constructor(A) {
     this.A = A; this.w = null; this.dead = false; this.ready = false; this.tablesN = -1; this.tgen = null;
     this.sent = new Map();          // section key -> { s, l } as last sent
-    this.list = null; this.cur = 0; this.center = null; this.world = null; this.dim = null;
+    this.list = null; this.cur = 0; this.center = null; this.world = null; this.dim = null; this.cols = new Map();   // cols: the window's columns, looked up once a sweep
     this.edits = []; this.scenes = new Map(); this.scene = null; this.sceneKey = null; this.want = null; this.pend = new Set();
     this.fresh = false; this.occQ = new Map(); this.occPend = new Set(); this.seq = 0;
     this.stats = { secs: 0, edits: 0, scenes: 0, sceneMs: 0, occ: 0, occMs: 0, mainMs: 0, mainMax: 0, max: {} };
@@ -85,7 +86,7 @@ export class AcousticBridge {
     const hy = p.pos.y + (p.eye || 1.6), cx = Math.floor(p.pos.x) >> 4, cy = Math.floor(hy) >> 4, cz = Math.floor(p.pos.z) >> 4;
     const ck = secK(cx, cy, cz);
     let tl = performance.now();
-    if (ck !== this.center) { this.center = ck; this.list = windowList(cx, cy, cz); this.cur = 0; this.dropOutside(cx, cy, cz); }
+    if (ck !== this.center) { this.center = ck; this.list = windowList(cx, cy, cz); this.cur = 0; this.cols.clear(); this.dropOutside(cx, cy, cz); }
     tl = lap('center', tl);
     if (this.edits.length) { this.w.postMessage({ t: 'set', list: this.edits }); this.edits = []; }
     this.sync(w, dl); tl = lap('sync', tl);
@@ -101,7 +102,7 @@ export class AcousticBridge {
     const ms = performance.now() - t0; this.stats.mainMs = ms; if (ms > this.stats.mainMax) this.stats.mainMax = ms;
   }
   attachWorld(game, w) {
-    this.world = w; this.dim = w.dim | 0; this.sent.clear(); this.scenes.clear(); this.scene = null; this.center = null; this.pend.clear();
+    this.world = w; this.dim = w.dim | 0; this.sent.clear(); this.cols.clear(); this.scenes.clear(); this.scene = null; this.center = null; this.pend.clear();
     this.w.postMessage({ t: 'clear', dim: this.dim, seed: game.seed, imported: game.meta?.imported ? { cols: game.meta.imported.cols, edges: game.meta.imported.edges || [], coarse: game.meta.imported.coarse || null } : null });
     if (!w._acHooked && Array.isArray(w.blockListeners)) {
       w._acHooked = true;
@@ -130,8 +131,11 @@ export class AcousticBridge {
     let n = 0, checks = 0, out = null, tr = null;
     const N = L.length;
     while (checks < N && n < SYNC_PER_TICK) {
+      if (this.cur === 0) this.cols.clear();          // a new sweep: the columns again (one may have been replaced)
       const [cx, cy, cz] = L[this.cur]; this.cur = (this.cur + 1) % N; checks++;
-      const col = w.column?.(cx, cz) || w.cols?.get?.(cx + ',' + cz), s = col?.secs?.get(cy), l = col?.light?.get?.(cy);
+      const ckk = colK(cx, cz); let col = this.cols.get(ckk);
+      if (!col) { col = w.column?.(cx, cz) || w.cols?.get?.(cx + ',' + cz); if (col) this.cols.set(ckk, col); }
+      const s = col?.secs?.get(cy), l = col?.light?.get?.(cy);
       const k = secK(cx, cy, cz), e = this.sent.get(k);
       if (!s) { if (e) { this.sent.delete(k); (out ||= []).push({ cx, cy, cz, drop: true }); n++; } continue; }
       if (e && e.s === s && e.l === l) continue;

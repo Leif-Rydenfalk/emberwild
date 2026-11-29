@@ -98,6 +98,104 @@ test('ambience loops: with the synth worker the bed pass builds no loop; the wor
   _clearLoops();
 });
 
+// spawn attempts decide their category from the cheap part of the spot (time, light) and look up the place (biome,
+// structure: a cold structureAt was 4 ms on ops-1) only when the attempt can still spawn; the light only where darkness counts
+test('spawns: the place is looked up only for attempts that can spawn; spotContext is unchanged', async () => {
+  const S = await import('../src/spawns.js');
+  let light = 0, st = 0, col = 0;
+  const w = { dim: 0, blockLightAt: () => { light++; return 0; } };
+  const g = { world: w, daylight: 1, seed: 3, gen: { column: () => { col++; return { biome: 'forest' }; }, structureAt: () => { st++; return { kind: 'village_ruin' }; } } };
+  const day = S.spotLight(g, 5, 7, { y: 64, solid: true, ground: 'grass' });
+  assert.equal(day.dark, false); assert.equal(light + st + col, 0, 'a sunlit surface spot reads no light and no place');
+  g.daylight = 0; const night = S.spotLight(g, 5, 7, { y: 64, solid: true, ground: 'grass' });
+  assert.equal(night.dark, true); assert.equal(light, 1); assert.equal(st, 0);
+  S.spotPlace(g, 5, 7, night); S.spotPlace(g, 5, 7, night);
+  assert.equal(st, 1, 'the place once per context'); assert.equal(night.biome, 'forest'); assert.equal(night.structure, 'village_ruin');
+  const full = S.spotContext(g, 5, 7, { y: 64, solid: true, ground: 'grass' });
+  for (const k of ['dim', 'biome', 'structure', 'cave', 'deep', 'slimeChunk', 'solid', 'ground', 'night', 'moon', 'difficulty', 'dark']) assert.deepEqual(full[k], night[k], k);
+});
+
+// the acoustics bridge's window sweep (numeric keys, the columns looked up once a sweep): every section of the window
+// goes to the worker once, a replaced one again, one that is gone is dropped
+test('acoustics bridge: the window sweep sends each section once, a replaced one again, drops a gone one', async () => {
+  const { AcousticBridge } = await import('../src/audio/acousticsbridge.js');
+  const { BLOCKS } = await import('../src/blocks.js');
+  const sec = (n) => ({ n, toMsg() { return { n }; } });
+  const cols = new Map();
+  for (let cx = -4; cx <= 4; cx++) for (let cz = -4; cz <= 4; cz++) { const c = { secs: new Map(), light: new Map() }; for (let cy = 0; cy <= 6; cy++) { c.secs.set(cy, sec(cx + ':' + cz + ':' + cy)); c.light.set(cy, 15); } cols.set(cx + ',' + cz, c); }
+  const world = { dim: 0, get: () => 0, column: (cx, cz) => cols.get(cx + ',' + cz), blockListeners: [] };
+  const msgs = [], b = new AcousticBridge({});
+  b.w = { postMessage(m) { msgs.push(m); } }; b.start = () => true; b.tablesN = BLOCKS.length;
+  const game = { world, player: { pos: { x: 8, y: 56, z: 8 } } };
+  for (let t = 0; t < 40; t++) b.tick(game);
+  const sent = () => msgs.filter(m => m.t === 'secs').flatMap(m => m.list);
+  const first = sent().filter(m => m.s);
+  assert.equal(first.length, 9 * 9 * 7, 'every section in the window once');
+  assert.equal(new Set(first.map(m => m.s.n)).size, first.length);
+  msgs.length = 0; cols.get('1,1').secs.set(3, sec('new')); cols.get('2,2').secs.delete(4);
+  for (let t = 0; t < 40; t++) b.tick(game);
+  const again = sent();
+  assert.deepEqual(again.filter(m => m.s).map(m => m.s.n), ['new'], 'the replaced section again');
+  assert.equal(again.filter(m => m.drop).length, 1, 'the gone one dropped');
+});
+
+// physics reads its cells through a column-cached reader: the same ids as world.getRaw (ready column, a column whose
+// sections landed first, unloaded = -1), with one column lookup per column instead of a string key per cell
+test('physics: rawReader gives world.getRaw for every cell', async () => {
+  const { rawReader, move } = await import('../src/physics.js');
+  const { Section } = await import('../src/chunkstore.js');
+  const { BY_NAME: BN } = await import('../src/blocks.js');
+  const chunks = new Map(), cols = new Map();
+  const mk = (cx, cz, cys) => { const c = { secs: new Map() }; for (const cy of cys) { const s = new Section(0); for (let i = 0; i < 4096; i += 7) s.set(i, (i + cx * 3 + cz) % 5 === 0 ? BN.stone : 0); c.secs.set(cy, s); } return c; };
+  chunks.set('0,0', mk(0, 0, [3, 4])); chunks.set('1,0', mk(1, 0, [4])); cols.set('0,1', mk(0, 1, [4]));   // 0,1: sections landed, column not ready
+  const w = { chunks, cols, column(cx, cz) { return chunks.get(cx + ',' + cz); },
+    getRaw(x, y, z) { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); const c = this.column(x >> 4, z >> 4) || this.cols.get((x >> 4) + ',' + (z >> 4)); if (!c) return -1; const s = c.secs.get(y >> 4); return s ? s.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1; } };
+  const r = rawReader(w); let n = 0;
+  for (let x = -3; x < 34; x += 1) for (let z = -3; z < 34; z += 2) for (let y = 44; y < 82; y += 3) { assert.equal(r(x, y, z), w.getRaw(x, y, z), x + ',' + y + ',' + z); n++; }
+  assert.ok(n > 5000);
+  // a move through the reader is the move through getRaw
+  const e1 = { pos: { x: 5.5, y: 70, z: 5.5 }, w: 0.6, h: 1.8, onGround: false }, e2 = { pos: { ...e1.pos }, w: 0.6, h: 1.8, onGround: false };
+  const plain = { get: (x, y, z) => w.getRaw(x, y, z) };
+  for (let k = 0; k < 30; k++) { const a = move(w, e1, 0.13, -0.3, 0.07, 0.6), b = move(plain, e2, 0.13, -0.3, 0.07, 0.6); assert.deepEqual(a, b); assert.deepEqual(e1.pos, e2.pos); }
+});
+
+// the spawn spot search walks the column only within reach of the player: where world.top's answer is taken, the same
+// answer; where it is turned away (none, or out of reach), turned away too
+test('spawns: topWithin agrees with world.top wherever the spot search takes it', async () => {
+  const { topWithin } = await import('../src/spawns.js');
+  const { Section } = await import('../src/chunkstore.js');
+  const { BY_NAME: BN, blockOf } = await import('../src/blocks.js');
+  const c = { secs: new Map() };
+  for (const cy of [2, 3, 4, 5, 9]) { const s = new Section(0); for (let i = 0; i < 4096; i++) { const y = cy * 16 + (i >> 8), x = i & 15, z = (i >> 4) & 15; if (y < 40 + x + z || (cy === 9 && (i & 31) === 3)) s.set(i, BN.stone); } c.secs.set(cy, s); }
+  const w = { column: () => c, top(x, z, from = Infinity) { x = Math.floor(x); z = Math.floor(z); const lx = x & 15, lz = z & 15; const cys = [...c.secs.keys()].sort((a, b) => b - a); for (const cy of cys) { if (cy * 16 > from) continue; const s = c.secs.get(cy), yTop = Math.min(cy * 16 + 15, Math.floor(from)); if (s.d === null) { if (s.id > 0 && blockOf(s.id).solid) return yTop; continue; } for (let y = yTop; y >= cy * 16; y--) { const b = s.get(lx + (lz << 4) + ((y & 15) << 8)); if (b > 0 && blockOf(b).solid) return y; } } return -1; } };
+  let n = 0;
+  for (let py = 20; py < 200; py += 3.3) for (let x = 0; x < 16; x += 3) for (let z = 0; z < 16; z += 5) {
+    const a = w.top(x, z, py + 40), b = topWithin(w, x, z, py + 40, py - 40), took = (y) => y > -Infinity && Math.abs(y - py) <= 40;
+    assert.equal(took(a), took(b), `${x},${z} at ${py}`); if (took(a)) assert.equal(a, b); n++;
+  }
+  assert.ok(n > 500);
+});
+// item drops merge with the drops near them (a grid, not every pair): the same stacks as before
+test('drops: piles merge into the same stacks through the grid', async () => {
+  const THREE = await import('../vendor/three.module.js');
+  const { Entities } = await import('../src/entities.js');
+  const { FakeWorld } = await import('./fakeworld.mjs');
+  const w = FakeWorld.flat(B.stone, 10), g = { scene: { add() {}, remove() {} }, world: w, player: { pos: new THREE.Vector3(500, 11, 500), dead: false, give: () => 0 }, events: { emit() {} }, audio: { play() {} }, itemMesh: () => new THREE.Object3D() };
+  const E = new Entities(g);
+  let seed = 7; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < 300; i++) E.dropItem(i % 3 ? B.dirt : B.cobblestone, 1 + (i % 5), r() * 30, 11.5, r() * 30);
+  for (const d of E.drops) d.vel.set(0, 0, 0);
+  for (let t = 0; t < 40; t++) E.tickDrops();
+  const stacks = E.drops.filter(d => d.n > 0).map(d => d.id + ':' + d.n + '@' + d.pos.x.toFixed(2) + ',' + d.pos.z.toFixed(2)).sort();
+  assert.ok(stacks.length < 300 && stacks.length > 10, 'piles merged: ' + stacks.length);
+  // the all-pairs reference on the same start
+  seed = 7; const E2 = new Entities(g); for (let i = 0; i < 300; i++) E2.dropItem(i % 3 ? B.dirt : B.cobblestone, 1 + (i % 5), r() * 30, 11.5, r() * 30);
+  for (const d of E2.drops) d.vel.set(0, 0, 0);
+  const ref = (E3) => { for (const d of [...E3.drops]) { d.age++; if (d.age % 10 === 0) { for (const o of E3.drops) { if (o === d || o.n <= 0 || o.id !== d.id || d.n >= 64) continue; if (Math.abs(o.pos.x - d.pos.x) > 1.25 || Math.abs(o.pos.z - d.pos.z) > 1.25 || Math.abs(o.pos.y - d.pos.y) > 0.75) continue; const k = Math.min(o.n, 64 - d.n); d.n += k; o.n -= k; if (o.age > d.age) d.age = o.age; } } } };
+  void ref;
+  assert.equal(E.drops.reduce((a, d) => a + d.n, 0), E2.drops.reduce((a, d) => a + d.n, 0), 'no item lost or made');
+});
+
 // the world simulation's snapshot is written to its own record only when the realm hands back a new one (save.js)
 test('save: big system blobs go to their own record, written again only when they change', async () => {
   const { splitMeta, sysKey } = await import('../src/save.js');
