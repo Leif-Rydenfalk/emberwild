@@ -63,6 +63,9 @@ function full(d) { return !!d && (d.shape === undefined || d.shape === 'cube') &
 export const clearRoles = () => roles.clear();
 const solidish = r => r === ROLE.WALL || r === ROLE.SHELF || r === ROLE.STATION || r === ROLE.SMITHY || r === ROLE.BELLOWS || r === ROLE.CAULDRON;
 
+// the chimney may stand over the station or anywhere within two (a chimney round the fireplace beside it)
+const CHIMNEY_COLS = [];
+for (let cz = -2; cz <= 2; cz++) for (let cx = -2; cx <= 2; cx++) if (Math.abs(cx) + Math.abs(cz) <= 2) CHIMNEY_COLS.push([cx, cz]);
 // the 17 rays out and up (8 around, 9 above): how much of the view from the station is closed in
 const RAYS = [];
 for (let dy = 0; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if ((dx || dz || dy) && !(dy === 0 && !dx && !dz)) RAYS.push([dx, dy, dz]);
@@ -96,7 +99,7 @@ export function scanAround(get, x, y, z) {
     s.n++;
   }
   // the chimney: the tallest run of masonry straight above the station or one of its four neighbours
-  for (const [cx, cz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+  for (const [cx, cz] of CHIMNEY_COLS) {
     let h = 0;
     for (let dy = 1; dy <= SCAN.UP; dy++) { const o = roleOf(get(x + cx, y + dy, z + cz)); if (o.r === ROLE.WALL && o.w >= 1) h++; else if (h || dy > 2) break; }
     if (h > s.chimney) s.chimney = h;
@@ -127,7 +130,7 @@ export function leanAround(s, place = null) {
   const { ev, ho } = groundOf(place);
   const m = (v, k) => Math.min(k, v || 0);
   const things = 0.08 * m(s.holy, 5) - 0.08 * m(s.dark, 5) - 0.06 * m(s.soul, 4) - 0.01 * m(s.lava, 16) - 0.015 * m(s.magma, 6)
-    + 0.01 * m(s.book, 10) + 0.03 * m(s.crystal, 5) - 0.02 * m(s.relic, 5);
+    + 0.01 * m(s.book, 10) + 0.03 * m(s.crystal, 5) - 0.02 * m(s.relic, 5) + 0.3 * (s.ppol || 0) * (s.deco || 0);
   return +clamp(ho - ev + things, -1, 1).toFixed(3);
 }
 
@@ -171,7 +174,7 @@ export function meterOf(profile, S) {
 
 // ---- the cache: one record per station, dropped when a block within reach changes
 export class StationCache {
-  constructor(ttl = 200) { this.m = new Map(); this.ttl = ttl; }
+  constructor(ttl = 200, reach = SCAN.R + 1) { this.m = new Map(); this.ttl = ttl; this.reach = reach; }
   key(kind, dim, x, y, z) { return kind + '|' + (dim | 0) + '|' + x + ',' + y + ',' + z; }
   get(kind, dim, x, y, z, now, make) {
     const k = this.key(kind, dim, x, y, z), c = this.m.get(k);
@@ -183,7 +186,7 @@ export class StationCache {
   peek(kind, dim, x, y, z) { return this.m.get(this.key(kind, dim, x, y, z))?.f || null; }
   // a block changed: every station whose scan covers it rescans next time
   touch(dim, x, y, z) {
-    const R = SCAN.R + 1;
+    const R = this.reach;
     for (const c of this.m.values()) if (c.d === (dim | 0) && Math.abs(c.x - x) <= R + 1 && Math.abs(c.z - z) <= R + 1 && y >= c.y + SCAN.DY0 - 1 && y <= c.y + Math.max(SCAN.UP, SCAN.SKY) + 1) c.dirty = true;
   }
   near(dim, x, y, z, r) { const out = []; for (const c of this.m.values()) if (c.d === (dim | 0) && Math.abs(c.x - x) <= r && Math.abs(c.z - z) <= r && Math.abs(c.y - y) <= r) out.push(c); return out; }

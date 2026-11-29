@@ -240,6 +240,7 @@ function quad() {
   return g;
 }
 const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+const LORD = [2, 0, 1, 4, 5, 3];   // the light probe order: top first
 const h3 = (x, y, z) => { let h = (x * 374761393 + y * 668265263 + z * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
 
 export class LeafField {
@@ -332,9 +333,10 @@ export class LeafField {
       if (lx >= 0 && lx < 16 && lz >= 0 && lz < 16 && light) { const g = light.get(y >> 4); if (g === undefined) return -1; return typeof g === 'number' ? g : g[lx + (lz << 4) + ((y & 15) << 8)]; }
       return w._light ? w._light(x0 + lx, y, z0 + lz) : 0xF0;
     };
-    // the logs of this column (branch roots), bucketed by 4-block cells
-    const logs = new Map();
-    const addLog = (lx, y, lz, t) => { const kk = (lx >> 2) + ',' + (y >> 2) + ',' + (lz >> 2); let a = logs.get(kk); if (!a) logs.set(kk, a = []); a.push(lx, y, lz, t); };
+    // the logs of this column (branch roots), bucketed by 4-block cells (a numeric cell key: the 27-cell search below ran
+    // per branch candidate, and string keys were most of a scan's time)
+    const logs = new Map(), LK = (gx, gy, gz) => ((gy + 2048) * 64 + (gz + 16)) * 64 + (gx + 16);
+    const addLog = (lx, y, lz, t) => { const kk = LK(lx >> 2, y >> 2, lz >> 2); let a = logs.get(kk); if (!a) logs.set(kk, a = []); a.push(lx, y, lz, t); };
     for (let i = 0, N = ny * 256; i < N; i++) { const id = F[i]; if (!LG[id]) continue; addLog(i & 15, y0 + (i >> 8), (i >> 4) & 15, LG[id]); }
     // and the logs of the neighbouring columns within 5 blocks of this one (Leif 2026-11-29 "tree branches are sometimes
     // fucked": a leaf at a chunk border took the nearest log of its own chunk, often another tree's, and the strip crossed
@@ -357,31 +359,36 @@ export class LeafField {
       for (let k = 1; k < n; k++) { const t = k / n, id = at(Math.floor(lx + 0.5 + dx * t), Math.floor(y + 0.5 + dy * t), Math.floor(lz + 0.5 + dz * t)); if (!LF[id] && !LG[id]) return false; }
       return true;
     };
-    const out = []; let branches = 0;
+    // records straight into a growing Float32Array (was a JS array of numbers, copied at the end)
+    let out = this._scanOut && this._scanOut.length >= 4096 * STRIDE ? this._scanOut : (this._scanOut = new Float32Array(4096 * STRIDE)), no = 0, branches = 0;
+    const NBO = [1, -1, 256, -256, 16, -16];   // D6 as flat-column offsets
     for (let y = y0 + ny - 1; y >= y0; y--) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
-      const id = F[(y - y0) * 256 + (lz << 4) + lx]; if (!LF[id]) continue;
-      let mask = 0; for (let i = 0; i < 6; i++) { const nb = at(lx + D6[i][0], y + D6[i][1], lz + D6[i][2]); if (!CL[nb] && !(nb > 0 && BLOCKS[nb] === undefined)) mask |= 1 << i; }
+      const fi = (y - y0) * 256 + (lz << 4) + lx, id = F[fi]; if (!LF[id]) continue;
+      // inside the flat column (not on its x / z border, not at its top or bottom row) the neighbours are direct reads
+      const inner = lx > 0 && lx < 15 && lz > 0 && lz < 15 && y > y0 && y < y0 + ny - 1;
+      let mask = 0; for (let i = 0; i < 6; i++) { const nb = inner ? F[fi + NBO[i]] : at(lx + D6[i][0], y + D6[i][1], lz + D6[i][2]); if (!CL[nb] && !(nb > 0 && BLOCKS[nb] === undefined)) mask |= 1 << i; }
       // the light next to it: the brightest open neighbour (top first), else its own cell
       let sky = -1, blk = 0;
-      const take = (v) => { if (v >= 0) { sky = Math.max(sky, v >> 4); blk = Math.max(blk, v & 15); } };
-      if (mask) { let got = 0; for (const i of [2, 0, 1, 4, 5, 3]) if (mask & (1 << i)) { take(lightAt(lx + D6[i][0], y + D6[i][1], lz + D6[i][2])); if (++got >= 2) break; } }
-      else take(lightAt(lx, y, lz));
+      if (mask) { let got = 0; for (let j = 0; j < 6; j++) { const i = LORD[j]; if (mask & (1 << i)) { const v = lightAt(lx + D6[i][0], y + D6[i][1], lz + D6[i][2]); if (v >= 0) { if ((v >> 4) > sky) sky = v >> 4; if ((v & 15) > blk) blk = v & 15; } if (++got >= 2) break; } } }
+      else { const v = lightAt(lx, y, lz); if (v >= 0) { sky = v >> 4; blk = v & 15; } }
       if (sky < 0) { sky = 15; blk = 0; }
-      let above = 0; for (let k = 1; k <= 3; k++) { if (LF[at(lx, y + k, lz)]) above++; else break; }
+      let above = 0; for (let k = 1; k <= 3; k++) { if (LF[y + k < y0 + ny ? F[fi + k * 256] : at(lx, y + k, lz)]) above++; else break; }
       // a branch for ~40% of the blocks 1.8..5 from the tree's nearest log (the twigs that hold the crown)
       let bx = 0, by = 0, bz = 0, bt = 0, flags = LF[id] === 2 ? 1 : 0;
       if (logs.size && h3(x0 + lx, y, z0 + lz) < 0.4) {
         let best = 26;
         for (let gy = (y >> 2) - 1; gy <= (y >> 2) + 1; gy++) for (let gz = (lz >> 2) - 1; gz <= (lz >> 2) + 1; gz++) for (let gx = (lx >> 2) - 1; gx <= (lx >> 2) + 1; gx++) {
-          const a = logs.get(gx + ',' + gy + ',' + gz); if (!a) continue;
+          const a = logs.get(LK(gx, gy, gz)); if (!a) continue;
           for (let j = 0; j < a.length; j += 4) { const dx = a[j] - lx, dy = a[j + 1] - y, dz = a[j + 2] - lz, dd = dx * dx + dy * dy + dz * dz; if (dd < best) { best = dd; bx = dx; by = dy; bz = dz; bt = a[j + 3]; } }
         }
         if (bt && best >= 3.2 && inCrown(lx + bx, y + by, lz + bz, -bx, -by, -bz)) { flags |= 2; branches++; } else bt = bx = by = bz = 0;
       }
-      out.push(x0 + lx, y, z0 + lz, TL[id], sky * 16 + blk, mask, above, flags, bx, by, bz, bt);
+      if (no + STRIDE > out.length) { const o2 = new Float32Array(out.length * 2); o2.set(out); out = this._scanOut = o2; }
+      out[no] = x0 + lx; out[no + 1] = y; out[no + 2] = z0 + lz; out[no + 3] = TL[id]; out[no + 4] = sky * 16 + blk; out[no + 5] = mask;
+      out[no + 6] = above; out[no + 7] = flags; out[no + 8] = bx; out[no + 9] = by; out[no + 10] = bz; out[no + 11] = bt; no += STRIDE;
     }
-    let ya = Infinity, yb = -Infinity; for (let i = 1; i < out.length; i += STRIDE) { if (out[i] < ya) ya = out[i]; if (out[i] > yb) yb = out[i]; }
-    return Object.assign(meta, { data: new Float32Array(out), n: out.length / STRIDE, branches, ya, yb });
+    let ya = Infinity, yb = -Infinity; for (let i = 1; i < no; i += STRIDE) { if (out[i] < ya) ya = out[i]; if (out[i] > yb) yb = out[i]; }
+    return Object.assign(meta, { data: out.slice(0, no), n: no / STRIDE, branches, ya, yb });
   }
   // JS mirror of the chunk shader's leaf test (world.js leafCov): are the leaf blocks of column (x, z) drawn here (not as faces)?
   covers(x, z) { const cx = Math.floor(x / 16), cz = Math.floor(z / 16); return this.covData[((((cz % COV) + COV) % COV) * COV + (((cx % COV) + COV) % COV)) * 4] > 0; }
@@ -429,9 +436,13 @@ export class LeafField {
       if (i === NB - 1 && bandChanged) this._farT = 0;
     });
     if (covChanged) {
-      this.covData.fill(0);
-      for (const b of this.bands) for (const k of b.members) { const [x, z] = k.split(',').map(Number); this.covData[((((z % COV) + COV) % COV) * COV + (((x % COV) + COV) % COV)) * 4] = 255; }
-      this.cov.needsUpdate = true; this.covVer = (this.covVer || 0) + 1;   // world.js cull: the chunk leaf ranges follow
+      // the map is rebuilt in a scratch copy and only uploaded (and covVer bumped) when a column actually joined or left:
+      // a band whose leaf data changed (light refresh, a re-sent section) covers the same columns, and every covVer bump
+      // re-ran the chunk cull over every region (world.js applyCull, ~60 calls a frame while standing still)
+      const nd = this._covNext ||= new Uint8Array(this.covData.length); nd.fill(0);
+      for (const b of this.bands) for (const k of b.members) { const j = k.indexOf(','), x = +k.slice(0, j), z = +k.slice(j + 1); nd[((((z % COV) + COV) % COV) * COV + (((x % COV) + COV) % COV)) * 4] = 255; }
+      let diff = false; for (let i = 0; i < nd.length; i += 4) if (nd[i] !== this.covData[i]) { diff = true; break; }
+      if (diff) { this.covData.set(nd); this.cov.needsUpdate = true; this.covVer = (this.covVer || 0) + 1; }   // world.js cull: the chunk leaf ranges follow
     }
     this.stats.blocks = this.bands.reduce((s, b) => s + b.n, 0); this.stats.bands = this.bands.map((b) => b.n); this.stats.chunks = keys.length;
     this.stats.branches = this.bands.reduce((s, b) => s + (b.lists || []).reduce((t, L) => t + L.branches, 0), 0);

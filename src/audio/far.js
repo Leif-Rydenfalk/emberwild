@@ -4,11 +4,13 @@
 // never constant) one of them calls: heavenly for light and magic (a cathedral drone, a halo of bells), deadly
 // for evil (a slow toll, a low moaning choir). It comes from the structure's direction, very low-passed and
 // reverberant with distance, clearer and richer as you come near. One quiet background voice at a time.
+import { sites } from '../sitescan.js';
 export const HOLY = /belfry|ossuary|pilgrim|shrine|sanctum|temple|waystone|cathedral|monastery|abbey|magic|beacon|observatory|wizard|mage|arcane|star/;
 export const DREAD = /black_spire|thorn_crown|hollow_god|god_bones|colossus|citadel|castle|siege|plague|battlefield|lair|boss|drowned|evil|necro|crypt|tomb|barrow|cult|dark|deep_city|fortress|keep/;
 export const CALLS = { holy: ['heav_cathedral', 'heav_void_halo', 'heav_432'], dread: ['bell_toll', 'heav_void_halo'] };
 export const BELL = ['bell_toll'];   // a lone belfry calls with its bell, whatever its class
 export const REACH = 3000;
+const FAR_FILTER = { re: [HOLY, DREAD] }; let FAR_N = 0;
 export function classOf(kind = '') { return DREAD.test(kind) ? 'dread' : HOLY.test(kind) ? 'holy' : null; }
 // the nearest two of each class beyond the place itself (close ones are the place's own beds)
 export function farSites(list, x, z) {
@@ -27,18 +29,17 @@ export function callAt(d) {
   return { vol: 0.02 + 0.1 * k * k, lp: Math.round(250 + 2800 * k * k), rate: 0.8 + 0.15 * k };
 }
 export class FarCalls {
-  constructor(A) { this.A = A; this.sites = []; this.scanAt = -99; this.next = 20 + Math.random() * 40; }
+  constructor(A) { this.A = A; this.sites = []; this.scanAt = -99; this.next = 20 + Math.random() * 40; this.key = 'far:' + (++FAR_N); }
   tick(game) {
     const A = this.A, p = game.player, t = A.now(); if (!p?.pos || !A.ctx || (game.world?.dim | 0) !== 0) return;
-    // the 6 km box is scanned a sixteenth per tick (performance owner 2026-11-29: the whole box in one tick planned every new
-    // structure cell at once, a 221 ms spike on Leif's M1); the sites in use stay until the new scan is complete
-    if (!this.scan && t - this.scanAt > 45) { this.scanAt = t; this.scan = { x: p.pos.x, z: p.pos.z, i: 0, got: new Map() }; }
-    if (this.scan) {
-      const S = this.scan, N = 4, step = 2 * REACH / N, gx = S.i % N, gz = (S.i / N) | 0;
-      const x0 = S.x - REACH + gx * step, z0 = S.z - REACH + gz * step;
-      try { for (const r of game.gen?.st?.near?.(0, x0, z0, x0 + step, z0 + step) || []) S.got.set((r.type || r.kind) + ':' + r.id + ':' + r.x + ':' + r.z, r); } catch { /* skip the tile */ }
-      if (++S.i >= N * N) { try { this.sites = farSites([...S.got.values()], S.x, S.z); } catch { this.sites = []; } this.scan = null; }
+    // the 6 km box is read off the main thread (src/sitescan.js: the sites worker; without one, 128-block slices within
+    // ~1.5 ms a tick). Performance owner 2026-11-29: a sixteenth of the box per tick still planned every structure cell
+    // of a 1500-block tile in one go, 0.5-2.6 s of a frame on Leif's M1. The sites in use stay until the new scan is in.
+    if (!sites.busy(this.key) && t - this.scanAt > 45) {
+      this.scanAt = t; const x = p.pos.x, z = p.pos.z;
+      sites.scan(game, this.key, 0, x - REACH, z - REACH, x + REACH, z + REACH, FAR_FILTER, (list) => { if (!list) return; try { this.sites = farSites(list, x, z); } catch { this.sites = []; } });
     }
+    sites.step();
     if (t < this.next || !this.sites.length) return;
     this.next = t + 50 + Math.random() * 70;
     // a holy place whose own choir already sings (audio/callers.js) does not also call with a recording

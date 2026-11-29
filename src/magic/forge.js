@@ -44,8 +44,10 @@ export const scanForge = scanAround;
 export { groundOf, roleOf as kindOf, clearRoles as clearKinds };
 export const leanOf = leanAround;
 // everything about one forge: { tier (label index 0..4), S (0..1), heat, lean, power, label, meter, next, parts, s }
-export function forgeOf(get, x, y, z, place = null) {
+// pp: the placePower reading at the kiln (src/works/place.js): what the place looks like and is made of
+export function forgeOf(get, x, y, z, place = null, pp = null) {
   const s = scanAround(get, x, y, z);
+  s.deco = pp?.power || 0; s.ppol = pp?.polarity || 0;
   const r = machineOf('forge', s, place);
   return { tier: r.tier, S: r.S, heat: +(FORGE.HEAT_PER_S * r.S).toFixed(4), lean: r.lean, power: r.power, label: r.label, meter: r.meter, next: r.next, parts: r.parts, s };
 }
@@ -53,7 +55,7 @@ export const forgeName = f => !f?.tier ? FORGE.NAMES[0] : labelFor('forge', f.S 
 
 // ---- the cache: one record per kiln, dropped when a block changes within reach
 export class ForgeCache {
-  constructor() { this.c = new StationCache(FORGE.SCAN_TTL); }
+  constructor(c = null) { this.c = c || new StationCache(FORGE.SCAN_TTL); }
   get(dim, x, y, z, now, make) { return this.c.get('forge', dim, x, y, z, now, make); }
   touch(dim, x, y, z) { this.c.touch(dim, x, y, z); }
   clear() { this.c.clear(); }

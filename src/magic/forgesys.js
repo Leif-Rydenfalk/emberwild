@@ -24,7 +24,8 @@ export function forgeAt(game, x, y, z) {
   const w = game.world;
   return cache.get(w.dim | 0, x, y, z, game.ticks | 0, () => {
     let place = null; try { place = placeAt(game, x + 0.5, y, z + 0.5, game.player); } catch { place = null; }
-    return FG.forgeOf((a, b, c) => w.get(a, b, c), x, y, z, place);
+    let pp = null; try { pp = SERVICES.placePower?.(game, x, y, z) || null; } catch { pp = null; }   // power from what is built round it (src/works/place.js)
+    return FG.forgeOf((a, b, c) => w.get(a, b, c), x, y, z, place, pp);
   });
 }
 const xpRoll = (x, rnd = Math.random) => { const f = Math.floor(x); return f + (rnd() < x - f ? 1 : 0); };

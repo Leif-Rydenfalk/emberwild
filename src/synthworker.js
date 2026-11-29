@@ -6,6 +6,7 @@ import { catalogBuffer, BY_ID } from './audio/catalog.js';
 import { renderMood } from './audio/mood.js';
 import { renderReverbIRBuffer, renderBirdBuffer, renderSfxBuffer, renderVoiceBuffer } from './audio/aetherplant.js';
 import { renderChordBuffer, renderDrumBuffer, renderDreadBuffer } from './audio/player.js';
+import { chordSpec, renderChoir } from './audio/choir.js';
 const ctxOf = (sr) => ({ sampleRate: sr, createBuffer(n, len, r = sr) { const d = Array.from({ length: n }, () => new Float32Array(len)); return { numberOfChannels: n, length: len, sampleRate: r, duration: len / r, getChannelData: (c) => d[c] }; } });
 const ready = core.ready().catch(() => false);
 self.onmessage = async (e) => {
@@ -22,6 +23,7 @@ self.onmessage = async (e) => {
     else if (job.kind === 'chord') b = renderChordBuffer(ctx, job.preset, job.freqs, job.dur, job.vel ?? 0.7, job.seed ?? 1);
     else if (job.kind === 'drum') b = renderDrumBuffer(ctx, job.drum, job.pitch ?? 1, job.dur ?? 0.5, job.punch ?? 0.6, job.seed ?? 1);
     else if (job.kind === 'dread') b = renderDreadBuffer(ctx, job);
+    else if (job.kind === 'choir') b = renderChoir(ctx, chordSpec(job.seed, job.family));   // a caller's chord loop (audio/callers.js, ~300 ms)
   } catch { b = null; }
   const ch = b ? Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i)) : null;
   self.postMessage({ id, sr: b?.sampleRate || sr, ch }, ch ? ch.map(d => d.buffer) : []);

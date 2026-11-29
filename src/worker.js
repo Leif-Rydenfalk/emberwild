@@ -710,13 +710,19 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
   const er = T.ER[id], eg = T.EG[id], eb = T.EB[id];
   // water: shore distance (to the nearest non-water cell in this layer, up to 4) and depth (water
   // cells below, up to 15), per vertex for the water shader (foam, depth colour)
-  if (g === 1 && buf === bufs.trans) { buf.cs = shoreOf(ri, g); buf.cd = depthOf(ri, g); } else { buf.cs = 0; buf.cd = 0; }
+  // Per CORNER, not per block (r5, the black dotted seams between water faces): the shader's wave heave scales with these,
+  // and two neighbours with different shore / depth values heaved their shared edge by different amounts, which opened
+  // pixel cracks onto the floor below. Every vertex now takes the values of the corner it sits on (cornerWf: the same four
+  // cells for every face that shares it), and water tops are no longer merged into rectangles (their T-junctions cracked
+  // the same way under the heave: a long edge stays straight while the neighbours' vertices along it move)
+  const wat = g === 1 && buf === bufs.trans;
+  if (!wat) { buf.cs = 0; buf.cd = 0; }
   for (let f = 0; f < 6; f++) {
     const F = FACES[f], ni = ri + F.dn, nb = region[ni];
     if (grpAt(ni) === g) continue;
     if (f !== 2 && OPQ[nb]) continue;
     const tile = mapTile(d.tiles[F.tile]), tc = tile % COLS, tr = Math.floor(tile / COLS);   // main's index (mapTiles)
-    if (f === 2 && LV && hc[0] === hc[1] && hc[0] === hc[2] && hc[0] === hc[3]) {
+    if (f === 2 && LV && !wat && hc[0] === hc[1] && hc[0] === hc[2] && hc[0] === hc[3]) {
       // a flat surface cell: if its four corners carry the same light, merge it with its neighbours
       corner(ni, F.c[0]); const l0 = cl[0], l1 = Math.max(cl[1], er), l2 = Math.max(cl[2], eg), l3 = Math.max(cl[3], eb), a0 = cl[4];
       let same = true;
@@ -728,12 +734,25 @@ function emitLiquid(buf, x, y, z, ri, d, id, anim, g) {
       corner(ni, C);
       const py = C.py > 0.5 ? hc[(C.px > 0.5 ? 1 : 0) + (C.pz > 0.5 ? 2 : 0)] : 0;
       const fv = f === 2 || f === 3 ? C.fv : py;
+      if (wat) cornerWf(buf, ri + (C.px > 0.5 ? 1 : 0) + (C.pz > 0.5 ? RX : 0) - (py > 0 ? 0 : RA), g);
       buf.vert(x + C.px, y + py, z + C.pz, (tc + UVE + C.fu * (1 - 2 * UVE)) / COLS, 1 - (tr + 1 - UVE - fv * (1 - 2 * UVE)) / ROWS,
         cl[0], Math.max(cl[1], er), Math.max(cl[2], eg), Math.max(cl[3], eb), F.sh * cl[4], anim);
     }
   }
 }
 
+// the wave values of the vertex corner whose +x / +z cell is ci (a cell index in the region; the corner's four cells are ci,
+// ci - 1, ci - RX, ci - RX - 1 in that layer): shore = the mean over the four (a non-water cell counts as 0), depth = the
+// mean over the water cells among them. Per-cell values are cached for the section being meshed (wfStamp)
+const wfS = new Uint16Array(RN), wfD = new Uint16Array(RN), wfT = new Uint32Array(RN); let wfStamp = 1;
+function cellWf(j, g) {
+  if (wfT[j] !== wfStamp) { wfT[j] = wfStamp; if (grpAt(j) === g) { wfS[j] = shoreOf(j, g); wfD[j] = 1 + depthOf(j, g); } else { wfS[j] = 0; wfD[j] = 0; } }
+}
+function cornerWf(buf, ci, g) {
+  let s = 0, d = 0, n = 0;
+  for (const j of [ci, ci - 1, ci - RX, ci - RX - 1]) { cellWf(j, g); s += wfS[j]; if (wfD[j]) { d += wfD[j] - 1; n++; } }
+  buf.cs = Math.round(s / 4); buf.cd = n ? Math.round(d / n) : 0;
+}
 function shoreOf(ri, g) {
   let best = 16;
   for (let dz = -4; dz <= 4; dz++) for (let dx = -4; dx <= 4; dx++) {
@@ -818,6 +837,7 @@ function emitCross(buf, x, y, z, ri, d, id, anim) {
 // mesh the section already loaded into the region; y0 = world y of the section bottom
 function meshRegion(y0) {
   const op = bufs.opaque, cu = bufs.cutout, tr = bufs.trans;
+  if (++wfStamp > 0xfffffff0) { wfStamp = 1; wfT.fill(0); }   // a new region: the per-cell wave values are stale
   op.v = cu.v = tr.v = 0;
   for (let y = 0; y < 16; y++) for (let z = 0; z < 16; z++) {
     let ri = BASE + z * RX + y * RA;

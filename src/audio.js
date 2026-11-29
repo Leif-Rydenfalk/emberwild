@@ -672,10 +672,13 @@ export class Audio {
     lap('folk');
     try { this.emitters.tick(game, 0.05); } catch (e) { if (!this.emitErr) { this.emitErr = true; console.error('audio emitters', e); } }
     lap('emitters');
+    // (far, callers and caves each their own step: 'far+caves' was one bucket of 470-2574 ms spikes on Leif's M1)
     try { this.farCalls.tick(game); } catch (e) { if (!this.farErr) { this.farErr = true; console.error('audio far calls', e); } }
+    lap('far');
     try { this.callerSys.tick(game); } catch (e) { if (!this.callErr) { this.callErr = true; console.error('audio callers', e); } }   // sacred places sing (audio/callers.js)
+    lap('callers');
     try { this.caves.tick(game, this.ambience.env); } catch (e) { if (!this.cavesErr) { this.cavesErr = true; console.error('audio caves', e); } }
-    lap('far+caves');
+    lap('caves');
     const pp = game.player?.pos, ck = pp ? Math.floor(pp.x) + ',' + Math.floor(pp.y + 1.6) + ',' + Math.floor(pp.z) : null;
     if (++this.probeT % 10 === 0 || (ck !== this.cellKey && this.probeT - (this.cellProbe || 0) >= 2)) { this.cellKey = ck; this.cellProbe = this.probeT; this.updateReverb(game); }     // stepping through a door re-probes at once
     if (this.probeT % 10 === 5) this.town.update(game, FOLK_STATE.settlements);     // towns: what they sound like from here

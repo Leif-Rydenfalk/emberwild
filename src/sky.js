@@ -494,39 +494,48 @@ const MOODS = {
 // shoulder keeps its seas readable).
 export const MOON = { size: 37, dist: 300, halo: 230, horizonScale: 1.35, offset: [0, 0, 0], bright: 0.95 };   // 2.7 and 1.5 washed the disc to a cream blob under the night exposure + bloom + halation (seas gone); the corona carries the glow
 // The disc (Leif 2026-11-29: "keep the colours simple like the real moon, just dark spots and bigger dark spots ... just
-// don't make it look like our moon"): 40 x 40 pixel-art in real-moon greys, a pale grey-white disc with a few large dark
-// grey seas and smaller dark crater spots in our own layout, stepped limb darkening, the phase lit by a terminator on the
-// sphere (weather.moon 0 full .. 4 new), the dark side in faint earthshine. Neutral high in the sky, a little amber low
-// (blood-red over cursed ground). Clouds in front veil it (volTex alpha) and scatter its light (the halo brightens).
+// don't make it look like our moon"; ~21:35: "the moon has too many pixels; it needs to be lower resolution and look more
+// like pixel art, like maybe 16x16"): a true 16 x 16 pixel-art sprite (moonSprite below: a pixel circle, four real-moon
+// greys, our own seas and craters, a darker rim), read with nearest sampling so every sprite pixel is one hard square.
+// The phase is lit per sprite pixel from the sphere normal at its centre (weather.moon 0 full .. 4 new): the terminator
+// steps by whole pixels and the half moon is exactly 8 columns. The dark side in faint earthshine. Neutral high in the sky,
+// a little amber low (blood-red over cursed ground). Clouds in front veil it per sprite pixel (volTex read at the pixel's
+// centre on screen) and scatter its light (the soft halo behind it brightens).
+export const MOON_PX = 16;
+export function moonSprite() {
+  const N = MOON_PX, A = new Uint8Array(N * N);   // 0 outside, 1 highland, 2 light grey, 3 sea grey, 4 dark grey
+  const span = [[5, 10], [3, 12], [2, 13], [1, 14], [1, 14], [0, 15], [0, 15], [0, 15], [0, 15], [0, 15], [0, 15], [1, 14], [1, 14], [2, 13], [3, 12], [5, 10]];
+  for (let y = 0; y < N; y++) for (let x = span[y][0]; x <= span[y][1]; x++) A[y * N + x] = 1;
+  const at = (x, y) => x >= 0 && y >= 0 && x < N && y < N ? A[y * N + x] : 0, set = (x, y, v) => { if (at(x, y)) A[y * N + x] = Math.max(A[y * N + x], v); };
+  // seas (row 0 is the top): a big one low right, one high left, a small one high right, a strip low left
+  const sea = (cx, cy, rx, ry, deep) => { for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const d = ((x + 0.5 - cx) / rx) ** 2 + ((y + 0.5 - cy) / ry) ** 2; if (d < 1) set(x, y, deep && d < 0.3 ? 4 : 3); } };
+  sea(10.5, 10.5, 3.2, 2.4, true); sea(5, 5, 2.6, 2.0, true); sea(11.5, 4, 1.5, 1.2, false); sea(3.5, 11, 1.4, 1.8, false);
+  for (const [x, y] of [[8, 8], [13, 7], [6, 13], [9, 2], [2, 8], [12, 13]]) set(x, y, 4);   // craters: one dark pixel each
+  for (const [x, y] of [[7, 3], [3, 3], [14, 9], [9, 14]]) set(x, y, 2);                     // pale ray spots
+  const rim = new Uint8Array(N * N);   // a darker rim: highland pixels on the edge of the disc go one grey down
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (A[y * N + x] === 1 && (!at(x - 1, y) || !at(x + 1, y) || !at(x, y - 1) || !at(x, y + 1))) rim[y * N + x] = 1;
+  const grey = [0, 236, 196, 150, 112], D = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, v = A[i] ? grey[rim[i] ? 2 : A[i]] : 0, o = ((N - 1 - y) * N + x) * 4; D[o] = D[o + 1] = D[o + 2] = v; D[o + 3] = A[i] ? 255 : 0; }   // texture row 0 = the bottom (uv.y up)
+  const t = new THREE.DataTexture(D, N, N, THREE.RGBAFormat, THREE.UnsignedByteType);
+  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
+}
 const MOON_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.99995; }`;
 const MOON_F = `
-uniform float phase, moonK, volOn, time, bright; uniform vec3 tint; uniform sampler2D volTex; uniform vec2 volRes; varying vec2 vUv;
+uniform float phase, moonK, volOn, time, bright; uniform vec3 tint; uniform sampler2D volTex, moonMap; uniform vec2 volRes; varying vec2 vUv;
 ${TONE_GLSL}
-float mh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mh(i), mh(i + vec2(1, 0)), f.x), mix(mh(i + vec2(0, 1)), mh(i + vec2(1, 1)), f.x), f.y); }
 void main(){
-  vec2 px = (floor(vUv * 12.0) + 0.5) / 12.0 * 2.0 - 1.0; float r = length(px);   // a fixed 12-cell grid (Leif 2026-11-29 183532 "should be more pixelated", 202101 "the moon needs fewer pixels"; was 40, then 20)
-  if (r > 0.97) discard;
-  vec2 p = px / 0.97; float z = sqrt(max(0.0, 1.0 - dot(p, p))); vec3 n = vec3(p, z);
-  float wob = (mn(p * 7.0) - 0.5) * 0.12, mar = 0.0;
-  #define MARE(cx, cy, rx, ry, k) mar = max(mar, k * (1.0 - smoothstep(0.85, 1.0, length((p - vec2(cx, cy)) / vec2(rx, ry)) + wob)));
-  MARE(0.3, -0.3, 0.36, 0.24, 1.0)      // big dark seas
-  MARE(-0.38, 0.28, 0.26, 0.2, 0.95)
-  MARE(0.42, 0.45, 0.14, 0.12, 0.85)
-  MARE(-0.6, -0.36, 0.14, 0.17, 0.8)
-  MARE(-0.05, 0.7, 0.16, 0.08, 0.7)
-  float alb = 0.95 - 0.52 * mar + (mn(p * 12.0) - 0.5) * 0.1 * (1.0 - mar);   // pale grey highlands, dark grey seas
-  for (int k = 0; k < 7; k++) {   // smaller dark spots (craters)
-    vec2 c = k == 0 ? vec2(0.66, 0.02) : k == 1 ? vec2(-0.12, -0.12) : k == 2 ? vec2(0.12, 0.3) : k == 3 ? vec2(-0.5, -0.66) : k == 4 ? vec2(0.05, -0.72) : k == 5 ? vec2(-0.78, 0.12) : vec2(0.52, -0.62);
-    float cr = k == 1 ? 0.1 : k == 4 ? 0.08 : 0.055;
-    alb -= 0.36 * (1.0 - smoothstep(cr * 0.6, cr, length(p - c))); }
-  alb = floor(clamp(alb, 0.3, 1.0) * 6.0 + 0.5) / 6.0;                     // a few grey tones, pixel-art
-  float ph = phase * 0.7853982; vec3 L = vec3(-sin(ph), 0.08 * sin(ph), cos(ph));
-  float lit = step(0.0, dot(n, L));                                    // a crisp terminator, pixel by pixel
-  float limb = floor((0.72 + 0.28 * pow(z, 0.6)) * 4.0 + 0.5) / 4.0;
-  vec3 col = tint * clamp(alb, 0.25, 1.0) * (lit * limb * bright + 0.03) * moonK;
-  float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0;
-  gl_FragColor = vec4(ewOut(col), 1.0 - smoothstep(0.25, 0.9, cl) * 0.88);   // a hard pixel edge (no soft rim); thin veils let the disc shine through, thick cloud hides it   // thin veils let the disc shine through, thick cloud hides it
+  vec2 cell = floor(vUv * ${MOON_PX}.0), cu = (cell + 0.5) / ${MOON_PX}.0;
+  vec4 m = texture2D(moonMap, cu); if (m.a < 0.5) discard;
+  vec2 p = cu * 2.0 - 1.0; float z = sqrt(max(0.0, 1.0 - dot(p, p))); vec3 n = vec3(p, z);
+  float ph = phase * 0.7853982; vec3 L = vec3(-sin(ph), 0.0, cos(ph));
+  float lit = step(0.0, dot(n, L));                                    // a crisp terminator, whole sprite pixels
+  vec3 col = tint * m.r * (lit * bright + 0.03) * moonK;
+  // the cloud veil at this sprite pixel's centre on screen (one value per sprite pixel, never per screen pixel)
+  vec2 du = dFdx(vUv), dv = dFdy(vUv); float det = du.x * dv.y - du.y * dv.x; vec2 d = cu - vUv;
+  vec2 off = abs(det) > 1e-12 ? vec2(d.x * dv.y - d.y * dv.x, du.x * d.y - du.y * d.x) / det : vec2(0.0);
+  float cl = volOn > 0.5 ? texture2D(volTex, (gl_FragCoord.xy + off) * volRes).a : 0.0;
+  gl_FragColor = vec4(ewOut(col), 1.0 - smoothstep(0.25, 0.9, cl) * 0.88);   // a hard pixel edge; thin veils let the disc shine through, thick cloud hides it
 }`;
 // the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, the aureole of thin cloud in front
 // (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil)
@@ -592,8 +601,8 @@ export class Sky {
     grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.35, 'rgba(255,255,255,0.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
     gg.fillStyle = grad; gg.fillRect(0, 0, 64, 64);
     this.sunGlow.material.map = new THREE.CanvasTexture(gc);
-    // the moon (MOON, MOON_F / HALO_F): a 40 px procedural disc in moon greys with phases and a corona, both hidden / veiled by clouds
-    this.moonU = { phase: { value: 0 }, moonK: { value: 1 }, ringK: { value: 0 }, tint: { value: new THREE.Color(0.82, 0.9, 1.12) }, time: this.u.time, bright: { value: MOON.bright }, hr: { value: MOON.halo / MOON.size },
+    // the moon (MOON, MOON_F / HALO_F): a 16 x 16 pixel-art disc (moonSprite) with phases and a soft corona, both hidden / veiled by clouds
+    this.moonU = { moonMap: { value: moonSprite() }, phase: { value: 0 }, moonK: { value: 1 }, ringK: { value: 0 }, tint: { value: new THREE.Color(0.82, 0.9, 1.12) }, time: this.u.time, bright: { value: MOON.bright }, hr: { value: MOON.halo / MOON.size },
       volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn, exposure: this.u.exposure, toneInline: this.u.toneInline };
     this.moon = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: this.moonU, vertexShader: MOON_V, fragmentShader: MOON_F, fog: false, ...SKYOBJ }));
     this.moonGlow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: this.moonU, vertexShader: MOON_V, fragmentShader: HALO_F, fog: false, depthWrite: false, transparent: false, blending: THREE.AdditiveBlending }));

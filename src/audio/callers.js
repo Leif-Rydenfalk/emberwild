@@ -17,6 +17,8 @@
 // Pure parts (callerLevel, pickCallers, rayOcclusion, dangerOf, siteCaller, the registry) tested in test/callers.test.mjs.
 import { chordSpec, renderChoirSteps, seedOf } from './choir.js';
 import { blockCost } from './propagation.js';
+import { asyncRenders, requestRender } from './render.js';
+import { sites } from '../sitescan.js';
 import { BUS, BED_LIFT } from '../audio.js';
 import { loudnessNorm } from './ambience.js';
 
@@ -121,10 +123,10 @@ export function pickCallers(list, x, z, { current = [], visited = null, max = MA
 }
 
 // ---------------------------------------------------------------- the engine part
-const SCAN_S = 8, NODES = 4, CACHE = 3;
+const SCAN_S = 8, NODES = 4, CACHE = 3, CALL_FILTER = { kinds: Object.keys(CALLER_KINDS) }; let CALL_N = 0;
 export class Callers {
   constructor(A) {
-    this.A = A; this.known = new Map(); this.scan = null; this.scanAt = -99; this.voices = new Map(); this.bufs = new Map(); this.job = null;
+    this.A = A; this.key = 'callers:' + (++CALL_N); this.known = new Map(); this.scan = null; this.scanAt = -99; this.voices = new Map(); this.bufs = new Map(); this.job = null;
     this.visited = null; this.inside = new Map(); this.bloom = new Map(); this.presence = 0; this.danger = 1; this.t = 0; this.jumpI = 0; this.last = [];
   }
   all(dim = 0) { const a = [...this.known.values()]; for (const c of callers.list(dim)) a.push(c); return a; }
@@ -139,12 +141,15 @@ export class Callers {
     const A = this.A, p = game.player?.pos; if (!p || !A.ctx) return;
     const dim = game.world?.dim | 0, t = A.now();
     this.loadVisited(game);
-    if (dim === 0 && !this.scan && t - this.scanAt > SCAN_S) { this.scanAt = t; this.scan = { x: p.x, z: p.z, i: 0, got: new Map() }; }
-    if (this.scan) {
-      const S = this.scan, N = 2, R = REACH + 60, step = 2 * R / N, x0 = S.x - R + (S.i % N) * step, z0 = S.z - R + ((S.i / N) | 0) * step;
-      try { for (const s of game.gen?.st?.near?.(0, x0, z0, x0 + step, z0 + step) || []) { const c = siteCaller(s); if (c) S.got.set(c.id, c); } } catch { /* skip the tile */ }
-      if (++S.i >= N * N) { this.known = S.got; this.scan = null; }
+    // the box round you, read off the main thread (src/sitescan.js; performance owner 2026-11-29: four 580-block tiles of
+    // gen.st.near planned every structure cell in them, hundreds of ms of a frame on Leif's M1 when you travel)
+    if (dim === 0 && !sites.busy(this.key) && t - this.scanAt > SCAN_S) {
+      this.scanAt = t; const R = REACH + 60;
+      sites.scan(game, this.key, 0, p.x - R, p.z - R, p.x + R, p.z + R, CALL_FILTER, (list) => {
+        if (!list) return; const got = new Map(); for (const s of list) { const c = siteCaller(s); if (c) got.set(c.id, c); } this.known = got;
+      });
     }
+    sites.step();
     if (this.job && typeof game.idle !== 'function') this.stepJob(2);   // no idle queue (tests, reels): a little each tick
     if (++this.t % 10 === 0) this.update(game, dim);
   }
@@ -222,6 +227,13 @@ export class Callers {
     const key = c.seed + ':' + c.family, b = this.bufs.get(key);
     if (b) { this.bufs.delete(key); this.bufs.set(key, b); return b; }      // most recently used last
     if (!this.job) {
+      // the synth worker renders it in the browser (~300 ms of synthesis never touches a frame); else idle steps here
+      if (asyncRenders() && !this.noWorker) {
+        const J = this.job = { key, worker: true };
+        const done = (b) => { if (this.job === J) this.job = null; if (!b) this.noWorker = true; else { this.bufs.set(key, b); while (this.bufs.size > CACHE) this.bufs.delete(this.bufs.keys().next().value); } };
+        if (requestRender(this.A.ctx, { kind: 'choir', seed: c.seed, family: c.family }, done)) return null;
+        this.job = null;
+      }
       this.job = { key, it: renderChoirSteps(this.A.ctx, chordSpec(c.seed, c.family)) };
       if (typeof game.idle === 'function') { const step = () => { if (this.stepJob(2.5)) game.idle(step, 'audio-callers'); }; game.idle(step, 'audio-callers'); }
     }
@@ -229,7 +241,7 @@ export class Callers {
   }
   // run the render job for ms; true while there is more to do
   stepJob(ms) {
-    const J = this.job; if (!J) return false;
+    const J = this.job; if (!J || J.worker) return false;
     const t0 = performance.now();
     try {
       for (;;) {

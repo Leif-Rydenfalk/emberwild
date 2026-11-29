@@ -46,25 +46,31 @@ const feed = (a, ms, frames, workMs = 5) => { let changed = 0, t = 0; while (t <
 const AT_45 = [33.33, 16.67, 16.67];              // a GPU that holds 45 on a 60 Hz display
 const AT_30 = [33.33];                             // a hot M1: 30 fps under a 45 cap
 
-test('quality ladder (one look): never the render scale, clouds first, then effects, glow last', () => {
-  // Leif 2026-11-29: "never change resolution mid-play visibly"; the ladder only trades effect cost
-  assert.ok(LEVELS.every(l => l.scaleMul === 1 && l.vib === 0));
-  assert.deepEqual(LEVELS.map(l => l.cloudQ), [...LEVELS.map(l => l.cloudQ)].sort((a, b) => b - a));
-  assert.ok(LEVELS.findIndex(l => l.cloudQ < 2) <= LEVELS.findIndex(l => l.fx > 0), 'clouds step down before the effects tier');
-  assert.deepEqual(LEVELS.map(l => l.fx), [...LEVELS.map(l => l.fx)].sort((a, b) => a - b));
-  const t1 = LEVELS.find(l => l.fx === 1), t2 = LEVELS.at(-1);
-  assert.equal(t1.rays, 6); assert.equal(t1.bloom, true); assert.equal(t2.rays, 6); assert.equal(t2.bloom, false);
-  assert.equal(LEVELS[0].rays, 12); assert.equal(LEVELS[0].bloom, true); assert.equal(LEVELS[0].cloudQ, 2);
+test('quality ladder (one look): a single full-quality level, nothing visible ever steps down', () => {
+  // Leif 2026-11-29: "never ever sacrifice looks for performance"; no graphics settings: the ladder is one level at full quality
+  assert.equal(LEVELS.length, 1);
+  const L = LEVELS[0];
+  assert.equal(L.scaleMul, 1); assert.equal(L.vib, 0); assert.equal(L.cloudQ, 2); assert.equal(L.fx, 0); assert.equal(L.rays, 12); assert.equal(L.bloom, true);
 });
+// the controller stays generic (opts.levels) for steps that change nothing on screen; exercised on a test ladder
+const TL = [
+  { scaleMul: 1, cloudQ: 2, fx: 0, rays: 12, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudQ: 1, fx: 0, rays: 12, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudQ: 1, fx: 1, rays: 6, bloom: true, vib: 0 },
+  { scaleMul: 1, cloudQ: 1, fx: 2, rays: 6, bloom: false, vib: 0 },
+];
 test('a GPU holding the 45 cap stays at full quality (uneven 60 Hz cadence is not slowness)', () => {
   const a = new Adaptive(); a.setBudget(1000 / 45); feed(a, 60000, AT_45); assert.equal(a.level, 0); assert.equal(a.fx, 0);
 });
-test('a throttled GPU under the 45 cap steps down to the effects tier, with >= 2.5 s between effect steps', () => {
-  const a = new Adaptive(); a.setBudget(1000 / 45);
+test('a throttled GPU under the 45 cap never changes the one look; on a test ladder it steps with >= 2.5 s between effect steps', () => {
+  const one = new Adaptive(); one.setBudget(1000 / 45);
+  { let t = 0; while (t < 90000) { t += 33.33; one.push(33.33, 5); } }
+  assert.equal(one.level, 0); assert.equal(one.fx, 0);
+  const a = new Adaptive({ levels: TL }); a.setBudget(1000 / 45);
   let t = 0; const at = [];
   while (t < 90000) { t += 33.33; if (a.push(33.33, 5)) at.push([t, a.level, a.fx]); }
-  assert.equal(a.level, LEVELS.length - 1); assert.equal(a.fx, 2);
-  const fxSteps = at.filter(([, l]) => LEVELS[l].fx !== LEVELS[l - 1].fx);
+  assert.equal(a.level, TL.length - 1); assert.equal(a.fx, 2);
+  const fxSteps = at.filter(([, l]) => TL[l].fx !== TL[l - 1].fx);
   assert.equal(fxSteps.length, 2);
   assert.ok(fxSteps[1][0] - fxSteps[0][0] >= 2500, 'effect steps too close');
 });
@@ -77,18 +83,18 @@ test('CPU hitches under a cap do not lower quality', () => {
   assert.equal(b.level, 0);
 });
 test('climbs back from the effects tier with hysteresis, and backs off when the climb fails', () => {
-  const a = new Adaptive({ level: LEVELS.length - 1 }); a.setBudget(1000 / 45);
+  const a = new Adaptive({ levels: TL, level: TL.length - 1 }); a.setBudget(1000 / 45);
   const changes = []; let t = 0;
   // headroom again: smooth until the first climb
   while (!changes.length && t < 60000) for (const f of AT_45) { t += f; if (a.push(f, 5)) changes.push(t); }
-  assert.equal(a.level, LEVELS.length - 2);                // one step (bloom back on), not a jump
+  assert.equal(a.level, TL.length - 2);                // one step (bloom back on), not a jump
   assert.ok(changes[0] >= 8000, 'climbed too soon');
   // and the next climb is at least the effects hold plus the retry away
-  const b = new Adaptive({ level: LEVELS.length - 1 }); b.setBudget(1000 / 45); const bc = []; let tb = 0;
+  const b = new Adaptive({ levels: TL, level: TL.length - 1 }); b.setBudget(1000 / 45); const bc = []; let tb = 0;
   while (bc.length < 2 && tb < 60000) for (const f of AT_45) { tb += f; if (b.push(f, 5)) bc.push(tb); }
   assert.ok(bc[1] - bc[0] >= 9000, `second climb after ${bc[1] - bc[0]} ms`);   // effects hold 2.5 s (was 4) + retry
   // bloom on does not hold: drop back, and the next try waits twice as long
-  feed(a, 6000, AT_30); assert.equal(a.level, LEVELS.length - 1); assert.equal(a.failedUp, 1); assert.equal(a.retry, 16000);
+  feed(a, 6000, AT_30); assert.equal(a.level, TL.length - 1); assert.equal(a.failedUp, 1); assert.equal(a.retry, 16000);
   const before = a.changes; feed(a, 15000, AT_45); assert.equal(a.changes, before, 'oscillated');
 });
 test('changing the budget restarts the judging window', () => {

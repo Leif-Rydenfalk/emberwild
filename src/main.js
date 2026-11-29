@@ -714,7 +714,15 @@ class Game {
   tick() {
     const p = this.player, w = this.world;
     this.ticks++;
-    if (p.frozen) {
+    // tick:other in the perf samples was the untimed paths below (the frozen wait, the shader warm-up on arrival, the
+    // title screen, the void hold): each now has its own 'main.<name>' bucket (performance owner 2026-11-29)
+    if (p.frozen) { this.tickFrozen(p, w); return; }
+    if (this.ui.screen?.titleScreen) { const t0 = performance.now(); w.update(p.pos.x, p.pos.z); this.tb('title', t0); return; }   // the world waits behind the name
+    this.tickPlay(p, w);
+  }
+  tickFrozen(p, w) {
+    let tq = performance.now();
+    {
       // wait for the 5x5 chunks around the player, then let go; the rest keeps streaming in while you play
       const cx = Math.floor(p.pos.x / 16), cz = Math.floor(p.pos.z / 16);
       let have = 0;
@@ -723,19 +731,21 @@ class Game {
       if (!behind) this.boot('', (have + (w.loadedAt(p.pos.x, p.pos.z, p.pos.y) ? 1 : 0)) / 10);
       // the ground under you and the ring around it is enough; the rest streams in while you move
       if (have >= 9 && w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
-        if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } }   // first-use shader stalls happen here, not in play
-        p.frozen = false; bootMark('playable'); this.boot('', 1, true); this.onArrive();
+        tq = this.tb('frozen', tq);
+        if (!this._warmed) { this._warmed = true; try { warmShaders(this); } catch (e) { console.warn('EW-warmup', e); } tq = this.tb('warmup', tq); }   // first-use shader stalls happen here, not in play
+        p.frozen = false; bootMark('playable'); this.boot('', 1, true); this.onArrive(); tq = this.tb('arrive', tq);
       }
       w.update(p.pos.x, p.pos.z);
-      return;
+      this.tb('frozen', tq);
     }
-    if (this.ui.screen?.titleScreen) { w.update(p.pos.x, p.pos.z); return; }   // the world waits behind the name
+  }
+  tickPlay(p, w) {
     // hard guarantee (Leif 2026-11-29): never walk, fall or fly into ground that is not there yet. When the section
     // around the player has not landed for 0.4 s (streaming fell behind), hold them in place behind the loading veil
     // until the ring around them is in (the frozen path above lets go again, as at world start)
     if (p.mode !== 'spectator' && !w.loadedAt(p.pos.x, p.pos.z, p.pos.y)) {
       const now = performance.now(); this._voidT ||= now;
-      if (now - this._voidT > 400) { this._voidT = 0; p.frozen = true; p.vel.set(0, 0, 0); this.stats_voidHolds = (this.stats_voidHolds || 0) + 1; w.update(p.pos.x, p.pos.z); return; }
+      if (now - this._voidT > 400) { this._voidT = 0; p.frozen = true; p.vel.set(0, 0, 0); this.stats_voidHolds = (this.stats_voidHolds || 0) + 1; w.update(p.pos.x, p.pos.z); this.tb('voidHold', now); return; }
     } else this._voidT = 0;
     this.time = (this.time + 1) % 24000;
     let tq = performance.now();
@@ -786,6 +796,7 @@ class Game {
     const mood = w.dim === 1 ? 'ember' : w.dim === 2 ? 'void' : p.pos.y < 90 && !w.skyExposed(p.pos.x, p.pos.y + 1.6, p.pos.z) ? 'cave' : this.daylight > 0.5 ? 'day' : 'night';
     // music is off until it is good enough (Leif 2026-11-26: "the music just ruins the experience")
     if (this.musicEnabled) this.audio.tickMusic(0.05, mood);
+    this.tb('music', tq);
   }
 
   render(dt, alpha) {

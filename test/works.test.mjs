@@ -154,3 +154,34 @@ test('noticing works and the kingdom hooks: standing by a station opens its page
   const { TRADES } = await import('../src/trades.js'); await new Promise(r => setTimeout(r, 20));
   assert.ok(TRADES.toolsmith[0].some(o => o.take === 'book_of_works'), 'smiths sell the book');
 });
+
+test('placePower: any build by how it looks and what it is made of; art adds with no combinations; the bed and the home base', async () => {
+  const PL = await import('../src/works/place.js');
+  const pp = (w, extra = null, at = K0) => PL.placeScan((a, b, c) => w.get(a, b, c), ...at, 6, extra);
+  const bare = pp(ground()); assert.equal(bare.power, 0, 'a bare spot in the open: classic'); assert.equal(bare.built, 0, 'the ground never counts');
+  const room = (wall, deco = []) => { const w = ground(); for (let dx = -3; dx <= 3; dx++) for (let dz = -3; dz <= 3; dz++) for (let dy = 0; dy <= 3; dy++) if (Math.max(Math.abs(dx), Math.abs(dz)) === 3 || dy === 3) w.set(K0[0] + dx, K0[1] + dy, K0[2] + dz, B[wall]); deco.forEach(([dx, dy, dz, n]) => w.set(K0[0] + dx, K0[1] + dy, K0[2] + dz, B[n])); return w; };
+  const plain = pp(room('oak_planks')), marble = pp(room('marble')), gold = pp(room('gold_block'));
+  assert.ok(plain.power > 0 && marble.power > plain.power && gold.power > marble.power, `wood ${plain.power} < marble ${marble.power} < gold ${gold.power}`);
+  // art: every piece adds, the same piece less each time, many kinds more than one kind
+  const art = n => room('oak_planks', n.map((nm, i) => [-2 + (i % 5), 1 + Math.floor(i / 5), -2, nm]));
+  const p1 = pp(art(['painting_vale_x'])).art, p4 = pp(art(['painting_vale_x', 'painting_vale_x', 'painting_vale_x', 'painting_vale_x'])).art, mix = pp(art(['painting_vale_x', 'painting_king_x', 'banner_crimson_x', 'flower_pot'])).art;
+  assert.ok(p1 > 0 && p4 > p1 && p4 < 4 * p1, `diminishing: ${p1} ${p4}`); assert.ok(mix > p4, `variety: ${mix} > ${p4}`);
+  // wealth in the chests and monsters kept near; experience amplifies a real build only
+  const rich = pp(room('oak_planks'), { chests: [{ id: B.skycrystal, n: 64 }] }); assert.ok(rich.wealth > plain.wealth);
+  const dark = pp(room('oak_planks'), { monsters: 4 }); assert.ok(dark.dark > 0 && dark.polarity < plain.polarity);
+  assert.ok(pp(room('oak_planks'), { xp: 1 }).power > plain.power); assert.equal(pp(ground(), { xp: 1 }).power, 0, 'experience alone builds nothing');
+  // the nightly boon: nothing in a bare room, more in a rich one, bounded
+  assert.deepEqual(PL.restedOf({ power: 0.05 }), []); assert.ok(PL.restedOf(gold).length >= 2);
+  for (const [, l] of PL.restedOf({ power: 1 })) assert.ok(l <= 1);
+  // the home base: the richest bed you sleep in
+  const w = room('gold_block', [[0, 0, 0, 'bed']]), g = gameWith(w); g.player.spawn = { bed: [...K0] }; g.player.fx = { got: [], add(e, l, t) { this.got.push(e); } };
+  const r = W.onSleep(g); assert.ok(r.power > 0.3 && g.player.fx.got.includes('absorption'));
+  assert.deepEqual([W.homeBase(g).x, W.homeBase(g).y], [K0[0], K0[1]]);
+  W.noteBase(g.player, 0, [100, 64, 100], { wealth: 0, power: 0.05 }); assert.equal(W.homeBase(g).x, K0[0], 'a poor bed elsewhere is not the seat');
+  assert.equal(SERVICES.placePower, W.placePower); assert.equal(SERVICES.homeBase, W.homeBase);
+  // a decorated forge room: Leif's chimney round the fireplace with furnaces beside it
+  const fw = ground(); fw.set(...K0, B.kiln); fw.set(K0[0] + 2, K0[1], K0[2], B.campfire); for (let dy = 1; dy <= 6; dy++) for (const [a, b] of [[1, 0], [3, 0], [2, 1], [2, -1]]) fw.set(K0[0] + a, K0[1] + dy, K0[2] + b, B.bricks);
+  const FG = await import('../src/magic/forge.js');
+  const f0 = FG.forgeOf((a, b, c) => fw.get(a, b, c), ...K0); assert.ok(f0.tier >= 1 && f0.s.chimney >= 5, 'the chimney round the fire beside it counts: ' + JSON.stringify([f0.S, f0.s.chimney]));
+  const f1 = FG.forgeOf((a, b, c) => fw.get(a, b, c), ...K0, null, { power: 0.6, polarity: 0 }); assert.ok(f1.S > f0.S, 'decoration makes the furnace stronger');
+});

@@ -48,7 +48,7 @@ test('civ: famine kills the weak and the place grieves', () => {
 });
 
 test('war: warlords rise with names, muster, march, besiege and sack; refugees flee; threat felt', () => {
-  const W = createWorld(99, { radius: 8000 });
+  const W = createWorld(99, { radius: 8000, awake: true });
   const seen = {};
   for (let h = 0; h < 24 * 30; h++) { worldHour(W, { power: 0.2 }); for (const e of W.ev) seen[e.t] = (seen[e.t] || 0) + 1; }
   assert.ok(W.lords.length >= 3, 'lords risen: ' + W.lords.length);
@@ -61,7 +61,7 @@ test('war: warlords rise with names, muster, march, besiege and sack; refugees f
 });
 
 test('war: evil escalates with time, your power and realm', () => {
-  const W = { hour: 24 * 10 };
+  const W = { hour: 24 * 10, awakeAt: 0 };      // the days of the dark count from its waking (src/realm/home.js gate)
   const a = hostCap(evilLevel(W, { power: 0 }, 4000)), b = hostCap(evilLevel(W, { power: 0.5, pledged: 12 }, 4000));
   W.hour = 24 * 100; const c = hostCap(evilLevel(W, { power: 0 }, 4000));
   assert.ok(b > a * 2 && c > a * 2, `${a} ${b} ${c}`);
@@ -83,7 +83,7 @@ test('law: words become terms; a law lifts a settlement priority by authority an
   assert.ok(t.terms.light && t.terms.defence && t.terms.levy, JSON.stringify(t.terms));
   assert.ok(t.verbs.some(v => v.verb === 'walls') && t.verbs.some(v => v.verb === 'levy' && v.n === 200) && t.verbs.some(v => v.verb === 'march'));
   assert.equal(t.to, 7);
-  const W = createWorld(3, { radius: 3000 });
+  const W = createWorld(3, { radius: 3000, awake: true });
   const i = 2; const before = W.S.pri[i * NP + P.light];
   deliverLaw(W, i, { terms: { light: 1 }, a: 0.8 }, 0.9);
   const after = W.S.pri[i * NP + P.light];
@@ -93,7 +93,7 @@ test('law: words become terms; a law lifts a settlement priority by authority an
 });
 
 test('work queue: jobs taken by willingness; a levy raises a regiment of your realm; tribute walks to you', () => {
-  const W = createWorld(11, { radius: 3000 });
+  const W = createWorld(11, { radius: 3000, awake: true });
   const i = [...Array(W.S.n).keys()].find(k => W.S.adult[k] > 40 && W.S.owner[k] < 0);
   W.S.emerald[i] = 400;
   const keen = postJob(W, { verb: 'levy', i, n: 30, a: 0.8 }), trib = postJob(W, { verb: 'tribute', i, a: 0.8 });
@@ -102,14 +102,14 @@ test('work queue: jobs taken by willingness; a levy raises a regiment of your re
   assert.equal(keen.state, 'done'); assert.equal(trib.state, 'done');
   let mine = 0; for (let a = 0; a < W.A.n; a++) if (W.A.alive[a] && W.A.owner[a] === REALM) mine += W.A.count[a];
   assert.ok(mine >= 1, 'realm soldiers ' + mine);
-  const W2 = createWorld(11, { radius: 3000 });
+  const W2 = createWorld(11, { radius: 3000, awake: true });
   const cold = postJob(W2, { verb: 'walls', i, a: 0 });
   for (let h = 0; h < 24 * 4; h++) worldHour(W2, { willing: () => 0.0 });
   assert.equal(cold.state, 'refused', 'nobody takes up an order from a stranger');
 });
 
 test('beacons: lit far from hosts they ward; ten lit and a million wizards banish evil', () => {
-  const W = createWorld(21, { radius: 4000 });
+  const W = createWorld(21, { radius: 4000, awake: true });
   run(W, 24 * 8, { power: 0.3 });
   const b = W.beacons[0];
   for (let a = 0; a < W.A.n; a++) if (W.A.alive[a] && Math.hypot(W.A.x[a] - b.x, W.A.z[a] - b.z) < BEACON.clearR) W.A.kill(a);
@@ -123,7 +123,7 @@ test('beacons: lit far from hosts they ward; ten lit and a million wizards banis
 });
 
 test('save/load: the world comes back the same and runs on the same', () => {
-  const W = createWorld(55, { radius: 5000 });
+  const W = createWorld(55, { radius: 5000, awake: true });
   run(W, 24 * 6, { power: 0.1 });
   deliverLaw(W, 3, { terms: { farm: 1 }, a: 0.5 }, 0.8);
   const o = JSON.parse(JSON.stringify(saveWorld(W)));
@@ -135,7 +135,7 @@ test('save/load: the world comes back the same and runs on the same', () => {
 });
 
 test('register: a generated settlement joins the one model (the Deep: evil, deep, its own roads)', () => {
-  const W = createWorld(8, { radius: 3000 });
+  const W = createWorld(8, { radius: 3000, awake: true });
   const n = W.S.n;
   const i = registerSettlement(W, { x: 50000, z: 50000, y: -2000, kind: 'city', faction: 'evil', deep: true, pop: 800 });
   assert.equal(i, n); assert.ok(W.S.flags[i] & FLAG.evil && W.S.flags[i] & FLAG.deep);
@@ -166,7 +166,7 @@ test('sigil: more levels and power, more authority', () => {
 });
 
 test('scale: thousands of settlements and their war, a few ms an hour', () => {
-  const W = createWorld(1234);
+  const W = createWorld(1234, { awake: true });
   run(W, 24 * 3, { power: 0.2 });
   const t0 = performance.now(); run(W, 48, { power: 0.2 }); const ms = (performance.now() - t0) / 48;
   assert.ok(ms < 25, 'ms per world hour: ' + ms.toFixed(2) + ' (' + W.S.n + ' settlements)');
@@ -176,7 +176,7 @@ test('scale: thousands of settlements and their war, a few ms an hour', () => {
 
 test('places of power: identity by seed, strength from the simulation (a burned castle is easier)', async () => {
   const { identity, strength, defenders, isSignificant } = await import('../src/realm/places.js');
-  const W = createWorld(31, { radius: 5000 });
+  const W = createWorld(31, { radius: 5000, awake: true });
   const i = [...Array(W.S.n).keys()].find(k => W.S.kind[k] === KIND.castle);
   assert.ok(isSignificant(W, i));
   const a = identity(W, i), b = identity(W, i);

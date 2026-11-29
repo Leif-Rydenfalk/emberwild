@@ -53,7 +53,10 @@ test('scan flags modelled stacks and the instance list picks them up', async () 
   assert.equal(flag(3, 3) & 16, 16, 'a mushroom is modelled'); assert.equal(flag(3, 3) & 15, 1);
   assert.equal(flag(5, 5) & 16, 16, 'tall grass is modelled (3D blades)'); assert.equal(flag(5, 5) & 15, 1);
   assert.equal(flag(7, 7) & 15, 2, 'the reed stack keeps its count'); assert.equal(flag(7, 7) & 16, 16);
-  gf.models.rebuild(gf);
+  // the one look draws no 3D plant models (TIERS modelR 0; Leif 2026-11-29: "I love the stylized pixelated foliage ... I don't
+  // like the 3D stuff"); the builder stays and is checked with an explicit radius
+  gf.models.rebuild(gf); assert.equal(gf.models.R, 0); assert.equal(gf.models.n, 0, 'no 3D models in the one look');
+  gf.models.setRadius(16); gf.models.rebuild(gf);
   assert.equal(gf.models.n, 3, 'three modelled plants in range');
   const fams = [gf.models.a1[0], gf.models.a1[4], gf.models.a1[8]].sort(); assert.deepEqual(fams, [FAM.mushroom, FAM.reed, FAM.tuft]);
   assert.ok(gf.cover.instances > 0 && gf.cover.instances === (2 * TIERS.full.coverR) ** 2 * 4);

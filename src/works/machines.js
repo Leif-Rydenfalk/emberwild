@@ -34,6 +34,7 @@ export const PROFILES = {
       smithy: [0.18, 1],
       station: [0.15, 1.2],
       shelf: [0.15, 6, s => s.shelf + 0.5 * s.tool],  // a library-forge; tool racks count half again
+      deco: [0.4, 0.35, s => s.deco || 0],            // what the place looks like and is made of (src/works/place.js placePower)
     },
     place: 0.75, scale: 2,
     labels: [[0, 'Kiln'], [0, 'Hot kiln'], [0.25, 'Forge'], [0.48, 'Great furnace'], [0.7, 'Legend forge']],
@@ -41,7 +42,7 @@ export const PROFILES = {
   },
   enchant: {
     // ring: the classic ring's own shelves (shelves.js enchantPower), set on s by the caller
-    need: s => (s.extraBook || 0) > 0.5 || s.crystal + s.relic + s.potion > 0 || s.holy + s.dark >= 2,
+    need: s => (s.extraBook || 0) > 0.5 || s.crystal + s.relic + s.potion > 0 || s.holy + s.dark >= 2 || (s.deco || 0) >= 0.3,
     first: 'extraBook',
     terms: {
       extraBook: [0.5, 14, s => s.extraBook || 0],    // shelves beyond the classic ring
@@ -50,6 +51,7 @@ export const PROFILES = {
       encl: [0.2, 0.5],
       wall: [0.12, 40],
       magic: [0.2, 30, s => s.magic || 0],            // enchanted books and gear kept near (shelves.js magicNear)
+      deco: [0.4, 0.35, s => s.deco || 0],            // a marble library, art, wealth (placePower)
     },
     place: 0.6, scale: 1.6,
     labels: [[0, 'Enchanting Table'], [0, 'Study'], [0.3, 'Library'], [0.46, 'Great library'], [0.75, 'Arcane hall']],
@@ -66,6 +68,7 @@ export const PROFILES = {
       heat: [0.12, 1.5],
       encl: [0.15, 0.5],
       candle: [0.12, 4, s => s.holy + s.dark],
+      deco: [0.3, 0.35, s => s.deco || 0],
     },
     place: 0.45, scale: 1.4,
     labels: [[0, 'Brewing Stand'], [0, 'Still room'], [0.28, 'Brewery'], [0.42, 'Brewing hall'], [0.72, "Alchemist's hall"]],
@@ -81,6 +84,7 @@ export const PROFILES = {
       sail: [0.35, 8, s => windOf(s) > 0.05 ? s.sail : 0],
       wall: [0.15, 25],                               // the mill house and its frame
       smithy: [0.06, 1],                              // gears (a grindstone)
+      deco: [0.1, 0.4, s => s.deco || 0],
     },
     place: 0.15, scale: 1.3,
     labels: [[0, 'Millstone'], [0, 'Quern'], [0.3, 'Mill'], [0.55, 'Great mill']],

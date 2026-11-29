@@ -18,7 +18,7 @@
 //   saveWorld(W) -> plain JSON; loadWorld(o) -> W (null when the save is from another model version).
 // Pure: no DOM, no world; the hour of 2-5k settlements and a million soldiers is a few milliseconds.
 import { MODEL_VERSION, generate, Settlements, Roads, Caravans, Grid, KIND, FLAG, seedPeople, connect, nearest, GEN } from './model.js';
-import { tickCiv } from './civ.js';
+import { tickCiv, civTail } from './civ.js';
 import { initWar, tickWar, REALM } from './war.js';
 import { Regiments } from './armies.js';
 import { makeBeacons, tickBeacons, wards, wardAt, wizardsOf } from './beacons.js';
@@ -27,10 +27,11 @@ import { rngOf } from '../lore/fragments.js';
 import { makeWarlord } from './warlords.js';
 
 export const WORLD_VERSION = 1;
-export function createWorld(seed, { spawn = { x: 0, z: 0 }, radius, sites } = {}) {
+export function createWorld(seed, { spawn = { x: 0, z: 0 }, radius, sites, awake = false } = {}) {
   const { S, R } = generate(seed, { spawn, radius, sites });
   const W = { v: WORLD_VERSION, mv: MODEL_VERSION, seed: seed | 0, spawn, hour: 0, S, R, C: new Caravans(), G: null, ev: [], laws: {}, jobs: [], posts: [], scouts: [], banished: false };
   initWar(W, seed, spawn);
+  if (awake) W.awakeAt = 0;                 // tests and dev: the dark awake from the first hour (as before the gate)
   W.beacons = makeBeacons(seed, spawn);
   W.G = Grid.of(S);
   W.wardAt = (x, z) => wardAt(W, x, z);
@@ -41,14 +42,17 @@ export function worldHour(W, ctx = {}) {
   for (let k = 0; k < ph; k++) worldPhase(W, ctx, k);
   return W.ev;
 }
-// one hour in phases (the live glue runs one phase a game tick): civ in slices, then the war, then the rest
-export const CIV_SLICE = 800;
-export const hourPhases = W => Math.max(1, Math.ceil(W.S.n / CIV_SLICE)) + 2;
+// one hour in phases (the live glue runs one phase a game tick): civ in slices, the daughters and caravans, then the
+// war, then the rest. Same order and results as one whole hour; performance owner 2026-11-29: slices of 250 (was 800)
+// and the whole-world daughters/caravans pass on its own phase keep each tick's share near 1-2 ms on an M1
+export const CIV_SLICE = 250;
+export const hourPhases = W => Math.max(1, Math.ceil(W.S.n / CIV_SLICE)) + 3;
 export function worldPhase(W, ctx, k) {
   const nc = Math.max(1, Math.ceil(W.S.n / CIV_SLICE));
   if (k === 0) { W.ev.length = 0; W.hour++; ctx.wards = wards(W); }
-  if (k < nc) { tickCiv(W, 1, k * CIV_SLICE, k === nc - 1 ? Infinity : (k + 1) * CIV_SLICE); return false; }
-  if (k === nc) { tickWar(W, 1, ctx); return false; }
+  if (k < nc) { tickCiv(W, 1, k * CIV_SLICE, k === nc - 1 ? Infinity : (k + 1) * CIV_SLICE, false); return false; }
+  if (k === nc) { civTail(W, 1); return false; }
+  if (k === nc + 1) { tickWar(W, 1, ctx); return false; }
   tickJobs(W, 1, ctx);
   tickPosts(W, 1, ctx);
   ctx.wizards = wizardsOf(W, ctx.pledgedSet);
@@ -89,6 +93,17 @@ export function registerSettlement(W, o) {
   return i;
 }
 export function rebuildGrid(W) { W.G = Grid.of(W.S); }
+// a save from before the gate (round 1: warlords rose on day five whatever you did): the dark goes back to sleep. Its
+// lords and hosts are gone (they rise again, in order, once your village has 50), their seats are empty, what they
+// held is free; the settlements, roads, laws and your standing are kept.
+export function latent(W) {
+  const S = W.S, A = W.A;
+  for (const l of W.lords) if (l.sid >= 0 && l.sid < S.n) S.alive[l.sid] = 0;
+  for (let a = 0; a < A.n; a++) if (A.alive[a] && A.owner[a] >= 0) A.kill(a);
+  for (let i = 0; i < S.n; i++) if (S.owner[i] >= 0) S.owner[i] = -1;
+  W.lords = []; W.awakeAt = null; W.nextLordAt = 0;
+  return W;
+}
 
 // ---------- what the kingdom is ----------
 export function realmTotals(W, pledgedSet) {
@@ -104,7 +119,7 @@ export function saveWorld(W) {
     v: WORLD_VERSION, mv: MODEL_VERSION, seed: W.seed, spawn: W.spawn, hour: W.hour,
     S: W.S.save(), R: W.R.save(), C: W.C.save(), A: W.A.save(),
     lords: W.lords.map(l => ({ id: l.id, seat: { x: l.seat.x, z: l.seat.z, site: l.seat.site || null }, risen: l.risen, fallen: l.fallen, banished: l.banished, fell: l.fell, wrath: l.wrath, deeds: l.deeds, muster: Math.round(l.muster), war: l.war, rest: l.rest, won: l.won, lost: l.lost, sid: l.sid, lieutenants: l.lieutenants.map(x => x.alive) })),
-    nextLordAt: W.nextLordAt, beacons: W.beacons, banished: W.banished,
+    nextLordAt: W.nextLordAt, awakeAt: W.awakeAt ?? null, beacons: W.beacons, banished: W.banished,
     laws: W.laws, jobs: W.jobs, posts: W.posts, scouts: W.scouts, nextJob: W.nextJob || 0, nextCaravan: W.nextCaravan || 0,
   };
 }
@@ -115,12 +130,14 @@ export function loadWorld(o) {
   initWar(W, W.seed, W.spawn);
   W.A = Regiments.load(o.A);
   W.nextLordAt = o.nextLordAt ?? W.nextLordAt;
+  W.awakeAt = o.awakeAt === undefined ? 'migrate' : o.awakeAt;
   // the warlords are regenerated from the seed; their live state comes from the save
   return finishLoad(W, o);
 }
 function finishLoad(W, o) {
   W.lords = (o.lords || []).map(s => { const l = makeWarlord(W.seed, s.id, W.spawn); if (s.seat) Object.assign(l.seat, s.seat); Object.assign(l, { risen: s.risen, fallen: s.fallen, banished: s.banished, fell: s.fell, wrath: s.wrath || 0, deeds: s.deeds || [], muster: s.muster || 0, war: s.war || null, rest: s.rest || 0, won: s.won || 0, lost: s.lost || 0, sid: s.sid }); (s.lieutenants || []).forEach((a, k) => { if (l.lieutenants[k]) l.lieutenants[k].alive = a; }); return l; });
   W.beacons = Array.isArray(o.beacons) && o.beacons.length ? o.beacons : makeBeacons(W.seed, W.spawn);
+  if (W.awakeAt === 'migrate') latent(W);
   W.G = Grid.of(W.S);
   W.wardAt = (x, z) => wardAt(W, x, z);
   return W;

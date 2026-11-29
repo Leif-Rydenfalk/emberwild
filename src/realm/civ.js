@@ -46,7 +46,8 @@ const cl = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 // one hour (dtH hours, coarse steps allowed) for every settlement. W: { S, R, C, hour, ev[] }
 // (i0, i1: a slice of the settlements, so the live glue can spread one hour over several game ticks; the last
 // slice, i1 >= S.n, also runs the daughters and the caravans)
-export function tickCiv(W, dtH = 1, i0 = 0, i1 = Infinity) {
+// tail = false: the last slice leaves the daughters and caravans to civTail (the live glue runs them as a phase of their own)
+export function tickCiv(W, dtH = 1, i0 = 0, i1 = Infinity, tail = true) {
   const S = W.S, n = Math.min(S.n, i1), ev = W.ev || (W.ev = []), pri = S.pri;
   for (let i = i0; i < n; i++) {
     if (!S.alive[i]) continue;
@@ -127,8 +128,9 @@ export function tickCiv(W, dtH = 1, i0 = 0, i1 = Infinity) {
       const k = S.kind[i] === KIND.town ? KIND.city : S.kind[i] + 1; S.kind[i] = k; ev.push({ t: 'grown', i, kind: k });
     }
   }
-  if (i1 >= S.n) { daughters(W, dtH); caravans(W, dtH); }
+  if (tail && i1 >= S.n) civTail(W, dtH);
 }
+export function civTail(W, dtH = 1) { daughters(W, dtH); caravans(W, dtH); }
 export const landOf = (S, i) => CIV.land[0] + (CIV.land[1] - CIV.land[0]) * (((S.seed[i] >>> 8) & 255) / 255) * (S.kind[i] >= 3 ? 1.5 : 1);
 // the weak die first: elders, children, then grown-ups
 export function takeWeak(S, i, n) {

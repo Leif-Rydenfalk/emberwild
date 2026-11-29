@@ -84,7 +84,7 @@ export const TERM_ICON = {
   chimney: ['bricks', 'Chimney'], bellows: ['bellows', 'Bellows'], smithy: ['anvil', 'Anvils'], station: ['kiln', 'More kilns'], shelf: ['weapon_rack', 'Shelves & racks'],
   extraBook: ['bookshelf', 'More shelves'], special: ['crystal_shelf', 'Crystal & relic shelves'], candle: ['candle', 'Candles & skulls'], magic: ['enchanted_book', 'Enchanted things near'],
   cauldron: ['cauldron', 'Cauldrons'], potion: ['potion_shelf', 'Potion shelves'], book: ['bookshelf', 'Books'], water: ['water_bucket', 'Water'],
-  flow: ['water_bucket', 'Running water'], wind: ['white_wool', 'Wind & height'], sail: ['white_wool', 'Sails'], place: ['beacon', 'A place of power'],
+  deco: ['gold_block', 'Decoration & wealth'], flow: ['water_bucket', 'Running water'], wind: ['white_wool', 'Wind & height'], sail: ['white_wool', 'Sails'], place: ['beacon', 'A place of power'],
 };
 export const STATION_OF = { forge: 'kiln', enchant: 'arcane_table', brew: 'brewing_stand', mill: 'millstone' };
 export const WORK_NAME = { forge: 'Forges', enchant: 'Enchanting halls', brew: 'Brewing halls', mill: 'Mills' };

@@ -27,7 +27,8 @@ import { rngOf } from '../lore/fragments.js';
 export const REALM = -2;            // owner of the player's regiments
 export const WAR = {
   lords: 24,                        // warlords a world holds (they rise one by one)
-  firstH: 120,                      // the first rises on the fifth day (it starts quiet)
+  firstH: 120,                      // the first rises on the fifth day after the dark wakes (awaken; it starts quiet)
+  awakeLagH: 48,                    // the dark wakes with your 50th villager (src/realm/home.js); the first rises two days later
   gapH: 120,                        // then about one every five days, sooner as evil deepens
   capBase: 300, capMax: 160000,     // a host's ceiling: capBase * (1 + level)^3 (one warlord)
   muster: 0.02,                     // share of the ceiling mustered per hour at full strength
@@ -44,7 +45,7 @@ const cl = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 
 // how deep the dark is: days, your power and realm, the lord's distance from the world's heart
 export function evilLevel(W, ctx = {}, dist = 4000) {
-  const days = (W.hour || 0) / 24;
+  const days = W.awakeAt == null ? 0 : Math.max(0, (W.hour || 0) - W.awakeAt) / 24;
   return days / 40 + 3 * (ctx.power || 0) + Math.min(3, (ctx.pledged || 0) / 12) + dist / 8000;
 }
 export const hostCap = (L) => Math.min(WAR.capMax, WAR.capBase * (1 + L) ** 3);
@@ -52,6 +53,16 @@ export const hostCap = (L) => Math.min(WAR.capMax, WAR.capBase * (1 + L) ** 3);
 export function initWar(W, seed, spawn = { x: 0, z: 0 }) {
   W.seed = seed | 0; W.spawn = spawn;
   W.lords = []; W.A = new Regiments(512); W.nextLordAt = WAR.firstH;
+  if (W.awakeAt === undefined) W.awakeAt = null;
+}
+// Leif 2026-11-29: "The warlords should start once I have my first 50 villagers in my own village I control / 50
+// workers. Not before, because you need to be able to be unbothered and play the game of Minecraft normally first."
+// Until then the dark is latent (W.awakeAt null): no warlord rises, no host musters, evilLevel's days stand still.
+export function awaken(W, hour = W.hour, lag = WAR.awakeLagH) {
+  if (W.awakeAt != null) return false;
+  W.awakeAt = hour | 0; W.nextLordAt = Math.max(W.lords.length ? W.nextLordAt : 0, W.awakeAt + lag);
+  W.ev.push({ t: 'awake', hour: W.awakeAt });
+  return true;
 }
 // troop mix of a faction as [unit kind, weight]
 function troopMix(faction) {
@@ -80,7 +91,7 @@ export function tickWar(W, dtH = 1, ctx = {}) {
   const S = W.S, A = W.A, ev = W.ev, G = W.G || (W.G = Grid.of(S));
   // ---- rising
   const L0 = evilLevel(W, ctx, 4000);
-  if (!W.banished && W.hour >= W.nextLordAt && W.lords.length < WAR.lords) { rise(W, ctx); W.nextLordAt = W.hour + Math.max(24, WAR.gapH / (1 + 0.5 * L0)); }
+  if (W.awakeAt != null && !W.banished && W.hour >= W.nextLordAt && W.lords.length < WAR.lords) { rise(W, ctx); W.nextLordAt = W.hour + Math.max(24, WAR.gapH / (1 + 0.5 * L0)); }
   // ---- the regiments move, hunger and the wards
   const home = new Float64Array(Math.max(2, W.lords.length * 2));
   W.lords.forEach((l, k) => { home[k * 2] = l.seat.x; home[k * 2 + 1] = l.seat.z; });

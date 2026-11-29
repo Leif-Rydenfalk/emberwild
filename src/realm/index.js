@@ -25,11 +25,12 @@ import { FLAG, KIND, KIND_NAMES, nameOfSettlement, nearest, GEN } from './model.
 import { HOOK, standing, willing, deed, tickStanding, reviewPledges, pledges, saveStanding, loadStanding, resetStanding, bucket, pkeyOf, kingdomOf } from './standing.js';
 import { baseline } from '../magic/power.js';
 import { lordAlive } from './war.js';
+import { tickHome, resetHome, HS, baseOf, fameNow, attraction, homeRec, xpEarned } from './home.js';
 
 export const REALM_LIVE = { SAVE_EVERY: 2400, hourTicks: 1000, CATCHUP: 72, linkEvery: 40, refineR: 1400, refineEvery: 30, pledgeEvery: 1200, quiet: new Set(['depart', 'caravan', 'born', 'built']) };
 import { R, onRealm, emitRealm, pledgedSet, nameOf } from './state.js';
 export { R, onRealm, pledgedSet, nameOf };
-export function resetRealm() { R.snap = null; R.snapAt = 0; R.dirty = false; R.refined = null; R.W = null; R.saved = null; R.phase = 0; R.base = null; R.links = new Map(); R.ctx = {}; R.lastPledge = 0; R.ready = false; R.seed = null; resetStanding(); }
+export function resetRealm() { R.snap = null; R.snapAt = 0; R.dirty = false; R.refined = null; R.W = null; R.saved = null; R.phase = 0; R.base = null; R.links = new Map(); R.ctx = {}; R.lastPledge = 0; R.ready = false; R.seed = null; resetStanding(); resetHome(); }
 
 // ---------- the model bound to standing ----------
 function bind(W) {
@@ -41,7 +42,9 @@ function bind(W) {
 }
 function makeCtx(g) {
   const p = g.player, W = R.W, ps = pledgedSet(g);
-  const home = g.meta?.homes?.[0] ? { x: g.meta.homes[0][0] ?? g.meta.homes[0].x, z: g.meta.homes[0][2] ?? g.meta.homes[0].z } : null;
+  // the kingdom grows from your home base (src/realm/home.js: the works package's homeBase, else your bed), not a button
+  const hb = HS.base || baseOf(g);
+  const home = hb ? { x: hb.x, z: hb.z } : g.meta?.homes?.[0] ? { x: g.meta.homes[0][0] ?? g.meta.homes[0].x, z: g.meta.homes[0][2] ?? g.meta.homes[0].z } : null;
   Object.assign(R.ctx, {
     power: baseline(p), pledgedSet: ps, pledged: ps.size,
     willing: (i, order) => willing(g, 's:' + i, order),
@@ -192,6 +195,7 @@ function onHour(g) {
 
 function daily(g) {
   const W = R.W; if (!W) return;
+  ownVillagePledge(g, W);
   const changed = reviewPledges(g, pkeyOf(g), sid => { const i = +sid; return W.S.alive[i] ? Math.round(W.S.pop(i)) : 0; });
   const key = pkeyOf(g);
   for (const [kind, sid] of changed) {
@@ -210,6 +214,16 @@ function daily(g) {
   }
 }
 
+// your own village (src/realm/home.js) is yours from the start: pledged in the model, never unpledged by a review
+function ownVillagePledge(g, W) {
+  const B = bucket(g); B.own = null;
+  for (const sid of HS.sids) {
+    const i = R.links.get(String(sid)); if (i === undefined) continue;
+    const fs = g.folk?.state?.settlements?.[sid]; if (!fs?.vx?.home) continue;
+    B.own = String(i); if (!B.pledged[B.own]) B.pledged[B.own] = g.ticks || 1;
+    break;
+  }
+}
 // ---------- the system ----------
 export const realmSystem = system({
   name: 'world_sim',
@@ -224,17 +238,17 @@ export const realmSystem = system({
     // after a long absence (or a sleep) the model catches up coarsely; then one phase a tick
     let behind = gameHour(g) + R.base - W.hour;
     if (behind > REALM_LIVE.CATCHUP) { R.base -= behind - REALM_LIVE.CATCHUP; behind = REALM_LIVE.CATCHUP; }
-    if (behind > 1 && R.phase === 0) {
-      // a sleep's worth at once (bounded): whole hours, events for rumour only
-      const ctx = makeCtx(g), n = Math.min(behind - 1, 6);
-      for (let h = 0; h < n; h++) { const ph = hourPhases(W); for (let k = 0; k < ph; k++) worldPhase(W, ctx, k); onHour(g); }
-    } else if (behind >= 1 || R.phase > 0) {
+    // behind (a sleep, a load stall, a void hold: the game's hours run on while systems wait) the hours are caught up one
+    // phase per tick, back to back, never several whole hours in one tick (performance owner 2026-11-29: six hours at
+    // once was a 40-220 ms world_sim tick); one hour is ~5 phases, so six hours take ~1.5 s
+    if (behind >= 1 || R.phase > 0) {
       const ctx = R.phase === 0 ? makeCtx(g) : R.ctx;
       if (worldPhase(W, ctx, R.phase++)) { R.phase = 0; onHour(g); }
     }
     if (t % REALM_LIVE.linkEvery === 0) linkFolk(g);
     if (t % REALM_LIVE.refineEvery === 0 && g.player.pos) { const x = g.player.pos.x, z = g.player.pos.z; if (g.idle) g.idle(() => refineNear(g, x, z, 1), 'realm-refine'); else refineNear(g, x, z, 1); }   // (a landmark cell costs ~10 ms: idle time)
     if (t % 20 === 0) tickStanding(g, t);
+    tickHome(g, W, t);
     if (t - R.lastPledge >= REALM_LIVE.pledgeEvery) { R.lastPledge = t; daily(g); }
     emitRealm('tick', g);
   },
@@ -276,6 +290,9 @@ export function realmApi(g) {
     kingdom: () => kingdomOf(g),
     // dev and tests: run the world on by h hours at once (bounded)
     advance: (h = 24) => { if (!R.W) return 0; const ctx = makeCtx(g); const n = Math.min(24 * 30, h | 0); for (let k = 0; k < n; k++) { const ph = hourPhases(R.W); for (let q = 0; q < ph; q++) worldPhase(R.W, ctx, q); onHour(g); } R.base += n; R.phase = 0; return R.W.hour; },
+    // your own village and how it fares: { count, gate, awake, path, share, power, fame, perDay, pending, talent }
+    home: () => { const H = homeRec(g), a = attraction({ ...HS.power, fame: fameNow(g), share: HS.share, path: HS.path, count: HS.count });
+      return { base: HS.base, count: HS.count, gate: 50, awake: R.W?.awakeAt ?? null, path: HS.path, share: +HS.share.toFixed(3), power: HS.power, fame: +fameNow(g).toFixed(3), xp: Math.round(xpEarned(g)), perDay: a.perDay, talent: a.talent, pending: H.pending, arrived: H.arrived, talents: H.talent }; },
     lords: () => (R.W ? R.W.lords.filter(lordAlive).map(l => ({ id: l.id, name: l.name, styled: l.styled, temper: l.temper, seat: l.seat, host: Math.round(l.hostSize || 0) })) : []),
   };
 }

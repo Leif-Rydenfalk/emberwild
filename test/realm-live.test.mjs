@@ -126,6 +126,7 @@ test('near you a host stands in as real soldiers (capped); each one slain costs 
   let id = 1; g.world = { dim: 0, loadedAt: () => true, get: (x, y) => (y <= 64 ? 1 : 0), top: () => 64 };
   g.entities = { list: [], spawn(type, x, y, z) { const e = { id: id++, type, pos: { x, y, z }, ai: {} }; this.list.push(e); return e; }, remove(e) { e.dead = 1; }, dropItem() {} };
   g.ticks = 1; sys.tick(g);
+  R.W.awakeAt = 0;                      // the dark awake (in play: your 50th villager, src/realm/home.js)
   g.realm.advance(24 * 6);
   const W = R.W, l = W.lords[0]; assert.ok(l, 'a warlord has risen');
   g.player.pos.x = l.seat.x + 40; g.player.pos.z = l.seat.z + 40;

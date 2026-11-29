@@ -118,6 +118,8 @@ test('watchdog: time the frame loop was away (hidden tab) does not expire the jo
 
 test('a column dithering in draws its regions\' opaque buffers with the fade material, then swaps back with no new geometry', () => {
   const c = col(pcx, pcz);
+  // the columns round the player are shown at once (world.js nearPlayer: held, never dithered): judge this one from afar
+  const pp = game.player.pos, px0 = pp.x; pp.x += 64; c.early = false;
   c.fadeT = null; c.ready = false; world.chunks.delete(world.key(c.cx, c.cz));
   game.player.frozen = false; world.fading.clear();
   world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
@@ -139,6 +141,7 @@ test('a column dithering in draws its regions\' opaque buffers with the fade mat
   ops.forEach((op, i) => { assert.equal(op.material, world.mats.opaque, 'swapped to the discard-free material'); assert.equal(op.geometry, geos[i], 'same pooled geometry: no upload'); });
   assert.equal(world.fading.size, 0);
   // a column shown while the world is loading (frozen) fades nothing: plain opaque from the start
+  pp.x = px0;
   game.player.frozen = true; c.ready = false; world.chunks.delete(world.key(c.cx, c.cz)); c.sb.clear();
   world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
   game.player.frozen = false;

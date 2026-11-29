@@ -10,6 +10,7 @@ import { system, HOOKS } from '../registry.js';
 import { difficulty, dangerAt } from '../spawns.js';
 import { hash3 } from '../noise.js';
 import { planFor } from '../structgen/index.js';
+import { sites } from '../sitescan.js';
 import { EmpireSim, endRaid, campDestroyed, outpostDestroyed, seatBlow, killed, HOUR, threatOf } from './sim.js';
 import { Arc, villageNeeds, lacks } from '../world/arc.js';
 import { corruptPatch, cleanseAround, isCorrupt, CLEANSERS } from './corrupt.js';
@@ -88,8 +89,16 @@ function discover(g, px, pz) {
     if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.unshift({ s, kind: 'seat' });
   }
   // castles the host holds (structures builder: land.js state 'occupied', evil.js plan.occupied): holdings
-  let cs = []; try { cs = st.near?.(0, px - 2500, pz - 2500, px + 2500, pz + 2500) || []; } catch (e) { cs = []; }
-  for (const s of cs) if ((s.kind || s.type) === 'castle' && s.state === 'occupied' && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'holding' });
+  // (read off the main thread: src/sitescan.js; performance owner 2026-11-29: near() over this 5 km box planned every
+  // structure cell in it, seconds of one frame when you entered a new 3 km cell). The site itself is then taken from
+  // this thread's generator (a tiny box round it) so the holding plans from the very same site object as before.
+  sites.scan(g, 'empires:holdings:' + key, 0, px - 2500, pz - 2500, px + 2500, pz + 2500, { kinds: ['castle'] }, (cs) => {
+    for (const c of cs || []) {
+      if (c.state !== 'occupied' || S.sites[c.id] || S.queue.some(q => q.s.id === c.id)) continue;
+      let s = null; try { s = (st.near?.(0, c.x - 1, c.z - 1, c.x + 1, c.z + 1) || []).find(o => o.id === c.id && (o.kind || o.type) === 'castle') || null; } catch { s = null; }
+      if (s && s.state === 'occupied') S.queue.push({ s, kind: 'holding' });
+    }
+  });
   const OC = 3600, R2 = 6000;
   for (let gx = Math.floor((px - R2) / OC); gx <= Math.floor((px + R2) / OC); gx++) for (let gz = Math.floor((pz - R2) / OC); gz <= Math.floor((pz + R2) / OC); gz++) {
     let s = null; try { s = st._cell('empire_outpost', gx, gz); } catch (e) { s = null; }
@@ -624,6 +633,7 @@ export const empiresSystem = system({
     g.arc = S.arc;
     S.sky += (S.skyWant - S.sky) * 0.01;
     if (!g.gen) return;
+    sites.step();      // site scans without a worker (node): a slice a tick
     const t0 = performance.now();
     tickLive(g);
     const t = g.ticks | 0, jobs = jobsAt(t);

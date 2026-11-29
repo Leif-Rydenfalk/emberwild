@@ -12,6 +12,7 @@ import { scanAround, StationCache } from './surround.js';
 import { machineOf, PROFILES, KINDS, BREW, brewGrade, millRate, millResult, MILL, hallField, serviceOf, labelFor } from './machines.js';
 import { PLANS, PLAN_NAMES, KIND_OF, noteWork, pagesFor, worksOf } from './book.js';
 import { placeAt } from '../magic/polarity.js';
+import { placeScan, restedOf, restedWord, PP } from './place.js';
 import { forgeAt, forgeCache } from '../magic/forgesys.js';
 
 export const stations = new StationCache(200);
@@ -19,8 +20,56 @@ const hooked = new WeakSet();
 function hook(game) {
   if (hooked.has(game) || !game.events?.on) return;
   hooked.add(game);
-  game.events.on('neighbor', (x, y, z) => stations.touch(game.world?.dim | 0, x, y, z));
+  game.events.on('neighbor', (x, y, z) => { stations.touch(game.world?.dim | 0, x, y, z); places.touch(game.world?.dim | 0, x, y, z); });
+  game.events.on('sleep', () => { try { onSleep(game); } catch (e) { console.error(e); } });
 }
+
+// ---- power from what you build: ONE function for the whole game (src/works/place.js)
+// placePower(g, x, y, z, r = 6) -> { power, polarity, wealth, art, comfort, craft, light, heat, shelves, food, dark, holy,
+// plants, variety, symmetry, encl, height, n, built }; cached per spot, dropped when a block near it changes
+const places = new StationCache(400, PP.R + 1);
+export function placePower(g, x, y, z, r = PP.R, fresh = false) {
+  hook(g);
+  const w = g.world; x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+  const make = () => {
+    const dim = w.dim | 0, chests = [];
+    for (const [k, be] of g.blockEntities || []) {
+      const m = /^(-?\d+):(-?\d+),(-?\d+),(-?\d+)$/.exec(k); if (!m || +m[1] !== dim) continue;
+      if (Math.abs(+m[2] - x) > r || Math.abs(+m[4] - z) > r || +m[3] < y + PP.DY0 || +m[3] > y + PP.DY1) continue;
+      for (const st of be?.items || []) if (st) chests.push(st);
+    }
+    let monsters = 0;
+    for (const e of g.entities?.list || []) if (e?.def?.hostile && !e.dead && !e.tamed && Math.abs(e.pos.x - x) <= r && Math.abs(e.pos.z - z) <= r && Math.abs(e.pos.y - y) <= 6) monsters++;
+    const pl = placeOf(g, x, y, z);
+    return placeScan((a, b, c) => w.get(a, b, c), x, y, z, r, { chests, monsters, field: { good: pl?.light || 0, dark: pl?.dark || 0 }, xp: xpPower(g.player) });
+  };
+  if (fresh) return make();
+  return places.get('pp' + r, w.dim | 0, x, y, z, g.ticks | 0, make);
+}
+// experience is power too: lifetime experience points (power.js pot: by.xp = 0.5 a point) on a log curve, 0..1
+// (1000 points ~0.5, 10k ~0.67, 100k ~0.75)
+export const xpPower = p => { const pts = (p?.pot?.by?.xp || 0) / 0.5; return +(1 - 1 / (1 + Math.log10(1 + pts / 100))).toFixed(3); };
+// the bed: the room you sleep in gives a boon every night, and the richest one is your seat
+function onSleep(g) {
+  const p = g.player, b = p?.spawn?.bed; if (!b) return null;
+  const pp = placePower(g, b[0], b[1], b[2], 5, true);
+  const fx = restedOf(pp);
+  for (const [e, l, t] of fx) p.fx?.add?.(e, l, t);
+  if (fx.length) g.ui?.toast?.(`☾ ${restedWord(pp.power)}`);
+  noteBase(p, g.world?.dim | 0, b, pp);
+  return pp;
+}
+export function noteBase(p, dim, b, pp) {
+  if (!p) return null;
+  p.pot ||= { v: 1, pts: 0, by: {} };
+  const cur = p.pot.base, worth = +(pp.wealth + 0.5 * pp.power).toFixed(3);
+  const same = cur && cur.dim === dim && cur.x === b[0] && cur.y === b[1] && cur.z === b[2];
+  if (!cur || same || worth >= (cur.worth || 0)) p.pot.base = { dim, x: b[0], y: b[1], z: b[2], worth, power: pp.power, wealth: pp.wealth, polarity: pp.polarity };
+  return p.pot.base;
+}
+// the main base: the richest place this player has slept ({ dim, x, y, z, worth, power, wealth, polarity } or null)
+export const homeBase = (g, p = g?.player) => p?.pot?.base || null;
+export { onSleep };
 const placeOf = (game, x, y, z) => { try { return placeAt(game, x + 0.5, y, z + 0.5, game.player); } catch { return null; } };
 // the enchanting table's own extras: the classic ring's shelves (they stay classic) and the magic kept near
 let enchantPowerFn = null;
@@ -36,6 +85,7 @@ export function stationAt(game, kind, x, y, z, extra = null) {
       const ep = extra || (enchantPowerFn ? safe(() => enchantPowerFn(game, x, y, z)) : null);
       s.ring = ep?.shelves || 0; s.extraBook = Math.max(0, s.book - s.ring); s.magic = ep?.magic || 0;
     }
+    const pp = safe(() => placePower(game, x, y, z)); s.deco = pp?.power || 0; s.ppol = pp?.polarity || 0;
     return machineOf(kind, s, placeOf(game, x, y, z));
   });
 }
@@ -135,6 +185,7 @@ function motes(game) {
 system({
   name: 'works',
   tick(game) {
+    hook(game);
     const t = game.ticks | 0;
     if (t % 10 === 0) motes(game);
     if (t % 40 === 7) noticeNear(game);
@@ -187,5 +238,8 @@ SERVICES.works = {
   // a town's smithy (forge), its library (enchant), its mill; warlord forge-keeps read grade for their gear
   serviceOf, strength: (kind, s, place) => machineOf(kind, s, place),
   note: noteWork, pages: pagesFor, progress: worksOf, stations: () => stations,
+  placePower, homeBase, rested: restedOf,
 };
+SERVICES.placePower = placePower;   // the one power-from-what-you-build reading (forge, enchanting, machines, the kingdom)
+SERVICES.homeBase = homeBase;       // the richest bed you sleep in: the kingdom's seat
 export { serviceOf };

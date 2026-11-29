@@ -73,7 +73,7 @@ export function check(g, x, y, z) {
 
 // ---------------------------------------------------------------- settle pass over arriving sections
 const FLUID = id => id > 0 && !!BLOCKS[id]?.fluid;
-const pending = [], settled = new Set();
+const pending = [], settled = new Set(), Q = { head: 0 };
 export const SETTLE_FLUID_MAX = 64;   // fluid updates one section may ask for (generation leftovers are a few cells, never a sea)
 export const SETTLE_PER_TICK = 4;
 // generated blocks that need a one-time touch when their section first arrives (id -> fn(g, x, y, z, id, edited))
@@ -82,11 +82,16 @@ export const SETTLE = new Map();
 // the rising or sinking column its floor calls for (bubble_rise / bubble_sink, push, drag and air)
 for (const d of BLOCKS) if (d?.bubbles && !d.liquid) SETTLE.set(d.id, (g, x, y, z) => { if (B.water !== undefined) g.world.set(x, y, z, B.water); });
 const edited = (g, x, y, z) => { const m = g.world.modified?.get?.(`${g.world.dim}|${x >> 4},${y >> 4},${z >> 4}`); return !!m && m.has?.((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)); };
-export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y, z), lyA = 0, lyB = 16) {   // lyA..lyB: a slice of rows (the tick resumes a section over several ticks)
+// lyA..lyB: a slice of rows (the tick resumes a section over several ticks); deadline (performance.now() ms): stop after
+// the row that passes it, next = the row to resume at (lyB when the slice is done)
+export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y, z), lyA = 0, lyB = 16, deadline = Infinity) {
   const x0 = cx * 16, y0 = cy * 16, z0 = cz * 16; let fixed = 0, fluids = 0;
-  const sec = g.world.column?.(cx, cz)?.secs?.get?.(cy);
-  if (sec && sec.d === null && !(supportOf(BLOCKS[sec.id]) || FLUID(sec.id) || SETTLE.has(sec.id))) return { fixed, fluids };   // one id, nothing to settle
-  for (let ly = lyA; ly < lyB; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
+  const col = g.world.column?.(cx, cz), sec = col?.secs?.get?.(cy);
+  if (g.world.column && !col) return { fixed, fluids, next: lyB };   // not loaded any more (flown past): nothing to touch
+  if (sec && sec.d === null && !(supportOf(BLOCKS[sec.id]) || FLUID(sec.id) || SETTLE.has(sec.id))) return { fixed, fluids, next: lyB };   // one id, nothing to settle
+  for (let ly = lyA; ly < lyB; ly++) {
+    if (ly > lyA && performance.now() > deadline) return { fixed, fluids, next: ly };
+    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
     const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(lx + (lz << 4) + (ly << 8)) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
@@ -100,8 +105,9 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
       if (!bad && d.flow && d.flow !== 0) { bad = !FLUID(get(x, y + 1, z)) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))); }
       if (bad) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
     } else if (supportOf(d) && !supported(g.world, x, y, z, id)) { pop(g, x, y, z, id); fixed++; }
+    }
   }
-  return { fixed, fluids };
+  return { fixed, fluids, next: lyB };
 }
 
 let installed = null;
@@ -118,17 +124,19 @@ export const Support = system({
       installed = w; const m0 = w.onMsg.bind(w);
       w.onMsg = (m) => { const r = m0(m); try { if (m?.t === 'mesh' && m.data && m.dim === w.dim) for (const cy in m.data) { const k = w.dim + ':' + m.cx + ',' + cy + ',' + m.cz; if (!settled.has(k)) { if (settled.size > 200000) settled.clear(); settled.add(k); pending.push([m.cx, +cy, m.cz, w.dim]); } } } catch { /* keep the mesher going */ } return r; };   // each section once (remeshes come again and again)
     }
-    if (!pending.length || g.player?.frozen) return;
-    // up to SETTLE_PER_TICK sections, but stop once ~1.5 ms is spent (exploring delivers sections in bursts)
-    const t0 = performance.now();
-    // a section goes 4 rows at a time (performance owner 2026-11-29: one whole section with many unsupported blocks to pop
-    // was a 133 ms tick on Leif's M1); an unfinished one is resumed first next time
-    for (let k = 0; k < SETTLE_PER_TICK * 4 && pending.length && (k === 0 || performance.now() - t0 < 1.5); k++) {
-      const e = pending.shift(), [cx, cy, cz, dim] = e, ly = e[4] || 0;
-      if (dim !== w.dim) continue;
-      settleSection(g, cx, cy, cz, undefined, ly, ly + 4);
-      if (ly + 4 < 16) pending.unshift([cx, cy, cz, dim, ly + 4]);
+    if (Q.head >= pending.length || g.player?.frozen) return;
+    // up to SETTLE_PER_TICK sections, but stop once ~1.5 ms is spent (exploring delivers sections in bursts). A section
+    // goes a row at a time against the deadline (performance owner 2026-11-29: a whole section with many blocks to pop
+    // was a 133 ms tick on Leif's M1, and a 4-row slice still spiked tick:parity_support); an unfinished one resumes
+    // first next time. The queue is read by index (pending.shift() on thousands of queued sections was O(n) a call).
+    const t0 = performance.now(), deadline = t0 + 1.5;
+    for (let k = 0; k < SETTLE_PER_TICK * 16 && Q.head < pending.length && (k === 0 || performance.now() < deadline); k++) {
+      const e = pending[Q.head], [cx, cy, cz, dim] = e, ly = e[4] || 0;
+      if (dim !== w.dim) { Q.head++; continue; }
+      const r = settleSection(g, cx, cy, cz, undefined, ly, 16, deadline);
+      if (r.next < 16) e[4] = r.next; else Q.head++;
     }
+    if (Q.head > 4096 && Q.head * 2 > pending.length) { pending.splice(0, Q.head); Q.head = 0; }   // drop the done prefix now and then
   },
 });
 export { ITEMS, B };

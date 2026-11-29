@@ -76,17 +76,25 @@ export class Ambience {
     const A = this.A, p = game.player, w = game.world;
     if (!p || !w || !A.ctx) return;
     this.ticks++;
+    // per-step cost into game.tickBy ('audio.amb.<step>', sub-steps of audio.ambience: 400+ ms ambience spikes on
+    // Leif's M1 had no breakdown)
+    const TB = game.tickBy; let tq = TB ? performance.now() : 0;
+    const lap = TB ? (k) => { const t = performance.now(); TB['audio.amb.' + k] = (TB['audio.amb.' + k] || 0) + t - tq; tq = t; } : () => {};
     this.scan(game, 12);
     if (this.ticks % 20 === 0) this.settle(game);
+    lap('scan');
     // the beds follow the place every 10 ticks, and at once when you step under or out from a roof (Leif: rain must
     // kick in as you walk outside, not 2 s later)
     let now = this.ticks % 10 === 1;
     if (!now && this.env.dim === 0) { try { const q = p.pos, ex = w.skyExposed ? !!w.skyExposed(q.x, q.y + 1.6, q.z) : true; now = ex !== this.env.exposed; } catch {} }
-    if (now) { this.sense(game); this.beds_(game); }
-    this.oneShots(game, dt);
+    if (now) { this.sense(game); lap('sense'); this.beds_(game); lap('beds'); }
+    this.oneShots(game, dt); lap('oneShots');
     try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
+    lap('weather');
     try { this.uw.tick(game, dt); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater', err); } }
+    lap('under');
     try { this.water.tick(game, dt); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water', err); } }
+    lap('water');
   }
 
   // ---------- sampling ----------

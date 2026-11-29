@@ -57,7 +57,12 @@ export const ST = {
   pledge: { r: 0.55, t: 0.45, k: 0.5, jitter: 0.15, minFolk: 2, unpledgeGap: 0.2 },
   kingdomAt: 3,                                // pledged settlements before a kingdom simply exists
   persons: 4000,
+  xpKnown: 0.6,                                // lifetime experience makes you known everywhere (xpFame, at most this share)
 };
+// lifetime experience earned -> 0..1 (Leif: "The more experience points you gain, the more people know about you"):
+// 100 xp a little, ~2,000 well known, 10,000 a legend
+export const xpFame = xp => 1 - Math.exp(-Math.max(0, xp || 0) / 2200);
+const xpOfBucket = (g, B) => Math.max(B.home?.xp || 0, (g?.player?.pot?.by?.xp || 0) / 0.5);
 // per deed: change to respect, trust, fear, known (per unit amount), scope and how far its rumour carries
 export const DEEDS = {
   warden: { r: 0.45, t: 0.15, f: 0.3, k: 0.7, scope: 'world', rumour: 1 },     // The Hollow Warden: a great deed, not the end
@@ -78,6 +83,8 @@ export const DEEDS = {
   theft: { r: -0.03, t: -0.12, f: 0.02, rumour: 0.2 },
   cruelty: { r: -0.05, t: -0.15, f: 0.15, k: 0.05, rumour: 0.2 },           // struck one of them
   murder: { r: -0.15, t: -0.4, f: 0.35, k: 0.2, rumour: 0.6 },              // killed one of them
+  captor: { r: -0.02, t: -0.06, f: 0.08, k: 0.03, rumour: 0.15 },           // a day of keeping your people penned (home.js)
+  free_hand: { r: 0.02, t: 0.05, k: 0.03, rumour: 0.12 },                   // a day of letting them come and go
 };
 // what each order asks of a person: the standing it needs (0..1 on the score below)
 export const VERBS = {
@@ -176,8 +183,8 @@ const powerOf = g => { const pts = g?.player?.pot?.pts || 0, L = Math.log(1 + Ma
 // ---------- the contract ----------
 export function standing(g, who, pkey = pkeyOf(g)) {
   const key = keyOf(g, who); if (!key) return view(ST.stranger);
-  const B = bucket(g, pkey), rec = raw(g, B, key), P = powerOf(g) * rec.k;
-  return { respect: r4(rec.r + (1 - rec.r) * ST.powerRespect * P), trust: rec.t, fear: r4(rec.f + (1 - rec.f) * ST.powerFear * P), known: rec.k };
+  const B = bucket(g, pkey), rec = raw(g, B, key), k = rec.k + (1 - rec.k) * ST.xpKnown * xpFame(xpOfBucket(g, B)), P = powerOf(g) * k;
+  return { respect: r4(rec.r + (1 - rec.r) * ST.powerRespect * P), trust: rec.t, fear: r4(rec.f + (1 - rec.f) * ST.powerFear * P), known: r4(k) };
 }
 // the willingness curve: a soft step from "will not" to "will" around what the order needs
 export function willScore(s, opts = {}) {
@@ -324,7 +331,7 @@ export function reviewPledges(g, pkey = pkeyOf(g), folkCount = null) {
     const sid = key.slice(2), n = folkCount ? folkCount(sid) : Infinity;
     const eff = standing(g, key, pkey), view2 = { r: eff.respect, t: eff.trust, k: eff.known };
     if (!B.pledged[sid] && wouldPledge(view2, sid, n)) { B.pledged[sid] = RS.ticks || 1; out.push(['pledge', sid]); g?.events?.emit?.('standing', 'pledge', { who: key, sid, pkey }); }
-    else if (B.pledged[sid] && (rec.t < ST.pledge.t - ST.pledge.unpledgeGap || n === 0)) { delete B.pledged[sid]; out.push(['unpledge', sid]); g?.events?.emit?.('standing', 'unpledge', { who: key, sid, pkey }); }
+    else if (B.pledged[sid] && String(B.own) !== sid && (rec.t < ST.pledge.t - ST.pledge.unpledgeGap || n === 0)) { delete B.pledged[sid]; out.push(['unpledge', sid]); g?.events?.emit?.('standing', 'unpledge', { who: key, sid, pkey }); }
   }
   const n = Object.keys(B.pledged).length;
   if (!B.kingdom && n >= ST.kingdomAt) { B.kingdom = { at: RS.ticks || 1, pledged: n }; out.push(['kingdom', null]); g?.events?.emit?.('standing', 'kingdom', { pkey, pledged: n }); }

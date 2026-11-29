@@ -2123,8 +2123,11 @@ export class World {
     // the leaf field's coverage changed (columns joined / left its bands, field on / off): only the draw ranges change
     const lf = this.game?.leafField, lfs = (this.uniforms.leafFR?.value > 0 && !this.noLeafSkip ? 1 : 0) + ':' + (lf?.covVer || 0);   // noLeafSkip: A/B switch
     if (lfs !== this._lfSig) { this._lfSig = lfs; if (!moved && !this._connDirty && this.vis) { for (const grp of this.groups.values()) this.applyCull(grp); return; } }
-    if (!moved && !(this._connDirty && now - (this._cullT || 0) >= 100)) return;
-    this._cullCx = cx; this._cullCy = cy; this._cullCz = cz; this._cullT = now; this._connDirty = false;
+    // a face that opened (a dug tunnel, a section back to unknown) re-floods within 100 ms: until then something visible
+    // could stay hidden. Faces that only closed (a section streamed in: unknown counts as open) can wait 400 ms, since the
+    // old verdict only draws more than needed meanwhile (streaming used to re-flood every 100 ms: ~4 ms each on debian)
+    if (!moved && !(this._connDirty && now - (this._cullT || 0) >= (this._connGain ? 100 : 400))) return;
+    this._cullCx = cx; this._cullCy = cy; this._cullCz = cz; this._cullT = now; this._connDirty = false; this._connGain = false;
     const t0 = performance.now();
     let y0 = Infinity, y1 = -Infinity; const R = Math.min(31, this.rd + 3);
     for (const c of this.cols.values()) if (c.sent.length) { y0 = Math.min(y0, c.sent[0]); y1 = Math.max(y1, c.sent[c.sent.length - 1]); }
@@ -2192,47 +2195,60 @@ export class World {
   // a region's draw groups over its visible section runs per pool (no hidden section: the whole used range, one draw call,
   // plain material); a run spans freed (zeroed) ranges between drawn sections, so holes cost no extra draw call. Hidden:
   // not reached by the flood, or a band section of a column not ready yet. Returns how many of its sections are hidden
+  // Per call it only reads one state byte per section (0 drawn, 1 hidden, 2 leaf range skipped) into the group's cached list
+  // (built with the ranges, so the keys are split once per layout, not per call) and redoes the draw groups only when a byte
+  // changed: the flood calls this for every group, ~100 times a frame while streaming (r5 probe: 4.2 ms a frame in string
+  // signatures before)
   applyCull(grp) {
     if (!grp.secr) return 0;
-    let sig = '', hidden = 0;
-    const hid = grp.hid ||= new Set(); hid.clear();
+    let hidden = 0;
+    const hid = grp.hid ||= new Set();
     const cull = this.cullOn && this.vis;
     // leaf faces of the columns the particle leaf field draws: the chunk shader discards all their fragments (leafCov), so
     // their range (the first r[2] vertices of the cutout part, worker.js leafFirst) is not drawn at all
-    const lf = this.game?.leafField, lfOn = !this.noLeafSkip && !!lf?.covers && this.uniforms.leafFR?.value > 0, lskip = grp.lskip ||= new Set(); lskip.clear();
-    for (const sk in grp.secr) {
-      const p = grp.secp?.[sk] || ((grp.secp ||= {})[sk] = sk.split(',').map(Number));
-      const off = (cull && !this.visAt(p[0], p[1], p[2])) || this.held(this.cols.get(p[0] + ',' + p[1]), p[2]);
-      if (off) { sig += sk + ';'; hidden++; hid.add(sk); }
-      else if (lfOn && grp.secr[sk].cutout?.[2] && lf.covers(p[0] * 16, p[1] * 16)) { sig += sk + 'L;'; lskip.add(sk); }
-    }
-    if (sig === grp.cullSig && grp.ranges) return hidden;
-    grp.cullSig = sig;
-    if (!grp.ranges) {   // per part, in buffer order
+    const lf = this.game?.leafField, lfOn = !this.noLeafSkip && !!lf?.covers && this.uniforms.leafFR?.value > 0;
+    if (!grp.ranges) {   // per part, in buffer order; the section list (key, x, z, y, column key, has a leaf range)
       grp.ranges = {};
-      for (const sk in grp.secr) for (const part in grp.secr[sk]) { const r = grp.secr[sk][part]; (grp.ranges[part] ||= []).push([sk, r[0], r[1], r[2] || 0]); }
+      const cl = grp.cl = [];
+      for (const sk in grp.secr) {
+        const p = sk.split(',').map(Number), i = cl.length, R = grp.secr[sk];
+        cl.push([sk, p[0], p[1], p[2], p[0] + ',' + p[1], !!R.cutout?.[2]]);
+        for (const part in R) { const r = R[part]; (grp.ranges[part] ||= []).push([i, r[0], r[1], r[2] || 0]); }
+      }
       for (const part in grp.ranges) grp.ranges[part].sort((a, b) => a[1] - b[1]);
+      grp.fl = new Uint8Array(cl.length); grp.cullSig = null;
     }
+    const cl = grp.cl, fl = grp.fl;
+    let changed = grp.cullSig === null, any = false;
+    for (let i = 0; i < cl.length; i++) {
+      const e = cl[i];
+      const f = (cull && !this.visAt(e[1], e[2], e[3])) || this.held(this.cols.get(e[4]), e[3]) ? 1 : lfOn && e[5] && lf.covers(e[1] * 16, e[2] * 16) ? 2 : 0;
+      if (f === 1) hidden++;
+      if (f) any = true;
+      if (f !== fl[i]) { fl[i] = f; changed = true; }
+    }
+    if (!changed) return hidden;
+    grp.cullSig = any ? 1 : 0;
+    hid.clear(); for (let i = 0; i < cl.length; i++) if (fl[i] === 1) hid.add(cl[i][0]);
     for (const part in grp.pools) {
       const pool = grp.pools[part], g = pool.geo, ranges = grp.ranges[part] || [];
       g.clearGroups();
-      if (!sig) { for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
-      let runStart = -1, runEnd = 0, any = false;
-      for (const [sk, start0, count0, lq] of ranges) {
-        if (hid.has(sk)) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
+      if (!any) { for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
+      let runStart = -1, runEnd = 0, drawn = false;
+      for (const [i, start0, count0, lq] of ranges) {
+        if (fl[i] === 1) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
         let start = start0, count = count0;
-        if (lq && part === 'cutout' && lskip.has(sk)) {
+        if (lq && part === 'cutout' && fl[i] === 2) {
           if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; }
           start += lq; count -= lq; if (count <= 0) continue;
         }
         if (runStart < 0) runStart = start;
-        runEnd = start + count; any = true;
+        runEnd = start + count; drawn = true;
       }
       if (runStart >= 0) g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0);
-      if (!any) g.addGroup(0, 0, 0);   // nothing of this buffer is visible: an empty group (the mesh stays, no draw)
+      if (!drawn) g.addGroup(0, 0, 0);   // nothing of this buffer is visible: an empty group (the mesh stays, no draw)
       for (const mesh of pool.meshes) if (!Array.isArray(mesh.material)) mesh.material = [mesh.material];
     }
-    for (const sk in (grp.secp || {})) if (!grp.secr[sk]) delete grp.secp[sk];
     return hidden;
   }
   indexFor(quads) {
@@ -2265,8 +2281,9 @@ export class World {
     }
     if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
-    if (m.conn) this._connDirty = true;
-    if (m.conn) for (const [vx, vz, cy, bits] of m.conn) { const mc = vx === m.cx && vz === m.cz ? c : this.cols.get(this.key(vx, vz)); mc?.conn?.set(cy, bits); }   // face connectivity (cull)
+    // face connectivity (cull): the flood runs again only when some section's bits changed (unknown counts as open, so a
+    // new all-open section changes nothing either); every mesh used to mark it dirty, a full re-flood per 100 ms while streaming
+    if (m.conn) for (const [vx, vz, cy, bits] of m.conn) { const mc = vx === m.cx && vz === m.cz ? c : this.cols.get(this.key(vx, vz)); const cm = mc?.conn; if (!cm) continue; const o = cm.get(cy); if (o !== bits) { cm.set(cy, bits); const was = o ?? 0x7fff; if (was !== bits) { this._connDirty = true; if (bits & ~was) this._connGain = true; } } }
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
       this.stats.editMs = t - c.editT; this.stats.editMsMax = Math.max(this.stats.editMsMax || 0, this.stats.editMs);
@@ -2422,7 +2439,8 @@ export class World {
     const slot = c.slots.get(cy); if (slot !== undefined) { this.lvFree(slot); c.slots.delete(cy); }
     c.needVol.delete(cy); c.has.delete(cy); c.sb.delete(cy);
     if (c.secs.delete(cy)) this.stats.sections--;
-    c.light.delete(cy); c.conn?.delete(cy);
+    c.light.delete(cy);
+    const ob = c.conn?.get(cy); if (ob !== undefined) { c.conn.delete(cy); if (ob !== 0x7fff) this._connDirty = this._connGain = true; }   // back to unknown (open)
   }
   // region buffers fragment as sections re-mesh and leave: one region a frame is checked (round robin) and, when a pool's
   // freed ranges or spare capacity pass a quarter of it and it has been at rest for 2.5 s, packed into a right-sized buffer
@@ -2517,7 +2535,7 @@ export class World {
     for (const mc of cols) { this.checkReady(mc); if (mc.ready && !mc.jobs && mc.needVol.size) this.job(mc, 1, {}); }
     for (const g of this._cullTouch) touched.add(g); this._cullTouch.clear();
     for (const g of touched) if (this.groups.get(g.key) === g) this.applyCull(g);
-    if (touched.size) this._connDirty = true;   // new connectivity (a dug tunnel) for the next flood
+    // new connectivity (a dug tunnel) marks the next flood in onMsg, where it lands
     // where main-thread time goes per swap (max since the last perf sample): sections + volume uploads
     const st = this.stats, t2 = performance.now();
     st.swapGeoMs = Math.max(st.swapGeoMs || 0, t1 - t0); st.swapVolMs = Math.max(st.swapVolMs || 0, t2 - t1);

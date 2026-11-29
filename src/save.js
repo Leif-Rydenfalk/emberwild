@@ -21,6 +21,7 @@ export async function listWorlds() {
 }
 export const saveWorld = (meta) => tx('worlds', 'readwrite', s => s.put(meta));
 export async function deleteWorld(name) {
+  forgetSaved(name);
   await tx('worlds', 'readwrite', s => s.delete(name));
   await deleteImported(name).catch(() => {});   // imported terrain lives in its own database
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|￿')));
@@ -32,15 +33,30 @@ export async function deleteWorld(name) {
 // generator version are split into sections on load (and rewritten as v4 on the next save);
 // records from another generator version and old full-chunk saves are dropped.
 const GEN = W.GEN_VERSION ?? 0;
+// Only the sections that changed since the last save are written (performance owner 2026-11-29: every 30 s save
+// rewrote every edited section ever, a Uint16Array pair and an IndexedDB put each, growing with the session as the
+// settle pass and fluids add sections). A section's content signature (its size and an order-free hash of its
+// entries) is kept per world after a write lands; a changed or new section differs and is written again.
+const SAVED = new Map();     // world name -> Map(section key -> signature)
+export function sectionSig(m) {
+  let h = m.size * 0x9e3779b1 | 0, a = 0;
+  for (const [i, b] of m) { let x = Math.imul((i + 1) ^ Math.imul(b + 7, 0x85ebca6b), 0xc2b2ae35); x ^= x >>> 15; a = (a + x) | 0; h ^= Math.imul(x, 0x27d4eb2f); }
+  return (h ^ a) + ':' + m.size;
+}
+export function forgetSaved(name) { if (name === undefined) SAVED.clear(); else SAVED.delete(name); }
 export async function saveChunks(name, modified) {
   const d = await db();
+  const seen = SAVED.get(name) || new Map(), wrote = [];
   return new Promise((res, rej) => {
     const t = d.transaction('chunks', 'readwrite'), s = t.objectStore('chunks');
     for (const [k, m] of modified) {
       if (!(m instanceof Map)) continue;
+      const sig = sectionSig(m); if (seen.get(k) === sig) continue;
       s.put({ v: 5, gen: GEN, i: Uint16Array.from(m.keys()), b: Uint16Array.from(m.values()) }, name + '|' + k);
+      wrote.push([k, sig]);
     }
-    t.oncomplete = res; t.onerror = () => rej(t.error);
+    t.oncomplete = () => { for (const [k, sig] of wrote) seen.set(k, sig); SAVED.set(name, seen); res(wrote.length); };
+    t.onerror = () => rej(t.error);
   });
 }
 // keep(dim, cx, cz): records of an older generator version are kept where this returns true
@@ -97,5 +113,6 @@ export async function loadFull(name) {
 
 // every terrain record of a world (edits and full sections), before a restore rewrites them
 export async function clearChunks(name) {
+  forgetSaved(name);
   await tx('chunks', 'readwrite', s => s.delete(IDBKeyRange.bound(name + '|', name + '|\uffff')));
 }

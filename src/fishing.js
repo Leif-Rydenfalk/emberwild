@@ -281,7 +281,15 @@ function makeMesh(game) {
   game.scene.add(g); game.scene.add(line);
   return { g, line };
 }
-function dropMesh(game, b) { if (b?.mesh) { game.scene.remove(b.mesh.g); game.scene.remove(b.mesh.line); b.mesh.line.geometry.dispose?.(); } }
+// every geometry and material of the bobber goes with it (performance owner 2026-11-29: only the line's geometry was
+// disposed, so each cast left 3 geometries and 4 materials on the GPU and in the renderer's maps)
+function dropMesh(game, b) {
+  if (!b?.mesh) return;
+  game.scene.remove(b.mesh.g); game.scene.remove(b.mesh.line);
+  const free = (o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); };
+  b.mesh.g.traverse?.(free); free(b.mesh.line);
+  b.mesh = null;
+}
 function discard(game, b) { dropMesh(game, b); if (bob === b) bob = null; if (game.bobber === b) game.bobber = null; }
 const jungleAt = (game, x, z) => { try { return /rainforest|bamboo|jungle/.test(climateAt(game, x, z).biome || ''); } catch { return false; } };
 
