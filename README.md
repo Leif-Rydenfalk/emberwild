@@ -311,6 +311,15 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Mood props: gnarled dead trees, bats against the moon, bone-strewn valleys, violet dusk grade; a lone knight figure for compositions.
 - The render service's own settle times out at 3 s on every shot; tools/scenes.mjs waits in the page for the near chunks instead.
 
+*Reports 18:34-19:26 (v0.53.60, also played on Vivi's machine):*
+- Light bleeding through the roof (`183436-272`); everything flickers white sometimes (`192049-890`); the mountain is black (`192303-988`); a weird glimmer effect (`185643-841`).
+- Moon ugly, should be more pixelated (`183532-906`); distant trees noisy, spike ice texture needs fixing (`183601-254`).
+- "LOD terrain is NOT good enough; grass and foliage must all show up, every single tree, and the colour of the ground must match" (`185629-108`).
+- Leaves: even more detail close, more pixelated far (`192403-349`); tree shapes and leaf placement more natural (`192517-116`); the log texture should look 10x better with natural procedural variants (`192436-276`); more variation and procedural detail (`192453-766`); texture upgrade (`192112-452`).
+- Trees (chat, 2026-11-29): "the red is just disgusting"; many pine trees, deeper greens; oaks sharper and taller.
+- Liked: the castle far away (`192540-970`); the shadow spot (`192605-608`).
+- Lore and magic: monsters spawn by light, not by height as in Minecraft: light fights evil and darkness, part of the magic system (`192641-758`).
+
 *Sky and style:*
 - Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
 - Apply the same pixelation to distant terrain (`173711-716`) and to the hand and held items (`173613-973`; the normal Minecraft hand holding the pickaxe was missing).
