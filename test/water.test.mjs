@@ -50,7 +50,8 @@ test('chunk shader water paths stay visible (split filter, copy-path body floor 
   const src = readFileSync(new URL('../src/world.js', import.meta.url), 'utf8');
   assert.match(src, /#ifdef WATERONLY\n\s*if \(!\(an > 1\.5 && an < 2\.5\)\) discard;/);
   assert.match(src, /#ifdef NOWATER\n\s*if \(an > 1\.5 && an < 2\.5\) discard;/);
-  assert.match(src, /wT = exp\([^;]*\) \* 0\.8\d/, 'transmittance keeps a body-colour floor');
+  assert.match(src, /wT = exp\([^;]*\) \* 0\.[3-6]\d*;/, 'transmittance keeps >= 40 % body colour');
+  assert.match(src, /t\.a = clamp\(0\.5 /, 'blend path alpha never below half');
   assert.match(src, /if \(bz < -tv\.z - 0\.02\) thick = vWater\.y/, 'depth-less copy falls back to the column depth');
   assert.match(src, /gl\.getError\(\); if \(e !== gl\.NO_ERROR\) \{ this\.grabOff = true;/, 'a failed blit turns the copy off');
   assert.match(src, /this\.mats\.water, 2\)/, 'region pools draw water with the water material');

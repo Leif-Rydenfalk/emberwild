@@ -63,7 +63,8 @@ function landmarkBase(st, gx, gz) {
     cands.push({ k, x, z, c, bn, prom: c.h - ring, wet, river: c.river ?? 99 });
   }
   if (cands.length) {
-    const high = cands.reduce((a, b) => (b.prom + b.wet * 3 > a.prom + a.wet * 3 ? b : a));
+    // (gothic castles, castle.js / gothic.js, crown a crag: a promontory over a lake or a valley edge weighs most)
+    const high = cands.reduce((a, b) => (b.prom + b.wet * 5 > a.prom + a.wet * 5 ? b : a));
     // a town keeps off the open ground round the world's spawn (structures.js SPAWN_CLEAR drops it there): from spawn you
     // look down on it instead
     const lowC = cands.filter(q => Math.hypot(q.x, q.z) > 250), low = (lowC.length ? lowC : cands).reduce((a, b) => (Math.abs(b.prom) + Math.min(b.river, 60) * 0.15 < Math.abs(a.prom) + Math.min(a.river, 60) * 0.15 ? b : a));

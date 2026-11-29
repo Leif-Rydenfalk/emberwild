@@ -146,7 +146,7 @@ export function tower(plan, t) {
   plan.op(cx - R0, y - 48, cz - R0, cx + R0, top, cz + R0, c => {
     c.cols(cx - R0, cz - R0, cx + R0, cz + R0, (x, z) => {
       const dx = x - cx, dz = z - cz;
-      if (t.footing !== false && towerShape(shape, r + 1)(dx, dz)) { const g = c.ground(x, z); for (let q = Math.max(g - 1, y - 48); q < y; q++) c.set(x, q, z, P.rough(x, q, z)); }
+      if (t.footing !== false && towerShape(shape, r + 1)(dx, dz)) { const g = c.ground(x, z), fd = t.found || P.rough; for (let q = Math.max(g - 1, y - 48); q < y; q++) c.set(x, q, z, fd(x, q, z)); }   // t.found: what the footing is (a gothic castle's crag rock)
       const inP = towerShape(shape, r + 1)(dx, dz) && !ins(dx, dz);
       if (inP && t.batter !== false) for (let yy = y - 1; yy <= y + 1; yy++) if (!D || D.keep(x, yy, z, top, y)) c.set(x, yy, z, yy === y + 1 ? P.S.slab : P.rough(x, yy, z));
       if (!ins(dx, dz)) return;
@@ -256,7 +256,7 @@ export function curtain(plan, w) {
       const keepWall = yy => !D || D.keep(x, yy, z, t.roof === 'cone' || t.roof === 'pyramid' ? 1e9 : top + 2, y);
       if (Math.abs(q) <= ht) {
         // foundation down to the ground (walls step down a slope), then the body
-        for (let yy = Math.max(g - 1, y - 48); yy <= y; yy++) c.set(x, yy, z, P.rough(x, yy, z));
+        for (let yy = Math.max(g - 1, y - 48); yy <= y; yy++) c.set(x, yy, z, yy < y - 1 && w.found ? w.found(x, yy, z) : P.rough(x, yy, z));   // w.found: the footing below the plinth
         for (let yy = y + 1; yy <= top; yy++) {
           let b = Math.abs(q) === ht ? (w.string && (yy - y) === w.string ? P.trim(x, yy, z) : P.stone(x, yy, z)) : P.rough(x, yy, z);
           if (yy === top) b = P.trim(x, yy, z);
@@ -274,7 +274,7 @@ export function curtain(plan, w) {
         } else if (qo === -ht && w.innerParapet !== false && keepWall(top + 1) && (a - a0) % 7 !== 3) c.set(x, top + 1, z, P.S.wall);
       } else if (qo === ht + 1) {
         // outside: battered plinth and pilaster buttresses
-        if (w.batter !== false) for (let yy = Math.max(g - 1, y - 48); yy <= y + 1; yy++) c.set(x, yy, z, yy === y + 1 ? P.S.slab : P.rough(x, yy, z));
+        if (w.batter !== false) for (let yy = Math.max(g - 1, y - 48); yy <= y + 1; yy++) c.set(x, yy, z, yy === y + 1 ? P.S.slab : yy < y - 1 && w.found ? w.found(x, yy, z) : P.rough(x, yy, z));
         if (bEvery && (a - a0) % bEvery === 0 && a !== a0 && a !== a1) {
           const bt = top - 3;
           for (let yy = y + 2; yy <= bt; yy++) if (keepWall(yy)) c.set(x, yy, z, P.stone(x, yy, z));
@@ -282,7 +282,7 @@ export function curtain(plan, w) {
         }
       } else if (qo === ht + 2 && bEvery && (a - a0) % bEvery === 0 && a !== a0 && a !== a1) {
         // deep buttress foot
-        for (let yy = Math.max(g - 1, y - 48); yy <= y + 2; yy++) c.set(x, yy, z, yy === y + 2 ? P.S.stair + (alongX ? (so > 0 ? 3 : 2) : (so > 0 ? 1 : 0)) : P.rough(x, yy, z));
+        for (let yy = Math.max(g - 1, y - 48); yy <= y + 2; yy++) c.set(x, yy, z, yy === y + 2 ? P.S.stair + (alongX ? (so > 0 ? 3 : 2) : (so > 0 ? 1 : 0)) : yy < y - 1 && w.found ? w.found(x, yy, z) : P.rough(x, yy, z));
       }
     }
   });

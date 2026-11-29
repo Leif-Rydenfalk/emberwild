@@ -25,3 +25,4 @@ import './haunt.js';    // haunted making: crafted gear rolls bonus enchantments
 import './souls.js';    // cozy and warm (regeneration pace), souls from kills, lootLuck(game, { depth, underground, place })
 import './remains.js';  // remains: bones, hides, feathers... carry where they came from and stats from it; strong bone meal grows more
 import './quality.js';  // every unit its own make (bell, mean classic, per-unit in stacks), bones as sticks, bone handles, magic-tree sticks
+import './relics.js';  // relics: pilgrim's ash, thorn circlet, mourning bell, eclipse lens, saint's knucklebone; funeral bells; whispers at relic places

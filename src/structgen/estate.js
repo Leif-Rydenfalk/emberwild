@@ -63,11 +63,11 @@ export function buildEstate(plan, site, T, seed, o) {
   const hStory = Object.assign({}, story, { living, severity: living ? 0 : Math.max(0.5, story.severity || 0.5), age: living ? 'weathered' : 'ruined', flags: living ? {} : Object.assign({}, story.flags) });
   const typed = (type, at, extra = {}) => {
     const r2 = new Rand((site.id * 17 + places.length * 131) | 0, 7402, seed), p = derive(type, { cls: 'village', wealth: living ? 0.6 : 0.4, ward: 'green', group: biomeGroup(biome), edge: 0.7 }, r2.sub(1));
-    Object.assign(p, extra); p.yd = 0; p.yard = (extra.yard || []);
+    Object.assign(p, extra); if (o.gothic) { p.gothic = true; if (p.roofMat && p.roofMat !== 'flat' && p.roofMat !== 'thatch') p.roofMat = 'slate'; } p.yd = 0; p.yard = (extra.yard || []);
     const door = Math.abs(cx - at.x) > Math.abs(cz - at.z) ? (cx > at.x ? 0 : 1) : (cz > at.z ? 2 : 3);   // facing the castle
     const w = door < 2 ? p.d : p.w, d = door < 2 ? p.w : p.d, x0 = at.x - (w >> 1), z0 = at.z - (d >> 1);
     const plot = { x0, z0, x1: x0 + w - 1, z1: z0 + d - 1, b: [x0, z0, x0 + w - 1, z0 + d - 1], door };
-    const HP = makePalette(r2.sub(2), biome, hStory, { stone: P.stoneK, wood: P.woodK });
+    const HP = makePalette(r2.sub(2), biome, hStory, { stone: P.stoneK, wood: P.woodK, roof: o.gothic ? 'slate' : undefined });
     const hs = [gy(x0, z0), gy(x0 + w - 1, z0), gy(x0, z0 + d - 1), gy(x0 + w - 1, z0 + d - 1)].sort((a, b) => a - b);
     const rec = buildType(plan, plot, p, { P: HP, biome, story: hStory, rng: r2.sub(3), seed: HP.seed, surf, y: Math.round((hs[1] + hs[2]) / 2), T });
     places.push({ type, x: at.x, z: at.z, rec, door }); return rec;
@@ -77,7 +77,7 @@ export function buildEstate(plan, site, T, seed, o) {
   const millAt = wc.length ? (() => { for (const c of wc.sort((p, q) => p.d - q.d)) if (free(c.x, c.z, 6)) { taken.push([c.x, c.z, 6]); return c; } return null; })() : null;
   if (millAt) typed('watermill', millAt, { yard: ['wheel'] }); else { const m = pick(5, c => c.h - slope(c.x, c.z, 4) * 3); if (m) typed('windmill', m); }
   // the chapel and its graveyard, near the village
-  const ch = pick(9, c => -Math.hypot(c.x - vx, c.z - vz) - slope(c.x, c.z, 7) * 4); if (ch) { typed('chapel', ch, { yard: ['graves'] }); }
+  const ch = pick(9, c => -Math.hypot(c.x - vx, c.z - vz) - slope(c.x, c.z, 7) * 4); if (ch) { typed('chapel', ch, o.gothic ? { yard: ['graves'], tower: 1 } : { yard: ['graves'] }); }
   // watchtowers and beacons on the high points
   const nT = { small: 1, medium: 2, large: 3, huge: 3 }[size];
   for (let k = 0; k < nT; k++) { const t = pick(4, c => c.h + c.d * 0.05); if (t) typed('watchtower', t); }

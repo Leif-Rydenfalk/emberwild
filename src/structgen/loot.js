@@ -22,6 +22,11 @@ const SAPLINGS = [['oak_sapling', 3, 1, 2], ['birch_sapling', 2, 1, 2], ['pine_s
 const W = (name, w) => [name, w, 1, 1, { worn: true }];
 
 export const TABLES = {
+  // a relic place's cache (structgen/relics.js): the relics (src/content/relics.js) among the leavings of the dead
+  relic: [
+    P([1, 2], [['pilgrim_ash', 6, 1, 3], ['mourning_bell', 1.5, 1, 1], ['eclipse_lens', 1, 1, 1], ['thorn_circlet', 1, 1, 1], ['saints_knucklebone', 1, 1, 1]], 3),
+    P([2, 4], [['candle', 3, 1, 3], ['bone', 4, 1, 4], ['old_coin', 4, 1, 6], ['faded_letter', 1, 1, 1], ['keeper_token', 1, 1, 1]]),
+  ],
   // the hoard of an evil host that took a castle or a ruin (evil.js): dark arms and armour (darkened by structures.js
   // evilLoot with a shadow-tempered essence), elixirs of death, the overlord's gold; stronger far out (c.dist)
   evil_hoard: [

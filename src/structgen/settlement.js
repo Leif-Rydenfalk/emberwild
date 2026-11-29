@@ -96,8 +96,8 @@ export function settleAround(plan, site, T, seed, o) {
   if (!S.evil) for (let k = 0; k < Math.round(budget * 3); k++) { const at = pick(3, c => -c.gd * 0.3 - slope(c.x, c.z, 2) * 4); if (!at) break; flowerBed(plan, at.x - 2, at.z - 1, at.x + 2, at.z + 1, S, salt + 71 + k); add('flowerbed', at); }
   // statues at the way in (royal and good castles, the dark's monoliths at the outpost gate)
   if ((S.royal || S.evil || cls === 'castle') && budget > 0.4) { for (const s of [-1, 1]) { const px = gate[0] + (gateDir < 2 ? 0 : s * 4) + (gateDir < 2 ? [1, -1][gateDir] * 5 : 0), pz = gate[1] + (gateDir < 2 ? s * 4 : [1, 1, 1, -1][gateDir] * 5); if (!wet(px, pz) && (!o.blocked || !o.blocked(px, pz, 2))) { statue(plan, px, pz, S, S.evil ? (s < 0 ? 'monolith' : 'gargoyle') : S.royal ? (s < 0 ? 'king' : 'knight') : 'knight', gateDir, salt + 81 + s); taken.push([px, pz, 2]); } } }
-  // ---- the graveyard beyond the fields ----
-  if (budget > 0.5 && rng.chance(S.evil ? 0.9 : 0.6)) { const at = pick(5, c => c.d * 0.3 - slope(c.x, c.z, 4) * 3); if (at) { graveyard(plan, at.x - 4, at.z - 3, at.x + 4, at.z + 3, S, salt + 91); add('graveyard', at); } }
+  // ---- the graveyard beyond the fields (nearly always round a gothic castle: they keep their dead close) ----
+  if (budget > 0.5 && rng.chance(S.evil || o.gothic ? 0.92 : 0.6)) { const at = pick(5, c => c.d * 0.3 - slope(c.x, c.z, 4) * 3); if (at) { graveyard(plan, at.x - 4, at.z - 3, at.x + 4, at.z + 3, S, salt + 91); add('graveyard', at); } }
   // ---- a well on the way, an orchard of trees, hedgerows along the fields ----
   if (!marketAt) { const at = pick(2, c => -Math.abs(c.d - (inner + band * 0.4))); if (at) { wellInfinite(plan, at.x, at.z, gy(at.x, at.z), S, salt + 101); add('well', at); } }
   if (!S.evil && budget > 0.5) { const at = pick(6, c => c.d * 0.2 - slope(c.x, c.z, 5) * 2); if (at) { for (let a = -4; a <= 4; a += 4) for (let b2 = -4; b2 <= 4; b2 += 4) if (H(a, 2, b2, salt + at.x) < 0.85) tree(plan, at.x + a, at.z + b2, S, salt + 111, 'fruit'); add('orchard', at); } }

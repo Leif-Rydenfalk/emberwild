@@ -1,7 +1,7 @@
 // Wood families: log + leaves + planks per family, textures painted from parameters (bark pattern,
 // colours, leaf style / hue / blossoms). Registered once at module load in a fixed order.
 import { floraBlock } from './ids.js';
-import { paint, px, clear, shade, mix, hsl, hs, barkPlates } from './paint.js';
+import { paint, px, clear, shade, mix, hsl, hs, barkPlates, woodPlanks, woodRings } from './paint.js';
 
 // climate: temp/humid in roughly [-1,1]; magic in [0,1]
 // bark.pattern: furrow | plates | smooth | papery | ringed | twist | crystal | veins | runes
@@ -127,8 +127,12 @@ function barkFinish(paintBase, f, mossy) {
         img[i] = Math.min(255, img[i] * k); img[i + 1] = Math.min(255, img[i + 1] * k); img[i + 2] = Math.min(255, img[i + 2] * k);
       }
       if (p !== 'ringed' && p !== 'papery') {
-        const n = r() < 0.6 ? 1 : 2;
-        for (let k = 0; k < n; k++) {   // knot: dark ring, heartwood eye
+        const n = relief ? (r() < 0.6 ? 1 : 2) : (r() < 0.55 ? 0 : 1);
+        if (!relief) for (let k = 0; k < n; k++) {   // fibrous bark: a small, low-contrast knot in the bark's own tones (no heartwood eye)
+          const kx = (r() * 16) | 0, ky = (r() * 16) | 0;
+          for (const [dx, dy, l] of [[0, -1, -0.08], [-1, 0, -0.1], [1, 0, -0.04], [0, 1, -0.1], [0, 0, -0.16]]) px(img, kx + dx, ky + dy, hs(f.bark.c, 0, 0.03, l));
+        }
+        if (relief) for (let k = 0; k < n; k++) {   // knot: dark ring, heartwood eye
           const kx = (r() * 16) | 0, ky = (r() * 16) | 0, H = f.heart;
           for (let dy = -2; dy <= 2; dy++) for (let dx = -1; dx <= 1; dx++) {
             const d = (dx * dx) / 2.2 + (dy * dy) / 5;
@@ -156,34 +160,17 @@ function barkFinish(paintBase, f, mossy) {
 }
 function logTop(f) {
   const H = f.heart, B = f.bark.c;
+  let wr = null;
   return (img, r) => {
-    const glow = f.bark.glow ? hsl(...f.bark.glow) : null;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const dx = x - 7.5, dy = y - 7.5, d = Math.max(Math.abs(dx), Math.abs(dy)) * 0.55 + Math.sqrt(dx * dx + dy * dy) * 0.45;
-      let c;
-      if (Math.max(Math.abs(dx), Math.abs(dy)) > 6.6) c = shade(hsl(...B), 0.85 + r() * 0.2);
-      else c = shade(hsl(...H), ((d + r() * 0.5) | 0) % 2 ? 0.86 : 1.02);
-      if (glow && d < 2.2) c = glow;
-      px(img, x, y, c);
-    }
+    wr = wr || woodRings(hsl(...H), hsl(...B), { light: H[2] > 0.66 ? 150 : 110 });
+    wr(img, r);
+    if (f.bark.glow) { const g = hsl(...f.bark.glow); for (const [x, y] of [[7, 7], [8, 7], [7, 8], [8, 8]]) px(img, x, y, g); }
   };
 }
 function planks(f) {
   const H = f.heart;
-  return (img, r) => {
-    const base = hsl(...H);
-    for (let y = 0; y < 16; y++) {
-      const row = y >> 2, off = (row * 7 + 3) % 16;
-      for (let x = 0; x < 16; x++) {
-        let c = shade(base, 0.9 + r() * 0.1 + (Math.sin((x + row * 5) * 0.9) > 0.85 ? -0.08 : 0));
-        if ((x + off) % 16 === 0) c = shade(base, 0.68);
-        if (y % 4 === 3) c = shade(base, 0.62);
-        else if (y % 4 === 0) c = shade(c, 1.08);
-        px(img, x, y, c);
-      }
-    }
-    if (f.bark.glow) for (let k = 0; k < 3; k++) px(img, (r() * 16) | 0, ((r() * 4) | 0) * 4 + 1, hsl(...f.bark.glow));
-  };
+  let wp = null;
+  return (img, r) => { wp = wp || woodPlanks(hsl(...H), { light: H[2] > 0.66 ? 150 : 92, glow: f.bark.glow ? hsl(...f.bark.glow) : null }); wp(img, r); };
 }
 
 // ------------------------------------------------------------ leaves

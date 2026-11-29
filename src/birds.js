@@ -23,6 +23,7 @@ import { BLOCKS } from './blocks.js';
 import { TONE_GLSL, lightRGBAt } from './sky.js';
 import { startFlockSim, SP, FRAME, SLOTS } from './flocksim.js';
 import { FlockSounds } from './audio/flocks.js';
+import { GpuFlocks } from './gpuflock.js';
 
 const GN = 64, GSTEP = 4;
 const V = `
@@ -156,6 +157,7 @@ export class Birds {
   constructor(game, parent) {
     this.game = game; this.mobile = !!game.mobile;
     this.MAX = this.mobile ? 700 : 3200;
+    const qs = typeof location === 'object' ? new URLSearchParams(location.search) : null;
     const g = new THREE.InstancedBufferGeometry(), b = birdGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3)); g.setAttribute('part', new THREE.Float32BufferAttribute(b.part, 1)); g.setAttribute('shade', new THREE.Float32BufferAttribute(b.shade, 1));
     this.inst = new Float32Array(this.MAX * FRAME);
@@ -169,8 +171,16 @@ export class Birds {
     this.mesh.frustumCulled = false; this.mesh.name = 'birds'; parent.add(this.mesh);
     this.flocks = []; this.spawnT = 3; this.busy = false; this.acc = 0; this.snapAt = 0; this.dim = 0;
     this.stats = { n: 0, flocks: 0, workerMs: 0, mainMs: 0, kind: '' };
-    this.spare = new ArrayBuffer(this.MAX * FRAME * 4);
-    this.sim = startFlockSim((m) => this.onFrame(m), this.MAX); this.stats.kind = this.sim.kind;
+    // the GPU sim (src/gpuflock.js) where float render targets exist: tens of thousands of birds, nothing read back;
+    // else the worker (src/flocksim.js). ?birds=worker forces the worker.
+    this.gpu = null;
+    if (game.renderer && qs?.get('birds') !== 'worker' && GpuFlocks.capable(game.renderer)) {
+      try {
+        this.gpu = new GpuFlocks(game, parent, { max: this.mobile ? 8192 : 51200, V, F, geo: g, uniforms: { time: wu.time, exposure: wu.exposure, toneInline: wu.toneInline, pxK: this.u.pxK, fadeA: this.u.fadeA, fadeB: this.u.fadeB } });
+        this.MAX = this.gpu.MAX; this.mesh.visible = false; this.stats.kind = 'gpu';
+      } catch (e) { console.warn('gpu birds', e); this.gpu = null; }
+    }
+    if (!this.gpu) { this.spare = new ArrayBuffer(this.MAX * FRAME * 4); this.sim = startFlockSim((m) => this.onFrame(m), this.MAX); this.stats.kind = this.sim.kind; }
     this.sounds = new FlockSounds();
     this.grid = { cx: 1e9, cz: 1e9, h: null, next: null, row: 0, ox: 0, oz: 0 };
     const ids = (re) => { const s = new Set(); for (const d of BLOCKS) if (d && re.test(d.name || '')) s.add(d.id); return s; };
@@ -189,9 +199,16 @@ export class Birds {
     for (const f of m.flocks) { const L = lightRGBAt(w, f[4], f[5], f[6], this._lc); this.lit[f[0]].set(L[0], L[1], L[2]); }
     this.stats.frameMs = (this.stats.frameMs || 0) * 0.9 + (performance.now() - t0) * 0.1;   // main-thread cost of taking a frame
   }
-  count(sp) { let k = 0; for (const f of this.flocks) if (f[2] === sp) k++; return k; }
-  birds() { let k = 0; for (const f of this.flocks) k += f[3]; return k; }
+  count(sp) { if (this.gpu) return this.gpu.count(sp); let k = 0; for (const f of this.flocks) if (f[2] === sp) k++; return k; }
+  birds() { if (this.gpu) return this.gpu.birds(); let k = 0; for (const f of this.flocks) k += f[3]; return k; }
   cap() { const s = this.game.settings?.particles; return Math.round(this.MAX * (s === 'minimal' ? 0.2 : s === 'some' ? 0.5 : 1)); }
+  // the terrain (or water) surface + 1 at a column, for the height grids
+  colH(x, z) {
+    const gen = this.game.gen, w = this.game.world; let h = -1;
+    try { const c = gen?.col?.(x, z); if (c) h = Math.max(c.h, c.water || 0); } catch (e) { /* worldgen not ready */ }
+    if (h < 0 && w.top) h = w.top(x, z);
+    return h < 0 ? this.game.camera.position.y - 20 : h + 1;
+  }
   // the height grid: terrain (or water) surface per 4-block cell around the eye, refreshed as you travel
   gridTick(cam) {
     const G = this.grid, gen = this.game.gen, w = this.game.world;
@@ -207,7 +224,7 @@ export class Birds {
     }
     if (G.row >= GN * GN) { G.h = G.next; G.next = null; G.ox = G.nx; G.oz = G.nz; G.cx = G.ncx; G.cz = G.ncz; this.sim.post({ t: 'grid', ox: G.ox, oz: G.oz, step: GSTEP, n: GN, h: G.h }); }
   }
-  ground(x, z) { const G = this.grid; if (!G.h) return this.game.camera.position.y - 10; const i = Math.floor((x - G.ox) / GSTEP), j = Math.floor((z - G.oz) / GSTEP); return i < 0 || j < 0 || i >= GN || j >= GN ? this.game.camera.position.y - 10 : G.h[i + j * GN]; }
+  ground(x, z) { if (this.gpu) return this.gpu.ground(x, z) ?? this.game.camera.position.y - 10; const G = this.grid; if (!G.h) return this.game.camera.position.y - 10; const i = Math.floor((x - G.ox) / GSTEP), j = Math.floor((z - G.oz) / GSTEP); return i < 0 || j < 0 || i >= GN || j >= GN ? this.game.camera.position.y - 10 : G.h[i + j * GN]; }
   // leaf and roof tops (and for crows bare ground) within r of x, z
   perches(x, z, r, want, groundToo) {
     const w = this.game.world, cam = this.game.camera.position, out = [];
@@ -228,13 +245,19 @@ export class Birds {
     const ring = (a, b) => { const r = a + rnd() * (b - a), q = rnd() * 6.283; return [cam.x + Math.cos(q) * r, cam.z + Math.sin(q) * r]; };
     const colAt = (x, z) => { try { return g.gen?.column?.(Math.floor(x), Math.floor(z)) || null; } catch (e) { return null; } };
     const N = (a, b) => Math.max(1, Math.min(room, Math.round((a + rnd() * (b - a)))));
-    const send = (f) => { if (f.n >= 1) this.sim.post({ t: 'spawn', f }); };
+    const send = (f) => { if (f.n >= 1) { if (this.gpu) this.gpu.spawn(f); else this.sim.post({ t: 'spawn', f }); } };
     const [x, z] = ring(50, 130), c = colAt(x, z), bn = c?.biome || env.biome || '', gy = this.ground(x, z);
     const open = /plain|meadow|savanna|field|swamp|marsh|river|beach|steppe|shrub|moor|heath/.test(bn) || c?.lake || c?.river, wet = !!(c?.ocean || c?.lake || c?.river || /ocean|beach|river|swamp/.test(bn));
     const forest = /forest|taiga|jungle|rainforest|grove|wood/.test(bn), cold = env.cold, coast = c?.ocean || /ocean|beach|coast/.test(bn);
     if (rain > 0.5) { if (coast && rnd() < 0.2 && this.count(SP.gull) < 1) send({ sp: SP.gull, n: N(3, 8), x, y: gy + 14, z, mode: 'circle', swirl: 14 + rnd() * 12, life: 90 }); return; }
     // starlings: a murmuration at dusk over open land and water (rarely a huge one); small flocks by day
     if (dusk && (open || wet) && this.count(SP.starling) < (this.mobile ? 1 : 2) && rnd() < 0.45) {
+      if (this.gpu) {   // GPU: murmurations of thousands, now and then 5,000-20,000 filling the sky, closer in (Leif 2026-11-29)
+        const huge = rnd() < 0.22, k = this.MAX / 51200, n = N((huge ? 5000 : 800) * k, (huge ? 20000 : 4000) * k), [mx, mz] = ring(35, 90), my = this.ground(mx, mz), cb = Math.cbrt(n);
+        send({ sp: SP.starling, n, x: mx, y: my + 22 + rnd() * 18 + cb * 0.6, z: mz, spread: 2.2 * cb + 6, mode: 'murmur', swirl: 18 + rnd() * 30 + cb * 0.8, life: 160 + rnd() * 180 });
+        if (rnd() < 0.5 && this.count(SP.hawk) < 1) send({ sp: SP.hawk, n: 1, x: mx + 30, y: my + 45 + cb * 0.6, z: mz, mode: 'circle', swirl: 30, life: 140 });
+        return;
+      }
       const huge = rnd() < 0.12, n = N((huge ? 1500 : 300) * ph + (this.mobile ? 100 : 0), (huge ? 3000 : 1000) * ph + (this.mobile ? 200 : 0));
       send({ sp: SP.starling, n, x, y: gy + 22 + rnd() * 18, z, spread: 10 + n / 120, mode: 'murmur', swirl: 18 + rnd() * 30, life: 140 + rnd() * 160 });
       if (rnd() < 0.4 && this.count(SP.hawk) < 1) send({ sp: SP.hawk, n: 1, x: x + 30, y: gy + 45, z, mode: 'circle', swirl: 30, life: 120 });
@@ -275,10 +298,28 @@ export class Birds {
       }
     }
   }
+  // the GPU path: terrain cells, ecology, one GPU step a frame (nothing read back), light per flock, sounds
+  updateGpu(dt, env, t0) {
+    const g = this.game, w = g.world, cam = g.camera.position, G = this.gpu;
+    const tg = performance.now(); G.heightTick(cam, (x, z) => this.colH(x, z)); this.stats.gridMs = (this.stats.gridMs || 0) * 0.95 + (performance.now() - tg) * 0.05;
+    const tsp = performance.now(); if ((this.spawnT -= dt) <= 0) { this.spawnT = 2; if (G.ground(cam.x, cam.z) != null) this.spawnTick(env, cam); } this.stats.spawnMs = (this.stats.spawnMs || 0) * 0.95 + (performance.now() - tsp) * 0.05;
+    G.step(dt, cam, env.rain || 0);
+    const cm = g.camera, H = g.renderer?.domElement?.height || 900;
+    this.u.pxK.value = 2 * Math.tan((cm.fov || 70) * Math.PI / 360) / H;
+    const ff = w.uniforms.fogFar?.value || 128; this.u.fadeA.value = Math.max(140, ff * 1.3); this.u.fadeB.value = this.u.fadeA.value + 90; G.uDraw.cullD.value = this.u.fadeB.value;
+    this.flocks = G.summaries();
+    for (const f of this.flocks) { const L = lightRGBAt(w, f[4], f[5], f[6], this._lc); G.lit[f[0]].set(L[0], L[1], L[2]); }
+    this.stats.n = G.birds(); this.stats.flocks = this.flocks.length; this.stats.workerMs = 0;
+    const tt = g.time ?? 6000, ts = performance.now();
+    try { this.sounds.tick(g, this.flocks, { dawn: tt > 22600 || tt < 1800, rain: (env.rain || 0) > 0.3, biome: env.biome }); } catch (e) { /* audio not ready */ }
+    this.stats.soundMs = (this.stats.soundMs || 0) * 0.95 + (performance.now() - ts) * 0.05;
+    this.stats.mainMs = this.stats.mainMs * 0.95 + (performance.now() - t0) * 0.05;
+  }
   update(dt, env) {
     const t0 = performance.now(), g = this.game, w = g.world, cam = g.camera.position;
-    if (w.dim !== this.dim) { this.dim = w.dim; this.sim.post({ t: 'clear' }); this.flocks = []; this.geo.instanceCount = 0; }
-    if (w.dim !== 0) { this.geo.instanceCount = 0; return; }
+    if (w.dim !== this.dim) { this.dim = w.dim; if (this.gpu) this.gpu.clear(); else this.sim.post({ t: 'clear' }); this.flocks = []; this.geo.instanceCount = 0; }
+    if (w.dim !== 0) { this.geo.instanceCount = 0; if (this.gpu) this.gpu.geo.instanceCount = 0; return; }
+    if (this.gpu) return this.updateGpu(dt, env, t0);
     const tg = performance.now(); this.gridTick(cam); this.stats.gridMs = (this.stats.gridMs || 0) * 0.95 + (performance.now() - tg) * 0.05;
     const tsp = performance.now(); if ((this.spawnT -= dt) <= 0) { this.spawnT = 2; if (this.grid.h) this.spawnTick(env, cam); } this.stats.spawnMs = (this.stats.spawnMs || 0) * 0.95 + (performance.now() - tsp) * 0.05;
     this.acc += dt;

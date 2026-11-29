@@ -6,12 +6,13 @@
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
 import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
-import { calm, barkPlates as barkPlatesRGB } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
+import { calm, barkPlates as barkPlatesRGB, woodPlanks, woodRings } from './flora/paint.js';
+import { ruggedFor, RUGGED_VARIANT } from './rugged_set.js';   // rugged masonry (cobble, bricks, roof slates): darker, damaged, 8 variants   // shared low-contrast post-process (hoisted fn, cycle-safe)
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
 export const TILE = 16, COLS = 32;
 // atlas rows (the atlas is COLS x ATLAS_ROWS tiles; v coordinates divide by this, u by COLS)
-export const ATLAS_ROWS = 64;
+export const ATLAS_ROWS = 128;   // 2026-11-29: 64 -> 128 for 8 variants per masonry / log block (4096 tiles, 512 x 2048 px)
 const painters = {};
 
 function px(img, x, y, c) {
@@ -446,7 +447,12 @@ function bricks(col, mortar, bw = 8, bh = 4, o = {}) {
     if (o.after) o.after(img, r, M);
   };
 }
+// planks / log tops: the shared wood kit (src/flora/paint.js woodPlanks / woodRings, 2026-11-29): dark aged boards
 function planks(col, o = {}) {
+  const mid = Array.isArray(col[0]) ? col[Math.floor(col.length / 2)] : col, L = mid[0] * 0.3 + mid[1] * 0.59 + mid[2] * 0.11;
+  return woodPlanks(mid.slice(0, 3), { light: L > 175 ? 150 : 92, nails: o.nails });
+}
+function planksOld(col, o = {}) {
   const rp = Array.isArray(col[0]) ? col : ramp(col, 6, 0.72, 1.12);
   return (img, r) => {
     const G = vnoise(r, 2, 16), G2 = vnoise(r, 4, 16);
@@ -480,6 +486,10 @@ function logSide(bark, dark, birch) {
 // barkPlates (src/flora/paint.js): the hand-painted bark shared by every wood family
 const hex8 = c => (typeof c === 'string' ? hex(c) : c);
 function logTop(ring, bark) {
+  const rc = Array.isArray(ring[0]) ? ring[Math.floor(ring.length / 2)] : ring, bc = Array.isArray(bark[0]) ? bark[Math.floor(bark.length / 2)] : bark;
+  return woodRings(rc.slice(0, 3), bc.slice(0, 3), { light: rc[0] * 0.3 + rc[1] * 0.59 + rc[2] * 0.11 > 175 ? 150 : 110 });
+}
+function logTopOld(ring, bark) {
   const rp = ramp(ring, 5, 0.82, 1.12), bp = ramp(bark, 4, 0.78, 1.1);
   return (img, r) => {
     const N = vnoise(r, 4);
@@ -1722,6 +1732,18 @@ const VARIANT_PLAN = [
     'spore_turf_side', 'violet_turf_side', 'fungal_turf_side', 'leaf_litter_side', 'trodden_path_side', 'obsidian', 'hush_vein']
     .map(n => [n, 3, 0, /_side|_log$/.test(n) ? 0 : 1]),
 ];
+// 2026-11-29 (Leif: "so many more variations"): every rugged masonry tile and every bark side gets 8 (the shader's
+// maximum); the last two masonry variants are the rare battered ones. Appended at registration (see ruggedPlan()).
+const RUGGED_FEAT = 2;
+function ruggedPlan() {
+  const out = [];
+  for (const n of TEX.names) {
+    if (n.includes('#')) continue;
+    if (RUGGED_VARIANT(n)) out.push([n, 8, RUGGED_FEAT, /cobble/.test(n) ? 1 : 0]);
+    else if (/_log(_mossy)?$|_planks$/.test(n)) out.push([n, 8, 0, 0]);
+  }
+  return out;
+}
 export const OVERLAYS = ['grass_side_overlay', 'snow_overlay', 'snow_side_overlay', 'moss_overlay', 'crack_overlay'];
 export const VARIANT_WEIGHTS = { normal: 8, feature: 2 };
 export const ATLAS_RESERVE = 16;       // tiles kept free for mods registered later
@@ -1790,10 +1812,15 @@ export let TINT_KIND = new Uint8Array(0);       // tile -> 0 none, 1 grass, 2 fo
 export let TINT_RGB = new Float32Array(0);      // tile*3 -> default multiplier when no climate colour is known
 export const TINTED = new Set();
 const VINFO = {};   // base name -> { n, feat }
+let PLAN_ORIENT = null;
 
 export function registerTextureVariants({ maxTiles = COLS * atlasRows() - ATLAS_RESERVE } = {}) {
   for (const o of OVERLAYS) tex(o);
-  for (const [name, n, feat] of VARIANT_PLAN) {
+  // the fixed plan first (stable order), then the rugged / bark upgrades (they raise n to 8 for blocks already listed)
+  const rp = ruggedPlan(), plan = [...VARIANT_PLAN.map(e => { const u = rp.find(q => q[0] === e[0]); return u ? [e[0], Math.max(e[1], u[1]), e[2], e[3]] : e; }),
+    ...rp.filter(q => !VARIANT_PLAN.some(e => e[0] === q[0]))];
+  PLAN_ORIENT = Object.fromEntries(plan.map(q => [q[0], q[3]]));
+  for (const [name, n, feat] of plan) {
     if (!(name in TEX.index) || !painters[name]) continue;
     const have = VINFO[name]?.n || 1;
     let want = n;
@@ -1808,7 +1835,7 @@ export function variantTables() {
   const N = TEX.names.length;
   VARIANT_FIRST = new Uint16Array(N); VARIANT_COUNT = new Uint8Array(N).fill(1); VARIANT_WEIGHT = new Uint8Array(N).fill(VARIANT_WEIGHTS.normal);
   VARIANT_ORIENT = new Uint8Array(N); TINT_KIND = new Uint8Array(N); TINT_RGB = new Float32Array(N * 3).fill(1); TINTED.clear();
-  const orient = Object.fromEntries(VARIANT_PLAN.map(p => [p[0], p[3]]));
+  const orient = PLAN_ORIENT || Object.fromEntries(VARIANT_PLAN.map(p => [p[0], p[3]]));
   for (const [name, { n, feat }] of Object.entries(VINFO)) {
     const t = TEX.index[name]; if (t == null) continue;
     VARIANT_COUNT[t] = n; VARIANT_FIRST[t] = n > 1 ? TEX.index[`${name}#1`] : t;
@@ -2191,6 +2218,7 @@ export function painterFor(n) {
   const vp = valuableFor(base); if (vp) return vp;
   if (LEAF_KIT.on && /_leaves(_\d+)?$/.test(base)) return leafKit(base);
   const p = painters[n] || (hashAt > 0 ? painters[base] : null);
+  const rg = ruggedFor(base, painters[base]); if (rg) return rg;
   if (p) return p;
   // derived tree tiles for any wood family: <wood>_leaves_under, <wood>_needle_carpet
   let m;

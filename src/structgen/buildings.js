@@ -194,8 +194,8 @@ function nave(g) {
   // towers at the west end (bell in the first)
   for (let k = 0; k < towers; k++) {
     const tx = axisX ? (west ? x0 + 2 : x1 - 2) : (towers === 2 ? (k ? x1 - 2 : x0 + 2) : (x0 + x1) >> 1), tz = axisX ? (towers === 2 ? (k ? z1 - 2 : z0 + 2) : (z0 + z1) >> 1) : (west ? z0 + 2 : z1 - 2);
-    const th = p.fh + 8 + Math.round(H(x0, k, z1, 37) * 8) + (p.type === 'cathedral' ? 8 : 0);
-    tower(plan, { cx: tx, cz: tz, y, h: th, r: 2, shape: 'square', roof: HP.R.name === 'flat' ? 'flat' : p.type === 'cathedral' ? 'cone' : 'pyramid', P: HP, D, stairs: false, slits: true, R: HP.R, roofLoss: living ? 0 : 0.5 * (g.ctx.story.severity ?? 0.5), seed: g.base.seed + k, door: [door] });
+    const th = p.fh + 8 + Math.round(H(x0, k, z1, 37) * 8) + (p.type === 'cathedral' ? 8 : 0) + (p.gothic ? 6 : 0);
+    tower(plan, { cx: tx, cz: tz, y, h: th, r: 2, shape: 'square', roof: HP.R.name === 'flat' ? 'flat' : p.type === 'cathedral' ? 'cone' : 'pyramid', roofH: p.gothic && HP.R.name !== 'flat' ? 14 : undefined, P: HP, D, stairs: false, slits: true, R: HP.R, roofLoss: living ? 0 : 0.5 * (g.ctx.story.severity ?? 0.5), seed: g.base.seed + k, door: [door] });
     if (k === 0) plan.put(tx, y + th - 3, tz, B.dusk_bell);
   }
 }

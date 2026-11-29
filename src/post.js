@@ -328,7 +328,8 @@ export class Post {
     const dusk = dim === 0 && sunDir.y > -0.3 ? Math.max(0, 1 - Math.abs(sunDir.y) * 4) : 0;
     const night = dim === 0 ? Math.max(0, Math.min(1, (0.5 - daylight) / 0.25)) : 0;   // daylight floors at 0.25 (sky.js): full night there
     const L = LOOKS[this.look] || LOOKS.cinematic;
-    u.warm.value.setRGB(L.hi[0] * (1 + 0.03 * dusk + 0.03 * night), L.hi[1], L.hi[2] * (1 - 0.04 * dusk - 0.05 * night));   // art director: the sky already paints dusk gold; the grade only nudges it. Night: torch pools a touch warmer (complementary to the cool dark)
+    { const nh = 0.7 * night;   // night: highlights go neutral (the warm split turned the moon cream; torches bring their own amber)
+      u.warm.value.setRGB((L.hi[0] * (1 + 0.03 * dusk)) * (1 - nh) + nh, L.hi[1], (L.hi[2] * (1 - 0.04 * dusk)) * (1 - nh) + nh); }   // art director: the sky already paints dusk gold; the grade only nudges it
     u.cool.value.setRGB(L.lo[0] * (1 - 0.04 * night), L.lo[1] * (1 - 0.03 * night), L.lo[2] * (1 + 0.08 * night));   // night shade: deep blue-violet
     // night builder: the per-hour grade. nightG eases in through dusk (smoothstep of the night amount: no step at the
     // blue hour), chromaK keeps colour in saturated light (a little by day, most at night)

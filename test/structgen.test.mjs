@@ -547,8 +547,10 @@ test('castles use their space: no solid masses (rooms, stairs, undercrofts inste
     const p = PLANNERS.castle(s, T, SEED), b = p.bb, Y0 = s.y - 20, Y1 = s.y + 50, sk = new VoxelSink(T);
     p.emit(sk, b.x0, Y0, b.z0, b.x1, Y1, b.z1);
     const sol = (x, y, z) => { const v = sk.m.get(sk.key(x, y, z)); return v > 0 && BLOCKS[v]?.opaque; };
+    // the crag a gothic castle crowns is natural rock (gothic.js crag), not a building mass
+    const ROCK = new Set(['stone', 'andesite', 'gloomrock', 'tuff', 'moss_block', 'mossy_cobblestone', 'cobblestone', 'grass', 'dirt'].map(n => B[n]).filter(v => v !== undefined));
     let n = 0, core = 0;
-    for (const [k, v] of sk.m) { if (!(v > 0 && BLOCKS[v]?.opaque)) continue; const y = (k % 2048) - 1024, z = Math.floor(k / 2048) % 8192 - 4096, x = Math.floor(k / 16777216) - 4096; if (y <= T.ground(x, z) + 3) continue; n++;
+    for (const [k, v] of sk.m) { if (!(v > 0 && BLOCKS[v]?.opaque) || ROCK.has(v)) continue; const y = (k % 2048) - 1024, z = Math.floor(k / 2048) % 8192 - 4096, x = Math.floor(k / 16777216) - 4096; if (y <= T.ground(x, z) + 3) continue; n++;
       if ([[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [2, 0, 0], [-2, 0, 0], [0, 0, 2], [0, 0, -2], [0, 1, 0], [0, -1, 0]].every(([a, b2, c]) => sol(x + a, y + b2, z + c))) core++; }
     assert.ok(core / n < 0.1, size + ': solid masses ' + (core / n).toFixed(3));
     // reachability: air no walker can reach from outside (through air, doors, ladders, stairs, panes)

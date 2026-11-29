@@ -292,7 +292,10 @@ function treeAnchor(ctx, W, x, z, layer) {
 // LOD: the trees standing in [x0, x1) x [z0, z1), from the exact placement chunk generation uses (canopy and giant
 // layers; the understory does not read from afar), so a far tree stands where its voxel tree will.
 // gen: the WorldGen (its flora view of a column). -> [{ x, z, y (base), top (crown top y), r (crown reach), leaves, log (block ids), conifer, giant }]
-export function treesIn(gen, x0, z0, x1, z1) {
+// models (far sections, src/lod/secgen.js): each tree also carries its real voxel model, m: { ax, ay, az, rot, mir,
+// cols } (the compiled column lists the chunk stamps: colKey(mx, mz) -> [y, id, force]*, model frame; world offset
+// = (oX(mx, mz, rot, mir), oZ(...)))
+export function treesIn(gen, x0, z0, x1, z1, models = false) {
   if (!gen?._floraView || !gen.col) return [];
   if (!LEAFY || BLOCKS.length !== tablesLen) { tables(); tablesLen = BLOCKS.length; }
   const W = world(gen.seed, 0), s = W.s, out = [];
@@ -301,7 +304,7 @@ export function treesIn(gen, x0, z0, x1, z1) {
     for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
       if (hash3(x, salt, z, s) >= MAX) continue;
       const a = treeAnchor(ctx, W, x, z, layer);
-      if (a && a.layer !== 'u') out.push({ x: a.ax + 0.5, z: a.az + 0.5, y: a.ay, top: a.ay + (a.top ?? 8), r: a.reach, leaves: a.leaves, log: a.log, conifer: a.conifer, giant: layer === 'g' });
+      if (a && a.layer !== 'u') out.push({ x: a.ax + 0.5, z: a.az + 0.5, y: a.ay, top: a.ay + (a.top ?? 8), r: a.reach, leaves: a.leaves, log: a.log, conifer: a.conifer, giant: layer === 'g', m: models ? { ax: a.ax, ay: a.ay, az: a.az, rot: a.rot, mir: a.mir, cols: a.cols } : undefined });
     }
   return out;
 }

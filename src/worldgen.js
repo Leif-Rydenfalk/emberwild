@@ -27,7 +27,7 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 11;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 12;
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 export const EMBER_H = 256;
 export const idx = (x, y, z) => x + (z << 4) + (y << 8);

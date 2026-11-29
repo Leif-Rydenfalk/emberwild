@@ -33,8 +33,8 @@ import { TONE_GLSL } from './sky.js';
 // N: leaves per block at the feet, at knee 2 (16), at R, from 2R on (plus the core, plus a branch slot); bands: [max chunk
 // distance, sprites per block = 1 core + leaves]
 export const LEAF_TIERS = {
-  full: { R: 32, N: [18, 8, 3.5, 1], knees: [6, 16], bands: [[1, 19], [2, 9], [4, 5], [1e9, 2]], maxBlocks: 200000 },
-  some: { R: 20, N: [8, 4, 2, 0], knees: [5, 12], bands: [[1, 9], [2, 5], [4, 3], [1e9, 1]], maxBlocks: 50000 },
+  full: { R: 32, N: [14, 6, 3, 1], knees: [6, 16], bands: [[1, 15], [2, 7], [4, 4], [1e9, 2]], maxBlocks: 200000 },
+  some: { R: 20, N: [6, 3, 1.5, 0], knees: [5, 12], bands: [[1, 7], [2, 4], [4, 3], [1e9, 1]], maxBlocks: 50000 },
   off: null,
 };
 export const CONIFER = /pine|spruce|fir\b|fir_|larch|cedar|hemlock|yew|cypress|conifer|juniper/;
@@ -90,7 +90,7 @@ void main(){
   vec3 outD = vec3(oP - oN) + sign(q) * side * 0.6 + vec3(0.0, 0.15, 0.0);
   outD = dot(outD, outD) > 1e-4 ? normalize(outD) : vec3(0.0, 1.0, 0.0);
   if (core) e = 0.3;
-  float shade = (core ? 0.66 : inner ? 0.45 : mix(0.62, 1.08, e)) * (1.0 - 0.1 * lc.z) * (oP.y > 0.5 && q.y > 0.1 ? 1.08 : 1.0);
+  float shade = (core ? 0.6 : inner ? 0.42 : mix(0.56, 1.02, e)) * (1.0 - 0.1 * lc.z) * (oP.y > 0.5 && q.y > 0.1 ? 1.08 : 1.0);
   // wind: crown patches move together with the travelling gusts and a slow ~5-block lean; each leaf flutters on its own
   float along = dot(bc.xz, windDir);
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(bc.xz, vec2(0.11, 0.07)) + time * 0.4));
@@ -130,7 +130,7 @@ void main(){
     bool con = mod(lc.w, 2.0) > 0.5;
     float shape = con ? 2.0 : (B.w < 0.22 ? 1.0 : 0.0);
     float nT = shape == 2.0 ? 6.0 + floor(C.z * 3.0) : shape == 1.0 ? 5.0 + floor(C.z * 2.0) : 5.0 + floor(C.z * 3.0);
-    float sc = clamp(sqrt(20.0 / max(n, 1.0)), 1.3, 3.5) * (0.9 + 0.25 * C.w);
+    float sc = clamp(sqrt(16.0 / max(n, 1.0)), 1.05, 3.5) * (0.9 + 0.25 * C.w);
     float tex = max(sc / 16.0, dist * pxW), S = tex * nT * grow;
     pw = pc + (right * position.x + up * position.y) * S;
     vQ = position.xy * nT;
@@ -161,7 +161,7 @@ void main(){
   if (!br) {
     float hv = lfn(bp.xz / 5.3 + bp.y * 0.07 + 11.0) * 2.0 - 1.0;   // every tree its own tone (as the chunk leaves)
     tm *= vec3(1.0 + 0.16 * hv, 1.0 + 0.04 * hv, 1.0 - 0.14 * hv) * (0.9 + 0.18 * lfn(bp.xz / 3.7 + bp.y * 0.1 + 4.0));
-    vTint = tm * shade * (0.9 + 0.2 * A.w) * mix(0.8, 1.0, smoothstep(0.15, 0.95, sky));
+    vTint = tm * shade * (0.9 + 0.2 * A.w) * mix(0.8, 1.0, smoothstep(0.15, 0.95, sky)) * (mod(lc.w, 2.0) > 0.5 ? vec3(0.72, 0.8, 0.86) : vec3(1.0));   // conifers: deep, cool, dark (art reference 05)
   } else vTint = tm * 0.7;
   // light once per leaf: sky light^2, the sun through the canopy (sky mask x the sun side), torch light, ambient
   float sunSide = br ? 0.6 : 0.55 + 0.7 * max(dot(outD, keyDir), 0.0);
@@ -206,9 +206,9 @@ void main(){
     if (abs(v) < 0.5 && abs(u) < L - 0.6) rib = vO.w;
   } else if (shape < 1.5) {      // a round leaf
     if (length(p) > h - 0.05) discard;
-  } else {                       // three needles from the twig
-    float r = h - 0.2;
-    vec2 b1 = ax * r, b2 = vec2(cos(a + 2.1), sin(a + 2.1)) * r, b3 = vec2(cos(a + 4.2), sin(a + 4.2)) * r * 0.8;
+  } else {                       // a drooping needle spray: a central twig angled down, two side needles
+    float r = h - 0.2, a0 = -1.5708 + (fract(vS.z * 0.37) - 0.5) * 1.4;
+    vec2 b1 = vec2(cos(a0), sin(a0)) * r, b2 = vec2(cos(a0 + 0.9), sin(a0 + 0.9)) * r * 0.85, b3 = vec2(cos(a0 - 0.9), sin(a0 - 0.9)) * r * 0.85;
     if (min(seg(p, b1), min(seg(p, b2), seg(p, b3))) > 0.5) discard;
   }
   // the species tile's own texel here (its art and colours); a hole takes the tile's mean tone

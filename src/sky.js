@@ -438,7 +438,7 @@ void main(){
 // dayLight * (1 + 0.04 bounce) + ambient = 1.0 per channel. Night is cool moonlight, dark but readable;
 // ambient is what a sealed cave gets without a torch (nearly black, as it should be).
 const MOODS = {
-  0: { dayTop: [0.22, 0.44, 0.93], dayHor: [0.6, 0.75, 0.96], nightTop: [0.012, 0.016, 0.055], nightHor: [0.05, 0.055, 0.15], sunset: [1.0, 0.56, 0.28],   // art director 2026-11-29: deeper sky, blue (not grey-white) aerial haze, golden dusk, violet night
+  0: { dayTop: [0.22, 0.44, 0.93], dayHor: [0.6, 0.75, 0.96], nightTop: [0.02, 0.014, 0.068], nightHor: [0.075, 0.05, 0.18], sunset: [1.0, 0.56, 0.28],   // art director 2026-11-29: deeper sky, blue (not grey-white) aerial haze, golden dusk, violet night; night builder (art reference 04 / 05): violet-blue night top, glowing violet mist at the horizon
     dayLight: [0.928, 0.923, 0.904], nightLight: [0.78, 0.86, 1.05], ambient: [0.035, 0.04, 0.06] },
   // Ember Realm: a warm dark haze, light from below (lava) and a dim red ambient, never neon red
   1: { fixed: true, top: [0.13, 0.045, 0.03], hor: [0.34, 0.13, 0.07], skyLight: [0, 0, 0], ambient: [0.34, 0.22, 0.17] },
@@ -1127,6 +1127,7 @@ export class Sky {
       m.position.copy(cam.position).addScaledVector(md, d); m.lookAt(cam.position); m.scale.set(w, w, 1); }
     this.moonU.bright.value = MOON.bright; this.moonU.hr.value = MOON.halo / MOON.size;
     this.moonU.tint.value.setRGB(0.84 + 0.43 * low, 0.92 - 0.14 * low, 1.12 - 0.62 * low);   // cold silver high, amber low
+    const ev = Math.min(1, (this._dread || 0) * 2.5); if (ev > 0.01) this.moonU.tint.value.lerp(this._bloodMoon ||= new THREE.Color(1.5, 0.32, 0.18), ev);   // evil nights (art reference 01 / 02): a blood-red moon over cursed ground (dread, src/magic/dread.js)
     this.moon.visible = this.sun.visible && md.y > -0.2;
   }
   // The night's light (Leif 2026-11-29: "the darkness of the environment depends on the amount of clouds above and the

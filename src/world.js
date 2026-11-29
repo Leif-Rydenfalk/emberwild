@@ -392,7 +392,7 @@ void main() {
   // block faces with a tile id: variant per block (weighted, re-rolled once against the -T1/-T2
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
   bool tiled = vTile < 65534.5;
-  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false;   // iceT: packed / blue ice (tileInfo kind bit 128)
+  ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false; bool barkT = false; vec3 barkMul = vec3(1.0);   // iceT: packed / blue ice (tileInfo kind bit 128)
   float ovTile = 0.0; vec2 fo = vec2(0.0);
   if (tiled || vSh < 0.001) {
     vec3 nc = cross(dFdx(vP0), dFdy(vP0)), n = dot(nc, nc) > 1e-30 ? normalize(nc) : gN;
@@ -406,22 +406,32 @@ void main() {
     float tile = vTile;
     TI = ivec2(int(mod(vTile, 1024.0)), int(floor(vTile / 1024.0)) * 8);
     vec4 info = floor(texelFetch(tileInfo, TI, 0) * 255.0 + 0.5);
-    CNT = int(info.r); flags = int(info.g); kind = int(info.b) & 127; iceT = (int(info.b) & 128) != 0;
+    CNT = int(info.r); flags = int(info.g); kind = int(info.b) & 63; iceT = (int(info.b) & 128) != 0; barkT = (int(info.b) & 64) != 0;
     vec4 r7 = texelFetch(tileInfo, TI + ivec2(0, 7), 0);
     tintDef = r7.rgb * 2.55;
     ovTile = info.a + floor(r7.a * 255.0 + 0.5) * 256.0;   // overlay tile (grass side over dirt), 0 = none
     ivec3 ci = ivec3(cellB);
+    // bark sides (kind bit 64, textures 2026-11-29, Leif: "make it procedural ... not similar patterns"): the variant, a
+    // texel shift (u and v) and a colour drift are keyed by the trunk column and face, never by y, so the grain runs on
+    // unbroken up a trunk (the bark tiles wrap at 16) and no two trunks or faces line up the same
+    ivec3 cv = barkT && N.y == 0 ? ivec3(ci.x, N.x * 2 + N.z, ci.z) : ci;
     if (CNT > 1) {
       vec4 w0 = floor(texelFetch(tileInfo, TI + ivec2(0, 5), 0) * 255.0 + 0.5), w1 = floor(texelFetch(tileInfo, TI + ivec2(0, 6), 0) * 255.0 + 0.5);
       WT = float[8](w0.r, w0.g, w0.b, w0.a, w1.r, w1.g, w1.b, w1.a);
       WTOT = 0u; for (int i = 0; i < 8; i++) if (i < CNT) WTOT += uint(WT[i]);
       if (WTOT == 0u) WTOT = 1u;
       SALT = uint(variantTile(0)) * 0x9e37u;
-      tile = variantTile(pickVariant(ci, N.x != 0 ? 0 : N.y != 0 ? 1 : 2));
+      tile = variantTile(pickVariant(cv, N.x != 0 ? 0 : N.y != 0 ? 1 : 2));
     }
     fo = fract(vUv);
     // top/bottom faces: quarter turns + mirror (orient 2: any of 8, orient 1: transpose only)
     vec2 f = fract(vUv);
+    if (barkT && N.y == 0) {
+      uint hb = hash32(cv, 0x3c6eu), ht = hash32(ivec3(ci.x >> 2, 7, ci.z >> 2), 0x1d2bu);
+      f = fract(f + vec2(float(hb & 15u), float((hb >> 4) & 15u)) / 16.0);
+      float dr = float(ht & 255u) / 255.0 - 0.5, wr = float((ht >> 8) & 255u) / 255.0 - 0.5;   // per-tree value and warm/cool drift
+      barkMul = vec3(1.0 + dr * 0.18 + wr * 0.07, 1.0 + dr * 0.18, 1.0 + dr * 0.18 - wr * 0.09);
+    }
     if ((flags & 6) != 0 && N.y != 0) {
       uint h = hash32(ci, 0x5bd1u);
       // textures.js pickOrient: rotate (u,v) -> (1-v, u) o&3 times, then mirror u if o&4
@@ -505,6 +515,9 @@ void main() {
   }
 #endif
   vec4 t = texture2D(atlas, uv);
+#ifdef LV
+  if (barkT) t.rgb *= barkMul;
+#endif
 #if defined(LV) && !defined(EW_SOLID)
   // leaves (foliage builder): ragged silhouettes. About half of a canopy's block corners are chipped (the corner is shared by
   // its blocks, so every face meeting there loses the same Manhattan notch of 2..6 texels): a crown's outline is never a
@@ -619,7 +632,7 @@ void main() {
     float dm = vWater.y * 15.0;
     vec3 absorb = exp(-vec3(0.55, 0.19, 0.08) * dm);
     t.rgb = mix(t.rgb * vec3(1.3, 1.5, 1.2), vec3(0.05, 0.16, 0.42) * (1.0 - absorb) + t.rgb * absorb, smoothstep(0.0, 0.5, vWater.y));
-    t.a = clamp(0.3 + 0.75 * (1.0 - absorb.g), 0.3, 0.98);
+    t.a = clamp(0.5 + 0.75 * (1.0 - absorb.g), 0.5, 0.98);   // never below half: water always reads (Leif 2026-11-29)
   }
 #ifdef LV
   if (tiled) {
@@ -856,7 +869,7 @@ void main() {
     vec2 wq = floor(vWorld.xz * 16.0) / 16.0 + 1.0 / 32.0;
     // far out the texel-snapped wave field aliases into moire rings (a texel is a fraction of a pixel): it calms to the
     // mean surface with distance
-    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope) * (1.0 - 0.85 * smoothstep(48.0, 150.0, vFog));
+    vec2 ws = waveSlope(wq, flow, rough), sl = ws * (0.09 + 0.24 * rough + 0.3 * slope) * (1.0 - smoothstep(32.0, 120.0, vFog));
     vec3 wv0 = normalize(vec3(-sl.x, 1.0, -sl.y));
     vec3 wn = normalize(mix(wv0, Nu, slope * 0.5));
     vec3 Vd = normalize(vWorld - cameraPosition);
@@ -867,8 +880,8 @@ void main() {
     // shade darker - the classic two-tone water tile, but moving with the real wave field
     float crest = dot(ws, vec2(0.8, 0.6)) + (hash1(floor(vWorld.xz * 16.0)) - 0.5) * 0.35;
     float nearT = 1.0 - smoothstep(20.0, 56.0, vFog);   // texel detail fades before the texels go sub-pixel (no moire far out)
-    float ripA = (step(0.95, crest) * 0.16 + step(1.35, crest) * 0.12) * nearT;
-    c *= 1.0 - step(crest, -1.0) * 0.12 * nearT;
+    float ripA = (step(0.9, crest) * 0.2 + step(1.3, crest) * 0.15) * nearT;
+    c *= 1.0 - step(crest, -0.9) * 0.18 * nearT;
     float thick = 0.0;
 #ifdef WATERONLY
     wCP = sceneOn > 0.5 && cameraPosition.y > vWorld.y && Nu.y > 0.9;
@@ -877,7 +890,8 @@ void main() {
       // colour, the clarity and the foam ring - steps in 1/16 texels like the blocks around it
       vec3 sv = (viewMatrix * vec4(vWorld, 1.0)).xyz; float sEye = -sv.z;
       vec2 suv = gl_FragCoord.xy / sceneRes;
-      vec3 tv = (viewMatrix * vec4(wq.x, vWorld.y, wq.y, 1.0)).xyz; vec2 tuv = toUV(tv);
+      // (texel centres only near: far out a texel is sub-pixel and the snapped depth aliases into moire rings)
+      vec3 tv = vFog < 40.0 ? (viewMatrix * vec4(wq.x, vWorld.y, wq.y, 1.0)).xyz : sv; vec2 tuv = vFog < 40.0 ? toUV(tv) : suv;
       float bz = offUV(tuv) ? 0.0 : eyeZ(texture2D(sceneDep, tuv).r);
       if (bz < -tv.z - 0.02) { bz = eyeZ(texture2D(sceneDep, suv).r); tv = sv; }   // the texel centre lands on something in front
       thick = clamp(bz + tv.z, 0.0, 400.0) * length(tv) / max(-tv.z, 1e-3);      // path length through the water
@@ -892,13 +906,19 @@ void main() {
       if (eyeZ(texture2D(sceneDep, ruv).r) < sEye) ruv = suv;
       wBack = texture2D(sceneCol, ruv).rgb;
       // Beer-Lambert along the real path: red dies first, then green; a block of water is clear, five are teal, fifteen navy
-      // x 0.85: a floor of body colour, so even the clearest shallows read as water (a tint + the surface), never as air
-      wT = exp(-vec3(0.46, 0.15, 0.085) * thick) * 0.85;
-      wBody = c;
+      // x 0.55: at least 45 % water colour at the surface (Leif 2026-11-29 on v0.53.51: "water is still not visible at
+      // all; fix water to have the pixel-art water look"): the floor shows through the shallows, but the water always reads
+      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * 0.55;
+      // body colour = the LOD sea's (lod/shaders.js colOf + its lighting) from the real vertical depth, so chunk water,
+      // the surface ring's water and the far LOD sea are one colour; the tinted water tile (c) adds its pattern up close
+      float dV = thick * abs(Vd.y);
+      vec3 seaC = pow(mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp(dV / 20.0, 0.0, 1.0)), vec3(2.2)) * 0.75
+                * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9) * mix(0.15, 1.0, skyV);
+      wBody = mix(seaC, c, 0.7 * (1.0 - smoothstep(16.0, 64.0, vFog)));   // the pixel water tile up close, the sea colour far
       // foam where anything meets the water - the shore, a post, a boat, a leg - as a breathing ring of texels
       float vd = thick * abs(Vd.y), th = hash1(floor(vWorld.xz * 16.0) + 0.5);
       float ring = 1.0 - smoothstep(0.03, 0.16 + 0.07 * sin(time * 1.4 + th * 6.2832), vd);
-      wFoam = step(th * 0.8 + 0.1, ring) * 0.85;
+      wFoam = step(th * 0.8 + 0.1, ring) * 0.85 * (1.0 - smoothstep(32.0, 72.0, vFog));   // texel foam: near only (sub-pixel far out = speckle)
       wFoamC = (skyLight * skyV + keyRad * max(keyDir.y, 0.0) * sunVis * 0.8 + ambient) * 0.9;
     }
 #endif
@@ -955,7 +975,9 @@ void main() {
         if (wCP && wS.a < 0.99) { vec4 sk = screenSky(rv); float ka = sk.a * (1.0 - trA) * (1.0 - wS.a) * mix(0.12, 1.0, skyV); float A = wS.a + ka; if (A > 1e-3) wS = vec4((wS.rgb * wS.a + sk.rgb * ka) / A, A); }
 #endif
       }
-      wRefl = refl - wGlint; wW = fr * 0.92 * (1.0 - wFoam * 0.6);
+      // far out the LOD sea's own Fresnel (0.06 + 0.5 Schlick, x 0.7): the ring water meets it without a step
+      float frL = (0.06 + 0.5 * pow(1.0 - clamp(-Vd.y, 0.0, 1.0), 5.0)) * 0.7;
+      wRefl = refl - wGlint; wW = mix(fr * 0.92, frL, smoothstep(48.0, 160.0, vFog)) * (1.0 - wFoam * 0.6);
       c = mix(c, refl, fr * 0.92); alpha = mix(alpha, 1.0, fr);
     } else {
       // from below: Snell's window - straight up the surface is a clear pane (the sun a shimmering disc through it),
@@ -1272,7 +1294,8 @@ export class World {
       const bn = String(nm || '').split('#')[0];
       const snowF = /^(snow_block|drift_snow|powder_snow|snow)(_\d+)?$/.test(bn) ? 128 : 0, iceK = /^(packed_ice|blue_ice)$/.test(bn) ? 128 : 0;
       const x = t % 1024, y0 = Math.floor(t / 1024) * 8, at = (row) => ((y0 + row) * 1024 + x) * 4;
-      let o = at(0); d[o] = cnt; d[o + 1] = flags | snowF; d[o + 2] = kind | iceK; d[o + 3] = ov & 255;
+      const barkK = /_log(_mossy)?$/.test(bn) && !ov ? 64 : 0;   // bark side: column-keyed variant / shift / drift in the shader
+      let o = at(0); d[o] = cnt; d[o + 1] = flags | snowF; d[o + 2] = kind | iceK | barkK; d[o + 3] = ov & 255;
       for (let v = 0; v < cnt; v++) { o = at(1 + (v >> 1)) + (v & 1) * 2; d[o] = vs[v] & 255; d[o + 1] = vs[v] >> 8; }
       for (let v = 0; v < cnt; v++) { o = at(5 + (v >> 2)) + (v & 3); d[o] = Math.max(1, Math.min(255, VW[vs[v]] || (test?.weights?.[v] ?? 8))); }
       o = at(7);

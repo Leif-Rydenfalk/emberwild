@@ -5,6 +5,7 @@
 import { hash3, mulberry } from './noise.js';
 import { BY_NAME as B, ITEMS, BED } from './blocks.js';
 import './gameplay_blocks.js';
+import { RELIC_R, RELIC_KINDS } from './structgen/relics.js';
 import { landmarkSite, waysideSite, realmRoadSite, REALM } from './structgen/land.js';
 import { planFor, isStructgenKind, sceneRenderer, placeFromScene, SCENE_KIND } from './structgen/index.js';
 import { realmSeatsNear } from './structgen/empire.js';
@@ -891,7 +892,21 @@ export const CLASSIC_SITES = {
   war_beast: { cell: 448, p: 0.55, where: 'fossil', r: 46 },   // the warlords' summoned beasts, on the surface or entombed
   fossil: { cell: 128, p: 0.25, where: 'fossil', biomes: ['desert', 'swamp', 'badlands'], r: 14 },   // 1 in 64 chunks in desert and swamp
 };
-const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES);
+// dark-fantasy set pieces (structgen/relics.js): seen from far off, read up close; rare, outside the spawn's clear ground
+const FORESTED = ['forest', 'dark_forest', 'pine_taiga', 'birch_forest', 'meadow', 'snowy_tundra', 'plains', 'swamp', 'fir_grove', 'elderwood', 'gloamwood', 'blighted_woods', 'veilwood', 'shadow_vale', 'snowy_taiga', 'old_spruce_taiga', 'windswept_forest', 'riparian_forest'];
+export const RELIC_SITES = {
+  fallen_colossus: { cell: 1400, p: 0.7, where: 'land', r: RELIC_R.fallen_colossus, minDist: 300 },
+  god_bones: { cell: 1200, p: 0.7, where: 'land', r: RELIC_R.god_bones, minDist: 400 },
+  black_spire: { cell: 1500, p: 0.65, where: 'land', r: RELIC_R.black_spire, minDist: 500 },
+  lone_belfry: { cell: 720, p: 0.7, where: 'land', r: RELIC_R.lone_belfry, minDist: 150 },
+  candle_ossuary: { cell: 900, p: 0.6, where: 'land', r: RELIC_R.candle_ossuary, minDist: 150 },
+  pilgrim_graves: { cell: 760, p: 0.7, where: 'land', r: RELIC_R.pilgrim_graves, minDist: 120 },
+  hollow_god_shrine: { cell: 1100, p: 0.6, where: 'land', r: RELIC_R.hollow_god_shrine, minDist: 300 },
+  thorn_crown: { cell: 1600, p: 0.55, where: 'land', r: RELIC_R.thorn_crown, minDist: 400 },
+  crag_needles: { cell: 640, p: 0.8, where: 'land', biomes: FORESTED, r: RELIC_R.crag_needles, minDist: 200 },
+  chasm_bridge: { cell: 1300, p: 0.6, where: 'land', biomes: FORESTED, r: RELIC_R.chasm_bridge, minDist: 300 },
+};
+const ALL_SPECS = Object.assign({}, SPECS, STORY_SITES, CLASSIC_SITES, RELIC_SITES);
 // which biomes each classic kind may stand in comes from the biome table (src/terrain/biomes.js STRUCTURES);
 // other kinds keep their own lists, matched through the biome's parent family
 const KIND_STRUCT = { village: 'village', raider_camp: 'outpost', tomb: 'desert_temple', jungle_shrine: 'jungle_temple', hermit_hut: 'witch_hut', snow_dome: 'igloo', manor: 'mansion',
@@ -923,7 +938,7 @@ export function orePotential(seed, x, z) {
 export const IMPORT_BAND = 48;   // no structure within 48 blocks of an imported world (gen.importDist; plan2d/imported.js)
 const SITE_CACHE = 150000;   // site cells kept (a clear mid-query re-derives cells in another order; keep it rare)
 export const SPACING = 6;   // overlap prevention only (Leif: many structures, seen several at once)
-const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', 'homestead', 'wayside'];
+const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', ...RELIC_KINDS, 'homestead', 'wayside'];   // relic set pieces are rare: they win over the dense homesteads and wayside places
 const PRIO = Object.fromEntries(SURFACE.map((t, i) => [t, i]));
 const cellOf = t => (RARITY[t] && RARITY[t].cell) || ALL_SPECS[t].cell;
 const SPEC_TYPES = Object.keys(ALL_SPECS);

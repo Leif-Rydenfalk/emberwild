@@ -174,7 +174,9 @@ export const DREAD_SET = ['dead_choir', 'not_your_breath', 'bones', 'chains', 'l
 // a surface structure's kind (gen.st sites) -> its place
 export function structurePlace(kind = '') {
   if (/^(castle|citadel|tower|manor|estate|siege_camp|empire_outpost|lighthouse)$/.test(kind)) return 'castle';
-  if (/ruin|ruined_gate|burned_farmstead|battlefield|plague_pit|shipwreck/.test(kind)) return 'ruins';
+  if (/^(black_spire|thorn_crown|hollow_god_shrine|god_bones)$/.test(kind)) return 'evil';   // relic places of the Hunger (structgen/relics.js)
+  if (/ruin|ruined_gate|burned_farmstead|battlefield|plague_pit|shipwreck|colossus|chasm|crag/.test(kind)) return 'ruins';
+  if (/belfry|ossuary|pilgrim/.test(kind)) return 'temple';
   if (/shrine|sanctum|temple|waystone/.test(kind)) return 'temple';
   if (/^(settlement|town|city|homestead|fishing_hut|waystation|hermit_hut)$/.test(kind)) return 'town';
   return null;

@@ -41,6 +41,9 @@ export const SITE_ORIGIN = {
   trail_ruin: 'ruin', ruined_gate: 'ruin', tomb: 'ruin', castle: 'ruin', manor: 'ruin', tower: 'ruin', hall: 'ruin', citadel: 'ruin', shipwreck: 'ruin',
   plague_pit: 'haunted', battlefield: 'haunted', burned_farmstead: 'haunted', siege_camp: 'haunted',
   deep_city: 'city',
+  // relic places (structgen/relics.js)
+  fallen_colossus: 'ruin', chasm_bridge: 'ruin', crag_needles: 'ruin', lone_belfry: 'holy', candle_ossuary: 'holy', pilgrim_graves: 'holy',
+  god_bones: 'haunted', black_spire: 'haunted', hollow_god_shrine: 'haunted', thorn_crown: 'haunted',
 };
 // how strongly each origin speaks before depth and darkness (tier = round(score * 3 + jitter))
 const BASE = { cave: 0.2, deep: 0.35, cavern: 0.5, crystal: 0.6, ruin: 0.45, holy: 0.65, haunted: 0.55, city: 0.85, ember: 0.55, void: 0.7 };

@@ -168,7 +168,7 @@ export function planFallenColossus(site, T, seed) {
 
 export function planGodBones(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9602, seed), v = new Vox(plan, RELIC_R.god_bones), sd = seed + site.id;
-  plan.story = story('god_bones', rng);
+  plan.story = story('god_bones', rng); plan.story.ruin = 'evil';   // a place of the Hunger: dread rises here (magic/polarity.js)
   const d = rng.int(0, 3), at = frame(site.x, site.z, d), L = rng.int(22, 30), sink = rng.int(2, 5), bone = B.ancient_bone_block;
   blight(v, T, site.x, site.z, 0, 24, sd);
   // the spine: a wave that dives into the hill and comes up again
@@ -203,7 +203,7 @@ export function planGodBones(site, T, seed) {
 
 export function planBlackSpire(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9603, seed), v = new Vox(plan, RELIC_R.black_spire), sd = seed + site.id;
-  plan.story = story('black_spire', rng);
+  plan.story = story('black_spire', rng); plan.story.ruin = 'evil';   // a place of the Hunger: dread rises here (magic/polarity.js)
   const Hh = rng.int(40, 64), R0 = rng.range(3.5, 5.5), g = lowest(T, site.x, site.z, 5), tw = rng.range(0, 6.283);
   blight(v, T, site.x, site.z, 0, 20, sd);
   for (let k = -6; k <= Hh; k++) {
@@ -231,7 +231,7 @@ export function planBlackSpire(site, T, seed) {
 export function planLoneBelfry(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9604, seed), v = new Vox(plan, RELIC_R.lone_belfry), sd = seed + site.id;
   plan.story = story('lone_belfry', rng, [EPITAPHS[rng.int(0, EPITAPHS.length - 1)]]);
-  const g = lowest(T, site.x, site.z, 3), Ht = rng.int(14, 22), roof = rng.int(8, 13), x0 = site.x - 2, z0 = site.z - 2, x1 = site.x + 2, z1 = site.z + 2, broken = rng.int(0, 3);
+  const g = lowest(T, site.x, site.z, 3), Ht = rng.int(18, 27), roof = rng.int(10, 15), x0 = site.x - 2, z0 = site.z - 2, x1 = site.x + 2, z1 = site.z + 2, broken = rng.int(0, 3);
   levelSite(plan, x0 - 1, z0 - 1, x1 + 1, z1 + 1, g, { margin: 2, clear: 4, top: null, found: () => B.cobblestone, surface: B.podzol ?? B.grass });
   for (let y = g - 4; y <= g + Ht; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
     const edge = x === x0 || x === x1 || z === z0 || z === z1; if (!edge && y > g) continue;
@@ -286,7 +286,7 @@ export function planCandleOssuary(site, T, seed) {
   const [ax, az] = at(hl - 1, 0);
   v.set(ax, fl, az, B.altar_stone ?? B.stone_bricks); v.set(ax, fl + 1, az, B.lore_tablet); plan.mark(ax, fl + 1, az, { t: 'lore', kind: 'ossuary', altar: true });
   for (const s of [-1, 1]) { const [x, z] = at(hl - 1, s); v.set(x, fl, z, B.bone_pile ?? B.bone_bricks); v.set(x, fl + 1, z, B.skull_candle); }
-  if (rng.chance(0.6)) { const [x, z] = at(hl - 2, -hw + 2); v.set(x, fl, z, B.chest); plan.mark(x, fl, z, { t: 'chest', table: 'crypt', kind: 'candle_ossuary' }); }
+  if (rng.chance(0.6)) { const [x, z] = at(hl - 2, -hw + 2); v.set(x, fl, z, B.chest); plan.mark(x, fl, z, { t: 'chest', table: 'relic', kind: 'candle_ossuary' }); }
   void fx; void fz;
   site.r = RELIC_R.candle_ossuary; v.flush();
   return plan;
@@ -312,7 +312,7 @@ export function planPilgrimGraves(site, T, seed) {
 
 export function planHollowGodShrine(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9607, seed), v = new Vox(plan, RELIC_R.hollow_god_shrine), sd = seed + site.id;
-  plan.story = story('hollow_god_shrine', rng);
+  plan.story = story('hollow_god_shrine', rng); plan.story.ruin = 'evil';   // a place of the Hunger: dread rises here (magic/polarity.js)
   const g = T.ground(site.x, site.z), R = rng.int(7, 9), n = rng.int(7, 11);
   levelSite(plan, site.x - 4, site.z - 4, site.x + 4, site.z + 4, g, { margin: 2, clear: 12, top: null, found: () => B.spire_stone, surface: B.ashsoil });
   blight(v, T, site.x, site.z, 4, 19, sd);
@@ -332,6 +332,7 @@ export function planHollowGodShrine(site, T, seed) {
   for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) v.set(site.x + x, g + ih + 1, site.z + z, B.colossus_stone);
   v.set(site.x, g + ih + 2, site.z, B.colossus_stone);
   v.set(site.x + 3, g + 1, site.z, B.lore_tablet); plan.mark(site.x + 3, g + 1, site.z, { t: 'lore', kind: 'forgotten_god', altar: true });
+  if (rng.chance(0.5)) { v.set(site.x - 3, g + 1, site.z, B.chest); plan.mark(site.x - 3, g + 1, site.z, { t: 'chest', table: 'relic', kind: 'hollow_god_shrine' }); }
   for (const [a, b] of [[-3, 0], [0, 3], [0, -3]]) v.soft(site.x + a, g + 1, site.z + b, rng.chance(0.5) ? B.offering_bowl : B.black_candle_2_lit ?? B.skull_candle);
   grove(v, T, site.x, site.z, 12, 19, 9, sd, 'dead');
   site.r = RELIC_R.hollow_god_shrine; v.flush();
@@ -340,7 +341,7 @@ export function planHollowGodShrine(site, T, seed) {
 
 export function planThornCrown(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 9608, seed), v = new Vox(plan, RELIC_R.thorn_crown), sd = seed + site.id;
-  plan.story = story('thorn_crown', rng);
+  plan.story = story('thorn_crown', rng); plan.story.ruin = 'evil';   // a place of the Hunger: dread rises here (magic/polarity.js)
   const g = T.ground(site.x, site.z), R = rng.int(6, 8), n = rng.int(7, 10), Hc = rng.int(9, 13);
   levelSite(plan, site.x - 3, site.z - 3, site.x + 3, site.z + 3, g, { margin: 2, clear: 14, top: null, found: () => B.colossus_stone, surface: B.podzol ?? B.ashsoil });
   blight(v, T, site.x, site.z, 2, 15, sd);
@@ -360,6 +361,7 @@ export function planThornCrown(site, T, seed) {
   v.set(site.x, g + 2, site.z, B.colossus_stone);
   for (let q = 2; q <= 5; q++) for (const s of [-1, 0, 1]) v.set(site.x - fx + -fz * s, g + q, site.z - fz + fx * s, q === 5 && s === 0 ? B.colossus_crown : B.colossus_stone);
   v.set(site.x, g + 3, site.z, B.bone_pile ?? B.ancient_bone_block); v.set(site.x, g + 4, site.z, B.ash_skull ?? B.skull_candle); v.soft(site.x, g + 5, site.z, B.colossus_crown);
+  if (rng.chance(0.6)) { v.set(site.x - fx * 2 + fz * 2, g + 2, site.z - fz * 2 - fx * 2, B.chest); plan.mark(site.x - fx * 2 + fz * 2, g + 2, site.z - fz * 2 - fx * 2, { t: 'chest', table: 'relic', kind: 'thorn_crown' }); }
   v.set(site.x + fx * 2, g + 2, site.z + fz * 2, B.lore_tablet); plan.mark(site.x + fx * 2, g + 2, site.z + fz * 2, { t: 'lore', kind: 'thorns', altar: true });
   grove(v, T, site.x, site.z, 10, 15, 5, sd, 'dead');
   site.r = RELIC_R.thorn_crown; v.flush();
@@ -380,7 +382,7 @@ export function planCragNeedles(site, T, seed) {
       for (let x = -Math.ceil(R0 + 2); x <= Math.ceil(R0 + 2); x++) for (let z = -Math.ceil(R0 + 2); z <= Math.ceil(R0 + 2); z++) {
         const dd2 = Math.hypot(x, z) + (H(cx + x, y >> 2, cz + z, sd) - 0.5) * 1.4;   // vertical grooves (the sheer fluted faces)
         if (dd2 > r + (ledge ? 1.2 : 0)) continue;
-        const X = cx + x, Z = cz + z, top = dd2 > r - 1 && H(X, y + 1, Z, sd + 3) < 0.25;
+        const X = cx + x, Z = cz + z, top = dd2 > r - 1 && H(X, y + 1, Z, sd + 3) < 0.1;
         v.set(X, g + y, Z, top && y > 3 ? B.moss_block ?? rock : H(X, y, Z, sd + 2) < 0.1 ? B.cobblestone : rock);
       }
       if (ledge && H(k, y, 2, sd) < 0.6) { const la = H(k, y, 3, sd) * 6.283, lx = Math.round(cx + Math.cos(la) * (r + 0.6)), lz = Math.round(cz + Math.sin(la) * (r + 0.6)); spirePine(v, lx, g + y, lz, 5 + Math.floor(H(k, y, 4, sd) * 5), sd + y); }
