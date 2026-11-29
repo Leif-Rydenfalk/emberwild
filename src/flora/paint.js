@@ -5,7 +5,8 @@ import { addPainter } from '../textures.js';
 
 export const FLORA_PAINTERS = {};   // texture name -> painter (only flora textures)
 // Every flora painter is post-processed by calm(): Leif wants discrete, low-contrast natural tiles.
-const STRONG = /_leaves(_\d+)?$|_log$|_log_mossy$|_log_top$|^tuft_|^tallgrass_|^fern$|^bracken$|_bush$|_shrub$|_vine$|^forest_floor|needle_floor|^ashen_tuft|^root_|^moss_carpet|^dry_litter|^twigs/;
+// logs (art direction 2026-11-29) are hand-painted with clear light / dark clusters and skip calm (it flattened them to mud)
+const STRONG = /_leaves(_\d+)?$|^tuft_|^tallgrass_|^fern$|^bracken$|_bush$|_shrub$|_vine$|^forest_floor|needle_floor|^ashen_tuft|^root_|^moss_carpet|^dry_litter|^twigs/;
 const MILD = /^flower_|^tall_|_planks$|^cattail|^rush|^lily|^frost_lichen|^desert_sage|^prickly/;
 const SPRITE = /^tuft_|^tallgrass_|^fern$|^bracken$|^glowfern|^flower_|^tall_|_bush$|_shrub$|_vine$|^cattail|^rush|^ashen_tuft|^desert_sage|^prickly|^dead_bush/;
 export function paint(name, fn) {
@@ -75,6 +76,66 @@ export function calm(fn, { k = 0.45, wrap = true, step = 0.05 } = {}) {
       let dh = ((H[i] - a.h + 540) % 360) - 180;
       const c = hsl(g === 99 ? H[i] : a.h + dh * 0.5, s2, l);
       img[i * 4] = c[0]; img[i * 4 + 1] = c[1]; img[i * 4 + 2] = c[2];
+    }
+  };
+}
+
+// Art direction (README "Look", 2026-11-29): hand-painted bark. Vertical plates split by deep cool crevices that wander
+// a pixel; each plate is lit from the left (warm 1 px rim), falls off to its shaded right edge, and breaks into segments
+// with a lit top row and a shadowed bottom row. Six hue-shifted tones (violet-brown crevice .. warm honey rim) drawn
+// from the given ramp's middle, so every wood family (oak, pine, duskwood, elder ...) gets the same readable language.
+// moss (optional): a lichen / moss colour; a clump or two creeps up from the crevices. Hoisted: textures.js imports it
+// through the textures <-> paint cycle.
+function barkRamp(b) {
+  const BARK_SHADOW = [38, 22, 44], BARK_LIGHT = [255, 214, 150], out = [];
+  const f = [0.36, 0.62, 0.86, 1.08, 1.32, 1.58];
+  for (let k = 0; k < 6; k++) {
+    let c = shade(b, f[k]);
+    if (k < 3) c = mix(c, BARK_SHADOW, (3 - k) * 0.12); else if (k > 3) c = mix(c, BARK_LIGHT, (k - 3) * 0.14);
+    // a little extra chroma in the mids so the wood reads warm, not mud
+    const L = (c[0] + c[1] + c[2]) / 3; c = c.map((v, i) => i < 3 ? clamp(L + (v - L) * 1.18) : v);
+    out.push(c.map(Math.round));
+  }
+  return out;
+}
+// base: [r, g, b] (the wood's mid bark tone); moss: [r, g, b] or null
+export function barkPlates(base, moss) {
+  let B = null;   // built on first paint: this runs at textures.js load, before paint.js's consts exist
+  return (img, r) => {
+    B = B || barkRamp(base);
+    // crevices: 4 columns, spacing 3..5 px, each wanders by a periodic offset (wraps at 16 down the trunk)
+    const n = 4, xs = []; let x0 = (r() * 16) | 0;
+    for (let k = 0; k < n; k++) { xs.push(x0); x0 += k === n - 1 ? 0 : 3 + ((r() * 2) | 0); }
+    const span = xs[n - 1] - xs[0]; if (span > 13) xs[n - 1] = xs[0] + 13;
+    const ph = xs.map(() => r() * 6.283), fq = xs.map(() => (r() < 0.5 ? 1 : 2));
+    const cx = (k, y) => xs[k] + Math.round(Math.sin(y / 16 * 6.283 * fq[k] + ph[k]) * 0.9);
+    // segment breaks per plate
+    const brk = xs.map(() => { const s = new Set(); if (r() < 0.75) s.add((r() * 16) | 0); return s; });   // long plates: at most one crack per plate
+    const tone = xs.map(() => (r() < 0.3 ? -1 : r() < 0.3 ? 1 : 0));
+    for (let y = 0; y < 16; y++) {
+      for (let k = 0; k < n; k++) {
+        const a = cx(k, y), b = cx((k + 1) % n, y) + (k === n - 1 ? 16 : 0), w = Math.max(1, b - a - 1);
+        px(img, a, y, B[0]);                                            // crevice
+        for (let x = a + 1; x < b; x++) {
+          const u = (x - a - 1) / Math.max(1, w - 1);
+          let t = w === 1 ? 2 : u < 0.01 ? 4 : u > 0.99 ? 2 : u < 0.55 ? 3 : 3 - (((x + y * 3) & 3) === 0 ? 1 : 0);   // lit rim, body, shaded right edge
+          if (brk[k].has(y)) t = 0;                                       // segment crack
+          else if (brk[k].has((y + 15) & 15)) t = Math.min(5, t + 1);     // lit top row under the crack
+          else if (brk[k].has((y + 1) & 15)) t = Math.max(1, t - 1);      // shadowed bottom row above it
+          t = Math.max(0, Math.min(5, t + tone[k]));
+          px(img, x, y, B[t]);
+        }
+      }
+    }
+    // a few warm glints on rims and one knot
+    for (let q = 0; q < 3; q++) { const k = (r() * n) | 0, y = (r() * 16) | 0; px(img, cx(k, y) + 1, y, B[5]); }
+    { const k = (r() * n) | 0, y = (r() * 16) | 0, x = cx(k, y) + 2; px(img, x, y, B[0]); px(img, x, y + 1, B[1]); px(img, x - 1, y, B[4]); px(img, x, y - 1, B[3]); }
+    if (moss) {
+      const M = [0.7, 0.95, 1.15, 1.4].map(f => shade(moss, f));
+      for (let q = 0; q < 2; q++) {
+        const k = (r() * n) | 0, y0 = (r() * 16) | 0, h = 2 + ((r() * 3) | 0);
+        for (let s = 0; s < h; s++) { const x = cx(k, y0 + s); px(img, x, y0 + s, M[s === 0 ? 2 : 1]); px(img, x + 1, y0 + s, M[s === 0 ? 3 : 2]); if (s === h - 1) px(img, x - 1, y0 + s, M[0]); }
+      }
     }
   };
 }

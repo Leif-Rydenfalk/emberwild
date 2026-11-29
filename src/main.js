@@ -5,6 +5,8 @@ import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from '../vendor/jsm/postprocessing/RenderPass.js';
 import { BLOCKS, ITEMS, BY_NAME as B, TEX, BED, BED_DIRS } from './blocks.js';
+import { flicker, flickerKind, FK } from './flicker.js';   // light flicker noise (the held torch)
+import { lightColor } from './light.js';
 import { buildAtlas, TILE, COLS, ATLAS_ROWS, registerTextureVariants, loadTexturePack, repaintPack } from './textures.js';
 import { WorldGen } from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
@@ -37,6 +39,7 @@ import { Rain } from './rain.js';   // instanced rain streaks
 import { VoxelVolume } from './render/vibrant/voxels.js';   // Vibrant path (milestone a): voxel volume + ray-marched sun shadows
 import { VoxelShadowPass } from './render/vibrant/shadows.js';
 import { PointLights } from './render/vibrant/lights.js';   // the nearest light blocks as traced point lights
+import { LightHalos } from './render/vibrant/halos.js';   // halos round the traced lights (night air, cave dust)
 import { ProbeGrid } from './render/vibrant/probes.js';   // voxel GI probe grid   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
 import { Audio } from './audio.js';
@@ -169,6 +172,7 @@ class Game {
       this.composer.insertPass(this.vibShadow, 0);
       this.world.uniforms.shadowTex.value = this.vibShadow.shadowRT.texture;
       this.pointLights = new PointLights(this);
+      this.halos = new LightHalos(this, this.pointLights);   // a soft glow in the air round each traced light
       const wu = this.world.uniforms; wu.pLights.value = this.pointLights.pos; wu.pLightCol.value = this.pointLights.col; wu.vox.value = this.voxels.tex;
       this.vibShadow.probes = this.probes = new ProbeGrid(this, this.voxels);
     }
@@ -773,6 +777,7 @@ class Game {
     this.daylight = L.daylight;
     const u = this.world.uniforms;
     u.time.value = performance.now() / 1000;
+    this.world.flickField?.update(u.time.value, cam.position.x, cam.position.z);   // the light grid's flicker (flicker.js)
     u.daylight.value = Math.max(L.daylight, p.fx.nightSight());
     u.skyLight.value.copy(L.skyLight).multiplyScalar(this.dawnRestored ? 1.04 : 1);
     u.ambient.value.copy(L.ambient);
@@ -796,12 +801,16 @@ class Game {
     { // ground wetness: builds over ~a minute of local rain, dries over a few minutes after
       const r = this.world.dim === 0 ? (this.sky?.localRain ?? 0) : 0, wv = u.wet.value;
       u.wet.value = Math.max(0, Math.min(1, wv + (r > 0.1 ? dt / 60 * Math.min(1, r * 1.5) : -dt / 200))); }
+    // the light scan runs in every path: the halos need it (render/vibrant/halos.js); the traced lights read it only with
+    // Vibrant on (pLightN below; 0 otherwise)
+    this.pointLights?.update();
     if (this.vibShadow) {   // Vibrant: keep the voxel volume filled around you, shadows on
       const on = this.vibShadow.enabled = this.vibrantOn() && (this.vibTier ?? 3) > 0;
       u.vibOn.value = on ? 1 : 0;
       this.vibrantWatch(dt);
-      if (on) { this.voxels.update(this.mobile ? 3 : 6); this.pointLights.update(); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
+      if (on) { this.voxels.update(this.mobile ? 3 : 6); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
+    this.halos?.update(dt, this.bloom?.enabled !== false);   // a halo is part of the glow: off with it
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     this.grassField?.update(dt);
     u.toneInline.value = this.post.pass.enabled ? 0 : 1;                  // phones without the grade: shaders finish the frame
@@ -819,10 +828,13 @@ class Game {
     // a torch (or anything glowing) in either hand lights the space around you
     if (u.heldLight) {
       const h0 = p.held(), h1 = p.offhand?.[0], lv = Math.max((h0 && BLOCKS[h0.id]?.light) || 0, (h1 && BLOCKS[h1.id]?.light) || 0);
-      // the held flame flickers: its light point jitters a little (10 Hz), so traced shadows move
-      const fj = Math.floor(performance.now() / 100), jx = Math.sin(fj * 12.9898) * 0.05, jz = Math.cos(fj * 78.233) * 0.05;
-      u.heldLight.value.set(ip.x + jx, ip.y + 1.2 + jx * 0.5, ip.z + jz, lv ? lv * 0.75 : 0);
-      u.heldLightColor?.value.setRGB(1.0, 0.61, 0.2);   // = light.js K_TORCH: a torch in hand, ~1900 K amber
+      // the held flame flickers like a placed one (flicker.js noise, its own seed): the brightness breathes and the
+      // light point sways a few centimetres with the flame, smoothly (no 10 Hz jumps), so traced shadows move softly
+      const hd = BLOCKS[(h0 && BLOCKS[h0.id]?.light) ? h0.id : h1?.id], tk = flickerKind(hd), tf = u.time.value;
+      const ff = flicker(tk, 0x51ed270b, tf), jx = (flicker(FK.FIRE, 0x2c1b3c6d, tf) - 1) * 0.4, jz = (flicker(FK.FIRE, 0x297a2d39, tf) - 1) * 0.4;
+      u.heldLight.value.set(ip.x + jx, ip.y + 1.2 + Math.abs(jx) * 0.5, ip.z + jz, lv ? lv * 0.75 : 0);
+      const hc = lightColor(hd || BLOCKS[0]), fp = Math.pow(ff, 1 / 2.2);   // the shaders decode the perceptual colour (2.2)
+      u.heldLightColor?.value.setRGB(hc[0] * fp, hc[1] * fp, hc[2] * fp);   // light.js: a torch ~1900 K amber, a lantern ~2500 K, soul fire cyan
     }
     this.perf?.lap('lod');
     this.entities.render(alpha, u.time.value);
@@ -838,6 +850,7 @@ class Game {
     // gets the same HDR grade as the world
     if (this.handPass) this.handPass.enabled = false;
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
+    this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
     try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
     catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
   }

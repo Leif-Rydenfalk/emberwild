@@ -31,7 +31,7 @@ vec3 ewGradeP(vec3 c, float sat, float con, float lift){
   return clamp(c + lift * (1.0 - c), 0.0, 1.0);                 // filmic blacks: never crushed to zero
 }
 vec3 ewOut(vec3 c){
-  if (toneInline > 0.5) c = pow(ewGradeP(ewTone(c * exposure), 1.1, 1.06, 0.004), vec3(1.0 / 2.2));
+  if (toneInline > 0.5) c = pow(ewGradeP(ewTone(c * exposure), 1.24, 1.18, 0.0), vec3(1.0 / 2.2));   // art director: phones match the cinematic look (post.js LOOKS)
   return c;
 }`;
 // Water normals: one 64x64 tileable wave height field (integer-frequency sines), stored as normal xz in RG.
@@ -146,8 +146,8 @@ void main(){
   gl_FragColor = vec4(r, nworley(p + 0.5, 8.0, 3.0), b, nworley(p + 0.5, 16.0, 9.0));
 }`;
 // Volumetric clouds (the one look; Leif 2026-11-29: "real cloud fields ... form or move like real clouds"; "these clouds don't
-// look natural, no variety, no natural formations"; "the sky flickers so much"). A raymarch through the low deck at a quarter
-// of the screen (a sixth on phones) with TEMPORAL REPROJECTION: each pixel finds the world point of its cloud, projects it
+// look natural, no variety, no natural formations"; "the sky flickers so much"). A raymarch through the low deck at a third
+// of the screen on high (a quarter / fifth lower, a sixth on phones) with TEMPORAL REPROJECTION: each pixel finds the world point of its cloud, projects it
 // with last frame's camera and keeps 92 % of what was there, so the jittered steps converge to a still picture (a pixel
 // that misses every cloud reprojects at a far depth and still keeps its history: thin edges do not blink).
 // Shapes (Schneider's Nubis model): the weather map says where cells stand (coverage x cumulus cells), how tall (type x the
@@ -187,7 +187,7 @@ float dens(vec3 p, vec4 W, float st, float det){
   if (d <= 0.0) return 0.0;
   if (det > 0.0) { vec4 n2 = texture(noise3, q / 130.0 + vec3(0.37, 0.11, time * 0.0011));
     float hf = mix(1.0 - n2.b, n2.a, smoothstep(0.05, 0.45, h));              // wispy at the base, cauliflower above
-    d = rmp(d, hf * 0.45 * det, 1.0); }
+    d = rmp(d, hf * 0.6 * det, 1.0); }
   return d * (0.45 + 0.55 * cov);
 }
 float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / (4.0 * 3.1416 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
@@ -200,7 +200,7 @@ void main(){
     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
     if (t1 > t0 && (d.y > -0.3 || camPos.y > cy)) {   // (above the slab looking up, both are behind: nothing to march)
       hit = true; tMean = max(t0, 60.0);
-      t1 = min(t1, t0 + 1500.0);
+      t1 = min(t1, t0 + 1100.0);   // shorter segments = finer steps (far puffs smaller than a step blinked)
       int N = int(volSteps); float dt = (t1 - t0) / float(N);
       // interleaved-gradient jitter (fixed per pixel) stepped by the golden ratio each frame: neighbours and successive
       // frames take different offsets through the step, so the history and the upsample filter average them out
@@ -214,7 +214,7 @@ void main(){
       for (int i = 0; i < 40; i++) {
         if (i >= N || tr < 0.015) break;
         float t = t0 + (float(i) + j) * dt; vec3 p = camPos + d * t;
-        float st = mix(st0, st1, float(i) / float(N)), det = smoothstep(1500.0, 400.0, t);
+        float st = mix(st0, st1, float(i) / float(N)), det = smoothstep(1800.0, 500.0, t);
         vec4 W = weatherAt(p.xz);
         float den = dens(p, W, st, det);
         if (den > 0.003) {
@@ -224,7 +224,8 @@ void main(){
                      + dens(p + litDir * 85.0, weatherAt(p.xz + litDir.xz * 85.0), st, 0.0) * 55.0) * 0.1;
           float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.4) * phase2 + 0.32 * exp(-tau * 0.1) * phase3;   // multiple-scattering octaves (the last keeps deep cloud from going black)
           float powder = 1.0 - exp(-den * 8.0) * 0.55;
-          vec3 col = sunRad * ms * powder * (1.0 - 0.72 * st) + amb * (0.3 + 0.7 * h) * (1.0 - 0.55 * st);   // storm cells: grey, heavy
+          vec3 col = sunRad * ms * powder * (1.0 - 0.72 * st) + amb * (0.18 + 0.82 * h * h) * (1.0 - 0.6 * st);   // dark bellies, bright crowns; storm cells: slate, heavy
+          col *= mix(vec3(1.0), vec3(0.74, 0.79, 0.9), st);                                                 // dark-fantasy storms: cold slate
           col += sunRad * low * (1.0 - h) * exp(-tau * 0.35) * 0.8;                                           // golden undersides at sunrise / sunset
           if (flash > 0.01) col += vec3(0.75, 0.8, 1.0) * 7.0 * flash * (0.35 + 0.65 * exp(-length(p.xz - boltPos.xz) / 350.0)) * (0.4 + 0.6 * st) * (1.2 - h);   // lightning inside the storm
           float a = 1.0 - exp(-den * dt * 0.12);
@@ -242,8 +243,7 @@ void main(){
     vec4 pc = prevVP * vec4(camPos + d * tMean, 1.0);
     if (pc.w > 0.0) { vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
       if (all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) { vec4 pv = texture2D(volPrev, puv);
-        float k = 0.92 - 0.35 * smoothstep(0.15, 0.6, o.a - pv.a);   // 92 % history; a cloud appearing where there was none comes in faster
-        o = mix(o, pv, k); } }
+        o = mix(o, pv, 0.95); } }   // 95 % history, always: a 'fast path' for clouds appearing made thin puffs blink (measured: 0.55 % of sky pixels changed > 9/765 a frame)
   }
   gl_FragColor = o;
 }`;
@@ -329,7 +329,7 @@ void main(){
     vec2 p = d.xz / max(d.y, 0.03) * 6.0 + vec2(time * 0.012, 0.0);   // smooth directions: the quantised ones drew stair-stepped streaks
     float cw = weatherAt(camPos.xz + d.xz / max(d.y, 0.05) * 2200.0).a;   // the weather field's cirrus channel on a 2.2 km-high plane: sheets and gaps
     float n = vn(vec2(p.x * 0.35, p.y * 2.4)) * 0.65 + vn(vec2(p.x * 0.9, p.y * 5.5) + 7.3) * 0.35;
-    float k = smoothstep(0.58, 0.82, n * (0.5 + 1.0 * cw)) * smoothstep(0.03, 0.2, d.y) * cirrus;
+    float k = smoothstep(0.5, 0.9, n * (0.5 + 1.0 * cw)) * smoothstep(0.03, 0.2, d.y) * cirrus;   // soft edges: wisps, not cut-outs
     vec3 lit = horizon * 1.2 + vec3(1.6, 0.75, 0.45) * golden * 1.2 + sunCol * pow(s, 4.0) * 0.6;
     c = mix(c, lit, k * 0.55);
   }
@@ -343,7 +343,7 @@ void main(){
     if (patchK > 0.01) {
       vec2 q = pw / 130.0; q = vec2(q.x * 0.8 + q.y * 0.6, -q.x * 0.6 + q.y * 0.8);            // loose rows across the wind
       float puff = vn(q * vec2(1.0, 1.4)) * 0.55 + vn(q * 2.3 + 5.1) * 0.3 + vn(q * 5.1 + 2.7) * 0.15;
-      float k = smoothstep(0.55, 0.78, puff) * patchK * smoothstep(0.08, 0.35, d.y);
+      float k = smoothstep(0.5, 0.85, puff) * patchK * smoothstep(0.08, 0.35, d.y);
       float lit = 0.75 + 0.5 * pow(s, 3.0);
       c = mix(c, cloudLit * lit * 0.8 + cloudShade * 0.4, k * 0.5);
     }
@@ -403,7 +403,7 @@ void main(){
   }
   gl_FragColor = vec4(c, 1.0);   // radiance into the sky texture
 }`;
-// The dome: one texture read of the baked sky (Sky.renderClouds bakes it every 3 frames into a 512 x 256
+// The dome: one texture read of the baked sky (Sky.renderClouds bakes it every 3 frames into a 1024 x 512
 // equirect target at radiance) plus the sun's halo and disc per pixel. The full sky above costs a fixed 131k
 // pixels a bake instead of every screen pixel every frame (the dome is drawn first, so it shaded the whole
 // screen: 13.8 ms on Leif's M1 at v0.29).
@@ -432,13 +432,66 @@ void main(){
 // dayLight * (1 + 0.04 bounce) + ambient = 1.0 per channel. Night is cool moonlight, dark but readable;
 // ambient is what a sealed cave gets without a torch (nearly black, as it should be).
 const MOODS = {
-  0: { dayTop: [0.27, 0.49, 0.92], dayHor: [0.72, 0.83, 0.95], nightTop: [0.012, 0.018, 0.05], nightHor: [0.045, 0.065, 0.13], sunset: [0.96, 0.54, 0.3],
+  0: { dayTop: [0.22, 0.44, 0.93], dayHor: [0.6, 0.75, 0.96], nightTop: [0.012, 0.016, 0.055], nightHor: [0.05, 0.055, 0.15], sunset: [1.0, 0.56, 0.28],   // art director 2026-11-29: deeper sky, blue (not grey-white) aerial haze, golden dusk, violet night
     dayLight: [0.928, 0.923, 0.904], nightLight: [0.78, 0.86, 1.05], ambient: [0.035, 0.04, 0.06] },
   // Ember Realm: a warm dark haze, light from below (lava) and a dim red ambient, never neon red
   1: { fixed: true, top: [0.13, 0.045, 0.03], hor: [0.34, 0.13, 0.07], skyLight: [0, 0, 0], ambient: [0.34, 0.22, 0.17] },
   // Void: cold purple
   2: { fixed: true, top: [0.022, 0.014, 0.05], hor: [0.1, 0.07, 0.17], skyLight: [0.6, 0.56, 0.84], ambient: [0.1, 0.09, 0.15], stars: 1 },
 };
+
+// The moon (Leif 2026-11-29: "make a huge-looking dark fantasy moon"). Size and placement are constants the scene /
+// vista builders may tune: size = the disc's width at MOON.dist (82 at 300 = ~15.6 degrees, ~3x the classic moon),
+// horizonScale = how much bigger it looks rising / setting (the moon illusion), offset = a nudge added to its direction
+// (opposite the sun) before normalising, halo = the corona quad's width.
+export const MOON = { size: 82, dist: 300, halo: 360, horizonScale: 1.35, offset: [0, 0, 0] };
+// The disc: 64 x 64 pixel-art (Minecraft-movie chunky but detailed), procedural: dark maria (two noise octaves), ~40
+// craters with bright rims, dark floors and a few ray-craters, limb darkening, the phase lit by a terminator on the
+// sphere (weather.moon 0 full .. 4 new), the dark side in faint cold earthshine. Silver-blue high in the sky, amber
+// and larger near the horizon. Clouds in front veil it (volTex alpha) and scatter its light (the halo brightens).
+const MOON_V = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.99995; }`;
+const MOON_F = `
+uniform float phase, moonK, volOn; uniform vec3 tint; uniform sampler2D volTex; uniform vec2 volRes; varying vec2 vUv;
+${TONE_GLSL}
+float mh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float mn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(mh(i), mh(i + vec2(1, 0)), f.x), mix(mh(i + vec2(0, 1)), mh(i + vec2(1, 1)), f.x), f.y); }
+void main(){
+  vec2 px = (floor(vUv * 64.0) + 0.5) / 64.0 * 2.0 - 1.0; float r = length(px);
+  if (r > 0.97) discard;
+  vec2 p = px / 0.97; float z = sqrt(max(0.0, 1.0 - dot(p, p))); vec3 n = vec3(p, z);
+  vec2 sp = p / (0.55 + 0.45 * z);                                   // surface coords bunch toward the limb (a sphere)
+  float m = mn(sp * 1.6 + 3.7) * 0.65 + mn(sp * 4.3 + 1.1) * 0.35;
+  float alb = 0.92 - 0.34 * smoothstep(0.52, 0.66, m);                // maria
+  for (int k = 0; k < 2; k++) {                                       // craters at two scales
+    float sc = k == 0 ? 4.0 : 9.0; vec2 g = sp * sc, c0 = floor(g);
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = c0 + vec2(float(i), float(j)); float h = mh(c + float(k) * 17.0);
+      if (h < 0.45) continue;
+      vec2 ctr = c + 0.5 + (vec2(mh(c + 3.1), mh(c + 7.7)) - 0.5) * 0.5; float rad = 0.18 + 0.28 * mh(c + 11.3);
+      float d = length(g - ctr) / rad;
+      alb += 0.16 * smoothstep(0.7, 0.9, d) * (1.0 - smoothstep(0.95, 1.2, d)) - 0.17 * (1.0 - smoothstep(0.2, 0.85, d));
+      if (k == 0 && h > 0.93) alb += 0.08 * (1.0 - smoothstep(1.0, 3.5, d)) * step(0.6, mn(vec2(atan(g.y - ctr.y, g.x - ctr.x) * 5.0, 0.0)));   // rays
+    } }
+  float ph = phase * 0.7853982; vec3 L = vec3(-sin(ph), 0.08 * sin(ph), cos(ph));
+  float lit = smoothstep(-0.04, 0.1, dot(n, L));
+  float limb = 0.7 + 0.3 * pow(z, 0.6);
+  vec3 col = tint * clamp(alb, 0.25, 1.1) * (lit * limb * 4.2 + 0.05) * moonK;
+  float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0;
+  gl_FragColor = vec4(ewOut(col), (1.0 - smoothstep(0.93, 0.97, r) * 0.6) * (1.0 - cl * 0.9));
+}`;
+// the corona: a soft cold glow round the disc (blooms), a faint 22-degree ring, and the aureole of thin cloud in front
+// (cloud alpha 0.15 .. 0.8 brightens and widens it: moonlight scattering through the veil)
+const HALO_F = `
+uniform float moonK, volOn, ringK; uniform vec3 tint; uniform sampler2D volTex; uniform vec2 volRes; varying vec2 vUv;
+${TONE_GLSL}
+void main(){
+  float r = length(vUv * 2.0 - 1.0); if (r > 1.0) discard;
+  float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0, veil = smoothstep(0.1, 0.5, cl) * (1.0 - smoothstep(0.7, 1.0, cl));
+  float rd = r * 4.4;                                                 // in disc radii (halo quad / disc)
+  float glow = 0.5 * exp(-(rd - 1.0) * 2.2) * step(1.0, rd) + 0.12 * exp(-rd * 0.55) + veil * 0.35 * exp(-rd * 0.9);
+  float ring = (ringK + veil * 0.6) * 0.05 * exp(-pow((r - 0.86) * 22.0, 2.0));
+  vec3 col = tint * (glow + ring) * moonK * (1.0 - cl * 0.55);
+  gl_FragColor = vec4(ewOut(col), clamp(dot(col, vec3(0.3, 0.5, 0.2)) * 2.0, 0.0, 1.0));
+}`;
 
 const lerpc = (A, B, t) => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
 export class Sky {
@@ -463,10 +516,10 @@ export class Sky {
     this.u2 = this.u;   // the second box-cloud layer's uniform set is gone (one look); main.js still points u2.exposure at the shared object
     this._sunDir = new THREE.Vector3(); this._moonDir = new THREE.Vector3();
     // morning/evening light (warm, gold not orange) and the clouds at those hours
-    this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.56, 0.3); this._duskShade = new THREE.Color(0.36, 0.26, 0.4);   // clouds at the edges of the day: deep gold / rose tops, violet shade
+    this._dusk = new THREE.Color(1.08, 0.82, 0.58); this._duskLit = new THREE.Color(1.0, 0.56, 0.3); this._duskShade = new THREE.Color(0.5, 0.32, 0.42);   // clouds at the edges of the day: deep gold / rose tops, violet shade
     this.weather = { rain: 0, thunder: 0, flash: 0, moon: 0 };
     // baked sky texture (radiance) and the pass that draws it
-    this.skyRT = new THREE.WebGLRenderTarget(512, 256, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping });
+    this.skyRT = new THREE.WebGLRenderTarget(1024, 512, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping });
     this.u.skyTex = { value: this.skyRT.texture };
     { const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
       const bm = new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_BAKE_V, fragmentShader: 'varying vec2 vUv;\n' + SKY_F, defines: { BAKE: '' }, depthTest: false, depthWrite: false });
@@ -481,15 +534,21 @@ export class Sky {
     // whose depth is cleared before the near world.) CustomBlending = alpha blend without the transparent flag.
     const SKYOBJ = { depthWrite: false, transparent: false, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
     const sq = (col, size) => new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: col, fog: false, ...SKYOBJ }));
-    this.sun = sq(0xfff2b0, 40); this.moon = sq(0xdde6ff, 26);
+    this.sun = sq(0xfff2b0, 40);
     this.sunGlow = sq(0xffc070, 110); this.sunGlow.material.opacity = 0.25;
-    this.sun.material.color.multiplyScalar(24); this.moon.material.color.multiplyScalar(2.2); this.sunGlow.material.color.multiplyScalar(3);   // HDR: the disc blooms
+    this.sun.material.color.multiplyScalar(24); this.sunGlow.material.color.multiplyScalar(3);   // HDR: the disc blooms
     const gc = document.createElement('canvas'); gc.width = gc.height = 64;
     const gg = gc.getContext('2d'), grad = gg.createRadialGradient(32, 32, 0, 32, 32, 32);
     grad.addColorStop(0, 'rgba(255,255,255,1)'); grad.addColorStop(0.35, 'rgba(255,255,255,0.35)'); grad.addColorStop(1, 'rgba(255,255,255,0)');
     gg.fillStyle = grad; gg.fillRect(0, 0, 64, 64);
     this.sunGlow.material.map = new THREE.CanvasTexture(gc);
-    this.moonGlow = sq(0xb8c8ff, 70); this.moonGlow.material.map = this.sunGlow.material.map; this.moonGlow.material.opacity = 0;
+    // the moon (MOON, MOON_F / HALO_F): a 64 px procedural disc with phases and a corona, both hidden / veiled by clouds
+    this.moonU = { phase: { value: 0 }, moonK: { value: 1 }, ringK: { value: 0 }, tint: { value: new THREE.Color(0.82, 0.9, 1.12) },
+      volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn, exposure: this.u.exposure, toneInline: this.u.toneInline };
+    this.moon = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: this.moonU, vertexShader: MOON_V, fragmentShader: MOON_F, fog: false, ...SKYOBJ }));
+    this.moonGlow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({ uniforms: this.moonU, vertexShader: MOON_V, fragmentShader: HALO_F, fog: false, depthWrite: false, transparent: false, blending: THREE.AdditiveBlending }));
+    this.moon.frustumCulled = this.moonGlow.frustumCulled = false; this.moonGlow.renderOrder = -9; this.moon.renderOrder = -8.5;
+    scene.add(this.moon, this.moonGlow);
     { // pixel sun: a round 16 px disc with a stepped rim (nearest filtered)
       const pc = document.createElement('canvas'); pc.width = pc.height = 16; const pg = pc.getContext('2d');
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const r = Math.hypot(x - 7.5, y - 7.5); if (r < 7.6) { const k = r < 5 ? 255 : r < 6.6 ? 215 : 160; pg.fillStyle = `rgba(255,255,255,${k / 255})`; pg.fillRect(x, y, 1, 1); } }
@@ -500,7 +559,7 @@ export class Sky {
     // after the dome, which composites the clouds, so they showed through every cloud before)
     const behindClouds = (mat) => { mat.onBeforeCompile = (sh) => { sh.uniforms.volTex = this.u.volTex; sh.uniforms.volRes = this.u.volRes; sh.uniforms.volOn = this.u.volOn;
       sh.fragmentShader = 'uniform sampler2D volTex; uniform vec2 volRes; uniform float volOn;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (volOn > 0.5) gl_FragColor.a *= 1.0 - texture2D(volTex, gl_FragCoord.xy * volRes).a;'); }; };
-    for (const m of [this.sun, this.moon, this.sunGlow, this.moonGlow]) { m.renderOrder = -9; behindClouds(m.material); scene.add(m); }
+    for (const m of [this.sun, this.sunGlow]) { m.renderOrder = -9; behindClouds(m.material); scene.add(m); }
     this._meteor = { t: 0, next: 20 }; this._rainPeak = 0; this._rainbowT = 0;
     this.buildClouds(scene);
     this.buildBolt(scene);
@@ -677,7 +736,7 @@ export class Sky {
     }
     const mobile = !!this.game?.mobile, q = this.cloudQ ?? 2;
     if (mobile && ((this._volN = (this._volN || 0) + 1) & 1)) return;
-    const db = renderer.getDrawingBufferSize(this._db), k = mobile ? 1 / 6 : q >= 2 ? 0.25 : q === 1 ? 0.22 : 0.18;
+    const db = renderer.getDrawingBufferSize(this._db), k = mobile ? 1 / 6 : q >= 2 ? 1 / 3 : q === 1 ? 0.25 : 0.2;   // a third of the screen on high: the billows' detail survives
     const w = Math.max(1, Math.round(db.x * k)), h = Math.max(1, Math.round(db.y * k));
     const cur = this.volRT[this.volI], prev = this.volRT[this.volI ^ 1];
     // a quality / window change resizes only the target drawn now; the history keeps its old size (it is read by
@@ -760,7 +819,7 @@ export class Sky {
     out.skyLight.setRGB(...lerp(M.nightLight, M.dayLight, day)).lerp(this._dusk, dusk * 0.7);
     out.ambient.setRGB(...M.ambient);
     const place = (m, dir, dist) => { m.position.copy(cam.position).addScaledVector(dir, dist); m.lookAt(cam.position); };
-    place(this.sun, sunDir, 300); place(this.sunGlow, sunDir, 310); place(this.moon, this._moonDir.copy(sunDir).negate(), 300);
+    place(this.sun, sunDir, 300); place(this.sunGlow, sunDir, 310); this.placeMoon(sunDir, cam);
     this.sunGlow.material.opacity = 0.18 + dusk * 0.3;
     this.skyDrama(sunDir, day, cam);
     {   // the weather field: fronts and wind (liveWeather), the slow A -> B evolution, the deck sinking under a storm
@@ -893,9 +952,10 @@ export class Sky {
     }
     if (m.t > 0) { m.t -= dt; u.meteorP.value = 1 - m.t / 0.9; } else u.meteorP.value = -1;
     // the moon's soft halo
-    const md = this._moonDir; this.moonGlow.visible = night > 0.05;
-    this.moonGlow.position.copy(cam.position).addScaledVector(md, 305); this.moonGlow.lookAt(cam.position);
-    this.moonGlow.material.opacity = 0.35 * night * (1 - r);
+    this.moonGlow.visible = night > 0.05;
+    this.moonU.moonK.value = (0.35 + 0.65 * this.moonLight()) * (1 - Math.min(0.85, r)) * Math.min(1, night * 1.5 + 0.25);   // faint in daylight, full at night
+    this.moonU.ringK.value = Math.min(1, u.cirrus.value * 1.2) * night;                                                   // the 22-degree ring wants high ice cloud
+    this.moonU.phase.value = ((this.weather.moon || 0) % 8 + 8) % 8;
   }
   // copy the per-frame light/sky values into a material uniform set that has these keys (world, LOD)
   feed(wu) {
@@ -1029,6 +1089,16 @@ export class Sky {
       if (used > 0.4) { if (used > 1.5) this._evilWait = Math.min(90, Math.ceil(used / 0.4)); break; }
     }
     if (n) this.evilTex.needsUpdate = true; wu.evilOn.value = 1;
+  }
+  // the moon opposite the sun (+ MOON.offset): huge, and bigger and amber near the horizon (the moon illusion, the long
+  // air path); the corona follows it
+  placeMoon(sunDir, cam) {
+    const md = this._moonDir.copy(sunDir).negate(); md.x += MOON.offset[0]; md.y += MOON.offset[1]; md.z += MOON.offset[2]; md.normalize();
+    const low = 1 - THREE.MathUtils.smoothstep(md.y, 0.0, 0.35), sc = 1 + (MOON.horizonScale - 1) * low;
+    for (const [m, w, d] of [[this.moon, MOON.size * sc, MOON.dist], [this.moonGlow, MOON.halo * sc, MOON.dist + 5]]) {
+      m.position.copy(cam.position).addScaledVector(md, d); m.lookAt(cam.position); m.scale.set(w, w, 1); }
+    this.moonU.tint.value.setRGB(0.82 + 0.45 * low, 0.9 - 0.12 * low, 1.12 - 0.62 * low);   // silver-blue high, amber low
+    this.moon.visible = this.sun.visible && md.y > -0.2;
   }
   nightDark() { return this.game?.settings?.nightDark || 'pitch'; }
   // the moon's light by phase (weather.js: 0 full .. 4 new): 1 at full moon, 0 at new moon

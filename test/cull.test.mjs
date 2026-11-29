@@ -24,7 +24,7 @@ const ALL = 0x7fff, SENT = [0, 1, 2, 3, 4, 5];
 const mkCol = (cx, cz) => ({ cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(SENT.map(cy => [cy, cy === 2 ? 0 : ALL])), slots: new Map(), needVol: new Set(), meshes: [], sent: SENT, sig: 'x', want: new Set(SENT), jobs: 0, ready: true, gotData: true, band: null });
 for (let cx = -6; cx <= 6; cx++) for (let cz = -6; cz <= 6; cz++) world.cols.set(world.key(cx, cz), mkCol(cx, cz));
 
-const look = (x, y, z, tx, ty, tz) => { camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); camera.updateMatrixWorld(true); world._cullKey = null; world._cullT = 0; world.cull(performance.now() + 1e6); };
+const look = (x, y, z, tx, ty, tz) => { camera.position.set(x, y, z); camera.lookAt(tx, ty, tz); camera.updateMatrixWorld(true); world._cullCx = null; world._cullT = 0; world.cull(performance.now() + 1e6); };
 
 test('from the surface: the sealed cave layer under the rock is not visible, the rock top and the air are', () => {
   look(8, 4 * 16 + 8, 8, 60, 20, 8);   // standing in air, looking out and down
@@ -80,4 +80,25 @@ test('the flood reuses its visited buffer (no fresh 7 MB array per flood)', () =
   look(8, 4 * 16 + 8, 8, -60, 20, 8);
   assert.equal(world._cullSeen, buf);
   assert.ok(buf.length < 2e6, 'sized to the flood box: ' + buf.length);
+});
+
+test('turning never changes what is hidden (no pop-in when looking back fast); a new section re-floods at once', () => {
+  look(8, 4 * 16 + 8, 8, 60, 20, 8);
+  const hid = (k) => !world.vis.has(k), probe = ['3,0,1', '-3,0,1', '0,3,0', '2,0,4', '-2,-2,5'];
+  const ref = probe.map(hid);
+  for (let a = 0; a < 24; a++) {   // a full fast turn, frame by frame: the flood does not even run again
+    const t = world._cullT;
+    camera.lookAt(8 + Math.cos(a / 24 * 6.283) * 50, 60, 8 + Math.sin(a / 24 * 6.283) * 50); camera.updateMatrixWorld(true);
+    world.cull(performance.now() + 2e6 + a);
+    assert.equal(world._cullT, t, 'no re-flood on a pure turn');
+    assert.deepEqual(probe.map(hid), ref);
+  }
+  camera.position.set(8, 8, 8); camera.updateMatrixWorld(true); world.cull(performance.now() + 3e6);   // dropped into the cave
+  assert.ok(world.vis.has('2,0,0') && !world.vis.has('3,0,4'), 'flipped in the same call');
+});
+
+test('the flood is cheap (typed arrays): under 15 ms for the whole box even on a loaded box', () => {
+  let worst = 0;
+  for (let i = 0; i < 5; i++) { const t = performance.now(); look(8, 4 * 16 + 8 + (i % 2) * 16, 8, 60, 20, 8); worst = Math.max(worst, performance.now() - t); }
+  assert.ok(worst < 15, 'flood ' + worst.toFixed(1) + ' ms');
 });

@@ -122,7 +122,7 @@ void main(){
   // whole texels (a stair-stepped pixel spine, moving texel by texel), flat colour steps per row. One camera-facing quad per
   // blade spans the spine's reach; the fragment shader keeps only the blade's own texels (hard pixel edges, no thin tris).
   float hb = B.y, tuft = 0.8 + 0.4 * cfn(wp / 3.5 + 1.3);
-  float hgt = kind == 0.0 ? (0.12 + 0.36 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : 0.14 + 0.06 * hb;
+  float hgt = kind == 0.0 ? (0.19 + 0.32 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : 0.14 + 0.06 * hb;
   float leanA = B.w * 6.2832, leanL = (0.04 + 0.32 * C.x * C.x) * hgt, curve = 1.3 + 1.4 * C.y;
   float stiff = 0.25 + 0.75 * C.z, freq = 1.1 + 1.7 * C.w, phase = A.z * 6.2832;
   hgt *= grow * far;
@@ -149,7 +149,7 @@ void main(){
   float H = floor(hgt / tex + 0.5);                        // rows
   if (H < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
   float leanR = dot(lean, rt) / tex, windR = dot(bend, rt) / tex;   // the spine's reach across the view, texels at the tip
-  float W = kind == 3.0 ? 3.0 : kind == 1.0 ? 2.0 : (kind == 0.0 && B.z > 0.82 && H > 3.0 ? 2.0 : 1.0);
+  float W = kind == 3.0 ? 3.0 : kind == 1.0 ? 2.0 : (kind == 0.0 && B.z > 0.92 && H > 5.0 ? 2.0 : 1.0);
   float lo = min(0.0, leanR) + min(0.0, windR) - (W > 2.5 || kind == 2.0 ? 1.5 : 0.5) - 0.5;
   float hi = max(0.0, leanR) + max(0.0, windR) + (W > 2.5 || kind == 2.0 ? 1.5 : W - 0.5) + 0.5;
   float xt = mix(lo, hi, position.x + 0.5), yt = position.y * H;
@@ -158,14 +158,14 @@ void main(){
   // colour: biome tint x ground type x the blade's own brightness and hue; flower heads keep their own colour
   vec3 tm = pow(texelFetch(tintMap, ivec2(mod(floor(wp.x), 1024.0), mod(floor(wp.y), 1024.0)), 0).rgb * 2.0, vec3(2.2));
   float dv = B.z - 0.5;
-  vec3 col = typeTint[int(type)] * tm * (0.78 + 0.5 * B.y) * vec3(1.0 + dv * 0.28, 1.0, 1.0 - dv * 0.22);
+  vec3 col = typeTint[int(type)] * tm * (0.84 + 0.26 * B.y) * vec3(1.0 + dv * 0.28, 1.0, 1.0 - dv * 0.22);
   // the meadow's own soft patches (value noise over 4-6 blocks): warmer and cooler, lighter and darker swathes, no per-blade speckle
   float pt = cfn(wp / 6.0 + 7.7) * 2.0 - 1.0;
   col *= vec3(1.0 + 0.1 * pt, 1.0 + 0.03 * pt, 1.0 - 0.1 * pt) * (0.9 + 0.2 * cfn(wp / 4.0 + 2.2));
   if (kind == 3.0) col *= vec3(0.75, 0.85, 0.8);
   col *= mix(0.62, 1.0, smoothstep(0.0, 0.85, hb));   // the short blades stand in the shade of the tall ones: depth in the sward from above
   if (kind == 1.0) col *= vec3(1.08, 1.0, 0.9);
-  float dry = (C.x > 0.82 && kind == 0.0) ? 1.0 : 0.0;
+  float dry = (C.x > 0.93 && kind == 0.0) ? 1.0 : 0.0;
   vCol = col; vB = vec4(xt, yt, H, kind + dry * 0.5); vS = vec4(leanR, curve, windR, W); vFk = flowerKind;
   // light, once per blade at its root (a blade is a few pixels: per-pixel light would only cost): sky light^2, the key
   // light where the sky is open x the ground's contact shade x the Vibrant screen shadow x the cloud deck, torch light
@@ -202,7 +202,7 @@ void main(){
   if (!on) discard;
   // flat colour steps: dark root, mid, light, tip (4 bands), dry tips go straw; a 2-wide blade's second column a step darker
   float band = min(floor(t * 4.0), 3.0) / 3.0;
-  vec3 alb = vCol * mix(0.42, 1.14, band) * (c > 0.5 && !head ? 0.82 : 1.0);
+  vec3 alb = vCol * mix(0.45, 1.0, band) * (c > 0.5 && !head ? 0.82 : 1.0);
   if (dry > 0.5 && t > 0.6) alb = vec3(0.45, 0.38, 0.16) * (t > 0.85 ? 0.75 : 0.6);
   if (head) alb = (c == 0.0 && row == H - 2.0) ? vec3(0.9, 0.7, 0.1) : PETAL[int(vFk)] * (row == H - 1.0 ? 1.0 : 0.85);
   vec3 light = vLight;
@@ -257,8 +257,9 @@ uniform vec3 fogColor;
 varying vec3 vCol; varying vec3 vLight; varying vec2 vQ; varying float vFog;
 ${TONE_GLSL}
 void main(){
-  if (length(vQ * vec2(1.0, 1.4)) > 0.5) discard;   // a leaf: an ellipse, a few pixels
-  gl_FragColor = vec4(ewOut(mix(vCol * vLight * (0.85 + 0.3 * (vQ.y + 0.5)), fogColor, vFog)), 1.0);
+  vec2 q = (floor((vQ + 0.5) * 5.0) + 0.5) / 5.0 - 0.5;    // a pixel-art leaf: 5x5 texels, hard edges
+  if (length(q * vec2(1.0, 1.4)) > 0.5) discard;
+  gl_FragColor = vec4(ewOut(mix(vCol * vLight * (q.y > 0.05 ? 1.0 : 0.8), fogColor, vFog)), 1.0);
 }`;
 
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block

@@ -91,7 +91,7 @@ export function setTables(BLOCKS, T, COLS = 32, ROWS = COLS, shapes = null) {
     DOP[id] = d.opaque ? 1 : 0;
     LEAF[id] = isLeaf(d) ? 1 : 0;
     ANIM[id] = d.anim || 0;
-    ANIMC[id] = d.anim || ((T.EMIT[id] || 0) >= 12 ? 6 : 0);
+    ANIMC[id] = d.anim || ((T.EMIT[id] || 0) >= 12 ? 6 : (T.EMIT[id] || 0) > 0 ? 7 : 0);   // 7: a dim emitter (candles, ores, crystals): only its bright texels glow (world.js)
     for (let f = 0; f < 6; f++) tiles[id * 6 + f] = faceTile(d, f);
     ROT[id] = d.frot || 0;
     if (d.frotSide) { const s = d.frotSide; ROTS[id] = (s[0] & 3) | ((s[1] & 3) << 2) | ((s[4] & 3) << 4) | ((s[5] & 3) << 6); }

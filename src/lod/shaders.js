@@ -7,6 +7,7 @@
 // colour are per vertex, so the fragment shader stays small.
 import { N } from '../lodworker.js';
 import { TONE_GLSL, EVIL_GLSL } from '../sky.js';   // HDR: linear radiance like the chunk shader (ewOut finishes on phones); EVIL_GLSL: the evil field darkens the ground
+import { FLICKER_GLSL } from '../flicker.js';   // distant lights flicker with the same noise as near ones
 
 const COMMON = `
 attribute vec4 tile;                      // x0, z0, cell size, texture layer (per instance)
@@ -152,14 +153,15 @@ void main() {
   // Every vertex at a grid corner computes the same corner height and blend from the corner alone, so tops and
   // sides meet without cracks, and the blend is continuous in distance (no pop).
   // Voxel steps only near (Leif 2026-11-29: "less pixelated mountains: you shouldn't even notice the pixelation"):
-  // cubes right beyond the chunks, fully smooth from ~320 blocks; nearer, a column that would still draw wider
-  // than ~3 px of a 900 px high view (angular, so retina behaves like any screen) is smoothed as well.
+  // cubes right beyond the chunks, fully smooth from ~320 blocks.
   // The smooth surface uses the unfloored heights (no 1-block contour terraces) and a per-corner normal.
   vec4 n00 = cellM(gi - 1, gj - 1), n10 = cellM(gi, gj - 1), n01 = cellM(gi - 1, gj), n11 = cellM(gi, gj);
   float h00 = smoothTop(n00), h10 = smoothTop(n10), h01 = smoothTop(n01), h11 = smoothTop(n11);
   float cy = 0.25 * (h00 + h10 + h01 + h11);
-  float cd = max(distance(cameraPosition, vec3(xz.x, cy, xz.y)), 1.0), cpx = cs * 640.0 / cd;
-  float sm = max(smoothstep(160.0, 320.0, cd), cs > 2.5 ? smoothstep(3.0, 7.0, cpx) : 0.0);
+  // by distance only, the same for a tile and its parent, so a tile swap never changes the surface style (a
+  // per-cell-size term made every swap pop: Leif 2026-11-29 "LOD terrain flickers ... when it moves around")
+  float cd = max(distance(cameraPosition, vec3(xz.x, cy, xz.y)), 1.0);
+  float sm = smoothstep(160.0, 320.0, cd);
   vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
   vSm = sm;
   if (sm > 0.0) {
@@ -242,8 +244,8 @@ float vnoise(vec2 q, int salt) {
 // Simulated block textures (Leif 2026-11-29: far terrain "loading very quick with simulated textures"): a
 // brightness multiplier built from what the near atlas looks like at each scale, picked by the ground's colour
 // (grass, stone, sand, snow, dirt): 16 texels per block, the per-block variation, then 4- and 16-block mottling.
-// Each octave fades out as it nears the pixel footprint fw (metres per pixel), so there is no shimmer and the far
-// ground still reads as textured instead of flat paint.
+// Each octave fades out before its cell shrinks under ~3 px of the pixel footprint fw (metres per pixel): no sparkle
+// or shimmer while moving, and the far ground still reads as textured instead of flat paint.
 float simTex(vec3 p, vec3 n, vec3 col, float fw) {
   vec3 an = abs(n);
   vec2 q = an.y > 0.6 ? p.xz : an.x > an.z ? p.zy : p.xy;
@@ -260,21 +262,21 @@ float simTex(vec3 p, vec3 n, vec3 col, float fw) {
   float a16 = 0.06 + 0.05 * grass + 0.03 * sand;
   float m = 1.0;
 #ifndef MOBILE
-  float kT = 1.0 - smoothstep(0.03, 0.11, fw);
+  float kT = 1.0 - smoothstep(0.012, 0.025, fw);           // a texel (1/16 block) >= ~3 px
   if (kT > 0.0) {
     float t = h01(ivec3(ivec2(floor(q * 16.0)), 11));
     if (stone > 0.5) t = mix(t, vnoise(q * 3.0, 12), 0.5);   // stone: cracks and blotches, not pure grain
     m += (t - 0.5) * 2.0 * aT * kT;
   }
 #endif
-  float kB = 1.0 - smoothstep(0.4, 1.6, fw);
+  float kB = 1.0 - smoothstep(0.2, 0.4, fw);               // a block >= ~3 px
   if (kB > 0.0) m += (h01(ivec3(floor(p))) - 0.5) * 2.0 * aB * kB;
-  float k4 = 1.0 - smoothstep(1.5, 6.0, fw);
+  float k4 = 1.0 - smoothstep(0.7, 1.5, fw);               // smooth noise: its 4-block cells >= ~3 px
   if (k4 > 0.0) m += (vnoise(q * 0.25, 13) - 0.5) * 2.0 * a4 * k4;
-  float k16 = 1.0 - smoothstep(6.0, 24.0, fw);
+  float k16 = 1.0 - smoothstep(3.0, 6.0, fw);
   if (k16 > 0.0) m += (vnoise(q * 0.0625, 14) - 0.5) * 2.0 * a16 * k16;
   // beyond that: forest / field patches at 64 blocks keep the far ground from going flat
-  m += (vnoise(q / 64.0, 15) - 0.5) * 0.12 * (0.4 + grass);
+  m += (vnoise(q / 64.0, 15) - 0.5) * 0.12 * (0.4 + grass) * (1.0 - smoothstep(12.0, 24.0, fw));
   return max(m, 0.2);
 }
 void main() {
@@ -298,7 +300,7 @@ void main() {
   vec3 alb = pow(vCol, vec3(2.2)) * 0.75;                     // worldgen colours are display values
   vec3 lit = skyLight + ambient, key = keyRad * max(dot(n, keyDir), 0.0) * 0.9;
   vec3 c;
-  float fw = max(fwidth(vWorld.x), fwidth(vWorld.z));         // world metres per pixel (outside the branch)
+  float fw = max(max(fwidth(vWorld.x), fwidth(vWorld.z)), fwidth(vWorld.y));   // world metres per pixel (outside the branch; y too: steep faces)
   if (vWet > 0.99) {
     // water: world-space swell in three wavelengths (7, 45, 300 m); each fades out once its wavelength nears
     // the pixel footprint, so far sea keeps visible swell, a bluer-than-horizon reflection and sun glitter
@@ -365,6 +367,7 @@ uniform float lodTime, daylight, pxScale, fogNear, fogFar;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;
 varying float vI; varying vec3 vC;
+${FLICKER_GLSL}
 float maskAt(vec2 xz) {
   ivec2 c = ivec2(floor(xz / 16.0)) - ivec2(maskInfo.xy);
   int n = int(maskInfo.z);
@@ -375,7 +378,8 @@ void main() {
   vec4 mv = viewMatrix * vec4(position, 1.0);
   float d = length(mv.xyz), h = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453);
   float night = clamp(1.0 - daylight * 1.6, 0.0, 1.0);
-  float flick = 0.8 + 0.2 * sin(lodTime * (6.0 + h * 5.0) + h * 40.0) * sin(lodTime * 2.3 + h * 17.0);
+  // flicker.js noise, each light its own seed: warm windows and lanterns barely breathe, open torches a little more
+  float flick = ewFlick(ewFlickSeed(ivec3(floor(position))), lodTime, h > 0.6 ? FL_TORCH : FL_LANTERN, 1.0);
   vI = night * (1.0 - step(0.999, maskAt(position.xz))) * flick * (lv / 15.0);
   vI *= 1.0 - smoothstep(fogNear, fogFar, d) * 0.75;          // they pierce the haze, fading only at the horizon
   // far away a window is under a pixel: it keeps a 3-4 px soft disc and a little more energy, so a village 2-3 km

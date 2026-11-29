@@ -1,7 +1,7 @@
 // Wood families: log + leaves + planks per family, textures painted from parameters (bark pattern,
 // colours, leaf style / hue / blossoms). Registered once at module load in a fixed order.
 import { floraBlock } from './ids.js';
-import { paint, px, clear, shade, mix, hsl, hs } from './paint.js';
+import { paint, px, clear, shade, mix, hsl, hs, barkPlates } from './paint.js';
 
 // climate: temp/humid in roughly [-1,1]; magic in [0,1]
 // bark.pattern: furrow | plates | smooth | papery | ringed | twist | crystal | veins | runes
@@ -35,6 +35,9 @@ export const FAMILY_DEFS = [
 // ------------------------------------------------------------ bark
 function barkSide(f) {
   const B = f.bark.c;
+  // art direction 2026-11-29 (README "Look"): furrowed and plated barks use the shared hand-painted plates (lit rims,
+  // deep cool crevices) instead of per-pixel noise
+  if (f.bark.pattern === 'furrow' || f.bark.pattern === 'plates') { let bp = null; return (img, r) => { bp = bp || barkPlates(hsl(...B), !f.magic && (f.humid?.[1] ?? 0) >= 0.6 ? hsl(100, 0.45, 0.3) : null); bp(img, r); }; }
   return (img, r) => {
     const base = hsl(...B), dark = hs(B, 0, 0.05, -0.12), lite = hs(B, 0, -0.05, 0.1);
     const p = f.bark.pattern;
@@ -113,13 +116,14 @@ function barkSide(f) {
 function barkFinish(paintBase, f, mossy) {
   return (img, r) => {
     paintBase(img, r);
-    const p = f.bark.pattern;
+    const p = f.bark.pattern, relief = p !== 'furrow' && p !== 'plates';   // plates are lit already
+    const blk = new Float32Array(64); for (let q = 0; q < 64; q++) blk[q] = r();   // 2x2-pixel random blocks: moss grows in clumps, not speckle
     if (p !== 'crystal' && p !== 'veins' && p !== 'runes') {
       const L = new Float32Array(256);
       for (let i = 0; i < 256; i++) L[i] = img[i * 4] * 0.3 + img[i * 4 + 1] * 0.59 + img[i * 4 + 2] * 0.11;
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const e = (L[y * 16 + ((x + 15) & 15)] - L[y * 16 + ((x + 1) & 15)]) / 255, i = (y * 16 + x) * 4;
-        const k = 1 + e * 0.55;
+        const k = relief ? 1 + e * 0.55 : 1;
         img[i] = Math.min(255, img[i] * k); img[i + 1] = Math.min(255, img[i + 1] * k); img[i + 2] = Math.min(255, img[i + 2] * k);
       }
       if (p !== 'ringed' && p !== 'papery') {
@@ -135,17 +139,17 @@ function barkFinish(paintBase, f, mossy) {
         }
       }
     }
-    if (!mossy && !f.magic && (f.humid?.[1] ?? 0) >= 0.6) {   // a hint of moss in the deepest fissures
+    if (relief && !mossy && !f.magic && (f.humid?.[1] ?? 0) >= 0.6) {   // a hint of moss in the deepest fissures (plates bring their own clumps)
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const i = (y * 16 + x) * 4;
-        if (img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11 < 62 && r() < 0.16) px(img, x, y, hsl(96 + r() * 18, 0.42, 0.24 + r() * 0.08));
+        if (img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11 < 62 && blk[(y >> 1) * 8 + (x >> 1)] < 0.06) px(img, x, y, hsl(100, 0.42, (y & 1) ? 0.24 : 0.3));
       }
     }
     if (mossy) {   // moss creeping up from the bottom, thickest in the fissures
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
         const i = (y * 16 + x) * 4, lum = img[i] * 0.3 + img[i + 1] * 0.59 + img[i + 2] * 0.11;
         const want = (y / 15) * 0.85 + (lum < 70 ? 0.25 : 0) + Math.sin(x * 1.7 + y * 0.3) * 0.15 - 0.35;
-        if (r() < want) px(img, x, y, hsl(92 + r() * 22, 0.5, 0.26 + r() * 0.16 + (r() < 0.15 ? 0.12 : 0)));
+        if (blk[(y >> 1) * 8 + (x >> 1)] < want) { const top = !(blk[(((y - 1) & 15) >> 1) * 8 + (x >> 1)] < want - (1 / 15) * 0.85); px(img, x, y, hsl(100, 0.5, top ? 0.42 : lum < 70 ? 0.24 : 0.32)); }   // 2x2 clumps, lit top edge
       }
     }
   };

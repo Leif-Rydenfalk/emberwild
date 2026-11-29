@@ -13,7 +13,7 @@
 //   the worker gets a height grid (64 x 64 cells, 4 blocks each: terrain or water surface, from worldgen columns,
 //   built a few hundred cells a frame) and the perches (leaf and roof tops found with world.top) per flock
 //   rain over ~0.5 sends songbirds and crows to their perches and the rest away; no new flocks but gulls
-//   phone: a fifth of the birds (cap 600, murmurations 150-500), the same look
+//   phone: a fifth of the birds (cap 700, murmurations ~160-400, rarely up to 700), the same look
 // Draw: an 8-float instance per bird (position, species + wing phase, velocity, flock slot + perched); the vertex
 // shader extrapolates position by velocity since the snapshot, shapes the species (wing length, chord, neck, tail),
 // flaps / glides / folds the wings, keeps every bird at least ~2 px across so far flocks read as specks, and lights

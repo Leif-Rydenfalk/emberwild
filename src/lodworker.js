@@ -8,7 +8,7 @@
 // revisited shows its far terrain and castles at once.
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
-import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels } from './lod/structures.js';
+import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
 
 export const N = 64;                       // cells per tile edge
 export const T = N + 3;                    // texels per edge: 1-cell apron before, 2 after
@@ -223,7 +223,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 4, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 5, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);
@@ -262,6 +262,20 @@ if (IS_WORKER) {
   // jobs run in ~30 ms slices, give way to any terrain job, and pause while chunk streaming is busy or the
   // near world is not yet playable (pause.all / pause.struct, set by lod.js).
   let gen = null, seed = null, epoch = 0, queue = [], busy = false, cur = null, pause = { all: false, struct: false }, pre = null;
+  // far sites: the latest want (player position, view direction, range) from lod.js; every site goes out once per epoch
+  let siteWant = null, sentSites = new Set(), curSite = null, siteTurn = false, siteCands = null;
+  const nextSite = () => {
+    const w = siteWant; if (!w || !gen) return null;
+    if (!siteCands || siteCands.w !== w) {
+      let list = [];
+      try { list = siteList(gen, w.x - w.r, w.z - w.r, w.x + w.r, w.z + w.r); } catch { list = []; }
+      // landmarks first: footprint over distance, what the camera faces before what lies behind
+      const pr = (st) => { const dx = st.x - w.x, dz = st.z - w.z, d = Math.hypot(dx, dz) + 1, foot = st.foot || st.r || 16; const face = d < 64 ? 1 : 1 + 0.8 * (1 - (dx * w.fx + dz * w.fz) / d); return d * face / Math.sqrt(foot); };
+      siteCands = { w, list: list.filter(st => Math.hypot(st.x - w.x, st.z - w.z) <= w.r).sort((a, b) => pr(a) - pr(b)) };
+    }
+    while (siteCands.list.length) { const st = siteCands.list.shift(); if (!sentSites.has(siteKey(st))) return st; }
+    return null;
+  };
   const post = (m, tr) => self.postMessage(m, tr);
   const drop = (j) => { const i = queue.indexOf(j); if (i >= 0) queue.splice(i, 1); };
   const ckey = (job) => pre ? pre + job.dim + '|' + job.key : null;
@@ -294,6 +308,34 @@ if (IS_WORKER) {
       return next();
     }
     if (pause.all) { busy = false; return; }                            // the near world is not playable yet: structure work waits (mid-job too)
+    // 1:1 far structures (src/lod/farstruct.js): preloaded nearest-landmark-first, one site at a time in ~30 ms slices,
+    // alternating with the tile structure jobs; a cached site goes out at once
+    if (siteWant && !pause.struct && (!cur || (siteTurn = !siteTurn))) {   // block emission waits while chunk streaming is busy (as the exact pass)
+      if (!curSite) {
+        const site = nextSite();
+        if (site) {
+          const key = siteKey(site), ck = pre ? pre + 'site|' + key : null;
+          sentSites.add(key);
+          const hit = ck ? await cacheGet('structs', ck) : undefined;
+          if (hit && hit.ids) { post({ t: 'site', key, epoch, ...hit.v, secs: hit.secs, ids: hit.ids, lit: hit.lit, lights: hit.lights }, [hit.secs.buffer, hit.ids.buffer, hit.lit?.buffer, hit.lights?.buffer].filter(Boolean)); return next(); }
+          if (hit && hit.none) return next();
+          curSite = { key, ck, it: siteSections(gen, site) };
+        }
+      }
+      if (curSite) {
+        const t1 = performance.now();
+        try {
+          let r; while (!(r = curSite.it.next()).done) if (performance.now() - t1 > 30) break;
+          if (r.done) {
+            const d = r.value;
+            if (d) { if (curSite.ck) cachePut('structs', curSite.ck, { v: { x0: d.x0, z0: d.z0, x1: d.x1, z1: d.z1, y0: d.y0, y1: d.y1 }, secs: d.secs.slice(), ids: d.ids.slice(), lit: d.lit.slice(), lights: d.lights.slice() }); post({ t: 'site', key: curSite.key, epoch, ...d }, [d.secs.buffer, d.ids.buffer, d.lit.buffer, d.lights.buffer]); }
+            else if (curSite.ck) cachePut('structs', curSite.ck, { none: 1 });
+            curSite = null;
+          }
+        } catch (err) { post({ t: 'site', key: curSite.key, epoch, err: String(err && err.message || err).slice(0, 200) }); curSite = null; }
+        return next();
+      }
+    }
     // pause.struct (chunk streaming busy): only the coarse pass runs (a plan + milliseconds per site), the block
     // emission waits for calm; structureSteps asks exactOK() per site
     const t0 = performance.now();
@@ -330,16 +372,18 @@ if (IS_WORKER) {
     } catch (err) { post({ t: 'boxes', key: cur.job.key, epoch: cur.job.epoch, boxes: null, err: String(err && err.stack || err).slice(0, 300) }); cur = null; }
     next();
   };
-  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && (queue.length || cur)))) { busy = true; setTimeout(step, 0); } };
+  const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || siteCands.list.length > 0));
+  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && (queue.length || cur || sitesLeft())))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data;
     if (m.t === 'init' && m.colours) setBlockColours(m.colours);
     if (m.t === 'init') {
       cur = null;
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; queue = [];
+      epoch = m.epoch; queue = []; sentSites = new Set(); curSite = null; siteCands = null; siteWant = null;
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
+    else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; if (m.have) for (const k of m.have) sentSites.add(k); kick(); } }
     else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };

@@ -795,9 +795,9 @@ function meshRegion(y0) {
       const wl = WL[ri] || AQ[id];
       const d = BLOCKS[id] || BLOCKS[1];
       const wy = y0 + y;
-      if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : 0));
+      if (sh === 1) emitCube(TRANS[id] ? tr : CUT[id] ? cu : op, x, wy, z, ri, d, id, d.anim || (T.EMIT[id] >= 12 ? 6 : T.EMIT[id] > 0 ? 7 : 0));
       else if (sh === 2) emitCross(cu, x, wy, z, ri, d, id, d.anim);
-      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : 0), si = shp[ri], bx = si ? SHAPES[si] : d.boxes; for (const b of bx) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // shp: src/shapes.js index per cell
+      else if (sh === 3) { const an = d.anim || (T.EMIT[id] >= 12 ? 6 : T.EMIT[id] > 0 ? 7 : 0), si = shp[ri], bx = si ? SHAPES[si] : d.boxes; for (const b of bx) emitBox(CUT[id] || !d.opaque ? cu : op, x, wy, z, ri, b, d, id, an); }   // shp: src/shapes.js index per cell
       else if (sh === 4) emitLiquid(TRANS[id] ? tr : op, x, wy, z, ri, d, id, d.anim, GRP[id] || 1);
       else if (sh === 5) emitBox(tr, x, wy, z, ri, FULL, d, id, d.anim);
       if (wl && !GRP[id]) { const wd = BLOCKS[WATER]; emitLiquid(tr, x, wy, z, ri, wd, WATER, wd.anim, 1); }

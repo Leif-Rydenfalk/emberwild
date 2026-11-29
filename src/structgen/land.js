@@ -41,7 +41,7 @@ export function landmarkSite(st, gx, gz, raw = false) {
   if (R) {
     s.realm = [R.rx, R.rz]; s.heraldry = R.heraldry;
     if (R.capital[0] === gx && R.capital[1] === gz) {   // the capital: a city, held or being rebuilt
-      s.capital = true; s.size = 'city'; s.state = R.state === 'fallen' ? 'rebuilding' : 'held'; s.living = true; s.kind = s.type === 'landmark' && (s.kind === 'castle' || s.kind === 'manor') ? 'settlement' : 'settlement'; s.r = 130; s.foot = 230;
+      const near = Math.hypot(s.x, s.z) < 260; s.capital = true; s.size = near ? 'hamlet' : 'city'; s.state = R.state === 'fallen' ? 'rebuilding' : 'held'; s.living = true; s.kind = 'settlement'; s.r = near ? 40 : 130; s.foot = near ? 48 : 230;   // (a capital by the spawn stays a hamlet: SPAWN_CLEAR)
     } else if (s.state !== 'besieged') { s.state = R.state === 'fallen' && s.kind === 'castle' && hash3(gx, 6, gz, st.seed) < 0.4 ? 'occupied' : R.state; s.living = R.state === 'held' || (R.state === 'rebuilding' && hash3(gx, 5, gz, st.seed) < 0.6); if (s.kind === 'settlement' || s.kind === 'village_ruin') s.kind = s.living ? 'settlement' : 'village_ruin'; }
   }
   return s;
@@ -49,23 +49,37 @@ export function landmarkSite(st, gx, gz, raw = false) {
 function landmarkBase(st, gx, gz) {
   const g = st.gen, C = 640, h = (k) => hash3(gx, k, gz, st.seed + 7777);
   if (h(1) > 0.9) return null;
+  // scene director 2026-11-29 (Leif: "castles on commanding heights ... villages in valleys by rivers"): every
+  // candidate of the cell is scored, not the first that fits; a castle takes the most commanding one (prominence over
+  // a 50-block ring, a promontory over water counts double), a town the most sheltered by water on open low ground
+  const cands = [];
   for (let k = 0; k < 6; k++) {
     const x = Math.round(gx * C + 80 + h(2 + k) * (C - 160)), z = Math.round(gz * C + 80 + h(20 + k) * (C - 160)), c = g.col(x, z);
     const bn = g.biomes[c.biome].name;
     if (c.water >= 0 || c.h <= SEA + 2 || !BIOME_OK(bn) || c.road) continue;
     const slope = g._slope(x, z, c.h);
     if (slope > 3) continue;
-    let ring = 0; for (let a = 0; a < 6; a++) ring += g.col(Math.round(x + Math.cos(a) * 50), Math.round(z + Math.sin(a) * 50)).h; ring /= 6;
-    const prom = c.h - ring, u = h(40 + k);
+    let ring = 0, wet = 0; for (let a = 0; a < 6; a++) { const q = g.col(Math.round(x + Math.cos(a) * 50), Math.round(z + Math.sin(a) * 50)); ring += q.h; if (q.water >= 0) wet++; } ring /= 6;
+    cands.push({ k, x, z, c, bn, prom: c.h - ring, wet, river: c.river ?? 99 });
+  }
+  if (cands.length) {
+    const high = cands.reduce((a, b) => (b.prom + b.wet * 3 > a.prom + a.wet * 3 ? b : a));
+    // a town keeps off the open ground round the world's spawn (structures.js SPAWN_CLEAR drops it there): from spawn you
+    // look down on it instead
+    const lowC = cands.filter(q => Math.hypot(q.x, q.z) > 250), low = (lowC.length ? lowC : cands).reduce((a, b) => (Math.abs(b.prom) + Math.min(b.river, 60) * 0.15 < Math.abs(a.prom) + Math.min(a.river, 60) * 0.15 ? b : a));
+    const u = h(40 + cands[0].k);
     // high ground calls for a castle; open low land for a town
-    const kind = prom > 6 ? (u < 0.8 ? 'castle' : 'manor') : pickW(u, [['castle', 40], ['town', 40], ['manor', 12], ['castle', 8]]);
+    // (every cell has a high and a low spot now, so the land only tilts the odds: a world of castles and villages both)
+    const kind = high.prom > 8 ? pickW(u, [['castle', 55], ['town', 33], ['manor', 12]]) : pickW(u, [['castle', 30], ['town', 58], ['manor', 12]]);
+    const pick = kind === 'town' ? low : high, { k, x, z, c, bn } = pick;
     const id = (gx * 92821 + gz * 68917 + 31) | 0, state = pickW(h(60), kind === 'town' ? [['fallen', 10], ['rebuilding', 15], ['besieged', 3], ['held', 72]] : [['fallen', 9], ['occupied', Math.hypot(x, z) > 2500 ? 8 : 2], ['rebuilding', 12], ['besieged', 4], ['held', 70]]);
     if (kind === 'castle') {
       const size = pickW(h(61), [['small', 20], ['medium', 35], ['large', 28], ['huge', 17]]);
       return { type: 'landmark', kind: 'castle', x, z, y: c.h, r: { small: 30, medium: 45, large: 70, huge: 120 }[size], foot: { small: 45, medium: 70, large: 100, huge: 160 }[size] + ESTATE_R[size], size, state, living: state === 'held', id, gx, gz, estate: true };   // the castle and its estate (estate.js)
     }
     if (kind === 'town') {
-      const size = pickW(h(62), [['hamlet', 15], ['village', 40], ['town', 32], ['city', 13]]), living = state === 'held' || (state === 'rebuilding' && h(63) < 0.5);
+      // near the world's spawn only a hamlet fits outside its clear ground: the first lights you see from the waystone
+      const size = Math.hypot(x, z) < 260 ? 'hamlet' : pickW(h(62), [['hamlet', 15], ['village', 40], ['town', 32], ['city', 13]]), living = state === 'held' || (state === 'rebuilding' && h(63) < 0.5);
       const type = living ? 'settlement' : 'village_ruin';
       return { type: 'landmark', kind: type, x, z, y: c.h, r: { hamlet: 40, village: 60, town: 90, city: 130 }[size], foot: { hamlet: 48, village: 70, town: 100, city: 140 }[size], size, state, living, id, gx, gz, biome: bn };
     }
@@ -74,6 +88,8 @@ function landmarkBase(st, gx, gz) {
   return null;
 }
 
+// how far a spot stands above the ground 24 blocks round it (a ridge, knoll or spur reads > 7)
+function ridgeProm(g, x, z, y) { let r = 0; for (let a = 0; a < 6; a++) r += g.col(Math.round(x + Math.cos(a * 1.047) * 24), Math.round(z + Math.sin(a * 1.047) * 24)).h; return y - r / 6; }
 export function waysideSite(st, gx, gz) {
   const g = st.gen, C = 112, h = (k) => hash3(gx, k, gz, st.seed + 8888);
   if (h(1) > 0.95) return null;
@@ -89,6 +105,7 @@ export function waysideSite(st, gx, gz) {
     let kind;
     if (nearRoad) kind = pickW(u, [['inn', 22], ['waystation', 30], ['shrine', 25], ['homestead', 15], ['tower', 8]]);
     else if (nearWater) kind = pickW(u, [['fishing_hut', 40], ['homestead', 30], ['shrine', 10], ['waystation', 10], ['tower', 10]]);
+    else if (ridgeProm(g, x, z, c.h) > 7) kind = pickW(u, [['tower', 45], ['castle', 14], ['shrine', 16], ['hall', 8], ['homestead', 10], ['battlefield', 2]]);   // scene director: watchtowers, keeps and shrines on ridges and knolls, seen from the valleys
     else kind = pickW(u, [['homestead', 28], ['tower', 12], ['hall', 6], ['castle', 6], ['shrine', 10], ['waystation', 8], ['burned_farmstead', 0.4], ['plague_pit', 0.2], ['battlefield', 0.3], ['siege_camp', 0.2], ['desert_well', biomeGroup(bn) === 'desert' ? 12 : 0]]);
     const s = { type: 'wayside', kind, x, z, y: c.h, r: 16, id, living, gx, gz };
     if (kind === 'homestead') { s.vacant = h(71) < 0.04; s.living = !s.vacant && living; s.foot = 34; }

@@ -118,7 +118,7 @@ export function FLOCK_SIM(port) {
       }
     }
   }
-  const hawks = [];
+  const hawks = [], O3 = [0, -1, 1];
   function stepBirds(dt, cam, rain) {
     rebuild();
     hawks.length = 0;
@@ -155,12 +155,14 @@ export function FLOCK_SIM(port) {
       let sx = 0, sy = 0, sz = 0, ax = 0, ay = 0, az = 0, qx = 0, qy = 0, qz = 0, cN = 0, seen = 0;
       const sepR2 = t[3] * t[3], aliR2 = t[4] * t[4], maxN = t[10];
       const bx = Math.floor(x / CS), by = Math.floor(y / CS), bz = Math.floor(z / CS);
-      for (let ox = -1; ox <= 1 && cN < maxN; ox++) for (let oy = -1; oy <= 1 && cN < maxN; oy++) for (let oz = -1; oz <= 1 && cN < maxN; oz++) {
+      scan: for (let a1 = 0; a1 < 3 && cN < maxN; a1++) for (let a2 = 0; a2 < 3 && cN < maxN; a2++) for (let a3 = 0; a3 < 3 && cN < maxN; a3++) {
+        const ox = O3[a1], oy = O3[a2], oz = O3[a3];   // own cell first, so a capped scan is not lopsided
         const k = ((((bx + ox) * 73856093) ^ ((by + oy) * 19349663) ^ ((bz + oz) * 83492791)) >>> 0) & (TBL - 1);
         for (let q = cnt[k], e = cnt[k + 1]; q < e; q++) {
           const j = idx[q]; if (j === i || j >= n) continue;
           const dx = px[j] - x, dy = py[j] - y, dz = pz[j] - z, d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 > aliR2 || ++seen > 48) continue;
+          if (++seen > 64) break scan;   // dense cores: enough looked at
+          if (d2 > aliR2) continue;
           if (d2 < sepR2 && d2 > 1e-6) { sx -= dx / d2; sy -= dy / d2; sz -= dz / d2; }
           if (sp[j] === s && st[j] === 0) { ax += vx[j]; ay += vy[j]; az += vz[j]; qx += dx; qy += dy; qz += dz; if (++cN >= maxN) break; }
         }

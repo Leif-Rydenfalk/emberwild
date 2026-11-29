@@ -16,6 +16,7 @@ import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
 import { filterRGB, lightColor } from './light.js';
+import { FLICKER_GLSL, FlickerField } from './flicker.js';   // light flicker: band-limited noise per source, never a sine
 import { waterlogged } from './fluids.js';
 import { TONE_GLSL, makeWaterNormals, CLOUD_FIELD, EVIL_GLSL } from './sky.js';
 import { isBladePlant } from './grass.js';
@@ -294,7 +295,12 @@ float variantTile(int v) {
   return (v % 2 == 0) ? t.r + t.g * 256.0 : t.b + t.a * 256.0;
 }
 #endif
+${FLICKER_GLSL}
+uniform sampler2D flickTex;   // flicker.js FlickerField: the light grid's flicker on an 8-block lattice (r flame, g magic)
 void main() {
+  // the geometric face normal, taken here before any discard: derivatives after a non-uniform discard are undefined, and a
+  // zero cross (a sliver triangle, far canopies) normalised to NaN, which the glow spread into big black boxes
+  vec3 gCr = cross(dFdx(vWorld), dFdy(vWorld)), gN = dot(gCr, gCr) > 1e-30 ? normalize(gCr) : vec3(0.0, 1.0, 0.0);
   vec2 uv = vUv;
   float an = vAn;
   // translucent split (water builder): a group that holds both water and glass/portals draws its translucent buffer
@@ -315,7 +321,7 @@ void main() {
   ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0);
   float ovTile = 0.0; vec2 fo = vec2(0.0);
   if (tiled || vSh < 0.001) {
-    vec3 n = normalize(cross(dFdx(vP0), dFdy(vP0)));
+    vec3 nc = cross(dFdx(vP0), dFdy(vP0)), n = dot(nc, nc) > 1e-30 ? normalize(nc) : gN;
     if (dot(n, cameraPosition - vP0) < 0.0) n = -n;
     vec3 a = abs(n);
     N = a.x > a.y && a.x > a.z ? ivec3(int(sign(n.x)), 0, 0) : a.y > a.z ? ivec3(0, int(sign(n.y)), 0) : ivec3(0, 0, int(sign(n.z)));
@@ -557,7 +563,7 @@ void main() {
   vec3 blk = blkS.x >= 0.0 ? blkS : lt.yzw;   // texel-smoothed block light where the smoothing ran (QT > 0, near)
   // the surface point snapped to the texture's texel grid on the face plane: all local light resolves in crisp
   // 1/16-block pixels (no smooth circles)
-  if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
+  if (Nf == vec3(0.0)) { Nf = gN; if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
   vec3 an3 = abs(Nf), axisN = step(vec3(max(an3.y, an3.z), max(an3.x, an3.z), max(an3.x, an3.y)), an3);
   vec3 pT = mix(floor(vWorld * 16.0 + 1e-3) / 16.0 + 1.0 / 32.0, vWorld, axisN);
   bool vibL = vibOn > 0.5 && vFog < 40.0 && !(an > 1.5 && an < 2.5);
@@ -583,9 +589,12 @@ void main() {
   // ominous caves (Leif): small warm pools that fall off fast - bright within ~5-7 blocks of a torch, near-black by
   // ~10 (light levels for spawning are untouched; this is only the shading curve); faint glowing plants keep a pool
   blk = chroma * mix(pow(bmax, 3.4), bmax * 0.3, (1.0 - smoothstep(0.1, 0.45, bmax)) * softLight * 0.5);
-  vec3 bl = torchLight * blk * (1.0 + 0.07 * sin(time * 9.0 + vWorld.x * 3.1 + vWorld.z * 2.3) + 0.05 * sin(time * 23.0 + vWorld.y * 5.0));   // flames flicker
+  // flames flicker (flicker.js): band-limited noise, each 8-block cell its own phase (neighbouring lights never pulse
+  // in sync), flames by warmth, cool magic light only breathes
+  vec2 fq = texture2D(flickTex, (vWorld.xz * 0.125 + 0.5) / 32.0).rg * 0.8 + 0.6;
+  vec3 bl = torchLight * blk * mix(fq.g, fq.r, smoothstep(0.15, 0.6, chroma.r - chroma.b));
   // face normal: from the light volume path, else the geometry
-  if (Nf == vec3(0.0)) { Nf = normalize(cross(dFdx(vWorld), dFdy(vWorld))); if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
+  if (Nf == vec3(0.0)) { Nf = gN; if (dot(Nf, cameraPosition - vWorld) < 0.0) Nf = -Nf; }
 #ifdef LV
   vec3 Nl = Nf; if (hg != vec2(0.0)) Nl = normalize(Nf - (vec3(T1) * hg.x + vec3(T2) * hg.y) * 1.6);   // bumped normal for the key light
 #else
@@ -610,7 +619,7 @@ void main() {
   vec3 giM = vib && giOn > 0.5 && !(an > 1.5 && an < 2.5) ? mix(vibGI(vFog), vec3(1.0), smoothstep(48.0, 60.0, vFog)) : vec3(1.0);   // Vibrant: voxel AO + bounce tint
   // Vibrant: near the traced lights the light grid only fills in (its flood goes round corners: a soft bounce),
   // the traced lights give the direct, shadowed, pixel-resolved light
-  if (anyL) bl = max(bl * 0.3, traced * (1.0 + 0.05 * sin(time * 9.0 + pT.x * 3.1 + pT.z * 2.3)));
+  if (anyL) bl = max(bl * 0.3, traced);   // each traced light carries its own flicker (render/vibrant/lights.js)
   // Vibrant GI: inside the probe window the classic light grid is gone from the picture: ambient = the probes'
   // irradiance (sky, sun bounce, emitters' bounce, multi-bounce), direct = the sun (voxel shadows) and the traced
   // lights (every light block within ~24 blocks, shadowed); the grid stays for gameplay only
@@ -637,6 +646,11 @@ void main() {
     puddle = smoothstep(0.72 - wet * 0.25, 0.8 - wet * 0.25, pn) * wet;
     t.rgb *= mix(1.0, 0.62, wet * 0.7) * mix(1.0, 0.75, puddle);
   }
+#ifdef LV
+  // leaves: light scatters through a canopy, so the faces seen through its gaps (a crown's inside) never go black
+  // (foliage builder; Leif 2026-11-29: "leaves look horrible and black"): a floor of the sky's light plus a little sun
+  if ((flags & 8) != 0) light = max(light, skyLight * 0.45 + keyRad * 0.14 * max(keyDir.y, 0.0));
+#endif
   // evil zones (sky.js EVIL_GLSL): the ground goes dark, cold and drained; holy ground warms a little
   { vec2 ev = evilAt(vWorld.xz); if (ev.x + ev.y > 0.002) { vec3 alb = t.rgb; evilShade(ev, alb, light); t.rgb = alb; } }
   vec3 c = t.rgb * light;
@@ -683,11 +697,20 @@ void main() {
     c += t.rgb * keyRad * conv * lt.x * (N.y > 0 ? 0.9 : 0.45) * (1.0 + 0.8 * uw);
   }
 #endif
-  if (an > 2.5) {
-    float pulse = 0.85 + 0.15 * sin(time * 2.0 + vWorld.x + vWorld.y * 1.3 + vWorld.z);
+  if (an > 6.5) {
+    // a dim emitter (candles, glowing ores, crystals, glow moss; worker anim 7): only its bright, saturated texels
+    // glow (the flame, the gems), the wax and the stone stay lit surfaces; breathing / flickering per block
+    float mx = max(t.r, max(t.g, t.b)), gm = smoothstep(0.35, 0.8, mx) * smoothstep(0.12, 0.4, mx - min(t.r, min(t.g, t.b)));
+    if (gm > 0.0) { uint fs = ewFlickSeed(ivec3(floor(vWorld - Nf * 0.01))); bool hot = t.r > t.b * 1.4;
+      c += t.rgb * gm * 1.5 * ewFlick(fs, time, hot ? FL_LANTERN : FL_MAGIC, hot ? 1.0 : 0.35); }
+  } else if (an > 2.5) {
+    // the flame's own glow: the same per-block noise as the light it throws (flicker.js, lights.js), never a sine;
+    // lava churns slowly, warm emitters flicker like a torch, cool ones (crystals, portals) breathe
+    uint fs = ewFlickSeed(ivec3(floor(vWorld - Nf * 0.01)));
+    float pulse = an < 3.5 ? ewFlick(fs, time, FL_LAVA, 0.4) : ewFlick(fs, time, t.r > t.b * 1.4 ? FL_TORCH : FL_MAGIC, t.r > t.b * 1.4 ? 1.0 : 0.35);
     c = t.rgb * (an > 5.5 ? 2.4 : 3.2) * pulse;   // emissive: HDR, a small glow on the flame itself (lava, large and bright, still blooms most)
     // portals (4 ember, 5 void): the bright filaments and the eye breathe past white so the glow pass picks them up
-    if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * sin(time * 0.7 + vWorld.y * 1.3)); }   // restrained: a soft glow, slow
+    if (an > 3.5 && an < 5.5) { float lum = dot(t.rgb, vec3(0.299, 0.587, 0.114)); c += t.rgb * smoothstep(0.35, 0.8, lum) * (1.2 + 0.5 * ewN1(time * 0.22 + vWorld.y * 0.45, fs)); }   // restrained: a soft glow, slow
   }
   float alpha = t.a * alphaMul;
   // ---- water surface (water builder): waves, foam, Fresnel sky + sun glint, flow; from below Snell's window ----
@@ -790,7 +813,7 @@ const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THRE
 const matOf = (mesh) => Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
 const setMat = (mesh, mat) => { if (Array.isArray(mesh.material)) mesh.material[0] = mat; else mesh.material = mat; };
 // section faces (worker.js FACES order) and the 15 face-pair bits of the worker's connectivity (sectionConn)
-const CULL_DIR = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]], CULL_PAIR = new Int8Array(36);
+const CULL_PAIR = new Int8Array(36);
 { let k = 0; for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) { CULL_PAIR[a * 6 + b] = k; CULL_PAIR[b * 6 + a] = k; k++; } }
 
 export class World {
@@ -878,6 +901,7 @@ export class World {
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(2.2, 2.15, 2.1) },   // HDR: emitter radiance at the source; near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },
       fogNear: { value: 80 }, fogFar: { value: 128 }, alphaMul: { value: 1 }, vibrance: { value: 1.0 },
+      flickTex: { value: (this.flickField = new FlickerField()).tex },   // main.js updates it per frame
       heldLight: { value: new THREE.Vector4(0, 0, 0, 0) }, heldLightColor: { value: new THREE.Color(1.0, 0.61, 0.2) },   // = light.js K_TORCH (perceptual; the shader decodes it with the grid light)
       lightVol: { value: null }, lvSlots: { value: new THREE.Vector2(32, 16) }, cols: { value: 32 }, rows: { value: 32 },
       tileInfo: { value: null }, tintMap: { value: null }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, fogSun: { value: new THREE.Color(0, 0, 0) }, uw: { value: 0 },
@@ -1041,7 +1065,8 @@ export class World {
     const gcOff = /[?&]gencache=0/.test(globalThis.location?.search || '');
     // keyed by build too: worldgen changes ship without a GEN_VERSION bump, and a stale cache would hide them
     const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
-    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: /[?&]gencore=1(&|$)/.test(globalThis.location?.search || '') || this.game.settings?.gencore === true, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
+    // gencore: the Rust/WASM generator is on by default (Leif 2026-11-29: no shared world to keep identical yet); ?gencore=0 = JS
+    this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: !/[?&]gencore=0(&|$)/.test(globalThis.location?.search || '') && this.game.settings?.gencore !== false, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
     this._replay.clear();
     this.worker.postMessage(this._initMsg);
   }
@@ -1678,10 +1703,13 @@ export class World {
       // the geometry swaps once all of them are in. A 2x2 swap used to upload every new section's 32 KB volume in its
       // frame (swapVolMs up to 72 ms on Leif's M1 while exploring). The near groups (d2 <= 2) may take a second swap
       // in a frame while it is under 6 ms
+      // more than one swap a frame while the frame's time and upload bytes allow (one a frame left a fast flight's queue
+      // seconds behind: section-ready latency p50 5.7 s on debian, 4.3 s of it waiting here)
+      const swapMs = mob ? 1.5 : 3;
       for (const [gk, e, d2] of order) {
         const spent = performance.now() - t0;
-        if (swaps >= 1 && (d2 > 2 || spent > 6)) break;
-        if (!swaps && d2 > 2 && spent > budget) break;
+        if (swaps >= 1 && (d2 > 2 ? spent > swapMs || this._bytes >= cap : spent > 6)) break;
+        if (!swaps && d2 > 2 && spent > Math.max(budget, swapMs)) break;
         if (!this.stageVols(e, t0 + Math.max(budget, 1.5))) break;
         this.swapQ.delete(gk); this.doSwap(e); swaps++;
       }
@@ -1701,68 +1729,74 @@ export class World {
     if (!loading) { (this.pumpLog ||= []).push(ms); if (this.pumpLog.length > 1200) this.pumpLog.splice(0, 600); }
   }
   // ---------- visibility culling ----------
-  // Which sections can be seen at all: a flood from the camera's section through section faces that the workers found
-  // joined by air (sectionConn), inside the frustum and the loaded ring. Sections the flood never reaches (caves under
-  // the ground you stand on, the surface over the cave you are in) are left out of their group's draw groups: fewer
-  // fragments and vertices, nothing visible changes. Unknown connectivity (a section not meshed yet) counts as open,
-  // so a mistake can only draw too much, never a hole. Runs when the camera changes section or turns, else 4x a second.
+  // Which sections can be seen at all: a flood from the camera's section through section faces the workers found joined
+  // by air (sectionConn), over the loaded box. Sections it never reaches (caves sealed under the ground you stand on, the
+  // surface over the sealed cave you are in) are left out of their group's draw groups; nothing visible changes.
+  // Conservative by construction: unknown connectivity counts as open, anything outside the box counts as visible, and the
+  // flood ignores the view direction (three's per-mesh frustum test does that per frame), so turning never changes what
+  // is hidden (Leif 2026-11-29: a frustum-based cull popped sections in for a frame when looking back fast). It runs
+  // again only when the camera enters another section (at once, called again right before render) or new connectivity
+  // landed (a mesh, a dug tunnel), at most every 100 ms for the latter. Typed arrays, no strings: ~1 ms (the string /
+  // frustum flood measured 35-80 ms in node, 527 ms max on debian).
   cull(now = performance.now()) {
     const cam = this.game.camera;
     if (!this.cullOn || !cam || this.game.player?.frozen) return;
     cam.getWorldPosition(_v3);
     const cx = Math.floor(_v3.x / 16), cy = Math.floor(_v3.y / 16), cz = Math.floor(_v3.z / 16);
-    const e = cam.matrixWorld.elements;   // the camera's own view direction (-z column): third person, rides and cutscenes turn it too
-    const key = cx + ',' + cy + ',' + cz + '|' + Math.round(e[8] * 20) + ',' + Math.round(e[9] * 20) + ',' + Math.round(e[10] * 20);
-    if (key === this._cullKey && now - (this._cullT || 0) < 250) return;
-    if (now - (this._cullT || 0) < 60) return;   // never more than ~16 times a second even while turning
-    this._cullKey = key; this._cullT = now;
-    const t0 = now;
-    _m4.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); _frustum.setFromProjectionMatrix(_m4);
-    // the side planes pushed out by 24 blocks: the flood runs at most every 60 ms (and per 0.05 rad of turn), so a section
-    // just outside the view when it ran must already be drawn when a turn brings it in (else it pops in at the screen edge)
-    for (let i = 0; i < 4; i++) _frustum.planes[i].constant += 24;
-    // the drawn vertical range over all columns (the flood walks air sections above the ground too, but not the whole sky)
+    const moved = cx !== this._cullCx || cy !== this._cullCy || cz !== this._cullCz;
+    if (!moved && !(this._connDirty && now - (this._cullT || 0) >= 100)) return;
+    this._cullCx = cx; this._cullCy = cy; this._cullCz = cz; this._cullT = now; this._connDirty = false;
+    const t0 = performance.now();
     let y0 = Infinity, y1 = -Infinity; const R = Math.min(31, this.rd + 3);
     for (const c of this.cols.values()) if (c.sent.length) { y0 = Math.min(y0, c.sent[0]); y1 = Math.max(y1, c.sent[c.sent.length - 1]); }
     if (y0 === Infinity) return;
     y0 = Math.max(cy - 120, Math.min(y0, cy) - 1); y1 = Math.min(y0 + 254, Math.max(y1, cy) + 1);
-    // vis: 'cx,cz,cy' reached; seen: node (relative to the camera) + face it was entered through, stamped with this flood's
-    // number in one reused array sized to the box (a fresh 7 MB array per flood, up to 16 a second, fed the GC)
-    const vis = new Set(), D = 2 * R + 1, YN = y1 - y0 + 1, need = D * D * YN * 7;
-    if (!this._cullSeen || this._cullSeen.length < need) { this._cullSeen = new Uint32Array(need); this._cullStamp = 0; }
-    const seen = this._cullSeen, stamp = this._cullStamp = (this._cullStamp + 1) >>> 0 || (seen.fill(0), 1);
-    const nodeKey = (x, y, z, f) => (((x - cx + R) * D + (z - cz + R)) * YN + (y - y0)) * 7 + f;
-    const q = [cx, cy, cz, 6]; let qi = 0;   // flat queue: x, y, z, entered face (6 = the start: every exit open)
-    vis.add(cx + ',' + cz + ',' + cy); seen[nodeKey(cx, cy, cz, 6)] = stamp;
-    while (qi < q.length) {
-      const x = q[qi++], y = q[qi++], z = q[qi++], ef = q[qi++];
-      const c = this.cols.get(x + ',' + z), conn = c?.conn?.get(y) ?? 0x7fff;
+    const D = 2 * R + 1, YN = y1 - y0 + 1, N = D * D * YN;
+    if (!this._cullConn || this._cullConn.length < N) { this._cullConn = new Uint16Array(N); this._cullSeen = new Uint32Array(N * 7); this._cullVis = new Uint32Array(N); this._cullQ = new Int32Array(N * 7 * 2); this._cullStamp = 0; }
+    const conn = this._cullConn, seen = this._cullSeen, visA = this._cullVis, q = this._cullQ;
+    const stamp = this._cullStamp = (this._cullStamp + 1) >>> 0 || (seen.fill(0), visA.fill(0), 1);
+    // connectivity per box node (x, z, y order), open where unknown
+    conn.fill(0x7fff, 0, N);
+    for (const c of this.cols.values()) {
+      const bx = c.cx - cx + R, bz = c.cz - cz + R; if (bx < 0 || bz < 0 || bx >= D || bz >= D || !c.conn?.size) continue;
+      const base = (bx * D + bz) * YN;
+      for (const [sy, bits] of c.conn) { const by = sy - y0; if (by >= 0 && by < YN) conn[base + by] = bits; }
+    }
+    const DX = [YN * D, -YN * D, 1, -1, YN, -YN];   // face 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z in node index steps
+    const start = ((R * D) + R) * YN + (cy - y0);
+    let qh = 0, qt = 0; q[qt++] = start; q[qt++] = 6; visA[start] = stamp; seen[start * 7 + 6] = stamp;
+    while (qh < qt) {
+      const n = q[qh++], ef = q[qh++], bits = conn[n];
+      const by = n % YN, bz = ((n - by) / YN) % D, bx = ((n - by) / YN - bz) / D;
       for (let f = 0; f < 6; f++) {
-        if (ef !== 6 && (f === ef || !(conn & (1 << CULL_PAIR[ef * 6 + f])))) continue;
-        const d = CULL_DIR[f], nx = x + d[0], ny = y + d[1], nz = z + d[2];
-        if (ny < y0 || ny > y1 || Math.abs(nx - cx) > R || Math.abs(nz - cz) > R) continue;
-        const nf = f ^ 1, sk = nodeKey(nx, ny, nz, nf);   // entered through the opposite face
+        if (ef !== 6 && (f === ef || !(bits & (1 << CULL_PAIR[ef * 6 + f])))) continue;
+        if ((f === 0 && bx === D - 1) || (f === 1 && bx === 0) || (f === 2 && by === YN - 1) || (f === 3 && by === 0) || (f === 4 && bz === D - 1) || (f === 5 && bz === 0)) continue;
+        const nn = n + DX[f], nf = f ^ 1, sk = nn * 7 + nf;
         if (seen[sk] === stamp) continue; seen[sk] = stamp;
-        if (Math.abs(nx - cx) > 1 || Math.abs(ny - cy) > 1 || Math.abs(nz - cz) > 1) {   // the 27 around the camera are always in
-          _box.min.set(nx * 16, ny * 16, nz * 16); _box.max.set(nx * 16 + 16, ny * 16 + 16, nz * 16 + 16);
-          if (!_frustum.intersectsBox(_box)) continue;
-        }
-        vis.add(nx + ',' + nz + ',' + ny); q.push(nx, ny, nz, nf);
+        visA[nn] = stamp; q[qt++] = nn; q[qt++] = nf;
       }
     }
-    this.vis = vis;
+    // the verdict: visible = reached, or outside the box (never hide what the flood could not judge)
+    const vis = this.vis = { cx, cz, y0, YN, D, R, stamp, has: (k) => { const [x, z, y] = k.split(',').map(Number); return this.visAt(x, z, y); } };
+    void vis;
     let hidden = 0;
-    for (const grp of this.groups.values()) hidden += this.applyCull(grp, vis);
-    for (const ov of this.overrides.values()) { const v = vis.has(ov.key); for (const m of ov.meshes) m.visible = v; }
-    this.stats.culled = hidden; this.stats.cullMs = Math.max(this.stats.cullMs || 0, performance.now() - t0); this.stats.cullNodes = vis.size;
+    for (const grp of this.groups.values()) hidden += this.applyCull(grp);
+    for (const ov of this.overrides.values()) { const v = this.vis.has(ov.key); for (const m of ov.meshes) m.visible = v; }
+    this.stats.culled = hidden; const ms = performance.now() - t0; this.stats.cullMs = Math.max(this.stats.cullMs || 0, ms); this.stats.cullLast = ms;
+  }
+  visAt(x, z, y) {
+    const v = this.vis; if (!v) return true;
+    const bx = x - v.cx + v.R, bz = z - v.cz + v.R, by = y - v.y0;
+    if (bx < 0 || bz < 0 || by < 0 || bx >= v.D || bz >= v.D || by >= v.YN) return true;
+    return this._cullVis[(bx * v.D + bz) * v.YN + by] === v.stamp;
   }
   // a group's draw groups over its visible section runs (one run = the whole buffer: plain material, no groups); returns
-  // how many of its sections are hidden. doSwap applies the last flood to a fresh buffer at once, so a new group never
-  // draws its hidden sections for the frames until the next flood
-  applyCull(grp, vis = this.vis) {
-    if (!grp.ranges || !vis || !this.cullOn) return 0;
+  // how many of its sections are hidden. doSwap applies the current verdict to a fresh buffer at once
+  applyCull(grp) {
+    if (!grp.ranges || !this.vis || !this.cullOn) return 0;
     let sig = '', hidden = 0;
-    for (const sk in grp.secr) if (!vis.has(sk)) { sig += sk + ';'; hidden++; }
+    const hid = grp.hid ||= new Set(); hid.clear();
+    for (const sk in grp.secr) { const p = grp.secp?.[sk] || ((grp.secp ||= {})[sk] = sk.split(',').map(Number)); if (!this.visAt(p[0], p[1], p[2])) { sig += sk + ';'; hidden++; hid.add(sk); } }
     if (sig === grp.cullSig) return hidden;
     grp.cullSig = sig;
     for (const mesh of grp.meshes) {
@@ -1771,7 +1805,7 @@ export class World {
       if (!sig) { if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
       let runStart = -1, runEnd = 0, any = false;
       for (const [sk, start, count] of ranges) {
-        if (!vis.has(sk)) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
+        if (hid.has(sk)) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
         if (runStart < 0) runStart = start; else if (start !== runEnd) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = start; }
         runEnd = start + count; any = true;
       }
@@ -1810,6 +1844,7 @@ export class World {
     }
     if (m.tint) { this.tintUpload(m.cx, m.cz, m.tint); c.tinted = true; }
     if (m.light) for (const cy in m.light) if (c.want.has(+cy)) c.light.set(+cy, m.light[cy]);
+    if (m.conn) this._connDirty = true;
     if (m.conn) for (const [vx, vz, cy, bits] of m.conn) { const mc = vx === m.cx && vz === m.cz ? c : this.cols.get(this.key(vx, vz)); mc?.conn?.set(cy, bits); }   // face connectivity (cull)
     if (c.editT && m.urgent) {
       const o = performance.timeOrigin, t = performance.now();
@@ -1950,7 +1985,7 @@ export class World {
     for (const part of ['opaque', 'cutout', 'trans']) for (const [rx, rz, cy, start, count] of m.mesh[part]?.secr || []) { const sk = rx + ',' + rz + ',' + cy; (grp.secr[sk] ||= {})[part] = [start, count]; (grp.ranges[part] ||= []).push([sk, start, count]); }
     // the last flood's verdict on the fresh buffer now (hidden sections stay hidden through the swap), and a new flood soon:
     // this mesh may bring new connectivity (a dug tunnel), which the next flood reads
-    this.applyCull(grp); this._cullKey = null;
+    grp.secp = null; this.applyCull(grp); this._connDirty = true;
     for (const [k, ov] of [...this.overrides]) {
       if (ov.gk !== gk) continue;
       if (ov.seq <= (m.es ?? -1)) this.dropOverride(k); else this.collapse(grp, k);

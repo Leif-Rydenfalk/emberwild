@@ -360,6 +360,14 @@ export function signpostNames(g, nd) {
     if (!far) continue;
     let best = null, bd = 400;
     for (const bu of g.plan.query('burgs', far[0] - 400, far[1] - 400, far[0] + 400, far[1] + 400)) { const dd = Math.hypot(bu.geom.x - far[0], bu.geom.z - far[1]); if (dd < bd) { bd = dd; best = bu; } }
+    if (!best) {   // a trail leg ends at the next junction: name the nearest place the way points to (within ~35 degrees, 1600 blocks)
+      const dx = far[0] - nd.x, dz = far[1] - nd.z, L = Math.hypot(dx, dz) || 1; let bs = 1e9;
+      for (const bu of g.plan.query('burgs', nd.x - 1600, nd.z - 1600, nd.x + 1600, nd.z + 1600)) {
+        const ux = bu.geom.x - nd.x, uz = bu.geom.z - nd.z, d = Math.hypot(ux, uz); if (d < 1 || d > 1600) continue;
+        const cos = (ux * dx + uz * dz) / (d * L); if (cos < 0.82) continue;
+        const sc = d * (2 - cos); if (sc < bs) { bs = sc; best = bu; }
+      }
+    }
     if (best && !out.includes(best.params.name)) out.push(best.params.name);
   }
   return out.slice(0, 4);

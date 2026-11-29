@@ -6,7 +6,7 @@
 // (all noise and cell fields wrap at 16). Items and tools get crisp dark outlines.
 import { TEX, tex, BLOCKS, ITEMS } from './blocks.js';
 import { mulberry, seedFromString } from './noise.js';
-import { calm } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
+import { calm, barkPlates as barkPlatesRGB } from './flora/paint.js';   // shared low-contrast post-process (hoisted fn, cycle-safe)
 // licensed pack tiles (assets/textures/LICENSES.md) load on demand: loadTexturePack() below (src/texture_pack_data.js)
 
 export const TILE = 16, COLS = 32;
@@ -448,65 +448,10 @@ function logSide(bark, dark, birch) {
       for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, dk[0]); pxw(img, x + 1, y, dk[0]); pxw(img, x, y + 1, dk[1]); pxw(img, x + 1, y + 1, dk[0]); pxw(img, x - 1, y, dk[2]); }
     };
   }
-  return barkPlates(Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14), dark);
+  const rp = Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14);
+  return barkPlatesRGB(rp[Math.floor(rp.length / 2)], dark ? hex8(dark) : null);
 }
-// Art direction (README "Look", 2026-11-29): hand-painted bark. Vertical plates split by deep cool crevices that wander
-// a pixel; each plate is lit from the left (warm 1 px rim), falls off to its shaded right edge, and breaks into segments
-// with a lit top row and a shadowed bottom row. Six hue-shifted tones (violet-brown crevice .. warm honey rim) drawn
-// from the given ramp's middle, so every wood family (oak, pine, duskwood, elder ...) gets the same readable language.
-// moss (optional): a lichen / moss colour; a clump or two creeps up from the crevices.
-const BARK_SHADOW = [38, 22, 44], BARK_LIGHT = [255, 214, 150];
-function barkRamp(base) {
-  const b = hex8(base), out = [];
-  const f = [0.36, 0.62, 0.86, 1.08, 1.32, 1.58];
-  for (let k = 0; k < 6; k++) {
-    let c = shade(b, f[k]);
-    if (k < 3) c = mix(c, BARK_SHADOW, (3 - k) * 0.12); else if (k > 3) c = mix(c, BARK_LIGHT, (k - 3) * 0.14);
-    // a little extra chroma in the mids so the wood reads warm, not mud
-    const L = (c[0] + c[1] + c[2]) / 3; c = c.map((v, i) => i < 3 ? clamp(L + (v - L) * 1.18) : v);
-    out.push(c.map(Math.round));
-  }
-  return out;
-}
-function barkPlates(rp0, moss) {
-  const B = barkRamp(rp0[Math.floor(rp0.length / 2)]);
-  return (img, r) => {
-    // crevices: 4 columns, spacing 3..5 px, each wanders by a periodic offset (wraps at 16 down the trunk)
-    const n = 4, xs = []; let x0 = (r() * 16) | 0;
-    for (let k = 0; k < n; k++) { xs.push(x0); x0 += k === n - 1 ? 0 : 3 + ((r() * 2) | 0); }
-    const span = xs[n - 1] - xs[0]; if (span > 13) xs[n - 1] = xs[0] + 13;
-    const ph = xs.map(() => r() * 6.283), fq = xs.map(() => (r() < 0.5 ? 1 : 2));
-    const cx = (k, y) => xs[k] + Math.round(Math.sin(y / 16 * 6.283 * fq[k] + ph[k]) * 0.9);
-    // segment breaks per plate
-    const brk = xs.map(() => { const s = new Set(); if (r() < 0.75) s.add((r() * 16) | 0); return s; });   // long plates: at most one crack per plate
-    const tone = xs.map(() => (r() < 0.3 ? -1 : r() < 0.3 ? 1 : 0));
-    for (let y = 0; y < 16; y++) {
-      for (let k = 0; k < n; k++) {
-        const a = cx(k, y), b = cx((k + 1) % n, y) + (k === n - 1 ? 16 : 0), w = Math.max(1, b - a - 1);
-        pxw(img, a, y, B[0]);                                            // crevice
-        for (let x = a + 1; x < b; x++) {
-          const u = (x - a - 1) / Math.max(1, w - 1);
-          let t = w === 1 ? 2 : u < 0.01 ? 4 : u > 0.99 ? 2 : u < 0.55 ? 3 : 3 - (((x + y * 3) & 3) === 0 ? 1 : 0);   // lit rim, body, shaded right edge
-          if (brk[k].has(y)) t = 0;                                       // segment crack
-          else if (brk[k].has((y + 15) & 15)) t = Math.min(5, t + 1);     // lit top row under the crack
-          else if (brk[k].has((y + 1) & 15)) t = Math.max(1, t - 1);      // shadowed bottom row above it
-          t = Math.max(0, Math.min(5, t + tone[k]));
-          pxw(img, x, y, B[t]);
-        }
-      }
-    }
-    // a few warm glints on rims and one knot
-    for (let q = 0; q < 3; q++) { const k = (r() * n) | 0, y = (r() * 16) | 0; pxw(img, cx(k, y) + 1, y, B[5]); }
-    { const k = (r() * n) | 0, y = (r() * 16) | 0, x = cx(k, y) + 2; pxw(img, x, y, B[0]); pxw(img, x, y + 1, B[1]); pxw(img, x - 1, y, B[4]); pxw(img, x, y - 1, B[3]); }
-    if (moss) {
-      const M = ramp(hex8(moss), 4, 0.7, 1.35);
-      for (let q = 0; q < 2; q++) {
-        const k = (r() * n) | 0, y0 = (r() * 16) | 0, h = 2 + ((r() * 3) | 0);
-        for (let s = 0; s < h; s++) { const x = cx(k, y0 + s); pxw(img, x, y0 + s, M[s === 0 ? 2 : 1]); pxw(img, x + 1, y0 + s, M[s === 0 ? 3 : 2]); if (s === h - 1) pxw(img, x - 1, y0 + s, M[0]); }
-      }
-    }
-  };
-}
+// barkPlates (src/flora/paint.js): the hand-painted bark shared by every wood family
 const hex8 = c => (typeof c === 'string' ? hex(c) : c);
 function logTop(ring, bark) {
   const rp = ramp(ring, 5, 0.82, 1.12), bp = ramp(bark, 4, 0.78, 1.1);
@@ -2509,11 +2454,42 @@ function leafKit(base) {
       }));
     };
     const frondRib = (x0, y0, tone) => { let x = x0, y = y0; const dx = r() < 0.5 ? 1 : -1; for (let q = 0; q < 7; q++) { put(x, y, tone[1]); if (q % 2 === 0) { put(x, y - 1, tone[2]); put(x, y + 1, tone[0]); } x += dx; if (q > 3) y++; } };
+    // Art direction 2026-11-29 (Leif: "tree textures horrible ... not artistic"): broadleaf canopies are painted as a few
+    // big round leaf clumps, each lit like a ball from the top-left (bright crown, mid body, deep cool underside) with a
+    // scalloped leafy edge and a dark seam where clumps overlap: readable masses with clear light / dark clusters, not
+    // confetti. Small-leaf woods (birch, aspen) get smaller clumps; needles and fronds keep their sprays below.
+    if (!needle && !frond) {
+      const small = style === 'small', nb = small ? 9 : 6, R0 = small ? 2.4 : 3.4, R1 = small ? 3.2 : 4.6;
+      const bl = []; for (let k = 0; k < nb; k++) bl.push([r() * 16, r() * 16, R0 + r() * (R1 - R0), r() * 6.283, 4 + ((r() * 3) | 0)]);
+      bl.sort((a, b) => a[1] - b[1]);                           // lower clumps in front
+      const own = new Int8Array(256).fill(-1), sh = new Float32Array(256);
+      bl.forEach(([bx, by, br, ph, lobes], j) => {
+        for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+          let dx = x + 0.5 - bx; dx -= Math.round(dx / 16) * 16; let dy = y + 0.5 - by; dy -= Math.round(dy / 16) * 16;
+          const d = Math.hypot(dx, dy), R = br + 0.75 * Math.sin(Math.atan2(dy, dx) * lobes + ph);
+          if (d > R) continue;
+          own[at(x, y)] = j; sh[at(x, y)] = (-(dx * 0.62 + dy * 0.78) / R) * 0.5 + 0.5 - (d / R > 0.82 ? 0.18 : 0);   // ball light + darker rim
+        }
+      });
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const i = at(x, y), j = own[i]; if (j < 0) continue;
+        // seam: a pixel whose upper / left neighbour belongs to a clump in front of it is in that clump's shadow
+        const up = own[at(x, y - 1)], lf = own[at(x - 1, y)], under = (up >= 0 && up !== j && up > j) || (lf >= 0 && lf !== j && lf > j);
+        let t = sh[i]; if (under) t -= 0.35;
+        const k = t > 0.8 ? 4 : t > 0.58 ? 3 : t > 0.36 ? 2 : t > 0.16 ? 1 : 0;
+        put(x, y, rp[k]);
+      }
+      // leaf glints on each crown and a few dark leaf notches inside the bodies, so the clump reads as leaves
+      for (const [bx, by, br] of bl) {
+        for (let q = 0; q < 2; q++) { const x = Math.round(bx - br * 0.35 + (r() - 0.5) * 2), y = Math.round(by - br * 0.45 + (r() - 0.5) * 1.5); if (img[at(x & 15, y & 15) * 4 + 3]) { put(x, y, rp[4]); if (r() < 0.6) put(x + 1, y, rp[3]); } }
+        for (let q = 0; q < 2; q++) { const x = Math.round(bx + (r() - 0.3) * br), y = Math.round(by + (r() - 0.2) * br * 0.8); if (img[at(x & 15, y & 15) * 4 + 3]) { put(x, y, rp[1]); put(x + 1, y + 1, rp[0]); } }
+      }
+    }
     // back layer: the shaded depth of the canopy
     const back = [rp[0], rp[0], rp[1], rp[1]];
-    for (let g = 0; cov() < 0.3 && g < 400; g++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; needle ? spray(x, y, back) : frond ? frondRib(x, y, back) : leaf(x, y, back); }
+    if (needle || frond) for (let g = 0; cov() < 0.3 && g < 400; g++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; needle ? spray(x, y, back) : frond ? frondRib(x, y, back) : leaf(x, y, back); }
     // bunches: 3-5 sprites round a centre; the top of the bunch catches the light, the bottom sits in shade
-    for (let g = 0; cov() < 0.63 && g < 80; g++) {
+    if (needle || frond) for (let g = 0; cov() < 0.63 && g < 80; g++) {
       const cx = r() * 16, cy = r() * 16, n = 3 + ((r() * 3) | 0);
       for (let q = 0; q < n; q++) {
         const a = r() * 6.283, d = r() * 2.4, x = Math.round(cx + Math.cos(a) * d), y = Math.round(cy + Math.sin(a) * d * 0.8);

@@ -7,6 +7,11 @@ import { WorldGen, SEA } from '../src/worldgen.js';
 
 // a synthetic world: rolling hills with a lake below SEA, plain colours (no rock / snow / canopy)
 const hills = (x, z) => { const h = SEA + 20 + 15 * Math.sin(x / 90) * Math.cos(z / 70); const wet = h < SEA + 8; return { h: Math.floor(h), r: 0.3, g: 0.6, b: 0.2, water: wet ? SEA + 8 : -1 }; };
+// the largest castle within 3 km of the origin, from the same site list the far-structure preload uses
+async function aCastleList(gen) { const { siteList } = await import('../src/lod/structures.js'); return siteList(gen, -3000, -3000, 3000, 3000); }
+let castles = null;
+const aCastle = (gen) => castles.filter(s => (s.kind || s.type) === 'castle').sort((a, b) => (b.foot || b.r || 0) - (a.foot || a.r || 0))[0] || null;
+test.before(async () => { castles = await aCastleList(new WorldGen(7)); });
 const counting = (f) => { const s = (x, z) => { s.n++; return f(x, z); }; s.n = 0; return s; };
 
 test('preview: same layout, exact at its sample points, ~1/16 of the samples', () => {
@@ -77,19 +82,45 @@ test('far structures: the coarse pass gives a castle its towers, walls and light
   const { structureSteps, coarseSteps, setBlockColours, BOX_F } = await import('../src/lod/structures.js');
   const { BLOCKS } = await import('../src/blocks.js');
   setBlockColours(new Float32Array(BLOCKS.length * 6).fill(0.6));
-  const gen = new WorldGen(7), site = gen.st.find(0, 445, 937);   // seed 7: a large castle with its settlement
-  assert.ok(site && (site.kind || site.type) === 'castle', 'the test castle exists');
+  const gen = new WorldGen(7), site = aCastle(gen);   // the largest castle near spawn (world generation changes: found, not fixed)
+  assert.ok(site && (site.kind || site.type) === 'castle', 'a test castle exists');
   let it = coarseSteps(gen, site, 8), r, yields = 0; while (!(r = it.next()).done) yields++;
   const C = r.value;
   assert.ok(C && C.boxes.length % BOX_F === 0 && C.boxes.length / BOX_F > 100, `coarse boxes ${C?.boxes?.length / BOX_F}`);
   assert.ok(C.lights && C.lights.length >= 4 * 20, `coarse lights ${C.lights?.length / 4}`);
   assert.ok(yields >= 2, 'the coarse pass yields between its steps (worker slices)');
   let hi = 0; for (let o = 0; o < C.boxes.length; o += BOX_F) { assert.ok(C.boxes[o + 5] > C.boxes[o + 4], 'box has height'); hi = Math.max(hi, C.boxes[o + 5]); }
-  assert.ok(hi > 250, `towers rise above the hill (top ${hi})`);   // the castle stands at ~y 233
+  const g0 = gen.col(site.x, site.z).h;
+  assert.ok(hi > g0 + 12, `towers rise above the hill (top ${hi}, ground ${g0})`);
   // the tile's first structure job: coarse boxes now, more work to come; a later job brings the exact emission
-  it = structureSteps(gen, 0, 512, 512, 8, 2); while (!(r = it.next()).done);
+  const tx = Math.floor(site.x / 512) * 512, tz = Math.floor(site.z / 512) * 512;
+  it = structureSteps(gen, tx, tz, 512, 8, 2); while (!(r = it.next()).done);
   assert.ok(r.value.boxes && r.value.more, 'first job: coarse silhouette, exact pass pending');
   const n0 = r.value.boxes.length;
-  it = structureSteps(gen, 0, 512, 512, 8, 2); while (!(r = it.next()).done);
+  it = structureSteps(gen, tx, tz, 512, 8, 2); while (!(r = it.next()).done);
   assert.ok(r.value.boxes.length > n0, `the exact pass has more boxes (${r.value.boxes.length / BOX_F} vs ${n0 / BOX_F})`);
+});
+
+test('1:1 far structures: a castle comes out as its real blocks in sections, and the chunk mesher meshes them', async () => {
+  const { siteSections, siteList } = await import('../src/lod/structures.js');
+  const { BLOCKS } = await import('../src/blocks.js');
+  const { meshLocal, tablesFor } = await import('../src/editmesh.js');
+  const TX = await import('../src/textures.js');
+  const gen = new WorldGen(7), site = aCastle(gen);
+  assert.ok(site, 'a castle is listed for preloading');
+  const t0 = performance.now();
+  const it = siteSections(gen, site); let r; while (!(r = it.next()).done);
+  const S = r.value, n = S.secs.length / 3, ms = performance.now() - t0;
+  assert.ok(S && n > 10 && S.ids.length === n * 4096, `sections ${n}`);
+  let solid = 0, kinds = new Set();
+  for (const b of S.ids) if (b) { solid++; kinds.add(b); }
+  assert.ok(solid > 5000 && kinds.size > 5, `${solid} blocks of ${kinds.size} kinds`);
+  // mesh the section with the most blocks, as farstruct.js does (full sky light outdoors)
+  const look = new Map(); for (let i = 0; i < n; i++) look.set(S.secs[i * 3] + ',' + S.secs[i * 3 + 1] + ',' + S.secs[i * 3 + 2], i * 4096);
+  const getId = (x, y, z) => { const o = look.get((x >> 4) + ',' + (y >> 4) + ',' + (z >> 4)); return o === undefined ? 0 : S.ids[o + (x & 15) + ((z & 15) << 4) + ((y & 15) << 8)]; };
+  let best = 0, bn = -1; for (let i = 0; i < n; i++) { let c = 0; for (let k = 0; k < 4096; k++) if (S.ids[i * 4096 + k]) c++; if (c > bn) { bn = c; best = i; } }
+  const tb = tablesFor(BLOCKS, TX.COLS || 32, TX.ATLAS_ROWS || TX.COLS || 32);
+  const m = meshLocal(getId, () => 240, S.secs[best * 3], S.secs[best * 3 + 1], S.secs[best * 3 + 2], tb, 0);
+  assert.ok(m && m.opaque && m.opaque.v >= 4 * 50, `opaque quads ${m?.opaque?.v / 4}`);
+  console.log(`  castle: ${n} sections, ${solid} blocks, emitted in ${Math.round(ms)} ms; densest section ${m.opaque.v / 4} quads`);
 });

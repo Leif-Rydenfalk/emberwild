@@ -5,6 +5,7 @@
 import * as THREE from '../../../vendor/three.module.js';
 import { BLOCKS } from '../../blocks.js';
 import { lightColor } from '../../light.js';
+import { flicker, flickerKind, flickerSeed } from '../../flicker.js';   // per-light noise flicker (never a sine)
 
 export const MAX_LIGHTS = 32;   // every light block within ~24 blocks in practice (GI milestone 1)
 
@@ -13,12 +14,19 @@ export class PointLights {
     this.game = game; this.n = 0; this.t = 0;
     this.pos = Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
     this.col = Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4());
+    this.base = new Float32Array(MAX_LIGHTS * 3); this.kind = new Uint8Array(MAX_LIGHTS); this.seed = new Uint32Array(MAX_LIGHTS);
     this.emit = new Uint8Array(65536); this.refresh();
     game.world.blockListeners?.push(() => { this.t = 0; });
   }
   refresh() { this.emit.fill(0); for (const d of BLOCKS) if (d && d.light > 0) this.emit[d.id] = d.light; }
+  // every frame: each light's colour = its base colour x its own flicker (flicker.js; the same signal the chunk
+  // shader gives that block's flame, so the flame and its light pulse together)
+  animate() {
+    const t = this.game.world.uniforms.time.value, B = this.base;
+    for (let k = 0; k < this.n; k++) { const f = flicker(this.kind[k], this.seed[k], t); this.col[k].set(B[k * 3] * f, B[k * 3 + 1] * f, B[k * 3 + 2] * f, 1); }
+  }
   update() {
-    if (this.t-- > 0) return;
+    if (this.t-- > 0) { this.animate(); return; }
     this.t = 20;
     const g = this.game, w = g.world, p = g.camera.position, E = this.emit, found = [];
     const pcx = Math.floor(p.x / 16), pcy = Math.floor(p.y / 16), pcz = Math.floor(p.z / 16);
@@ -40,8 +48,10 @@ export class PointLights {
     for (let k = 0; k < this.n; k++) {
       const [, x, y, z, lv, id] = found[k], c = lightColor(BLOCKS[id]);
       // lightColor is perceptual (sRGB-like, light.js); the traced lights add linear radiance, so decode (2.2) here
-      this.pos[k].set(x, y, z, lv); this.col[k].set(Math.pow(c[0], 2.2), Math.pow(c[1], 2.2), Math.pow(c[2], 2.2), 1);
+      this.pos[k].set(x, y, z, lv); this.base[k * 3] = Math.pow(c[0], 2.2); this.base[k * 3 + 1] = Math.pow(c[1], 2.2); this.base[k * 3 + 2] = Math.pow(c[2], 2.2);
+      this.kind[k] = flickerKind(BLOCKS[id]); this.seed[k] = flickerSeed(Math.floor(x), Math.floor(y), Math.floor(z));
     }
+    this.animate();
     const u = w.uniforms; if (u.pLightN) u.pLightN.value = this.n;
   }
 }

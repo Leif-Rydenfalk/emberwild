@@ -347,3 +347,130 @@ export function roadMask(gen, x0, z0, size, s, G, off) {
   }
   return m;
 }
+
+// ---- 1:1 far structures (Leif 2026-11-29: "real 1:1 castles in the distance, not these ugly LOD castles which are
+// blocky"): a site's real blocks, emitted exactly as chunk generation writes them (plan.emit), as sparse 16^3
+// sections for the main thread to mesh with the chunk mesher and atlas (src/lod/farstruct.js). Terrain is left out
+// (air: the LOD terrain is the ground), and so is anything more than 2 blocks under the original ground (cellars,
+// foundations: never seen from afar). -> { x0, z0, x1, z1, secs: Int32Array (sx, sy, sz) x n, ids: Uint16Array n x 4096 } or null
+export function siteList(gen, x0, z0, x1, z1) {
+  if (!gen.st?.near) return [];
+  return gen.st.near(0, x0, z0, x1, z1).filter(st => st && isStructgenKind(st.kind || st.type) && !UNDER.has(st.kind || st.type));
+}
+export { siteKey };
+export function* siteSections(gen, site) {
+  const plan = planOf(gen, site);
+  if (!plan) return null;
+  const bb = plan.bb, T = plan.T;
+  const Y0 = Math.max(0, bb.y0 - 1), Y1 = bb.y1, HH = Y1 - Y0 + 1;
+  const buf = new Uint16Array(16 * 16 * HH), ground = new Int16Array(256);
+  const secs = [], parts = [];
+  for (let cz = Math.floor(bb.z0 / 16) * 16; cz <= bb.z1; cz += 16) for (let cx = Math.floor(bb.x0 / 16) * 16; cx <= bb.x1; cx += 16) {
+    buf.fill(0);
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+      const g = Math.min(Y1, T.ground(cx + x, cz + z)); ground[z * 16 + x] = g;
+      for (let y = Y0; y <= g; y++) buf[((y - Y0) * 16 + z) * 16 + x] = TERR;
+    }
+    const sink = {
+      set(x, y, z, b) { if (y >= Y0 && y <= Y1) buf[((y - Y0) * 16 + (z - cz)) * 16 + (x - cx)] = b; },
+      get(x, y, z) { if (y < Y0 || y > Y1) return y < Y0 ? TERR : 0; const v = buf[((y - Y0) * 16 + (z - cz)) * 16 + (x - cx)]; return v === TERR ? 1 : v; },
+    };
+    plan.emit(sink, cx, Y0, cz, cx + 15, Y1, cz + 15);
+    const sy0 = Math.floor(Y0 / 16), sy1 = Math.floor(Y1 / 16);
+    for (let sy = sy0; sy <= sy1; sy++) {
+      let ids = null;
+      for (let ly = 0; ly < 16; ly++) {
+        const y = sy * 16 + ly; if (y < Y0 || y > Y1) continue;
+        for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
+          const b = buf[((y - Y0) * 16 + z) * 16 + x];
+          if (!b || b === TERR || y < ground[z * 16 + x] - 2) continue;
+          (ids ||= new Uint16Array(4096))[(ly * 16 + z) * 16 + x] = b;   // section layout: x + z*16 + y*256
+        }
+      }
+      if (ids) { secs.push(cx >> 4, sy, cz >> 4); parts.push(ids); }
+    }
+    yield;
+  }
+  if (!parts.length) return null;
+  const ids = new Uint16Array(parts.length * 4096); parts.forEach((p, i) => ids.set(p, i * 4096));
+  yield;
+  hideInteriors(secs, ids);
+  yield;
+  const { lit, lights } = siteLight(secs, ids);
+  return { x0: bb.x0, z0: bb.z0, x1: bb.x1, z1: bb.z1, y0: Y0, y1: Y1, secs: new Int32Array(secs), ids, lit, lights };
+}
+// The site's own lights (Leif 2026-11-29: "lights in the distance have to be the actual settlement lights"): every
+// light-emitting block (torches, lanterns, braziers, lit windows, forges) floods its block light through the open
+// cells of the site as the chunk lighting does (level - 1 per step, stopped by opaque blocks), so the far mesh is lit
+// by its own lamps exactly where they stand; the brighter ones (level >= 8) also go out as the night light points.
+// -> lit: Uint8Array n x 4096 (block light 0..15 per cell, section layout), lights: Float32Array (x, y, z, level) x m
+function siteLight(secs, ids) {
+  const n = secs.length / 3, lit = new Uint8Array(n * 4096), at = new Map(), out = [];
+  for (let i = 0; i < n; i++) at.set((secs[i * 3] * 4096 + secs[i * 3 + 2]) * 64 + secs[i * 3 + 1], i * 4096);
+  const off = (x, y, z) => { const o = at.get(((x >> 4) * 4096 + (z >> 4)) * 64 + (y >> 4)); return o === undefined ? -1 : o + (x & 15) + ((z & 15) << 4) + ((y & 15) << 8); };
+  if (!OPQ) { OPQ = new Uint8Array(Math.max(1024, BLOCKS.length)); for (const d of BLOCKS) if (d) OPQ[d.id] = d.opaque && d.shape === 'cube' ? 1 : 0; }
+  let q = new Int32Array(4096 * 4), qn = 0;
+  const push = (x, y, z, l) => { if (qn + 4 > q.length) { const g = new Int32Array(q.length * 2); g.set(q); q = g; } q[qn++] = x; q[qn++] = y; q[qn++] = z; q[qn++] = l; };
+  for (let i = 0; i < n; i++) {
+    const bx = secs[i * 3] * 16, by = secs[i * 3 + 1] * 16, bz = secs[i * 3 + 2] * 16, o = i * 4096;
+    for (let k = 0; k < 4096; k++) {
+      const b = ids[o + k]; if (!b) continue;
+      const lv = lightOf(b); if (!lv) continue;
+      const x = bx + (k & 15), z = bz + ((k >> 4) & 15), y = by + (k >> 8);
+      if (lv > lit[o + k]) { lit[o + k] = lv; push(x, y, z, lv); }
+      if (lv >= 8) out.push(x + 0.5, y + 0.5, z + 0.5, lv);
+    }
+  }
+  const D = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
+  for (let h = 0; h < qn; h += 4) {
+    const x = q[h], y = q[h + 1], z = q[h + 2], l = q[h + 3] - 1;
+    if (l <= 0) continue;
+    for (let d = 0; d < 18; d += 3) {
+      const nx = x + D[d], ny = y + D[d + 1], nz = z + D[d + 2], k = off(nx, ny, nz);
+      if (k < 0 || lit[k] >= l || OPQ[ids[k]]) continue;
+      lit[k] = l; push(nx, ny, nz, l);
+    }
+  }
+  return { lit, lights: new Float32Array(out) };
+}
+// Interiors are never seen from kilometres away, and they are half a castle's faces (rooms, floors, furniture): every
+// cell that no axis ray from outside reaches (down from the sky, and in from the four sides) is filled with a dark
+// opaque block, so the mesher drops the faces inside and a window or doorway reads as a dark opening
+let FILL = -1, OPQ = null;
+function hideInteriors(secs, ids) {
+  if (FILL < 0) {
+    OPQ = new Uint8Array(Math.max(1024, BLOCKS.length));
+    for (const d of BLOCKS) if (d) OPQ[d.id] = d.opaque && d.shape === 'cube' ? 1 : 0;
+    const by = (n) => BLOCKS.find(d => d && d.name === n && d.opaque && d.shape === 'cube');
+    FILL = (by('black_concrete') || by('black_wool') || by('obsidian') || by('coal_block') || by('stone'))?.id ?? 0;
+  }
+  if (!FILL) return;
+  const n = secs.length / 3;
+  let sx0 = 1e9, sz0 = 1e9, sy0 = 1e9, sx1 = -1e9, sz1 = -1e9, sy1 = -1e9;
+  for (let i = 0; i < n; i++) { sx0 = Math.min(sx0, secs[i * 3]); sx1 = Math.max(sx1, secs[i * 3]); sy0 = Math.min(sy0, secs[i * 3 + 1]); sy1 = Math.max(sy1, secs[i * 3 + 1]); sz0 = Math.min(sz0, secs[i * 3 + 2]); sz1 = Math.max(sz1, secs[i * 3 + 2]); }
+  const W = (sx1 - sx0 + 1) * 16, D = (sz1 - sz0 + 1) * 16, H = (sy1 - sy0 + 1) * 16;
+  if (W * D * H > 64e6) return;                              // a huge site: leave it as it is
+  const at = new Int32Array((sx1 - sx0 + 1) * (sz1 - sz0 + 1) * (sy1 - sy0 + 1)).fill(-1);   // section grid -> offset in ids
+  const SI = (sx, sy, sz) => ((sy - sy0) * (sz1 - sz0 + 1) + (sz - sz0)) * (sx1 - sx0 + 1) + (sx - sx0);
+  for (let i = 0; i < n; i++) at[SI(secs[i * 3], secs[i * 3 + 1], secs[i * 3 + 2])] = i * 4096;
+  const vis = new Uint8Array(W * D * H), V = (x, y, z) => (y * D + z) * W + x;
+  const opq = (x, y, z) => { const o = at[SI(sx0 + (x >> 4), sy0 + (y >> 4), sz0 + (z >> 4))]; return o >= 0 && OPQ[ids[o + (x & 15) + ((z & 15) << 4) + ((y & 15) << 8)]] === 1; };
+  for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) for (let y = H - 1; y >= 0; y--) { vis[V(x, y, z)] = 1; if (opq(x, y, z)) break; }   // from the sky
+  for (let y = 0; y < H; y++) for (let z = 0; z < D; z++) {
+    for (let x = 0; x < W; x++) { vis[V(x, y, z)] = 1; if (opq(x, y, z)) break; }
+    for (let x = W - 1; x >= 0; x--) { vis[V(x, y, z)] = 1; if (opq(x, y, z)) break; }
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    for (let z = 0; z < D; z++) { vis[V(x, y, z)] = 1; if (opq(x, y, z)) break; }
+    for (let z = D - 1; z >= 0; z--) { vis[V(x, y, z)] = 1; if (opq(x, y, z)) break; }
+  }
+  // fill the unreached cells of the existing sections (an empty section stays empty: nothing to hide there)
+  for (let i = 0; i < n; i++) {
+    const bx = (secs[i * 3] - sx0) * 16, by = (secs[i * 3 + 1] - sy0) * 16, bz = (secs[i * 3 + 2] - sz0) * 16, o = i * 4096;
+    for (let k = 0; k < 4096; k++) {
+      const x = k & 15, z = (k >> 4) & 15, y = k >> 8;
+      if (vis[V(bx + x, by + y, bz + z)]) continue;
+      if (!OPQ[ids[o + k]]) ids[o + k] = FILL;
+    }
+  }
+}

@@ -18,6 +18,7 @@ import { BOX_F } from './lod/structures.js';
 import { farEntityBoxes, registerFarProvider } from './lod/farents.js';
 export { registerFarProvider };   // other systems feed far entities (villagers, animals, raids): see src/lod/farents.js
 import { blockColours } from './lod/blockcolors.js';
+import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages as their real blocks out to 3 km
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
@@ -121,6 +122,7 @@ export class Lod {
     this.inbox = []; this.fallbackQueue = [];
     this.stats = { tiles: 0, drawn: 0, boxes: 0, facets: 0, tris: 0, calls: 0, built: 0, buildMs: 0, ms: 0, pending: 0,
       mode: 'workers', workerErr: 0, tileErr: 0, want: 0, ready: 0, cover: 0, holes: 0, tCover: null, tFull: null, previews: 0, cached: 0, tPreview: null };
+    this.far = new FarStructs(this);
     this.startWorkers();
   }
 
@@ -167,6 +169,7 @@ export class Lod {
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage({ t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours() });
     this.fallbackGen = null;
+    this.far?.reset();
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {
@@ -236,6 +239,12 @@ export class Lod {
     // the structure instance buffer (up to 40k boxes, ~2 MB) is refilled at most 5x a second: a box set appearing up to
     // 200 ms into its tile's 500 ms fade is invisible, a refill on every arriving tile was a stutter
     if (this.oldBoxesUntil && nowS > this.oldBoxesUntil) { this.oldBoxesUntil = 0; this.structDirty = true; }   // replaced box sets have faded out: drop them from the buffer
+    // 1:1 far structures: preload around the player (worker 0), mesh ~2 ms a frame on this thread
+    if (this.workers.length && this.game.playing) {
+      const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = Math.hypot(cd.x, cd.z) || 1;
+      this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
+    }
+    this.far.pump(2, px, pz);
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     this.draw(cam);
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
@@ -365,6 +374,7 @@ export class Lod {
     while (this.inbox.length && made < 4 && performance.now() - t0 < 1.2) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
+      if (m.t === 'site') { this.far.receive(m); continue; }   // a structure's real blocks (src/lod/farstruct.js)
       const t = this.tiles.get(m.key);
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
@@ -492,7 +502,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -514,12 +524,15 @@ export class Lod {
     // a tile's replaced box set (coarse -> exact) dithers out over FADE_S with the complementary pattern
     for (const [t, f0] of [...withBoxes]) if (t.oldBoxes) { if (now - t.oldT > FADE_S || f0 <= 0) t.oldBoxes = null; else withBoxes.push([{ boxes: t.oldBoxes, d: t.d }, -t.oldT]); }
     let n = 0;
+    const far = this.far?.grid.size ? this.far : null;
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;
-      for (let o = 0; o < b.length && n < max; o += BOX_F, n++) {
+      for (let o = 0; o < b.length && n < max; o += BOX_F) {
+        if (far && far.covers(b[o], b[o + 1])) continue;   // its site stands as real blocks (farstruct.js)
         A[n * 4] = b[o]; A[n * 4 + 1] = b[o + 1]; A[n * 4 + 2] = b[o + 2]; A[n * 4 + 3] = b[o + 3];
         Bb[n * 4] = b[o + 4]; Bb[n * 4 + 1] = b[o + 5]; Bb[n * 4 + 2] = b[o + 6]; Bb[n * 4 + 3] = b[o + 7];
         C[n * 4] = b[o + 8]; C[n * 4 + 1] = b[o + 9]; C[n * 4 + 2] = fade; C[n * 4 + 3] = b[o + 10] || 0;   // glow
+        n++;
       }
     }
     const fb = this.farBoxes;
@@ -534,10 +547,19 @@ export class Lod {
     this.stats.structs = n; this.stats.structTris = n * g.userData.tris;
     const lg = this.lights.geometry, P = lg.attributes.position.array, LV = lg.attributes.lv.array, ML = lg.userData.max;
     let nl = 0;
+    // sites standing as real blocks show their real lamps (farstruct.js: every light block where it is); the tile
+    // lights inside them are skipped
+    if (this.far) for (const s of this.far.sites.values()) {
+      const L = s.lights; if (!L || !s.meshes.length) continue;
+      for (let o = 0; o < L.length && nl < ML; o += 4, nl++) { P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; }
+    }
     for (const [t, fade] of list) {
       if (fade < 0 || !t.lights) continue;
       const L = t.lights;
-      for (let o = 0; o < L.length && nl < ML; o += 4, nl++) { P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; }
+      for (let o = 0; o < L.length && nl < ML; o += 4) {
+        if (far && far.covers(L[o], L[o + 2])) continue;
+        P[nl * 3] = L[o]; P[nl * 3 + 1] = L[o + 1]; P[nl * 3 + 2] = L[o + 2]; LV[nl] = L[o + 3]; nl++;
+      }
     }
     lg.setDrawRange(0, nl); this.lights.visible = nl > 0;
     for (const a of [lg.attributes.position, lg.attributes.lv]) { a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, nl) * a.itemSize); a.needsUpdate = true; }
