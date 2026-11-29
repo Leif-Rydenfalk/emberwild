@@ -80,6 +80,7 @@ import './magic/objectlore.js';   // altars, graves, bells, books, statues and w
 import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
+import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
 // boot phases (ms since navigation start) for the perf samples: module evaluation done, then constructor steps
@@ -156,6 +157,7 @@ class Game {
     // as a separate pass). Lit through the scene's lights scaled by the local light (like mobs, see handLight)
     this.handRoot = new THREE.Group(); this.handRoot.name = 'hand'; this.camera.add(this.handRoot);
     this.hand = new THREE.Group(); this.handRoot.add(this.hand);
+    try { this.handPx = new HandPixels(this); } catch (e) { console.warn('EW-handpx', e); this.handPx = null; }
     { const hp = new RenderPass(this.handScene, this.handCam); hp.clear = false; hp.clearDepth = true; hp.ewName = 'hand'; hp.enabled = false; this.composer.insertPass(hp, 1); this.handPass = hp; }
     this.audio = new Audio();
     registerTextureVariants();   // texture variants + tint tables (same call in the worker), before the atlas
@@ -888,8 +890,10 @@ class Game {
     this.handRoot.visible = !this.ui.open || !this.ui.screen?.titleScreen;
     this.world.cull?.();   // visibility with this frame's camera (a section change re-floods before the draw)
     try { this.lod?.renderFar?.(this.renderer, cam); } catch (e) { console.error('far pass', e); }   // the far view as pixel art, into its own low-res target (lod.js)
+    try { this.handPx?.before(this.renderer, cam); } catch (e) { console.error('hand pass', e); }   // the hand as pixel art, into its own low-res target (handpx.js)
     try { this.composer.render(); }   // one look: always the HDR composer (glow + AgX grade); phones without the grade pass tonemap inline
     catch (e) { if (!this.fillMissingUniforms(e)) throw e; }
+    finally { this.handPx?.after(cam); }
     try { this.shots?.afterRender(); } catch {}   // same task as the draw: the drawing buffer still holds this frame (src/shots.js)
   }
   // A material uniform entry left undefined (`{ k: wu.k }` after k was renamed) throws inside three's upload on every frame and the
@@ -992,7 +996,7 @@ class Game {
     // classic: items stay readable); a glowing held item lights itself (emissive, itemMesh)
     const wu = this.world.uniforms, L = this.world.brightnessAt ? lightRGBAt(this.world, p.pos.x, p.pos.y + 1.5, p.pos.z, this._handL ||= [0, 0, 0]) : [1, 1, 1];
     if (wu.heldLight && wu.heldLight.value.w > 0) { const hc = wu.heldLightColor.value; L[0] += 2.6 * Math.pow(hc.r, 2.2); L[1] += 2.6 * Math.pow(hc.g, 2.2); L[2] += 2.6 * Math.pow(hc.b, 2.2); }   // hc is perceptual (light.js)
-    const uwF = 0.5 * (wu.uw?.value || 0), floor = 0.35 / Math.max(0.05, wu.exposure.value);
+    const uwF = 0.5 * (wu.uw?.value || 0), floor = 0.08 / Math.max(0.05, wu.exposure.value);   // was 0.35: a held apple glowed in the dark (Leif 2026-11-29 175204-736); classic items still read at light 0
     const hl = (this._handC ||= new THREE.Color()).setRGB(Math.max(L[0] + uwF, floor), Math.max(L[1] + uwF, floor), Math.max(L[2] + uwF, floor));
     const bright = (hl.r + hl.g + hl.b) / 3;
     // the scene lights carry open-sky light (hemi + sun); the hand's colour scales by its own light over that, per

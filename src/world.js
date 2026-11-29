@@ -101,6 +101,7 @@ void main() {
 const FRAG = `
 const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
+uniform float pxAvgOn;   // atlasPx on (1) / off (0: A/B shots, ?pxavg=0)
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
 uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts dark levels, raises the cave floor
@@ -391,6 +392,22 @@ vec2 atlasUV(float tile, vec2 f) {
   float tc = mod(tile, cols), tr = floor(tile / cols), e = 0.0005;
   return vec2((tc + e + f.x * (1.0 - 2.0 * e)) / cols, 1.0 - (tr + 1.0 - e - f.y * (1.0 - 2.0 * e)) / rows);
 }
+// PIXEL-ART TEXTURE AVERAGING (Leif 2026-11-29: "where heavy detail turns into noise and aliasing, pixelate and average
+// instead of anti-aliasing; the farther, the more pixelated"; "the ground is too busy to read"; "so noisy trees"). The atlas
+// has no mipmaps, so a block face farther than ~40 blocks picked one random texel of its 16 x 16 per screen pixel: shimmering
+// noise. Here the tile is read as cells of 2^L texels (L from the screen footprint: about one cell per pixel), each cell
+// the mean of 4 of its texels (exact for 2 x 2 cells, stratified beyond), weighted by alpha. Cells are anchored to the
+// texture, so the colour of a pixel only changes where a cell edge crosses it: stable pixel art, no swimming noise.
+vec4 atlasPx(float tile, vec2 f, float L) {
+  if (L < 0.5) return texture2D(atlas, atlasUV(tile, f));
+  float c = exp2(L), a = floor(c * 0.25) + 0.5, b = floor(c * 0.75) + 0.5;
+  vec2 o = floor(f * 16.0 / c) * c;
+  vec4 s0 = texture2D(atlas, atlasUV(tile, (o + vec2(a, a)) / 16.0)), s1 = texture2D(atlas, atlasUV(tile, (o + vec2(b, a)) / 16.0));
+  vec4 s2 = texture2D(atlas, atlasUV(tile, (o + vec2(a, b)) / 16.0)), s3 = texture2D(atlas, atlasUV(tile, (o + vec2(b, b)) / 16.0));
+  float wa = s0.a + s1.a + s2.a + s3.a;
+  vec3 rgb = wa > 1e-3 ? (s0.rgb * s0.a + s1.rgb * s1.a + s2.rgb * s2.a + s3.rgb * s3.a) / wa : (s0.rgb + s1.rgb + s2.rgb + s3.rgb) * 0.25;
+  return vec4(rgb, wa * 0.25);
+}
 float variantTile(int v) {
   vec4 t = floor(texelFetch(tileInfo, TI + ivec2(0, 1 + v / 2), 0) * 255.0 + 0.5);
   return (v % 2 == 0) ? t.r + t.g * 256.0 : t.b + t.a * 256.0;
@@ -402,6 +419,8 @@ void main() {
   // the geometric face normal, taken here before any discard: derivatives after a non-uniform discard are undefined, and a
   // zero cross (a sliver triangle, far canopies) normalised to NaN, which the glow spread into big black boxes
   vec3 gCr = cross(dFdx(vWorld), dFdy(vWorld)), gN = dot(gCr, gCr) > 1e-30 ? normalize(gCr) : vec3(0.0, 1.0, 0.0);
+  float pxL = 0.0;   // atlasPx level: cells of 2^pxL texels, about one per screen pixel (texels per pixel from the world footprint, taken before any discard)
+  { float tp = 16.0 * max(length(dFdx(vWorld)), length(dFdy(vWorld))); pxL = tp < 1.4 || pxAvgOn < 0.5 ? 0.0 : clamp(floor(log2(tp / 1.4)) + 1.0, 1.0, 4.0); }
   vec2 uv = vUv;
   float an = vAn;
   // translucent split (water builder): a group that holds both water and glass/portals draws its translucent buffer
@@ -422,7 +441,7 @@ void main() {
   // neighbours), random rotation/flip on natural tops, tint and two-octave macro noise
   bool tiled = vTile < 65534.5;
   ivec3 N = ivec3(0, 1, 0); vec3 cellB = floor(vP0); int flags = 0, kind = 0; vec3 tintDef = vec3(1.0); bool iceT = false; bool barkT = false; vec3 barkMul = vec3(1.0);   // iceT: packed / blue ice (tileInfo kind bit 128)
-  float ovTile = 0.0; vec2 fo = vec2(0.0);
+  float ovTile = 0.0; vec2 fo = vec2(0.0); float tile_ = 0.0; vec2 f_ = vec2(0.0);   // tile_ / f_: the face's tile and in-tile coordinate (atlasPx)
   if (tiled || vSh < 0.001) {
     vec3 nc = cross(dFdx(vP0), dFdy(vP0)), n = dot(nc, nc) > 1e-30 ? normalize(nc) : gN;
     if (dot(n, cameraPosition - vP0) < 0.0) n = -n;
@@ -487,7 +506,7 @@ void main() {
         f = (floor(f1 * 16.0) + 0.5) / 16.0; fo = (floor(f2 * 16.0) + 0.5) / 16.0;
       }
     }
-    uv = atlasUV(tile, f);
+    uv = atlasUV(tile, f); tile_ = tile; f_ = f;
 #ifndef MOBILE
     // derived normal map: height from texel luminance, gradient from the next texel in u and v (inside the
     // tile), so faces catch the light at grazing angles; near terrain on the high tiers only
@@ -543,9 +562,12 @@ void main() {
 #endif
   }
 #endif
-  vec4 t = texture2D(atlas, uv);
 #ifdef LV
+  vec4 t = tiled && !(an > 3.5 && an < 5.5) ? atlasPx(tile_, f_, pxL) : texture2D(atlas, uv);
+  if (tiled && pxL > 0.5 && (flags & 8) != 0) t.a = t.a >= 0.5 ? 1.0 : 0.0;   // leaves: a cell is leaf or gap (majority), never a half-transparent smear
   if (barkT) t.rgb *= barkMul;
+#else
+  vec4 t = texture2D(atlas, uv);
 #endif
 #if defined(LV) && !defined(EW_SOLID)
   // leaves (foliage builder): ragged silhouettes. About half of a canopy's block corners are chipped (the corner is shared by
@@ -685,6 +707,7 @@ void main() {
     if (ovTile > 0.5) {
       // overlay over the (untinted) base: alpha > 200 = tinted grass, 44..96 = untinted shadow lip
       vec4 o = texture2D(atlas, atlasUV(ovTile, fo));
+      if (pxL > 0.5) o.rgb = atlasPx(ovTile, fo, pxL).rgb;   // far: the cell's mean colour; the alpha keeps its meaning (the overlay kind) from the texel itself
       float oa = o.a * 255.0;
       if (oa > 200.0) t.rgb = o.rgb * tm;
       else if (oa >= 44.0 && oa <= 96.0) t.rgb = mix(t.rgb, o.rgb, o.a);
@@ -1199,7 +1222,7 @@ export class World {
       for (const w of this.workers) w.postMessage(m);
     } };
     this.uniforms = {
-      atlas: { value: null }, daylight: { value: 1 }, time: { value: 0 },
+      atlas: { value: null }, pxAvgOn: { value: /[?&]pxavg=0(&|$)/.test(globalThis.location?.search || '') ? 0 : 1 }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(3.0, 2.8, 2.5) },   // HDR: emitter radiance at the source (contrast pass 2026-11-29: 2.2 -> 3.0, a touch warmer; the pool's hue stays light.js's); near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
       ambient: { value: new THREE.Color(0.05, 0.05, 0.08) }, fogColor: { value: new THREE.Color(0.6, 0.8, 1) },

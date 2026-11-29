@@ -46,7 +46,9 @@ void main() {
       zmin = min(zmin, 2.0 * nfz.x * nfz.y / ((nfz.y + nfz.x) - zn * (nfz.y - nfz.x)));
     }
   }
-  gl_FragColor = n > 0.0 ? vec4(acc / n, zmin - nfz.z) : vec4(0.0, 0.0, 0.0, 60000.0);
+  // a pixel is covered when at least half its samples are (the silhouette neither grows nor shrinks; at 1 of 4 it grew by
+  // half a pixel and closed the gaps between towers); its colour is the mean of the covered samples
+  gl_FragColor = n * 2.0 >= float(SS_N * SS_N) ? vec4(acc / n, zmin - nfz.z) : vec4(0.0, 0.0, 0.0, 60000.0);
 }`;
 export const IMP_VERT = `
 uniform mat4 lodProj;
@@ -95,6 +97,7 @@ export class Impostors {
     this.lod = lod;
     this.enabled = !/[?&]imp=0(&|$)/.test(globalThis.location?.search || '');
     this.map = new Map();                   // site key -> imp
+    this.inD = IMP_IN; this.outD = IMP_OUT;  // (tests move these to A/B one site)
     this.job = null;                        // the bake in progress
     this.cam = new THREE.PerspectiveCamera(); this.cam.layers.set(BAKE_LAYER);
     this.stats = { sites: 0, shown: 0, bakes: 0, bakeTris: 0, ms: 0, err: null };
@@ -137,9 +140,9 @@ export class Impostors {
       const y0 = s.y0 ?? 0, y1 = s.y1 ?? 320;
       const dx = Math.max(s.x0 - P.x, 0, P.x - s.x1 - 1), dy = Math.max(y0 - P.y, 0, P.y - y1 - 1), dz = Math.max(s.z0 - P.z, 0, P.z - s.z1 - 1);
       const d = Math.hypot(dx, dy, dz);
-      if (!im) { if (d < IMP_OUT) continue; im = { site: s, on: false, tex: null, quad: null, eye: new THREE.Vector3(), sig: null, meshes: null, t: 0, pxS: 0 }; this.map.set(s.key, im); }
+      if (!im) { if (d < this.outD) continue; im = { site: s, on: false, tex: null, quad: null, eye: new THREE.Vector3(), sig: null, meshes: null, t: 0, pxS: 0 }; this.map.set(s.key, im); }
       im.site = s;
-      const want = im.on ? d > IMP_IN : d > IMP_OUT;
+      const want = im.on ? d > this.inD : d > this.outD;
       // what a bake of the current state would fix
       if (want) {
         const cx = (s.x0 + s.x1 + 1) / 2, cy = (y0 + y1 + 1) / 2, cz = (s.z0 + s.z1 + 1) / 2;

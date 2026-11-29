@@ -386,8 +386,10 @@ function toHalf(v) {
 }
 export function packPart(p) {
   if (!p || !p.v || p.ps || !(p.pos instanceof Float32Array)) return p;
-  const P = p.pos; let mx = 0;
+  const P = p.pos; let mx = 0, y0 = 1e9, y1 = -1e9;
   for (let i = 0; i < P.length; i++) { const a = Math.abs(P[i]); if (a > mx) mx = a; }
+  for (let i = 1; i < P.length; i += 3) { const y = P[i]; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (y1 >= y0) { p.y0 = y0; p.y1 = y1; }   // the part's real height range (impostors.js crops its bake to it)
   let ps = 64; while (ps > 8 && mx * ps > 32000) ps >>= 1;
   if (mx * ps <= 32000) { const q = new Int16Array(P.length); for (let i = 0; i < P.length; i++) q[i] = Math.round(P[i] * ps); p.pos = q; p.ps = ps; }
   const U = p.uv; let ok = U instanceof Float32Array;
