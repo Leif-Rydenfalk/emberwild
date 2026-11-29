@@ -110,8 +110,11 @@ clearing in golden evening light.
   pits, lichen, moss out of the joints, salt bloom, soot streaks, grime. Every masonry, log side and plank tile has 8
   variants (the last two the rare battered ones); unlisted `*_bricks` / `*_tiles` derive their palette from their old
   painter. Stone, dirt, sand, gravel and the deep stones are their old painters aged (`age`: darker S, cooler shadows,
-  grime, cracks). Bark (`barkPlates` in `src/flora/paint.js`) is calm vertical fibre in close dark tones with sparse deep
-  fissures (no light cells); the chunk shader keys a bark side's variant, a texel shift and a per-tree colour drift by
+  grime, cracks). Bark (`barkKit` in `src/flora/paint.js`, 2026-11-29: Leif "10x better with natural procedural generation") is
+  procedural per real bark type, every variant another seamless tile: furrowed oak / maple / linden (corky ridges, wandering
+  fissures that fork into long diamonds), plated pine / larch (stretched plates, black fissures, flaking lit rims, shed
+  plates of warm inner bark), scaly spruce / fir (shingled scales), smooth beech / cherry (mottling, ring wrinkles,
+  lenticels) and chalky birch / aspen (lenticel dashes, papery curls, black diamonds or eyes); no knot eyes, muted lichen; the chunk shader keys a bark side's variant, a texel shift and a per-tree colour drift by
   trunk column and face (tileInfo kind bit 64), never by height, so the grain runs unbroken up a trunk. Planks and log
   tops are the shared wood kit (`woodPlanks`: deep seams, lit arris, per-board tone, grain runs, end joints, nail heads,
   knots, splits; `woodRings`). Atlas: 32 x 128 tiles.
@@ -319,6 +322,14 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Trees (chat, 2026-11-29): "the red is just disgusting"; many pine trees, deeper greens; oaks sharper and taller.
 - Liked: the castle far away (`192540-970`); the shadow spot (`192605-608`).
 - Lore and magic: monsters spawn by light, not by height as in Minecraft: light fights evil and darkness, part of the magic system (`192641-758`).
+
+*Reports 19:50-20:01 (v0.53.64, with full dumps: `node tools/replay-report.mjs saves/reports/2026-11-29/<stamp>.json --shot`):*
+- Pixel-art flicker and noise (`195333-920`, `195553-396`); grass noise by the hill (`195240-673`).
+- Sudden swap to a grey mess, a cave visible through it (`195333-920`, `195355-656`); a glitch gone one second later (`200015-734`, `200046-745`); a floating mountain (`195944-729`).
+- Loading blocks movement: "can't move forward" (`195432-578`); "loading must never be noticeable and never ever stop me from moving through it" (`195650-776`); chunks not loading far enough to fly through (`200122-055`).
+- Far castles as light blocks: "we need real structures far away like I described" (`195054-742`); fire and activity lights should flicker slightly; more lights and window holes in castles (`195154-970`).
+- Water: more reflection, sky reflection, small waves that follow the flow, clear and dark-fantasy (`195726-667`, `195806-176`).
+- Campfires: look bad; use the foliage system; you must throw wood, coal or other fuel on to light and keep them burning; things around them (`195855-784`; gameplay backlog).
 
 *Sky and style:*
 - Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
@@ -1084,7 +1095,7 @@ Counts: **have 323 / partial 6 / missing 0** (329 rows).
 | Rivers, lakes, oceans, mountains, caves | have | worldgen.js header (1-11), _base | |
 | Ores by height band | have | worldgen.js _ores (476-499) | |
 | Deep layers below the old floor, no bedrock | have | worldgen.js:344, blocks.js:209-225 | |
-| Procedural trees and flowers per biome and seed | have | flora.js, flora/*.js. Trees (2026-11-27): flora/arbor.js turtle growth per crown archetype (broadleaf decurrent/excurrent, conifer whorls with needle pads, columnar, weeping curtains, umbrella plates, tiered, baobab, snag, twisted, palm, bush; family character: heavy oak limbs, emergent kapok/mahogany, mangrove prop roots), lying logs use pillar axis variants (settled on the finished wood: each log voxel takes the axis with the most wood around it, so ring tiles show only at real ends, test/logaxis.test.mjs), leaf clusters with falloff and holes; giants 2x2/3x3 with buttresses 25-45 tall (crowns to 15 out); ages sapling/young/mature/old/ancient by stand age (old-growth biomes old, war/blight land regrowth); layers giants / trees / understory (saplings, young, bushes) by hash-priority Poisson disc, sunlit lanes; settle pass (no floating wood, leaves within the decay reach); deadwood, hollows, moss, vines, root mushrooms; fallen logs along their axis with root plates, wide stumps, big mossy boulders; strewn leaves/petals carpets (ids 30700-30704), needle carpets under conifers (30705-30709) and darker underside leaves on every crown's lowest layer (30710-30734, flora/litter.js); lodCanopy(biome) for far forests. Speed: models in a shared scratch grid, one model family per species (no climate bucket), 4 shape variants for canopy trees and 1-2 for the understory, per-chunk ground patterns, per-column anchor lists; worker.js idleWarm builds the spawn biomes' models in 6 ms slices after boot (prewarmFlora). Flora ~3 ms per chunk column steady, max ~12 ms. test/flora-trees.test.mjs + .slow.mjs | |
+| Procedural trees and flowers per biome and seed | have | flora.js, flora/*.js. Trees (2026-11-27): flora/arbor.js turtle growth per crown archetype (broadleaf decurrent/excurrent, conifer whorls with needle pads, columnar, weeping curtains, umbrella plates, tiered, baobab, snag, twisted, palm, bush; family character: heavy oak limbs, emergent kapok/mahogany, mangrove prop roots), lying logs use pillar axis variants (settled on the finished wood: each log voxel takes the axis with the most wood around it, so ring tiles show only at real ends, test/logaxis.test.mjs), leaf clusters with falloff and a ragged rim in 2x2x2 lumps (coherent masses, few holes). Look (Leif 2026-11-29, GEN_VERSION 15: "a lot of pine trees ... a lot deeper greens ... even when it's oak we can do a sharper and taller shape"): conifers lead forest, dark forest, taiga, birch, plains, meadow, riparian and windswept profiles (variant 0 of a biome is always its dominant template), spires 10-27 tall (giants 30-42) and narrow (crown radius ~0.2 x height), a few old Scots pines on long boles; oaks / beeches / maples / lindens on a central leader with a tall ovoid crown that narrows to a point; leaves deep greens (no red maples, no yellow aspens or larches; emberheart a muted amber); giants 2x2/3x3 with buttresses 25-45 tall (crowns to 15 out); ages sapling/young/mature/old/ancient by stand age (old-growth biomes old, war/blight land regrowth); layers giants / trees / understory (saplings, young, bushes) by hash-priority Poisson disc, sunlit lanes; settle pass (no floating wood, leaves within the decay reach); deadwood, hollows, moss, vines, root mushrooms; fallen logs along their axis with root plates, wide stumps, big mossy boulders; strewn leaves/petals carpets (ids 30700-30704), needle carpets under conifers (30705-30709) and darker underside leaves on every crown's lowest layer (30710-30734, flora/litter.js); lodCanopy(biome) for far forests. Speed: models in a shared scratch grid, one model family per species (no climate bucket), 4 shape variants for canopy trees and 1-2 for the understory, per-chunk ground patterns, per-column anchor lists; worker.js idleWarm builds the spawn biomes' models in 6 ms slices after boot (prewarmFlora). Flora ~3 ms per chunk column steady, max ~12 ms. test/flora-trees.test.mjs + .slow.mjs | |
 | Structures: castles, villages, homesteads, manors, mines, dungeons, ruins, story sites (battlefield, siege camp, plague pit, burned farmstead), tomb, jungle shrine, hut, snow dome, shipwreck, citadel, raider camp, sanctum, deep city, trail ruin, ruined gate, vaults, watchtower | have | structures.js SPECS/STORY_SITES, LOOT; src/structgen/* (see [Structures](#structures-structgen)) | |
 | Hot-realm structures (hall, bastion) | have | structures.js:226, LOOT ember_hall, bastion | Ember Hall, bastion |
 | Bastion remnants, four classic kinds, and the nether fortress | have | structgen/realm_bastion.js (housing, stables, treasure, bridge; classic bastion_other / hoglin_stable / treasure / bridge tables; magma spawners in the hoard; residents), structgen/realm_fortress.js (hall, covered bridges, lampwraith balcony, wart garden, nether_bridge chests); 27-chunk complexes, fortress 2 : bastion 3 (structures.js near dim 1) | Bastion (Warrens, Boar Pens, Hoard, Gilded Span), Ember Fortress |
@@ -1108,6 +1119,7 @@ Counts: **have 323 / partial 6 / missing 0** (329 rows).
 | Sounds for every action | have | recorded CC0 samples (assets/sfx, 99 sets, 337 Opus files, 2.7 MB, lazy-loaded by category from /assets/sfx/, licences with proof in assets/sfx/LICENSES.md) and the Aetherplant synth (enchant, portal, beacon, gates) with soft synthesis as the fallback. Coverage test (test/audio.test.mjs) walks the registries: 2301/2301 blocks (28 material families, step/dig/break/place/land), 517/517 items (pickup and use by class), 32/32 events, 44/44 played names, 26/26 UI screens (open/close), 49/49 systems. Footsteps per foot (left/right in stereo, a scuff on stopping, both feet on landing); variation per play (another file, +-4 % pitch, +-2 dB); minecarts clack on rails by speed; master compressor and limiter; reels: `node src/audio/reel.mjs [--town|--world]` -> dist/audio-reel*.wav | |
 | Mob voices and footfalls | have | all 81 mobs voiced (audio/voices.js, 47 archetypes on vowel formants and breath); recorded CC0 calls for 11 (sheep, cow, hen, pig, horse, donkey, mule, wolf, owl, songbird, boar); footfalls per leg from the walk cycle (biped, four-beat walk, trot, gallop, spider patter: audio/gait.js) or the mob art's 'footfall' events, on the material under each foot, weighted by size (e.ind); distant walkers share one coarse step | |
 | Ambience everywhere, towns, room acoustics | have | never silent: an always-on base layer for every place (wind by exposure, height and weather outdoors, room tone by room size indoors, cave air, the water's hum, each realm's air), drifting over time, with noise stand-ins until the recordings load (audio/layers.js baseBed; test walks 13 places). Layers by biome and time (forest birds and the dawn chorus, swamp frogs and bubbles, desert wind, taiga cold wind, jungle, high winds, owls and wolves at night), weather (rain on leaves, on open ground or on the roof, snow hush, thunder by distance, wind gusts synced with the grass shader), flight (rush by speed, whooshes past terrain), underground sites from g.underAmbience (hold-town murmur, forges, catacomb drips, chants, drums, the Hush's pulses, nests), the Ember Realm and the Void. Towns (audio/town.js) sound their size and state: a murmur by population heard from outside the walls, working buildings (smithy, saws, mills, looms, market, tavern at night, livestock, dogs, carts, the well, guards' steps), the bell at dawn, noon and dusk, panic in raids, crows in fallen towns. Reverb on world sounds from a 24-ray acoustic probe (audio/acoustics.js) with Aetherplant impulse responses (Heavenly Shimmer for great halls); combat ducks the ambience | |
+| Callers: sacred places sing | have | audio/callers.js + audio/choir.js (Leif 2026-11-29: "certain structures should call to you, with a heavenly harmony"). Shrines and temples (tomb, jungle_shrine, sanctum, hollow_god_shrine, lone_belfry, pilgrim_graves), places of light (candle_ossuary), relic sites (god_bones, fallen_colossus) and the magical architecture (sky_castle, levitating_rings, arcane_obelisk, arcane_portal, gothic_gate, crag_stair) each sing their own synthesized choir loop, seeded by the site: a mode by family (lydian for the arcane, mixolydian/dorian/ionian for shrines, aeolian/dorian for relics), a modal 4-chord progression (no V-I, no diminished chords), voice-led bass/tenor/alto/soprano on formant wavetables (ah/oh/oo, three detuned singers a part) over a root pedal, a twinkling shimmer three octaves up and a built-in hall; 16 kHz stereo, ~28-42 s seamless loop, rendered in idle steps (~300 ms of CPU per place, ~1-3 ms a step), 3 cached. Heard from 520 blocks as a faint whisper from its direction, low-passed and quieter through terrain (a ray through the loaded blocks), clearer as you come near (at most 0.7), fully open on arrival (45 s bloom), then faint for good (-10 dB; remembered in the world's meta.callersVisited). At most 2 sing at once (the nearest, with hysteresis); on the ambience bus (bed duck, tape, master); ducked to ~12 % in combat, by hostiles near, a boss and fear; the music dips a little while a place sings close; far.js no longer also calls with a recording from a place that sings. No marker or text. Registry for other systems (the kingdom's beacon sites): `import { callers } from './audio/callers.js'; callers.add({ id, x, y, z, kind: 'beacon', r })`, `callers.remove(id)`. Dev: `/caller [far\|near\|here\|next\|list]` (cheats on) jumps 360 / r+60 / 0 blocks from the nearest caller, facing it; `__emberwildAudio.callerSys` in the console. Tests: test/callers.test.mjs (registry, gain curve, occlusion, 2 voices, visited fade, combat duck, harmony, seamless loop, engine and budget). | |
 | Master chain and tape character | have | audio.js + audio/tape.js (Leif 2026-11-29: close and personal, "every sound is loud", a whisper of old VHS tape; "discreet, composed well"): buses -> muffle -> close leveler (2:1 over a 16 dB knee from -32 dBFS, 1 s attack and release: rides the scene, not the steps) -> glue (1.5:1 from -16 dBFS) -> tape colour (+1.2 dB warmth at 120 Hz, +1 dB presence at 2.5 kHz, 0.07 % wow + flutter, a 4x-oversampled saturator with a touch of 2nd harmonic, a soft 12.5 kHz low-pass, hiss at -72 dBFS, dropouts only above amount 0.6) -> -1 dBFS limiter -> soft clip; UI skips the tape. 13 static native nodes, the same on the WASM mixer and the node fallback, outside the voice budget. Options: Tape Character on/off (on by default) and Tape Amount (0.5 default); every change glides. Measured in Chrome (offline render): a -29.5 dBFS bed comes up 7.8 dB (2.2 dB with the tape off: the glue's make-up), steps every 0.45 s move it 0.25 dB at most, no aliasing above -114 dB at full amount, the toggle glides at under 0.5 dB per 25 ms. Scene targets (test/mix.test.mjs, nominal RMS before the master volume): the leveler lifts a calm day +7.2 dB, home at night +5.8, a storm or a cave +4.6..4.8; the foreground lands at -20..-16 dBFS, the beds under it by the same margin as before. | |
 | Subtitles for sounds | have | rules.js: glyph captions for sounds and mob voices (an option) | |
 | Options: render distance, FOV, sensitivity, volumes, vibrance, look (Classic/Warm/Cold), bloom, GUI scale, bobbing, clouds | have | ui.js settings (586-607) | |
@@ -1219,6 +1231,637 @@ Leif: "let Fable design the evil and good system and power system and how it pla
 **Bounds.** A new player at a bare bench in the open is exactly classic (every term 0). Whispers are at most a few percent; process bonuses at most +25% at the far end; abilities rare; dread never stops healing or spawns, and its dimming is shading only (mob light levels untouched); souls and the pot grow forever but on a log curve; a home's power saturates (a mega base ~0.6-0.8, never 1); cursed loot is rare and only from the most evil places.
 
 **Unique loot** (Leif 2026-11-29: "all things in the world should have special effects and a story and an RNG associated with them; all things you loot and all chests must be different"). Every generated thing carries a seeded identity on its essence (`ess.i`, `src/magic/identity.js`; saved with the item): maker, age, make (brittle .. masterwork, a bell centred on plain), wear, the place's aspect, a rare trait (~7%, ~1% strong; evil and holy places lean to their own), and one line of story in the world's voice. Effects are real and bounded (factors held to 0.88 .. 1.15, read by `src/matstats.js`), shown in words in the tooltip. Sources: chests (`src/magic/chestlore.js`: each chest gets a character from its room, site and story, such as a soldier's footlocker, scholar's trunk, cult cache, farmer's larder, noble's strongbox, pilgrim's satchel, plus keepsakes, varied counts and sometimes a note; seeded by world, position and story), unique mob and champion drops, dropped mob gear, fishing treasure, and gear bought from the folk (the villager's own hand, new, one of a kind per sale). Unique gear never stacks; a chest gives each common stack one identity (its bucket), which joins other stacks as a run. Altars, graves, bells, books, statues and wells (`src/magic/objectlore.js`) tell a seeded story and answer a prayer, offering, reading, ringing, touch or wish with a small classic effect, once a day each and once a minute per kind. Tests: `test/identity.test.mjs`.
+
+## Gameplay: things to do (design, 2026-11-29)
+
+Leif (2026-11-29, verbatim): "come up with 100s of tasks and things to do in cities and with villagers and how it all connects in the system. Come up with new gameplay in our version. New things to do. Make fishing the same as in Minecraft. Come up with tons of new gameplay and things to do. When you explore these buildings, why would you want to explore them? For the loot? Or for something else? We need more reasons and gameplay and fun things to explore for."
+
+Design rules for everything below (from Leif's earlier words in "Endgame and story", "Power" and "Lore canon"): it starts as classic Minecraft with vanilla mechanics and real item names. The world is old, dark and quiet. There are no tutorials, no quest log and no task text on screen. A task comes from a person, a place or the world simulation, and you understand it through a gesture (a folk holds up an item, points, beckons, shakes its head, turns away), an object (an item frame on a want wall, a nailed door, a cold forge, a black banner), a letter or book (a written book you are handed or find on a lectern), a map (a filled map with a mark), a sound (a bell rhythm, drums, the harmony) or a sign in the land (smoke, unlit windows, withered grass). What a task gives always goes back into systems that already exist: gossip/reputation (`mobs/folk.js`), prosperity and the realm (`villagers/realm.js`), the world arc's light (`world/arc.js`), the pot, souls and the home field (`magic/`), essence and identity of things (`magic/identity.js`, `provenance.js`), and the empires' notice (`empires/sim.js`). No number is ever shown.
+
+### 1. The core loop: how everything connects
+
+```
+                 THE CALL  (heavenly harmony, bell over the hills, smoke, a map mark, a rumour, a letter)
+                     |
+                     v
+   EXPLORE ----> FIND ----------> BRING BACK ---------> PEOPLE ----------> STANDING --------> POWER
+   ruins, towns,  lore pages,      to a hearth bell,     folk settle, wake,  gossip, gifts,     the pot (deeds),
+   castles, the   relics, lost     a lectern, a temple,  trade, marry, learn titles, folk who   souls, the home
+   Deep, realms   folk, keys,      a smith, a mayor      a trade, build      bow, kneel, follow field, XP levels
+                  seeds, maps,                                                                   |
+                  beacon shards                                                                  v
+                                                                         SIGIL (diamond + gold, empowered at
+                                                                         the enchanting table with power + XP)
+                                                                                                  |
+                                                                                                  v
+   BEACONS (10) <------- ARMY <------------ KINGDOM <------------------ LAWS and ORDERS (book + sigil,
+   the nine Lamps        levies, wizards     woken towns joined by       crafted, carried by scouts and
+   relit + the Heart's   trained at towers,  roads and caravans; their   mailmen, "enchant" a town or region)
+   own; each banishes    scouts, mailmen,    economies feed the war and  authority = sigil power; obedience
+   evil from a region    a million at scale  the beacons (blocks, food)  feeds power back (the loop)
+        |
+        v
+   LIGHT in the world arc --> more survivors, ruins repopulate, roads safer, deeper sites open, new calls
+
+   THE HUNGER PUSHES BACK (every step above is noticed):
+   your light -> empires' notice -> omens (black banners, crows, dead wells) -> raids -> campaigns -> warlords
+   hoarding -> haunted things, shadow on you      weak sigil -> laws ignored, tax riots, desertion
+   the Deep rises under strong light (sinkholes, stolen children, tunnels into cellars)
+   neglect -> blight, decline, plague doors, towns that fall still again
+```
+
+Three rules make it one system rather than a pile of quests:
+- **Everything is a delivery.** Almost every task ends with an item (or a person) being brought somewhere and handed over or placed. That one act (`give`/`place`) is what the systems read, so the same handler serves 300 tasks.
+- **Standing is local, power is yours.** A town remembers you (gossip). Your power (pot, souls, home field) goes wherever you go. Laws need both: the sigil carries your power, and a town's standing decides whether it obeys.
+- **Evil answers light.** Every big gain in light (a woken town, a beacon, a law) raises the empires' notice and wakes something below. Your success is what makes the world more dangerous, so it never goes flat.
+
+### 2. Why explore: reasons beyond loot
+
+Loot stays (and every chest is unique, see "Unique loot"), but it is the smallest reason. Each reason below names what you find, how you notice it without text, and what it feeds.
+
+1. **Lore fragments that complete histories.** Pages, tablets and murals are pieces of one story per place (`lore/fragments.js SECRETS`). When you set a full set on a lectern at home, the history "closes": the place's ghosts quiet, its ruin can be woken, and a library you build gains a book that gives villagers' librarians a new trade. Feeds: home field (bookshelves with completed histories count double), new trades, arc light.
+2. **Lost people to rescue.** Survivors hiding in cellars (0-3 per dormant village, `revive.js`), prisoners in raider camps and Deep pens, a cartographer's missing daughter. You hear knocking, weeping or a bell rung from inside. Feeds: survivors settle (population), the gossip of the family's town, sometimes a rare profession.
+3. **Maps to forgotten places.** Torn map quarters in chests: put four on a cartography table to get a full filled map with an X. They lead to sealed vaults, buried treasure, a Lamp site. Feeds: chains exploration, and cartographers pay well for copies.
+4. **Recipes and techniques only ruins teach.** A cold kiln with ore beside it, a loom with a half-woven banner, a brewing stand with its last potion (`teach.js` still lifes). Copying the scene (same blocks, same items) at home unlocks the recipe in the recipe book. Advanced ones: Keeper glass, embersteel, lens-grinding, Aurwright gilding. Feeds: crafting depth, rare trades you can teach villagers.
+5. **Relics that unlock magic.** Pilgrim's Ash, Thorn Circlet, Mourning Bell, Eclipse Lens, Saint's Knucklebone and new ones (`parity/relics.js`). Each holy relic, once placed in a temple you built, adds a rite the cleric can perform. Feeds: home field, rituals, sigil strength.
+6. **Beacon shards.** The nine Lamps of the Keepers broke in the Sundering. Their shards (Lamp shards) lie in sanctums, colossi, god bones and the Deep. Nine shards of one Lamp plus a beacon core relight it. Feeds: the endgame directly.
+7. **The calling harmonies.** Sacred places sing: a spatial choir heard from far off, louder as you face it (`audio/far.js`). Following it finds Lamp sites, holy springs and saints' graves. Each answered call leaves your next sigil a little stronger. Feeds: beacon sites, grace, sigil power.
+8. **Sealed doors that need keys from elsewhere.** A vault door marked with a sigil-of-house opens only with the key from that house's crypt 2 km away (`CONNECTIONS` in saga.js). Feeds: cross-map journeys, the best rooms in the game.
+9. **Allies and rare folk.** A hermit alchemist, a Bog-Wife who brews what no one else brews, an Aerie wing-mender, a Tide Court pearl diver, a last Hexwright who repents. Found only in remote places. Bring them to your town and they open a new trade line or building. Feeds: town capability, new crafts.
+10. **Living Deep civilizations.** Cities below bedrock that trade, scheme and raid. You can trade with them (gold, soul silt, lichen bread), spy on them (overhear plans in their taverns: a raid is coming), or subvert them (free slaves, poison their wells, crown a rival). Feeds: early warning on raids, rare goods, fewer Deep attacks.
+11. **Heirlooms for living families.** A ring, sword or portrait found in a ruin carries the name of a family (`ess.i` maker and owner). The descendant in a living town recognises it, weeps and gives you a family gift and their loyalty. Feeds: standing, sometimes a marriage alliance between towns.
+12. **Seeds and breeds that are gone.** Ancient wheat, a black rose, a lost apple tree, the old horse of the Bell-Thrones. Found in sealed granaries, monastery gardens, the stables of fallen castles. Plant or breed them and the town's food or horses improve. Feeds: farming, prosperity, cavalry.
+13. **Thrones and seats of law.** A fallen king's throne room still holds the old law books. Reading them on your lectern teaches law forms (tax, levy, sanctuary). Retaking a held throne gives you its region's claim. Feeds: which laws you can write, the kingdom.
+14. **The bones of gods and colossi.** Mining a god-bone gives bone meal that cleanses blight at long range. Climbing a colossus to its head finds what the king was looking at (a carved line points to a place). Feeds: cleansing, navigation.
+15. **Old roads and waystones.** Keeper waystones, repaired with stone bricks and lit, become fast-travel stops for your caravans (not for you, which stays classic) and safe night shelters. Feeds: the trade network.
+16. **Mines that still hold seams.** Abandoned but rich (`orePotential`). Clear them and folk move in to work them. Feeds: the kingdom's iron, coal and gold supply.
+17. **Shrines that bless.** Pray at a kept shrine (place an offering in its bowl) for a day's blessing. Bless enough and it becomes a pilgrim stop. Feeds: grace, pilgrims who trade.
+18. **Evil to unmake.** Summoning circles, soul cages, black spires. Breaking an empire's heart sets it back (`empires`); freeing caged souls fills your pot. Feeds: power, arc light, fewer raids.
+19. **Witnesses of the Sundering.** Ghosts in the oldest places act out one moment of the war at dusk. Watching the scene to the end reveals where something was hidden. Feeds: lore and treasure chains.
+20. **Instruments and songs.** Bell sets, horns, note-block tunes carved on walls. Playing a carved tune on note blocks at the right place opens a door or calms the dead. Your town's bell rhythms become your signals. Feeds: mysteries, kingdom signals.
+21. **Mounts and beasts.** Lairs of rare animals: snow-cat cubs, a griffin-like hushwing, a war boar of Orlhame. Tame or raise them. Feeds: pets (`src/pets` genome and bond), cavalry, scouts.
+22. **Ancient knowledge for the school.** Primers, star charts and Keeper geometry. Given to your town's school, they make the children grow into better crafters (higher starting trade tier). Feeds: long-term town quality.
+23. **Marks of those who came before you.** Another Rekindler failed here: their camp, journal and half-built beacon. Finishing what they began gives their gear and their notes. Feeds: lore, a beacon start.
+24. **Places to claim.** Castles, towers and manors that, once cleared and lit, become your seats: a tower becomes a wizard school, a castle a regional capital. Feeds: the kingdom's map, the army's barracks.
+25. **Trophies that move people.** A warlord's banner taken and hung in a town square makes its folk braver (they stay and fight in raids). Feeds: defence, standing.
+26. **Cures and remedies.** Plague towns hold the notes of the doctor who almost found the cure. Finish the recipe and a sick town lives again. Feeds: population, a doctor trade.
+27. **Wonders.** Waterfalls of light, singing caves, the frozen whale, a tree older than the Sundering (`parity/wonders.js`). Seeing them gives nothing at once, but a painting of each (made with a map and loom) hung in your hall raises the home field. Feeds: exploration for its own sake, the home.
+28. **The world's mood.** Some places change the nights: break a moon-chain in a tower and the moon stops creeping closer for a while (the bad ending in the lore backlog). Feeds: holding back the end.
+
+**Every place has a reason (by structure kind):**
+
+| place | besides loot, you go there for |
+|---|---|
+| castle (held) | the lord's favour, the court, laws, levies, the tournament, the dungeon's prisoners |
+| castle (fallen/occupied) | the throne's law books, the family crypt key, retaking it as your seat |
+| town / city | the want wall, guilds, school, temple, market days, marriages, rumours, the mail |
+| manor | heirlooms, the family's secret (a hidden room), the raiders' plans |
+| Keeper tower / hall / sanctum | Lamp shards, lens recipes, void eyes, star charts, the ninth-step puzzles |
+| mine | seams to reopen, trapped miners, the dig-through to the Deep |
+| dungeon / catacomb / crypt | keys, the dead who want burying, relics |
+| tomb / jungle shrine | traps that teach redstone, a saint's bones, the calling |
+| hermit hut / snow dome | a rare ally, a brew recipe, the basement's prisoner |
+| drowned citadel / shipwreck / ocean ruin | sea charts, the Tide Court's pearls, drowned sailors' letters for living kin |
+| deep city / the Deep | trade, spies, sabotage, prisoners, the way down |
+| vault | trial keys, sealed doors, the best smith-marked arms |
+| trail ruin / fossil | sherds that piece together murals, ancient seeds, Unlit bones |
+| raider camp / empire seat | rescue, the heart to break, the warlord's lieutenants |
+| belfry / ossuary / pilgrim grave | grace, the harmony, rites for the dead |
+| colossus / god bones / black spire / thorn crown | Lamp shards, cleansing bone, unmaking evil |
+| ruined gate / bastion / ember hall | the way to the Ember, gold barter, Orlhame's history |
+| void city / ship | drift wings, the Quiet One's letters, the Eclipse's side of the story |
+
+### 3. Things to do (430 tasks)
+
+Format: **task**: how it arises (who or what signals it, no UI) -> what it gives the system. "Standing" means that settlement's gossip; "light" means the world arc's light; "power" means the pot and the home field.
+
+#### 3.1 Any village or hamlet
+1. **Wake a dormant village**: cold hearth, no bell, shutters closed, a face at a cellar grate -> settlement, light, realm.
+2. **Ring the hearth bell at dusk**: folk look at the bell and then at the sky -> folk come home safe; standing.
+3. **Light the lanes**: folk stand in the dark lanes rubbing their arms -> safety need, fewer night spawns, standing.
+4. **Fill the well**: a dry well with a bucket left on its rim -> water for fields, prosperity.
+5. **Plant the empty plots**: tilled plots with nothing in them, a hoe left there -> food, growth.
+6. **Mend a roof**: a folk stands in the rain inside its house and points up -> comfort, standing.
+7. **Bring a bed for a newcomer**: a survivor sleeps on a bedroll by the fire -> population.
+8. **Clear the blight at the edge**: withered grass creeping toward the fields -> cleansing, the village stops declining.
+9. **Kill the thing in the cellar**: folk keep away from a house whose door rattles at night -> standing, a cellar for storage.
+10. **Bury the dead from the last raid**: bodies (bone piles) on the green, folk kneeling -> grace, morale.
+11. **Rebuild the palisade**: gaps in the fence after a raid, folk carrying logs -> defence.
+12. **Replace the stolen bell**: an empty bell post, the folk silent -> the village gathers again; standing.
+13. **Bring a cat for the granary**: rats (silverfish-like) in the grain, the farmer chases them -> food stores.
+14. **Find the missing goats**: an empty pen, a shepherd looking at the hills -> herd, standing.
+15. **Break up a bandit toll on the road**: travellers come back robbed (no goods in their hands) -> caravans flow.
+16. **Carry the first harvest to the chapel**: the farmer piles wheat by the chapel door -> festival, grace.
+17. **Name the village**: a blank sign on the post at the entrance; write it -> the place joins your maps and realm by that name.
+18. **Fix the broken bridge**: folk wade the river, a cart stuck -> roads, trade.
+19. **Clear wolves from the pasture**: sheep carcasses, howls at night -> herd, safety.
+20. **Bring a priest to the empty chapel**: candles cold, folk praying outside -> cleric settles, grace.
+21. **Settle a daughter hamlet**: an overcrowded village (folk sleep on floors) -> new settlement, realm.
+
+#### 3.2 Professions (each works its station and asks for what it lacks)
+22. **Farmer: bring bone meal in a dry year**: wilted crops, farmer kneels and rubs soil -> harvest, food.
+23. **Farmer: build a scarecrow**: crows on the field (birds system) -> yield.
+24. **Farmer: teach crop rotation**: tired grey farmland that grows thin wheat; you saw beetroot after wheat in a monastery garden -> plant it so; fields yield more.
+25. **Farmer: rescue a lost harvest from the flood**: water over the fields -> drain it, food.
+26. **Shepherd: shear for the weaver's order**: the weaver holds up a coloured wool -> cloth, both standings.
+27. **Shepherd: find the black ram** (rare colour breed) -> new dye line.
+28. **Fisher: catch a pufferfish for the apothecary**: apothecary at the dock, pointing at the water -> potions.
+29. **Fisher: mend the nets**: torn net (cobweb-like) on the drying rack, string in demand -> fish supply.
+30. **Fisher: find the drowned boat**: a fisher's widow at the pier looking out -> letter for kin, shipwreck map.
+31. **Smith (weaponsmith): bring iron for the guard's blades** -> guards armed (gear tier).
+32. **Smith: relight the cold forge** (coal, a lit blast furnace) -> tools for the town, prosperity.
+33. **Smith: find the master's hammer** in the ruined forge of the old town -> smith reaches master tier sooner.
+34. **Smith: deliver a horseshoe order to the castle stable** -> the castle's standing.
+35. **Armorer: bring a diamond for the lord's helm** -> the lord's favour.
+36. **Armorer: test the new mail** (let a guard hit you in it while the armorer watches) -> better guards' armour.
+37. **Toolsmith: bring flint and a ruined pick** (teaching scene) -> trade unlocked.
+38. **Fletcher: bring feathers after the chickens died** -> arrows for the watch.
+39. **Fletcher: bring yew from the old grove** (a rare log in a far forest) -> longbows for levies.
+40. **Fletcher: practise at the butts** (targets in the yard): hit centre three times -> archer apprenticeship opens.
+41. **Weaver: find the pattern** (a banner in a ruined hall) -> new banner designs, heraldry.
+42. **Weaver: deliver the wedding cloth** to the bride's house -> a marriage happens.
+43. **Cartographer: map the unknown** (blank region on their wall map in an item frame) -> they sell explorer maps of it; your realm map grows.
+44. **Cartographer: bring back a map from a shipwreck** -> sea charts trade.
+45. **Cartographer: carry survey stakes** (place fences at marked points) for a new road -> road built by folk.
+46. **Scribe / librarian: return the overdue book** (a borrowed book found in a ruin with the library's mark) -> standing, a rare book trade.
+47. **Librarian: fill the empty shelves** (bring any 10 books) -> enchanting books get better.
+48. **Librarian: translate a tablet** (bring one with its twin from another place) -> a secret.
+49. **Cleric: bring holy water** from a blessed spring -> splash potions of healing in the town.
+50. **Cleric: consecrate the graveyard** (candles on every grave at night) -> no undead rise there.
+51. **Cleric: bring rotten flesh for the sick** (they study it) -> undead cure trade.
+52. **Butcher: build the smokehouse** (a smoker room) -> preserved food for winter.
+53. **Butcher: bring a boar from the Ember** -> exotic meat, the feast.
+54. **Leatherworker: bring rabbit hides** -> bundles, saddles.
+55. **Leatherworker: make a saddle for the courier's horse** -> the mail runs.
+56. **Mason: quarry stone for the new tower** (folk stacking stone, a half-built wall) -> the tower goes up.
+57. **Mason: bring a carved stone from the colossus** -> statues for the square.
+58. **Baker: fix the mill** (stopped sails, cloth missing) -> flour, bread, prosperity.
+59. **Baker: bring sugar and eggs for the festival cake** -> the festival.
+60. **Miller: clear the mill race** (blocked by a fallen tree) -> watermill turns.
+61. **Brewer: bring hops** (a vine from a far valley) -> ale, tavern trade.
+62. **Brewer: taste-test** (drink 3 brews and give back the best: the one with a good word on it) -> brewer improves.
+63. **Herbalist: forage the moon flowers** that only bloom at night -> potions.
+64. **Herbalist: plant a herb garden** like the one in the hermit's hut -> remedies.
+65. **Apothecary: find the plague doctor's notes** -> cure for the grey cough.
+66. **Glassblower: bring sand from the black beach** -> dark glass for the cathedral.
+67. **Jeweller: cut a gem for a betrothal** -> marriage.
+68. **Jeweller: identify a ring** you found (they hand it back with a nod at a house) -> heirloom chain.
+69. **Potter: bring sherds** to rebuild an old pot -> decorated pots, a mural.
+70. **Cooper: bring oak for barrels before the harvest** -> storage, brewing.
+71. **Carpenter: build the new market stalls** -> market grows.
+72. **Dyer: bring rare dyes** (lapis, cocoa, squid ink) -> heraldry, banners for your army.
+73. **Tanner: drive off the smell complaint** (move the tannery downwind: neighbours hold their noses) -> peace between neighbours.
+74. **Alchemist: bring a ghast tear** (an Ember wraith's tear) -> regeneration potions.
+75. **Stablemaster: break a wild horse** -> horses for couriers and cavalry.
+76. **Beekeeper: move a wild hive into the orchard** (campfire under it) -> honey, pollination.
+77. **Woodcutter: replant the cut forest** (stumps everywhere, woodcutter sad) -> wood keeps flowing.
+78. **Miner: rescue miners after a cave-in** (knocking under the headframe) -> miners, ore supply.
+79. **Gravedigger: dig for the lost family plot** -> an heirloom.
+80. **Night watchman: carry his lantern route** when he is sick -> safety, his gratitude.
+81. **Courier: carry the letter** a folk holds out with a nod to the road -> standing in both towns, the mail network.
+
+#### 3.3 The market
+82. **Sell on market day** (every third day the square fills) -> emeralds, prosperity.
+83. **Corner a good**: buy all the bread before a famine; folk notice -> profit, but standing falls.
+84. **Supply a bare stall** (counter shows the stock: empty) -> prices fall, standing.
+85. **Catch the pickpocket** (your emeralds go missing in the crowd; a running child) -> standing, the thief's apprenticeship.
+86. **Weigh-house cheat**: the scale reads wrong (a merchant pays less) -> expose with a written book of the true weights -> fair prices.
+87. **Bring exotic goods** (Ember gold, cave fish, void fruit) -> new stall type.
+88. **Haggle**: refuse an offer twice and the price drops (or the trader turns away) -> cheaper trades.
+89. **Buy a stall yourself** (pay emeralds to a stall owner; place your own chest on it) -> your goods sold while you are away.
+90. **Hire a merchant** to carry your goods to the next town -> caravans in your name.
+91. **Break the price ring** (three merchants meet at night in the tavern back room) -> fair prices, guild anger.
+92. **Bring a new coin**: mint emerald-and-gold coins once you have a mint law -> trade grows across the realm.
+93. **Stop the fake relic seller** (sells "Pilgrim's Ash" that does nothing) -> grace, standing.
+94. **Feed the beggars at the market's edge** -> grace, some become workers.
+
+#### 3.4 School and children
+95. **Build the schoolhouse** (children wander idle, chasing chickens) -> children learn, adult trades start higher.
+96. **Bring books to the teacher** -> better school.
+97. **Find the lost child** (a mother calls at the edge of the forest at dusk) -> standing, the child's gift.
+98. **Teach a child** a trade by working beside them at a station -> a new crafter later.
+99. **Stop the bullies** (children push one child into the mud) -> the bullied one becomes loyal (a future scout).
+100. **Play hide and seek** (children hide; find them all) -> joy, the town's happiness.
+101. **Carve the toy** (a wooden sword for a child who watches the guards) -> a future guard.
+102. **Take children to see the beacon** (they follow you) -> they grow up as light-folk (more loyal to your laws).
+103. **Find the orphan a home** (a child sleeping alone in the barn) -> a family adopts; population.
+104. **Bring the teacher a globe** (a cartography item) -> children become explorers and scouts.
+
+#### 3.5 Temple, chapel, cathedral
+105. **Relight the altar** (candles out, the cleric kneeling) -> grace.
+106. **Bring a relic for the reliquary** -> the temple's rite.
+107. **Ring the bells for the dead** after a battle -> the dead stay down, morale.
+108. **Restore the rose window** (stained glass by the old pattern) -> the cathedral sings (harmony starts from it).
+109. **Protect the pilgrims** on the road to the shrine -> pilgrims, grace.
+110. **Expose the false priest** (who serves the Hunger: skulls in his cellar) -> the temple cleansed.
+111. **Hold a funeral** (a coffin in the chapel; you carry it with others to the grave) -> grace.
+112. **Hold a wedding** (two folk at the altar waiting for a witness) -> family, population.
+113. **Consecrate a new temple** you built (relic + bell + candles + book) -> a holy place for the field.
+114. **Bring a saint's bones home** from a far ossuary -> pilgrimages, temple power.
+115. **Confess** (place a cursed item on the altar; it is purified) -> shadow off you.
+116. **Light the vigil** all night during a blood moon -> the town is not attacked.
+
+#### 3.6 Smithy and forge (beyond the professions)
+117. **Forge your sigil ring** at the smithing table (diamond + gold) -> the sigil (see 4.2).
+118. **Commission a named blade** (the smith marks it with your sigil) -> unique weapon with your name.
+119. **Melt cursed iron** (lava + a holy smith) -> cleansed iron.
+120. **Arm the levy** (100 iron swords for the muster) -> army.
+121. **Hold the forge-off** (two smiths compete; you judge by trying both blades) -> the winner becomes master.
+122. **Recover embersteel** from Orlhame's forges -> the best tier.
+123. **Mend the town gate's hinges** -> defence.
+124. **Make horseshoes for the cavalry** -> horses move faster on roads.
+
+#### 3.7 Harbour and docks
+125. **Repair the pier** -> boats return, fish.
+126. **Build a boat for the fisher's son** -> new fisher.
+127. **Light the lighthouse** -> ships come, trade by sea.
+128. **Drive off sea raiders** (sails on the horizon at dawn) -> safety.
+129. **Dive for the cargo** of a sunk barge -> goods.
+130. **Escort the merchant ship** along the coast -> sea route opens.
+131. **Find the drowned bell** (rings under the water at night) -> the harbour's luck.
+132. **Trade with the Tide Court divers** (pearls for bread) -> pearls for jewellers.
+133. **Clear the drowned from the harbour** -> safe at night.
+134. **Map the reef** (the cartographer points at a blank sea) -> safer sea routes.
+135. **Bring back the lost fishing fleet** (boats tied empty at a far island) -> fishers return.
+136. **Catch the great fish** (fishers tell of it with arms wide; rare catch at the harbour at night) -> the feast, fame.
+
+#### 3.8 Tavern and inn
+137. **Listen**: folk murmur and lean together at a table, glancing at the door -> stand near a while; a rumour becomes a mark on your map.
+138. **Buy a round** (put ale on the table) -> folk tell you more; standing.
+139. **Arm-wrestle** (hold use on a folk at the table) -> a strength reputation.
+140. **Win at dice** (a mini-game with a seeded roll and your luck from souls) -> emeralds, a map stake.
+141. **Throw out the drunk raider** -> standing, an omen avoided.
+142. **Hire mercenaries** (sellswords in the corner, swords on the table) -> army.
+143. **Take a room** (sleep and wake with full rest bonus) -> no phantoms, gossip.
+144. **Hear the bard's song** (a note-block tune) -> learn a carved-tune key.
+145. **Meet the stranger in the hood** (always at the last table) -> a secret mission letter.
+146. **Supply the kitchen** (empty pot hanging) -> food in the inn, travellers stay.
+147. **Stop the brawl** -> the innkeeper's thanks, free rooms.
+148. **Fund a new inn on the road** -> caravans rest; trade faster.
+
+#### 3.9 Guard, watch and walls
+149. **Stand a night watch** on the wall -> the town's safety need filled, guard standing.
+150. **Train the militia** (spar with guards at the yard) -> better guards.
+151. **Hunt the night prowler** (footprints in snow, a missing sheep) -> safety.
+152. **Catch the thief** who broke into the store chest -> justice, stock returned.
+153. **Lead a patrol** (guards follow your horn) -> roads safer.
+154. **Repair the watchtower beacon** (a fire on the tower top) -> warning chain to the next town.
+155. **Build a gatehouse** -> defence.
+156. **Bring a bellward golem** (iron + pumpkin) to a town without one -> defence.
+157. **Find the traitor guard** who opens the gate at night -> raid prevented.
+158. **Clear the bandit cave** that the guards point to -> roads, loot.
+159. **Escort prisoners** to the castle dungeon -> law and order.
+160. **Train a guard dog** (tame wolf given to a guard) -> better watch.
+
+#### 3.10 Mayor, town hall, lord and court
+161. **Present yourself** at the town hall (the mayor looks you up and down) -> a first standing.
+162. **Bring the mayor's seal back** from the bandits -> the mayor's trust.
+163. **Settle a land dispute** (two folk at the fence; you place the fence where you judge) -> one gains, one sulks; standing.
+164. **Collect the overdue tax** (the mayor hands you an empty bag) -> the town treasury, a choice to be lenient.
+165. **Petition the lord** for the town (carry its letter to the castle) -> the lord's aid.
+166. **Win a tournament** at the castle (mounted lance on a fence ring) -> fame, title.
+167. **Become the town's champion** (take the duel for them) -> standing, defence.
+168. **Be granted a title** (a banner given to you: knight, then lord) -> laws carry more weight there.
+169. **Expose the corrupt mayor** (his chest full of the town's emeralds) -> a new mayor, loyalty to you.
+170. **Hold court** yourself once you rule (folk come in a line) -> judgments as written books.
+171. **Plan the town's growth** (place plot stakes; folk build there) -> directed growth.
+172. **Appoint a reeve** (give a folk your banner) -> the town runs your orders while away.
+173. **Host the envoy** from another kingdom (seat them at a table with food) -> alliance.
+174. **Marry into the lord's house** -> two realms joined.
+
+#### 3.11 Villagers: requests, favours, families, feuds
+175. **The held-up item**: a folk holds an item up to you -> bring more of it; standing.
+176. **The shake of the head**: a folk refuses to trade (you have hurt someone) -> make amends with a gift.
+177. **The beckon**: a folk walks a few steps, looks back, waits -> follow to something (a body, a hole, a gift).
+178. **The pointing**: a folk points at the horizon -> something coming; prepare.
+179. **Return a lost pet** (cat with a collar colour matching a house banner) -> standing.
+180. **Find a lost ring** at the well -> standing.
+181. **Fetch medicine** for a sick child (folk lying in bed in the day) -> life, standing.
+182. **Carry a love letter** (blushing folk hands a book, nods at another house) -> marriage.
+183. **Answer the love letter** (the other reads, hands one back) -> wedding.
+184. **Build a house for newlyweds** (two folk without a bed together) -> family, babies.
+185. **Bring a cradle** (a bed for the baby) -> population.
+186. **Name a baby** (a sign by the cradle) -> the child bears that name forever; standing.
+187. **Godparent**: the child follows you now and then and gives you gifts as it grows -> a loyal adult.
+188. **Train an apprentice** (a young folk shadows you at a station) -> a new crafter.
+189. **Take an apprenticeship yourself** (work 3 days at a master's station) -> learn a master trade (unique crafts).
+190. **End a feud**: two families who will not stand near each other (they turn away) -> bring both to the tavern with ale.
+191. **Take a side** in a feud -> one family loyal, the other leaves the town.
+192. **Stop the duel** at dawn on the green -> lives saved.
+193. **Find the runaway** (an empty bed, a note on the pillow) -> the youth found in the next town; maybe bring them home, maybe not.
+194. **Keep a secret** (you saw a folk burying something) -> later they repay you.
+195. **Tell a secret** (give the buried thing to the mayor) -> justice, the folk hates you.
+196. **Deliver a parcel** (bundle handed with a pointed direction) -> both towns' standing.
+197. **Escort the old woman** to her sister in the next village -> roads used, family reunited.
+198. **Escort the trader** through the dark forest -> trade route opens.
+199. **Bring a widow her husband's tag** found in a battlefield -> grace, standing.
+200. **Grant a dying wish** (an old folk in bed holding a map) -> a treasure.
+201. **Return the family portrait** (a painting from a ruined manor) -> heirloom chain.
+202. **Hire a folk** as your personal helper (pay emeralds; they follow) -> farmhand, hauler.
+203. **Hire a cook** for your home -> food made while away.
+204. **Hire a builder** to build your planned house from a structure plan (book of blocks) -> builds while you explore.
+205. **Settle a debt** (a folk owes another; both stare at a chest) -> pay it, gain both.
+206. **Find the murderer** (a body, three suspects, clues in their chests) -> justice, standing.
+207. **Witness a crime** (you see a theft; the thief sees you) -> report or blackmail.
+208. **Catch the arsonist** (burned barn, ash footprints) -> justice.
+209. **Free a wrongly jailed folk** (prisoner shaking bars, his family outside) -> loyalty.
+210. **Rumour: the haunted mill** (folk avoid it at night) -> clear the ghost, mill runs.
+211. **Rumour: gold in the hills** -> a real seam or a trap.
+212. **Rumour: the lord is dying** -> succession crisis; you can choose the heir.
+213. **Rumour: a dragon was seen** -> a real raid or a distant boss call.
+214. **Rumour: a child with the light** (a folk born glowing) -> a future wizard.
+215. **Give a gift on a folk's day** (each folk has a day; they wear a flower) -> standing.
+216. **Dance at the wedding** (jump with the folk in rhythm) -> joy.
+217. **Bring flowers to a grave** a folk visits every evening -> standing, the folk opens up.
+218. **Comfort the mourner** (stand by them at the grave a while) -> their work resumes.
+219. **Help the old folk move** (their house too far from the well) -> carry their chest.
+220. **Find a husband / wife for the lonely smith** (bring a folk from another town) -> marriage, population.
+
+#### 3.12 Festivals and the calendar of a town
+221. **Harvest festival**: the square full of hay bales -> bring the biggest pumpkin; prize, standing.
+222. **Midwinter fires**: bonfires on hills at the longest night -> light all of them; grace, no raids that night.
+223. **Spring sowing**: the first seed planted by the most honoured person (you, if they wait for you) -> yield.
+224. **Feast of the founding** (the town's age: a cake on the hall table) -> food, joy.
+225. **Bell day**: every bell in the realm rung at noon -> a test of your realm's reach; standing everywhere.
+226. **Lamp night**: lanterns floated on the river (lit lanterns on boats) -> grace, harmony grows.
+227. **Market fair** (a large fair, every 7 days in cities) -> traders from far, rare goods.
+228. **Tournament week** at the castle -> jousts, archery, swordplay prizes.
+229. **The dead's night**: candles on graves, no lights in windows -> the dead walk but peaceful if graves lit.
+230. **Remembrance of the Sundering**: folk stand silent at the old ruin -> lore, grace.
+
+#### 3.13 The kingdom
+231. **Found your realm**: the first woken town's bell answers yours across the valley -> realm, arc light.
+232. **Send your first order**: a town's builder stands idle by a stack of stone and looks at you. Write "wall" in a book and quill and hand it over -> the town builds it.
+233. **Write your first law**: a mayor sets a blank book on the hall lectern and steps back. Bind a book to your empowered sigil -> the law enchants the town.
+234. **Deliver a law in person**: the lectern is empty and folk gather at the hall when you arrive -> obedience, power back.
+235. **Send a law by mailman**: a far town's letter asks for order (a book sealed with its banner colour) -> the law arrives days later, weaker if your power is low.
+236. **Revoke a law**: folk grumble at the lectern and leave work early (the law is resented) -> take the book back; standing recovers.
+237. **Hold a census**: the scribe holds out a blank book at the hall -> walk the town; the scribe writes a book of names (a list of your people).
+238. **Build a road**: a trodden path between two of your towns fades into mud and carts stick -> gravel or stone road; caravans flow.
+239. **Build a caravan station**: horses tied at a crossroads with nowhere to stable -> stables + chests; caravans run.
+240. **Guard a caravan**: a merchant waits at the town gate and will not leave alone -> escort; trade grows.
+241. **Set a caravan route**: caravans take the long road round a ridge -> place banners on a new line; they follow it.
+242. **Open a mail route**: letters pile in the scribe's chest -> a mailbox (barrel with your banner) at each hall; letters flow.
+243. **Hire a scout**: a restless youth by the gate watches the hills -> give a map and compass; he returns with a filled map.
+244. **Read a scout's report**: the scout hands you a map with dark marks -> raider camps on your war table.
+245. **Raise a levy**: the guard captain beats a drum in the square -> your written order + a horn; folk come with spears.
+246. **Set taxes**: your treasury chest is empty while towns grow fat -> law: one in ten of each harvest to your chest.
+247. **Lower taxes**: a town's market goes bare and folk leave on the road -> a lighter law; it grows again.
+248. **Build realm granaries**: last winter's famine graves by the chapel -> granaries; famine protection.
+249. **Answer a famine**: a letter with an empty bowl drawn in it -> food carried; loyalty.
+250. **Answer a plague**: doors nailed, grey rings painted -> cure and a quarantine law.
+251. **Build a border fort**: raids keep coming from one valley -> fort; the edge holds.
+252. **Place boundary stones**: neighbours' banners creep onto your land -> stone posts with your banner; claimed land on the map.
+253. **Judge two towns' quarrel**: both mayors send letters about the same meadow -> one law for both.
+254. **Grant a charter**: a village with a full market but no fair -> a charter law; market rights, prosperity.
+255. **Make a capital**: your largest city's folk set a chair in the hall facing the door -> your throne; laws reach further.
+256. **Appoint a governor**: a far town obeys slowly -> give a folk your banner; orders run while you are away.
+257. **Build an embassy**: a foreign kingdom's envoy waits at your gate every market day -> a house in their city; alliance, news.
+258. **Receive tribute**: emeralds and gifts left at your gate overnight with a banner -> treasury, and a kingdom that looks to you.
+259. **Answer a plea**: a wax-sealed letter from a far kingdom with a black banner drawn in it -> war or aid.
+260. **Hold a council**: governors arrive when you ring the capital's bell three times -> the state of the realm on the war table.
+261. **Build a war table**: scout maps pile up unread -> a map on a table with banners; see and order armies.
+262. **Plan a new city**: crowded towns send their young out with bundles -> stakes on a plain and a charter; folk come and build.
+263. **Mint coins**: traders weigh gold on scales and argue -> mint law + gold + mint building; trade speeds up.
+264. **Dig a canal**: inland towns rot their fish before market -> a canal; boats carry goods inland.
+265. **Pardon a criminal**: a family kneels outside the jail -> standing with them, risk of reoffence.
+
+#### 3.14 War
+266. **Read the omen**: a black banner on a hill, crows over the fields, a dead well -> a raid is coming; prepare.
+267. **Scout a raider camp**: smoke on the horizon at dawn -> crouch close and count; a map mark.
+268. **Steal their banner**: the banner on the captain's tent -> raid called off, omen lifted (classic).
+269. **Break an empire's heart**: violet light pulsing from a seat's inner court -> empire set back.
+270. **Defend a town in a raid**: the bell rings without stop, folk run inside -> standing, loot.
+271. **Lift a siege**: a castle ringed by siege camps, fire arrows at night -> the castle joins you.
+272. **Retake an occupied castle**: dark banners on a castle of your realm's old line -> a seat, the region.
+273. **Build siege engines**: an enemy wall your army cannot climb -> TNT carts, a ram of logs on a minecart.
+274. **Rescue prisoners**: cages in a raider camp with folk in them, a mother at your gate -> survivors, loyalty.
+275. **Kill a warlord's lieutenant**: a captain with a named banner leads every raid on one road -> the warlord weaker.
+276. **Duel the warlord**: he plants his blade at the stone between the armies -> his army breaks.
+277. **Turn a lieutenant**: a captain at low health drops his weapon -> spare him and give gold; a spy in their camp.
+278. **Burn a supply depot**: carts of grain roll toward an enemy camp -> their army starves.
+279. **Poison their wells**: the enemy drinks from one spring -> they weaken; you darken (shadow).
+280. **Ambush a column**: banners pass at the same hour each day on one road -> loot, fewer raiders.
+281. **Rally the fleeing**: your soldiers run past you -> blow your horn; they turn back.
+282. **Build a fortified line**: the enemy crosses one river at three fords -> walls and towers; the front holds.
+283. **Train cavalry**: raiders outrun your foot soldiers -> horses + horse armour + stables.
+284. **Train archers**: raiders hit from the hills -> butts and bows; ranged troops.
+285. **Train wizards**: an evil host your steel cannot touch (wraiths) -> wizard towers (4.13).
+286. **Carry the wounded**: soldiers lying in the field after a battle -> to the chapel; they recover.
+287. **Bury your dead**: your fallen in rows -> morale, no risen dead.
+288. **Negotiate a truce**: a white banner at the stone -> time to grow.
+289. **Break a truce**: the enemy camp sleeps -> fast gains, shadow.
+290. **Hold a captured outpost until dawn**: the enemy counterattacks at night -> it becomes your fort.
+
+#### 3.15 Magic: rituals, light, beacons, sigils
+291. **Make your sigil**: the first law book waits and the mayor looks at your empty hand -> diamonds + gold at the crafting table.
+292. **Empower your sigil**: the sigil sits dull; the enchanting table's runes reach for it -> XP and power; authority.
+293. **Bind a sigil to a law**: a law book and a sigil in the crafting grid -> one law.
+294. **Renew a fading law**: the book's glint fades and folk drift from it -> rebind a fresh sigil.
+295. **Find a Lamp site**: a choir in the far distance, louder as you face it -> a beacon place.
+296. **Gather a Lamp's nine shards**: a shard hums when another of its Lamp is near -> relight it.
+297. **Build the beacon pyramid**: a cracked pyramid of the old Lamp under moss -> gold, emerald, diamond, netherite blocks.
+298. **Hold the beacon while it wakes**: the sky darkens and the dead come for a night -> lit; evil banished from its region.
+299. **Light the tenth beacon**: all nine Lamps lit; a beam rises where the Dawn Heart hung -> the win.
+300. **Perform the Rite of Dawn**: withered land around a shrine, its bowl empty -> candles in a ring + golden apple at sunrise; blight cleansed in a wide ring.
+301. **Bless a well**: folk sicken at one well -> holy water poured in; health.
+302. **Ward a house**: a family's door scratched every night -> a relic over the door.
+303. **Consecrate weapons**: your blades go dull on the risen -> on the altar at night; more against undead.
+304. **Free caged souls**: wails from a cage at an evil shrine -> power, grace.
+305. **Read the stars**: a broken telescope on a Keeper tower -> glass and gold; it shows the next Lamp site.
+306. **Call the light down**: a lens mount on a tower top, aimed at an evil camp -> burns evil near at noon.
+307. **Learn a spell**: a Keeper tablet glows faintly in your hand -> a wizard's spell for your army.
+308. **Teach a wizard**: a child with the light watches you enchant -> work beside them at the table; a wizard.
+309. **Brew the Elixir of Dawn**: blight your bone meal cannot heal -> cleansing.
+310. **Bind the Twin**: gold that sweats light in the Ember -> embersteel, the Triad Star.
+311. **Silence a black spire**: its bell tolls at night and folk sleep badly -> a holy bell in its throat; evil wanes.
+312. **Make a holy map**: a map dipped in holy water -> evil places drawn dark.
+313. **Hear the beacon's harmony**: a beacon you lit sings at night -> stand in it; power grows.
+314. **Resist the whisper**: a cursed thing in your pack hums and offers -> drop it for grace, keep it for strength and shadow.
+315. **Build a sanctum at home**: your power stalls, the motes in your hall are few -> bookshelves, enchanting table, relics, beacon; the home field peaks.
+
+#### 3.16 The Deep
+316. **Find the way down**: a church crypt whose stairs go on, cold air from below -> the Deep opens.
+317. **Make the first descent**: torches gutter in a wind from below -> rope ladders, torches, food; the first Deep city.
+318. **Mark your way**: you came back up by a different shaft -> torches on the right wall, signs; safe return.
+319. **Trade with a Deep city**: lights below, a market's murmur -> gold for soul silt, lichen bread, black iron.
+320. **Learn their tongue**: glyph charts on their library walls -> better trades, you understand their talk.
+321. **Spy in a Deep tavern**: their soldiers drinking before a march -> warning for the surface towns.
+322. **Sabotage a Deep forge**: the forge glows all night making blades -> break the bellows; fewer weapons.
+323. **Free the slaves**: surface folk in pens, a surface child's toy on the floor -> survivors, the city's anger.
+324. **Crown a rival**: a prince in chains in the palace cells -> kill the ruler, free the prince; a friendly city.
+325. **Blight their fungus farms**: a city's beds feed an army -> it starves.
+326. **Buy the next level's map**: a Deep cartographer's stall -> deeper.
+327. **Find the Pale City**: the dead walk in lines downward -> lore, Lamp shards.
+328. **Close a tunnel**: a cellar in a surface town opens into the Deep -> rubble + a holy stone; the town safe.
+329. **Hold a Deep checkpoint**: a gate between levels where hosts pass -> you control what rises.
+330. **Rescue a lost explorer**: their signs and torches end at a shaft -> a survivor, their maps.
+331. **Find the Deep's market day**: drums from many levels at once -> rare goods.
+332. **Steal the Deep's ledger**: a guarded book on a lectern in their counting house -> learn their spies in your towns.
+333. **Keep a Deep stall**: a free counter in their market -> profit, shadow.
+334. **Bring a shard up**: a Lamp shard hums below the third level -> the Lamp.
+335. **Survive the Deep's night**: their bells ring all together and the streets empty -> hide or fight.
+336. **Follow the black river**: a dark stream flows through a wall -> a hidden city.
+337. **Map a maze level**: your soldiers get lost below -> safe paths for your armies.
+338. **Seal a descent**: evil keeps rising from one shaft -> a beacon at its top.
+339. **Turn a Deep guard**: a guard who will not look at you takes gold -> doors open.
+340. **Steal a brood sac**: a pulsing sac in a nest -> a tamed Deep creature.
+
+#### 3.17 Nature: taming, breeding, farming, fishing, hunting, foraging
+341. **Tame a wolf**: a wolf follows you at a distance after you kill a skeleton -> bones; a pet, a guard dog.
+342. **Breed fast horses**: the courier's horse is slow and the mail late -> golden carrots; couriers and cavalry.
+343. **Breed every wool colour**: the weaver's want wall shows a colour no sheep has -> dyes, banners.
+344. **Breed a rare pet trait**: a pet's offspring shows a new marking -> unique companion (`pets/genome.js`).
+345. **Raise a hawk**: a nest on a cliff, a fledgling's cry -> a scout bird that circles over mobs.
+346. **Tame a snow-cat**: paw prints round your camp at night -> a night companion.
+347. **Plant an orchard**: the baker has no fruit for pies -> fruit, bees.
+348. **Grow giant pumpkins**: the harvest festival's empty prize table -> prize.
+349. **Sow the ancient wheat**: seeds from a sealed granary -> better bread.
+350. **Fish at dawn in open water**: mist on the lake, fish rising -> treasure, XP.
+351. **Fish in the rain**: rain on the river -> bites twice as fast.
+352. **Fill the fisher's wall**: item frames on the fisher's wall, some empty -> the fisher's master trade.
+353. **Fish up a bottle**: a bottle with paper in it -> a map, a lost person.
+354. **Hunt the white stag**: seen at the forest edge at dusk, gone when you near -> its antler for a relic.
+355. **Hunt the old boar**: torn fences, rooted fields -> a feast.
+356. **Track a wounded beast**: blood drops on snow -> herds safe.
+357. **Forage night mushrooms**: glowing caps at the forest edge after dark -> stews, potions.
+358. **Pick summer berries**: bushes heavy with fruit, birds at them -> jam, pies.
+359. **Smoke a hive**: a wild hive buzzing in an oak -> campfire below; honey.
+360. **Plant a town forest**: stumps all round a town -> wood.
+361. **Breed bees**: crops flower but bear little -> more honey, better crops.
+362. **Bring a lost herd home**: bells heard in the hills -> herds.
+363. **Save a stranded whale**: a whale in the shallows, gulls over it -> the Tide Court's favour.
+364. **Feed birds in winter**: birds on bare branches by your home -> flocks return in spring.
+365. **Guard turtle nests**: eggs on the beach, zombies near at night -> scutes, turtle helmets.
+366. **Ride a tamed boar**: a boar sniffing at your ember fungus -> an Ember mount.
+367. **Grow kelp farms**: the coastal town eats only fish -> dried kelp.
+368. **Stock a fishpond**: the river fished empty -> buckets of fish; fish supply.
+369. **Hunt glow crawlers**: the Deep town's lamps are failing -> glow sacs, light.
+370. **Cure a sick cow**: a farmer sits by a cow lying down -> milk or a potion; standing.
+
+#### 3.18 Crafting and building
+371. **House a homeless family**: a family sleeping under a cart -> population.
+372. **Build a bridge**: folk wade a river with goods on their heads -> roads.
+373. **Build a monument**: an empty plinth in the square -> standing, pride.
+374. **Commission a statue**: the mason shows you a small carving -> monument.
+375. **Build a lighthouse**: a wreck on the rocks below a town -> sea trade.
+376. **Build a windmill**: the baker grinds by hand -> flour.
+377. **Raise a cathedral**: the chapel overflows on feast days -> grace, harmony.
+378. **Build a wizard tower**: a child with the light has nowhere to learn -> wizards.
+379. **Build your castle**: envoys have nowhere to wait -> your seat.
+380. **Wall a city**: raids come every week -> defence.
+381. **Build a library**: books stacked on the floor of the scribe's house -> better enchanting books.
+382. **Build a school**: children idle in the square -> better trades later.
+383. **Build a hospital**: sick folk in every house in a plague -> healing.
+384. **Build barracks**: soldiers sleep in barns -> army capacity.
+385. **Build a market hall**: stalls flooded in the rain -> trade.
+386. **Build a mint**: a mint law with no mint -> coins.
+387. **Restore a ruin to its old plan**: at dusk a pale outline of the old walls shows -> the ruin lives again.
+388. **Make a masterwork**: sparks and a chime at your strong home bench -> a unique thing with your mark.
+389. **Fill a craft order**: 20 lanterns in frames on the want wall -> emeralds, standing.
+390. **Craft an envoy's gift**: an envoy at your gate looks at your empty hands -> alliance.
+
+#### 3.19 Mysteries
+391. **The tower with no door**: a tall tower, no way in -> enter from a cave below; treasure, lore.
+392. **The acrostic book**: a book whose first letters spell a place -> treasure.
+393. **The note-block lock**: a tune carved in a wall above a sealed door -> play it on note blocks; it opens.
+394. **The mirror room**: a dark room with a reflection of lights in a pool -> place lights where the reflection shows them; vault opens.
+395. **The bell order**: graves with numbers by a belfry -> ring the bells in that order; the crypt opens.
+396. **The star door**: a carving of stars on a door -> opens on the night the sky matches.
+397. **The drowned library**: books under water in a sunk hall -> drain it with sponges; books, a secret.
+398. **The painting that moves**: a painting that sways in no wind -> break it; a passage.
+399. **The weeping statue**: weeping stone with a dark tear -> give it a flower; its gift.
+400. **The keyless chest**: locked, no key near; fish swim round it -> a key in a fish caught nearby.
+401. **The silent village**: meals on tables, no one there -> tracks to a cave.
+402. **The ghost at midnight**: a pale folk points at a grave -> bury the bones; its treasure.
+403. **The two halves**: half a tablet here, half in a city 3 km off -> secret.
+404. **The empty sea chart**: a chart to an island where there is sea -> sail out; the island is there.
+405. **The clock tower**: hands stopped; an hour carved below -> set them (redstone); a vault.
+406. **The maze garden**: a manor's hedge maze -> a chest at its heart.
+407. **The banner floor**: a floor of coloured stone and pressure plates -> step only on the house's banner colours.
+408. **The noon shadow**: a lone pillar in a field -> at noon its shadow points to a buried chest.
+409. **The empty frame**: an item frame over a sealed door, a faint outline of a sword -> place a sword; it opens.
+410. **The book of names**: a list of the dead, one name not crossed out -> find them alive.
+
+#### 3.20 Seasons and nights
+411. **Blood moon**: a red moon rises -> defend; rarer drops.
+412. **Hush night**: all sound stops -> things move silently; stay in or hunt.
+413. **Star fall**: streaks in the sky, a glow on a far hill -> star iron.
+414. **First snow**: animals shiver in the fields -> barns and hay; winter food.
+415. **Thaw**: rivers rise -> save the low fields.
+416. **Harvest moon**: a huge orange moon -> crops grow faster.
+417. **The grey fog**: grey mist rolls in from the old battlefield -> light the town or it declines.
+418. **Midsummer**: the harmony is loudest -> find Lamp sites.
+419. **Storm night**: lightning on copper rods -> charged copper, fire risk.
+420. **Eclipse**: the sun covered at noon -> the Shuttered Court's envoys come; trade or war.
+421. **The long night**: the moon hangs closer -> the evil pushes; hold the towns.
+422. **The dead walk**: graves broken open at dawn -> consecrate or fight.
+423. **Spring birth**: lambs and foals everywhere -> herds grow.
+424. **Autumn migration**: birds stream south -> they point to warm lands.
+425. **Aurora**: lights in the north sky -> a holy place lies there.
+
+#### 3.21 The other realms
+426. **Barter with the hagglers**: they stare at your gold -> Ember goods.
+427. **Free a Wailing child**: a cinder imp cries in a fortress cage -> give it gold; it becomes a haggler ally.
+428. **Find Orlhame's forges**: hammering heard in a basalt cliff -> embersteel.
+429. **Cross the Void**: drift wings on a void ship's prow -> void cities.
+430. **Read the Quiet One's letters**: letters in a void city's study -> the other side of the story; a choice.
+
+### 4. New gameplay systems (unique to our version)
+
+1. **The want wall.** Every living town keeps a wall of item frames by its hall or well. Each frame shows something the town lacks, read straight from the economy's shortages (`villagers/economy.js`: bread, iron, wool, glass, torches), and a frame below it holds the emeralds it pays. Put the item in the frame and the emeralds drop. When the town has enough, the frame empties. Uses item frames, emeralds and a stone wall. Feeds prosperity, standing and growth, and turns the existing economy into hundreds of tasks without one line of text.
+2. **Gestures.** Folk talk with their bodies: holding an item up (want), pointing (look there), beckoning a few steps then waiting (follow), shaking the head (no), kneeling (thanks or mourning), turning away (you wronged them), bowing (respect, rank). Uses the existing gaze and calm-body code (`villagers/gaze.js`, `entities.js TURN`). Every task in section 3 starts with one of these, an object or a sound.
+3. **Letters and the mail.** Paper and written books are the game's quest log, but in the world: folk hand you letters, mailmen (villagers with a satchel and a horse) carry them between mailboxes (a barrel under your banner at each hall), and your replies carry orders. A letter is a book with a few words and maybe a drawn map; it sits in your chest, not a menu. Feeds the kingdom loop, and lets far towns ask you for help.
+4. **The sigil.** Diamonds + gold in a crafting table make a sigil. At the enchanting table you pour XP and power into it (the table's rune lines show how much it holds; no number). In the crafting grid, sigil + written book = a law. The law's authority is the sigil's power, and a town obeys if its standing for you is high enough. Leif's design, exactly as he gave it.
+5. **Laws as town enchantments.** A law book on a town hall lectern acts on the town like an enchantment on a sword: curfew (folk home at dusk, fewer night losses), levy (men drill at the barracks), market day (prices fall weekly), tithe (temple grace), sanctuary (no fighting inside), roads (folk build toward your banners), quarantine, mint, tax. The town map shows a faint glint. Laws fade with time and resistance; renew them with a fresh sigil. Obedience gives power back.
+6. **Standing you can see.** No reputation bar: folk bow, smile, give gifts, step aside, offer bread; or turn away and lock doors. Titles come as banners hung over your door (knight, lord, protector). Uses the existing gossip.
+7. **The harmony.** Holy places sing a far, spatial choir that swells when you face them and fades when you turn away (`audio/far.js`). Lamp sites sing loudest. Evil places have a counter-tone, a low drone. The harmony is the compass to the endgame.
+8. **Lamp shards and the ten beacons.** The Keepers' nine Lamps broke in the Sundering. Their shards lie in sanctums, colossi, god bones, drowned citadels and the Deep. A shard hums when another of its Lamp is near. Nine shards + a beacon core on a beacon pyramid relight a Lamp: a night-long siege as evil comes, then its region is cleansed for good (no blight, no raids born there). When all nine are lit, the tenth beacon rises where the Dawn Heart hung. Uses beacons, gold/emerald/diamond/netherite blocks.
+9. **The war table.** A cartography table with a map on it, and banners you place on the map, is the kingdom's control: it shows towns, roads, caravans, armies and threats your scouts saw; a banner placed on a spot is an order (march here, build here, guard here). Leif's "own scouts and maps and Minecraft-vanilla-like features to control huge kingdoms".
+10. **Caravans.** Horses or mules with chests, led by a folk, walk the roads between towns carrying what the economy moves. Raiders attack them; you can ride with them, or set their routes with banners. Uses horses, chests, roads.
+11. **Scouts.** Give a folk an empty map and a compass and it goes out; days later it returns with a filled map marked with what it saw (camps, ruins, Lamp sites). Sometimes a scout does not return, and its map turns up in a raider camp.
+12. **The army at scale.** Levies from towns, soldiers trained at barracks, archers at the butts, cavalry at stables and wizards at towers. Near you they are individuals; far away they are simulated as aggregated units in workers, so the million-wizard army is real numbers. Orders come by horn (rally), banner (go there) and war table.
+13. **Wizard towers.** Built by you; a child with the light, or an apprentice, works beside you at an enchanting table until it can enchant alone, then learns spells from Keeper tablets you bring (ward, light, heal, banish). Each tower trains a few at a time; a realm of towers trains many.
+14. **Families and generations.** Folk court, marry (a wedding at the chapel), have children, raise them at home and at school; children grow into trades with traits from parents and teachers. A town you invest in for generations grows better folk.
+15. **Apprenticeship.** Work at a master's station beside them over three days and you learn a master trade: unique recipes (Keeper glass, gilding, embersteel, lens-grinding).
+16. **Crime and justice.** Thefts from store chests, arson, murder, a traitor at the gate. Clues are real things: footprints in snow, a dropped item, a chest with stolen goods. A judgment is a written book on the hall lectern. Justice raises standing; corruption lowers it.
+17. **Festivals.** Each town keeps a calendar (harvest, midwinter fires, founding day, lamp night, the dead's night). Festivals bring crowds, shared tasks and gifts, and some protect the town (no raid on midwinter fires if all are lit).
+18. **The Deep's living cities.** Below bedrock, evil cities trade, scheme and raid up. You can trade, learn their tongue, spy in taverns, sabotage forges, free slaves, crown rivals, keep a stall. They answer your light by digging up into your towns.
+19. **Rumours.** Tavern murmurs and market talk become marks on your map (a skull over a hill, a coin over a cave) when you stand and listen. Some are true, some are traps.
+20. **Ghost scenes.** At dusk in the oldest places, pale figures act out a moment of the Sundering: a Keeper hides a shard, a king flees, a gate closes. Watch it to the end to see where something went.
+21. **Restoration.** Ruins show their old outline in pale light at dusk; rebuilding to that outline (the same blocks) brings the place back to life and lets folk move in.
+22. **Fishing as in Minecraft.** See below.
+
+**Fishing, made the same as Minecraft (Java)** (`src/fishing.js`):
+- Wait 5-30 s before a bite, minus 5 s per Lure level. Already in place.
+- Rain at open sky makes bites twice as fast, and a bobber with no sky view waits twice as long. To add.
+- Before the bite, a fish wake (bubbles and splash particles) runs toward the bobber from a random angle for 1-4 s. To add.
+- At the bite the bobber dips with a splash, and you have a 1-2 s window to reel in. Already in place.
+- Open water: treasure can only come from a 5x4x5 area of open water. Otherwise a treasure roll becomes fish or junk. To add.
+- Fish are 85% of catches: cod 60, salmon 25, pufferfish 13, tropical fish 2. Already in place under our names.
+- Junk is 10% and should use the vanilla list: lily pad, damaged leather boots, leather, bone, water bottle, string, damaged fishing rod, bowl, stick, ink sac, tripwire hook, rotten flesh, and bamboo in jungles. To change.
+- Treasure is 5%: bow, enchanted book, fishing rod, name tag, nautilus shell, saddle. The saddle is missing. Our tide scale can stay as an extra.
+- Each catch gives 1-6 XP. Already in place.
+- The rod can hook mobs and items and pull them in. Durability cost is 5 for a mob, 2 for ground and 1 for a catch. To add mobs and items.
+- Reeling in too early catches nothing. Already in place.
+
+### 5. Build order (most fun, cheapest, most connected first)
+
+1. **Fishing like Minecraft**: rain and sky timing, the approach wake, the open-water check, vanilla junk and treasure tables, hooking mobs. Small, self-contained, and Leif asked for it directly.
+2. **The want wall**: item frames, economy shortages and an emerald payout. It turns the existing economy into hundreds of tasks.
+3. **Gestures**: hold up, point, beckon, shake head, kneel, bow. These carry most tasks without text.
+4. **Heirlooms for living families**: identity already records maker and owner. Cheap and emotional, and it links ruins to towns.
+5. **Lost people in ruins**: knocking, and the cellar survivors that already exist. This links exploration to population.
+6. **Torn map quarters** joined at the cartography table: a chain of exploration.
+7. **The sigil and the first law**: diamond + gold, empower, bind, place on a lectern. The core of the endgame.
+8. **Letters and mailmen**: written books carried on the roads. They carry orders and requests.
+9. **The harmony** (`audio/far.js`): it guides you to holy places and beacon sites.
+10. **Lamp shards**: nine per Lamp, placed in existing sanctums, colossi and god bones. The long goal.
+11. **Tavern rumours that become map marks**: cheap, and it ties towns to places.
+12. **Festivals**: a calendar and one shared task each. They bring life to towns.
+13. **Teaching scenes that unlock recipes** (copy the still life): turns `teach.js` into a reason to explore.
+14. **Caravans with chests on the roads** (the roads already exist): the kingdom's economy made visible.
+15. **The Deep's first trading city** (plan3d living sites and their offers): the first window into The Deep.
 
 ## World (lore)
 
