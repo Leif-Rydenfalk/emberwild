@@ -228,7 +228,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 8, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 9, CACHE_CAP = 1400;      // 9: block colours averaged in linear light (lod/blockcolors.js); tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);

@@ -75,7 +75,8 @@ test('spawn tables: gel cubes follow the moon in the swamp and slime chunks belo
 
 test('spawn tables: ember realm and structures', () => {
   const E = own(SPAWNS.ember);
-  assert.equal(pickSpawn(E.lava, { cat: 'lava', dark: true }, Math.random).type, 'ash_strider');
+  // lava rows are per Ember biome now (terrain/biomes.js EMBER_SPAWN_ROWS, added rows): striders walk the lava of the ash vale
+  assert.equal(pickSpawn(SPAWNS.ember.lava, { cat: 'lava', dark: true, biome: 'ash_vale' }, Math.random).type, 'ash_strider');
   const bastion = tally(E.monster, { cat: 'monster', dark: true, solid: true, structure: 'bastion' }, 3000);
   const open = tally(E.monster, { cat: 'monster', dark: true, solid: true }, 3000);
   assert.ok(bastion.ember_haggler > 4 * (open.ember_haggler || 1));

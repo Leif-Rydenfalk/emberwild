@@ -55,6 +55,7 @@ import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobi
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/forgesys.js';       // great furnaces: every kiln's tick, forge structures, empowered metal (src/magic/forge.js)
+import './works/index.js';          // powered builds and machinery: one surroundings model for every station, the brewing hall, the mill, the Book of Works (src/works)
 import './magic/aura.js';            // home aura: area fields from what is built and grown (enchanting, whispers, spawns, life, the Athanor)
 import { playerArm } from './mobs/art/index.js';         // mob art: painted atlas skins, variants, animation for every mob model (after all mob packages); the player's first-person arm
 import { FirstPersonHand, itemKind, fpDepth } from './fphand.js';   // the classic first-person arm and held item (the classic matrix stack)

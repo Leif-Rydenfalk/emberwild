@@ -323,7 +323,7 @@ const SPR_DUST = 7;   // particles.js SPR.DUST (kept as a number: this module st
 function showFx(game, b) {
   const ps = game.particles, A = game.audio;
   for (const f of b.fx) {
-    if (f.k === 'wake') ps?.emit?.({ x: f.x, y: f.y + 0.02, z: f.z, litY: f.y + 0.5, vx: f.vx, vy: 0, vz: f.vz, c: 0xe8f0f8, life: 8 / (Math.random() * 0.8 + 0.2) / 20, size: 0.055, spr: SPR_DUST, grav: 0, drag: 0.4 });
+    if (f.k === 'wake') ps?.emit?.({ x: f.x, y: f.y + 0.02, z: f.z, litY: f.y + 0.5, vx: f.vx, vy: 0, vz: f.vz, c: 0xe8f0f8, life: 8 / (Math.random() * 0.8 + 0.2) / 20, size: 0.08, spr: SPR_DUST, grav: 0, drag: 0.4 });
     else if (f.k === 'bubble') ps?.bubble?.(f.x, f.y, f.z, 0.03, 0.5);
     else if (f.k === 'splash') { for (let i = 0; i < f.n; i++) ps?.waterPip?.(f.x + (Math.random() - 0.5) * 0.2, f.y - 0.12, f.z + (Math.random() - 0.5) * 0.2); }
     else if (f.k === 'land') { ps?.waterSplash?.(f.x, f.y - 0.12, f.z, Math.min(0.4, 0.1 + f.speed), null, { r: 0.12 }); A?.sfx?.('splash', { pos: { x: f.x, y: f.y, z: f.z }, size: 0.3 }); }

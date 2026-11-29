@@ -9,6 +9,7 @@ import { SMELT, FUEL, smeltSource } from '../recipes.js';
 import { topEss } from './essence.js';
 import { placeAt } from './polarity.js';
 import * as FG from './forge.js';
+import { PLANS } from '../works/book.js';
 
 const cache = new FG.ForgeCache();
 export const forgeCache = () => cache;
@@ -42,13 +43,13 @@ const ticker = (station, off, on) => (game, be, x, y, z) => {
   const w = game.world, id = w.get(x, y, z);
   if (id !== B[off] && id !== B[on]) return;   // the block is gone (the entity waits for its break handler)
   const f = forgeAt(game, x, y, z);
-  if (f.tier) be.forge = { t: f.tier, nm: FG.forgeName(f), l: f.lean }; else delete be.forge;
+  if (f.tier) be.forge = { t: f.tier, nm: FG.forgeName(f), l: f.lean, S: f.S, m: f.meter, nx: f.next }; else delete be.forge;   // the screen's title and meter (src/works/ui.js)
   const r = CK.kilnTick(be, station, kilnOpts(f));
   if (r.done) game.events?.emit?.('smelt', r.done, r.n || 1);
   const lit = r.lit;
   if (lit && id === B[off]) w.set(x, y, z, B[on]);
   if (!lit && id === B[on]) w.set(x, y, z, B[off]);
-  if (lit && Math.random() < 0.1 + 0.08 * f.tier) game.particles?.spark?.(x + 0.5, y + 1, z + 0.5, f.tier >= 3 ? (f.lean <= -0.35 ? 0xc04aff : f.lean >= 0.35 ? 0xffe08a : 0xff7a20) : SPARK[station]);
+  if (lit && Math.random() < 0.1 + 0.35 * (f.S || 0)) game.particles?.spark?.(x + 0.5, y + 1, z + 0.5, f.tier >= 3 ? (f.lean <= -0.35 ? 0xc04aff : f.lean >= 0.35 ? 0xffe08a : 0xff7a20) : SPARK[station]);
 };
 BE_TICK.kiln = ticker('kiln', 'kiln', 'kiln_lit');
 if (B.blast_kiln !== undefined) BE_TICK.blast_kiln = ticker('blast', 'blast_kiln', 'blast_kiln_lit');
@@ -60,21 +61,8 @@ HOOKS.recipes.push(({ shaped }) => {
   shaped([' B ', 'BMB', ' B '], { B: B.bricks, M: B.magma_rock }, B.forge_bricks, 4, 'forge');
 });
 
-// for other builders: the forge at a spot, what a smith gives for a thing, the plan of a great furnace
-export const GREAT_FURNACE_PLAN = (tier = 3) => {
-  // [dx, dy, dz, block name] around a kiln at (0, 0, 0) facing +z: a shell of stone bricks with forge bricks inside,
-  // a lava channel round the kiln, a chimney, an anvil; tier 4 adds a lava moat and a second kiln
-  const out = [];
-  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) for (let dy = -1; dy <= 2; dy++) {
-    const edge = Math.max(Math.abs(dx), Math.abs(dz)) === 2;
-    if (dy === -1) out.push([dx, dy, dz, Math.max(Math.abs(dx), Math.abs(dz)) === 1 ? 'lava' : 'stone_bricks']);
-    else if (edge && !(dz === 2 && Math.abs(dx) <= 1 && dy <= 1)) out.push([dx, dy, dz, dy === 2 ? 'forge_bricks' : 'stone_bricks']);
-    else if (dy === 2) out.push([dx, dy, dz, 'stone_bricks']);
-  }
-  for (let dy = 3; dy <= 7; dy++) out.push([0, dy, -1, 'bricks']);
-  out.push([2, 0, 3, 'anvil']);
-  if (tier >= 4) { for (let d = -3; d <= 3; d++) for (const [a, b] of [[d, -3], [d, 3], [-3, d], [3, d]]) out.push([a, -1, b, 'lava']); out.push([1, 0, 1, 'kiln']); }
-  return out;
-};
+// for other builders: the forge at a spot, what a smith gives for a thing, an example build (src/works/book.js PLANS:
+// 1 hot kiln, 2 forge, 3 great furnace, 4 legend forge; any sensible build counts, these are only examples)
+export const GREAT_FURNACE_PLAN = (tier = 3) => PLANS.forge[Math.max(1, Math.min(4, tier | 0)) - 1]();
 SERVICES.forge = { at: forgeAt, name: FG.forgeName, smithValue: FG.smithValue, rarity: FG.forgeRarity, plan: GREAT_FURNACE_PLAN, craftStep: FG.craftStep, enchantStep: FG.enchantStep };
 export { FG };

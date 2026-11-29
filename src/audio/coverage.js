@@ -75,6 +75,8 @@ export const EVENT_SOUNDS = {
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
   kitchen: 'chop, sizzle, stir, simmer, pour, serve, burnt, crunch, feast by kind (KITCHEN_SOUNDS)', funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  mill: '- quiet: the millstone (src/works/index.js) grinds on its screen; the event carries no place, so no sound of its own',
+  feast: '- quiet: the table already sounds (eat at feastUse, kitchen/install.js); the shared good shows as sparks on those who eat (kitchen/powers.js)',
   standing: '- silent: what people think of you is heard in how they answer (folk voices, glyph motes; src/realm/standing.js)',
   realm: 'the living world near you (src/realm/signs.js plays its own: war drums and horns of a marching host, bells of a besieged town, hooves and cart wheels of caravans, a far choir for a lit beacon)',
   creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
@@ -82,6 +84,7 @@ export const EVENT_SOUNDS = {
 export const FLAG_SOUNDS = {
   boss: 'boss_down', brewed: 'bubble', brushed: 'brush', crystals: 'crystal', cured: 'enchant', disc: 'click', enchanted: 'enchant', home: 'level', house: 'level',
   raidWon: 'victory', beacon: 'level', read: 'page', book_written: 'page', smithed: 'anvil', undying: 'level', visited: 'chapter', voidGate: 'gate', emberGate: 'gate',
+  works_: '- a station reaching a new name (works_<kind>, src/works/index.js announce) already chimes level',
 };
 export const FOLK_SOUNDS = {
   settled: ['villager', 'yes'], founded: 'bell', built: 'hammer', revived: 'bell', stage: 'level', mill: 'mill', festival: 'cheer', haggle: 'coins',
@@ -103,6 +106,7 @@ export const SYSTEM_SOUNDS = {
   'flora.actions': 'plant place/break (plant, leaves families), shears', 'wp3.farming': 'till (dirt), plant, composter, bone meal pop', 'wp3.animals': 'animal voices (recorded where fitting), shear pop, milk splash',
   'wp3.fishing': 'cast (bow), bite and catch (splash)', mobworld: 'explosions (explode event)', wp5_hostile: 'hostile voices and steps', folk: 'villager hums, trades, bell',
   wp5_raiders: 'raider voices, raid horn', wp5_realm: 'realm mobs, Ember/Void ambience', underworld: 'underground sites: halls, forges, markets, catacombs, the Hush (g.underAmbience)',
+  deep: '- the Deep (src/deep/living.js): its residents, hall folk and caravans bring their own voices and steps; g.deepAmbience is kept for the place beds',
   populate: '- spawning only', markers: '- map markers only', followers: 'oath clink, follower voices', individuals: 'voices pitched and steps weighted by size (e.ind)',
   thrown: 'bow and throw, arrow hits', blocks: 'anvil_break, block sounds', realm: 'realm ambience beds', navigate: 'page (maps, compasses)', fauna: 'animal voices and footfalls per leg',
   support: '- falling blocks use the place sound', build: 'place sounds', place: 'place sounds', wonders: 'shriek, unlock, fizz', brains: 'door_bang, mob voices', bestiary: 'page',
@@ -116,7 +120,7 @@ export function attachCoverage(A, game) {
   const at = (p) => Array.isArray(p) ? { x: p[0] + 0.5, y: p[1] + 1, z: p[2] + 0.5 } : p?.pos ? { x: p.pos.x, y: p.pos.y + 1, z: p.pos.z } : null;
   const setPos = (sid) => { const s = A.townSettlements?.()[sid]; return s?.bell ? at(s.bell) : null; };
   ev.on('pickup', (id) => { const c = ITEM_CLASSES[itemClass(ITEMS[id])]; if (c?.pickup && A.bank?.has(c.pickup[0])) { const v = A.voice(2, null, 0, 0.08, 'ui'); if (v) { A.bank.layers(v, [[c.pickup[0], c.pickup[1], c.pickup[2], 0.03]]); A.done(v); } } });
-  ev.on('flag', (name) => { if (CATALOG_FOR_FLAG[name] && A.playCatalog?.(CATALOG_FOR_FLAG[name], { vol: 0.26 })) return; const n = FLAG_SOUNDS[name]; if (n && !/^(gate|boss_down)$/.test(n)) sfx(n === 'crystal' ? 'chapter' : n === 'bubble' ? 'swim' : n, {}); });
+  ev.on('flag', (name) => { if (CATALOG_FOR_FLAG[name] && A.playCatalog?.(CATALOG_FOR_FLAG[name], { vol: 0.26 })) return; const n = FLAG_SOUNDS[name]; if (n && n[0] !== '-' && !/^(gate|boss_down)$/.test(n)) sfx(n === 'crystal' ? 'chapter' : n === 'bubble' ? 'swim' : n, {}); });
   ev.on('folk', (kind, a, b, c) => {
     const n = FOLK_SOUNDS[kind]; if (!n || n === '-') return;
     if (kind === 'whisper') { A.folk?.whisper?.(b); return; }   // b: the villager (a: its record)

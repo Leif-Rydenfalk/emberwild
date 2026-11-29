@@ -11,6 +11,7 @@ import { stampBought } from './magic/identity.js';   // bought gear: the village
 import { EFFECTS } from './effects.js';
 import { RULES } from './rules.js';
 import { SERVICES } from './registry.js';   // SERVICES.playerPreview: the inventory's player model (src/mobs/art/preview.js)
+import { stationTitle } from './works/ui.js';   // a station's name, meter and next block (powered builds)
 import { auraTip, imbue, enchantFieldAt, bookOffersAt } from './magic/aura.js';
 import { CATEGORIES as BOOK_KINDS, QUALITY_GLYPH, RARITY_GLYPH, readBook } from './magic/books.js';
 import { canMerge, mixInto, tailCopy } from './magic/essence.js';
@@ -1809,14 +1810,18 @@ export class UI {
       flame.style.setProperty('--f', f); prog.style.setProperty('--p', pr);
       flame.classList.toggle('lit', f > 0); prog.classList.toggle('lit', pr > 0);
     };
-    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, gauges);
-    panel.append($('div', 'label', k.forge?.nm || 'Kiln'), mid, this.playerInvSection(redraws));   // a forge names itself (Forge, Great furnace, Hellforge ...)
+    // a forge names itself (Hot kiln, Forge, Great furnace, Hellforge ...) with a meter to its next name and the block
+    // that would help most (src/works/ui.js stationTitle); it follows the kiln as you build round it
+    let kt = stationTitle(this, k.forge, 'Kiln'), ktSig = '';
+    const titleUp = () => { const s = k.forge ? `${k.forge.nm}|${k.forge.m}|${k.forge.nx}` : ''; if (s !== ktSig) { ktSig = s; const t2 = stationTitle(this, k.forge, 'Kiln'); kt.replaceWith(t2); kt = t2; } };
+    redraws.push(inG.redraw, fuelG.redraw, outG.redraw, gauges, titleUp);
+    panel.append(kt, mid, this.playerInvSection(redraws));
     const scr = this.show(panel);
     this.attachRecipeBook(scr, smeltEntries(), { station: () => slots, apply: (e) => { this.fillFrom(e, slots, 0, 1); scr.redraw?.(); } });   // smelting: click puts the input in
     scr.redraw = () => redraws.forEach(f => f());
     // per frame: the gauges move; the slots are redrawn only when the kiln changed them (keeps hover and tooltips)
     let sig = '';
-    scr.tick = () => { gauges(); const n = JSON.stringify(slots); if (n !== sig) { sig = n; inG.redraw(); fuelG.redraw(); outG.redraw(); } };
+    scr.tick = () => { gauges(); titleUp(); const n = JSON.stringify(slots); if (n !== sig) { sig = n; inG.redraw(); fuelG.redraw(); outG.redraw(); } };
     scr.quickMove = (arr, i, src = arr, si = i) => {
       const s = arr[i]; if (!s) return; let left;
       if (src === slots) { left = this.toInv(s); if (!left) arr[i] = null; if (si === 2) payXp(); return; }
@@ -1837,12 +1842,14 @@ export class UI {
     if (hit && g.world && ITEMS[g.world.get(hit.x, hit.y, hit.z)]?.ui === 'enchant') { ep = enchantPower(g, hit.x, hit.y, hit.z); bookshelves = Math.round(ep.power); }
     const slots = [null, null];
     let offers = [];
+    const hall = hit && ep && SERVICES.works?.hall ? (() => { try { return SERVICES.works.hall(g, hit.x, hit.y, hit.z, ep); } catch (e) { console.error(e); return null; } })() : null;
     const opts = $('div', 'ench-opts');
     const lapIcon = this.icon(B.azurite);
     const reroll = () => {
       if (slots[0]) migrateStack(slots[0]);
       // the stack (its material sets enchantability) and the place's aura field (home-aura builder)
-      const field = hit && g.aura?.at ? enchantFieldAt(g, hit.x, hit.y + 1, hit.z) : null;   // the field and the base around the table
+      let field = hit && g.aura?.at ? enchantFieldAt(g, hit.x, hit.y + 1, hit.z) : null;   // the field and the base around the table
+      if (hall) field = hall.field(field);   // the hall round the ring: more shelves, crystal and relic shelves, the room (src/works)
       const grow = playerGrowth(p, ep?.magic || 0);   // Leif: power grows with play (what you enchanted, magic near, your level)
       offers = slots[0] && canTable(slots[0]) ? rollEnchants(slots[0], bookshelves, g.enchantSeed, growField(field, grow)) : [];
       opts.innerHTML = '';
@@ -1899,6 +1906,7 @@ export class UI {
     const shelf = $('div', 'dim ench-power', `<img src="${this.icon(B.bookshelf)}" style="height:1.4em;image-rendering:pixelated;vertical-align:middle"> ${esc(tableLore(ep ? ep.power : bookshelves, ep?.luck || 0, playerGrowth(p, ep?.magic || 0)))}<span class="plvl" title="your level">${p.level | 0}</span>`);
     const row = $('div', 'ench-row'); const left = $('div', 'ench-left'); left.append(itemG, lapG); const col = $('div', 'ench-cols'); col.append(opts, bopts); row.append(left, col);
     redraws.push(itemG.redraw, lapG.redraw);
+    if (hall?.rec?.S > 0) panel.append(stationTitle(this, hall.rec));   // a Study, a Library, a Holy hall ... and its meter
     panel.append(shelf, row, this.playerInvSection(redraws));
     const scr = this.show(panel);
     scr.redraw = () => redraws.forEach(f => f());
@@ -2246,7 +2254,7 @@ export class UI {
       // on by default (settings.tape), the amount (settings.tapeAmt, 0..1, 0.5 = the composed default) glides, never jumps
       if (typeof s.tapeAmt !== 'number') s.tapeAmt = 0.85;
       const x = $('button', 'btn small tape-on tog', ''), u = () => (x.textContent = `Tape Character: ${s.tape !== false ? 'ON' : 'OFF'}`);
-      x.onclick = () => { s.tape = s.tape === false; u(); g.applySettings(); g.saveSettings?.(); this.clickSfx('ui_toggle', { on: s.tape }); };
+      x.onclick = () => { s.tape = s.tape === false; u(); g.applySettings(); g.saveSettings?.(); this.lastSfx = 0; this.clickSfx('ui_toggle', { on: s.tape }); };   // lastSfx 0: the pointerdown click just played, the toggle still sounds
       u(); box.appendChild(x);
       slider('Tape Amount', 'tapeAmt', 0, 1, 0.05, v => v < 0.05 ? 'none' : v <= 0.35 ? 'faint' : v <= 0.65 ? 'subtle' : v <= 0.85 ? 'worn' : 'old tape');
     }

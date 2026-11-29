@@ -234,7 +234,7 @@ function tickDrink(game) {
   const t = game.ticks - d.start;
   if (t % 4 === 0) { game.audio?.play('swim'); game.particles?.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, parseInt(BR.tintOf(s.dmg | 0).slice(1), 16), 3, 0.04); }
   if (t >= 32) {
-    BR.applyCode(p.fx, s.dmg | 0, 1, BR.FORM_DUR[0]);
+    BR.applyCode(p.fx, s.dmg | 0, 1, BR.FORM_DUR[0] * (1 + 0.15 * Math.min(3, s.bh | 0)));   // brewed in a hall (src/works: stack.bh) lasts longer
     if (p.mode !== 'creative') p.inv[p.sel] = { id: B.glass_flask, n: 1 };
     game.audio?.play('burp'); state.drink = null; game.ui?.refresh?.(); game.events?.emit('flag', 'brewed');
   }

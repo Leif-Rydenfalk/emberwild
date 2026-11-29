@@ -2633,13 +2633,17 @@ export class World {
       // standing above this column's ground: only one section below the player, so the caves
       // underneath stay unloaded (and undrawn) until you go down
       const below = b && pcy > b[0] + 1 ? 1 : vw;
+      // far below the ground (The Deep, deep mines: more than 12 sections under the band) the surface band is not streamed:
+      // nothing of it can be seen from down there, and its sections took the worker turns the deep sections around the player
+      // needed (3000 blocks down, every column still asked for its surface band)
+      const bw = b && pcy >= b[0] - 12 ? b : null;
       // the window depends only on (pcy, below, vw, band): cached per column, so the ~450 columns of the ring no longer
       // build a Set, a sorted list and a joined string every tick (world.update was 2-3.8 ms a tick on Leif's M1)
-      const wk = ((((pcy + 64) * 128 + (b ? b[0] + 64 : 0)) * 128 + (b ? b[1] + 64 : 127)) * 32 + below) * 32 + vw;
+      const wk = ((((pcy + 64) * 128 + (bw ? bw[0] + 64 : 0)) * 128 + (bw ? bw[1] + 64 : 127)) * 32 + below) * 32 + vw;
       if (c._wk !== wk) {
         const ws = new Set();
         for (let cy = pcy - below; cy <= pcy + vw; cy++) ws.add(cy);
-        if (b) for (let cy = b[0]; cy <= b[1]; cy++) ws.add(cy);
+        if (bw) for (let cy = bw[0]; cy <= bw[1]; cy++) ws.add(cy);
         c._wk = wk; c._ww = ws; c._wl = [...ws].sort((a, b2) => a - b2); c._ws = c._wl.join();
       }
       const want = c._ww, list = c._wl, sig = c._ws;

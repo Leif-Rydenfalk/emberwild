@@ -3,16 +3,16 @@
 // with lava and power, making them better and giving ability to the smelted ore: legendary powerful evil and/or good
 // ore." ... "keep them as ideas, not as law. We must feel what is balanced and fun. And keep the core Minecraft normal.")
 //
-//  scan      what stands around a kiln (7x6x7 box + five chimney columns, ~350 reads): lava next to it and near it,
-//            a lava moat, magma, soul fire, fire, the shell (bricks, stone bricks, cobble, obsidian, basalt, forge
-//            bricks), the chimney height, anvils and smithing tables, linked furnaces, holy and dark things
-//  heat      one number from the scan plus the place's power (polarity.js placeAt: field, base, evil, holy)
-//  tier      0 kiln (exactly classic) .. 4 legend forge; T2+ needs a real shell, T3 a chimney, an anvil and lots of
-//            lava, T4 a lava moat, a second furnace and a place of power. Cached per kiln, dropped when a block
-//            changes within reach (onBlockChanged), rescanned at most every SCAN_TTL ticks
+//  strength  DYNAMIC (Leif 2026-11-29: "A shell is what exactly? ... Make it dynamic"): no shell, no tier thresholds.
+//            The one surroundings model (src/works/surround.js, profile 'forge' in src/works/machines.js) reads what
+//            stands around a kiln (lava and fire by it and near it, walls and roof of any masonry, a chimney, bellows,
+//            anvils, other kilns, shelves and racks, holy and dark things) and the place's power and lean, and gives
+//            one continuous strength S 0..1. Something must burn by it, or it is exactly a classic kiln. The names
+//            (Hot kiln, Forge, Great furnace, Legend forge / Hellforge / Sunforge) are only labels on S (tier = the
+//            label's index). Cached per kiln, dropped when a block changes within reach.
 //  smelt     faster (need), more items per fuel (burnMul), a chance of one more ingot from ore (yield), more
-//            experience; T2+ smelt what plain kilns cannot (GREAT_SMELT)
-//  empower   ore smelted at T2+ may come out with a forge grade (ess.fg 1..4) and a polarity (ess.pol): lava, soul
+//            experience, all on S; from the Forge label up it smelts what plain kilns cannot (GREAT_SMELT)
+//  empower   ore smelted at a Forge or above may come out with a forge grade (ess.fg 1..4) and a polarity (ess.pol): lava, soul
 //            fire, skulls and evil ground pull it dark (power with a price: carried, it gnaws your hunger); beacons,
 //            gold, altars, candles and holy ground pull it bright. Rare at the top.
 //  chain     the thing remembers each step (ess.ch: [step, grade, pol sign, where]): m mined (a deep, cursed or holy
@@ -23,149 +23,40 @@
 // Pure (no document, no three.js); node tests drive it with a fake world.
 import { BLOCKS, ITEMS, BY_NAME } from '../blocks.js';
 import { hash3 } from '../noise.js';
+import { scanAround, groundOf, leanAround, roleOf, clearRoles, StationCache } from '../works/surround.js';
+import { machineOf, labelFor, PROFILES } from '../works/machines.js';
 
 export const FORGE = {
-  BOX: 3, DY0: -2, DY1: 3, CHIMNEY: 10, SCAN_TTL: 200,
-  HEAT: { LAVA_ADJ: 0.12, LAVA_ADJ_MAX: 4, LAVA: 0.025, LAVA_MAX: 24, MAGMA: 0.05, MAGMA_MAX: 6, SOUL: 0.06, SOUL_MAX: 4, FIRE: 0.04, FIRE_MAX: 4,
-    SHELL: 0.006, SHELL_MAX: 100, CHIMNEY: 0.05, CHIMNEY_MAX: 6, ANVIL: 0.06, ANVIL_MAX: 2, FURNACE: 0.08, FURNACE_MAX: 4, MOAT: 0.2, MOAT_MIN: 10, POWER: 0.6 },
-  TIERS: [
-    null,
-    { heat: 0.12, hot: 1 },   // something burning by it: lava, magma, soul fire or fire
-    { heat: 0.6, shell: 20, lava: 2 },
-    { heat: 1.3, shell: 45, lava: 6, chimney: 3, anvil: 1 },
-    { heat: 2.0, shell: 70, lava: 10, chimney: 5, anvil: 1, moat: true, furnaces: 1, power: 0.45 },   // a forge alone lights its field to ~0.4: T4 wants a real place of power
-  ],
+  SCAN_TTL: 200,
   NEED_MIN: 0.2,                    // never faster than a fifth of the classic time
-  YIELD: [0, 0, 0.08, 0.2, 0.33],   // chance of one more ingot from ore
-  // empowerment: chance the ore reaches the forge's own grade; else one grade lower at half of the rest
-  EMPOWER: [0, 0, 0.3, 0.3, 0.28], EMPOWER_INPUT: 0.12,   // + this x the ore's own tier / 3 (deep, cursed, holy ore)
+  HEAT_PER_S: 4,                    // heat = 4 x S (S the forge's strength 0..1): need = base / (1 + 2 S)
+  YIELD: 0.35, YIELD_POW: 1.5,      // chance of one more ingot from ore at a Forge or above: 0.35 x S^1.5
+  // empowerment: chance the ore reaches the forge's own grade (EMP0 + EMP_S x S); else one grade lower at half of the rest
+  EMPOWER: [0, 0, 0.3, 0.3, 0.28], EMP0: 0.15, EMP_S: 0.2, EMPOWER_INPUT: 0.12,   // + this x the ore's own tier / 3 (deep, cursed, holy ore)
   LEGEND_MAX: 0.6,                  // the chain's cap on gear factors (on top of the bench's +25%)
   W: { m: 0.3, s: 0.6, c: 0.5, e: 0.4 },
-  NAMES: ['Kiln', 'Hot kiln', 'Forge', 'Great furnace', 'Legend forge'],
+  NAMES: PROFILES.forge.labels.map(l => l[1]),
 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 
-// ---- what each block is to a forge (cached per id)
-export const K = { NONE: 0, LAVA: 1, MAGMA: 2, SOUL: 3, SHELL: 4, FORGEBRICK: 5, FURNACE: 6, ANVIL: 7, HOLY: 8, DARK: 9, FIRE: 10 };
-const kinds = new Map();
-export function kindOf(id) {
-  if (!(id > 0)) return 0;
-  let k = kinds.get(id); if (k !== undefined) return k;
-  const n = BLOCKS[id]?.name || '';
-  k = /^lava($|_flow|_fall)/.test(n) ? K.LAVA
-    : /^magma/.test(n) ? K.MAGMA
-    : /^soul_(campfire|brazier|torch|fire|lantern)|^hanging_soul_lantern/.test(n) ? K.SOUL
-    : n === 'forge_bricks' ? K.FORGEBRICK
-    : /^(kiln|blast_kiln|smoke_oven)(_lit)?$/.test(n) ? K.FURNACE
-    : /anvil$|^smithing_table$/.test(n) ? K.ANVIL
-    : /^(beacon|gold_block|altar_stone|sunshard)$|^lumen_|^candle|[a-z]_candle$/.test(n) && !/skull/.test(n) ? K.HOLY
-    : /^soul_anchor|skull|^bone_|_bone_block$/.test(n) ? K.DARK
-    : /^fire_\d|^campfire$/.test(n) ? K.FIRE
-    : /brick|^cobblestone$|^cobbled_|obsidian|basalt|blackstone|deepslate|^polished_|^stone$|soot_stone|duskstone/.test(n) && !/stairs|slab|wall|pane|fence/.test(n) ? K.SHELL
-    : 0;
-  kinds.set(id, k);
-  return k;
-}
-export const clearKinds = () => kinds.clear();
-
-// ---- the scan: get(x, y, z) -> block id
-export function scanForge(get, x, y, z) {
-  const o = { lavaAdj: 0, lava: 0, moat: 0, magma: 0, soul: 0, fire: 0, shell: 0, chimney: 0, anvil: 0, furnaces: 0, holy: 0, dark: 0 };
-  const R = FORGE.BOX;
-  for (let dy = FORGE.DY0; dy <= FORGE.DY1; dy++) for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
-    if (!dx && !dy && !dz) continue;
-    const k = kindOf(get(x + dx, y + dy, z + dz)); if (!k) continue;
-    const ch = Math.max(Math.abs(dx), Math.abs(dz));
-    switch (k) {
-      case K.LAVA: o.lava++; if (ch <= 1 && dy >= -1 && dy <= 1) o.lavaAdj++; if (ch >= 2 && dy <= 0 && dy >= -1) o.moat++; break;
-      case K.MAGMA: o.magma++; break;
-      case K.SOUL: o.soul++; break;
-      case K.FIRE: o.fire++; break;
-      case K.SHELL: o.shell++; break;
-      case K.FORGEBRICK: o.shell += 2; o.magma += 0.5; break;
-      case K.FURNACE: o.furnaces++; break;
-      case K.ANVIL: o.anvil++; break;
-      case K.HOLY: o.holy++; break;
-      case K.DARK: o.dark++; break;
-    }
-  }
-  // the chimney: the tallest run of shell straight above the kiln or one of its four neighbours
-  for (const [cx, cz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    let h = 0;
-    for (let dy = 1; dy <= FORGE.CHIMNEY; dy++) { const k = kindOf(get(x + cx, y + dy, z + cz)); if (k === K.SHELL || k === K.FORGEBRICK) h++; else if (h || dy > 2) break; }
-    if (h > o.chimney) o.chimney = h;
-  }
-  o.magma = Math.floor(o.magma);
-  return o;
-}
-
-// ---- heat and tier from a scan and the place's power (0..1)
-export function heatOf(s, power = 0) {
-  const H = FORGE.HEAT, m = (v, max) => Math.min(max, v || 0);
-  return +(H.LAVA_ADJ * m(s.lavaAdj, H.LAVA_ADJ_MAX) + H.LAVA * m(s.lava, H.LAVA_MAX) + H.MAGMA * m(s.magma, H.MAGMA_MAX) + H.SOUL * m(s.soul, H.SOUL_MAX)
-    + H.FIRE * m(s.fire, H.FIRE_MAX) + H.SHELL * m(s.shell, H.SHELL_MAX) + H.CHIMNEY * m(s.chimney, H.CHIMNEY_MAX) + H.ANVIL * m(s.anvil, H.ANVIL_MAX)
-    + H.FURNACE * m(s.furnaces, H.FURNACE_MAX) + (s.moat >= H.MOAT_MIN ? H.MOAT : 0) + H.POWER * clamp(power, 0, 1)).toFixed(4);
-}
-export function tierOf(s, heat, power = 0) {
-  let t = 0;
-  for (let i = 1; i < FORGE.TIERS.length; i++) {
-    const q = FORGE.TIERS[i];
-    if (heat < q.heat) break;
-    if (q.hot && (s.lava || 0) + (s.magma || 0) + (s.soul || 0) + (s.fire || 0) < q.hot) break;
-    if (q.shell && s.shell < q.shell) break;
-    if (q.lava && s.lava < q.lava) break;
-    if (q.chimney && s.chimney < q.chimney) break;
-    if (q.anvil && s.anvil < q.anvil) break;
-    if (q.moat && !(s.moat >= FORGE.HEAT.MOAT_MIN)) break;
-    if (q.furnaces && s.furnaces < q.furnaces) break;
-    if (q.power && power < q.power) break;
-    t = i;
-  }
-  return t;
-}
-// evil and holy ground: what the land is (a sanctum, a held ruin, the Ember Realm, blight) counts in full; what only
-// the area field says (the forge's own bricks and fire light it) counts half
-export function groundOf(place) {
-  const ev = place?.evil || 0, ho = place?.holy || 0;
-  if (place?.light === undefined) return { ev, ho };
-  const net = Math.max(0, (place.light || 0) - (place.dark || 0)), netD = Math.max(0, (place.dark || 0) - (place.light || 0));
-  return { ev: ev > netD + 0.01 ? ev : 0.5 * ev, ho: ho > net + 0.01 ? ho : 0.5 * ho };
-}
-// the place's lean: -1 dark .. 1 bright (lava and soul fire pull dark a little, evil ground a lot; holy ground and
-// holy things bright)
-export function leanOf(s, place = null) {
-  // (a forge's own bricks, fire and anvil light the area field a little: lava and magma pull back the other way, so
-  // a great furnace in an ordinary place is neither)
-  const { ev, ho } = groundOf(place);
-  const things = 0.08 * Math.min(5, s.holy || 0) - 0.08 * Math.min(5, s.dark || 0) - 0.06 * Math.min(4, s.soul || 0) - 0.01 * Math.min(16, s.lava || 0) - 0.015 * Math.min(6, s.magma || 0);
-  return +clamp(ho - ev + things, -1, 1).toFixed(3);
-}
-// everything about one forge: { tier, heat, lean, power, s }
+// ---- what stands around a kiln: the one surroundings model every station reads (src/works/surround.js)
+export const scanForge = scanAround;
+export { groundOf, roleOf as kindOf, clearRoles as clearKinds };
+export const leanOf = leanAround;
+// everything about one forge: { tier (label index 0..4), S (0..1), heat, lean, power, label, meter, next, parts, s }
 export function forgeOf(get, x, y, z, place = null) {
-  const s = scanForge(get, x, y, z);
-  const g = groundOf(place), power = clamp(Math.max(0.5 * (place?.mag || 0), place?.home || 0, g.ev, g.ho), 0, 1);
-  const heat = heatOf(s, power), tier = tierOf(s, heat, power);
-  return { tier, heat: tier ? heat : 0, rawHeat: heat, lean: leanOf(s, place), power, s };
+  const s = scanAround(get, x, y, z);
+  const r = machineOf('forge', s, place);
+  return { tier: r.tier, S: r.S, heat: +(FORGE.HEAT_PER_S * r.S).toFixed(4), lean: r.lean, power: r.power, label: r.label, meter: r.meter, next: r.next, parts: r.parts, s };
 }
-export const forgeName = f => !f?.tier ? FORGE.NAMES[0] : f.tier === 4 ? (f.lean <= -0.35 ? 'Hellforge' : f.lean >= 0.35 ? 'Sunforge' : FORGE.NAMES[4]) : FORGE.NAMES[f.tier];
+export const forgeName = f => !f?.tier ? FORGE.NAMES[0] : labelFor('forge', f.S ?? PROFILES.forge.labels[f.tier][0], f.lean || 0);
 
 // ---- the cache: one record per kiln, dropped when a block changes within reach
 export class ForgeCache {
-  constructor() { this.m = new Map(); }
-  key(dim, x, y, z) { return (dim | 0) + '|' + x + ',' + y + ',' + z; }
-  get(dim, x, y, z, now, make) {
-    const k = this.key(dim, x, y, z), c = this.m.get(k);
-    if (c && now - c.t < FORGE.SCAN_TTL && !c.dirty) return c.f;
-    const f = make(); this.m.set(k, { t: now, f, d: dim | 0, x, y, z });
-    if (this.m.size > 4096) this.m.delete(this.m.keys().next().value);
-    return f;
-  }
-  // a block changed: every kiln whose scan covers it rescans next tick
-  touch(dim, x, y, z) {
-    const R = FORGE.BOX + 1;
-    for (const c of this.m.values()) if (c.d === (dim | 0) && Math.abs(c.x - x) <= R && Math.abs(c.z - z) <= R && y >= c.y + FORGE.DY0 - 1 && y <= c.y + FORGE.CHIMNEY + 1) c.dirty = true;
-  }
-  clear() { this.m.clear(); }
+  constructor() { this.c = new StationCache(FORGE.SCAN_TTL); }
+  get(dim, x, y, z, now, make) { return this.c.get('forge', dim, x, y, z, now, make); }
+  touch(dim, x, y, z) { this.c.touch(dim, x, y, z); }
+  clear() { this.c.clear(); }
 }
 
 // ---- smelting
@@ -173,8 +64,8 @@ export class ForgeCache {
 export const needOf = (f, base = 200) => !f?.tier ? base : Math.max(Math.round(base * FORGE.NEED_MIN), Math.round(base / (1 + 0.5 * f.heat)));
 // items per fuel, as a factor (a hot forge wastes less)
 export const burnMulOf = f => !f?.tier ? 1 : +Math.min(2, 1 + 0.25 * f.heat).toFixed(3);
-export const xpMulOf = f => 1 + 0.25 * (f?.tier || 0);
-export const yieldOf = f => FORGE.YIELD[f?.tier || 0] || 0;
+export const xpMulOf = f => !f?.tier ? 1 : +(1 + (f.S ?? 0.25 * f.tier)).toFixed(3);
+export const yieldOf = f => (f?.tier || 0) < 2 ? 0 : +(FORGE.YIELD * Math.pow(f.S ?? 0.25 * f.tier, FORGE.YIELD_POW)).toFixed(4);
 // what only a forge smelts: input name -> [output name, count, min tier] (used only when the classic table has no recipe)
 export const GREAT_SMELT = {
   raw_iron_block: ['iron_ingot', 9, 2], raw_gold_block: ['gold_ingot', 9, 2], raw_copper_block: ['copper_ingot', 9, 2],
@@ -198,9 +89,9 @@ const INPUT_POL = { haunted: -1, cursed: -1, evil: -1, void: -0.5, ember: -0.5, 
 // where a mined ore came from, as a chain word
 const mineWhere = e => e.o === 'deep' || e.o === 'cave' || e.o === 'cavern' ? 'deep' : e.o === 'holy' || e.o === 'blessed' || e.o === 'crystal' ? 'holy' : e.o === 'ember' ? 'ember' : e.o === 'void' ? 'void' : e.o === 'haunted' || e.o === 'cursed' || e.o === 'evil' || e.o === 'city' ? 'cursed' : e.o === 'ruin' ? 'ruin' : null;
 // the grade one smelted item reaches: 0 (plain) .. 4; r = a 0..1 roll, inT = the ore's own tier 0..3
-export function gradeRoll(tier, r, inT = 0) {
+export function gradeRoll(tier, r, inT = 0, S = undefined) {
   if (tier < 2) return 0;
-  const odds = FORGE.EMPOWER[tier] + FORGE.EMPOWER_INPUT * clamp(inT, 0, 3) / 3;
+  const odds = (S === undefined ? FORGE.EMPOWER[tier] : FORGE.EMP0 + FORGE.EMP_S * clamp(S, 0, 1)) + FORGE.EMPOWER_INPUT * clamp(inT, 0, 3) / 3;
   if (r < odds) return tier;
   if (r < odds + (1 - odds) * 0.5) return tier - 1;
   return 0;
@@ -209,7 +100,7 @@ export function gradeRoll(tier, r, inT = 0) {
 // ore's essence, roll = 0..1. Returns the essence to use (base itself when nothing changes: classic stays classic)
 export function empowerEss(base, inEss, f, roll, outId) {
   if (!f || f.tier < 2 || !empowerable(outId)) return base;
-  const inT = inEss?.t | 0, g = gradeRoll(f.tier, roll, inT);
+  const inT = inEss?.t | 0, g = gradeRoll(f.tier, roll, inT, f.S);
   if (!g) return base;
   const inPol = typeof inEss?.pol === 'number' ? inEss.pol : INPUT_POL[inEss?.o] || 0;
   const pol = qPol(0.75 * f.lean + 0.25 * inPol);

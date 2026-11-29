@@ -373,12 +373,13 @@ test('materials: crafted gear carries stack.mat; the material shows dimly only a
   ui.giveBack(sword);
 });
 
-test('options: Brightness slider (named steps) and colour-blind aids', async () => {
+test('options: no Brightness slider (set per device), and colour-blind aids', async () => {
   const { colorShape, durColor } = await import('../src/ui.js');
   const { ui, game } = makeGame(); Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {} });
   ui.settings(() => {});
   const labels = []; ui.screen.el.walk(e => { if (e._text) labels.push(e._text); if (e.tagName === 'BUTTON') labels.push(e.textContent || e.innerHTML); });
-  assert.ok(labels.some(t => /^Brightness: Dim$/.test(t)), 'default 0.3 reads Dim'); assert.equal(game.settings.brightness, 0.3);
+  // no graphics settings (Leif 2026-11-29): brightness is set per device (settings_baseline.js autoGraphics), not a slider
+  assert.ok(!labels.some(t => /Brightness/.test(t)), 'no brightness slider');
   assert.ok(labels.some(t => /Colour Aids: OFF/.test(t))); assert.ok(labels.some(t => /Palette: Classic/.test(t)));
   game.playing = false; ui.close();
   // every dye colour has its own shape; light_ colours are not mistaken for their darker kin
@@ -895,14 +896,13 @@ test('effects in the UI: top-right tiles with level, timer and blink; the screen
   const list = panel[0].parentElement; p.fx.on = {}; ui.effectsHud(p, h); assert.equal(list.style.display, 'none', 'nothing active: the list hides');
 });
 
-test('options: the Performance / Looks switch sits first in Video and flips the whole graphics bundle', () => {
+test('options: no graphics settings (Leif 2026-11-29): no Performance / Looks switch, no render distance, resolution or graphics sliders', () => {
   const { ui, game } = makeGame(); Object.assign(game, { playing: true, applySettings() {}, saveSettings() {}, lock() {}, mobile: false });
-  Object.assign(game.settings, { mode: 'performance', quality: 'classic', vibrantPath: false });
   ui.settings(() => {});
-  const sw = () => { const b = []; ui.screen.el.walk(e => { if (e._cls.has('mode-switch')) b.push(e); }); return b[0]; };
-  assert.match(sw().innerHTML, /Performance/);
-  sw().onclick(); assert.equal(game.settings.mode, 'looks'); assert.equal(game.settings.vibrantPath, true); assert.equal(game.settings.quality, 'vibrant'); assert.match(sw().innerHTML, /Looks/);
-  sw().onclick(); assert.equal(game.settings.mode, 'performance'); assert.equal(game.settings.shadows, 'high'); assert.equal(game.settings.look, 'classic');   // v7 baseline: Classic+ keeps cheap contact shadows
+  const labels = [], sw = []; ui.screen.el.walk(e => { if (e._cls.has('mode-switch')) sw.push(e); if (e._text) labels.push(e._text); if (e.tagName === 'BUTTON') labels.push(e.textContent || e.innerHTML); });
+  assert.equal(sw.length, 0, 'no Performance / Looks switch');
+  for (const g of [/Performance|Looks/, /Render Distance/, /Resolution|Render Scale/, /Bloom/, /Shadows/, /Clouds/, /Graphics/]) assert.ok(!labels.some(t => g.test(t)), 'no option ' + g);
+  assert.ok(labels.some(t => /^FOV/.test(t)) && labels.some(t => /^Sound/.test(t)), 'the non-graphics options stay');
   game.playing = false; ui.close();
 });
 

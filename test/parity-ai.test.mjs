@@ -164,10 +164,11 @@ test('arena: a zombie threads a maze and reaches the player within 30 s; a skele
   assert.ok(reached >= 0, 'reached the player through the maze: ' + JSON.stringify(z.pos)); assert.ok(g.player.hp < 20, 'and struck');
   const w2 = world(), g2 = game(w2); g2.player.pos = { x: 0.5, y: Y1, z: 0.5 };
   const s = mob(g2, 'bone_archer', 0.5, 14.5); /* within its classic 16-block follow range */ const ds = [];
-  for (let t = 0; t < 400; t += 10) { walk(g2, s, 10, 0.2); if (t > 150) ds.push(Math.hypot(s.pos.x - 0.5, s.pos.z - 0.5)); }
+  let side = 0;   // strafing flips direction at random (classic 30 % per second), so the end point can land back near x 0.5: count the widest swing
+  for (let t = 0; t < 400; t += 10) { walk(g2, s, 10, 0.2); side = Math.max(side, Math.abs(s.pos.x - 0.5)); if (t > 150) ds.push(Math.hypot(s.pos.x - 0.5, s.pos.z - 0.5)); }
   assert.ok(ds.every(d => d >= 6 && d <= 16), 'holds its range (classic 11-15): ' + Math.min(...ds).toFixed(1) + '..' + Math.max(...ds).toFixed(1));
   assert.ok(g2.entities.projectiles.length >= 3, 'fires: ' + g2.entities.projectiles.length);
-  assert.ok(Math.abs(s.pos.x - 0.5) > 0.5, 'strafes sideways');
+  assert.ok(side > 0.5, 'strafes sideways: widest swing ' + side.toFixed(2));
 });
 test('arena: a pack does not stack in one cell; a mob that loses the player goes home; no step off a cliff without a path', () => {
   const w = world(), g = game(w); g.player.pos = { x: 0.5, y: Y1, z: 0.5 };

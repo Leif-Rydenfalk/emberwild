@@ -113,7 +113,8 @@ test('mobile profile: small render distance, scale <= 0.8 of CSS px, bloom/post 
   assert.equal(mobileProfile({ touch: true, kind: 'tablet', cores: 4 }).workers, 2);
   const s = applyMobileProfile({ scale: 1, rd: 12, bloom: 0.5, gui: 2 }, mobileProfile({ touch: true, kind: 'phone', cores: 6 }));
   assert.equal(s.rd, PROFILES.phone.rd); assert.equal(s.scale, PROFILES.phone.scale); assert.equal(s.gui, 0); assert.equal(s.mprof, PROFILE_VERSION);
-  s.rd = 6; applyMobileProfile(s, mobileProfile({ touch: true, kind: 'phone', cores: 6 })); assert.equal(s.rd, 6);   // the player's later choice stands
+  // no graphics settings (Leif 2026-11-29): the device profile sets the graphics on every load; the controls the player chose stand
+  s.rd = 6; s.gui = 2; applyMobileProfile(s, mobileProfile({ touch: true, kind: 'phone', cores: 6 })); assert.equal(s.rd, PROFILES.phone.rd); assert.equal(s.gui, 2);
 });
 test('shaders: MOBILE / LV / BOX preprocessor blocks balance', () => {
   for (const f of ['src/world.js', 'src/lod/shaders.js']) {

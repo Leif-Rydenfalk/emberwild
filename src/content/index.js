@@ -27,3 +27,4 @@ import './relics.js';     // dark-fantasy motifs and relics (blocks 33200-33212,
 import './deep.js';       // the Deep: dread masonry, cursed lanterns, deep rock (blocks 33500-33506), src/deep
 import './kingdom.js';    // the kingdom: the sigil, sealed writs and scrolls, the book of law (items 34000-34049), src/realm
 import './forge.js';      // Great furnaces: forge bricks (block 34200), src/magic/forge.js, src/magic/forgesys.js
+import './works.js';      // Powered builds and machinery: millstone, bellows, potion / relic / crystal shelves, the Book of Works (blocks 34210-34219, items 34220-34229), src/works
