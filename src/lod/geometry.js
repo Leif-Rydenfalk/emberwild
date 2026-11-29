@@ -26,12 +26,16 @@ export function twinGeometry(g, maxInstances) {
 
 // stepped columns: per cell a top quad, plus one quad per +x and +z edge (between the cell and its
 // neighbour); border edges toward the -x / -z neighbour tile are the i = -1 / j = -1 edges
-export function boxGeometry(maxInstances, n = N) {     // n columns per edge (N, or N / 2 for far tiles)
+// smooth: for tiles wholly beyond the smooth distance (BOX_VERT sm = 1 everywhere, lod.js SMOOTH_D): there every inner
+// side's top and bottom vertices compute the same corner height, so those quads have zero area and draw nothing; only
+// the tops and the border sides (the skirts toward coarser neighbours) remain. Same vertices, same shader: the same
+// pixels with a third of the triangles
+export function boxGeometry(maxInstances, n = N, smooth = false) {     // n columns per edge (N, or N / 2 for far tiles)
   const pos = [], idx = [];
   const quad = (verts) => { const b = pos.length / 3; for (const v of verts) pos.push(...v); idx.push(b, b + 2, b + 3, b, b + 3, b + 1); };
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, c]));
-  for (let j = 0; j < n; j++) for (let i = -1; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 4 + c]));
-  for (let j = -1; j < n; j++) for (let i = 0; i < n; i++) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 8 + c]));
+  for (let j = 0; j < n; j++) for (let i = -1; i < n; i++) if (!smooth || i === -1 || i === n - 1) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 4 + c]));
+  for (let j = -1; j < n; j++) for (let i = 0; i < n; i++) if (!smooth || j === -1 || j === n - 1) quad([0, 1, 2, 3].map(c => [i + 1, j + 1, 8 + c]));
   return make(pos, idx, maxInstances);
 }
 

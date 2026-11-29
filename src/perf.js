@@ -16,12 +16,11 @@ const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra);
 // playing. cloudQ caps the volumetric cloud quality (sky.js: 2 full, 1 fewer steps, 0 cheap); fx is the effects tier
 // (0 full, 1 contact shadows 4 steps + 6 shaft taps, 2 no contact shadows / smooth light); bloom false = the glow pass
 // off (the grade stays, colours never change). vib is the traced Vibrant path, off everywhere now (kept for ?vibrant=1).
+// one look (Leif 2026-11-29: "never ever sacrifice looks for performance"; lead: remove every step that lowers clouds,
+// effects, rays, bloom, grade, ranges or densities): the ladder has a single level, so the controller below never
+// changes anything visible. It stays (generic, opts.levels) for steps that change nothing on screen
 export const LEVELS = [
   { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 2, fx: 0, rays: 12, bloom: true, vib: 0 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 1, fx: 0, rays: 12, bloom: true, vib: 0 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 1, fx: 1, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 1, rays: 6, bloom: true, vib: 0 },
-  { scaleMul: 1, cloudScale: 0.5, cloudSteps: 28, cloudQ: 0, fx: 2, rays: 6, bloom: true, vib: 0 },
 ];
 // (the px1 far-ring steps are gone: the 1:1 band never narrows for frame rate, Leif 2026-11-29)
 export const PERF_LEVELS = LEVELS;   // the Performance mode and its own ladder are gone (one look); older importers

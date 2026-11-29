@@ -224,7 +224,7 @@ class Game {
     if (!this.mobile) this.pacer = new FramePacer(this.frameCap());
     this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
     this.shots = new Shots(this);
-    this.perf.phases([[this.sky.dome, 'sky'], [this.lod.box, 'lod'], [this.lod.facet, 'lod'], [this.lod.clearer, 'world'], [this.world.mats?.trans, 'trans']]); this.applyQuality();
+    this.perf.phases([[this.sky.dome, 'sky'], [this.lod.box, 'lod'], [this.lod.boxS, 'lod'], [this.lod.boxFar, 'lod'], [this.lod.boxFarS, 'lod'], [this.lod.facet, 'lod'], [this.lod.clearer, 'world'], [this.world.mats?.trans, 'trans']]); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
     const q = new URLSearchParams(location.search);

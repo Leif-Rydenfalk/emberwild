@@ -37,6 +37,7 @@ let SPLIT_N = 1.5;
 const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.667) : s <= 2048 ? Math.max(0.5, SPLIT_N * 0.5) : 0.5;
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
+const SMOOTH_D = 321;             // horizontal distance (blocks) beyond which BOX_VERT's smoothstep(160, 320, d) is 1 at every vertex
 const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
 export class Lod {
@@ -95,6 +96,10 @@ export class Lod {
     this.boxFar = new THREE.Mesh(boxGeometry(LAYERS, N / 2), mat(BOX_VERT, BOX_FRAG, THREE.DoubleSide, { STRIDE: 2 }));
     // tiles mid cross-fade (new ones dithering in, the ones they replace dithering out) draw from twins with the
     // discard variant; steady tiles keep the discard-free shader (Apple GPUs drop hidden-surface removal for discard)
+    // steady tiles wholly beyond SMOOTH_D: the same material on the tops + border sides geometry (geometry.js smooth)
+    this.fullGeo = new URLSearchParams(location.search).has('lodfullgeo');   // A/B: every tile on the full geometry
+    this.boxS = new THREE.Mesh(boxGeometry(LAYERS, N, true), this.box.material);
+    this.boxFarS = new THREE.Mesh(boxGeometry(LAYERS, N / 2, true), this.boxFar.material);
     this.boxF = new THREE.Mesh(twinGeometry(this.box.geometry, 96), mat(BOX_VERT, BOX_FADE_FRAG, THREE.DoubleSide));
     this.boxFarF = new THREE.Mesh(twinGeometry(this.boxFar.geometry, 96), mat(BOX_VERT, BOX_FADE_FRAG, THREE.DoubleSide, { STRIDE: 2 }));
     this.facet = new THREE.Mesh(facetGeometry(LAYERS), mat(FACET_VERT, FACET_FRAG, THREE.FrontSide));
@@ -110,7 +115,7 @@ export class Lod {
     this.lights = new THREE.Points(lg, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: LIGHT_VERT, fragmentShader: LIGHT_FRAG,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: false }));
     this.lights.frustumCulled = false; this.lights.renderOrder = -7.5; this.lights.visible = false; this.group.add(this.lights);
-    for (const m of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet, this.facetF, this.struct]) { m.frustumCulled = false; m.renderOrder = -8; m.visible = false; this.group.add(m); }
+    for (const m of [this.box, this.boxFar, this.boxS, this.boxFarS, this.boxF, this.boxFarF, this.facet, this.facetF, this.struct]) { m.frustumCulled = false; m.renderOrder = -8; m.visible = false; this.group.add(m); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
     this.clearer = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthTest: false }));
     this.clearer.frustumCulled = false; this.clearer.renderOrder = -7;
@@ -656,15 +661,15 @@ export class Lod {
       // come with the exact tile
       if (t.veil || t.preview) { const mesh = fade ? this.facetF : this.facet, n = cnt.get(mesh) || 0; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
-      put(fade ? (far ? this.boxFarF : this.boxF) : (far ? this.boxFar : this.box), t, fade);
+      put(fade ? (far ? this.boxFarF : this.boxF) : t.d >= SMOOTH_D && !this.fullGeo ? (far ? this.boxFarS : this.boxS) : (far ? this.boxFar : this.box), t, fade);
     }
     let tris = this.stats.structTris || 0, calls = this.struct.visible ? 1 : 0;
-    for (const mesh of [this.box, this.boxFar, this.boxF, this.boxFarF, this.facet, this.facetF]) {
+    for (const mesh of [this.box, this.boxFar, this.boxS, this.boxFarS, this.boxF, this.boxFarF, this.facet, this.facetF]) {
       const n = cnt.get(mesh) || 0, g = mesh.geometry;
       g.instanceCount = n; mesh.visible = n > 0;
       if (n) { for (const k of ['tile', 'tfade']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * at.itemSize); at.needsUpdate = true; } calls++; tris += n * g.userData.tris; }
     }
-    Object.assign(this.stats, { tiles: this.tiles.size, drawn: vis.length, boxes: (cnt.get(this.box) || 0) + (cnt.get(this.boxF) || 0), far: (cnt.get(this.boxFar) || 0) + (cnt.get(this.boxFarF) || 0),
+    Object.assign(this.stats, { tiles: this.tiles.size, drawn: vis.length, boxes: (cnt.get(this.box) || 0) + (cnt.get(this.boxF) || 0) + (cnt.get(this.boxS) || 0), far: (cnt.get(this.boxFar) || 0) + (cnt.get(this.boxFarF) || 0) + (cnt.get(this.boxFarS) || 0), smooth: (cnt.get(this.boxS) || 0) + (cnt.get(this.boxFarS) || 0),
       facets: (cnt.get(this.facet) || 0) + (cnt.get(this.facetF) || 0), fading: (cnt.get(this.boxF) || 0) + (cnt.get(this.boxFarF) || 0) + (cnt.get(this.facetF) || 0), calls, tris });
   }
 

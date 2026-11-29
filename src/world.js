@@ -1337,6 +1337,8 @@ export class World {
       for (let c = 0; c < 3; c++) d[o + c] = Math.min(255, Math.round((TR.length > tt * 3 + c ? TR[tt * 3 + c] : 1) * 100));
       d[o + 3] = ov >> 8;
     }
+    // the leaf tiles (flag 8) for the workers: they put leaf faces first in each section's cutout part (worker.js leafFirst)
+    if (!test) { const lt = new Uint8Array(n); for (let t = 0; t < n; t++) lt[t] = d[((Math.floor(t / 1024) * 8) * 1024 + t % 1024) * 4 + 1] & 8 ? 1 : 0; const msg = { t: 'leaftiles', a: lt }; this._replay?.set('leaftiles', msg); this.worker?.postMessage(msg); }
     const tex = new THREE.DataTexture(d, 1024, H, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
     this.uniforms.tileInfo.value?.dispose?.();
@@ -1374,7 +1376,7 @@ export class World {
     const genCache = gcOff ? null : { key: seed + '|' + (W.GEN_VERSION ?? 0) + '|' + (this.game.version || ''), cap: this.game.mobile ? 100e6 : 300e6 };
     // gencore: the Rust/WASM generator is on by default (Leif 2026-11-29: no shared world to keep identical yet); ?gencore=0 = JS
     this._initMsg = { t: 'init', texNames: [...TEX.names], seed, extraBlocks, core: this.coreMode, lv: this.lvOn, share: this.share, maxSecs: this.game.mobile?.maxSecs, maxBytes: this.game.mobile ? 0 : Math.min(160e6, 1000e6 / this.workers.length), imported, genCache, gencore: !/[?&]gencore=0(&|$)/.test(globalThis.location?.search || '') && this.game.settings?.gencore !== false, wasmModule: this.coreMode === 'wasm' ? this.wasmModule : null };
-    this._replay.clear();
+    const lt = this._replay.get('leaftiles'); this._replay.clear(); if (lt) this._replay.set('leaftiles', lt);
     this.worker.postMessage(this._initMsg);
   }
 
@@ -2071,6 +2073,9 @@ export class World {
     cam.getWorldPosition(_v3);
     const cx = Math.floor(_v3.x / 16), cy = Math.floor(_v3.y / 16), cz = Math.floor(_v3.z / 16);
     const moved = cx !== this._cullCx || cy !== this._cullCy || cz !== this._cullCz;
+    // the leaf field's coverage changed (columns joined / left its bands, field on / off): only the draw ranges change
+    const lf = this.game?.leafField, lfs = (this.uniforms.leafFR?.value > 0 && !this.noLeafSkip ? 1 : 0) + ':' + (lf?.covVer || 0);   // noLeafSkip: A/B switch
+    if (lfs !== this._lfSig) { this._lfSig = lfs; if (!moved && !this._connDirty && this.vis) { for (const grp of this.groups.values()) this.applyCull(grp); return; } }
     if (!moved && !(this._connDirty && now - (this._cullT || 0) >= 100)) return;
     this._cullCx = cx; this._cullCy = cy; this._cullCz = cz; this._cullT = now; this._connDirty = false;
     const t0 = performance.now();
@@ -2131,16 +2136,20 @@ export class World {
     let sig = '', hidden = 0;
     const hid = grp.hid ||= new Set(); hid.clear();
     const cull = this.cullOn && this.vis;
+    // leaf faces of the columns the particle leaf field draws: the chunk shader discards all their fragments (leafCov), so
+    // their range (the first r[2] vertices of the cutout part, worker.js leafFirst) is not drawn at all
+    const lf = this.game?.leafField, lfOn = !this.noLeafSkip && !!lf?.covers && this.uniforms.leafFR?.value > 0, lskip = grp.lskip ||= new Set(); lskip.clear();
     for (const sk in grp.secr) {
       const p = grp.secp?.[sk] || ((grp.secp ||= {})[sk] = sk.split(',').map(Number));
       const off = (cull && !this.visAt(p[0], p[1], p[2])) || this.held(this.cols.get(p[0] + ',' + p[1]), p[2]);
       if (off) { sig += sk + ';'; hidden++; hid.add(sk); }
+      else if (lfOn && grp.secr[sk].cutout?.[2] && lf.covers(p[0] * 16, p[1] * 16)) { sig += sk + 'L;'; lskip.add(sk); }
     }
     if (sig === grp.cullSig && grp.ranges) return hidden;
     grp.cullSig = sig;
     if (!grp.ranges) {   // per part, in buffer order
       grp.ranges = {};
-      for (const sk in grp.secr) for (const part in grp.secr[sk]) { const r = grp.secr[sk][part]; (grp.ranges[part] ||= []).push([sk, r[0], r[1]]); }
+      for (const sk in grp.secr) for (const part in grp.secr[sk]) { const r = grp.secr[sk][part]; (grp.ranges[part] ||= []).push([sk, r[0], r[1], r[2] || 0]); }
       for (const part in grp.ranges) grp.ranges[part].sort((a, b) => a[1] - b[1]);
     }
     for (const part in grp.pools) {
@@ -2148,8 +2157,13 @@ export class World {
       g.clearGroups();
       if (!sig) { for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
       let runStart = -1, runEnd = 0, any = false;
-      for (const [sk, start, count] of ranges) {
+      for (const [sk, start0, count0, lq] of ranges) {
         if (hid.has(sk)) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
+        let start = start0, count = count0;
+        if (lq && part === 'cutout' && lskip.has(sk)) {
+          if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; }
+          start += lq; count -= lq; if (count <= 0) continue;
+        }
         if (runStart < 0) runStart = start;
         runEnd = start + count; any = true;
       }
@@ -2315,7 +2329,7 @@ export class World {
       if (old && old[1] >= n) { s = old[0]; if (old[1] > n) p.release(s + n, old[1] - n); }
       else { if (old) p.release(old[0], old[1]); s = p.alloc(n); }
       p.write(s, src, r[0], n, off, part === 'trans' ? 0 : slot, born);
-      R[part] = [s, n];
+      R[part] = r[2] ? [s, n, r[2]] : [s, n];   // [2]: leaf vertices at the start (worker.js leafFirst)
       this._bytes += n * 28;
       if (part === 'trans') {   // water writes depth, glass blends after it: a mesh for each kind the pool holds
         const fx = src.fx; let water = p.water, other = p.other;
@@ -2395,7 +2409,7 @@ export class World {
     const out = new Map(), at = (x, z, y) => { const k = x + ',' + z + ',' + y; let e = out.get(k); if (!e) out.set(k, e = { cx: x, cz: z, cy: y, rg: {} }); return e; };
     if (m.secs) for (const cy of m.secs) at(m.cx, m.cz, cy);
     else for (const cy of m.list || []) at(m.cx, m.cz, cy);
-    for (const part of ['opaque', 'cutout', 'trans']) for (const [x, z, y, s, n] of m.mesh?.[part]?.secr || []) at(x, z, y).rg[part] = [s, n];
+    for (const part of ['opaque', 'cutout', 'trans']) for (const [x, z, y, s, n, lq] of m.mesh?.[part]?.secr || []) at(x, z, y).rg[part] = lq ? [s, n, lq] : [s, n];
     return out;
   }
   doSwap(e) {

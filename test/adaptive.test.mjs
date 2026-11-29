@@ -1,7 +1,11 @@
 // Adaptive quality controller (src/perf.js): lowers quality only when GPU-bound, climbs back with hysteresis.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Adaptive, LEVELS } from '../src/perf.js';
+import { Adaptive as A0, LEVELS } from '../src/perf.js';
+// the controller's mechanics on a test ladder (the game's own ladder is a single level: one look, nothing ever lowered)
+const TL = [0, 1, 2, 3, 4].map(k => ({ scaleMul: 1, fx: k >> 1 }));
+class Adaptive extends A0 { constructor(o = {}) { super(Object.assign({ levels: TL }, o)); } }
+test('the game ladder never lowers looks (a single level)', () => { assert.equal(LEVELS.length, 1); assert.equal(new A0().max, 0); });
 
 const run = (a, ms, frameMs, workMs) => { let changed = 0; for (let t = 0; t < ms; t += frameMs) if (a.push(frameMs, workMs)) changed++; return changed; };
 
@@ -10,7 +14,7 @@ test('steady 60 fps keeps full quality', () => {
 });
 test('GPU-bound 30 fps steps down fast (two levels when far over budget) and stops at the floor', () => {
   const a = new Adaptive(); run(a, 3000, 33.3, 6); assert.ok(a.level >= 2);
-  run(a, 60000, 33.3, 6); assert.equal(a.level, LEVELS.length - 1);
+  run(a, 60000, 33.3, 6); assert.equal(a.level, TL.length - 1);
   assert.ok(LEVELS.every(l => l.scaleMul >= 0.5));
 });
 test('CPU-bound slow frames never lower quality', () => {

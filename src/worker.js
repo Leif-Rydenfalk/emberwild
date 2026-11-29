@@ -969,7 +969,26 @@ function uniformAirLight(dim, e) {
   return lit << 4;
 }
 // (re)mesh one section; returns true when its mesh or light changed
-function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); e.conn = sectionConn(e.sec); account(e); return r; }
+function meshSection(dim, e, force) { const r = meshSection0(dim, e, force); if (e.sm?.cutout) leafFirst(e.sm.cutout); e.conn = sectionConn(e.sec); account(e); return r; }
+// leaf faces first in the cutout part (p.lq = their vertex count): main skips them in the chunk columns the particle leaf
+// field draws, where the chunk shader discarded every one of their fragments anyway (world.js applyCull; the same pixels,
+// without the vertex and fragment work). LEAFT: main's tile flags (tileInfo flag 8), sent as 'leaftiles'
+let LEAFT = null;
+function leafFirst(p) {
+  if (p.lq !== undefined || !LEAFT || !p.tile || !p.v) return;
+  const Q = p.v >> 2, T = p.tile; let nl = 0, sorted = true;
+  for (let q = 0; q < Q; q++) { const t = T[q * 4]; if (t < LEAFT.length && LEAFT[t]) { if (nl !== q) sorted = false; nl++; } }
+  p.lq = nl * 4;
+  if (!nl || nl === Q || sorted) return;
+  const order = new Int32Array(Q); let a = 0, b = nl;
+  for (let q = 0; q < Q; q++) { const t = T[q * 4]; order[t < LEAFT.length && LEAFT[t] ? a++ : b++] = q; }
+  for (const k in p) {
+    const A = p[k]; if (!A || !ArrayBuffer.isView(A) || A.length % p.v) continue;
+    const w = (A.length / p.v) * 4, B = new A.constructor(A.length);
+    for (let i = 0; i < Q; i++) B.set(A.subarray(order[i] * w, order[i] * w + w), i * w);
+    p[k] = B;
+  }
+}
 function meshSection0(dim, e, force) {
   e.stale = false;
   WX0 = e.cx * 16; WY0 = e.cy * 16; WZ0 = e.cz * 16;
@@ -1039,7 +1058,7 @@ function pack(dim, cx, cz, cys) {
       const m = e.sm?.[part]; if (!m) continue;
       if (p.tile) { if (m.tile) p.tile.set(m.tile, o); else p.tile.fill(65535, o, o + m.v); }
       if (lvp) p.ranges.push([e.cx, e.cz, e.cy, o, m.v]);
-      p.secr.push([e.cx, e.cz, e.cy, o, m.v]);
+      p.secr.push(part === 'cutout' ? [e.cx, e.cz, e.cy, o, m.v, m.lq || 0] : [e.cx, e.cz, e.cy, o, m.v]);
       if (p.wf && m.wf) p.wf.set(m.wf, o * 2);
       const dy = e.cy * 16 - baseY, pos = p.pos, b = o * 3;
       pos.set(m.pos, b);
@@ -1421,6 +1440,7 @@ onmessage = (e) => {
   } else if (m.t === 'drop') {
     for (let d = 0; d < 3; d++) { dropSecs(d); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
     decoded.clear();
+  } else if (m.t === 'leaftiles') { LEAFT = m.a;
   } else if (m.t === 'wstat') postStat();
 };
 function dropSecs(d) { for (const e of secs[d].values()) memBytes -= e.mb || 0; secs[d].clear(); }

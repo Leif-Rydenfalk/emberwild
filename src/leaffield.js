@@ -286,7 +286,7 @@ export class LeafField {
     const T = this.failed ? null : LEAF_TIERS[tier] || null;
     if (T === this.T) return;
     this.T = T; this.tier = T ? tier : 'off'; this.active = !!T;
-    if (!T) { for (const b of this.bands) { for (const c of b.secs) { c.mesh.visible = false; c.mesh.geometry.instanceCount = 0; c.members = []; c.lists = []; } b.members = []; b.lists = []; } this.game.world.uniforms.leafFR.value = 0; this.lists.clear(); this.covData.fill(0); this.cov.needsUpdate = true; return; }
+    if (!T) { for (const b of this.bands) { for (const c of b.secs) { c.mesh.visible = false; c.mesh.geometry.instanceCount = 0; c.members = []; c.lists = []; } b.members = []; b.lists = []; } this.game.world.uniforms.leafFR.value = 0; this.lists.clear(); this.covData.fill(0); this.cov.needsUpdate = true; this.covVer = (this.covVer || 0) + 1; return; }
     this.u.leafFR.value = T.R; this.u.cnt.value.set(...T.N); this.u.knees.value.set(...T.knees);
     this.bands.forEach((b, i) => { b.maxCh = T.bands[i][0]; b.lpb.value = T.bands[i][1]; b.members = []; b.lists = []; for (const c of b.secs) { c.cap = 0; c.buf = null; c.members = []; c.lists = []; } });   // a new divisor: fresh buffers
     this._key = ''; this.lists.clear();
@@ -325,7 +325,29 @@ export class LeafField {
     };
     // the logs of this column (branch roots), bucketed by 4-block cells
     const logs = new Map();
-    for (let i = 0, N = ny * 256; i < N; i++) { const id = F[i]; if (!LG[id]) continue; const lx = i & 15, lz = (i >> 4) & 15, y = y0 + (i >> 8), kk = (lx >> 2) + ',' + (y >> 2) + ',' + (lz >> 2); let a = logs.get(kk); if (!a) logs.set(kk, a = []); a.push(lx, y, lz, LG[id]); }
+    const addLog = (lx, y, lz, t) => { const kk = (lx >> 2) + ',' + (y >> 2) + ',' + (lz >> 2); let a = logs.get(kk); if (!a) logs.set(kk, a = []); a.push(lx, y, lz, t); };
+    for (let i = 0, N = ny * 256; i < N; i++) { const id = F[i]; if (!LG[id]) continue; addLog(i & 15, y0 + (i >> 8), (i >> 4) & 15, LG[id]); }
+    // and the logs of the neighbouring columns within 5 blocks of this one (Leif 2026-11-29 "tree branches are sometimes
+    // fucked": a leaf at a chunk border took the nearest log of its own chunk, often another tree's, and the strip crossed
+    // open air); only sections that hold logs are read
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      if (!dx && !dz) continue;
+      const nc = w.chunks?.get?.(w.key(cx + dx, cz + dz)); if (!nc?.secs) continue;
+      const ax = dx < 0 ? 11 : 0, bx = dx > 0 ? 4 : 15, az = dz < 0 ? 11 : 0, bz = dz > 0 ? 4 : 15;
+      for (let cy = lo; cy <= hi; cy++) {
+        const ns = nc.secs.get(cy); if (!ns || !has(ns, LG)) continue;
+        for (let ly = 0; ly < 16; ly++) for (let lz2 = az; lz2 <= bz; lz2++) for (let lx2 = ax; lx2 <= bx; lx2++) {
+          const id = ns.d === null ? ns.id : ns.get(lx2 + (lz2 << 4) + (ly << 8)); if (LG[id]) addLog(lx2 + dx * 16, cy * 16 + ly, lz2 + dz * 16, LG[id]);
+        }
+      }
+    }
+    // a strip must run inside the crown: every cell along it (from the log's surface to the leaf) is a leaf or a log, so
+    // no twig ever hangs in open air, crosses a gap between trees or pokes out of the canopy
+    const inCrown = (lx, y, lz, dx, dy, dz) => {
+      const len = Math.sqrt(dx * dx + dy * dy + dz * dz), n = Math.ceil(len * 2);
+      for (let k = 1; k < n; k++) { const t = k / n, id = at(Math.floor(lx + 0.5 + dx * t), Math.floor(y + 0.5 + dy * t), Math.floor(lz + 0.5 + dz * t)); if (!LF[id] && !LG[id]) return false; }
+      return true;
+    };
     const out = []; let branches = 0;
     for (let y = y0 + ny - 1; y >= y0; y--) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
       const id = F[(y - y0) * 256 + (lz << 4) + lx]; if (!LF[id]) continue;
@@ -345,7 +367,7 @@ export class LeafField {
           const a = logs.get(gx + ',' + gy + ',' + gz); if (!a) continue;
           for (let j = 0; j < a.length; j += 4) { const dx = a[j] - lx, dy = a[j + 1] - y, dz = a[j + 2] - lz, dd = dx * dx + dy * dy + dz * dz; if (dd < best) { best = dd; bx = dx; by = dy; bz = dz; bt = a[j + 3]; } }
         }
-        if (bt && best >= 3.2) { flags |= 2; branches++; } else bt = bx = by = bz = 0;
+        if (bt && best >= 3.2 && inCrown(lx + bx, y + by, lz + bz, -bx, -by, -bz)) { flags |= 2; branches++; } else bt = bx = by = bz = 0;
       }
       out.push(x0 + lx, y, z0 + lz, TL[id], sky * 16 + blk, mask, above, flags, bx, by, bz, bt);
     }
@@ -400,7 +422,7 @@ export class LeafField {
     if (covChanged) {
       this.covData.fill(0);
       for (const b of this.bands) for (const k of b.members) { const [x, z] = k.split(',').map(Number); this.covData[((((z % COV) + COV) % COV) * COV + (((x % COV) + COV) % COV)) * 4] = 255; }
-      this.cov.needsUpdate = true;
+      this.cov.needsUpdate = true; this.covVer = (this.covVer || 0) + 1;   // world.js cull: the chunk leaf ranges follow
     }
     this.stats.blocks = this.bands.reduce((s, b) => s + b.n, 0); this.stats.bands = this.bands.map((b) => b.n); this.stats.chunks = keys.length;
     this.stats.branches = this.bands.reduce((s, b) => s + (b.lists || []).reduce((t, L) => t + L.branches, 0), 0);
