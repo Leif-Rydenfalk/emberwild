@@ -9,12 +9,29 @@ import { importSource } from './mcimport/blend.js';
 import { match, plainSite } from './sitescan.js';
 
 let gen = null, key = null;
+// warm requests: the site-cache entries (structures.js st.sites: raw candidates, spaced cells, land.js records) that a
+// near() over the box reads or writes are sent back, so the main thread's structureAt / find / near round the player
+// hit its cache instead of planning cold cells in a frame (a cold structureAt was up to ~200 ms: spawning, villagers)
+let rec = null;
+function watch(st) {
+  const m = st.sites; if (m._watched) return; m._watched = true;
+  const get = m.get.bind(m), set = m.set.bind(m), has = m.has.bind(m);
+  m.get = (k) => { if (rec) rec.add(k); return get(k); };
+  m.has = (k) => { if (rec) rec.add(k); return has(k); };
+  m.set = (k, v) => { if (rec) rec.add(k); return set(k, v); };
+}
 self.onmessage = (e) => {
   const m = e.data;
   let out = null, err = null;
   try {
     const k = m.seed + '|' + (m.imported ? JSON.stringify(m.imported).length : 0);
     if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; }
+    if (m.warm) {
+      watch(gen.st); rec = new Set();
+      try { gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); }
+      self.postMessage({ id: m.id, entries: out, err: null });   // structured clone keeps shared site objects shared
+      return;
+    }
     const f = { kinds: m.kinds || null, re: m.re ? m.re.map(r => new RegExp(r)) : null };
     out = [];
     for (const s of gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1) || []) if (match(s, f)) out.push(plainSite(s));

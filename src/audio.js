@@ -36,7 +36,9 @@ import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 import { buildTape, TAPE } from './audio/tape.js';
 import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, renderFarSteps, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
 import { blast } from './audio/sfx.js';
+import { MOMENTS, Moments } from './audio/moments.js';   // the UI and moment sounds: clicks, pages, toasts, level-ups, advancements, pledges, the title
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
+const CONV_KEEP = 6;     // convolvers kept, one per impulse (audio.js convFor)
 export const AETHER_SFX = { enchant: 'enchantGlow', portal: 'portalHum', beacon_on: 'beaconPower', gate: 'heavenlyBless', travel: 'heavenlyBless' };
 
 export const BUDGET = 63;
@@ -84,7 +86,7 @@ export class Audio {
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
     this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.callerSys = new Callers(this); this.callers = CALLERS; this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.folk = new FolkLife(this);
-    this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.moments = new Moments(this); this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -161,6 +163,7 @@ export class Audio {
       const go = () => { try { c.resume?.(); } catch {} if (c.state === 'running') for (const e of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) d.removeEventListener(e, go, true); };
       for (const e of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) d.addEventListener(e, go, true);
     });
+    step('moments', () => this.moments.warm(this.game));   // audio/moments.js: rendered in the synth worker, small ones first
     step('watchdog', () => { const iv = setInterval(() => this.watchdog(), 1000); iv?.unref?.(); });
     // sounds load after the game: recordings and pre-rendered synth sounds wait until the world is playable, so a
     // phone on a slow link spends its first seconds on the game (Leif); the synth covers anything played before
@@ -551,7 +554,7 @@ export class Audio {
   }
   // a note-block style instrument: inst in NOTE_INSTRUMENTS, pitch 0..24, pos {x,y,z} (optional)
   note(inst, pitch, pos) { if (this.ctx) playNote(this, inst, pitch, pos); }
-  sfx(name, o = {}) { if (this.ctx && !this.catalogSfx(name, o) && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
+  sfx(name, o = {}) { if (this.ctx && MOMENTS[name] && this.moments.play(name, o)) return; if (this.ctx && !this.catalogSfx(name, o) && !this.aetherSfx(name, o) && !this.sampled(name, o) && SFX[name]) SFX[name](this, o); }
   // the Aetherplant catalogue (catalog.js): one rendered buffer per play (2 nodes); false when it cannot render
   playCatalog(ids, o = {}) {
     if (!this.ctx) return false;
@@ -739,9 +742,16 @@ export class Audio {
         ir = wasm || makeIR(this.ctx, b.decay, b.damp); this.irs.set(key, ir); if (this.irs.size > 24) this.irs.delete(this.irs.keys().next().value);
       }
       if (ir) {
-        const [conv, on, off] = this.irSlot ? [this.convA, this.gA, this.gB] : [this.convB, this.gB, this.gA];
-        conv.buffer = ir; this.irSlot = !this.irSlot; this.irKey = key;
-        on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
+        // a ConvolverNode's buffer setter prepares the FFT partitions on the main thread (tens to hundreds of ms for a
+        // multi-second impulse: the 'reverb+town' spikes on Leif's M1). Each impulse gets its own convolver, made once
+        // in idle time and kept (CONV_KEEP, most recent); a room change only reconnects the gate to it
+        const conv = this.convFor(game, key, ir);
+        if (conv) {
+          const [gate, on, off] = this.irSlot ? ['convA', this.gA, this.gB] : ['convB', this.gB, this.gA];
+          if (this[gate] !== conv) { try { on.disconnect(); } catch {} on.connect(conv); this[gate] = conv; }
+          this.irSlot = !this.irSlot; this.irKey = key;
+          on.gain.setTargetAtTime(1, t + 0.03, 0.12); off.gain.setTargetAtTime(0.0001, t + 0.03, 0.12);
+        }
       }
     }
     this.verbSend.gain.setTargetAtTime(Math.max(0.025, rp.wet), t, 0.1);    // never bone dry: even open land has a little air
@@ -750,6 +760,19 @@ export class Audio {
     this.damp.frequency.setTargetAtTime(rp.damp, t, 0.1);
     this.predelay.delayTime.setTargetAtTime(rp.predelay, t, 0.1);
     try { this.updateFar(game, pr, this.irPreset(game, pr, rp)); } catch (e) { if (!this.farErr2) { this.farErr2 = true; console.error('audio far field', e); } }
+  }
+  // the convolver for an impulse: cached, else made in idle time (null until then; the current reverb stays meanwhile)
+  convFor(game, key, ir) {
+    const C = this.convs ||= new Map();
+    let c = C.get(key);
+    if (c) { C.delete(key); C.set(key, c); return c; }
+    const make = () => {
+      if (C.has(key) || !this.damp) return;
+      const n = this.mk('convolver'); n.buffer = ir; n.connect(this.damp); C.set(key, n);
+      for (const [k, old] of C) { if (C.size <= CONV_KEEP) break; if (old === this.convA || old === this.convB) continue; try { old.disconnect(); } catch {} C.delete(k); }
+    };
+    if (typeof game?.idle === 'function' && !this._irSync) { game.idle(make, 'audio-conv:' + key); return null; }
+    make(); return C.get(key) || null;
   }
   // Leif 2026-11-26: "why does the volume of sounds change when other sounds play?" -> no sound ducks another sound.
   // Leif 2026-11-29: "hear everything ... even over the howling wind" -> only the bed bus (wind, rain, ambience loops)
@@ -871,6 +894,7 @@ export class Audio {
   }
   watchdog() {
     try { this.tape?.tick(); } catch {}            // the tape's rare dropout (only at a high amount)
+    try { this.moments.tick(this.game || globalThis.game); } catch {}   // the title screen's ambience (audio/moments.js)
     if (!this.ctx || this.paused || !this.lastTick || Date.now() - this.lastTick < 1500) return;
     this.paused = true; this.ambBus.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.4);     // the game is paused: the world goes quiet
   }
@@ -945,6 +969,7 @@ export class Audio {
     import('./systems/parity/vehicles.js').then(m => { this.VEH = m.VEH; }).catch(() => {});   // carts on rails
     const ev = game.events; if (!ev?.on) return;
     attachCoverage(this, game);
+    this.moments.attach(game);                       // toasts, button hovers, pledges, the first omen (audio/moments.js)
     // dev: /caller [far|near|here|next|list] jumps near the nearest calling place (audio/callers.js; needs cheats)
     if (game.mods?.commands) game.mods.commands.caller = { fn: (a, g) => g.ui?.chat?.('♪ ' + this.callerSys.jump(g, a[0] || 'far'), 'sys'), cheat: true, help: '/caller [far|near|here|next|list]' };
     const center = (x, y, z) => ({ x: x + 0.5, y: y + 0.5, z: z + 0.5 });

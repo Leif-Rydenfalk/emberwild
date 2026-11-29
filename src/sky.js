@@ -426,7 +426,7 @@ void main(){
 // Performance / Classic sky: a plain gradient with the sun's glow and disc, per pixel, no bake, no extras
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
-uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes, volTexel;
+uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn, deckOn; uniform vec2 volRes, volTexel;
 uniform mat4 projectionMatrix;
 varying vec3 vDir;
 ${TONE_GLSL}
@@ -462,7 +462,7 @@ void main(){
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
   // light bands: quarter stops, dithered (the gradient steps like a painted sky)
   { float L = log2(max(dot(c, vec3(0.299, 0.587, 0.114)), 1e-6)); c *= exp2(floor(L * 4.0 + th) * 0.25 - L); }
-  if (volOn > 0.5) {
+  if (volOn > 0.5 && !(deckOn > 0.5 && dc.y < 0.0)) {   // below the horizon with the deck on: drawn over the world (DECK_F)
     vec4 cl = projectionMatrix * vec4(mat3(viewMatrix) * dc, 0.0);   // the cell centre's screen point in the cloud target
     vec2 cu = cl.w > 1e-4 ? clamp(cl.xy / cl.w * 0.5 + 0.5, volTexel * 0.5, 1.0 - volTexel * 0.5) : gl_FragCoord.xy * volRes;
     vec4 v = texture2D(volTex, cu);
@@ -471,6 +471,37 @@ void main(){
     { float L = log2(max(dot(vc, vec3(0.299, 0.587, 0.114)), 1e-6)); vc *= exp2(floor(L * 3.0 + fract(th + 0.5)) / 3.0 - L); }   // third-stop light bands
     c = c * (1.0 - a) + vc * a; }
   gl_FragColor = vec4(ewOut(c), 1.0);
+}`;
+
+// THE CLOUD DECK FROM ABOVE (Leif 2026-11-29 ~22:00: "I can't be above the clouds; they don't render when I fly above
+// them"). The volumetric layer (VOL_F) already marches down into the slab from above, but it only reached the screen
+// through the sky dome, which every mountain, chunk and far tile covers. With the camera at or above the cloud base this
+// pass lays the same cloud target over the world after the opaque pass: depth-tested at the deck's mid height (a peak
+// rising through the deck covers it, the ground under it is covered), read once per 4 x 4 big pixel with the dome's
+// six cover steps and third-stop light bands (the same pixel-art character), and inside the slab the march starts at the
+// eye, so flying through a cloud is mist. The dome then leaves out the clouds below its horizon (no double layer).
+const DECK_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
+const DECK_F = `
+uniform sampler2D volTex; uniform vec2 volRes, volTexel; uniform mat4 cloudMat, deckVP; uniform vec3 camPos; uniform float cy;
+varying vec2 vNdc;
+${TONE_GLSL}
+float dk4(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
+  return (float(i == 0 ? 0 : i == 1 ? 8 : i == 2 ? 2 : i == 3 ? 10 : i == 4 ? 12 : i == 5 ? 4 : i == 6 ? 14 : i == 7 ? 6 : i == 8 ? 3 : i == 9 ? 11 : i == 10 ? 1 : i == 11 ? 9 : i == 12 ? 15 : i == 13 ? 7 : i == 14 ? 13 : 5) + 0.5) / 16.0; }
+void main(){
+  vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
+  float mid = cy + 120.0, t;
+  if (camPos.y > mid) { if (d.y > -0.004) discard; t = (mid - camPos.y) / d.y; }
+  else t = 2.0;                                                       // in the slab: the mist starts at the eye
+  ivec2 big = ivec2(gl_FragCoord.xy) / 4;
+  vec2 cu = clamp((vec2(big * 4) + 2.0) * volRes, volTexel * 0.5, 1.0 - volTexel * 0.5);
+  vec4 v = texture2D(volTex, cu);
+  float th = dk4(big), a = clamp(floor(v.a * 6.0 + th) / 6.0, 0.0, 1.0);
+  if (a < 0.01) discard;
+  vec3 vc = v.a > 1e-3 ? v.rgb / v.a : vec3(0.0);
+  { float L = log2(max(dot(vc, vec3(0.299, 0.587, 0.114)), 1e-6)); vc *= exp2(floor(L * 3.0 + fract(th + 0.5)) / 3.0 - L); }
+  vec4 cp = deckVP * vec4(camPos + d * t, 1.0);
+  gl_FragDepth = clamp(cp.z / cp.w * 0.5 + 0.5, 0.0, 1.0);
+  gl_FragColor = vec4(ewOut(vc) * a, a);                              // premultiplied; the mask alpha is kept (blend)
 }`;
 
 // Sky and light moods. Colours are display values (see post.js: one raw pipeline). fog = horizon always.
@@ -565,7 +596,7 @@ export class Sky {
       volPrev: { value: null }, prevVP: { value: new THREE.Matrix4() }, volReproj: { value: 0 }, volSteps: { value: 24 },   // cloud reprojection
       cy: { value: 330 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
-      volTex: { value: null }, volOn: { value: 0 }, volRes: { value: new THREE.Vector2(1, 1) }, volTexel: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
+      volTex: { value: null }, volOn: { value: 0 }, deckOn: { value: 0 }, deckVP: { value: new THREE.Matrix4() }, volRes: { value: new THREE.Vector2(1, 1) }, volTexel: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
       noise3: { value: null }, litDir: { value: new THREE.Vector3(0, 1, 0) }, boltPos: { value: new THREE.Vector3(0, 0, 0) },   // the cloud noise (makeNoise3), the light that shapes the clouds (sun by day, moon by night), the last bolt
       moonK: { value: 0 }, haze: { value: 0.3 },   // the moon's light by phase x night (sky halo, moonlit clouds); aerosol load (humid biomes, rain)
       exposure: { value: 0.42 }, toneInline: { value: 0 },
@@ -587,6 +618,10 @@ export class Sky {
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_DOME_F, side: THREE.BackSide, depthWrite: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
     scene.add(this.dome);
+    { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+      this.deck = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: DECK_V, fragmentShader: DECK_F, transparent: true, depthWrite: false, depthTest: true,
+        blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
+      this.deck.frustumCulled = false; this.deck.renderOrder = -5; this.deck.visible = false; this.deck.name = 'clouddeck'; scene.add(this.deck); }
     // sun, moon, glow and stars draw in the OPAQUE pass right after the dome (renderOrder -9), before the far
     // terrain (-8) and the world, alpha-blended but writing no depth: every mountain, LOD hill, block and cloud
     // then covers them. (As transparent objects they drew after everything and showed through far terrain,
@@ -783,7 +818,7 @@ export class Sky {
   renderVolume(renderer, cam) {
     const u = this.u, on = this.cloudStyle !== 'off' && u.cloudOn.value > 0.5 && cam;
     u.volOn.value = on ? 1 : 0;
-    if (!on) return;
+    if (!on) { u.deckOn.value = 0; if (this.deck) this.deck.visible = false; return; }
     if (!this.volRT) {
       const mk = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
       this.volRT = [mk(), mk()]; this.volI = 0;
@@ -807,6 +842,9 @@ export class Sky {
     u.volPrev.value = prev.texture; u.prevVP.value.copy(this._prevVP); u.volReproj.value = this._vpInit ? 1 : 0;
     const prevT = renderer.getRenderTarget(); renderer.setRenderTarget(cur); renderer.render(this.volScene, this.bakeCam); renderer.setRenderTarget(prevT);
     u.volTex.value = cur.texture; this.volI ^= 1;
+    // the deck over the world from the cloud base up (DECK_F)
+    const deck = cam.position.y > u.cy.value - 10; u.deckOn.value = deck ? 1 : 0; if (this.deck) this.deck.visible = deck;
+    if (deck) u.deckVP.value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this._prevVP.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); this._vpInit = true;
   }
   // (main.js calls this before the frame) bake the sky texture every 3rd frame

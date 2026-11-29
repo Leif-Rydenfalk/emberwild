@@ -85,7 +85,8 @@ export function lifeStep(world, field, px, py, pz, rng, state, now = 0, seed = 0
       if (b > 0 && !BLOCKS[b]?.replaceable) break;
     }
     if (y === null) continue;
-    const f = field.at(x, y + 1, z), life = f.asp.life || 0;
+    const f = field.soft ? field.soft(x, y + 1, z) : field.at(x, y + 1, z); if (!f) continue;   // a cold field past this tick's budget: another time
+    const life = f.asp.life || 0;
     if (life < LIFE.MIN) continue;
     const a = area(state, dim, x, z, now);
     if (a.n >= LIFE.AREA_CAP) continue;

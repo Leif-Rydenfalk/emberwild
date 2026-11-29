@@ -154,7 +154,7 @@ if (typeof document !== 'undefined') import('./ui.js').then(m => {
 
 // ---- noticing works: a station you stand by or use opens its page; reaching a new name chimes once
 function announce(game, r) {
-  game.audio?.play?.('level');
+  game.audio?.sfx?.('tier', { tier: r.tier | 0 });   // the Book of Works chime: higher names fuller (audio/moments.js)
   game.ui?.toast?.(`⚒ ${r.label}`);
   game.events?.emit?.('flag', 'works_' + r.kind);
 }

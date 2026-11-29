@@ -33,7 +33,14 @@ const RING_OUT = 480;                       // blocks: outer edge of the ring (l
 const PRE = 96;                             // blocks of pre-generated (generated, cached, not yet meshed) shells beyond it
 const LEAD = 4;                             // s: the ring is ordered from where the player will be this soon
 const NEAR_BAND = 48;                       // blocks beyond the chunks meshed with the chunk's own leaf faces
-const R1_DEFAULT = 208;                     // blocks beyond the chunks shown as real blocks 1:1 (?surf1=N)
+// blocks beyond the chunks shown as real blocks 1:1 (?surf1=N). 48 since r5 (was 208; Leif 2026-11-29 ~21:50 on 6.7-8.2 M
+// triangles at 0.3-1.8 fps: "rendering must be optimized and fixed to never reach that high", triangles under ~1.5 M via
+// impostors / sprites replacing geometry): the ring was 4-5 M quads. Beyond the chunks one block covers under 3 screen
+// pixels (556 / d at 778 px, 70 degrees), less than one 4 x 4 big pixel of the far view's pixel art, so past the hand-over
+// band the 1:1 blocks only ever showed as the mean colour of a big pixel; the LOD terrain (block colours averaged as light),
+// the far tree sprites of the real tree models (lod/fartrees.js, which take over wherever the ring ends) and the castle
+// impostors carry the view from there
+const R1_DEFAULT = 48;
 
 export class FarSurface {
   constructor(lod) {

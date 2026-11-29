@@ -26,6 +26,11 @@ export function foodOf(id) {
   f = Number.isFinite(d?.food) ? d.food : /^(wheat|carrot|potato|beetroot|melon_slice|sweet_berries|apple)$/.test(n) ? 1 : /^hay_bale$/.test(n) ? 9 : 0;
   FOOD.set(id, f); return f;
 }
+// what a standing order (src/realm/orders.js) put into chests is not the base's own production: it is caught up by the
+// order itself (with its real constraints), so the estates leave it out of their rates (no counting it twice)
+const ORDERED = new Map();
+export function notProduced(id, n) { if (n > 0) ORDERED.set(id, (ORDERED.get(id) || 0) + n); }
+function lessOrdered(prod) { if (!ORDERED.size) return prod; for (const id in prod) { const k = ORDERED.get(+id) || 0; if (k) prod[id] = Math.max(0, prod[id] - k); if (!(prod[id] > 0)) delete prod[id]; } ORDERED.clear(); return prod; }
 export const estateKey = b => Math.floor(b.x / 16) + ',' + Math.floor(b.z / 16);
 
 // ---- pure: one measurement. prev/now: { id: count } in the chests; inv0/inv1: the player's inventory counts
@@ -104,7 +109,7 @@ export function tickEstates(g, list, bases, W, nearestOwn) {
     }
     if (e.last && t - e.at < ESTATE.every) continue;
     const where = {}, now = countsOf(chests, where), inv = invCounts(p);
-    if (e.last) { const prod = produced(e.last, now, e.inv || {}, inv); foldRates(e.rates, prod, (t - e.at) / ESTATE.hourTicks); for (const id in prod) e.sink[id] = where[id]; }
+    if (e.last) { const prod = lessOrdered(produced(e.last, now, e.inv || {}, inv)); foldRates(e.rates, prod, (t - e.at) / ESTATE.hourTicks); for (const id in prod) e.sink[id] = where[id]; }
     e.last = now; e.inv = inv; e.at = t;
     e.food = +foodRate(e.rates).toFixed(3);
   }

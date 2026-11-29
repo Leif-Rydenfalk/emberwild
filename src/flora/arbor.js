@@ -63,7 +63,7 @@ const FAM = {
   glimmerwood: { spread: 1.1, decurrent: 0.8, bole: 0.35, gnarl: 0.22, heavy: 0.02, angle: 1.1 },
   crystalbark: { spread: 0.95, decurrent: 0.5, bole: 0.4, gnarl: 0.12, heavy: 0, angle: 0.9 },
   prism: { spread: 1, decurrent: 0.7, bole: 0.35, gnarl: 0.2, heavy: 0.01, angle: 1 },
-  emberheart: { spread: 1.1, decurrent: 0.9, bole: 0.3, gnarl: 0.3, heavy: 0.04, angle: 1.15 },
+  emberheart: { spread: 1.1, decurrent: 0.9, bole: 0.3, gnarl: 0.3, heavy: 0.04, angle: 1.15, gnarled: true },   // the ember tree: always a crooked dark-fantasy oak
   moonpetal: { spread: 1.25, decurrent: 1, bole: 0.3, gnarl: 0.18, heavy: 0.05, angle: 1.1, flat: 0.8 },
 };
 const DEF_FAM = { spread: 1, decurrent: 0.6, bole: 0.35, gnarl: 0.14, heavy: 0.03, angle: 1 };
@@ -78,14 +78,17 @@ class Grower {
     this.leaves = S.leaves && S.leaves.length ? S.leaves : [0];
     this.top = 1;
   }
-  // a wood segment a->b, radius ra->rb: face-connected centre line + sphere sweep for thick wood
+  // a wood segment a->b, radius ra->rb: face-connected centre line; thick wood stamps a fixed cross-section (disc
+  // perpendicular to the segment's main axis, centred on the walked voxel) instead of a sphere around the real-valued
+  // centre: the old sweep changed shape as the centre drifted inside a voxel, so limbs grew bulges and lumps and crowns
+  // turned into solid wood sponges (Leif 2026-11-29 "why is every tree messed up")
   wood(a, b, ra, rb, idOverride) {
     const M = this.M, dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1e-6;
     const ax = Math.abs(dy) >= 0.6 * L ? 0 : Math.abs(dx) >= Math.abs(dz) ? 2 : 1;
     const id = idOverride || this.lid[ax];
     const n = Math.max(1, Math.ceil(L * 2));
     let px = Math.round(a[0]), py = Math.round(a[1]), pz = Math.round(a[2]);
-    M.put(px, py, pz, id, P_LOG);
+    this.stamp(px, py, pz, ax, ra, false, id);
     for (let i = 1; i <= n; i++) {
       const t = i / n, x = a[0] + dx * t, y = a[1] + dy * t, z = a[2] + dz * t, rr = ra + (rb - ra) * t;
       const X = Math.round(x), Y = Math.round(y), Z = Math.round(z);
@@ -94,17 +97,20 @@ class Grower {
         else if (px !== X && Math.abs(X - px) >= Math.abs(Z - pz)) px += Math.sign(X - px);
         else if (pz !== Z) pz += Math.sign(Z - pz);
         else py += Math.sign(Y - py);
-        M.put(px, py, pz, id, P_LOG);
-      }
-      if (rr > 0.62) {
-        const R = Math.ceil(rr), r2 = rr * rr + 0.3;
-        for (let oy = -R; oy <= R; oy++) for (let oz = -R; oz <= R; oz++) for (let ox = -R; ox <= R; ox++) {
-          const ex = X + ox - x, ey = Y + oy - y, ez = Z + oz - z;
-          if (ex * ex + ey * ey + ez * ez <= r2) M.put(X + ox, Y + oy, Z + oz, id, P_LOG);
-        }
+        this.stamp(px, py, pz, ax, rr, false, id);
       }
     }
     if (b[1] + 1 > this.top) this.top = b[1] + 1;
+  }
+  // one cross-section of wood at voxel (X,Y,Z): ax 0 upright (disc in x/z), 2 along x (y/z), 1 along z (x/y)
+  stamp(X, Y, Z, ax, rr, half, id) {
+    const M = this.M;
+    if (rr < 0.9 && !half) { M.put(X, Y, Z, id, P_LOG); return; }
+    const d = discOff(rr, half);
+    for (let i = 0; i < d.length; i += 2) {
+      const u = d[i], v = d[i + 1];
+      if (ax === 0) M.put(X + u, Y, Z + v, id, P_LOG); else if (ax === 2) M.put(X, Y + u, Z + v, id, P_LOG); else M.put(X + u, Y + v, Z, id, P_LOG);
+    }
   }
   // keep a point inside the horizontal limit (steer, never cut)
   lim(p, m = 0.4) { const e = this.ext - m; p[0] = clamp(p[0], -e, e); p[2] = clamp(p[2], -e, e); return p; }
@@ -120,6 +126,7 @@ class Grower {
     let prev = p.slice(), dd = d.slice(), rPrev = r0, phyl = r() * TAU, next = Math.max(1, Math.round(n * c.start));
     const dead = c.dead && level >= 1 && r() < c.dead;   // old trees: bare deadwood limbs, broken short
     const nn = dead ? Math.max(1, Math.round(n * rnd(r, 0.4, 0.8))) : n;
+    let kids = c.kids ?? 99;   // a limb carries a few side branches, not one every step (no wood sponges)
     for (let i = 1; i <= nn; i++) {
       const g = c.gnarl;
       dd = nrm([dd[0] + (r() - 0.5) * 2 * g, dd[1] + (r() - 0.5) * 2 * g + c.photo - c.gravi * (i / n) * (1 + level * 0.15), dd[2] + (r() - 0.5) * 2 * g]);
@@ -128,15 +135,16 @@ class Grower {
       if (q[1] < 1.5) q[1] = 1.5;
       const rr = Math.max(0.5, r0 * (1 - (c.taper ?? 0.5) * i / n));
       this.wood(prev, q, rPrev, rr);
-      if (!dead && level > 0 && i >= next && i < n) {
+      if (!dead && level > 0 && i >= next && i < n && kids > 0) {
         next = i + Math.max(1, Math.round(c.every * rnd(r, 0.75, 1.3)));
         const k = c.pair || 1;
-        for (let j = 0; j < k; j++) {
+        for (let j = 0; j < k && kids > 0; j++) {
           phyl += k === 2 ? Math.PI : GOLD;
-          const cd = tilt(dd, c.angle * rnd(r, 0.8, 1.2), phyl);
+          let cd = tilt(dd, c.angle * rnd(r, 0.8, 1.2), phyl);
+          if (c.up) cd = nrm([cd[0], Math.max(cd[1], c.up), cd[2]]);   // side branches keep reaching for the light
           let cL = ((L - i * step) * c.lenK + (c.lenAdd || 0)) * rnd(r, 0.8, 1.15);
           cL = this.fit(q, cd, cL, c.env);
-          if (cL >= (c.minLen ?? 1)) this.limb(q, cd, cL, Math.max(0.5, rr * 0.62), level - 1, c);
+          if (cL >= (c.minLen ?? 1)) { this.limb(q, cd, cL, Math.max(0.5, rr * (c.childR ?? 0.62)), level - 1, c); kids--; }
         }
       }
       if (level === 0 && i >= n - 2) this.nodes.push(q);
@@ -174,36 +182,64 @@ class Grower {
     if (cy + Ry > this.top) this.top = cy + Ry;
   }
   // several leaf ids: by height band, with patchy jitter (colour-shifting canopies)
-  leafFor(y) {
+  // one leaf colour per tree (a multi-colour wood like prism picks one of its colours per tree): the old per-height
+  // band with random jitter made every canopy a magenta / gold / green patchwork (Leif 2026-11-29 report 214211)
+  leafFor() {
     const L = this.leaves;
     if (L.length === 1) return L[0];
-    let i = Math.floor(clamp(y / Math.max(4, this.H || 8), 0, 0.999) * L.length);
-    if (this.r() < 0.35) i += this.r() < 0.5 ? -1 : 1;
-    return L[clamp(i, 0, L.length - 1)];
+    if (this.leaf === undefined) this.leaf = L[(this.seed >>> 3) % L.length];
+    return this.leaf;
   }
   // trunk: path with lean, curve, twist and wobble; returns points per y (centre incl. 2x2 offset)
   trunk(Ht, o) {
     const r = this.r, path = [], off = o.off || 0;
     const ph1 = r() * TAU, ph2 = r() * TAU, wob = o.wobble ?? 0.25;
     const maxOff = this.ext - 1.5 - (o.rb || 0.5);
+    // a twisted trunk winds on a small helix (thick boles less): the old 1.3-block helix on a 2x2 / 3x3 bole stacked
+    // offset blocks into a staircase
+    const tw = o.twist ? (o.rb > 0.9 ? 0.45 : o.rb > 0.6 ? 0.6 : 0.85) : 0;
     for (let y = 0; y <= Ht; y++) {
       const t = y / Math.max(1, Ht);
       let ox = o.lx * o.lean * Ht * Math.pow(t, o.curve), oz = o.lz * o.lean * Ht * Math.pow(t, o.curve);
-      ox += Math.sin(y * 0.45 + ph1) * wob * t; oz += Math.sin(y * 0.38 + ph2) * wob * t;
-      if (o.twist) { ox += (Math.cos(y * o.twist + o.az) - Math.cos(o.az)) * 1.3; oz += (Math.sin(y * o.twist + o.az) - Math.sin(o.az)) * 1.3; }
+      ox += Math.sin(y * 0.3 + ph1) * wob * t; oz += Math.sin(y * 0.26 + ph2) * wob * t;
+      if (tw) { ox += (Math.cos(y * o.twist + o.az) - Math.cos(o.az)) * tw; oz += (Math.sin(y * o.twist + o.az) - Math.sin(o.az)) * tw; }
       path.push([clamp(ox, -maxOff, maxOff) + off, y, clamp(oz, -maxOff, maxOff) + off]);
     }
-    const rb = o.rb || 0.5, rt = o.rt ?? 0.5, y0 = o.y0 ?? -3;
-    // below ground: straight down from the base (anchors the trunk into the soil)
-    this.wood([path[0][0], y0, path[0][2]], path[0], rb, rb);
-    for (let y = 1; y <= Ht; y++) {
-      const t0 = (y - 1) / Ht, t1 = y / Ht;
-      const prof = o.profile || (t => rb + (rt - rb) * t);
-      this.wood(path[y - 1], path[y], prof(t0), prof(t1));
+    const rb = o.rb || 0.5, rt = o.rt ?? 0.5, y0 = o.y0 ?? -3, half = off === 0.5;
+    const prof = o.profile || (t => rb + (rt - rb) * t);
+    // one fixed cross-section per layer on a whole-voxel centre (even boles between voxels): the bole only ever shifts
+    // by whole blocks, so it reads as a straight trunk with clean steps where it leans, never a lumpy column
+    let pX = null, pZ = null; const snap = [];
+    for (let y = y0; y <= Ht; y++) {
+      const p = path[Math.max(0, y)], rr = y <= 0 ? prof(0) : prof(y / Ht);
+      const X = half ? Math.floor(p[0]) : Math.round(p[0]), Z = half ? Math.floor(p[2]) : Math.round(p[2]);
+      const h2 = half && rr >= 0.6;   // an even bole tapers to a single log near the top (a spire's tip, not a 2x2 stub)
+      if (pX !== null && (X !== pX || Z !== pZ) && rr < 0.9 && !h2) { this.M.put(X, y - 1, Z, this.lid[0], P_LOG); if (X !== pX && Z !== pZ) this.M.put(pX, y - 1, Z, this.lid[0], P_LOG); }   // a thin trunk steps face to face
+      this.stamp(X, y, Z, 0, rr, h2, this.lid[0]);
+      pX = X; pZ = Z;
+      if (y >= 0) snap.push(h2 ? [X + 0.5, Z + 0.5] : [X, Z]);
     }
+    // limbs start from the snapped centre so they leave from inside the wood
+    for (let y = 0; y < path.length; y++) { path[y][0] = snap[y][0]; path[y][2] = snap[y][1]; }
+    if (Ht + 1 > this.top) this.top = Ht + 1;
     this.path = path;
     return path;
   }
+}
+
+// Cross-section offsets [u, v, ...] for a radius: odd widths centre on a voxel (1, plus, 3x3 round, 5 round, ...),
+// even widths (half) between voxels (2x2, 4x4 round): the same radius always gives the same clean shape.
+const DISCS = new Map();
+function discOff(rr, half) {
+  const key = Math.round(rr * 8) * 2 + (half ? 1 : 0);
+  let d = DISCS.get(key);
+  if (d) return d;
+  d = [];
+  const R = Math.ceil(rr) + 1, h = half ? 0.5 : 0, r2 = half ? Math.max(0.5, rr * rr) : rr < 0.9 ? 0 : rr < 1.35 ? 1 : rr < 1.75 ? 2 : rr * rr;
+  for (let u = -R; u <= R + 1; u++) for (let v = -R; v <= R + 1; v++) { const a = u - h, b = v - h; if (a * a + b * b <= r2 + 1e-6) d.push(u, v); }
+  if (!d.length) d.push(0, 0);
+  DISCS.set(key, d);
+  return d;
 }
 
 // thick class -> base radius and 2x2 offset
@@ -234,7 +270,7 @@ export function growArbor(M, S, r, env = {}) {
 // Model keys: x = 64, y = 4096, z = 1 apart.
 const STEP = [64, 4096, 1], DIR_OF_AXIS = [2, 0, 1], AXIS_OF_DIR = [1, 2, 0];   // pillar dir 0 upright, 1 along z, 2 along x
 const END_W = [[1, 1], [0.25, 1], [1, 1]];   // per axis: [+ end, - end]
-function settleAxes(M) {
+export function settleAxes(M) {
   const m = M.m;
   if (!m || !m.keys32) return;
   const keys = m.keys32(), isWood = (k) => { const v = m.get(k); return v !== undefined && (v & 7) >= P_LOG && pillar(v >> 3); };
@@ -265,44 +301,54 @@ const limbCfg = (G, o) => Object.assign({ angle: 0.75, every: 1.5, start: 0.3, l
 
 const ARCH = {
   // ---- broadleaf: decurrent (trunk splits into 2-5 leaders) or excurrent (leader with laterals)
+  // Real broadleaf anatomy (Leif 2026-11-29: "make it look like an actual tree"): a clear bole, then a few scaffold
+  // limbs (3-6; a decurrent oak forks into 2-5 leaders) that taper and rise out to the crown's edge, each with one to
+  // three side branches in its outer half and NO deeper twig wood; leaf masses sit on the branch ends, so the crown is a
+  // handful of distinct clumps with sky between them and the limbs visible underneath. Old trees and the dark woods can
+  // grow gnarled: a squat flared bole, crooked heavy limbs that reach out level, sparse ragged leaf masses, deadwood.
   round(G, S, r, H, base, thick, age) {
     const F = G.F, giant = !!S.giant, ext = G.ext;
-    const order = age < 0.45 ? 1 : age < 0.8 ? 2 : giant ? 3 : 2 + (r() < 0.35 ? 1 : 0);
-    const cR = (giant ? rnd(r, 3.0, 3.8) : rnd(r, 2.5, 3.1));
-    const bole = clamp(F.bole * rnd(r, 0.85, 1.2) * (giant ? 1.1 : 1), 0.18, 0.75);
-    const Hb = Math.max(1, Math.round(H * bole));
-    const W = Math.min(ext - cR * 0.7, H * F.spread * (F.emergent || F.flat ? rnd(r, 0.4, 0.52) : rnd(r, 0.34, 0.42)) * (giant ? 0.95 : 1));
-    const flat = F.flat ?? 1, cy = Hb + (H - Hb) * (F.emergent ? 0.62 : 0.5), ry = Math.max(F.emergent ? 3.5 : 2, (H - Hb) * 0.55 * flat + 1);
-    const tall = F.tall ?? 1, sharp = F.emergent || F.flat ? 0 : 0.5;   // ovoid crowns narrowing to a point above the middle
+    const gk = S.gnarled ?? 0.2, gnarled = !!F.gnarled || (age >= 1.2 && r() < gk) || (giant && r() < gk * 0.8);
+    if (gnarled) H = Math.max(6, Math.round(H * rnd(r, 0.72, 0.86)));
+    const order = age < 0.45 ? 0 : age < 0.8 ? 1 : giant || gnarled || r() < 0.45 ? 2 : 1;
+    const cR = (giant ? rnd(r, 3.0, 3.6) : rnd(r, 2.5, 3.0)) * (gnarled ? 0.88 : 1);
+    const bole = clamp(F.bole * rnd(r, 0.85, 1.2) * (giant ? 1.1 : 1) * (gnarled ? 0.8 : 1), 0.18, 0.7);
+    const Hb = Math.max(2, Math.round(H * bole));
+    const flatC = !!(F.emergent || F.flat) || gnarled;
+    const W = Math.min(ext - cR * 0.8, H * F.spread * (flatC ? rnd(r, 0.44, 0.56) : rnd(r, 0.33, 0.41)) * (giant ? 0.95 : 1) * (gnarled ? 1.15 : 1));
+    const flat = gnarled ? 0.8 : F.flat ?? 1, cy = Hb + (H - Hb) * (F.emergent ? 0.62 : 0.52), ry = Math.max(F.emergent ? 3.5 : 2.5, (H - Hb) * 0.55 * flat + 1);
+    const tall = gnarled ? 1 : F.tall ?? 1, sharp = flatC ? 0 : 0.45;   // ovoid crowns narrowing to a point above the middle
     const env = (x, y, z) => { const dx = x - base.off, dz = z - base.off, up = Math.max(0, (y - cy) / (ry * tall)), w = W * (1 - sharp * up); return (dx * dx + dz * dz) / (w * w) + ((y - cy) / (ry * tall)) ** 2 <= 1.05 && y > Hb - 1; };
-    const rbT = base.rb, rLead = giant ? (thick === 3 ? 1.1 : 0.9) : thick > 1 ? 0.75 : 0.5;
-    const decurrent = r() < F.decurrent;
-    const cfg = limbCfg(G, { env, angle: rnd(r, 0.55, 0.85) * F.angle, every: giant ? 1.8 : 1.4, lenK: rnd(r, 0.55, 0.7), photo: F.emergent ? 0.04 : 0.09 });
+    const rbT = base.rb * (gnarled && thick === 1 ? 1 : 1), rLead = giant ? (thick === 3 ? 1.4 : 1.0) : thick > 1 ? 0.95 : 0.5;
+    const decurrent = gnarled || r() < F.decurrent;
+    const cfg = limbCfg(G, { env, angle: rnd(r, 0.5, 0.75) * F.angle, every: giant ? 2.6 : 2.1, start: 0.4, lenK: rnd(r, 0.5, 0.62), kids: giant ? 3 : 2, childR: 0.7,
+      photo: F.emergent ? 0.04 : gnarled ? 0.02 : 0.08, gnarl: gnarled ? Math.max(0.32, F.gnarl) : F.gnarl, gravi: gnarled ? 0.06 : F.heavy, taper: 0.65,
+      dead: gnarled ? 0.3 : age > 1.1 ? (age > 1.4 ? 0.22 : 0.12) : 0 });
     if (decurrent) {
-      const path = G.trunk(Hb, Object.assign({}, base, { rb: rbT, rt: Math.max(0.5, rbT * 0.8), profile: flare(rbT, 0.8, Hb, giant) }));
-      const top = path[Hb], k = giant ? rint(r, 3, 5) : age < 0.6 ? 2 : rint(r, 2, 4);
+      const path = G.trunk(Hb, Object.assign({}, base, { rb: rbT, rt: Math.max(0.5, rbT * 0.85), wobble: gnarled ? 0.45 : base.wobble, profile: flare(rbT, 0.85, Hb, giant || gnarled) }));
+      const top = path[Hb], k = giant ? rint(r, 3, 5) : age < 0.6 ? 2 : rint(r, gnarled ? 3 : 2, gnarled ? 5 : 4);
       const a0 = r() * TAU;
       for (let i = 0; i < k; i++) {
-        const el = rnd(r, 0.3, 0.7) * F.angle * (F.emergent ? 1.4 : 1), a = a0 + i * TAU / k + (r() - 0.5) * 0.8;
+        const el = (gnarled ? rnd(r, 0.75, 1.15) : rnd(r, 0.35, 0.7)) * F.angle * (F.emergent ? 1.4 : 1), a = a0 + i * TAU / k + (r() - 0.5) * 0.7;
         const d = polar(Math.min(1.3, el), a);
-        let L = G.fit(top, d, (H - Hb) * rnd(r, 0.85, 1.1) / Math.max(0.45, Math.cos(el)), env);
+        const L = G.fit(top, d, (H - Hb) * rnd(r, 0.85, 1.05) / Math.max(0.5, Math.cos(el)), env);
         G.limb(top, d, Math.max(2, L), rLead, order, cfg);
       }
     } else {
-      const Ht = Math.round(H * 0.9);
+      const Ht = Math.round(H * 0.82);
       const path = G.trunk(Ht, Object.assign({}, base, { rb: rbT, rt: 0.5, profile: flare(rbT, 0.5, Ht, giant) }));
       let phyl = r() * TAU;
-      for (let y = Hb; y < Ht - 1; y += Math.max(1, Math.round(rnd(r, 1, giant ? 2.4 : 1.8)))) {
+      for (let y = Hb; y < Ht - 1; y += Math.max(2, Math.round(rnd(r, 1.8, giant ? 3.4 : 2.8)))) {
         const t = (y - Hb) / Math.max(1, Ht - Hb), p = path[y];
         phyl += GOLD;
-        const d = polar(clamp((1.35 - t * 0.7) * F.angle, 0.35, 1.5), phyl);
-        const L = G.fit(p, d, W * rnd(r, 0.9, 1.2), env);
-        if (L >= 1.5) G.limb(p, d, L, Math.max(0.5, (giant ? 0.8 : 0.5) * (1 - t * 0.4)), order - 1, cfg);
+        const d = polar(clamp((1.25 - t * 0.6) * F.angle, 0.45, 1.4), phyl);
+        const L = G.fit(p, d, W * rnd(r, 0.95, 1.25), env);
+        if (L >= 1.5) G.limb(p, d, L, Math.max(0.5, (giant ? 0.95 : thick > 1 ? 0.9 : 0.5) * (1 - t * 0.5)), Math.max(0, order - (t > 0.6 ? 1 : 0)), cfg);
       }
       G.tips.push({ p: path[Ht], d: [0, 1, 0], level: 0, L: 2 }); G.leader = path[Ht];
     }
-    leafTips(G, cR, cR * (F.flat || F.emergent ? 0.72 : 0.95), rnd(r, 0.88, 0.95), { holes: rnd(r, 0.03, 0.07), bottom: 1.4, along: 0.75 });
-    if (G.leader && !F.flat && !F.emergent) { const tp = G.leader; G.wood(tp, [tp[0], tp[1] + 1.6, tp[2]], 0.5, 0.5); G.cluster([tp[0], tp[1] + 2.2, tp[2]], cR * 0.62, cR * 0.95, 0.95, { holes: 0, bottom: 1.2 }); }   // the leader's tip closes the crown in a point
+    leafTips(G, cR, cR * (flatC ? 0.7 : 0.85), gnarled ? 0.8 : rnd(r, 0.86, 0.93), { holes: gnarled ? 0.16 : rnd(r, 0.04, 0.08), bottom: 1.5, along: gnarled ? 0.15 : 0.45 });
+    if (G.leader && !flatC) { const tp = G.leader; G.wood(tp, [tp[0], tp[1] + 1.6, tp[2]], 0.5, 0.5); G.cluster([tp[0], tp[1] + 2.2, tp[2]], cR * 0.62, cR * 0.95, 0.95, { holes: 0, bottom: 1.2 }); }   // the leader's tip closes the crown in a point
     if ((F.stilts || G.wet) && age >= 0.55) stilts(G, base, rint(r, 2, 4) + (giant ? 2 : 0) + G.wet);
   },
   // wild fruit tree: low bole, decurrent, wide rounded crown (fruit / blossom added by grow.js)
@@ -323,9 +369,9 @@ const ARCH = {
     const env = (x, y, z) => ((x - base.off) ** 2 + (z - base.off) ** 2) / (W * W) + ((y - cy) / ry) ** 2 <= 1.05;
     const path = G.trunk(Hb, Object.assign({}, base, { twist: base.twist || 0.35, wobble: 0.5, rt: Math.max(0.5, base.rb * 0.8), profile: flare(base.rb, 0.8, Hb, giant) }));
     const top = path[Hb], k = giant ? rint(r, 4, 6) : rint(r, 3, 4), a0 = r() * TAU;
-    const cfg = limbCfg(G, { env, angle: 0.8, every: 1.4, lenK: 0.62, photo: 0.06, gnarl: 0.28, curl: rnd(r, 0.12, 0.25) * (r() < 0.5 ? -1 : 1) });
-    for (let i = 0; i < k; i++) { const d = polar(rnd(r, 0.5, 0.95), a0 + i * TAU / k); G.limb(top, d, G.fit(top, d, (H - Hb) * 1.1, env), giant ? 0.9 : 0.5, age < 0.6 ? 1 : giant ? 3 : 2, cfg); }
-    leafTips(G, cR, cR * 0.7, 0.82, { holes: 0.16 });
+    const cfg = limbCfg(G, { env, angle: 0.75, every: 2, start: 0.35, lenK: 0.58, kids: giant ? 3 : 2, childR: 0.7, taper: 0.65, photo: 0.07, gnarl: 0.24, curl: rnd(r, 0.08, 0.16) * (r() < 0.5 ? -1 : 1) });
+    for (let i = 0; i < k; i++) { const d = polar(rnd(r, 0.5, 0.95), a0 + i * TAU / k + (r() - 0.5) * 0.5); G.limb(top, d, G.fit(top, d, (H - Hb) * 1.1, env), giant ? 1.0 : 0.5, age < 0.6 ? 1 : 2, cfg); }
+    leafTips(G, cR, cR * 0.72, 0.85, { holes: 0.12, along: 0.25 });
   },
   // ---- willow: short trunk, arching leaders, hanging curtains (added in deco)
   weeping(G, S, r, H, base, thick, age) {
@@ -336,27 +382,38 @@ const ARCH = {
     const env = (x, y, z) => ((x - base.off) ** 2 + (z - base.off) ** 2) / (W * W) + ((y - cy) / ry) ** 2 <= 1.1;
     const path = G.trunk(Hb, Object.assign({}, base, { rt: Math.max(0.5, base.rb * 0.85), profile: flare(base.rb, 0.85, Hb, giant) }));
     const top = path[Hb], k = giant ? rint(r, 4, 6) : rint(r, 3, 5), a0 = r() * TAU;
-    const cfg = limbCfg(G, { env, angle: rnd(r, 0.7, 0.95), every: 1.3, lenK: 0.7, photo: 0.02, gravi: 0.09, gnarl: 0.12 });
+    const cfg = limbCfg(G, { env, angle: rnd(r, 0.7, 0.95), every: 1.8, lenK: 0.65, kids: 3, childR: 0.7, taper: 0.65, photo: 0.02, gravi: 0.09, gnarl: 0.12 });
     for (let i = 0; i < k; i++) {
       const d = polar(rnd(r, 0.35, 0.65), a0 + i * TAU / k + (r() - 0.5) * 0.6);
-      G.limb(top, d, G.fit(top, d, (H - Hb) * rnd(r, 0.9, 1.15), env), giant ? 0.85 : thick > 1 ? 0.7 : 0.5, age < 0.6 ? 1 : 2, cfg);
+      G.limb(top, d, G.fit(top, d, (H - Hb) * rnd(r, 0.9, 1.15), env), giant ? 1.0 : thick > 1 ? 0.95 : 0.5, age < 0.6 ? 1 : 2, cfg);
     }
     leafTips(G, cR, cR * 0.65, 0.8, { holes: 0.12, along: 0.6 });
     G.curtain = true;
     if ((G.F.stilts || G.wet) && age >= 0.55) stilts(G, base, rint(r, 2, 3) + G.wet);
   },
-  // ---- snag: broken top, bare limbs, stubs
+  // ---- dead tree (dark fantasy): a crooked bare trunk whose limbs fork and claw up and out at the sky; one in three
+  // is a broken snag (jagged top, a few short stubs). No leaves; moss and fungi come from the deco pass.
   dead(G, S, r, H, base, thick, age) {
-    const Ht = Math.max(2, Math.round(H * rnd(r, 0.6, 1)));
-    const path = G.trunk(Ht, Object.assign({}, base, { wobble: 0.4, rt: base.rb * 0.85 }));
-    if (r() < 0.6) { const p = path[Ht]; G.wood(p, [p[0] + (r() < 0.5 ? 1 : 0), p[1] + 1, p[2] + (r() < 0.5 ? 0 : 1)], 0.5, 0.5); }   // jagged break
-    const k = rint(r, 2, 4), cfg = limbCfg(G, { angle: 0.7, every: 2, lenK: 0.5, photo: 0.06, gravi: 0.02, gnarl: 0.2, dead: 0 });
-    for (let i = 0; i < k; i++) {
-      const y = Math.round(Ht * rnd(r, 0.35, 0.9)), p = path[Math.min(Ht, y)], d = polar(rnd(r, 0.8, 1.35), r() * TAU);
-      G.limb(p, d, r() < 0.4 ? rnd(r, 1, 1.8) : rnd(r, 2, 3.8), 0.5, r() < 0.5 ? 1 : 0, cfg);
+    const snag = r() < 0.25, Ht = Math.max(4, Math.round(H * (snag ? rnd(r, 0.5, 0.8) : rnd(r, 0.75, 1))));
+    const path = G.trunk(Ht, Object.assign({}, base, { wobble: 0.5, rt: Math.max(0.5, base.rb * 0.8), profile: flare(base.rb, 0.8, Ht, thick > 1) }));
+    const top = path[Ht];
+    if (snag) {
+      if (r() < 0.7) G.wood(top, [top[0] + (r() < 0.5 ? 1 : 0), top[1] + 1, top[2] + (r() < 0.5 ? 0 : 1)], 0.5, 0.5);   // jagged break
+      const cfg = limbCfg(G, { angle: 0.7, every: 9, lenK: 0.5, photo: 0.06, gravi: 0.02, gnarl: 0.2, dead: 0 });
+      for (let i = 0, k = rint(r, 1, 3); i < k; i++) { const p = path[Math.round(Ht * rnd(r, 0.35, 0.85))], d = polar(rnd(r, 0.8, 1.3), r() * TAU); G.limb(p, d, rnd(r, 1, 2.6), 0.5, 0, cfg); }
+      G.hollowTop = Ht;
+    } else {
+      const cfg = limbCfg(G, { angle: rnd(r, 0.5, 0.7), every: 1.8, start: 0.35, lenK: 0.62, kids: 2, childR: 0.7, photo: 0.1, gravi: 0, gnarl: 0.28, taper: 0.7, dead: 0, minLen: 1, up: -0.2 });
+      const k = rint(r, 3, 5);
+      let phyl = r() * TAU;
+      for (let i = 0; i < k; i++) {
+        phyl += GOLD;
+        const p = path[Math.round(Ht * rnd(r, 0.45, 0.92))], d = polar(rnd(r, 0.55, 1.05), phyl);
+        G.limb(p, d, Math.max(3.5, H * rnd(r, 0.4, 0.6)), thick > 1 ? 0.95 : 0.5, r() < 0.6 ? 2 : 1, cfg);
+      }
+      G.limb(top, polar(rnd(r, 0.1, 0.4), r() * TAU), Math.max(2.5, H * rnd(r, 0.25, 0.4)), 0.5, 1, cfg);   // the crooked leader
     }
     G.tips.length = 0;
-    G.hollowTop = Ht;
   },
   // ---- conifers: excurrent trunk, whorls of short level branches, drooping needle pads, spire
   conical(G, S, r, H, base, thick, age) {

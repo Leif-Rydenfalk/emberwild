@@ -26,6 +26,7 @@
 import { P, NP, FLAG, KIND } from './model.js';
 import { REALM, WAR } from './war.js';
 import { ST, KIND as UK } from './armies.js';
+import { movePeople } from './civ.js';
 
 export const LAW = { max: 4, gain: 1.6, fade: 0.08, keep: 0.2, obeyed: 2 };
 // the words (and symbols) a law is read for
@@ -45,7 +46,7 @@ export const LAW_KEYS = Object.keys(LAWS);
 // a writ's verbs (one-off jobs) and the work they take (worker-hours per unit)
 export const VERBS = {
   walls:   { words: ['walls', 'wall', 'fortify', 'palisade'], need: 600, standing: 'build' },
-  levy:    { words: ['levy', 'muster', 'soldiers', 'raise'], need: 200, standing: 'fight' },
+  levy:    { words: ['levy', 'muster', 'soldiers', 'raise', 'army'], need: 200, standing: 'fight' },
   wizards: { words: ['wizards', 'wizard', 'mages', 'magi'], need: 150, standing: 'fight' },
   march:   { words: ['march', 'go to', 'attack', 'free', 'relieve'], need: 20, standing: 'march' },
   defend:  { words: ['defend', 'hold', 'garrison', 'protect'], need: 20, standing: 'defend' },
@@ -54,7 +55,12 @@ export const VERBS = {
   scout:   { words: ['scout', 'explore', 'map', 'chart', 'find'], need: 10, standing: 'scout' },
   build:   { words: ['build', 'houses', 'school', 'raise houses'], need: 400, standing: 'build' },
   light:   { words: ['light', 'lamps', 'torches'], need: 120, standing: 'help' },
+  // ambassadors: settlers sent out to found a hamlet (or a farmstead) of your realm (foundColony below)
+  found:   { words: ['found', 'settle', 'colony', 'colonies', 'outpost', 'ambassador', 'ambassadors', 'embassy', 'homestead', 'farmstead', 'settlement'], need: 240, standing: 'build' },
 };
+// a colony: COLONY.min..max blocks out from the settlement that sends it (the way the order points, toward the place
+// it names, else outward from spawn), clear of every other settlement; COLONY.settlers people go
+export const COLONY = { min: 240, max: 520, clear: 200, settlers: 12, minAdults: 20, food: 4, wood: 30 };
 const cl = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 const norm = t => String(t || '').toLowerCase().replace(/[^a-z0-9 ,.\n'-]/g, ' ');
 
@@ -69,7 +75,7 @@ export function readTerms(text, symbols = [], names = null) {
   const verbs = [];
   for (const [v, V] of Object.entries(VERBS)) if (V.words.some(w => (w.includes(' ') ? t.includes(w) : words.has(w)))) {
     const m = t.match(new RegExp('(\\d{1,7})\\s*(?:' + V.words.map(w => w.replace(' ', '\\s+')).join('|') + ')')) || t.match(new RegExp('(?:' + V.words.map(w => w.replace(' ', '\\s+')).join('|') + ')\\s*(\\d{1,7})'));
-    verbs.push({ verb: v, n: m ? +m[1] : null });
+    verbs.push({ verb: v, n: m ? +m[1] : null, ...(v === 'found' && /farm|field|harvest|grain/.test(t) ? { farm: true } : {}) });
   }
   // a place named in the text (to <name>, or any known settlement name)
   let to = null;
@@ -118,7 +124,7 @@ export function reviewLaws(W, ctx) {
 // a job: { id, verb, i (settlement that works it), to (target settlement), n, need, done, a, from, at, takers, state }
 export function postJob(W, job) {
   const V = VERBS[job.verb]; if (!V) return null;
-  const j = { id: (W.nextJob = (W.nextJob || 0) + 1), verb: job.verb, i: job.i, to: job.to ?? null, dir: job.dir ?? null, n: job.n ?? null, need: job.need ?? V.need * (job.verb === 'levy' || job.verb === 'wizards' ? Math.max(1, (job.n || 100) / 100) : 1), done: 0, a: cl(job.a ?? 0.3), from: job.from || 'paper', at: W.hour, takers: 0, state: 'posted', by: job.by ?? null };
+  const j = { id: (W.nextJob = (W.nextJob || 0) + 1), verb: job.verb, i: job.i, to: job.to ?? null, dir: job.dir ?? null, n: job.n ?? null, ...(job.farm ? { farm: true } : {}), need: job.need ?? V.need * (job.verb === 'levy' || job.verb === 'wizards' ? Math.max(1, (job.n || 100) / 100) : 1), done: 0, a: cl(job.a ?? 0.3), from: job.from || 'paper', at: W.hour, takers: 0, state: 'posted', by: job.by ?? null };
   (W.jobs ||= []).push(j);
   W.ev.push({ t: 'job', id: j.id, verb: j.verb, i: j.i, state: 'posted' });
   return j;
@@ -173,12 +179,43 @@ function finish(W, j, ctx) {
       W.ev.push({ t: 'tribute', i, n: Math.round(e) }); break;
     }
     case 'road': { if (j.to != null && j.to !== i) { W.R.add(i, j.to); W.ev.push({ t: 'road', i, to: j.to }); } break; }
+    case 'found': foundColony(W, j); break;
     case 'scout': {
       const d = j.dir || [Math.cos(j.id), Math.sin(j.id)];
       (W.scouts ||= []).push({ id: j.id, from: i, x: S.x[i], z: S.z[i], dx: d[0], dz: d[1], out: 0, range: 1500 + 2500 * j.a, t: 0, back: false, seen: [], hosts: [], by: j.by });
       W.ev.push({ t: 'scoutOut', i, id: j.id }); break;
     }
   }
+}
+
+// ---------- ambassadors: a colony of your realm ----------
+// -> the new settlement's index, or -1 (too few people, no clear land). W.colonies rows are made real by the live glue
+// (src/realm/colonies.js): settlers, a bell and the villagers' own builders, out of sight and never near your builds.
+export function foundColony(W, j) {
+  const S = W.S, i = j.i, C = COLONY;
+  if (!S.alive[i] || S.adult[i] < C.minAdults) return -1;
+  let ux, uz;
+  if (j.dir) { ux = j.dir[0]; uz = j.dir[1]; }
+  else if (j.to != null && j.to !== i && S.alive[j.to]) { const dx = S.x[j.to] - S.x[i], dz = S.z[j.to] - S.z[i], d = Math.hypot(dx, dz) || 1; ux = dx / d; uz = dz / d; }
+  else { const sp = W.spawn || { x: 0, z: 0 }, dx = S.x[i] - sp.x, dz = S.z[i] - sp.z, d = Math.hypot(dx, dz); const a = d > 1 ? Math.atan2(dz, dx) : j.id * 2.39996; ux = Math.cos(a); uz = Math.sin(a); }
+  let spot = null;
+  for (let k = 0; k < 10 && !spot; k++) {
+    const turn = (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35, c = Math.cos(turn), s = Math.sin(turn), vx = ux * c - uz * s, vz = ux * s + uz * c;
+    const d = C.min + (C.max - C.min) * ((j.id * 0.618 + k * 0.37) % 1), x = S.x[i] + vx * d, z = S.z[i] + vz * d;
+    if (W.landOk && !W.landOk(x, z)) continue;
+    let clear = true; for (const q of W.G?.near(x, z, C.clear) || []) if (S.alive[q] && Math.hypot(S.x[q] - x, S.z[q] - z) < C.clear) { clear = false; break; }
+    if (clear) spot = { x: Math.round(x), z: Math.round(z) };
+  }
+  if (!spot) { W.ev.push({ t: 'job', id: j.id, verb: 'found', i, state: 'noland' }); return -1; }
+  const n = S.add({ x: spot.x, z: spot.z, y: S.y[i], kind: KIND.hamlet, seed: (S.seed[i] * 31 + j.id * 977) | 0, mother: i, flags: FLAG.daughter, skill: S.skill[i], prosper: 0.4, light: 0.3, founded: W.hour, food: 0, houses: 2, fields: j.farm ? 6 : 2 });
+  const moved = movePeople(S, i, n, C.settlers * (1 + j.a));
+  S.food[n] = moved * C.food * 6; S.food[i] = Math.max(0, S.food[i] - moved * C.food * 6); S.wood[n] = C.wood; S.wood[i] = Math.max(0, S.wood[i] - C.wood);
+  for (let p = 0; p < NP; p++) S.pri[n * NP + p] = S.pri[i * NP + p];
+  if (j.farm) S.pri[n * NP + P.farm] *= 1.8;
+  W.G?.put?.(n, spot.x, spot.z); W.R.add(i, n);
+  (W.colonies ||= []).push({ i: n, from: i, x: spot.x, z: spot.z, by: j.by ?? null, farm: !!j.farm, at: W.hour, real: false, sid: null });
+  W.ev.push({ t: 'founded', i: n, from: i, n: Math.round(moved), colony: true, by: j.by ?? null });
+  return n;
 }
 
 // ---------- tithes by law, levies by law: what a settlement sends on its own each day ----------

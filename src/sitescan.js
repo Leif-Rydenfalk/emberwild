@@ -7,7 +7,8 @@
 //       a few per call to step(), within MS per call (the union of sub-tile near() is exactly near() of the box)
 //   filter: { kinds: [...names] } or { re: [RegExp, ...] } on s.kind || s.type
 // Pure parts (match, plainSite, tiles) are tested in test/sitescan.test.mjs.
-export const SUB = 128, MS = 1.5;
+import { system } from './registry.js';
+export const SUB = 128, MS = 1.5, WARM_R = 224, WARM_MOVE = 64, WARM_CAP = 140000;
 export function match(s, f) {
   const k = String(s?.kind || s?.type || '');
   if (f?.kinds && !f.kinds.includes(k)) return false;
@@ -40,7 +41,7 @@ export class SiteScan {
     if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; return false; }
     try {
       this.w = new Worker(new URL('./sitesworker.js', import.meta.url), { type: 'module' });
-      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites); } };
+      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries); } };
       this.w.onerror = (e) => { console.warn('[sitescan] worker failed; scans run here in slices', e?.message || ''); this.w = null; this.dead = true; const fs = [...this.wait.values()]; this.wait.clear(); for (const f of fs) f(null); };
     } catch { this.w = null; this.dead = true; }
     return !!this.w;
@@ -68,6 +69,26 @@ export class SiteScan {
     J.local = this.local(game, dim, x0, z0, x1, z1, filter); J.finish = finish;
     return true;
   }
+  // warm the main thread's site cache round (x, z) from the worker (sitesworker.js warm): entries this thread lacks are
+  // added; a site object this thread already has is reused, so raw candidate and spaced cell stay one object
+  warm(game, x, z, r = WARM_R) {
+    if (this.warmBusy || !this.start()) return false;
+    const st = game.gen?.st; if (!st?.sites) return false;
+    const id = this.seq++; this.warmBusy = true;
+    this.wait.set(id, (list, entries) => {
+      this.warmBusy = false; if (!entries || game.gen?.st !== st) return;
+      const M = st.sites; if (M.size > WARM_CAP) return;
+      const same = new Map();
+      for (const [k, v] of entries) { const mine = M.get(k); if (v && mine) same.set(v, mine); }
+      let n = 0;
+      for (const [k, v] of entries) if (!M.has(k)) { M.set(k, v && same.has(v) ? same.get(v) : v); n++; }
+      this.stats.warmed = (this.stats.warmed || 0) + n;
+    });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, warm: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, dim: 0, x0: x - r, z0: z - r, x1: x + r, z1: z + r }); }
+    catch { this.wait.delete(id); this.warmBusy = false; return false; }
+    return true;
+  }
   local(game, dim, x0, z0, x1, z1, filter) { return { game, dim, filter, t: tiles(x0, z0, x1, z1), i: 0, got: new Map() }; }
   // run the local (no worker) scans for up to ms; call every tick
   step(ms = MS) {
@@ -89,3 +110,14 @@ export class SiteScan {
 }
 // one for the game (far calls, callers, empires share the worker)
 export const sites = new SiteScan();
+// the warm-up as a system: the overworld round the place you will be in ~3 s, again after every WARM_MOVE blocks
+let warmAt = null;
+export const siteWarm = system({
+  name: 'sitewarm',
+  tick(g) {
+    const p = g.player?.pos; if (!p || (g.world?.dim | 0) !== 0 || (g.ticks | 0) % 10 !== 0 || typeof window === 'undefined') return;
+    const v = g.player.vel || { x: 0, z: 0 }, x = p.x + (v.x || 0) * 60, z = p.z + (v.z || 0) * 60;   // vel is blocks per tick
+    if (warmAt && warmAt.g === g && Math.hypot(x - warmAt.x, z - warmAt.z) < WARM_MOVE) return;
+    if (sites.warm(g, x, z)) warmAt = { g, x, z };
+  },
+});

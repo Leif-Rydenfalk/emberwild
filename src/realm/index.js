@@ -19,7 +19,7 @@
 // API on g.realm: { W, near(x, z, r), at(x, z), nameOf(i), pledged(), totals(), willing(i, order), deliver(i, item) }.
 // Saved in meta.systems.world_sim: { world (saveWorld), standing (saveStanding) }; a save from another model version is
 // dropped and the world regenerated (the player's world and inventory are never touched by this system).
-import { system, HOOKS } from '../registry.js';
+import { system, HOOKS, SERVICES } from '../registry.js';
 import { createWorld, worldPhase, hourPhases, saveWorld, loadWorld, registerSettlement, realmTotals, rebuildGrid, catchUp } from './world.js';
 import { FLAG, KIND, KIND_NAMES, nameOfSettlement, nearest, GEN } from './model.js';
 import { HOOK, standing, willing, deed, tickStanding, reviewPledges, pledges, saveStanding, loadStanding, resetStanding, bucket, pkeyOf, kingdomOf } from './standing.js';
@@ -277,6 +277,8 @@ export function knownNames(g, x, z, r = 6000) {
   out.sort((a, b) => b[0].length - a[0].length);
   return out;
 }
+// the warlord gate for the other war systems (src/empires): { awake: true | false (latent: before 50 of your villagers), home }
+SERVICES.warGate = () => (R.W ? { awake: R.W.awakeAt != null, home: HS.base ? { x: HS.base.x, z: HS.base.z } : null } : null);
 export function realmApi(g) {
   return {
     get W() { return R.W; },
@@ -302,3 +304,5 @@ import './signs.js';
 import './talk.js';
 import './items.js';
 import './endgame.js';
+import './orders.js';
+import './colonies.js';

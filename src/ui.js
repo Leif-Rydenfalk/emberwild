@@ -2129,10 +2129,10 @@ export class UI {
       prev.disabled = page === 0; next.textContent = page === L.text.length - 1 ? 'Close' : 'Next';
     };
     const prev = $('button', 'btn small', 'Back'), next = $('button', 'btn small', 'Next');
-    prev.onclick = () => { page--; draw(); this.game.audio.play('click'); };
-    next.onclick = () => { if (page === L.text.length - 1) this.close(); else { page++; draw(); this.game.audio.play('click'); } };
+    prev.onclick = () => { page--; draw(); this.game.audio.play('page'); };
+    next.onclick = () => { if (page === L.text.length - 1) this.close(); else { page++; draw(); this.game.audio.play('page'); } };
     nav.append(prev, next); panel.append(body, nav);
-    this.show(panel); draw();
+    this.show(panel); draw(); this.game.audio?.play?.(/letter|chart/i.test(L.title) ? 'letter' : 'book_open');   // a note, book or letter opened (audio/moments.js)
     this.game.events.emit('lore', key);
   }
 

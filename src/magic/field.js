@@ -32,7 +32,7 @@ export const NEUTRAL_FIELD = Object.freeze({ asp: Object.freeze({}), good: 0, da
 
 export class AuraField {
   constructor(world) {
-    this.world = world; this.cells = new Map(); this.fcache = new Map(); this.epochs = new Map(); this.now = 0;
+    this.world = world; this.cells = new Map(); this.fcache = new Map(); this.epochs = new Map(); this.now = 0; this.softUntil = Infinity;
     this.stats = { builds: 0, queries: 0, hits: 0, fills: 0 };
   }
   setWorld(w) { if (w !== this.world) { this.world = w; this.clear(); } }
@@ -98,6 +98,16 @@ export class AuraField {
     if (this.fcache.size > 6000) { let n = 0; for (const kk of this.fcache.keys()) { this.fcache.delete(kk); if (++n > 2000) break; } }
     this.fcache.set(k, { ep, t: this.now, f });
     return HOOKS.fieldAt.length ? this.living(x, y, z, f) : f;
+  }
+  // the field when it is cached, or when this tick's budget for cold fields (softUntil, performance.now() ms; set by
+  // the aura system each tick) is not spent; else null (the caller tries again later). Performance owner 2026-11-29:
+  // a cold field reads ~7^3 cells of blocks; several in one tick (life attempts, bold hostiles) were 50-150 ms.
+  soft(x, y, z) {
+    if (!(performance.now() > this.softUntil)) return this.at(x, y, z);
+    const cx = Math.floor(Math.floor(x) / CELL), cy = Math.floor(Math.floor(y) / CELL), cz = Math.floor(Math.floor(z) / CELL);
+    const hit = this.fcache.get(this.dimKey() + cx + ',' + cy + ',' + cz);
+    if (hit && hit.ep === this.epochSum(cx, cy, cz) && this.now - hit.t < TTL) return this.at(x, y, z);
+    return null;
   }
   // living things on top of the cached block field (HOOKS.fieldAt: pets at home); never cached, they move
   living(x, y, z, f) { for (const h of HOOKS.fieldAt) { const r = h(this, x, y, z, f); if (r) f = r; } return f; }

@@ -26,6 +26,7 @@ import { deliverLaw, postJob, readTerms } from './law.js';
 import { nearest } from './model.js';
 import { baseline } from '../magic/power.js';
 import { sealedOf, postItem } from './items.js';
+import { orderByHand } from './orders.js';
 import { isSignificant, identity } from './places.js';
 
 export const TALK = { say: 3200, giftWorth: { lumen_shard: 1, gold_ingot: 0.6, gold_nugget: 0.08, skycrystal: 2.5, bread: 0.15, steak: 0.15, baked_potato: 0.1, iron_ingot: 0.3 } };
@@ -69,6 +70,7 @@ export function talk(g, e, stack) {
   // a sealed writ or law to carry
   const sealed = stack && sealedOf(stack);
   if (sealed) {
+    if (e.folk && orderByHand(g, e, stack)) { say(g, e, answer(true, g.ticks), 'yes'); deed(g, 'answered', 0.1, who); R.dirty = true; return true; }   // a standing order, or an oath (orders.js)
     const w = willing(g, who, { verb: 'help', authority: sealed.a, from: sealed.from });
     if (Math.random() < Math.max(0.15, w)) { postItem(g, W, stack, i, e); p.consumeHeld(); say(g, e, answer(true, g.ticks), 'yes'); deed(g, 'answered', 0.1, who); }
     else say(g, e, answer(false, g.ticks), 'no');

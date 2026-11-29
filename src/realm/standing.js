@@ -331,7 +331,7 @@ export function reviewPledges(g, pkey = pkeyOf(g), folkCount = null) {
     const sid = key.slice(2), n = folkCount ? folkCount(sid) : Infinity;
     const eff = standing(g, key, pkey), view2 = { r: eff.respect, t: eff.trust, k: eff.known };
     if (!B.pledged[sid] && wouldPledge(view2, sid, n)) { B.pledged[sid] = RS.ticks || 1; out.push(['pledge', sid]); g?.events?.emit?.('standing', 'pledge', { who: key, sid, pkey }); }
-    else if (B.pledged[sid] && String(B.own) !== sid && (rec.t < ST.pledge.t - ST.pledge.unpledgeGap || n === 0)) { delete B.pledged[sid]; out.push(['unpledge', sid]); g?.events?.emit?.('standing', 'unpledge', { who: key, sid, pkey }); }
+    else if (B.pledged[sid] && String(B.own) !== sid && !B.colonies?.[sid] && (rec.t < ST.pledge.t - ST.pledge.unpledgeGap || n === 0)) { delete B.pledged[sid]; out.push(['unpledge', sid]); g?.events?.emit?.('standing', 'unpledge', { who: key, sid, pkey }); }
   }
   const n = Object.keys(B.pledged).length;
   if (!B.kingdom && n >= ST.kingdomAt) { B.kingdom = { at: RS.ticks || 1, pledged: n }; out.push(['kingdom', null]); g?.events?.emit?.('standing', 'kingdom', { pkey, pledged: n }); }

@@ -7,7 +7,7 @@
 // |dx|,|dz| <= ext (EXTENT trees, GEXTENT giants, UEXTENT understory) so a column only scans anchors
 // within that radius.
 import { BLOCKS } from '../blocks.js';
-import { growArbor } from './arbor.js';
+import { growArbor, settleAxes } from './arbor.js';
 import { orientedId } from '../orient.js';
 import { UNDER } from './litter.js';
 import { FRUIT_OF, BLOSSOM_OF } from './interact.js';
@@ -202,6 +202,7 @@ function buildModelInner(S, r) {
   if (ROOTS) { if (T.roots === 'buttress') buttress(M, S, r); rootSystem(M, S, r, [0, 0, 0]); }
   hollow(M, S, r, g);
   const dist = settle(M);
+  settleAxes(M);   // again on the final wood: roots, hollows and the settle pass add and remove logs after growth
   undersides(M);
   fruiting(M, S, r);
   deco(M, S, r, g, dist);

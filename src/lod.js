@@ -42,7 +42,7 @@ const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
 const SMOOTH_D = 321;             // horizontal distance (blocks) beyond which BOX_VERT's smoothstep(160, 320, d) is 1 at every vertex
-const PX4_D = 700;                // blocks: beyond this the far view's pixels are 4 x 4 screen pixels (2 x 2 nearer; lod/fartaa.js COMPOSE_FRAG)
+const PX4_D = 900;                // blocks: beyond this the far view's big pixels are 8 x 8 screen pixels (4 x 4 nearer; lod/fartaa.js COMPOSE_FRAG)
 const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
 export class Lod {
@@ -133,14 +133,14 @@ export class Lod {
     // draws in its own scene into a target at FAR_SCALE of the canvas, no MSAA, and is composited over the sky with nearest
     // upscaling (farQuad, renderOrder -8): every far pixel a crisp FAR_SCALE^-1 square block, a quarter of the fragments.
     // The voxel world then draws over it at full resolution; the far pass never wrote the main target's depth, so the old
-    // depth clear between the two (a mid-pass flush on tile GPUs) is gone. ?farpx=1: the far pass at full resolution
+    // depth clear between the two (a mid-pass flush on tile GPUs) is gone
     this.farScene = new THREE.Scene(); this.farScene.name = 'far'; this.farScene.add(this.group);
-    this.farScale = 1;   // drawn at full resolution, then pixelated as an image (lod/fartaa.js: 2 x 2 area average, 4 x 4 far away)
+    this.farScale = 0.5;   // half resolution, then pixelated as an image: 4 x 4 screen-pixel big pixels, 8 x 8 far away (lod/fartaa.js); a quarter of the far fragments
     this.farRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
     const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.farRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);   // the temporal pass reprojects by it (lod/fartaa.js)
     this.taa = new FarTAA();
-    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture }, farDep: { value: this.farRT.depthTexture }, pxInfo: { value: new THREE.Vector3(2, 1000, PX4_D) } },
+    this.farQuad = new THREE.Mesh(fq, new THREE.ShaderMaterial({ uniforms: { farTex: { value: this.farRT.texture }, farDep: { value: this.farRT.depthTexture }, pxInfo: { value: new THREE.Vector3(2, 1000, PX4_D) }, pxOff: { value: new THREE.Vector2() } },
       vertexShader: TAA_VERT,
       // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
       // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
@@ -680,8 +680,21 @@ export class Lod {
     renderer.setRenderTarget(this.farRT); renderer.setClearColor(0x000000, 0); renderer.autoClear = true;
     const LP = this.uniforms.lodProj.value, P0 = (this._p0 ||= new THREE.Matrix4()).copy(LP);
     if (this.taa.on) this.taa.jitter(LP, w / 2, h / 2);   // this frame's sub-pixel offset of the big-pixel grid (in big pixels)
+    else {
+      // the big-pixel lattice anchored to the view direction (Leif ~22:00: "why is the pixelated sprite render wobbling so
+      // much?"): turning moves far content across the screen by f px a radian, so the lattice origin moves with the yaw and
+      // pitch (mod 8 px), and the far pass is drawn shifted back by the same amount: a far object keeps its big pixels
+      // while you look around (the sky's cube grid does the same). post.js pxArt uses the same origin
+      const f = db.y / (2 * Math.tan(cam.fov * Math.PI / 360)), q = cam.quaternion, fw = this._fw ||= new THREE.Vector3();
+      fw.set(0, 0, -1).applyQuaternion(q);
+      const yaw = Math.atan2(fw.x, -fw.z), pitch = Math.asin(Math.max(-1, Math.min(1, fw.y)));
+      const ox = (((Math.round(-yaw * f) % 8) + 8) % 8), oy = (((Math.round(-pitch * f) % 8) + 8) % 8);
+      const e = LP.elements; e[8] += ox / w; e[9] += oy / h;   // content shifted by -off on screen (w, h: the far target, half the canvas)
+      this.farQuad.material.uniforms.pxOff.value.set(ox, oy);
+      const pu = this.game.post?.u; if (pu?.pxOff) pu.pxOff.value.set(ox, oy);
+    }
     try { renderer.render(this.farScene, cam); }
-    finally { if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
+    finally { if (!this.taa.on) LP.copy(P0); if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
     const FU = this.farQuad.material.uniforms;
     FU.farTex.value = this.taa.on ? this.taa.output : this.taa.pixelate(renderer, this.farRT).texture; FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;

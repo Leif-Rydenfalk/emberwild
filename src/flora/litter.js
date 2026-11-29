@@ -61,7 +61,7 @@ export function registerTreeTiles() {
     const ud = registerBlock(u, d.name + '_under', o);
     for (const k of ['drop', 'dropChance', 'dropN', 'saplingDrop']) Object.defineProperty(ud, k, { get: () => BLOCKS[lid][k], set() {}, enumerable: true, configurable: true });
     Object.defineProperty(ud, 'drops', { get: () => { const b = BLOCKS[lid]; return b.drops ?? (b.drop ? [[b.drop, b.dropN?.[0] ?? 1, b.dropN?.[1] ?? 1, b.dropChance ?? 1]] : []); }, set() {}, enumerable: true, configurable: true });
-    UNDER.set(lid, u); for (const a of alts) UNDER.set(a, u);
+    UNDER.set(lid, u);   // colour alts keep their own leaf underneath: the base colour's underside under a gold / blue prism crown read as a magenta rim (2026-11-29)
   }
 }
 export const underOf = id => UNDER.get(id) || id;

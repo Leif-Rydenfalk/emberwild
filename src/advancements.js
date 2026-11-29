@@ -78,7 +78,7 @@ export class Advancements {
     this.s.earned[id] = Date.now();
     if (id === 'root') return;
     this.game.ui.advancementToast(a);
-    this.game.audio.play(a.kind === 'challenge' ? 'chapter' : 'level');
+    this.game.audio.play({ task: 'adv_task', goal: 'adv_goal', challenge: 'adv_challenge' }[a.kind] || 'adv_task');   // a task blooms a little, a goal more, a challenge in full (audio/moments.js)
     if (a.kind !== 'task') this.game.player.addXp(a.kind === 'challenge' ? 50 : 10);
   }
   // called every second: things measured rather than evented

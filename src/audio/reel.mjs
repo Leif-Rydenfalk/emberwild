@@ -23,8 +23,9 @@ const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
 const WATER = process.argv.includes('--water'), CALLERS = process.argv.includes('--callers');   // --callers: a sky castle's choir from 450 blocks to arrival (audio/callers.js)
+const UI = process.argv.includes('--ui');   // --ui: the interface and moment sounds (audio/moments.js), the title ambience first
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
-const out = resolve(args[0] || resolve(HERE, CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
+const out = resolve(args[0] || resolve(HERE, UI ? '../../dist/audio-reel-ui.wav' : CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
 const { siteCaller } = await import('./callers.js');
 const a = new Audio(); a.start();
@@ -61,7 +62,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
+if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -87,8 +88,33 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
 }
-const END = CALLERS ? 66 : 60;
+const END = UI ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
 
+function uiReel() {
+  // the title (its ambience loop), then every interface sound, the big moments one by one, and a goal earned in a fight
+  const s = (name, o = {}) => () => a.sfx(name, o);
+  section('title ambience'); add(0, () => { game.ui.screen = { titleScreen: true }; }); for (let k = 0; k < 24; k++) add(0.5, () => a.moments.tick(game));
+  add(0, () => { game.ui.screen = null; a.moments.tick(game); }); add(1.5, () => {});
+  section('hover, click, toggle'); for (let k = 0; k < 4; k++) add(0.22, s('ui_hover')); t += 0.2; for (let k = 0; k < 4; k++) add(0.38, s('ui_click'));
+  add(0.45, s('ui_toggle', { on: true })); add(0.6, s('ui_toggle', { on: false }));
+  section('slots, open, close'); for (const f of ['ores', 'gems', 'food', 'papers']) { add(0.3, s('slot_pick', { family: f })); add(0.4, s('slot_place', { family: f })); }
+  add(0.7, s('ui_open')); add(0.9, s('ui_close'));
+  section('pages, book, letter'); for (let k = 0; k < 3; k++) add(0.55, s('page')); t += 0.3; add(2.2, s('book_open')); add(2.6, s('letter'));
+  section('toasts'); add(1.3, s('toast')); add(1.8, s('toast'));
+  section('level-ups'); add(1.8, s('level', { size: 3 })); add(3.6, s('level', { size: 5 }));
+  section('adv task'); add(3.4, s('adv_task'));
+  section('adv goal'); add(4.6, s('adv_goal'));
+  section('adv challenge'); add(6.2, s('adv_challenge'));
+  section('works tier 0, 3'); add(3.6, s('tier', { tier: 0 })); add(4.8, s('tier', { tier: 3 }));
+  section('pledge'); add(5.4, s('pledge'));
+  section('unpledge'); add(4.2, s('unpledge'));
+  section('kingdom'); add(7.4, s('kingdom'));
+  section('first warlord omen'); add(7.4, s('omen'));
+  section('story chapter'); add(6, s('chapter'));
+  section('goal mid-fight'); add(0, () => { a.combat(); a.sfx('adv_goal', {}); });
+  for (let k = 0; k < 10; k++) add(0.45, () => { materialSound(a, 'grass', 'step', { speed: 'walk' }); if (k % 3 === 1) { game.entities.list = [{ type: 'mirewalker', def: MOBS.mirewalker, pos: { ...at(2, -3), y: 61 }, h: MOBS.mirewalker.h, hurt: 0, dead: 0 }]; a.mob('mirewalker', 'attack', 3.5); a.combat(); } });
+  t += 2;
+}
 function waterReel() {
   // brook -> river -> lake -> sea shore -> surf -> under water
   let mode = 'brook';

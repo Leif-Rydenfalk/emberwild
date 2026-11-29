@@ -56,7 +56,7 @@ export const PROFILES = {
     ground: { grass: 0.35, tall: 0.03, flowers: 0.01, patch: 0.1, patchDens: 0.3, fern: 0.07, mush: 0.012, bush: 0.01, moss: 0.02 }, deco: { vines: 0.01, fungi: 0.02, moss: 0.03 } },
   birch: { density: 0.68, glade: 0.3, giant: 0.05, trees: [[5, 'columnar', ['birch', 'aspen', 'frostbirch']], [3, 'conical', ['pine', 'fir']], [2, 'round', ['birch', 'aspen']], [0.6, 'weeping', ['birch', 'frostbirch']], [0.8, 'shrub', ['aspen', 'fir']]], giants: [[1, 'giant', ['aspen', 'birch']], [1, 'conical_giant', ['pine']]],
     ground: { grass: 0.4, tall: 0.04, flowers: 0.015, patch: 0.18, patchDens: 0.35, fern: 0.04, bracken: 0.02 } },
-  dark: { density: 0.92, glade: 0.12, giant: 0.55, trees: [[7, 'conical', ['fir', 'pine', 'fir']], [2.5, 'round', ['oak', 'beech']], [1, 'layered', ['beech', 'oak']], [0.8, 'dead', ['oak', 'pine']], [0.5, 'mushroom', ['cap_tan', 'cap_red']]], giants: [[5, 'conical_giant', ['fir', 'pine']], [2.5, 'giant', ['oak', 'beech']], [0.6, 'mushroom', ['cap_tan', 'cap_red']]],
+  dark: { gnarled: 0.45, density: 0.92, glade: 0.12, giant: 0.55, trees: [[7, 'conical', ['fir', 'pine', 'fir']], [2.5, 'round', ['oak', 'beech']], [1, 'layered', ['beech', 'oak']], [0.8, 'dead', ['oak', 'pine']], [0.5, 'mushroom', ['cap_tan', 'cap_red']]], giants: [[5, 'conical_giant', ['fir', 'pine']], [2.5, 'giant', ['oak', 'beech']], [0.6, 'mushroom', ['cap_tan', 'cap_red']]],
     ground: { grass: 0.15, fern: 0.1, mush: 0.06, moss: 0.12, flowers: 0.002 }, deco: { vines: 0.05, fungi: 0.08, moss: 0.1 } },
   taiga: { density: 0.8, glade: 0.22, giant: 0.3, trees: [[8, 'conical', ['pine', 'fir', 'larch', 'fir']], [1.2, 'columnar', ['fir', 'pine']], [0.4, 'dead', ['pine', 'larch']], [0.5, 'shrub', ['fir']]], giants: [[1, 'conical_giant', ['fir', 'pine']]],
     ground: { grass: 0.25, fern: 0.08, bracken: 0.05, mush: 0.02, moss: 0.04, flowers: 0.006, patch: 0.06, patchDens: 0.25, bush: 0.01 }, deco: { moss: 0.05 } },
@@ -136,7 +136,7 @@ function params(shape, r, size, mt, prof) {
       S.deco.fruit = Math.max(S.deco.fruit, rnd(r, 0.03, 0.1));
       break;
     case 'dead':
-      T.h = H(rint(r, 5, 7), rint(r, 8, 13)); T.lean = rnd(r, 0, 0.2); T.thick = size > 1.3 && r() < 0.5 ? 2 : 1;
+      T.h = H(rint(r, 8, 11), rint(r, 12, 17)); T.lean = rnd(r, 0, 0.2); T.thick = size > 1.3 && r() < 0.5 ? 2 : 1;   // tall clawing dead trees (dark fantasy), not stubs
       Object.assign(B, { count: rint(r, 2, 4), angle: rnd(r, 0.6, 1.1), depth: rint(r, 0, 1), len: rnd(r, 1.5, 3), lenScale: 0.6, start: rnd(r, 0.4, 0.7) });
       S.deco.moss = 0.2; S.deco.fungi = 0.08;
       break;
@@ -191,6 +191,7 @@ function params(shape, r, size, mt, prof) {
       S.deco = { vines: 0, fruit: 0, fungi: 0, moss: 0 };
       break;
   }
+  if (prof.gnarled !== undefined) S.gnarled = prof.gnarled;   // chance an old / giant broadleaf grows gnarled (arbor.js round)
   if (mt.magic && S.shape !== 'mushroom') S.deco.fruit = Math.max(S.deco.fruit, 0.02);
   if (mt.name === 'palm') S.fruitId = 0;
   return S;

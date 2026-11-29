@@ -6,7 +6,7 @@
 // Respects the rules: peaceful or doMobSpawning off -> no raids, patrols or garrisons spawn; mobGriefing off ->
 // no corruption and no banners. Saved per world (system save/load). Pure enough to run headless (MP server, tests).
 import { BY_NAME as B, BLOCKS, ITEMS } from '../blocks.js';
-import { system, HOOKS } from '../registry.js';
+import { system, HOOKS, SERVICES } from '../registry.js';
 import { difficulty, dangerAt } from '../spawns.js';
 import { hash3 } from '../noise.js';
 import { planFor } from '../structgen/index.js';
@@ -25,7 +25,7 @@ import { HERO } from '../balance.js';
 import { GIFTS } from '../villagers/trade.js';
 import { RAID_STATE, villageOk } from '../raids.js';
 
-export const LIVE = { hoursPerCall: 1, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
+export const LIVE = { gateR: 2400, hoursPerCall: 1, raidR: 96, raidAway: 1200, raidTimeout: 48000, pause: 300, garrisonR: 64, patrolR: 112, buildR: 128, omenR: 200, heartR: 40, discoverR: 9000, frontPerHour: 12, reviveEvery: 200 };
 const S = { slow: new Map(), perf: { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }, sim: new EmpireSim(), arc: new Arc(), sites: {}, live: {}, pending: [], seen: {}, queue: [], hook: null, sky: 0, skyWant: 0, hornT: 0, cache: new Map() };
 export const EMPIRES = S;
 export function resetEmpires() { S.sim = new EmpireSim(); S.arc = new Arc(); S.sites = {}; S.live = {}; S.pending = []; S.seen = {}; S.queue = []; S.cache = new Map(); S.slow = new Map(); S.perf = { ticks: 0, worst: 0, sum: 0, jobsMax: 0 }; }
@@ -227,7 +227,7 @@ function strategic(g) {
   for (const q of playersOf(g)) { const x = q.p.pos.x, z = q.p.pos.z, d = q.dim; later(g, 'empires.discover.' + q.id, () => { if (d === 0) discover(g, x, z); else discoverRealm(g, d, x, z); }); }
   const sp = g.worldSpawn || [0, 64, 0];
   // classic: raids fall on real villages only; a player's lone home is never a raid target (homes stay for safe-spacing)
-  const all = targetsOf(g), targets = all.filter(t => t.kind !== 'home'), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
+  const all = targetsOf(g), targets = gateTargets(g, all.filter(t => t.kind !== 'home')), power = Math.max(0, ...playersOf(g).map(q => powerOf(q.p, g)));
   const homes = all.filter(t => t.kind === 'home');
   const diff = difficulty(g), rules = { spawning: g.rules?.doMobSpawning !== false, griefing: griefOn(g) };
   // a long absence: at most 72 hours are simulated (the rest skipped, like a long sleep), two hours per call, so a
@@ -243,6 +243,17 @@ function strategic(g) {
     S.sim.hour = h;
   }
   if (S.sim.hour === hour) creep(g);
+}
+// the warlord gate (Leif 2026-11-29: "The warlords should start once I have my first 50 villagers in my own village I
+// control / 50 workers. Not before"): while the world simulation says the dark is latent (SERVICES.warGate, set by
+// src/realm/index.js), no empire marks a target in the players' area (within LIVE.gateR of a player or the home base),
+// and a raid already set on one (not yet fought) is called off. Without the realm (a bare server) nothing changes.
+export function gateTargets(g, list) {
+  const gate = SERVICES.warGate?.(); if (!gate || gate.awake !== false) return list;
+  const areas = playersOf(g).map(q => ({ x: q.p.pos.x, z: q.p.pos.z })); if (gate.home) areas.push(gate.home);
+  const inArea = t => areas.some(a => Math.hypot(t.x - a.x, t.z - a.z) < LIVE.gateR);
+  for (const e of S.sim.E.values()) if (e.raid && e.raid.state !== 'live' && e.raid.target && inArea(e.raid.target)) { e.raid = null; e.target = null; }
+  return list.filter(t => !inArea(t));
 }
 function onEvent(g, ev) {
   const e = S.sim.E.get(ev.id);

@@ -159,11 +159,12 @@ const GRADE = {
     portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
     uwT: { value: 0 }, drip: { value: 0 }, dripSeed: { value: 0 },   // water builder: eased under-water amount; drops running down the lens after surfacing (0..1, decays)
     pxOn: { value: 1 },   // the shared pixel-art filter (pxArt below); ?pxpost=0 turns it off
+    pxOff: { value: new THREE.Vector2(0, 0) },   // the big-pixel lattice's origin in screen pixels (0..7): anchored to the view direction (lod.js renderFar)
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 bloomTs; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
-uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK, pxOn;
+uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK, pxOn; uniform vec2 pxOff;
 uniform vec3 sunTint, warm, cool, wb;
 ${BICUBIC_GLSL}
 varying vec2 vUv;
@@ -195,27 +196,32 @@ ${TONE_GLSL}
 // (near solid blocks, entities, the hand, the sky, which has its own grid), 0 = pixel art. Opaque and cutout chunk faces,
 // grass, leaves and the sky write 1; the far view's composite (lod.js farQuad), the water (world.js mats.water), the
 // particles (particles.js) and rain (rain.js) multiply it by (1 - their coverage), so a pixel is masked by how much of it
-// they cover. Each masked pixel takes the average of the masked real pixels of its 2 x 2 block (an area filter: the
-// anti-aliasing; the far view arrives already averaged and temporally stabilised, 4 x 4 beyond 700 blocks, lod/fartaa.js),
+// they cover. Each masked pixel takes the average of the masked real pixels of its 4 x 4 block (an area filter: the
+// anti-aliasing; the far view arrives already averaged, 8 x 8 beyond 900 blocks, lod/fartaa.js),
 // then the sky's character (sky.js SKY_DOME_F): light in quarter-stop bands of the exposed image with a 4 x 4 ordered dither
 // keyed to the big pixel, and a little extra colour. Crisp edges, one flat colour per big pixel.
 float pxBay(ivec2 q){ q &= 3; int i = q.x + q.y * 4;
   return (float(i == 0 ? 0 : i == 1 ? 8 : i == 2 ? 2 : i == 3 ? 10 : i == 4 ? 12 : i == 5 ? 4 : i == 6 ? 14 : i == 7 ? 6 : i == 8 ? 3 : i == 9 ? 11 : i == 10 ? 1 : i == 11 ? 9 : i == 12 ? 15 : i == 13 ? 7 : i == 14 ? 13 : 5) + 0.5) / 16.0; }
-vec3 pxArt(vec3 c, vec2 uv){
+// Leif ~21:45 (214356, 214540: "sometimes sharp and sometimes not", "not enough pixelation", "it shouldn't look blurry"):
+// big pixels of 4 x 4 screen pixels on one fixed grid (the far view's own grid, lod/fartaa.js: its 8 x 8 blocks far away
+// stay whole: their 4 x 4 quarters have the same mean, and the dither is keyed per 8 x 8), a pixel the mask touches at all
+// takes its big pixel's flat colour (no partial mix: a hard edge), and its glow is read once per big pixel (bu) too
+vec3 pxArt(vec3 c, vec2 uv, inout vec2 bu){
   ivec2 sz = textureSize(tDiffuse, 0), p = clamp(ivec2(uv * vec2(sz)), ivec2(0), sz - 1);
   float m = 1.0 - clamp(texelFetch(tDiffuse, p, 0).a, 0.0, 1.0);
   if (m < 0.004) return c;
-  ivec2 b = (p / 2) * 2; vec3 acc = vec3(0.0); float ws = 0.0;
-  for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
-    vec4 q = texelFetch(tDiffuse, min(b + ivec2(i, j), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
+  ivec2 o = ivec2(pxOff), b = ((p - o + 8) / 4) * 4 + o - 8; vec3 acc = vec3(0.0); float ws = 0.0;   // the lattice the far view uses (anchored to the view direction: no crawl while turning)
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec4 q = texelFetch(tDiffuse, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
     acc += max(q.rgb, vec3(0.0)) * w; ws += w;
   }
   vec3 a = acc / max(ws, 1e-4);
   float l = dot(a, vec3(0.299, 0.587, 0.114));
   a = max(mix(vec3(l), a, 1.1), vec3(0.0));                                           // vibrant: a little more colour
   float L = log2(max(l * exposure, 1e-6));
-  a *= exp2(floor(L * 4.0 + pxBay(b / 2)) * 0.25 - L);                                  // quarter-stop bands, dithered (= the sky)
-  return mix(c, a, m);
+  a *= exp2(floor(L * 4.0 + pxBay((p - o + 8) / 8)) * 0.25 - L);                                  // quarter-stop bands, dithered (= the sky)
+  bu = (vec2(b) + 2.0) / vec2(sz);
+  return a;
 }
 void main(){
   // portal travel (portalT > 0): the picture twists toward the centre and ripples outward, the colour channels pull
@@ -236,8 +242,9 @@ void main(){
     c = fr > 1e-5 ? vec3(texture2D(tDiffuse, vUv - e * fr).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv + e * fr).b) : texture2D(tDiffuse, vUv).rgb;
   }
   else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
-  if (pxOn > 0.5) c = pxArt(c, suv);                       // far view, water, particles as pixel art (alpha mask)
-  if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, suv, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
+  vec2 bu = suv;
+  if (pxOn > 0.5) c = pxArt(c, suv, bu);                   // far view, water, particles as pixel art (alpha mask)
+  if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, bu, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
   // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)

@@ -20,7 +20,7 @@
 import { MODEL_VERSION, generate, Settlements, Roads, Caravans, Grid, KIND, FLAG, seedPeople, connect, nearest, GEN } from './model.js';
 import { tickCiv, civTail } from './civ.js';
 import { initWar, tickWar, REALM } from './war.js';
-import { Regiments } from './armies.js';
+import { Regiments, ST } from './armies.js';
 import { makeBeacons, tickBeacons, wards, wardAt, wizardsOf } from './beacons.js';
 import { tickJobs, tickPosts, reviewLaws, lawDay } from './law.js';
 import { rngOf } from '../lore/fragments.js';
@@ -120,15 +120,18 @@ export function saveWorld(W) {
     S: W.S.save(), R: W.R.save(), C: W.C.save(), A: W.A.save(),
     lords: W.lords.map(l => ({ id: l.id, seat: { x: l.seat.x, z: l.seat.z, site: l.seat.site || null }, risen: l.risen, fallen: l.fallen, banished: l.banished, fell: l.fell, wrath: l.wrath, deeds: l.deeds, muster: Math.round(l.muster), war: l.war, rest: l.rest, won: l.won, lost: l.lost, sid: l.sid, lieutenants: l.lieutenants.map(x => x.alive) })),
     nextLordAt: W.nextLordAt, awakeAt: W.awakeAt ?? null, beacons: W.beacons, banished: W.banished,
-    laws: W.laws, jobs: W.jobs, posts: W.posts, scouts: W.scouts, nextJob: W.nextJob || 0, nextCaravan: W.nextCaravan || 0,
+    laws: W.laws, jobs: W.jobs, posts: W.posts, scouts: W.scouts, nextJob: W.nextJob || 0, nextCaravan: W.nextCaravan || 0, colonies: W.colonies || [],
   };
 }
 export function loadWorld(o) {
   if (!o || o.v !== WORLD_VERSION || o.mv !== MODEL_VERSION || !o.S) return null;
   const W = { v: WORLD_VERSION, mv: MODEL_VERSION, seed: o.seed | 0, spawn: o.spawn || { x: 0, z: 0 }, hour: o.hour | 0, S: Settlements.load(o.S), R: Roads.load(o.R), C: Caravans.load(o.C), ev: [],
-    laws: o.laws || {}, jobs: o.jobs || [], posts: o.posts || [], scouts: o.scouts || [], banished: o.banished || false, nextJob: o.nextJob || 0, nextCaravan: o.nextCaravan || 0 };
+    laws: o.laws || {}, jobs: o.jobs || [], posts: o.posts || [], scouts: o.scouts || [], banished: o.banished || false, nextJob: o.nextJob || 0, nextCaravan: o.nextCaravan || 0, colonies: o.colonies || [] };
   initWar(W, W.seed, W.spawn);
   W.A = Regiments.load(o.A);
+  // regiments that stood in as real soldiers when the game was saved are back in the model (they were never again
+  // ticked before: ST.live is the live glue's, and the glue starts empty): yours garrison, a host marches on
+  for (let a = 0; a < W.A.n; a++) if (W.A.alive[a] && W.A.state[a] === ST.live) W.A.state[a] = W.A.owner[a] === REALM ? ST.garrison : ST.march;
   W.nextLordAt = o.nextLordAt ?? W.nextLordAt;
   W.awakeAt = o.awakeAt === undefined ? 'migrate' : o.awakeAt;
   // the warlords are regenerated from the seed; their live state comes from the save

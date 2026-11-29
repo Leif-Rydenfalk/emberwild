@@ -34,6 +34,8 @@ export const F = { squads: {}, pending: [], roster: new Map(), lastDim: null, fo
 export function resetFollowers() { F.squads = {}; F.pending = []; F.roster = new Map(); F.lastDim = null; F.follow = []; F.uid = 1; }
 export const squadOf = key => (F.squads[key] ||= newSquad({ id: key, side: 'friend' }));
 export const followersOf = (E, key) => (E?.list || []).filter(e => e.sworn === key && !e.dead);
+// the band you raised by hand (levies of your realm's regiments, below, do not count against its size)
+export const bandOf = (E, key) => followersOf(E, key).filter(e => !e.fol?.levy);
 const settlements = g => g.folk?.state?.settlements || {};
 export function realmSize(g, key) { let n = 0; for (const s of Object.values(settlements(g))) if (s.vx?.realm?.[key] || (key === 'p' && s.vx?.realm?.p)) n++; return n; }
 export const capFor = (g, key) => Math.min(FOL.max, FOL.base + FOL.perSettlement * realmSize(g, key));
@@ -43,7 +45,7 @@ const prosperityOf = (g, sid) => settlements(g)[sid]?.vx?.prosperity ?? 0.3;
 const piecePoints = st => (st ? ITEMS[st.id]?.armor?.points ?? 0 : 0);
 const weaponDamage = st => (st ? attackDamageOf(ITEMS[st.id]) : 0);
 export function applyFollower(g, e) {
-  const f = e.fol, p = prosperityOf(g, f.sid), t = tierOf(p), gs = guardStats(p);
+  const f = e.fol, p = f.prosper ?? prosperityOf(g, f.sid), t = tierOf(p), gs = guardStats(p);
   f.tier = t;
   const given = (f.gear.armor || []).reduce((a, s) => a + piecePoints(s), 0);
   f.armor = Math.max(ISSUED_ARMOR[GEAR[t].armor] || 0, given);
@@ -80,13 +82,14 @@ export function dropGear(g, e) {
 }
 
 // ---------- recruiting: the folk you call takes up arms (its record goes with it) ----------
-export function recruit(g, folkEnt, rng = Math.random) {
+// opts.paid: a sealed order did it (src/realm/orders.js: "join my army"): no lumen, and opts.extra more room in the band
+export function recruit(g, folkEnt, rng = Math.random, opts = {}) {
   const v = folkEnt?.folk, p = g.player; if (!v || v.baby || v.wayfarer || v.simple || !p || !g.folk?.leave) return 'no';
   const s = settlements(g)[v.sid]; if (!s || s.dormant) return 'no';
   if ((s.folk || []).filter(x => x.alive && !x.baby).length < FOL.minFolk) return 'few';
   const key = ownerKey(g);
-  if (followersOf(g.entities, key).length >= capFor(g, key)) return 'cap';
-  const free = p.mode === 'creative';
+  if (bandOf(g.entities, key).length >= capFor(g, key) + (opts.extra | 0)) return 'cap';
+  const free = p.mode === 'creative' || !!opts.paid;
   if (!free && (p.count?.(B.lumen_shard) || 0) < FOL.cost) return 'pay';
   const at = { x: folkEnt.pos.x, y: folkEnt.pos.y, z: folkEnt.pos.z };
   const e = g.entities.spawn('sworn', at.x, at.y, at.z); if (!e) return 'no';
@@ -100,6 +103,19 @@ export function recruit(g, folkEnt, rng = Math.random) {
   g.particles?.burst?.(e.pos.x, e.pos.y + 2, e.pos.z, ORDER_TINT.follow, 10, 0.08);
   g.events?.emit?.('followers', 'sworn', e);
   return 'ok';
+}
+// ---------- levies: soldiers of your realm's regiments near you (src/realm/signs.js stands them in) ----------
+// The same follower AI and horn. Each carries rep soldiers of regiment reg (killed: the regiment loses that many, by
+// e.realmReg in signs.js); never saved (the world model holds the regiment). Raised at a post by their camp they
+// guard it; your horn (blown near them) calls them to your side; sneak-blown at one, it goes back to the camp.
+export const LEVY = { callR: 48 };
+export function spawnLevy(g, at, o = {}) {
+  const key = ownerKey(g), e = g.entities?.spawn?.('sworn', at[0], at[1], at[2]); if (!e) return null;
+  e.sworn = key; e.persist = false; e.dim = g.world?.dim ?? 0; e.realmReg = o.reg; e.realmRep = o.rep || 1;
+  e.fol = { uid: F.uid++, sid: null, seed: (o.seed ?? (Math.random() * 2 ** 31)) >>> 0, folk: null, levy: { reg: o.reg, rep: o.rep || 1, wiz: !!o.wiz }, prosper: o.prosper ?? 0.5, gear: { weapon: null, armor: [null, null, null, null] }, morale: 0.7 };
+  e.post = o.post || null;
+  applyFollower(g, e); e.health = e.maxHealth;
+  return e;
 }
 // sent home: gives your gear back, walks home as the folk it was (when its settlement still stands; else it stays)
 export function dismiss(g, e) {
@@ -123,7 +139,7 @@ export function blowHorn(g, { ent = null, sneak = false } = {}) {
   g.audio?.play?.('bell');
   let order;
   if (ent && ent.sworn === key) {
-    if (sneak) return dismiss(g, ent) ? 'dismiss' : 'stay';
+    if (sneak) { if (ent.fol?.levy) { ent.fol.levy.home = true; } return dismiss(g, ent) ? 'dismiss' : 'stay'; }
     ent.post = ent.post ? null : { x: ent.pos.x, y: ent.pos.y, z: ent.pos.z };
     g.particles?.burst?.(ent.pos.x, ent.pos.y + 2.2, ent.pos.z, ent.post ? ORDER_TINT.hold : ORDER_TINT.follow, 6, 0.05);
     return ent.post ? 'post' : 'free';
@@ -132,7 +148,13 @@ export function blowHorn(g, { ent = null, sneak = false } = {}) {
   if (ent && ((ent.sworn && ent.sworn !== key) || (ent.tamed && ent.owner !== key && ent.owner !== 'player'))) return null;   // another player's band or pet: the horn does not turn yours on them
   if (ent && !ent.dead && !(ent.tamed && ent.owner === key)) { setOrder(sq, 'attack', null, ent.id); order = 'attack'; }
   else if (sneak) { setOrder(sq, 'retreat'); sq.retreatUntil = t + FOL.retreatT; order = 'retreat'; }
-  else { order = CYCLE[sq.order] || 'follow'; setOrder(sq, order, p.pos); }
+  else {
+    // levies standing at their camp's post come to your side first; then the horn cycles the band's order
+    let called = 0;
+    for (const e of followersOf(g.entities, key)) if (e.fol?.levy && e.post && Math.hypot(e.pos.x - p.pos.x, e.pos.z - p.pos.z) < LEVY.callR) { e.post = null; called++; }
+    if (called) { order = 'follow'; setOrder(sq, order, p.pos); }
+    else { order = CYCLE[sq.order] || 'follow'; setOrder(sq, order, p.pos); }
+  }
   answer(g, key, order);
   return order;
 }
@@ -166,7 +188,7 @@ export function tickFollower(E, e, c) {
   for (const m of E.list) if (m.type === 'bloomer' && !m.dead && Math.hypot(m.pos.x - e.pos.x, m.pos.z - e.pos.z) < 4) { const dx = e.pos.x - m.pos.x, dz = e.pos.z - m.pos.z; c.face(dx, dz); return { mx: dx, mz: dz }; }
   const foes = foesFor(g, E, e, key, o);
   const mine = followersOf(E, key), i = Math.max(0, mine.indexOf(e));
-  const own = e.post ? { ...sq, order: 'hold', anchor: e.post } : sq;
+  const own = e.post ? { ...sq, order: e.fol.levy ? 'guard' : 'hold', anchor: e.post } : sq;
   const it = intent(own, { id: e.id, x: e.pos.x, z: e.pos.z, broken: e.fol.broken }, i, { leader, foes, morale: e.fol.morale ?? 0.6 });
   e.fol.broken = it.kind === 'flee' || (e.fol.morale ?? 0.6) < SQUAD.breakMorale ? true : (e.fol.morale ?? 0.6) > SQUAD.rallyMorale ? false : e.fol.broken;
   if (it.kind === 'teleport') {
@@ -196,9 +218,9 @@ export function stepFollower(g, e) {
   const near = o && Math.hypot(o.pos.x - e.pos.x, o.pos.z - e.pos.z) < 16;
   let allies = 1, foes = 0;
   for (const m of E.list) { if (m.dead) continue; const d = Math.hypot(m.pos.x - e.pos.x, m.pos.z - e.pos.z); if (d > 16) continue; if (m.sworn === key || (m.tamed && m.owner === key)) allies++; else if (m.def?.hostile) foes++; }
-  e.fol.morale = morale({ leaderNear: !!near, horn: (sq.hornT || 0) > 0, prosperity: prosperityOf(g, e.fol.sid), allies: allies + (near ? 1 : 0), foes, lost: sq.lost || 0, health: e.health / (e.maxHealth || 20) });
+  e.fol.morale = morale({ leaderNear: !!near, horn: (sq.hornT || 0) > 0, prosperity: e.fol.prosper ?? prosperityOf(g, e.fol.sid), allies: allies + (near ? 1 : 0), foes, lost: sq.lost || 0, health: e.health / (e.maxHealth || 20) });
   pickUpGear(g, e);
-  F.roster.set(e.fol.uid, { snap: snapOne(e), follow: !e.post && sq.order !== 'hold' && sq.order !== 'guard' && !!near, owner: key, dim: e.dim ?? 0 });
+  if (!e.fol.levy) F.roster.set(e.fol.uid, { snap: snapOne(e), follow: !e.post && sq.order !== 'hold' && sq.order !== 'guard' && !!near, owner: key, dim: e.dim ?? 0 });
 }
 export function snapOne(e) { return { type: 'sworn', x: +e.pos.x.toFixed(2), y: +e.pos.y.toFixed(2), z: +e.pos.z.toFixed(2), dim: e.dim ?? 0, health: e.health, maxHealth: e.maxHealth, sworn: e.sworn, fol: e.fol, post: e.post || null }; }
 export function restoreFollower(g, o) {
@@ -225,6 +247,7 @@ function bind(g) {
   g.events?.on?.('kill', e => { if (!e?.sworn) return; dropGear(g, e); if (e.fol?.folk) e.fol.folk.alive = false; F.roster.delete(e.fol?.uid); const sq = squadOf(e.sworn); sq.lost = (sq.lost || 0) + 1; });
 }
 function travelled(g) {
+  const live = new Set((g.entities?.list || []).filter(e => e.sworn && !e.dead && e.fol).map(e => e.fol.uid));   // (was an undefined name: a dimension change with a band threw)
   for (const [uid, r] of F.roster) {
     if (live.has(uid)) continue;
     F.roster.delete(uid);
@@ -246,7 +269,7 @@ export const followersSystem = system({
     if (t % 24000 === 0) for (const sq of Object.values(F.squads)) sq.lost = Math.max(0, (sq.lost || 0) - 1);
   },
   save() {
-    const live = (bound?.entities?.list || []).filter(e => e.sworn && !e.dead && e.fol).map(snapOne), ids = new Set(live.map(o => o.fol.uid));
+    const live = (bound?.entities?.list || []).filter(e => e.sworn && !e.dead && e.fol && !e.fol.levy).map(snapOne), ids = new Set(live.map(o => o.fol.uid));
     const away = [...F.pending, ...F.follow.map(r => r.snap), ...[...F.roster.values()].map(r => r.snap)].filter(o => !ids.has(o.fol?.uid) && (ids.add(o.fol?.uid), true));
     return { uid: F.uid, squads: Object.fromEntries(Object.entries(F.squads).map(([k, s]) => [k, { order: s.order === 'attack' || s.order === 'retreat' ? 'follow' : s.order, anchor: s.anchor }])), list: [...live, ...away] };
   },

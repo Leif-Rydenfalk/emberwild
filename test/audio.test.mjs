@@ -161,6 +161,7 @@ test('music moods all compose a phrase', () => {
 import { readFileSync, statSync, readdirSync } from 'node:fs';
 import { MATERIAL_SAMPLES } from '../src/audio/samples.js';
 import { SAMPLED } from '../src/audio/sfx.js';
+import { MOMENTS } from '../src/audio/moments.js';
 import { probe, reverbParams, makeIR, ABSORB } from '../src/audio/acoustics.js';
 const SFXDIR = new URL('../assets/sfx/', import.meta.url);
 const MAN = JSON.parse(readFileSync(new URL('manifest.json', SFXDIR)));
@@ -409,7 +410,7 @@ const loaded = [];
 for (const m of ['../src/villagers/index.js', '../src/empires/index.js', '../src/raids.js', '../src/mobs/companions.js', '../src/mobs/individual.js', '../src/pets/index.js', '../src/systems/parity/index.js', '../src/magic/aura.js', '../src/decor.js', '../src/farming.js'])
   try { await import(m); loaded.push(m.split('/src/')[1]); } catch (e) { loaded.push('(' + m.split('/src/')[1] + ': ' + e.message.slice(0, 40) + ')'); }
 test('coverage: every block, item, mob, event, played name, screen and system has a sound', () => {
-  const rows = [], miss = [], ok = (c, m) => { if (!c) miss.push(m); }, have = new Set([...Object.keys(SFXR), ...Object.keys(SAMPLED)]);
+  const rows = [], miss = [], ok = (c, m) => { if (!c) miss.push(m); }, have = new Set([...Object.keys(SFXR), ...Object.keys(SAMPLED), ...Object.keys(MOMENTS)]);
   // blocks: a material family with sampled step/dig/break/place
   const blocksAll = Object.values(BLOCKS).filter(b => b && b.name !== 'air'); let bOk = 0;
   for (const d of blocksAll) { const f = familyOf(d); if (FAMILIES[f] && MATERIAL_SAMPLES[f]) bOk++; else miss.push('block ' + d.name); }
@@ -753,7 +754,7 @@ import { AETHER_SFX } from '../src/audio.js';
 test('no played sound and no mob is a bare oscillator: each has a recording or a designed synth sound', () => {
   const plays = new Set(Object.keys(SFXR));
   for (const s of sources) for (const m of s.matchAll(/audio\??\.(?:play|sfx)\??\.?\(\s*'([a-zA-Z_]+)'/g)) plays.add(m[1]);
-  const bare = [...plays].filter(n => !SAMPLED[n] && !CATALOG_FOR_PLAY[n] && !AETHER_SFX[n] && !/^equip_/.test(n));
+  const bare = [...plays].filter(n => !SAMPLED[n] && !CATALOG_FOR_PLAY[n] && !AETHER_SFX[n] && !MOMENTS[n] && !/^equip_/.test(n));   // MOMENTS: designed and rendered (audio/moments.js)
   assert.deepEqual(bare, [], 'sounds that would fall to a plain synth tone');
   const mobs = Object.keys(MOBS).filter(t => { const r = mobSample(t); return !r || !MAN[r.s] || (r.attack && !MAN[r.attack]); });
   assert.deepEqual(mobs, [], 'mobs without a recording');

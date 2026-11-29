@@ -89,13 +89,15 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
   const col = g.world.column?.(cx, cz), sec = col?.secs?.get?.(cy);
   if (g.world.column && !col) return { fixed, fluids, next: lyB };   // not loaded any more (flown past): nothing to touch
   if (sec && sec.d === null && !(supportOf(BLOCKS[sec.id]) || FLUID(sec.id) || SETTLE.has(sec.id))) return { fixed, fluids, next: lyB };   // one id, nothing to settle
-  for (let ly = lyA; ly < lyB; ly++) {
-    if (ly > lyA && performance.now() > deadline) return { fixed, fluids, next: ly };
-    for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) {
-    const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(lx + (lz << 4) + (ly << 8)) : get(x, y, z);
+  // cell by cell (next may be a fraction of a row: a row with many pops stops after the pop that passes the deadline)
+  const cA = Math.round(lyA * 256), cB = lyB * 256;
+  for (let c = cA; c < cB; c++) {
+    if (c > cA && (c & 255) === 0 && performance.now() > deadline) return { fixed, fluids, next: c / 256 };
+    const lx = c & 15, lz = (c >> 4) & 15, ly = c >> 8;
+    const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(c) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
-    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z)); if (g.world.get(x, y, z) !== id) continue; }
+    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z)); if (g.world.get(x, y, z) !== id) { if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 }; continue; } }
     if (d.fluid) {
       // only cells generation truly left unsupported: a fluid with air right under it (floating), or a flowing cell
       // with no fluid beside or above it (an orphan). Water beside water, stone, beach or plants is a body: left alone.
@@ -104,7 +106,9 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
       let bad = below === 0;
       if (!bad && d.flow && d.flow !== 0) { bad = !FLUID(get(x, y + 1, z)) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))); }
       if (bad) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
-    } else if (supportOf(d) && !supported(g.world, x, y, z, id)) { pop(g, x, y, z, id); fixed++; }
+    } else if (supportOf(d) && !supported(g.world, x, y, z, id)) {
+      pop(g, x, y, z, id); fixed++;
+      if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 };   // a pop is a world.set (light, remesh): the deadline is checked after each
     }
   }
   return { fixed, fluids, next: lyB };

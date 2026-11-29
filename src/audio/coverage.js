@@ -77,14 +77,14 @@ export const EVENT_SOUNDS = {
   kitchen: 'chop, sizzle, stir, simmer, pour, serve, burnt, crunch, feast by kind (KITCHEN_SOUNDS)', funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
   mill: '- quiet: the millstone (src/works/index.js) grinds on its screen; the event carries no place, so no sound of its own',
   feast: '- quiet: the table already sounds (eat at feastUse, kitchen/install.js); the shared good shows as sparks on those who eat (kitchen/powers.js)',
-  standing: '- silent: what people think of you is heard in how they answer (folk voices, glyph motes; src/realm/standing.js)',
+  standing: 'pledge / unpledge / kingdom moments (audio/moments.js); the rest is heard in how people answer (folk voices, glyph motes; src/realm/standing.js)',
   realm: 'the living world near you (src/realm/signs.js plays its own: war drums and horns of a marching host, bells of a besieged town, hooves and cart wheels of caravans, a far choir for a lit beacon)',
   creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
 };
 export const FLAG_SOUNDS = {
   boss: 'boss_down', brewed: 'bubble', brushed: 'brush', crystals: 'crystal', cured: 'enchant', disc: 'click', enchanted: 'enchant', home: 'level', house: 'level',
   raidWon: 'victory', beacon: 'level', read: 'page', book_written: 'page', smithed: 'anvil', undying: 'level', visited: 'chapter', voidGate: 'gate', emberGate: 'gate',
-  works_: '- a station reaching a new name (works_<kind>, src/works/index.js announce) already chimes level',
+  works_: '- a station reaching a new name (works_<kind>, src/works/index.js announce) already plays the tier moment (audio/moments.js)',
 };
 export const FOLK_SOUNDS = {
   settled: ['villager', 'yes'], founded: 'bell', built: 'hammer', revived: 'bell', stage: 'level', mill: 'mill', festival: 'cheer', haggle: 'coins',
@@ -93,6 +93,8 @@ export const FOLK_SOUNDS = {
 export const EMPIRE_SOUNDS = { freed: 'victory', fallen: 'boss_down', corrupted: 'rumble' };
 // every registered system and where its sounds come from
 export const SYSTEM_SOUNDS = {
+  sitewarm: '- silent: warms the structure-site cache round the player from the sites worker (src/sitescan.js)',
+  memwatch: '- silent: samples the heap for reports (src/memwatch.js)',
   world_sim: 'the world simulation (src/realm): its signs play war drums, horns, bells, hooves (src/realm/signs.js); beacon sites call through audio/callers.js',
   relics: 'bells for the mourning bell (low toll + bell_toll), a whisper for the eclipse lens and at relic places, a bright bell for pilgrim\'s ash',
   audio: 'this engine', provenance: '- it records where things came from; no sound of its own (the crafts and pickups it watches already sound)', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
@@ -101,7 +103,7 @@ export const SYSTEM_SOUNDS = {
   weather: 'rain/snow beds, thunder', fluids: 'splash, fizz, stream/falls beds', fire: 'ignite, fuse', villagers: 'town soundscape + folk events', raids: 'raid horn, panic, alarm',
   kitchen: 'screens (pot, stove, board, feast), eat/gulp', alchemy: 'brewing screen, bubble, glass', athanor: 'aura tones, bubble', aura: 'aura tones (magic/aura.js)',
   pets: 'pet voices (mob archetypes), pet event', vehicles: 'rail clacks and rolling, equip_leather/iron (saddles, armour)', glimmer: 'piston_in/out, note, vibration, click, hoppers (funnel)',
-  ui: 'ui_click (buttons, tabs, sliders, title), ui_toggle (on/off), slot_pick / slot_place (by family), ui_open / ui_close, page', enchanting: 'enchant, book', books: 'page', bundles: 'bundle_in/out, sort', piles: 'pile', importer: '- offline', editor: 'click', empires: 'empire events, raids',
+  ui: 'audio/moments.js: ui_click (buttons, tabs, sliders, title), ui_hover, ui_toggle (on/off), slot_pick / slot_place (by family), ui_open / ui_close, page, book_open, letter, toast, the title ambience', enchanting: 'enchant, book', books: 'page', bundles: 'bundle_in/out, sort', piles: 'pile', importer: '- offline', editor: 'click', empires: 'empire events, raids',
   'wp7.decor': 'doors, trapdoors, gates, jukebox, loom, banners', 'wp7.xporbs': 'xp orb chime', 'wp7.stats': '- statistics only', 'wp7.rules': 'subtitles for sounds',
   'flora.actions': 'plant place/break (plant, leaves families), shears', 'wp3.farming': 'till (dirt), plant, composter, bone meal pop', 'wp3.animals': 'animal voices (recorded where fitting), shear pop, milk splash',
   'wp3.fishing': 'cast (bow), bite and catch (splash)', mobworld: 'explosions (explode event)', wp5_hostile: 'hostile voices and steps', folk: 'villager hums, trades, bell',

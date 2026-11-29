@@ -21,6 +21,7 @@
 //   starts {"dumpBytes":N}; server/src/shots.rs stores it as <name>.dump.json.gz). `node tools/replay-report.mjs latest
 //   --shot` rebuilds the scene on debian from it (restore() below runs in that page). Automatic shots carry light():
 //   seed, build, GPU string, memory and a section summary (a few hundred bytes).
+import { memCensus, heapHistory } from './memwatch.js';
 export const SHOT_W = 960;
 const SPIKE_MS = 100, SPIKE_GAP = 60_000;
 
@@ -232,7 +233,8 @@ export class Shots {
     let sec = null; try { sec = this.sectionState(SEC_R, false); } catch {}
     return { seed: g.meta?.seed ?? null, world: g.meta?.name ?? null, gen: g.meta?.genVersion ?? null, build: g.version ?? null, sv: g.settings?.settingsV ?? null,
       gpu: gi?.renderer ? String(gi.renderer).slice(0, 120) : null, heapMB: m.heapMB, geo: m.geometries, tex: m.textures, prog: m.programs, blocksMB: m.blocksMB, poolsMB: m.poolsMB,
-      ring: g.world?.rdCur ?? null, inbox: g.world?.inbox?.length ?? null, inflight: g.world?.stats?.inflight ?? null, sec, wx: g.weather?.state ?? null };
+      ring: g.world?.rdCur ?? null, inbox: g.world?.inbox?.length ?? null, inflight: g.world?.stats?.inflight ?? null, sec, wx: g.weather?.state ?? null,
+      census: (() => { try { return memCensus(g); } catch { return null; } })(), heapHist: heapHistory().slice(-40) };   // src/memwatch.js: what grows, and the heap over the session
   }
   // the last ms of frame intervals (newest last)
   frameTimes(ms = 30000) {

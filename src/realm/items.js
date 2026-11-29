@@ -14,6 +14,8 @@
 //   delivery     use the sealed thing on a lectern in a settlement: a law becomes one of its laws, a writ posts its
 //                jobs, a scroll is copied by the hall's clerks to every settlement it names or to all near
 //                (within SCROLL_R). Or hand it to a villager (sneak-use, talk.js) to carry: a messenger.
+//   standing     used on a pot (sneaking), farmland or a chest it is a standing order there instead (src/realm/orders.js:
+//                cook, feast, farm, move, trade); handed to a villager with "follow / join my army" it swears them in.
 // The order's medium weighs its authority (standing.js MEDIUM: paper < scroll < book).
 import { BLOCKS, BY_NAME as B, ITEMS } from '../blocks.js';
 import { HOOKS } from '../registry.js';
@@ -88,7 +90,7 @@ export function deliverOrder(g, W, i, o) {
   const w = willing(g, 's:' + i, { verb: o.kind === 'law_book' ? 'law' : 'help', authority: o.a, from: o.from, settlement: String(i) });
   const out = { i, w, law: null, jobs: [] };
   if (Object.keys(o.terms || {}).length && (o.kind !== 'sealed_writ' || !o.verbs?.length)) out.law = deliverLaw(W, i, { terms: o.terms, a: o.a, from: o.from, by: o.by, title: o.title }, w);
-  if (o.kind !== 'law_book') for (const v of o.verbs || []) { const j = postJob(W, { verb: v.verb, n: v.n, i, to: o.to ?? null, dir: o.dir, a: o.a, from: o.from, by: o.by }); if (j) out.jobs.push(j); }
+  if (o.kind !== 'law_book') for (const v of o.verbs || []) { const j = postJob(W, { verb: v.verb, n: v.n, farm: v.farm, i, to: o.to ?? null, dir: o.dir, a: o.a, from: o.from, by: o.by }); if (j) out.jobs.push(j); }
   return out;
 }
 // a scroll: to every settlement it names, else to all near the hall it reaches (messengers walk each copy)
@@ -137,7 +139,8 @@ function wire() {
     return true;
   };
   for (const n of Object.keys(SEALED)) if (D(n)) D(n).useOnBlock = ({ game: g, hit, stack }) => {
-    if (!hit || BLOCKS[g.world.get(hit.x, hit.y, hit.z)]?.name !== 'lectern') return false;
+    if (!hit) return false;
+    if (BLOCKS[g.world.get(hit.x, hit.y, hit.z)]?.name !== 'lectern') return !!R.postOrder?.(g, hit, stack);   // a standing order at a pot, a field, a chest (orders.js)
     return atLectern(g, hit, stack);
   };
   for (const n of WRITABLE) if (D(n) && !D(n).onUse) D(n).onUse = ({ game: g, stack }) => { if (stack.n > 1) return; writeScreen(g, stack); };

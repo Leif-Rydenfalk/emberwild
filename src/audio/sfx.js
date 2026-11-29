@@ -343,6 +343,7 @@ export const SAMPLED = {
   anvil_break: () => L([['break_metal', 0.8, 1], ['anvil', 0.7, 0.6]], 0.32),
   break: () => L([['break_wood', 0.9, 1]], 0.3),
   dig: () => L([['dig_stone', 1, 1]], 0.2),
+  dig_grass: () => L([['dig_soft', 1.05, 1], ['step_grass', 1, 0.6]], 0.2),   // a worker cutting grass (realm/orders.js)
   door_bang: () => L([['door_close', 0.85, 1]], 0.3),
   fizz: () => L([['splash_small', 1.7, 0.5]], 0.08),
   page: () => L([['book', 1, 1]], 0.16, { bus: 'ui' }),

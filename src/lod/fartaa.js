@@ -53,26 +53,35 @@ void main() {
   for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { vec4 q = texelFetch(src, b + ivec2(i, j), 0); acc += vec4(q.rgb, q.a > 1e-4 ? 1.0 : 0.0); }
   gl_FragColor = acc * 0.25;                            // premultiplied: rgb summed (covered colour or additive light), coverage
 }`;
+// Leif 2026-11-29 ~21:45 (214356, 214540): "Pixel art version is bad. It's sometimes sharp and sometimes not, and not enough
+// pixelation"; "it shouldn't look blurry; it should look sharp and pixel art". So: one fixed screen grid, every big pixel ONE
+// flat colour (the mean of the real rendered pixels inside it, DOWN_FRAG), hard edges, nearest upscale, no temporal blend.
+// The far pass draws at half resolution (lod.js farScale), DOWN_FRAG averages 2 x 2 of those: a big pixel is 4 x 4 screen
+// pixels; beyond PX8 blocks (decided per 8 x 8 block from the depth at its centre) 8 x 8: the exact mean of its four 4 x 4
+// means (one linear tap on their shared corner), still one flat colour.
 export const COMPOSE_FRAG = `
 uniform sampler2D farTex;
 uniform highp sampler2D farDep;
-uniform vec3 pxInfo;         // near, far of the far pass, PX4 distance
+uniform vec3 pxInfo;         // near, far of the far pass, PX8 distance
+uniform vec2 pxOff;          // the lattice origin on screen (0..7 px): the far pass was drawn shifted by it (lod.js renderFar)
 varying vec2 vUv;
 void main() {
   ivec2 hs = textureSize(farTex, 0), ds = textureSize(farDep, 0);
-  ivec2 fc = ivec2(gl_FragCoord.xy), b4 = (fc / 4) * 4;
-  float z = texelFetch(farDep, clamp(b4, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;   // the 4 x 4 block's corner decides its size
+  ivec2 fc = ivec2(gl_FragCoord.xy) - ivec2(pxOff) + 8;
+  ivec2 j4 = fc / 4 - 2, j8 = fc / 8 - 1;   // this pixel's 4 x 4 and 8 x 8 big pixels (texel index of the averaged far pass)
+  float z = texelFetch(farDep, clamp(j8 * 4 + 2, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;   // the 8 x 8 block's centre decides its size
   float d = 2.0 * pxInfo.x * pxInfo.y / (pxInfo.y + pxInfo.x - z * (pxInfo.y - pxInfo.x));
   vec4 s;
-  if (d > pxInfo.z) s = texture2D(farTex, (vec2(b4 / 2) + 1.0) / vec2(hs));   // 4 x 4 block: the bilinear mean of its 2 x 2 averaged texels
-  else s = texelFetch(farTex, clamp(fc / 2, ivec2(0), hs - 1), 0);            // 2 x 2 block: nearest, crisp
+  if (d > pxInfo.z) s = texture2D(farTex, (vec2(j8 * 2) + 1.0) / vec2(hs));   // 8 x 8: the mean of its four 4 x 4 texels (linear tap on their corner)
+  else s = texelFetch(farTex, clamp(j4, ivec2(0), hs - 1), 0);                // 4 x 4: nearest, one flat colour
   gl_FragColor = s;                                     // premultiplied: rgb + sky x (1 - coverage)
 }`;
 const HALTON = [[0.5, 0.333], [0.25, 0.667], [0.75, 0.111], [0.125, 0.444], [0.625, 0.778], [0.375, 0.222], [0.875, 0.556], [0.0625, 0.889]];
 
 export class FarTAA {
   constructor() {
-    this.on = !/[?&]fartaa=0(&|$)/.test(globalThis.location?.search || '');
+    // off (Leif ~21:45: no blur, no smear while moving): ?fartaa=1 brings the old temporal pass back for A/B only
+    this.on = /[?&]fartaa=1(&|$)/.test(globalThis.location?.search || '');
     this.frame = 0; this.ok = false;
     const mk = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, stencilBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false });
     this.h = [mk(), mk()]; this.i = 0;
