@@ -19,8 +19,14 @@ import { TONE_GLSL, lightRGBAt } from './sky.js';
 
 // sprite indices in the particle atlas (16 x 16 sprites of 8 x 8 texels; frames of one kind sit side by side)
 export const SPR = { SHARD: 0, SMOKE: 1, FLAME: 4, DUST: 7, SPARK: 8, DROP: 9, RING: 10, BUBBLE: 11, STAR: 12, FLAKE: 13, LEAF: 14, PETAL: 15,
-  RUNE: 16, WISP: 24, MOTE: 25, ASH: 26, MOTH: 27, HEART: 29, GLINT: 30, GLOOM: 31, FEATHER: 32 };
-export const RUNES = 8, SMOKE_FRAMES = 3, FLAME_FRAMES = 3, MOTH_FRAMES = 2;
+  RUNE: 16, WISP: 24, MOTE: 33, ASH: 26, MOTH: 27, HEART: 29, GLINT: 30, GLOOM: 31, FEATHER: 32, STREAK: 35 };
+// MOTE is a pixel glimmer (a tiny cross that twinkles down to one texel), not the old round dot (25, kept unused)
+export const RUNES = 8, SMOKE_FRAMES = 3, FLAME_FRAMES = 3, MOTH_FRAMES = 2, MOTE_FRAMES = 2;
+// magic colour, muted: pulled toward its own grey and kept dim, so a place's colour reads as a hint, never confetti
+export function mute(c, k = 1, m = 0.45) {
+  const l = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+  return c.setRGB((c.r + (l - c.r) * m) * k, (c.g + (l - c.g) * m) * k, (c.b + (l - c.b) * m) * k);
+}
 // the art: '#' full, '+' 0.8, '-' 0.6, ':' 0.4 of the particle's colour; '.' transparent
 const ART = [
   /* 0 SHARD */ ['........', '..###...', '.#####..', '.####+..', '.####...', '..##....', '...#....', '........'],
@@ -56,6 +62,9 @@ const ART = [
   /* 30 GLINT */ ['........', '...#....', '...-....', '.#-#-#..', '...-....', '...#....', '........', '........'],
   /* 31 GLOOM */ ['........', '..##....', '.####...', '.##.##..', '..####..', '...##...', '........', '........'],
   /* 32 FEATHER */ ['........', '.....#..', '....##..', '...##...', '..###...', '.##.....', '#.......', '........'],
+  /* 33 MOTE */ ['........', '........', '...:....', '..:#:...', '...:....', '........', '........', '........'],
+  /* 34 */ ['........', '........', '........', '...+....', '........', '........', '........', '........'],
+  /* 35 STREAK */ ['...:....', '...-....', '...-....', '...+....', '...+....', '...#....', '...#....', '........'],
 ];
 const SHADE = { '#': 255, '+': 204, '-': 153, ':': 102 };
 // the particle atlas: 128 x 128, grey shades with alpha; coloured per particle in the shader
@@ -121,7 +130,7 @@ export class Particles {
     this.pos = F(M * 3); this.col = F(M * 3); this.uv = F(M * 4); this.lit = F(M * 3).fill(1); this.misc = F(M * 3);
     this.vel = F(M * 3); this.life = F(M); this.life0 = F(M); this.size0 = F(M); this.grav = F(M); this.drag = F(M); this.spin = F(M);
     this.org = F(M * 2); this.swirl = F(M); this.base = F(M); this.anim = new Uint8Array(M); this.flag = new Uint8Array(M);
-    this._lc = [0, 0, 0]; this._turn = 0; this._tc = new Map(); this._c = new THREE.Color();
+    this._lc = [0, 0, 0]; this._turn = 0; this._tc = new Map(); this._c = new THREE.Color(); this._c2 = new THREE.Color();
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     const ia = (arr, k) => { const a = new THREE.InstancedBufferAttribute(arr, k); a.setUsage(THREE.DynamicDrawUsage); return a; };
@@ -169,8 +178,8 @@ export class Particles {
   }
   // legacy entry (sky.js shape): flat squares become small shards; emissive ones small motes
   add(x, y, z, vx, vy, vz, c, life, size, chip, grav = 0.4, flags = 0) {
-    const em = !!(flags & 1);
-    return this.emit({ x, y, z, vx, vy, vz, c, life, size, chip, grav, flags, spr: chip ? null : em ? SPR.MOTE : SPR.SHARD, shrink: !!chip, rot: chip ? 0 : Math.random() * 6.283 });
+    const em = !!(flags & 1), C = em && !chip ? mute(this._c2.copy(typeof c === 'number' ? this._c.setHex(c) : c), 0.9) : c;
+    return this.emit({ x, y, z, vx, vy, vz, c: C, life, size, chip, grav, flags, spr: chip ? null : em ? SPR.MOTE : SPR.SHARD, frames: em && !chip ? MOTE_FRAMES : 0, drag: em ? 0.6 : 0, shrink: !!chip, rot: chip ? 0 : Math.random() * 6.283 });
   }
   // ---- blocks
   // tile = atlas tile index of the block's face; chips fly from the whole block (break) or from the hit face (dig)
@@ -198,7 +207,16 @@ export class Particles {
   // ---- generic
   // a handful of small shards in a colour (hurt, potions, dirt kicked up, item use). Lit, never glowing
   burst(x, y, z, color, n = 12, speed = 0.15) {
-    const c = new THREE.Color(color);
+    const c = new THREE.Color(color), sat = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
+    // a saturated colour (potions, magic, spawns) is a liquid or a breath, not confetti: muted, fewer, and half of it a
+    // slow lit mist of that colour hanging where it burst
+    if (sat > 0.35) {
+      mute(c, 0.85, 0.35); n = Math.min(n, 12);
+      for (let k = 0, m = Math.max(1, Math.round(n * 0.35)); k < m; k++) this.emit({ x: x + (Math.random() - 0.5) * 0.7, y: y + (Math.random() - 0.5) * 0.5, z: z + (Math.random() - 0.5) * 0.7,
+        vx: (Math.random() - 0.5) * speed * 0.6, vy: Math.random() * speed * 0.3, vz: (Math.random() - 0.5) * speed * 0.6, c: c.clone().multiplyScalar(0.8 + Math.random() * 0.3),
+        life: 0.9 + Math.random() * 0.6, size: 0.16 + Math.random() * 0.08, spr: SPR.DUST, grav: -0.01, drag: 1.8, grow: true, rot: Math.random() * 6.283, spin: (Math.random() - 0.5) * 0.6 });
+      n = Math.round(n * 0.6);
+    }
     for (let k = 0, m = Math.max(2, Math.round(n * 0.7)); k < m; k++) {
       const v = c.clone().multiplyScalar(0.6 + Math.random() * 0.4);
       this.emit({ x: x + (Math.random() - 0.5) * 0.6, y: y + (Math.random() - 0.5) * 0.6, z: z + (Math.random() - 0.5) * 0.6, vx: (Math.random() - 0.5) * speed * 2, vy: Math.random() * speed * 2, vz: (Math.random() - 0.5) * speed * 2,
@@ -238,13 +256,27 @@ export class Particles {
   runes(x, y, z, color, n = 2, r = 0.6, k = 1.0) {
     for (let i = 0; i < n; i++) {
       const a = Math.random() * 6.283, d = r * (0.4 + Math.random() * 0.6);
-      this.emit({ x: x + Math.cos(a) * d, y: y + (Math.random() - 0.3) * 0.6, z: z + Math.sin(a) * d, vx: 0, vy: 0.006 + Math.random() * 0.005, vz: 0, c: this._c.setHex(color).multiplyScalar(k), life: 2.5 + Math.random() * 2.5, size: 0.09 + Math.random() * 0.03,
+      this.emit({ x: x + Math.cos(a) * d, y: y + (Math.random() - 0.3) * 0.6, z: z + Math.sin(a) * d, vx: 0, vy: 0.006 + Math.random() * 0.005, vz: 0, c: mute(this._c.setHex(color), k, 0.3), life: 2.5 + Math.random() * 2.5, size: 0.09 + Math.random() * 0.03,
         spr: SPR.RUNE + ((Math.random() * RUNES) | 0), em: true, grav: 0, drag: 0.5, ox: x, oz: z, swirl: 0.5 + Math.random() * 0.5, rot: (Math.random() - 0.5) * 0.4, spin: (Math.random() - 0.5) * 0.3 });
     }
   }
   // motes: tiny slow points of the place's colour, a soft glow (never bright), fading away
   motes(x, y, z, color, n = 1, r = 0.4, k = 1.3) {
-    for (let i = 0; i < n; i++) this.emit({ x: x + (Math.random() - 0.5) * r * 2, y: y + (Math.random() - 0.5) * r, z: z + (Math.random() - 0.5) * r * 2, vx: (Math.random() - 0.5) * 0.006, vy: 0.008 + Math.random() * 0.006, vz: (Math.random() - 0.5) * 0.006, c: this._c.setHex(color).multiplyScalar(k), life: 1.5 + Math.random() * 1.5, size: 0.045, spr: SPR.MOTE, em: true, grav: 0, drag: 0.3, ox: x, oz: z, swirl: 0.3 });
+    for (let i = 0; i < n; i++) this.emit({ x: x + (Math.random() - 0.5) * r * 2, y: y + (Math.random() - 0.5) * r, z: z + (Math.random() - 0.5) * r * 2, vx: (Math.random() - 0.5) * 0.006, vy: 0.008 + Math.random() * 0.006, vz: (Math.random() - 0.5) * 0.006, c: mute(this._c.setHex(color), Math.min(k, 1.0)), life: 1.5 + Math.random() * 1.5, size: 0.05, spr: SPR.MOTE, frames: MOTE_FRAMES, em: true, grav: 0, drag: 0.3, ox: x, oz: z, swirl: 0.3 });
+  }
+  // the enchanting table (classic): a glyph lifts off a bookshelf and drifts in a slow arc down into the table top,
+  // pale and dim, turning a little; it dissolves as it arrives. (fx, fy, fz) the shelf face, (tx, ty, tz) the table top
+  glyphFlow(fx, fy, fz, tx, ty, tz, color = 0xd8d0b0) {
+    // update(): vel.y -= grav * dt, pos += vel * dt * 20. Over the life T a parabola h above the straight line ends at the table
+    const T = 1.6 + Math.random() * 0.8, h = 0.4 + Math.random() * 0.3, g = 8 * h / (20 * T * T);
+    this.emit({ x: fx, y: fy, z: fz, vx: (tx - fx) / (20 * T), vy: (ty - fy) / (20 * T) + g * T / 2, vz: (tz - fz) / (20 * T), c: mute(this._c.setHex(color), 0.95, 0.3),
+      life: T, size: 0.08 + Math.random() * 0.03, spr: SPR.RUNE + ((Math.random() * RUNES) | 0), em: true, grav: g, drag: 0, rot: (Math.random() - 0.5) * 0.4, spin: (Math.random() - 0.5) * 0.5 });
+  }
+
+  // mist: a potion's or an elixir's vapour, a slow lit puff of its muted colour that grows and thins (never a bright dot)
+  mist(x, y, z, color, n = 1, r = 0.2) {
+    for (let i = 0; i < n; i++) this.emit({ x: x + (Math.random() - 0.5) * r * 2, y: y + Math.random() * r * 0.5, z: z + (Math.random() - 0.5) * r * 2, vx: (Math.random() - 0.5) * 0.008, vy: 0.006 + Math.random() * 0.006, vz: (Math.random() - 0.5) * 0.008,
+      c: mute(this._c.setHex(color), 0.85, 0.35), life: 1.2 + Math.random() * 0.8, size: 0.13 + Math.random() * 0.06, spr: SPR.DUST, grav: -0.005, drag: 1.5, grow: true, rot: Math.random() * 6.283, spin: (Math.random() - 0.5) * 0.5 });
   }
   // a soul wisp: pale, gliding, leaving no confetti behind it
   wisp(x, y, z, vx, vy, vz, c, life = 0.9, size = 0.1) { this.emit({ x, y, z, vx, vy, vz, c, life, size, spr: SPR.WISP, em: true, grav: 0, drag: 0.5 }); }
@@ -265,7 +297,11 @@ export class Particles {
     const c = this._c.setHex(color), lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114, sat = Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b);
     if (lum < 0.18) return this.gloom(x, y, z, 1, 0.1);
     if (sat < 0.08) return this.smoke(x, y, z, 0.7);
-    this.emit({ x, y, z, vx: (Math.random() - 0.5) * 0.02, vy: 0.02 + Math.random() * 0.02, vz: (Math.random() - 0.5) * 0.02, c: c.multiplyScalar(1.3), life: 0.7 + Math.random() * 0.4, size: 0.045, spr: SPR.MOTE, em: true, grav: 0.02, drag: 0.6 });
+    // warm (fire, sparks, sun-gold): an ember. Cold (magic, the void, souls): a faint muted glimmer, slow, twinkling out
+    const mx = Math.max(c.r, c.g, c.b);
+    if (c.r === mx && c.b < c.r * 0.6) return this.ember(x, y, z, color);
+    mute(c, 0.9 / 1.3);
+    this.emit({ x, y, z, vx: (Math.random() - 0.5) * 0.02, vy: 0.02 + Math.random() * 0.02, vz: (Math.random() - 0.5) * 0.02, c: c.multiplyScalar(1.3), life: 0.7 + Math.random() * 0.4, size: 0.05, spr: SPR.MOTE, frames: MOTE_FRAMES, em: true, grav: 0.02, drag: 0.6 });
   }
   // ---- water
   // a splash: drops thrown up that fall back, and a ring on the surface

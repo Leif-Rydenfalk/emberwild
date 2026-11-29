@@ -36,6 +36,18 @@ test('preview: ground never above its water, every texel finite, bounds hold the
   assert.ok(p.minY <= lo && p.maxY >= hi, `bounds ${p.minY}..${p.maxY} vs ${lo}..${hi}`);
 });
 
+test('forests at 8-16 block cells are one canopy layer, never whole-cell crowns at tree height (no giant tree cubes)', () => {
+  // flat forest: 12-block trees at 50 % cover -> canopy layer 6 blocks; the old pass made each cell a 7-13 block crown or a gap
+  const forest = () => ({ h: SEA + 10, r: 0.3, g: 0.6, b: 0.2, water: -1, canopy: 6, canopyH: 12, cover: 0.5 });
+  for (const size of [512, 1024]) {
+    const t = sampleTile(forest, 4096, 4096, size, true);
+    let lo = 1e9, hi = -1e9;
+    for (let k = 0; k < T * T; k++) { lo = Math.min(lo, t.data[k * 4]); hi = Math.max(hi, t.data[k * 4]); }
+    assert.ok(hi - lo < 4, `cells ${size / N}: canopy tops ${lo}..${hi} (crowns would spread ~13)`);
+    assert.ok(hi < SEA + 11 + 12 * 0.9, `cells ${size / N}: canopy ${hi - SEA - 11} above ground stays under tree height`);
+  }
+});
+
 test('real worldgen: a preview of a 4 km tile is many times cheaper than the exact tile', () => {
   const gen = new WorldGen(4242), s = sampler(gen, 0);
   let t = performance.now(); samplePreview(s, 4096, 0, 4096, true); const pm0 = performance.now() - t;   // the first touch of a region warms worldgen's region caches

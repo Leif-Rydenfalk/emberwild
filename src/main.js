@@ -1723,7 +1723,7 @@ class Game {
     if (p.portalCooldown) return;
     if (p.portalTime === 0) this.audio.play('portal');
     p.portalTime += p.mode === 'creative' ? 4 : 1;
-    if (Math.random() < 0.15) this.particles.motes?.(p.pos.x, p.pos.y + Math.random() * 2, p.pos.z, portal === B.void_portal ? 0x40ffd0 : 0xb050ff, 1, 0.6, 1.2);
+    if (Math.random() < 0.15) this.particles.motes?.(p.pos.x, p.pos.y + Math.random() * 2, p.pos.z, portal === B.void_portal ? 0x40ffd0 : 0xb050ff, 1, 0.6, 0.85);
     if (p.portalTime >= 80) { p.portalTime = 0; this.travel(portal); }
   }
   travel(portal, forceDim) {

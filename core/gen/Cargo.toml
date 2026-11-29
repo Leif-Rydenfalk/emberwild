@@ -1,0 +1,24 @@
+[package]
+name = "emberwild-gen"
+version = "0.1.0"
+edition = "2021"
+description = "Emberwild world generator kernels for wasm32 (sources in ../src/gen_*.rs, glue src/core/genwasm.js + src/terrain/gencore.js)"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "gen_bg"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+
+[workspace]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true

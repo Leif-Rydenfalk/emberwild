@@ -163,7 +163,7 @@ const swapLit = (game, x, y, z, lit, off, on) => { const id = game.world.get(x, 
 BE_TICK.brewing = (game, be, x, y, z) => {
   const ev = BR.standTick(be);
   if (ev === 'done') { game.audio?.play('splash'); game.particles?.burst(x + 0.5, y + 0.9, z + 0.5, 0xc070ff, 10, 0.05); }
-  if (be.brew > 0 && Math.random() < 0.15) game.particles?.spark(x + 0.5, y + 0.9, z + 0.5, 0xd0a0ff);
+  if (be.brew > 0 && Math.random() < 0.15) (game.particles?.mist ? game.particles.mist(x + 0.5, y + 0.9, z + 0.5, 0xd0a0ff) : game.particles?.spark(x + 0.5, y + 0.9, z + 0.5, 0xd0a0ff));   // the brew's vapour
 };
 const kilnTicker = (station, off, on) => (game, be, x, y, z) => {
   const { lit } = CK.kilnTick(be, station, { bucket: B.bucket });
@@ -292,7 +292,7 @@ function tickFlights(game) {
       }
     }
     f.vy -= 0.05; f.vx *= 0.99; f.vy *= 0.99; f.vz *= 0.99;
-    if (!impact && f.age % 1 === 0) game.particles?.spark(f.x, f.y, f.z, parseInt(BR.tintOf(f.c).slice(1), 16));
+    if (!impact && f.age % 1 === 0) { const P = game.particles, h = parseInt(BR.tintOf(f.c).slice(1), 16); P?.mist ? P.mist(f.x, f.y, f.z, h, 1, 0.05) : P?.spark(f.x, f.y, f.z, h); }
     if (impact || f.age > 200) {
       state.flights.splice(i, 1);
       if (impact && impact !== 'lost') splashAt(game, f.x, f.y, f.z, f.c, f.form, direct);
@@ -304,7 +304,7 @@ function tickClouds(game) {
   for (let i = state.clouds.length - 1; i >= 0; i--) {
     const cl = state.clouds[i], { hits, alive } = BR.cloudStep(cl, targets, game.ticks);
     for (const t of hits) dose(game, t, cl.c, 0.5, BR.FORM_DUR[2]);
-    if (game.ticks % 2 === 0) { const a = Math.random() * 6.283, rr = Math.random() * cl.r; game.particles?.spark(cl.x + Math.cos(a) * rr, cl.y + 0.1, cl.z + Math.sin(a) * rr, parseInt(BR.tintOf(cl.c).slice(1), 16)); }
+    if (game.ticks % 2 === 0) { const a = Math.random() * 6.283, rr = Math.random() * cl.r; const P = game.particles, h = parseInt(BR.tintOf(cl.c).slice(1), 16); P?.mist ? P.mist(cl.x + Math.cos(a) * rr, cl.y + 0.1, cl.z + Math.sin(a) * rr, h, 1, 0.1) : P?.spark(cl.x + Math.cos(a) * rr, cl.y + 0.1, cl.z + Math.sin(a) * rr, h); }
     if (!alive) state.clouds.splice(i, 1);
   }
 }

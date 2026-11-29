@@ -43,31 +43,48 @@ function check(name, src, stage, defines = {}) {
     parser.parse(pre, { quiet: false, failOnWarn: false, stage: stage === 'f' ? 'fragment' : 'vertex' });
   } catch (e) { console.warn = cw; bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}] SYNTAX: ${e.message.split('\n').slice(0, 3).join(' | ')}`); return; }
   console.warn = cw;
-  // parser quirk: `float a = 1.0, b = a;` reports a as undefined AND duplicate; drop names that get both
+  // parser quirk: `float a = 1.0, b = a;` reports a as undefined AND duplicate; drop both only for names that get both.
+  // A real redefinition (a uniform declared twice: 'exposure' redefinition broke the boot on 2026-11-29) is only duplicate -> reported
+  const undef = new Set(warns.map(w => /undefined variable: "([^"]+)"/.exec(w)?.[1]).filter(Boolean));
   const dup = new Set(warns.map(w => /duplicate variable declaration: "([^"]+)"/.exec(w)?.[1]).filter(Boolean));
-  const real = warns.filter(w => { const m = /variable( declaration)?: "([^"]+)"/.exec(w); return !(m && (BUILTIN_VARS.has(m[2]) || dup.has(m[2]))); });
+  const quirk = new Set([...dup].filter(n => undef.has(n)));
+  const real = warns.filter(w => { const m = /variable( declaration)?: "([^"]+)"/.exec(w); return !(m && (BUILTIN_VARS.has(m[2]) || quirk.has(m[2]))); });
   if (real.length) { bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}]`); for (const w of [...new Set(real)]) console.log('   ' + w); }
   else console.log(`ok  ${name} ${stage} ${JSON.stringify(defines)}`);
 }
 const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
 const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
 check('sky.SKY_V', fill(S.SKY_V), 'v');
-skyF('SKY_SIMPLE_F'); skyF('SKY_DOME_F'); skyF('CLOUD_F'); skyF('VOL_F');
+skyF('SKY_DOME_F'); skyF('VOL_F'); skyF('WX_F'); skyF('NOISE_F');   // the GPU weather bake (clouds builder)
 check('sky.SKY_F', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f'); check('sky.SKY_F bake', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f', { BAKE: '' });
-check('sky.CLOUD_V', fill(S.CLOUD_V), 'v'); check('sky.FAR_V', fill(S.FAR_V), 'v'); check('sky.VOL_V', fill(S.VOL_V), 'v');
-check('sky.FAR_F', fill(S.FAR_F_SRC, { SKY_AT: S.SKY_AT }), 'f');
+check('sky.VOL_V', fill(S.VOL_V), 'v');
 const R = literals(fs.readFileSync(path.join(root, 'src/rain.js'), 'utf8'));
 check('rain.V', fill(R.V), 'v'); check('rain.F', fill(R.F), 'f');
 const Wd = literals(fs.readFileSync(path.join(root, 'src/world.js'), 'utf8'));
 check('world.VERT', fill(Wd.VERT), 'v'); check('world.VERT LV', fill(Wd.VERT), 'v', { LV: '' });
-for (const d of [{}, { LV: '' }, { LV: '', CLASSIC: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }, { CLASSIC: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
+for (const d of [{}, { LV: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
 { const G = literals(fs.readFileSync(path.join(root, 'src/grassfield.js'), 'utf8'));   // the GPU grass field (foliage builder)
-  check('grassfield.VERT', fill(G.VERT, { SPRITES: 16, SH: 32 }), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f'); }
+  check('grassfield.VERT', fill(G.VERT), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f');
+  check('grassfield.LEAF_V', fill(G.LEAF_V), 'v'); check('grassfield.LEAF_F', fill(G.LEAF_F), 'f'); }
 const P = fs.readFileSync(path.join(root, 'src/post.js'), 'utf8');
 const Pl = literals(P);
 check('post.EXTRACT', fill(Pl.EXTRACT), 'f'); check('post.DOWN', fill(Pl.DOWN), 'f'); check('post.COMBINE', fill(Pl.COMBINE), 'f'); check('post.FSV', fill(Pl.FSV), 'v');
-{ const m = /fragmentShader: `([\s\S]*?)`,\n};/.exec(P); if (m) check('post.GRADE', m[1], 'f'); else console.log('post.GRADE not found'); }
+{ const m = /fragmentShader: `([\s\S]*?)`,\n};/.exec(P); if (m) check('post.GRADE', fill(m[1]), 'f'); else console.log('post.GRADE not found'); }
+
+// LOD terrain shaders (src/lod/shaders.js exports finished strings) and every other file that embeds TONE_GLSL: any
+// template literal with a main() is checked (fragment when it writes gl_FragColor, else vertex); unknown ${...} parts
+// are left as comments, so a warning here can be an unfilled interpolation - read it before acting
+try {
+  const lod = await import(path.join(root, 'src/lod/shaders.js'));
+  for (const [k, v] of Object.entries(lod)) if (typeof v === 'string' && v.includes('void main')) check('lod.' + k, v, v.includes('gl_FragColor') ? 'f' : 'v');
+} catch (e) { console.log('lod shaders not importable here:', e.message.split('\n')[0]); }
+for (const f of ['src/grassfield.js', 'src/grass.js', 'src/creatures.js', 'src/birds.js', 'src/particles.js']) {
+  let src = ''; try { src = fs.readFileSync(path.join(root, f), 'utf8'); } catch { continue; }
+  const L = literals(src);
+  for (const [k, v] of Object.entries(L)) if (v.includes('void main')) check(f.replace('src/', '') + '.' + k, fill(v), v.includes('gl_FragColor') ? 'f' : 'v');
+}
 // self-test: an undefined identifier must be caught
 { const b0 = bad; check('selftest(must fail)', 'void main(){ gl_FragColor = vec4(nope); }', 'f'); if (bad === b0) { console.log('SELFTEST FAILED: undefined identifier not caught'); process.exit(2); } bad = b0; }
+{ const b0 = bad; check('selftest2(must fail)', 'uniform float e; uniform float e; void main(){ gl_FragColor = vec4(e); }', 'f'); if (bad === b0) { console.log('SELFTEST FAILED: redefinition not caught'); process.exit(2); } bad = b0; }
 console.log(bad ? `FAIL ${bad}` : 'ALL OK');
 process.exit(bad ? 1 : 0);

@@ -1,0 +1,27 @@
+# Emberwild warm render service (tools/ewrender/daemon.mjs), a systemd --user unit on debian.
+# Installed/updated by `node tools/debshot.mjs --install` from ops-1 (copies tools/ewrender/ to ~/ewrender/).
+[Unit]
+Description=ew-render: warm headless Chrome (GPU) with Emberwild booted; POST /shot returns PNGs in well under a second (repo:emberwild/tools/ewrender/daemon.mjs)
+After=network-online.target tailscaled.service
+
+[Service]
+WorkingDirectory=%h/ewrender
+ExecStart=/usr/bin/node %h/ewrender/daemon.mjs
+Restart=on-failure
+RestartSec=3
+# chunk generation is CPU-bound and debian runs at load 20-36: 10x the default CPU/IO share under contention
+# (takes nothing from anyone while they are idle), normal nice
+Nice=0
+CPUWeight=1000
+IOWeight=1000
+MemoryHigh=5G
+MemoryMax=6G
+TasksMax=2000
+KillMode=control-group
+TimeoutStopSec=15
+Environment=NODE_ENV=production
+# two warm pages (~1.4 GB each): one slot queued builders behind each other for minutes
+Environment=EWR_SLOTS=2
+
+[Install]
+WantedBy=default.target

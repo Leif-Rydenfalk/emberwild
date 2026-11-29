@@ -22,7 +22,7 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { auraAt, magicOf } from './magic.js';
 import { WATER_SOUNDS } from './audio/coverage.js';   // water builder: dive / surface / bubble sfx names
-import { SPR, SMOKE_FRAMES, MOTH_FRAMES } from './particles.js';   // pixel sprites (2026-11-29): leaves, flakes, drops, runes, motes, gloom
+import { SPR, SMOKE_FRAMES, MOTH_FRAMES, MOTE_FRAMES, mute } from './particles.js';   // pixel sprites (2026-11-29): leaves, flakes, drops, runes, motes, gloom
 export const MIN_D = 3, AMBIENT_CAP = 260;   // no ambient particle within 3 blocks of the eye; at most 260 at once (full rate)
 
 const C = (hex) => new THREE.Color(hex);
@@ -79,6 +79,7 @@ export class AmbientFX {
     const gust = W ? W.windStr.value : 0.6;
     const n = (k) => { const c = k * R; let m = Math.floor(c); if (rnd() < c - m) m++; return m; };
     const col = (hex, k = 1) => this._c.setHex(hex).multiplyScalar(k).clone();
+    const mcol = (hex, k = 1) => mute(this._c.setHex(hex), k).clone();   // magic light: muted toward grey, dim (never confetti)
     // falling leaves and petals: from a canopy cell with air below (a tree overhead or nearby)
     for (let k = n(0.8); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 36), y = Math.floor(py + rnd() * 18 - 2), z = Math.floor(pz + (rnd() - 0.5) * 36);
@@ -96,17 +97,17 @@ export class AmbientFX {
       this.add(x, top + 1.1 + rnd() * 1.6, z, (rnd() - 0.5) * 0.01, 0.003 + rnd() * 0.004, (rnd() - 0.5) * 0.01, seed ? col(0xf4f0e0) : col(0xf8e8a0, 1.1), seed ? 7 : 5, seed ? 0.07 : 0.045, -0.002, 2, { spr: seed ? SPR.FEATHER : SPR.MOTE, rot: rnd() * 6.283, spin: seed ? (rnd() - 0.5) * 2 : 0 });
     }
     // portals breathe: motes drawn in toward the gate from both sides, sparks off its frame; an eyed rift frame glimmers green
-    for (let k = n(2.5); k-- > 0;) {
+    for (let k = n(1.6); k-- > 0;) {
       const x = Math.floor(px + (rnd() - 0.5) * 28), y = Math.floor(py + (rnd() - 0.5) * 12), z = Math.floor(pz + (rnd() - 0.5) * 28), id = w.get(x, y, z);
       const pc = this.portalIds.get(id);
       if (pc !== undefined) {
         const axisX = w.get(x + 1, y, z) === id || w.get(x - 1, y, z) === id;   // the gate's plane runs along x (or z)
         const side = rnd() < 0.5 ? -1 : 1, off = 0.6 + rnd() * 1.4, cx = x + 0.5 + (axisX ? (rnd() - 0.5) * 0.9 : side * off), cz = z + 0.5 + (axisX ? side * off : (rnd() - 0.5) * 0.9), cy = y + rnd();
         const sp = 0.02 + rnd() * 0.02;
-        this.add(cx, cy, cz, (x + 0.5 - cx) * sp, (y + 0.5 - cy) * sp * 0.5, (z + 0.5 - cz) * sp, col(pc, 1.2 + rnd() * 0.3), 1.8, 0.045, 0, 1, { spr: SPR.MOTE, ox: x + 0.5, oz: z + 0.5, swirl: 0.6 });
-        if (rnd() < 0.12) this.add(x + rnd(), y + 1.02, z + rnd(), (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.02, (rnd() - 0.5) * 0.02, col(pc, 1.5), 0.5, 0.035, 0.3, 1, { spr: SPR.SPARK });   // a spark off the top of the gate
+        this.add(cx, cy, cz, (x + 0.5 - cx) * sp, (y + 0.5 - cy) * sp * 0.5, (z + 0.5 - cz) * sp, mcol(pc, 0.8 + rnd() * 0.25), 1.8, 0.05, 0, 1, { spr: SPR.MOTE, frames: MOTE_FRAMES, ox: x + 0.5, oz: z + 0.5, swirl: 0.6 });
+        if (rnd() < 0.12) this.add(x + rnd(), y + 1.02, z + rnd(), (rnd() - 0.5) * 0.02, 0.02 + rnd() * 0.02, (rnd() - 0.5) * 0.02, mcol(pc, 1.1), 0.5, 0.035, 0.3, 1, { spr: SPR.SPARK });   // a spark off the top of the gate
       } else if (this.eyedIds.has(id)) {
-        this.add(x + 0.3 + rnd() * 0.4, y + 1.05, z + 0.3 + rnd() * 0.4, (rnd() - 0.5) * 0.004, 0.008 + rnd() * 0.006, (rnd() - 0.5) * 0.004, col(0x7ae0b0, 1.3), 1.8, 0.045, -0.004, 1, { spr: SPR.MOTE });
+        this.add(x + 0.3 + rnd() * 0.4, y + 1.05, z + 0.3 + rnd() * 0.4, (rnd() - 0.5) * 0.004, 0.008 + rnd() * 0.006, (rnd() - 0.5) * 0.004, mcol(0x7ae0b0, 0.9), 1.8, 0.05, -0.004, 1, { spr: SPR.MOTE, frames: MOTE_FRAMES });
       }
     }
     // weather: snowflakes in cold biomes (from the sky, 6-24 blocks around), rain splashes on the ground
@@ -185,7 +186,7 @@ export class AmbientFX {
   // magic motes at magic blocks (shrines, essence, enchanting); evil embers rising from cursed ground
   life(dt, R, n, day, biome, cold) {
     const g = this.game, w = g.world, p = g.player, rnd = Math.random, px = p.pos.x, py = p.pos.y, pz = p.pos.z;
-    const col = (hex, k = 1) => this._c.setHex(hex).multiplyScalar(k).clone();
+    const col = (hex, k = 1) => mute(this._c.setHex(hex), k).clone();   // magic and evil light: muted, dim
     if ((this.env.t -= dt) <= 0) {
       this.env.t = 1.5; let magic = 0, evil = w.dim === 1 ? 0.7 : 0, pol = 0;
       try { const c = g.gen?.col?.(Math.floor(px), Math.floor(pz)); if (c && w.dim === 0) { magic = c.magic || 0; evil = Math.max(evil, c.blight || 0, c.war ? 0.6 : 0); } } catch (e) { /* worldgen not ready */ }
@@ -202,17 +203,41 @@ export class AmbientFX {
       let m = null; try { m = magicOf(id); } catch (e) { m = null; }
       if (!m || !(m.power > 0) || rnd() > 0.5) continue;
       const c = m.polarity < 0 ? 0x8a40c8 : rnd() < 0.5 ? 0x60d0e0 : 0xe0c870, rune = rnd() < 0.4;
-      this.add(x + 0.5 + (rnd() - 0.5) * 0.9, y + 1.05 + rnd() * 0.3, z + 0.5 + (rnd() - 0.5) * 0.9, 0, 0.006 + rnd() * 0.005, 0, col(c, rune ? 1.0 : 1.3), rune ? 3.5 + rnd() * 2 : 2.5, rune ? 0.1 : 0.045, 0, 3,
-        { spr: rune ? SPR.RUNE + ((rnd() * 8) | 0) : SPR.MOTE, ox: x + 0.5, oz: z + 0.5, swirl: 0.5 + rnd() * 0.5, drag: 0.4, rot: rune ? (rnd() - 0.5) * 0.4 : 0, spin: rune ? (rnd() - 0.5) * 0.3 : 0 });
+      this.add(x + 0.5 + (rnd() - 0.5) * 0.9, y + 1.05 + rnd() * 0.3, z + 0.5 + (rnd() - 0.5) * 0.9, 0, 0.006 + rnd() * 0.005, 0, col(c, rune ? 0.85 : 0.9), rune ? 3.5 + rnd() * 2 : 2.5, rune ? 0.1 : 0.05, 0, 3,
+        { spr: rune ? SPR.RUNE + ((rnd() * 8) | 0) : SPR.MOTE, frames: rune ? 0 : MOTE_FRAMES, ox: x + 0.5, oz: z + 0.5, swirl: 0.5 + rnd() * 0.5, drag: 0.4, rot: rune ? (rnd() - 0.5) * 0.4 : 0, spin: rune ? (rnd() - 0.5) * 0.3 : 0 });
     }
+    this.enchanting(dt, R);
     // cursed ground: embers rising from it, 8-24 blocks away, only where evil is high
     if (this.env.evil > 0.35) for (let k = n(this.env.evil * 0.8); k-- > 0;) {
       const a = rnd() * 6.283, d = 8 + rnd() * 16, x = px + Math.cos(a) * d, z = pz + Math.sin(a) * d;
       const y = w.top ? w.top(Math.floor(x), Math.floor(z), Math.floor(py) + 10) : py - 1;
       if (!(y > -1e8) || Math.abs(y - py) > 12) continue;
-      if (rnd() < 0.25) this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, col(0xb02010, 1.4), 2.5, 0.04, -0.012, 3, { spr: SPR.MOTE, drag: 0.3 });   // a dim ember
+      if (rnd() < 0.25) this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.01, 0.012, (rnd() - 0.5) * 0.01, this._c.setHex(0xb02010).multiplyScalar(1.2).clone(), 2.5, 0.035, -0.012, 3, { spr: SPR.SPARK, drag: 0.3 });   // a dim ember
       else this.add(x, y + 1.05, z, (rnd() - 0.5) * 0.006, 0.012 + rnd() * 0.008, (rnd() - 0.5) * 0.006, this._c.setRGB(0.07, 0.04, 0.09).clone(), 2 + rnd(), 0.13, -0.015, 2, { spr: SPR.GLOOM, drag: 1, grow: true, rot: rnd() * 6.283, spin: (rnd() - 0.5) * 0.6 });   // dark smoke off the cursed ground
     }
+  }
+  // the enchanting table (classic): while you stand within 5 blocks, glyphs lift off the bookshelves of its ring (two away,
+  // one or two high) and drift in a slow arc down into the table. The table and its shelves are found every 1.5 s
+  enchanting(dt, R) {
+    const g = this.game, w = g.world, p = g.player, P = g.particles;
+    if (!P?.glyphFlow) return;
+    if ((this._enT = (this._enT || 0) - dt) <= 0) {
+      this._enT = 1.5; this._en = null;
+      const tid = this._tableId ??= (BLOCKS.find(d => d && d.ui === 'enchant')?.id ?? -1), sid = this._shelfId ??= (BLOCKS.find(d => d && d.name === 'bookshelf')?.id ?? -1);
+      if (tid > 0) {
+        const bx = Math.floor(p.pos.x), by = Math.floor(p.pos.y), bz = Math.floor(p.pos.z);
+        for (let dy = -2; dy <= 2 && !this._en; dy++) for (let dx = -5; dx <= 5 && !this._en; dx++) for (let dz = -5; dz <= 5; dz++) if (w.get(bx + dx, by + dy, bz + dz) === tid) {
+          const t = [bx + dx, by + dy, bz + dz], shelves = [];
+          for (let ox = -2; ox <= 2; ox++) for (let oz = -2; oz <= 2; oz++) if (Math.max(Math.abs(ox), Math.abs(oz)) === 2) for (let oy = 0; oy <= 1; oy++) if (w.get(t[0] + ox, t[1] + oy, t[2] + oz) === sid) shelves.push([t[0] + ox, t[1] + oy, t[2] + oz]);
+          this._en = { t, shelves }; break;
+        }
+      }
+    }
+    const E = this._en; if (!E || !E.shelves.length) return;
+    if (Math.random() > dt * 6 * R) return;   // about 6 a second at full rate, spread over the ring
+    const s = E.shelves[(Math.random() * E.shelves.length) | 0], t = E.t;
+    const fx = s[0] + 0.5 + Math.sign(t[0] - s[0]) * 0.55 + (Math.random() - 0.5) * 0.6, fz = s[2] + 0.5 + Math.sign(t[2] - s[2]) * 0.55 + (Math.random() - 0.5) * 0.6;
+    P.glyphFlow(fx, s[1] + 0.3 + Math.random() * 0.5, fz, t[0] + 0.5 + (Math.random() - 0.5) * 0.3, t[1] + 0.8, t[2] + 0.5 + (Math.random() - 0.5) * 0.3, Math.random() < 0.75 ? 0xd8d0b0 : 0x9ad0d8);
   }
   // the thrown void eye (structgen/eye.js): a visible item gliding along the flight path with a violet trail; at the end
   // it hovers a moment, then drops as an item (or shatters). Returns false when nothing can be shown (then the caller
@@ -288,7 +313,7 @@ class Wisp {
 // motes, hovers at the end (0.6 s), then drops as a pickable item or (1 in 5) shatters in a flash
 class EyeFlight {
   constructor(g, flight, itemId) {
-    this.g = g; this.t = 0; this.done = false; this.f = flight; this.id = itemId; this.c = new THREE.Color(0.55, 0.35, 1.0);
+    this.g = g; this.t = 0; this.done = false; this.f = flight; this.id = itemId; this.c = mute(new THREE.Color(0.55, 0.35, 1.0), 0.9);
     const path = flight.path, a = path[0], b = path[path.length - 1];
     this.a = new THREE.Vector3(a.x, a.y, a.z); this.b = new THREE.Vector3(b.x, Math.max(b.y, a.y + 0.5), b.z); this.p = this.a.clone();
     this.mesh = g.itemMesh ? g.itemMesh(itemId) : null;
@@ -309,7 +334,7 @@ class EyeFlight {
       this.done = true; return;
     }
     if (this.mesh) { this.mesh.position.copy(this.p); this.mesh.rotation.y += dt * 2.5; this.mesh.rotation.x = Math.sin(t * 3) * 0.3; }
-    g.particles?.add(this.p.x + (Math.random() - 0.5) * 0.15, this.p.y + (Math.random() - 0.5) * 0.15, this.p.z + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.01, 0.004, (Math.random() - 0.5) * 0.01, this.c, 0.7 + Math.random() * 0.4, 0.045, null, -0.01, 1);
+    if (Math.random() < 0.6) { const P = g.particles; if (P?.wisp) P.wisp(this.p.x + (Math.random() - 0.5) * 0.15, this.p.y + (Math.random() - 0.5) * 0.15, this.p.z + (Math.random() - 0.5) * 0.15, (Math.random() - 0.5) * 0.01, 0.004, (Math.random() - 0.5) * 0.01, this.c, 0.6 + Math.random() * 0.3, 0.07); else P?.add(this.p.x, this.p.y, this.p.z, 0, 0.004, 0, this.c, 0.7, 0.045, null, -0.01, 1); }
   }
 }
 // a shadow figure: a tall black silhouette at the edge of the light; it is gone the moment you look at it

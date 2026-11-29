@@ -110,7 +110,7 @@ test('watchdog: time the frame loop was away (hidden tab) does not expire the jo
   assert.equal(c.sig, 'keep');
   world.watchdog(now + 1000);
   assert.ok(world.out.has(777), 'still fine a second later');
-  world.out.get(777).t = now - 61000; world.watchdog(now + 2000);
+  world.out.get(777).t = now - 61000; world._wdT = now + 1000; world.watchdog(now + 2000);   // (_wdT pinned: a pump elsewhere may have moved it)
   assert.ok(!world.out.has(777), 'a job truly 60 s old expires');
   assert.equal(c.sig, '', 'and its column is asked again');
   world.stats.inflight = Math.max(0, world.stats.inflight - 0); c.sig = 'keep';
@@ -119,21 +119,31 @@ test('watchdog: time the frame loop was away (hidden tab) does not expire the jo
 test('a group dithering in draws its opaque buffer with the fade material, then swaps back with no new geometry', () => {
   const c = col(pcx, pcz);
   c.fadeT = null; c.ready = false; world.chunks.delete(world.key(c.cx, c.cz));
-  game.player.frozen = false; world.fading.length = 0;
+  game.player.frozen = false; world.fading.clear();
   const e = { m: reply(c, undefined, {}), c, vols: {} };
   world.doSwap(e);
   const grp = world.groups.get(Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2));
   const op = grp.meshes.find(m => m.userData.part === 'opaque');
   assert.ok(op && op.material === world.mats.opaqueFade, 'fading: the discard dither material');
-  assert.equal(world.fading.length, 1);
+  assert.equal(world.fading.size, 1);
   const geo = op.geometry;
   world.pump(4);
   assert.equal(op.material, world.mats.opaqueFade, 'still fading');
-  world.fading[0].until = performance.now() - 1;
+  // the group is re-swapped mid-fade (an edit, a member joining): the new buffer keeps dithering to its own deadline, never
+  // cut short by an older one (a half-dithered column used to pop to solid)
+  world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
+  const op2 = grp.meshes.find(m => m.userData.part === 'opaque'), geo2 = op2.geometry;
+  assert.equal(op2.material, world.mats.opaqueFade);
+  assert.equal(world.fading.size, 1, 'one entry per group');
+  assert.ok(grp.fadeUntil > performance.now(), 'deadline on the group');
   world.pump(4);
-  assert.equal(op.material, world.mats.opaque, 'swapped to the discard-free material');
-  assert.equal(op.geometry, geo, 'same geometry: no upload');
-  assert.equal(world.fading.length, 0);
+  assert.equal(op2.material, world.mats.opaqueFade, 'still fading');
+  grp.fadeUntil = performance.now() - 1;
+  world.pump(4);
+  assert.equal(op2.material, world.mats.opaque, 'swapped to the discard-free material');
+  assert.equal(op2.geometry, geo2, 'same geometry: no upload');
+  assert.equal(world.fading.size, 0);
+  assert.notEqual(geo, geo2);
   // a column shown while the world was loading (frozen) fades nothing: plain opaque from the start
   c.fadeT = performance.now() - FADE_MS - 1;
   world.doSwap({ m: reply(c, undefined, {}), c, vols: {} });
@@ -165,4 +175,34 @@ test('a swap whose column left the ring re-asks the group members that have bloc
   world.doSwap({ m: reply(gone, undefined, { members: [[gone.cx, gone.cz], [mc.cx, mc.cz]] }), c: gone, vols: {} });
   assert.equal(mc.sig, '', 'member asked again');
   world.cols.delete(k);
+});
+
+test('a queued swap puts its new light volumes up over frames before its geometry; the old mesh draws meanwhile', () => {
+  const c = col(pcx, pcz), gk = Math.floor(c.cx / 2) + ',' + Math.floor(c.cz / 2);
+  world.swapQ.clear();
+  const ups = []; const lvUpload0 = world.lvUpload; world.lvUpload = function (slot, vol) { ups.push(slot); (this.lv.filled ||= new Set()).add(slot); };
+  game.renderer = {};   // stageVols only paces with a renderer (uploads are stubbed above)
+  try {
+    const list = [c.sent[0] - 12, c.sent[0] - 11, c.sent[0] - 10, c.sent[0] - 9, c.sent[0] - 8, c.sent[0] - 7];   // sections with no slot yet
+    for (const cy of list) { c.want.add(cy); c.slots.delete(cy); }
+    const vols = Object.fromEntries(list.map(cy => [c.cx + ',' + c.cz + ',' + cy, new Uint8Array(32000)]));
+    const before = world.groups.get(gk).meshes[0];
+    const t0 = performance.now(), slow = () => performance.now() > t0 - 1;   // every deadline already passed: 2 uploads a call
+    const e = { m: reply(c, undefined, { list }), c, vols };
+    assert.equal(world.stageVols(e, t0 - 1), false, 'not all in yet');
+    assert.equal(ups.length, 2, 'two volumes this frame');
+    assert.equal(world.groups.get(gk).meshes[0], before, 'the old mesh still draws');
+    while (!world.stageVols(e, t0 - 1)) assert.ok(slow());
+    assert.equal(ups.length, list.length);
+    world.doSwap(e);
+    assert.equal(ups.length, list.length, 'the swap uploads none of them again');
+    for (const cy of list) assert.ok(world.lv.filled.has(c.slots.get(cy)), 'every drawn section has its volume');
+    assert.notEqual(world.groups.get(gk).meshes[0], before);
+    // a newer reply for the same group supersedes a staging one: a section it brings a new volume for is uploaded again
+    const k0 = c.cx + ',' + c.cz + ',' + list[0];
+    const e1 = { m: reply(c, undefined, { list }), c, vols: { [k0]: new Uint8Array(32000) } };
+    world.stageVols(e1, t0 - 1);   // nothing to stage (slots exist)
+    world.volQ?.clear(); world.doSwap(e1);
+    assert.ok(world.volQ.has(c.slots.get(list[0])), 'the newer volume for an existing slot goes to the paced queue');
+  } finally { world.lvUpload = lvUpload0; game.renderer = null; world.volQ?.clear(); }
 });

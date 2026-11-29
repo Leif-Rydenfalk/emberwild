@@ -92,7 +92,8 @@ export function strike(game, x, y, z) {
   W.vis.flash = 1;
   game.events?.emit?.('lightning', x, y, z);
   game.audio?.play?.('explode');
-  if (game.particles?.add) for (let k = 0; k < 40; k++) game.particles.add(x + 0.5 + (Math.random() - 0.5) * 0.4, y + 1 + k * 0.8, z + 0.5 + (Math.random() - 0.5) * 0.4, 0, 0.02, 0, { r: 0.85, g: 0.9, b: 1 }, 0.25 + Math.random() * 0.15, 0.25);
+  if (game.particles?.emit) for (let k = 0; k < 40; k++) game.particles.emit({ x: x + 0.5 + (Math.random() - 0.5) * 0.4, y: y + 1 + k * 0.8, z: z + 0.5 + (Math.random() - 0.5) * 0.4, vy: 0.02, c: { r: 1.7, g: 1.8, b: 2.0 }, life: 0.25 + Math.random() * 0.15, size: 0.22, spr: 35, em: true, grav: 0, nofade: true });   // the bolt's path: bright streaks (particles.js STREAK)
+  else if (game.particles?.add) for (let k = 0; k < 40; k++) game.particles.add(x + 0.5, y + 1 + k * 0.8, z + 0.5, 0, 0.02, 0, { r: 0.85, g: 0.9, b: 1 }, 0.3, 0.25);
   const diff = game.rules?.difficultyLevel ?? 2;
   if (game.rules?.doFireTick !== false && diff >= 2) {
     ignite(game, x, y + 1, z);
@@ -196,7 +197,10 @@ function precipFx(game) {
     const y0 = p.pos.y + 8 + Math.random() * 8, gy = groundY(game, x, z, Math.floor(y0) + 40);
     if (gy >= y0 - 1) continue;   // under a roof
     const fall = Math.min(y0 - gy - 1, 24), rx = x + Math.random(), rz = z + Math.random();
-    if (kind === 'snow') ps.add(rx, y0, rz, (Math.random() - 0.5) * 0.02, -0.06, (Math.random() - 0.5) * 0.02, SNOW, Math.min(2.5, fall / 3), 0.06);
+    // particles.js sprites: snow a turning flake on the wind (flag 2), rain a falling streak that does not dissolve
+    if (ps.emit) { if (kind === 'snow') ps.emit({ x: rx, y: y0, z: rz, vx: (Math.random() - 0.5) * 0.02, vy: -0.06, vz: (Math.random() - 0.5) * 0.02, c: SNOW, life: Math.min(2.5, fall / 3), size: 0.07, spr: 13, grav: 0.4, flags: 2, rot: Math.random() * 6.283, spin: (Math.random() - 0.5) * 1.5 });
+      else ps.emit({ x: rx, y: y0, z: rz, vy: -0.9, c: RAIN, life: Math.max(0.05, fall / 19), size: 0.16, spr: 35, grav: 0.4, nofade: true }); }
+    else if (kind === 'snow') ps.add(rx, y0, rz, (Math.random() - 0.5) * 0.02, -0.06, (Math.random() - 0.5) * 0.02, SNOW, Math.min(2.5, fall / 3), 0.06);
     else ps.add(rx, y0, rz, 0, -0.9, 0, RAIN, Math.max(0.05, fall / 19), 0.04);
   }
 }

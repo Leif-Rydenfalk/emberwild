@@ -23,7 +23,11 @@ const FSV = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positio
 const EXTRACT = `uniform sampler2D src; uniform vec2 ts; uniform float threshold, exposure; varying vec2 vUv;
 // HDR glow: only light brighter than white AFTER exposure (soft knee) glows - the sun, lava, torches up close,
 // emissive blocks, sun glints on water; lit snow, sand and clouds stay out, so no grey veil. Output in radiance.
-vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb; float l = dot(c, vec3(0.299, 0.587, 0.114)) * exposure; float k = max(l - threshold, 0.0); return c * (k * k / (k + 0.25)) / max(l, 1e-3); }
+vec3 b(vec2 o){ vec3 c = texture2D(src, vUv + o * ts).rgb;
+  // a NaN / Inf pixel (half-float overflow, a 0/0 in some shader) must not enter the chain: every downsample spreads it
+  // and the glow came back as big black screen-aligned boxes (boot, over canopies)
+  if (any(isnan(c)) || any(isinf(c)) || !(c.r == c.r && c.g == c.g && c.b == c.b) || max(c.r, max(c.g, c.b)) > 6e4) c = vec3(0.0);
+  float l = dot(c, vec3(0.299, 0.587, 0.114)) * exposure; float k = max(l - threshold, 0.0); return c * (k * k / (k + 0.25)) / max(l, 1e-3); }
 void main(){ gl_FragColor = vec4((b(vec2(-1.0,-1.0)) + b(vec2(1.0,-1.0)) + b(vec2(-1.0,1.0)) + b(vec2(1.0,1.0))) * 0.25, 1.0); }`;
 const DOWN = `uniform sampler2D src; uniform vec2 ts; varying vec2 vUv;
 void main(){ vec3 c = texture2D(src, vUv).rgb * 4.0 + texture2D(src, vUv + vec2(-ts.x, -ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, -ts.y)).rgb
@@ -92,11 +96,12 @@ export class Glow extends Pass {
 // midtone contrast only, black and white points stay), vignette. Cinematic is the default (Leif 2026-11-27:
 // "vibrant, high contrast and saturation, HDR all the way"; v0.26.0 values).
 export const LOOKS = {
+  // Leif 2026-11-29 11:2x: "increase saturation and contrast and the color depth... make it more cartoony and medieval dark fantasy" -> cinematic sat 1.06 -> 1.32, con 1.08 -> 1.22, no lifted blacks
   // ONE LOOK (Leif 2026-11-29): the film grade. hi / lo = split tone (warm highlights, teal shadows, linear, subtle), sat =
   // plain saturation, con = contrast exponent about middle grey (1 = neutral), lift = filmic black floor, vig = vignette.
   // The AgX tonemap (sky.js TONE_GLSL) does the highlight roll-off; the grade only shapes mood. Vivid / natural are
   // taste variants of the same chain; 'classic' (older saves) is the one look.
-  cinematic: { hi: [1.06, 1.0, 0.9], lo: [0.9, 0.98, 1.1], sat: 1.06, con: 1.08, lift: 0.004, vig: 0.2 },
+  cinematic: { hi: [1.08, 1.0, 0.86], lo: [0.86, 0.96, 1.12], sat: 1.32, con: 1.22, lift: 0.0, vig: 0.24 },
   vivid: { hi: [1.05, 1.0, 0.92], lo: [0.92, 0.99, 1.08], sat: 1.28, con: 1.16, lift: 0.003, vig: 0.18 },
   natural: { hi: [1.03, 1.0, 0.96], lo: [0.96, 1.0, 1.04], sat: 1.04, con: 1.03, lift: 0.005, vig: 0.14 },
 };

@@ -79,11 +79,12 @@ float cfh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float cfn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(cfh(i), cfh(i + vec2(1.0, 0.0)), f.x), mix(cfh(i + vec2(0.0, 1.0)), cfh(i + vec2(1.0, 1.0)), f.x), f.y); }
 float stormAt(vec2 wp){ vec2 p = (wp + windOff) / 2400.0; return clamp((cfn(p) * 0.65 + cfn(p * 2.3 + 7.1) * 0.35) + stormBias - 0.55, 0.0, 1.0) * 1.8; }
-vec4 weatherAt(vec2 wp){ vec2 uv = (wp + windOff) / wspan; return mix(texture2D(wmapA, uv), texture2D(wmapB, uv), wphase); }
-// coverage 0..1 of the low deck at wp: the large-scale field x the cumulus clusters, opened by fair weather (cover ~0.62
-// = ~40 % sky), closed by the storm fronts; soft edges
-float cloudCover(vec2 wp, float cover){ vec4 W = weatherAt(wp); float st = min(stormAt(wp), 1.0);
-  float th = cover - st * 0.5; return smoothstep(th, th + 0.35, W.r * 0.6 + W.g * 0.6 + st * 0.2); }
+vec4 weatherAt(vec2 wp){ vec2 uv = (wp + windOff) / wspan; vec4 a = texture2D(wmapA, uv); return wphase > 0.001 ? mix(a, texture2D(wmapB, uv), wphase) : a; }   // the GPU map evolves in place (wphase 0): one read
+// coverage 0..1 of the low deck: the regional field x the cumulus cells (G), opened by fair weather (cover ~0.6: a third
+// of the sky), closed by the storm fronts; the volumetric deck (VOL_F dens) carves its shapes inside this, the chunk and
+// grass shaders shade under it (cloud shadows)
+float deckCover(vec4 W, float st, float cover){ float th = cover - st * 0.45; return smoothstep(th - 0.12, th + 0.28, W.r * 0.55 + W.g * 0.7 + st * 0.25); }
+float cloudCover(vec2 wp, float cover){ vec4 W = weatherAt(wp); float st = min(stormAt(wp), 1.0); return smoothstep(0.3, 0.85, deckCover(W, st, cover)); }   // shade where the billows mostly fill the deck (VOL_F thresholds them by the same coverage)
 float cellDensity(sampler2D mk, vec2 c){ return 0.0; }   // the box-cloud mask is gone (one look: volumetric clouds); older callers
 `;
 // The weather map, baked on the GPU (Sky.bakeWeather: a 256 x 256 pass every 4th frame, ~0.05 ms) from periodic noise that
@@ -105,16 +106,31 @@ void main(){
   vec2 g = p * 10.0, ci = floor(g); float f1 = 9.0;                                                  // cumulus clusters: 10 cells (~300 blocks), their seeds breathe
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = ci + vec2(float(i), float(j)); float h1 = wh2(c, vec2(10.0)), h2 = wh2(c + 31.0, vec2(10.0));
     vec2 pt = c + vec2(h1, h2) + 0.18 * vec2(sin(z * 0.07 + h1 * 6.2832), cos(z * 0.06 + h2 * 6.2832)); f1 = min(f1, length(g - pt)); }
-  float clump = max(0.0, 1.0 - f1 * 1.25) * (0.55 + 0.45 * wfbm(vec3(p * 14.0, z * 0.01 + 7.0), vec2(14.0), 2));
+  float cluster = max(0.0, 1.0 - f1 * 1.1) * (0.55 + 0.45 * wfbm(vec3(p * 14.0, z * 0.01 + 7.0), vec2(14.0), 2));
+  // single cumulus: 28 cells (~110 blocks), each its own size, height and LIFE: it grows, matures and dissolves where it
+  // stands over 4-9 minutes, then the next one rises at a new spot of its cell (both ends of a life are empty: no pop)
+  vec2 g2 = p * 28.0, c2 = floor(g2); float cu = 0.0, tall = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 c = c2 + vec2(float(i), float(j));
+    float h3 = wh2(c + 43.0, vec2(28.0)), h4 = wh2(c + 71.0, vec2(28.0)), lt = z / (240.0 + 300.0 * h3) + h4, life = fract(lt), gen = floor(lt);
+    float h1 = wh2(c + gen * 1.618, vec2(28.0)), h2 = wh2(c + 17.0 + gen * 2.414, vec2(28.0));
+    float grow = smoothstep(0.0, 0.3, life) * (1.0 - smoothstep(0.65, 1.0, life)), size = (0.38 + 0.62 * h1) * grow;
+    vec2 pt = c + 0.5 + (vec2(h1, h2) - 0.5) * 0.6;
+    float k = max(0.0, 1.0 - length(g2 - pt) / max(0.06, size * 0.95));
+    if (k > cu) { cu = k; tall = h2 * grow; } }
   float type = wfbm(vec3(p * 3.0, z * 0.004 + 3.0), vec2(3.0), 2);
   float street = 0.5 + 0.5 * sin(6.2832 * (p.x * 19.0 + p.y * 14.0) + wfbm(vec3(p * 9.0, z * 0.01 + 5.0), vec2(9.0), 2) * 3.0);   // wind-aligned rows ~130 blocks apart
   float cir = wfbm(vec3(p * vec2(6.0, 24.0), z * 0.006 + 9.0), vec2(6.0, 24.0), 3);
-  gl_FragColor = vec4(cov, clamp(clump * (0.8 + 0.2 * street), 0.0, 1.0), type, cir);
+  // G: the cells (a cluster packs strong ones, open sky between holds a few small ones); B: how tall (the region's
+  // type x the cell's own vigour: flat stratocumulus .. fair cumulus .. a towering congestus here and there)
+  float cells = cu * (0.4 + 0.6 * cluster) * (0.85 + 0.15 * street) + cluster * 0.22;
+  gl_FragColor = vec4(cov, clamp(cells, 0.0, 1.0), clamp(type * (0.45 + 0.75 * tall), 0.0, 1.0), cir);
 }`;
 // The cloud shape noise, baked once on the GPU (Sky.bakeNoise, first frame; the CPU twin makeNoise3 is the mirror / fallback):
-// the 32^3 field VOL_F tex3 reads, as 32 padded 33 x 33 slices in a 1056 x 33 target. Periodic value fbm (R from 4 cells, B
-// from 8), inverted worley billows (G 8 cells, A 16 cells).
+// a 32^3 RGBA8 3D texture (WebGL3DRenderTarget, one draw per layer), repeat-wrapped and trilinear in hardware: ONE read a
+// sample (the packed 2D slices it replaces took two reads and a mix). Periodic value fbm (R from 4 cells, B from 8),
+// inverted worley billows (G 8 cells, A 16 cells).
 const NOISE_F = `
+uniform float slice;
 float nh(vec3 p, float per){ p = mod(p, per); p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float nval(vec3 x, float f){ x = x * f / 32.0; vec3 i = floor(x), q = fract(x); q = q * q * (3.0 - 2.0 * q);
   return mix(mix(mix(nh(i, f), nh(i + vec3(1,0,0), f), q.x), mix(nh(i + vec3(0,1,0), f), nh(i + vec3(1,1,0), f), q.x), q.y),
@@ -124,103 +140,110 @@ float nworley(vec3 x, float cells, float k){ float s = 32.0 / cells; vec3 c0 = f
     vec3 pt = (c + vec3(nh(c + k, cells), nh(c + k + 7.0, cells), nh(c + k + 13.0, cells))) * s; f1 = min(f1, length(x - pt) / s); }
   return max(0.0, 1.0 - f1); }
 void main(){
-  vec2 fc = floor(gl_FragCoord.xy); float slice = floor(fc.x / 33.0);
-  vec3 p = vec3(mod(mod(fc.x, 33.0), 32.0), mod(fc.y, 32.0), slice);   // the 33rd row / column repeat the first (bilinear wrap)
+  vec3 p = vec3(floor(gl_FragCoord.xy), slice);
   float r = nval(p, 4.0) * 0.55 + nval(p + 11.0, 8.0) * 0.3 + nval(p + 23.0, 16.0) * 0.15;
   float b = nval(p + 5.0, 8.0) * 0.55 + nval(p + 17.0, 16.0) * 0.3 + nval(p + 29.0, 32.0) * 0.15;
   gl_FragColor = vec4(r, nworley(p + 0.5, 8.0, 3.0), b, nworley(p + 0.5, 16.0, 9.0));
 }`;
-// Volumetric clouds (the one look; Leif 2026-11-29: "real cloud fields ... form or move like real clouds ... the volumetric
-// ones were better: optimize them"). A raymarch through the low deck at a quarter of the screen (a sixth on phones),
-// every frame, with TEMPORAL REPROJECTION: each pixel finds the world point of its cloud, projects it with last frame's
-// camera and blends 80 % of what was there, so 16-24 jittered steps converge to a smooth, stable picture. Density =
-// the weather field (coverage, cumulus clusters) shaped by a flat base and a cauliflower top (type channel: flat
-// stratocumulus .. tall cumulus; storm fronts tower and darken), eroded by two octaves of 3D value noise that drift
-// with the wind and shear with height. Light: optical depth toward the sun from 3 taps, a two-octave multiple-
-// scattering approximation (Hillaire), Henyey-Greenstein forward lobe (silver lining), Beer-Powder edges, sky ambient
-// darker toward the base (dark bellies). The dome composites the result behind the terrain (no clouds over land).
+// Volumetric clouds (the one look; Leif 2026-11-29: "real cloud fields ... form or move like real clouds"; "these clouds don't
+// look natural, no variety, no natural formations"; "the sky flickers so much"). A raymarch through the low deck at a quarter
+// of the screen (a sixth on phones) with TEMPORAL REPROJECTION: each pixel finds the world point of its cloud, projects it
+// with last frame's camera and keeps 92 % of what was there, so the jittered steps converge to a still picture (a pixel
+// that misses every cloud reprojects at a far depth and still keeps its history: thin edges do not blink).
+// Shapes (Schneider's Nubis model): the weather map says where cells stand (coverage x cumulus cells), how tall (type x the
+// cell's vigour: flat stratocumulus 45 blocks .. fair cumulus .. towering congestus ~300; storm cells ~500 with an anvil);
+// a height gradient gives the flat base and rounded shoulders; a perlin-worley billow noise is then THRESHOLDED by that
+// coverage, so cloud edges follow the billows (cauliflower outlines, holes, separate turrets) instead of the map's
+// contours, and a fine noise erodes the edges (wispy at the base, cauliflower above). Light: optical depth toward the
+// sun (or moon) from 3 taps, three multiple-scattering octaves (Wrenninge / Hillaire), a Henyey-Greenstein forward lobe
+// (silver lining), Beer-Powder edges, sky ambient darker toward the base. The sun's colour comes from its air mass
+// (Sky.update: white at noon, gold, orange, red at the horizon, then nothing; the moon takes over only once both are
+// dark, so the light never jumps sides). The dome composites the result behind the terrain (no clouds over land).
 const VOL_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const VOL_F = `
-uniform mat4 cloudMat, prevVP; uniform sampler2D volPrev, noiseTex; uniform float volReproj, volSteps;
+precision highp sampler3D;
+uniform mat4 cloudMat, prevVP; uniform sampler2D volPrev; uniform highp sampler3D noise3; uniform float volReproj, volSteps;
 uniform vec3 camPos, sunDir, litDir, sunCol, cloudLit, cloudShade, horizon, boltPos; uniform float time, ccover, cy, frame, flash; uniform vec2 cwind;
 varying vec2 vNdc;
 ${CLOUD_FIELD}
-// 32^3 tileable noise (Sky.makeNoise3: value fbm, inverted worley billows, a finer fbm, fine worley) packed as 32 padded
-// 33 x 33 slices in one 1056 x 33 texture: two bilinear reads + one mix = a trilinear 4-channel sample (the hashed lattice
-// noise it replaces cost ~24 hashes a sample and let the march afford only 2 octaves)
-vec4 tex3(vec3 p){ p = fract(p); float zf = p.z * 32.0, z0 = floor(zf), z1 = mod(z0 + 1.0, 32.0);
-  vec2 uv = vec2((0.5 + p.x * 32.0) / 1056.0, (0.5 + p.y * 32.0) / 33.0);
-  return mix(texture2D(noiseTex, uv + vec2(z0 * 33.0 / 1056.0, 0.0)), texture2D(noiseTex, uv + vec2(z1 * 33.0 / 1056.0, 0.0)), zf - z0); }
-// the deck: base cy, thickness by cloud type (flat 70 .. tall 230) and the storm front (towers to ~400)
-float thick(vec4 W, float st){ return 70.0 + W.b * 160.0 + st * 170.0; }
-// density at p given the weather there (W) and the storm front (st); det = detail octave weight (0 for the light taps,
-// fades with distance so far clouds are not sampled below their detail: no shimmer)
+float rmp(float v, float a, float b){ return clamp((v - a) / max(b - a, 1e-4), 0.0, 1.0); }
+// the cell's top above the base (blocks)
+float topOf(vec4 W, float st){ return 45.0 + 240.0 * smoothstep(0.15, 0.85, W.b) * (0.35 + 0.65 * W.g) + st * (110.0 + 320.0 * W.g); }
+// density at p given the weather there (W) and the storm front (st); det = detail weight (0 for the light taps; fades with
+// distance so far clouds are not sampled below their detail: no shimmer)
 float dens(vec3 p, vec4 W, float st, float det){
-  float th = thick(W, st), h = (p.y - cy) / th;
+  float top = topOf(W, st), h = (p.y - cy) / top;
   if (h <= 0.0 || h >= 1.0) return 0.0;
-  float cov = smoothstep(ccover - st * 0.5, ccover - st * 0.5 + 0.35, W.r * 0.6 + W.g * 0.6 + st * 0.2);
-  cov += st * st * smoothstep(0.65, 0.95, h) * 0.35;                         // cumulonimbus: the top spreads into an anvil
+  float cov = deckCover(W, st, ccover);
   if (cov < 0.01) return 0.0;
-  // flat base, rounded top; denser cover and taller types carry the shape higher; storm tops flatten under the anvil
-  float topK = 0.45 + 0.55 * cov;
-  float prof = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(topK * 0.55, topK, h));
-  prof = max(prof, st * smoothstep(0.6, 0.8, h) * (1.0 - smoothstep(0.9, 1.0, h)) * 0.6);
-  vec3 q = p + vec3(cwind.x, 0.0, cwind.y) * (h * 18.0 + time * 1.5);       // the wind shears the tops downwind
-  vec4 n1 = tex3(q / 420.0);
-  float n = n1.r * 0.55 + n1.g * 0.45;                                       // billows
-  if (det > 0.0) { vec4 n2 = tex3(q / 110.0 + 0.37); n = mix(n, n * 0.8 + (n2.b * 0.6 + n2.a * 0.4) * 0.2, det); }   // cauliflower detail
-  float dd = cov * prof - (1.0 - n) * (0.3 + 0.5 * h);                       // erosion grows toward the top
-  return clamp(dd * 2.2, 0.0, 1.0) * (0.35 + 0.65 * cov);
+  // height gradient: a flat base, shoulders rounding in toward the top (taller types keep their width higher); a storm
+  // cell spreads into an anvil under the tropopause
+  float grad = smoothstep(0.0, 0.1, h) * (1.0 - smoothstep(0.4 + 0.25 * W.b, 1.0, h));
+  grad = max(grad, st * W.g * smoothstep(0.72, 0.86, h) * (1.0 - smoothstep(0.92, 1.0, h)) * 1.3);
+  vec3 q = p + vec3(cwind.x, 0.0, cwind.y) * (h * top * 0.18 + time * 1.5);   // drift; the wind shears the tops downwind
+  vec4 n1 = texture(noise3, q / 560.0 + vec3(0.0, 0.0, time * 0.00035));    // the z axis churns the billows slowly
+  float pw = rmp(n1.g + n1.r * (1.0 - n1.g), 0.55, 0.92);                    // perlin-worley billows, stretched to 0..1 (raw deciles 0.60 .. 0.88)
+  float d = rmp(pw, 1.0 - cov * grad, 1.0);                                   // coverage thresholds the billows
+  if (d <= 0.0) return 0.0;
+  if (det > 0.0) { vec4 n2 = texture(noise3, q / 130.0 + vec3(0.37, 0.11, time * 0.0011));
+    float hf = mix(1.0 - n2.b, n2.a, smoothstep(0.05, 0.45, h));              // wispy at the base, cauliflower above
+    d = rmp(d, hf * 0.45 * det, 1.0); }
+  return d * (0.45 + 0.55 * cov);
 }
 float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / (4.0 * 3.1416 * pow(1.0 + g2 - 2.0 * g * c, 1.5)); }
 void main(){
   vec4 pp = cloudMat * vec4(vNdc, 1.0, 1.0); vec3 d = normalize(pp.xyz / pp.w - camPos);
-  vec4 o = vec4(0.0); float tMean = 0.0;
-  float B1 = cy + 300.0 + 100.0 * clamp(stormBias * 2.0, 0.0, 1.0);          // the slab holds the tallest deck of the hour
+  vec4 o = vec4(0.0); float tMean = 1200.0; bool hit = false;
+  float B1 = cy + 300.0 + 440.0 * clamp(stormBias * 1.6, 0.0, 1.0);          // the slab holds the tallest cell of the hour
   if (abs(d.y) > 0.004) {
     float ta = (cy - camPos.y) / d.y, tb = (B1 - camPos.y) / d.y;
     float t0 = max(min(ta, tb), 0.0), t1 = max(ta, tb);
-    if ((t1 > 0.0 && d.y > -0.3) || camPos.y > cy) {
-      t1 = min(t1, t0 + 1400.0);
+    if (t1 > t0 && (d.y > -0.3 || camPos.y > cy)) {   // (above the slab looking up, both are behind: nothing to march)
+      hit = true; tMean = max(t0, 60.0);
+      t1 = min(t1, t0 + 1500.0);
       int N = int(volSteps); float dt = (t1 - t0) / float(N);
       // interleaved-gradient jitter (fixed per pixel) stepped by the golden ratio each frame: neighbours and successive
-      // frames take different offsets through the step, so the history and the bilinear upsample average them out
-      // (the old per-frame white noise re-rolled every pixel every frame: the flicker Leif saw on v0.53.36)
+      // frames take different offsets through the step, so the history and the upsample filter average them out
       float j = fract(fract(52.9829189 * fract(0.06711056 * gl_FragCoord.x + 0.00583715 * gl_FragCoord.y)) + frame * 0.618034);
-      vec3 acc = vec3(0.0); float tr = 1.0, wsum = 0.0;
-      float cosT = dot(d, litDir), phase = 0.55 * hg(cosT, 0.65) * 12.57 + 0.45;   // forward lobe (silver lining) + isotropic share
-      float phase2 = 0.55 * hg(cosT, 0.32) * 12.57 + 0.45;
+      vec3 acc = vec3(0.0); float tr = 1.0, wsum = 0.0, tw = 0.0;
+      float cosT = dot(d, litDir), phase = hg(cosT, 0.6) * 12.57 * 0.6 + 0.4;      // forward lobe (silver lining) + isotropic share
+      float phase2 = hg(cosT, 0.3) * 12.57 * 0.6 + 0.4, phase3 = hg(cosT, 0.15) * 12.57 * 0.6 + 0.4;
       vec3 sunRad = cloudLit * 1.15, amb = cloudShade * 0.9;
-      float low = smoothstep(0.35, 0.0, litDir.y) * smoothstep(-0.12, 0.02, litDir.y);   // a low sun / moon lights the bellies from the side
+      float low = smoothstep(0.35, 0.0, litDir.y) * smoothstep(-0.12, 0.02, litDir.y);   // a low sun lights the bellies from the side
       vec2 e0 = (camPos + d * t0).xz, e1 = (camPos + d * t1).xz; float st0 = min(stormAt(e0), 1.0), st1 = min(stormAt(e1), 1.0);
-      for (int i = 0; i < 32; i++) {
-        if (i >= N || tr < 0.02) break;
+      for (int i = 0; i < 40; i++) {
+        if (i >= N || tr < 0.015) break;
         float t = t0 + (float(i) + j) * dt; vec3 p = camPos + d * t;
-        float fi = float(i) / float(N), st = mix(st0, st1, fi), det = smoothstep(1400.0, 350.0, t);
+        float st = mix(st0, st1, float(i) / float(N)), det = smoothstep(1500.0, 400.0, t);
         vec4 W = weatherAt(p.xz);
         float den = dens(p, W, st, det);
-        if (den > 0.004) {
-          float h = clamp((p.y - cy) / thick(W, st), 0.0, 1.0);
-          // optical depth toward the light: 3 taps (near, mid, far), no detail octave
-          float tau = (dens(p + litDir * 9.0, W, st, 0.0) * 9.0 + dens(p + litDir * 28.0, W, st, 0.0) * 19.0 + dens(p + litDir * 70.0, weatherAt(p.xz + litDir.xz * 70.0), st, 0.0) * 42.0) * 0.1;
-          float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.5) * phase2 + 0.25 * exp(-tau * 0.25);   // multiple-scattering octaves
-          float powder = 1.0 - exp(-den * 6.0) * 0.6;
-          vec3 col = sunRad * ms * powder * (1.0 - 0.7 * st) + amb * (0.25 + 0.75 * h) * (1.0 - 0.6 * st);   // storm cells: grey, heavy
-          col += sunRad * low * (1.0 - h) * exp(-tau * 0.4) * 0.9;                                           // golden undersides at sunrise / sunset
+        if (den > 0.003) {
+          float h = clamp((p.y - cy) / topOf(W, st), 0.0, 1.0);
+          // optical depth toward the light: 3 taps (near, mid, far), no detail
+          float tau = (dens(p + litDir * 10.0, W, st, 0.0) * 14.0 + dens(p + litDir * 34.0, W, st, 0.0) * 30.0
+                     + dens(p + litDir * 85.0, weatherAt(p.xz + litDir.xz * 85.0), st, 0.0) * 55.0) * 0.1;
+          float ms = exp(-tau) * phase + 0.5 * exp(-tau * 0.4) * phase2 + 0.32 * exp(-tau * 0.1) * phase3;   // multiple-scattering octaves (the last keeps deep cloud from going black)
+          float powder = 1.0 - exp(-den * 8.0) * 0.55;
+          vec3 col = sunRad * ms * powder * (1.0 - 0.72 * st) + amb * (0.3 + 0.7 * h) * (1.0 - 0.55 * st);   // storm cells: grey, heavy
+          col += sunRad * low * (1.0 - h) * exp(-tau * 0.35) * 0.8;                                           // golden undersides at sunrise / sunset
           if (flash > 0.01) col += vec3(0.75, 0.8, 1.0) * 7.0 * flash * (0.35 + 0.65 * exp(-length(p.xz - boltPos.xz) / 350.0)) * (0.4 + 0.6 * st) * (1.2 - h);   // lightning inside the storm
-          float a = 1.0 - exp(-den * dt * 0.06);
-          acc += col * a * tr; tMean += t * a * tr; wsum += a * tr; tr *= 1.0 - a;
+          float a = 1.0 - exp(-den * dt * 0.12);
+          acc += col * a * tr; tw += t * a * tr; wsum += a * tr; tr *= 1.0 - a;
         }
       }
-      float hz = 1.0 - exp(-t0 * 0.0005), al = 1.0 - tr;   // aerial perspective: distant decks take the horizon's haze and thin out
-      o = vec4(mix(acc, horizon * al, hz * 0.85), al * (1.0 - 0.45 * hz)); tMean = wsum > 1e-4 ? tMean / wsum : t0;
+      float hz = 1.0 - exp(-t0 * 0.00045), al = 1.0 - tr;   // aerial perspective: distant decks take the horizon's haze and thin out
+      o = vec4(mix(acc, horizon * al, hz * 0.85), al * (1.0 - 0.4 * hz));
+      if (wsum > 1e-4) tMean = tw / wsum;
     }
   }
-  // temporal reprojection: the cloud's world point through last frame's camera; blend where it lands on screen
-  if (volReproj > 0.5 && tMean > 0.0) {
+  // temporal reprojection: the cloud's world point (or, for a miss, a point far along the ray) through last frame's
+  // camera; blend where it lands on screen
+  if (volReproj > 0.5 && hit) {
     vec4 pc = prevVP * vec4(camPos + d * tMean, 1.0);
     if (pc.w > 0.0) { vec2 puv = pc.xy / pc.w * 0.5 + 0.5;
-      if (all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) { vec4 pv = texture2D(volPrev, puv); float k = (pv.a < 0.02 && o.a > 0.1) ? 0.5 : 0.9; o = mix(o, pv, k); } }   // 90 % history: the jittered steps converge in ~20 frames; fresh disocclusions take half
+      if (all(greaterThan(puv, vec2(0.0))) && all(lessThan(puv, vec2(1.0)))) { vec4 pv = texture2D(volPrev, puv);
+        float k = 0.92 - 0.35 * smoothstep(0.15, 0.6, o.a - pv.a);   // 92 % history; a cloud appearing where there was none comes in faster
+        o = mix(o, pv, k); } }
   }
   gl_FragColor = o;
 }`;
@@ -239,7 +262,7 @@ vec3 skyAt(vec3 d){
 // - realms: Ember Realm smouldering glow and ash drift below, Void nebula veils
 const SKY_F = `
 uniform vec3 top, horizon, sunDir, sunCol; uniform float stars, time, rain;
-uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus, milky, moonK, haze;
+uniform float golden, blueHour, night, aurora, rainbow, realm, cirrus, milky, moonK, haze, alto; uniform vec3 cloudLit, cloudShade;
 uniform vec3 meteorA, meteorB; uniform float meteorP;
 uniform vec3 camPos;
 varying vec3 vDir;
@@ -303,20 +326,36 @@ void main(){
   if (blueHour > 0.01) c = mix(c, vec3(0.05, 0.09, 0.32) * (0.6 + 0.8 * t), blueHour * 0.55 * smoothstep(-0.05, 0.4, d.y));
   // high cirrus streaks: a thin second layer, streaked along the wind, lit warm at the edges of the day
   if (cirrus > 0.01 && d.y > 0.03) {
-    vec2 p = dq.xz / max(dq.y, 0.03) * 6.0 + vec2(time * 0.012, 0.0);
-    float cw = weatherAt(camPos.xz + dq.xz / max(dq.y, 0.05) * 2200.0).a;   // the weather field's cirrus channel on a 2.2 km-high plane: sheets and gaps
+    vec2 p = d.xz / max(d.y, 0.03) * 6.0 + vec2(time * 0.012, 0.0);   // smooth directions: the quantised ones drew stair-stepped streaks
+    float cw = weatherAt(camPos.xz + d.xz / max(d.y, 0.05) * 2200.0).a;   // the weather field's cirrus channel on a 2.2 km-high plane: sheets and gaps
     float n = vn(vec2(p.x * 0.35, p.y * 2.4)) * 0.65 + vn(vec2(p.x * 0.9, p.y * 5.5) + 7.3) * 0.35;
     float k = smoothstep(0.58, 0.82, n * (0.5 + 1.0 * cw)) * smoothstep(0.03, 0.2, d.y) * cirrus;
     vec3 lit = horizon * 1.2 + vec3(1.6, 0.75, 0.45) * golden * 1.2 + sunCol * pow(s, 4.0) * 0.6;
     c = mix(c, lit, k * 0.55);
+  }
+  // altocumulus: a mid layer (1.4 km) of soft rounded puffs in patches and rows, over the cumulus and under the cirrus,
+  // drifting with the fronts; lit by the hour like the deck (cloudLit / cloudShade: white, gold, red, moonlit). Puffs
+  // ~100 blocks (3+ bake texels where they show), fading out toward the horizon: no aliasing grain
+  if (alto > 0.01 && d.y > 0.08) {
+    vec2 pw = camPos.xz * 0.35 + d.xz / max(d.y, 0.08) * 1400.0 + windOff * 1.6;
+    vec4 Wa = weatherAt(pw * 0.7 + vec2(1700.0, -900.0));
+    float patchK = smoothstep(0.58, 0.8, Wa.a * 0.55 + (1.0 - Wa.r) * 0.5) * alto;   // patches, not the whole sky
+    if (patchK > 0.01) {
+      vec2 q = pw / 130.0; q = vec2(q.x * 0.8 + q.y * 0.6, -q.x * 0.6 + q.y * 0.8);            // loose rows across the wind
+      float puff = vn(q * vec2(1.0, 1.4)) * 0.55 + vn(q * 2.3 + 5.1) * 0.3 + vn(q * 5.1 + 2.7) * 0.15;
+      float k = smoothstep(0.55, 0.78, puff) * patchK * smoothstep(0.08, 0.35, d.y);
+      float lit = 0.75 + 0.5 * pow(s, 3.0);
+      c = mix(c, cloudLit * lit * 0.8 + cloudShade * 0.4, k * 0.5);
+    }
   }
   // distant rain shafts: grey columns hanging below the cloud base near the horizon
   if (d.y < 0.3 && d.y > -0.05) {
     // rain falls under the storms of the cloud field: where it is stormy ~900 blocks out in this direction
     float far = stormAt(camPos.xz + normalize(dq.xz + 1e-4) * 900.0);
     float a = atan(dq.z, dq.x);
-    float col = step(0.5, vn(vec2(a * 9.0, 0.0) + floor(time * 0.05))) * smoothstep(0.3, 0.05, d.y) * smoothstep(-0.05, 0.03, d.y) * smoothstep(0.45, 0.8, far);
-    float streak = 0.75 + 0.25 * hsh(vec2(floor(a * 400.0), floor(d.y * 200.0 + time * 6.0)));
+    // the shafts drift round slowly and fade in and out (a smooth noise along the azimuth: no re-rolled pattern, no pop)
+    float col = smoothstep(0.45, 0.6, vn(vec2(a * 9.0 + time * 0.004, time * 0.01))) * smoothstep(0.3, 0.05, d.y) * smoothstep(-0.05, 0.03, d.y) * smoothstep(0.45, 0.8, far);
+    float streak = 0.8 + 0.2 * vn(vec2(a * 400.0, d.y * 60.0 + time * 0.8));
     c = mix(c, horizon * 0.55, col * 0.6 * streak);
   }
   // rainbow after rain: 42 degrees round the point opposite the sun, pixel-stepped spectrum
@@ -371,7 +410,7 @@ void main(){
 // Performance / Classic sky: a plain gradient with the sun's glow and disc, per pixel, no bake, no extras
 const SKY_BAKE_V = `varying vec2 vUv; varying vec3 vDir; void main(){ vUv = position.xy * 0.5 + 0.5; vDir = vec3(0.0, 1.0, 0.0); gl_Position = vec4(position.xy, 0.0, 1.0); }`;
 const SKY_DOME_F = `
-uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes;
+uniform sampler2D skyTex, volTex; uniform vec3 sunDir, sunCol; uniform float volOn; uniform vec2 volRes, volTexel;
 varying vec3 vDir;
 ${TONE_GLSL}
 void main(){
@@ -380,7 +419,11 @@ void main(){
   vec3 c = texture2D(skyTex, uv).rgb;
   float s = max(dot(d, sunDir), 0.0);
   c += sunCol * (pow(s, 64.0) * 0.8 + pow(s, 600.0) * 4.0);
-  if (volOn > 0.5) { vec4 v = texture2D(volTex, gl_FragCoord.xy * volRes); c = c * (1.0 - v.a) + v.rgb; }
+  // the quarter-res clouds, upsampled through four bilinear taps half a cloud texel apart (a tent over 3 x 3 cloud
+  // texels): the per-pixel jitter pattern averages out spatially as well as in time (no grain at the cloud edges)
+  if (volOn > 0.5) { vec2 cu = gl_FragCoord.xy * volRes, e = volTexel * 0.5;
+    vec4 v = (texture2D(volTex, cu + vec2(-e.x, -e.y)) + texture2D(volTex, cu + vec2(e.x, -e.y)) + texture2D(volTex, cu + vec2(-e.x, e.y)) + texture2D(volTex, cu + vec2(e.x, e.y))) * 0.25;
+    c = c * (1.0 - v.a) + v.rgb; }
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
 
@@ -410,11 +453,11 @@ export class Sky {
       volPrev: { value: null }, prevVP: { value: new THREE.Matrix4() }, volReproj: { value: 0 }, volSteps: { value: 24 },   // cloud reprojection
       cy: { value: 330 },
       windOff: { value: new THREE.Vector2() }, stormBias: { value: 0 }, cphase: { value: 0 },
-      volTex: { value: null }, volOn: { value: 0 }, volRes: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
-      noiseTex: { value: null }, litDir: { value: new THREE.Vector3(0, 1, 0) }, boltPos: { value: new THREE.Vector3(0, 0, 0) },   // the cloud noise (makeNoise3), the light that shapes the clouds (sun by day, moon by night), the last bolt
+      volTex: { value: null }, volOn: { value: 0 }, volRes: { value: new THREE.Vector2(1, 1) }, volTexel: { value: new THREE.Vector2(1, 1) }, cloudMat: { value: new THREE.Matrix4() }, frame: { value: 0 },
+      noise3: { value: null }, litDir: { value: new THREE.Vector3(0, 1, 0) }, boltPos: { value: new THREE.Vector3(0, 0, 0) },   // the cloud noise (makeNoise3), the light that shapes the clouds (sun by day, moon by night), the last bolt
       moonK: { value: 0 }, haze: { value: 0.3 },   // the moon's light by phase x night (sky halo, moonlit clouds); aerosol load (humid biomes, rain)
       exposure: { value: 0.42 }, toneInline: { value: 0 },
-      golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
+      alto: { value: 0 }, golden: { value: 0 }, blueHour: { value: 0 }, milky: { value: 0 }, night: { value: 0 }, aurora: { value: 0 }, rainbow: { value: 0 }, realm: { value: 0 }, cirrus: { value: 0.6 }, flash: { value: 0 },
       meteorA: { value: new THREE.Vector3(1, 0.5, 0) }, meteorB: { value: new THREE.Vector3(0, 0.4, 1) }, meteorP: { value: -1 } };   // main.js points these at world.uniforms' objects
     this.cloudScale = 0;   // unused since the box clouds (no render target any more)
     this.u2 = this.u;   // the second box-cloud layer's uniform set is gone (one look); main.js still points u2.exposure at the shared object
@@ -453,7 +496,11 @@ export class Sky {
       const pt = new THREE.CanvasTexture(pc); pt.magFilter = pt.minFilter = THREE.NearestFilter; pt.generateMipmaps = false;
       this.sun.material.map = pt;
     }
-    for (const m of [this.sun, this.moon, this.sunGlow, this.moonGlow]) { m.renderOrder = -9; scene.add(m); }
+    // the clouds hide what is behind them: sun, moon and their glows fade by the cloud layer's alpha at their pixel (they draw
+    // after the dome, which composites the clouds, so they showed through every cloud before)
+    const behindClouds = (mat) => { mat.onBeforeCompile = (sh) => { sh.uniforms.volTex = this.u.volTex; sh.uniforms.volRes = this.u.volRes; sh.uniforms.volOn = this.u.volOn;
+      sh.fragmentShader = 'uniform sampler2D volTex; uniform vec2 volRes; uniform float volOn;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n  if (volOn > 0.5) gl_FragColor.a *= 1.0 - texture2D(volTex, gl_FragCoord.xy * volRes).a;'); }; };
+    for (const m of [this.sun, this.moon, this.sunGlow, this.moonGlow]) { m.renderOrder = -9; behindClouds(m.material); scene.add(m); }
     this._meteor = { t: 0, next: 20 }; this._rainPeak = 0; this._rainbowT = 0;
     this.buildClouds(scene);
     this.buildBolt(scene);
@@ -477,13 +524,13 @@ export class Sky {
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(sp, 3)); sg.setAttribute('color', new THREE.BufferAttribute(sc, 3)); sg.setAttribute('px', new THREE.BufferAttribute(ss, 1));
-    this.starU = { fade: { value: 0 }, ratio: { value: 1 }, time: this.u.time, exposure: this.u.exposure, toneInline: this.u.toneInline };
+    this.starU = { fade: { value: 0 }, ratio: { value: 1 }, time: this.u.time, exposure: this.u.exposure, toneInline: this.u.toneInline, volTex: this.u.volTex, volRes: this.u.volRes, volOn: this.u.volOn };
     this.stars = new THREE.Points(sg, new THREE.ShaderMaterial({
       uniforms: this.starU, vertexColors: true, ...SKYOBJ,
       // twinkle (Leif: "stars with twinkle"): a slow 0.4-1 Hz breath of +-18 % on the small stars from their own phase; the
       // big ones hold steady (no per-frame noise anywhere: the sky must not flicker)
       vertexShader: `attribute float px; uniform float ratio, time; varying vec3 vC; void main(){ float ph = fract(sin(dot(position.xz, vec2(12.9898, 78.233))) * 43758.5453); float tw = px < 1.5 ? 1.0 + 0.18 * sin(time * (2.5 + 3.5 * ph) + ph * 6.2832) : 1.0; vC = color * tw; gl_PointSize = floor(px * ratio + 0.5); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position.z = gl_Position.w * 0.9999; }`,
-      fragmentShader: `uniform float fade; varying vec3 vC; ${TONE_GLSL} void main(){ gl_FragColor = vec4(ewOut(vC * vC * 2.6), fade); }`,   // HDR stars: crisp, the brightest bloom a little
+      fragmentShader: `uniform float fade, volOn; uniform sampler2D volTex; uniform vec2 volRes; varying vec3 vC; ${TONE_GLSL} void main(){ float cl = volOn > 0.5 ? texture2D(volTex, gl_FragCoord.xy * volRes).a : 0.0; gl_FragColor = vec4(ewOut(vC * vC * 2.6), fade * (1.0 - cl)); }`,   // HDR stars: crisp, the brightest bloom a little; hidden by clouds
     }));
     this.stars.renderOrder = -9; this.stars.frustumCulled = false; scene.add(this.stars);
   }
@@ -518,8 +565,9 @@ export class Sky {
     const N = 256, mk = () => { const t = new THREE.DataTexture(new Uint8Array(N * N * 4), N, N, THREE.RGBAFormat, THREE.UnsignedByteType); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; return t; };
     this.wmaps = [mk(), mk()]; this.wseed = 4242; this.wphase = 0; this.wtime = 0;
     // the cloud shape noise: baked once on the GPU on the first frame (bakeNoise, NOISE_F); makeNoise3 is the CPU twin
-    this.noiseRT = new THREE.WebGLRenderTarget(1056, 33, { type: THREE.UnsignedByteType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.ClampToEdgeWrapping, wrapT: THREE.ClampToEdgeWrapping, generateMipmaps: false });
-    this.u.noiseTex.value = this.noiseRT.texture;
+    this.noiseRT = new THREE.WebGL3DRenderTarget(32, 32, 32, { depthBuffer: false });
+    { const t = this.noiseRT.texture; t.type = THREE.UnsignedByteType; t.format = THREE.RGBAFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.generateMipmaps = false; }
+    this.u.noise3.value = this.noiseRT.texture;
     // the weather map is baked on the GPU (bakeWeather, WX_F) into one target that both map slots point at (wphase 0): the
     // field evolves in place every 4th frame. cpuWeather = true (no renderer, tests) takes the CPU rows path instead
     // (makeWeatherRows / tickWeather: map A at boot ~0.3 s on the M1, map B a row every 3rd frame, blended over 240 s).
@@ -537,13 +585,16 @@ export class Sky {
     this.u.wmapA.value = this.wmaps[0]; this.u.wmapB.value = this.wmaps[1]; this.wphase = 0;
     this.wgen = { seed: this.wseed + 1, row: 0 };   // rank-equalised when its last row lands (tickWeather)
   }
-  // the cloud shape noise, once (first frame): 1056 x 33 texels of NOISE_F into noiseRT (VOL_F tex3)
+  // the cloud shape noise, once (first frame): 32 layers of 32 x 32 texels of NOISE_F into the 3D target (VOL_F noise3)
   bakeNoise(renderer) {
     if (this._noiseBaked || !this.noiseRT) return; this._noiseBaked = true;
     const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-    const q = new THREE.Mesh(tri, new THREE.ShaderMaterial({ vertexShader: SKY_BAKE_V, fragmentShader: NOISE_F, depthTest: false, depthWrite: false })); q.frustumCulled = false;
+    const nu = { slice: { value: 0 } };
+    const q = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: nu, vertexShader: SKY_BAKE_V, fragmentShader: NOISE_F, depthTest: false, depthWrite: false })); q.frustumCulled = false;
     const sc = new THREE.Scene(); sc.add(q);
-    const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.noiseRT); renderer.render(sc, this.bakeCam); renderer.setRenderTarget(prev);
+    const prev = renderer.getRenderTarget();
+    for (let z = 0; z < 32; z++) { nu.slice.value = z; renderer.setRenderTarget(this.noiseRT, z); renderer.render(sc, this.bakeCam); }
+    renderer.setRenderTarget(prev);
     q.material.dispose(); tri.dispose();
   }
   // GPU weather bake: every 4th frame, 256 x 256 texels of WX_F; wtime advances in update (tickWeather), x wspeed for time-lapses
@@ -554,12 +605,11 @@ export class Sky {
     this.wxU.wtime.value = this.wtime; this._wxInit = true;
     const prev = renderer.getRenderTarget(); renderer.setRenderTarget(this.wxRT); renderer.render(this.wxScene, this.bakeCam); renderer.setRenderTarget(prev);
   }
-  // The cloud shape noise (VOL_F tex3): a 32^3 tileable RGBA field, R value fbm (3 octaves from 4 cells), G inverted worley
-  // (8 cells: the billows), B a finer fbm (from 8 cells), A fine inverted worley (16 cells: cauliflower). Packed as 32
-  // slices of 33 x 33 (the 33rd row / column repeats the first so bilinear reads wrap) into one 1056 x 33 texture; the
-  // shader does the z blend. ~15 ms once at boot.
+  // The cloud shape noise's CPU twin (VOL_F noise3; the game bakes it on the GPU, bakeNoise): a 32^3 tileable RGBA
+  // Data3DTexture, R value fbm (3 octaves from 4 cells), G inverted worley (8 cells: the billows), B a finer fbm (from 8
+  // cells), A fine inverted worley (16 cells: cauliflower). Repeat-wrapped, trilinear. ~15 ms.
   makeNoise3() {
-    const N = 32, P = N + 1, W = P * N, d = new Uint8Array(W * P * 4);
+    const N = 32, d = new Uint8Array(N * N * N * 4);
     const h = (x, y, z, k) => { const v = Math.sin((((x % N) + N) % N) * 127.1 + (((y % N) + N) % N) * 311.7 + (((z % N) + N) % N) * 74.7 + k * 19.19) * 43758.5453; return v - Math.floor(v); };
     const sm = (t) => t * t * (3 - 2 * t);
     const val = (x, y, z, f, k) => {   // value noise on an f-cell lattice over the tile (tiles since f divides N)
@@ -576,15 +626,15 @@ export class Sky {
       }
       return Math.max(0, 1 - f1);
     };
-    for (let z = 0; z < N; z++) for (let y = 0; y < P; y++) for (let x = 0; x < P; x++) {
-      const px = x % N, py = y % N, o = ((y * W) + z * P + x) * 4;
+    for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const px = x, py = y, o = ((z * N + y) * N + x) * 4;
       const r = val(px, py, z, 4, 1) * 0.55 + val(px, py, z, 8, 2) * 0.3 + val(px, py, z, 16, 3) * 0.15;
       const b = val(px, py, z, 8, 4) * 0.55 + val(px, py, z, 16, 5) * 0.3 + val(px, py, z, 32, 6) * 0.15;
       d[o] = Math.round(r * 255); d[o + 1] = Math.round(worley(px + 0.5, py + 0.5, z + 0.5, 8, 7) * 255);
       d[o + 2] = Math.round(b * 255); d[o + 3] = Math.round(worley(px + 0.5, py + 0.5, z + 0.5, 16, 11) * 255);
     }
-    const t = new THREE.DataTexture(d, W, P, THREE.RGBAFormat, THREE.UnsignedByteType);
-    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
+    const t = new THREE.Data3DTexture(d, N, N, N); t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+    t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;
     return t;
   }
   equalise(d) {
@@ -633,8 +683,8 @@ export class Sky {
     // a quality / window change resizes only the target drawn now; the history keeps its old size (it is read by
     // normalised uv) so the picture never restarts from one noisy frame (a flicker on every adaptive-quality step before)
     if (cur.width !== w || cur.height !== h) cur.setSize(w, h);
-    u.volRes.value.set(1 / db.x, 1 / db.y); u.frame.value = (u.frame.value + 1) % 64;
-    u.volSteps.value = mobile ? 12 : q >= 2 ? 24 : q === 1 ? 16 : 12;
+    u.volRes.value.set(1 / db.x, 1 / db.y); u.volTexel.value.set(1 / w, 1 / h); u.frame.value = (u.frame.value + 1) % 64;
+    u.volSteps.value = mobile ? 14 : q >= 2 ? 32 : q === 1 ? 22 : 16;   // the loop's cap is 40 (VOL_F)
     cam.updateMatrixWorld(); u.cloudMat.value.multiplyMatrices(cam.matrixWorld, cam.projectionMatrixInverse);
     u.volPrev.value = prev.texture; u.prevVP.value.copy(this._prevVP); u.volReproj.value = this._vpInit ? 1 : 0;
     const prevT = renderer.getRenderTarget(); renderer.setRenderTarget(cur); renderer.render(this.volScene, this.bakeCam); renderer.setRenderTarget(prevT);
@@ -717,7 +767,7 @@ export class Sky {
       const u = this.u;
       // the sky's cover wanders over the hours (clear ~0.72 .. ~50 % cloud at 0.5) and closes as rain builds (stormBias,
       // eased over ~a minute in liveWeather): clear -> building -> overcast -> rain -> clearing, with the fronts on top
-      u.ccover.value = 0.62 + 0.1 * Math.sin(u.time.value * 0.0011 + 1.3) - 0.22 * Math.min(1, u.stormBias.value * 1.6);
+      u.ccover.value = 0.6 + 0.08 * Math.sin(u.time.value * 0.0011 + 1.3) + 0.06 * Math.sin(u.time.value * 0.00041 + 4.2) - 0.22 * Math.min(1, u.stormBias.value * 1.6);   // two slow periods (~95 and ~255 min): fair, broken, near-clear and grey spells do not repeat on a clock
       this.liveWeather(cam);
       this.tickWeather(this._dt ?? 0.016);
       u.cy.value += ((330 - Math.min(1, this.frontAt(cam.position.x, cam.position.z)) * 45) - u.cy.value) * 0.01;   // the deck sinks under a storm
@@ -725,9 +775,17 @@ export class Sky {
     }
     // clouds take the light of the hour: white at noon, gold and rose at the edges of the day, slate at night
     // (lit cloud tops stay at or under 1.0 so they never trip the glow; the silver lining near the sun may)
-    const moonlit = 0.25 + 0.75 * this.moonLight(), nightLit = [0.15 * moonlit, 0.17 * moonlit, 0.26 * moonlit];   // moonlit clouds: bright under a full moon, near-black at new moon
-    this.u.cloudLit.value.setRGB(...lerp(nightLit, [0.96, 0.955, 0.94], day)).lerp(this._duskLit, dusk * 0.85);
-    this.u.cloudShade.value.setRGB(...lerp([0.05 * moonlit, 0.06 * moonlit, 0.1 * moonlit], [0.6, 0.64, 0.74], day)).lerp(this._duskShade, dusk * 0.6);
+    // the sun's light on the deck through its air mass (Kasten-Young, the sky shader's Rayleigh + a little aerosol), seen
+    // from cloud height (a few degrees lower than the ground still sees it): white at noon, gold, orange, red at the
+    // horizon, then nothing. The moon's light rises from nothing only once the sun's is gone (litDir switches sides at
+    // -0.06 where both are 0: no jump)
+    const ys = sunDir.y + 0.035, am = ys > 0 ? 1 / (ys + 0.15 * Math.pow(93.885 - Math.asin(Math.min(1, ys)) * 57.2958, -1.253)) : 40;
+    const sunT = [0.045, 0.085, 0.19].map((tau) => Math.exp(-tau * (Math.min(am, 40) - 1)) * THREE.MathUtils.smoothstep(ys, -0.02, 0.04));
+    const moonlit = (0.25 + 0.75 * this.moonLight()) * THREE.MathUtils.smoothstep(-sunDir.y, 0.06, 0.22), nightLit = [0.15 * moonlit, 0.17 * moonlit, 0.26 * moonlit];   // moonlit clouds: bright under a full moon, near-black at new moon
+    const sunLit = [0.96 * sunT[0], 0.955 * sunT[1], 0.94 * sunT[2]];
+    this.u.cloudLit.value.setRGB(sunLit[0] + nightLit[0], sunLit[1] + nightLit[1], sunLit[2] + nightLit[2]);
+    const nm = 0.25 + 0.75 * this.moonLight();
+    this.u.cloudShade.value.setRGB(...lerp([0.05 * nm, 0.06 * nm, 0.1 * nm], [0.6, 0.64, 0.74], day)).lerp(this._duskShade, dusk * 0.6);
     // the light that shapes the clouds (phase lobe, light taps, silver lining): the sun while it is up, the moon by night
     this.u.litDir.value.copy(sunDir.y > -0.06 ? sunDir : this._moonDir.copy(sunDir).negate());
     this.shadeWeather(out);
@@ -811,6 +869,7 @@ export class Sky {
     const night = u.night.value = 1 - day;
     const r = this.weather.rain || 0;
     u.cirrus.value = (0.45 + 0.3 * Math.sin(u.time.value * 0.004)) * (1 - Math.min(1, r * 1.5));
+    u.alto.value = Math.max(0, 0.15 + 0.6 * Math.sin(u.time.value * 0.0009 + 2.0)) * (1 - Math.min(1, r * 2 + u.stormBias.value));   // altocumulus spells come and go over ~2 h
     u.flash.value = this.weather.flash || 0;
     u.milky.value = (1 - this.moonLight()) * (1 - Math.min(1, r * 2));
     u.moonK.value = this.moonLight() * night * (1 - Math.min(1, r * 1.5));   // the moon's halo and its light on the sky
@@ -953,15 +1012,23 @@ export class Sky {
       } else d.fill(0);
       this.evilOrg = want; wu.evilOrg.value.set(want[0], want[1]);
     }
-    // 16 cells a frame (a full refresh every ~4 s; evilAt walks structures and auras, so a whole row a frame cost ~3 ms)
-    this.evilCol = (this.evilCol || 0) + 16; if (this.evilCol >= N) { this.evilCol = 0; this.evilRow = (this.evilRow + 1) % N; }
-    const j = this.evilRow, z = this.evilOrg[1] + (j + 0.5) * C;
-    for (let i = this.evilCol; i < this.evilCol + 16; i++) {
+    // up to 16 cells a frame inside a 0.4 ms budget: evilAt walks auras and asks the generator for the structure there
+    // (0.1-0.6 ms a cell, 7-12 ms for some, up to ~430 ms when a region plans for the first time; its own 5 s cache
+    // expires before this 4096-cell field comes round, so every call is a miss). The field itself is the cache: it
+    // refreshes slowly (~20-30 s for all of it; evil creeps in anyway), stops after the first slow cell, and after a
+    // slow one waits frames in proportion, so the "sky" phase averages <= 0.4 ms here (it was 5-22 ms on the M1)
+    if (this._evilWait > 0) { this._evilWait--; wu.evilOn.value = 1; return; }
+    const t0 = performance.now(); let n = 0;
+    while (n < 16) {
+      const j = this.evilRow, i = this.evilCol || 0, z = this.evilOrg[1] + (j + 0.5) * C;
       let e = 0, h = 0;
       try { const r = evilAt(g, this.evilOrg[0] + (i + 0.5) * C, cam.y, z); e = r?.evil || 0; h = r?.holy || 0; } catch (err) { /* not ready */ }
       d[(j * N + i) * 2] = Math.max(0, Math.min(255, Math.round(e * 255))); d[(j * N + i) * 2 + 1] = Math.max(0, Math.min(255, Math.round(h * 255)));
+      n++; this.evilCol = i + 1; if (this.evilCol >= N) { this.evilCol = 0; this.evilRow = (this.evilRow + 1) % N; }
+      const used = performance.now() - t0;
+      if (used > 0.4) { if (used > 1.5) this._evilWait = Math.min(90, Math.ceil(used / 0.4)); break; }
     }
-    this.evilTex.needsUpdate = true; wu.evilOn.value = 1;
+    if (n) this.evilTex.needsUpdate = true; wu.evilOn.value = 1;
   }
   nightDark() { return this.game?.settings?.nightDark || 'pitch'; }
   // the moon's light by phase (weather.js: 0 full .. 4 new): 1 at full moon, 0 at new moon

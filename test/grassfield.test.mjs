@@ -14,7 +14,7 @@ test('tiers: nested lattices (each coarser spacing a multiple of the finest), se
     if (name === 'full') assert.ok(n > 120000 && n < 200000, `full ${n}`); else assert.ok(n < 40000, `some ${n}`);
   }
   assert.equal(ringInstances(TIERS.some), 9216 + 16384);
-  assert.equal(TIERS.full.D0, 16);   // 256 blades per block at the feet
+  assert.equal(TIERS.full.D0, 12);   // 192 pixel blades per block at the feet
   assert.equal(TIERS.off, null);
   assert.equal(defaultTier(true), 'some'); assert.equal(defaultTier(false), 'full');
 });
@@ -45,7 +45,7 @@ test('surface scan: one chunk column into the toroidal surface map (height, type
     _light(x, y, z) { return y > 100 ? 0xF3 : 0x05; } };
   const game = { world, scene: { add() {} }, grass: null, mobile: false };
   const gf = new GrassField(game); gf.setTier('some');
-  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 9216 + 16384); assert.equal(gf.rings[0].K, 3); assert.equal(gf.rings[1].K, 1); assert.equal(gf.rings[2].mesh.geometry.instanceCount, 0);
+  assert.equal(gf.S, 128); assert.equal(gf.stats.instances, 9216 + 16384); assert.equal(gf.rings[0].K, 1); assert.equal(gf.rings[1].K, 1);   // one quad per pixel blade assert.equal(gf.rings[2].mesh.geometry.instanceCount, 0);
   assert.ok(gf.scanColumn(0, 0, 102));
   const texel = (x, z) => { const S = gf.S, o = ((((z % S) + S) % S) * S + (((x % S) + S) % S)) * 4; const d = gf.surfData; return { y: (d[o] << 8 | d[o + 1]) - 32768, type: d[o + 2] & 15, shade: (d[o + 2] >> 4) & 3, plant: !!(d[o + 2] & 64), sky: d[o + 3] >> 4, blk: d[o + 3] & 15 }; };
   const open = texel(6, 6);

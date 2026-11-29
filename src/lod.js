@@ -26,15 +26,21 @@ const MAX_STRUCT = 40000;         // structure boxes drawn (near tiles first); t
 const FADE_S = 0.5;               // tile / structure cross-fade (s); chunk hand-over ramps over FADE_MS
 export const FADE_MS = 600;
 let STRUCT_RANGE = 16384;         // structures (real silhouettes, night lights) out to this distance; phones/tablets less
-const SPLIT = (s) => s <= 512 ? 0.75 : 0.5;   // split a node while player distance < SPLIT * size (~10-20 px cells)
+// split a node while player distance < SPLIT * size. Desktop (SPLIT_N 1.5): tiles <= 512 at 1.5, 1024 at 1.0, 2048
+// at 0.75, then 0.5, so every cell size has its own ring (2 blocks to 384, 4 to 768, 8 to 1024, 16 to 1536, 32 to
+// 2048, 64 to 4096 ...: Leif 2026-11-29 "it has to be more gradual"; the old 0.75 / 0.5 jumped from 4 to 16-block
+// cells at ~400 blocks). Phones (0.75): 0.75, then 0.5. The shader's geomorph uses the same numbers (SPLIT_N
+// define, src/lod/shaders.js splitOf)
+let SPLIT_N = 1.5;
+const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.667) : s <= 2048 ? Math.max(0.5, SPLIT_N * 0.5) : 0.5;
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
-let LAYERS = 192;                 // texture array layers = tiles kept on the GPU (LRU)
+let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
 const MASK = 64;                  // chunk mask texture edge (chunks)
 
 export class Lod {
   constructor(game) {
     this.game = game;
-    if (game.mobile) { RANGE = game.mobile.lodRange || RANGE; LAYERS = game.mobile.lodLayers || LAYERS; STRUCT_RANGE = Math.min(STRUCT_RANGE, RANGE / 2); FAR_STRIDE_CELL = 16; }
+    if (game.mobile) { SPLIT_N = 0.75; RANGE = game.mobile.lodRange || RANGE; LAYERS = game.mobile.lodLayers || 192; STRUCT_RANGE = Math.min(STRUCT_RANGE, RANGE / 2); FAR_STRIDE_CELL = 16; }
     const qr = +new URLSearchParams(location.search).get('lodrange'); if (qr >= 2048) RANGE = Math.min(ROOT, qr);   // mobile: nearer far terrain, fewer GPU tiles
     this.baseRange = RANGE;   // Options 'Far View range' scales this (setRange)
     this.enabled = !new URLSearchParams(location.search).has('nolod');
@@ -79,7 +85,7 @@ export class Lod {
         if (!wu0[n] && !su[n]) (this.stats.standIn ||= []).push(n);
       }
     };
-    const mat = (v, f, side, def = {}) => { bindDeclared(v); bindDeclared(f); return new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0' }, game.mobile ? { MOBILE: '' } : {}, def) }); };
+    const mat = (v, f, side, def = {}) => { bindDeclared(v); bindDeclared(f); return new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0', SPLIT_N: SPLIT_N.toFixed(2) }, game.mobile ? { MOBILE: '' } : {}, def) }); };
     this.group = new THREE.Group();
     // opaque draw order (renderOrder): sky dome -10, LOD -8, depth clear -7, world 0
     // cubic terrain at every distance (the look Leif asked for): stepped columns; far tiles at half the column count

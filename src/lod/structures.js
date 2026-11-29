@@ -300,7 +300,8 @@ export function treeBoxes(gen, x0, z0, size) {
   const out = new Float32Array(trees.length * 2 * BOX_F), col = (id, side) => COL ? pack(COL[id * 6 + (side ? 3 : 0)], COL[id * 6 + (side ? 4 : 1)], COL[id * 6 + (side ? 5 : 2)]) : pack(0.3, 0.5, 0.2);
   let o = 0;
   for (const t of trees) {
-    const h = t.top - t.y, cb = t.y + h * (t.conifer ? 0.25 : 0.4), r = Math.max(1, t.r * (t.conifer ? 0.7 : 0.85)), tw = t.giant ? 1.2 : 0.5;
+    // crown half-width: a square with about the area of the real round, ragged crown (Leif: LOD trees looked far too big)
+    const h = t.top - t.y, cb = t.y + h * (t.conifer ? 0.25 : 0.4), r = Math.max(1, t.r * (t.conifer ? 0.6 : 0.75)), tw = t.giant ? 1.2 : 0.5;
     const leaf = col(t.leaves, false), leafS = col(t.leaves, true), logC = t.log ? col(t.log, true) : pack(0.4, 0.3, 0.2);
     out.set([t.x, t.z, tw, tw, t.y - 1, cb, logC, logC, 0, 0, 0, 0], o); o += BOX_F;
     out.set([t.x, t.z, r, r, cb, t.top, leafS, leaf, t.conifer ? r * 0.8 : 0, 0, 0, 0], o); o += BOX_F;   // conifers get a pointed crown

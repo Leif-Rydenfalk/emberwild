@@ -6,6 +6,7 @@
 
 pub mod light;
 pub mod mesh;
+pub mod mixer;
 pub mod noise;
 pub mod synth;
 pub mod tables;
@@ -225,5 +226,23 @@ pub extern "C" fn synth_render_weather(sr: f32, kind: u32, dur: f32, intensity: 
 #[no_mangle]
 pub extern "C" fn synth_render_reverb_ir(sr: f32, preset: u32, dur: f32, damp: f32, shimmer: f32) -> u32 {
     st().synth.render_reverb_ir(sr, preset, dur, damp, shimmer) as u32
+}
+
+// ---------- aetherplant 86debce: Long Hall FDN reverb in place, the Dread Symphony and DnB Dread track mixers ----------
+#[no_mangle] pub extern "C" fn synth_alloc_stereo(n: u32) -> u32 { st().synth.ensure_len(n as usize); n }
+#[no_mangle] pub extern "C" fn synth_in_left() -> *mut f32 { st().synth.left.as_mut_ptr() }
+#[no_mangle] pub extern "C" fn synth_in_right() -> *mut f32 { st().synth.right.as_mut_ptr() }
+#[no_mangle]
+pub extern "C" fn synth_process_long_hall(n: u32, sr: f32, rt60: f32, wet: f32, damp_hz: f32, mod_depth: f32) -> u32 {
+    st().synth.process_long_hall_inplace(n as usize, sr, rt60, wet, damp_hz, mod_depth);
+    n
+}
+#[no_mangle]
+pub extern "C" fn synth_render_dread_track(sr: f32, seed: u32, dur_sec: f32, darkness: f32, danger: f32) -> u32 {
+    st().synth.render_dread_track(sr, seed, dur_sec, darkness, danger) as u32
+}
+#[no_mangle]
+pub extern "C" fn synth_render_dnb_dread(sr: f32, seed: u32, dur_sec: f32, darkness: f32, danger: f32) -> u32 {
+    st().synth.render_dnb_dread(sr, seed, dur_sec, darkness, danger) as u32
 }
 

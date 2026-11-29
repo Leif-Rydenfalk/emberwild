@@ -1,6 +1,6 @@
 // GPU particle grass (foliage builder, Leif 2026-11-29: "a particle system ... every single grass straw is different, not just
 // the texture, and a lot smaller ... hundreds per block ... each moving with the wind"; John Lin's voxel engine as the reference).
-// Every blade is its own tiny world-space strip (ring 0: 4 segments, ring 1: 2, ring 2: 1), generated entirely in the vertex
+// Every blade is its own tiny world-space column of texels (pixel art: one quad, the fragment keeps the blade's texels), generated entirely in the vertex
 // shader from its instance id (vertex pulling, no per-blade CPU data): the id picks a cell on a nested lattice around the
 // camera (1/16, 1/8 and 1/4 block, coarser with distance; the coarse lattices are subsets of the fine one, so a blade never
 // changes or jumps when its ring changes), the cell hashes into the blade (position, height, width, taper, lean direction and
@@ -52,7 +52,7 @@ uniform vec3 typeTint[7];
 uniform sampler2D shadowTex;
 uniform vec3 skyLight, ambient, keyDir, keyRad, torchLight; uniform float fogNear, fogFar, vibOn, shadowK; uniform vec2 shadowSize;
 uniform float cshadow, cy, stormHere, ccover;
-varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying float vT; varying vec2 vKind;
+varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying vec4 vB, vS; varying float vFk;
 ${CLOUD_FIELD}
 vec4 hash42(vec2 p){ vec4 p4 = fract(vec4(p.xyxy) * vec4(0.1031, 0.1030, 0.0973, 0.1099)); p4 += dot(p4, p4.wzxy + 33.33); return fract((p4.xxyz + p4.yzzw) * p4.zywx); }
 float h21(vec2 p){ p = fract(p * vec2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }
@@ -81,7 +81,7 @@ void main(){
   vec2 fine = floor(cc * (s / sFine) + 0.5);             // the fine-lattice cell this blade belongs to (the same blade from every ring)
   vec2 hp = mod(fine, 4096.0);
   vec4 A = hash42(hp);
-  vec2 wp = (fine + vec2(A.x, A.y) * 0.9 + 0.05) * sFine;    // the root, jittered inside its fine cell
+  vec2 wp = (fine + 0.5) * sFine;                           // the root: a texel centre of the block's 16-texel grid (pixel art)
   ivec2 ti = ivec2(mod(floor(wp), surfS));
   vec4 T = floor(texelFetch(surf, ti, 0) * 255.0 + 0.5);
   float type = mod(T.b, 16.0);
@@ -117,43 +117,44 @@ void main(){
   else if (rich && rank < 3.5 && pat2 > 0.68 && B.x < 0.35) kind = 1.0;
   else if (type != 6.0 && rank < 3.5 && pat3 > 0.74 && B.x < 0.3) kind = 3.0;
   float flowerKind = floor(h21(floor(blk / 7.0) + 2.2) * 5.99);
-  // the blade: height, width, taper, lean, curve; short grass dominates, a few tall straws; a little taller in the
-  // patches' own undulation so a meadow has soft hills of grass rather than a mown lawn
-  float hb = B.y, tuft = 0.75 + 0.5 * cfn(wp / 3.5 + 1.3);
-  float hgt = kind == 0.0 ? (0.14 + 0.46 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.5 : 1.0) : kind == 1.0 ? 0.7 + 0.5 * hb : kind == 2.0 ? 0.32 + 0.28 * hb : 0.1 + 0.1 * hb;
-  float wid = kind == 0.0 ? 0.012 + 0.018 * B.z : kind == 1.0 ? 0.02 + 0.02 * B.z : kind == 2.0 ? 0.018 : 0.08 + 0.04 * B.z;   // real blades are a few mm: 1-3 px at a step or two, never fur
-  float leanA = B.w * 6.2832, leanL = (0.08 + 0.5 * C.x * C.x) * hgt, curve = 1.2 + 1.6 * C.y;
+  // the blade (pixel art, Leif 2026-11-29: "it must be stylized pixel-art ... not normal triangles"): a column of world
+  // texels (1/16 block, never under one screen pixel), a whole number of rows tall; lean, wind and pushers shift each row by
+  // whole texels (a stair-stepped pixel spine, moving texel by texel), flat colour steps per row. One camera-facing quad per
+  // blade spans the spine's reach; the fragment shader keeps only the blade's own texels (hard pixel edges, no thin tris).
+  float hb = B.y, tuft = 0.8 + 0.4 * cfn(wp / 3.5 + 1.3);
+  float hgt = kind == 0.0 ? (0.12 + 0.36 * hb * hb) * tuft * (type == 2.0 || type == 6.0 ? 0.55 : 1.0) : kind == 1.0 ? 0.55 + 0.4 * hb : kind == 2.0 ? 0.36 + 0.2 * hb : 0.14 + 0.06 * hb;
+  float leanA = B.w * 6.2832, leanL = (0.04 + 0.32 * C.x * C.x) * hgt, curve = 1.3 + 1.4 * C.y;
   float stiff = 0.25 + 0.75 * C.z, freq = 1.1 + 1.7 * C.w, phase = A.z * 6.2832;
   hgt *= grow * far;
-  float t = position.y;
   // wind: travelling gusts along the wind (18 and 6 block waves, drifting), flutter at the blade's own frequency and phase
   float along = dot(wp, windDir);
   float g1 = sin(along * 0.35 - time * 2.2 + 2.0 * sin(dot(wp, vec2(0.11, 0.07)) + time * 0.4));
   float g2 = sin(along * 1.1 - time * 3.7 + A.y * 2.0);
   float gust = 0.45 + 0.45 * g1 + 0.2 * g2;      // visible waves rolling over the meadow, not a uniform lean
-  float flutter = sin(time * freq * 6.2832 + phase) * 0.12 * windStr;
-  float amp = windStr * (0.85 * gust) * (1.0 - 0.65 * stiff) * hgt;
-  vec2 wind = windDir * (amp + flutter * hgt) + vec2(-windDir.y, windDir.x) * (flutter * 0.4 * hgt);
+  float flutter = sin(time * freq * 6.2832 + phase) * 0.15 * windStr;
+  float amp = windStr * (0.9 * gust) * (1.0 - 0.6 * stiff) * hgt;
+  vec2 wind = windDir * (amp + flutter * hgt) + vec2(-windDir.y, windDir.x) * (flutter * 0.5 * hgt);
   // pushers bend the blade away and flatten it
   vec2 pushOff = vec2(0.0); float squash = 1.0;
   for (int k = 0; k < 4; k++) {
     if (float(k) >= pushN) break;
     vec4 P = push[k]; vec2 dp = wp - P.xz; float L = length(dp);
-    if (L < P.w && abs(ty - P.y) < 1.6) { float f = 1.0 - L / P.w; pushOff += dp / max(L, 0.05) * f * 0.7 * hgt; squash *= 1.0 - f * 0.45; }
+    if (L < P.w && abs(ty - P.y) < 1.6) { float f = 1.0 - L / P.w; pushOff += dp / max(L, 0.05) * f * 0.8 * hgt; squash *= 1.0 - f * 0.5; }
   }
-  // the blade's spine: lean * t^curve + wind and push weighted toward the tip (root fixed); the length is kept roughly
-  vec2 off = vec2(cos(leanA), sin(leanA)) * leanL * pow(t, curve) + (wind + pushOff) * t * t;
-  float sag = min(length(off) / max(hgt, 1e-3), 1.2);
-  vec3 p = vec3(wp.x + off.x, ty - 0.01 + hgt * t * squash * (1.0 - 0.3 * sag * sag), wp.y + off.y);
-  // facing: only the thin axis turns to the camera; width tapers to the tip, never under one screen pixel
+  vec2 lean = vec2(cos(leanA), sin(leanA)) * leanL, bend = wind + pushOff;
+  float sag = min(length(lean + bend) / max(hgt, 1e-3), 1.2);
   vec2 toCam = cameraPosition.xz - wp; float dist = max(length(toCam), 1e-3); toCam /= dist;
-  vec3 right = vec3(-toCam.y, 0.0, toCam.x);
-  float wk = wid * (1.0 - 0.85 * pow(t, 1.4));
-  if (kind == 2.0) wk = t > 0.78 ? 0.11 * (1.0 - (t - 0.78) * 2.0) : wid;         // the flower head
-  if (kind == 3.0) wk = wid * (1.0 - pow(t, 3.0));                                  // a rounded leaf
-  wk = max(wk, dist * pxW * 0.9);
-  vec3 pw = p + right * (position.x * wk);
-  vT = t;
+  vec2 rt = vec2(-toCam.y, toCam.x);
+  float tex = max(1.0 / 16.0, dist * pxW);                 // one texel, at least one screen pixel
+  float H = floor(hgt / tex + 0.5);                        // rows
+  if (H < 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+  float leanR = dot(lean, rt) / tex, windR = dot(bend, rt) / tex;   // the spine's reach across the view, texels at the tip
+  float W = kind == 3.0 ? 3.0 : kind == 1.0 ? 2.0 : (kind == 0.0 && B.z > 0.82 && H > 3.0 ? 2.0 : 1.0);
+  float lo = min(0.0, leanR) + min(0.0, windR) - (W > 2.5 || kind == 2.0 ? 1.5 : 0.5) - 0.5;
+  float hi = max(0.0, leanR) + max(0.0, windR) + (W > 2.5 || kind == 2.0 ? 1.5 : W - 0.5) + 0.5;
+  float xt = mix(lo, hi, position.x + 0.5), yt = position.y * H;
+  float rowH = tex * squash * (1.0 - 0.3 * sag * sag);
+  vec3 pw = vec3(wp.x + rt.x * xt * tex, ty - 0.01 + yt * rowH, wp.y + rt.y * xt * tex);
   // colour: biome tint x ground type x the blade's own brightness and hue; flower heads keep their own colour
   vec3 tm = pow(texelFetch(tintMap, ivec2(mod(floor(wp.x), 1024.0), mod(floor(wp.y), 1024.0)), 0).rgb * 2.0, vec3(2.2));
   float dv = B.z - 0.5;
@@ -165,7 +166,7 @@ void main(){
   col *= mix(0.62, 1.0, smoothstep(0.0, 0.85, hb));   // the short blades stand in the shade of the tall ones: depth in the sward from above
   if (kind == 1.0) col *= vec3(1.08, 1.0, 0.9);
   float dry = (C.x > 0.82 && kind == 0.0) ? 1.0 : 0.0;
-  vCol = col; vKind = vec2(kind + dry * 0.5, flowerKind);
+  vCol = col; vB = vec4(xt, yt, H, kind + dry * 0.5); vS = vec4(leanR, curve, windR, W); vFk = flowerKind;
   // light, once per blade at its root (a blade is a few pixels: per-pixel light would only cost): sky light^2, the key
   // light where the sky is open x the ground's contact shade x the Vibrant screen shadow x the cloud deck, torch light
   float sky = floor(T.a / 16.0) / 15.0, blkL = mod(T.a, 16.0) / 15.0, shade = floor(mod(T.b, 64.0) / 16.0) / 3.0;
@@ -181,21 +182,31 @@ void main(){
 }`;
 const FRAG = `
 uniform vec3 keyRad, fogColor;
-varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying float vT; varying vec2 vKind;
+varying vec3 vCol; varying vec3 vLight; varying vec3 vF; varying vec4 vB, vS; varying float vFk;
 ${TONE_GLSL}
 const int BAYER4[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
 float bayer4(vec2 fc){ ivec2 q = ivec2(fc) & 3; return (float(BAYER4[q.x + q.y * 4]) + 0.5) / 16.0; }
 const vec3 PETAL[6] = vec3[6](vec3(0.85, 0.85, 0.7), vec3(0.65, 0.05, 0.04), vec3(0.06, 0.15, 0.7), vec3(0.9, 0.62, 0.04), vec3(0.75, 0.15, 0.5), vec3(0.3, 0.1, 0.65));
 void main(){
   if (bayer4(gl_FragCoord.xy) > vF.y) discard;                 // dithered far edge (pixel art)
-  float kind = floor(vKind.x + 0.01), dry = fract(vKind.x) > 0.25 ? 1.0 : 0.0;
-  // dark root, light tip; dry tips go straw; the flower head takes its petal colour
-  vec3 alb = vCol * mix(0.34, 1.18, vT);
-  if (dry > 0.5) alb = mix(alb, vec3(0.45, 0.38, 0.16) * 0.6, smoothstep(0.55, 1.0, vT));
-  bool head = kind == 2.0 && vT > 0.78;
-  if (head) alb = PETAL[int(vKind.y)] * (0.8 + 0.3 * vT);
+  // which texel of the blade's pixel grid this is: row from the ground, column from the stair-stepped spine
+  float H = vB.z, row = min(floor(vB.y), H - 1.0), t = (row + 0.5) / H;
+  float sp = floor(vS.x * pow(t, vS.y) + vS.z * t * t + 0.5);
+  float c = floor(vB.x + 0.5) - sp;
+  float kind = floor(vB.w + 0.01), dry = fract(vB.w) > 0.25 ? 1.0 : 0.0, W = vS.w;
+  bool head = kind == 2.0 && row >= H - 2.0 && H >= 4.0;
+  bool on;
+  if (head) on = abs(c) <= 1.0 && !(row == H - 1.0 && abs(c) == 1.0 && H > 5.0);            // a small cross / block of petals
+  else if (kind == 3.0) on = row >= H - 1.0 ? c == 0.0 : abs(c) <= 1.0;                    // a short broad leaf
+  else on = c >= 0.0 && c < (t > 0.55 ? 1.0 : W);                                          // 1-2 texels, the tip one texel
+  if (!on) discard;
+  // flat colour steps: dark root, mid, light, tip (4 bands), dry tips go straw; a 2-wide blade's second column a step darker
+  float band = min(floor(t * 4.0), 3.0) / 3.0;
+  vec3 alb = vCol * mix(0.42, 1.14, band) * (c > 0.5 && !head ? 0.82 : 1.0);
+  if (dry > 0.5 && t > 0.6) alb = vec3(0.45, 0.38, 0.16) * (t > 0.85 ? 0.75 : 0.6);
+  if (head) alb = (c == 0.0 && row == H - 2.0) ? vec3(0.9, 0.7, 0.1) : PETAL[int(vFk)] * (row == H - 1.0 ? 1.0 : 0.85);
   vec3 light = vLight;
-  if (!head) light += keyRad * vF.z * vT;
+  if (!head) light += keyRad * vF.z * band;
   gl_FragColor = vec4(ewOut(mix(alb * light, fogColor, vF.x)), 1.0);
 }`;
 
@@ -251,10 +262,10 @@ void main(){
 }`;
 
 // tiers: lattices [spacing, chebyshev radius, segments per blade], the field radius, the near density per 4x4 fine block
-// (full: 16 = 256 blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window
+// (full: 12 = 192 pixel blades per block at your feet, 64 at 6 blocks, 16 beyond 14), the surface window; one quad per blade
 export const TIERS = {
-  full: { rings: [[1 / 16, 6, 3], [1 / 8, 14, 2], [1 / 4, 32, 1]], R: 32, D0: 16, S: 192, leafR: 20 },
-  some: { rings: [[1 / 8, 6, 3], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12 },
+  full: { rings: [[1 / 16, 6, 1], [1 / 8, 14, 1], [1 / 4, 32, 1]], R: 32, D0: 12, S: 192, leafR: 20 },
+  some: { rings: [[1 / 8, 6, 1], [1 / 4, 16, 1]], R: 16, D0: 10, S: 128, leafR: 12 },
   off: null,
 };
 export const defaultTier = (mobile) => (mobile ? 'some' : 'full');
@@ -285,7 +296,7 @@ export class GrassField {
     // the terrain's shared light / fog / shadow / cloud uniforms (the same objects, so they follow the sky feed); any the
     // chunk shader no longer carries (the lighting builder is collapsing the look modes) falls back to a neutral value
     const share = (k, def) => { this.u[k] = wu[k] || { value: def }; };
-    share('tintMap', null); share('skyLight', new THREE.Color(1, 0.97, 0.9)); share('ambient', new THREE.Color(0.05, 0.05, 0.08)); share('keyDir', new THREE.Vector3(0.3, 0.9, 0.3)); share('keyRad', new THREE.Color(1.5, 1.3, 1.0)); share('torchLight', new THREE.Color(2.3, 2.05, 1.7));
+    share('tintMap', null); share('skyLight', new THREE.Color(1, 0.97, 0.9)); share('ambient', new THREE.Color(0.05, 0.05, 0.08)); share('keyDir', new THREE.Vector3(0.3, 0.9, 0.3)); share('keyRad', new THREE.Color(1.5, 1.3, 1.0)); share('torchLight', new THREE.Color(2.2, 2.15, 2.1));
     share('fogColor', new THREE.Color(0.6, 0.8, 1)); share('fogNear', 200); share('fogFar', 400); share('exposure', 0.42); share('toneInline', 0);
     share('vibOn', 0); share('shadowK', 0.5); share('shadowTex', null); share('shadowSize', new THREE.Vector2(1, 1));
     share('cmask', null); share('cshadow', 0); share('cdrift', 0); share('ccover', 0.6); share('cy', 330); share('stormHere', 0); share('cphase', 0); share('windOff', new THREE.Vector2()); share('stormBias', 0);

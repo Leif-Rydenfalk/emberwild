@@ -38,7 +38,8 @@ const ring = [];
 for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) ring.push([pcx + dx, pcz + dz]);
 async function settle(ms = 120000, until = () => ring.every(([x, z]) => world.chunks.has(world.key(x, z))) && !world.swapQ.size && !world.stats.inflight) {
   const t0 = Date.now();
-  while (Date.now() - t0 < ms) { world.update(game.player.pos.x, game.player.pos.z, game.player.pos.y); world.pump(4); if (until()) return true; await sleep(15); }
+  // done: the predicate holds and the ring has stopped growing (between two growth steps nothing is in flight)
+  while (Date.now() - t0 < ms) { world.update(game.player.pos.x, game.player.pos.z, game.player.pos.y); world.pump(4); if (until() && world.rdCur >= world.rd) return true; await sleep(15); }
   return false;
 }
 
@@ -102,7 +103,8 @@ test('digging a block moves no other geometry; the instant mesh sits where the f
       const p = m.geometry.attributes.position.array, o = m.position;
       let sx = 0, sy = 0, sz = 0, n = 0;
       for (let i = 0; i < p.length; i += 3) { if (p[i] === 0 && p[i + 1] === 0 && p[i + 2] === 0) continue; sx += p[i] + o.x; sy += p[i + 1] + o.y; sz += p[i + 2] + o.z; n++; }
-      out.set(gk + '/' + m.material.uuid, [sx / n, sy / n, sz / n, n, o.x, o.y, o.z]);
+      out.set(gk + '/' + (m.userData.part || 'x') + '/' + m.renderOrder,   // part + draw order: the material may be an array (cull) or swap (fade)
+       [sx / n, sy / n, sz / n, n, o.x, o.y, o.z]);
     }
     return out;
   };
@@ -126,7 +128,7 @@ test('digging a block moves no other geometry; the instant mesh sits where the f
     if (k.startsWith(gkEdit + '/')) continue;
     const a = after.get(k);
     if (!a) continue;
-    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1e-6, `group ${k} moved: ${b.slice(0, 3)} -> ${a.slice(0, 3)}`);
+    for (let i = 0; i < 3; i++) assert.ok(Math.abs(a[i] - b[i]) < 1e-6, `group ${k} moved: ${b.slice(0, 4)} -> ${a.slice(0, 4)}`);
   }
   // the edited group: same origin convention, centre within a block of where it was
   for (const [k, b] of before) {

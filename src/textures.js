@@ -170,9 +170,10 @@ function blob(col, spots, rx = 5.2, ry = 5) {
 // shadows / warm highlights survive the multiply so the hue shift is kept after tinting
 const NEUTRAL = Ls => Ls.map((L, k) => { const t = k / (Ls.length - 1); return [L * (0.9 + 0.14 * t), L, L * (1.08 - 0.22 * t)].map(v => Math.round(clamp(v))).concat(255); });
 const N_GRASS = NEUTRAL([136, 149, 161, 173, 186, 204]);
-const N_LEAF = NEUTRAL([104, 117, 130, 143, 160]);
-const N_LEAF_LIGHT = NEUTRAL([136, 149, 162, 175, 192]);
-const N_LEAF_DARK = NEUTRAL([82, 94, 106, 118, 134]);
+// leaves (art direction 2026-11-29): a wide value range so the bunches read as clear lit / shaded clusters
+const N_LEAF = NEUTRAL([58, 88, 124, 166, 214]);
+const N_LEAF_LIGHT = NEUTRAL([86, 120, 156, 194, 234]);
+const N_LEAF_DARK = NEUTRAL([46, 70, 100, 136, 178]);
 const N_PLANT = NEUTRAL([128, 146, 164, 184]);
 const PAL = {
   stone: R('#3a3d4c', '#565a68', '#71757f', '#8a8e96', '#a6a8aa', '#c4c2b8'),
@@ -447,16 +448,63 @@ function logSide(bark, dark, birch) {
       for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, dk[0]); pxw(img, x + 1, y, dk[0]); pxw(img, x, y + 1, dk[1]); pxw(img, x + 1, y + 1, dk[0]); pxw(img, x - 1, y, dk[2]); }
     };
   }
-  const rp = Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14);
+  return barkPlates(Array.isArray(bark[0]) ? bark : ramp(bark, 5, 0.8, 1.14), dark);
+}
+// Art direction (README "Look", 2026-11-29): hand-painted bark. Vertical plates split by deep cool crevices that wander
+// a pixel; each plate is lit from the left (warm 1 px rim), falls off to its shaded right edge, and breaks into segments
+// with a lit top row and a shadowed bottom row. Six hue-shifted tones (violet-brown crevice .. warm honey rim) drawn
+// from the given ramp's middle, so every wood family (oak, pine, duskwood, elder ...) gets the same readable language.
+// moss (optional): a lichen / moss colour; a clump or two creeps up from the crevices.
+const BARK_SHADOW = [38, 22, 44], BARK_LIGHT = [255, 214, 150];
+function barkRamp(base) {
+  const b = hex8(base), out = [];
+  const f = [0.36, 0.62, 0.86, 1.08, 1.32, 1.58];
+  for (let k = 0; k < 6; k++) {
+    let c = shade(b, f[k]);
+    if (k < 3) c = mix(c, BARK_SHADOW, (3 - k) * 0.12); else if (k > 3) c = mix(c, BARK_LIGHT, (k - 3) * 0.14);
+    // a little extra chroma in the mids so the wood reads warm, not mud
+    const L = (c[0] + c[1] + c[2]) / 3; c = c.map((v, i) => i < 3 ? clamp(L + (v - L) * 1.18) : v);
+    out.push(c.map(Math.round));
+  }
+  return out;
+}
+function barkPlates(rp0, moss) {
+  const B = barkRamp(rp0[Math.floor(rp0.length / 2)]);
   return (img, r) => {
-    // vertical ridged bark: ridges from a field that changes fast across x and slowly down y
-    const H = vnoise(r, 8, 2), H2 = vnoise(r, 16, 4);
-    for (let i = 0; i < 256; i++) H[i] = H[i] * 0.75 + H2[i] * 0.25;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const h = H[at(x, y)], L = H[at(x, y)] - H[at(x - 1, y)];
-      px(img, x, y, h < 0.16 ? rp[0] : pick(rp, 0.3 + h * 0.55 + L * 1.2));
+    // crevices: 4 columns, spacing 3..5 px, each wanders by a periodic offset (wraps at 16 down the trunk)
+    const n = 4, xs = []; let x0 = (r() * 16) | 0;
+    for (let k = 0; k < n; k++) { xs.push(x0); x0 += k === n - 1 ? 0 : 3 + ((r() * 2) | 0); }
+    const span = xs[n - 1] - xs[0]; if (span > 13) xs[n - 1] = xs[0] + 13;
+    const ph = xs.map(() => r() * 6.283), fq = xs.map(() => (r() < 0.5 ? 1 : 2));
+    const cx = (k, y) => xs[k] + Math.round(Math.sin(y / 16 * 6.283 * fq[k] + ph[k]) * 0.9);
+    // segment breaks per plate
+    const brk = xs.map(() => { const s = new Set(); if (r() < 0.75) s.add((r() * 16) | 0); return s; });   // long plates: at most one crack per plate
+    const tone = xs.map(() => (r() < 0.3 ? -1 : r() < 0.3 ? 1 : 0));
+    for (let y = 0; y < 16; y++) {
+      for (let k = 0; k < n; k++) {
+        const a = cx(k, y), b = cx((k + 1) % n, y) + (k === n - 1 ? 16 : 0), w = Math.max(1, b - a - 1);
+        pxw(img, a, y, B[0]);                                            // crevice
+        for (let x = a + 1; x < b; x++) {
+          const u = (x - a - 1) / Math.max(1, w - 1);
+          let t = w === 1 ? 2 : u < 0.01 ? 4 : u > 0.99 ? 2 : u < 0.55 ? 3 : 3 - (((x + y * 3) & 3) === 0 ? 1 : 0);   // lit rim, body, shaded right edge
+          if (brk[k].has(y)) t = 0;                                       // segment crack
+          else if (brk[k].has((y + 15) & 15)) t = Math.min(5, t + 1);     // lit top row under the crack
+          else if (brk[k].has((y + 1) & 15)) t = Math.max(1, t - 1);      // shadowed bottom row above it
+          t = Math.max(0, Math.min(5, t + tone[k]));
+          pxw(img, x, y, B[t]);
+        }
+      }
     }
-    if (dark) for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, hex8(dark)); pxw(img, x, y + 1, hex8(dark)); pxw(img, x + 1, y + 1, rp[3]); }
+    // a few warm glints on rims and one knot
+    for (let q = 0; q < 3; q++) { const k = (r() * n) | 0, y = (r() * 16) | 0; pxw(img, cx(k, y) + 1, y, B[5]); }
+    { const k = (r() * n) | 0, y = (r() * 16) | 0, x = cx(k, y) + 2; pxw(img, x, y, B[0]); pxw(img, x, y + 1, B[1]); pxw(img, x - 1, y, B[4]); pxw(img, x, y - 1, B[3]); }
+    if (moss) {
+      const M = ramp(hex8(moss), 4, 0.7, 1.35);
+      for (let q = 0; q < 2; q++) {
+        const k = (r() * n) | 0, y0 = (r() * 16) | 0, h = 2 + ((r() * 3) | 0);
+        for (let s = 0; s < h; s++) { const x = cx(k, y0 + s); pxw(img, x, y0 + s, M[s === 0 ? 2 : 1]); pxw(img, x + 1, y0 + s, M[s === 0 ? 3 : 2]); if (s === h - 1) pxw(img, x - 1, y0 + s, M[0]); }
+      }
+    }
   };
 }
 const hex8 = c => (typeof c === 'string' ? hex(c) : c);
@@ -1662,8 +1710,10 @@ void DEEP; void DUSK; void TIDE; void ASH; void mix;
 
 
 // ---- shared calm pass (Leif: low contrast, soft clusters, rare accents), same as flora ----
+// Art direction 2026-11-29 (Leif: "the tree textures are horrible ... depressing"): logs and log tops are hand-painted
+// with clear light / dark clusters (barkPlates) and skip the calm pass, which flattened them to mud.
 for (const [n, k] of [['grass_top', 0.5], ['grass_side', 0.5], ['dirt', 0.5], ['stone', 0.55], ['oak_leaves', 0.42], ['birch_leaves', 0.42],
-  ['pine_leaves', 0.42], ['oak_log', 0.42], ['birch_log', 0.42], ['pine_log', 0.42], ['oak_log_top', 0.5], ['birch_log_top', 0.5], ['pine_log_top', 0.5]]) {
+  ['pine_leaves', 0.42]]) {
   painters[n] = calm(painters[n], { k });
 }
 

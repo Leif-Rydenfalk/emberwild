@@ -141,17 +141,15 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
     r += (SNOWC[0] - r) * snow; g += (SNOWC[1] - g) * snow; b += (SNOWC[2] - b) * snow;
     const dark = 1 - Math.min(0.25, sl * 0.1);
     if (roads && roads[k] > 0 && ww[k] < 0) { const m = roads[k] * 0.6; r += (0.55 - r) * m; g += (0.48 - g) * m; b += (0.38 - b) * m; }   // trodden road
-    // canopy: cells up to 16 blocks get blocky tree clumps (a cell is crown or gap by the forest's cover, its own
-    // height, the crown a little darker); coarser cells carry the forest as one layer (height x cover).
-    // None at 2-block cells (beside the real voxel trees) and none on rock
+    // canopy: cells of 8+ blocks carry the forest as one layer (height x cover), never as whole-cell crowns: a crown
+    // the size of an 8-16 block cell at full tree height was a giant green cube (Leif 2026-11-29: "the trees are
+    // huge"). Cells <= 4: the real trees come as boxes at their true size (treeBoxes). None on rock
     let lf = 0;
     if (ww[k] < 0 && liftK > 0 && !(roads && roads[k] > 0)) {
       const treeLine = Math.max(0, Math.min(1, (SNOW - 20 - h) / 30));   // forests thin out and stop below the snow line
-      if (s >= 8 && s <= 16 && canH[k] > 0) {   // cells <= 4: the real trees come as boxes (treeBoxes)
-        const wxc = Math.floor((x0 + (i - 1 + off) * s) / s), wzc = Math.floor((z0 + (j - 1 + off) * s) / s);
-        if (hash(wxc, wzc) < cov[k] * 1.1 * treeLine) { lf = canH[k] * (0.65 + 0.55 * hash(wzc + 77, wxc - 31)) * (1 - rock); r *= 0.82; g *= 0.86; b *= 0.82; }
-      } else {
+      {
         lf = lift[k] * (1 - rock) * liftK * treeLine;
+        if (lf > 0) { const d = 1 - 0.14 * Math.min(1, cov[k] * 1.4); r *= d; g *= d * 1.02; b *= d; }   // canopy a little darker than the ground
         // coarser cells carry the forest as one layer: a per-cell canopy texture (clumps lighter and darker, a
         // little height variation) so a forested valley reads as woodland from 3-10 km, not a flat green sheet
         if (lf > 0.5 && cov[k] > 0.2) { const tx = hash(wx >> 4, wz >> 4) - 0.5, m = 1 + tx * 0.28 * Math.min(1, cov[k] * 1.5); r *= m; g *= m; b *= m; lf *= 1 + tx * 0.5; }
@@ -225,7 +223,7 @@ export function samplePreview(sample, x0, z0, size, box) {
 // one database; keys 'seed|GEN|CACHE_V|dim|tileKey' -> { d: Float32Array (full tile), minY, maxY } in 'tiles' and
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
-const CACHE_V = 2, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+const CACHE_V = 4, CACHE_CAP = 1400;      // tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);

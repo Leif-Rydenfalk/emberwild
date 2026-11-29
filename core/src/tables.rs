@@ -1,6 +1,6 @@
 //! Per-block-id property tables, written once by JS (core.js buildTables) after block registration.
 
-pub const N: usize = 32768;   // block id space (orientation variants live at 4000+)
+pub const N: usize = 65536;   // the whole u16 block id space (orientation variants live at 4000+, wagon_wheel_x at 32800: at 32768 ids wrapped onto other blocks)
 
 // byte table slots inside `bytes` (each N long); order is mirrored in src/core/core.js
 pub const OPQ: usize = 0;     // opaque full cube (culls neighbours, darkens AO)

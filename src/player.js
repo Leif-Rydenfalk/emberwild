@@ -140,7 +140,7 @@ export class Player {
     else return false;
     this.health = 1; this.fx.clear();
     this.fx.add('mend', 2, 900); this.fx.add('absorption', 2, 100); this.fx.add('fire_ward', 1, 800);
-    this.game.particles?.burst(this.pos.x, this.pos.y + 1, this.pos.z, 0xf0d040, 40, 0.3);
+    if (this.game.particles?.glints) { this.game.particles.glints(this.pos.x, this.pos.y + 1, this.pos.z, 0xf0d890, 10, 0.6); this.game.particles.burst(this.pos.x, this.pos.y + 1, this.pos.z, 0xc8a850, 10, 0.2); } else this.game.particles?.burst(this.pos.x, this.pos.y + 1, this.pos.z, 0xf0d040, 40, 0.3);   // the totem: a few gold glints, never confetti
     this.game.audio.play('level'); this.game.events?.emit('flag', 'undying');
     this.game.ui?.refresh(); this.game.ui.lastStats = null;
     return true;

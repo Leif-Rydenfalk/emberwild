@@ -1,0 +1,63 @@
+// Sky (src/sky.js) without a GPU: the light the clouds get through the day (air-mass sun colour, the moon taking over with
+// no jump), no NaN anywhere in the per-frame outputs, the CPU noise twin's shape, and the weather field's JS mirror.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+const ctx = new Proxy({}, { get: (t, k) => (k === 'createRadialGradient' ? () => ({ addColorStop() {} }) : k === 'getImageData' ? (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }) : () => {}) });
+globalThis.document ||= { createElement: () => ({ width: 0, height: 0, getContext: () => ctx, style: {} }) };
+globalThis.window ||= { devicePixelRatio: 1 };
+const THREE = await import('../vendor/three.module.js');
+const { Sky } = await import('../src/sky.js');
+
+const make = () => { const sky = new Sky(new THREE.Scene()); const cam = new THREE.PerspectiveCamera(); cam.position.set(0, 80, 0); return { sky, cam }; };
+const lit = (sky) => { const c = sky.u.cloudLit.value; return [c.r, c.g, c.b]; };
+const lum = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722;
+
+test('clouds: white at noon, warm toward sunset, dim and cool at night', () => {
+  const { sky, cam } = make();
+  sky.update(6000, 0, cam, true); const noon = lit(sky);
+  sky.update(11300, 0, cam, true); const gold = lit(sky);   // the sun ~10 degrees up
+  sky.update(18000, 0, cam, true); const night = lit(sky);
+  assert.ok(Math.abs(noon[0] - noon[2]) / noon[0] < 0.1, 'noon light is near white ' + noon);
+  assert.ok(gold[0] > gold[1] && gold[1] > gold[2] * 1.5, 'golden hour light is warm ' + gold);
+  assert.ok(lum(gold) < lum(noon), 'golden hour light is dimmer than noon');
+  assert.ok(lum(night) < lum(noon) * 0.3 && night[2] > night[0], 'night light is dim and cool ' + night);
+});
+
+test('clouds: the light never jumps through sunset (the sun fades out before the moon fades in)', () => {
+  const { sky, cam } = make();
+  let prev = null, worst = 0;
+  for (let t = 11000; t <= 13600; t += 10) {
+    sky.update(t, 0, cam, true); const c = lit(sky);
+    for (const v of c) assert.ok(Number.isFinite(v), 'finite at ' + t);
+    if (prev) worst = Math.max(worst, Math.abs(lum(c) - lum(prev)));
+    prev = c;
+  }
+  assert.ok(worst < 0.06, 'largest step between 10-tick frames ' + worst.toFixed(4));
+});
+
+test('per-frame outputs stay finite through a day, a storm and a flash', () => {
+  const { sky, cam } = make();
+  for (let t = 0; t < 24000; t += 500) {
+    sky.setWeather({ rain: t > 12000 ? 1 : 0, thunder: t > 18000 ? 1 : 0, flash: t === 20000 ? 1 : 0, moon: (t / 3000) | 0 });
+    const out = sky.update(t, 0, cam, true);
+    for (const c of [out.fog, out.skyLight, out.keyRad, sky.u.top.value, sky.u.horizon.value, sky.u.cloudLit.value, sky.u.cloudShade.value])
+      for (const v of [c.r, c.g, c.b]) assert.ok(Number.isFinite(v) && v >= 0, `t ${t}: ${v}`);
+    assert.ok(Number.isFinite(sky.u.ccover.value) && sky.u.ccover.value > 0.2 && sky.u.ccover.value < 0.9, 'cover ' + sky.u.ccover.value);
+  }
+});
+
+test('cloud noise CPU twin: a 32^3 repeat-wrapped 3D texture with spread in every channel', () => {
+  const { sky } = make();
+  const t = sky.makeNoise3();
+  assert.ok(t.isData3DTexture); assert.equal(t.image.width, 32); assert.equal(t.image.depth, 32);
+  assert.equal(t.wrapR, THREE.RepeatWrapping);
+  const d = t.image.data;
+  for (let ch = 0; ch < 4; ch++) { let lo = 255, hi = 0; for (let i = ch; i < d.length; i += 4) { lo = Math.min(lo, d[i]); hi = Math.max(hi, d[i]); } assert.ok(hi - lo > 100, `channel ${ch} spread ${lo}..${hi}`); }
+});
+
+test('the storm fronts JS mirror follows the bias', () => {
+  const { sky } = make();
+  sky.u.stormBias.value = 0; const calm = sky.frontAt(100, 200);
+  sky.u.stormBias.value = 1; const storm = sky.frontAt(100, 200);
+  assert.ok(storm > calm && storm > 0.5, `${calm} -> ${storm}`);
+});

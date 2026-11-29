@@ -21,7 +21,7 @@ export function kelvin(k, sat = 0.8) {   // Tanner Helland's fit of the blackbod
   const c = [r, g, b].map(v => Math.min(255, Math.max(0, v)) / 255), m = Math.max(c[0], c[1], c[2]);
   return c.map(v => Math.round((1 - sat * (1 - v / m)) * 100) / 100);
 }
-export const K_CAMPFIRE = kelvin(1800, 0.85), K_TORCH = kelvin(1900, 0.8), K_CANDLE = kelvin(1950, 0.75), K_COALS = kelvin(1700, 0.85);
+export const K_CAMPFIRE = kelvin(1800, 0.85), K_TORCH = kelvin(1900, 0.8), K_CANDLE = kelvin(2000, 0.8), K_COALS = kelvin(1700, 0.85);
 export const K_LANTERN = kelvin(2500, 0.8), K_LAMP = kelvin(2700, 0.8), K_WARM_WHITE = kelvin(3400, 0.7);
 export const K_LAVA = kelvin(1600, 0.9), K_MAGMA = kelvin(1500, 0.9), K_EMBER = kelvin(1500, 0.85);
 export const LIGHT_COLORS = {
@@ -44,10 +44,22 @@ export const DEFAULT_LIGHT = kelvin(2700, 0.75);   // unnamed emitters: a warm l
 // name patterns for families of emitters (checked in order after the exact table)
 export const LIGHT_RULES = [
   [/^lava/, K_LAVA],                                    // flowing lava levels, lava_fall
-  [/^pale_flame/, [0.55, 0.8, 1.0]],                    // soul fire: cool cyan-blue, soft
+  [/^soul_anchor/, [0.72, 0.58, 1.0]],                  // the anchor's charge glows violet, not as a flame
+  [/^pale_flame|soul_/, [0.55, 0.8, 1.0]],              // soul fire, soul torch/lantern/campfire: cool cyan-blue, soft
   [/^fire_|^campfire/, K_CAMPFIRE],                     // fire ages, campfire
+  [/candle|chandelier/, K_CANDLE],                      // every lit candle, whatever its wax colour (before _lit: not coals)
+  [/^side_torch$/, K_TORCH],
+  [/^glimmer_lamp/, K_LAMP],                            // the glimmer-powered lamp is a warm lamp
+  [/^(dusk_)?glimmer_(ore|block|torch|side_torch)$/, [1.0, 0.36, 0.26]],   // glimmer (the redstone of this world): truly red, soft
   [/_lit$|^kiln|oven|furnace/, K_COALS],                // lit kilns and ovens: glowing coals
-  [/candle|chandelier/, K_CANDLE],
+  [/^emberlight$/, kelvin(2200, 0.8)],                  // the glowing lump in ember-forest caps: warm amber
+  [/^ember_root$/, K_EMBER],
+  [/^conduit$/, [0.6, 0.9, 1.0]],                       // sea-blue
+  [/^sea_pickle$/, [0.75, 1.0, 0.7]],
+  [/^glow_lichen$/, [0.7, 1.0, 0.85]],
+  [/^weeping_obsidian$/, [0.75, 0.55, 1.0]],
+  [/^void_rod$/, [0.95, 0.95, 1.0]],                    // a white rod of light
+  [/^glowberry_vine$/, kelvin(2400, 0.8)],
   [/^beacon/, [0.8, 1.0, 1.0]],                         // cyan-white
   [/tide_lantern/, [0.6, 0.9, 1.0]],
   [/lantern/, K_LANTERN],

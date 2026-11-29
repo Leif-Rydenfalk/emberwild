@@ -1,7 +1,7 @@
 // LOD shaders. All terrain geometry is pulled on the GPU from a texture array of exact worldgen samples
 // (one RGBA32F layer per tile, see src/lodworker.js): r = surface top, g = water top or -1,
-// b = colour 0xRRGGBB, a = 1 for ice. Terrain is cubic at every distance (stepped columns, top + exposed
-// sides, flat stepped water; far tiles a column per 2 texels), STRUCT draws real structure silhouettes
+// b = colour 0xRRGGBB, a = 1 for ice. Terrain is stepped columns (top + exposed sides; far tiles a column per
+// 2 texels) while a column is a few pixels wide, sliding into a smooth surface where it would draw larger, STRUCT draws real structure silhouettes
 // (src/lod/structures.js). FACET (a faceted heightfield) is kept for the placeholder ground only.
 // Cells under loaded voxel chunks are collapsed in the vertex shader (no fragment discard), fog / sky
 // colour are per vertex, so the fragment shader stays small.
@@ -23,6 +23,11 @@ uniform mat4 lodProj;
 uniform float fogNear, fogFar, sea, fogSky;
 uniform vec3 skyTop, skyHor, sunDir, sunCol, keyDir, keyRad, fogColor;
 uniform float hfog, hfogH, fogK, scatterK;
+#ifndef SPLIT_N
+#define SPLIT_N 0.75
+#endif
+// = lod.js SPLIT: a node of size S splits while the player is closer than splitOf(S) * S
+float splitOf(float S) { return S <= 512.0 ? SPLIT_N : S <= 1024.0 ? max(0.5, SPLIT_N * 0.667) : S <= 2048.0 ? max(0.5, SPLIT_N * 0.5) : 0.5; }
 #ifndef FAR_CELL
 #define FAR_CELL 64.0
 #endif
@@ -33,7 +38,7 @@ float hfogAmt(vec3 cam, vec3 p, float dens, float H){
   float d = distance(p, cam), dy = p.y - cam.y, b = 1.0 / H;
   float e0 = min(exp(-(cam.y - SEA) * b), 1.6);
   float k = abs(dy * b) > 0.001 ? (1.0 - exp(-dy * b)) / (dy * b) : 1.0;
-  return 1.0 - exp(-dens * d * e0 * max(k, 0.0));
+  return 1.0 - exp(-dens * d * e0 * clamp(k, 0.0, 1e4));        // clamp: 0 x inf (no fog, terrain far below) is NaN
 }
 varying vec3 vWorld; varying float vFog; varying vec3 vSky; varying float vWet; varying float vDist;
 const int NC = ${N};
@@ -85,10 +90,13 @@ export const BOX_VERT = `
 #ifndef STRIDE
 #define STRIDE 1
 #endif
-flat varying vec3 vCol;
+varying vec3 vCol;
+varying vec3 vNrm;                                    // smooth normal of the blended surface (corner gradient)
+varying float vSm;                                    // 0 cubes, 1 smooth surface
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
 float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
+float smoothTop(vec4 t) { return t.g > 0.0 ? t.g : t.r - 0.5; }   // unfloored ground (same mean as the block tops)
 vec4 cellM(int i, int j) { return cellAt(clamp(i * STRIDE, -1, NC + 1), clamp(j * STRIDE, -1, NC + 1)); }
 int strideOf(float cell) { return cell >= FAR_CELL ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL (the FAR_CELL define)
 // mean top of the G x G group of this mesh's columns that one parent column covers
@@ -127,7 +135,7 @@ void main() {
   }
   vec2 xz = tile.xy + vec2(gi, gj) * cs;
   // geomorph toward the parent's columns: parent tile size 2S takes over at Dp (lod.js SPLIT)
-  float S2 = 2.0 * float(NC) * s, Dp = S2 * (S2 <= 512.0 ? 0.75 : 0.5);
+  float S2 = 2.0 * float(NC) * s, Dp = S2 * splitOf(S2);
   float m = smoothstep(0.7 * Dp, 0.97 * Dp, distance(cameraPosition.xz, xz));
   if (m > 0.0) {
     int G = (2 * strideOf(2.0 * s)) / STRIDE;       // 2, or 4 where the parent switches to the far stride
@@ -136,9 +144,32 @@ void main() {
   }
   float y = kind == 0 ? ya : (c1 == 1 ? max(ya, yb) : min(ya, yb));
   C = kind == 0 || ya > yb ? A : B;
-  y -= skirt;
   float wet; vCol = colOf(C, wet); vEmi = glowOf(C);
   if (m > 0.0 && wet < 0.5) { int G = (2 * strideOf(2.0 * s)) / STRIDE; vCol = mix(vCol, groupCol(C == A ? i : bi, C == A ? j : bj, G), m); }   // colour geomorph (land; water keeps its depth colour)
+  // cubes only while a column is small on screen (Leif 2026-11-29: "the LOD terrain in the distance with the huge
+  // blocks looks very bad; it has to be more gradual"): a column of 4+ blocks drawn wider than ~3 px slides, with distance, into
+  // a smooth surface through the mean of the 4 columns at each corner (sides shrink to nothing, colours blend).
+  // Every vertex at a grid corner computes the same corner height and blend from the corner alone, so tops and
+  // sides meet without cracks, and the blend is continuous in distance (no pop).
+  // Voxel steps only near (Leif 2026-11-29: "less pixelated mountains: you shouldn't even notice the pixelation"):
+  // cubes right beyond the chunks, fully smooth from ~320 blocks; nearer, a column that would still draw wider
+  // than ~3 px of a 900 px high view (angular, so retina behaves like any screen) is smoothed as well.
+  // The smooth surface uses the unfloored heights (no 1-block contour terraces) and a per-corner normal.
+  vec4 n00 = cellM(gi - 1, gj - 1), n10 = cellM(gi, gj - 1), n01 = cellM(gi - 1, gj), n11 = cellM(gi, gj);
+  float h00 = smoothTop(n00), h10 = smoothTop(n10), h01 = smoothTop(n01), h11 = smoothTop(n11);
+  float cy = 0.25 * (h00 + h10 + h01 + h11);
+  float cd = max(distance(cameraPosition, vec3(xz.x, cy, xz.y)), 1.0), cpx = cs * 640.0 / cd;
+  float sm = max(smoothstep(160.0, 320.0, cd), cs > 2.5 ? smoothstep(3.0, 7.0, cpx) : 0.0);
+  vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
+  vSm = sm;
+  if (sm > 0.0) {
+    float w0, w1, w2, w3;
+    vec3 cc = 0.25 * (colOf(n00, w0) + colOf(n10, w1) + colOf(n01, w2) + colOf(n11, w3));
+    y = mix(y, cy, sm);
+    vCol = mix(vCol, cc, sm);
+    wet = mix(wet, 0.25 * (w0 + w1 + w2 + w3), sm);
+  }
+  y -= skirt;
   finish(vec3(xz.x, y, xz.y), hide, wet);
 }`;
 
@@ -155,7 +186,7 @@ void main() {
   // geomorph: odd vertices slide onto the parent tile's surface as the camera nears the distance where the
   // parent takes over (lod.js SPLIT), so level switches do not pop
   if (tile.w >= 0.0 && ((i & 1) == 1 || (j & 1) == 1)) {
-    float S2 = 2.0 * float(NC) * s, Dp = S2 * (S2 <= 512.0 ? 0.75 : 0.5);
+    float S2 = 2.0 * float(NC) * s, Dp = S2 * splitOf(S2);
     float k = smoothstep(0.7 * Dp, 0.97 * Dp, distance(cameraPosition.xz, xz));
     if (k > 0.0) {
       int ia = i - (i & 1), ib = i + (i & 1), ja = j - (j & 1), jb = j + (j & 1);
@@ -200,6 +231,52 @@ varying float vEmi;
 ${TONE_GLSL}
 ${EVIL_GLSL}
 uint hsh(ivec3 p) { uint h = uint(p.x) * 374761393u + uint(p.y) * 668265263u + uint(p.z) * 2246822519u; h = (h ^ (h >> 13u)) * 1274126177u; return h ^ (h >> 16u); }
+float h01(ivec3 p) { return float(hsh(p) & 1023u) / 1023.0; }
+// smooth value noise on a 2D grid (cell = 1 unit), 0..1
+float vnoise(vec2 q, int salt) {
+  vec2 i = floor(q), f = q - i; f = f * f * (3.0 - 2.0 * f);
+  ivec2 c = ivec2(i);
+  float a = h01(ivec3(c, salt)), b = h01(ivec3(c + ivec2(1, 0), salt)), d = h01(ivec3(c + ivec2(0, 1), salt)), e = h01(ivec3(c + ivec2(1, 1), salt));
+  return mix(mix(a, b, f.x), mix(d, e, f.x), f.y);
+}
+// Simulated block textures (Leif 2026-11-29: far terrain "loading very quick with simulated textures"): a
+// brightness multiplier built from what the near atlas looks like at each scale, picked by the ground's colour
+// (grass, stone, sand, snow, dirt): 16 texels per block, the per-block variation, then 4- and 16-block mottling.
+// Each octave fades out as it nears the pixel footprint fw (metres per pixel), so there is no shimmer and the far
+// ground still reads as textured instead of flat paint.
+float simTex(vec3 p, vec3 n, vec3 col, float fw) {
+  vec3 an = abs(n);
+  vec2 q = an.y > 0.6 ? p.xz : an.x > an.z ? p.zy : p.xy;
+  float top = an.y > 0.6 ? 1.0 : 0.0;
+  float mx = max(col.r, max(col.g, col.b)), mn = min(col.r, min(col.g, col.b)), sat = mx > 0.0 ? (mx - mn) / mx : 0.0;
+  float grass = clamp((col.g - max(col.r, col.b)) * 6.0, 0.0, 1.0);
+  float snow = clamp((mn - 0.78) * 8.0, 0.0, 1.0);
+  float sand = clamp((col.r - col.b) * 3.0 - 0.6, 0.0, 1.0) * clamp((col.g - col.b) * 4.0, 0.0, 1.0) * (1.0 - grass);
+  float stone = clamp(1.0 - sat * 4.0, 0.0, 1.0) * (1.0 - snow);
+  // amplitudes per octave: texel grain, block, 4-block, 16-block
+  float aT = 0.10 + 0.12 * grass * top + 0.10 * stone - 0.06 * sand - 0.07 * snow;
+  float aB = 0.08 + 0.04 * stone + 0.03 * grass;
+  float a4 = 0.07 + 0.06 * grass + 0.03 * stone - 0.04 * snow;
+  float a16 = 0.06 + 0.05 * grass + 0.03 * sand;
+  float m = 1.0;
+#ifndef MOBILE
+  float kT = 1.0 - smoothstep(0.03, 0.11, fw);
+  if (kT > 0.0) {
+    float t = h01(ivec3(ivec2(floor(q * 16.0)), 11));
+    if (stone > 0.5) t = mix(t, vnoise(q * 3.0, 12), 0.5);   // stone: cracks and blotches, not pure grain
+    m += (t - 0.5) * 2.0 * aT * kT;
+  }
+#endif
+  float kB = 1.0 - smoothstep(0.4, 1.6, fw);
+  if (kB > 0.0) m += (h01(ivec3(floor(p))) - 0.5) * 2.0 * aB * kB;
+  float k4 = 1.0 - smoothstep(1.5, 6.0, fw);
+  if (k4 > 0.0) m += (vnoise(q * 0.25, 13) - 0.5) * 2.0 * a4 * k4;
+  float k16 = 1.0 - smoothstep(6.0, 24.0, fw);
+  if (k16 > 0.0) m += (vnoise(q * 0.0625, 14) - 0.5) * 2.0 * a16 * k16;
+  // beyond that: forest / field patches at 64 blocks keep the far ground from going flat
+  m += (vnoise(q / 64.0, 15) - 0.5) * 0.12 * (0.4 + grass);
+  return max(m, 0.2);
+}
 void main() {
 #ifdef STRUCT
   if (vFade > 0.0 && float(hsh(ivec3(ivec2(gl_FragCoord.xy), 7)) & 255u) / 255.0 < vFade) discard;
@@ -209,7 +286,13 @@ void main() {
   float hd = float(hsh(ivec3(ivec2(gl_FragCoord.xy), 3)) & 1023u) / 1023.0;
   if (vDF >= 0.0 ? hd >= vDF : hd < -vDF) discard;
 #endif
-  vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
+  // facet normal; a degenerate face (a side shrunk to nothing, a collapsed skirt) has no cross product and
+  // normalize(0) is NaN: those were the black specks over the far view by day (bloom spreads a NaN pixel)
+  vec3 nx = cross(dFdx(vWorld), dFdy(vWorld)); float nl = length(nx);
+  vec3 n = nl > 1e-10 ? nx / nl : vec3(0.0, 1.0, 0.0);
+#ifdef SMOOTHN
+  if (vSm > 0.0) n = normalize(mix(n, normalize(vNrm), vSm));   // the blended surface shades smoothly, not per facet
+#endif
   if (dot(n, cameraPosition - vWorld) < 0.0) n = -n;
   // HDR, as the chunk shader: sky ambient (radiance) with face shading + the key light by the facet normal
   vec3 alb = pow(vCol, vec3(2.2)) * 0.75;                     // worldgen colours are display values
@@ -241,11 +324,8 @@ void main() {
     // the chunk shader's face shades (top 1, z sides 0.8, x sides 0.62, bottom 0.5), blended by the normal so
     // smooth far facets shade like the blocks they stand for
     float sh = max(n.y, 0.0) * n.y * 1.0 + n.z * n.z * 0.8 + n.x * n.x * 0.62 + min(n.y, 0.0) * n.y * 0.5;
-#if defined(BOX) && !defined(MOBILE)
-    // block texture feel: per-block brightness speckle, fading out with distance
-    vec3 bp = floor(vWorld - n * 0.02);
-    float tx = float(hsh(ivec3(bp)) & 255u) / 255.0;
-    sh *= 1.0 + (tx - 0.5) * 0.16 * (1.0 - smoothstep(120.0, 500.0, vDist));
+#ifdef BOX
+    alb *= simTex(vWorld - n * 0.02, n, vCol, fw);
 #endif
     if (wet > 0.01 && n.y > 0.5) alb *= mix(1.0, 0.62, wet * 0.7);   // = world.js: rain-wet ground darkens its top faces
     vec3 lt2 = lit * sh + key;
@@ -269,10 +349,10 @@ void main() {
 #endif
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
-export const BOX_FRAG = `#define BOX\nflat varying vec3 vCol;\n` + FRAG_BODY;
+export const BOX_FRAG = `#define BOX\n#define SMOOTHN\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FADE_FRAG = `#define FADE\nvarying vec3 vCol;\n` + FRAG_BODY;   // previews / veils mid cross-fade (smooth throughout: no cube-to-smooth pop)
-export const BOX_FADE_FRAG = `#define BOX\n#define FADE\nflat varying vec3 vCol;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
+export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
 export const STRUCT_FRAG = `#define BOX\n#define STRUCT\n#define FADE\nflat varying vec3 vCol;\nflat varying float vFade;\nflat varying float vGlow;\n` + FRAG_BODY;
 
 // distant lights: every light source of the structure plans (windows, torches, lanterns, hearths, forges, beacons)

@@ -2,14 +2,14 @@
 // tiny animated pixel sprites, simulated on the CPU (a few dozen at most), drawn as one instanced draw of
 // camera-facing quads whose pixel shapes and 2-frame wing beats come from the fragment shader.
 //   butterflies  by day near flowers, fluttery paths, 2-frame wings, biome colours (6-30 blocks)
-//   birds        far off by day (25-90 blocks): V formations crossing the sky, murmurations at dusk
-//   bats         at night near cave mouths / under overhangs (12-40 blocks), jittery flight
+//   birds, bats  boids flocks of every size, species by biome / time / weather: src/birds.js (this.birds)
 //   fish         jumping out of lakes and the sea in an arc with a splash (10-45 blocks)
 //   fireflies    blinking over grass and water at dusk / night (6-25 blocks)
 // None spawns within MIN_D blocks of the eye; each has a source (flowers, sky, caves, water, grass).
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { TONE_GLSL, lightRGBAt } from './sky.js';
+import { Birds } from './birds.js';
 
 export const KIND = { butterfly: 0, bird: 1, bat: 2, fish: 3, firefly: 4 };
 const MAX = 160, MIN_D = 4;
@@ -79,10 +79,12 @@ export class Creatures {
     this.mesh.frustumCulled = false; this.mesh.name = 'creatures'; game.scene.add(this.mesh);
     this.flowers = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cross' && /flower|daisy|bell|poppy|tulip|rose|lily|orchid|lavender|sunflower/.test(d.name)) this.flowers.add(d.id);
     this.grass = new Set(); for (const d of BLOCKS) if (d && d.shape === 'cube' && /^(grass|meadow_grass|lush_grass)$/.test(d.name)) this.grass.add(d.id);
+    try { this.birds = new Birds(game, this.mesh); } catch (e) { console.warn('birds', e); this.birds = null; }
   }
   update(dt, env) {
     const g = this.game, w = g.world, cam = g.camera.position, rnd = Math.random;
     this.t += dt;
+    if (this.birds) this.birds.update(dt, { ...env, rain: g.sky?.localRain ?? (g.sky?.weather?.rain || 0) });
     // spawn a little now and then, each kind only where it belongs; few, mostly far
     if ((this.spawnT -= dt) <= 0 && this.list.length < MAX * Math.min(1, env.R)) {
       this.spawnT = 0.5;
@@ -95,7 +97,7 @@ export class Creatures {
           if (this.flowers.has(above) || (this.grass.has(ground) && rnd() < 0.5)) this.push(0, x, y + 1.3 + rnd() * 0.6, z, 0.3 + rnd() * 0.06, (rnd() * 5) | 0, { home: [x, y + 1.5, z], life: 25 + rnd() * 15, drift: rnd() * 6.283 });
         }
       }
-      if (w.dim === 0 && env.day > 0.45 && rnd() < 0.06 && this.count(1) < 40) {   // a flock crossing the sky far off
+      if (false) {   // birds and bats are flocks now (src/birds.js: boids in a worker); the old sprite flocks stay as a fallback   // a flock crossing the sky far off
         const [x, z] = ring(40, 90), y = Math.max(cam.y + 18, (top(x, z) > -1e8 ? top(x, z) : cam.y) + 25 + rnd() * 25), hd = rnd() * 6.283, dusk = env.day < 0.7;
         const n = dusk ? 18 + ((rnd() * 14) | 0) : 5 + ((rnd() * 5) | 0);
         for (let i = 0; i < n; i++) {
@@ -104,7 +106,7 @@ export class Creatures {
           this.push(1, x + ox, y + (dusk ? (rnd() - 0.5) * 4 : 0), z + oz, 0.7, 0, { vel: [Math.cos(hd) * 6, 0, Math.sin(hd) * 6], life: 40, flock: dusk });
         }
       }
-      if (env.day < 0.4 && rnd() < 0.3 && this.count(2) < 8) {   // bats: from a dark opening (no sky above) near you
+      if (!this.birds && env.day < 0.4 && rnd() < 0.3 && this.count(2) < 8) {   // bats: from a dark opening (no sky above) near you
         const [x, z] = ring(12, 40), y = Math.floor(cam.y + (rnd() - 0.5) * 12);
         if (w.skyExposed && !w.skyExposed(x, y, z) && w.get(Math.floor(x), y, Math.floor(z)) === 0) this.push(2, x, y, z, 0.45, 0, { home: [x, y, z], life: 20 });
       }

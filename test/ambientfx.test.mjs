@@ -4,7 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from '../vendor/three.module.js';
-import { Particles } from '../src/sky.js';
+import { Particles } from '../src/particles.js';   // moved out of sky.js 2026-11-29
 import { AmbientFX, MIN_D, AMBIENT_CAP } from '../src/ambientfx.js';
 import { Creatures } from '../src/creatures.js';
 import { BY_NAME as B } from '../src/blocks.js';

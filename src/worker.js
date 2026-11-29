@@ -1067,7 +1067,7 @@ function runJobs() {
     if (!job.started) {
       bootMark('firstJob');
       if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
-      job.started = true; job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
+      job.started = true; job.st = performance.timeOrigin + performance.now(); job.k = 0; job.changed = false; job.lit = new Set(); job.ms = 0; job.secMs = 0; job.nsec = 0; job.genMs = 0; job.gens = 0;
     }
     // any failure (generator, mesher, merge) retries the job instead of leaving a hole; it never stops the queue
     try {
@@ -1119,7 +1119,7 @@ function runJobs() {
         if (typeof lg === 'number') light[cy] = lg; else { const c = lg.slice(); light[cy] = c; tr.push(c.buffer); }
       }
       if (BOOT.firstMesh === undefined) { bootMark('firstMesh'); BOOT.firstJobMs = Math.round(job.ms); BOOT.firstGenMs = Math.round(job.genMs); bootSend(); }
-      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, wt: performance.timeOrigin + performance.now(),
+      postMessage({ t: 'mesh', id: job.id, dim, cx, cz, gx, gz, members, conn, es: job.es, list: job.list, mesh: m, data, light, vols, tint, gen: job.gen, urgent: job.p <= -2, rt: job.rt, st: job.st, wt: performance.timeOrigin + performance.now(),
         ms: job.ms + performance.now() - t2, baseY, y0, y1, secMs: job.nsec ? job.secMs / job.nsec : 0, nsec: job.nsec, genMs: job.genMs, gens: job.gens,
         bytes, nbytes: want.length }, tr);
     } catch (err) { failJob(job, err); }
@@ -1341,6 +1341,12 @@ onmessage = (e) => {
   } else if (m.t === 'unload') {
     // sections age out of the LRU; dropped columns leave their 2x2 group (main asks for a re-merge)
     for (const k of m.keys) colLists[m.dim].delete(k);
+    // their cached meshes and light volumes go now (the bulk of an entry; the blocks stay for a quick return, and the LRU
+    // takes them later): a long flight kept every passed column's meshes until the byte cap forced the LRU (Leif
+    // 2026-11-29: "we still have so many chunks loaded"). Coming back re-meshes from the blocks (sm undefined)
+    const gone = new Set(m.keys); let freed = 0;
+    for (const e of secs[m.dim].values()) if ((e.sm !== undefined || e.vol) && gone.has(e.cx + ',' + e.cz)) { e.sm = undefined; e.vol = null; account(e); freed++; }
+    WSTAT.unloadFreed = (WSTAT.unloadFreed || 0) + freed;
   } else if (m.t === 'drop') {
     for (let d = 0; d < 3; d++) { dropSecs(d); cols[d].clear(); genCols[d].clear(); colLists[d].clear(); }
     decoded.clear();

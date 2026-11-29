@@ -310,7 +310,7 @@ export function athanorStep(field, be, x, y, z) {
 BE_TICK.athanor = (game, be, x, y, z) => {
   if (((game.ticks | 0) + x * 7 + z * 13) % 100) return;
   const k = athanorStep(auraOf(game), be, x, y, z);
-  if (k && game.particles?.motes) game.particles.motes(x + 0.5, y + 1.1, z + 0.5, parseInt(ELIXIR_BY_KIND[k].color.slice(1), 16), 2, 0.3);
+  if (k && game.particles?.motes) { const h = parseInt(ELIXIR_BY_KIND[k].color.slice(1), 16); game.particles.mist ? game.particles.mist(x + 0.5, y + 1.1, z + 0.5, h, 2, 0.25) : game.particles.motes(x + 0.5, y + 1.1, z + 0.5, h, 2, 0.3); }
   else if (k && game.particles?.spark) game.particles.spark(x + 0.5, y + 1.1, z + 0.5, ELIXIR_BY_KIND[k].color);
 };
 // right click: a glass flask goes in; a finished elixir comes out
