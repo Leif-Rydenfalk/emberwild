@@ -16,6 +16,15 @@ find its depth by exploring.
 
 ## Screenshots
 
+Latest, rendered on a GTX 1060 from the development build (2026-11-29):
+
+| | | |
+|---|---|---|
+| ![A starling murmuration at dusk over the savanna](docs/img/dusk-murmuration.jpg) | ![Mountain valley in the far view](docs/img/far-valley.jpg) | ![Mossy ruins in a forest clearing](docs/img/forest-ruins.jpg) |
+| ![Pixel-grass meadow (v0.53.48)](docs/img/meadow-v0.53.48.jpg) | ![A forest at night under the stars](docs/img/night-forest.jpg) | ![Settlement lights across a valley at night](docs/img/far-lights-night.jpg) |
+
+Earlier:
+
 | | | |
 |---|---|---|
 | ![Sunflower plains by a lake](docs/img/plains.jpg) | ![Jagged peaks](docs/img/peaks.jpg) | ![An old forest on the plateau](docs/img/old-forest.jpg) |
@@ -42,6 +51,18 @@ clearing in golden evening light.
   shade gain colour depth while grass and sunsets never go neon. Valuables (ores, gems, gold) stay the most saturated things.
 - **Light and shadow colours:** sunlight golden-warm, skylight and shadow cool blue-violet (split tone in the grade);
   golden hour amber-rose; night deep indigo with a cold moon and warm torch pools.
+- **Night (Leif 2026-11-29: "lighting things at night ... look very bad because of low contrast and badly saturated colors";
+  "the moon must shine bright"):** a per-hour grade (`post.js` `nightG`, eased in through dusk): a bounded S about a low
+  pivot lifts moonlit tops and edges out of the dark, a chroma keep (`chromaK`) stops AgX greying saturated light (torch
+  pools stay rich amber, not orange-grey), more vibrance, blue-violet shade and coloured (never neutral) blacks. A clear full
+  moon is a crisp silver key (`keyRad` 0.32 x phase x elevation x cloud) about 2.5-3 stops over its shade and the eye opens
+  a little more (exposure cap 1.5 vs 1.1); new moon under overcast stays near black, torches the only light.
+- **The moon (Leif: "smaller ... a fantasy moon"):** ~7 degrees high (MOON.size 37 at 300, larger near the horizon), its own
+  pixel-art face (the Drowned Sea, the Eye, a pale ring scar, rimmed craters, a faint cold-teal fissure that glows even on
+  the dark side), bright enough to bloom (MOON.bright), a strong soft corona, and a small violet companion moon in the
+  same phase.
+- **Aurora (Leif: "shifting too rapidly and flickering"):** slow continuous curtains (~8x slower), smooth rays, a folding hem,
+  brightness breathing over tens of seconds; no per-frame random terms.
 - **Atmosphere:** aerial perspective cools and lightens toward blue / violet with distance; dusk fills the air with golden
   haze; mist in valleys at dawn; highlights bloom softly (dreamlike glow, never smeared).
 - **Biomes** grade around this: deserts and badlands hot and bright, jungles humid and lush, taiga and snow cold and crisp,
@@ -59,6 +80,14 @@ colours `MOODS` in `src/sky.js`, tile art `src/textures.js` (stone: `stoneP`; le
   water reads its wave field at the 1/16 texel centre (ripples, glints, foam and mirror break into texels) and, with
   reflections on, mirrors shores, trees and houses as voxels: the reflected ray is marched per pixel through the voxel
   volume (`traceReflN` in `src/world.js`; main.js keeps the volume filled while reflections are on, `voxOn`), sky beyond.
+  Screen copy (Leif 2026-11-29: "water reflection and a lot better texture and transparency"): before the first water
+  draw of a frame `World.grabScene` blits the composer target's colour + depth (MSAA resolve) into `world.copy`; the water
+  shader (WATERONLY) then refracts the real floor through each texel's wave normal, absorbs along the real path length
+  (Beer-Lambert: 1 block clear, 5 teal, 15 navy), rings anything that meets the surface with breathing foam texels,
+  and mirrors what is on screen by screen-space reflection (`ssrTrace`, 20 steps + 4 bisection, 10 on phones) with the
+  voxel ray for what is off screen, then the sky as the camera sees it (`screenSky`: clouds, sun, moon) and the baked
+  dome (`skyProbe`, sky.js skyRT) beyond. Crest texels catch the sky (two-tone pixel water) and sun-path texels sparkle.
+  Under water, other targets and `?ssr=0` keep the old alpha blend.
   Glass (anim 8) and clear ice (anim 9, set in `registerBlock`) get a Fresnel sky / voxel mirror and a texel-faceted sun
   glint; ice deepens to blue at grazing views and its cracks twinkle; packed / blue ice (tileInfo kind bit 128) the same
   sheen on an opaque body. Snow tiles (tileInfo flag 128) are crisp near-white with cool blue shade, wrap light and pixel
@@ -157,13 +186,13 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - Gradual, no giant blocks (2026-11-29, Leif: "the LOD terrain in the distance with the huge blocks looks very bad; it has to be more gradual ... with simulated textures. And the trees are huge"): every cell size has its own ring on desktop (2 blocks to ~384, 4 to 768, 8 to 1 km, 16 to 1.5 km, 32 to 2 km, 64 to 4 km ...; `SPLIT` in src/lod.js, `splitOf` in src/lod/shaders.js). Columns stay cubes while they are a few pixels wide; a 4+ block column that would draw wider than ~3 px slides with distance into a smooth surface with blended colours (no pop, no extra triangles). Simulated block textures in the shader (`simTex`): texel grain, per-block variation, 4- and 16-block mottling picked by grass / stone / sand / snow, each scale fading at the pixel footprint. Forests beyond the real tree boxes (cells of 8+) are one canopy layer at height x cover, never giant crown cubes. Degenerate faces no longer give NaN normals (the black specks by day).
 - Voxel steps only near, smooth far (Leif: "you shouldn't even notice the pixelation"): LOD columns are cubes right beyond the chunks and blend by distance alone (160 to 320 blocks) into a smooth surface with unfloored heights and per-corner normals; distance-only so a tile and its parent always agree (no swap pops). Texture octaves fade before they shrink under ~3 px (no sparkle while moving). LOD heights equal the voxel heights (lodSample.h = column height within 1 block); tree boxes are crown-area sized.
 - Real 1:1 castles and villages far away (Leif: "real 1:1 castles in the distance, not these ugly LOD castles which are blocky"; "preload castles and structures in the distance"; "Why do we need 600k triangles for something miles away? ... I meant 1:1 but still optimize it"), `src/lod/farstruct.js`: the LOD worker preloads every structure within 3 km, landmarks and the view direction first (`structures.js siteSections`: the site's real blocks from plan.emit, interiors no ray from outside reaches filled dark, its own lamps' block light; cached in IndexedDB) and meshes it there with the chunk mesher and atlas (`src/lod/farmesh.js`) at the voxel resolution its distance needs (`lodworker.js SITE_LEVELS`, 10 % hysteresis): the real blocks to 400 m, then 2, 4 and 8 blocks per cell, chained 2x reductions where a cell takes the block most of its sky-facing blocks are and trunks survive as thin runs, so it stays the real castle. The big castle with its town near spawn (seed 7): 296 k quads 1:1, 74 k at 2, 15 k at 4 (30 k triangles beyond 1 km), 2.7 k at 8. Only exposed faces exist; crowns are one shell. The main thread only uploads (a slice per frame, `src/lod/fardraw.js`), draws with the chunk material patched to the LOD pass (`src/lod/farvert.js`, checked by glcheck), hides it per chunk where the real chunk or the surface ring shows it, and cross-fades a level change with a complementary dither (old stays until the new one is on the GPU). Lit by their own lamps, and the night light points are those lamps. Desktop only; `?nofarstruct` turns it off.
-- Real-block surface ring (Leif 2026-11-29: "pregenerate and load all trees and mountains and the complete surface layer too as detail ... the trees still look bad, so we should render and pregenerate and render all paths before their chunks are loaded"), `src/lod/farsurf.js` + `src/lod/surfgen.js`: beyond the loaded chunks out to 480 blocks the ground is the real blocks, 64 x 64 patches generated in the LOD worker by the real generator (`genOverworld`: terrain and cliff faces, roads and paths, fences, flowers and plants as cutouts, the real trees with their trunks and leaves, villages; caves are not carved, water is left to the LOD water surface), cut to the surface shell, cached run-length coded in IndexedDB (~30-80 KB a patch), meshed by the chunk mesher at 1 block per cell to chunk radius + 64, 2 to + 192, 4 beyond (a patch: ~25 k, ~5 k, ~1 k quads). Nearest and faced first; it waits while chunk streaming is busy. Hand-overs: a patch dithers in over the LOD terrain, which folds away under it once it is in (the LOD chunk mask is RG now: red chunks, green ring; only the LOD water stays under the ring); a level change cross-fades; a loaded chunk dithers in over the patch and the patch hides there; edge columns carry 3-block skirts so patches of different levels never crack. Beyond the ring the LOD trees (to ~768 blocks) are the real tree shapes at a few blocks' resolution: a trunk, a broadleaf crown as a wide mass under a turned dome (octagonal outline), a conifer as three narrowing tiers with a point, never a blob or a column. Desktop only; `?nofarsurf` turns it off.
+- Real-block surface ring (Leif 2026-11-29: "pregenerate and load all trees and mountains and the complete surface layer too as detail ... the trees still look bad, so we should render and pregenerate and render all paths before their chunks are loaded"), `src/lod/farsurf.js` + `src/lod/surfgen.js`: beyond the loaded chunks out to 480 blocks the ground is the real blocks, 64 x 64 patches generated in the LOD worker by the real generator (`genOverworld`: terrain and cliff faces, roads and paths, fences, flowers and plants as cutouts, the real trees with their trunks and leaves, villages; caves are not carved, water is left to the LOD water surface), cut to the surface shell, cached run-length coded in IndexedDB (~30-80 KB a patch), meshed by the chunk mesher at 1 block per cell to chunk radius + 64, 2 to + 192, 4 beyond (a patch: ~25 k, ~5 k, ~1 k quads). Nearest and faced first; it waits while chunk streaming is busy. Hand-overs: a patch dithers in over the LOD terrain, which folds away under it once it is in (the LOD chunk mask is RG now: red chunks, green ring; only the LOD water stays under the ring); a level change cross-fades; a loaded chunk dithers in over the patch and the patch hides there; edge columns carry 3-block skirts so patches of different levels never crack. Beyond the ring the LOD trees (to ~768 blocks) are the real tree shapes at a few blocks' resolution: a trunk, a broadleaf crown as a wide mass under a turned dome (octagonal outline), a conifer as three narrowing tiers with a point, never a blob or a column. Desktop only; `?nofarsurf` turns it off. Generated outside the view (Leif 2026-11-29: "trees and light should generate outside the view"; "the surface 1:1 before real chunks load, just like we did for castles"): the ring has its own LOD worker when there are two (an M1 gets two), every patch all round is asked for in the order it will be needed (distance from where the player will be in 4 s, weighted mildly by how far the camera must turn: in view 1, behind ~1.45), and a pre-generation band 96 blocks beyond the ring (more along the way the player moves) has its shells generated and cached (memory run-length coded, IndexedDB) but not meshed, so a patch entering the ring only needs its mesh; all of it waits while chunk streaming is busy. Real blocks 1:1 out to chunk radius + 208 (`?surf1=N`; the first 48 blocks with the chunk's own leaf faces), 2-block cells beyond. Real light (`surfgen.js patchLight`): the chunk lighting itself (light.js sky beam + flood, coloured RGB block light, same filters) over the patch and 15 blocks of its neighbours' shells, so lamps, torches, lanterns, campfires, braziers, windows and lava light the far ground exactly as the chunk will, across patch borders; meshed in packed RGB (`editmesh.js meshLocal` 65536 flag) and drawn with the chunk material (its flicker field included). Each patch's emitters (level 6+) join the night light points with their block's flicker kind (`lv + 16 * (kind + 1)`, lod/shaders.js). Where the chunk material is volume-lit, far meshes come in its tile encoding (tile id + tile-local uv, vertex light with shade x AO > 0 so the volume is skipped: per-block variants, turns, tints and leaf tones as on the chunks; `?nofartile` turns it off) and flat-lit coplanar faces are greedy-merged (`farmesh.js mergeQuads`: ~5-15 % fewer quads on forest ground, where AO varies corner to corner). Uploaded geometry drops its JS copy. Measured in `game.lod.surf.stats`: `ready` (ms from a patch first being wanted to shown, p50 / p95; `late`: patches the camera saw before they had anything to show; pre-generation p50 / p95), `work` (worker ms per patch: gen / light / mesh), `lights`, `quads`, `levels`. Node: a patch ~0.2-1.4 s to generate (16 chunks), its light 60-110 ms, its mesh 75-180 ms 1:1, 25-80 ms at 2.
 
 *Sky and clouds*
 - Real cloud formations: clusters, cloud streets, gaps, towering clouds, flat decks, high wispy cirrus, storm clouds with anvils when it rains; varied in size, height and density.
 - Clouds that evolve: they grow, merge and fade over minutes, shear in high wind, and follow the weather from clear to building, overcast, rain and clearing.
 - Lighting: silver linings, dark bases, sunset colours on undersides, moonlit clouds, lightning flashing inside storm clouds.
-- The sky: realistic atmospheric colour, a sun with a halo, golden and blue hour; at night twinkling stars, the Milky Way, a huge dark-fantasy moon with phases and a corona (sky.js MOON); rain and snow darken and drain it.
+- The sky: realistic atmospheric colour, a sun with a halo, golden and blue hour; at night twinkling stars, the Milky Way, a bright fantasy moon (~7 degrees, its own seas, ring scar and glowing fissure, a small companion) with phases and a corona (sky.js MOON); rain and snow darken and drain it.
 - Rock-stable frame to frame (no sky flicker). About 1.5 ms on the M1.
 
 *One look*
@@ -506,7 +535,7 @@ Counts: **have 323 / partial 6 / missing 0** (329 rows).
 | Milking | have | animals.js: bucket on lowhorn/craghorn -> milk bucket (main.js use asks onUseEntity first), drinking clears effects |  |
 | Egg laying and throwing | have | animals.js: cluckling egg every 5-10 min, thrown egg hatches 1/8 (1/32 of those four) | |
 | Fleeing when hurt | have | entities.js:170,237 | |
-| Bird flocks: boids, hundreds to thousands of birds (ours, Leif 2026-11-29) | have | flocksim.js (boids in a Blob worker: spatial hash, typed arrays; separation, alignment, cohesion, goals, V slots, terrain grid, player and hawk scatter, perching, rain to cover, splits and merges), birds.js (ecology by biome / time / weather; one instanced draw, wings flapped in the vertex shader; phone a fifth of the birds), audio/flocks.js (murmuration whoosh, honks, caws, gulls, swifts, songbirds; positional, rate-limited); test/flocks.test.mjs | starlings (dusk murmurations 300-3000), geese (V), crows, songbirds, gulls, swifts, bats, ravens (evil places), hawks |
+| Bird flocks: boids, hundreds to thousands of birds (ours, Leif 2026-11-29) | have | flocksim.js (boids in a Blob worker: spatial hash, typed arrays; topological neighbours (each bird follows its 7 nearest, like real starlings), separation, alignment, edge-weighted cohesion for sharp edges, own cruise speed per bird, goals, terrain grid, player and hawk scatter, perching with a landing flare, take-off hops, rain to cover, splits and merges). Murmurations (Leif 2026-11-29: "the bird formations don't look as natural as I imagine"): circle a roost, turns start on one side and run through the flock by alignment alone (it folds, stretches into ribbons, balls up), agitation waves (an excitable medium, ~30 ms per neighbour, then refractory) roll through as dark bands with speed and density waves, the flock breathes, a hawk sets off waves, and at the end it funnels down into the roost. Geese: a two-armed V (often a J) with wingtip-upwash offsets, drifting, rippling slots, wingbeats phase-locked down each arm, the lead goose dropping back and the next taking over. Gaits per species: starling flap-flap-glide, crow rowing with short glides, songbird bounding with wings shut, swift flicker-and-glide, gull / raven / hawk soaring; wingbeat rate by species, own speed and effort; every bird banks into its turns. birds.js (ecology by biome / time / weather; one instanced draw; the vertex shader takes the sim's wing phase, gait, bank and effort: four voxel wing poses, glides held, wings shut, roll, flare pitch; phone a fifth of the birds), audio/flocks.js (murmuration whoosh and a sweep on its turns and waves, geese honking on the wingbeat and trading calls at a lead change, caws, gulls, swifts, songbirds; positional, rate-limited); test/flocks.test.mjs (shape change, waves, banking, glides, lead changes, roosting) | starlings (dusk murmurations 300-3000), geese (V), crows, songbirds, gulls, swifts, bats, ravens (evil places), hawks |
 | The living forest: wildlife and menace (ours, Leif 2026-11-29: "alive and breathing, with wildlife, and dangerous") | have | forestlife.js (cosmetic, no entities; one instanced draw of 1/16-block voxel boxes, LOD by distance, test/forestlife.test.mjs): squirrels on trunks (freeze, then scurry up), rabbits (dart off in zigzags), deer herds at forest edges at dawn/dusk (graze, watch, bolt together), foxes at dusk (sit and watch, slink off), owls on crowns at night (glowing eyes, head follows you, hoots, fly off), frogs on shores (croak, plop in); in dark woods at night eyes between the trees that go out when you stare or come close, a dark shape crossing at the edge of vision, footsteps in the leaves behind you that stop when you stop (then a twig), far howls; motes in canopy-gap sun shafts; drifting canopy dapples on the floor (world.js, non-Vibrant path). Rarer near spawn (spawns.js dangerAt), redder and more far out. Real predators: mobs/forest.js gloomwolf packs (forests, night, minDanger 0.15) and the hollowstag (old and dark woods, minDanger 0.6), the stalker AI (hold still when watched, close in from behind, pounce) | |
 
 ### Fishing
@@ -809,7 +838,7 @@ Counts: **have 323 / partial 6 / missing 0** (329 rows).
 | Underground civilisations, huge structures and mazes linked by a route network, deeper forever | have | src/plan3d (2026-11-27): depth bands shallow/deep/abyss + an endless rotation every 500 blocks; 19 site kinds (holds, villages, lake docks, forges, mines, quarries, catacombs, labyrinths, lost cities, pillared halls, chasm bridges, Hunger temples, prisons, dark fortresses, lich tombs, the Hush deep, nests, broods, Ember roots); tunnels, roads, rails, flooded passages, spiral shafts, stairways, well-heads, links to caves and mines; test/underworld.test.mjs + .slow.mjs | Aurwright holds, the Hush deep, temples to the Hunger |
 | Far LOD terrain to 16 km | have | lod.js:13, lodworker.js: every tile first as a 17x17 preview (1/16 of the samples, drawn smooth, the exact tile cross-fades over it), finished tiles and structure summaries cached in IndexedDB `ew-lod` (seed + GEN_VERSION), terrain tiles never pause for chunk streaming, colours geomorph with heights between levels, phones draw far rings at half column count (FAR_STRIDE_CELL 16); a range change (options, perf.js adaptive level) never drops a tile: the range eases over ~1 s and only the changed ring is re-planned (changes under 15 % ignored), tile uploads are budgeted (4 layers a frame), the structure buffer refills at most 5x/s; every uniform the LOD shaders declare (incl. sky.js TONE_GLSL / EVIL_GLSL) is bound automatically from world.uniforms / sky.u; far entities (lod/farents.js: empire patrols, camp garrisons, seat musters as soldier boxes + banners, `registerFarProvider` for other systems); far structures in two passes (lod/structures.js): a coarse pass straight from the plan (its pieces: towers, keep, gatehouse, houses; curtain walls from the thin tall ops; a window light or two per building) shows a castle's real layout 1-3 km out within a second of its plan, the exact block emission (seconds per castle) replaces it only within ~2 km, the replaced box set dithers out while the new one dithers in (no pop), coarse summaries are cached too (`m` flag) so a revisit shows them at once; horizon rings (cells of 128+ blocks) take 4 extra samples per cell and rise toward the highest (true ridge silhouettes, snow caps on the ridge), forests stop at the tree line and carry a per-cell canopy texture; far lights keep a 2.5-4 px soft disc with more energy past 400 m (a village at 2-3 km is a warm cluster at night); tile and structure jobs are ordered by distance x view direction (behind the camera counts ~2.6x as far) | |
 | Three realms with own resources | have | worldgen.js DIMS, :683 (ember quartz, magma rock); void crystals, palestone | Overworld, Ember Realm, Void Isles |
-| Unbounded height (16^3 sections by dim,cx,cy,cz) | partial | chunkstore.js sections; WORLD_H = 384 still fixed (world.js:12) | |
+| Unbounded height (16^3 sections by dim,cx,cy,cz) | have | Cubic chunks (Leif 2026-11-29: "3D chunks instead of 2D extremely heavy chunks"): every section its own unit - asked with its own priority (the path the player covers in the next 2-4 s first, then the ring in view, then sides/behind; vertically nearest first, sealed caves last via the cull flood), worker replies per section in batches as they finish (worker.js postBatch), drawn from its own range in pooled region buffers of 4x4x4 sections (secpool.js; one draw call per material per region, `?reg=XxY`), held back only for the surface band until the far view hands over, evicted on its own. Bench (bench/cubicbench.mjs, rd 6, 3 workers, vs 2x2 column groups): draw calls -45 %, geometry worker->main -93 %, GPU upload on a 112-block descent -90 %, ring fill -20-30 %; walkbench elytra 35 b/s nothing-ready-ahead 52 % -> 31 %. chunkstore.js sections; WORLD_H = 384 only for slicing legacy column generators | |
 
 ### Feedback, audio, options
 
@@ -1330,7 +1359,7 @@ The build box is shared by about ten builders, so the default loop is small (mea
 | slow suite (`test/*.slow.mjs`) | `npm run test:slow` | ~15 min, 2.5 GB (structgen sweeps) | run it on a quiet box, rarely |
 | build | `npm run build` | ~2-3 s | |
 | release | `V=v0.x npm run publish` | ~40 s (smoke + changed tests + build + dist check) | |
-| GPU screenshot (debian, warm) | `node tools/debshot.mjs spec.json outDir [url]` | ~0.5 s for a shot where the warm page already is (quiet box); a tree change adds one debian-side bundle (0.5 s quiet) + one page boot (~13 s quiet) | nothing on ops-1 but an rsync of changed files |
+| GPU screenshot (debian, warm) | `node tools/debshot.mjs spec.json outDir [url]` | on debian ~1.2 s per shot where the page is (settle + capture), a code change adds one bundle (~1 s) + one reload (~14 s); the PNG transfer to ops-1 adds 20-70 s on today's slow link | nothing on ops-1 but an rsync of changed files |
 
 Before (same day): `node --test test/*.test.mjs` took over 15 minutes, because structgen alone ran 15 min at 2.5 GB before
 the runner killed it. Many builders ran it at once, and a slow file sometimes never ended.
@@ -1358,36 +1387,42 @@ the runner killed it. Many builders ran it at once, and a slow file sometimes ne
   When the load is above 40, the runner uses at most 2 test processes, whatever `--jobs` asks for. Waiting in the queue is
   normal on a busy box: it costs less than ten suites timing out side by side.
 - **GPU screenshots: the ew-render service** (`tools/ewrender/`, a systemd `--user` unit `ew-render` on debian, GTX 1060).
-  It keeps a headless Chrome with the game booted (one warm slot, `EWR_SLOTS`), so a shot costs pose + chunk settle + one
-  frame + PNG, not bundle + Chrome + boot. Jobs queue for the slot; a page booted on a build made at or after a job's own
-  sync serves that job without a reboot (six builders share one tree, so it changes every minute).
-  - **At most 2 headless Chromes on debian in all** (`tools/ewrender/chrome-sem.cjs`, flock permits in
-    `~/.cache/ew-chrome-sem/`, freed when the holder dies). It is hooked into `~/ewshot/node_modules/puppeteer-core`'s
-    `launch()`, which every cold run requires, so no client version or lock lane can bypass it; a waiting run prints
-    `[chrome-sem] ... waiting`. The warm slot holds one permit; the publisher's gate and cold runs share the other.
+  One headless Chrome keeps the game booted, so a shot costs pose + near-ring settle + one frame + PNG, not bundle + Chrome + boot.
   - Use it as before: `node tools/debshot.mjs <spec.json> <outDir> [url]`, same spec (see the comment at the top of
-    `tools/debshot.mjs`). The client rsyncs only changed files of the working tree into `debian:~/ewrender/mirror` (one shared
-    ssh master connection, niced, under `flock mirror.lock`), then `POST /shot`. Nothing is built on ops-1.
-  - On debian the daemon hashes the mirror (path, size, mtime; ~20 ms). A new hash costs one esbuild run (`tools/ewrender/build.mjs`,
-    the options of `server/build.mjs` minus gzip, sourcemaps and release extras: keep the two in step) and one page boot.
-    A page is reused while its boot key (build, seed, mode, query, settings) matches. Between jobs it is reset (UI closed, settings,
-    spawn pose, time and weather restored). `"fresh": true` or `bootShots` in a spec force a fresh boot.
-    Every store but the game's generation and LOD caches (`ew-gencache`, `ew-lod`, kept in a per-slot profile) is wiped per boot,
-    so places shot before stream from cache. The cache is keyed by the worker bundle, so a generator change starts a new one.
-  - Warm defaults: `wait` 150 ms and `after` 50 ms after the settle (the cold run waited 4 s + 0.8 s), settle polls every 80 ms
-    and gives up after 30 s. An explicit `wait` in a spec is honoured, so drop old `"wait": 6000` lines to get the fast path.
-  - Each shot line prints `settle`, `capture` and `total` ms; the run ends with `warm: N shots in T ms (sync, build, queue, boot, slot)`.
-  - `--cold` (or `DEBSHOT_COLD=1`) takes the old cold path: bundle on ops-1, rsync, fresh Chrome. A `DEBSHOT_LOCK` lane (the
-    publisher's boot gate shooting a release URL from a cold boot) always goes cold. The client falls back to cold by itself when
-    the service is unreachable or its Chrome dies, and retries once when the service restarts mid-request.
-  - Service: `POST /shot`, `POST /reload` (rebuild the mirror now), `GET /health`, `GET /stats` (per slot fps, frame and GPU ms
-    p50/p95 from `game.perf`, renderer, memory), `GET /eval?js=...` (read-only diagnostics in the live page, e.g. world stream state) on port 47390 of debian's tailnet IP (127.0.0.1), mesh IP (127.0.0.1) and
-    loopback; never 0.0.0.0. Pages are served on loopback only. Idle pages are frozen (CDP `Page.setWebLifecycleState`) once their
-    world has settled. A job timeout or a hung page relaunches that slot's Chrome; systemd restarts the daemon
-    (`Restart=on-failure`, `MemoryHigh=5G`, `MemoryMax=6G`, `CPUWeight=1000`, `IOWeight=1000`). Logs:
-    `journalctl --user -u ew-render` on debian.
+    `tools/debshot.mjs`), full size (1600x900 unless the spec says) and the spec's settings as given. Shots come back as
+    `NAME.jpg` (JPEG q92, 5-8x fewer bytes than PNG over the slow link); `"format": "png"` (spec or shot) gives `NAME.png`
+    with exact pixels for diff tests, `"webp"` (q95) also works. Each shot is streamed back and written the moment it is
+    captured (`got NAME.jpg (N KB) at T ms`). Exit 0 = shots written,
+    75 = busy (try again in a minute), 1 = failed. Builders always go warm: `--cold` is ignored, there is no cold fallback.
+    Only a `DEBSHOT_LOCK` lane (the publisher's boot gate shooting a release URL from a cold boot) takes the cold path.
+  - Nothing is built on ops-1: the client rsyncs changed files into `debian:~/ewrender/mirror` (one shared ssh master, niced,
+    under `flock mirror.lock`; no per-run copies). The daemon hashes the mirror (path, size, mtime; ~20 ms); a new hash runs
+    esbuild on debian (`tools/ewrender/build.mjs`: the options of `server/build.mjs` minus gzip, sourcemaps and release extras,
+    keep the two in step). If the bundle output is byte-identical to an existing build the new hash points at it, so the page
+    does not reload. A page booted on a build made at or after a job's own sync serves that job, so queued jobs share one reload.
+  - Reloads are cheap on purpose: the Chrome profile (`~/ewrender/profile-0`) persists, so the HTTP cache, the GPU shader cache
+    and the game's IndexedDB caches (`ew-gencache` generated sections, keyed by the worker bundle so a generator change starts
+    fresh; `ew-lod` far tiles) survive reloads and restarts. Saves, settings, mods and the structure library are wiped per boot,
+    as a cold run's fresh profile was. Between jobs the page is reset (UI closed, settings, spawn pose, time, weather).
+    `"fresh": true` or `bootShots` force a reload.
+  - Settle = every column within 4 of the camera is loaded and no mesh waits for upload, hard cap 3 s; far streaming is never
+    waited for. Then `wait` (default 150 ms) and `after` (50 ms); old `"wait": 6000` lines are honoured, so drop them.
+  - Limits (lead 2026-11-29, after our runs overloaded debian): one warm page; Chrome closes after 15 idle minutes and boots on
+    the next request; at most 4 jobs waiting and 1 per caller (`FOREMAN_NAME`, else the spec's directory), beyond that 'busy' at
+    once; no Chrome start when debian has < 2 GB available; unit `MemoryMax=4G`, `Restart=always`, `CPUWeight=1000`, `IOWeight=1000`, `Nice=0`.
+    Cold run dirs `~/ewshot/run-*` older than 30 min are reaped.
+  - **At most 2 headless Chromes on debian in all** (`tools/ewrender/chrome-sem.cjs`, flock permits in `~/.cache/ew-chrome-sem/`,
+    freed when the holder dies). Hooked into `~/ewshot/node_modules/puppeteer-core`'s `launch()`, which every cold run requires,
+    so no client version can bypass it: permit 0 is the daemon's, permit 1 the gate's. Only one daemon can run (`daemon.lock`).
+  - Each shot line prints `settle`, `capture` and `total` ms; a run ends with `warm: N shots in T ms (sync, build, queue, boot, slot)`.
+    The link debian -> ops-1 is slow (2 MB took 49 s over net.mesh and over 120 s over Tailscale on 2026-11-29), so the client
+    prefers the mesh route, images default to JPEG q92 and the NDJSON stream is gzipped.
+  - Service: `POST /shot`, `POST /reload`, `GET /health`, `GET /stats` (fps, frame and GPU ms p50/p95 from `game.perf`, renderer,
+    memory), `GET /eval?js=...` (read-only diagnostics in the live page) on port 47390 of debian's tailnet IP (127.0.0.1),
+    mesh IP (127.0.0.1) and loopback, never 0.0.0.0; pages are served on loopback only. A job timeout or a crashed/hung page
+    relaunches Chrome; systemd restarts the daemon. Logs: `journalctl --user -u ew-render` on debian.
   - Update the service after editing `tools/ewrender/`: `node tools/debshot.mjs --install` (copies it to `debian:~/ewrender`,
-    reinstalls the unit, restarts; in-flight clients wait for it and retry).
+    refreshes the puppeteer hook, reinstalls the unit, restarts; in-flight clients wait for it and retry once).
 - Slow tests live in `test/<name>.slow.mjs`. That means sweeps over many seeds or worlds, soaks, and timing budgets, because
   timing asserts are flaky on a loaded box. A new test goes in `.test.mjs` only if the file stays under ~5 s.
 
