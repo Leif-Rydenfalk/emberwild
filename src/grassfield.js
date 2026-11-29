@@ -52,9 +52,9 @@ export function bladeSheet() {
   };
   // 0..7 grass tufts (bushy, thin, left lean, right lean, short, arched, forked, sparse)
   const tuftSpec = [
-    { n: 10, h: [7, 15], lean: [-4, 4], wide: 0.4, spread: 12 }, { n: 6, h: [8, 16], lean: [-2, 2], wide: 0.1, spread: 8 }, { n: 8, h: [6, 13], lean: [-6, -1], wide: 0.3, spread: 10 },
-    { n: 8, h: [6, 13], lean: [1, 6], wide: 0.3, spread: 10 }, { n: 9, h: [4, 9], lean: [-2, 2], wide: 0.5, spread: 12 }, { n: 7, h: [9, 14], lean: [-7, 7], wide: 0.2, spread: 8 },
-    { n: 7, h: [8, 15], lean: [-3, 3], wide: 0.2, fork: true, spread: 10 }, { n: 5, h: [5, 12], lean: [-3, 3], wide: 0.1, spread: 12 },
+    { n: 12, h: [7, 15], lean: [-4, 4], wide: 0.5, spread: 12 }, { n: 8, h: [8, 16], lean: [-2, 2], wide: 0.25, spread: 8 }, { n: 10, h: [6, 13], lean: [-6, -1], wide: 0.4, spread: 10 },
+    { n: 10, h: [6, 13], lean: [1, 6], wide: 0.4, spread: 10 }, { n: 11, h: [4, 9], lead: 0, lean: [-2, 2], wide: 0.6, spread: 12 }, { n: 9, h: [9, 14], lean: [-7, 7], wide: 0.3, spread: 8 },
+    { n: 9, h: [8, 15], lean: [-3, 3], wide: 0.3, fork: true, spread: 10 }, { n: 7, h: [5, 12], lean: [-3, 3], wide: 0.2, spread: 12 },
   ];
   tuftSpec.forEach((sp, s) => {
     for (let b = 0; b < sp.n; b++) {
@@ -75,7 +75,7 @@ export function bladeSheet() {
   // 10..15 flowers: a stem (tinted) and an untinted head (alpha 254)
   const head = (s, x, y, pat, cols) => pat.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') put(s, x + i - 1, y + (pat.length - 1 - j), cols[ch], 254); }));
   const flowers = [
-    { pat: ['.W.', 'WYW', '.W.'], cols: { W: [245, 245, 235], Y: [250, 205, 60] } },                       // daisy
+    { pat: ['.W.', 'WYW', '.W.'], cols: { W: [222, 222, 205], Y: [235, 190, 60] } },                       // daisy
     { pat: ['RRR', 'RKR', '.R.'], cols: { R: [215, 45, 40], K: [40, 25, 30] } },                            // poppy
     { pat: ['.B.', 'BBB', '.B.'], cols: { B: [70, 110, 225] } },                                             // cornflower
     { pat: ['YYY', 'YYY', '.Y.'], cols: { Y: [250, 215, 50] } },                                             // dandelion
@@ -137,12 +137,12 @@ void main(){
   float pat1 = h21(floor(fine * sFine / 7.0) + 5.1), pat2 = h21(floor(fine * sFine / 5.0) + 9.7);
   float flowerOk = (type == 1.0 || type == 3.0) ? 1.0 : 0.0, tallOk = (type == 2.0 || type == 4.0 || type == 6.0) ? 0.0 : 1.0;
   float spr;
-  if (rank < 0.5 && flowerOk > 0.5 && pat1 > 0.62 && h4 < 0.22) spr = 10.0 + floor(h21(floor(fine * sFine / 7.0) + 2.2) * 5.99);   // one flower kind per patch
+  if (rank < 0.5 && flowerOk > 0.5 && pat1 > 0.62 && h4 < 0.12) spr = 10.0 + floor(h21(floor(fine * sFine / 7.0) + 2.2) * 5.99);   // one flower kind per patch
   else if (rank < 3.5 && tallOk > 0.5 && pat2 > 0.7 && h4 < 0.45) spr = 8.0 + floor(h5 * 1.99);
   else spr = type == 2.0 || type == 6.0 ? (h4 < 0.5 ? 4.0 : 7.0) : floor(h4 * 7.99);
   float isFlower = spr > 9.5 ? 1.0 : 0.0, isTall = (spr > 7.5 && spr < 9.5) ? 1.0 : 0.0;
   float hpx = sprH[int(spr)];
-  float scale = (0.5 + floor(h5 * 4.99) * 0.125) * (isFlower > 0.5 ? 0.85 : 1.0);   // 0.5 .. 1.0 in 1/8 steps: coherent pixel sizes
+  float scale = (0.625 + floor(h5 * 4.99) * 0.125) * (isFlower > 0.5 ? 0.8 : 1.0);   // 0.625 .. 1.125 in 1/8 steps: coherent pixel sizes
   float hgt = hpx / 16.0 * scale * grow, wid = scale;
   // wind: gusts rolling along the wind, flutter by the blade's phase; pushers bend and flatten
   float ph = h3 * 6.2832, w = position.y * position.y;
@@ -220,7 +220,7 @@ void main(){
 
 // tiers: lattices [spacing, chebyshev radius], the field radius, the near density per block, the surface window
 export const TIERS = {
-  full: { rings: [[0.25, 12], [0.5, 28], [1, 56]], R: 56, D0: 9, S: 256 },
+  full: { rings: [[0.25, 12], [0.5, 28], [1, 56]], R: 56, D0: 14, S: 256 },
   some: { rings: [[0.5, 8], [1, 24]], R: 24, D0: 4, S: 128 },
   off: null,
 };
@@ -354,7 +354,7 @@ export class GrassField {
     const pcx = Math.floor(cam.position.x / 16), pcz = Math.floor(cam.position.z / 16), rc = Math.ceil(this.R / 16) + 1;
     const key = pcx + ',' + pcz + ',' + w.dim;
     if (key !== this._key) {
-      this._key = key; this.queue = []; this.qi = 0;
+      this._key = key; this.queue = []; this.qi = 0; this._missing = false; this._retryT = 0;
       for (let dz = -rc; dz <= rc; dz++) for (let dx = -rc; dx <= rc; dx++) this.queue.push([pcx + dx, pcz + dz]);
       this.queue.sort((a, b) => Math.hypot(a[0] - pcx, a[1] - pcz) - Math.hypot(b[0] - pcx, b[1] - pcz));
       // slots in range that still hold another chunk: cleared now (no grass from far away), scanned below
@@ -371,9 +371,11 @@ export class GrassField {
     while (done < per && miss < 8 && this.qi < this.queue.length) {
       const [cx, cz] = this.queue[this.qi++], k = cx + ',' + cz, sk = this.slotKey(cx, cz);
       if (this.owner.get(sk) === k) continue;
-      if (!w.chunks?.get?.(w.key(cx, cz))) { if (this.queue.length < 600) this.queue.push([cx, cz]); miss++; continue; }   // not streamed in yet: retried later
+      if (!w.chunks?.get?.(w.key(cx, cz))) { miss++; this._missing = true; continue; }   // not streamed in yet: the pass restarts below
       if (this.scanColumn(cx, cz, cam.position.y)) { this.owner.set(sk, k); this.stamp.set(k, this.sunGen); changed = true; done++; }
     }
+    // chunks were still streaming in: walk the list again after a moment (nearest first)
+    if (this.qi >= this.queue.length && this._missing) { this._retryT = (this._retryT || 0) + dt; if (this._retryT > 0.5) { this.qi = 0; this._missing = false; this._retryT = 0; } }
     if (done < per) {   // the sun moved since this column's scan: refresh one, nearest first
       for (const [cx, cz] of this.queue) { const k = cx + ',' + cz; if (this.owner.get(this.slotKey(cx, cz)) === k && (this.stamp.get(k) ?? -1) !== this.sunGen) { if (this.scanColumn(cx, cz, cam.position.y)) { this.stamp.set(k, this.sunGen); changed = true; } break; } }
     }

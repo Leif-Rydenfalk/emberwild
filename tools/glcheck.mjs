@@ -1,0 +1,73 @@
+// tools/glcheck.mjs (lighting builder, v0.54): parse Emberwild's GLSL template literals (sky.js, world.js, post.js, rain.js) the way three.js compiles
+// them for WebGL2 (#version 300 es prefix defines), run the preprocessor per define variant, and report syntax
+// errors and undefined identifiers. Usage: node tools/glcheck.mjs [repo root, default .]  (needs devDependency @shaderfrog/glsl-parser)
+import fs from 'fs';
+import path from 'path';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
+const { parser } = require('@shaderfrog/glsl-parser');
+const { preprocess } = require('@shaderfrog/glsl-parser/preprocessor');
+const root = path.resolve(process.argv[2] || '.');
+const sky = await import(path.join(root, 'src/sky.js'));
+const probe = await import(path.join(root, 'src/render/vibrant/probeglsl.js'));
+const ctx = { TONE_GLSL: sky.TONE_GLSL, CLOUD_FIELD: sky.CLOUD_FIELD, EVIL_GLSL: sky.EVIL_GLSL, PROBE_GLSL: probe.PROBE_GLSL, W: { SEA: 64 }, HM: 96, FAR_R: 4200 };
+// template literals: const NAME = `...`;  (non-greedy over backticks; literals here contain no nested backticks)
+function literals(src) {
+  const out = {}, re = /const ([A-Z_0-9]+) = (?:\(\) => )?`([\s\S]*?)`;/g; let m;
+  while ((m = re.exec(src))) out[m[1]] = m[2];
+  return out;
+}
+function fill(tpl, extra = {}) {
+  const c = { ...ctx, ...extra };
+  return tpl.replace(/\\\$\{/g, '${').replace(/\$\{([^}]+)\}/g, (_, e) => { try { return String(new Function(...Object.keys(c), 'return (' + e + ')')(...Object.values(c))); } catch (err) { return '/*UNFILLED ' + e + '*/'; } });
+}
+const BUILTIN_VARS = new Set(['gl_FragColor', 'gl_FragCoord', 'gl_Position', 'gl_PointSize', 'gl_PointCoord', 'gl_FragDepth', 'cameraPosition', 'projectionMatrix', 'modelViewMatrix', 'viewMatrix', 'modelMatrix', 'normalMatrix', 'position', 'normal', 'uv', 'color', 'pc_fragColor']);
+const PRELUDE_F = `precision highp float; precision highp int; precision highp sampler3D;
+uniform mat4 projectionMatrix, modelViewMatrix, viewMatrix, modelMatrix; uniform vec3 cameraPosition;
+out vec4 gl_FragColor; vec4 gl_FragCoord; vec2 gl_PointCoord;
+`;
+const PRELUDE_V = `precision highp float; precision highp int;
+uniform mat4 projectionMatrix, modelViewMatrix, viewMatrix, modelMatrix; uniform mat3 normalMatrix; uniform vec3 cameraPosition;
+in vec3 position, normal, color; in vec2 uv; vec4 gl_Position; float gl_PointSize;
+`;
+const THREE_F = ['#define varying in', '#define texture2D texture', '#define attribute in'].join('\n') + '\n';
+const THREE_V = ['#define attribute in', '#define varying out', '#define texture2D texture'].join('\n') + '\n';
+let bad = 0;
+function check(name, src, stage, defines = {}) {
+  const defs = Object.entries(defines).map(([k, v]) => `#define ${k} ${v}`).join('\n') + '\n';
+  const full = (stage === 'f' ? THREE_F + PRELUDE_F : THREE_V + PRELUDE_V) + defs + src;
+  let pre;
+  try { pre = preprocess(full, { preserve: { version: () => true } }); } catch (e) { bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}] PREPROCESS: ${e.message.split('\n')[0]}`); return; }
+  const warns = [], cw = console.warn; console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    parser.parse(pre, { quiet: false, failOnWarn: false, stage: stage === 'f' ? 'fragment' : 'vertex' });
+  } catch (e) { console.warn = cw; bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}] SYNTAX: ${e.message.split('\n').slice(0, 3).join(' | ')}`); return; }
+  console.warn = cw;
+  // parser quirk: `float a = 1.0, b = a;` reports a as undefined AND duplicate; drop names that get both
+  const dup = new Set(warns.map(w => /duplicate variable declaration: "([^"]+)"/.exec(w)?.[1]).filter(Boolean));
+  const real = warns.filter(w => { const m = /variable( declaration)?: "([^"]+)"/.exec(w); return !(m && (BUILTIN_VARS.has(m[2]) || dup.has(m[2]))); });
+  if (real.length) { bad++; console.log(`[${name} ${stage} ${JSON.stringify(defines)}]`); for (const w of [...new Set(real)]) console.log('   ' + w); }
+  else console.log(`ok  ${name} ${stage} ${JSON.stringify(defines)}`);
+}
+const S = literals(fs.readFileSync(path.join(root, 'src/sky.js'), 'utf8'));
+const skyF = (n, d) => check('sky.' + n, fill(S[n], { SKY_AT: S.SKY_AT, TONE_GLSL: sky.TONE_GLSL }), 'f', d);
+check('sky.SKY_V', fill(S.SKY_V), 'v');
+skyF('SKY_SIMPLE_F'); skyF('SKY_DOME_F'); skyF('CLOUD_F'); skyF('VOL_F');
+check('sky.SKY_F', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f'); check('sky.SKY_F bake', 'varying vec2 vUv;\n' + fill(S.SKY_F), 'f', { BAKE: '' });
+check('sky.CLOUD_V', fill(S.CLOUD_V), 'v'); check('sky.FAR_V', fill(S.FAR_V), 'v'); check('sky.VOL_V', fill(S.VOL_V), 'v');
+check('sky.FAR_F', fill(S.FAR_F_SRC, { SKY_AT: S.SKY_AT }), 'f');
+const R = literals(fs.readFileSync(path.join(root, 'src/rain.js'), 'utf8'));
+check('rain.V', fill(R.V), 'v'); check('rain.F', fill(R.F), 'f');
+const Wd = literals(fs.readFileSync(path.join(root, 'src/world.js'), 'utf8'));
+check('world.VERT', fill(Wd.VERT), 'v'); check('world.VERT LV', fill(Wd.VERT), 'v', { LV: '' });
+for (const d of [{}, { LV: '' }, { LV: '', CLASSIC: '' }, { LV: '', MOBILE: '' }, { LV: '', DEPTHONLY: '' }, { CLASSIC: '' }]) check('world.FRAG', fill(Wd.FRAG), 'f', d);
+{ const G = literals(fs.readFileSync(path.join(root, 'src/grassfield.js'), 'utf8'));   // the GPU grass field (foliage builder)
+  check('grassfield.VERT', fill(G.VERT, { SPRITES: 16, SH: 32 }), 'v'); check('grassfield.FRAG', fill(G.FRAG, { CLOUD_FIELD: sky.CLOUD_FIELD }), 'f'); }
+const P = fs.readFileSync(path.join(root, 'src/post.js'), 'utf8');
+const Pl = literals(P);
+check('post.EXTRACT', fill(Pl.EXTRACT), 'f'); check('post.DOWN', fill(Pl.DOWN), 'f'); check('post.COMBINE', fill(Pl.COMBINE), 'f'); check('post.FSV', fill(Pl.FSV), 'v');
+{ const m = /fragmentShader: `([\s\S]*?)`,\n};/.exec(P); if (m) check('post.GRADE', m[1], 'f'); else console.log('post.GRADE not found'); }
+// self-test: an undefined identifier must be caught
+{ const b0 = bad; check('selftest(must fail)', 'void main(){ gl_FragColor = vec4(nope); }', 'f'); if (bad === b0) { console.log('SELFTEST FAILED: undefined identifier not caught'); process.exit(2); } bad = b0; }
+console.log(bad ? `FAIL ${bad}` : 'ALL OK');
+process.exit(bad ? 1 : 0);

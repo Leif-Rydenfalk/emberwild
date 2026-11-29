@@ -66,7 +66,20 @@ export class Lod {
       lodProj: { value: new THREE.Matrix4() }, lodTime: { value: 0 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
-    const mat = (v, f, side, def = {}) => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0' }, game.mobile ? { MOBILE: '' } : {}, def) });
+    // every uniform the LOD shader sources declare (including blocks pulled in from sky.js: TONE_GLSL, EVIL_GLSL ...)
+    // is bound here: the chunk's object when the world has it, else the sky's, else a typed stand-in. A declared
+    // uniform with no entry throws inside the renderer on every frame (2026-11-29: EVIL_GLSL's evilTex / evilOrg)
+    const BUILT_IN = new Set(['modelMatrix', 'modelViewMatrix', 'projectionMatrix', 'viewMatrix', 'normalMatrix', 'cameraPosition', 'isOrthographic']);
+    const typed = (t) => /sampler/.test(t) ? null : t === 'vec2' ? new THREE.Vector2() : t === 'vec3' ? new THREE.Vector3() : t === 'vec4' ? new THREE.Vector4() : t === 'mat4' ? new THREE.Matrix4() : t === 'mat3' ? new THREE.Matrix3() : 0;
+    const bindDeclared = (src) => {
+      for (const m of src.matchAll(/uniform\s+(?:highp\s+|mediump\s+|lowp\s+)?(\w+)\s+([^;]+);/g)) for (let n of m[2].split(',')) {
+        n = n.trim().split('[')[0].trim();
+        if (!n || BUILT_IN.has(n) || this.uniforms[n]) continue;
+        this.uniforms[n] = wu0[n] || su[n] || { value: typed(m[1]) };
+        if (!wu0[n] && !su[n]) (this.stats.standIn ||= []).push(n);
+      }
+    };
+    const mat = (v, f, side, def = {}) => { bindDeclared(v); bindDeclared(f); return new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: v, fragmentShader: f, side, defines: Object.assign({ FAR_CELL: FAR_STRIDE_CELL + '.0' }, game.mobile ? { MOBILE: '' } : {}, def) }); };
     this.group = new THREE.Group();
     // opaque draw order (renderOrder): sky dome -10, LOD -8, depth clear -7, world 0
     // cubic terrain at every distance (the look Leif asked for): stepped columns; far tiles at half the column count
@@ -85,6 +98,7 @@ export class Lod {
     lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ML * 3), 3).setUsage(THREE.DynamicDrawUsage));
     lg.setAttribute('lv', new THREE.BufferAttribute(new Float32Array(ML), 1).setUsage(THREE.DynamicDrawUsage));
     lg.setDrawRange(0, 0); lg.userData.max = ML;
+    bindDeclared(LIGHT_VERT); bindDeclared(LIGHT_FRAG);
     this.lights = new THREE.Points(lg, new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: LIGHT_VERT, fragmentShader: LIGHT_FRAG,
       blending: THREE.AdditiveBlending, depthWrite: false, transparent: false }));
     this.lights.frustumCulled = false; this.lights.renderOrder = -7.5; this.lights.visible = false; this.group.add(this.lights);
