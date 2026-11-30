@@ -61,18 +61,29 @@ export class AmbientFX {
   add(x, y, z, vx, vy, vz, c, life, size, grav, flags, o) {
     const cam = this.game.camera.position, dx = x - cam.x, dy = y - cam.y, dz = z - cam.z;
     if (dx * dx + dy * dy + dz * dz < MIN_D * MIN_D) return false;
-    if (this.live() >= this.cap()) return false;
+    if ((this._live >= 0 ? this._live : this.live()) >= this.cap()) return false;
     const P = this.game.particles;
-    if (o && P.emit) P.emit({ x, y, z, vx, vy, vz, c, life, size, grav, flags: (flags | 4) >>> 0, ...o });
-    else P.add(x, y, z, vx, vy, vz, c, life, size, null, grav, flags | 4);
+    let i;
+    if (o && P.emit) i = P.emit({ x, y, z, vx, vy, vz, c, life, size, grav, flags: (flags | 4) >>> 0, ...o });
+    else i = P.add(x, y, z, vx, vy, vz, c, life, size, null, grav, flags | 4);
+    if (this._live >= 0 && !(i < 0)) this._live++;   // the pool only appends between its updates (particles.js emit)
     return true;
   }
   live() { const P = this.game.particles, F = P.flag; if (!F) return 0; let n = 0; for (let i = 0; i < P.n; i++) if (F[i] & 4) n++; return n; }
   cap() { return Math.round(AMBIENT_CAP * this.rate()); }
+  // per-frame cost by part into the tick budget's report (sub-entries 'fx.*', performance round 4: ambientfx was ~3 ms a
+  // frame on Leif's M1 with no breakdown): fx.splashes, fx.ambient (the emitters here), fx.creatures (birds, forest life,
+  // butterflies: creatures.js adds fx.birds / fx.forest), fx.diving
   update(dt) {
+    const B = this.game.budget, t0 = performance.now();
+    try { this.update0(dt, B, t0); } finally { this._live = -1; B?.rec('fx.total', performance.now() - t0, true); }
+  }
+  update0(dt, BU, t0) {
     const g = this.game, P = g.particles, w = g.world, p = g.player;
     try { this.splashes.update(dt); } catch (e) { if (!this._splErr) { this._splErr = true; console.error('splashes', e); } }
+    let tq = performance.now(); BU?.rec('fx.splashes', tq - t0, true);
     if (!P || !w || !p || !g.playing || !this.on()) return;
+    this._live = this.live();   // counted once a frame, then kept by add() (it was a scan of the whole pool per add)
     P.nearKill = g.camera.position; P.nearKillD = MIN_D * 0.8;   // ambient particles that drift close to the eye vanish (sky.js)
     const R = this.rate(), rnd = Math.random;
     const W = g.grass?.u; P.wind = W ? { x: W.windDir.value.x, z: W.windDir.value.y, s: W.windStr.value } : null;
@@ -147,7 +158,9 @@ export class AmbientFX {
     }
     this.life(dt, R, n, day, biome, cold);
     this.uncanny(dt, R, n, day);
+    { const t = performance.now(); BU?.rec('fx.ambient', t - tq, true); tq = t; }
     if (!this.game._perfMode) this.game.creatures?.update(dt, { day, biome, cold, R, evil: this.env.evil, magic: this.env.magic });
+    { const t = performance.now(); BU?.rec('fx.creatures', t - tq, true); tq = t; }
     // footsteps: a splash in shallow water only (dust underfoot read as dark squares at the screen edge)
     this.step += Math.hypot(p.vel.x, p.vel.z) * 20 * dt;
     if (p.onGround && this.step > 1.6) {
@@ -156,6 +169,7 @@ export class AmbientFX {
       if (inWater) P.splash?.(px, py + 0.2, pz, Math.ceil(4 * R), 0.06);
     }
     this.diving(dt, R, n);
+    BU?.rec('fx.tail', performance.now() - tq, true);
   }
   // diving and surfacing (water builder): when the head goes under, a splash ring at the surface and a plume of
   // bubbles sinking with you then rising; when it comes up, a smaller splash, drops running down the lens (post.js

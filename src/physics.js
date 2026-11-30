@@ -43,9 +43,12 @@ export function rawReader(world) {
     return sec ? sec.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1;
   };
 }
-// Gathers world-space boxes [x0,y0,z0,x1,y1,z1] overlapping the given aabb.
-function gather(world, bb, out) {
-  out.length = 0;
+// Gathers world-space boxes [x0,y0,z0,x1,y1,z1] overlapping the given aabb into BOX (6 numbers a box, the count is
+// returned). Round 4: one flat buffer instead of a new 6-array per box per move (~80 cells a mob, ~50 mobs a tick: the
+// largest allocation of the entity tick and a third of its time); the same numbers in the same order as before.
+let BOX = new Float64Array(6 * 512);
+function gather(world, bb) {
+  let n = 0;
   const raw = rawReader(world);
   const x0 = Math.floor(bb[0]) - 1, y0 = Math.floor(bb[1]) - 1, z0 = Math.floor(bb[2]) - 1;
   const x1 = Math.floor(bb[3]) + 1, y1 = Math.floor(bb[4]) + 1, z1 = Math.floor(bb[5]) + 1;
@@ -58,18 +61,20 @@ function gather(world, bb, out) {
     const d = b < 0 ? BLOCKS[1] : BLOCKS[b];
     const boxes = d.solid && connectKind(d) ? (collideFor(d, (dx, dy, dz) => world.get(x + dx, y + dy, z + dz)) || collideBoxes(d)) : collideBoxes(d);
     if (!boxes) continue;
-    for (const q of boxes) out.push([x + q[0] / 16, y + q[1] / 16, z + q[2] / 16, x + q[3] / 16, y + q[4] / 16, z + q[5] / 16]);
+    for (const q of boxes) {
+      if ((n + 1) * 6 > BOX.length) { const nb = new Float64Array(BOX.length * 2); nb.set(BOX); BOX = nb; }
+      const o = n * 6; BOX[o] = x + q[0] / 16; BOX[o + 1] = y + q[1] / 16; BOX[o + 2] = z + q[2] / 16; BOX[o + 3] = x + q[3] / 16; BOX[o + 4] = y + q[4] / 16; BOX[o + 5] = z + q[5] / 16; n++;
+    }
   }
-  return out;
+  return n;
 }
-const tmp = [];
 
-function clip(axis, boxes, bb, v) {
-  const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3;
-  for (const q of boxes) {
-    if (q[a1 + 3] <= bb[a1] || q[a1] >= bb[a1 + 3] || q[a2 + 3] <= bb[a2] || q[a2] >= bb[a2 + 3]) continue;
-    if (v > 0 && q[axis] >= bb[axis + 3] - 1e-7) v = Math.min(v, q[axis] - bb[axis + 3]);
-    else if (v < 0 && q[axis + 3] <= bb[axis] + 1e-7) v = Math.max(v, q[axis + 3] - bb[axis]);
+function clip(axis, n, bb, v) {
+  const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3, Q = BOX;
+  for (let i = 0, o = 0; i < n; i++, o += 6) {
+    if (Q[o + a1 + 3] <= bb[a1] || Q[o + a1] >= bb[a1 + 3] || Q[o + a2 + 3] <= bb[a2] || Q[o + a2] >= bb[a2 + 3]) continue;
+    if (v > 0 && Q[o + axis] >= bb[axis + 3] - 1e-7) v = Math.min(v, Q[o + axis] - bb[axis + 3]);
+    else if (v < 0 && Q[o + axis + 3] <= bb[axis] + 1e-7) v = Math.max(v, Q[o + axis + 3] - bb[axis]);
   }
   return v;
 }
@@ -82,7 +87,7 @@ export function move(world, e, dx, dy, dz, stepHeight = 0) {
   const want = [dx, dy, dz];
   const sweep = [Math.min(bb[0], bb[0] + dx), Math.min(bb[1], bb[1] + dy), Math.min(bb[2], bb[2] + dz),
     Math.max(bb[3], bb[3] + dx), Math.max(bb[4], bb[4] + dy) + stepHeight, Math.max(bb[5], bb[5] + dz)];
-  const boxes = gather(world, sweep, tmp);
+  const boxes = gather(world, sweep);   // (the count of boxes in BOX)
   const orig = bb.slice();
   dy = clip(1, boxes, bb, dy); shift(bb, 1, dy);
   dx = clip(0, boxes, bb, dx); shift(bb, 0, dx);
@@ -102,8 +107,8 @@ export function move(world, e, dx, dy, dz, stepHeight = 0) {
 }
 
 export function boxFree(world, x0, y0, z0, x1, y1, z1) {
-  const bs = gather(world, [x0, y0, z0, x1, y1, z1], tmp);
-  for (const q of bs) if (q[3] > x0 && q[0] < x1 && q[4] > y0 && q[1] < y1 && q[5] > z0 && q[2] < z1) return false;
+  const n = gather(world, [x0, y0, z0, x1, y1, z1]), Q = BOX;
+  for (let i = 0, o = 0; i < n; i++, o += 6) if (Q[o + 3] > x0 && Q[o] < x1 && Q[o + 4] > y0 && Q[o + 1] < y1 && Q[o + 5] > z0 && Q[o + 2] < z1) return false;
   return true;
 }
 

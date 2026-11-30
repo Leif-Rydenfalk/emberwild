@@ -291,8 +291,9 @@ export class Entities {
     FX_CTX.game = g;
     // per-type cost (frame-rate builder 2026-11-29): each entity's time goes to tickBy 'ent:<type>' (perf samples, the F3
     // spike log), so a spiking kind of entity shows by name
-    const TB = g.tickBy ||= { n: 0 }; let lastE = null, lastT = performance.now();
-    const charge = (now) => { if (lastE) { const k = 'ent:' + (lastE.type || '?'); TB[k] = (TB[k] || 0) + now - lastT; } };
+    const TB = g.tickBy ||= { n: 0 }; let lastE = null, lastT = performance.now(), thinkMs = 0, moveMs = 0; const tL0 = lastT;
+    const TY = this._tyMs ||= new Map(); TY.clear();
+    const charge = (now) => { if (lastE) { const k = lastE._tbKey ||= 'ent:' + (lastE.type || '?'); TB[k] = (TB[k] || 0) + now - lastT; TY.set(k, (TY.get(k) || 0) + now - lastT); } };   // (the key kept on the mob: no string per mob per tick)
     for (const e of [...this.list]) {
       { const now = performance.now(); charge(now); lastE = e; lastT = now; }
       e.prev.copy(e.pos);
@@ -364,7 +365,7 @@ export class Entities {
       } else if (def.ai === 'boss') this.bossAI(e, dx, dy, dz, dist);
       else if (def.ai === 'triad') this.triadAI(e, dx, dy, dz, dist);
       else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
-      const tMv = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + tMv - tAi;
+      const tMv = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + tMv - tAi; thinkMs += tMv - tAi;
       e.yaw = turnToward(e, yaw0, e.yaw);
       const l = Math.hypot(mx, mz);
       if (!def.fly && def.ai !== 'hopper') {
@@ -404,9 +405,10 @@ export class Entities {
       e.walk0 = e.walk; e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);   // walk0: the animator interpolates the stride between ticks
       e.inW = inW; e.climb = def.climbs && (r.hitX || r.hitZ) && !r.onGround ? 4 : Math.max(0, (e.climb || 0) - 1);
       if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
-      TB['ent.move'] = (TB['ent.move'] || 0) + performance.now() - tMv;
+      { const d = performance.now() - tMv; TB['ent.move'] = (TB['ent.move'] || 0) + d; moveMs += d; }
     }
     charge(performance.now()); lastE = null;
+    g.budget?.rec('ent.think', thinkMs, true); g.budget?.rec('ent.move', moveMs, true); g.budget?.rec('ent.mobs', performance.now() - tL0, true); if (g.budget) for (const [k, v] of TY) g.budget.rec(k, v, true);   // (round 4: the mob loop's parts in the budget report)
     if (PHYS.lodN) { TB['phys.lod'] = (TB['phys.lod'] || 0) + PHYS.lodMs; TB['phys.lodN'] = (TB['phys.lodN'] || 0) + PHYS.lodN; PHYS.lodMs = 0; PHYS.lodN = 0; }   // (the player's moves since the last tick included)
     let tq = performance.now();
     for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }

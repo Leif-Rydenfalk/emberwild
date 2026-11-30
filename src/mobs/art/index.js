@@ -14,7 +14,7 @@ import { atlas } from './atlas.js';
 import * as THREE from '../../../vendor/three.module.js';
 import { animate } from './anim.js';
 import { lookOrder } from './look.js';
-import { warmStep, warmQueued } from './rig.js';
+import { warmStep, warmQueued, ART_T } from './rig.js';
 import { startMobPaint, MP } from '../../mobpaint.js';
 import { system } from '../../registry.js';
 import { stats } from './atlas.js';
@@ -62,7 +62,12 @@ if (!noart) install();
 export const FIRST_LOOKS = ['woolback', 'lowhorn', 'snoutling', 'cluckling', 'dunrunner', 'burrowkit', 'fallow_deer', 'wild_boar', 'songbird', 'barn_owl', 'firefly', 'hearthfolk', 'bellward', 'reaver', 'reaver_captain', 'cleaver', 'warlord', 'wayfarer', 'sworn', 'hollowed_folk', 'crawler', 'bone_archer', 'bloomer', 'duskfox', 'longear', 'craghorn', 'packhorn', 'muleling', 'gloomwolf', 'hollowstag'];
 if (!noart) {
   startMobPaint(lookOrder(SPECIES, FIRST_LOOKS));
-  system({ name: 'mob_art', tick(g) { if (warmQueued()) warmStep(g.budget?.deadline ? g.budget.deadline(1) : performance.now() + 1); } });
+  system({ name: 'mob_art', tick(g) {
+    const T = ART_T, B = g.budget;   // what the blueprints and models cost since the last tick (spawns in other systems included)
+    if (B && T.n + T.inst > 0) { B.rec('mob_art.paint', T.paint, true); B.rec('mob_art.place', T.place, true); B.rec('mob_art.geo', T.geo, true); B.rec('mob_art.models', T.inst, true); }
+    T.paint = T.place = T.geo = T.inst = 0; T.n = 0;
+    if (warmQueued()) warmStep(B?.deadline ? B.deadline(1) : performance.now() + 1);
+  } });
 }
 export { MP as mobPaintStats };
 // instanced drawing of the art mobs (batch.js); ?nobatch draws each mob on its own

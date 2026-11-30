@@ -75,11 +75,12 @@ export function registerSettlement(W, o) {
   const kind = typeof o.kind === 'string' ? (KIND[o.kind] ?? KIND.village) : (o.kind ?? KIND.village);
   if (j >= 0) {
     // the generator knows better where it stands and what it is
+    const px = S.x[j], pz = S.z[j];
     S.x[j] = o.x; S.z[j] = o.z; if (o.y !== undefined) S.y[j] = o.y;
     if (o.kind !== undefined && !(S.flags[j] & FLAG.visited)) S.kind[j] = kind;
     S.flags[j] |= flags; if (o.link) S.link[j] = o.link;
     if (o.state === 'fallen' && !(S.flags[j] & FLAG.visited)) { S.flags[j] |= FLAG.ruined; S.child[j] = S.student[j] = S.adult[j] = S.elder[j] = 0; }
-    rebuildGrid(W);
+    if (!W.G?.move?.(j, px, pz, o.x, o.z)) rebuildGrid(W);   // (moved in place: the grid Grid.of would build)
     return j;
   }
   const r = rngOf(o.seed ?? ((o.x * 73856093) ^ (o.z * 19349663)));

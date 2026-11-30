@@ -86,8 +86,11 @@ export class Creatures {
   update(dt, env) {
     const g = this.game, w = g.world, cam = g.camera.position, rnd = Math.random;
     this.t += dt;
+    let tq = performance.now();
     if (this.birds) this.birds.update(dt, { ...env, rain: g.sky?.localRain ?? (g.sky?.weather?.rain || 0) });
+    { const t = performance.now(); g.budget?.rec('fx.birds', t - tq, true); tq = t; }   // (sub-entries of the frame's ambient work, ambientfx.js)
     if (this.forest) try { this.forest.update(dt, { ...env, rain: g.sky?.localRain ?? (g.sky?.weather?.rain || 0) }); } catch (e) { if (!this._fErr) { this._fErr = true; console.error('forestlife', e); } }
+    { const t = performance.now(); g.budget?.rec('fx.forest', t - tq, true); tq = t; }
     // spawn a little now and then, each kind only where it belongs; few, mostly far
     if ((this.spawnT -= dt) <= 0 && this.list.length < MAX * Math.min(1, env.R)) {
       this.spawnT = 0.5;

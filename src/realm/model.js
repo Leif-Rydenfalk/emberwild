@@ -164,6 +164,17 @@ export class Grid {
     return out;
   }
   static of(S) { const G = new Grid(); for (let i = 0; i < S.n; i++) G.put(i, S.x[i], S.z[i]); return G; }
+  // i moved from (x0, z0) to (x1, z1): the same cells as Grid.of after the move (each cell's list stays ascending), without
+  // rebuilding the whole grid (round 4: a rebuild per registered settlement, world_sim.link up to 58 ms)
+  move(i, x0, z0, x1, z1) {
+    const c = this.cell, k0 = this.key(Math.floor(x0 / c), Math.floor(z0 / c)), k1 = this.key(Math.floor(x1 / c), Math.floor(z1 / c));
+    if (k0 === k1) return true;
+    const a = this.m.get(k0), at = a ? a.indexOf(i) : -1; if (at < 0) return false;
+    a.splice(at, 1); if (!a.length) this.m.delete(k0);
+    let b = this.m.get(k1); if (!b) this.m.set(k1, b = []);
+    let lo = 0, hi = b.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (b[mid] < i) lo = mid + 1; else hi = mid; }
+    b.splice(lo, 0, i); return true;
+  }
 }
 export function nearest(S, G, x, z, r = 4000, filter = null) {
   let best = -1, bd = r * r;

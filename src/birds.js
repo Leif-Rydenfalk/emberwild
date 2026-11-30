@@ -303,16 +303,17 @@ export class Birds {
     const g = this.game, w = g.world, cam = g.camera.position, G = this.gpu;
     const tg = performance.now(); G.heightTick(cam, (x, z) => this.colH(x, z)); this.stats.gridMs = (this.stats.gridMs || 0) * 0.95 + (performance.now() - tg) * 0.05;
     const tsp = performance.now(); if ((this.spawnT -= dt) <= 0) { this.spawnT = 2; if (G.ground(cam.x, cam.z) != null) this.spawnTick(env, cam); } this.stats.spawnMs = (this.stats.spawnMs || 0) * 0.95 + (performance.now() - tsp) * 0.05;
-    G.step(dt, cam, env.rain || 0);
+    const tst = performance.now(); G.step(dt, cam, env.rain || 0);
     const cm = g.camera, H = g.renderer?.domElement?.height || 900;
     this.u.pxK.value = 2 * Math.tan((cm.fov || 70) * Math.PI / 360) / H;
     const ff = w.uniforms.fogFar?.value || 128; this.u.fadeA.value = Math.max(140, ff * 1.3); this.u.fadeB.value = this.u.fadeA.value + 90; G.uDraw.cullD.value = this.u.fadeB.value;
-    this.flocks = G.summaries();
+    const tsu = performance.now(); this.flocks = G.summaries();
     for (const f of this.flocks) { const L = lightRGBAt(w, f[4], f[5], f[6], this._lc); G.lit[f[0]].set(L[0], L[1], L[2]); }
     this.stats.n = G.birds(); this.stats.flocks = this.flocks.length; this.stats.workerMs = 0;
     const tt = g.time ?? 6000, ts = performance.now();
     try { this.sounds.tick(g, this.flocks, { dawn: tt > 22600 || tt < 1800, rain: (env.rain || 0) > 0.3, biome: env.biome }); } catch (e) { /* audio not ready */ }
     this.stats.soundMs = (this.stats.soundMs || 0) * 0.95 + (performance.now() - ts) * 0.05;
+    { const B = g.budget, te = performance.now(); if (B) { B.rec('fx.birds.grid', tsp - tg, true); B.rec('fx.birds.spawn', tst - tsp, true); B.rec('fx.birds.step', tsu - tst, true); B.rec('fx.birds.flocks', ts - tsu, true); B.rec('fx.birds.sound', te - ts, true); } }   // (round 4: the parts of fx.birds)
     this.stats.mainMs = this.stats.mainMs * 0.95 + (performance.now() - t0) * 0.05;
   }
   update(dt, env) {

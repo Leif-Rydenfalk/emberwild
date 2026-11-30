@@ -710,7 +710,11 @@ class Game {
     const t0 = performance.now(); let n = 0;
     for (const [k, fn] of q) {
       q.delete(k); n++;
+      const t1 = performance.now();
       try { fn(this); } catch (e) { console.error(e); }
+      // each task's time into the budget report by its key's family (idle.audio-ir, idle.realm-seat ...; round 4: 126-214 ms
+      // 'idle' frames on debian had no name)
+      this.budget?.rec('idle.' + (typeof k === 'string' ? k.replace(/[:-][^:-]*\d[^:-]*$/, '').replace(/:.*$/, '') : 'anon'), performance.now() - t1, true);
       if (performance.now() - t0 >= ms) break;
     }
     if (q.size && !this._idleCb && typeof requestIdleCallback === 'function') this._idleCb = requestIdleCallback((d) => { this._idleCb = null; this.drainIdle(Math.max(1, d.timeRemaining() - 1)); });

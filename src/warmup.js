@@ -63,6 +63,10 @@ export function warmShaders(game) {
       n += renderer.compile(warm, camera, scene).size || 0;   // the real scene's lights and fog
       n += renderer.compile(scene, camera).size || 0;          // and whatever is already in it
     }
+    // round 10: the far pass draws its own scene (lod.js farScene: no fog, no lights of the main scene) into farRT; three keys a
+    // program by the scene's fog and lights too, so far materials compiled against the main scene compiled again when first drawn
+    // there (QA flights: 'EW_SOLID LV' / 'FADE LV', ~370 ms mid-play)
+    if (game.lod?.farScene && game.lod?.farRT) { renderer.setRenderTarget(game.lod.farRT); n += renderer.compile(warm, camera, game.lod.farScene).size || 0; }
   } catch (e) { console.warn('EW-warmup', e); }
   finally { renderer.setRenderTarget(prev); }
   // kept alive on purpose: three frees a program when its last material is disposed, and the real ones come later

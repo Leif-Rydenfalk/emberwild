@@ -40,13 +40,23 @@ export class FarDraw {
         const defines = Object.assign({}, src.defines); if (!this.lod.farTiles) delete defines.LV; delete defines.DEPTHONLY;   // LV kept: tile-encoded faces (farmesh.js), vertex-lit (vSh > 0 skips the volume)
         if (fade) { delete defines.EW_SOLID; defines.FADE = ''; }
         if (under) defines.FAR_UNDER_SURF = '';
-        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 } }),
+        // round 10: pxNear 1e9 (alpha 1). The chunk shader writes alpha 0 beyond pxNear (64 blocks: the main pass's pixel-art mask,
+        // post.js pxArt); in the far pass alpha 0 marks 'no far content' (lod.js renderFar clears to alpha 0 and the composite
+        // keys on it), so every ring patch and far site beyond 64 blocks (all of them) composited as empty over its own depth:
+        // the near-white sheets where the ring stood (the sky / haze colour), the white sea stacks, castles lost in the haze.
+        // The far pass has its own pixel-art filter (lod.js renderFar).
+        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 } }),
           vertexShader: vs, fragmentShader: fs, defines, side: src.side, transparent: src.transparent, depthWrite: src.depthWrite });
         if (src === W.mats.water) {
           // the ring's water (farmesh.js): the same screen copy as the chunk water (World.grabScene, once a frame), its
           // floor's depth decoded with the LOD projection (near 2) that drew it
+          // round 10: no screen copy here. The far pass draws into its own target (lod.js farRT), so World.grabScene (only the
+          // composer's targets) set the shared sceneOn to 0 for the frame when the far pass ran first (the chunk water lost its
+          // copy) and, when it ran after, the ring water composed its floor from the main scene's copy and depth at other pixels:
+          // the ring's seas, lakes and sea stacks drawn near-white (debian, 30+ patches). Its own sceneOn = 0: the ring water blends
           m.uniforms.sceneZ = { value: new THREE.Vector2() };
-          m.onBeforeRender = (r) => { try { W.grabScene(r); } catch { /* copy off: the water blends */ } const e = L.lodProj.value.elements; m.uniforms.sceneZ.value.set(e[10], e[14]); };
+          m.uniforms.sceneOn = { value: 0 };
+          m.onBeforeRender = () => { const e = L.lodProj.value.elements; m.uniforms.sceneZ.value.set(e[10], e[14]); };
         }
         if (fade) { m.polygonOffset = true; m.polygonOffsetFactor = -1; m.polygonOffsetUnits = -4; }
         return m;

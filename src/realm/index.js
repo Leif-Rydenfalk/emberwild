@@ -94,17 +94,20 @@ function kindOfFolk(s) {
   if (k === 'town') return KIND.town; if (k === 'ruin') return KIND.village;
   return s.folk?.length > 6 ? KIND.village : KIND.hamlet;
 }
-export function linkFolk(g) {
+// deadline (performance.now() ms): new settlements are registered while it lasts (always one), the rest on the next
+// tick (R.linkMore; round 4: a flight past many villages registered them all in one tick, world_sim.link 58 ms)
+export function linkFolk(g, deadline = Infinity) {
   const W = R.W, all = g.folk?.state?.settlements; if (!W || !all) return 0;
-  let n = 0;
+  let n = 0; R.linkMore = false;
   for (const s of Object.values(all)) {
     if (!s) continue;
     if (R.links.has(String(s.id))) {
       // a ruin the villagers woke (or a village emptied) is the same place in the model
-      const i = R.links.get(String(s.id)), alive = (s.folk || []).filter(v => v.alive).length;
-      if (W.S.flags[i] & FLAG.ruined && alive >= 2 && !s.dormant) { W.S.flags[i] &= ~FLAG.ruined; W.S.adult[i] += alive * 4; W.S.child[i] += alive; W.S.food[i] += alive * 30; W.S.houses[i] = Math.max(W.S.houses[i], alive); }
+      const i = R.links.get(String(s.id));
+      if (W.S.flags[i] & FLAG.ruined && !s.dormant) { let alive = 0; for (const v of s.folk || []) if (v.alive) alive++; if (alive >= 2) { W.S.flags[i] &= ~FLAG.ruined; W.S.adult[i] += alive * 4; W.S.child[i] += alive; W.S.food[i] += alive * 30; W.S.houses[i] = Math.max(W.S.houses[i], alive); } }
       continue;
     }
+    if (n > 0 && performance.now() > deadline) { R.linkMore = true; continue; }
     const b = bellOf(s); if (!b) continue;
     const i = registerSettlement(W, { x: b.x, z: b.z, y: b.y, kind: s.vx ? kindOfFolk(s) : undefined, link: String(s.id), real: true, snap: 300, pop: (s.folk?.length || 3) * 6 });
     W.S.flags[i] |= FLAG.visited; R.links.set(String(s.id), i); n++;
@@ -231,7 +234,8 @@ export const realmSystem = system({
   tick(g) {
     if (!g.player || !g.gen || (g.world && g.world.dim !== 0 && !R.W)) return;
     R.game = g;
-    const W = ensure(g); if (!W) return;
+    let tq = performance.now(); const lap = (k) => { const t = performance.now(); g.budget?.rec?.('world_sim.' + k, t - tq, true); tq = t; };   // the parts in the budget report (round 4)
+    const W = ensure(g); lap('ensure'); if (!W) return;
     if (!g.realm) g.realm = realmApi(g);
     listen(g);
     const t = g.ticks | 0;
@@ -244,14 +248,15 @@ export const realmSystem = system({
     // once was a 40-220 ms world_sim tick); one hour is ~5 phases, so six hours take ~1.5 s
     if (behind >= 1 || R.phase > 0) {
       const ctx = R.phase === 0 ? makeCtx(g) : R.ctx;
-      if (worldPhase(W, ctx, R.phase++)) { R.phase = 0; onHour(g); }
+      if (worldPhase(W, ctx, R.phase++)) { R.phase = 0; lap('phase'); onHour(g); lap('onHour'); }
     }
-    if (t % REALM_LIVE.linkEvery === 0) linkFolk(g);
+    lap('phase');
+    if (t % REALM_LIVE.linkEvery === 0 || R.linkMore) { linkFolk(g, g.budget?.deadline ? g.budget.deadline(1) : Infinity); lap('link'); }
     if (t % REALM_LIVE.refineEvery === 0 && g.player.pos) { const x = g.player.pos.x, z = g.player.pos.z; if (g.idle) g.idle(() => refineNear(g, x, z, 1), 'realm-refine'); else refineNear(g, x, z, 1); }   // (a landmark cell costs ~10 ms: idle time)
-    if (t % 20 === 0) tickStanding(g, t);
-    tickHome(g, W, t);
-    if (t - R.lastPledge >= REALM_LIVE.pledgeEvery) { R.lastPledge = t; daily(g); }
-    emitRealm('tick', g);
+    if (t % 20 === 0) { tickStanding(g, t); lap('standing'); }
+    tickHome(g, W, t); lap('home');
+    if (t - R.lastPledge >= REALM_LIVE.pledgeEvery) { R.lastPledge = t; daily(g); lap('daily'); }
+    emitRealm('tick', g); lap('emit');
   },
   // the world is saved every SAVE_EVERY ticks at most (the game saves every 30 s; a few hundred KB each time would
   // be wasted): between, the last snapshot is handed back

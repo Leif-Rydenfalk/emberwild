@@ -15,6 +15,8 @@ import { paintLook } from './look.js';
 import { takeLook, hasLook, lookPending } from '../../mobpaint.js';
 
 const BP = new Map();
+// the blueprints' cost since the last read (the 'mob_art' system puts it in the tick budget report: mob_art.paint / .place / .geo)
+export const ART_T = { paint: 0, place: 0, geo: 0, n: 0, painted: 0, inst: 0 };
 const S = 1 / 16;
 // uv of one box face corner from its position (see the net layout in paint.js)
 function faceST(f, x, y, z, w, h, d) {
@@ -82,11 +84,12 @@ export function blueprint(sp, v, outfit = '', noFlush = false) {   // noFlush: w
   let bp = BP.get(key);
   if (bp) return bp;
   // the nets painted by the mob paint worker when it has them (src/mobpaint.js), else painted here (the same painter)
-  const { L, parts, nets } = paintLook(sp, v, outfit, takeLook(key));
-  const geo = {}, vis = {};
+  const t0 = performance.now(), pre = takeLook(key), { L, parts, nets } = paintLook(sp, v, outfit, pre);
+  const geo = {}, vis = {}, t1 = performance.now();
   // one sheet per look, laid out the same for every look of the species: the batcher (batch.js) then draws every
   // look of a part with one geometry and a per-instance uv offset (the distance between the sheets)
-  const lay = sheetLayout(sp, nets), origin = lay ? place(sheetOf(lay, nets)) : null;
+  const lay = sheetLayout(sp, nets), origin = lay ? place(sheetOf(lay, nets)) : null, t2 = performance.now();
+  ART_T.paint += t1 - t0; ART_T.place += t2 - t1; ART_T.n++; if (!pre) ART_T.painted++;
   for (let i = 0; i < nets.length; i++) {
     const [P, net] = nets[i];
     let at = origin ? { x: origin.x + lay.pos[i][0], y: origin.y + lay.pos[i][1] } : lay ? null : place(net);
@@ -94,6 +97,7 @@ export function blueprint(sp, v, outfit = '', noFlush = false) {   // noFlush: w
     geo[P.n] = boxGeo(P.box[0], P.box[1], P.box[2], net, at, 2048);
     vis[P.n] = P.show ? !!P.show(L) : !P.hidden;
   }
+  ART_T.geo += performance.now() - t2;
   if (!noFlush) flush();
   bp = { key, L, parts, geo, vis, v, outfit, origin, layKey: lay?.key };
   BP.set(key, bp);
@@ -130,6 +134,7 @@ export function warmStep(deadline = Infinity) {
 
 const ROLE_LIST = { leg: 'legs', arm: 'arms', wing: 'wings', tail: 'tails', ear: 'ears', fin: 'fins', tent: 'tents', gill: 'gills', wool: 'wool', jaw: 'jaws', head2: 'heads' };
 export function instance(sp, seed = 0, outfit = '') {
+  const tI = performance.now();
   blueprint(sp, 0, sp.outfits ? sp.outfits[0] : '');   // the species' sheet layout comes from variant 0 (as warm() did)
   const bp = blueprint(sp, variantOf(sp, seed), outfit || (sp.outfits ? sp.outfits[0] : ''));
   queueWarm(sp); flush();
@@ -175,5 +180,6 @@ export function instance(sp, seed = 0, outfit = '') {
     m.skin = seed2; m.outfit = b2.outfit; m.v = b2.v; m.L = b2.L; m.uvOff = uvOff(b2);
   };
   sp.post?.(m, bp.L);
+  ART_T.inst += performance.now() - tI;
   return m;
 }

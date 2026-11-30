@@ -20,6 +20,8 @@
 //      their sum kept under -31 dBFS so a step is always 8+ dB over it (test/water.test.mjs, test/mix.test.mjs).
 // Pure parts (gainOf, lpOf, hillOcclusion, channelOf, sources) are tested on a fake generator.
 import { loopBuffer } from './loopjobs.js';
+import { sites } from '../sitescan.js';
+const WAIT = [];   // a spring tile the sites worker is answering
 const R = Math.random, clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
 export const STEP = 16, REACH = 480, BUDGET = 24, SEA = 120;
 // per kind: base level (bed units, as ambience.js beds), reach (blocks), law (line 0.5 / point 1), source brightness,
@@ -117,11 +119,15 @@ export class WaterMap {
       let best = null, bd = 1e9;
       for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) { const k = (tx + dx) * 65536 + (tz + dz); if (ft.has(k)) continue; const dd = dx * dx + dz * dz; if (dd < bd) { bd = dd; best = [tx + dx, tz + dz, k]; } }
       if (!best) break;
-      let list = []; try { list = gen.waterfallsNear(best[0] * T, best[1] * T, best[0] * T + T - 1, best[1] * T + T - 1) || []; } catch {}
-      ft.set(best[2], list.filter(f => f.x >= best[0] * T && f.x < best[0] * T + T && f.z >= best[1] * T && f.z < best[1] * T + T));
+      const keep = (list) => (list || []).filter(f => f.x >= best[0] * T && f.x < best[0] * T + T && f.z >= best[1] * T && f.z < best[1] * T + T), args = [best[0] * T, best[1] * T, best[0] * T + T - 1, best[1] * T + T - 1], k = best[2];
+      // a cold tile is the generator's spring plan (the 132 ms audio.amb.water tick at a start on debian): the sites worker
+      // answers it (round 4); the tile is empty until then. Without a worker it is asked here as before
+      if (this.game && sites.call(this.game, 'waterfallsNear', args, (list) => { if (ft.get(k) === WAIT) { if (list) { ft.set(k, keep(list)); this.falls = [].concat(...[...ft.values()].filter(v => v !== WAIT)); } else ft.delete(k); } })) { ft.set(k, WAIT); continue; }
+      let list = []; try { list = gen.waterfallsNear(...args) || []; } catch {}
+      ft.set(k, keep(list));
     }
     for (const [k, l] of ft) { const kx = Math.round(k / 65536), kz = k - kx * 65536; if (Math.abs(kx - tx) > r + 1 || Math.abs(kz - tz) > r + 1) ft.delete(k); }
-    this.falls = [].concat(...ft.values());
+    this.falls = [].concat(...[...ft.values()].filter(v => v !== WAIT));
   }
   // a cell came or went: the shore counts of the wet cells within 2 are stale (lists() recounts only those)
   touch(gx, gz) { for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const n = this.cells.get(this.key(gx + dx, gz + dz)); if (n && n.k >= 2) n.nb = (n.nb | 0) + 1; } }
@@ -225,7 +231,7 @@ export class WaterScape {
     const e = this.amb.env, gen = game.gen;
     if (e.dim !== 0 || !gen?.col) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
-    this.map.plan(e.x, e.z); const n = this.map.fill(gen, BUDGET); if (n < BUDGET / 2 || (this.amb.ticks & 7) === 0) this.map.updateFalls(gen, e.x, e.z);
+    this.map.game = game; this.map.plan(e.x, e.z); const n = this.map.fill(gen, BUDGET); if (n < BUDGET / 2 || (this.amb.ticks & 7) === 0) this.map.updateFalls(gen, e.x, e.z);
     this.stats.ms = (typeof performance !== 'undefined' ? performance.now() : 0) - t0;
     this.babble(dt);
   }

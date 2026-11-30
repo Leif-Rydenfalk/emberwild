@@ -4,7 +4,7 @@
 import { BLOCKS, BY_NAME as B } from '../../blocks.js';
 import { system, AI } from '../../registry.js';
 import { MOBS } from '../../entities.js';
-import { SPAWNS, pickSpawn, spotContext, addSpawn } from '../../spawns.js';
+import { SPAWNS, pickSpawn, spotContext, spotLight, spotPlace, addSpawn } from '../../spawns.js';
 import * as BAL from '../../balance.js';
 import { sites } from '../../sitescan.js';
 import { lootFinish } from '../../structures.js';
@@ -19,21 +19,25 @@ function surface(g, x, z) {
   return { y: t, solid: true, cave: false, ground: BLOCKS[b]?.name };
 }
 function keep(g, e, key) { e.chunkKey = key; e.onDespawn = x => { if (x.tamed || x.persist || x.tag) return; const a = STASH.get(key) || []; a.push({ type: x.type, x: x.pos.x, y: x.pos.y, z: x.pos.z, health: x.health, age: x.age }); STASH.set(key, a); }; }
-export function populate(g, cx, cz, rand = Math.random) {
+// kinds: the structure kind of each of the chunk's columns, from the sites worker (else structureAt here: a cold one plans
+// a castle, populate.ctx up to 313 ms in one tick on debian); rolled: the first chance roll was already made and passed
+export function populate(g, cx, cz, rand = Math.random, kinds = null, rolled = false) {
   const w = g.world, dim = w.dim, key = ck(dim, cx, cz);
   if (dim !== 0 || POP.has(key)) return 0;
   POP.add(key);
   const table = SPAWNS.overworld?.creature; if (!table) return 0;
   let made = 0;
-  for (let k = 0; k < BAL.CHUNK_SPAWN.tries && rand() < BAL.CHUNK_SPAWN.chance; k++) {
-    const x0 = cx * 16 + Math.floor(rand() * 16), z0 = cz * 16 + Math.floor(rand() * 16), spot = surface(g, x0, z0); if (!spot) continue;
-    const ctx = spotContext(g, x0, z0, spot); ctx.cat = 'creature'; ctx.dark = false; ctx.night = false;
-    const pick = pickSpawn(table, ctx, rand); if (!pick) continue;
+  // the parts into the budget report (round 4: a 1091 ms parity_populate tick on debian had no breakdown)
+  const BG = g.budget; let tq = performance.now(); const lap = BG ? (k) => { const t = performance.now(); BG.rec('populate.' + k, t - tq, true); tq = t; } : () => {};
+  for (let k = 0; k < BAL.CHUNK_SPAWN.tries && ((k === 0 && rolled) || rand() < BAL.CHUNK_SPAWN.chance); k++) {
+    const x0 = cx * 16 + Math.floor(rand() * 16), z0 = cz * 16 + Math.floor(rand() * 16), spot = surface(g, x0, z0); if (!spot) { lap('spot'); continue; }
+    const ctx = kinds ? spotPlace(g, x0, z0, spotLight(g, x0, z0, spot), kinds[(x0 & 15) + ((z0 & 15) << 4)] ?? null) : spotContext(g, x0, z0, spot); ctx.cat = 'creature'; ctx.dark = false; ctx.night = false;
+    const pick = pickSpawn(table, ctx, rand); lap('ctx'); if (!pick) continue;
     for (let n = 0; n < Math.max(pick.n, pick.entry?.n?.[1] ?? 1); n++) {
-      const x = cx * 16 + Math.floor(rand() * 16), z = cz * 16 + Math.floor(rand() * 16), sp = surface(g, x, z); if (!sp) continue;
+      const x = cx * 16 + Math.floor(rand() * 16), z = cz * 16 + Math.floor(rand() * 16), sp = surface(g, x, z); lap('spot'); if (!sp) continue;
       if (pick.entry?.ground && !pick.entry.ground.includes(sp.ground)) continue;
-      const e = g.entities.spawn(pick.type, x + 0.5, sp.y + 1, z + 0.5); if (!e) continue;
-      e.def.onSpawn?.(g.entities, e, ctx); keep(g, e, key); made++;
+      const e = g.entities.spawn(pick.type, x + 0.5, sp.y + 1, z + 0.5); lap('spawn'); if (!e) continue;
+      e.def.onSpawn?.(g.entities, e, ctx); keep(g, e, key); made++; lap('onSpawn');
     }
   }
   return made;
@@ -71,15 +75,24 @@ system({
     }
     // one chunk's animals a tick, a second only while the tick's shared budget allows (src/budget.js): two chunks of
     // spawns (models, spot context) in one tick were up to 115 ms (performance owner 2026-11-29)
+    // round 4: the first chance roll is made here; the one chunk in ten that passes asks the sites worker for its columns'
+    // structure kinds and is populated when they come back (no structureAt here); without a worker, as before
     if (pendingPop.length && g.player && !g.player.frozen) {
       const dl = g.budget?.deadline ? g.budget.deadline(1) : Infinity;
-      for (let k = 0; k < 2 && pendingPop.length && (k === 0 || performance.now() < dl); k++) { const [cx, cz] = pendingPop.shift(); populate(g, cx, cz); }
+      for (let k = 0; k < 2 && pendingPop.length && (k === 0 || performance.now() < dl); k++) {
+        const [cx, cz] = pendingPop.shift(), key = ck(g.world.dim, cx, cz);
+        if (g.world.dim !== 0 || POP.has(key)) continue;
+        if (Math.random() >= BAL.CHUNK_SPAWN.chance) { POP.add(key); continue; }   // the roll failed: nothing comes with this chunk
+        const dim = g.world.dim;
+        if (!sites.kinds(g, cx, cz, (kinds) => { if (g.world.dim === dim) readyPop.push([cx, cz, kinds]); })) populate(g, cx, cz, Math.random, null, true);
+      }
     }
+    if (readyPop.length && g.player && !g.player.frozen) { const [cx, cz, kinds] = readyPop.shift(); populate(g, cx, cz, Math.random, kinds, true); }
   },
   save() { return { pop: [...POP], stash: [...STASH] }; },
-  load(o) { POP.clear(); STASH.clear(); for (const k of o?.pop || []) POP.add(k); for (const [k, v] of o?.stash || []) STASH.set(k, v); pendingPop.length = 0; },
+  load(o) { POP.clear(); STASH.clear(); for (const k of o?.pop || []) POP.add(k); for (const [k, v] of o?.stash || []) STASH.set(k, v); pendingPop.length = 0; readyPop.length = 0; },
 });
-const pendingPop = [];
+const pendingPop = [], readyPop = [];
 
 // ---------------------------------------------------------------- structure markers (src/structgen plan.mark): once per marker
 // { t: 'cart', cart: 'mine_cart' | 'chest_cart', table } on mine rails -> a cart vehicle (chest carts filled from the loot table)

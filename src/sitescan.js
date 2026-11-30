@@ -8,6 +8,7 @@
 //   filter: { kinds: [...names] } or { re: [RegExp, ...] } on s.kind || s.type
 // Pure parts (match, plainSite, tiles) are tested in test/sitescan.test.mjs.
 import { system } from './registry.js';
+let warmNodes = null;   // plan3d/index.js, loaded with the first nodes request (kept out of this module's static imports)
 export const SUB = 128, MS = 1.5, WARM_R = 224, WARM_MOVE = 64, WARM_CAP = 140000;
 export function match(s, f) {
   const k = String(s?.kind || s?.type || '');
@@ -41,7 +42,7 @@ export class SiteScan {
     if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; return false; }
     try {
       this.w = new Worker(new URL('./sitesworker.js', import.meta.url), { type: 'module' });
-      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries, m.rec); } };
+      this.w.onmessage = (e) => { const m = e.data, f = this.wait.get(m.id); if (f) { this.wait.delete(m.id); f(m.sites, m.entries, m.rec, m.reach); } };
       this.w.onerror = (e) => { console.warn('[sitescan] worker failed; scans run here in slices', e?.message || ''); this.w = null; this.dead = true; const fs = [...this.wait.values()]; this.wait.clear(); for (const f of fs) f(null); };
     } catch { this.w = null; this.dead = true; }
     return !!this.w;
@@ -75,8 +76,9 @@ export class SiteScan {
     if (this.warmBusy || !this.start()) return false;
     const st = game.gen?.st; if (!st?.sites) return false;
     const id = this.seq++; this.warmBusy = true;
-    this.wait.set(id, (list, entries) => {
+    this.wait.set(id, (list, entries, rec, reach) => {
       this.warmBusy = false; if (!entries || game.gen?.st !== st) return;
+      if (reach?.length) { const RC = st._reachC || (st._reachC = new Map()); for (const [k, r] of reach) if (!RC.has(k)) RC.set(k, r); if (RC.size > 60000) for (const k of [...RC.keys()].slice(0, RC.size - 60000)) RC.delete(k); this.stats.reach = (this.stats.reach || 0) + reach.length; }   // the worker measured these structures' reach (round 4)
       const M = st.sites; if (M.size > WARM_CAP) return;
       const same = new Map();
       for (const [k, v] of entries) { const mine = M.get(k); if (v && mine) same.set(v, mine); }
@@ -111,6 +113,38 @@ export class SiteScan {
     catch { this.wait.delete(id); return false; }
     return true;
   }
+  // a whitelisted generator query (sitesworker.js call) answered in the worker: done(result | null); false without a worker
+  call(game, name, args, done) {
+    if (!this.start()) return false;
+    const id = this.seq++; this.stats.calls = (this.stats.calls || 0) + 1;
+    this.wait.set(id, (list, entries, rec) => { try { done(rec ?? null); } catch (e) { console.error('sitescan call', e); } });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, call: name, args, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null }); }
+    catch { this.wait.delete(id); return false; }
+    return true;
+  }
+  // the underworld nodes round (x, y, z) from the worker into this thread's plan3d cache (sitesNear, villagers' towns
+  // below, the underworld's residents read them); one request at a time
+  nodes(game, x, y, z, r = 160) {
+    if (this.nodesBusy || !this.start() || !game.gen) return false;
+    const id = this.seq++, gen = game.gen; this.nodesBusy = true;
+    if (!warmNodes) import('./plan3d/index.js').then((m) => { warmNodes = m.warmNodes; }).catch(() => {});
+    this.wait.set(id, (list, entries, rec) => { this.nodesBusy = false; if (rec && game.gen === gen && warmNodes) this.stats.nodes = (this.stats.nodes || 0) + warmNodes(gen, rec); });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, nodes: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, x, y, z, r }); }
+    catch { this.wait.delete(id); this.nodesBusy = false; return false; }
+    return true;
+  }
+  // the structure kinds of a chunk's columns (sitesworker.js kinds): done(Array(256) | null); false without a worker
+  kinds(game, cx, cz, done) {
+    if (!this.start()) return false;
+    const id = this.seq++; this.stats.kinds = (this.stats.kinds || 0) + 1;
+    this.wait.set(id, (list, entries, rec) => { try { done(Array.isArray(rec) ? rec : null); } catch (e) { console.error('sitescan kinds', e); } });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, kinds: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, cx, cz }); }
+    catch { this.wait.delete(id); return false; }
+    return true;
+  }
   local(game, dim, x0, z0, x1, z1, filter) { return { game, dim, filter, t: tiles(x0, z0, x1, z1), i: 0, got: new Map() }; }
   // run the local (no worker) scans for up to ms; call every tick
   step(ms = MS) {
@@ -133,12 +167,13 @@ export class SiteScan {
 // one for the game (far calls, callers, empires share the worker)
 export const sites = new SiteScan();
 // the warm-up as a system: the overworld round the place you will be in ~3 s, again after every WARM_MOVE blocks
-let warmAt = null;
+let warmAt = null, nodesAt = null;
 export const siteWarm = system({
   name: 'sitewarm',
   tick(g) {
     const p = g.player?.pos; if (!p || (g.world?.dim | 0) !== 0 || (g.ticks | 0) % 10 !== 0 || typeof window === 'undefined') return;
     const v = g.player.vel || { x: 0, z: 0 }, x = p.x + (v.x || 0) * 60, z = p.z + (v.z || 0) * 60;   // vel is blocks per tick
+    if (!(nodesAt && nodesAt.g === g && Math.hypot(x - nodesAt.x, z - nodesAt.z) < WARM_MOVE && Math.abs(p.y - nodesAt.y) < 32) && sites.nodes(g, x, p.y, z)) nodesAt = { g, x, z, y: p.y };   // (round 4)
     if (warmAt && warmAt.g === g && Math.hypot(x - warmAt.x, z - warmAt.z) < WARM_MOVE) return;
     if (sites.warm(g, x, z)) warmAt = { g, x, z };
   },

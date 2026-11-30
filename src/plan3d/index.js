@@ -302,6 +302,14 @@ export function sitesNear(g, x, y, z, r = 256) {
   }
   return out;
 }
+// the nodes sitesNear(x, y, z, r) reads, as [key, node | null] (round 4: the sites worker makes them, warmNodes puts them in
+// this thread's cache: a cold node is the generator's ground, caves and structure cells, 272 ms in one villagers tick)
+export function nodesFor(g, x, y, z, r = 256) {
+  const out = [];
+  for (let gx = Math.floor((x - r) / CX); gx <= Math.floor((x + r) / CX); gx++) for (let gz = Math.floor((z - r) / CX); gz <= Math.floor((z + r) / CX); gz++) for (let gy = Math.floor((y - CY) / CY); gy <= Math.floor((y + CY) / CY); gy++) out.push([k3(gx, gy, gz), nodeAt(g, gx, gy, gz)]);
+  return out;
+}
+export function warmNodes(g, list) { const C = cacheOf(g); let n = 0; for (const [k, v] of list || []) if (!C.nodes.has(k)) { lru(C.nodes, k, v, 20000); n++; } return n; }
 // a living record for the villagers / mobs / empires systems: residents, town (folk), garrison (evil), food
 export function siteRecord(g, n) {
   const p = sitePlan(g, n);

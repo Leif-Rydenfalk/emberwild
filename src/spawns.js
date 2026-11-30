@@ -173,9 +173,11 @@ export function spotLight(g, x, z, spot) {
   return ctx;
 }
 // the place part: biome, structure, slime chunk (generator lookups; done once per context)
-export function spotPlace(g, x, z, ctx) {
+// known: the structure kind at (x, z) already looked up elsewhere (the sites worker: populate.js, round 4), else undefined
+export function spotPlace(g, x, z, ctx, known = undefined) {
   if (ctx.structure !== undefined) return ctx;
   const dim = ctx.dim, col = dim === 0 ? g.gen?.column?.(x, z) : null;
+  if (known !== undefined) { ctx.biome = col?.biome ?? g.gen?.biomeAt?.(dim, x, z); ctx.structure = known; ctx.slimeChunk = slimeChunk(x, z, g.seed); return ctx; }
   const st = g.gen?.structureAt?.(dim, x, z);
   ctx.biome = col?.biome ?? g.gen?.biomeAt?.(dim, x, z); ctx.structure = st ? (typeof st === 'string' ? st : st.kind || st.type) : null;
   ctx.slimeChunk = slimeChunk(x, z, g.seed);
@@ -221,7 +223,7 @@ export function spawnTick(E, opts = {}) {
   const full = c => (c === 'monster' ? hostile >= hostCap : c === 'creature' ? passive >= CAPS.creature * area : c === 'water' ? count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area : count.ambient >= CAPS.ambient * area);
   if (!onlyNew && ['monster', 'creature', 'water', 'ambient'].every(full)) return 0;
   // the attempts' cost by part into tickBy (ent.sp.spot / ctx / make; performance round 3): ent.spawning was 3.5 ms a tick on debian
-  const TB = g.tickBy, lapT = TB ? (k, t0) => { const t = performance.now(); TB['ent.sp.' + k] = (TB['ent.sp.' + k] || 0) + t - t0; return t; } : (k, t0) => t0;
+  const TB = g.tickBy, BG = g.budget, lapT = TB ? (k, t0) => { const t = performance.now(); TB['ent.sp.' + k] = (TB['ent.sp.' + k] || 0) + t - t0; BG?.rec('ent.sp.' + k, t - t0, true); return t; } : (k, t0) => t0;   // (and into the budget report: round 4)
   if (TB) lapT('head', t00);
   for (let attempt = 0; attempt < (onlyNew ? 1 : CAPS.attempts(chunks)); attempt++) {
     const a = rand() * 6.283, r = 24 + rand() * 32;

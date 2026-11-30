@@ -10,6 +10,7 @@
 //   game.budget.add(name, fn, prio)        deferrable work: fn(deadline) -> true while there is more; run() gives it the
 //                                          rest of the budget after the systems, lowest prio first, round robin
 //   game.budget.report()                   per system: avg ms, max ms (and when), ticks over budget; the deferred jobs
+//                                          (sub-entries: a system's parts, 'ent:<type>', and the frame's 'fx.*' ambient work)
 // Reports carry report() (shots.js ctx.budget), so every Ctrl+B says which system spent the frame.
 export const BUDGET_MS = 2, MIN_SLICE_MS = 0.25, JOB_CAP = 64;
 export class Budget {
@@ -41,10 +42,13 @@ export class Budget {
     }
     if (performance.now() - this.t0 > BUDGET_MS) this.overTicks++;
   }
-  report(top = 16) {
+  // the top systems by their worst tick, and (round 4) the top by average too, so a steady per-frame cost shows beside the spikes
+  report(top = 32, topAvg = 12) {
     const rows = [...this.sys].map(([k, e]) => [k, { avg: +(e.ms / Math.max(1, e.n)).toFixed(3), max: +e.max.toFixed(1), at: e.at, over: e.over, win: +e.winMax.toFixed(1) }]);
     rows.sort((a, b) => b[1].max - a[1].max);
+    const pick = rows.slice(0, top), have = new Set(pick.map(r => r[0]));
+    for (const r of [...rows].sort((a, b) => b[1].avg - a[1].avg).slice(0, topAvg)) if (!have.has(r[0])) pick.push(r);
     for (const e of this.sys.values()) e.winMax = 0;          // the window max starts again after every report
-    return { budgetMs: BUDGET_MS, ticks: this.ticks, overTicks: this.overTicks, jobs: this.jobs.map(j => j.name), sys: Object.fromEntries(rows.slice(0, top)) };
+    return { budgetMs: BUDGET_MS, ticks: this.ticks, overTicks: this.overTicks, jobs: this.jobs.map(j => j.name), sys: Object.fromEntries(pick) };
   }
 }

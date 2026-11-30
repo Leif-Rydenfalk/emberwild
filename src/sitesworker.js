@@ -7,7 +7,7 @@ import './gameplay_blocks.js';
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { match, plainSite } from './sitescan.js';
-import { nodeAt, siteRecord } from './plan3d/index.js';
+import { nodeAt, siteRecord, nodesFor } from './plan3d/index.js';
 import { lootParts } from './structures.js';
 
 let gen = null, key = null;
@@ -34,6 +34,21 @@ self.onmessage = (e) => {
       self.postMessage({ id: m.id, sites: null, rec, err: null });
       return;
     }
+    if (m.kinds) {        // the structure kind at each of a chunk's 256 columns (populate.js spot context; round 4)
+      const out = new Array(256), x0 = m.cx * 16, z0 = m.cz * 16;
+      for (let i = 0; i < 256; i++) { const st = gen.structureAt(0, x0 + (i & 15), z0 + (i >> 4)); out[i] = st ? (typeof st === 'string' ? st : st.kind || st.type) : null; }
+      self.postMessage({ id: m.id, sites: null, rec: out, err: null });
+      return;
+    }
+    if (m.nodes) {        // the underworld plan's nodes round a point (plan3d nodesFor; round 4)
+      self.postMessage({ id: m.id, sites: null, rec: nodesFor(gen, m.x, m.y, m.z, m.r), err: null });
+      return;
+    }
+    if (m.call) {         // a whitelisted generator query with a plain answer (round 4: the far water's springs)
+      const ok = { waterfallsNear: 1 }; const rec = ok[m.call] ? gen[m.call](...(m.args || [])) : null;
+      self.postMessage({ id: m.id, sites: null, rec: rec ?? null, err: null });
+      return;
+    }
     if (m.loot) {         // a generated chest's loot, the half that resolves its place (structures.js lootParts; round 4)
       const rec = lootParts(m.x, m.y, m.z, m.dim | 0, !!m.luck);
       self.postMessage({ id: m.id, sites: null, rec: JSON.parse(JSON.stringify(rec)), err: null });
@@ -41,8 +56,11 @@ self.onmessage = (e) => {
     }
     if (m.warm) {
       watch(gen.st); rec = new Set();
-      try { gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); }
-      self.postMessage({ id: m.id, entries: out, err: null });   // structured clone keeps shared site objects shared
+      // with reach (round 4): the structures' true reach (reachOf: their whole plan, up to ~1.8 s for a castle) is measured
+      // here and sent back, so the main thread's find() / structureAt never plans a castle to learn how far it reaches
+      const RC = gen.st._reachC || (gen.st._reachC = new Map()), had = new Set(RC.keys()); let reach = [];
+      try { const got = gen.st.near(m.dim | 0, m.x0, m.z0, m.x1, m.z1, (m.dim | 0) === 0); if ((m.dim | 0) === 0) for (const st of got) gen.st.reachOf(st); } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); for (const [kk, r] of RC) if (!had.has(kk)) reach.push([kk, r]); }
+      self.postMessage({ id: m.id, entries: out, reach, err: null });   // structured clone keeps shared site objects shared
       return;
     }
     const f = { kinds: m.kinds || null, re: m.re ? m.re.map(r => new RegExp(r)) : null };

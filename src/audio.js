@@ -719,12 +719,15 @@ export class Audio {
     } else if (st && !st.musicOn && !game.musicEnabled) { if (this.musicBus && this.musicBus.gain.value > 0) this.musicBus.gain.value = 0; if (this.player.playing || this.player.dread) this.player.stop(1); }
     lap('music');
     try { this.horror.tick(game, 0.05); } catch (e) { if (!this.horrorErr) { this.horrorErr = true; console.error('audio horror', e); } }
+    lap('horror');   // (round 4: horror+moods split; a 51 ms tick on debian had no breakdown)
     watchCoverage(this, game);
     this.watchBreath(game);
     this.caveMood.tick(game);
+    lap('coverage+breath+caveMood');
     try { this.moods.tick(game); } catch (e) { if (!this.moodErr) { this.moodErr = true; console.error('audio moods', e); } }
+    lap('moods');
     try { this.arcanaScape.tick(game, 0.05); } catch (e) { if (!this.arcErr) { this.arcErr = true; console.error('audio arcana', e); } }
-    lap('horror+moods');
+    lap('arcana');
     if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)
     if (game.ui?.debugOn && typeof document !== 'undefined') {

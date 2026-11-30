@@ -244,7 +244,7 @@ export class Perf {
       if (P && !P.__ewHooked) {
         const prev = P.onBeforeCompile; P.__ewHooked = true;
         P.onBeforeCompile = function (params, r) {
-          try { if (perf.game.playing && perf.boot.playable != null && perf.progNew.length < 40) perf.progNew.push({ t: Math.round(performance.now()), at: perf.label, m: (this.type || '') + (this.name ? ':' + this.name : ''), d: Object.keys(this.defines || {}).join(' ').slice(0, 120), n: r?.info?.programs?.length ?? null }); } catch {}
+          try { if (perf.game.playing && perf.boot.playable != null && perf.progNew.length < 40) perf.progNew.push({ t: Math.round(performance.now()), at: perf.label, m: (this.type || '') + (this.name ? ':' + this.name : ''), d: Object.keys(this.defines || {}).join(' ').slice(0, 120), n: r?.info?.programs?.length ?? null, rt: (() => { try { const t = r?.getRenderTarget?.(); return t ? (t.width + 'x' + t.height + (t.texture?.type ?? '')) : 'canvas'; } catch { return null; } })(), s: (() => { try { return String(new Error().stack).split('\n').slice(3, 11).map(l => (l.match(/at (\S+)/) || [])[1] + '@' + ((l.match(/\/([\w.-]+\.js):(\d+)/) || []).slice(1).join(':'))).join(' < '); } catch { return null; } })() }); } catch {}
           return prev.call(this, params, r);
         };
       }

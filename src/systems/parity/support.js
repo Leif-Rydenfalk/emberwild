@@ -101,7 +101,7 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
     const x = x0 + lx, y = y0 + ly, z = z0 + lz, id = sec ? sec.get(c) : get(x, y, z);
     if (!(id > 0)) continue;
     const d = BLOCKS[id];
-    const st = SETTLE.get(id); if (st) { st(g, x, y, z, id, edited(g, x, y, z), GEN); if (g.world.get(x, y, z) !== id) { if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 }; continue; } }
+    const st = SETTLE.get(id); if (st) { { const tp = performance.now(); st(g, x, y, z, id, edited(g, x, y, z), GEN); g.budget?.rec?.('support.settle', performance.now() - tp, true); } if (g.world.get(x, y, z) !== id) { if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 }; continue; } }
     if (d.fluid) {
       // only cells generation truly left unsupported: a fluid with air right under it (floating), or a flowing cell
       // with no fluid beside or above it (an orphan). Water beside water, stone, beach or plants is a body: left alone.
@@ -111,7 +111,7 @@ export function settleSection(g, cx, cy, cz, get = (x, y, z) => g.world.get(x, y
       if (!bad && d.flow && d.flow !== 0) { bad = !FLUID(get(x, y + 1, z)) && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dz]) => FLUID(get(x + dx, y, z + dz))); }
       if (bad) { g.schedule?.(x, y, z, 2 + (fluids % 20), 'fluid'); fluids++; }
     } else if (supportOf(d) && !supported(g.world, x, y, z, id)) {
-      pop(g, x, y, z, id, GEN); fixed++;
+      { const tp = performance.now(); pop(g, x, y, z, id, GEN); g.budget?.rec?.('support.pop', performance.now() - tp, true); } fixed++;   // (one pop is a world.set: light, remesh, listeners; its own budget sub-entry, round 4)
       if (performance.now() > deadline && c + 1 < cB) return { fixed, fluids, next: (c + 1) / 256 };   // a pop is a world.set (light, remesh): the deadline is checked after each
     }
   }

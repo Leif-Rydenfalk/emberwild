@@ -273,3 +273,71 @@ test('loot: lootFinish(clone(lootParts)) is lootAt, with and without luck', asyn
   }
   ST.setLootLuck(null);
 });
+
+// round 4: the sites worker's warm-up also measures the structures' reach (their plans), so find() on this thread
+// plans nothing (a castle's plan was up to ~1.8 s of a tick: wp5_raiders, villagers.found, spawns)
+test('site warm: reach comes from the worker; find() then plans nothing here and finds the same site', async () => {
+  const WG = await import('../src/worldgen.js');
+  const { SiteScan } = await import('../src/sitescan.js');
+  let reply = null; globalThis.self = { postMessage(m) { reply = m; } };
+  await import('../src/sitesworker.js?warmtest');
+  const seed = 11, ref = new WG.WorldGen(seed);
+  const cs = ref.st.near(0, -1500, -1500, 1500, 1500).filter(s => /castle|citadel|fortress/.test(s.kind || s.type)).slice(0, 1);
+  assert.ok(cs.length, 'a castle in the box');
+  const c = cs[0], box = { x0: c.x - 150, z0: c.z - 150, x1: c.x + 150, z1: c.z + 150 };
+  self.onmessage({ data: { id: 1, warm: true, seed, dim: 0, ...box } }); delete globalThis.self;
+  assert.ok(reply && reply.reach && reply.reach.length, 'reach entries');
+  // a fresh main-thread generator gets the warm reply through SiteScan's merge
+  const gen = new WG.WorldGen(seed), S = new SiteScan(), game = { seed, gen, meta: null };
+  S.start = () => true; S.w = { postMessage(m) { Promise.resolve().then(() => S.wait.get(m.id)?.(null, reply.entries, null, reply.reach)); } };
+  S.warm(game, c.x, c.z, 150); await new Promise(r => setTimeout(r, 0));
+  let plans = 0; const po = gen.st.planOf.bind(gen.st); gen.st.planOf = (s) => { plans++; return po(s); };
+  const a = gen.structureAt(0, c.x, c.z), b = ref.structureAt(0, c.x, c.z);
+  assert.equal(plans, 0, 'no plan made here');
+  assert.equal(a && a.id, b && b.id, 'the same site');
+});
+
+// round 4: a snapped settlement moves in the realm's grid in place; the grid is the one Grid.of builds
+test('realm grid: move() gives the cells Grid.of builds after the move', async () => {
+  const { Grid } = await import('../src/realm/model.js');
+  let seed = 9; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const n = 600, S = { n, x: new Float64Array(n), z: new Float64Array(n) };
+  for (let i = 0; i < n; i++) { S.x[i] = (r() - 0.5) * 20000; S.z[i] = (r() - 0.5) * 20000; }
+  const G = Grid.of(S);
+  for (let k = 0; k < 300; k++) { const i = (r() * n) | 0, x0 = S.x[i], z0 = S.z[i]; S.x[i] = x0 + (r() - 0.5) * 900; S.z[i] = z0 + (r() - 0.5) * 900; assert.ok(G.move(i, x0, z0, S.x[i], S.z[i])); }
+  const H = Grid.of(S);
+  const norm = (g) => [...g.m].filter(([, a]) => a.length).map(([k, a]) => k + ':' + a.join(',')).sort();
+  assert.deepEqual(norm(G), norm(H));
+});
+
+// round 4: physics gathers the block boxes into one flat buffer (no 6-array per box per move); the moves are the ones
+// the array version made (its gather / clip / move below, copied from before the change)
+test('physics: the flat box buffer moves exactly as the array version', async () => {
+  const P = await import('../src/physics.js');
+  const { BLOCKS, BY_NAME: BN } = await import('../src/blocks.js');
+  const { connectKind, collideFor } = await import('../src/connect.js');
+  const gatherA = (world, bb) => { const out = [], x0 = Math.floor(bb[0]) - 1, y0 = Math.floor(bb[1]) - 1, z0 = Math.floor(bb[2]) - 1, x1 = Math.floor(bb[3]) + 1, y1 = Math.floor(bb[4]) + 1, z1 = Math.floor(bb[5]) + 1;
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) { const b = world.getRaw(x, y, z); if (b === 0) continue; const d = b < 0 ? BLOCKS[1] : BLOCKS[b];
+      const boxes = d.solid && connectKind(d) ? (collideFor(d, (dx, dy, dz) => world.get(x + dx, y + dy, z + dz)) || P.collideBoxes(d)) : P.collideBoxes(d); if (!boxes) continue;
+      for (const q of boxes) out.push([x + q[0] / 16, y + q[1] / 16, z + q[2] / 16, x + q[3] / 16, y + q[4] / 16, z + q[5] / 16]); } return out; };
+  const clipA = (axis, boxes, bb, v) => { const a1 = (axis + 1) % 3, a2 = (axis + 2) % 3; for (const q of boxes) { if (q[a1 + 3] <= bb[a1] || q[a1] >= bb[a1 + 3] || q[a2 + 3] <= bb[a2] || q[a2] >= bb[a2 + 3]) continue; if (v > 0 && q[axis] >= bb[axis + 3] - 1e-7) v = Math.min(v, q[axis] - bb[axis + 3]); else if (v < 0 && q[axis + 3] <= bb[axis] + 1e-7) v = Math.max(v, q[axis + 3] - bb[axis]); } return v; };
+  const sh = (bb, a, v) => { bb[a] += v; bb[a + 3] += v; };
+  const moveA = (world, e, dx, dy, dz, st = 0) => { const hw = e.w / 2, bb = [e.pos.x - hw, e.pos.y, e.pos.z - hw, e.pos.x + hw, e.pos.y + e.h, e.pos.z + hw], want = [dx, dy, dz];
+    const boxes = gatherA(world, [Math.min(bb[0], bb[0] + dx), Math.min(bb[1], bb[1] + dy), Math.min(bb[2], bb[2] + dz), Math.max(bb[3], bb[3] + dx), Math.max(bb[4], bb[4] + dy) + st, Math.max(bb[5], bb[5] + dz)]), orig = bb.slice();
+    dy = clipA(1, boxes, bb, dy); sh(bb, 1, dy); dx = clipA(0, boxes, bb, dx); sh(bb, 0, dx); dz = clipA(2, boxes, bb, dz); sh(bb, 2, dz);
+    const onGround = want[1] < 0 && dy !== want[1];
+    if (st > 0 && (e.onGround || onGround) && (dx !== want[0] || dz !== want[2])) { const b2 = orig.slice(); let sy = clipA(1, boxes, b2, st); sh(b2, 1, sy); let sx = clipA(0, boxes, b2, want[0]); sh(b2, 0, sx); let sz = clipA(2, boxes, b2, want[2]); sh(b2, 2, sz); let down = clipA(1, boxes, b2, -sy + (want[1] < 0 ? want[1] : 0)); sh(b2, 1, down); if (sx * sx + sz * sz > dx * dx + dz * dz + 1e-6) { bb.splice(0, 6, ...b2); dx = sx; dz = sz; dy = sy + down; } }
+    e.pos.x = (bb[0] + bb[3]) / 2; e.pos.y = bb[1]; e.pos.z = (bb[2] + bb[5]) / 2;
+    return { hitX: dx !== want[0], hitY: dy !== want[1], hitZ: dz !== want[2], onGround: onGround || (want[1] < 0 && dy > want[1] + 1e-9 && dy !== want[1]) }; };
+  const ids = [BN.stone, BN.dirt, BN.oak_slab, BN.oak_fence, BN.oak_stairs, BN.cobblestone_wall, BN.glass, BN.oak_door, BN.ladder].filter(x => x !== undefined && BLOCKS[x]);
+  const h = (x, z) => 60 + Math.floor(4 * Math.sin(x * 0.3) + 3 * Math.cos(z * 0.23));
+  const cell = (x, y, z) => { const k = (x * 73856093 ^ y * 19349663 ^ z * 83492791) >>> 0, t = h(x, z); if (y < t) return BN.stone; if (y === t && k % 7 === 0) return ids[k % ids.length]; if (y === t + 1 && k % 13 === 0) return ids[(k >>> 3) % ids.length]; return 0; };
+  const w = { get: cell, getRaw: cell, dim: 0 };
+  let seed = 5; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647; let n = 0;
+  for (let i = 0; i < 1500; i++) {
+    const p = { x: (r() - 0.5) * 60, y: 60 + r() * 6, z: (r() - 0.5) * 60 }, a = { pos: { ...p }, w: 0.6, h: 1.8, onGround: r() < 0.5 }, b = { pos: { ...p }, w: 0.6, h: 1.8, onGround: a.onGround };
+    for (let k = 0; k < 8; k++) { const dx = (r() - 0.5) * 0.8, dy = (r() - 0.6) * 0.8, dz = (r() - 0.5) * 0.8, st = r() < 0.5 ? 0.6 : 0;
+      assert.deepEqual(P.move(w, b, dx, dy, dz, st), moveA(w, a, dx, dy, dz, st)); assert.deepEqual(b.pos, a.pos); a.onGround = b.onGround = a.pos.y > 0 && r() < 0.5; n++; }
+  }
+  assert.ok(n >= 12000);
+});
