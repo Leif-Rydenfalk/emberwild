@@ -245,6 +245,20 @@ Every system outside rendering costs under 1-2 ms of a frame on an M1, and nothi
   - Startup on a fresh world: world_sim 120-260 ms in its first tick (createWorld; loading a save is 6 ms) and villagers up to 430 ms at tick 7 (`villagers.*` now names the part).
   - v0.53.71+ numbers on Leif's M1 (audio 20.7 -> 4 ms a tick on v0.53.72).
 
+## Rendering spec (Leif, consolidated 2026-11-30). The rendering owner's single source of truth.
+
+### Leif's clarification (verbatim, spelling corrected)
+"They can't be 1:1; they must generate as 1:1 at a distance and then render as pixel art, and pixelated until we get closer, and then swap out without first becoming the LOD terrain underneath. We can never go back in quality; we must always go up in quality, so that we don't cause flickering. We can do flat cutouts for individual objects, but currently it did it for the entire world as one object and tried to render it at the wrong perspective. Not at all what I meant. I'm trying to experience what works well and experiment together with you. And I found the 3D LOD with the forests, until you fly into it, works perfectly for LOD, if only it didn't turn right back into the naive 3D terrain, which I also said I don't like. We need pixelated terrain, not the 3D triangle terrain: it's too smooth and bad. The look is good and was good. We need to fix the performance and the rendering system and the LOD system to capture this look while being performant."
+
+### The rules
+1. Far geometry is GENERATED 1:1 (the real blocks, structures, trees from the real generator: real positions, heights, silhouettes) and RENDERED as low-resolution pixel art. Not a separate coarse approximation.
+2. Approaching: quality only ever goes UP, monotonically: far pixel-art of the real geometry -> nearer, finer pixel art -> real full-detail editable blocks. Never pass through a lower-quality stage (never the smooth LOD triangle terrain underneath, never placeholders), never go back down. No pops, no flicker.
+3. No smooth triangle terrain anywhere, at any distance. Terrain is always blocky/pixelated (the real voxel surface rendered low-res), never the smoothed heightfield mesh.
+4. The look Leif likes: v0.53.73's 3D LOD with forests rendered as low-resolution pixel art. Keep exactly that look; the job is to make it performant and to remove the drop to smooth terrain when flying in.
+5. Flat cutouts/sprites are allowed only for individual objects (one tree, one castle), each drawn with its own correct perspective/position. Never the whole world (or large areas) as one flattened image at the wrong perspective (v0.53.74's mistake).
+6. Pixelation = a crisp screen-space filter on the rendered image (lower internal resolution, flat big pixels, hard edges, nearest upscale), never texture pixelation; never blurry; stable (no wobble/jitter). Very far: not over-pixelated.
+7. Everything else from before still holds: 60 fps target on his M1, no graphics settings, never call optimization a cut, keep the sky, near leaves are good, seamless loading (ground -> near -> castles/big features -> terrain outward), no loading screens mid-game, movement never blocked, budgets on every system, fused post passes, water/clouds/moon/night/ice specifics.
+
 ## Rendering status (RENDERING-STATUS, one owner; updated in place)
 
 One rendering owner at a time (Leif 2026-11-29). The rules: never lower looks, post-processing, LOD or 1:1 detail for frame rate. Remove only wasted work, and prove each optimisation with A/B shots at the same pose.
