@@ -1257,15 +1257,36 @@ export class Sky {
     // one sample every other frame (airAt may compute a worldgen column: ~ms); the five of a ring land over 10 frames,
     // never five in one frame (the "sky" phase spiked on the M1)
     if (b.n-- <= 0) {
+      if (dim === 0 && this.airAsync && b.wait && performance.now() - b.wait < 1500) { b.n = 0; return this.airBlend(b); }   // one question at a time (re-asked if lost)
       b.n = 1; const acc = b.acc || (b.acc = { sky: [0, 0, 0, 0], fog: [0, 0, 0, 0], water: [0, 0, 0, 0] }), k5 = b.k = ((b.k || 0) + 1) % 5;
       const [dx, dz] = [[0, 0], [32, 0], [-32, 0], [0, 32], [0, -32]][k5];
-      let a = null; try { a = this.airAt(dim, cam.position.x + dx, cam.position.z + dz); } catch (e) { /* worldgen not ready */ }
+      let a = null;
+      // overworld: asked of the LOD worker (round 9: the main thread's first column near a castle planned the settlement
+      // there, 'sky' long tasks of 1.0-1.8 s); the answer lands a frame or a few later and counts like a sampled one
+      const as = dim === 0 && this.airAsync;
+      if (as) {
+        const now = performance.now();
+        const k = k5, x = cam.position.x + dx, z = cam.position.z + dz;
+        b.wait = now;
+        const ok = as(x, z, (r) => { b.wait = 0; if (b.dim === 0) this.airTake(b, acc, r, k, dx, dz); });
+        if (ok) return this.airBlend(b);
+        b.wait = 0;
+      }
+      try { a = this.airAt(dim, cam.position.x + dx, cam.position.z + dz); } catch (e) { /* worldgen not ready */ }
+      this.airTake(b, acc, a, k5, dx, dz);
+    }
+    return this.airBlend(b);
+  }
+  airTake(b, acc, a, k5, dx, dz) {
+    {
       if (a) {
         if (!dx && !dz) b.name = a.biome;   // the biome you stand in (post.js BIOME_GRADE)
         for (const k of ['sky', 'fog', 'water']) if (a[k]) { const v = acc[k]; v[0] += a[k][0]; v[1] += a[k][1]; v[2] += a[k][2]; v[3]++; }
       }
       if (k5 === 4) { for (const k of ['sky', 'fog', 'water']) { const v = acc[k]; b.t[k] = v[3] ? [v[0] / v[3], v[1] / v[3], v[2] / v[3]] : null; v[0] = v[1] = v[2] = v[3] = 0; } }
     }
+  }
+  airBlend(b) {
     for (const k of ['sky', 'fog', 'water']) {
       const t = b.t[k]; if (!t) { b[k] = null; continue; }
       if (!b[k]) b[k] = t.slice(); else for (let i = 0; i < 3; i++) b[k][i] += (t[i] - b[k][i]) * 0.03;

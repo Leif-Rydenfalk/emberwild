@@ -256,8 +256,10 @@ export class Perf {
       orig(scene, cam);
       if (on) end();
       this.calls += renderer.info.render.calls; this.tris += renderer.info.render.triangles;
+      // triangles per render pass (scene name or camera kind), one frame in 6: the far pass's share (round 9)
+      if (this.nFrame % 6 === 0) { const k = scene.name || (cam.isOrthographicCamera ? 'ortho' : cam.far < 20 ? 'hand' : 'other'); const sp = this.trisScene; sp[k] = (sp[k] || 0) + renderer.info.render.triangles; }
     };
-    this.calls = 0; this.tris = 0;
+    this.calls = 0; this.tris = 0; this.trisScene = {};
   }
   // Split the scene pass's GPU time by draw phase: the first draw of each marked object or material ends the
   // running query and opens one for its phase (sky dome, far LOD terrain, voxel world, transparent world).
@@ -363,8 +365,8 @@ export class Perf {
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
       aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, mboot: this.boot,
       spikes: this.spikes.sample(), offMs: +(this.off / n).toFixed(2), progNew: this.progNew?.length ? this.progNew.splice(0) : undefined,
-      trisBy: this.phN ? Object.fromEntries(Object.entries(this.trisBy).map(([k, v]) => [k, Math.round(v / this.phN / 1000)])) : undefined, callsBy: this.phN ? Object.fromEntries(Object.entries(this.callsBy).map(([k, v]) => [k, Math.round(v / this.phN)])) : undefined };
-    this.trisBy = {}; this.callsBy = {}; this.phN = 0;   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
+      trisBy: this.phN ? Object.fromEntries(Object.entries(this.trisBy).map(([k, v]) => [k, Math.round(v / this.phN / 1000)])) : undefined, callsBy: this.phN ? Object.fromEntries(Object.entries(this.callsBy).map(([k, v]) => [k, Math.round(v / this.phN)])) : undefined, trisScene: this.phN && this.trisScene ? Object.fromEntries(Object.entries(this.trisScene).map(([k, v]) => [k, Math.round(v / this.phN / 1000)])) : undefined };
+    this.trisBy = {}; this.callsBy = {}; if (this.trisScene) this.trisScene = {}; this.phN = 0;   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns
     // in view without voxels (per minute of play), main-thread upload ms per frame p95

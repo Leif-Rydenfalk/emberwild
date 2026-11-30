@@ -562,6 +562,10 @@ if (IS_WORKER) {
       if (gen && m.epoch === epoch) { if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }
         try { const H = computeHorizon(hzAt, m.x, m.y, m.z), under = m.y < gen.col(Math.floor(m.x), Math.floor(m.z)).h + 1.5; post({ t: 'horizon', epoch, x: m.x, y: m.y, z: m.z, H, under }, [H.buffer]); } catch (err) { /* no table: nothing hidden */ } }
     }
+    else if (m.t === 'air') {   // biome sky / fog / water at a point (sky.js biomeAir): the column off the main thread (round 9: a first column near a castle planned its settlement there, 1-1.8 s 'sky' tasks)
+      let a = null; try { a = gen ? gen.biomeAirAt(0, m.x, m.z) : null; } catch { a = null; }
+      post({ t: 'air', epoch: m.epoch, id: m.id, a });
+    }
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
     else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => !(j.key === curSurf.job.key && j.f === curSurf.job.f)) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }

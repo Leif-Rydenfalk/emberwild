@@ -106,7 +106,8 @@ export class Lod {
     // tiles mid cross-fade (new ones dithering in, the ones they replace dithering out) draw from twins with the
     // discard variant; steady tiles keep the discard-free shader (Apple GPUs drop hidden-surface removal for discard)
     // steady tiles wholly beyond SMOOTH_D: the same material on the tops + border sides geometry (geometry.js smooth)
-    this.fullGeo = new URLSearchParams(location.search).has('lodfullgeo');   // A/B: every tile on the full geometry
+    this.fullGeo = new URLSearchParams(location.search).has('lodfullgeo');
+    this.facetPv = new URLSearchParams(location.search).has('lodfacet');   // A/B: previews and veils as smooth facets (before round 9)   // A/B: every tile on the full geometry
     this.boxS = new THREE.Mesh(boxGeometry(LAYERS, N, true), this.box.material);
     this.boxFarS = new THREE.Mesh(boxGeometry(LAYERS, N / 2, true), this.boxFar.material);
     this.boxF = new THREE.Mesh(twinGeometry(this.box.geometry, 96), mat(BOX_VERT, BOX_FADE_FRAG, THREE.DoubleSide));
@@ -244,6 +245,7 @@ export class Lod {
     const t0 = performance.now(), g = this.game, w = g.world, cam = g.camera;
     const deep = cam.position.y < -1025;   // below the world floor (The Deep): no surface terrain or sky up a shaft
     if (g.sky?.dome && g.sky.dome.userData.deepHid !== deep) { g.sky.dome.userData.deepHid = deep; g.sky.dome.visible = !deep; }
+    if (g.sky && g.sky.airAsync === undefined) g.sky.airAsync = (x, z, cb) => this.airAsk(x, z, cb);   // biome air off the main thread (sky.js biomeAir)
     const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0 && !deep;
     this.group.visible = active && !(g.world?.cullOn && g.world.vis?.enclosed);   // in a sealed cave nothing far can be seen (world.js cull: enclosed)
     if (!active) { if (cam.far !== 1000) { cam.far = 1000; cam.updateProjectionMatrix(); } return; }
@@ -371,6 +373,7 @@ export class Lod {
     // meshes): geometry groups over the visible runs, adjacent ones merged; none left = under
     const shown = (cx, cz) => { const x = cx - this.maskX, z = cz - this.maskZ; return x >= 0 && z >= 0 && x < MASK && z < MASK && d[(z * MASK + x) * 2] >= 255; };
     const S = this.surf;
+    const MD = !!this.game.world?.multiDraw?.();
     const runs = (m, ring) => {
       const R = m.userData.runs, g = m.geometry, base = Array.isArray(m.material) ? m.material[0] : m.material;
       if (!R) return false;
@@ -383,6 +386,16 @@ export class Lod {
         hard = false;
       }
       if (!out.length) return true;
+      // WEBGL_multi_draw (round 9): the exact runs in one call, no gap merging (the merged gaps' quads still cost their
+      // vertices, collapsed under shown chunks) and no cap on their number
+      if (MD) {
+        if (skip < 1) { delete g._md; if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base; return false; }
+        const n = out.length, starts = new Int32Array(n), counts = new Int32Array(n);
+        for (let i = 0; i < n; i++) { starts[i] = out[i].start * 4; counts[i] = out[i].count; }   // Uint32 quad index: bytes
+        if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base;
+        g._md = { starts, counts, n }; hid += skip;
+        return false;
+      }
       // draw calls (Leif's M1 v0.53.73: 739 -> 2,311 calls a frame over a session; each run is a draw): runs closer than
       // GAP_Q quads merge (the quads between are collapsed per vertex under their shown chunk, lod/farvert.js), and a mesh
       // keeps at most MAX_RUNS draws, the smallest gaps merged first
@@ -398,7 +411,7 @@ export class Lod {
       hid += skip;
       return false;
     };
-    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && m.geometry.groups.length) { m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
+    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && (m.geometry.groups.length || m.geometry._md)) { delete m.geometry._md; m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
     if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u, true); }
     if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) apply(m, u); }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
@@ -514,6 +527,7 @@ export class Lod {
     while (this.inbox.length && made < 4 && (performance.now() - t0 < 1.2 || seen++ < 1)) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame; at least one message a frame (a slow frame never starves the inbox)
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
+      if (m.t === 'air') { const cb = this.airCb?.get(m.id); if (cb) { this.airCb.delete(m.id); try { cb(m.a); } catch { /* sky only */ } } continue; }   // sky.js biomeAir (airAsync)
       if (m.t === 'horizon') { this.hz = m; this.hzOut = false; continue; }   // a horizon table (src/lod/horizon.js)
       if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
@@ -642,6 +656,16 @@ export class Lod {
     });
   }
 
+  // the overworld biome air at (x, z) from LOD worker 0 (its generator; answered between its job slices); false = no worker
+  airAsk(x, z, cb) {
+    if (!this.workers?.length || !this.enabled) return false;
+    const M = this.airCb || (this.airCb = new Map());
+    if (M.size > 16) M.clear();   // answers lost while the far view was off: the sky asks again
+    const id = (this.airId = (this.airId || 0) + 1);
+    M.set(id, cb);
+    this.workers[0].postMessage({ t: 'air', epoch: this.epoch, id, x, z });
+    return true;
+  }
   // compact LOD state for perf.js samples (saves/metrics.jsonl)
   perfSample() {
     const s = this.stats;
@@ -807,7 +831,11 @@ export class Lod {
       // the player read as broken terrain, a soft hazy surface reads as 'still loading'
       // a preview (bilinear between its samples) draws smooth too, fading or steady: soft distant land, the cubes
       // come with the exact tile
-      if (t.veil || t.preview) { const mesh = fade ? this.facetF : this.facet, n = cnt.get(mesh) || 0; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
+      // round 9 (spec rule 3: no smooth triangle terrain anywhere; debian shots after a teleport showed the whole view as
+      // smooth facets for seconds, the exact tiles still on their way): previews and veils draw as block columns too (the
+      // preview's bilinear heights floored per column, a veil keeps its light haze), so loading only ever sharpens the
+      // columns, never swaps smooth for blocky. ?lodfacet: the old smooth previews, for A/B
+      if ((t.veil || t.preview) && this.facetPv) { const mesh = fade ? this.facetF : this.facet, n = cnt.get(mesh) || 0; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : t.d >= SMOOTH_D && !this.fullGeo ? (far ? this.boxFarS : this.boxS) : (far ? this.boxFar : this.box), t, fade);
     }
