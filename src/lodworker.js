@@ -9,7 +9,7 @@
 import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, siteList, siteKey, siteSections } from './lod/structures.js';
-import { setupBlocks, meshSteps, siteSource, packPart } from './lod/farmesh.js';
+import { setupBlocks, meshSteps, siteSource, packPart, setWaterSides } from './lod/farmesh.js';
 import { treeSprites, setTreeColours } from './lod/treesprites.js';   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
 import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
 import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';
@@ -230,6 +230,9 @@ export function samplePreview(sample, x0, z0, size, box) {
 // { b, l, r } (boxes, lights, roads) in 'structs'. Imported worlds are not cached (their blend is not in the key).
 // Any failure (private mode, quota, no IndexedDB in this worker) just falls back to sampling.
 const CACHE_V = 9, CACHE_CAP = 1400;      // 9: block colours averaged in linear light (lod/blockcolors.js); tiles kept (~100 MB at 72 KB each); more -> cleared at the next start
+// built ring patches (round 10): MESH_V bumps whenever farmesh.js / surfgen.js change a patch's mesh; at most MESH_CAP
+// patches (~0.5-0.9 GB), then the store starts over at the next start
+const MESH_V = 1, MESH_CAP = 160;   // 1: round 10 (only the water faces that can be seen)
 let db = null, dbTried = false, cacheOn = typeof indexedDB !== 'undefined';
 function openCache() {
   if (db || dbTried || !cacheOn) return Promise.resolve(db);
@@ -238,13 +241,16 @@ function openCache() {
     try {
       // version 3: v0.53.53 (the sections experiment) upgraded the database to 2 and dropped 'tiles'; opening it at 1
       // failed with a VersionError and the cache stayed off for good. Every needed store is (re)made here
-      const rq = indexedDB.open('ew-lod', 3);
-      rq.onupgradeneeded = () => { const d = rq.result; for (const n of ['tiles', 'structs']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
+      // version 4 (round 10): a 'mesh' store for built ring patches (packed parts, ~2-6 MB each), capped on its own
+      const rq = indexedDB.open('ew-lod', 4);
+      rq.onupgradeneeded = () => { const d = rq.result; for (const n of ['tiles', 'structs', 'mesh']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n); };
       rq.onsuccess = () => {
         db = rq.result; db.onversionchange = () => { db.close(); db = null; cacheOn = false; };
         try {   // bounded: when the store has grown past the cap, start over (the current world refills in seconds)
           const c = db.transaction('tiles', 'readonly').objectStore('tiles').count();
           c.onsuccess = () => { if (c.result > CACHE_CAP) for (const s of ['tiles', 'structs']) { try { db.transaction(s, 'readwrite').objectStore(s).clear(); } catch { /* best effort */ } } };
+          const cm = db.transaction('mesh', 'readonly').objectStore('mesh').count();
+          cm.onsuccess = () => { if (cm.result > MESH_CAP) { try { db.transaction('mesh', 'readwrite').objectStore('mesh').clear(); } catch { /* best effort */ } } };
         } catch { /* best effort */ }
         res(db);
       };
@@ -257,6 +263,12 @@ function cacheGet(store, key) {
     if (!d) return res(undefined);
     try { const rq = d.transaction(store, 'readonly').objectStore(store).get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(undefined); } catch { res(undefined); }
   }));
+}
+// synchronous put (the value is cloned now): for values whose buffers are transferred right after; skipped while the
+// database is not open yet
+function cachePutNow(store, key, val) {
+  if (!db) { openCache(); return false; }
+  try { db.transaction(store, 'readwrite').objectStore(store).put(val, key); return true; } catch { return false; }
 }
 function cachePut(store, key, val) {
   openCache().then(d => { if (!d) return; try { d.transaction(store, 'readwrite').objectStore(store).put(val, key); } catch { /* quota: fine */ } });
@@ -305,7 +317,7 @@ if (IS_WORKER) {
   let siteWant = null, sent = new Map(), curSite = null, siteCands = null;
   const siteMem = new Map(), SITE_KEEP = 4;                       // recent sites' blocks (a level change re-meshes without IndexedDB)
   // the surface ring: lod.js's wanted patches (key, px, pz, f) in priority order; decoded shells kept for level changes
-  let surfJobs = [], curSurf = null;
+  let surfJobs = [], curSurf = null, meshTag = null, meshHits = 0;   // meshTag: the block ids / atlas tiles the meshes were built with
   const surfMem = new Map(), SURF_KEEP = 40;                      // decoded shells (~0.3-0.6 MB each)
   const rleMem = new Map(), RLE_KEEP = 500;                       // run-length coded shells (~30-80 KB): the pre-generated ring without IndexedDB
   const litMem = new Map(), LIT_KEEP = 6;                         // recent patches' light (a level change re-meshes without re-lighting)
@@ -366,6 +378,20 @@ if (IS_WORKER) {
       curSurf = { job, t0: performance.now(), todo: null, gen: null, gk: null, it: null, lit: null, ms: { gen: 0, light: 0, mesh: 0 } };
     }
     const c = curSurf, job = c.job, t1 = performance.now();
+    // 0. a patch built before (this or an earlier session: IndexedDB 'mesh', round 10): shown without its shell, light or
+    // mesh work (~1.5 s of worker time a patch on Leif's M1)
+    const mk = job.f > 0 && pre && meshTag ? pre + 'mesh|' + MESH_V + '|' + meshTag + '|' + job.key + '|' + job.f + (job.near ? 'n' : '') : null;
+    if (mk && !c.mc) {
+      c.mc = 1;
+      const hit = await cacheGet('mesh', mk);
+      if (job.epoch !== epoch) { curSurf = null; return true; }
+      if (hit && hit.m) {
+        meshHits++;
+        post({ t: 'surfmesh', key: job.key, epoch, f: job.f, near: !!job.near, ox: hit.ox, oz: hit.oz, y0: hit.y0, y1: hit.y1, parts: hit.m, quads: hit.m.quads || 0, lights: hit.l || null, ms: { gen: 0, light: 0, mesh: 0 }, wall: performance.now() - c.t0, cached: 1 }, partsOf(hit.m));
+        curSurf = null; return true;
+      }
+      if (performance.now() - t1 > 30) return true;
+    }
     try {
       // 1. the shells: the patch itself, then (meshing only) the neighbours that are wanted too, but only those already
       // generated (memory, run-length cache, IndexedDB): generating 8 neighbours first (~130 chunk generations) kept the
@@ -411,8 +437,9 @@ if (IS_WORKER) {
       let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
       c.ms.mesh += performance.now() - t2;
       if (!r.done) return true;
-      const m = r.value, L = c.lit.lights;
-      post({ t: 'surfmesh', key: job.key, epoch, f: job.f, near: !!job.near, ox, oz, y0: P.y0, y1: P.y0 + P.H - 1, parts: m, quads: m?.quads || 0, lights: L ? L.slice() : null, ms: c.ms, wall: performance.now() - c.t0 }, partsOf(m));
+      const m = r.value, L = c.lit.lights, tr = partsOf(m), y1 = P.y0 + P.H - 1;
+      if (mk && m) cachePutNow('mesh', mk, { m, l: L ? L.slice() : null, ox, oz, y0: P.y0, y1 });   // cloned before the transfer below
+      post({ t: 'surfmesh', key: job.key, epoch, f: job.f, near: !!job.near, ox, oz, y0: P.y0, y1, parts: m, quads: m?.quads || 0, lights: L ? L.slice() : null, ms: c.ms, wall: performance.now() - c.t0 }, tr);
     } catch (err) { post({ t: 'surfmesh', key: job.key, epoch, f: job.f, parts: null, err: String(err && err.message || err).slice(0, 200) }); }
     curSurf = null;
     return true;
@@ -568,7 +595,7 @@ if (IS_WORKER) {
   let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
   const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
     surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
-    site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, at: Math.round(performance.now()) }; };
+    site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, mhit: meshHits, at: Math.round(performance.now()) }; };
   // before a long synchronous piece of work: tell the main thread what it is (at most twice a second), so a worker stuck
   // in one shows in lod.wk with the job it is stuck in
   const beat = (w) => { work = w; const t = performance.now(); if (diagI >= 0 && t - beatT > 500) { beatT = t; post({ t: 'diag', epoch, i: diagI, d: diagOf() }); } };
@@ -591,16 +618,21 @@ if (IS_WORKER) {
   };
   const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || !!nextSite()));
   const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0;
-  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; setTimeout(step, 0); } };
+  // the next step without setTimeout's 4 ms clamp on nested timers (~12 % of every 30 ms slice); messages from the main
+  // thread still interleave (the channel's message is a task like theirs)
+  const chan = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
+  if (chan) chan.port1.onmessage = () => step();
+  const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; if (chan) chan.port2.postMessage(0); else setTimeout(step, 0); } };
   self.onmessage = (e) => {
     const m = e.data; msgs++; lastMsg = m && m.t;
     if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); }
     if (m.t === 'init') {
       cur = null;
-      setupBlocks(m.extraBlocks, m.texNames, !!m.lv);                         // block ids and atlas tiles as the main thread has them
+      setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides);                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
       epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
+      { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)
       if (gen && m.epoch === epoch) { beat('horizon'); if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }

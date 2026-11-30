@@ -6,6 +6,8 @@ import { system, AI } from '../../registry.js';
 import { MOBS } from '../../entities.js';
 import { SPAWNS, pickSpawn, spotContext, addSpawn } from '../../spawns.js';
 import * as BAL from '../../balance.js';
+import { sites } from '../../sitescan.js';
+import { lootFinish } from '../../structures.js';
 import * as THREE from '../../../vendor/three.module.js';
 
 export const POP = new Set(), STASH = new Map();   // populated chunk keys; chunk key -> [{ type, x, y, z, health, age, tag }]
@@ -106,7 +108,14 @@ export function spawnMarker(g, x, y, z, m) {
     const V = SPAWNERS.vehicles; if (!V) return 0;
     const sub = m.cart === 'chest_cart' ? 'chest' : m.cart === 'funnel_cart' ? 'funnel' : null, v = V.spawnVehicle(g, 'cart', sub, x + 0.5, y + 0.0625, z + 0.5);
     V.snapToTrack(g, v, [1, 0]); v.speed = 0;
-    if (sub === 'chest') { let loot = null; try { loot = g.gen?.lootAt?.(x, y, z, g.world.dim); } catch { loot = null; } for (const it of loot || [{ id: B.torch, n: 8 }, { id: B.bread, n: 2 }, { id: B.coal ?? B.torch, n: 6 }].filter(o => o.id !== undefined)) { const i = v.items.indexOf(null); if (i >= 0) v.items[i] = { id: it.id, n: it.n }; } }
+    if (sub === 'chest') {
+      const dim = g.world.dim, fill = (loot) => { for (const it of loot || [{ id: B.torch, n: 8 }, { id: B.bread, n: 2 }, { id: B.coal ?? B.torch, n: 6 }].filter(o => o.id !== undefined)) { const i = v.items.indexOf(null); if (i >= 0) v.items[i] = { id: it.id, n: it.n }; } };
+      const here = () => { try { return g.gen?.lootAt?.(x, y, z, dim) ?? null; } catch { return null; } };
+      // the chest's place (a cold structure plan, up to seconds for a castle) is resolved in the sites worker; the luck is
+      // laid on here when it comes back (a tick or two; performance round 4). Without a worker: here, as before
+      const asked = !!g.gen?.lootAt && sites.loot(g, x, y, z, dim, true, (P) => { let loot = null; if (P) { try { loot = lootFinish(P); } catch { loot = null; } } else loot = here(); if (v.items.every(s => !s) && g.world.dim === dim) fill(loot); });
+      if (!asked) fill(here());
+    }
     return 1;
   }
   const type = MOBS[m.mob] ? m.mob : MOB_ALIAS[m.mob]; if (!type || !MOBS[type]) return 0;

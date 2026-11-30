@@ -109,6 +109,8 @@ varying vec3 vNrm;                                    // smooth normal of the bl
 varying float vSm;                                    // 0 cubes, 1 smooth surface
 varying float vCs;                                    // this tile's column size (blocks): the smooth zone shades one flat cell per column
 varying float vAO;                                    // valley darkening: the corner below the ring of cells round it
+flat varying vec4 vTl;                                // round 10 (COLRAY): the tile (x0, z0, column size, layer) for the fragment's column march
+uniform float colRay;                                 // 1: beyond ~300 blocks the fragment marches the real block columns (BOX_FRAG COLRAY)
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
 float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
@@ -190,9 +192,15 @@ void main() {
   vSm = sm; vCs = cs;
   { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));
     vAO = 1.0 - 0.38 * smoothstep(0.0, 1.0, (hr - cy) / (cs * 1.5 + 3.0)); }
+  vTl = vec4(tile.xy, cs, tile.w);
   if (sm > 0.0) {
     float w0, w1, w2, w3;
     vec3 cc = 0.25 * (colOf(n00, w0) + colOf(n10, w1) + colOf(n01, w2) + colOf(n11, w3));
+    // round 10 (spec rule 3; QA: far mountains past ~300 blocks still read as smooth slopes): with colRay the tops-only surface
+    // lies on the columns' envelope (the highest of the 4 floored tops at each corner: never under a column) and the fragment
+    // shader marches the view ray down through the real columns from it (BOX_FRAG COLRAY): stepped tops and sides, the same
+    // triangles. Every corner vertex still computes its height from the corner alone (no cracks)
+    if (colRay > 0.5) cy = max(max(topOf(n00), topOf(n10)), max(topOf(n01), topOf(n11)));
     y = mix(y, cy, sm);
     vCol = mix(vCol, cc, sm);
     wet = mix(wet, 0.25 * (w0 + w1 + w2 + w3), sm);
@@ -386,6 +394,44 @@ void main() {
     }
   }
 #endif
+#ifdef COLRAY
+  // round 10: the real block columns beyond the cube zone, at no triangle cost. From the envelope surface (BOX_VERT) the view
+  // ray steps through the tile's columns (2D DDA over the height texture): the first column it meets is shaded with its own
+  // floored top and colour, on its top face or on the side it enters through, so slopes read as stepped columns. A ray that
+  // finds nothing within the steps keeps the envelope (silhouette edges: one column at most)
+  bool colHit = false; vec3 colN = vec3(0.0, 1.0, 0.0);
+  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.5) {
+    float cs = vTl.z; int lay = int(abs(vTl.w) + 0.5) - (vTl.w < 0.0 ? 1 : 0);
+    vec3 D = normalize(vWorld - cameraPosition), Pq = vWorld;
+    vec2 g = (Pq.xz - vTl.xy) / cs, Dg = D.xz / cs;
+    ivec2 c = ivec2(floor(g)), st = ivec2(D.x >= 0.0 ? 1 : -1, D.z >= 0.0 ? 1 : -1);
+    // a fragment exactly on a column edge belongs to the column the ray goes into
+    if (abs(g.x - round(g.x)) < 1e-4 && D.x < 0.0) c.x = int(round(g.x)) - 1;
+    if (abs(g.y - round(g.y)) < 1e-4 && D.z < 0.0) c.y = int(round(g.y)) - 1;
+    int lastAx = -1;
+    for (int k = 0; k < 24; k++) {
+      if (c.x < -1 || c.y < -1 || c.x > NCR / STRIDE || c.y > NCR / STRIDE) break;
+      vec4 T = texelFetch(hmap, ivec3(clamp(c.x * STRIDE, -1, NCR + 1) + 1, clamp(c.y * STRIDE, -1, NCR + 1) + 1, lay), 0);
+      float top = T.g > 0.0 ? T.g : floor(T.r);
+      if (Pq.y <= top + 1e-3) {                                   // entered this column below its top: its side; first: on its top, or the facet itself (the cube band)
+        if (k > 0) { colHit = true; colN = lastAx == 0 ? vec3(-float(st.x), 0.0, 0.0) : vec3(0.0, 0.0, -float(st.y)); }
+        else if (Pq.y > top - 0.02) { colHit = true; colN = vec3(0.0, 1.0, 0.0); }
+        if (colHit) { colS = colR(T); pxD = Pq - vWorld; }
+        break;
+      }
+      float tx = abs(Dg.x) > 1e-6 ? ((float(c.x) + (st.x > 0 ? 1.0 : 0.0)) - g.x) / Dg.x : 1e9;
+      float tz = abs(Dg.y) > 1e-6 ? ((float(c.y) + (st.y > 0 ? 1.0 : 0.0)) - g.y) / Dg.y : 1e9;
+      float tn = max(min(tx, tz), 0.0);
+      if (D.y < 0.0 && Pq.y + D.y * tn <= top) {                  // comes down onto this column's top
+        float th = (top - Pq.y) / D.y; Pq += D * th; colHit = true; colN = vec3(0.0, 1.0, 0.0); colS = colR(T); pxD = Pq - vWorld;
+        break;
+      }
+      Pq += D * tn; g += Dg * tn;
+      if (tx < tz) { c.x += st.x; lastAx = 0; } else { c.y += st.y; lastAx = 1; }
+    }
+    if (colHit) { n = colN; smS = 0.0; }
+  }
+#endif
 #ifdef SMOOTHN
   if (smS > 0.0 && dot(nrmS, nrmS) > 1e-8) n = normalize(mix(n, normalize(nrmS), smS));   // the blended surface shades smoothly, not per facet
 #endif
@@ -460,10 +506,24 @@ void main() {
 #endif
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
-export const BOX_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + FRAG_BODY;
+const COLRAY_HEAD = `#define COLRAY
+#ifndef STRIDE
+#define STRIDE 1
+#endif
+const int NCR = ${N};
+flat varying vec4 vTl;
+uniform float colRay;
+uniform highp sampler2DArray hmap;
+// = COMMON colOf (land: the packed top colour; water: its depth colour; ice)
+vec3 colR(vec4 t) {
+  if (t.g > 0.0) { if (mod(t.a, 2.0) >= 1.0) return vec3(0.72, 0.84, 0.98); return mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp((t.g - t.r) / 20.0, 0.0, 1.0)); }
+  float p = t.b, r = floor(p / 65536.0), g = floor((p - r * 65536.0) / 256.0); return vec3(r, g, p - r * 65536.0 - g * 256.0) / 255.0;
+}
+`;
+export const BOX_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + COLRAY_HEAD + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FADE_FRAG = `#define FADE\nvarying vec3 vCol;\n` + FRAG_BODY;   // previews / veils mid cross-fade (smooth throughout: no cube-to-smooth pop)
-export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
+export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + COLRAY_HEAD + FRAG_BODY;   // tiles mid cross-fade (discard only here)
 export const STRUCT_FRAG = `#define BOX\n#define STRUCT\n#define FADE\nflat varying vec3 vCol;\nflat varying float vFade;\nflat varying float vGlow;\n` + FRAG_BODY;
 
 // distant lights: every light source of the structure plans (windows, torches, lanterns, hearths, forges, beacons)

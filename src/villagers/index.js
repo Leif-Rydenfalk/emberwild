@@ -36,6 +36,7 @@ import { PLANNERS } from '../structgen/index.js';
 import { townPieceCells } from './townpiece.js';
 import { townRecordOf } from '../structures.js';
 import { sitesNear as underSitesNear, siteRecord as underRecord, topNode, edgesOf, CX as UCX } from '../plan3d/index.js';
+import { sites } from '../sitescan.js';
 import { MOB_ALIAS } from '../systems/parity/populate.js';
 // the structures builder's pet markers ({ t: 'spawn', mob: 'cat' | 'dog', pet }) are spawned by parity/populate.js: our names
 MOB_ALIAS.cat ??= 'hearthcat'; MOB_ALIAS.dog ??= 'greymaw'; MOB_ALIAS.bee ??= 'bloomwing';
@@ -771,12 +772,23 @@ function homestead(g, p) {
   const s = newSettlement(g, id, [st.x, y + 1, st.z], Math.min(28, st.r || 22)); s.seeded = false; s.vx.kind = 'homestead';
 }
 // towns below (src/plan3d): their records carry a town in the same format (holds, fungus villages, lake docks)
+// the site's record is its whole plan (100-350 ms cold): it comes from the sites worker (src/sitescan.js under), asked once
+// per site and kept here; without a worker it is planned here as before (performance round 4: villagers.under+home 212 ms)
+const UNDER_REC = new Map();   // seed:site id -> record | 'wait' | null (no town)
 function underTowns(g, p) {
   if (!g.gen?.col || !underSitesNear) return;
   let list = []; try { list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); } catch (e) { return; }
   for (const n of list) {
     if (S.settlements['under:' + n.id]?.vx?.econ || Math.abs(n.y - p.pos.y) > 64) continue;
-    let rec = null; try { rec = underRecord(g.gen, n); } catch (e) { rec = null; }
+    const k = (g.gen.seed ?? 0) + ':' + n.id; let rec = UNDER_REC.get(k);
+    if (rec === 'wait') continue;
+    if (rec === undefined) {
+      if (UNDER_REC.size > 512) UNDER_REC.delete(UNDER_REC.keys().next().value);
+      UNDER_REC.set(k, 'wait');
+      if (sites.under(g, n, (r) => { if (!r && sites.dead) UNDER_REC.delete(k); else UNDER_REC.set(k, r && r.town ? r : null); })) continue;   // (a worker that died: planned here next time)
+      try { rec = underRecord(g.gen, n); } catch (e) { rec = null; }
+      UNDER_REC.set(k, rec?.town ? rec : null);
+    }
     if (!rec?.town) continue;
     townSettlement(g, { type: 'under', kind: rec.kind, under: true, id: rec.id, x: rec.x, y: rec.y, z: rec.z, r: rec.r, gx: n.gx, gz: n.gz, size: rec.town.size, town: rec.town, living: true });
   }
@@ -1150,8 +1162,9 @@ export const villagersSystem = system({
     else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
     lap('found');
     if (g.ticks % 40 === 13) underTowns(g, p);              // and towns below (src/plan3d)
+    lap('under');
     if (g.ticks % 40 === 15) homestead(g, p);              // and a lived-in homestead: its people, one to a bed
-    lap('under+home');
+    lap('home');
     // on the server this system ticks once per player: the settlements are shared and run once a game tick
     if (VS.lastTick === g.ticks) { VS.sysT0 = 0; const dt0 = now() - t0; P.ms += dt0; P.tickMs += dt0; return; }
     VS.lastTick = g.ticks;

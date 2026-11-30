@@ -13,6 +13,10 @@ import { instance, warm, variantOf, blueprint } from './rig.js';
 import { atlas } from './atlas.js';
 import * as THREE from '../../../vendor/three.module.js';
 import { animate } from './anim.js';
+import { lookOrder } from './look.js';
+import { warmStep, warmQueued } from './rig.js';
+import { startMobPaint, MP } from '../../mobpaint.js';
+import { system } from '../../registry.js';
 import { stats } from './atlas.js';
 import ANIMALS from './species/animals.js';
 import MONSTERS from './species/monsters.js';
@@ -52,6 +56,15 @@ export { warm };
 // ?noart keeps the old builders (before/after proof, bisecting)
 let noart = false; try { noart = new URLSearchParams(globalThis.location?.search || '').has('noart'); } catch {}
 if (!noart) install();
+// round 4 (performance): every look is painted in the mob paint worker (src/mobpaintworker.js) from boot, the land's
+// animals first; a species' first mob then only places its own look, and 'mob_art' builds the species' other looks in
+// the tick's spare budget (src/budget.js), uploading the atlas once per species
+export const FIRST_LOOKS = ['woolback', 'lowhorn', 'snoutling', 'cluckling', 'dunrunner', 'burrowkit', 'fallow_deer', 'wild_boar', 'songbird', 'barn_owl', 'firefly', 'hearthfolk', 'bellward', 'reaver', 'reaver_captain', 'cleaver', 'warlord', 'wayfarer', 'sworn', 'hollowed_folk', 'crawler', 'bone_archer', 'bloomer', 'duskfox', 'longear', 'craghorn', 'packhorn', 'muleling', 'gloomwolf', 'hollowstag'];
+if (!noart) {
+  startMobPaint(lookOrder(SPECIES, FIRST_LOOKS));
+  system({ name: 'mob_art', tick(g) { if (warmQueued()) warmStep(g.budget?.deadline ? g.budget.deadline(1) : performance.now() + 1); } });
+}
+export { MP as mobPaintStats };
 // instanced drawing of the art mobs (batch.js); ?nobatch draws each mob on its own
 let nobatch = false; try { nobatch = new URLSearchParams(globalThis.location?.search || '').has('nobatch'); } catch {}
 if (!noart && !nobatch) RENDER_HOOKS.mobBatch = group => new MobBatch(group);

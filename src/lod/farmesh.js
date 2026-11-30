@@ -182,7 +182,29 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
     if (FLV) { if (r.opaque?.tile) r.opaque = mergeQuads(r.opaque, X * 16, Z * 16, f); if (r.cutout?.tile) r.cutout = mergeQuads(r.cutout, X * 16, Z * 16, f); }
     if (r.opaque?.v) parts.opaque.push([r.opaque, X, Y, Z]);
     if (r.cutout?.v) parts.cutout.push([r.cutout, X, Y, Z]);
-    if (water && f === 1 && r.trans?.v) { const w = waterOf(r.trans, false); if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z]); }
+    if (water && f === 1 && r.trans?.v) {
+      // round 10: only the water faces that can be seen. A shallows patch had 11.6 k water quads, 7.5 k of them sides inside
+      // the water (against seagrass / kelp, which stand in water) or walls on the patch's edge (against the outside, where the
+      // neighbour patch or the LOD water carries on); the tops and the sides against real air (falls, ledges) stay.
+      // ?ringwsides: all of them, as before
+      const sx = X * 16, sy = Y * 16, sz = Z * 16;
+      const seen = WSIDES ? null : (P, v0) => {
+        let ax = -1;
+        for (let a = 0; a < 3; a++) { const c = P[v0 * 3 + a]; if (P[v0 * 3 + 3 + a] === c && P[v0 * 3 + 6 + a] === c && P[v0 * 3 + 9 + a] === c) { ax = a; break; } }
+        if (ax < 0) return true;                                   // a sloped (flowing) top
+        const pl = P[v0 * 3 + ax];
+        if (ax === 1 && pl !== Math.floor(pl)) return true;        // the surface (0.875 or lower)
+        const c = [0, 0, 0]; for (let j = 0; j < 4; j++) for (let a = 0; a < 3; a++) c[a] += P[(v0 + j) * 3 + a] / 4;
+        c[0] += sx; c[1] += sy; c[2] += sz;
+        const lo = c.slice(), hi = c.slice(); lo[ax] -= 0.5; hi[ax] += 0.5;
+        const l = lo.map(Math.floor), h = hi.map(Math.floor);
+        const ol = inB(l[0], l[1], l[2]), oh = inB(h[0], h[1], h[2]);
+        if (!ol || !oh) return false;                              // the patch's edge
+        const A = src.get(l[0], l[1], l[2]), B = src.get(h[0], h[1], h[2]);
+        return (A === WATER_ID ? B : A) === 0;                     // only against air
+      };
+      const w = waterOf(r.trans, false, seen); if (w) parts.water.push([FLV && w.tile ? mergeQuads(w, X * 16, Z * 16, 1) : w, X, Y, Z]);
+    }
     yield;
   }
   // water (Leif 2026-11-29 on v0.53.48: "a river is not being rendered at all now; no water is shown"): the surface ring
@@ -311,12 +333,15 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
 // the water quads of a translucent part (fx anim 2): all of them, or (tops) only the faces not on a whole block line
 // (the surface lies at 0.875 or lower; a water-only mesh also has bottoms on the riverbed, at whole y)
 let WATER_ID = -1;
-function waterOf(p, tops) {
+let WSIDES = false;   // ?ringwsides (page query, sent with the LOD worker's init): every water face, as before round 10
+export function setWaterSides(on) { WSIDES = !!on; }
+function waterOf(p, tops, seen = null) {
   if (WATER_ID < 0) WATER_ID = BLOCKS.find(d => d && d.name === 'water')?.id ?? -1;
   const n = p.v / 4, keep = [];
   for (let q = 0; q < n; q++) {
     const v0 = q * 4;
     if (p.fx[v0 * 2 + 1] !== 2) continue;
+    if (seen && !seen(p.pos, v0)) continue;
     if (tops) {
       const y = p.pos[v0 * 3 + 1]; let flat = true;
       for (let j = 1; j < 4; j++) if (p.pos[(v0 + j) * 3 + 1] !== y) flat = false;

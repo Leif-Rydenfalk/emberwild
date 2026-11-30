@@ -79,7 +79,7 @@ export class Lod {
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
       fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
       evilTex: wu.evilTex, evilOrg: wu.evilOrg, evilSpan: wu.evilSpan, evilOn: wu.evilOn,   // the evil field (sky.js updateEvil, EVIL_GLSL): shared objects too
-      lodProj: { value: new THREE.Matrix4() }, lodGrid: { value: /[?&]lodpx=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
+      lodProj: { value: new THREE.Matrix4() }, lodGrid: { value: /[?&]lodpx=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, colRay: { value: /[?&]colray=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
     // every uniform the LOD shader sources declare (including blocks pulled in from sky.js: TONE_GLSL, EVIL_GLSL ...)
@@ -176,7 +176,14 @@ export class Lod {
     // desktops with 8+ cores always get two: an M1 with 6 chunk workers got one, and the surface ring, the far sites and
     // the tiles queued behind each other on it (Leif's samples: ring 0 of 281 patches); the last one runs the ring
     const hc = navigator.hardwareConcurrency || 4;
-    const n = this.game.mobile?.lodWorkers || (hc >= 8 ? 2 : Math.max(1, Math.min(2, hc - 1 - cw)));
+    const n0 = this.game.mobile?.lodWorkers || (hc >= 8 ? 2 : Math.max(1, Math.min(2, hc - 1 - cw)));
+    // ring-only workers (round 10: the ring took ~140 s to fill on Leif's M1, ~1.5 s of light + mesh a patch on one worker
+    // that also had a third of the tiles): desktops with 8+ cores get one more LOD worker that only builds ring patches;
+    // the ring's patches are spread over it and the last tile worker (farsurf.js pool). ?ringw=N sets the number
+    let rq = null; try { rq = new URLSearchParams(location.search).get('ringw'); } catch { rq = null; }
+    const nr = rq != null ? Math.max(0, Math.min(4, +rq || 0)) : (!this.game.mobile && hc >= 8 ? 1 : 0);
+    this.nTile = n0;
+    const n = n0 + nr;
     let failed = false;
     const fail = () => {
       if (failed) return; failed = true; this.stats.workerErr++;
@@ -219,7 +226,7 @@ export class Lod {
   get farTiles() { let q = null; try { q = new URLSearchParams(location.search); } catch { q = null; } return !!this.game.world?.lvOn && !q?.has('nofartile'); }
   initMsg() {
     const im = this.game.world?._initMsg;
-    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles };
+    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, wsides: /[?&]ringwsides\b/.test(location.search) };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {
@@ -314,7 +321,7 @@ export class Lod {
       // held at most ~10 s of time (round 9: this counted frames, 600 = a minute at Leif's 10 fps)
       const tg = performance.now(); if (ground || !this.groundT) this.groundT = tg;
       this.stats.groundWait = Math.round(tg - this.groundT);
-      if (ground || this.stats.groundWait > 10000) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures); never held more than ~10 s
+      if (ground || this.stats.groundWait > 10000) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.ringPool(), this.epoch);   // never held more than ~10 s
     }
     lap('farsurf');
     if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
@@ -502,12 +509,12 @@ export class Lod {
     }
     if (this.workers.length) {
       // terrain round-robin; structure jobs all to worker 0 (one structure worker at most)
-      const per = this.workers.map(() => []);
+      const per = this.workers.map(() => []), nt = Math.min(this.nTile || per.length, per.length);   // ring-only workers (after nTile) take no tiles
       let r = 0;
       // the last worker runs the surface ring (farsurf.js) when there are two or more: it takes previews (the horizon
       // in a second) but no exact tiles, so the ring round the player is never queued behind the far terrain
-      const nx = per.length >= 2 ? per.length - 1 : per.length;
-      for (const j of jobs) (j.struct ? per[0] : j.pv ? per[r++ % per.length] : per[r++ % nx]).push(j);
+      const nx = nt >= 2 ? nt - 1 : nt;
+      for (const j of jobs) (j.struct ? per[0] : j.pv ? per[r++ % nt] : per[r++ % nx]).push(j);
       this.workers.forEach((wk, i) => wk.postMessage({ t: 'queue', epoch: this.epoch, jobs: per[i] }));
     } else this.fallbackQueue = jobs;
     this.evict();
@@ -666,6 +673,20 @@ export class Lod {
     });
   }
 
+  // the workers that build ring patches (farsurf.js), each with a share: the last tile worker (worker 0 too when it is the
+  // only one) and the ring-only workers. Worker 0 also has the far sites, the evil field and biome air: with no ring-only
+  // worker it takes a half share
+  ringPool() {
+    const W = this.workers, nt = Math.min(this.nTile || W.length, W.length);
+    if (!W.length) return null;
+    const P = this._rp; if (P && P.W === W && P.n === W.length) return P.list;
+    const list = [];
+    if (nt >= 2) list.push({ w: W[nt - 1], share: 1 });
+    for (let i = nt; i < W.length; i++) list.push({ w: W[i], share: 1 });
+    if (nt < 2 || list.length < 2) list.push({ w: W[0], share: list.length ? 0.5 : 1 });
+    this._rp = { W, n: W.length, list };
+    return list;
+  }
   // control answers from the workers, handled as they arrive (not behind the tile uploads in the inbox)
   ctl(m) {
     if (m.epoch !== this.epoch) return;

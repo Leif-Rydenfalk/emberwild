@@ -8,6 +8,7 @@ import * as WG from './worldgen.js';
 import { importSource } from './mcimport/blend.js';
 import { match, plainSite } from './sitescan.js';
 import { nodeAt, siteRecord } from './plan3d/index.js';
+import { lootParts } from './structures.js';
 
 let gen = null, key = null;
 // warm requests: the site-cache entries (structures.js st.sites: raw candidates, spaced cells, land.js records) that a
@@ -29,8 +30,13 @@ self.onmessage = (e) => {
     if (!gen || key !== k) { gen = new WG.WorldGen(m.seed); if (m.imported) gen.setImported?.(importSource(m.imported)); key = k; }
     if (m.under) {        // an underworld site's living record (src/plan3d/living.js): plain data, no plan
       const n = nodeAt(gen, m.gx, m.gy, m.gz), r = n ? siteRecord(gen, n) : null;
-      const rec = r ? { residents: r.residents || null, town: !!r.town, sounds: (r.sounds || []).map(s => ({ x: s.x, y: s.y, z: s.z, r: s.r, tag: s.tag })) } : null;
+      const rec = r ? { kind: r.kind, id: r.id, x: r.x, y: r.y, z: r.z, r: r.r, residents: r.residents || null, town: r.town ? JSON.parse(JSON.stringify(r.town)) : null, sounds: (r.sounds || []).map(s => ({ x: s.x, y: s.y, z: s.z, r: s.r, tag: s.tag })) } : null;   // town: the plain town record (villagers' under towns, round 4)
       self.postMessage({ id: m.id, sites: null, rec, err: null });
+      return;
+    }
+    if (m.loot) {         // a generated chest's loot, the half that resolves its place (structures.js lootParts; round 4)
+      const rec = lootParts(m.x, m.y, m.z, m.dim | 0, !!m.luck);
+      self.postMessage({ id: m.id, sites: null, rec: JSON.parse(JSON.stringify(rec)), err: null });
       return;
     }
     if (m.warm) {

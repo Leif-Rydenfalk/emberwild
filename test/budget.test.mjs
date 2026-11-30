@@ -223,3 +223,53 @@ test('parity_support: settle-pass pops are marked generated, a pop after a playe
   seen.length = 0; w.m.set(w.key(4, Y + 6, 4), B.torch); S.pop(g, 4, Y + 6, 4);
   assert.ok(seen.every(o => !o?.generated), 'a plain pop (after a player edit) is recorded');
 });
+
+// round 4: mob looks are painted in the mob paint worker; a blueprint from its nets is the blueprint painted here, and a
+// species' first mob builds only its own look (the rest come in warmStep slices)
+test('mob paint: the worker paints the same nets; prepainted blueprints are identical; first spawn builds 1-2 looks', async () => {
+  const ART = await import('../src/mobs/art/index.js');
+  const R = await import('../src/mobs/art/rig.js');
+  const { paintLook, lookOrder } = await import('../src/mobs/art/look.js');
+  const MPm = await import('../src/mobpaint.js');
+  // the worker module in this realm with a fake self
+  const got = []; let done = null; const fin = new Promise(r => (done = r));
+  globalThis.self = { postMessage(m) { if (m.looks) got.push(...m.looks); if (m.done) done(); } };
+  await import('../src/mobpaintworker.js');
+  const ids = ['dunrunner', 'hearthfolk', 'gloomwolf'], order = lookOrder(ART.SPECIES, ids).filter(q => ids.includes(q[0]));
+  self.onmessage({ data: { order } }); await fin; delete globalThis.self;
+  assert.equal(got.length, order.length, 'every look came back');
+  for (const [k, nets] of got) {
+    const [id, v, o] = k.split(':'), mine = paintLook(ART.SPECIES[id], +v, o);
+    assert.equal(nets.length, mine.nets.length, k);
+    nets.forEach((n, i) => { assert.deepEqual(n.data, mine.nets[i][1].data, k + ' net ' + i); assert.deepEqual(n.glow || null, mine.nets[i][1].glow || null, k + ' glow ' + i); });
+  }
+  // a blueprint from worker nets has the same uvs as one painted here (two fresh species states)
+  const sp = ART.SPECIES.gloomwolf, o0 = '';
+  const a = paintLook(sp, 2, o0), b = paintLook(sp, 2, o0, got.find(([k]) => k === 'gloomwolf:2:')[1]);
+  assert.ok(b.pre && !a.pre); a.nets.forEach(([, n], i) => assert.deepEqual(n.data, b.nets[i][1].data));
+  // first spawn of a species: its own look and variant 0 only, the rest queued
+  for (const [k, nets] of got) MPm.PRE.set(k, nets);
+  const dr = ART.SPECIES.dunrunner; assert.ok(!dr.warm);
+  const m = ART.artModel('dunrunner', 12345);
+  assert.ok(m.root && m.meshes.body, 'a model'); assert.ok(R.warmQueued() >= 1 && !dr.warm, 'the other coats are queued');
+  let n = 0; while (R.warmQueued() && n < 10000) { R.warmStep(performance.now() + 1); n++; }
+  assert.ok(dr.warm && n > 1, 'built over ' + n + ' slices');
+  const m2 = ART.artModel('dunrunner', 777); assert.ok(m2.uvOff !== undefined);
+});
+
+// round 4: a chest cart's loot resolves its place in the sites worker (lootParts) and takes the luck here (lootFinish):
+// together, through a structured clone, they are lootAt
+test('loot: lootFinish(clone(lootParts)) is lootAt, with and without luck', async () => {
+  const WG = await import('../src/worldgen.js');
+  const ST = await import('../src/structures.js');
+  const gen = new WG.WorldGen(11);
+  const spots = [[10, 40, 10], [300, 20, -200], [-640, 60, 900], [1200, 30, 1200]];
+  for (const luck of [null, () => 0.7]) {
+    ST.setLootLuck(luck);
+    for (const [x, y, z] of spots) {
+      const a = gen.lootAt(x, y, z, 0), b = ST.lootFinish(structuredClone(ST.lootParts(x, y, z, 0, true)));
+      assert.deepEqual(JSON.parse(JSON.stringify(b)), JSON.parse(JSON.stringify(a)), x + ',' + z + (luck ? ' luck' : ''));
+    }
+  }
+  ST.setLootLuck(null);
+});

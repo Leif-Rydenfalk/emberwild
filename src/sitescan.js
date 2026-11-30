@@ -100,6 +100,17 @@ export class SiteScan {
     catch { this.wait.delete(id); return false; }
     return true;
   }
+  // a generated chest's loot parts (structures.js lootParts: the chest's place, a cold structure plan) from the worker:
+  // done(parts | null); false when there is no worker (the caller resolves it here, as before)
+  loot(game, x, y, z, dim, luck, done) {
+    if (!this.start()) return false;
+    const id = this.seq++; this.stats.loot = (this.stats.loot || 0) + 1;
+    this.wait.set(id, (list, entries, rec) => { try { done(rec || null); } catch (e) { console.error('sitescan loot', e); } });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, loot: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, x, y, z, dim, luck: !!luck }); }
+    catch { this.wait.delete(id); return false; }
+    return true;
+  }
   local(game, dim, x0, z0, x1, z1, filter) { return { game, dim, filter, t: tiles(x0, z0, x1, z1), i: 0, got: new Map() }; }
   // run the local (no worker) scans for up to ms; call every tick
   step(ms = MS) {

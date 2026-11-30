@@ -747,12 +747,21 @@ export function chestStoryAt(x, y, z, dim = 0) {
     story: st ? { names: st.names || null, who: st.who || null, event: st.event || null, state: st.state || null, ruin: st.ruin || null, age: st.age || null, living: !!st.living } : null,
   };
 }
-export function lootAt(x, y, z, dim = 0) {
-  const out = lootBase(x, y, z, dim);
+export function lootAt(x, y, z, dim = 0) { return lootFinish(lootParts(x, y, z, dim, !!LUCK_FN)); }
+// lootAt in two halves (performance round 4): lootParts resolves the chest's place (a cold structure plan: up to seconds
+// for a castle) and can run in the sites worker (src/sitesworker.js loot); lootFinish asks the game's luck (the
+// player's aura, src/systems/parity/souls.js) and lays it on, here. Plain data in between.
+export function lootParts(x, y, z, dim = 0, wantLuck = true) {
+  const base = lootBase(x, y, z, dim); let o = null;
+  if (wantLuck) try { const R = resolveLoot(x, y, z, dim), g = ACTIVE ? ACTIVE.T.ground(x, z) : y, st = (R.plan || R.pseudo)?.story; o = { depth: Math.max(0, g - y), underground: y < g - 6, place: R.kind, dim, evil: st?.ruin === 'evil', haunted: /plague|battlefield|haunted/.test(R.kind || '') || st?.ruin === 'evil', x, y, z }; } catch (e) { o = null; }
+  return { base, o, x, y, z, seed: ACTIVE ? ACTIVE.seed : 0 };
+}
+export function lootFinish(P) {
+  const out = P.base;
   if (!LUCK_FN) return out;
   let luck = 0;
-  try { const R = resolveLoot(x, y, z, dim), g = ACTIVE ? ACTIVE.T.ground(x, z) : y, st = (R.plan || R.pseudo)?.story; const v = LUCK_FN({ depth: Math.max(0, g - y), underground: y < g - 6, place: R.kind, dim, evil: st?.ruin === 'evil', haunted: /plague|battlefield|haunted/.test(R.kind || '') || st?.ruin === 'evil', x, y, z }); luck = typeof v === 'number' ? v : (v?.luck ?? v?.bonus ?? 0); } catch (e) { luck = 0; }
-  return luckLayer(out, Math.max(0, Math.min(1, luck)), rngAt(x, y, z, (ACTIVE ? ACTIVE.seed : 0) + 4419));
+  if (P.o) try { const v = LUCK_FN(P.o); luck = typeof v === 'number' ? v : (v?.luck ?? v?.bonus ?? 0); } catch (e) { luck = 0; }
+  return luckLayer(out, Math.max(0, Math.min(1, luck)), rngAt(P.x, P.y, P.z, P.seed + 4419));
 }
 // luck 0..1 on top of a chest: arms and armour gain an essence (power, a little more bite or wear, a deed now and
 // then), books grow rarer and finer, and a lucky chest gains a rare book or an enchanted one

@@ -63,13 +63,14 @@ export class FarSurface {
     // of the rest of the ring (round 9: a forest patch 115 k -> 59 k quads; 15 of Leif's 41 patches were near band).
     // ?ringnear=1: the fancy band, for A/B
     this.nearBand = q.get('ringnear') === '1';   // per-chunk trim to the 1:1 band (off since round 8b; ?bandtrim=1 for A/B)
+    this.owner = new Map();                // key -> the worker building it (round 10: the ring is spread over several)
     this.gened = new Set();                // pre-generated shells (worker cached them)
     this.tWant = new Map();                // key -> when it was first wanted (performance.now)
     this.late = new Set();                 // patches seen in view before they had anything to show
     this.times = { shown: [], gen: [] };
     this.work = { gen: 0, light: 0, mesh: 0, n: 0 };
   }
-  reset() { for (const p of this.patches.values()) this.draw.dispose(p.meshes); this.patches.clear(); this.asked.clear(); this.last = null; this.ver++; this.gened.clear(); this.tWant.clear(); this.late.clear(); }
+  reset() { for (const p of this.patches.values()) this.draw.dispose(p.meshes); this.patches.clear(); this.asked.clear(); this.owner.clear(); this.last = null; this.ver++; this.gened.clear(); this.tWant.clear(); this.late.clear(); }
   // the level a patch needs at distance d (from its centre) beyond chunk radius cr (Leif 2026-11-29: "the surface
   // on the surface 1:1 before real chunks load, just like we did for castles"): the real blocks 1:1 out to
   // cr + R1 (the first band, where the chunks take over, with the chunk's own leaf faces: L 0.5, pixel-identical),
@@ -119,7 +120,8 @@ export class FarSurface {
       const key = ix + ':' + iz, p = this.patches.get(key);
       const dx = x0 + PATCH / 2 - px, dz = z0 + PATCH / 2 - pz, d = Math.hypot(dx, dz);
       const ang = d < 1 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d)));
-      const face = d < 96 ? 1 : 1 + 0.45 * Math.max(0, ang - half) / Math.max(0.5, Math.PI - half);
+      // round 10: in view first (Leif's M1: 25 of 41 patches were seen before they were ready); behind counts ~2x as far (was 1.45)
+      const face = d < 96 ? 1 : 1 + 1.0 * Math.max(0, ang - half) / Math.max(0.5, Math.PI - half);
       const base = Math.min(near, nearP) * face;
       if (near > RO) {                                               // the pre-generation band: the shell only
         if (p || this.gened.has(key)) continue;
@@ -136,9 +138,23 @@ export class FarSurface {
       want.push({ key, px: ix, pz: iz, f, pr: base + (p ? 64 : 0) });   // a patch with nothing yet before a level change
     }
     want.sort((a, b) => a.pr - b.pr);
-    // the worker's list is replaced by this one (everything still missing, in order)
+    // each worker's list is replaced by its part of this one (everything still missing, in order). Round 10: the patches
+    // are spread over the pool (lod.js ringPool: the last tile worker and the ring-only workers), each patch staying with
+    // the worker it was given until it arrives (no patch built twice); a new one goes to the worker with the least
+    // queued work for its share, so a busier worker gets fewer
     this.asked = new Map(want.map(j => [j.key, j.f]));
-    worker.postMessage({ t: 'surf', epoch, jobs: want.map(j => ({ key: j.key, px: j.px, pz: j.pz, f: j.f === 0.5 ? 1 : j.f, near: j.f === 0.5 })) });
+    const pool = Array.isArray(worker) ? worker : [{ w: worker, share: 1 }], own = this.owner;
+    const lists = pool.map(() => []), load = pool.map(() => 0), idx = new Map(pool.map((e, i) => [e.w, i]));
+    const cost = (j) => j.f === 0 ? 1 : 0.6;   // a shell from the generator (pre-generation) vs light + mesh of a generated one
+    for (const j of want) { const i = idx.get(own.get(j.key)); if (i !== undefined) load[i] += cost(j); }
+    for (const j of want) {
+      let i = idx.get(own.get(j.key));
+      if (i === undefined) { i = 0; for (let k = 1; k < pool.length; k++) if ((load[k] + cost(j)) / pool[k].share < (load[i] + cost(j)) / pool[i].share) i = k; load[i] += cost(j); own.set(j.key, pool[i].w); }
+      lists[i].push({ key: j.key, px: j.px, pz: j.pz, f: j.f === 0.5 ? 1 : j.f, near: j.f === 0.5 });
+    }
+    for (const k of own.keys()) if (!this.asked.has(k) && !this.gened.has(k) && !this.patches.has(k)) own.delete(k);   // a generated shell stays with the worker that holds it in memory
+    pool.forEach((e, i) => e.w.postMessage({ t: 'surf', epoch, jobs: lists[i] }));
+    this.stats.pool = lists.map(l => l.length);
     // left the ring (a margin against flapping): dithered out
     for (const p of [...this.patches.values()]) {
       const x0 = p.px * PATCH, z0 = p.pz * PATCH, near = nearOf(x0, z0, px, pz);
@@ -180,7 +196,8 @@ export class FarSurface {
     if (this.asked.get(m.key) === m.f) this.asked.delete(m.key);
     if (m.err) this.stats.err = m.err;
     this.gened.add(m.key);
-    if (m.ms) { const w = this.work; w.gen += m.ms.gen; w.light += m.ms.light; w.mesh += m.ms.mesh; w.n++; this.stats.work = { n: w.n, genMs: Math.round(w.gen / w.n), lightMs: Math.round(w.light / w.n), meshMs: Math.round(w.mesh / w.n) }; }
+    if (m.cached) this.stats.cached = (this.stats.cached || 0) + 1;   // a patch built in an earlier session (worker IndexedDB 'mesh')
+    else if (m.ms) { const w = this.work; w.gen += m.ms.gen; w.light += m.ms.light; w.mesh += m.ms.mesh; w.n++; this.stats.work = { n: w.n, genMs: Math.round(w.gen / w.n), lightMs: Math.round(w.light / w.n), meshMs: Math.round(w.mesh / w.n) }; }
     const [qx, qz] = m.key.split(':').map(Number);
     let p = this.patches.get(m.key);
     if (!m.parts) { if (!p) this.patches.set(m.key, { key: m.key, px: qx, pz: qz, f: m.f, meshes: [], quads: 0, staged: null, shownT: 0, want: m.f }); return; }

@@ -11,6 +11,8 @@
 import * as THREE from '../../../vendor/three.module.js';
 import { Net, rng, hashStr } from './paint.js';
 import { atlas, place, flush } from './atlas.js';
+import { paintLook } from './look.js';
+import { takeLook, hasLook, lookPending } from '../../mobpaint.js';
 
 const BP = new Map();
 const S = 1 / 16;
@@ -26,8 +28,20 @@ function faceST(f, x, y, z, w, h, d) {
   }
 }
 const FK = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+// one BoxGeometry per box size; a look's part copies its arrays (round 4: building a BoxGeometry per part was most of a
+// prepainted look's cost, ~0.1 ms a part, 62 parts on a hollowstag). The same vertices, normals, index and uvs.
+const BOXT = new Map();
+function boxOf(W, H, D) {
+  const k = W + ',' + H + ',' + D; let t = BOXT.get(k);
+  if (!t) { t = new THREE.BoxGeometry(W, H, D); BOXT.set(k, t); if (BOXT.size > 4000) BOXT.delete(BOXT.keys().next().value); }
+  const g = new THREE.BufferGeometry(), A = t.attributes;
+  g.setIndex(new THREE.BufferAttribute(t.index.array.slice(), 1));
+  for (const n of ['position', 'normal', 'uv']) g.setAttribute(n, new THREE.BufferAttribute(A[n].array.slice(), A[n].itemSize));
+  g.parameters = { ...t.parameters };   // (as on a BoxGeometry: width, height, depth)
+  return g;
+}
 function boxGeo(w, h, d, net, at, size) {
-  const g = new THREE.BoxGeometry(Math.max(w, 0.05) * S, Math.max(h, 0.05) * S, Math.max(d, 0.05) * S);
+  const g = boxOf(Math.max(w, 0.05) * S, Math.max(h, 0.05) * S, Math.max(d, 0.05) * S);
   const pos = g.attributes.position, uv = g.attributes.uv;
   const W = Math.max(w, 0.05) * S, H = Math.max(h, 0.05) * S, D = Math.max(d, 0.05) * S;
   for (let f = 0; f < 6; f++) {
@@ -63,21 +77,13 @@ function sheetOf(lay, nets) {
   return { w: lay.w, h: lay.h, data, glow };
 }
 // the look and parts of one variant (and outfit), painted and built once
-export function blueprint(sp, v, outfit = '') {
+export function blueprint(sp, v, outfit = '', noFlush = false) {   // noFlush: warmStep uploads once a species is done
   const key = sp.id + ':' + v + ':' + outfit;
   let bp = BP.get(key);
   if (bp) return bp;
-  const r = rng(hashStr(key));
-  const L = sp.look(v, r, outfit);
-  const parts = sp.parts(L);
-  const geo = {}, vis = {}, nets = [];
-  for (const P of parts) {
-    if (!P.box) continue;
-    const [w, h, d] = P.box;
-    const net = new Net(w, h, d);
-    P.paint?.(net, rng(hashStr(key + P.n)), L);
-    nets.push([P, net]);
-  }
+  // the nets painted by the mob paint worker when it has them (src/mobpaint.js), else painted here (the same painter)
+  const { L, parts, nets } = paintLook(sp, v, outfit, takeLook(key));
+  const geo = {}, vis = {};
   // one sheet per look, laid out the same for every look of the species: the batcher (batch.js) then draws every
   // look of a part with one geometry and a per-instance uv offset (the distance between the sheets)
   const lay = sheetLayout(sp, nets), origin = lay ? place(sheetOf(lay, nets)) : null;
@@ -88,7 +94,7 @@ export function blueprint(sp, v, outfit = '') {
     geo[P.n] = boxGeo(P.box[0], P.box[1], P.box[2], net, at, 2048);
     vis[P.n] = P.show ? !!P.show(L) : !P.hidden;
   }
-  flush();
+  if (!noFlush) flush();
   bp = { key, L, parts, geo, vis, v, outfit, origin, layKey: lay?.key };
   BP.set(key, bp);
   return bp;
@@ -102,11 +108,31 @@ export function variantOf(sp, seed) {
 }
 // paint every variant of a species at once (one upload instead of one per new coat seen)
 export function warm(sp) { if (sp.warm) return; sp.warm = true; for (let v = 0; v < (sp.variants || 1); v++) blueprint(sp, v, sp.outfits ? sp.outfits[0] : ''); }
+// round 4: a species' first mob builds only its own look (and variant 0, the sheet layout); the other looks are built
+// by warmStep in the tick's spare budget (src/mobs/art/index.js system 'mob_art'), from the worker's nets, and the atlas
+// is uploaded once when the species is done. Painting every coat in the first spawn's tick was up to 230 ms.
+const WARMQ = [];
+export const warmQueued = () => WARMQ.length;
+function queueWarm(sp) { if (sp.warm || sp.warmQ) return; sp.warmQ = true; WARMQ.push({ sp, v: 0 }); }
+// build queued looks until the deadline; a look the worker is still painting waits for it (at most a few seconds)
+export function warmStep(deadline = Infinity) {
+  let built = 0;
+  while (WARMQ.length && performance.now() < deadline) {
+    const q = WARMQ[0], sp = q.sp, o0 = sp.outfits ? sp.outfits[0] : '', n = sp.variants || 1;
+    while (q.v < n && BP.has(sp.id + ':' + q.v + ':' + o0)) q.v++;
+    if (q.v >= n) { WARMQ.shift(); sp.warm = true; flush(); continue; }
+    const key = sp.id + ':' + q.v + ':' + o0;
+    if (!hasLook(key) && lookPending() && (q.wait = (q.wait || 0) + 1) < 200) { WARMQ.push(WARMQ.shift()); if (WARMQ.length === 1 || WARMQ.every(x => !hasLook(x.sp.id + ':' + x.v + ':' + (x.sp.outfits ? x.sp.outfits[0] : '')))) break; continue; }
+    blueprint(sp, q.v, o0, true); q.v++; built++;
+  }
+  return WARMQ.length > 0;
+}
 
 const ROLE_LIST = { leg: 'legs', arm: 'arms', wing: 'wings', tail: 'tails', ear: 'ears', fin: 'fins', tent: 'tents', gill: 'gills', wool: 'wool', jaw: 'jaws', head2: 'heads' };
 export function instance(sp, seed = 0, outfit = '') {
-  warm(sp);
+  blueprint(sp, 0, sp.outfits ? sp.outfits[0] : '');   // the species' sheet layout comes from variant 0 (as warm() did)
   const bp = blueprint(sp, variantOf(sp, seed), outfit || (sp.outfits ? sp.outfits[0] : ''));
+  queueWarm(sp); flush();
   const a = atlas();
   const mats = {};
   const mat = kind => mats[kind] ||= (kind === 'glass'
