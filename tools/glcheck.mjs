@@ -97,6 +97,11 @@ try {
   const lod = await import(path.join(root, 'src/lod/shaders.js'));
   for (const [k, v] of Object.entries(lod)) if (typeof v === 'string' && v.includes('void main')) check('lod.' + k, v, v.includes('gl_FragColor') ? 'f' : 'v');
 } catch (e) { console.log('lod shaders not importable here:', e.message.split('\n')[0]); }
+// far trees and the far pass's temporal averaging (src/lod/fartrees.js, fartaa.js)
+try {
+  const ft = await import(path.join(root, 'src/lod/fartrees.js')); check('fartrees.VERT', ft.TREE_VERT, 'v'); check('fartrees.FRAG', ft.TREE_FRAG, 'f');
+  const ta = await import(path.join(root, 'src/lod/fartaa.js')); check('fartaa.VERT', ta.TAA_VERT, 'v'); check('fartaa.FRAG', ta.TAA_FRAG, 'f'); check('fartaa.COMPOSE', ta.COMPOSE_FRAG, 'f');
+} catch (e) { bad++; console.log('far tree / taa shaders:', e.message.split('\n')[0]); }
 // far-site impostors (src/lod/impostors.js): the bake resolve and the sprite
 try {
   const im = await import(path.join(root, 'src/lod/impostors.js'));
