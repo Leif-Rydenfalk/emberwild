@@ -180,7 +180,11 @@ void main() {
   // no giant blocks at all (Leif 2026-11-29: "render them at their correct size but as pixel art, not a huge version of the same
   // block"): the far terrain is always the smooth surface, drawn as pixel art (the texel-grid shading below and lod.js's
   // half-resolution far pass); real-size blocks are the chunks' and the 1:1 ring's job
-  float sm = 1.0 + 0.0 * cd;
+  // round 8 (Leif 2026-11-30, RENDER-SPEC rule 3: "we need pixelated terrain, not the 3D triangle terrain: it's too smooth"):
+  // the real block tops (floored heights, the real generator's top block colour) as columns, rendered low-res by the far
+  // pass, wherever a column is bigger than a big pixel on screen: all of the full-geometry band (lod.js SMOOTH_D). Beyond
+  // it a column is under ~2 big pixels and the tops-only geometry (boxS) joins them at the corners (no gaps, no extra sides)
+  float sm = smoothstep(285.0, 315.0, length(xz - cameraPosition.xz));
   vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
   vSm = sm;
   { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));

@@ -40,8 +40,12 @@ const NEAR_BAND = 48;                       // blocks beyond the chunks meshed w
 // band the 1:1 blocks only ever showed as the mean colour of a big pixel; the LOD terrain (block colours averaged as light),
 // the far tree sprites of the real tree models (lod/fartrees.js, which take over wherever the ring ends) and the castle
 // impostors carry the view from there
-const R1_DEFAULT = 48;
+// Round 8: the chunks (editable) now end at 96 blocks (main.js REAL_RD); the ring takes the 1:1 surface out to where the
+// chunks used to end (96 + 96 = 192 blocks at Leif's setting), rendered as pixel art in the far pass, so the real blocks
+// still reach as far as before and only the editable radius shrank
+const R1_DEFAULT = 96;
 
+const BAND_TRIM = false;
 export class FarSurface {
   constructor(lod) {
     this.lod = lod;
@@ -209,7 +213,9 @@ export class FarSurface {
   // patch has the real one). Boxes of patches still dithering in stay (their shader dithers them out)
   // a chunk column inside the 1:1 band (nearest point within RO of where the ring was last ordered)
   inBand(cx, cz) {
-    const B = this.band; if (!B) return true;
+    // round 8 (Leif v0.53.74 000738: flat blue sheets where the ring was cut per chunk): the per-chunk trim is off, the ring
+    // draws whole patches again as on v0.53.73. BAND_TRIM = true brings the trim back for an A/B
+    const B = this.band; if (!BAND_TRIM || !B) return true;
     const x0 = cx * 16, z0 = cz * 16;
     return Math.hypot(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;
   }

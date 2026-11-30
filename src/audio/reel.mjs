@@ -24,6 +24,7 @@ if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // mea
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
 
+const BLOCKS = process.argv.includes('--blocks');   // --blocks: dig ticks, a break and a place per material, then the doors (audio/materials.js)
 const WATER = process.argv.includes('--water'), CALLERS = process.argv.includes('--callers');   // --callers: a sky castle's choir from 450 blocks to arrival (audio/callers.js)
 const UI = process.argv.includes('--ui');   // --ui: the interface and moment sounds (audio/moments.js), the title ambience first
 const MAGIC = process.argv.includes('--magic');   // --magic: a magic grove (glow lichen, glowcaps, lumen stones, a strong magic field) at dawn, day and night; REEL_TRACE=1 logs every sound start
@@ -65,7 +66,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
+if (BLOCKS) { blocksReel(); } else if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -91,7 +92,7 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
 }
-const END = UI ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
+const END = UI || BLOCKS ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
 
 function uiReel() {
   // the title (its ambience loop), then every interface sound, the big moments one by one, and a goal earned in a fight
@@ -151,6 +152,17 @@ function worldReel() {
   section('flying fast'); add(0, set('plains', 5000, { y: 110, vel: { x: 1.8, y: 0, z: 0 }, fly: true })); for (let k = 0; k < 16; k++) add(0.5, () => { room = k % 6 < 2 ? 'wood' : 'open'; });
   section('cave, the Hush'); add(0, set('plains', 5000, { room: 'cave', y: 40 })); walk(8, 'stone'); add(0, set('plains', 5000, { room: 'cave', y: 20, site: { kind: 'hush', tag: 'silence', size: 30, depth: 3, lit: false } })); walk(8, 'duskstone');
   section('ember realm'); add(0, set('ember', 5000, { room: 'cave', dim: 1 })); walk(10, 'cinder');
+}
+function blocksReel() {
+  // mining: four light dig ticks while holding, the break, a pause, the place; one material after the other
+  const P = at(0.4, -2);
+  for (const fam of ['stone', 'cinder', 'gravel', 'dirt', 'grass', 'sand', 'planks', 'wood', 'leaves', 'glass', 'wool', 'snow', 'metal']) {
+    section(fam);
+    for (let k = 0; k < 4; k++) add(0.26, () => materialSound(a, fam, 'dig', { pos: P, bus: 'player' }));
+    add(0.75, () => materialSound(a, fam, 'break', { pos: P, bus: 'player' }));
+    add(0.9, () => materialSound(a, fam, 'place', { pos: P, bus: 'player' }));
+  }
+  section('doors'); for (const open of [1, 0, 1, 0]) add(0.8, () => a.sfx('door', { def: { door: { open } }, pos: at(1) }));
 }
 function magicReel() {
   // a magic grove: grass with glow lichen, glowcaps and lumen stones scattered round you, a strong magic field

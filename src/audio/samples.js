@@ -16,9 +16,9 @@ export const MATERIAL_SAMPLES = {
   leaves:     { step: [['step_leaves', 1, 0.8]], dig: [['step_leaves', 1.15, 0.9]], break: [['step_leaves', 0.95, 1], ['dig_soft', 1.2, 0.4]], place: [['step_leaves', 1.05, 0.9]] },
   grass:      { step: [['step_grass', 1, 1]], dig: [['step_grass', 1.1, 1], ['dig_soft', 1.1, 0.35]], break: [['step_grass', 0.92, 1], ['dig_soft', 1, 0.5]], place: [['step_grass', 1.05, 1]] },
   plant:      { step: [['step_grass', 1.2, 0.5]], dig: [['step_leaves', 1.3, 0.6]], break: [['step_leaves', 1.25, 0.8]], place: [['step_grass', 1.25, 0.6]] },
-  dirt:       { step: [['step_dirt', 1, 1]], dig: [['dig_soft', 0.9, 0.8], ['step_dirt', 1.05, 0.6]], break: [['break_soft', 0.9, 0.8], ['step_dirt', 0.95, 0.7]], place: [['dig_soft', 0.95, 0.9]] },
-  gravel:     { step: [['step_gravel', 1, 1]], dig: [['step_gravel', 1.1, 1]], break: [['step_gravel', 0.9, 1], ['dig_soft', 0.9, 0.5]], place: [['step_gravel', 1, 1]] },
-  sand:       { step: [['step_sand', 1, 1]], dig: [['step_sand', 1.1, 1]], break: [['step_sand', 0.9, 1], ['dig_soft', 1.1, 0.4]], place: [['step_sand', 1.05, 1]] },
+  dirt:       { step: [['step_dirt', 1, 1]], dig: [['dig_soft', 0.9, 0.8], ['step_dirt', 1.05, 0.6]], break: [['break_soft', 1.05, 0.6], ['step_dirt', 1, 0.7], ['step_gravel', 1, 0.35]], place: [['dig_soft', 1.05, 0.8], ['step_dirt', 1.05, 0.4]] },   // a crunch, not a thump
+  gravel:     { step: [['step_gravel', 1, 1]], dig: [['step_gravel', 1.1, 0.5]], break: [['step_gravel', 0.95, 0.55], ['dig_soft', 1, 0.3]], place: [['step_gravel', 1, 0.55]] },   // a dense crunch peaks hot: under the others
+  sand:       { step: [['step_sand', 1, 1]], dig: [['step_sand', 1.1, 0.55]], break: [['step_sand', 0.95, 0.6], ['dig_soft', 1.15, 0.25]], place: [['step_sand', 1.05, 0.55]] },   // a hiss, not a blast
   snow:       { step: [['step_snow', 1, 1]], dig: [['step_snow', 1.1, 1]], break: [['step_snow', 0.9, 1], ['dig_soft', 1.2, 0.4]], place: [['step_snow', 1.05, 1]] },
   ice:        { step: [['step_ice', 1.05, 0.9]], dig: [['dig_glass', 0.8, 0.7]], break: [['break_glass', 0.85, 0.8]], place: [['dig_glass', 0.9, 0.7]] },
   glass:      { step: [['step_stone', 1.12, 0.8], ['dig_glass', 1.2, 0.2]], dig: [['dig_glass', 1, 0.8]], break: [['break_glass', 1, 0.9]], place: [['dig_glass', 1.05, 0.8]] },

@@ -65,6 +65,17 @@ export const FAR_BUS = { sfx: 0.08, near: 0.025 };
 export const DUCK_DB = 3;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
 // make-up gain after the limiter (0.7 x 1.5 keeps the -1 dBFS ceiling under full scale with the glue's ~1-2 dB of reduction)
 const MAKEUP = 1.5;
+// headroom (Leif 2026-11-29: "the footsteps are heavily distorted"): every DynamicsCompressorNode adds its own make-up gain
+// (the spec: (1 / its gain at 0 dBFS) ^ 0.6): the glue ~+1.8 dB and the brickwall ~+0.6 dB, which the node renderer
+// (audio/offline.js) left out until 2026-11-30, so the mix in Chrome ran ~10 dB hotter than every reel measured and a
+// close step or block peaked into the limiter, the tape's saturator and the soft clip. HEAD trims the world + music sum
+// after the close leveler by the glue's and the limiter's make-up plus HEADROOM_DB, so a foreground step peaks round
+// -8 dBFS and a break round -6 at the master (test/blocksounds.test.mjs)
+export function compMakeupDb(th, knee, ratio) {
+  const y = (v) => v <= th ? v : v <= th + knee ? v + (1 / ratio - 1) * (v - th) ** 2 / (2 * knee) : th + knee / 2 + knee / (2 * ratio) + (v - th - knee) / ratio;
+  return -0.6 * y(0);
+}
+export const HEADROOM_DB = 4;
 // the glue (Leif 2026-11-29: "use a compressor or something"): a gentle bus compressor on the whole mix, 1.5:1 over a
 // wide knee with a slow release, so a busy city sums without the limiter working and nothing pumps (Leif 2026-11-26:
 // levels must not change when other sounds play; at this ratio a loud step moves the rest by well under 1 dB)
@@ -73,7 +84,11 @@ export const GLUE = { threshold: -16, knee: 14, ratio: 1.5, attack: 0.03, releas
 // up +4.6..+7.2 dB (quiet ones most), the foreground lands at -20..-16 dBFS nominal RMS, a step moves the beds <= 0.25 dB
 const BUS_NODE = { player: 'sfxBus', sfx: 'sfxBus', mob: 'sfxBus', amb: 'ambBus', weather: 'ambBus', music: 'musicBus', ui: 'uiBus' };              // live nodes, all buses and beds included
 const CAPS = [54, 59, 63];             // by priority: background (mob idles, far steps; ambience 4 lower), normal, important (UI, the player's own steps: always room)
-const FIXED = 24, MUSIC_CAP = 26, BED_CAP = 56;    // FIXED: the core graph incl. the beds' low-mid cut     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
+// one-shots keep room over the looping beds (Leif 2026-11-29: "the door doesn't always sound"): the beds could hold 56
+// of the 63 nodes, which left a door or a block sound 7 and a normal sound 3, so without the WASM mixer (Leif's Chrome
+// since v0.53.64) up to ~900 voices a minute were dropped (saves/metrics.jsonl). BED_CAP 51 keeps 12 for the important
+// ones (a door, a break, a step), 8 for the normal ones; test/blocksounds.test.mjs plays them over full beds
+const FIXED = 24, MUSIC_CAP = 26, BED_CAP = 51;    // FIXED: the core graph incl. the beds' low-mid cut     // music: ~13 rendered voices (player.js: a song is pads, lead, bass, drums)
 const VCACHE = new Map();
 const voiceFor = (type, def) => { let v = VCACHE.get(type); if (!v || v.def !== def) { v = { def, voice: voiceOf(type, def || {}) }; VCACHE.set(type, v); } return v.voice; };
 const DRINKS = /potion|milk_bucket|honey_bottle/;
@@ -113,7 +128,8 @@ export class Audio {
       // the tape character (audio/tape.js): the close leveler before the glue, the tape colour after it; UI skips both
       this.tape = buildTape(this, (k) => this.mk(k), this.limiter); this.comp.connect(this.tape.in);
       const C = TAPE.close; this.close = this.mk('comp'); this.close.threshold.value = C.threshold; this.close.knee.value = C.knee; this.close.ratio.value = 1; this.close.attack.value = C.attack; this.close.release.value = C.release;
-      this.close.connect(this.comp); this.tape.set(this.tapeOn, this.tapeAmt, this.close);
+      this.head = g(Math.pow(10, -(HEADROOM_DB + compMakeupDb(GLUE.threshold, GLUE.knee, GLUE.ratio) + compMakeupDb(-1, 0, 20)) / 20));   // HEADROOM_DB
+      this.close.connect(this.head); this.head.connect(this.comp); this.tape.set(this.tapeOn, this.tapeAmt, this.close);
       this.muffle = this.mk('filter'); this.muffle.type = 'lowpass'; this.muffle.frequency.value = 20000; this.muffle.Q.value = 0.5; this.muffle.connect(this.close);
       // world sounds: player actions, world SFX, mobs; a gentle low shelf (+2.5 dB under 150 Hz) for weight (Leif: more bassy)
       this.sfxShelf = this.mk('filter'); this.sfxShelf.type = 'lowshelf'; this.sfxShelf.frequency.value = 150; this.sfxShelf.gain.value = 2.5; this.sfxShelf.connect(this.muffle);

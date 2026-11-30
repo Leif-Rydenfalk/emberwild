@@ -119,7 +119,8 @@ const ACT = {
 };
 const PENTA = [1, 1.122, 1.26, 1.498, 1.682];
 // recorded samples first (assets/sfx), the synthesis below only until they have loaded
-const SAMPLE_VOL = { step: 0.2, dig: 0.4, break: 1.0, place: 0.8, land: 0.34 };   // breaks and places the most prominent player sounds (Leif: louder, bassy); a dig a little under its break
+const SAMPLE_VOL = { step: 0.2, dig: 0.3, break: 0.6, place: 0.5, land: 0.34 };   // breaks and places clear over the steps, a mining tick light (Leif 2026-11-29: no 808)
+const BLOCK_HP = { dig: 150, break: 140, place: 140 };   // the recorded soft breaks carry a 50-90 Hz thump (break_soft: under 100 Hz only 3.5 dB below the whole)
 function sampled(A, family, action, o) {
   const map = MATERIAL_SAMPLES[family]?.[action === 'land' ? 'place' : action];
   if (!A.bank || !map || !map.every(([n]) => A.bank.has(n))) return false;
@@ -129,32 +130,33 @@ function sampled(A, family, action, o) {
   if (action === 'place' || action === 'break') rate *= 0.98 + Math.random() * 0.04;        // with the bank's own +-4%: about +-5%
   const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, vol, o.bus || 'sfx', { wet: action === 'place' || action === 'break' ? 0.18 : undefined });
   if (!v) return true;
-  A.bank.layers(v, map, { rate, lp });
+  A.bank.layers(v, map, { rate, lp, hp: lp ? 0 : BLOCK_HP[action] || 0 });   // block sounds keep no rumble under ~140 Hz
   punch(A, v, family, action);
   A.done(v);
   return true;
 }
-// the body under a block being broken or set down: a short low thump (60-150 Hz, 40-80 ms) by material (stone,
-// wood and earth heavy and punchy; glass, leaves and wool lighter but still full) from the Aetherplant sub kick,
-// low-passed (filtered brown noise while it renders); and a crisp tick on a dig
+// the body under a block being broken or set down: a short knock in the material's own register (stone ~250 Hz,
+// wood ~300, earth ~200, glass/leaves/wool lighter), 25-45 ms, band-passed noise with a little pitched tick for the
+// hard ones; and a crisp tick on a dig. Classic block sounds: crisp and short, no sub-bass.
+// (Leif 2026-11-29: "why does breaking a block sound like an 808?" -- until then this was the Aetherplant sub kick at
+// 2.6x, a 45-80 Hz sine sinking over 220 ms and a 180 Hz brown-noise boom, which the near/sfx low shelves (+6 dB under
+// 150 Hz) and the close leveler's make-up pushed into the limiter: 99 % of a break's energy sat under 100 Hz.)
 const SOFT = /^(wool|leaves|grass|plant|moss|snow|sand|soulsilt|cloudstone|water|fire)$/;
 const LIGHT = /^(glass|ice|crystal|leaves|plant|wool|moss|cloudstone|fire|water)$/;
-export const BODY = { stone: 90, duskstone: 80, cinder: 95, brick: 100, wood: 115, planks: 125, bamboo: 140, bone: 135, dirt: 80, gravel: 85, sand: 75, soulsilt: 70,
-  snow: 85, mud: 70, fungal: 90, metal: 110, glass: 145, ice: 130, crystal: 140, wool: 75, moss: 80, cloudstone: 85, leaves: 130, grass: 95, plant: 120, water: 70, lava: 65, fire: 110 };
+const HARD = /^(stone|duskstone|cinder|brick|wood|planks|bamboo|bone|metal|glass|ice|crystal)$/;
+export const BODY = { stone: 250, duskstone: 220, cinder: 260, brick: 280, wood: 300, planks: 330, bamboo: 380, bone: 360, dirt: 200, gravel: 230, sand: 260, soulsilt: 200,
+  snow: 240, mud: 170, fungal: 220, metal: 320, glass: 420, ice: 380, crystal: 420, wool: 180, moss: 200, cloudstone: 220, leaves: 360, grass: 240, plant: 320, water: 200, lava: 160, fire: 300 };
+export const BODY_MIN_HZ = 150;          // nothing in a block's body sits lower (test/blocksounds.test.mjs)
 export function bodyOf(family, action) {
-  const light = LIGHT.test(family), f = BODY[family] || 95;
-  return { f, g: (light ? 0.55 : 1) * (action === 'break' ? 1 : 0.85), dur: action === 'break' ? 0.08 : 0.055 };
+  const light = LIGHT.test(family), f = Math.max(BODY_MIN_HZ, BODY[family] || 240);
+  return { f, g: (light ? 0.5 : 1) * (action === 'break' ? 1 : 0.85), dur: action === 'break' ? 0.045 : 0.035 };
 }
 function punch(A, v, family, action) {
   if (action === 'break' || action === 'place') {
-    const b = bodyOf(family, action), kick = A.catalogBuffer?.('drum_0');
-    // a louder, bassy thud (Leif: a successful break/place must be felt): the kick, a sub sine that sinks, and a brown-noise body by material
-    const k = action === 'break' ? 1 : 0.8, sub = Math.max(45, Math.min(80, b.f * 0.6));
-    if (kick) A.sample(v, v.t, kick, { rate: (b.f / 95) * (0.95 + Math.random() * 0.1), g: b.g * 2.6 * k, lp: Math.min(260, b.f * 2) });
-    else A.noise(v, v.t, { type: 'lowpass', f: b.f * 1.4, q: 0.7, dur: b.dur * 1.4, buf: 'brown', g: b.g * 2.2 * k, att: 0.002 });
-    try { A.osc(v, v.t, { f: sub * 1.5, to: sub * 0.7, dur: 0.22, w: 'sine', g: b.g * 0.55 * k }); } catch {}
-    A.noise(v, v.t + 0.004, { type: 'lowpass', f: 180, q: 0.9, dur: 0.12, buf: 'brown', g: b.g * 0.9 * k, att: 0.003 });
-  } else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.018, g: 0.25 });
+    const b = bodyOf(family, action), k = action === 'break' ? 1 : 0.85, f = b.f * (0.93 + Math.random() * 0.14);
+    A.noise(v, v.t, { type: 'bandpass', f, q: 1.1, dur: b.dur, buf: 'pink', g: b.g * 0.55 * k, att: 0.002 });
+    if (HARD.test(family)) A.osc(v, v.t, { f: f * 1.6, to: f * 1.2, dur: 0.03, w: 'triangle', g: b.g * 0.18 * k, att: 0.001, env: 'perc' });
+  } else if (action === 'dig' && !SOFT.test(family)) A.noise(v, v.t, { type: 'bandpass', f: 2600, q: 1.2, dur: 0.015, g: 0.18 });
 }
 // the Aetherplant catalogue's material sounds: first for the bright, ringing families; for every family while
 // the recordings load
@@ -164,7 +166,7 @@ function catalogued(A, family, action, o, table) {
   let vol = (SAMPLE_VOL[action] || 0.2) * 1.1, rate = (o.pitch || 1) * (0.96 + Math.random() * 0.08);
   if (action === 'step') { if (o.speed === 'sneak') { vol *= 0.4; rate *= 0.95; } else if (o.speed === 'sprint') vol *= 1.2; }
   const v = A.voice(o.prio ?? (action === 'step' ? 1 : 2), o.pos, 24, o.vol !== undefined ? o.vol * 2 : vol, o.bus || 'sfx', { wet: action === 'place' || action === 'break' ? 0.18 : undefined }); if (!v) return true;
-  A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0 }); punch(A, v, family, action); A.done(v);
+  A.sample(v, v.t, buf, { rate, g: 1, lp: o.speed === 'sneak' ? 1800 : 0, hp: o.speed === 'sneak' ? 0 : BLOCK_HP[action] || 0 }); punch(A, v, family, action); A.done(v);
   return true;
 }
 export function materialSound(A, family, action, o = {}) {

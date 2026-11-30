@@ -13,7 +13,7 @@ import * as TX from './textures.js';
 import { isLeaf, faceTile } from './core/mesh-js.js';
 import * as OR from './orient.js';
 import { compileModule } from './core/core.js';
-import { meshLocal, meshSections, tablesFor } from './editmesh.js';
+import { meshLocal, meshSections, tablesFor, invalidateTables } from './editmesh.js';
 import { FADE_MS } from './lod.js';
 import * as W from './worldgen.js';
 import { Section, secKey } from './chunkstore.js';
@@ -1155,12 +1155,33 @@ const setMat = (mesh, mat) => { if (Array.isArray(mesh.material)) mesh.material[
 const CULL_PAIR = new Int8Array(36);
 { let k = 0; for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) { CULL_PAIR[a * 6 + b] = k; CULL_PAIR[b * 6 + a] = k; k++; } }
 
+// The column maps (world.cols, world.chunks) keyed 'cx,cz' as before, with a numeric index beside them, so hot lookups
+// (column, getRaw) never build a string. ver bumps on every change (world.column's one-entry cache checks it).
+class ColMap extends Map {
+  constructor() { super(); this.n = new Map(); this.ver = 0; }
+  static key(cx, cz) { return (cx + 16777216) * 33554432 + (cz + 16777216); }   // exact for |cx|, |cz| < 2^24
+  set(k, v) {
+    super.set(k, v); this.ver++;
+    const i = typeof k === 'string' ? k.indexOf(',') : -1;
+    if (i > 0) this.n.set(ColMap.key(+k.slice(0, i), +k.slice(i + 1)), v);
+    return this;
+  }
+  delete(k) {
+    const r = super.delete(k); this.ver++;
+    const i = typeof k === 'string' ? k.indexOf(',') : -1;
+    if (i > 0) this.n.delete(ColMap.key(+k.slice(0, i), +k.slice(i + 1)));
+    return r;
+  }
+  clear() { super.clear(); this.n.clear(); this.ver++; }
+  getN(cx, cz) { return this.n.get(ColMap.key(cx, cz)); }
+}
+
 export class World {
   constructor(game) {
     this.game = game;
     this.scene = game.scene;
     this.dim = 0;
-    this.cols = new Map();              // key -> column state (also columns still waiting for their first sections)
+    this.cols = new ColMap();           // key -> column state (also columns still waiting for their first sections)
     this.groups = new Map();            // 'rx,ry,rz' -> region: { pools: part -> SecPool, meshes, secr: 'cx,cz,cy' -> { part: [start, count] } } (regionOf)
     this.swapQ = new Map();             // 'cx,cz' -> pending mesh messages of that column (their sections swap in together)
     this.standIn = new Map();           // volume slot -> [cx, cz, cy, since]: drawn with a stand-in volume (lvFallback) until its own arrives
@@ -1172,7 +1193,7 @@ export class World {
     // full sections stored around the player's places ('dim|cx,cy,cz' -> Section msg; save.js saveFull/loadFull)
     this.pinned = new Map(); this.pinWant = new Set(); this.pinNew = new Set();
     this.editSeq = 0;
-    this.chunks = new Map();            // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
+    this.chunks = new ColMap();         // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
     this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
     this.rd = 8;
@@ -1340,6 +1361,7 @@ export class World {
   buildTileInfo(test = null) {
     OR.registerOrientations();   // idempotent: picks up mod blocks registered since (rebuildAtlas calls this)
     try {   // warm the instant-edit mesher: the first edit must not pay for its tables or a cold JIT
+      invalidateTables();   // built for this atlas (editmesh.js invalidateTables)
       const tb = tablesFor(BLOCKS, TX.COLS || 32, TX.ATLAS_ROWS || TX.COLS || 32);
       meshLocal((x, y, z) => (y < 8 ? (B.stone ?? 1) : 0), () => 240, 0, 0, 0, tb);
     } catch (e) { console.warn('editmesh warm-up', e); }
@@ -2054,6 +2076,7 @@ export class World {
           if (o?.c) { if (o.c === c) o.c.jobs = Math.max(0, o.c.jobs - 1); else if (c) s.staleCol = (s.staleCol || 0) + 1; }
           else if (c) c.jobs = Math.max(0, c.jobs - 1);
         }
+        if (m.cancelled && c) c.sig = '';   // taken back (cancelStale): asked again if it is still wanted
         if (m.failed && c) { c.sig = ''; c.retryAt = performance.now() + 5000; }   // the worker gave up after its retries: ask again later
         // a skip for a column still owed volumes: ask once more, but not for a skip that merged into a pending job (that job
         // carries the request; re-asking on every such skip ping-ponged a message per frame) and at most every 2 s per column
@@ -2691,6 +2714,7 @@ export class World {
     }
     cand.sort((a, b) => a.p - b.p);
     if (cam) this.reprioritise(pcx, pcz, fx, fz);
+    this.cancelStale(pcx, pcz, rd, cand);
     let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
     // and per worker: one worker's backlog (the tiles around spawn all belong to one) must not take every slot while
     // the others sit idle (holes 60/min with all 32 slots held by one queue)
@@ -2733,6 +2757,26 @@ export class World {
     }
     if (drop.length) { this._lc = null; this.worker.postMessage({ t: 'unload', dim: this.dim, keys: drop }); }
     this.flushCull();
+  }
+  // Streaming jobs of columns the player has left take their worker turns from the ground round them (Leif 235903, v0.53.73:
+  // flying, 27 of 30 slots held by columns behind him at 1-2.7 s a job on his M1, the 49 columns round him never asked:
+  // minutes of LOD only). Twice a second: queued jobs of columns outside the current ring go back, and while columns within
+  // 3 of the player wait for a slot, the farthest jobs (5+ columns away) go back too. The worker answers each with a skip
+  // (worker.js 'cancel'), which frees its slot; a started job finishes as before.
+  cancelStale(pcx, pcz, rd, cand) {
+    const now = performance.now(); if (now - (this._cxT || 0) < 500) return; this._cxT = now;
+    let nearWait = 0; for (const q of cand) { const dx = q.c.cx - pcx, dz = q.c.cz - pcz; if (dx * dx + dz * dz <= 9) nearWait++; }
+    const per = new Map(), far = [];
+    for (const [id, o] of this.out) {
+      if (o.u || o.cx) continue;
+      const c = o.c || this.cols.get(o.k); if (!c) continue;
+      const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
+      if (d2 > (rd + 1) * (rd + 1)) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); }
+      else if (d2 >= 25) far.push([d2, id, o]);
+    }
+    if (nearWait) { far.sort((a, b) => b[0] - a[0]); for (const [, id, o] of far.slice(0, nearWait)) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); } }
+    let n = 0; for (const [w, ids] of per) { w.postMessage({ t: 'cancel', ids }); n += ids.length; }
+    if (n) this.stats.cancelled = (this.stats.cancelled || 0) + n;
   }
   // regions whose sections left: their draw groups redone once per frame, not per section
   flushCull() {
@@ -2779,15 +2823,17 @@ export class World {
   loadedAt(x, z, y) {
     const cx = Math.floor(x) >> 4, cz = Math.floor(z) >> 4;
     // x,y,z: the section's blocks are here, ready column or not (cubic chunks land section by section)
-    const c = this.column(cx, cz) || (y === undefined ? null : this.cols.get(cx + ',' + cz));
+    const c = this.column(cx, cz) || (y === undefined ? null : this.cols.getN(cx, cz));
     if (!c) return false;
     return y === undefined ? true : c.secs.has(Math.floor(y) >> 4);
   }
+  // no string keys on the hot path (every world.get of every system, every tick: the 'cx,cz' strings were a large part of the
+  // garbage behind Leif's heap growth): the last column by number, then the maps' numeric index (ColMap)
   column(cx, cz) {
-    const k = cx + ',' + cz;
-    if (this._lc && this._lk === k) return this._lc;
-    const c = this.chunks.get(k);
-    if (c) { this._lc = c; this._lk = k; }
+    const lc = this._lc;
+    if (lc && this._lcx === cx && this._lcz === cz && this._lv === this.chunks.ver) return lc;
+    const c = this.chunks.getN(cx, cz);
+    if (c) { this._lc = c; this._lcx = cx; this._lcz = cz; this._lv = this.chunks.ver; }
     return c;
   }
   section(x, y, z) { const c = this.column(x >> 4, z >> 4); return c ? c.secs.get(y >> 4) : undefined; }
@@ -2801,7 +2847,7 @@ export class World {
   }
   getRaw(x, y, z) {
     x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
-    const c = this.column(x >> 4, z >> 4) || this.cols.get((x >> 4) + ',' + (z >> 4));   // a section landed before its column is ready
+    const c = this.column(x >> 4, z >> 4) || this.cols.getN(x >> 4, z >> 4);   // a section landed before its column is ready
     if (!c) return -1;
     const s = c.secs.get(y >> 4);
     return s ? s.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1;
@@ -2945,8 +2991,12 @@ export class World {
     const c = this.column(x >> 4, z >> 4);
     if (!c) return -1;
     const lx = x & 15, lz = z & 15;
-    const cys = [...c.secs.keys()].sort((a, b) => b - a);
+    // the column's section heights, highest first, kept while its section set is the same size (sections are only added or
+    // dropped, never renumbered): top() sorted a fresh array on every call
+    let cys = c._cys;
+    if (!cys || cys.n !== c.secs.size) { cys = c._cys = [...c.secs.keys()].sort((a, b) => b - a); cys.n = c.secs.size; }
     for (const cy of cys) {
+      if (!c.secs.has(cy)) { c._cys = null; return this.top(x, z, from); }   // replaced set of the same size: rebuild
       if (cy * 16 > from) continue;
       const s = c.secs.get(cy);
       const yTop = Math.min(cy * 16 + 15, Math.floor(from));

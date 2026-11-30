@@ -43,7 +43,7 @@ const SPLIT = (s) => s <= 512 ? SPLIT_N : s <= 1024 ? Math.max(0.5, SPLIT_N * 0.
 let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw one column per 2 texels (phones 16: a quarter of the far vertices)
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
 const SMOOTH_D = 321;             // horizontal distance (blocks) beyond which BOX_VERT's smoothstep(160, 320, d) is 1 at every vertex
-const PX4_D = 900;                // blocks: beyond this the far view's big pixels are 8 x 8 screen pixels (4 x 4 nearer; lod/fartaa.js COMPOSE_FRAG)
+const PX4_D = 1e9;                // blocks: beyond this the far view's big pixels would be 8 x 8 screen pixels (lod/fartaa.js COMPOSE_FRAG). Off (round 8, Leif 000259 "very far terrain is almost too pixelated"): 4 x 4 at every distance; 900 brings the 8 x 8 back
 const GAP_Q = 1024, MAX_RUNS = 3;   // hand-over ring draw runs (hideUnder): merge gaps under this many quads, at most this many draws a mesh
 const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
@@ -712,7 +712,7 @@ export class Lod {
   // the far pass (see the constructor): called by main.js right before the composer renders the frame
   renderFar(renderer, cam) {
     this.farQuad.visible = this.group.visible;
-    if (!this.group.visible) { this.taa?.reset(); if (this.trees?.mesh) this.trees.mesh.visible = false; return; }   // stale history never comes back after a cave or a menu
+    if (!this.group.visible) { this.taa?.reset(); return; }   // stale history never comes back after a cave or a menu
     const tNow = performance.now(); if (tNow - (this._farT || 0) > 250) this.taa?.reset(); this._farT = tNow;   // a menu, a hidden tab or a stall: start the history fresh (Leif 203542: "it flickers a lot when you open menus or switch tabs")
     const db = renderer.getDrawingBufferSize(this._dbs ||= new THREE.Vector2()), w = Math.max(1, Math.round(db.x * this.farScale)), h = Math.max(1, Math.round(db.y * this.farScale));
     if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
@@ -736,7 +736,6 @@ export class Lod {
     try { renderer.render(this.farScene, cam); }
     finally { if (!this.taa.on) LP.copy(P0); if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
     const FU = this.farQuad.material.uniforms;
-    try { const o = this.taa.on ? null : this.farQuad.material.uniforms.pxOff.value; this.trees?.frame?.(renderer, this.farRT, this.farScale, o ? o.x : 0, o ? o.y : 0); } catch (e) { if (this.trees) this.trees.err = String(e.message || e); }   // far tree sprites: drawn in the main scene, tested against this depth
     FU.farTex.value = this.taa.on ? this.taa.output : this.taa.pixelate(renderer, this.farRT).texture; FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }

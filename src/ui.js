@@ -347,7 +347,7 @@ export class UI {
   }
   // the item's icon as a canvas (for composing: bundle sacks)
   iconCanvas(id) { this.icon(id); return this.iconCanvases?.[id + ''] || null; }
-  clearIcons() { this.iconCache = {}; this.iconCanvases = {}; this.tintCache = {}; this.bundleCanvases = new Map(); }
+  clearIcons() { this._iconEpoch = (this._iconEpoch | 0) + 1; this.iconCache = {}; this.iconCanvases = {}; this.tintCache = {}; this.bundleCanvases = new Map(); }
 
   // ---------- bundle icons: a sack showing what it holds ----------
   // the 1-3 most numerous things inside, most first
@@ -466,7 +466,10 @@ export class UI {
     this.fillSlot(s, stack);
     return s;
   }
+  // what a slot's look depends on: the whole stack, the icon set and the colour-blind palette (grid redraws skip equal keys)
+  fillKey(st) { return (st ? JSON.stringify(st) : '') + '|' + (this._iconEpoch | 0) + '|' + (this.game.settings?.cbPalette ?? ''); }
   fillSlot(el, stack) {
+    el._fk = undefined;   // filled from outside a grid redraw (drag previews...): the next redraw rebuilds it
     el.innerHTML = '';
     el.classList.toggle('ench', !!stack?.ench);
     el._stack = stack;
@@ -1185,7 +1188,7 @@ export class UI {
     const els = [];
     for (let k = 0; k < n; k++) {
       const i = start + k, el = $('div', 'slot');
-      el._grid = true; this.fillSlot(el, arr[i]);
+      el._grid = true; this.fillSlot(el, arr[i]); el._fk = this.fillKey(arr[i]);
       const slot = { arr, i, filter, onChange, el };
       el.onmousedown = (e) => {
         e.preventDefault?.();
@@ -1237,7 +1240,9 @@ export class UI {
       el.oncontextmenu = e => e.preventDefault();
       g.appendChild(el); els.push([el, i]);
     }
-    g.redraw = () => els.forEach(([el, i]) => this.fillSlot(el, arr[i]));
+    // only slots whose stack changed are rebuilt (a refresh after each click, a reopened inventory: Leif 2026-11-30
+    // "the inventory takes a while to open; it should be instant"); the key covers the whole stack, icons and palette
+    g.redraw = () => { for (const [el, i] of els) { const st = arr[i], k = this.fillKey(st); if (el._fk === k) { el._stack = st; continue; } this.fillSlot(el, st); el._fk = k; } };
     return g;
   }
   wheelSlot({ arr, i, onChange }) {
@@ -1454,6 +1459,13 @@ export class UI {
   }
 
   craftingScreen(size, title) {
+    // built once and shown again while nothing it was built from changed (Leif 2026-11-30: "the inventory takes a
+    // while to open; it should be instant"): the same DOM, the same player preview (its GL context and shaders), only
+    // the slots whose stacks changed are redrawn
+    const cacheKey = [title, this.game.player.mode, this.game.player.skinSeed || 0, RECIPES.length, this._iconEpoch | 0].join('|');
+    const cc = (this._craftCache ||= {})[size];
+    if (cc && cc.p === this.game.player && cc.key === cacheKey) return this.reshowCraft(cc);
+    if (cc) { cc.scr.preview?.dispose?.(); this._craftCache[size] = null; }
     const p = this.game.player, w = size, grid = new Array(w * w).fill(null), out = [null];
     const panel = $('div', 'panel'), redraws = [];
     const top = $('div', 'craft-row');
@@ -1517,14 +1529,16 @@ export class UI {
       b.onmousedown = (e) => { e.preventDefault(); this.creativeScreen(); }; head.appendChild(b);
     }
     let holder = panel; if (fxp) { holder = $('div', 'inv-holder'); holder.append(fxp.el, panel); }
-    const scr = this.show(holder);
+    const arrs = this.buildArrs, scr = this.show(holder);
+    let shownEl = holder, pulse = null;
     // the recipe book: everything this grid can make that you have met an ingredient of; a click lays it out
-    { const bk = this.recipeBookEl(craftEntries(w), { station: () => grid, apply: (e) => { this.layOut(e.r, grid, w); recompute(); g.redraw(); } }); bk.el.classList.add('hidden');
+    // (its list is drawn when it is first opened, not with every inventory)
+    { const ents = craftEntries(w), bk = this.recipeBookEl(ents, { lazy: true, station: () => grid, apply: (e) => { this.layOut(e.r, grid, w); recompute(); g.redraw(); } }); bk.el.classList.add('hidden');
       const bookBtn = $('div', 'slot book-btn'); bookBtn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
-      bookBtn.onmousedown = (e) => { e.preventDefault(); bk.el.classList.toggle('hidden'); bookBtn.classList.remove('pulse'); bk.draw(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
-      if (craftEntries(w).some(e => p.recipesNew?.has?.(entryKey(e)))) bookBtn.classList.add('pulse');   // pulses until opened
-      head.appendChild(bookBtn);
-      const wrapBook = $('div', 'inv-holder'); wrapBook.append(bk.el); const par = holder.parentElement; if (holder === panel && par?.insertBefore) { par.insertBefore(wrapBook, holder); wrapBook.appendChild(panel); } else if (holder !== panel) holder.insertBefore?.(bk.el, holder.firstChild);
+      bookBtn.onmousedown = (e) => { e.preventDefault(); bk.el.classList.toggle('hidden'); bookBtn.classList.remove('pulse'); if (!bk.el.classList.contains('hidden')) bk.draw(); this.lastSfx = 0; this.clickSfx('page'); };   // the recipe book turns a page
+      pulse = () => { if (ents.some(e => p.recipesNew?.has?.(entryKey(e)))) bookBtn.classList.add('pulse'); if (!bk.el.classList.contains('hidden')) bk.draw(); };   // pulses until opened
+      pulse(); head.appendChild(bookBtn);
+      const wrapBook = $('div', 'inv-holder'); wrapBook.append(bk.el); const par = holder.parentElement; if (holder === panel && par?.insertBefore) { par.insertBefore(wrapBook, holder); wrapBook.appendChild(panel); shownEl = wrapBook; } else if (holder !== panel) holder.insertBefore?.(bk.el, holder.firstChild);
       scr.recipeBook = bk; }
     if (fxp) { scr.fxPanel = fxp.draw; fxp.draw(effectRows(p.fx, (this.fxMax ||= {}))); }
     scr.redraw = () => redraws.forEach(f => f());
@@ -1542,7 +1556,15 @@ export class UI {
       else { const left = this.toInv(s); if (!left) arr[i] = null; if (src === grid) recompute(); if (src === p.armor) this.lastStats = null; }
     };
     scr.own = size === 2;   // the player's own inventory (bundle shortcuts)
-    scr.onClose = () => { scr.preview?.dispose(); scr.preview = null; for (let i = 0; i < grid.length; i++) { const s = grid[i]; grid[i] = null; this.giveBack(s); } };
+    // the preview stays alive with the cached screen (dropped when the screen is rebuilt)
+    scr.onClose = () => { for (let i = 0; i < grid.length; i++) { const s = grid[i]; grid[i] = null; this.giveBack(s); } out[0] = null; };
+    this._craftCache[size] = { p, key: cacheKey, scr, el: shownEl, arrs: arrs ? [...arrs] : [], opened: () => { pulse?.(); if (fxp) fxp.draw(effectRows(p.fx, (this.fxMax ||= {}))); } };
+  }
+  reshowCraft(cc) {
+    this.buildArrs = new Set(cc.arrs);
+    const s = this.show(cc.el); cc.scr.el = s.el; this.screen = cc.scr;
+    cc.scr.redraw(); cc.opened();
+    return cc.scr;
   }
   inventory() { if (this.game.player.mode === 'creative') this.creativeScreen(); else this.craftingScreen(2, 'Crafting'); }
   // first id of each key that the player actually holds enough of; null when the recipe cannot be laid out
@@ -1606,7 +1628,7 @@ export class UI {
     only.onclick = () => { st.craftableOnly = !st.craftableOnly; draw(); };
     search.oninput = draw;
     const head = $('div', 'rb-head'); head.append(search, only);
-    el.append(tabs, head, list); draw();
+    el.append(tabs, head, list); if (!o.lazy) draw();
     return { el, draw };
   }
   // the cooking pot (kitchen package) gets the same recipe book: named dishes, what goes in, what eating them gives
@@ -1642,9 +1664,9 @@ export class UI {
   }
   // a recipe book button and its panel at the left of a screen's panel
   attachRecipeBook(scr, entries, o = {}) {
-    const book = this.recipeBookEl(entries, o); book.el.classList.add('hidden');
+    const book = this.recipeBookEl(entries, { lazy: true, ...o }); book.el.classList.add('hidden');   // the list is drawn when the book opens
     const btn = $('div', 'slot book-btn'); btn.appendChild(Object.assign($('img'), { src: this.icon(BY_NAME.book) }));
-    btn.onmousedown = (e) => { e.preventDefault?.(); book.el.classList.toggle('hidden'); btn.classList.remove('pulse'); book.draw(); this.lastSfx = 0; this.clickSfx('page'); };
+    btn.onmousedown = (e) => { e.preventDefault?.(); book.el.classList.toggle('hidden'); btn.classList.remove('pulse'); if (!book.el.classList.contains('hidden')) book.draw(); this.lastSfx = 0; this.clickSfx('page'); };
     if (entries.some(e => this.game.player.recipesNew?.has?.(entryKey(e)))) btn.classList.add('pulse');   // something new in here
     const panel = scr.el.children?.[0]; if (panel) { if (scr.el.insertBefore) { const holder = $('div', 'inv-holder'); scr.el.insertBefore(holder, panel); holder.append(book.el, panel); } if (panel.insertBefore) panel.insertBefore(btn, panel.firstChild); else panel.appendChild(btn); }
     const old = scr.redraw; scr.redraw = () => { old?.(); if (!book.el.classList.contains('hidden')) book.draw(); };

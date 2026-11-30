@@ -99,6 +99,13 @@ class Events {
   emit(e, ...a) { for (const f of this.h[e] || []) try { f(...a); } catch (err) { console.error(err); } }
 }
 
+// The real, editable blocks only near the player (rendering owner, round 8; Leif 2026-11-30 000230: "I almost think the LOD
+// pixel art looks better than the real thing, especially from far away. You should only see and be able to edit blocks very
+// near and close"). The chunks stream out to REAL_RD columns (96 blocks); beyond them the real blocks 1:1 of the surface ring
+// and the far view, rendered as pixel art (src/lod.js, src/lod/farsurf.js). The fog keeps the setting's distance (no look
+// change), and the setting still counts below this. ?realrd=N for A/B (16: the old full radius).
+const REAL_RD = +(new URLSearchParams(globalThis.location?.search || '').get('realrd') || 6);
+const realRd = (rd, mobile) => Math.min(rd, mobile ? Math.min(REAL_RD, rd) : REAL_RD);
 const DEFAULT_SETTINGS = { scale: 1, rd: 8, fov: 70, sens: 1, vol: 0.7, music: 0.35, vibrance: 1.0, look: 'cinematic', contrast: 1, saturation: 1, bloom: 0.5, gui: 2, bob: true, clouds: true, fpsCap: 0, musicOn: false };   // fpsCap: 30/45/60, 0 = every vsync (the default since Leif's performance mode; older saves have none: vsync)
 
 const RT_MS = 1.5;   // randomTicks' share of a tick (the columns go round robin, so every column still gets its turns)
@@ -354,7 +361,7 @@ class Game {
   applySettings() {
     const s = this.settings;
     this.applyGraphics?.();
-    this.world.rd = s.rd; this.camera.fov = s.fov;
+    this.world.rd = realRd(s.rd, this.mobile); this.camera.fov = s.fov;
     this.applyQuality();
     this.world.uniforms.fogFar.value = s.rd * 16 - 4; this.world.uniforms.fogNear.value = s.rd * 16 * 0.55;
     this.world.uniforms.vibrance.value = s.vibrance;
@@ -422,7 +429,7 @@ class Game {
     // reloads mid-play); it steps cloud quality, then the effects tier, then the glow pass (perf.js LEVELS)
     const lvl = this.perf?.adaptOn ? (this.perf?.adaptive?.level ?? 0) : 0;
     const scale = +(s.scale * (q.scaleMul ?? 1) * PXG.K).toFixed(3);   // PXG.K: the internal pixel grid (src/pxgrid.js)
-    this.world.rd = s.rd;
+    this.world.rd = realRd(s.rd, this.mobile);
     if (this.sky) this.sky.cloudQ = Math.min(s.cloudQ ?? 2, q.cloudQ ?? 2);
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
@@ -860,7 +867,7 @@ class Game {
     if (under) { const wf = this.sky.waterFog(L.daylight, this.world.skyLightAt(cam.position.x, cam.position.y, cam.position.z)); u.fogColor.value.copy(wf.col); u.fogNear.value = wf.near; u.fogFar.value = wf.far; const su = this.sky.u; su.top.value.copy(wf.col); su.horizon.value.copy(wf.col); su.sunCol.value.setRGB(0, 0, 0); this.sky.starU.fade.value = 0; this.sky.sun.visible = this.sky.moon.visible = this.sky.sunGlow.visible = false; }   // the sky through water is the water itself   // biome water colour, 20-30 blocks clear by day (sky.js waterFog)
     else if (lava) { u.fogColor.value.setRGB(0.9, 0.3, 0.05); u.fogNear.value = 0; u.fogFar.value = 3; }
     u.fogSky.value = under || lava || this.world.dim !== 0 ? 0 : 1;   // open-air fog = the sky gradient (world.js)
-    if (under || lava) {} else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : (this.world.rd || this.settings.rd) * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, (this.world.rd || this.settings.rd) * 16) : (this.world.rd || this.settings.rd) * 16 - 4; }
+    if (under || lava) {} else { u.fogColor.value.copy(L.fog); u.fogNear.value = this.world.dim === 1 ? 20 : (this.settings.rd || this.world.rd) * 16 * 0.55; u.fogFar.value = this.world.dim === 1 ? Math.min(90, (this.settings.rd || this.world.rd) * 16) : (this.settings.rd || this.world.rd) * 16 - 4; }
     if (u.uw) u.uw.value += ((under ? 1 : 0) - u.uw.value) * Math.min(1, dt * 8);
     const sight = p.fx.sightMul();   // blindness and gloom pull the fog in
     if (this.sky.clouds) this.sky.clouds.visible = this.sky.u.cloudOn.value > 0.5 && !under && !lava && sight >= 1 && this.settings.cloudStyle !== 'volumetric';   // volumetric: the raymarched layer replaces the boxes
@@ -868,6 +875,7 @@ class Game {
     if (this.sky.farClouds) { this.sky.farClouds[0].visible = this.sky.clouds.visible; this.sky.farClouds[1].visible = this.sky.clouds2.visible; }   // the deck continues to the horizon   // Options: fast clouds = the low layer only   // no sky layer through water, lava or blindness
     this.perf?.lap('sky');
     this.lod.update(!under && !lava && sight >= 1); // LOD hook: moves fog/camera far out to the LOD range in the overworld
+    this.perf?.lap('lod');   // the far view alone; the rest of this block is 'vox' (point lights, voxel volume) and 'fields' (grass, leaves, halos)
     if (sight < 1) { u.fogSky.value = 0; u.fogNear.value *= sight; u.fogFar.value = Math.max(4, u.fogFar.value * sight); u.fogColor.value.multiplyScalar(0.15); }
     this.post.update(cam, this.sky.u.sunDir.value, L.daylight, this.world.dim, under, cam.aspect, this.sky.u.sunCol.value, this.sky._air?.name);
     this.sky.adapt(this.world, cam, dt);                                  // eye adaptation (exposure)
@@ -890,6 +898,7 @@ class Game {
       if (vr) { this.voxels.update(this.mobile ? 2 : 3); u.volMin.value.copy(this.voxels.min); }
       if (on) { this.voxels.update(this.mobile ? 3 : 6); u.volMin.value.copy(this.voxels.min); u.pLightN.value = Math.min(this.pointLights.n, this.vibTier >= 3 ? 32 : this.vibTier >= 2 ? 12 : 0); u.giOn.value = this.vibTier >= 3 ? 1 : 0; this.probes.on = this.vibTier >= 2; u.probeOn.value = this.probes.on ? 1 : 0; } else { u.pLightN.value = 0; u.probeOn.value = 0; }
     }
+    this.perf?.lap('vox');
     this.halos?.update(dt, this.bloom?.enabled !== false);   // a halo is part of the glow: off with it
     if (this.grass) { this.grass.update(dt); u.windDir.value.copy(this.grass.u.windDir.value); u.windStr.value = this.grass.u.windStr.value; u.grassR.value = this.grass.mesh.visible && !under ? this.grass.R : 0; }
     this.grassField?.update(dt);
@@ -917,7 +926,7 @@ class Game {
       const hc = lightColor(hd || BLOCKS[0]), fp = Math.pow(ff, 1 / 2.2);   // the shaders decode the perceptual colour (2.2)
       u.heldLightColor?.value.setRGB(hc[0] * fp, hc[1] * fp, hc[2] * fp);   // light.js: a torch ~1900 K amber, a lantern ~2500 K, soul fire cyan
     }
-    this.perf?.lap('lod');
+    this.perf?.lap('fields');
     this.entities.render(alpha, u.time.value);
     for (const h of HOOKS.render) try { h(this, dt, alpha); } catch (e) { console.error(e); }   // parity: vehicles, thrown things
     this.perf?.lap('ents');

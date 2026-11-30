@@ -47,6 +47,10 @@ export function warmShaders(game) {
   };
   try { scene.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) for (const m of [].concat(o.material || [])) proxy(m, o); }); } catch (e) { console.warn('EW-warmup scene', e); }
   try { game.lod?.farScene?.traverse((o) => { if (o.isMesh || o.isPoints || o.isLine || o.isSprite) for (const m of [].concat(o.material || [])) proxy(m, o); }); } catch (e) { console.warn('EW-warmup far scene', e); }   // the far pass's own scene (lod.js renderFar)
+  // every chunk material, used or not yet (opaqueFade / cutout 'FADE LV' compiled mid-play on Leif's M1, v0.53.74 progNew), and
+  // every LOD terrain variant (boxFar 'FAR_CELL' and the fading ones are only drawn once tiles of that kind show)
+  try { for (const m of Object.values(game.world?.mats || {})) proxy(m, null); } catch (e) { console.warn('EW-warmup world mats', e); }
+  try { const L = game.lod; if (L) for (const k of ['box', 'boxS', 'boxF', 'boxFar', 'boxFarS', 'boxFarF', 'facet', 'facetF', 'struct', 'lights']) { const o = L[k]; if (o?.material) proxy(o.material, o); } } catch (e) { console.warn('EW-warmup lod', e); }
   try { const M = game.lod?.fdraw?.mats?.(); if (M) for (const set of Object.values(M)) for (const m of Object.values(set)) proxy(m, null); } catch (e) { console.warn('EW-warmup far', e); }
   const prev = renderer.getRenderTarget();
   let n = 0;

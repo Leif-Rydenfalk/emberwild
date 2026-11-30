@@ -76,7 +76,8 @@ export class WasmMixer {
   async init({ max = MAX_VOICES, audible = AUDIBLE, timeout = 0 } = {}) {
     const c = this.ctx;
     try {
-      if (!c?.audioWorklet || typeof AudioWorkletNode === 'undefined' || typeof WebAssembly === 'undefined') throw new Error('no AudioWorklet/WebAssembly');
+      if (!c?.audioWorklet || typeof AudioWorkletNode === 'undefined' || typeof WebAssembly === 'undefined')   // which one, and whether the page is a secure context (the metrics report carries it)
+        throw new Error(`no AudioWorklet/WebAssembly (worklet ${!!c?.audioWorklet}, node ${typeof AudioWorkletNode}, wasm ${typeof WebAssembly}, secure ${globalThis.isSecureContext}, ctx ${c?.constructor?.name}, ${globalThis.location?.protocol || ''}//${globalThis.location?.host || ''})`);
       const url = mixerWorkletURL();
       await c.audioWorklet.addModule(url); try { URL.revokeObjectURL(url); } catch {}
       const module = await compileModule();

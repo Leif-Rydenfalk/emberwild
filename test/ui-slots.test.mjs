@@ -996,3 +996,17 @@ test('classic unlocks: picking something up shows "New Recipes Unlocked!", marks
   if (fresh) { fresh.onmouseenter(); assert.ok(!fresh._cls.has('new'), 'seen once hovered'); }
   btn.onmousedown(ev()); assert.ok(!btn._cls.has('pulse'), 'opening the book stops the pulse');
 });
+
+test('the inventory is built once: reopening reuses its DOM and shows what changed meanwhile', () => {
+  const { ui, p } = makeGame(); p.inv[12] = { id: B.dirt, n: 5 };
+  ui.inventory(); const el0 = ui.screen.el.children[0], scr0 = ui.screen; ui.close();
+  p.inv[12].n = 9; p.inv[13] = { id: B.cobblestone, n: 2 };
+  ui.inventory();
+  assert.equal(ui.screen.el.children[0], el0); assert.equal(ui.screen, scr0);
+  const counts = []; ui.screen.el.walk(e => { if (e._cls.has('count')) counts.push(e.innerHTML); });
+  assert.ok(counts.includes(9) || counts.includes('9')); assert.ok(counts.includes(2) || counts.includes('2'));
+  // a crafting grid item left in at close goes back, and the result slot is empty again on reopen
+  const grid = [...ui.watchArrs].find(a => a.length === 4 && a !== p.armor); grid[0] = { id: B.oak_log, n: 1 };
+  ui.close(); assert.equal(grid[0], null); assert.ok(p.inv.some(s => s?.id === B.oak_log));
+  p.mode = 'creative'; ui.craftingScreen(2, 'Crafting'); assert.notEqual(ui.screen, scr0);   // built again when the mode changed
+});

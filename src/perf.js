@@ -281,7 +281,7 @@ export class Perf {
   }
   // the scene's lazily made meshes join the phases by name (leaf field, grass field, far composite, pixel-art hand)
   markScene() {
-    const kinds = [[/^leaffield/, 'leaves'], [/^grassfield|^grass/, 'grass'], [/^handpx/, 'handcomp'], [/^farquad|^farcomp/i, 'farcomp']], add = [];
+    const kinds = [[/^leaffield/, 'leaves'], [/^grassfield|^grass/, 'grass'], [/^handpx/, 'handcomp'], [/^farquad|^farcomp/i, 'farcomp'], [/^fartrees/, 'fartrees']], add = [];
     try { this.game.scene.traverse((o) => { if (!o.isMesh || o.userData.ewPh) return; for (const [re, k] of kinds) if (re.test(o.name || '')) { o.userData.ewPh = k; add.push([o, k]); break; } }); } catch {}
     if (add.length) this.phases(add);
   }

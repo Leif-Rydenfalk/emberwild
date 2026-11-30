@@ -17,8 +17,6 @@ export const TREE_VERT = `
 attribute vec4 ta;                         // x, y (base + sprite y0), z, layer
 attribute vec4 tb;                         // width, height (blocks), x offset of the sprite's left edge, uv width / 64 (negative: mirrored)
 varying vec3 vUvL;
-flat varying float vZ;                     // the tree base's depth in the far pass (its own depth test against the far terrain)
-uniform vec2 bufRes;                       // the drawing buffer (px)
 ${COMMON_GLSL}
 void main() {
   vec3 b = ta.xyz;
@@ -30,22 +28,9 @@ void main() {
   bool hide = maskAt(b.xz) > 0.999 || surfAt(b.xz) > 0.999;
   finish(w, hide, 0.0);
   vEmi = 0.0;
-  // one sprite per object, never re-pixelated by a screen filter (Leif 2026-11-30: "trees and forests jitter like crazy
-  // because of the pixel art ... render the pixel art once ... and then move it based on perspective: the 2D sprite. One per
-  // object"): the whole quad moves in whole buffer pixels (its base snapped to the pixel grid), so the sprite's own texels
-  // keep their pattern while you turn or walk; only its size follows the distance
-  vec4 bc = lodProj * viewMatrix * vec4(b, 1.0);
-  if (bc.w > 0.0 && gl_Position.w > 0.0) {
-    vec2 px = (bc.xy / bc.w * 0.5 + 0.5) * bufRes, sn = floor(px) + 0.5;
-    gl_Position.xy += (sn - px) / bufRes * 2.0 * gl_Position.w;
-    vZ = bc.z / bc.w * 0.5 + 0.5;
-  } else vZ = 0.0;
 }`;
 export const TREE_FRAG = `
 uniform highp sampler2DArray spr;
-uniform highp sampler2D farDep;            // the far pass's depth (lod.js renderFar): far terrain in front of the tree hides it
-uniform vec3 farK;                         // far pixels per buffer pixel, lattice origin x, y (the far pass is drawn shifted by it)
-flat varying float vZ;
 uniform float daylight, vibrance;
 uniform vec3 skyLight, ambient, keyDir, keyRad;
 varying vec3 vWorld; varying float vFog; varying vec3 vSky;
@@ -54,8 +39,6 @@ ${TONE_GLSL}
 void main() {
   vec4 s = texture(spr, vUvL);
   if (s.a < 0.5) discard;
-  ivec2 ds = textureSize(farDep, 0), fp = clamp(ivec2((gl_FragCoord.xy - farK.yz) * farK.x), ivec2(0), ds - 1);
-  if (texelFetch(farDep, fp, 0).r < vZ - 2e-5) discard;   // the far terrain stands in front
   vec3 alb = pow(s.rgb / s.a, vec3(2.2)) * 0.75;
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 n = normalize(vec3(V.x, 0.0, V.z) * 0.8 + vec3(0.0, 0.6, 0.0));
@@ -85,25 +68,11 @@ export class FarTrees {
     g.setAttribute('tb', new THREE.InstancedBufferAttribute(new Float32Array(MAX * 4), 4).setUsage(THREE.DynamicDrawUsage));
     g.instanceCount = 0;
     lod.bindDeclared?.(TREE_VERT); lod.bindDeclared?.(TREE_FRAG);
-    // drawn in the main scene right after the far view is composited (renderOrder -7.9 > farQuad -8), at the buffer's own
-    // pixels with nearest texels, alpha 1: outside the screen pixel-art filter's mask (post.js pxArt), so no screen-space
-    // lattice ever resamples a tree. The near world draws over it; the far terrain hides it by the far pass's depth
-    this.farK = new THREE.Vector3(1, 0, 0); this.bufRes = new THREE.Vector2(1, 1);
-    const mat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, lod.uniforms, { spr: { value: this.tex }, farDep: { value: lod.farRT?.depthTexture || null }, farK: { value: this.farK }, bufRes: { value: this.bufRes } }),
-      vertexShader: TREE_VERT, fragmentShader: TREE_FRAG, side: THREE.DoubleSide, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
-    this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = -7.9; this.mesh.visible = false; this.mesh.name = 'fartrees';
-    this.n = 0;
-    lod.game.scene.add(this.mesh);
+    const mat = new THREE.ShaderMaterial({ uniforms: Object.assign({}, lod.uniforms, { spr: { value: this.tex } }), vertexShader: TREE_VERT, fragmentShader: TREE_FRAG, side: THREE.DoubleSide });
+    this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = -8; this.mesh.visible = false; this.mesh.name = 'fartrees';
+    lod.group.add(this.mesh);
   }
-  reset() { this.meta.clear(); this.next = 0; this.n = 0; if (this.mesh) { this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; } }
-  // per frame after the far pass (lod.js renderFar): its depth target, scale and lattice origin; hidden with the far view
-  frame(renderer, farRT, scale, ox, oy) {
-    if (!this.mesh) return;
-    this.mesh.visible = this.n > 0 && this.lod.group.visible;
-    const u = this.mesh.material.uniforms; u.farDep.value = farRT.depthTexture;
-    this.farK.set(scale, ox, oy);
-    const db = renderer.getDrawingBufferSize(this._db ||= new this.bufRes.constructor()); this.bufRes.copy(db);
-  }
+  reset() { this.meta.clear(); this.next = 0; if (this.mesh) { this.mesh.geometry.instanceCount = 0; this.mesh.visible = false; } }
   receive(m, t) {
     if (!this.on) return;
     for (const sp of m.sprites || []) {
@@ -132,7 +101,7 @@ export class FarTrees {
         n++;
       }
     }
-    g.instanceCount = n; this.n = n; this.mesh.visible = n > 0 && this.lod.group.visible;
+    g.instanceCount = n; this.mesh.visible = n > 0;
     for (const k of ['ta', 'tb']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * 4); at.needsUpdate = true; }
     this.stats.trees = n;
   }

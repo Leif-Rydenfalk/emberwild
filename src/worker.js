@@ -1407,6 +1407,16 @@ onmessage = (e) => {
     const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
     // streaming jobs only (edits keep theirs)
     for (const j of pending) if (!j.started && !j.urgent && (j.force || j.stream) && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
+  } else if (m.t === 'cancel') {
+    // round 8 (Leif 235903, v0.53.73: "explore this LOD landscape for minutes without the real terrain generating around me"):
+    // main takes back queued streaming jobs of columns the player has left, so the ground round them is not stuck behind
+    // them. A job already started finishes; each cancelled one is answered once (a skip), which frees its slot in main
+    const ids = new Set(m.ids || []);
+    for (let i = pending.length - 1; i >= 0; i--) {
+      const j = pending[i];
+      if (!ids.has(j.id) || j.started || j.urgent) continue;
+      pending.splice(i, 1); postMessage({ t: 'skip', id: j.id, cancelled: true, dim: j.dim, cx: j.cx, cz: j.cz });
+    }
   } else if (m.t === 'pregen') {
     // the newest list replaces the old one (the player turned or moved on); at most 48 columns
     pregenQ.length = 0;

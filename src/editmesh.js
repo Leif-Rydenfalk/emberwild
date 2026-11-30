@@ -18,6 +18,11 @@ const R = { region: new Uint16Array(RN), shape: new Uint16Array(RN), sky: new Ui
 let mesher = null, mesherTb = null;
 
 let cached = null;
+// the atlas was (re)built (world.js buildTileInfo): face tiles are atlas indices, so the tables are rebuilt on the next edit.
+// Round 8 (Leif 235244, v0.53.73: "this texture comes up instantly when I break something, this brighter one"): keyed on
+// the block count alone, tables built before the atlas settled kept old tile indices and the instant mesh drew other
+// tiles (pale ice) until the worker's re-mesh landed
+export function invalidateTables() { cached = null; mesher = null; mesherTb = null; }
 // tables for the main-thread mesher (rebuilt when blocks were registered since)
 export function tablesFor(BLOCKS, COLS, ROWS) {
   if (cached && cached.n === BLOCKS.length) return cached.tb;

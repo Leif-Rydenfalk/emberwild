@@ -153,14 +153,18 @@ class Comp extends Node {
     this.mix();
     const sr = this.ctx.sampleRate, th = this.threshold.value, kn = this.knee.value, ra = this.ratio.value;
     const ca = Math.exp(-1 / (sr * Math.max(1e-4, this.attack.value))), cr = Math.exp(-1 / (sr * Math.max(1e-3, this.release.value)));
+    // the spec's (and Chrome's) automatic make-up gain: (1 / the curve's gain at 0 dBFS) ^ 0.6. Without it this renderer
+    // played every compressed mix ~9 dB under the browser (the close leveler alone adds +7 dB), which hid the clipping
+    // Leif heard (2026-11-29: "the footsteps are heavily distorted")
+    // the static curve (the soft knee from the threshold up, as audio/tape.js leveler() and the browser's): dB in -> reduction dB
+    const curve = (x) => { const o = x - th; if (o <= 0) return 0; if (o <= kn) return (1 - 1 / ra) * o * o / (2 * Math.max(1e-6, kn)); return o - (kn / 2 + kn / (2 * ra) + (o - kn) / ra); };
+    const mk = Math.pow(10, 0.6 * curve(0) / 20);
     for (let s = 0; s < BLOCK; s++) {
       const lv = Math.max(Math.abs(this.L[s]), Math.abs(this.R[s]));
       this.env = lv > this.env ? ca * this.env + (1 - ca) * lv : cr * this.env + (1 - cr) * lv;
       const db = 20 * Math.log10(this.env + 1e-9), over = db - th;
-      let red = 0;
-      if (over > kn / 2) red = over - (th + kn / 2 + (over - kn / 2) / ra - th) - 0 + 0, red = over * (1 - 1 / ra);
-      else if (over > -kn / 2) { const x = over + kn / 2; red = (1 - 1 / ra) * x * x / (2 * kn); }
-      const g = Math.pow(10, -red / 20); this.L[s] *= g; this.R[s] *= g;
+      const red = curve(db);
+      const g = Math.pow(10, -red / 20) * mk; this.L[s] *= g; this.R[s] *= g;
     }
   }
 }
@@ -175,8 +179,15 @@ class Delay extends Node {
   constructor(c, max = 1) { super(c); this.delayTime = new Param(c, 0); this.n = Math.ceil(max * c.sampleRate) + BLOCK; this.b = [new Float32Array(this.n), new Float32Array(this.n)]; this.w = 0; }
   process() {
     this.mix();
-    const d = Math.max(0, Math.min(this.n - BLOCK - 1, Math.round(this.delayTime.fill(this.ctx.t0, this.ctx.dt)[0] * this.ctx.sampleRate)));
-    for (let s = 0; s < BLOCK; s++) { for (let k = 0; k < 2; k++) { const ch = k ? this.R : this.L, b = this.b[k]; b[this.w] = ch[s]; ch[s] = b[(this.w - d + this.n) % this.n]; } this.w = (this.w + 1) % this.n; }
+    // a-rate and interpolated, as in the browser: a delay rounded to whole samples once a block stepped a sample every
+    // few blocks while the tape's wow swept it (audio/tape.js), a click each time: the burst of hiss every 10 s (the
+    // wow's 0.1 Hz cycle) heard in every reel until 2026-11-30
+    const dt = this.delayTime.fill(this.ctx.t0, this.ctx.dt), sr = this.ctx.sampleRate, top = this.n - BLOCK - 2;
+    for (let s = 0; s < BLOCK; s++) {
+      const d = Math.max(0, Math.min(top, dt[s] * sr)), di = Math.floor(d), fr = d - di;
+      for (let k = 0; k < 2; k++) { const ch = k ? this.R : this.L, b = this.b[k]; b[this.w] = ch[s]; const i0 = (this.w - di + this.n) % this.n, i1 = (i0 - 1 + this.n) % this.n; ch[s] = b[i0] * (1 - fr) + b[i1] * fr; }
+      this.w = (this.w + 1) % this.n;
+    }
   }
 }
 class Convolver extends Node {      // Schroeder: four combs and two allpasses per channel; decay follows the impulse's t60
