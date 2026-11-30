@@ -313,6 +313,7 @@ if (IS_WORKER) {
     const w = siteWant; if (!w || !gen) return null;
     if (!siteCands || siteCands.w !== w) {
       let list = [];
+      beat('siteList ' + Math.round(w.r));
       try { list = siteList(gen, w.x - w.r, w.z - w.r, w.x + w.r, w.z + w.r); } catch { list = []; }
       // landmarks first: footprint over distance, what the camera faces before what lies behind
       const pr = (st) => { const dx = st.x - w.x, dz = st.z - w.z, d = Math.hypot(dx, dz) + 1, foot = st.foot || st.r || 16; const face = d < 64 ? 1 : 1 + 0.8 * (1 - (dx * w.fx + dz * w.fz) / d); return d * face / Math.sqrt(foot); };
@@ -508,11 +509,13 @@ if (IS_WORKER) {
       post({ t: 'tile', key: job.key, epoch: job.epoch, data: hit.d, minY: hit.minY, maxY: hit.maxY, ms: 0, cached: true }, [hit.d.buffer]);
     } else if (job.pv) {
       job.pv = false;
+      beat('pv ' + job.key + ' ' + job.size);
       try { const p = samplePreview(sampler(gen, job.dim), job.x, job.z, job.size, job.box); post({ t: 'tile', key: job.key, epoch: job.epoch, preview: true, ...p }, [p.data.buffer]); }
       catch (err) { drop(job); post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }
     } else {
       drop(job);
       try {
+        beat('tile ' + job.key + ' ' + job.size);
         const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
         if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY });
         post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
@@ -529,9 +532,16 @@ if (IS_WORKER) {
   // far sites, the plan's structures. While chunk streaming is busy the block-heavy far sites get fewer turns, never none.
   const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact, runTrees];
   const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite, runTrees];
+  let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
+  const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
+    surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
+    site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, at: Math.round(performance.now()) }; };
+  // before a long synchronous piece of work: tell the main thread what it is (at most twice a second), so a worker stuck
+  // in one shows in lod.wk with the job it is stuck in
+  const beat = (w) => { work = w; const t = performance.now(); if (diagI >= 0 && t - beatT > 500) { beatT = t; post({ t: 'diag', epoch, i: diagI, d: diagOf() }); } };
   const step = async () => {
-    busy = true;
-    const next = () => { busy = false; kick(); };
+    busy = true; steps++; stepAt = performance.now(); phase = 'pv';
+    const next = () => { busy = false; phase = ''; kick(); };
     if (!gen) { busy = false; return; }
     let did = false;
     try { did = await runTile(true); } catch { did = false; }
@@ -540,6 +550,7 @@ if (IS_WORKER) {
     const rot = pause.struct ? ROT_BUSY : ROT_CALM;
     for (let n = 0; n < rot.length; n++) {
       const run = rot[turn++ % rot.length];
+      phase = run === runSurf ? 'surf' : run === runExact ? 'exact' : run === runSite ? 'site' : run === runStruct ? 'struct' : 'trees'; beat(phase);
       try { did = await run(); } catch { did = false; }
       if (did) return next();
     }
@@ -549,7 +560,7 @@ if (IS_WORKER) {
   const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0;
   const kick = () => { if (!busy && gen && (queue.some(j => !j.struct) || (!pause.all && bgLeft()))) { busy = true; setTimeout(step, 0); } };
   self.onmessage = (e) => {
-    const m = e.data;
+    const m = e.data; msgs++; lastMsg = m && m.t;
     if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); }
     if (m.t === 'init') {
       cur = null;
@@ -559,11 +570,16 @@ if (IS_WORKER) {
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)
-      if (gen && m.epoch === epoch) { if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }
+      if (gen && m.epoch === epoch) { beat('horizon'); if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }
         try { const H = computeHorizon(hzAt, m.x, m.y, m.z), under = m.y < gen.col(Math.floor(m.x), Math.floor(m.z)).h + 1.5; post({ t: 'horizon', epoch, x: m.x, y: m.y, z: m.z, H, under }, [H.buffer]); } catch (err) { /* no table: nothing hidden */ } }
     }
+    else if (m.t === 'diag') {   // the worker's state for perf samples (lod.js wdiag): what it is busy with, what waits
+      diagI = m.i; post({ t: 'diag', epoch: m.epoch, i: m.i, d: diagOf() });
+    }
     else if (m.t === 'air') {   // biome sky / fog / water at a point (sky.js biomeAir): the column off the main thread (round 9: a first column near a castle planned its settlement there, 1-1.8 s 'sky' tasks)
+      const ta = performance.now(); airN++;
       let a = null; try { a = gen ? gen.biomeAirAt(0, m.x, m.z) : null; } catch { a = null; }
+      airMs = Math.max(airMs, performance.now() - ta);
       post({ t: 'air', epoch: m.epoch, id: m.id, a });
     }
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }

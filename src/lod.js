@@ -192,7 +192,7 @@ export class Lod {
     for (let i = 0; i < n; i++) {
       try {
         const w = new Worker(urls[0], { type: 'module' });
-        w.onmessage = (e) => this.inbox.push(e.data);
+        w.onmessage = (e) => { const d = e.data; if (d && (d.t === 'diag' || d.t === 'air')) this.ctl(d); else this.inbox.push(d); };   // small answers skip the tile queue
         w.onerror = (e) => { e.preventDefault?.(); fail(); };
         this.workers.push(w);
       } catch { fail(); return; }
@@ -245,7 +245,8 @@ export class Lod {
     const t0 = performance.now(), g = this.game, w = g.world, cam = g.camera;
     const deep = cam.position.y < -1025;   // below the world floor (The Deep): no surface terrain or sky up a shaft
     if (g.sky?.dome && g.sky.dome.userData.deepHid !== deep) { g.sky.dome.userData.deepHid = deep; g.sky.dome.visible = !deep; }
-    if (g.sky && g.sky.airAsync === undefined) g.sky.airAsync = (x, z, cb) => this.airAsk(x, z, cb);   // biome air off the main thread (sky.js biomeAir)
+    if (this.workers?.length && t0 - (this.diagT || 0) > 2000) { this.diagT = t0; this.workers.forEach((wk, i) => wk.postMessage({ t: 'diag', epoch: this.epoch, i })); }   // worker state every 2 s (lod.wk)
+    if (g.sky && g.sky.airAsync === undefined) g.sky.airAsync = new URLSearchParams(location.search).has('noairw') ? null : (x, z, cb) => this.airAsk(x, z, cb);   // biome air off the main thread (sky.js biomeAir)
     const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0 && !deep;
     this.group.visible = active && !(g.world?.cullOn && g.world.vis?.enclosed);   // in a sealed cave nothing far can be seen (world.js cull: enclosed)
     if (!active) { if (cam.far !== 1000) { cam.far = 1000; cam.updateProjectionMatrix(); } return; }
@@ -536,7 +537,6 @@ export class Lod {
     while (this.inbox.length && made < 4 && (performance.now() - t0 < 1.2 || seen++ < 1)) {   // GPU uploads spread over frames: at most 4 tile layers (~300 KB) a frame; at least one message a frame (a slow frame never starves the inbox)
       const m = this.inbox.shift();
       if (m.epoch !== this.epoch) continue;
-      if (m.t === 'air') { const cb = this.airCb?.get(m.id); if (cb) { this.airCb.delete(m.id); try { cb(m.a); } catch { /* sky only */ } } continue; }   // sky.js biomeAir (airAsync)
       if (m.t === 'horizon') { this.hz = m; this.hzOut = false; continue; }   // a horizon table (src/lod/horizon.js)
       if (m.t === 'site') { this.far.receive(m); made++; continue; }      // a structure's real blocks, meshed (src/lod/farstruct.js)
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
@@ -665,6 +665,12 @@ export class Lod {
     });
   }
 
+  // control answers from the workers, handled as they arrive (not behind the tile uploads in the inbox)
+  ctl(m) {
+    if (m.epoch !== this.epoch) return;
+    if (m.t === 'diag') { (this.wdiag ||= [])[m.i] = m.d; return; }   // worker state (perf samples lod.wk)
+    if (m.t === 'air') { const cb = this.airCb?.get(m.id); if (cb) { this.airCb.delete(m.id); try { cb(m.a); } catch { /* sky only */ } } }   // sky.js biomeAir (airAsync)
+  }
   // the overworld biome air at (x, z) from LOD worker 0 (its generator; answered between its job slices); false = no worker
   airAsk(x, z, cb) {
     if (!this.workers?.length || !this.enabled) return false;
@@ -679,7 +685,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, runClip: s.runClip || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, runClip: s.runClip || 0, wk: this.wdiag || null, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
