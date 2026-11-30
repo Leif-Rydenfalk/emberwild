@@ -781,7 +781,8 @@ function underTowns(g, p) {
     // with the sites worker warming the nodes (sitescan.js sitewarm), only known nodes are read; a spot cold for 8 s is made here
     const soft = g.gen.st?.softOk && underSitesKnown, k = Math.floor(p.pos.x / 64) + ',' + Math.floor(p.pos.y / 64) + ',' + Math.floor(p.pos.z / 64);
     list = soft ? underSitesKnown(g.gen, p.pos.x, p.pos.y, p.pos.z, 96) : underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96);
-    if (list === undefined) { if (UNDER_COLD.k !== k) { UNDER_COLD.k = k; UNDER_COLD.t = performance.now(); return; } if (performance.now() - UNDER_COLD.t < 8000) return; list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); }
+    // (round 6) a cold spot asks the worker for the nodes round the player itself (the warm-up is centred 3 s ahead)
+    if (list === undefined) { if (UNDER_COLD.k !== k) { UNDER_COLD.k = k; UNDER_COLD.t = performance.now(); sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } if (performance.now() - UNDER_COLD.t < 8000) { sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); }
   } catch (e) { return; }
   for (const n of list) {
     if (S.settlements['under:' + n.id]?.vx?.econ || Math.abs(n.y - p.pos.y) > 64) continue;

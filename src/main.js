@@ -85,6 +85,7 @@ import { warmShaders } from './warmup.js';   // compile every built-in material 
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
+import { runTicks as runTicksClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
 import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
@@ -570,10 +571,14 @@ class Game {
   }
   async saveWorld() {
     if (!this.meta) return;
-    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s, systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => [s.name, s.save()])), sched: this.sched.map(e => [e[0] - this.ticks, e[1], e[2], e[3], e[4]]),
+    // (round 6) each system's save() is timed into the budget report as save.<name> (main.save reached 173-181 ms on the M1)
+    const BG = this.budget, sv = (s) => { const t0 = performance.now(), v = s.save(); BG?.rec('save.' + s.name, performance.now() - t0, true); return v; };
+    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s, systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => [s.name, sv(s)])), sched: this.sched.map(e => [e[0] - this.ticks, e[1], e[2], e[3], e[4]]),
       dim: this.world.dim, be: Object.fromEntries(this.blockEntities), enchantSeed: this.enchantSeed, dawnRestored: this.dawnRestored, flags: this.flags, mode: this.player.mode });
-    await Save.saveWorld(this.meta);
-    await Save.saveChunks(this.meta.name, this.world.modified);
+    let t1 = performance.now(); const put = Save.saveWorld(this.meta); BG?.rec('save.meta', performance.now() - t1, true);
+    await put;
+    t1 = performance.now(); const ch = Save.saveChunks(this.meta.name, this.world.modified); BG?.rec('save.chunks', performance.now() - t1, true);
+    await ch;
     // terrain register: full sections around the player's places (world.js pinAround), and the server copy
     if (this.world.pinNew?.size) { const only = new Set(this.world.pinNew); this.world.pinNew.clear(); await Save.saveFull(this.meta.name, this.world.pinned, only).catch(e => { console.error('saveFull', e); for (const k of only) this.world.pinNew.add(k); }); }
     this.world.serverBackup?.(this.meta);
@@ -725,12 +730,15 @@ class Game {
   // Run pending 50 ms ticks: always one when due, more only while this frame has spent under budgetMs on
   // ticks (a slow tick no longer makes a 2-3 tick frame). A backlog past 3 ticks is dropped: under heavy load
   // the world runs a little slow instead of stuttering to catch up.
-  runTicks(max, budgetMs) {
-    const t0 = performance.now();
-    let n = 0;
-    while (this.acc >= 0.05 && n < max && (n === 0 || performance.now() - t0 < budgetMs)) { this.acc -= 0.05; this.tick(); n++; }
-    if (this.acc > 0.15) this.acc = 0.15;
-    return n;
+  // (round 6) the backlog the world drops still moves the player: src/ticker.js (frame-rate independent movement)
+  runTicks(max, budgetMs) { return runTicksClock(this, max, budgetMs); }
+  // the player's own 50 ms step for a world tick that was dropped (src/ticker.js): input and player physics only
+  playerStep() {
+    const p = this.player;
+    if (!p || p.frozen || p.dead || this.ui.screen?.titleScreen) return;
+    const t0 = performance.now(), inp = this.input();
+    p.tick(inp); this._hitWall = inp.hitWall;
+    this.tb('player', t0);
   }
   tick() {
     const p = this.player, w = this.world;

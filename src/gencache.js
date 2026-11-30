@@ -6,13 +6,20 @@
 //   put(dim, cx, cy, cz, m) queued; written in batches every 0.5 s
 // LRU: a small 'lru' store { t, b } per section; one worker at a time (Web Lock) trims the oldest down to the cap at
 // start and every 5 minutes. No IndexedDB (node tests, private mode errors): every call is a no-op miss.
+// Round 13 (Leif's M1, v0.53.97: chunks 0-69 while hovering, 7 jobs per worker out for 45-120 s with the worker's queue
+// empty): the trim walked the whole lru index with a cursor, one event per record, each one waiting for the worker's job
+// slices; IndexedDB orders the next readwrite flush behind it and every readonly prefetch behind that, so the jobs sat in
+// prefetch (not cancellable, holding main's slots) for minutes. The trim now reads the store in two native calls
+// (getAllKeys + getAll) and only runs when the written bytes can have passed the cap; a prefetch never holds a job
+// longer than PF_WAIT ms (worker.js), and one column is read once even when several jobs ask for it.
 const DB = 'ew-gencache', VER = 2;
 
 export class GenCache {
   constructor(key, cap) {
     this.key = String(key); this.cap = cap || 300e6;
     this.on = typeof indexedDB !== 'undefined';
-    this.mem = new Map(); this.fetched = new Map(); this.q = []; this.touch = new Map();
+    this.mem = new Map(); this.fetched = new Map(); this.q = []; this.touch = new Map(); this.pf = new Map();   // pf: column -> its read in flight
+    this.putBytes = 0;   // bytes written since the last trim's count
     this.db = null; this.dbP = null; this.timer = 0;
     this.stats = { hits: 0, miss: 0, puts: 0, fetches: 0, fetchMs: 0, evicted: 0, bytes: null, err: 0 };
     if (this.on) { this.open().then(() => this.trimLater(2000), () => { this.on = false; }); }
@@ -41,22 +48,29 @@ export class GenCache {
   }
   async prefetch(dim, cx, cz) {
     if (!this.on) return;
-    const want = [];
-    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = this.col(dim, cx + dx, cz + dz); if (!this.fetched.has(c)) want.push(c); }
-    if (!want.length) return;
+    const want = [], wait = [];
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+      const c = this.col(dim, cx + dx, cz + dz); if (this.fetched.has(c)) continue;
+      const f = this.pf.get(c); if (f) wait.push(f); else want.push(c);   // a column another job is reading: wait for that read
+    }
+    if (!want.length) { if (wait.length) await Promise.all(wait); return; }
     const t0 = performance.now();
-    try {
-      const db = await this.open();
-      await new Promise((res, rej) => {
-        const tx = db.transaction('sec', 'readonly'), ix = tx.objectStore('sec').index('c');
-        for (const c of want) {
-          const rq = ix.getAll(c);
-          rq.onsuccess = () => { for (const r of rq.result || []) { const k = r.c + '|' + r.y; if (!this.mem.has(k)) this.mem.set(k, r); } };
-        }
-        tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
-      });
-    } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
-    for (const c of want) this.fetched.set(c, 1);
+    const read = (async () => {
+      try {
+        const db = await this.open();
+        await new Promise((res, rej) => {
+          const tx = db.transaction('sec', 'readonly'), ix = tx.objectStore('sec').index('c');
+          for (const c of want) {
+            const rq = ix.getAll(c);
+            rq.onsuccess = () => { for (const r of rq.result || []) { const k = r.c + '|' + r.y; if (!this.mem.has(k)) this.mem.set(k, r); } };
+          }
+          tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+        });
+      } catch (e) { this.stats.err++; if (this.stats.err > 20) this.on = false; }
+      for (const c of want) { this.fetched.set(c, 1); this.pf.delete(c); }
+    })();
+    for (const c of want) this.pf.set(c, read);
+    await read; if (wait.length) await Promise.all(wait);
     // bounded: forget the oldest fetched columns (and their unread sections) beyond 3000 columns / 60000 sections
     if (this.fetched.size > 3000) { const it = this.fetched.keys(); for (let i = 0; i < 500; i++) this.fetched.delete(it.next().value); }
     if (this.mem.size > 60000) { const it = this.mem.keys(); for (let i = 0; i < 15000; i++) this.mem.delete(it.next().value); }
@@ -73,7 +87,7 @@ export class GenCache {
   put(dim, cx, cy, cz, m) {
     if (!this.on) return;
     const b = typeof m === 'number' ? 16 : 64 + (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
-    this.q.push([this.col(dim, cx, cz), cy, m, b]); this.stats.puts++;
+    this.q.push([this.col(dim, cx, cz), cy, m, b]); this.stats.puts++; this.putBytes += b;
     if (this.q.length > 4000) this.q.splice(0, this.q.length - 4000);
     this.later();
   }
@@ -103,19 +117,24 @@ export class GenCache {
     } catch (e) { this.stats.err++; return []; }
   }
   trimLater(ms = 300000) { const t = setTimeout(() => this.trim().finally(() => this.trimLater()), ms); t.unref?.(); }
-  // oldest first down to 90 % of the cap; one worker at a time
+  // oldest first down to 90 % of the cap; one worker at a time. Skipped while the last count plus what this worker wrote
+  // since stays under the cap (other workers write too: each counts its own, and the first trim of a session always runs)
   async trim() {
     if (!this.on) return;
+    if (this.stats.bytes != null && this.stats.bytes + this.putBytes * 6 < this.cap) return;
     const run = async () => {
       const db = await this.open();
+      // two native reads in key order (keys and their { t, b }), not a cursor: a cursor is one event per record, and in a
+      // busy worker each waited for a job slice (minutes for ~100 k records, every prefetch queued behind it)
       const all = await new Promise((res, rej) => {
-        const out = [], tx = db.transaction('lru', 'readonly'), rq = tx.objectStore('lru').index('t').openCursor();
-        rq.onsuccess = () => { const c = rq.result; if (!c) return; out.push([c.primaryKey, c.value.b || 0]); c.continue(); };
-        tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error);
+        const tx = db.transaction('lru', 'readonly'), L = tx.objectStore('lru'), kq = L.getAllKeys(), vq = L.getAll();
+        tx.oncomplete = () => { const ks = kq.result || [], vs = vq.result || [], out = new Array(ks.length); for (let i = 0; i < ks.length; i++) out[i] = [ks[i], vs[i]?.b || 0, vs[i]?.t || 0]; res(out); };
+        tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
       });
       let total = 0; for (const [, b] of all) total += b;
-      this.stats.bytes = total;
+      this.stats.bytes = total; this.putBytes = 0;
       if (total <= this.cap) return;
+      all.sort((a, b) => a[2] - b[2]);
       const tx = db.transaction(['sec', 'lru'], 'readwrite'), S = tx.objectStore('sec'), L = tx.objectStore('lru');
       for (const [k, b] of all) { if (total <= this.cap * 0.9) break; S.delete(k); L.delete(k); total -= b; this.stats.evicted++; }
       await new Promise((res) => { tx.oncomplete = res; tx.onerror = res; tx.onabort = res; });

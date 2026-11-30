@@ -849,3 +849,33 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .r-nav .r-pg { min-width: calc(var(--gui) * 26px); text-align: center; color: #b8b0a8; font-size: 0.85em; text-shadow: var(--px) var(--px) 0 #000; }
 .r-nav .r-close { margin-left: calc(var(--gui) * 6px); }
 @media (max-width: 620px) { .r-sheet { font-size: calc(var(--gui) * 7px); } }
+
+/* ---------- pixel pass (Leif 2026-11-30: "simple pixelated interfaces and pixel art in the interfaces"): everything
+   crisp: the pixel font, flat fills, hard 1-pixel bevels (light top-left, dark bottom-right, no blur, no gradients, no
+   rounded corners), the pixel-art 9-slice frames kept, nearest-neighbour everywhere ---------- */
+.panel, .r-sheet {
+  background: var(--stone); background-clip: padding-box;
+  box-shadow: inset var(--px) var(--px) 0 #45405a, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #1c1a24;
+}
+.panel.book { background: var(--parch); }
+.r-sheet { border: var(--f5) solid transparent; border-image: var(--f-stone) 5 repeat; image-rendering: pixelated; }
+.btn, .ench-btn, .beacon-fx {
+  background: var(--wood); background-clip: padding-box; border-radius: 0; filter: none; font-family: var(--font);
+  box-shadow: inset var(--px) var(--px) 0 #a8743c, inset calc(var(--px) * -1) calc(var(--px) * -2) 0 #4a2c14;
+  text-shadow: var(--px) var(--px) 0 #1a0e06;
+}
+.btn:hover, .ench-btn:hover, .beacon-fx:hover, .btn:focus-visible {
+  background: #9a6430; color: #fff8e8; outline: var(--px) solid var(--gold); outline-offset: calc(var(--px) * -1);
+  box-shadow: inset var(--px) var(--px) 0 #c89050, inset calc(var(--px) * -1) calc(var(--px) * -2) 0 #5a3418;
+}
+.btn:active, .ench-btn:active, .beacon-fx:active {
+  background: #5e3a1a; transform: translateY(var(--px));
+  box-shadow: inset var(--px) var(--px) 0 #3a220e, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #7a4c22;
+}
+.btn:disabled { opacity: 1; background: #4a3a2e; color: #8a7a6a; box-shadow: inset var(--px) var(--px) 0 #5a4a3c, inset calc(var(--px) * -1) calc(var(--px) * -2) 0 #2a2018; filter: none; }
+.btn.danger:hover { background: #8a3a2a; }
+.ench-btn { background: #4a3466; } .ench-btn:hover { background: #6a48a0; }
+.slot { background: #15121c; box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #3a3446, 0 0 0 var(--px) #4a4458; }
+.slot:hover { background: #2e2844; box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #5a5268, 0 0 0 var(--px) var(--gold); }
+.slot img, .panel img, .btn img { image-rendering: pixelated; }
+.title-who, .title-screen .title-pop-input { font-family: var(--font); border-radius: 0; }

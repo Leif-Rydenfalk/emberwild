@@ -773,12 +773,22 @@ export class Lod {
     // farsurf.js mask) instead of a patch lookup per box
     const MD = this.maskData, mX = this.maskX, mZ = this.maskZ;
     const surf = this.surf?.patches.size && MD && mX !== undefined ? { covers: (x, z) => { const a = Math.floor(x / 16) - mX, b = Math.floor(z / 16) - mZ; return a >= 0 && b >= 0 && a < MASK && b < MASK && MD[(b * MASK + a) * 2 + 1] >= 255; } } : null;
+    // round 13 (flight probe: fillStructs up to 97 ms a frame, far.covers called ~31 k times in it): the sites standing as
+    // real blocks are gathered once, and a tile tests its boxes only against the few whose box overlaps it (most tiles:
+    // none, no per-box test at all). The same answer as far.covers (a box within a site's x0-1..x1+1, z0-1..z1+1)
+    let covS = null;
+    if (far) { covS = new Set(); for (const a of far.grid.values()) for (const st of a) covS.add(st); covS = [...covS]; }
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;
       // the per-box checks only where a ring patch / far site can be (they cost a lookup per box, 40 k boxes a refill)
-      const fa = far && !(t.d > 3400) ? far : null, su = surf && !(t.d > 600) ? surf : null;
+      let fs = null;
+      if (covS && covS.length && !(t.d > 3400)) {
+        const M = 64, tx0 = t.x != null ? t.x - M : -Infinity, tz0 = t.z != null ? t.z - M : -Infinity, tx1 = t.size != null ? t.x + t.size + M : Infinity, tz1 = t.size != null ? t.z + t.size + M : Infinity;   // M: a box may stand past its tile edge
+        for (const st of covS) if (st.x1 + 1 >= tx0 && st.x0 - 1 <= tx1 && st.z1 + 1 >= tz0 && st.z0 - 1 <= tz1) (fs ||= []).push(st);
+      }
+      const su = surf && !(t.d > 600) ? surf : null;
       for (let o = 0; o < b.length && n < max; o += BOX_F) {
-        if (fa && fa.covers(b[o], b[o + 1])) continue;   // its site stands as real blocks (farstruct.js)
+        if (fs) { const x = b[o], z = b[o + 1]; let hit = false; for (let i = 0; i < fs.length; i++) { const st = fs[i]; if (x >= st.x0 - 1 && x <= st.x1 + 1 && z >= st.z0 - 1 && z <= st.z1 + 1) { hit = true; break; } } if (hit) continue; }   // its site stands as real blocks (farstruct.js)
         if (su && su.covers(b[o], b[o + 1])) continue; // the surface ring has the real blocks there (farsurf.js)
         A[n * 4] = b[o]; A[n * 4 + 1] = b[o + 1]; A[n * 4 + 2] = b[o + 2]; A[n * 4 + 3] = b[o + 3];
         Bb[n * 4] = b[o + 4]; Bb[n * 4 + 1] = b[o + 5]; Bb[n * 4 + 2] = b[o + 6]; Bb[n * 4 + 3] = b[o + 7];

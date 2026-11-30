@@ -838,7 +838,8 @@ export class Audio {
       const step = () => {
         if (tok !== this._farTok || !this.ctx) return;
         const t0 = performance.now();
-        for (;;) { const r = it.next(); if (r.done) { swap(r.value); return; } if (performance.now() - t0 > 3) break; }
+        // (round 6) the convolver's buffer setter (its FFT partitions) is a task of its own: idle.audio-farswap
+        for (;;) { const r = it.next(); if (r.done) { game.idle(() => { if (tok === this._farTok) swap(r.value); }, 'audio-farswap'); return; } if (performance.now() - t0 > 3) break; }
         game.idle(step, 'audio-far');
       };
       game.idle(step, 'audio-far');

@@ -64,7 +64,7 @@ function postStat() {
   let pin = 0; for (const d of pinned) pin += d.size;
   let cl = 0; for (const d of colLists) cl += d.size;
   const heap = globalThis.performance?.memory?.usedJSHeapSize;
-  postMessage({ t: 'wstat', s: { secs: secs[curDim].size, meshed: sm, mb: Math.round(memBytes / 1e6), heapMB: heap ? Math.round(heap / 1048576) : null, pending: pending.length,
+  postMessage({ t: 'wstat', s: { secs: secs[curDim].size, meshed: sm, mb: Math.round(memBytes / 1e6), heapMB: heap ? Math.round(heap / 1048576) : null, pending: pending.length, limbo: limbo.size,
     edits: ed, pinned: pin, colLists: cl, cols: cols[curDim].size, decoded: decoded.size, genCols: genCols[curDim].size, wlog: wlog[curDim].size,
     depth: { held, meshed: meshedBy, gen: GEN_DEPTH.n.slice(), genMs: GEN_DEPTH.ms.map(Math.round) },   // [above, surface, -1..-3, -4..-8, deeper] sections
     genColsLRU: gen?._cols?.size ?? null, surf: gen?._surfCache?.size ?? null, ...WSTAT,
@@ -1177,6 +1177,7 @@ function columnMarkers(dim, cx, cz) {
 //        geo: Set (blocks changed: rebuild), data: Set (send block data), force (reply even if unchanged) }
 const SLICE_MS = 8;
 const pending = [];
+const limbo = new Set(), PF_WAIT = 250;   // jobs waiting for their generation-cache read (at most PF_WAIT ms)
 let scheduled = false;
 const jobPrio = (j) => j.p + (j.vp ? (j.vp[j.k || 0] ?? 0) : 0);
 function schedule() {
@@ -1412,6 +1413,7 @@ onmessage = (e) => {
     // main takes back queued streaming jobs of columns the player has left, so the ground round them is not stuck behind
     // them. A job already started finishes; each cancelled one is answered once (a skip), which frees its slot in main
     const ids = new Set(m.ids || []);
+    for (const j of limbo) if (ids.has(j.id) && !j.urgent) j.cancelled = true;   // still reading the cache: skipped when the read ends
     for (let i = pending.length - 1; i >= 0; i--) {
       const j = pending[i];
       if (!ids.has(j.id) || j.started || j.urgent) continue;
@@ -1440,8 +1442,12 @@ onmessage = (e) => {
         postMessage({ t: 'error', msg: 'imported prefetch: ' + (err?.message || err), cx: job.cx, cz: job.cz }); enqueue(job);
       });
     } else if (GC && GC.on && !GC.ready(job.dim, job.cx, job.cz)) {
-      // generation cache: the 3x3 columns' cached sections into memory first (one IndexedDB read), then queue
-      GC.prefetch(job.dim, job.cx, job.cz).then(() => enqueue(job), () => enqueue(job));
+      // generation cache: the 3x3 columns' cached sections into memory first (one IndexedDB read), then queue. Never longer
+      // than PF_WAIT: a slow database (a trim or flush ahead in its queue) made jobs wait minutes outside the queue, where
+      // a cancel could not reach them (Leif's M1, v0.53.97). Past that the job queues and generates what is not in yet.
+      let done = false; const go = () => { if (done) return; done = true; limbo.delete(job); if (job.cancelled) postMessage({ t: 'skip', id: job.id, cancelled: true, dim: job.dim, cx: job.cx, cz: job.cz }); else enqueue(job); };
+      limbo.add(job);
+      GC.prefetch(job.dim, job.cx, job.cz).then(go, go); setTimeout(go, PF_WAIT);
     } else { if (IMP) importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }
   } else if (m.t === 'set') {
     editSeq++;

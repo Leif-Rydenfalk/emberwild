@@ -132,15 +132,24 @@ export function* renderFarSteps(ctx, echoes, tail) {
     }
     TAILS.set(tk, tl); if (TAILS.size > 8) TAILS.delete(TAILS.keys().next().value);
   }
-  for (let i = 0, m = Math.min(n, tl[0].length); i < m; i++) { L[i] = tl[0][i]; Rr[i] = tl[1][i]; }
+  // (round 6) the copy and the echoes yield too: with a cached tail the whole build was one step, 46 ms on average and
+  // up to 230 ms on Leif's M1 (idle.audio-far; up to 32 echoes of up to ~55k samples, an exp per sample). The burst's
+  // envelope is now a running product (the same curve to ~1e-12) and its buffer is shared
+  const m0 = Math.min(n, tl[0].length), T0 = tl[0], T1 = tl[1];
+  for (let i0 = 0; i0 < m0; i0 += 65536) { L.set(T0.subarray(i0, Math.min(m0, i0 + 65536)), i0); Rr.set(T1.subarray(i0, Math.min(m0, i0 + 65536)), i0); yield; }
   // the echoes
+  let burst = null;
   for (const ec of echoes) {
     const i0 = Math.floor(ec.delay * sr); if (i0 >= n) continue;
     const smear = 0.004 + ec.d / 3500, m = Math.min(n - i0, Math.floor(smear * sr * 4) + 8), a = Math.min(1, 2 * Math.PI * ec.lp / sr);
-    const burst = new Float32Array(m); let lp = 0, e = 0;
-    for (let j = 0; j < m; j++) { const env = Math.exp(-j / (smear * sr)); lp += a * ((j === 0 ? 6 : rnd()) * env - lp); burst[j] = lp; e += lp * lp; }
+    if (!burst || burst.length < m) burst = new Float32Array(Math.max(m, 4096));
+    const q = Math.exp(-1 / (smear * sr));
+    let lp = 0, e = 0, env = 1;
+    for (let j = 0; j < m; j++) { lp += a * ((j === 0 ? 6 : rnd()) * env - lp); env *= q; burst[j] = lp; e += lp * lp; }
     const s = e > 0 ? ec.level / Math.sqrt(e) : 0, gl = Math.cos((ec.pan + 1) * Math.PI / 4) * Math.SQRT2, gr = Math.sin((ec.pan + 1) * Math.PI / 4) * Math.SQRT2;
-    for (let j = 0; j < m; j++) { L[i0 + j] += burst[j] * s * gl * 0.75; Rr[i0 + j] += burst[j] * s * gr * 0.75; }
+    const kl = s * gl * 0.75, kr = s * gr * 0.75;
+    for (let j = 0; j < m; j++) { L[i0 + j] += burst[j] * kl; Rr[i0 + j] += burst[j] * kr; }
+    yield;
   }
   b.far = { echoes: echoes.length, len, tail: tail.kind, decay: tail.decay };
   return b;

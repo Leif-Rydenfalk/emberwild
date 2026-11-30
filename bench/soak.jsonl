@@ -4,3 +4,4 @@
 {"t":"2026-11-29T15:48:08.614Z","target":"https://play.ce-net.com/emberwild/","quick":false,"pass":false,"ver":"v0.53.55","checks":[["page never crashed",0,"renderer crashed during 3-turn-tp (killed: out of memory?)"],["run completed",0,"fail 3-turn-tp Runtime.evaluate timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."]]}
 {"t":"2026-11-29T17:39:32.802Z","target":"local","quick":false,"pass":false,"checks":[["page never crashed",1,"no crash"],["run completed",0,"no overall numbers"]]}
 {"t":"2026-11-29T20:21:53.614Z","target":"local","quick":false,"pass":false,"checks":[["page never crashed",1,"no crash"],["run completed",0,"no overall numbers"]]}
+{"t":"2026-11-30T09:05:48.748Z","target":"https://play.ce-net.com/_iter/v0.53.97/","quick":false,"pass":false,"checks":[["page never crashed",1,"no crash"],["run completed",0,"no overall numbers"]]}

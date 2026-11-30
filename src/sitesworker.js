@@ -50,7 +50,7 @@ self.onmessage = (e) => {
       return;
     }
     if (m.nodes) {        // the underworld plan's nodes round a point (plan3d nodesFor; round 4)
-      self.postMessage({ id: m.id, sites: null, rec: nodesFor(gen, m.x, m.y, m.z, m.r), err: null });
+      self.postMessage({ id: m.id, sites: null, rec: nodesFor(gen, m.x, m.y, m.z, m.r, m.ry), err: null });
       return;
     }
     if (m.call) {         // a whitelisted generator query with a plain answer (round 4: the far water's springs)

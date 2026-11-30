@@ -142,13 +142,15 @@ export class SiteScan {
   }
   // the underworld nodes round (x, y, z) from the worker into this thread's plan3d cache (sitesNear, villagers' towns
   // below, the underworld's residents read them); one request at a time
-  nodes(game, x, y, z, r = 160) {
+  // (round 6) r 224 and ry 176: the warm-up is centred 3 s ahead and redone only after 64 blocks or 32 up / down, and the
+  // readers look 72-96 blocks round the player, so the old 160 x 128 box left their edge cold (an 8 s fallback plan here)
+  nodes(game, x, y, z, r = 224, ry = 176) {
     if (this.nodesBusy || !this.start() || !game.gen) return false;
     const id = this.seq++, gen = game.gen; this.nodesBusy = true;
     if (!warmNodes) import('./plan3d/index.js').then((m) => { warmNodes = m.warmNodes; }).catch(() => {});
     this.wait.set(id, (list, entries, rec) => { this.nodesBusy = false; if (rec && game.gen === gen && warmNodes) this.stats.nodes = (this.stats.nodes || 0) + warmNodes(gen, rec); });
     const meta = game.meta?.imported;
-    try { this.w.postMessage({ id, nodes: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, x, y, z, r }); }
+    try { this.w.postMessage({ id, nodes: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, x, y, z, r, ry }); }
     catch { this.wait.delete(id); this.nodesBusy = false; return false; }
     return true;
   }
