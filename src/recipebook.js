@@ -31,7 +31,7 @@ export function craftEntries(w = 3) {
     const slots = r.shapeless ? r.shapeless.map(ids) : r.pattern.flatMap(row => [...row].filter(c => c !== ' ').map(c => ids(r.key[c])));
     if (slots.some(s => !s.length)) continue;
     const sig = r.out + ':' + slots.map(s => s.join('.')).join('|'); if (seen.has(sig)) continue; seen.add(sig);
-    out.push({ kind: 'craft', out: r.out, n: r.n || 1, name: nameOf(r.out), cat: categoryOf(r.out), groups: grouped(slots), r });
+    out.push({ kind: 'craft', out: r.out, n: r.n || 1, name: nameOf(r.out), cat: categoryOf(r.out), groups: grouped(slots), r, ...(r.secret ? { secret: true } : {}) });   // secret: shown once taught (a claimed relic)
   }
   return out;
 }

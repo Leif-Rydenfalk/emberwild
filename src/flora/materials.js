@@ -40,8 +40,12 @@ export const BARK_KIT = {
   mahogany: ['furrow', { moss: 1 }], kapok: ['smooth', { lichen: 0.8 }], mangrove: ['furrow', { moss: 1 }], willow: ['furrow', { moss: 1 }],
   acacia: ['plated', { shed: 0.05 }], bottlewood: ['smooth', { lichen: 0.4 }], juniper: ['furrow', { lichen: 0.2 }], jacaranda: ['furrow'],
 };
+// (2026-11-30, Leif "little contrast between tree logs and leaves"): dark natural barks sat at about the leaves' own
+// value and greyness; they now paint deeper and richer (more saturated, ~18% darker) so a trunk reads against the canopy.
+// Pale barks (birch, aspen, beech, kapok: L >= 0.45) and the magic woods keep their colour.
+export const richBark = ([h, s, l]) => l >= 0.45 ? [h, s, l] : [h, Math.min(0.55, s * 1.45 + 0.05), l * 0.82];
 function barkSide(f) {
-  const B = f.bark.c;
+  const B = f.magic ? f.bark.c : richBark(f.bark.c);
   if (BARK_KIT[f.name] && !f.magic) { const [st, o] = BARK_KIT[f.name]; let bk = null; return (img, r) => { bk = bk || barkKit(st, hsl(...B), o || {}); bk(img, r); }; }
   // art direction 2026-11-29 (README "Look"): furrowed and plated barks use the shared hand-painted plates (lit rims,
   // deep cool crevices) instead of per-pixel noise

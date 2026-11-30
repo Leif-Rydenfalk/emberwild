@@ -86,6 +86,29 @@ export function ambientLayers(env) {
   if (env.home && nightish) { for (const x of beds) if (x.key !== 'rush') x.level *= 0.4; shot('hearth', null, 0.6, 0.12, { hearth: true }); }
   // something close: the insects and frogs fall silent
   if (env.danger) for (const x of beds) if (/frogs|jungle|cicadas|forest|dawn|bubbles/.test(x.key)) x.level = 0;
+  // alone in the wild (env.wild: no town near, nobody about; Leif 2026-11-30 "when alone and not in a town they
+  // should make more sound"): sparse, irregular, quiet life at the edge of hearing, by biome and hour, so the wild is
+  // never dead silent; together about one every 20-40 s, each its own timer (ambience.js oneShots), all far or muffled
+  if (env.wild && calm && !env.home && !env.danger) {
+    const woods = FORESTS.test(b) || /taiga|jungle|rainforest|swamp/.test(b) || (env.leaves || 0) > 0.15, cold = /taiga|snowy|tundra|frozen/.test(b), dry = /desert|badlands|dune|mesa/.test(b);
+    if (woods) {
+      shot('treecreak', 'creak', 0.012 * thin, 0.045, { rateMul: 0.55, lp: 1300, dist: [10, 26], up: [3, 9] });          // an old trunk moving
+      shot('twig', 'dig_wood', 0.007, 0.04, { rateMul: 1.8, lp: 2600, dist: [12, 28], up: [0, 1] });                       // something stepping off the path
+      shot('scurry', 'step_leaves', 0.009, 0.035, { rateMul: 1.5, burst: 3, gap: 0.11, lp: 3800, dist: [6, 16], up: [0, 1] });   // a small creature in the litter
+    }
+    if (!nightish) {
+      if (!dry) shot('crow', 'town_crow', 0.006 * thin, 0.05, { dist: [35, 70], up: [8, 20], far: true, lp: 3000 });
+      if (!dry && !cold) shot('foxbark', 'mob_fox', 0.0035, 0.04, { dist: [40, 80], up: [0, 6], far: true, lp: 2200 });
+      if (/plains|meadow|savanna|hill|mountain|peak|taiga/.test(b)) shot('deer', 'mob_goat', 0.003, 0.035, { rateMul: 1.2, dist: [45, 90], up: [0, 8], far: true, lp: 1800 });
+    } else {
+      shot('nightbreath', 'mob_ghost', 0.0025, 0.025, { rateMul: 0.6, dist: [45, 90], up: [2, 14], far: true, lp: 900 });   // a long breath far off: the old world
+      if (!cold && !dry) shot('foxscream', 'mob_fox', 0.003, 0.035, { rateMul: 0.82, dist: [50, 100], up: [0, 6], far: true, lp: 1600 });
+      if (woods) shot('critter', 'mob_squeak', 0.004, 0.025, { rateMul: 0.75, dist: [8, 18], up: [0, 2], lp: 2400 });
+    }
+    if (dry) shot('sandhiss', 'mob_hiss', 0.004, 0.03, { rateMul: 0.7, dist: [8, 20], up: [0, 1], lp: 2500 });
+    if (dry) shot('sandslip', 'step_sand', 0.01, 0.035, { rateMul: 0.7, burst: 3, gap: 0.14, lp: 2200, dist: [8, 20], up: [0, 2] });   // sand slipping off a dune
+    if (dry && !nightish) shot('carrion', 'mob_screech', 0.005, 0.03, { rateMul: 0.65, dist: [60, 110], up: [20, 40], far: true, lp: 2200 });   // a carrion bird circling high
+  }
   // night calls: owls in the woods, wolves in the cold woods and hills
   if (nightish && calm && !env.home) {
     if (FORESTS.test(b) || /taiga/.test(b)) shot('owl', 'owl', 0.025, 0.14, { dist: [18, 40], up: [4, 12] });

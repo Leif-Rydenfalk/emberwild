@@ -628,11 +628,14 @@ export class Audio {
   mob(type, kind = 'idle', dist = 4) {
     if (!this.ctx) return;
     const e = this.findMob(type, kind, dist), def = e?.def || {};
-    if (kind === 'idle' && (def.folk || /folk|villager|wayfarer/.test(type)) && !this.folk.idleAllowed(e, this.now())) return;   // far fewer 'hm's (audio/folk.js)
+    const folk = def.folk || /folk|villager|wayfarer/.test(type);
+    if (kind === 'idle' && folk && !this.folk.idleAllowed(e, this.now())) return;   // far fewer 'hm's (audio/folk.js)
     const voice = voiceFor(type, e?.def), pos = e ? { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } : null;
     let vol = kind === 'idle' ? 0.24 : 0.28;
     if (!pos) { if (dist > 40) return; vol *= 1 / Math.sqrt(1 + dist * dist / 36); }
     const baby = e?.age < 0 ? 1.35 : 1;
+    // a villager: ONE voice, its own throat, never over itself (audio/folk.js say; Leif 2026-11-30)
+    if (folk && this.folk.say(e, kind, pos, vol * 1.1, mobSample(type), baby)) return;
     if (e?.def?.hostile && this.horror.fear > 0.2) this.horror.dreadLayer(pos, kind, e ? weightOf(e) : 1);   // fear: a sub growl and a wet breath under the hunters (horror.js)
     if (this.mobRecorded(type, kind, e, pos, vol, baby)) return;
     speak(this, voice, kind, { pos, vol, pitch: baby, prio: kind === 'attack' && def.hostile ? 2 : undefined });
@@ -647,11 +650,12 @@ export class Audio {
     // an enemy's attack has the top priority, like the player's own steps: never dropped for a bed (Leif 2026-11-29: the enemies must be heard over everything)
     const v = this.voice(kind === 'idle' ? 0 : kind === 'attack' && e?.def?.hostile ? 2 : 1, pos, 40, vol * 1.25, 'mob'); if (!v) return true;
     const n = r.burst || 1, lp = Math.min(r.lp || 16000, kind === 'death' ? 2500 : 16000, wt > 2 ? 5000 : 16000);
-    this.bank.layers(v, Array.from({ length: n }, (_, k) => [name, rate * (0.97 + Math.random() * 0.06), k ? 0.75 : 1, k * (r.gap || 0.06)]), { lp: lp < 16000 ? lp : 0 });
+    const take = (Math.random() * 64) | 0;   // one throat: the octave under-layer below plays the same recording (it was a second take: two creatures)
+    this.bank.layers(v, Array.from({ length: n }, (_, k) => [name, rate * (0.97 + Math.random() * 0.06), k ? 0.75 : 1, k * (r.gap || 0.06)]), n === 1 ? { lp: lp < 16000 ? lp : 0, take } : { lp: lp < 16000 ? lp : 0 });
     // fuller and deeper (Leif): the voice itself an octave down, under it, for attacks, hurts, deaths and growls; a
     // body thump under attacks and hurts; both scaled by the mob's size
     const big = Math.min(1.4, Math.max(0.3, wt));
-    if (kind !== 'idle' || wt > 1.5) this.bank.layers(v, [[name, rate * 0.5, 0.35 * big]], { lp: 900 });
+    if (kind !== 'idle' || wt > 1.5) this.bank.layers(v, [[name, rate * 0.5, 0.35 * big]], n === 1 ? { lp: 900, take } : { lp: 900 });
     if ((kind === 'attack' || kind === 'hurt') && this.bank.has('hit_heavy')) this.bank.layers(v, [['hit_heavy', 0.5 / Math.sqrt(big), 0.4 * big]], { lp: 400 });
     this.done(v); return true;
   }
@@ -969,7 +973,11 @@ export class Audio {
       if (!s) { s = { a: e.attackAnim || 0, w: e.walk || 0 }; this.mobSeen.set(e, s); continue; }
       const a = e.attackAnim || 0;
       if (a > s.a && e.type === 'cinder_imp') this.sfx('ghast_charge', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z } });
-      if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1, prio: e.def?.hostile ? 2 : 1 });
+      // a villager's attackAnim is its greeting gesture (it turns to you), not an attack: it was voiced here as an
+      // attack (a hum with a second take an octave under it and a body thump) on top of its greeting 'hm' from mob():
+      // two and three voices from one villager (Leif 2026-11-30, 101631-490). Now it is the one greeting, gated.
+      if (a > s.a && e.def?.folk && !e.def.hostile) { if (this.folk.idleAllowed(e, this.now())) this.folk.say(e, 'idle', { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, mobSample(e.type), e.age < 0 ? 1.35 : 1); }
+      else if (a > s.a && !this.mobRecorded(e.type, 'attack', e, { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, 0.26, e.age < 0 ? 1.35 : 1)) speak(this, voiceFor(e.type, e.def), 'attack', { pos: { x: e.pos.x, y: e.pos.y + (e.h || 1) * 0.75, z: e.pos.z }, vol: 0.26, pitch: e.age < 0 ? 1.4 : 1, prio: e.def?.hostile ? 2 : 1 });
       s.a = a;
       // footfalls per leg from the walk cycle (unless the mob's animation sends them as 'footfall' events)
       const w = e.walk || 0, dw = w - s.w; s.w = w;
@@ -1039,7 +1047,8 @@ export class Audio {
     ev.on('smelt', () => { if (game.ui?.open) this.sfx('smelt', {}); });
     ev.on('trade', (v) => {
       const e = this.findMob('villager', 'idle', 2) || v, pos = e?.pos ? { x: e.pos.x, y: e.pos.y + 1.6, z: e.pos.z } : null;
-      speak(this, voiceOf(e?.type || 'hearthfolk', e?.def || {}), 'yes', { pos, vol: 0.26 }); this.sfx('coins', { pos });
+      if (e?.def?.folk || !e?.def) this.folk.say(e?.def ? e : null, 'yes', pos, 0.26, mobSample(e?.type || 'hearthfolk')); else speak(this, voiceOf(e.type, e.def), 'yes', { pos, vol: 0.26 });   // one voice (audio/folk.js)
+      this.sfx('coins', { pos });
     });
     ev.on('lore', () => { this.music.hold(12); this.director.holdFor(12); this.sfx('lore', {}); });
     ev.on('raid', (kind) => { if (kind === 'start') { this.mute('boss'); this.sfx('raidhorn', {}); } else if (kind === 'won') { this.sfx('victory', {}); this.director.onFlag('raidWon'); } });

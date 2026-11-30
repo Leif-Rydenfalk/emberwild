@@ -674,6 +674,96 @@ const C = {
 };
 const WOOD = { oak: PAL.oak, birch: ramp('#e6d4a0', 6, 0.78, 1.06), pine: ramp('#7a5232', 6, 0.74, 1.14) };
 const IRON = R('#4a4c5c', '#7a7c8c', '#a8aab6', '#cfd0d8', '#eeeef2', '#ffffff');
+// ---- doors (2026-11-30, Leif "door texture needs to be better", report 101032-295): a heavy plank door in the dark-fantasy
+// house style: four vertical boards with their own tone, grain and a sunk seam; wrought-iron strap hinges with rivets and a
+// spear tip; a ring pull on the lower leaf; the upper leaf has a small barred window with smoky glass and a faint warm
+// glow behind it (opaque: no see-through holes). The wood ramp comes from the family's own planks, so every wood family
+// gets the same door in its colour. Ours wins over the baked pack's door art (OURS below).
+const DOOR_IRON = R('#141317', '#24222a', '#3a3740', '#56525a', '#7c7680');
+const doorRamp = (fam) => {
+  if (fam === 'oak') return ramp('#8a5a32', 7, 0.5, 1.12);
+  const p = painterFor(fam + '_planks'); if (!p) return ramp('#8a5a32', 7, 0.5, 1.12);
+  const img = new Uint8ClampedArray(1024); p(img, mulberry(seedFromString(fam + '_planks')), 0);
+  const m = [0, 0, 0]; for (let k = 0; k < 256; k++) for (let c = 0; c < 3; c++) m[c] += img[k * 4 + c] / 256;
+  return ramp(m.map(Math.round).concat(255), 7, 0.5, 1.12);
+};
+function doorP(fam, top) {
+  let W = null;
+  return (i, r) => {
+    W = W || doorRamp(fam);
+    const I = DOOR_IRON, G = torusNoiseT(r);
+    const tone = [r() - 0.5, r() - 0.5, r() - 0.5, r() - 0.5];
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const b = x >> 2, bx = x & 3;
+      let t = 3.2 + tone[b] * 1.1 + (G(x * 4, y) - 0.5) * 1.6 + (bx === 0 ? 0.6 : bx === 3 ? -1.4 : 0);
+      if (!top) t -= Math.max(0, y - 11) * 0.22;              // grime toward the threshold
+      if (top && y === 0) t -= 1.2;                           // lintel shadow
+      px(i, x, y, W[Math.max(0, Math.min(6, Math.round(t)))]);
+    }
+    for (let b = 0; b < 4; b++) for (let k = 0, m = 1 + ((r() * 2) | 0); k < m; k++) {   // knots and dark grain checks
+      const x = b * 4 + 1 + ((r() * 2) | 0), y = (r() * 14) | 0; px(i, x, y, W[1]); px(i, x, y + 1, W[r() < 0.5 ? 0 : 2]);
+    }
+    const strap = (y) => {   // wrought-iron strap hinge: lit upper edge, rivets, a spear tip
+      for (let x = 0; x < 13; x++) { px(i, x, y, I[3]); px(i, x, y + 1, I[1]); px(i, x, y + 2, shade(get(i, x, y + 2), 0.7)); }
+      px(i, 13, y, I[2]); px(i, 13, y + 1, I[1]); px(i, 14, y, I[1]);
+      for (const x of [1, 5, 9]) { px(i, x, y, I[4]); px(i, x, y + 1, I[0]); }
+    };
+    if (!top) {
+      strap(11);
+      const ring = [[12, 2], [13, 2], [11, 3], [14, 3], [11, 4], [14, 4], [12, 5], [13, 5]];   // ring pull on its plate
+      px(i, 12, 1, I[3]); px(i, 13, 1, I[2]);
+      for (const [x, y] of ring) px(i, x, y, y === 5 || x === 14 ? I[1] : I[3]);
+      for (const [x, y] of ring) px(i, x + 1, y + 1, shade(get(i, x + 1, y + 1), 0.72));
+      for (let x = 0; x < 16; x++) px(i, x, 15, W[0]);
+    } else {
+      strap(2);
+      const x0 = 4, x1 = 11, y0 = 7, y1 = 12;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const edge = x === x0 || x === x1 || y === y0 || y === y1;
+        if (edge) { px(i, x, y, x === x0 || y === y0 ? W[0] : W[5]); continue; }
+        const bar = x === 6 || x === 9, rail = y === 9;
+        if (bar || rail) { px(i, x, y, bar && rail ? I[4] : bar ? I[3] : I[2]); continue; }
+        const glow = y >= 10 && x > 6 && x < 9;
+        px(i, x, y, glow ? [104, 66, 34, 255] : (x + y) % 5 === 0 ? [58, 62, 70, 255] : [30, 30, 38, 255]);
+      }
+    }
+  };
+}
+function torusNoiseT(r) {   // smooth vertical grain field: period 16 in y, 64 in x (x is scaled by 4 so boards differ)
+  const g = 16, v = Float32Array.from({ length: g * 4 }, () => r());
+  return (x, y) => { const fx = ((x % 64) + 64) % 64 / 4, ix = Math.floor(fx), fy = ((y % 16) + 16) % 16 / 4, iy = Math.floor(fy), tx = fx - ix, ty = sm(fy - iy);
+    const q = (a, b) => v[(b & 3) * g + (a % g)];
+    return lerp(lerp(q(ix, iy), q(ix + 1, iy), tx), lerp(q(ix, iy + 1), q(ix + 1, iy + 1), tx), ty); };
+}
+// ---- lantern (2026-11-30, Leif "lantern texture and look is still bad", report 101050-443): the pack's pale-grey lantern
+// glowed like a white box. Ours is blackened wrought iron around warm smoky glass. Tile layout follows the block boxes
+// (src/content/imported.js STAND / HANG; a box face samples the tile at its block coordinates, v flipped):
+//   rows 0..5  x7..8   the hanging chain              rows 5..10 x5..10  the top / bottom plate (and the cap knob sides)
+//   rows 8..10 x5..10  the cap band                   rows 11..13 x5..10 the glass with the flame, iron corner posts
+//   rows 14..15 x5..10 the foot band
+function lanternP(i, r) {
+  clear(i);
+  const M = R('#0e0d11', '#1e1c22', '#302c34', '#4a444c', '#6e6670'), F = R('#a8400c', '#e07a1c', '#ffb03c', '#ffe08a', '#fff6d8');
+  for (let y = 0; y < 6; y++) { px(i, 7, y, M[y & 1 ? 1 : 3]); px(i, 8, y, M[y & 1 ? 2 : 0]); }                // chain links
+  for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) {
+    const rim = x === 5 || y === 5 || x === 10 || y === 10;
+    px(i, x, y, rim ? M[x === 5 || y === 5 ? 3 : 1] : M[(x + y) % 3 === 0 ? 1 : 2]);
+  }
+  for (let y = 6; y < 9; y++) for (let x = 6; x < 10; x++) px(i, x, y, M[x === 6 ? 4 : x === 9 ? 1 : 3]);   // cap knob (its sides show here)
+  for (const [x, y] of [[6, 6], [9, 6], [6, 9], [9, 9]]) px(i, x, y, M[4]);                                   // rivets on the plate
+  for (let x = 5; x < 11; x++) { px(i, x, 10, M[x === 5 ? 3 : 1]); }                                           // cap underside
+  for (let y = 11; y < 14; y++) {
+    px(i, 5, y, M[3]); px(i, 10, y, M[1]);                                                                       // corner posts
+    for (let x = 6; x < 10; x++) {
+      const c = x === 7 || x === 8, k = y === 12 && c ? 4 : y === 12 || (y === 13 && c) ? 3 : c ? 2 : 1;
+      px(i, x, y, F[k]);
+    }
+  }
+  px(i, 6, 11, mix(F[1], M[2], 0.5).map(Math.round)); px(i, 9, 13, mix(F[0], M[1], 0.45).map(Math.round));     // soot on the glass
+  for (let x = 5; x < 11; x++) { px(i, x, 14, M[x === 5 ? 4 : x === 10 ? 1 : 3]); px(i, x, 15, M[x === 5 || x === 10 ? 0 : 2]); }
+}
+// tiles where our painter wins over the baked licensed pack (a user content pack still wins over both)
+const OURS = new Set(['lantern', 'door_top', 'door_bottom']);
 const GOLD = R('#7a4410', '#b8741a', '#e0a424', '#f8cc38', '#ffe874', '#fffbd0');
 const SKY = R('#0e5a6e', '#1a94a8', '#38cce0', '#6ff0ff', '#c4fcff');
 const AZURE = R('#0c1a6a', '#1a34b0', '#2a5cff', '#5a8cff', '#a8c4ff');
@@ -704,7 +794,7 @@ Object.assign(painters, {
     crack(i, r, alpha(hex('#f4faff'), 236), alpha(hex('#9cc4f4'), 190), 2, 6);
     for (let k = 0; k < 5; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [250, 253, 255, 240]);
   },
-  sand: sandP('#e8c890'), wet_sand: sandP('#b89a72', { wet: true }),
+  sand: sandP('#e8c890'), wet_sand: sandP('#a68a68', { wet: true }),
   gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
   clay: (i, r) => {
     const rp = R('#6c7088', '#868ca4', '#a0a6bc', '#b8bdd0', '#d0d4e0');
@@ -741,9 +831,10 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const L = lightOf(H, x, y); px(i, x, y, pick(rp, 0.12 + H[at(x, y)] * 0.5 + (L > 0.12 ? 0.45 : L * 1.2))); }
   },
   oak_planks: planks(WOOD.oak), birch_planks: planks(WOOD.birch), pine_planks: planks(WOOD.pine),
-  oak_log: logSide(hex('#5e5044')), oak_log_top: logTop(C.oak, hex('#6b4a2b')),
+  oak_log: logSide(hex('#563a26')),   // 2026-11-30: deeper, richer brown (was a grey #5e5044 close to the leaves' value)
+  oak_log_top: logTop(C.oak, hex('#6b4a2b')),
   birch_log: logSide(hex('#ece8dc'), hex('#3a3632'), true), birch_log_top: logTop(C.birch, hex('#e4e0d4')),
-  pine_log: logSide(hex('#5e3a28'), null, false, 'plated', { inner: 1 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
+  pine_log: logSide(hex('#52301e'), null, false, 'plated', { inner: 1 }), pine_log_top: logTop(C.pine, hex('#4a3020')),
   oak_leaves: leaves(null, { ramp: N_LEAF }), birch_leaves: leaves(null, { ramp: N_LEAF_LIGHT }), pine_leaves: leaves(null, { ramp: N_LEAF_DARK }),
   glass: (i) => {
     clear(i);
@@ -1077,22 +1168,7 @@ Object.assign(painters, {
     for (const y of [2, 6, 10, 14]) for (let x = 2; x < 14; x++) { px(i, x, y, W[5]); px(i, x, y + 1, W[1]); }
     for (const y of [2, 6, 10, 14]) { px(i, 3, y, W[0]); px(i, 12, y, W[0]); }
   },
-  door_bottom: (i, r) => {
-    planks(WOOD.oak, { nails: false })(i, r);
-    const W = WOOD.oak;
-    for (let k = 0; k < 16; k++) { px(i, 0, k, W[4]); px(i, 1, k, W[1]); px(i, 15, k, W[0]); px(i, 14, k, W[2]); px(i, k, 15, W[0]); }
-    for (let y = 3; y < 13; y++) for (let x = 3; x < 13; x++) if (x === 3 || y === 3 || x === 12 || y === 12) px(i, x, y, x === 3 || y === 3 ? W[1] : W[4]);
-    px(i, 12, 1, IRON[4]); px(i, 13, 1, IRON[2]); px(i, 12, 2, IRON[1]);
-  },
-  door_top: (i, r) => {
-    planks(WOOD.oak, { nails: false })(i, r);
-    const W = WOOD.oak;
-    for (let y = 2; y < 14; y++) for (let x = 2; x < 14; x++) {
-      const bar = x === 7 || x === 8 || y === 7 || y === 8, frame = x === 2 || y === 2 || x === 13 || y === 13;
-      px(i, x, y, frame ? (x === 2 || y === 2 ? W[0] : W[4]) : bar ? W[x === 7 || y === 7 ? 3 : 1] : (x + y === 8 || x + y === 18 ? [240, 250, 255, 200] : [190, 224, 250, 150]));
-    }
-    for (let k = 0; k < 16; k++) { px(i, 0, k, W[4]); px(i, 15, k, W[0]); px(i, k, 0, W[5]); }
-  },
+  door_bottom: doorP('oak', false), door_top: doorP('oak', true),
   iron_block: metalBlock(IRON), gold_block: metalBlock(GOLD),
   skycrystal_block: crystalBlock(SKY),
   azurite_block: (i, r) => {
@@ -1760,7 +1836,7 @@ for (const [n, k] of [['grass_top', 0.5], ['oak_leaves', 0.42], ['birch_leaves',
 // orient: 0 never rotate, 1 transpose only (keeps the top-left light), 2 any of 8 (flat, low relief)
 const VARIANT_PLAN = [
   ['grass_top', 8, 2, 1], ['dirt', 8, 2, 1], ['stone', 8, 2, 1], ['sand', 8, 2, 2], ['snow_block', 8, 1, 2], ['water', 8, 0, 2],
-  ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
+  ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['wet_sand', 6, 0, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
   ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 6, 0, 1],
   ['copper_ore', 4, 0, 1], ['dusk_copper_ore', 3, 0, 1], ['deep_copper_ore', 3, 0, 1], ['raw_copper_block', 3, 0, 1], ['raw_iron_block', 3, 0, 1], ['raw_gold_block', 3, 0, 1],
   ['needle_carpet', 4, 0, 2],
@@ -2252,12 +2328,16 @@ const packPainter = name => calm((img, r) => {
     for (let k = 0; k < 256; k++) { const f = 0.985 + (N[k] > 0.62 ? 0.03 : N[k] < 0.3 ? -0.025 : 0); img[k * 4] = clamp(m[0] * f); img[k * 4 + 1] = clamp(m[1] * f); img[k * 4 + 2] = clamp(m[2] * f); }
   }
 }, { k: packCalm(name) });
+painters.lantern = lanternP;
+for (const f of ['pine', 'birch', 'kapok', 'acacia', 'duskwood', 'emberheart', 'glimmerwood']) for (const top of [true, false]) {
+  const n = `${f}_door_${top ? 'top' : 'bottom'}`; painters[n] = doorP(f, top); OURS.add(n);
+}
 // the painter actually used for a tile name (variants share their base's source)
 export function painterFor(n) {
   const hashAt = n.indexOf('#'), base = hashAt > 0 ? n.slice(0, hashAt) : n;
   if (ASKED) ASKED.add(base);
   const ov = TILE_OVERRIDE[base]; if (ov) return overridePainter(ov);   // content packs (src/packs): a 16x16 RGBA tile
-  if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base]) return packPainter(base);
+  if (TILE_SOURCE[base] === 'pack' && PACK_TILES[base] && !(OURS.has(base) && painters[base])) return packPainter(base);
   const vp = valuableFor(base); if (vp) return vp;
   if (LEAF_KIT.on && /_leaves(_\d+)?$/.test(base)) return leafKit(base);
   const p = painters[n] || (hashAt > 0 ? painters[base] : null);

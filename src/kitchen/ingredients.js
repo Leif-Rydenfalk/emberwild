@@ -134,11 +134,14 @@ export function baseVector(id) {
 }
 // vector for one stack: base + the stack's own magic deviation (.m, -0.1..0.1)
 export function ingredientOf(stack) {
-  const v = baseVector(stack.id);
-  if (!stack.m) return v;
-  const o = { ...v, asp: { ...v.asp }, power: v.power + Math.abs(stack.m), polarity: Math.max(-1, Math.min(1, v.polarity + stack.m)) };
-  const k = stack.m > 0 ? 'light' : 'dark';
-  o.asp[k] = (o.asp[k] || 0) + Math.abs(stack.m) * 0.1;
+  const v = baseVector(stack.id), pr = stack.pr;
+  if (!stack.m && !(pr?.blessed || pr?.cursed)) return v;
+  const m = stack.m || 0;
+  const o = { ...v, asp: { ...v.asp }, power: v.power + Math.abs(m), polarity: Math.max(-1, Math.min(1, v.polarity + m)) };
+  if (m) { const k = m > 0 ? 'light' : 'dark'; o.asp[k] = (o.asp[k] || 0) + Math.abs(m) * 0.1; }
+  // a blessed or cursed ingredient (src/itemprops.js) brings the light or the dark the old blessed / grave variants had
+  if (pr?.blessed) { o.asp.light = (o.asp.light || 0) + 0.13 * pr.blessed; o.asp.cleanse = (o.asp.cleanse || 0) + 0.06 * pr.blessed; o.polarity = Math.min(1, o.polarity + 0.3); }
+  if (pr?.cursed) { o.asp.dark = (o.asp.dark || 0) + 0.16 * pr.cursed; o.asp.decay = (o.asp.decay || 0) + 0.03 * pr.cursed; o.polarity = Math.max(-1, o.polarity - 0.3); }
   return o;
 }
 export const clearIngredientCache = () => cache.clear();

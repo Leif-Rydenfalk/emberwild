@@ -31,6 +31,12 @@
 //              settlement's emeralds. Station strength (SERVICES.works.placePower at the station: what you built
 //              round it) speeds the work. Food made feeds your settlement in the world model every hour.
 // Quiet: no screen, no text; motes over the worker (gold: done, grey: wanting) and the classic sounds.
+//   night      (round 4) workers sleep: from dusk to dawn (mobs/folk.js folkPhase 'sleep') the order waits, its worker
+//              goes back to the folk's own night (bed, home) and comes back to the same step in the morning; nobody is
+//              hired at night. The pot still cooks on its fire. Away, the averaged pace already counts whole days.
+//   marker     (round 4) a standing banner of the realm (purple, a gold rune) stands beside the place an order is
+//              posted (an air cell next to it, on solid ground), so you can see where your orders stand; it goes
+//              when the order ends. Breaking it gives nothing and does not end the order (decor rec.town).
 // Cost: one pass over the orders every ORD.every ticks (a few block reads each), chest lists refreshed in idle time.
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { AI, SERVICES, system } from '../registry.js';
@@ -47,12 +53,14 @@ import { POT_RECIPES, FEASTS, feastBase } from '../kitchen/recipes.js';
 import { groupInputs } from '../kitchen/profile.js';
 import { cropStage } from '../villagers/work.js';
 import { dishJoins, joinDish } from '../stacking.js';
+import { folkPhase } from '../mobs/folk.js';
+import { DECOR, dkey, markDirty } from '../decor.js';
 
 export const ORD = {
   every: 20, nearR: 96, hireR: 40, chestR: 10, fieldR: 4, farR: 24,
   arrive: 2.4, walkT: 600, rest: 120, waitT: 4800, minWill: 0.2,
   carry: 64, water: 2, feastT: 600, feastMax: 4, tradeT: 500, tradeLot: 32,
-  maxH: 72, max: 64, refresh: 1200,
+  maxH: 72, max: 64, refresh: 1200, sleep: true,
   cycleT: { cook: 1600, feast: 2400, farm: 900, move: 500, trade: 1400 },   // ticks a cycle takes at a bare station (until measured)
   growH: 30,                                                                  // game hours a classic crop takes to ripen (away)
 };
@@ -281,13 +289,14 @@ export function postOrder(g, o, hit) {
   if ((k === 'move' || k === 'trade') && !chestBlock(id)) return null;
   if (k === 'farm' && !isFarmland(id) && !cropStage(id) && !isFarmland(w.get(hit.x, hit.y - 1, hit.z))) return null;
   const at = k === 'farm' && cropStage(id) ? { x: hit.x, y: hit.y - 1, z: hit.z } : { x: hit.x, y: hit.y, z: hit.z };
-  O.list = O.list.filter(q => !(q.x === at.x && q.y === at.y && q.z === at.z && q.dim === (w.dim | 0)));   // a new order at the same place replaces the old
+  O.list = O.list.filter(q => { const same = q.x === at.x && q.y === at.y && q.z === at.z && q.dim === (w.dim | 0); if (same) unmarkOrder(g, q); return !same; });   // a new order at the same place replaces the old
   const rec = { id: O.uid++, k, ...at, dim: w.dim | 0, a: o.a ?? 0.1, from: o.from || 'paper', by: o.by || pkeyOf(g), text: (o.text || '').slice(0, 200),
     items: k === 'move' ? (itemFilter(o.text) ? [...itemFilter(o.text)] : null) : null, dir: o.dir || null, fid: null,
     ph: 'idle', pt: 0, carry: [], made: {}, cycles: 0, cyc: 0, str: 1, away: null, food: 0, why: null, t0: g.ticks | 0 };
-  if (O.list.length >= ORD.max) O.list.shift();
+  if (O.list.length >= ORD.max) unmarkOrder(g, O.list.shift());
   O.list.push(rec);
   refresh(g, rec);
+  markOrder(g, rec);
   return rec;
 }
 function refresh(g, o) {
@@ -363,8 +372,45 @@ function note(o, made, g) {
 }
 const stand = (o, p) => [p.x, p.y, p.z];
 const beside = (c) => [c.x, c.y, c.z];
+// ---------- the marker: a banner of the realm beside the post ----------
+export const MARK_BANNER = { base: 'purple', layers: [['rune', 'yellow']] };
+export function markOrder(g, o) {
+  const w = g.world; if (!w || B.decor_anchor_0 === undefined || B.banner === undefined || o.mark) return null;
+  const air = (x, y, z) => w.get(x, y, z) === 0, ground = (x, y, z) => { const d = BLOCKS[w.get(x, y, z)]; return !!d?.solid && !d.liquid; };
+  for (const dy of [0, 1]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const x = o.x + dx, y = o.y + dy, z = o.z + dz;
+    if (!air(x, y, z) || !air(x, y + 1, z) || !ground(x, y - 1, z)) continue;
+    const k = dkey(w.dim | 0, x, y, z); if (DECOR.has(k)) continue;
+    w.set(x, y, z, B.decor_anchor_0 + 4);
+    DECOR.set(k, { kind: 'banner', a: 4, yaw: Math.atan2(-dx, -dz), item: B.banner, banner: { base: MARK_BANNER.base, layers: MARK_BANNER.layers.map(l => l.slice()) }, town: 'order:' + o.id });
+    o.mark = [x, y, z];
+    return o.mark;
+  }
+  return null;
+}
+export function unmarkOrder(g, o) {
+  if (!o.mark || !g.world) return;
+  const [x, y, z] = o.mark, k = dkey(o.dim | 0, x, y, z), rec = DECOR.get(k);
+  if (rec?.town === 'order:' + o.id) { DECOR.delete(k); markDirty(k); if ((g.world.dim | 0) === (o.dim | 0) && BLOCKS[g.world.get(x, y, z)]?.anchor !== undefined) g.world.set(x, y, z, 0); }
+  o.mark = null;
+}
+// ---------- night: workers sleep ----------
+export const isNight = g => folkPhase(g.time ?? 6000) === 'sleep';
+function sleepOrder(g, o) {
+  if (o.ph === 'night') return;
+  const e = workerOf(g, o);
+  o.night = { ph: o.ph, goal: e?.orderGoal ? e.orderGoal.slice() : null };
+  o.ph = 'night'; if (e) e.orderGoal = null;
+}
+function wakeOrder(g, o) {
+  const n = o.night || {}; o.night = null;
+  o.ph = n.ph && n.ph !== 'night' ? n.ph : 'idle'; o.pt = g.ticks | 0;
+  const e = workerOf(g, o); if (e && n.goal) e.orderGoal = n.goal;
+}
 function step(g, o) {
   const t = g.ticks | 0;
+  if (ORD.sleep && isNight(g)) return sleepOrder(g, o);
+  if (o.ph === 'night') wakeOrder(g, o);
   if (o.ph === 'rest' && t < o.pt) return;
   let e = workerOf(g, o);
   if (!e) { e = hire(g, o); if (!e) { if (t - (o.lastWant || 0) > 1200) { o.lastWant = t; mote(g, o, null, false); } return; } o.ph = 'idle'; }
@@ -594,7 +640,8 @@ export function tickOrders(g) {
     const d = o.dim === dim ? Math.hypot(p.pos.x - o.x, p.pos.z - o.z) : Infinity;
     const near = d < ORD.nearR && g.world.loadedAt?.(o.x, o.z) !== false && g.world.get(o.x, o.y, o.z) >= 0;
     if (!near) { if (o.away == null) { o.away = h; release(workerOf(g, o)); o.ph = 'idle'; } continue; }
-    if (!stillThere(g, o)) { release(workerOf(g, o)); O.list.splice(O.list.indexOf(o), 1); g.events?.emit?.('realm', 'orderEnd', { id: o.id, k: o.k }); continue; }
+    if (!stillThere(g, o)) { release(workerOf(g, o)); unmarkOrder(g, o); O.list.splice(O.list.indexOf(o), 1); g.events?.emit?.('realm', 'orderEnd', { id: o.id, k: o.k }); continue; }
+    if (!o.mark && t - (o.markT || 0) > 1200) { o.markT = t; markOrder(g, o); }   // (an order from before round 4, or a post with no room yet)
     if (o.away != null) { const hours = h - o.away; o.away = null; const got = catchUpOrder(g, o, hours); if (Object.keys(got).length) g.events?.emit?.('realm', 'orderAway', { id: o.id, k: o.k, got, hours: Math.round(hours) }); }
     try { step(g, o); } catch (err) { console.error(err); }
   }

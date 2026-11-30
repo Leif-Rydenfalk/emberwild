@@ -28,6 +28,7 @@ import { baseline } from '../magic/power.js';
 import { sealedOf, postItem } from './items.js';
 import { orderByHand } from './orders.js';
 import { isSignificant, identity } from './places.js';
+import { returnHeirloom } from './heirlooms.js';
 
 export const TALK = { say: 3200, giftWorth: { lumen_shard: 1, gold_ingot: 0.6, gold_nugget: 0.08, skycrystal: 2.5, bread: 0.15, steak: 0.15, baked_potato: 0.1, iron_ingot: 0.3 } };
 // held thing -> the spoken order it shows
@@ -76,6 +77,8 @@ export function talk(g, e, stack) {
     else say(g, e, answer(false, g.ticks), 'no');
     return true;
   }
+  // an heirloom of their family, brought home (heirlooms.js)
+  if (stack && e.folk && returnHeirloom(g, e, stack, who)) { say(g, e, thanks(g.ticks), 'warm'); R.dirty = true; return true; }
   // a gift
   const worth = name && TALK.giftWorth[name];
   if (worth && !(SIGNS_HELD[name])) {

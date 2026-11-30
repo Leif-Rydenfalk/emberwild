@@ -231,14 +231,16 @@ export function barkKit(style, base, o = {}) {
       const aspen = !!o.aspen;
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) T[at(x, y)] = 4.7 + (low(x, y) - 0.5) * 1.8 + (fib(x, y) - 0.5) * 0.5;
       // lenticels: thin horizontal dashes, dark with a lit lip underneath
-      const nl = 6 + ((r() * 5) | 0);
+      const nl = 4 + ((r() * 6) | 0);
       for (let k = 0; k < nl; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 2 + ((r() * (aspen ? 2 : 5)) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] = q === 0 || q === l - 1 ? 2.2 : 1.2; T[at(x0 + q, y0 + 1)] = Math.max(T[at(x0 + q, y0 + 1)], 5.4); } }
       // papery curls: a lighter strip with a warm shadow line (inner bark) below
       for (let k = 0, m = 1 + ((r() * 2) | 0); k < m; k++) { const x0 = (r() * 16) | 0, y0 = (r() * 16) | 0, l = 3 + ((r() * 4) | 0); for (let q = 0; q < l; q++) { T[at(x0 + q, y0)] = 6; T[at(x0 + q, y0 + 1)] = 7; } }
       // black fissured diamonds / eyes
-      for (let k = 0, m = aspen ? 1 + ((r() * 2) | 0) : (r() < 0.6 ? 1 : 0) + (r() < 0.3 ? 1 : 0); k < m; k++) {
+      // (2026-11-30, Leif "repeating textures": the same black eye on every block read as a grid; birch now has one on
+      // about a third of its tiles, smaller, charcoal rather than black, placed anywhere)
+      for (let k = 0, m = aspen ? 1 + ((r() * 2) | 0) : (r() < 0.35 ? 1 : 0); k < m; k++) {
         const cx = (r() * 16) | 0, cy = (r() * 16) | 0, hw = aspen ? 2 : 1 + ((r() * 2) | 0), hh = aspen ? 1 : 2 + ((r() * 2) | 0);
-        for (let dy = -hh; dy <= hh; dy++) { const w = Math.round(hw * (1 - Math.abs(dy) / (hh + 1)) + (aspen && dy === 0 ? 1 : 0)); for (let dx = -w; dx <= w; dx++) T[at(cx + dx, cy + dy)] = Math.abs(dx) === w || Math.abs(dy) === hh ? 1.1 : (dy === 0 || r() < 0.3 ? 0 : 0.5); }
+        for (let dy = -hh; dy <= hh; dy++) { const w = Math.round(hw * (1 - Math.abs(dy) / (hh + 1)) + (aspen && dy === 0 ? 1 : 0)); for (let dx = -w; dx <= w; dx++) T[at(cx + dx, cy + dy)] = Math.abs(dx) === w || Math.abs(dy) === hh ? 1.8 : (dy === 0 || r() < 0.3 ? 0.6 : 1.1); }
       }
     } else {   // smooth
       const lent = o.lenticels ?? 0;

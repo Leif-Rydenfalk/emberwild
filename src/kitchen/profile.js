@@ -2,6 +2,7 @@
 // portions the pot holds. Deterministic (no Math.random): the same pot always gives the same food.
 // Everything effect-like is an aspect (src/magic/aspects.js); eating turns aspects into tiny, chance-based
 // status effects. The profile is stored on the stack as `stack.food` and read through profileOf().
+import { aliasOf } from '../itemprops.js';
 import { ingredientOf, FOODLIKE } from './ingredients.js';
 import { ASPECTS, cancelOpposed, aspectsToEffects, roundAspects, magicOfAspects } from '../magic/aspects.js';
 import { seedFromString } from '../noise.js';
@@ -20,18 +21,21 @@ const CHAR_COL = [34, 26, 20];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const toHex = c => '#' + c.map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
 
-// merge stacks of the same id (counts add, the magic deviation averages)
+// merge stacks of the same id and properties (counts add, the magic deviation averages); blessed bread and bread
+// are two groups (src/itemprops.js: the property carries its soul into the pot)
 export function groupInputs(stacks) {
   const by = new Map();
-  for (const s of stacks) {
+  for (let s of stacks) {
     if (!s || !(s.n > 0)) continue;
-    const g = by.get(s.id) || { id: s.id, n: 0, m: 0 };
+    { const a = aliasOf(s.id); if (a) s = { ...s, id: a.id, pr: { ...a.pr, ...(s.pr || {}) } }; }   // an old variant id (blessed_salt) is the kind with its property
+    const key = s.pr ? s.id + JSON.stringify(s.pr) : s.id;
+    const g = by.get(key) || (s.pr ? { id: s.id, n: 0, m: 0, pr: s.pr } : { id: s.id, n: 0, m: 0 });
     g.m = (g.m * g.n + (s.m || 0) * s.n) / (g.n + s.n);
     if (s.fz !== undefined || g.fz !== undefined) g.fz = ((g.fz ?? 1) * g.n + (s.fz ?? 1) * s.n) / (g.n + s.n);   // freshness of what went in
     g.n += s.n;
-    by.set(s.id, g);
+    by.set(key, g);
   }
-  return [...by.values()].sort((a, b) => a.id - b.id);
+  return [...by.values()].sort((a, b) => a.id - b.id || (a.pr ? 1 : 0) - (b.pr ? 1 : 0));
 }
 
 // portions are set by the water and by how much real food went in (not by garnish), so a pinch of anything

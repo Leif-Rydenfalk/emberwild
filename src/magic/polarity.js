@@ -115,7 +115,7 @@ export function craftContext(game, p, inputs) {
   const pr = processAt(game, p.pos.x, p.pos.y, p.pos.z, p, inputs);
   const place = placeAt(game, p.pos.x, p.pos.y, p.pos.z, p), f = place.field;
   let inPol = 0, n = 0; for (const s of inputs || []) if (s) { inPol += itemPower(s).pol; n++; }
-  const pol = clamp(0.5 * place.pol + 0.5 * (n ? inPol / n : 0) - 0.3 * place.shadow, -1, 1);
+  const pol = clamp(0.5 * place.pol + 0.5 * (n ? inPol / n : 0) - 0.3 * place.shadow + 0.3 * (p.pot?.grace || 0), -1, 1);   // grace: the light lean claimed relics give (parity/claims.js)
   const aspects = { ...(f?.asp || {}) };
   return { P: pr.s, H: clamp(1 - (1 - POLARITY.SHADOW_IN_CRAFT * place.shadow) * (1 - POLARITY.SOULS_IN_CRAFT * place.souls), 0, 1), pol: +pol.toFixed(4), aspects, cursed: place.evil >= POLARITY.EVIL_MIN || place.shadow > 0.6, place, pr };
 }

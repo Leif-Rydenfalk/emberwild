@@ -69,7 +69,11 @@ export function townSources(T, ctx) {
   // the listener it follows the real crowd: its level by how many are about, its place their middle
   const C = ctx.crowd && ctx.crowd.n ? ctx.crowd : null, cn = C ? C.n : 0;
   const crowdLv = Math.max(0.06 * size * wealth * busy * (T.state === 'rebuilding' ? 0.6 : 1), cn ? 0.016 + 0.013 * Math.sqrt(cn) : 0);
-  beds.push({ key: 'crowd', sample: 'town_crowd', level: Math.min(0.12, crowdLv), pos: C && cn >= 3 ? [C.x, C.y + 1.2, C.z] : centre, lp: inside ? 7000 : Math.max(500, 4000 - d * 25), maxD: T.r + 140 });
+  // inside the town with fewer than three people about, the crowd recording (many voices) would sit on top of the one
+  // villager you stand by and make it sound like a crowd (Leif 2026-11-30: "his voice sounds like many villagers
+  // stacked together"): then it is the far murmur of the rest of the town only, low and dark
+  const few = inside && cn < 3;
+  beds.push({ key: 'crowd', sample: 'town_crowd', level: Math.min(0.12, few ? crowdLv * 0.25 : crowdLv), pos: C && cn >= 3 ? [C.x, C.y + 1.2, C.z] : centre, lp: few ? 1400 : inside ? 7000 : Math.max(500, 4000 - d * 25), maxD: T.r + 140 });
   if (!near) return { beds, shots, eerie: 0 };          // a distant town is its murmur alone
   // the people talking and trading where they stand: a babble bed at their middle, and the market's small sounds there
   if (C && C.talk >= 2) {
@@ -114,7 +118,7 @@ export function bellDue(prevHour, hour) { for (const b of [6, 12, 18]) if (prevH
 // ---------------------------------------------------------------- rendering
 const MAX_BEDS = 4, MAX_TOWNS = 2;
 export class TownScape {
-  constructor(A) { this.A = A; this.beds = new Map(); this.shots = []; this.prevHour = null; this.bursts = []; this.eerie = 0; this.towns = []; }
+  constructor(A) { this.A = A; this.beds = new Map(); this.shots = []; this.prevHour = null; this.bursts = []; this.eerie = 0; this.towns = []; this.nearD = Infinity; }
   // every half second: pick the nearest towns, choose their sources, keep the strongest few beds
   update(game, settlements) {
     const A = this.A, p = game.player?.pos; if (!p || !A.ctx) return;
@@ -134,6 +138,7 @@ export class TownScape {
       }
     }
     this.prevHour = hour; this.shots = shots; this.eerie = eerie;
+    this.nearD = list.length ? Math.min(...list.map(o => o.d - o.T.r)) : Infinity;   // blocks past the nearest town's edge (ambience: the wild)
     // the strongest few beds play; one bed per key per town
     want.sort((a, b) => b.score - a.score);
     const keep = new Set();

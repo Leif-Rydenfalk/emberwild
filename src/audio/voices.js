@@ -377,7 +377,7 @@ export function voiceOf(type, def = {}) {
 // ---------------------------------------------------------------- synth
 const pick = l => l[(Math.random() * l.length) | 0];
 export const vowel = (k, fs) => { const w = VOWELS[k] || VOWELS.er; return [[w[0] * fs, 6], [w[1] * fs, 9]]; };
-// kind: idle | hurt | death | attack | yes | no; o: { vol, pos, pitch }
+// kind: idle | hurt | death | attack | yes | no; o: { vol, pos, pitch, prio, wet }
 export function speak(A, voice, kind, o = {}) {
   const ar = voice.arche;
   let parts = ar[kind], pm = 1, dm = 1, tm = 1;
@@ -393,7 +393,7 @@ export function speak(A, voice, kind, o = {}) {
   const big = voice.name === 'roar' || voice.name === 'triad' || voice.name === 'listener' || voice.name === 'ravager';
   // the far field by size (echoes.js): a roar or a golem's slam carries off the cliffs, a hen's cluck stays put
   const far = kind === 'idle' ? (big ? 0.25 : 0) : big ? 0.55 : voice.name === 'golem' ? 0.45 : 0;   // the rest ride the bus send (audio.js FAR_BUS)
-  const v = A.voice(o.prio ?? (kind === 'idle' ? 0 : 1), o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob', { big: far });
+  const v = A.voice(o.prio ?? (kind === 'idle' ? 0 : 1), o.pos, big ? 96 : 32, o.vol ?? 0.5, 'mob', o.wet ? { big: far, wet: o.wet } : { big: far });   // o.wet: a faint room (the villagers' voice, audio/folk.js)
   if (!v) return;
   for (const q of pick(parts)) {
     const t = v.t + q.at * dm, dur = q.dur * dm;

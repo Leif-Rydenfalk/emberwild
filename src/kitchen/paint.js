@@ -1,6 +1,7 @@
 // Pot food icons: a rough wooden bowl of slush tinted from the profile's colour and consistency. Never a
 // polished dish: lumps, foam, specks of whatever went in. slushPixels() is node-safe (16x16 RGBA array);
 // slushIcon() turns it into a cached 32px data URL when a document exists (ui.js hook: d.iconOf(stack)).
+import { dishProps, drawMark } from '../itemprops.js';
 import { mulberry } from '../noise.js';
 
 const BOWL = [140, 100, 60], BOWL_DK = [96, 66, 40];
@@ -43,12 +44,14 @@ export function slushPixels(prof) {
 const cache = new Map();
 export function slushIcon(prof) {
   if (typeof document === 'undefined' || !prof) return null;
-  const k = (prof.color || '') + (prof.consistency || '') + ((prof.seed >>> 0) % 8) + (prof.burn > 0.3 ? 'b' : '');
+  const pr = dishProps(prof), mark = pr ? (pr.blessed ? 'blessed' : pr.cursed ? 'cursed' : null) : null;   // a blessed or tainted pot shows the property's mark (src/itemprops.js)
+  const k = (prof.color || '') + (prof.consistency || '') + ((prof.seed >>> 0) % 8) + (prof.burn > 0.3 ? 'b' : '') + (mark || '');
   if (cache.has(k)) return cache.get(k);
   const s = document.createElement('canvas'); s.width = s.height = 16;
   const g = s.getContext('2d'), id = g.createImageData(16, 16); id.data.set(slushPixels(prof)); g.putImageData(id, 0, 0);
   const c = document.createElement('canvas'); c.width = c.height = 32;
   const g2 = c.getContext('2d'); g2.imageSmoothingEnabled = false; g2.drawImage(s, 0, 0, 32, 32);
+  if (mark) drawMark(g2, mark, 32);
   const url = c.toDataURL(); cache.set(k, url);
   if (cache.size > 400) cache.delete(cache.keys().next().value);
   return url;

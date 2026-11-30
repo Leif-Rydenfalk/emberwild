@@ -102,12 +102,14 @@ export const ITEMS_LIST = [
   ['mead', { food: 2, sat: 0.3, art: 'bottle', col: ['#f0c040'], returns: true, eatFx: [fx('comfort', 120), fx('might', 60), fx('slow', 10, 1, 0.3)] }],
   ['barley_ale', { food: 2, sat: 0.3, art: 'bottle', col: ['#c08020'], returns: true, eatFx: [fx('might', 90), fx('sated', 60), fx('slow', 10, 1, 0.4)] }],
   // the dark pantry (The Deep, cursed places, dread magic) and the holy one
-  ['grave_salt', { art: 'salt', col: ['#4a4a5a', '#7a6a8a'], soul: EVIL1 }],
+  // blessed and cursed are properties, not items (Leif 2026-11-30, src/itemprops.js): these three old ids are aliases,
+  // hidden; every stack of one becomes salt or bread with the property (load, give, trades, loot)
+  ['grave_salt', { art: 'salt', col: ['#4a4a5a', '#7a6a8a'], soul: EVIL1, alias: { of: 'salt', pr: { cursed: 1 } }, hidden: true }],
   ['deep_truffle', { food: 3, sat: 0.6, art: 'truffle', col: ['#2a1a28', '#5a3a5a'], soul: EVIL2, eatFx: [fx('night_sight', 60)] }],
   ['raw_blood_pudding', { food: 1, sat: 0.2, meat: true, art: 'sausage', col: ['#5a1018'], soul: EVIL1, poison: [['hunger', 1, 300, 0.5]] }],
   ['blood_pudding', { food: 6, sat: 0.8, meat: true, art: 'sausage', col: ['#2a0810'], soul: EVIL1, eatFx: [fx('might', 120), fx('night_sight', 120)] }],
-  ['blessed_salt', { art: 'salt', col: ['#f8f4e8', '#f0e0a0'], soul: HOLY1 }],
-  ['blessed_bread', { food: 5, sat: 0.7, art: 'loaf', col: ['#f0d090', '#fff0b0'], soul: HOLY1, eatFx: [fx('mend', 6)] }],
+  ['blessed_salt', { art: 'salt', col: ['#f8f4e8', '#f0e0a0'], soul: HOLY1, alias: { of: 'salt', pr: { blessed: 1 } }, hidden: true }],
+  ['blessed_bread', { food: 5, sat: 0.7, art: 'loaf', col: ['#f0d090', '#fff0b0'], soul: HOLY1, eatFx: [fx('mend', 6)], alias: { of: 'bread', pr: { blessed: 1 } }, hidden: true }],
   ['sacred_loaf', { food: 7, sat: 0.9, art: 'loaf', col: ['#f8d870', '#fff8d0'], soul: HOLY2, eatFx: [fx('mend', 10), fx('absorption', 60)] }],
   ['angelica_cordial', { food: 1, sat: 0.2, art: 'bottle', col: ['#e8f0c0'], returns: true, soul: HOLY1, cures: ['poison'], eatFx: [fx('mend', 6)] }],
   ['nightshade_wine', { food: 1, sat: 0.1, art: 'bottle', col: ['#1a0820'], returns: true, soul: EVIL1, eatFx: [fx('night_sight', 300), fx('invis', 30, 1, 0.5)] }],

@@ -1,6 +1,7 @@
 // Pot block entity: 9 ingredient slots, a container slot (bowls), an output slot, a water level, a heat
 // reading from the block below, cooking progress, stirring, overheating and burning. Pure logic; the
 // content module wires it to blocks, screens and the world.
+import { propRuns } from '../itemprops.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { freshFactor } from '../magic/freshness.js';
 import { computeProfile, groupInputs } from './profile.js';
@@ -64,7 +65,8 @@ export function potTick(be, heat, kind = 'wood', home = null) {
     const items = [];
     for (let i = 0; i < ING_SLOTS; i++) {
       const s = be.slots[i]; if (!s) continue;
-      const fz = freshFactor(s); items.push({ id: s.id, n: s.n, ...(s.m ? { m: s.m } : {}), ...(fz < 1 ? { fz } : {}) });   // stale ingredients make a poorer pot
+      const fz = freshFactor(s);   // stale ingredients make a poorer pot; blessed and cursed ones go in as themselves (src/itemprops.js)
+      for (const r of propRuns(s)) items.push({ id: s.id, n: r.n, ...(s.m ? { m: s.m } : {}), ...(fz < 1 ? { fz } : {}), ...(r.pr ? { pr: r.pr } : {}) });
       if (isBucketish(s.id) && B.bucket !== undefined) res.remainders.push({ id: B.bucket, n: s.n });
       be.slots[i] = null;
     }

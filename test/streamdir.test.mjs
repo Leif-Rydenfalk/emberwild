@@ -30,7 +30,8 @@ function mkWorld(yaw) {
   aim();
   return { world, game, camera, aim };
 }
-function loads(world) { const out = []; for (const w of FakeWorker.all) for (const m of w.posted) if (m.t === 'load') out.push(m); return out; }
+// in the order main sent them (job ids), not grouped by worker
+function loads(world) { const out = []; for (const w of FakeWorker.all) for (const m of w.posted) if (m.t === 'load') out.push(m); return out.sort((a, b) => a.id - b.id); }
 function answer(world) {
   for (const w of FakeWorker.all) {
     const msgs = w.posted.splice(0);
@@ -86,5 +87,69 @@ for (const [name, yaw, [fx, fz]] of DIRS) {
     assert.ok(world.pathPrio(3 * fx, 3 * fz) !== null && world.pathPrio(-3 * fx, -3 * fz) === null, 'the path runs ahead, not behind');
     // the columns just ahead are in (no hole in front)
     for (let k = 1; k <= 2; k++) { const c = world.cols.get(world.key(pcx + k * fx, pcz + k * fz)); assert.ok(c?.ready, `column ${k} ahead ready`); }
+  });
+}
+
+// Round 13 (Leif 2026-11-30, v0.53.98-107: "we don't unload any chunks behind and don't load any chunks in front", "we're not
+// even trying to load because other things hundreds of chunks away are being forwarded in the queue", "not a single
+// resource loading the current chunk we're in"). The cause was not a flipped sign (the tests above pin the conventions):
+// every 8 x 8 tile of columns belongs to one worker, the columns ahead all queued on that worker, its 7-job cap held them
+// back, and the slots went down the list to columns behind on the other workers. These pin the fix.
+for (const [name, yaw, F] of DIRS) {
+  const [fx, fz] = F;
+  test(`facing ${name}: the column under the player goes first, then the ground ring, then ahead nearer-first; behind last`, () => {
+    const { world, game } = mkWorld(yaw);
+    const P = game.player.pos, pcx = Math.floor(P.x / 16), pcz = Math.floor(P.z / 16);
+    world.rdCur = world.rd;
+    const first = new Map();   // column -> the order it was first sent in
+    for (let k = 0; k < 40; k++) {
+      world.update(P.x, P.z, P.y);
+      for (const m of loads(world)) { const key = (m.cx - pcx) + ',' + (m.cz - pcz); if (!first.has(key)) first.set(key, first.size); }
+      answer(world); world.pump(100);
+    }
+    assert.equal(first.get('0,0'), 0, 'the column under the player is the first job');
+    const rank = (dx, dz) => first.get(dx + ',' + dz) ?? Infinity;
+    // the ground ring (3 x 3 and the 4 at distance 2) before anything else
+    let ringMax = 0; for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) if (dx * dx + dz * dz <= 4.5) ringMax = Math.max(ringMax, rank(dx, dz));
+    assert.ok(ringMax < 13 + 4, `ground ring sent by job ${ringMax}`);
+    // every column straight ahead goes before every column behind at the same or a smaller distance
+    for (let d = 3; d <= world.rd; d++) {
+      const a = rank(d * fx, d * fz), b = rank(-d * fx, -d * fz);
+      assert.ok(a < b, `${d} ahead (job ${a}) before ${d} behind (job ${b})`);
+      for (let e = 3; e <= d; e++) assert.ok(rank(e * fx, e * fz) < rank(-d * fx, -d * fz), `${e} ahead before ${d} behind`);
+    }
+    // ahead nearer-first
+    for (let d = 3; d < world.rd; d++) assert.ok(rank(d * fx, d * fz) < rank((d + 1) * fx, (d + 1) * fz), `${d} ahead before ${d + 1} ahead`);
+    // all of the in-view columns within 4 go before any column behind at 3 or more
+    const front = [], back = [];
+    for (const [k, r] of first) { const [dx, dz] = k.split(',').map(Number), d = Math.hypot(dx, dz), cos = d ? (dx * fx + dz * fz) / d : 1;
+      if (d <= 4 && cos > 0.7) front.push(r); if (d >= 3 && cos < -0.7) back.push(r); }
+    assert.ok(Math.max(...front) < Math.min(...back), `front up to job ${Math.max(...front)}, behind from job ${Math.min(...back)}`);
+  });
+
+  test(`facing ${name}: far work queued on the workers never starves the ground under the player`, () => {
+    let fx = F[0], fz = F[1];
+    const { world, game, aim } = mkWorld(yaw);
+    const P = game.player.pos;
+    world.rdCur = world.rd;
+    world.update(P.x, P.z, P.y);   // fills the workers (nothing answered: every job stays queued)
+    const before = loads(world).length;
+    assert.ok(world.stats.inflight >= 20, `${world.stats.inflight} out`);
+    // turn round and fly 5 columns the other way: the jobs still queued now lie behind; the new ground ring must go out
+    // at once, past every cap, although nothing was answered
+    game.player.yaw = yaw + Math.PI; fx = -fx; fz = -fz; P.x += fx * 80; P.z += fz * 80; aim();
+    world._coT = 0; world._cxT = 0;
+    world.update(P.x, P.z, P.y);
+    const pcx = Math.floor(P.x / 16), pcz = Math.floor(P.z / 16);
+    const sent = loads(world).slice(before).map(m => [m.cx - pcx, m.cz - pcz]);
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) assert.ok(world.cols.get(world.key(pcx + dx, pcz + dz))?.jobs > 0, `ground column ${dx},${dz} asked (${sent.map(a => a.join(',')).join(' ')})`);
+    assert.deepEqual(sent[0], [0, 0], `the column under the player first (${sent.slice(0, 6).map(a => a.join(',')).join(' ')})`);
+    // the ones now behind (worse than what waits) are taken back from the workers
+    const cancels = []; for (const w of FakeWorker.all) for (const m of w.posted) if (m.t === 'cancel') cancels.push(...m.ids);
+    assert.ok(cancels.length > 0, 'queued jobs behind are cancelled for the columns that now wait');
+    // never a job of a column ahead of the player
+    const byId = new Map(); for (const w of FakeWorker.all) for (const m of w.posted) if (m.t === 'load') byId.set(m.id, m);
+    for (const id of cancels) { const m = byId.get(id); if (!m) continue; const dx = m.cx - pcx, dz = m.cz - pcz, d = Math.hypot(dx, dz);
+      assert.ok(d > 2 && (dx * fx + dz * fz) / d < 0.5, `cancelled ${dx},${dz} (ahead or under the player)`); }
   });
 }

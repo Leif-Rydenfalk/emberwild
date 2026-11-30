@@ -19,3 +19,11 @@ export function runTicks(g, max, budgetMs, now = () => performance.now()) {
   }
   return n;
 }
+// The render's interpolation factor between the player's last two steps (main.js render(dt, alpha)). The time the
+// player still owes (acc + pAcc) modulo one tick: at speed (acc < 50 ms) this is acc / 50 ms as before; under load,
+// when acc sits at KEEP and the dropped time goes to player steps, it is pAcc / 50 ms, so the view glides at a
+// constant speed instead of standing at alpha 1 and jumping one or two steps a frame (round 6).
+export function renderAlpha(g) {
+  const o = (g.acc || 0) + (g.pAcc || 0);
+  return o < TICK ? o / TICK : (o % TICK) / TICK;
+}

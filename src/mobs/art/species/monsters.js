@@ -122,23 +122,50 @@ crawler('glow_crawler', { scale: 0.85, looks: [{ c: '#1a3a3a', eye: '#60ffd0', g
 crawler('vein_crawler', { scale: 0.7, looks: [{ c: '#1a3a4a', eye: '#40f0ff', legBand: '#2a5a6a' }] });
 
 // ---------- the bloomer: a walking flower bud on root legs (bursts when close) ----------
+// 2026-11-30 (Leif, report 095735-774: the creeper look): darker and more menacing, dark fantasy. Murky rot-greens, petals
+// of old blood / blight-amber / nightshade with a black throat, thorns and pale veins on the stalk, slit eyes that glow a
+// sick ember in the dark, a split maw with teeth. Same shape and size (the burst radius reads from the silhouette).
 def('bloomer', {
   variants: 3, quiet: true,   // the creeper role: no voice while it closes in; the fuse hiss (anim.js) is the warning
-  look: v => [{ leaf: '#4a8a3a', bud: '#5a9a3a', petal: '#d8405a', tip: '#ff8aa0' }, { leaf: '#6a7a2a', bud: '#7a8a3a', petal: '#e0b030', tip: '#fff090' }, { leaf: '#3a6a4a', bud: '#4a6a5a', petal: '#8a4ac8', tip: '#d0a0ff' }][v],
+  look: v => [
+    { leaf: '#22341c', bud: '#2a3c22', petal: '#5a1222', tip: '#9a2434', eye: '#d8a020', vein: '#6a7a4a' },   // old blood
+    { leaf: '#30331a', bud: '#383c1c', petal: '#5e4212', tip: '#a07a22', eye: '#c8d040', vein: '#7a7a4a' },   // blight
+    { leaf: '#1a2a26', bud: '#22302c', petal: '#33173f', tip: '#6e3290', eye: '#b070ff', vein: '#5a7a6a' },   // nightshade
+  ][v],
   parts(L) {
-    const stalk = P({ c: L.leaf, kind: 'bark', stripes: { c: shade(hex(L.leaf), 0.75), every: 3, w: 1 } });
+    const thorn = hex('#120e0a'), vein = hex(L.vein);
+    const stalk = P({ c: L.leaf, kind: 'bark', stripes: { c: shade(hex(L.leaf), 0.6), every: 3, w: 1 } }, net => {
+      for (const f of ['nz', 'pz', 'px', 'nx']) {   // thorns (dark with a lit tip) and a pale vein up each face
+        const F = net.f[f];
+        for (let v = 1; v < F.h; v += 3) { const u = (v * 5 + f.length * 3) % F.w; net.fp(f, u, v, thorn); net.fp(f, u, v - 1, shade(hex(L.leaf), 1.25)); }
+        for (let v = 0; v < F.h; v++) if ((v + f.length) % 4 !== 0) net.fp(f, (F.w >> 1) + ((v >> 2) & 1 ? 0 : -1), v, shade(vein, 0.8 + (v % 3) * 0.08));
+      }
+    });
     const bud = P({ c: L.bud, kind: 'leaf' }, net => {
-      // petals wrap the top half of the bud; their tips meet on top
-      net.each((f, u, v, F) => { if (f === 'py') return ((u + v) % 3 === 0) ? hex(L.tip) : hex(L.petal); if (f === 'ny') return null; const t = v / F.h; return t < 0.45 && (u + (v > 1 ? 1 : 0)) % 4 !== 0 ? (t < 0.15 ? hex(L.tip) : hex(L.petal)) : null; });
-      // the face: two hollow eyes, a jagged mouth
-      net.mirror('nz', 1.5, 4, 2, 2, hex('#12160e')); net.mirror('nz', 1, 5, 1, 1, hex('#e8f0a0'), true);
-      for (let u = 2; u < 6; u++) net.fp('nz', u, 7, hex('#12160e')); net.fp('nz', 2, 6, hex('#12160e')); net.fp('nz', 5, 6, hex('#12160e'));
+      // petals wrap the top half of the bud; their tips meet on top, a black throat between them
+      net.each((f, u, v, F) => {
+        if (f === 'py') return (u === 3 || u === 4) && (v === 3 || v === 4) ? hex('#0a0608') : ((u + v) % 3 === 0) ? hex(L.tip) : hex(L.petal);
+        if (f === 'ny') return null;
+        const t = v / F.h;
+        if (t < 0.45 && (u + (v > 1 ? 1 : 0)) % 4 !== 0) return t < 0.15 ? hex(L.tip) : (u + v) % 5 === 0 ? shade(hex(L.petal), 0.6) : hex(L.petal);
+        return (u * 3 + v) % 7 === 0 ? shade(hex(L.bud), 0.7) : null;   // mottled rot on the bud
+      });
+      // the face: deep sockets with slit eyes that glow, a split maw with pale teeth
+      const dark = hex('#070806'), eye = hex(L.eye);
+      net.mirror('nz', 1.5, 3, 2, 3, dark);
+      net.mirror('nz', 1.5, 4, 1, 1, eye, true); net.mirror('nz', 1.5, 3, 1, 1, shade(eye, 0.55), true);
+      net.mirror('nz', 2.5, 3, 1, 1, hex(L.petal));                                       // a heavy brow of petal over each eye
+      for (let u = 1; u < 7; u++) net.fp('nz', u, 6, dark);
+      for (let u = 2; u < 6; u++) net.fp('nz', u, 7, dark);
+      for (const u of [1, 3, 4, 6]) net.fp('nz', u, 6, hex('#c8c0a0'));                       // upper fangs
+      for (const u of [2, 5]) net.fp('nz', u, 7, hex('#a8a080'));                             // lower teeth
+      net.fp('nz', 3, 7, hex('#5a0a10'), hex('#3a0608'));                                      // a wet ember in the throat
     });
     return [
-      ...legs4({ lw: 3, lh: 5, bw: 7, bl: 7, ix: -0.5, iz: -0.5, paint: P({ c: '#6a4a2a', kind: 'bark' }) }),
+      ...legs4({ lw: 3, lh: 5, bw: 7, bl: 7, ix: -0.5, iz: -0.5, paint: P({ c: '#3a2618', kind: 'bark' }) }),
       part('body', null, [0, 5, 0], [6, 12, 6], [0, 6, 0], stalk, { role: 'body' }),
-      part('leafR', 'body', [-3, 8, 0], [5, 1, 3], [-2.5, 0, 0], P({ c: L.leaf, kind: 'leaf' }), { rot: [0, 0, 0.5] }),
-      part('leafL', 'body', [3, 5, 0], [5, 1, 3], [2.5, 0, 0], P({ c: L.leaf, kind: 'leaf' }), { rot: [0, 0, -0.4] }),
+      part('leafR', 'body', [-3, 8, 0], [5, 1, 3], [-2.5, 0, 0], P({ c: L.leaf, kind: 'leaf' }, net => band(net, 0, 1, shade(hex(L.leaf), 0.55))), { rot: [0, 0, 0.5] }),
+      part('leafL', 'body', [3, 5, 0], [5, 1, 3], [2.5, 0, 0], P({ c: L.leaf, kind: 'leaf' }, net => band(net, 0, 1, shade(hex(L.leaf), 0.55))), { rot: [0, 0, -0.4] }),
       part('head', null, [0, 17, 0], [8, 8, 8], [0, 4, 0], bud, { role: 'head' }),
     ];
   },

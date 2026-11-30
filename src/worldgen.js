@@ -28,7 +28,7 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 19;
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 20;   // 20: wet sand at the waterline (2026-11-30)
 // GEN_VERSION 19 (2026-11-29, rendering owner: castles mismatch or miss pieces up close): chunks find each structure by its plan's true reach (structures.js reachOf / near(..., reach)), not its declared foot; small wayside castles had ~1,500 outer-wall and estate blocks never built
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches
@@ -99,7 +99,7 @@ export const BI = {}; BIOMES.forEach((b, i) => { BI[b.name] = i; b.id = i; });
 
 const BLOCK_COL = {};
 function bc(name, r, g, b) { if (B[name] !== undefined) BLOCK_COL[B[name]] = [r, g, b]; }
-bc('stone', .54, .56, .60); bc('sand', .93, .85, .55); bc('gravel', .52, .50, .48); bc('snow_block', .95, .97, 1); bc('snowy_grass', .92, .95, .98);
+bc('stone', .54, .56, .60); bc('sand', .93, .85, .55); bc('wet_sand', .62, .55, .42); bc('gravel', .52, .50, .48); bc('snow_block', .95, .97, 1); bc('snowy_grass', .92, .95, .98);
 bc('sandstone', .90, .80, .52); bc('red_sand', .80, .46, .24); bc('fired_clay', .65, .42, .30); bc('rust_clay', .66, .30, .18); bc('cream_clay', .86, .76, .60);
 bc('umber_clay', .42, .30, .22); bc('rose_clay', .76, .46, .42); bc('mud', .30, .25, .22); bc('clay', .64, .67, .75); bc('dirt', .55, .36, .21);
 bc('packed_ice', .62, .78, .98); bc('ice', .66, .82, 1); bc('duskstone', .25, .25, .29); bc('spore_turf', .55, .45, .55); bc('glowmoss_block', .30, .70, .65);
@@ -459,6 +459,14 @@ export class WorldGen {
       climate: { temp: c.T, humid: c.Hm, magic: c.magic }, river: c.river < 1.2, lake: !!c.lake, road: c.road, settlement: c.settle > 0 };
   }
 
+  // wet shore sand: the sand top in the band the water reaches - shallow beds (up to 2 under) and the beach lip at the
+  // waterline, with a ragged upper edge (hash) so the line is never ruled
+  _wetShore(c, wx, wz) {
+    const h = c.h;
+    if (c.water > h) return c.water - h <= 2;
+    const lvl = c.water > 0 ? c.water : SEA;
+    return h === lvl || (h === lvl + 1 && hash3(wx, 11, wz, this.seed) < 0.45);
+  }
   // surface (top) block for a column given its slope
   _surface(c, slope) {
     const bs = BG.surface(this, c, slope);   // v9: the new biomes' surface rules and the ocean floors
@@ -621,6 +629,7 @@ export class WorldGen {
         else b = y < 35 ? DUSK : y > 41 ? (peak && hash3(wx, y, wz, seed + 31) < 0.015 ? B.hollow_stone ?? STONE : STONE) : y < 35 + ((hash3(wx, y, wz, seed + 9) * 6) | 0) ? DUSK : STONE;
         d[base + (y << 8)] = b;
       }
+      if (top === B.sand && B.wet_sand !== undefined && this._wetShore(c, wx, wz)) d[base + (h << 8)] = B.wet_sand;   // c.top stays sand
       // water
       if (under) {
         const frozen = BG.frozenWater(this, c);

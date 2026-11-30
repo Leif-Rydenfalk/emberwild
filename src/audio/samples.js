@@ -81,11 +81,17 @@ export class SampleBank {
     if (l.length > 1 && i === this.last[name]) i = (i + 1 + ((Math.random() * (l.length - 1)) | 0)) % l.length;
     this.last[name] = i; return l[i];
   }
-  // play layers [[name, rate, gain], ...] into voice v; false (nothing played) when any layer is not loaded
+  // one recording by index (a creature's own take: the same throat every time)
+  take(name, i) { const l = this.buf[name]; return l?.length ? l[((i | 0) % l.length + l.length) % l.length] : null; }
+  // play layers [[name, rate, gain], ...] into voice v; false (nothing played) when any layer is not loaded.
+  // o.take: every layer of a name plays that one recording (index), o.same: layers of one name share one pick, so
+  // an under-layer (an octave down) is the same throat and never a second person (Leif 2026-11-30: "his voice
+  // sounds like many villagers stacked together": pick() avoids the last take, so two layers were two people);
+  // o.wet: the voice's room send is set by the caller (A.voice o.wet)
   layers(v, list, o = {}) {
     for (const [n] of list) if (!this.has(n)) return false;
-    const vr = 1 + (Math.random() * 2 - 1) * 0.04, vg = Math.pow(10, (Math.random() * 2 - 1) * 2 / 20);
-    for (const [n, rate, g, at = 0] of list) { const b = this.pick(n); this.A.sample(v, v.t + at, b, { rate: rate * vr * (o.rate || 1), g: g * vg * (this.man?.[n]?.kind === 'loop' ? 1 : SampleBank.norm(b)), lp: o.lp, hp: o.hp }); }
+    const vr = 1 + (Math.random() * 2 - 1) * (o.take != null ? 0.012 : 0.04), vg = Math.pow(10, (Math.random() * 2 - 1) * 2 / 20), got = o.same || o.take != null ? {} : null;
+    for (const [n, rate, g, at = 0] of list) { const b = got ? (got[n] ||= (o.take != null ? this.take(n, o.take) : this.pick(n))) : this.pick(n); this.A.sample(v, v.t + at, b, { rate: rate * vr * (o.rate || 1), g: g * vg * (this.man?.[n]?.kind === 'loop' ? 1 : SampleBank.norm(b)), lp: o.lp, hp: o.hp }); }
     return true;
   }
 }

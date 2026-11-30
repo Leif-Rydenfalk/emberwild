@@ -201,7 +201,7 @@ export function flattenStacks(v, out = [], d = 0) {
   if (!v || typeof v !== 'object' || d > 6) return out;
   if (Array.isArray(v)) { for (const s of v) flattenStacks(s, out, d + 1); return out; }
   if (typeof v.id === 'number' && typeof v.n === 'number') {
-    const { id, n, dmg, items, ess, m, units, fr, sel, ...extra } = v;   // sel: a container's wheel selection (not part of the kind)   // per-item essence (and its run list) is not part of the kind: count n only
+    const { id, n, dmg, items, ess, m, units, fr, pr, sel, ...extra } = v;   // pr: per-item properties (blessed bread is bread, src/itemprops.js)   // sel: a container's wheel selection (not part of the kind)   // per-item essence (and its run list) is not part of the kind: count n only
     // a container pressed together for free (bundle, book stack, folio, quiver...) is a wrapping, not an item: only
     // what it holds counts, so grouping and emptying are plain rearranging (src/stacking.js freeContainer)
     if (items && freeContainer(id)) { flattenStacks(items, out, d + 1); return out; }

@@ -1,4 +1,5 @@
 // Pixel UI: HUD, inventory/crafting/chest/kiln/arcane screens, title/pause/settings/death, chat, lore books.
+import { markOf, drawMark, propName } from './itemprops.js';
 import { ITEMS, BLOCKS, BY_NAME as B, TIERS, TEX } from './blocks.js';
 import { TILE, COLS, ICON_STYLED } from './textures.js';
 import { matchRecipe, SMELT, FUEL, RECIPES, craftResult, consumeGrid, smeltSource } from './recipes.js';
@@ -313,8 +314,9 @@ export class UI {
   }
 
   // ---------- icons ----------
-  icon(id, ench, tint) {
-    const k = id + (ench ? 'e' : '') + (tint ? tint : '');
+  // mark: a property's small mark over the item's own picture (blessed, cursed: src/itemprops.js); same look otherwise
+  icon(id, ench, tint, mark) {
+    const k = id + (ench ? 'e' : '') + (tint ? tint : '') + (mark ? '~' + mark : '');
     if (this.iconCache[k]) return this.iconCache[k];
     const def = ITEMS[id], atlas = this.game.atlasCanvas;
     const c = document.createElement('canvas'); c.width = c.height = 32;
@@ -341,6 +343,7 @@ export class UI {
     if (ench) g.globalCompositeOperation = 'source-over';
     const flat = !(def && def.isBlock && (def.shape === 'cube' || def.shape === 'liquid' || def.shape === 'portal' || (def.shape === 'boxes' && !def.icon2d && !def.door && def.name !== 'torch' && def.name !== 'ladder' && def.name !== 'glass_pane')));
     const styled = flat && def && ICON_STYLED.has(TEX.names[def.icon]);   // already outlined at bake time
+    if (mark) drawMark(g, mark, 32);
     vividIcon(g, 32, this.game.settings?.iconPop ?? 1, !styled);   // more colour and contrast, a top light and a dark outline: reads on any background
     (this.iconCanvases ||= {})[k] = c;
     return (this.iconCache[k] = c.toDataURL());
@@ -477,7 +480,7 @@ export class UI {
     // grid slots own their hover handlers (hover key target, drag-split, tooltip); plain slots get a tooltip here
     if (!el._grid) { el.onmouseenter = () => this.showTip(el._stack, el); el.onmouseleave = () => this.hideTip(); }
     if (!stack) return;
-    const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || (stack.items?.length && this.isBundle(stack) ? (isBookStack(stack) ? this.bookStackIcon(stack) : this.bundleIcon(stack)) : null) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack)); img.draggable = false; el.appendChild(img);
+    const img = $('img'); img.src = ITEMS[stack.id]?.iconOf?.(stack) || (stack.items?.length && this.isBundle(stack) ? (isBookStack(stack) ? this.bookStackIcon(stack) : this.bundleIcon(stack)) : null) || this.icon(stack.id, !!stack.ench, ITEMS[stack.id]?.tintOf?.(stack), markOf(stack)); img.draggable = false; el.appendChild(img);
     // living items (Leif 2026-11-28: "animated items inside the inventory, like the eye of ender blinking"): the kind of
     // life a thing has is a class on the slot (style.css a-*); the glint, smoke and bubbles are an overlay masked by the icon
     const anim = slotAnim(stack);
@@ -554,7 +557,7 @@ export class UI {
         const warm = foodWarmth(x, now);   // food never goes off: a glow for warm and fresh, nothing for plain
         const fx = [...(ITEMS[x.id]?.eatFx || []).map(e => e[0]), ...((x.food?.effects || []).map(e => e.key))].slice(0, 3);
         const badges = fx.map(f => `<b style="color:${EFFECTS[f]?.color || '#fff'}">${EFFECTS[f]?.glyph || '•'}</b>`).join('');
-        return `<span class="bt food w${warm}${k === sk ? ' next' : ''}" data-k="${k}"><img src="${ITEMS[x.id]?.iconOf?.(x) || this.icon(x.id)}">${x.n > 1 ? `<i>${x.n}</i>` : ''}${warm ? `<em class="fw">${warm >= 2 ? '♨' : '❀'}</em>` : ''}${badges ? `<s class="fx">${badges}</s>` : ''}</span>`;
+        return `<span class="bt food w${warm}${k === sk ? ' next' : ''}" data-k="${k}"><img src="${ITEMS[x.id]?.iconOf?.(x) || this.icon(x.id, false, undefined, markOf(x))}">${x.n > 1 ? `<i>${x.n}</i>` : ''}${warm ? `<em class="fw">${warm >= 2 ? '♨' : '❀'}</em>` : ''}${badges ? `<s class="fx">${badges}</s>` : ''}</span>`;
       }).join('');
       return `<div class="bundle-tip pantry">${back}${cells}</div>`;
     }
@@ -653,7 +656,7 @@ export class UI {
     const rar = itemRarity(stack), qual = itemQuality(stack), fam = famOf(stack.id);
     const kind = fam === 'books' ? '▤' : fam ? (FAMILY_GLYPH[fam] || '') : d.armor ? '⛨' : d.tool ? '⛏' : d.damage ? '⚔' : d.food ? '◆' : d.isBlock ? '▦' : '';
     const sh = this.game.settings?.cbAids ? colorShape(d.name) : null;
-    let h = `<div class="tip-head"><b class="rar r${rar}">${kind ? `<span class="kind">${kind}</span> ` : ''}${sh ? sh + ' ' : ''}${esc(stack.name || d.display)}</b>${qual !== null ? `<span class="qbadge q${qual}" title="${QUALITY_NAMES[qual]}">${'◆'.repeat(qual + 1)}</span>` : ''}</div>`;
+    let h = `<div class="tip-head"><b class="rar r${rar}">${kind ? `<span class="kind">${kind}</span> ` : ''}${sh ? sh + ' ' : ''}${esc(propName(stack, d))}</b>${qual !== null ? `<span class="qbadge q${qual}" title="${QUALITY_NAMES[qual]}">${'◆'.repeat(qual + 1)}</span>` : ''}</div>`;
     if (withContents && stack.items?.length && this.isBundle(stack)) h += this.containerView(stack);
     if (stack.items?.length) h += this.qualityBar(stack);
     if (fam === 'books') h += this.bookLines(stack);

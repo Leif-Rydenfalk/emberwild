@@ -7,6 +7,7 @@
 //   runLines     a stack of individuals (stack.units): the one that comes out first and the next different one
 //   contentLines a container (bundle, folio, book stack, pile, quiver): take-out order, the first two in full,
 //                then a count by kind
+import { propLines, propName } from './itemprops.js';
 import { ITEMS, BY_NAME } from './blocks.js';
 import { EFFECTS } from './effects.js';
 import { itemLore } from './lore/voice.js';
@@ -188,7 +189,7 @@ export function contentLines(st, ctx = {}) {
   const full = (x, label) => {
     const d = ITEMS[x.id] || {}, r = itemRarity(x), q = itemQuality(x), fam = familyOf(x.id);
     const cat = fam === 'books' ? bookMeta(x).cat : fam || (d.tool ? 'tool' : d.armor ? 'armour' : d.damage ? 'weapon' : d.food ? 'food' : d.isBlock ? 'block' : 'item');
-    L.push({ text: `${label}: ${x.name || d.display || '?'}${x.n > 1 ? ' ×' + x.n : ''}${x.items ? ` (${leafCount(x)})` : ''}`, color: RARITY_TEXT[r] });
+    L.push({ text: `${label}: ${propName(x, d)}${x.n > 1 ? ' ×' + x.n : ''}${x.items ? ` (${leafCount(x)})` : ''}`, color: RARITY_TEXT[r] });
     L.push({ text: `  ${[cat, r > 0 ? RARITY_NAMES5[r] : '', q !== null ? QUALITY_NAMES[q] : ''].filter(Boolean).join(' · ')}`, dim: true });
     for (const e of effectLines(x, d).slice(0, 4)) L.push({ ...e, text: '  ' + e.text });
     // things with their own lines (pot food: what eating the next portion does) show them here too
@@ -205,5 +206,5 @@ export function contentLines(st, ctx = {}) {
 
 // everything below the header for one stack, in one order for every kind of thing
 export function itemLines(st, d, ctx = {}) {
-  return [...loreLines(st, d), ...stateLines(st, d, ctx), ...effectLines(st, d), ...runLines(st, d, ctx), ...(st.items?.length && !ctx.noContents ? contentLines(st, ctx) : [])];
+  return [...loreLines(st, d), ...propLines(st, d), ...stateLines(st, d, ctx), ...effectLines(st, d), ...runLines(st, d, ctx), ...(st.items?.length && !ctx.noContents ? contentLines(st, ctx) : [])];
 }

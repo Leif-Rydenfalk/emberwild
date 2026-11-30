@@ -12,6 +12,7 @@
 //   game.budget.report()                   per system: avg ms, max ms (and when), ticks over budget; the deferred jobs
 //                                          (sub-entries: a system's parts, 'ent:<type>', and the frame's 'fx.*' ambient work)
 // Reports carry report() (shots.js ctx.budget), so every Ctrl+B says which system spent the frame.
+import { baseOf as orientBase } from './orient.js';
 export const BUDGET_MS = 2, MIN_SLICE_MS = 0.25, JOB_CAP = 64;
 export class Budget {
   constructor() { this.sys = new Map(); this.jobs = []; this.t0 = 0; this.used = 0; this.ticks = 0; this.overTicks = 0; this.rr = 0; }
@@ -51,4 +52,22 @@ export class Budget {
     for (const e of this.sys.values()) e.winMax = 0;          // the window max starts again after every report
     return { budgetMs: BUDGET_MS, ticks: this.ticks, overTicks: this.overTicks, jobs: this.jobs.map(j => j.name), sys: Object.fromEntries(pick) };
   }
+}
+
+// Could any loaded section that meets the box (x0..x1, y0..y1, z0..z1, blocks) hold block `id`? Uniform sections and
+// section palettes are read directly (a palette may still list an id that was overwritten, so the answer is a
+// superset); a raw 16-bit section (no palette) counts as yes. A box scan that would call world.get for every cell
+// (main.js tickCages: 22869 cells every 2 s, up to 15 ms on Leif's M1) runs only when this says yes (round 6).
+export function sectionsHold(w, x0, y0, z0, x1, y1, z1, id) {
+  x0 = Math.floor(x0); y0 = Math.floor(y0); z0 = Math.floor(z0); x1 = Math.floor(x1); y1 = Math.floor(y1); z1 = Math.floor(z1);
+  for (let sx = x0 >> 4; sx <= x1 >> 4; sx++) for (let sz = z0 >> 4; sz <= z1 >> 4; sz++) {
+    const c = w.column?.(sx, sz) || w.cols?.getN?.(sx, sz); if (!c?.secs) continue;
+    for (let sy = y0 >> 4; sy <= y1 >> 4; sy++) {
+      const s = c.secs.get(sy); if (!s) continue;
+      if (s.d === null) { if (orientBase(s.id) === id) return true; continue; }
+      if (!s.pal) return true;
+      for (let k = 0; k < s.n; k++) if (orientBase(s.pal[k]) === id) return true;
+    }
+  }
+  return false;
 }

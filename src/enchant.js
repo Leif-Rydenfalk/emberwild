@@ -2,6 +2,7 @@
 // a per-player seed (changes only after enchanting) fixes the offers, enchantability per material shifts the
 // modified level, weighted picks with exclusions and the halving chance give extra enchantments. The anvil and
 // grindstone use the classic cost math. Names and glyphs are ours; every enchantment maps to shared aspects.
+import { normalize } from './itemprops.js';
 import { ITEMS } from './blocks.js';
 import { mulberry } from './noise.js';
 import { statDef } from './matstats.js';   // per-stack material stats (enchantability, durability)
@@ -118,6 +119,7 @@ export function migrateEnch(ench) {
 export function migrateStack(st) {
   if (st && st.ench) st.ench = migrateEnch(st.ench);
   if (st && (st.aura || st.m !== undefined || st.ess || st.units)) migrateEssence(st);   // old per-stack fields -> one essence record; run lists reconciled
+  if (st && (ITEMS[st.id]?.alias || Array.isArray(st.items))) normalize(st);   // old variant ids (blessed_bread) -> the kind with the property (src/itemprops.js)
   return st;
 }
 export function migrateStacks(arr) { for (const s of arr || []) migrateStack(s); return arr; }

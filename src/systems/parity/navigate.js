@@ -143,7 +143,10 @@ export function markBanner({ game: g, hit, stack }) {
   g.audio?.play?.('click'); return true;
 }
 // cartography table operations: [chart, other] -> result stacks (null: nothing)
+// other packages add table operations (a, b) -> { out, op } | null (src/realm/maps.js joins torn maps); tried in both slot orders first
+export const CARTO_OPS = [];
 export function cartography(g, a, b) {
+  if (a && b) for (const op of CARTO_OPS) { const r = op(g, a, b) || op(g, b, a); if (r) return r; }
   const m = a && MAPS[a.map]; if (!m || !b) return null;
   const bn = ITEMS[b.id]?.name;
   if (bn === 'paper' && m.scale < MAP.maxScale && !m.locked) { const id = newMap(g, m.x0 + (MAP.size << m.scale) / 2, m.z0 + (MAP.size << m.scale) / 2, m.scale + 1, m.dim); return { out: [{ id: a.id, n: 1, map: id }], op: 'zoom' }; }

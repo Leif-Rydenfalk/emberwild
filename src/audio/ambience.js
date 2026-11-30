@@ -87,9 +87,12 @@ export class Ambience {
     lap('scan');
     // the beds follow the place every 10 ticks, and at once when you step under or out from a roof (Leif: rain must
     // kick in as you walk outside, not 2 s later)
-    let now = this.ticks % 10 === 1;
+    const due = this.ticks % 10 === 1; let now = due;
     if (!now && this.env.dim === 0) { try { const q = p.pos, ex = w.skyExposed ? !!w.skyExposed(q.x, q.y + 1.6, q.z) : true; now = ex !== this.env.exposed; } catch {} }
-    if (now) { this.sense(game); lap('sense'); this.beds_(game, lap); lap('beds'); }
+    // (round 6) the periodic pass leaves the far water's beds (2-6.5 ms a pass) to the third tick after it, so one tick
+    // in ten no longer carries the whole bed pass; a step under or out from a roof still runs all of it at once
+    if (now) { this.sense(game); lap('sense'); this.beds_(game, lap, due); lap('beds'); }
+    else if (this.waterDue && this.ticks % 10 === 4) { this.waterDue = false; try { this.water.beds(game, this.env); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water beds', err); } } lap('beds.water'); }
     this.oneShots(game, dt); lap('oneShots');
     try { this.wx.tick(game, dt); } catch (err) { if (!this.wxErr) { this.wxErr = true; console.error('audio weather', err); } }
     lap('weather');
@@ -173,12 +176,15 @@ export class Ambience {
     const held = p.held?.(), hl = held && BLOCKS[held.id]?.light || 0;
     e.dark = bl >= 0 && Math.max(bl, hl, sl * e.day) <= 3;
     e.home = e.dim === 0 && !e.exposed && e.cave < 0.3 && bl >= 9;
+    // alone in the wild: no town within 60 blocks of its edge and nobody about (layers.js wild shots; Leif 2026-11-30:
+    // "when alone and not in a town they should make more sound")
+    e.wild = e.dim === 0 && (this.A.town?.nearD ?? Infinity) > 60 && !(this.A.folk?.n > 0);
   }
 
   // ---------- beds ----------
   // beds are recorded CC0 loops (assets/sfx/amb, assets/sfx/biome) at very low levels, chosen from the place
   // (layers.js) plus the base weather and water beds; the strongest few play, the rest fade out
-  beds_(game, lap = () => {}) {     // lap: sub-steps into tickBy (audio.amb.beds.*; the bed pass was 2.3 ms on debian)
+  beds_(game, lap = () => {}, deferWater = false) {     // lap: sub-steps into tickBy (audio.amb.beds.*; the bed pass was 2.3 ms on debian)
     const e = this.env, s = this.src, A = this.A;
     const quiet = 1 - e.deep * 0.95, night = e.day < 0.35, surface = e.dim === 0 && e.cave < 0.3 && !e.under;
     // the wind follows the grass: the same gusts roll over the land (grass.js), its strength the weather's
@@ -247,7 +253,8 @@ export class Ambience {
     lap('beds.weather');
     try { this.uw.beds(game, e); } catch (err) { if (!this.uwErr) { this.uwErr = true; console.error('audio underwater beds', err); } }
     lap('beds.under');
-    try { this.water.beds(game, e); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water beds', err); } }   // long-range water (waterscape.js)
+    if (deferWater) this.waterDue = true;            // (round 6) on the tick % 10 === 4 (tick() above)
+    else { this.waterDue = false; try { this.water.beds(game, e); } catch (err) { if (!this.waterErr) { this.waterErr = true; console.error('audio water beds', err); } } }   // long-range water (waterscape.js)
     lap('beds.water');
     this.layerShots = L.shots;
     // the sounds of every bed follow the reverb and underwater state

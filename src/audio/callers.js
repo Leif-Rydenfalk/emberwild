@@ -31,6 +31,8 @@ export const CALLER_KINDS = {
   candle_ossuary: { family: 'light', lift: 4 },
   // relic sites
   god_bones: { family: 'relic', lift: 10 }, fallen_colossus: { family: 'relic', lift: 10 },
+  // the dark relic sites call too (claimable, parity/claims.js), in the relic family's dark minor
+  black_spire: { family: 'relic', lift: 30 }, thorn_crown: { family: 'relic', lift: 6 },
   // magical architecture
   sky_castle: { family: 'arcane', lift: 56 }, levitating_rings: { family: 'arcane', lift: 10 }, arcane_obelisk: { family: 'arcane', lift: 10 },
   arcane_portal: { family: 'arcane', lift: 6 }, gothic_gate: { family: 'arcane', lift: 14 }, crag_stair: { family: 'arcane', lift: 24 },
@@ -40,6 +42,7 @@ export const CALLER_KINDS = {
 export const REACH = 520;           // blocks: the farthest whisper
 export const MAX_VOICES = 2;
 export const VISITED_MUL = 0.32;    // a place you have been to keeps calling, faintly (-10 dB)
+export const CLAIMED_MUL = 0.5;     // a relic you have claimed (game.meta.relicsClaimed): half again quieter than visited
 export const BLOOM_S = 45;          // seconds the full harmony opens on arrival
 export const LEVEL = 0.075;         // bed level at full (town beds are 0.02-0.12)
 export const APPROACH = 0.7;        // the most a caller gives before you arrive (the bloom opens it to 1)
@@ -75,7 +78,7 @@ export function siteCaller(s) {
 const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 // what a caller sounds like from distance d (blocks, horizontal) through occ (0..4, solid blocks along the line / 3):
 // gain 0..1 (on top of LEVEL), lp Hz. visited: settles to VISITED_MUL; bloom 0..1: the arrival opening up fully
-export function callerLevel({ d, r = 12, occ = 0, visited = false, bloom = 0, reach = REACH }) {
+export function callerLevel({ d, r = 12, occ = 0, visited = false, claimed = false, bloom = 0, reach = REACH }) {
   if (!(d < reach)) return { gain: 0, lp: 400 };
   const p = 1 - Math.max(0, d - r) / Math.max(1, reach - r);      // 1 at the place's edge, 0 at the reach
   let gain = APPROACH * sstep(0, 0.12, p) * (0.06 + 0.94 * Math.pow(p, 2.5));   // the last step (to 1) is the arrival's
@@ -83,6 +86,7 @@ export function callerLevel({ d, r = 12, occ = 0, visited = false, bloom = 0, re
   const o = Math.max(0, Math.min(4, occ));
   gain *= Math.max(0.3, Math.pow(0.55, o)); lp = Math.max(350, lp / (1 + o * 1.2));
   if (visited) { gain *= VISITED_MUL; lp *= 0.75; }
+  if (claimed) gain *= visited ? CLAIMED_MUL : VISITED_MUL * CLAIMED_MUL;
   const b = Math.max(0, Math.min(1, bloom));
   if (b > 0) { gain = gain + (1 - gain) * b; lp = lp + (16000 - lp) * b; }
   return { gain: Math.min(1, gain), lp: Math.min(16000, lp) };
@@ -183,7 +187,8 @@ export class Callers {
       const occ = rayOcclusion(game.world, L.x, L.y, L.z, c.x + 0.5, sy, c.z + 0.5);
       const b0 = this.bloom.get(c.id), bl = b0 === undefined ? 0 : d > c.r + 16 ? 0 : 1 - sstep(BLOOM_S - 15, BLOOM_S, now - b0);
       const visited = this.visited.has(c.id) && bl < 1;
-      const lv = callerLevel({ d, r: c.r, reach: c.reach, occ, visited, bloom: bl });
+      const cl = Array.isArray(game.meta?.relicsClaimed) && bl < 1 && game.meta.relicsClaimed.includes(c.id);
+      const lv = callerLevel({ d, r: c.r, reach: c.reach, occ, visited, claimed: cl, bloom: bl });
       // where it sings from: the place itself, and once you are inside it from all round and above
       const k = sstep(c.r + 30, c.r + 4, d), pos = { x: c.x + 0.5 + (L.x - c.x) * k, y: sy + (L.y + 5 - sy) * k, z: c.z + 0.5 + (L.z - c.z) * k };
       this.sing(c, buf, lv, pos, danger, falling);

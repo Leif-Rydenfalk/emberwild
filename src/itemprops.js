@@ -1,0 +1,171 @@
+// Items: one kind, many properties (Leif 2026-11-30: "There should be no such thing as 'blessed bread', only bread with
+// the properties being blessed, and stack in the same stack. And look different depending on the properties. Same item
+// type, different properties and name. Same look." README "Items: one kind, many properties").
+//
+// An item is its kind (the id: bread) plus a few properties. Properties are per item and ride in the stack's run list
+// next to essence and freshness (src/magic/essence.js: a run is { ess, fr, pr, n }; a uniform stack carries stack.pr
+// alone). pr is a tiny object, { blessed: 1 } or { cursed: 2 } (the number is the strength 1..3). A plain item has no
+// pr at all, so the classic game is untouched. Pot dishes keep a portion's holiness in its profile (food.soul): it
+// reads here as the same property.
+//   PROPS        the registry: word, colour, group (one property of a group at a time), what it does when eaten
+//   aliases      an old variant id (blessed_bread) is an alias: its item def says alias: { of: 'bread', pr: {...} };
+//                normalize() turns such a stack into the kind + property (load, give, trades, loot)
+//   reading      propsOf / propRuns / topProps / hasProp / countProp / propName / propLines / markOf
+//   eating       eatProps: the soul and effects of the item eaten
+//   crafting     craftProps: a recipe's props / want, and pass-through of a property every ingredient shares
+//   look         drawMark: a small mark drawn into the item's own icon (ui.icon, kitchen slushIcon)
+// Pure apart from drawMark (a 2d canvas context it is handed); node tests drive it directly.
+import { ITEMS, BY_NAME } from './blocks.js';
+import { unitsOf, setUnits, mapProps } from './magic/essence.js';
+
+const sec = (s) => Math.round(s * 20);
+export const PROPS = {
+  blessed: { word: 'Blessed', color: '#ffe08a', glyph: 'ᛝ', group: 'soul', pol: 1, what: 'holy: lifts shadow and dread', eatFx: [['mend', 1, sec(6), 1]] },
+  cursed: { word: 'Cursed', color: '#c04a6a', glyph: 'ᚲ', group: 'soul', pol: -1, what: 'cursed: power, and the dark asks a price', eatFx: [] },
+};
+export const PROP_ORDER = Object.keys(PROPS);
+const roman = (n) => ['', '', ' II', ' III'][n] || '';
+
+// ---------------------------------------------------------------- reading
+// a clean property object (known keys, strength 1..3) or null
+export function cleanProps(pr) {
+  if (!pr || typeof pr !== 'object') return null;
+  const out = {}, groups = new Set();
+  for (const k of PROP_ORDER) {
+    const v = pr[k]; if (!v) continue;
+    const g = PROPS[k].group; if (g && groups.has(g)) continue; if (g) groups.add(g);
+    out[k] = Math.max(1, Math.min(3, v | 0 || 1));
+  }
+  for (const k in pr) if (!PROPS[k] && pr[k] !== undefined && pr[k] !== null && pr[k] !== false) out[k] = pr[k];   // later properties (material, maker...) pass as they are
+  return Object.keys(out).length ? out : null;
+}
+// a pot dish portion's properties from its profile's soul
+export const dishProps = (food) => { const s = food?.soul; return s && s.tier > 0 ? (s.pol > 0 ? { blessed: Math.min(3, s.tier) } : s.pol < 0 ? { cursed: Math.min(3, s.tier) } : null) : null; };
+const isDishSt = (st) => !!ITEMS[st?.id]?.kitchenFood;
+export const propsKey = (pr) => (pr ? JSON.stringify(pr) : '');
+// the stack as groups of alike items: [{ pr, n }] (last = top, the one that comes out first)
+export function propRuns(st) {
+  if (!st || !(st.n > 0)) return [];
+  let runs;
+  if (isDishSt(st)) runs = Array.isArray(st.dishes) ? st.dishes.filter(u => u && u.n > 0).map(u => ({ pr: dishProps(u.food), n: u.n })) : [{ pr: dishProps(st.food), n: st.n }];
+  else runs = unitsOf(st).map(u => ({ pr: u.pr || null, n: u.n }));
+  const out = [];
+  for (const r of runs) { const l = out[out.length - 1]; if (l && propsKey(l.pr) === propsKey(r.pr)) l.n += r.n; else out.push({ pr: r.pr, n: r.n }); }
+  return out;
+}
+// the properties of the item that comes out next (a run list is reconciled first: something may have used items
+// off the top without knowing about runs, as essence.topEss does)
+export function topProps(st) {
+  if (!st) return null;
+  if (isDishSt(st)) return dishProps(st.food);
+  if (Array.isArray(st.units)) setUnits(st, unitsOf(st));
+  return st.pr || null;
+}
+export const hasProp = (st, k) => !!topProps(st)?.[k];
+export const countProp = (st, k) => propRuns(st).reduce((a, r) => a + (r.pr?.[k] ? r.n : 0), 0);
+export const propsOf = topProps;
+// are all items alike in their properties?
+export function uniformProps(st) { const r = propRuns(st); return r.length <= 1 ? (r[0]?.pr || null) : undefined; }
+// words for a property set: 'Blessed', 'Cursed II'
+export function propWords(pr) { return PROP_ORDER.filter(k => pr?.[k]).map(k => PROPS[k].word + roman(pr[k])).join(' '); }
+// the name: "Blessed Bread" when every item is blessed; the plain kind name for a mixed stack (the tooltip line says
+// how many of each)
+export function propName(st, d = ITEMS[st?.id]) {
+  const base = st?.name || d?.display || d?.name || '?';
+  if (st?.name) return base;
+  const u = uniformProps(st), w = u ? propWords(u) : '';
+  return w ? `${w} ${base}` : base;
+}
+// tooltip lines: "3 Bread (2 blessed)", the one that comes next, what its properties do
+export function propLines(st, d = ITEMS[st?.id]) {
+  const runs = propRuns(st); if (!runs.some(r => r.pr)) return [];
+  const L = [], base = d?.display || d?.name || '?', n = runs.reduce((a, r) => a + r.n, 0);
+  if (runs.length > 1) {
+    const parts = PROP_ORDER.map(k => { const c = runs.reduce((a, r) => a + (r.pr?.[k] ? r.n : 0), 0); return c ? `${c} ${PROPS[k].word.toLowerCase()}` : ''; }).filter(Boolean);
+    L.push({ text: `${n} ${base} (${parts.join(', ')})`, color: '#e8dcc0' });
+    const top = runs[runs.length - 1].pr;
+    L.push({ text: `  next: ${top ? propWords(top).toLowerCase() : 'plain'}`, color: top ? PROPS[PROP_ORDER.find(k => top[k])]?.color : '#c8bfa8', dim: !top });
+  }
+  const top = topProps(st);
+  for (const k of PROP_ORDER) if (top?.[k]) L.push({ text: `${PROPS[k].glyph} ${PROPS[k].word}${roman(top[k])} — ${PROPS[k].what}`, color: PROPS[k].color });
+  return L;
+}
+// the soul ({ pol, tier }) properties give an item (blessed: holy, cursed: evil), or null
+export function soulOfProps(pr) {
+  for (const k of PROP_ORDER) if (pr?.[k] && PROPS[k].pol) return { pol: PROPS[k].pol, tier: Math.max(1, Math.min(3, pr[k] | 0 || 1)) };
+  return null;
+}
+// the mark on the icon (the top item's): 'blessed' | 'cursed' | null
+export function markOf(st) { const p = topProps(st); return p ? PROP_ORDER.find(k => p[k] && MARKS[k]) || null : null; }
+
+// ---------------------------------------------------------------- old variant ids (aliases)
+// item def alias: { of: 'bread', pr: { blessed: 1 } } (src/kitchen/pantry.js). The old ids stay registered (ids are
+// positions) and hidden; every stack of one becomes the kind with the property.
+export function aliasOf(id) { const a = ITEMS[id]?.alias; if (!a) return null; const to = BY_NAME[a.of]; return to === undefined || to === id ? null : { id: to, pr: a.pr || null }; }
+const addProps = (pr, add) => cleanProps({ ...(add || {}), ...(pr || {}) });   // the item's own properties win over the alias's
+// turn an old variant stack into its kind with the property, in place (nested containers too); returns the stack
+export function normalize(st, depth = 0) {
+  if (!st || typeof st !== 'object' || depth > 6) return st;
+  const a = aliasOf(st.id);
+  if (a) { st.id = a.id; mapProps(st, pr => addProps(pr, a.pr)); }
+  if (Array.isArray(st.items)) for (const x of st.items) normalize(x, depth + 1);
+  return st;
+}
+// give(id, n, extra) of an old id: the kind's id and the extras with the property
+export function normalizeGive(id, extra) {
+  const a = aliasOf(id); if (!a) return null;
+  const e = { ...(extra || {}) };
+  if (Array.isArray(e.units)) { const t = { id, n: e.units.reduce((s, u) => s + (u.n || 0), 0), ...e }; mapProps(t, pr => addProps(pr, a.pr)); delete t.id; delete t.n; return { id: a.id, extra: t }; }
+  e.pr = addProps(e.pr, a.pr); if (!e.pr) delete e.pr;
+  return { id: a.id, extra: e };
+}
+// a fresh stack of an item by name, old variant names included: variantStack('blessed_bread', 2) -> bread, blessed
+export function variantStack(name, n = 1) {
+  const id = BY_NAME[name]; if (id === undefined) return null;
+  return normalize({ id, n });
+}
+// what an old variant name asks for in a recipe's needs: { id, pr } (pr null: any)
+export function needOf(name) { const id = BY_NAME[name]; if (id === undefined) return null; return aliasOf(id) || { id, pr: null }; }
+// does this property set have everything `want` asks for (strength at least)?
+export function meetsProps(pr, want) { if (!want) return true; for (const k in want) if (!((pr?.[k] | 0) >= (want[k] | 0 || 1))) return false; return true; }
+
+// ---------------------------------------------------------------- eating
+// p: the player; pr: the properties of the item eaten; applySoul from src/kitchen/powers.js (passed in: no import cycle)
+export function eatProps(p, pr, applySoul, game = null, rng = Math.random) {
+  if (!p || !pr) return null;
+  for (const k of PROP_ORDER) if (pr[k]) for (const [fx, lvl, ticks, ch] of PROPS[k].eatFx || []) if (rng() < ch) p.fx?.add?.(fx, lvl, ticks);
+  const soul = soulOfProps(pr);
+  return soul && applySoul ? applySoul(p, soul, game) : soul;
+}
+
+// ---------------------------------------------------------------- crafting
+// the properties of a crafted stack: the recipe's own (r.props), else a property every ingredient shares (stackable
+// outputs only). r.want: { itemName: props } an ingredient of that kind must carry. -> { ok, pr }
+export function craftProps(r, units, outId) {
+  const us = (units || []).filter(Boolean);
+  if (r?.want) for (const [name, want] of Object.entries(r.want)) {
+    const id = BY_NAME[name]; if (id === undefined) continue;
+    if (!us.some(u => u.id === id && meetsProps(u.pr, want))) return { ok: false, pr: null };
+  }
+  if (r?.props) return { ok: true, pr: cleanProps(r.props) };
+  if ((ITEMS[outId]?.maxStack || 64) <= 1 || !us.length) return { ok: true, pr: null };
+  const k0 = propsKey(us[0].pr || null);
+  return { ok: true, pr: k0 && us.every(u => propsKey(u.pr || null) === k0) ? cleanProps(us[0].pr) : null };
+}
+
+// ---------------------------------------------------------------- look
+// a small mark in the top-right corner of a 32 px icon, drawn over the item's own picture (same look, still bread):
+// blessed a pale gold four-point sparkle and a faint warm glow; cursed a violet-black wisp and a faint shadow
+export const MARKS = {
+  blessed: { wash: 'rgba(255,228,150,0.16)', px: [[26, 2, '#fff8d8'], [26, 4, '#fff8d8'], [24, 4, '#f0c850'], [28, 4, '#f0c850'], [26, 6, '#f0c850'], [26, 0, '#d8a830'], [22, 4, '#d8a830'], [30, 4, '#d8a830'], [26, 8, '#d8a830']] },
+  cursed: { wash: 'rgba(40,8,50,0.2)', px: [[28, 0, '#8a3aa0'], [26, 2, '#6a2a7a'], [28, 2, '#2a0a30'], [24, 4, '#6a2a7a'], [26, 4, '#2a0a30'], [26, 6, '#8a3aa0'], [28, 6, '#6a2a7a'], [30, 4, '#4a1a58']] },
+};
+export function drawMark(g, mark, size = 32) {
+  const m = MARKS[mark]; if (!g || !m) return;
+  const s = size / 32;
+  g.save();
+  g.globalCompositeOperation = 'source-atop'; g.fillStyle = m.wash; g.fillRect(0, 0, size, size);
+  g.globalCompositeOperation = 'source-over';
+  for (const [x, y, c] of m.px) { g.fillStyle = c; g.fillRect(x * s, y * s, 2 * s, 2 * s); }
+  g.restore();
+}

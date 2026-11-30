@@ -414,9 +414,9 @@ export function addKitchenRecipes(m) {
   if (recipesDone || !m?.shaped) return false;
   recipesDone = true;
   const src = 'kitchen', out = n => B[n] ?? B[n + '_0'];
-  for (const [kind, pat, key, name, n] of craftingList()) {
+  for (const [kind, pat, key, name, n, o] of craftingList()) {
     if (out(name) === undefined) continue;
-    if (kind === 'shaped') m.shaped(pat, key, out(name), n, src); else if (pat.every(x => x !== undefined)) m.shapeless(pat, out(name), n, src);
+    if (kind === 'shaped') m.shaped(pat, key, out(name), n, src); else if (pat.every(x => x !== undefined)) m.shapeless(pat, out(name), n, src, o);
   }
   KSTATE.smelt = m.SMELT;
   const S = { minced_beef: 'beef_patty', bacon: 'cooked_bacon', ham: 'smoked_ham', chicken_cuts: 'cooked_chicken_cuts', fish_slice: 'cooked_fish_slice', egg: 'fried_egg' };
@@ -441,7 +441,7 @@ export const kitchenSystem = {
   },
   tick(game) {
     KSTATE.game = game;
-    if (!game._kitchenWrapped) { game._kitchenWrapped = true; wrapForeignItems(); game.events?.on?.('eat', id => { if (!ITEMS[id]?.kitchenFood) onEatItem(game, id); }); }
+    if (!game._kitchenWrapped) { game._kitchenWrapped = true; wrapForeignItems(); game.events?.on?.('eat', (id, info) => { if (!ITEMS[id]?.kitchenFood) onEatItem(game, id, info?.pr || null); }); }
     tickFoodEffects(game.player);
     tickEat(game);
     tickSkillet(game);

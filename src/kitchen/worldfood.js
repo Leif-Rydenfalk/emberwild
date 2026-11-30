@@ -12,6 +12,7 @@
 //   recipes   breads, sausages, butter, the rack and the crock, blessed salt and bread, seeds; the oven and the
 //             campfire cook the new raw foods
 // SERVICES.food (powers.js) is the hook the kingdom builder reads.
+import { variantStack } from '../itemprops.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { HOOKS } from '../registry.js';
 import { CROPS } from './pantry.js';
@@ -59,9 +60,9 @@ function lootHook(game, be, x, y, z) {
   if (!Array.isArray(be?.items)) return;
   let place; try { place = evilAt(game, x, y, z); } catch { return; }
   for (const [n, k] of lootFor(place)) {
-    const id = B[n]; if (id === undefined) continue;
+    const st = variantStack(n, k); if (!st) continue;   // grave salt -> salt, cursed (src/itemprops.js)
     const i = be.items.findIndex(s => !s); if (i < 0) return;
-    be.items[i] = { id, n: k };
+    be.items[i] = st;
   }
 }
 
@@ -116,18 +117,20 @@ let menuRecipesDone = false;
 export function addMenuRecipes(m) {
   if (!m?.shapeless || menuRecipesDone) return; menuRecipesDone = true;
   const src = 'kitchen', ok = (...ns) => ns.every(n => B[n] !== undefined);
-  const SL = (ins, out, n = 1) => { if (ok(...ins, out)) m.shapeless(ins.map(x => B[x]), B[out], n, src); };
+  const SL = (ins, out, n = 1, o) => { if (ok(...ins, out)) m.shapeless(ins.map(x => B[x]), B[out], n, src, o); };
   const SH = (pat, key, out, n = 1) => { if (Object.values(key).every(v => B[v] !== undefined) && B[out] !== undefined) m.shaped(pat, Object.fromEntries(Object.entries(key).map(([k, v]) => [k, B[v]])), B[out], n, src); };
   SH(['SSS', 'TTT', 'S S'], { S: 'stick', T: 'straw' }, 'drying_rack');
   SH(['B B', 'B B', 'BBB'], { B: 'brick' }, 'crock');
   SL(['minced_beef', 'minced_beef', 'salt'], 'raw_sausage', 2);
-  SL(['pale_husk', 'grave_salt', 'barley'], 'raw_blood_pudding', 1);
+  SL(['pale_husk', 'salt', 'barley'], 'raw_blood_pudding', 1, { want: { salt: { cursed: 1 } } });   // cursed salt (src/itemprops.js)
   SL(['milk_bucket'], 'butter', 2);
   SH(['RRR'], { R: 'rye' }, 'rye_bread'); SH(['BBB'], { B: 'barley' }, 'barley_bread');
   SL(['oats', 'oats', 'butter'], 'oatcakes', 2);
-  SL(['salt', 'angelica'], 'blessed_salt', 2);
-  SL(['bread', 'angelica', 'blessed_salt'], 'blessed_bread', 1);
-  SL(['blessed_bread', 'honey_bottle', 'gold_nugget'], 'sacred_loaf', 1);
+  // blessings are properties, not items (Leif 2026-11-30): salt and angelica bless salt; bread, angelica and blessed
+  // salt bless bread; it stays salt and bread and stacks with the plain ones (src/itemprops.js)
+  SL(['salt', 'angelica'], 'salt', 2, { props: { blessed: 1 } });
+  SL(['bread', 'angelica', 'salt'], 'bread', 1, { props: { blessed: 1 }, want: { salt: { blessed: 1 } } });
+  SL(['bread', 'honey_bottle', 'gold_nugget'], 'sacred_loaf', 1, { want: { bread: { blessed: 1 } } });
   SL(['corn'], 'corn_seeds', 2); SL(['red_pepper'], 'pepper_seeds', 2); SL(['cucumber'], 'cucumber_seeds', 2); SL(['turnip'], 'turnip_seeds', 2);
   SL(['leek'], 'leek_seeds', 1); SL(['barley'], 'barley_seeds', 1); SL(['oats'], 'oat_seeds', 1); SL(['rye'], 'rye_seeds', 1);
   if (m.SMELT) for (const [a, b] of Object.entries(MENU_SMELT)) if (ok(a, b) && m.SMELT[B[a]] === undefined) m.SMELT[B[a]] = B[b];

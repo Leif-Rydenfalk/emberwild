@@ -1,6 +1,7 @@
 // Kitchen tables: classic cooking-pot recipes (Leif's rule: every recipe still accepts any extra ingredients,
 // which shift the profile a little), cutting-board cuts, skillet results, feasts and crafting recipes.
 // Names are registry names; ids are resolved lazily through BY_NAME so this module loads before content.
+import { needOf, meetsProps } from '../itemprops.js';
 import { BY_NAME as B, ITEMS } from '../blocks.js';
 import { MENU_RECIPES, MENU_SKILLET, MENU_CUTS, MENU_FEASTS } from './menu.js';
 
@@ -75,13 +76,18 @@ export const POT_RECIPES = [
 export const RECIPE_BY_KEY = Object.fromEntries(POT_RECIPES.map(r => [r.key, r]));
 
 // greedy match of one recipe against grouped pot contents; returns true when every need is met
+// A need may name an old variant (blessed_bread, blessed_salt): it means the kind with that property (src/itemprops.js)
 function meets(r, groups) {
-  const left = new Map(groups.map(g => [g.id, g.n]));
+  const left = groups.map(g => g.n);
   for (const need of r.needs) {
     const names = Array.isArray(need) ? need : need.any, n = Array.isArray(need) ? 1 : need.n;
     let got = 0;
-    if (need.re) { for (const g of groups) { const have = left.get(g.id) || 0; if (!have || !need.re.test(ITEMS[g.id]?.name || '')) continue; const k = Math.min(have, n - got); left.set(g.id, have - k); got += k; if (got >= n) break; } if (got < n) return false; continue; }
-    for (const nm of names) { const id = B[nm]; if (id === undefined) continue; const have = left.get(id) || 0; const k = Math.min(have, n - got); if (k > 0) { left.set(id, have - k); got += k; } if (got >= n) break; }
+    if (need.re) { for (let i = 0; i < groups.length; i++) { const g = groups[i], have = left[i]; if (!have || !need.re.test(ITEMS[g.id]?.name || '')) continue; const k = Math.min(have, n - got); left[i] = have - k; got += k; if (got >= n) break; } if (got < n) return false; continue; }
+    for (const nm of names) {
+      const q = needOf(nm); if (!q) continue;
+      for (let i = 0; i < groups.length && got < n; i++) { const g = groups[i]; if (g.id !== q.id || !left[i] || !meetsProps(g.pr, q.pr)) continue; const k = Math.min(left[i], n - got); left[i] -= k; got += k; }
+      if (got >= n) break;
+    }
     if (got < n) return false;
   }
   return true;
@@ -172,6 +178,7 @@ export function craftingList() {
     ['shapeless', [B.rice_panicle], null, 'rice', 2],
   ];
   for (const [nm, mat] of KNIVES.map(k => [k[0], k[1]])) L.push(['shaped', [' M', 'S '], { M: B[mat], S: B.stick }, nm, 1]);
-  for (const f of FEASTS) L.push(['shapeless', f.ingredients.map(n => B[n]), null, f.name, 1]);
+  // a feast that names an old variant (blessed_salt) takes the kind with that property (src/itemprops.js)
+  for (const f of FEASTS) { const want = {}; const ids = f.ingredients.map(n => { const q = needOf(n); if (q?.pr) want[ITEMS[q.id].name] = q.pr; return q?.id; }); L.push(['shapeless', ids, null, f.name, 1, Object.keys(want).length ? { want } : undefined]); }
   return L.filter(([, p, k]) => (Array.isArray(p) ? p : []).every(x => typeof x === 'string' || x !== undefined) && (!k || Object.values(k).every(v => v !== undefined && (!Array.isArray(v) || v.length))));
 }

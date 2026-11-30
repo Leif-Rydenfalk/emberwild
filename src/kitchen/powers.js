@@ -20,6 +20,7 @@ import { ITEMS, BY_NAME as B } from '../blocks.js';
 import { addShadow, shadowOf } from '../magic/dread.js';
 import { potOf } from '../magic/power.js';
 import { evilAt, POLARITY } from '../magic/polarity.js';
+import { soulOfProps, eatProps } from '../itemprops.js';   // blessed / cursed as properties of any food (Leif 2026-11-30)
 
 export const POWERS = {
   SHADOW: 0.02, DREAD: 0.12, CLEANSE: 0.04, CALM: 0.3,      // per tier: shadow added / taken, dread added / taken
@@ -43,11 +44,11 @@ Object.assign(EFFECT_WHAT, {
 });
 
 // ---------------------------------------------------------------- souls of things and dishes
-export const soulOfItem = id => ITEMS[id]?.soul || null;
+export const soulOfItem = (id, pr = null) => soulOfProps(pr) || ITEMS[id]?.soul || null;
 // the soul of a pot from what went in and the recipe: { pol, tier } or null. Cursed things outweigh holy ones a little.
 export function soulOfItems(groups, recipeSoul = null) {
   let evil = 0, holy = 0;
-  for (const g of groups || []) { const sl = soulOfItem(g.id); if (!sl) continue; const w = sl.tier * Math.min(2, g.n); if (sl.pol < 0) evil += w; else holy += w; }
+  for (const g of groups || []) { const sl = soulOfItem(g.id, g.pr); if (!sl) continue; const w = sl.tier * Math.min(2, g.n); if (sl.pol < 0) evil += w; else holy += w; }
   if (recipeSoul) { if (recipeSoul.pol < 0) evil += recipeSoul.tier * 2; else holy += recipeSoul.tier * 2; }
   const net = holy - evil * 1.2;
   if (Math.abs(net) < 0.5) return null;
@@ -204,10 +205,12 @@ export function shareFeast(game, x, y, z, prof, f = {}) {
 
 // ---------------------------------------------------------------- plain foods (no profile on the stack)
 // main.js rolls their eatFx; their soul, cures and returned bottle are applied here from the 'eat' event
-export function onEatItem(game, id) {
+// pr: the properties of the item eaten (blessed bread is bread with { blessed: 1 }: its soul and effects come from there)
+export function onEatItem(game, id, pr = null) {
   const d = ITEMS[id], p = game?.player; if (!d || !p) return null;
   if (d.returns && p.mode !== 'creative') { const fl = B.glass_flask; if (fl !== undefined && p.give?.(fl, 1) > 0) game.entities?.dropItem?.(fl, 1, p.pos.x, p.pos.y + 1, p.pos.z); }
   if (d.menuCures && p.fx?.on) for (const c of d.menuCures) if (p.fx.on[c]) p.fx.remove(c);
+  if (soulOfProps(pr)) return eatProps(p, pr, applySoul, game);
   return d.soul ? applySoul(p, d.soul, game) : null;
 }
 

@@ -1,4 +1,5 @@
 // Shaped and shapeless crafting, smelting and fuel. Mods push into RECIPES / SMELT at runtime.
+import { craftProps } from './itemprops.js';
 import { BY_NAME as B, ITEMS } from './blocks.js';
 import './gameplay_blocks.js';
 import { balanceFuel, balanceSmelt } from './balance.js';
@@ -254,7 +255,11 @@ export function craftResult(stacks, w) {
   let units = stacks.map(gridUnit), r = matchRecipe(units.map(s => s?.id || 0), w);
   if (!r && stacks.some(isHolder)) { units = stacks.map(s => s ? { ...s, n: 1 } : null); r = matchRecipe(stacks.map(s => s?.id || 0), w); if (r) units.raw = true; }
   if (!r) return null;
+  // properties (src/itemprops.js, Leif 2026-11-30): a recipe may make its output blessed (r.props), ask an ingredient
+  // to carry one (r.want), and a property every ingredient shares passes through
+  const cp = craftProps(r, units, r.out); if (!cp.ok) return null;
   const st = { id: r.out, n: r.n };
+  if (cp.pr) st.pr = cp.pr;
   const mat = craftedMaterial(r.out, units.filter(Boolean)); if (mat) st.mat = mat;
   if (ITEMS[r.out]?.durability) st.dmg = 0;
   craftEnchant(st, units);   // enchanted inputs pass their enchantments on (a powerful home adds more: aura.js hook)

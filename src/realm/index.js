@@ -314,3 +314,7 @@ import './items.js';
 import './endgame.js';
 import { postOrder, O } from './orders.js';
 import './colonies.js';
+import './festivals.js';
+import './maps.js';
+import './wantwall.js';     // round 4: the want wall (towns' shortages in item frames, paid in emeralds)
+import './heirlooms.js';    // round 4: heirlooms living families recognise

@@ -195,6 +195,9 @@ R(124, 'dusk_azurite_ore', { hardness: 3.5, tool: 'pick', tier: 1, drop: 1004, d
 R(125, 'cobbled_duskstone', { hardness: 2.5, tool: 'pick' });
 R(126, 'dusk_skycrystal_ore', { hardness: 3.5, tool: 'pick', tier: 2, drop: 1005, xp: 5 });
 R(127, 'red_sand', { hardness: 0.5, tool: 'shovel', sound: 'sand', gravity: true });
+// wet shore sand (2026-11-30, Leif: "wet sand at the shore"): the top block of sand at the waterline (worldgen.js _wetShore);
+// darker and smoother, digs to plain sand. 381: the free gap after the candles (374-380), below flora (400+).
+R(381, 'wet_sand', { hardness: 0.6, tool: 'shovel', sound: 'sand', gravity: true, drop: 7, display: 'Wet Sand' });
 R(128, 'fired_clay', { hardness: 1.2, tool: 'pick' });
 R(129, 'rust_clay', { hardness: 1.2, tool: 'pick' });
 R(130, 'cream_clay', { hardness: 1.2, tool: 'pick' });

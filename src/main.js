@@ -1,5 +1,6 @@
 // Emberwild: game loop, input, interaction (mine/place/use/attack), block entities, portals,
 // random ticks, commands, saving.
+import { topProps } from './itemprops.js';
 import { endGatewayTick } from './systems/end_gateway.js';
 import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
@@ -45,7 +46,7 @@ import { PointLights } from './render/vibrant/lights.js';   // the nearest light
 import { LightHalos } from './render/vibrant/halos.js';   // halos round the traced lights (night air, cave dust)
 import { ProbeGrid } from './render/vibrant/probes.js';   // voxel GI probe grid   // butterflies, birds, bats, fish, fireflies (animated pixel sprites)   // falling leaves, petals, fireflies, embers, ash, drips, weather and step particles
 import { Lod } from './lod.js'; // LOD hook
-import { Budget } from './budget.js';
+import { Budget, sectionsHold } from './budget.js';
 import { Audio } from './audio.js';
 import { UI } from './ui.js';
 import { Advancements } from './advancements.js';
@@ -85,7 +86,7 @@ import { warmShaders } from './warmup.js';   // compile every built-in material 
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
-import { runTicks as runTicksClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
+import { runTicks as runTicksClock, renderAlpha as renderAlphaClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
 import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
@@ -695,7 +696,7 @@ class Game {
     this.perf?.lap('pump');
     if (this.playing) this.runTicks(3, 8);
     this.perf?.lap('tick');
-    this.render(dt, Math.min(1, this.acc / 0.05));
+    this.render(dt, renderAlphaClock(this));   // (round 6) src/ticker.js: smooth at any frame rate
     this.perf?.lap('render');
     // spare time in this frame (under ~10 ms of work so far) goes to queued idle work
     if (this.idleQ?.size && this.perf) { const used = performance.now() - this.perf.start; if (used < 10) this.drainIdle(Math.min(3, 10 - used)); this.perf.lap('idle'); }
@@ -1415,6 +1416,7 @@ class Game {
     if (this.eating % 4 === 0) { this.audio.play('eat'); this.particles.burst(p.pos.x - Math.sin(p.yaw) * 0.4, p.pos.y + 1.4, p.pos.z - Math.cos(p.yaw) * 0.4, 0xc8702a, 3, 0.05); }
     if (this.eating >= (d.eatTicks ?? 32)) {
       const prof = profileOf(s);   // pot food carries its own nutrition, saturation and effects
+      const eatenPr = prof ? null : topProps(s);   // the eaten item's properties (blessed bread: src/itemprops.js), read before it is used up
       // freshness (src/magic/freshness.js): never worse than classic; fresh and warm food give a little more on top
       const fz = eatPrep(s, this.ticks, true), fm = fz.mul;
       if (prof) applyProfile(p, fm < 1 ? { ...prof, nutrition: Math.round(prof.nutrition * fm), saturation: +(prof.saturation * fm).toFixed(2) } : prof);
@@ -1423,7 +1425,7 @@ class Game {
       for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // warm or fresh: a short pleasant effect
       if (fz.sat) p.saturation = Math.min(p.food, (p.saturation || 0) + fz.sat);              // and a little more saturation
       if (fromBasket) { if (p.mode !== 'creative') s.n--; p.inv[p.sel] = this.ui.settleNext(held, nx, s); this.ui.refresh(); } else p.consumeHeld();   // an emptied bunch unwraps
-      this.audio.play('burp'); this.eating = 0; this.eatFrom = null; this.ui.lastStats = null; this.events.emit('eat', d.id);
+      this.audio.play('burp'); this.eating = 0; this.eatFrom = null; this.ui.lastStats = null; this.events.emit('eat', d.id, eatenPr ? { pr: eatenPr } : undefined);
     }
   }
   releaseBow() {
@@ -1688,6 +1690,7 @@ class Game {
     if (!cage || p.mode === 'creative') return;
     const cx = Math.floor(p.pos.x), cy = Math.floor(p.pos.y), cz = Math.floor(p.pos.z);
     this.cageCd ||= new Map();
+    if (!this.cageNear(cx, cy, cz, cage)) return;   // (round 6) no section in reach can hold a cage: skip the 22869-cell walk
     for (let dy = -10; dy <= 10; dy++) for (let dz = -16; dz <= 16; dz++) for (let dx = -16; dx <= 16; dx++) {
       if (w.get(cx + dx, cy + dy, cz + dz) !== cage) continue;
       const x = cx + dx, y = cy + dy, z = cz + dz, k = x + ',' + y + ',' + z;
@@ -1703,6 +1706,8 @@ class Game {
       }
     }
   }
+  // (round 6) could any section within the cage scan box (16 sideways, 10 up and down) hold a cage? src/budget.js
+  cageNear(cx, cy, cz, id) { return sectionsHold(this.world, cx - 16, cy - 10, cz - 16, cx + 16, cy + 10, cz + 16, id); }
   tickTraps() {
     const p = this.player, w = this.world, under = w.get(p.pos.x, p.pos.y - 0.2, p.pos.z);
     if (!B.pressure_tile || (under !== B.pressure_tile && w.get(p.pos.x, p.pos.y, p.pos.z) !== B.pressure_tile)) return;

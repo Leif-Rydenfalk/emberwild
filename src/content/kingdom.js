@@ -40,3 +40,14 @@ I(34000, 'sigil', { maxStack: 1, display: 'Sigil' });
 I(34001, 'sealed_writ', { maxStack: 1, display: 'Sealed Writ' });
 I(34002, 'sealed_scroll', { maxStack: 1, display: 'Sealed Scroll' });
 I(34003, 'law_book', { maxStack: 1, display: 'Book of Law' });
+// a torn map: one ragged quarter of a chart of a forgotten place (src/realm/maps.js; the tear is on the stack, ids 34010-34019)
+addPainter('item_torn_map', paint((px, r) => {
+  const PAPER = hex('#e8dcc0'), INK = hex('#4a4038'), EDGE = hex('#b8a478');
+  for (let x = 2; x <= 13; x++) for (let y = 3; y <= 12; y++) {
+    const rag = (x === 2 || x === 13 || y === 3 || y === 12) ? r() < 0.4 : (x + y > 20 ? r() < 0.55 : true);   // torn along one corner
+    if (rag) px(x, y, shade(x + y > 19 ? EDGE : PAPER, 0.88 + r() * 0.12));
+  }
+  for (const [x, y] of [[4, 5], [5, 6], [6, 6], [7, 7], [8, 8], [5, 9], [6, 10], [9, 5], [10, 6]]) px(x, y, INK);
+  px(10, 9, WAX); px(9, 8, WAX); px(11, 10, WAX_D);
+}));
+I(34010, 'torn_map', { maxStack: 1, display: 'Torn Map' });

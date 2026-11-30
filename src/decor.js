@@ -84,7 +84,7 @@ const meshes = new Map();         // dkey -> THREE.Object3D (main thread only)
 let group = null, meshDim = null;
 const playing = new Map();        // dkey -> { until }
 
-function markDirty(k) { const m = meshes.get(k); if (m) { group?.remove(m); meshes.delete(k); } }
+export function markDirty(k) { const m = meshes.get(k); if (m) { group?.remove(m); meshes.delete(k); } }   // (exported: a frame another package changes, src/realm/wantwall.js)
 
 // ---------------------------------------------------------------- interaction helpers (runtime)
 // what main.js would have done with the targeted block if the held item had no onUse
@@ -189,6 +189,7 @@ function anchorUse(ctx) {
 function decorBreak({ x, y, z, game }) {
   const k = dkey(game.world.dim, x, y, z), rec = DECOR.get(k);
   if (!rec) return;
+  if (rec.town) { DECOR.delete(k); playing.delete(k); markDirty(k); return; }   // a town's want-wall frame shows what the town lacks; breaking it gives nothing (src/realm/wantwall.js)
   if (rec.item && rec.kind !== 'pot' && rec.kind !== 'jukebox') drop(game, rec.item, 1, x, y, z, rec.banner ? { banner: rec.banner } : null);
   if (rec.held) drop(game, rec.held.id, 1, x, y, z, rec.held.ench ? { ench: rec.held.ench } : null);
   for (const a of rec.armor || []) if (a) drop(game, a.id, 1, x, y, z, a.ench || a.dmg ? { ench: a.ench, dmg: a.dmg } : null);

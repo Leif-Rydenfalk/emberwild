@@ -28,6 +28,11 @@ const BLOCKS = process.argv.includes('--blocks');   // --blocks: dig ticks, a br
 const WATER = process.argv.includes('--water'), CALLERS = process.argv.includes('--callers');   // --callers: a sky castle's choir from 450 blocks to arrival (audio/callers.js)
 const UI = process.argv.includes('--ui');   // --ui: the interface and moment sounds (audio/moments.js), the title ambience first
 const MAGIC = process.argv.includes('--magic');   // --magic: a magic grove (glow lichen, glowcaps, lumen stones, a strong magic field) at dawn, day and night; REEL_TRACE=1 logs every sound start
+// --villager: one villager close by in a small hamlet (greetings, trades, talk, hurt, whispers), for Leif 2026-11-30
+// "his voice sounds like many villagers stacked together"; --wild: alone far from any town, day to night, the sparse
+// wild calls (audio/layers.js wild shots); both seed Math.random so a before and an after hear the same timeline
+const VILLAGER = process.argv.includes('--villager'), WILD = process.argv.includes('--wild');
+if (VILLAGER || WILD) { let sd = 0x2f6e2b1; Math.random = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296); }
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const out = resolve(args[0] || resolve(HERE, UI ? '../../dist/audio-reel-ui.wav' : CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : MAGIC ? '../../dist/audio-reel-magic.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
@@ -66,7 +71,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (BLOCKS) { blocksReel(); } else if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
+if (VILLAGER) { villagerReel(); } else if (WILD) { wildReel(); } else if (BLOCKS) { blocksReel(); } else if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -92,7 +97,7 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
 }
-const END = UI || BLOCKS ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
+const END = UI || BLOCKS || VILLAGER || WILD ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
 
 function uiReel() {
   // the title (its ambience loop), then every interface sound, the big moments one by one, and a goal earned in a fight
@@ -195,6 +200,32 @@ function callersReel() {
   section('arrival, bloom'); walk(70, 10, 6); walk(10, 0, 10);
   section('combat'); for (let k = 0; k < 6; k++) add(1, () => a.combat());
   section('visited, later'); add(0, () => { S.bloom.set(c.id, a.now() - 100); player.pos.x = 120; }); walk(120, 110, 10);
+}
+function villagerReel() {
+  // a hamlet of six round a bell; one librarian two blocks off (the 101631-490 report: a lone librarian by a lectern)
+  const town = { id: 'town:hamlet', bell: [0, 61, 0], r: 20, folk: [], vx: { prosperity: 0.5, econ: { state: 'thriving', pop: 6, prosperity: 0.5, b: [] } } };
+  FOLK_STATE.settlements[town.id] = town;
+  const rec = { seed: 1583542298, act: { name: 'wander' }, prof: 'librarian', n: { food: 0.8, rest: 0.8, safety: 0.9, company: 0.6 } };
+  const e = { type: 'hearthfolk', def: MOBS.hearthfolk || { folk: true }, pos: { x: 2.5, y: 61, z: -2 }, h: 1.7, w: 0.6, attackAnim: 0, folk: rec, age: 0 };
+  game.entities.list = [e]; game.time = 5000;
+  const idle = (n, gap) => { for (let k = 0; k < n; k++) add(gap, () => { e.attackAnim = k % 2 ? 0 : 4; a.mob('hearthfolk', 'idle', 3); }); };
+  section('greetings'); idle(8, 1.4);
+  section('trading'); add(0, () => { rec.act.name = 'trade'; }); for (let k = 0; k < 4; k++) add(1.8, () => { game.events.emit('trade', e); if (k === 0) a.mob('villager', 'idle', 1); });
+  section('talking, happy'); add(0, () => { rec.act.name = 'socialize'; }); for (let k = 0; k < 24; k++) add(0.5, () => { if (Math.random() < 0.05) a.mob('hearthfolk', 'idle', 3); });
+  section('whispers'); for (let k = 0; k < 4; k++) add(1.5, () => game.events.emit('folk', 'whisper', rec, e));
+  section('hurt'); add(0, () => { rec.act.name = 'wander'; }); for (let k = 0; k < 4; k++) add(1.3, () => a.mob('hearthfolk', 'hurt', 3));
+  section('alone, wandering'); add(0, () => { delete FOLK_STATE.settlements[town.id]; e.pos.x = 4; }); for (let k = 0; k < 24; k++) add(0.5, () => { e.pos.x += 0.05; });
+}
+function wildReel() {
+  // alone, far from any town or person, from day to deep night; the wild must not be silent (Leif 2026-11-30)
+  let biome = 'forest';
+  game.gen.column = () => ({ biome, climate: { temp: /taiga/.test(biome) ? 0.2 : 0.6 }, h: 60, ocean: false, river: false });
+  const set = (b, time) => () => { biome = b; game.time = time; room = 'open'; game.daylight = time > 13000 && time < 23000 ? 0.1 : 1; };
+  const walk = (n, fam) => { for (let k = 0; k < n; k++) add(0.5, () => { player.pos.x += 0.12; if (k % 2 === 0) materialSound(a, fam, 'step', { vol: 0.5 }); }); };
+  section('forest, day'); add(0, set('forest', 5000)); walk(60, 'grass');
+  section('meadow, dusk'); add(0, set('meadow', 12400)); walk(50, 'grass');
+  section('forest, night'); add(0, set('forest', 18000)); walk(60, 'leaves');
+  section('taiga, night'); add(0, set('pine_taiga', 19000)); walk(50, 'snow');
 }
 function townReel() {
   const bld = (role, x, z) => ({ role, box: { x0: x, y0: 60, z0: z, x1: x + 6, y1: 66, z1: z + 6 }, ruined: false });

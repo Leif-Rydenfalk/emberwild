@@ -194,7 +194,7 @@ test('knives, skillet and oven know the new foods', () => {
   assert.deepEqual(cutResult(B.corn, 0, () => 1), [[B.corn_seeds, 2]]);
   assert.equal(skilletResult(B.raw_sausage, recipes.SMELT), B.sausage);
   assert.equal(recipes.SMELT[B.raw_blood_pudding], B.blood_pudding);
-  assert.ok(recipes.RECIPES.some(r => r.out === B.crock) && recipes.RECIPES.some(r => r.out === B.drying_rack) && recipes.RECIPES.some(r => r.out === B.blessed_bread));
+  assert.ok(recipes.RECIPES.some(r => r.out === B.crock) && recipes.RECIPES.some(r => r.out === B.drying_rack) && recipes.RECIPES.some(r => r.out === B.bread && r.props?.blessed));   // blessed bread is bread with a property (src/itemprops.js)
 });
 
 test('the world: wild seeds, cursed loot, trades, cook notes teach the secret dishes', () => {

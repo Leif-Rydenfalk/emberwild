@@ -452,3 +452,29 @@ test('folk: a settlement spawns its folk within the budget (one a tick when it i
   assert.equal(sliced.seen[f2 + n - 1], n, 'then one a tick until all are out');
   assert.deepEqual(sliced.fids.length, n, 'the same number of folk');
 });
+
+// tickCages' gate (round 6): sectionsHold says yes whenever the old 33 x 21 x 33 world.get walk would find a cage
+test('sectionsHold: never misses a block the full box walk finds', async () => {
+  const { sectionsHold } = await import('../src/budget.js');
+  const { Section } = await import('../src/chunkstore.js');
+  const { BY_NAME: BN } = await import('../src/blocks.js');
+  const cage = BN.spawner_cage ?? BN.stone, fill = [BN.stone, BN.dirt, 0, BN.grass];
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+  for (let trial = 0; trial < 30; trial++) {
+    const cols = new Map();
+    for (let sx = -3; sx <= 3; sx++) for (let sz = -3; sz <= 3; sz++) {
+      const c = { secs: new Map() }; cols.set(sx + ',' + sz, c);
+      for (let sy = 0; sy < 8; sy++) { const s = new Section(fill[(rnd() * 4) | 0]); if (rnd() < 0.5) for (let k = 0; k < 40; k++) s.set((rnd() * 4096) | 0, fill[(rnd() * 4) | 0]); c.secs.set(sy, s); }
+    }
+    const put = (x, y, z, id) => cols.get((x >> 4) + ',' + (z >> 4)).secs.get(y >> 4).set((x & 15) + ((z & 15) << 4) + ((y & 15) << 8), id);
+    if (trial % 3) put(((rnd() * 96) | 0) - 48, (rnd() * 128) | 0, ((rnd() * 96) | 0) - 48, cage);
+    const w = { column: (sx, sz) => cols.get(sx + ',' + sz), get(x, y, z) { const c = cols.get((x >> 4) + ',' + (z >> 4)), s = c?.secs.get(y >> 4); return s ? s.get((x & 15) + ((z & 15) << 4) + ((y & 15) << 8)) : -1; } };
+    const cx = ((rnd() * 40) | 0) - 20, cy = 20 + ((rnd() * 80) | 0), cz = ((rnd() * 40) | 0) - 20;
+    let walk = false;
+    for (let dy = -10; dy <= 10 && !walk; dy++) for (let dz = -16; dz <= 16 && !walk; dz++) for (let dx = -16; dx <= 16; dx++) if (w.get(cx + dx, cy + dy, cz + dz) === cage) { walk = true; break; }
+    const gate = sectionsHold(w, cx - 16, cy - 10, cz - 16, cx + 16, cy + 10, cz + 16, cage);
+    if (walk) assert.ok(gate, `trial ${trial}: the walk found a cage the gate missed`);
+  }
+  // an empty world says no
+  assert.equal(sectionsHold({ column: () => ({ secs: new Map([[3, new Section(BN.stone)]]) }) }, 0, 40, 0, 32, 60, 32, cage), false);
+});

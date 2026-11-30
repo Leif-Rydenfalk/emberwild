@@ -1071,3 +1071,67 @@ test('echoes: delay by distance to a cliff, flutter in a canyon, none on the pla
   assert.ok(ir.far.len >= open.decay, 'the impulse holds the whole tail');
   assert.ok(Math.abs(Ld[i0 + 2]) < Math.abs(Rd[i0 + 2]) + 1e-9, 'a cliff on the right echoes in the right ear');
 });
+
+// Leif 2026-11-30 (101631-490): "his voice sounds like many villagers stacked together. Dark fantasy magic". A villager
+// is ONE voice: one recording take per villager (its own throat), never a second take under it, never over its own
+// voice, at most TALKERS villagers voiced at once; inside a town with one villager by you the crowd recording is far
+// and dark; alone in the wild the land has its own sparse calls.
+import { folkTimbre, TALKERS, FOLK_WET } from '../src/audio/folk.js';
+test('a villager speaks with one voice: one take, never stacked on itself, few at once, a faint room', () => {
+  const { a, ctx } = started();
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  assert.ok(a.bank.buf.mob_hum.length >= 2, 'two recordings of the hum (two men): the stacking came from mixing them');
+  const mk = (i, x) => ({ type: 'hearthfolk', def: MOBS.hearthfolk, pos: { x, y: 61, z: -2 }, h: 1.7, w: 0.6, attackAnim: 4, folk: { seed: 1583542298 + i * 7919, act: { name: 'wander' }, n: {} } });
+  const folk = [mk(0, 2.5), mk(1, -2.5), mk(2, 0.5), mk(3, 4)];
+  const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  const game = { player, world: { dim: 0, get: (x, y) => (Math.floor(y) < 61 ? B.grass : 0), skyExposed: () => true }, events: { on() {}, emit() {} }, entities: { list: folk.slice(0, 1) }, ui: { open: false }, gen: { column: () => ({ biome: 'plains', climate: { temp: 0.6 }, h: 60 }) }, daylight: 1, time: 3000, weather: { rain: 0, thunder: 0 }, settings: { musicOn: false } };
+  a.attach(game);
+  // every recorded buffer played, by voice
+  const played = []; const so = a.sample.bind(a); a.sample = (v, t, buf, s) => { played.push({ v, buf }); return so(v, t, buf, s); };
+  const wets = []; const vo = a.voice.bind(a); a.voice = (prio, p, maxD, vol, bus, o) => { const v = vo(prio, p, maxD, vol, bus, o); if (v && bus === 'mob') wets.push(o?.wet || 0); return v; };
+  const byVoice = () => { const m = new Map(); for (const x of played) { if (!m.has(x.v)) m.set(x.v, new Set()); m.get(x.v).add(x.buf); } return m; };
+  // hurt (it had the octave under-layer from a second take: two men at once), greetings, yes
+  const takes = new Set();
+  for (const kind of ['hurt', 'idle', 'yes', 'hurt', 'idle', 'death']) {
+    ctx.currentTime += 3; folk[0].attackAnim = 4; a.folk.state(folk[0]).greet = 0; a.folk.greetAt = -99;
+    played.length = 0; a.mob('hearthfolk', kind, 2);
+    for (const [, bufs] of byVoice()) { assert.equal(bufs.size, 1, kind + ': one recording in the voice, not ' + bufs.size); for (const b of bufs) takes.add(b); }
+  }
+  assert.equal(takes.size, 1, 'the same villager always speaks with the same throat');
+  assert.ok(wets.length && wets.every(w => w === FOLK_WET), 'a faint room on every villager voice');
+  // never over its own voice: a second word at once is held back
+  ctx.currentTime += 3; const said = a.folk.said; a.mob('hearthfolk', 'hurt', 2); a.mob('hearthfolk', 'hurt', 2);
+  assert.equal(a.folk.said, said + 1, 'one hurt voice at a time'); assert.ok(a.folk.overlaps >= 1);
+  // emotions and murmurs share the guard
+  const t0 = a.now(); assert.equal(a.folk.claim(folk[1], t0, 1), true); assert.equal(a.folk.claim(folk[1], t0 + 0.5, 1), false, 'still speaking'); assert.equal(a.folk.claim(folk[1], t0 + 1.2, 1), true, 'done, may speak again');
+  // the greeting gesture (attackAnim rising: it turns to you) is the greeting, not an attack voice on top of it
+  { ctx.currentTime += 5; a.folk.talk = []; const g = mk(9, 1.5); g.attackAnim = 0; game.entities.list = [g]; a.watchMobs(game);
+    g.attackAnim = 4; a.folk.greetAt = -99; played.length = 0; const w0 = wets.length; a.watchMobs(game); a.mob('hearthfolk', 'idle', 1);
+    assert.equal(wets.length - w0, 1, 'one voice for a greeting (was an attack voice with an octave-down second take and a thump, plus the hm)');
+    assert.equal(new Set(played.map(x => x.buf)).size, 1); }
+  // a crowd of greeters: at most TALKERS at once
+  ctx.currentTime += 5; game.entities.list = folk; a.folk.talk = [];
+  let n0 = a.folk.said; for (const e of folk) a.folk.say(e, 'idle', e.pos, 0.2, { s: 'mob_hum' });
+  assert.equal(a.folk.said - n0, TALKERS, 'at most ' + TALKERS + ' villagers voiced at once');
+  // timbres: stable, low on the whole, different villagers differ
+  assert.deepEqual(folkTimbre(42), folkTimbre(42));
+  const ps = Array.from({ length: 200 }, (_, i) => folkTimbre(i * 7919 + 13).pitch); assert.ok(Math.max(...ps) < 1.15 && ps.filter(p => p < 0.95).length > 100, 'low voices, a few lighter');
+  // the town crowd recording does not sit on one villager by you
+  const T = townOf(settlement({ pop: 6 })), lv = (crowd) => townSources(T, { x: 0, y: 64, z: 0, hour: 12, raid: false, crowd }).beds.find(b => b.key === 'crowd');
+  const one = lv({ n: 1, talk: 0, eat: 0, work: 0, haul: 0, x: 2, y: 64, z: 0 }), many = lv({ n: 6, talk: 3, eat: 0, work: 0, haul: 0, x: 2, y: 64, z: 0 });
+  assert.ok(one.level < many.level * 0.5 && one.lp <= 1400, `one villager by you: the crowd far and dark (${one.level.toFixed(3)} vs ${many.level.toFixed(3)})`);
+});
+test('alone in the wild the land is not silent: sparse, quiet, far calls by biome and hour', () => {
+  const W = (o) => ambientLayers(ENV({ wild: true, ...o })).shots, keysOf = (l) => l.map(s => s.key);
+  const day = W({ time: 5000 }), night = W({ time: 18000, day: 0.1 }), desert = W({ biome: 'desert', leaves: 0, temp: 0.9 });
+  assert.ok(['treecreak', 'twig', 'scurry', 'crow'].every(k => keysOf(day).includes(k)), 'the woods by day: ' + keysOf(day));
+  assert.ok(keysOf(night).includes('nightbreath') && keysOf(night).includes('foxscream'), 'the woods by night');
+  assert.ok(keysOf(desert).includes('sandhiss'));
+  assert.ok(!keysOf(ambientLayers(ENV({ time: 5000 })).shots).includes('treecreak'), 'not in or near a town');
+  assert.ok(!keysOf(W({ time: 5000, danger: true })).includes('twig') && !keysOf(W({ time: 5000, rain: 0.8 })).includes('crow'), 'hushed by danger and storms');
+  for (const L of [day, night, desert]) {
+    const wild = L.filter(s => /treecreak|twig|scurry|crow|foxbark|deer|nightbreath|foxscream|critter|sandhiss|sandslip|carrion/.test(s.key)), rate = wild.reduce((s, x) => s + x.rate, 0);
+    assert.ok(rate > 1 / 60 && rate < 1 / 12, `about one every 20-40 s (${(1 / rate).toFixed(0)} s)`);
+    for (const s of wild) { assert.ok(s.vol <= 0.05, s.key + ' quiet'); assert.ok(MAN[s.sample], s.key + ' sample ' + s.sample); }
+  }
+});

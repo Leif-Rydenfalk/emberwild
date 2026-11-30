@@ -1,5 +1,6 @@
 // Player: fixed 20 TPS movement physics (walk, sprint, sneak edge-guard, jump, swim, climb, fly),
 // survival stats and inventory.
+import { normalizeGive } from './itemprops.js';
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME } from './blocks.js';
 import { move, boxFree } from './physics.js';
@@ -45,6 +46,7 @@ export class Player {
   heldDef() { const s = this.held(); return s ? ITEMS[s.id] : null; }
 
   give(id, n = 1, extra) {
+    { const a = normalizeGive(id, extra); if (a) { id = a.id; extra = a.extra; } }   // an old variant id (blessed_bread) arrives as the kind with its property (src/itemprops.js)
     const def = ITEMS[id];
     if (!def) return n;
     const max = def.maxStack || 64;

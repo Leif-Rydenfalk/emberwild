@@ -2019,7 +2019,7 @@ export class World {
   // deferred re-mesh per column, sent by pump() when the column's job is answered and there is room (v0.51 on
   // Leif's M1: 470-580 jobs in flight from flowing water and ticks).
   capOf() { return this.workers.length * (this.game.mobile ? 6 : 8); }
-  job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol], need = [], vp = null, stream = false } = {}) {
+  job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol], need = [], vp = null, stream = false, ground = false } = {}) {
     // a volume-only request (a section drawn with a stand-in light volume) is cheap and visible: it goes past the
     // cap like an edit instead of waiting behind the streaming queue
     const volOnly = vol.length > 0 && !data.length && !need.length && !remesh.length && !geo.length && !force && !c.jobs;
@@ -2031,10 +2031,13 @@ export class World {
       this.deferred.add(c); this.stats.deferred = (this.stats.deferred || 0) + 1;
       return false;
     }
-    if (!urgent && full) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
+    // the ground under and around the player and the path just ahead (streaming tier 0) are never capped: they are the
+    // work that matters most, and a cap that let them wait behind far columns was round 13's streaming bug
+    if (!urgent && full && !ground) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
     if (c.defer) { for (const s of c.defer.remesh) remesh = [...remesh, s]; for (const s of c.defer.geo) geo = [...geo, s]; c.defer = null; this.deferred.delete(c); }
     const id = ++this._jid, w = this.jobWorker(c.cx, c.cz);
-    this.out.set(id, { k: this.key(c.cx, c.cz), c, w, t: performance.now(), u: urgent });
+    (this._gAsked ||= new Set()).add((c.cx >> 1) + ',' + (c.cz >> 1));   // its 2x2 group now lives in that worker (stealGroup)
+    this.out.set(id, { k: this.key(c.cx, c.cz), c, w, t: performance.now(), u: urgent, p, s: stream });   // p: its priority (reprioritise keeps it current; cancels compare it)
     if (urgent) this._urgentOut = (this._urgentOut || 0) + 1;
     this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
@@ -2677,6 +2680,7 @@ export class World {
       const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
       _box.min.set(c.cx * 16, (c.sent[0] ?? 0) * 16, c.cz * 16); _box.max.set(c.cx * 16 + 16, ((c.sent[c.sent.length - 1] ?? 8) + 1) * 16, c.cz * 16 + 16);
       const p = this.viewPrio(dx, dz, d2, _frustum.intersectsBox(_box), fx, fz) ?? 2000;
+      if (o.s) o.p = p;   // main's copy too: cancelOutranked compares the jobs out by their current priority
       let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push([c.cx, c.cz, p]);
     }
     for (const [w, list] of per) w.postMessage({ t: 'prio', dim: this.dim, list });
@@ -2755,20 +2759,35 @@ export class World {
       const vpOf = (cy) => { const dy = onPath && Math.abs(cy - pcyAhead) < Math.abs(cy - pcy) ? cy - pcyAhead : cy - pcy; let o = 0.35 * dy * dy + (dy > 0 ? 0.5 * dy : 0); if (b && cy >= b[0] && cy <= b[1]) o = Math.min(o, 3); if (!this.visAt(cx, cz, cy)) o += 40; return o; };
       const vps = new Map(list.map(cy => [cy, vpOf(cy)]));
       let best = Infinity; for (const cy of list) if (!c.has?.has(cy)) best = Math.min(best, vps.get(cy));
-      cand.push({ c, list, sig, want, p: p + (best === Infinity ? 0 : best), vps });
+      cand.push({ c, list, sig, want, p: p + (best === Infinity ? 0 : best), p0: p, vps });
     }
     cand.sort((a, b) => a.p - b.p);
     if (cam) this.reprioritise(pcx, pcz, fx, fz);
-    this.cancelStale(pcx, pcz, rd, cand);
+    this.cancelStale(pcx, pcz, rd);
+    // Dispatch in strict priority order (round 13; Leif 2026-11-30: "we're not even trying to load because other things
+    // hundreds of chunks away are being forwarded in the queue", "not a single resource loading the current chunk").
+    // Every 8 x 8-column tile belongs to one worker (jobWorker), so the columns ahead of the player usually all queue on
+    // one or two workers. The old loop skipped a column whose worker had 7 jobs out and gave the slot to the next one
+    // down the list: the columns behind and to the sides (other tiles, other workers) took every slot while the ones in
+    // front and the one under the player waited, and turning round "loaded faster" because then the idle workers'
+    // tiles were in front. Now:
+    //  - tier 0 (the ground under and around the player, and the path just ahead: viewPrio < -3) always goes out, past
+    //    every cap (a worker runs its queue by priority, so it is next on its worker);
+    //  - the rest go out in order while there is room; once a better column is held back (its worker full, or no room),
+    //    lower ones only go to a worker with less than 2 jobs out (no core idles, but nothing worse fills the slots);
+    //  - a held-back column takes the slot of a much worse job still queued on its worker (cancelOutranked).
     let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
-    // and per worker: one worker's backlog (the tiles around spawn all belong to one) must not take every slot while
-    // the others sit idle (holes 60/min with all 32 slots held by one queue)
-    const perW = new Map(), capW = this.game.mobile ? 5 : 7;
-    for (const o of this.out.values()) perW.set(o.w, (perW.get(o.w) || 0) + 1);
+    const perW = new Map(), capW = this.game.mobile ? 5 : 7, held = [];
+    for (const o of this.out.values()) if (!o.cx) perW.set(o.w, (perW.get(o.w) || 0) + 1);
     for (const q of cand) {
-      if (room <= 0) break;
-      const c = q.c, qw = this.jobWorker(c.cx, c.cz), nw = perW.get(qw) || 0;
-      if (nw >= capW) continue;
+      const c = q.c, t0 = q.p0 < -3;
+      let qw = this.jobWorker(c.cx, c.cz), nw = perW.get(qw) || 0;
+      if (nw >= 2) { const sw = this.stealGroup(c, perW, nw); if (sw) { qw = sw; nw = perW.get(sw) || 0; } }
+      if (!t0) {
+        if (held.length && nw >= 2) { held.push([q, qw]); continue; }
+        if (room <= 0 && nw >= 2) { held.push([q, qw]); continue; }
+        if (nw >= capW) { held.push([q, qw]); continue; }
+      }
       perW.set(qw, nw + 1);
       // sections leaving the window go now, each on its own (geometry range, light slot, blocks, light)
       c.has ||= new Set(); c.sb ||= new Map();
@@ -2781,9 +2800,12 @@ export class World {
       if (!data.length && !need.length && !c.needVol.size) { this.checkReady(c); continue; }   // only left the window: no job
       const order = [...q.list].sort((a, b) => q.vps.get(a) - q.vps.get(b));
       // volumes for sections coming back into view (their mesh may be cached in the worker)
-      this.job(c, q.p, { data, need, list: order, vp: order.map(cy => +q.vps.get(cy).toFixed(2)), stream: true, vol: this.lvOn ? [...new Set([...c.needVol, ...need])] : [] });
+      // p: the column's own priority (the worker adds each section's vp itself: it was counted twice)
+      if (this.job(c, q.p0, { data, need, list: order, vp: order.map(cy => +q.vps.get(cy).toFixed(2)), stream: true, ground: t0, vol: this.lvOn ? [...new Set([...c.needVol, ...need])] : [] }) === false) { perW.set(qw, nw); continue; }
       room--;
     }
+    this.stats.held = held.length;
+    if (held.length) this.cancelOutranked(held);
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
     if (!cand.length) this.pregenTick(pcx, pcz, fx, fz);   // only with the whole ring in (it must never take CPU from it)
@@ -2803,25 +2825,64 @@ export class World {
     if (drop.length) { this._lc = null; this.worker.postMessage({ t: 'unload', dim: this.dim, keys: drop }); }
     this.flushCull();
   }
+  // Work stealing at the 2x2 group level (round 13): the columns ahead of the player usually lie in one or two 8 x 8 tiles,
+  // i.e. one or two workers, while the others sit idle (Leif's v0.53.100 dumps: 2 of 5 workers with 0 jobs, 7-10 queued
+  // on the others). A 2x2 group that no worker has ever been asked for (no meshes, no group list anywhere) may go to
+  // the least busy worker instead of its tile's owner, for good, the way the spawn ring is dealt (jobWorker). Its
+  // neighbours may then be generated twice (once in each worker): extra work on cores that were idle.
+  stealGroup(c, perW, nw) {
+    if (/[?&]steal=0(&|$)/.test(globalThis.location?.search || '')) return null;   // A/B: ?steal=0
+    const gk = (c.cx >> 1) + ',' + (c.cz >> 1);
+    if (this._gAsked?.has(gk) || this.tileOwner.has('g' + gk)) return null;
+    let bi = -1, bn = Infinity;
+    this.workers.forEach((w, i) => { const n = perW.get(w) || 0; if (n < bn) { bn = n; bi = i; } });
+    if (bi < 0 || bn >= 2 || bn >= nw - 1) return null;
+    this.tileOwner.set('g' + gk, bi); this.stats.stolen = (this.stats.stolen || 0) + 1;
+    return this.workers[bi];
+  }
   // Streaming jobs of columns the player has left take their worker turns from the ground round them (Leif 235903, v0.53.73:
   // flying, 27 of 30 slots held by columns behind him at 1-2.7 s a job on his M1, the 49 columns round him never asked:
-  // minutes of LOD only). Twice a second: queued jobs of columns outside the current ring go back, and while columns within
-  // 3 of the player wait for a slot, the farthest jobs (5+ columns away) go back too. The worker answers each with a skip
-  // (worker.js 'cancel'), which frees its slot; a started job finishes as before.
-  cancelStale(pcx, pcz, rd, cand) {
+  // minutes of LOD only). Twice a second: queued jobs of columns outside the current ring go back. The worker answers each
+  // with a skip (worker.js 'cancel'), which frees its slot; a started job finishes as before.
+  // (Until round 13 it also took back the farthest jobs on any worker while near columns waited: the near columns were
+  // waiting for their own worker, the freed slots went to more far columns, which were cancelled again: 1,795-2,142
+  // cancels in Leif's v0.53.100 sessions. cancelOutranked below replaces that rule.)
+  cancelStale(pcx, pcz, rd) {
     const now = performance.now(); if (now - (this._cxT || 0) < 500) return; this._cxT = now;
-    let nearWait = 0; for (const q of cand) { const dx = q.c.cx - pcx, dz = q.c.cz - pcz; if (dx * dx + dz * dz <= 9) nearWait++; }
-    const per = new Map(), far = [];
+    const per = new Map();
     for (const [id, o] of this.out) {
       if (o.u || o.cx) continue;
       const c = o.c || this.cols.get(o.k); if (!c) continue;
       const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
       if (d2 > (rd + 1) * (rd + 1)) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); }
-      else if (d2 >= 25) far.push([d2, id, o]);
     }
-    if (nearWait) { far.sort((a, b) => b[0] - a[0]); for (const [, id, o] of far.slice(0, nearWait)) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); } }
+    this.postCancel(per);
+  }
+  postCancel(per) {
     let n = 0; for (const [w, ids] of per) { w.postMessage({ t: 'cancel', ids }); n += ids.length; }
     if (n) this.stats.cancelled = (this.stats.cancelled || 0) + n;
+    return n;
+  }
+  // A column held back (its worker full, or no room) takes the slot of a queued streaming job that ranks far below it:
+  // on its own worker when that worker is full, else the worst job out anywhere. Only clearly worse jobs (12 priority
+  // units: about 3 columns of distance, or in view against behind) and at most one per held column, four times a second;
+  // the taken-back column is asked again later in its turn. A started job finishes (the worker ignores the cancel).
+  cancelOutranked(held) {
+    const now = performance.now(); if (now - (this._coT || 0) < 250) return 0; this._coT = now;
+    const MARGIN = 12, per = new Map(), taken = new Set();
+    const jobs = []; for (const [id, o] of this.out) if (o.s && !o.u && !o.cx && o.p !== undefined) jobs.push([id, o]);
+    if (!jobs.length) return 0;
+    jobs.sort((a, b) => b[1].p - a[1].p);   // worst first
+    for (const [q, qw] of held.slice(0, 16)) {
+      const full = jobs.filter(([id, o]) => o.w === qw && !taken.has(id)).length >= (this.game.mobile ? 5 : 7);
+      const pick = jobs.find(([id, o]) => !taken.has(id) && (!full || o.w === qw) && o.p > q.p0 + MARGIN);
+      if (!pick) continue;
+      const [id, o] = pick; taken.add(id); o.cx = true;
+      let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id);
+    }
+    const n = this.postCancel(per);
+    if (n) this.stats.outranked = (this.stats.outranked || 0) + n;
+    return n;
   }
   // regions whose sections left: their draw groups redone once per frame, not per section
   flushCull() {

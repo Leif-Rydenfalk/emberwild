@@ -544,12 +544,14 @@ export class Entities {
       }
       // a drop lying still on the ground moves one tick in ten (performance owner 2026-11-29: piles of drops cost up to
       // 107 ms a tick on Leif's M1); a dug block under it is found within half a second, then it falls as before
+      // (round 6) a resting drop's own cell is checked on its move ticks only (one in ten): a block placed on it pushes
+      // it up within half a second, and a pile no longer reads the world twice per drop per tick
       if (d.rest > 0 && d.age % 10 !== 0) { /* resting */ } else {
       const r = move(w, d, d.vel.x, d.vel.y, d.vel.z, 0);
       d.vel.y = (d.vel.y - 0.04) * 0.98; if (r.onGround) { d.vel.x *= 0.6; d.vel.z *= 0.6; d.vel.y = 0; }
       d.rest = r.onGround && Math.abs(d.vel.x) + Math.abs(d.vel.z) < 0.003 ? (d.rest || 1) : 0;
+      const ib = w.get(d.pos.x, d.pos.y, d.pos.z); if (ib > 0 && BLOCKS[ib].solid) { d.pos.y += 0.1; d.rest = 0; }
       }
-      if (w.get(d.pos.x, d.pos.y, d.pos.z) > 0 && BLOCKS[w.get(d.pos.x, d.pos.y, d.pos.z)].solid) d.pos.y += 0.1;
       const ex = d.pos.x - p.pos.x, ey = d.pos.y - (p.pos.y + 0.6), ez = d.pos.z - p.pos.z, dist = Math.sqrt(ex * ex + ey * ey + ez * ez);   // (no Vector3 a drop a tick)
       if (d.age > (d.delay ?? 10) && dist < 1.25 && !p.dead) {
         const left = g.ui?.pickup ? g.ui.pickup(d.id, d.n, d.extra) : p.give(d.id, d.n, d.extra);   // small things group into bundles (ui.js pickup)
