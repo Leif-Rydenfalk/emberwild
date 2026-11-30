@@ -262,8 +262,11 @@ export class Lod {
     e[10] = -(far + n0) / (far - n0); e[14] = -2 * far * n0 / (far - n0);
     const px = cam.position.x, pz = cam.position.z;
     this.uniforms.pxScale.value = (g.renderer?.domElement?.height || 720) * this.farScale / (2 * Math.tan(cam.fov * Math.PI / 360));   // the far pass's own pixels
-    this.updateMask(px, pz);
+    const PT = this._pt || (this._pt = {}); let tq = performance.now();
+    const lap = (k) => { const t = performance.now(); PT[k] = (PT[k] || 0) * 0.95 + (t - tq) * 0.05; tq = t; };   // per-part main-thread ms (smoothed), perf samples lod.parts
+    this.updateMask(px, pz); lap('mask');
     if (performance.now() - (this.hideT || 0) > 500) this.hideUnder();
+    lap('hide');
     const ls = this.lastSel;
     // structure work waits until the near world is playable and while chunk streaming is busy; terrain tiles never
     // wait (the worker ignores the pause for them): the ground under an unready column must always be there
@@ -275,7 +278,8 @@ export class Lod {
     }
     if (this.structMore && !pauseStruct && this.frame % 120 === 0) { this.structMore = false; this.resend = true; }
     if (!ls || Math.abs(px - ls[0]) > MIN / 4 || Math.abs(pz - ls[1]) > MIN / 4 || this.resend || Math.abs(R - (this.selR || 0)) > 256) { this.select(px, pz, R); this.resend = false; }
-    this.receive(t0);
+    lap('select');
+    this.receive(t0); lap('receive');
     const nowS = performance.now() / 1000;
     this.uniforms.lodTime.value = nowS;
     // movement for load-order prediction (blocks per second, smoothed)
@@ -286,7 +290,9 @@ export class Lod {
       this.fadingOut = this.fadingOut.filter(f => nowS - f.since <= FADE_S); this.structDirty = true;
     }
     if (this.dirty) { const prev = this.picked; this.picked = this.pickTiles(); this.dirty = false; this.transitions(prev, nowS); this.structDirty = true; }
+    lap('pick');
     if (this.trees) { if (this.picked !== this._treePick) { this._treePick = this.picked; this.trees.dirty = true; } this.trees.fill(this.picked); }
+    lap('trees');
     // far entities (empire patrols, camps, musters): refreshed once a second, drawn with the structure boxes
     if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
     // the structure instance buffer (up to 40k boxes, ~2 MB) is refilled at most 5x a second: a box set appearing up to
@@ -296,13 +302,23 @@ export class Lod {
     if (this.workers.length && this.game.playing) {
       const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = Math.hypot(cd.x, cd.z) || 1;
       this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
-      this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures)
+      // ground first (RENDER-SPEC rule 7: ground -> near -> castles -> terrain outward): while the player stands or walks and the
+      // 3 x 3 columns round them are not in yet, the ring asks for nothing new, so its patch generation (0.6-1.7 s each on
+      // Leif's M1) does not take cores from the chunk workers. Flying keeps it going: the approach view is the ring's job
+      const W = g.world, sp = Math.hypot(...(this.vel || [0, 0]));
+      let ground = true; if (sp < 8 && W?.chunks) { const qx = Math.floor(px / 16), qz = Math.floor(pz / 16); for (let dz = -1; dz <= 1 && ground; dz++) for (let dx = -1; dx <= 1; dx++) if (!W.chunks.getN?.(qx + dx, qz + dz)) { ground = false; break; } }
+      this.stats.groundWait = ground ? 0 : (this.stats.groundWait || 0) + 1;
+      if (ground || this.stats.groundWait > 600) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures); never held more than ~10 s
     }
+    lap('farsurf');
     if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
+    lap('pump');
     if (this.imp) { try { this.imp.update(cam, g.renderer); } catch (e) { this.imp.stats.err = String(e.message || e); } }   // far sites beyond ~400 blocks: sprites baked from their real meshes
+    lap('imp');
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
-    this.horizon(cam);
-    this.draw(cam);
+    lap('structs');
+    this.horizon(cam); lap('horizon');
+    this.draw(cam); lap('draw');
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
   }
 
@@ -630,7 +646,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };

@@ -431,7 +431,11 @@ class Game {
     const scale = +(s.scale * (q.scaleMul ?? 1) * PXG.K).toFixed(3);   // PXG.K: the internal pixel grid (src/pxgrid.js)
     this.world.rd = realRd(s.rd, this.mobile);
     if (this.sky) this.sky.cloudQ = Math.min(s.cloudQ ?? 2, q.cloudQ ?? 2);
-    if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
+    // the composer keeps its own pixel ratio (read once at construction, 1): without this the scene and post targets stayed at
+    // the full canvas while the drawing buffer and the far pass were half (src/pxgrid.js), so the far composite sampled its
+    // half-size image with full-size coordinates: the flat grey-blue rectangle and the streaks of Leif's 000738 (v0.53.74),
+    // and the scene was drawn at 4x the pixels the grid meant to save (round 8)
+    if (this.renderer.getPixelRatio() !== scale || this.composer._pixelRatio !== scale) { this.renderer.setPixelRatio(scale); this.composer.setPixelRatio?.(scale); this.resize?.(); }
     this.sky.cloudScale = q.cloudScale; this.sky.u.cloudSteps.value = q.cloudSteps;
     // effects tier (perf.js LEVELS fx): fewer god-ray taps, then no bloom; the grade never changes
     this.bloom.enabled = s.bloom > 0.01 && q.bloom !== false;

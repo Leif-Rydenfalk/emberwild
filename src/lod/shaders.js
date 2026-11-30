@@ -107,6 +107,7 @@ export const BOX_VERT = `
 varying vec3 vCol;
 varying vec3 vNrm;                                    // smooth normal of the blended surface (corner gradient)
 varying float vSm;                                    // 0 cubes, 1 smooth surface
+varying float vCs;                                    // this tile's column size (blocks): the smooth zone shades one flat cell per column
 varying float vAO;                                    // valley darkening: the corner below the ring of cells round it
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
@@ -186,7 +187,7 @@ void main() {
   // it a column is under ~2 big pixels and the tops-only geometry (boxS) joins them at the corners (no gaps, no extra sides)
   float sm = smoothstep(285.0, 315.0, length(xz - cameraPosition.xz));
   vNrm = normalize(vec3((h00 + h01) - (h10 + h11), 2.0 * cs, (h00 + h10) - (h01 + h11)));
-  vSm = sm;
+  vSm = sm; vCs = cs;
   { float hr = 0.25 * (smoothTop(cellM(gi - 2, gj - 1)) + smoothTop(cellM(gi + 1, gj)) + smoothTop(cellM(gi - 1, gj + 1)) + smoothTop(cellM(gi, gj - 2)));
     vAO = 1.0 - 0.38 * smoothstep(0.0, 1.0, (hr - cy) / (cs * 1.5 + 3.0)); }
   if (sm > 0.0) {
@@ -357,6 +358,13 @@ void main() {
       int ax = a3.y >= a3.x && a3.y >= a3.z ? 1 : a3.x >= a3.z ? 0 : 2;
       vec2 q = ax == 1 ? vWorld.xz : ax == 0 ? vWorld.zy : vWorld.xy;
       pxS = exp2(ceil(log2(max(fw * 2.0, 0.0625))));
+#ifdef SMOOTHN
+      // beyond the columns (vSm, past ~300 blocks; coordinator 2026-11-30 for RENDER-SPEC rule 3: "may stay there ONLY if it
+      // never reads as smooth"): every block column is ONE flat cell (colour, normal, AO taken at its centre), so the surface
+      // reads as columns under the far view's 4 x 4 filter, never as a gradient across a slope. Columns are powers of two on
+      // the world grid (tile size / 64), so the cells line up with the columns of the cube zone nearer in
+      if (vSm > 0.5) pxS = max(pxS, vCs);
+#endif
       pxC = floor(q / pxS);
       vec2 dq = (pxC + 0.5) * pxS - q;
       vec3 d = ax == 1 ? vec3(dq.x, 0.0, dq.y) : ax == 0 ? vec3(0.0, dq.y, dq.x) : vec3(dq.x, dq.y, 0.0);
@@ -366,7 +374,7 @@ void main() {
       float m11 = dot(dWx, dWx), m12 = dot(dWx, dWy), m22 = dot(dWy, dWy), det = m11 * m22 - m12 * m12;
       if (abs(det) > 1e-14) {
         float r1 = dot(dWx, d), r2 = dot(dWy, d);
-        float sa = clamp((m22 * r1 - m12 * r2) / det, -8.0, 8.0), sb = clamp((m11 * r2 - m12 * r1) / det, -8.0, 8.0);
+        float sa = clamp((m22 * r1 - m12 * r2) / det, -32.0, 32.0), sb = clamp((m11 * r2 - m12 * r1) / det, -32.0, 32.0);   // +-32 px: a whole far column's centre (vCs)
         colS = max(vCol + dCx * sa + dCy * sb, vec3(0.0)); fogS = clamp(vFog + dFx * sa + dFy * sb, 0.0, 1.0);
 #ifdef SMOOTHN
         nrmS = vNrm + dNx * sa + dNy * sb; smS = clamp(vSm + dSx * sa + dSy * sb, 0.0, 1.0);
@@ -452,10 +460,10 @@ void main() {
 #endif
   gl_FragColor = vec4(ewOut(c), 1.0);
 }`;
-export const BOX_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;
+export const BOX_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + FRAG_BODY;
 export const FACET_FRAG = `varying vec3 vCol;\n` + FRAG_BODY;
 export const FACET_FADE_FRAG = `#define FADE\nvarying vec3 vCol;\n` + FRAG_BODY;   // previews / veils mid cross-fade (smooth throughout: no cube-to-smooth pop)
-export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
+export const BOX_FADE_FRAG = `#define BOX\n#define SMOOTHN\n#define AOV\nvarying float vAO;\n#define FADE\nvarying vec3 vCol;\nvarying vec3 vNrm;\nvarying float vSm;\nvarying float vCs;\n` + FRAG_BODY;   // tiles mid cross-fade (discard only here)
 export const STRUCT_FRAG = `#define BOX\n#define STRUCT\n#define FADE\nflat varying vec3 vCol;\nflat varying float vFade;\nflat varying float vGlow;\n` + FRAG_BODY;
 
 // distant lights: every light source of the structure plans (windows, torches, lanterns, hearths, forges, beacons)

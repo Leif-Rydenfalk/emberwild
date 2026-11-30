@@ -34,6 +34,7 @@ export class SecPool {
     if (old) {
       g.boundingSphere = old.boundingSphere;
       for (const [s, c] of old.groups.map(x => [x.start, x.count])) g.addGroup(s, c, 0);
+      if (old._md) g._md = old._md;   // world.js applyCull's multi-draw runs (same offsets after a grow)
       old.index = null; old.dispose();   // detach the shared quad index first (disposing would free it on the GPU)
       this.grows++;
     }

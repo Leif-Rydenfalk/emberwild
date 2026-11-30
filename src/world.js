@@ -101,6 +101,7 @@ void main() {
 const FRAG = `
 const float SEA = ${(W.SEA ?? 64).toFixed(1)};
 uniform sampler2D atlas;
+uniform float pxNear;    // blocks: opaque and cutout chunk pixels beyond this join the screen pixel-art filter (alpha 0 = masked, post.js pxArt)
 uniform float pxAvgOn;   // atlasPx: off by default (Leif 2026-11-29 201520: "slap a pixelation filter on the actual already-drawn image, not pixelate the texture": lod.js renderFar does that); ?pxavg=1 for A/B
 uniform float daylight, time, fogNear, fogFar, alphaMul, gamma, vibrance;
 uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
@@ -1132,7 +1133,10 @@ void main() {
 #if defined(NOWATER) || defined(WATERONLY)
   gl_FragColor = vec4(ewOut(c), alpha);
 #else
-  gl_FragColor = vec4(ewOut(c), 1.0);   // opaque and cutout: alpha 1 = crisp (alpha is the pixel-art mask, post.js pxArt)
+  // crisp only near (round 8; Leif 000230: "you should only see ... blocks very near and close ... so aliasing is never an
+  // issue"): beyond pxNear the real blocks take the far view's big pixels too (one flat 4 x 4 colour per big pixel), so the
+  // pixel-art look is the same on both sides of the chunk / ring hand-over at 96 blocks
+  gl_FragColor = vec4(ewOut(c), vFog < pxNear ? 1.0 : 0.0);   // opaque and cutout: alpha 1 = crisp (alpha is the pixel-art mask, post.js pxArt)
 #endif
 }`;
 
@@ -1256,6 +1260,7 @@ export class World {
       for (const w of this.workers) w.postMessage(m);
     } };
     this.uniforms = {
+      pxNear: { value: game.mobile || /[?&]pxnear=0(&|$)/.test(globalThis.location?.search || '') ? 1e9 : 64 },   // ?pxnear=0: chunks crisp to their edge (A/B)
       atlas: { value: null }, pxAvgOn: { value: /[?&]pxavg=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, daylight: { value: 1 }, time: { value: 0 },
       // block light arrives already coloured per channel; torchLight is a gentle overall warmth/strength
       skyLight: { value: new THREE.Color(1.0, 0.97, 0.9) }, torchLight: { value: new THREE.Color(3.0, 2.8, 2.5) },   // HDR: emitter radiance at the source (contrast pass 2026-11-29: 2.2 -> 3.0, a touch warmer; the pool's hue stays light.js's); near neutral: the colour comes from light.js (a warm tint here pushed every torch toward red, Leif 2026-11-29)
@@ -2258,26 +2263,47 @@ export class World {
     if (!changed) return hidden;
     grp.cullSig = any ? 1 : 0;
     hid.clear(); for (let i = 0; i < cl.length; i++) if (fl[i] === 1) hid.add(cl[i][0]);
+    const md = this.multiDraw();
     for (const part in grp.pools) {
       const pool = grp.pools[part], g = pool.geo, ranges = grp.ranges[part] || [];
-      g.clearGroups();
+      g.clearGroups(); delete g._md;
       if (!any) { for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0]; continue; }
+      // the visible runs: one multiDrawElements for all of them where the browser has WEBGL_multi_draw (round 9: the
+      // M1 spent ~15 ms a frame issuing ~630 chunk draw calls, one per run), else one draw group each
+      const S = md ? [] : null;
+      const add = md ? (s0, c0) => { S.push(s0 / 4 * 6 * 4, (c0 - s0) / 4 * 6); } : (s0, e0) => g.addGroup(s0 / 4 * 6, (e0 - s0) / 4 * 6, 0);
       let runStart = -1, runEnd = 0, drawn = false;
       for (const [i, start0, count0, lq] of ranges) {
-        if (fl[i] === 1) { if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; } continue; }
+        if (fl[i] === 1) { if (runStart >= 0) { add(runStart, runEnd); runStart = -1; } continue; }
         let start = start0, count = count0;
         if (lq && part === 'cutout' && fl[i] === 2) {
-          if (runStart >= 0) { g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0); runStart = -1; }
+          if (runStart >= 0) { add(runStart, runEnd); runStart = -1; }
           start += lq; count -= lq; if (count <= 0) continue;
         }
         if (runStart < 0) runStart = start;
         runEnd = start + count; drawn = true;
       }
-      if (runStart >= 0) g.addGroup(runStart / 4 * 6, (runEnd - runStart) / 4 * 6, 0);
+      if (runStart >= 0) add(runStart, runEnd);
+      if (md) {
+        const n = S.length / 2, starts = new Int32Array(n), counts = new Int32Array(n);
+        for (let k = 0; k < n; k++) { starts[k] = S[k * 2]; counts[k] = S[k * 2 + 1]; }
+        g._md = { starts, counts, n };   // n 0: nothing of this buffer is visible (vendor three draws nothing)
+        for (const mesh of pool.meshes) if (Array.isArray(mesh.material)) mesh.material = mesh.material[0];
+        continue;
+      }
       if (!drawn) g.addGroup(0, 0, 0);   // nothing of this buffer is visible: an empty group (the mesh stays, no draw)
       for (const mesh of pool.meshes) if (!Array.isArray(mesh.material)) mesh.material = [mesh.material];
     }
     return hidden;
+  }
+  // WEBGL_multi_draw for the chunk pools' visible runs (?nomd: one draw group per run, as before)
+  multiDraw() {
+    if (this._md === undefined) {
+      let ok = false;
+      try { ok = !new URLSearchParams(globalThis.location?.search || '').has('nomd') && !!this.game?.renderer?.extensions?.has?.('WEBGL_multi_draw'); } catch { ok = false; }
+      this._md = ok;
+    }
+    return this._md;
   }
   indexFor(quads) {
     if (!this.quadIndex || this.quadIndex.count < quads * 6) {

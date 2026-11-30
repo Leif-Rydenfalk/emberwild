@@ -55,7 +55,13 @@ export class VoxelVolume {
     const pcx = Math.floor(p.x / 16), pcy = Math.floor(p.y / 16), pcz = Math.floor(p.z / 16);
     const x0 = pcx - SX / 2, y0 = pcy - SY / 2 + 1, z0 = pcz - SZ / 2;   // one section below the eye's, two above it
     this.min.set(x0 * 16, y0 * 16, z0 * 16);
-    let n = 0;
+    // nothing to do (round 8, main-thread budget on Leif's M1): the same section as the last full pass, no block changed and
+    // that pass found every slot current: skip the walk (it built a key string per slot every frame). A pass that left
+    // slots waiting for their section looks again twice a second
+    const now = performance.now(), here = pcx === this._px && pcy === this._py && pcz === this._pz;
+    if (here && !this.dirty.size && this._done && (!this._waiting || now - this._scanT < 500)) return;
+    this._px = pcx; this._py = pcy; this._pz = pcz; this._scanT = now;
+    let n = 0, waiting = false;
     // nearest sections first: walk rings outward from the player's section
     const want = this._order || (this._order = (() => { const o = []; for (let z = 0; z < SZ; z++) for (let y = 0; y < SY; y++) for (let x = 0; x < SX; x++) o.push([x, y, z]); o.sort((a, b) => (Math.abs(a[0] - SX / 2 + 0.5) + Math.abs(a[1] - SY / 2 + 0.5) + Math.abs(a[2] - SZ / 2 + 0.5)) - (Math.abs(b[0] - SX / 2 + 0.5) + Math.abs(b[1] - SY / 2 + 0.5) + Math.abs(b[2] - SZ / 2 + 0.5))); return o; })());
     for (const [ix, iy, iz] of want) {
@@ -65,11 +71,13 @@ export class VoxelVolume {
       const held = this.slot[si];
       if (held === key && !this.dirty.has(key)) continue;
       const col = w.chunks?.get?.(w.key(cx, cz)), sec = col?.secs?.get(cy);
-      if (!sec && held === key + '!') continue;              // still waiting for that section: already zeroed
+      if (!sec && held === key + '!') { waiting = true; continue; }   // still waiting for that section: already zeroed
       this.fill(sec);
       this.upload(sx * 16, sy * 16, sz * 16);
-      this.slot[si] = sec ? key : key + '!'; this.dirty.delete(key); n++;
+      this.slot[si] = sec ? key : key + '!'; this.dirty.delete(key); n++; if (!sec) waiting = true;
     }
+    this._done = n < budget; this._waiting = waiting;
+    if (this._done) this.dirty.clear();   // a full pass handled every changed section in the window; the rest lie outside it
     this.stats.uploads += n; this.stats.ms = this.stats.ms * 0.9 + (performance.now() - t0) * 0.1;
   }
   fill(sec) {

@@ -303,7 +303,7 @@ export class Perf {
     if (b.title == null && g.ui?.screen?.titleScreen) b.title = Math.round(performance.now());
     if (g.playing && g.player && !g.player.frozen) {
       if (b.playable == null) b.playable = Math.round(performance.now());
-      if (b.ring == null && w.rdCur >= g.settings.rd) b.ring = Math.round(performance.now());
+      if (b.ring == null && w.rdCur >= w.rd) b.ring = Math.round(performance.now());
     }
     // stuck-boot watchdog: at 20 s and again at 60 s frozen, report why (world.js bootReason: the stage that stalled)
     if (g.playing && st?.dimT && g.player?.frozen && (this.stallSent || 0) < 2 && performance.now() - st.dimT > (this.stallSent ? 60000 : 20000)) {
