@@ -43,7 +43,7 @@ export const EMIT = {
   beacon:  { shot: { cat: 'heav_beacon', rate: 0.04, vol: 0.1, lp: 3000 } },
   chime:   { shot: { cat: 'heav_chimes', rate: 0.03, vol: 0.08, lp: 2600 } },
   crystal: { shot: { sample: 'crystal', rate: 0.015, vol: 0.06, rateMul: 1.0, lp: 4500 } },
-  magic:   { shot: { cat: 'heav_celesta', rate: 0.005, vol: 0.04, aura: 'magic', lp: 2200 } },
+  magic:   { shot: { synth: 'arcana', rate: 0.02, vol: 0.05, aura: 'magic' } },   // glow blocks offer their place to the magic soundscape (audio/arcana.js: rare, gated); no more celesta every 2 s (Leif)
   evil:    { shot: { synth: 'whisper', rate: 0.02, vol: 0.08, aura: 'evil' } },
   hive:    { shot: { voice: 'bee', rate: 0.25, vol: 0.1 } },
   brew:    { shot: { cat: 'potion_brew', rate: 0.15, vol: 0.08 } },
@@ -120,7 +120,7 @@ export class Emitters {
     for (const list of this.secs.values()) for (const e of list) { const d = Math.hypot(e.x - L.x, e.y - L.y, e.z - L.z); if (d < LIMITS.REACH) { e.d = d; all.push(e); } }   // no copies (no garbage each tick)
     this.n = all.length;
     // occlusion and the emitter's own room, a few per tick (amortised)
-    let probes = 1;                     // the room probe (24 rays) is the costly part: one per tick at most
+    let probes = (A.probeT | 0) % 4 === 0 ? 1 : 0;   // the room probe (24 rays) is the costly part: one every 4 ticks at most (was every tick: audio.emitters 2.9 ms on Leif's M1; an emitter's room is kept once probed)
     for (let k = 0; k < 3 && all.length; k++) {
       const e = all[this.occK++ % all.length]; let m = this.meta.get(e.key); if (!m) { m = {}; this.meta.set(e.key, m); }
       try { m.occ = occlusion(w, L.x, L.y, L.z, e.x, e.y, e.z); if (m.wet === undefined && probes-- > 0) { const pr = probe(w, e.x, e.y + 0.5, e.z); m.wet = Math.min(0.5, pr.enclosure * (1 - pr.open) * (1 - pr.absorb) * 0.6); } } catch {}
@@ -180,6 +180,7 @@ export class Emitters {
     if (sp.synth === 'crackle') return A.ambience?.crackle([Math.floor(e.x), Math.floor(e.y), Math.floor(e.z)], vol / 0.12);
     if (sp.synth === 'whisper') return A.ambience?.whisper([e.x, e.y, e.z]);
     if (sp.synth === 'fizz') return A.sfx('fizz', { pos: e });
+    if (sp.synth === 'arcana') return A.arcanaScape?.offer(e);
     if (sp.voice) return A.speakAt?.(sp.voice, e, vol);
     let buf = null;
     if (sp.cat) buf = A.catalogBuffer?.(sp.cat);

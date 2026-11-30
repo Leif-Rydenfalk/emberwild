@@ -18,12 +18,13 @@ export function pickBoxes(d) {
 
 // the generator's ground height for an unloaded column (memoised per column for a moment): air above it
 const GH = new Map();
+export const PHYS = { lodMs: 0, lodN: 0 };   // the generator lookups for unloaded cells (entities.js puts them into tickBy 'phys.lod')
 function unloadedAir(world, x, y, z) {
   const g = world.game?.gen; if (!g?.lodSample || world.dim !== 0) return false;
   const k = x * 73856093 ^ z * 19349663;
   let h = GH.get(k);
   if (h === undefined || h[1] !== x || h[2] !== z) {
-    let top = 1e9; try { const q = g.lodSample(0, x, z); top = Math.max(q.h, q.water || 0); } catch { /* unknown: solid */ }
+    let top = 1e9; const t0 = performance.now(); try { const q = g.lodSample(0, x, z); top = Math.max(q.h, q.water || 0); } catch { /* unknown: solid */ } PHYS.lodMs += performance.now() - t0; PHYS.lodN++;
     h = [top, x, z]; if (GH.size > 4096) GH.clear(); GH.set(k, h);
   }
   return y > h[0] + 1;

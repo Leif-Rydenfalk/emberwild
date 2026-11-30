@@ -86,7 +86,8 @@ export class AcousticBridge {
     const hy = p.pos.y + (p.eye || 1.6), cx = Math.floor(p.pos.x) >> 4, cy = Math.floor(hy) >> 4, cz = Math.floor(p.pos.z) >> 4;
     const ck = secK(cx, cy, cz);
     let tl = performance.now();
-    if (ck !== this.center) { this.center = ck; this.list = windowList(cx, cy, cz); this.cur = 0; this.cols.clear(); this.dropOutside(cx, cy, cz); }
+    if (ck !== this.center) { this.center = ck; if (!OFFS) windowList(0, 0, 0); this.list = OFFS; this.c0x = cx; this.c0y = cy; this.c0z = cz; this.cur = 0;   // the offsets, not 567 new arrays a section crossed
+      this.cols.clear(); this.dropOutside(cx, cy, cz); }
     tl = lap('center', tl);
     if (this.edits.length) { this.w.postMessage({ t: 'set', list: this.edits }); this.edits = []; }
     this.sync(w, dl); tl = lap('sync', tl);
@@ -132,7 +133,7 @@ export class AcousticBridge {
     const N = L.length;
     while (checks < N && n < SYNC_PER_TICK) {
       if (this.cur === 0) this.cols.clear();          // a new sweep: the columns again (one may have been replaced)
-      const [cx, cy, cz] = L[this.cur]; this.cur = (this.cur + 1) % N; checks++;
+      const o = L[this.cur], cx = this.c0x + o[0], cy = this.c0y + o[1], cz = this.c0z + o[2]; this.cur = (this.cur + 1) % N; checks++;
       const ckk = colK(cx, cz); let col = this.cols.get(ckk);
       if (!col) { col = w.column?.(cx, cz) || w.cols?.get?.(cx + ',' + cz); if (col) this.cols.set(ckk, col); }
       const s = col?.secs?.get(cy), l = col?.light?.get?.(cy);

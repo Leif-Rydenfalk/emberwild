@@ -2,7 +2,7 @@
 // assets/sfx are decoded with ffmpeg): footsteps and block sounds per material, mob voices, UI and items,
 // explosions near and far, then the same steps in an open field, a stone cave, a wooden room and a wool room
 // so the acoustic reverb can be heard. Music is off (Leif). Prints peak and loudness per section.
-// Run: node src/audio/reel.mjs [--town|--world|--water|--callers] [out.wav]   (default dist/audio-reel.wav, or dist/audio-reel-town.wav with --town:
+// Run: node src/audio/reel.mjs [--town|--world|--water|--callers|--magic [--showcase]] [out.wav]   (default dist/audio-reel.wav, or dist/audio-reel-town.wav with --town:
 // walking up to a town from outside, its market at noon, the tavern at night, a raid, then a fallen town)
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -18,7 +18,8 @@ await import('../gameplay_blocks.js');
 const { MOBS } = await import('../entities.js');
 for (const m of ['hostile', 'folk', 'raiders', 'realm', 'animals']) await import(`../mobs/${m}.js`);
 const { Audio, BUS } = await import('../audio.js');
-if (process.argv.includes('--magic')) { const core = await import('../core/core.js'); await core.ready().catch(() => {}); }   // the Aetherplant synth (catalogue sounds, birds, moods) in node
+if (process.argv.includes('--magic')) { const core = await import('../core/core.js'); await core.ready().catch(() => {}); }
+const ARC = await import('./arcana.js');   // the Aetherplant synth (catalogue sounds, birds, moods) in node
 if (SOLO) for (const k of Object.keys(BUS)) if (k !== SOLO) BUS[k] = 0;   // measure one bus alone
 const { SYSTEMS } = await import('../registry.js');
 const { materialSound } = await import('./materials.js');
@@ -153,17 +154,21 @@ function worldReel() {
 }
 function magicReel() {
   // a magic grove: grass with glow lichen, glowcaps and lumen stones scattered round you, a strong magic field
+  // (the same grove as before the arcana remake, for a before/after; sections now cross the field's three characters)
   const glow = [B.glow_lichen, B.glowcap, B.lumen_block, B.glowmoss_block].filter(Boolean);
   rooms.grove = { get: (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); if (y < 60) return B.stone; if (y === 60) return B.grass;
     if (y === 61 && ((x * 7 + z * 13) & 7) === 0 && Math.hypot(x, z) > 2) return glow[((x * 3 + z) & 3) % glow.length]; return 0; }, sky: true };
   let biome = 'veilwood';
   game.gen.column = () => ({ biome, climate: { temp: 0.6 }, h: 60, ocean: false, river: false });
   game.ambientFx = { env: { magic: 0.85 } };
-  const set = (b, time) => () => { biome = b; game.time = time; room = 'grove'; };
+  const set = (b, time, fx) => () => { biome = b; game.time = time; room = 'grove'; Object.assign(game.ambientFx.env, fx); };
   const walk = (n) => { for (let k = 0; k < n; k++) add(0.5, () => { player.pos.x += 0.15; }); };
-  section('magic grove dawn'); add(0, set('veilwood', 23200)); walk(40);
-  section('magic grove day'); add(0, set('gloamwood', 5000)); walk(40);
-  section('magic grove night'); add(0, set('veilwood', 17000)); walk(39);
+  // the magic soundscape by the field's character (audio/arcana.js); --showcase shortens its hush (25-90 s) to hear more in a minute
+  if (process.argv.includes('--showcase')) { ARC.GAP[0] = 3; ARC.GAP[1] = 7; }
+  add(0, () => { a.arcanaScape.wait = 1.5; });
+  section('grove, eerie dawn'); add(0, set('veilwood', 23200, { magic: 0.85, evil: 0, polarity: 0 })); walk(40);
+  section('dark field, night'); add(0, set('veilwood', 17000, { magic: 0.8, evil: 0.6, polarity: -9 })); walk(40);
+  section('holy field, day'); add(0, set('gloamwood', 5000, { magic: 0.8, evil: 0, polarity: 9 })); walk(39);
 }
 function callersReel() {
   // a sky castle at the origin; you stand 450 blocks out, then behind a hill, walk up, arrive, fight, and come back later
@@ -195,6 +200,7 @@ function townReel() {
 // ---------------------------------------------------------------- render
 if (process.env.REEL_TRACE) {   // every voice start with who started it (the caller two frames up), for finding a sound by its timing
   const who = () => (new Error().stack.split('\n').slice(3, 6).map(l => (l.match(/at (\S+) .*?([\w-]+\.m?js):(\d+)/) || []).slice(1).join('@')).join(' < '));
+  if (a.arcanaScape) { const o = a.arcanaScape.play.bind(a.arcanaScape); a.arcanaScape.play = (name, ...x) => { console.log('TRACE', ctx.currentTime.toFixed(2), 'arcana', name, JSON.stringify(game.ambientFx?.env || {})); return o(name, ...x); }; }
   for (const fn of ['voice', 'playCatalog', 'sfx', 'play', 'speakAt']) { const o = a[fn]?.bind(a); if (!o) continue; a[fn] = (...x) => { const r = o(...x); console.log('TRACE', ctx.currentTime.toFixed(2), fn, typeof x[0] === 'string' ? x[0] : '', who()); return r; }; }
 }
 T.sort((x, y) => x[0] - y[0]);

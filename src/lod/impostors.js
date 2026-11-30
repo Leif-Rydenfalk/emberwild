@@ -113,7 +113,7 @@ export class Impostors {
     this.resolveMat = new THREE.ShaderMaterial({ uniforms: { srcC: { value: this.rt.texture }, srcD: { value: this.rt.depthTexture }, nfz: { value: new THREE.Vector3() } },
       vertexShader: IMP_RESOLVE_VERT, fragmentShader: IMP_RESOLVE_FRAG, defines: { SS_N: SS }, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
     this.resolve = new THREE.Mesh(g, this.resolveMat); this.resolve.frustumCulled = false;
-    this.resolveScene = new THREE.Scene(); this.resolveScene.add(this.resolve);
+    this.resolveScene = new THREE.Scene(); this.resolveScene.name = 'impresolve'; this.resolveScene.add(this.resolve);
     this.ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   }
   reset() {
@@ -236,7 +236,7 @@ export class Impostors {
     const keep = batch.map(m => [m.visible, m.material, m.userData.fade]);
     // the batch alone in a scene of its own: rendering the whole far scene on the bake layer walked, sorted and
     // matrix-updated its ~2,500 objects per bake (Leif's M1, v0.53.69: lod 150 ms of main thread a frame)
-    const bs = this.bakeScene || (this.bakeScene = new THREE.Scene());
+    const bs = this.bakeScene || (this.bakeScene = Object.assign(new THREE.Scene(), { name: 'impbake' }));
     bs.matrixWorldAutoUpdate = false;
     for (const m of batch) { m.visible = true; m.layers.enable(BAKE_LAYER); m.material = m.userData.set[m.userData.part]; m.userData.fade = 0; bs.children.push(m); }
     try { renderer.render(bs, bc); }

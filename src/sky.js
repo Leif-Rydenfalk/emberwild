@@ -1,4 +1,5 @@
 // Sky dome with day/night gradient, sun, moon, stars, blocky drifting clouds, realm moods; particles.
+import { PXG } from './pxgrid.js';   // the internal pixel grid (clouds keep their on-screen resolution)
 import * as THREE from '../vendor/three.module.js';
 import { Simplex } from './noise.js';
 import { SERVICES } from './registry.js';   // SERVICES.power.evilAt (src/magic/polarity.js): the evil field (updateEvil)
@@ -482,6 +483,9 @@ void main(){
 // eye, so flying through a cloud is mist. The dome then leaves out the clouds below its horizon (no double layer).
 const DECK_V = `varying vec2 vNdc; void main(){ vNdc = position.xy; gl_Position = vec4(position.xy, 1.0, 1.0); }`;
 const DECK_F = `
+#ifndef BP
+#define BP 4
+#endif
 uniform sampler2D volTex; uniform vec2 volRes, volTexel; uniform mat4 cloudMat, deckVP; uniform vec3 camPos; uniform float cy;
 varying vec2 vNdc;
 ${TONE_GLSL}
@@ -492,8 +496,8 @@ void main(){
   float mid = cy + 120.0, t;
   if (camPos.y > mid) { if (d.y > -0.004) discard; t = (mid - camPos.y) / d.y; }
   else t = 2.0;                                                       // in the slab: the mist starts at the eye
-  ivec2 big = ivec2(gl_FragCoord.xy) / 4;
-  vec2 cu = clamp((vec2(big * 4) + 2.0) * volRes, volTexel * 0.5, 1.0 - volTexel * 0.5);
+  ivec2 big = ivec2(gl_FragCoord.xy) / BP;   // BP: the big pixel in buffer pixels (src/pxgrid.js; 4 at full resolution)
+  vec2 cu = clamp((vec2(big * BP) + 0.5 * float(BP)) * volRes, volTexel * 0.5, 1.0 - volTexel * 0.5);
   vec4 v = texture2D(volTex, cu);
   float th = dk4(big), a = clamp(floor(v.a * 6.0 + th) / 6.0, 0.0, 1.0);
   if (a < 0.01) discard;
@@ -614,12 +618,12 @@ export class Sky {
     { const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
       const bm = new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_BAKE_V, fragmentShader: 'varying vec2 vUv;\n' + SKY_F, defines: { BAKE: '' }, depthTest: false, depthWrite: false });
       this.bakeQuad = new THREE.Mesh(tri, bm); this.bakeQuad.frustumCulled = false;
-      this.bakeScene = new THREE.Scene(); this.bakeScene.add(this.bakeQuad); this.bakeCam = new THREE.Camera(); this.bakeN = 0; }
+      this.bakeScene = new THREE.Scene(); this.bakeScene.name = 'skybake'; this.bakeScene.add(this.bakeQuad); this.bakeCam = new THREE.Camera(); this.bakeN = 0; }
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(400, 24, 16), new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: SKY_V, fragmentShader: SKY_DOME_F, side: THREE.BackSide, depthWrite: false }));
     this.dome.renderOrder = -10; this.dome.frustumCulled = false;
     scene.add(this.dome);
     { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
-      this.deck = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: DECK_V, fragmentShader: DECK_F, transparent: true, depthWrite: false, depthTest: true,
+      this.deck = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, vertexShader: DECK_V, fragmentShader: DECK_F, defines: { BP: PXG.BP }, transparent: true, depthWrite: false, depthTest: true,
         blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }));
       this.deck.frustumCulled = false; this.deck.renderOrder = -5; this.deck.visible = false; this.deck.name = 'clouddeck'; scene.add(this.deck); }
     // sun, moon, glow and stars draw in the OPAQUE pass right after the dome (renderOrder -9), before the far
@@ -729,7 +733,7 @@ export class Sky {
     { const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
       this.wxU = { wtime: { value: 0 } };
       this.wxQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: this.wxU, vertexShader: SKY_BAKE_V, fragmentShader: WX_F, depthTest: false, depthWrite: false })); this.wxQuad.frustumCulled = false;
-      this.wxScene = new THREE.Scene(); this.wxScene.add(this.wxQuad); this.wxN = 0; }
+      this.wxScene = new THREE.Scene(); this.wxScene.name = 'skywx'; this.wxScene.add(this.wxQuad); this.wxN = 0; }
   }
   // the CPU weather path (cpuWeather): map A now, map B row by row (tickWeather)
   startCpuWeather() {
@@ -824,14 +828,15 @@ export class Sky {
       this.volRT = [mk(), mk()]; this.volI = 0;
       const tri = new THREE.BufferGeometry(); tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
       this.volQuad = new THREE.Mesh(tri, new THREE.ShaderMaterial({ uniforms: u, vertexShader: VOL_V, fragmentShader: VOL_F, depthTest: false, depthWrite: false }));
-      this.volQuad.frustumCulled = false; this.volScene = new THREE.Scene(); this.volScene.add(this.volQuad); this._db = new THREE.Vector2(); this._prevVP = new THREE.Matrix4();
+      this.volQuad.frustumCulled = false; this.volScene = new THREE.Scene(); this.volScene.name = 'clouds'; this.volScene.add(this.volQuad); this._db = new THREE.Vector2(); this._prevVP = new THREE.Matrix4();
       // both history targets exist on the GPU before the first frame samples one (an unallocated target bound as a sampler raises GL errors)
       { const prevT = renderer.getRenderTarget(); for (const r of this.volRT) { r.setSize(4, 4); renderer.setRenderTarget(r); renderer.clear(); } renderer.setRenderTarget(prevT); }
     }
     const mobile = !!this.game?.mobile, q = this.cloudQ ?? 2;
     if (mobile && ((this._volN = (this._volN || 0) + 1) & 1)) return;
     const db = renderer.getDrawingBufferSize(this._db), k = mobile ? 1 / 6 : q >= 2 ? 1 / 3 : q === 1 ? 0.25 : 0.2;   // a third of the screen on high: the billows' detail survives
-    const w = Math.max(1, Math.round(db.x * k)), h = Math.max(1, Math.round(db.y * k));
+    const kk = Math.min(1, k / PXG.K);   // the same cloud resolution on screen on the half-resolution grid (src/pxgrid.js): the sky look stays
+    const w = Math.max(1, Math.round(db.x * kk)), h = Math.max(1, Math.round(db.y * kk));
     const cur = this.volRT[this.volI], prev = this.volRT[this.volI ^ 1];
     // a quality / window change resizes only the target drawn now; the history keeps its old size (it is read by
     // normalised uv) so the picture never restarts from one noisy frame (a flicker on every adaptive-quality step before)

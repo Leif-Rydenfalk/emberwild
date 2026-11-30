@@ -3,7 +3,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { stampIdentity, identSeed } from './magic/identity.js';   // unique drops are one of a kind
-import { move, rayAABB, boxFree } from './physics.js';
+import { move, rayAABB, boxFree, PHYS } from './physics.js';
 import { mulberry, seedFromString } from './noise.js';
 import { AI, VEHICLE_TYPES, HOOKS } from './registry.js';
 import { hitFx } from './effects.js';
@@ -407,6 +407,7 @@ export class Entities {
       TB['ent.move'] = (TB['ent.move'] || 0) + performance.now() - tMv;
     }
     charge(performance.now()); lastE = null;
+    if (PHYS.lodN) { TB['phys.lod'] = (TB['phys.lod'] || 0) + PHYS.lodMs; TB['phys.lodN'] = (TB['phys.lodN'] || 0) + PHYS.lodN; PHYS.lodMs = 0; PHYS.lodN = 0; }   // (the player's moves since the last tick included)
     let tq = performance.now();
     for (const v of [...this.vehicles]) { const T = VEHICLE_TYPES[v.kind]; if (T) try { T.tick(g, v); } catch (err) { console.error(err); } }
     { const t = performance.now(); TB['ent.vehicles'] = (TB['ent.vehicles'] || 0) + t - tq; tq = t; }

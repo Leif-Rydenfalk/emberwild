@@ -23,6 +23,7 @@ import { FarSurface } from './lod/farsurf.js';
 import { Impostors } from './lod/impostors.js';
 import { FarTrees } from './lod/fartrees.js';
 import { FarTAA, TAA_VERT, COMPOSE_FRAG } from './lod/fartaa.js';   // temporal averaging of the far pass (big pixels = the mean of the detail under them)   // near-LOD trees as pixel-art sprites of their real models   // far sites as pixel-art sprites baked from their real meshes
+import { PXG } from './pxgrid.js';   // the internal pixel grid (big pixel size in buffer pixels)
 import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
@@ -43,6 +44,7 @@ let FAR_STRIDE_CELL = 64;         // tiles with cells of this many+ blocks draw 
 let LAYERS = 320;                 // texture array layers = tiles kept on the GPU (LRU; ~240 selected at full range on desktop, 72 KB each)
 const SMOOTH_D = 321;             // horizontal distance (blocks) beyond which BOX_VERT's smoothstep(160, 320, d) is 1 at every vertex
 const PX4_D = 900;                // blocks: beyond this the far view's big pixels are 8 x 8 screen pixels (4 x 4 nearer; lod/fartaa.js COMPOSE_FRAG)
+const GAP_Q = 1024, MAX_RUNS = 3;   // hand-over ring draw runs (hideUnder): merge gaps under this many quads, at most this many draws a mesh
 const MASK = 96;                  // chunk mask texture edge (chunks): r = chunk shown (ramp), g = surface ring shown (ramp)
 
 export class Lod {
@@ -135,7 +137,7 @@ export class Lod {
     // The voxel world then draws over it at full resolution; the far pass never wrote the main target's depth, so the old
     // depth clear between the two (a mid-pass flush on tile GPUs) is gone
     this.farScene = new THREE.Scene(); this.farScene.name = 'far'; this.farScene.add(this.group);
-    this.farScale = 0.5;   // half resolution, then pixelated as an image: 4 x 4 screen-pixel big pixels, 8 x 8 far away (lod/fartaa.js); a quarter of the far fragments
+    this.farScale = 2 / PXG.BP;   // the far pass at half the canvas's own pixels (src/pxgrid.js: the buffer is already half the canvas on desktop, so 1 there)   // half resolution, then pixelated as an image: 4 x 4 screen-pixel big pixels, 8 x 8 far away (lod/fartaa.js); a quarter of the far fragments
     this.farRT = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, generateMipmaps: false });
     const fq = new THREE.BufferGeometry(); fq.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.farRT.depthTexture = new THREE.DepthTexture(1, 1, THREE.FloatType);   // the temporal pass reprojects by it (lod/fartaa.js)
@@ -144,7 +146,7 @@ export class Lod {
       vertexShader: TAA_VERT,
       // premultiplied by coverage (fartaa.js): covered pixels replace the sky, edge pixels blend over it, uncovered ones
       // keep it and take any additive far lights on top; nearest: every far pixel a crisp block
-      fragmentShader: COMPOSE_FRAG,
+      fragmentShader: COMPOSE_FRAG, defines: { BP: PXG.BP },   // BP: the big pixel in drawing-buffer pixels (src/pxgrid.js)
       depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor }));   // alpha: the pixel-art mask (post.js pxArt), times (1 - coverage)
     this.farQuad.frustumCulled = false; this.farQuad.renderOrder = -8; this.farQuad.name = 'farQuad';
     game.scene.add(this.farQuad);
@@ -352,23 +354,36 @@ export class Lod {
     // a mesh partly under shown chunks draws only the runs of the chunks still to come (farmesh.js runs, real-resolution
     // meshes): geometry groups over the visible runs, adjacent ones merged; none left = under
     const shown = (cx, cz) => { const x = cx - this.maskX, z = cz - this.maskZ; return x >= 0 && z >= 0 && x < MASK && z < MASK && d[(z * MASK + x) * 2] >= 255; };
-    const runs = (m) => {
+    const S = this.surf;
+    const runs = (m, ring) => {
       const R = m.userData.runs, g = m.geometry, base = Array.isArray(m.material) ? m.material[0] : m.material;
       if (!R) return false;
-      const out = []; let skip = 0;
+      const out = []; let skip = 0, hard = false;
       for (let i = 0; i < R.length; i += 4) {
         if (shown(R[i], R[i + 1])) { skip += R[i + 3]; continue; }
+        if (ring && !S.inBand(R[i], R[i + 1])) { skip += R[i + 3]; hard = true; continue; }   // ring: only its chunks within the 1:1 band (farsurf.js inBand); never merged over (no shader collapse there)
         const s0 = R[i + 2] * 6, c = R[i + 3] * 6, l = out[out.length - 1];
-        if (l && l.start + l.count === s0) l.count += c; else out.push({ start: s0, count: c, materialIndex: 0 });
+        if (l && l.start + l.count === s0) l.count += c; else out.push({ start: s0, count: c, materialIndex: 0, hard });
+        hard = false;
       }
       if (!out.length) return true;
+      // draw calls (Leif's M1 v0.53.73: 739 -> 2,311 calls a frame over a session; each run is a draw): runs closer than
+      // GAP_Q quads merge (the quads between are collapsed per vertex under their shown chunk, lod/farvert.js), and a mesh
+      // keeps at most MAX_RUNS draws, the smallest gaps merged first
+      for (let i = out.length - 1; i > 0; i--) { const a = out[i - 1], b = out[i]; if (!b.hard && b.start - (a.start + a.count) < GAP_Q * 6) { skip -= (b.start - a.start - a.count) / 6; a.count = b.start + b.count - a.start; out.splice(i, 1); } }
+      while (out.length > MAX_RUNS) {
+        let bi = 0, bg = Infinity; for (let i = 1; i < out.length; i++) { if (out[i].hard) continue; const g = out[i].start - out[i - 1].start - out[i - 1].count; if (g < bg) { bg = g; bi = i; } }
+        if (!bi) break;
+        const a = out[bi - 1], b = out[bi]; skip -= bg / 6; a.count = b.start + b.count - a.start; out.splice(bi, 1);
+      }
+      if (skip < 1) skip = 0;
       if (!skip) { if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base; return false; }
       g.groups = out; if (!Array.isArray(m.material)) m.material = [base];
       hid += skip;
       return false;
     };
-    const apply = (m, u) => { if (!u) u = runs(m); else if (m.userData.runs && m.geometry.groups.length) { m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
-    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u); }
+    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && m.geometry.groups.length) { m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
+    if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u, true); }
     if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) apply(m, u); }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
   }
@@ -697,7 +712,7 @@ export class Lod {
   // the far pass (see the constructor): called by main.js right before the composer renders the frame
   renderFar(renderer, cam) {
     this.farQuad.visible = this.group.visible;
-    if (!this.group.visible) { this.taa?.reset(); return; }   // stale history never comes back after a cave or a menu
+    if (!this.group.visible) { this.taa?.reset(); if (this.trees?.mesh) this.trees.mesh.visible = false; return; }   // stale history never comes back after a cave or a menu
     const tNow = performance.now(); if (tNow - (this._farT || 0) > 250) this.taa?.reset(); this._farT = tNow;   // a menu, a hidden tab or a stall: start the history fresh (Leif 203542: "it flickers a lot when you open menus or switch tabs")
     const db = renderer.getDrawingBufferSize(this._dbs ||= new THREE.Vector2()), w = Math.max(1, Math.round(db.x * this.farScale)), h = Math.max(1, Math.round(db.y * this.farScale));
     if (this.farRT.width !== w || this.farRT.height !== h) this.farRT.setSize(w, h);
@@ -713,14 +728,15 @@ export class Lod {
       const f = db.y / (2 * Math.tan(cam.fov * Math.PI / 360)), q = cam.quaternion, fw = this._fw ||= new THREE.Vector3();
       fw.set(0, 0, -1).applyQuaternion(q);
       const yaw = Math.atan2(fw.x, -fw.z), pitch = Math.asin(Math.max(-1, Math.min(1, fw.y)));
-      const ox = (((Math.round(-yaw * f) % 8) + 8) % 8), oy = (((Math.round(-pitch * f) % 8) + 8) % 8);
-      const e = LP.elements; e[8] += ox / w; e[9] += oy / h;   // content shifted by -off on screen (w, h: the far target, half the canvas)
+      const L2 = 2 * PXG.BP, ox = (((Math.round(-yaw * f) % L2) + L2) % L2), oy = (((Math.round(-pitch * f) % L2) + L2) % L2);   // buffer pixels (src/pxgrid.js)
+      const e = LP.elements; e[8] += 2 * ox / db.x; e[9] += 2 * oy / db.y;   // content shifted by -off buffer pixels on screen   // content shifted by -off on screen (w, h: the far target, half the canvas)
       this.farQuad.material.uniforms.pxOff.value.set(ox, oy);
       const pu = this.game.post?.u; if (pu?.pxOff) pu.pxOff.value.set(ox, oy);
     }
     try { renderer.render(this.farScene, cam); }
     finally { if (!this.taa.on) LP.copy(P0); if (this.taa.on) { const Pj = (this._pj ||= new THREE.Matrix4()).copy(LP); LP.copy(P0); this.taa.resolve(renderer, this.farRT, P0, cam.matrixWorldInverse, Pj); } }
     const FU = this.farQuad.material.uniforms;
+    try { const o = this.taa.on ? null : this.farQuad.material.uniforms.pxOff.value; this.trees?.frame?.(renderer, this.farRT, this.farScale, o ? o.x : 0, o ? o.y : 0); } catch (e) { if (this.trees) this.trees.err = String(e.message || e); }   // far tree sprites: drawn in the main scene, tested against this depth
     FU.farTex.value = this.taa.on ? this.taa.output : this.taa.pixelate(renderer, this.farRT).texture; FU.farDep.value = this.farRT.depthTexture; FU.pxInfo.value.set(2, cam.far, PX4_D);
     renderer.setRenderTarget(prev); renderer.setClearColor(pc, pa); renderer.autoClear = ac;
   }

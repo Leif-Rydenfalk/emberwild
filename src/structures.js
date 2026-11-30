@@ -297,19 +297,23 @@ export class Structures {
     return Math.abs(x - s.x) < s.r + 20 + pad && Math.abs(z - s.z) < s.r + 20 + pad ? s : null;
   }
 
-  // all instances whose footprint touches the box
-  near(dim, x0, z0, x1, z1) {
+  // all instances whose footprint touches the box. reach: also the instances whose structgen PLAN reaches the box
+  // beyond their declared footprint (a plan's true bounding radius, reachOf; cached per site). Chunk generation
+  // (place, emitSection) and find() ask with reach, so every block a plan writes is built in chunks exactly as
+  // the far view (src/lod/structures.js) draws it; siting and spacing keep the declared footprint.
+  near(dim, x0, z0, x1, z1, reach = false) {
     const out = [];
+    const hit = (s, f) => s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1;
     if (dim === 0) {
       for (const t of ['settlement', 'ruin', 'watchtower', 'vault', 'landmark', 'wayside']) {
         const S = RARITY[t].cell;
-        const pad = FOOT_MAX[t] + 8;
+        const cap = reach ? REACH_MAX[t] : 0, pad = Math.max(FOOT_MAX[t], cap) + 8;
         for (let gx = Math.floor((x0 - pad) / S); gx <= Math.floor((x1 + pad) / S); gx++) for (let gz = Math.floor((z0 - pad) / S); gz <= Math.floor((z1 + pad) / S); gz++) {
-          const s = this._cell(t, gx, gz), f = s && s.foot + 4;
-          if (s && s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1) out.push(s);
+          const s = this._cell(t, gx, gz); if (!s) continue;
+          if (hit(s, s.foot + 4) || (reach && hit(s, cap) && hit(s, this.reachOf(s)))) out.push(s);
         }
       }
-      this._nearSpecs(out, x0, z0, x1, z1);
+      this._nearSpecs(out, x0, z0, x1, z1, reach);
       // realm roads are no longer a structure: the plan's trunk layer carries each realm's capital->member links
       // and the one road system (plan2d/routes.js roadNet, terrain/compose/roads.js) grades and draws them
       for (const t of this.starters()) if (t.x + t.foot >= x0 && t.x - t.foot <= x1 && t.z + t.foot >= z0 && t.z - t.foot <= z1) out.push(t);
@@ -384,7 +388,7 @@ export class Structures {
   }
   find(dim, x, z) {
     let best = null, bd = 1e9;
-    for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < Math.max(s.r + 10, s.foot || 0)) { bd = d; best = s; } }
+    for (const s of this.near(dim, x - 2, z - 2, x + 2, z + 2, dim === 0)) { const d = Math.hypot(s.x - x, s.z - z); if (d < bd && d < Math.max(s.r + 10, s.foot || 0, dim === 0 ? this.reachOf(s) * Math.SQRT2 : 0)) { bd = d; best = s; } }
     if (best && !best.town) { const t = townRecordOf(this.seed, best.id); if (t) best.town = t; }   // a worker planned it: its record, no plan here
     return best;
   }
@@ -393,19 +397,34 @@ export class Structures {
     const ox = cx * 16, oz = cz * 16;
     const cv = new Canvas(d, ox, oz, dim === 1 ? 256 : WORLD_H);
     if (dim === 1) this._ember_bridges(cv);
-    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) {
+    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15, dim === 0)) {
       const k = s.kind || s.type;
       if ((dim === 0 || isRealmPlan(k)) && isStructgenKind(k)) { try { this.planOf(s).emit(cv, ox, 1, oz, ox + 15, cv.hmax - 1, oz + 15); continue; } catch (e) { if (dim === 0) throw e; } }
       const fn = this['_build_' + k];
       if (fn) fn.call(this, cv, s);
     }
   }
+  // true reach of an overworld instance: the bounding radius (Chebyshev, blocks from the centre) of everything its
+  // structgen plan writes (plan.bb); 0 for legacy builders (they clip to r + 4 themselves). Cached per site (on the
+  // site and in a per-world map that outlives the site cache), so each plan is measured once.
+  reachOf(s) {
+    if (s._reach !== undefined) return s._reach;
+    const key = (s.kind || s.type) + ':' + s.id + ':' + s.x + ':' + s.z, c = this._reachC || (this._reachC = new Map());
+    let r = c.get(key);
+    if (r === undefined) {
+      r = 0;
+      if (isStructgenKind(s.kind || s.type)) { try { const b = this.planOf(s).bb; if (b.x0 <= b.x1) r = Math.max(s.x - b.x0, b.x1 - s.x, s.z - b.z0, b.z1 - s.z); } catch (e) { r = 0; } }
+      if (c.size > 60000) c.delete(c.keys().next().value);
+      c.set(key, r);
+    }
+    return (s._reach = r);
+  }
   // the structgen plan of an overworld instance (built once, cached on the site)
   planOf(s) { if (/^void_(city|grove|henge|gateway)$/.test(s.kind || s.type) && s.top === undefined) s.top = this.gen._voidTop?.(s.x, s.z) ?? -1; return planFor(s, this.T, this.seed); }
   // generate one 16^3 section's worth of a structure into a sink {set, get} (sections API)
   emitSection(sink, dim, cx, cy, cz) {
     const ox = cx * 16, oy = cy * 16, oz = cz * 16;
-    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15)) if ((dim === 0 || isRealmPlan(s.kind || s.type)) && isStructgenKind(s.kind || s.type)) this.planOf(s).emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15);
+    for (const s of this.near(dim, ox, oz, ox + 15, oz + 15, dim === 0)) if ((dim === 0 || isRealmPlan(s.kind || s.type)) && isStructgenKind(s.kind || s.type)) this.planOf(s).emit(sink, ox, oy, oz, ox + 15, oy + 15, oz + 15);
   }
 
   // ---------- shared pieces ----------
@@ -954,6 +973,11 @@ const footOf = s => s.foot ?? FOOT[s.kind || s.type] ?? FOOT[s.type] ?? (s.r + 6
 // largest footprint a cell of each type can hold (search pads)
 const FOOT_MAX = { settlement: 80, ruin: 40, watchtower: 8, vault: 20, landmark: 285, wayside: 48 };   // ruin / wayside: towers and halls carry a hamlet (settlement.js)   // landmark: a huge castle and its estate
 for (const t of Object.keys(ALL_SPECS)) FOOT_MAX[t] = Math.max(FOOT[t] ?? 0, ALL_SPECS[t].r + 6);
+// the farthest a plan of each density layer may reach (near(..., reach)): chunks search this far for plans that
+// spill past their declared footprint. A small wayside castle carries its estate (castle.js / estate.js: 45 +
+// ESTATE_R.small) though its siting foot is 45; a town's lanes run a few blocks past its foot.
+// test/structreach.test.mjs keeps every measured plan inside these
+export const REACH_MAX = { settlement: FOOT_MAX.settlement + 8, ruin: FOOT_MAX.ruin + 8, watchtower: FOOT_MAX.watchtower + 8, vault: FOOT_MAX.vault + 8, landmark: FOOT_MAX.landmark + 16, wayside: 140 };
 // spacing between surface sites (earlier wins); underground kinds (mine, dungeon, sanctum, deep city) are free
 export const SPAWN_CLEAR = 40;
 // town records relayed from the chunk workers (worker.js plans towns as it generates them; the main thread gets
@@ -1076,14 +1100,15 @@ Object.assign(Structures.prototype, {
     // portal: the hall's frame centre (sanctum.js builds the twelve frames around X,Z at layer A's floor y)
     return best && { x: best.x, y: best.y, z: best.z, portal: { x: best.x + 0.5, y: best.y + 1, z: best.z + 0.5 } };
   },
-  _nearSpecs(out, x0, z0, x1, z1) {
+  _nearSpecs(out, x0, z0, x1, z1, reach = false) {
     for (const s of this.sanctums()) if (s.x + s.r + 4 >= x0 && s.x - s.r - 4 <= x1 && s.z + s.r + 4 >= z0 && s.z - s.r - 4 <= z1) out.push(s);
     for (const t of SPEC_TYPES) {
       if (t === 'sanctum') continue;   // sanctums sit on the classic rings (sanctums())
-      const S = ALL_SPECS[t], spill = Math.max(0, 2 * Math.max(S.r + 30, 80) - S.cell), pad = Math.max(S.r + 16, FOOT_MAX[t] + 8) + spill;   // small cells: _site_spec's margin can put a site outside its cell
+      const S = ALL_SPECS[t], spill = Math.max(0, 2 * Math.max(S.r + 30, 80) - S.cell), cap = Math.max(S.r + 16, FOOT_MAX[t] + 8), pad = cap + spill;   // small cells: _site_spec's margin can put a site outside its cell
       for (let gx = Math.floor((x0 - pad) / S.cell); gx <= Math.floor((x1 + pad) / S.cell); gx++) for (let gz = Math.floor((z0 - pad) / S.cell); gz <= Math.floor((z1 + pad) / S.cell); gz++) {
-        const s = this._cell(t, gx, gz), f = s && Math.max(s.r + 4, s.foot || 0);
-        if (s && s.x + f >= x0 && s.x - f <= x1 && s.z + f >= z0 && s.z - f <= z1) out.push(s);
+        const s = this._cell(t, gx, gz); if (!s) continue;
+        const f = Math.max(s.r + 4, s.foot || 0), hit = g => s.x + g >= x0 && s.x - g <= x1 && s.z + g >= z0 && s.z - g <= z1;
+        if (hit(f) || (reach && hit(cap) && hit(this.reachOf(s)))) out.push(s);   // reach: the plan's true extent (near)
       }
     }
   },

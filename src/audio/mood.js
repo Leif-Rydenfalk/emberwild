@@ -10,6 +10,7 @@ import { asyncRenders, requestRender } from './render.js';
 const PENDING = Symbol('rendering');
 import { renderSfxBuffer, renderVoiceBuffer, renderBirdBuffer } from './aetherplant.js';
 import { BY_ID, catalogBuffer } from './catalog.js';
+import { arcanaBuffer, arcanaGate } from './arcana.js';
 
 // recipe parts: { r: renderer, ...params, rate, at, g } mixed into one buffer
 const sfx = (kind, pitch, dur, res, grit, bright, o = {}) => ({ r: 'sfx', kind, pitch, dur, res, grit, bright, ...o });
@@ -18,7 +19,8 @@ const mat = (m, act, o = {}) => ({ r: 'mat', m, act, ...o });
 const wx = (kind, dur, intensity, bright, o = {}) => ({ r: 'weather', kind, dur, intensity, bright, ...o });
 const bird = (species, o = {}) => ({ r: 'bird', species, ...o });
 const drum = (kind, o = {}) => ({ r: 'drum', kind, ...o });
-const smp = (name, o = {}) => ({ r: 'sample', name, ...o });            // a recorded CC0 sample from the bank
+const smp = (name, o = {}) => ({ r: 'sample', name, ...o });
+const arc = (name, o = {}) => ({ r: 'arcana', name, g: 0.1, ...o });   // peak-1 buffers: brought down to the mood family's level         // a magic-place sound (audio/arcana.js: reverb and tape baked in)            // a recorded CC0 sample from the bank
 const many = (p, n, gap) => Array.from({ length: n }, (_, k) => ({ ...p, at: (p.at || 0) + k * gap * (0.85 + ((k * 7) % 5) * 0.07), g: (p.g ?? 1) * (1 - k * 0.06) }));
 export const MOOD_SOUNDS = {
   stone_groan:   { name: 'Distant groaning stone', parts: [mat(1, 2, { rate: 0.32 }), sfx(0, 0.35, 2.4, 0.6, 0.7, 0.18, { at: 0.2, g: 0.6 })], lp: 700 },
@@ -43,7 +45,7 @@ export const MOOD_SOUNDS = {
   knock:         { name: 'A sudden faint knock', parts: [mat(2, 0, { rate: 0.55 })], lp: 2400 },
   knock_stone:   { name: 'Stone knocked on stone', parts: [mat(0, 1, { rate: 0.5 }), mat(0, 1, { rate: 0.52, at: 0.35, g: 0.8 })], lp: 2000 },
   bell_far:      { name: 'A bell too deep to be a bell', parts: [sfx(3, 0.3, 3, 0.97, 0.05, 0.3)], lp: 1500 },
-  strange_glow:  { name: 'A shimmer with no source', parts: [sfx(7, 0.45, 3, 0.9, 0.3, 0.3)], lp: 2500 },
+  strange_glow:  { name: 'A whisper with no source', parts: [arc('glow')] },   // arcana.js (was a bright enchant shimmer)
   ember_breath:  { name: 'The hot breath of the Ember Realm', parts: [wx(7, 3, 0.6, 0.3, { rate: 0.7 }), sfx(6, 0.4, 3, 0.7, 0.6, 0.2, { g: 0.5 })], lp: 1200 },
   void_air:      { name: 'Thin air of the Void', parts: [wx(0, 4, 0.3, 0.9, { rate: 1.4 }), voice('voidCrystal', 71, 4, { g: 0.4 })], lp: 5000, env: 'swell', fx: 'smear' },
   void_smear:    { name: 'Light stretched thin', parts: [voice('voidCrystal', 64, 4, { rate: 0.8 })], lp: 4000, env: 'swell', fx: 'smear' },
@@ -82,7 +84,7 @@ export const MOOD_SOUNDS = {
   crystal_wind:  { name: 'A crystalline wind', parts: [wx(0, 4, 0.4, 0.6, { rate: 1.0 }), sfx(2, 1.1, 2, 0.95, 0.05, 0.6, { g: 0.25 })], lp: 4500, env: 'swell' },
   wolf_far:      { name: 'A wolf, far, echoing', parts: [smp('wolf')], lp: 2500, fx: 'longecho' },
   // jungle
-  canopy_call:   { name: 'A call from the canopy', parts: [bird('glimmerbird')], lp: 8000, fx: 'damp' },
+  canopy_call:   { name: 'A call from the canopy', parts: [arc('sprite')] },   // arcana.js: a far hollow call (was the 3.4 kHz Glimmerwood Sprite)
   canopy_drip:   { name: 'Rain dripping through layers of leaves', parts: many(sfx(9, 1.8, 0.4, 0.8, 0.05, 0.7), 7, 0.18), lp: 6000, fx: 'damp' },
   // rivers
   current:       { name: 'The current turning', parts: [smp('water_river', { rate: 0.9 })], lp: 3000, env: 'swell' },
@@ -101,8 +103,8 @@ export const MOOD_SOUNDS = {
   rev_choir:     { name: 'A choir sung backwards', parts: [voice('celestialChoir', 47, 4, { rate: 0.8, rev: true })], lp: 1800, env: 'swell' },
   war_drums:     { name: 'Drums, far off', parts: many(drum(6), 6, 0.45), lp: 600, fx: 'echo' },
   // magic places: shimmer
-  glass_harmonics: { name: 'Glass harmonics', parts: [sfx(2, 0.8, 2.5, 0.95, 0.03, 0.4)], lp: 2400, fx: 'shimmer' },
-  shimmer_swell: { name: 'A shimmering swell', parts: [voice('glimmerCelesta', 60, 3.5)], lp: 2400, env: 'swell', fx: 'shimmer' },
+  glass_harmonics: { name: 'Glass harmonics', parts: [arc('glass')] },   // arcana.js: bowed glass in the dark, low
+  shimmer_swell: { name: 'A swell that will not resolve', parts: [arc('swell')] },   // arcana.js (was a C4 celesta)
   // cave life (big caves)
   bat_colony:    { name: 'Bats chittering, wings rushing', parts: [...many(sfx(11, 2.2, 0.08, 0.3, 0.4, 0.9), 8, 0.09), wx(0, 1.4, 0.4, 0.6, { rate: 1.8, at: 0.4, g: 0.6 })], lp: 7000 },
   crawler_click: { name: 'Clicking in the dark', parts: many(mat(0, 0, { rate: 2.2 }), 6, 0.07), lp: 5000 },
@@ -145,7 +147,7 @@ export const PLACE_SETS = {
   jungle: ['canopy_call', 'canopy_drip', 'forest_bird', 'undergrowth'], river: ['current', 'stones_knock', 'forest_bird'],
   town: ['dog_far', 'door_close', 'cart_far', 'bell_distant'], castle: ['steps_far', 'banner', 'voice_far', 'door_close'],
   ruins: ['broken_wind', 'stone_settle', 'timber_creak', 'whisper'], evil: ['whisper', 'rev_choir', 'war_drums', 'breath_deep', 'stone_groan'],
-  magic: ['shimmer_swell', 'choir_moan', 'strange_glow', 'whisper'],   // no glass harmonics: a high ring
+  magic: ['shimmer_swell', 'choir_moan', 'strange_glow', 'whisper', 'glass_harmonics'],   // the arcana family (audio/arcana.js): low, unresolved; glass is low now
   temple: ['voice_far', 'choir_moan', 'bell_distant', 'steps_far', 'shimmer_swell'],
   ember: ['ember_breath', 'rumble', 'scrape', 'knock_stone', 'drone_under'], void: ['void_air', 'void_smear', 'choir_moan', 'strange_glow'],
   // the Ember Realm's own biomes (ambience env.embBiome): the ash vale breathes and tolls, the glimmerwood whispers and
@@ -232,6 +234,7 @@ function part(ctx, p, seed) {
   if (p.r === 'sfx') return renderSfxBuffer(ctx, { kind: p.kind, pitch: p.pitch, dur: p.dur, resonance: p.res, grit: p.grit, brightness: p.bright }, seed);
   if (p.r === 'voice') { const b = renderVoiceBuffer(ctx, p.preset, midiHz(p.midi), p.dur, 0.6, seed, false); if (b && p.rev) for (let ch = 0; ch < b.numberOfChannels; ch++) b.getChannelData(ch).reverse(); return b; }
   if (p.r === 'bird') return renderBirdBuffer(ctx, p.species, seed);
+  if (p.r === 'arcana') return arcanaBuffer(ctx, p.name, seed % 4);
   if (p.r === 'sample') { const l = BANK?.buf?.[p.name]; return l?.length ? l[seed % l.length] : null; }
   if (p.r === 'drum') { const st = core.synthRenderDrum?.(sr, p.kind, 1, 0.6, 0.6, seed); if (!st?.left?.length) return null; const b = ctx.createBuffer(2, st.left.length, sr); b.getChannelData(0).set(st.left); b.getChannelData(1).set(st.right); return b; }
   const st = p.r === 'mat' ? core.synthRenderMaterial?.(sr, p.m, p.act, 1, 1, seed) : core.synthRenderWeather?.(sr, p.kind, p.dur, p.intensity, p.bright, seed);
@@ -362,6 +365,7 @@ export class MoodScape {
     const id = nx?.id || set[(Math.random() * set.length) | 0], buf = nx?.buf || (nx ? renderMood(A.ctx, nx.id, nx.seed) : renderMood(A.ctx, id, (Math.random() * 1e9) >>> 0));
     this.last[k] = id; this.n[k]++;
     if (!buf) return;
+    if (MOOD_SOUNDS[id]?.parts?.some(p => p.r === 'arcana') && !arcanaGate(A, buf.duration || 6)) return;   // one magic-place sound at a time (arcana.js)
     const pos = this.where(k, game);
     const v = A.voice(1, pos, k === 'place' && this.place === 'peaks' ? 120 : 70, k === 'dread' ? 0.2 : 0.22, 'amb', { air: true }); if (!v) return;
     A.sample(v, v.t, buf, { g: 1 }); A.done(v);

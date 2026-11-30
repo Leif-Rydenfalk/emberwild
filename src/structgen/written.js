@@ -5,7 +5,15 @@ import { BY_NAME as B, ITEMS } from '../blocks.js';
 
 const letter = ITEMS[B.faded_letter];
 if (letter && !letter.onUse) letter.onUse = ({ game, stack }) => {
-  game.ui?.loreScreen?.({ title: stack?.title || 'Faded letter', pages: stack?.text?.length ? stack.text : ['The words are worn away.'] });
+  // stack.text is a list of lines (structgen/contents.js) or one string (a chest's note, magic/chestlore.js): the
+  // reader (src/reader.js) wraps either into pages, never one character per page
+  game.ui?.loreScreen?.({ title: stack?.title || 'Faded letter', pages: stack?.text?.length ? stack.text : ['The words are worn away.'], kind: 'letter', from: stack?.title });
+};
+// a written book: a letter a messenger brought (realm/signs.js: stack.realm) or any book with words in it
+const wbook = ITEMS[B.written_book];
+if (wbook && !wbook.onUse) wbook.onUse = ({ game, stack }) => {
+  const words = stack?.pages?.length ? stack.pages : stack?.text;
+  game.ui?.loreScreen?.({ title: stack?.title || 'A letter', pages: words?.length ? words : ['The words are worn away.'], kind: stack?.realm ? 'letter' : undefined, realm: stack?.realm, from: stack?.realm?.from });
 };
 
 // a tide chart from a wreck or a drowned ruin points the way to its buried treasure

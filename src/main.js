@@ -84,6 +84,7 @@ import './magic/objectlore.js';   // altars, graves, bells, books, statues and w
 import { warmShaders } from './warmup.js';   // compile every built-in material program behind the loading screen
 import * as Profile from './profile.js';   // who you are: shared profile on the server (inventory follows you into any world)
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
+import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
 import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
@@ -116,7 +117,7 @@ class Game {
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem('ew-settings') || '{}')); } catch {}
     if (!this.settings.lookV) { if (this.settings.vibrance === 1.15 || this.settings.vibrance === 1.25) this.settings.vibrance = 1; this.settings.lookV = 1; }   // look pass: old default saturation boost -> neutral (textures as painted)
     if (this.settings.lookV < 2) { if (!this.settings.look || this.settings.look === 'classic' || this.settings.look === 'warm' || this.settings.look === 'cold') this.settings.look = 'cinematic'; this.settings.lookV = 2; }   // HDR grade: Cinematic is the new default
-    this.mobile = MOBILE; applyMobileProfile(this.settings, MOBILE);   // mobile hook: phone/tablet quality profile (null on desktop)
+    this.mobile = MOBILE; applyMobileProfile(this.settings, MOBILE);   setPxGrid(MOBILE);   // the internal pixel grid (src/pxgrid.js): desktop renders at half the canvas, shown as crisp 2 x 2 blocks   // mobile hook: phone/tablet quality profile (null on desktop)
     { // the settings baseline, once per SETTINGS_V (src/settings_baseline.js): keeps key bindings, volume, GUI scale, accessibility
       const m = migrateSettings(this.settings, { mobile: !!MOBILE });
       if (m.refreshed) { this.settings = m.settings; this.settingsRefreshed = true; try { localStorage.removeItem('ew-aq'); localStorage.setItem('ew-settings', JSON.stringify(this.settings)); } catch {} }   // adaptive quality starts again from its best level
@@ -129,6 +130,7 @@ class Game {
     // M1 lost WebGL after GPU process crashes, 2026-11-29). Phones without the grade pass draw the scene to the canvas: MSAA
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: !!MOBILE, depth: !!MOBILE, stencil: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(1);   // set from settings.scale in applySettings
+    canvas.style.imageRendering = 'pixelated';   // the internal pixel grid (src/pxgrid.js): the half-resolution frame upscaled nearest, crisp 2 x 2 blocks
     // GPU context lost (the GPU process crashed or reset): stop drawing at once (no GL calls into a dead context), save,
     // and when the browser gives the context back rebuild every GPU resource by restarting from the save (the far ring
     // and pools free their CPU copies after upload, so they cannot be re-uploaded in place)
@@ -240,7 +242,7 @@ class Game {
     if (!this.mobile) this.pacer = new FramePacer(this.frameCap());
     this.perf = new Perf(this); this.perf.instrument(this.renderer, this.composer);
     this.shots = new Shots(this);
-    this.perf.phases([[this.sky.dome, 'sky'], [this.lod.box, 'lod'], [this.lod.boxS, 'lod'], [this.lod.boxFar, 'lod'], [this.lod.boxFarS, 'lod'], [this.lod.facet, 'lod'], [this.lod.clearer, 'world'], [this.world.mats?.trans, 'trans']]); this.applyQuality();
+    this.perf.phases([[this.sky.dome, 'sky'], [this.world.mats?.opaque, 'chunks'], [this.world.mats?.opaqueFade, 'chunks'], [this.world.mats?.cutout, 'cutout'], [this.world.mats?.water, 'water'], [this.world.mats?.trans, 'trans']]); this.perf.markScene?.(); this.applyQuality();
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
     const q = new URLSearchParams(location.search);
@@ -419,7 +421,7 @@ class Game {
     // one look (Leif 2026-11-29): the optimizer never touches the render scale or the render distance (nothing pops or
     // reloads mid-play); it steps cloud quality, then the effects tier, then the glow pass (perf.js LEVELS)
     const lvl = this.perf?.adaptOn ? (this.perf?.adaptive?.level ?? 0) : 0;
-    const scale = +(s.scale * (q.scaleMul ?? 1)).toFixed(3);
+    const scale = +(s.scale * (q.scaleMul ?? 1) * PXG.K).toFixed(3);   // PXG.K: the internal pixel grid (src/pxgrid.js)
     this.world.rd = s.rd;
     if (this.sky) this.sky.cloudQ = Math.min(s.cloudQ ?? 2, q.cloudQ ?? 2);
     if (this.renderer.getPixelRatio() !== scale) { this.renderer.setPixelRatio(scale); this.resize?.(); }
@@ -724,6 +726,8 @@ class Game {
   }
   tickFrozen(p, w) {
     let tq = performance.now();
+    (this.tickBy ||= { n: 0 }).n++;   // a frozen tick is a tick: the perf sample's per-tick average counts it (main.frozen and the one-off
+    // main.warmup at boot read as 5-40 ms 'every tick' when divided by the play ticks alone; performance round 3)
     {
       // wait for the 5x5 chunks around the player, then let go; the rest keeps streaming in while you play
       const cx = Math.floor(p.pos.x / 16), cz = Math.floor(p.pos.z / 16);

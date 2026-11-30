@@ -8,7 +8,8 @@
 import * as THREE from '../vendor/three.module.js';
 import { ShaderPass } from '../vendor/jsm/postprocessing/ShaderPass.js';
 import { Pass, FullScreenQuad } from '../vendor/jsm/postprocessing/Pass.js';
-import { TONE_GLSL } from './sky.js';   // the AgX tonemap shared with the scene shaders
+import { TONE_GLSL } from './sky.js';
+import { PXG } from './pxgrid.js';   // the internal pixel grid: big pixel in buffer pixels (BP)   // the AgX tonemap shared with the scene shaders
 
 // three.js colour management stays ON: hex colours on materials, lights and particles are sRGB and become
 // linear, like the textures (the atlas decodes sRGB in hardware, main.js).
@@ -43,10 +44,41 @@ void main(){ vec4 s = kw(b(vec2(-1.0,-1.0))) + kw(b(vec2(1.0,-1.0))) + kw(b(vec2
 const DOWN = `uniform sampler2D src; uniform vec2 ts; varying vec2 vUv;
 void main(){ vec3 c = texture2D(src, vUv).rgb * 4.0 + texture2D(src, vUv + vec2(-ts.x, -ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, -ts.y)).rgb
   + texture2D(src, vUv + vec2(-ts.x, ts.y)).rgb + texture2D(src, vUv + vec2(ts.x, ts.y)).rgb; gl_FragColor = vec4(c * 0.125, 1.0); }`;
+// PRE (2026-11-30, rendering owner; Leif: "colour grade ... a quick math operation and can be heavily optimized ... bloom
+// can be optimized a lot too"): ONE quarter-resolution pass reads the scene once, 16 texels per big pixel on the pixel-art
+// lattice (anchored to the view direction, pxOff), and writes two targets at once (MRT):
+//   0: the glow's bright pass (the old EXTRACT: four 2 x 2 means, soft-knee threshold, Karis-weighted), the chain's A0
+//   1: the big pixel's mask-weighted mean colour, which the grade's pixel-art filter used to gather with 16 full-resolution
+//      fetches per masked pixel (far view, water, particles: most of the screen); now one fetch
+// The glow chain therefore lives on the big-pixel lattice too; the grade maps screen uv to it with b2 (scale, offset).
+const PRE_V = `void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`;
+const PRE_F = `precision highp float;
+#ifndef BP
+#define BP 4
+#endif
+uniform sampler2D src; uniform float threshold, exposure; uniform vec2 pxOff;
+layout(location = 0) out vec4 oGlow;
+layout(location = 1) out vec4 oPx;
+vec3 safe(vec3 c){ return (any(isnan(c)) || any(isinf(c)) || max(c.r, max(c.g, c.b)) > 6e4) ? vec3(0.0) : c; }
+vec4 kw(vec3 c){ float l = dot(c, vec3(0.299, 0.587, 0.114)) * exposure, k = max(l - threshold, 0.0);
+  c = c * (k * k / (k + 0.25)) / max(l, 1e-3); return vec4(c, 1.0) / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)) * exposure); }
+void main(){
+  ivec2 sz = textureSize(src, 0), o = ivec2(pxOff), b = ivec2(gl_FragCoord.xy) * BP + o - 2 * BP;
+  vec3 acc = vec3(0.0), q4[4] = vec3[4](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0)); float ws = 0.0;
+  for (int j = 0; j < BP; j++) for (int i = 0; i < BP; i++) {
+    vec4 q = texelFetch(src, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); vec3 c = safe(q.rgb);
+    float w = 1.0 - clamp(q.a, 0.0, 1.0); acc += max(c, vec3(0.0)) * w; ws += w;
+    q4[(j * 2 / BP) * 2 + (i * 2 / BP)] += c;
+  }
+  float qn = 4.0 / float(BP * BP);
+  vec4 g = kw(q4[0] * qn) + kw(q4[1] * qn) + kw(q4[2] * qn) + kw(q4[3] * qn);
+  oGlow = vec4(g.rgb / g.a, 1.0);
+  oPx = vec4(acc / max(ws, 1e-4), ws / float(BP * BP));
+}`;
 // COMBINE also gathers the sun shafts (god rays) here at quarter resolution from the bright-pass target: the
 // grade used to march 12 full-resolution taps per pixel (the costliest part of it on a 2x display)
 const COMBINE = `uniform sampler2D a0, a1, a2, a3; uniform vec2 t1, t2, t3; uniform float strength; varying vec2 vUv;
-uniform vec2 sunUV; uniform float sunOn, shafts, rays, aspect, exposure; uniform vec3 sunTint;
+uniform vec2 sunUV; uniform float sunOn, shafts, rays, aspect, exposure; uniform vec3 sunTint; uniform vec4 b2;   // b2: screen uv -> the glow lattice's uv (PRE)
 ${BICUBIC_GLSL}
 void main(){
   // the coarse levels upsample with a cubic B-spline (4 bilinear taps, C2 smooth): magnified 2-8x a tent showed
@@ -55,14 +87,14 @@ void main(){
   // weigh little, the soft wide ones carry the glow
   vec3 c = strength * (texture2D(a0, vUv).rgb * 0.22 + bicubic(a1, vUv, t1) * 0.38 + bicubic(a2, vUv, t2) * 0.6 + bicubic(a3, vUv, t3) * 0.9);
   if (sunOn > 0.01) {
-    vec2 dir = (sunUV - vUv) / rays, p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
+    vec2 sb = sunUV * b2.xy + b2.zw, dir = (sb - vUv) / rays, p = vUv; float acc = 0.0, w = 1.0, ws = 0.0, k = pow(0.9, 12.0 / rays);
     for (int i = 0; i < 12; i++) {
       if (float(i) >= rays) break;
       p += dir;
       acc += min(dot(texture2D(a0, clamp(p, 0.0, 1.0)).rgb, vec3(0.299, 0.587, 0.114)) * exposure, 2.0) * w;
       ws += w; w *= k;
     }
-    float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sunUV) * vec2(aspect, 1.0)));
+    float fall = 1.0 - smoothstep(0.0, 0.9, length((vUv - sb) / b2.xy * vec2(aspect, 1.0)));
     c += sunTint * acc * (0.598 / ws) * shafts * sunOn * fall * 2.0;
   }
   gl_FragColor = vec4(c, 1.0);
@@ -74,17 +106,22 @@ export class Glow extends Pass {
     // the threshold sits at full daylight white: nothing a lit texture can reach (<= 1.0) glows
     this.strength = strength; this.threshold = Math.max(1.0, threshold); this.needsSwap = false;
     const rt = () => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-    this.rts = [rt(), rt(), rt(), rt()]; this.out = rt(); this.texture = this.out.texture; this.texel = new THREE.Vector2(1, 1);   // texel: the grade samples the glow bicubic
+    this.rts = [new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, count: 2 }), rt(), rt(), rt()]; this.out = rt();
+    this.rts[0].textures[1].minFilter = this.rts[0].textures[1].magFilter = THREE.NearestFilter;   // MRT: [0] the glow's bright pass, [1] the big pixels' means (PRE)
+    this.pxTex = this.rts[0].textures[1]; this.b2 = new THREE.Vector4(1, 1, 0, 0); this.size = new THREE.Vector2(1, 1); this.texture = this.out.texture; this.texel = new THREE.Vector2(1, 1);   // texel: the grade samples the glow bicubic
     const mat = (f, u) => new THREE.ShaderMaterial({ uniforms: u, vertexShader: FSV, fragmentShader: f, depthTest: false, depthWrite: false });
-    this.extract = mat(EXTRACT, { src: { value: null }, ts: { value: new THREE.Vector2() }, threshold: { value: threshold }, exposure: { value: 0.42 } });   // main.js shares exposure
+    this.extract = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, defines: { BP: PXG.BP }, uniforms: { src: { value: null }, threshold: { value: threshold }, exposure: { value: 0.42 }, pxOff: { value: new THREE.Vector2() } },
+      vertexShader: PRE_V, fragmentShader: PRE_F, depthTest: false, depthWrite: false });   // PRE: bright pass + big-pixel means in one read of the scene (main.js shares exposure, Post shares pxOff)
     this.down = [1, 2, 3].map(() => mat(DOWN, { src: { value: null }, ts: { value: new THREE.Vector2() } }));
     this.combine = mat(COMBINE, { a0: { value: this.rts[0].texture }, a1: { value: this.rts[1].texture }, a2: { value: this.rts[2].texture }, a3: { value: this.rts[3].texture },
-      t1: { value: new THREE.Vector2() }, t2: { value: new THREE.Vector2() }, t3: { value: new THREE.Vector2() }, strength: { value: strength } });
+      t1: { value: new THREE.Vector2() }, t2: { value: new THREE.Vector2() }, t3: { value: new THREE.Vector2() }, strength: { value: strength }, b2: { value: this.b2 } });
     this.quad = new FullScreenQuad(null);
   }
   setSize(w, h) {
-    this.extract.uniforms.ts.value.set(1 / w, 1 / h);
-    for (let i = 0; i < 4; i++) this.rts[i].setSize(Math.max(1, Math.round(w / (4 << i))), Math.max(1, Math.round(h / (4 << i))));
+    // the glow lattice = the big-pixel lattice: texel k covers buffer pixels BP k + o - 2 BP .. + BP - 1 (o = pxOff, 0 .. 2 BP - 1)
+    const B = PXG.BP, W = Math.floor((w - 1 + 2 * B) / B) + 1, H = Math.floor((h - 1 + 2 * B) / B) + 1;
+    this.size.set(w, h);
+    for (let i = 0; i < 4; i++) this.rts[i].setSize(Math.max(1, Math.round(W / (1 << i))), Math.max(1, Math.round(H / (1 << i))));
     this.out.setSize(this.rts[0].width, this.rts[0].height); this.texel.set(1 / this.rts[0].width, 1 / this.rts[0].height);
     for (let i = 1; i < 4; i++) {
       const s = this.rts[i - 1], d = this.rts[i];
@@ -96,6 +133,8 @@ export class Glow extends Pass {
     const auto = renderer.autoClear; renderer.autoClear = false;
     const draw = (m, target) => { this.quad.material = m; renderer.setRenderTarget(target); this.quad.render(renderer); };
     this.extract.uniforms.src.value = readBuffer.texture; this.extract.uniforms.threshold.value = this.threshold;
+    { const B = PXG.BP, W = this.rts[0].width, H = this.rts[0].height, o = this.extract.uniforms.pxOff.value;   // screen uv -> lattice uv (the grade and the shafts)
+      this.b2.set(this.size.x / (B * W), this.size.y / (B * H), (2 * B - o.x) / (B * W), (2 * B - o.y) / (B * H)); }
     draw(this.extract, this.rts[0]);
     for (let i = 1; i < 4; i++) { this.down[i - 1].uniforms.src.value = this.rts[i - 1].texture; draw(this.down[i - 1], this.rts[i]); }
     this.combine.uniforms.strength.value = this.strength;
@@ -159,12 +198,16 @@ const GRADE = {
     portalT: { value: 0 }, time: { value: 0 },   // portal travel: 0..1 while the player stands in a portal (Post.portal)
     uwT: { value: 0 }, drip: { value: 0 }, dripSeed: { value: 0 },   // water builder: eased under-water amount; drops running down the lens after surfacing (0..1, decays)
     pxOn: { value: 1 },   // the shared pixel-art filter (pxArt below); ?pxpost=0 turns it off
-    pxOff: { value: new THREE.Vector2(0, 0) },   // the big-pixel lattice's origin in screen pixels (0..7): anchored to the view direction (lod.js renderFar)
+    pxOff: { value: new THREE.Vector2(0, 0) },   // the big-pixel lattice's origin in buffer pixels (0 .. 2 BP - 1): anchored to the view direction (lod.js renderFar)
+    pxT: { value: null }, pxPre: { value: 0 }, b2: { value: new THREE.Vector4(1, 1, 0, 0) },   // the big pixels' means from the glow's PRE pass (one fetch instead of BP x BP), screen uv -> glow-lattice uv
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
 uniform sampler2D tDiffuse, tBloom; uniform vec2 bloomTs; uniform vec2 sunUV; uniform float sunOn, shafts, vignette, aspect, underwater, bloomOn, rays;   // exposure, toneInline: TONE_GLSL below
-uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK, pxOn; uniform vec2 pxOff;
+uniform float sat, vib, film, con, mid, lift, gain, gam, portalT, time, uwT, drip, dripSeed, nightG, chromaK, pxOn, pxPre; uniform vec2 pxOff; uniform sampler2D pxT; uniform vec4 b2;
+#ifndef BP
+#define BP 4
+#endif
 uniform vec3 sunTint, warm, cool, wb;
 ${BICUBIC_GLSL}
 varying vec2 vUv;
@@ -210,17 +253,21 @@ vec3 pxArt(vec3 c, vec2 uv, inout vec2 bu){
   ivec2 sz = textureSize(tDiffuse, 0), p = clamp(ivec2(uv * vec2(sz)), ivec2(0), sz - 1);
   float m = 1.0 - clamp(texelFetch(tDiffuse, p, 0).a, 0.0, 1.0);
   if (m < 0.004) return c;
-  ivec2 o = ivec2(pxOff), b = ((p - o + 8) / 4) * 4 + o - 8; vec3 acc = vec3(0.0); float ws = 0.0;   // the lattice the far view uses (anchored to the view direction: no crawl while turning)
-  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
-    vec4 q = texelFetch(tDiffuse, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
-    acc += max(q.rgb, vec3(0.0)) * w; ws += w;
+  ivec2 o = ivec2(pxOff), k = (p - o + 2 * BP) / BP, b = k * BP + o - 2 * BP; vec3 a;   // the lattice the far view uses (anchored to the view direction: no crawl while turning)
+  if (pxPre > 0.5) a = texelFetch(pxT, k, 0).rgb;   // the big pixel's mask-weighted mean, gathered once at quarter resolution (Glow PRE)
+  else {
+    vec3 acc = vec3(0.0); float ws = 0.0;
+    for (int j = 0; j < BP; j++) for (int i = 0; i < BP; i++) {
+      vec4 q = texelFetch(tDiffuse, clamp(b + ivec2(i, j), ivec2(0), sz - 1), 0); float w = 1.0 - clamp(q.a, 0.0, 1.0);
+      acc += max(q.rgb, vec3(0.0)) * w; ws += w;
+    }
+    a = acc / max(ws, 1e-4);
   }
-  vec3 a = acc / max(ws, 1e-4);
   float l = dot(a, vec3(0.299, 0.587, 0.114));
   a = max(mix(vec3(l), a, 1.1), vec3(0.0));                                           // vibrant: a little more colour
   float L = log2(max(l * exposure, 1e-6));
   a *= exp2(floor(L * 4.0 + 0.5) * 0.25 - L);   // quarter-stop bands, flat (r5: the ordered dither drew a 4 px checkerboard over the far sea and slopes; flat bands are the pixel-art palette look)
-  bu = (vec2(b) + 2.0) / vec2(sz);
+  bu = (vec2(b) + 0.5 * float(BP)) / vec2(sz);
   return a;
 }
 void main(){
@@ -244,7 +291,7 @@ void main(){
   else c = texture2D(tDiffuse, vUv).rgb;                   // linear radiance, unclamped
   vec2 bu = suv;
   if (pxOn > 0.5) c = pxArt(c, suv, bu);                   // far view, water, particles as pixel art (alpha mask)
-  if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, bu, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
+  if (bloomOn > 0.5) { vec3 bl = bicubic(tBloom, bu * b2.xy + b2.zw, bloomTs); c += bl + bl * vec3(0.2, 0.05, 0.0) * film; }   // + old-reel halation: highlights glow a little warm-red   // the quarter-res glow, B-spline magnified: no square steps
   // sun shafts arrive with the glow (Glow COMBINE, quarter resolution)
   c = max(c, vec3(0.0)) * exposure * wb;
   // split tone in linear light: shadows lean cool, highlights warm (look preset, dusk warmth, night coolness)
@@ -333,6 +380,8 @@ export class Post {
     this.look = 'cinematic';   // settings.look: cinematic | vivid | natural | classic (+ userContrast / userSaturation)
     this.biome = { wb: [1, 1, 1], sat: 1, con: 1, exp: 1 };   // eased biome palette (update)
     if (bloom?.texture) { this.u.tBloom.value = bloom.texture; if (bloom.texel) this.u.bloomTs.value = bloom.texel; }
+    this.pass.material.defines = Object.assign(this.pass.material.defines || {}, { BP: PXG.BP }); this.pass.material.needsUpdate = true;
+    if (bloom?.pxTex) { this.u.pxT.value = bloom.pxTex; this.u.b2.value = bloom.b2; bloom.extract.uniforms.pxOff = this.u.pxOff; }   // one lattice origin (lod.js renderFar sets it)
     if (bloom?.combine) for (const k of ['sunUV', 'sunOn', 'shafts', 'rays', 'aspect', 'sunTint', 'exposure']) bloom.combine.uniforms[k] = this.u[k];   // shafts live in the glow pass
     else if (bloom?.blendMaterial) {       // UnrealBloomPass: skip its own blend, sample its composite here
       const q = bloom.fsQuad, r = q.render.bind(q);
@@ -380,7 +429,7 @@ export class Post {
     const pt = this.portal ?? (this.game?.player?.portalTime ? Math.min(1, this.game.player.portalTime / 40) : 0);
     u.portalT.value += (Math.min(1, Math.max(0, pt || 0)) - u.portalT.value) * 0.08; if (u.portalT.value < 0.002) u.portalT.value = 0;
     u.time.value = (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;
-    u.bloomOn.value = this.bloom && this.bloom.enabled ? 1 : 0;
+    u.bloomOn.value = this.bloom && this.bloom.enabled ? 1 : 0; u.pxPre.value = u.bloomOn.value && this.bloom.pxTex ? 1 : 0;   // the big-pixel means come with the glow's PRE pass
     const p = this._p.copy(cam.position).addScaledVector(sunDir, 1000).project(cam);
     const facing = this._f.set(0, 0, -1).applyQuaternion(cam.quaternion).dot(sunDir);
     u.sunUV.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);

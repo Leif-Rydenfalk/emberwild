@@ -359,6 +359,7 @@ export class Ambience {
     // Blend Rust/WASM bio-acoustic parametric bird chirps with recorded CC0 birdsong
     if (!A.bank?.has('bird') || R() < 0.65) {
       const kind = palette[(R() * palette.length) | 0];
+      if (kind === 'ethereal') { A.arcanaScape?.call('sprite'); return; }   // the magic woods' "bird": a far call through the arcana gate (audio/arcana.js), never a squeak
       const species = BIRD_TO_SPECIES[kind] || 'robin';
       const buf = pooled(A.ctx, { kind: 'bird', key: species }, 4, (k) => renderBirdBuffer(A.ctx, species, 101 + k * 7919));
       if (buf) {
@@ -419,7 +420,7 @@ export class Ambience {
     else if (kind === 'lark') { let f = range(3000, 4500); for (let k = 0; k < 14; k++) { notes.push([k * 0.05, f, f * range(0.8, 1.3), 0.035, 0.5 + R() * 0.4]); f = clamp(f * range(0.85, 1.18), 2500, 6000); } }
     else if (kind === 'jungle') { const f = range(900, 1600); notes.push([0, f, f * 2.2, 0.25, 0.7], [0.35, f * 2, f * 0.9, 0.3, 0.6]); }
     else if (kind === 'gull') { const f = range(1300, 1700); notes.push([0, f, f * 1.4, 0.18, 0.6], [0.25, f * 1.3, f * 0.8, 0.3, 0.5]); }
-    else { const f = range(1800, 2600); notes.push([0, f, f * 1.5, 0.5, 0.6], [0.7, f * 1.5, f * 1.33, 0.7, 0.5]); }      // ethereal: slow glides
+    else { const f = range(360, 470); notes.push([0, f, f * 0.75, 0.7, 0.5], [1.1, f * 0.84, f * 0.6, 0.9, 0.4]); }      // ethereal: two low sinking calls (was 1.8-3.9 kHz: Leif's "mouse")
     A.seq(v, v.t, { w: 'sine', notes, vib: kind === 'ethereal' ? [6, 15] : kind === 'thrush' ? [28, 40] : null, g: kind === 'dove' ? 0.22 : 0.09 });
     A.done(v);
   }

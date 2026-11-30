@@ -60,6 +60,9 @@ void main() {
 // pixels; beyond PX8 blocks (decided per 8 x 8 block from the depth at its centre) 8 x 8: the exact mean of its four 4 x 4
 // means (one linear tap on their shared corner), still one flat colour.
 export const COMPOSE_FRAG = `
+#ifndef BP
+#define BP 4
+#endif
 uniform sampler2D farTex;
 uniform highp sampler2D farDep;
 uniform vec3 pxInfo;         // near, far of the far pass, PX8 distance
@@ -67,8 +70,8 @@ uniform vec2 pxOff;          // the lattice origin on screen (0..7 px): the far 
 varying vec2 vUv;
 void main() {
   ivec2 hs = textureSize(farTex, 0), ds = textureSize(farDep, 0);
-  ivec2 fc = ivec2(gl_FragCoord.xy) - ivec2(pxOff) + 8;
-  ivec2 j4 = fc / 4 - 2, j8 = fc / 8 - 1;   // this pixel's 4 x 4 and 8 x 8 big pixels (texel index of the averaged far pass)
+  ivec2 fc = ivec2(gl_FragCoord.xy) - ivec2(pxOff) + 2 * BP;   // BP: big pixel in buffer pixels (src/pxgrid.js; 4 at full resolution)
+  ivec2 j4 = fc / BP - 2, j8 = fc / (2 * BP) - 1;   // this pixel's 4 x 4 and 8 x 8 big pixels (texel index of the averaged far pass)
   float z = texelFetch(farDep, clamp(j8 * 4 + 2, ivec2(0), ds - 1), 0).r * 2.0 - 1.0;   // the 8 x 8 block's centre decides its size
   float d = 2.0 * pxInfo.x * pxInfo.y / (pxInfo.y + pxInfo.x - z * (pxInfo.y - pxInfo.x));
   vec4 s;
@@ -89,11 +92,11 @@ export class FarTAA {
       vertexShader: TAA_VERT, fragmentShader: TAA_FRAG, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     this.quad = new THREE.Mesh(g, this.mat); this.quad.frustumCulled = false;
-    this.scene = new THREE.Scene(); this.scene.add(this.quad);
+    this.scene = new THREE.Scene(); this.scene.name = 'fartaa'; this.scene.add(this.quad);
     this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.prevVP = new THREE.Matrix4(); this.vp = new THREE.Matrix4();
     this.down = mk(); this.downMat = new THREE.ShaderMaterial({ uniforms: { src: { value: null } }, vertexShader: TAA_VERT, fragmentShader: DOWN_FRAG, depthTest: false, depthWrite: false, blending: THREE.NoBlending });
-    this.downQuad = new THREE.Mesh(g, this.downMat); this.downQuad.frustumCulled = false; this.downScene = new THREE.Scene(); this.downScene.add(this.downQuad);
+    this.downQuad = new THREE.Mesh(g, this.downMat); this.downQuad.frustumCulled = false; this.downScene = new THREE.Scene(); this.downScene.name = 'farpx'; this.downScene.add(this.downQuad);
   }
   get output() { return this.h[this.i].texture; }
   reset() { this.ok = false; }

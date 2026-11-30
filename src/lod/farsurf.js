@@ -91,6 +91,10 @@ export class FarSurface {
     this.last = { x: px, z: pz, fx, fz, cr, t: now };
     const cam = this.lod.game.camera, half = cam ? Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.6)) + 0.12 : 1;
     const RO = Math.min(RING_OUT, cr + this.r1For(cr));   // the ring's outer edge: where the real blocks 1:1 end
+    // the band per chunk (Leif's M1 v0.53.73: the ring grew to 49 patches, 3 M quads and 2-3 k draw calls): a 64-block patch
+    // reached up to ~90 blocks past RO; only its chunks within RO are drawn (lod.js hideUnder), masked (mask) and cover
+    // boxes (covers). Beyond, the LOD terrain and the far tree sprites show, as everywhere past the ring
+    { const B = this.band; if (!B || B.x !== px || B.z !== pz || B.R !== RO + 8) { this.band = { x: px, z: pz, R: RO + 8 }; this.ver++; } }
     const qx = px + vx * LEAD, qz = pz + vz * LEAD, GEN = RO + PRE;
     const want = [], seen = new Set(), tNow = performance.now();
     const nearOf = (x0, z0, ax, az) => Math.hypot(Math.max(x0 - ax, 0, ax - x0 - PATCH), Math.max(z0 - az, 0, az - z0 - PATCH));
@@ -203,8 +207,15 @@ export class FarSurface {
   }
   // a structure / tree box at (x, z) stands inside a patch that is fully shown: skip it (lod.js fillStructs; the
   // patch has the real one). Boxes of patches still dithering in stay (their shader dithers them out)
+  // a chunk column inside the 1:1 band (nearest point within RO of where the ring was last ordered)
+  inBand(cx, cz) {
+    const B = this.band; if (!B) return true;
+    const x0 = cx * 16, z0 = cz * 16;
+    return Math.hypot(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;
+  }
   covers(x, z) {
     if (!this.enabled || !this.patches.size) return false;
+    if (!this.inBand(Math.floor(x / 16), Math.floor(z / 16))) return false;
     const p = this.patches.get(Math.floor(x / PATCH) + ':' + Math.floor(z / PATCH));
     return !!p && p.meshes.length > 0 && p.shownT > 0 && performance.now() - p.shownT > FADE_S * 1000 + 50;
   }
@@ -221,6 +232,7 @@ export class FarSurface {
       if (v < 1) continue;
       for (let cz = 0; cz < 4; cz++) for (let cx = 0; cx < 4; cx++) {
         const x = p.px * 4 + cx - mx, z = p.pz * 4 + cz - mz;
+        if (!this.inBand(p.px * 4 + cx, p.pz * 4 + cz)) continue;
         if (x >= 0 && z >= 0 && x < n && z < n) data[(z * n + x) * 2 + 1] = v;
       }
     }

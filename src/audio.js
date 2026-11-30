@@ -37,6 +37,7 @@ import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 import { buildTape, TAPE } from './audio/tape.js';
 import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, renderFarSteps, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
 import { blast } from './audio/sfx.js';
+import { ArcanaScape } from './audio/arcana.js';   // the magic places: breathing, whispers, far calls, hell's drones, heaven's choirs, by the field's character
 import { MOMENTS, Moments } from './audio/moments.js';   // the UI and moment sounds: clicks, pages, toasts, level-ups, advancements, pledges, the title
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
 const CONV_KEEP = 6;     // convolvers kept, one per impulse (audio.js convFor)
@@ -87,7 +88,7 @@ export class Audio {
     this.live = []; this.liveN = 0; this.musicN = 0; this.bedN = 0; this.made = 0; this.peak = 0; this.drops = 0;
     this.L = { x: 0, y: 64, z: 0 }; this.queue = [];
     this.game = null; this.ambience = new Ambience(this); this.music = new Music(this); this.bank = new SampleBank(this); this.town = new TownScape(this); this.caveMood = new CaveMood(this); this.caves = new CaveScape(this); this.footwork = new Footwork(this); this.farCalls = new FarCalls(this); this.callerSys = new Callers(this); this.callers = CALLERS; this.silence = 0; this.emitters = new Emitters(this); this.moods = new MoodScape(this); setMoodBank(this.bank); this.prop = new Propagation(this); this.ax = new AcousticBridge(this); this.ambience.portals.ax = this.ax; this.folk = new FolkLife(this);
-    this.moments = new Moments(this); this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
+    this.moments = new Moments(this); this.arcanaScape = new ArcanaScape(this); this.player = new SongPlayer(this); this.director = new MusicDirector(this); this.director.attach(this.player); this.horror = new Horror(this); this.hush = 0; this.BUS = BUS; this.BED_LIFT = BED_LIFT; this.loudnessNorm = loudnessNorm;
     this.irs = new Map(); this.irKey = null; this.irSlot = false; this.acoustic = null;
     this.muted = {}; this.muteQ = false; this.initErrors = []; this.deferred = []; this.flushQ = false;
     this.lastSet = null; this.brkAcc = null; this.jukeboxUntil = 0; this.lastTick = 0; this.paused = false;
@@ -706,6 +707,7 @@ export class Audio {
     this.watchBreath(game);
     this.caveMood.tick(game);
     try { this.moods.tick(game); } catch (e) { if (!this.moodErr) { this.moodErr = true; console.error('audio moods', e); } }
+    try { this.arcanaScape.tick(game, 0.05); } catch (e) { if (!this.arcErr) { this.arcErr = true; console.error('audio arcana', e); } }
     lap('horror+moods');
     if (this.probeT === 100 || this.probeT % 600 === 0) this.sendReport(game);    // 5 s in, then every 30 s
     // F3: the mood meter under the debug lines (ui.js rewrites them every few ticks, before the systems run)

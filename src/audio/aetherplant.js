@@ -291,7 +291,7 @@ export const BIRD_SPECIES = {
   crow:        { name: 'Raven / Crow Caw',    baseFreq: 690,  sweep: 0.86, contour: 1, trillRate: 55, trillDepth: 0.85, syllables: 3, spacing: 0.36, sylDur: 0.22, brightness: 0.88, breath: 0.35, biome: 'dark_forest' },
   woodpecker:  { name: 'Woodpecker Drum',     baseFreq: 1120, sweep: 0.72, contour: 1, trillRate: 18, trillDepth: 0.15, syllables: 9, spacing: 0.055, sylDur: 0.024, brightness: 0.75, breath: 0.45, biome: 'forest' },
   frostJay:    { name: 'Frost Spire Jay',     baseFreq: 3850, sweep: 1.35, contour: 3, trillRate: 20, trillDepth: 0.28, syllables: 3, spacing: 0.18, sylDur: 0.12, brightness: 0.62, breath: 0.08, biome: 'snow' },
-  glimmerbird: { name: 'Glimmerwood Sprite',  baseFreq: 2560, sweep: 1.50, contour: 7, trillRate: 11, trillDepth: 0.22, syllables: 3, spacing: 0.38, sylDur: 0.34, brightness: 0.45, breath: 0.04, biome: 'magic' },
+  glimmerbird: { name: 'Glimmerwood Sprite',  baseFreq: 560, sweep: 0.78, contour: 7, trillRate: 3.5, trillDepth: 0.08, syllables: 2, spacing: 0.85, sylDur: 0.6, brightness: 0.1, breath: 0.3, biome: 'magic' },   // a far, low, sinking call (was 2560 Hz x1.5 trilled at 11 Hz: Leif's "mouse")
   voidPhoenix: { name: 'Void Phoenix Call',   baseFreq: 1760, sweep: 1.62, contour: 7, trillRate: 8,  trillDepth: 0.32, syllables: 2, spacing: 0.55, sylDur: 0.52, brightness: 0.58, breath: 0.12, biome: 'void' },
 };
 

@@ -7,12 +7,13 @@
 // goes back under the camera right after, so nothing else sees a difference. ?handpx=0: the hand drawn in the scene.
 import * as THREE from '../vendor/three.module.js';
 
-const HAND_SCALE = 0.5;
+import { PXG } from './pxgrid.js';
+const HAND_SCALE = () => 2 / PXG.BP;   // 2 x 2 screen pixels per hand pixel: half the buffer at full resolution, the whole buffer on the half-resolution grid (src/pxgrid.js)
 
 export class HandPixels {
   constructor(game) {
     this.game = game;
-    this.on = !/[?&]handpx=0(&|$)/.test(globalThis.location?.search || '') && !game.mobile;
+    this.on = !/[?&]handpx=0(&|$)/.test(globalThis.location?.search || '') && !game.mobile && HAND_SCALE() < 1;   // on the half-resolution grid (src/pxgrid.js) the scene's own pixels are already the hand's 2 x 2 blocks: drawn in the scene, no extra target or composite
     if (!this.on) return;
     this.scene = new THREE.Scene(); this.scene.name = 'handpx';
     this.hemi = new THREE.HemisphereLight(); this.sun = new THREE.DirectionalLight(); this.scene.add(this.hemi, this.sun);
@@ -31,7 +32,7 @@ export class HandPixels {
   before(renderer, cam) {
     const g = this.game, hr = g.handRoot;
     if (!this.on || !hr || !hr.visible || hr.parent !== cam || !hr.children.some(c => c.visible)) { if (this.quad) this.quad.visible = false; return; }
-    const db = renderer.getDrawingBufferSize(this._v), w = Math.max(1, Math.round(db.x * HAND_SCALE)), h = Math.max(1, Math.round(db.y * HAND_SCALE));
+    const db = renderer.getDrawingBufferSize(this._v), w = Math.max(1, Math.round(db.x * HAND_SCALE())), h = Math.max(1, Math.round(db.y * HAND_SCALE()));
     if (this.rt.width !== w || this.rt.height !== h) this.rt.setSize(w, h);
     this.hemi.color.copy(g.hemi.color); this.hemi.groundColor.copy(g.hemi.groundColor); this.hemi.intensity = g.hemi.intensity;
     this.sun.color.copy(g.sunLight.color); this.sun.intensity = g.sunLight.intensity; this.sun.position.copy(g.sunLight.position);

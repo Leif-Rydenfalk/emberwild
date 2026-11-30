@@ -8,6 +8,7 @@ import { renderReverbIRBuffer, renderBirdBuffer, renderSfxBuffer, renderVoiceBuf
 import { renderChordBuffer, renderDrumBuffer, renderDreadBuffer } from './audio/player.js';
 import { chordSpec, renderChoir } from './audio/choir.js';
 import { momentBuffer } from './audio/moments.js';
+import { arcanaBuffer } from './audio/arcana.js';
 import { loopJob } from './audio/loopsynth.js';   // the ambience's procedural loops (audio/loopjobs.js)
 const ctxOf = (sr) => ({ sampleRate: sr, createBuffer(n, len, r = sr) { const d = Array.from({ length: n }, () => new Float32Array(len)); return { numberOfChannels: n, length: len, sampleRate: r, duration: len / r, getChannelData: (c) => d[c] }; } });
 const ready = core.ready().catch(() => false);
@@ -27,7 +28,8 @@ self.onmessage = async (e) => {
     else if (job.kind === 'dread') b = renderDreadBuffer(ctx, job);
     else if (job.kind === 'choir') b = renderChoir(ctx, chordSpec(job.seed, job.family));   // a caller's chord loop (audio/callers.js, ~300 ms)
     else if (job.kind === 'loop') b = loopJob(ctx, job);   // wind, rain patter, far water, the drone, the pressure hum (audio/loopjobs.js, 10-90 ms)
-    else if (job.kind === 'moment') b = momentBuffer(ctx, job);   // the UI and moment sounds (audio/moments.js, 5-300 ms)
+    else if (job.kind === 'moment') b = momentBuffer(ctx, job);
+    else if (job.kind === 'arcana') b = arcanaBuffer(ctx, job.key, Math.max(0, Math.round(((job.seed ?? 101) - 101) / 7919)));   // the magic places' sounds (audio/arcana.js, 20-60 ms)   // the UI and moment sounds (audio/moments.js, 5-300 ms)
   } catch { b = null; }
   const ch = b ? Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i)) : null;
   self.postMessage({ id, sr: b?.sampleRate || sr, ch }, ch ? ch.map(d => d.buffer) : []);

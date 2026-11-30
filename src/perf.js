@@ -233,8 +233,23 @@ export class Perf {
     const end = () => { this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.open); this.open = null; };
     for (const p of composer.passes) {
       const r = p.render.bind(p), name = p.ewName || p.constructor.name;
-      p.render = (...a) => { const prev = this.label; this.label = name; const on = this.ext && begin(name); r(...a); if (on) end(); this.label = prev; };
+      p.render = (...a) => { const prev = this.label; this.label = name; const on = this.ext && begin(name); if (name === 'scene') this.phT = { ph: 'scene', t: 0, c: 0 }; r(...a); if (name === 'scene') this.phFlush('end'); if (on) end(); this.label = prev; };
     }
+    // shader programs made during play (Leif's M1: 243 programs, render spikes of 220-307 ms): every material that reaches
+    // three's program step after the boot warm-up (lod/warmup.js) is logged with its type, name and #defines, so a sample
+    // names the variants that still compile mid-play (s.progNew)
+    try {
+      const perf = this; this.progNew = [];
+      const P = this.game.THREE?.Material?.prototype || null;
+      if (P && !P.__ewHooked) {
+        const prev = P.onBeforeCompile; P.__ewHooked = true;
+        P.onBeforeCompile = function (params, r) {
+          try { if (perf.game.playing && perf.boot.playable != null && perf.progNew.length < 40) perf.progNew.push({ t: Math.round(performance.now()), at: perf.label, m: (this.type || '') + (this.name ? ':' + this.name : ''), d: Object.keys(this.defines || {}).join(' ').slice(0, 120), n: r?.info?.programs?.length ?? null }); } catch {}
+          return prev.call(this, params, r);
+        };
+      }
+    } catch {}
+    this.r = renderer; this.trisBy = {}; this.callsBy = {}; this.phN = 0;
     const orig = renderer.render.bind(renderer);
     renderer.render = (scene, cam) => {
       const on = this.ext && this.label === 'other' && begin(scene.name || (cam.far < 20 ? 'hand' : 'other'));
@@ -255,7 +270,23 @@ export class Perf {
       o.onBeforeRender = function (...a) { perf.phase(label); return prev.apply(this, a); };
     }
   }
+  // triangles and draw calls of the scene pass by phase (one frame in 6, with or without the timer extension): which kind
+  // of geometry the M1's triangles are (s.trisBy, s.callsBy: thousands a frame, averaged)
+  phFlush(next) {
+    const P = this.phT; if (!P || this.nFrame % 6 !== 0 || !this.r) return;
+    const inf = this.r.info.render, t = inf.triangles, c = inf.calls;
+    if (t > P.t || c > P.c) { this.trisBy[P.ph] = (this.trisBy[P.ph] || 0) + (t - P.t); this.callsBy[P.ph] = (this.callsBy[P.ph] || 0) + (c - P.c); }
+    P.t = t; P.c = c;
+    if (next === 'end') { this.phT = null; this.phN++; } else P.ph = next;
+  }
+  // the scene's lazily made meshes join the phases by name (leaf field, grass field, far composite, pixel-art hand)
+  markScene() {
+    const kinds = [[/^leaffield/, 'leaves'], [/^grassfield|^grass/, 'grass'], [/^handpx/, 'handcomp'], [/^farquad|^farcomp/i, 'farcomp']], add = [];
+    try { this.game.scene.traverse((o) => { if (!o.isMesh || o.userData.ewPh) return; for (const [re, k] of kinds) if (re.test(o.name || '')) { o.userData.ewPh = k; add.push([o, k]); break; } }); } catch {}
+    if (add.length) this.phases(add);
+  }
   phase(label) {
+    if (this.phT && this.phT.ph !== label && this.label === 'scene') this.phFlush(label);
     if (!this.timing || !this.open || this.label !== 'scene' || this.open[1] === label) return;
     this.gl.endQuery(this.ext.TIME_ELAPSED_EXT); this.pending.push(this.open);
     const q = this.gl.createQuery(); this.gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q); this.open = [q, label];
@@ -317,6 +348,7 @@ export class Perf {
   }
   flush() {
     const g = this.game, f = this.frames.slice().sort((a, b) => a - b), n = f.length;
+    this.markScene();
     if (!n || !g.playing) { this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; return; }
     const pct = p => +f[Math.min(n - 1, Math.floor(n * p))].toFixed(1);
     const cpu = {}; for (const k in this.seg) cpu[k] = +(this.seg[k] / n).toFixed(2);
@@ -330,7 +362,9 @@ export class Perf {
       mobs: g.entities.list.length, parts: g.particles?.n, dim: g.world.dim, rd: g.settings.rd, clouds: g.settings.clouds, bloom: g.settings.bloom, heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
       tickBy: g.tickBy ? Object.fromEntries(Object.entries(g.tickBy).filter(([k, v]) => k !== 'n' && k !== 'queued' && v / Math.max(1, g.tickBy.n) >= 0.02).map(([k, v]) => [k, +(v / Math.max(1, g.tickBy.n)).toFixed(2)])) : null, queued: g.tickBy?.queued ?? null,   // ms per game tick by system
       aq: this.adaptOn ? this.adaptive.level : -1, fx: this.adaptOn ? this.adaptive.fx : 0, cap: g.pacer ? g.pacer.cap : (g.mobile?.capNow ?? null), aqChanges: this.adaptive.changes, mboot: this.boot,
-      spikes: this.spikes.sample(), offMs: +(this.off / n).toFixed(2) };   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
+      spikes: this.spikes.sample(), offMs: +(this.off / n).toFixed(2), progNew: this.progNew?.length ? this.progNew.splice(0) : undefined,
+      trisBy: this.phN ? Object.fromEntries(Object.entries(this.trisBy).map(([k, v]) => [k, Math.round(v / this.phN / 1000)])) : undefined, callsBy: this.phN ? Object.fromEntries(Object.entries(this.callsBy).map(([k, v]) => [k, Math.round(v / this.phN)])) : undefined };
+    this.trisBy = {}; this.callsBy = {}; this.phN = 0;   // spikes: count, top causes (ms), 5 worst with their top 3 causes, long tasks
     if (this.boot.ring != null && !this.boot.net) this.boot.net = this.netTimings();   // once the first ring is in (workers and wasm fetched)
     // streaming: time to first ring (new world / teleport / realm change until you can move), columns
     // in view without voxels (per minute of play), main-thread upload ms per frame p95
