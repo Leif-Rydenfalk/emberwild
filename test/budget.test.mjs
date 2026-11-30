@@ -123,7 +123,8 @@ test('acoustics bridge: the window sweep sends each section once, a replaced one
   const sec = (n) => ({ n, toMsg() { return { n }; } });
   const cols = new Map();
   for (let cx = -4; cx <= 4; cx++) for (let cz = -4; cz <= 4; cz++) { const c = { secs: new Map(), light: new Map() }; for (let cy = 0; cy <= 6; cy++) { c.secs.set(cy, sec(cx + ':' + cz + ':' + cy)); c.light.set(cy, 15); } cols.set(cx + ',' + cz, c); }
-  const world = { dim: 0, get: () => 0, column: (cx, cz) => cols.get(cx + ',' + cz), blockListeners: [] };
+  let lookups = 0;
+  const world = { dim: 0, get: () => 0, column: (cx, cz) => { lookups++; return cols.get(cx + ',' + cz); }, blockListeners: [], stats: { uploads: 0, sections: 0 } };
   const msgs = [], b = new AcousticBridge({});
   b.w = { postMessage(m) { msgs.push(m); } }; b.start = () => true; b.tablesN = BLOCKS.length;
   const game = { world, player: { pos: { x: 8, y: 56, z: 8 } } };
@@ -132,7 +133,12 @@ test('acoustics bridge: the window sweep sends each section once, a replaced one
   const first = sent().filter(m => m.s);
   assert.equal(first.length, 9 * 9 * 7, 'every section in the window once');
   assert.equal(new Set(first.map(m => m.s.n)).size, first.length);
-  msgs.length = 0; cols.get('1,1').secs.set(3, sec('new')); cols.get('2,2').secs.delete(4);
+  // round 6: nothing landed, nothing went: no sweep (it used to walk all 567 sections every tick)
+  msgs.length = 0; lookups = 0;
+  for (let t = 0; t < 20; t++) b.tick(game);
+  assert.equal(sent().length, 0); assert.equal(lookups, 0, 'no window walk while the world is unchanged');
+  // a mesh message landed (world.stats.uploads) with a replaced section; another section went (stats.sections)
+  cols.get('1,1').secs.set(3, sec('new')); cols.get('2,2').secs.delete(4); world.stats.uploads++; world.stats.sections--;
   for (let t = 0; t < 40; t++) b.tick(game);
   const again = sent();
   assert.deepEqual(again.filter(m => m.s).map(m => m.s.n), ['new'], 'the replaced section again');

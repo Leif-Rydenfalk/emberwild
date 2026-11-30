@@ -78,7 +78,7 @@ export class AcousticBridge {
     if (this.tablesN !== BLOCKS.length) {          // the per-id tables, ~1 ms a tick until done (and again when mods add blocks)
       this.ready = false;
       if (!this.tgen) this.tgen = acousticTables(BLOCKS, mainTableFns());
-      for (;;) { const r = this.tgen.next(); if (r.done) { const t = r.value; this.tgen = null; this.tablesN = t.n; this.w.postMessage({ t: 'tables', tables: t, rays: PROBE_RAYS, dirs: CAVE_DIRS }, [t.base.buffer, t.fl.buffer, t.absorb.buffer, t.cost.buffer, t.psky.buffer, t.pcost.buffer, t.refl.buffer]); this.sent.clear(); this.cur = 0; break; } if (performance.now() > t0 + 0.8) { lap('tables', t0); return; } }
+      for (;;) { const r = this.tgen.next(); if (r.done) { const t = r.value; this.tgen = null; this.tablesN = t.n; this.w.postMessage({ t: 'tables', tables: t, rays: PROBE_RAYS, dirs: CAVE_DIRS }, [t.base.buffer, t.fl.buffer, t.absorb.buffer, t.cost.buffer, t.psky.buffer, t.pcost.buffer, t.refl.buffer]); this.sent.clear(); this.cur = 0; this.tokA = -1; break; } if (performance.now() > t0 + 0.8) { lap('tables', t0); return; } }
       lap('tables', t0);
     }
     const w = game.world, p = game.player; if (!w?.get || !p?.pos) return;
@@ -87,10 +87,18 @@ export class AcousticBridge {
     const ck = secK(cx, cy, cz);
     let tl = performance.now();
     if (ck !== this.center) { this.center = ck; if (!OFFS) windowList(0, 0, 0); this.list = OFFS; this.c0x = cx; this.c0y = cy; this.c0z = cz; this.cur = 0;   // the offsets, not 567 new arrays a section crossed
-      this.cols.clear(); this.dropOutside(cx, cy, cz); }
+      this.cols.clear(); this.dropOutside(cx, cy, cz); this.tokA = -1; }
     tl = lap('center', tl);
     if (this.edits.length) { this.w.postMessage({ t: 'set', list: this.edits }); this.edits = []; }
-    this.sync(w, dl); tl = lap('sync', tl);
+    // (round 6) a finished sweep starts again only when the world's sections can have changed: a mesh message landed
+    // (data and light arrive with it), a section or column came or went, or 2 s passed. Standing still, the window
+    // was walked in full every tick (567 lookups, 0.4 ms of the ~1.1-1.5 ms 'audio.ax' on Leif's M1) to find nothing.
+    const st = w.stats, ta = st?.uploads | 0, tb = st?.sections | 0, tc = (w.cols?.size | 0) * 65536 + (w.chunks?.size | 0);
+    if (this.cur !== 0 || ta !== this.tokA || tb !== this.tokB || tc !== this.tokC || t0 - (this.sweepAt || 0) > REFRESH_MS) {
+      if (this.cur === 0) { this.tokA = ta; this.tokB = tb; this.tokC = tc; this.sweepAt = t0; }
+      this.sync(w, dl);
+    }
+    tl = lap('sync', tl);
     this.ready = this.tablesN >= 0;
     // the scene of the listener's cell: from the cache, else asked for (the last one plays meanwhile)
     const key = cellKey(p.pos.x, hy, p.pos.z), s = this.scenes.get(key);
@@ -103,7 +111,7 @@ export class AcousticBridge {
     const ms = performance.now() - t0; this.stats.mainMs = ms; if (ms > this.stats.mainMax) this.stats.mainMax = ms;
   }
   attachWorld(game, w) {
-    this.world = w; this.dim = w.dim | 0; this.sent.clear(); this.cols.clear(); this.scenes.clear(); this.scene = null; this.center = null; this.pend.clear();
+    this.world = w; this.dim = w.dim | 0; this.sent.clear(); this.tokA = -1; this.cols.clear(); this.scenes.clear(); this.scene = null; this.center = null; this.pend.clear();
     this.w.postMessage({ t: 'clear', dim: this.dim, seed: game.seed, imported: game.meta?.imported ? { cols: game.meta.imported.cols, edges: game.meta.imported.edges || [], coarse: game.meta.imported.coarse || null } : null });
     if (!w._acHooked && Array.isArray(w.blockListeners)) {
       w._acHooked = true;
@@ -145,6 +153,7 @@ export class AcousticBridge {
       if (!e || e.l !== l) m.l = l == null ? null : typeof l === 'number' ? l : (() => { const c = l.slice(); tr.push(c.buffer); return c; })();
       (out ||= []).push(m); this.sent.set(k, { s, l, cx, cy, cz }); n++; this.stats.secs++;
       if (!e || e.s !== s) this.invalidate(cx * 16 + 8, cy * 16 + 8, cz * 16 + 8, INVAL_R, !!e);
+      if (this.cur === 0) break;                      // a sweep ends at the wrap (round 6: the next starts only on a change)
       if ((checks & 7) === 0 && performance.now() > dl) break;
     }
     if (out) this.w.postMessage({ t: 'secs', list: out }, tr || []);

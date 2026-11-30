@@ -341,14 +341,40 @@ function turfSide(top, h0 = 3, baseName = 'dirt') {
     }
   };
 }
-function sandP(rp) {
-  return (img, r) => {
-    const H = fbm(r, [[2, 2, 0.4], [4, 4, 0.6]]), ph = (r() * 16) | 0;
+// sand (2026-11-30, Leif: "sand is ugly ... make it more natural, look different and better and more detailed"): a fine
+// grain of single-pixel quartz and mineral grains over soft dune mottling, on a close 7-step ramp of the sand's own colour
+// (no near-white, no pink shells), so a beach reads as one calm surface from afar and as grains up close. Each variant
+// (vk) is its own seamless tile: plain grain, soft wind ripples (wavy bands lit on the crest, wrap at 16), rain pits /
+// dimples, a dusting of darker heavy-mineral grains. o.wet: wet shore sand (darker, cooler, smoother, a few sheen grains).
+function sandP(base, o = {}) {
+  // warm ramp: shadows sink toward umber, not blue (the shared cool ramp turned sand grey)
+  const b0 = hex8(base), T = [];
+  for (let k = 0; k < 7; k++) { const f = (o.wet ? 0.62 : 0.82) + k * (o.wet ? 0.045 : 0.045), c = shade(b0, f); T.push(mix(c, o.wet ? [70, 66, 62] : [138, 98, 58], Math.max(0, 3 - k) * 0.06).map(Math.round)); }
+  const mineral = o.mineral || [[96, 88, 80, 255], [70, 62, 58, 255], [128, 92, 64, 255]];
+  return (img, r, vk = 0) => {
+    const N = fbm(r, [[2, 2, 0.45], [4, 4, 0.35], [8, 8, 0.2]]), D = vnoise(r, 4);
+    const kind = o.wet ? 0 : [0, 1, 0, 2, 1, 3, 0, 2][vk & 7];   // 0 plain, 1 ripples, 2 pits, 3 mineral dusting
+    const cyc = 2 + ((r() * 2) | 0), amp = 1 + r() * 1.6, ph = r() * 6.283, lean = r() < 0.5 ? 1 : -1;
+    const t = new Float32Array(256);
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const rip = Math.sin((x + 2 * y + ph) * Math.PI * 2 / 16 * 2) * 0.1;
-      px(img, x, y, pick(rp, 0.3 + H[at(x, y)] * 0.4 + rip + lightOf(H, x, y)));
+      const i = at(x, y), g = r();
+      let v = 3.2 + (N[i] - 0.5) * (o.wet ? 1 : 1.25) + lightOf(N, x, y) * 1.4;
+      v += g < 0.1 ? -1 : g > 0.93 ? 0.9 : (g - 0.5) * (o.wet ? 0.35 : 0.7);   // grains: most pixels jitter, a few step a whole tone
+      if (kind === 1) {   // wind ripples: crest lit (top-left light), lee in shade, a thin dark trough
+        const p = 6.283 * (cyc * y + lean * amp * Math.sin(6.283 * x / 16 + ph)) / 16, s = Math.sin(p);
+        v += s * 0.55 + (Math.cos(p) > 0.88 ? -0.6 : 0) + (D[i] - 0.5) * 0.4;
+      }
+      t[i] = v;
     }
-    for (let k = 0; k < 6; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, rp[k & 1 ? 1 : 5] || rp[rp.length - 1]); }
+    if (kind === 2) for (let k = 0, m = 3 + ((r() * 3) | 0); k < m; k++) {   // rain pits: shaded on the upper-left lip, lit lower-right rim
+      const x = (r() * 16) | 0, y = (r() * 16) | 0;
+      t[at(x, y)] -= 1.4; t[at(x + 1, y)] -= 0.6; t[at(x, y + 1)] -= 0.6; t[at(x + 1, y + 1)] += 0.8;
+    }
+    for (let i = 0; i < 256; i++) px(img, i & 15, i >> 4, T[Math.max(0, Math.min(6, Math.round(t[i])))]);
+    // heavy-mineral grains (dark, single pixels) and quartz glints (light, single pixels), never in clumps
+    const nm = (kind === 3 ? 12 : 4) + ((r() * 3) | 0);
+    for (let k = 0; k < nm; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, mix(get(img, x, y), mineral[(r() * mineral.length) | 0], o.wet ? 0.35 : 0.42).map(Math.round)); }
+    for (let k = 0, m = o.wet ? 5 : 3; k < m; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(img, x, y, o.wet ? mix(T[6], [214, 226, 232], 0.5).map(Math.round) : T[6]); }
   };
 }
 function gravelP(rps) {
@@ -678,7 +704,7 @@ Object.assign(painters, {
     crack(i, r, alpha(hex('#f4faff'), 236), alpha(hex('#9cc4f4'), 190), 2, 6);
     for (let k = 0; k < 5; k++) pxw(i, (r() * 16) | 0, (r() * 16) | 0, [250, 253, 255, 240]);
   },
-  sand: sandP(PAL.sand),
+  sand: sandP('#e8c890'), wet_sand: sandP('#b89a72', { wet: true }),
   gravel: gravelP([R('#6a6c76', '#7a7c86', '#8a8c95', '#9a9ca4'), R('#6e6258', '#7e7166', '#8e8174', '#9e9084'), R('#5c5c66', '#686872', '#74747e', '#80808a')]),
   clay: (i, r) => {
     const rp = R('#6c7088', '#868ca4', '#a0a6bc', '#b8bdd0', '#d0d4e0');
@@ -1308,7 +1334,7 @@ Object.assign(painters, {
   cobbled_duskstone: cobbleP(PAL.dusk, 9, 4),
   dusk_coal_ore: oreOn('duskstone', 'coal'), dusk_iron_ore: oreOn('duskstone', 'iron'), dusk_gold_ore: oreOn('duskstone', 'gold'),
   dusk_azurite_ore: oreOn('duskstone', hex('#3a6cff')), dusk_skycrystal_ore: oreOn('duskstone', hex('#5ff2ff')),
-  red_sand: sandP(R('#7a3a1a', '#9e4e24', '#b8622e', '#c8743a', '#dc9050', '#f0b070')),
+  red_sand: sandP('#c87440', { mineral: [[96, 54, 40, 255], [70, 44, 36, 255], [150, 118, 96, 255]] }),
   fired_clay: clayBand('#a46a48'), rust_clay: clayBand('#a84a2c'), cream_clay: clayBand('#dcc29a'), umber_clay: clayBand('#6a4a36'), rose_clay: clayBand('#c0766a'),
   mud: (i, r) => {
     const rp = R('#221a18', '#2e2420', '#3c302a', '#4a3e36', '#5e5046');
@@ -1792,8 +1818,8 @@ const FEATURES = {
     (i, r) => { const C2 = R('#5a5a66', '#a09890', '#d8d0c4'); for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, C2[2]); pxw(i, x + 1, y, C2[1]); pxw(i, x, y + 1, C2[1]); pxw(i, x + 1, y + 1, C2[0]); pxw(i, x + 2, y, C2[1]); pxw(i, x + 2, y + 1, C2[0]); } },
   ],
   sand: [
-    (i, r) => { const x = (r() * 16) | 0, y = (r() * 16) | 0, c = R('#c07a6a', '#f0c0a8', '#fff0e0'); pxw(i, x, y, c[2]); pxw(i, x + 1, y, c[1]); pxw(i, x, y + 1, c[1]); pxw(i, x + 1, y + 1, c[0]); pxw(i, x - 1, y + 1, c[1]); },
-    (i, r) => { for (let k = 0; k < 3; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, PAL.stone[4]); pxw(i, x + 1, y, PAL.stone[2]); pxw(i, x + 1, y + 1, PAL.sand[0]); } },
+    (i, r) => { const x = (r() * 16) | 0, y = (r() * 16) | 0, c = R('#8a7c68', '#c8bca4', '#e6dcc6'); pxw(i, x, y, c[2]); pxw(i, x + 1, y, c[1]); pxw(i, x + 1, y + 1, c[0]); },   // a weathered shell chip (bone, not pink)
+    (i, r) => { const P = R('#5e554c', '#8a8076', '#b0a698'); for (let k = 0; k < 2; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, P[2]); pxw(i, x + 1, y, P[1]); pxw(i, x + 1, y + 1, P[0]); } },   // small worn pebbles, warm grey
   ],
   snow_block: [(i, r) => { let x = (r() * 16) | 0, y = (r() * 16) | 0; for (let s = 0; s < 5; s++) { pxw(i, x, y, hex('#5a3a22')); x++; if (s === 2) pxw(i, x, y - 1, hex('#7a5232')); } }],
   gravel: [(i, r) => { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#e8e0d4')); pxw(i, x + 1, y, hex('#a8a098')); pxw(i, x, y + 1, hex('#787068')); }],
