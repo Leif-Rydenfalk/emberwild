@@ -29725,7 +29725,13 @@ class WebGLRenderer {
 
 			}
 
-			if ( object.isBatchedMesh ) {
+			if ( geometry._md !== undefined && index !== null ) {
+
+				// emberwild (round 9): a plain mesh's visible runs in one multiDrawElements (src/world.js applyCull,
+				// geometry._md = { starts (bytes), counts, n }) instead of one draw call per geometry group
+				renderer.renderMultiDraw( geometry._md.starts, geometry._md.counts, geometry._md.n );
+
+			} else if ( object.isBatchedMesh ) {
 
 				if ( object._multiDrawInstances !== null ) {
 
