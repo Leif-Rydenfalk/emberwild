@@ -68,7 +68,7 @@ float surfAt(vec2 xz) {
 bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chunk until its fade-in is done
 // under the surface ring the LOD hides, water too: the ring carries the real water surface (farmesh.js, water builder
 // 2026-11-29 - a river narrower than an LOD cell had no LOD water and vanished under the ring)
-bool ringAt(vec2 xz, vec4 t) { return surfAt(xz) > 0.999; }
+bool ringAt(vec2 xz, vec4 t) { return surfAt(xz) > 0.999; }   // the ring carries its own water (lodworker.js)
 const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;

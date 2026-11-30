@@ -405,7 +405,9 @@ if (IS_WORKER) {
       }
       // 3. the mesh (the chunk mesher with the chunk atlas, at the level asked)
       const ox = job.px * PATCH, oz = job.pz * PATCH, t2 = performance.now();
-      if (!c.it) c.it = meshSteps(patchSource(P, gen, c.lit), job.f, ox, oz, !!job.near);
+      // patches carry their water (round 9: v0.53.54 dropped this argument while lod/shaders.js ringAt still hides the LOD
+      // water under a shown patch, so the sea under the ring showed its sandy bed: debian, QA flight start over the shallows)
+      if (!c.it) c.it = meshSteps(patchSource(P, gen, c.lit), job.f, ox, oz, !!job.near, true);
       let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
       c.ms.mesh += performance.now() - t2;
       if (!r.done) return true;
