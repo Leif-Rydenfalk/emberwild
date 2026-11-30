@@ -45,7 +45,6 @@ const NEAR_BAND = 48;                       // blocks beyond the chunks meshed w
 // still reach as far as before and only the editable radius shrank
 const R1_DEFAULT = 96;
 
-const BAND_TRIM = false;
 export class FarSurface {
   constructor(lod) {
     this.lod = lod;
@@ -57,6 +56,13 @@ export class FarSurface {
     this.last = null; this.ver = 0;        // ver: bumps when the shown set changes (lod.js remakes its mask)
     this.stats = { patches: 0, quads: 0, asked: 0, got: 0, err: null, levels: null, ready: null, lights: 0, work: null };
     this.r1 = +(q.get('surf1') || R1_DEFAULT);
+    this.bandTrim = q.get('bandtrim') === '1';
+    // the near band's fancy leaf faces (level 0.5: the chunk tables, a face between every leaf pair touching air) only
+    // matched the chunks while they drew leaves as cube faces; the leaf field draws them now, and the ring is shown
+    // through the far view's 4 x 4 big pixels where a block is about one big pixel, so the band uses the one-shell crowns
+    // of the rest of the ring (round 9: a forest patch 115 k -> 59 k quads; 15 of Leif's 41 patches were near band).
+    // ?ringnear=1: the fancy band, for A/B
+    this.nearBand = q.get('ringnear') === '1';   // per-chunk trim to the 1:1 band (off since round 8b; ?bandtrim=1 for A/B)
     this.gened = new Set();                // pre-generated shells (worker cached them)
     this.tWant = new Map();                // key -> when it was first wanted (performance.now)
     this.late = new Set();                 // patches seen in view before they had anything to show
@@ -73,7 +79,7 @@ export class FarSurface {
   r1For(cr) { void cr; return this.r1; }
   levelFor(d, cr, cur) {
     const r1 = this.r1For(cr);
-    const at = (x) => x < cr + NEAR_BAND ? 0.5 : 1;   // no 2-block cells (Leif 2026-11-29: "render them at their correct size but as pixel art, not a huge version of the same block"): the ring ends where 1:1 ends (update: RO), the pixel-art LOD terrain carries on; void r1
+    const at = (x) => this.nearBand && x < cr + NEAR_BAND ? 0.5 : 1;   // no 2-block cells (Leif 2026-11-29: "render them at their correct size but as pixel art, not a huge version of the same block"): the ring ends where 1:1 ends (update: RO), the pixel-art LOD terrain carries on; void r1
     void r1;
     const f = at(d);
     if (cur && cur !== f && (at(d * 1.1) === cur || at(d * 0.9) === cur)) return cur;
@@ -214,8 +220,8 @@ export class FarSurface {
   // a chunk column inside the 1:1 band (nearest point within RO of where the ring was last ordered)
   inBand(cx, cz) {
     // round 8 (Leif v0.53.74 000738: flat blue sheets where the ring was cut per chunk): the per-chunk trim is off, the ring
-    // draws whole patches again as on v0.53.73. BAND_TRIM = true brings the trim back for an A/B
-    const B = this.band; if (!BAND_TRIM || !B) return true;
+    // draws whole patches again as on v0.53.73. ?bandtrim=1 (this.bandTrim) brings the trim back for an A/B
+    const B = this.band; if (!this.bandTrim || !B) return true;
     const x0 = cx * 16, z0 = cz * 16;
     return Math.hypot(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;
   }

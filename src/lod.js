@@ -117,7 +117,7 @@ export class Lod {
     // structures (castles, towns, walls) from the 2D world plan: one instanced draw (src/lod/structures.js)
     this.struct = new THREE.Mesh(structGeometry(game.mobile ? 6000 : MAX_STRUCT), mat(STRUCT_VERT, STRUCT_FRAG, THREE.FrontSide));
     // distant lights of the structures: HDR points, additive, after the LOD terrain (so mountains hide them)
-    const lg = new THREE.BufferGeometry(), ML = game.mobile ? 6000 : 30000;
+    const lg = new THREE.BufferGeometry(), ML = game.mobile ? 6000 : 65536;   // round 9: Leif's ring alone held 28,973 emitters of the 30,000, the far settlements' lights got the rest
     lg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(ML * 3), 3).setUsage(THREE.DynamicDrawUsage));
     lg.setAttribute('lv', new THREE.BufferAttribute(new Float32Array(ML), 1).setUsage(THREE.DynamicDrawUsage));
     lg.setDrawRange(0, 0); lg.userData.max = ML;
@@ -309,8 +309,10 @@ export class Lod {
       // Leif's M1) does not take cores from the chunk workers. Flying keeps it going: the approach view is the ring's job
       const W = g.world, sp = Math.hypot(...(this.vel || [0, 0]));
       let ground = true; if (sp < 8 && W?.chunks) { const qx = Math.floor(px / 16), qz = Math.floor(pz / 16); for (let dz = -1; dz <= 1 && ground; dz++) for (let dx = -1; dx <= 1; dx++) if (!W.chunks.getN?.(qx + dx, qz + dz)) { ground = false; break; } }
-      this.stats.groundWait = ground ? 0 : (this.stats.groundWait || 0) + 1;
-      if (ground || this.stats.groundWait > 600) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures); never held more than ~10 s
+      // held at most ~10 s of time (round 9: this counted frames, 600 = a minute at Leif's 10 fps)
+      const tg = performance.now(); if (ground || !this.groundT) this.groundT = tg;
+      this.stats.groundWait = Math.round(tg - this.groundT);
+      if (ground || this.stats.groundWait > 10000) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.workers[this.workers.length - 1], this.epoch);   // its own worker when there are two (worker 0 has the structures); never held more than ~10 s
     }
     lap('farsurf');
     if (this.fdraw) { const tp = performance.now(); this.fdraw.pump(); this.stats.farPumpMs = (this.stats.farPumpMs || 0) * 0.95 + (performance.now() - tp) * 0.05; }   // far detail upload + fades, ms a frame (smoothed)
@@ -320,7 +322,7 @@ export class Lod {
     if (this.structDirty && nowS - (this.structT || 0) > 0.2) { this.structDirty = false; this.structT = nowS; this.fillStructs(px, pz, nowS); }
     lap('structs');
     this.horizon(cam); lap('horizon');
-    this.draw(cam); lap('draw');
+    this.draw(cam); try { this.runCull(); } catch (e) { this.noRunCull = true; this.lastErr = 'runCull ' + (e?.message || e); } lap('draw');
     this.stats.ms = this.stats.ms * 0.95 + (performance.now() - t0) * 0.05;
   }
 
@@ -389,11 +391,18 @@ export class Lod {
       // WEBGL_multi_draw (round 9): the exact runs in one call, no gap merging (the merged gaps' quads still cost their
       // vertices, collapsed under shown chunks) and no cap on their number
       if (MD) {
-        if (skip < 1) { delete g._md; if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base; return false; }
-        const n = out.length, starts = new Int32Array(n), counts = new Int32Array(n);
-        for (let i = 0; i < n; i++) { starts[i] = out[i].start * 4; counts[i] = out[i].count; }   // Uint32 quad index: bytes
+        // the candidate runs per chunk (cx, cz, byte start, index count): runCull keeps those whose chunk is in the view
+        // frustum each frame; until then all of them draw
+        // (cx, cz, byte start, index count, face direction 0..5 or 6 any, nearest plane: farmesh.js runx)
+        const C = [], X = m.userData.runx;
+        for (let i = 0, j = 0; i < R.length; i += 4, j += 2) { if (shown(R[i], R[i + 1]) || (ring && !S.inBand(R[i], R[i + 1]))) continue; C.push(R[i], R[i + 1], R[i + 2] * 24, R[i + 3] * 6, X ? X[j] : 6, X ? X[j + 1] : 0); }   // Uint32 quad index: 6 indices x 4 bytes a quad
+        const cand = Float64Array.from(C), nc = cand.length / 6;
+        const md = g._md && g._md.starts.length >= nc ? g._md : { starts: new Int32Array(nc), counts: new Int32Array(nc), n: 0 };
+        let n = 0, last = -1;
+        for (let i = 0; i < cand.length; i += 6) { const st = cand[i + 2], c = cand[i + 3]; if (n && st === last) md.counts[n - 1] += c; else { md.starts[n] = st; md.counts[n] = c; n++; } last = st + c * 4; }
+        md.n = n; g._md = md; m.userData.cand = cand;
         if (g.groups.length) g.clearGroups(); if (m.material !== base) m.material = base;
-        g._md = { starts, counts, n }; hid += skip;
+        hid += skip;
         return false;
       }
       // draw calls (Leif's M1 v0.53.73: 739 -> 2,311 calls a frame over a session; each run is a draw): runs closer than
@@ -411,7 +420,7 @@ export class Lod {
       hid += skip;
       return false;
     };
-    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && (m.geometry.groups.length || m.geometry._md)) { delete m.geometry._md; m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
+    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && (m.geometry.groups.length || m.geometry._md)) { delete m.geometry._md; m.userData.cand = null; m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
     if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u, true); }
     if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) apply(m, u); }
     this.stats.hiddenQuads = hid; this.hideT = performance.now();
@@ -670,7 +679,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, runClip: s.runClip || 0, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
@@ -800,6 +809,39 @@ export class Lod {
       if (h) hid += m.userData.quads || 0;
     }
     this.stats.hzQuads = hid;
+  }
+  // per frame, after draw() set this.frustum (round 9): a ring patch mesh draws only the runs of its chunks
+  // that are in the view (each run's whole chunk column, -64 .. 448 high, so nothing at the frustum's edge is cut);
+  // three culls whole meshes, and a 64-block patch at the side of the view drew all 16 of its chunks. ?norunclip: off
+  runCull() {
+    if (this.noRunCull === undefined) { const q = new URLSearchParams(location.search); this.noRunCull = q.has('norunclip'); this.noBackRuns = q.has('nobackruns'); }
+    if (this.noRunCull) return;
+    const fr = this.frustum, B = this.box3, memo = this._rcMemo || (this._rcMemo = new Map());
+    memo.clear();
+    const cp = this.game.camera.position, E = [cp.x, cp.y, cp.z], bf = !this.noBackRuns;
+    let kept = 0, all = 0;
+    const one = (m) => {
+      const C = m.userData.cand, md = m.geometry._md; if (!C || !md || !m.visible) return;
+      let n = 0, last = -1;
+      for (let i = 0; i < C.length; i += 6) {
+        const cx = C[i], cz = C[i + 1], k = cx * 131072 + cz;
+        all += C[i + 3];
+        // every face of the run points away from the eye (the eye on the far side of its nearest plane): none can show
+        const d = C[i + 4];
+        if (bf && d < 6) { const e = E[d >> 1], lim = C[i + 5]; if ((d & 1) ? e > lim + 0.25 : e < lim - 0.25) continue; }
+        let v = memo.get(k);
+        if (v === undefined) { B.min.set(cx * 16, -64, cz * 16); B.max.set(cx * 16 + 16, 448, cz * 16 + 16); v = fr.intersectsBox(B); memo.set(k, v); }
+        if (!v) continue;
+        kept += C[i + 3];
+        const st = C[i + 2], c = C[i + 3];
+        if (n && st === last) md.counts[n - 1] += c; else { md.starts[n] = st; md.counts[n] = c; n++; }
+        last = st + c * 4;
+      }
+      md.n = n;
+    };
+    if (this.surf) for (const p of this.surf.patches.values()) for (const m of p.meshes) one(m);   // not the 1:1 sites: impostors.js bakes their meshes from its own camera
+    for (const f of this.fdraw?.fades || []) for (const m of f.out) if (m.userData.set === this.fdraw.mats?.()?.surf) one(m);   // patch versions dithering out
+    this.stats.runClip = all ? +(1 - kept / all).toFixed(3) : 0;   // share of candidate quads outside the view
   }
   draw(cam) {
     this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);

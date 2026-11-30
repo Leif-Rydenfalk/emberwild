@@ -219,17 +219,71 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
     const R1 = f0 === 1 && k !== 'water';
     if (R1) list.sort((a, b) => a[3] - b[3] || a[1] - b[1]);
     const runs = R1 ? [] : null;
+    // opaque (front faces only): each chunk's quads (all its sections) ordered by face direction, and per run its direction
+    // and the plane nearest the camera side (runx: dir 0..5 = +x -x +y -y +z -z, 6 any; lim = min plane for + faces, max
+    // for -), so lod.js runCull skips runs whose faces all point away from the camera (round 9)
+    const BF = R1 && k === 'opaque', runx = BF ? [] : null;
     const v = list.reduce((a, [p]) => a + p.v, 0);
     const pos = new Float32Array(v * 3), uv = new Float32Array(v * 2), lt = new Uint8Array(v * 4), fx = new Uint8Array(v * 2), fc = new Int16Array(v * 2), tile = new Uint16Array(v).fill(65535);
     let o = 0;
-    for (const [p, X, Y, Z] of list) {
+    if (BF) {
+      for (let g0 = 0; g0 < list.length;) {
+        let g1 = g0 + 1; while (g1 < list.length && list[g1][1] === list[g0][1] && list[g1][3] === list[g0][3]) g1++;   // one chunk's sections
+        const secs = [];
+        for (let gi = g0; gi < g1; gi++) {
+          const [p, X, Y, Z] = list[gi], f = f0, P = p.pos, nq = p.v / 4;
+          const bx = X * 16 * f - ox, by = Y * 16 * f, bz = Z * 16 * f - oz, dirs = new Uint8Array(nq), planes = new Float32Array(nq);
+          for (let q = 0; q < nq; q++) {
+            const v0 = q * 4; let ax = -1;
+            for (let a = 0; a < 3; a++) { const c = P[v0 * 3 + a]; if (P[v0 * 3 + 3 + a] === c && P[v0 * 3 + 6 + a] === c && P[v0 * 3 + 9 + a] === c) { ax = a; break; } }
+            let d = 6;
+            if (ax >= 0) {
+              const a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+              const ua = P[v0 * 3 + 3 + a1] - P[v0 * 3 + a1], ub = P[v0 * 3 + 3 + a2] - P[v0 * 3 + a2], wa = P[v0 * 3 + 6 + a1] - P[v0 * 3 + a1], wb = P[v0 * 3 + 6 + a2] - P[v0 * 3 + a2];
+              const nn = ua * wb - ub * wa;   // the geometric normal on the face axis (front faces wind counter-clockwise)
+              if (nn !== 0) d = ax * 2 + (nn > 0 ? 0 : 1);
+              planes[q] = (ax === 0 ? bx + ox : ax === 1 ? by : bz + oz) + P[v0 * 3 + ax] * f;
+            }
+            dirs[q] = d;
+          }
+          secs.push([p, bx, by, bz, f, dirs, planes]);
+        }
+        const cX = list[g0][1], cZ = list[g0][3];
+        for (let d = 0; d < 7; d++) for (const [p, bx, by, bz, f, dirs, planes] of secs) {
+          const P = p.pos, nq = p.v / 4;
+          for (let q0 = 0; q0 < nq; q0++) {
+            if (dirs[q0] !== d) continue;
+            const q = q0 * 4;
+            const ccx = cX, ccz = cZ;   // real resolution: the section's own chunk (the block the face belongs to)
+            const n = runs.length, qi = o / 4, pl = planes[q0];
+            if (n && runs[n - 4] === ccx && runs[n - 3] === ccz && runs[n - 2] + runs[n - 1] === qi && runx[runx.length - 2] === d) {
+              runs[n - 1]++;
+              if (d < 6) { const L = runx.length - 1; runx[L] = (d & 1) ? Math.max(runx[L], pl) : Math.min(runx[L], pl); }
+            } else { runs.push(ccx, ccz, qi, 1); runx.push(d, pl); }
+            for (let j = 0; j < 4; j++) {
+              const w = o + j, r = q + j;
+              pos[w * 3] = bx + P[r * 3] * f; pos[w * 3 + 1] = by + P[r * 3 + 1] * f; pos[w * 3 + 2] = bz + P[r * 3 + 2] * f;
+              fc[w * 2] = ccx; fc[w * 2 + 1] = ccz;
+              uv[w * 2] = p.uv[r * 2]; uv[w * 2 + 1] = p.uv[r * 2 + 1];
+              lt[w * 4] = p.lt[r * 4]; lt[w * 4 + 1] = p.lt[r * 4 + 1]; lt[w * 4 + 2] = p.lt[r * 4 + 2]; lt[w * 4 + 3] = p.lt[r * 4 + 3];
+              fx[w * 2] = p.fx[r * 2]; fx[w * 2 + 1] = p.fx[r * 2 + 1]; if (p.tile) tile[w] = p.tile[r];
+            }
+            o += 4;
+          }
+        }
+        g0 = g1;
+      }
+    }
+    for (const [p, X, Y, Z] of (BF ? [] : list)) {
       const f = k === 'water' ? 1 : f0;   // water is always meshed at full resolution
       const bx = X * 16 * f - ox, by = Y * 16 * f, bz = Z * 16 * f - oz;
       for (let q = 0; q < p.v; q += 4) {
         // the quad's chunk: from its centre (a quad on a section edge belongs to the block it covers)
         let mx = 0, mz = 0;
         for (let j = q; j < q + 4; j++) { mx += p.pos[j * 3]; mz += p.pos[j * 3 + 2]; }
-        const ccx = Math.floor((bx + ox + mx / 4 * f) / 16), ccz = Math.floor((bz + oz + mz / 4 * f) / 16);
+        // real resolution (runs): the section's own chunk, the block the face belongs to (the centre rule put a + face on the
+        // section's max edge in the next chunk: hidden with that chunk, and it split the chunk's run in two); coarser: the centre
+        const ccx = runs ? X : Math.floor((bx + ox + mx / 4 * f) / 16), ccz = runs ? Z : Math.floor((bz + oz + mz / 4 * f) / 16);
         if (runs) { const n = runs.length, qi = (o + q) / 4; if (n && runs[n - 4] === ccx && runs[n - 3] === ccz && runs[n - 2] + runs[n - 1] === qi) runs[n - 1]++; else runs.push(ccx, ccz, qi, 1); }
         for (let j = q; j < q + 4; j++) {
           const w = o + j;
@@ -242,6 +296,7 @@ export function* meshSteps(src0, f, ox, oz, near = false, water = false) {
     }
     out[k] = { v, pos, uv, lt, fx, fc, tile };
     if (runs) out[k].runs = Int32Array.from(runs);
+    if (runx) out[k].runx = Float32Array.from(runx);
     quads += v / 4;
   }
   return quads ? Object.assign(out, { quads }) : null;
