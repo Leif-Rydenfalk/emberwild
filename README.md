@@ -300,6 +300,17 @@ Every system outside rendering costs under 1-2 ms of a frame on an M1, and nothi
     | villagers.under | 248 ms | 28 ms |
 
   - Heap probe: 24-46 MB/s allocated in flight, with a 20-30 MB scavenge about once a second and 50-100 MB drops every 5-10 s. Attributed by heap deltas per call (approximate): the frame's render about two thirds (three.render, composer, lod.update, world.pump, leaves), the ticks a third, of which audio is the biggest system (~1.5-2.5 MB/s) and then ambientfx. Reported to the rendering owner.
+- **Round 6** (2026-11-30; Leif's M1 on v0.53.107: 13-19 fps, frame p50 50-66 ms, game tick 12.9-13.3 ms per frame, of which per 50 ms tick audio 3.2-3.6, entities 1.9-3.2, randomTicks 1.6-1.9, world.update 0.75-1.3 (render-owned), player 0.25-0.4; worst single ticks villagers.under 216, empires 191, audio.callers 191, audio.far 98 ms):
+  - **Movement is frame-rate independent** (`src/ticker.js`, `test/ticker.test.mjs`). The world still drops its backlog past 3 ticks under load, but every 50 ms of real time it did not get, the player takes its own step (`game.playerStep`: input and player physics). The view interpolates with `renderAlpha` (the time the player still owes, modulo one tick), so it glides at a steady speed instead of moving 1-2-2-2-1 steps a frame. Measured on debian village flights: 19.8-21.6 blocks/s at 4-30 fps and 19-20 player steps a second while the world ran 10-19 ticks a second (v0.53.75/.76: 12-14 blocks/s at 11 fps).
+  - **Acoustics window sweep only on a change** (`acousticsbridge.js`): a finished sweep starts again only when a mesh message landed (`world.stats.uploads`), a section or column came or went, or 2 s passed. Standing still it walked all 567 sections every tick. A sweep now ends at its wrap.
+  - **Spawner-cage scan gated** (`main.js tickCages`, `budget.js sectionsHold`): the 33 x 21 x 33 world.get walk (22869 calls every 2 s in survival) runs only when a section palette in reach can hold a cage.
+  - **Resting drops** (`entities.js tickDrops`): a resting drop reads its own cell only on its move ticks (one in ten), not twice a tick.
+  - **Far-water beds staggered** (`ambience.js`): the periodic bed pass leaves `water.beds` (2-6.5 ms a pass on debian) to the third tick after it; stepping under or out from a roof still runs the whole pass at once.
+  - Flight tool with a per-segment tick probe: game tick ms per rendered frame, ticks and player steps per second, per-system ms per frame and the worst tick (`scratchpad/r6/flight6.mjs`, `r6probe.js`). Debian village flights after the changes: 8.5-11.7 ms of ticks per frame at 25-30 fps (box at load ~16), 15-25 ms per frame at 9-19 fps (a heavier load, second run). The box's load swings too much to compare runs to the tenth of a ms. **The 4 ms target is not reached**; the M1 numbers come from Leif's next session on v0.53.112+.
+- **Open** (round 6):
+  - Per frame on debian, the biggest parts left are: audio 1.7-6 ms (ax 0.8-3, ambience 0.3-1.6, amb.water 0.3-1.2), world.update 1-4.5 ms (render-owned world.js, worst 167 ms), entities 0.8-3.8 ms, parity_support/support.pop 0.7-2.6 ms (render-owned instant mesh, see round 4), randomTicks 0.6-2 ms (time-capped at 1.5 ms a tick: lowering `RT_MS` is the direct lever but slows growth on slow machines, so it is Leif's call), and fx.total 1.6-3.6 ms (frame work, not a tick).
+  - Spikes over 8 ms still seen: audio.horror.evil 119 ms (a soft `evilAt`: probably `fateFor` or a cold `gen.col`, not yet named), audio.ambience / beds.mine 74-153 ms in the first seconds, ent.spawning / mob_art.models 42-65 ms (mob models), main.adv+cages 51-107 ms once per flight (the `horizon` advancement toast, 1000 blocks from spawn), parity_build 103 ms once, M1 only: villagers.under 216 ms, empires 191 ms, audio.callers 191 ms.
+  - Leif's M1 report from v0.53.107 shows `ax.scenes: 0` in the census while the worker had 495 sections; the debian flights show scenes 7-933 answered, so the M1 case is not explained yet.
 - **Open** (round 5):
   - Rendering allocates most of the heap churn: the per-frame render path, lod.update and world.pump. `Math.hypot` appears 822 times in src, also in render and worldgen code (worldgen output must stay identical, so it was not touched).
   - `world_sim.ensure` on a fresh world (createWorld, 60 ms in node, 92-123 ms on debian) is still one tick. `world_sim.link` (178-279 ms once per flight) and other one-off 50-90 ms ticks coincide with heap drops, so they look like GC pauses.
@@ -688,6 +699,10 @@ What needs to be done, from Leif's play sessions. Leif adds bugs and ideas here 
 - **Villagers and sound:** the villager carrying a bag behind his back is nice; make it more detailed and realistic and hold it behind him, not inside him (`101533-356`); villager voice sounds like many villagers stacked together: make it dark-fantasy magic (`101631-490`); more ambient sound when alone and out of town.
 - **Gameplay idea (Leif):** shrines and holy relics give power once claimed; you get XP by exploring and learning from holy relics, and also from evil, deadly, hell relics and sites (`102303-754`).
 - **Items (Leif, chat):** there is no "blessed bread", only bread with the property "blessed". Items of one kind with different properties stack together in the same stack, look the same kind of item (the look varies a little by property), and carry their own name. The same for pickaxes, weapons and armour: same kind, different materials and different ways of crafting.
+
+*Reports 14:23 on 2026-11-30 (v0.53.112, with dumps):*
+- "The log has no colour and looks gray in contrast to the leaves. The log needs to fix its lighting" (`142301-770`).
+- "The plant block should USE the same foliage system as the plants and grass. All plants must use the same particle system like the leaves and grass" (`142354-376`).
 
 *Sky and style:*
 - Keep the current pixelated sky: "actually I like this sky a lot" (`173613-973`), "I love this sky, don't change it" (`173711-716`). Earlier he disliked the dome look of whole-sky pixelation (`173438-165`).
@@ -1681,6 +1696,44 @@ Leif: "let Fable design the evil and good system and power system and how it pla
 
 **Unique loot** (Leif 2026-11-29: "all things in the world should have special effects and a story and an RNG associated with them; all things you loot and all chests must be different"). Every generated thing carries a seeded identity on its essence (`ess.i`, `src/magic/identity.js`; saved with the item): maker, age, make (brittle .. masterwork, a bell centred on plain), wear, the place's aspect, a rare trait (~7%, ~1% strong; evil and holy places lean to their own), and one line of story in the world's voice. Effects are real and bounded (factors held to 0.88 .. 1.15, read by `src/matstats.js`), shown in words in the tooltip. Sources: chests (`src/magic/chestlore.js`: each chest gets a character from its room, site and story, such as a soldier's footlocker, scholar's trunk, cult cache, farmer's larder, noble's strongbox, pilgrim's satchel, plus keepsakes, varied counts and sometimes a note; seeded by world, position and story), unique mob and champion drops, dropped mob gear, fishing treasure, and gear bought from the folk (the villager's own hand, new, one of a kind per sale). Unique gear never stacks; a chest gives each common stack one identity (its bucket), which joins other stacks as a run. Altars, graves, bells, books, statues and wells (`src/magic/objectlore.js`) tell a seeded story and answer a prayer, offering, reading, ringing, touch or wish with a small classic effect, once a day each and once a minute per kind. Tests: `test/identity.test.mjs`.
 
+### Claiming relics and shrines (design 2026-11-30; slice 1 built)
+
+Leif (2026-11-30, report `102303-754`, verbatim, spelling corrected): "I want shrines and holy relics: when you go to them they give you power once you claim it. You get XP by exploring and learning from these holy relics, and also evil, deadly hell relics and sites."
+
+Code: `src/systems/parity/claims.js` (pure rules + the system), tests `test/claims.test.mjs`. Ideas, not law: every number below is a first guess to be tuned by feel.
+
+**Which places.** The relic set pieces, the sanctums and the Hunger's altars (no new structures in slice 1):
+
+| place | nature | tier | XP | defenders |
+|---|---|---|---|---|
+| pilgrim graves | holy | 1 | 30 | - |
+| lone belfry | holy | 1 | 40 | - |
+| candle ossuary | holy | 2 | 70 | - |
+| sanctum (deep, rare) | holy | 3 | 160 | - |
+| fallen colossus | old | 2 | 80 | - |
+| god bones | old | 2 | 90 | - |
+| hollow god shrine | evil | 2 | 120 | 2 |
+| thorn crown | evil | 2 | 130 | 2 |
+| black spire | evil | 3 | 220 | 3 |
+| Hunger altar (the Deep, the underworld temples) | evil, hell | 3 | 260 | 3 |
+
+**The gesture.** Sneak and use the place's sacred stone (its tablet, altar, idol, bell, skull candles, offering bowls, crown, the Hunger altar itself). Classic use (no sneak) still reads the tablet or prays at the altar as before (`src/magic/objectlore.js`). Keep sneaking and stay put: the ritual takes 4 s (holy), 5 s (old) or 6 s (evil). Motes rise round you in the place's colour and the place's own choir opens fully (its caller blooms); standing up, walking off or being hit breaks it, quietly. No bar, no text while it runs.
+
+**What you get.**
+- *Experience* as orbs (the table). It counts toward lifetime XP and so toward fame (`src/realm/home.js xpEarned` reads the pot's XP deeds).
+- *A lasting boon* by nature, one per nature, growing with each claim of that nature (level 1..3), all classic status effects, situational and small:
+  - holy, *the Keepers' grace*: below half health a short mend (5 s; rests 90 s, 70 s, 50 s by level); a ward while dread is on you.
+  - old, *the old strength*: haste 1 while you dig below the surface (y < 48, a pick or shovel in hand).
+  - evil, *the Hunger's gift*: might 1 at night or in the dark below y 40; kills free 15% more souls per level.
+- *Polarity*: holy claims lift your grace (a light lean saved in the pot, 0..0.6, read by the bench: what you make leans to the light) and wash off shadow; evil claims lay shadow on you (the existing dark lean: haunted making, dread) and dim the grace.
+- *Knowledge*: the first and only time, one short line of the place's lore (`src/lore/voice.js` inscriptions, else `src/lore/fragments.js`). Tier 2 and up also teach one secret recipe of the relic's nature (it then shows in the recipe book): holy, Pilgrim's Ash then the Mourning Bell; old, the Saint's Knucklebone; evil, the Eclipse Lens then the Thorn Circlet. Tier 3 marks the gear in your hand with the relic's ability when it has none (the bench's abilities, `src/magic/power.js ABILITIES`: holy warding or mending touch, evil nightbite, old keen sight).
+
+**The price of the evil ones.** More XP and the stronger boon, and: the first touch wakes the place's defenders (grave knights and bone archers; at the Hunger's altars a deep stalker and charred skeletons), and no ritual starts while one of them lives within 24 blocks; claiming lays shadow on you, the craving (a short hunger now and then, more often by level), and you are hunted: monsters spawn half again as often round you for a day, and a little more (5% per level, at most 15%) for good.
+
+**No farming.** Each relic once per player (`pot.relics`, saved with the player). A Hunger altar goes cold when claimed (it turns to hunger stone), so a mined altar cannot be carried off and claimed again. No respawn in slice 1.
+
+**Finding them.** The relic places and sanctums already call (`src/audio/callers.js`); the black spire and the thorn crown now call too, in the relic family's dark minor. A claimed place falls quieter than a visited one (half the visited level, kept in `game.meta.relicsClaimed`), so the ones still singing are the ones still to claim. The Hunger's altars do not call: they are found by going down.
+
 ## Powered builds and machinery (2026-11-29)
 
 Leif: "the furnace should actually work. Having lava and huge structures around furnaces makes them a lot stronger, and you can build bigger furnaces by surrounding furnaces with lava and power, making them better and giving ability to the smelted ore: legendary powerful evil and/or good ore." Then: "and also crafting items in a crafting table makes them special here. Faster boats. Powerful netherite, and the abilities stack. Powerful ore becomes even more powerful metal, becoming extremely powerful tools in a powerful place like this, and then when you enchant the tool, that's how you get the best of the best item in the game." And: "keep them as ideas, not as law. We must feel what is balanced and fun. And keep the core Minecraft normal." Then (2026-11-29): "it's dynamic. A shell is what exactly? It will be difficult for users to discover this. Make it dynamic. I like this system. It needs to be connected to the power system. A shell but also shelves. The more shelves the more powerful it becomes too around it, connected to the same enchanting system. Fuck, I like this a lot actually, if there's instructions for it like a recipe book for these larger recipes and builds. Make more systems like this and more concepts. Machinery."
@@ -2372,6 +2425,37 @@ Format: **task**: how it arises (who or what signals it, no UI) -> what it gives
 13. **Teaching scenes that unlock recipes** (copy the still life): turns `teach.js` into a reason to explore.
 14. **Caravans with chests on the roads** (the roads already exist): the kingdom's economy made visible.
 15. **The Deep's first trading city** (plan3d living sites and their offers): the first window into The Deep.
+
+## Items: one kind, many properties (design 2026-11-30; slice 1 built)
+
+Leif (2026-11-30, verbatim, spelling corrected): "There should be no such thing as 'blessed bread', only bread with the properties being blessed, and stack in the same stack. And look different depending on the properties. Same item type, different properties and name. Same look. Blessed bread should be stackable with normal bread. It's not a completely different item; it's still bread, just differently made. I think we need this for lots of things. Maybe even pickaxes and weapons and armour. They are just different materials but the same kind of item. Different ways of crafting them but the same kind of items still."
+
+**Where we stand (before this).** A stack is `{ id, n, ...extras }`. Stackable things of one id already merge whatever their per-item data and keep each item's own data in a run list (`stack.units = [{ ess, fr, n }]`, `src/magic/essence.js`: the last run is the top, it comes out first; `stack.ess`/`stack.fr` mirror the top). Pot dishes keep one profile per portion the same way (`stack.dishes`, `src/stacking.js`), and a portion's holiness already lives in its profile (`food.soul`, set by `sanctify` when cooked at a holy or evil place). What breaks Leif's rule are the **variant ids**: `blessed_bread`, `blessed_salt` and `grave_salt` are separate items (`src/kitchen/pantry.js`), so blessed bread never stacks with bread. Gear is the same story one level up: `iron_pickaxe` and `stone_pickaxe` are separate ids, and the finer material (birch or oak, which forge, which maker) rides as `stack.mat` / `ess.ch` (forge chain) / `ess.i` (identity).
+
+**Data model.** An item is a *kind* (its id: bread) plus a small set of *properties*. Properties are per item and live in the same run list as essence and freshness: a run is `{ ess, fr, pr, n }`, where `pr` is a tiny object such as `{ blessed: 1 }` or `{ cursed: 2 }` (the number is the strength, 1..3). A uniform stack carries `stack.pr` alone, no run list. One registry (`src/itemprops.js`, `PROPS`) says per property: its word ("Blessed"), its colour, its mark on the icon, which properties exclude each other (blessed and cursed share the group `soul`), and what it does (blessed: a holy soul when eaten plus a little mend; cursed: an evil soul, the dark-meal price in `src/kitchen/powers.js`). Later properties (slice 2+): `material` (birch, oak, embersteel), `maker`, `quality`, forge `grade`. The name reflects them: "Blessed Bread", "Cursed Salt" (word before the kind, in registry order).
+
+**Stacking rule.** Same kind stacks, whatever the properties (up to the kind's stack size). The stack is a list of groups (runs) of identical items with counts; neighbours that are identical join, at most 16 runs (`MAX_RUNS`, the existing bound; when it overflows, the oldest runs join and keep only the properties they share, nothing is invented).
+- *Taking, eating, placing, crafting from it*: the top item comes out first (the run added last), exactly as essence and freshness work today. The slot icon and the name show that top item.
+- *Splitting* (right-click half, drag-split, shift-click): the moved part is the top k items with their own properties (`tailCopy`), so 5 bread with 3 blessed on top, split in half, hands you the 3 blessed and leaves the 2 plain; never a blend.
+- *Merging*: putting bread on bread always merges; the moved items go on top in their own run.
+- *Tooltip*: header "Bread" for a mixed stack (or "Blessed Bread" when all alike), then one line `3 Bread (2 blessed)` and "next: blessed". Shift+wheel already browses the runs one by one.
+
+**Look.** Same base icon, always clearly bread. A property adds a small mark drawn into the icon by the existing item-icon path (`ui.icon(id, ench, tint, mark)`, cached per mark): blessed a pale gold four-point sparkle in the top-right corner and a faint warm glow; cursed a small violet-black wisp and a faint shadow. No new textures, nothing in the world renderer. A pot dish shows the same mark from its portion's soul.
+
+**Crafting.** Different ways of making the same kind give properties, not new ids. A recipe may say `props` (the output's properties) and `want` (a property an ingredient must have): salt + angelica gives 2 blessed salt; bread + angelica + blessed salt gives blessed bread; pale husk + cursed salt + barley gives raw blood pudding. Pass-through: when every ingredient carries the same property, the output carries it too (9 blessed salt make a blessed salt block, and back). In the pot, a blessed or cursed ingredient adds its soul exactly as the old variant item did, and the menu's needs that name an old variant (`blessed_bread`, `blessed_salt`) mean "bread / salt with that property".
+
+**Saves, chests, multiplayer.** Old saves load unchanged: a stack of `blessed_bread` (inventory, chests, every block entity, trades, loot, anything given to the player) becomes `bread` with `pr: { blessed: 1 }` on load and on receipt (`migrateStack` in `src/enchant.js`, the one place every loaded stack already passes, and `player.give`). The old ids stay registered (ids are positions, never deleted), hidden from creative and the recipe book, as migration aliases. Multiplayer sends stacks as JSON, so `pr` travels as is; the inventory accounting (`src/net/protocol.js flattenStacks`) counts per-item properties like essence (by count only), so moving mixed stacks is not mistaken for duplication.
+
+**What changes for a vanilla player: nothing.** A thing with no properties has no `pr` field and no run list; it saves, stacks, eats, crafts, looks and reads exactly as before (tests pin this).
+
+**Risks.** (1) Two items now share an id, so code that tests `id === B.blessed_bread` must ask `hasProp(stack, 'blessed')` instead (all known sites changed; a stray one only loses the blessing, never crashes). (2) A blessing on a mixed stack is per item: if the player wants to eat the plain bread first, today it is the top item that goes; picking which one is an open question below. (3) The multiplayer conservation check cannot tell a blessed loaf from a plain one (same as essence today). (4) Blessed bread used to give 0.7 saturation per point instead of bread's 0.6; as bread it gives bread's numbers plus the blessing's effects.
+
+**Slices.**
+1. *Stack model + food* (built 2026-11-30): `pr` in runs, `src/itemprops.js`, blessed/cursed bread and salt as properties, migration of the old ids, tooltips, icon marks, eating applies the property's soul and effects, pot dishes read their soul as a property, crafting `props`/`want`/pass-through.
+2. *Gear*: a kind registry (`pickaxe`, `sword`, `helmet` ...) over the tier ids. The classic tier ids stay (they are the classic items and import 1:1), the tooltip and sorting read them as "kind + material", and the finer material, maker, forge grade and the forge/craft lineage (`stack.mat`, `ess.ch`, `ess.i`) become named properties shown the same way ("Birch Wooden Pickaxe, made by Ada at the Sunforge"). Gear never stacks, so only naming, look and crafting change.
+3. Everything else with variant ids (planks and logs of a wood, coloured wool, dyed things) only if Leif wants it: those are classic items and stay as they are by default.
+
+**Open questions for Leif.** (a) Mixed stack: eat/take the top one (today) or always the plainest / the best first? (b) Is `sacred_loaf` bread with a stronger blessing (blessed II, made with honey and gold), or its own food? Kept as its own food until you say. (c) Should a blessing wear off with time, or stay forever like today? (d) Gear: one id per kind with material as a property is a bigger change (classic import, recipes, balance); slice 2 keeps the tier ids and shows them as kind + material: is that enough?
 
 ## World (lore)
 
