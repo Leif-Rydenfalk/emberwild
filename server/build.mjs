@@ -16,19 +16,20 @@ fs.mkdirSync(path.join(out, 'pkg'), { recursive: true });
 for (const f of fs.readdirSync(out)) if (f.startsWith('chunk-')) fs.rmSync(path.join(out, f));   // stale hashed chunks
 const r = await esbuild.build({
   absWorkingDir: root,
-  entryPoints: ['src/main.js', 'src/worker.js', 'src/backupworker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'src/synthworker.js', 'vendor/three.module.js'].filter(f => fs.existsSync(path.join(root, f))),
+  entryPoints: ['src/main.js', 'src/worker.js', 'src/backupworker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'src/synthworker.js', 'src/sitesworker.js', 'src/audio/acousticsworker.js', 'vendor/three.module.js'].filter(f => fs.existsSync(path.join(root, f))),
   bundle: true, splitting: true, format: 'esm', minify: true, sourcemap: true, target: 'es2022',
   alias: { three: './vendor/three.module.js' }, outdir: out, entryNames: '[name]', chunkNames: 'chunk-[hash]', logLevel: 'warning', metafile: true,
 });
 const t1 = performance.now();
 fs.copyFileSync(path.join(root, 'src/core/pkg/core_bg.wasm'), path.join(out, 'pkg/core_bg.wasm'));
+if (fs.existsSync(path.join(root, 'src/core/pkg/gen_bg.wasm'))) fs.copyFileSync(path.join(root, 'src/core/pkg/gen_bg.wasm'), path.join(out, 'pkg/gen_bg.wasm'));   // world generator kernels (src/core/genwasm.js, ?gencore=1)
 const gz = promisify(zlib.gzip);
 const targets = [...Object.keys(r.metafile.outputs).filter(f => f.endsWith('.js')).map(f => path.join(root, f)), path.join(out, 'pkg/core_bg.wasm'), path.join(root, 'style.css')];
 let bytes = 0;
 await Promise.all(targets.map(async (f) => { const z = await gz(fs.readFileSync(f), { level: 9 }); bytes += z.length; fs.writeFileSync(f + '.gz', z); }));
 // building elsewhere (a release): bring along the extra files people drop into dist/ (e.g. the audio reel),
 // as the old copy of the whole dist/ did, but never stale chunks or other builds' outputs
-const own = /^(chunk-|main\.|worker\.|backupworker\.|lodworker\.|mcimportworker\.|synthworker\.|three\.module\.|pkg$)/;
+const own = /^(chunk-|main\.|worker\.|backupworker\.|lodworker\.|mcimportworker\.|synthworker\.|sitesworker\.|acousticsworker\.|three\.module\.|pkg$)/;
 const distDir = path.join(root, 'dist');
 if (out !== distDir && fs.existsSync(distDir)) for (const f of fs.readdirSync(distDir)) if (!own.test(f) && !/\.(wav|map)$/.test(f)) fs.cpSync(path.join(distDir, f), path.join(out, f), { recursive: true, preserveTimestamps: true });
 // modulepreload for every chunk main.js imports statically: the browser fetches them in parallel with main.js
