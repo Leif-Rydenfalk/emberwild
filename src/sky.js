@@ -1180,6 +1180,10 @@ export class Sky {
       } else d.fill(0);
       this.evilOrg = want; wu.evilOrg.value.set(want[0], want[1]);
     }
+    // round 9: the generator's part (the site there, blighted / war land) comes from LOD worker 0 (lod.js evilAsk): a first
+    // query in a new region planned it on this thread (sky.feed up to 0.5-1.8 s in the QA flights); the aura part is read
+    // here only where the aura field has it cached (AuraField.soft), so nothing here can plan or scan. ?noevilw: as before
+    if (this.evilAsync) { this.evilFromWorker(g, cam, d, N, C); wu.evilOn.value = 1; return; }
     // up to 16 cells a frame inside a 0.4 ms budget: evilAt walks auras and asks the generator for the structure there
     // (0.1-0.6 ms a cell, 7-12 ms for some, up to ~430 ms when a region plans for the first time; its own 5 s cache
     // expires before this 4096-cell field comes round, so every call is a miss). The field itself is the cache: it
@@ -1197,6 +1201,43 @@ export class Sky {
       if (used > 0.4) { if (used > 1.5) this._evilWait = Math.min(90, Math.ceil(used / 0.4)); break; }
     }
     if (n) this.evilTex.needsUpdate = true; wu.evilOn.value = 1;
+  }
+  // the evil field from the worker's site / land grid and the cached aura (updateEvil): magic/polarity.js evilAt's terms
+  // (SITE_EVIL 0.6, SITE_HOLY 0.5, LAND 0.5, a holy and an evil place cancel half), cells refreshed in 512-cell batches,
+  // the whole 64 x 64 field about every 20 s; up to 256 cells a frame combined (array reads, a cached aura lookup)
+  evilFromWorker(g, cam, d, N, C) {
+    const now = performance.now(), ox = this.evilOrg[0], oz = this.evilOrg[1], NN = N * N;
+    let G = this.evG;
+    if (!G || G.x0 !== ox || G.z0 !== oz) {
+      const old = G; G = this.evG = { x0: ox, z0: oz, E: new Uint8Array(NN), H: new Uint8Array(NN), have: new Uint8Array(NN), next: 0, wait: 0, cyc: now, ci: 0 };
+      if (old) {   // keep what the shifted grid already knows
+        const dx = Math.round((ox - old.x0) / C), dz = Math.round((oz - old.z0) / C);
+        for (let j = 0; j < N; j++) { const sj = j + dz; if (sj < 0 || sj >= N) continue; for (let i = 0; i < N; i++) { const si = i + dx; if (si < 0 || si >= N) continue; const a = j * N + i, b = sj * N + si; G.E[a] = old.E[b]; G.H[a] = old.H[b]; G.have[a] = old.have[b]; } }
+      }
+    }
+    if (G.next >= NN && now - G.cyc > 20000) { G.next = 0; G.cyc = now; }
+    if (G.next < NN && (!G.wait || now - G.wait > 4000)) {
+      const i0 = G.next, n = Math.min(512, NN - i0), grid = G;
+      const ok = this.evilAsync({ x0: ox, z0: oz, N, C, i0, n, P: { site: 0.6, holy: 0.5, land: 0.5, holyRe: 'sanctum|shrine|temple|monastery|chapel|belfry|ossuary|pilgrim' } }, (r) => {
+        grid.wait = 0;
+        if (this.evG !== grid || r.x0 !== grid.x0 || r.z0 !== grid.z0) return;
+        grid.E.set(r.E, r.i0); grid.H.set(r.Hh, r.i0); grid.have.fill(1, r.i0, r.i0 + r.n);
+      });
+      if (ok) { G.wait = now; G.next += n; }
+    }
+    const A = g.aura && typeof g.aura.soft === 'function' ? g.aura : null;
+    let changed = false;
+    for (let k = 0; k < 256; k++) {
+      const c = G.ci; G.ci = (G.ci + 1) % NN;
+      if (!G.have[c]) continue;
+      const i = c % N, j = (c / N) | 0;
+      let ev = G.E[c] / 255, ho = G.H[c] / 255;
+      if (A) { let f = null; try { f = A.soft(ox + (i + 0.5) * C, cam.y + 1, oz + (j + 0.5) * C); } catch { f = null; } if (f) { const gd = f.good || 0, dk = f.dark || 0; ev = Math.max(ev, dk - gd); ho = Math.max(ho, gd - dk); } }
+      if (ho > 0 && ev > 0) { const m = Math.min(ho, ev); ho -= m * 0.5; ev -= m * 0.5; }
+      const e8 = Math.max(0, Math.min(255, Math.round(ev * 255))), h8 = Math.max(0, Math.min(255, Math.round(ho * 255)));
+      if (d[c * 2] !== e8 || d[c * 2 + 1] !== h8) { d[c * 2] = e8; d[c * 2 + 1] = h8; changed = true; }
+    }
+    if (changed) this.evilTex.needsUpdate = true;
   }
   // the moon opposite the sun (+ MOON.offset): huge, and bigger and amber near the horizon (the moon illusion, the long
   // air path); the corona follows it

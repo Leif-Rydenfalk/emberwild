@@ -192,7 +192,7 @@ export class Lod {
     for (let i = 0; i < n; i++) {
       try {
         const w = new Worker(urls[0], { type: 'module' });
-        w.onmessage = (e) => { const d = e.data; if (d && (d.t === 'diag' || d.t === 'air')) this.ctl(d); else this.inbox.push(d); };   // small answers skip the tile queue
+        w.onmessage = (e) => { const d = e.data; if (d && (d.t === 'diag' || d.t === 'air' || d.t === 'evil')) this.ctl(d); else this.inbox.push(d); };   // small answers skip the tile queue
         w.onerror = (e) => { e.preventDefault?.(); fail(); };
         this.workers.push(w);
       } catch { fail(); return; }
@@ -246,6 +246,7 @@ export class Lod {
     const deep = cam.position.y < -1025;   // below the world floor (The Deep): no surface terrain or sky up a shaft
     if (g.sky?.dome && g.sky.dome.userData.deepHid !== deep) { g.sky.dome.userData.deepHid = deep; g.sky.dome.visible = !deep; }
     if (this.workers?.length && t0 - (this.diagT || 0) > 2000) { this.diagT = t0; this.workers.forEach((wk, i) => wk.postMessage({ t: 'diag', epoch: this.epoch, i })); }   // worker state every 2 s (lod.wk)
+    if (g.sky && g.sky.evilAsync === undefined) g.sky.evilAsync = new URLSearchParams(location.search).has('noevilw') ? null : (q, cb) => this.evilAsk(q, cb);   // the evil field's generator part off the main thread (sky.js updateEvil)
     if (g.sky && g.sky.airAsync === undefined) g.sky.airAsync = new URLSearchParams(location.search).has('noairw') ? null : (x, z, cb) => this.airAsk(x, z, cb);   // biome air off the main thread (sky.js biomeAir)
     const active = this.enabled && ok && g.playing && g.seed !== undefined && w.dim === 0 && !deep;
     this.group.visible = active && !(g.world?.cullOn && g.world.vis?.enclosed);   // in a sealed cave nothing far can be seen (world.js cull: enclosed)
@@ -669,7 +670,7 @@ export class Lod {
   ctl(m) {
     if (m.epoch !== this.epoch) return;
     if (m.t === 'diag') { (this.wdiag ||= [])[m.i] = m.d; return; }   // worker state (perf samples lod.wk)
-    if (m.t === 'air') { const cb = this.airCb?.get(m.id); if (cb) { this.airCb.delete(m.id); try { cb(m.a); } catch { /* sky only */ } } }   // sky.js biomeAir (airAsync)
+    if (m.t === 'air' || m.t === 'evil') { const cb = this.airCb?.get(m.id); if (cb) { this.airCb.delete(m.id); try { cb(m.t === 'air' ? m.a : m); } catch { /* sky only */ } } }   // sky.js biomeAir (airAsync), updateEvil (evilAsync)
   }
   // the overworld biome air at (x, z) from LOD worker 0 (its generator; answered between its job slices); false = no worker
   airAsk(x, z, cb) {
@@ -679,6 +680,16 @@ export class Lod {
     const id = (this.airId = (this.airId || 0) + 1);
     M.set(id, cb);
     this.workers[0].postMessage({ t: 'air', epoch: this.epoch, id, x, z });
+    return true;
+  }
+  // the generator's part of the evil field for a batch of cells (sky.js updateEvil), from LOD worker 0; false = no worker
+  evilAsk(q, cb) {
+    if (!this.workers?.length || !this.enabled) return false;
+    const M = this.airCb || (this.airCb = new Map());
+    if (M.size > 16) M.clear();
+    const id = (this.airId = (this.airId || 0) + 1);
+    M.set(id, cb);
+    this.workers[0].postMessage(Object.assign({ t: 'evil', epoch: this.epoch, id }, q));
     return true;
   }
   // compact LOD state for perf.js samples (saves/metrics.jsonl)

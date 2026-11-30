@@ -12,7 +12,8 @@ import { structureSteps, roadMask, setBlockColours, treeBoxes, streetTexels, sit
 import { setupBlocks, meshSteps, siteSource, packPart } from './lod/farmesh.js';
 import { treeSprites, setTreeColours } from './lod/treesprites.js';   // far trees as pixel-art sprites of their real models (lod/fartrees.js draws them)
 import { computeHorizon, cellHeights } from './lod/horizon.js';   // horizon occlusion tables (lod.js horizon)     // far detail meshed here, with the chunk mesher
-import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';   // the real-block surface ring
+import { patchSteps, patchSource, patchLight, rle, unrle, PATCH } from './lod/surfgen.js';
+import { fateFor } from './structgen/evil.js';   // the evil field's site fates off the main thread (sky.js updateEvil)   // the real-block surface ring
 
 export const N = 64;                       // cells per tile edge
 export const TREE_CELL = 4;                // tiles with cells up to this many blocks carry their trees as sprites (lod/treesprites.js), coarser ones the canopy layer
@@ -575,6 +576,27 @@ if (IS_WORKER) {
     }
     else if (m.t === 'diag') {   // the worker's state for perf samples (lod.js wdiag): what it is busy with, what waits
       diagI = m.i; post({ t: 'diag', epoch: m.epoch, i: m.i, d: diagOf() });
+    }
+    else if (m.t === 'evil') {   // the generator's part of the evil field (sky.js updateEvil: magic/polarity.js evilAt's site and land terms) for
+      // cells i0 .. i0 + n of an N x N grid of C-block cells from (x0, z0): a first query in a new region plans it (0.5-1.8 s
+      // 'sky' long tasks on the main thread in the QA flights, round 9); here it only delays the far view a little
+      const { x0, z0, N, C, i0, n, P } = m, E = new Uint8Array(n), Hh = new Uint8Array(n);
+      beat('evil ' + n);
+      for (let k = 0; k < n; k++) {
+        const i = (i0 + k) % N, j = Math.floor((i0 + k) / N), x = Math.floor(x0 + (i + 0.5) * C), z = Math.floor(z0 + (j + 0.5) * C);
+        let ev = 0, ho = 0;
+        try {
+          const st = gen?.structureAt?.(0, x, z);
+          if (st) {
+            const kind = typeof st === 'string' ? st : st.kind || st.type || '', story = st.story || st.plan?.story || null;
+            const fate = st.ruin || st.story?.ruin || st.plan?.story?.ruin || (st.state === 'occupied' ? 'evil' : story ? fateFor(st, story) : null);
+            if (fate === 'evil') ev = P.site; else if (P.holyRe && new RegExp(P.holyRe).test(kind)) ho = P.holy;
+          }
+          const c = gen?.col?.(x, z); if (c) ev = Math.max(ev, P.land * Math.max(c.blight || 0, c.war ? 1 : 0));
+        } catch { /* not ready */ }
+        E[k] = Math.round(Math.min(1, ev) * 255); Hh[k] = Math.round(Math.min(1, ho) * 255);
+      }
+      post({ t: 'evil', epoch: m.epoch, id: m.id, i0, n, x0, z0, E, Hh }, [E.buffer, Hh.buffer]);
     }
     else if (m.t === 'air') {   // biome sky / fog / water at a point (sky.js biomeAir): the column off the main thread (round 9: a first column near a castle planned its settlement there, 1-1.8 s 'sky' tasks)
       const ta = performance.now(); airN++;
