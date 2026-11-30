@@ -172,7 +172,7 @@ export const DreadSystem = system({
     let shown = 0;
     for (const p of ps) {
       if (!p?.pos || p.dead || p.mode === 'creative') { if (p) p.dread = 0; continue; }
-      const e = evilAt(g, p.pos.x, p.pos.y, p.pos.z);
+      const e = evilAt(g, p.pos.x, p.pos.y, p.pos.z, true);   // soft: a cold spot is asked again (round 5)
       let home = 0; try { home = e.field && e.field.good > 0.2 ? e.field.good * (0.5 + 0.5 * (e.field.enclosure || 0)) : 0; } catch { home = 0; }
       let light = 15; try { const v = g.world.blockLightAt?.(Math.floor(p.pos.x), Math.floor(p.pos.y + 1), Math.floor(p.pos.z)); if (typeof v === 'number') light = v < 0 ? -1 : Math.max(v, g.world.skyExposed?.(p.pos.x, p.pos.y + 1.6, p.pos.z) ? 15 * Math.max(0, Math.min(1, ((g.time ?? 6000) % 24000) < 12500 ? 1 : 0)) : 0); } catch { light = 15; }
       const fear = p.fear = fearOf(g.entities?.list, p, light);

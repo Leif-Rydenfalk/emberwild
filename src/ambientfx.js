@@ -210,7 +210,7 @@ export class AmbientFX {
       try { const c = g.gen?.col?.(Math.floor(px), Math.floor(pz)); if (c && w.dim === 0) { magic = c.magic || 0; evil = Math.max(evil, c.blight || 0, c.war ? 0.6 : 0); } } catch (e) { /* worldgen not ready */ }
       try { const a = auraAt(w, Math.floor(px), Math.floor(py), Math.floor(pz), 6); magic += Math.min(1, a.power * 0.08); pol = a.polarity; if (a.polarity < 0) evil = Math.max(evil, Math.min(1, -a.polarity * 0.08)); } catch (e) { /* no aura */ }
       // the one power model (src/magic/polarity.js): evil-held ruins, bone shrines, the realms; the hands, wisps and shadows below follow it
-      try { const pw = SERVICES.power?.evilAt?.(g, px, py, pz); if (pw) { evil = Math.max(evil, pw.evil); if (pw.field) pol = pw.field.good - pw.field.dark; } } catch (e) { /* not ready */ }
+      try { const pw = SERVICES.power?.evilAt?.(g, px, py, pz, true);   // soft: a cold site or field is asked again (round 5: a cold castle here was a 1 s frame) if (pw) { evil = Math.max(evil, pw.evil); if (pw.field) pol = pw.field.good - pw.field.dark; } } catch (e) { /* not ready */ }
       Object.assign(this.env, { magic: Math.min(1, magic), evil: Math.min(1, evil), polarity: pol });
     }
     // motes rise from the magic blocks themselves (magicOf(id).power > 0) within 14 blocks

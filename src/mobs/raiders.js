@@ -158,7 +158,7 @@ system({
   name: 'wp5_raiders',
   tick(g) {
     if (g.ticks % 100 !== 50 || g.world.dim !== 0) return;
-    const p = g.player, s = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
+    const p = g.player, s = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z));   // soft: undefined while cold (round 5)
     if (!s || (s.kind || s.type) !== 'manor' || M.manors[s.id]) return;
     if (Math.hypot(s.x - p.pos.x, s.z - p.pos.z) > 40) return;
     M.manors[s.id] = 1;

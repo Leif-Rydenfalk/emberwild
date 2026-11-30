@@ -78,7 +78,7 @@ system({
     if (t % RELIC.BONE_EVERY === 0 && carries(p, B.saints_knucklebone)) p.fx?.add?.('luck', 1, RELIC.BONE_EVERY + 20);
     // a whisper near a relic place, now and then (never twice in a row from the same place within the wait)
     if (t % 100 === 0 && (g.world?.dim | 0) === 0 && p.pos) {
-      let s = null; try { s = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z)); } catch { s = null; }
+      let s = null; try { s = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z)); } catch { s = null; }
       const k = s && PLACE_WHISPER[s.kind || s.type];
       if (k && Math.hypot(s.x - p.pos.x, s.z - p.pos.z) < RELIC.WHISPER_R && t >= nextWhisper) {
         const W = WHISPERS[k]; nextWhisper = t + RELIC.WHISPER_EVERY[0] + Math.floor(Math.random() * (RELIC.WHISPER_EVERY[1] - RELIC.WHISPER_EVERY[0]));

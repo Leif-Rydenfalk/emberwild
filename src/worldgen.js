@@ -995,6 +995,9 @@ export class WorldGen {
   objectNear(x, y, z, dim = 0) { return _objectNear(x, y, z, dim); }   // a statue or well with a story (src/magic/objectlore.js)   // a chest's place and story (src/magic/chestlore.js)
   stateAt(x, y, z, dim = 0) { return _stateAt(x, y, z, dim); }   // pre-set block-entity state (teaching scenes: a cold kiln with ore)
   structureAt(dim, x, z) { return this.st.find(dim, x, z); }
+  // the same, or undefined while the spot is cold and the sites worker is warming it (structures.js findSoft): for the
+  // per-tick lookups round the player (folk, villagers, relics, raiders, the evil of a place) that can ask again later
+  structureAtSoft(dim, x, z) { return this.st.findSoft ? this.st.findSoft(dim, x, z) : this.st.find(dim, x, z); }
   biomeAt(dim, x, z) { return BG.biomeAt(this, dim, x, z); }          // biome name in any realm
   biomeAirAt(dim, x, z) { return BG.airAt(this, dim, x, z); }        // { biome, sky, fog, water } classic colours
   // ---- composition hooks (see src/terrain/compose/index.js) ----

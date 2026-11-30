@@ -182,10 +182,10 @@ function tickSurvivors(g) {
   const p = g.player;
   // the rare roll, once a game day, for the region the player stands in
   const day = Math.floor(g.ticks / 24000);
-  if (day !== VS.day && g.daylight > 0.3) {
+  const st = day !== VS.day && g.daylight > 0.3 ? (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z)) : undefined;
+  if (day !== VS.day && g.daylight > 0.3 && (st !== undefined || !g.gen?.structureAtSoft)) {   // (soft: a cold spot waits for the sites worker, the day's roll a few seconds later)
     VS.day = day;
     const rx = Math.floor(p.pos.x / 256), rz = Math.floor(p.pos.z / 256), home = homeOf(g);
-    const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
     const near = { settlement: st?.type === 'settlement', ruin: !!st && st.type !== 'settlement', home: !!home && dist2(home, p.pos.x, p.pos.z) < 96 };
     // a modest trickle: the world starts alive (game.arc.light rests at 0.7, src/world/arc.js) and most people already
     // have a home; only light beyond that resting level draws a few more out of the grey
@@ -764,7 +764,7 @@ function shaftLeg(g, site) {
 // a lived-in homestead (structures 'homestead' with living): a small settlement whose folk the folk system seeds,
 // one per bed (two at least), with their trades from the stations in the house
 function homestead(g, p) {
-  const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
+  const st = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z));
   if (!st || (st.kind || st.type) !== 'homestead' || !st.living || st.town || hyp(st.x - p.pos.x, st.z - p.pos.z) > 64) return;
   const id = 'stead:' + st.id; if (S.settlements[id]) return;
   const y = st.y ?? groundAt((a, b, c) => g.world.get(a, b, c), st.x, st.z, p.pos.y + 24);
@@ -1158,7 +1158,7 @@ export const villagersSystem = system({
     const p = g.player, TB = g.tickBy; let tq = TB ? performance.now() : 0;
     const lap = TB ? (k) => { const t = performance.now(); TB['villagers.' + k] = (TB['villagers.' + k] || 0) + t - tq; g.budget?.rec('villagers.' + k, t - tq, true); tq = t; } : () => {};   // the parts into tickBy (a 430 ms villagers tick at a load on debian had no breakdown)
     // ruins near any player become dormant settlements (every player's tick looks around that player)
-    if (g.ticks % 40 === 11) { const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z)); const kd = st && (st.kind || st.type); const tr = st && !st.town && isTown(st) ? townRecordOf(g.gen?.st?.seed ?? g.gen?.seed ?? g.seed, st.id) : null;   // the worker's compact town record (structures.js)
+    if (g.ticks % 40 === 11) { const st = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z)); const kd = st && (st.kind || st.type); const tr = st && !st.town && isTown(st) ? townRecordOf(g.gen?.st?.seed ?? g.gen?.seed ?? g.seed, st.id) : null;   // the worker's compact town record (structures.js)
     if (isTown(st) && (st.town || tr) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 160) townSettlement(g, tr ? { ...st, town: tr } : st);
     else if (st && (kd === 'village_ruin' || (kd === 'settlement' && !st.living)) && !(g.arc?.revived?.[st.id] !== undefined && !S.settlements['ruin:' + st.id]) && hyp(st.x - p.pos.x, st.z - p.pos.z) < 80) dormantSettlement(g, st); }
     lap('found');

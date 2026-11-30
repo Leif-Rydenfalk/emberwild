@@ -277,7 +277,7 @@ export class Lod {
     const PT = this._pt || (this._pt = {}); let tq = performance.now();
     const lap = (k) => { const t = performance.now(); PT[k] = (PT[k] || 0) * 0.95 + (t - tq) * 0.05; tq = t; };   // per-part main-thread ms (smoothed), perf samples lod.parts
     this.updateMask(px, pz); lap('mask');
-    if (performance.now() - (this.hideT || 0) > 500) this.hideUnder();
+    { const dt = performance.now() - (this.hideT || 0); if (dt > 500 || (this.hidePend && dt > 200)) this.hideUnder(); }
     lap('hide');
     const ls = this.lastSel;
     // structure work waits until the near world is playable and while chunk streaming is busy; terrain tiles never
@@ -370,7 +370,7 @@ export class Lod {
     let fh = cx * 73856093 ^ cz * 19349663;
     for (let i = 0; i < d.length; i++) if (d[i] >= 255) fh = (Math.imul(fh ^ (i + 1), 0x9E3779B1) + 0x7F4A7C15) | 0;
     this.maskSig0 = true;
-    if (fh !== this.fullH || !this.coverMemo) { this.fullH = fh; this.coverMemo = new Map(); this.hideUnder(); }
+    if (fh !== this.fullH || !this.coverMemo) { this.fullH = fh; this.coverMemo = new Map(); if (now - (this.hideT || 0) > 200) this.hideUnder(); else this.hidePend = true; }   // at most 5 hideUnder a second (a late hide only draws what the chunk covers)
     if (seen.size > keep.size * 2 + 64) for (const k of [...seen.keys()]) if (!keep.has(k)) seen.delete(k);
     this.maskTex.needsUpdate = true;
     this.uniforms.maskInfo.value.set(cx, cz, MASK);
@@ -392,7 +392,18 @@ export class Lod {
     const shown = (cx, cz) => { const x = cx - this.maskX, z = cz - this.maskZ; return x >= 0 && z >= 0 && x < MASK && z < MASK && d[(z * MASK + x) * 2] >= 255; };
     const S = this.surf;
     const MD = !!this.game.world?.multiDraw?.();
+    // round 12 (flight probe: hideUnder 44-65 ms frames): a mesh whose runs' chunks show and band exactly as at its last
+    // pass keeps its groups / multi-draw list; only meshes over chunks that changed are rebuilt
     const runs = (m, ring) => {
+      const R = m.userData.runs; if (!R) return false;
+      let sig = MD ? 7 : 3;
+      for (let i = 0; i < R.length; i += 4) sig = (Math.imul(sig, 31) + (shown(R[i], R[i + 1]) ? 1 : 0) + (ring && !S.inBand(R[i], R[i + 1]) ? 2 : 0) + 1) | 0;
+      if (m.userData.hsig === sig && m.userData.hgeo === m.geometry && m.userData.hmat === m.material) { hid += m.userData.hskip; return m.userData.hres; }
+      const h0 = hid, r = runs0(m, ring);
+      m.userData.hsig = sig; m.userData.hgeo = m.geometry; m.userData.hmat = m.material; m.userData.hskip = hid - h0; m.userData.hres = r;
+      return r;
+    };
+    const runs0 = (m, ring) => {
       const R = m.userData.runs, g = m.geometry, base = Array.isArray(m.material) ? m.material[0] : m.material;
       if (!R) return false;
       const out = []; let skip = 0, hard = false;
@@ -436,10 +447,10 @@ export class Lod {
       hid += skip;
       return false;
     };
-    const apply = (m, u, ring) => { if (!u) u = runs(m, ring); else if (m.userData.runs && (m.geometry.groups.length || m.geometry._md)) { delete m.geometry._md; m.userData.cand = null; m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
+    const apply = (m, u, ring) => { if (u) m.userData.hsig = undefined; if (!u) u = runs(m, ring); else if (m.userData.runs && (m.geometry.groups.length || m.geometry._md)) { delete m.geometry._md; m.userData.cand = null; m.geometry.clearGroups(); if (Array.isArray(m.material)) m.material = m.material[0]; } m.userData.under = u; m.visible = !u && !m.userData.hz && !m.userData.off; if (u) hid += m.userData.quads || 0; };
     if (this.surf) for (const p of this.surf.patches.values()) { const u = under(p.px * 64, p.pz * 64, p.px * 64 + 63, p.pz * 64 + 63); for (const m of p.meshes) apply(m, u, true); }
     if (this.far) for (const st of this.far.sites.values()) { const u = under(st.x0, st.z0, st.x1, st.z1); for (const m of st.meshes) apply(m, u); }
-    this.stats.hiddenQuads = hid; this.hideT = performance.now();
+    this.stats.hiddenQuads = hid; this.hideT = performance.now(); this.hidePend = false;
   }
   // a tile entirely under loaded voxel chunks is skipped (memoised per mask state: it ran for every tile every frame)
   covered(t) {
@@ -750,7 +761,12 @@ export class Lod {
     // a tile's replaced box set (coarse -> exact) dithers out over FADE_S with the complementary pattern
     for (const [t, f0] of [...withBoxes]) if (t.oldBoxes) { if (now - t.oldT > FADE_S || f0 <= 0) t.oldBoxes = null; else withBoxes.push([{ boxes: t.oldBoxes, d: t.d }, -t.oldT]); }
     let n = 0;
-    const far = this.far?.grid.size ? this.far : null, surf = this.surf?.patches.size ? this.surf : null;
+    const far = this.far?.grid.size ? this.far : null;
+    // round 11 (flight probe: fillStructs 60-290 ms frames, most of it surf.covers' string keys per box): the ring's cover
+    // test reads the chunk mask's green channel (255 = a shown, faded-in patch chunk within the 1:1 band: the same test,
+    // farsurf.js mask) instead of a patch lookup per box
+    const MD = this.maskData, mX = this.maskX, mZ = this.maskZ;
+    const surf = this.surf?.patches.size && MD && mX !== undefined ? { covers: (x, z) => { const a = Math.floor(x / 16) - mX, b = Math.floor(z / 16) - mZ; return a >= 0 && b >= 0 && a < MASK && b < MASK && MD[(b * MASK + a) * 2 + 1] >= 255; } } : null;
     for (const [t, fade0] of withBoxes) {
       const b = t.boxes, fade = fade0 > 0 && now - fade0 >= FADE_S ? 0 : fade0;
       // the per-box checks only where a ring patch / far site can be (they cost a lookup per box, 40 k boxes a refill)

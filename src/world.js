@@ -975,13 +975,17 @@ void main() {
       // Beer-Lambert along the real path: red dies first, then green; a block of water is clear, five are teal, fifteen navy
       // x 0.55: at least 45 % water colour at the surface (Leif 2026-11-29 on v0.53.51: "water is still not visible at
       // all; fix water to have the pixel-art water look"): the floor shows through the shallows, but the water always reads
-      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * 0.55;
+      // round 12: the floor fades out with distance (32 -> 96 blocks), so at the edge of the loaded area the chunks' sea is the
+      // LOD sea's opaque body (lod/shaders.js), one look across the hand-over instead of a dark seabed against an opaque sea
+      wT = exp(-vec3(0.62, 0.26, 0.15) * thick) * 0.55 * (1.0 - smoothstep(32.0, 96.0, vFog));
       // body colour = the LOD sea's (lod/shaders.js colOf + its lighting) from the real vertical depth, so chunk water,
       // the surface ring's water and the far LOD sea are one colour; the tinted water tile (c) adds its pattern up close
       float dV = thick * abs(Vd.y);
       vec3 seaC = pow(mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp(dV / 20.0, 0.0, 1.0)), vec3(2.2)) * 0.75
                 * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9) * mix(0.15, 1.0, skyV);
       wBody = mix(seaC, c, 0.7 * (1.0 - smoothstep(16.0, 64.0, vFog)));   // the pixel water tile up close, the sea colour far
+      { float nW = clamp((0.5 - daylight) / 0.25, 0.0, 1.0);   // round 12: the night body darker and greyer, = the LOD sea (night grade)
+        wBody = mix(wBody, vec3(dot(wBody, vec3(0.2126, 0.7152, 0.0722))), 0.45 * nW) * (1.0 - 0.7 * nW); }
       // foam where anything meets the water - the shore, a post, a boat, a leg - as a breathing ring of texels
       float vd = thick * abs(Vd.y), th = hash1(floor(vWorld.xz * 16.0) + 0.5);
       float ring = 1.0 - smoothstep(0.03, 0.16 + 0.07 * sin(time * 1.4 + th * 6.2832), vd);

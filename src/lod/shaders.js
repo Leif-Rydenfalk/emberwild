@@ -118,8 +118,10 @@ flat varying vec4 vTl;                                // round 10 (COLRAY): the 
 uniform float colRay;                                 // 1: beyond ~300 blocks the fragment marches the real block columns (BOX_FRAG COLRAY)
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
-float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
-float smoothTop(vec4 t) { return t.g > 0.0 ? t.g : t.r - 0.5; }   // unfloored ground (same mean as the block tops)
+// round 12: water tops sit 1/8 under the block top, as the chunk mesher draws a water block under air (core mesh.rs 0.875):
+// the LOD sea at the full block top stood 1/8 over the chunks' sea and its edge round the loaded area read as a pale rim
+float topOf(vec4 t) { return t.g > 0.0 ? t.g - 0.125 : floor(t.r); }
+float smoothTop(vec4 t) { return t.g > 0.0 ? t.g - 0.125 : t.r - 0.5; }   // unfloored ground (same mean as the block tops)
 vec4 cellM(int i, int j) { return cellAt(clamp(i * STRIDE, -1, NC + 1), clamp(j * STRIDE, -1, NC + 1)); }
 int strideOf(float cell) { return cell >= FAR_CELL ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL (the FAR_CELL define)
 // mean top of the G x G group of this mesh's columns that one parent column covers
@@ -222,7 +224,7 @@ void main() {
   int i = int(position.x + 0.5) - 1, j = int(position.y + 0.5) - 1;
   float s = abs(tile.z);
   vec4 t = cellAt(i, j);
-  float y = max(t.r, t.g);
+  float y = max(t.r, t.g - 0.125);   // round 12: the water top 1/8 under the block top (= chunk water)
   vec2 xz = tile.xy + (vec2(i, j) + (tile.w < 0.0 ? 0.5 : 0.0)) * s;
   // geomorph: odd vertices slide onto the parent tile's surface as the camera nears the distance where the
   // parent takes over (lod.js SPLIT), so level switches do not pop
@@ -423,7 +425,7 @@ void main() {
       if (k >= maxK) break;
       if (c.x < -1 || c.y < -1 || c.x > NCR / STRIDE || c.y > NCR / STRIDE) break;
       vec4 T = texelFetch(hmap, ivec3(clamp(c.x * STRIDE, -1, NCR + 1) + 1, clamp(c.y * STRIDE, -1, NCR + 1) + 1, lay), 0);
-      float top = T.g > 0.0 ? T.g : floor(T.r);
+      float top = T.g > 0.0 ? T.g - 0.125 : floor(T.r);
       if (Pq.y <= top + 1e-3) {                                   // entered this column below its top: its side; first: on its top, or the facet itself (the cube band)
         if (k > 0) { colHit = true; colN = lastAx == 0 ? vec3(-float(st.x), 0.0, 0.0) : vec3(0.0, 0.0, -float(st.y)); }
         else if (Pq.y > top - 0.02) { colHit = true; colN = vec3(0.0, 1.0, 0.0); }
@@ -472,7 +474,10 @@ void main() {
     vec3 refl = mix(skyHor, skyTop, pow(t, 0.7));
     float fres = 0.06 + 0.5 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
     float glint = pow(max(dot(r, sunDir), 0.0), 220.0) * 2.2 + pow(max(dot(r, sunDir), 0.0), 24.0) * 0.12;
-    c = mix(alb * (lit + key) * (0.9 + 0.1 * wx), refl, fres * 0.7) + keyRad * glint * 6.0;
+    // round 12 (night sea too bright a blue): the body under the moon darkens and greys with the night grade (post.js night)
+    float nW = clamp((0.5 - daylight) / 0.25, 0.0, 1.0);
+    vec3 wb = alb * (lit + key) * (0.9 + 0.1 * wx); wb = mix(wb, vec3(dot(wb, vec3(0.2126, 0.7152, 0.0722))), 0.45 * nW) * (1.0 - 0.7 * nW);
+    c = mix(wb, refl, fres * 0.7) + keyRad * glint * 6.0;
   } else {
     // the chunk shader's face shades (top 1, z sides 0.8, x sides 0.62, bottom 0.5), blended by the normal so
     // smooth far facets shade like the blocks they stand for
@@ -687,7 +692,9 @@ void main() {
     vec3 refl = mix(skyHor, skyTop, pow(clamp(r.y * 1.6, 0.0, 1.0), 0.7));
     float fres = 0.06 + 0.5 * pow(1.0 - clamp(-V.y, 0.0, 1.0), 5.0);
     float glint = pow(max(dot(r, sunDir), 0.0), 220.0) * 2.2 + pow(max(dot(r, sunDir), 0.0), 24.0) * 0.12;
-    c = mix(pow(body, vec3(2.2)) * 0.75 * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9), refl, fres * 0.7) + keyRad * glint * 6.0;
+    float nW = clamp((0.5 - daylight) / 0.25, 0.0, 1.0);   // round 12: = the LOD sea's night body
+    vec3 wb = pow(body, vec3(2.2)) * 0.75 * (skyLight + ambient + keyRad * max(keyDir.y, 0.0) * 0.9); wb = mix(wb, vec3(dot(wb, vec3(0.2126, 0.7152, 0.0722))), 0.45 * nW) * (1.0 - 0.7 * nW);
+    c = mix(wb, refl, fres * 0.7) + keyRad * glint * 6.0;
   } else {
     // the chunk's macro variation (two octaves at ~11 and ~37 blocks) and simulated block texture, fading at the footprint
     vec3 bp = floor(vWorld - n * 0.02);

@@ -51,11 +51,12 @@ export class Horror {
   behind(game, d0, d1) { const p = game.player, yaw = p?.yaw || 0, d = range(d0, d1), e = this.A.ambience.env; return { x: e.x + Math.sin(yaw) * d + range(-1.5, 1.5), y: e.y + 0.3, z: e.z + Math.cos(yaw) * d + range(-1.5, 1.5) }; }
   tick(game, dt = 0.05) {
     const A = this.A, e = A.ambience?.env, p = game.player; if (!A.ctx || !e || !p?.pos) return;
-    const now = A.now();
+    const now = A.now(), TB = game.tickBy; let tq = TB ? performance.now() : 0;
+    const lap = TB ? (k) => { const t = performance.now(); TB['audio.horror.' + k] = (TB['audio.horror.' + k] || 0) + t - tq; game.budget?.rec?.('audio.horror.' + k, t - tq, true); tq = t; } : () => {};   // the parts (round 5: a 590 ms horror tick in flight)
     // the evil of the place (src/magic/polarity.js SERVICES.power.evilAt) and the player's own dread meter (src/magic/dread.js p.dread)
-    let evilHere = 0; if (now - (this.evilAt || -9) > 1) { this.evilAt = now; try { evilHere = SERVICES.power?.evilAt?.(game, p.pos.x, p.pos.y, p.pos.z)?.evil || 0; } catch { evilHere = 0; } this.evilHere = evilHere; } else evilHere = this.evilHere || 0;
+    let evilHere = 0; if (now - (this.evilAt || -9) > 1) { this.evilAt = now; try { evilHere = SERVICES.power?.evilAt?.(game, p.pos.x, p.pos.y, p.pos.z, true)?.evil || 0; } catch { evilHere = 0; } this.evilHere = evilHere; } else evilHere = this.evilHere || 0;
     const evil = A.moods?.place === 'evil' || (game.ambientFx?.env?.evil || 0) > 0.35 || evilHere > 0.5;
-    const dreadM = clamp(p.dread || 0);
+    lap('evil'); const dreadM = clamp(p.dread || 0);
     const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day, deepWater: e.under && e.waterPlace === 'deep' }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
     // hunters you cannot see, and how close the nearest is
     let near = 99, unseenN = 0;
@@ -64,7 +65,7 @@ export class Horror {
       const d = Math.hypot(m.pos.x - p.pos.x, m.pos.y - p.pos.y, m.pos.z - p.pos.z); if (d > 18) continue;
       if (this.unseen(game, m.pos) || e.dark) { unseenN++; if (d < near) near = d; }
     }
-    const target = base * (0.5 + 0.5 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.75);   // the place alone carries dread (evil, the deep water); unseen hunters take it to the full
+    lap('hunt'); const target = base * (0.5 + 0.5 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.75);   // the place alone carries dread (evil, the deep water); unseen hunters take it to the full
     this.fear += (target - this.fear) * Math.min(1, dt * (target > this.fear ? 0.5 : 0.15));
     if (Math.abs(this.fear - this.told) >= 0.1) { this.told = this.fear; try { game.events?.emit?.('dread', +this.fear.toFixed(2)); } catch {} }
     const f = this.fear;
@@ -75,7 +76,7 @@ export class Horror {
     A.hush = (A.hush || 0) + (hushT - (A.hush || 0)) * Math.min(1, dt * (hushT > (A.hush || 0) ? 3 : 0.4));
     // the drone, swelling with fear (a bed, so it is budgeted and lifted like the others)
     const amb = A.ambience; if (amb?.bed) { if (!this.drone && this.drone !== false) { try { this.drone = loopBuffer(A.ctx, 'horror:drone', { fn: 'drone' }, () => droneLoop(A.ctx), (b) => { b.id = 'horror:drone'; }); } catch { this.drone = false; } } if (this.drone) amb.bed('horror:drone', f > 0.08 ? 0.03 * f * f : 0, { buf: this.drone, nofilt: true }); }   // the drone: built in the synth worker (audio/loopjobs.js, 90 ms here)
-    if (f < 0.12) { this.follow = null; return; }
+    lap('drone'); if (f < 0.12) { this.follow = null; return; }
     // the heartbeat: with an unseen hunter near, quickening as it closes (after the hush it is all you hear)
     if (near < 12 && f > 0.3) { this.beat -= dt; if (this.beat <= 0) { this.beat = 1.15 - 0.65 * clamp(1 - near / 12); this.heartbeat(0.12 + 0.2 * f * clamp(1 - near / 12)); } } else this.beat = Math.min(this.beat, 0.3);
     // rare events: the gaps are minutes, so each one lands
@@ -83,7 +84,7 @@ export class Horror {
     if (this.due('scream', dt, 90, 240) && f > 0.3 && dark) this.scream(game);
     if (this.due('breath', dt, 120, 300) && f > 0.45) this.breath(game);
     if (this.due('bones', dt, 100, 260) && f > 0.5 && dark) this.bones(game);
-    this.followSteps(game, dt, f);
+    this.followSteps(game, dt, f); lap('events');
   }
   // the dread power's body (src/magic/dread.js): audio.fear('heart' | 'breath', k 0..1)
   fear_(kind, k = 0.5) {

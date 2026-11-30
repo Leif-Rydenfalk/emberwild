@@ -26,8 +26,45 @@ export function place(net) {
   a.g.putImageData(new ImageData(net.data, w, h), x, y);
   if (net.glow) a.gg.putImageData(new ImageData(net.glow, w, h), x, y);
   a.dirty = true;
+  (a.pend ||= []).push({ x, y, w, h, data: net.data, glow: net.glow || null });
   return { x, y };
 }
+// round 12: once a texture is on the GPU, a flush sends only the nets painted since the last one (texSubImage2D of
+// their own pixels); a whole-canvas re-upload of both 2048 x 2048 layers was 34-45 ms a flush in QA flights. The 2D
+// canvases stay the full copy (first upload, lost context). `?atlassub=0`: whole uploads as before.
+let R = null; const SUB = typeof location === 'undefined' || new URLSearchParams(location.search).get('atlassub') !== '0';
+export function bindRenderer(renderer) { R = renderer; }
+export const SUBT = { n: 0, rects: 0, px: 0, ms: 0, full: 0 };
+function onGpu(t) {
+  const p = R.properties.get(t), sp = R.properties.get(t.source);
+  return p.__webglTexture && sp.__version === t.source.version ? p.__webglTexture : null;
+}
+function subUpload(a) {
+  const gl = R.getContext(), tg = onGpu(a.tex), gg = a.pend.some(r => r.glow) ? onGpu(a.glowTex) : true;
+  if (!tg || !gg) return false;
+  const t0 = performance.now();
+  const put = (glTex, t, key) => {
+    R.state.bindTexture(gl.TEXTURE_2D, glTex, gl.TEXTURE0);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, t.flipY); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, t.premultiplyAlpha);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
+    for (const r of a.pend) { const d = r[key]; if (!d) continue;
+      const px = d instanceof Uint8Array ? d : new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, r.x, t.flipY ? SIZE - r.y - r.h : r.y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      SUBT.px += r.w * r.h; }
+  };
+  put(tg, a.tex, 'data'); if (gg !== true) put(gg, a.glowTex, 'glow');
+  SUBT.n++; SUBT.rects += a.pend.length; SUBT.ms += performance.now() - t0;
+  return true;
+}
 // one upload for everything painted since the last flush
-export function flush() { const a = atlas(); if (!a.dirty) return; a.dirty = false; a.tex.needsUpdate = true; a.glowTex.needsUpdate = true; }
+export function flush() {
+  const a = atlas(); if (!a.dirty) return; a.dirty = false;
+  const pend = a.pend; a.pend = [];
+  if (SUB && R && pend?.length && !a.tex.needsUpdate) {
+    a.pend = pend;
+    let ok = false; try { ok = subUpload(a); } catch (e) { console.warn('EW-atlas sub upload', e); }
+    a.pend = []; if (ok) return;
+  }
+  SUBT.full++; a.tex.needsUpdate = true; a.glowTex.needsUpdate = true;
+}
 export const stats = () => A ? { rects: A.rects, fill: +(A.used / (SIZE * SIZE)).toFixed(3), rows: A.y, full: A.full } : null;

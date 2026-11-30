@@ -5,6 +5,7 @@
 // the first creature or dropped item of a kind costs a 200+ ms frame on phones (Leif's iPhone, v0.50).
 import * as THREE from '../vendor/three.module.js';
 import { warmMeshes as mobWarm } from './mobs/art/batch.js';
+import { bindRenderer as mobAtlasGl } from './mobs/art/atlas.js';
 
 function variants() {
   const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); tex.needsUpdate = true;
@@ -26,6 +27,7 @@ export function warmShaders(game) {
   const { renderer, scene, camera } = game;
   if (!renderer?.compile || !scene || !camera) return 0;
   const t0 = performance.now();
+  mobAtlasGl(renderer);   // round 12: the mob atlas uploads only its new nets once on the GPU
   const warm = new THREE.Scene(), geo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
   geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(1), 3));
   const { tex, mats } = variants();

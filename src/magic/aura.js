@@ -526,7 +526,7 @@ function bold(game, a, ps) {
     if (!e.def?.hostile || e.dead) continue;
     if (!ps.some(p => Math.abs(p.pos.x - e.pos.x) < 40 && Math.abs(p.pos.z - e.pos.z) < 40)) { if (e.bold) e.bold = 1; if (e.evilK) e.evilK = 0; continue; }
     const f = a.soft ? a.soft(e.pos.x, e.pos.y + 0.5, e.pos.z) : a.at(e.pos.x, e.pos.y + 0.5, e.pos.z); if (!f) continue;   // cold past the budget: keeps its last boldness
-    let ev = 0; if (evilAt) { try { ev = evilAt(game, e.pos.x, e.pos.y, e.pos.z).evil; } catch { ev = 0; } }
+    let ev = 0; if (evilAt) { try { ev = evilAt(game, e.pos.x, e.pos.y, e.pos.z, true).evil; } catch { ev = 0; } }
     e.evilK = ev >= 0.1 ? +ev.toFixed(3) : 0;
     e.bold = f.dark > 0.1 || e.evilK ? +(1 + AURA.BOLD * f.dark + EVIL_MOB.BOLD * e.evilK).toFixed(3) : 1;
   }

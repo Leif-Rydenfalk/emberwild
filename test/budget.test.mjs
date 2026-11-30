@@ -357,3 +357,34 @@ test('site kinds: the worker chunk table is structureAt per column', async () =>
   }
   delete globalThis.self;
 });
+
+// round 5: structureAtSoft plans nothing cold on this thread (a cold settlement was a 1.1-1.8 s folk / villagers tick);
+// after the sites worker's warm-up it gives structureAt's answer, and without the worker it is structureAt
+test('soft structureAt: cold is undefined with no plan or site work; warm is structureAt; no worker is structureAt', async () => {
+  const WG = await import('../src/worldgen.js');
+  const { SiteScan } = await import('../src/sitescan.js');
+  let reply = null; globalThis.self = { postMessage(m) { reply = m; } };
+  await import('../src/sitesworker.js?softtest');
+  const seed = 7, ref = new WG.WorldGen(seed);
+  const set = ref.st.near(0, -1500, -1500, 1500, 1500).filter(s => (s.kind || s.type) === 'settlement')[0];
+  assert.ok(set, 'a settlement in the box');
+  const gen = new WG.WorldGen(seed); gen.st.softOk = true;
+  gen.st.starters(); gen.st.waystone(); gen.st.sanctums();
+  let plans = 0; const po = gen.st.planOf.bind(gen.st); gen.st.planOf = (s) => { plans++; return po(s); };
+  const n0 = gen.st.sites.size, t0 = performance.now();
+  assert.equal(gen.structureAtSoft(0, set.x + 3, set.z + 3), undefined, 'cold: not known yet');
+  assert.equal(plans, 0); assert.ok(gen.st.sites.size - n0 < 8, 'no raw site made here (a spaced cell of cached raws at most)');
+  assert.ok(performance.now() - t0 < 50, 'cold answer is quick');
+  self.onmessage({ data: { id: 1, warm: true, seed, dim: 0, x0: set.x - 224, z0: set.z - 224, x1: set.x + 224, z1: set.z + 224 } }); delete globalThis.self;
+  const S = new SiteScan(), game = { seed, gen, meta: null };
+  S.start = () => true; S.w = { postMessage(m) { Promise.resolve().then(() => S.wait.get(m.id)?.(null, reply.entries, null, reply.reach)); } };
+  S.warm(game, set.x, set.z, 224); await new Promise(r => setTimeout(r, 0));
+  for (const [dx, dz] of [[3, 3], [40, -20], [-60, 10], [0, 90], [150, 150]]) {
+    const a = gen.structureAtSoft(0, set.x + dx, set.z + dz), b = ref.structureAt(0, set.x + dx, set.z + dz);
+    assert.notEqual(a, undefined, 'warm: known');
+    assert.equal(a && (a.kind || a.type) + a.id, b && (b.kind || b.type) + b.id, 'the same site as structureAt at ' + dx + ',' + dz);
+  }
+  assert.equal(plans, 0, 'no plan made here');
+  const plain = new WG.WorldGen(seed), q = plain.structureAtSoft(0, set.x + 3, set.z + 3);
+  assert.equal(q && q.id, set.id, 'without the worker (softOk unset) it is structureAt');
+});

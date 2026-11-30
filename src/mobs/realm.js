@@ -212,10 +212,10 @@ def('elder_sentinel', { display: 'Elder Sentinel', ai: 'sentinel', hostile: true
 
 // ---------- residents placed once per structure, and the listener's ears ----------
 const S = { citadels: {}, cities: {}, deep: {} };
-function structNear(g) { const p = g.player, s = g.gen?.structureAt?.(g.world.dim, Math.floor(p.pos.x), Math.floor(p.pos.z)); return s ? { s, kind: s.kind || s.type } : null; }
+function structNear(g) { const p = g.player, s = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, g.world.dim, Math.floor(p.pos.x), Math.floor(p.pos.z)); return s ? { s, kind: s.kind || s.type } : null; }
 function heard(g, x, y, z, loud = 1) {
   if (g.world.dim !== 0) return;
-  const s = g.gen?.structureAt?.(0, Math.floor(x), Math.floor(z));
+  const s = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(x), Math.floor(z));   // soft: undefined while cold (round 5)
   if (!s || (s.kind || s.type) !== 'deep_city' || (s.y !== undefined && Math.abs(y - s.y) > 32)) return;
   const d = (S.deep[s.id] ||= { alert: 0 });
   d.alert += loud;

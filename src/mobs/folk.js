@@ -485,14 +485,14 @@ function hook(g) {
     }
   });
 }
-function tickSettlement(g, s) {
+function tickSettlement(g, s, lap = () => {}) {
   const w = g.world, p = g.player;
   const near = Math.hypot(s.bell[0] - p.pos.x, s.bell[2] - p.pos.z) < 96 && Math.abs(s.bell[1] - p.pos.y) < 48;
   if (!near) return;
   const bb = w.get(s.bell[0], s.bell[1], s.bell[2]);
   if (bb < 0) return;                                    // its section is not loaded yet
   if (bb !== B.hearth_bell && s.id.startsWith('bell:')) { delete S.settlements[s.id]; return; }
-  if (s.scan >= 0 && !s.scanned) { if (scanStep(g, s)) { s.scanned = true; s.scan = -1; } else return; }
+  lap('settle'); if (s.scan >= 0 && !s.scanned) { const done = scanStep(g, s); lap('scan'); if (done) { s.scanned = true; s.scan = -1; } else return; }
   if (!s.seeded) {                                       // first visit: one folk per bed (at least two, at most ten)
     s.seeded = true;
     const n = Math.max(2, Math.min(10, s.beds.length));
@@ -504,15 +504,22 @@ function tickSettlement(g, s) {
     const here = s.folk.filter(v => v.alive && !v.baby && (e => e && Math.hypot(e.pos.x - s.bell[0], e.pos.z - s.bell[2]) < 8)(ents.get(v.fid)));
     for (let i = 0; i + 1 < here.length; i += 2) for (const pid of [null, ...new Set([...Object.keys(here[i].gp || {}), ...Object.keys(here[i + 1].gp || {})])]) { spreadGossip(gossipV(here[i], pid), gossipV(here[i + 1], pid)); spreadGossip(gossipV(here[i + 1], pid), gossipV(here[i], pid)); }
   }
-  // bring them to life near the player
-  if (g.ticks % 20 === 0 && Math.hypot(s.bell[0] - p.pos.x, s.bell[2] - p.pos.z) < 80) {
+  // bring them to life near the player: within the tick's budget (one at least), the rest on the next ticks (round 5:
+  // a town's folk all at once built every mob model in one tick, 21-67 ms)
+  const inReach = Math.hypot(s.bell[0] - p.pos.x, s.bell[2] - p.pos.z) < 80;
+  if ((g.ticks % 20 === 0 || s.spawnMore) && inReach) {
+    s.spawnMore = false;
+    const dl = g.budget?.deadline ? g.budget.deadline(2) : Infinity; let made = 0;
     for (const v of s.folk) {
       if (!v.alive || v.hidden) continue;                  // hidden survivors of a dormant village stay out of sight
       const e = ents.get(v.fid);
       if (e && inList(g, e) && !e.dead) continue;
+      if (made && performance.now() > dl) { s.spawnMore = true; break; }
       const at = folkPhase(g.time) === 'sleep' && v.bed ? v.bed : openSpot(g, [s.bell[0] + (v.fid % 5) - 2, s.bell[1] - 1, s.bell[2] + ((v.fid >> 2) % 5) - 2]);
-      spawnFolk(g, v, at);
+      lap('settle'); spawnFolk(g, v, at); lap('spawn'); made++;
     }
+  } else if (!inReach) s.spawnMore = false;
+  if (g.ticks % 20 === 0 && inReach) {
     // bellwards (iron golems) by the classic rules: villagers who meet and gossip (five or more) or who panic
     // (three or more) summon one when none has been seen near them for 30 s; a lone villager rarely calls one
     const adults = s.folk.filter(v => v.alive && !v.baby).length;
@@ -524,7 +531,7 @@ function tickSettlement(g, s) {
     const gossip = folkPhase(g.time) === 'gather' || folkPhase(g.time) === 'work';
     if (golemWanted({ adults, panicking, gossip, sinceSeen: g.ticks - (s.golemSeen ?? -1e9), sinceTry: g.ticks - (s.golemTry ?? -1e9), golems: gols.length }, Math.random)) {
       s.golemTry = g.ticks;
-      const e = spawnGolemNear(g, s);
+      lap('settle'); const e = spawnGolemNear(g, s); lap('golem');
       if (e) { e.sid = s.id; s.golem = e.id; s.golemSeen = g.ticks; }
     }
   }
@@ -546,13 +553,16 @@ system({
   tick(g) {
     hook(g);
     if (g.world.dim !== 0) return;
-    const p = g.player;
+    const p = g.player, TB = g.tickBy; let tq = TB ? performance.now() : 0;
+    const lap = TB ? (k) => { const t = performance.now(); TB['folk.' + k] = (TB['folk.' + k] || 0) + t - tq; g.budget?.rec?.('folk.' + k, t - tq, true); tq = t; } : () => {};   // the parts (round 5: a 1.1 s folk tick in flight had no breakdown)
     // settlements from the world plan (the hearth bell sits on the plaza)
     if (g.ticks % 40 === 0) {
-      const st = g.gen?.structureAt?.(0, Math.floor(p.pos.x), Math.floor(p.pos.z));
+      const st = (g.gen?.structureAtSoft || g.gen?.structureAt)?.call(g.gen, 0, Math.floor(p.pos.x), Math.floor(p.pos.z));   // soft: undefined while the spot is cold (asked again in 2 s)
       if (st && st.type === 'settlement') addSettlement(g, 'set:' + st.id, [st.x, st.y + 1, st.z], Math.min(48, st.r), true);
     }
-    for (const s of Object.values(S.settlements)) tickSettlement(g, s);
+    lap('find');
+    for (const s of Object.values(S.settlements)) tickSettlement(g, s, lap);
+    lap('settle');
     // gossip fades a little each day
     if (g.ticks % 24000 === 0) for (const s of Object.values(S.settlements)) { gossipOf(s).decay(1); for (const pid of Object.keys(s.gp || {})) gossipOf(s, pid).decay(1); }
     // raiders revealed by the bell

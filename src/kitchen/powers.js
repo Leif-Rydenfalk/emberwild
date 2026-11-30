@@ -132,7 +132,7 @@ export function tickPowers(game, p, rng = Math.random) {
     if (p.dread > 0) p.dread = Math.max(0, p.dread - 0.004 * bl);
     const now = game?.ticks | 0;
     if (now % POWERS.SHRINE_EVERY === 0 && game?.world && p.pos) {
-      try { const e = evilAt(game, p.pos.x, p.pos.y, p.pos.z); if (e.holy >= POLARITY.HOLY_MIN) { fx.add('mend', 1, POWERS.SHRINE_EVERY + 20); fx.add('grace', 1, POWERS.SHRINE_EVERY * 2); } } catch { /* no field */ }
+      try { const e = evilAt(game, p.pos.x, p.pos.y, p.pos.z, true); if (e.holy >= POLARITY.HOLY_MIN) { fx.add('mend', 1, POWERS.SHRINE_EVERY + 20); fx.add('grace', 1, POWERS.SHRINE_EVERY * 2); } } catch { /* no field */ }
       if (bl >= 2) burnUndead(game, p);
     }
   }

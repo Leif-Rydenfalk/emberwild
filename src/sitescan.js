@@ -186,6 +186,7 @@ let warmAt = null, nodesAt = null;
 export const siteWarm = system({
   name: 'sitewarm',
   tick(g) {
+    if (g.gen?.st && typeof window !== 'undefined') g.gen.st.softOk = !!sites.w && !sites.dead;   // structureAtSoft waits for this worker's warm-up (round 5)
     const p = g.player?.pos; if (!p || (g.world?.dim | 0) !== 0 || (g.ticks | 0) % 10 !== 0 || typeof window === 'undefined') return;
     const v = g.player.vel || { x: 0, z: 0 }, x = p.x + (v.x || 0) * 60, z = p.z + (v.z || 0) * 60;   // vel is blocks per tick
     if (!(nodesAt && nodesAt.g === g && Math.hypot(x - nodesAt.x, z - nodesAt.z) < WARM_MOVE && Math.abs(p.y - nodesAt.y) < 32) && sites.nodes(g, x, p.y, z)) nodesAt = { g, x, z, y: p.y };   // (round 4)

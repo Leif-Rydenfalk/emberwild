@@ -39,18 +39,23 @@ const HOLY_SITES = /sanctum|shrine|temple|monastery|chapel|belfry|ossuary|pilgri
 // ---- the place
 const cache = new Map();
 export function clearPolarityCache() { cache.clear(); }
-export function evilAt(game, x, y, z) {
+// soft (the per-tick callers that ask again: the dread meter, the horror, bold hostiles; performance round 5): a cold
+// site (structureAtSoft) or a cold field past the aura's tick budget (soft()) is not worked out here; the answer leaves
+// it out and is kept only 20 ticks, and an exact caller (loot, crafting, a kill) never takes such an answer
+export function evilAt(game, x, y, z, soft = false) {
   if (!game?.world) return { evil: 0, holy: 0, field: null };
   const w = game.world, dim = w.dim | 0, now = game.ticks | 0;
   const k = dim + '|' + (Math.floor(x) >> 2) + ',' + (Math.floor(y) >> 2) + ',' + (Math.floor(z) >> 2);
-  const hit = cache.get(k); if (hit && now - hit.t < POLARITY.TTL) return hit.v;
-  let field = null; try { field = auraOf(game).at(x, y + 1, z); } catch { field = null; }
+  const hit = cache.get(k); if (hit && now - hit.t < (hit.cold ? 20 : POLARITY.TTL) && (soft || !hit.cold)) return hit.v;
+  let cold = false, field = null;
+  try { const a = auraOf(game); field = soft && a.soft ? a.soft(x, y + 1, z) : a.at(x, y + 1, z); if (!field && soft && a.soft) cold = true; } catch { field = null; }
   const good = field?.good || 0, dark = field?.dark || 0;
   let evil = Math.max(0, dark - good), holy = Math.max(0, good - dark);
   if (POLARITY.REALM_EVIL[dim]) evil = Math.max(evil, POLARITY.REALM_EVIL[dim]);
   // the site: a ruin a host holds (occupied castles always), a sanctum
   try {
-    const s = game.gen?.structureAt?.(dim, Math.floor(x), Math.floor(z));
+    const s = soft && game.gen?.structureAtSoft ? game.gen.structureAtSoft(dim, Math.floor(x), Math.floor(z)) : game.gen?.structureAt?.(dim, Math.floor(x), Math.floor(z));
+    if (s === undefined && soft && game.gen?.structureAtSoft) cold = true;
     if (s) {
       const kind = typeof s === 'string' ? s : s.kind || s.type || '', story = s.story || s.plan?.story || null;
       const fate = s.ruin || s.story?.ruin || s.plan?.story?.ruin || (s.state === 'occupied' ? 'evil' : story ? fateFor(s, story) : null);
@@ -63,7 +68,7 @@ export function evilAt(game, x, y, z) {
   if (holy > 0 && evil > 0) { const d = Math.min(holy, evil); holy -= d * 0.5; evil -= d * 0.5; }   // a desecrated shrine is neither
   const v = { evil: +clamp(evil, 0, 1).toFixed(4), holy: +clamp(holy, 0, 1).toFixed(4), field };
   if (cache.size > 16384) { let n = 4096; for (const key of cache.keys()) { cache.delete(key); if (--n <= 0) break; } }   // drop the oldest quarter (it was cleared whole at 2048, below the sky field's 4096 cells: every call missed)
-  cache.set(k, { t: now, v });
+  cache.set(k, cold ? { t: now, v, cold } : { t: now, v });
   return v;
 }
 // everything a spot is, for the player p (any part may be 0)
