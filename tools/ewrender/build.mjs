@@ -24,7 +24,7 @@ const esbuild = require('esbuild');
 const tmp = dir + '.tmp-' + process.pid; fs.rmSync(tmp, { recursive: true, force: true }); fs.mkdirSync(path.join(tmp, 'dist', 'pkg'), { recursive: true });
 const r = await esbuild.build({
   absWorkingDir: mirror,
-  entryPoints: ['src/main.js', 'src/worker.js', 'src/backupworker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'src/synthworker.js', 'src/sitesworker.js', 'src/audio/acousticsworker.js', 'vendor/three.module.js'].filter((f) => fs.existsSync(path.join(mirror, f))),
+  entryPoints: ['src/main.js', 'src/worker.js', 'src/backupworker.js', 'src/lodworker.js', 'src/mcimportworker.js', 'src/synthworker.js', 'src/sitesworker.js', 'src/mobpaintworker.js', 'src/audio/acousticsworker.js', 'vendor/three.module.js'].filter((f) => fs.existsSync(path.join(mirror, f))),
   bundle: true, splitting: true, format: 'esm', minify: true, sourcemap: false, target: 'es2022',
   alias: { three: './vendor/three.module.js' }, outdir: path.join(tmp, 'dist'), entryNames: '[name]', chunkNames: 'chunk-[hash]', logLevel: 'warning', metafile: true,
 });
