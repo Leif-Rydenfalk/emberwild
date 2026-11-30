@@ -6,6 +6,7 @@
 import * as THREE from '../vendor/three.module.js';
 import { warmMeshes as mobWarm } from './mobs/art/batch.js';
 import { bindRenderer as mobAtlasGl } from './mobs/art/atlas.js';
+import { IMP_VERT, IMP_FRAG } from './lod/impostors.js';
 
 function variants() {
   const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); tex.needsUpdate = true;
@@ -71,6 +72,19 @@ export function warmShaders(game) {
     // program by the scene's fog and lights too, so far materials compiled against the main scene compiled again when first drawn
     // there (QA flights: 'EW_SOLID LV' / 'FADE LV', ~370 ms mid-play)
     if (game.lod?.farScene && game.lod?.farRT) { renderer.setRenderTarget(game.lod.farRT); n += renderer.compile(warm, camera, game.lod.farScene).size || 0; }
+    // round 12: the castle impostors' own programs (lod/impostors.js: the bake resolve, SS_N, and the sprite quad) were made on the
+    // first far castle's bake mid-flight (46-150 ms frames, new shader sources in the flight probe); compiled here once
+    try {
+      const imp = game.lod?.imp;
+      if (imp && game.lod?.farScene && game.lod?.farRT) {
+        imp.init();
+        renderer.setRenderTarget(imp.rt); n += renderer.compile(imp.resolveScene, imp.ortho).size || 0;
+        const iq = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms: { impTex: { value: imp.rt.texture }, lodProj: game.lod.uniforms.lodProj, impEye: { value: new THREE.Vector3() }, impZ: { value: 1 } }, vertexShader: IMP_VERT, fragmentShader: IMP_FRAG, side: THREE.DoubleSide }));
+        iq.position.copy(at); const ws = new THREE.Scene(); ws.add(iq);
+        renderer.setRenderTarget(game.lod.farRT); n += renderer.compile(ws, camera, game.lod.farScene).size || 0;
+        KEEP.push(iq);
+      }
+    } catch (e) { console.warn('EW-warmup impostors', e); }
   } catch (e) { console.warn('EW-warmup', e); }
   finally { renderer.setRenderTarget(prev); }
   // kept alive on purpose: three frees a program when its last material is disposed, and the real ones come later

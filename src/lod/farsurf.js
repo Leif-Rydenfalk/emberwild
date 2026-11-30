@@ -15,6 +15,8 @@ import { PATCH } from './surfgen.js';
 import { FarDraw, FADE_S } from './fardraw.js';
 import { BLOCKS } from '../blocks.js';
 import { flickerKind } from '../flicker.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 // a patch's light sources from the worker (x, y, z, level, block id) -> the light points' (x, y, z, lv) with the
 // flicker kind of the block (lv + 16 * (kind + 1): lod/shaders.js LIGHT_VERT decodes it)
@@ -98,7 +100,7 @@ export class FarSurface {
     const W = this.lod.game.world, cr = (W.rd || 8) * 16, L = this.last, now = performance.now() / 1000;
     const v = this.lod.vel || [0, 0], vx = Math.abs(v[0]) < 60 ? v[0] : 0, vz = Math.abs(v[1]) < 60 ? v[1] : 0;
     this.seenCheck();
-    if (L && Math.hypot(px - L.x, pz - L.z) < 16 && fx * L.fx + fz * L.fz > 0.9 && L.cr === cr && now - L.t < 3) return;
+    if (L && hypR(px - L.x, pz - L.z) < 16 && fx * L.fx + fz * L.fz > 0.9 && L.cr === cr && now - L.t < 3) return;
     this.last = { x: px, z: pz, fx, fz, cr, t: now };
     const cam = this.lod.game.camera, half = cam ? Math.atan(Math.tan((cam.fov || 70) * Math.PI / 360) * (cam.aspect || 1.6)) + 0.12 : 1;
     const RO = Math.min(RING_OUT, cr + this.r1For(cr));   // the ring's outer edge: where the real blocks 1:1 end
@@ -108,17 +110,17 @@ export class FarSurface {
     { const B = this.band; if (!B || B.x !== px || B.z !== pz || B.R !== RO + 8) { this.band = { x: px, z: pz, R: RO + 8 }; this.ver++; } }
     const qx = px + vx * LEAD, qz = pz + vz * LEAD, GEN = RO + PRE;
     const want = [], seen = new Set(), tNow = performance.now();
-    const nearOf = (x0, z0, ax, az) => Math.hypot(Math.max(x0 - ax, 0, ax - x0 - PATCH), Math.max(z0 - az, 0, az - z0 - PATCH));
-    const reach = GEN + Math.min(PRE, Math.hypot(vx, vz) * LEAD * 2);
+    const nearOf = (x0, z0, ax, az) => hypR(Math.max(x0 - ax, 0, ax - x0 - PATCH), Math.max(z0 - az, 0, az - z0 - PATCH));
+    const reach = GEN + Math.min(PRE, hypR(vx, vz) * LEAD * 2);
     const p0x = Math.floor((px - reach) / PATCH), p1x = Math.floor((px + reach) / PATCH), p0z = Math.floor((pz - reach) / PATCH), p1z = Math.floor((pz + reach) / PATCH);
     for (let iz = p0z; iz <= p1z; iz++) for (let ix = p0x; ix <= p1x; ix++) {
       const x0 = ix * PATCH, z0 = iz * PATCH;
       const near = nearOf(x0, z0, px, pz), nearP = nearOf(x0, z0, qx, qz), nearA = nearOf(x0, z0, px + vx * LEAD * 2, pz + vz * LEAD * 2);
       if (near > GEN && nearA > GEN) continue;
-      const far = Math.hypot(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
+      const far = hypR(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
       if (far < cr - 24) continue;                                   // inside the loaded chunks
       const key = ix + ':' + iz, p = this.patches.get(key);
-      const dx = x0 + PATCH / 2 - px, dz = z0 + PATCH / 2 - pz, d = Math.hypot(dx, dz);
+      const dx = x0 + PATCH / 2 - px, dz = z0 + PATCH / 2 - pz, d = hypR(dx, dz);
       const ang = d < 1 ? 0 : Math.acos(Math.max(-1, Math.min(1, (dx * fx + dz * fz) / d)));
       // round 10: in view first (Leif's M1: 25 of 41 patches were seen before they were ready); behind counts ~2x as far (was 1.45)
       const face = d < 96 ? 1 : 1 + 1.0 * Math.max(0, ang - half) / Math.max(0.5, Math.PI - half);
@@ -158,7 +160,7 @@ export class FarSurface {
     // left the ring (a margin against flapping): dithered out
     for (const p of [...this.patches.values()]) {
       const x0 = p.px * PATCH, z0 = p.pz * PATCH, near = nearOf(x0, z0, px, pz);
-      const far = Math.hypot(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
+      const far = hypR(Math.max(Math.abs(x0 - px), Math.abs(x0 + PATCH - px)), Math.max(Math.abs(z0 - pz), Math.abs(z0 + PATCH - pz)));
       if (near > RO + 48 || far < cr - 96) this.drop(p);
     }
     for (const k of this.tWant.keys()) if (!seen.has(k) && !this.patches.has(k)) this.tWant.delete(k);
@@ -240,7 +242,7 @@ export class FarSurface {
     // ring composited as empty in the far pass (fardraw.js pxNear), the likely sheets, and turned it back on (?bandtrim=0: off)
     const B = this.band; if (!this.bandTrim || !B) return true;
     const x0 = cx * 16, z0 = cz * 16;
-    return Math.hypot(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;
+    return hypR(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;
   }
   covers(x, z) {
     if (!this.enabled || !this.patches.size) return false;

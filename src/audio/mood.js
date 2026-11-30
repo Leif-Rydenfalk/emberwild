@@ -341,7 +341,7 @@ export class MoodScape {
     const A = this.A, e = A.ambience?.env, p = game.player; if (!e || !p?.pos || !A.ctx) return;
     const fx = game.ambientFx?.env || {}, air = A.caves?.air, depth = Math.max(0, (e.h ?? 64) - p.pos.y), under = e.cave > 0.3 || (!e.exposed && depth > 8);
     // the surface structure you stand in (castle, ruin, temple, town), looked up every 2 s
-    if (!this.stAt || A.probeT - this.stAt > 40) { this.stAt = A.probeT; try { const s = game.gen?.st?.find?.(game.world?.dim | 0, Math.floor(p.pos.x), Math.floor(p.pos.z)); this.surface = s && Math.abs((s.y ?? p.pos.y) - p.pos.y) < 30 && !under ? s : null; } catch { this.surface = null; } }
+    if (!this.stAt || A.probeT - this.stAt > 40) { this.stAt = A.probeT; try { const st = game.gen?.st, s = (st?.findSoft || st?.find)?.call(st, game.world?.dim | 0, Math.floor(p.pos.x), Math.floor(p.pos.z)); if (s !== undefined) this.surface = s && Math.abs((s.y ?? p.pos.y) - p.pos.y) < 30 && !under ? s : null; } catch { this.surface = null; } }
     const place = placeOf(e, fx, A.town?.beds?.size ? 1 : 0, game.underAmbience, this.surface); this.place = place;
     this.bedStep(place, under);
     const calm = !e.danger && !(A.duckUntil > A.now()), night = e.day < 0.35;

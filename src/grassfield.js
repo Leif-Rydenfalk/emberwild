@@ -32,6 +32,8 @@ import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL, CLOUD_FIELD } from './sky.js';
 import { PlantModels } from './plantmodels.js';
 import { GroundCover } from './groundcover.js';   // fallen leaves, petals, twigs, needles, spores, ember flakes lying on the ground blocks   // 3D voxel models of the near plants (mushrooms, flowers, ferns, bushes, crops, reeds)
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 // ground types (surface texel B & 15): [block names, density multiplier, tint multiplier (over the biome tint), flowers allowed]
 export const GROUND = [
@@ -607,7 +609,7 @@ export class GrassField {
     const add = (x, y, z, r) => { if (n < 4) P[n++].set(x, y, z, r); };
     const pp = g.player?.pos; if (pp) add(pp.x, pp.y, pp.z, 0.9);
     const cand = [];
-    for (const list of [g.entities?.list, g.creatures?.list, g.animals?.list]) if (list) for (const e of list) { const p = e.pos; if (!p || e.dead) continue; const d = Math.hypot(p.x - cam.x, p.z - cam.z); if (d < 24) cand.push([d, p, e.w || e.r || 0.6]); }
+    for (const list of [g.entities?.list, g.creatures?.list, g.animals?.list]) if (list) for (const e of list) { const p = e.pos; if (!p || e.dead) continue; const d = hypR(p.x - cam.x, p.z - cam.z); if (d < 24) cand.push([d, p, e.w || e.r || 0.6]); }
     cand.sort((a, b) => a[0] - b[0]);
     for (const [, p, r] of cand) { if (n >= 4) break; add(p.x, p.y, p.z, Math.max(0.6, r + 0.3)); }
     this.u.pushN.value = n;
@@ -631,7 +633,7 @@ export class GrassField {
     if (key !== this._key) {
       this._key = key; this.queue = []; this.qi = 0; this._missing = false; this._retryT = 0;
       for (let dz = -rc; dz <= rc; dz++) for (let dx = -rc; dx <= rc; dx++) this.queue.push([pcx + dx, pcz + dz]);
-      this.queue.sort((a, b) => Math.hypot(a[0] - pcx, a[1] - pcz) - Math.hypot(b[0] - pcx, b[1] - pcz));
+      this.queue.sort((a, b) => hypR(a[0] - pcx, a[1] - pcz) - hypR(b[0] - pcx, b[1] - pcz));
       // slots in range that still hold another chunk: cleared now (no grass from far away), scanned below
       let cleared = false;
       for (const [cx, cz] of this.queue) { const sk = this.slotKey(cx, cz), k = cx + ',' + cz; if (this.owner.get(sk) !== k && this.owner.has(sk)) { this.clearSlot(cx, cz); this.owner.delete(sk); cleared = true; } }

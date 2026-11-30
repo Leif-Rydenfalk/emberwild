@@ -391,13 +391,15 @@ export class Structures {
   // 0.8-1.8 s in one frame (tick:folk 1.1 s, villagers.found 1.8 s, relics, the horror's evilAt). With the sites
   // worker live (softOk), a cell or a plan's reach not yet in the cache gives undefined ("not known yet") and nothing
   // is planned; the worker's warm-up (sitescan.js sitewarm) brings both in. The same answer as find() once warm. A
-  // spot that stays cold for SOFT_WAIT ms (a warm-up skipped: cache full, worker gone) is answered by find() itself.
+  // cold spot asks the worker for a small warm-up of its own (onCold, merged even when the cache is past its warm cap); one
+  // that stays cold for SOFT_WAIT ms is answered by find() itself.
   findSoft(dim, x, z) {
     if (!this.softOk || dim !== 0) return this.find(dim, x, z);
     if (!this._st || this._wv === null || !this._sanct) { this.starters(); this.waystone(); this.sanctums(); }   // the one-off lists, never half-made in soft mode
     this._soft = true;
     try { return this.find(dim, x, z); } catch (e) { if (e !== SOFT_COLD) throw e; } finally { this._soft = false; }
     const M = this._softMiss || (this._softMiss = new Map()), k = (x >> 6) * 65536 + (z >> 6), t = performance.now(), t0 = M.get(k);
+    try { this.onCold?.(x, z); } catch { /* the worker warms this spot (sitescan.js; one at a time) */ }
     if (t0 === undefined) { if (M.size > 256) M.clear(); M.set(k, t); this.softMisses = (this.softMisses || 0) + 1; return undefined; }
     if (t - t0 < SOFT_WAIT) return undefined;
     M.delete(k); this.softHard = (this.softHard || 0) + 1;
@@ -1021,7 +1023,7 @@ export function orePotential(seed, x, z) {
   return Math.min(1, f(900, 1) * 0.7 + f(260, 2) * 0.45);
 }
 export const IMPORT_BAND = 48;   // no structure within 48 blocks of an imported world (gen.importDist; plan2d/imported.js)
-const SOFT_COLD = { cold: true }, SOFT_WAIT = 8000;   // findSoft (performance round 5)
+const SOFT_COLD = { cold: true }, SOFT_WAIT = 30000;   // a spot still cold after 30 s (its spot warm-up lost) is planned here   // findSoft (performance round 5)
 const SITE_CACHE = 150000;   // site cells kept (a clear mid-query re-derives cells in another order; keep it rare)
 export const SPACING = 6;   // overlap prevention only (Leif: many structures, seen several at once)
 const SURFACE = ['settlement', 'landmark', 'village', 'castle', 'empire_seat', 'manor', 'vault', 'watchtower', 'ruin', 'tomb', 'jungle_shrine', 'raider_camp', 'empire_outpost', 'citadel', 'hermit_hut', 'snow_dome', 'shipwreck', 'trail_ruin', 'ruined_gate', 'battlefield', 'siege_camp', 'burned_farmstead', 'plague_pit', ...RELIC_KINDS, ...ARCANE_KINDS, 'homestead', 'wayside'];   // relic set pieces are rare: they win over the dense homesteads and wayside places

@@ -75,8 +75,8 @@ function later(g, key, fn) {
 function runSlow(g) { const it = S.slow.entries().next(); if (it.done) return; const [k, fn] = it.value; S.slow.delete(k); try { fn(g); } catch (e) { console.error(e); } }
 
 // ---------- discovery: the seats and outposts near players (deterministic sites of the world plan) ----------
-function seatInfo(g, s, kind) {
-  const p = g.gen.st.planOf(s), E = p.empire;
+function seatInfo(g, s, kind, pre = null) {
+  const E = pre?.empire || g.gen.st.planOf(s).empire;   // pre: the facts from the sites worker (planQueued)
   return { id: s.id, kind, x: s.x, z: s.z, y: E.y ?? s.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: E.posts.slice(0, 24), caged: E.caged || [], r: s.r || 60, alive: [], next: 0, rulerSpawned: false, destroyed: false, built: true };
 }
 function discover(g, px, pz, warmed = false) {
@@ -117,9 +117,9 @@ function discover(g, px, pz, warmed = false) {
 // an occupied castle: an outpost-like holding of the nearest power (its garrison from the plan's post markers,
 // its lieutenant on the keep's throne post); killing the lieutenant frees it (holdingFreed)
 export const HOLD = { cap: 8, capFar: 12, near: 9000 };
-function holding(g, s) {
-  let p = null; try { p = g.gen.st.planOf(s); } catch (e) { p = null; }
-  const O = p?.occupied; if (!O) return null;
+function holding(g, s, pre = null) {
+  let p = null; if (!pre) try { p = g.gen.st.planOf(s); } catch (e) { p = null; }
+  const O = pre ? pre.occupied : p?.occupied; if (!O) return null;
   let emp = null, bd = HOLD.near;
   for (const e of S.sim.E.values()) { if (e.realm || e.fallen) continue; const d = Math.hypot(e.x - s.x, e.z - s.z); if (d < bd) { bd = d; emp = e; } }
   const info = { id: s.id, kind: 'holding', x: s.x, z: s.z, y: O.throne?.[1] ?? s.y, faction: emp?.faction || O.faction || 'unbelled_host', emp: emp?.id ?? null, name: O.name,
@@ -150,12 +150,18 @@ function discoverRealm(g, dim, px, pz) {
   for (const s of list) if (!S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'realm' });
 }
 // planning a seat costs a few ms: one queued site is planned per strategic step (every 20 ticks), never a burst
+// round 5: an overworld seat's, outpost's or holding's plan (a castle: up to ~1 s, the 'empires.plan' idle task) is made in
+// the sites worker first; the queue's head waits for its facts (q.pre), then is placed here as before. A worker that
+// cannot answer (null) or none at all: planned here.
 export function planQueued(g, n = 1) {
   for (let k = 0; k < n && S.queue.length; k++) {
-    const { s, kind, composed, near } = S.queue.shift();
+    const q0 = S.queue[0];
+    if (q0.wait) return;
+    if (q0.pre === undefined && q0.kind !== 'realm' && !S.sites[q0.s.id] && !g.headless && sites.seat(g, q0.s, (rec) => { q0.wait = false; q0.pre = rec && (rec.empire || rec.occupied || q0.kind === 'holding') ? rec : null; })) { q0.wait = true; return; }
+    const { s, kind, composed, near, pre } = S.queue.shift();
     if (S.sites[s.id]) continue;
-    if (kind === 'holding') { holding(g, s); continue; }
-    const info = seatInfo(g, s, kind === 'realm' ? 'seat' : kind); if (composed) { info.composed = true; info.near = !!near; info.site = s; }
+    if (kind === 'holding') { holding(g, s, pre); continue; }
+    const info = seatInfo(g, s, kind === 'realm' ? 'seat' : kind, pre); if (composed) { info.composed = true; info.near = !!near; info.site = s; }
     if (kind === 'realm') {
       info.dim = s.dim; info.site = s;
       const R = REALM_FACTIONS[s.faction];

@@ -302,6 +302,13 @@ export function sitesNear(g, x, y, z, r = 256) {
   }
   return out;
 }
+// sitesNear when every node it reads is already in this thread's cache (the sites worker's warm-up), else undefined: nothing
+// is made here (round 5: villagers' towns below, a cold node 250 ms in one tick of a flight)
+export function sitesNearKnown(g, x, y, z, r = 256) {
+  const C = cacheOf(g);
+  for (let gx = Math.floor((x - r) / CX); gx <= Math.floor((x + r) / CX); gx++) for (let gz = Math.floor((z - r) / CX); gz <= Math.floor((z + r) / CX); gz++) for (let gy = Math.floor((y - CY) / CY); gy <= Math.floor((y + CY) / CY); gy++) if (!C.nodes.has(k3(gx, gy, gz))) return undefined;
+  return sitesNear(g, x, y, z, r);
+}
 // the nodes sitesNear(x, y, z, r) reads, as [key, node | null] (round 4: the sites worker makes them, warmNodes puts them in
 // this thread's cache: a cold node is the generator's ground, caves and structure cells, 272 ms in one villagers tick)
 export function nodesFor(g, x, y, z, r = 256) {

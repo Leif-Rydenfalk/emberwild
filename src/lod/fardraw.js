@@ -9,8 +9,10 @@
 //   over FADE_S and the old one is freed. Nothing ever disappears before its replacement is there.
 import * as THREE from '../../vendor/three.module.js';
 import { farVertex, farFragment } from './farvert.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
-export const FADE_S = 0.6;
+export const FADE_S = 0.25;   // = lod.js FADE_MS / 1000 (the shared fadeS uniform the far materials dither by)
 const SPLIT_Q = 16384;                      // quads per mesh (one uploads per frame slice: ~1.4 MB at 22 B a vertex, ~1-2 ms on the M1)
 const STAGE_Q = 16384;                      // quads uploaded per frame (frame-rate builder 2026-11-29: was 48000, ~6 MB, a 5+ ms frame on the M1)
 let INDEX = null;
@@ -26,8 +28,10 @@ function indexFor(quads) {
 
 function freeArray() { this.array = null; }
 
+// round 12: one shared uniform, so a page can A/B it live (game.lod.fdraw FAR_LEAF.value)
+export const FAR_LEAF = { value: /[?&]farleaf=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 };   // off by default (?farleaf=1): the A/B on debian (r12/g0) showed no clear gain
 export class FarDraw {
-  constructor(lod) { this.lod = lod; this._mats = undefined; this.stage = []; this.fades = []; this.err = null; }
+  constructor(lod) { this.lod = lod; this._mats = undefined; this.stage = []; this.fades = []; this.err = null; this.farLeaf = FAR_LEAF; }
   // { opaque, cutout } x { steady, fade } for structures (hidden under the surface ring too: under = true) and for
   // the ring itself; null when the chunk shader no longer has the lines farvert.js relies on
   mats() {
@@ -40,12 +44,13 @@ export class FarDraw {
         const defines = Object.assign({}, src.defines); if (!this.lod.farTiles) delete defines.LV; delete defines.DEPTHONLY;   // LV kept: tile-encoded faces (farmesh.js), vertex-lit (vSh > 0 skips the volume)
         if (fade) { delete defines.EW_SOLID; defines.FADE = ''; }
         if (under) defines.FAR_UNDER_SURF = '';
+        if (FAR_LEAF.value) defines.FARLEAF = '';   // round 12: ?farleaf=1: leaves drawn as solid crowns in the far pass (world.js FRAG; uniform farLeaf); off: the shader source is unchanged
         // round 10: pxNear 1e9 (alpha 1). The chunk shader writes alpha 0 beyond pxNear (64 blocks: the main pass's pixel-art mask,
         // post.js pxArt); in the far pass alpha 0 marks 'no far content' (lod.js renderFar clears to alpha 0 and the composite
         // keys on it), so every ring patch and far site beyond 64 blocks (all of them) composited as empty over its own depth:
         // the near-white sheets where the ring stood (the sky / haze colour), the white sea stacks, castles lost in the haze.
         // The far pass has its own pixel-art filter (lod.js renderFar).
-        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 } }),
+        const m = new THREE.ShaderMaterial({ uniforms: Object.assign({}, src.uniforms, { lodProj: L.lodProj, farMask: L.mask, farMaskInfo: L.maskInfo, farFade: { value: 0 }, pxNear: { value: 1e9 }, farLeaf: FAR_LEAF }),
           vertexShader: vs, fragmentShader: fs, defines, side: src.side, transparent: src.transparent, depthWrite: src.depthWrite });
         if (src === W.mats.water) {
           // the ring's water (farmesh.js): the same screen copy as the chunk water (World.grabScene, once a frame), its
@@ -72,7 +77,7 @@ export class FarDraw {
     const M = this.mats(); if (!M || !parts) return [];
     const set = M[kind], out = [];
     const cx = (bounds.x0 + bounds.x1) / 2 - ox, cz = (bounds.z0 + bounds.z1) / 2 - oz, cy = (bounds.y0 + bounds.y1) / 2;
-    const r = Math.hypot(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, bounds.z1 - bounds.z0) / 2 + 4;
+    const r = hypR(bounds.x1 - bounds.x0, bounds.y1 - bounds.y0, bounds.z1 - bounds.z0) / 2 + 4;
     for (const k of ['opaque', 'cutout', 'water']) {
       const p = parts[k]; if (!p || !p.v) continue;
       const quads = p.v / 4;

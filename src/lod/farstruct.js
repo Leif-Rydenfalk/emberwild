@@ -10,6 +10,8 @@
 // cross-fades the old mesh into the new one. Their coarse boxes (src/lod.js fillStructs) are skipped once the mesh
 // is up. Desktop only (phones keep the boxes); `?nofarstruct` turns it off.
 import { FarDraw } from './fardraw.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 export const FAR_R = 3072;                 // blocks: sites preloaded and shown out to here (a block is ~0.2 px there)
 const MAX_QUADS = 1500000;                 // over all shown far structures (~3 M triangles; with levels ~0.3 M is usual)
@@ -32,12 +34,12 @@ export class FarStructs {
   want(px, pz, fx, fz, worker, epoch) {
     if (!this.enabled || !worker) return;
     const w = this.lastWant;
-    if (w && Math.hypot(px - w.x, pz - w.z) < 96 && fx * w.fx + fz * w.fz > 0.7) return;
+    if (w && hypR(px - w.x, pz - w.z) < 96 && fx * w.fx + fz * w.fz > 0.7) return;
     this.lastWant = { x: px, z: pz, fx, fz };
     worker.postMessage({ t: 'sites', epoch, want: { x: px, z: pz, r: FAR_R, fx, fz } });
     // out of range: dropped (the worker sends them again when they come back into range on a later want)
     const gone = [];
-    for (const s of [...this.sites.values()]) if (Math.hypot((s.x0 + s.x1) / 2 - px, (s.z0 + s.z1) / 2 - pz) > FAR_R * 1.3) { this.drop(s); this.addTops(s, 0); s.tops = null; this.sites.delete(s.key); gone.push(s.key); this.lod.structDirty = true; }
+    for (const s of [...this.sites.values()]) if (hypR((s.x0 + s.x1) / 2 - px, (s.z0 + s.z1) / 2 - pz) > FAR_R * 1.3) { this.drop(s); this.addTops(s, 0); s.tops = null; this.sites.delete(s.key); gone.push(s.key); this.lod.structDirty = true; }
     if (gone.length) worker.postMessage({ t: 'sitedrop', epoch, keys: gone });
   }
   // a site's mesh at a level arrived: upload it, then cross-fade it with the level it replaces

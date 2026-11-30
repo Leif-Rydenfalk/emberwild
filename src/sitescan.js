@@ -72,14 +72,16 @@ export class SiteScan {
   }
   // warm the main thread's site cache round (x, z) from the worker (sitesworker.js warm): entries this thread lacks are
   // added; a site object this thread already has is reused, so raw candidate and spaced cell stay one object
-  warm(game, x, z, r = WARM_R) {
-    if (this.warmBusy || !this.start()) return false;
+  // spot: a small box round one cold structureAtSoft (round 5), its own one-at-a-time slot, merged even past WARM_CAP
+  warm(game, x, z, r = WARM_R, spot = false) {
+    const busy = spot ? 'spotBusy' : 'warmBusy';
+    if (this[busy] || !this.start()) return false;
     const st = game.gen?.st; if (!st?.sites) return false;
-    const id = this.seq++; this.warmBusy = true;
+    const id = this.seq++; this[busy] = true;
     this.wait.set(id, (list, entries, rec, reach) => {
-      this.warmBusy = false; if (!entries || game.gen?.st !== st) return;
+      this[busy] = false; if (!entries || game.gen?.st !== st) return;
       if (reach?.length) { const RC = st._reachC || (st._reachC = new Map()); for (const [k, r] of reach) if (!RC.has(k)) RC.set(k, r); if (RC.size > 60000) for (const k of [...RC.keys()].slice(0, RC.size - 60000)) RC.delete(k); this.stats.reach = (this.stats.reach || 0) + reach.length; }   // the worker measured these structures' reach (round 4)
-      const M = st.sites; if (M.size > WARM_CAP) return;
+      const M = st.sites; if (M.size > WARM_CAP && !spot) return;
       const same = new Map();
       for (const [k, v] of entries) { const mine = M.get(k); if (v && mine) same.set(v, mine); }
       let n = 0;
@@ -150,6 +152,17 @@ export class SiteScan {
     catch { this.wait.delete(id); this.nodesBusy = false; return false; }
     return true;
   }
+  // an empire seat's, outpost's or occupied castle's plan facts (sitesworker.js seat): done({ empire, occupied } | null);
+  // false without a worker (the caller plans it here, as before)
+  seat(game, site, done) {
+    if (!this.start()) return false;
+    const id = this.seq++; this.stats.seats = (this.stats.seats || 0) + 1;
+    this.wait.set(id, (list, entries, rec) => { try { done(rec || null); } catch (e) { console.error('sitescan seat', e); } });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, seat: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, site: plainSite(site) }); }
+    catch { this.wait.delete(id); return false; }
+    return true;
+  }
   // the structure kinds of a chunk's columns (sitesworker.js kinds): done(Array(256) | null); false without a worker
   kinds(game, cx, cz, done) {
     if (!this.start()) return false;
@@ -186,7 +199,7 @@ let warmAt = null, nodesAt = null;
 export const siteWarm = system({
   name: 'sitewarm',
   tick(g) {
-    if (g.gen?.st && typeof window !== 'undefined') g.gen.st.softOk = !!sites.w && !sites.dead;   // structureAtSoft waits for this worker's warm-up (round 5)
+    if (g.gen?.st && typeof window !== 'undefined') { const st = g.gen.st; st.softOk = !!sites.w && !sites.dead; if (!st.onCold) st.onCold = (x, z) => sites.warm(g, x, z, 24, true); }   // structureAtSoft waits for this worker's warm-up (round 5)
     const p = g.player?.pos; if (!p || (g.world?.dim | 0) !== 0 || (g.ticks | 0) % 10 !== 0 || typeof window === 'undefined') return;
     const v = g.player.vel || { x: 0, z: 0 }, x = p.x + (v.x || 0) * 60, z = p.z + (v.z || 0) * 60;   // vel is blocks per tick
     if (!(nodesAt && nodesAt.g === g && Math.hypot(x - nodesAt.x, z - nodesAt.z) < WARM_MOVE && Math.abs(p.y - nodesAt.y) < 32) && sites.nodes(g, x, p.y, z)) nodesAt = { g, x, z, y: p.y };   // (round 4)

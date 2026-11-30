@@ -19,6 +19,8 @@
 // view direction). Water parts stay geometry (their screen-copy refraction belongs to the live frame).
 // ?imp=0: off (every site as geometry, as before).
 import * as THREE from '../../vendor/three.module.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 export const IMP_IN = 380, IMP_OUT = 420;   // blocks to the site's box: impostor beyond IMP_OUT, geometry again inside IMP_IN
 const SS = 2;                               // bake samples per screen pixel per axis (2 x 2, averaged by the resolve); the far pass's image filter then averages 2 x 2 of those: 4 x 4 real samples per big pixel (Leif: "render many pixels as one pixel, simulating bigger anti-aliasing")
@@ -140,14 +142,14 @@ export class Impostors {
       let im = this.map.get(s.key);
       const y0 = s.y0 ?? 0, y1 = s.y1 ?? 320;
       const dx = Math.max(s.x0 - P.x, 0, P.x - s.x1 - 1), dy = Math.max(y0 - P.y, 0, P.y - y1 - 1), dz = Math.max(s.z0 - P.z, 0, P.z - s.z1 - 1);
-      const d = Math.hypot(dx, dy, dz);
+      const d = hypR(dx, dy, dz);
       if (!im) { if (d < this.outD) continue; im = { site: s, on: false, tex: null, quad: null, eye: new THREE.Vector3(), sig: null, meshes: null, t: 0, pxS: 0 }; this.map.set(s.key, im); }
       im.site = s;
       const want = im.on ? d > this.inD : d > this.outD;
       // what a bake of the current state would fix
       if (want) {
         const cx = (s.x0 + s.x1 + 1) / 2, cy = (y0 + y1 + 1) / 2, cz = (s.z0 + s.z1 + 1) / 2;
-        const R = Math.hypot(s.x1 + 1 - s.x0, y1 + 1 - y0, s.z1 + 1 - s.z0) / 2, dc = Math.max(1, Math.hypot(cx - P.x, cy - P.y, cz - P.z));
+        const R = hypR(s.x1 + 1 - s.x0, y1 + 1 - y0, s.z1 + 1 - s.z0) / 2, dc = Math.max(1, hypR(cx - P.x, cy - P.y, cz - P.z));
         let pri = 0;
         if (!im.tex) pri = 1e6 - dc;
         else if (im.meshes !== s.meshes) pri = 1e5 - dc;

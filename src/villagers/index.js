@@ -35,7 +35,7 @@ import { planVillage } from '../structgen/village.js';
 import { PLANNERS } from '../structgen/index.js';
 import { townPieceCells } from './townpiece.js';
 import { townRecordOf } from '../structures.js';
-import { sitesNear as underSitesNear, siteRecord as underRecord, topNode, edgesOf, CX as UCX } from '../plan3d/index.js';
+import { sitesNear as underSitesNear, sitesNearKnown as underSitesKnown, siteRecord as underRecord, topNode, edgesOf, CX as UCX } from '../plan3d/index.js';
 import { sites } from '../sitescan.js';
 import { MOB_ALIAS } from '../systems/parity/populate.js';
 // the structures builder's pet markers ({ t: 'spawn', mob: 'cat' | 'dog', pet }) are spawned by parity/populate.js: our names
@@ -774,10 +774,15 @@ function homestead(g, p) {
 // towns below (src/plan3d): their records carry a town in the same format (holds, fungus villages, lake docks)
 // the site's record is its whole plan (100-350 ms cold): it comes from the sites worker (src/sitescan.js under), asked once
 // per site and kept here; without a worker it is planned here as before (performance round 4: villagers.under+home 212 ms)
-const UNDER_REC = new Map();   // seed:site id -> record | 'wait' | null (no town)
+const UNDER_REC = new Map(), UNDER_COLD = { k: null, t: 0 };   // seed:site id -> record | 'wait' | null (no town)
 function underTowns(g, p) {
   if (!g.gen?.col || !underSitesNear) return;
-  let list = []; try { list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); } catch (e) { return; }
+  let list = []; try {
+    // with the sites worker warming the nodes (sitescan.js sitewarm), only known nodes are read; a spot cold for 8 s is made here
+    const soft = g.gen.st?.softOk && underSitesKnown, k = Math.floor(p.pos.x / 64) + ',' + Math.floor(p.pos.y / 64) + ',' + Math.floor(p.pos.z / 64);
+    list = soft ? underSitesKnown(g.gen, p.pos.x, p.pos.y, p.pos.z, 96) : underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96);
+    if (list === undefined) { if (UNDER_COLD.k !== k) { UNDER_COLD.k = k; UNDER_COLD.t = performance.now(); return; } if (performance.now() - UNDER_COLD.t < 8000) return; list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); }
+  } catch (e) { return; }
   for (const n of list) {
     if (S.settlements['under:' + n.id]?.vx?.econ || Math.abs(n.y - p.pos.y) > 64) continue;
     const k = (g.gen.seed ?? 0) + ':' + n.id; let rec = UNDER_REC.get(k);

@@ -18,6 +18,8 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS, BY_NAME } from './blocks.js';
 import { TONE_GLSL } from './sky.js';
 import { vegSpec, vegBlades, vegInstance, BLADE_STRIDE, I_SWAY, I_STIFF, I_PHASE, I_WATER } from './flora/vegparams.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 // a plant drawn as blades (its crossed planes fade out near the camera): any block with a VEGF species,
 // including the draw-nothing top halves of two-block plants
@@ -288,7 +290,7 @@ export class Grass {
     if (key !== this._key) {
       this._key = key; this.queue = [];
       for (let dz = -rc; dz <= rc; dz++) for (let dx = -rc; dx <= rc; dx++) this.queue.push([pcx + dx, pcz + dz]);
-      this.queue.sort((a, b) => Math.hypot(a[0] - pcx, a[1] - pcz) - Math.hypot(b[0] - pcx, b[1] - pcz));
+      this.queue.sort((a, b) => hypR(a[0] - pcx, a[1] - pcz) - hypR(b[0] - pcx, b[1] - pcz));
       for (const k of [...this.cols.keys()]) { const [x, z] = k.split(',').map(Number); if (Math.abs(x - pcx) > rc || Math.abs(z - pcz) > rc) { this.cols.delete(k); this.dirty = true; } }
       this.qi = 0;
     }

@@ -279,7 +279,7 @@ export class Audio {
   liveNodes() { if (this.ctx) this.prune(this.ctx.currentTime); return this.total(); }
 
   // ---------------------------------------------------------------- space
-  dist(p) { const L = this.L; return Math.hypot(p.x - L.x, p.y - L.y, p.z - L.z); }
+  dist(p) { const L = this.L, dx = p.x - L.x, dy = p.y - L.y, dz = p.z - L.z; return Math.sqrt(dx * dx + dy * dy + dz * dz); }   // (not Math.hypot: it allocates on every call in V8; round 5)
   att(p, maxD = 32, d = this.dist(p)) { return (1 / Math.sqrt(1 + d * d / 36)) * (1 - Math.pow(Math.min(1, d / maxD), 3)); }
   setupPanner(p) { p.panningModel = 'equalpower'; p.distanceModel = 'linear'; p.refDistance = 1; p.maxDistance = 10000; p.rolloffFactor = 0; }
   setPos(p, pos, tc) {

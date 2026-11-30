@@ -62,7 +62,7 @@ export class Horror {
     let near = 99, unseenN = 0;
     if (base > 0) for (const m of game.entities?.list || []) {
       if (m.dead || !m.pos || !m.def?.hostile) continue;
-      const d = Math.hypot(m.pos.x - p.pos.x, m.pos.y - p.pos.y, m.pos.z - p.pos.z); if (d > 18) continue;
+      const hx = m.pos.x - p.pos.x, hy = m.pos.y - p.pos.y, hz = m.pos.z - p.pos.z, d = Math.sqrt(hx * hx + hy * hy + hz * hz); if (d > 18) continue;
       if (this.unseen(game, m.pos) || e.dark) { unseenN++; if (d < near) near = d; }
     }
     lap('hunt'); const target = base * (0.5 + 0.5 * clamp(1 - near / 18)) * (unseenN ? 1 : 0.75);   // the place alone carries dread (evil, the deep water); unseen hunters take it to the full

@@ -34,6 +34,15 @@ self.onmessage = (e) => {
       self.postMessage({ id: m.id, sites: null, rec, err: null });
       return;
     }
+    if (m.seat) {         // an empire seat's / outpost's / occupied castle's plan facts (empires seatInfo, holding; round 5:
+      // planned here, it was a 600 ms 'empires.plan' idle task): the site as plain data is planned exactly as there
+      let p = null; try { p = gen.st.planOf(m.site); } catch { p = null; }
+      const E = p?.empire, O = p?.occupied;
+      const rec = { empire: E ? JSON.parse(JSON.stringify({ y: E.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: (E.posts || []).slice(0, 24), caged: E.caged || [] })) : null,
+        occupied: O ? JSON.parse(JSON.stringify({ throne: O.throne, faction: O.faction, name: O.name, posts: (O.posts || []).slice(0, 24), danger: O.danger })) : null };
+      self.postMessage({ id: m.id, sites: null, rec, err: null });
+      return;
+    }
     if (m.kinds) {        // the structure kind at each of a chunk's 256 columns (populate.js spot context; round 4)
       const out = new Array(256), x0 = m.cx * 16, z0 = m.cz * 16;
       for (let i = 0; i < 256; i++) { const st = gen.structureAt(0, x0 + (i & 15), z0 + (i >> 4)); out[i] = st ? (typeof st === 'string' ? st : st.kind || st.type) : null; }

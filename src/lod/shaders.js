@@ -17,7 +17,7 @@ uniform float phLayer;                    // lod.js PH: the placeholder layer
 flat varying float vDF;                   // dither: >= 0 show where hash < vDF; < 0 show where hash >= -vDF
 varying float vEmi;                       // emissive ground (texel flags >> 1: its light level / 15)
 float glowOf(vec4 t) { return t.g > 0.0 ? 0.0 : floor(t.a * 0.5) / 15.0; }
-float fadeOf(float t) { if (t == 0.0) return 1.0; float f = clamp((lodTime - abs(t)) / 0.5, 0.0, 1.0); return t > 0.0 ? f : -f; }
+float fadeOf(float t) { if (t == 0.0) return 1.0; float f = clamp((lodTime - abs(t)) / 0.25, 0.0, 1.0); return t > 0.0 ? f : -f; }   // = lod.js FADE_S
 uniform highp sampler2DArray hmap;
 uniform highp sampler2D mask;
 uniform vec3 maskInfo;                    // chunk origin x, z, size
@@ -74,7 +74,9 @@ bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chu
 // one sea all the way out. ?ringwater=1: the ring carries its water again
 uniform float ringWater;
 bool ringAt(vec2 xz, vec4 t) { return surfAt(xz) > 0.999 && (ringWater > 0.5 || !(t.g > 0.0)); }
-const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
+// round 12: ICE was (0.72, 0.84, 0.98), a near-white that read as flat white lakes in snowy land; the chunks' ice (debian,
+// r12/g0 i3-ice-near) shows a saturated blue (sRGB ~60, 140, 240), so the far ice is a blue a little greyer than the shallows
+const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.32, 0.56, 0.9);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
   if (t.g > 0.0) {
@@ -118,10 +120,8 @@ flat varying vec4 vTl;                                // round 10 (COLRAY): the 
 uniform float colRay;                                 // 1: beyond ~300 blocks the fragment marches the real block columns (BOX_FRAG COLRAY)
 ${COMMON}
 const int NM = NC / STRIDE;                           // columns per tile edge in this mesh
-// round 12: water tops sit 1/8 under the block top, as the chunk mesher draws a water block under air (core mesh.rs 0.875):
-// the LOD sea at the full block top stood 1/8 over the chunks' sea and its edge round the loaded area read as a pale rim
-float topOf(vec4 t) { return t.g > 0.0 ? t.g - 0.125 : floor(t.r); }
-float smoothTop(vec4 t) { return t.g > 0.0 ? t.g - 0.125 : t.r - 0.5; }   // unfloored ground (same mean as the block tops)
+float topOf(vec4 t) { return t.g > 0.0 ? t.g : floor(t.r); }
+float smoothTop(vec4 t) { return t.g > 0.0 ? t.g : t.r - 0.5; }   // unfloored ground (same mean as the block tops)
 vec4 cellM(int i, int j) { return cellAt(clamp(i * STRIDE, -1, NC + 1), clamp(j * STRIDE, -1, NC + 1)); }
 int strideOf(float cell) { return cell >= FAR_CELL ? 2 : 1; }   // = lod.js FAR_STRIDE_CELL (the FAR_CELL define)
 // mean top of the G x G group of this mesh's columns that one parent column covers
@@ -224,7 +224,7 @@ void main() {
   int i = int(position.x + 0.5) - 1, j = int(position.y + 0.5) - 1;
   float s = abs(tile.z);
   vec4 t = cellAt(i, j);
-  float y = max(t.r, t.g - 0.125);   // round 12: the water top 1/8 under the block top (= chunk water)
+  float y = max(t.r, t.g);
   vec2 xz = tile.xy + (vec2(i, j) + (tile.w < 0.0 ? 0.5 : 0.0)) * s;
   // geomorph: odd vertices slide onto the parent tile's surface as the camera nears the distance where the
   // parent takes over (lod.js SPLIT), so level switches do not pop
@@ -425,7 +425,7 @@ void main() {
       if (k >= maxK) break;
       if (c.x < -1 || c.y < -1 || c.x > NCR / STRIDE || c.y > NCR / STRIDE) break;
       vec4 T = texelFetch(hmap, ivec3(clamp(c.x * STRIDE, -1, NCR + 1) + 1, clamp(c.y * STRIDE, -1, NCR + 1) + 1, lay), 0);
-      float top = T.g > 0.0 ? T.g - 0.125 : floor(T.r);
+      float top = T.g > 0.0 ? T.g : floor(T.r);
       if (Pq.y <= top + 1e-3) {                                   // entered this column below its top: its side; first: on its top, or the facet itself (the cube band)
         if (k > 0) { colHit = true; colN = lastAx == 0 ? vec3(-float(st.x), 0.0, 0.0) : vec3(0.0, 0.0, -float(st.y)); }
         else if (Pq.y > top - 0.02) { colHit = true; colN = vec3(0.0, 1.0, 0.0); }
@@ -533,7 +533,7 @@ uniform float pxScale;
 uniform highp sampler2DArray hmap;
 // = COMMON colOf (land: the packed top colour; water: its depth colour; ice)
 vec3 colR(vec4 t) {
-  if (t.g > 0.0) { if (mod(t.a, 2.0) >= 1.0) return vec3(0.72, 0.84, 0.98); return mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp((t.g - t.r) / 20.0, 0.0, 1.0)); }
+  if (t.g > 0.0) { if (mod(t.a, 2.0) >= 1.0) return vec3(0.32, 0.56, 0.9); /* = ICE (round 12) */ return mix(vec3(0.26, 0.6, 0.96), vec3(0.13, 0.36, 0.86), clamp((t.g - t.r) / 20.0, 0.0, 1.0)); }
   float p = t.b, r = floor(p / 65536.0), g = floor((p - r * 65536.0) / 256.0); return vec3(r, g, p - r * 65536.0 - g * 256.0) / 255.0;
 }
 `;
@@ -646,7 +646,7 @@ void main() {
   vec3 fc = fogColor + sunCol * pow(max(dot(vd, sunDir), 0.0), 6.0) * 0.35 * clamp(dot(fogColor, vec3(0.299, 0.587, 0.114)) * 1.6, 0.0, 1.0);
   vSky = mix(fc, skyAt(vd), fogSky) + keyRad * pow(max(dot(vd, keyDir), 0.0), 10.0) * 0.5 * hf * scatterK;
   vDist = d; vCol = col.rgb; vSkyL = col.a; vEmi = inf.y / 15.0; vDepth = inf.z / 255.0; vNrm = float(nrm); vKind = float(kind);
-  float fd = tfade == 0.0 ? 1.0 : clamp((lodTime - abs(tfade)) / 0.5, 0.0, 1.0); vDF = tfade >= 0.0 ? fd : -fd;
+  float fd = tfade == 0.0 ? 1.0 : clamp((lodTime - abs(tfade)) / 0.25, 0.0, 1.0); vDF = tfade >= 0.0 ? fd : -fd;
   gl_Position = hide ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * viewMatrix * vec4(w, 1.0);
 }`;
 const SEC_FRAG_BODY = `

@@ -13,7 +13,7 @@ import { hash3 } from '../noise.js';
 import { Rand } from '../structgen/core.js';
 import { storyFor } from '../structgen/story.js';
 import { system } from '../registry.js';
-import { siteAt, sitePlan, sitesNear, siteRecord, ambienceAt } from './index.js';
+import { siteAt, sitePlan, sitesNear, sitesNearKnown, siteRecord, ambienceAt } from './index.js';
 import { sites } from '../sitescan.js';   // the site's record planned in the sites worker (performance round 3)
 
 // ---------- loot ----------
@@ -120,7 +120,7 @@ function raidTick(g) {
   }
 }
 // ambienceAt with the site's sounds from the sites worker (its plan is not made here): null until they are back
-const SOUNDS = new Map();
+const SOUNDS = new Map(), COLD = { k: null, t: 0 };
 function underAmbience(g, x, y, z) {
   const n = siteAt(g.gen, x, y, z); if (!n || n.kind === 'junction') return null;
   const k = g.gen.seed + ':' + n.id; let s = SOUNDS.get(k);
@@ -139,7 +139,11 @@ system({
   tick(g) {
     if (!g.gen?.col || g.world?.dim !== 0 || g.ticks % 40 !== 17) return;
     const p = g.player?.pos; if (!p) return;
-    for (const n of sitesNear(g.gen, p.x, p.y, p.z, 72)) {
+    // with the sites worker warming the nodes round the player, only known nodes (round 5: a cold node was 170 ms here in
+    // flight); a spot cold for 8 s is made here as before
+    let near = g.gen.st?.softOk ? sitesNearKnown(g.gen, p.x, p.y, p.z, 72) : sitesNear(g.gen, p.x, p.y, p.z, 72);
+    if (near === undefined) { const ck = Math.floor(p.x / 64) + ',' + Math.floor(p.y / 64) + ',' + Math.floor(p.z / 64); if (COLD.k !== ck) { COLD.k = ck; COLD.t = performance.now(); } near = performance.now() - COLD.t > 8000 ? sitesNear(g.gen, p.x, p.y, p.z, 72) : []; }
+    for (const n of near) {
       const k = g.gen.seed + ':' + n.id, kept = g.meta ? (g.meta.underDone ||= {}) : null; if (DONE.has(k) || kept?.[n.id] || Math.abs(n.y - p.y) > 40 || Math.hypot(n.x - p.x, n.z - p.z) > Math.max(n.rx, n.rz) + 24) continue;
       if (g.world.loadedAt && !g.world.loadedAt(n.x, n.z, n.y)) continue;
       DONE.add(k); if (kept) kept[n.id] = 1;   // once per world (saved with the world's meta)

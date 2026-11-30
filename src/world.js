@@ -108,6 +108,9 @@ uniform vec3 skyLight, torchLight, fogColor, ambient, heldLightColor;
 uniform float bright;   // 0 'Moody' .. 1 'Bright' (settings.brightness): lifts dark levels, raises the cave floor
 uniform float softLight;   // 1 = soft faint-light pools + cave floor (default), 0 = the previous hard curve (A/B)
 uniform float fadeS;   // chunk dither-in time (s), lod.js FADE_MS
+#ifdef FARLEAF
+uniform float farLeaf;   // round 12: far-pass leaves as solid crowns (lod/fardraw.js), 0 = cutout as near (default; ?farleaf=1 on)
+#endif
 varying float vBorn;
 uniform vec4 heldLight;   // xyz = world position, w = radius in blocks (0 = off): a torch in hand, live, no remesh
 uniform vec3 sunDir, fogSun;   // fogSun: the sky's sun colour, for the warm haze toward the sun in the fog
@@ -429,6 +432,10 @@ void main() {
   // glass behind water is hidden and glass in front blends over it: no order-dependent artefacts between the two
 #ifdef WATERONLY
   if (!(an > 1.5 && an < 2.5)) discard;
+  // round 12: a water wall seen from inside the water from above it (the mesher closes the water against columns not loaded
+  // yet: a pale line round the edge of the loaded sea, over the LOD sea's hand-over) is never visible from above: under water
+  // (uw) the walls stay
+  if (!gl_FrontFacing && abs(gN.y) < 0.3 && uw < 0.01 && cameraPosition.y > vWorld.y) discard;
 #endif
 #ifdef NOWATER
   if (an > 1.5 && an < 2.5) discard;
@@ -630,6 +637,12 @@ void main() {
   // The opaque material (define EW_SOLID; never OPAQUE: three.js itself defines OPAQUE for every non-transparent material, which compiled the cutout material without its discard: the black foliage bug) compiles with no discard at all: its faces (cubes, solid boxes, lava) never have
   // alpha below 1, and a shader that can discard disables early hidden-surface removal on tile GPUs (Apple M1), so every
   // overdrawn layer ran this whole shader. Columns dithering in use the FADE twin (opaqueFade) for FADE_MS, then swap back.
+#if defined(FARLEAF) && defined(LV)
+  // round 12: leaves in the far pass (ring patches, far sites: lod/fardraw.js) as solid crowns. Their texture holes (a texel per
+  // ~0.1-0.5 far pixel there) left a patch's tree crowns see-through after the far pass's area filter: trees that read as
+  // half-faded ghosts until the chunks came. A hole takes a dark inner-leaf tone (tinted and lit as the leaf).
+  if (farLeaf > 0.5 && tiled && (flags & 8) != 0 && t.a < 0.5) t = vec4(0.16, 0.2, 0.1, 1.0);
+#endif
   if (t.a < 0.08) discard;
 #ifdef LV
   // swaying cross plants the particle plant field (grassfield.js) draws in this column are not drawn here (foliage
@@ -1154,6 +1167,8 @@ const OVERLAY_BASE = { grass_side: 'dirt' };
 // backup encoding lives in src/backupcodec.js (shared with src/backupworker.js)
 export { encodeBackup, decodeBackup } from './backupcodec.js';
 import { encodeBackup } from './backupcodec.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3(), _v3 = new THREE.Vector3();
 // a chunk mesh's material: a plain material, or a one-element array while the cull hides some of its sections (three draws
 // geometry.groups only for a material array)
@@ -1894,7 +1909,7 @@ export class World {
         const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
         const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], ax = axisOf(n);
         const cen = [0, 1, 2].map(i => (a[i] + b[i] + c[i] + d[i]) / 4);
-        const nl = Math.hypot(n[0], n[1], n[2]) || 1;
+        const nl = hypR(n[0], n[1], n[2]) || 1;
         if (Math.max(Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])) / nl < 0.9) {
           // plant crosses (diagonal) and sloped liquid tops: the quad's own cell
           const raw = this.getRaw(Math.floor(cen[0]), Math.floor(cen[1] - (n[1] / nl > 0.5 ? 0.25 : 0)), Math.floor(cen[2]));
@@ -2688,9 +2703,9 @@ export class World {
     // and put what the camera sees first
     // vel is blocks per tick (20 ticks/s). Look further ahead the faster you go: walking ~1.5 s, sprinting ~2 s, flying
     // and elytra up to 4 s (capped at the ring), so the columns you are heading into are queued before you see them
-    const v = this.game.player?.vel, sp = v ? Math.hypot(v.x, v.z) * 20 : 0, la = Math.min(4, 2 + sp / 12) * 20;
+    const v = this.game.player?.vel, sp = v ? hypR(v.x, v.z) * 20 : 0, la = Math.min(4, 2 + sp / 12) * 20;
     let ax = v ? (px + v.x * la) / CW - pcx : 0, az = v ? (pz + v.z * la) / CW - pcz : 0;
-    { const al = Math.hypot(ax, az), lim = Math.max(1, rd - 1); if (al > lim) { ax *= lim / al; az *= lim / al; } }
+    { const al = hypR(ax, az), lim = Math.max(1, rd - 1); if (al > lim) { ax *= lim / al; az *= lim / al; } }
     this._speed = sp; this._mv = sp > 0.5 ? [v.x * 20 / sp, v.z * 20 / sp] : null;
     // the path ahead (pathPrio) once moving faster than a stroll; its vertical end too (falling, climbing, flying up)
     this._path = sp > 1 && ax * ax + az * az > 0.25 ? { ax, az, l2: ax * ax + az * az } : null;
@@ -2827,7 +2842,7 @@ export class World {
     // a pregen column blocked its worker just as the next real job came (walk bench: nothing ready ahead 29 % with it,
     // 1 % without, 3 of 3 A/B pairs). Turn on once worldgen plans regions once and shared (agent-e8).
     if (!/[?&]pregen=1/.test(globalThis.location?.search || '') || this.game.player?.frozen || this.stats.inflight > Math.max(1, this.workers.length >> 1)) return;
-    const mv = this._speed > 1 && this._mv ? this._mv : [fx, fz], ml = Math.hypot(mv[0], mv[1]); if (!ml) return;
+    const mv = this._speed > 1 && this._mv ? this._mv : [fx, fz], ml = hypR(mv[0], mv[1]); if (!ml) return;
     const hx = mv[0] / ml, hz = mv[1] / ml, rd = this.rd, want = [];
     const key = pcx + ',' + pcz + ',' + Math.round(Math.atan2(hx, hz) * 4); if (key === this._pgKey) return; this._pgKey = key;
     for (let d = rd + 1; d <= rd + 5; d++) for (let l = -3; l <= 3; l++) {   // the line of travel, not the whole front

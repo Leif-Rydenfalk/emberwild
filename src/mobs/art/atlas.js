@@ -13,6 +13,7 @@ function make() {
   gg.fillStyle = '#000'; gg.fillRect(0, 0, SIZE, SIZE);
   const tex = new THREE.CanvasTexture(canvas), glowTex = new THREE.CanvasTexture(glow);
   for (const t of [tex, glowTex]) { t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.colorSpace = THREE.SRGBColorSpace; }
+  tex.userData.sub = SUBT;   // round 12: partial-upload counters, readable from any atlas-skinned material (map.userData.sub)
   return { canvas, glow, g, gg, tex, glowTex, x: 0, y: 0, rowH: 0, used: 0, full: false, rects: 0 };
 }
 export function atlas() { return (A ||= make()); }

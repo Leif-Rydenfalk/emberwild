@@ -299,7 +299,7 @@ export class Entities {
       e.prev.copy(e.pos);
       if (e.dead) { if (++e.dead > 20) this.remove(e); continue; }
       if (e.hurt > 0) e.hurt--;
-      const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.hypot(dx, dy, dz);
+      const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.sqrt(dx * dx + dy * dy + dz * dz);   // (not Math.hypot: it allocates per call in V8; round 5)
       // classic despawn: at once beyond 128; past 32 a 1 in 800 chance a tick once idle 30 s (monsters; not named, tamed, leashed, ridden)
       if (!e.def.boss && !e.persist && !e.tamed && !e.leash && !e.tag && !e.rider && (dist > 128 || (def0(e).hostile && dist > 32 && (e.idle = (e.idle || 0) + 1) > 600 && Math.random() < 1 / 800))) { e.onDespawn?.(e); this.remove(e); continue; }   // onDespawn: chunk animals are kept with their chunk (parity populate.js)
       if (dist <= 32) e.idle = 0;
@@ -367,7 +367,7 @@ export class Entities {
       else if (AI[def.ai]) { const r = AI[def.ai](this, e, { dx, dy, dz, dist, target, game: g, face }); if (r) { mx = r.mx ?? mx; mz = r.mz ?? mz; if (r.jump) e.wantUp = 2; } }
       const tMv = performance.now(); TB['ent.think'] = (TB['ent.think'] || 0) + tMv - tAi; thinkMs += tMv - tAi;
       e.yaw = turnToward(e, yaw0, e.yaw);
-      const l = Math.hypot(mx, mz);
+      const l = Math.sqrt(mx * mx + mz * mz);
       if (!def.fly && def.ai !== 'hopper') {
         if (l > 0.01) {
           const sp = def.speed * (ai.spd || (ai.flee ? 1.6 : 1)) * e.fx.speedMul() * (e.bold || 1) * (e.ind?.speed || 1);   // ai.spd: the brain's pace (walk 1, chase 1.2, panic 1.25..)   // e.bold: a dark place emboldens (src/magic/aura.js)
@@ -402,7 +402,7 @@ export class Entities {
         if (r.onGround && e.vel.y < 0) e.vel.y = 0;
       }
       e.onGround = r.onGround;
-      e.walk0 = e.walk; e.walk += Math.hypot(e.pos.x - e.prev.x, e.pos.z - e.prev.z);   // walk0: the animator interpolates the stride between ticks
+      e.walk0 = e.walk; { const wx = e.pos.x - e.prev.x, wz = e.pos.z - e.prev.z; e.walk += Math.sqrt(wx * wx + wz * wz); }   // walk0: the animator interpolates the stride between ticks
       e.inW = inW; e.climb = def.climbs && (r.hitX || r.hitZ) && !r.onGround ? 4 : Math.max(0, (e.climb || 0) - 1);
       if (fluidOf(BLOCKS[w.get(e.pos.x, e.pos.y + 0.3, e.pos.z)]) === 'lava' && !def.fireproof && !e.fx.level('fire_ward')) { this.damage(e, 4, null, 0); e.burn = 100; }
       { const d = performance.now() - tMv; TB['ent.move'] = (TB['ent.move'] || 0) + d; moveMs += d; }
@@ -625,7 +625,7 @@ export class Entities {
         if (e.def.fly && !e.def.boss) e.mesh.position.y += Math.sin(time * 3 + e.id) * 0.06;
         if (m.body && (e.type === 'magma_blob' || m.sp?.blob)) m.body.scale.y = e.onGround ? 0.85 : 1.15;
       } else {
-        const sw = Math.sin(e.walk * 2.2) * Math.min(1, Math.hypot(e.vel.x, e.vel.z) * 12);
+        const sw = Math.sin(e.walk * 2.2) * Math.min(1, Math.sqrt(e.vel.x * e.vel.x + e.vel.z * e.vel.z) * 12);
         m.legs.forEach((l, i) => (l.rotation.x = (i % 2 ? sw : -sw) * 0.9 * (m.legs.length === 4 && i >= 2 ? -1 : 1)));
         m.arms.forEach((a, i) => (a.rotation.x = e.type === 'mirewalker' ? -Math.PI / 2 + Math.sin(time * 3 + i) * 0.08 : (i ? -sw : sw) * 0.6));
         if (e.attackAnim > 0) { e.attackAnim--; m.arms.forEach(a => (a.rotation.x -= 0.4)); }

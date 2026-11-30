@@ -29,6 +29,8 @@ import * as THREE from '../vendor/three.module.js';
 import { BLOCKS } from './blocks.js';
 import { isLeaf } from './core/mesh-js.js';
 import { TONE_GLSL } from './sky.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 // N: leaves per block at the feet, at knee 2 (16), at R, from 2R on (plus the core, plus a branch slot); bands: [max chunk
 // distance, sprites per block = 1 core + leaves]
@@ -478,7 +480,7 @@ export class LeafField {
     if (key !== this._key || nC !== this._nChunks) {
       // every loaded chunk column, nearest first; columns no longer loaded leave
       const moved = key !== this._key; this._key = key; this._nChunks = nC; this.queue = [];
-      for (const k of w.chunks?.keys?.() || []) { const [x, z] = String(k).split(',').map(Number); if (Number.isFinite(x) && Number.isFinite(z)) this.queue.push([x, z, Math.hypot(x - pcx, z - pcz)]); }
+      for (const k of w.chunks?.keys?.() || []) { const [x, z] = String(k).split(',').map(Number); if (Number.isFinite(x) && Number.isFinite(z)) this.queue.push([x, z, hypR(x - pcx, z - pcz)]); }
       this.queue.sort((a, b) => a[2] - b[2]);
       const want = new Set(this.queue.map(([x, z]) => x + ',' + z));
       for (const k of [...this.lists.keys()]) if (!want.has(k)) this.lists.delete(k);

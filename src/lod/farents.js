@@ -7,6 +7,8 @@
 // { x, z, n, kind, col, colB } groups into out. The empire provider here reads src/empires (EMPIRES.sim.E).
 // Box record (BOX_F floats, see src/lod/structures.js): cx, cz, hx, hz, y0, y1, wallRGB, topRGB, roofH, angle, glow, 0
 import { BOX_F } from './structures.js';
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
 
 const providers = [];
 export function registerFarProvider(fn) { if (typeof fn === 'function' && !providers.includes(fn)) providers.push(fn); }
@@ -33,7 +35,7 @@ export function empireGroups(game, px, pz, range, out) {
   for (const e of list) {
     if (!e || e.realm) continue;                                     // other realms: not in this sky
     const [col, colB] = factionColours(e.faction);
-    const near = (x, z) => Math.hypot(x - px, z - pz) <= range;
+    const near = (x, z) => hypR(x - px, z - pz) <= range;
     for (const p of e.patrols || []) if (!p.live && p.n > 0 && near(p.x, p.z)) out.push({ x: p.x, z: p.z, n: Math.min(p.n, 12), kind: 'patrol', col, colB, dir: Math.atan2((p.gz ?? p.z) - p.z, (p.gx ?? p.x) - p.x) });
     for (const c of e.camps || []) if (near(c.x, c.z)) out.push({ x: c.x, z: c.z + 14, n: Math.min(c.garrison || 6, 12), kind: 'camp', col, colB });
     if (e.army > 0 && e.woke >= 0 && near(e.x, e.z)) out.push({ x: e.x, z: e.z + 44, n: Math.min(e.army, 24), kind: 'muster', col, colB });   // the standing army drilling south of the walls
@@ -51,7 +53,7 @@ export function farEntityBoxes(game, px, pz, range, max = 1200) {
   const out = [];
   let n = 0;
   for (const g of groups) {
-    if (!(g.n > 0) || Math.hypot(g.x - px, g.z - pz) > range) continue;   // providers may ignore the range
+    if (!(g.n > 0) || hypR(g.x - px, g.z - pz) > range) continue;   // providers may ignore the range
     const wall = pack(...g.col), top = pack(g.col[0] * 0.7, g.col[1] * 0.6, g.col[2] * 0.55), banner = pack(...g.colB);
     const rows = Math.ceil(Math.sqrt(g.n)), dir = g.dir ?? 0, c = Math.cos(dir), s = Math.sin(dir);
     for (let i = 0; i < g.n && n < max; i++) {

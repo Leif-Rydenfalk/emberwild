@@ -25,13 +25,18 @@ import { FarTrees } from './lod/fartrees.js';
 import { FarTAA, TAA_VERT, COMPOSE_FRAG } from './lod/fartaa.js';   // temporal averaging of the far pass (big pixels = the mean of the detail under them)   // near-LOD trees as pixel-art sprites of their real models   // far sites as pixel-art sprites baked from their real meshes
 import { PXG } from './pxgrid.js';   // the internal pixel grid (big pixel size in buffer pixels)
 import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
+// round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
+const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
+const byD = (a, b) => a.d - b.d;   // round 12: one comparator, not a closure a frame
 
 const MIN = 128;                  // smallest tile edge (blocks): N cells of 2 blocks
 const ROOT = MIN << 8;            // 32768: root tile, 512 blocks per cell (levels: cells 2, 4, 8 ... 512)
 let RANGE = 32768;                // view distance of far terrain (blocks; fog-limited; ?lodrange=N, phones/tablets less)
 const MAX_STRUCT = 40000;         // structure boxes drawn (near tiles first); the far entities (farents.js) share the buffer
-const FADE_S = 0.5;               // tile / structure cross-fade (s); chunk hand-over ramps over FADE_MS
-export const FADE_MS = 600;
+// round 12 (trees seen half-faded after a teleport; Leif: quality only ever goes up): every hand-over dithers fast, 0.25 s
+// (was 0.5 s tiles, 0.6 s chunks and ring); lod/shaders.js fadeOf / SEC fade and lod/fardraw.js FADE_S follow
+const FADE_S = 0.25;              // tile / structure cross-fade (s); chunk hand-over ramps over FADE_MS
+export const FADE_MS = 250;
 let STRUCT_RANGE = 16384;         // structures (real silhouettes, night lights) out to this distance; phones/tablets less
 // split a node while player distance < SPLIT * size. Desktop (SPLIT_N 1.5): tiles <= 512 at 1.5, 1024 at 1.0, 2048
 // at 0.75, then 0.5, so every cell size has its own ring (2 blocks to 384, 4 to 768, 8 to 1024, 16 to 1536, 32 to
@@ -312,12 +317,12 @@ export class Lod {
     if (this.oldBoxesUntil && nowS > this.oldBoxesUntil) { this.oldBoxesUntil = 0; this.structDirty = true; }   // replaced box sets have faded out: drop them from the buffer
     // 1:1 far structures: preload around the player (worker 0), mesh ~2 ms a frame on this thread
     if (this.workers.length && this.game.playing) {
-      const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = Math.hypot(cd.x, cd.z) || 1;
+      const cd = this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion), cl = hypR(cd.x, cd.z) || 1;
       this.far.want(px, pz, cd.x / cl, cd.z / cl, this.workers[0], this.epoch);
       // ground first (RENDER-SPEC rule 7: ground -> near -> castles -> terrain outward): while the player stands or walks and the
       // 3 x 3 columns round them are not in yet, the ring asks for nothing new, so its patch generation (0.6-1.7 s each on
       // Leif's M1) does not take cores from the chunk workers. Flying keeps it going: the approach view is the ring's job
-      const W = g.world, sp = Math.hypot(...(this.vel || [0, 0]));
+      const W = g.world, sp = hypR(...(this.vel || [0, 0]));
       let ground = true; if (sp < 8 && W?.chunks) { const qx = Math.floor(px / 16), qz = Math.floor(pz / 16); for (let dz = -1; dz <= 1 && ground; dz++) for (let dx = -1; dx <= 1; dx++) if (!W.chunks.getN?.(qx + dx, qz + dz)) { ground = false; break; } }
       // held at most ~10 s of time (round 9: this counted frames, 600 = a minute at Leif's 10 fps)
       const tg = performance.now(); if (ground || !this.groundT) this.groundT = tg;
@@ -345,14 +350,15 @@ export class Lod {
     const sig = w.chunks.size * 7 + w.stats.uploads + (this.surf?.ver || 0) * 131 + (this.far?.topVer || 0) * 977;
     if (sig === this.maskSig && cx === this.maskX && cz === this.maskZ && !this.ramping) return;
     this.maskSig = sig; this.maskX = cx; this.maskZ = cz;
-    const d = this.maskData, now = performance.now(), seen = this.loadT || (this.loadT = new Map()), keep = new Set();
+    const d = this.maskData, now = performance.now(), seen = this.loadT || (this.loadT = new Map()), keep = this._maskKeep || (this._maskKeep = new Set());   // round 12: numeric keys, one reused set (were a string a chunk a pass)
+    keep.clear();
     d.fill(0); this.ramping = false;
     const top = this.far?.secTop?.size ? this.far.secTop : null;
     for (const c of w.chunks.values()) {
       const x = c.cx - cx, z = c.cz - cz;
       if (!(x >= 0 && z >= 0 && x < MASK && z < MASK && c.meshes)) continue;
       if (c.fadeT === null) { this.ramping = true; continue; }          // meshed but not shown yet (engine)
-      const k = c.cx + ',' + c.cz; keep.add(k);
+      const k = (c.cx + 32768) * 65536 + (c.cz + 32768); keep.add(k);
       let t = c.fadeT ?? seen.get(k); if (t === undefined) seen.set(k, t = this.maskSig0 ? now : now - FADE);   // the first fill (world start) is instant
       let v = Math.min(255, 1 + Math.round((now - t) / FADE * 254));
       if (v < 255) this.ramping = true;
@@ -477,7 +483,7 @@ export class Lod {
   select(px, pz, R = RANGE) {
     this.lastSel = [px, pz]; this.selR = R; this.sel = (this.sel || 0) + 1;
     const nodes = [];
-    const dist = (x, z, s) => Math.hypot(Math.max(x - px, 0, px - x - s), Math.max(z - pz, 0, pz - z - s));
+    const dist = (x, z, s) => hypR(Math.max(x - px, 0, px - x - s), Math.max(z - pz, 0, pz - z - s));
     const walk = (x, z, s) => {
       const d = dist(x, z, s);
       if (d > R) return null;
@@ -495,11 +501,11 @@ export class Lod {
     this.roots = roots;
     // jobs: biggest on screen first (distance / size, from where the player will be in ~2 s); tiles under loaded voxels last
     const qx = px + (this.vel?.[0] || 0) * 2, qz = pz + (this.vel?.[1] || 0) * 2;
-    const predict = nd => Math.hypot(Math.max(nd.x - qx, 0, qx - nd.x - nd.s), Math.max(nd.z - qz, 0, qz - nd.z - nd.s));
+    const predict = nd => hypR(Math.max(nd.x - qx, 0, qx - nd.x - nd.s), Math.max(nd.z - qz, 0, qz - nd.z - nd.s));
     // view direction: what the camera faces builds first (a tile straight behind counts as ~2.6x as far)
-    const cam = this.game.camera, cd = cam ? this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion) : null, cl = cd ? Math.hypot(cd.x, cd.z) : 0;
+    const cam = this.game.camera, cd = cam ? this._dir.set(0, 0, -1).applyQuaternion(cam.quaternion) : null, cl = cd ? hypR(cd.x, cd.z) : 0;
     const fx = cl > 0.1 ? cd.x / cl : 0, fz = cl > 0.1 ? cd.z / cl : 0;
-    const ahead = nd => { const cx = nd.x + nd.s / 2 - px, cz = nd.z + nd.s / 2 - pz, d = Math.hypot(cx, cz); return d < nd.s ? 1 : 1 + 0.8 * (1 - (cx * fx + cz * fz) / d); };
+    const ahead = nd => { const cx = nd.x + nd.s / 2 - px, cz = nd.z + nd.s / 2 - pz, d = hypR(cx, cz); return d < nd.s ? 1 : 1 + 0.8 * (1 - (cx * fx + cz * fz) / d); };
     const jobs = [];
     for (const nd of nodes) {
       const k = this.key(nd.x, nd.z, nd.s);
@@ -755,7 +761,7 @@ export class Lod {
     // out dither out with them
     const list = this.picked.filter(t => t.ready && (t.boxes || t.lights)).map(t => [t, Math.max(t.fadeIn || 0, t.sT || 0)]);
     for (const f of this.fadingOut) if (f.t.ready && f.t.boxes) list.push([f.t, -f.since]);
-    for (const [t] of list) t.d = Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));
+    for (const [t] of list) t.d = hypR(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));
     list.sort((a, b) => a[0].d - b[0].d);
     const withBoxes = list.filter(([t]) => t.boxes);
     // a tile's replaced box set (coarse -> exact) dithers out over FADE_S with the complementary pattern
@@ -856,7 +862,7 @@ export class Lod {
   horizon(cam) {
     const p = cam.position, hz = this.hz, now = performance.now();
     const off = this.noHorizon ??= /[?&]horizon=0(&|$)/.test(globalThis.location?.search || '');
-    const dz = hz ? Math.hypot(p.x - hz.x, p.y - hz.y, p.z - hz.z) : 1e9;
+    const dz = hz ? hypR(p.x - hz.x, p.y - hz.y, p.z - hz.z) : 1e9;
     if (this.hzOut && now - this.hzT > 3000) this.hzOut = false;   // a lost reply never blocks the next ask
     if (!off && dz > 3 && !this.hzOut && now - (this.hzT || 0) > 500 && this.workers.length && this.game.playing) {
       this.hzOut = true; this.hzT = now; this.workers[0].postMessage({ t: 'horizon', epoch: this.epoch, x: p.x, y: p.y, z: p.z });
@@ -883,7 +889,7 @@ export class Lod {
     if (this.noRunCull) return;
     const fr = this.frustum, B = this.box3, memo = this._rcMemo || (this._rcMemo = new Map());
     memo.clear();
-    const cp = this.game.camera.position, E = [cp.x, cp.y, cp.z], bf = !this.noBackRuns;
+    const cp = this.game.camera.position, E = this._rcE || (this._rcE = [0, 0, 0]), bf = !this.noBackRuns; E[0] = cp.x; E[1] = cp.y; E[2] = cp.z;
     let kept = 0, all = 0;
     const one = (m) => {
       const C = m.userData.cand, md = m.geometry._md; if (!C || !md || !m.visible) return;
@@ -911,27 +917,32 @@ export class Lod {
   draw(cam) {
     this.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.pv);
-    const px = cam.position.x, pz = cam.position.z, now = this.uniforms.lodTime.value, vis = [];
+    // round 12 (perf builder: 24-46 MB/s of garbage in flight, two thirds from the render path): the visible list, the per-mesh
+    // counts and the mesh list are reused every frame (were a [tile, fade] pair per tile, a Map and arrays a frame)
+    const px = cam.position.x, pz = cam.position.z, now = this.uniforms.lodTime.value, vis = this._vis || (this._vis = []);
+    vis.length = 0;
+    const MS = this._drawMeshes || (this._drawMeshes = [this.box, this.boxFar, this.boxS, this.boxFarS, this.boxF, this.boxFarF, this.facet, this.facetF]);
+    for (let i = 0; i < MS.length; i++) MS[i].userData.dn = 0;
     const consider = (t, fade) => {
       if (!t.ready || this.covered(t)) return;
       this.box3.min.set(t.x, t.minY - 8, t.z); this.box3.max.set(t.x + t.size, t.maxY + 1, t.z + t.size);
       if (!this.frustum.intersectsBox(this.box3)) return;
       if (this.hzOk && boxHidden(this.hz.H, this.hz.x, this.hz.y, this.hz.z, t.x, t.z, t.x + t.size, t.z + t.size, t.maxY + 1)) { this.stats.hzTiles = (this.stats.hzTiles || 0) + 1; return; }
-      t.d = t.ph ? 1e9 : Math.hypot(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));   // placeholders last
-      vis.push([t, fade]);
+      t.d = t.ph ? 1e9 : hypR(Math.max(t.x - px, 0, px - t.x - t.size), Math.max(t.z - pz, 0, pz - t.z - t.size));   // placeholders last
+      t.vf = fade; vis.push(t);
     };
     for (const t of this.picked) consider(t, !t.ph && t.fadeIn && now - t.fadeIn < FADE_S ? t.fadeIn : 0);
     for (const f of this.fadingOut) consider(f.t, -f.since);
-    vis.sort((a, b) => a[0].d - b[0].d);
-    const cnt = new Map();
+    vis.sort(byD);
     const put = (mesh, t, fade) => {
-      const n = cnt.get(mesh) || 0, g = mesh.geometry;
+      const n = mesh.userData.dn, g = mesh.geometry;
       if (n >= g.userData.max) return;
       const a = g.attributes.tile.array, f = g.attributes.tfade.array;
       a[n * 4] = t.x; a[n * 4 + 1] = t.z; a[n * 4 + 2] = t.veil ? -t.size / N : t.size / N; a[n * 4 + 3] = t.layer; f[n] = fade;   // negative cell size: loading veil
-      cnt.set(mesh, n + 1);
+      mesh.userData.dn = n + 1;
     };
-    for (const [t, fade] of vis) {
+    for (let vi = 0; vi < vis.length; vi++) {
+      const t = vis[vi], fade = t.vf;
       // placeholder ground on the flat facet mesh; terrain as columns (far tiles on the half-resolution mesh)
       if (t.ph) { put(this.facet, t, 0); continue; }
       // a stand-in for finer tiles still on their way draws smooth (facet) under the veil: coarse cubes beside
@@ -942,18 +953,19 @@ export class Lod {
       // smooth facets for seconds, the exact tiles still on their way): previews and veils draw as block columns too (the
       // preview's bilinear heights floored per column, a veil keeps its light haze), so loading only ever sharpens the
       // columns, never swaps smooth for blocky. ?lodfacet: the old smooth previews, for A/B
-      if ((t.veil || t.preview) && this.facetPv) { const mesh = fade ? this.facetF : this.facet, n = cnt.get(mesh) || 0; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
+      if ((t.veil || t.preview) && this.facetPv) { const mesh = fade ? this.facetF : this.facet, n = mesh.userData.dn; put(mesh, t, fade); mesh.geometry.attributes.tile.array[n * 4 + 3] = -(t.layer + 1); continue; }
       const far = t.size / N >= FAR_STRIDE_CELL;
       put(fade ? (far ? this.boxFarF : this.boxF) : t.d >= SMOOTH_D && !this.fullGeo ? (far ? this.boxFarS : this.boxS) : (far ? this.boxFar : this.box), t, fade);
     }
     let tris = this.stats.structTris || 0, calls = this.struct.visible ? 1 : 0;
-    for (const mesh of [this.box, this.boxFar, this.boxS, this.boxFarS, this.boxF, this.boxFarF, this.facet, this.facetF]) {
-      const n = cnt.get(mesh) || 0, g = mesh.geometry;
+    for (let i = 0; i < MS.length; i++) {
+      const mesh = MS[i], n = mesh.userData.dn, g = mesh.geometry;
       g.instanceCount = n; mesh.visible = n > 0;
-      if (n) { for (const k of ['tile', 'tfade']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * at.itemSize); at.needsUpdate = true; } calls++; tris += n * g.userData.tris; }
+      if (n) { for (let k = 0; k < 2; k++) { const at = g.attributes[k ? 'tfade' : 'tile']; at.clearUpdateRanges(); at.addUpdateRange(0, n * at.itemSize); at.needsUpdate = true; } calls++; tris += n * g.userData.tris; }
     }
-    Object.assign(this.stats, { tiles: this.tiles.size, drawn: vis.length, boxes: (cnt.get(this.box) || 0) + (cnt.get(this.boxF) || 0) + (cnt.get(this.boxS) || 0), far: (cnt.get(this.boxFar) || 0) + (cnt.get(this.boxFarF) || 0) + (cnt.get(this.boxFarS) || 0), smooth: (cnt.get(this.boxS) || 0) + (cnt.get(this.boxFarS) || 0),
-      facets: (cnt.get(this.facet) || 0) + (cnt.get(this.facetF) || 0), fading: (cnt.get(this.boxF) || 0) + (cnt.get(this.boxFarF) || 0) + (cnt.get(this.facetF) || 0), calls, tris });
+    const S = this.stats, D = (m) => m.userData.dn;
+    S.tiles = this.tiles.size; S.drawn = vis.length; S.boxes = D(this.box) + D(this.boxF) + D(this.boxS); S.far = D(this.boxFar) + D(this.boxFarF) + D(this.boxFarS); S.smooth = D(this.boxS) + D(this.boxFarS);
+    S.facets = D(this.facet) + D(this.facetF); S.fading = D(this.boxF) + D(this.boxFarF) + D(this.facetF); S.calls = calls; S.tris = tris;
   }
 
   evict(force = false) {

@@ -80,7 +80,7 @@ export function nearestMob(E, e, r, pred) {
   let best = null, bd = r;
   for (const o of E.list) {
     if (o === e || o.dead || !pred(o)) continue;
-    const d = Math.hypot(o.pos.x - e.pos.x, o.pos.y - e.pos.y, o.pos.z - e.pos.z);
+    const ex = o.pos.x - e.pos.x, ey = o.pos.y - e.pos.y, ez = o.pos.z - e.pos.z, d = Math.sqrt(ex * ex + ey * ey + ez * ez);   // (not Math.hypot: it allocates per call in V8; round 5)
     if (d < bd) { bd = d; best = o; }
   }
   return best ? { e: best, d: bd } : null;

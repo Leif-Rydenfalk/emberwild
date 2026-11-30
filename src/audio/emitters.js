@@ -80,14 +80,23 @@ export const occluded = (occ) => ({ gain: Math.max(0.08, Math.pow(0.55, occ)), l
 // a slap-back from the far walls: there and back at the speed of sound (blocks are metres)
 export function echoDelay(free, enclosure) { return free > 10 && enclosure > 0.6 ? Math.min(0.35, (2 * free) / 343) : 0; }
 // the voice manager: loudest loops play, the next ones fire one-shots, the rest are virtual
+// (performance round 5: the same picks as filter + stable sort + slice, by insertion into the short top lists, with no
+// copy of the whole list; a forest's emitters made it the audio tick's biggest allocation)
+function topInsert(top, e, k) {
+  const s = e.score; let i = top.length;
+  if (i >= k && !(s > top[k - 1].score)) return;      // ties keep the earlier one (a stable sort)
+  while (i > 0 && s > top[i - 1].score) i--;
+  top.splice(i, 0, e); if (top.length > k) top.length = k;
+}
 export function pickVoices(list, L = LIMITS) {
-  const loops = list.filter(e => EMIT[e.kind]?.loop).sort((a, b) => b.score - a.score).slice(0, L.LOOPS);
-  const shots = list.filter(e => EMIT[e.kind]?.shot).sort((a, b) => b.score - a.score).slice(0, L.SHOTS);
-  return { loops, shots, virtual: list.length - new Set([...loops, ...shots]).size };
+  const loops = [], shots = [];
+  for (let i = 0; i < list.length; i++) { const e = list[i], sp = EMIT[e.kind]; if (sp?.loop) topInsert(loops, e, L.LOOPS); if (sp?.shot) topInsert(shots, e, L.SHOTS); }
+  let both = 0; for (const e of loops) if (shots.includes(e)) both++;
+  return { loops, shots, virtual: list.length - (loops.length + shots.length - both) };
 }
 
 // ---------------------------------------------------------------- in the game
-const SEC = 16;
+const SEC = 16, NO_META = Object.freeze({});
 export class Emitters {
   constructor(A) { this.A = A; this.secs = new Map(); this.scan = null; this.beds = new Map(); this.meta = new Map(); this.occK = 0; this.n = 0; this.virtual = 0; }
   invalidate(x, y, z) { this.secs.delete(`${Math.floor(x / SEC)},${Math.floor(y / SEC)},${Math.floor(z / SEC)}`); }
@@ -116,8 +125,8 @@ export class Emitters {
     const L = A.L;
     this.scanStep(w, p.pos.x, p.pos.y, p.pos.z);
     // everything in reach, scored by loudness, distance and what is in the way
-    const all = [];
-    for (const list of this.secs.values()) for (const e of list) { const d = Math.hypot(e.x - L.x, e.y - L.y, e.z - L.z); if (d < LIMITS.REACH) { e.d = d; all.push(e); } }   // no copies (no garbage each tick)
+    const all = this.all || (this.all = []); all.length = 0;   // one array kept (round 5: no list, hypot or {} per emitter per tick)
+    for (const list of this.secs.values()) for (const e of list) { const dx = e.x - L.x, dy = e.y - L.y, dz = e.z - L.z, d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (d < LIMITS.REACH) { e.d = d; all.push(e); } }   // no copies (no garbage each tick)
     this.n = all.length;
     // occlusion and the emitter's own room, a few per tick (amortised)
     let probes = (A.probeT | 0) % 4 === 0 ? 1 : 0;   // the room probe (24 rays) is the costly part: one every 4 ticks at most (was every tick: audio.emitters 2.9 ms on Leif's M1; an emitter's room is kept once probed)
@@ -126,7 +135,7 @@ export class Emitters {
       try { m.occ = occlusion(w, L.x, L.y, L.z, e.x, e.y, e.z); if (m.wet === undefined && probes-- > 0) { const pr = probe(w, e.x, e.y + 0.5, e.z); m.wet = Math.min(0.5, pr.enclosure * (1 - pr.open) * (1 - pr.absorb) * 0.6); } } catch {}
       if (this.meta.size > 400) this.meta.delete(this.meta.keys().next().value);
     }
-    for (const e of all) { const m = this.meta.get(e.key) || {}, sp = EMIT[e.kind], base = (sp.loop?.level || sp.shot?.vol || 0.05); e.occ = m.occ || 0; e.wet = m.wet || 0; e.score = base * A.att(e, LIMITS.REACH, e.d) * occluded(e.occ).gain; }
+    for (const e of all) { const m = this.meta.get(e.key) || NO_META, sp = EMIT[e.kind], base = (sp.loop?.level || sp.shot?.vol || 0.05); e.occ = m.occ || 0; e.wet = m.wet || 0; e.score = base * A.att(e, LIMITS.REACH, e.d) * Math.max(0.08, Math.pow(0.55, e.occ)); }   // (= occluded(occ).gain)
     const pick = pickVoices(all); this.virtual = pick.virtual;
     if (A.probeT % 5 === 0) this.loops(pick.loops);
     this.shots(game, pick.shots, dt);

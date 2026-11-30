@@ -388,3 +388,61 @@ test('soft structureAt: cold is undefined with no plan or site work; warm is str
   const plain = new WG.WorldGen(seed), q = plain.structureAtSoft(0, set.x + 3, set.z + 3);
   assert.equal(q && q.id, set.id, 'without the worker (softOk unset) it is structureAt');
 });
+
+// round 5: an empire seat's and an occupied castle's plan facts come from the sites worker; they are the plan's own
+test('empire seat: the worker plans the same seat and holding facts as this thread', async () => {
+  const WG = await import('../src/worldgen.js');
+  const { plainSite } = await import('../src/sitescan.js');
+  let reply = null; globalThis.self = { postMessage(m) { reply = m; } };
+  await import('../src/sitesworker.js?seattest');
+  const seed = 7, gen = new WG.WorldGen(seed); let seat = null;
+  for (let r = 0; r < 4 && !seat; r++) for (let gx = -r; gx <= r && !seat; gx++) for (let gz = -r; gz <= r && !seat; gz++) seat = gen.st._cell('empire_seat', gx, gz);
+  assert.ok(seat, 'a seat');
+  const castle = gen.st.near(0, -2500, -2500, 2500, 2500).find(s => (s.kind || s.type) === 'castle' && s.state === 'occupied');
+  for (const s of [seat, castle].filter(Boolean)) {
+    self.onmessage({ data: { id: 1, seat: true, seed, site: plainSite(s) } });
+    const p = gen.st.planOf(s), E = p.empire, O = p.occupied, rec = reply.rec;
+    if (E) assert.deepEqual(rec.empire, JSON.parse(JSON.stringify({ y: E.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: E.posts.slice(0, 24), caged: E.caged || [] })), 'seat facts');
+    if (O) assert.deepEqual(rec.occupied, JSON.parse(JSON.stringify({ throne: O.throne, faction: O.faction, name: O.name, posts: (O.posts || []).slice(0, 24), danger: O.danger })), 'holding facts');
+    assert.ok(E || O, (s.kind || s.type) + ' has facts');
+  }
+  delete globalThis.self;
+});
+
+// round 5: the emitters' voice picks without copying the list are the filter + stable sort + slice picks
+test('emitters: pickVoices by top lists is the sorted pick (ties, both kinds, short lists)', async () => {
+  const { pickVoices, EMIT, LIMITS } = await import('../src/audio/emitters.js');
+  const old = (list, L = LIMITS) => {
+    const loops = list.filter(e => EMIT[e.kind]?.loop).sort((a, b) => b.score - a.score).slice(0, L.LOOPS);
+    const shots = list.filter(e => EMIT[e.kind]?.shot).sort((a, b) => b.score - a.score).slice(0, L.SHOTS);
+    return { loops, shots, virtual: list.length - new Set([...loops, ...shots]).size };
+  };
+  const kinds = Object.keys(EMIT); let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let t = 0; t < 400; t++) {
+    const n = Math.floor(rnd() * 120), list = [];
+    for (let i = 0; i < n; i++) list.push({ kind: kinds[Math.floor(rnd() * kinds.length)], score: t % 3 ? Math.round(rnd() * 6) / 6 : rnd(), i });
+    const a = pickVoices(list), b = old(list);
+    assert.deepEqual(a.loops.map(e => e.i), b.loops.map(e => e.i)); assert.deepEqual(a.shots.map(e => e.i), b.shots.map(e => e.i)); assert.equal(a.virtual, b.virtual);
+  }
+});
+
+// round 5: a village's folk come to life within the tick's budget, one at least, the rest on the next ticks; the same folk
+test('folk: a settlement spawns its folk within the budget (one a tick when it is spent), then all of them', async () => {
+  const { villageWorld, liveGame } = await import('./ai-village.mjs');
+  const count = (g) => g.entities.list.filter(e => e.folk && !e.dead).length;
+  const run = (spent) => {
+    const { w, site } = villageWorld(4242);
+    const g = liveGame(w, { settlement: site, at: [site.x + 2, site.y + 10, site.z] });
+    if (spent) g.budget = { deadline: () => 0, rec() {} };
+    const seen = []; for (let t = 0; t < 200; t++) { g.step(1); seen.push(count(g)); }
+    return { seen, fids: g.entities.list.filter(e => e.folk).map(e => e.folk.fid).sort((a, b) => a - b) };
+  };
+  const all = run(false), sliced = run(true), n = all.fids.length;
+  assert.ok(n >= 2, 'the village has folk');
+  const first = all.seen.findIndex(c => c > 0);
+  assert.equal(all.seen[first], n, 'unbudgeted: all in one tick');
+  const f2 = sliced.seen.findIndex(c => c > 0);
+  assert.equal(sliced.seen[f2], 1, 'budget spent: one in the first tick');
+  assert.equal(sliced.seen[f2 + n - 1], n, 'then one a tick until all are out');
+  assert.deepEqual(sliced.fids.length, n, 'the same number of folk');
+});
