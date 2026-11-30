@@ -54,6 +54,12 @@ self.onmessage = (e) => {
       self.postMessage({ id: m.id, sites: null, rec: JSON.parse(JSON.stringify(rec)), err: null });
       return;
     }
+    if (m.cells) {        // named site cells ([type, gx, gz]): their site-cache entries back, as warm does (empires' discovery; round 4)
+      watch(gen.st); rec = new Set();
+      try { for (const [t, gx, gz] of m.cells) { try { gen.st._cell(t, gx, gz); } catch { /* left cold */ } } } finally { const keys = rec; rec = null; out = []; for (const kk of keys) if (gen.st.sites.has(kk)) out.push([kk, gen.st.sites.get(kk)]); }
+      self.postMessage({ id: m.id, entries: out, err: null });
+      return;
+    }
     if (m.warm) {
       watch(gen.st); rec = new Set();
       // with reach (round 4): the structures' true reach (reachOf: their whole plan, up to ~1.8 s for a castle) is measured

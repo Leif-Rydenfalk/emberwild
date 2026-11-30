@@ -37,8 +37,10 @@ function boxOf(W, H, D) {
   const k = W + ',' + H + ',' + D; let t = BOXT.get(k);
   if (!t) { t = new THREE.BoxGeometry(W, H, D); BOXT.set(k, t); if (BOXT.size > 4000) BOXT.delete(BOXT.keys().next().value); }
   const g = new THREE.BufferGeometry(), A = t.attributes;
-  g.setIndex(new THREE.BufferAttribute(t.index.array.slice(), 1));
-  for (const n of ['position', 'normal', 'uv']) g.setAttribute(n, new THREE.BufferAttribute(A[n].array.slice(), A[n].itemSize));
+  // the index, positions and normals are shared by every part of this size (nothing writes to a mob part's geometry and
+  // none is disposed); only the uvs are the look's own
+  g.setIndex(t.index); g.setAttribute('position', A.position); g.setAttribute('normal', A.normal);
+  g.setAttribute('uv', new THREE.BufferAttribute(A.uv.array.slice(), 2));
   g.parameters = { ...t.parameters };   // (as on a BoxGeometry: width, height, depth)
   return g;
 }

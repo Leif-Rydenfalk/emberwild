@@ -68,7 +68,12 @@ float surfAt(vec2 xz) {
 bool loadedAt(vec2 xz) { return maskAt(xz) > 0.999; }   // LOD stays under a chunk until its fade-in is done
 // under the surface ring the LOD hides, water too: the ring carries the real water surface (farmesh.js, water builder
 // 2026-11-29 - a river narrower than an LOD cell had no LOD water and vanished under the ring)
-bool ringAt(vec2 xz, vec4 t) { return surfAt(xz) > 0.999; }   // the ring carries its own water (lodworker.js)
+// round 10: the LOD's own water stays over the ring (ringWater 0, default): the ring's water (lodworker.js, round 9) drew through the
+// chunk water shader's blend fallback in the far pass (no screen copy there), so ring seas showed their dark seabed and kelp as
+// patch-shaped holes in the LOD sea (QA flight start). The ring leaves its water out and the LOD water tops show over its bed,
+// one sea all the way out. ?ringwater=1: the ring carries its water again
+uniform float ringWater;
+bool ringAt(vec2 xz, vec4 t) { return surfAt(xz) > 0.999 && (ringWater > 0.5 || !(t.g > 0.0)); }
 const vec3 SHALLOW = vec3(0.26, 0.6, 0.96), DEEP = vec3(0.13, 0.36, 0.86), ICE = vec3(0.72, 0.84, 0.98);
 vec3 colOf(vec4 t, out float wet) {
   wet = 0.0;
@@ -400,7 +405,12 @@ void main() {
   // floored top and colour, on its top face or on the side it enters through, so slopes read as stepped columns. A ray that
   // finds nothing within the steps keeps the envelope (silhouette edges: one column at most)
   bool colHit = false; vec3 colN = vec3(0.0, 1.0, 0.0);
-  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.5) {
+  // round 11 (bounded for a weak GPU: Leif's M1): the march's length follows the column's size on screen (pxScale: far-pass
+  // pixels per radian). Under ~0.4 of a far pixel a column's steps cannot show and the envelope stays; under 1 / 2 pixels a
+  // miss is at most a pixel or two, so 8 / 16 steps; 24 only where a column is 2+ pixels
+  float colPx = vTl.z * pxScale / max(vDist, 1.0);
+  int maxK = colPx >= 2.0 ? 24 : colPx >= 1.0 ? 16 : 8;
+  if (colRay > 0.5 && vSm > 0.0 && vWet < 0.5 && colPx > 0.4) {
     float cs = vTl.z; int lay = int(abs(vTl.w) + 0.5) - (vTl.w < 0.0 ? 1 : 0);
     vec3 D = normalize(vWorld - cameraPosition), Pq = vWorld;
     vec2 g = (Pq.xz - vTl.xy) / cs, Dg = D.xz / cs;
@@ -410,6 +420,7 @@ void main() {
     if (abs(g.y - round(g.y)) < 1e-4 && D.z < 0.0) c.y = int(round(g.y)) - 1;
     int lastAx = -1;
     for (int k = 0; k < 24; k++) {
+      if (k >= maxK) break;
       if (c.x < -1 || c.y < -1 || c.x > NCR / STRIDE || c.y > NCR / STRIDE) break;
       vec4 T = texelFetch(hmap, ivec3(clamp(c.x * STRIDE, -1, NCR + 1) + 1, clamp(c.y * STRIDE, -1, NCR + 1) + 1, lay), 0);
       float top = T.g > 0.0 ? T.g : floor(T.r);
@@ -513,6 +524,7 @@ const COLRAY_HEAD = `#define COLRAY
 const int NCR = ${N};
 flat varying vec4 vTl;
 uniform float colRay;
+uniform float pxScale;
 uniform highp sampler2DArray hmap;
 // = COMMON colOf (land: the packed top colour; water: its depth colour; ice)
 vec3 colR(vec4 t) {

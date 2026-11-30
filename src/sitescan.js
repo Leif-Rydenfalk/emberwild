@@ -91,6 +91,21 @@ export class SiteScan {
     catch { this.wait.delete(id); this.warmBusy = false; return false; }
     return true;
   }
+  // named site cells ([type, gx, gz]) planned in the worker and merged into this thread's site cache like warm();
+  // done() when they are in (or the worker could not); false without a worker
+  cells(game, list, done) {
+    if (!this.start()) return false;
+    const st = game.gen?.st; if (!st?.sites) return false;
+    const id = this.seq++;
+    this.wait.set(id, (l, entries) => {
+      if (entries && game.gen?.st === st && st.sites.size <= WARM_CAP) { const M = st.sites, same = new Map(); for (const [k, v] of entries) { const mine = M.get(k); if (v && mine) same.set(v, mine); } for (const [k, v] of entries) if (!M.has(k)) M.set(k, v && same.has(v) ? same.get(v) : v); }
+      try { done(); } catch (e) { console.error('sitescan cells', e); }
+    });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, cells: list, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null }); }
+    catch { this.wait.delete(id); return false; }
+    return true;
+  }
   // an underworld site's living record (plan3d siteRecord: its whole plan, 100-350 ms cold on debian) from the worker:
   // done({ residents, town, sounds } | null); false when there is no worker (the caller plans it here, as before)
   under(game, n, done) {

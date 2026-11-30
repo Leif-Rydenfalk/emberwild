@@ -90,7 +90,7 @@ export function registerSettlement(W, o) {
     food: pop * 6, wood: pop * 2, stone: pop * 2, goods: pop * 1.5, emerald: pop * 0.5, houses: Math.ceil(pop / 4.2), school: kind >= 1 ? Math.ceil(ppl.student * 1.2) : 0, fields: Math.ceil(ppl.adult * 0.45),
     walls: kind >= KIND.castle ? 0.8 : 0.1, militia: ppl.adult * 0.08, prosper: 0.45, light: o.faction === 'evil' ? 0 : 0.4, founded: W.hour, owner: -1 });
   W.G.put(i, o.x, o.z);
-  connect(S, W.R, i);
+  connect(S, W.R, i, W.G);   // (W.G is Grid.of(S) here: every cell's list ascending, i the last)
   return i;
 }
 export function rebuildGrid(W) { W.G = Grid.of(W.S); }

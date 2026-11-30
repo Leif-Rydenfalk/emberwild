@@ -79,11 +79,21 @@ function seatInfo(g, s, kind) {
   const p = g.gen.st.planOf(s), E = p.empire;
   return { id: s.id, kind, x: s.x, z: s.z, y: E.y ?? s.y, faction: E.faction, name: E.name, heart: E.heart, throne: E.throne, gate: E.gate, posts: E.posts.slice(0, 24), caged: E.caged || [], r: s.r || 60, alive: [], next: 0, rulerSpawned: false, destroyed: false, built: true };
 }
-function discover(g, px, pz) {
+function discover(g, px, pz, warmed = false) {
   const st = g.gen?.st; if (!st?._cell) return;
   const key = Math.floor(px / 3000) + ',' + Math.floor(pz / 3000);
-  if (S.seen[key]) return; S.seen[key] = 1;
-  const R = LIVE.discoverR;
+  if (S.seen[key]) return;
+  const R = LIVE.discoverR, OC = 3600, R2 = 6000;
+  // round 4: the seat and outpost cells (cold, a 141 ms idle task on debian) are planned in the sites worker first, then
+  // this runs again on the warm cache; without a worker, here as before
+  if (!warmed) {
+    const cells = [];
+    for (let gx = Math.floor((px - R) / SEAT_CELL); gx <= Math.floor((px + R) / SEAT_CELL); gx++) for (let gz = Math.floor((pz - R) / SEAT_CELL); gz <= Math.floor((pz + R) / SEAT_CELL); gz++) cells.push(['empire_seat', gx, gz]);
+    for (let gx = Math.floor((px - R2) / OC); gx <= Math.floor((px + R2) / OC); gx++) for (let gz = Math.floor((pz - R2) / OC); gz <= Math.floor((pz + R2) / OC); gz++) cells.push(['empire_outpost', gx, gz]);
+    if (S.warming?.[key]) return;
+    if (sites.cells(g, cells, () => { if (S.warming) delete S.warming[key]; later(g, 'empires.discover.w' + key, () => discover(g, px, pz, true)); })) { (S.warming ||= {})[key] = 1; return; }
+  }
+  S.seen[key] = 1;
   for (let gx = Math.floor((px - R) / SEAT_CELL); gx <= Math.floor((px + R) / SEAT_CELL); gx++) for (let gz = Math.floor((pz - R) / SEAT_CELL); gz <= Math.floor((pz + R) / SEAT_CELL); gz++) {
     let s = null; try { s = st._cell('empire_seat', gx, gz); } catch (e) { s = null; }
     if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.unshift({ s, kind: 'seat' });
@@ -99,7 +109,6 @@ function discover(g, px, pz) {
       if (s && s.state === 'occupied') S.queue.push({ s, kind: 'holding' });
     }
   });
-  const OC = 3600, R2 = 6000;
   for (let gx = Math.floor((px - R2) / OC); gx <= Math.floor((px + R2) / OC); gx++) for (let gz = Math.floor((pz - R2) / OC); gz <= Math.floor((pz + R2) / OC); gz++) {
     let s = null; try { s = st._cell('empire_outpost', gx, gz); } catch (e) { s = null; }
     if (s && !S.sites[s.id] && !S.queue.some(q => q.s.id === s.id)) S.queue.push({ s, kind: 'outpost' });

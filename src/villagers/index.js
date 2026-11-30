@@ -1147,6 +1147,7 @@ function hook(g) {
   g.events?.on?.('kill', (e) => { if (!e?.def?.hostile) return; for (const s of settlements()) if (s.dormant && s.vx?.dorm && hyp(s.bell[0] - e.pos.x, s.bell[2] - e.pos.z) < s.r) s.vx.dorm.kills++; });
   g.mods?.hooks?.place?.push?.((x, y, z, id) => { VS.claims.unmark(x, y, z); if (id === B.hearth_bell) VS.claims.invite(x, y, z, 32); });
 }
+const SUBT = { hour: 0, catchUp: 0, upkeep: 0 };
 export const villagersSystem = system({
   name: 'villagers',
   tick(g) {
@@ -1181,14 +1182,16 @@ export const villagersSystem = system({
     for (const s of settlements()) {
       const vx = vxOf(s, g.ticks);
       const near = players.some(q => hyp(s.bell[0] - q.pos.x, s.bell[2] - q.pos.z) < NEAR && Math.abs(s.bell[1] - q.pos.y) < 48);
-      if (g.ticks >= (vx.hourAt || 0) && (near || hours++ === 0 || performance.now() < dl)) { vx.hourAt = g.ticks + HOUR; shadowHour(g, s, near); if (vx.econ) townHourly(g, s); }
+      let ts = performance.now();
+      if (g.ticks >= (vx.hourAt || 0) && (near || hours++ === 0 || performance.now() < dl)) { vx.hourAt = g.ticks + HOUR; shadowHour(g, s, near); if (vx.econ) townHourly(g, s); const t = performance.now(); SUBT.hour += t - ts; ts = t; }
       if (VS.offline && vx.offAt !== VS.loadStamp) { vx.offAt = VS.loadStamp; vx.last -= VS.offline; }
-      if (!near) { const h = Math.floor((g.ticks - vx.last) / HOUR); if (h >= 1 && (ups++ === 0 || performance.now() < dl)) { catchUp(s, vx.last, g.ticks); vx.last += h * HOUR; } continue; }
-      if (g.ticks - vx.last > 2 * HOUR) catchUp(s, vx.last, g.ticks);
+      if (!near) { const h = Math.floor((g.ticks - vx.last) / HOUR); if (h >= 1 && (ups++ === 0 || performance.now() < dl)) { catchUp(s, vx.last, g.ticks); vx.last += h * HOUR; SUBT.catchUp += performance.now() - ts; } continue; }
+      if (g.ticks - vx.last > 2 * HOUR) { catchUp(s, vx.last, g.ticks); const t = performance.now(); SUBT.catchUp += t - ts; ts = t; }
       vx.last = g.ticks;
       if (g.world.get(s.bell[0], s.bell[1], s.bell[2]) < 0) continue;
-      upkeep(g, s);
+      upkeep(g, s); SUBT.upkeep += performance.now() - ts;
     }
+    if (g.budget) { for (const k in SUBT) { g.budget.rec('villagers.s.' + k, SUBT[k], true); SUBT[k] = 0; } }   // (round 4: the settlements' parts)
     lap('settlements');
     VS.sysT0 = 0;
     const dt = now() - t0; P.ms += dt; P.tickMs += dt; if (P.tickMs > P.worst) P.worst = P.tickMs;

@@ -79,7 +79,7 @@ export class Lod {
       keyDir: wu.keyDir, keyRad: wu.keyRad, exposure: wu.exposure, toneInline: wu.toneInline, hfog: wu.hfog, hfogH: wu.hfogH, fogK: wu.fogK, scatterK: wu.scatterK,   // HDR (world.uniforms, fed by sky.js)
       fogColor: wu.fogColor, fogSky: wu.fogSky, wet: wu.wet,   // the chunk shader's remaining fog / weather terms (shared objects: the lighting builder's changes in sky.js reach both shaders)
       evilTex: wu.evilTex, evilOrg: wu.evilOrg, evilSpan: wu.evilSpan, evilOn: wu.evilOn,   // the evil field (sky.js updateEvil, EVIL_GLSL): shared objects too
-      lodProj: { value: new THREE.Matrix4() }, lodGrid: { value: /[?&]lodpx=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, colRay: { value: /[?&]colray=0(&|$)/.test(globalThis.location?.search || '') ? 0 : 1 },   // round 10: far columns marched per fragment (lod/shaders.js COLRAY); ?colray=0 the smooth far surface (A/B)
+      lodProj: { value: new THREE.Matrix4() }, lodGrid: { value: /[?&]lodpx=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 }, colRay: { value: /[?&]colray=0(&|$)/.test(globalThis.location?.search || '') ? 0 : 1 }, ringWater: { value: /[?&]ringwater=1(&|$)/.test(globalThis.location?.search || '') ? 1 : 0 },   // round 10: far columns marched per fragment (lod/shaders.js COLRAY); ?colray=0 the smooth far surface (A/B)
       lodTime: { value: 0 }, phLayer: { value: LAYERS - 1 }, pxScale: { value: 600 }, hmap: { value: this.hmap }, mask: { value: this.maskTex },
       maskInfo: { value: new THREE.Vector3(0, 0, MASK) }, sea: { value: SEA },
     };
@@ -227,7 +227,7 @@ export class Lod {
   get farTiles() { let q = null; try { q = new URLSearchParams(location.search); } catch { q = null; } return !!this.game.world?.lvOn && !q?.has('nofartile'); }
   initMsg() {
     const im = this.game.world?._initMsg;
-    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, wsides: /[?&]ringwsides\b/.test(location.search) };
+    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, wsides: /[?&]ringwsides\b/.test(location.search), ringWater: /[?&]ringwater=1\b/.test(location.search) };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {

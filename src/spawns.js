@@ -6,6 +6,7 @@
 import { BLOCKS, BY_NAME as B, blockOf } from './blocks.js';
 import { hash3 } from './noise.js';
 import { system, HOOKS } from './registry.js';
+import { sites } from './sitescan.js';
 import { dangerMul, DANGER, SPAWN_MAX_BLOCK_LIGHT, balanceSpawns, PACK_SPREAD, MOB_CAPS as CAPS } from './balance.js';
 import { FAMILY, SPAWN_ROWS as BIOME_ROWS, EMBER_SPAWN_ROWS, EMBER_QUIET } from './terrain/biomes.js';
 
@@ -173,12 +174,27 @@ export function spotLight(g, x, z, spot) {
   return ctx;
 }
 // the place part: biome, structure, slime chunk (generator lookups; done once per context)
+// the structure kind of every column of a chunk, from the sites worker (sitescan.js kinds; round 4). kindKnown: the kind
+// (or null), undefined while the chunk's table is being asked for, NO_WORKER when there is no worker (look it up here)
+export const NO_WORKER = Symbol('no worker');
+const KINDS = new Map(), ASKED = new Set(), kkey = (cx, cz) => cx * 1048576 + cz;
+export function noteKinds(cx, cz, kinds) { if (!kinds) return; if (KINDS.size > 6000) KINDS.delete(KINDS.keys().next().value); KINDS.set(kkey(cx, cz), kinds); }
+export function chunkKinds(cx, cz) { return KINDS.get(kkey(cx, cz)) || null; }
+export function kindKnown(g, x, z) {
+  x = Math.floor(x); z = Math.floor(z);
+  const cx = x >> 4, cz = z >> 4, k = kkey(cx, cz), t = KINDS.get(k);
+  if (t) return t[(x & 15) + ((z & 15) << 4)] ?? null;
+  if (ASKED.has(k)) return undefined;
+  if (!sites.kinds(g, cx, cz, (r) => { ASKED.delete(k); noteKinds(cx, cz, r); })) return NO_WORKER;
+  ASKED.add(k); return undefined;
+}
 // known: the structure kind at (x, z) already looked up elsewhere (the sites worker: populate.js, round 4), else undefined
 export function spotPlace(g, x, z, ctx, known = undefined) {
   if (ctx.structure !== undefined) return ctx;
-  const dim = ctx.dim, col = dim === 0 ? g.gen?.column?.(x, z) : null;
+  const t0 = performance.now(), dim = ctx.dim, col = dim === 0 ? g.gen?.column?.(x, z) : null;
+  g.budget?.rec?.('spot.column', performance.now() - t0, true);   // (round 4: ent.sp.ctx reached 105-182 ms on debian; which half)
   if (known !== undefined) { ctx.biome = col?.biome ?? g.gen?.biomeAt?.(dim, x, z); ctx.structure = known; ctx.slimeChunk = slimeChunk(x, z, g.seed); return ctx; }
-  const st = g.gen?.structureAt?.(dim, x, z);
+  const t1 = performance.now(), st = g.gen?.structureAt?.(dim, x, z); g.budget?.rec?.('spot.structure', performance.now() - t1, true);
   ctx.biome = col?.biome ?? g.gen?.biomeAt?.(dim, x, z); ctx.structure = st ? (typeof st === 'string' ? st : st.kind || st.type) : null;
   ctx.slimeChunk = slimeChunk(x, z, g.seed);
   return ctx;
@@ -241,14 +257,18 @@ export function spawnTick(E, opts = {}) {
     // monsters thin out toward spawn: none at danger 0, all at danger >= 1 (cages and bosses spawn elsewhere)
     // a home's good field keeps monsters off a little beyond its light, a dark field draws them (src/magic/aura.js)
     if (cat === 'monster' && rand() > Math.min(1, danger * spawnMul(g, x, spot.y + 1, z))) cat = null;
-    if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = spotPlace(g, x, z, ctx).structure ? 'monster' : null;
+    // the place's structure kind from the sites worker's chunk table (round 4: a cold structureAt here was spot.structure
+    // 128 ms on debian); an attempt in a chunk whose table is on its way is let go
+    const kn = dim === 0 ? kindKnown(g, x, z) : NO_WORKER; if (kn === undefined) continue;
+    const known = kn === NO_WORKER ? undefined : kn;
+    if (cat === 'creature' && (spot.cave || ctx.night || dim !== 0)) cat = spotPlace(g, x, z, ctx, known).structure ? 'monster' : null;
     if (!cat || !T[cat]) continue;
     if (cat === 'monster' && hostile + made >= hostCap) continue;
     if (cat === 'creature' && (passive >= CAPS.creature * area || (g.ticks || 0) % CAPS.creatureEvery > CAPS.every)) continue;   // classic: animals mostly come with new land (chunk spawns), a top-up every 400 ticks
     if (cat === 'water' && count.water + count.water_ambient >= (CAPS.water + CAPS.water_ambient) * area) continue;
     if (cat === 'ambient' && count.ambient >= CAPS.ambient * area) continue;
     ctx.cat = cat; ctx.danger = danger;
-    spotPlace(g, x, z, ctx);
+    spotPlace(g, x, z, ctx, known);
     const pick = pickSpawn(T[cat], ctx, rand); tq = lapT('ctx', tq);
     if (!pick || (onlyNew && pick.base)) continue;
     if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;

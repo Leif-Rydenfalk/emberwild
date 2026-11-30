@@ -4,7 +4,7 @@
 import { BLOCKS, BY_NAME as B } from '../../blocks.js';
 import { system, AI } from '../../registry.js';
 import { MOBS } from '../../entities.js';
-import { SPAWNS, pickSpawn, spotContext, spotLight, spotPlace, addSpawn } from '../../spawns.js';
+import { SPAWNS, pickSpawn, spotContext, spotLight, spotPlace, addSpawn, noteKinds, chunkKinds } from '../../spawns.js';
 import * as BAL from '../../balance.js';
 import { sites } from '../../sitescan.js';
 import { lootFinish } from '../../structures.js';
@@ -84,7 +84,9 @@ system({
         if (g.world.dim !== 0 || POP.has(key)) continue;
         if (Math.random() >= BAL.CHUNK_SPAWN.chance) { POP.add(key); continue; }   // the roll failed: nothing comes with this chunk
         const dim = g.world.dim;
-        if (!sites.kinds(g, cx, cz, (kinds) => { if (g.world.dim === dim) readyPop.push([cx, cz, kinds]); })) populate(g, cx, cz, Math.random, null, true);
+        const have = chunkKinds(cx, cz);
+        if (have) { readyPop.push([cx, cz, have]); continue; }
+        if (!sites.kinds(g, cx, cz, (kinds) => { noteKinds(cx, cz, kinds); if (g.world.dim === dim) readyPop.push([cx, cz, kinds]); })) populate(g, cx, cz, Math.random, null, true);
       }
     }
     if (readyPop.length && g.player && !g.player.frozen) { const [cx, cz, kinds] = readyPop.shift(); populate(g, cx, cz, Math.random, kinds, true); }

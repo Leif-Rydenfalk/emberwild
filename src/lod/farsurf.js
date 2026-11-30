@@ -56,7 +56,7 @@ export class FarSurface {
     this.last = null; this.ver = 0;        // ver: bumps when the shown set changes (lod.js remakes its mask)
     this.stats = { patches: 0, quads: 0, asked: 0, got: 0, err: null, levels: null, ready: null, lights: 0, work: null };
     this.r1 = +(q.get('surf1') || R1_DEFAULT);
-    this.bandTrim = q.get('bandtrim') === '1';
+    this.bandTrim = q.get('bandtrim') !== '0';   // round 10: on again (debian with the ring visible: no sheets, 0-4 % fewer frame triangles at the poses shot); ?bandtrim=0 whole patches
     // the near band's fancy leaf faces (level 0.5: the chunk tables, a face between every leaf pair touching air) only
     // matched the chunks while they drew leaves as cube faces; the leaf field draws them now, and the ring is shown
     // through the far view's 4 x 4 big pixels where a block is about one big pixel, so the band uses the one-shell crowns
@@ -236,8 +236,8 @@ export class FarSurface {
   // patch has the real one). Boxes of patches still dithering in stay (their shader dithers them out)
   // a chunk column inside the 1:1 band (nearest point within RO of where the ring was last ordered)
   inBand(cx, cz) {
-    // round 8 (Leif v0.53.74 000738: flat blue sheets where the ring was cut per chunk): the per-chunk trim is off, the ring
-    // draws whole patches again as on v0.53.73. ?bandtrim=1 (this.bandTrim) brings the trim back for an A/B
+    // round 8 (Leif v0.53.74 000738: flat blue sheets where the ring was cut per chunk) turned the trim off; round 10 found the
+    // ring composited as empty in the far pass (fardraw.js pxNear), the likely sheets, and turned it back on (?bandtrim=0: off)
     const B = this.band; if (!this.bandTrim || !B) return true;
     const x0 = cx * 16, z0 = cz * 16;
     return Math.hypot(Math.max(x0 - B.x, 0, B.x - x0 - 16), Math.max(z0 - B.z, 0, B.z - z0 - 16)) <= B.R;

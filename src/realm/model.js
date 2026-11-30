@@ -228,8 +228,8 @@ export function generate(seed, { spawn = { x: 0, z: 0 }, radius = GEN.radius, ce
   return { S, R };
 }
 // roads: each settlement to its nearest few, then bridge the clusters so the whole world is one road net
-export function connect(S, R, from = 0) {
-  const G = Grid.of(S);
+// G: a grid already equal to Grid.of(S) (registerSettlement passes the world's; round 4), else built here
+export function connect(S, R, from = 0, G = Grid.of(S)) {
   for (let i = from; i < S.n; i++) {
     const cand = G.near(S.x[i], S.z[i], GEN.roadMax).filter(j => j !== i).map(j => [j, (S.x[j] - S.x[i]) ** 2 + (S.z[j] - S.z[i]) ** 2]).sort((a, b) => a[1] - b[1]);
     for (let k = 0; k < Math.min(GEN.roadNear, cand.length); k++) if (k < 2 || cand[k][1] < (GEN.roadMax * 0.6) ** 2) R.add(i, cand[k][0]);

@@ -317,7 +317,7 @@ if (IS_WORKER) {
   let siteWant = null, sent = new Map(), curSite = null, siteCands = null;
   const siteMem = new Map(), SITE_KEEP = 4;                       // recent sites' blocks (a level change re-meshes without IndexedDB)
   // the surface ring: lod.js's wanted patches (key, px, pz, f) in priority order; decoded shells kept for level changes
-  let surfJobs = [], curSurf = null, meshTag = null, meshHits = 0;   // meshTag: the block ids / atlas tiles the meshes were built with
+  let surfJobs = [], curSurf = null, meshTag = null, meshHits = 0, ringWater = false;   // meshTag: the block ids / atlas tiles the meshes were built with
   const surfMem = new Map(), SURF_KEEP = 40;                      // decoded shells (~0.3-0.6 MB each)
   const rleMem = new Map(), RLE_KEEP = 500;                       // run-length coded shells (~30-80 KB): the pre-generated ring without IndexedDB
   const litMem = new Map(), LIT_KEEP = 6;                         // recent patches' light (a level change re-meshes without re-lighting)
@@ -433,7 +433,7 @@ if (IS_WORKER) {
       const ox = job.px * PATCH, oz = job.pz * PATCH, t2 = performance.now();
       // patches carry their water (round 9: v0.53.54 dropped this argument while lod/shaders.js ringAt still hides the LOD
       // water under a shown patch, so the sea under the ring showed its sandy bed: debian, QA flight start over the shallows)
-      if (!c.it) c.it = meshSteps(patchSource(P, gen, c.lit), job.f, ox, oz, !!job.near, true);
+      if (!c.it) c.it = meshSteps(patchSource(P, gen, c.lit), job.f, ox, oz, !!job.near, ringWater);   // round 10: no ring water unless ?ringwater=1 (the LOD water shows over the ring: lod/shaders.js ringAt)
       let r; while (!(r = c.it.next()).done) if (performance.now() - t1 > 30) break;
       c.ms.mesh += performance.now() - t2;
       if (!r.done) return true;
@@ -628,11 +628,11 @@ if (IS_WORKER) {
     if (m.t === 'init' && m.colours) { setBlockColours(m.colours); setTreeColours(m.colours); }
     if (m.t === 'init') {
       cur = null;
-      setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides);                         // block ids and atlas tiles as the main thread has them
+      setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
       epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
       pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|';
-      { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
+      { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides, !!m.ringWater]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)
       if (gen && m.epoch === epoch) { beat('horizon'); if (!hzAt || hzGen !== gen) { hzGen = gen; hzAt = cellHeights((x, z) => gen.col(Math.floor(x), Math.floor(z)).h); }

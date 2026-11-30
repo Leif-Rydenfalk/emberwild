@@ -341,3 +341,19 @@ test('physics: the flat box buffer moves exactly as the array version', async ()
   }
   assert.ok(n >= 12000);
 });
+
+// round 4: spawn spots and chunk animals take the structure kind from the sites worker's chunk table: the same kind as
+// structureAt here, column by column
+test('site kinds: the worker chunk table is structureAt per column', async () => {
+  const WG = await import('../src/worldgen.js');
+  let reply = null; globalThis.self = { postMessage(m) { reply = m; } };
+  await import('../src/sitesworker.js?kindstest');
+  const seed = 11, ref = new WG.WorldGen(seed);
+  const c = ref.st.near(0, -1500, -1500, 1500, 1500).find(s => /castle|settlement|village/.test(s.kind || s.type));
+  for (const [cx, cz] of [[Math.floor(c.x / 16), Math.floor(c.z / 16)], [3, -2]]) {
+    self.onmessage({ data: { id: 1, kinds: true, seed, cx, cz } });
+    assert.equal(reply.rec.length, 256);
+    for (let i = 0; i < 256; i += 5) { const st = ref.structureAt(0, cx * 16 + (i & 15), cz * 16 + (i >> 4)); assert.equal(reply.rec[i], st ? st.kind || st.type : null, cx + ',' + cz + ' #' + i); }
+  }
+  delete globalThis.self;
+});
