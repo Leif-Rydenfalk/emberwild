@@ -487,7 +487,7 @@ export class LeafField {
     // edits first (the same frame), then new / changed chunks, nearest first
     const per = g.mobile ? 1 : 2; let done = 0;
     for (const k of this.dirty) {
-      if (done >= per && !this._editNow) break;
+      if (done >= (this._editNow ? 4 : per)) break;   // round 11: an edit frame scans at most 4 columns (a burst of tick / support edits scanned every dirty column at once: 99 ms leaf frames in a flight)
       const [cx, cz] = k.split(',').map(Number), L = this.scanChunk(cx, cz);
       if (L) this.lists.set(k, L); else this.lists.delete(k);
       this.dirty.delete(k); this._needA = true; done++;

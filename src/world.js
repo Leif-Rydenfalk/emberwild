@@ -2967,7 +2967,10 @@ export class World {
     // a frame's budget for instant meshes (pump resets it): a player's edit always meshes now; ticks, growth, fire and
     // support settling share ~3 ms a frame and otherwise wait for the worker's re-mesh a frame or two later (each instant
     // section is ~1-5 ms of main-thread meshing: the parity_support / aura / fluids spikes, r5 perf builder)
-    if (sent.length <= 8 && this.instantEdits && this.game.settings?.instantEdits !== false && (opts.player || (this._instBudget ?? 3) > 0)) {
+    // round 11 (perf builder: support pops 5-10 ms each, up to 98; random-tick frames 37-57 ms): generated fixes (support
+    // settling) and random-tick growth never instant-mesh; their old mesh stays until the worker's re-mesh lands
+    const bg = !opts.player && (opts.generated || this.tickEdits);
+    if (sent.length <= 8 && !bg && this.instantEdits && this.game.settings?.instantEdits !== false && (opts.player || (this._instBudget ?? 3) > 0)) {
       // the edited sections first; a neighbour section only when the edit sits on its border (its face there opens or
       // closes) and the frame budget (~2 ms) allows. The old path re-meshed every geo section (up to 27) and stuttered.
       const t0 = performance.now(), own = new Map(), nb = new Map();

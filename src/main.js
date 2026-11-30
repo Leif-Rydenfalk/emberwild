@@ -1562,10 +1562,13 @@ class Game {
     // remesh + light): the 81 columns go round robin from where the last tick stopped, so every column still gets its
     // turns; only a slow machine sees growth a little later
     const t0 = performance.now(), N = 81; let i = this._rtI || 0, k = 0;
-    for (; k < N; k++, i = (i + 1) % N) {
-      w.randomBlocks(pcx + (i % 9) - 4, pcz + Math.floor(i / 9) - 4, 3, tick);
-      if (performance.now() - t0 > RT_MS) { k++; i = (i + 1) % N; break; }
-    }
+    w.tickEdits = true;   // round 11 (perf builder: random-tick frames of 37-57 ms): their edits skip the instant mesh (world.js setMany)
+    try {
+      for (; k < N; k++, i = (i + 1) % N) {
+        w.randomBlocks(pcx + (i % 9) - 4, pcz + Math.floor(i / 9) - 4, 3, tick);
+        if (performance.now() - t0 > RT_MS) { k++; i = (i + 1) % N; break; }
+      }
+    } finally { w.tickEdits = false; }
     this._rtI = k >= N ? 0 : i;
   }
   growTree(x, y, z) {

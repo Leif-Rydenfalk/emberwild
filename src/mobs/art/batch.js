@@ -79,3 +79,15 @@ export class MobBatch {
   // stop batching (e.g. ?nobatch): give every mob its own meshes back
   clear(list) { for (const e of list) if (e.model?.batched) MobBatch.own(e.model, true); for (const b of this.b.values()) { this.group.remove(b.im); b.im.geometry.dispose(); } this.b.clear(); }
 }
+
+// shader warm-up (src/warmup.js, round 11): the two batch programs (instanced, instance colour, uvOff) compiled behind the
+// loading screen; a QA flight compiled them mid-play when the first art mob came into view (158 and 277 ms frames)
+export function warmMeshes(geo) {
+  const out = [];
+  for (const glass of [false, true]) {
+    const g = geo.clone(); g.setAttribute('uvOff', new THREE.InstancedBufferAttribute(new Float32Array(2), 2));
+    const im = new THREE.InstancedMesh(g, glass ? mats().glass : mats().base, 1); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.frustumCulled = false;
+    out.push(im);
+  }
+  return out;
+}

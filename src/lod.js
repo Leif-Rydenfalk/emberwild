@@ -364,7 +364,13 @@ export class Lod {
       d[(z * MASK + x) * 2] = v;
     }
     if (this.surf?.mask(d, cx, cz, MASK)) this.ramping = true;   // green: the surface ring's patches
-    this.maskSig0 = true; this.coverMemo = new Map(); this.hideUnder();
+    // round 11 (flight probe: updateMask + hideUnder 44-66 ms frames, re-run on every chunk upload and every frame of a fade
+    // ramp): covered() and hideUnder() read only which cells are fully shown (255), so they re-run only when that set
+    // (or the mask's origin) changed; hideUnder's 500 ms refresh (update) still catches new patch levels and staged sites
+    let fh = cx * 73856093 ^ cz * 19349663;
+    for (let i = 0; i < d.length; i++) if (d[i] >= 255) fh = (Math.imul(fh ^ (i + 1), 0x9E3779B1) + 0x7F4A7C15) | 0;
+    this.maskSig0 = true;
+    if (fh !== this.fullH || !this.coverMemo) { this.fullH = fh; this.coverMemo = new Map(); this.hideUnder(); }
     if (seen.size > keep.size * 2 + 64) for (const k of [...seen.keys()]) if (!keep.has(k)) seen.delete(k);
     this.maskTex.needsUpdate = true;
     this.uniforms.maskInfo.value.set(cx, cz, MASK);
@@ -448,8 +454,11 @@ export class Lod {
     // fully shown chunks (red) or fully shown surface-ring patches (green): the vertex shader collapses every cell of such
     // a tile (loadedAt / ringAt), so submitting it only cost vertex work (~1 M triangles of the 1.2-1.4 M LOD terrain
     // triangles in view at the surface on debian, 2026-11-29)
-    const d = this.maskData;
-    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) { const i = (z * MASK + x) * 2; if (d[i] < 255 && d[i + 1] < 255) return false; }
+    // round 11: a tile with water under the ring is still drawn: the ring leaves its water out (ringWater 0, round 10) and the
+    // LOD water tops stand over its bed (lod/shaders.js ringAt), so skipping such a tile left the sea as a haze-coloured hole
+    // (debian, 1.6 km off the castle over the sea: a pale band by day, a black one at night)
+    const d = this.maskData, ringOk = !t.wet || this.uniforms.ringWater.value > 0.5;
+    for (let z = z0; z < z0 + n; z++) for (let x = x0; x < x0 + n; x++) { const i = (z * MASK + x) * 2; if (d[i] < 255 && (!ringOk || d[i + 1] < 255)) return false; }
     return true;
   }
 
@@ -587,6 +596,7 @@ export class Lod {
         if (nl !== t.layer) { this.fadingOut.push({ t: Object.assign({}, t, { boxes: null }), since: now, freeLayer: t.layer }); t.fadeIn = now; }
       } else this.stats.pending = Math.max(0, this.stats.pending - 1);
       t.layer = nl; t.minY = m.minY; t.maxY = m.maxY; t.ready = true; t.preview = !!m.preview;
+      { let wet = false; const md = m.data; for (let i = 1; i < md.length; i += 4) if (md[i] > 0) { wet = true; break; } t.wet = wet; }   // round 11: any water cell (covered(): the ring leaves its water to the LOD)
       if (m.preview) { this.stats.previews++; if (this.stats.tPreview === null) this.stats.tPreview = Math.round(performance.now() - (this.t0 || 0)); }
       else { this.stats.built++; if (m.cached) this.stats.cached++; else this.stats.buildMs = this.stats.buildMs * 0.9 + m.ms * 0.1; }
       this.dirty = true;

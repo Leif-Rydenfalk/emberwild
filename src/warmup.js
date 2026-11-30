@@ -4,6 +4,7 @@
 // mapping of the target), not by the material object, so one stand-in per combination is enough. Without it
 // the first creature or dropped item of a kind costs a 200+ ms frame on phones (Leif's iPhone, v0.50).
 import * as THREE from '../vendor/three.module.js';
+import { warmMeshes as mobWarm } from './mobs/art/batch.js';
 
 function variants() {
   const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); tex.needsUpdate = true;
@@ -34,6 +35,7 @@ export function warmShaders(game) {
     const inst = new THREE.InstancedMesh(geo, m, 1); inst.position.copy(at); warm.add(inst);   // instanced art mobs, avatars
   }
   const sm = new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true }), sp = new THREE.Sprite(sm); sp.position.copy(at); warm.add(sp);
+  try { for (const im of mobWarm(geo)) { im.position.copy(at); warm.add(im); } } catch (e) { console.warn('EW-warmup mobs', e); }   // round 11: the art mobs' batch programs
   const pm = new THREE.PointsMaterial({ size: 1, vertexColors: true, transparent: true }), pts = new THREE.Points(geo, pm); pts.position.copy(at); warm.add(pts);
   const lm = new THREE.LineBasicMaterial({ transparent: true }), ln = new THREE.LineSegments(geo, lm); ln.position.copy(at); warm.add(ln);
   // every material already in the scene, visible or not (three's compile only walks visible objects, and the leaf /
