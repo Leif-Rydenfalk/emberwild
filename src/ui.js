@@ -24,7 +24,7 @@ import { effectRows, barTints } from './effectsview.js';
 import { areaStats } from './areastats.js';
 import * as Profile from './profile.js';   // "Who are you?" and the shared worlds on the title
 import { openReader } from './reader.js';   // notes, scrolls, letters, books: measured pages (loreScreen)
-import { wordmark, whisper, paintBackdrop, driftCamera, menuNav } from './menukit.js';   // the menus' shared pieces
+import { menuNav } from './menukit.js';   // keyboard / gamepad between a menu's buttons (no look of its own)
 import { enchantPower, tableLore, shelfFromBooks } from './shelves.js';
 import { craftEntries, smeltEntries, potEntries, bookList, haveOf, CATS, newlyUnlocked, entryKey } from './recipebook.js';
 import { UI_SCREENS } from './registry.js';
@@ -2147,62 +2147,41 @@ export class UI {
   loreScreen(L, key) { return openReader(this, L && typeof L === 'object' && !Array.isArray(L) ? L : { text: L }, key); }
 
   // ---------- menus ----------
-  // the front page (Leif 2026-11-29: "Dark fantasy. Mystery."): the last world wakes behind the name and turns
-  // slowly under the sky (a painted night until its ground is in, or when there is no world yet); EMBERWILD in
-  // ember-lit pixel letters, a line in the world's own voice that changes, three carved plates. A click on the
-  // backdrop still continues the last world (or quietly begins one), like the classic front page
+  // the front page (Leif 2026-11-30: "a simple 'Loading engine...', then no image, just the UI, and then you press
+  // Start and then the world loads. Simple. Intuitive. Powerful."): the name in plain pixel text on a plain dark
+  // background, then plain pixel text buttons. No world is loaded or drawn behind it; Start begins loading it.
   title(worlds, onPlay) {
     this.hud.style.display = 'none';
-    const g = this.game, el = $('div', 'title-screen dusk' + (worlds[0] ? ' over-world' : ''));
-    const paint = paintBackdrop(((worlds[0]?.seed | 0) || 7) + 1); el.appendChild(paint);
-    el.appendChild($('div', 'title-veil'));
-    const crest = $('div', 'title-crest'); crest.append($('div', 'title-glow'), wordmark()); el.appendChild(crest);
-    const lore = $('div', 'title-lore'); el.appendChild(lore); whisper(lore);
-    const plates = $('div', 'title-plates'); el.appendChild(plates);
+    const el = $('div', 'title-screen classic plain');
+    el.innerHTML = `<div class="logo">EMBERWILD</div>`;
+    const btns = $('div', 'title-btns'); el.appendChild(btns);
     el.appendChild($('div', 'title-ver', esc(this.game.version)));
-    // a new world may be begun hardcore: one life, hard, the end is spectating (a skull, lit when on)
+    // a new world may be begun hardcore (one life, hard, the end is spectating) and with cheats: two text toggles
     let hard = false, cheats = false;
-    if (!worlds[0]) {
-      const hc = $('div', 'title-hardcore', glyph('skull')); hc.title = 'Hardcore'; hc.tabIndex = 0;
-      hc.onclick = (e) => { e.stopPropagation?.(); hard = !hard; hc.classList.toggle('on', hard); this.clickSfx(); };
-      el.appendChild(hc);
-      // Allow Cheats for the new world (src/cheats.js): off unless lit
-      const ch = $('div', 'title-hardcore title-cheats', '⚑'); ch.title = 'Allow cheats'; ch.tabIndex = 0;
-      ch.onclick = (e) => { e.stopPropagation?.(); cheats = !cheats; ch.classList.toggle('on', cheats); this.clickSfx(); };
-      el.appendChild(ch);
-    }
-    let undrift = () => {}; this._undrift = null;
     const play = () => {
-      undrift();
       const w = worlds[0] || { name: 'Emberwild', seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true, cheats };
       if (w.isNew && hard) { w.hardcore = true; RULES.newHardcore = true; }   // rules.js load() picks it up for the fresh world
       onPlay(w);
     };
-    const plate = (html, f, cls = '') => { const b = $('button', 'btn plate ' + cls, html); b.onclick = (e) => { e.stopPropagation?.(); el.querySelector('.title-pop')?.remove?.(); f(); }; plates.appendChild(b); return b; };
-    plate(worlds[0] ? `Continue<span class="plate-sub">${esc(worlds[0].name)}</span>` : 'Begin', play, 'primary');
-    this.titleProfiles(el, worlds, onPlay, plates);
-    plate('Options', () => { undrift(); this.settings(() => this.title(worlds, onPlay), { titleScreen: true }); });
-    el.onclick = () => {
-      if (el.querySelector('.title-pop')) return;   // a chooser is open
-      play();
-    };
-    const scr = this.show(el, { dark: true, titleScreen: true });
-    // the world behind: turn slowly while the title is up; the painted night fades once its ground is in
-    if (worlds[0]) {
-      undrift = driftCamera(g, () => this.screen === scr); this._undrift = undrift;
-      const t = setInterval(() => { if (this.screen !== scr) { clearInterval(t); return; } if ((g.world?.chunks?.size || 0) > 24) { paint.classList.add('gone'); el.classList.add('live'); clearInterval(t); } }, 500); t?.unref?.();
+    const btn = (html, f, cls = '') => { const b = $('button', 'btn' + (cls ? ' ' + cls : ''), html); b.onclick = (e) => { e.stopPropagation?.(); el.querySelector('.title-pop')?.remove?.(); f(b); }; btns.appendChild(b); return b; };
+    btn('Start', play, 'title-start');
+    this.titleProfiles(el, worlds, onPlay, btns);
+    btn('Options', () => this.settings(() => this.title(worlds, onPlay), { titleScreen: true }));
+    if (!worlds[0]) {
+      btn('Hardcore: Off', (b) => { hard = !hard; b.textContent = 'Hardcore: ' + (hard ? 'On' : 'Off'); b.classList.toggle('on', hard); this.clickSfx(); }, 'title-hc');
+      btn('Cheats: Off', (b) => { cheats = !cheats; b.textContent = 'Cheats: ' + (cheats ? 'On' : 'Off'); b.classList.toggle('on', cheats); this.clickSfx(); }, 'title-ch');   // Allow Cheats for the new world (src/cheats.js)
     }
+    this.show(el, { dark: true, titleScreen: true });
     menuNav(el, this);
   }
   // the title's two corners: who you are (your name is your id: inventory, armour, XP follow you into any
   // world) and every world on the server (shared saves; the newer of server and browser copy is played)
-  // (the menu kit: who you are sits in the top corner, Worlds is a plate when the title gives its plates)
+  // (Worlds is a plain text button in the title's list when the title gives its list)
   titleProfiles(el, worlds, onPlay, plates = null) {
     const g = this.game, stop = (f) => (e) => { e.stopPropagation?.(); f(e); };
-    const who = $('button', 'title-who'), wl = plates ? $('button', 'btn plate title-worlds', 'Worlds') : $('div', 'title-who title-worlds', 'Worlds');
+    const who = $('button', 'title-who'), wl = plates ? $('button', 'btn title-worlds', 'Worlds') : $('div', 'title-who title-worlds', 'Worlds');
     const label = () => { who.textContent = Profile.currentName() || 'Who are you?'; };
     label(); el.append(who); (plates || el).appendChild(wl);
-    onPlay = ((f) => (w) => { this._undrift?.(); f(w); })(onPlay);
     const pop = (title) => { el.querySelector('.title-pop')?.remove(); const p = $('div', 'title-pop panel'); p.onclick = (e) => e.stopPropagation?.(); p.appendChild($('div', 'label center', title)); el.appendChild(p); return p; };
     const choose = async () => {
       const p = pop('Who are you?'), list = $('div', 'title-pop-list'); p.appendChild(list);
@@ -2230,7 +2209,7 @@ export class UI {
       if (!all.size) list.appendChild($('div', 'title-pop-note', 'no worlds yet'));
       // a new world: a name, then it begins (a fresh seed, survival)
       const row = $('div', 'title-pop-row title-new'), inp = document.createElement('input'); inp.className = 'title-pop-input'; inp.placeholder = 'a new world'; inp.maxLength = 32;
-      const go = $('button', 'btn', '&#10022;'); go.title = 'Begin a new world';
+      const go = $('button', 'btn', 'New'); go.title = 'Begin a new world';
       const begin = () => { const n = String(inp.value || '').trim().slice(0, 32); if (!n) { inp.focus?.(); return; } this.clickSfx(); p.remove(); onPlay({ name: n, seed: String((Math.random() * 1e9) | 0), mode: 'survival', isNew: true, cheats: false }); };
       go.onclick = begin; inp.onkeydown = (e) => { e.stopPropagation?.(); if (e.key === 'Enter') begin(); };
       row.append(inp, go); p.appendChild(row);
@@ -2238,14 +2217,13 @@ export class UI {
     who.onclick = stop(choose); wl.onclick = stop(open);
     if (!Profile.currentName()) choose();
   }
-  // the menus wear one kit (style.css "menu kit"): dark stone, iron rivets, gothic corners, carved plates
+  // plain pixel text buttons (Leif 2026-11-30: "No UI. No image. No graphics. Just pixelated text buttons")
   pause() {
-    const box = $('div', 'panel menu kit pause-menu');
-    box.appendChild($('div', 'menu-crest', '<i></i>'));
-    const b = (t, f, cls = '') => { const x = $('button', 'btn plate ' + cls, t); x.onclick = f; box.appendChild(x); return x; };
+    const box = $('div', 'panel menu');
+    const b = (t, f, cls = '') => { const x = $('button', 'btn ' + cls, t); x.onclick = f; box.appendChild(x); return x; };
     b('Return', () => this.close());
     b('Options', () => this.settings(() => this.pause()));
-    b(glyph('full'), () => { this.game.toggleFullscreen(); }, 'glyph-btn');
+    b('Fullscreen', () => { this.game.toggleFullscreen(); });
     b('Report', () => this.game.shots?.openReport());   // src/shots.js: screenshot + what's wrong to the builders (Ctrl+B; touch players use this)
     b('Leave', () => this.game.quitToTitle());
     this.show(box, { dark: true, pause: true }); menuNav(box, this);
@@ -2269,7 +2247,7 @@ export class UI {
   }
   settings(back, opts = {}) {
     const g = this.game, s = g.settings;
-    const box = $('div', 'panel menu wide kit options-menu');
+    const box = $('div', 'panel menu wide');
     box.appendChild($('div', 'label center', 'Options'));
     const slider = (label, key, min, max, step, fmt) => {
       const row = $('div', 'opt'); const lab = $('span', '', ''); const inp = $('input'); inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step; inp.value = s[key];
@@ -2323,23 +2301,23 @@ export class UI {
       u(); box.appendChild(x); }
     // world rule (saved with the world, same as /gamerule keepInventory): Leif 2026-11-26 wants it on for now
     if (g.playing) {
-      const x = $('button', 'btn glyph-label', ''), u = () => (x.innerHTML = `${glyph('keep')} Keep Inventory: ${RULES.get('keepInventory') ? 'ON' : 'OFF'}`);
+      const x = $('button', 'btn', ''), u = () => (x.innerHTML = `Keep Inventory: ${RULES.get('keepInventory') ? 'ON' : 'OFF'}`);
       x.onclick = () => { RULES.set('keepInventory', !RULES.get('keepInventory')); g.saveDirty = true; u(); this.clickSfx(); }; u(); box.appendChild(x);
     }
     g.mobileOptions?.(slider, tog);   // mobile hook: touch look, frame cap, post, aim
-    if (g.optionsScreen) { const k = $('button', 'btn glyph-btn', glyph('keys')); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
+    if (g.optionsScreen) { const k = $('button', 'btn', 'Controls'); k.onclick = () => g.optionsScreen(); box.appendChild(k); }
     const leave = () => { g.saveSettings(); back(); };
     const done = $('button', 'btn', 'Done'); done.onclick = leave; box.appendChild(done);
     this.show(box, { dark: true, back: leave, ...opts }); menuNav(box, this);   // Esc saves and steps back, like Done (opts.titleScreen: opened from the title, the world behind stays asleep)
   }
-  // minimal: the cause, the score, two glyph buttons that wake after a second (no accidental respawn mid-click)
+  // minimal: the cause, the score, two text buttons that wake after a second (no accidental respawn mid-click)
   death(cause, score) {
-    const box = $('div', 'death kit');
+    const box = $('div', 'death');
     // the score as a row of glowing orbs, more the further you got (no number: Leif 2026-11-28)
     const orbs = Math.min(12, Math.ceil(Math.log2((score | 0) + 1)));
     box.innerHTML = `<div class="dt">You Perished</div><div class="ds">${esc(cause)}</div><div class="ds score" title="${score | 0}">${'<i class="orb"></i>'.repeat(orbs)}</div>`;
-    const r = $('button', 'btn plate glyph-btn', glyph('again')); r.onclick = () => { this.close(); this.game.respawn(); }; r.title = 'Rise again';
-    const q = $('button', 'btn plate glyph-btn', glyph('home')); q.onclick = () => this.game.quitToTitle(); q.title = 'Leave';
+    const r = $('button', 'btn', 'Respawn'); r.onclick = () => { this.close(); this.game.respawn(); };
+    const q = $('button', 'btn', 'Title Screen'); q.onclick = () => this.game.quitToTitle();
     r.disabled = q.disabled = true; setTimeout(() => { r.disabled = q.disabled = false; }, 1000);
     box.append(r, q);
     this.show(box, { dark: true, death: true }); menuNav(box, this);

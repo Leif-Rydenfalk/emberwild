@@ -6,7 +6,7 @@
 //   paintBackdrop() the title's painted night when no world wakes behind it (moon, ridges, a ruined tower, embers)
 //   driftCamera()   the world behind the title turns slowly, eyes a little up to the sky; restore() puts it back
 //   menuNav(root)   arrow keys / W S and a gamepad's d-pad and A / B move between a menu's plates
-// ui.js (title, pause, settings, death) and src/reader.js use it. Main thread only for the DOM parts.
+// Leif 2026-11-30 asked for the old plain pixel menus back: only menuNav is used now (src/ui.js); the rest is unused. Main thread only for the DOM parts.
 import { WHISPERS, INSCRIPTIONS, EPITAPHS } from './lore/voice.js';
 
 const doc = () => globalThis.document;
@@ -259,4 +259,5 @@ export function installKit() {
   const st = globalThis.document?.documentElement?.style; if (!st?.setProperty) return;
   try { for (const k in KIT) { const u = KIT[k](); if (u) st.setProperty('--k-' + k, `url("${u}")`); } } catch {}
 }
-installKit();
+// not installed (Leif 2026-11-30: "No UI. No image. No graphics. Just pixelated text buttons"): the menus are plain again;
+// only menuNav (keyboard / gamepad between buttons) is used, by src/ui.js. The painted pieces stay here, unused.

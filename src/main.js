@@ -292,7 +292,7 @@ class Game {
     const tok = this._bootTok = (this._bootTok || 0) + 1;
     if (done) { if (!el.classList.contains('done')) requestAnimationFrame(() => requestAnimationFrame(() => { if (this._bootTok === tok) el.classList.add('done'); })); return; }
     el.classList.remove('done');
-    el.querySelector('.b-msg').textContent = msg || (frac != null ? 'shaping the world... ' + Math.round(Math.min(1, frac) * 100) + '%' : 'loading engine...');
+    el.querySelector('.b-msg').textContent = msg || (frac != null ? 'Loading world... ' + Math.round(Math.min(1, frac) * 100) + '%' : 'Loading engine...');
   }
 
   toggleFullscreen() {
@@ -463,12 +463,13 @@ class Game {
     this.playing = false;
     document.exitPointerLock();
     const worlds = await Save.listWorlds().catch(() => []);
-    // the title is a window: the last world wakes behind the name, a click steps into it
-    this.ui.title(worlds, w => { if (this.meta && this.meta.name === w.name) { this.ui.close(); this.ui.hud.style.display = ''; this.lock(); } else this.startWorld(w); });
-    if (worlds[0]) this.startWorld(worlds[0], true);
+    // the title is plain text buttons on a plain background (Leif 2026-11-30): nothing loads or draws behind it; Start
+    // begins loading the world (the loading line shows its progress), then play
+    this.ui.title(worlds, w => { if (this.meta && this.meta.name === w.name && this.playing) { this.ui.close(); this.ui.hud.style.display = ''; this.lock(); } else this.startWorld(w); });
   }
   async startWorld(w, behindTitle) {
     bootMark('start');
+    if (!behindTitle) this.boot('Loading world...');   // Start pressed: the plain loading line until the ground is in (tickFrozen)
     this.audio.start();
     bootMark('audio');
     const existing = (await Save.listWorlds()).find(x => x.name === w.name);
@@ -664,6 +665,7 @@ class Game {
   frame(t) {
     requestAnimationFrame(t2 => this.frame(t2));
     if (this.glLost) return;   // the GPU context is gone until 'webglcontextrestored' (constructor)
+    if (!this.playing && this.ui?.screen?.titleScreen) return;   // the title draws no world behind it (Leif 2026-11-30: "no image, just the UI")
     // the sim clock advances on every vsync, rendered or not (ticks are 50 ms of game time each)
     const simDt = Math.min(0.25, Math.max(0, (t - (this.lastSim ?? t)) / 1000)); this.lastSim = t;
     if (this.playing) this.acc += simDt;

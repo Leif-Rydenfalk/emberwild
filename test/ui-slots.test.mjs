@@ -392,22 +392,22 @@ test('options: no Brightness slider (set per device), and colour-blind aids', as
   assert.match(ui.tooltip.innerHTML, /<b class="rar r0">(<span class="kind">[^<]*<\/span> )?○ /);
 });
 
-test('title: a new world can be begun hardcore with the skull; existing worlds show no skull', async () => {
+test('title: a new world can be begun hardcore with the Hardcore text button; existing worlds show no toggle', async () => {
   const { RULES } = await import('../src/rules.js'); const { SYSTEMS } = await import('../src/registry.js');
   const { setName } = await import('../src/profile.js'); setName('Tester');   // the title asks 'Who are you?' until a name is set
   const { ui } = makeGame(); let started = null;
   ui.title([], (w) => { started = w; });
-  const skull = []; ui.screen.el.walk(e => { if (e._cls.has('title-hardcore') && !e._cls.has('title-cheats')) skull.push(e); });
-  assert.equal(skull.length, 1);
+  const skull = [], start = []; ui.screen.el.walk(e => { if (e._cls.has('title-hc')) skull.push(e); if (e._cls.has('title-start')) start.push(e); });
+  assert.equal(skull.length, 1); assert.equal(start.length, 1);
   skull[0].onclick({ stopPropagation() {} });
   ui.screen.el.querySelector('.title-pop')?.remove?.();   // the 'Who are you?' chooser opens by itself without a stored name
-  ui.screen.el.children[0].onclick();
+  start[0].onclick({ stopPropagation() {} });
   assert.equal(started.hardcore, true); assert.equal(RULES.newHardcore, true);
   SYSTEMS.find(s => s.name === 'wp7.rules').load(undefined);
   assert.equal(RULES.hardcore, true); assert.equal(RULES.difficulty, 'hard'); assert.equal(RULES.newHardcore, false);
   RULES.load(undefined); ui.close();
   const t = makeGame(); t.ui.title([{ name: 'Old' }], () => {});
-  const none = []; t.ui.screen.el.walk(e => { if (e._cls.has('title-hardcore')) none.push(e); }); assert.equal(none.length, 0);
+  const none = []; t.ui.screen.el.walk(e => { if (e._cls.has('title-hc')) none.push(e); }); assert.equal(none.length, 0);
 });
 
 test('bundle icons: signature follows the top contents, their order, the fill step and the dye; cached per signature', () => {

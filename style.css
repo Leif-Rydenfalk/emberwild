@@ -820,199 +820,32 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .toasts, .tr-stack { z-index: 70; }
 .held-name { bottom: calc(var(--slot) + var(--gui) * 40px); }
 
-/* ---------- menu kit (Leif 2026-11-29: "refine the start menus, and menus in general. Dark fantasy. Mystery.") ----------
-   One language for the title, pause, options, death, loading and every reader: dark stone panels in an iron band with
-   riveted gothic corners (--k-gothic), carved iron-rimmed plates for buttons (--k-plate) that warm with an ember glow on
-   hover and keyboard / pad focus, bone-white text on near-black, ember for what matters. Frames are pixel sprites
-   painted by src/menukit.js; nothing animates but a glow, a whisper and the title's stars. */
-:root {
-  --k-bone: #e6dac2; --k-dim: #9c907e; --k-ember: #ff8a32; --k-ember-hi: #ffd08a; --k-glow: rgba(255, 112, 36, 0.32);
-  --k-coal: #0b090e; --k-ink: #26150a; --k-ink-red: #5c1a0c; --k-vellum: #dcc89e; --k-f6: calc(var(--gui) * 6px);
-}
-/* panels */
-.panel.kit, .title-pop.panel {
-  border: var(--k-f6) solid transparent; border-image: var(--k-gothic) 6 repeat; image-rendering: pixelated;
-  background:
-    radial-gradient(ellipse at 50% 0%, rgba(255, 120, 40, 0.07), transparent 55%),
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 var(--px), transparent var(--px) calc(var(--gui) * 10px)),
-    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.12) 0 var(--px), transparent var(--px) calc(var(--gui) * 22px)),
-    linear-gradient(#1f1b26, #15121a 70%, #100d14);
-  background-clip: padding-box; color: var(--k-bone); padding: calc(var(--gui) * 7px) calc(var(--gui) * 8px);
-  box-shadow: 0 calc(var(--gui) * 6px) calc(var(--gui) * 18px) rgba(0, 0, 0, 0.8);
-}
-.panel.kit .label.center, .title-pop .label.center { color: var(--k-ember-hi); letter-spacing: 0.14em; text-transform: uppercase; font-size: 1.1em; text-shadow: 0 var(--px) 0 #000, 0 0 calc(var(--gui) * 5px) rgba(255, 120, 40, 0.35); }
-.panel.kit .label.center::before, .title-pop .label.center::before { content: '\2014 '; color: #5a4a3a; }
-.panel.kit .label.center::after, .title-pop .label.center::after { content: ' \2014'; color: #5a4a3a; }
-.menu-crest { display: flex; justify-content: center; margin: calc(var(--gui) * -1px) 0 calc(var(--gui) * 4px); }
-.menu-crest i { display: block; width: calc(var(--gui) * 13px); height: calc(var(--gui) * 13px); background: var(--k-sigil) center / 100% 100% no-repeat; image-rendering: pixelated; filter: drop-shadow(0 0 calc(var(--gui) * 3px) rgba(255, 120, 40, 0.45)); animation: kitbreathe 6s ease-in-out infinite; }
-@keyframes kitbreathe { 50% { filter: drop-shadow(0 0 calc(var(--gui) * 5px) rgba(255, 140, 50, 0.7)); } }
-.panel.menu.kit { min-width: min(88vw, calc(var(--gui) * 150px)); }
-.pause-menu { width: min(88vw, calc(var(--gui) * 150px)); }
-.options-menu { width: min(94vw, calc(var(--gui) * 240px)); max-height: 90vh; }
-/* plates: carved stone in an iron rim; the rim's rivets catch the light; an ember warms them on hover and focus */
-.btn.plate, .kit .btn, .title-pop .btn, .reader .btn {
-  border: var(--f3) solid transparent; border-image: var(--k-plate) 3 repeat; image-rendering: pixelated;
-  background: linear-gradient(#36313f, #26222d 55%, #1b1820); background-clip: padding-box;
-  color: var(--k-bone); letter-spacing: 0.08em; text-shadow: var(--px) var(--px) 0 #000; outline: none; box-shadow: none;
-  padding: calc(var(--gui) * 3.5px) calc(var(--gui) * 7px); margin: calc(var(--gui) * 1.5px) 0;
-}
-.btn.plate:hover, .kit .btn:hover, .title-pop .btn:hover, .reader .btn:hover,
-.btn.plate:focus-visible, .kit .btn:focus-visible, .title-pop .btn:focus-visible, .reader .btn:focus-visible {
-  background: linear-gradient(#423a48, #2e2834 55%, #201b25); color: #fff0d8; outline: none; filter: none;
-  text-shadow: var(--px) var(--px) 0 #000, 0 0 calc(var(--gui) * 4px) rgba(255, 140, 50, 0.75); box-shadow: 0 0 calc(var(--gui) * 6px) var(--k-glow);
-}
-.btn.plate:focus-visible, .kit .btn:focus-visible, .title-pop .btn:focus-visible, .reader .btn:focus-visible, .kit input:focus-visible, .title-who:focus-visible, .title-hardcore:focus-visible { outline: var(--px) solid rgba(255, 170, 90, 0.85); outline-offset: var(--px); }
-.btn.plate:active, .kit .btn:active, .title-pop .btn:active, .reader .btn:active { transform: translateY(var(--px)); background: linear-gradient(#1b1820, #26222d); }
-.btn.plate:disabled, .kit .btn:disabled, .reader .btn:disabled { opacity: 0.35; filter: grayscale(0.6); box-shadow: none; text-shadow: var(--px) var(--px) 0 #000; }
-.kit .btn.on, .title-pop .btn.on { color: var(--k-ember-hi); box-shadow: inset 0 0 0 var(--px) rgba(255, 150, 60, 0.45); }
-.btn.plate.primary { color: var(--k-ember-hi); }
-.plate-sub { display: block; font-size: 0.72em; color: var(--k-dim); letter-spacing: 0.04em; margin-top: var(--px); text-shadow: var(--px) var(--px) 0 #000; }
-.kit .glyph-btn .glyph { filter: drop-shadow(var(--px) var(--px) 0 #000); }
-/* options: labels in bone, sliders as an iron groove with an ember-lit grip */
-.kit .opt { margin: calc(var(--gui) * 2.5px) 0; }
-.kit .opt > span { color: var(--k-bone); letter-spacing: 0.04em; font-size: 0.95em; }
-.kit input[type=range] { -webkit-appearance: none; appearance: none; height: calc(var(--gui) * 7px); background: transparent; margin: calc(var(--gui) * 1px) 0; cursor: pointer; }
-.kit input[type=range]::-webkit-slider-runnable-track { height: calc(var(--gui) * 3px); background: #08070a; box-shadow: 0 0 0 var(--px) #3a3644, inset 0 var(--px) 0 #000; }
-.kit input[type=range]::-moz-range-track { height: calc(var(--gui) * 3px); background: #08070a; box-shadow: 0 0 0 var(--px) #3a3644; }
-.kit input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: calc(var(--gui) * 4px); height: calc(var(--gui) * 8px); margin-top: calc(var(--gui) * -2.5px); background: linear-gradient(#ffd08a, #d87a2a 60%, #8a3a10); border: var(--px) solid #000; border-radius: 0; box-shadow: 0 0 calc(var(--gui) * 3px) var(--k-glow); }
-.kit input[type=range]::-moz-range-thumb { width: calc(var(--gui) * 4px); height: calc(var(--gui) * 8px); background: linear-gradient(#ffd08a, #d87a2a 60%, #8a3a10); border: var(--px) solid #000; border-radius: 0; }
-.kit input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 var(--px) #ffd08a, 0 0 calc(var(--gui) * 5px) rgba(255, 140, 50, 0.8); }
-.kit .music-player { flex-direction: row; align-items: center; justify-content: space-between; gap: calc(var(--gui) * 4px); color: var(--k-dim); }
-.kit .music-player .btn { width: auto; }
-/* behind any menu: a darker vignette; death bleeds a little red into it */
-.screen-wrap.dark { background: radial-gradient(ellipse at center, rgba(10, 7, 14, 0.55), rgba(2, 1, 4, 0.9)); }
-.screen-wrap:has(.death) { background: radial-gradient(ellipse at 50% 45%, rgba(48, 4, 8, 0.55), rgba(0, 0, 0, 0.94) 75%); }
-.screen-wrap:has(.title-screen) { background: transparent; }
-
-/* ---------- title ---------- */
-.title-screen.dusk { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
-  width: 100%; height: 100%; background: #05040a; cursor: default; padding: 0 16px; }
-.title-screen.dusk.over-world { background: transparent; }
-.title-paint { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; image-rendering: pixelated; transition: opacity 3s ease; z-index: 0; pointer-events: none; }
-.title-paint.gone { opacity: 0; }
-.title-veil { position: absolute; inset: 0; z-index: 0; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 38%, transparent 25%, rgba(4, 2, 8, 0.72) 100%), linear-gradient(rgba(4, 2, 8, 0.35), transparent 30%, transparent 55%, rgba(6, 3, 10, 0.85)); }
-.title-crest { position: relative; z-index: 1; margin-top: -6vh; display: flex; justify-content: center; }
-.title-glow { position: absolute; inset: -40% -12%; pointer-events: none; background: radial-gradient(ellipse at 50% 62%, rgba(255, 104, 28, 0.3), transparent 62%); animation: emberglow 5.5s ease-in-out infinite; }
-@keyframes emberglow { 0%, 100% { opacity: 0.55; } 31% { opacity: 0.9; } 44% { opacity: 0.68; } 63% { opacity: 1; } 80% { opacity: 0.75; } }
-.wordmark { position: relative; display: block; image-rendering: pixelated; max-width: 92vw; filter: drop-shadow(0 0 calc(var(--gui) * 5px) rgba(255, 100, 24, 0.5)); }
-.title-lore { position: relative; z-index: 1; margin-top: calc(var(--gui) * 7px); min-height: 1.6em; max-width: min(86vw, 40em); text-align: center;
-  font-family: 'Pixelify Sans', var(--font); font-size: 1.1em; letter-spacing: 0.05em; color: #b4a690; opacity: 0.9; transition: opacity 0.9s ease;
-  text-shadow: 0 var(--px) 0 #000, 0 0 calc(var(--gui) * 6px) #000; }
-.title-lore.fade { opacity: 0; }
-.title-plates { position: relative; z-index: 1; display: flex; flex-direction: column; width: min(78vw, calc(var(--gui) * 140px)); margin-top: calc(var(--gui) * 14px); }
-.title-plates .btn.plate { font-size: 1.05em; padding: calc(var(--gui) * 4px) calc(var(--gui) * 8px); }
-.title-screen.dusk .title-who { position: absolute; z-index: 2; top: calc(var(--gui) * 4px + env(safe-area-inset-top, 0px)); left: calc(var(--gui) * 4px + env(safe-area-inset-left, 0px));
-  font: inherit; font-size: 0.9em; cursor: pointer; color: var(--k-dim); letter-spacing: 0.06em; padding: calc(var(--gui) * 2px) calc(var(--gui) * 5px);
-  border: var(--f3) solid transparent; border-image: var(--k-plate) 3 repeat; image-rendering: pixelated; background: rgba(20, 17, 24, 0.78); background-clip: padding-box; text-shadow: var(--px) var(--px) 0 #000; }
-.title-screen.dusk .title-who:hover, .title-screen.dusk .title-who:focus-visible { color: var(--k-ember-hi); }
-.title-screen.dusk .title-ver { position: absolute; z-index: 1; left: calc(var(--gui) * 4px); bottom: calc(var(--gui) * 3px + env(safe-area-inset-bottom, 0px)); color: #6a6070; font-size: 0.8em; text-shadow: var(--px) var(--px) 0 #000; }
-.title-screen.dusk .title-hardcore { z-index: 2; bottom: calc(var(--gui) * 5px + env(safe-area-inset-bottom, 0px)); opacity: 0.4; }
-.title-screen.dusk .title-hardcore:hover { opacity: 0.8; }
-.title-screen.dusk .title-hardcore.on { opacity: 1; }
-.title-screen.dusk .title-cheats { right: calc(var(--gui) * 26px); font-size: calc(var(--gui) * 10px); line-height: 1; color: var(--k-bone); }
-.title-screen .title-pop { z-index: 3; }
-.title-pop .title-pop-input, .kit .title-pop-input { background: #08070a; color: var(--k-bone); border: var(--px) solid #000; box-shadow: inset 0 0 0 var(--px) #2e2a36; }
-.title-new { margin-top: calc(var(--gui) * 3px); padding-top: calc(var(--gui) * 3px); border-top: var(--px) solid #2e2a36; }
-.title-new .btn { width: auto; }
-
-/* ---------- death ---------- */
-.death.kit { display: flex; flex-direction: column; align-items: center; }
-.death.kit .dt { animation: kitrise 1.2s ease-out; }
-.death.kit .dt { font-size: 2.8em; letter-spacing: 0.16em; margin-bottom: calc(var(--gui) * 5px); }
-.death.kit .ds { color: #b8a898; font-family: 'Pixelify Sans', var(--font); letter-spacing: 0.04em; }
-.death.kit .btn.plate { width: calc(var(--gui) * 90px); margin: calc(var(--gui) * 2px) auto; }
-@keyframes kitrise { from { opacity: 0; transform: translateY(calc(var(--gui) * 4px)); } }
-
-/* ---------- readers: notes, scrolls, letters, books (src/reader.js) ---------- */
-.reader { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: calc(var(--gui) * 5px); filter: drop-shadow(0 calc(var(--gui) * 5px) calc(var(--gui) * 10px) rgba(0, 0, 0, 0.85)); max-width: 96vw; }
-.r-sheet { position: relative; color: var(--k-ink); font-family: 'Pixelify Sans', var(--font); font-size: calc(var(--gui) * 7.5px); line-height: 1.5; }
-.r-title { text-align: center; font-family: var(--font); font-weight: 700; letter-spacing: 0.08em; color: var(--k-ink-red); margin-bottom: calc(var(--gui) * 4px); padding-bottom: calc(var(--gui) * 2px); border-bottom: var(--px) dashed rgba(70, 36, 12, 0.35); }
-.r-page { overflow: hidden; height: min(58vh, calc(var(--gui) * 132px)); }
-.r-line { white-space: pre; height: 1.5em; text-shadow: 0 0 var(--px) rgba(40, 18, 4, 0.35); }
-.r-gap { height: 1.5em; }
-.r-nav { display: flex; align-items: center; gap: calc(var(--gui) * 3px); filter: none; }
-.r-nav .btn { width: auto; min-width: calc(var(--gui) * 16px); margin: 0; }
-.r-nav .r-pg { min-width: calc(var(--gui) * 26px); text-align: center; color: var(--k-dim); font-size: 0.85em; text-shadow: var(--px) var(--px) 0 #000; }
-.r-nav .r-close { margin-left: calc(var(--gui) * 6px); }
-/* parchment: warm in the middle, foxed and burnt toward the edges, faint laid lines */
-.r-note .r-sheet, .r-letter .r-sheet {
-  width: min(90vw, calc(var(--gui) * 190px)); padding: calc(var(--gui) * 13px) calc(var(--gui) * 14px) calc(var(--gui) * 14px);
-  background:
-    radial-gradient(ellipse at 28% 22%, rgba(255, 248, 225, 0.4), transparent 55%),
-    radial-gradient(ellipse at 78% 82%, rgba(110, 62, 18, 0.22), transparent 45%),
-    radial-gradient(circle at 15% 78%, rgba(120, 70, 20, 0.16) 0 6%, transparent 7%),
-    radial-gradient(ellipse at center, transparent 52%, rgba(80, 42, 10, 0.5) 100%),
-    repeating-linear-gradient(0deg, rgba(110, 72, 30, 0.06) 0 var(--px), transparent var(--px) calc(var(--gui) * 3px)),
-    #d6c194;
-}
-.r-letter .r-sheet { padding-bottom: calc(var(--gui) * 26px); background-color: #d9c69c; }
-.r-letter .r-sheet::before { content: ''; position: absolute; left: 4%; right: 4%; top: 50%; height: var(--px); background: linear-gradient(90deg, transparent, rgba(80, 44, 14, 0.25), transparent); }   /* the fold */
-.r-letter .r-page { height: min(50vh, calc(var(--gui) * 112px)); }
-.r-seal { position: absolute; right: calc(var(--gui) * 12px); bottom: calc(var(--gui) * 5px); width: calc(var(--gui) * 20px); height: calc(var(--gui) * 20px); image-rendering: pixelated; filter: drop-shadow(var(--px) var(--px) 0 rgba(40, 0, 0, 0.6)); }
-/* a scroll: the sheet between two turned rods */
-.r-scroll .r-sheet {
-  width: min(84vw, calc(var(--gui) * 180px)); margin: calc(var(--gui) * 7px) 0; padding: calc(var(--gui) * 16px) calc(var(--gui) * 14px);
-  background:
-    linear-gradient(rgba(70, 36, 10, 0.55), transparent 7%, transparent 93%, rgba(70, 36, 10, 0.55)),
-    radial-gradient(ellipse at 40% 30%, rgba(255, 248, 225, 0.35), transparent 60%),
-    linear-gradient(90deg, rgba(90, 50, 14, 0.3), transparent 6%, transparent 94%, rgba(90, 50, 14, 0.3)),
-    #dcc89c;
-}
-.r-scroll .r-sheet::before, .r-scroll .r-sheet::after { content: ''; position: absolute; left: calc(var(--gui) * -9px); right: calc(var(--gui) * -9px); height: calc(var(--gui) * 9px);
-  background: linear-gradient(#1a0c04, #6a3e18 22%, #b07a40 45%, #8a5428 62%, #3a1e08 85%, #140802);
-  box-shadow: 0 var(--px) 0 #000, 0 calc(var(--px) * -1) 0 #000, inset calc(var(--gui) * 5px) 0 0 #2a1608, inset calc(var(--gui) * -5px) 0 0 #2a1608; }
-.r-scroll .r-sheet::before { top: calc(var(--gui) * -5px); }
-.r-scroll .r-sheet::after { bottom: calc(var(--gui) * -5px); }
-/* a book: leather boards, two vellum pages with the gutter's shadow, the title gilt on the board */
-.r-book .r-sheet { border: var(--k-f6) solid transparent; border-image: var(--k-leather) 6 repeat; image-rendering: pixelated;
-  background: linear-gradient(#3e2014, #2a140c); background-clip: padding-box; padding: calc(var(--gui) * 4px) calc(var(--gui) * 5px) calc(var(--gui) * 6px); }
-.r-book .r-title { color: #e0b858; border-bottom: none; text-shadow: 0 var(--px) 0 #000, 0 0 calc(var(--gui) * 4px) rgba(255, 190, 80, 0.3); margin-bottom: calc(var(--gui) * 3px); }
-.r-book .r-body { display: flex; perspective: calc(var(--gui) * 400px); }
-.r-book .r-page { width: min(84vw, calc(var(--gui) * 165px)); height: min(62vh, calc(var(--gui) * 150px)); padding: calc(var(--gui) * 10px) calc(var(--gui) * 11px);
-  background: radial-gradient(ellipse at 50% 30%, rgba(255, 250, 230, 0.3), transparent 60%), linear-gradient(90deg, #c8b282, #dcc89e 12%, #e0cea6 70%, #cbb588); box-shadow: inset 0 0 0 var(--px) rgba(60, 30, 8, 0.4); }
-.r-book.spread .r-page { width: min(44vw, calc(var(--gui) * 150px)); }
-.r-book.spread .r-page.left { background: radial-gradient(ellipse at 40% 30%, rgba(255, 250, 230, 0.3), transparent 60%), linear-gradient(90deg, #c4ac7a, #dcc89e 10%, #e0cea6 78%, #a88c58 100%); }
-.r-book.spread .r-page.right { background: radial-gradient(ellipse at 60% 30%, rgba(255, 250, 230, 0.3), transparent 60%), linear-gradient(90deg, #a88c58, #e0cea6 22%, #dcc89e 90%, #c4ac7a); }
-.r-book .r-page.blank { color: transparent; }
-.r-page { transform-origin: left center; backface-visibility: hidden; }
-.r-book.spread .r-page.left { transform-origin: right center; }
-.turn-next .r-body .r-page:last-child { animation: leafnext 0.15s ease-in forwards; }
-.turn-prev .r-body .r-page:first-child { animation: leafprev 0.15s ease-in forwards; }
-.r-page.settle { animation: leafsettle 0.16s ease-out; }
-@keyframes leafnext { to { transform: rotateY(-75deg); filter: brightness(0.6); } }
-@keyframes leafprev { to { transform: rotateY(75deg); filter: brightness(0.6); } }
-@keyframes leafsettle { from { opacity: 0.4; filter: brightness(0.75); } }
-/* writing on a note, scroll or book (src/realm/items.js writeScreen): the same parchment */
-.panel.book.realm-write { border: none; border-image: none; background:
-    radial-gradient(ellipse at 28% 22%, rgba(255, 248, 225, 0.4), transparent 55%), radial-gradient(ellipse at center, transparent 55%, rgba(80, 42, 10, 0.45) 100%), #d6c194;
-  color: var(--k-ink); font-family: 'Pixelify Sans', var(--font); padding: calc(var(--gui) * 12px) calc(var(--gui) * 13px); filter: drop-shadow(0 calc(var(--gui) * 5px) calc(var(--gui) * 10px) rgba(0, 0, 0, 0.85)); box-shadow: none; }
-.panel.book.realm-write .book-title { color: var(--k-ink-red); font-family: var(--font); letter-spacing: 0.08em; border-bottom: var(--px) dashed rgba(70, 36, 12, 0.35) !important; }
-.panel.book.realm-write .btn { color: var(--k-bone); }
-/* the Book of Works (src/works/ui.js): leather boards, vellum leaves, ribbon tabs */
-.panel.works-book { border: var(--k-f6) solid transparent; border-image: var(--k-leather) 6 repeat; image-rendering: pixelated;
-  background: radial-gradient(ellipse at 55% 25%, rgba(255, 250, 230, 0.28), transparent 60%), linear-gradient(90deg, #c4ac7a, #dcc89e 8%, #e0cea6 80%, #ccb688); background-clip: padding-box; color: var(--k-ink); }
-.panel.works-book > .label { color: var(--k-ink-red); text-shadow: none; letter-spacing: 0.08em; border-bottom: var(--px) dashed rgba(70, 36, 12, 0.35); padding-bottom: calc(var(--gui) * 2px); }
-.panel.works-book .dim { color: #6a5034; }
-.panel.works-book b { color: var(--k-ink-red); }
-.panel.works-book .btn { border: none; border-image: none; background: linear-gradient(90deg, #4a2414, #6a3420); color: #f0dcb4; box-shadow: inset 0 0 0 var(--px) #2a1208; text-shadow: var(--px) var(--px) 0 #000; }
-.panel.works-book .btn.on { background: linear-gradient(90deg, #8a2a1a, #a8402a); outline: none !important; box-shadow: inset 0 0 0 var(--px) #2a0a04, calc(var(--gui) * 2px) 0 0 #8a2a1a; }
-.panel.works-book .btn:hover { background: linear-gradient(90deg, #5a2c18, #7a4026); }
-
-/* ---------- phone width ---------- */
-@media (max-width: 620px) {
-  .title-crest { margin-top: -10vh; }
-  .title-plates { width: min(86vw, 320px); }
-  .title-lore { font-size: 1em; }
-  .r-sheet { font-size: calc(var(--gui) * 7px); }
-  .r-note .r-sheet, .r-letter .r-sheet { padding: calc(var(--gui) * 10px) calc(var(--gui) * 10px) calc(var(--gui) * 11px); }
-  .r-letter .r-sheet { padding-bottom: calc(var(--gui) * 24px); }
-  .options-menu { width: 96vw; }
-}
-@media (prefers-reduced-motion: reduce) { .title-glow, .menu-crest i, .death.kit .dt { animation: none; } .title-lore { transition: none; } }
-.r-sheet, .title-lore, .title-pop { font-variant-ligatures: none; }
+/* ---------- plain menus (Leif 2026-11-30: "I hate all of the menus. Just keep it simple. No UI. No image. No graphics.
+   Just pixelated text buttons... let's do the previous pixel simple one"): the old pixel panels and buttons above,
+   plus a plain title (dark background, the name in pixel text, a column of text buttons) and a plain reader ---------- */
+.title-screen.classic.plain { background: #0b0a0e; background-image: none; cursor: default; justify-content: center; padding-top: 0; }
+.title-screen.classic.plain .logo { text-shadow: calc(var(--px) * 2) calc(var(--px) * 2) 0 #3a1a00; }
+.title-btns { display: flex; flex-direction: column; width: min(80vw, calc(var(--gui) * 150px)); margin-top: calc(var(--gui) * 10px); }
+.title-btns .btn { width: 100%; margin: calc(var(--gui) * 1.5px) 0; }
+.title-btns .btn.on { color: #ffb347; }
+.screen-wrap:has(.title-screen.classic.plain) { background: #0b0a0e; }
+.title-new { margin-top: calc(var(--gui) * 3px); }
 .title-pop-row .btn { width: auto; flex: none; margin: 0; }
-.title-pop-row { align-items: stretch; }
-.title-screen .title-pop { width: min(90vw, calc(var(--gui) * 170px)); }
-.options-menu > .btn, .options-menu > .btn.small { display: block; width: 100%; font-size: 1em; }
-.panel.works-book .btn .dim { color: #e0c49a; }
+.btn:focus-visible, .title-who:focus-visible { outline: var(--px) solid #ffb347; outline-offset: var(--px); }
+
+/* ---------- reader: notes, scrolls, letters, books (src/reader.js) as a plain dark panel of pixel text ---------- */
+.reader { pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: calc(var(--gui) * 4px); max-width: 96vw; }
+.r-sheet { background: var(--panel, #1a1720); border: var(--px) solid #000; color: #e8e0d8; padding: calc(var(--gui) * 7px) calc(var(--gui) * 8px);
+  font-family: 'Pixelify Sans', var(--font); font-size: calc(var(--gui) * 7.5px); line-height: 1.5; font-variant-ligatures: none; }
+.r-title { text-align: center; color: #ffb347; margin-bottom: calc(var(--gui) * 4px); text-shadow: var(--px) var(--px) 0 #000; }
+.r-body { display: flex; gap: calc(var(--gui) * 8px); }
+.r-page { overflow: hidden; width: min(88vw, calc(var(--gui) * 175px)); height: min(58vh, calc(var(--gui) * 132px)); }
+.r-book.spread .r-page { width: min(44vw, calc(var(--gui) * 150px)); }
+.r-line { white-space: pre; height: 1.5em; text-shadow: var(--px) var(--px) 0 #000; }
+.r-gap { height: 1.5em; }
+.r-page.blank { visibility: hidden; }
+.r-nav { display: flex; align-items: center; gap: calc(var(--gui) * 3px); }
+.r-nav .btn { width: auto; min-width: calc(var(--gui) * 16px); margin: 0; }
+.r-nav .r-pg { min-width: calc(var(--gui) * 26px); text-align: center; color: #b8b0a8; font-size: 0.85em; text-shadow: var(--px) var(--px) 0 #000; }
+.r-nav .r-close { margin-left: calc(var(--gui) * 6px); }
+@media (max-width: 620px) { .r-sheet { font-size: calc(var(--gui) * 7px); } }

@@ -17,33 +17,10 @@
 <canvas id="c"></canvas>
 <div id="ui"></div>
 <div id="ver" style="position:fixed;right:6px;bottom:4px;font:11px ui-monospace,monospace;color:#fff6;z-index:99;pointer-events:none"></div>
-<div id="boot"><div class="b-glyph"></div><div class="b-whisper"></div><div class="b-bar"><i></i></div><div class="b-msg">loading engine...</div><div class="b-runes"></div></div>
-<style>/* the loading screen (menu kit): a slow-breathing glyph, a whisper in the world's voice, a thin ember line */
-#boot{position:fixed;inset:0;display:flex;flex-direction:column;gap:14px;align-items:center;justify-content:center;padding:0 16px;text-align:center;
-background:radial-gradient(ellipse at 50% 115%,rgba(255,96,24,.16),transparent 55%),radial-gradient(ellipse at 50% 45%,#0e0b14,#050407 75%);color:#9c907e;font:15px 'Pixelify Sans',ui-monospace,monospace;z-index:100}
-#boot .b-glyph{width:52px;height:52px;image-rendering:pixelated;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 13' shape-rendering='crispEdges'%3E%3Cg fill='%23c89850'%3E%3Crect x='4' y='0' width='5' height='1'/%3E%3Crect x='2' y='1' width='2' height='1'/%3E%3Crect x='9' y='1' width='2' height='1'/%3E%3Crect x='1' y='2' width='1' height='2'/%3E%3Crect x='11' y='2' width='1' height='2'/%3E%3Crect x='0' y='4' width='1' height='5'/%3E%3Crect x='12' y='4' width='1' height='5'/%3E%3Crect x='1' y='9' width='1' height='2'/%3E%3Crect x='11' y='9' width='1' height='2'/%3E%3Crect x='2' y='11' width='2' height='1'/%3E%3Crect x='9' y='11' width='2' height='1'/%3E%3Crect x='4' y='12' width='5' height='1'/%3E%3Crect x='6' y='1' width='1' height='2'/%3E%3Crect x='6' y='10' width='1' height='2'/%3E%3C/g%3E%3Cg fill='%23e8d8b0'%3E%3Crect x='3' y='5' width='7' height='1'/%3E%3Crect x='2' y='6' width='9' height='1'/%3E%3Crect x='3' y='7' width='7' height='1'/%3E%3C/g%3E%3Crect x='5' y='6' width='3' height='1' fill='%231a0a06'/%3E%3Crect x='6' y='6' width='1' height='1' fill='%23ff7a2a'/%3E%3C/svg%3E") center/100% 100% no-repeat;filter:drop-shadow(0 0 6px rgba(255,120,40,.45));animation:bglyph 5s ease-in-out infinite}
-@keyframes bglyph{50%{filter:drop-shadow(0 0 12px rgba(255,140,50,.8));opacity:.85}}
-#boot .b-whisper{min-height:1.5em;max-width:34em;color:#b4a690;letter-spacing:.05em;transition:opacity .9s;text-shadow:0 1px 0 #000}
-#boot .b-whisper.fade{opacity:0}
-#boot .b-bar{width:min(60vw,220px);height:2px;background:#1a1520;box-shadow:0 0 0 1px #000}
-#boot .b-bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#8a3a10,#ff8a32,#ffd08a);box-shadow:0 0 6px rgba(255,120,40,.6);transition:width .4s}
-#boot .b-msg{font-size:12px;color:#6a6070;letter-spacing:.06em}
-#boot .b-runes{display:none}#boot.done{display:none}
-@media (prefers-reduced-motion:reduce){#boot .b-glyph{animation:none}}</style>
-<script>
-// whispers while it loads (a few of src/lore/voice.js's lines; the modules are not in yet) and the ember line from
-// the percentage main.js boot() writes into .b-msg
-(function () {
-  var W = ['the road goes on', 'keep the candles lit', 'it does not hear. it never heard', 'ring at dusk, for the ones on the road',
-    'walk lightly; we are under you', 'the hour that never ended', 'Not dead. Gone ahead.', 'bring the light home', 'count, but do not touch',
-    'we forgot it so it would forget us', 'it is still dying', 'bring nothing here you wish to keep'];
-  var b = document.getElementById('boot'); if (!b) return;
-  var w = b.querySelector('.b-whisper'), m = b.querySelector('.b-msg'), bar = b.querySelector('.b-bar i'), i = Math.floor(Math.random() * W.length);
-  var say = function (s) { return s.charAt(0).toUpperCase() + s.slice(1); };
-  if (w) { w.textContent = say(W[i]); var t = setInterval(function () { if (b.classList.contains('done') || !w.isConnected) { if (!w.isConnected) clearInterval(t); return; } w.classList.add('fade'); setTimeout(function () { i = (i + 1 + Math.floor(Math.random() * 3)) % W.length; w.textContent = say(W[i]); w.classList.remove('fade'); }, 900); }, 6500); }
-  if (m && bar && window.MutationObserver) new MutationObserver(function () { var p = /(\d+)%/.exec(m.textContent || ''); bar.style.width = (p ? Math.min(100, +p[1]) : 8) + '%'; }).observe(m, { childList: true, characterData: true, subtree: true });
-})();
-</script>
+<div id="boot"><div class="b-msg">Loading engine...</div><div class="b-runes"></div></div>
+<style>/* the loading screen (Leif 2026-11-30: "a simple 'Loading engine...'"): plain pixel text on a plain dark background */
+#boot{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:0 16px;text-align:center;background:#0b0a0e;color:#d8d0c8;font:16px 'Pixelify Sans',ui-monospace,monospace;z-index:100}
+#boot .b-runes{display:none}#boot.done{display:none}</style>
 <noscript>Emberwild needs JavaScript and WebGL.</noscript>
 <script type="importmap">{ "imports": { "three": "./vendor/three.module.js", "three/addons/": "./vendor/jsm/" } }</script>
 <link rel="icon" href="data:,">

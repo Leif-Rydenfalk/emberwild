@@ -4,14 +4,11 @@
 //               the page box's real height. Input is a string, an array of paragraphs, or both nested; '\f' forces a
 //               page break. A string is never indexed as pages (that was the one-letter-per-page bug: a chest note's
 //               text is a plain string and the old reader used text[page]).
-//   kinds       note   torn parchment with ink (one page, more if it runs long)
-//               scroll rolled at top and bottom, the text between the rods
-//               letter parchment folded once, a wax seal with the sender's sigil at the foot
-//               book   a two-page spread in leather (one page at phone width), pages turn
+//   kinds       note, scroll, letter: one page (more if it runs long); book: a two-page spread (one page at phone width)
 //   readerKind() picks the kind from what is being read (opts.kind wins).
-// ui.loreScreen(L, key) calls openReader; the Book of Works (src/works/ui.js) wears the same leather and vellum (style.css).
+// Look (Leif 2026-11-30: "No image. No graphics"): a plain dark panel of pixel text for every kind (style.css "reader");
+// the kind only picks one page or a two-page spread. ui.loreScreen(L, key) calls openReader;
 // Main thread only for openReader (document); paginate/wrap/readerKind are pure (tests).
-import { sealSprite } from './menukit.js';
 
 const $ = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -73,17 +70,6 @@ export function readerKind(L = {}, nPages = 1) {
   return nPages > 2 ? 'book' : 'note';
 }
 
-// a torn edge for a note: a ragged polygon, the same for the same title
-function tornClip(seed) {
-  let s = (seed >>> 0) || 1; const r = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const pts = [], n = 14;
-  for (let i = 0; i <= n; i++) pts.push(`${(i / n * 100).toFixed(1)}% ${(r() * 2.2).toFixed(1)}%`);
-  for (let i = 1; i <= n; i++) pts.push(`${(100 - r() * 1.6).toFixed(1)}% ${(i / n * 100).toFixed(1)}%`);
-  for (let i = n - 1; i >= 0; i--) pts.push(`${(i / n * 100).toFixed(1)}% ${(100 - r() * 3.2).toFixed(1)}%`);
-  for (let i = n - 1; i >= 1; i--) pts.push(`${(r() * 1.6).toFixed(1)}% ${(i / n * 100).toFixed(1)}%`);
-  return `polygon(${pts.join(',')})`;
-}
-const hashStr = (s) => { let h = 2166136261; for (const c of String(s)) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
 // the page box's font, measured once per open (falls back to monospace counting without a canvas)
 function measurer(el) {
@@ -112,16 +98,13 @@ export function openReader(ui, L, key) {
   const narrow = (globalThis.innerWidth || 1280) < 620;
   let kind = readerKind(L, paragraphs(src).length);
   const spread = kind === 'book' && !narrow;
-  const seed = hashStr(title + '|' + (L?.from ?? ''));
 
   const panel = $('div', `reader r-${kind}${spread ? ' spread' : ''}`);
   const sheet = $('div', 'r-sheet');
-  if (kind === 'note' || kind === 'letter') sheet.style.clipPath = tornClip(seed);
   const head = $('div', 'r-title', esc(title));
   const leaves = spread ? [$('div', 'r-page left'), $('div', 'r-page right')] : [$('div', 'r-page')];
   const body = $('div', 'r-body'); body.append(...leaves);
   sheet.append(head, body);
-  if (kind === 'letter') { const s = $('img', 'r-seal'); s.src = sealSprite(seed); s.alt = ''; sheet.appendChild(s); }
   panel.appendChild(sheet);
   const nav = $('div', 'r-nav'), prev = $('button', 'btn small r-prev', '&#8249;'), pg = $('span', 'r-pg'), next = $('button', 'btn small r-next', '&#8250;'), shut = $('button', 'btn small r-close', '&#10005;');
   prev.setAttribute?.('aria-label', 'previous page'); next.setAttribute?.('aria-label', 'next page'); shut.setAttribute?.('aria-label', 'close');
