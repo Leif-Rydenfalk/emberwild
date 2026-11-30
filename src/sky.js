@@ -1216,7 +1216,7 @@ export class Sky {
       }
     }
     if (G.next >= NN && now - G.cyc > 20000) { G.next = 0; G.cyc = now; }
-    if (G.next < NN && (!G.wait || now - G.wait > 4000)) {
+    if (G.next < NN && (!G.wait || now - G.wait > 10000)) {
       const i0 = G.next, n = Math.min(512, NN - i0), grid = G;
       const ok = this.evilAsync({ x0: ox, z0: oz, N, C, i0, n, P: { site: 0.6, holy: 0.5, land: 0.5, holyRe: 'sanctum|shrine|temple|monastery|chapel|belfry|ossuary|pilgrim' } }, (r) => {
         grid.wait = 0;
@@ -1226,8 +1226,12 @@ export class Sky {
       if (ok) { G.wait = now; G.next += n; }
     }
     const A = g.aura && typeof g.aura.soft === 'function' ? g.aura : null;
+    // cached aura cells only: soft() computes a cold cell while the aura system's tick budget (softUntil) is open
+    const su = A ? A.softUntil : 0; if (A) A.softUntil = 0;
     let changed = false;
+    const t0 = performance.now();
     for (let k = 0; k < 256; k++) {
+      if ((k & 31) === 31 && performance.now() - t0 > 0.3) break;
       const c = G.ci; G.ci = (G.ci + 1) % NN;
       if (!G.have[c]) continue;
       const i = c % N, j = (c / N) | 0;
@@ -1237,6 +1241,7 @@ export class Sky {
       const e8 = Math.max(0, Math.min(255, Math.round(ev * 255))), h8 = Math.max(0, Math.min(255, Math.round(ho * 255)));
       if (d[c * 2] !== e8 || d[c * 2 + 1] !== h8) { d[c * 2] = e8; d[c * 2 + 1] = h8; changed = true; }
     }
+    if (A) A.softUntil = su;
     if (changed) this.evilTex.needsUpdate = true;
   }
   // the moon opposite the sun (+ MOON.offset): huge, and bigger and amber near the horizon (the moon illusion, the long

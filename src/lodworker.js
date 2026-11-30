@@ -533,6 +533,36 @@ if (IS_WORKER) {
   // far sites, the plan's structures. While chunk streaming is busy the block-heavy far sites get fewer turns, never none.
   const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact, runTrees];
   const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite, runTrees];
+  // the evil field's generator terms (magic/polarity.js evilAt: the site there, blighted / war land) for cells i0 .. i0 + n
+  // of an N x N grid of C-block cells from (x0, z0): a first query in a new region plans it (0.5-1.8 s 'sky' long tasks
+  // on the main thread in the QA flights, round 9). Here in 8 ms slices, and only while no preview waits (the far view
+  // comes first: whole batches at once kept the first tiles waiting on debian's one LOD worker)
+  let evilJob = null, evilT = 0;
+  const evilTick = () => {
+    evilT = 0; const J = evilJob; if (!J) return;
+    if (J.m.epoch !== epoch) { evilJob = null; return; }
+    if (queue.some(j => j.pv)) { evilT = setTimeout(evilTick, 120); return; }
+    const { x0, z0, N, C, i0, n, P } = J.m, t0 = performance.now();
+    if (!J.re && P.holyRe) J.re = new RegExp(P.holyRe);
+    beat('evil ' + J.k + '/' + n);
+    while (J.k < n && performance.now() - t0 < 8) {
+      const c = i0 + J.k, i = c % N, j = Math.floor(c / N), x = Math.floor(x0 + (i + 0.5) * C), z = Math.floor(z0 + (j + 0.5) * C);
+      let ev = 0, ho = 0;
+      try {
+        const st = gen?.structureAt?.(0, x, z);
+        if (st) {
+          const kind = typeof st === 'string' ? st : st.kind || st.type || '', story = st.story || st.plan?.story || null;
+          const fate = st.ruin || st.story?.ruin || st.plan?.story?.ruin || (st.state === 'occupied' ? 'evil' : story ? fateFor(st, story) : null);
+          if (fate === 'evil') ev = P.site; else if (J.re && J.re.test(kind)) ho = P.holy;
+        }
+        const col = gen?.col?.(x, z); if (col) ev = Math.max(ev, P.land * Math.max(col.blight || 0, col.war ? 1 : 0));
+      } catch { /* not ready */ }
+      J.E[J.k] = Math.round(Math.min(1, ev) * 255); J.Hh[J.k] = Math.round(Math.min(1, ho) * 255); J.k++;
+    }
+    if (J.k < n) { evilT = setTimeout(evilTick, 10); return; }
+    evilJob = null;
+    post({ t: 'evil', epoch: J.m.epoch, id: J.m.id, i0, n, x0, z0, E: J.E, Hh: J.Hh }, [J.E.buffer, J.Hh.buffer]);
+  };
   let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
   const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
     surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
@@ -577,26 +607,9 @@ if (IS_WORKER) {
     else if (m.t === 'diag') {   // the worker's state for perf samples (lod.js wdiag): what it is busy with, what waits
       diagI = m.i; post({ t: 'diag', epoch: m.epoch, i: m.i, d: diagOf() });
     }
-    else if (m.t === 'evil') {   // the generator's part of the evil field (sky.js updateEvil: magic/polarity.js evilAt's site and land terms) for
-      // cells i0 .. i0 + n of an N x N grid of C-block cells from (x0, z0): a first query in a new region plans it (0.5-1.8 s
-      // 'sky' long tasks on the main thread in the QA flights, round 9); here it only delays the far view a little
-      const { x0, z0, N, C, i0, n, P } = m, E = new Uint8Array(n), Hh = new Uint8Array(n);
-      beat('evil ' + n);
-      for (let k = 0; k < n; k++) {
-        const i = (i0 + k) % N, j = Math.floor((i0 + k) / N), x = Math.floor(x0 + (i + 0.5) * C), z = Math.floor(z0 + (j + 0.5) * C);
-        let ev = 0, ho = 0;
-        try {
-          const st = gen?.structureAt?.(0, x, z);
-          if (st) {
-            const kind = typeof st === 'string' ? st : st.kind || st.type || '', story = st.story || st.plan?.story || null;
-            const fate = st.ruin || st.story?.ruin || st.plan?.story?.ruin || (st.state === 'occupied' ? 'evil' : story ? fateFor(st, story) : null);
-            if (fate === 'evil') ev = P.site; else if (P.holyRe && new RegExp(P.holyRe).test(kind)) ho = P.holy;
-          }
-          const c = gen?.col?.(x, z); if (c) ev = Math.max(ev, P.land * Math.max(c.blight || 0, c.war ? 1 : 0));
-        } catch { /* not ready */ }
-        E[k] = Math.round(Math.min(1, ev) * 255); Hh[k] = Math.round(Math.min(1, ho) * 255);
-      }
-      post({ t: 'evil', epoch: m.epoch, id: m.id, i0, n, x0, z0, E, Hh }, [E.buffer, Hh.buffer]);
+    else if (m.t === 'evil') {   // the generator's part of the evil field (sky.js updateEvil), worked off in slices (evilTick)
+      evilJob = { m, k: 0, E: new Uint8Array(m.n), Hh: new Uint8Array(m.n) };
+      if (!evilT) evilT = setTimeout(evilTick, 0);
     }
     else if (m.t === 'air') {   // biome sky / fog / water at a point (sky.js biomeAir): the column off the main thread (round 9: a first column near a castle planned its settlement there, 1-1.8 s 'sky' tasks)
       const ta = performance.now(); airN++;
