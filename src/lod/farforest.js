@@ -31,10 +31,15 @@ export const TREE_PULL = `
   int tq = gl_VertexID / 6, tc = gl_VertexID - tq * 6;
   bool tMir = ti.w > 3.5; int tRot = int(ti.w - (tMir ? 4.0 : 0.0) + 0.5);
   int tk = tMir ? (tc == 1 ? 2 : tc == 2 ? 1 : tc == 4 ? 3 : tc == 5 ? 2 : 0) : (tc == 3 ? 0 : tc == 4 ? 2 : tc == 5 ? 3 : tc);   // mirrored: reversed winding
-  vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
-  float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
-  tDead = float(tq) >= tm.y || tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg
-    || dot(ti.xz - cameraPosition.xz, ti.xz - cameraPosition.xz) < 1600.0;   // never within 40 blocks: a 2-block voxel tree there is a wall of giant leaf blocks (the chunks bring the real tree)
+  // a bucket's spare vertices (models are padded to the bucket's power of two: up to half the invocations) stop before
+  // any matrix work; the rest take the per-tree view test
+  tDead = float(tq) >= tm.y || dot(ti.xz - cameraPosition.xz, ti.xz - cameraPosition.xz) < 1600.0;   // never within 40 blocks: a 2-block voxel tree there is a wall of giant leaf blocks (the chunks bring the real tree)
+  if (!tDead) {
+    vec4 tcp = lodProj * (viewMatrix * vec4(ti.xyz + vec3(0.0, 8.0, 0.0), 1.0));
+    float tmg = 22.0 * max(abs(lodProj[0][0]), abs(lodProj[1][1]));
+    tDead = tcp.w < -22.0 || abs(tcp.x) > tcp.w + tmg || abs(tcp.y) > tcp.w + tmg;
+  }
+  if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled tree or a bucket's spare vertices: no fetch, no chunk vertex work
   uvec4 td = uvec4(512u << 22 | 1024u << 10 | 512u, 0u, 0u, 0u);
   if (!tDead) { int tv = int(tm.x + 0.5) + tq * 4 + tk; td = texelFetch(treeVox, ivec3(tv & 511, (tv >> 9) & 511, tv >> 18), 0); }
   vec3 tp = vec3(float(td.r & 1023u) - 512.0, float((td.r >> 10) & 4095u) - 1024.0, float(td.r >> 22) - 512.0) * 0.5 - vec3(0.5, 0.0, 0.5);
@@ -46,7 +51,6 @@ export const TREE_PULL = `
   vec2 fx = vec2(float(td.a & 255u), float((td.a >> 8) & 255u));
   float tile = float(td.a >> 16);
   fc = floor(ti.xz / 16.0);
-  if (tDead) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }   // a culled tree or a bucket's spare vertices: no chunk vertex work
 `;
 const GP = 'gl_Position = farHidden() ? vec4(2.0, 2.0, 2.0, 1.0) : lodProj * mv;';
 const HOLE = '#ifndef EW_SOLID\n  // The opaque material';
