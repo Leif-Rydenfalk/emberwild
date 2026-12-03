@@ -1,0 +1,45 @@
+<!doctype html><html><body style="margin:0;background:#0b0d14"><canvas id="c" width="1200" height="800"></canvas>
+<!-- A planned castle keep drawn straight from the structure plan (no world, no GPU needed): block tiles on instanced
+     cubes. ?id=4101&a=0.7 (azimuth). Same chromium line as campfire.html -->
+<script type="module">
+import * as THREE from '../../vendor/three.module.js';
+import '../../src/content/index.js';
+import '../../src/gameplay_blocks.js';
+import { BLOCKS } from '../../src/blocks.js';
+import { buildAtlas, COLS } from '../../src/textures.js';
+import { PLANNERS } from '../../src/structgen/index.js';
+import { fakeTerrain } from '../../src/structgen/terrain.js';
+import { VoxelSink } from '../../src/structgen/sim.js';
+const q = new URLSearchParams(location.search), id = +(q.get('id') || 4101), az = +(q.get('a') || 0.7);
+const T = fakeTerrain({ base: 130, amp: 5, seed: id, hill: { x: 0, z: 0, r: 60, h: 10 }, biome: 'forest' });
+const p = PLANNERS.castle({ type: 'castle', kind: 'castle', x: 0, z: 0, id, size: q.get('size') || 'medium', state: 'held', living: true, r: 45, y: T.ground(0, 0) }, T, 1234);
+const sk = new VoxelSink(T), b = p.bb;
+for (let cx = Math.floor(b.x0 / 16); cx <= Math.floor(b.x1 / 16); cx++) for (let cz = Math.floor(b.z0 / 16); cz <= Math.floor(b.z1 / 16); cz++) p.emit(sk, cx * 16, b.y0, cz * 16, cx * 16 + 15, b.y1, cz * 16 + 15);
+const bal = p.balconies?.[0], ward = bal ? bal.y - 8 : T.ground(0, 0), kx = p.balconies ? p.balconies.reduce((s, v) => s + v.x, 0) / p.balconies.length : 0, kz = p.balconies ? p.balconies.reduce((s, v) => s + v.z, 0) / p.balconies.length : 0;
+const R = +(q.get('r') || 17), by = new Map();
+for (const [key, v] of sk.m) {
+  if (!v) continue;
+  const y = (key % 2048) - 1024, w = Math.floor(key / 2048), z = (w % 8192) - 4096, x = Math.floor(w / 8192) - 4096;
+  if (Math.abs(x - kx) > R || Math.abs(z - kz) > R || y < ward - 2) continue;
+  (by.get(v) || by.set(v, []).get(v)).push([x, y, z]);
+}
+const atlas = buildAtlas(), rows = atlas.height / 16;
+const renderer = new THREE.WebGLRenderer({ canvas: c, preserveDrawingBuffer: true });
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b0d14);
+scene.add(new THREE.HemisphereLight(0x8090b0, 0x504840, 4.5)); const sun = new THREE.DirectionalLight(0xffe0c0, 3.5); sun.position.set(3, 5, 2); scene.add(sun);
+const M = new THREE.Matrix4();
+for (const [v, list] of by) {
+  const d = BLOCKS[v]; if (!d) continue;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 16; const t = d.tiles.side;
+  cv.getContext('2d').drawImage(atlas, (t % COLS) * 16, Math.floor(t / COLS) * 16, 16, 16, 0, 0, 16, 16);
+  const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+  const lamp = /lantern|glass/.test(d.name);
+  const mat = lamp ? new THREE.MeshBasicMaterial({ map: tex, color: /lantern/.test(d.name) ? 0xffd080 : 0xffffff }) : new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.4 });
+  const thin = /bars|fence|chain|lantern|_wall$|banner/.test(d.name) ? 0.4 : /pane/.test(d.name) ? 0.85 : 1;
+  const m = new THREE.InstancedMesh(new THREE.BoxGeometry(thin, 1, thin), mat, list.length);
+  list.forEach(([x, y, z], i) => m.setMatrixAt(i, M.makeTranslation(x, y, z))); scene.add(m);
+}
+const h = +(q.get('h') || 18), D = +(q.get('d') || 62);
+const camera = new THREE.PerspectiveCamera(40, 1.5, 1, 400); camera.position.set(kx + Math.sin(az) * D, ward + h + 12, kz + Math.cos(az) * D); camera.lookAt(kx, ward + h, kz);
+renderer.render(scene, camera); document.title = 'done';
+</script></body></html>

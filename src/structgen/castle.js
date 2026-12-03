@@ -15,6 +15,7 @@ import { furnish } from './interior.js';
 import { siegeCampInto } from './sites.js';
 import { complex, connectDown, sallyPort } from './below.js';
 import { settleAround } from './settlement.js';
+import { dressKeep, windowAt } from './castle_dress.js';
 import { keepInside, towerRooms } from './castle_rooms.js';
 import { fateFor } from './evil.js';
 import { gothicMats, cragRock, spire, pinnacle, roseWindow, flyers, crag, ramp, needleRock, pines } from './gothic.js';
@@ -607,10 +608,9 @@ export function keep(plan, k) {
         if (interiorFloor) { c.set(x, q, z, 0); continue; }
         let b = P.stone(x, q, z);
         const corner = ex && ez;
-        const win = !corner && along % bEvery === (bEvery >> 1) && along > 1;
-        if (win && f === 0 && q === fy + 2) b = 0;                                  // arrow slits below
-        if (win && f > 0 && q >= fy + 2 && q <= fy + 3) b = living || H(x, q, z, P.seed) > 0.5 ? P.glass : 0;
-        if (win && f > 0 && q === fy + 4 && fh >= 6) b = P.S.stair + (ex ? 2 : 0);   // arched head
+        if (!corner && f === 0 && along % bEvery === (bEvery >> 1) && along > 1 && q === fy + 2) b = 0;   // arrow slits below
+        const hi = !corner && f > 0 ? windowAt(along, ex ? z1 - z0 : x1 - x0, bEvery, fh) : null;      // tall pointed windows (R175)
+        if (hi !== null && q >= fy + 2 && q <= fy + hi) b = living || H(x, q, z, P.seed) > 0.5 ? P.glass : 0;
         if (f === 1 && x === door1.x && z === door1.z && q <= fy + 2) b = living ? 90 + (ddx ? 1 : 0) * 4 + (q - fy - 1) : 0;
         if (f === 0 && x === door1.x && z === door1.z && q <= fy + 2 && rng.chance(0)) b = 0;
         if (!D.keep(x, q, z, top, y)) b = 0;
@@ -668,6 +668,7 @@ export function keep(plan, k) {
       for (let q = top - 5; q <= top - 3; q++) c.soft(x, q, z, P.banner(ddz !== 0));
     }
   });
+  dressKeep(plan, { ...k, bEvery });   // balconies, hung lanterns, parapet spikes (castle_dress.js)
   plan.mark(cx, y + fh + 1, cz, { t: 'room', room: 'great_hall' });
   // the last stand: barrels and planks heaped against the hall door from inside, and those who held it
   if (!living && (story.flags.breach || story.flags.siegeCamp || story.flags.boarded)) {
