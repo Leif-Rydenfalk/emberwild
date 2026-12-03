@@ -3,6 +3,8 @@
 // golden and iron-bound shelves (blocks 37500-37505). The same shelf with the same books, screen and rules; golden
 // ones lend the enchanting table more (shelves.js shelfPower), iron-bound ones are hard to break and blast.
 // Each has the three looks of the plain shelf: full, a few books (_1), bare (_0). Imported after content/pile.js.
+// All three kinds also show enchanted books (blocks 37510-37521): glowing spines, brighter the deeper their magic
+// (_2 few, _3 few and deep, _4 full, _5 full and deep; shelves.js shelfLookId).
 import { registerBlock as RB, BLOCKS, BY_NAME as B } from '../blocks.js';
 import { addPainter, painterFor } from '../textures.js';
 import { HOOKS } from '../registry.js';
@@ -30,6 +32,33 @@ if (plain) for (const k of KINDS) {
   });
   MATERIAL_SHELVES.push(k.base);
 }
+// enchanted books on the shelf: some spines burn violet with a pale rune; deep magic burns more of them, white-gold,
+// and lights the boards behind
+const glowing = (under, deep, few) => (img, r, k) => {
+  under(img, r, k);
+  const set = (x, y, c) => { const i = (y * 16 + x) * 4; img[i] = c[0]; img[i + 1] = c[1]; img[i + 2] = c[2]; img[i + 3] = 255; };
+  const lit = (x, y, c, a) => { const i = (y * 16 + x) * 4; for (let n = 0; n < 3; n++) img[i + n] = img[i + n] * (1 - a) + c[n] * a; };
+  const spines = deep ? (few ? [[3, 9], [8, 9], [12, 9]] : [[2, 1], [7, 1], [12, 1], [4, 9], [10, 9]]) : (few ? [[5, 9]] : [[4, 1], [10, 9]]);
+  const [body, rune] = deep ? [[255, 214, 120], [255, 255, 244]] : [[150, 90, 220], [226, 196, 255]];
+  for (const [x, y0] of spines) {
+    for (let y = y0; y < y0 + 6; y++) { set(x, y, body); set(x + 1, y, body); if (deep) { lit(x - 1, y, [190, 110, 255], 0.65); lit(x + 2, y, [190, 110, 255], 0.65); } }
+    set(x, y0 + 1, rune); set(x + 1, y0 + 3, rune); set(x, y0 + 4, rune);
+  }
+};
+export const ENCHANTED_SHELF_LOOKS = [];
+['bookshelf', 'golden_bookshelf', 'iron_bound_bookshelf'].forEach((kind, k) => {
+  const like = BLOCKS[B[kind]]; if (!like) return;
+  for (let i = 0; i < 4; i++) {
+    const few = i < 2, deep = i % 2 === 1, name = `${kind}_${i + 2}`;
+    const wood = few ? 'bookshelf_few' : 'bookshelf', metal = KINDS.find((m) => m.name === kind)?.metal;
+    const under = metal ? sheathed(wood, metal) : (img, r, n) => painterFor(wood)?.(img, r, n);
+    addPainter(name, glowing(under, deep, few));
+    const d = RB(37510 + k * 4 + i, name, { tex: { top: metal ? kind + '_0' : 'oak_planks', side: name }, hardness: like.hardness, ...(like.blast !== undefined && { blast: like.blast }), tool: 'axe', sound: 'wood', display: like.display, ...(like.shelfPower !== undefined && { shelfPower: like.shelfPower }), hidden: true, drop: B[kind] });
+    for (const f of ['onUse', 'onPlace', 'onBreak', 'sneakUse']) if (like[f] !== undefined) d[f] = like[f];
+    ENCHANTED_SHELF_LOOKS.push(B[name]);
+  }
+});
+
 // recipes: the bookshelf's own, ingots for planks (recipes.js runs this hook: it cannot be imported from here)
 HOOKS.recipes.push(({ shaped, recipes }) => {
   const books = B.enchanted_book !== undefined ? [B.book, B.enchanted_book] : B.book;

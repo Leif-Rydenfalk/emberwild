@@ -65,3 +65,27 @@ test('golden and iron-bound bookshelves: the same shelf, their own looks, golden
   const val = (name) => S.shelfValue({ beKey: () => 'k', world: { get: () => N[name] }, blockEntities: new Map([['k', { filled: true, items: [{ id: N.book, n: 3 }] }]]) }, 0, 0, 0);
   assert.ok(val('golden_bookshelf') > val('bookshelf')); assert.equal(val('iron_bound_bookshelf'), val('bookshelf'));
 });
+
+test('the block on the wall shows enchanted books, more strongly the deeper their magic; every look is one thing', async () => {
+  await import('../src/content/index.js');
+  const { BY_NAME: N, BLOCKS } = await import('../src/blocks.js');
+  const S = await import('../src/shelves.js');
+  const { loreLines } = await import('../src/tiplines.js');
+  const { painterFor } = await import('../src/textures.js');
+  const paint = (name) => { const img = new Uint8ClampedArray(16 * 16 * 4); let s = 1; painterFor(name)(img, () => (s = (s * 16807) % 2147483647) / 2147483647, 0); return Buffer.from(img).toString('base64'); };
+  const book = (lv) => ({ id: N.enchanted_book, n: 1, ench: { sharpness: lv } });
+  for (const kind of ['bookshelf', 'golden_bookshelf', 'iron_bound_bookshelf']) {
+    const id = N[kind];
+    const look = (items) => { let cur = id; const g = { beKey: () => 'k', world: { get: () => cur, set: (x, y, z, v) => { cur = v; } }, blockEntities: new Map([['k', { filled: true, items }]]) }; S.shelfLook(g, 0, 0, 0); return BLOCKS[cur].name; };
+    const plain = { id: N.book, n: 1 };
+    assert.equal(look([plain, plain, plain]), kind); assert.equal(look([book(2)]), kind + '_2'); assert.equal(look([book(5), book(4)]), kind + '_3');
+    assert.equal(look([plain, plain, book(2)]), kind + '_4'); assert.equal(look([plain, plain, book(9)]), kind + '_5');
+    for (const n of [2, 3, 4, 5]) {
+      const v = N[`${kind}_${n}`]; assert.ok(S.isShelf(v) && S.isPlainShelf(v)); assert.equal(S.shelfBase(v), id); assert.equal(BLOCKS[v].drop, id); assert.equal(BLOCKS[v].onUse, BLOCKS[id].onUse);
+      const wood = n < 4 ? 'bookshelf_few' : 'bookshelf', under = kind === 'bookshelf' ? wood : kind + (n < 4 ? '_1' : '');
+      assert.notEqual(paint(`${kind}_${n}`), paint(under), 'looks different from the unenchanted one');
+    }
+    assert.notEqual(paint(kind + '_4'), paint(kind + '_5'));
+    assert.ok(loreLines({ id, n: 1, books: [] }, { name: kind }).some((l) => /empty/.test(l.text)), kind + ' tooltip');
+  }
+});

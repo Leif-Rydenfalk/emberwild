@@ -36,14 +36,23 @@ export function placedShelf(game, x, y, z, stack = null) {
 // the plain shelf shows its books: 3 or more the full shelf, 1-2 the partly filled look, none the bare boards
 // (content/enchanting.js bookshelf_0 / bookshelf_1); chiseled shelves keep their own per-book looks
 // (golden and iron-bound ones too: content/gilded_shelves.js)
-const PLAIN = /^((?:golden_|iron_bound_)?bookshelf)(_[01])?$/;
+const PLAIN = /^((?:golden_|iron_bound_)?bookshelf)(_[0-5])?$/;
 export const isPlainShelf = (id) => PLAIN.test(BLOCKS[id]?.name || '');
 export const shelfBase = (id) => B[PLAIN.exec(BLOCKS[id]?.name || '')?.[1] ?? 'bookshelf'];
-export function shelfLookId(n, base = B.bookshelf) { const name = BLOCKS[base]?.name || 'bookshelf'; return n <= 0 ? B[name + '_0'] ?? base : n < 3 ? B[name + '_1'] ?? base : base; }
+// magic = the enchantment levels the books hold: any makes them glow (_2 few, _4 full), DEEP_MAGIC and more burns
+// brighter (_3, _5). Looks: content/gilded_shelves.js
+export const DEEP_MAGIC = 8;
+export function shelfLookId(n, base = B.bookshelf, magic = 0) {
+  const name = BLOCKS[base]?.name || 'bookshelf';
+  if (n <= 0) return B[name + '_0'] ?? base;
+  const plain = n < 3 ? B[name + '_1'] ?? base : base;
+  return magic > 0 ? B[name + '_' + ((n < 3 ? 2 : 4) + (magic >= DEEP_MAGIC ? 1 : 0))] ?? plain : plain;
+}
 export function shelfLook(game, x, y, z) {
   const cur = game.world?.get?.(x, y, z); if (!isPlainShelf(cur)) return cur;
   const be = game.blockEntities?.get?.(game.beKey(x, y, z)); if (!be?.filled) return cur;
-  const want = shelfLookId(leafCount({ items: be.items || [] }), shelfBase(cur));
+  const books = be.items || [], magic = books.reduce((t, s) => t + (s ? Math.max(magicOf(s), s.id === B.enchanted_book ? 1 : 0) : 0), 0);
+  const want = shelfLookId(leafCount({ items: books }), shelfBase(cur), magic);
   if (want !== cur && want !== undefined && game.world.set) game.world.set(x, y, z, want);
   return want;
 }

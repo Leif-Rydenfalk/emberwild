@@ -11,6 +11,7 @@ import { propLines, propName } from './itemprops.js';
 import { ITEMS, BY_NAME } from './blocks.js';
 import { EFFECTS } from './effects.js';
 import { itemLore } from './lore/voice.js';
+import { isPlainShelf } from './shelves.js';
 import { ENCH_BY_KEY } from './enchant.js';
 import { unitsOf } from './magic/essence.js';
 import { identityLines } from './magic/identity.js';
@@ -154,7 +155,7 @@ export function loreLines(st, d) {
   }
   L.push(...forgeLines(st.ess));   // where each step of a forged thing happened (src/magic/forge.js)
   if (st.cench) L.push({ text: '✧ enchanted where it was made', color: '#d8b0ff', dim: true });
-  if (Array.isArray(st.books) && d.name === 'bookshelf') L.push({ text: st.books.length ? `▤ holds ${st.books.length} book${st.books.length > 1 ? 's' : ''} of its own` : '▤ empty', color: NOTE, dim: true });
+  if (Array.isArray(st.books) && isPlainShelf(st.id)) L.push({ text: st.books.length ? `▤ holds ${st.books.length} book${st.books.length > 1 ? 's' : ''} of its own` : '▤ empty', color: NOTE, dim: true });
   return L;
 }
 // one unit of a stack told in full: its origin, its standing among its kind (level), its rarity
