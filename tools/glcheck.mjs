@@ -11,8 +11,9 @@ const root = path.resolve(process.argv[2] || '.');
 const sky = await import(path.join(root, 'src/sky.js'));
 const probe = await import(path.join(root, 'src/render/vibrant/probeglsl.js'));
 const flick = await import(path.join(root, 'src/flicker.js'));   // FLICKER_GLSL: light flicker noise (world.js, lod/shaders.js)
+const wave = await import(path.join(root, 'src/lod/watershade.js'));   // WAVE_GLSL: the shared water surface (world.js, lod sea)
 const postBicubic = /const BICUBIC_GLSL = `([\s\S]*?)`;/.exec(fs.readFileSync(path.join(root, 'src/post.js'), 'utf8'))?.[1] || '';   // BICUBIC_GLSL (glow upsampling; post.js imports three's jsm, read as text)
-const ctx = { FLICKER_GLSL: flick.FLICKER_GLSL, BICUBIC_GLSL: postBicubic, TONE_GLSL: sky.TONE_GLSL, CLOUD_FIELD: sky.CLOUD_FIELD, EVIL_GLSL: sky.EVIL_GLSL, PROBE_GLSL: probe.PROBE_GLSL, W: { SEA: 64 }, HM: 96, FAR_R: 4200, MAX_LIGHTS: 32 };
+const ctx = { FLICKER_GLSL: flick.FLICKER_GLSL, WAVE_GLSL: wave.WAVE_GLSL, BICUBIC_GLSL: postBicubic, TONE_GLSL: sky.TONE_GLSL, CLOUD_FIELD: sky.CLOUD_FIELD, EVIL_GLSL: sky.EVIL_GLSL, PROBE_GLSL: probe.PROBE_GLSL, W: { SEA: 64 }, HM: 96, FAR_R: 4200, MAX_LIGHTS: 32 };
 // template literals: const NAME = `...`;  (non-greedy over backticks; literals here contain no nested backticks)
 function literals(src) {
   const out = {}, re = /const ([A-Z_0-9]+) = (?:\(\) => )?`([\s\S]*?)`;/g; let m;
