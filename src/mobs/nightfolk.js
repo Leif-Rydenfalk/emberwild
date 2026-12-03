@@ -11,6 +11,7 @@ import { BY_NAME as B } from '../blocks.js';
 import { biped } from './hostile.js';
 import { vanish } from './death.js';
 import { state } from '../systems/rarenights.js';
+import { MOB_VOICES } from '../audio/voices.js';
 
 export const NIGHTKIN = {
   red: { type: 'redmaw', cap: 2, say: 'Something red-furred moves out in the dark. Stay by your light.' },
@@ -32,6 +33,7 @@ def('redmaw', { ...MOBS.gloomwolf, display: 'Redmaw', health: 18, damage: 4, nig
 def('mourner', { display: 'Mourner', ai: 'mourner', fly: true, health: 10, death: 'dissolve', nightKin: 'green', model: look({ skin: '#b0d8c0', shirt: '#5a8a70', pants: '#5a8a70' }), onInteract: speak });
 def('moonstag', { display: 'Moonstag', w: 1.3, h: 2.6, health: 30, speed: 0.13, ai: 'moonstag', nightKin: 'silver', model: look({ skin: '#dfe8ff', shirt: '#c0ccea', pants: '#c0ccea' }), onInteract: touch });
 
+Object.assign(MOB_VOICES, { mourner: ['wisp', 0.55], moonstag: ['wisp', 1.4] });
 function gift(g, e, n) {
   g.entities?.dropItem?.(B.lumen_shard, n, e.pos.x, e.pos.y + 1, e.pos.z);
   g.particles?.burst?.(e.pos.x, e.pos.y + 1.4, e.pos.z, e.type === 'mourner' ? 0x70ffb0 : 0xdfe8ff, 14, 0.08);

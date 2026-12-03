@@ -153,4 +153,7 @@ def('ghost', {
 // the green night's mourner (src/mobs/nightfolk.js): the ghost's shroud gone green
 S.mourner = { ...S.ghost, id: 'mourner', variants: 1, look: () => ({ shroud: '#5aa882', bone: '#d0e4d4', eye: '#b0ffd8' }) };
 
+// the Long Walk's shades (src/mobs/procession.js)
+S.pilgrim_shade = { ...S.ghost, id: 'pilgrim_shade', variants: 1, look: () => ({ shroud: '#6a7488', bone: '#c8ccd4', eye: '#d8e4ff' }) };
+
 export default S;
