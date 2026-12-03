@@ -13,6 +13,7 @@
 // weakly powered (by a wire) they power only the parts beside them.
 import * as BAL from '../../balance.js';
 import { canMerge, mixInto, tailCopy } from '../../magic/essence.js';   // similar things bundle; each item keeps its essence
+import { isStoreKind, takes } from '../../storepile.js';
 import { BLOCKS, BY_NAME as B, ITEMS } from '../../blocks.js';
 import { system, UI_SCREENS, BE_TYPES } from '../../registry.js';
 import { shaped, shapeless, craftResult, FUEL } from '../../recipes.js';
@@ -375,6 +376,7 @@ export function containerSignal(g, x, y, z) {
 const KILNS = new Set(['kiln', 'blast_kiln', 'smoke_oven']);
 export function insertOne(be, st, from = 'top') {
   const arr = be.items || be.slots, one = tailCopy(st, 1), max = ITEMS[st.id]?.maxStack || 64;
+  if (isStoreKind(be.type) && !takes(be.type, one)) return false;   // a woodpile takes only wood (src/storepile.js)
   if (be.slots && from !== 'top' && KILNS.has(be.type) && !FUEL[st.id]) return false;   // the fuel slot takes only fuel (classic)
   const idx = be.slots ? [from === 'top' ? 0 : 1] : arr.map((_, i) => i);
   for (const i of idx) { const s = arr[i]; if (s && s.id === st.id && s.n < max && !s.ench && !st.ench && !s.map && !st.map && !s.dmg && !st.dmg && canMerge(s, one)) { mixInto(s, one, 1); s.n++; return true; } }

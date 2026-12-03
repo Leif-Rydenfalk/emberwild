@@ -60,6 +60,7 @@ import { setFilm, FILM_DEFAULT } from './oldfilm.js';   // the old-reel overlay 
 import { Perf, FramePacer } from './perf.js';
 import { MOBILE, applyMobileProfile, installMobile, mobileOptions } from './mobile.js';   // mobile hook
 import { SYSTEMS, BE_TYPES, BE_TICK, UI_SCREENS, HOOKS } from './registry.js';
+import { isStoreKind, seedStore } from './storepile.js';
 import './systems/parity/index.js';   // parity package: classic mechanics (combat gear, glimmer circuits, vehicles, maps...)
 import './magic/forgesys.js';       // great furnaces: every kiln's tick, forge structures, empowered metal (src/magic/forge.js)
 import './works/index.js';          // powered builds and machinery: one surroundings model for every station, the brewing hall, the mill, the Book of Works (src/works)
@@ -1316,7 +1317,7 @@ class Game {
     // a container in hand acts as its next thing (Leif: "I can eat a food bunch and that means I eat the item that's
     // next"): food is eaten from it (the soonest to spoil first), anything else is used as if held (placing, planting,
     // drinking, throwing, a key on its lock); opening a block's screen still comes first
-    if (s && !inner && Array.isArray(s.items) && this.ui.isBundle?.(s) && !(hit && hit.def.ui && !p.sneak)) {
+    if (s && !inner && Array.isArray(s.items) && this.ui.isBundle?.(s) && !(hit && hit.def.ui && (!p.sneak || hit.def.store))) {
       const nx = this.ui.nextOf(s); if (!nx) return;
       const nd = ITEMS[nx.item.id];
       if ((nd?.food || nd?.kitchenFood) && (p.food < 20 || nd.regen || p.mode === 'creative')) { this.eatFrom = s; if (!this.eating) this.eating = 1; this.useHeld = true; return; }
@@ -1348,7 +1349,7 @@ class Game {
     if (!hit) return;
     const hd = hit.def;
     if (d?.name === 'water_bucket' && canWaterlog(hd) && !p.sneak && this.world.dim !== 1) { setWaterlogged(this, hit.x, hit.y, hit.z, true); this.audio.play('splash'); p.consumeHeld(); if (p.mode !== 'creative') p.give(B.bucket); this.swing = 6; return; }
-    if (hd.onUse && (!p.sneak || hd.sneakUse) && hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s }) !== false) { this.swing = 6; return; }
+    if (hd.onUse && (!p.sneak || hd.sneakUse) && hd.onUse({ x: hit.x, y: hit.y, z: hit.z, game: this, stack: s, click }) !== false) { this.swing = 6; return; }
     for (const f of this.mods.hooks.use) if (f(hit, s) === false) return;
     if (!p.sneak || !s) {
       if (hd.door) { this.toggleDoor(hit.x, hit.y, hit.z); this.swing = 6; return; }
@@ -1511,6 +1512,7 @@ class Game {
       else if (type === 'chest' && !placed && this.isShrineChest(x, y, z)) this.fillLoot(be, x, y, z);
       if (type === 'chest' && !placed) for (const f of HOOKS.loot) f(this, be, x, y, z);   // books by place (src/magic/aura.js)
       if (type === 'chest' && !placed) furnishChestAt(this, be, x, y, z);   // its owner, keepsakes, a note, and every thing one of a kind (src/magic/chestlore.js)
+      if (!placed && isStoreKind(type)) seedStore(be, this.world.get(x, y, z));   // a pile the world made holds what it shows
       this.blockEntities.set(k, be);
     }
     return be;

@@ -14,6 +14,7 @@ import './athanor.js';    // Home aura: the Athanor and its elixirs (blocks 880-
 import './realm.js';      // Lore & realms: fungi, nuggets, ember charge, glimmer arrow (blocks/items 29200-29205, orient: false)
 import './companions.js'; // Pets and followers: the war horn (items 28700-29199), src/pets, src/army
 import './pile.js';       // the Pile: things nobody had room for (block 32400, src/pile.js)
+import './storepile.js';  // store piles: woodpile, stone stack, coal heap, sack stack, earth heap (blocks 37600-37689, src/storepile.js)
 import './coins.js';      // copper and gold coins (items 32500-32501), minted from nuggets
 import './underworld.js'; // the underworld: hold stone, lanterns, nests, mazes, lichen bread, cave fish (blocks 32600-32614, items 32700-32703), src/plan3d
 import './settlement.js'; // Settlements: wagon wheels, blighted soil, gravestones, marble, flower beds, paintings (blocks 32800-32819), src/structgen/settlement.js
