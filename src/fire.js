@@ -1,6 +1,7 @@
 // WP1 fire: the fire block (4 ages), spread odds per flammability, burnout, rain putting it out, the
 // eternal pale flame on ashsoil, lava setting things alight, burning bodies. Pure logic over the World
 // interface. Game rule: game.rules.doFireTick === false stops spread and burning (WP7 owns the rules).
+import { shelfLike } from './shelflook.js';
 import { BLOCKS, ITEMS, BY_NAME as B } from './blocks.js';
 import { system } from './registry.js';
 import { rainingAt } from './weather.js';
@@ -16,7 +17,7 @@ export function flammability(id) {
   const d = BLOCKS[id];
   if (!d || d.liquid || d.fire || d.hardness < 0) return null;
   if (d.flammable !== undefined) return d.flammable || null;
-  const n = d.name;
+  const n = shelfLike(d.name);
   if (d.explosive) return [15, 100];
   if (/leaves/.test(n)) return [30, 60];
   if (/wool|carpet/.test(n)) return [30, 60];

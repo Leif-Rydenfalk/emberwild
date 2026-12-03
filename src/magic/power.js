@@ -12,6 +12,7 @@
 //  outcome  crafted gear rolls (seeded per craft) small bonus stats within caps, rare deeds (named marks) and rare
 //           abilities tied to aspects; failure is never worse than classic, power 0 is exactly classic
 // Bonuses: at most +25% on a stat at the far end, abilities rare. Pure logic (no document, no three.js).
+import { shelfLike } from '../shelflook.js';
 import { BLOCKS, ITEMS } from '../blocks.js';
 import { hash3, seedFromString } from '../noise.js';
 import { powerOf } from './emanation.js';
@@ -50,7 +51,7 @@ export function surroundings(world, x, y, z, entities) {
     if (FIRE.test(n)) o.fire++;
     else if (n === 'lava' || /^lava_/.test(n)) o.lava++;
     else if (SMITHY.test(n)) o.smithy++;
-    else if (n === 'bookshelf') o.shelves++;
+    else if (shelfLike(n) === 'bookshelf') o.shelves++;
     else if (/^set_elixir_/.test(n)) o.flasks++;
   }
   for (const e of entities || []) if (e?.folk && SMITH_PROFS.has(e.folk.prof) && !e.dead && Math.abs(e.pos.x - x) < 8 && Math.abs(e.pos.z - z) < 8 && Math.abs(e.pos.y - y) < 4) o.smith++;

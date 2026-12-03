@@ -33,6 +33,7 @@
 // Pure parts are exported for node tests; the live parts run from src/realm/index.js.
 import { SERVICES } from '../registry.js';
 import { BLOCKS } from '../blocks.js';
+import { shelfLike } from '../shelflook.js';
 import { standable, folkEntity, setProfession } from '../mobs/folk.js';
 import { xpFame } from './standing.js';
 export { xpFame };
@@ -156,7 +157,7 @@ const normPower = o => ({ power: cl(+o.power || 0), polarity: Math.max(-1, Math.
 const KIND_OF = new Map();
 function kindOf(id) {
   let k = KIND_OF.get(id); if (k !== undefined) return k;
-  const n = BLOCKS[id]?.name || '';
+  const n = shelfLike(BLOCKS[id]?.name || '');
   k = /^(gold|skycrystal|lumen|diamond|emerald|iron)_block$|^amethyst|crystal_block|^beacon$/.test(n) ? 1
     : /^decor_anchor|painting|banner|^flower_pot|_carpet$|glazed|^candle|statue|^item_frame/.test(n) ? 2
     : /^bookshelf$|^lectern$|^enchanting_table$|^arcane_table$|^chiseled_bookshelf/.test(n) ? 3

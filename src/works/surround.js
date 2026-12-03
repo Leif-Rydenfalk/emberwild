@@ -19,6 +19,7 @@
 //  next      the term with the most to give (what to add next): the book and the station screen show its block.
 // Pure (no document, no three.js); node tests drive it with a fake world.
 import { BLOCKS } from '../blocks.js';
+import { shelfLike } from '../shelflook.js';
 
 export const SCAN = { R: 4, DY0: -2, DY1: 4, UP: 12, SKY: 16, RAY: 5 };
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -31,7 +32,7 @@ const NONE = { r: 0, w: 0, k: '' };
 export function roleOf(id) {
   if (!(id > 0)) return NONE;
   let o = roles.get(id); if (o) return o;
-  const d = BLOCKS[id], n = d?.name || '';
+  const d = BLOCKS[id], n = shelfLike(d?.name || '');
   const R = (r, w = 1, k = '') => ({ r, w, k });
   o = /^lava$/.test(n) ? R(ROLE.HEAT, 1, 'lava') : /^lava_(flow|fall)/.test(n) ? R(ROLE.HEAT, 0.7, 'lava')
     : /^magma/.test(n) ? R(ROLE.HEAT, 0.6, 'magma')

@@ -6,6 +6,7 @@
 // Natural terrain (stone, dirt, sand, ores, water) is silent, so the open world is a neutral field and only what
 // grows or is built shapes a place. Pure module (no document, no three.js); nothing here is ever shown.
 import { ITEMS } from '../blocks.js';
+import { shelfLikeId } from '../shelflook.js';
 import { materialOf } from '../materials.js';
 import { ASPECT_KEYS } from './aspects.js';
 
@@ -76,7 +77,7 @@ export function clearEmanationCache() { cache.clear(); }
 // the emanation of a block id: packed vector + its nonzero entries (null for silent blocks and air)
 export function emanationOf(id) {
   if (cache.has(id)) return cache.get(id);
-  const out = compute(id);
+  const like = shelfLikeId(id), out = like !== id ? emanationOf(like) : compute(id);
   cache.set(id, out);
   return out;
 }

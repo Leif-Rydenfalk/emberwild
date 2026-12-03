@@ -11,6 +11,7 @@
 //            when a base is built into ruins, and gives power = 1 - exp(-(value/V + ACT (1 - exp(-activity/A)))) in 0..1.
 // A starter hut is about 0 (classic); a mega base approaches 0.6-0.8. Pure logic.
 import { BLOCKS } from '../blocks.js';
+import { shelfLikeId } from '../shelflook.js';
 import { emanationOf } from './emanation.js';
 
 export const BASE = { V: 4000, A: 120, ACT: 0.5, HALF: 4800, REACH: 3, UP: 1, SCAN_BUDGET: 6, RUIN: 150, KEEP_HALF: 72000, KEEP_MAX: 80 };
@@ -31,6 +32,7 @@ export function blockValue(id) {
   if (id <= 0) return 0;
   let v = vcache.get(id); if (v !== undefined) return v;
   const d = BLOCKS[id]; if (!d) { vcache.set(id, 0); return 0; }
+  const like = shelfLikeId(id); if (like !== id) { v = blockValue(like); vcache.set(id, v); return v; }
   const e = emanationOf(id), w = INSTALL.find(([re]) => re.test(d.name));
   v = +((w ? w[1] : 0) + (e ? (e.trace ? 0.1 : 1) * 2 * e.mag + 20 * (e.pow || 0) : 0)).toFixed(5);   // traces count a tenth
   vcache.set(id, v); return v;
