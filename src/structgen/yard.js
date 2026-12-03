@@ -57,6 +57,7 @@ export class Yard {
     this.own = new Int16Array(n).fill(-1);   // -1 free, -2 the house and its walls' foot, -5 its outer bank, -3 its stair/approach, -4 the front step, k: module k's footprint
     this.bank = new Int16Array(n).fill(-1);  // module whose graded bank a cell lies in
     this.path = new Uint8Array(n);
+    this.ext = new Uint8Array(n);   // paths laid by others (a village's lanes): joined, never laid again
     for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
       const x = this.X0 + i, z = this.Z0 + j, k = i * N + j, g = this.T.ground(x, z), w = this.T.water ? this.T.water(x, z) : -1;
       this.g[k] = g; this.Y[k] = g; this.wet[k] = w > g ? 1 : 0;
@@ -115,12 +116,28 @@ export class Yard {
   route(sx, sz, goal) {
     const N = this.N, n = N * N, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), s = this.k(sx, sz);
     if (s < 0) return null;
-    const heap = [[0, s]]; dist[s] = 0;
-    const push = (d, k) => { heap.push([d, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
-    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
-    const goalAt = goal || (k => this.path[k] === 1 && k !== s);
-    while (heap.length) {
-      const [d, k] = pop(); if (d > dist[k]) continue;
+    // a binary heap on typed arrays (the same order of pops as the array-of-pairs heap it replaced: worlds keep their paths)
+    let hd = this._hd, hk = this._hk, len = 0;
+    if (!hd) { hd = this._hd = new Float64Array(1024); hk = this._hk = new Int32Array(1024); }
+    const push = (d, k) => {
+      if (len === hd.length) { const a = new Float64Array(len * 2), b = new Int32Array(len * 2); a.set(hd); b.set(hk); hd = this._hd = a; hk = this._hk = b; }
+      let i = len++; hd[i] = d; hk[i] = k;
+      while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= hd[i]) break; const td = hd[p], tk = hk[p]; hd[p] = hd[i]; hk[p] = hk[i]; hd[i] = td; hk[i] = tk; i = p; }
+    };
+    let popD = 0;
+    const pop = () => {
+      const topD = hd[0], topK = hk[0]; len--;
+      if (len > 0) {
+        hd[0] = hd[len]; hk[0] = hk[len]; let i = 0;
+        for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < len && hd[l] < hd[m]) m = l; if (r < len && hd[r] < hd[m]) m = r; if (m === i) break; const td = hd[m], tk = hk[m]; hd[m] = hd[i]; hk[m] = hk[i]; hd[i] = td; hk[i] = tk; i = m; }
+      }
+      popD = topD; return topK;
+    };
+    const noise = this._noise || (this._noise = new Float64Array(n).fill(NaN));
+    push(0, s); dist[s] = 0;
+    const goalAt = goal || (k => this.path[k] === 1 && !this.ext[k] && k !== s);   // (a village's lanes are crossed, not joined: the way runs to this house)
+    while (len) {
+      const k = pop(), d = popD; if (d > dist[k]) continue;
       if (goalAt(k)) { const out = []; for (let q = k; q >= 0; q = prev[q]) out.push(q); return out.reverse(); }
       const i = (k / N) | 0, j = k - i * N;
       for (const [a, b] of DIRS) {
@@ -129,11 +146,28 @@ export class Yard {
         if (this.wet[q] || (this.own[q] !== -1 && this.own[q] !== -4 && this.own[q] !== -5 && !(this.path[q]))) continue;
         if (!this.inYard(this.X0 + ii, this.Z0 + jj) && !goal) continue;
         const dh = Math.abs(this.Y[q] - this.Y[k]); if (dh > 1) continue;
-        const nd = d + (this.path[q] ? 0.4 : 1) + dh * 0.6 + H(this.X0 + ii, 31, this.Z0 + jj, this.o.seed) * 0.35;
+        let u = noise[q]; if (u !== u) u = noise[q] = H(this.X0 + ii, 31, this.Z0 + jj, this.o.seed);
+        const nd = d + (this.path[q] ? 0.4 : 1) + dh * 0.6 + u * 0.35;
         if (nd < dist[q]) { dist[q] = nd; prev[q] = k; push(nd, q); }
       }
     }
     return null;
+  }
+  // (siteRules 5) the cells from which the paths can be walked to, as things stand: a way in that touches none of them is
+  // not searched for (most of a crowded village yard's tries)
+  reachMap() {
+    const N = this.N, n = N * N, seen = new Uint8Array(n), q = new Int32Array(n); let h = 0, t = 0;
+    const open = k => !this.wet[k] && (this.own[k] === -1 || this.own[k] === -4 || this.own[k] === -5 || this.path[k]);
+    for (let k = 0; k < n; k++) if (this.path[k] === 1 && !this.ext[k]) { seen[k] = 1; q[t++] = k; }
+    while (h < t) {
+      const k = q[h++], i = (k / N) | 0, j = k - i * N;
+      for (const [a, b] of DIRS) {
+        const ii = i + a, jj = j + b; if (ii < 0 || jj < 0 || ii >= N || jj >= N) continue;
+        const r = ii * N + jj; if (seen[r] || !open(r) || !this.inYard(this.X0 + ii, this.Z0 + jj) || Math.abs(this.Y[r] - this.Y[k]) > 1) continue;
+        seen[r] = 1; q[t++] = r;
+      }
+    }
+    return seen;
   }
   lay(cells) { for (const k of cells) this.path[k] = 1; this.paths.push(cells); }
 
@@ -146,6 +180,7 @@ export class Yard {
     const door = h.door ?? 0, base = Math.atan2(DIRS[door][1], DIRS[door][0]);
     const spread = { front: [0, 1.1], side: [Math.PI / 2, 0.7], back: [Math.PI, 1.0], any: [0, Math.PI] }[def.side];
     const hcx = (h.x0 + h.x1) / 2, hcz = (h.z0 + h.z1) / 2, hx = (h.x1 - h.x0) / 2, hz = (h.z1 - h.z0) / 2;
+    const pre = SITE_RULES.v >= 5 ? this.reachMap() : null;
     for (let t = 0; t < 24; t++) {
       const sgn = rng.chance(0.5) ? 1 : -1, a = base + sgn * spread[0] + (rng.f() * 2 - 1) * spread[1];
       const ca = Math.cos(a), sa = Math.sin(a), rot = rng.chance(0.5), w = rot ? d0 : w0, d = rot ? w0 : d0;
@@ -164,6 +199,7 @@ export class Yard {
           const ek = this.k(ex, ez); if (ek < 0 || this.wet[ek] || this.own[ek] !== -1) continue;
           if (Math.abs(this.Y[ek] - y) > 1) continue;   // the step from the gate to the bank outside it
           const Y0 = this.Y[ek]; if (def.door) this.Y[ek] = y;   // a door's apron lies level with the floor (the house keeps the doorway clear two out)
+          if (pre && !DIRS.some(([a, c]) => { const q = this.k(ex + a, ez + c); return q >= 0 && pre[q] && this.own[q] !== m.i && Math.abs(this.Y[q] - this.Y[ek]) <= 1; })) { this.Y[ek] = Y0; continue; }
           const cells = this.route(ex, ez); if (!cells) { this.Y[ek] = Y0; continue; }
           const [dx, dz] = DIRS[s]; m.side = s; m.gate = [ex - dx, ez - dz]; m.entrance = [ex, ez]; this.lay(cells); done = cells; break;
         }
@@ -203,15 +239,15 @@ export class Yard {
       }), 0);
     }
     if (this.paths.length) {
-      const cells = [...new Set(this.paths.flat())].filter(k => this.own[k] !== -4 || !this.o.house.entrance?.stair);
-      const xs = cells.map(k => this.X0 + ((k / this.N) | 0)), zs = cells.map(k => this.Z0 + k % this.N), ys = cells.map(k => this.Y[k]);
+      const cells = [...new Set(this.paths.flat())].filter(k => (this.own[k] !== -4 || !this.o.house.entrance?.stair) && !this.ext[k]);
+      if (cells.length) { const xs = cells.map(k => this.X0 + ((k / this.N) | 0)), zs = cells.map(k => this.Z0 + k % this.N), ys = cells.map(k => this.Y[k]);
       const set = new Set(cells), living = o.living;
       plan.op(Math.min(...xs), Math.min(...ys) - 1, Math.min(...zs), Math.max(...xs), Math.max(...ys) + 12, Math.max(...zs), c => c.cols(Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs), (x, z) => {
         const k = this.k(x, z); if (!set.has(k)) return;
         const y = this.Y[k], u = H(x, 41, z, o.seed);
         c.set(x, y, z, living ? (u < 0.82 ? B.trodden_path : B.gravel) : u < 0.5 ? B.trodden_path : u < 0.75 ? B.gravel : surf);
         for (let q = y + 1; q <= y + 12; q++) { const b = c.get(x, q, z); if (isCover(b)) c.set(x, q, z, 0); }
-      }), 0);
+      }), 0); }
     }
     for (const m of this.mods) m.def.gen(plan, m, this);
     // what each part is for: the needs it meets and the room it supplies, joined to the front door by its path
@@ -459,12 +495,13 @@ export const YARD_NEEDS = { water: ['well', 'butt'], heat: ['woodpile'], grow: [
 // (o.needs: the needs the yard must meet, rooms.js; o.met: those the village meets already)
 export function composeYard(plan, o, mix) {
   const yard = new Yard(plan, o), rng = o.rng;
+  if (o.prep) o.prep(yard);
   for (const [name, p] of mix) { const r = rng.sub(97 + yard.mods.length * 13 + name.length); if (rng.chance(p)) yard.add(name, r); }
   if (o.needs && SITE_RULES.v >= 5) for (const need of o.needs) {
     if ((o.met || []).includes(need) || yard.mods.some(m => (m.def.serves || []).includes(need))) continue;
     for (const name of YARD_NEEDS[need] || []) if (yard.add(name, rng.sub(311 + need.length * 7 + name.length))) break;
   }
-  yard.lane();
+  if (!o.noLane) yard.lane();
   yard.build();
   return yard;
 }

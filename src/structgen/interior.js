@@ -52,7 +52,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     if (ruin) { const h = H(x, 6, z, sid); if (h < 0.3) { put(x, y + 1, z, b('straw_bale', P.W.slab)); return; } if (h < 0.85) { put(x, y + 1, z, P.W.slab); put(foot[0], y + 1, foot[1], P.W.slab); return; } }
     plan.mark(x, y + 1, z, { t: 'bed', dir: bd, kind: plan.kind });
     // a lived-in bed has its chest at the foot (the bedding, the winter things), where the room has the space for it
-    if (living && cozy) { const cx2 = foot[0] - fx, cz2 = foot[1] - fz; if (free(cx2, cz2) ) chest(cx2, cz2, type); }
+    if (living && cozy && !o.noFootChest) { const cx2 = foot[0] - fx, cz2 = foot[1] - fz; if (free(cx2, cz2) ) chest(cx2, cz2, type); }
     // a lived-in bed in the house's own colour (the 16 coloured beds, content/parity.js), else the red bed
     const BC = ['white', 'light_gray', 'brown', 'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink', 'gray', 'black'], cn = BC[Math.floor(H(x, 8, z, sid) * BC.length)], cb = B[cn + '_cot'];
     if (living && cb !== undefined && H(x, 9, z, sid) < 0.85) { const OPP = [1, 0, 3, 2]; put(foot[0], y + 1, foot[1], orientedId(cb, OPP[bd])); put(x, y + 1, z, orientedId(cb + 1, bd)); return; }
@@ -99,10 +99,14 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   // a table with a candle or a lantern on it and chairs on up to n of its sides, each facing it
   const tableSet = (n) => {
     const cx = (x0 + x1) >> 1, cz = (z0 + z1) >> 1;
-    for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    // (rooms with a purpose: anywhere off the walls, nearest the middle first, where a chair can stand by it)
+    const spots = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]];
+    if (o.clearWay) for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++) spots.push([x - cx, z - cz]);
+    for (const [ox, oz] of spots) {
       const tx = cx + ox, tz = cz + oz;
+      if (o.clearWay && ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, c]) => free(tx + a, tz + c))) continue;
       if (!free(tx, tz) || tx <= x0 || tx >= x1 || tz <= z0 || tz >= z1) continue;
-      put(tx, y + 1, tz, B.table ?? P.W.planks);
+      put(tx, y + 1, tz, B.table ?? P.W.planks); if (o.clearWay) units.push({ cells: [[tx, tz]], rank: 0.5 });   // (rooms.js: the table is kept clear of, after the beds and the fire)
       const top = H(tx, 3, tz, sid) < 0.5 ? b('candle', 'torch') : (H(tx, 4, tz, sid) < 0.6 ? P.lantern : b('flower_pot', 0));
       if (top && h >= 3) items.push([tx, y + 2, tz, top]);
       const sides = [[1, 0, 0], [-1, 0, 1], [0, 1, 2], [0, -1, 3]]; rng.shuffle(sides);
@@ -120,7 +124,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     put(x, y + 1, z, B.campfire); items.push([x, y + 2, z, stone]);
     for (const [sx, sz] of d < 2 ? [[0, 1], [0, -1]] : [[1, 0], [-1, 0]]) if (free(x + sx, z + sz)) put(x + sx, y + 1, z + sz, stone);
     used.add(key(fx, fz));
-    units.push({ cells: [[x, z]], rank: 0 });
+    units.push({ cells: [[x, z]], rank: 0, fire: true });
     plan.mark(x, y + 1, z, { t: 'hearth', dir: d, kind: plan.kind });
   };
   const longTable = (axisX) => {
@@ -149,7 +153,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
     case 'cottage': case 'house': {
       if (cozy) {   // the lived-in house: bed with its chest, hearth, table and chairs, shelves, a flower pot
         if (o.beds) {   // rooms.js: a bed for everyone who lives here, the fire, the table, then the work
-          take(o.beds, (x, z, d) => bed(x, z, d)); take(1, (x, z, d) => hearth(x, z, d)); tableSet(Math.min(4, Math.max(2, o.beds)));
+          take(o.beds, (x, z, d) => bed(x, z, d)); take(1, (x, z, d) => hearth(x, z, d)); tableSet(Math.min(4, Math.max(2, o.beds))); take(1, (x, z) => chest(x, z, 'house'));
           if (o.work) take(1, (x, z) => put(x, y + 1, z, stId(o.work, x, z) || B.barrel));
         } else {
           take(1, (x, z, d) => bed(x, z, d)); if (W * D >= 30) take(1, (x, z, d) => bed(x, z, d));
@@ -289,7 +293,7 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   const solidAt = (blk) => { const d = BLOCKS[blk]; return !!d && d.solid !== false && !/carpet/.test(d.name || ''); };
   // door rings and stair runs stay clear of anything solid at walking height, whatever put it there (herbs, hangings, a hood)
   for (const arr of [items, extra]) for (let i = arr.length - 1; i >= 0; i--) { const it = arr[i]; if (it[1] > y && kept.has(key(it[0], it[2])) && (it[1] <= y + 2 ? solidAt(it[3]) : true)) arr.splice(i, 1); }   // any height: a painting over the ladder breaks the ladder
-  const walkRule = () => { if (units.length && (room.doors?.length || room.keep?.length)) {
+  const walkRule = () => { for (const u of units) u.tried = false; if (units.length && (room.doors?.length || room.keep?.length)) {
     const blockedSet = () => { const s = new Set(); for (const arr of [items, extra]) for (const [x, yy, z, blk] of arr) if ((yy === y + 1 || yy === y + 2) && solidAt(blk)) s.add(key(x, z)); return s; };
     for (let pass = 0; pass < (o.clearWay ? 14 : 8); pass++) {
       const blocked = blockedSet(), seen = new Set(), q = [];
@@ -334,7 +338,9 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
         }
       };
       if (need.length && o.clearWay) {
-        const [tx, tz] = need[0], found = wayTo((x, z) => x === tx && z === tz, null, 1);
+        const firm = new Set(units.filter(u => !u.dead && (u.rank ?? 1) < 1).flatMap(u => u.cells.map(([a, c]) => key(a, c))));   // never through a bed, the fire or the table
+        const [tx, tz] = need[0]; let found = wayTo((x, z) => x === tx && z === tz, firm, 6);
+        if (!found) found = wayTo((x, z) => x === tx && z === tz, null, 1);
         if (found) { clearWay(found, 'door'); continue; }
       }
       // (as it always was: worlds made before keep their rooms)
@@ -402,10 +408,43 @@ export function furnish(plan, P, rng, room, type, story, o = {}) {
   } };
   walkRule();
   // (rooms with a purpose) a bed for everyone: a bed the rule had to drop is laid again where there is room, and walked again
-  if (o.clearWay && o.beds) { const live = units.filter(u => u.rank === 0 && u.cells.length === 2 && !u.dead).length; if (live < o.beds) { take(o.beds - live, (x, z, d) => bed(x, z, d)); walkRule(); } }
-  const all = items.concat(extra);
-  if (!all.length) return;
+  // (what was cleared away is free again: the cells under live furniture and the kept ones stay taken)
+  const refree = () => { used.clear(); for (const k of kept) used.add(k); for (const it of items) if (it[1] === y + 1) used.add(key(it[0], it[2])); for (const u of units) if (!u.dead) for (const [a, c] of u.cells) used.add(key(a, c)); };
+  if (o.clearWay && o.beds) { const live = units.filter(u => u.rank === 0 && u.cells.length === 2 && !u.dead).length; if (live < o.beds) { refree(); take(o.beds - live, (x, z, d) => bed(x, z, d)); walkRule(); } }
+  // (rooms with a purpose) the table the household eats at: laid again where there is room if the way to a bed took it
+  if (o.clearWay && o.fire && cozy && !units.some(u => u.rank === 0.5 && !u.dead)) { refree(); if (tableSet(2)) walkRule(); }
+  // (rooms with a purpose) the room the household cooks and warms in has its fire: where the walls are taken, a piece of loose
+  // furniture (a barrel, a shelf) makes way for the hearth
+  if (o.clearWay && o.fire && !units.some(u => u.fire && !u.dead) && !items.some(it => it[3] === B.smoke_oven_lit || it[3] === B.campfire)) {
+    const uc = new Set(units.filter(u => !u.dead && (u.rank ?? 1) < 1).flatMap(u => u.cells.map(([a, c]) => key(a, c))));
+    for (const [x, z, d] of edge) {
+      const fx = x + DX[d], fz = z + DZ[d];
+      if (kept.has(key(x, z)) || uc.has(key(x, z)) || kept.has(key(fx, fz)) || uc.has(key(fx, fz)) || !inRoom(fx, fz)) continue;
+      for (const u of units) if (!u.dead && u.cells.some(([a, c]) => (a === x && c === z) || (a === fx && c === fz))) u.dead = true;   // a chest or a chair makes way
+      for (const [cx, cz] of [[x, z], [fx, fz]]) { for (const arr of [items, extra]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i][0] === cx && arr[i][2] === cz && arr[i][1] > y && arr[i][1] <= y + 2) arr.splice(i, 1); used.delete(key(cx, cz)); plan.markers.delete(cx + ',' + (y + 1) + ',' + cz); }
+      if (h < 3 && B.smoke_oven_lit !== undefined) { put(x, y + 1, z, B.smoke_oven_lit); units.push({ cells: [[x, z]], rank: 0, fire: true }); break; }   // under a low ceiling: a lit oven, not an open fire
+      if (hearth(x, z, d) !== false) break;
+    }
+    walkRule();
+  }
+  // (rooms with a purpose) the room the household lives in has somewhere to keep things: loose furniture makes way for a chest
+  if (o.clearWay && o.fire && cozy && ![...items, ...extra].some(it => /chest|barrel|pantry_shelf/.test(BLOCKS[it[3]]?.name || ''))) {
+    const firm = new Set(units.filter(u => !u.dead && (u.rank ?? 1) < 1).flatMap(u => u.cells.map(([a, c]) => key(a, c))));
+    for (const [x, z] of edge) {
+      if (kept.has(key(x, z)) || firm.has(key(x, z))) continue;
+      for (const u of units) if (!u.dead && u.cells.some(([a, c]) => a === x && c === z)) u.dead = true;
+      for (const arr of [items, extra]) for (let i = arr.length - 1; i >= 0; i--) if (arr[i][0] === x && arr[i][2] === z && arr[i][1] > y && arr[i][1] <= y + 2) arr.splice(i, 1);
+      plan.markers.delete(x + ',' + (y + 1) + ',' + z); used.delete(key(x, z));
+      chest(x, z, 'house'); break;
+    }
+    walkRule();
+  }
+  // (rooms with a purpose) every room has a light: where none is left on the furniture, a lantern hung under the ceiling
+  if (o.clearWay && h >= 3 && ![...items, ...extra].some(it => /lantern|candle|chandelier|torch|bulb/.test(BLOCKS[it[3]]?.name || ''))) { const lc = lightCell(); if (lc) items.push([lc[0], y + h, lc[1], P.lantern]); }
+  const all = items.concat(extra), bedsLive = units.filter(u => u.rank === 0 && u.cells.length === 2 && !u.dead).length;
+  if (!all.length) return bedsLive;
   let mx0 = 1e9, my0 = 1e9, mz0 = 1e9, mx1 = -1e9, my1 = -1e9, mz1 = -1e9;
   for (const [x, yy, z] of all) { mx0 = Math.min(mx0, x); mx1 = Math.max(mx1, x); my0 = Math.min(my0, yy); my1 = Math.max(my1, yy); mz0 = Math.min(mz0, z); mz1 = Math.max(mz1, z); }
   plan.op(mx0, my0, mz0, mx1, my1, mz1, c => { for (const [x, yy, z, blk] of all) if (blk !== SKIP) c.set(x, yy, z, blk); });
+  return bedsLive;   // (the beds laid, for rooms.js: who lives here is who has a bed)
 }

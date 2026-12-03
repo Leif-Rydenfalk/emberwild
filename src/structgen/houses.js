@@ -231,10 +231,16 @@ export function house(plan, s) {
     for (const r of lay ? [axisX ? [0, 1] : [-1, 0]] : [[-1, 0], [0, 1]]) if ((r[0] ? cIn[2] - cIn[0] : cIn[3] - cIn[1]) + 1 >= CD + 2 && !nearDoor(runCells(r))) { cRun = r; break; }
   }
   const cCells = cRun ? runCells(cRun) : [];
-  let keepNext = [], doorsNext = [];
+  let keepNext = [], doorsNext = [], bedsLaid = 0;
   // the dwelling record (architecture tests, villagers): the door, its facing, every room per storey
   const rec = { door: [doorX, y, doorZ], dir: doorD, x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y, floors: nf, fh, role: s.role || 'house', living: !!living, boarded: !!boarded, rooms: [] };
-  if (lay) { rec.household = s.household; rec.merged = lay.merged; rec.axisX = axisX; }
+  if (lay) {
+    rec.household = s.household; rec.merged = lay.merged; rec.axisX = axisX;
+    if (s.household && s.household.drawn === undefined) s.household.drawn = s.household.n;   // how many the household was drawn with
+    // who lives here is who has a bed (rooms.js fits the beds to the rooms)
+    const beds = lay.floors.reduce((a, F) => a + F.rooms.reduce((b, r) => b + (r.beds || 0), 0), 0);
+    if (s.household && beds < s.household.n) s.household.n = Math.max(1, beds);
+  }
   (plan.dwellings || (plan.dwellings = [])).push(rec);
   s.rec = rec;
   for (let f = 0; f < nf; f++) {
@@ -286,7 +292,7 @@ export function house(plan, s) {
         const box2 = axisX ? { x0: r.a0, z0: iz0, x1: r.a1, z1: iz1 } : { x0: ix0, z0: r.a0, x1: ix1, z1: r.a1 };
         const inR = ([x, z]) => x >= box2.x0 && x <= box2.x1 && z >= box2.z0 && z <= box2.z1;
         const def = ROOMS[r.name], o = Object.assign({ clearWay: true, work: /hearth|living|workshop/.test(r.name) ? s.work : null, items: s.items, rich: s.rich }, def.opts(hh, r));
-        furnish(plan, P, s.rng, Object.assign({ y: fy, h: fh - 1, doors: doors.filter(inR).concat(ways.filter(inR)), keep }, box2), def.furnish, story, o);
+        bedsLaid += furnish(plan, P, s.rng, Object.assign({ y: fy, h: fh - 1, doors: doors.filter(inR).concat(ways.filter(inR)), keep }, box2), def.furnish, story, o) || 0;
         rec.rooms.push(Object.assign({ y: fy, type: def.furnish, purpose: r.name, needs: r.needs, beds: r.beds, f }, box2));
       }
     } else if (split) {
@@ -317,6 +323,8 @@ export function house(plan, s) {
       plan.stairs = (plan.stairs || []).concat([{ x: R.sx, y: fy + 1, z: R.sz, dir: R.dir, n: fh, top: [R.landing[0], fy + fh + 1, R.landing[1]] }]);
     } else if (f < nf - 1) plan.op(ladder[0], fy + 1, ladder[1], ladder[0], fy + fh + 2, ladder[1], c => { for (let k = 1; k <= fh; k++) c.set(ladder[0], fy + k, ladder[1], B.ladder); c.set(ladder[0], fy + fh + 1, ladder[1], 0); c.set(ladder[0], fy + fh + 2, ladder[1], 0); }, 2);
   }
+  // (rooms with a purpose) the household is who has a bed: a lived-in house that could not lay a bed for someone says so
+  if (lay && living && s.household) { if (bedsLaid < s.household.n) s.household.n = Math.max(1, bedsLaid); }
   // a cellar under the ground floor, down a ladder through a trapdoor (a crypt under a chapel)
   if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4) {
     plan.cellarAt = cellar(plan, s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1, y, P, story, s.rng.sub(23), { lx: s.x1 - 1, lz: s.z0 + 1, type: s.cellarType, run: cRun, depth: cRun ? CD : undefined, stair: s.style === 'stone' ? P.S.stair : undefined });

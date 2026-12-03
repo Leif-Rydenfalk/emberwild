@@ -18,6 +18,9 @@ import { buildType, marketStall, STALL_GOODS } from './buildings.js';
 import { plantGardens } from './garden.js';
 import { WORKSTATIONS as WS } from '../gameplay_blocks.js';
 import { settleAround } from './settlement.js';
+import { SITE_RULES } from '../siterules.js';
+import { household, fitHousehold } from './rooms.js';
+import { composeYard, YARD_MIX5 } from './yard.js';
 
 // trade stations: the list of every profession station (resolved by name; missing ones are skipped)
 const STATIONS = ['blast_kiln', 'smoke_oven', 'cartography_table', 'brewing_stand', 'composter', 'barrel', 'fletching_table', 'cauldron', 'lectern', 'stonecutter', 'loom', 'smithing_table', 'grindstone', 'anvil'];
@@ -137,6 +140,8 @@ export function planVillage(site, T, seed) {
       const type = role === 'shop' ? 'workshop_house' : TYPES[role] ? role : 'cottage';
       const spec = role === 'chapel' ? null : derive(type, { cls: size === 'hamlet' ? 'hamlet' : 'village', wealth: vWealth, ward: 'green', wardWealth: 0, core: Math.hypot(px - cx, pz - cz) < R * 0.4, group, edge: Math.min(1, Math.hypot(px - cx, pz - cz) / R) }, rng.sub(100 + houses.length));
       if (spec) { spec.yd = Math.min(spec.yd, 3); if (!spec.yd) spec.yard = []; }
+      // (siteRules 5) a home is big enough to live in: a bed, a fire, a table and the walk between them (7 x 7 at least)
+      if (spec && SITE_RULES.v >= 5 && DWELL.test(type)) { spec.w = Math.max(spec.w, 7); spec.d = Math.max(spec.d, 7); spec.fh = Math.max(spec.fh || 4, 4); }
       const depth = spec ? Math.max(spec.w, spec.d + spec.yd) : 16;
       const off = (depth >> 1) + 4 + rng.int(0, 2);
       const hx = Math.round(px + nx * off), hz = Math.round(pz + nz * off);
@@ -151,7 +156,7 @@ export function planVillage(site, T, seed) {
       // floor follows the land at the plot: median of five samples
       const hs = [gy(hx, hz), gy(hx - half, hz - half), gy(hx + half, hz - half), gy(hx - half, hz + half), gy(hx + half, hz + half)].sort((a, b) => a - b);
       const fy = hs[2];
-      occ.add(bb, role);
+      const ob = occ.add(bb, role);
       roles.shift();
       const hr = rng.sub(300 + houses.length);
       const hStory = Object.assign({}, story);
@@ -178,6 +183,8 @@ export function planVillage(site, T, seed) {
         const bx0 = hx - (ex >> 1) + (ddx ? Math.round(ddx * spec.yd / 2) : 0), bz0 = hz - (ez >> 1) + (ddz ? Math.round(ddz * spec.yd / 2) : 0);
         const b = [bx0, bz0, bx0 + ex - 1, bz0 + ez - 1];
         const plot = { b, door, x0: Math.min(b[0], ddx < 0 ? b[2] + 1 : b[0] - (ddx > 0 ? spec.yd : 0)), x1: Math.max(b[2], ddx < 0 ? b[2] + spec.yd : b[2]), z0: Math.min(b[1], ddz > 0 ? b[1] - spec.yd : b[1]), z1: Math.max(b[3], ddz < 0 ? b[3] + spec.yd : b[3]) };
+        // (siteRules 5) a dwelling's rooms come from who lives there: a household of its own stream, fitted to the plot
+        if (SITE_RULES.v >= 5 && DWELL.test(type) && (spec.mass === 'block' || spec.mass === 'L')) fitHousehold(spec, household(new Rand(site.id, 7311 + houses.length, seed), { role: type, trade: TRADE5[trade] ?? TRADE5[type], wealth: spec.wealth }), spec.floors || 1);
         s = buildType(plan, plot, spec, { P, biome, story: hStory, rng: hr, seed: HP.seed, surf, y: fy, T, work: ctx.work });
         s.type = type;
       }
@@ -187,6 +194,7 @@ export function planVillage(site, T, seed) {
       const [ddx, ddz] = DIRS[door];
       const dx0 = ddx ? (ddx > 0 ? s.x1 + 1 : s.x0 - 1) : (s.x0 + s.x1) >> 1, dz0 = ddz ? (ddz > 0 ? s.z1 + 1 : s.z0 - 1) : (s.z0 + s.z1) >> 1;
       path(plan, dx0, dz0, px, pz, null, P, living, 1);
+      s.occBox = ob; s.doorPath = [dx0, dz0, px, pz];
       if (plague && hStory.flags.boarded) plan.op(dx0 - 2, fy - 2, dz0 - 2, dx0 + 2, fy + 1, dz0 + 2, c => { for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const r = Math.hypot(a, b); if (r > 1.5 && r < 2.6) { const g = c.ground(dx0 + a, dz0 + b); c.set(dx0 + a, g, dz0 + b, B.gravel); } } }, 2);
     }
   }
@@ -222,6 +230,9 @@ export function planVillage(site, T, seed) {
       if (occ.test(b2, 2)) { occ.add(b2, 'barn'); const hr = rng.sub(701); const s = placeHouse(plan, spec, bx, bz, gy(bx, bz), rng.int(0, 3), { P, D, story, rng: hr, seed: P.seed + 701, ground: surf, work: living ? stationFor('barn', hr) : null, role: 'barn' }); houses.push(s); }
     }
   }
+  // ---- (siteRules 5) each dwelling's own yard between the plots: a kitchen garden, the woodpile, the privy, joined by paths to
+  // its door or the lane; the village meets the rest (the plaza well for water, the fields for food) ----
+  if (SITE_RULES.v >= 5) villageYards(plan, houses, lanes, occ, { site, seed, surf, cx, cz, R, fields: occ.list.some(o => o.tag === 'field') });
   // ---- the dead: a plague pit beyond the fields; a mass grave after a siege ----
   if (!living && (F.graves || F.pit)) {
     for (let t = 0; t < 6; t++) {
@@ -332,6 +343,38 @@ export function planVillage(site, T, seed) {
 }
 
 // a filled pit: bone piles, gravel and soul silt under stones, a few plain markers
+// (siteRules 5) the dwellings that get rooms with a purpose, and the trade each village trade means
+const DWELL = /^(hut|cottage|jettied_cottage|longhouse|townhouse|merchant_house|workshop_house|bakery|butcher|fletcher|tannery|dyer|weaver|carpenter|cooper|potter|apothecary|herbalist|villa|farmhouse|cartographer|fishmonger)$/;
+const TRADE5 = { butchery: 'butcher', butcher: 'butcher', tannery: 'tanner', mason: 'mason', weaver: 'weaver', fletcher: 'fletcher', cartographer: 'cartographer', farmhouse: 'farmer', longhouse: 'farmer', bakery: 'baker', carpenter: 'carpenter', potter: 'potter', herbalist: 'herbalist', dyer: 'weaver', cooper: 'carpenter', workshop_house: 'carpenter' };
+// the cells a village path() lays from (x0, z0) to (x1, z1) (castle.js path: the line and a cell beside it)
+function pathCells(x0, z0, x1, z1, out) { const n = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0), 1); for (let k = 0; k <= n; k++) { const x = Math.round(x0 + (x1 - x0) * k / n), z = Math.round(z0 + (z1 - z0) * k / n); out.push([x, z], [x + 1, z], [x, z + 1]); } return out; }
+function villageYards(plan, houses, lanes, occ, o) {
+  const ways = [];
+  for (const L of lanes) for (let k = 0; k + 1 < L.pts.length; k++) pathCells(L.pts[k][0], L.pts[k][1], L.pts[k + 1][0], L.pts[k + 1][1], ways);
+  for (const h of houses) if (h.doorPath) pathCells(...h.doorPath, ways);
+  const wayKeys = new Set(ways.map(([x, z]) => x + ',' + z));
+  houses.forEach((h, i) => {
+    const hs = h.hs; if (!hs || !hs.household || !hs.entrance) return;
+    const story = hs.story || {}, flags = story.flags || {};
+    const prep = y => {
+      // other plots, the plaza, the stalls, the fields, the other yards: not for this yard's parts (its paths may cross the lanes)
+      for (const b of occ.list) { if (b === h.occBox) continue; y.each(b.x0, b.z0, b.x1, b.z1, (x, z, k) => { if (y.own[k] === -1 || y.own[k] === -5) y.own[k] = -2; }); }
+      // the house's own plot beyond its walls (its workyard, buildings.js yard)
+      if (h.plot && (h.params?.yard || []).length) y.each(h.plot.x0, h.plot.z0, h.plot.x1, h.plot.z1, (x, z, k) => { if (y.own[k] === -1) y.own[k] = -2; });
+      // inside the village's ring (a palisade stands at R + 6)
+      y.each(y.X0, y.Z0, y.X0 + y.N - 1, y.Z0 + y.N - 1, (x, z, k) => { if (Math.hypot(x - o.cx, z - o.cz) > o.R + 3 && y.own[k] === -1) y.own[k] = -2; });
+      // the lanes and the paths to the doors: walked on and joined, never built over (nor laid again)
+      y.each(y.X0, y.Z0, y.X0 + y.N - 1, y.Z0 + y.N - 1, (x, z, k) => { if (wayKeys.has(x + ',' + z) && !y.wet[k]) { y.path[k] = 1; y.ext[k] = 1; if (y.own[k] === -1) y.own[k] = -2; } });
+    };
+    const needs = ['heat', 'waste'].concat(o.fields ? [] : ['grow']);
+    const yard = composeYard(plan, { house: hs, cx: (hs.x0 + hs.x1) >> 1, cz: (hs.z0 + hs.z1) >> 1, R: 14, P: hs.P, D: hs.D, story, rng: new Rand(o.site.id, 7401 + i, o.seed), surf: o.surf, living: !!story.living, burned: !!flags.burn, seed: hs.P.seed, needs, met: ['water'].concat(o.fields ? ['grow'] : []), noLane: true, prep, village: true }, YARD_MIX5.village);
+    // the next yards keep off this one's parts and join its paths
+    for (const m of yard.mods) occ.add(box(m.x0 - 1, hs.y - 20, m.z0 - 1, m.x1 + 1, hs.y + 20, m.z1 + 1), 'yard');
+    for (const cells of yard.paths) for (const k of cells) wayKeys.add((yard.X0 + ((k / yard.N) | 0)) + ',' + (yard.Z0 + k % yard.N));
+    h.yard = yard; (plan.villageYards || (plan.villageYards = [])).push(yard);
+  });
+}
+
 export function plaguePit(plan, x, z, P, rng, deep = true) {
   const w = rng.int(3, 7), d = rng.int(2, 4), fenceEvery = rng.pick([2, 3, 4, 5]), stones = rng.range(0.08, 0.3), th = rng.f() * Math.PI, ns = rng.int(0, 1 << 30), ca = Math.cos(th), sa = Math.sin(th), R = Math.max(w, d) + 2;
   plan.op(x - R, -64, z - R, x + R, 400, z + R, c => c.cols(x - R, z - R, x + R, z + R, (px, pz) => {

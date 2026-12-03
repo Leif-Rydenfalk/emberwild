@@ -75,3 +75,33 @@ export function checkHouse(d, sk, plan, tag) {
   assert.ok(all(KEEP) > 0, tag + ': nowhere to keep things');
   return { rooms: rooms.length, beds: bedsAll, n };
 }
+
+// a village's yards (structgen/village.js villageYards): no part on another house, a lane or another part; every part's way
+// in reached on foot from its own house's door (over its paths, the lanes and the door paths); nothing in a part floats;
+// returns what each yard serves
+export function checkVillageYards(plan, sk, tag, walk, standOn) {
+  const yards = plan.villageYards || [], parts = [], served = {};
+  const homes = (plan.dwellings || []).filter(d => d.x0 !== undefined);
+  for (const y of yards) for (const m of y.mods) parts.push([y, m]);
+  for (const [y, m] of parts) {
+    const t = `${tag}: ${m.name} at ${m.x0},${m.z0}`;
+    for (const d of homes) assert.ok(m.x0 > d.x1 || m.x1 < d.x0 || m.z0 > d.z1 || m.z1 < d.z0, `${t} stands on a house`);
+    for (const [y2, n] of parts) if (n !== m) assert.ok(m.x0 > n.x1 || m.x1 < n.x0 || m.z0 > n.z1 || m.z1 < n.z0, `${t} overlaps ${n.name}`);
+    for (let x = m.x0; x <= m.x1; x++) for (let z = m.z0; z <= m.z1; z++) { const k = y.k(x, z); assert.ok(k < 0 || !y.ext[k], `${t} lies on a lane`); }
+    // nothing floats: every block over the part's ground rests on something that does
+    for (let x = m.x0; x <= m.x1; x++) for (let z = m.z0; z <= m.z1; z++) for (let q = m.y + 1; q <= m.y + 4; q++) {
+      const v = sk.get(x, q, z); if (!v || v === -1) continue;
+      let ok = false; for (let r = q - 1; r >= m.y; r--) { const u = sk.get(x, r, z); if (!u || u === -1) break; if (r === m.y || standOn(u)) { ok = true; break; } }
+      if (!ok) for (const [a, c] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const u = sk.get(x + a, q, z + c); if (u && u !== -1 && BLOCKS[u]?.solid) ok = true; }   // a roof slab on its walls
+      assert.ok(ok, `${t}: ${nm(v)} floats at ${x},${q},${z}`);
+    }
+  }
+  for (const y of yards) {
+    const h = y.o.house, [dx, dz] = DIRS[h.door], dX = dx ? (dx > 0 ? h.x1 : h.x0) : (h.x0 + h.x1) >> 1, dZ = dz ? (dz > 0 ? h.z1 : h.z0) : (h.z0 + h.z1) >> 1;
+    const seen = walk(sk, y.o.living ? [dX, h.y + 1, dZ] : [y.start.x, y.start.h + 1, y.start.z], 30);
+    const reached = (x, z, y0) => { for (let q = y0 - 2; q <= y0 + 3; q++) if (seen.has(x + ',' + q + ',' + z)) return true; return false; };
+    for (const m of y.mods) assert.ok(reached(m.gate[0], m.gate[1], m.y + 1), `${tag}: the ${m.name} of the house at ${h.x0},${h.z0} is not reached on foot from its door`);
+    for (const [k, v] of Object.entries(y.serves || {})) served[k] = (served[k] || 0) + v.length;
+  }
+  return { yards: yards.length, parts: parts.length, served };
+}

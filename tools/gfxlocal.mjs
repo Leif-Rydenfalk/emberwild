@@ -1,7 +1,7 @@
 // Graphics shots on THIS machine with software WebGL2 (SwiftShader in a headless Chromium): for when debian's GPU is
 // busy or out of memory (tools/gfxshot.mjs refuses below 4 GB). Slow (a few fps) and not a performance measure, but it
 // runs the real shaders, workers and LOD, so it shows whether something draws and what it looks like.
-//   node tools/gfxlocal.mjs [cam ...] [--seed 7] [--w 960 --h 540] [--wait 90] [--out DIR] [--query k=v&..] [--eval JS]
+//   node tools/gfxlocal.mjs [cam ...] [--seed 7] [--w 960 --h 540] [--wait 90] [--out DIR] [--query k=v&..] [--eval JS] [--evalms 30000]
 //     cam: a preset (src/gfx.js GFX_CAMS) or x,y,z,yaw,pitch[,time]; --wait: seconds of LOD streaming after the near
 //     ground is in; --eval: an expression printed after each shot (default: the far forest and LOD stats)
 // Writes <out>/<cam>.png (default _iter/gfxlocal, git-ignored). Uses /usr/bin/chromium and the DevTools protocol over
@@ -50,6 +50,6 @@ try {
     const png = await ev('ewgfx.shot()', 120000);
     const file = path.join(OUT, cam.replace(/[^\w.,-]/g, '_') + '.png');
     if (typeof png === 'string' && png.startsWith('data:image/png;base64,')) { fs.writeFileSync(file, Buffer.from(png.split(',')[1], 'base64')); console.log('  wrote', path.relative(ROOT, file)); } else console.log('  no shot:', String(png).slice(0, 200));
-    console.log('  stats', await ev(EVAL, 30000));
+    console.log('  stats', await ev(EVAL, +(opt.evalms || 30000)));
   }
 } finally { ws.close(); chrome.kill('SIGTERM'); server.close(); setTimeout(() => { try { fs.rmSync(prof, { recursive: true, force: true }); } catch { /* chrome still exiting */ } process.exit(0); }, 1500); }

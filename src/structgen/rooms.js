@@ -24,9 +24,9 @@ export const ROOMS = Object.create(null);
 export function defineRoom(name, def) { return (ROOMS[name] = Object.assign({ name, needs: [], min: 3, floor: 'any', weight: 1, opts: () => ({}) }, def)); }
 
 // the one room of a small home: bed, hearth, table, chest all in one
-defineRoom('living', { needs: ['sleep', 'cook', 'eat', 'heat', 'light', 'store'], furnish: 'cottage', min: 4, pref: 6, floor: 'ground', weight: 3, opts: (hh, r) => ({ beds: r.beds ?? hh.n }) });
+defineRoom('living', { needs: ['sleep', 'cook', 'eat', 'heat', 'light', 'store'], furnish: 'cottage', min: 4, pref: 6, floor: 'ground', weight: 3, opts: (hh, r) => ({ beds: r.beds ?? hh.n, fire: true, noFootChest: true }) });
 // the hearth room: the fire, the oven, the table, the pot; the front door opens into it
-defineRoom('hearth', { needs: ['cook', 'eat', 'heat', 'light'], furnish: 'kitchen', min: 4, pref: 5, floor: 'ground', weight: 3, opts: hh => ({ hearth: true, seats: hh.n }) });
+defineRoom('hearth', { needs: ['cook', 'eat', 'heat', 'light'], furnish: 'kitchen', min: 4, pref: 5, floor: 'ground', weight: 3, opts: hh => ({ hearth: true, fire: true, seats: hh.n }) });
 defineRoom('bedroom', { needs: ['sleep', 'light'], furnish: 'bedroom', min: 3, pref: 4, floor: 'upper', weight: 2, opts: (hh, r) => ({ beds: r.beds }) });
 defineRoom('pantry', { needs: ['store'], furnish: 'pantry', min: 3, pref: 3, floor: 'ground', weight: 0.6 });
 defineRoom('workshop', { needs: ['work'], furnish: 'workshop', min: 3, pref: 4, floor: 'ground', weight: 2, opts: hh => ({ items: hh.items }) });
@@ -35,6 +35,8 @@ defineRoom('study', { needs: ['light'], furnish: 'library', min: 3, pref: 4, flo
 defineRoom('shrine', { needs: [], furnish: 'shrine', min: 3, pref: 3, floor: 'any', weight: 0.5 });
 defineRoom('store', { needs: ['store'], furnish: 'storeroom', min: 3, pref: 3, floor: 'ground', weight: 1 });
 
+// how much a household holds on to a room when the house is too small for all
+const KEEP = { hearth: 100, living: 100, bedroom: 80, workshop: 70, pantry: 40, store: 30, wash: 20, study: 10, shrine: 5 };
 // where a dropped room's needs go (a pantry's shelves into the kitchen, a workshop's bench by the hearth)
 const FALLBACK = { pantry: 'hearth', store: 'hearth', workshop: 'hearth', wash: null, study: null, shrine: null };
 
@@ -54,10 +56,10 @@ export function household(rng, o = {}) {
 // the rooms a household asks for, in order of need: [{ name, beds?, floor }]
 export function programFor(hh) {
   const out = [{ name: 'hearth' }];
+  if (hh.trade && hh.trade !== 'farmer') out.push({ name: 'workshop' });   // a craft's room before the bedrooms (it earns the bread)
   // a bed for everyone: the parents' room with two, the children's rooms with up to two each
   for (let left = hh.n; left > 0; left -= 2) out.push({ name: 'bedroom', beds: Math.min(2, left) });
   out.push({ name: 'pantry' });
-  if (hh.trade && hh.trade !== 'farmer') out.push({ name: 'workshop' });
   if (hh.wealth > 0.45 || hh.n >= 4) out.push({ name: 'wash' });
   if (hh.farm) out.push({ name: 'store' });
   if (hh.wealth > 0.7) out.push({ name: 'study' });
@@ -103,9 +105,19 @@ export function composeHouse(spec, hh, rng) {
   return spec;
 }
 
-// village houses: keep the plot's footprint, fit the household's rooms into it (who lives there is who fits)
+// village houses: keep the plot's footprint (the ridge along its longer side), fit the household's rooms into it: who lives
+// there is who has a bed in it
 export function fitHousehold(spec, hh, nf) {
-  const prog = programFor(hh), floors = storeys(prog, nf);
+  const W = Math.max(spec.w, spec.d), D = Math.min(spec.w, spec.d), fh = spec.fh || 4;
+  const g = { ix0: 0, iz0: 0, ix1: W - 3, iz1: D - 3, axisX: true, stairEnd: nf > 1 ? 1 : -1, cellarEnd: -1, stairExtra: nf > 1 && D - 2 >= fh + 2 ? 2 : 1, fh, nf };
+  let floors = null;
+  if (hh.drawn === undefined) hh.drawn = hh.n;
+  for (let t = 0; t < 4; t++) {
+    floors = storeys(programFor(hh), nf);
+    const lay = layoutFloors(floors, hh, g), beds = lay.floors.reduce((a, F) => a + F.rooms.reduce((b, r) => b + (r.name === 'bedroom' || r.name === 'living' ? (r.beds || 0) : 0), 0), 0);
+    if (beds >= hh.n) break;
+    hh.n = Math.max(1, beds);
+  }
   spec.program = floors; spec.household = hh;
   return spec;
 }
@@ -123,12 +135,18 @@ export function layoutFloors(program, hh, g) {
     const sx = g.stairEnd >= 0 && (f < g.nf - 1 || f > 0) ? (g.stairExtra ?? 2) : 0;
     for (const opt of ['shrine', 'study', 'wash']) { if (prefOf(rs) + sx <= LA) break; const i = rs.findIndex(r => r.name === opt); if (i >= 0) { rs.splice(i, 1); merged[opt] = FALLBACK[opt]; } }
     const fits = list => widthOf(list) <= LA && list.every(r => (ROOMS[r.name].min <= LA));
+    rs = rs.map(r => Object.assign({}, r));
+    let lost = 0;
     while (rs.length > 1 && !fits(rs)) {
-      let i = rs.length - 1; while (i > 0 && rs[i].name === 'hearth') i--;
+      // the least needed goes first (a shrine before a pantry before a bedroom; the hearth never), the last asked on a tie
+      let i = -1; rs.forEach((r, j) => { if (r.name !== 'hearth' && (i < 0 || KEEP[r.name] <= KEEP[rs[i].name])) i = j; });
+      if (i < 0) break;
       const [r] = rs.splice(i, 1);
-      if (r.name === 'bedroom') { const other = rs.find(q => q.name === 'bedroom' || q.name === 'living'); if (other) other.beds = (other.beds || 0) + (r.beds || 0); else (merged.beds = (merged.beds || 0) + (r.beds || 0)); }
+      if (r.name === 'bedroom') { const other = rs.find(q => q.name === 'bedroom' || q.name === 'living'); if (other) other.beds = (other.beds || 0) + (r.beds || 0); else lost += r.beds || 0; }
       else merged[r.name] = FALLBACK[r.name] ?? null;
     }
+    // the beds of a dropped bedroom with no other to go to: the hearth room becomes the one room they live in
+    if (lost) { const hr = rs.find(q => q.name === 'hearth'); if (hr) { hr.name = 'living'; hr.beds = lost; } else merged.beds = (merged.beds || 0) + lost; }
     if (rs.length === 1 && rs[0].name === 'hearth' && f === 0 && program.length === 1) rs = [{ name: 'living', beds: hh.n }];
     // widths: the least each takes, the spare shared by weight
     const k = rs.length, mins = rs.map(r => ROOMS[r.name].min), spare = LA - (k - 1) - mins.reduce((a, b) => a + b, 0);
@@ -162,9 +180,16 @@ export function layoutFloors(program, hh, g) {
       if (f === 0 && g.cellarEnd >= 0) { const cb = g.cellarEnd === 0 ? 0 : k - 1; if (rs[p[cb]].name === 'bedroom') sc -= 10; if (rs[p[cb]].name === 'pantry' || rs[p[cb]].name === 'store') sc += 8; }
       if (sc > bs) { bs = sc; best = { p, ws, bays, walls }; }
     }
-    out.push({ rooms: best.p.map((i, q) => ({ name: rs[i].name, beds: rs[i].beds, needs: ROOMS[rs[i].name].needs, a0: best.bays[q][0], a1: best.bays[q][1] })), walls: best.walls, ok: bs > -100 });
-    void LC;
+    const rooms = best.p.map((i, q) => ({ name: rs[i].name, beds: rs[i].beds, needs: ROOMS[rs[i].name].needs, a0: best.bays[q][0], a1: best.bays[q][1] }));
+    // as many beds as a room holds with the walk round them (a living room keeps space for its fire and table too); the rest
+    // to another bedroom of the storey with space, else no one sleeps there: the household is who has a bed
+    let over = 0;
+    for (const r of rooms) if (r.beds) { const c = bedsFit(r.name, r.a1 - r.a0 + 1, LC); if (r.beds > c) { over += r.beds - c; r.beds = c; } }
+    for (const r of rooms) if (over && r.name === 'bedroom') { const add = Math.min(over, bedsFit(r.name, r.a1 - r.a0 + 1, LC) - r.beds); if (add > 0) { r.beds += add; over -= add; } }
+    if (over) merged.beds = (merged.beds || 0) + over;
+    out.push({ rooms, walls: best.walls, ok: bs > -100 });
   }
   return { floors: out, merged };
 }
+export function bedsFit(name, w, d) { const A = w * d; return name === 'living' ? Math.max(1, Math.floor((A - 15) / 6)) : Math.max(1, Math.floor((A - 6) / 5)); }
 function permute(a) { if (a.length <= 1) return [a]; const r = []; a.forEach((x, i) => { for (const p of permute(a.slice(0, i).concat(a.slice(i + 1)))) r.push([x, ...p]); }); return r; }

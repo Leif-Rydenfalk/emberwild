@@ -38,6 +38,7 @@ export function buildType(plan, plot, p, ctx) {
     default: block(g, rec);
   }
   if (p.mass !== 'open') { yard(g, plot); weather(g, plot); }
+  if (g.hs) { rec.hs = g.hs; rec.plot = plot; }
   return rec;
 }
 
@@ -48,6 +49,7 @@ function spec(g, o) {
   return Object.assign({}, base, {
     floors: p.floors, fh: p.fh, style: p.style, roof: p.roof, chimney: p.chimneys ? (H(g.x0, 1, g.z0, 3) < 0.5 ? 1 : -1) : 0, chimneys: p.chimneys,
     jetty: p.jetty, porch: p.porch || (p.balcony ? 1 : 0), balcony: p.balcony, wideWin: (p.wealth ?? 0) > 0.55 && p.winEvery >= 4, winEvery: p.winEvery, over: p.over, rooms, work, items: p.items, rich: p.rich, cellar: p.cellar,
+    program: p.program, household: p.household,   // rooms with a purpose (rooms.js, siteRules 5)
     shutters: !p.glass, barred: p.barred, arcade: p.mass === 'hall', stilts: p.stilts ? true : undefined, roofWear: g.wear > 0.45 ? (g.wear - 0.45) * 0.12 : 0,
   }, o);
 }
@@ -57,6 +59,7 @@ function block(g, rec) {
   const axisX = (x1 - x0) >= (z1 - z0);
   const s = spec(g, { x0: bx0, z0: bz0, x1: bx1, z1: bz1, y, axisX, door });
   house(plan, s);
+  g.hs = s;   // the house as built (its entrance, margin, rooms): a village yard is composed round it (yard.js)
   g.balconyBuilt = !!s.balconyBuilt;   // houses.js built the balcony over a roofed porch: details() leaves it
   rec.doorAt = [s.x0, s.z0];
   const roofY = y + p.floors * p.fh;
@@ -67,7 +70,7 @@ function block(g, rec) {
     let wx0, wz0, wx1, wz1;
     if (door < 2) { wx0 = back[0] > 0 ? x1 + 1 : x0 - wd; wx1 = wx0 + wd - 1; wz0 = end ? z0 : z1 - ww + 1; wz1 = wz0 + ww - 1; }
     else { wz0 = back[1] > 0 ? z1 + 1 : z0 - wd; wz1 = wz0 + wd - 1; wx0 = end ? x0 : x1 - ww + 1; wx1 = wx0 + ww - 1; }
-    house(plan, spec(g, { x0: wx0, z0: wz0, x1: wx1, z1: wz1, y, axisX: door >= 2 ? false : true, door: door, floors: Math.max(1, p.floors - (H(x0, 4, z0, 9) < 0.5 ? 1 : 0)), porch: 0, cellar: false, chimneys: 0, chimney: 0, seed: g.base.seed + 77, role: p.type + ':wing' }));
+    house(plan, spec(g, { x0: wx0, z0: wz0, x1: wx1, z1: wz1, y, axisX: door >= 2 ? false : true, door: door, floors: Math.max(1, p.floors - (H(x0, 4, z0, 9) < 0.5 ? 1 : 0)), porch: 0, cellar: false, chimneys: 0, chimney: 0, seed: g.base.seed + 77, role: p.type + ':wing', program: null, household: null }));
   }
   details(g, axisX, roofY);
   if (p.tower) cornerTower(g, roofY);
