@@ -34,6 +34,15 @@ export function defaultAddress() {
 export function inviteFromURL() {
   try { const q = new URLSearchParams(location.search); if (!q.has('join')) return null; return { code: q.get('join') || '', world: q.get('world') || '' }; } catch { return null; }
 }
+// #ewg=GRANT: a player grant from the server's operator (server-mp/lib/grants.js), kept on this device; the fragment
+// never reaches a server and is wiped from the address bar
+export function grant() {
+  try {
+    const m = /(?:^#|&)ewg=([A-Za-z0-9._-]{16,2048})/.exec(location.hash);
+    if (m) { LS.set('ew-mp-grant', m[1]); history.replaceState(null, '', location.pathname + location.search); }
+  } catch {}
+  return LS.get('ew-mp-grant', '') || undefined;
+}
 function token() {
   let t = LS.get('ew-mp-token', '');
   if (!t) { const a = new Uint8Array(18); crypto.getRandomValues(a); t = [...a].map(b => b.toString(16).padStart(2, '0')).join(''); LS.set('ew-mp-token', t); }
@@ -104,7 +113,7 @@ export function connect(game, { addr = defaultAddress(), name, pass = '', world 
     const t = setTimeout(() => { if (!done) { done = true; ws.close(); bad(new Error('no answer from ' + addr)); } }, 15000);
     // what the player carries in their own world comes along the first time they join (the server checks it)
     const p = game.meta && game.player, carry = p ? { inv: p.inv, armor: p.armor, offhand: p.offhand } : null;
-    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, gen: GEN_VERSION, name, token: token(), pass, world: world || undefined, rd: game.settings.rd, carry }));
+    ws.onopen = () => ws.send(P.enc({ t: 'join', proto: P.PROTO, gen: GEN_VERSION, name, token: token(), grant: grant(), pass, world: world || undefined, rd: game.settings.rd, carry }));
     ws.onerror = () => { if (!done) { done = true; clearTimeout(t); bad(new Error('cannot reach ' + addr)); } };
     ws.onclose = () => { if (!done) { done = true; clearTimeout(t); bad(new Error(net.lastErr || 'connection closed')); } else net.closed(); };
     // one queue keeps the server's order even when a compressed message takes a moment to unpack

@@ -16,6 +16,16 @@ if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) { console.error('world name: letters, d
 // --workers N (N >= 1): gateway + N region servers in worker threads (for hundreds to thousands of players);
 // without it one process does everything (fine for a few dozen)
 const workers = +arg('workers', process.env.EW_MP_WORKERS || 0);
+// node server-mp/main.js grant --world NAME --name PLAYER [--op] [--days 365] [--page URL]: print a player's grant link
+// (lib/grants.js; signed with the world's key in worlds/NAME/grant-key.pem). Revoke: add its nonce to
+// worlds/NAME/revoked-grants.json.
+if (process.argv[2] === 'grant') {
+  const { worldKey, mint, grantLink, OP, JOIN } = await import('./lib/grants.js');
+  const who = arg('name', ''); if (!who) { console.error('--name PLAYER'); process.exit(2); }
+  const g = mint(worldKey(path.join(HERE, 'worlds', name)), { world: name, name: who, abilities: process.argv.includes('--op') ? [OP, JOIN] : [JOIN], ttlS: Math.round(+arg('days', 365) * 86400) });
+  console.log(grantLink(arg('page', 'https://play.ce-net.com/emberwild/'), g));
+  process.exit(0);
+}
 const opts = {
   name, dir: path.join(HERE, 'worlds', name),
   seed: arg('seed', process.env.EW_MP_SEED || String((Math.random() * 1e9) | 0)),

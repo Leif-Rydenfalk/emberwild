@@ -7,6 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { attachWebSocket } from './ws.js';
+import { worldKey, admit, revokedSet } from './grants.js';
 import { HeadlessGame, BE_UI } from './game.js';
 import { WorldStore } from './persist.js';
 import { GenPool } from './genpool.js';
@@ -221,13 +222,18 @@ export class MPServer {
     let rec = this.players[key];
     // EW_MP_NAME_ONLY=1: the name is the identity (no claim by token; whoever types the name is that player)
     if (rec && rec.tokenHash && rec.tokenHash !== th && !this.nameOnly) return fail(`the name ${name} belongs to someone else on this server`);
+    // player grants (lib/grants.js): operator needs a grant in name-only mode; a name claimed by a grant is its owner's
+    this.grantKey ||= worldKey(this.dir);
+    const adm = admit({ world: this.name, key: this.grantKey, ops: this.ops, nameOnly: this.nameOnly, now: Math.floor(Date.now() / 1000), firstPlayer: !rec && Object.keys(this.players).length === 0, name, rec, grant: m.grant ? String(m.grant) : null, revoked: revokedSet(this.dir) });
+    if (!adm.ok) return fail(adm.why);
     if (rec && this.nameOnly) rec.tokenHash = th;
     if (rec && !rec.tokenHash) rec.tokenHash = th;   // a name reserved by the host (no token yet) is claimed by its first join
     if (!rec) rec = this.players[key] = { name, tokenHash: th, created: Date.now(), data: null };
     // a new player may bring the inventory they carry in their own single-player world (checked stacks only)
     if (!rec.data && m.carry && typeof m.carry === 'object') rec.carry = this.cleanCarry(m.carry);
     for (const o of this.sessions.values()) if (o !== s && o.key === key) { o.send({ t: 'err', why: 'you joined from somewhere else' }); o.conn.close(4002, 'replaced'); this.leave(o); }
-    const op = this.ops.has('*') || this.ops.has(key) || rec.op === true || (this.ops.size === 0 && Object.keys(this.players).length === 1);
+    if (adm.claim) Object.assign(rec, adm.claim);
+    const op = adm.op;
     rec.op = op || rec.op;
     // the name's profile (server profiles, src/profile.js): what a player carries follows the name into this world
     const prof = await this.loadProfile(name);
