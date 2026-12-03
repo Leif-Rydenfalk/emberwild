@@ -12,6 +12,7 @@ export function runTicks(g, max, budgetMs, now = () => performance.now()) {
   let n = 0;
   while (g.acc >= TICK && n < max && (n === 0 || now() - t0 < budgetMs)) { g.acc -= TICK; g.tick(); n++; }
   if (g.acc > KEEP) {
+    g.lostTicks = (g.lostTicks || 0) + (g.acc - KEEP) / TICK;   // world time the world's ticks dropped: growth still owes it (src/growth.js)
     g.pAcc = (g.pAcc || 0) + g.acc - KEEP; g.acc = KEEP;
     let k = 0;
     while (g.pAcc >= TICK && k < MAX_STEPS) { g.pAcc -= TICK; g.playerStep?.(); k++; }

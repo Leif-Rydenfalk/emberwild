@@ -116,7 +116,7 @@ export class MPServer {
       this.stats.maxTickMs = Math.max(this.stats.maxTickMs, ms); if (ms > TICK_MS) this.stats.overruns++;
       this.n++;
       let next = this.t0 + this.n * TICK_MS - performance.now();
-      if (next < -1000) { this.t0 = performance.now(); this.n = 0; next = 0; }   // far behind: do not try to catch up
+      if (next < -1000) { this.game.lostTicks = (this.game.lostTicks || 0) + Math.min(-next, 60000) / TICK_MS; this.t0 = performance.now(); this.n = 0; next = 0; }   // far behind: do not try to catch up (growth still owes the world time: src/growth.js)
       this.timer = setTimeout(loop, Math.max(0, next));
     };
     this.timer = setTimeout(loop, TICK_MS);
@@ -139,7 +139,7 @@ export class MPServer {
       const mine = new Set([...g.dirtySecs].filter(mk => { const [d, sk] = mk.split('|'); return this.owns(+d, sk); }));
       const files = this.store.saveEdits(g.modified, mine); g.dirtySecs.clear();
       const m = g.serializeMeta();
-      this.store.saveWorkerMeta(this.region.index, { be: m.be, schedByDim: m.schedByDim, systems: m.systems, flags: m.flags, dawnRestored: m.dawnRestored, enchantSeed: m.enchantSeed });
+      this.store.saveWorkerMeta(this.region.index, { be: m.be, schedByDim: m.schedByDim, systems: m.systems, flags: m.flags, dawnRestored: m.dawnRestored, enchantSeed: m.enchantSeed, growth: m.growth });
       for (const s of this.sessions.values()) if (s.player) this.region.emit({ t: 'save', key: s.key, data: g.saveSession(s) });
       g.saveDirty = false;
       return files;

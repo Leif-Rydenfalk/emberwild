@@ -42,13 +42,15 @@ async function wasmBytes(url) {
   if (url.protocol === 'file:') { const fsName = 'node:fs/promises'; const fs = await import(/* @vite-ignore */ fsName); return fs.readFile(url); }
   const r = await fetch(url); if (!r.ok) throw new Error('core_bg.wasm ' + r.status); return r.arrayBuffer();
 }
+// why the last load gave null (round 7: the worker sends it to the bridge, the metrics carry it)
+export let loadError = null;
 export async function loadAcousticCore(module = null, url = new URL('../core/pkg/core_bg.wasm', import.meta.url)) {
-  let X;
+  let X; loadError = null;
   try {
     const inst = module instanceof WebAssembly.Module ? await WebAssembly.instantiate(module, {}) : (await WebAssembly.instantiate(await wasmBytes(url), {})).instance;
-    X = inst.exports; if (!X.ac_probe) return null;
-  } catch (e) { console.warn('[acoustics] wasm unavailable', e?.message || e); return null; }
-  return makeApi(X);
+    X = inst.exports; if (!X.ac_probe) { loadError = 'core_bg.wasm has no ac_probe (old core build)'; return null; }
+  } catch (e) { loadError = String(e?.stack || e?.message || e).slice(0, 600); console.warn('[acoustics] wasm unavailable', e?.message || e); return null; }
+  try { return makeApi(X); } catch (e) { loadError = 'makeApi: ' + String(e?.stack || e?.message || e).slice(0, 600); return null; }
 }
 
 function makeApi(X) {

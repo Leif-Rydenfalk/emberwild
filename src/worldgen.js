@@ -28,7 +28,7 @@ import * as flora from './flora.js';
 import * as BG from './terrain/biomes.js';
 import { genCore } from './terrain/gencore.js';   // Rust/WASM kernels (core/src/gen_*.rs): _baseRaw, the cave passes
 
-export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 20;   // 20: wet sand at the waterline (2026-11-30)
+export const CW = 16, WORLD_H = 384, CH = WORLD_H, SEA = 120, GEN_VERSION = 21;   // 21: the rift trap's dread sigil in rare deadly evil castles (2026-12-03); 20: wet sand at the waterline (2026-11-30)
 // GEN_VERSION 19 (2026-11-29, rendering owner: castles mismatch or miss pieces up close): chunks find each structure by its plan's true reach (structures.js reachOf / near(..., reach)), not its declared foot; small wayside castles had ~1,500 outer-wall and estate blocks never built
 // GEN_VERSION 11 (Leif 2026-11-29: "bump, I don't care about the saves, wipe it and let me keep the inventory"): new structure siting / composition everywhere
 // GEN_VERSION 13 (2026-11-29): tree log axes settle on the finished wood (flora/arbor.js settleAxes), no ring tiles along branches

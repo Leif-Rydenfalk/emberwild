@@ -92,7 +92,7 @@ export function summarize(d, genHere = treeGenVersion()) {
   const ents = d.entities?.near || [], by = {}; for (const e of ents) by[e.type] = (by[e.type] || 0) + 1;
   L.push(`entities ${d.entities?.n ?? 0} (${ents.length} near: ${Object.entries(by).sort((a, b2) => b2[1] - a[1]).slice(0, 6).map(([k, v]) => k + ' ' + v).join(', ') || '-'})  drops ${d.entities?.drops ?? 0}`);
   const cl = d.console || [], warn = cl.filter((l) => l.k === 'warn').length, err = cl.filter((l) => l.k === 'error').length, last = [...cl].reverse().find((l) => l.k === 'error' || l.k === 'warn');
-  L.push(`console ${cl.length} lines (${warn} warn, ${err} error)${last ? '  last ' + last.k + ': ' + last.m.slice(0, 160) : ''}  dump took ${d.ms ?? '?'} ms`);
+  L.push(`console ${cl.length} lines (${warn} warn, ${err} error)${last ? '  last ' + last.k + ': ' + last.m.slice(0, 160) : ''}  dump took ${typeof d.ms === "object" ? (d.ms?.cpu ?? "?") + " ms cpu " + JSON.stringify(d.ms) : (d.ms ?? "?") + " ms"}`);
   return L;
 }
 

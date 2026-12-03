@@ -17,6 +17,8 @@ import { spawnXp } from './xporbs.js';
 import { canMerge, mixInto } from './magic/essence.js';   // similar ground items bundle, each keeps its essence
 import { arrowHit } from './content/alchemy.js';
 import { litAt, openLight, lightRGBAt } from './sky.js';
+import { rollLoot, beginDeath, deathTick } from './mobs/death.js';   // death by body type, loot where the body rests (README "Horror monsters")
+import { difficulty as diffOf } from './spawns.js';
 
 // render plug-ins: mobBatch(group) -> { update(list) } draws the art mobs instanced (src/mobs/art/batch.js)
 export const RENDER_HOOKS = { mobBatch: null };
@@ -202,6 +204,7 @@ export class Entities {
     const d = { id, n, extra, pos: new THREE.Vector3(x, y, z), vel: new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.2, (Math.random() - 0.5) * 0.15),
       w: 0.25, h: 0.25, mesh, age: 0, onGround: false, spin: Math.random() * 6.283 };
     this.group.add(mesh); this.drops.push(d);
+    return d;
   }
   // a lit blastkeg, like classic primed TNT: it hops, falls, flashes and goes off when its fuse runs out
   // (80 ticks when lit by hand or a mechanism, 10-30 when another blast sets it off)
@@ -257,17 +260,25 @@ export class Entities {
   kill(e) {
     e.dead = 1;
     this.game.audio.mob(e.type, 'death', this.game.player.pos.distanceTo(e.pos));
-    const loot = this.game.lootBonus || 0;
+    const looting = this.game.lootBonus || 0;
+    let loot = [], xp = 0;
     if (!(e.age < 0)) {   // babies drop nothing
-      for (const [id, a, b, ch] of e.def.drops || []) { const n = mobDropCount(a, b, ch, loot); if (n > 0) { const u = (ITEMS[id]?.maxStack || 64) <= 1 ? stampIdentity({ id, n: 1 }, identSeed(this.game.seed | 0, e.pos.x, e.pos.y, e.pos.z, ((this.game.ticks | 0) ^ (e.id | 0)) & 0xffff, id), { place: `on the body of ${/^[aeiou]/i.test(e.type || '') ? 'an' : 'a'} ${String(e.def.display || e.type || 'beast').replace(/_/g, ' ').toLowerCase()}`, origin: e.def.undead || e.def.boss ? 'evil' : null, strong: !!e.def.boss }) : null; this.dropItem(id, n, e.pos.x, e.pos.y + 0.5, e.pos.z, u?.ess ? { ess: u.ess } : undefined); } }   // a unique drop is one of a kind (src/magic/identity.js)   // Java: count + round(Looting x U), chance + 1%/level (enchant.js)
+      // the loot is rolled now and spills where the body comes to rest (src/mobs/death.js); def.loot rules (voidlings, the
+      // Nightfiend, ghosts) or the drops table with item properties (rotten flesh). Java: count + round(Looting x U),
+      // chance + 1%/level (enchant.js)
+      const ctx = { difficulty: diffOf(this.game), looting, rng: Math.random, game: this.game };
+      for (const [id, n, extra] of rollLoot(e.def, e, ctx, mobDropCount)) {
+        const u = (ITEMS[id]?.maxStack || 64) <= 1 ? stampIdentity({ id, n: 1 }, identSeed(this.game.seed | 0, e.pos.x, e.pos.y, e.pos.z, ((this.game.ticks | 0) ^ (e.id | 0)) & 0xffff, id), { place: `on the body of ${/^[aeiou]/i.test(e.type || '') ? 'an' : 'a'} ${String(e.def.display || e.type || 'beast').replace(/_/g, ' ').toLowerCase()}`, origin: e.def.undead || e.def.boss ? 'evil' : null, strong: !!e.def.boss }) : null;   // a unique drop is one of a kind (src/magic/identity.js)
+        loot.push([id, n, u?.ess ? { ...(extra || {}), ess: u.ess } : extra]);
+      }
       // classic: experience only for a kill the player took part in (hit within the last 100 ticks), as orbs
       const g = this.game, credit = e.playerHitAt !== undefined && (g.ticks ?? 0) - e.playerHitAt <= PLAYER_KILL_WINDOW;
-      const xp = credit ? killXp(e.def, wornCount(e)) : 0;   // classic reward: monsters 5 + 1-3 per piece of gear, animals 1-3 (enchant.js)
-      if (xp > 0) { if (g.scene) spawnXp(g, e.pos.x, e.pos.y + 0.5, e.pos.z, xp); else g.player.addXp(xp); }
+      xp = credit ? killXp(e.def, wornCount(e)) + (e.def.xpBonus || 0) : 0;   // classic reward: monsters 5 + 1-3 per piece of gear, animals 1-3 (enchant.js)
     }
+    beginDeath(this, e, loot, xp);
     this.game.events.emit('kill', e);
-    this.game.particles.burst(e.pos.x, e.pos.y + e.h / 2, e.pos.z, 0xeeeeee, 14);
   }
+  spawnXp(g, x, y, z, n) { spawnXp(g, x, y, z, n); }
   teleport(e) {
     const w = this.game.world;
     for (let k = 0; k < 10; k++) {
@@ -294,10 +305,11 @@ export class Entities {
     const TB = g.tickBy ||= { n: 0 }; let lastE = null, lastT = performance.now(), thinkMs = 0, moveMs = 0; const tL0 = lastT;
     const TY = this._tyMs ||= new Map(); TY.clear();
     const charge = (now) => { if (lastE) { const k = lastE._tbKey ||= 'ent:' + (lastE.type || '?'); TB[k] = (TB[k] || 0) + now - lastT; TY.set(k, (TY.get(k) || 0) + now - lastT); } };   // (the key kept on the mob: no string per mob per tick)
+    PHYS.lodLeft = 3;
     for (const e of [...this.list]) {
       { const now = performance.now(); charge(now); lastE = e; lastT = now; }
       e.prev.copy(e.pos);
-      if (e.dead) { if (++e.dead > 20) this.remove(e); continue; }
+      if (e.dead) { ++e.dead; try { deathTick(this, e); } catch (err) { console.error(err); } if (e.dead > (e.deathT || 20)) this.remove(e); continue; }   // the body by its death style (src/mobs/death.js)
       if (e.hurt > 0) e.hurt--;
       const dx = p.pos.x - e.pos.x, dz = p.pos.z - e.pos.z, dy = p.pos.y - e.pos.y, dist = Math.sqrt(dx * dx + dy * dy + dz * dz);   // (not Math.hypot: it allocates per call in V8; round 5)
       // classic despawn: at once beyond 128; past 32 a 1 in 800 chance a tick once idle 30 s (monsters; not named, tamed, leashed, ridden)
@@ -408,6 +420,7 @@ export class Entities {
       { const d = performance.now() - tMv; TB['ent.move'] = (TB['ent.move'] || 0) + d; moveMs += d; }
     }
     charge(performance.now()); lastE = null;
+    PHYS.lodLeft = Infinity;
     g.budget?.rec('ent.think', thinkMs, true); g.budget?.rec('ent.move', moveMs, true); g.budget?.rec('ent.mobs', performance.now() - tL0, true); if (g.budget) for (const [k, v] of TY) g.budget.rec(k, v, true);   // (round 4: the mob loop's parts in the budget report)
     if (PHYS.lodN) { TB['phys.lod'] = (TB['phys.lod'] || 0) + PHYS.lodMs; TB['phys.lodN'] = (TB['phys.lodN'] || 0) + PHYS.lodN; PHYS.lodMs = 0; PHYS.lodN = 0; }   // (the player's moves since the last tick included)
     let tq = performance.now();
@@ -634,9 +647,9 @@ export class Entities {
         if (m.wings) m.wings.forEach((wg, i) => (wg.rotation.z = (i ? 1 : -1) * Math.sin(time * 4) * 0.5));
         if (e.def.fly && !m.wings) e.mesh.position.y += Math.sin(time * 4 + e.id) * 0.1;
         if (m.body && e.type === 'magma_blob') m.body.scale.y = e.onGround ? 0.85 : 1.15;
-        if (e.dead) { e.mesh.rotation.z = Math.min(Math.PI / 2, e.dead * 0.15); }
+        if (e.dead) { const st = e.deathStyle, d = e.dead + alpha; if (st === 'dissolve') { e.mesh.position.y += Math.min(0.5, d * 0.02); e.mesh.scale.setScalar(Math.max(0.05, 1 - d / 34)); } else if (st === 'burn') { e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.06); e.mesh.scale.setScalar(Math.max(0.2, 1 - d / 40)); } else e.mesh.rotation.z = Math.min(Math.PI / 2, d * 0.15); }
       }
-      const red = e.hurt > 0 || !!e.dead;
+      const red = (e.hurt > 0 && !e.dead) || (e.dead > 0 && e.dead < 4 && !e.vanishing);   // the hurt flash; a dead body keeps its own colours (it chars, thins or sinks: src/mobs/death.js)
       // light: the scene lights give the face shading at the open-sky level (main.js lightG); the colour scales by
       // this spot's light over that, on the terrain's scale (post.js litAt), so a mob reads like the blocks
       // around it: same at noon, dark in a cave, warm-lit by a torch. Brighter of its cell and the one above, so
@@ -645,7 +658,7 @@ export class Entities {
         e.litT = 10; const w = this.game.world;
         e.lit = w.brightnessAt ? Math.max(litAt(w, e.pos.x, e.pos.y + e.h * 0.6, e.pos.z), litAt(w, e.pos.x, e.pos.y + e.h + 0.5, e.pos.z) * 0.9) / (this.game.lightG || 1) : 1;
       }
-      const shade = Math.round(Math.min(6, e.lit ?? 1) * 20) / 20;
+      const shade = Math.round(Math.min(6, e.lit ?? 1) * 20 * (e.dead && e.deathStyle === 'burn' ? Math.max(0.12, 1 - e.dead / 14) : 1)) / 20;   // a burning body chars
       if (red !== e.red || shade !== e.shade) {
         e.red = red; e.shade = shade;
         e.mesh.traverse(o => { if (o.material) for (const mm of [].concat(o.material)) { if (!mm.userData.base) mm.userData.base = mm.color.clone(); mm.color.copy(red ? RED : mm.userData.base).multiplyScalar(red ? 1 : shade); } });

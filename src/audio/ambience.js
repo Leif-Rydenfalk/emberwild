@@ -195,7 +195,7 @@ export class Ambience {
     this.gust = (0.3 + 0.75 * gustAt(e.x, e.z, tsec, wd) * (0.35 + 0.65 * swell) + 0.12 * flutter * swell) * (0.6 + 0.9 * Math.min(1.5, ws));
     const alt = clamp((e.y - SEA - 10) / 120);
     let wind = 0;
-    if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.rain * 0.012 + e.thunder * 0.02) * e.reach * (1 - 0.7 * (e.shelter || 0)) * (1 - e.cave);
+    if (e.dim === 0) wind = (0.012 + alt * 0.06 + (/peaks/.test(e.biome) ? 0.025 : 0) + (e.snow ? 0.012 : 0) + e.thunder * 0.02) * e.reach * (1 - 0.7 * (e.shelter || 0)) * (1 - e.cave);
     else if (e.dim === 2) wind = 0.02;
     wind += (A.town?.eerie || 0) * 0.025;            // a fallen town: the wind through empty streets
     const envL = { ...e, flow: s[CAT.FLOW].w, leaves: s[CAT.LEAVES].w, plants: s[CAT.PLANT].w, site: game.underAmbience || null, wind: this.gust * quiet + (A.town?.eerie || 0), reach: e.reach, shelter: e.shelter };
@@ -213,7 +213,7 @@ export class Ambience {
     // the recorded rain beds are the distant hiss under the procedural per-surface rain (weather.js: drops on the real
     // surfaces around you); the roof and leaf recordings only stand in until the procedural beds exist
     const proc = this.wx?.mix?.length > 0, procRoof = !!this.wx?.roof, procLeaves = !!this.wx?.mix?.some(m => m.cls === 'leaves');
-    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) * (proc ? 0.4 : 1) : 0, f: 500 + 5500 * rr, rate: 0.9 });
+    cand.push({ kind: 'rain', sample: 'loop_rain', keep: wet, level: wet ? e.rain * (0.004 + 0.066 * rr) * (1 - cav * 0.9) * (proc ? 0.7 : 1) : 0,   /* the distance: rain over the whole land, under the near patter (180147) */ f: 500 + 5500 * rr, rate: 0.9 });
     cand.push({ kind: 'roofrain', sample: 'bed_rain_roof', keep: wet, level: wet && cav < 0.3 && !procRoof && !(proc && e.exposed) ? 0.06 * e.rain * Math.max(roofK, rr * 0.25) * (proc ? 0.5 : 1) : 0, f: 2500 + 2500 * rr });
     cand.push({ kind: 'leafrain', sample: 'bed_rain_leaves', keep: wet, level: wet && leafy && !procLeaves ? 0.07 * e.rain * (0.1 + 0.9 * rr) * (proc ? 0.5 : 1) : 0, f: 1000 + 8000 * rr });
     cand.push({ ...base, kind: 'base', level: Math.max(base.level, wind * this.gust * quiet) * this.drift, f: base.f * (0.85 + this.drift * 0.15) });
@@ -224,17 +224,20 @@ export class Ambience {
     // brook (the nearest water points, spread out), falls where water falls, lakes lap at their still water, the
     // shore by how near the coast is (gentle waves, then surf), all with distance low-pass (bed()).
     const fl = s[CAT.FLOW], st = s[CAT.STILL], riverHere = e.river > 0.2 && st.w > 0.03 && !e.under;
-    const near = (pts) => pts.map(q => ({ q, d: Math.hypot(q[0] + 0.5 - e.x, q[2] + 0.5 - e.z) })).sort((a, b) => a.d - b.d);
-    const running = near([...fl.pts, ...(riverHere ? st.pts : [])]).slice(0, 3), big = fl.w > 0.12 || riverHere;
+    // anchored (Leif 2026-12-01, 001553: the water was "stuck to my head"): each emitter keeps its own water cell
+    // until it is 30+ blocks away or no longer water; the points are re-sampled round you every few seconds, and the
+    // beds used to take the nearest one each pass, so the sound walked with you. Now walking past water pans and
+    // fades it like a real source (anchors() below)
+    const W = game.world, running = this.anchors('run', 3, [...fl.pts, ...(riverHere ? st.pts : [])], W).map(q => q && { q }), big = fl.w > 0.12 || riverHere;
     for (let k = 0; k < 3; k++) {
       const r = running[k];
       cand.push({ kind: 'water' + k, sample: big ? 'water_river' : 'water_brook', level: r && !e.under ? (big ? 0.045 : 0.035) * (k ? 0.7 : 1) : 0, pos: r ? { x: r.q[0] + 0.5, y: r.q[1] + 0.8, z: r.q[2] + 0.5 } : null, f: 7500, dist: true });
     }
-    const falls = fl.pts.find(q => q[4]);
+    const falls = this.anchors('falls', 1, fl.pts.filter(q => q[4]), W)[0];
     cand.push({ kind: 'falls', sample: 'water_falls', level: falls && !e.under ? 0.05 : 0, pos: falls ? { x: falls[0] + 0.5, y: falls[1] + 0.5, z: falls[2] + 0.5 } : null, f: 7500, dist: true });
-    const lake = !riverHere && e.coast < 0.3 && !e.under ? near(st.pts)[0] : null;
+    const lakeQ = this.anchors('lake', 1, st.pts, W)[0], lake = !riverHere && e.coast < 0.3 && !e.under && lakeQ ? { q: lakeQ } : null;
     cand.push({ kind: 'lake', sample: 'water_lake', level: lake && st.w > 0.04 ? 0.03 * Math.min(1, 0.4 + st.w * 2) : 0, pos: lake ? { x: lake.q[0] + 0.5, y: lake.q[1] + 0.8, z: lake.q[2] + 0.5 } : null, f: 6000, dist: true });
-    const shoreAt = near(st.pts)[0];
+    const shoreQ = lakeQ, shoreAt = shoreQ ? { q: shoreQ } : null;
     cand.push({ kind: 'ocean', sample: e.coast > 0.7 ? 'water_surf' : 'water_shore', level: e.coast * 0.05 * (1 - e.cave * 0.9) * (e.under ? 0.3 : 1) * (this.water?.src?.some(q => q.kind === 'surf') ? 0.45 : 1), pos: shoreAt && e.coast > 0.2 ? { x: shoreAt.q[0] + 0.5, y: shoreAt.q[1] + 0.8, z: shoreAt.q[2] + 0.5 } : null, f: 6500, dist: true });
     // the place's evolving synth bed (mood.js), two slots so a new take crossfades in
     const pb = A.moods?.placeBed;
@@ -260,6 +263,18 @@ export class Ambience {
     // the sounds of every bed follow the reverb and underwater state
     A.setEnv({ cave: Math.max(e.cave, e.dim === 2 ? 0.5 : 0), under: e.under, deep: e.deep });
     for (const k in this.beds) { const b = this.beds[k]; if (!b.keep && b.target <= (b.lo ?? 0.002) && A.now() - b.zeroAt > 5) this.dropBed(k); }
+  }
+  // n anchored water cells for one family of emitters (key): a cell stays while within 30 blocks and still water; a
+  // free slot takes the nearest fresh point at least 7 blocks from the others and 2.5 from your feet (a source, not
+  // your own head)
+  anchors(key, n, pool, w) {
+    const e = this.env, S = (this.anch ||= {})[key] ||= [];
+    const wet = (q) => { try { const c = this.catId(w.get(q[0], q[1], q[2])); return c === CAT.FLOW || c === CAT.STILL; } catch { return true; } };
+    const dist = (q) => Math.hypot(q[0] + 0.5 - e.x, q[2] + 0.5 - e.z);
+    for (let k = 0; k < n; k++) { const q = S[k]; if (q && (dist(q) > 30 || (w && !wet(q)))) S[k] = null; }
+    const cand = pool.filter(q => dist(q) > 2.5).sort((a, b) => dist(a) - dist(b));
+    for (let k = 0; k < n; k++) if (!S[k]) { const q = cand.find(c => S.every(a => !a || Math.abs(a[0] - c[0]) + Math.abs(a[2] - c[2]) >= 7)); if (q) S[k] = q.slice(); }
+    return S.slice(0, n);
   }
   bed(kind, level, o) {
     const A = this.A, now = A.now();

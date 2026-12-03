@@ -1,11 +1,11 @@
 // Shaped and shapeless crafting, smelting and fuel. Mods push into RECIPES / SMELT at runtime.
-import { craftProps } from './itemprops.js';
+import { craftProps, realItem, normalize, applyWoodLooks } from './itemprops.js';
 import { BY_NAME as B, ITEMS } from './blocks.js';
 import './gameplay_blocks.js';
 import { balanceFuel, balanceSmelt } from './balance.js';
 import { tag, ensureTags, isTagArray, familyOutput, planksOf, flowerDye, fuelFactor, craftedMaterial } from './materials.js';
 import { addRecipes as addBuildingRecipes } from './building.js';
-import { SMELT_XP, craftEnchant } from './enchant.js';
+import { SMELT_XP, craftEnchant, grind } from './enchant.js';
 import { TABLES as COOK } from './cooking.js';
 import * as CLASSIC from './classic/parity.js';
 import { HOOKS } from './registry.js';
@@ -220,7 +220,7 @@ const isHolder = st => Array.isArray(st?.items) && st.items.some(Boolean);
 export function gridUnit(st) {
   if (!st) return null;
   if (isHolder(st)) { const items = st.items.filter(Boolean); return gridUnit(items[items.length - 1]); }
-  return st.units ? tailCopy(st, 1) : { ...st, n: 1 };
+  return realItem(st.units ? tailCopy(st, 1) : { ...st, n: 1 });   // a look-alike wood is its own wood again here (fir planks: fir stairs)
 }
 // take one unit from every slot (containers stay, emptied ones too); -> the units taken (copies, n 1, all data kept)
 export function consumeGrid(grid, raw = false) {
@@ -254,7 +254,7 @@ export function craftResult(stacks, w) {
   // the grid as the recipe sees it: containers by their top unit; a container itself only when no unit recipe fits
   let units = stacks.map(gridUnit), r = matchRecipe(units.map(s => s?.id || 0), w);
   if (!r && stacks.some(isHolder)) { units = stacks.map(s => s ? { ...s, n: 1 } : null); r = matchRecipe(stacks.map(s => s?.id || 0), w); if (r) units.raw = true; }
-  if (!r) return null;
+  if (!r) return stacks.some(isHolder) ? null : repairResult(units);
   // properties (src/itemprops.js, Leif 2026-11-30): a recipe may make its output blessed (r.props), ask an ingredient
   // to carry one (r.want), and a property every ingredient shares passes through
   const cp = craftProps(r, units, r.out); if (!cp.ok) return null;
@@ -265,6 +265,21 @@ export function craftResult(stacks, w) {
   craftEnchant(st, units);   // enchanted inputs pass their enchantments on (a powerful home adds more: aura.js hook)
   for (const f of HOOKS.craft) f(st, units);   // the inputs' essence and the place it was made in (src/magic/aura.js); enchantments (enchant.js craftEnchant)
   if (units.raw) st.rawGrid = true;
+  return normalize(st);   // fir planks come out as spruce-kind planks of fir wood (src/itemprops.js WOOD_LOOKS)
+}
+// Classic repair in the grid (Leif 2026-12-01: "i cant join two items in my ivnentoyr by placingthem in the crafting
+// grid like ai can in minecraft like hte shovels and bows"): exactly two damageable items of the same kind, anywhere in
+// the 2x2 or 3x3 grid and nothing else, make one: what is left of both plus 5% of the full durability (capped at
+// full). As in the classic game every enchantment comes off except curses (kept at the higher level), and no
+// experience comes back (that is the grindstone). The first item (reading order) keeps its own record: material,
+// essence, name, deeds. -> the repaired stack, or null
+export function repairResult(units) {
+  const xs = (units || []).filter(Boolean); if (xs.length !== 2) return null;
+  const [a, b] = xs, d = ITEMS[a.id];
+  if (a.id !== b.id || !d?.durability || (d.maxStack || 1) > 1 || a.n !== 1 || b.n !== 1) return null;
+  const g = grind(a, b); if (!g?.result) return null;
+  const st = g.result; st.n = 1; if (!st.ench) delete st.ench; delete st.rawGrid;
+  if (a.deeds || b.deeds) { const dd = { ...(a.deeds || {}) }; for (const [k, v] of Object.entries(b.deeds || {})) dd[k] = (dd[k] || 0) + v; st.deeds = dd; }   // what both did (dig, kill) stays with the joined one
   return st;
 }
 export const itemName = (id) => ITEMS[id]?.display || '?';
@@ -313,7 +328,7 @@ export function finalizeRecipes(force = false) {
     if (!globalThis.__ewNoClassic) CLASSIC_STATS = CLASSIC.apply(api(), { since: finR });
     finR = RECIPES.length; invalidateRecipes(); return true;
   }
-  finN = n; ensureTags();
+  finN = n; ensureTags(); applyWoodLooks();
   addBuildingRecipes({ shaped, shapeless, RECIPES, SMELT, FUEL });
   addStoneFamilies();
   addStorageBlocks();

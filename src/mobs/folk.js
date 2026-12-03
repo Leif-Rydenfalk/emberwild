@@ -12,6 +12,7 @@ import { WORKSTATIONS } from '../gameplay_blocks.js';
 import { mulberry } from '../noise.js';
 import { difficulty } from '../spawns.js';
 import { biped, cube, hunt, wander, nearestMob, tickFx, isFolk } from './hostile.js';
+import { isSeat, isWarm } from '../villagers/rest.js';
 
 // ---------- schedule ----------
 // 0-2000 wake, 2000-9000 work, 9000-11000 gather at the bell, 11000-12000 wander, 12000-24000 sleep
@@ -189,7 +190,7 @@ export function dress(e, prof) {
   e.apron = cube(8.4, 10, 1, ROBE[prof] || '#7a5a3a'); e.apron.position.set(0, 16 / 16, -2.5 / 16); e.apron.visible = !!prof; m.root.add(e.apron);
 }
 // beds: the foot half of any two-block bed (and the old one-block bed, which is the same id as a +z foot)
-export const isBedFoot = id => id > 0 && BLOCKS[id]?.bed?.part === 0;
+export const isBedFoot = id => id > 0 && (BLOCKS[id]?.bed?.part === 0 || BLOCKS[id]?.bedPart === 0);   // the 16 coloured cots (content/parity.js) mark the foot with bedPart
 // the villagers package (src/villagers) plugs in here: rep(s, v) -> extra reputation for prices, restock(s, v)
 export const FOLK_HOOKS = { rep: null, restock: null, canTrade: null, trade: null };   // canTrade(s, v, g) -> false: not yet; trade(s, v, g) after each trade
 export const folkEntity = fid => ents.get(fid);
@@ -216,12 +217,14 @@ export function addSettlement(g, id, bell, r, natural = false) {
 function scanStep(g, s, budget = 3000) {
   const w = g.world, [bx, by, bz] = s.bell, R = s.r, H = 14, side = 2 * R + 1;
   const total = side * side * H, st = STATIONS();
-  if (s.scan === 0) { s.beds = []; s.stations = s.stations.filter(x => x.keep); }
+  if (s.scan === 0) { s.beds = []; s.seats = []; s.warm = []; s.stations = s.stations.filter(x => x.keep); }
   for (let n = 0; n < budget && s.scan < total; n++, s.scan++) {
     const i = s.scan, x = bx - R + (i % side), z = bz - R + (Math.floor(i / side) % side), y = by - 6 + Math.floor(i / (side * side));
     const b = w.get(x, y, z);
     if (b < 0) { s.scan = 0; return false; }            // not loaded yet: start over later
     if (isBedFoot(b)) s.beds.push([x, y, z]);
+    else if (isSeat(b)) s.seats.push([x, y, z, b]);          // chairs and stools: where folk sit (villagers/rest.js)
+    else if (isWarm(b)) s.warm.push([x, y, z]);               // a lit fire: where they warm themselves
     else if (st.includes(b)) s.stations.push({ p: [x, y, z], prof: WORKSTATIONS[BLOCKS[b].name], by: null });
   }
   return s.scan >= total;
@@ -592,6 +595,8 @@ system({
     for (const s of Object.values(S.settlements)) {
       if (same) continue;
       if (Math.abs(s.bell[0] - x) > s.r || Math.abs(s.bell[2] - z) > s.r || Math.abs(s.bell[1] - y) > 12) continue;
+      if (isSeat(b)) (s.seats ||= []).push([x, y, z, b]);
+      if (isSeat(old) && s.seats) s.seats = s.seats.filter(q => q[0] !== x || q[1] !== y || q[2] !== z);
       if (isBedFoot(b)) s.beds.push([x, y, z]);
       if (isBedFoot(old)) { s.beds = s.beds.filter(q => q.join() !== [x, y, z].join()); for (const v of s.folk) if (v.bed?.join() === [x, y, z].join()) v.bed = null; }
       if (st.includes(b)) s.stations.push({ p: [x, y, z], prof: WORKSTATIONS[BLOCKS[b].name], keep: true });

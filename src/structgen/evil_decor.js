@@ -21,6 +21,7 @@ export function evilDress(plan, site, rooms, level = 0.5) {
     plan.op(p.x0, y, p.z0, p.x1, y + h + 2, p.z1, c => {
       // every write reads only the voxel it writes (soft: air only), so any cut of the world gives the same blocks
       for (let x = p.x0 + 1; x < p.x1; x++) for (let z = p.z0 + 1; z < p.z1; z++) {
+        if (plan.noDress && plan.noDress.has(x + ',' + z)) continue;   // stair halls and tower rooms stay as the castle built them (nothing on a stair, its foot or landing)
         const u = H(x, y, z, sid + 4301), wall = x === p.x0 + 1 || x === p.x1 - 1 || z === p.z0 + 1 || z === p.z1 - 1, corner = (x === p.x0 + 1 || x === p.x1 - 1) && (z === p.z0 + 1 || z === p.z1 - 1);
         if (corner) { if (u < 0.8) c.soft(x, y + 1, z, k.web); if (u < 0.6) c.soft(x, y + h, z, k.web); continue; }
         if (u < 0.05 + level * 0.07) { c.soft(x, y + 1, z, k.bone); if (H(x, 1, z, sid + 4302) < 0.35) c.soft(x, y + 2, z, H(x, 2, z, sid) < 0.5 ? k.skull : k.bone); }   // a heap, sometimes crowned by a skull

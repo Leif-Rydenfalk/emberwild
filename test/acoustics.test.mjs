@@ -138,3 +138,30 @@ test('acoustics bridge: the window list and no worker in node', () => {
   const L = windowList(0, 3, 0); assert.equal(L.length, 9 * 7 * 9); assert.deepEqual(L[0].slice(0, 3), [0, 3, 0]);
   const b = new AcousticBridge({}); b.tick({ world, player: { pos: { x: 0, y: 60, z: 0 } } }); assert.equal(b.ready, false); assert.equal(b.dead, true);
 });
+// round 7: a failed worker leaves its reason, is started again after a pause, and an error reply frees its request
+test('acoustics bridge: failure reason, retry, error replies and stall', () => {
+  const made = [], G = globalThis, hadW = 'Worker' in G, hadWin = 'window' in G, oldW = G.Worker, oldWin = G.window;
+  G.Worker = class { constructor() { this.msgs = []; made.push(this); } postMessage(m) { this.msgs.push(m); } terminate() { this.gone = true; } };
+  if (!hadWin) G.window = {};
+  try {
+    const b = new AcousticBridge({}), game = { world: { dim: 0, get: () => 0, column: () => null, blockListeners: [], stats: {} }, player: { pos: { x: 0, y: 60, z: 0 } } };
+    for (let i = 0; i < 400 && b.tablesN < 0; i++) b.tick(game);
+    assert.equal(made.length, 1); assert.equal(b.ready, false, 'not ready before the worker says up');
+    made[0].onmessage({ data: { t: 'up', ms: 3 } }); b.tick(game); assert.equal(b.ready, true);
+    // a scene that threw in the worker: the error reply frees it, so the next one is asked
+    const asked = made[0].msgs.filter(m => m.t === 'scene'); assert.ok(asked.length >= 1);
+    made[0].onmessage({ data: { t: 'error', req: 'scene', key: asked[0].key, err: 'RuntimeError: unreachable' } });
+    assert.equal(b.pend.has(asked[0].key), false); assert.equal(b.report().lastErr.msg, 'RuntimeError: unreachable');
+    // the worker dies: the reason is kept, the main-thread path runs, a new worker comes after the pause
+    made[0].onmessage({ data: { t: 'dead', err: 'CompileError: x' } });
+    assert.equal(b.dead, true); assert.equal(b.ready, false); assert.equal(made[0].gone, true);
+    const r = b.report(); assert.equal(r.err.kind, 'no wasm in the worker'); assert.equal(r.err.msg, 'CompileError: x'); assert.ok(r.env);
+    b.tick(game); assert.equal(made.length, 1, 'no restart before the pause');
+    b.retryAt = 0; b.tick(game); assert.equal(made.length, 2, 'started again'); assert.equal(b.dead, false);
+    // a silent worker with requests out counts as failed
+    b.lastMsg = performance.now() - 1e6; b.tick(game); assert.equal(b.dead, true); assert.match(b.err.kind, /init|stall/);
+    // after the last retry it stays on the main thread
+    for (let i = 0; i < 6; i++) { b.retryAt = 0; b.tick(game); if (b.w) b.fail('test'); }
+    const n = made.length; b.retryAt = 0; b.tick(game); assert.equal(made.length, n); assert.equal(b.fails, 4);
+  } finally { if (hadW) G.Worker = oldW; else delete G.Worker; if (!hadWin) delete G.window; else G.window = oldWin; }
+});

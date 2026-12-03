@@ -123,6 +123,7 @@ export function flyers(plan, k) {
   const a0 = alongX ? x0 : z0, a1 = alongX ? x1 : z1;
   for (let a = a0 + 2; a <= a1 - 2; a += every) for (const side of [-1, 1]) {
     const wallLine = alongX ? (side < 0 ? z0 : z1) : (side < 0 ? x0 : x1), pl = wallLine + side * off;
+    if (k.skip && k.skip(alongX ? a : pl, alongX ? pl : a)) continue;   // not through a tower that stands there
     piers.push({ x: alongX ? a : pl, z: alongX ? pl : a, side, wallLine });
   }
   const ph = Math.max(6, top - y - 4);

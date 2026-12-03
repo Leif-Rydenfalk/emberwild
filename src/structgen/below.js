@@ -83,12 +83,27 @@ export function cellar(plan, x0, z0, x1, z1, y, P, story, rng, o = {}) {
     const e = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1 + 1 || q === cy - 1;
     return e ? (q === cy - 1 ? P.rough(x, q, z) : P.stone(x, q, z)) : 0;
   }));
-  ladderShaft(plan, lx, lz, cy, y, P);
+  // the way down: a straight stair from the entry cell (lx, lz) along o.run [dx, dz] (Leif 2026-12-01: "can they have proper staircase"),
+  // three clear over every step (the house floor is opened over the first three), else the old ladder through a trapdoor
+  const keep = [];
+  if (o.run) {
+    const [rx, rz] = o.run, stp = o.stair ?? 100, dir = rx > 0 ? 1 : rx < 0 ? 0 : rz > 0 ? 3 : 2;   // ascends back toward the entry
+    plan.op(Math.min(lx, lx + rx * depth), cy - 1, Math.min(lz, lz + rz * depth), Math.max(lx, lx + rx * depth), y + 3, Math.max(lz, lz + rz * depth), c => {
+      for (let k = 1; k <= depth; k++) {
+        const x = lx + rx * k, z = lz + rz * k, q = y - k;
+        c.set(x, q, z, stp + dir);
+        for (let a = q + 1; a <= Math.min(y, q + 3); a++) c.set(x, a, z, 0);
+        for (let a = cy; a < q; a++) c.set(x, a, z, P.rough(x, a, z));
+      }
+    }, 2);
+    for (let k = 1; k <= depth + 1; k++) keep.push([lx + rx * k, lz + rz * k]);
+    under(plan).push({ name: 'cellar', entry: [lx, y + 1, lz], targets: [[(x0 + x1) >> 1, cy, (z0 + z1) >> 1]] });
+  } else ladderShaft(plan, lx, lz, cy, y, P);
   const type = o.type || (story.flags.hidden || story.flags.altar ? 'ritual' : rng.wpick({ cellar: 4, store: 2, crypt: story.flags.graves ? 2 : 0.3, cell: story.flags.bars ? 1.5 : 0.2 }));
-  furnish(plan, P, rng.sub(17), { x0, z0, x1, z1, y: cy - 1, h: depth - 1, doors: [[lx, lz]] }, type, story);
+  furnish(plan, P, rng.sub(17), { x0, z0, x1, z1, y: cy - 1, h: depth - 1, doors: [[lx, lz]], keep }, type, story);
   if (story.flags.flood && !story.living) plan.op(x0, cy, z0, x1, cy, z1, c => c.box(x0, cy, z0, x1, cy, z1, (x, q, z) => c.get(x, q, z) === 0 ? B.water : -1), 2);
-  under(plan).push({ name: 'cellar', entry: [lx, y + 1, lz], targets: [[(x0 + x1) >> 1, cy, (z0 + z1) >> 1]] });
-  return { cy, x0, z0, x1, z1 };
+  if (!o.run) under(plan).push({ name: 'cellar', entry: [lx, y + 1, lz], targets: [[(x0 + x1) >> 1, cy, (z0 + z1) >> 1]] });
+  return { cy, x0, z0, x1, z1, run: !!o.run };
 }
 
 // cistern below a well: a pillared vault half full of water, reached down the well shaft by a ladder

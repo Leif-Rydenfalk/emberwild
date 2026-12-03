@@ -288,9 +288,18 @@ export class Lod {
     // structure work waits until the near world is playable and while chunk streaming is busy; terrain tiles never
     // wait (the worker ignores the pause for them): the ground under an unready column must always be there
     const W = this.game.world, pauseAll = !this.game.playing, pauseStruct = pauseAll || (W?.stats?.inflight | 0) > (W?.workers?.length | 0);
-    if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct) {
-      this.pausedAll = pauseAll; this.pausedStruct = pauseStruct;
-      for (const wk of this.workers) wk.postMessage({ t: 'pause', all: pauseAll, struct: pauseStruct });
+    // round 14 (ground first, RENDER-SPEC rule 7; Leif's M1 v0.53.134: 3 LOD workers busy for 1-3 minutes at a stretch beside
+    // 5 chunk workers on 8 cores, and a chunk section took 300-1,400 ms of worker time against 13-40 ms with the LOD workers
+    // idle): while the 3 x 3 columns round a standing or walking player are not in (at most ~10 s), the LOD workers run
+    // only terrain tiles; the ring, far sites, structures and tree sprites wait. OFF by default (`?lodnear=1` for A/B on
+    // the M1): on debian (4 cores, one LOD worker) the same QA flight ended with 225 of 456 LOD tiles ready and coarse
+    // preview cubes round the player against 301 of 349 and real terrain with it off, while the chunk streaming was as
+    // good either way (scratchpad r14/stream-tree2 vs stream-tree3)
+    const pauseNear = !pauseAll && !!this._pauseNear && (this.lodNearOn ??= /[?&]lodnear=1(&|$)/.test(globalThis.location?.search || ''));
+    if (pauseAll !== this.pausedAll || pauseStruct !== this.pausedStruct || pauseNear !== this.pausedNear) {
+      this.pausedAll = pauseAll; this.pausedStruct = pauseStruct; this.pausedNear = pauseNear;
+      if (pauseNear) this.stats.nearPauses = (this.stats.nearPauses || 0) + 1;
+      for (const wk of this.workers) wk.postMessage({ t: 'pause', all: pauseAll, struct: pauseStruct, near: pauseNear });
       if (!pauseStruct) this.resend = true;                    // streaming calmed: queue the structure jobs now
     }
     if (this.structMore && !pauseStruct && this.frame % 120 === 0) { this.structMore = false; this.resend = true; }
@@ -327,6 +336,7 @@ export class Lod {
       // held at most ~10 s of time (round 9: this counted frames, 600 = a minute at Leif's 10 fps)
       const tg = performance.now(); if (ground || !this.groundT) this.groundT = tg;
       this.stats.groundWait = Math.round(tg - this.groundT);
+      this._pauseNear = !ground && sp < 8 && this.stats.groundWait <= 10000;   // sent to the workers next frame (pause.near above)
       if (ground || this.stats.groundWait > 10000) this.surf.update(px, pz, cd.x / cl, cd.z / cl, this.ringPool(), this.epoch);   // never held more than ~10 s
     }
     lap('farsurf');

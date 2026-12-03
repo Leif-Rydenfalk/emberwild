@@ -30,6 +30,9 @@ import { SERVICES } from './registry.js';   // SERVICES.routeReply: caravan road
 const CW = W.CW ?? 16;
 const LIGHT_REACH = 14;
 const VW_NEAR = 4, VW_FAR = 2, NEAR_R2 = 16;   // vertical window (sections each way) near / far
+// streaming tier 0 (the ground under and around the player and the first columns of the path ahead) goes out past the
+// in-flight cap, at most this many at a time (round 14)
+const GROUND_OUT = 16;
 const BAND_BELOW = 6, BAND_ABOVE = 30;         // surface band around the 2D surface height (blocks)
 // cubic chunks: section geometry lives in pooled region buffers of REG_XZ x REG_Y x REG_XZ sections (src/secpool.js);
 // ?reg=XxY overrides (reg=8x4: 128-block-wide regions, fewer draw calls, coarser frustum culling)
@@ -1169,7 +1172,7 @@ export { encodeBackup, decodeBackup } from './backupcodec.js';
 import { encodeBackup } from './backupcodec.js';
 // round 12 (perf builder: Math.hypot allocates on every call in V8, 24-46 MB/s of garbage in flight): sqrt in the per-frame paths
 const hypR = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c);
-const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3(), _v3 = new THREE.Vector3();
+const _frustum = new THREE.Frustum(), _m4 = new THREE.Matrix4(), _box = new THREE.Box3(), _v3 = new THREE.Vector3(), _dir = new THREE.Vector3();
 // a chunk mesh's material: a plain material, or a one-element array while the cull hides some of its sections (three draws
 // geometry.groups only for a material array)
 const matOf = (mesh) => Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
@@ -1577,7 +1580,7 @@ export class World {
     for (const g of this.groups.values()) this.disposeGroup(g);
     for (const k of [...this.overrides.keys()]) this.dropOverride(k);
     this.groups.clear(); this.swapQ.clear(); this.volQ?.clear(); this.fading.clear(); this.standIn.clear(); this.tileOwner.clear(); this.cols.clear(); this.chunks.clear(); this.inbox.length = 0; this._lc = null;
-    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this.deferred.clear();
+    this.dim = dim; this.gen++; this.rdCur = 2; this.stats.inflight = 0; this.out.clear(); this._urgentOut = 0; this._groundOut = 0; this.deferred.clear();
     this.worker.postMessage({ t: 'dim', dim });
     this.editTops.clear();
     this.worker.postMessage(this._savedMsg(dim, true));
@@ -1636,7 +1639,7 @@ export class World {
       // queues snowballed; a job now waits 45 s when its worker is quiet, 2 minutes while the worker still talks
       const age = now - o.t, quiet = now - (o.w._heard || 0) > 15000;
       if (age < 45000 || (!quiet && age < 120000)) continue;
-      this.out.delete(id); s.inflight = Math.max(0, s.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
+      this.out.delete(id); this.freedSlot(o);
       const c = this.cols.get(o.k); if (c && (!o.c || o.c === c)) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
       s.expired = (s.expired || 0) + 1;
     }
@@ -1980,7 +1983,7 @@ export class World {
   // a worker died: its unanswered jobs free their slots and their columns are asked again
   lostWorker(w) {
     for (const [id, o] of this.out) if (o.w === w) {
-      this.out.delete(id); this.stats.inflight = Math.max(0, this.stats.inflight - 1); if (o.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
+      this.out.delete(id); this.freedSlot(o);
       const c = this.cols.get(o.k); if (c && (!o.c || o.c === c)) { c.jobs = Math.max(0, c.jobs - 1); c.sig = ''; }
     }
   }
@@ -2019,6 +2022,12 @@ export class World {
   // deferred re-mesh per column, sent by pump() when the column's job is answered and there is room (v0.51 on
   // Leif's M1: 470-580 jobs in flight from flowing water and ticks).
   capOf() { return this.workers.length * (this.game.mobile ? 6 : 8); }
+  // a job's slot came back (answered, expired or its worker lost): the in-flight, urgent and ground counters follow
+  freedSlot(o) {
+    this.stats.inflight = Math.max(0, this.stats.inflight - 1);
+    if (o?.u) this._urgentOut = Math.max(0, (this._urgentOut || 0) - 1);
+    if (o?.g) this._groundOut = Math.max(0, (this._groundOut || 0) - 1);
+  }
   job(c, p, { data = [], remesh = [], geo = [], force = false, list = c.sent, vol = [...c.needVol], need = [], vp = null, stream = false, ground = false } = {}) {
     // a volume-only request (a section drawn with a stand-in light volume) is cheap and visible: it goes past the
     // cap like an edit instead of waiting behind the streaming queue
@@ -2033,15 +2042,18 @@ export class World {
     }
     // the ground under and around the player and the path just ahead (streaming tier 0) are never capped: they are the
     // work that matters most, and a cap that let them wait behind far columns was round 13's streaming bug
-    if (!urgent && full && !ground) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
+    // (round 14: the bypass is bounded, GROUND_OUT at a time: on Leif's v0.53.134 the whole predicted path counted as ground
+    // and 101-121 jobs were out on 5 workers against a cap of 40)
+    if (!urgent && full && (!ground || (this._groundOut || 0) >= GROUND_OUT)) { c.sig = ''; this.stats.capped = (this.stats.capped || 0) + 1; return false; }
     if (c.defer) { for (const s of c.defer.remesh) remesh = [...remesh, s]; for (const s of c.defer.geo) geo = [...geo, s]; c.defer = null; this.deferred.delete(c); }
     const id = ++this._jid, w = this.jobWorker(c.cx, c.cz);
     (this._gAsked ||= new Set()).add((c.cx >> 1) + ',' + (c.cz >> 1));   // its 2x2 group now lives in that worker (stealGroup)
-    this.out.set(id, { k: this.key(c.cx, c.cz), c, w, t: performance.now(), u: urgent, p, s: stream });   // p: its priority (reprioritise keeps it current; cancels compare it)
+    this.out.set(id, { k: this.key(c.cx, c.cz), c, w, t: performance.now(), u: urgent, p, s: stream, g: ground });   // p: its priority (reprioritise keeps it current; cancels compare it)
     if (urgent) this._urgentOut = (this._urgentOut || 0) + 1;
+    if (ground) this._groundOut = (this._groundOut || 0) + 1;
     this.stats.inflight++; c.jobs++;
     const tint = this.lvOn && !c.tinted;
-    w.postMessage({ t: 'load', id, dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, need, vp, stream, data, remesh, geo, force, vol, tint, es: this.editSeq });
+    w.postMessage({ t: 'load', id, dim: this.dim, cx: c.cx, cz: c.cz, p, gen: this.gen, list, need, vp, stream, data, remesh, geo, force, vol, tint, es: this.editSeq, g: ground || undefined });
   }
   // a volume-only request for a ready column (sections drawn with a stand-in light volume), at most one every 2 s per column
   volAsk(c, p) {
@@ -2099,7 +2111,7 @@ export class World {
         if (o && m.t === 'mesh') m.qt = performance.timeOrigin + o.t;   // when main asked (section-ready latency, doSwap)
         if (m.partial) { /* a batch of a job still running: its id stays out until the last batch */ }
         else if (m.id === undefined || this.out.delete(m.id)) {
-          s.inflight = Math.max(0, s.inflight - 1); if (o?.u) this._urgentOut = Math.max(0, this._urgentOut - 1);
+          this.freedSlot(o);
           if (o?.c) { if (o.c === c) o.c.jobs = Math.max(0, o.c.jobs - 1); else if (c) s.staleCol = (s.staleCol || 0) + 1; }
           else if (c) c.jobs = Math.max(0, c.jobs - 1);
         }
@@ -2667,6 +2679,24 @@ export class World {
     const out = Math.max(0, Math.acos(Math.max(-1, Math.min(1, cos))) - (this._hHalf ?? 0.9));
     return base * (1.15 + 0.5 * out) + 6 + 30 * out;
   }
+  // the column the crosshair points at within the ring: the camera ray in 4-block steps against the generator's 2D ground
+  // height (gen.col: a direct-mapped cache), at most 4 times a second; [cx, cz] or null (sky, or nothing within the ring)
+  aimColumn(cam, pcx, pcz, rd) {
+    if (!cam || !this.game.gen?.col || this.dim !== 0) return null;
+    const now = performance.now(); if (now - (this._aimT || 0) < 250) return this._aim;
+    this._aimT = now;
+    const d = _dir.set(0, 0, -1).applyQuaternion(cam.quaternion), o = cam.position, reach = rd * CW;
+    let hit = null;
+    try {
+      for (let t = 4; t <= reach; t += 4) {
+        const x = o.x + d.x * t, y = o.y + d.y * t, z = o.z + d.z * t;
+        const c = this.game.gen.col(Math.floor(x), Math.floor(z));
+        if (y <= Math.max(c.h, c.water ?? -1e9) + 1) { hit = [Math.floor(x / CW), Math.floor(z / CW)]; break; }
+      }
+    } catch { hit = null; }
+    if (hit && (hit[0] - pcx) * (hit[0] - pcx) + (hit[1] - pcz) * (hit[1] - pcz) > rd * rd + 1) hit = null;
+    return (this._aim = hit);
+  }
   // jobs already queued in the workers follow the view: when the camera turns, their priority is sent again
   // (not cancelled), so what you now face is meshed before what you turned away from
   reprioritise(pcx, pcz, fx, fz) {
@@ -2715,6 +2745,10 @@ export class World {
     this._path = sp > 1 && ax * ax + az * az > 0.25 ? { ax, az, l2: ax * ax + az * az } : null;
     const pcyAhead = v ? Math.floor((py + Math.max(-64, Math.min(64, v.y * la))) / 16) : pcy;
     const fx = cam ? -Math.sin(this.game.player?.yaw || 0) : 0, fz = cam ? -Math.cos(this.game.player?.yaw || 0) : 0;
+    // the column under the crosshair (round 14; Leif: "so detailed but I can't interact with it", "why doesn't the real thing
+    // load"): the view ray marched against the generator's 2D ground, 4 times a second; that column ranks with the ground
+    // ring (tier 0), so the real blocks where the player aims come before the rest of the ring
+    const aim = this.aimColumn(cam, pcx, pcz, rd);
     for (let dz = -rd; dz <= rd; dz++) for (let dx = -rd; dx <= rd; dx++) {
       const d2 = dx * dx + dz * dz;
       if (d2 > rd * rd + 1) continue;
@@ -2750,8 +2784,9 @@ export class World {
       if (sig === c.sig || c.jobs) continue;
       let vis = true;
       if (cam) { _box.min.set(cx * 16, list[0] * 16, cz * 16); _box.max.set(cx * 16 + 16, list[list.length - 1] * 16 + 16, cz * 16 + 16); vis = _frustum.intersectsBox(_box); }
-      const p = this.viewPrio(dx, dz, d2, vis, fx, fz, ax, az, c.ready);
+      let p = this.viewPrio(dx, dz, d2, vis, fx, fz, ax, az, c.ready);
       if (p === null) continue;   // behind the player beyond 2 columns: later, when you turn
+      const aimed = !!aim && cx === aim[0] && cz === aim[1]; if (aimed) p = Math.min(p, -7);
       // per section: the vertical distance from the player (air above a little later), the surface band cheap (the far
       // view hands over on it), and what the visibility flood cannot reach (sealed caves) last
       // on the path: the height the player will be at counts as theirs (the sections they are about to enter first)
@@ -2759,7 +2794,7 @@ export class World {
       const vpOf = (cy) => { const dy = onPath && Math.abs(cy - pcyAhead) < Math.abs(cy - pcy) ? cy - pcyAhead : cy - pcy; let o = 0.35 * dy * dy + (dy > 0 ? 0.5 * dy : 0); if (b && cy >= b[0] && cy <= b[1]) o = Math.min(o, 3); if (!this.visAt(cx, cz, cy)) o += 40; return o; };
       const vps = new Map(list.map(cy => [cy, vpOf(cy)]));
       let best = Infinity; for (const cy of list) if (!c.has?.has(cy)) best = Math.min(best, vps.get(cy));
-      cand.push({ c, list, sig, want, p: p + (best === Infinity ? 0 : best), p0: p, vps });
+      cand.push({ c, list, sig, want, p: p + (best === Infinity ? 0 : best), p0: p, vps, dx, dz, d2, aimed });
     }
     cand.sort((a, b) => a.p - b.p);
     if (cam) this.reprioritise(pcx, pcz, fx, fz);
@@ -2776,11 +2811,27 @@ export class World {
     //  - the rest go out in order while there is room; once a better column is held back (its worker full, or no room),
     //    lower ones only go to a worker with less than 2 jobs out (no core idles, but nothing worse fills the slots);
     //  - a held-back column takes the slot of a much worse job still queued on its worker (cancelOutranked).
+    // Round 14 (Leif's v0.53.134 dumps, 2026-12-02 030902: "why is it loading and scheduling and not cancelling work OVER
+    // THERE when I'm over here?? we're not even trying to load the current chunk I'm in"; 101-121 jobs out on 5 workers,
+    // 0 of 47 columns round him ready, two workers at 0 queued while the others held 46 / 22 / 16):
+    //  - tier 0 is only the ground ring (d2 <= 4.5) and the first ~3 columns of the path, at most GROUND_OUT past the cap
+    //    (the whole predicted path counted before);
+    //  - while the 5 x 5 round the player is not in, columns behind them beyond 3 are not asked at all (behindHeld), and
+    //    cancelStale takes their queued jobs back;
+    //  - a dealt 2x2 group that is idle may move to an idle worker (stealGroup).
     let room = Math.max(0, this.workers.length * (this.game.mobile ? 4 : 6) - this.stats.inflight);
     const perW = new Map(), capW = this.game.mobile ? 5 : 7, held = [];
     for (const o of this.out.values()) if (!o.cx) perW.set(o.w, (perW.get(o.w) || 0) + 1);
+    // nh: the 5 x 5 round the player is not in; held at most 15 s at a stretch, so a column that can never become ready
+    // does not starve what lies behind for good
+    const nhNow = performance.now(), nh0 = this.nearHoles(pcx, pcz) > 0;
+    if (!nh0) this._nhSince = 0; else if (!this._nhSince) this._nhSince = nhNow;
+    const nh = nh0 && nhNow - this._nhSince < 15000, mvOn = this._speed > 2 && this._mv;
+    const bx = mvOn ? this._mv[0] : fx, bz = mvOn ? this._mv[1] : fz;   // "behind": against the movement when moving, else the view
+    this._behind = [bx, bz, nh]; let behindHeld = 0;
     for (const q of cand) {
-      const c = q.c, t0 = q.p0 < -3;
+      const c = q.c, onGround = q.d2 <= 4.5 || q.aimed, t0 = q.p0 < -3 && (onGround || q.p0 < -26);
+      if (nh && !onGround && q.d2 > 9 && q.dx * bx + q.dz * bz < -0.3 * Math.sqrt(q.d2)) { behindHeld++; continue; }
       let qw = this.jobWorker(c.cx, c.cz), nw = perW.get(qw) || 0;
       if (nw >= 2) { const sw = this.stealGroup(c, perW, nw); if (sw) { qw = sw; nw = perW.get(sw) || 0; } }
       if (!t0) {
@@ -2804,7 +2855,7 @@ export class World {
       if (this.job(c, q.p0, { data, need, list: order, vp: order.map(cy => +q.vps.get(cy).toFixed(2)), stream: true, ground: t0, vol: this.lvOn ? [...new Set([...c.needVol, ...need])] : [] }) === false) { perW.set(qw, nw); continue; }
       room--;
     }
-    this.stats.held = held.length;
+    this.stats.held = held.length; this.stats.behindHeld = behindHeld;
     if (held.length) this.cancelOutranked(held);
     // grow the ring once the current one is (nearly) in
     if (!cand.length && this.stats.inflight < this.workers.length * 2 && this.rdCur < this.rd) this.rdCur++;
@@ -2833,7 +2884,13 @@ export class World {
   stealGroup(c, perW, nw) {
     if (/[?&]steal=0(&|$)/.test(globalThis.location?.search || '')) return null;   // A/B: ?steal=0
     const gk = (c.cx >> 1) + ',' + (c.cz >> 1);
-    if (this._gAsked?.has(gk) || this.tileOwner.has('g' + gk)) return null;
+    if (this._gAsked?.has(gk) || this.tileOwner.has('g' + gk)) {
+      // a group already dealt may move again while it is idle (no column of it ready or with a job out: nothing to split,
+      // nothing to cancel) and its worker has 4+ queued (round 14: Leif's v0.53.134, two workers at 0 while 84 jobs waited)
+      if (nw < 4) return null;
+      const gx = (c.cx >> 1) * 2, gz = (c.cz >> 1) * 2;
+      for (let dz = 0; dz < 2; dz++) for (let dx = 0; dx < 2; dx++) { const gc = this.cols.get(this.key(gx + dx, gz + dz)); if (gc && (gc.ready || gc.jobs || gc.has?.size)) return null; }
+    }
     let bi = -1, bn = Infinity;
     this.workers.forEach((w, i) => { const n = perW.get(w) || 0; if (n < bn) { bn = n; bi = i; } });
     if (bi < 0 || bn >= 2 || bn >= nw - 1) return null;
@@ -2849,13 +2906,19 @@ export class World {
   // cancels in Leif's v0.53.100 sessions. cancelOutranked below replaces that rule.)
   cancelStale(pcx, pcz, rd) {
     const now = performance.now(); if (now - (this._cxT || 0) < 500) return; this._cxT = now;
-    const per = new Map();
+    const per = new Map(), B = this._behind, nh = !!(B && B[2]);
+    let behind = 0;
     for (const [id, o] of this.out) {
       if (o.u || o.cx) continue;
       const c = o.c || this.cols.get(o.k); if (!c) continue;
       const dx = c.cx - pcx, dz = c.cz - pcz, d2 = dx * dx + dz * dz;
-      if (d2 > (rd + 1) * (rd + 1)) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); }
+      let take = d2 > (rd + 1) * (rd + 1);
+      // round 14: while the ground round the player is missing, streaming jobs of columns behind them beyond 3 go back too
+      // (the worker stops a started one at its next section); update() does not ask for them again until the ground is in
+      if (!take && nh && o.s && d2 > 9 && dx * B[0] + dz * B[1] < -0.3 * Math.sqrt(d2)) { take = true; behind++; }
+      if (take) { o.cx = true; let l = per.get(o.w); if (!l) per.set(o.w, l = []); l.push(id); }
     }
+    if (behind) this.stats.cancelledBehind = (this.stats.cancelledBehind || 0) + behind;
     this.postCancel(per);
   }
   postCancel(per) {
@@ -2942,7 +3005,11 @@ export class World {
     if (c) { this._lc = c; this._lcx = cx; this._lcz = cz; this._lv = this.chunks.ver; }
     return c;
   }
-  section(x, y, z) { const c = this.column(x >> 4, z >> 4); return c ? c.secs.get(y >> 4) : undefined; }
+  // the same fallback as getRaw (a section landed before its column is ready): an edit to a block the raycast could hit must
+  // land in the same data. Leif 2026-12-01 215156 (v0.53.134): "the chunk didn't update so I could keep breaking the same
+  // copper 20 times" - get() read the ore from the not-yet-ready column, setMany() looked only in the ready ones and dropped
+  // the edit, the block stayed, and every swing dropped copper again
+  section(x, y, z) { const c = this.column(x >> 4, z >> 4) || this.cols.getN(x >> 4, z >> 4); return c ? c.secs.get(y >> 4) : undefined; }
 
   // block id at any integer position; -1 = not loaded (physics treats it as solid). Facing variants
   // of orientable blocks read as their base id, so gameplay code compares ids as before; getRaw()
@@ -3060,7 +3127,10 @@ export class World {
           const n = ((x + dx) >> 4) + ',' + ((y + dy) >> 4) + ',' + ((z + dz) >> 4); if (n !== k) (nb.get(n) || nb.set(n, []).get(n)).push([x, y, z]);
         }
       }
-      for (const [k, cells] of own) { const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
+      // round 14 (perf builder: game-system edits still re-meshed instantly, ticks up to 73 ms): an edit that is not the
+      // player's meshes its first section now and the rest only within ~1.5 ms; the worker's re-mesh carries the rest
+      let nOwn = 0;
+      for (const [k, cells] of own) { if (!opts.player && nOwn++ && performance.now() - t0 > 1.5) break; const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
       for (const [k, cells] of nb) { if (own.has(k) || performance.now() - t0 > 1.5) continue; const [a, b2, c2] = k.split(',').map(Number); this.instantSection(a, b2, c2, cells); }
       this.stats.instantEditMs = Math.max(this.stats.instantEditMs || 0, performance.now() - t0);   // perf sample: worst edit cost
       if (!opts.player) this._instBudget = (this._instBudget ?? 3) - (performance.now() - t0);

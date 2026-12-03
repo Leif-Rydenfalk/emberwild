@@ -55,7 +55,7 @@ export class Horror {
     const lap = TB ? (k) => { const t = performance.now(); TB['audio.horror.' + k] = (TB['audio.horror.' + k] || 0) + t - tq; game.budget?.rec?.('audio.horror.' + k, t - tq, true); tq = t; } : () => {};   // the parts (round 5: a 590 ms horror tick in flight)
     // the evil of the place (src/magic/polarity.js SERVICES.power.evilAt) and the player's own dread meter (src/magic/dread.js p.dread)
     let evilHere = 0; if (now - (this.evilAt || -9) > 1) { this.evilAt = now; try { evilHere = SERVICES.power?.evilAt?.(game, p.pos.x, p.pos.y, p.pos.z, true)?.evil || 0; } catch { evilHere = 0; } this.evilHere = evilHere; } else evilHere = this.evilHere || 0;
-    const evil = A.moods?.place === 'evil' || (game.ambientFx?.env?.evil || 0) > 0.35 || evilHere > 0.5;
+    const evil = A.moods?.place === 'evil' || A.moods?.place === 'evil_castle' || (game.ambientFx?.env?.evil || 0) > 0.35 || evilHere > 0.5;
     lap('evil'); const dreadM = clamp(p.dread || 0);
     const base = Math.max(fearOf({ home: e.home, evil, dim: e.dim, deep: e.deep, cave: e.cave, dark: e.dark, day: game.daylight ?? e.day, deepWater: e.under && e.waterPlace === 'deep' }), e.home ? 0 : Math.max(evilHere * 0.9, dreadM * 0.8));
     // hunters you cannot see, and how close the nearest is

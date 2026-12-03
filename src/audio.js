@@ -37,6 +37,7 @@ import { WasmMixer, mixerWanted, P as MP, F as MF } from './audio/mixer.js';
 import { buildTape, TAPE } from './audio/tape.js';
 import { sampler as farSampler, farProbe, echoPlan, tailParams, farKey, renderFar, renderFarSteps, RAYS as FAR_RAYS, BIG } from './audio/echoes.js';
 import { blast } from './audio/sfx.js';
+import { postMetrics } from './metricspost.js';   // the report trimmed under the server's 16 KB cap
 import { ArcanaScape } from './audio/arcana.js';   // the magic places: breathing, whispers, far calls, hell's drones, heaven's choirs, by the field's character
 import { MOMENTS, Moments } from './audio/moments.js';   // the UI and moment sounds: clicks, pages, toasts, level-ups, advancements, pledges, the title
 // Aetherplant (core/src/synth.rs) effects that beat a recording: play name -> SFX preset
@@ -62,6 +63,7 @@ export const BED_LIFT = 3.0;
 // the far field (audio/echoes.js): echoes off mountains, cliffs and walls plus a tail that suits the place. Every world
 // sound sends this much from its bus (footsteps by the ear only faintly); loud sounds add their own send by size (BIG)
 export const FAR_BUS = { sfx: 0.08, near: 0.025 };
+export const FAR_SEG = 1;          // s: the far impulse's piece per convolver (round 7: one short buffer set per idle task)
 export const DUCK_DB = 3;             // the bed bus dips this much while a foreground sound plays (80 ms in, 600 ms out)
 // make-up gain after the limiter (0.7 x 1.5 keeps the -1 dBFS ceiling under full scale with the glue's ~1-2 dB of reduction)
 const MAKEUP = 1.5;
@@ -162,10 +164,13 @@ export class Audio {
     step('far', () => {
       this.farIn = g(1); this.sfxFar = g(FAR_BUS.sfx); this.sfxBus.connect(this.sfxFar); this.sfxFar.connect(this.farIn);
       this.nearFar = g(FAR_BUS.near); this.nearBus.connect(this.nearFar); this.nearFar.connect(this.farIn);
-      this.fA = g(1); this.fB = g(0); this.farA = this.mk('convolver'); this.farB = this.mk('convolver');
-      for (const cv of [this.farA, this.farB]) { try { cv.normalize = false; } catch {} }
-      this.farIn.connect(this.fA); this.farIn.connect(this.fB); this.fA.connect(this.farA); this.fB.connect(this.farB);
-      this.farOut = g(1); this.farA.connect(this.farOut); this.farB.connect(this.farOut); this.farOut.connect(this.muffle);
+      // (round 7) each slot is the impulse cut in FAR_SEG pieces, piece k a convolver behind a k * FAR_SEG delay: the
+      // same sum, but a new place sets one short piece per idle task. One 3-7 s buffer set in one go was the 110 ms
+      // average (554 ms worst) 'idle.audio-farswap' task every ~3.4 s on Leif's M1 (v0.53.134); the setter's cost
+      // grows with the impulse's length (ops-1 Chrome: 7 s 76-165 ms, 1 s 9-17 ms)
+      this.fA = g(1); this.fB = g(0); this.farOut = g(1);
+      this.farSegs = [[], []]; this.farSeg(0, 0); this.farSeg(1, 0); this.farA = this.farSegs[0][0].conv; this.farB = this.farSegs[1][0].conv;
+      this.farIn.connect(this.fA); this.farIn.connect(this.fB); this.farOut.connect(this.muffle);
       this.farHits = new Array(FAR_RAYS.length).fill(null); this.farRay = 0; this.farKey = null; this.farSlot = false; this.farAt = -9;
     });
     if (!verbOk) { for (const k of ['verbSend', 'gA', 'gB', 'convA', 'convB', 'damp', 'predelay', 'wet', 'musicSend']) { try { this[k]?.disconnect?.(); } catch {} this[k] = null; } }   // all or nothing
@@ -205,7 +210,15 @@ export class Audio {
     const m = new WasmMixer(c);
     m.init().then((ok) => {
       this.mixerStarting = false;
-      if (!ok || this.ctx !== c) { this.mixerFailed = m.failed || 'off'; if (m.failed && !/no AudioWorklet/.test(m.failed)) console.warn('[audio] wasm mixer unavailable, node voices:', m.failed); return; }
+      if (!ok || this.ctx !== c) {
+        this.mixerFailed = m.failed || 'off'; this.mixerTries = (this.mixerTries || 0) + 1;
+        if (m.failed && !/no AudioWorklet/.test(m.failed)) console.warn('[audio] wasm mixer unavailable, node voices:', m.failed);
+        if (this.mixerTries === 1) { try { globalThis.window?.__ewErr?.('audio', 'wasm mixer: ' + this.mixerFailed); } catch {} }
+        // (round 7) a load that failed (a 404 or a cut connection mid-publish, a processor error) is tried twice more;
+        // a missing AudioWorklet (plain http) cannot change in this page. The node voices play meanwhile.
+        if (this.ctx === c && m.failed && !/no AudioWorklet|\?mixer|core wasm has no mixer/.test(m.failed) && this.mixerTries <= 2) setTimeout(() => { if (!this.mixer) this.startMixer(); }, this.mixerTries * 15000);
+        return;
+      }
       // outputs: world, near, ambience, ui, music, send A (the room convolvers straight), send B (the probed room)
       m.connect([this.sfxBus, this.nearBus || this.sfxBus, this.ambBus, this.uiBus, this.musicBus, this.gA ? [this.gA, this.gB] : null, this.verbSend]);
       this.mixer = m; this.mixBus = new Map([[this.sfxBus, 0], [this.nearBus, 1], [this.ambBus, 2], [this.uiBus, 3], [this.musicBus, 4]]);
@@ -828,12 +841,21 @@ export class Audio {
     const t = this.ctx.currentTime, key = farKey(echoes, tail);
     this.farOut.gain.setTargetAtTime(this.underWater ? 0.35 : 1, t, 0.2);
     if (key === this.farKey || t - this.farAt < 0.6) return;
+    // the slot that is silent now takes the new impulse (all its pieces), then the two cross over
+    const slotOf = () => (this.farSlot ? 0 : 1);
+    const cross = (ir) => {
+      const tt = this.ctx.currentTime, [on, off] = this.farSlot ? [this.fA, this.fB] : [this.fB, this.fA];
+      this.farSlot = !this.farSlot; this.farKey = key; this.farIR = ir;
+      try { on.gain.cancelScheduledValues(tt); } catch {}
+      on.gain.setTargetAtTime(1, tt + 0.03, 0.25); off.gain.setTargetAtTime(0.0001, tt + 0.03, 0.25);   // a smooth walk from one place into the next
+      off.gain.setValueAtTime(0, tt + 3);       // (round 7) then truly silent: its convolvers stop working once their tail is out
+    };
+    const clearFrom = (slot, k) => { const S = this.farSegs[slot]; for (let j = k; j < S.length; j++) if (S[j].has) { S[j].conv.buffer = null; S[j].has = false; } };
     const swap = (ready) => {
       if (!this.ctx) return;
-      const ir = ready || renderFar(this.ctx, echoes, tail), tt = this.ctx.currentTime;
-      const [conv, on, off] = this.farSlot ? [this.farA, this.fA, this.fB] : [this.farB, this.fB, this.fA];
-      conv.buffer = ir; this.farSlot = !this.farSlot; this.farKey = key; this.farIR = ir;
-      on.gain.setTargetAtTime(1, tt + 0.03, 0.25); off.gain.setTargetAtTime(0.0001, tt + 0.03, 0.25);   // a smooth walk from one place into the next
+      const ir = ready || renderFar(this.ctx, echoes, tail), slot = slotOf(), K = this.farPieces(ir);
+      for (let k = 0; k < K; k++) this.farPiece(slot, ir, k);
+      clearFrom(slot, K); cross(ir);
     };
     this.farAt = t; this.farKey = key;
     // built in idle time, ~3 ms a step (renderFarSteps), never in one piece on the tick; a newer place abandons it
@@ -843,12 +865,42 @@ export class Audio {
         if (tok !== this._farTok || !this.ctx) return;
         const t0 = performance.now();
         // (round 6) the convolver's buffer setter (its FFT partitions) is a task of its own: idle.audio-farswap
-        for (;;) { const r = it.next(); if (r.done) { game.idle(() => { if (tok === this._farTok) swap(r.value); }, 'audio-farswap'); return; } if (performance.now() - t0 > 3) break; }
+        // (round 7) and now one task per piece of the impulse (FAR_SEG s each), the crossover after the last
+        for (;;) {
+          const r = it.next();
+          if (r.done) {
+            const ir = r.value, slot = slotOf(), K = this.farPieces(ir); let k = 0;
+            const put = () => { if (tok !== this._farTok || !this.ctx) return; if (slot !== slotOf()) return; if (k < K) { this.farPiece(slot, ir, k++); game.idle(put, 'audio-farswap'); return; } clearFrom(slot, K); cross(ir); };
+            game.idle(put, 'audio-farswap'); return;
+          }
+          if (performance.now() - t0 > 3) break;
+        }
         game.idle(step, 'audio-far');
       };
       game.idle(step, 'audio-far');
     } else swap();
   }
+  // slot 0 (fA) or 1 (fB), piece k: [delay k * FAR_SEG ->] convolver -> farOut, made on first use
+  farSeg(slot, k) {
+    const S = this.farSegs[slot]; if (S[k]) return S[k];
+    const cv = this.mk('convolver'); try { cv.normalize = false; } catch {}
+    const inp = slot ? this.fB : this.fA; let dl = null;
+    if (k > 0) { dl = this.ctx.createDelay(FAR_SEG * k + 1); this.made++; dl.delayTime.value = Math.round(FAR_SEG * this.ctx.sampleRate) * k / this.ctx.sampleRate; inp.connect(dl); dl.connect(cv); } else inp.connect(cv);
+    cv.connect(this.farOut);
+    return (S[k] = { conv: cv, dl, has: false });
+  }
+  // piece k of the impulse ir into the slot (null past its end or where it is all zeros)
+  farPiece(slot, ir, k) {
+    const sr = this.ctx.sampleRate, N = Math.round(FAR_SEG * sr), o = k * N, n = ir.length, m = Math.min(N, n - o), sg = this.farSeg(slot, k);
+    let buf = null;
+    if (m > 0) {
+      const chs = Math.min(2, ir.numberOfChannels || 2), src = []; let any = false;
+      for (let c = 0; c < chs; c++) { const d = ir.getChannelData(c).subarray(o, o + m); src.push(d); if (!any) for (let i = 0; i < m; i++) if (d[i] !== 0) { any = true; break; } }
+      if (any) { buf = this.ctx.createBuffer(chs, m, sr); src.forEach((d, c) => buf.getChannelData(c).set(d)); }
+    }
+    if (buf || sg.has) { sg.conv.buffer = buf; sg.has = !!buf; }
+  }
+  farPieces(ir) { return Math.max(1, Math.ceil(ir.length / Math.round(FAR_SEG * this.ctx.sampleRate))); }
   // a blast pushes the world back for a moment (Leif: "make the creeper explosion louder"): the beds and the music dip
   // by k (0..1: how near and how big), the blast itself is not ducked; back over ~1.5 s
   slam(k, dur = 0.9) {
@@ -921,15 +973,15 @@ export class Audio {
     let synth = false; try { synth = hasWasmSynth(); } catch {}
     return { kind: 'audio', t: Date.now(), ver: game?.version, state: c?.state, sr: c?.sampleRate, time: +(c?.currentTime ?? 0).toFixed(1), paused: this.paused,
       master: +(this.master?.gain.value ?? 0).toFixed(2), amb: +(this.ambBus?.gain.value ?? 0).toFixed(2), sfx: +(this.sfxBus?.gain.value ?? 0).toFixed(2), music: +(this.musicBus?.gain.value ?? 0).toFixed(2),
-      beds, live: this.liveNodes?.() ?? null, mixer: this.mixer ? { ...this.mixer.report(), plays: this.mixN || 0 } : { ready: false, failed: this.mixerFailed || null }, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
+      beds, live: this.liveNodes?.() ?? null, mixer: this.mixer ? { ...this.mixer.report(), plays: this.mixN || 0 } : { ready: false, failed: this.mixerFailed || null, tries: this.mixerTries || 0, starting: !!this.mixerStarting }, peak: this.peak, drops: this.drops, made: this.made, ir: !!this.convA?.buffer, irKey: this.irKey, verb: +(this.verbSend?.gain.value ?? 0).toFixed(3),
       acoustic: this.acoustic && { decay: +(this.acoustic.decay ?? 0).toFixed(2), wet: +(this.acoustic.wet ?? 0).toFixed(2), enc: +(this.acoustic.enclosure ?? 0).toFixed(2), predelay: +(this.acoustic.predelay ?? 0).toFixed(3) },
       water: { cells: this.ambience.water?.map.cells.size ?? 0, queue: this.ambience.water?.map.queue.length ?? 0, src: (this.ambience.water?.src || []).map(q => `${q.kind}@${q.d | 0}`), ms: +(this.ambience.water?.stats.ms ?? 0).toFixed(2) },
-      prop: { traces: this.prop.traces, hits: this.prop.hits, cache: this.prop.cache.size, ms: +this.prop.lastMs.toFixed(2) }, ax: { ready: this.ax.ready, dead: this.ax.dead, ...this.ax.stats, ...this.ax.census() }, folk: { near: this.folk.n, crowd: this.folk.crowd.n, talk: this.folk.crowd.talk, hushed: this.folk.hushed },
+      prop: { traces: this.prop.traces, hits: this.prop.hits, cache: this.prop.cache.size, ms: +this.prop.lastMs.toFixed(2) }, ax: this.ax.report(), folk: { near: this.folk.n, crowd: this.folk.crowd.n, talk: this.folk.crowd.talk, hushed: this.folk.hushed },
       samples: { loaded: this.bank.loaded, failed: this.bank.fails, sets: Object.keys(this.bank.buf).length, cats: this.bank.cats, manifest: !!this.bank.man, err: this.bank.failed }, synth, mood: +this.caveMood.mood.toFixed(2), initErrors: this.initErrors.slice(0, 8),
       score: this.director?.state?.(), fear: +(this.horror?.fear ?? 0).toFixed(2), weather: { rain: !!this.ambience.wx?.active, surfaces: (this.ambience.wx?.mix || []).slice(0, 4).map(m => m.cls + ' ' + Math.round(m.share * 100) + '%'), drops: this.ambience.wx?.drops || 0, scanMs: +(this.ambience.wx?.lastMs || 0).toFixed(1) } };
   }
   sendReport(game) {
-    try { const s = JSON.stringify(this.report(game)); globalThis.fetch?.('/api/metrics', { method: 'POST', body: s, keepalive: true }).catch(() => {}); } catch {}
+    try { postMetrics(this.report(game)); } catch {}
   }
   watchdog() {
     try { this.tape?.tick(); } catch {}            // the tape's rare dropout (only at a high amount)

@@ -15,6 +15,8 @@ import { furnish } from './interior.js';
 import { siegeCampInto } from './sites.js';
 import { complex, connectDown, sallyPort } from './below.js';
 import { settleAround } from './settlement.js';
+import { keepInside, towerRooms } from './castle_rooms.js';
+import { fateFor } from './evil.js';
 import { gothicMats, cragRock, spire, pinnacle, roseWindow, flyers, crag, ramp, needleRock, pines } from './gothic.js';
 // a pointed-arch opening (as structgen/arcane.js archOpen): s across (0 the centre), q up from the sill, w half width, h jamb height
 const archOpen = (s, q, w, h) => { const as = Math.abs(s); return q < h ? as <= w : as <= w - (q - h + 1); };
@@ -36,6 +38,7 @@ function towerPinnacles(plan, t, py, M) {
 
 export function planCastle(site, T, seed) {
   const plan = new Plan(site, T), rng = new Rand(site.id, 7101, seed);
+  plan.rooms = []; plan.stairRuns = [];
   const biome = T.biome(site.x, site.z), group = biomeGroup(biome);
   // occupied: the host holds it whole (built held, in black stone with sable banners; evil.js fills it afterwards)
   if (site.state === 'occupied') site.dark = true;
@@ -47,6 +50,7 @@ export function planCastle(site, T, seed) {
   if (site.heraldry !== undefined) story.heraldry = site.heraldry;   // the banners of its town or its realm
   if (site.state === 'rebuilding') { story.rebuilding = true; story.severity *= 0.55; story.age = 'weathered'; }
   const dark = !!site.dark;   // the dark castle of a valley composition: black stone, sable banners, looming
+  const evilHeld = dark || site.state === 'occupied' || fateFor(site, story) === 'evil';   // the dark holds it: torture room, altar room, trap room
   if (dark) { story.heraldry = 3; if (story.living) { story.living = false; } }
   // gothic (gothic.js; Leif 2026-11-29 "sharp spire roofs and dark catholic vibe"): the castle crowns a sheer crag, needle
   // spires everywhere, pinnacles, flying buttresses, rose and lit pointed windows, slate and dark stone. Every dark castle,
@@ -62,7 +66,7 @@ export function planCastle(site, T, seed) {
   // size: small (one tight ward, a tall keep), medium (one curtain), large, huge (concentric, 150-300 across,
   // a keep 40-80 high). The slot or site may fix it; else drawn.
   const size = site.size || rng.wpick({ small: 3, medium: 4, large: 2, huge: 1.2 });
-  const SZ = { small: [9, 12, 8, 11, 0], medium: [14, 20, 12, 18, 0.25], large: [20, 30, 18, 26, 0.7], huge: [44, 66, 40, 60, 1] }[size];
+  const SZ = { small: [16, 18, 14, 16, 0], medium: [16, 22, 15, 19, 0.25], large: [20, 30, 18, 26, 0.7], huge: [44, 66, 40, 60, 1] }[size];
   const concentric = rng.chance(SZ[4]);
   const ix = rng.int(SZ[0], SZ[1]), iz = rng.int(SZ[2], SZ[3]);
   plan.size = size;
@@ -164,7 +168,9 @@ export function planCastle(site, T, seed) {
   const ward = (Wd, isOuter) => {
     const { x0, z0, x1, z1 } = Wd, yy = Wd.y, h = Wd.h;
     const rc = isOuter ? 3 : rng.int(3, 4), rm = isOuter ? 2 : rng.int(2, 3);
-    const gate = (gateDir === 0 || gateDir === 1) ? (cz + rng.int(-3, 3)) : (cx + rng.int(-3, 3));
+    // the gate stands where its flanking towers (3 + 2 radius + 1 out from it) clear the corner towers
+    const halfG = gateDir < 2 ? Math.min(z1 - cz, cz - z0) : Math.min(x1 - cx, cx - x0), limG = Math.max(0, halfG - 15);
+    const gate = (gateDir === 0 || gateDir === 1) ? (cz + Math.max(-limG, Math.min(limG, rng.int(-3, 3)))) : (cx + Math.max(-limG, Math.min(limG, rng.int(-3, 3))));
     const gateX = gateDir === 0 ? x1 : gateDir === 1 ? x0 : null, gateZ = gateDir === 2 ? z1 : gateDir === 3 ? z0 : null;
     // corner towers
     const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
@@ -218,7 +224,7 @@ export function planCastle(site, T, seed) {
       towers.push(T0);
       occ.add(box(t.x - t.r - 1, yy, t.z - t.r - 1, t.x + t.r + 1, yy + th + 12, t.z + t.r + 1), 'tower');
     }
-    for (const T0 of towers.slice(-pts.length)) { const tt = tower(plan, T0); plan.piece(box(T0.cx - T0.r, T0.y, T0.cz - T0.r, T0.cx + T0.r, T0.y + T0.h + 8, T0.cz + T0.r), 'tower'); if (gothic && T0.roof !== 'flat') towerPinnacles(plan, T0, tt.py, GM); if (gothic && T0.corner) turret(T0); }
+    for (const T0 of towers.slice(-pts.length)) { T0.stairs = false; const tt = tower(plan, T0); towerRooms(plan, T0, { evil: evilHeld, idx: towers.indexOf(T0) }); plan.piece(box(T0.cx - T0.r, T0.y, T0.cz - T0.r, T0.cx + T0.r, T0.y + T0.h + 8, T0.cz + T0.r), 'tower'); if (gothic && T0.roof !== 'flat') towerPinnacles(plan, T0, tt.py, GM); if (gothic && T0.corner) turret(T0); }
     // wall-walk stairs from the ward up to the walkway on two inner faces
     for (const [ax, az, bx, bz, out] of rng.shuffle(sides.slice()).slice(0, 2)) {
       if (out === gateDir) continue;
@@ -229,7 +235,8 @@ export function planCastle(site, T, seed) {
       const sb = box(alongX ? sx : sx - 1, yy, alongX ? sz - 1 : sz, alongX ? sx + h : sx + 1, yy + h, alongX ? sz + 1 : sz + h);
       if (!occ.test(sb)) continue;
       occ.add(sb, 'stair');
-      plan.op(sb.x0, yy, sb.z0, sb.x1, yy + h + 2, sb.z1, c => { for (let k = 0; k < h; k++) { const x = alongX ? sx + k : sx, z = alongX ? sz : sz + k; for (let q = yy + 1; q <= yy + k; q++) c.set(x, q, z, P.rough(x, q, z)); if (!D.on || D.keep(x, yy + k + 1, z, 1e9)) c.set(x, yy + k + 1, z, P.S.rstair + dir); c.set(x, yy + k + 2, z, 0); c.set(x, yy + k + 3, z, 0); } });
+      (plan.stairRuns ||= []).push({ kind: 'wall', y: yy, cells: Array.from({ length: h }, (_, k) => [alongX ? sx + k : sx, alongX ? sz : sz + k, yy + k + 1]), foot: null, landing: null });
+      plan.op(sb.x0, yy, sb.z0, sb.x1, yy + h + 4, sb.z1, c => { for (let k = 0; k < h; k++) { const x = alongX ? sx + k : sx, z = alongX ? sz : sz + k; for (let q = yy + 1; q <= yy + k; q++) c.set(x, q, z, P.rough(x, q, z)); if (!D.on || D.keep(x, yy + k + 1, z, 1e9)) c.set(x, yy + k + 1, z, P.S.rstair + dir); c.set(x, yy + k + 2, z, 0); c.set(x, yy + k + 3, z, 0); c.set(x, yy + k + 4, z, 0); } });
     }
     return { gate, gateX, gateZ };
   };
@@ -241,11 +248,11 @@ export function planCastle(site, T, seed) {
     const yy = Wd.y, h = Wd.h, axZ = gateDir < 2;      // wall runs along z when the gate faces x
     const [ox, oz] = DIRS[gateDir];
     const line = gateDir === 0 ? Wd.x1 : gateDir === 1 ? Wd.x0 : gateDir === 2 ? Wd.z1 : Wd.z0;
-    const gr = rng.int(2, 3), gshape = rng.pick(['round', 'round', 'square', towerShapeK]), depth = rng.int(5, 7), gh = h + 3;
+    const gr = Math.min(rng.int(2, 3), (gateDir < 2 ? Wd.z1 - cz : Wd.x1 - cx) < 16 ? 2 : 3), gshape = rng.pick(['round', 'round', 'square', towerShapeK]), depth = rng.int(5, 7), gh = h + 3;
     const P2 = (along, out) => axZ ? [line + ox * out, along] : [along, line + oz * out];
     // the gate block: passage 3 wide, guard room above, crenellated top
     const a0 = gate - 3, a1 = gate + 3, o0 = -depth, o1 = 1;
-    const [bx0, bz0] = P2(a0, Math.min(o0, o1) * (ox + oz)), [bx1, bz1] = P2(a1, Math.max(o0, o1) * (ox + oz));
+    const [bx0, bz0] = P2(a0, o0), [bx1, bz1] = P2(a1, o1);   // (P2 already follows the gate's direction: on a -x/-z gate the block used to be mirrored outward)
     const gb = box(bx0, yy, bz0, bx1, yy + gh + 2, bz1);
     occ.add(box(gb.x0 - 1, yy, gb.z0 - 1, gb.x1 + 1, gb.y1, gb.z1 + 1), 'gate');
     plan.piece(gb, 'gatehouse');
@@ -272,6 +279,7 @@ export function planCastle(site, T, seed) {
         c.set(x, q, z, b);
       }
     }));
+    if (outerMost) plan.gatePassage = [...P2(gate, 0), yy];   // the outer gate's passage floor (tests walk to it)
     // portcullis at the outer face: raised when held, down and broken in ruins
     const raised = living || rng.chance(0.4);
     {
@@ -286,7 +294,7 @@ export function planCastle(site, T, seed) {
       const [tx, tz] = P2(gate + s * (3 + gr), 0);
       const inDir = gateDir ^ 1;
       const T0 = { cx: tx, cz: tz, y: yy, h: gh + rng.int(2, 4) + (gothic ? rng.int(4, 9) : 0), r: gr, shape: gshape, roof: gshape === 'square' && towerRoof === 'cone' ? 'pyramid' : towerRoof, roofH: needle(gr + (machiAll ? 1 : 0)), found: gothic ? found : null, P, D, floorH: fl, machi: machiAll, door: [inDir], doorsAt: [[axZ ? (s < 0 ? 2 : 3) : (s < 0 ? 0 : 1), h]], stairs: true, banner: P.banner(!axZ), R: P.R, seed: P.seed + tx * 5 + tz, roofLoss: living ? 0 : (F.roofLoss || 0.3) * sev };
-      const tt = tower(plan, T0);
+      T0.stairs = false; T0.thick = 1; const tt = tower(plan, T0); towerRooms(plan, T0, { evil: evilHeld, idx: 40 + (s > 0 ? 1 : 0) });
       if (gothic && T0.roof !== 'flat') towerPinnacles(plan, T0, tt.py, GM);
       occ.add(box(tx - gr - 1, yy, tz - gr - 1, tx + gr + 1, yy + 40, tz + gr + 1), 'tower');
       plan.piece(box(tx - gr, yy, tz - gr, tx + gr, yy + T0.h + 8, tz + gr), 'tower');
@@ -323,17 +331,36 @@ export function planCastle(site, T, seed) {
     }
     // approach path from the gate outward following the land
     if (outerMost) {
-      const L = (moat ? moat.d + moat.w + 1 : 0) + rng.int(10, 18);
+      const L = (moat ? moat.d + moat.w + 1 : 0) + rng.int(10, 18), o0 = 2 + (moat ? moat.d + moat.w : 0);   // the lane descends from the bridge end (o0) to the land at L
       const [ax0, az0] = P2(gate - 1, 2 + (moat ? moat.d + moat.w : 0)), [ax1, az1] = P2(gate + 1, L);
+      occ.add(box(Math.min(ax0, ax1) - 3, yy - 8, Math.min(az0, az1) - 3, Math.max(ax0, ax1) + 3, yy + 12, Math.max(az0, az1) + 3), 'approach');   // keeps the settlement's stalls and houses off the way in
+      plan.gateStart = P2(gate, L);   // where a walker standing on the land outside meets the way in (test/castle-rooms.test.mjs)
       const ab = box(ax0, yy - 20, az0, ax1, yy + 6, az1);
       plan.op(ab.x0, ab.y0, ab.z0, ab.x1, ab.y1, ab.z1, c => c.cols(ab.x0, ab.z0, ab.x1, ab.z1, (x, z) => {
-        const out = ((axZ ? x : z) - line) * sgn, g = c.ground(x, z), t = Math.min(1, (out - 2) / Math.max(1, L - 2)), want = Math.round(yy + (g - yy) * t);
+        const out = ((axZ ? x : z) - line) * sgn, g = c.ground(x, z), t = Math.min(1, Math.max(0, out - o0) / Math.max(1, L - o0)), want = Math.round(yy + (g - yy) * t);
         for (let q = g + 1; q < want; q++) c.set(x, q, z, B.dirt);
         for (let q = want + 1; q <= Math.max(g, want) + 4; q++) c.set(x, q, z, 0);
         c.set(x, want, z, H(x, 2, z, P.seed) < 0.3 ? B.gravel : living ? B.cobblestone : (H(x, 3, z, P.seed) < 0.5 ? B.trodden_path : B.gravel));
       }), 0);
     }
   };
+  // the outer ward lies below the inner one: real steps climb from it to the inner gate (3 wide, three clear above every step)
+  if (W2 && y > y2) {
+    const [ox, oz] = DIRS[gateDir], axZ = gateDir < 2, sgn = ox + oz, line = gateDir === 0 ? W1.x1 : gateDir === 1 ? W1.x0 : gateDir === 2 ? W1.z1 : W1.z0;
+    const run = [], P2 = (along, out) => axZ ? [line + ox * out, along] : [along, line + oz * out], d = y - y2;
+    for (let o = 2; o <= d + 1; o++) run.push([o, y - (o - 1)]);
+    const x0r = Math.min(...[g1.gate - 1, g1.gate + 1].flatMap(a => [P2(a, 2)[0], P2(a, d + 2)[0]])), x1r = Math.max(...[g1.gate - 1, g1.gate + 1].flatMap(a => [P2(a, 2)[0], P2(a, d + 2)[0]]));
+    const z0r = Math.min(...[g1.gate - 1, g1.gate + 1].flatMap(a => [P2(a, 2)[1], P2(a, d + 2)[1]])), z1r = Math.max(...[g1.gate - 1, g1.gate + 1].flatMap(a => [P2(a, 2)[1], P2(a, d + 2)[1]]));
+    plan.op(x0r, y2 - 2, z0r, x1r, y + 4, z1r, c => {
+      for (const [o, hy] of run) for (let a = g1.gate - 1; a <= g1.gate + 1; a++) {
+        const [x, z] = P2(a, o), g = c.ground(x, z);
+        for (let q = Math.min(g, y2) ; q < hy; q++) c.set(x, q, z, P.rough(x, q, z));
+        c.set(x, hy, z, P.S.stair + (gateDir ^ 1)); for (let q = 1; q <= 4; q++) c.set(x, hy + q, z, 0);
+      }
+    });
+    (plan.stairRuns ||= []).push({ kind: 'ward_ramp', y, cells: run.map(([o, hy]) => [...P2(g1.gate, o), hy]), foot: null, landing: null });
+    void sgn;
+  }
   const gOut = W2 ? (gateDir < 2 ? cz : cx) + rng.int(-2, 2) : g1.gate;
   if (W2) gatehouse(W2, gOut, true);
   gatehouse(W1, g1.gate, !W2);
@@ -343,7 +370,7 @@ export function planCastle(site, T, seed) {
     const [gdx, gdz] = DIRS[gateDir], ex = gateDir < 2 ? (gateDir === 0 ? OUT.x1 : OUT.x0) + gdx * rampOff : null, ez = gateDir < 2 ? null : (gateDir === 2 ? OUT.z1 : OUT.z0) + gdz * rampOff;
     const gPlus = along === 'z' ? T.ground(ex, cz + far) : T.ground(cx + far, ez), gMinus = along === 'z' ? T.ground(ex, cz - far) : T.ground(cx - far, ez);
     const pts = ramp(plan, { x0: OUT.x0, z0: OUT.z0, x1: OUT.x1, z1: OUT.z1, y: OUT.y, off: rampOff, gateDir, gate: gOut, P, M: GM, living, T, turn: gPlus <= gMinus ? 1 : -1 });
-    plan.ramp = pts;
+    plan.ramp = pts; plan.gateStart = [pts[pts.length - 1][0], pts[pts.length - 1][1]];
     if (!site.approach && !dark) plan.approach = pts.filter((_, i) => i % 4 === 0).map(([x, z]) => [x, z]);
   }
   // ---- a winding approach up the mountain (slot path, or switchbacks down the steepest side) ----
@@ -366,14 +393,17 @@ export function planCastle(site, T, seed) {
   if (kRound) {
     tower(plan, { cx: kcx, cz: kcz, y, h: kf * kfh, r: kr, shape: 'round', roof: towerRoof === 'flat' ? 'flat' : 'cone', P, D, floorH: kfh, machi: true, door: [gateDir], stairs: true, banner: P.banner(true), R: P.R, windows: true, thick: 2, seed: P.seed + 3, roofLoss: living ? 0 : (F.roofLoss || 0.4) * sev, roofH: Math.round(kr * 1.4) });
     for (let f = 0; f < kf; f++) furnish(plan, P, rng.sub(60 + f), { x0: kcx - kr + 3, z0: kcz - 2, x1: kcx - 2, z1: kcz + 2, y: y + f * kfh, h: kfh - 1, doors: [[kcx - 1, kcz]] }, ['store', 'great_hall', 'throne', 'bedroom'][f] || 'library', story);
-  } else keep(plan, { cx: kcx, cz: kcz, hx: kx, hz: kz, y, nf: kf, fh: kfh, P, D, story, rng: rng.sub(70), doorDir: gateDir, roofK: towerRoof, group, gothic });
+  } else {
+    const kL = Math.max(4, (kx >= kz ? kx : kz) - 1);
+    keep(plan, { cx: kcx, cz: kcz, hx: kx, hz: kz, y, nf: kf, fh: kfh, P, D, story, rng: rng.sub(70), doorDir: gateDir, roofK: towerRoof, group, gothic, ladder: kx >= kz ? [kcx + kL, kcz] : [kcx, kcz + kL], evil: evilHeld });
+  }
   // gothic: the great spire over the keep, flying buttresses down its long sides, a rose window high on the gate face
   if (gothic && !kRound) {
     const tip = y + { small: 48, medium: 58, large: 66, huge: 76 }[size] + rng.int(0, 10), sh = Math.max(12, tip - (kTop + 1) - 22);
     const brokenSp = !living && !dark && sev > 0.5 ? rng.range(0.3, 0.8) : 0;
     spire(plan, { cx: kcx, cz: kcz, y: kTop + 1, h: sh, r: 2, P, M: GM, banner: living || dark ? P.banner(true) : 0, seed: P.seed + 401, roofH: 20, footing: false, broken: brokenSp });
     occ.add(box(kcx - 3, kTop, kcz - 3, kcx + 3, kTop + sh + 20, kcz + 3), 'spire');
-    flyers(plan, { x0: kcx - kx, z0: kcz - kz, x1: kcx + kx, z1: kcz + kz, y, top: kTop, P, M: GM, alongX: kx >= kz, off: 4, every: rng.pick([4, 5]), found });
+    flyers(plan, { x0: kcx - kx, z0: kcz - kz, x1: kcx + kx, z1: kcz + kz, y, top: kTop, P, M: GM, alongX: kx >= kz, off: 4, every: rng.pick([4, 5]), found, skip: (x, z) => towers.some(t0 => Math.hypot(t0.cx - x, t0.cz - z) < t0.r + 4) });
     const [gx2, gz2] = DIRS[gateDir], rx = gx2 ? kcx + gx2 * (kx + 1) : kcx, rz = gz2 ? kcz + gz2 * (kz + 1) : kcz;
     if ((gx2 ? kz : kx) >= 4) roseWindow(plan, gx2 ? kcx + gx2 * kx : rx, kTop - 3, gz2 ? kcz + gz2 * kz : rz, gz2 !== 0, 2, P, living || dark);
   }
@@ -416,6 +446,7 @@ export function planCastle(site, T, seed) {
     s.jetty = false;
     if (s.floors === 1) s.rooms = [s.rooms[0]];
     house(plan, s);
+    (plan.rooms ||= []).push({ role, kind: 'bailey', floor: 0, box: { x0: sl.bb.x0, y0: sl.y + 1, z0: sl.bb.z0, x1: sl.bb.x1, y1: sl.y + 4, z1: sl.bb.z1 }, furn: -1, spot: null, evil: evilHeld });
   }
   // ---- courtyard: well, paths, plague graves, overgrowth ----
   const wellX = (kcx + cx) >> 1 + 0, wellZ = (kcz + cz) >> 1;
@@ -599,66 +630,21 @@ export function keep(plan, k) {
       sb.push([ax, az, y + s, ddx ? (sdir > 0 ? 2 : 3) : (sdir > 0 ? 0 : 1)]);
     }
     void along;
+    (plan.stairRuns ||= []).push({ kind: 'keep_ext', y, cells: sb.map(([x, z, q]) => [x, z, q]), foot: null, landing: [door1.x + ddx, door1.z + ddz, y + n + 1] });
     const lx = ddx ? door1.x + ddx : door1.x, lz = ddz ? door1.z + ddz : door1.z;
     plan.op(Math.min(...sb.map(s => s[0]), lx) - 1, y, Math.min(...sb.map(s => s[1]), lz) - 1, Math.max(...sb.map(s => s[0]), lx) + 1, y + n + 3, Math.max(...sb.map(s => s[1]), lz) + 1, c => {
-      for (const [x, z, q, d] of sb) { for (let yy = y + 1; yy < q; yy++) c.set(x, yy, z, P.rough(x, yy, z)); c.set(x, q, z, P.S.stair + d); c.set(x, q + 1, z, 0); c.set(x, q + 2, z, 0); }
+      { const [a0, a1] = [sb[0], sb[1] || sb[0]], fx = a0[0] - (a1[0] - a0[0]), fz = a0[1] - (a1[1] - a0[1]); for (let q = 1; q <= 3; q++) c.set(fx, y + q, fz, 0); }   // the foot: the buttress base slab must not stand in front of the first step
+      for (const [x, z, q, d] of sb) { for (let yy = y + 1; yy < q; yy++) c.set(x, yy, z, P.rough(x, yy, z)); c.set(x, q, z, P.S.stair + d); c.set(x, q + 1, z, 0); c.set(x, q + 2, z, 0); c.set(x, q + 3, z, 0); }
       for (let yy = y + 1; yy < y + n; yy++) c.set(lx, yy, lz, P.rough(lx, yy, lz));
       c.set(lx, y + n, lz, P.trim(lx, y + n, lz)); c.set(lx, y + n + 1, lz, 0); c.set(lx, y + n + 2, lz, 0);
-      if (living) { c.set(lx + (ddx ? 0 : -1), y + n + 1, lz + (ddz ? 0 : -1), P.W.fence); c.set(lx + (ddx ? 0 : -1), y + n + 2, lz + (ddz ? 0 : -1), P.lantern); }
+      // the rail and its lantern stand on the landing's far side: the steps arrive on the near side (a lantern there blocked the way up)
+      if (living) { c.set(lx + (ddx ? 0 : sdir), y + n + 1, lz + (ddz ? 0 : sdir), P.W.fence); c.set(lx + (ddx ? 0 : sdir), y + n + 2, lz + (ddz ? 0 : sdir), P.lantern); }
     });
   }
-  // internal stair flights between floors (alternating ends)
-  for (let f = 0; f < nf; f++) {
-    const fy = y + f * fh, alongX = hx >= hz, dir = (f & 1) ? 1 : 0;
-    const sx0 = alongX ? (dir === 0 ? x0 + 2 : x1 - 2) : x1 - 1, sz0 = alongX ? z1 - 1 : (dir === 0 ? z0 + 2 : z1 - 2);
-    plan.op(Math.min(sx0, sx0 + (alongX ? (dir ? -fh : fh) : 0)), fy, Math.min(sz0, sz0 + (alongX ? 0 : (dir ? -fh : fh))), Math.max(sx0, sx0 + (alongX ? (dir ? -fh : fh) : 0)), fy + fh + 2, Math.max(sz0, sz0 + (alongX ? 0 : (dir ? -fh : fh))), c => {
-      for (let s = 0; s < fh; s++) {
-        const x = alongX ? sx0 + (dir ? -s : s) : sx0, z = alongX ? sz0 : sz0 + (dir ? -s : s);
-        const st = (alongX ? (dir ? 1 : 0) : (dir ? 3 : 2));
-        if (!D.on || D.keep(x, fy + s + 1, z, 1e9) || sev < 0.6) c.set(x, fy + s + 1, z, P.S.stair + st);
-        for (let q = fy + s + 2; q <= fy + fh + (s > fh - 3 ? 2 : 0); q++) if (q === fy + fh || q > fy + s + 1) { if (q >= fy + fh && s < fh - 3) continue; c.set(x, q, z, 0); }
-        if (s >= fh - 3) c.set(x, fy + fh, z, 0);
-      }
-    });
-  }
-  // fireplace and flue through every floor above the hall
-  if (flue) {
-    const [fx, fz] = DIRS[fireSide];
-    const hall = y + fh;   // great hall on the first floor
-    plan.op(flue.x - 1, y, flue.z - 1, flue.x + 1, top + 4, flue.z + 1, c => {
-      const px = fx ? 0 : 1, pz = fz ? 0 : 1;
-      for (let q = hall + 1; q <= top + 3; q++) for (const o of [-1, 0, 1]) {
-        const x = flue.x + px * o, z = flue.z + pz * o;
-        if (q > top && o !== 0) continue;
-        let b = P.trim(x, q, z);
-        if (q <= hall + 2 && o === 0) b = q === hall + 1 ? B.campfire ?? B.torch : 0;
-        if (q === hall + 3 && o === 0) b = P.S.slab === B.stone_slab ? P.trim(x, q, z) : P.trim(x, q, z);
-        if (q > hall + fh - 1 && q < top && o !== 0) b = P.stone(x, q, z);
-        if (!D.keep(x, q, z, top + 3, y)) b = 0;
-        c.set(x, q, z, b);
-      }
-    });
-  }
-  // rooms per floor
-  const types = [['store', 'armoury'], ['great_hall'], [rng.pick(['throne', 'throne', 'chapel'])], [rng.pick(['library', 'bedroom']), 'bedroom']];
-  for (let f = 0; f < nf; f++) {
-    const fy = y + f * fh, t = types[Math.min(f, 3)];
-    const doors = [[door1.x - ddx, door1.z - ddz]];
-    const alongX = hx >= hz;
-    doors.push(alongX ? [(f & 1) ? x1 - 2 : x0 + 2, z1 - 1] : [x1 - 1, (f & 1) ? z1 - 2 : z0 + 2]);
-    if (f > 0) doors.push(alongX ? [((f - 1) & 1) ? x1 - 2 - fh : x0 + 2 + fh, z1 - 1] : [x1 - 1, ((f - 1) & 1) ? z1 - 2 - fh : z0 + 2 + fh]);
-    if (flue) doors.push([flue.x, flue.z]);
-    if (t.length > 1) {
-      const mid = alongX ? cx : cz;
-      plan.op(alongX ? mid : x0 + 1, fy + 1, alongX ? z0 + 1 : mid, alongX ? mid : x1 - 1, fy + fh - 1, alongX ? z1 - 1 : mid, c => c.box(alongX ? mid : x0 + 1, fy + 1, alongX ? z0 + 1 : mid, alongX ? mid : x1 - 1, fy + fh - 1, alongX ? z1 - 1 : mid, (x, q, z) => ((alongX ? z : x) === (alongX ? cz : cx) && q <= fy + 2) || (alongX ? z === z1 - 1 : x === x1 - 1) ? 0 : D.keep(x, q, z, top, y) ? P.stone(x, q, z) : 0));
-      furnish(plan, P, rng.sub(f * 2), { x0: x0 + 1, z0: z0 + 1, x1: alongX ? mid - 1 : x1 - 1, z1: alongX ? z1 - 1 : mid - 1, y: fy, h: fh - 1, doors, axisX: alongX }, t[0], story);
-      furnish(plan, P, rng.sub(f * 2 + 1), { x0: alongX ? mid + 1 : x0 + 1, z0: alongX ? z0 + 1 : mid + 1, x1: x1 - 1, z1: z1 - 1, y: fy, h: fh - 1, doors, axisX: alongX }, t[1], story);
-    } else furnish(plan, P, rng.sub(f * 2), { x0: x0 + 1, z0: z0 + 1, x1: x1 - 1, z1: z1 - 1, y: fy, h: fh - 1, doors, axisX: alongX }, t[0], story);
-    // banners on the inner walls of the hall
-    if (f === 1) plan.op(x0 + 1, fy + 2, z0 + 1, x1 - 1, fy + 4, z1 - 1, c => {
-      for (let x = x0 + 2; x <= x1 - 2; x += bEvery) for (const z of [z0 + 1, z1 - 1]) if (living || H(x, fy, z, P.seed) < 0.5) { c.soft(x, fy + 3, z, P.banner(true)); c.soft(x, fy + 4, z, P.banner(true)); }
-    });
-  }
+  // the inside (castle_rooms.js): a stair hall with a dog-leg stair and a landing on every storey, real rooms by need on each floor,
+  // furnished for their purpose (great hall with hearth and long tables, throne room, kitchen, armoury, library, chapel, treasury,
+  // lord's chambers; torture room, altar room and a trap room where the dark holds it)
+  keepInside(plan, { x0, x1, z0, z1, y, nf, fh, top, P, D, story, doorDir: k.doorDir, door1, ladder: k.ladder, evil: k.evil });
   // top: machicolated parapet, bartizans on the corners, hip roof inside
   plan.op(x0 - 1, top - 1, z0 - 1, x1 + 1, top + 2, z1 + 1, c => c.cols(x0 - 1, z0 - 1, x1 + 1, z1 + 1, (x, z) => {
     const e = x === x0 - 1 || x === x1 + 1 || z === z0 - 1 || z === z1 + 1;

@@ -106,7 +106,6 @@ test('round trip through emberwild-serve: /api/shot, /api/shots, the image, /sho
 });
 
 // ---- the repro dump (Leif 2026-11-29: "Do they allow the builders to recreate the entire situation? Dump as much as possible")
-import zlib from 'zlib';
 import { rleEncode, rleDecode, gzipText, DUMP_V } from '../src/shots.js';
 import { buildSpec, restorePart, summarize, parseDump, loadReport } from '../tools/replay-report.mjs';
 
@@ -158,7 +157,7 @@ test('repro dump: everything a builder needs, gzip under 3 MB, through emberwild
   for (let i = 0; i < 260; i++) s.lines.push({ t: i, k: i % 50 ? 'log' : 'warn', m: 'line ' + i }); s.lines.splice(0, s.lines.length - 200);
   for (let i = 0; i < 5000; i++) s.afterRender();   // frame intervals
   const p = s.grab('report', null, true); s.afterRender(); const x = await p;
-  const d = x.dump; assert.equal(d.v, DUMP_V);
+  const d = await x.dump; assert.equal(d.v, DUMP_V);
   assert.equal(d.world.seed, 'hello 42'); assert.equal(d.world.name, 'Leifs World'); assert.equal(d.build.genVersion, 14); assert.equal(d.build.ver, 'vtest'); assert.equal(d.build.settingsV, 9);
   assert.equal(d.weather.state, 'rain'); assert.equal(d.weather.clock.clock.rainT, 300); assert.equal(d.world.time, 6000);
   assert.deepEqual(d.player.pos, [1.234567, 70.5, -4.5], 'exact position'); assert.equal(d.player.held.id, 'stone_axe'); assert.equal(d.player.saved.inv[3].n, 30); assert.deepEqual(d.player.fx, { speed: [1, 300] });
@@ -223,4 +222,21 @@ test('restore puts the reported blocks, edits, pose, time, inventory and mobs ba
   assert.equal(out.edits, 1, 'only the edit outside the snapshot cube (section 3,4,-2) is set from the edit list');
   assert.deepEqual([h.player.pos.x, h.player.pos.y, h.player.pos.z], [1.234567, 70.5, -4.5]); assert.equal(h.player.yaw, 0.5); assert.equal(h.time, 6000);
   assert.equal(h.player.inv[3].id, 'torch'); assert.equal(h.player.sel, 2); assert.equal(out.mobs, 1); assert.equal(h.entities.list.filter((e) => e.type === 'cow').length, 1);
+});
+
+// non-blocking report: the sliced builders give the same bytes as the one-shot ones, and really yield
+import { runSliced, stringifyParts, gzipParts } from '../src/shots.js';
+import zlib from 'zlib';
+test('sliced dump: same blocks, same JSON text, gzip of parts, yields between slices', async () => {
+  const w = { getRaw: (x, y, z) => (y < 0 ? -1 : (x * 7 + z * 3 + (y >> 2)) % 5), dim: 0, cols: new Map() };
+  const g = { world: w, player: { pos: { x: 3.5, y: 10, z: -2 } }, settings: {}, systems: [], meta: {}, perf: { spikes: { recent: [] } } };
+  const s = new Shots(g, { watchErrors: false });
+  const b1 = s.blocks(8), st = {}, b2 = await runSliced(s.blocksGen(8), { sliceMs: 0, stats: st });
+  assert.deepEqual(b2, b1); assert.deepEqual(rleDecode(b1.rle, 16 ** 3).length, 4096); assert.ok(st.slices > 8, 'one slice per x slab at sliceMs 0');
+  const d = await s.dumpAsync(); assert.equal(typeof d.ms, 'object'); assert.ok('blocks' in d.ms && 'sections' in d.ms && d.ms.cpu >= 0);
+  const obj = { a: 1, b: undefined, c: { x: [1, 'é\n'] }, d: null }, sp = await runSliced(stringifyParts(obj), { sliceMs: 0 });
+  assert.equal(sp.parts.join(''), JSON.stringify(obj)); assert.equal(sp.len, JSON.stringify(obj).length);
+  const z = await gzipParts(sp.parts); assert.equal(z.enc, 'gzip'); assert.equal(zlib.gunzipSync(z.bytes).toString(), JSON.stringify(obj));
+  const pk = await s.packDump(Promise.resolve(d), { reason: 'report' }); assert.ok(pk.meta.ms.json >= 0 && pk.meta.ms.gzip >= 0); assert.ok(pk.bytes.length > 0);
+  assert.ok(pk.meta.dumpBytes === pk.bytes.length && Object.keys(pk.meta)[0] === 'dumpBytes');
 });

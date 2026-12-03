@@ -134,3 +134,14 @@ test('recipe book: relic recipes are secret until a relic teaches them', () => {
   assert.equal(unlocked(e, seen, new Set()), false);
   assert.equal(unlocked(e, seen, new Set([B.eclipse_lens])), true);
 });
+
+test('/relic: lists the claimable places by distance, marks the claimed; claim takes the stone under the cursor', async () => {
+  const { relicCommand } = await import('../src/systems/parity/claims.js');
+  const g = fakeGame(), p = g.player;
+  g.gen.st = { near: () => [SITE, { kind: 'black_spire', x: 900, z: 200 }, { kind: 'village', x: 120, z: 200 }] };
+  assert.equal(relicCommand(g, 'list'), 'candle_ossuary 2, black_spire 799');
+  g.target = () => ({ hit: { x: 101, y: 64, z: 201, id: B.lore_tablet } });
+  assert.match(relicCommand(g, 'claim'), /candle_ossuary \(holy\) \+70 XP, taught pilgrim_ash/);
+  assert.equal(relicCommand(g, 'claim'), 'already claimed');
+  assert.equal(relicCommand(g, 'list'), 'candle_ossuary 2 (claimed), black_spire 799');
+});

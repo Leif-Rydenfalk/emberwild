@@ -26,7 +26,7 @@ const clamp = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 export function tickNeeds(n, ctx, dt = 1) {
   const a = ctx.act || 'idle';
   n.food = clamp(n.food + DRIFT.food[0] * dt);
-  n.rest = clamp(n.rest + (a === 'sleep' ? DRIFT.rest[1] : DRIFT.rest[0]) * dt);
+  n.rest = clamp(n.rest + (a === 'sleep' ? DRIFT.rest[1] : a === 'rest' ? DRIFT.rest[1] / 3 : DRIFT.rest[0]) * dt);   // a seat by the fire restores a third as fast as a bed
   n.safety = ctx.threat > 0 ? clamp(Math.min(n.safety, 1 - ctx.threat)) : clamp(n.safety + DRIFT.safety[0] * dt);
   n.comfort = clamp(n.comfort + ((ctx.place ?? 0.5) - n.comfort) * Math.min(1, dt / 1200));
   n.work = clamp(n.work + (WORKISH.has(a) ? DRIFT.work[1] : DRIFT.work[0]) * dt);
@@ -50,7 +50,7 @@ export const isGuard = v => !!(v && !v.baby && (v.guard || v.prof === 'weaponsmi
 //   build (an active build job with materials), buildNeeds ('wood' | 'stone' | null), fields (cells to tend),
 //   trees, rocks (reachable), dark (unlit spots near houses), torches (can make), damaged (blocks to repair),
 //   pot (a cooking pot), raw (raw crops in stock), full (carried load 0..1), carry (holds what a build lacks),
-//   others (folk near)
+//   others (folk near), seats (chairs, stools and fires in the settlement), hurt (below 70% health)
 export function scoreActions(v, c) {
   const n = v.n || freshNeeds(v.seed), phase = folkPhase(c.time ?? 6000), night = phase === 'sleep';
   const lean = LEAN[v.prof || 'none'] || {}, L = k => lean[k] || 1;
@@ -62,6 +62,8 @@ export function scoreActions(v, c) {
   S.sleep = night ? 4 + tired * 3 : tired > 0.85 ? 3 + tired : 0;
   S.shelter = night && !c.inside ? 4.5 : (c.threat > 0 && !isGuard(v) ? 3 : 0);
   S.eat = (c.food > 0 ? 1 : 0.15) * hungry * hungry * 9;
+  // a rest at home: evenings and when tired or hurt, on a chair or stool, else warming at the fire (villagers/rest.js); needs a seat or a fire to exist
+  if (!night && c.seats > 0) S.rest = Math.max(phase === 'wander' ? 3.2 + tired : 0, phase === 'gather' ? 1.2 + tired * 3 : 0, tired > 0.55 ? 1.5 + tired * 2.5 : 0, c.hurt ? 3 : 0);
   if (night || v.baby || v.simple) {          // children and the simple folk never do chores
     S.socialize = night ? 0 : 1 + lonely * 2;
     S.wander = 0.6;

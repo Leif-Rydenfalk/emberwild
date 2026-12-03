@@ -130,6 +130,23 @@ export class SiteScan {
     catch { this.wait.delete(id); return false; }
     return true;
   }
+  // (round 7) the generator's one-off lists (structures.js starters / waystone / sanctums: about 0.5 s together, cold)
+  // made in the worker and set here before structureAtSoft first needs them; while they are on their way, findSoft
+  // answers 'not known yet' (st.listsPending). A dead worker answers null: they are made here then, as before
+  lists(game) {
+    const st = game.gen?.st; if (!st || st.listsAsked || !this.start()) return false;
+    if (st._st && st._wv !== null && st._sanct) { st.listsAsked = true; return false; }
+    const id = this.seq++; st.listsAsked = true; st.listsPending = true;
+    this.wait.set(id, (list, entries, rec) => {
+      st.listsPending = false;
+      if (!rec || game.gen?.st !== st) return;
+      if (!st._st) st._st = rec.st; if (st._wv === null) st._wv = rec.wv; if (!st._sanct) st._sanct = rec.sanct;
+    });
+    const meta = game.meta?.imported;
+    try { this.w.postMessage({ id, lists: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null }); }
+    catch { this.wait.delete(id); st.listsPending = false; return false; }
+    return true;
+  }
   // a whitelisted generator query (sitesworker.js call) answered in the worker: done(result | null); false without a worker
   call(game, name, args, done) {
     if (!this.start()) return false;
@@ -148,7 +165,9 @@ export class SiteScan {
     if (this.nodesBusy || !this.start() || !game.gen) return false;
     const id = this.seq++, gen = game.gen; this.nodesBusy = true;
     if (!warmNodes) import('./plan3d/index.js').then((m) => { warmNodes = m.warmNodes; }).catch(() => {});
-    this.wait.set(id, (list, entries, rec) => { this.nodesBusy = false; if (rec && game.gen === gen && warmNodes) this.stats.nodes = (this.stats.nodes || 0) + warmNodes(gen, rec); });
+    // (round 7) an answer that comes before plan3d's module is in waits for it (it used to be dropped: a cold boot spot)
+    const put = (rec) => { if (rec && game.gen === gen && warmNodes) this.stats.nodes = (this.stats.nodes || 0) + warmNodes(gen, rec); };
+    this.wait.set(id, (list, entries, rec) => { this.nodesBusy = false; if (!rec) return; if (warmNodes) put(rec); else import('./plan3d/index.js').then((m) => { warmNodes = m.warmNodes; put(rec); }).catch(() => {}); });
     const meta = game.meta?.imported;
     try { this.w.postMessage({ id, nodes: true, seed: game.seed, imported: meta ? { cols: meta.cols, edges: meta.edges || [], coarse: meta.coarse || null } : null, x, y, z, r, ry }); }
     catch { this.wait.delete(id); this.nodesBusy = false; return false; }
@@ -196,12 +215,24 @@ export class SiteScan {
 }
 // one for the game (far calls, callers, empires share the worker)
 export const sites = new SiteScan();
+// (round 7) a spot the worker has not warmed yet waits for it; it is planned on this thread only when the worker is dead,
+// after `base` ms while the worker is idle (its answer was lost), or after 90 s while it still has work out (it is slow,
+// not lost: Leif's M1 at boot, where the 8 s fallback planned the towns below here: villagers.under 268-409 ms, the
+// underworld 441 ms, in his v0.53.134 sessions). Each plan made here is counted in the census (scan.cold*)
+export function coldExpired(t0, base = 8000) {
+  if (sites.dead || typeof window === 'undefined') return true;
+  return performance.now() - t0 > (sites.wait.size ? 90000 : base);
+}
+export function noteCold(kind, ms) { const S = sites.stats; S.cold = (S.cold || 0) + 1; if (!(ms <= (S.coldMax || 0))) { S.coldMax = +ms.toFixed(1); S.coldKind = kind; } }
 // the warm-up as a system: the overworld round the place you will be in ~3 s, again after every WARM_MOVE blocks
 let warmAt = null, nodesAt = null;
 export const siteWarm = system({
   name: 'sitewarm',
   tick(g) {
-    if (g.gen?.st && typeof window !== 'undefined') { const st = g.gen.st; st.softOk = !!sites.w && !sites.dead; if (!st.onCold) st.onCold = (x, z) => sites.warm(g, x, z, 24, true); }   // structureAtSoft waits for this worker's warm-up (round 5)
+    if (g.gen?.st && typeof window !== 'undefined') { const st = g.gen.st; st.softOk = !!sites.w && !sites.dead; if (!st.onCold) st.onCold = (x, z) => sites.warm(g, x, z, 24, true);   // structureAtSoft waits for this worker's warm-up (round 5)
+      if (!st.listsAsked && st.softOk) sites.lists(g);
+      if (!st.coldWait) st.coldWait = () => (sites.wait.size ? 90000 : 30000);       // (round 7) longer while the worker still has work out
+      if (st.softHard) { const S = sites.stats; S.softHard = st.softHard; S.softHardMax = st.softHardMax; S.softMisses = st.softMisses; } }
     const p = g.player?.pos; if (!p || (g.world?.dim | 0) !== 0 || (g.ticks | 0) % 10 !== 0 || typeof window === 'undefined') return;
     const v = g.player.vel || { x: 0, z: 0 }, x = p.x + (v.x || 0) * 60, z = p.z + (v.z || 0) * 60;   // vel is blocks per tick
     if (!(nodesAt && nodesAt.g === g && Math.hypot(x - nodesAt.x, z - nodesAt.z) < WARM_MOVE && Math.abs(p.y - nodesAt.y) < 32) && sites.nodes(g, x, p.y, z)) nodesAt = { g, x, z, y: p.y };   // (round 4)

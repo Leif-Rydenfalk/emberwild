@@ -258,11 +258,19 @@ function openCache() {
     } catch { cacheOn = false; res(null); }
   });
 }
+// Time-boxed (round 14): a read the database never answers (Leif's M1, v0.53.134: LOD worker 0 `busy` in one site step for
+// 209 s with 209 tiles queued, the chunk workers' cache reads 3-7 s each) used to keep the worker's step pending for good;
+// after CACHE_WAIT the step goes on without the cache (a late answer is ignored)
+const CACHE_WAIT = 2500;
 function cacheGet(store, key) {
-  return openCache().then(d => new Promise((res) => {
-    if (!d) return res(undefined);
-    try { const rq = d.transaction(store, 'readonly').objectStore(store).get(key); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(undefined); } catch { res(undefined); }
-  }));
+  return new Promise((res) => {
+    let done = false; const end = (v) => { if (!done) { done = true; res(v); } };
+    setTimeout(() => end(undefined), CACHE_WAIT);
+    openCache().then(d => {
+      if (!d) return end(undefined);
+      try { const rq = d.transaction(store, 'readonly').objectStore(store).get(key); rq.onsuccess = () => end(rq.result); rq.onerror = () => end(undefined); } catch { end(undefined); }
+    }, () => end(undefined));
+  });
 }
 // synchronous put (the value is cloned now): for values whose buffers are transferred right after; skipped while the
 // database is not open yet
@@ -562,6 +570,9 @@ if (IS_WORKER) {
   // far sites, the plan's structures. While chunk streaming is busy the block-heavy far sites get fewer turns, never none.
   const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact, runTrees];
   const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite, runTrees];
+  // pause.near (lod.js, round 14): the ground round the player is missing; only terrain tiles run, the ring, the sites, the
+  // structures and the tree sprites wait (at most ~10 s), so the chunk workers have the cores
+  const ROT_NEAR = [runExact];
   // the evil field's generator terms (magic/polarity.js evilAt: the site there, blighted / war land) for cells i0 .. i0 + n
   // of an N x N grid of C-block cells from (x0, z0): a first query in a new region plans it (0.5-1.8 s 'sky' long tasks
   // on the main thread in the QA flights, round 9). Here in 8 ms slices, and only while no preview waits (the far view
@@ -593,7 +604,7 @@ if (IS_WORKER) {
     post({ t: 'evil', epoch: J.m.epoch, id: J.m.id, i0, n, x0, z0, E: J.E, Hh: J.Hh }, [J.E.buffer, J.Hh.buffer]);
   };
   let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
-  const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
+  const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : '') + (pause.near ? 'N' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
     surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
     site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, mhit: meshHits, at: Math.round(performance.now()) }; };
   // before a long synchronous piece of work: tell the main thread what it is (at most twice a second), so a worker stuck
@@ -607,7 +618,7 @@ if (IS_WORKER) {
     try { did = await runTile(true); } catch { did = false; }
     if (did) return next();
     if (pause.all) { try { did = await runExact(); } catch { did = false; } if (did) return next(); busy = false; return; }   // not playing yet: terrain only
-    const rot = pause.struct ? ROT_BUSY : ROT_CALM;
+    const rot = pause.near ? ROT_NEAR : pause.struct ? ROT_BUSY : ROT_CALM;
     for (let n = 0; n < rot.length; n++) {
       const run = rot[turn++ % rot.length];
       phase = run === runSurf ? 'surf' : run === runExact ? 'exact' : run === runSite ? 'site' : run === runStruct ? 'struct' : 'trees'; beat(phase);
@@ -654,7 +665,7 @@ if (IS_WORKER) {
     else if (m.t === 'sites') { if (m.epoch === epoch) { siteWant = m.want; kick(); } }
     else if (m.t === 'sitedrop') { if (m.epoch === epoch) for (const k of m.keys) sent.delete(k); }
     else if (m.t === 'surf') { if (m.epoch === epoch) { surfJobs = curSurf ? m.jobs.filter(j => !(j.key === curSurf.job.key && j.f === curSurf.job.f)) : m.jobs; for (const j of surfJobs) j.epoch = epoch; kick(); } }
-    else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct }; kick(); }
+    else if (m.t === 'pause') { pause = { all: !!m.all, struct: !!m.struct, near: !!m.near }; kick(); }
     else if (m.t === 'queue') { if (m.epoch === epoch) { queue = cur ? m.jobs.filter(j => !(j.struct && j.key === cur.job.key)) : m.jobs; kick(); } }
   };
 }

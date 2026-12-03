@@ -258,6 +258,20 @@ export function barkKit(style, base, o = {}) {
       const k = Math.max(0, Math.min(6, t)), k0 = Math.floor(k), f = k - k0;
       put(i, f < 0.5 || k0 === 6 ? TN[k0] : TN[k0 + 1]);
     }
+    // natural colour drift (2026-12-01, Leif "bad texture ... unnatural without any variation", reports 173819 / 173844 /
+    // 173857): a soft warm/cool hue wander and a value wander across the tile, different on every variant, so a trunk
+    // is never one flat colour repeated block after block (pale barks get only the value part)
+    if (o.drift !== 0) {
+      const HN = torusNoise(r, 2), VN = torusNoise(r, 4), dr = o.drift ?? 1, pale = (TN[3][0] + TN[3][1] + TN[3][2]) / 3 > 150;
+      const shift = (r() - 0.5) * 0.08;   // the variant's own small offset
+      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+        const i = at(x, y) * 4, w = (HN(x, y) - 0.5) * 0.34 * dr + shift, v = 1 + (VN(x, y) - 0.5) * 0.2 * dr;
+        const hw = pale ? 0 : w;
+        img[i] = Math.max(0, Math.min(255, img[i] * v * (1 + hw * 0.5)));
+        img[i + 1] = Math.max(0, Math.min(255, img[i + 1] * v * (1 + hw * 0.12)));
+        img[i + 2] = Math.max(0, Math.min(255, img[i + 2] * v * (1 - hw * 0.4)));
+      }
+    }
     if (lichen > 0) {
       const L = torusNoise(r, 4), M = torusNoise(r, 8), thr = 1 - 0.22 * lichen, lc = o.lichenCol || [124, 134, 112];
       for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {

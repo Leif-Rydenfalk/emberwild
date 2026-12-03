@@ -240,16 +240,20 @@ export class WaterScape {
     const amb = this.amb, A = amb.A, L = A.L || { x: e.x, y: e.y + 1.6, z: e.z };
     const off = e.dim !== 0 || e.under || !game.gen?.col;
     const want = new Map();
+    // (round 7) the parts into ctx.budget (audio.water.*): a 180 ms audio.amb.beds.water pass (debian, v0.53.134) had no name
+    const BG = game.budget; let tq = performance.now(), tOcc = 0, tProp = 0;
+    const lap = (k) => { const n = performance.now(); BG?.rec('audio.water.' + k, n - tq, true); tq = n; };
     if (!off) {
-      const lists = { ...this.map.lists(), falls: this.map.falls };
-      this.src = sources(L, lists, { wind: game.wind?.strength ?? 0.6, rain: e.rain, thunder: e.thunder });
+      const lists = { ...this.map.lists(), falls: this.map.falls }; lap('lists');
+      this.src = sources(L, lists, { wind: game.wind?.strength ?? 0.6, rain: e.rain, thunder: e.thunder }); lap('sources');
       const inside = clamp(e.reach ?? 1, 0.15, 1), cave = 1 - (e.cave || 0) * 0.92, wet = clamp(e.rain || 0);
       let sum = 0; const rows = [];
       for (const s of this.src) {
         const d = Math.hypot(s.x - L.x, s.y - L.y, s.z - L.z);
         let g = gainOf(s.kind, d, s.size) * inside * cave, lp = lpOf(s.kind, d, wet);
-        const oc = this.occlusion(s, L); g *= oc.gain; lp = Math.min(lp, oc.lp);
+        const t1 = performance.now(), oc = this.occlusion(s, L), t2 = performance.now(); tOcc += t2 - t1; g *= oc.gain; lp = Math.min(lp, oc.lp);
         if (d < 48 && A.prop?.at) { const pr = A.prop.at({ x: s.x, y: s.y, z: s.z }, d); if (pr) { g *= pr.gain; lp = Math.min(lp, pr.lp); } }
+        tProp += performance.now() - t2;
         if (!(e.reach ?? 1)) lp = Math.min(lp, 900);
         rows.push({ s, g, lp, d }); sum += g * g;
       }
@@ -262,8 +266,10 @@ export class WaterScape {
         if (K.body && r.d > 60) want.set('water:' + r.s.id + ':body', { level: g * 0.5 * clamp((r.d - 60) / 140), o: { buf: this.body(A, r.s.kind), pos, f: Math.min(r.lp, 700), raw: true } });
       }
       this.stats.n = rows.length; this.stats.sum = tot * k;
+      BG?.rec('audio.water.occ', tOcc, true); BG?.rec('audio.water.prop', tProp, true); tq = performance.now();
     }
     for (const [key, w] of want) amb.bed(key, w.level, w.o);
+    lap('apply');
     for (const key of this.live) if (!want.has(key)) amb.bed(key, 0, {});
     this.live = new Set(want.keys());
     for (const k in amb.beds) if (k.startsWith('water:') && !this.live.has(k)) { const b = amb.beds[k]; if (b.target <= 0.0004 && A.now() - b.zeroAt > 5) amb.dropBed(k); }

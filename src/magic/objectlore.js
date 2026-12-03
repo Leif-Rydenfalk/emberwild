@@ -41,6 +41,29 @@ const LINES = {
   statue: (s, o) => [`It shows ${STATUE_WHO[o?.sub] || STATUE_WHO.saint}.`, `${makerName(s)} carved it. The plinth says so, twice.`, 'Pilgrims rubbed its hand bright; the rest is grey.'],
   well: (s, o) => [o?.sub === 'fountain' ? 'The water comes from somewhere it should not, and it is always cold.' : `Dug in the ${pick(s, 8, AGES.slice(1, 7))}. They say it never ran dry, even in the Long Dusk.`, 'Coins glint at the bottom, green with age.', `${makerName(s)} drowned here, or was saved here; the stories do not agree.`],
 };
+// Coming back (Leif 2026-12-01: "I dont like the 'the marginds are full of small drwarings of hands it doesnt have
+// anything new to show you today' popup no error message like popups ... we need this to feel mysterious and cool and
+// worth exploring for"): a used object never says "nothing more". A second use shows another of its own lines (the
+// next page, another face of the stone) in the same lore style, plus, while it rests for the day, one quiet in-world
+// sign of why and of where more is found. Seeded and pure (tests).
+const AGAIN = {
+  altar: ['The stone is still warm from your hands. It listens again after a night.', 'The wick is out. Older altars stand deeper in the hills.'],
+  hunger_altar: ['It has eaten. It will be hungry again by night.', 'The channels are dry now. They will not stay dry.'],
+  grave: ['The earth is settled. Come back when the night has passed.', 'Other names lie in older yards, further out.'],
+  bell: ['The bronze still hums from the last ringing.', 'Somewhere far off, another bell answers, faintly.'],
+  book: ['The next leaf is stuck to this one; it will part by morning.', 'The rest was torn out. Other shelves may keep it.', 'Some words only come back after dark.'],
+  statue: ['The stone is still warm where you touched it.', 'Its eyes seem to look past you, toward the old roads.'],
+  well: ['The water has not settled since you came.', 'Far below, something moves, and then is still.'],
+};
+// the few objects whose power is spent (RITES.DEAD): a story beat in the object's own terms, not a refusal
+const NONE = { altar: 'The stone is only stone now. Whatever lived in it has gone elsewhere.', grave: 'Whoever lies here sleeps too deep to stir.', bell: 'The note dies at once, as if the air swallowed it.', book: 'The ink has faded past reading; only the shape of the words is left.', statue: 'The stone is cold all through. Whoever it was is forgotten even by the stone.', well: 'The water is only water. Its old name has worn away.' };
+export function againOf(kind, s, o = null, blockName = '', n = 1, resting = true) {
+  const k = /hunger/.test(blockName) ? 'hunger_altar' : kind;
+  const pool = (LINES[k] || LINES.altar)(s, o), i0 = Math.floor(roll(s, 9) * pool.length);
+  const line = pool[(i0 + 1 + Math.abs(n | 0) % Math.max(1, pool.length - 1)) % pool.length];
+  const signs = AGAIN[k] || AGAIN.altar;
+  return { line, sign: resting ? signs[Math.floor(roll(s, 14 + (Math.abs(n | 0) % 7)) * signs.length) % signs.length] : null };
+}
 // the rite: what using it means, given the held stack
 export function riteOf(kind, held) {
   const d = held ? ITEMS[held.id] : null;
@@ -53,7 +76,7 @@ export function answer(kind, rite, s, place = {}, o = null, blockName = '') {
   const evil = (place.evil || 0) >= RITES.EVIL || /hunger/.test(blockName) || !!o?.evil, holy = !evil && (place.holy || 0) >= RITES.HOLY;
   const pool = (LINES[/hunger/.test(blockName) ? 'hunger_altar' : kind] || LINES.altar)(s, o);
   const line = pool[Math.floor(roll(s, 9) * pool.length)];
-  if (roll(s, 10) < RITES.DEAD) return { line, fx: [], none: 'It is only stone. Nothing answers.' };
+  if (roll(s, 10) < RITES.DEAD) return { line, fx: [], none: NONE[kind] || NONE.altar };
   const lv = roll(s, 11) < RITES.STRONG ? 2 : 1, k = 0.75 + 0.5 * roll(s, 12), t = n => Math.round(n * k);
   const out = { line, fx: [], xp: 0, dread: 0, take: false };
   switch (rite) {
@@ -96,7 +119,7 @@ export function useObject(game, p, hit) {
   let place = { evil: 0, holy: 0 }; try { place = SERVICES.power?.evilAt?.(game, ax, ay, az) || place; } catch { /* no field */ }
   const A = answer(kind, rite, s, place, o, name);
   const busy = mayRite(p, key, kind, now);
-  if (busy) return { kind, rite, line: A.line, msg: busy === 'object' ? 'It has nothing more for you today.' : null, done: false };
+  if (busy) { const G = againOf(kind, s, o, name, Math.floor(now / 200), busy === 'object'); return { kind, rite, line: G.line, msg: G.sign, again: true, done: false }; }   // never "nothing more": another line, in the same lore style
   remember(p, key, kind, now);
   if (A.none) return { kind, rite, line: A.line, msg: A.none, done: true };
   if (A.take && held && p.mode !== 'creative') { held.n--; if (held.n <= 0) p.inv[p.sel] = null; }
@@ -113,7 +136,7 @@ HOOKS.click.push((game, what) => {
   const hit = game.target?.()?.hit; if (!hit) return undefined;
   const r = useObject(game, p, hit); if (!r) return undefined;
   const say = [r.line, r.msg].filter(Boolean).join(' ');
-  if (say) game.ui?.toast?.(say, 'lore');
+  if (say) game.ui?.toast?.(say, r.again ? 'lore again' : 'lore');   // the lore style (style.css .toast.lore), never the system box
   if (r.done) { try { game.audio?.play?.(r.kind === 'bell' ? 'bell' : 'chime'); } catch { /* no audio */ } game.ui?.refresh?.(); }
   if (SCREEN.has(r.kind) && BLOCKS[hit.id ?? game.world.get(hit.x, hit.y, hit.z)]?.ui) return undefined;   // its own screen follows
   game.swing = 6;

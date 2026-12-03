@@ -89,6 +89,9 @@ export function patterLoop(ctx, cls, density, variants, sec = 3) {
 //  leaves the hiss through foliage
 //  whistle a narrow opening in strong wind
 //  draught a faint distant draught near a cave mouth, nothing deep inside (caves get drips, rumble and air tone instead)
+// the rain in front of the wind (Leif 2026-12-01, 180147: "rain is overpowered by wind"): at full rain the wind beds
+// (air, howl) drop by duck (the leaf hiss by 30 %), every rain patter bed and the roof rise by up
+export const RAIN_FRONT = { duck: 0.5, up: 1.45 };
 export function windModel({ strength = 0.6, storm = false, exposed = true, open = 1, above = 0, peaks = false, shelter = 0, leaves = 0, cave = 0, reach = 1, narrow = false, deep = 0, depth = 0 }) {
   const st = clamp(strength, 0, 1.5), gale = clamp((st - 0.55) / 0.6), inCave = cave > 0.3;
   const high = peaks || above > 25;
@@ -211,9 +214,11 @@ export class WeatherScape {
     this.windNow = W;
     const at = (d) => PT ? { x: e.x + PT.dx * Math.min(d, PT.dist + 1), y: e.y + 1.6 + PT.dy * 2, z: e.z + PT.dz * Math.min(d, PT.dist + 1) } : null;
     const put = (k, lv, o) => { amb.bed('wind:' + k, lv, lv > 0 ? o : {}); if (lv > 0) keep.add('wind:' + k); };
-    put('air', 0.028 * W.air * gust, { buf: W.air > 0 ? this.wind('air') : null, nofilt: true, rate: 0.9 + 0.2 * clamp(windStr), keep: W.air > 0 });   // kept through lulls and indoors: a step outside only moves its gain
-    put('howl', 0.04 * W.howl * (0.5 + 0.5 * gust), { buf: W.howl > 0 ? this.wind('howl') : null, nofilt: true, rate: 0.85 + 0.3 * clamp(windStr), pos: narrow && !e.exposed ? at(6) : null });
-    put('leaves', 0.035 * W.leaves * gust, { buf: W.leaves > 0 ? this.wind('leaves') : null, pos: s?.leafPos || null, nofilt: true });
+    // the rain takes the front: the wind beds step back as it rains (Leif 2026-12-01, 180147), the rain beds step up
+    const rainDuck = 1 - RAIN_FRONT.duck * clamp(rain), rainUp = RAIN_FRONT.up;
+    put('air', 0.028 * W.air * gust * rainDuck, { buf: W.air > 0 ? this.wind('air') : null, nofilt: true, rate: 0.9 + 0.2 * clamp(windStr), keep: W.air > 0 });   // kept through lulls and indoors: a step outside only moves its gain
+    put('howl', 0.04 * W.howl * (0.5 + 0.5 * gust) * rainDuck, { buf: W.howl > 0 ? this.wind('howl') : null, nofilt: true, rate: 0.85 + 0.3 * clamp(windStr), pos: narrow && !e.exposed ? at(6) : null });
+    put('leaves', 0.035 * W.leaves * gust * (1 - 0.3 * clamp(rain)), { buf: W.leaves > 0 ? this.wind('leaves') : null, pos: s?.leafPos || null, nofilt: true });
     put('whistle', 0.03 * W.whistle * gust, { buf: W.whistle > 0 ? this.wind('whistle') : null, pos: at(6), nofilt: true });
     put('draught', 0.014 * W.draught * (0.6 + 0.4 * gust), { buf: W.draught > 0 ? this.wind('air') : null, pos: PT?.reach > 0.05 ? at(12) : null, nofilt: true, rate: 0.7 });
     if (this.active) {
@@ -222,7 +227,7 @@ export class WeatherScape {
       // drumming on the roof overhead in its own material (a plank roof drums, stone only hisses): first, it is the closest
       if (this.roof && (e.cave || 0) < 0.3) {
         const C = CLASS[this.roof.cls] || CLASS.stone, roofK = clamp(1 - (e.roof ?? 99) / 5) * (1 - reach * 0.5);
-        const level = C.level * rain * roofK * (this.roof.cls === 'stone' || this.roof.cls === 'soil' ? 0.35 : 1.1);
+        const level = C.level * rain * roofK * (this.roof.cls === 'stone' || this.roof.cls === 'soil' ? 0.35 : 1.1) * rainUp;
         amb.bed('rain:roof', level, { buf: this.loop(this.roof.cls, Math.min(4, lvl + 1)), pos: { x: e.x, y: this.roof.y, z: e.z }, nofilt: true, keep: false }); keep.add('rain:roof');
       }
       // the strongest three classes with any area; the level of each follows its share, the rain and the openings
@@ -232,7 +237,7 @@ export class WeatherScape {
         const C = CLASS[m.cls]; if (!C) continue;
         const kind = 'rain:' + m.cls, pos = { x: m.x, y: m.y, z: m.z };
         const open = e.exposed ? 1 : Math.max(0.15, reach);
-        const level = C.level * rain * Math.sqrt(m.share) * open * (0.5 + 0.5 * open) * (1 - (e.cave || 0) * 0.9);   // indoors: quieter and duller through the openings
+        const level = C.level * rain * Math.sqrt(m.share) * open * (0.5 + 0.5 * open) * (1 - (e.cave || 0) * 0.9) * rainUp;   // indoors: quieter and duller through the openings
         amb.bed(kind, level, { buf: this.loop(m.cls, lvl), pos, nofilt: true, keep: false }); keep.add(kind); made++;
       }
     }
@@ -242,7 +247,7 @@ export class WeatherScape {
   tick(game, dt) {
     const amb = this.amb, A = amb.A, e = amb.env; if (!this.active || !A.ctx) return;
     const rain = e.rain || 0, near = this.samples.filter(s => Math.hypot(s.x - e.x, s.z - e.z) < 5);
-    if (!near.length || R() > rain * dt * 6 * (e.exposed ? 1 : Math.max(0.1, e.reach || 0))) return;
+    if (!near.length || R() > rain * dt * 10 * (e.exposed ? 1 : Math.max(0.1, e.reach || 0))) return;   // close drops: more of them (rain's own detail, 180147)
     if (A.total() > 52) return;
     const s = near[(R() * near.length) | 0], vs = this.variantsSoft(s.cls); if (!vs) return;      // the drop grains, one built a tick (2 ms each), not five at once
     const v = A.voice(0, { x: s.x + range(-0.4, 0.4), y: s.y, z: s.z + range(-0.4, 0.4) }, 10, 0.08 * (CLASS[s.cls]?.g || 0.8), 'amb'); if (!v) return;

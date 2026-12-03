@@ -32,6 +32,7 @@ UI_SCREENS.pile = (game, be, x, y, z) => game.ui?.pileScreen?.(be, x, y, z);
 // is drawn per contents by ui.js (a leaning pile of spines); here only the item and a plain fallback picture
 import { registerItem as I } from '../blocks.js';
 addPainter('item_book_stack', (img, r) => {
+  img.fill(0);   // item icons start clear (the tile starts white: it showed as a white square in the slot)
   const spines = [[122, 42, 36], [42, 74, 122], [74, 106, 42], [106, 58, 122], [138, 106, 36]];
   for (let k = 0; k < 5; k++) { const c = spines[k], y0 = 12 - k * 2; for (let y = y0; y < y0 + 2; y++) for (let x = 2 + (k & 1); x < 14 - (k & 1); x++) { const i = (y * 16 + x) * 4, f = 0.85 + r() * 0.2; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; } }
 });
@@ -41,6 +42,7 @@ I(32401, 'book_stack', { icon: 'item_book_stack', maxStack: 1, bundle: true, boo
 // that gather into a folio (32402); a book crafted from them keeps them inside (ui.js craftOnce). 32403-32407.
 import { BY_NAME as BN } from '../blocks.js';
 const sheet = (ink, mark) => (img, r) => {
+  img.fill(0);
   for (let y = 3; y < 14; y++) for (let x = 3; x < 13; x++) { const i = (y * 16 + x) * 4, f = 0.9 + r() * 0.1; img[i] = 236 * f; img[i + 1] = 226 * f; img[i + 2] = 196 * f; img[i + 3] = 255; }
   for (const [x, y] of mark) { const i = (y * 16 + x) * 4; img[i] = ink[0]; img[i + 1] = ink[1]; img[i + 2] = ink[2]; }
 };
@@ -54,6 +56,7 @@ const PAPERS = [
 ];
 PAPERS.forEach(([n, ink, mark, display], i) => { addPainter('item_' + n, sheet(ink, mark)); I(32403 + i, n, { icon: 'item_' + n, maxStack: 64, paper: true, display }); });
 addPainter('item_folio', (img, r) => {
+  img.fill(0);
   for (let y = 3; y < 14; y++) for (let x = 2; x < 14; x++) { const i = (y * 16 + x) * 4, edge = y === 3 || y === 13 || x === 2 || x === 13, f = 0.9 + r() * 0.1; img[i] = (edge ? 90 : 150) * f; img[i + 1] = (edge ? 60 : 110) * f; img[i + 2] = (edge ? 36 : 70) * f; img[i + 3] = 255; }
   for (let x = 4; x < 12; x++) { const i = (8 * 16 + x) * 4; img[i] = 236; img[i + 1] = 226; img[i + 2] = 196; }
 });
@@ -74,12 +77,14 @@ HOOKS.recipes.push(({ shapeless }) => {
 // food containers (Leif: "food should be able to be grouped together too ... like books"): a basket holds food (64,
 // the soonest to spoil on top, eaten first from the hand), a provision crate holds baskets (64). 32408-32409.
 const weave = (light, dark) => (img, r) => {
+  img.fill(0);
   for (let y = 6; y < 15; y++) { const w = 4 + Math.round((y - 6) * 0.15); for (let x = 2 + (y > 12 ? 1 : 0); x < 14 - (y > 12 ? 1 : 0); x++) { const i = (y * 16 + x) * 4, c = (x + y) % 3 === 0 ? dark : light, f = 0.9 + r() * 0.15; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; void w; } }
   for (let x = 4; x < 12; x++) { const i = (3 * 16 + x) * 4; img[i] = dark[0]; img[i + 1] = dark[1]; img[i + 2] = dark[2]; img[i + 3] = 255; }
   for (let y = 3; y < 6; y++) for (const x of [4, 11]) { const i = (y * 16 + x) * 4; img[i] = dark[0]; img[i + 1] = dark[1]; img[i + 2] = dark[2]; img[i + 3] = 255; }
 };
 addPainter('item_basket', weave([196, 150, 84], [120, 84, 40]));
 addPainter('item_provision_crate', (img, r) => {
+  img.fill(0);
   for (let y = 4; y < 15; y++) for (let x = 2; x < 14; x++) { const i = (y * 16 + x) * 4, edge = y === 4 || y === 14 || x === 2 || x === 13 || y === 9, f = 0.88 + r() * 0.15, c = edge ? [96, 64, 32] : [168, 120, 70]; img[i] = c[0] * f; img[i + 1] = c[1] * f; img[i + 2] = c[2] * f; img[i + 3] = 255; }
 });
 I(32408, 'basket', { icon: 'item_basket', maxStack: 1, bundle: true, basket: true, display: 'Basket' });
@@ -109,6 +114,7 @@ const FAMILY_BOXES = [
   [32420, 'map_case', 'maps', 64, 'tube', [96, 70, 50], 'Map Case'],
 ];
 const shapePaint = (look, c) => (img, r) => {
+  img.fill(0);
   const put = (x, y, k = 1) => { if (x < 0 || y < 0 || x > 15 || y > 15) return; const i = (y * 16 + x) * 4, f = (0.88 + r() * 0.15) * k; img[i] = Math.min(255, c[0] * f); img[i + 1] = Math.min(255, c[1] * f); img[i + 2] = Math.min(255, c[2] * f); img[i + 3] = 255; };
   if (look === 'tube') { for (let y = 2; y < 15; y++) for (let x = 5; x < 11; x++) put(x, y, x === 5 || x === 10 ? 0.7 : 1); for (let x = 4; x < 12; x++) put(x, 2, 0.6); }
   else if (look === 'cone') { for (let y = 6; y < 15; y++) { const w = Math.max(1, Math.round((15 - y) * 0.6)); for (let x = 8 - w; x <= 7 + w; x++) put(x, y, x === 8 - w ? 0.75 : 1); } }

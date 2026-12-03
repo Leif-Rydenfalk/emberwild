@@ -31,7 +31,7 @@ export function familyOf(id) {
   else if (!d.isBlock && /^bone$|_scrap$|^scrap|rotten_flesh|^shard_of|^fragment/.test(n)) f = 'scraps';  // a scrap sack
   else if (!d.isBlock && (d.food || d.kitchenFood) && !d.elixir && d.potion === undefined) f = 'food';   // baskets (Leif: "food grouped together like books")
   else if (!d.isBlock && (d.paper || /^(paper|scroll|note|letter|sketch|map_fragment|faded_letter|parchment|page)$/.test(n))) f = 'papers';   // gather into folios
-  else if (!d.isBlock && (d.bookKind || d.book || /^tome_/.test(n) || /(^|_)(book|tome|codex|grimoire|manual|almanac)$/.test(n))) f = 'books';   // every kind of book: book stacks only
+  else if (!d.isBlock && !d.bookStack && !d.folio && (d.bookKind || d.book || /^tome_/.test(n) || /(^|_)(book|tome|codex|grimoire|manual|almanac|bestiary)(_of_|$)/.test(n))) f = 'books';   // every kind of book: book stacks only (Leif 2026-11-30: "book of works and all books should be able to be put in book stacks": book_of_works, law_book ...)
   else if (/seed|sapling|propagule/.test(n)) f = 'seeds';
   else if (/mushroom|fungus/.test(n)) f = 'mushrooms';
   else if (d.flower || /flower|tulip|rose|poppy|daisy|orchid|allium|lily|petal|blossom|bluet|cornflower|dandelion/.test(n)) f = 'flowers';

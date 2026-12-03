@@ -4,6 +4,9 @@
 // valuable to grow your kingdom." and "it's very efficiently calculated with averages and available resources when you
 // leave, so you can have basically as many bases as you wish").
 //
+//   yours     only chests that were placed after the world was made (world.modified: you, or your folk's stores)
+//             count; a generated chest of a structure near a base (loot you opened, junk you left in it) is never
+//             measured, never caught up and never refilled (Leif 2026-12-01: "these are just chests I've looted").
 //   measure   near a base (loaded), every ESTATE.every ticks: the items in the chests within ESTATE.R of it (any
 //             design: hopper lines, water streams, villagers' stores, a kitchen) against the last count, less what
 //             your own inventory gave or took in between (putting your mined stone away is not production; a hopper
@@ -16,6 +19,7 @@
 // Cost: one pass over the block entities near a base every ~half game hour (idle time), a few small maps; nothing per
 // frame. State per player in standing's bucket (B.estates), plain JSON.
 import { ITEMS, BLOCKS } from '../blocks.js';
+import { editedAt } from '../villagers/claims.js';
 
 export const ESTATE = { R: 40, away: 192, every: 600, maxH: 72, keep: 16, ema: 0.35, minRate: 0.05, hourTicks: 1000 };
 // what feeds people (food points per item): classic foods by their hunger value, crops a little
@@ -77,6 +81,7 @@ function chestsNear(g, b) {
     const m = RE.exec(k); if (!m) continue;
     const x = +m[1], y = +m[2], z = +m[3];
     if (Math.abs(x - b.x) > ESTATE.R || Math.abs(z - b.z) > ESTATE.R || Math.abs(y - b.y) > 48) continue;
+    if (editedAt(g.world, x, y, z) === false) continue;   // a generated chest (loot you found) is not your storage (Leif 2026-12-01)
     out.push([k, items]);
   }
   return out;

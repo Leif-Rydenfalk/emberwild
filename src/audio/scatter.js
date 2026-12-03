@@ -77,7 +77,7 @@ export class Scatter {
     // ---- rain: drops on puddles and water, on the roof overhead and on leaves; only what reaches you
     if (rain > 0.1 && (reach > 0.04 || (e.roof ?? 99) < 6) && bank) {
       const k = rain * dt;
-      if (R() < 4 * k * reach && bank.has('water_splash')) {         // puddle and pond plinks all around
+      if (R() < 6 * k * reach && bank.has('water_splash')) {         // puddle and pond plinks all around
         const a = R() * 6.2832, d = range(2, 14), v = this.voice({ x: e.x + Math.cos(a) * d, y: e.y, z: e.z + Math.sin(a) * d }, 24, 0.035);
         if (v) { bank.layers(v, [['water_splash', range(2.2, 3.4), 0.5]], { lp: 6500 }); A.done(v); }
       }
@@ -85,7 +85,7 @@ export class Scatter {
         const v = this.voice({ x: e.x + range(-2, 2), y: e.y + 2.8, z: e.z + range(-2, 2) }, 12, 0.05);
         if (v) { bank.layers(v, [['step_gravel', range(2.4, 3.4), 0.4]], { lp: 3500 }); A.done(v); }
       }
-      if (R() < 2.5 * k && (amb.src?.[8]?.w > 0.1 || /forest|jungle|taiga/.test(e.biome || '')) && bank.has('step_leaves')) {
+      if (R() < 4 * k && (amb.src?.[8]?.w > 0.1 || /forest|jungle|taiga/.test(e.biome || '')) && bank.has('step_leaves')) {
         const a = R() * 6.2832, d = range(2, 10), v = this.voice({ x: e.x + Math.cos(a) * d, y: e.y + range(2, 6), z: e.z + Math.sin(a) * d }, 20, 0.04);
         if (v) { bank.layers(v, [['step_leaves', range(1.6, 2.4), 0.45]], { lp: 5000 * (0.4 + reach * 0.6) }); A.done(v); }
       }

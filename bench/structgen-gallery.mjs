@@ -3,7 +3,7 @@
 //   node bench/structgen-gallery.mjs                         all types, wealth 0.2 / 0.5 / 0.85, a city
 //   node bench/structgen-gallery.mjs --types smithy,inn --wealth 0,0.25,0.5,0.75,1 --cls town --group north
 //   node bench/structgen-gallery.mjs --tune stoneAt=0.4,0.6,0.8 --types townhouse   (sweeps a TUNE knob)
-//   options: --out DIR (default bench/out), --S pixels per block (3), --seed N, --ruined, --name FILE
+//   options: --door D (3 default; 2 faces the camera), --out DIR (default bench/out), --S pixels per block (3), --seed N, --ruined, --name FILE
 import fs from 'node:fs';
 import '../src/gameplay_blocks.js';
 import { render } from './structgen-iso.mjs';
@@ -41,7 +41,7 @@ for (const t of types) {
     const ps = plotSize(p, cls), front = ps.front, deep = ps.deep;
     const bw = p.gableFront ? p.d : p.w, bd = p.gableFront ? p.w : p.d, x0 = -(front >> 1), z0 = 0;
     const bx0 = x0 + ((front - bw) >> 1);
-    const plot = { x0, z0, x1: x0 + front - 1, z1: z0 + deep - 1, b: [bx0, z0, bx0 + bw - 1, z0 + bd - 1], door: 3, index: 0 };
+    const plot = { x0, z0, x1: x0 + front - 1, z1: z0 + deep - 1, b: [bx0, z0, bx0 + bw - 1, z0 + bd - 1], door: +arg('door', 3), index: 0 };   // --door 2 faces the viewer
     buildType(plan, plot, p, { P, biome: BIOME, story, rng: rng.sub(3), seed: P.seed, surf: surfaceFor(group), y: 100, T });
     const sink = new VoxelSink(T), bb = plan.bb;
     for (let cx = Math.floor(bb.x0 / 16); cx <= Math.floor(bb.x1 / 16); cx++) for (let cz = Math.floor(bb.z0 / 16); cz <= Math.floor(bb.z1 / 16); cz++) plan.emit(sink, cx * 16, bb.y0, cz * 16, cx * 16 + 15, bb.y1, cz * 16 + 15);

@@ -91,7 +91,7 @@ export const PLAN = [
   { key: 'anchors', n: 5, blocks: b => ANCHOR.map((box, i) => [b + i, 'decor_anchor_' + i, { tex: 'decor_clear', shape: 'boxes', boxes: [box], solid: false, opaque: false, filter: 0, hardness: 0, sound: 'wood', drop: 0, hidden: true, recipe: false, anchor: i }]) },
   { key: 'decor_blocks', n: 4, blocks: b => [
     [b, 'flower_pot', { tex: 'flower_pot', shape: 'boxes', boxes: [[5, 0, 5, 11, 6, 11]], hardness: 0, sound: 'stone', pot: true }],
-    [b + 1, 'candle', { tex: 'candle', shape: 'boxes', boxes: [[7, 0, 7, 9, 6, 9]], solid: false, hardness: 0.1, sound: 'wool', light: 7 }],
+    [b + 1, 'candle', { tex: 'candle', icon: 'candle_icon', icon2d: true, shape: 'boxes', boxes: [[7, 0, 7, 9, 6, 9]], solid: false, hardness: 0.1, sound: 'wool', light: 7 }],
     [b + 2, 'jukebox', { tex: { top: 'jukebox_top', side: 'jukebox_side' }, hardness: 2, tool: 'axe', sound: 'wood', jukebox: true }],
     [b + 3, 'hive', { tex: { top: 'hive_top', side: 'hive_side', front: 'hive_front' }, hardness: 0.6, tool: 'axe', sound: 'wood', hive: true }]] },
   { key: 'copper', n: 5, blocks: b => [[b, 'copper_ore', { hardness: 3, tool: 'pick', tier: 1, recipe: false }],
@@ -183,6 +183,9 @@ export function addRecipes(r) {
   S(['GG'], { G: B.gold_ingot }, B.light_weighted_pressure_plate); S(['II'], { I: B.iron_ingot }, B.heavy_weighted_pressure_plate);
   S(['PPP', 'PPP'], { P: PL }, B.oak_trapdoor, 2);
   S(['PSP', 'PSP'], { P: PL, S: B.stick }, B.oak_fence_gate_00);
+  S(['P  ', 'PPP', 'S S'], { P: PL, S: B.stick }, B.chair_0, 2);   // cozy furniture (content/furniture.js)
+  S(['PPP', 'S S'], { P: PL, S: B.stick }, B.table);
+  S(['PPP', 'S S'], { P: B.oak_slab, S: B.stick }, B.stool, 2);
   S(['CCC', 'CCC'], { C: B.cobblestone }, B.cobblestone_wall, 6); S(['CCC', 'CCC'], { C: B.stone_bricks }, B.stone_brick_wall, 6);
   for (const e of PLAN) for (const [, name, o] of e.blocks(0)) {
     if (o.slab && MAT_SRC[o.slab]) S(['MMM'], { M: B[MAT_SRC[o.slab]] }, B[name], 6);

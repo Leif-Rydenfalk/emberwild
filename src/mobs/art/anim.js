@@ -15,6 +15,7 @@ import * as THREE from '../../../vendor/three.module.js';
 import { WOOL_HEX } from '../../animals.js';
 import { applyLook, applyElite, applyEvil } from './individual.js';
 import { AMBIENT_STYLE } from '../../audio/voices.js';
+import { deathPose } from './death.js';
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
@@ -114,6 +115,7 @@ export function animate(e, m, t, g, alpha = 1) {
     if (sp.hop) x = air ? u.r0.x + (BACK_LEG.test(l.name) ? 0.9 : -0.6) : u.r0.x + a * 0.3;
     if ((sp.swim && !e.onGround && !sp.hop) || U.swim > 0.5) x = u.r0.x + Math.sin(t * 6 + u.ph) * 0.45;
     if (U.sit > 0.01 && m.legs.length === 4) { const th = sitAngle(m); x = x * (1 - U.sit) + U.sit * (BACK_LEG.test(l.name) ? Math.PI / 2 - th : -th); }
+    if (U.sit > 0.01 && m.legs.length === 2) x = x * (1 - U.sit) + U.sit * (u.r0.x + Math.PI / 2);   // a seated person: the legs forward over the seat
     if (dead) x = u.r0.x + (e.dead > 3 ? (u.side || 1) * 0.15 : 0);
     l.rotation.x = x;
   }
@@ -124,6 +126,7 @@ export function animate(e, m, t, g, alpha = 1) {
     let x = sp.armsForward ? u.r0.x + Math.sin(t * 2.6 + u.ph) * 0.05 + Math.sin(ph + u.ph) * A * 0.2 : u.r0.x + Math.sin(ph + u.ph) * A * 0.8;
     x += swing * (sp.armsForward ? 0.7 : (u.side < 0 ? 1.6 : 0.5));
     if (U.climb > 0.5) x = u.r0.x + 2.6 + Math.sin(t * 8 + u.ph) * 0.4;
+    if (U.sit > 0.01 && m.legs.length === 2) x = x * (1 - U.sit) + U.sit * (u.r0.x + 0.9);   // hands in the lap
     a.rotation.x = x;
     a.rotation.z = u.r0.z + (u.side || 0) * (0.05 + Math.sin(t * 1.3 + id) * 0.03 + swing * 0.15);
   }
@@ -240,12 +243,7 @@ export function animate(e, m, t, g, alpha = 1) {
   if (sp.fish && !wet && e.onGround) { rz = Math.PI / 2; rx = 0; iy += Math.abs(Math.sin(t * 9 + id)) * 0.06; }
   if (m.limp && A > 0.05 && !dead) { rz += Math.max(0, Math.sin(ph)) * 0.07 * (A / Amax); iy -= Math.max(0, Math.sin(ph)) * 0.025 * (A / Amax); }
   if (e.hurt > 0 && !dead) rx -= 0.22 * clamp((e.hurt - alpha) / 10, 0, 1);
-  if (dead) {
-    const d = (e.dead || 1) - 1 + alpha, kk = Math.min(1, d / 7), ease = 1 - (1 - kk) * (1 - kk);
-    rz = ease * Math.PI / 2;
-    const fade = clamp((d - 9) / 10, 0, 1);
-    if (fade > 0 && m.mats) { m.dying = true; for (const key in m.mats) { const mm = m.mats[key]; if (!mm.transparent) { mm.transparent = true; mm.depthWrite = false; mm.needsUpdate = true; } mm.opacity = 1 - fade; } }
-  }
+  if (dead) { const dp = deathPose(e, m, alpha); rz = dp.rz; rx += dp.rx; iy += dp.iy; }   // by body type: collapse, crumble, burn, dissolve (./death.js)
   root.rotation.x = rx; root.rotation.z = rz;
   if (inner) {
     // sitting: the body pivots on its hind hips, the rump comes down to the ground, the front legs stay planted
@@ -255,6 +253,7 @@ export function animate(e, m, t, g, alpha = 1) {
       const yh = H * Math.cos(th) - hz * Math.sin(th), zh = H * Math.sin(th) + hz * Math.cos(th);
       sr = th * U.sit; sy = (0.15 * H - yh) * U.sit; sz = (hz - zh) * U.sit;
     }
+    if (U.sit > 0.01 && m.legs.length === 2) sy = -(m.legLen || 0.7) * 0.8 * U.sit;   // a seated person: the hips come down onto the seat (feet are at its top)
     inner.rotation.x = sr; inner.position.y = iy + (m.legOff || 0) + sy; inner.position.z = sz;
   }
   // a species' own motion on top of the shared rig (the bellward's weight, slow head and slam: species/golem.js)

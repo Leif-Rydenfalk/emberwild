@@ -1,6 +1,6 @@
-// WP7 experience orbs as entities: split into genre orb sizes, drift to the player within 8 blocks,
+// WP7 experience orbs (drawn as soul motes: pixel particles, no meshes): split into genre orb sizes, drift to the player within 8 blocks,
 // merge with neighbours, picked up one every 2 ticks, despawn after 5 minutes. Pure step functions are
-// exported for node tests; the system draws them with game.THREE at runtime.
+// exported for node tests; the system draws them through game.particles at runtime.
 import { system } from './registry.js';
 import { BLOCKS } from './blocks.js';
 import { orbColor, ORB_PICKUP_AGE, ORB_BOUNCE } from './balance.js';
@@ -56,22 +56,33 @@ export function tickOrbs(orbs, collector, solid, onPickup) {
 
 // ---------------------------------------------------------------- runtime
 export const ORBS = [];
-let geo = null, mat = null, group = null;
+// soul motes (Leif 2026-12-01: "the experience particles need to look a lot more mysterious and magical and good";
+// README "Horror monsters" XP): no meshes; each orb is a pale point with a few pixel motes swirling slowly round it, drawn
+// by the one particle system (src/particles.js emit), colours drifting cold pale teal to faint gold, muted. The bigger
+// the orb, the more motes. On pickup a short rising glint. Bounded: at most MOTE_CAP particles a tick for all orbs.
+export const MOTE_CAP = 48;
+const SPR_MOTE = 33, SPR_GLINT = 30, SPR_STAR = 12;
+// the colour at phase t: pale teal (0.55, 0.85, 0.8) to faint gold (0.95, 0.85, 0.5), dim (HDR emissive near 1)
+export function moteColor(t, out = { r: 0, g: 0, b: 0 }) { const k = 0.5 + 0.5 * Math.sin(t); out.r = 0.5 + 0.45 * k; out.g = 0.82 + 0.03 * k; out.b = 0.78 - 0.3 * k; return out; }
+export function emitOrb(P, o, t, budget) {
+  if (!P?.emit || budget <= 0) return 0;
+  const C = moteColor(t * 0.05 + (o.phase || 0)), y = o.y + 0.18 + Math.sin((t + o.value) * 0.15) * 0.04;
+  let n = 0;
+  P.emit({ x: o.x, y, z: o.z, c: C, life: 0.09, size: 0.1 + Math.min(0.08, Math.log2(o.value + 1) * 0.012), spr: SPR_STAR, em: true, grav: 0, nofade: true }); n++;   // the pale point
+  const motes = Math.min(4, 1 + Math.floor(Math.log2(o.value + 1) / 2));
+  if (t % 2 === 0) for (let k = 0; k < motes && n < budget; k++) {
+    const a = (o.phase || 0) * 7 + t * 0.12 + k * 6.283 / motes, r = 0.16 + 0.05 * Math.sin(t * 0.07 + k);
+    P.emit({ x: o.x + Math.cos(a) * r, y: y + Math.sin(a * 1.7) * 0.08, z: o.z + Math.sin(a) * r, vx: -Math.sin(a) * 0.004, vy: 0.003, vz: Math.cos(a) * 0.004, c: moteColor(t * 0.05 + k + (o.phase || 0)), life: 0.5 + 0.3 * ((k * 0.37) % 1), size: 0.06, spr: SPR_MOTE, em: true, grav: -0.02, drag: 1, swirl: 0.8, ox: o.x, oz: o.z, frames: 2 }); n++;
+  }
+  return n;
+}
+function glint(P, x, y, z) {
+  if (!P?.emit) return;
+  for (let k = 0; k < 5; k++) P.emit({ x: x + (Math.random() - 0.5) * 0.3, y: y + 0.6 + Math.random() * 0.4, z: z + (Math.random() - 0.5) * 0.3, vx: 0, vy: 0.03 + Math.random() * 0.02, vz: 0, c: moteColor(Math.random() * 6), life: 0.6, size: 0.04, spr: SPR_GLINT, em: true, grav: -0.1, drag: 1 });
+}
 export function spawnXp(game, x, y, z, amount) {
   // orbs in the world fly a moment before they can be taken (age counts up from -ORB_PICKUP_AGE)
-  for (const v of splitXp(amount)) { const o = makeOrb(x, y, z, v); o.age = -ORB_PICKUP_AGE; ORBS.push(o); }
-}
-function unmesh(o) { group?.remove(o.mesh); o.mesh.material?.dispose?.(); o.halo?.material?.dispose?.(); }
-function orbMesh(game, o) {
-  const T = game.THREE;
-  if (!geo) { geo = new T.OctahedronGeometry(0.09, 0); mat = new T.SpriteMaterial({ color: 0xb8ff6a, transparent: true, opacity: 0.35, blending: T.AdditiveBlending, depthWrite: false }); }
-  // unlit core with its own pulsing green-yellow colour, and a soft additive halo around it
-  const m = new T.Mesh(geo, new T.MeshBasicMaterial({ color: 0xb8ff6a }));
-  m.scale.setScalar(0.7 + Math.min(3, Math.log2(o.value + 1) * 0.35));
-  const halo = new T.Sprite(mat.clone()); halo.scale.setScalar(0.42); m.add(halo); o.halo = halo;
-  o.phase = Math.random() * 6.283;
-  if (!group) { group = new T.Group(); game.scene.add(group); }
-  group.add(m); return m;
+  for (const v of splitXp(amount)) { const o = makeOrb(x, y, z, v); o.age = -ORB_PICKUP_AGE; o.phase = Math.random() * 6.283; ORBS.push(o); }
 }
 system({
   name: 'wp7.xporbs',
@@ -79,20 +90,15 @@ system({
     const w = game.world, p = game.player;
     if (!ORBS.length) { ORBS.dim = w.dim; return; }
     const solid = (x, y, z) => { const id = w.get(x, y, z); return id > 0 && !!BLOCKS[id]?.solid; };
-    if (ORBS.dim !== w.dim) { for (const o of ORBS) if (o.mesh) unmesh(o); ORBS.length = 0; ORBS.dim = w.dim; return; }
-    if (game.ticks % 10 === 0) { const keep = mergeOrbs(ORBS); for (const o of ORBS) if (o.dead && o.mesh) unmesh(o); ORBS.length = 0; ORBS.push(...keep); }
+    if (ORBS.dim !== w.dim) { ORBS.length = 0; ORBS.dim = w.dim; return; }
+    if (game.ticks % 10 === 0) { const keep = mergeOrbs(ORBS); ORBS.length = 0; ORBS.push(...keep); }
     const col = { pos: p.pos, addXp: v => p.addXp(v), get pickCd() { return p._orbCd || 0; }, set pickCd(v) { p._orbCd = v; }, dead: p.dead, game };
-    const keep = tickOrbs(ORBS, col, solid);
-    for (const o of ORBS) if (o.dead && o.mesh) unmesh(o);
+    const P = game.particles;
+    const keep = tickOrbs(ORBS, col, solid, () => glint(P, p.pos.x, p.pos.y, p.pos.z));
     ORBS.length = 0; ORBS.push(...keep);
-    if (!game.THREE) return;
-    const t = game.ticks;
-    for (const o of ORBS) {
-      o.mesh ||= orbMesh(game, o);
-      o.mesh.position.set(o.x, o.y + 0.15 + Math.sin((t + o.value) * 0.2) * 0.04, o.z); o.mesh.rotation.y = t * 0.1;
-      const [r, g, b] = orbColor((t + o.phase * 10) / 2);   // classic colour cycle, each orb in its own phase
-      o.mesh.material.color.setRGB(r, g, b); if (o.halo) { o.halo.material.color.setRGB(r, g, b); o.halo.material.opacity = 0.25 + 0.15 * Math.sin(t * 0.3 + o.phase); }
-    }
+    if (!P) return;
+    const t = game.ticks | 0; let budget = MOTE_CAP;
+    for (const o of ORBS) { if (budget <= 0) break; if ((o.x - p.pos.x) ** 2 + (o.z - p.pos.z) ** 2 > 64 * 64) continue; budget -= emitOrb(P, o, t, budget); }
   },
-  load() { for (const o of ORBS) if (o.mesh) unmesh(o); ORBS.length = 0; },
+  load() { ORBS.length = 0; },
 });

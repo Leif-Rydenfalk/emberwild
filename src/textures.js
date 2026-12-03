@@ -743,7 +743,7 @@ function torusNoiseT(r) {   // smooth vertical grain field: period 16 in y, 64 i
 //   rows 14..15 x5..10 the foot band
 function lanternP(i, r) {
   clear(i);
-  const M = R('#0e0d11', '#1e1c22', '#302c34', '#4a444c', '#6e6670'), F = R('#a8400c', '#e07a1c', '#ffb03c', '#ffe08a', '#fff6d8');
+  const M = R('#09080b', '#141217', '#1f1c22', '#302c32', '#4a444a'), F = R('#a8400c', '#e07a1c', '#ffb03c', '#ffe08a', '#fff6d8');
   for (let y = 0; y < 6; y++) { px(i, 7, y, M[y & 1 ? 1 : 3]); px(i, 8, y, M[y & 1 ? 2 : 0]); }                // chain links
   for (let y = 5; y < 11; y++) for (let x = 5; x < 11; x++) {
     const rim = x === 5 || y === 5 || x === 10 || y === 10;
@@ -1317,16 +1317,26 @@ const TOOL_HEADS = {
 };
 const TOOL_HAFT = { pickaxe: [1, 14, 10], axe: [1, 14, 8], shovel: [2, 13, 7], hoe: [1, 14, 9] };   // base x, base y, steps up-right
 function shadeShape(img, rows, H, extra = {}) {   // '#' cells shaded from the ramp; letters from extra
+  // 4-5 tones (Leif 2026-12-01: item icons must match the game's graphics): a bright rim on the lit (top / left)
+  // edges, a light body toward the light, a mid body, a dark body toward the shadow and a deep rim on the lower-right
+  // edges; plus a bevel line one pixel in from the lit rim and two specular pixels (a streak) at the lit corner
   const has = (x, y) => x >= 0 && y >= 0 && x < 16 && y < 16 && rows[y]?.[x] === '#';
+  const run = (x, y, dx, dy) => { let n = 0; while (has(x + dx * (n + 1), y + dy * (n + 1)) && n < 4) n++; return n; };
+  const rim = mix(H[3], H[4], 0.4), deep = mix(H[1], H[0], 0.5), lowBody = mix(H[2], H[1], 0.5);
   let glint = null;
   rows.forEach((row, y) => [...row].forEach((ch, x) => {
     if (ch === '#') {
-      const lit = !has(x - 1, y) || !has(x, y - 1), dark = !has(x + 1, y) || !has(x, y + 1);
-      px(img, x, y, lit ? H[3] : dark ? H[1] : H[2]);
-      if (!glint && lit && !has(x - 1, y) && !has(x, y - 1)) glint = [x, y];
+      const l = run(x, y, -1, 0), u = run(x, y, 0, -1), r = run(x, y, 1, 0), d = run(x, y, 0, 1);
+      const lit = l === 0 || u === 0, dark = r === 0 || d === 0;
+      const score = Math.min(l, u) - Math.min(r, d);
+      let c;
+      if (lit && !dark) c = rim; else if (dark && !lit) c = deep; else if (lit && dark) c = H[2];
+      else c = score > 0 ? H[3] : score === 0 ? H[2] : lowBody;
+      px(img, x, y, c);
+      if (!glint && l === 0 && u === 0) glint = [x, y];
     } else if (extra[ch]) px(img, x, y, extra[ch]);
   }));
-  if (glint) px(img, glint[0], glint[1], H[4]);
+  if (glint) { px(img, glint[0], glint[1], H[4]); if (has(glint[0] + 1, glint[1] + 1) && run(glint[0] + 1, glint[1] + 1, -1, 0) >= 1) px(img, glint[0] + 1, glint[1] + 1, mix(H[3], H[4], 0.7)); }
 }
 function tool(kind, headCol, ramp5) {
   const H = ramp5 || ramp(headCol, 5, 0.5, 1.35);
@@ -1418,12 +1428,21 @@ Object.assign(painters, {
     for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.2 + H[at(x, y)] * 0.6 + lightOf(H, x, y) * 2.5));
     for (let k = 0; k < 3; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, rp[4]); pxw(i, x + 1, y, hex('#786a5c')); }
   },
+  // moss (2026-11-30, Leif "moss should look better", report 142712; "it's too perfect", 142737): a carpet of rounded
+  // cushions of different sizes, each domed toward the top-left light with yellow-green tips, deep dark gaps between them,
+  // the odd brown dead patch and a few red-brown spore stalks; tones wander per cushion so no two tiles match.
   moss_block: (i, r) => {
-    const rp = R('#1e4420', '#2c5e26', '#3e7a2e', '#56983a', '#78b84a');
-    const C2 = cells(r, 12, 3.5);
+    const rp = R('#14301a', '#1e4420', '#2c5e26', '#3e7a2e', '#56983a', '#78b84a', '#a0c860');
+    const C2 = cells(r, 9 + ((r() * 6) | 0), 2.6), N = fbm(r, [[2, 2, 0.6], [4, 4, 0.4]]);
     const H = new Float32Array(256);
-    for (let k = 0; k < 256; k++) H[k] = Math.min(1, (C2.d2[k] - C2.d1[k]) / 2.5) * 0.6 + C2.tone[C2.id[k]] * 0.3;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) px(i, x, y, pick(rp, 0.1 + H[at(x, y)] * 0.8 + lightOf(H, x, y) * 1.5));
+    for (let k = 0; k < 256; k++) { const e = C2.d2[k] - C2.d1[k], dome = Math.max(0, 1 - C2.d1[k] / (2.2 + C2.tone[C2.id[k]] * 1.6)); H[k] = e < 0.5 ? 0 : 0.25 + dome * 0.75; }
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const k = at(x, y), g = r();
+      let t = H[k] === 0 ? 0.04 : 0.14 + H[k] * 0.5 + lightOf(H, x, y) * 1.2 + (N[k] - 0.5) * 0.25 + (g < 0.1 ? -0.14 : g > 0.94 ? 0.14 : 0);
+      px(i, x, y, pick(rp, t));
+    }
+    if (r() < 0.45) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; for (let k = 0; k < 7; k++) { const x = cx + ((r() * 4) | 0) - 1, y = cy + ((r() * 3) | 0) - 1; pxw(i, x, y, mix(get(i, x, y), [104, 84, 42], 0.55).map(Math.round)); } }   // a dead, browned patch
+    for (let k = 0, m = (r() * 4) | 0; k < m; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#8a3a22')); pxw(i, x, y + 1, hex('#4a2a14')); }   // spore stalks
   },
   mossy_stone_bricks: (i, r) => mossy(painters.stone_bricks)(i, r),
   cracked_stone_bricks: (i, r) => { painters.stone_bricks(i, r); crack(i, r, hex('#2a2c36'), PAL.stone[4], 3, 7); },
@@ -1837,10 +1856,10 @@ for (const [n, k] of [['grass_top', 0.5], ['oak_leaves', 0.42], ['birch_leaves',
 const VARIANT_PLAN = [
   ['grass_top', 8, 2, 1], ['dirt', 8, 2, 1], ['stone', 8, 2, 1], ['sand', 8, 2, 2], ['snow_block', 8, 1, 2], ['water', 8, 0, 2],
   ['grass_side_overlay', 6, 0, 0], ['gravel', 6, 1, 2], ['red_sand', 6, 1, 2], ['wet_sand', 6, 0, 2], ['duskstone', 6, 1, 1], ['gloomrock', 6, 1, 1],
-  ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 6, 0, 1],
+  ['oak_leaves', 6, 0, 1], ['deep_moss', 6, 0, 1], ['moss_block', 8, 0, 2],
   ['copper_ore', 4, 0, 1], ['dusk_copper_ore', 3, 0, 1], ['deep_copper_ore', 3, 0, 1], ['raw_copper_block', 3, 0, 1], ['raw_iron_block', 3, 0, 1], ['raw_gold_block', 3, 0, 1],
   ['needle_carpet', 4, 0, 2],
-  ['granite', 6, 0, 1], ['diorite', 6, 0, 1], ['andesite', 6, 0, 1], ['tuff', 6, 0, 1], ['soot_stone', 6, 0, 1], ['calcite', 4, 0, 2], ['dripstone_block', 4, 0, 0],
+  ['granite', 8, 0, 2], ['diorite', 8, 0, 1], ['andesite', 8, 0, 1], ['tuff', 8, 0, 1], ['soot_stone', 6, 0, 1], ['calcite', 4, 0, 2], ['dripstone_block', 4, 0, 0],
   ...['grass_side', 'snowy_grass_side', 'coal_ore', 'iron_ore', 'gold_ore', 'azurite_ore', 'skycrystal_ore', 'clay', 'oak_log', 'birch_log', 'pine_log',
     'birch_leaves', 'pine_leaves', 'umbral_stone', 'cinderstone', 'ashsoil', 'palestone', 'mud', 'leaf_litter', 'trodden_path', 'spore_turf',
     'violet_turf', 'fungal_turf', 'packed_ice', 'cloudstone', 'bedrock', 'deep_moss_side', 'canopy_leaves', 'elder_leaves', 'duskwood_leaves']
@@ -2203,7 +2222,20 @@ const SANDS = R('#c8aa6c', '#d6b97a', '#e2c78a', '#ecd49a', '#f4e0ac'), REDS = R
 const QUARTZ = R('#cfc8ba', '#ddd6c8', '#e8e2d6', '#f0ece2', '#f8f6f0'), SOOT = cr('#34303a', 0.78, 1.2), BASALT = cr('#3a3e48', 0.8, 1.16);
 const TUFF = cr('#6c6d66'), DUSKS = PAL.dusk, PURP = cr('#a77ca8', 0.84, 1.12), EMB = R('#3a0c10', '#4e1216', '#62181c', '#761f22', '#8a282a');
 export const STONES = {
-  granite: naturalStone(cr('#9a6a58'), (i, r) => { flecks(i, r, R('#7a4a3c', '#c49080', '#dcae9c'), 7); flecks(i, r, R('#3e2c28', '#5a4440', '#76605a'), 4); }),
+  // granite (2026-12-01, Leif "bad and unnatural looking texture", report 172125): an interlocking mosaic of crystals as in
+  // real granite - salmon feldspar, glassy grey quartz, black mica flakes - each crystal its own size and tone, lit on its
+  // top-left facet; the mineral mix and grain size wander per variant
+  granite: (i, r) => {
+    const FS = R('#6e4436', '#8a5848', '#a06a58', '#b47c68', '#c8927c'), QZ = R('#5a5658', '#767274', '#928c8c', '#aaa4a2'), MI = R('#1c1618', '#2e2628', '#463c3c');
+    const C2 = cells(r, 18 + ((r() * 10) | 0), 1.9), qz = 0.22 + r() * 0.12, mi = 0.05 + r() * 0.05;
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const k = at(x, y), id = C2.id[k], tn = C2.tone[id], e = C2.d2[k] - C2.d1[k];
+      const kind = tn < mi ? MI : tn < mi + qz ? QZ : FS, edge = e < 0.35;
+      const lit = (C2.d1[at(x - 1, y - 1)] > C2.d1[k] ? 0.12 : -0.08);
+      px(i, x, y, edge ? shade(pick(kind, 0.25), 0.88) : pick(kind, 0.3 + ((tn * 7.3) % 1) * 0.45 + lit));
+    }
+    for (let k = 0; k < 3; k++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; pxw(i, x, y, hex('#e0d0c8')); }   // quartz glints
+  },
   polished_granite: dressed(cr('#a06e5c', 0.86, 1.1)),
   diorite: naturalStone(cr('#c4c2bc', 0.84, 1.08), (i, r) => flecks(i, r, R('#46464a', '#626266', '#8a8a8e'), 9)),
   polished_diorite: dressed(cr('#cfcdc8', 0.88, 1.06)),
@@ -2409,26 +2441,66 @@ function sprite(rows, rp, extra) {   // digits = ramp index (1 darkest .. 5 whit
   };
 }
 const sparkle = (img, x, y) => { px(img, x, y, W1); for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const c = get(img, x + dx, y + dy); if (c[3] < 40) px(img, x + dx, y + dy, [255, 255, 255, 170]); } };
-// ---- ore: calm host, chunky outlined clusters, bright facets, white glints (gems sparkle twice, glimmer glows)
+// ---- ore (Leif 2026-12-01: "ores must shine beautifully and look natural"): the calm host is kept; each ore has its own
+// 5-tone ramp (OREV) and a style. 'metal' = chunky nugget veins (tan-pink iron, warm gold, copper with verdigris),
+// 'coal' = glossy black lumps with a blue-white sheen, 'gem' = faceted crystal shards (lit left facet, dark right
+// facet, bright tip, one white specular pixel). Every vein is lit top-left, has a dark rim cut into the rock (deeper
+// below / right), a rust / oxide stain or glow halo in the host, and one specular pixel; all writes wrap (seamless).
+const OREV = {
+  iron: R('#40241c', '#84503e', '#bc866c', '#e6b89e', '#fff2e6'), gold: V.gold, copper: V.copper,
+  coal: R('#050507', '#13131a', '#2a2a38', '#5c6486', '#eef2ff'),
+};
+const METAL_SHAPES = [
+  ['.##.', '####', '.###'], ['##.', '###', '.##', '..#'], ['.###', '####', '##..'], ['.##', '###', '###'], ['###.', '####', '.##.'],
+  ['##', '###', '.##'], ['.#.', '###', '##.'],
+];
+const COAL_SHAPES = [['.###.', '#####', '#####', '.###.'], ['.##.', '####', '####', '.##.'], ['###', '####', '.###'], ['##.', '###', '###']];
+// crystals: l lit facet, m body, d shadow facet, t bright tip
+const GEM_SHAPES = [
+  ['.t.', 'lmd', 'lmd', 'lmd', 'ldd'], ['.tm', 'lmd', 'lmd', 'ldd'], ['t.', 'lm', 'ld', '.d'], ['..tm', '.lmd', 'lmd.', 'ldd.'],
+  ['.tt.', 'lmmd', 'lmmd', 'lddd'],
+];
 function valOre(host, rp, o = {}) {
+  const style = o.style || (o.gem ? 'gem' : 'metal');
   return (img, r, k) => {
     (painterFor(host) || painters.stone)(img, r, k);
-    const pts = [];
-    for (let t = 0; pts.length < (o.n || 4) && t < 120; t++) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; if (pts.every(([a, b]) => Math.min(Math.abs(a - cx), 16 - Math.abs(a - cx)) + Math.min(Math.abs(b - cy), 16 - Math.abs(b - cy)) >= 6)) pts.push([cx, cy]); }
+    const pts = [], n = o.n || (style === 'gem' ? 3 : style === 'coal' ? 4 : 4);
+    for (let t = 0; pts.length < n && t < 160; t++) { const cx = (r() * 16) | 0, cy = (r() * 16) | 0; if (pts.every(([a, b]) => Math.min(Math.abs(a - cx), 16 - Math.abs(a - cx)) + Math.min(Math.abs(b - cy), 16 - Math.abs(b - cy)) >= 6)) pts.push([cx, cy]); }
+    const stain = o.stain;
     for (const [cx, cy] of pts) {
-      const shape = VEIN_SHAPES[(r() * VEIN_SHAPES.length) | 0], fx = r() < 0.5, m = new Set();
-      shape.forEach((row, y) => [...row].forEach((ch, x) => { if (ch === '#') m.add(at(cx + (fx ? row.length - 1 - x : x), cy + y)); }));
+      const set = style === 'gem' ? GEM_SHAPES : style === 'coal' ? COAL_SHAPES : METAL_SHAPES;
+      const shape = set[(r() * set.length) | 0], fx = style !== 'gem' && r() < 0.5, H = shape.length, m = new Map();
+      shape.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') m.set(at(cx + (fx ? row.length - 1 - x : x), cy + y), ch); }));
       const has = (x, y) => m.has(at(x, y));
-      for (const q of m) { const X = q & 15, Y = q >> 4; for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) if (!has(X + dx, Y + dy)) pxw(img, X + dx, Y + dy, mix(shade(rp[0], 0.55), get(img, X + dx, Y + dy), dx < 0 || dy < 0 ? 0.45 : 0.15)); }
-      let best = null;
-      for (const q of m) {
-        const X = q & 15, Y = q >> 4, lit = !has(X - 1, Y) || !has(X, Y - 1), dk = !has(X + 1, Y) || !has(X, Y + 1);
-        pxw(img, X, Y, rp[lit && !dk ? 3 : dk && !lit ? 1 : 2]);
-        if (lit && (!best || X + Y < best[0] + best[1])) best = [X, Y];
+      if (style === 'gem' && r() < 0.8) {   // a small companion shard leaning on the big one
+        const ox = cx + (r() < 0.5 ? -2 : 3), oy = cy + 2 + ((r() * 2) | 0);
+        for (const [dx, dy, ch] of [[0, 0, 't'], [0, 1, 'l'], [1, 1, 'd'], [0, 2, 'l'], [1, 2, 'd']]) { const q = at(ox + dx, oy + dy); if (!m.has(q)) m.set(q, ch); }
       }
-      if (best) { pxw(img, best[0], best[1], rp[4]); if (o.gem && m.size > 4) pxw(img, best[0] + 1, best[1] + 1, rp[3]); }
-      if (o.glow) for (const q of m) { const X = q & 15, Y = q >> 4; if (has(X - 1, Y) && has(X + 1, Y) && has(X, Y - 1) && has(X, Y + 1)) pxw(img, X, Y, rp[4]); }
+      // halo / stain in the host, then the rim: dark below and right, lighter above and left
+      if (stain) for (const q of m.keys()) { const X = q & 15, Y = q >> 4; for (const [dx, dy] of [[1, 1], [0, 1], [1, 0], [-1, 1], [0, 2], [2, 1]]) if (!has(X + dx, Y + dy)) pxw(img, X + dx, Y + dy, mix(get(img, X + dx, Y + dy), stain, 0.28)); }
+      for (const q of m.keys()) { const X = q & 15, Y = q >> 4; for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1]]) if (!has(X + dx, Y + dy)) pxw(img, X + dx, Y + dy, mix(shade(rp[0], 0.5), get(img, X + dx, Y + dy), dx < 0 || dy < 0 ? 0.45 : 0.1)); }
+      let best = null;
+      for (const [q, ch] of m) {
+        const X = q & 15, Y = q >> 4, lit = !has(X - 1, Y) || !has(X, Y - 1), dk = !has(X + 1, Y) || !has(X, Y + 1);
+        let c;
+        if (style === 'gem') c = ch === 't' ? 4 : ch === 'l' ? 3 : ch === 'd' ? 1 : 2;
+        else {
+          c = lit && !dk ? 3 : dk && !lit ? 1 : 2;
+          if (c === 2 && !has(X - 1, Y - 1)) c = 3; else if (c === 2 && !has(X + 1, Y + 1)) c = 1;
+          if (!lit && !dk && (X * 7 + Y * 3) % 5 === 0) c = Math.min(3, c + 1);                  // mottled metal surface
+          if (style === 'coal' && lit && dk) c = 2;
+        }
+        if (style === 'gem' && ch === 'd' && !has(X, Y + 1)) c = 0;                                // dark base of the shard
+        pxw(img, X, Y, rp[c]);
+        if (ch === 't' || (lit && !dk && (!best || X + Y < best[0] + best[1]))) best = best && ch !== 't' ? best : [X, Y];
+      }
+      if (best) { pxw(img, best[0], best[1], rp[4]); if (style === 'coal') pxw(img, best[0] + 1, best[1], rp[3]); }
+      if (style === 'gem') { const tp = [...m].find(([, ch]) => ch === 'l'); if (tp && r() < 0.6) pxw(img, (tp[0] & 15) + 1, (tp[0] >> 4) + 1, rp[3]); }
+      if (o.verdi) for (const [q] of m) { const X = q & 15, Y = q >> 4; if (!has(X + 1, Y) && !has(X, Y + 1) && r() < 0.8) pxw(img, X, Y, o.verdi[1]); else if (!has(X + 1, Y + 1) && !has(X, Y + 1) && r() < 0.5) pxw(img, X, Y, o.verdi[0]); }
+      if (o.glow) for (const q of m.keys()) { const X = q & 15, Y = q >> 4; if (has(X - 1, Y) && has(X + 1, Y) && has(X, Y - 1) && has(X, Y + 1)) pxw(img, X, Y, rp[4]); }
     }
+    // loose flecks of the ore scattered through the rock (dust, never in clumps)
+    if (style === 'metal') for (let q = 0, f = 3; q < f; q++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; if (pts.every(([a, b]) => Math.hypot(a - x, b - y) > 4)) { pxw(img, x, y, rp[2]); pxw(img, x + 1, y + 1, shade(rp[0], 0.8)); if (r() < 0.5) pxw(img, x, y - 1 + 0, rp[3]); } }
   };
 }
 // ---- ingot: chunky bevelled bar, bright top facet, white sheen line and glint
@@ -2518,8 +2590,8 @@ export const USE_VALUABLES = {};
 export const VALUABLE = {
   // ores (hosts stay calm)
   ...Object.fromEntries([['', 'stone'], ['dusk_', 'duskstone'], ['deep_', 'gloomrock']].flatMap(([p, host]) => [
-    [p + 'coal_ore', valOre(host, V.coal, { n: 5 })], [p + 'iron_ore', valOre(host, V.iron)], [p + 'gold_ore', valOre(host, V.gold)],
-    [p + 'copper_ore', (i, r, k) => { valOre(host, V.copper, { n: 5 })(i, r, k); for (let q = 0; q < 3; q++) { const x = (r() * 16) | 0, y = (r() * 16) | 0; const c = get(i, x, y); if (c[0] > 150 && c[1] < 150) { pxw(i, x, y, hex('#38c8a8')); } } }],
+    [p + 'coal_ore', valOre(host, OREV.coal, { style: 'coal', n: 4 })], [p + 'iron_ore', valOre(host, OREV.iron, { stain: [170, 96, 64] })], [p + 'gold_ore', valOre(host, OREV.gold, { stain: [190, 130, 40] })],
+    [p + 'copper_ore', (i, r, k) => { valOre(host, OREV.copper, { n: 4, verdi: R('#2a8a72', '#4cc8a6') })(i, r, k); }],
     [p + 'azurite_ore', valOre(host, V.azurite, { gem: true })], [p + 'skycrystal_ore', valOre(host, V.sky, { gem: true })],
     [p + 'verdant_ore', valOre(host, V.verdant, { gem: true })], [p + 'glimmer_ore', valOre(host, V.glimmer, { glow: true })],
   ])),

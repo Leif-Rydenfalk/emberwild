@@ -1211,6 +1211,15 @@ function runJobs() {
     for (let i = 1; i < pending.length; i++) { const q = jobPrio(pending[i]); if (q < bp) { bp = q; bi = i; } }
     const job = pending[bi];
     const { dim, cx, cz } = job;
+    // taken back by main after it started (round 14: a started far job used to finish its whole column, 0.3-1.4 s a section
+    // on Leif's M1, while the ground under him waited): it stops at this section boundary; what it finished goes out as a
+    // partial batch (quality only goes up), then one skip frees its slot and main asks again if it is still wanted
+    if (job.cancelled && job.started) {
+      pending.splice(bi, 1);
+      if (job.out.length) { try { postBatch(job, job.out, job.list.slice(job.posted, job.k), false); } catch (err) { /* the skip below still answers the id */ } }
+      postMessage({ t: 'skip', id: job.id, cancelled: true, dim: job.dim, cx: job.cx, cz: job.cz });
+      continue;
+    }
     if (!job.started) {
       bootMark('firstJob');
       if (dim !== curDim) { pending.splice(bi, 1); postMessage({ t: 'skip', id: job.id, dim: job.dim, cx: job.cx, cz: job.cz }); continue; }
@@ -1406,8 +1415,9 @@ onmessage = (e) => {
     if (m.pinned) { pinned[m.dim].clear(); for (const [k, msg] of m.pinned) pinned[m.dim].set(k, msg); dropSecs(m.dim); }
   } else if (m.t === 'prio') {   // the camera turned: queued (not started) streaming jobs take their new priority
     const np = new Map(m.list.map(([cx, cz, p]) => [cx + ',' + cz, p]));
-    // streaming jobs only (edits keep theirs)
-    for (const j of pending) if (!j.started && !j.urgent && (j.force || j.stream) && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
+    // streaming jobs only (edits keep theirs); started ones too (round 14: a job started 2 columns ahead kept its old
+    // priority after the player turned round, and finished its column before the new ground under them)
+    for (const j of pending) if (!j.urgent && (j.force || j.stream) && j.dim === m.dim) { const p = np.get(j.cx + ',' + j.cz); if (p !== undefined) j.p = p; }
   } else if (m.t === 'cancel') {
     // round 8 (Leif 235903, v0.53.73: "explore this LOD landscape for minutes without the real terrain generating around me"):
     // main takes back queued streaming jobs of columns the player has left, so the ground round them is not stuck behind
@@ -1416,9 +1426,11 @@ onmessage = (e) => {
     for (const j of limbo) if (ids.has(j.id) && !j.urgent) j.cancelled = true;   // still reading the cache: skipped when the read ends
     for (let i = pending.length - 1; i >= 0; i--) {
       const j = pending[i];
-      if (!ids.has(j.id) || j.started || j.urgent) continue;
+      if (!ids.has(j.id) || j.urgent) continue;
+      if (j.started) { j.cancelled = true; continue; }   // stops at its next section boundary (runJobs)
       pending.splice(i, 1); postMessage({ t: 'skip', id: j.id, cancelled: true, dim: j.dim, cx: j.cx, cz: j.cz });
     }
+    if (pending.some(j => j.cancelled)) schedule();
   } else if (m.t === 'pregen') {
     // the newest list replaces the old one (the player turned or moved on); at most 48 columns
     pregenQ.length = 0;
@@ -1441,7 +1453,7 @@ onmessage = (e) => {
       IMP.prefetch(job.dim, job.cx, job.cz).then(() => { importedWaterlog(job.dim, job.cx, job.cz); enqueue(job); }, (err) => {
         postMessage({ t: 'error', msg: 'imported prefetch: ' + (err?.message || err), cx: job.cx, cz: job.cz }); enqueue(job);
       });
-    } else if (GC && GC.on && !GC.ready(job.dim, job.cx, job.cz)) {
+    } else if (GC && GC.on && !m.g && !GC.ready(job.dim, job.cx, job.cz)) {   // m.g: the ground under the player never waits for the cache (PF_WAIT)
       // generation cache: the 3x3 columns' cached sections into memory first (one IndexedDB read), then queue. Never longer
       // than PF_WAIT: a slow database (a trim or flush ahead in its queue) made jobs wait minutes outside the queue, where
       // a cancel could not reach them (Leif's M1, v0.53.97). Past that the job queues and generates what is not in yet.

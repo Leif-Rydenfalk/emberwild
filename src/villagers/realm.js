@@ -20,7 +20,7 @@ export const gearOf = p => GEAR[tierOf(p)];
 export function guards(p, adults) { return Math.min(adults, adults > 0 ? 1 + Math.floor(p * 4) : 0); }
 export function guardStats(p) { const t = tierOf(p); return { damage: 4 + 2 * t, health: 20 + 5 * t, armor: GEAR[t].armor }; }
 // houses: the role grows and the stone gets better with prosperity
-export function houseRole(p, n) { return n === 0 ? 'hut' : p >= 0.8 ? (n % 2 ? 'townhouse' : 'farmhouse') : p >= 0.55 ? (n % 3 === 2 ? 'farmhouse' : 'cottage') : 'cottage'; }
+export function houseRole(p, n) { return n === 0 ? 'hut' : p >= 0.85 && n % 4 === 3 ? 'villa' : p >= 0.8 ? (n % 2 ? 'townhouse' : 'farmhouse') : p >= 0.55 ? (n % 3 === 2 ? 'farmhouse' : 'cottage') : 'cottage'; }
 export function palettePick(p) { return p >= 0.75 ? { stone: 'grey', roof: 'slate' } : p >= 0.5 ? { stone: 'grey' } : {}; }
 // trades a settlement has room for (more stations as it thrives): 4 at first, all 13 when it is rich
 export const tradeSlots = p => Math.min(13, 4 + Math.floor(p * 10));

@@ -32,6 +32,9 @@ export class FarCalls {
   constructor(A) { this.A = A; this.sites = []; this.scanAt = -99; this.next = 20 + Math.random() * 40; this.key = 'far:' + (++FAR_N); }
   tick(game) {
     const A = this.A, p = game.player, t = A.now(); if (!p?.pos || !A.ctx || (game.world?.dim | 0) !== 0) return;
+    // (round 7) the parts into ctx.budget (audio.far.*): 98-165 ms audio.far ticks on Leif's M1 had no breakdown
+    const BG = game.budget; let tq = BG ? performance.now() : 0;
+    const lap = BG ? (k) => { const n = performance.now(); BG.rec('audio.far.' + k, n - tq, true); tq = n; } : () => {};
     // the 6 km box is read off the main thread (src/sitescan.js: the sites worker; without one, 128-block slices within
     // ~1.5 ms a tick). Performance owner 2026-11-29: a sixteenth of the box per tick still planned every structure cell
     // of a 1500-block tile in one go, 0.5-2.6 s of a frame on Leif's M1. The sites in use stay until the new scan is in.
@@ -39,15 +42,15 @@ export class FarCalls {
       this.scanAt = t; const x = p.pos.x, z = p.pos.z;
       sites.scan(game, this.key, 0, x - REACH, z - REACH, x + REACH, z + REACH, FAR_FILTER, (list) => { if (!list) return; try { this.sites = farSites(list, x, z); } catch { this.sites = []; } });
     }
-    sites.step();
+    lap('scan'); sites.step(); lap('sites');
     if (t < this.next || !this.sites.length) return;
     this.next = t + 50 + Math.random() * 70;
     // a holy place whose own choir already sings (audio/callers.js) does not also call with a recording
-    const pool = this.sites.filter(s => !(s.c === 'holy' && A.callerSys?.isSinging?.(s.x, s.z))); if (!pool.length) return;
+    const pool = this.sites.filter(s => !(s.c === 'holy' && A.callerSys?.isSinging?.(s.x, s.z))); lap('pool'); if (!pool.length) return;
     const s = pool[(Math.random() * pool.length) | 0], d = Math.hypot(s.x - p.pos.x, s.z - p.pos.z), c = callAt(d);
     // the direction of the site, the source set 40 blocks out so the panner points at it
     const pos = { x: p.pos.x + (s.x - p.pos.x) / d * 40, y: p.pos.y + 6, z: p.pos.z + (s.z - p.pos.z) / d * 40 };
     A.playCatalog(/belfry/.test(s.kind) ? BELL : CALLS[s.c], { pos, maxD: 80, vol: c.vol, prio: 0, bus: 'amb', lp: c.lp, rate: c.rate * (s.c === 'dread' ? 0.7 : 1), wet: 0.5 });
-    this.last = { ...s, d, ...c };
+    this.last = { ...s, d, ...c }; lap('play');
   }
 }

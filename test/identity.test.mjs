@@ -10,7 +10,8 @@ import { mulberry } from '../src/noise.js';
 import { TABLES, tableFor, rollTable } from '../src/structgen/loot.js';
 import { makeIdentity, stampIdentity, stampBought, identityFactors, identityLines, identSeed, TRAITS, IDENT } from '../src/magic/identity.js';
 import { furnishChest, chestPrint, CHARACTERS, characterFor } from '../src/magic/chestlore.js';
-import { answer, riteOf, mayRite, remember, useObject, RITES, kindOfBlock } from '../src/magic/objectlore.js';
+import { answer, riteOf, mayRite, remember, useObject, RITES, kindOfBlock, againOf } from '../src/magic/objectlore.js';
+import { HOOKS } from '../src/registry.js';
 import { migrateEssence, canMerge, mixInto, unitsOf } from '../src/magic/essence.js';
 import { statDef } from '../src/matstats.js';
 import { itemRarity } from '../src/stacking.js';
@@ -130,7 +131,7 @@ test('world objects: a seeded story, a bounded answer, once a day each and once 
   const game = { seed: 5, ticks: 1000, world: { dim: 0, get: () => B.altar_stone }, gen: null };
   const hit = { x: 3, y: 64, z: 9, id: B.altar_stone };
   const r1 = useObject(game, p, hit); assert.equal(r1.done, true);
-  const r2 = useObject(game, p, hit); assert.equal(r2.done, false, 'not twice in a day'); assert.ok(r2.msg);
+  const r2 = useObject(game, p, hit); assert.equal(r2.done, false, 'not twice in a day'); assert.ok(r2.again && r2.msg && r2.line !== r1.line, 'a return visit shows another line and an in-world sign');
   game.ticks += RITES.KIND_CD - 1; assert.equal(useObject(game, p, { ...hit, x: 4 }).done, false, 'one altar a minute');
   game.ticks += 2; assert.equal(useObject(game, p, { ...hit, x: 4 }).done, true, 'another altar after a minute');
   game.ticks = 1000 + RITES.DAY + 5; assert.equal(useObject(game, p, hit).done, true, 'the first one again the next day');
@@ -138,6 +139,31 @@ test('world objects: a seeded story, a bounded answer, once a day each and once 
   for (let k = 0; k < 200; k++) remember(p, 'x' + k, 'altar', k);
   assert.ok(Object.keys(p.pot.rites).length <= RITES.MAX_MEM + 8, 'bounded memory');
   assert.equal(mayRite({ pot: null }, 'a', 'altar', 0), null);
+});
+
+test('world objects: coming back is never an error (Leif 2026-12-01: "no error message like popups")', () => {
+  const ERR = /nothing (more|new)|has nothing|already|not now|try again|cannot|can't|error/i;
+  const book = B.bookshelf ?? B.lectern; assert.ok(book !== undefined);
+  // pure: every kind, many seeds, the return line differs from the first and the sign reads as the world, not the UI
+  for (let s = 0; s < 300; s++) for (const kind of ['altar', 'grave', 'bell', 'book', 'statue', 'well']) {
+    const A = answer(kind, 'read', s * 7919, {}, kind === 'statue' ? { sub: 'king' } : null);
+    for (let n = 0; n < 4; n++) {
+      const G = againOf(kind, s * 7919, kind === 'statue' ? { sub: 'king' } : null, '', n);
+      assert.ok(G.line && G.line.length > 8 && G.sign && G.sign.length > 8, kind);
+      assert.notEqual(G.line, A.line, `${kind} ${s}: another line on return`);
+      assert.ok(!ERR.test(G.line) && !ERR.test(G.sign), `${kind}: ${G.sign}`);
+    }
+    if (A.none) assert.ok(!ERR.test(A.none), A.none);
+  }
+  // through the real click hook: a book read twice; both toasts are the lore style, never the error/system classes
+  const toasts = [], p = { pot: null, fx: { add() {} }, held: () => null, inv: [], sel: 0, mode: 'survival', addXp() {}, sneak: false, dead: false };
+  const game = { seed: 11, ticks: 5000, player: p, world: { dim: 0, get: () => book }, gen: null, target: () => ({ hit: { x: 20, y: 70, z: -4, id: book } }), ui: { toast: (m, c) => toasts.push([m, c]), refresh() {} }, audio: null };
+  const use = () => { for (const h of HOOKS.click) { const r = h(game, 'use'); if (r !== undefined) return r; } };
+  use(); game.ticks += 40; use(); game.ticks += 40; use();
+  assert.equal(toasts.length, 3, 'every read says something');
+  for (const [m, c] of toasts) { assert.ok(/\blore\b/.test(c) && !/\b(err|mod|big)\b/.test(c), c); assert.ok(m.length > 8 && !ERR.test(m), m); }
+  assert.ok(/\bagain\b/.test(toasts[1][1]), 'the second read is the same voice, marked as a return');
+  assert.notEqual(toasts[0][0], toasts[1][0], 'the second read shows something new');
 });
 
 test('bought gear: the villager\'s own hand, new, one of a kind per sale; bought commons stay plain', () => {

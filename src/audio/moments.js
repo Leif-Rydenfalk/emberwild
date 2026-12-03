@@ -474,6 +474,7 @@ export class Moments {
   }
   // the game's hooks that are not a play name: toasts, button hovers, standing and the first omen
   attach(game) {
+    if (this.attachedTo === game) return; this.attachedTo = game;   // once per game: the title attaches early (ui.title), audio.attach again later
     const A = this.A, ui = game.ui;
     if (ui?.toast && !ui.toast.audioWrapped) { const f = ui.toast; const w = function (msg, cls) { try { A.sfx('toast', {}); } catch {} return f.call(this, msg, cls); }; w.audioWrapped = true; ui.toast = w; }
     const ev = game.events;

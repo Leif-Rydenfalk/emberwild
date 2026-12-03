@@ -200,21 +200,21 @@ if (B.candle !== undefined) Object.assign(BLOCKS[B.candle], { candles: 1, lit: t
 for (let n = 1; n <= 4; n++) for (const lit of [false, true]) {
   if (n === 1 && lit) continue;
   const id = 374 + (n - 1) * 2 + (lit ? 1 : 0) - (n > 1 ? 1 : 0);
-  R(id, `candle_${n}${lit ? '_lit' : ''}`, { tex: 'candle', icon: 'candle', shape: 'boxes', boxes: CANDLE_BOXES[n - 1], solid: false, opaque: false, filter: 0, hardness: 0.1, sound: 'wool', light: lit ? 3 * n : 0, drop: B.candle ?? 0, dropN: [n, n], candles: n, lit, hidden: true, display: 'Candle' });   // 374-380
+  R(id, `candle_${n}${lit ? '_lit' : ''}`, { tex: lit ? 'candle_lit' : 'candle_unlit', icon: lit ? 'candle_icon' : 'candle_icon_unlit', icon2d: true, shape: 'boxes', boxes: CANDLE_BOXES[n - 1], solid: false, opaque: false, filter: 0, hardness: 0.1, sound: 'wool', light: lit ? 3 * n : 0, drop: B.candle ?? 0, dropN: [n, n], candles: n, lit, hidden: true, display: 'Candle' });   // 374-380
 }
 
 // ---------------------------------------------------------------- ids 29700-30199 (lead 2026-11-27; orient: false here,
 // facings occupy 4000-28600). 29700-29827: 16 dyed candles x (1-4 candles) x (unlit, lit)
 export const CANDLE_COLORS = ['white', 'light_gray', 'gray', 'black', 'brown', 'red', 'orange', 'yellow', 'lime', 'green', 'cyan', 'light_blue', 'blue', 'purple', 'magenta', 'pink'];
 const CANDLE_HEX = { white: '#eef0f0', light_gray: '#9d9d97', gray: '#4c5458', black: '#26262c', brown: '#835432', red: '#b02e26', orange: '#f08020', yellow: '#f8d03d', lime: '#80c71f', green: '#5e7c16', cyan: '#169c9c', light_blue: '#3ab3da', blue: '#3c44aa', purple: '#8932b8', magenta: '#c74ebd', pink: '#f38baa' };
-const waxTint = c => (img, r, k) => { const f = painterFor('candle'); if (f) f(img, r, k); const t = hex(c); for (let i = 0; i < img.length; i += 4) { if (!img[i + 3]) continue; const R0 = img[i], G0 = img[i + 1], B0 = img[i + 2], flame = R0 > 200 && G0 > 120 && B0 < 120; if (flame) continue; const l = (R0 + G0 + B0) / 3 / 200; img[i] = Math.min(255, t[0] * l); img[i + 1] = Math.min(255, t[1] * l); img[i + 2] = Math.min(255, t[2] * l); } };
+const waxTint = (c, base = 'candle_unlit') => (img, r, k) => { const f = painterFor(base); if (f) f(img, r, k); const t = hex(c); for (let i = 0; i < img.length; i += 4) { if (!img[i + 3]) continue; const R0 = img[i], G0 = img[i + 1], B0 = img[i + 2], flame = R0 > 200 && G0 > 120 && B0 < 120; if (flame) continue; const l = (R0 + G0 + B0) / 3 / 200; img[i] = Math.min(255, t[0] * l); img[i + 1] = Math.min(255, t[1] * l); img[i + 2] = Math.min(255, t[2] * l); } };
 export const COLOR_CANDLES = {};   // colour -> [ids by (n-1)*2 + lit]
 CANDLE_COLORS.forEach((c, ci) => {
-  addPainter(c + '_candle', waxTint(CANDLE_HEX[c]));
+  addPainter(c + '_candle', waxTint(CANDLE_HEX[c])); addPainter(c + '_candle_lit', waxTint(CANDLE_HEX[c], 'candle_lit')); addPainter(c + '_candle_icon', waxTint(CANDLE_HEX[c], 'candle_icon_unlit')); addPainter(c + '_candle_icon_lit', waxTint(CANDLE_HEX[c], 'candle_icon'));
   const ids = [];
   for (let n = 1; n <= 4; n++) for (const lit of [0, 1]) {
     const id = 29700 + ci * 8 + (n - 1) * 2 + lit;
-    R(id, n === 1 && !lit ? c + '_candle' : `${c}_candle_${n}${lit ? '_lit' : ''}`, { tex: c + '_candle', icon: c + '_candle', shape: 'boxes', boxes: CANDLE_BOXES[n - 1], solid: false, opaque: false, filter: 0, hardness: 0.1, sound: 'wool', light: lit ? 3 * n : 0, drop: 29700 + ci * 8, dropN: [n, n], candles: n, lit: !!lit, candleColor: c, orient: false, hidden: !(n === 1 && !lit), display: c.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ') + ' Candle' });
+    R(id, n === 1 && !lit ? c + '_candle' : `${c}_candle_${n}${lit ? '_lit' : ''}`, { tex: lit ? c + '_candle_lit' : c + '_candle', icon: lit ? c + '_candle_icon_lit' : c + '_candle_icon', icon2d: true, shape: 'boxes', boxes: CANDLE_BOXES[n - 1], solid: false, opaque: false, filter: 0, hardness: 0.1, sound: 'wool', light: lit ? 3 * n : 0, drop: 29700 + ci * 8, dropN: [n, n], candles: n, lit: !!lit, candleColor: c, orient: false, hidden: !(n === 1 && !lit), display: c.split('_').map(w => w[0].toUpperCase() + w.slice(1)).join(' ') + ' Candle' });
     ids.push(id);
   }
   COLOR_CANDLES[c] = ids;

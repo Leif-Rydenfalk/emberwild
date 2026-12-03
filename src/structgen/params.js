@@ -19,7 +19,7 @@ export const TUNE = {
   winDense: 0.62,           // above: a window every second post
   chimney2At: 0.72,         // above: a chimney at both gable ends
   dormerAt: 0.5,            // above (and two storeys): dormers in the roof
-  balconyAt: 0.55,
+  balconyAt: 0.3,   // architecture pass: village houses of two storeys carry balconies too (Leif 2026-12-01)
   signP: 0.75,              // tradesmen hang a sign by the door
   coreStone: 0.25,          // extra wealth for building stone in the walled core
   gardenOut: 0.85,          // chance of a kitchen garden behind an outskirts house
@@ -46,11 +46,11 @@ export const WARDS = {
   castle: { density: 0, wealth: 0.4, mix: {} },
   market: { density: 0.95, wealth: 0.25, mix: { merchant_house: 4, inn: 1.5, tavern: 1.5, bakery: 1, butcher: 0.8, jeweller: 0.6, apothecary: 0.7, townhouse: 2, guildhall: 1, town_hall: 1, market_hall: 1, bell_tower: 0.6, fountain: 0.5, warehouse: 0.6 } },
   merchant: { density: 0.9, wealth: 0.3, mix: { merchant_house: 4, townhouse: 3, jeweller: 0.8, glassblower: 0.6, warehouse: 1, inn: 0.8, bathhouse: 0.6, apothecary: 0.6, library: 0.4, guildhall: 0.5 } },
-  patriciate: { density: 0.65, wealth: 0.45, mix: { manor_house: 3, townhouse: 2, merchant_house: 1, library: 0.7, garden: 1, orchard: 0.6, bathhouse: 0.4, fountain: 0.5 } },
+  patriciate: { density: 0.65, wealth: 0.45, mix: { villa: 2.5, manor_house: 3, townhouse: 2, merchant_house: 1, library: 0.7, garden: 1, orchard: 0.6, bathhouse: 0.4, fountain: 0.5 } },
   administration: { density: 0.7, wealth: 0.35, mix: { town_hall: 1, guildhall: 1, prison: 1, barracks: 0.6, library: 0.8, townhouse: 2, merchant_house: 1 } },
   temple: { density: 0.6, wealth: 0.2, mix: { cathedral: 2, temple: 2, chapel: 1.5, monastery: 1, almshouse: 1, library: 0.7, graveyard: 1.5, herbalist: 0.6, bell_tower: 0.6, cottage: 1, garden: 0.6 } },
   craftsmen: { density: 0.85, wealth: 0, mix: { smithy: 2, armourer: 1, fletcher: 1, tannery: 1.2, dyer: 1, weaver: 1.2, carpenter: 1.2, masons_yard: 1, cooper: 1, potter: 1, brewery: 0.8, glassblower: 0.5, paper_maker: 0.8, smokehouse: 0.6, townhouse: 2, cottage: 1.5, workshop_house: 2 } },
-  residential: { density: 0.75, wealth: -0.05, mix: { apiary: 0.3, smokehouse: 0.3, cottage: 4, jettied_cottage: 2.5, townhouse: 3, longhouse: 1, bakery: 0.6, butcher: 0.4, tavern: 0.6, well: 0.4, garden: 0.6, herbalist: 0.4, workshop_house: 1, ruin: 0.4 } },
+  residential: { density: 0.75, wealth: -0.05, mix: { villa: 0.5, apiary: 0.3, smokehouse: 0.3, cottage: 4, jettied_cottage: 2.5, townhouse: 3, longhouse: 1, bakery: 0.6, butcher: 0.4, tavern: 0.6, well: 0.4, garden: 0.6, herbalist: 0.4, workshop_house: 1, ruin: 0.4 } },
   military: { density: 0.6, wealth: 0.05, mix: { barracks: 2, watchtower: 1.5, armourer: 1.5, stable: 1.5, smithy: 1, fletcher: 1, prison: 0.6, cottage: 1 } },
   slum: { density: 0.9, wealth: -0.35, mix: { hut: 5, cottage: 2, tannery: 0.6, almshouse: 0.5, tavern: 0.4, ruin: 1 } },
   dock: { density: 0.75, wealth: -0.05, mix: { dock_shed: 3, warehouse: 2, fishmonger: 2, smokehouse: 1.5, paper_maker: 0.8, cooper: 1, tavern: 1, inn: 0.6, watermill: 1, cottage: 1.5 } },
@@ -112,6 +112,9 @@ export const TYPES = {
   stable: T({ role: 'stable', w: [10, 14], d: [6, 8], fh: [4, 5], style: { plank: 3, timber: 1 }, rooms: [['stable']], yard: ['pen'], yd: [4, 7] }),
   barn: T({ role: 'barn', w: [10, 14], d: [8, 10], fh: [6, 6], style: { plank: 3 }, roof: { steep: 3, gable: 1 }, rooms: [['stable', 'store']], yard: ['pen'], yd: [3, 6], cellar: 0 }),
   granary: T({ role: 'granary', w: [6, 8], d: [6, 8], fh: [5, 6], style: { stone: 1, plank: 1 }, rooms: [['store']], stilts: 0.4, cellar: 0.4 }),
+  // a villa (Leif 2026-12-01: "there should be more villas and fetures"): two or three storeys, a roofed porch with the balcony
+  // over it, tall paired windows, chimneys at both ends, a hall and kitchen below, bedrooms and a library over, a walled garden
+  villa: T({ role: 'villa dwelling', w: [11, 14], d: [9, 11], fl: [2, 3], fh: [5, 5], style: { stone: 2, mixed: 2, timber: 1 }, roof: { hip: 3, gable: 1 }, rooms: [['hall', 'kitchen'], ['bedroom', 'library'], ['bedroom', 'bedroom']], yard: ['garden'], yd: [4, 6], det: { chimney: 1, porch: 1, balcony: 0.9, dormer: 0.4 }, cellar: 0.7 }),
   farmhouse: T({ role: 'farmhouse', w: [9, 12], d: [7, 9], fl: [1, 2], rooms: [['kitchen', 'cottage'], ['bedroom', 'store']], work: ['composter'], det: { chimney: 0.8, porch: 0.6 }, yard: ['garden'], yd: [3, 6], cellar: 0.5 }),
   watermill: T({ role: 'mill', w: [8, 10], d: [7, 9], fl: [2, 2], style: { stone: 2, timber: 1 }, rooms: [['store'], ['store']], items: ['grindstone', 'barrel'], work: ['grindstone'], yard: ['wheel'], yd: [0, 1], min: 1 }),
   windmill: T({ role: 'mill', w: [7, 9], d: [7, 9], mass: 'windmill', fh: [10, 14], style: { plank: 1, stone: 1 }, items: ['grindstone', 'barrel'], min: 1 }),
@@ -143,7 +146,7 @@ export const CIVIC_WARD = {
   cathedral: ['temple', 'market'], temple: ['temple', 'residential'], chapel: ['temple', 'residential', 'green'], monastery: ['temple', 'park', 'farm'], graveyard: ['temple', 'residential', 'green'],
   town_hall: ['market', 'administration'], market_hall: ['market'], guildhall: ['market', 'merchant', 'administration'], bell_tower: ['market', 'temple'], fountain: ['market', 'patriciate', 'park'],
   library: ['administration', 'temple', 'patriciate'], bathhouse: ['merchant', 'patriciate', 'dock'], prison: ['administration', 'military'], barracks: ['military', 'administration'],
-  watchtower: ['military', 'slum', 'farm'], windmill: ['farm', 'green', 'slum', 'residential', 'park'], weigh_house: ['market'], paper_maker: ['craftsmen', 'dock'], granary: ['farm', 'green', 'residential', 'craftsmen'], bakery: ['market', 'residential', 'green', 'craftsmen'], watermill: ['dock', 'farm'], manor_house: ['patriciate'], almshouse: ['temple', 'slum'],
+  watchtower: ['military', 'slum', 'farm'], windmill: ['farm', 'green', 'slum', 'residential', 'park'], weigh_house: ['market'], paper_maker: ['craftsmen', 'dock'], granary: ['farm', 'green', 'residential', 'craftsmen'], bakery: ['market', 'residential', 'green', 'craftsmen'], watermill: ['dock', 'farm'], manor_house: ['patriciate'], villa: ['patriciate', 'residential', 'green'], almshouse: ['temple', 'slum'],
 };
 
 // ---------- mapping functions: settlement + ward + plot -> one building's parameters ----------

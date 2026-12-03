@@ -24,6 +24,10 @@ import { compileModule } from '../core/core.js';
 export const WIN = { XZ: 4, Y: 3 };           // sections round the listener's section (9 x 7 x 9)
 export const REFRESH_MS = 2000;
 export const SYNC_PER_TICK = 48, SYNC_MS = 0.4, SCENE_CACHE = 48, OCC_PER_TICK = 48, INVAL_R = 56;
+// (round 7) a failed worker is started again after these pauses, then the main thread keeps the tracing; a worker
+// that has requests out and says nothing for STALL_MS counts as failed
+export const RETRY_MS = [3000, 15000, 60000], STALL_MS = 15000;
+const short = (x, n = 300) => (x == null ? null : String(x).slice(0, n));
 export function mainTableFns() {
   return {
     absorb: (d) => ABSORB[familyOf(d)] ?? 0.3, cost: blockCost, pinfo: portalInfo, refl: reflOf,
@@ -52,28 +56,53 @@ export class AcousticBridge {
     this.list = null; this.cur = 0; this.center = null; this.world = null; this.dim = null; this.cols = new Map();   // cols: the window's columns, looked up once a sweep
     this.edits = []; this.scenes = new Map(); this.scene = null; this.sceneKey = null; this.want = null; this.pend = new Set();
     this.fresh = false; this.occQ = new Map(); this.occPend = new Set(); this.seq = 0;
-    this.stats = { secs: 0, edits: 0, scenes: 0, sceneMs: 0, occ: 0, occMs: 0, mainMs: 0, mainMax: 0, max: {} };
+    // stats are counts; census() gives the sizes (round 7: they used to share the names 'secs' / 'scenes' / 'edits',
+    // and the audio report spread both, so the census's scene cache size (often 0 in flight: landing sections
+    // invalidate it) hid the count of answered scenes: Leif's 'scenes: 0' with a working worker)
+    this.stats = { sent: 0, editsSent: 0, asked: 0, answered: 0, sceneMs: 0, occ: 0, occMs: 0, errors: 0, mainMs: 0, mainMax: 0, max: {} };
     this.gen = null;
+    this.up = false; this.upMs = 0; this.err = null; this.lastErr = null; this.fails = 0; this.retryAt = 0; this.lastMsg = 0; this.noWorker = false;
   }
   // the worker gets the core module the chunk workers use (world.wasmModule, compiled once), else compiles its own copy
   start(game) {
-    if (this.w || this.dead) return !!this.w;
-    if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; return false; }
+    if (this.w) return true;
+    if (this.dead) {                 // (round 7) a failed worker gets RETRY_MS.length more starts, then the main thread
+      if (this.noWorker || this.fails > RETRY_MS.length || performance.now() < this.retryAt) return false;
+      this.dead = false;
+    }
+    if (typeof Worker === 'undefined' || typeof window === 'undefined') { this.dead = true; this.noWorker = true; return false; }
     try {
-      this.w = new Worker(new URL('./acousticsworker.js', import.meta.url), { type: 'module' });
-      this.w.onmessage = (e) => this.onMsg(e.data);
-      this.w.onerror = (e) => { console.warn('[acoustics] worker failed; the audio traces on the main thread', e?.message || ''); this.fail(); };
+      const w = this.w = new Worker(new URL('./acousticsworker.js', import.meta.url), { type: 'module' });
+      this.up = false; this.lastMsg = performance.now(); this.t0 = this.lastMsg;
+      w.onmessage = (e) => { if (this.w === w) { this.lastMsg = performance.now(); this.onMsg(e.data); } };
+      // a module worker that cannot load (a 404 mid-publish, a cut connection) fires an Event without a message
+      w.onerror = (e) => { if (this.w !== w) return; try { e?.preventDefault?.(); } catch {} this.fail('onerror', e?.message || (e?.filename ? '' : 'the worker script did not load (no message)'), e?.filename ? e.filename.replace(/^.*\/\/[^/]+/, '') + ':' + e.lineno + ':' + e.colno : null); };
+      w.onmessageerror = () => { if (this.w === w) this.fail('messageerror', 'a message could not be read'); };
       const mod = game?.world?.wasmModule;
-      const send = (m) => { try { this.w?.postMessage({ t: 'init', module: m || null }); } catch { this.w?.postMessage({ t: 'init', module: null }); } };
+      const send = (m) => { if (this.w !== w) return; try { w.postMessage({ t: 'init', module: m || null }); } catch { try { w.postMessage({ t: 'init', module: null }); } catch (x) { this.fail('init', x?.message || x); } } };
       if (mod) send(mod); else compileModule().then(send, () => send(null));
-    } catch { this.fail(); }
+    } catch (x) { this.fail('construct', x?.message || x, x?.stack); }
     return !!this.w;
   }
-  fail() { try { this.w?.terminate(); } catch {} this.w = null; this.dead = true; this.ready = false; }
+  // (round 7) why the worker stopped is kept (this.err, in the metrics' ax and the census); the window, the
+  // caches and the per-id tables start over with the next worker; meanwhile `ready` is false: the main-thread path
+  fail(kind = 'stopped', msg = null, where = null) {
+    try { this.w?.terminate(); } catch {}
+    const now = performance.now();
+    this.err = { kind, msg: short(msg), where: short(where, 200), atS: Math.round(now / 1000), up: this.up, answered: this.stats.answered, fails: this.fails + 1 };
+    if (!this.errLogged2) { this.errLogged2 = true; console.warn('[acoustics] worker failed; the audio traces on the main thread:', kind, msg || '', where || ''); }
+    try { globalThis.window?.__ewErr?.('audio', 'acoustics worker ' + kind + ': ' + (msg || '') + (where ? ' @' + where : '')); } catch {}
+    this.w = null; this.dead = true; this.ready = false; this.up = false;
+    this.retryAt = now + (RETRY_MS[this.fails] ?? Infinity); this.fails++;
+    this.tablesN = -1; this.tgen = null; this.world = null; this.dim = null; this.center = null;
+    this.sent.clear(); this.cols.clear(); this.scenes.clear(); this.scene = null; this.pend.clear(); this.occQ.clear(); this.occPend.clear(); this.edits = [];
+  }
   // the per-tick part (audio.js tickSystem): a few hundred microseconds at most
   tick(game) {
-    if (this.dead || !this.start(game)) return;
+    if (!this.start(game)) return;
     const t0 = performance.now(), dl = t0 + SYNC_MS;
+    // (round 7) a worker with requests out that has said nothing for STALL_MS is stuck (or gone without an error)
+    if ((this.pend.size || this.occPend.size || !this.up) && this.lastMsg && t0 - this.lastMsg > (this.up ? STALL_MS : 2 * STALL_MS)) { this.fail(this.up ? 'stall' : 'no answer to init', `${this.pend.size} scenes, ${this.occPend.size} paths waiting ${((t0 - this.lastMsg) / 1000).toFixed(0)} s`); return; }
     const lap = (k, t) => { const n = performance.now(), d = n - t, M = this.stats.max; if (d > (M[k] || 0)) M[k] = +d.toFixed(2); return n; };
     if (this.tablesN !== BLOCKS.length) {          // the per-id tables, ~1 ms a tick until done (and again when mods add blocks)
       this.ready = false;
@@ -99,7 +128,7 @@ export class AcousticBridge {
       this.sync(w, dl);
     }
     tl = lap('sync', tl);
-    this.ready = this.tablesN >= 0;
+    this.ready = this.tablesN >= 0 && this.up;   // (round 7) and the worker's core runs
     // the scene of the listener's cell: from the cache, else asked for (the last one plays meanwhile)
     const key = cellKey(p.pos.x, hy, p.pos.z), s = this.scenes.get(key);
     if (s) { if (this.scene !== s) { this.scene = s; this.fresh = true; } this.sceneKey = key; }
@@ -119,8 +148,8 @@ export class AcousticBridge {
     }
   }
   onEdit(x, y, z, b) {
-    if (!this.sent.has(secK(x >> 4, y >> 4, z >> 4))) return;
-    this.edits.push(x, y, z, b < 0 ? 0 : b); this.stats.edits++;
+    if (!this.w || !this.sent.has(secK(x >> 4, y >> 4, z >> 4))) return;
+    this.edits.push(x, y, z, b < 0 ? 0 : b); this.stats.editsSent++;
     this.invalidate(x, y, z, INVAL_R, true);
   }
   // scenes whose cell is within r of (x, y, z) are traced again when next wanted; occ: the cached paths go stale too
@@ -151,7 +180,7 @@ export class AcousticBridge {
       tr ||= []; const m = { cx, cy, cz };
       if (!e || e.s !== s) m.s = s.toMsg(tr);
       if (!e || e.l !== l) m.l = l == null ? null : typeof l === 'number' ? l : (() => { const c = l.slice(); tr.push(c.buffer); return c; })();
-      (out ||= []).push(m); this.sent.set(k, { s, l, cx, cy, cz }); n++; this.stats.secs++;
+      (out ||= []).push(m); this.sent.set(k, { s, l, cx, cy, cz }); n++; this.stats.sent++;
       if (!e || e.s !== s) this.invalidate(cx * 16 + 8, cy * 16 + 8, cz * 16 + 8, INVAL_R, !!e);
       if (this.cur === 0) break;                      // a sweep ends at the wrap (round 6: the next starts only on a change)
       if ((checks & 7) === 0 && performance.now() > dl) break;
@@ -159,7 +188,7 @@ export class AcousticBridge {
     if (out) this.w.postMessage({ t: 'secs', list: out }, tr || []);
   }
   ask(game, key, p, hy) {
-    this.pend.add(key);
+    this.pend.add(key); this.stats.asked++;
     const A = this.A, id = ++this.seq;
     this.w.postMessage({ t: 'scene', id, key, x: p.pos.x, y: hy, z: p.pos.z, py: p.pos.y + 1.6, dim: this.dim, wind: game.wind?.dir || null, far: !!A.farIn });
   }
@@ -174,7 +203,7 @@ export class AcousticBridge {
   }
   onMsg(m) {
     if (m.t === 'scene') {
-      this.pend.delete(m.key); this.stats.scenes++; this.stats.sceneMs = m.ms;
+      this.pend.delete(m.key); this.stats.answered++; this.stats.sceneMs = m.ms;
       if (m.dim !== this.dim || !m.scene) return;
       m.scene.got = performance.now(); this.scenes.delete(m.key); this.scenes.set(m.key, m.scene);
       if (this.scenes.size > SCENE_CACHE) this.scenes.delete(this.scenes.keys().next().value);
@@ -182,8 +211,19 @@ export class AcousticBridge {
       const PC = this.A.prop?.cache, now = this.A.now?.() ?? 0;
       for (let i = 0; i < m.res.length; i += 2) { this.occPend.delete(m.res[i]); if (PC) PC.set(m.res[i], { t: now, r: m.res[i + 1] }); }
       this.stats.occ += m.res.length / 2; this.stats.occMs = m.ms;
-    } else if (m.t === 'dead') { console.warn('[acoustics] no wasm in the worker; the audio traces on the main thread'); this.fail();
-    } else if (m.t === 'error') { if (!this.errLogged) { this.errLogged = true; console.warn('[acoustics] worker:', m.err); } }
+    } else if (m.t === 'up') { this.up = true; this.upMs = Math.round(m.ms || 0);
+    } else if (m.t === 'dead') { this.fail('no wasm in the worker', m.err || null, m.module ? 'module handed over' : 'own fetch');
+    } else if (m.t === 'error') {
+      this.stats.errors++; this.lastErr = { req: m.req || null, msg: short(m.err, 500), atS: Math.round(performance.now() / 1000) };
+      if (m.req === 'scene' && m.key != null) this.pend.delete(m.key);
+      if (m.keys) for (const k of m.keys) this.occPend.delete(k);
+      if (!this.errLogged) { this.errLogged = true; console.warn('[acoustics] worker:', m.err); }
+    }
   }
-  census() { return { secs: this.sent.size, scenes: this.scenes.size, occQ: this.occQ.size, occPend: this.occPend.size, edits: this.edits.length }; }
+  census() { return { secs: this.sent.size, scenes: this.scenes.size, occQ: this.occQ.size, occPend: this.occPend.size, edits: this.edits.length, up: this.up, fails: this.fails, err: this.err ? this.err.kind + ': ' + (this.err.msg || '') : null }; }
+  // the metrics' ax entry: state, counts, sizes, and the failure with its feature checks
+  report() {
+    return { ready: this.ready, dead: this.dead, up: this.up, upMs: this.upMs, noWorker: this.noWorker, ...this.stats, ...this.census(), err: this.err, lastErr: this.lastErr,
+      env: this.err ? { secure: globalThis.isSecureContext ?? null, coi: globalThis.crossOriginIsolated ?? null, wasm: typeof WebAssembly, worker: typeof Worker, href: short(globalThis.location?.origin + globalThis.location?.pathname, 120) } : undefined };
+  }
 }

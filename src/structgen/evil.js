@@ -47,6 +47,14 @@ function plunder(plan, site) {
   });
 }
 
+// the trap's room and floor cell, or null: a few in a hundred evil places with danger >= 0.6, never the keep
+export const SIGIL = { minDanger: 0.6, chance: 0.05 };
+export function sigilRoom(site, rooms, keep, danger) {
+  if (B.dread_sigil === undefined || danger < SIGIL.minDanger || H(site.id | 0, 41, 7, 4130) >= SIGIL.chance) return null;
+  const cand = rooms.filter(p => p !== keep); if (!cand.length) return null;
+  const p = cand[Math.floor(H(site.id | 0, 42, 7, 4131) * cand.length) % cand.length], [cx, y, cz] = centre(p);
+  return [cx + 1, y, cz - 1];   // beside the room's centre (a cage may stand on the centre)
+}
 function evilHold(plan, site) {
   const rng = new Rand(site.id | 0, 4120, 0), danger = dangerAt(site.x, site.z), rooms = roomsOf(plan);
   const keep = rooms.find(p => /keep/.test(p.tag)) || rooms.slice().sort((a, b) => (b.x1 - b.x0) * (b.z1 - b.z0) - (a.x1 - a.x0) * (a.z1 - a.z0))[0];
@@ -60,18 +68,31 @@ function evilHold(plan, site) {
     }
   }, 3);
   // cages through the halls and towers: more far out
-  const nCage = Math.min(rooms.length, 2 + Math.round(danger * 8)), mobs = danger > 0.4 ? MOBS_FAR : MOBS_NEAR, posts = [];
-  rng.shuffle(rooms.slice()).slice(0, nCage).forEach((p, k) => {
-    const [cx, y, cz] = centre(p), mob = mobs[k % mobs.length];
+  // a castle with planned rooms (castle_rooms.js) puts its cages on a free floor cell of those rooms, never on its furniture or stairs
+  const planned = (plan.rooms || []).filter(r => r.open && r.kind !== 'bailey').map(r => ({ x0: r.box.x0 - 1, x1: r.box.x1 + 1, z0: r.box.z0 - 1, z1: r.box.z1 + 1, y0: r.box.y0 - 1, y1: r.box.y1, open: r.open, role: r.role }));
+  const cageRooms = planned.length ? planned : rooms;
+  const nCage = Math.min(cageRooms.length, 2 + Math.round(danger * 8)), mobs = danger > 0.4 ? MOBS_FAR : MOBS_NEAR, posts = [];
+  rng.shuffle(cageRooms.slice()).slice(0, nCage).forEach((p, k) => {
+    const [cx, y, cz] = p.open ? [p.open[0], p.open[1] - 1, p.open[2]] : centre(p), mob = mobs[k % mobs.length];
     plan.op(cx, y + 1, cz, cx, y + 1, cz, c => c.set(cx, y + 1, cz, B.spawner_cage ?? B.iron_bars), 3);
     plan.mark(cx, y + 1, cz, { t: 'cage', mob });
     posts.push({ x: cx + 1, y: y + 1, z: cz, tag: k === 0 ? 'captain' : 'guard' });
   });
+  // the rift trap (README "Horror monsters" 6): rarely, only where the host is deadliest, one room's floor holds a Dread
+  // Sigil that sends whoever steps on it hundreds of blocks down (src/systems/dreadtrap.js)
+  const trap = sigilRoom(site, rooms, keep, danger);
+  if (trap) { const [tx, ty, tz] = trap; plan.op(tx, ty, tz, tx, ty, tz, c => c.set(tx, ty, tz, B.dread_sigil), 3); plan.mark(tx, ty, tz, { t: 'trap', kind: 'rift' }); }
   // black banners at the corners of the rooms the host holds
   for (const p of rooms.slice(0, 8)) for (const [x, z] of [[p.x0 - 1, p.z0 - 1], [p.x1 + 1, p.z1 + 1]]) plan.op(x, p.y0 + 1, z, x, p.y0 + 4, z, c => { c.soft(x, p.y0 + 3, z, B.banner_sable_x ?? B.black_wool); c.soft(x, p.y0 + 2, z, B.black_wool); }, 3);
   // the lieutenant's lair: the keep's floor, the hoard round it, the throne post
   let throne = null;
-  if (keep) {
+  const throneRoom = (plan.rooms || []).find(r => r.role === 'throne' && r.open);
+  if (throneRoom) {   // the planned throne room holds the hoard chest and the lieutenant
+    const [tx, ty, tz] = throneRoom.open;
+    throne = [tx, ty, tz];
+    plan.mark(tx, ty, tz, { t: 'spawn', mob: danger > 0.5 ? 'warlord' : 'reaver_captain', boss: true, n: 1 });
+    posts.unshift({ x: tx, y: ty, z: tz, tag: 'ruler' });
+  } else if (keep) {
     const [cx, y, cz] = centre(keep), n = 2 + Math.round(danger * 2);
     for (let k = 0; k < n; k++) {
       const x = k & 1 ? keep.x1 - 1 : keep.x0 + 1, z = k & 2 ? keep.z1 - 1 : keep.z0 + 1;

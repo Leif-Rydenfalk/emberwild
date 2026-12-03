@@ -20,7 +20,7 @@ import { ITEMS, BY_NAME as B } from '../blocks.js';
 import { addShadow, shadowOf } from '../magic/dread.js';
 import { potOf } from '../magic/power.js';
 import { evilAt, POLARITY } from '../magic/polarity.js';
-import { soulOfProps, eatProps } from '../itemprops.js';   // blessed / cursed as properties of any food (Leif 2026-11-30)
+import { soulOfProps, eatProps, eatsProps } from '../itemprops.js';   // blessed / cursed as properties of any food (Leif 2026-11-30)
 
 export const POWERS = {
   SHADOW: 0.02, DREAD: 0.12, CLEANSE: 0.04, CALM: 0.3,      // per tier: shadow added / taken, dread added / taken
@@ -210,7 +210,7 @@ export function onEatItem(game, id, pr = null) {
   const d = ITEMS[id], p = game?.player; if (!d || !p) return null;
   if (d.returns && p.mode !== 'creative') { const fl = B.glass_flask; if (fl !== undefined && p.give?.(fl, 1) > 0) game.entities?.dropItem?.(fl, 1, p.pos.x, p.pos.y + 1, p.pos.z); }
   if (d.menuCures && p.fx?.on) for (const c of d.menuCures) if (p.fx.on[c]) p.fx.remove(c);
-  if (soulOfProps(pr)) return eatProps(p, pr, applySoul, game);
+  if (eatsProps(pr)) return eatProps(p, pr, applySoul, game);   // a soul (blessed / cursed) or effects (rotten: nausea, hunger)
   return d.soul ? applySoul(p, d.soul, game) : null;
 }
 

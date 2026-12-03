@@ -60,6 +60,9 @@ function built(id) {
   if (d.liquid || d.leaves) return false;
   return !/^(fire|snow_layer|wheat_|carrots_|potatoes_|beetroots_|farmland|tall_grass|.*_leaves)/.test(d.name);
 }
+// a voxel someone placed or changed after the world was generated (the player, or the folk): world.modified holds it.
+// A generated chest (a structure's loot) is not. null when the world keeps no edit record (node fakes).
+export function editedAt(w, x, y, z) { const M = w?.modified; if (!(M instanceof Map)) return null; const m = M.get(mkey(w.dim | 0, x, y, z)); return m instanceof Map && m.has(idx(x, y, z)); }
 // for node tests: record an edit the way World.setMany does
 export function recordEdit(w, x, y, z, b) {
   w.modified ||= new Map();

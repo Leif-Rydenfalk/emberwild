@@ -1135,3 +1135,42 @@ test('alone in the wild the land is not silent: sparse, quiet, far calls by biom
     for (const s of wild) { assert.ok(s.vol <= 0.05, s.key + ' quiet'); assert.ok(MAN[s.sample], s.key + ' sample ' + s.sample); }
   }
 });
+
+// Leif 2026-12-01 (001553): the water was "stuck to my head"; (180147) rain overpowered by wind; 2026-11-30 (144432)
+// ghosts need creepier sounds; (143705) evil castles need dread in their rooms.
+import { RAIN_FRONT } from '../src/audio/weather.js';
+import { ghostPass } from '../src/audio/coverage.js';
+import { ROOM_SHOTS } from '../src/audio/mood.js';
+test('water emitters stay at their water as you walk; the storm wind steps back for the rain; ghosts and evil castles', () => {
+  const { a, ctx } = started(); const amb = a.ambience;
+  const water = new Set(); for (let x = -40; x <= 40; x++) water.add(x + ',60,6');   // a canal along x at z = 6
+  const w = { get: (x, y, z) => water.has(`${x},${y},${z}`) ? B.water : 0 };
+  const pool = (px) => [-3, 2, 7, 12].map(dx => [Math.floor(px) + dx, 60, 6, 0, 0]);      // the scan's points, re-sampled round you
+  amb.env.x = 0; amb.env.z = 0; const first = amb.anchors('run', 3, pool(0), w).map(q => q && q[0]);
+  const keep = []; for (let px = 1; px <= 20; px++) { amb.env.x = px; keep.push(amb.anchors('run', 3, pool(px), w)[0]?.[0]); }
+  assert.ok(keep.slice(0, 15).every(x => x === first[0]), `the first emitter stays at its cell (x ${first[0]}) while you walk 15 blocks: ${keep.slice(0, 15)}`);
+  amb.env.x = 60; const far = amb.anchors('run', 3, pool(60), w); assert.ok(far[0][0] !== first[0], 'let go past 30 blocks, a new one nearby');
+  const sp = amb.anchors('sp', 3, [[0, 60, 6], [1, 60, 6], [3, 60, 6], [9, 60, 6], [20, 60, 6]].map(q => [...q, 0, 0]), w).filter(Boolean);
+  for (let i = 0; i < sp.length; i++) for (let j = i + 1; j < sp.length; j++) assert.ok(Math.abs(sp[i][0] - sp[j][0]) >= 7, 'spread out');
+  // storm: the howl sits under the rain now
+  assert.ok(RAIN_FRONT.duck >= 0.5 && RAIN_FRONT.up > 1.3, 'at full rain the wind beds halve and the rain beds rise ~3 dB');
+  // a ghost: no bright void call; a breath, the same take gliding across, a sub; all quiet
+  for (const [n, e] of Object.entries(MAN)) a.bank.set(n, e.files.map(f => ctx.createBuffer(1, Math.max(1, Math.round(f.dur * 4000)), 4000)));
+  const player = { pos: { x: 0.5, y: 61, z: 0.5 }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, eye: 1.62, armor: [], held: () => null, onGround: true };
+  a.game = { player, world: { dim: 0, get: () => 0 }, entities: { list: [] } };
+  const bufs = []; const so = a.sample.bind(a); a.sample = (v, t, b, s) => { bufs.push(b); return so(v, t, b, s); };
+  const vols = []; const vo = a.voice.bind(a); a.voice = (prio, p, maxD, vol, bus, o) => { vols.push(vol); return vo(prio, p, maxD, vol, bus, o); };
+  assert.ok(ghostPass(a, { x: 0.5, y: 61, z: 0.5 }) >= 3);
+  for (let k = 0; k < 100; k++) { ctx.currentTime += 0.05; a.pump?.(); a.flush?.(); }
+  const ghost = bufs.filter(b => a.bank.buf.mob_ghost.includes(b));
+  assert.ok(ghost.length >= 2 && new Set(ghost).size === 1, 'one ghost: the same take at each station (' + ghost.length + ')');
+  assert.ok(vols.every(v => v <= 0.08), 'quiet: ' + vols);
+  // evil castles: their own place, bed, dread, and sparse room sounds that exist
+  assert.equal(placeOf({ dim: 0, biome: 'plains' }, {}, 0, null, { kind: 'dark_castle', dark: true }), 'evil_castle');
+  assert.equal(placeOf({ dim: 0, biome: 'plains' }, {}, 0, null, { kind: 'castle' }), 'castle');
+  assert.ok(PLACE_SETS.evil_castle.length >= 5 && PLACE_BED.evil_castle);
+  assert.ok(ROOM_SHOTS.every(s => MAN[s.sample] && s.vol <= 0.1), 'room sounds quiet and recorded');
+  const M = new MoodScape(a); let n = 0; a.ambience.layerShot = () => { n++; };
+  for (let k = 0; k < 20 * 300; k++) { ctx.currentTime += 0.05; M.rooms(a.ambience.env); }
+  assert.ok(n >= 6 && n <= 20, `about one every 15-45 s over 5 min: ${n}`);
+});

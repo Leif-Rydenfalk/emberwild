@@ -50,7 +50,7 @@ function go(c, e, tx, ty, tz, spd = 1) {
   if (r.jump && e.onGround) e.vel.y = Math.max(e.vel.y, 0.42);
   if (r.door) breakDoor(c, e, r.door);
   turnTo(e, r.mx, r.mz);
-  return { mx: r.mx, mz: r.mz, arrived: r.arrived };
+  return { mx: r.mx, mz: r.mz, arrived: r.arrived, jump: !!r.climb };   // jump: the body wants up (entities.js: climbs a ladder or vine only then)
 }
 // a pack does not queue behind one another: each member closes on its own side of the target until it is near
 function flank(e, tx, tz, dist) {

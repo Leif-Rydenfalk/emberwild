@@ -24,12 +24,14 @@ export function planHomestead(site, T, seed) {
   const P = makePalette(rng.sub(2), biome, story, {});
   const D = new Decay(P, rng, story), F = story.flags, living = story.living, surf = surfaceFor(group);
   const occ = new Occ(8), cx = site.x, cz = site.z;
-  const role = site.starter ? 'farmhouse' : site.vacant ? rng.wpick({ cottage: 3, farmhouse: 2, townhouse: 1 }) : rng.wpick({ hut: 3, cottage: 3, farmhouse: 2, longhouse: 1.5 });
+  const role = site.starter ? 'farmhouse' : site.vacant ? rng.wpick({ cottage: 3, farmhouse: 2, townhouse: 1 }) : rng.wpick({ hut: 2.5, cottage: 3, farmhouse: 2.5, longhouse: 1.5, villa: 0.8 });
   if (site.vacant) plan.forceTeach = ['cold_kiln', 'workbench'];
   // a starter farmstead (near spawn) always shows the basics: a cold kiln with ore, a workbench, the plot
   if (site.starter) plan.forceTeach = ['cold_kiln', 'workbench'];
   const spec = houseSpec(rng.sub(3), role, P, story);
-  const door = rng.int(0, 3);
+  // the door faces the side whose land lies nearest the floor (Leif 2026-12-01: "how do they evne get up"), the draw breaks ties
+  const door0 = rng.int(0, 3), hw0 = Math.max(spec.w, spec.d) >> 1, gy0 = T.ground(cx, cz);
+  const door = [0, 1, 2, 3].map(d => { const [dx, dz] = DIRS[d]; let e = 0; for (let k = 3; k <= 7; k += 2) e += Math.abs(T.ground(cx + dx * (hw0 + k), cz + dz * (hw0 + k)) - gy0); return [e + (d === door0 ? -0.5 : 0), d]; }).sort((a, b) => a[0] - b[0])[0][1];
   const hr = rng.sub(4);
   const s = placeHouse(plan, spec, cx, cz, T.ground(cx, cz), door, { P, D, story, rng: hr, seed: P.seed, ground: surf, work: living ? stationFor(role === 'farmhouse' ? 'farmhouse' : 'any', hr) : null, role: 'homestead' });
   occ.add(box(s.x0 - 3, s.y, s.z0 - 3, s.x1 + 3, s.y + 20, s.z1 + 3), 'house');

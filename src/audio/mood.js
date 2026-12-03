@@ -158,6 +158,9 @@ export const PLACE_SETS = {
   cave_shallow: ['drip_hall', 'bat_colony', 'moss_drip', 'stone_settle', 'knock_stone'], cave_deep: ['drip_pair', 'big_shift', 'crawler_click', 'rumble', 'tunnel_wind', 'choir_moan'],
   abyss: ['drone_under', 'breath_deep', 'other_heart', 'whisper_close', 'dead_choir'],
   holy: ['shimmer_swell', 'choir_deep', 'bell_distant', 'glass_harmonics', 'voice_far'],
+  // an evil castle's rooms (Leif 2026-11-30, 143705: dread, evil, death and darkness): chains, a knell, breath that
+  // is not yours, a dead choir, stone groaning; sparse (the place meter) with the room one-shots (MoodScape.rooms)
+  evil_castle: ['chains', 'death_knell', 'not_your_breath', 'dead_choir', 'stone_groan', 'long_moan', 'whisper_close'],
 };
 // each place's evolving synth bed (Aetherplant weather kinds: 0 wind, 1 forest breeze, 4 river, 5 waves, 7 lava, 8 cave air, 9 crickets)
 export const PLACE_BED = {
@@ -165,7 +168,7 @@ export const PLACE_BED = {
   desert: { kind: 0, i: 0.5, b: 0.6, level: 0.014, f: 5000 }, shore: { kind: 5, i: 0.5, b: 0.4, level: 0.012, f: 4000 }, swamp: { kind: 9, i: 0.5, b: 0.5, level: 0.012, f: 5000 },
   snow: { kind: 0, i: 0.45, b: 0.6, level: 0.014, f: 5000 }, jungle: { kind: 9, i: 0.7, b: 0.7, level: 0.014, f: 5000 }, river: { kind: 4, i: 0.4, b: 0.4, level: 0.01, f: 3500 },
   town: { kind: 1, i: 0.3, b: 0.4, level: 0.008, f: 4000 }, castle: { kind: 0, i: 0.5, b: 0.3, level: 0.014, f: 2500 }, ruins: { kind: 0, i: 0.5, b: 0.45, level: 0.016, f: 3000 },
-  evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, magic: { kind: 1, i: 0.3, b: 0.6, level: 0.01, f: 5000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
+  evil: { kind: 8, i: 0.6, b: 0.25, level: 0.018, f: 1500 }, evil_castle: { kind: 8, i: 0.55, b: 0.15, level: 0.016, f: 1000 }, magic: { kind: 1, i: 0.3, b: 0.6, level: 0.01, f: 5000 }, temple: { kind: 8, i: 0.35, b: 0.5, level: 0.012, f: 3000 },
   ember: { kind: 7, i: 0.6, b: 0.3, level: 0.016, f: 2500 }, void: { kind: 0, i: 0.35, b: 0.6, level: 0.016, f: 5000 },
   ember_ash: { kind: 7, i: 0.4, b: 0.2, level: 0.014, f: 1500 }, ember_glimmer: { kind: 1, i: 0.4, b: 0.5, level: 0.012, f: 4000 }, ember_cinder: { kind: 7, i: 0.8, b: 0.4, level: 0.02, f: 2500 }, ember_bastion: { kind: 8, i: 0.5, b: 0.3, level: 0.014, f: 2000 },
   cave_shallow: { kind: 8, i: 0.4, b: 0.6, level: 0.012, f: 4000 }, cave_deep: { kind: 8, i: 0.6, b: 0.35, level: 0.014, f: 2500 }, abyss: { kind: 8, i: 0.5, b: 0.15, level: 0.012, f: 900 }, holy: { kind: 5, i: 0.2, b: 0.7, level: 0.01, f: 6000 },
@@ -186,6 +189,7 @@ export function structurePlace(kind = '') {
 export function placeOf(env = {}, fx = {}, town = 0, site = null, surface = null) {
   if (env.dim === 1) { const eb = env.embBiome || ''; return /ash/.test(eb) ? 'ember_ash' : /glimmer|emberwood/.test(eb) ? 'ember_glimmer' : /cinder/.test(eb) ? 'ember_cinder' : /bastion|fort/.test(eb) ? 'ember_bastion' : 'ember'; }
   if (env.dim === 2) return 'void';
+  if (surface && (surface.dark || /^(dark_castle|black_castle|evil_castle)$/.test(surface.kind || surface.type || ''))) return 'evil_castle';   // structgen dark: true; before the caves (its stone rooms read as a cave)
   // caves by depth, when not in a planned site (those have their own sets by tag) and not on the surface
   if (!site && (env.cave || 0) > 0.3) { const depth = (env.h ?? 64) - (env.y ?? 64); return (env.deep || 0) > 0.15 || depth > 70 ? 'abyss' : depth > 30 ? 'cave_deep' : 'cave_shallow'; }
   if ((fx.holy || 0) > 0.35) return 'holy';
@@ -335,6 +339,14 @@ export function dreadRate({ depth = 0, dark = false, site = null, evil = 0, home
   const deep = Math.max(0, Math.min(1, (depth - 30) / 60)), siteK = site?.tag && /tomb|silence|skitter|chant|hall/.test(site.tag) ? 1 : 0;
   return METERS.DREAD * (deep + siteK + evil) * (dark ? 1 : 0.25);
 }
+export const ROOM_SHOTS = [
+  { key: 'chain', sample: 'metal_gear', vol: 0.09, rateMul: 0.45, lp: 1400, burst: 2, gap: 0.5, dist: [3, 9], up: [-1, 3] },
+  { key: 'door', sample: 'creak', vol: 0.09, rateMul: 0.5, lp: 1600, dist: [3, 10], up: [0, 2] },
+  { key: 'settle', sample: 'dig_stone', vol: 0.08, rateMul: 0.45, lp: 900, burst: 3, gap: 0.35, dist: [3, 8], up: [2, 6] },
+  { key: 'breath', sample: 'mob_ghost', vol: 0.05, rateMul: 0.45, lp: 900, dist: [2, 5], up: [0, 2] },
+  { key: 'steps', sample: 'dig_wood', vol: 0.07, rateMul: 1.5, behind: true, then: ['step_stone', 3, 0.6] },
+  { key: 'knock', sample: 'hit_heavy', vol: 0.08, rateMul: 0.4, lp: 300, burst: 3, gap: 0.9, dist: [4, 10], up: [-3, 1] },
+];
 export class MoodScape {
   constructor(A) { this.A = A; this.m = { place: 0, life: 0, dread: 0 }; this.next = {}; this.n = { place: 0, life: 0, dread: 0 }; this.last = {}; this.place = null; }
   tick(game) {
@@ -348,8 +360,18 @@ export class MoodScape {
     const cavePlace = /^(cave_|abyss)/.test(place);   // caves by depth have their own place set (half rate: the life meter runs there too)
     if ((!under || cavePlace) && !e.home) this.bump('place', METERS.PLACE * (night ? 1.4 : 1) * (calm ? 1 : 0.2) * (cavePlace ? 0.5 : 1), PLACE_SETS[place] || PLACE_SETS.plains, game);
     if (under && lifeDue(air) && !e.home) this.bump('life', METERS.LIFE, LIFE_SET, game);
-    const dr = dreadRate({ depth, dark: e.dark || e.cave > 0.5, site: game.underAmbience, evil: fx.evil || 0, home: e.home });
+    const ec = place === 'evil_castle', dr = dreadRate({ depth, dark: e.dark || e.cave > 0.5 || (ec && !e.exposed), site: game.underAmbience, evil: Math.max(fx.evil || 0, ec ? 1 : 0), home: e.home && !ec });
     if (dr > 0) this.bump('dread', dr, DREAD_SET, game);
+    if (ec && !e.exposed) this.rooms(e);
+  }
+  // inside an evil castle: the rooms themselves, one small unsettling sound every 15-45 s, from somewhere in the
+  // walls or the next room (a chain shifting, a door easing open, stone settling, a breath, steps that stop behind
+  // you); quiet, dark, never at once (Leif 2026-11-30, 143705)
+  rooms(e) {
+    const A = this.A, t = A.now(); if (t < (this.roomAt ??= t + 6 + Math.random() * 10)) return;
+    this.roomAt = t + 15 + Math.random() * 30;
+    const R = Math.random, pick = ROOM_SHOTS[(R() * ROOM_SHOTS.length) | 0]; this.roomN = (this.roomN || 0) + 1; this.roomLast = pick.key;
+    A.ambience?.layerShot?.({ ...pick });
   }
   bump(k, rate, set, game) {
     const A = this.A;

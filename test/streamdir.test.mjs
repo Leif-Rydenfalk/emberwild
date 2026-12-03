@@ -90,6 +90,35 @@ for (const [name, yaw, [fx, fz]] of DIRS) {
   });
 }
 
+// Round 14 (Leif's v0.53.134 dumps, 2026-12-02 030902 "why is it loading and scheduling and not cancelling work OVER THERE when
+// I'm over here?? we're not even trying to load the current chunk I'm in": 101-121 jobs out on 5 workers against a cap of 40,
+// the whole predicted path counted as tier 0; 0 of 47 columns round him ready). The in-flight count is bounded, and while the
+// ground round the player is missing nothing behind them beyond 3 columns is asked, and what was queued there is taken back.
+for (const [name, yaw, [fx, fz]] of DIRS) {
+  test(`flying ${name} with nothing answered: in flight stays under cap + GROUND_OUT; behind beyond 3 is not asked; released once the ground is in`, () => {
+    const { world, game, aim } = mkWorld(yaw);
+    const P = game.player.pos; world.rdCur = world.rd;
+    game.player.vel.set(fx, 0, fz); aim();   // 20 blocks a second: a long path ahead
+    for (let k = 0; k < 6; k++) world.update(P.x, P.z, P.y);
+    const cap = world.capOf();
+    assert.ok(world.stats.inflight <= cap + 16, `${world.stats.inflight} in flight (cap ${cap})`);
+    const pcx = Math.floor(P.x / 16), pcz = Math.floor(P.z / 16);
+    const L = loads(world).filter(m => m.stream).map(m => [m.cx - pcx, m.cz - pcz]);
+    const behind = L.filter(([dx, dz]) => { const d = Math.hypot(dx, dz); return d > 3 && (dx * fx + dz * fz) / d < -0.3; });
+    assert.equal(behind.length, 0, `asked behind while the ground is missing: ${behind.map(a => a.join(',')).join(' ')}`);
+    assert.ok(world.stats.behindHeld > 0, 'behind columns were held');
+    assert.ok(L.some(([dx, dz]) => dx === 0 && dz === 0), 'the column under the player was asked');
+    // the ground lands (everything answered): the columns behind are asked now
+    answer(world); world.pump(100);
+    game.player.vel.set(0, 0, 0);
+    const L2 = [];   // answer() takes the posted messages: collect each round's loads first
+    for (let k = 0; k < 6; k++) { world._nhT = 0; world.update(P.x, P.z, P.y); for (const m of loads(world)) if (m.stream) L2.push([m.cx - pcx, m.cz - pcz]); answer(world); world.pump(100); }   // _nhT: nearHoles caches 250 ms
+    const behind2 = L2.filter(([dx, dz]) => { const d = Math.hypot(dx, dz); return d > 3 && (dx * fx + dz * fz) / d < -0.3; });
+    assert.ok(behind2.length > 0, 'behind columns asked once the ground is in');
+    assert.equal(world.stats.inflight, 0, 'every job answered: nothing stays in flight');
+  });
+}
+
 // Round 13 (Leif 2026-11-30, v0.53.98-107: "we don't unload any chunks behind and don't load any chunks in front", "we're not
 // even trying to load because other things hundreds of chunks away are being forwarded in the queue", "not a single
 // resource loading the current chunk we're in"). The cause was not a flipped sign (the tests above pin the conventions):

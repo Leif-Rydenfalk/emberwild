@@ -66,7 +66,10 @@ export function relicKeyAt(game, x, y, z, id) {
     return { key: `altar:${dim}:${Math.floor(x / c)},${Math.floor(y / c)},${Math.floor(z / c)}`, kind: 'hunger_altar', relic: RELICS.hunger_altar, cx: x, cy: y, cz: z, callerId: null };
   }
   if (dim !== 0) return null;
-  let s = null; try { s = (game.gen?.structureAtSoft || game.gen?.structureAt)?.call(game.gen, 0, x, z) || null; } catch { s = null; }
+  // soft first (never plans on the main thread); undefined = a cold spot the sites worker is still warming: on this one
+  // click, plan it here (a sneak-use at a sacred stone is rare, and a relic you stand at must answer)
+  let s = null;
+  try { s = game.gen?.structureAtSoft ? game.gen.structureAtSoft(0, x, z) : undefined; if (s === undefined) s = game.gen?.structureAt?.(0, x, z) || null; } catch { s = null; }
   const kind = String(s?.kind || s?.type || ''), relic = RELICS[kind];
   if (!relic || Math.hypot(s.x - x, s.z - z) > (SITE_R[kind] || s.r || 16) + 2) return null;
   const callerId = kind + ':' + Math.round(s.x) + ',' + Math.round(s.z);
@@ -180,7 +183,7 @@ export const guardsLeft = (g, key, p) => (RIT.guards.get(key) || []).filter(e =>
 export function trySneakUse(g, p, hit) {
   const id = hit.id ?? g.world?.get?.(hit.x, hit.y, hit.z);
   const at = relicKeyAt(g, hit.x, hit.y, hit.z, id); if (!at) return false;
-  if (isClaimed(p, at.key)) { try { g.audio?.play?.('chime', { pitch: 0.5 }); } catch {} return true; }   // it has given what it had
+  if (isClaimed(p, at.key)) { try { g.audio?.play?.('bell', { pitch: 0.5 }); } catch {} return true; }   // it has given what it had: a low bell
   if (at.relic.guards) {
     if (!RIT.guards.has(at.key)) { wakeGuards(g, at); return true; }
     if (guardsLeft(g, at.key, p) > 0) { try { g.audio?.play?.('whisper'); } catch {} return true; }
@@ -188,7 +191,7 @@ export function trySneakUse(g, p, hit) {
   if (RIT.cur?.at.key === at.key) return true;
   RIT.cur = { at, t0: g.ticks | 0, x: p.pos.x, y: p.pos.y, z: p.pos.z, hp: p.health };
   try { const cs = g.audio?.callerSys; if (at.callerId && cs?.bloom) { cs.bloom.set(at.callerId, g.audio.now()); cs.markVisited?.(g, at.callerId); } } catch { /* no audio */ }
-  try { g.audio?.play?.(at.relic.nature === 'evil' ? 'whisper' : 'chime', { pitch: 0.8 }); } catch {}
+  try { g.audio?.play?.(at.relic.nature === 'evil' ? 'whisper' : 'bell', { pitch: 0.8 }); } catch {}
   return true;
 }
 // each tick while a ritual runs -> 'broken' | 'claimed' | 'running' | null
@@ -231,6 +234,32 @@ HOOKS.recipes.push(({ shapeless }) => {
   if (B.thorn_circlet !== undefined) shapeless([B.black_thorns, B.black_thorns, B.black_thorns, B.gold_ingot], B.thorn_circlet, 1, 'relics', S);
 });
 
+// ---------------------------------------------------------------- dev: /relic [list|here|claim] (cheats), window.__emberwildClaims
+const SITE_KINDS = Object.keys(RELICS).filter(k => k !== 'hunger_altar');
+export function relicCommand(g, which = 'list') {
+  const p = g.player; if (!p?.pos) return 'no player';
+  if (which === 'claim') {
+    const hit = g.target?.()?.hit; if (!hit) return 'look at the sacred stone';
+    const at = relicKeyAt(g, hit.x, hit.y, hit.z, hit.id ?? g.world.get(hit.x, hit.y, hit.z)); if (!at) return 'not a relic';
+    const r = claimRelic(g, p, at); if (!r) return 'already claimed';
+    if (r.line) g.ui?.toast?.(r.line, 'lore');
+    return `${r.kind} (${r.nature}) +${r.xp} XP${r.taught ? ', taught ' + r.taught : ''}${r.marked ? ', marked ' + r.marked : ''}`;
+  }
+  if ((g.world?.dim | 0) !== 0) return 'overworld only';
+  let list = [];
+  try { list = (g.gen?.st?.near?.(0, p.pos.x - 2500, p.pos.z - 2500, p.pos.x + 2500, p.pos.z + 2500) || []).filter(s => SITE_KINDS.includes(s.kind || s.type)); } catch { list = []; }
+  const o = list.map(s => ({ s, k: s.kind || s.type, d: Math.hypot(s.x - p.pos.x, s.z - p.pos.z) })).sort((a, b) => a.d - b.d);
+  if (!o.length) return 'no relic place within 2500 blocks';
+  const tag = x => isClaimed(p, 'site:' + x.k + ':' + Math.round(x.s.x) + ',' + Math.round(x.s.z)) ? ' (claimed)' : '';
+  if (which === 'here') {
+    const x = o.find(x => !tag(x)) || o[0], gy = g.gen?.sectionTop ? g.gen.sectionTop(0, Math.floor(x.s.x) >> 4, Math.floor(x.s.z) >> 4) : 120;
+    p.pos.set(x.s.x + 0.5, gy + 2, x.s.z + 4.5); p.prev?.copy?.(p.pos); p.vel?.set?.(0, 0, 0); p.fallStart = null; g.arrival = null; g.surfaceDrop = true;
+    return `${x.k} (${RELICS[x.k].nature}, tier ${RELICS[x.k].tier})`;
+  }
+  return o.slice(0, 8).map(x => `${x.k} ${Math.round(x.d)}${tag(x)}`).join(', ');
+}
+if (typeof window !== 'undefined') window.__emberwildClaims = { RELICS, CLAIM, SACRED, relicKeyAt, claimRelic, isClaimed, trySneakUse, ritualTick, relicCommand, state: RIT };
+
 let installed = null;
 system({
   name: 'claims',
@@ -238,6 +267,7 @@ system({
     const p = g.player; if (!p?.pos) return;
     if (installed !== g) {
       installed = g; RIT.cur = null; RIT.guards.clear();
+      if (g.mods?.commands) g.mods.commands.relic = { fn: (a, gg) => gg.ui?.chat?.('✧ ' + relicCommand(gg, a[0] || 'list'), 'sys'), cheat: true, help: '/relic [list|here|claim]' };
       g.events?.on?.('kill', e => {
         const L = boonLevel(g.player, 'evil'); if (!L || e?.playerHitAt === undefined || (g.ticks ?? 0) - e.playerHitAt > 100) return;
         const s = soulsFor(e); if (s) SOULS.souls += Math.round(s * CLAIM.SOULS * L);

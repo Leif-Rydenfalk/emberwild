@@ -18,6 +18,13 @@ import { strideAdvance } from './audio/gait.js';   // the step cadence by speed 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
 const fluidOf = d => d?.fluid || (d?.liquid ? d.name : null);
 
+// Vault (Leif 2026-12-01 144240: "as a player you should be able to parkour vault over fences by jumping and walking
+// into them with an animation."): jumping forward into something a jump cannot clear (taller than minH: fences, walls,
+// closed gates stand 1.5) but no taller than maxH, thin enough to land past it within `reach`, with room for the body
+// over it and on the far side, lifts the player over in `ticks` ticks (20 TPS: 0.4 s; `rise` of them straight up, the
+// rest across). Never when sneaking, flying, swimming, climbing or riding; a 1-block step stays a plain jump (vanilla).
+export const VAULT = { ticks: 8, rise: 4, minH: 1.25, maxH: 1.5, reach: 1.25 };
+
 // saturation modifier per food: saturation gained = hunger * modifier * 2 (never above the hunger bar)
 export const SATURATION = { bread: 0.6, apple: 0.3, raw_meat: 0.3, cooked_meat: 0.8, raw_chicken: 0.3, cooked_chicken: 0.6, golden_apple: 1.2 };
 
@@ -176,7 +183,11 @@ export class Player {
     this.inLava = fluidOf(feet) === 'lava' || fluidOf(body) === 'lava';
     this.headInWater = wet(head, this.eye);
     const climbing = feet.climb || body.climb;
-    for (const h of HOOKS.playerMove) if (h(this, input) === true) { this.survival(); return; }   // riding, gliding (src/systems/parity)
+    for (const h of HOOKS.playerMove) if (h(this, input) === true) { this.vault = null; this.survival(); return; }   // riding, gliding (src/systems/parity)
+    if (this.vault) {   // mid-vault: the lift follows its path; flying or water ends it
+      if (this.flying || this.inWater || this.inLava) this.vault = null;
+      else { this.sneak = false; this.vaultStep(world); this.survival(); return; }
+    }
 
     // input direction in world space
     let f = input.forward, s = input.strafe;
@@ -198,7 +209,7 @@ export class Player {
       this.vel.x *= 0.91; this.vel.z *= 0.91; this.vel.y *= 0.6;
       if (r.onGround && !creative) this.flying = false;
       if (r.onGround && creative && input.sneak) this.flying = false;
-      this.onGround = r.onGround;
+      this.onGround = r.onGround; this.groundY = null;
       this.walkDist += Math.hypot(this.pos.x - this.prev.x, this.pos.z - this.prev.z) * 0.6;
       return;
     }
@@ -211,7 +222,7 @@ export class Player {
       const drag = this.inLava ? 0.5 : 0.8;
       this.vel.x *= drag; this.vel.z *= drag; this.vel.y = this.vel.y * drag - 0.02;
       if ((r.hitX || r.hitZ) && boxFree(world, this.pos.x - 0.3 + this.vel.x, this.pos.y + 0.6, this.pos.z - 0.3 + this.vel.z, this.pos.x + 0.3 + this.vel.x, this.pos.y + 2.4, this.pos.z + 0.3 + this.vel.z)) this.vel.y = 0.3;
-      this.onGround = r.onGround;
+      this.onGround = r.onGround; this.groundY = null;
       if (this.onGround) this.fallStart = null;
       this.fallStart = null;
       if (Math.random() < 0.02 && (wx || wz)) this.game.audio.play('swim');
@@ -251,6 +262,8 @@ export class Player {
       input.hitWall = r.hitX || r.hitZ;
       const wasGround = this.onGround;
       this.onGround = r.onGround;
+      if (this.onGround) this.groundY = this.pos.y;   // the floor a vault measures from
+      if ((r.hitX || r.hitZ) && f > 0 && !climbing && this.tryVault(world, input, wx, wz)) { this.fallStart = null; this.survival(); return; }
       if (!this.onGround && this.vel.y < 0 && this.fallStart === null) this.fallStart = y0;
       if (this.onGround) {
         if (this.fallStart !== null) {
@@ -275,6 +288,46 @@ export class Player {
     }
     this.exhaustion += moved * (this.sprint ? 0.1 : this.inWater ? 0.01 : 0);
     this.survival();
+  }
+
+  // Starts a vault (VAULT above) when the obstacle just hit qualifies; true when it did. (wx, wz): the wish direction.
+  tryVault(world, input, wx, wz) {
+    if (this.sneak || this.flying || this.vault || this.mode === 'spectator' || this.dead) return false;
+    if (!(input.jump || (this.jumpCd > 0 && !this.onGround))) return false;   // jumping into it, or just jumped
+    const l = Math.hypot(wx, wz); if (l < 1e-6) return false;
+    const dx = wx / l, dz = wz / l, base = this.onGround ? this.pos.y : this.groundY;
+    if (base == null || this.pos.y < base - 1e-3 || this.pos.y > base + VAULT.minH) return false;
+    const hw = this.w / 2, h = this.h, x = this.pos.x, z = this.pos.z, S = 1 / 16;
+    const free = (k, y) => boxFree(world, x + dx * k - hw, y, z + dz * k - hw, x + dx * k + hw, y + h, z + dz * k + hw);
+    if (free(S, base)) return false;   // nothing right ahead at the feet
+    let land = 0;   // the first foot-level spot past it (thin things only: never through a block)
+    for (let k = 2 * S; k <= VAULT.reach + 1e-9; k += S) if (free(k, base)) { land = free(k + S, base) ? k + S : k; break; }
+    if (!land) return false;
+    const pathFree = (y) => { for (let k = 0; k < land; k += S) if (!free(k, y)) return false; return free(land, y); };
+    if (pathFree(base + VAULT.minH)) return false;   // a plain jump clears it: vanilla
+    let L = 0;
+    for (let q = VAULT.minH + S; q <= VAULT.maxH + 1e-9; q += S) if (pathFree(base + q)) { L = q; break; }
+    if (!L || !boxFree(world, x - hw, this.pos.y, z - hw, x + hw, base + L + h, z + hw)) return false;   // too tall, or no headroom
+    this.vault = { t: 0, x0: x, y0: this.pos.y, z0: z, top: base + L, dx, dz, land };
+    this.vel.set(0, 0, 0); this.onGround = false; this.jumpCd = Math.max(this.jumpCd, 10);
+    this.game.stepSound?.(false);
+    return true;
+  }
+  // one tick of the vault path: straight up to the top, then across to the landing; blocked (the world changed): stop
+  vaultStep(world) {
+    const v = this.vault, hw = this.w / 2; v.t++;
+    let nx = v.x0, ny = v.top, nz = v.z0;
+    if (v.t <= VAULT.rise) { const u = v.t / VAULT.rise; ny = v.y0 + (v.top - v.y0) * (1 - (1 - u) * (1 - u)); }
+    else { const u = (v.t - VAULT.rise) / (VAULT.ticks - VAULT.rise); nx += v.dx * v.land * u; nz += v.dz * v.land * u; }
+    if (!boxFree(world, nx - hw, ny, nz - hw, nx + hw, ny + this.h, nz + hw)) { this.vault = null; this.vel.set(0, 0, 0); return; }
+    this.pos.set(nx, ny, nz);
+    if (v.t >= VAULT.ticks) { this.vault = null; this.vel.set(v.dx * 0.1, 0, v.dz * 0.1); this.onGround = false; this.fallStart = null; }
+  }
+  // the camera's pull-up for render (alpha: 0..1 between ticks): a dip and a look down, back to 0 at both ends
+  vaultCam(alpha) {
+    const v = this.vault; if (!v) return 0;
+    const u = Math.max(0, Math.min(1, (v.t - 1 + alpha) / (VAULT.ticks - 1)));   // 0 again on the last tick's frames (vault gone)
+    return Math.sin(u * Math.PI);
   }
 
   survival() {

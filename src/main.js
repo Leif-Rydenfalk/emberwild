@@ -1,6 +1,6 @@
 // Emberwild: game loop, input, interaction (mine/place/use/attack), block entities, portals,
 // random ticks, commands, saving.
-import { topProps } from './itemprops.js';
+import { topProps, foodMulOf } from './itemprops.js';
 import { endGatewayTick } from './systems/end_gateway.js';
 import * as THREE from '../vendor/three.module.js';
 import { EffectComposer } from '../vendor/jsm/postprocessing/EffectComposer.js';
@@ -31,6 +31,9 @@ import './realm/index.js';    // the one world simulation: living settlements, c
 import './mobs/animals.js';   // WP3 animals and fish
 import './mobs/companions.js'; // pets and followers: donkey, mule, the sworn, collars (src/pets, src/army)
 import './mobs/individual.js'; // every mob an individual: stats around classic, traits, defects, scars, abilities (e.ind)
+import './mobs/ghost.js';     // ghosts: ruins, castles, tombs at night; skull face, fading, their own voices (README "Horror monsters")
+import './mobs/horror.js';     // the voidling family (Voidling, Gaunt, Watcher), the Nightfiend, rotten flesh, nausea (README "Horror monsters")
+import './systems/dreadtrap.js'; // the rift trap of deadly evil castles and their dread sounds (README "Horror monsters" 6)
 import './pets/index.js';      // pets: stats, bond, home field, lineage, horse stats, cat gifts, portals
 import { Sky, litAt, openLight, lightRGBAt } from './sky.js';
 import { Particles } from './particles.js';   // pixel-sprite particles (2026-11-29): one instanced, alpha-tested renderer
@@ -75,6 +78,7 @@ import { profileOf, applyProfile } from './kitchen/profile.js';
 import * as BAL from './balance.js';   // classic combat, mining and food numbers
 import { canWaterlog, setWaterlogged } from './fluids.js';
 import * as Save from './save.js';
+import { startSlicedSave } from './saveslice.js';
 import { registerOrientations, orientedId, orientable, sixWay, facingToward, pillar, pillarDir } from './orient.js';
 import { chestKind, linkChest, unlinkChest, chestStores } from './chests.js';
 import { migrateSettings } from './settings_baseline.js';
@@ -87,6 +91,7 @@ import * as Profile from './profile.js';   // who you are: shared profile on the
 import { Shots } from './shots.js';   // player screenshots to /api/shot (src/shots.js; Options 'Send Screenshots', F8)
 import { PXG, setPxGrid } from './pxgrid.js';   // the internal pixel grid: the 3D frame at half the canvas on desktop, nearest upscale
 import { runTicks as runTicksClock, renderAlpha as renderAlphaClock } from './ticker.js';   // the 50 ms tick clock; dropped world ticks still move the player (round 6)
+import { runRandomTicks, advance as advanceGrowth, worldTick } from './growth.js';   // growth by world time, not frame rate (Leif 2026-11-30)
 import { HandPixels } from './handpx.js';   // the hand and held item as pixel art (a half-resolution pass)
 import { eatPrep } from './magic/freshness.js';   // food ages (per item, from its making time)   // what a station turns out carries its input's essence and the forge's power
 
@@ -114,7 +119,7 @@ const RT_MS = 1.5;   // randomTicks' share of a tick (the columns go round robin
 class Game {
   constructor() {
     this.THREE = THREE;
-    this.boot('Painting textures...', 0.3);
+    this.boot('Loading engine...', 0.3);   // one plain line until the title (Leif 2026-11-30)
     const pack = loadTexturePack();   // the licensed pack tiles are fetched while the first atlas paints (not in the boot download)
     try { document.getElementById('ver').textContent = this.version; } catch {}
     applyNames();
@@ -144,7 +149,7 @@ class Game {
     // and when the browser gives the context back rebuild every GPU resource by restarting from the save (the far ring
     // and pools free their CPU copies after upload, so they cannot be re-uploaded in place)
     canvas.addEventListener('webglcontextlost', () => { this.glLost = true; try { this.saveWorld(); } catch {} });
-    canvas.addEventListener('webglcontextrestored', () => { const go = () => location.reload(); Promise.resolve(this.saveWorld?.()).then(go, go); });
+    canvas.addEventListener('webglcontextrestored', () => { const go = () => { try { sessionStorage.setItem('ew-resume', '1'); } catch {} location.reload(); }; Promise.resolve(this.saveWorld?.()).then(go, go); });
     // HDR (post.js): scene shaders write linear radiance into the composer's half-float target; the grade
     // tonemaps and encodes. three's own tone mapping + sRGB output only act on what renders straight to the
     // screen with built-in materials: the hand overlay, and on phones without the grade pass, mobs and items.
@@ -255,7 +260,9 @@ class Game {
     installMobile(this); this.mobileOptions = (sl, tg) => mobileOptions(this, sl, tg);   // mobile hook: touch layer, frame cap, compat
     requestAnimationFrame(t => this.frame(t));
     const q = new URLSearchParams(location.search);
-    const last = (() => { try { return sessionStorage.getItem('ew-last-world'); } catch { return null; } })();
+    // a reload goes to the title like any page load (Leif 2026-11-30: "Loading engine...", the title, Start, then the world);
+    // only the game's own reloads (the update glyph, a lost GPU context) step straight back into the world (ew-resume)
+    const last = (() => { try { const r = sessionStorage.getItem('ew-resume'); sessionStorage.removeItem('ew-resume'); return r ? sessionStorage.getItem('ew-last-world') : null; } catch { return null; } })();
     if (q.has('reseed')) { this.reseedNext = true; history.replaceState(null, '', location.pathname); }
     if (last && !q.has('autoplay')) { Save.listWorlds().then(ws => { const w = ws.find(x => x.name === last) || (this.reseedNext && ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]); if (w) this.startWorld(w); else this.showTitle(); }); this.boot('', 1, true); }
     else if (this.reseedNext) { Save.listWorlds().then(ws => { const w = ws.sort((a, b) => (b.played || 0) - (a.played || 0))[0]; if (w) this.startWorld(w); else this.showTitle(); }); }
@@ -279,7 +286,7 @@ class Game {
           const b = this.updateEl = document.createElement('div');
           b.textContent = '⟳'; b.title = v;
           b.style.cssText = 'position:fixed;right:8px;bottom:18px;z-index:99;font:20px ui-monospace,monospace;color:#ffb347;cursor:pointer;text-shadow:0 0 8px #ff7a20;pointer-events:auto';
-          b.onclick = async () => { await this.saveWorld(); location.reload(); };
+          b.onclick = async () => { await this.saveWorld(); try { sessionStorage.setItem('ew-resume', '1'); } catch {} location.reload(); };
           document.body.appendChild(b);
         }
       } catch {}
@@ -570,11 +577,14 @@ class Game {
     if (!behindTitle) this.lock();
     this.saveTimer = 0;
   }
-  async saveWorld() {
+  async saveWorld(sliced = false) {
     if (!this.meta) return;
+    // the autosave (sliced: src/saveslice.js) writes a piece per tick; every other save is whole, at once, and cancels a running one
+    if (sliced) { if (this._sv || this._svStarting) return; this._svStarting = true; try { if (await startSlicedSave(this)) return; } catch (e) { console.error('sliced save', e); } finally { this._svStarting = false; } }
+    this._sv?.cancel();
     // (round 6) each system's save() is timed into the budget report as save.<name> (main.save reached 173-181 ms on the M1)
     const BG = this.budget, sv = (s) => { const t0 = performance.now(), v = s.save(); BG?.rec('save.' + s.name, performance.now() - t0, true); return v; };
-    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s, systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => [s.name, sv(s)])), sched: this.sched.map(e => [e[0] - this.ticks, e[1], e[2], e[3], e[4]]),
+    Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, player: this.player.serialize(), adv: this.adv.s, systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => [s.name, sv(s)])), sched: this.sched.map(e => [e[0] - this.schedNow(), e[1], e[2], e[3], e[4]]),
       dim: this.world.dim, be: Object.fromEntries(this.blockEntities), enchantSeed: this.enchantSeed, dawnRestored: this.dawnRestored, flags: this.flags, mode: this.player.mode });
     let t1 = performance.now(); const put = Save.saveWorld(this.meta); BG?.rec('save.meta', performance.now() - t1, true);
     await put;
@@ -630,7 +640,7 @@ class Game {
       // Report (src/shots.js): Ctrl+B or Ctrl+Shift+B on Mac and PC, anywhere in the game (the Area panel stays plain B)
       if (k === 'KeyB' && e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); if (this.ui.screen?.el?.querySelector?.('.ew-report')) this.ui.close(); else this.shots?.openReport(); return; }
       if (['F1', 'F3', 'F5', 'F11', 'Tab', 'Slash'].includes(k)) e.preventDefault();
-      if (!this.playing) return;
+      if (!this.playing) { if (k === 'Escape' && this.ui.open) this.ui.escape(); return; }   // title: Esc closes its Worlds pop, steps back from Options
       if (k === 'Escape') { if (this.ui.open) this.ui.escape(); return; }   // one step back (options -> pause), else close
       if (k === 'KeyE' && !this.player.dead) {
         if (this.ui.open && !this.ui.screen.pause && !this.ui.screen.dark) this.ui.close();
@@ -673,8 +683,10 @@ class Game {
     if (this.glLost) return;   // the GPU context is gone until 'webglcontextrestored' (constructor)
     if (!this.playing && this.ui?.screen?.titleScreen) return;   // the title draws no world behind it (Leif 2026-11-30: "no image, just the UI")
     // the sim clock advances on every vsync, rendered or not (ticks are 50 ms of game time each)
-    const simDt = Math.min(0.25, Math.max(0, (t - (this.lastSim ?? t)) / 1000)); this.lastSim = t;
+    const rawDt = Math.max(0, (t - (this.lastSim ?? t)) / 1000), simDt = Math.min(0.25, rawDt); this.lastSim = t;
     if (this.playing) this.acc += simDt;
+    // growth's world clock (src/growth.js): a frame of 0.25-1 s still owes its world time (longer: a pause / hidden tab)
+    if (this.playing && rawDt > 0.25 && rawDt <= 1) this.lostTicks = (this.lostTicks || 0) + (rawDt - 0.25) / 0.05;
     // frame cap: skip this vsync's render, and use the idle vsync for at most one pending tick, so the sim's
     // work is spread across vsyncs instead of piling up in the rendered frame
     if (this.pacer) {
@@ -824,6 +836,7 @@ class Game {
     this.tickEating();
     if (this.bowPull > 0) this.bowPull++;
     tq = this.tb('input', tq);
+    this.growthTick();   // the world clock growth and scheduled ticks run on (src/growth.js)
     this.tickBlockEntities();
     tq = this.tb('blockEntities', tq);
     this.randomTicks();
@@ -845,7 +858,7 @@ class Game {
     if (this.ticks % 80 === 3) this.tickBeacons();
     this.tickTraps();
     tq = this.tb('beacons+traps', tq);
-    if (++this.saveTimer > 600 && this.saveDirty !== false) { this.saveTimer = 0; this.saveWorld(); }
+    if (++this.saveTimer > 600 && this.saveDirty !== false) { this.saveTimer = 0; this.saveWorld(true); }
     if (this.ticks % 1200 === 0) this.snapshot('minute');
     tq = this.tb('save', tq);
     const mood = w.dim === 1 ? 'ember' : w.dim === 2 ? 'void' : p.pos.y < 90 && !w.skyExposed(p.pos.x, p.pos.y + 1.6, p.pos.z) ? 'cave' : this.daylight > 0.5 ? 'day' : 'night';
@@ -871,6 +884,7 @@ class Game {
       this.quake *= Math.exp(-dt * 10);
     }
     cam.translateX(bobX);
+    { const k = this._vaultK = p.vaultCam?.(alpha) || 0; if (k) { cam.position.y -= 0.16 * k; cam.rotation.x -= 0.14 * k; cam.rotation.z += 0.03 * k; } }   // the vault's pull-up (player.js VAULT): a dip and a glance down at the fence
     const fovT = this.settings.fov * (p.sprint ? 1.12 : 1) * (this.bowPull ? 1 - Math.min(1, this.bowPull / 20) * 0.15 : 1) * (this.zoomMul || 1);   // zoomMul: spyglass, gliding (parity)
     cam.fov += (fovT - cam.fov) * Math.min(1, dt * 10); cam.updateProjectionMatrix();
     const L = this.sky.update(this.time, this.world.dim, cam, this.dawnRestored);
@@ -1058,7 +1072,7 @@ class Game {
     this.equip = Math.max(0, (this.equip || 0) - dt * 5);
     const walk = this.settings.bob ? Math.sin(p.walkDist * Math.PI) * 0.02 : 0, tt = performance.now() / 1000;
     const ed = this.eating > 0 ? ITEMS[(this.eatFrom ? (this.ui.nextOf?.(this.eatFrom)?.item || this.eatFrom) : s0)?.id] : null;
-    this.fpHand.update({ dt, t: tt, swing: this.swing, eating: this.eating, eatMax: ed?.eatTicks ?? 32, bow: this.bowPull, yaw: p.yaw, pitch: p.pitch, walkX: walk, walkY: Math.abs(walk), equip: this.equip });
+    this.fpHand.update({ dt, t: tt, swing: this.swing, eating: this.eating, eatMax: ed?.eatTicks ?? 32, bow: this.bowPull, yaw: p.yaw, pitch: p.pitch, walkX: walk, walkY: Math.abs(walk), equip: Math.max(this.equip, (this._vaultK || 0) * 0.35) });   // vaulting: the hand drops to push off the fence
     const c = this.world.uniforms.daylight.value;
     // the hand, particles and held item take the light where you stand (dark at night, warm near torches)
     // (Lambert divides by pi: ambient 0.72 + key 0.34 x cos gives top 1.0, front 0.86, side 0.72 at full light)
@@ -1420,7 +1434,7 @@ class Game {
       // freshness (src/magic/freshness.js): never worse than classic; fresh and warm food give a little more on top
       const fz = eatPrep(s, this.ticks, true), fm = fz.mul;
       if (prof) applyProfile(p, fm < 1 ? { ...prof, nutrition: Math.round(prof.nutrition * fm), saturation: +(prof.saturation * fm).toFixed(2) } : prof);
-      else { const fd = Math.max(fm < 1 ? 0 : 1, Math.round(d.food * fm)); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }
+      else { const fd = Math.max(fm < 1 || foodMulOf(eatenPr) < 1 ? 0 : 1, Math.round(d.food * fm * foodMulOf(eatenPr))); p.food = Math.min(20, p.food + fd); p.saturation = Math.min(p.food, p.saturation + fd * (d.sat ?? SATURATION[d.name] ?? 0.6) * 2); }   // rotten: a quarter (src/itemprops.js)
       for (const [k, l, t, ch] of d.eatFx || []) if (Math.random() < ch) p.fx?.add(k, l, t);   // golden apple: Regeneration II 5 s (balance.js)
       for (const [k, l, t, ch] of fz.fx) if (Math.random() < ch) p.fx?.add(k, l, t);   // warm or fresh: a short pleasant effect
       if (fz.sat) p.saturation = Math.min(p.food, (p.saturation || 0) + fz.sat);              // and a little more saturation
@@ -1554,7 +1568,7 @@ class Game {
     }
     this.fallQueue = keep;
   }
-  randomTicks() {     // RT_MS a tick (1.5 ms since performance round 3: 3 ms a tick on Leif's M1 at 2.5, every tick over)
+  randomTicks(budgetMs) {     // RT_MS a tick (1.5 ms since performance round 3: 3 ms a tick on Leif's M1 at 2.5, every tick over)
     const w = this.world, p = this.player, pcx = Math.floor(p.pos.x / 16), pcz = Math.floor(p.pos.z / 16);
     const R = Math.random;
     const rt = (this._rtSys && this._rtN === this.systems.length) ? this._rtSys : (this._rtN = this.systems.length, this._rtSys = this.systems.filter(s => s.randomTick));   // (cached: the list changes only when a package loads)
@@ -1570,19 +1584,24 @@ class Game {
       else if (id === B.cactus && w.get(x, y + 1, z) === 0 && w.get(x, y - 2, z) !== B.cactus && R() < BAL.GROWTH.cactusPerTick) w.set(x, y + 1, z, B.cactus);
     };
     // 3 random voxels per non-uniform 16^3 section (uniform air/stone sections hold nothing that ticks)
-    // a 2.5 ms budget a tick (frame-rate builder 2026-11-29: 113 ms randomTicks frames on the M1, a growth cascading into
-    // remesh + light): the 81 columns go round robin from where the last tick stopped, so every column still gets its
-    // turns; only a slow machine sees growth a little later
-    const t0 = performance.now(), N = 81; let i = this._rtI || 0, k = 0;
+    // a 1.5 ms budget a tick (frame-rate builder 2026-11-29: 113 ms randomTicks frames on the M1, a growth cascading into
+    // remesh + light): the 81 columns go round robin from where the last tick stopped. Growth by world time (Leif
+    // 2026-11-30, src/growth.js): each column pays the rounds it owes by the world clock; what the budget does not
+    // reach stays owed and is paid in the next ticks and idle vsyncs, so a slow machine grows at the same rate
     w.tickEdits = true;   // round 11 (perf builder: random-tick frames of 37-57 ms): their edits skip the instant mesh (world.js setMany)
-    try {
-      for (; k < N; k++, i = (i + 1) % N) {
-        w.randomBlocks(pcx + (i % 9) - 4, pcz + Math.floor(i / 9) - 4, 3, tick);
-        if (performance.now() - t0 > RT_MS) { k++; i = (i + 1) % N; break; }
-      }
-    } finally { w.tickEdits = false; }
-    this._rtI = k >= N ? 0 : i;
+    let r;
+    try { r = runRandomTicks(this, tick, { pcx, pcz, budgetMs: budgetMs ?? RT_MS }); } finally { w.tickEdits = false; }
+    this.rtOwed = r.owed;
+    if (r.owed > 0 && !this.headless && this.idle) this.idle(g => g.playing && !g.player?.frozen && !g.net && g.randomTicks(2), 'growth');   // catch-up in spare time
   }
+  // the world clock (src/growth.js): one world tick, plus world time the tick clock dropped under load (ticker.js,
+  // long frames). Multiplayer clients patch this out (net/client.js): the server's clock is the only one.
+  growthTick() {
+    const lost = this.lostTicks || 0; this.lostTicks = 0;
+    advanceGrowth(this, 1 + Math.min(lost, 20 * 60));
+  }
+  // the integer world tick scheduled ticks are keyed on (the growth clock: dropped ticks are caught up, not lost)
+  schedNow() { return worldTick(this); }
   growTree(x, y, z) {
     const w = this.world, h = 4 + ((Math.random() * 3) | 0), list = [];
     for (let k = 1; k <= h + 1; k++) if (w.get(x, y + k, z) !== 0 && k < h) return;
@@ -1670,14 +1689,14 @@ class Game {
 
   // ---------- package hooks ----------
   schedule(x, y, z, delay, kind) {
-    const h = this.sched, item = [this.ticks + Math.max(1, delay | 0), x, y, z, kind];
+    const h = this.sched, item = [this.schedNow() + Math.max(1, delay | 0), x, y, z, kind];   // world clock (src/growth.js)
     h.push(item);
     for (let i = h.length - 1; i > 0;) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; }
   }
   tickSchedule(max = 512) {
     const h = this.sched;
-    const tEnd = performance.now() + 3;   // a time budget too: what is left waits for the next tick (coalesced by the heap)
-    for (let n = 0; n < max && h.length && h[0][0] <= this.ticks && ((n & 31) !== 31 || performance.now() < tEnd); n++) {
+    const tEnd = performance.now() + 3, now = this.schedNow();   // a time budget too: what is left waits for the next tick (coalesced by the heap)
+    for (let n = 0; n < max && h.length && h[0][0] <= now && ((n & 31) !== 31 || performance.now() < tEnd); n++) {
       const top = h[0], last = h.pop();
       if (h.length) { h[0] = last; for (let i = 0; ;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } }
       const [, x, y, z, kind] = top;

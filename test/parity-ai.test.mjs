@@ -161,7 +161,7 @@ test('arena: a zombie threads a maze and reaches the player within 30 s; a skele
   const z = mob(g, 'mirewalker', 0.5, 0.5); z.ai.angry = 4000;
   let reached = -1;
   for (let t = 0; t < 600 && reached < 0; t += 10) { z.mem = { x: 16.5, y: Y1, z: 0.5, t: g.ticks }; walk(g, z, 10, 0.23); if (Math.hypot(z.pos.x - 16.5, z.pos.z - 0.5) < 2) reached = t; }
-  assert.ok(reached >= 0, 'reached the player through the maze: ' + JSON.stringify(z.pos)); assert.ok(g.player.hp < 20, 'and struck');
+  assert.ok(reached >= 0, 'reached the player through the maze: ' + JSON.stringify(z.pos)); walk(g, z, 30, 0.23); assert.ok(g.player.hp < 20, 'and struck');   // (within 2 blocks is not yet arm's length: a few more ticks to swing)
   const w2 = world(), g2 = game(w2); g2.player.pos = { x: 0.5, y: Y1, z: 0.5 };
   const s = mob(g2, 'bone_archer', 0.5, 14.5); /* within its classic 16-block follow range */ const ds = [];
   let side = 0;   // strafing flips direction at random (classic 30 % per second), so the end point can land back near x 0.5: count the widest swing

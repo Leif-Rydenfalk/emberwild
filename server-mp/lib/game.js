@@ -395,6 +395,7 @@ export class HeadlessGame {
     const t0 = performance.now();
     this.ticks++;
     this.time = (this.time + 1) % 24000;
+    this.growthTick();   // the one world clock growth and scheduled ticks run on (src/growth.js; clients never advance it)
     let tw = 0, te = 0, tp = 0;
     for (let d = 0; d < 3; d++) {
       const ss = this.sessionsIn(d);
@@ -427,14 +428,11 @@ export class HeadlessGame {
           for (const sys of this.globalSystems) if (sys.name !== 'weather') try { sys.tick(this); } catch (e) { console.error(e); }
           if (d === 2 && this.ticks % 20 === 0) this.checkBoss();
         });
-        // random ticks around every player, each column once (load shedding: a region running over its
-        // tick budget random-ticks every 2nd, then every 4th tick - crops and grass just grow slower)
+        // random ticks around every player (load shedding: a region running over its tick budget random-ticks every
+        // 2nd, then every 4th tick). Growth by world time (src/growth.js): each column pays the rounds it owes by the
+        // world clock once, whichever player's ring reaches it first, so a shed tick delays growth instead of losing it
         const every = this.shedLevel >= 2 ? 4 : this.shedLevel >= 1 ? 2 : 1;
-        if (this.ticks % every === 0) {
-        const done = new Set(), rb = w.randomBlocks;
-        w.randomBlocks = (cx, cz, n, fn) => { const k = cx + ',' + cz; if (done.has(k)) return; done.add(k); rb.call(w, cx, cz, n, fn); };
-        try { for (const s of ss) this.withSession(s, () => this.randomTicks()); } finally { w.randomBlocks = rb; }
-        }
+        if (this.ticks % every === 0) for (const s of ss) this.withSession(s, () => this.randomTicks(1.5 * every));   // the same random-tick time a second as unshed
       }
       if (d === 0) {   // the weather clock runs once per tick, in the overworld
         const lead = ss[this.ticks % Math.max(1, ss.length)];
@@ -537,7 +535,7 @@ export class HeadlessGame {
   // ---------- save ----------
   serializeMeta() {
     const schedByDim = {};
-    for (let d = 0; d < 3; d++) { const h = d === this.world.dim ? this.sched : this.dims[d].sched; schedByDim[d] = h.map(e => [e[0] - this.ticks, e[1], e[2], e[3], e[4]]); }
+    for (let d = 0; d < 3; d++) { const h = d === this.world.dim ? this.sched : this.dims[d].sched; schedByDim[d] = h.map(e => [e[0] - this.schedNow(), e[1], e[2], e[3], e[4]]); }
     return Object.assign(this.meta, { played: Date.now(), time: this.time, ticks: this.ticks, genVersion: GEN_VERSION,
       systems: Object.fromEntries(this.systems.filter(s => s.save).map(s => { try { return [s.name, s.save()]; } catch { return [s.name, null]; } })),
       schedByDim, be: Object.fromEntries(this.blockEntities), enchantSeed: this.enchantSeed, dawnRestored: this.dawnRestored, flags: this.flags });

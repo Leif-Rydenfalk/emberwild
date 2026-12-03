@@ -51,7 +51,8 @@ function glyph(game) {
   const invite = inviteFromURL();
   const g = document.createElement('button');
   g.textContent = '⇄ Play together'; g.title = 'Join the shared world';
-  g.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));z-index:60;font:16px ui-monospace,monospace;color:#ffd9a0;background:rgba(40,24,12,0.85);border:2px solid #8a5a2a;padding:10px 18px;cursor:pointer;text-shadow:0 0 8px #ff7a20;display:none;user-select:none;-webkit-user-select:none;pointer-events:auto;touch-action:manipulation';
+  g.className = 'btn small net-together';   // a plain pixel text button like the title's own (Leif 2026-11-30: "just pixelated text buttons")
+  g.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(18px,env(safe-area-inset-bottom));z-index:60;width:auto;display:none;user-select:none;-webkit-user-select:none;pointer-events:auto;touch-action:manipulation';
   document.body.appendChild(g);
   const panel = document.createElement('div');
   panel.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);bottom:max(72px,calc(env(safe-area-inset-bottom) + 72px));z-index:61;background:rgba(20,14,10,0.95);border:2px solid #6a4a2a;padding:12px;font:16px ui-monospace,monospace;color:#f0d8b0;display:flex;flex-direction:column;gap:8px;width:min(320px,calc(100vw - 32px));box-sizing:border-box;pointer-events:auto';
@@ -171,7 +172,7 @@ export class NetClient {
     const proto = (obj, k) => Object.getPrototypeOf(obj)[k];
     g.net = this;
     this.systemsWas = g.systems; g.systems = SYSTEMS.filter(s => s.name === 'weather');
-    for (const k of ['randomTicks', 'tickSchedule', 'tickFalling', 'tickBlockEntities', 'tickCages', 'tickTraps', 'checkBoss', 'snapshot']) wrap(g, k, noop);
+    for (const k of ['randomTicks', 'growthTick', 'tickSchedule', 'tickFalling', 'tickBlockEntities', 'tickCages', 'tickTraps', 'checkBoss', 'snapshot']) wrap(g, k, noop);   // growthTick: the server's world clock is the only one (src/growth.js)
     wrap(g, 'saveWorld', async () => {});
     wrap(g, 'saveProfile', noop);   // the multiplayer server writes this name's profile (one writer)
     wrap(g, 'attackOrMine', function (click) { if (click && !this.player.dead && !this.ui.open) net.send(net.pose({ a: 'ld' })); return proto(g, 'attackOrMine').call(this, click); });

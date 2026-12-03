@@ -110,7 +110,7 @@ export function planVillage(site, T, seed) {
   roles.push('smithy'); if (size !== 'hamlet') roles.push('windmill', 'bakery'); if (rng.chance(0.8)) roles.push('chapel'); if (rng.chance(0.6)) roles.push('tavern'); if (rng.chance(0.6)) roles.push('granary');
   // the rest from the village's own mix of building types (each built by its type's grammar, params.js / buildings.js)
   const MIX = size === 'hamlet' ? { cottage: 5, hut: 4, longhouse: 1.5, farmhouse: 2.5, garden: 0.8, well: 0.4, barn: 0.8, windmill: 0.4, granary: 0.4 }
-    : { cottage: 5, hut: 3, jettied_cottage: 1, townhouse: 1, longhouse: 1.5, farmhouse: 2, shop: 1.2, bakery: 0.7, carpenter: 0.6, weaver: 0.5, potter: 0.5, herbalist: 0.5, cooper: 0.4, butcher: 0.4, tannery: 0.4, well: 0.5, garden: 0.8, ruin: 0.5, barn: 0.8, stable: 0.4, windmill: 0.8, granary: 0.5, orchard: 0.5 };
+    : { villa: vWealth > 0.55 ? 1 : 0.3, cottage: 5, hut: 3, jettied_cottage: 1, townhouse: 1, longhouse: 1.5, farmhouse: 2, shop: 1.2, bakery: 0.7, carpenter: 0.6, weaver: 0.5, potter: 0.5, herbalist: 0.5, cooper: 0.4, butcher: 0.4, tannery: 0.4, well: 0.5, garden: 0.8, ruin: 0.5, barn: 0.8, stable: 0.4, windmill: 0.8, granary: 0.5, orchard: 0.5 };
   for (let k = roles.length; k < nB; k++) roles.push(rng.wpick(MIX));
   rng.shuffle(roles);
   const trades = rng.shuffle(['butchery', 'tannery', 'mason', 'weaver', 'fletcher', 'cartographer', 'library', 'dock', 'farmhouse']);
@@ -318,7 +318,7 @@ export function planVillage(site, T, seed) {
   if (living) plan.mark(cx + 1, y0 + 1, cz + 1, { t: 'spawn', mob: 'guard', n: 1, home: true });
   plan.houses = houses; plan.occ = occ; plan.palette = P;
   // the town record the villagers' economy reads (README Structures): buildings with role, box, door
-  const ROLE = { cottage: 'house', hut: 'house', townhouse: 'house', longhouse: 'house', farmhouse: 'house', homestead: 'house', smithy: 'smithy', chapel: 'temple', tavern: 'inn', inn: 'inn', granary: 'mill', barn: 'barn', shop: 'market stall',
+  const ROLE = { villa: 'house', cottage: 'house', hut: 'house', townhouse: 'house', longhouse: 'house', farmhouse: 'house', homestead: 'house', smithy: 'smithy', chapel: 'temple', tavern: 'inn', inn: 'inn', granary: 'mill', barn: 'barn', shop: 'market stall',
     weaver: 'weaver', tannery: 'tannery', library: 'scriptorium', mason: 'house', butchery: 'bakery', fletcher: 'house', cartographer: 'scriptorium', dock: 'house' };
   const buildings = houses.map(h => ({ role: ROLE[h.trade] || ROLE[h.role] || TYPES[h.type]?.role || 'house', box: [h.x0, h.y, h.z0, h.x1, h.y + (h.floors || 1) * (h.fh || 4) + 4, h.z1], door: [h.door, h.doorAt || null] }));
   for (const o of occ.list) if (o.tag === 'field') buildings.push({ role: 'field', box: [o.x0, y0, o.z0, o.x1, y0 + 2, o.z1], door: null });

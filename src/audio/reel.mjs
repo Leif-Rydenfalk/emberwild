@@ -32,7 +32,9 @@ const MAGIC = process.argv.includes('--magic');   // --magic: a magic grove (glo
 // "his voice sounds like many villagers stacked together"; --wild: alone far from any town, day to night, the sparse
 // wild calls (audio/layers.js wild shots); both seed Math.random so a before and an after hear the same timeline
 const VILLAGER = process.argv.includes('--villager'), WILD = process.argv.includes('--wild');
-if (VILLAGER || WILD) { let sd = 0x2f6e2b1; Math.random = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296); }
+// --space (Leif 2026-11-30..12-01): walking along a canal (the water stays where it is), a storm (rain over the wind), ghosts passing, an evil castle's rooms
+const SPACE = process.argv.includes('--space');
+if (VILLAGER || WILD || SPACE) { let sd = 0x2f6e2b1; Math.random = () => ((sd = (Math.imul(sd, 1664525) + 1013904223) >>> 0) / 4294967296); }
 const TOWN = process.argv.includes('--town'), WORLD = process.argv.includes('--world'), args = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const out = resolve(args[0] || resolve(HERE, UI ? '../../dist/audio-reel-ui.wav' : CALLERS ? '../../dist/audio-reel-callers.wav' : TOWN ? '../../dist/audio-reel-town.wav' : WORLD ? '../../dist/audio-reel-world.wav' : MAGIC ? '../../dist/audio-reel-magic.wav' : WATER ? '../../dist/audio-reel-water.wav' : '../../dist/audio-reel.wav'));
 const { FOLK_STATE } = await import('../mobs/folk.js');
@@ -71,7 +73,7 @@ const T = []; let t = 0.5;
 const add = (dt, fn) => { T.push([t, fn]); t += dt; };
 const sections = []; let raiding = false;
 const section = (name) => sections.push([name, t]);
-if (VILLAGER) { villagerReel(); } else if (WILD) { wildReel(); } else if (BLOCKS) { blocksReel(); } else if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
+if (SPACE) { spaceReel(); } else if (VILLAGER) { villagerReel(); } else if (WILD) { wildReel(); } else if (BLOCKS) { blocksReel(); } else if (UI) { uiReel(); } else if (CALLERS) { callersReel(); } else if (TOWN) { townReel(); } else if (WORLD) { worldReel(); } else if (MAGIC) { magicReel(); } else if (WATER) { waterReel(); } else {
 section('footsteps');
 for (const fam of ['grass', 'stone', 'planks', 'gravel', 'sand', 'snow', 'leaves', 'wool']) { for (let k = 0; k < 3; k++) add(0.4, () => materialSound(a, fam, 'step', { speed: 'walk' })); t += 0.25; }
 for (let k = 0; k < 4; k++) add(0.3, () => materialSound(a, 'grass', 'step', { speed: 'sprint' }));
@@ -97,7 +99,7 @@ for (const r of ['open', 'cave', 'wood', 'wool']) {
   add(0.9, () => a.sfx('hit', { pos: at(1, -2) }));
 }
 }
-const END = UI || BLOCKS || VILLAGER || WILD ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
+const END = UI || BLOCKS || VILLAGER || WILD || SPACE ? Math.ceil(t + 1) : CALLERS ? 66 : 60;
 
 function uiReel() {
   // the title (its ambience loop), then every interface sound, the big moments one by one, and a goal earned in a fight
@@ -215,6 +217,19 @@ function villagerReel() {
   section('whispers'); for (let k = 0; k < 4; k++) add(1.5, () => game.events.emit('folk', 'whisper', rec, e));
   section('hurt'); add(0, () => { rec.act.name = 'wander'; }); for (let k = 0; k < 4; k++) add(1.3, () => a.mob('hearthfolk', 'hurt', 3));
   section('alone, wandering'); add(0, () => { delete FOLK_STATE.settlements[town.id]; e.pos.x = 4; }); for (let k = 0; k < 24; k++) add(0.5, () => { e.pos.x += 0.05; });
+}
+function spaceReel() {
+  let biome = 'forest';
+  game.gen.column = () => ({ biome, climate: { temp: 0.6 }, h: 60, ocean: false, river: false });
+  // a canal along x at z = 4 (still water), a stone room for the castle
+  rooms.canal = { get: (x, y, z) => { y = Math.floor(y); z = Math.floor(z); return y < 60 ? B.stone : y === 60 ? (z >= 3 && z <= 5 ? B.water : B.grass) : 0; }, sky: true };
+  const walk = (n, dx, fam = 'grass') => { for (let k = 0; k < n; k++) add(0.5, () => { player.pos.x += dx; if (k % 2 === 0) materialSound(a, fam, 'step', { vol: 0.4 }); }); };
+  section('canal, walking past'); add(0, () => { room = 'canal'; game.time = 5000; player.pos.x = -20; player.pos.z = 0.5; player.yaw = -Math.PI / 2; }); walk(44, 1);
+  section('storm on open land'); add(0, () => { room = 'open'; biome = 'plains'; game.weather = { rain: 1, thunder: 0.3 }; game.wind = { strength: 1.1, dir: [1, 0.3] }; }); walk(36, 0.1);
+  section('ghosts at night'); add(0, () => { game.weather = { rain: 0, thunder: 0 }; game.wind = { strength: 0.4, dir: [1, 0] }; game.time = 18000; game.daylight = 0.1; biome = 'forest'; });
+  for (let k = 0; k < 3; k++) { add(0, () => game.events.emit('creepy', { kind: 'ghost', x: player.pos.x, y: player.pos.y, z: player.pos.z })); add(7, () => {}); }
+  section('evil castle room (showcase)'); add(0, () => { room = 'cave'; a.moods.surface = { kind: 'dark_castle', dark: true, y: 61 }; a.moods.stAt = 1e12; });
+  for (let k = 0; k < 6; k++) { add(0, () => { a.moods.roomAt = 0; }); add(5, () => {}); }
 }
 function wildReel() {
   // alone, far from any town or person, from day to deep night; the wild must not be silent (Leif 2026-11-30)

@@ -879,3 +879,40 @@ input[type=range] { box-shadow: none; background: transparent; accent-color: var
 .slot:hover { background: #2e2844; box-shadow: inset 0 0 0 var(--px) #000, inset var(--px) var(--px) 0 #050408, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #5a5268, 0 0 0 var(--px) var(--gold); }
 .slot img, .panel img, .btn img { image-rendering: pixelated; }
 .title-who, .title-screen .title-pop-input { font-family: var(--font); border-radius: 0; }
+/* pixel pass, part 2 (browser check 2026-12-03): the last soft effects on the screens go flat: no radial dimming,
+   no blurred drop shadows or glows, no gradient fills; hard 1-px rings stay. Pixel scrollbars instead of the OS ones. */
+.screen-wrap { background: rgba(6, 4, 10, 0.5); }
+.screen-wrap.dark { background: rgba(6, 4, 10, 0.8); }
+.screen-wrap:has(.title-screen.classic.plain) { background: #0b0a0e; }
+.tooltip, .adv-toast, .pk, .quest, .area-panel, .pile-toast, .fxi, .fxp { background: #150f1e; background-clip: padding-box; box-shadow: none; }
+.toast { background: #3a2410; background-clip: padding-box; box-shadow: none; }
+.ctab.on, .rb-tab.on { background: #8e5c2c; }
+.sort-btn, .pile-pg, .book-btn, .creative-btn { background: #5e3a1a; }
+.trade-row, .world-row, .journal-ch, .adv-node, .mod-row { background: #241c2a; } .trade-row:hover { background: #352a40; }
+.rbook, .recipe-book { background: var(--stone); background-clip: padding-box; box-shadow: none; }
+.plvl { background: var(--gold); }
+.avatar { background: #0b0910; }
+.slot.rar2 { box-shadow: inset 0 0 0 var(--px) #4ab0ff, 0 0 0 var(--px) #4a4458; }
+.slot.rar3 { box-shadow: inset 0 0 0 var(--px) #c878ff, 0 0 0 var(--px) #4a4458; }
+.slot.rar4 { box-shadow: inset 0 0 0 var(--px) #ffbf50, 0 0 0 var(--px) #4a4458; }
+.death .dt { text-shadow: calc(var(--px) * 2) calc(var(--px) * 2) 0 #300; }
+.death .score .orb { background: #8ae030; box-shadow: inset 0 0 0 var(--px) #2a6a08; border-radius: 0; animation: none; }
+.book-btn.pulse { animation: bookpulse 1.2s steps(2) infinite; } @keyframes bookpulse { 50% { box-shadow: inset 0 0 0 var(--px) #ffd060, 0 0 0 var(--px) #ffd060; } }
+.title-pop-back { order: 99; }
+.net-together { font-family: var(--font); font-size: calc(var(--gui) * 7px); }   /* "Play together" (src/net/client.js) at the title buttons' size */
+.panel { animation: none; }   /* no scale-in: a scaled pixel frame blurs for its 0.14 s */
+/* the title's Worlds / "Who are you?" panel takes the button column's place (never over the buttons); Back brings them back */
+.title-screen .title-pop { position: static; transform: none; margin-top: calc(var(--gui) * 10px); max-height: none; overflow: visible; width: min(92vw, calc(var(--gui) * 220px)); min-width: 0; }
+.title-screen .title-pop-list { max-height: 38vh; overflow-y: auto; }   /* the list scrolls; the name field and Back stay in view */
+.title-screen:has(.title-pop) .title-btns { display: none; }
+#ui * { scrollbar-width: thin; scrollbar-color: #7a4c22 #15121c; }
+#ui ::-webkit-scrollbar { width: calc(var(--gui) * 4px); height: calc(var(--gui) * 4px); background: #15121c; }
+#ui ::-webkit-scrollbar-thumb { background: #7a4c22; border-radius: 0; box-shadow: inset var(--px) var(--px) 0 #a8743c, inset calc(var(--px) * -1) calc(var(--px) * -1) 0 #4a2c14; }
+/* lore lines (altars, graves, bells, books, statues, wells, relics: src/magic/objectlore.js, claims.js): frameless
+   pixel text in the world's voice, never the wooden system-message box (Leif 2026-12-01: "no error message like
+   popups ... we need this to feel mysterious"). A return visit ('again') is the same voice, a little dimmer. */
+.toasts .toast.lore { border: none; border-image: none; background: none; box-shadow: none; max-width: min(92vw, calc(var(--gui) * 220px)); text-align: center;
+  color: #e9dcb4; letter-spacing: 0.02em; line-height: 1.35; text-shadow: var(--px) var(--px) 0 #000, calc(var(--px) * -1) 0 0 #000, 0 calc(var(--px) * -1) 0 #000, var(--px) 0 0 #000; animation: lorein 0.9s steps(6) backwards; }
+.toasts .toast.lore.again { color: #c9bfa6; }
+.toasts .toast.lore.out { opacity: 0; transform: none; transition: opacity 1.2s steps(6); }
+@keyframes lorein { from { opacity: 0; } }

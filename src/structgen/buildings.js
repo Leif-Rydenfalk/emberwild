@@ -47,7 +47,7 @@ function spec(g, o) {
   for (let f = 0; f < (o.floors ?? p.floors); f++) rooms.push(p.rooms[Math.min(f, p.rooms.length - 1)]);
   return Object.assign({}, base, {
     floors: p.floors, fh: p.fh, style: p.style, roof: p.roof, chimney: p.chimneys ? (H(g.x0, 1, g.z0, 3) < 0.5 ? 1 : -1) : 0, chimneys: p.chimneys,
-    jetty: p.jetty, porch: p.porch, winEvery: p.winEvery, over: p.over, rooms, work, items: p.items, rich: p.rich, cellar: p.cellar,
+    jetty: p.jetty, porch: p.porch || (p.balcony ? 1 : 0), balcony: p.balcony, wideWin: (p.wealth ?? 0) > 0.55 && p.winEvery >= 4, winEvery: p.winEvery, over: p.over, rooms, work, items: p.items, rich: p.rich, cellar: p.cellar,
     shutters: !p.glass, barred: p.barred, arcade: p.mass === 'hall', stilts: p.stilts ? true : undefined, roofWear: g.wear > 0.45 ? (g.wear - 0.45) * 0.12 : 0,
   }, o);
 }
@@ -57,6 +57,7 @@ function block(g, rec) {
   const axisX = (x1 - x0) >= (z1 - z0);
   const s = spec(g, { x0: bx0, z0: bz0, x1: bx1, z1: bz1, y, axisX, door });
   house(plan, s);
+  g.balconyBuilt = !!s.balconyBuilt;   // houses.js built the balcony over a roofed porch: details() leaves it
   rec.doorAt = [s.x0, s.z0];
   const roofY = y + p.floors * p.fh;
   // the L: a wing off the back at one end (manors, inns), as tall as the house or one storey less
@@ -99,7 +100,7 @@ function details(g, axisX, roofY) {
     }, 2);
   }
   // a balcony on the upper floor over the door
-  if (p.balcony) {
+  if (p.balcony && !g.balconyBuilt) {
     const fy = y + p.fh, len = Math.min(5, (along[1] - along[0]) - 2), a0 = mid - (len >> 1);
     plan.op(Math.min(...[a0, a0 + len].map(a => at(a, 2)[0])) - 1, fy, Math.min(...[a0, a0 + len].map(a => at(a, 2)[1])) - 1, Math.max(...[a0, a0 + len].map(a => at(a, 2)[0])) + 1, fy + 3, Math.max(...[a0, a0 + len].map(a => at(a, 2)[1])) + 1, c => {
       for (let a = a0; a <= a0 + len; a++) {

@@ -74,7 +74,8 @@ addPainter('bellows_side', painter((put, r) => {
 }));
 addPainter('bellows_top', painter((put, r) => { for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) put(x, y, (x === 0 || x === 15 || y === 0 || y === 15) ? OAK : OAK, 0.85 + r() * 0.2 - ((x % 5 === 0) ? 0.15 : 0)); }));
 // the Book of Works: a brown book with a gold anvil and flame on its cover
-addPainter('item_book_of_works', painter((put) => {
+addPainter('item_book_of_works', painter((put, r, img) => {
+  img.fill(0);   // an item icon: clear round the book (the tile starts white; it showed as a white square in the slot)
   const C = rgb('#6a4022'), C_D = rgb('#4a2a14'), P = rgb('#e8dcc0'), G = rgb('#e0b040'), F = rgb('#ff8a30');
   const art = ['', '', '...ddddddddd', '..dCCCCCCCCCp', '..dCCCCFCCCCp', '..dCCCFFCCCCp', '..dCCCCFCCCCp', '..dCCGGGGGCCp', '..dCCCGGGCCCp', '..dCCCCGCCCCp', '..dCCGGGGGCCp', '..dCCCCCCCCCp', '..dCCCCCCCCCp', '...ddddddddd'];
   const M = { d: C_D, C, p: P, G, F };

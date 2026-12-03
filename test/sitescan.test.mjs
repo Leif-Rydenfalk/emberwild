@@ -34,3 +34,20 @@ test('local scan: sliced, budgeted, equal to near() of the whole box, one job pe
   assert.equal(mine.size, full.size); for (const k of full) assert.ok(mine.has(k), 'missing ' + k);
   console.log(`  ${steps} steps, worst step ${worst.toFixed(1)} ms, ${got.length} sites (sub-tile ${SUB})`);
 });
+
+// round 7: the one-off lists (starters, waystone, sanctums) made in the sites worker and set here give the same
+// answers as making them here; while they are on their way findSoft answers 'not known yet'
+test('lists from the worker: the same starters, waystone and sanctums, and the same structureAt', async () => {
+  const { WorldGen } = await import('../src/worldgen.js');
+  const a = new WorldGen(7), b = new WorldGen(7), c = new WorldGen(7);
+  const rec = structuredClone({ st: a.st.starters(), wv: a.st.waystone(), sanct: a.st.sanctums() });
+  b.st._st = rec.st; b.st._wv = rec.wv; b.st._sanct = rec.sanct;
+  assert.deepEqual(JSON.parse(JSON.stringify(c.st.starters())), JSON.parse(JSON.stringify(rec.st)));
+  assert.deepEqual(JSON.parse(JSON.stringify(c.st.sanctums())), JSON.parse(JSON.stringify(rec.sanct)));
+  for (const [x, z] of [[0, 0], [300, -200], [-450, 380], [1500, 900], [5000, -3000]]) {
+    const s1 = b.structureAt(0, x, z), s2 = c.structureAt(0, x, z);
+    assert.equal(s1?.id ?? null, s2?.id ?? null);
+  }
+  const d = new WorldGen(7); d.st.softOk = true; d.st.listsPending = true;
+  assert.equal(d.st.findSoft(0, 10, 10), undefined); assert.equal(d.st._sanct, undefined, 'nothing made while pending');
+});

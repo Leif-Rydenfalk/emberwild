@@ -17,7 +17,9 @@ const WATERS = ['ocean', 'deep_ocean', 'river'];
 
 // entry: { type, w, n:[min,max], base (old built-in roster), biomes, notBiomes, structure, cave (true only caves,
 //   false only surface), deep, slimeChunk, moon (weight x moon fullness), night (surface only at night), anyLight,
-//   ground: [block names], cap (max of this type within 48), swap: { biome: [type, chance] }, minDanger (dangerAt at the spot) }
+//   ground: [block names], cap (max of this type within 48), swap: { biome: [type, chance] }, minDanger (dangerAt at the spot),
+//   structures: [kinds] (any of them), darkMoon (weight x 0.25..1, most at the new moon), room (headroom in blocks a tall
+//   mob needs: README "Horror monsters"), capR (the radius cap counts within, default 48) }
 export const SPAWNS = {
   overworld: {
     monster: [
@@ -74,6 +76,8 @@ export function weightOf(en, ctx) {
   if (en.biomes && !en.biomes.includes(ctx.biome) && !(FAMILY[ctx.biome] && en.biomes.includes(FAMILY[ctx.biome]))) return 0;   // a variant inherits its parent's rows
   if (en.notBiomes && en.notBiomes.includes(ctx.biome)) return 0;
   if (en.structure && en.structure !== ctx.structure) return 0;
+  if (en.structures && !en.structures.includes(ctx.structure)) return 0;
+  if (en.night && ctx.night === false && !ctx.cave) return 0;   // surface only at night (caves any time unless cave: false)
   if (en.cave === true && !ctx.cave) return 0;
   if (en.cave === false && ctx.cave) return 0;
   if (en.deep && !ctx.deep) return 0;
@@ -84,6 +88,7 @@ export function weightOf(en, ctx) {
   if (!en.anyLight && ctx.dark === false && ctx.cat !== 'creature') return 0;
   let w = en.w;
   if (en.moon) w *= ctx.night === false ? 0 : MOON_FULL[((ctx.moon | 0) % 8 + 8) % 8];
+  if (en.darkMoon) w *= 0.25 + 0.75 * (1 - MOON_FULL[((ctx.moon | 0) % 8 + 8) % 8]);
   return w;
 }
 // ctx: { cat ('monster', 'water', 'lava', 'creature'), biome, structure, cave, deep, slimeChunk, solid, ground, dark, night, moon, difficulty }
@@ -150,6 +155,8 @@ export function findSpot(g, x, z, rand = Math.random) {
   return { y, cave, solid: true, ground: BLOCKS[ground]?.name };
 }
 
+// is there room for a body `h` tall standing in the cell at y (nothing solid from y to y + h)?
+export function headroom(w, x, y, z, h) { for (let k = 0; k < Math.ceil(h); k++) { const b = w.get(x, y + k, z); if (b > 0 && BLOCKS[b]?.solid) return false; } return true; }
 export function spotContext(g, x, z, spot) { return spotPlace(g, x, z, spotLight(g, x, z, spot)); }
 // the cheap part of a spot's context: time, light, the spot itself (spawnTick decides the category from it first and
 // asks for the place only for attempts that can still spawn: at day nearly every attempt was a creature turned away
@@ -271,7 +278,7 @@ export function spawnTick(E, opts = {}) {
     spotPlace(g, x, z, ctx, known);
     const pick = pickSpawn(T[cat], ctx, rand); tq = lapT('ctx', tq);
     if (!pick || (onlyNew && pick.base)) continue;
-    if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < 48).length >= pick.entry.cap) continue;
+    if (pick.entry.cap && E.list.filter(e => e.type === pick.type && Math.hypot(e.pos.x - x, e.pos.y - spot.y, e.pos.z - z) < (pick.entry.capR || 48)).length >= pick.entry.cap) continue;
     let px = x, pz = z;
     for (let k = 0; k < pick.n; k++) {
       // classic pack: each member walks up to 6 from the last and must find its own floor and room (balance.js PACK_SPREAD)
@@ -279,6 +286,7 @@ export function spawnTick(E, opts = {}) {
       const fy = spot.y, under = w.get(px, fy, pz), a0 = w.get(px, fy + 1, pz), a1 = w.get(px, fy + 2, pz);
       if (k && !(under > 0 && BLOCKS[under]?.solid && !BLOCKS[under].liquid && (a0 === 0 || (a0 > 0 && !BLOCKS[a0].solid && !BLOCKS[a0].liquid)) && (a1 === 0 || (a1 > 0 && !BLOCKS[a1].solid)))) continue;
       if (k && pick.entry && !pick.entry.anyLight && cat === 'monster' && w.blockLightAt?.(px, fy + 1, pz) > SPAWN_MAX_BLOCK_LIGHT) continue;
+      if (pick.entry.room > 2 && !headroom(w, px, fy + 1, pz, pick.entry.room)) continue;   // a tall one needs the room to stand
       const sx = px + 0.5, sz = pz + 0.5;
       const tm = TB ? performance.now() : 0;
       const e = E.spawn(pick.type, sx, spot.y + 1, sz);

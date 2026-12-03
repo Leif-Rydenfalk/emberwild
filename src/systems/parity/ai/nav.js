@@ -4,7 +4,7 @@
 // that looks one waypoint ahead so mobs do not jitter at corners. Pure (works on any world with get(x, y, z)).
 import { BLOCKS } from '../../../blocks.js';
 
-export const NAV = { budget: 400, perSearch: 250, repath: 20, farDist: 48, reach: 0.4, stuckTicks: 30 };
+export const NAV = { budget: 400, perSearch: 250, total: 3000, repath: 20, farDist: 48, reach: 0.4, stuckTicks: 30 };
 const H = { lava: 1, fire: 1, soul_fire: 1, ember_fire: 1, cactus: 1, magma_rock: 1, berry_bush: 1, campfire: 1, dripstone_spike: 1, silk_web: 1, cobweb: 1 };
 const nameOf = id => (id > 0 ? BLOCKS[id]?.name || '' : '');
 // per-id tables, built once (bit 1 hazard, 2 water, 4 solid floor, 8 climbable, 16 door, 32 low (carpet-like), 64 solid, 128 liquid)
@@ -84,7 +84,7 @@ export function standable(get, x, y, z, prof) {
 const passAt = (get, x, y, z, prof) => { for (const [a, b] of fpOf(prof)) if (!passable(get(x + a, y, z + b), prof)) return false; return true; };
 export function profileOf(e) {
   const d = e.def || {};
-  return { h: Math.max(1, Math.ceil((e.h || d.h || 1.8) - 0.01)), maxFall: d.maxFall ?? (d.fallImmune ? 8 : 3), climb: !!d.climbs, swim: d.swims !== false, doors: d.doors || null, fly: !!d.fly, noGap: !!e.ind?.defects?.includes('limp'), wide: (e.w || d.w || 0.6) > 1.01 };   // a limp: no gap jumps
+  return { h: Math.max(1, Math.ceil((e.h || d.h || 1.8) - 0.01)), maxFall: d.maxFall ?? (d.fallImmune ? 8 : 3), climb: !!d.climbs, swim: d.swims !== false, doors: d.doors || null, fly: !!d.fly, noGap: !!e.ind?.defects?.includes('limp'), wide: (e.w || d.w || 0.6) > 1.01, hw: Math.min(0.5, Math.max(0.3, (e.w || d.w || 0.6) / 2)) };   // a limp: no gap jumps
 }
 
 // ---------------------------------------------------------------- a block-id cache for navigation and sight
@@ -116,21 +116,28 @@ const ORTHO = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1]];
 const key = (x, y, z) => ((x & 0x3ff) | ((z & 0x3ff) << 10)) * 4096 + ((y + 2048) & 0xfff);
 export const BUDGET = { left: NAV.budget, tick: -1 };
 export function resetBudget(tick, g) { if (BUDGET.tick !== tick || BUDGET.g !== g) { BUDGET.tick = tick; BUDGET.g = g; BUDGET.left = NAV.budget; } }   // per game and tick: nothing carries over between games or runs
-// returns { path: [[x, y, z]...], done } (done: reached the goal; else the best partial path toward it) or null
-export function findPath(get, from, goal, prof, max = NAV.perSearch) {
-  const lim = Math.min(max, Math.max(50, BUDGET.left));
+// A resumable search: the open set and the best node so far live in S, so a far goal is searched a slice a tick
+// (NAV.perSearch nodes, drawn from the shared BUDGET) over several ticks up to NAV.total nodes, instead of a fresh
+// 250-node search every 20 ticks that always ends at the same dead end (a cliff foot nearer the goal as the crow
+// flies). Leif 2026-12-01 174344: "pathfinding AI must be able to clear places like this much better".
+export function startSearch(get, from, goal, prof, total = NAV.total) {
   const [gx, gy, gz] = goal, h = (x, y, z) => (Math.abs(x - gx) + Math.abs(z - gz)) * 1.05 + Math.abs(y - gy) * 1.2;   // Manhattan for a 4-way grid (slightly greedy)
-  const heap = [], seen = new Map();
+  const start = { x: from[0], y: from[1], z: from[2], g: 0, f: h(...from), up: null };
+  const S = { get, goal, prof, h, heap: [start], seen: new Map(), n: 0, total, best: start, bestH: h(...from), start, done: false, over: false, ver: 0 };
+  S.seen.set(key(...from), 0); return S;
+}
+// expands up to `lim` more nodes (also bounded by the shared per-tick BUDGET); returns the nodes spent
+export function stepSearch(S, max = NAV.perSearch) {
+  const lim = Math.min(max, Math.max(50, BUDGET.left), S.total - S.n);
+  const { get, prof, h, heap, seen } = S, [gx, gy, gz] = S.goal;
   const push = n => { heap.push(n); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p].f <= heap[i].f) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
   const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; for (let i = 0; ;) { const a = 2 * i + 1, b = a + 1; let m = i; if (a < heap.length && heap[a].f < heap[m].f) m = a; if (b < heap.length && heap[b].f < heap[m].f) m = b; if (m === i) break; [heap[i], heap[m]] = [heap[m], heap[i]]; i = m; } } return top; };
-  const start = { x: from[0], y: from[1], z: from[2], g: 0, f: h(...from), up: null };
-  push(start); seen.set(key(...from), 0);
-  let n = 0, best = start, bestH = h(...from), done = false;
-  while (heap.length && n < lim) {
+  let n = 0;
+  while (heap.length && n < lim && !S.done) {
     const c = pop(); n++;
     const hc = h(c.x, c.y, c.z);
-    if (hc < bestH) { bestH = hc; best = c; }
-    if (Math.abs(c.x - gx) <= 1 && Math.abs(c.z - gz) <= 1 && Math.abs(c.y - gy) <= 1) { best = c; done = true; break; }
+    if (hc < S.bestH) { S.bestH = hc; S.best = c; S.ver++; }
+    if (Math.abs(c.x - gx) <= 1 && Math.abs(c.z - gz) <= 1 && Math.abs(c.y - gy) <= 1) { S.best = c; S.done = true; S.ver++; break; }
     for (const [dx, dz, dc] of ORTHO) {   // four ways: smoothing turns the staircase into straight runs afterwards
       const nx = c.x + dx, nz = c.z + dz;
       let ny = null, extra = 0;
@@ -153,10 +160,18 @@ export function findPath(get, from, goal, prof, max = NAV.perSearch) {
       if (gg < (seen.get(k) ?? Infinity)) { seen.set(k, gg); push({ x: nx, y: ny, z: nz, g: gg, f: gg + h(nx, ny, nz), up: c }); }
     }
   }
-  BUDGET.left -= n;
-  if (best === start) return null;
-  const path = []; for (let c = best; c && c.up; c = c.up) path.unshift([c.x, c.y, c.z, c.jump ? 1 : 0]);
-  return { path, done, nodes: n, get };   // get: the memoised reader (smoothing reuses it)
+  S.n += n; BUDGET.left -= n;
+  if (!S.done && (!heap.length || S.n >= S.total)) S.over = true;   // exhausted (no way) or out of nodes: the best partial path is all there is
+  return n;
+}
+export function searchResult(S) {
+  if (S.best === S.start) return null;
+  const path = []; for (let c = S.best; c && c.up; c = c.up) path.unshift([c.x, c.y, c.z, c.jump ? 1 : 0]);
+  return { path, done: S.done, nodes: S.n, get: S.get };   // get: the memoised reader (smoothing reuses it)
+}
+// returns { path: [[x, y, z]...], done } (done: reached the goal; else the best partial path toward it) or null
+export function findPath(get, from, goal, prof, max = NAV.perSearch) {
+  const S = startSearch(get, from, goal, prof, max); stepSearch(S, max); return searchResult(S);
 }
 // skip waypoints that can be walked to in a straight line on the same level (string pulling, looking at most 8 ahead)
 export function smooth(get, from, path, prof) {
@@ -174,12 +189,19 @@ export function smooth(get, from, path, prof) {
   return out;
 }
 function clearLine(get, x0, y, z0, x1, z1, prof) {
-  const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), n = Math.ceil(l * 2), px = -dz / (l || 1) * 0.3, pz = dx / (l || 1) * 0.3;
+  const dx = x1 - x0, dz = z1 - z0, l = Math.hypot(dx, dz), n = Math.ceil(l * 2), sw = (prof.hw || 0.3) + 0.02, px = -dz / (l || 1) * sw, pz = dx / (l || 1) * sw;
   for (let i = 1; i <= n; i++) {
     const t = i / n, x = x0 + 0.5 + dx * t, z = z0 + 0.5 + dz * t;   // (a wide mob's footprint is checked by standable)
     if (!standable(get, Math.floor(x + px), y, Math.floor(z + pz), prof) || !standable(get, Math.floor(x - px), y, Math.floor(z - pz), prof)) return false;   // both shoulders clear
     if (tf(get(Math.floor(x), y, Math.floor(z))) & 16) return false;   // keep door waypoints (opening / breaking happens there)
   }
+  return true;
+}
+
+// can the body walk the straight line from a world point to another at height y without a shoulder in a wall
+function bodyClear(get, fx, fz, y, tx, tz, prof) {
+  const dx = tx - fx, dz = tz - fz, l = Math.hypot(dx, dz), n = Math.ceil(l * 2), sw = (prof.hw || 0.3) + 0.02, px = -dz / (l || 1) * sw, pz = dx / (l || 1) * sw;
+  for (let i = 1; i <= n; i++) { const t = i / n, x = fx + dx * t, z = fz + dz * t; for (const [a, b] of [[x + px, z + pz], [x - px, z - pz]]) if (!passable(get(Math.floor(a), y, Math.floor(b)), prof) || !passable(get(Math.floor(a), y + 1, Math.floor(b)), prof)) return false; }
   return true;
 }
 
@@ -195,11 +217,23 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   if (prof.fly || (dist < 1.2 && Math.abs(ty - e.pos.y) < 1)) { N.path = null; return { mx: tx - e.pos.x, mz: tz - e.pos.z, arrived: dist < 1.2 }; }
   // a new goal (more than 1.5 blocks from the one the path was made for) is planned at once: a mob that changes its mind (flee, a new target) turns now
   const moved = !N.goal || Math.hypot(N.goal[0] - goal[0], N.goal[2] - goal[2]) > 1.5 || Math.abs(N.goal[1] - goal[1]) > 2;
-  if (!N.path || moved || (!N.done && now >= N.next) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
+  const sr = N.srch, open = sr && !sr.done && !sr.over && !moved;
+  if (!N.path || moved || open || (!N.done && now >= N.next) || now - N.at > 200 || (N.i >= N.path.length && N.path.length && now - N.at > 5)) {   // a complete path to a goal that stays put is kept
     if (BUDGET.left > 40) {
+      // a far goal is searched a slice a tick: an unfinished search of the same goal goes on where it stopped; else a fresh one from here
       const from = [Math.floor(e.pos.x - sh), nodeY(get, e.pos.x, e.pos.y, e.pos.z, prof), Math.floor(e.pos.z - sh)];
-      const r = findPath(get, from, goal, prof, opts.max ?? NAV.perSearch);
-      N.path = r ? smooth(r.get, from, r.path, prof) : []; N.i = 0; N.at = now; N.next = now + (opts.repath ?? NAV.repath) + ((e.id || 0) % 7); N.goal = goal; N.done = !!r?.done;   // periodic repath staggered per mob
+      let S = open && now - sr.t0 < 150 ? sr : null;
+      if (!S) { S = startSearch(get, from, goal, prof, (opts.max ?? NAV.perSearch) < 100 ? opts.max : opts.total ?? NAV.total); S.t0 = now; S.sver = -1; }
+      stepSearch(S, opts.max ?? NAV.perSearch);
+      N.srch = S.done || S.over ? null : S;
+      if (S.ver !== S.sver || !N.path) {   // the best node moved: a new (partial or whole) path, and the mob joins it at the waypoint nearest to it
+        const r = searchResult(S), fr = S.start; S.sver = S.ver;
+        N.path = r ? smooth(r.get, [fr.x, fr.y, fr.z], r.path, prof) : [];
+        let bi = 0, bd = 1e9; for (let k = 0; k < N.path.length; k++) { const q = N.path[k], dd = Math.hypot(q[0] + off - e.pos.x, q[2] + off - e.pos.z) + Math.abs(q[1] - e.pos.y) * 2; if (dd < bd) { bd = dd; bi = k; } }
+        N.i = bi;
+      }
+      N.at = now; N.goal = goal; N.done = !!S.done;
+      N.next = N.srch ? now + 1 : now + (S.over && !S.done ? NAV.repath * 3 : opts.repath ?? NAV.repath) + ((e.id || 0) % 7);   // searching on next tick; a search that found no way waits longer; periodic repath staggered per mob
     }
   }
   // stuck: no progress for a while -> repath, then sidestep and hop
@@ -225,9 +259,11 @@ export function navigate(g, e, tx, ty, tz, opts = {}) {
   let ax = w0[0] + off, az = w0[2] + off;
   // look ahead: blend toward the next waypoint once close, so corners are cut smoothly instead of jittered
   const d0 = Math.hypot(ax - e.pos.x, az - e.pos.z);
-  if (w1 && w1[1] === w0[1] && d0 < 1.0) { const t = 1 - d0; ax += (w1[0] + off - ax) * t * 0.5; az += (w1[2] + off - az) * t * 0.5; }
+  // (the blend only when the body clears the corner on the straight line: a mob that cut it hung on the wall's end)
+  if (w1 && w1[1] === w0[1] && d0 < 1.0 && !N.stuck && Math.abs(w0[1] - e.pos.y) < 1.2 && bodyClear(get, e.pos.x, e.pos.z, w0[1], w1[0] + off, w1[2] + off, prof)) {  const t = 1 - d0; ax += (w1[0] + off - ax) * t * 0.5; az += (w1[2] + off - az) * t * 0.5; }
   const up = floorTop(get, w0[0], w0[1], w0[2]) - e.pos.y > 0.6 || w0[3];   // a real rise past the 0.6 step-up, or a gap to clear
-  return { mx: ax - e.pos.x, mz: az - e.pos.z, jump: up && d0 < 1.3, door: BLOCKS[get(w0[0], w0[1], w0[2])]?.door ? w0 : null };
+  const climb = w0[1] - e.pos.y > 0.3 && (climbable(get, w0[0], w0[1], w0[2]) || climbable(get, Math.floor(e.pos.x), Math.floor(e.pos.y + 0.01), Math.floor(e.pos.z)) || climbable(get, Math.floor(e.pos.x), Math.floor(e.pos.y + 1), Math.floor(e.pos.z)));   // a ladder or vine going up: the body must say it wants up (entities.js climbs only then)
+  return { mx: ax - e.pos.x, mz: az - e.pos.z, jump: up && d0 < 1.3, climb, door: BLOCKS[get(w0[0], w0[1], w0[2])]?.door ? w0 : null };
 }
 // does walking one step along (mx, mz) put the mob over a drop it should not take, or into a hazard?
 export function unsafeStep(g, e, mx, mz) {

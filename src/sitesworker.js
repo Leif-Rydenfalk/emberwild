@@ -49,6 +49,11 @@ self.onmessage = (e) => {
       self.postMessage({ id: m.id, sites: null, rec: out, err: null });
       return;
     }
+    if (m.lists) {        // (round 7) the one-off lists findSoft needs (starters 234 ms, sanctums 233 ms cold in node on ops-1)
+      const st = gen.st;
+      self.postMessage({ id: m.id, sites: null, rec: { st: st.starters(), wv: st.waystone(), sanct: st.sanctums() }, err: null });
+      return;
+    }
     if (m.nodes) {        // the underworld plan's nodes round a point (plan3d nodesFor; round 4)
       self.postMessage({ id: m.id, sites: null, rec: nodesFor(gen, m.x, m.y, m.z, m.r, m.ry), err: null });
       return;

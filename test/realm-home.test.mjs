@@ -188,3 +188,25 @@ test('estates live: measured while you stand there, filled when you come back', 
   const total = chest.reduce((s, x) => s + (x?.id === wheat ? x.n : 0), 0);
   assert.ok(total > 64 + 50 && ev[0]?.got?.[wheat] > 50, 'ten hours of wheat waiting: ' + total);
 });
+
+// Leif 2026-12-01 ("these are just chests I've looted ... that's not something that should be saved"): a generated
+// chest near a base (loot) is never measured, caught up or refilled; only chests placed after the world was made count
+import { recordEdit } from '../src/villagers/claims.js';
+test('estates: a looted generated chest near the base is not yours; a chest you placed is', () => {
+  const wheat = B.wheat ?? 300;
+  const loot = new Array(27).fill(null), mine = new Array(27).fill(null);
+  const world = { dim: 0, loadedAt: () => true, modified: new Map() };
+  recordEdit(world, 6, 64, 6, B.chest ?? 54);   // the chest you set down
+  const g = { ticks: 0, world, player: { pos: { x: 0, z: 0 }, inv: [] }, blockEntities: new Map([['0:3,64,3', { items: loot }], ['0:6,64,6', { items: mine }]]) };
+  const list = {}, base = [{ x: 0, y: 64, z: 0 }];
+  tickEstates(g, list, base, null, null);
+  // the loot chest is filled by the generator (opened) and the player leaves junk in it; the placed chest gets a farm's wheat
+  for (let h = 1; h <= 4; h++) { loot[0] = { id: wheat, n: 20 * h }; mine[0] = { id: wheat, n: 8 * h }; g.ticks = h * ESTATE.every; tickEstates(g, list, base, null, null); }
+  const e = Object.values(list)[0];
+  assert.ok(e.rates[wheat] > 2 && e.rates[wheat] < 20, 'only the placed chest\'s output: ' + e.rates[wheat]);
+  assert.equal(e.sink[wheat], '0:6,64,6');
+  g.player.pos.x = 5000; g.ticks += 100; tickEstates(g, list, base, null, null);
+  g.player.pos.x = 0; g.ticks += 10 * 1000; tickEstates(g, list, base, null, null);
+  assert.equal(loot[0].n, 80, 'the looted chest is never refilled');
+  assert.ok(mine.reduce((s, x) => s + (x?.id === wheat ? x.n : 0), 0) > 32, 'the placed chest is');
+});

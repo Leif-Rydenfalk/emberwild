@@ -68,6 +68,7 @@ export const WATER_SOUNDS = { dive: 'dive', surface: 'surface', bubble: 'bubble'
 // every game event and what it sounds like ('-' with a reason when it is the result of a sound already made)
 export const EVENT_SOUNDS = {
   funeral_bell: '- the bell rings itself on touch (content/relics.js: low bell, heard far)',
+  riftTrap: '- the evil castle\'s rift trap plays its own dread ghost call where you land (src/systems/dreadtrap.js playGhost); the castle rooms\' dread is audio/mood.js evil_castle',
   pickup: 'pop + a layer by item class', craft: 'craft (book)', smelt: 'smelt clink (screen open)', mine: '- the break sound (brk)', kill: '- the death voice',
   eat: '- eat/burp at the source', chest: 'chest creak + latch', lore: 'lore bell', flag: 'by flag (FLAG_SOUNDS)', neighbor: 'place / door / beacon on and off',
   trade: 'villager yes + coins', anvil: 'anvil clang', xp: 'orb chime by size', hurt: 'hurt + combat duck', dealt: 'combat duck', death: 'death thud',
@@ -75,10 +76,12 @@ export const EVENT_SOUNDS = {
   sleep: 'dawn birds', lightning: 'thunder by distance', explode: 'explosion near/far with reverb', bell: 'bell toll', grind: 'grindstone', note: 'note-block instrument',
   footfall: 'one footstep per leg', raid: 'raid horn / victory bells / defeat', folk: 'by folk event (FOLK_SOUNDS)', empire: 'by empire event', followers: 'oath: armour clink',
   kitchen: 'chop, sizzle, stir, simmer, pour, serve, burnt, crunch, feast by kind (KITCHEN_SOUNDS)', funnel: 'a hopper passes an item: a soft clunk (rate-limited per hopper)', pet: 'a pet passes: a low bell', fish: 'catch: splash + drop', vibration: 'a faint hush tick', homeClaimed: 'confirmation', pile: 'cloth thump',
+  relic_claimed: 'the claim moment: the ritual already sounds (bell or whisper from claims.js, the place choir opens), the XP comes as orbs (orb chime by size)',
   mill: '- quiet: the millstone (src/works/index.js) grinds on its screen; the event carries no place, so no sound of its own',
   feast: '- quiet: the table already sounds (eat at feastUse, kitchen/install.js); the shared good shows as sparks on those who eat (kitchen/powers.js)',
   standing: 'pledge / unpledge / kingdom moments (audio/moments.js); the rest is heard in how people answer (folk voices, glyph motes; src/realm/standing.js)',
   realm: 'the living world near you (src/realm/signs.js plays its own: war drums and horns of a marching host, bells of a besieged town, hooves and cart wheels of caravans, a far choir for a lit beacon)',
+  vanish: 'a long falling ghost sigh where it was (src/audio/ghost.js sigh, played by src/mobs/horror.js shunTick): a voidling with no dark to go to, a Nightfiend burning off at dawn, a ghost in the sun',
   creepy: 'hand: earth crack, stone grind, a low groan; ghost: a breathy whisper and moan; figure: breathing that stops when you look at it (ambientfx.js)',
 };
 export const FLAG_SOUNDS = {
@@ -96,6 +99,7 @@ export const SYSTEM_SOUNDS = {
   sitewarm: '- silent: warms the structure-site cache round the player from the sites worker (src/sitescan.js)',
   memwatch: '- silent: samples the heap for reports (src/memwatch.js)',
   world_sim: 'the world simulation (src/realm): its signs play war drums, horns, bells, hooves (src/realm/signs.js); beacon sites call through audio/callers.js',
+  claims: 'relic claims (src/systems/parity/claims.js): a bell when the ritual starts (a low bell when already claimed), a whisper at evil sites; the XP orbs and the claim moment use the existing orb and moments sounds',
   relics: 'bells for the mourning bell (low toll + bell_toll), a whisper for the eclipse lens and at relic places, a bright bell for pilgrim\'s ash',
   audio: 'this engine', provenance: '- it records where things came from; no sound of its own (the crafts and pickups it watches already sound)', dread: 'whisper behind you (ambience.whisper, creepy events -> horror.js), heartbeat and breath through audio.fear(kind, k) (horror.js), its p.dread and evilAt feed the fear meter; the evil mood beds come from mood.js', home_energy: '- state only (the home mood beds come from mood.js)', parity_haunt: 'whisper (a soul collected), shimmer_swell mood (haunted crafting), creepy event sounds and cave moods for the haunting', parity_souls: 'whisper (a soft ghost breath)', parity_remains: '- remains use block break/place and pickup', parity_quality: '- settings only', gleaner_music: 'its own tune (music package)', parity_ai_more: 'door_bang, mob voices', parity_combat: 'shield, hit, crit',
   inhabited: '- the inhabitants bring their own voices (villagers, towns: town.js) and the place beds (mood.js)', danger_scaling: '- it scales the mobs; their voices follow (voices.js), horror.js adds the sub growl and breath when fear is up', attraction: '- a lure is unheard until something comes (mob voices, footfalls)',
@@ -159,10 +163,7 @@ export function attachCoverage(A, game) {
       A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.12, rateMul: 0.5, burst: 4, gap: 0.22, dist: [0, 0.1], at: pos });
       A.later(A.now() + 1.2, () => A.mob('mirewalker', 'idle', A.dist(pos)));          // the low groan as it reaches
       A.later(A.now() + 4.4, () => A.ambience?.layerShot?.({ sample: 'step_gravel', vol: 0.09, rateMul: 0.55, burst: 3, gap: 0.3, at: pos }));
-    } else if (o.kind === 'ghost') {
-      A.ambience?.whisper?.([o.x, o.y + 1, o.z]);
-      A.later(A.now() + 0.8, () => speak(A, voiceOf('voidling', {}), 'idle', { pos, vol: 0.06, pitch: 1.3 }));
-    } else if (o.kind === 'figure') A.figureBreath?.(pos);
+    } else if (o.kind === 'ghost') ghostPass(A, o); else if (o.kind === 'figure') A.figureBreath?.(pos);
   });
   ev.on('pile', (r) => sfx('pile', { pos: r && Number.isFinite(r.x) ? { x: r.x + 0.5, y: r.y + 0.5, z: r.z + 0.5 } : null }));
   // screens: the packages' screens play on open; the classic ones (crafting, kiln, beacon, anvil, grindstone,
@@ -172,6 +173,31 @@ export function attachCoverage(A, game) {
     const w = function (...a) { A.screen = k; screenSound(A, k, 0); return f.apply(this, a); };
     w.audioOpen = true; w.audioWrapped = f.audioWrapped; UI_SCREENS[k] = w;
   }
+}
+// a ghost passes (Leif 2026-11-30, 144432: ghosts need creepier sounds; it was a whisper and the void mob's bright
+// 'warp' call at 1.3x: goofy). Now: a cold breath drawn in close by your ear, then ONE long hollow exhale (the ghost
+// recording slowed to a moan, always the same take: one ghost) that glides across in front of you along the wisp's
+// path (ambientfx.js Wisp: from your right, through, to your left), a sourceless whisper at its middle, a sub swell
+// you feel more than hear, and the arcana 'glow' whisper when its gate is open; all dark, slow, in the room
+export function ghostPass(A, o) {
+  if (!A?.ctx) return 0;
+  const P = A.game?.player?.pos || { x: o.x, y: o.y, z: o.z }, yaw = A.game?.player?.yaw || 0, fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const y = (P.y ?? o.y) + 1.6, at = (u, fwd) => ({ x: P.x + fz * (10 - u) + fx * fwd, y, z: P.z - fx * (10 - u) + fz * fwd });   // u 0..20 along the path, fwd blocks ahead
+  const t0 = A.now(); let n = 0;
+  // the cold intake, close at the ear on the side it comes from
+  const v0 = A.voice(0, at(6, 0.6), 16, 0.07, 'amb', { wet: 0.3 });
+  if (v0) { A.noise(v0, v0.t, { type: 'bandpass', f: 420, to: 1500, q: 2.2, dur: 1.3, att: 1.0, buf: 'pink', g: 0.7, hold: true }); A.done(v0); n++; }
+  // the exhale gliding across: three stations of the same take, overlapping
+  [[0.7, 7, 0.05], [2.0, 10, 0.065], [3.3, 13, 0.045]].forEach(([dt, u, vol], k) => A.later(t0 + dt, () => {
+    const v = A.voice(0, at(u, 4), 40, vol, 'amb', { wet: 0.35, air: true }); if (!v) return;
+    if (!A.bank?.layers(v, [['mob_ghost', 0.5 - k * 0.03, 1]], { take: 1, lp: 1100 })) A.noise(v, v.t, { type: 'bandpass', f: 600, to: 380, q: 4, dur: 2.2, att: 0.5, buf: 'pink', am: [5, 0.5], g: 0.6, hold: true });
+    A.done(v);
+  }));
+  A.later(t0 + 1.7, () => A.ambience?.whisper?.([at(10, 3).x - 0.5, y - 1, at(10, 3).z - 0.5]));
+  const vs = A.voice(0, null, 0, 0.05, 'amb');
+  if (vs) { A.osc(vs, vs.t + 0.4, { f: 46, to: 39, dur: 4.2, w: 'sine', att: 1.6, g: 0.5, env: 'hold' }); A.done(vs); n++; }
+  A.later(t0 + 2.6, () => A.arcanaScape?.call?.('glow', 0.6));
+  return n + 3;
 }
 export function screenSound(A, key, close) {
   const s = (SCREEN_SOUNDS[key] || DEFAULT_SCREEN)[close ? 1 : 0];

@@ -42,7 +42,47 @@ for (const c of COLORS) {
 P('decor_clear', () => {});
 P('oak_trapdoor', (px, r) => { fill(px, r, OAK, 0.1); for (let k = 0; k < 16; k++) { px(k, 0, DARK); px(k, 15, DARK); px(0, k, DARK); px(15, k, DARK); px(k, 7, shade(OAK, 0.6)); } for (const [x, y] of [[4, 3], [5, 3], [10, 3], [11, 3], [4, 11], [5, 11], [10, 11], [11, 11]]) px(x, y, [0, 0, 0, 0]); });
 P('flower_pot', (px, r) => fill(px, r, hex('#9a4a2a'), 0.12));
-P('candle', (px, r) => { fill(px, r, hex('#efe2bc'), 0.06); px(7, 0, DARK); px(8, 0, DARK); });
+// candle tile (Leif 2026-11-30: "candle block and icon look wrong"). A box face samples the tile at its block pixel
+// coordinates with v flipped (side faces: x/z column, row 15 - y; top faces: column x, row z; the +x / -z faces mirror
+// the column), so for CANDLE_BOXES (content/parity.js) the wax lives in columns 4..11, rows 9..15 (sides, y 0..6) and the
+// tops in rows 5..10. The wax is a 2-column even/odd light/shade so it reads on every (mirrored) face. Exactly one wick
+// pixel sits in each box top: (7,8) (5,6) (10,7) (9,5) (6,10) (9,10). lit: that pixel is the flame (the shader glows bright,
+// saturated texels) and the wax around the wick is warm.
+const CANDLE_WICK = [[7, 8], [5, 6], [10, 7], [9, 5], [6, 10], [9, 10]];
+const candleTile = lit => (px, r) => {
+  const wax = [hex('#f6ecc8'), hex('#d8c89c')];
+  for (let y = 4; y < 16; y++) for (let x = 3; x < 13; x++) {
+    const side = y >= 9, par = x & 1, rim = y === 9 || y === 10;
+    let c = shade(wax[par], 0.96 + r() * 0.08);
+    if (side && y === 15) c = shade(c, 0.78);                  // base in shade
+    if (!side) c = lit ? mix2(shade(wax[0], 1.04), hex('#ffd890'), 0.35) : shade(wax[0], 1.04 + r() * 0.04);   // top: lit, pooled wax
+    if (side && !rim && ((x * 5 + y * 3) % 11 === 0)) c = shade(wax[0], 1.06);   // a bead of wax running down
+    px(x, y, c);
+  }
+  for (const [x, y] of CANDLE_WICK) {
+    px(x, y, lit ? hex('#ffd23a') : hex('#3a2a20'));
+    if (lit && y < 9) for (const [dx, dy] of [[1, 0], [0, 1]]) if (!CANDLE_WICK.some(([a, b]) => a === x + dx && b === y + dy)) px(x + dx, y + dy, hex('#ff9a24'));
+  }
+};
+const mix2 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, 255];
+// inventory icon: a flat sprite (icon2d): wax candle in a brass dish, wick, and a flame when lit
+const candleIcon = lit => (px, r) => {
+  const W = [hex('#fff8dc'), hex('#f0e2b4'), hex('#d4c08c'), hex('#a8946a'), hex('#7a6a48')], B = [hex('#fff0a0'), hex('#e0b040'), hex('#a8741c'), hex('#6a4410')];
+  for (let y = 7; y < 14; y++) for (let x = 6; x < 11; x++) px(x, y, W[x === 6 ? 0 : x === 7 ? 1 : x === 8 ? 1 : x === 9 ? 2 : 3]);
+  for (let x = 6; x < 11; x++) px(x, 6, W[x < 8 ? 0 : 1]);
+  px(9, 8, W[1]); px(9, 9, W[1]); px(7, 11, W[0]); px(8, 7, W[0]); px(7, 7, W[0]);   // wax runs and a glint
+  for (let x = 4; x < 13; x++) { px(x, 14, B[x < 7 ? 0 : x > 10 ? 2 : 1]); px(x, 15, B[x > 10 ? 3 : 2]); }   // brass dish
+  px(5, 13, B[1]); px(11, 13, B[2]); px(4, 14, B[1]); px(12, 14, B[2]);
+  px(8, 5, hex('#2a1c14'));
+  if (lit) {
+    for (const [x, y, c] of [[8, 1, '#ff9a24'], [7, 2, '#ff9a24'], [8, 2, '#ffd23a'], [9, 2, '#ff7a18'], [7, 3, '#ffb830'], [8, 3, '#fff4a8'], [9, 3, '#ff9a24'], [7, 4, '#ff8a20'], [8, 4, '#ffe46a'], [9, 4, '#ff8a20']]) px(x, y, hex(c));
+  }
+};
+P('candle', candleTile(true));        // the old lit candle (building.js) keeps its light
+P('candle_lit', candleTile(true));
+P('candle_unlit', candleTile(false));
+P('candle_icon', candleIcon(true));
+P('candle_icon_unlit', candleIcon(false));
 P('jukebox_top', (px, r) => { fill(px, r, hex('#5a3a22'), 0.1); for (let y = 4; y < 12; y++) for (let x = 4; x < 12; x++) if (Math.hypot(x - 7.5, y - 7.5) < 3.6) px(x, y, hex('#141018')); px(7, 7, hex('#c0a060')); });
 P('jukebox_side', (px, r) => { fill(px, r, hex('#6a4428'), 0.12); for (let k = 0; k < 16; k++) { px(k, 0, DARK); px(k, 15, DARK); px(0, k, DARK); px(15, k, DARK); } for (let x = 3; x < 13; x++) px(x, 8, hex('#c0a060')); });
 P('hive_top', (px, r) => { fill(px, r, hex('#c89a4a'), 0.1); for (let y = 2; y < 16; y += 4) for (let x = 0; x < 16; x++) px(x, y, hex('#a87a34')); });

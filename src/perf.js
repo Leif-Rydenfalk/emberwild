@@ -8,6 +8,7 @@
 //   of the player's scale, never above it), then effects (god-ray taps, bloom); colours stay identical; with
 //   hysteresis so it does not flicker between levels
 // - FramePacer: the steady frame cap (default 45 on desktop) that keeps a laptop GPU cool
+import { postMetrics } from './metricspost.js';   // trims an oversized sample under the server's 16 KB cap (no more 413s)
 const report = (kind, msg, extra) => { try { window.__ewErr?.(kind, msg, extra); } catch {} };
 
 // Quality ladder, cheapest change first. Each level is applied on top of the player's settings. ONE LOOK (Leif
@@ -376,7 +377,7 @@ export class Perf {
       secMs: +(w.stats.secMs || 0).toFixed(2), genMs: +(w.stats.genMs || 0).toFixed(2), workers: w.workers.length, boot: w.stats.boot || null, swapVolMs: +(w.stats.swapVolMs || 0).toFixed(2), swapGeoMs: +(w.stats.swapGeoMs || 0).toFixed(2), swapQ: w.swapQ?.size ?? 0, instantEditMs: +(w.stats.instantEditMs || 0).toFixed(2), instantEdits: w.instantEdits, engine: w.perfSample?.() ?? null });   // engine: world.js perfSample (session growth)
     w.stats.swapVolMs = 0; w.stats.swapGeoMs = 0; w.stats.instantEditMs = 0;
     w.pumpLog = []; this.holeSec = 0; this.holeCols = 0; this.holeN = 0;
-    fetch('/api/metrics', { method: 'POST', body: JSON.stringify(s), keepalive: true }).catch(() => {});
+    postMetrics(s);
     this.last = s; this.frames = []; this.seg = {}; this.gpu = []; this.gpuBy = {}; this.t0 = performance.now(); g.tickBy = { n: 0 }; this.off = 0;
   }
 }

@@ -204,6 +204,44 @@ const TABS = [
 // stack's run list, splits take the top items; src/magic/essence.js units)
 const sameExtra = (a, b) => canMerge(a, b);
 
+// Box-shaped blocks as icons (Leif 2026-12-01: "the ui doesnt hold up at all to the graphics"): a lantern, bell,
+// chain, flower pot, button, gate or painting was drawn as a full-width short cube of its texture. Now every box is
+// drawn as its own little iso prism (top, front, side; the world's face shades), the whole shape scaled to fill the
+// slot. Full-footprint single boxes (slabs, farmland, beds) keep the cube path. Pure geometry: test/icons.test.mjs.
+export function boxyIcon(boxes) {
+  if (!Array.isArray(boxes) || !boxes.length) return false;
+  if (boxes.length > 1) return true;
+  const [x0, , z0, x1, , z1] = boxes[0]; return x1 - x0 < 16 || z1 - z0 < 16;
+}
+// the iso layout of a set of boxes in a size x size icon: scale k and the projection P(x, y, z) -> [sx, sy]
+export function boxLayout(boxes, size = 32) {
+  let a = [16, 16, 16], b = [0, 0, 0];
+  for (const bx of boxes) for (let i = 0; i < 3; i++) { a[i] = Math.min(a[i], bx[i]); b[i] = Math.max(b[i], bx[i + 3]); }
+  const w = b[0] - a[0], h = b[1] - a[1], d = b[2] - a[2], m = size * 0.94;
+  const k = Math.min(1.9 * size / 32, m / Math.max(1, w + d), m / Math.max(1, 0.5 * (w + d) + h));
+  const c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], ox = size / 2, oy = size / 2 + 0.5;
+  const P = (x, y, z) => [ox + k * ((x - c[0]) - (z - c[2])), oy + k * (0.5 * (x - c[0]) + 0.5 * (z - c[2]) - (y - c[1]))];
+  return { k, P, min: a, max: b };
+}
+function drawBoxes(g, atlas, def, tileXY) {
+  const boxes = def.boxes.slice().sort((p, q) => (p[0] + p[2]) - (q[0] + q[2]) || p[1] - q[1]);   // back to front
+  const { k, P } = boxLayout(boxes, 32);
+  const tmp = document.createElement('canvas'); tmp.width = tmp.height = 16; const t = tmp.getContext('2d'); t.imageSmoothingEnabled = false;
+  // one face: the tile's sub-rect (u, v, w, h), shaded on its own (cut-outs stay clear), mapped by the affine (a b c d e f)
+  const face = (tile, u, v, w, h, shade, m) => {
+    if (w <= 0 || h <= 0) return;
+    const [tx, ty] = tileXY(tile); t.clearRect(0, 0, 16, 16); t.globalCompositeOperation = 'source-over'; t.drawImage(atlas, tx + u, ty + v, w, h, 0, 0, w, h);
+    if (shade) { t.globalCompositeOperation = 'source-atop'; t.fillStyle = `rgba(0,0,0,${shade})`; t.fillRect(0, 0, w, h); }
+    g.save(); g.setTransform(...m); g.drawImage(tmp, 0, 0, w, h, 0, 0, w, h); g.restore();
+  };
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+    const T = P(x0, y1, z0), F = P(x0, y1, z1), S = P(x1, y1, z1);
+    face(def.tiles.front ?? def.tiles.side, x0, 16 - y1, x1 - x0, y1 - y0, 0.2, [k, 0.5 * k, 0, k, F[0], F[1]]);              // +z face: u = x, v = 16 - y
+    face(def.tiles.side, 16 - z1, 16 - y1, z1 - z0, y1 - y0, 0.38, [k, -0.5 * k, 0, k, S[0], S[1]]);                         // +x face: u = 16 - z
+    face(def.tiles.top, x0, z0, x1 - x0, z1 - z0, 0, [k, 0.5 * k, -k, 0.5 * k, T[0], T[1]]);                                 // top: u = x, v = z
+  }
+}
+
 export class UI {
   constructor(game) {
     this.game = game;
@@ -322,7 +360,9 @@ export class UI {
     const c = document.createElement('canvas'); c.width = c.height = 32;
     const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
     const tileXY = t => [(t % COLS) * TILE, Math.floor(t / COLS) * TILE];
-    if (def && def.isBlock && (def.shape === 'cube' || def.shape === 'liquid' || def.shape === 'portal' || (def.shape === 'boxes' && !def.icon2d && !def.door && def.name !== 'torch' && def.name !== 'ladder' && def.name !== 'glass_pane'))) {
+    const iso = def && def.isBlock && (def.shape === 'cube' || def.shape === 'liquid' || def.shape === 'portal' || (def.shape === 'boxes' && !def.icon2d && !def.door && def.name !== 'torch' && def.name !== 'ladder' && def.name !== 'glass_pane'));
+    if (iso && def.shape === 'boxes' && boxyIcon(def.boxes)) drawBoxes(g, atlas, def, tileXY);   // its real boxes (a lantern, a bell, a fence), not a squashed cube
+    else if (iso) {
       const [tx, ty] = tileXY(def.tiles.top), [sx, sy] = tileXY(def.tiles.side), [fx, fy] = tileXY(def.tiles.front);
       const hgt = def.boxes ? Math.max(...def.boxes.map(b => b[4])) / 16 : 1;
       g.save(); g.setTransform(1, 0.5, -1, 0.5, 16, 2 + (1 - hgt) * 16); g.drawImage(atlas, tx, ty, 16, 16, 0, 0, 16, 16); g.restore();
@@ -872,7 +912,8 @@ export class UI {
   hurtFlash() { const e = this.hud.querySelector('.hurt'); e.classList.remove('on'); void e.offsetWidth; e.classList.add('on'); }
   toast(msg, cls = '') {
     const t = $('div', 'toast ' + cls, esc(msg)); this.hud.querySelector('.toasts').appendChild(t);
-    setTimeout(() => t.classList.add('out'), 3500); setTimeout(() => t.remove(), 4200);
+    const ms = /\blore\b/.test(cls) ? Math.min(9000, 3500 + 45 * String(msg).length) : 3500;   // a lore line stays long enough to read (objectlore, claims)
+    setTimeout(() => t.classList.add('out'), ms); setTimeout(() => t.remove(), ms + (ms > 3500 ? 1300 : 700));
   }
   chat(msg, cls = '') {
     const l = $('div', 'line ' + cls, esc(msg)); this.chatLog.appendChild(l);
@@ -969,7 +1010,8 @@ export class UI {
   }
   // Esc: one step back (options -> pause), otherwise close; the death and title screens stay
   escape() {
-    const s = this.screen; if (!s || s.death || (s.titleScreen && !s.back)) return false;   // options opened from the title step back to it
+    const s = this.screen; if (!s || s.death) return false;
+    if (s.titleScreen && !s.back) { const p = s.el?.querySelector?.('.title-pop'); if (p && Profile.currentName()) { p.remove(); return true; } return false; }   // Esc closes the title's Worlds / name pop; options opened from the title step back to it
     if (s.back) s.back(); else this.close();
     return true;
   }
@@ -1490,7 +1532,7 @@ export class UI {
       const books = bookUnits.some(b => Object.keys(b).some(k => k !== 'id' && k !== 'n')) ? shelfFromBooks(bookUnits) : null;
       this.lostOk = (this.lostOk || 0) + used; this.ledger.used += used; this.ledger.made += res.n;
       this.game.events?.emit('craft', res.id, res.n);
-      const maker = ITEMS[res.id].durability && this.game.playerName ? { by: this.game.playerName } : {};   // tools and armour remember who made them
+      const maker = ITEMS[res.id].durability && this.game.playerName && !res.by ? { by: this.game.playerName } : {};   // tools and armour remember who made them (a repaired one keeps its maker)
       return { ...res, ...(kept.length ? { papers: kept } : {}), ...(books ? { books } : {}), ...(ITEMS[res.id].durability && res.dmg === undefined ? { dmg: 0 } : {}), ...maker };
     };
     // the result slot: a click takes one craft onto the hand, shift crafts as many as the inventory can hold
@@ -2176,6 +2218,11 @@ export class UI {
     }
     this.show(el, { dark: true, titleScreen: true });
     menuNav(el, this);
+    // the title's buttons sound too: hovers and clicks hook in now (audio/moments.js), the audio wakes on the first press
+    // (a browser allows sound only after a gesture; before this it woke only at Start, so the title was silent)
+    { const A = this.game.audio; try { A?.moments?.attach?.(this.game); } catch {}
+      const wake = () => { removeEventListener('pointerdown', wake, true); removeEventListener('keydown', wake, true); try { A?.start?.(); } catch {} };
+      if (A && !A.ctx) { addEventListener('pointerdown', wake, true); addEventListener('keydown', wake, true); } }
   }
   // the title's two corners: who you are (your name is your id: inventory, armour, XP follow you into any
   // world) and every world on the server (shared saves; the newer of server and browser copy is played)
@@ -2185,7 +2232,11 @@ export class UI {
     const who = $('button', 'title-who'), wl = plates ? $('button', 'btn title-worlds', 'Worlds') : $('div', 'title-who title-worlds', 'Worlds');
     const label = () => { who.textContent = Profile.currentName() || 'Who are you?'; };
     label(); el.append(who); (plates || el).appendChild(wl);
-    const pop = (title) => { el.querySelector('.title-pop')?.remove(); const p = $('div', 'title-pop panel'); p.onclick = (e) => e.stopPropagation?.(); p.appendChild($('div', 'label center', title)); el.appendChild(p); return p; };
+    // a pop closes by its Back button (last, CSS order), a click beside it or Esc (escape()); the first "Who are you?" stays until a name is given
+    const pop = (title) => { el.querySelector('.title-pop')?.remove(); const p = $('div', 'title-pop panel'); p.onclick = (e) => e.stopPropagation?.(); p.appendChild($('div', 'label center', title));
+      if (Profile.currentName()) { const bk = $('button', 'btn title-pop-back', 'Back'); bk.onclick = stop(() => { this.clickSfx(); p.remove(); }); p.appendChild(bk); }
+      if (plates?.parentNode === el) el.insertBefore(p, plates); else el.appendChild(p); return p; };   // in the button column's place, never over it (style.css hides the column while a pop is open)
+    el.addEventListener('click', () => { if (Profile.currentName()) el.querySelector('.title-pop')?.remove(); });
     const choose = async () => {
       const p = pop('Who are you?'), list = $('div', 'title-pop-list'); p.appendChild(list);
       const pick = async (n) => { n = Profile.cleanName(n); if (!n) return; this.clickSfx(); p.remove(); await g.selectPlayer?.(n); label(); };

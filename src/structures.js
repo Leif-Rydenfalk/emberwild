@@ -395,15 +395,16 @@ export class Structures {
   // that stays cold for SOFT_WAIT ms is answered by find() itself.
   findSoft(dim, x, z) {
     if (!this.softOk || dim !== 0) return this.find(dim, x, z);
-    if (!this._st || this._wv === null || !this._sanct) { this.starters(); this.waystone(); this.sanctums(); }   // the one-off lists, never half-made in soft mode
+    if (!this._st || this._wv === null || !this._sanct) { if (this.listsPending) return undefined; this.starters(); this.waystone(); this.sanctums(); }   // the one-off lists, never half-made in soft mode (round 7: from the sites worker while listsPending)
     this._soft = true;
     try { return this.find(dim, x, z); } catch (e) { if (e !== SOFT_COLD) throw e; } finally { this._soft = false; }
     const M = this._softMiss || (this._softMiss = new Map()), k = (x >> 6) * 65536 + (z >> 6), t = performance.now(), t0 = M.get(k);
     try { this.onCold?.(x, z); } catch { /* the worker warms this spot (sitescan.js; one at a time) */ }
     if (t0 === undefined) { if (M.size > 256) M.clear(); M.set(k, t); this.softMisses = (this.softMisses || 0) + 1; return undefined; }
-    if (t - t0 < SOFT_WAIT) return undefined;
+    if (t - t0 < (this.coldWait ? this.coldWait() : SOFT_WAIT)) return undefined;
     M.delete(k); this.softHard = (this.softHard || 0) + 1;
-    return this.find(dim, x, z);
+    const r = this.find(dim, x, z), ms = performance.now() - t; if (!(ms <= (this.softHardMax || 0))) this.softHardMax = +ms.toFixed(1);   // (round 7) the census shows what these cost
+    return r;
   }
   find(dim, x, z) {
     let best = null, bd = 1e9;

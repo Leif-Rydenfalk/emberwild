@@ -17,9 +17,13 @@
 // Pure apart from drawMark (a 2d canvas context it is handed); node tests drive it directly.
 import { ITEMS, BY_NAME } from './blocks.js';
 import { unitsOf, setUnits, mapProps } from './magic/essence.js';
+import { HOOKS } from './registry.js';
 
 const sec = (s) => Math.round(s * 20);
 export const PROPS = {
+  // rotten (Leif 2026-12-01: zombie flesh "of horrendous quality, disgusting, inedible, with evil effects and cause nausea if
+  // I eat it"): a quarter of the food, nausea, hunger, likely sickness; the risen drop their meat rotten and cursed
+  rotten: { word: 'Rotten', color: '#8a9a4a', glyph: 'ᛢ', group: 'quality', pol: 0, what: 'rotten: nausea, hunger, sickness', foodMul: 0.25, eatFx: [['nausea', 1, sec(15), 1], ['hunger', 2, sec(30), 1], ['poison', 1, sec(5), 0.6, 'sour']] },
   blessed: { word: 'Blessed', color: '#ffe08a', glyph: 'ᛝ', group: 'soul', pol: 1, what: 'holy: lifts shadow and dread', eatFx: [['mend', 1, sec(6), 1]] },
   cursed: { word: 'Cursed', color: '#c04a6a', glyph: 'ᚲ', group: 'soul', pol: -1, what: 'cursed: power, and the dark asks a price', eatFx: [] },
 };
@@ -74,13 +78,23 @@ export function propName(st, d = ITEMS[st?.id]) {
   const base = st?.name || d?.display || d?.name || '?';
   if (st?.name) return base;
   const u = uniformProps(st), w = u ? propWords(u) : '';
+  const wd = u?.wood && ITEMS[woodItem(u.wood)];   // all one wood: the wood's own name ("Fir Planks")
+  if (wd) return w ? `${w} ${wd.display}` : wd.display;
   return w ? `${w} ${base}` : base;
 }
 // tooltip lines: "3 Bread (2 blessed)", the one that comes next, what its properties do
 export function propLines(st, d = ITEMS[st?.id]) {
   const runs = propRuns(st); if (!runs.some(r => r.pr)) return [];
   const L = [], base = d?.display || d?.name || '?', n = runs.reduce((a, r) => a + r.n, 0);
-  if (runs.length > 1) {
+  if (runs.some(r => r.pr?.wood) && uniformProps(st) === undefined) {   // a stack of look-alike woods: how many of each
+    const by = new Map(); for (const r of runs) { const k = r.pr?.wood || ''; by.set(k, (by.get(k) || 0) + r.n); }
+    const nm = (k) => (k ? ITEMS[woodItem(k)]?.display || k : base).replace(/ Planks$/, '').toLowerCase();
+    L.push({ text: `${n} ${base} (${[...by].map(([k, c]) => `${c} ${nm(k)}`).join(', ')})`, color: '#e8dcc0' });
+    const top = runs[runs.length - 1].pr?.wood || '';
+    L.push({ text: `  next: ${nm(top)}`, color: '#c8bfa8', dim: true });
+    if (!runs.some(r => PROP_ORDER.some(k => r.pr?.[k]))) return L;
+  }
+  if (runs.length > 1 && runs.some(r => PROP_ORDER.some(k => r.pr?.[k]))) {
     const parts = PROP_ORDER.map(k => { const c = runs.reduce((a, r) => a + (r.pr?.[k] ? r.n : 0), 0); return c ? `${c} ${PROPS[k].word.toLowerCase()}` : ''; }).filter(Boolean);
     L.push({ text: `${n} ${base} (${parts.join(', ')})`, color: '#e8dcc0' });
     const top = runs[runs.length - 1].pr;
@@ -126,6 +140,35 @@ export function variantStack(name, n = 1) {
 }
 // what an old variant name asks for in a recipe's needs: { id, pr } (pr null: any)
 export function needOf(name) { const id = BY_NAME[name]; if (id === undefined) return null; return aliasOf(id) || { id, pr: null }; }
+// ---------------------------------------------------------------- look-alike woods (the wood is a property)
+// Leif 2026-12-01: "Why dont these wood types stack in the inventory? they should. they look exactly the same".
+// Fir planks and spruce planks were two ids with the same picture. The world's own woods (flora families that have
+// no classic counterpart) whose planks look the same as a classic wood's are that classic kind with the property
+// { wood: 'fir' }: they stack with it, the name says "Fir Planks" while every item is fir, the block placed is the
+// item's own wood (the world keeps its fir), and in the crafting grid the item is its own wood again (fir stairs,
+// fir sticks). Classic woods (oak, spruce, birch, jungle/kapok, acacia, dark oak/duskwood, mangrove, cherry ...)
+// never merge with each other. The pairs are the ones that paint the same tile (test/stacking-looks.test.mjs checks
+// the pictures stay alike; when the art makes one different, take it out of this table).
+export const WOOD_LOOKS = { fir: 'pine', jacaranda: 'oak', linden: 'birch', palm: 'birch', amberwood: 'acacia', mahogany: 'mangrove' };
+export const woodItem = (w) => BY_NAME[w + '_planks'];
+// mark the look-alike planks as aliases of their classic kind (run at registration: recipes.js finalizeRecipes)
+export function applyWoodLooks() {
+  for (const [w, to] of Object.entries(WOOD_LOOKS)) {
+    const id = woodItem(w), k = woodItem(to); if (id === undefined || k === undefined || !ITEMS[id]) continue;
+    ITEMS[id].alias = { of: to + '_planks', pr: { wood: w } };
+  }
+}
+// the item as it really is (its own wood's id, the wood property dropped): crafting and placing use this
+export function realItem(st) {
+  const w = st?.pr?.wood; if (!w) return st;
+  const id = woodItem(w); if (id === undefined) return st;
+  const { wood: _w, ...rest } = st.pr, out = { ...st, id };
+  if (Object.keys(rest).length) out.pr = rest; else delete out.pr;
+  return out;
+}
+// placing a planks item of a look-alike wood sets its own wood's block (main.js HOOKS.place)
+HOOKS.place.unshift((game, o) => { const w = o?.stack && topProps(o.stack)?.wood; if (!w || o.place !== o.stack.id) return; const id = woodItem(w); return id !== undefined && ITEMS[id]?.isBlock ? id : undefined; });
+
 // does this property set have everything `want` asks for (strength at least)?
 export function meetsProps(pr, want) { if (!want) return true; for (const k in want) if (!((pr?.[k] | 0) >= (want[k] | 0 || 1))) return false; return true; }
 
@@ -133,10 +176,15 @@ export function meetsProps(pr, want) { if (!want) return true; for (const k in w
 // p: the player; pr: the properties of the item eaten; applySoul from src/kitchen/powers.js (passed in: no import cycle)
 export function eatProps(p, pr, applySoul, game = null, rng = Math.random) {
   if (!p || !pr) return null;
-  for (const k of PROP_ORDER) if (pr[k]) for (const [fx, lvl, ticks, ch] of PROPS[k].eatFx || []) if (rng() < ch) p.fx?.add?.(fx, lvl, ticks);
+  for (const k of PROP_ORDER) if (pr[k] && PROPS[k]) for (const [fx, lvl, ticks, ch, kind] of PROPS[k].eatFx || []) if (rng() < ch) p.fx?.add?.(fx, lvl, ticks, kind);
   const soul = soulOfProps(pr);
   return soul && applySoul ? applySoul(p, soul, game) : soul;
 }
+
+// does eating this item do anything beyond plain food (a soul or an effect)?
+export const eatsProps = (pr) => !!pr && PROP_ORDER.some(k => pr[k] && (PROPS[k].pol || PROPS[k].eatFx?.length));
+// the share of its food an item with these properties gives (rotten: a quarter)
+export function foodMulOf(pr) { let m = 1; if (pr) for (const k of PROP_ORDER) if (pr[k] && PROPS[k].foodMul !== undefined) m *= PROPS[k].foodMul; return m; }
 
 // ---------------------------------------------------------------- crafting
 // the properties of a crafted stack: the recipe's own (r.props), else a property every ingredient shares (stackable
@@ -158,6 +206,7 @@ export function craftProps(r, units, outId) {
 // blessed a pale gold four-point sparkle and a faint warm glow; cursed a violet-black wisp and a faint shadow
 export const MARKS = {
   blessed: { wash: 'rgba(255,228,150,0.16)', px: [[26, 2, '#fff8d8'], [26, 4, '#fff8d8'], [24, 4, '#f0c850'], [28, 4, '#f0c850'], [26, 6, '#f0c850'], [26, 0, '#d8a830'], [22, 4, '#d8a830'], [30, 4, '#d8a830'], [26, 8, '#d8a830']] },
+  rotten: { wash: 'rgba(70,90,20,0.28)', px: [[2, 24, '#6a7a2a'], [4, 26, '#8a9a3a'], [6, 22, '#4a5a1a'], [2, 28, '#3a4a12'], [8, 26, '#6a7a2a'], [4, 22, '#a8b84a']] },
   cursed: { wash: 'rgba(40,8,50,0.2)', px: [[28, 0, '#8a3aa0'], [26, 2, '#6a2a7a'], [28, 2, '#2a0a30'], [24, 4, '#6a2a7a'], [26, 4, '#2a0a30'], [26, 6, '#8a3aa0'], [28, 6, '#6a2a7a'], [30, 4, '#4a1a58']] },
 };
 export function drawMark(g, mark, size = 32) {

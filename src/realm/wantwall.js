@@ -16,7 +16,7 @@
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { system, HOOKS } from '../registry.js';
 import { DECOR, dkey, markDirty } from '../decor.js';
-import { GOODS, ITEM, dailyNeed } from '../villagers/economy.js';
+import { GOODS, ITEM, dailyNeed, newEconomy, prices } from '../villagers/economy.js';
 import { goodOfItem } from '../villagers/towns.js';
 import { deed } from './standing.js';
 import { R, emitRealm } from './state.js';
@@ -163,5 +163,7 @@ export const wantWallSystem = system({
   save() { return { walls: WW.walls }; },
   load(o) { WW.walls = o?.walls && typeof o.walls === 'object' ? o.walls : {}; WW.pending.clear(); for (const k in WW.walls) if (WW.walls[k]) WW.walls[k].at = -1e9; },
 });
+// dev tools and screenshots (the bundled build has no module paths): game.systems.find(s => s.name === 'realm_wantwall').dev
+wantWallSystem.dev = { findWall, showWants, wantsOf, WW, newEconomy, prices };
 export function resetWantWalls() { WW.walls = {}; WW.pending.clear(); }
 export { onClick as clickWant };

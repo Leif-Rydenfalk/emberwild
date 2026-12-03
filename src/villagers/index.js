@@ -36,7 +36,7 @@ import { PLANNERS } from '../structgen/index.js';
 import { townPieceCells } from './townpiece.js';
 import { townRecordOf } from '../structures.js';
 import { sitesNear as underSitesNear, sitesNearKnown as underSitesKnown, siteRecord as underRecord, topNode, edgesOf, CX as UCX } from '../plan3d/index.js';
-import { sites } from '../sitescan.js';
+import { sites, coldExpired, noteCold } from '../sitescan.js';
 import { MOB_ALIAS } from '../systems/parity/populate.js';
 // the structures builder's pet markers ({ t: 'spawn', mob: 'cat' | 'dog', pet }) are spawned by parity/populate.js: our names
 MOB_ALIAS.cat ??= 'hearthcat'; MOB_ALIAS.dog ??= 'greymaw'; MOB_ALIAS.bee ??= 'bloomwing';
@@ -45,7 +45,7 @@ import { isTown, townBuildings, townState, marketOf, applyEconDemand, townHour, 
 import { CARAVAN, JOBS as ECON_JOBS, STALL_PROFS as STALL_PROF } from './economy.js';
 import { slotsFor, animalSlots, routineAt, festivalDay, activity as activityOf, LIVE_MAX, marketDay, millsOf } from './townlife.js';
 import { stallKind, stallGoods } from './economy.js';
-import { equip } from './gear.js';
+import { equip, toolAway } from './gear.js';
 import { wayfarerOffers } from '../mobs/folk.js';
 import { worldTerrain } from '../structgen/terrain.js';
 import { WORKSTATIONS } from '../gameplay_blocks.js';
@@ -782,7 +782,7 @@ function underTowns(g, p) {
     const soft = g.gen.st?.softOk && underSitesKnown, k = Math.floor(p.pos.x / 64) + ',' + Math.floor(p.pos.y / 64) + ',' + Math.floor(p.pos.z / 64);
     list = soft ? underSitesKnown(g.gen, p.pos.x, p.pos.y, p.pos.z, 96) : underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96);
     // (round 6) a cold spot asks the worker for the nodes round the player itself (the warm-up is centred 3 s ahead)
-    if (list === undefined) { if (UNDER_COLD.k !== k) { UNDER_COLD.k = k; UNDER_COLD.t = performance.now(); sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } if (performance.now() - UNDER_COLD.t < 8000) { sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); }
+    if (list === undefined) { if (UNDER_COLD.k !== k) { UNDER_COLD.k = k; UNDER_COLD.t = performance.now(); sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } if (!coldExpired(UNDER_COLD.t)) { sites.nodes(g, p.pos.x, p.pos.y, p.pos.z); return; } const tc = performance.now(); list = underSitesNear(g.gen, p.pos.x, p.pos.y, p.pos.z, 96); noteCold('villagers.under', performance.now() - tc); UNDER_COLD.k = null; }
   } catch (e) { return; }
   for (const n of list) {
     if (S.settlements['under:' + n.id]?.vx?.econ || Math.abs(n.y - p.pos.y) > 64) continue;
@@ -927,14 +927,20 @@ function ctxFor(g, s, v, e, E) {
     time: g.time, threat: t ? Math.max(0, 1 - t.d / 12) : 0, inside: false, dusk: ((g.time % 24000) > 10500 && (g.time % 24000) < 13500) || g.daylight < 0.35,
     food: s.food, wood: vx.stock.wood, stone: vx.stock.stone, build: job && canPay(vx.stock, m ?? null) ? job : null, buildNeeds: lack, carry: !!lack && (inv[lack] || 0) >= 2,
     fields: sv.fieldWork, trees: sv.trees.length, rocks: sv.rocks.length + (vx.quarry ? 1 : 0), dark: sv.dark.length, torches: vx.stock.wood >= 1,
+    seats: (s.seats?.length || 0) + (s.warm?.length || 0), hurt: e.health < (e.maxHealth ?? e.def?.health ?? 20) * 0.7,
     damaged: sv.damaged.length, pot: vx.pots.length + vx.hearths.length > 0, raw: vx.stock.raw + (vx.potReady ? 3 : 0), full: (inv.wood + inv.stone + inv.raw) / 24, others: e.vai?.others || 0,
   };
 }
 // a goal for an action (a block to walk to) and its arrival distance
-function goalFor(g, s, v, act) {
+function goalFor(g, s, v, act, e) {
   const vx = s.vx, sv = vx.survey, store = vx.stores[0] || vx.pots[0] || vx.hearths[0] || s.bell;
   switch (act.name) {
     case 'sleep': case 'shelter': return [v.bed || s.bell, 1.4];
+    case 'rest': {   // one seat (or the fire) chosen now, when the rest begins
+      const seat = pickSeat(s, v, e); if (seat) { claimSeat(s, v, seat); act.seat = seat; return [[seat[0], seat[1], seat[2]], 1.3]; }
+      const w = pickWarm(s, e); if (w) { act.warm = w; return [w, 1.8]; }
+      return null;
+    }
     case 'eat': case 'haul': return [store, 2];
     case 'work': return v.work ? [v.work, 1.9] : null;
     case 'farm': { for (const f of vx.fields) { const t = fieldTask((x, y, z) => g.world.get(x, y, z), f); if (t) { act.t = t; act.f = vx.fields.indexOf(f); return [t.at, 2.2]; } } return null; }
@@ -949,12 +955,25 @@ function goalFor(g, s, v, act) {
     default: return null;
   }
 }
+// the folk at rest: seated on its chair (placed on it every tick, facing out), or standing at the fire; heals slowly.
+// A seat that was broken or taken away ends the rest. Per tick: one block read, no search.
+function restTick(g, s, v, e, c, act) {
+  e.vel.x *= 0.5; e.vel.z *= 0.5;
+  if (act.seat) {
+    const id = g.world.get(act.seat[0], act.seat[1], act.seat[2]);
+    if (!isSeat(id)) { freeSeat(s, v); e.sit = false; v.act = null; return { mx: 0, mz: 0 }; }
+    const [fx, fz] = sitOn(e, act.seat, id, v.fid); c.face(fx, fz);
+  } else if (act.warm) c.face(act.warm[0] + 0.5 - e.pos.x, act.warm[2] + 0.5 - e.pos.z);
+  heal(e, g.ticks + v.fid);
+  return { mx: 0, mz: 0 };
+}
 function doAct(g, s, v, e, act, c) {
   const w = g.world, vx = s.vx, inv = v.inv, P = g.particles;
   const swing = () => { e.attackAnim = 6; };
   switch (act.name) {
-    case 'sleep': if (v.bed) { e.mesh && (e.mesh.rotation.x = -Math.PI / 2); e.vel.x *= 0.5; e.vel.z *= 0.5; } return 'stay';
+    case 'sleep': if (v.bed) { e.mesh && (e.mesh.rotation.x = -Math.PI / 2); e.vel.x *= 0.5; e.vel.z *= 0.5; heal(e, g.ticks + v.fid, 60); } return 'stay';
     case 'shelter': return 'stay';
+    case 'rest': act.sat = true; return 'stay';   // arrived: from now on restTick holds the body on the seat (or at the fire)
     case 'eat': if (s.food >= 1) { s.food -= 1; v.n.food = Math.min(1, v.n.food + 0.45); P?.burst(e.pos.x, e.pos.y + 1.6, e.pos.z, 0xd8a060, 5, 0.06); } return 'done';
     case 'haul': {
       // crops go into a store chest as what they are (the pot needs carrots, not 'raw'); the ledger folds the rest in
@@ -1010,12 +1029,14 @@ function doAct(g, s, v, e, act, c) {
   }
 }
 import { matOf as matOfStep } from './build.js';
+import { pickSeat, claimSeat, freeSeat, pickWarm, sitOn, standUp, heal, indoors, isSeat } from './rest.js';
 function wait(act, g, n) { if (act.w0 === undefined) act.w0 = g.ticks; return g.ticks - act.w0 < n; }
 function restocked(s, v) { const b = restockBonus(s.vx?.prosperity ?? 0); if (b) for (const o of v.offers) o.uses = -b; if (s.vx?.econ) applyEconDemand(s.vx.econ, v); }
 
 const REACH_ACTS = new Set(['build', 'repair', 'light', 'chop', 'mine', 'farm']);
 function live(E, e, c, g, v) {
   if (e.vai?.door) closeBehind(g, e);
+  if (e.sit && v.act?.name !== 'rest') { e.sit = false; const s0 = S.settlements[v.sid]; if (s0) freeSeat(s0, v); }   // up from the chair when the rest is over (or interrupted)
   if (v.caravan && !(v.trading > g.ticks)) { const cv = VS.caravans.find(x => x.id === v.caravan); if (cv) { const t = routeStep(cv, e.pos.x, e.pos.z).target; const m = walkTo(g, e, t, false); c.face(m.mx, m.mz); return m; } }   // a caravan walks its road
   if (v.trading > g.ticks || v.wayfarer) return null;
   const ai = e.vai || (e.vai = {});
@@ -1036,6 +1057,7 @@ function live(E, e, c, g, v) {
   v.n ||= freshNeeds(v.seed); v.inv ||= { wood: 0, stone: 0, raw: 0 };
   if (!v.baby && (g.ticks + v.fid) % 40 === 0) equip(e, s.vx.prosperity || 0, !!v.guard);   // the place's wealth in their hands (gear.js)
   const slot = (g.ticks + v.fid) % 10 === 0;
+  if (slot && !v.baby) toolAway(e, e.sit || v.act?.name === 'sleep' || indoors(g.world, e));   // the tool in the hands goes away indoors (gear.js)
   if (slot && !late) {
     const t = threatNear(E, e); ai.threat = t ? { d: t.d, e: t.e } : null;
     let others = 0, peer = null; for (const o of folkNear(E, g, e.pos.x, e.pos.z)) if (o !== e && !o.dead && Math.abs(o.pos.x - e.pos.x) < 4 && Math.abs(o.pos.z - e.pos.z) < 4) { others++; peer = o; }
@@ -1055,7 +1077,8 @@ function live(E, e, c, g, v) {
     c.face(dx, dz); return { mx: dx, mz: dz };
   }
   if (act.name === 'wander') return wander(e, c, s.bell, Math.min(20, s.r), 0.45);
-  if (!act.goal) { const gl = goalFor(g, s, v, act); if (!gl) { if (act.name === 'sleep' || act.name === 'shelter' || act.name === 'socialize') return null; v.act = { name: 'wander' }; return wander(e, c, s.bell, 16, 0.45); } act.goal = gl[0]; act.r = gl[1]; act.since = g.ticks; }
+  if (!act.goal) { const gl = goalFor(g, s, v, act, e); if (!gl) { if (act.name === 'sleep' || act.name === 'shelter' || act.name === 'socialize') return null; v.act = { name: 'wander' }; return wander(e, c, s.bell, 16, 0.45); } act.goal = gl[0]; act.r = gl[1]; act.since = g.ticks; }
+  if (act.name === 'rest' && act.sat) return restTick(g, s, v, e, c, act);
   // arrived only on the goal's own floor (a bed upstairs is not reached from the room below it)
   // (a chore on a block, a wall step, a tree or a torch spot, is done from beside or below it, within reach)
   const reachUp = REACH_ACTS.has(act.name) ? 5 : 1.6;

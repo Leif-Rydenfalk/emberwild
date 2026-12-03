@@ -153,12 +153,16 @@ export class Callers {
         if (!list) return; const got = new Map(); for (const s of list) { const c = siteCaller(s); if (c) got.set(c.id, c); } this.known = got;
       });
     }
-    sites.step();
+    const BG = game.budget; let tq = BG ? performance.now() : 0;
+    // (round 7) the parts into ctx.budget (audio.callers.*): a 191-200 ms audio.callers tick on Leif's M1 had no breakdown
+    const lap = this.lap = BG ? (k) => { const t = performance.now(); BG.rec('audio.callers.' + k, t - tq, true); tq = t; } : () => {};
+    lap('scan');
+    sites.step(); lap('sites');
     if (this.job && typeof game.idle !== 'function') this.stepJob(2);   // no idle queue (tests, reels): a little each tick
     if (++this.t % 10 === 0) this.update(game, dim);
   }
   update(game, dim) {
-    const A = this.A, p = game.player.pos, L = A.L, now = A.now();
+    const A = this.A, p = game.player.pos, L = A.L, now = A.now(), lap = this.lap || (() => {});
     const list = this.all(dim).filter(c => c.dim === dim);
     // arrival: a few seconds inside the place opens it up, and it is visited from then on
     for (const c of list) {
@@ -168,7 +172,9 @@ export class Callers {
         if (s >= ARRIVE_S && !this.visited.has(c.id)) { this.markVisited(game, c.id); this.bloom.set(c.id, now); }
       } else this.inside.delete(c.id);
     }
+    lap('arrive');
     const pick = pickCallers(list, p.x, p.z, { current: [...this.voices.keys()], visited: this.visited });
+    lap('pick');
     this.last = pick.map(o => ({ id: o.c.id, kind: o.c.kind, d: Math.round(o.d) }));
     // danger: combat (a hit taken or dealt in the last 3 s), hostiles within 14, a boss within 48, fear
     let hostiles = 0, boss = false;
@@ -178,20 +184,20 @@ export class Callers {
       if (m.def.boss && dd < 48) boss = true; else if (m.def.hostile && dd < 14) hostiles++;
     }
     const danger = dangerOf({ combat: (A.duckUntil || 0) > now, hostiles, boss, fear: A.horror?.fear || 0 });
-    const falling = danger < this.danger * 0.9; this.danger = danger;
+    const falling = danger < this.danger * 0.9; this.danger = danger; lap('danger');
     const want = new Set(); let presence = 0;
     for (const { c, d } of pick) {
-      const buf = this.buffer(game, c); if (!buf) continue;
+      const buf = this.buffer(game, c); lap('buffer'); if (!buf) continue;
       want.add(c.id);
       const sy = (c.y ?? L.y - 2) + c.lift;
-      const occ = rayOcclusion(game.world, L.x, L.y, L.z, c.x + 0.5, sy, c.z + 0.5);
+      const occ = rayOcclusion(game.world, L.x, L.y, L.z, c.x + 0.5, sy, c.z + 0.5); lap('occ');
       const b0 = this.bloom.get(c.id), bl = b0 === undefined ? 0 : d > c.r + 16 ? 0 : 1 - sstep(BLOOM_S - 15, BLOOM_S, now - b0);
       const visited = this.visited.has(c.id) && bl < 1;
       const cl = Array.isArray(game.meta?.relicsClaimed) && bl < 1 && game.meta.relicsClaimed.includes(c.id);
       const lv = callerLevel({ d, r: c.r, reach: c.reach, occ, visited, claimed: cl, bloom: bl });
       // where it sings from: the place itself, and once you are inside it from all round and above
       const k = sstep(c.r + 30, c.r + 4, d), pos = { x: c.x + 0.5 + (L.x - c.x) * k, y: sy + (L.y + 5 - sy) * k, z: c.z + 0.5 + (L.z - c.z) * k };
-      this.sing(c, buf, lv, pos, danger, falling);
+      const had = this.voices.has(c.id); this.sing(c, buf, lv, pos, danger, falling); lap(had ? 'sing' : 'start');
       presence = Math.max(presence, lv.gain * danger);
     }
     for (const [id, v] of this.voices) if (!want.has(id)) this.fade(id, v);

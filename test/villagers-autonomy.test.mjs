@@ -463,7 +463,7 @@ test('realm: trade raises the realm, gear tiers climb, prosperous places found d
   assert.deepEqual([0, 0.3, 0.5, 0.7, 0.9].map(R.tierOf), [0, 1, 2, 3, 4]);
   assert.deepEqual([0.1, 0.5, 0.9].map(p => R.gearOf(p).armor), [null, 'chain', 'skycrystal']);
   assert.ok(R.guardStats(0.9).damage > R.guardStats(0.1).damage && R.guards(0.9, 10) > R.guards(0.1, 10), 'more and stronger guards');
-  assert.equal(R.houseRole(0.9, 3), 'townhouse'); assert.equal(R.houseRole(0.2, 3), 'cottage'); assert.ok(R.palettePick(0.8).stone);
+  assert.equal(R.houseRole(0.9, 1), 'townhouse'); assert.equal(R.houseRole(0.9, 3), 'villa');   // architecture pass: a rich place builds a villa every fourth house assert.equal(R.houseRole(0.2, 3), 'cottage'); assert.ok(R.palettePick(0.8).stone);
   assert.ok(R.tradeSlots(1) === 13 && R.tradeSlots(0) === 4); assert.equal(R.apprenticeTier(0.9), 2, 'newcomers start as journeymen at most');
   const small = R.realmStrength([{ pop: 3, prosperity: 0.2, trades: 0 }]), big = R.realmStrength([{ pop: 12, prosperity: 0.9, trades: 40 }, { pop: 6, prosperity: 0.6, trades: 10 }], { field: 0.8, wealth: 0.5 });
   assert.ok(big > small * 3, `the realm grows with trade and people: ${small} -> ${big}`);

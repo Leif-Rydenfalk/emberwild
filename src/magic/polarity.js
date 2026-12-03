@@ -48,7 +48,12 @@ export function evilAt(game, x, y, z, soft = false) {
   const k = dim + '|' + (Math.floor(x) >> 2) + ',' + (Math.floor(y) >> 2) + ',' + (Math.floor(z) >> 2);
   const hit = cache.get(k); if (hit && now - hit.t < (hit.cold ? 20 : POLARITY.TTL) && (soft || !hit.cold)) return hit.v;
   let cold = false, field = null;
+  // (round 7) a slow part (over 2 ms) goes into ctx.budget as evil.field / evil.site / evil.fate / evil.col: the 119 ms
+  // horror.evil (debian) and the 293-1540 ms dread ticks (Leif's M1) had no name inside evilAt
+  const BG = game.budget; let tq = performance.now();
+  const lap = (k) => { const n = performance.now(); if (n - tq > 2) BG?.rec('evil.' + k, n - tq, true); tq = n; };
   try { const a = auraOf(game); field = soft && a.soft ? a.soft(x, y + 1, z) : a.at(x, y + 1, z); if (!field && soft && a.soft) cold = true; } catch { field = null; }
+  lap('field');
   const good = field?.good || 0, dark = field?.dark || 0;
   let evil = Math.max(0, dark - good), holy = Math.max(0, good - dark);
   if (POLARITY.REALM_EVIL[dim]) evil = Math.max(evil, POLARITY.REALM_EVIL[dim]);
@@ -56,15 +61,18 @@ export function evilAt(game, x, y, z, soft = false) {
   try {
     const s = soft && game.gen?.structureAtSoft ? game.gen.structureAtSoft(dim, Math.floor(x), Math.floor(z)) : game.gen?.structureAt?.(dim, Math.floor(x), Math.floor(z));
     if (s === undefined && soft && game.gen?.structureAtSoft) cold = true;
+    lap(soft ? 'site' : 'siteExact');
     if (s) {
       const kind = typeof s === 'string' ? s : s.kind || s.type || '', story = s.story || s.plan?.story || null;
       const fate = s.ruin || s.story?.ruin || s.plan?.story?.ruin || (s.state === 'occupied' ? 'evil' : story ? fateFor(s, story) : null);
       if (fate === 'evil') evil = Math.max(evil, POLARITY.SITE_EVIL);
       if (HOLY_SITES.test(kind) && !(fate === 'evil')) holy = Math.max(holy, POLARITY.SITE_HOLY);
+      lap('fate');
     }
   } catch { /* no generator (tests, MP client) */ }
   // the land: blight and old wars (worldgen columns)
   try { const c = dim === 0 ? game.gen?.col?.(Math.floor(x), Math.floor(z)) : null; if (c) evil = Math.max(evil, POLARITY.LAND * Math.max(c.blight || 0, c.war ? 1 : 0)); } catch { /* not ready */ }
+  lap('col');
   if (holy > 0 && evil > 0) { const d = Math.min(holy, evil); holy -= d * 0.5; evil -= d * 0.5; }   // a desecrated shrine is neither
   const v = { evil: +clamp(evil, 0, 1).toFixed(4), holy: +clamp(holy, 0, 1).toFixed(4), field };
   if (cache.size > 16384) { let n = 4096; for (const key of cache.keys()) { cache.delete(key); if (--n <= 0) break; } }   // drop the oldest quarter (it was cleared whole at 2048, below the sky field's 4096 cells: every call missed)

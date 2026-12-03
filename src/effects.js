@@ -23,6 +23,7 @@ export const EFFECTS = {
   slow_fall: { glyph: 'ᚠ', color: '#f0e8d8' },
   levitation: { glyph: 'ᚨ', color: '#d8d0ff', bad: true },
   hunger: { glyph: 'ᚢ', color: '#6a7a3a', bad: true },
+  nausea: { glyph: 'ᛢ', color: '#7a9a3a', bad: true },  // the view sways and swims (rotten flesh; src/mobs/horror.js draws it)
   blindness: { glyph: 'ᛒ', color: '#20202a', bad: true },
   gloom: { glyph: 'ᛟ', color: '#101018', bad: true },  // darkness pulses (deep-dark hunter)
   absorption: { glyph: 'ᚷ', color: '#f0c030' },     // golden extra hearts, eaten first

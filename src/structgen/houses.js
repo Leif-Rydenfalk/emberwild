@@ -7,7 +7,9 @@ import { roof, levelSite, DOOR, vines, tower } from './arch.js';
 import { furnish } from './interior.js';
 import { cellar, complex, connectDown } from './below.js';
 
-// spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground }
+const ddxOf = d => DIRS[d][0], ddzOf = d => DIRS[d][1];
+// spec: { x0,z0,x1,z1, y, floors, fh, style, roof, axisX, door, chimney, jetty, rooms, work, P, D, story, porch, seed, ground,
+//         balcony (a balcony over a roofed porch), wideWin (two-wide windows), tallWin (two-high windows, default on) }
 export function house(plan, s) {
   const { P, D, story } = s, y = s.y, fh = s.fh || 4, nf = s.floors || 1, seed = s.seed | 0;
   const living = story?.living, sev = story?.severity ?? 0.5, flags = story?.flags || {};
@@ -36,7 +38,18 @@ export function house(plan, s) {
   const doorX = ddx ? (ddx > 0 ? s.x1 : s.x0) : (s.doorOff ?? ((s.x0 + s.x1) >> 1)), doorZ = ddz ? (ddz > 0 ? s.z1 : s.z0) : (s.doorOff ?? ((s.z0 + s.z1) >> 1));
   const boarded = flags.boarded && !living;
   const roofLoss = living ? (s.roofWear || 0) : Math.min(1, (flags.roofLoss || 0.15) * sev * (flags.burn ? 1.3 : 1) + (story?.age === 'ruined' ? 0.35 : 0));
-  const winEvery = s.winEvery || 3;
+  const winEvery = s.winEvery || 3, tallWin = s.tallWin ?? true, wideWin = !!s.wideWin && winEvery >= 4;
+  // the porch: a roofed porch on two posts before the door (living or kept houses); on a house of two storeys or more it carries
+  // the balcony (Leif 2026-12-01: "there sohuldeb a balcony"), reached by a door from the room over the entrance
+  const jutDoor = jet && (axisX ? ddzOf(s.door) !== 0 : ddxOf(s.door) !== 0);
+  const chimSides = s.chimneys >= 2 ? [1, -1] : s.chimney ? [s.chimney] : [];
+  // a chimney on the door's gable stands aside of the porch (3 along from the middle) when the wall is wide enough, else no roofed porch
+  const doorOnGable = axisX ? ddxOf(s.door) !== 0 : ddzOf(s.door) !== 0, chimOnDoor = doorOnGable && chimSides.includes(ddxOf(s.door) + ddzOf(s.door));
+  const gableSpan = axisX ? s.z1 - s.z0 : s.x1 - s.x0, chimAside = chimOnDoor && gableSpan >= 7, chimClash = chimOnDoor && !chimAside;
+  const roofed = !!s.porch && !s.arcade && !s.steps && !chimClash && (living || (story?.severity ?? 0.5) < 0.5) && !/:/.test(s.role || '');
+  const balc = roofed && nf > 1 && (s.balcony ?? false);
+  s.balconyBuilt = balc;
+  const pd = roofed ? 2 + (balc && jutDoor ? 1 : 0) : 0;
   // walls of every floor
   plan.op(tx0, y, tz0, tx1, top, tz1, c => {
     for (let f = 0; f < nf; f++) {
@@ -60,7 +73,9 @@ export function house(plan, s) {
           // an arcade (market hall): the ground floor stands open on posts
           if (f === 0 && s.arcade) blk = (corner || along % 3 === 0) ? (style === 'stone' ? P.trim(x, yy, z) : P.log(x, yy, z)) : k === fh - 1 ? P.log(x, yy, z) : 0;
           // windows
-          const isWin = !corner && along > 1 && along < len - 1 && (along % winEvery) === (winEvery >> 1) && (k === 2 || (k === 3 && fh >= 5));
+          // windows (Leif 2026-12-01: "maybe a bigger window"): two high on every storey of 4 or more, two wide on wide-windowed houses
+          const wm = along % winEvery, wmid = winEvery >> 1;
+          const isWin = !corner && along > 1 && along < len - 1 && (wm === wmid || (wideWin && wm === wmid + 1 && along < len - 2)) && (k === 2 || (k === 3 && fh >= 4 && tallWin));
           if (isWin && !(f === 0 && s.arcade)) blk = s.barred ? P.bars : living || H(x, yy, z, seed + 3) > 0.45 + sev * 0.4 ? (s.shutters ? P.W.fence : P.glass) : 0;
           // door
           if (f === 0 && x === doorX && z === doorZ && (k === 1 || k === 2)) blk = boarded ? P.plank(x, yy, z) : living ? DOOR(ddx ? 1 : 0, k - 1) : 0;
@@ -109,7 +124,8 @@ export function house(plan, s) {
   // chimney on a gable end, outside
   for (const chim of s.chimneys >= 2 ? [1, -1] : s.chimney ? [s.chimney] : []) {
     const end = chim > 0 ? 1 : 0;
-    const cxp = axisX ? (end ? tx1 + 1 : tx0 - 1) : ((tx0 + tx1) >> 1) + 1, czp = axisX ? ((tz0 + tz1) >> 1) + 1 : (end ? tz1 + 1 : tz0 - 1);
+    const off = chimAside && chim === ddxOf(s.door) + ddzOf(s.door) ? 3 : 1;
+    const cxp = axisX ? (end ? tx1 + 1 : tx0 - 1) : ((tx0 + tx1) >> 1) + off, czp = axisX ? ((tz0 + tz1) >> 1) + off : (end ? tz1 + 1 : tz0 - 1);
     const span = axisX ? (tz1 - tz0) : (tx1 - tx0), ch = roofY + (s.roof === 'steep' ? span : span >> 1) + 2;
     plan.op(cxp, y - 8, czp, cxp, ch + 1, czp, c => {
       const g = c.ground(cxp, czp);
@@ -117,25 +133,90 @@ export function house(plan, s) {
       if (!D || !D.on) c.set(cxp, ch + 1, czp, P.S.wall);
     });
   }
-  // porch lantern / bench by the door
-  if (s.porch) plan.op(doorX + ddx * 2 - 1, y, doorZ + ddz * 2 - 1, doorX + ddx * 2 + 1, y + 3, doorZ + ddz * 2 + 1, c => {
+  // the porch. Plain: a lantern on a post and a bench by the door. Roofed: a plank deck on a stone footing, two log posts, a slab
+  // roof (or, on a house of two storeys, the balcony's floor with a railing), the bench and lantern under it
+  const lat = ddx ? [0, 1] : [1, 0], at = (t, a) => [doorX + ddx * t + lat[0] * a, doorZ + ddz * t + lat[1] * a];
+  const benchDir = 100 + (ddx ? (ddx > 0 ? 1 : 0) : (ddz > 0 ? 3 : 2));
+  if (s.porch && !roofed) plan.op(doorX + ddx * 2 - 1, y, doorZ + ddz * 2 - 1, doorX + ddx * 2 + 1, y + 3, doorZ + ddz * 2 + 1, c => {
     const lx = doorX + ddx + (ddx ? 0 : 1), lz = doorZ + ddz + (ddz ? 0 : 1);
     if (living || H(lx, 1, lz, seed) < 0.4) { c.set(lx, y + 1, lz, P.W.fence); c.set(lx, y + 2, lz, living ? P.lantern : 0); }
     const bx = doorX + ddx - (ddx ? 0 : 1), bz = doorZ + ddz - (ddz ? 0 : 1);
-    c.soft(bx, y + 1, bz, s.porch === 2 ? B.barrel : 100 + (ddx ? (ddx > 0 ? 1 : 0) : (ddz > 0 ? 3 : 2)));
-    // a stone step down to the path
-    c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);
+    c.soft(bx, y + 1, bz, s.porch === 2 ? B.barrel : benchDir);
+    c.soft(doorX + ddx, y, doorZ + ddz, P.S.slab);   // a stone step down to the path
   });
+  if (roofed) {
+    // the op spans from the wall plane (the balcony door) out to the posts
+    const ex = [at(0, -1), at(pd, 1)], bx0 = Math.min(ex[0][0], ex[1][0]), bx1 = Math.max(ex[0][0], ex[1][0]), bz0 = Math.min(ex[0][1], ex[1][1]), bz1 = Math.max(ex[0][1], ex[1][1]);
+    const roofAt = y + fh, w1 = balc && jutDoor ? 1 : 0;   // three clear under it: a walker can step up onto the first step at its edge
+    plan.op(bx0, y - 12, bz0, bx1, roofAt + 2, bz1, c => {
+      for (let t = 1; t <= pd; t++) for (let a = -1; a <= 1; a++) {
+        const [x, z] = at(t, a), g = c.ground(x, z);
+        for (let q = Math.max(g + 1, y - 12); q < y; q++) c.set(x, q, z, P.rough(x, q, z));
+        c.set(x, y, z, P.W.planks);
+        for (let q = y + 1; q < roofAt; q++) c.set(x, q, z, t === pd && a !== 0 ? P.W.log : 0);   // the posts at the outer corners
+        if (t > w1) c.set(x, roofAt, z, balc ? P.W.planks : P.W.slab);
+        if (balc && t > w1) c.set(x, roofAt + 1, z, (t === pd || a !== 0) && !(t === pd && a === 0 && false) ? P.W.fence : 0);
+      }
+      const [bx, bz] = at(1, -1), [lx, lz] = at(1, 1);
+      c.set(bx, y + 1, bz, s.porch === 2 ? B.barrel : benchDir);                  // a bench by the door, out of the way
+      if (living) { c.set(lx, y + 1, lz, P.W.fence); c.set(lx, y + 2, lz, P.lantern); }
+      if (balc) { const [wx, wz] = at(w1, 0); c.set(wx, y + fh + 1, wz, living ? DOOR(ddx ? 1 : 0, 0) : 0); c.set(wx, y + fh + 2, wz, living ? DOOR(ddx ? 1 : 0, 1) : 0); }
+    }, 1);
+  }
+  // the approach (Leif 2026-12-01: "a more reacahble entrance like how do they evne get up"): from the threshold (or the porch's edge)
+  // straight out, the walk follows the land within one block a step; where the land falls away a stair of real steps on a masonry
+  // footing goes down to it (railed on the high part), where it rises the stair is cut into the bank, three clear over every step.
+  // Reads only c.ground and the platform's own blend (levelSite: margin m, smoothstep), never neighbouring voxels.
+  if (!boarded && !s.steps && s.approach !== false && !/:/.test(s.role || '')) {
+    const m = s.margin ?? 2, t0 = Math.max(1, pd), MAXA = 12, st = P.S.stair ?? 100, OPPD = [1, 0, 3, 2];
+    const surf = (x, z, t) => { const g = plan.T.ground(x, z); if (t > m) return g; const u = t / (m + 1); return Math.round(y + (g - y) * u * u * (3 - 2 * u)); };
+    const walk = []; let L = y;
+    for (let t = t0 + 1; t <= t0 + MAXA; t++) {
+      const [x, z] = at(t, 0), T0 = surf(x, z, t), Ln = T0 > L ? L + 1 : T0 < L ? L - 1 : L;
+      walk.push([x, z, Ln, T0, Ln > L ? doorD : Ln < L ? OPPD[doorD] : -1]); L = Ln;
+      if (Ln === T0 && t > m + 1) { const [x2, z2] = at(t + 1, 0); if (Math.abs(surf(x2, z2, t + 1) - Ln) <= 1) break; }
+    }
+    if (walk.some(w => w[4] >= 0)) {
+      const xs = walk.map(w => w[0]), zs = walk.map(w => w[1]);
+      plan.op(Math.min(...xs) - 1, y - 30, Math.min(...zs) - 1, Math.max(...xs) + 1, y + MAXA + 4, Math.max(...zs) + 1, c => {
+        for (const [x, z, Lk, Tk, dir] of walk) {
+          const g = c.ground(x, z);
+          for (let q = Math.max(g + 1, Lk - 30); q < Lk; q++) c.set(x, q, z, P.rough(x, q, z));      // the footing
+          c.set(x, Lk, z, dir >= 0 ? st + dir : (Lk === Tk ? (c.get(x, Lk, z) || P.S.slab) : P.rough(x, Lk, z)));
+          for (let q = Lk + 1; q <= Lk + 3; q++) c.set(x, q, z, 0);                                  // headroom
+          if (Lk - Tk >= 2) for (const a of [-1, 1]) {                                                // a railing where it stands high
+            const sx = x + lat[0] * a, sz = z + lat[1] * a, gs = c.ground(sx, sz);
+            if (gs < Lk - 1) { for (let q = Math.max(gs + 1, Lk - 30); q <= Lk; q++) c.set(sx, q, sz, P.rough(sx, q, sz)); c.set(sx, Lk + 1, sz, P.W.fence); }
+          }
+        }
+      }, 2);
+    }
+  }
   // rooms. Floors are joined by a working staircase (Leif 2026-11-28: "WORKING staircases, no block stopping you"): a straight run
   // of fh steps along a wall, the last step set in the upper floor's plane, two holes in that floor over the top steps for headroom;
   // a ladder only where the room is too small for a run. Stair cells and the holes are kept clear of furniture (room.keep).
+  // the cellar stair: from the inner corner (ix1, iz0) down along the wall toward -x (or -z), when the floor is long enough for a run
+  // of 4 steps and a landing; its cells and the opening over it stay clear of furniture on the ground floor
+  const cIn = [s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1], CD = 4;
+  let cRun = null;
+  const runCells = r => Array.from({ length: CD + 1 }, (_, k) => [cIn[2] + r[0] * k, cIn[1] + r[1] * k]);
+  const nearDoor = cs => cs.some(([a, b2]) => Math.abs(a - (doorX - ddx)) <= 1 && Math.abs(b2 - (doorZ - ddz)) <= 1);   // never the stairwell inside the door
+  if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4 && s.cellarType !== 'crypt') {
+    for (const r of [[-1, 0], [0, 1]]) if ((r[0] ? cIn[2] - cIn[0] : cIn[3] - cIn[1]) + 1 >= CD + 2 && !nearDoor(runCells(r))) { cRun = r; break; }
+  }
+  const cCells = cRun ? runCells(cRun) : [];
   let keepNext = [], doorsNext = [];
+  // the dwelling record (architecture tests, villagers): the door, its facing, every room per storey
+  const rec = { door: [doorX, y, doorZ], dir: doorD, x0: s.x0, z0: s.z0, x1: s.x1, z1: s.z1, y, floors: nf, fh, role: s.role || 'house', living: !!living, boarded: !!boarded, rooms: [] };
+  (plan.dwellings || (plan.dwellings = [])).push(rec);
+  s.rec = rec;
   for (let f = 0; f < nf; f++) {
     const [a0, b0, a1, b1] = fp(f), fy = y + f * fh;
     const ix0 = a0 + 1, iz0 = b0 + 1, ix1 = a1 - 1, iz1 = b1 - 1;
     const types = (s.rooms && s.rooms[f]) || ['cottage'];
-    const doors = (f === 0 ? [[doorX - ddx, doorZ - ddz]] : []).concat(doorsNext);
-    const keep = keepNext.slice(); keepNext = []; doorsNext = [];
+    const w1b = balc && jutDoor ? 1 : 0;
+    const doors = (f === 0 ? [[doorX - ddx, doorZ - ddz]] : f === 1 && balc ? [[doorX + ddx * (w1b - 1), doorZ + ddz * (w1b - 1)]] : []).concat(doorsNext);
+    const keep = keepNext.slice().concat(f === 0 ? cCells : []); keepNext = []; doorsNext = [];
     const split = types.length > 1 && (axisX ? ix1 - ix0 : iz1 - iz0) >= 6;
     const ladder = [ix0, iz1];
     let run = null;
@@ -153,6 +234,7 @@ export function house(plan, s) {
         run = { sx, sz, ax: alongX ? asc : 0, az: alongX ? 0 : asc, dir, cells: [] };
         for (let k = 1; k <= fh; k++) run.cells.push([sx + run.ax * (k - 1), sz + run.az * (k - 1)]);
         run.landing = [sx + run.ax * fh, sz + run.az * fh];
+        if (f === 0 && cRun && run.cells.concat([[sx - run.ax, sz - run.az]]).some(([a, b2]) => cCells.some(([p, q]) => p === a && q === b2))) cRun = null;
         for (const c0 of run.cells) keep.push(c0);
         const px = run.az !== 0 ? 1 : 0, pz = run.ax !== 0 ? 1 : 0;   // across the run
         keep.push([sx - run.ax, sz - run.az], [sx - run.ax + px, sz - run.az + pz], [sx - run.ax - px, sz - run.az - pz], [sx + px, sz + pz], [sx - px, sz - pz]);   // the foot of the stairs and its sides stay clear
@@ -170,8 +252,9 @@ export function house(plan, s) {
       }));
       const dA = axisX ? [mid - 1, cross] : [cross, mid - 1], dB = axisX ? [mid + 1, cross] : [cross, mid + 1];
       furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, h: fh - 1, doors: doors.concat([dA]), keep }, types[0], story, { work: s.work });
+      rec.rooms.push({ x0: ix0, z0: iz0, x1: axisX ? mid - 1 : ix1, z1: axisX ? iz1 : mid - 1, y: fy, type: types[0], f }, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, type: types[1], f });
       furnish(plan, P, s.rng, { x0: axisX ? mid + 1 : ix0, z0: axisX ? iz0 : mid + 1, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors: doors.concat([dB]), keep }, types[1], story, { work: f === 0 ? null : s.work, items: s.items, rich: s.rich });
-    } else furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors, keep }, types[0], story, { work: s.work, items: s.items, rich: s.rich });
+    } else { furnish(plan, P, s.rng, { x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, h: fh - 1, doors, keep }, types[0], story, { work: s.work, items: s.items, rich: s.rich }); rec.rooms.push({ x0: ix0, z0: iz0, x1: ix1, z1: iz1, y: fy, type: types[0], f }); }
     // the way up: the stair run (late layer, so no furniture or partition overwrites a step or a hole), else the ladder
     if (f < nf - 1 && run) {
       const R = run, st = P.S.stair !== undefined && s.style === 'stone' ? P.S.stair : 100, x0r = Math.min(R.sx, R.landing[0]), x1r = Math.max(R.sx, R.landing[0]), z0r = Math.min(R.sz, R.landing[1]), z1r = Math.max(R.sz, R.landing[1]);
@@ -189,8 +272,9 @@ export function house(plan, s) {
   }
   // a cellar under the ground floor, down a ladder through a trapdoor (a crypt under a chapel)
   if (s.cellar && s.x1 - s.x0 >= 4 && s.z1 - s.z0 >= 4) {
-    plan.cellarAt = cellar(plan, s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1, y, P, story, s.rng.sub(23), { lx: s.x1 - 1, lz: s.z0 + 1, type: s.cellarType });
+    plan.cellarAt = cellar(plan, s.x0 + 1, s.z0 + 1, s.x1 - 1, s.z1 - 1, y, P, story, s.rng.sub(23), { lx: s.x1 - 1, lz: s.z0 + 1, type: s.cellarType, run: cRun, depth: cRun ? CD : undefined, stair: s.style === 'stone' ? P.S.stair : undefined });
     s.cellarInfo = plan.cellarAt;
+    rec.rooms.push({ x0: plan.cellarAt.x0, z0: plan.cellarAt.z0, x1: plan.cellarAt.x1, z1: plan.cellarAt.z1, y: plan.cellarAt.cy - 1, type: 'cellar', f: -1 });
     (plan.cellars || (plan.cellars = [])).push(Object.assign({ y, ladder: [s.x1 - 1, s.z0 + 1], role: s.role }, plan.cellarAt));   // secret.js joins cellars by hidden tunnels
   }
   // overgrowth: vines on the walls of old houses
@@ -218,12 +302,19 @@ export function houseSpec(rng, role, P, story) {
     case 'tavern': s.w = rng.int(11, 14); s.d = rng.int(8, 10); s.floors = 2; s.jetty = rng.chance(0.5); s.rooms = [['hall', 'kitchen'], ['bedroom', 'bedroom']]; s.chimney = 1; break;
     case 'granary': s.w = rng.int(6, 8); s.d = rng.int(6, 8); s.rooms = [['store']]; s.porch = 0; break;
     case 'barn': s.w = rng.int(10, 14); s.d = rng.int(8, 10); s.fh = 6; s.style = rng.pick(['plank', 'plank', s.style]); s.rooms = [['stable', 'store']]; s.roof = s.roof === 'flat' ? 'flat' : 'steep'; s.chimney = 0; break;
+    // a villa (Leif 2026-12-01: "there should be more villas"): two or three storeys, stone or a stone ground floor, a hipped or gabled
+    // roof, chimneys at both ends, tall paired windows, a roofed porch with the balcony over it, a hall and kitchen below, bedrooms over
+    case 'villa': s.w = rng.int(11, 14); s.d = rng.int(9, 11); s.floors = rng.chance(0.35) ? 3 : 2; s.fh = 5; s.style = rng.pick(styles.includes('mud') ? ['stone', 'mud'] : ['stone', 'mixed', 'mixed', P.plaster ? 'timber' : 'stone']); s.roof = s.roof === 'flat' ? 'flat' : rng.pick(['hip', 'hip', 'gable']); s.chimneys = 2; s.porch = 1; s.balcony = true; s.winEvery = 4; s.wideWin = true; s.rooms = [['hall', 'kitchen'], ['bedroom', 'library'], ['bedroom', 'bedroom']]; break;
     case 'shop': s.w = rng.int(6, 8); s.d = rng.int(6, 8); s.floors = rng.chance(0.5) ? 2 : 1; s.rooms = [['shop'], ['bedroom']]; break;
     default: s.w = 7; s.d = 6; s.rooms = [['cottage']];
   }
   if (s.floors === 1 && s.roof !== 'flat' && rng.chance(0.2)) s.fh = 5;
+  // features by size: two-storey houses often carry a balcony over a roofed porch, larger ones get two-wide windows and a chimney
+  if (s.floors > 1 && s.balcony === undefined) { s.balcony = rng.chance(0.6); if (s.balcony) s.porch = s.porch || 1; }
+  if (s.w >= 9 && s.winEvery >= 3 && s.wideWin === undefined && rng.chance(0.5)) { s.winEvery = 4; s.wideWin = true; }
+  if (!s.chimney && !s.chimneys && role !== 'granary' && role !== 'barn' && rng.chance(0.5)) s.chimney = rng.chance(0.5) ? 1 : -1;
   // cellars: most farmhouses, townhouses and taverns, some cottages; dug deeper in a hard story
-  s.cellar = rng.chance({ farmhouse: 0.5, townhouse: 0.5, tavern: 0.7, longhouse: 0.4, cottage: 0.3, hut: 0.15, granary: 0.4 }[role] ?? 0.2);
+  s.cellar = rng.chance({ villa: 0.7, farmhouse: 0.5, townhouse: 0.5, tavern: 0.7, longhouse: 0.4, cottage: 0.3, hut: 0.15, granary: 0.4 }[role] ?? 0.2);
   s.axisX = s.w >= s.d ? !rng.chance(0.15) : rng.chance(0.15);
   return s;
 }

@@ -183,7 +183,8 @@ export class ArcanaScape {
   play(name, buf, s = 0.6) {
     const A = this.A, near = NEAR[name], o = this.offers.length && !near ? this.offers[(Math.random() * this.offers.length) | 0] : null;
     const pos = o ? { x: o.x, y: o.y + 1, z: o.z } : near ? A.ambience.around(near[0], near[1], 0, 2) : A.ambience.around(16, 45, 2, 10);
-    const v = A.voice(1, pos, 80, 0.018 + 0.022 * s, 'amb', { air: true });   // quiet: felt under the bed (a peak-1 buffer; ~-35 dB rms close) if (!v) return false;
+    const v = A.voice(1, pos, 80, 0.018 + 0.022 * s, 'amb', { air: true });   // quiet: felt under the bed (a peak-1 buffer; ~-35 dB rms close)
+    if (!v) return false;                                                // no free voice (the pool is full, or culled): skip (errors.jsonl "audio arcana ... reading 't'")
     A.sample(v, v.t, buf, { g: 1, rate: 0.97 + Math.random() * 0.06 }); A.done(v);
     this.last = name; this.n++; return true;
   }

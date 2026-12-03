@@ -3,17 +3,24 @@
 // thread keeps in step. Answers 'scene' (one listener cell: probe, cave rays, air flood, mouths, portals, shelter,
 // far rays) and 'occ' (the paths of positioned sounds). Past the window the echoes read the generator's heightmap:
 // a WorldGen of the world's seed, made on the first far probe (like sitesworker.js).
-import { loadAcousticCore } from './acousticcore.js';
+import * as AC from './acousticcore.js';
 import { scene, paths } from './acousticscene.js';
 
 let C = null, K = null, gen = null, genKey = null, genLoading = false, seed = null, imported = null;
 const queue = []; let started = false;
-// the first message hands over the compiled core (the same module the chunk workers use); the rest wait for it
+// the first message hands over the compiled core (the same module the chunk workers use); the rest wait for it.
+// (round 7) 'up' once the core runs (the bridge counts the worker ready only then); 'dead' carries the reason
 self.onmessage = (e) => {
   const m = e.data;
   if (m?.t === 'init') {
     if (started) return; started = true;
-    loadAcousticCore(m.module || null).then((c) => { C = c; if (!C) { self.postMessage({ t: 'dead' }); return; } for (const q of queue.splice(0)) handle(q); });
+    const t0 = performance.now();
+    AC.loadAcousticCore(m.module || null).then((c) => {
+      C = c;
+      if (!C) { self.postMessage({ t: 'dead', err: AC.loadError || 'no core', module: !!m.module }); return; }
+      self.postMessage({ t: 'up', ms: performance.now() - t0, module: !!m.module });
+      for (const q of queue.splice(0)) handle(q);
+    }, (x) => self.postMessage({ t: 'dead', err: 'load: ' + String(x?.stack || x?.message || x).slice(0, 600) }));
     return;
   }
   if (!C) { if (queue.length < 4096) queue.push(m); return; }
@@ -59,5 +66,10 @@ function handle(m) {
       return;
     }
     if (m.t === 'occ') { const t0 = performance.now(), res = paths(C, m); self.postMessage({ t: 'occ', res, ms: performance.now() - t0 }); return; }
-  } catch (x) { self.postMessage({ t: 'error', err: String(x?.stack || x?.message || x) }); }
+  } catch (x) {
+    // (round 7) the request is answered either way: a scene or occ that threw used to leave the bridge waiting on it
+    // for good (two stuck scenes = no scene ever asked again; stuck occ keys never asked again)
+    const keys = m.t === 'occ' && m.list ? m.list.filter((_, i) => i % 4 === 0) : null;
+    self.postMessage({ t: 'error', req: m.t, key: m.key, keys, err: String(x?.stack || x?.message || x).slice(0, 800) });
+  }
 }

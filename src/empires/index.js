@@ -659,13 +659,16 @@ export const empiresSystem = system({
     g.arc = S.arc;
     S.sky += (S.skyWant - S.sky) * 0.01;
     if (!g.gen) return;
+    const ts = performance.now();
     sites.step();      // site scans without a worker (node): a slice a tick
-    const t0 = performance.now();
+    const t0 = performance.now(), BG = g.budget;
+    BG?.rec('empires.sites', t0 - ts, true);
     tickLive(g);
+    BG?.rec('empires.live', performance.now() - t0, true);   // (round 7) the parts into ctx.budget: a 184-191 ms empires tick on Leif's M1 had no name
     const t = g.ticks | 0, jobs = jobsAt(t);
     // seat planning: one queued site per slice, in idle time (or as the slow job)
     if (S.queue.length && !S.slow.has('empires.plan')) later(g, 'empires.plan', () => planQueued(g, 1));
-    for (const j of jobs) { const a = performance.now(); RUN[j](g); const d = performance.now() - a; const J = (S.perf.jobs ||= {}); if (!(J[j] >= d)) J[j] = +d.toFixed(3); }
+    for (const j of jobs) { const a = performance.now(); RUN[j](g); const d = performance.now() - a; BG?.rec('empires.' + j, d, true); const J = (S.perf.jobs ||= {}); if (!(J[j] >= d)) J[j] = +d.toFixed(3); }
     { const d = performance.now() - t0; const J = (S.perf.jobs ||= {}); if (!jobs.length && !(J.live >= d)) J.live = +d.toFixed(3); }
     const ms = performance.now() - t0, P = S.perf;
     P.ticks++; P.sum += ms; if (ms > P.worst) P.worst = ms; if (jobs.length > P.jobsMax) P.jobsMax = jobs.length;

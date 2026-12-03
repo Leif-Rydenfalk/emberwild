@@ -478,3 +478,29 @@ test('sectionsHold: never misses a block the full box walk finds', async () => {
   // an empty world says no
   assert.equal(sectionsHold({ column: () => ({ secs: new Map([[3, new Section(BN.stone)]]) }) }, 0, 40, 0, 32, 60, 32, cage), false);
 });
+
+// round 7: the far impulse goes in as FAR_SEG pieces, piece k behind a k * FAR_SEG delay; the pieces put back
+// together are the impulse sample for sample (the sum through the convolvers is the same; checked in Chrome:
+// -136..-141 dB difference, float rounding), all-zero pieces and pieces past a shorter impulse are null
+test('far field: the impulse in pieces is the impulse', async () => {
+  const { Ctx } = await import('./fakeaudio.mjs');
+  const { Audio, FAR_SEG } = await import('../src/audio.js');
+  const { renderFar } = await import('../src/audio/echoes.js');
+  const ctx = new Ctx(); ctx.sampleRate = 4000;
+  const o = { ctx, made: 0, mk: () => ctx.createConvolver(), fA: ctx.createGain(), fB: ctx.createGain(), farOut: ctx.createGain(), farSegs: [[], []], farSeg: Audio.prototype.farSeg, farPieces: Audio.prototype.farPieces };
+  const ir = renderFar(ctx, [{ delay: 0.31, level: 0.3, lp: 1500, pan: -0.4, d: 53 }, { delay: 2.4, level: 0.12, lp: 900, pan: 0.1, d: 410 }], { kind: 'cave', decay: 4.2, damp: 1200, level: 0.55, pre: 0.025 });
+  const K = o.farPieces(ir), N = Math.round(FAR_SEG * ctx.sampleRate);
+  assert.equal(K, Math.ceil(ir.length / N));
+  for (let k = 0; k < K; k++) Audio.prototype.farPiece.call(o, 1, ir, k);
+  for (let c = 0; c < 2; c++) {
+    const whole = ir.getChannelData(c), back = new Float32Array(whole.length);
+    o.farSegs[1].forEach((s, k) => { if (s.conv.buffer) back.set(s.conv.buffer.getChannelData(c), k * N); assert.equal(s.dl ? s.dl.delayTime.value : 0, k * N / ctx.sampleRate); });
+    assert.deepEqual(back, whole);
+  }
+  // a shorter impulse next: the pieces past its end hold nothing
+  const short = ctx.createBuffer(2, N + 5, ctx.sampleRate); short.getChannelData(0)[N + 2] = 1;
+  for (let k = 0; k < K; k++) Audio.prototype.farPiece.call(o, 1, short, k);
+  assert.equal(o.farSegs[1][0].conv.buffer, null, 'an all-zero piece is null');
+  assert.equal(o.farSegs[1][1].conv.buffer.getChannelData(0)[2], 1);
+  for (let k = 2; k < K; k++) assert.equal(o.farSegs[1][k].conv.buffer, null);
+});

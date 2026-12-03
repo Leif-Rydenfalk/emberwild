@@ -7,7 +7,12 @@
 // - how, without a hitch: game.render() calls afterRender() right after composer.render() in the same task, so the
 //   drawing buffer still holds the frame (preserveDrawingBuffer stays off); createImageBitmap snapshots it at ~960 px
 //   and the resize + WebP (JPEG where WebP cannot be encoded, e.g. Safari) encode run asynchronously
-// - canvas only (no HUD); metadata rides in front of the image: one JSON line, "\n", then the image bytes
+// - everything the player sees (Leif 2026-11-30: "why doesnt capture also capture inventory and ui"; 2026-12-01:
+//   "Screenshots must include the ui and inventory and everything the player sees"): the HTML UI (HUD, hotbar, open
+//   screens, tooltips, toasts, carried stack, menus, the reel's vignette) is cloned in the same task as the frame and
+//   painted over it asynchronously (src/uishot.js); the Report panel itself (and the pause menu it was opened from) is
+//   left out; on any UI failure or after UI_TIMEOUT_MS the frame goes alone. meta.ui = { ok, ms (sync clone), renderMs, kb }
+// - metadata rides in front of the image: one JSON line, "\n", then the image bytes
 // - Options "Send Screenshots" (settings.shots, on by default in this dev build) switches the automatic shots off; what the
 //   player asks for (F8, Ctrl+B, the pause menu's Report) always goes
 // - Report (Leif 2026-11-29: "send a bug report and open a bug report menu"): Ctrl+B (Ctrl+Shift+B too) on Mac and PC, or
@@ -22,6 +27,7 @@
 //   --shot` rebuilds the scene on debian from it (restore() below runs in that page). Automatic shots carry light():
 //   seed, build, GPU string, memory and a section summary (a few hundred bytes).
 import { memCensus, heapHistory } from './memwatch.js';
+import { snapshotUI, renderUI, within } from './uishot.js';   // the HTML UI over the frame
 export const SHOT_W = 960;
 const SPIKE_MS = 100, SPIKE_GAP = 60_000;
 
@@ -45,6 +51,36 @@ export async function gzipText(str) {
   const raw = new TextEncoder().encode(str);
   if (typeof CompressionStream === 'undefined') return { bytes: raw, enc: 'json' };
   try { return { bytes: new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()), enc: 'gzip' }; } catch { return { bytes: raw, enc: 'json' }; }
+}
+const nowMs = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+// drive a generator to the end in one go (the synchronous callers: light(), tests, restore)
+const runSync = (gen) => { let r; do { r = gen.next(); } while (!r.done); return r.value; };
+// drive a generator across tasks: run it for sliceMs, then give the main thread back (scheduler.yield, else a macrotask), repeat.
+// stats.slices / stats.maxSlice (ms of the longest single slice) say what the player could feel.
+export async function runSliced(gen, { sliceMs = 4, stats = {} } = {}) {
+  const yielder = () => (typeof scheduler !== 'undefined' && typeof scheduler.yield === 'function' ? scheduler.yield() : new Promise((r) => setTimeout(r, 0)));
+  stats.slices = 0; stats.maxSlice = 0; let t0 = nowMs(), r;
+  for (;;) {
+    r = gen.next(); if (r.done) break;
+    const t = nowMs(); if (t - t0 >= sliceMs) { stats.slices++; stats.maxSlice = Math.max(stats.maxSlice, t - t0); await yielder(); t0 = nowMs(); }
+  }
+  stats.maxSlice = Math.max(stats.maxSlice, nowMs() - t0); stats.slices++;
+  return r.value;
+}
+// gzip parts (strings) without joining them: a Blob of the parts is read through CompressionStream (off the main thread)
+export async function gzipParts(parts) {
+  const blob = new Blob(parts);
+  if (typeof CompressionStream === 'undefined') return { bytes: new Uint8Array(await blob.arrayBuffer()), enc: 'json' };
+  try { return { bytes: new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()), enc: 'gzip' }; } catch { return { bytes: new Uint8Array(await blob.arrayBuffer()), enc: 'json' }; }
+}
+// JSON.stringify of an object one top-level key at a time (the same text as JSON.stringify(obj)); yields between keys
+export function* stringifyParts(obj, ms) {
+  const parts = ['{']; let first = true, len = 1;
+  for (const k of Object.keys(obj)) {
+    const t = nowMs(); let v; try { v = JSON.stringify(obj[k]); } catch { v = undefined; } if (v === undefined) continue;
+    const p = (first ? '' : ',') + JSON.stringify(k) + ':' + v; first = false; parts.push(p); len += p.length; if (ms) ms[k] = Math.round((ms[k] || 0) + nowMs() - t); yield;
+  }
+  parts.push('}'); return { parts, len: len + 1 };
 }
 const r1 = (v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v), v3 = (v) => (v ? [v.x, v.y, v.z] : null);
 // own fields of an object that are plain values (numbers, strings, booleans, small arrays of numbers): entity and player state
@@ -93,7 +129,9 @@ export class Shots {
   // the next rendered frame as { blob, meta } without uploading it (reports); falls back to drawing one frame now
   grab(reason, extra, dump = false) {
     return new Promise((resolve) => {
-      this.want = { reason, extra, force: true, keep: resolve, dump };
+      // the UI as it is NOW, before the Report panel replaces the screen (an open inventory closes under it)
+      const g = this.game, ui = this.snapUI(reason === 'report' && g.ui?.screen?.pause ? [g.ui.screen.el] : []);
+      this.want = { reason, extra, force: true, keep: resolve, dump, ui };
       setTimeout(() => { if (this.want?.keep === resolve) { try { this.game.composer?.render(); this.afterRender(true); } catch { this.want = null; resolve(null); } } }, 300);
     });
   }
@@ -133,10 +171,15 @@ export class Shots {
       ctx: this.light(),
     }, want.extra || {});
   }
+  // the HTML UI on screen now (src/uishot.js; sync clone, null without a DOM or after a tainted draw)
+  snapUI(exclude = []) {
+    if (this.uiOff || this.game.settings?.shotUI === false || typeof document === 'undefined' || typeof XMLSerializer === 'undefined') return null;
+    try { return snapshotUI({ doc: document, gameCanvas: this.game.renderer?.domElement, exclude }); } catch (e) { this.uiError = String(e?.message || e).slice(0, 200); return null; }
+  }
   // snapshot now (synchronous), resize + encode later (async); then upload, or hand { blob, meta } to want.keep
   capture(want) {
     const cv = this.game.renderer?.domElement; if (!cv || !cv.width) { want.keep?.(null); return false; }
-    const [w, h] = shotSize(cv.width, cv.height), meta = this.meta(want, w, h);
+    const tc = nowMs(), [w, h] = shotSize(cv.width, cv.height), meta = this.meta(want, w, h);
     let bmp;
     if (typeof createImageBitmap === 'function') {
       try { bmp = createImageBitmap(cv, { resizeWidth: w, resizeHeight: h, resizeQuality: 'medium' }); } catch { bmp = null; }
@@ -144,11 +187,22 @@ export class Shots {
     if (!bmp) {   // no createImageBitmap resize: a small 2D copy now (one GPU blit), encoded later
       const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(cv, 0, 0, w, h); bmp = Promise.resolve(c);
     }
+    // the HTML UI, cloned in this same task: for what the player asks for (F8, Report); the automatic shots stay frame-only
+    // until the UI path is measured on the M1 and the iPhone (settings.shotUIAuto = true opts them in)
+    const ui = want.ui !== undefined ? want.ui : (want.force || this.game.settings?.shotUIAuto) ? this.snapUI() : null;
     // a report's dump: in this same task, so it matches the picture (blocks, pose, sections, frame times)
-    let dump = null; if (want.dump) { try { dump = this.dump(); } catch (e) { dump = { v: DUMP_V, err: String(e?.message || e).slice(0, 300) }; } }
+    // (built in slices: its first slice runs here in this task, the rest between frames; meta.ms.capture = the synchronous part of this task)
+    let dump = null; const dst = {}; if (want.dump) { try { dump = this.dumpAsync(dst).catch((e) => ({ v: DUMP_V, err: String(e?.message || e).slice(0, 300) })); } catch (e) { dump = { v: DUMP_V, err: String(e?.message || e).slice(0, 300) }; } }
+    meta.ms = { capture: Math.round((nowMs() - tc) * 10) / 10 };
+    if (want.dump) dump = Promise.resolve(dump).then((d) => { meta.ms.dumpWall = Math.round(nowMs() - tc); meta.ms.dumpSlices = dst.slices; meta.ms.dumpMaxSlice = Math.round((dst.maxSlice || 0) * 10) / 10; return d; });
     const encoded = (async () => {
-      const src = await bmp, blob = await encode(src, w, h);
+      const uiP = ui ? within(renderUI(ui)) : null;   // in parallel with the frame's resize
+      const src = await bmp, over = uiP ? await uiP : null;
+      let blob = null;
+      try { blob = await encode(src, w, h, over); }
+      catch (e) { if (!over) throw e; this.uiOff = true; this.uiError = 'tainted: ' + String(e?.message || e).slice(0, 120); blob = await encode(src, w, h, null); }   // a browser that taints foreignObject: frame only from now on
       try { src.close?.(); } catch {}
+      if (ui) meta.ui = { ok: !!over && !this.uiOff, ms: Math.round(ui.ms * 10) / 10, renderMs: ui.renderMs != null ? Math.round(ui.renderMs) : null, kb: ui.bytes ? Math.round(ui.bytes / 1024) : null, err: this.uiError || undefined };
       if (!blob) throw new Error('encode');
       meta.type = blob.type; meta.bytes = blob.size; return { blob, meta, dump };
     })();
@@ -161,10 +215,11 @@ export class Shots {
     try {
       let img = blob ? new Uint8Array(await blob.arrayBuffer()) : new Uint8Array(0);
       if (tail?.length) { const a = new Uint8Array(img.length + tail.length); a.set(img, 0); a.set(tail, img.length); img = a; }
-      const body = packShot(meta, img);
+      const body = packShot(meta, img), tu = nowMs();
       // keepalive requests share a 64 KB budget: only small bodies may use it (they then survive a page close)
       // no Content-Type: a simple request (no CORS preflight from a local copy)
       const res = await fetch(url, { method: 'POST', body, keepalive: body.length < 60000, priority: 'low' });
+      this.lastUploadMs = Math.round(nowMs() - tu);
       if (!res.ok) throw new Error('http ' + res.status);
       this.sent++; this.last = meta; return true;
     } catch (e) { this.failed++; this.lastError = String(e?.message || e); return false; }
@@ -204,12 +259,14 @@ export class Shots {
       blocksMB: wm ? MB(wm.bytes) : null, poolsMB: wm ? MB(wm.meshBytes) : null, sections: wm?.sections ?? null, columns: wm?.columns ?? null, perfMem: g.perf?.last?.mem || null, devMem: typeof navigator !== 'undefined' ? navigator.deviceMemory ?? null : null };
   }
   // the column / section state within r columns of the player: one record per column, one per section it knows
-  sectionState(r = SEC_R, full = true) {
+  sectionState(r = SEC_R, full = true) { return runSync(this.sectionGen(r, full)); }
+  *sectionGen(r = SEC_R, full = true) {
     const g = this.game, w = g.world, p = g.player?.pos; if (!w || !p) return null;
     const pcx = Math.floor(p.x) >> 4, pcz = Math.floor(p.z) >> 4, now = typeof performance !== 'undefined' ? performance.now() : 0;
     const sum = { cols: 0, ready: 0, held: 0, sent: 0, meshed: 0, visible: 0, culled: 0, fading: 0, slots: 0, needVol: 0, standIn: 0, overrides: 0, missing: 0 };
     const cols = [], standBy = new Set(); for (const v of w.standIn?.values?.() || []) standBy.add(v[0] + ',' + v[1] + ',' + v[2]);
     for (let dx = -r; dx <= r; dx++) for (let dz = -r; dz <= r; dz++) {
+      yield;
       const cx = pcx + dx, cz = pcz + dz, k = cx + ',' + cz, c = w.cols?.get(k) || w.chunks?.get(k);
       if (!c) { sum.missing++; if (full) cols.push({ cx, cz, missing: true }); continue; }
       sum.cols++; if (c.ready) sum.ready++;
@@ -243,12 +300,21 @@ export class Shots {
     return out.reverse();
   }
   // a 2R^3 block snapshot around the player (raw ids, -1 = not loaded), x then z then y (y fastest), run-length coded
-  blocks(R = DUMP_R) {
+  blocks(R = DUMP_R) { return runSync(this.blocksGen(R)); }
+  *blocksGen(R = DUMP_R) {
     const w = this.game.world, p = this.game.player?.pos; if (!w?.getRaw || !p) return null;
-    const S = 2 * R, x0 = Math.floor(p.x) - R, y0 = Math.floor(p.y) - R, z0 = Math.floor(p.z) - R, a = new Int32Array(S * S * S);
-    let i = 0; for (let x = 0; x < S; x++) for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) a[i++] = w.getRaw(x0 + x, y0 + y, z0 + z);
-    const ids = {}; for (const v of a) ids[v] = (ids[v] || 0) + 1;
-    return { origin: [x0, y0, z0], size: S, order: 'xzy', rle: rleEncode(a), ids };
+    const S = 2 * R, x0 = Math.floor(p.x) - R, y0 = Math.floor(p.y) - R, z0 = Math.floor(p.z) - R, ids = {}, rle = [];
+    let cur = 0, run = 0;   // run-length code and the id census built on the fly, one x slab (S*S blocks) per yield point
+    for (let x = 0; x < S; x++) {
+      for (let z = 0; z < S; z++) for (let y = 0; y < S; y++) {
+        const v = w.getRaw(x0 + x, y0 + y, z0 + z);
+        if (run && v === cur) run++; else { if (run) rle.push(cur, run); cur = v; run = 1; }
+        ids[v] = (ids[v] || 0) + 1;
+      }
+      yield;
+    }
+    if (run) rle.push(cur, run);
+    return { origin: [x0, y0, z0], size: S, order: 'xzy', rle, ids };
   }
   // the player's edits within r columns (world.modified: 'dim|cx,cy,cz' -> Map(local index -> id)), flat [index, id, ...]
   edits(r = EDIT_R) {
@@ -262,11 +328,14 @@ export class Shots {
     return { r, cells: n, sections: Object.keys(out).length, allSections: all, mods: out };
   }
   // EVERYTHING a builder needs to rebuild the moment (report): see the file header
-  dump() {
+  dump() { return runSync(this.dumpGen()); }
+  // the same dump, built in slices across tasks (the heavy parts yield); dump.ms says what each part cost
+  async dumpAsync(stats = {}) { return runSliced(this.dumpGen(), { stats }); }
+  *dumpGen() {
     const g = this.game, p = g.player, w = g.world, pf = g.perf, cam = g.camera, cv = g.renderer?.domElement, t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const tryv = (f) => { try { return f(); } catch (e) { return { err: String(e?.message || e).slice(0, 200) }; } };
     const pos = p?.pos, near = (e, R) => pos && e?.pos && Math.abs(e.pos.x - pos.x) <= R && Math.abs(e.pos.z - pos.z) <= R && Math.abs(e.pos.y - pos.y) <= R;
-    const meta = g.meta || {};
+    const meta = g.meta || {}, me = this;
     const d = {
       v: DUMP_V, t: Date.now(),
       build: { ver: g.version ?? null, genVersion: meta.genVersion ?? null, settingsV: g.settings?.settingsV ?? null, script: typeof document !== 'undefined' ? document.querySelector?.('script[type=module][src]')?.src ?? null : null,
@@ -275,44 +344,54 @@ export class Shots {
         flags: safeJson(() => g.flags, 8000), dim: w?.dim ?? null, time: g.time ?? null, ticks: g.ticks ?? null, daylight: g.daylight ?? null, rules: safeJson(() => g.rules, 8000), be: g.blockEntities?.size ?? null, stash: meta.stash?.length ?? null },
       weather: tryv(() => ({ state: g.weather?.state ?? null, rain: g.weather?.rain ?? null, thunder: g.weather?.thunder ?? null, moon: g.weather?.moon ?? null, sky: g.sky?.weather ? { ...g.sky.weather } : null,
         clock: safeJson(() => (g.systems || []).find((s) => s.name === 'weather')?.save?.(), 4000) })),
-      player: tryv(() => p && Object.assign(plain(p, new Set(['game'])), { pos: v3(p.pos), vel: v3(p.vel), yaw: p.yaw, pitch: p.pitch, mode: p.mode, flying: !!p.flying, sel: p.sel,
-        held: p.held?.() ?? null, saved: safeJson(() => p.serialize?.(), 200000), fx: safeJson(() => p.fx?.serialize?.(), 8000) })),
       camera: cam ? { pos: v3(cam.getWorldPosition ? cam.getWorldPosition(new cam.position.constructor()) : cam.position), quat: cam.quaternion ? [cam.quaternion.x, cam.quaternion.y, cam.quaternion.z, cam.quaternion.w] : null, fov: cam.fov, near: cam.near, far: cam.far, aspect: cam.aspect } : null,
       display: { cw: cv?.width ?? null, ch: cv?.height ?? null, cssW: cv?.clientWidth ?? null, cssH: cv?.clientHeight ?? null, dpr: typeof devicePixelRatio !== 'undefined' ? devicePixelRatio : null, ratio: tryv(() => g.renderer?.getPixelRatio?.() ?? null),
         innerW: typeof innerWidth !== 'undefined' ? innerWidth : null, innerH: typeof innerHeight !== 'undefined' ? innerHeight : null, screen: typeof screen !== 'undefined' ? [screen.width, screen.height] : null, mobile: !!g.mobile },
       device: typeof navigator !== 'undefined' ? { ua: navigator.userAgent, cores: navigator.hardwareConcurrency ?? null, mem: navigator.deviceMemory ?? null, platform: navigator.platform ?? null, lang: navigator.language ?? null, webdriver: !!navigator.webdriver } : null,
-      gpu: tryv(() => this.gpuInfo()),
       mem: tryv(() => this.memNow()),
       settings: safeJson(() => g.settings, 32000),
-      perf: tryv(() => ({ last: pf?.last || null, window: (pf?.frames || []).map(r1), gpuWindow: (pf?.gpu || []).map(r1), frames30s: this.frameTimes(30000), spikes: this.spikeLog.slice(), recent: (pf?.spikes?.recent || []).slice(),
-        tracker: pf?.spikes ? { n: pf.spikes.n, causes: pf.spikes.causes, worst: pf.spikes.worst } : null, adaptive: pf?.adaptive ? { level: pf.adaptive.level, fx: pf.adaptive.fx, changes: pf.adaptive.changes, budget: pf.adaptive.budget, on: pf.adaptOn } : null,
-        cap: g.pacer?.cap ?? null, boot: pf?.boot ?? null, fps: g.fps ?? null, frameCalls: pf?.frameCalls ?? null, frameTris: pf?.frameTris ?? null, tickBy: safeJson(() => g.tickBy, 4000) })),
-      stream: tryv(() => w && ({ rd: w.rd, rdCur: w.rdCur, inbox: w.inbox?.length, out: w.out?.size, swapQ: w.swapQ?.size, deferred: w.deferred?.size, standIn: w.standIn?.size, overrides: w.overrides?.size, groups: w.groups?.size, cols: w.cols?.size, chunks: w.chunks?.size,
-        lv: w.lv ? { cap: w.lv.cap, used: w.lv.next - (w.lv.free?.length || 0) } : null, workers: w.workers?.length, stats: safeJson(() => w.stats, 40000) })),
-      sections: tryv(() => this.sectionState(SEC_R, true)),
-      lod: tryv(() => { const l = g.lod; if (!l) return null; const tiles = [];
-        if (pos && l.tiles) for (const t of l.tiles.values()) { const dx = Math.max(t.x - pos.x, 0, pos.x - (t.x + t.size)), dz = Math.max(t.z - pos.z, 0, pos.z - (t.z + t.size)); if (dx * dx + dz * dz <= 384 * 384) tiles.push({ key: t.key, x: t.x, z: t.z, size: t.size, ready: !!t.ready, layer: t.layer, picked: t.used === l.sel, minY: t.minY, maxY: t.maxY, box: !!t.box }); }
-        return { on: !!l.group?.visible, sel: l.sel ?? null, lastSel: l.lastSel ?? null, n: l.tiles?.size ?? null, stats: safeJson(() => l.stats, 20000), far: safeJson(() => l.far && { ...l.far.stats, pending: l.far.pending?.length }, 20000), surf: safeJson(() => l.surf?.stats, 20000), tiles: tiles.slice(0, 600) }; }),
-      blocks: tryv(() => this.blocks()),
-      edits: tryv(() => this.edits()),
-      blockEntities: tryv(() => { const out = {}; let n = 0; if (!pos) return null; for (const [k, be] of g.blockEntities || []) { const m = /^(-?\d+):(-?\d+),(-?\d+),(-?\d+)$/.exec(k); if (!m || +m[1] !== w?.dim || Math.abs(+m[2] - pos.x) > 48 || Math.abs(+m[4] - pos.z) > 48 || n >= 300) continue; out[k] = safeJson(() => be, 8000); n++; } return out; }),
-      entities: tryv(() => { const E = g.entities; if (!E) return null; const list = [];
-        for (const e of E.list || []) if (near(e, ENT_R) && list.length < 300) list.push(Object.assign(plain(e, new Set(['def', 'model', 'mesh', 'id'])), { id: e.id, type: e.type, pos: v3(e.pos), vel: v3(e.vel), ai: plain(e.ai), fx: safeJson(() => e.fx?.serialize?.(), 2000) }));
-        const drops = []; for (const e of E.drops || []) if (near(e, 32) && drops.length < 200) drops.push({ id: e.id ?? null, item: e.item?.id ?? e.itemId ?? null, n: e.item?.n ?? e.n ?? null, pos: v3(e.pos) });
-        return { n: E.list?.length ?? 0, projectiles: E.projectiles?.length ?? 0, drops: E.drops?.length ?? 0, vehicles: E.vehicles?.length ?? 0, near: list, nearDrops: drops }; }),
-      systems: tryv(() => { const out = {}; for (const s of g.systems || []) if (s.save && s.name !== 'weather') out[s.name] = safeJson(() => s.save(), 20000); return out; }),
       ui: { open: !!g.ui?.open, screen: g.ui?.screen ? (g.ui.screen.name || g.ui.screen.constructor?.name || 'screen') : null, playing: !!g.playing },
       console: this.lines.slice(), errors: this.errors.slice(),
     };
-    d.ms = Math.round((typeof performance !== 'undefined' ? performance.now() : 0) - t0);
+    const slow = {   // the heavy parts, each timed on its own and separated by a yield point (dumpAsync)
+      player: () => tryv(() => p && Object.assign(plain(p, new Set(['game'])), { pos: v3(p.pos), vel: v3(p.vel), yaw: p.yaw, pitch: p.pitch, mode: p.mode, flying: !!p.flying, sel: p.sel,
+        held: p.held?.() ?? null, saved: safeJson(() => p.serialize?.(), 200000), fx: safeJson(() => p.fx?.serialize?.(), 8000) })),
+      perf: () => tryv(() => ({ last: pf?.last || null, window: (pf?.frames || []).map(r1), gpuWindow: (pf?.gpu || []).map(r1), frames30s: this.frameTimes(30000), spikes: this.spikeLog.slice(), recent: (pf?.spikes?.recent || []).slice(),
+        tracker: pf?.spikes ? { n: pf.spikes.n, causes: pf.spikes.causes, worst: pf.spikes.worst } : null, adaptive: pf?.adaptive ? { level: pf.adaptive.level, fx: pf.adaptive.fx, changes: pf.adaptive.changes, budget: pf.adaptive.budget, on: pf.adaptOn } : null,
+        cap: g.pacer?.cap ?? null, boot: pf?.boot ?? null, fps: g.fps ?? null, frameCalls: pf?.frameCalls ?? null, frameTris: pf?.frameTris ?? null, tickBy: safeJson(() => g.tickBy, 4000) })),
+      stream: () => tryv(() => w && ({ rd: w.rd, rdCur: w.rdCur, inbox: w.inbox?.length, out: w.out?.size, swapQ: w.swapQ?.size, deferred: w.deferred?.size, standIn: w.standIn?.size, overrides: w.overrides?.size, groups: w.groups?.size, cols: w.cols?.size, chunks: w.chunks?.size,
+        lv: w.lv ? { cap: w.lv.cap, used: w.lv.next - (w.lv.free?.length || 0) } : null, workers: w.workers?.length, stats: safeJson(() => w.stats, 40000) })),
+      gpu: () => tryv(() => this.gpuInfo()),
+      lod: () => tryv(() => { const l = g.lod; if (!l) return null; const tiles = [];
+        if (pos && l.tiles) for (const t of l.tiles.values()) { const dx = Math.max(t.x - pos.x, 0, pos.x - (t.x + t.size)), dz = Math.max(t.z - pos.z, 0, pos.z - (t.z + t.size)); if (dx * dx + dz * dz <= 384 * 384) tiles.push({ key: t.key, x: t.x, z: t.z, size: t.size, ready: !!t.ready, layer: t.layer, picked: t.used === l.sel, minY: t.minY, maxY: t.maxY, box: !!t.box }); }
+        return { on: !!l.group?.visible, sel: l.sel ?? null, lastSel: l.lastSel ?? null, n: l.tiles?.size ?? null, stats: safeJson(() => l.stats, 20000), far: safeJson(() => l.far && { ...l.far.stats, pending: l.far.pending?.length }, 20000), surf: safeJson(() => l.surf?.stats, 20000), tiles: tiles.slice(0, 600) }; }),
+      blockEntities: () => tryv(() => { const out = {}; let n = 0; if (!pos) return null; for (const [k, be] of g.blockEntities || []) { const m = /^(-?\d+):(-?\d+),(-?\d+),(-?\d+)$/.exec(k); if (!m || +m[1] !== w?.dim || Math.abs(+m[2] - pos.x) > 48 || Math.abs(+m[4] - pos.z) > 48 || n >= 300) continue; out[k] = safeJson(() => be, 8000); n++; } return out; }),
+      entities: () => tryv(() => { const E = g.entities; if (!E) return null; const list = [];
+        for (const e of E.list || []) if (near(e, ENT_R) && list.length < 300) list.push(Object.assign(plain(e, new Set(['def', 'model', 'mesh', 'id'])), { id: e.id, type: e.type, pos: v3(e.pos), vel: v3(e.vel), ai: plain(e.ai), fx: safeJson(() => e.fx?.serialize?.(), 2000) }));
+        const drops = []; for (const e of E.drops || []) if (near(e, 32) && drops.length < 200) drops.push({ id: e.id ?? null, item: e.item?.id ?? e.itemId ?? null, n: e.item?.n ?? e.n ?? null, pos: v3(e.pos) });
+        return { n: E.list?.length ?? 0, projectiles: E.projectiles?.length ?? 0, drops: E.drops?.length ?? 0, vehicles: E.vehicles?.length ?? 0, near: list, nearDrops: drops }; }),
+      systems: () => tryv(() => { const out = {}; for (const s of g.systems || []) if (s.save && s.name !== 'weather') out[s.name] = safeJson(() => s.save(), 20000); return out; }),
+    };
+    const ms = { start: Math.round(nowMs() - t0) };   // the cheap parts above
+    const timed = function* (name, gen) { const t = nowMs(); try { d[name] = yield* gen; } catch (e) { d[name] = { err: String(e?.message || e).slice(0, 200) }; } ms[name] = Math.round(nowMs() - t); };
+    yield;
+    yield* timed('sections', this.sectionGen(SEC_R, true));
+    yield* timed('blocks', this.blocksGen());
+    yield* timed('edits', (function* () { return tryv(() => me.edits()); })());
+    for (const k of Object.keys(slow)) { yield; yield* timed(k, (function* () { return slow[k](); })()); }
+    ms.console = d.console ? d.console.length : 0;   // lines kept (taking them is a slice copy, in "start")
+    ms.cpu = Math.round(nowMs() - t0); d.ms = ms;
     return d;
   }
   // gzip the dump and name it first in the meta line (server/src/shots.rs reads {"dumpBytes":N at the very start)
   async packDump(dump, meta) {
-    if (!dump) return { meta, bytes: null };
-    let str = JSON.stringify(dump), z = await gzipText(str);
-    if (z.bytes.length > 3.5e6) { dump.blocks = { dropped: 'too big', bytes: z.bytes.length }; str = JSON.stringify(dump); z = await gzipText(str); }   // never over the server's 4 MB
-    const m = { dumpBytes: z.bytes.length, dumpEnc: z.enc, dumpRaw: str.length }; for (const k in meta) if (!(k in m)) m[k] = meta[k];
+    dump = await dump; if (!dump) return { meta, bytes: null };
+    const T = { json: 0, gzip: 0 }, st = {}, tj = nowMs();
+    let sp = await runSliced(stringifyParts(dump, null), { stats: st }), z, tg = nowMs(); T.json = Math.round(tg - tj);
+    z = await gzipParts(sp.parts); T.gzip = Math.round(nowMs() - tg);
+    if (z.bytes.length > 3.5e6) { dump.blocks = { dropped: 'too big', bytes: z.bytes.length }; sp = await runSliced(stringifyParts(dump, null), { stats: st }); z = await gzipParts(sp.parts); }   // never over the server's 4 MB
+    const m = { dumpBytes: z.bytes.length, dumpEnc: z.enc, dumpRaw: sp.len }; for (const k in meta) if (!(k in m)) m[k] = meta[k];
+    m.ms = Object.assign({}, meta.ms, T, { stringifyMaxSlice: Math.round(st.maxSlice * 10) / 10 });   // meta.ms: the cost of each step the dump itself cannot hold (json, gzip, upload)
     return { meta: m, bytes: z.bytes };
   }
   // replay (tools/replay-report.mjs, in the render service's page): put a dump's moment back - realm, pose, time,
@@ -407,29 +486,33 @@ function reportPanel(shots, ui, shotP) {
     const g = shots.game, cv = g.renderer?.domElement, [w, h] = cv ? shotSize(cv.width, cv.height) : [0, 0];
     const meta = x?.meta || shots.meta({ reason: 'report' }, w, h);
     let ok;
+    const sentChat = (okk) => ui.chat?.(okk ? (withText ? 'Report sent to the builders. Thank you!' : 'Screenshot sent to the builders') : 'Could not send (' + (shots.lastError || 'no picture') + ')', 'sys');
+    ui.chat?.('Sending your report in the background...', 'sys'); done();   // the panel closes at once: the packing and upload run between frames
     if (withText) {
       Object.assign(meta, { reason: 'report', text: ta.value.trim().slice(0, 4000), tags: [...tags], state: shots.state() });
-      const pk = await shots.packDump(x?.dump || (() => { try { return shots.dump(); } catch { return null; } })(), meta);
+      if (shots.lastUploadMs != null) (meta.ms ||= {}).prevUploadMs = shots.lastUploadMs;
+      const pk = await shots.packDump(x?.dump || shots.dumpAsync().catch(() => null), meta);
       ok = await shots.upload(shots.reportUrl, pk.meta, x?.blob, pk.bytes);
     }
     else { meta.reason = 'manual'; if (tags.size) meta.tags = [...tags]; ok = x?.blob ? await shots.upload(shots.url, meta, x.blob) : false; }
-    ui.chat?.(ok ? (withText ? 'Report sent to the builders. Thank you!' : 'Screenshot sent to the builders') : 'Could not send (' + (shots.lastError || 'no picture') + ')', 'sys');
-    done();
+    sentChat(ok);
   }
   bSend.onclick = () => send(true); bShot.onclick = () => send(false); bBack.onclick = done;
   ui.show(box, { dark: true, back: done, onClose: () => { shots.reporting = false; } });
   setTimeout(() => { try { ta.focus(); } catch {} }, 30);
 }
 
-// WebP q80 where the browser can encode it, else JPEG q80 (Safari's encoder silently falls back to PNG for webp)
-async function encode(src, w, h) {
+// WebP q80 where the browser can encode it, else JPEG q80 (Safari's encoder silently falls back to PNG for webp);
+// over: the UI image (src/uishot.js), drawn over the frame at the same size
+export async function encode(src, w, h, over = null) {
   const tries = ['image/webp', 'image/jpeg'];
   if (typeof OffscreenCanvas !== 'undefined') {
-    const oc = new OffscreenCanvas(w, h), cx = oc.getContext('2d'); cx.drawImage(src, 0, 0, w, h);
+    const oc = new OffscreenCanvas(w, h), cx = oc.getContext('2d'); cx.drawImage(src, 0, 0, w, h); if (over) cx.drawImage(over, 0, 0, w, h);
     for (const type of tries) { const b = await oc.convertToBlob({ type, quality: 0.8 }); if (b && b.type === type) return b; }
     return null;
   }
   let c = src; if (!(c instanceof HTMLCanvasElement)) { c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(src, 0, 0, w, h); }
+  if (over) c.getContext('2d').drawImage(over, 0, 0, w, h);
   for (const type of tries) { const b = await new Promise((r) => c.toBlob(r, type, 0.8)); if (b && b.type === type) return b; }
   return null;
 }

@@ -23,8 +23,9 @@ import MONSTERS from './species/monsters.js';
 import PEOPLE, { OUTFIT } from './species/people.js';
 import GOLEM from './species/golem.js';
 import FOREST from './species/forest.js';
+import HORROR from './species/horror.js';   // the voidling family's tall kin, the Nightfiend (README "Horror monsters")
 
-export const SPECIES = Object.assign({}, ANIMALS, MONSTERS, PEOPLE, GOLEM, FOREST);
+export const SPECIES = Object.assign({}, ANIMALS, MONSTERS, PEOPLE, GOLEM, FOREST, HORROR);
 export { OUTFIT, stats as atlasStats, variantOf };
 export const outfitOf = prof => (prof && OUTFIT[prof] ? prof : '');
 

@@ -77,7 +77,10 @@ export class WasmMixer {
     const c = this.ctx;
     try {
       if (!c?.audioWorklet || typeof AudioWorkletNode === 'undefined' || typeof WebAssembly === 'undefined')   // which one, and whether the page is a secure context (the metrics report carries it)
-        throw new Error(`no AudioWorklet/WebAssembly (worklet ${!!c?.audioWorklet}, node ${typeof AudioWorkletNode}, wasm ${typeof WebAssembly}, secure ${globalThis.isSecureContext}, ctx ${c?.constructor?.name}, ${globalThis.location?.protocol || ''}//${globalThis.location?.host || ''})`);
+        // (round 7) the cause on Leif's Mac 2026-11-30..12-01: the page was http://127.0.0.1:8765 (ops-1's tailnet
+        // address, plain http), not a secure context, and Chrome exposes AudioWorklet only to https / localhost pages.
+        // On https://play.ce-net.com (from 2026-12-01 13:27) the mixer runs on his M1 (ready, simd 1).
+        throw new Error(`no AudioWorklet/WebAssembly (worklet ${!!c?.audioWorklet}, node ${typeof AudioWorkletNode}, wasm ${typeof WebAssembly}, secure ${globalThis.isSecureContext}, ctx ${c?.constructor?.name}, ${globalThis.location?.protocol || ''}//${globalThis.location?.host || ''})` + (globalThis.isSecureContext === false ? ': not a secure context (plain http); AudioWorklet needs https or localhost' : ''));
       const url = mixerWorkletURL();
       await c.audioWorklet.addModule(url); try { URL.revokeObjectURL(url); } catch {}
       const module = await compileModule();

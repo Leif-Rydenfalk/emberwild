@@ -37,6 +37,13 @@ function backpack(armor) {
   const metal = armor === 'leather' ? '#b08a3a' : (ARMOR_COLOR[armor] || '#b08a3a');
   return PACK_PARTS.map(([w, h, d, c, x, y, z]) => { const m = cube(w, h, d, c === 'metal' ? metal : c); m.position.set(x / 16, y / 16, z / 16); return m; });
 }
+// a worker's tool is put away indoors and while sitting or asleep (hidden; shown again outside). Guards keep their blade.
+export function toolAway(e, away) {
+  away = !!away;
+  if (e.toolAway === away || e.gear?.armor) return;
+  e.toolAway = away;
+  for (const part of e.gearParts || []) part.visible = !away;
+}
 // put the gear on an entity (idempotent: only rebuilt when tier or guard changes); returns true when it changed
 export function equip(e, p, guard) {
   const key = gearKey(p, guard);
@@ -46,6 +53,7 @@ export function equip(e, p, guard) {
   e.gear = { tier: tierOf(p), armor: guard ? G.armor : null, tool: guard ? null : G.tool, weapon: guard ? G.weapon : null };
   if (guard) { const st = guardStats(p); if (e.health >= (e.def?.health ?? 20)) e.health = st.health; e.maxHealth = st.health; }
   const m = e.model; if (!m?.head || !m.root) return true;
+  const wasAway = e.toolAway; e.toolAway = null;
   for (const part of e.gearParts || []) part.parent?.remove(part);
   const parts = e.gearParts = [];
   const add = (into, mesh) => { into.add(mesh); parts.push(mesh); };
@@ -68,6 +76,7 @@ export function equip(e, p, guard) {
     const c = guard ? (ARMOR_COLOR[G.armor] || TOOL_COLOR.iron) : TOOL_COLOR[G.tool];
     const shaft = cube(1, 1, guard ? 12 : 7, guard ? c : '#6a4a2a'); shaft.position.set(3 / 16, 18 / 16, -7 / 16); add(m.root, shaft);
     if (!guard) { const head = cube(3, 1.5, 1.5, c); head.position.set(3 / 16, 18 / 16, -10.5 / 16); add(m.root, head); }
+    if (wasAway && !guard) toolAway(e, true);
   }
   return true;
 }
