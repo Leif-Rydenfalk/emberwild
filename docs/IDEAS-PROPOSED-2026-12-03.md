@@ -30,6 +30,9 @@ out. Check what already exists first (several are partly built).
 - 5 built (182df06) on src/audio/callers.js and far.js.
 - 6 built (src/villagers/rumor.js).
 - 7 built (src/systems/livingshelves.js).
-- 8 not built. Food already carries a maker's story (magic/identity.js); own-farm memory and the army bonus are not.
+- 8 built (src/systems/homebread.js): crops you sowed come up Home-grown with the field's name; food crafted from them
+  keeps field and kitchen; use it on one of your sworn (sneak: feast all within 10) for a day of +20% hits and nerve.
 - 9 built (3df33c9, src/deep/depth.js; new worlds only, siteRules 4).
-- 10 built (src/systems/rarenights.js): red, green and silver nights; no creatures of their own yet.
+- 10 built (src/systems/rarenights.js): red, green and silver nights, each with its creature (src/mobs/nightfolk.js:
+  redmaw, mourner, moonstag).
+- Also: the Long Walk (src/mobs/procession.js), harmless shades crossing the land on some quiet nights.
