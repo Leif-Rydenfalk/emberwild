@@ -1,0 +1,866 @@
+# Player reports: everything Leif said while playing
+
+Built 2026-12-03. Sources: `saves/reports/index.jsonl` (290 rows), the README.md Backlog section, `~/dev/mc-lod/ops1-takeover/ORDERS-WEEK-2026-12-03.md` section 3 games (GA-n), `agent/GA-TRIAGE-2026-12-03.md`.
+
+- Report rows: 290. Dropped as builder test rows: 7 (rows 1, 2, 14, 15, 16, 34, 39). Leif's rows: 283, merged into 275 lines (exact duplicate words share a line).
+- Other lines: 84 games orders (GA), 61 README backlog items not already covered. Total lines: 420.
+- Status: 245 open, 163 done, 12 unclear.
+
+| lane | open | done | unclear |
+|---|---|---|---|
+| gameplay | 30 | 70 | 3 |
+| ui | 7 | 23 | 0 |
+| art | 57 | 44 | 4 |
+| rendering | 151 | 26 | 5 |
+
+## Reading it
+
+- Times are this machine's local time (UTC).
+- Words are verbatim in quotes (line breaks folded into spaces; `[...]` cuts non-game text from a few orders; pasted-block markers left out). Lines marked "backlog note" are the README's wording, not his.
+- Priority: 1 broken in play or repeated, 2 a clear ask, 3 idea, remark or praise.
+- done = a commit, file or test in the tree shows it. It does not mean Leif has confirmed it in play. When unsure it is open.
+- GA and README statuses lean on the triage and commit messages; not every cited test was re-run for this ledger.
+- Keep it current: when you close a line, change its status and name the commit.
+
+## Ledger
+
+- **R001** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Session decay: reload fixes block ghosting and chunk delay
+  - f32812b. Source: README.md Backlog
+- **R002** | 11-27 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Player-built end portals light in creative
+  - no code found. Source: README.md Backlog
+- **R003** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Stronghold portal room must always exist
+  - f32812b, test/sanctum.test.mjs. Source: README.md Backlog
+- **R004** | 11-27 | v0.48.2-0.53 | gameplay | **open** | P2 | [backlog note, not his exact words] Ember Realm mobs at classic balance; exact Nether balance, biomes and parity
+  - Nether mobs f32812b; parity not verified. Source: README.md Backlog
+- **R005** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Eye leads to the portal room, flies visibly with sounds
+  - src/structgen/eye.js, src/ambientfx.js EyeFlight. Source: README.md Backlog
+- **R006** | 11-27 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Ember Realm must feel horrifying (sound and sight)
+  - not verified. Source: README.md Backlog
+- **R007** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Dark chunks that cannot be entered
+  - f32812b. Source: README.md Backlog
+- **R008** | 11-27 | v0.48.2-0.53 | rendering | **done** | P1 | [backlog note, not his exact words] Instant chunk reloading
+  - instant edits 357c71c. Source: README.md Backlog
+- **R009** | 11-27 | v0.48.2-0.53 | gameplay | **unclear** | P2 | [backlog note, not his exact words] Bucket ray passes flowing water to the source
+  - src/fluids.js fills only from a source; the ray itself not verified. Source: README.md Backlog
+- **R010** | 11-27 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Ember Realm portals: better look, travel polish, no free obsidian
+  - no proof found. Source: README.md Backlog
+- **R011** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Some houses have no door
+  - 357c71c. Source: README.md Backlog
+- **R012** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Nature first: structures adapt to rivers and terrain
+  - 357c71c. Source: README.md Backlog
+- **R013** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Chunk jobs fail (maxTop); world not playable after 60 s
+  - test/jobretry.test.mjs 2/2. Source: README.md Backlog
+- **R014** | 11-27 | v0.48.2-0.53 | rendering | **open** | P1 | [backlog note, not his exact words] Stutter while exploring and in caves; countless rendering bugs; world shifting when removing a block
+  - rendering rounds since changed this; not verified on his M1. Source: README.md Backlog
+- **R015** | 11-27 | v0.48.2-0.53 | ui | **open** | P3 | [backlog note, not his exact words] Backup list in Options and on the title screen; sections pinned when built beside before loaded
+  - no backup list found in src/ui.js. Source: README.md Backlog
+- **R016** | 11-27 | v0.48.2-0.53 | art | **unclear** | P3 | [backlog note, not his exact words] Louder bassy thud when a block breaks or is placed
+  - not verified. Source: README.md Backlog
+- **R017** | 11-27 | v0.48.2-0.53 | art | **unclear** | P2 | [backlog note, not his exact words] Wind not heard through sealed rooms; quieter in cover
+  - acoustics kernels exist (83c4750); not verified. Source: README.md Backlog
+- **R018** | 11-27 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Rust AudioWorklet mixer with 10x voices; far-calls crash
+  - src/audio/mixer.js, mixer.test. Source: README.md Backlog
+- **R019** | 11-27 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Arrow chain, real rain recordings, sword and hurt sounds, peaks check
+  - not verified. Source: README.md Backlog
+- **R020** | 11-27 | v0.48.2-0.53 | art | **unclear** | P3 | [backlog note, not his exact words] Spatial sound everywhere with instant reverb changes
+  - partly (src/audio); not verified. Source: README.md Backlog
+- **R021** | 11-27 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Better brick and cobblestone textures
+  - no proof found. Source: README.md Backlog
+- **R022** | 11-27 | v0.48.2-0.53 | ui | **done** | P3 | [backlog note, not his exact words] Generation statistics overlay and generation cache
+  - d39d4a7, 962a16a. Source: README.md Backlog
+- **R023** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P3 | [backlog note, not his exact words] Remains of great wars: giant bones and artifacts
+  - d39d4a7 war beasts, structgen-nature.test. Source: README.md Backlog
+- **R024** | 11-27 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Exact classic stats and RNG formulas
+  - partial (d39d4a7); not verified. Source: README.md Backlog
+- **R025** | 11-27 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Environment shapes every item and creature's properties
+  - not built as asked. Source: README.md Backlog
+- **R026** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Essential progression structures common again
+  - d7cc263, 652df5e. Source: README.md Backlog
+- **R027** | 11-27 | v0.48.2-0.53 | ui | **done** | P3 | [backlog note, not his exact words] HUD layout without overlaps; pickup text
+  - src/ui.js tr-stack, pickupInit. Source: README.md Backlog
+- **R028** | 11-27 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Zombie arms, zombie sounds, menacing faces, big villager noses
+  - mobart.test 14/14 (arms); faces not confirmed by him. Source: README.md Backlog
+- **R029** | 11-27 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Villagers use pots and chests and craft; raid polish
+  - src/villagers/store.js, mobs.test. Source: README.md Backlog
+- **R030** | 11-27 | v0.48.2-0.53 | ui | **open** | P2 | [backlog note, not his exact words] Recipe book takes ingredients out of bundles; recipe book on other stations; book luck used in enchant rolls
+  - no proof found. Source: README.md Backlog
+- **R031** | 11-27 | v0.48.2-0.53 | ui | **done** | P3 | [backlog note, not his exact words] Recipe unlocks like Minecraft
+  - src/systems/parity/build.js. Source: README.md Backlog
+- **R032** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Raids only on real villages, they end after their waves, totems drop from evokers
+  - src/raids.js, mobs.test 17/17, ai-village.test 8/8. Source: README.md Backlog
+- **R033** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Iron golems spawn by classic rules
+  - mobs.test 17/17. Source: README.md Backlog
+- **R034** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Enemy, pet, villager and raid AI tested in real villages; NPCs climb 1-block steps and wedges
+  - ai-village.test 8/8. Source: README.md Backlog
+- **R035** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P2 | [backlog note, not his exact words] Villagers open doors, are shorter, less creepy, faces readable at night
+  - doors done (ai-village.test); height, creepiness and faces not verified. Source: README.md Backlog
+- **R036** | 11-28 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Every mob has step, ambient and action sounds
+  - not verified. Source: README.md Backlog
+- **R037** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P1 | [backlog note, not his exact words] Knockback exactly like classic
+  - systems/parity/ai/knock.js, ai-village.test. Source: README.md Backlog
+- **R038** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Poison with levels, never kills
+  - 357c71c. Source: README.md Backlog
+- **R039** | 11-28 | v0.48.2-0.53 | ui | **done** | P2 | [backlog note, not his exact words] Sleeping: classic chat message instead of a tooltip
+  - 357c71c, src/main.js. Source: README.md Backlog
+- **R040** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P3 | [backlog note, not his exact words] Home energy: good homes repel monsters, evil homes ally them
+  - systems/parity/ai/home.js, ai-village.test. Source: README.md Backlog
+- **R041** | 11-28 | v0.48.2-0.53 | ui | **done** | P3 | [backlog note, not his exact words] Classic names for enchantments, items and Nether things
+  - 357c71c. Source: README.md Backlog
+- **R042** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Experience levels exactly like classic; golden food effects
+  - d39d4a7, src/main.js eatFx. Source: README.md Backlog
+- **R043** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Ores: iron more common, copper less, lapis and diamond across a wide depth
+  - no proof found. Source: README.md Backlog
+- **R044** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P3 | [backlog note, not his exact words] Enchants stack without limits; Smite with Sharpness
+  - 357c71c, enchant.test 11/11. Source: README.md Backlog
+- **R045** | 11-28 | v0.48.2-0.53 | gameplay | **unclear** | P3 | [backlog note, not his exact words] Crafting-table effects separate from the enchanting table
+  - not verified. Source: README.md Backlog
+- **R046** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Enchanting power grows with play; no numbers about power, only lore
+  - 357c71c. Source: README.md Backlog
+- **R047** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Lore on every item deciding what it does
+  - partly (src/magic/identity.js). Source: README.md Backlog
+- **R048** | 11-28 | v0.48.2-0.53 | gameplay | **unclear** | P3 | [backlog note, not his exact words] Stacks consumed in crafting and smelting keep properties
+  - not verified. Source: README.md Backlog
+- **R049** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Bookshelves keep their books and stats; placing a shelf works normally
+  - 357c71c, src/content/pile.js, pile.test 7/7. Source: README.md Backlog
+- **R050** | 11-28 | v0.48.2-0.53 | ui | **open** | P2 | [backlog note, not his exact words] Double chests render joined
+  - no proof found. Source: README.md Backlog
+- **R051** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Cooking with every Farmer's Delight feature plus dynamic recipes
+  - dishes and feasts (357c71c, src/kitchen); full scope not verified. Source: README.md Backlog
+- **R052** | 11-28 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Procedural buildings with more decoration, nicer surroundings, active farms
+  - partly (architecture pass 2026-12-03). Source: README.md Backlog
+- **R053** | 11-28 | v0.48.2-0.53 | gameplay | **done** | P2 | [backlog note, not his exact words] Stronghold complete makeover; better lantern
+  - f32812b, sanctum.test. Source: README.md Backlog
+- **R054** | 11-28 | v0.48.2-0.53 | gameplay | **open** | P3 | [backlog note, not his exact words] Nether fortress complete makeover; End much more polish and biomes
+  - realm_fortress.js, End gateways (d39d4a7); not verified complete. Source: README.md Backlog
+- **R055** | 11-28 | v0.48.2-0.53 | art | **open** | P3 | [backlog note, not his exact words] Ray-traced room transitions for rain and outside sound; many more water sounds
+  - water soundscape 6d51c33; room transitions not verified. Source: README.md Backlog
+- **R056** | 11-28 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Grass fully covering the ground; tree leaves only as particles; one renderer per foliage spot
+  - src/grassfield.js, src/leaffield.js. Source: README.md Backlog
+- **R057** | 11-28 | v0.48.2-0.53 | art | **open** | P2 | [backlog note, not his exact words] Leaf and tree artwork natural and not repeating
+  - open by its own note. Source: README.md Backlog
+- **R058** | 11-29 | v0.48.2-0.53 | art | **open** | P2 | "the red is just disgusting"
+  - many pine, deeper greens, sharper taller oaks asked; trees rebuilt (flora/arbor.js), not confirmed by him. Source: README.md Backlog
+- **R059** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | [backlog note, not his exact words] Add a lot of reverb and a louder creeper explosion; echo against mountains
+  - src/audio/echoes.js, sfx.js blast, mix.test. Source: README.md Backlog
+- **R060** | 11-29 | v0.48.2-0.53 | art | **done** | P2 | "in real life rivers can be heard from hundreds of meters away, and water from a long distance, so it should be the same here to create the ambience"
+  - src/audio/waterscape.js (6d51c33). Source: README.md Backlog
+- **R061** | 11-29 | v0.48.2-0.53 | rendering | **open** | P2 | [backlog note, not his exact words] Ice rendering glitches and broken tree branches
+  - db7b97b backlog entry; no fix verified. Source: README.md Backlog
+- **R062** | 11-29 16:28:26 | - | art | **done** | P3 | "aslo put an agent on fixing the hanad sword holding. maybe do the pixelated capture of a real human hand for the hadn in game. meant to feel like a dream."
+  - superseded by GA-56. Source: GA-58
+- **R063** | 11-29 16:31:48 | - | rendering | **open** | P2 | "EW-ERROR WebGL 2 is not available in this browser mobile.js:70 Uncaught Error: EW: no WebGL2 at mobile.js:70:82 at mobile.js:79:1 its nto mobiel its on mac. fix"
+  - Mac WebGL2: guidance only (agent/GA-TRIAGE-2026-12-03.md). Source: GA-39
+- **R064** | 11-29 16:35:54 | - | rendering | **open** | P3 | "retake the screenshots of the brids and different scens like castels and have a template of scenes we can reuse throughotu differnet renderer versions"
+  - scene template shot only at v0.53.60. Source: GA-38
+- **R065** | 11-29 16:37:45 | - | rendering | **open** | P3 | "recreate and find seeds with scenes like the dark fantasy imags exactly and recreate the scens to look the saem and similar. and add features and make the sysmes towards tahtwhats the progress on the framerte is it imkaing progress?"
+  - exact reference-scene seeds not done (agent/GA-TRIAGE-2026-12-03.md). Source: GA-37
+- **R066** | 11-29 16:48:48 | - | art | **done** | P3 | "alright swtich to a non ehuman hadn .i meant liek take a literal image of a hiuman andhadn 2d and make it tinto pixel art never these woedrd 3d thigns use pixelart"
+  - superseded by GA-56. Source: GA-57
+- **R067** | 11-29 16:50:45 | - | art | **done** | P2 | "i hate this hand so much. amke a nromal minecraft hand i think. fuck that idea"
+  - src/fphand.js, fphand.test 5/5. Source: GA-56
+- **R068** | 11-29 16:54:22 | - | ui | **done** | P2 | "alright stop with tehtriangle terrain do pixel tererain. fuck i hate htat i have so many diffeenrt graphic settings. i want one graphic setting adn thats nothing. i want no graphic settings it must be set automatially for me so that yo uknow what im talking about and feature are grernearel and you know what im talking about. please fix the dark fantasy stile pixelated terrain. atualyl we might we able to do triangle trerain IF we apply a heavy pixeltation filte to make it look like distant pxiel art + proper lighting actually that might be best"
+  - no graphics settings (settings_baseline.js, mobile.js). Source: GA-36
+- **R069** | 11-29 16:55:49 | - | rendering | **open** | P3 | "the tees can be a lot optimzed by not rednering teh leavrs behind the leaves you see since they are basiscally fully opaque the individual leave blocks especially at the distance we can lower their detail slightly like thousand blcoks away withhout the user ntociaing anything"
+  - far leaf-detail reduction not found (agent/GA-TRIAGE-2026-12-03.md). Source: GA-35
+- **R070** | 11-29 16:56:44 | - | gameplay | **done** | P2 | "i want miencraft splashies in water when i jump in and for items."
+  - src/splashes.js, splashes.test 8/8. Source: GA-55
+- **R071** | 11-29 17:04:06, 11-29 17:04:39, 11-29 17:06:13, 11-29 17:07:00, 11-29 17:19:04 | v0.53.58 | rendering | **open** | P1 | (screenshot only, no words)
+  - screenshots only: flat green planes, white voids, black shards in near terrain; rendering rounds since changed this; not verified on his M1. Source: report row 3, 4, 6, 7, 11; 2026-11-29/170406-395-v0.53.58-mac-chrome.webp, 2026-11-29/170439-638-v0.53.58-mac-chrome.webp, 2026-11-29/170613-357-v0.53.58-mac-chrome.webp, 2026-11-29/170700-095-v0.53.58-mac-chrome.webp, 2026-11-29/171904-060-v0.53.58-mac-chrome.webp
+- **R072** | 11-29 17:05:11 | v0.53.58 | rendering | **open** | P1 | "so laggy"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 5; 2026-11-29/170511-702-v0.53.58-mac-chrome.webp
+- **R073** | 11-29 17:13:46 | v0.53.58 | gameplay | **open** | P2 | "castles doent look very good. and the grass on the road coudl be better and morerefined. still unplayably laggy. and an idea: imagine if one badending is the evil forcing the moon down onto earth destroyign it. thats what youre fighting against. adn the moon should bethe shape of a cartoon moon like the half shaped moon. sometimes. it shoudl switch. maybee. uts in teh lore and why and how and what kind of magic controls it. some nights should be different. weneed lots of differnet scenarios to add tothe mood and wierd dark fantasy place of this world"
+  - castle look, road grass and lag, plus idea: moon-falling bad ending, half moon that switches, different nights. No moonfall code in src. Source: report row 8; 2026-11-29/171346-874-v0.53.58-mac-chrome.webp
+- **R074** | 11-29 17:14:22 | v0.53.58 | rendering | **open** | P2 | "the alisasing and noise iscrazy on the red trees"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 9; 2026-11-29/171422-003-v0.53.58-mac-chrome.webp
+- **R075** | 11-29 17:15:21 | v0.53.58 | gameplay | **open** | P2 | "paths are outsdie of the ground isntead of is ide it"
+  - paths sit on the land instead of in it; no fix found. Source: report row 10; 2026-11-29/171521-994-v0.53.58-mac-chrome.webp
+- **R076** | 11-29 17:16:16 | - | art | **open** | P2 | "the colors and world needs even more light and dark contrast and saturatio nand popping colors."
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-34
+- **R077** | 11-29 17:20:11 | v0.53.58 | rendering | **open** | P2 | "bloom looks bad. make it hdr and less noticable and distracting"
+  - post.js changed (round PRE); his verdict not verified. Source: report row 12; 2026-11-29/172011-122-v0.53.58-mac-chrome.webp
+- **R078** | 11-29 17:20:39 | v0.53.58 | rendering | **done** | P2 | "how is htsi basically empty ave laggy?"
+  - sealed-cave far pass skipped: README backlog, world.js cull (fa0c94b). Source: report row 13; 2026-11-29/172039-870-v0.53.58-mac-chrome.webp
+- **R079** | 11-29 17:21:08 | - | gameplay | **done** | P3 | "laod 0.53.59 uålod it so i can test it"
+  - one-off publish, closed N/A. Source: GA-84
+- **R080** | 11-29 17:26:48 | - | gameplay | **done** | P3 | "you get all my bugreports and mesages and requests? ive sent a lot add them to the backlog"
+  - backlog commits 0d72650, 8088d3e. Source: GA-83
+- **R081** | 11-29 17:29:57 | - | art | **open** | P3 | "update the readme images to ltatest and also the gallery at shots"
+  - README images refresh not done (agent/GA-TRIAGE-2026-12-03.md). Source: GA-82
+- **R082** | 11-29 17:31:31 | - | ui | **done** | P3 | "dont show our mac screenshots in /shots only show our scene and custom composition screenshots. the oens we had before was much better in /shots."
+  - shots/index.html composed scenes only. Source: GA-81
+- **R083** | 11-29 17:31:56 | - | rendering | **open** | P1 | "continue the optimiation and rendering work and make it playable. how is the work going"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-33
+- **R084** | 11-29 17:32:39 | - | gameplay | **done** | P3 | "upload right now and update righ now to latest work"
+  - one-off publish, closed N/A. Source: GA-80
+- **R085** | 11-29 17:33:08 | v0.53.59 | art | **open** | P2 | "this tree is so fuckign ugly"
+  - trees regenerated (flora/arbor.js GEN 18) but he reported trees again 11-29 21:41 and 11-30. Source: report row 17; 2026-11-29/173308-800-v0.53.59-mac-chrome.webp
+- **R086** | 11-29 17:33:34 | v0.53.59 | rendering | **open** | P2 | "those lod treesare very ugly."
+  - LOD trees; forest builder owns src/lod*. Source: report row 18; 2026-11-29/173334-727-v0.53.59-mac-chrome.webp
+- **R087** | 11-29 17:34:38 | v0.53.59 | rendering | **open** | P3 | "i dont like your method of adding the pixelation onyl add it to the cloudsthemselves not the whole sky because nowit looks liketh e skyis within a huge deom because if the none perfect projection of 2d squares to the 3d sky of coure"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 19; 2026-11-29/173438-165-v0.53.59-mac-chrome.webp
+- **R088** | 11-29 17:35:24 | v0.53.59 | rendering | **open** | P2 | "whats up with that ant war over there with theb lack and whtie?"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 20; 2026-11-29/173524-401-v0.53.59-mac-chrome.webp
+- **R089** | 11-29 17:36:13 | v0.53.59 | art | **open** | P2 | "actually i like this sky a lot. we sohuld apply the same pixaltatio neffect to our hand and items. where is the normal minecraft hand holding the pickaxe that should eb ehre"
+  - classic hand done (src/fphand.js, fphand.test 5/5); the pixel effect on hand and items is not verified. Source: report row 21; 2026-11-29/173613-973-v0.53.59-mac-chrome.webp
+- **R090** | 11-29 17:36:50 | v0.53.59 | ui | **open** | P2 | "make the bucket in the inventory and animate and spill some water when you move and stop rapidly nnciely make the inventory fel alive and movng with you."
+  - no bucket slosh or moving inventory in src. Source: report row 22; 2026-11-29/173650-480-v0.53.59-mac-chrome.webp
+- **R091** | 11-29 17:37:11 | v0.53.59 | rendering | **done** | P2 | "make distant terrain pxielated like the sky. i love this sky dont change it"
+  - praise plus request: far terrain on the pixel grid (src/pxgrid.js); sky kept. Source: report row 23; 2026-11-29/173711-716-v0.53.59-mac-chrome.webp
+- **R092** | 11-29 17:38:19 | v0.53.59 | rendering | **open** | P2 | "theres so much aliasing and noise because of heavy details. isntead of having antialiasing once nosie becomes hevy we can start pixelating and turing it itno averaged pxielart"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 24; 2026-11-29/173819-649-v0.53.59-mac-chrome.webp
+- **R093** | 11-29 17:39:22 | v0.53.59 | art | **open** | P2 | "ugly tree texture, ugly sugarcane should be a lot more detailedand realistc and the flower also ugly and where is the grass everywhere even on sand sometimes esepcailyl net to water"
+  - sugarcane rebuilt, flower species (1a8d2a0, 08c20e5), no blades on dirt/paths (6683785); grass on sand by water not verified. Source: report row 25; 2026-11-29/173922-239-v0.53.59-mac-chrome.webp
+- **R094** | 11-29 17:39:50 | v0.53.59 | rendering | **open** | P1 | "ufly water rendering bug with whsoe lines"
+  - water rounds 16 (2181d0c, 3b43086); not verified by him. Source: report row 26; 2026-11-29/173950-601-v0.53.59-mac-chrome.webp
+- **R095** | 11-29 17:40:22 | v0.53.59 | rendering | **open** | P1 | "more exampels of the ugly water rendeirign bug. teh waves should eb coherent and pxielated between teh water and the water texgure itself should eb transparent you shoudl see the floor"
+  - water rounds 16 (2181d0c, 3b43086); transparency not verified by him. Source: report row 27; 2026-11-29/174022-051-v0.53.59-mac-chrome.webp
+- **R096** | 11-29 17:41:53 | v0.53.59 | art | **open** | P2 | "colors doesnt match fery well. i think the normal grass colors are better then that almost neon green. i think teh folaige ssytem grass scolor sohuld merge better with the grass block - the y shoudl look llike teh same entity"
+  - blades repainted to match the block (src/textures.js, cf4e53e); not verified in play. Source: report row 28; 2026-11-29/174153-855-v0.53.59-mac-chrome.webp
+- **R097** | 11-29 17:42:28 | v0.53.59 | rendering | **open** | P2 | ", it looks very ugly and unrealsitic and it doublerenders and collides with itself wierly"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 29; 2026-11-29/174228-905-v0.53.59-mac-chrome.webp
+- **R098** | 11-29 17:43:15 | v0.53.59 | art | **done** | P2 | "more beautiful flower variatiosn in the grasssystem. all flowers should be part of the foliag sysstem"
+  - flower variants: 1a8d2a0, 08c20e5; plants in the field: src/grassfield.js. Source: report row 30; 2026-11-29/174315-740-v0.53.59-mac-chrome.webp
+- **R099** | 11-29 17:44:20 | v0.53.59 | art | **open** | P3 | "what is this? a plantation... way too coherent and the pattern looks way to unatural ofthe grass placement. and it nto even thesame color. have leaves or smethign intead"
+  - grid-like grass placement; no proof of fix. Source: report row 31; 2026-11-29/174420-523-v0.53.59-mac-chrome.webp
+- **R100** | 11-29 17:45:00 | v0.53.59 | art | **open** | P2 | "wines should look a lot better and more natural. that grass looks bad and that flower too"
+  - vines/grass/flower look; vines not shown changed. Source: report row 32; 2026-11-29/174500-580-v0.53.59-mac-chrome.webp
+- **R101** | 11-29 17:46:35 | v0.53.59 | art | **open** | P2 | "what material does this represeent? i cant tell. it should be animated if its really brunng and its teh wrong colors and doesnt emit light and its a horrible texture."
+  - unidentified burning block, wrong colours, no light; no fix found. Source: report row 33; 2026-11-29/174635-824-v0.53.59-mac-chrome.webp
+- **R102** | 11-29 17:47:32 | v0.53.59 | rendering | **open** | P2 | "wierd blsack spots"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 35; 2026-11-29/174732-855-v0.53.59-mac-chrome.webp
+- **R103** | 11-29 17:48:06 | v0.53.59 | rendering | **open** | P1 | "wierd lod castle is way too little detail. this is laggy liek crazy."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 36; 2026-11-29/174806-830-v0.53.59-mac-chrome.webp
+- **R104** | 11-29 17:49:16 | v0.53.59 | rendering | **open** | P2 | "thsi is a ery cool castle. mayeb to speed up rendering we can take the orgiinal mesh adn textures, converta nd run througha pixle art filter nad tehn use that sprite 2d for rendering and then swap out when we get clsoer. the fruther out the more pixel art htigs shoudl eb. and too little lighting and contrast on the far away thingfs like this castel."
+  - far sprites (src/lod/impostors.js) built; contrast and lights not verified. Source: report row 37; 2026-11-29/174916-469-v0.53.59-mac-chrome.webp
+- **R105** | 11-29 17:50:09 | v0.53.59 | rendering | **open** | P2 | "treees can become sprite renders of that tree far waay with a pixel art filter applier. real size. real geometry. converted to pxiel art. same for the moutnain and all trees and detals adn paths and lights in the distance."
+  - impostors exist (src/lod/impostors.js); trees/mountains as pixel art not verified. Source: report row 38; 2026-11-29/175009-488-v0.53.59-mac-chrome.webp
+- **R106** | 11-29 17:52:04 | v0.53.59 | art | **open** | P2 | "my eyes cant comprehend what is going on. the ground has so much gong on. the sky looks a little wierd at night. too little lights coming out from the castle. too little contrast on the light. my applie is shining like crazy even thoiuhg there is no neaerby light source for it."
+  - busy ground, night sky, castle lights, light contrast, apple glowing in hand; no proof. Source: report row 40; 2026-11-29/175204-736-v0.53.59-mac-chrome.webp
+- **R107** | 11-29 17:53:02 | v0.53.59 | rendering | **open** | P2 | "terrain and details acan be pixelated when far away and nosiy to reduce nosie and improve performacne while having it be stylized and look very good"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 41; 2026-11-29/175302-496-v0.53.59-mac-chrome.webp
+- **R108** | 11-29 17:55:59 | - | gameplay | **done** | P3 | "ha seen waht ive writtein add things to the backlog and summmorize and add thigns and make references to teh creenshots ive taken for the teams working on it in the futre.. to optimize perforamcne of rendering we can render at lower resolution by calling it ixelart and rendering distant structurs onece into a sprite and slapping it on and rerednering only when something changes like thetime of day"
+  - backlog commits d87dab8, d368f74. Source: GA-32
+- **R109** | 11-29 17:57:44 | v0.53.59 | rendering | **open** | P2 | "teh huge lod trees need sto stop do proepr pxielart versions ofthe real gnreated meshes"
+  - forest builder. Source: report row 42; 2026-11-29/175744-140-v0.53.59-mac-chrome.webp
+- **R110** | 11-29 17:57:59 | v0.53.59 | rendering | **done** | P2 | "distant terrain shoudl eb pxielated"
+  - src/pxgrid.js far pixel grid (README rounds 3-5). Source: report row 43; 2026-11-29/175759-452-v0.53.59-mac-chrome.webp
+- **R111** | 11-29 17:58:49 | v0.53.59 | rendering | **open** | P2 | "sooo noisy trees"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 44; 2026-11-29/175849-509-v0.53.59-mac-chrome.webp
+- **R112** | 11-29 17:59:25 | v0.53.59 | gameplay | **open** | P2 | "why did they build the village here isntead of cutting down the forest which is not in a ravine. this is teh worst possible location for a village"
+  - village sited in a forest ravine; no siting rule for it found in src/structgen/sites.js. Source: report row 45; 2026-11-29/175925-552-v0.53.59-mac-chrome.webp
+- **R113** | 11-29 17:59:54 | v0.53.59 | rendering | **open** | P1 | "whts up with the terrain"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 46; 2026-11-29/175954-912-v0.53.59-mac-chrome.webp
+- **R114** | 11-29 18:00:40 | v0.53.59 | rendering | **open** | P2 | "So wiercd. renderi tehm at hteir corect size but as pixler art. not hugeversion of the same block"
+  - forest builder. Source: report row 47; 2026-11-29/180040-384-v0.53.59-mac-chrome.webp
+- **R115** | 11-29 18:01:58 | v0.53.59 | gameplay | **open** | P2 | "w should redner thnder and clouds and have more weather and fog and lighting strieks inteh backgroudn. mroe weather"
+  - rain, thunder and near-player lightning exist (src/weather.js); background strikes, more fog and weather not found. Source: report row 48; 2026-11-29/180158-585-v0.53.59-mac-chrome.webp
+- **R116** | 11-29 18:03:08 | v0.53.59 | rendering | **open** | P2 | "the forest is soo noisy and can be switched to pxilerart rendering for theleaves woudl aslo sav huge perforamcne"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 49; 2026-11-29/180308-477-v0.53.59-mac-chrome.webp
+- **R117** | 11-29 18:03:49 | v0.53.59 | rendering | **open** | P1 | "the huge tree lods detrouy the entire look and vibe. and sa lot of structueds are nt rendered"
+  - forest builder. Source: report row 50; 2026-11-29/180349-058-v0.53.59-mac-chrome.webp
+- **R118** | 11-29 18:04:15 | - | gameplay | **done** | P3 | "chce all of the thignds ive said"
+  - one-off, closed N/A. Source: GA-79
+- **R119** | 11-29 18:08:03 | v0.53.59 | gameplay | **open** | P2 | "feature idea: add job markets that is also the job queue system where villager take upon jobs or you can take upon job and build hosues and gather materiasl and the better materials and more material and the more complciated it is the mroe you get paid. also bounty here in the same system. yo ucan also put up work with a paper and pen"
+  - job market / bounty board with paper and pen not built (only village want wall, src/realm/wantwall.js). Source: report row 51; 2026-11-29/180803-668-v0.53.59-mac-chrome.webp
+- **R120** | 11-29 18:20:03 | v0.53.60 | ui | **done** | P2 | "this textrue for pickaxe is ugly and you dont see the interface in the bug screenshots"
+  - UI is now in report pictures (src/uishot.js, uishot.test 7/7); pickaxe icon look not verified by him. Source: report row 52; 2026-11-29/182003-216-v0.53.60-mac-chrome.webp
+- **R121** | 11-29 18:21:38 | v0.53.60 | rendering | **open** | P1 | "why si thegrass black"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 53; 2026-11-29/182138-132-v0.53.60-mac-chrome.webp
+- **R122** | 11-29 18:21:57 | v0.53.60 | art | **open** | P3 | "dont like this circle can we faltten it towards gthe groudn nd make this edgecase more naturally looking"
+  - circle pattern of grass seen from above; same as report 240; no proof. Source: report row 54; 2026-11-29/182157-967-v0.53.60-mac-chrome.webp
+- **R123** | 11-29 18:22:08 | v0.53.60 | art | **open** | P3 | "and this grass looks wierd"
+  - no proof. Source: report row 55; 2026-11-29/182208-084-v0.53.60-mac-chrome.webp
+- **R124** | 11-29 18:22:36 | v0.53.60 | rendering | **open** | P2 | "thsoie black lines are so annoying"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 56; 2026-11-29/182236-866-v0.53.60-mac-chrome.webp
+- **R125** | 11-29 18:23:32 | v0.53.60 | art | **done** | P2 | "ugly side plant unaturally looking texture use the folaige system for tis so it cna animate a bit too"
+  - side plants drawn by the foliage field (src/grassfield.js, wall vines stay static). Source: report row 57; 2026-11-29/182332-050-v0.53.60-mac-chrome.webp
+- **R126** | 11-29 18:25:11 | v0.53.60 | rendering | **open** | P2 | "can we somehow make distant mountain terrain look better by pixelating it so you dont visualyl see ech voxel"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 58; 2026-11-29/182511-379-v0.53.60-mac-chrome.webp
+- **R127** | 11-29 18:26:32 | v0.53.60 | art | **unclear** | P3 | "what is thisfireaplce"
+  - overexposed white screen around a fireplace. Source: report row 59; 2026-11-29/182632-260-v0.53.60-mac-chrome.webp
+- **R128** | 11-29 18:33:19 | v0.53.60 | rendering | **open** | P3 | "these thite dotsa re so noisy theyshould be stable effects and if they are lgith have a tiny bit of gloom or look more polished i dont think its a good effect and it deosnt lok teh ice mor natural looking and it doesnt suit it at night at day tyes then its good wile youre moving but not when youre stationary\"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 60; 2026-11-29/183319-955-v0.53.60-mac-chrome.webp
+- **R129** | 11-29 18:33:45 | v0.53.60 | art | **open** | P3 | "他和norther呢lights should look a lot better"
+  - northern lights look; typed with a Chinese input method; no proof. Source: report row 61; 2026-11-29/183345-640-v0.53.60-mac-chrome.webp
+- **R130** | 11-29 18:34:36 | v0.53.60 | rendering | **open** | P1 | "is他和light bleeding。through他和roof"
+  - light bleeding through the roof; no proof of fix. Source: report row 62; 2026-11-29/183436-272-v0.53.60-mac-chrome.webp
+- **R131** | 11-29 18:35:32 | v0.53.60 | art | **done** | P3 | "moon is ugly and shoudl be more pixelated"
+  - src/sky.js 16x16 pixel moon (GA-27). Source: report row 63; 2026-11-29/183532-906-v0.53.60-mac-chrome.webp
+- **R132** | 11-29 18:36:01 | v0.53.60 | art | **open** | P2 | "distanttrees are so noisy and the ice textrue needs to fix the spiek ice texture"
+  - ice cracks redrawn (c308a81); distant tree noise is rendering and still unverified. Source: report row 64; 2026-11-29/183601-254-v0.53.60-mac-chrome.webp
+- **R133** | 11-29 18:56:29 | v0.53.60 | rendering | **open** | P1 | "lod terrain is NOT good enough and grass and foliage must all show up every signle tree and the color of teh ground must match"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 65; 2026-11-29/185629-108-v0.53.60-mac-chrome.webp
+- **R134** | 11-29 18:56:43 | v0.53.60 | rendering | **open** | P3 | "this glimmer effect is just wierd"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 66; 2026-11-29/185643-841-v0.53.60-mac-chrome.webp
+- **R135** | 11-29 19:20:49 | v0.53.60 | rendering | **open** | P1 | "why does everything flicker in whtie somettims"
+  - white flicker; no proof on his M1. Source: report row 67; 2026-11-29/192049-890-v0.53.60-mac-chrome.webp
+- **R136** | 11-29 19:21:12 | v0.53.60 | art | **done** | P3 | "this tetureshould be upgraded to look a lot better"
+  - lantern repainted (src/textures.js df149f9). Source: report row 68; 2026-11-29/192112-452-v0.53.60-mac-chrome.webp
+- **R137** | 11-29 19:23:03 | v0.53.60 | rendering | **open** | P1 | "why is the mounain black"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 69; 2026-11-29/192303-988-v0.53.60-mac-chrome.webp
+- **R138** | 11-29 19:24:03 | v0.53.60 | rendering | **open** | P3 | "leaves could look bette with even more detail closer but fruther away it should be pxielated more"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 70; 2026-11-29/192403-349-v0.53.60-mac-chrome.webp
+- **R139** | 11-29 19:24:36 | v0.53.60 | art | **open** | P2 | "still hat this shitty log texture so uch it could look 10x better with natural procedural genration and different"
+  - warmer bark (c308a81); procedural variants not verified, logs reported again 11-30. Source: report row 71; 2026-11-29/192436-276-v0.53.60-mac-chrome.webp
+- **R140** | 11-29 19:24:53 | v0.53.60 | art | **open** | P3 | "this one needs more variation and procedrual genration for the details"
+  - more variation and procedural detail; no proof. Source: report row 72; 2026-11-29/192453-766-v0.53.60-mac-chrome.webp
+- **R141** | 11-29 19:25:17 | v0.53.60 | art | **open** | P2 | "whats up wit hteh tree shapes and leaf placement could be a lot better and more natural"
+  - tree shapes; reported again later. Source: report row 73; 2026-11-29/192517-116-v0.53.60-mac-chrome.webp
+- **R142** | 11-29 19:25:40 | v0.53.60 | art | **done** | P3 | "i love the castle far away"
+  - praise: far castle; nothing to do. Source: report row 74; 2026-11-29/192540-970-v0.53.60-mac-chrome.webp
+- **R143** | 11-29 19:26:05 | v0.53.60 | art | **done** | P3 | "oh its in shadow thast why thats good and cool"
+  - remark: shadow was intended; nothing to do. Source: report row 75; 2026-11-29/192605-608-v0.53.60-mac-chrome.webp
+- **R144** | 11-29 19:26:41 | v0.53.60 | gameplay | **open** | P2 | "it means there sohuld spawn mosnters here not up and down lke in miencraft here its based on light - light fights evil and doarkness. its a oart of the magic system"
+  - night monsters need block light 0 (src/mobs/horror.js); spawning in daytime shade as he describes is not shown. Source: report row 76; 2026-11-29/192641-758-v0.53.60-mac-chrome.webp
+- **R145** | 11-29 19:33:03 | - | rendering | **done** | P3 | "so the pixaltion system is a stylized version of anti aliasing. we can render many pixels as one pixle and therefore simulate a bigger antialiasing + get a faster rendering adn make it look better nad more detail, in theraoy"
+  - src/pxgrid.js. Source: GA-31
+- **R146** | 11-29 19:33:22 | - | gameplay | **done** | P3 | "publish everything"
+  - one-off publish, closed N/A. Source: GA-78
+- **R147** | 11-29 19:38:48 | - | gameplay | **open** | P2 | "work on many features in parallel. start iwth the groundwork of huge armies and huge evil warlord with names and the work queue system and the features ive mentioned and how it plays out after you have defeated the enderdragon and everyone respects you enough tio let you lead them and start your kingdom. thers no start kingdom button you manualyl talk to people and get followers and create orders and mroe and more people respond and notice you and answer and help you and you notice by them doing more and more thing syou say for you"
+  - armies, warlords, work queue partly built, unverified in play (agent/GA-TRIAGE-2026-12-03.md). Source: GA-77
+- **R148** | 11-29 19:42:45 | - | gameplay | **done** | P2 | "theers no one final boss. the final step is to create an army of 1 million + wizards and have 10 beacons and stop evil for good. the more power and expereince ponts you take ojn a lway the more pwoerful it becomes. like ecnahnting books for papers and law. signed with diamonds and gold - your sigil + your power also made in the enchatning table. you create a sigil and then you give it your pwoer in the enchanting table. then you asign it to the law in a crafting table or in your inventory crafting grid. thats one law. a sigil is diamonds and gold"
+  - src/realm/law.js, realm tests (agent/GA-TRIAGE-2026-12-03.md). Source: GA-76
+- **R149** | 11-29 19:44:39 | - | gameplay | **done** | P2 | "teh civilization shoudl thrive and be simualted either way. but yo ugive law and direction to your goals. peopel shoudl work either way and build hosues and expand and farm adn have babies and schools to raise them. the tows and cities are simulted either way. and they connect together and trade with horses and goods."
+  - src/realm/civ.js, colonies.js. Source: GA-75
+- **R150** | 11-29 19:45:50 | - | gameplay | **open** | P3 | "make ONe builder to do all of this so its coherent with what i want and not 4 different systems"
+  - one coherent builder: partly built, unverified in play. Source: GA-74
+- **R151** | 11-29 19:46:38 | - | art | **done** | P2 | "certain structreus shoudl call to you. with a heavenly ahrmony"
+  - src/audio/far.js (983fd75). Source: GA-73
+- **R152** | 11-29 19:49:47 | - | gameplay | **done** | P2 | "i want some structure that goes so far uhnderground from some places. like a random church or castle leading to a udnerground city and systems hundreds of levels underground an infinate maze and an entire evil city and thriving evil civilziation of trade and so many diffretn rooms and it connects together in underground tunnles to others and entire networsk adn impossible to explore everything. so huge its incomprehensible. so deep underground it goes below ordinary bedrock thousands and thousands of blocks underground"
+  - src/deep/plan.js, deep.test 8/8. Source: GA-72
+- **R153** | 11-29 19:50:54 | v0.53.64 | rendering | **done** | P2 | "what are these lgiht blocsk they jsut look bad we need real structures far away liek i described this is horrible."
+  - far 1:1 structures (fa0c94b) replaced the light blocks (he confirms in the next report). Source: report row 77; 2026-11-29/195054-742-v0.53.64-mac-chrome.webp
+- **R154** | 11-29 19:51:54 | v0.53.64 | art | **open** | P2 | "alright now it switcehd thats good. the lights of fires and activity should slightly flicekr naturally. and we ned more lights and holes in these castles"
+  - light flicker done (src/flicker.js); more castle lights and window holes not shown. Source: report row 78; 2026-11-29/195154-970-v0.53.64-mac-chrome.webp
+- **R155** | 11-29 19:52:40 | v0.53.64 | rendering | **open** | P3 | "too m,iuch nosie in the grass by the huge hill"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 79; 2026-11-29/195240-673-v0.53.64-mac-chrome.webp
+- **R156** | 11-29 19:53:33 | v0.53.64 | rendering | **open** | P1 | "what happened why did it swap suddley to thsi gray mess? and there is so much flciekr in the pixel art system. so much nosie"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 80; 2026-11-29/195333-920-v0.53.64-mac-chrome.webp
+- **R157** | 11-29 19:53:55 | v0.53.64 | rendering | **open** | P1 | "waht is this i can see an underground cave through the gray messs"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 81; 2026-11-29/195355-656-v0.53.64-mac-chrome.webp
+- **R158** | 11-29 19:54:32 | v0.53.64 | rendering | **open** | P1 | "suddently cant move forward"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 82; 2026-11-29/195432-578-v0.53.64-mac-chrome.webp
+- **R159** | 11-29 19:55:30 | - | gameplay | **open** | P2 | "come up with 100s of tasks and things to do in cities and with villagers and how it al lconencts in the system. come up with new gameplay in our version. new things to do. make fishing the same as in miencraft. come up with tons of new gameplay and thigns to do. when you explore these buildign why woudl yo uwant to explore them? for the loot? or for something else? we ened more reasons and gameplat and fun thigns to explore for"
+  - partly built, unverified in play (agent/GA-TRIAGE-2026-12-03.md). Source: GA-71
+- **R160** | 11-29 19:55:53 | v0.53.64 | rendering | **open** | P1 | "so much noise and flicker and terrain loading and chanign in my view"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 83; 2026-11-29/195553-396-v0.53.64-mac-chrome.webp
+- **R161** | 11-29 19:56:50 | v0.53.64 | rendering | **open** | P1 | "why is two sides looking different and why cant i fly into it. the laoding must enver be noticable and never ever stop me from moving through it"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 84; 2026-11-29/195650-776-v0.53.64-mac-chrome.webp
+- **R162** | 11-29 19:57:26 | v0.53.64 | rendering | **open** | P2 | "now it was fixed. not enough reflection in the water i feel and teh water teture should have waves in it. small and follow the water movement"
+  - water round 16 (2181d0c, 3b43086); not verified by him. Source: report row 85; 2026-11-29/195726-667-v0.53.64-mac-chrome.webp
+- **R163** | 11-29 19:58:06 | v0.53.64 | rendering | **open** | P2 | "liek water could look soo much better and more realistic and dark fantasy like. clear and you see the sky reflectio nand waves and movement in the shader"
+  - water round 16 (2181d0c, 3b43086); not verified by him. Source: report row 86; 2026-11-29/195806-176-v0.53.64-mac-chrome.webp
+- **R164** | 11-29 19:58:55 | v0.53.64 | art | **open** | P2 | "campfires look so bad. we need the foliage system here and we need to add asystem so you ened to throw wood or coal or fuel on it to light it and we need thing aroudn it"
+  - fuel done (432d067, f8473bb); foliage-system flames and things around the fire not done. Source: report row 87; 2026-11-29/195855-784-v0.53.64-mac-chrome.webp
+- **R165** | 11-29 19:59:44 | v0.53.64 | rendering | **open** | P1 | "what even is thsi floating here? a mountain ai cant see?"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 88; 2026-11-29/195944-729-v0.53.64-mac-chrome.webp
+- **R166** | 11-29 20:00:15 | v0.53.64 | rendering | **open** | P1 | "what in the fuck is this"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 89; 2026-11-29/200015-734-v0.53.64-mac-chrome.webp
+- **R167** | 11-29 20:00:46 | v0.53.64 | rendering | **open** | P1 | "one second later its not like that anymore"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 90; 2026-11-29/200046-745-v0.53.64-mac-chrome.webp
+- **R168** | 11-29 20:01:22 | v0.53.64 | rendering | **open** | P1 | "a chunk not loading in and renedeirng and chunks nto loading far enough for me to fly through them"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 91; 2026-11-29/200122-055-v0.53.64-mac-chrome.webp
+- **R169** | 11-29 20:04:34 | v0.53.64 | rendering | **open** | P2 | "Lod trees like the 1:1 real trees and render at so long distance with lgihting and mor enatural tree shapes and more fantasy trees and scary like dark fantasy treis and variations and deeper colors"
+  - forest builder. Source: report row 92; 2026-11-29/200434-421-v0.53.64-mac-chrome.webp
+- **R170** | 11-29 20:05:02 | v0.53.64 | rendering | **open** | P1 | "No chunks cna look like this the loading must be a lot more reliable wiht better fallbacks"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 93; 2026-11-29/200502-208-v0.53.64-mac-chrome.webp
+- **R171** | 11-29 20:05:33 | v0.53.64 | rendering | **open** | P2 | "it just loaded the ice? the ice should render correctly before it loads it sohudl already know its ice in the lod"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 94; 2026-11-29/200533-680-v0.53.64-mac-chrome.webp
+- **R172** | 11-29 20:05:44 | v0.53.64 | rendering | **open** | P2 | "ice rendering doesnt look good at all"
+  - ice texture c308a81; ice shading not verified. Source: report row 95; 2026-11-29/200544-153-v0.53.64-mac-chrome.webp
+- **R173** | 11-29 20:07:38 | v0.53.64 | gameplay | **open** | P2 | "We need bigger more scary strucrtures and more huge structures. huge dark fantasy sturcturs be very reative. sometimes flaoting castles too. huge craters and ining sites and mining networks huge underground. more structures and more ways to showcase humans being here"
+  - sky castles exist (src/structgen/arcane.js), mines (structgen/mine.js); huge craters, mining networks, much bigger scary structures not shown. Source: report row 96; 2026-11-29/200738-271-v0.53.64-mac-chrome.webp
+- **R174** | 11-29 20:08:31 | v0.53.64 | gameplay | **open** | P2 | "ice could render large cracks you see wfrom a distance. not these straight unatural lines. and also cracks and sounds when you walk on it. if you jump on new ice it breaks aand you fall in"
+  - long cracks in the texture (c308a81); no crack sound walking, no breaking and falling through. Source: report row 97; 2026-11-29/200831-987-v0.53.64-mac-chrome.webp
+- **R175** | 11-29 20:09:30 | v0.53.64 | art | **open** | P2 | "the castels are cool but need bigger windows and ligths outsdie lanterns and balconies you can se from a distance."
+  - bigger windows, outside lanterns, balconies on castles seen from afar: not found. Source: report row 98; 2026-11-29/200930-435-v0.53.64-mac-chrome.webp
+- **R176** | 11-29 20:10:16 | v0.53.64 | gameplay | **open** | P2 | "Huge volcanos and lava areas and biomes with evil castles. evil areas. and good areas and ice castles and ice structures and good marmor castles good areas and rich castels"
+  - no volcanoes, ice castles or marble castles found in src. Source: report row 99; 2026-11-29/201016-059-v0.53.64-mac-chrome.webp
+- **R177** | 11-29 20:11:48 | v0.53.64 | gameplay | **open** | P3 | "Sand in the cold biomes doesnt look good it looks random."
+  - cold-biome sand patches; no fix found. Source: report row 100; 2026-11-29/201148-696-v0.53.64-mac-chrome.webp
+- **R178** | 11-29 20:12:16 | v0.53.64 | rendering | **open** | P1 | "Thsi grid pattern is wierd it comes from nowhre instead of jsut loading directly and keeping the previous more coherent mesh"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 101; 2026-11-29/201216-670-v0.53.64-mac-chrome.webp
+- **R179** | 11-29 20:13:17 | v0.53.64 | rendering | **done** | P2 | "Why does it load so slowly and not just reuse what it has already genrated for the renderings. optimize nad dont redo work"
+  - generation cache keyed by generator (962a16a). Source: report row 102; 2026-11-29/201317-477-v0.53.64-mac-chrome.webp
+- **R180** | 11-29 20:15:20 | v0.53.64 | rendering | **open** | P1 | "laggy"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 103; 2026-11-29/201520-640-v0.53.64-mac-chrome.webp
+- **R181** | 11-29 20:15:20 | v0.53.64 | rendering | **done** | P2 | "figure out how to slap a pixelartion filter. this is nto what i meant with pixealtion i meant render the traingels normally then slap a pxiealtion fitler on the actual already drawn image not pixelate the texture and still render it and show it without effecs"
+  - src/pxgrid.js: the drawn frame is pixelated. Source: report row 104; 2026-11-29/201520-667-v0.53.64-mac-chrome.webp
+- **R182** | 11-29 20:16:59 | v0.53.64 | art | **open** | P2 | "the castel could be a lto more detailed with baclonies and rooms and more spiky roofs like in dark fantasy. more hoorifying"
+  - castle rooms done (src/structgen/castle_rooms.js); balconies and spikier horrifying exterior not shown. Source: report row 105; 2026-11-29/201659-363-v0.53.64-mac-chrome.webp
+- **R183** | 11-29 20:18:05 | v0.53.64 | rendering | **open** | P2 | "Sometiems the sku looks wierd i dont like this spherical looking and circular pattern i like the pixelation but not the distorisin of it"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 106; 2026-11-29/201805-409-v0.53.64-mac-chrome.webp
+- **R184** | 11-29 20:19:40 | v0.53.64 | rendering | **done** | P2 | "what i mean with pixelart is that we can rednerit and then apply a pixelart filter on top and then show that to the user i did not mean just naively renderi t using triangles and then apply a pixelart filter to the texture taht it uses. thats not good and deostn look very god. it loks better but not what i meant"
+  - src/pxgrid.js post pixel grid. Source: report row 107; 2026-11-29/201940-843-v0.53.64-mac-chrome.webp
+- **R185** | 11-29 20:20:07 | v0.53.64 | rendering | **open** | P2 | "thsoe messy light cubes in teh background are not good"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 108; 2026-11-29/202007-156-v0.53.64-mac-chrome.webp
+- **R186** | 11-29 20:21:01 | v0.53.64 | art | **done** | P3 | "the moon needs less pixels to look better. and it looks kind of wierd it doent look liek a half moon"
+  - src/sky.js 16x16 pixel moon (GA-27). Source: report row 109; 2026-11-29/202101-256-v0.53.64-mac-chrome.webp
+- **R187** | 11-29 20:23:03 | - | rendering | **open** | P1 | "continue developing the rendeing ive posted so many bugs and fixes to do and so manby dieas too"
+  - open-ended: fix the reported bugs; see the open report lines. Source: GA-30
+- **R188** | 11-29 20:24:20 | v0.53.64 | rendering | **done** | P2 | "lots of aliasing because you havent implemented the pxialtatin system"
+  - src/pxgrid.js. Source: report row 110; 2026-11-29/202420-886-v0.53.64-mac-chrome.webp
+- **R189** | 11-29 20:25:17 | v0.53.64 | rendering | **open** | P1 | "What is this bullcrap"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 111; 2026-11-29/202517-627-v0.53.64-mac-chrome.webp
+- **R190** | 11-29 20:26:04 | - | gameplay | **done** | P3 | "give me idas righ t now in teh chat for strucrteus we can do thats dark fantasy"
+  - ideas delivered (f94901f). Source: GA-70
+- **R191** | 11-29 20:27:27 | - | gameplay | **done** | P2 | "the furnace should actually work. having lava and huge structures aroudn furnaces makes them a lot stronger and you can build bigger furnaces by surroudnging furnaces with lvana and power making them bettera nd giving ability to the smelted ore - legendary pwoerful evil and or good ore"
+  - src/magic/forge.js, forgesys.js, forge.test 10/10. Source: GA-69
+- **R192** | 11-29 20:28:52 | - | gameplay | **done** | P2 | "every location like this shoudl showcase one ability of the pwoer system or more . lots of abiliteis. pworeful buildings like this have pwoeerful warriers and workers and abilteis and enchanting stations and libraries with extremely pwoerful books BUt they are so well defended stealing from there is almost impossible at the start without you having thee abiliteis and power by yoruself or asmall army. evil castles arent just for anyone to explore."
+  - src/realm/places.js. Source: GA-68
+- **R193** | 11-29 20:29:52 | - | gameplay | **done** | P2 | "and also crafting items in a crafting table makes them special here. faster boats. powerful netherite and the abilties stack. powerful ore becomes even mroe powerful metal becoming extremly pwoerful tools in a powerful place like this and then when yu enchant the tool hthats how you get the best of the best item in the game."
+  - src/magic/forge.js, forge.test. Source: GA-67
+- **R194** | 11-29 20:30:26 | - | gameplay | **done** | P3 | "give me ideas on structues and systems and story and gameplay from this"
+  - ideas delivered (f94901f); standing guidance: ideas not law. Source: GA-66
+- **R195** | 11-29 20:32:35 | - | gameplay | **done** | P3 | "I like all of them bascially. keep them as ideas not as law. we mut feel waht is baalcned and fun. and keep teh core minecraft normal"
+  - ideas delivered (f94901f); standing guidance: ideas not law. Source: GA-65
+- **R196** | 11-29 20:35:21 | v0.53.64 | rendering | **open** | P1 | "The rendeing and chunks and the lighting is so inconsistnet when its loading and its taking too long to enter a chunk"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 112; 2026-11-29/203521-591-v0.53.64-mac-chrome.webp
+- **R197** | 11-29 20:35:42 | v0.53.64 | rendering | **open** | P1 | "and it flickers a lot when you open menus or switch tabs breifly"
+  - flicker on menus and tab switch; no proof. Source: report row 113; 2026-11-29/203542-563-v0.53.64-mac-chrome.webp
+- **R198** | 11-29 20:36:09 | - | rendering | **open** | P1 | "fix all bugs ai talk about and publish the altest version. how is the rendering work goign?"
+  - open-ended: fix the reported bugs; see the open report lines. Source: GA-29
+- **R199** | 11-29 20:38:05 | - | rendering | **done** | P2 | "all lod stuff and mountaints sohuld be rendered with a similar or same pixel art filter effect as the sky is. and the water too. and particels and water. it makes it look like vibratn visuals"
+  - README round 5. Source: GA-28
+- **R200** | 11-29 20:50:06 | - | gameplay | **done** | P2 | "its dyunamic. a shell is what exactly? it will be difficult for users to discover this. make it dynamic. i like this system. it needs to be connected to the pwoer system. a shell but also shelfs. the more shelf the mroe pwoerful it becomes too around it ocnnected to the same enchanting system. fuck i like this a lot ac tually iftheres instructions for it liek a recipe book fro tehse larger recipes and buikds. make more systems like this and more concepts. machinery"
+  - src/enchant.js growthOf (agent/GA-TRIAGE-2026-12-03.md). Source: GA-64
+- **R201** | 11-29 21:26:21 | - | gameplay | **done** | P2 | "teh warldords shoudl starrt once i have my first 50 vilagers in my own village i control / 50 workers. not before because you ened to be able to be unbothered and play the game of miencraft noramlly first. and i dont know if i lvoe these hardcoded recipes lie the furnace. it needs to be dynamic and fun. and hae tons of recipes liek that. my idea with the powersystem is that there is no hardcoded sturctues like this becuase miencraft.you can build whatever you want. and sicne youre the wizard and youre the genius in theis wolrd whatever you build is waht you need to buidl to create magic and power. you build achimney and the more powerful blcosk you place that decides it. the mreo you decorate with art to attract philosophers and the more food you have the mroe poeple you attrack in your kingdom and the more pwoerful furnaces and systenms you hve.. in my base i built a chimne around my fireplace andld be furnaces in the floor next it it. it would be awesome if the furnace became more pwoerful becaue of this. your decoration and the mor pwoerful something looks the mroe powerful it is. theres a reason to decorate and trap monsters in your dungeon toget more power. thers a reason to buil a marmor basemant and libaary with your enchantement table and most powerful librarians. if you lock up your villagers youre considered evil but they still work for you adn farm adn breed and produce work for you and thats the evil path. the good path is to let them be free and do work and walk outside and trade and come and go as they wish and then you attrack so many more to youre craft and attract the best taland and philospohers to your library and art exibitions. youre entire kingdom of power. you can create a double bed and the more decorated the room is that you sleep in the better stast you have every night. golden blocks aroudn your bed and piles of diamond inteh chests givce you a boost and makes you feel better and mroe powerful and it attracks more and more talent and power. the place you sleep helsp teh game decide your power and the location fo your kingdom. the place with the most wealth where you sleep is considered your main base and no one else toucehs your bed when they respet your pwoer. in the beginning when oyu steal otehr villagers beds they dont care or know who you are yet they jsust thinkyoure wierd and wakes you up. write this verbatim in the ideas adn backlog"
+  - src/realm/war.js warlords at 50 villagers. Source: GA-63
+- **R202** | 11-29 21:28:42 | - | gameplay | **done** | P2 | "all paintings attracsk philosphrs and writers and villagers. you dont have to place any specific combinations just all combined they hjelp to attrack you awlays attrack by your deeds and rumors and experienc. the mroe experience poitns you gain the more pweopl e know about you essentially. and this is what you spend in books and lawys to upgrade your armor and give orders too. and it links to power. experience is pwoer too."
+  - src/realm/home.js (agent/GA-TRIAGE-2026-12-03.md Later the same day). Source: GA-62
+- **R203** | 11-29 21:32:16 | - | gameplay | **done** | P2 | "yes i liek that you can order and have feests and place meals you have made or ordered your workers to make. you can create kitcehs with ltos of pots and chests and have orders for food staff to cook and farm for you in your farm using oreder books and papers using your sigil. one sigil is one book telling someone to do something for you and helping you with farming, crafting in the kitcehn, preparing feasts, movign items, trading, joining your army and fighting by your side and a lot more. and its very efficently calcualted with averages and available resources when you leave soyou can have basically as many beases as you wish. millions of workers and a huge kiingdom. embassadors spreading your orders and setting up settlements and farms for you and buidlign buildigns for you."
+  - src/realm/orders.js, realm-orders.test 12/12. Source: GA-61
+- **R204** | 11-29 21:32:37 | - | gameplay | **done** | P3 | "write this down verbatim and buiiolf from it i wnat to hear your own thoguhtsa nd ideas"
+  - verbatim idea commits 0824179, 509972c, 91b3a72, f94901f. Source: GA-60
+- **R205** | 11-29 21:34:44 | - | gameplay | **open** | P2 | "the point is that you automate and becoem irrelevant and fight the bigger kingdom. you ened to have millions of workers tofeed your armies and have wealth to defeat evil. is a part of the progression to feel like you dont need to gridn carrots all day. people in miencraft already crete insane farms and here they are extermely valuable to grow your kingdom. i dont know if i love all of your ideas. but potentially .keep them as ai genrated by opus 5.5. keep my ideas in the spotlight"
+  - partly built, unverified in play (agent/GA-TRIAGE-2026-12-03.md). Source: GA-59
+- **R206** | 11-29 21:35:28 | - | art | **done** | P3 | "the moon has too many pixels it needs to be lower resolution and look more like pixelart. like maybe 16x16"
+  - src/sky.js 16x16 moon. Source: GA-27
+- **R207** | 11-29 21:39:06 | - | ui | **done** | P2 | "refien the start menus. and menus in gernal. dark fantasy. mystery"
+  - src/menukit.js / ui.js pixel menus, menu.test 14/14. Source: GA-47
+- **R208** | 11-29 21:40:40 | - | ui | **done** | P2 | "the letters have each letteer be its own page. fix that and the rendering. dak fantsy. renderi it like a proepr note and page and books too and the menus and the way stones and efffets like achievements need sto sound retry and better iwth more reverb. and swell up and sound like heaven adn hell mixed"
+  - src/reader.js pages, moments.js swell. Source: GA-46
+- **R209** | 11-29 21:41:39 | v0.53.67 | art | **open** | P2 | "dont like the way this tree looks. make it look liek an acutal tree ffix the genration"
+  - flora/arbor.js trees rebuilt; reported again 11-30 (rows 206, 207). Source: report row 114; 2026-11-29/214139-163-v0.53.67-mac-chrome.webp
+- **R210** | 11-29 21:42:11 | v0.53.67 | art | **open** | P1 | "Fix the tree shapes. make them look like fantasy trees. what are these shapes why is eery tree fucekd up"
+  - flora/arbor.js trees rebuilt; reported again 11-30. Source: report row 115; 2026-11-29/214211-851-v0.53.67-mac-chrome.webp
+- **R211** | 11-29 21:43:12 | v0.53.67 | art | **done** | P2 | "Dont think sugarcane looks clsoe to good enough. it need sa lot more detail and lok like actual grass at the bass this is a paln what does ti look liek in real life make it more realistic like our onions and carrots"
+  - sugarcane clump model and tile (README backlog, plantmodels.js / textures.js). Source: report row 116; 2026-11-29/214312-409-v0.53.67-mac-chrome.webp
+- **R212** | 11-29 21:43:56 | v0.53.67 | rendering | **open** | P2 | "Pixel art version is bad i dont think its good enough.its sometiems sharp and sometiems not andnot enough pixelation and you dont see far enough away"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 117; 2026-11-29/214356-751-v0.53.67-mac-chrome.webp
+- **R213** | 11-29 21:45:40 | v0.53.67 | rendering | **open** | P1 | "Still alggy and i dont think it looks very good. it shouldnt look suddigt if i say it in svensak. it looks suddigt det ser suddigt ut. it should look sharp and pixel art. you know what pixelart looks like make it pixelated not blurry thats the word"
+  - src/pxgrid.js sharp pixel grid; lag not verified. Source: report row 118; 2026-11-29/214540-651-v0.53.67-mac-chrome.webp
+- **R214** | 11-29 21:47:16 | v0.53.67 | rendering | **open** | P1 | "Still sometiems it has lag spikes. thsioe needs to be fixed"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 119; 2026-11-29/214716-480-v0.53.67-mac-chrome.webp
+- **R215** | 11-29 21:47:32 | - | rendering | **open** | P1 | "cotninue working on teh performance. the performance is the msot improatnt and making the game playable with really good graphics. ive noted the problems"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-26
+- **R216** | 11-29 21:49:54 | v0.53.67 | rendering | **open** | P1 | "I didnt ssee teh whole castel load before i was clsoe to it and it apearently had huge height i didnt even see. we must fix so that all of the strucrtres load. with perforamnce"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 120; 2026-11-29/214954-221-v0.53.67-mac-chrome.webp
+- **R217** | 11-29 21:51:35 | - | art | **open** | P2 | "we must optimzie the sound system how can that ever freeze that sohuld be cached and very fast in rust extremly fast like less then 1 millisedond in parallel with the rest of the work to calcult and caceh. weere doing rendering and lighting like this every scecond use th same voxel global illumination system to raytrace adn do ti instant"
+  - sound steady cost about 2.9 ms a tick, target under 1 ms (agent/GA-TRIAGE-2026-12-03.md). Source: GA-52
+- **R218** | 11-29 21:52:35 | - | rendering | **open** | P1 | "world update should be isntant and run in paralell and never freeze it. rendering msut be optimized and fixed to never reach that high. far view too must be optimized. optiized in ways it still oooks better then a movie. if you know waht i mean. dark fantasy"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-25
+- **R219** | 11-29 22:01:12 | v0.53.68 | rendering | **open** | P1 | "That doesnt look good. sue actual pixel art for this. the ridge looks bad. the terrain and structures should be seperated in the rendering. and very far away is not rendered corrently. its still laggy when doing this so its not very efficent. we should have many layers of this. many differnet independent bitmaps and pxielart versions of the real world when ts far away"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 121; 2026-11-29/220112-741-v0.53.68-mac-chrome.webp
+- **R220** | 11-29 22:01:53 | v0.53.68 | rendering | **done** | P2 | "I hat that it looks blurry. it shouldnt sharp pxielart with lgiths and beautiy"
+  - src/pxgrid.js: sharp, not blurred. Source: report row 122; 2026-11-29/220153-431-v0.53.68-mac-chrome.webp
+- **R221** | 11-29 22:06:10 | v0.53.68 | rendering | **open** | P2 | "snow on dynamic particle leaves..."
+  - snow on particle leaves as white slabs; no proof. Source: report row 123; 2026-11-29/220610-332-v0.53.68-mac-chrome.webp
+- **R222** | 11-29 22:13:37 | v0.53.69 | rendering | **open** | P2 | "terrain is blue..."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 124; 2026-11-29/221337-408-v0.53.69-mac-chrome.webp
+- **R223** | 11-29 22:14:51 | - | ui | **done** | P1 | "neer hae the fullsreen shaping the world popup it must be fast and seamless and never stop movement like this or gameplay. seamless loading and optimzed. its not good enough."
+  - no shaping-the-world popup (src/main.js). Source: GA-24
+- **R224** | 11-29 22:15:41 | v0.53.69 | rendering | **open** | P1 | "Glithc and fuckign wierd."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 125; 2026-11-29/221541-570-v0.53.69-mac-chrome.webp
+- **R225** | 11-29 22:16:48 | v0.53.69 | rendering | **open** | P1 | "Explicitly ahndle every case of rendering and have a system for it. render thigns close first not things far away and maek. suremvoement is never restricted first. then do castels and huge background features. then expand the detailed terrain around theplayer many chuinks"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 126; 2026-11-29/221648-463-v0.53.69-mac-chrome.webp
+- **R226** | 11-29 22:16:56 | - | rendering | **open** | P1 | "i screenshotted many bugs and sent. fix all of them proeprly."
+  - open-ended: fix the reported bugs; see the open report lines. Source: GA-23
+- **R227** | 11-29 22:17:47 | v0.53.69 | rendering | **open** | P2 | "glitching ice with black artifce"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 127; 2026-11-29/221747-228-v0.53.69-mac-chrome.webp
+- **R228** | 11-29 22:27:33 | v0.53.69 | rendering | **open** | P1 | "Ther. was castle here on the lft it got competely removed when i went up close to it"
+  - far castle vs real castle mismatch; not verified on his M1. Source: report row 128; 2026-11-29/222733-033-v0.53.69-mac-chrome.webp
+- **R229** | 11-29 22:28:07 | v0.53.69 | rendering | **open** | P1 | "Or its here it just a very very small castle comapred to the hgue one in the lod"
+  - far castle vs real castle mismatch; not verified on his M1. Source: report row 129; 2026-11-29/222807-938-v0.53.69-mac-chrome.webp
+- **R230** | 11-29 22:29:05 | v0.53.69 | rendering | **open** | P1 | "Teh whole castle laods unrelaibly and so many isseus when goign close towards somthing in the lod system so much mismatches and loads and unloads and sometimes goes away comeptlely and then comes back acouple seconds later"
+  - far castle vs real castle mismatch; not verified on his M1. Source: report row 130; 2026-11-29/222905-257-v0.53.69-mac-chrome.webp
+- **R231** | 11-29 22:30:03 | v0.53.69 | rendering | **done** | P3 | "Castle over there looks good on lod. lets see what it looks like up clsoe"
+  - remark: far castle looks good; nothing to do. Source: report row 131; 2026-11-29/223003-373-v0.53.69-mac-chrome.webp
+- **R232** | 11-29 22:30:32 | v0.53.69 | rendering | **open** | P1 | "Lost of lag goign towards it"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 132; 2026-11-29/223032-292-v0.53.69-mac-chrome.webp
+- **R233** | 11-29 22:32:47 | v0.53.69 | rendering | **open** | P2 | "So much noise in the lod pixel art rendering."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 133; 2026-11-29/223247-315-v0.53.69-mac-chrome.webp
+- **R234** | 11-29 22:36:39 | v0.53.69 | rendering | **open** | P2 | "we dont need to load highstet detail of stuff so far away. as logn as were simulating stuf happening there we can still have trees and things we can have pixelart"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 134; 2026-11-29/223639-569-v0.53.69-mac-chrome.webp
+- **R235** | 11-29 22:36:54 | v0.53.69 | rendering | **open** | P1 | "the castel is suddently gone"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 135; 2026-11-29/223654-271-v0.53.69-mac-chrome.webp
+- **R236** | 11-29 22:38:13 | v0.53.69 | rendering | **open** | P1 | "castle is now showing up in peices"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 136; 2026-11-29/223813-992-v0.53.69-mac-chrome.webp
+- **R237** | 11-29 22:41:34 | - | rendering | **open** | P2 | "optiimze the far view to be more efficent. render the far view usigng rays only genrate just what we need to genrate now the whole thing make the lod genration faster and then renderi it faster. how difficult can it be? just render one block on the surface and maek ti pixel art. crete h emesh once over many farames to not casue stutter and then render it using pxielart. ocne for each building. and create many levels of lod somehow so that we have many pxielart things creting the view and landscape nto jsut one pxielart mesh many stitcehd together nicely like a 2d stage"
+  - rays-only far view not done (agent/GA-TRIAGE-2026-12-03.md). Source: GA-22
+- **R238** | 11-29 22:43:16 | - | rendering | **done** | P2 | "you shoudl see all castles and cities as they are in the world when you get clsoe. thats the look and goal. cities and astels and sturctures"
+  - src/lod/impostors.js. Source: GA-21
+- **R239** | 11-29 22:45:27 | v0.53.70 | rendering | **unclear** | P2 | "Ther you go"
+  - screenshot: black view with pale shards. Source: report row 137; 2026-11-29/224527-133-v0.53.70-mac-chrome.webp
+- **R240** | 11-29 22:46:11 | - | rendering | **open** | P1 | "every tree too. all objects in the world as lod. but this time the lod is pxielart. find the stuters and small stuters in thel atest update when travleign around. the performance is al ot more stable and good now. at least thats what i feel as i fly around"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-20
+- **R241** | 11-29 22:47:22 | v0.53.70 | rendering | **open** | P3 | "waht is with this lod pumpkin"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 138; 2026-11-29/224722-980-v0.53.70-mac-chrome.webp
+- **R242** | 11-29 22:47:35 | v0.53.70 | rendering | **open** | P1 | "it takes too long for the real vilalge to load once i cocme close to it"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 139; 2026-11-29/224735-762-v0.53.70-mac-chrome.webp
+- **R243** | 11-29 23:30:08 | - | art | **done** | P2 | "whats the high ptich unpolished particle sound lieke a high pitch magic particle effect sound every two seconds its highly annoying sound its high pitch and ruins the ambience. it shounds like a high pitch laser or mouse. and its always palying near magic"
+  - src/audio/arcana.js, arcana.test 5/5. Source: GA-51
+- **R244** | 11-29 23:33:10 | - | art | **done** | P2 | "Change all of thsoe sounds and upgrade both to sound more in theme and better with reverb amnd proper effects nt not goofy."
+  - src/audio/arcana.js, arcana.test 5/5. Source: GA-50
+- **R245** | 11-29 23:37:28 | - | art | **done** | P2 | "make ir horryfyinf, mysterious and scary and play it sapringly not every second"
+  - src/audio/arcana.js, arcana.test 5/5. Source: GA-49
+- **R246** | 11-29 23:38:15 | - | art | **done** | P2 | "in high magic places play soudns of breathing and evil sounds and mysterious scary soundsands adn sounds from ehaven and sounds from hell basde on the characer o fthe magic"
+  - src/audio/arcana.js, arcana.test 5/5. Source: GA-48
+- **R247** | 11-29 23:40:54 | - | rendering | **open** | P1 | "what still casues the iperforamcne losbiggset hat still caues the biggest perforamnce loss in the lwatest update. its still not smooth yet still long way to go to make it 60fps reloaibly. find the causes and fix"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-19
+- **R248** | 11-29 23:42:50 | - | rendering | **open** | P3 | "what why is color grade not being odne with the bloom pass and ben g doen together with th eother passess. its a quick math oepration and can be heavily optimized. dont be nativce about it. and bloom can be optimzed a lot too."
+  - grade not merged into the bloom pass (agent/GA-TRIAGE-2026-12-03.md). Source: GA-18
+- **R249** | 11-29 23:44:16 | - | rendering | **done** | P2 | "yoiu dont need to use full screen retina textures. thats 4k on a tiny gpu. make lower resoljution pixalated textures. then its better too becasue it follows our artstyle very well"
+  - src/pxgrid.js. Source: GA-17
+- **R250** | 11-29 23:46:04 | - | rendering | **done** | P2 | "the grid does not stay stable for trees trees and forests jitter like crazy because of the pxiel art. this is why i dont want to rerender it per fram i want to render the pixelart once and animate it slowly and then move it based on persepctive the 2d sprite. one per object"
+  - src/lod/impostors.js. Source: GA-16
+- **R251** | 11-29 23:52:44 | v0.53.73 | rendering | **open** | P2 | "this texture comes up intantly when i break something this mroe brgith oneethe .ligthing change when i break stuff"
+  - texture brightens on break; no proof. Source: report row 140; 2026-11-29/235244-402-v0.53.73-mac-chrome.webp
+- **R252** | 11-29 23:53:52 | - | rendering | **open** | P1 | "check wht till caues stutter and lag"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-15
+- **R253** | 11-29 23:56:24 | v0.53.73 | rendering | **unclear** | P3 | "big castle lod"
+  - label only: far castle. Source: report row 141; 2026-11-29/235624-351-v0.53.73-mac-chrome.webp
+- **R254** | 11-29 23:56:52 | v0.53.73 | rendering | **open** | P1 | "equally big castel thats good but it was way too slow that i evnegot close to it"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 142; 2026-11-29/235652-088-v0.53.73-mac-chrome.webp
+- **R255** | 11-29 23:59:03 | v0.53.73 | rendering | **open** | P1 | "Im able to explore this lod landscape for minutes withotu hte real terrain generating around me"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 143; 2026-11-29/235903-498-v0.53.73-mac-chrome.webp
+- **R256** | 11-30 00:01:12 | v0.53.73 | rendering | **done** | P3 | "How efficent is this lower resolution rendering? because it looks so good and cool and should eb our primary lod depedning on its efficency and sped of genrating and rednering."
+  - question answered by the pixel-art LOD primary view (README rounds 8-10). Source: report row 144; 2026-11-30/000112-658-v0.53.73-mac-chrome.webp
+- **R257** | 11-30 00:02:30 | v0.53.73 | rendering | **done** | P2 | "I almost think the lod pixel art looks better then the real thing... especially from far awa. you should only see and be able toedit blocks very near and clsoe ifeel would look a better so alloiasing is never an issue"
+  - real blocks only near the player (src/main.js, round 8). Source: report row 145; 2026-11-30/000230-824-v0.53.73-mac-chrome.webp
+- **R258** | 11-30 00:02:59 | v0.53.73 | rendering | **open** | P3 | "Very far awayterain is almost too pixelated now. b it"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 146; 2026-11-30/000259-736-v0.53.73-mac-chrome.webp
+- **R259** | 11-30 00:05:25 | - | ui | **done** | P2 | "I dont like the menu now. its not mysterious or pxielated and the theme we are going fofr at all. we need pixeelation and the ui to look like dark fantasy. that looks nothing liek it. pixelated dark fantasy. mysterious. minimalistic. not text saying random shit"
+  - src/menukit.js / ui.js pixel menus, menu.test 14/14. Source: GA-45
+- **R260** | 11-30 00:05:48 | - | ui | **open** | P2 | "We need pixel interfces. pxielated like miencraft. pixels and pixel art not this whatver this si"
+  - open-ended: pixel interfaces (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-44
+- **R261** | 11-30 00:06:36 | - | ui | **done** | P2 | "the inventory takes a while to open it should beinstant."
+  - inventory UI cached (src/ui.js). Source: GA-43
+- **R262** | 11-30 00:07:27 | v0.53.74 | rendering | **open** | P2 | "wtf thats naively doen. every object individually you cannto jsut render it once and expect it to be perfect and slap it ont o the sky..."
+  - per-object sprites; not verified. Source: report row 147; 2026-11-30/000727-483-v0.53.74-mac-chrome.webp
+- **R263** | 11-30 00:07:38 | v0.53.74 | rendering | **open** | P1 | "wtf..."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 148; 2026-11-30/000738-663-v0.53.74-mac-chrome.webp
+- **R264** | 11-30 00:10:28 | - | rendering | **done** | P3 | "i dont feel the rendering is doing at all what i tell it. consolidate all of my wrods and tell me what i want here in the chat for the renering. its not understanding what i say or my ideas."
+  - README consolidated rendering spec. Source: GA-14
+- **R265** | 11-30 00:14:04 | - | rendering | **done** | P2 | "they cant be 1:1 they must genrate as 1:1 at a distance and tehn render as pxielart and pixelated until we get closer and then swap out without fisrt becoeming the lod terrain udnerneath. we nan never go back in quality we mut always go up in qualtiy so that we dont casue flciekring. we can do flat cutouts for individual objects but currently it did it for the entrei world as one object and try to render it at the wrong perspective. nto at all what i meant. im trying to experience waht works well adn experiment together with you. and i found teh 3d lod with the forests until you fly itno it works perfectly for lod if onyl it dditn turn right back into the naive 3d terrain which i also said i dont like we nede pixelated terrain not the 3d triangle terrain its too smooth and bad. the look is good and was good. fuck. we ned to fix the performacne and the rendering systme and the lod system to capture this look whiel being performant."
+  - README spec; lodworker.js quality only goes up. Source: GA-13
+- **R266** | 11-30 00:16:19 | - | rendering | **open** | P1 | "what i want to see is castles and trees and details fro ma vextremely far dsitance and lights and feel like i want to explore and that the transition is seamless."
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-12
+- **R267** | 11-30 00:16:52 | - | rendering | **done** | P2 | "so yes i agree implement this."
+  - README rendering spec, ce0b24a, 0e93d8a. Source: GA-11
+- **R268** | 11-30 00:25:23 | v0.53.74 | art | **open** | P2 | "what my eye hate is tat the texture obviously repeats"
+  - repeating textures; 01016d1, c308a81, textures.js 2026-12-03; not verified by him. Source: report row 149; 2026-11-30/002523-229-v0.53.74-mac-chrome.webp
+- **R269** | 11-30 00:26:03 | v0.53.74 | art | **done** | P2 | "why isnt the grass using the foliage system"
+  - grass is the GPU foliage field (src/grassfield.js). Source: report row 150; 2026-11-30/002603-036-v0.53.74-mac-chrome.webp
+- **R270** | 11-30 00:27:30 | - | rendering | **open** | P1 | "i want to play the game tomorrow. im goign to sleep. its too laggy to play right nwo so apply the fixes and architecture and rendering system ive discussed and test it using the debian and cactually play it and test by flying towards and castle and make sure everything is ready until tomorrow take screenshots and find bugs by yourself and try playing and testing fps on my mac"
+  - needs a measurement on his M1 (agent/GA-TRIAGE-2026-12-03.md Still open). Source: GA-10
+- **R271** | 11-30 08:55:13 | - | ui | **done** | P2 | "i hate all of the menus. just keep it simple. no ui. no image. no graphics .just pixelated text buttons. But lets do A for now. how is progress going? No not do A lets do the best one. lets do the previous pixel simple one i liked the old interfaces for the menu and the inventory more."
+  - src/menukit.js / ui.js pixel menus, menu.test 14/14. Source: GA-42
+- **R272** | 11-30 08:56:32 | - | ui | **done** | P2 | "I want a simple "Loading engine..." in the interface and then no image just the ui and then you press start and then the wolrd loads. simple. intutive. powerful"
+  - "Loading engine..." then start (src/main.js, ui.js). Source: GA-41
+- **R273** | 11-30 08:57:52 | v0.53.97 | rendering | **open** | P1 | "rendering glitch when flying up what is going on withth elod"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 151; 2026-11-30/085752-441-v0.53.97-mac-chrome.webp
+- **R274** | 11-30 08:58:34 | v0.53.97 | rendering | **open** | P1 | "Why catn it touch this terrain and why isnt it loading"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 152; 2026-11-30/085834-842-v0.53.97-mac-chrome.webp
+- **R275** | 11-30 08:59:10 | v0.53.97 | art | **done** | P3 | "Looks so unatural the grass on this block teh smaler grass on the path"
+  - no blades on paths (6683785). Source: report row 153; 2026-11-30/085910-678-v0.53.97-mac-chrome.webp
+- **R276** | 11-30 08:59:48 | v0.53.97 | rendering | **open** | P1 | "Rendering bug near cutoff and difference in lighting and color between the lod and real and no grass"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 154; 2026-11-30/085948-172-v0.53.97-mac-chrome.webp
+- **R277** | 11-30 09:00:18 | v0.53.97 | rendering | **open** | P2 | "gltichy ice block lighting"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 155; 2026-11-30/090018-542-v0.53.97-mac-chrome.webp
+- **R278** | 11-30 09:00:50 | v0.53.97 | rendering | **open** | P1 | "Why doesnt trhe real thing load or collision work when the whole house is loaded..."
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 156; 2026-11-30/090050-301-v0.53.97-mac-chrome.webp
+- **R279** | 11-30 09:01:26 | v0.53.97 | rendering | **open** | P1 | "What is goin on here with the terrain?"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 157; 2026-11-30/090126-798-v0.53.97-mac-chrome.webp
+- **R280** | 11-30 09:01:45 | v0.53.97 | rendering | **open** | P2 | "These amber trees are antwar of hell when flying close ot them so much noise"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 158; 2026-11-30/090145-139-v0.53.97-mac-chrome.webp
+- **R281** | 11-30 09:02:11 | v0.53.97 | rendering | **open** | P1 | "Thats a wierd bug need sfixing"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 159; 2026-11-30/090211-981-v0.53.97-mac-chrome.webp
+- **R282** | 11-30 09:03:39 | - | ui | **done** | P2 | "simple pixelated interfaces and pixel art in the interfaces"
+  - src/menukit.js / ui.js pixel menus, menu.test 14/14. Source: GA-40
+- **R283** | 11-30 09:08:42 | v0.53.98 | rendering | **open** | P1 | "Whats up with the empty terrain and the chunks"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 160; 2026-11-30/090842-530-v0.53.98-mac-chrome.webp
+- **R284** | 11-30 09:08:59 | v0.53.98 | rendering | **open** | P1 | "So buggy..."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 161; 2026-11-30/090859-854-v0.53.98-mac-chrome.webp
+- **R285** | 11-30 09:09:58 | v0.53.98 | rendering | **open** | P2 | "And why arent we showing any lod terrain trera nd object renders"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 162; 2026-11-30/090958-837-v0.53.98-mac-chrome.webp
+- **R286** | 11-30 09:11:05 | v0.53.98 | gameplay | **open** | P1 | "Why dont lod meshes have collision and why dont they allow me to break and save the breaking and break when i load. and placing too save commands"
+  - far LOD meshes have no collision and cannot be edited. Source: report row 163; 2026-11-30/091105-055-v0.53.98-mac-chrome.webp
+- **R287** | 11-30 09:11:25 | v0.53.98 | gameplay | **open** | P1 | "Liek this is so detailed but i cant interact with it"
+  - same ask as the row before: far detail cannot be interacted with. Source: report row 164; 2026-11-30/091125-862-v0.53.98-mac-chrome.webp
+- **R288** | 11-30 09:12:12 | v0.53.98 | rendering | **open** | P2 | "I dont like the high up clouds they look unatual and dont evovle like they should and suddently they became darker in the next screenshot"
+  - high cloud look and sudden darkening; no proof. Source: report row 165; 2026-11-30/091212-100-v0.53.98-mac-chrome.webp
+- **R289** | 11-30 09:12:30 | v0.53.98 | rendering | **open** | P3 | "No transition at all to the darker state. to be fair ai like this mroe thsi color"
+  - cloud darkening has no transition. Source: report row 166; 2026-11-30/091230-559-v0.53.98-mac-chrome.webp
+- **R290** | 11-30 09:13:10 | v0.53.98 | rendering | **open** | P1 | "We dont unload any chunks behind and dont load any chins in front"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 167; 2026-11-30/091310-106-v0.53.98-mac-chrome.webp
+- **R291** | 11-30 09:13:34 | v0.53.98 | rendering | **open** | P1 | "It loads real chunks faster when i trun around and face the other way that i want it to generate in..."
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 168; 2026-11-30/091334-156-v0.53.98-mac-chrome.webp
+- **R292** | 11-30 09:15:28 | v0.53.98 | rendering | **open** | P2 | "near clip of the lod must go"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 169; 2026-11-30/091528-009-v0.53.98-mac-chrome.webp
+- **R293** | 11-30 09:55:55 | v0.53.100 | rendering | **open** | P1 | "Water is not rendered proeprly"
+  - water round 16 (2181d0c); not verified by him. Source: report row 170; 2026-11-30/095555-042-v0.53.100-mac-chrome.webp
+- **R294** | 11-30 09:56:15 | v0.53.100 | rendering | **open** | P2 | "Up clsoe water is not beautuful"
+  - water round 16 (2181d0c); not verified by him. Source: report row 171; 2026-11-30/095615-895-v0.53.100-mac-chrome.webp
+- **R295** | 11-30 09:56:57 | v0.53.100 | rendering | **open** | P3 | "Plants look kind of unatural from far away too grid like"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 172; 2026-11-30/095657-590-v0.53.100-mac-chrome.webp
+- **R296** | 11-30 09:57:35 | v0.53.100 | art | **done** | P2 | "Dont like th ecreeper look. i think the sand tetrue is ugly as fuck. it need sto be procedurally generated"
+  - creeper repainted (mobs/art/species/monsters.js df149f9), sand repainted (textures.js, c308a81). Source: report row 173; 2026-11-30/095735-774-v0.53.100-mac-chrome.webp
+- **R297** | 11-30 09:57:52 | v0.53.100 | art | **open** | P3 | "Ulgy texture"
+  - striped trunk texture; no proof. Source: report row 174; 2026-11-30/095752-875-v0.53.100-mac-chrome.webp
+- **R298** | 11-30 09:58:32 | v0.53.100 | art | **open** | P2 | "Still very ugly and aunatural we need to mkae it mroe natural and. look more natural at the top and bottm ndlook differnet and bettr and more detailed"
+  - sand/trunk textures repainted (c308a81); not verified by him. Source: report row 175; 2026-11-30/095832-886-v0.53.100-mac-chrome.webp
+- **R299** | 11-30 09:59:17 | v0.53.100 | art | **open** | P2 | "The firepalce rendering nefeds to use the foliage pxiel aparticle grass system fro the flames"
+  - campfire flames are not drawn by the pixel foliage particle system. Source: report row 176; 2026-11-30/095917-399-v0.53.100-mac-chrome.webp
+- **R300** | 11-30 10:00:54 | v0.53.100 | rendering | **unclear** | P3 | "Whats up with this?"
+  - screenshot: dark water view. Source: report row 177; 2026-11-30/100054-318-v0.53.100-mac-chrome.webp
+- **R301** | 11-30 10:01:44 | v0.53.100 | art | **open** | P3 | "Make the stars a little smaller. makes it feel more like stars. like half their size. more brigth and contrast"
+  - star points are 1-1.5 px (src/sky.js) but he asked again 12-01 (row 257). Source: report row 178; 2026-11-30/100144-577-v0.53.100-mac-chrome.webp
+- **R302** | 11-30 10:02:33 | v0.53.100 | rendering | **unclear** | P3 | "Dont like the shadow"
+  - shadow/crescent on the moon sky. Source: report row 179; 2026-11-30/100233-492-v0.53.100-mac-chrome.webp
+- **R303** | 11-30 10:02:57 | v0.53.100 | rendering | **open** | P1 | "What is this?"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 180; 2026-11-30/100257-707-v0.53.100-mac-chrome.webp
+- **R304** | 11-30 10:03:42 | v0.53.100 | rendering | **open** | P1 | "laggy and ugly"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 181; 2026-11-30/100342-229-v0.53.100-mac-chrome.webp
+- **R305** | 11-30 10:04:48 | v0.53.100 | rendering | **open** | P1 | "ufly renderigng glcith. most has to do with loading and priprtiy in the queue were not evne trying to load becuase other things hudnreds of chunks away are being forward in thequeue. for some rason."
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 182; 2026-11-30/100448-414-v0.53.100-mac-chrome.webp
+- **R306** | 11-30 10:06:25 | v0.53.100 | rendering | **open** | P1 | "what is this"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 183; 2026-11-30/100625-262-v0.53.100-mac-chrome.webp
+- **R307** | 11-30 10:07:25 | v0.53.100 | art | **open** | P2 | "Same texture and repeating"
+  - repeating texture; textures.js 2026-12-03; not verified by him. Source: report row 184; 2026-11-30/100725-192-v0.53.100-mac-chrome.webp
+- **R308** | 11-30 10:08:26 | v0.53.100 | rendering | **open** | P1 | "any bugs has to do with laodign and the priroity queue were not even spendin ga single resource loaing the current chunk were in"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 185; 2026-11-30/100826-927-v0.53.100-mac-chrome.webp
+- **R309** | 11-30 10:09:10 | v0.53.100 | rendering | **open** | P1 | "is the terrain upside down? what"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 186; 2026-11-30/100910-982-v0.53.100-mac-chrome.webp
+- **R310** | 11-30 10:09:42 | v0.53.100 | rendering | **open** | P1 | "What is this bug"
+  - rendering rounds since changed this; not verified on his M1. Source: report row 187; 2026-11-30/100942-467-v0.53.100-mac-chrome.webp
+- **R311** | 11-30 10:10:32 | v0.53.100 | art | **done** | P3 | "Door texture need sto be bettr"
+  - door repainted (src/textures.js df149f9). Source: report row 188; 2026-11-30/101032-295-v0.53.100-mac-chrome.webp
+- **R312** | 11-30 10:10:50 | v0.53.100 | art | **done** | P3 | "Lanter tetreu and look is still bad"
+  - lantern repainted (src/textures.js df149f9). Source: report row 189; 2026-11-30/101050-443-v0.53.100-mac-chrome.webp
+- **R313** | 11-30 10:15:33 | v0.53.101 | art | **done** | P3 | "What is he carrying? is that a bag behindhis bacK? thats nice. it should look more detailded and raelistic and he should hold it behind him not isndie him"
+  - pack now on the back (src/villagers/gear.js df149f9). Source: report row 190; 2026-11-30/101533-356-v0.53.101-mac-chrome.webp
+- **R314** | 11-30 10:16:31 | v0.53.101 | art | **done** | P2 | "When alone and not in a town they should make more sound. and his voice soudns like many vilalgere stacked together. dark fantasy magic."
+  - one voice per villager (src/audio/folk.js), wild ambience (src/audio/ambience.js). Source: report row 191; 2026-11-30/101631-490-v0.53.101-mac-chrome.webp
+- **R315** | 11-30 10:17:58 | - | ui | **done** | P2 | "There should be no such thing as "blessed bread" only bread with the properteis beinh blessed nad stack in the same stack. and look different depending on the properties. same item type differnet tpoprtie s and naem. same look. blessed bread should be stackable with normal bread"
+  - src/itemprops.js, itemprops.test. Source: GA-54
+- **R316** | 11-30 10:19:06 | - | ui | **done** | P2 | "Its not a compeltely different item its still bread. just differnetly made. i think we need this for lots of things. maybe even pickaxes and weapons and armos. they are just different mmaterials but the same kind of item. differnet ways of crafting them but the same kind of items still"
+  - src/itemprops.js, itemprops.test. Source: GA-53
+- **R317** | 11-30 10:20:03 | v0.53.101 | art | **open** | P2 | "Little contrast between the tree logs and the leaves"
+  - bark round 15 (world.js, ac58df7); reported again 11-30 14:23 and 12-01. Source: report row 192; 2026-11-30/102003-753-v0.53.101-mac-chrome.webp
+- **R318** | 11-30 10:23:03 | v0.53.101 | gameplay | **done** | P3 | "I want shrines and holy relics when you go to them to give you pwoer once you claim it. you get xp by exploring and learning from these holy relics and also evil deadly hell relics and sites"
+  - claimable relics and shrines (relics.test 5/5, README Claiming relics). Source: report row 193; 2026-11-30/102303-754-v0.53.101-mac-chrome.webp
+- **R319** | 11-30 10:49:05 | v0.53.102 | rendering | **unclear** | P2 | "What is this floating stuff"
+  - floating blocks. Source: report row 194; 2026-11-30/104905-142-v0.53.102-mac-chrome.webp
+- **R320** | 11-30 10:52:41 | v0.53.102 | rendering | **open** | P2 | "leavres are not lit up by the torch in my hand and the pickaxe is too weakly lit up with too little light and the troch needs a real flaem simulated"
+  - held-torch lighting of leaves and tools, real flame: not shown. Source: report row 195; 2026-11-30/105241-759-v0.53.102-mac-chrome.webp
+- **R321** | 11-30 10:53:20 | v0.53.102 | rendering | **done** | P2 | "Why does the item dropped from coblbestone look purple. should be the same shade as the stone and be lit up with my torch"
+  - dropped items keep light hue (2aef866). Source: report row 196; 2026-11-30/105320-302-v0.53.102-mac-chrome.webp
+- **R322** | 11-30 10:54:30 | v0.53.102 | rendering | **open** | P2 | "they should be lit up by my torch"
+  - should be lit by the held torch; no proof. Source: report row 197; 2026-11-30/105430-417-v0.53.102-mac-chrome.webp
+- **R323** | 11-30 10:54:54 | v0.53.102 | rendering | **open** | P3 | "My torch doesnt cast shadows"
+  - held torch casts no shadows. Source: report row 198; 2026-11-30/105454-910-v0.53.102-mac-chrome.webp
+- **R324** | 11-30 10:55:29 | v0.53.102 | rendering | **done** | P1 | "alright even iron is pink. all items are pink when dropped"
+  - dropped items keep light hue (2aef866). Source: report row 199; 2026-11-30/105529-693-v0.53.102-mac-chrome.webp
+- **R325** | 11-30 12:27:47 | v0.53.107 | art | **done** | P2 | "the grass is not saturated enough"
+  - more saturated blades (cf4e53e, textures-natural.test 4/4); not confirmed by him. Source: report row 200; 2026-11-30/122747-209-v0.53.107-mac-chrome.webp
+- **R326** | 11-30 12:27:49 | v0.53.107 | art | **done** | P2 | "the grass is not saturated enough.- both grass and foliage needs a lot more saturation"
+  - more saturated blades (cf4e53e, textures-natural.test 4/4); not confirmed by him. Source: report row 201; 2026-11-30/122749-429-v0.53.107-mac-chrome.webp
+- **R327** | 11-30 14:00:49 | - | gameplay | **done** | P3 | "start the minecraft session [...]"
+  - process order, closed N/A (agent/GA-TRIAGE-2026-12-03.md). Source: GA-7
+- **R328** | 11-30 14:18:13 | - | gameplay | **done** | P3 | "Use fable 5.2 for the fixes with chunks and lod and rendering based on my wordsandd requests and our assesments"
+  - process order, closed N/A (agent/GA-TRIAGE-2026-12-03.md). Source: GA-9
+- **R329** | 11-30 14:23:01 | v0.53.112 | art | **open** | P1 | "The log has no color and looks gray in contrast to the leaves. the log needs to fix its lighting"
+  - bark round 15 (ac58df7); logs reported grey again 12-01 (row 236). Source: report row 202; 2026-11-30/142301-770-v0.53.112-mac-chrome.webp
+- **R330** | 11-30 14:23:54 | v0.53.112 | art | **done** | P2 | "The plant block should USE the same foliage system as the plants and grass. all plants must use the same particle systme like the leaves adn grass"
+  - plants drawn by the foliage field (src/grassfield.js). Source: report row 203; 2026-11-30/142354-376-v0.53.112-mac-chrome.webp
+- **R331** | 11-30 14:27:12 | v0.53.112 | art | **done** | P3 | "moss should look better"
+  - moss repainted (src/textures.js). Source: report row 204; 2026-11-30/142712-462-v0.53.112-mac-chrome.webp
+- **R332** | 11-30 14:27:37 | v0.53.112 | art | **done** | P3 | "Its too perfect"
+  - moss/ragged edges redrawn (src/textures.js "it's too perfect", df149f9). Source: report row 205; 2026-11-30/142737-509-v0.53.112-mac-chrome.webp
+- **R333** | 11-30 14:28:12 | v0.53.112 | art | **open** | P2 | "What kind of tree looks like this? make more leaves and bigger trees and more natural"
+  - bigger trees with more leaves; forest/flora, no proof. Source: report row 206; 2026-11-30/142812-857-v0.53.112-mac-chrome.webp
+- **R334** | 11-30 14:28:38 | v0.53.112 | art | **open** | P2 | "We need more leaves in this tree thats not good the top we need to make it bigger and more leaves"
+  - more leaves on this tree top; no proof. Source: report row 207; 2026-11-30/142838-471-v0.53.112-mac-chrome.webp
+- **R335** | 11-30 14:29:34 | v0.53.112 | gameplay | **done** | P1 | "Not enough space to walk up the stairs"
+  - 3 clear above every castle stair step (structgen/castle_rooms.js, castle-rooms.test 6/6); newly generated areas. Source: report row 208; 2026-11-30/142934-560-v0.53.112-mac-chrome.webp
+- **R336** | 11-30 14:30:48 | v0.53.112 | gameplay | **done** | P1 | "cant walk up the stairs because the torch is in hte way"
+  - no lamps or posts on stairs (README architecture slices, architecture.test 5/5); newly generated areas. Source: report row 209; 2026-11-30/143048-086-v0.53.112-mac-chrome.webp
+- **R337** | 11-30 14:33:38 | v0.53.112 | rendering | **open** | P1 | "Rendering bug and see through when breaking somethng"
+  - see-through when breaking; no proof. Source: report row 210; 2026-11-30/143338-905-v0.53.112-mac-chrome.webp
+- **R338** | 11-30 14:34:34 | v0.53.112 | rendering | **open** | P2 | "The slap texture glithces when breaking bloocks around it"
+  - slab texture glitch on break; no proof. Source: report row 211; 2026-11-30/143434-661-v0.53.112-mac-chrome.webp
+- **R339** | 11-30 14:37:05 | v0.53.112 | gameplay | **open** | P2 | "There is no sound at all and its o mysterious. we need more sounds of evil and death and darkenss and dread.and fair. and in a room like this. its rare but it should teleport you somewhere. if you enter a deadly evil castel and go into a room you might end up thousand of blocks underground and have to get up somehow. this is done through an teleport enchant and magic. its very expensive and rare but possible. we need a lot of enchant mechanics. and this castel is basicly empty it need evil and monsters and ghosts horryfying ghosts and demons like a horror game."
+  - castle dread sounds, rift teleport trap, ghosts done (content/horror.js, audio/mood.js, mobs/ghost.js); many more enchant mechanics not done. Source: report row 212; 2026-11-30/143705-625-v0.53.112-mac-chrome.webp
+- **R340** | 11-30 14:39:53 | v0.53.112 | gameplay | **done** | P2 | "We need a lot of better and more detailed rooms and archtievtuer. procedural. fully generetade. within the caslte. all the vital rooms of a castle. this has lots of fake rooms with nothing"
+  - real castle rooms (src/structgen/castle_rooms.js, castle-rooms.test 6/6). Source: report row 213; 2026-11-30/143953-789-v0.53.112-mac-chrome.webp
+- **R341** | 11-30 14:41:02 | v0.53.112 | art | **open** | P3 | "I like this blood moon it sohuld be always like this i think it looks amazing"
+  - blood moon only on evil nights (src/sky.js _dread); he wants it always. Source: report row 214; 2026-11-30/144102-089-v0.53.112-mac-chrome.webp
+- **R342** | 11-30 14:41:49 | v0.53.112 | rendering | **done** | P2 | "The lod water needs to have the same water shader as the water. all materials needs one material and shader used for lod an d also normal. it should look different"
+  - one water look near and far (2181d0c, 3b43086). Source: report row 215; 2026-11-30/144149-565-v0.53.112-mac-chrome.webp
+- **R343** | 11-30 14:43:01 | v0.53.112 | ui | **done** | P2 | "book of works and all books should be able to be put in book stacks inthe invneotry"
+  - Book of Works is in the books family, goes into book stacks (src/stacking.js familyOf). Source: report row 216; 2026-11-30/144301-895-v0.53.112-mac-chrome.webp
+- **R344** | 11-30 14:43:56 | v0.53.112 | ui | **done** | P3 | "candle looks so wrong. the candle in inventory deosnt look good"
+  - candle inventory icon redrawn (src/content/building.js candleIcon, 0836e5e). Source: report row 217; 2026-11-30/144356-788-v0.53.112-mac-chrome.webp
+- **R345** | 11-30 14:44:32 | v0.53.112 | art | **done** | P2 | "Ghosts should look horryfying and with a lot more creepy sounds"
+  - ghost look and voices (src/mobs/ghost.js, src/audio/ghost.js, horror-mobs.test 9/9). Source: report row 218; 2026-11-30/144432-105-v0.53.112-mac-chrome.webp
+- **R346** | 11-30 14:45:08 | v0.53.112 | ui | **done** | P2 | "why doesnt capture also capture inventory and ui"
+  - src/uishot.js, uishot.test 7/7. Source: report row 219; 2026-11-30/144508-069-v0.53.112-mac-chrome.webp
+- **R347** | 11-30 14:46:42 | v0.53.112 | ui | **open** | P2 | "i should be able to open bookshelves and look inside like a chest and isnert and take out books. but with a nicer custom bookshelf ui for it. with the bookshelf chanign llook when it gets upgraded and i should be able to build golden bookshelves adn out of other materials then just wood. its the same item jsut differnet proerppties and looks based on the properties. differnet books and teh texture changes with the books and enchanted books must llook enchanted and the more power teh more pwoerful and special it shoudl look."
+  - shelves open and hold books (src/content/pile.js, plain chest screen); custom shelf UI, golden/other-material shelves, power looks not built. Source: report row 220; 2026-11-30/144642-888-v0.53.112-mac-chrome.webp
+- **R348** | 11-30 14:47:12 | v0.53.112 | art | **done** | P2 | "it need sto make sounds and be more horryfying"
+  - ghost voices and dread (src/audio/ghost.js). Source: report row 221; 2026-11-30/144712-864-v0.53.112-mac-chrome.webp
+- **R349** | 11-30 14:48:42 | v0.53.112 | gameplay | **open** | P2 | "Whe ndamaging bookshelves and stealing the books in a haunted place like this ghosts and the books should protect theselves especially magic ones and they are bound to this place so they should spawn monsters and try to kill you and lots of effects must show up and soudns when breaking them. the more you take and the more pwoerful the book and books in the shelfs the worse it gets"
+  - taking books from haunted shelves wakes nothing; not built. Source: report row 222; 2026-11-30/144842-578-v0.53.112-mac-chrome.webp
+- **R350** | 11-30 14:49:28 | v0.53.112 | gameplay | **open** | P2 | "The loot must be a lot more intutiive and realsitic and a lot more random and have lore and actually matter and be tied to the places and depend on the room and specifics"
+  - chest loot has lore (magic/chestlore.js) but predates this report; room-specific meaningful loot not redone. Source: report row 223; 2026-11-30/144928-288-v0.53.112-mac-chrome.webp
+- **R351** | 11-30 14:50:07 | v0.53.112 | art | **open** | P3 | "The puddle on the floor has tsome rendering issues and should look more shiny and wet"
+  - puddle rendering and wet shine; no proof. Source: report row 224; 2026-11-30/145007-806-v0.53.112-mac-chrome.webp
+- **R352** | 11-30 14:50:44 | v0.53.112 | art | **open** | P3 | "the light should look more medieval and coherent using voxel art and it need ssa chain"
+  - chain painted on the lantern tile (df149f9); medieval voxel chandelier with chain not shown. Source: report row 225; 2026-11-30/145044-642-v0.53.112-mac-chrome.webp
+- **R353** | 11-30 14:52:24 | v0.53.112 | gameplay | **done** | P2 | "Make the monsters taller then you. and look bigger. thsi is a horryfying image its very creepy. it needs to be powerful and since its hautned it should look ghostlike and have transparent parts and eyes should glow"
+  - tall nightfiend, see-through ghosts, glowing eyes (mobs/horror.js, mobs/ghost.js, horror-mobs.test 9/9). Source: report row 226; 2026-11-30/145224-828-v0.53.112-mac-chrome.webp
+- **R354** | 11-30 14:54:00 | v0.53.112 | art | **open** | P2 | "The torch needs to have flames and flicker and particles and look a lot more animted and alive and interact iwth the rain with sounds constnatly"
+  - flame light flickers (src/flicker.js) and hisses in rain (systems/cold.js); animated flames and particles not shown. Source: report row 227; 2026-11-30/145400-135-v0.53.112-mac-chrome.webp
+- **R355** | 11-30 14:54:56 | v0.53.112 | gameplay | **open** | P1 | "we need a freezing effect. fi you dont have a torch or armor and shelter when its raining like this you should get cold adn freeze"
+  - chill builds (src/systems/cold.js, 6908caa) but freeze damage is OFF (a93cac7) until biome, dimension, roofs, campfire and a warning are handled. Source: report row 228; 2026-11-30/145456-997-v0.53.112-mac-chrome.webp
+- **R356** | 11-30 14:56:05 | - | gameplay | **done** | P2 | "growing should depend on deltatime and servrer not client side performance."
+  - src/growth.js, growth.test 12/12. Source: GA-8
+- **R357** | 12-01 00:13:26 | v0.53.134 | gameplay | **done** | P1 | "These are not my things and the main things ive had in my base or chests. these are just chests ive looted. thats not something that sohuld be saved. its chests ive looted and its the trash i didnt bother ot pick up... so even worse"
+  - looted chests no longer count as yours (src/realm/estate.js, realm-home.test). Source: report row 229; 2026-12-01/001326-599-v0.53.134-mac-chrome.webp
+- **R358** | 12-01 00:14:34 | v0.53.134 | art | **open** | P2 | "Why is it so blaqcK? the foliage? and the tiny grid like grass looks so bad on the leaves. maybe just remove it or switch the grass out for leaves on the decomposed grass block"
+  - no blades on dirt (6683785); black foliage and grid grass on leaves not verified. Source: report row 230; 2026-12-01/001434-143-v0.53.134-mac-chrome.webp
+- **R359** | 12-01 00:15:53 | v0.53.134 | art | **done** | P2 | "It doesnt sound like the water source is moving at all when. i move around its stuck to my head. we need to preoprly model the soundspace of the water and mvoe it and ahve many soruces of water along the water body proeply"
+  - water emitters stay at their water cells (src/audio/ambience.js); not confirmed by ear. Source: report row 231; 2026-12-01/001553-454-v0.53.134-mac-chrome.webp
+- **R360** | 12-01 00:16:36 | v0.53.134 | rendering | **open** | P1 | "takes long for the chunk to updatge and we need a better fallback iunstead of showing the sky"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1; sky fallback 9ba10d4. Source: report row 232; 2026-12-01/001636-634-v0.53.134-mac-chrome.webp
+- **R361** | 12-01 00:18:55 | v0.53.134 | rendering | **done** | P2 | "The item drop small blocks are completly the wrong color."
+  - dropped items keep light hue (2aef866). Source: report row 233; 2026-12-01/001855-817-v0.53.134-mac-chrome.webp
+- **R362** | 12-01 00:19:27 | v0.53.134 | rendering | **open** | P2 | "Why dont the small item drop blocks use the same lighting system"
+  - dropped blocks still use their own lighting path; hue only fixed (2aef866). Source: report row 234; 2026-12-01/001927-514-v0.53.134-mac-chrome.webp
+- **R363** | 12-01 14:37:02 | v0.53.134 | rendering | **done** | P1 | "Wierd square blocks instead of mountains"
+  - no giant preview slabs (README round 14, src/lod.js). Source: report row 235; 2026-12-01/143702-092-v0.53.134-mac-chrome.webp
+- **R364** | 12-01 14:37:31 | v0.53.134 | rendering | **open** | P1 | "Too big difference in color between foreground and background should be the same no difference and logs still look gray"
+  - bark round 15 (ac58df7); foreground/background colour gap not verified. Source: report row 236; 2026-12-01/143731-690-v0.53.134-mac-chrome.webp
+- **R365** | 12-01 14:42:40 | v0.53.134 | gameplay | **done** | P2 | "as a player you should be able to parkour vault over fences by jumping and walking into them with an animation."
+  - vault over fences (src/player.js VAULT, vault.test 6/6). Source: report row 237; 2026-12-01/144240-075-v0.53.134-mac-chrome.webp
+- **R366** | 12-01 17:21:25 | v0.53.134 | art | **open** | P2 | "bad and unatural looking textrue. all textures todo with nature needs to look natural and have a procedural element. my eyes hate this"
+  - natural textures (01016d1, c308a81, cf4e53e); not verified by him. Source: report row 238; 2026-12-01/172125-803-v0.53.134-mac-chrome.webp
+- **R367** | 12-01 17:29:10 | v0.53.134 | ui | **open** | P2 | "Screenshots must include the ui and inventory and everything the player sees. the ui doesnt hold up at all to the graphics. we need to fix the icons for all of the weapons and gold and everything to look procedural and be actually aniating and moving in the inventory as the user moves and takes damage and deos things. And we need special sounds for all of the objects and items in the inventory. the inventory must be a lot more dynamic then the inventory in minecraft. The inventory when expendad should be a bag or blanket with all of the things on the ground and be dynamic with the way you can move stuff around. Still all of the same minecraft mechanics and more. it must feel a lot more alive and breathing and like an actual thing you hold. you must be able to expand your inventory using magic and backpacks and wagons and horses and same systems and villagers / the folk and evil uses use and elves. we should have elves and all kinds of mystical createres and dwarfs and within the population they should be procedural and all look different with dynamic skins and looks and hair and ears and height and strength and names. boats should be actual things that exist and that you build on water out of blocks somehow. like the create mod we should have a dynamic multi block physics engine written in rust to allow things like windmills to move and actually process and do something with the wind power. mechanics working together with the magic systems. it allows us to do so much. horses and wagons. boats. it will be difficult given the nature of our world generation and that the roads are so unreliable but as long as we make it so that the ais sense that their stuck after 10 seconds of not moving and walks out and clears a path for themselves they also dynamically build out the world roads over time. our destruction and building saving system must be so efficent. we must save every action anyone takes within our world efficently. This is something i wrote for spacegame we can use here too i think fro stuff a long time ago: Psuedocode instructions for game object types The physics queue is an concurrent queue object with a task and a time until execution. This is useful because we can specify something that will happen in the future and when the time comes it happens. This is primarily used for stuff like forces which are bound to happen. There's nothing stopping a force except for some kind of shield maybe. In that that rare case: We can simply remove the task. Concurrent queues can be accessed without worrying about the thread we're on, which is perfect for this use case. 1, Task is added to the queue. 2, Thread has just been done with its last task and is ready to do another one. 3, The thread waits then excecutes the latest task when the time is in. class PhysicsQueue concurrentQueue<Task, timeUntilExec> Connections hold all game objects together and let them exchange forces. class Connection uint32_t id position relative to the connected objects velocity Objects[] = pointer to connected objects. strength = material of connectedObject that is acted upon of force Objects will call their own collision detection when they know it's necesary. When traveling at high speeds or when close to other objects. Spacetime will give objects how many objects are close. class Object position global Connection Connections[] uint16_t type (including material and other properties that differs between objects. There are prox 65500 possible types) Every force in the world interacts with the world like a wave going outwards. The speed of this wave differs based on the material of the object. 1, The force starts by changing the velocity or the momentum connections. This is done with a AddForce function on the object which holds references to its connections. Connections are just vertecies. with this kind of setup we dont need the object to store velocity and position and thus saving space. The AddForce takes in a"
+  - long design message. Done: UI in pictures (uishot.js), block icons (ui.js:207). Open: animated living inventory, bag/blanket inventory, expandable storage, elves/dwarves and procedural looks, multi-block boats/windmills physics, wagons, AI that frees itself and builds roads, saving every action, per-item sounds. Source: report row 239; 2026-12-01/172910-254-v0.53.134-mac-chrome.webp
+- **R368** | 12-01 17:31:01 | v0.53.134 | art | **open** | P2 | "grass must look a lot more natural at first and not have this cirlce pattern when looking down at it."
+  - circle pattern looking down at grass; no proof. Source: report row 240; 2026-12-01/173101-489-v0.53.134-mac-chrome.webp
+- **R369** | 12-01 17:31:23 | v0.53.134 | art | **done** | P2 | "Iron ore must chine beautiuflly"
+  - ores shine (cf4e53e); not confirmed by him. Source: report row 241; 2026-12-01/173123-002-v0.53.134-mac-chrome.webp
+- **R370** | 12-01 17:31:45 | v0.53.134 | art | **done** | P2 | "iron ore and all other ores must shine beautifully and look so beautiful and natural"
+  - ores shine (cf4e53e); not confirmed by him. Source: report row 242; 2026-12-01/173145-359-v0.53.134-mac-chrome.webp
+- **R371** | 12-01 17:34:19 | v0.53.134 | rendering | **open** | P3 | "Research how to do cheap godrays and other fancy rendering effects that run on potato hardware and add it to make the sshene more beautiful and cienamatic without costing amssive performance"
+  - god rays and cheap cinematic effects; research item. Source: report row 243; 2026-12-01/173419-151-v0.53.134-mac-chrome.webp
+- **R372** | 12-01 17:35:33 | v0.53.134 | rendering | **open** | P1 | "Lod system once again has its flaws BEc<USAW we load too slowly all is fixed with a better work queu and scheduler and canceling old bullshit work we dont need poreply"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 244; 2026-12-01/173533-522-v0.53.134-mac-chrome.webp
+- **R373** | 12-01 17:38:19 | v0.53.134 | art | **open** | P2 | "Texture look repeating"
+  - repeating trunk texture; flora/paint.js drift; not verified. Source: report row 245; 2026-12-01/173819-108-v0.53.134-mac-chrome.webp
+- **R374** | 12-01 17:38:44 | v0.53.134 | art | **open** | P2 | "Still dont like this texture looks so bad and unatural without any vriation"
+  - flora/paint.js colour drift; not verified. Source: report row 246; 2026-12-01/173844-133-v0.53.134-mac-chrome.webp
+- **R375** | 12-01 17:38:57 | v0.53.134 | art | **open** | P2 | "Bad texture"
+  - flora/paint.js colour drift; not verified. Source: report row 247; 2026-12-01/173857-915-v0.53.134-mac-chrome.webp
+- **R376** | 12-01 17:39:38 | v0.53.134 | art | **done** | P2 | "black grass? i dont thing dirt should have any grass at all. only grass blocks."
+  - blades only on grass blocks (6683785). Source: report row 248; 2026-12-01/173938-164-v0.53.134-mac-chrome.webp
+- **R377** | 12-01 17:40:25 | v0.53.134 | art | **done** | P3 | "I dont want the one pixel snow features loke this it needs to be texturd like snow in that case i think its too noisy. maybe have 2x2 snow features instead?"
+  - 2x2 snow features (c308a81, world.js). Source: report row 249; 2026-12-01/174025-580-v0.53.134-mac-chrome.webp
+- **R378** | 12-01 17:41:10 | v0.53.134 | art | **open** | P3 | "This block needs to look cooler and be more hidden. who made this? why does it look like this. it doesnt make much sense"
+  - unidentified bright block, should look cooler and be hidden; no change found. Source: report row 250; 2026-12-01/174110-069-v0.53.134-mac-chrome.webp
+- **R379** | 12-01 17:42:05 | v0.53.134 | ui | **done** | P2 | "I dont like the "the marginds are full of small drwarings of hands it doesnt have anything new to show you today" popup no error message like popups and why only the second time? its wierd we need this to feel mysterious and cool and worth exploring for"
+  - no popup; quiet in-world lines (src/magic/objectlore.js, README Coming back to an object). Source: report row 251; 2026-12-01/174205-661-v0.53.134-mac-chrome.webp
+- **R380** | 12-01 17:43:44, 12-01 17:43:58 | v0.53.134 | gameplay | **done** | P1 | "path finding ai must be able to clear plafces like this with pathfinding much better"
+  - pathfinding clearance (systems/parity/ai/nav.js, nav-clear.test 4/4, 537abcf); not seen by him. Source: report row 252, 253; 2026-12-01/174344-429-v0.53.134-mac-chrome.webp, 2026-12-01/174358-290-v0.53.134-mac-chrome.webp
+- **R381** | 12-01 17:44:20 | v0.53.134 | gameplay | **done** | P1 | "Why did its pathfinding get stuck here for a moment"
+  - stuck-cell memory (537abcf). Source: report row 254; 2026-12-01/174420-083-v0.53.134-mac-chrome.webp
+- **R382** | 12-01 17:45:18 | v0.53.134 | gameplay | **done** | P2 | "Modies just exploring when you kill them doesnt make much sense visually. we need a better death animation system and a loot system that makes sense and the experience particles needs to look a lot more mysterious and magical and good"
+  - death styles, loot at the body, soul motes (mobs/death.js, xporbs.js, horror-mobs.test 9/9). Source: report row 255; 2026-12-01/174518-437-v0.53.134-mac-chrome.webp
+- **R383** | 12-01 17:49:35 | v0.53.134 | gameplay | **done** | P2 | "Got rwa button when killing a zombie... it should be of horrendues quality. absolute shit discusting inedible quality with evil effects and cause nausea if i eat it."
+  - rotten cursed meat with nausea (src/itemprops.js). Source: report row 256; 2026-12-01/174935-881-v0.53.134-mac-chrome.webp
+- **R384** | 12-01 17:51:54 | v0.53.134 | rendering | **open** | P2 | "Star sky also need the pixelation effect like cloud sky and stars needs to be smaller and more skiny and bright. teh star sky can look a lot better nad teh stars visually move in the grid pattern they should move smoothly across the sky in unison when the earth rotates not individually on a grid unevenly"
+  - stars still snap to a pixel grid (src/sky.js cellCentre); smoothness not shown. Source: report row 257; 2026-12-01/175154-776-v0.53.134-mac-chrome.webp
+- **R385** | 12-01 17:52:51 | v0.53.134 | gameplay | **done** | P1 | "i cant join two items in my ivnentoyr by placingthem in the crafting grid like ai can in minecraft like hte shovels and bows"
+  - repair in the grid (src/recipes.js repairResult, repair.test 4/4). Source: report row 258; 2026-12-01/175251-609-v0.53.134-mac-chrome.webp
+- **R386** | 12-01 17:55:05 | v0.53.134 | ui | **done** | P2 | "Why dont these wood types stack in the inventory? they should. they look exactly the same"
+  - look-alike woods stack (src/itemprops.js WOOD_LOOKS, stacking-looks.test 7/7). Source: report row 259; 2026-12-01/175505-594-v0.53.134-mac-chrome.webp
+- **R387** | 12-01 17:56:10 | v0.53.134 | rendering | **open** | P3 | "looks a little wierd when youre high up"
+  - look from high up. Source: report row 260; 2026-12-01/175610-982-v0.53.134-mac-chrome.webp
+- **R388** | 12-01 17:57:35 | v0.53.134 | rendering | **open** | P3 | "The cloud looks so thick when youre near it even"
+  - clouds look thick up close. Source: report row 261; 2026-12-01/175735-048-v0.53.134-mac-chrome.webp
+- **R389** | 12-01 18:00:13 | v0.53.134 | art | **open** | P2 | "rain looks unatural and needs to be more procedual genration and be pixelated."
+  - rain should be procedural and pixelated; no change tied to this found. Source: report row 262; 2026-12-01/180013-100-v0.53.134-mac-chrome.webp
+- **R390** | 12-01 18:01:47 | v0.53.134 | art | **done** | P2 | "Rain sound needs more its overpowered by wind we need ambience and feeling"
+  - rain ahead of wind in the mix (src/audio/weather.js). Source: report row 263; 2026-12-01/180147-714-v0.53.134-mac-chrome.webp
+- **R391** | 12-01 18:04:58 | v0.53.134 | rendering | **open** | P2 | "Water need sto look more wet and reflect and look pixelated pixelated everything"
+  - water round 16 (2181d0c); wet pixel look not verified by him. Source: report row 264; 2026-12-01/180458-625-v0.53.134-mac-chrome.webp
+- **R392** | 12-01 18:06:02 | v0.53.134 | art | **open** | P2 | "These textures look wierd"
+  - house textures; no proof. Source: report row 265; 2026-12-01/180602-216-v0.53.134-mac-chrome.webp
+- **R393** | 12-01 18:08:14 | v0.53.134 | gameplay | **done** | P2 | "Like who the fuck builds their house like this... its fine but there sohuldeb a balcony and fetures and farm and a more reacahble entrance like how do they evne get up... adn maybe a bigger window and more details and differnt"
+  - houses: approaches, porches, balconies, villas, stairs (structgen/houses.js, architecture.test 5/5); newly generated areas. Source: report row 266; 2026-12-01/180814-118-v0.53.134-mac-chrome.webp
+- **R394** | 12-01 18:08:57 | v0.53.134 | gameplay | **done** | P2 | "What kind of entrance is this... its so ghetto"
+  - houses: approaches, porches, balconies, villas, stairs (structgen/houses.js, architecture.test 5/5); newly generated areas. Source: report row 267; 2026-12-01/180857-003-v0.53.134-mac-chrome.webp
+- **R395** | 12-01 18:10:36 | v0.53.134 | gameplay | **done** | P2 | "What is this design... can they have proper staircase don. and there should be more villas and fetures and make mroe sense"
+  - houses: approaches, porches, balconies, villas, stairs (structgen/houses.js, architecture.test 5/5); newly generated areas. Source: report row 268; 2026-12-01/181036-076-v0.53.134-mac-chrome.webp
+- **R396** | 12-01 18:13:19 | v0.53.134 | gameplay | **done** | P3 | "wtf"
+  - same house series: furnished rooms (structgen/interior.js); newly generated areas. Source: report row 269; 2026-12-01/181319-645-v0.53.134-mac-chrome.webp
+- **R397** | 12-01 21:21:22 | v0.53.134 | gameplay | **done** | P2 | "horrible home layout. and sending bug reporsts takes too long"
+  - home layout rebuilt (architecture.test, his homestead case); report sends in the background (src/shots.js, shots.test). Source: report row 270; 2026-12-01/212122-692-v0.53.134-mac-chrome.webp
+- **R398** | 12-01 21:22:33 | v0.53.134 | gameplay | **done** | P2 | "Why does all of them have this when inside why arent they more comfortable with furniture and sit on stairs and we need more comfortable furniture and cozy blocks like in miencraft and they shoudl use it to rest and replenish health and put their stuff in chests while their home"
+  - furniture, folk sit and rest to heal (structgen/interior.js, villagers/rest.js). Source: report row 271; 2026-12-01/212233-842-v0.53.134-mac-chrome.webp
+- **R399** | 12-01 21:33:01 | v0.53.134 | gameplay | **done** | P2 | "I want some taller demon like very tall and big dark monsters which disapear during day"
+  - nightfiend, vanishes by day (mobs/horror.js, horror-mobs.test 9/9). Source: report row 272; 2026-12-01/213301-854-v0.53.134-mac-chrome.webp
+- **R400** | 12-01 21:34:19 | v0.53.134 | gameplay | **done** | P1 | "Endermans should have more variations and be more horyfying. in our version they teleport into caves. the have lots of different variations and some are a lot taller and they are not shown during day becasue they dont like light and teleport into darkness"
+  - voidling family, cave teleport, eyes in the dark (mobs/horror.js, horror-mobs.test 9/9). Source: report row 273; 2026-12-01/213419-744-v0.53.134-mac-chrome.webp
+- **R401** | 12-01 21:35:36 | v0.53.134 | gameplay | **done** | P1 | "Enderman in our game shoudl be horrifying. and more horrifying monsters. the nederman needs to teleport into caves and darkness during light and they prefer night where they just have eyses and are very tall in the darkness"
+  - voidling family, cave teleport, eyes in the dark (mobs/horror.js, horror-mobs.test 9/9). Source: report row 274; 2026-12-01/213536-637-v0.53.134-mac-chrome.webp
+- **R402** | 12-01 21:37:34 | v0.53.134 | gameplay | **done** | P2 | "more horrifying monsters dropping good loot like the now nore rare enderman dropping 2 eyes or at lest 1 eye is more difficult"
+  - rarer, taller variants with eye drops (mobs/horror.js). Source: report row 275; 2026-12-01/213734-887-v0.53.134-mac-chrome.webp
+- **R403** | 12-01 21:46:08 | v0.53.134 | art | **open** | P2 | "There needs to be more particles like smaller branches and twigs and particles everywhere rocks and stones. like in rela life. all pixelated and rendered in a simlar way to the grass"
+  - ground cover has twigs and pebbles (src/groundcover.js); more particles everywhere not shown. Source: report row 276; 2026-12-01/214608-590-v0.53.134-mac-chrome.webp
+- **R404** | 12-01 21:49:49, 12-01 21:49:49 | v0.53.134 | art | **done** | P1 | "Light must flicker"
+  - flicker strengthened (src/flicker.js round 15); not confirmed by him. Source: report row 277, 278; 2026-12-01/214949-170-v0.53.134-mac-chrome.webp, 2026-12-01/214949-397-v0.53.134-mac-chrome.webp
+- **R405** | 12-01 21:51:56 | v0.53.134 | gameplay | **done** | P1 | "found a glciht where the chunk didnt update si i could keep breaking the same copper 20 times and got a stack of copper from one ore blcok"
+  - edits persist whatever the mesh shows (src/world.js, editpersist.test 4/4). Source: report row 279; 2026-12-01/215156-887-v0.53.134-mac-chrome.webp
+- **R406** | 12-01 21:52:57 | v0.53.134 | gameplay | **open** | P1 | "Whats this randomly excevated chunk"
+  - randomly excavated chunk; no cause or fix found. Source: report row 280; 2026-12-01/215257-444-v0.53.134-mac-chrome.webp
+- **R407** | 12-01 21:53:34 | v0.53.134 | art | **done** | P1 | "Why si grass not showing up"
+  - grass rescan of half-empty columns (src/grassfield.js, ac58df7). Source: report row 281; 2026-12-01/215334-513-v0.53.134-mac-chrome.webp
+- **R408** | 12-01 21:57:10 | v0.53.134 | rendering | **open** | P1 | "... so many bgus because chiunk genration is slow"
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 282; 2026-12-01/215710-695-v0.53.134-mac-chrome.webp
+- **R409** | 12-02 03:07:19 | v0.53.134 | rendering | **open** | P1 | "Yeah..."
+  - rendering rounds since changed this; not verified on his M1. Source: report row 283; 2026-12-02/030719-279-v0.53.134-mac-chrome.webp
+- **R410** | 12-02 03:07:33, 12-02 03:07:40, 12-02 03:08:11 | v0.53.134 | rendering | **open** | P1 | "..."
+  - screenshots only: dark unlit terrain, white-out, missing terrain; rendering rounds since changed this; not verified on his M1. Source: report row 284, 285, 286; 2026-12-02/030733-709-v0.53.134-mac-chrome.webp, 2026-12-02/030740-522-v0.53.134-mac-chrome.webp, 2026-12-02/030811-092-v0.53.134-mac-chrome.webp
+- **R411** | 12-02 03:09:02 | v0.53.134 | rendering | **open** | P1 | "Why is it loading and scheduling and not canceling work OVER THERE when im over here?? were not even trying to load the current chunk im in."
+  - fix in tree: README round 14 (world.js scheduler, 2181d0c), verified on debian only, not on his M1. Source: report row 287; 2026-12-02/030902-178-v0.53.134-mac-chrome.webp
+- **R412** | 12-03 02:46:05 | - | rendering | **open** | P2 | "[...] i want to tell it to implement our lod system like they do: toni macaroni renderer chlorophyll its incredubly powerful even for realistic trees and we can do as imilar approach to have millions and millions of trees being rendered both for grass and foliage we can take lots of inspiration. [...]"
+  - other lane: forest LOD (agent/GA-TRIAGE-2026-12-03.md). Source: GA-4
+- **R413** | 12-03 09:58:19 | - | rendering | **open** | P2 | "- do this implement all of it. do all. [...]"
+  - other lane: forest LOD (agent/GA-TRIAGE-2026-12-03.md). Source: GA-3
+- **R414** | 12-03 10:09:00 | - | rendering | **open** | P1 | "[...] emberwild is a ai slop game were working on. i dont care about this code base. i care about the gameplay. and currently the gameplay is shit because of the lag. [...]"
+  - lag; FPS builder working. Source: GA-2
+- **R415** | 12-03 10:10:15 | - | rendering | **open** | P2 | "[...] what kind of demo is this? if youre doing a demo do a proepr wone. these trees are just triangles. i mean real when you zoom into them they look photo real with millions of triangle each tree realism. and millions of those trees by voxelizing htem. proeprly"
+  - other lane: forest LOD (agent/GA-TRIAGE-2026-12-03.md). Source: GA-1
+- **R416** | 12-03 10:43:32 | - | gameplay | **done** | P3 | "continue the work of the minecraft session and resume it: [...]"
+  - process order, closed N/A (agent/GA-TRIAGE-2026-12-03.md). Source: GA-5
+- **R417** | 12-03 10:43:32 | - | gameplay | **done** | P3 | "let fable 5.2 fix it jsut start a claude session so i can acccess it."
+  - process order, closed N/A (agent/GA-TRIAGE-2026-12-03.md). Source: GA-6
+- **R418** | 12-03 18:02:27 | v0.53.151 | rendering | **open** | P1 | "That odesnt look good it odesnt have the rught tetres or lighting"
+  - reported 12-03 on v0.53.151 while this ledger was built; not looked into yet. Source: report row 288; 2026-12-03/180227-397-v0.53.151-mac-chrome.webp
+- **R419** | 12-03 18:02:52 | v0.53.151 | rendering | **open** | P1 | "Grass is not rendering in the lod."
+  - reported 12-03 on v0.53.151 while this ledger was built; not looked into yet. Source: report row 289; 2026-12-03/180252-454-v0.53.151-mac-chrome.webp
+- **R420** | 12-03 18:03:33 | v0.53.151 | rendering | **open** | P1 | "So gltichy with no visible LOD when loadign and waiting."
+  - reported 12-03 on v0.53.151 while this ledger was built; not looked into yet. Source: report row 290; 2026-12-03/180333-365-v0.53.151-mac-chrome.webp
