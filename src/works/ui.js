@@ -27,7 +27,7 @@ export function stationTitle(ui, rec, fallback = '') {
   if (!rec || !(rec.S > 0)) { t.textContent = fallback || rec?.label || ''; return t; }
   const name = rec.label || rec.nm || fallback, m = rec.meter ?? rec.m ?? 0, nx = rec.next ?? rec.nx, lean = rec.lean ?? rec.l ?? 0;
   const ic = nx && TERM_ICON[nx] ? img(ui, TERM_ICON[nx][0], 14, 'opacity:0.85;margin-left:2px') : '';
-  t.innerHTML = `<span style="color:${LEAN_COL(lean)};text-shadow:0 0 6px ${LEAN_COL(lean)}88">${esc(name)}</span>${meterBar(m, LEAN_COL(lean), 70)}${ic ? `<span title="${esc(TERM_ICON[nx][1])}">+${ic}</span>` : ''}`;
+  t.innerHTML = `<span style="color:${LEAN_COL(lean)};text-shadow:0 0 6px ${LEAN_COL(lean)}88">${esc(name)}</span>${meterBar(m, LEAN_COL(lean), 70)}${ic ? `<span title="${esc(TERM_ICON[nx][1])}">+${ic}</span>` : ''}${rec.lent ? `<span class="dim" title="lent by a room near"> + ${esc(rec.lent.join(', '))}</span>` : ''}`;
   return t;
 }
 

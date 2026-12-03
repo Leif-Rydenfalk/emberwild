@@ -185,3 +185,20 @@ test('placePower: any build by how it looks and what it is made of; art adds wit
   const f0 = FG.forgeOf((a, b, c) => fw.get(a, b, c), ...K0); assert.ok(f0.tier >= 1 && f0.s.chimney >= 5, 'the chimney round the fire beside it counts: ' + JSON.stringify([f0.S, f0.s.chimney]));
   const f1 = FG.forgeOf((a, b, c) => fw.get(a, b, c), ...K0, null, { power: 0.6, polarity: 0 }); assert.ok(f1.S > f0.S, 'decoration makes the furnace stronger');
 });
+
+test('rooms power each other: a working room near lends strength, once, to a built station and never to a bare one', () => {
+  const w = ground(), g = gameWith(w);
+  const rec = (kind, S) => ({ kind, S, lean: 0, label: kind + ' room', tier: 0, meter: 0 });
+  const put = (kind, x, S, own) => W.stations.get(kind, 0, x, 64, 8, 0, () => ({ ...rec(kind, S), own }));
+  assert.equal(W.lend(g, rec('brew', 0.4), ...K0).S, 0.4, 'nothing near');
+  put('enchant', 14, 0.6);
+  const r = W.lend(g, rec('brew', 0.4), ...K0);
+  assert.ok(r.S > 0.4 && r.S <= 0.4 + 0.6 * W.LEND.most); assert.equal(r.own, 0.4); assert.deepEqual(r.lent, ['enchant room']);
+  assert.equal(W.lend(g, rec('brew', 0), ...K0).S, 0, 'bare stays classic');
+  assert.equal(W.lend(g, rec('mill', 0.4), ...K0).S, 0.4, 'a library lends a mill nothing');
+  W.stations.clear(); put('enchant', 14, 0.9, 0.2);
+  assert.equal(W.lend(g, rec('brew', 0.4), ...K0).S, W.lend(g, rec('brew', 0.4), ...K0).S);
+  assert.ok(W.lend(g, rec('brew', 0.4), ...K0).S < 0.42, 'it lends what it is on its own, not what it borrowed');
+  W.stations.clear(); put('enchant', 60, 0.9);
+  assert.equal(W.lend(g, rec('brew', 0.4), ...K0).S, 0.4, 'too far');
+});

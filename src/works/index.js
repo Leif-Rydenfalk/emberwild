@@ -8,7 +8,7 @@
 import { BLOCKS, ITEMS, BY_NAME as B } from '../blocks.js';
 import { BE_TICK, BE_TYPES, UI_SCREENS, HOOKS, SERVICES, system } from '../registry.js';
 import { hash3 } from '../noise.js';
-import { scanAround, StationCache } from './surround.js';
+import { scanAround, StationCache, tierAt, meterOf } from './surround.js';
 import { machineOf, PROFILES, KINDS, BREW, brewGrade, millRate, millResult, MILL, hallField, serviceOf, labelFor } from './machines.js';
 import { PLANS, PLAN_NAMES, KIND_OF, noteWork, pagesFor, worksOf } from './book.js';
 import { placeAt } from '../magic/polarity.js';
@@ -86,8 +86,24 @@ export function stationAt(game, kind, x, y, z, extra = null) {
       s.ring = ep?.shelves || 0; s.extraBook = Math.max(0, s.book - s.ring); s.magic = ep?.magic || 0;
     }
     const pp = safe(() => placePower(game, x, y, z)); s.deco = pp?.power || 0; s.ppol = pp?.polarity || 0;
-    return machineOf(kind, s, placeOf(game, x, y, z));
+    return lend(game, machineOf(kind, s, placeOf(game, x, y, z)), x, y, z);
   });
+}
+// Rooms power each other (Leif's approved idea 4): no blueprint, only nearness. A working room within LEND.reach blocks
+// lends part of its own strength (before any loan, so two rooms cannot pump each other) to a station that is itself
+// built up: a library or a forge to a brewery, a forge or a brewery to a library, a forge to a mill. A bare station
+// stays exactly classic. Worked out only when a station is rescanned, from the records already cached.
+export const LEND = { reach: 20, share: 0.15, most: 0.15, from: { enchant: ['forge', 'brew'], brew: ['forge', 'enchant'], mill: ['forge'] } };
+export function lend(game, rec, x, y, z) {
+  if (!rec || !(rec.S > 0) || !LEND.from[rec.kind]) return rec;
+  const dim = game.world.dim | 0, best = {};
+  for (const c of [...stations.near(dim, x, y, z, LEND.reach), ...forgeCache().c.near(dim, x, y, z, LEND.reach)]) {
+    if (!LEND.from[rec.kind].includes(c.kind)) continue;
+    const S = c.f?.own ?? c.f?.S ?? 0; if (S > (best[c.kind]?.S || 0)) best[c.kind] = { S, label: c.f.label };
+  }
+  const lent = Object.values(best); if (!lent.length) return rec;
+  const add = Math.min(LEND.most, lent.reduce((a, b) => a + LEND.share * b.S, 0)), S = +(rec.S + (1 - rec.S) * add).toFixed(4), P = PROFILES[rec.kind];
+  return { ...rec, own: rec.S, S, tier: tierAt(P, S), label: labelFor(rec.kind, S, rec.lean), meter: +meterOf(P, S).toFixed(3), lent: lent.map(l => l.label) };
 }
 const safe = f => { try { return f(); } catch { return null; } };
 const forgeRecord = f => ({ kind: 'forge', S: f.S || 0, tier: f.tier, label: f.label || PROFILES.forge.labels[0][1], lean: f.lean || 0, power: f.power || 0, parts: f.parts || {}, next: f.next, meter: f.meter || 0, s: f.s });
