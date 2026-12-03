@@ -117,3 +117,17 @@ test('loot: ale left standing turns; the brewer leaves his instructions', () => 
   assert.match(writing('brew', { lines: [] }, 0.3).join(' '), /barley/);
   assert.match(writing('vintner', { lines: [] }, 0.3).join(' '), /grapes/);
 });
+
+test('trade: the folk pay by quality and age, never less than they charge, and the wayfarer carries wine', async () => {
+  const { TRADES, offersFor } = await import('../src/trades.js');
+  const { wayfarerOffers } = await import('../src/mobs/folk.js');
+  const worth = Object.fromEntries(D.SELLS_FOR.map(([n, gn, tn]) => [n, tn / gn]));
+  assert.ok(worth.flat_ale < worth.ale && worth.young_wine < worth.red_wine && worth.red_wine < worth.aged_wine && worth.aged_wine < worth.vintage_wine);
+  for (const tiers of Object.values(D.DRINK_TRADES)) for (const o of tiers.flat()) if (!o.buy && worth[o.take]) assert.ok(o.gn / o.tn > worth[o.take], o.take + ' sold dearer than bought');
+  for (const prof of Object.keys(D.DRINK_TRADES)) assert.ok(TRADES[prof]._drinks, prof);
+  const sold = new Set();
+  for (let seed = 0; seed < 200; seed++) for (const prof of Object.keys(D.DRINK_TRADES)) for (const o of offersFor({ prof, seed, tier: 4 }, () => undefined)) if (o.take.id === B.lumen_shard && ITEMS[o.give.id].drink) sold.add(ITEMS[o.give.id].name);
+  assert.deepEqual([...sold].sort(), D.SELLS_FOR.map(r => r[0]).sort(), 'every drink can be sold somewhere');
+  let wine = 0; for (let s = 0; s < 100; s++) if (wayfarerOffers(s).some(o => /wine/.test(ITEMS[o.take.id].name))) wine++;
+  assert.ok(wine > 20, 'wine on the road: ' + wine);
+});

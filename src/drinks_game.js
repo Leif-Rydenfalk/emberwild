@@ -9,6 +9,7 @@ import { heatBelow } from './kitchen/pot.js';
 import { worldTick } from './growth.js';
 import { hash3, mulberry } from './noise.js';
 import { wrapForeignItems } from './kitchen/install.js';
+import { TRADES } from './trades.js';
 import * as D from './drinks.js';
 
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -121,6 +122,7 @@ export function installDrinks() {
   // (a ui keeps held food from being eaten at it; waterlog false: a water bucket fills it, not the block's cell)
   Object.assign(BLOCKS[B.cauldron], { onUse: cauldronUse, kitchenUse: cauldronUse, onBreak: cauldronBreak, sneakUse: true, waterlog: false, ui: 'brew_pot' });
   if (!HOOKS.loot.includes(seedWorldBarrel)) HOOKS.loot.push(seedWorldBarrel);
+  D.addDrinkTrades(TRADES);   // the folk buy drink by what it is worth, and sell some
   wrapForeignItems();   // the glass flask's own use gives way at a barrel
   if (B.mug !== undefined) shaped(['PSP', 'PPP'], { P: B.oak_planks, S: B.stick }, B.mug, 4);
 }

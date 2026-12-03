@@ -161,6 +161,7 @@ const WARES = [
   ['reed_stalk', 1, 8], ['sand', 1, 8], ['red_sand', 1, 6], ['glow_lamp', 3, 2], ['ice', 1, 6], ['packed_ice', 3, 3],
   ['cactus', 3, 4], ['pumpkin', 1, 4], ['wheat_seeds', 1, 10], ['glowcap', 1, 3], ['moss_block', 1, 4], ['gel_bead', 4, 1],
   ['clay', 1, 6], ['hanging_vines', 1, 6], ['dusk_membrane', 5, 1],
+  ['mug', 1, 4], ['red_wine', 4, 1], ['aged_wine', 10, 1], ['grapes', 1, 6],   // what the road carries (drinks)
 ];
 export function wayfarerOffers(seed) {
   const r = mulberry(seed >>> 0), pool = WARES.filter(w => B[w[0]] !== undefined), out = [];

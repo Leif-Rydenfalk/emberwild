@@ -117,3 +117,24 @@ export function seedBarrel(ctx, u, now) {
   if (kind === 'wine' && level >= 3 && u() < 0.55) return { kind, n, t0: now - Math.floor((25 + u() * 70) * DAY), tap: null };
   return { kind, n, t0: now - 100 * DAY, tap: null, sour: true };
 }
+
+// ---------------------------------------------------------------- trade (lumen shards): worth by quality and age
+// what the folk pay: [drink, how many of it, shards, uses before restock]
+export const SELLS_FOR = [['flat_ale', 6, 1, 8], ['ale', 3, 1, 12], ['young_wine', 3, 1, 12], ['red_wine', 2, 1, 12], ['aged_wine', 1, 3, 8], ['vintage_wine', 1, 8, 4], ['vinegar', 8, 1, 8]];
+// who buys what (and sells it dearer than they pay: no money from passing it back and forth), by trade and tier
+const buy = name => { const [item, gn, tn, max] = SELLS_FOR.find(r => r[0] === name); return { give: item, gn, take: 'lumen_shard', tn, max, mult: 0.05, buy: true }; };
+const sell = (cost, item, n = 1, max = 12) => ({ give: 'lumen_shard', gn: cost, take: item, tn: n, max, mult: 0.05 });
+export const DRINK_TRADES = {
+  butcher: [[buy('ale')], [buy('red_wine'), sell(1, 'ale', 1)], [buy('aged_wine')], [], []],
+  farmer: [[buy('ale')], [sell(1, 'grapes', 6), sell(1, 'mug', 4)], [buy('vinegar')], [], []],
+  fisherman: [[buy('ale'), buy('flat_ale')], [sell(1, 'mug', 4)], [buy('young_wine')], [], []],
+  cleric: [[buy('red_wine'), buy('young_wine')], [buy('aged_wine')], [sell(4, 'red_wine', 1)], [buy('vintage_wine')], []],
+  librarian: [[], [buy('red_wine')], [buy('aged_wine')], [buy('vintage_wine')], []],
+  cartographer: [[], [buy('aged_wine')], [buy('vintage_wine'), sell(12, 'aged_wine', 1, 4)], [], []],
+};
+export function addDrinkTrades(TRADES) {
+  for (const [prof, tiers] of Object.entries(DRINK_TRADES)) {
+    const T = TRADES[prof]; if (!T || T._drinks) continue; T._drinks = true;
+    tiers.forEach((offers, i) => { if (T[i]) T[i].push(...offers); });
+  }
+}
