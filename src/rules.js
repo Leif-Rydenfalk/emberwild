@@ -43,7 +43,7 @@ export function scaleMobDamage(d, diff) {
 }
 // starvation floor: easy stops at 10 hp, normal at 1, hard kills
 export const starveFloor = diff => diff === 'hard' ? 0 : diff === 'normal' ? 1 : 10;
-export const ENV_CAUSES = new Set(['fall', 'lava', 'drown', 'starve', 'explosion', 'void', 'cactus', 'burn', 'magic', 'damage', 'arrow']);
+export const ENV_CAUSES = new Set(['fall', 'lava', 'drown', 'starve', 'explosion', 'void', 'cactus', 'burn', 'magic', 'damage', 'arrow', 'freeze']);   // freeze: frost is not a mob, difficulty must not scale it past its floor
 export function modeAllows(mode, action) {
   if (mode === 'spectator') return action === 'look';
   if (mode === 'adventure') return action !== 'break' && action !== 'place';

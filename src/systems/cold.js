@@ -13,7 +13,7 @@ export const COLD_MSG = { cold: 'You are getting cold. Find a roof or a fire.', 
 export function coldStep(state, ctx) {
   const c = COLD, s = { chill: state?.chill || 0, full: state?.full || 0, warned: state?.warned || 0 };
   if (!ctx.wet || ctx.sheltered || ctx.nearFire) {
-    s.chill = Math.max(0, s.chill - c.coolPerTick); s.full = 0; if (!s.chill) s.warned = 0;
+    s.chill = Math.max(0, s.chill - c.coolPerTick); s.full = 0; s.warned = 0;   // any relief: the warnings are given again before frost may bite again
     return { state: s, hurt: false, hiss: false, warn: null };
   }
   const rate = c.gainPerTick * (1 - Math.min(0.8, (ctx.armourPieces || 0) * c.armourRelief)) * (ctx.torchHeld ? 1 - c.torchRelief : 1);

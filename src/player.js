@@ -363,12 +363,13 @@ export class Player {
     const rain = !(typeof w.dim === 'number' && w.dim !== 0) && precipAt(g, this.pos.x, this.pos.y, this.pos.z) !== 'none';
     if (!rain && !st) { frostOverlay(0); return; }
     if (rain && (tick % 10 === 0 || this.roofed_ === undefined)) this.roofed_ = shelteredAt(w, this.pos.x, this.pos.y + 1.8, this.pos.z);
-    const r = coldStep(st, { wet: rain, sheltered: rain && this.roofed_, nearFire: this.fx.level('warm') > 0 || this.fx.level('comfort') > 0, torchHeld: this.heldDef()?.name === 'torch',
+    const r = coldStep(st, { wet: rain, sheltered: rain && (this.roofed_ || !!this.headInWater), nearFire: this.fx.level('warm') > 0 || this.fx.level('comfort') > 0, torchHeld: this.heldDef()?.name === 'torch' || ITEMS[this.offhand?.[0]?.id]?.name === 'torch',
       armourPieces: this.armor.filter(Boolean).length, tick, health: this.health, peaceful: g.rules?.difficulty === 'peaceful' });
     this.cold_ = r.state.chill ? r.state : null; this.chill = r.state.chill;
     if (r.hiss && tick % 40 === 0) g.audio?.play?.('fuse');
     if (r.warn) g.ui?.toast?.(COLD_MSG[r.warn], 'lore');
-    if (r.hurt) this.hurt(1, 'freeze');
+    if (r.hurt) this.hurt(Math.min(1, this.health - COLD.floor), 'freeze');
+    if (!g.frostHook && typeof g.quitToTitle === 'function') { g.frostHook = true; const quit = g.quitToTitle; g.quitToTitle = function (...a) { frostOverlay(0); this.player.chill = 0; return quit.apply(this, a); }; }
     frostOverlay(this.chill / COLD.max);
   }
   serialize() {

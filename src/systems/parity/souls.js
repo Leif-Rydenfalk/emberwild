@@ -14,8 +14,8 @@ import { auraOf } from '../../magic/aura.js';
 export const COMFORT = { every: 20, cozyLight: 8, warmR: 4, lavaR: 7, cozy: 1.5, warm: 1.5, both: 2, homeCozy: 0.25 };
 EFFECTS.cozy ||= { glyph: 'ᚹ', color: '#e8c890', good: true, noTimer: true };
 EFFECTS.warm ||= { glyph: 'ᚲ', color: '#f0a060', good: true, noTimer: true };
-const WARMTH = /^(fire|campfire|soul_campfire|kiln_lit|blast_kiln_lit|smoke_oven_lit|.*hearth.*|.*fireplace.*|torch|lantern|.*_lantern)$/;
-const HOT = /^(fire|campfire|kiln_lit|blast_kiln_lit|smoke_oven_lit|.*hearth.*|.*fireplace.*)$/;   // real heat (a torch only lights)
+const WARMTH = /^(fire|fire_\d|pale_flame|campfire|soul_campfire|kiln_lit|blast_kiln_lit|smoke_oven_lit|.*hearth.*|.*fireplace.*|torch|lantern|.*_lantern)$/;
+const HOT = /^(fire|fire_\d|pale_flame|campfire|kiln_lit|blast_kiln_lit|smoke_oven_lit|.*hearth.*|.*fireplace.*)$/;   // real heat (a torch only lights)
 export function comfortAt(world, x, y, z) {
   const get = (a, b, c) => world.get(a, b, c), X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z);
   let warm = false, light = false;
