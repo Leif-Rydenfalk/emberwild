@@ -315,28 +315,34 @@ export function treesIn(gen, x0, z0, x1, z1, models = false) {
 // custom roots) and without touching the anchor cache, so it is cheap enough for every tree out to ~1.5 km and a far
 // tree stands where its voxel tree will. Height and reach are the pooled model's own.
 // opt.ground(x, z) -> the base y the far terrain draws there, or NaN for no tree (water, rock, road): then the column
-// is not computed at all; biome, climate, roads and settlements come from a lattice of opt.lat blocks (nearest point).
+// is not computed at all; biome, climate, roads and settlements come from a lattice of opt.lat blocks (nearest point),
+// opt.view(x, z) -> a flora view ({ biome, climate, noTrees }) there (default: the column's full flora view).
 // -> Float32Array [x, y (base), z, top (crown top above the base), reach, leaves, log, conifer]*
+const FAR_LOOK = new Map();
 export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
   if (!gen?._floraView || !gen.col) return new Float32Array(0);
   if (!LEAFY || BLOCKS.length !== tablesLen) { tables(); tablesLen = BLOCKS.length; }
   const W = world(gen.seed, 0), s = W.s, sea = gen.sea ?? SEA_DEFAULT, out = [];
   const view = (x, z) => gen._floraView(gen.col(x, z));
   const LAT = opt.lat || 16, lat = new Map(), ground = opt.ground || null;   // flora views on a LAT-block lattice
-  const latV = (i, j) => { const key = i * 65536 + j; let v = lat.get(key); if (v === undefined) { const f = gen._floraView(gen._compute(i * LAT, j * LAT)); v = { kind: effectiveKind(f.biome, f.climate), biome: f.biome, climate: f.climate, noTrees: f.noTrees, surfaceBlock: f.surfaceBlock, surfaceY: f.surfaceY, water: -1 }; lat.set(key, v); } return v; };
+  const latV = (i, j) => { const key = i * 65536 + j; let v = lat.get(key); if (v === undefined) { const f = opt.view ? opt.view(i * LAT, j * LAT) : gen._floraView(gen._compute(i * LAT, j * LAT)); v = { kind: effectiveKind(f.biome, f.climate), biome: f.biome, climate: f.climate, noTrees: f.noTrees, surfaceBlock: f.surfaceBlock, surfaceY: f.surfaceY, water: -1 }; lat.set(key, v); } return v; };
   const latKind = (i, j) => latV(i, j).kind;
   const one = (x, z, layer) => {
     const LY = LAYER[layer], salt = LY[0], MAX = LY[1], PR = LY[2], EXT = LY[3], giant = layer === 'g';
     const p = hash3(x, salt, z, s);
     if (p >= MAX) return null;
+    // the 4 lattice corners' kinds bound the density from above: the exact column is computed only for the trees that can
+    // pass (first without the noise fields: most candidates of open land stop here)
+    const lx = Math.floor(x / LAT), lz = Math.floor(z / LAT);
+    const k0 = latKind(lx, lz), k1 = latKind(lx + 1, lz), k2 = latKind(lx, lz + 1), k3 = latKind(lx + 1, lz + 1);
+    const top = (k) => { const P = profile(k); return giant ? P.giant * GMAX : P.density * MAX * 1.45; };
+    if (p >= Math.max(top(k0), top(k1), top(k2), top(k3))) return null;
     const clump = wnoise(x, z, 15, s + 9), lit = lane(x, z, s) ? 0.15 : 1;
     const densOf = (kind) => { const P = profile(kind), cov = cover(P, x, z, s); return giant ? P.giant * GMAX * (cov > 0.9 ? 1 : 0.2) * lit : P.density * MAX * (0.12 + 0.88 * cov) * (0.45 + 1.0 * clump) * lit; };
-    // the 4 lattice corners' kinds bound the density from above: the exact column is computed only for the trees that can pass
-    const lx = Math.floor(x / LAT), lz = Math.floor(z / LAT);
-    let ub = 0; for (const k of [latKind(lx, lz), latKind(lx + 1, lz), latKind(lx, lz + 1), latKind(lx + 1, lz + 1)]) ub = Math.max(ub, densOf(k));
+    let ub = densOf(k0); if (k1 !== k0) ub = Math.max(ub, densOf(k1)); if (k2 !== k0) ub = Math.max(ub, densOf(k2)); if (k3 !== k0) ub = Math.max(ub, densOf(k3));
     if (p >= ub || beaten(x, z, p, salt, s, PR)) return null;
     let smp;
-    if (ground) { const y = ground(x, z); if (!(y === y)) return null; smp = latV(Math.round(x / LAT), Math.round(z / LAT)); if (smp.noTrees) return null; smp = Object.assign({}, smp, { surfaceY: y - 1 }); }
+    if (ground) { const y = ground(x + 0.5, z + 0.5); if (!(y === y)) return null; const v = latV(Math.round(x / LAT), Math.round(z / LAT)); if (v.noTrees) return null; smp = { biome: v.biome, climate: v.climate, surfaceBlock: v.surfaceBlock, surfaceY: y - 1, water: -1 }; }
     else { smp = view(x, z); if (smp.noTrees) return null; }
     const kind = effectiveKind(smp.biome, smp.climate), P = profile(kind), cov = cover(P, x, z, s);
     if (p >= densOf(kind)) return null;
@@ -356,8 +362,17 @@ export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
     let k = kind === 'beach' ? 0.85 : kind === 'peaks' ? 0.7 : kind === 'tundra' ? 0.35 : 0;
     if (smp.surfaceY <= sea + 3 && kind !== 'swamp' && kind !== 'rainforest') k = Math.max(k, 0.45);
     if (smp.surfaceY > 200) k = Math.max(k, Math.min(1, (smp.surfaceY - 200) / 80));
-    const base = poolGet(S, age, Math.floor(hash3(x, 18, z, s) * 4), Math.round(k * 2) / 2, 0, EXT, giant, depth), inst = base.inst, fam = inst.family || '';
-    return [x + 0.5, smp.surfaceY + 1, z + 0.5, base.top ?? 8, base.reach + 0.5, inst.leaves[0] | 0, inst.log | 0, inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam) ? 1 : 0];
+    // size and look of the first shape variant (the 4 variants differ by about a block at this range: a quarter of the
+    // model builds), remembered past pool eviction
+    const wk = Math.round(k * 2) / 2, fk = `${S.key}|${age}|${wk}|${EXT}|${giant ? 1 : 0}|${depth}`;
+    let L = FAR_LOOK.get(fk);
+    if (!L) {
+      const base = poolGet(S, age, 0, wk, 0, EXT, giant, depth), inst = base.inst, fam = inst.family || '';
+      L = [base.top ?? 8, base.reach + 0.5, inst.leaves[0] | 0, inst.log | 0, inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam) ? 1 : 0];
+      if (FAR_LOOK.size > 4000) FAR_LOOK.clear();
+      FAR_LOOK.set(fk, L);
+    }
+    return [x + 0.5, smp.surfaceY + 1, z + 0.5, L[0], L[1], L[2], L[3], L[4]];
   };
   const giants = [];
   for (let z = z0 - 4; z < z1 + 4; z++) for (let x = x0 - 4; x < x1 + 4; x++) {

@@ -72,7 +72,7 @@ export function installGfx(game) {
       const pf = game.perf || {}, last = pf.last || {};
       return { marks, boot: api.boot, sinceLoad: Math.round(performance.now()), fps: Math.round(pf.fps || last.fps || 0), p50: last.p50, p95: last.p95,
         gpuP50: last.gpuP50, gpuBy: last.gpuBy, tris: last.tris ?? game.renderer?.info?.render?.triangles, calls: last.calls ?? game.renderer?.info?.render?.calls,
-        cpu: last.cpu, gen: (() => { try { const g = game.world.genStats?.(); return g && { cache: g.cache, split: g.split, gens: g.gens }; } catch { return null; } })(), workers: game.world.workers?.length, startup: { frozen: Math.round(game.tickBy?.['main.frozen'] || 0), warmup: Math.round(game.tickBy?.['main.warmup'] || 0), programs: game.renderer?.info?.programs?.length }, w: game.renderer?.domElement?.width, h: game.renderer?.domElement?.height };
+        cpu: last.cpu, gen: (() => { try { const g = game.world.genStats?.(); return g && { cache: g.cache, split: g.split, gens: g.gens }; } catch { return null; } })(), workers: game.world.workers?.length, startup: { frozen: Math.round(game.tickBy?.['main.frozen'] || 0), warmup: Math.round(game.tickBy?.['main.warmup'] || 0), programs: game.renderer?.info?.programs?.length }, w: game.renderer?.domElement?.width, h: game.renderer?.domElement?.height, farTrees: { forest: game.lod?.forest?.stats || null, sprites: game.lod?.trees?.stats || null, wk: game.lod?.wdiag || null, err: game.lod?.lastErr || null } };
     },
     mark(k) { marks[k] = Math.round(performance.now() - t0); },
   };

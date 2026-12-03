@@ -7,8 +7,9 @@
 // only the 3 faces that face the camera (top or bottom, the x side, the z side), so a tree is 18 triangles, opaque,
 // no discard and no texture (cheap on a tile-based GPU: early depth stays on). Flat face shades like the chunk's
 // blocks, lit like the LOD terrain, fogged with the LOD fog (COMMON finish), drawn in the half-resolution far pass.
-// A tree grows in from the ground over 0.25 s when its tile's trees arrive (no pop, no dither). Nearer tiles (cells
-// of 2-4) show the real models as sprites (lod/fartrees.js); coarser tiles keep the canopy layer (lodworker.js).
+// Nearer tiles (cells
+// of 2-4) show the real models as sprites (lod/fartrees.js), and these voxel trees until their sprites arrive; coarser
+// tiles keep the canopy layer (lodworker.js). A forest tile keeps its canopy layer too until its trees arrive.
 import * as THREE from '../../vendor/three.module.js';
 import { COMMON_GLSL } from './shaders.js';
 import { TONE_GLSL } from '../sky.js';
@@ -17,7 +18,7 @@ import { FOREST_STRIDE } from './forestgen.js';
 const MAX = 200000;   // instances (36 B each: 7.2 MB)
 export const FOREST_VERT = `
 attribute vec4 fa;                          // x, base y, z, height (blocks)
-attribute vec4 fb;                          // reach (negative: conifer), leaves rgb, log rgb (packed 8:8:8), arrival time (lodTime s)
+attribute vec4 fb;                          // reach (negative: conifer), leaves rgb, log rgb (packed 8:8:8), spare
 attribute vec4 vp;                          // the base tree: face (0 top / bottom, 1 x side, 2 z side), u, v, box (0 trunk, 1 lower crown, 2 top)
 varying vec3 vAlb; varying vec3 vN;
 ${COMMON_GLSL}
@@ -25,13 +26,12 @@ vec3 unpackRGB(float p) { float r = floor(p / 65536.0), g = floor((p - r * 65536
 float h1(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
   vec3 b = fa.xyz; float H = max(fa.w, 3.0), R = max(abs(fb.x), 1.0); bool con = fb.x < 0.0;
-  float grow = clamp((lodTime - fb.w) / 0.25, 0.0, 1.0);
   int face = int(vp.x + 0.5), box = int(vp.w + 0.5);
   float y0, y1, hw;
   if (box == 0) { y0 = -2.0; y1 = H * (con ? 0.25 : 0.45); hw = max(0.5, R * 0.09); }
   else if (box == 1) { y0 = H * (con ? 0.18 : 0.38); y1 = H * (con ? 0.62 : 0.84); hw = R * (con ? 0.85 : 0.88); }
   else { y0 = H * (con ? 0.6 : 0.8); y1 = H; hw = R * (con ? 0.42 : 0.58); }
-  hw = max(hw, 0.5) * grow; y0 *= grow; y1 *= grow;
+  hw = max(hw, 0.5);
   vec2 s = sign(cameraPosition.xz - b.xz + vec2(1e-3));
   bool above = cameraPosition.y > b.y + y1;
   vec3 p; float u = vp.y * 2.0 - 1.0, v = vp.z;
@@ -41,7 +41,7 @@ void main() {
   float tone = 0.88 + 0.24 * h1(b.xz);                                // tree-to-tree tone, like the leaves' per-tree tint
   vec3 c = box == 0 ? unpackRGB(fb.z) : unpackRGB(fb.y) * tone * (box == 1 ? 0.86 : 1.0);   // the lower crown in its own shade
   vAlb = pow(c, vec3(2.2)) * 0.75;
-  bool hide = maskAt(b.xz) > 0.999 || surfAt(b.xz) > 0.999 || grow <= 0.0;
+  bool hide = maskAt(b.xz) > 0.999 || surfAt(b.xz) > 0.999;
   finish(p, hide, 0.0);
   vEmi = 0.0;
 }`;
@@ -95,7 +95,14 @@ export class FarForest {
   // a far tile's trees arrived (lodworker.js runForest): kept on the tile record, drawn from the next fill
   receive(m, t) {
     if (!this.on || !t) return;
-    t.forest = m.inst; t.forestT = t.borrowed ? -1e6 : this.lod.uniforms.lodTime.value; this.dirty = true;   // trees it borrowed already stand: no regrow
+    t.forest = m.inst; t.forestT = -1e6; this.dirty = true;   // the trees replace the canopy layer in the same frame (no gap, no regrow)
+    // take the canopy layer off the tile's heights (the worker baked it in so the forest never went missing before now)
+    const L = m.lift, lod = this.lod;
+    if (L && t.ready && !t.preview && t.layer >= 0 && t.layer !== lod.PH) {
+      const D = lod.hmap.image.data, o = t.layer * L.length * 4;
+      for (let k = 0; k < L.length; k++) if (L[k] > 0) D[o + k * 4] -= L[k];
+      lod.hmap.addLayerUpdate(t.layer); lod.hmap.needsUpdate = true;
+    }
   }
   // the instance buffer from the shown tiles (lod.js update, when the picked set changes or trees arrive). A shown
   // tile whose trees are not in yet borrows the trees inside it from a coarser or finer tile that has them (the same
@@ -119,14 +126,14 @@ export class FarForest {
       if (!t.ready || t.ph) continue;
       const S = t.size, x1 = t.x + S, z1 = t.z + S;
       if (t.forest) { put(t.forest, t.forestT, t.x, t.z, x1, z1); nt++; continue; }
-      const cell = S / 64; if (cell <= 4 || cell > 16) continue;
-      // a coarser tile that has them (zooming in), else the 4 finer ones (zooming out)
+      const cell = S / 64; if (cell > 16 || (cell <= 4 && t.trees)) continue;   // cells of 2-4 with their sprite trees in: those draw them
+      // a coarser tile that has them (zooming in; also near tiles until their sprite trees arrive), else the 4 finer ones (zooming out)
       let done = false;
       for (let P = S * 2; P <= S * 8 && !done; P *= 2) {
         const p = tiles.get(key(Math.floor(t.x / P) * P, Math.floor(t.z / P) * P, P));
         if (p?.forest) { put(p.forest, -1e6, t.x, t.z, x1, z1); done = true; borrowed++; t.borrowed = true; }
       }
-      if (!done) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, -1e6, c.x, c.z, c.x + h, c.z + h); borrowed++; t.borrowed = true; } } }
+      if (!done && cell > 4) { const h = S / 2; for (const [a, b] of [[0, 0], [h, 0], [0, h], [h, h]]) { const c = tiles.get(key(t.x + a, t.z + b, h)); if (c?.forest) { put(c.forest, -1e6, c.x, c.z, c.x + h, c.z + h); borrowed++; t.borrowed = true; } } }
     }
     g.instanceCount = n; this.mesh.visible = n > 0;
     for (const k of ['fa', 'fb']) { const at = g.attributes[k]; at.clearUpdateRanges(); at.addUpdateRange(0, n * 4); at.needsUpdate = true; }

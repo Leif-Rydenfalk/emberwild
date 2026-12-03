@@ -135,7 +135,7 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
   const roads = gen ? roadMask(gen, x0, z0, size, s, G, off) : null;
   if (roads) yield;
   // colour: slope -> rock and a little darker, high + flat -> snow
-  const data = new Float32Array(G * G * 4), liftK = s > Math.max(TREE_CELL, FOREST_CELL) ? 1 : 0;   // tiles with tree sprites (lod/fartrees.js) draw no canopy layer: the real trees stand there instead   // the forest as one canopy layer at every cell size (Leif 2026-11-29: "the huge LOD trees need to stop": no tree boxes; pixel-art impostors of the real trees come next)
+  const data = new Float32Array(G * G * 4), liftK = s > TREE_CELL ? 1 : 0, lifts = FOREST_CELL && s > TREE_CELL && s <= FOREST_CELL ? new Float32Array(G * G) : null;   // forest tiles keep their canopy lift apart: the main thread takes it off when the tile's trees arrive (lod/farforest.js)   // tiles with tree sprites (lod/fartrees.js) draw no canopy layer: the real trees stand there instead   // the forest as one canopy layer at every cell size (Leif 2026-11-29: "the huge LOD trees need to stop": no tree boxes; pixel-art impostors of the real trees come next)
   let minY = 1e9, maxY = -1e9;
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const k = j * G + i, h = hh[k];
@@ -163,14 +163,14 @@ export function* sampleSteps(sample, x0, z0, size, box, gen = null) {
         if (lf > 0.5 && cov[k] > 0.2) { const tx = hash(wx >> 4, wz >> 4) - 0.5, m = 1 + tx * 0.28 * Math.min(1, cov[k] * 1.5); r *= m; g *= m; b *= m; lf *= 1 + tx * 0.5; }
       }
     }
-    data[k * 4] = h + lf; data[k * 4 + 1] = ww[k];
+    data[k * 4] = h + lf; data[k * 4 + 1] = ww[k]; if (lifts) lifts[k] = lf;
     data[k * 4 + 2] = c8(r * dark) * 65536 + c8(g * dark) * 256 + c8(b * dark);
     data[k * 4 + 3] = icy[k] + 2 * glw[k];   // flags: bit 0 ice, the rest the surface's light level (emissive ground)
     const top = Math.max(h + lf, ww[k]);
     if (h < minY) minY = h; if (top > maxY) maxY = top;
     if (i === G - 1) yield;
   }
-  return { data, minY, maxY, ms: performance.now() - t0 };
+  return { data, minY, maxY, ms: performance.now() - t0, lifts };
 }
 
 // Preview tile: exact samples at every PV-th texel (plus the last), the texels between filled bilinearly in
@@ -309,28 +309,35 @@ if (IS_WORKER) {
   let treeJobs = [], curTree = null;
   const postTrees = (job) => { if (job.size / N <= TREE_CELL && gen?.flora?.treesIn) treeJobs.push(job); };
   // a far tile's trees (cells of 8 and 16 blocks: ~770 to ~1540 blocks) as voxel instances on the tile's own ground
-  // (lod/forestgen.js), 128 x 128 blocks a turn; the tile's heights are copied before its data goes to the main thread
-  const postForest = (job, d) => {
+  // (lod/forestgen.js), ~40 ms a turn; the tile's heights are copied before its data goes to the main thread
+  const postForest = (job, d, lf) => {
     const s = job.size / N;
-    if (!FOREST_CELL || job.dim !== 0 || s <= TREE_CELL || s > FOREST_CELL || !gen?.flora?.treesFar) return;
-    treeJobs.push({ forest: true, key: job.key, epoch: job.epoch, x: job.x, z: job.z, size: job.size, ground: tileGround(d.slice(), T, job.x, job.z, s, job.box, SNOW), lat: Math.max(16, s * 2) });
+    if (!FOREST_CELL || job.dim !== 0 || s <= TREE_CELL || s > FOREST_CELL || !gen?.flora?.treesFar || !lf) return;
+    const g = new Float32Array(T * T * 2);   // the bare ground (height without the canopy lift, water)
+    for (let k = 0; k < T * T; k++) { g[k * 2] = d[k * 4] - lf[k]; g[k * 2 + 1] = d[k * 4 + 1]; }
+    let any = false; for (let k = 0; k < lf.length && !any; k++) any = lf[k] > 0;
+    forestJobs.push({ forest: true, key: job.key, epoch: job.epoch, x: job.x, z: job.z, size: job.size, ground: tileGround(g, T, job.x, job.z, s, job.box, 2), lat: Math.max(16, s * 2), lift: any ? lf : null });
   };
+  let forestJobs = [], curForest = null, forestTurns = 0, forestDone = 0, forestErr = '';
   const runForest = async () => {
-    const c = curTree, j = c.job, B = 128, n = Math.ceil(j.size / B);
-    if (j.epoch !== epoch) { curTree = null; return true; }
-    const bx = c.i % n, bz = Math.floor(c.i / n);
-    beat('forest ' + j.key + ' ' + c.i);
-    try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.lat); if (r) c.inst.push(r); } catch { /* a block that fails shows no trees */ }
-    if (++c.i < n * n) return true;
-    curTree = null;
+    if (!curForest) { const job = forestJobs.shift(); if (!job) return false; curForest = { job, i: 0, inst: [] }; }
+    const c = curForest, j = c.job, B = 64, n = Math.ceil(j.size / B), t0 = performance.now();
+    if (j.epoch !== epoch) { curForest = null; return true; }
+    beat('forest ' + j.key + ' ' + c.i); forestTurns++;
+    while (c.i < n * n && performance.now() - t0 < 40) {   // 64 x 64 blocks for ~40 ms a turn
+      const bx = c.i % n, bz = Math.floor(c.i / n);
+      try { const r = forestBlock(gen, j.x + bx * B, j.z + bz * B, B, j.ground, j.lat); if (r) c.inst.push(r); } catch (err) { forestErr = String(err && err.message || err).slice(0, 160); }   // a block that fails shows no trees
+      c.i++;
+    }
+    if (c.i < n * n) return true;
+    curForest = null;
     const len = c.inst.reduce((a, b) => a + b.length, 0);
     const inst = new Float32Array(len); let o = 0; for (const a of c.inst) { inst.set(a, o); o += a.length; }
-    post({ t: 'forest', key: j.key, epoch: j.epoch, inst }, [inst.buffer]);
+    post({ t: 'forest', key: j.key, epoch: j.epoch, inst, lift: j.lift }, [inst.buffer]); forestDone++;   // lift: the canopy layer the trees replace
     return true;
   };
   const runTrees = async () => {
     if (!curTree) { const job = treeJobs.shift(); if (!job) return false; curTree = { job, i: 0, inst: [], sprites: [] }; }
-    if (curTree.job.forest) return runForest();
     const c = curTree, j = c.job, B = 64, n = Math.ceil(j.size / B);
     if (j.epoch !== epoch) { curTree = null; return true; }
     const bx = c.i % n, bz = Math.floor(c.i / n);
@@ -567,7 +574,7 @@ if (IS_WORKER) {
     if (job.epoch !== epoch) { drop(job); return true; }
     if (hit && hit.d && hit.d.length === T * T * 4) {
       drop(job);
-      postForest(job, hit.d);
+      postForest(job, hit.d, hit.lf);
       post({ t: 'tile', key: job.key, epoch: job.epoch, data: hit.d, minY: hit.minY, maxY: hit.maxY, ms: 0, cached: true }, [hit.d.buffer]);
     } else if (job.pv) {
       job.pv = false;
@@ -579,8 +586,8 @@ if (IS_WORKER) {
       try {
         beat('tile ' + job.key + ' ' + job.size);
         const t = sampleTile(sampler(gen, job.dim), job.x, job.z, job.size, job.box, null);   // roads come with the structure job (route planning is slow)
-        if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY });
-        postForest(job, t.data);
+        if (ck) cachePut('tiles', ck, { d: t.data.slice(), minY: t.minY, maxY: t.maxY, lf: t.lifts });
+        postForest(job, t.data, t.lifts); t.lifts = undefined;
         post({ t: 'tile', key: job.key, epoch: job.epoch, ...t }, [t.data.buffer]);
       } catch (err) { post({ t: 'fail', key: job.key, epoch: job.epoch, err: String(err && err.stack || err).slice(0, 300) }); }   // never stall the queue
     }
@@ -593,8 +600,8 @@ if (IS_WORKER) {
   // the player moves, so the ring and the castles never came. Now previews (milliseconds each: the whole horizon) go
   // first, everything else takes fair turns: the surface ring (the near view) the most, exact tiles next, then the
   // far sites, the plan's structures. While chunk streaming is busy the block-heavy far sites get fewer turns, never none.
-  const ROT_CALM = [runSurf, runExact, runSurf, runSite, runExact, runSurf, runStruct, runExact, runTrees];
-  const ROT_BUSY = [runSurf, runExact, runSurf, runExact, runStruct, runSurf, runExact, runSite, runTrees];
+  const ROT_CALM = [runSurf, runExact, runForest, runSurf, runSite, runForest, runExact, runSurf, runStruct, runExact, runForest, runTrees];
+  const ROT_BUSY = [runSurf, runExact, runForest, runSurf, runExact, runForest, runStruct, runSurf, runExact, runSite, runTrees];
   // pause.near (lod.js, round 14): the ground round the player is missing; only terrain tiles run, the ring, the sites, the
   // structures and the tree sprites wait (at most ~10 s), so the chunk workers have the cores
   const ROT_NEAR = [runExact];
@@ -631,7 +638,7 @@ if (IS_WORKER) {
   let steps = 0, stepAt = 0, phase = '', msgs = 0, lastMsg = '', airN = 0, airMs = 0, diagI = -1, beatT = 0, work = '';   // diag: steps run, when the last began, what it awaits; messages
   const diagOf = () => { const cs = curSurf; return { busy, gen: !!gen, pause: (pause.all ? 'A' : '') + (pause.struct ? 'S' : '') + (pause.near ? 'N' : '') + (pause.hold ? 'H' : ''), q: queue.length, qpv: queue.filter(j => j.pv).length, cur: !!cur,
     surf: surfJobs.length, cs: cs ? cs.job.key + '/' + (cs.gen ? 'gen' : cs.it ? 'mesh' : cs.lit ? 'lit' : cs.todo ? 'shell' + cs.todo.length : '?') + '/' + Math.round(performance.now() - cs.t0) : null,
-    site: !!curSite, trees: treeJobs.length, steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, mhit: meshHits, at: Math.round(performance.now()) }; };
+    site: !!curSite, trees: treeJobs.length, forest: [forestJobs.length + (curForest ? 1 : 0), forestTurns, forestDone, forestErr], steps, ph: phase, work, since: Math.round(performance.now() - stepAt), msgs, airN, airMs: Math.round(airMs), db: db ? 1 : dbTried ? (cacheOn ? 'pending' : 'off') : 0, mem: surfMem.size, mhit: meshHits, at: Math.round(performance.now()) }; };
   // before a long synchronous piece of work: tell the main thread what it is (at most twice a second), so a worker stuck
   // in one shows in lod.wk with the job it is stuck in
   const beat = (w) => { work = w; const t = performance.now(); if (diagI >= 0 && t - beatT > 500) { beatT = t; post({ t: 'diag', epoch, i: diagI, d: diagOf() }); } };
@@ -646,14 +653,14 @@ if (IS_WORKER) {
     const rot = pause.near ? ROT_NEAR : pause.struct ? ROT_BUSY : ROT_CALM;
     for (let n = 0; n < rot.length; n++) {
       const run = rot[turn++ % rot.length];
-      phase = run === runSurf ? 'surf' : run === runExact ? 'exact' : run === runSite ? 'site' : run === runStruct ? 'struct' : 'trees'; beat(phase);
+      phase = run === runSurf ? 'surf' : run === runExact ? 'exact' : run === runSite ? 'site' : run === runStruct ? 'struct' : run === runForest ? 'forest' : 'trees'; beat(phase);
       try { did = await run(); } catch { did = false; }
       if (did) return next();
     }
     busy = false;
   };
   const sitesLeft = () => !!curSite || (!!siteWant && (!siteCands || siteCands.w !== siteWant || !!nextSite()));
-  const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0 || !!curTree || treeJobs.length > 0;   // tree jobs too: they waited for unrelated work to keep the worker stepping
+  const bgLeft = () => queue.length || cur || sitesLeft() || !!curSurf || surfJobs.length > 0 || !!curTree || treeJobs.length > 0 || !!curForest || forestJobs.length > 0;   // tree jobs too: they waited for unrelated work to keep the worker stepping
   // the next step without setTimeout's 4 ms clamp on nested timers (~12 % of every 30 ms slice); messages from the main
   // thread still interleave (the channel's message is a task like theirs)
   const chan = typeof MessageChannel !== 'undefined' ? new MessageChannel() : null;
@@ -667,8 +674,8 @@ if (IS_WORKER) {
       cur = null;
       setupBlocks(m.extraBlocks, m.texNames, !!m.lv); setWaterSides(!!m.wsides); ringWater = !!m.ringWater;                         // block ids and atlas tiles as the main thread has them
       if (m.seed !== seed || m.imported !== undefined) { seed = m.seed; gen = new WG.WorldGen(seed); if (m.imported) gen.setImported?.(importSource(m.imported)); }   // far terrain over and round an imported world
-      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
-      pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '');   // forest tiles bake no canopy layer
+      epoch = m.epoch; treeSent.clear(); treeJobs = []; curTree = null; forestJobs = []; curForest = null; queue = []; sent = new Map(); curSite = null; siteCands = null; siteWant = null; surfJobs = []; curSurf = null; siteMem.clear(); surfMem.clear(); rleMem.clear(); litMem.clear();
+      pre = m.imported || m.seed == null ? null : String(m.seed) + '|' + (WG.GEN_VERSION ?? 0) + '|' + CACHE_V + '|' + (FOREST_CELL ? 'f' + FOREST_CELL + '|' : '');   // forest tiles keep their canopy lift (lf) with them
       { const t = JSON.stringify([m.texNames || null, (m.extraBlocks || []).map(b => [b.id, b.name]), !!m.lv, !!m.wsides, !!m.ringWater]); let h = 2166136261; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619); meshTag = (h >>> 0).toString(36) + t.length.toString(36); }
     }
     else if (m.t === 'horizon') {   // the ground's horizon round an eye from the generator's exact heights (src/lod/horizon.js)

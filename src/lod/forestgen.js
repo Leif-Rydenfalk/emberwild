@@ -5,9 +5,9 @@
 // (flora/place.js treesFar: the same candidate hash, Poisson disc, density, cover, species, age and pooled model size
 // as the chunk's own tree), so a far tree stands where its voxel tree will and has its height and reach. No per-tree
 // objects: a tile's trees are one flat Float32Array, drawn as instances of one small voxel tree.
-// The base stands on the ground the far terrain draws (the tile's own heights, bilinear), never on water, rock faces
-// or above the tree line (same rules as the tile's colours, lodworker.js).
+// The base stands on the ground the far terrain draws (the tile's own heights, bilinear), never on water or a cliff.
 // -> Float32Array [x, y (base), z, top (height), reach (negative: conifer), leaves rgb (packed 8:8:8), log rgb]*
+import { BIOMES } from '../worldgen.js';
 export const FOREST_STRIDE = 7;
 let COL = null;
 export function setForestColours(c) { COL = c; }
@@ -16,33 +16,37 @@ const pack = (id, o) => {
   const c = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
   return c(COL[id * 6 + o]) * 65536 + c(COL[id * 6 + o + 1]) * 256 + c(COL[id * 6 + o + 2]);
 };
-const hash = (x, z) => { let k = (x * 374761393 + z * 668265263) | 0; k = Math.imul(k ^ (k >>> 13), 1274126177); return ((k ^ (k >>> 16)) >>> 0) / 4294967296; };
 
 // the ground of a tile's texel grid d (T x T texels x 4: height, water, colour, flags; texel ti is cell ti - 1), cell
-// size s, box: cell centres (stepped tiles) else corners. snow: the snow line (trees stop 20-50 below it)
-export function tileGround(d, T, x0, z0, s, box, snow) {
+// size s, box: cell centres (stepped tiles) else corners: bilinear over the dry texels round (x, z); NaN where the
+// nearest texel is water or the ground is a cliff. No tree line: the flora decides where trees grow, as up close.
+export function tileGround(d, T, x0, z0, s, box, W = 4) {   // W: floats per texel (height, water first)
   const off = box ? 0.5 : 0;
   return (x, z) => {
     const fi = (x - x0) / s + 1 - off, fj = (z - z0) / s + 1 - off;
     const i = Math.floor(fi), j = Math.floor(fj);
     if (i < 0 || j < 0 || i >= T - 1 || j >= T - 1) return NaN;
-    const a = fi - i, b = fj - j, k = j * T + i;
-    const k1 = k + 1, k2 = k + T, k3 = k + T + 1;
-    if (d[k * 4 + 1] >= 0 || d[k1 * 4 + 1] >= 0 || d[k2 * 4 + 1] >= 0 || d[k3 * 4 + 1] >= 0) return NaN;   // water
-    const h0 = d[k * 4], h1 = d[k1 * 4], h2 = d[k2 * 4], h3 = d[k3 * 4];
-    if (Math.max(Math.abs(h1 - h0), Math.abs(h2 - h0), Math.abs(h3 - h2), Math.abs(h3 - h1)) > s * 1.1) return NaN;   // a rock face (lodworker.js rock: slope over ~0.9)
-    const y = (h0 * (1 - a) + h1 * a) * (1 - b) + (h2 * (1 - a) + h3 * a) * b;
-    const line = Math.max(0, Math.min(1, (snow - 20 - y) / 30));
-    if (line < 1 && hash(x | 0, z | 0) >= line) return NaN;   // forests thin out and stop below the snow line
-    return y;
+    const a = fi - i, b = fj - j, k = j * T + i, kn = k + (a >= 0.5 ? 1 : 0) + (b >= 0.5 ? T : 0);
+    if (d[kn * W + 1] >= 0) return NaN;   // water
+    const hn = d[kn * W], H = (q) => d[q * W + 1] >= 0 ? hn : d[q * W];
+    const h0 = H(k), h1 = H(k + 1), h2 = H(k + T), h3 = H(k + T + 1);
+    if (Math.max(Math.abs(h1 - h0), Math.abs(h2 - h0), Math.abs(h3 - h2), Math.abs(h3 - h1)) > s * 2.5) return NaN;   // a cliff (the real trees grow on steep forest slopes: only faces past ~68 degrees stay bare)
+    return (h0 * (1 - a) + h1 * a) * (1 - b) + (h2 * (1 - a) + h3 * a) * b;
   };
 }
 
+// the flora view of a lattice point from the terrain column alone (worldgen _floraView without the road plan, the
+// compositions and the castle glacis: those plan whole regions on first touch, seconds of worker time far away)
+const liteView = (gen) => (x, z) => {
+  const c = gen._compute(x, z), bd = BIOMES[c.biome] || {};
+  const magic = bd.magic ? Math.max(0.9, c.magic || 0) : Math.min(c.magic || 0, 0.5);
+  return { biome: bd.magic ? 'magical_forest' : bd.name, climate: { temp: c.T, humid: c.Hm, magic, sub: c.sub, blight: c.blight || 0, war: c.war }, noTrees: !!(c.road || c.settle > 0.05 || c.imp > 0.25), surfaceY: c.h };
+};
 // the trees of [x0, x0 + B) x [z0, z0 + B) on a tile's ground
 export function forestBlock(gen, x0, z0, B, ground, lat) {
   const f = gen?.flora?.treesFar;
   if (typeof f !== 'function') return null;
-  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat });
+  const t = f(gen, x0, z0, x0 + B, z0 + B, { ground, lat, view: typeof gen._compute === 'function' ? liteView(gen) : null });
   const n = t.length / 8; if (!n) return null;
   const out = new Float32Array(n * FOREST_STRIDE);
   for (let i = 0; i < n; i++) {

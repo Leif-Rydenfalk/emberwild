@@ -619,7 +619,7 @@ export class Lod {
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
       if (m.t === 'surfgen') { this.surf.receive(m); continue; }         // a pre-generated surface shell (cached in the worker)
       const t = this.tiles.get(m.key);
-      if (m.t === 'trees') { this.trees?.receive(m, t); continue; }
+      if (m.t === 'trees') { this.trees?.receive(m, t); if (this.forest) this.forest.dirty = true; continue; }   // (the far forest stops lending this tile its voxel trees)
       if (m.t === 'forest') { this.forest?.receive(m, t); continue; }   // a far tile's trees as voxel instances (lod/farforest.js)   // a near tile's trees as sprite instances (lod/fartrees.js)
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
