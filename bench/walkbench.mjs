@@ -25,7 +25,7 @@ const WK = +arg('workers', CLASS === 'm1' ? 4 : 0); const TILE = arg('tile', '')
 const BOOT = `const { parentPort, workerData } = require('node:worker_threads');
 globalThis.onmessage = null; globalThis.postMessage = (m, t) => parentPort.postMessage(m, t);
 import(workerData.url).then(() => parentPort.on('message', (d) => globalThis.onmessage && globalThis.onmessage({ data: d })));`;
-let msgMs = 0, msgMax = 0, gens = 0, secs = 0;
+let msgMs = 0, msgMax = 0, gens = 0, secs = 0, upMs = 0, pumpMs = 0, splitN = 0;   // world.update / world.pump ms over the walk (FPS builder)
 globalThis.Worker = class {
   constructor(url) {
     this.w = new WT(BOOT, { eval: true, workerData: { url: String(url) } });
@@ -51,7 +51,8 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   const frame = () => {
     const p = game.player.pos; msgMs = 0; const t0 = performance.now();
     game.camera.position.copy(p); game.camera.rotation.set(0, game.player.yaw, 0, 'YXZ'); game.camera.updateMatrixWorld(); game.camera.matrixWorldInverse.copy(game.camera.matrixWorld).invert();
-    world.update(p.x, p.z, p.y); world.pump(game.player.frozen ? 12 : 4);
+    world.update(p.x, p.z, p.y); const t1 = performance.now(); world.pump(game.player.frozen ? 12 : 4);
+    if (!game.player.frozen) { upMs += t1 - t0; pumpMs += performance.now() - t1; splitN++; }
     const ms = performance.now() - t0 + msgMs; maxIn = Math.max(maxIn, world.stats.inflight);
     return ms;
   };
@@ -100,17 +101,21 @@ export async function bench({ cls = CLASS, seconds = SECS, rd = RD } = {}) {
   game.player.yaw += Math.PI;
   const fillS = await fillTime();
   const d0 = Date.now(); while (Date.now() - d0 < 30000 && world.stats.inflight) { frame(); await sleep(16); }
+  // steady world.update: the settled ring, 400 calls in a row standing still (no messages handled between): the per-frame
+  // scan of every column (the fastest of 12 runs of 50, ms a call: the machine's load only adds)
+  const upRuns = []; { const p = game.player.pos; for (let r = 0; r < 12; r++) { const t = performance.now(); for (let i = 0; i < 50; i++) world.update(p.x, p.z, p.y); upRuns.push((performance.now() - t) / 50); } }
+  const steadyUp = +Math.min(...upRuns).toFixed(3);
   let pinBytes = 0; for (const m of world.pinned.values()) pinBytes += typeof m === 'number' ? 8 : (m.d?.byteLength || 0) + (m.pal?.byteLength || 0);
   const s = [...frames].sort((a, b) => a - b), q = (f) => +s[Math.min(s.length - 1, Math.floor(s.length * f))].toFixed(2);
   const out = { class: cls, workers: world.workers.length, rd, seconds, bootS, frames: frames.length, p50: q(0.5), p95: q(0.95), p99: q(0.99), max: q(1),
     speed: SPEED, aheadColsP10: [...aheadCols].sort((a, b) => a - b)[Math.floor(aheadCols.length * 0.1)] ?? null, aheadColsMed: [...aheadCols].sort((a, b) => a - b)[aheadCols.length >> 1] ?? null, aheadCols0: +(aheadCols.filter(n => n === 0).length / Math.max(1, aheadCols.length)).toFixed(3),
-    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, arriveFillS: arriveS, holesPerMin: +(holeSec * 60 / Math.max(1, holeN)).toFixed(1), turnFillS: fillS, fluids, ticks, deferred: world.stats.deferred || 0, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinWant: world.pinWant.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), end: world.stats.inflight };
+    msgMax: +msgMax.toFixed(2), inflightMax: maxIn, cap, capped: world.stats.capped || 0, ahead: +(aheadOk / walkFrames).toFixed(3), digs, arriveFillS: arriveS, holesPerMin: +(holeSec * 60 / Math.max(1, holeN)).toFixed(1), turnFillS: fillS, fluids, ticks, deferred: world.stats.deferred || 0, genPerS, secPerS, gensTotal: gens, pinned: world.pinned.size, pinWant: world.pinWant.size, pinMB: +(pinBytes / 1e6).toFixed(2), heapMB: Math.round(process.memoryUsage().heapUsed / 1e6), updateMs: +(upMs / Math.max(1, splitN)).toFixed(3), pumpMs: +(pumpMs / Math.max(1, splitN)).toFixed(3), steadyUp, end: world.stats.inflight };
   await Promise.all(world.workers.map(w => w.terminate()));
   return out;
 }
 
 if (import.meta.url === 'file://' + process.argv[1]) {
   const r = await bench();
-  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; at ${r.speed} b/s ready ahead median ${r.aheadColsMed} cols, p10 ${r.aheadColsP10}, at the edge ${(r.aheadCols0 * 100).toFixed(1)}%; boot ${r.bootS} s; holes/min ${r.holesPerMin}, new place: view filled in ${r.arriveFillS} s, ${r.turnFillS} s after a 180° turn; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB (${r.pinWant} wanted); main heap ${r.heapMB} MB; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
+  console.log(JSON_OUT ? JSON.stringify(r) : `EW-bench ${r.class}: frame p50 ${r.p50} p95 ${r.p95} p99 ${r.p99} max ${r.max} ms; message max ${r.msgMax} ms; in flight max ${r.inflightMax}/${r.cap}; ground ahead ${(r.ahead * 100).toFixed(1)}%; at ${r.speed} b/s ready ahead median ${r.aheadColsMed} cols, p10 ${r.aheadColsP10}, at the edge ${(r.aheadCols0 * 100).toFixed(1)}%; boot ${r.bootS} s; holes/min ${r.holesPerMin}, new place: view filled in ${r.arriveFillS} s, ${r.turnFillS} s after a 180° turn; ${r.digs} digs, ${r.fluids} water flows, ${r.ticks} random ticks (${r.deferred} re-meshes merged); ${r.pinned} pinned sections ${r.pinMB} MB (${r.pinWant} wanted); main heap ${r.heapMB} MB; per frame world.update ${r.updateMs} ms, pump ${r.pumpMs} ms (messages apart); steady world.update ${r.steadyUp} ms; walking: ${r.genPerS} sections generated/s, ${r.secPerS} meshed/s (${r.gensTotal} generated in all)`);
   process.exit(0);
 }

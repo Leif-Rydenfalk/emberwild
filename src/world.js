@@ -1245,6 +1245,14 @@ class ColMap extends Map {
   getN(cx, cz) { return this.n.get(ColMap.key(cx, cz)); }
 }
 
+// a Map whose ver bumps on every change (world.band caches the edit tops on it)
+class VerMap extends Map {
+  constructor() { super(); this.ver = 0; }
+  set(k, v) { this.ver++; return super.set(k, v); }
+  delete(k) { this.ver++; return super.delete(k); }
+  clear() { this.ver++; super.clear(); }
+}
+
 export class World {
   constructor(game) {
     this.game = game;
@@ -1264,7 +1272,7 @@ export class World {
     this.editSeq = 0;
     this.chunks = new ColMap();         // key -> ready column { cx, cz, secs: Map(cy -> Section), meshes: [] }
     this.modified = new Map();          // 'dim|cx,cy,cz' -> Map(localIndex -> id): player edits only (saved to disk)
-    this.editTops = new Map();          // 'dim|cx,cz' -> highest cy holding a placed block
+    this.editTops = new VerMap();       // 'dim|cx,cz' -> highest cy holding a placed block (ver: band() caches on it)
     this.rd = 8;
     this.rdCur = 2;                     // streaming: the view distance grows ring by ring up to rd
     this.gen = 0;
@@ -2742,10 +2750,12 @@ export class World {
       }
       c.band = lo === Infinity ? null : [Math.floor((lo - BAND_BELOW) / 16), Math.floor((hi + BAND_ABOVE) / 16)];
     }
+    // with the edit tops folded in, cached per column until an edit top changes (world.update asks for every column of
+    // the ring each frame: the 'dim|cx,cz' string and the lookup were a good part of its cost; FPS builder 2026-12-03)
+    if (c._bv === this.editTops.ver && c._bb === c.band && c._bd === this.dim) return c._bo;
     const et = this.editTops.get(this.dim + '|' + c.cx + ',' + c.cz);
-    if (et === undefined) return c.band;
-    if (!c.band) return [et, et];
-    return [c.band[0], Math.max(c.band[1], et)];
+    c._bv = this.editTops.ver; c._bb = c.band; c._bd = this.dim;
+    return (c._bo = et === undefined ? c.band : !c.band ? [et, et] : [c.band[0], Math.max(c.band[1], et)]);
   }
 
   // Streaming order (Leif: "prioritise the chunks I'm facing"): in view first, nearest first; in front but outside
@@ -2860,6 +2870,7 @@ export class World {
   }
   update(px, pz, py = this.game.player?.pos.y ?? 64) {
     const pcx = Math.floor(px / CW), pcz = Math.floor(pz / CW), pcy = Math.floor(py / 16);
+    this._upN = (this._upN + 1) | 0;
     // the player entered another column: the band sections already in of the not-ready columns round them show now (held)
     if (pcx !== this._heldX || pcz !== this._heldZ) {
       this._heldX = pcx; this._heldZ = pcz; this._cullTouch ||= new Set();
@@ -2895,10 +2906,11 @@ export class World {
     for (let dz = -rd; dz <= rd; dz++) for (let dx = -rd; dx <= rd; dx++) {
       const d2 = dx * dx + dz * dz;
       if (d2 > rd * rd + 1) continue;
-      const cx = pcx + dx, cz = pcz + dz, k = this.key(cx, cz);
-      let c = this.cols.get(k);
+      const cx = pcx + dx, cz = pcz + dz;
+      let c = this.cols.getN(cx, cz), k = c?._k;   // numeric lookup: no 'cx,cz' string per column per frame
+      if (c && !k) k = c._k = this.key(cx, cz);
       // has: sections whose geometry landed (drawn, or empty); sb: per-section dither-in clock (s)
-      if (!c) { c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined }; this.cols.set(k, c); }
+      if (!c) { k = this.key(cx, cz); c = { cx, cz, fadeT: null, secs: new Map(), light: new Map(), conn: new Map(), slots: new Map(), needVol: new Set(), has: new Set(), sb: new Map(), meshes: [], sent: [], sig: '', want: new Set(), jobs: 0, ready: false, band: undefined, _k: k }; this.cols.set(k, c); }
       else if (c.farOnly) { c.farOnly = false; c.sig = ''; }   // a far-aim column (data only) now inside the ring: its geometry is asked for below
       // wanted sections: vertical window around the player + the surface band
       const vw = d2 <= NEAR_R2 ? VW_NEAR : VW_FAR;
@@ -2924,7 +2936,14 @@ export class World {
       if (sig === c.sig && c.ready && !c.jobs && c.needVol.size) { this.volAsk(c, d2 + 1); continue; }   // volumes still owed
       // stuck: asked, nothing out or queued for it, yet a section it shows has no geometry or no blocks (a reply lost,
       // capped or failed): it would stay a hole (or unready: LOD showing, world.get -1) for good - ask again
-      if (sig === c.sig && !c.jobs && !this.swapQ.has(k) && c.sent.some(cy => !c.has?.has(cy) || !c.secs.has(cy))) { c.sig = ''; this.stats.stuck = (this.stats.stuck || 0) + 1; }
+      // (a column found whole is not checked again until its sent list, has or secs change, or 64 updates pass)
+      if (sig === c.sig && !c.jobs && !this.swapQ.has(k)) {
+        const okN = (c.has?.size || 0) * 65536 + c.secs.size;
+        if (c._okS !== c.sent || c._okN !== okN || ((this._upN + c.cx) & 63) === 0) {
+          if (c.sent.some(cy => !c.has?.has(cy) || !c.secs.has(cy))) { c.sig = ''; c._okS = null; this.stats.stuck = (this.stats.stuck || 0) + 1; }
+          else { c._okS = c.sent; c._okN = okN; }
+        }
+      }
       if (sig === c.sig || c.jobs) continue;
       let vis = true;
       if (cam) { _box.min.set(cx * 16, list[0] * 16, cz * 16); _box.max.set(cx * 16 + 16, list[list.length - 1] * 16 + 16, cz * 16 + 16); vis = _frustum.intersectsBox(_box); }
