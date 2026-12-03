@@ -1059,7 +1059,7 @@ export class Sky {
     u.haze.value += (humid + r * 0.6 - u.haze.value) * Math.min(1, dt * 0.2);
     // aurora: cold biomes at night, eased
     const cold = /snow|frozen|ice|frost|taiga|tundra|fir|glacier|peaks/.test(this._air?.name || '') ? 1 : 0;
-    u.aurora.value += (cold * night - u.aurora.value) * Math.min(1, dt * 0.3);
+    u.aurora.value += (Math.max(cold, this.mood?.aurora || 0) * night - u.aurora.value) * Math.min(1, dt * 0.3);   // mood: a rare night (systems/rarenights.js)
     // rainbow: once the rain has stopped after a real shower, with the sun up and behind you, for ~90 s
     this._rainPeak = Math.max(this._rainPeak * (r > 0.05 ? 1 : 0.9995), r);
     if (this._rainPeak > 0.35 && r < 0.05 && y > 0.05 && y < 0.6) { this._rainbowT = 90; this._rainPeak = 0; }
@@ -1079,6 +1079,11 @@ export class Sky {
     this.moonU.moonK.value = (0.35 + 0.65 * this.moonLight()) * (1 - Math.min(0.85, r)) * Math.min(1, night * 1.5 + 0.25);   // faint in daylight, full at night
     this.moonU.ringK.value = Math.min(1, u.cirrus.value * 1.2) * night;                                                   // the 22-degree ring wants high ice cloud
     this.moonU.phase.value = ((this.weather.moon || 0) % 8 + 8) % 8;
+    // a rare night's own moon: its colour and brightness (a full face), eased in and out
+    const md = this.mood, tint = md?.tint || [0.82, 0.9, 1.12], k = Math.min(1, dt * 0.5), c = this.moonU.tint.value;
+    c.r += (tint[0] - c.r) * k; c.g += (tint[1] - c.g) * k; c.b += (tint[2] - c.b) * k;
+    this.moonU.bright.value += (MOON.bright * (md?.bright || 1) - this.moonU.bright.value) * k;
+    if (md) this.moonU.phase.value = 0;
   }
   // copy the per-frame light/sky values into a material uniform set that has these keys (world, LOD)
   feed(wu) {
