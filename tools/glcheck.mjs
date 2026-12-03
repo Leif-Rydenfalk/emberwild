@@ -100,6 +100,7 @@ try {
 // far trees and the far pass's temporal averaging (src/lod/fartrees.js, fartaa.js)
 try {
   const ft = await import(path.join(root, 'src/lod/fartrees.js')); check('fartrees.VERT', ft.TREE_VERT, 'v'); check('fartrees.FRAG', ft.TREE_FRAG, 'f');
+  const ff = await import(path.join(root, 'src/lod/farforest.js')); check('farforest.VERT', ff.FOREST_VERT, 'v'); check('farforest.FRAG', ff.FOREST_FRAG, 'f');
   const ta = await import(path.join(root, 'src/lod/fartaa.js')); check('fartaa.VERT', ta.TAA_VERT, 'v'); check('fartaa.FRAG', ta.TAA_FRAG, 'f'); check('fartaa.COMPOSE', ta.COMPOSE_FRAG, 'f');
 } catch (e) { bad++; console.log('far tree / taa shaders:', e.message.split('\n')[0]); }
 // far-site impostors (src/lod/impostors.js): the bake resolve and the sprite

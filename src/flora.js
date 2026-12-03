@@ -39,7 +39,7 @@ export { harvest, extraBoneMeal, buildActions, ACT as PLANT_ACTIONS } from './fl
 import { registerRenderer } from './terrain/compose/registry.js';
 import { FLORA_RENDERER } from './flora/place.js';
 registerRenderer('flora', FLORA_RENDERER);
-export { plantColumn, lodTint, lodCanopy, lodLeaves, lodLog, prewarmFlora, treesIn } from './flora/place.js';
+export { plantColumn, lodTint, lodCanopy, lodLeaves, lodLog, prewarmFlora, treesIn, treesFar } from './flora/place.js';
 export { speciesFor, familySize, biomeKind, PROFILES } from './flora/species.js';
 export { growTree, buildModel, ageSpecies, featureModel, EXTENT, GEXTENT, UEXTENT, AGES } from './flora/grow.js';
 export { FLORA_PAINTERS } from './flora/paint.js';

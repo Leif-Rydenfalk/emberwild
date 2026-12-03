@@ -309,6 +309,71 @@ export function treesIn(gen, x0, z0, x1, z1, models = false) {
     }
   return out;
 }
+// LOD far forest (src/lod/farforest.js): the canopy and giant trees of [x0, x1) x [z0, z1) by the same decisions as
+// treeAnchor (candidate hash, Poisson disc, density x cover x clumps x lanes, the exact column: biome, water, surface,
+// roads and settlements; species, fruit trees, stand age, shape variant, wind) but without the terrain probes (slope lean,
+// custom roots) and without touching the anchor cache, so it is cheap enough for every tree out to ~1.5 km and a far
+// tree stands where its voxel tree will. Height and reach are the pooled model's own.
+// opt.ground(x, z) -> the base y the far terrain draws there, or NaN for no tree (water, rock, road): then the column
+// is not computed at all; biome, climate, roads and settlements come from a lattice of opt.lat blocks (nearest point).
+// -> Float32Array [x, y (base), z, top (crown top above the base), reach, leaves, log, conifer]*
+export function treesFar(gen, x0, z0, x1, z1, opt = {}) {
+  if (!gen?._floraView || !gen.col) return new Float32Array(0);
+  if (!LEAFY || BLOCKS.length !== tablesLen) { tables(); tablesLen = BLOCKS.length; }
+  const W = world(gen.seed, 0), s = W.s, sea = gen.sea ?? SEA_DEFAULT, out = [];
+  const view = (x, z) => gen._floraView(gen.col(x, z));
+  const LAT = opt.lat || 16, lat = new Map(), ground = opt.ground || null;   // flora views on a LAT-block lattice
+  const latV = (i, j) => { const key = i * 65536 + j; let v = lat.get(key); if (v === undefined) { const f = gen._floraView(gen._compute(i * LAT, j * LAT)); v = { kind: effectiveKind(f.biome, f.climate), biome: f.biome, climate: f.climate, noTrees: f.noTrees, surfaceBlock: f.surfaceBlock, surfaceY: f.surfaceY, water: -1 }; lat.set(key, v); } return v; };
+  const latKind = (i, j) => latV(i, j).kind;
+  const one = (x, z, layer) => {
+    const LY = LAYER[layer], salt = LY[0], MAX = LY[1], PR = LY[2], EXT = LY[3], giant = layer === 'g';
+    const p = hash3(x, salt, z, s);
+    if (p >= MAX) return null;
+    const clump = wnoise(x, z, 15, s + 9), lit = lane(x, z, s) ? 0.15 : 1;
+    const densOf = (kind) => { const P = profile(kind), cov = cover(P, x, z, s); return giant ? P.giant * GMAX * (cov > 0.9 ? 1 : 0.2) * lit : P.density * MAX * (0.12 + 0.88 * cov) * (0.45 + 1.0 * clump) * lit; };
+    // the 4 lattice corners' kinds bound the density from above: the exact column is computed only for the trees that can pass
+    const lx = Math.floor(x / LAT), lz = Math.floor(z / LAT);
+    let ub = 0; for (const k of [latKind(lx, lz), latKind(lx + 1, lz), latKind(lx, lz + 1), latKind(lx + 1, lz + 1)]) ub = Math.max(ub, densOf(k));
+    if (p >= ub || beaten(x, z, p, salt, s, PR)) return null;
+    let smp;
+    if (ground) { const y = ground(x, z); if (!(y === y)) return null; smp = latV(Math.round(x / LAT), Math.round(z / LAT)); if (smp.noTrees) return null; smp = Object.assign({}, smp, { surfaceY: y - 1 }); }
+    else { smp = view(x, z); if (smp.noTrees) return null; }
+    const kind = effectiveKind(smp.biome, smp.climate), P = profile(kind), cov = cover(P, x, z, s);
+    if (p >= densOf(kind)) return null;
+    const sc = surfClass(smp.surfaceBlock), depth = smp.water > smp.surfaceY ? smp.water - smp.surfaceY : 0;
+    if (depth && (depth > WET_MAX || !(sc === 'fertile' || sc === 'sandy'))) return null;
+    if (!depth && !(sc === 'fertile' || sc === 'snowy' || (P.sand && sc === 'sandy'))) return null;
+    const biomeName = KIND_BIOME[kind] || smp.biome, n = familySize(gen.seed, biomeName);
+    if (!n) return null;
+    const grove = wnoise(x, z, 19, s + 5), rv = hash3(x, 14, z, s);
+    const variant = giant ? Math.floor(rv * Math.min(3, n)) : rv < 0.45 ? Math.floor(grove * n * 0.9999) : Math.floor(hash3(x, 16, z, s) * n);
+    let S = speciesFor(gen.seed, biomeName, {}, variant, giant);
+    if (!S || (depth && !(WET_WOODS.has(S.family) && S.shape !== 'mushroom' && S.shape !== 'shrub'))) return null;
+    if (!giant && !depth) { const fp = FRUIT_P[kind], e = cov > 0.12 && cov < 0.88; if (fp && hash3(x, 23, z, s) < (e ? fp[1] : fp[0])) S = orchardSpecies(gen.seed, kind === 'cherry' ? 'cherry' : 'oak', kind); }
+    const r = mulberry((hash3(x, 15, z, s) * 4294967296) | 0), old = standAge(kind, cov, smp.climate, x, z, s);
+    let age = giant ? (S.shape === 'mushroom' ? 1 : old > 0.3 && r() < 0.5 ? 1.25 : 1) : S.shape === 'shrub' ? 1 : ageRoll(r, old);
+    if (depth && age < 0.55) age = 1;
+    let k = kind === 'beach' ? 0.85 : kind === 'peaks' ? 0.7 : kind === 'tundra' ? 0.35 : 0;
+    if (smp.surfaceY <= sea + 3 && kind !== 'swamp' && kind !== 'rainforest') k = Math.max(k, 0.45);
+    if (smp.surfaceY > 200) k = Math.max(k, Math.min(1, (smp.surfaceY - 200) / 80));
+    const base = poolGet(S, age, Math.floor(hash3(x, 18, z, s) * 4), Math.round(k * 2) / 2, 0, EXT, giant, depth), inst = base.inst, fam = inst.family || '';
+    return [x + 0.5, smp.surfaceY + 1, z + 0.5, base.top ?? 8, base.reach + 0.5, inst.leaves[0] | 0, inst.log | 0, inst.shape === 'conical' || /fir|pine|larch|juniper/.test(fam) ? 1 : 0];
+  };
+  const giants = [];
+  for (let z = z0 - 4; z < z1 + 4; z++) for (let x = x0 - 4; x < x1 + 4; x++) {
+    if (hash3(x, 21, z, s) >= GMAX) continue;
+    const a = one(x, z, 'g'); if (!a) continue;
+    giants.push(x, z);
+    if (x >= x0 && x < x1 && z >= z0 && z < z1) out.push(...a);
+  }
+  for (let z = z0; z < z1; z++) for (let x = x0; x < x1; x++) {
+    if (hash3(x, 11, z, s) >= DMAX) continue;
+    let near = false; for (let i = 0; i < giants.length && !near; i += 2) near = Math.abs(giants[i] - x) <= 4 && Math.abs(giants[i + 1] - z) <= 4;
+    if (near) continue;
+    const a = one(x, z, 't'); if (a) out.push(...a);
+  }
+  return new Float32Array(out);
+}
 
 // a bush of the same wood (understory shrub layer)
 const bushes = new Map();

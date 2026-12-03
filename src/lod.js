@@ -22,6 +22,7 @@ import { FarStructs } from './lod/farstruct.js';   // castles, towers, villages 
 import { FarSurface } from './lod/farsurf.js';
 import { Impostors } from './lod/impostors.js';
 import { FarTrees } from './lod/fartrees.js';
+import { FarForest } from './lod/farforest.js';   // far tiles' trees as instanced pixel-art voxel trees (placed in the worker: lod/forestgen.js)
 import { FarTAA, TAA_VERT, COMPOSE_FRAG } from './lod/fartaa.js';   // temporal averaging of the far pass (big pixels = the mean of the detail under them)   // near-LOD trees as pixel-art sprites of their real models   // far sites as pixel-art sprites baked from their real meshes
 import { PXG } from './pxgrid.js';   // the internal pixel grid (big pixel size in buffer pixels)
 import { boxHidden, R_EYE } from './lod/horizon.js';   // horizon occlusion: far detail behind hills is not drawn     // the real-block surface ring beyond the chunks (terrain, trees, paths)
@@ -167,6 +168,7 @@ export class Lod {
     this.surf = new FarSurface(this);
     this.imp = new Impostors(this);
     this.trees = new FarTrees(this);
+    this.forest = new FarForest(this);
     this.startWorkers();
   }
 
@@ -223,7 +225,7 @@ export class Lod {
     this.seed = this.game.seed; this.wgen = this.game.world.gen; this.dim = this.game.world.dim;
     for (const w of this.workers) w.postMessage(this.initMsg());
     this.fallbackGen = null;
-    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset(); this.imp?.reset(); this.trees?.reset(); this.taa?.reset();
+    this.fdraw?.reset(); this.far?.reset(); this.surf?.reset(); this.imp?.reset(); this.trees?.reset(); this.forest?.reset(); this.taa?.reset();
   }
   // the worker's init: seed, epoch, imported world, block colours, and the block registrations and atlas tile names
   // of the chunk workers (world.js _initMsg), so the far detail it meshes has the main thread's block ids and tiles
@@ -232,7 +234,7 @@ export class Lod {
   get farTiles() { let q = null; try { q = new URLSearchParams(location.search); } catch { q = null; } return !!this.game.world?.lvOn && !q?.has('nofartile'); }
   initMsg() {
     const im = this.game.world?._initMsg;
-    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, wsides: /[?&]ringwsides\b/.test(location.search), ringWater: /[?&]ringwater=1\b/.test(location.search) };
+    return { t: 'init', seed: this.seed, epoch: this.epoch, imported: this.importedMeta(), colours: this.blockColours(), extraBlocks: im?.extraBlocks || [], texNames: im?.texNames || null, lv: this.farTiles, forest: !!this.forest?.on, wsides: /[?&]ringwsides\b/.test(location.search), ringWater: /[?&]ringwater=1\b/.test(location.search) };
   }
   // average top / side colour of every block from the painted atlas (sent to the workers for structure cells)
   blockColours() {
@@ -346,7 +348,8 @@ export class Lod {
     }
     if (this.dirty) { const prev = this.picked; this.picked = this.pickTiles(); this.dirty = false; this.transitions(prev, nowS); this.structDirty = true; }
     lap('pick');
-    if (this.trees) { if (this.picked !== this._treePick) { this._treePick = this.picked; this.trees.dirty = true; } this.trees.fill(this.picked); }
+    if (this.trees) { if (this.picked !== this._treePick) { this._treePick = this.picked; this.trees.dirty = true; if (this.forest) this.forest.dirty = true; } this.trees.fill(this.picked); }
+    this.forest?.fill(this.picked);
     lap('trees');
     // far entities (empire patrols, camps, musters): refreshed once a second, drawn with the structure boxes
     if (nowS - (this.farT || 0) > 1) { this.farT = nowS; try { this.farBoxes = farEntityBoxes(g, px, pz, Math.min(RANGE, STRUCT_RANGE)); } catch (e) { this.farBoxes = null; this.lastErr = String(e); } this.structDirty = true; }
@@ -616,7 +619,8 @@ export class Lod {
       if (m.t === 'surfmesh') { this.surf.receive(m); made++; continue; } // a surface ring patch (src/lod/farsurf.js)
       if (m.t === 'surfgen') { this.surf.receive(m); continue; }         // a pre-generated surface shell (cached in the worker)
       const t = this.tiles.get(m.key);
-      if (m.t === 'trees') { this.trees?.receive(m, t); continue; }   // a near tile's trees as sprite instances (lod/fartrees.js)
+      if (m.t === 'trees') { this.trees?.receive(m, t); continue; }
+      if (m.t === 'forest') { this.forest?.receive(m, t); continue; }   // a far tile's trees as voxel instances (lod/farforest.js)   // a near tile's trees as sprite instances (lod/fartrees.js)
       if (m.t === 'boxes') {                            // a tile's structures arrived (any time after its terrain job)
         if (t) {
           const now = performance.now() / 1000;
@@ -784,7 +788,7 @@ export class Lod {
   perfSample() {
     const s = this.stats;
     return { on: this.group.visible, mode: s.mode, workers: this.workers.length, wErr: s.workerErr, tErr: s.tileErr, want: s.want, ready: s.ready,
-      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, runClip: s.runClip || 0, wk: this.wdiag || null, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
+      pending: s.pending, drawn: s.drawn, cover: s.cover, holes: s.holes, tPreview: s.tPreview, tCover: s.tCover, tFull: s.tFull, previews: s.previews, cached: s.cached, tileMs: Math.round(s.buildMs), tris: s.tris, range: RANGE, structs: s.structs || 0, lights: s.lights || 0, farEnts: s.farEnts || 0, throttled: !!this.throttled, cpuMs: +(s.ms || 0).toFixed(2), pumpMs: +(s.farPumpMs || 0).toFixed(2), hidQ: s.hiddenQuads || 0, runClip: s.runClip || 0, wk: this.wdiag || null, hz: { ok: !!this.hzOk, quads: s.hzQuads || 0, tiles: s.hzTiles || 0 }, far: this.far ? { ...this.far.stats, pending: this.far.pending.length } : null, imp: this.imp ? { ...this.imp.stats } : null, parts: this._pt ? Object.fromEntries(Object.entries(this._pt).map(([k, v]) => [k, +v.toFixed(2)])) : null, trees: this.trees ? { ...this.trees.stats } : null, forest: this.forest ? { ...this.forest.stats } : null, surf: this.surf ? { ...this.surf.stats } : null, ...this.fxRates() };
   }
   fxRates() {
     const min = Math.max(1 / 60, (performance.now() - this.fx.t0) / 60000), r = { fadesPerMin: Math.round(this.fx.fades / min), popsPerMin: +(this.fx.pops / min).toFixed(1) };
