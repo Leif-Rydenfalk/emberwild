@@ -13,6 +13,7 @@ import { HOOKS } from './registry.js';
 import { isAquatic, isWaterlogged } from './fluids.js';   // water cells: aquatic plants and waterlogged blocks hold water too   // parity hooks: riding/gliding movement, shield blocking
 import { waterSpeedMul, protectionReduction, wearChance, brambleDamage, airBonusTicks, soulSpeedMul, sneakSpeedMul, burnTimeMul, migrateStacks } from './enchant.js';
 import { knockFrom } from './systems/parity/ai/knock.js';
+import { coldStep } from './systems/cold.js';
 import { strideAdvance } from './audio/gait.js';   // the step cadence by speed (pure)
 
 // which liquid a block is: flowing levels carry def.fluid, the base water and lava blocks fall back to their name
@@ -339,6 +340,11 @@ export class Player {
       if (++this.regenTimer >= 10) { this.regenTimer = 0; const s = Math.min(this.saturation, 6); this.health = Math.min(20, this.health + s / 6); this.exhaustion += s; }
     } else if (this.food >= 18 && this.health < 20) { if (++this.regenTimer >= 80) { this.regenTimer = 0; this.health = Math.min(20, this.health + 1); this.exhaustion += 6; } }
     else this.regenTimer = 0;
+    // cold: open rain with no roof, armour or fire chills you (src/systems/cold.js)
+    { const wx = this.game.weather, w = this.game.world, hd = this.heldDef();
+      const r = coldStep(this.chill || 0, { raining: wx?.raining === true || wx?.state === 'rain' || wx?.state === 'thunder', sheltered: w && !w.skyExposed(this.pos.x, this.pos.y + 1.8, this.pos.z), torchHeld: hd?.name === 'torch',
+        nearFire: false, armourPieces: this.armor.filter(Boolean).length, tick: this.game.ticks });
+      this.chill = r.chill; if (r.hiss && this.game.ticks % 40 === 0) this.game.audio?.play?.('fuse'); if (r.hurt) this.hurt(1, 'freeze'); }
     if (this.food <= 0) { if (++this.starveTimer >= 80) { this.starveTimer = 0; if (this.health > 1) this.hurt(1, 'starve'); } }
     // Gills stretch each breath
     if (this.headInWater) { if (Math.random() < 300 / (300 + airBonusTicks(this.armor[0]))) this.air -= 1; if (this.air <= -20) { this.air = 0; this.hurt(2, 'drown'); } }
